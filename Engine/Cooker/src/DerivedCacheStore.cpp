@@ -114,6 +114,7 @@ namespace Axle {
         hasher.UpdateU32(profile.RejectOversizedTextures ? 1u : 0u);
         hasher.UpdateU32(profile.GenerateMeshLODs ? 1u : 0u);
         hasher.UpdateU32(profile.MaxMeshLODLevels);
+        hasher.UpdateU32(profile.GenerateMeshlets ? 1u : 0u);
         return hasher.Finalize();
     }
 

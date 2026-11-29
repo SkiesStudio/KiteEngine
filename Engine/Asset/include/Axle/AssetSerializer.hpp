@@ -2,6 +2,7 @@
 #include <Axle/CryptoHash.hpp>
 #include <Axle/SectionedBinaryContainer.hpp>
 #include <Axle/StaticMeshLOD.hpp>
+#include <Axle/StaticMeshlet.hpp>
 #include <Axle/Types.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -29,6 +30,7 @@ namespace Axle {
         glm::vec3 HalfExtent{ 0.5f };
 
         StaticMeshLODChain DerivedLODs;
+        StaticMeshletData DerivedMeshlets;
     };
 
     struct AxleLoadedMesh {
@@ -57,6 +59,7 @@ namespace Axle {
         glm::vec3 HalfExtent{ 0.5f };
 
         StaticMeshLODChain DerivedLODs;
+        StaticMeshletData DerivedMeshlets;
     };
 
     struct AxlePackagePart {
@@ -82,6 +85,10 @@ namespace Axle {
         bool UsedOptionalFallback = false;
         bool HasDerivedLODs = false;
         uint32_t DerivedLODCount = 0;
+        bool HasDerivedMeshlets = false;
+        uint32_t DerivedMeshletCount = 0;
+        bool MeshletFallbackToDiscreteLOD = false;
+        std::string MeshletFallbackReason;
         std::vector<std::string> Warnings;
     };
 
@@ -108,6 +115,17 @@ namespace Axle {
             bool generateLODs = true,
             const std::vector<SectionedBinaryWriter::SectionInput>& extraOptionalSections = {},
             StaticMeshLODChain* outBuiltChain = nullptr);
+        static bool SerializeAxleBinaryWithDerived(
+            const AxleMeshSource& mesh,
+            std::vector<uint8_t>& outBytes,
+            const SHA256Digest& productKey = {},
+            const StaticMeshLODProfile& lodProfile = {},
+            bool generateLODs = true,
+            const StaticMeshletProfile& meshletProfile = {},
+            bool generateMeshlets = true,
+            const std::vector<SectionedBinaryWriter::SectionInput>& extraOptionalSections = {},
+            StaticMeshLODChain* outBuiltChain = nullptr,
+            StaticMeshletData* outBuiltMeshlets = nullptr);
         static bool DeserializeAxleBinaryFromMemory(
             std::span<const uint8_t> bytes,
             AxleMeshSource& outMesh,

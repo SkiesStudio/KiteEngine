@@ -43,8 +43,17 @@ struct GPUInstanceData {
     uint4 ClusterAndReserved;       // x=MeshletCount, y=ClusterDAGRootOffset, z=Reserved0, w=Reserved1
 };
 
+#define AXLE_GPU_MESHLET_FLAG_CONE_CULLABLE 1u
+
 struct GPUGeometryLODRecord {
     uint4 LODSlices[4]; // x=BaseIndex, y=IndexCount, z=asuint(BaseVertex), w=asuint(ObjectSpaceError)
+};
+
+struct GPUMeshletDescriptor {
+    float4 BoundingSphere;    // xyz = local center, w = local radius
+    float4 ConeApexAndCutoff; // xyz = local cone apex, w = cutoff
+    float4 ConeAxisAndFlags;  // xyz = local cone axis, w = asfloat(flags)
+    uint4 IndexRangeAndMeta;  // x = ExpandedBaseIndex, y = IndexCount, z = asuint(BaseVertex), w = MaterialSlot
 };
 
 float4 AxleInstanceTransformPoint(GPUInstanceData inst, float3 localPos) {
@@ -64,6 +73,16 @@ float4 AxleInstanceTransformPrevPoint(GPUInstanceData inst, float3 localPos) {
 uint4 AxleLoadGeometryLODSlice(ByteAddressBuffer geometryArena, uint lodDescOffset, uint lodIndex) {
     uint clamped = min(lodIndex, 3u);
     return geometryArena.Load4(lodDescOffset + clamped * 16u);
+}
+
+GPUMeshletDescriptor AxleLoadMeshletDescriptor(ByteAddressBuffer geometryArena, uint meshletBaseOffset, uint meshletIndex) {
+    uint baseByte = meshletBaseOffset + meshletIndex * 64u;
+    GPUMeshletDescriptor d;
+    d.BoundingSphere    = asfloat(geometryArena.Load4(baseByte + 0u));
+    d.ConeApexAndCutoff = asfloat(geometryArena.Load4(baseByte + 16u));
+    d.ConeAxisAndFlags  = asfloat(geometryArena.Load4(baseByte + 32u));
+    d.IndexRangeAndMeta = geometryArena.Load4(baseByte + 48u);
+    return d;
 }
 
 #endif // AXLE_GPU_INSTANCE_COMMON_HLSLI

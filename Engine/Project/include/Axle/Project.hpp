@@ -64,6 +64,7 @@ namespace Axle {
         bool RejectOversizedTextures = false;
         bool GenerateMeshLODs = true;
         u32 MaxMeshLODLevels = 4;
+        bool GenerateMeshlets = true;
     };
 
     struct ProjectConfig {

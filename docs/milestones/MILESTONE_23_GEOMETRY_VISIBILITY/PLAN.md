@@ -154,11 +154,11 @@ Six release waves organize the `23` batches (`M23-A0`..`M23-I3`) into **`34` sin
 
 #### C23-06 — Flat meshlet product
 
-- [ ] **C23-06.1 — Cook bounded meshlets and retain source correspondence.** Generate meshlets via pinned `meshoptimizer` of at most `64` vertices and `126` triangles in the default profile. Preserve stable cluster IDs, source triangle and material mapping, conservative bounds/cones, and locked boundary metadata.
+- [x] **C23-06.1 — Cook bounded meshlets and retain source correspondence.** Generate meshlets via pinned `meshoptimizer` of at most `64` vertices and `126` triangles in the default profile. Preserve stable cluster IDs, source triangle and material mapping, conservative bounds/cones, and locked boundary metadata.
   - **PASS when** deterministic static fixtures reproduce original triangle coverage and material assignment, and every meshlet respects the profile limits and measured bounds.
-- [ ] **C23-06.2 — Serialize and validate meshlet data.** Store flat meshlet payloads in the `AXDC` v3 `MSHL` section (`AXDC_SECTION_OPTIONAL_FALLBACK`), version ranges and identity within the derived geometry product, and define invalidation on geometry revisions.
+- [x] **C23-06.2 — Serialize and validate meshlet data.** Store flat meshlet payloads in the `AXDC` v3 `MSHL` section (`AXDC_SECTION_OPTIONAL_FALLBACK`), version ranges and identity within the derived geometry product, and define invalidation on geometry revisions.
   - **PASS when** loose and cooked loads agree, malformed `MSHL` ranges/IDs fail safely, and an unavailable or incompatible meshlet product routes to the corresponding discrete-LOD draw.
-- [ ] **C23-06.3 — Admit complete geometry generations within a GPU memory budget.** Account for meshlet and hierarchy data, fallback geometry, and overlapping generations. Track upload staging separately by memory domain. Establish an available indexed fallback before admitting an optional product. Report admission and fallback reasons by asset.
+- [x] **C23-06.3 — Admit complete geometry generations within a GPU memory budget.** Account for meshlet and hierarchy data, fallback geometry, and overlapping generations. Track upload staging separately by memory domain. Establish an available indexed fallback before admitting an optional product. Report admission and fallback reasons by asset.
   - **PASS when** constrained-budget fixtures on both native backends reject an oversized product or replacement, retain complete raster coverage through an available budgeted fallback, and recover when the replacement fits. Hot reload and failed upload keep memory bounded while protecting in-flight generations.
 
 #### C23-07 — Cluster DAG

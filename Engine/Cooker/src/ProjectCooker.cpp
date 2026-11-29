@@ -771,17 +771,21 @@ namespace Axle {
                             throw std::runtime_error("Failed hashing mesh source: " + PathToUtf8(path));
                         }
                         const StaticMeshLODProfile lodProfile = GeometryCooker::MakeLODProfileForCookProfile(activeProfile);
+                        const StaticMeshletProfile meshletProfile{};
                         const SHA256Digest productKey = GeometryCooker::ComputeStaticMeshProductKey(
                             static_cast<uint64_t>(uuid), normVirt, srcHash, profileHash,
-                            lodProfile, activeProfile.GenerateMeshLODs);
+                            lodProfile, activeProfile.GenerateMeshLODs,
+                            meshletProfile, activeProfile.GenerateMeshlets);
 
                         auto produceMesh = [&](std::vector<uint8_t>& outBytes, std::string& outErr) -> bool {
                             AxleMeshSource mesh;
                             GeometryCookRequest geomReq;
                             geomReq.LODProfile = lodProfile;
+                            geomReq.MeshletProfile = meshletProfile;
                             if (!AssetSerializer::LoadFromAxleText(path, mesh) ||
                                 !GeometryCooker::CookStaticMeshBinary(
-                                    mesh, productKey, geomReq, activeProfile.GenerateMeshLODs, outBytes, outErr)) {
+                                    mesh, productKey, geomReq, activeProfile.GenerateMeshLODs,
+                                    outBytes, outErr, nullptr, activeProfile.GenerateMeshlets, nullptr)) {
                                 if (outErr.empty()) {
                                     outErr = "Required mesh cannot be baked: " + PathToUtf8(path);
                                 }

@@ -14,8 +14,33 @@ namespace Axle {
         }
     }
 
+    const char* GeometryAdmissionStatusName(GeometryAdmissionStatus status) {
+        switch (status) {
+        case GeometryAdmissionStatus::AdmittedFallbackAndMeshlets: return "AdmittedFallbackAndMeshlets";
+        case GeometryAdmissionStatus::FallbackOnlyNoMeshletsProvided: return "FallbackOnlyNoMeshletsProvided";
+        case GeometryAdmissionStatus::FallbackOnlyMeshletInvalid: return "FallbackOnlyMeshletInvalid";
+        case GeometryAdmissionStatus::FallbackOnlyMeshletBudgetExceeded: return "FallbackOnlyMeshletBudgetExceeded";
+        case GeometryAdmissionStatus::FallbackOnlyOptionalBudgetExceeded: return "FallbackOnlyOptionalBudgetExceeded";
+        case GeometryAdmissionStatus::FallbackOnlyStagingBudgetExceeded: return "FallbackOnlyStagingBudgetExceeded";
+        case GeometryAdmissionStatus::FallbackOnlyUploadFailed: return "FallbackOnlyUploadFailed";
+        case GeometryAdmissionStatus::RejectedInvalidFallback: return "RejectedInvalidFallback";
+        case GeometryAdmissionStatus::RejectedDeviceBudgetExceeded: return "RejectedDeviceBudgetExceeded";
+        case GeometryAdmissionStatus::RejectedStagingBudgetExceeded: return "RejectedStagingBudgetExceeded";
+        case GeometryAdmissionStatus::RejectedUploadFailed: return "RejectedUploadFailed";
+        }
+        return "Unknown";
+    }
+
     uint64_t UnifiedGeometryArena::AlignUp64(uint64_t value) {
         return (value + (kArenaAlignmentBytes - 1ull)) & ~(kArenaAlignmentBytes - 1ull);
+    }
+
+    UnifiedGeometryArena::MeshCacheKey UnifiedGeometryArena::MakeCacheKey(const RHI::RHIMeshView& view) {
+        return {
+            view.GetGeometryGeneration(),
+            view.GetVertexHandle().Slot,
+            view.GetIndexHandle().Slot
+        };
     }
 
     UnifiedGeometryArena::~UnifiedGeometryArena() {
@@ -33,6 +58,21 @@ namespace Axle {
         return outBuffer.Init(bufDesc);
     }
 
+    uint64_t UnifiedGeometryArena::GetEffectiveDeviceBudgetBytes() const {
+        if (m_Desc.DeviceMemoryBudgetBytes > 0ull) {
+            return std::min(m_Desc.MaxCapacityBytes, m_Desc.DeviceMemoryBudgetBytes);
+        }
+        return m_Desc.MaxCapacityBytes;
+    }
+
+    void UnifiedGeometryArena::SetMemoryBudgets(uint64_t deviceBudgetBytes,
+                                                uint64_t stagingBudgetBytes,
+                                                uint64_t optionalProductBudgetBytes) {
+        m_Desc.DeviceMemoryBudgetBytes = deviceBudgetBytes;
+        m_Desc.StagingBudgetBytes = stagingBudgetBytes;
+        m_Desc.OptionalProductBudgetBytes = optionalProductBudgetBytes;
+    }
+
     bool UnifiedGeometryArena::Init(const UnifiedGeometryArenaDesc& desc) {
         Shutdown();
         auto& device = RHI::RHIDevice::Get();
@@ -42,8 +82,13 @@ namespace Axle {
         }
 
         m_Desc = desc;
-        m_Desc.InitialCapacityBytes = AlignUp64(std::max<uint64_t>(desc.InitialCapacityBytes, 4096ull));
-        m_Desc.MaxCapacityBytes = AlignUp64(std::max(desc.MaxCapacityBytes, m_Desc.InitialCapacityBytes));
+        m_Desc.MaxCapacityBytes = AlignUp64(std::max<uint64_t>(desc.MaxCapacityBytes, 4096ull));
+        const uint64_t effBudget = GetEffectiveDeviceBudgetBytes();
+        uint64_t initCap = AlignUp64(std::max<uint64_t>(desc.InitialCapacityBytes, 4096ull));
+        if (effBudget > 0ull) {
+            initCap = std::min(initCap, AlignUp64(std::max<uint64_t>(effBudget, kArenaAlignmentBytes)));
+        }
+        m_Desc.InitialCapacityBytes = initCap;
 
         if (!CreateArenaBuffer(m_Desc.InitialCapacityBytes, m_Buffer)) {
             m_LastDiagnostic = "UNIFIED_ARENA_INIT_FAILED: failed to allocate initial ByteAddressBuffer arena.";
@@ -54,6 +99,14 @@ namespace Axle {
         m_CapacityBytes = m_Buffer.GetSize();
         m_HighWaterBytes = 0ull;
         m_UsedBytes = 0ull;
+        m_FallbackUsedBytes = 0ull;
+        m_MeshletUsedBytes = 0ull;
+        m_HierarchyUsedBytes = 0ull;
+        m_RawUsedBytes = 0ull;
+        m_OverlappingRetiredBytes = 0ull;
+        m_StagingPeakBytes = 0ull;
+        m_BudgetRejectionCount = 0u;
+        m_FailedUploadCount = 0u;
         m_ArenaGeneration = 1ull;
         m_Initialized = true;
         m_LastDiagnostic.clear();
@@ -61,6 +114,7 @@ namespace Axle {
     }
 
     void UnifiedGeometryArena::Shutdown() {
+        m_ActiveAssets.clear();
         m_CachedMeshes.clear();
         m_FreeBlocks.clear();
         m_RetiredBlocks.clear();
@@ -71,6 +125,12 @@ namespace Axle {
         m_CapacityBytes = 0ull;
         m_HighWaterBytes = 0ull;
         m_UsedBytes = 0ull;
+        m_FallbackUsedBytes = 0ull;
+        m_MeshletUsedBytes = 0ull;
+        m_HierarchyUsedBytes = 0ull;
+        m_RawUsedBytes = 0ull;
+        m_OverlappingRetiredBytes = 0ull;
+        m_StagingPeakBytes = 0ull;
         m_DeviceEpoch = 0ull;
         m_Initialized = false;
     }
@@ -100,6 +160,26 @@ namespace Axle {
             m_LastDiagnostic = savedDiag;
         }
         return ok;
+    }
+
+    uint64_t UnifiedGeometryArena::ComputeStagingUsedBytes() const {
+        uint64_t sum = 0ull;
+        for (const auto& st : m_StagingAllocations) {
+            sum += st.Buffer.GetSize();
+        }
+        return sum;
+    }
+
+    bool UnifiedGeometryArena::CheckDeviceBudget(uint64_t additionalBytes) const {
+        const uint64_t effBudget = GetEffectiveDeviceBudgetBytes();
+        return (additionalBytes <= effBudget) && (m_UsedBytes + additionalBytes <= effBudget);
+    }
+
+    bool UnifiedGeometryArena::CheckStagingBudget(uint64_t additionalStagingBytes) const {
+        if (m_Desc.StagingBudgetBytes == 0ull) return additionalStagingBytes == 0ull;
+        const uint64_t used = ComputeStagingUsedBytes();
+        return (additionalStagingBytes <= m_Desc.StagingBudgetBytes) &&
+               (used + additionalStagingBytes <= m_Desc.StagingBudgetBytes);
     }
 
     void UnifiedGeometryArena::InsertFreeBlock(uint64_t offset, uint64_t size) {
@@ -148,11 +228,10 @@ namespace Axle {
             const auto& r = m_RetiredBlocks[i];
             const bool done = !r.Token || device.IsCompleted(r.Token);
             if (done) {
-                if (m_UsedBytes >= r.Size) {
-                    m_UsedBytes -= r.Size;
-                } else {
-                    m_UsedBytes = 0ull;
-                }
+                m_UsedBytes = (m_UsedBytes >= r.Size) ? (m_UsedBytes - r.Size) : 0ull;
+                m_OverlappingRetiredBytes = (m_OverlappingRetiredBytes >= r.Size)
+                    ? (m_OverlappingRetiredBytes - r.Size)
+                    : 0ull;
                 InsertFreeBlock(r.Offset, r.Size);
                 m_RetiredBlocks.erase(m_RetiredBlocks.begin() + static_cast<ptrdiff_t>(i));
             } else {
@@ -182,13 +261,55 @@ namespace Axle {
     void UnifiedGeometryArena::RetireAllocation(uint64_t offset, uint64_t sizeBytes, RHI::RHICompletionToken token) {
         const uint64_t alignedSize = AlignUp64(sizeBytes);
         if (alignedSize == 0ull) return;
+        MoveActiveRangeToRetired(offset, alignedSize, MemoryDomain::Raw, token);
+    }
+
+    void UnifiedGeometryArena::MoveActiveRangeToRetired(uint64_t offset,
+                                                        uint64_t alignedSize,
+                                                        MemoryDomain domain,
+                                                        RHI::RHICompletionToken token) {
+        if (alignedSize == 0ull) return;
+        auto decDomain = [&](uint64_t& counter) {
+            counter = (counter >= alignedSize) ? (counter - alignedSize) : 0ull;
+        };
+        switch (domain) {
+        case MemoryDomain::Fallback: decDomain(m_FallbackUsedBytes); break;
+        case MemoryDomain::Meshlet:  decDomain(m_MeshletUsedBytes); break;
+        case MemoryDomain::Hierarchy: decDomain(m_HierarchyUsedBytes); break;
+        case MemoryDomain::Raw:      decDomain(m_RawUsedBytes); break;
+        }
+
         auto& device = RHI::RHIDevice::Get();
         if (!token || (device.IsNativeReady() && device.IsCompleted(token))) {
             m_UsedBytes = (m_UsedBytes >= alignedSize) ? (m_UsedBytes - alignedSize) : 0ull;
             InsertFreeBlock(offset, alignedSize);
             return;
         }
+        m_OverlappingRetiredBytes += alignedSize;
         m_RetiredBlocks.push_back({ offset, alignedSize, token });
+    }
+
+    void UnifiedGeometryArena::RetireHandleBlocks(const ArenaGeometryHandle& handle,
+                                                  RHI::RHICompletionToken token,
+                                                  bool retireFallback,
+                                                  bool retireOptional) {
+        if (!handle.Valid) return;
+        if (retireFallback) {
+            MoveActiveRangeToRetired(handle.VertexByteOffset, AlignUp64(handle.VertexByteSize), MemoryDomain::Fallback, token);
+            MoveActiveRangeToRetired(handle.IndexByteOffset, AlignUp64(handle.IndexByteSize), MemoryDomain::Fallback, token);
+            MoveActiveRangeToRetired(handle.LODRecordByteOffset, AlignUp64(handle.LODRecordByteSize), MemoryDomain::Fallback, token);
+        }
+        if (retireOptional) {
+            if (handle.MeshletDescByteSize > 0ull) {
+                MoveActiveRangeToRetired(handle.MeshletDescByteOffset, AlignUp64(handle.MeshletDescByteSize), MemoryDomain::Meshlet, token);
+            }
+            if (handle.MeshletIndexByteSize > 0ull) {
+                MoveActiveRangeToRetired(handle.MeshletIndexByteOffset, AlignUp64(handle.MeshletIndexByteSize), MemoryDomain::Meshlet, token);
+            }
+            if (handle.HierarchyByteSize > 0ull) {
+                MoveActiveRangeToRetired(handle.HierarchyByteOffset, AlignUp64(handle.HierarchyByteSize), MemoryDomain::Hierarchy, token);
+            }
+        }
     }
 
     RHI::RHICommandBuffer* UnifiedGeometryArena::BeginImmediateUpload(UploadCommandSlot*& outSlot) {
@@ -239,9 +360,14 @@ namespace Axle {
                                                                bool pendingExternalStamp,
                                                                RHI::RHICompletionToken immediateToken) {
         if (!data || sizeBytes == 0ull) return nullptr;
+        const uint64_t alignedSize = AlignUp64(sizeBytes);
+        if (!CheckStagingBudget(alignedSize)) {
+            m_LastDiagnostic = "UNIFIED_ARENA_STAGING_BUDGET_EXCEEDED: HostUpload staging domain budget reached.";
+            return nullptr;
+        }
         StagingAllocation alloc{};
         RHI::RHIBufferDesc desc{};
-        desc.Size = AlignUp64(sizeBytes);
+        desc.Size = alignedSize;
         desc.Usage = RHI::RHIBufferUsage::ShaderResource;
         desc.MemoryLocation = RHI::RHIMemoryLocation::HostUpload;
         desc.DebugName = "UnifiedArenaStaging";
@@ -254,22 +380,28 @@ namespace Axle {
         alloc.PendingStamp = pendingExternalStamp;
         alloc.Token = immediateToken;
         m_StagingAllocations.push_back(std::move(alloc));
+        m_StagingPeakBytes = std::max(m_StagingPeakBytes, ComputeStagingUsedBytes());
         return &m_StagingAllocations.back().Buffer;
     }
 
     bool UnifiedGeometryArena::EnsureCapacityFor(uint64_t requiredBytes, RHI::RHICommandBuffer* activeCmd) {
         const uint64_t alignedReq = AlignUp64(requiredBytes);
+        const uint64_t effBudget = GetEffectiveDeviceBudgetBytes();
+        if (m_UsedBytes + alignedReq > effBudget) {
+            m_LastDiagnostic = "UNIFIED_ARENA_BUDGET_EXCEEDED: GPU device VRAM budget reached.";
+            return false;
+        }
         if (m_HighWaterBytes + alignedReq <= m_CapacityBytes) {
             return true;
         }
 
         uint64_t nextCap = m_CapacityBytes;
         while (nextCap < m_HighWaterBytes + alignedReq) {
-            if (nextCap >= m_Desc.MaxCapacityBytes) {
+            if (nextCap >= effBudget) {
                 m_LastDiagnostic = "UNIFIED_ARENA_BUDGET_EXCEEDED: max GPU arena capacity reached.";
                 return false;
             }
-            nextCap = std::min(m_Desc.MaxCapacityBytes, std::max(nextCap * 2ull, m_HighWaterBytes + alignedReq));
+            nextCap = std::min(effBudget, std::max(nextCap * 2ull, m_HighWaterBytes + alignedReq));
         }
 
         RHI::RHIBuffer newBuffer;
@@ -312,11 +444,29 @@ namespace Axle {
         return true;
     }
 
-    bool UnifiedGeometryArena::AllocateRange(uint64_t alignedSize, uint64_t& outOffset, RHI::RHICommandBuffer* activeCmd) {
+    bool UnifiedGeometryArena::AllocateRange(uint64_t alignedSize,
+                                             MemoryDomain domain,
+                                             uint64_t& outOffset,
+                                             RHI::RHICommandBuffer* activeCmd) {
         if (alignedSize == 0ull) {
             outOffset = 0ull;
             return true;
         }
+        if (!CheckDeviceBudget(alignedSize)) {
+            m_LastDiagnostic = "UNIFIED_ARENA_BUDGET_EXCEEDED: GPU device VRAM budget reached.";
+            return false;
+        }
+
+        auto creditDomain = [&]() {
+            m_UsedBytes += alignedSize;
+            switch (domain) {
+            case MemoryDomain::Fallback:  m_FallbackUsedBytes += alignedSize; break;
+            case MemoryDomain::Meshlet:   m_MeshletUsedBytes += alignedSize; break;
+            case MemoryDomain::Hierarchy: m_HierarchyUsedBytes += alignedSize; break;
+            case MemoryDomain::Raw:       m_RawUsedBytes += alignedSize; break;
+            }
+        };
+
         for (size_t i = 0; i < m_FreeBlocks.size(); ++i) {
             if (m_FreeBlocks[i].Size >= alignedSize) {
                 outOffset = m_FreeBlocks[i].Offset;
@@ -326,7 +476,7 @@ namespace Axle {
                     m_FreeBlocks[i].Offset += alignedSize;
                     m_FreeBlocks[i].Size -= alignedSize;
                 }
-                m_UsedBytes += alignedSize;
+                creditDomain();
                 return true;
             }
         }
@@ -335,8 +485,21 @@ namespace Axle {
         }
         outOffset = m_HighWaterBytes;
         m_HighWaterBytes += alignedSize;
-        m_UsedBytes += alignedSize;
+        creditDomain();
         return true;
+    }
+
+    void UnifiedGeometryArena::RollbackRange(uint64_t offset, uint64_t alignedSize, MemoryDomain domain) {
+        if (alignedSize == 0ull) return;
+        InsertFreeBlock(offset, alignedSize);
+        m_UsedBytes = (m_UsedBytes >= alignedSize) ? (m_UsedBytes - alignedSize) : 0ull;
+        auto dec = [&](uint64_t& c) { c = (c >= alignedSize) ? (c - alignedSize) : 0ull; };
+        switch (domain) {
+        case MemoryDomain::Fallback:  dec(m_FallbackUsedBytes); break;
+        case MemoryDomain::Meshlet:   dec(m_MeshletUsedBytes); break;
+        case MemoryDomain::Hierarchy: dec(m_HierarchyUsedBytes); break;
+        case MemoryDomain::Raw:       dec(m_RawUsedBytes); break;
+        }
     }
 
     bool UnifiedGeometryArena::SuballocateAndUploadRaw(const void* data,
@@ -349,23 +512,36 @@ namespace Axle {
         ReclaimCompletedAllocations();
 
         const uint64_t alignedSize = AlignUp64(sizeBytes);
+        if (!CheckDeviceBudget(alignedSize)) {
+            ++m_BudgetRejectionCount;
+            m_LastDiagnostic = "UNIFIED_ARENA_BUDGET_EXCEEDED: GPU device VRAM budget exceeded for raw upload.";
+            return false;
+        }
+        if (!CheckStagingBudget(alignedSize)) {
+            ++m_BudgetRejectionCount;
+            m_LastDiagnostic = "UNIFIED_ARENA_STAGING_BUDGET_EXCEEDED: staging budget exceeded for raw upload.";
+            return false;
+        }
+
         uint64_t offset = 0ull;
-        if (!AllocateRange(alignedSize, offset, activeCmd)) {
+        if (!AllocateRange(alignedSize, MemoryDomain::Raw, offset, activeCmd)) {
+            ++m_BudgetRejectionCount;
             return false;
         }
 
         UploadCommandSlot* immSlot = nullptr;
         RHI::RHICommandBuffer* cmd = activeCmd ? activeCmd : BeginImmediateUpload(immSlot);
         if (!cmd) {
-            InsertFreeBlock(offset, alignedSize);
-            m_UsedBytes = (m_UsedBytes >= alignedSize) ? (m_UsedBytes - alignedSize) : 0ull;
+            RollbackRange(offset, alignedSize, MemoryDomain::Raw);
+            ++m_FailedUploadCount;
             return false;
         }
 
+        const size_t stagingCountBefore = m_StagingAllocations.size();
         RHI::RHIBuffer* staging = AcquireStagingBuffer(sizeBytes, data, true, {});
         if (!staging) {
-            InsertFreeBlock(offset, alignedSize);
-            m_UsedBytes = (m_UsedBytes >= alignedSize) ? (m_UsedBytes - alignedSize) : 0ull;
+            RollbackRange(offset, alignedSize, MemoryDomain::Raw);
+            ++m_BudgetRejectionCount;
             return false;
         }
 
@@ -374,6 +550,11 @@ namespace Axle {
         cmd->CopyBuffer(*m_Buffer.GetNative(), offset, *staging->GetNative(), 0ull, sizeBytes);
 
         if (!activeCmd && !FinishImmediateUpload(immSlot)) {
+            if (m_StagingAllocations.size() > stagingCountBefore) {
+                m_StagingAllocations.resize(stagingCountBefore);
+            }
+            RollbackRange(offset, alignedSize, MemoryDomain::Raw);
+            ++m_FailedUploadCount;
             return false;
         }
 
@@ -381,25 +562,20 @@ namespace Axle {
         return true;
     }
 
-    ArenaGeometryHandle UnifiedGeometryArena::AdmitMeshView(const std::shared_ptr<const RHI::RHIMeshView>& meshView,
-                                                            RHI::RHICommandBuffer* activeCmd) {
-        ArenaGeometryHandle invalid{};
-        if (!EnsureDeviceEpoch() || !meshView || !meshView->IsValid() ||
+    bool UnifiedGeometryArena::UploadFallbackInternal(const std::shared_ptr<const RHI::RHIMeshView>& meshView,
+                                                      RHI::RHICommandBuffer* activeCmd,
+                                                      bool simulateFailure,
+                                                      ArenaGeometryHandle& outHandle,
+                                                      uint64_t& outStagingBytes,
+                                                      GeometryAdmissionStatus& outFailStatus,
+                                                      std::string& outFailReason) {
+        outHandle = {};
+        outStagingBytes = 0ull;
+        if (!meshView || !meshView->IsValid() ||
             !meshView->GetVertexBufferNative() || !meshView->GetIndexBufferNative()) {
-            return invalid;
-        }
-
-        ReclaimCompletedAllocations();
-
-        const MeshCacheKey key{
-            meshView->GetGeometryGeneration(),
-            meshView->GetVertexHandle().Slot,
-            meshView->GetIndexHandle().Slot
-        };
-        if (const auto it = m_CachedMeshes.find(key); it != m_CachedMeshes.end()) {
-            if (it->second.DeviceEpoch == m_DeviceEpoch && it->second.Valid) {
-                return it->second;
-            }
+            outFailStatus = GeometryAdmissionStatus::RejectedInvalidFallback;
+            outFailReason = "Invalid or empty fallback RHIMeshView.";
+            return false;
         }
 
         const uint32_t vCount = meshView->GetTotalVertexCount();
@@ -408,27 +584,60 @@ namespace Axle {
         const uint64_t iBytes = static_cast<uint64_t>(iCount) * sizeof(uint32_t);
         const uint64_t lodRecBytes = sizeof(GPUGeometryLODRecord);
         if (vBytes == 0ull || iBytes == 0ull) {
-            return invalid;
+            outFailStatus = GeometryAdmissionStatus::RejectedInvalidFallback;
+            outFailReason = "Fallback mesh view has zero vertices or indices.";
+            return false;
         }
 
         const uint64_t vAligned = AlignUp64(vBytes);
         const uint64_t iAligned = AlignUp64(iBytes);
         const uint64_t lAligned = AlignUp64(lodRecBytes);
+        const uint64_t totalDeviceAligned = vAligned + iAligned + lAligned;
+        const uint64_t stagingNeeded = lAligned;
+
+        if (!CheckDeviceBudget(totalDeviceAligned)) {
+            ++m_BudgetRejectionCount;
+            outFailStatus = GeometryAdmissionStatus::RejectedDeviceBudgetExceeded;
+            outFailReason = "Device VRAM budget exceeded before fallback upload.";
+            m_LastDiagnostic = "UNIFIED_ARENA_BUDGET_EXCEEDED: " + outFailReason;
+            return false;
+        }
+        if (!CheckStagingBudget(stagingNeeded)) {
+            ++m_BudgetRejectionCount;
+            outFailStatus = GeometryAdmissionStatus::RejectedStagingBudgetExceeded;
+            outFailReason = "Staging memory domain budget exceeded before fallback upload.";
+            m_LastDiagnostic = "UNIFIED_ARENA_STAGING_BUDGET_EXCEEDED: " + outFailReason;
+            return false;
+        }
+        if (simulateFailure) {
+            ++m_FailedUploadCount;
+            outFailStatus = GeometryAdmissionStatus::RejectedUploadFailed;
+            outFailReason = "Fallback geometry upload failed (simulated failure).";
+            m_LastDiagnostic = "UNIFIED_ARENA_UPLOAD_FAILED: " + outFailReason;
+            return false;
+        }
 
         uint64_t vOff = 0ull, iOff = 0ull, lOff = 0ull;
-        if (!AllocateRange(vAligned, vOff, activeCmd)) {
-            return invalid;
+        if (!AllocateRange(vAligned, MemoryDomain::Fallback, vOff, activeCmd)) {
+            ++m_BudgetRejectionCount;
+            outFailStatus = GeometryAdmissionStatus::RejectedDeviceBudgetExceeded;
+            outFailReason = "Failed allocating fallback vertex range.";
+            return false;
         }
-        if (!AllocateRange(iAligned, iOff, activeCmd)) {
-            InsertFreeBlock(vOff, vAligned);
-            m_UsedBytes -= vAligned;
-            return invalid;
+        if (!AllocateRange(iAligned, MemoryDomain::Fallback, iOff, activeCmd)) {
+            RollbackRange(vOff, vAligned, MemoryDomain::Fallback);
+            ++m_BudgetRejectionCount;
+            outFailStatus = GeometryAdmissionStatus::RejectedDeviceBudgetExceeded;
+            outFailReason = "Failed allocating fallback index range.";
+            return false;
         }
-        if (!AllocateRange(lAligned, lOff, activeCmd)) {
-            InsertFreeBlock(vOff, vAligned);
-            InsertFreeBlock(iOff, iAligned);
-            m_UsedBytes -= (vAligned + iAligned);
-            return invalid;
+        if (!AllocateRange(lAligned, MemoryDomain::Fallback, lOff, activeCmd)) {
+            RollbackRange(vOff, vAligned, MemoryDomain::Fallback);
+            RollbackRange(iOff, iAligned, MemoryDomain::Fallback);
+            ++m_BudgetRejectionCount;
+            outFailStatus = GeometryAdmissionStatus::RejectedDeviceBudgetExceeded;
+            outFailReason = "Failed allocating fallback LOD descriptor range.";
+            return false;
         }
 
         const int32_t baseVertex = static_cast<int32_t>(vOff / sizeof(RHI::RHIVertex3D));
@@ -456,23 +665,29 @@ namespace Axle {
             }
         }
 
+        const size_t stagingCountBefore = m_StagingAllocations.size();
         RHI::RHIBuffer* stagingLOD = AcquireStagingBuffer(sizeof(lodRecord), &lodRecord, true, {});
         if (!stagingLOD) {
-            InsertFreeBlock(vOff, vAligned);
-            InsertFreeBlock(iOff, iAligned);
-            InsertFreeBlock(lOff, lAligned);
-            m_UsedBytes = (m_UsedBytes >= (vAligned + iAligned + lAligned)) ? (m_UsedBytes - (vAligned + iAligned + lAligned)) : 0ull;
-            return invalid;
+            RollbackRange(vOff, vAligned, MemoryDomain::Fallback);
+            RollbackRange(iOff, iAligned, MemoryDomain::Fallback);
+            RollbackRange(lOff, lAligned, MemoryDomain::Fallback);
+            ++m_BudgetRejectionCount;
+            outFailStatus = GeometryAdmissionStatus::RejectedStagingBudgetExceeded;
+            outFailReason = "Failed acquiring HostUpload staging buffer for LOD descriptor.";
+            return false;
         }
 
         UploadCommandSlot* immSlot = nullptr;
         RHI::RHICommandBuffer* cmd = activeCmd ? activeCmd : BeginImmediateUpload(immSlot);
         if (!cmd) {
-            InsertFreeBlock(vOff, vAligned);
-            InsertFreeBlock(iOff, iAligned);
-            InsertFreeBlock(lOff, lAligned);
-            m_UsedBytes = (m_UsedBytes >= (vAligned + iAligned + lAligned)) ? (m_UsedBytes - (vAligned + iAligned + lAligned)) : 0ull;
-            return invalid;
+            m_StagingAllocations.resize(stagingCountBefore);
+            RollbackRange(vOff, vAligned, MemoryDomain::Fallback);
+            RollbackRange(iOff, iAligned, MemoryDomain::Fallback);
+            RollbackRange(lOff, lAligned, MemoryDomain::Fallback);
+            ++m_FailedUploadCount;
+            outFailStatus = GeometryAdmissionStatus::RejectedUploadFailed;
+            outFailReason = "Failed starting command buffer for fallback upload.";
+            return false;
         }
 
         cmd->KeepAlive(meshView->AcquireVertexLease());
@@ -497,25 +712,381 @@ namespace Axle {
             RHI::RHIPipelineStage::IndexInput);
 
         if (!activeCmd && !FinishImmediateUpload(immSlot)) {
+            m_StagingAllocations.resize(stagingCountBefore);
+            RollbackRange(vOff, vAligned, MemoryDomain::Fallback);
+            RollbackRange(iOff, iAligned, MemoryDomain::Fallback);
+            RollbackRange(lOff, lAligned, MemoryDomain::Fallback);
+            ++m_FailedUploadCount;
+            outFailStatus = GeometryAdmissionStatus::RejectedUploadFailed;
+            outFailReason = "Immediate GPU submission failed during fallback upload.";
+            return false;
+        }
+
+        outHandle.GeometryGeneration = meshView->GetGeometryGeneration();
+        outHandle.DeviceEpoch = m_DeviceEpoch;
+        outHandle.ArenaGeneration = m_ArenaGeneration;
+        outHandle.VertexByteOffset = vOff;
+        outHandle.VertexByteSize = vBytes;
+        outHandle.IndexByteOffset = iOff;
+        outHandle.IndexByteSize = iBytes;
+        outHandle.LODRecordByteOffset = lOff;
+        outHandle.LODRecordByteSize = sizeof(lodRecord);
+        outHandle.VertexCount = vCount;
+        outHandle.IndexCount = iCount;
+        outHandle.LODCount = lodCount;
+        outHandle.BaseVertex = baseVertex;
+        outHandle.BaseIndex = baseIndex;
+        outHandle.Valid = true;
+        outStagingBytes = stagingLOD->GetSize();
+        return true;
+    }
+
+    bool UnifiedGeometryArena::UploadOptionalInternal(const ArenaGeometryHandle& fallbackHandle,
+                                                      const StaticMeshletData& meshlets,
+                                                      const void* hierarchyData,
+                                                      uint64_t hierarchyBytes,
+                                                      RHI::RHICommandBuffer* activeCmd,
+                                                      bool simulateFailure,
+                                                      ArenaGeometryHandle& inOutHandle,
+                                                      uint64_t& outStagingBytes,
+                                                      GeometryAdmissionStatus& outFailStatus,
+                                                      std::string& outFailReason) {
+        outStagingBytes = 0ull;
+        std::string valErr;
+        if (!StaticMeshletBuilder::Validate(meshlets, nullptr, &valErr)) {
+            outFailStatus = GeometryAdmissionStatus::FallbackOnlyMeshletInvalid;
+            outFailReason = "Meshlet data failed validation: " + valErr;
+            return false;
+        }
+        if (meshlets.SourceVertexCount > fallbackHandle.VertexCount) {
+            outFailStatus = GeometryAdmissionStatus::FallbackOnlyMeshletInvalid;
+            outFailReason = "Meshlet source vertex count exceeds resident fallback vertex count.";
+            return false;
+        }
+
+        std::vector<uint32_t> expandedIndices;
+        meshlets.BuildExpandedIndices(expandedIndices);
+        if (expandedIndices.empty()) {
+            outFailStatus = GeometryAdmissionStatus::FallbackOnlyMeshletInvalid;
+            outFailReason = "Meshlet expanded index array is empty.";
+            return false;
+        }
+
+        const uint64_t descBytes = static_cast<uint64_t>(meshlets.Meshlets.size()) * sizeof(GPUMeshletDescriptor);
+        const uint64_t idxBytes = static_cast<uint64_t>(expandedIndices.size()) * sizeof(uint32_t);
+        const uint64_t hierBytes = (hierarchyData && hierarchyBytes > 0ull) ? hierarchyBytes : 0ull;
+
+        const uint64_t descAligned = AlignUp64(descBytes);
+        const uint64_t idxAligned = AlignUp64(idxBytes);
+        const uint64_t hierAligned = AlignUp64(hierBytes);
+        const uint64_t optDeviceAligned = descAligned + idxAligned + hierAligned;
+        const uint64_t optStagingAligned = descAligned + idxAligned + hierAligned;
+
+        if (!CheckDeviceBudget(optDeviceAligned)) {
+            ++m_BudgetRejectionCount;
+            outFailStatus = GeometryAdmissionStatus::FallbackOnlyMeshletBudgetExceeded;
+            outFailReason = "Device VRAM budget exceeded for optional meshlet/hierarchy product; using indexed fallback.";
+            m_LastDiagnostic = "UNIFIED_ARENA_BUDGET_EXCEEDED: " + outFailReason;
+            return false;
+        }
+        if (m_Desc.OptionalProductBudgetBytes > 0ull &&
+            (m_MeshletUsedBytes + m_HierarchyUsedBytes + optDeviceAligned > m_Desc.OptionalProductBudgetBytes)) {
+            ++m_BudgetRejectionCount;
+            outFailStatus = GeometryAdmissionStatus::FallbackOnlyOptionalBudgetExceeded;
+            outFailReason = "Optional geometry budget exceeded for meshlet/hierarchy product; using indexed fallback.";
+            m_LastDiagnostic = "UNIFIED_ARENA_OPTIONAL_BUDGET_EXCEEDED: " + outFailReason;
+            return false;
+        }
+        if (!CheckStagingBudget(optStagingAligned)) {
+            ++m_BudgetRejectionCount;
+            outFailStatus = GeometryAdmissionStatus::FallbackOnlyStagingBudgetExceeded;
+            outFailReason = "Staging memory domain budget exceeded for optional meshlet upload; using indexed fallback.";
+            m_LastDiagnostic = "UNIFIED_ARENA_STAGING_BUDGET_EXCEEDED: " + outFailReason;
+            return false;
+        }
+        if (simulateFailure) {
+            ++m_FailedUploadCount;
+            outFailStatus = GeometryAdmissionStatus::FallbackOnlyUploadFailed;
+            outFailReason = "Optional meshlet upload failed (simulated failure); retained indexed fallback.";
+            m_LastDiagnostic = "UNIFIED_ARENA_OPTIONAL_UPLOAD_FAILED: " + outFailReason;
+            return false;
+        }
+
+        uint64_t descOff = 0ull, idxOff = 0ull, hierOff = 0ull;
+        if (!AllocateRange(descAligned, MemoryDomain::Meshlet, descOff, activeCmd)) {
+            ++m_BudgetRejectionCount;
+            outFailStatus = GeometryAdmissionStatus::FallbackOnlyMeshletBudgetExceeded;
+            outFailReason = "Failed allocating meshlet descriptor range.";
+            return false;
+        }
+        if (!AllocateRange(idxAligned, MemoryDomain::Meshlet, idxOff, activeCmd)) {
+            RollbackRange(descOff, descAligned, MemoryDomain::Meshlet);
+            ++m_BudgetRejectionCount;
+            outFailStatus = GeometryAdmissionStatus::FallbackOnlyMeshletBudgetExceeded;
+            outFailReason = "Failed allocating meshlet expanded index range.";
+            return false;
+        }
+        if (hierAligned > 0ull && !AllocateRange(hierAligned, MemoryDomain::Hierarchy, hierOff, activeCmd)) {
+            RollbackRange(descOff, descAligned, MemoryDomain::Meshlet);
+            RollbackRange(idxOff, idxAligned, MemoryDomain::Meshlet);
+            ++m_BudgetRejectionCount;
+            outFailStatus = GeometryAdmissionStatus::FallbackOnlyOptionalBudgetExceeded;
+            outFailReason = "Failed allocating hierarchy payload range.";
+            return false;
+        }
+
+        const uint32_t expBaseIndex = static_cast<uint32_t>(idxOff / sizeof(uint32_t));
+        std::vector<GPUMeshletDescriptor> gpuDescs;
+        gpuDescs.reserve(meshlets.Meshlets.size());
+        for (const auto& m : meshlets.Meshlets) {
+            GPUMeshletDescriptor gd{};
+            gd.BoundingSphere = glm::vec4(m.BoundingSphereCenter, m.BoundingSphereRadius);
+            gd.ConeApexAndCutoff = glm::vec4(m.ConeApex, m.ConeCutoff);
+            const uint32_t gpuFlags = ((m.Flags & kStaticMeshletFlagConeCullable) != 0u) ? kGPUMeshletFlagConeCullable : 0u;
+            float flagFloat = 0.0f;
+            std::memcpy(&flagFloat, &gpuFlags, sizeof(flagFloat));
+            gd.ConeAxisAndFlags = glm::vec4(m.ConeAxis, flagFloat);
+            gd.IndexRangeAndMeta = glm::uvec4(
+                expBaseIndex + m.TriangleOffset,
+                m.TriangleCount * 3u,
+                static_cast<uint32_t>(fallbackHandle.BaseVertex),
+                m.MaterialSlot);
+            gpuDescs.push_back(gd);
+        }
+
+        const size_t stagingCountBefore = m_StagingAllocations.size();
+        auto rollbackAll = [&]() {
+            m_StagingAllocations.resize(stagingCountBefore);
+            RollbackRange(descOff, descAligned, MemoryDomain::Meshlet);
+            RollbackRange(idxOff, idxAligned, MemoryDomain::Meshlet);
+            if (hierAligned > 0ull) RollbackRange(hierOff, hierAligned, MemoryDomain::Hierarchy);
+        };
+
+        RHI::RHIBuffer* stDesc = AcquireStagingBuffer(descBytes, gpuDescs.data(), true, {});
+        RHI::RHIBuffer* stIdx = stDesc ? AcquireStagingBuffer(idxBytes, expandedIndices.data(), true, {}) : nullptr;
+        RHI::RHIBuffer* stHier = (stIdx && hierBytes > 0ull)
+            ? AcquireStagingBuffer(hierBytes, hierarchyData, true, {})
+            : nullptr;
+        if (!stDesc || !stIdx || (hierBytes > 0ull && !stHier)) {
+            rollbackAll();
+            ++m_BudgetRejectionCount;
+            outFailStatus = GeometryAdmissionStatus::FallbackOnlyStagingBudgetExceeded;
+            outFailReason = "Failed acquiring staging buffers within StagingBudgetBytes for optional meshlets.";
+            return false;
+        }
+
+        UploadCommandSlot* immSlot = nullptr;
+        RHI::RHICommandBuffer* cmd = activeCmd ? activeCmd : BeginImmediateUpload(immSlot);
+        if (!cmd) {
+            rollbackAll();
+            ++m_FailedUploadCount;
+            outFailStatus = GeometryAdmissionStatus::FallbackOnlyUploadFailed;
+            outFailReason = "Failed beginning command buffer for optional meshlets.";
+            return false;
+        }
+
+        cmd->KeepAlive(m_Buffer.AcquireLease());
+        cmd->KeepAlive(stDesc->AcquireLease());
+        cmd->KeepAlive(stIdx->AcquireLease());
+        cmd->CopyBuffer(*m_Buffer.GetNative(), descOff, *stDesc->GetNative(), 0ull, descBytes);
+        cmd->CopyBuffer(*m_Buffer.GetNative(), idxOff, *stIdx->GetNative(), 0ull, idxBytes);
+        if (stHier) {
+            cmd->KeepAlive(stHier->AcquireLease());
+            cmd->CopyBuffer(*m_Buffer.GetNative(), hierOff, *stHier->GetNative(), 0ull, hierBytes);
+        }
+
+        if (!activeCmd && !FinishImmediateUpload(immSlot)) {
+            rollbackAll();
+            ++m_FailedUploadCount;
+            outFailStatus = GeometryAdmissionStatus::FallbackOnlyUploadFailed;
+            outFailReason = "Immediate GPU submission failed during optional meshlet upload.";
+            return false;
+        }
+
+        inOutHandle.MeshletDescByteOffset = descOff;
+        inOutHandle.MeshletDescByteSize = descBytes;
+        inOutHandle.MeshletIndexByteOffset = idxOff;
+        inOutHandle.MeshletIndexByteSize = idxBytes;
+        inOutHandle.HierarchyByteOffset = hierOff;
+        inOutHandle.HierarchyByteSize = hierBytes;
+        inOutHandle.MeshletCount = static_cast<uint32_t>(meshlets.Meshlets.size());
+        inOutHandle.MeshletExpandedIndexCount = static_cast<uint32_t>(expandedIndices.size());
+        inOutHandle.HasMeshlets = true;
+
+        outStagingBytes = stDesc->GetSize() + stIdx->GetSize() + (stHier ? stHier->GetSize() : 0ull);
+        return true;
+    }
+
+    ArenaGeometryHandle UnifiedGeometryArena::AdmitAssetGeneration(const AssetGeometryAdmissionRequest& request,
+                                                                   RHI::RHICommandBuffer* activeCmd,
+                                                                   AssetAdmissionReport* outReport) {
+        ArenaGeometryHandle invalid{};
+        AssetAdmissionReport report{};
+        report.AssetKey = request.AssetKey;
+        report.AssetName = request.AssetName;
+
+        auto finish = [&](const ArenaGeometryHandle& h) -> ArenaGeometryHandle {
+            if (request.AssetKey != 0ull) {
+                auto it = m_ActiveAssets.find(request.AssetKey);
+                if (it != m_ActiveAssets.end() && it->second.Handle.Valid) {
+                    it->second.Report = report;
+                }
+            }
+            if (outReport) *outReport = report;
+            return h;
+        };
+
+        if (!EnsureDeviceEpoch()) {
+            report.Status = GeometryAdmissionStatus::RejectedUploadFailed;
+            report.Reason = "UnifiedGeometryArena device epoch unavailable.";
+            return finish(invalid);
+        }
+        ReclaimCompletedAllocations();
+
+        if (!request.FallbackMeshView || !request.FallbackMeshView->IsValid() ||
+            !request.FallbackMeshView->GetVertexBufferNative() ||
+            !request.FallbackMeshView->GetIndexBufferNative()) {
+            report.Status = GeometryAdmissionStatus::RejectedInvalidFallback;
+            report.Reason = "Invalid or unready FallbackMeshView.";
+            return finish(invalid);
+        }
+
+        const MeshCacheKey reqKey = MakeCacheKey(*request.FallbackMeshView);
+        const auto activeIt = (request.AssetKey != 0ull) ? m_ActiveAssets.find(request.AssetKey) : m_ActiveAssets.end();
+        const bool hasPrev = (activeIt != m_ActiveAssets.end() &&
+                              activeIt->second.Handle.Valid &&
+                              activeIt->second.Handle.DeviceEpoch == m_DeviceEpoch);
+        const bool sameFallbackGen = hasPrev && (activeIt->second.CacheKey == reqKey);
+
+        ArenaGeometryHandle activeHandle{};
+        uint64_t fbStaging = 0ull;
+        bool uploadedNewFallback = false;
+
+        if (sameFallbackGen) {
+            activeHandle = activeIt->second.Handle;
+            if (activeHandle.HasMeshlets) {
+                RetireHandleBlocks(activeHandle, request.PreviousInFlightToken, false, true);
+                activeHandle.MeshletDescByteOffset = 0ull;
+                activeHandle.MeshletDescByteSize = 0ull;
+                activeHandle.MeshletIndexByteOffset = 0ull;
+                activeHandle.MeshletIndexByteSize = 0ull;
+                activeHandle.HierarchyByteOffset = 0ull;
+                activeHandle.HierarchyByteSize = 0ull;
+                activeHandle.MeshletCount = 0u;
+                activeHandle.MeshletExpandedIndexCount = 0u;
+                activeHandle.HasMeshlets = false;
+            }
+        } else {
+            GeometryAdmissionStatus fbFailStatus = GeometryAdmissionStatus::RejectedUploadFailed;
+            std::string fbFailReason;
+            if (!UploadFallbackInternal(request.FallbackMeshView,
+                                        activeCmd,
+                                        request.SimulateFallbackUploadFailure,
+                                        activeHandle,
+                                        fbStaging,
+                                        fbFailStatus,
+                                        fbFailReason)) {
+                report.Status = fbFailStatus;
+                report.AcceptedNewGeneration = false;
+                report.Reason = fbFailReason;
+                if (hasPrev) {
+                    const auto& prevH = activeIt->second.Handle;
+                    report.FallbackResident = true;
+                    report.MeshletsResident = prevH.HasMeshlets;
+                    report.RetainedPreviousGeneration = true;
+                    report.ActiveGeometryGeneration = prevH.GeometryGeneration;
+                    report.FallbackBytes = AlignUp64(prevH.VertexByteSize) + AlignUp64(prevH.IndexByteSize) + AlignUp64(prevH.LODRecordByteSize);
+                    report.MeshletBytes = AlignUp64(prevH.MeshletDescByteSize) + AlignUp64(prevH.MeshletIndexByteSize);
+                    report.HierarchyBytes = AlignUp64(prevH.HierarchyByteSize);
+                    return finish(prevH);
+                }
+                return finish(invalid);
+            }
+            activeHandle.AssetKey = request.AssetKey;
+            uploadedNewFallback = true;
+        }
+
+        // Preflighted indexed fallback is now resident; safely retire previous asset generation if replaced.
+        if (hasPrev && uploadedNewFallback) {
+            const MeshCacheKey prevKey = activeIt->second.CacheKey;
+            const ArenaGeometryHandle prevHandle = activeIt->second.Handle;
+            RetireHandleBlocks(prevHandle, request.PreviousInFlightToken, true, true);
+            m_CachedMeshes.erase(prevKey);
+        }
+
+        uint64_t optStaging = 0ull;
+        if (request.OptionalMeshlets && !request.OptionalMeshlets->Empty()) {
+            GeometryAdmissionStatus optFailStatus = GeometryAdmissionStatus::FallbackOnlyUploadFailed;
+            std::string optFailReason;
+            if (UploadOptionalInternal(activeHandle,
+                                       *request.OptionalMeshlets,
+                                       request.OptionalHierarchyData,
+                                       request.OptionalHierarchyBytes,
+                                       activeCmd,
+                                       request.SimulateOptionalUploadFailure,
+                                       activeHandle,
+                                       optStaging,
+                                       optFailStatus,
+                                       optFailReason)) {
+                report.Status = GeometryAdmissionStatus::AdmittedFallbackAndMeshlets;
+                report.Reason = "Admitted indexed fallback and flat meshlet product.";
+            } else {
+                report.Status = optFailStatus;
+                report.Reason = optFailReason;
+            }
+        } else if (request.OptionalMeshlets && request.OptionalMeshlets->Empty()) {
+            report.Status = GeometryAdmissionStatus::FallbackOnlyMeshletInvalid;
+            report.Reason = "Optional meshlet payload is empty; routed to indexed discrete LOD fallback.";
+        } else {
+            report.Status = GeometryAdmissionStatus::FallbackOnlyNoMeshletsProvided;
+            report.Reason = "No meshlet payload supplied; admitted indexed discrete LOD fallback.";
+        }
+
+        report.AcceptedNewGeneration = true;
+        report.FallbackResident = true;
+        report.MeshletsResident = activeHandle.HasMeshlets;
+        report.RetainedPreviousGeneration = false;
+        report.ActiveGeometryGeneration = activeHandle.GeometryGeneration;
+        report.FallbackBytes = AlignUp64(activeHandle.VertexByteSize) + AlignUp64(activeHandle.IndexByteSize) + AlignUp64(activeHandle.LODRecordByteSize);
+        report.MeshletBytes = AlignUp64(activeHandle.MeshletDescByteSize) + AlignUp64(activeHandle.MeshletIndexByteSize);
+        report.HierarchyBytes = AlignUp64(activeHandle.HierarchyByteSize);
+        report.StagingBytes = fbStaging + optStaging;
+
+        m_CachedMeshes[reqKey] = activeHandle;
+        if (request.AssetKey != 0ull) {
+            ActiveAssetRecord rec{};
+            rec.CacheKey = reqKey;
+            rec.Handle = activeHandle;
+            rec.Report = report;
+            m_ActiveAssets[request.AssetKey] = std::move(rec);
+        }
+        return finish(activeHandle);
+    }
+
+    ArenaGeometryHandle UnifiedGeometryArena::AdmitMeshView(const std::shared_ptr<const RHI::RHIMeshView>& meshView,
+                                                            RHI::RHICommandBuffer* activeCmd) {
+        ArenaGeometryHandle invalid{};
+        if (!EnsureDeviceEpoch() || !meshView || !meshView->IsValid() ||
+            !meshView->GetVertexBufferNative() || !meshView->GetIndexBufferNative()) {
             return invalid;
         }
 
+        ReclaimCompletedAllocations();
+
+        const MeshCacheKey key = MakeCacheKey(*meshView);
+        if (const auto it = m_CachedMeshes.find(key); it != m_CachedMeshes.end()) {
+            if (it->second.DeviceEpoch == m_DeviceEpoch && it->second.Valid) {
+                return it->second;
+            }
+        }
+
         ArenaGeometryHandle handle{};
-        handle.GeometryGeneration = meshView->GetGeometryGeneration();
-        handle.DeviceEpoch = m_DeviceEpoch;
-        handle.ArenaGeneration = m_ArenaGeneration;
-        handle.VertexByteOffset = vOff;
-        handle.VertexByteSize = vBytes;
-        handle.IndexByteOffset = iOff;
-        handle.IndexByteSize = iBytes;
-        handle.LODRecordByteOffset = lOff;
-        handle.LODRecordByteSize = sizeof(lodRecord);
-        handle.VertexCount = vCount;
-        handle.IndexCount = iCount;
-        handle.LODCount = lodCount;
-        handle.BaseVertex = baseVertex;
-        handle.BaseIndex = baseIndex;
-        handle.Valid = true;
+        uint64_t stagingBytes = 0ull;
+        GeometryAdmissionStatus failStatus{};
+        std::string failReason;
+        if (!UploadFallbackInternal(meshView, activeCmd, false, handle, stagingBytes, failStatus, failReason)) {
+            return invalid;
+        }
 
         m_CachedMeshes[key] = handle;
         return handle;
@@ -523,13 +1094,33 @@ namespace Axle {
 
     bool UnifiedGeometryArena::IsMeshViewAdmitted(const std::shared_ptr<const RHI::RHIMeshView>& meshView) const {
         if (!IsValid() || !meshView || !meshView->IsValid()) return false;
-        const MeshCacheKey key{
-            meshView->GetGeometryGeneration(),
-            meshView->GetVertexHandle().Slot,
-            meshView->GetIndexHandle().Slot
-        };
+        const MeshCacheKey key = MakeCacheKey(*meshView);
         const auto it = m_CachedMeshes.find(key);
         return it != m_CachedMeshes.end() && it->second.DeviceEpoch == m_DeviceEpoch && it->second.Valid;
+    }
+
+    void UnifiedGeometryArena::RetireAsset(uint64_t assetKey, RHI::RHICompletionToken inFlightToken) {
+        const auto it = m_ActiveAssets.find(assetKey);
+        if (it == m_ActiveAssets.end()) return;
+        RetireHandleBlocks(it->second.Handle, inFlightToken, true, true);
+        m_CachedMeshes.erase(it->second.CacheKey);
+        m_ActiveAssets.erase(it);
+        ReclaimCompletedAllocations();
+    }
+
+    std::optional<AssetAdmissionReport> UnifiedGeometryArena::FindAssetReport(uint64_t assetKey) const {
+        const auto it = m_ActiveAssets.find(assetKey);
+        if (it == m_ActiveAssets.end()) return std::nullopt;
+        return it->second.Report;
+    }
+
+    std::vector<AssetAdmissionReport> UnifiedGeometryArena::GetAllAssetReports() const {
+        std::vector<AssetAdmissionReport> out;
+        out.reserve(m_ActiveAssets.size());
+        for (const auto& [k, rec] : m_ActiveAssets) {
+            out.push_back(rec.Report);
+        }
+        return out;
     }
 
     bool UnifiedGeometryArena::BindVertexAndIndexBuffers(RHI::RHICommandBuffer& commands) const {
@@ -556,6 +1147,9 @@ namespace Axle {
     UnifiedGeometryArenaStats UnifiedGeometryArena::GetStats() const {
         UnifiedGeometryArenaStats stats{};
         stats.CapacityBytes = m_CapacityBytes;
+        stats.DeviceBudgetBytes = GetEffectiveDeviceBudgetBytes();
+        stats.OptionalProductBudgetBytes = m_Desc.OptionalProductBudgetBytes;
+        stats.StagingBudgetBytes = m_Desc.StagingBudgetBytes;
         stats.UsedBytes = m_UsedBytes;
         for (const auto& b : m_FreeBlocks) {
             stats.FreeBytes += b.Size;
@@ -563,13 +1157,25 @@ namespace Axle {
         if (m_CapacityBytes > m_HighWaterBytes) {
             stats.FreeBytes += (m_CapacityBytes - m_HighWaterBytes);
         }
+        stats.FallbackUsedBytes = m_FallbackUsedBytes;
+        stats.MeshletUsedBytes = m_MeshletUsedBytes;
+        stats.HierarchyUsedBytes = m_HierarchyUsedBytes;
+        stats.RawUsedBytes = m_RawUsedBytes;
+        stats.OverlappingRetiredBytes = m_OverlappingRetiredBytes;
         for (const auto& r : m_RetiredBlocks) {
             stats.RetiredPendingBytes += r.Size;
         }
-        for (const auto& st : m_StagingAllocations) {
-            stats.StagingUsedBytes += st.Buffer.GetSize();
-        }
+        stats.StagingUsedBytes = ComputeStagingUsedBytes();
+        stats.StagingPeakBytes = m_StagingPeakBytes;
         stats.LiveMeshCount = static_cast<uint32_t>(m_CachedMeshes.size());
+        for (const auto& [k, rec] : m_ActiveAssets) {
+            if (rec.Handle.Valid) {
+                if (rec.Handle.HasMeshlets) ++stats.AdmittedMeshletAssetCount;
+                else ++stats.FallbackOnlyAssetCount;
+            }
+        }
+        stats.BudgetRejectionCount = m_BudgetRejectionCount;
+        stats.FailedUploadCount = m_FailedUploadCount;
         stats.ArenaGeneration = m_ArenaGeneration;
         stats.GrowthCount = m_GrowthCount;
         stats.DeviceResetCount = m_DeviceResetCount;

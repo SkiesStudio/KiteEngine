@@ -2077,6 +2077,26 @@ foreach(backend dx12 vulkan)
     set_tests_properties(GPUIndirectCulling_${backend} PROPERTIES LABELS "renderer;gpu;m23;${backend}" RUN_SERIAL TRUE TIMEOUT 120)
 endforeach()
 
+add_executable(AxleFlatMeshletAndAdmissionTests EXCLUDE_FROM_ALL src/Test_FlatMeshletAndAdmission.cpp)
+target_link_libraries(AxleFlatMeshletAndAdmissionTests PRIVATE
+    Axle::SceneRendering Axle::Scene Axle::Cooker Axle::Asset Axle::Renderer Axle::RHI Axle::Core)
+target_compile_definitions(AxleFlatMeshletAndAdmissionTests PRIVATE AXLE_SHADER_DIR="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders")
+if(WIN32)
+    add_custom_command(TARGET AxleFlatMeshletAndAdmissionTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleFlatMeshletAndAdmissionTests>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleFlatMeshletAndAdmissionTests>/dxil.dll")
+endif()
+if(MSVC)
+    target_compile_options(AxleFlatMeshletAndAdmissionTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleFlatMeshletAndAdmissionTests)
+add_test(NAME FlatMeshletAdmissionCPU COMMAND $<TARGET_FILE:AxleFlatMeshletAndAdmissionTests> cpu)
+set_tests_properties(FlatMeshletAdmissionCPU PROPERTIES LABELS "asset;cooker;cpu;m23" TIMEOUT 60)
+foreach(backend dx12 vulkan)
+    add_test(NAME FlatMeshletAdmission_${backend} COMMAND $<TARGET_FILE:AxleFlatMeshletAndAdmissionTests> ${backend})
+    set_tests_properties(FlatMeshletAdmission_${backend} PROPERTIES LABELS "renderer;gpu;m23;${backend}" RUN_SERIAL TRUE TIMEOUT 120)
+endforeach()
+
 list(REMOVE_DUPLICATES AXLE_TEST_TARGETS)
 add_custom_target(AxleAllTests DEPENDS ${AXLE_TEST_TARGETS} AxleRHIFoundationTests AxleRHIResourceTests AxleRHIResourceViewTests AxleRHIErrorTests AxleRHIIndirectTests AxleRenderServiceTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleArchitectureStressTests)
 

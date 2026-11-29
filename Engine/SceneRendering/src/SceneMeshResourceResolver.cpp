@@ -38,6 +38,22 @@ namespace Axle {
                 : RHI::RHIMesh::CreateFromAxleMesh(source.Vertices, source.Indices, source.ColorPrimary, effectiveName));
     }
 
+    ArenaGeometryHandle AdmitAxleMeshSourceToArena(UnifiedGeometryArena& arena,
+                                                   uint64_t assetKey,
+                                                   const AxleMeshSource& source,
+                                                   const std::shared_ptr<const RHI::RHIMeshView>& meshView,
+                                                   RHI::RHICompletionToken prevToken,
+                                                   RHI::RHICommandBuffer* activeCmd,
+                                                   AssetAdmissionReport* outReport) {
+        AssetGeometryAdmissionRequest req{};
+        req.AssetKey = assetKey;
+        req.AssetName = source.Name;
+        req.FallbackMeshView = meshView;
+        req.OptionalMeshlets = source.DerivedMeshlets.Empty() ? nullptr : &source.DerivedMeshlets;
+        req.PreviousInFlightToken = prevToken;
+        return arena.AdmitAssetGeneration(req, activeCmd, outReport);
+    }
+
     bool ResolveMeshResources(MeshInstance3D& mesh, const BuiltinMeshResources* resources) {
         CanonicalizeMeshAssetIdentity(mesh, resources);
         const auto builtin = ParseBuiltinMesh(mesh.AssetPath);

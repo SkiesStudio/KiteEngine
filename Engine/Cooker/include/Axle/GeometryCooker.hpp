@@ -4,6 +4,7 @@
 #include <Axle/CryptoHash.hpp>
 #include <Axle/Project.hpp>
 #include <Axle/StaticMeshLOD.hpp>
+#include <Axle/StaticMeshlet.hpp>
 
 #include <cstdint>
 #include <string>
@@ -15,6 +16,7 @@ namespace Axle {
         StaticMeshLODProfile LODProfile{};
         std::vector<StaticMeshMaterialRange> MaterialRanges;
         std::vector<uint8_t> LockedVertexMask;
+        StaticMeshletProfile MeshletProfile{};
     };
 
     struct GeometryCookResult {
@@ -22,6 +24,7 @@ namespace Axle {
         uint32_t ProducerSchemaVersion = kStaticMeshLODSchemaVersion;
         uint32_t MeshOptimizerVersion = 0;
         StaticMeshLODChain LODChain;
+        StaticMeshletData Meshlets;
         std::string ErrorMessage;
         std::vector<std::string> Diagnostics;
     };
@@ -41,10 +44,15 @@ namespace Axle {
                                                         const SHA256Digest& sourceContentHash,
                                                         const SHA256Digest& cookProfileHash,
                                                         const StaticMeshLODProfile& lodProfile,
-                                                        bool generateLODs = true);
+                                                        bool generateLODs = true,
+                                                        const StaticMeshletProfile& meshletProfile = {},
+                                                        bool generateMeshlets = true);
 
         static GeometryCookResult BuildStaticMeshLODs(const AxleMeshSource& source,
                                                       const GeometryCookRequest& request = {});
+
+        static StaticMeshletBuildResult BuildStaticMeshlets(const AxleMeshSource& source,
+                                                            const GeometryCookRequest& request = {});
 
         static bool CookStaticMeshBinary(const AxleMeshSource& source,
                                          const SHA256Digest& productKey,
@@ -52,7 +60,9 @@ namespace Axle {
                                          bool generateLODs,
                                          std::vector<uint8_t>& outBytes,
                                          std::string& outError,
-                                         StaticMeshLODChain* outChain = nullptr);
+                                         StaticMeshLODChain* outChain = nullptr,
+                                         bool generateMeshlets = true,
+                                         StaticMeshletData* outMeshlets = nullptr);
     };
 
 } // namespace Axle

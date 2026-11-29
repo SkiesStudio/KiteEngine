@@ -25,14 +25,24 @@ namespace Axle {
                                                              const SHA256Digest& sourceContentHash,
                                                              const SHA256Digest& cookProfileHash,
                                                              const StaticMeshLODProfile& lodProfile,
-                                                             bool generateLODs) {
+                                                             bool generateLODs,
+                                                             const StaticMeshletProfile& meshletProfile,
+                                                             bool generateMeshlets) {
+        SHA256Hasher depsHasher;
+        depsHasher.Update("AXLE_STATIC_GEOM_DEPS_V2");
+        depsHasher.Update(StaticMeshLODBuilder::ComputeProfileHash(lodProfile).Bytes.data(), 32u);
+        depsHasher.Update(StaticMeshletBuilder::ComputeProfileHash(meshletProfile).Bytes.data(), 32u);
+
         DerivedProductKeyInput keyInput;
         keyInput.CanonicalAssetUUID = canonicalUUID;
         keyInput.NormalizedPath = normalizedPath;
         keyInput.SourceContentHash = sourceContentHash;
-        keyInput.TransitiveDepsHash = StaticMeshLODBuilder::ComputeProfileHash(lodProfile);
+        keyInput.TransitiveDepsHash = depsHasher.Finalize();
         keyInput.CookProfileHash = cookProfileHash;
-        keyInput.ProducerTag = generateLODs ? "MeshAxleBin_LODS" : "MeshAxleBin_BASE";
+        if (generateLODs && generateMeshlets) keyInput.ProducerTag = "MeshAxleBin_LODS_MSHL";
+        else if (generateLODs) keyInput.ProducerTag = "MeshAxleBin_LODS";
+        else if (generateMeshlets) keyInput.ProducerTag = "MeshAxleBin_MSHL";
+        else keyInput.ProducerTag = "MeshAxleBin_BASE";
         keyInput.ProducerSchemaVersion =
             (AssetSerializer::AXLEBIN_BASE_SCHEMA_VERSION << 16u) |
             AssetSerializer::AXLEBIN_M23_OPTIONAL_SCHEMA_VERSION;
@@ -53,15 +63,24 @@ namespace Axle {
         return result;
     }
 
+    StaticMeshletBuildResult GeometryCooker::BuildStaticMeshlets(const AxleMeshSource& source,
+                                                                 const GeometryCookRequest& request) {
+        return StaticMeshletBuilder::Build(
+            source, request.MeshletProfile, request.MaterialRanges, request.LockedVertexMask);
+    }
+
     bool GeometryCooker::CookStaticMeshBinary(const AxleMeshSource& source,
                                               const SHA256Digest& productKey,
                                               const GeometryCookRequest& request,
                                               bool generateLODs,
                                               std::vector<uint8_t>& outBytes,
                                               std::string& outError,
-                                              StaticMeshLODChain* outChain) {
-        if (!AssetSerializer::SerializeAxleBinaryWithLODs(
-                source, outBytes, productKey, request.LODProfile, generateLODs, {}, outChain)) {
+                                              StaticMeshLODChain* outChain,
+                                              bool generateMeshlets,
+                                              StaticMeshletData* outMeshlets) {
+        if (!AssetSerializer::SerializeAxleBinaryWithDerived(
+                source, outBytes, productKey, request.LODProfile, generateLODs,
+                request.MeshletProfile, generateMeshlets, {}, outChain, outMeshlets)) {
             outError = "Failed serializing AXDC v3 static mesh binary for '" + source.Name + "'";
             return false;
         }

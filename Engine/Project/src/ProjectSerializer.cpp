@@ -146,6 +146,7 @@ namespace Axle {
                 fout << "      RejectOversizedTextures: " << (prof.RejectOversizedTextures ? "true" : "false") << "\n";
                 fout << "      GenerateMeshLODs: " << (prof.GenerateMeshLODs ? "true" : "false") << "\n";
                 fout << "      MaxMeshLODLevels: " << std::clamp<u32>(prof.MaxMeshLODLevels, 1u, 4u) << "\n";
+                fout << "      GenerateMeshlets: " << (prof.GenerateMeshlets ? "true" : "false") << "\n";
             }
         }
         AppendRenderSettingsYaml(fout, config.RenderSettings);
@@ -358,6 +359,8 @@ namespace Axle {
                             } else if (key == "MaxMeshLODLevels") {
                                 const unsigned long parsedLevels = std::stoul(val);
                                 prof.MaxMeshLODLevels = static_cast<u32>(std::clamp<unsigned long>(parsedLevels, 1ul, 4ul));
+                            } else if (key == "GenerateMeshlets") {
+                                prof.GenerateMeshlets = parseBool(val);
                             }
                         } catch (...) {
                             AXLE_WARN("ProjectSerializer: invalid CookProfile property '{0}' in '{1}'", key, PathToUtf8(filepath));

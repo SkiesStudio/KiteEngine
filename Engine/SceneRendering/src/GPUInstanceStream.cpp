@@ -309,8 +309,13 @@ namespace Axle {
                     data.ArenaOffsets = glm::uvec4(
                         static_cast<uint32_t>(geo.VertexByteOffset),
                         static_cast<uint32_t>(geo.IndexByteOffset),
-                        0u,
+                        geo.HasMeshlets ? static_cast<uint32_t>(geo.MeshletDescByteOffset) : 0u,
                         static_cast<uint32_t>(geo.LODRecordByteOffset));
+                    data.ClusterAndReserved = glm::uvec4(
+                        geo.HasMeshlets ? geo.MeshletCount : 0u,
+                        geo.HierarchyByteSize > 0ull ? static_cast<uint32_t>(geo.HierarchyByteOffset) : 0u,
+                        0u,
+                        0u);
                     const auto& slices = meshInst.NativeView->GetLODSlices();
                     const uint32_t slice0IdxCount = !slices.empty() ? slices[0].IndexCount : geo.IndexCount;
                     const uint32_t slice0BaseIndex = geo.BaseIndex + (!slices.empty() ? slices[0].IndexOffset : 0u);
@@ -321,6 +326,9 @@ namespace Axle {
                         static_cast<uint32_t>(slice0BaseVert),
                         matGen);
                     flags |= kGPUInstanceFlagArenaResident;
+                    if (geo.HasMeshlets) {
+                        flags |= kGPUInstanceFlagHasMeshlets;
+                    }
                     if (!meshInst.Material.UseCustomShader &&
                         surf != SurfaceType::Transparent &&
                         surf != SurfaceType::Additive) {

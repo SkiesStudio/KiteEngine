@@ -72,6 +72,23 @@ namespace Axle {
     static_assert(sizeof(GPUGeometryLODRecord) == 64, "GPUGeometryLODRecord must be 64 bytes");
     static_assert(offsetof(GPUGeometryLODRecord, LODSlices) == 0);
 
+    inline constexpr uint32_t kGPUMeshletFlagConeCullable = 1u << 0;
+
+    /// Byte-locked 64-byte per-meshlet GPU descriptor stored in UnifiedGeometryArena (`space8`).
+    /// IndexRangeAndMeta: x = ExpandedBaseIndex, y = IndexCount (TriangleCount * 3), z = asuint(BaseVertex), w = MaterialSlot.
+    struct alignas(16) GPUMeshletDescriptor {
+        glm::vec4 BoundingSphere{ 0.0f };    // xyz = local center, w = local radius
+        glm::vec4 ConeApexAndCutoff{ 0.0f }; // xyz = local cone apex, w = cone cutoff (>= 1.0 non-cullable)
+        glm::vec4 ConeAxisAndFlags{ 0.0f };  // xyz = unit local cone axis, w = asfloat(meshletFlags)
+        glm::uvec4 IndexRangeAndMeta{ 0u };  // x = ExpandedBaseIndex, y = IndexCount, z = asuint(BaseVertex), w = MaterialSlot
+    };
+
+    static_assert(sizeof(GPUMeshletDescriptor) == 64, "GPUMeshletDescriptor must be 64 bytes");
+    static_assert(offsetof(GPUMeshletDescriptor, BoundingSphere) == 0);
+    static_assert(offsetof(GPUMeshletDescriptor, ConeApexAndCutoff) == 16);
+    static_assert(offsetof(GPUMeshletDescriptor, ConeAxisAndFlags) == 32);
+    static_assert(offsetof(GPUMeshletDescriptor, IndexRangeAndMeta) == 48);
+
     inline void PackMatrixColumns(const glm::mat4& m,
                                   glm::vec4& outCol0,
                                   glm::vec4& outCol1,
