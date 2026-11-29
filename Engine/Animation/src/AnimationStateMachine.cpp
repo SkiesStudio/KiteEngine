@@ -469,6 +469,12 @@ namespace Axle {
         }
     }
 
+    void AnimationStateMachine::SampleActiveCurvesOnly(PoseEvalScratch& scratch) {
+        if (m_Program) {
+            m_InstanceState.SampleActiveCurvesOnly(scratch);
+        }
+    }
+
     float AnimationStateMachine::GetCurveValue(const std::string& name, float defaultVal) const {
         return m_Program ? m_InstanceState.GetCurveValue(name, defaultVal) : defaultVal;
     }

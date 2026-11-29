@@ -1163,11 +1163,8 @@ namespace Axle {
                 }
             }
             if (const auto* ac = registry.try_get<AnimatorComponent>(e); ac && ac->AnimatorInstance) {
-                AnimationPose unusedPose;
-                std::vector<glm::mat4> unusedGlobals, unusedSkin;
-                glm::mat4 interpWorld(1.0f);
-                if (SceneAnimationSystem::SamplePresentationPose(scene, e, presentationAlpha, unusedPose, unusedGlobals, unusedSkin, &interpWorld)) {
-                    return interpWorld;
+                if (const auto* cached = SceneAnimationSystem::GetOrSamplePresentationPose(scene, e, presentationAlpha)) {
+                    return cached->WorldTransform;
                 }
             }
             if (!hasInterpolatedRigAncestor(e)) {
@@ -1333,50 +1330,42 @@ namespace Axle {
                 skin.InstanceGeneration = animator->AnimatorInstance->GetInstanceGeneration();
                 skin.ContinuityEpoch = animator->ContinuityEpoch;
 
-                AnimationPose presPose;
-                std::vector<glm::mat4> presGlobals;
-                glm::mat4 presWorld = skin.WorldTransform;
-                if (SceneAnimationSystem::SamplePresentationPose(scene, entity, presentationAlpha,
-                                                                 presPose, presGlobals, skin.BoneMatrices, &presWorld)) {
-                    skin.WorldTransform = presWorld;
+                const auto skel = animator->AnimatorInstance->GetSkeleton();
+                const CachedPresentationPose* cachedPose =
+                    SceneAnimationSystem::GetOrSamplePresentationPose(scene, entity, presentationAlpha);
+                const std::vector<glm::mat4>* globalsForBounds = nullptr;
+
+                if (cachedPose) {
+                    skin.WorldTransform = cachedPose->WorldTransform;
+                    skin.BoneMatrices = cachedPose->SkinningMatrices;
+                    skin.CurrPalette.resize(cachedPose->CurrPackedPalette.size());
+                    if (!cachedPose->CurrPackedPalette.empty()) {
+                        std::memcpy(skin.CurrPalette.data(), cachedPose->CurrPackedPalette.data(),
+                                    cachedPose->CurrPackedPalette.size() * sizeof(RenderPackedBoneMatrix3x4));
+                    }
+                    skin.PrevPalette.resize(cachedPose->PrevPackedPalette.size());
+                    if (!cachedPose->PrevPackedPalette.empty()) {
+                        std::memcpy(skin.PrevPalette.data(), cachedPose->PrevPackedPalette.data(),
+                                    cachedPose->PrevPackedPalette.size() * sizeof(RenderPackedBoneMatrix3x4));
+                    }
+                    skin.PrevWorldTransform = cachedPose->PrevWorldTransform;
+                    skin.HasMotionHistory = cachedPose->HasMotionHistory;
+                    globalsForBounds = &cachedPose->GlobalMatrices;
                 } else {
                     skin.BoneMatrices = animator->AnimatorInstance->GetSkinningMatrices();
-                    presGlobals = animator->AnimatorInstance->GetGlobalMatrices();
-                }
-
-                PackPaletteFromMatrices(skin.BoneMatrices, skin.CurrPalette);
-
-                const auto skel = animator->AnimatorInstance->GetSkeleton();
-                bool historyApplied = false;
-                if (skel && animator->HasPresentationHistory &&
-                    animator->PrevTickPose.GetBoneCount() == skel->GetBoneCount() &&
-                    animator->PoseGeneration == skin.InstanceGeneration) {
-                    std::vector<glm::mat4> prevGlobals;
-                    std::vector<PackedBoneMatrix3x4> packedPrev;
-                    if (animator->PrevTickPose.ComputePackedSkinningMatrices(*skel, animator->ActiveBoneCount,
-                                                                             prevGlobals, packedPrev)) {
-                        skin.PrevPalette.resize(packedPrev.size());
-                        if (!packedPrev.empty()) {
-                            std::memcpy(skin.PrevPalette.data(), packedPrev.data(),
-                                        packedPrev.size() * sizeof(RenderPackedBoneMatrix3x4));
-                        }
-                        skin.PrevWorldTransform = animator->PrevTickWorldTransform;
-                        skin.HasMotionHistory = true;
-                        historyApplied = true;
-                    }
-                }
-                if (!historyApplied) {
+                    PackPaletteFromMatrices(skin.BoneMatrices, skin.CurrPalette);
                     skin.PrevPalette = skin.CurrPalette;
                     skin.PrevWorldTransform = skin.WorldTransform;
                     skin.HasMotionHistory = false;
+                    globalsForBounds = &animator->AnimatorInstance->GetGlobalMatrices();
                 }
 
                 glm::vec3 localMin = mesh.Mesh->GetBoundsMin();
                 glm::vec3 localMax = mesh.Mesh->GetBoundsMax();
-                if (skel && !mesh.Mesh->GetJointBounds().empty() && !presGlobals.empty()) {
+                if (skel && !mesh.Mesh->GetJointBounds().empty() && globalsForBounds && !globalsForBounds->empty()) {
                     glm::vec3 defMin(0.0f), defMax(0.0f);
                     if (AnimationPose::ComputeDeformedBounds(*skel, mesh.Mesh->GetJointBounds(),
-                                                             presGlobals, defMin, defMax)) {
+                                                             *globalsForBounds, defMin, defMax)) {
                         localMin = defMin;
                         localMax = defMax;
                     }

@@ -27,7 +27,8 @@ namespace Axle {
                                   uint64_t continuityEpoch,
                                   float alpha,
                                   glm::mat4& outWorld,
-                                  glm::mat4* outPrevWorld = nullptr) const;
+                                  glm::mat4* outPrevWorld = nullptr,
+                                  bool* outHasPair = nullptr) const;
 
         size_t GetTrackedEntityCount() const { return m_Entries.size(); }
 

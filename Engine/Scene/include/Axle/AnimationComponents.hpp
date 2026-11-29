@@ -83,6 +83,12 @@ namespace Axle {
         bool HasPresentationHistory = false;
         uint8_t CurrentLOD = 0;
         uint32_t ActiveBoneCount = 0;
+        uint32_t PresentationPoseIntervalTicks = 0;
+        uint64_t LastPoseEvalTick = 0;
+        uint32_t ExecutedPoseEvalCount = 0;
+        uint32_t SkippedPoseEvalCount = 0;
+        uint64_t PrevLODLayoutHash = 0;
+        uint64_t CurrLODLayoutHash = 0;
         bool PrePhysicsPoseEvaluated = false;
         uint64_t PrePhysicsTickIndex = 0;
 
@@ -111,6 +117,7 @@ namespace Axle {
               LastTickIndex(0),
               CurrentLOD(other.CurrentLOD),
               ActiveBoneCount(other.ActiveBoneCount),
+              PresentationPoseIntervalTicks(other.PresentationPoseIntervalTicks),
               Speed(other.Speed),
               IsGrounded(other.IsGrounded),
               VerticalVelocity(other.VerticalVelocity),
@@ -145,6 +152,12 @@ namespace Axle {
                 HasPresentationHistory = false;
                 CurrentLOD = other.CurrentLOD;
                 ActiveBoneCount = other.ActiveBoneCount;
+                PresentationPoseIntervalTicks = other.PresentationPoseIntervalTicks;
+                LastPoseEvalTick = 0;
+                ExecutedPoseEvalCount = 0;
+                SkippedPoseEvalCount = 0;
+                PrevLODLayoutHash = 0;
+                CurrLODLayoutHash = 0;
                 PrePhysicsPoseEvaluated = false;
                 PrePhysicsTickIndex = 0;
                 Speed = other.Speed;
@@ -271,6 +284,7 @@ namespace Axle {
             PrevTickCurves = CurrTickCurves;
             PrevTickWorldTransform = CurrTickWorldTransform;
             PrevTickIndex = CurrTickIndex;
+            LastPoseEvalTick = 0;
             HasPresentationHistory = false;
             PrePhysicsPoseEvaluated = false;
         }

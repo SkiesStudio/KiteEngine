@@ -18,6 +18,25 @@ namespace Axle {
         size_t EstimatedBytes = 0;
     };
 
+    struct CachedPresentationPose {
+        AnimationPose Pose;
+        std::vector<glm::mat4> GlobalMatrices;
+        std::vector<glm::mat4> SkinningMatrices;
+        std::vector<PackedBoneMatrix3x4> CurrPackedPalette;
+        std::vector<PackedBoneMatrix3x4> PrevPackedPalette;
+        glm::mat4 WorldTransform{ 1.0f };
+        glm::mat4 PrevWorldTransform{ 1.0f };
+        bool HasMotionHistory = false;
+        uint64_t LODLayoutHash = 0;
+    };
+
+    struct PresentationPoseCacheStats {
+        uint64_t Hits = 0;
+        uint64_t Misses = 0;
+        uint64_t PrevPaletteComputes = 0;
+        size_t EntryCount = 0;
+    };
+
     class SceneAnimationSystem {
     public:
         // Gate 1 (FixedControls, pre-physics): opt-in zero-cost early-out unless active actors set RequiresPrePhysicsPose.
@@ -31,6 +50,14 @@ namespace Axle {
 
         // Read-only telemetry for shared worker PoseEvalScratch arenas.
         static WorkerPoseScratchStats GetWorkerScratchStats();
+
+        // Shared per-frame presentation pose & packed skinning palette cache (zero double sampling).
+        static const CachedPresentationPose* GetOrSamplePresentationPose(const SceneData& scene,
+                                                                         entt::entity entity,
+                                                                         float alpha);
+        static PresentationPoseCacheStats GetPresentationCacheStats(const SceneData& scene);
+        static void ResetPresentationCacheStats(const SceneData& scene);
+        static void InvalidatePresentationPoseCache(const SceneData& scene);
 
         // Pure read-only presentation interpolation at alpha in [0, 1] without mutating simulation clocks.
         static bool SamplePresentationPose(const SceneData& scene,

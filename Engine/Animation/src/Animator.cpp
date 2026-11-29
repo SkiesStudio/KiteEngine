@@ -194,6 +194,12 @@ namespace Axle {
         }
     }
 
+    void Animator::SampleActiveCurvesOnly(PoseEvalScratch& scratch) {
+        if (m_StateMachine) {
+            m_StateMachine->SampleActiveCurvesOnly(scratch);
+        }
+    }
+
     const AnimationPose& Animator::GetCurrentPose() const {
         if (m_StateMachine) {
             return m_StateMachine->GetCurrentPose();

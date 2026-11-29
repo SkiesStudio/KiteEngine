@@ -1585,6 +1585,257 @@ namespace {
         return true;
     }
 
+    bool TestM22D12AnimationUROAndSharedCache() {
+        using namespace Axle;
+        auto rig = BuildBatch4BipedRig();
+
+        AnimationClipDefinition clipDef;
+        clipDef.Id = "b4-m22-uro-clip";
+        clipDef.Name = "UROWalk";
+        clipDef.Duration = 0.5f;
+        clipDef.FrameRate = 60.0f;
+        clipDef.RootMotion.Mode = RootMotionMode::RootBone;
+        clipDef.RootMotion.ExtractTranslationZ = true;
+        {
+            AnimationChannel rootCh;
+            rootCh.BoneName = "Root";
+            rootCh.Positions = { {0.0f, {0.0f, 0.0f, 0.0f}}, {0.5f, {0.0f, 0.0f, 2.0f}} };
+            clipDef.Channels.push_back(rootCh);
+
+            AnimationChannel handCh;
+            handCh.BoneName = "HandR";
+            handCh.Positions = { {0.0f, {0.0f, 0.0f, 0.0f}}, {0.5f, {3.0f, 0.0f, 0.0f}} };
+            clipDef.Channels.push_back(handCh);
+
+            AnimationFloatCurve curve;
+            curve.Id = "cur-energy";
+            curve.Name = "Energy";
+            curve.Interpolation = AnimationInterpolation::Linear;
+            curve.Keys = { {0.0f, 0.0f}, {0.5f, 10.0f} };
+            clipDef.Curves.push_back(curve);
+
+            clipDef.Events = {
+                {"ev-1", "M_Early", 0.15f, "", 0.0f, 0},
+                {"ev-2", "M_Late", 0.35f, "", 0.0f, 0}
+            };
+        }
+
+        AnimatorControllerDefinition ctrl;
+        ctrl.Id = "b4-m22-uro-ctrl";
+        ctrl.Name = "UROCtrl";
+        ctrl.EntryStateId = "s-walk";
+        ctrl.States = { {"s-walk", "Walk", AnimationNodeType::Clip, "inline:walk", 1.0f, true} };
+        std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips{
+            {"inline:walk", BuildBatch4Clip(clipDef, rig.get())}
+        };
+        auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "", nullptr, &clips);
+        ANIMATION_CHECK(sm != nullptr, "Compiled URO test controller");
+
+        SkeletalMeshData md;
+        md.Name = "UROMesh";
+        md.SkeletonRef = rig;
+        for (int i = 0; i < 3; ++i) {
+            SkeletalVertex v;
+            v.Position = {float(i), 0.0f, 0.0f};
+            v.Normal = {0.0f, 1.0f, 0.0f};
+            v.TexCoord = {0.0f, 0.0f};
+            v.Color = {1.0f, 1.0f, 1.0f, 1.0f};
+            v.AddBoneData(0, 1.0f);
+            v.NormalizeWeights(0);
+            md.Vertices.push_back(v);
+        }
+        md.Indices = {0, 1, 2};
+        md.Submeshes = {{0, 3, 0}};
+        md.MaterialSlots = {{"slot_0", "Mat", ""}};
+        md.ComputeJointInfluenceBounds();
+        auto skelMesh = SkeletalMesh::Create(md);
+        ANIMATION_CHECK(skelMesh != nullptr, "Created URO SkeletalMesh");
+
+        auto ps = std::make_unique<PhysicsScene>();
+        {
+            BoxBodyProps floorProps;
+            floorProps.Position = glm::vec3(0.0f, -1.0f, 0.0f);
+            floorProps.HalfExtent = glm::vec3(50.0f, 1.0f, 50.0f);
+            floorProps.IsDynamic = false;
+            ps->CreateBox(floorProps);
+        }
+
+        auto scene = std::make_shared<Scene>();
+        auto fullActor = scene->CreateEntity("FullActor");
+        scene->SetLocalTransform(fullActor, {-2.0f, 0.0f, 0.0f}, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        auto fullAnim = std::make_shared<Animator>(rig);
+        fullAnim->SetStateMachine(AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "", nullptr, &clips));
+        auto& fullAc = fullActor.AddComponent<AnimatorComponent>(fullAnim);
+        fullAc.AllowSceneEventDispatch = false;
+        fullAc.ApplyRootMotion = true;
+        auto& fullCC = fullActor.AddComponent<CharacterControllerComponent>();
+        fullCC.Settings.HalfHeight = 0.5f;
+        fullCC.Settings.Radius = 0.3f;
+        fullCC.ConsumeRootMotion = true;
+
+        auto uroActor = scene->CreateEntity("UROActor");
+        scene->SetLocalTransform(uroActor, {+2.0f, 0.0f, 0.0f}, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        auto uroAnim = std::make_shared<Animator>(rig);
+        uroAnim->SetStateMachine(AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "", nullptr, &clips));
+        auto& uroAc = uroActor.AddComponent<AnimatorComponent>(uroAnim);
+        uroAc.AllowSceneEventDispatch = false;
+        uroAc.ApplyRootMotion = true;
+        uroAc.PresentationPoseIntervalTicks = 4;
+        auto& uroCC = uroActor.AddComponent<CharacterControllerComponent>();
+        uroCC.Settings.HalfHeight = 0.5f;
+        uroCC.Settings.Radius = 0.3f;
+        uroCC.ConsumeRootMotion = true;
+
+        auto socketTarget = scene->CreateEntity("SocketTarget");
+        auto sockAnim = std::make_shared<Animator>(rig);
+        sockAnim->SetStateMachine(AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "", nullptr, &clips));
+        socketTarget.AddComponent<SkeletalMeshComponent>(skelMesh);
+        auto& sockAc = socketTarget.AddComponent<AnimatorComponent>(sockAnim);
+        sockAc.AllowSceneEventDispatch = false;
+        sockAc.PresentationPoseIntervalTicks = 4;
+
+        auto attachedBlade = scene->CreateEntity("Blade");
+        attachedBlade.SetParent(socketTarget, false);
+        attachedBlade.AddComponent<MeshInstance3D>().AssetPath = "builtin:cube";
+        auto& bsc = attachedBlade.AddComponent<BoneSocketComponent>();
+        bsc.TargetEntityUUID = socketTarget.GetUUID();
+        bsc.BoneName = "HandR";
+
+        scene->OnRuntimeStart(ps.get());
+        std::vector<std::string> fullEvents, uroEvents;
+        for (int t = 0; t < 24; ++t) {
+            scene->ExecuteFixedTick(Timestep(1.0f / 60.0f), ps.get());
+            if (auto* eb = fullActor.GetSceneData()->GetRegistry().try_get<AnimationEventBufferComponent>(fullActor)) {
+                for (const auto& e : eb->Events) fullEvents.push_back(e.EventName);
+            }
+            if (auto* eb = uroActor.GetSceneData()->GetRegistry().try_get<AnimationEventBufferComponent>(uroActor)) {
+                for (const auto& e : eb->Events) uroEvents.push_back(e.EventName);
+            }
+        }
+        ANIMATION_CHECK(fullEvents == uroEvents && !fullEvents.empty(),
+                        "M22-D1.2 URO preserves exact marker sequence vs full-rate baseline");
+        ANIMATION_CHECK(std::abs(fullAc.GetCurveValue("Energy") - uroAc.GetCurveValue("Energy")) < 1e-4f,
+                        "M22-D1.2 URO preserves exact float curve values on skipped ticks");
+        const float fullZ = fullActor.GetComponent<TransformComponent>().Translation.z;
+        const float uroZ = uroActor.GetComponent<TransformComponent>().Translation.z;
+        ANIMATION_CHECK(fullZ > 1.0f && std::abs(fullZ - uroZ) < 1e-2f,
+                        "M22-D1.2 URO preserves authoritative root-motion displacement across skipped ticks");
+        ANIMATION_CHECK(fullAc.SkippedPoseEvalCount == 0 && uroAc.SkippedPoseEvalCount >= 16,
+                        "M22-D1.2 URO decimates pose evaluations when interval > 1");
+        ANIMATION_CHECK(sockAc.SkippedPoseEvalCount == 0,
+                        "M22-D1.2 keeps BoneSocketComponent target full-rate");
+
+        // Shared cache check across socket extraction + skinned extraction + 2 views
+        SceneAnimationSystem::ResetPresentationCacheStats(*scene);
+        SceneExtractionOptions extOpts;
+        extOpts.UpdateTransforms = false;
+        extOpts.PresentationAlphaOverride = 0.5f;
+        const auto extStart = std::chrono::steady_clock::now();
+        const RenderWorld viewMain = ExtractRenderWorld(*scene, extOpts);
+        const RenderWorld viewShadow = ExtractRenderWorld(*scene, extOpts);
+        const double extUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - extStart).count();
+        const auto cacheStats = SceneAnimationSystem::GetPresentationCacheStats(*scene);
+        ANIMATION_CHECK(viewMain.Skins.size() == 1 && viewShadow.Skins.size() == 1,
+                        "Both views extracted skinned actor cleanly");
+        ANIMATION_CHECK(cacheStats.Misses == 1 && cacheStats.PrevPaletteComputes == 1 && cacheStats.Hits >= 3,
+                        "M22-D1.2 shared pose cache avoids double SamplePresentationPose and per-view PrevTickPose rebuild");
+        ANIMATION_CHECK(viewMain.Skins[0].CurrPalette.size() == rig->GetBoneCount() &&
+                        std::memcmp(viewMain.Skins[0].CurrPalette.data(), viewShadow.Skins[0].CurrPalette.data(),
+                                    viewMain.Skins[0].CurrPalette.size() * sizeof(RenderPackedBoneMatrix3x4)) == 0 &&
+                        std::memcmp(viewMain.Skins[0].PrevPalette.data(), viewShadow.Skins[0].PrevPalette.data(),
+                                    viewMain.Skins[0].PrevPalette.size() * sizeof(RenderPackedBoneMatrix3x4)) == 0,
+                        "M22-D1.2 multi-view cached palettes match bit-for-bit");
+
+        scene->OnRuntimeStop(ps.get());
+
+        // CPU measurement: Full-rate vs URO interval=8 across 120 actors (48-bone rig, 32 channels) x 40 ticks
+        auto benchRig = std::make_shared<Skeleton>("UROBenchRig48");
+        for (int b = 0; b < 48; ++b) {
+            Bone bone;
+            bone.Name = "B" + std::to_string(b);
+            bone.ParentID = b - 1;
+            bone.HasExplicitBindTRS = true;
+            bone.BindTranslation = {0.0f, 0.1f, 0.0f};
+            bone.BindRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+            bone.BindScale = glm::vec3(1.0f);
+            bone.LocalTransform = glm::translate(glm::mat4(1.0f), bone.BindTranslation);
+            benchRig->AddBone(bone);
+        }
+        benchRig->ComputeInverseBindMatrices();
+
+        AnimationClipDefinition benchClipDef;
+        benchClipDef.Id = "b4-m22-uro-bench-clip";
+        benchClipDef.Name = "UROBenchWalk";
+        benchClipDef.Duration = 1.0f;
+        benchClipDef.FrameRate = 60.0f;
+        for (int b = 0; b < 32; ++b) {
+            AnimationChannel ch;
+            ch.BoneName = "B" + std::to_string(b);
+            ch.Rotations = {
+                {0.0f, glm::quat(1.0f, 0.0f, 0.0f, 0.0f)},
+                {0.5f, glm::angleAxis(glm::radians(25.0f), glm::vec3(0.0f, 1.0f, 0.0f))},
+                {1.0f, glm::quat(1.0f, 0.0f, 0.0f, 0.0f)}
+            };
+            benchClipDef.Channels.push_back(std::move(ch));
+        }
+        {
+            AnimationFloatCurve curve;
+            curve.Id = "cur-energy-bench";
+            curve.Name = "Energy";
+            curve.Interpolation = AnimationInterpolation::Linear;
+            curve.Keys = { {0.0f, 0.0f}, {1.0f, 10.0f} };
+            benchClipDef.Curves.push_back(curve);
+        }
+        AnimatorControllerDefinition benchCtrl;
+        benchCtrl.Id = "b4-m22-uro-bench-ctrl";
+        benchCtrl.Name = "UROBenchCtrl";
+        benchCtrl.EntryStateId = "s-walk";
+        benchCtrl.States = { {"s-walk", "Walk", AnimationNodeType::Clip, "inline:bench", 1.0f, true} };
+        std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> benchClips{
+            {"inline:bench", BuildBatch4Clip(benchClipDef, benchRig.get())}
+        };
+        ANIMATION_CHECK(AnimationAssetCodec::CompileStateMachineFromDefinition(benchCtrl, benchRig, "", nullptr, &benchClips) != nullptr,
+                        "Compiled URO 48-bone benchmark controller");
+
+        auto measureScene = [&](uint32_t interval) -> std::pair<double, uint64_t> {
+            auto benchScene = std::make_shared<Scene>();
+            std::vector<Entity> actors;
+            actors.reserve(120);
+            for (int i = 0; i < 120; ++i) {
+                auto a = benchScene->CreateEntity("A_" + std::to_string(i));
+                auto anim = std::make_shared<Animator>(benchRig);
+                anim->SetStateMachine(AnimationAssetCodec::CompileStateMachineFromDefinition(benchCtrl, benchRig, "", nullptr, &benchClips));
+                auto& ac = a.AddComponent<AnimatorComponent>(anim);
+                ac.AllowSceneEventDispatch = false;
+                ac.PresentationPoseIntervalTicks = interval;
+                actors.push_back(a);
+            }
+            benchScene->OnRuntimeStart(nullptr);
+            for (int w = 0; w < 8; ++w) {
+                benchScene->ExecuteFixedTick(Timestep(1.0f / 60.0f), nullptr);
+            }
+            const auto t0 = std::chrono::steady_clock::now();
+            for (int t = 0; t < 40; ++t) {
+                benchScene->ExecuteFixedTick(Timestep(1.0f / 60.0f), nullptr);
+            }
+            const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+            uint64_t skippedTotal = 0;
+            for (auto a : actors) {
+                skippedTotal += a.GetComponent<AnimatorComponent>().SkippedPoseEvalCount;
+            }
+            benchScene->OnRuntimeStop(nullptr);
+            return { us, skippedTotal };
+        };
+        const auto [fullPoseUs, fullSkipped] = measureScene(1);
+        const auto [uroPoseUs, uroSkipped] = measureScene(8);
+        std::cout << "  [M22-D1.2] PoseVM 120x40 (48-bone, 32ch): full=" << fullPoseUs << " us (skipped=" << fullSkipped
+                  << "), interval8=" << uroPoseUs << " us (skipped=" << uroSkipped
+                  << "); 2-view cached extraction=" << extUs << " us\n";
+        ANIMATION_CHECK(fullSkipped == 0 && uroSkipped > 0 && uroPoseUs < fullPoseUs,
+                        "M22-D1.2 URO reduces PoseVM CPU time across 120 actors");
+        return true;
+    }
+
 } // namespace
 
 bool RunAnimationBatch4Tests() {
@@ -1603,5 +1854,6 @@ bool RunAnimationBatch4Tests() {
     if (!TestM19A21SkinnedExtractionPalettesOverridesAndDeformedBounds()) return false;
     if (!TestM19A33CaptureFilteringRTAndOpenGLCompatibility()) return false;
     if (!TestM19MarkerSocketSpawnLerpAndScriptVFXAPI()) return false;
+    if (!TestM22D12AnimationUROAndSharedCache()) return false;
     return true;
 }

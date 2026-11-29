@@ -203,6 +203,7 @@ namespace Axle {
         m_EventBus.Clear();
         ResetFixedTickSession();
         m_ExtractionMaterialCache.reset();
+        m_PresentationPoseCache.reset();
         m_CameraDirector.Reset();
 
         ClearData();
@@ -340,10 +341,14 @@ namespace Axle {
     bool Scene::SamplePresentationWorldTransform(entt::entity entity,
                                                  float alpha,
                                                  glm::mat4& outWorld,
-                                                 glm::mat4* outPrevWorld) const {
-        if (!m_TransformHistory || !m_Registry.valid(entity)) return false;
+                                                 glm::mat4* outPrevWorld,
+                                                 bool* outHasPair) const {
+        if (!m_TransformHistory || !m_Registry.valid(entity)) {
+            if (outHasPair) *outHasPair = false;
+            return false;
+        }
         return m_TransformHistory->SampleWorldTransform(
-            entity, m_LastCommittedTickId, m_DiscontinuityEpoch, alpha, outWorld, outPrevWorld);
+            entity, m_LastCommittedTickId, m_DiscontinuityEpoch, alpha, outWorld, outPrevWorld, outHasPair);
     }
 
     size_t Scene::GetTransformHistoryCount() const {
@@ -518,6 +523,7 @@ namespace Axle {
         InvalidateFixedTickContinuity();
         m_DormantEntities.clear();
         m_PendingPhysicsAttachRetry.clear();
+        m_PresentationPoseCache.reset();
         if (m_Significance) m_Significance->ResetSession();
         PropagateEntityState();
         UpdateWorldTransforms();
@@ -706,6 +712,7 @@ namespace Axle {
         m_ObservedClock = nullptr;
         m_ObservedClockEpoch = 0;
         m_TickMovedEntities.clear();
+        m_PresentationPoseCache.reset();
         if (m_TransformHistory) m_TransformHistory->Clear();
         if (m_Scheduler) m_Scheduler->Reset();
     }
@@ -714,6 +721,7 @@ namespace Axle {
         ++m_DiscontinuityEpoch;
         m_PreviousFixedDt = 0.0f;
         m_PresentationAlpha = 1.0f;
+        m_PresentationPoseCache.reset();
         for (auto [entity, controller] : m_Registry.view<CharacterControllerComponent>().each()) {
             controller.PurgePendingRootMotion();
         }
@@ -764,6 +772,7 @@ namespace Axle {
         ResetFixedTickSession();
         m_DormantEntities.clear();
         m_PendingPhysicsAttachRetry.clear();
+        m_PresentationPoseCache.reset();
         if (m_Significance) m_Significance->ResetSession();
         SceneAudioBridge::OnRuntimeStop(*this);
         SceneCharacterBridge::OnRuntimeStop(*this);

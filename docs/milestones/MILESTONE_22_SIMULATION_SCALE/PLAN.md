@@ -140,6 +140,12 @@ runs at full rate by default.
   slerp, parent-attachment composition, and bounded multi-tick delay brackets
   without mutating authoritative ECS transforms, and snaps cleanly across
   teleports, reparenting, dormancy wakes, cadence jumps, and `FixedDt` changes.
+- **M22-D1.2:** Animation URO skips pose/FK ops on throttled non-protected
+  ticks via `SampleActiveCurvesOnly` while preserving exact M19 markers,
+  transitions, root motion, float curves, and full-rate `BoneSocketComponent`
+  targets. `SceneAnimationSystem::GetOrSamplePresentationPose` caches sampled
+  poses and packed palettes per scene, eliminating `SceneExtraction`'s double
+  sampling and per-view `PrevTickPose` recomputation.
 
 ## 3. Checklist (Phase 51, formerly OPT-15)
 
@@ -295,7 +301,7 @@ checkpoints in §4.
   stale handles, scene reload, inactive scope, off-thread rejection, and
   committed-tick validation.
 
-- [ ] **C22-09.1 — Animation Update Rate Optimization (URO) & Shared Presentation Cache (`M22-D1.2`).**
+- [x] **C22-09.1 — Animation Update Rate Optimization (URO) & Shared Presentation Cache (`M22-D1.2`).**
   Keep M19 authoritative outputs (timeline advancement, events/markers, root
   motion, gameplay curves, authoritative sockets) on required ticks while
   decimating eligible presentation pose evaluation, FK, and skinning palette

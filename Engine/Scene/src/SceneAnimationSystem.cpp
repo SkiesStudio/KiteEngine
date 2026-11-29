@@ -2,6 +2,7 @@
 #include <Axle/SceneVFXSystem.hpp>
 #include <Axle/SceneData.hpp>
 #include <Axle/Scene.hpp>
+#include <Axle/SceneSignificance.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/PhysicsComponents.hpp>
@@ -266,10 +267,11 @@ namespace {
 
         if (const auto* ac = registry.try_get<AnimatorComponent>(entity);
             ac && ac->AnimatorInstance && ac->AnimatorInstance->GetSkeleton()) {
-            AnimationPose unusedPose;
-            std::vector<glm::mat4> unusedGlobals, unusedSkin;
-            return SceneAnimationSystem::SamplePresentationPose(scene, entity, alpha, unusedPose,
-                                                                unusedGlobals, unusedSkin, &outWorld);
+            if (const auto* cached = SceneAnimationSystem::GetOrSamplePresentationPose(scene, entity, alpha)) {
+                outWorld = cached->WorldTransform;
+                return true;
+            }
+            return false;
         }
 
         if (const auto* hc = registry.try_get<HierarchyComponent>(entity);
@@ -316,11 +318,9 @@ namespace {
             const auto& skel = *ac->AnimatorInstance->GetSkeleton();
             const int boneIdx = skel.FindBoneIndex(bsc->BoneName);
             if (boneIdx >= 0) {
-                AnimationPose presPose;
-                std::vector<glm::mat4> presGlobals, presSkins;
-                if (SceneAnimationSystem::SamplePresentationPose(scene, targetEntity, alpha, presPose, presGlobals, presSkins) &&
-                    static_cast<size_t>(boneIdx) < presGlobals.size()) {
-                    objectFromJoint = presGlobals[static_cast<size_t>(boneIdx)];
+                const auto* cached = SceneAnimationSystem::GetOrSamplePresentationPose(scene, targetEntity, alpha);
+                if (cached && static_cast<size_t>(boneIdx) < cached->GlobalMatrices.size()) {
+                    objectFromJoint = cached->GlobalMatrices[static_cast<size_t>(boneIdx)];
                     gotJoint = true;
                 }
             }
@@ -561,9 +561,22 @@ namespace {
             return static_cast<uint32_t>(a) < static_cast<uint32_t>(b);
         });
 
+        // Pre-collect active BoneSocketComponent targets so actors driving authoritative sockets remain full-rate.
+        thread_local std::unordered_set<entt::entity> protectedSocketTargets;
+        protectedSocketTargets.clear();
+        for (auto socketEntity : registry.view<BoneSocketComponent>()) {
+            const auto& socket = registry.get<BoneSocketComponent>(socketEntity);
+            if (!socket.Enabled) continue;
+            const entt::entity target = ResolveSocketTargetEntityConst(scene, socketEntity, socket);
+            if (target != entt::null) protectedSocketTargets.insert(target);
+        }
+
         thread_local std::vector<entt::entity> playableActors;
+        thread_local std::vector<uint8_t> playableEvalPose;
         playableActors.clear();
+        playableEvalPose.clear();
         playableActors.reserve(allAnimators.size());
+        playableEvalPose.reserve(allAnimators.size());
         for (entt::entity entityID : allAnimators) {
             if (!IsEntityActive(registry, entityID, isRuntime)) {
                 if (auto* ccc = registry.try_get<CharacterControllerComponent>(entityID)) {
@@ -579,26 +592,53 @@ namespace {
                 continue;
             }
 
-            // Preserve prior committed frame for presentation lerp before advancing to new tick.
-            if (ac.HasPresentationHistory && ac.CurrTickPose.GetBoneCount() > 0) {
+            uint32_t poseInterval = ac.PresentationPoseIntervalTicks;
+            if (poseInterval == 0 && runtimeScene) {
+                if (const auto* policy = registry.try_get<SimulationPolicyComponent>(entityID);
+                    policy && policy->OptIn && policy->AllowThrottle && !policy->PinnedFullRate) {
+                    poseInterval = std::max(1u, runtimeScene->GetSimulationDecision(entityID).IntervalTicks);
+                }
+            }
+            const bool hasFootIK = registry.all_of<FootIKComponent>(entityID) &&
+                registry.get<FootIKComponent>(entityID).Enabled &&
+                registry.get<FootIKComponent>(entityID).Config.Enabled;
+            const bool protectedActor = !ac.AnimatorInstance->GetCompiledProgram() ||
+                ac.RequiresPrePhysicsPose || hasFootIK ||
+                protectedSocketTargets.contains(entityID) ||
+                !ac.HasPresentationHistory || ac.LastPoseEvalTick == 0 ||
+                ac.PoseGeneration != ac.AnimatorInstance->GetInstanceGeneration();
+            const bool evalPose = protectedActor || poseInterval <= 1 || tickIndex <= ac.LastPoseEvalTick ||
+                (tickIndex - ac.LastPoseEvalTick) >= static_cast<uint64_t>(poseInterval);
+
+            // Preserve prior committed pose before advancing to new pose eval tick.
+            if (evalPose && ac.HasPresentationHistory && ac.CurrTickPose.GetBoneCount() > 0) {
                 ac.PrevTickPose = ac.CurrTickPose;
                 ac.PrevTickCurves = ac.CurrTickCurves;
                 ac.PrevTickWorldTransform = ac.CurrTickWorldTransform;
                 ac.PrevTickIndex = ac.CurrTickIndex;
             }
             playableActors.push_back(entityID);
+            playableEvalPose.push_back(evalPose ? 1u : 0u);
         }
 
         // 1A. Parallel worker-thread Pose Graph VM evaluation across active playable actors
         const entt::entity* playableData = playableActors.data();
-        RunParallelOrSerialActors(static_cast<uint32_t>(playableActors.size()), [&, playableData](uint32_t idx, PoseEvalScratch& scratch) {
+        const uint8_t* evalPoseData = playableEvalPose.data();
+        RunParallelOrSerialActors(static_cast<uint32_t>(playableActors.size()), [&, playableData, evalPoseData](uint32_t idx, PoseEvalScratch& scratch) {
             const entt::entity entityID = playableData[idx];
             auto& ac = registry.get<AnimatorComponent>(entityID);
             if (ac.AnimatorInstance->GetCompiledProgram() != nullptr) {
                 ac.AnimatorInstance->UpdateAndPrune(dt * ac.PlaybackSpeed, scratch, ac.CurrentLOD);
-                ac.AnimatorInstance->ExecuteActiveOps(scratch, ac.ActiveBoneCount);
+                if (evalPoseData[idx]) {
+                    ac.AnimatorInstance->ExecuteActiveOps(scratch, ac.ActiveBoneCount);
+                    ++ac.ExecutedPoseEvalCount;
+                } else {
+                    ac.AnimatorInstance->SampleActiveCurvesOnly(scratch);
+                    ++ac.SkippedPoseEvalCount;
+                }
             } else {
                 ac.AnimatorInstance->Update(dt * ac.PlaybackSpeed);
+                ++ac.ExecutedPoseEvalCount;
             }
             ac.LastTickIndex = tickIndex;
         });
@@ -721,17 +761,21 @@ namespace {
 
         // 2B. Commit finalized CurrTickPose / Curves / WorldTransform double-buffer for presentation interpolation
         scene.UpdateWorldTransformsParallel(64);
-        for (entt::entity entityID : playableActors) {
+        for (size_t i = 0; i < playableActors.size(); ++i) {
+            const entt::entity entityID = playableActors[i];
             auto& ac = registry.get<AnimatorComponent>(entityID);
             if (!ac.AnimatorInstance) continue;
+
+            ac.CurrTickCurves = ac.AnimatorInstance->GetCurveValues();
+            ac.CurrTickWorldTransform = scene.GetWorldTransform(entityID);
+            if (!playableEvalPose[i]) continue;
 
             ac.CurrTickPose = ac.AnimatorInstance->GetCurrentPose();
             if (ac.AnimatorInstance->GetSkeleton()) {
                 ac.CurrTickPose.BindSkeleton(*ac.AnimatorInstance->GetSkeleton());
             }
-            ac.CurrTickCurves = ac.AnimatorInstance->GetCurveValues();
-            ac.CurrTickWorldTransform = scene.GetWorldTransform(entityID);
             ac.CurrTickIndex = tickIndex;
+            ac.LastPoseEvalTick = tickIndex;
 
             const uint32_t instGen = ac.AnimatorInstance->GetInstanceGeneration();
             const bool genChanged = (ac.PoseGeneration != instGen);
@@ -752,6 +796,7 @@ namespace {
 
         // 3. Post-pose topological BoneSocket resolution + child hierarchy propagation
         ResolveBoneSockets(scene);
+        InvalidatePresentationPoseCache(scene);
 
         // 4. Populate AnimationEventBufferComponent & publish to SceneEventBus in ascending entity order
         if (liveStep) {
@@ -797,6 +842,228 @@ namespace {
         }
     }
 
+    namespace {
+        struct CachedPoseEntry {
+            uint64_t SceneInstanceId = 0;
+            uint32_t AnimatorGeneration = 0;
+            const Skeleton* SkeletonPtr = nullptr;
+            uint8_t CurrentLOD = 0;
+            uint32_t ActiveBoneCount = 0;
+            uint64_t LODLayoutHash = 0;
+            uint32_t ContinuityEpoch = 0;
+            uint64_t PrevTickIndex = 0;
+            uint64_t CurrTickIndex = 0;
+            uint64_t LastCommittedTick = 0;
+            uint32_t ExecutedPoseEvalCount = 0;
+            glm::mat4 AuthWorldTransform{ 1.0f };
+            CachedPresentationPose Data;
+        };
+
+        struct ScenePresentationPoseCache {
+            PresentationPoseCacheStats Stats;
+            std::unordered_map<uint64_t, CachedPoseEntry> Entries;
+        };
+
+        std::shared_ptr<ScenePresentationPoseCache> GetOrCreatePoseCache(const SceneData& scene) {
+            auto* slot = scene.GetPresentationPoseCacheSlot();
+            if (!slot) return nullptr;
+            if (!*slot) {
+                *slot = std::make_shared<ScenePresentationPoseCache>();
+            }
+            return std::static_pointer_cast<ScenePresentationPoseCache>(*slot);
+        }
+
+        void PackMat4ToPacked3x4(const std::vector<glm::mat4>& src, std::vector<PackedBoneMatrix3x4>& dst) {
+            dst.resize(src.size());
+            for (size_t i = 0; i < src.size(); ++i) {
+                const glm::mat4& m = src[i];
+                dst[i].Row0 = glm::vec4(m[0][0], m[1][0], m[2][0], m[3][0]);
+                dst[i].Row1 = glm::vec4(m[0][1], m[1][1], m[2][1], m[3][1]);
+                dst[i].Row2 = glm::vec4(m[0][2], m[1][2], m[2][2], m[3][2]);
+            }
+        }
+    }
+
+    const CachedPresentationPose* SceneAnimationSystem::GetOrSamplePresentationPose(const SceneData& scene,
+                                                                                    entt::entity entity,
+                                                                                    float alpha) {
+        const auto& registry = scene.GetRegistry();
+        if (!registry.valid(entity)) return nullptr;
+        const auto* ac = registry.try_get<AnimatorComponent>(entity);
+        if (!ac || !ac->AnimatorInstance || !ac->AnimatorInstance->GetSkeleton()) return nullptr;
+        const auto& skel = *ac->AnimatorInstance->GetSkeleton();
+        const size_t boneCount = skel.GetBoneCount();
+        if (boneCount == 0) return nullptr;
+
+        const float clampedAlpha = std::isfinite(alpha) ? std::clamp(alpha, 0.0f, 1.0f) : 1.0f;
+        const uint32_t alphaQuantized = static_cast<uint32_t>(std::lround(clampedAlpha * 1000000.0f));
+        const uint64_t cacheKey = (static_cast<uint64_t>(static_cast<uint32_t>(entity)) << 32) |
+                                  static_cast<uint64_t>(alphaQuantized);
+
+        const Scene* runtimeScene = scene.GetRuntimeScene();
+        const uint64_t lastCommittedTick = runtimeScene ? runtimeScene->GetLastCommittedTickId() : 0;
+        const uint32_t instGen = ac->AnimatorInstance->GetInstanceGeneration();
+        const glm::mat4 authWorld = scene.GetWorldTransform(entity);
+
+        auto cache = GetOrCreatePoseCache(scene);
+        static thread_local ScenePresentationPoseCache s_FallbackCache;
+        ScenePresentationPoseCache& targetCache = cache ? *cache : s_FallbackCache;
+        if (!cache && targetCache.Entries.size() > 64) {
+            targetCache.Entries.clear();
+        }
+
+        const auto it = targetCache.Entries.find(cacheKey);
+        if (it != targetCache.Entries.end()) {
+            const CachedPoseEntry& existing = it->second;
+            if (existing.SceneInstanceId == scene.GetInstanceId() &&
+                existing.AnimatorGeneration == instGen &&
+                existing.SkeletonPtr == &skel &&
+                existing.CurrentLOD == ac->CurrentLOD &&
+                existing.ActiveBoneCount == ac->ActiveBoneCount &&
+                existing.LODLayoutHash == ac->CurrLODLayoutHash &&
+                existing.ContinuityEpoch == ac->ContinuityEpoch &&
+                existing.PrevTickIndex == ac->PrevTickIndex &&
+                existing.CurrTickIndex == ac->CurrTickIndex &&
+                existing.LastCommittedTick == lastCommittedTick &&
+                existing.ExecutedPoseEvalCount == ac->ExecutedPoseEvalCount &&
+                existing.AuthWorldTransform == authWorld) {
+                ++targetCache.Stats.Hits;
+                return &existing.Data;
+            }
+        }
+
+        ++targetCache.Stats.Misses;
+        CachedPoseEntry entry;
+        entry.SceneInstanceId = scene.GetInstanceId();
+        entry.AnimatorGeneration = instGen;
+        entry.SkeletonPtr = &skel;
+        entry.CurrentLOD = ac->CurrentLOD;
+        entry.ActiveBoneCount = ac->ActiveBoneCount;
+        entry.LODLayoutHash = ac->CurrLODLayoutHash;
+        entry.ContinuityEpoch = ac->ContinuityEpoch;
+        entry.PrevTickIndex = ac->PrevTickIndex;
+        entry.CurrTickIndex = ac->CurrTickIndex;
+        entry.LastCommittedTick = lastCommittedTick;
+        entry.ExecutedPoseEvalCount = ac->ExecutedPoseEvalCount;
+        entry.AuthWorldTransform = authWorld;
+        entry.Data.LODLayoutHash = ac->CurrLODLayoutHash;
+
+        const bool canLerp = ac->HasPresentationHistory &&
+            ac->CurrTickPose.GetBoneCount() == boneCount &&
+            ac->PrevTickPose.GetBoneCount() == boneCount &&
+            ac->CurrTickPose.GetSkeletonBinding() == &skel &&
+            ac->PrevTickPose.GetSkeletonBinding() == &skel &&
+            ac->PoseGeneration == instGen;
+
+        if (!canLerp) {
+            entry.Data.Pose = ac->AnimatorInstance->GetCurrentPose();
+            if (entry.Data.Pose.GetBoneCount() != boneCount) {
+                entry.Data.Pose.InitFromSkeletonBindPose(skel);
+            }
+            entry.Data.Pose.BindSkeleton(skel);
+            entry.Data.GlobalMatrices = ac->AnimatorInstance->GetGlobalMatrices();
+            entry.Data.SkinningMatrices = ac->AnimatorInstance->GetSkinningMatrices();
+            if (entry.Data.GlobalMatrices.size() != boneCount) {
+                entry.Data.Pose.ComputeGlobalMatrices(skel, entry.Data.GlobalMatrices);
+                entry.Data.Pose.ComputeSkinningMatrices(skel, entry.Data.SkinningMatrices);
+            }
+            PackMat4ToPacked3x4(entry.Data.SkinningMatrices, entry.Data.CurrPackedPalette);
+            entry.Data.PrevPackedPalette = entry.Data.CurrPackedPalette;
+            entry.Data.WorldTransform = authWorld;
+            entry.Data.PrevWorldTransform = authWorld;
+            entry.Data.HasMotionHistory = false;
+        } else {
+            const uint64_t span = (ac->CurrTickIndex > ac->PrevTickIndex) ? (ac->CurrTickIndex - ac->PrevTickIndex) : 1;
+            double frac = static_cast<double>(clampedAlpha);
+            if (span > 1 && runtimeScene) {
+                const double offset = (lastCommittedTick >= ac->CurrTickIndex)
+                    ? static_cast<double>(lastCommittedTick - ac->CurrTickIndex)
+                    : 0.0;
+                frac = std::clamp((offset + static_cast<double>(clampedAlpha)) / static_cast<double>(span), 0.0, 1.0);
+            }
+            const float poseAlpha = static_cast<float>(frac);
+
+            if (poseAlpha <= 1e-5f) {
+                entry.Data.Pose = ac->PrevTickPose;
+            } else if (poseAlpha >= 1.0f - 1e-5f) {
+                entry.Data.Pose = ac->CurrTickPose;
+            } else if (!AnimationPose::Blend(ac->PrevTickPose, ac->CurrTickPose, poseAlpha, entry.Data.Pose)) {
+                entry.Data.Pose = ac->CurrTickPose;
+            }
+
+            glm::mat4 worldMat(1.0f);
+            glm::mat4 prevWorldMat(1.0f);
+            bool hasSparsePair = false;
+            if (runtimeScene &&
+                runtimeScene->SamplePresentationWorldTransform(entity, clampedAlpha, worldMat, &prevWorldMat, &hasSparsePair) &&
+                hasSparsePair) {
+                entry.Data.WorldTransform = worldMat;
+                entry.Data.PrevWorldTransform = prevWorldMat;
+            } else {
+                if (poseAlpha <= 1e-5f) {
+                    entry.Data.WorldTransform = ac->PrevTickWorldTransform;
+                } else if (poseAlpha >= 1.0f - 1e-5f) {
+                    entry.Data.WorldTransform = ac->CurrTickWorldTransform;
+                } else {
+                    entry.Data.WorldTransform = InterpolateMatrixTRS(ac->PrevTickWorldTransform, ac->CurrTickWorldTransform, poseAlpha);
+                }
+                entry.Data.PrevWorldTransform = ac->PrevTickWorldTransform;
+            }
+
+            entry.Data.Pose.BindSkeleton(skel);
+            if (skel.IsTopologicallyOrdered()) {
+                entry.Data.Pose.ComputeLinearGlobalMatrices(skel, ac->ActiveBoneCount, entry.Data.GlobalMatrices);
+            } else {
+                entry.Data.Pose.ComputeGlobalMatrices(skel, entry.Data.GlobalMatrices);
+            }
+            const size_t evalCount = (ac->ActiveBoneCount == 0 || ac->ActiveBoneCount > boneCount)
+                ? boneCount : static_cast<size_t>(ac->ActiveBoneCount);
+            entry.Data.SkinningMatrices.assign(boneCount, glm::mat4(1.0f));
+            const auto& bones = skel.GetBones();
+            for (size_t b = 0; b < evalCount; ++b) {
+                entry.Data.SkinningMatrices[b] = entry.Data.GlobalMatrices[b] * bones[b].InverseBindMatrix;
+            }
+            PackMat4ToPacked3x4(entry.Data.SkinningMatrices, entry.Data.CurrPackedPalette);
+
+            std::vector<glm::mat4> prevGlobals;
+            std::vector<PackedBoneMatrix3x4> packedPrev;
+            if (ac->PrevTickPose.ComputePackedSkinningMatrices(skel, ac->ActiveBoneCount, prevGlobals, packedPrev)) {
+                entry.Data.PrevPackedPalette = std::move(packedPrev);
+                entry.Data.HasMotionHistory = (ac->PrevLODLayoutHash == ac->CurrLODLayoutHash);
+                ++targetCache.Stats.PrevPaletteComputes;
+            } else {
+                entry.Data.PrevPackedPalette = entry.Data.CurrPackedPalette;
+                entry.Data.HasMotionHistory = false;
+            }
+        }
+
+        const auto [storedIt, inserted] = targetCache.Entries.insert_or_assign(cacheKey, std::move(entry));
+        targetCache.Stats.EntryCount = targetCache.Entries.size();
+        return &storedIt->second.Data;
+    }
+
+    PresentationPoseCacheStats SceneAnimationSystem::GetPresentationCacheStats(const SceneData& scene) {
+        const auto cache = GetOrCreatePoseCache(scene);
+        if (!cache) return {};
+        auto stats = cache->Stats;
+        stats.EntryCount = cache->Entries.size();
+        return stats;
+    }
+
+    void SceneAnimationSystem::ResetPresentationCacheStats(const SceneData& scene) {
+        if (const auto cache = GetOrCreatePoseCache(scene)) {
+            cache->Stats = {};
+            cache->Stats.EntryCount = cache->Entries.size();
+        }
+    }
+
+    void SceneAnimationSystem::InvalidatePresentationPoseCache(const SceneData& scene) {
+        if (const auto cache = GetOrCreatePoseCache(scene)) {
+            cache->Entries.clear();
+            cache->Stats.EntryCount = 0;
+        }
+    }
+
     bool SceneAnimationSystem::SamplePresentationPose(const SceneData& scene,
                                                       entt::entity entity,
                                                       float alpha,
@@ -804,67 +1071,13 @@ namespace {
                                                       std::vector<glm::mat4>& outGlobalMatrices,
                                                       std::vector<glm::mat4>& outSkinningMatrices,
                                                       glm::mat4* outWorldTransform) {
-        const auto& registry = scene.GetRegistry();
-        if (!registry.valid(entity)) return false;
-        const auto* ac = registry.try_get<AnimatorComponent>(entity);
-        if (!ac || !ac->AnimatorInstance || !ac->AnimatorInstance->GetSkeleton()) return false;
-        const auto& skel = *ac->AnimatorInstance->GetSkeleton();
-        const size_t boneCount = skel.GetBoneCount();
-        if (boneCount == 0) return false;
-
-        const float clampedAlpha = std::isfinite(alpha) ? std::clamp(alpha, 0.0f, 1.0f) : 1.0f;
-        const bool canLerp = ac->HasPresentationHistory &&
-            ac->CurrTickPose.GetBoneCount() == boneCount &&
-            ac->PrevTickPose.GetBoneCount() == boneCount &&
-            ac->CurrTickPose.GetSkeletonBinding() == &skel &&
-            ac->PrevTickPose.GetSkeletonBinding() == &skel &&
-            ac->PoseGeneration == ac->AnimatorInstance->GetInstanceGeneration();
-
-        if (!canLerp) {
-            outPose = ac->AnimatorInstance->GetCurrentPose();
-            if (outPose.GetBoneCount() != boneCount) {
-                outPose.InitFromSkeletonBindPose(skel);
-            }
-            outPose.BindSkeleton(skel);
-            outGlobalMatrices = ac->AnimatorInstance->GetGlobalMatrices();
-            outSkinningMatrices = ac->AnimatorInstance->GetSkinningMatrices();
-            if (outGlobalMatrices.size() != boneCount) {
-                outPose.ComputeGlobalMatrices(skel, outGlobalMatrices);
-                outPose.ComputeSkinningMatrices(skel, outSkinningMatrices);
-            }
-            if (outWorldTransform) {
-                *outWorldTransform = scene.GetWorldTransform(entity);
-            }
-            return true;
-        }
-
-        if (clampedAlpha <= 1e-5f) {
-            outPose = ac->PrevTickPose;
-            if (outWorldTransform) *outWorldTransform = ac->PrevTickWorldTransform;
-        } else if (clampedAlpha >= 1.0f - 1e-5f) {
-            outPose = ac->CurrTickPose;
-            if (outWorldTransform) *outWorldTransform = ac->CurrTickWorldTransform;
-        } else {
-            if (!AnimationPose::Blend(ac->PrevTickPose, ac->CurrTickPose, clampedAlpha, outPose)) {
-                outPose = ac->CurrTickPose;
-            }
-            if (outWorldTransform) {
-                *outWorldTransform = InterpolateMatrixTRS(ac->PrevTickWorldTransform, ac->CurrTickWorldTransform, clampedAlpha);
-            }
-        }
-
-        outPose.BindSkeleton(skel);
-        if (skel.IsTopologicallyOrdered()) {
-            outPose.ComputeLinearGlobalMatrices(skel, ac->ActiveBoneCount, outGlobalMatrices);
-        } else {
-            outPose.ComputeGlobalMatrices(skel, outGlobalMatrices);
-        }
-        const size_t evalCount = (ac->ActiveBoneCount == 0 || ac->ActiveBoneCount > boneCount)
-            ? boneCount : static_cast<size_t>(ac->ActiveBoneCount);
-        outSkinningMatrices.assign(boneCount, glm::mat4(1.0f));
-        const auto& bones = skel.GetBones();
-        for (size_t b = 0; b < evalCount; ++b) {
-            outSkinningMatrices[b] = outGlobalMatrices[b] * bones[b].InverseBindMatrix;
+        const CachedPresentationPose* cached = GetOrSamplePresentationPose(scene, entity, alpha);
+        if (!cached) return false;
+        outPose = cached->Pose;
+        outGlobalMatrices = cached->GlobalMatrices;
+        outSkinningMatrices = cached->SkinningMatrices;
+        if (outWorldTransform) {
+            *outWorldTransform = cached->WorldTransform;
         }
         return true;
     }

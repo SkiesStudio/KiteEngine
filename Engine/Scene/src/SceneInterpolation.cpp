@@ -162,7 +162,9 @@ namespace Axle {
                                                      uint64_t continuityEpoch,
                                                      float alpha,
                                                      glm::mat4& outWorld,
-                                                     glm::mat4* outPrevWorld) const {
+                                                     glm::mat4* outPrevWorld,
+                                                     bool* outHasPair) const {
+        if (outHasPair) *outHasPair = false;
         const auto it = m_Entries.find(entity);
         if (it == m_Entries.end()) return false;
 
@@ -175,6 +177,7 @@ namespace Axle {
             if (outPrevWorld) *outPrevWorld = entry.CurrWorldMatrix;
             return true;
         }
+        if (outHasPair) *outHasPair = true;
 
         const double span = static_cast<double>(entry.CurrTick - entry.PrevTick);
         const double tickOffset = (lastCommittedTick >= entry.CurrTick)

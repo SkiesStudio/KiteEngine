@@ -65,6 +65,8 @@ namespace Axle {
         void DestroyEntity(Entity entity) override;
         void DestroyEntityWithPhysics(Entity entity, PhysicsScene* physicsScene) override { DestroyEntity(entity, physicsScene); }
         Scene* GetRuntimeScene() override { return this; }
+        const Scene* GetRuntimeScene() const override { return this; }
+        std::shared_ptr<void>* GetPresentationPoseCacheSlot() const override { return &m_PresentationPoseCache; }
         bool IsRuntimeSimulationActive() const override { return m_RuntimeActive; }
         void BeforeComponentRemove(entt::entity entity, entt::id_type type) override;
         void AfterComponentAdd(entt::entity entity, entt::id_type type) override;
@@ -220,7 +222,8 @@ namespace Axle {
         PhysicsSyncStats GetPhysicsSyncStats() const;
         void NotifyTransformDiscontinuity(entt::entity entity);
         bool SamplePresentationWorldTransform(entt::entity entity, float alpha,
-                                              glm::mat4& outWorld, glm::mat4* outPrevWorld = nullptr) const;
+                                              glm::mat4& outWorld, glm::mat4* outPrevWorld = nullptr,
+                                              bool* outHasPair = nullptr) const;
         size_t GetTransformHistoryCount() const;
         SceneScheduler& GetScheduler() { return *m_Scheduler; }
         const SceneScheduler& GetScheduler() const { return *m_Scheduler; }
@@ -249,6 +252,7 @@ namespace Axle {
         float m_TimeScale = 1.0f;
         float m_PresentationAlpha = 1.0f;
         mutable std::shared_ptr<void> m_ExtractionMaterialCache;
+        mutable std::shared_ptr<void> m_PresentationPoseCache;
         bool m_PhaseTracingEnabled = false;
         bool m_RuntimeActive = false;
         bool m_SimulationFaulted = false;

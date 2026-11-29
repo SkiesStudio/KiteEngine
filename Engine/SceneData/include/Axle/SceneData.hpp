@@ -47,6 +47,8 @@ namespace Axle {
         virtual void DestroyEntityWithPhysics(Entity entity, PhysicsScene* physicsScene);
         virtual Entity InstantiatePrefab(const std::filesystem::path& filepath, const glm::vec3& spawnPosition = glm::vec3(0.0f));
         virtual Scene* GetRuntimeScene() { return nullptr; }
+        virtual const Scene* GetRuntimeScene() const { return nullptr; }
+        virtual std::shared_ptr<void>* GetPresentationPoseCacheSlot() const { return nullptr; }
         virtual bool IsRuntimeSimulationActive() const { return false; }
         virtual bool CanMutate() const;
         virtual void BeforeComponentRemove(entt::entity, entt::id_type) {}
