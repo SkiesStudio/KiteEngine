@@ -2,6 +2,7 @@
 #include <Axle/Types.hpp>
 #include <Axle/RenderWorld.hpp>
 #include <Axle/PerspectiveCamera.hpp>
+#include <Axle/RenderDiagnostics.hpp>
 #include <Axle/RHI/RHIViewTargets.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
 #include <Axle/SceneRenderSettings.hpp>
@@ -119,5 +120,6 @@ namespace Axle {
         std::string ErrorMessage;
         std::vector<std::string> Fallbacks;
         SceneRenderSettings ResolvedSettings{};
+        EffectiveRouteReport EffectiveRoute{};
     };
 }

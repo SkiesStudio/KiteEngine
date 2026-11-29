@@ -27,6 +27,12 @@ namespace Axle {
         bool SupportsComputeShaders = false;
         bool SupportsAsyncCompute = false;
         bool SupportsRayTracing = false;
+        bool SupportsIndexedIndirect = false;
+        bool SupportsDrawIndirectCount = false;
+        bool SupportsVisibilityBuffer = false;
+        bool SupportsBindlessMaterials = false;
+        bool SupportsMeshShaders = false;
+        bool SupportsClusteredLighting = false;
         bool SupportsWireframeMode = true;
 
         // Diagnostics for unsupported features

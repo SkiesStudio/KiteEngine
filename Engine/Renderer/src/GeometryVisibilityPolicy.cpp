@@ -1,0 +1,669 @@
+#include <Axle/GeometryVisibilityPolicy.hpp>
+#include <algorithm>
+#include <array>
+#include <sstream>
+
+namespace Axle {
+    namespace {
+        constexpr std::array<ShaderRegisterSpaceInfo, ShaderRegisterSpaceCount> kRegisterSpaceTable = {{
+            { ShaderRegisterSpace::PerDrawAndView,         "space0", "Per-draw / per-view root constants, CBVs & static samplers", "ObjectConstants, SceneConstants, MaterialConstants, CascadeReceiver, BatchInstanceConstants, s0..s3" },
+            { ShaderRegisterSpace::MaterialFixedSlots,     "space1", "Per-material fixed-slot textures/samplers",                  "ForwardPBR & fixed-slot MaterialGraph fallback textures (t0..t15, s0..s15)" },
+            { ShaderRegisterSpace::SharedSceneOrPassLocal, "space2", "Scene shared snapshots & pass-local compute UAV/SRVs",       "IBL/shadow atlases or standalone compute UAV/SRVs (HiZ, GTAO, Bloom, SSR)" },
+            { ShaderRegisterSpace::ClusteredLights,        "space3", "Direct & M23 View-Local Clustered Light Grid",               "ClusteredLightConstants, ClusterOffsetsCounts, ClusterLightIndices, LightBuffer" },
+            { ShaderRegisterSpace::SecondaryGIAndProbes,   "space4", "Secondary Raster GI, Probes, LTC & GTAO",                    "u_ForwardOcclusion, u_ReflectionProbeCube0..3, u_AreaLightLTC, u_DDGI*" },
+            { ShaderRegisterSpace::VolumetricFroxelFog,    "space5", "Volumetric Froxel Fog",                                      "u_FroxelIntegrated, u_FroxelMedia" },
+            { ShaderRegisterSpace::HardwareSkinning,       "space6", "M19 Hardware Skinning",                                      "g_SkinBonePalette (StructuredBuffer<float4>)" },
+            { ShaderRegisterSpace::VFXVertexPulling,       "space7", "M20 VFX Vertex-Pulling",                                     "g_VFXParticles, g_VFXDrawIndices, g_VFXRibbonNodes, g_VFXEmitterHeaders, g_VFXCustomData" },
+            { ShaderRegisterSpace::GeometryAndVisibility,  "space8", "M23 GPU Geometry & Visibility Domain",                       "GPUInstanceData, UnifiedGeometryArena, ClusterCut buffers, VisBuffer SRV" },
+            { ShaderRegisterSpace::BindlessMaterials,      "space9", "M23 Global Generation-Safe Bindless Material Domain",        "RHIBindlessRegistry nonuniform Texture2D/TextureCube, SamplerState, material parameter heap" }
+        }};
+
+        constexpr uint32_t SpaceBit(ShaderRegisterSpace space) {
+            return 1u << static_cast<uint32_t>(space);
+        }
+
+        void AddRange(RHI::RHIAutoPipelineLayout::DescriptorSetStorage& set,
+                      nri::DescriptorType type,
+                      uint32_t baseRegister,
+                      uint32_t count,
+                      nri::StageBits stages) {
+            nri::DescriptorRangeDesc range{};
+            range.baseRegisterIndex = baseRegister;
+            range.descriptorNum = count;
+            range.descriptorType = type;
+            range.shaderStages = stages;
+            set.Ranges.push_back(range);
+        }
+
+        RHI::RHIAutoPipelineLayout::DescriptorSetStorage& AddSet(RHI::RHIAutoPipelineLayout& layout,
+                                                                 ShaderRegisterSpace space) {
+            layout.DescriptorSets.emplace_back();
+            layout.DescriptorSets.back().RegisterSpace = static_cast<uint32_t>(space);
+            return layout.DescriptorSets.back();
+        }
+    } // namespace
+
+    const ShaderRegisterSpaceInfo& GetShaderRegisterSpaceInfo(ShaderRegisterSpace space) {
+        const uint32_t idx = static_cast<uint32_t>(space);
+        return idx < ShaderRegisterSpaceCount ? kRegisterSpaceTable[idx] : kRegisterSpaceTable[0];
+    }
+
+    uint32_t GetAllowedRegisterSpaceMask(M23PipelineFamily family) {
+        switch (family) {
+            case M23PipelineFamily::ForwardPlusOpaque:
+            case M23PipelineFamily::ForwardPlusTransparent:
+                return SpaceBit(ShaderRegisterSpace::PerDrawAndView) |
+                       SpaceBit(ShaderRegisterSpace::MaterialFixedSlots) |
+                       SpaceBit(ShaderRegisterSpace::SharedSceneOrPassLocal) |
+                       SpaceBit(ShaderRegisterSpace::ClusteredLights) |
+                       SpaceBit(ShaderRegisterSpace::SecondaryGIAndProbes) |
+                       SpaceBit(ShaderRegisterSpace::VolumetricFroxelFog) |
+                       SpaceBit(ShaderRegisterSpace::HardwareSkinning);
+            case M23PipelineFamily::ComputeCulling:
+                return SpaceBit(ShaderRegisterSpace::PerDrawAndView) |
+                       SpaceBit(ShaderRegisterSpace::SharedSceneOrPassLocal) |
+                       SpaceBit(ShaderRegisterSpace::GeometryAndVisibility);
+            case M23PipelineFamily::VisibilityRasterIndexed:
+            case M23PipelineFamily::VisibilityRasterMeshShader:
+                return SpaceBit(ShaderRegisterSpace::PerDrawAndView) |
+                       SpaceBit(ShaderRegisterSpace::GeometryAndVisibility);
+            case M23PipelineFamily::VisibilityResolveCompute:
+                return SpaceBit(ShaderRegisterSpace::PerDrawAndView) |
+                       SpaceBit(ShaderRegisterSpace::SharedSceneOrPassLocal) |
+                       SpaceBit(ShaderRegisterSpace::ClusteredLights) |
+                       SpaceBit(ShaderRegisterSpace::SecondaryGIAndProbes) |
+                       SpaceBit(ShaderRegisterSpace::VolumetricFroxelFog) |
+                       SpaceBit(ShaderRegisterSpace::GeometryAndVisibility) |
+                       SpaceBit(ShaderRegisterSpace::BindlessMaterials);
+            case M23PipelineFamily::ClusterLightCullingCompute:
+                return SpaceBit(ShaderRegisterSpace::PerDrawAndView) |
+                       SpaceBit(ShaderRegisterSpace::SharedSceneOrPassLocal) |
+                       SpaceBit(ShaderRegisterSpace::ClusteredLights);
+            default:
+                return 0u;
+        }
+    }
+
+    RootSignatureValidationResult ValidateM23PipelineRootSignature(const RHI::RHIAutoPipelineLayout& layout,
+                                                                   M23PipelineFamily family) {
+        RootSignatureValidationResult res{};
+        res.RootDwords = ComputeAutoPipelineLayoutRootDwords(layout);
+        res.DescriptorSetCount = static_cast<uint32_t>(layout.DescriptorSets.size());
+
+        const uint32_t allowedMask = GetAllowedRegisterSpaceMask(family);
+        for (const auto& set : layout.DescriptorSets) {
+            if (set.RegisterSpace >= ShaderRegisterSpaceCount) {
+                res.Diagnostic = "Descriptor set registerSpace " + std::to_string(set.RegisterSpace) +
+                                 " exceeds M23 space0..space9 contract";
+                return res;
+            }
+            const uint32_t bit = 1u << set.RegisterSpace;
+            if ((res.UsedSpaceMask & bit) != 0u) {
+                res.Diagnostic = "Duplicate descriptor set for registerSpace " + std::to_string(set.RegisterSpace);
+                return res;
+            }
+            if ((allowedMask & bit) == 0u) {
+                res.Diagnostic = "Forbidden registerSpace collision: pipeline family cannot bind space" +
+                                 std::to_string(set.RegisterSpace);
+                return res;
+            }
+            res.UsedSpaceMask |= bit;
+        }
+
+        if (res.RootDwords >= MaxD3D12RootSignatureDwords) {
+            res.Diagnostic = "Root signature requires " + std::to_string(res.RootDwords) +
+                             " DWORDs, which meets or exceeds the D3D12 64-DWORD ceiling";
+            return res;
+        }
+
+        res.Valid = true;
+        return res;
+    }
+
+    RHI::RHIAutoPipelineLayout BuildReferenceM23PipelineLayout(M23PipelineFamily family) {
+        RHI::RHIAutoPipelineLayout layout;
+        switch (family) {
+            case M23PipelineFamily::ForwardPlusOpaque:
+            case M23PipelineFamily::ForwardPlusTransparent: {
+                layout.ShaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
+                layout.RootConstants.push_back({ 0u, 128u, nri::StageBits::VERTEX_SHADER }); // ObjectConstants
+                auto& s1 = AddSet(layout, ShaderRegisterSpace::MaterialFixedSlots);
+                AddRange(s1, nri::DescriptorType::TEXTURE, 0, 8, nri::StageBits::FRAGMENT_SHADER);
+                AddRange(s1, nri::DescriptorType::SAMPLER, 0, 8, nri::StageBits::FRAGMENT_SHADER);
+                auto& s2 = AddSet(layout, ShaderRegisterSpace::SharedSceneOrPassLocal);
+                AddRange(s2, nri::DescriptorType::TEXTURE, 0, 4, nri::StageBits::FRAGMENT_SHADER);
+                AddRange(s2, nri::DescriptorType::SAMPLER, 0, 2, nri::StageBits::FRAGMENT_SHADER);
+                auto& s3 = AddSet(layout, ShaderRegisterSpace::ClusteredLights);
+                AddRange(s3, nri::DescriptorType::CONSTANT_BUFFER, 0, 1, nri::StageBits::FRAGMENT_SHADER);
+                AddRange(s3, nri::DescriptorType::STRUCTURED_BUFFER, 0, 3, nri::StageBits::FRAGMENT_SHADER);
+                auto& s4 = AddSet(layout, ShaderRegisterSpace::SecondaryGIAndProbes);
+                AddRange(s4, nri::DescriptorType::TEXTURE, 0, 8, nri::StageBits::FRAGMENT_SHADER);
+                auto& s5 = AddSet(layout, ShaderRegisterSpace::VolumetricFroxelFog);
+                AddRange(s5, nri::DescriptorType::TEXTURE, 0, 2, nri::StageBits::FRAGMENT_SHADER);
+                auto& s6 = AddSet(layout, ShaderRegisterSpace::HardwareSkinning);
+                AddRange(s6, nri::DescriptorType::STRUCTURED_BUFFER, 0, 1, nri::StageBits::VERTEX_SHADER);
+                break;
+            }
+            case M23PipelineFamily::ComputeCulling: {
+                layout.ShaderStages = nri::StageBits::COMPUTE_SHADER;
+                layout.RootConstants.push_back({ 0u, 64u, nri::StageBits::COMPUTE_SHADER });
+                auto& s2 = AddSet(layout, ShaderRegisterSpace::SharedSceneOrPassLocal);
+                AddRange(s2, nri::DescriptorType::TEXTURE, 0, 1, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s2, nri::DescriptorType::STORAGE_BUFFER, 0, 2, nri::StageBits::COMPUTE_SHADER);
+                auto& s8 = AddSet(layout, ShaderRegisterSpace::GeometryAndVisibility);
+                AddRange(s8, nri::DescriptorType::BUFFER, 0, 2, nri::StageBits::COMPUTE_SHADER);
+                break;
+            }
+            case M23PipelineFamily::VisibilityRasterIndexed:
+            case M23PipelineFamily::VisibilityRasterMeshShader: {
+                layout.ShaderStages = (family == M23PipelineFamily::VisibilityRasterMeshShader)
+                    ? (nri::StageBits::TASK_SHADER | nri::StageBits::MESH_SHADER | nri::StageBits::FRAGMENT_SHADER)
+                    : (nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER);
+                layout.RootConstants.push_back({ 0u, 16u, layout.ShaderStages }); // Draw/Batch index root constant
+                auto& s0 = AddSet(layout, ShaderRegisterSpace::PerDrawAndView);
+                AddRange(s0, nri::DescriptorType::CONSTANT_BUFFER, 1, 1, layout.ShaderStages);
+                auto& s8 = AddSet(layout, ShaderRegisterSpace::GeometryAndVisibility);
+                AddRange(s8, nri::DescriptorType::BUFFER, 0, 3, layout.ShaderStages);
+                break;
+            }
+            case M23PipelineFamily::VisibilityResolveCompute: {
+                layout.ShaderStages = nri::StageBits::COMPUTE_SHADER;
+                layout.RootConstants.push_back({ 0u, 64u, nri::StageBits::COMPUTE_SHADER });
+                auto& s2 = AddSet(layout, ShaderRegisterSpace::SharedSceneOrPassLocal);
+                AddRange(s2, nri::DescriptorType::STORAGE_TEXTURE, 0, 4, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s2, nri::DescriptorType::TEXTURE, 0, 4, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s2, nri::DescriptorType::SAMPLER, 0, 2, nri::StageBits::COMPUTE_SHADER);
+                auto& s3 = AddSet(layout, ShaderRegisterSpace::ClusteredLights);
+                AddRange(s3, nri::DescriptorType::CONSTANT_BUFFER, 0, 1, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s3, nri::DescriptorType::STRUCTURED_BUFFER, 0, 3, nri::StageBits::COMPUTE_SHADER);
+                auto& s4 = AddSet(layout, ShaderRegisterSpace::SecondaryGIAndProbes);
+                AddRange(s4, nri::DescriptorType::TEXTURE, 0, 8, nri::StageBits::COMPUTE_SHADER);
+                auto& s5 = AddSet(layout, ShaderRegisterSpace::VolumetricFroxelFog);
+                AddRange(s5, nri::DescriptorType::TEXTURE, 0, 2, nri::StageBits::COMPUTE_SHADER);
+                auto& s8 = AddSet(layout, ShaderRegisterSpace::GeometryAndVisibility);
+                AddRange(s8, nri::DescriptorType::TEXTURE, 0, 2, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s8, nri::DescriptorType::BUFFER, 0, 3, nri::StageBits::COMPUTE_SHADER);
+                auto& s9 = AddSet(layout, ShaderRegisterSpace::BindlessMaterials);
+                AddRange(s9, nri::DescriptorType::TEXTURE, 0, 2048, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s9, nri::DescriptorType::BUFFER, 0, 1, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s9, nri::DescriptorType::SAMPLER, 0, 64, nri::StageBits::COMPUTE_SHADER);
+                break;
+            }
+            case M23PipelineFamily::ClusterLightCullingCompute: {
+                layout.ShaderStages = nri::StageBits::COMPUTE_SHADER;
+                layout.RootConstants.push_back({ 0u, 32u, nri::StageBits::COMPUTE_SHADER });
+                auto& s3 = AddSet(layout, ShaderRegisterSpace::ClusteredLights);
+                AddRange(s3, nri::DescriptorType::CONSTANT_BUFFER, 0, 1, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s3, nri::DescriptorType::STRUCTURED_BUFFER, 0, 1, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s3, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, 0, 3, nri::StageBits::COMPUTE_SHADER);
+                break;
+            }
+        }
+        return layout;
+    }
+
+    const char* GeometryRouteName(EffectiveGeometryRoute route) {
+        switch (route) {
+            case EffectiveGeometryRoute::CPUForward:                  return "CPUForward";
+            case EffectiveGeometryRoute::GPUCulledIndexedIndirectLOD: return "GPUCulledIndexedIndirectLOD";
+            case EffectiveGeometryRoute::VisibilityIndexedIndirect:   return "VisibilityIndexedIndirect";
+            case EffectiveGeometryRoute::VisibilityTaskMesh:          return "VisibilityTaskMesh";
+            default:                                                  return "Unknown";
+        }
+    }
+
+    const char* IndirectCountModeName(EffectiveIndirectCountMode mode) {
+        switch (mode) {
+            case EffectiveIndirectCountMode::None:                return "None";
+            case EffectiveIndirectCountMode::FixedCount:          return "FixedCount";
+            case EffectiveIndirectCountMode::HardwareCountBuffer: return "HardwareCountBuffer";
+            default:                                              return "Unknown";
+        }
+    }
+
+    const char* ClusterLightingRouteName(EffectiveClusterLightingRoute route) {
+        switch (route) {
+            case EffectiveClusterLightingRoute::LegacyFixedArray:     return "LegacyFixedArray";
+            case EffectiveClusterLightingRoute::ClusteredForwardPlus: return "ClusteredForwardPlus";
+            default:                                                  return "Unknown";
+        }
+    }
+
+    const char* MaterialBindingRouteName(EffectiveMaterialBindingRoute route) {
+        switch (route) {
+            case EffectiveMaterialBindingRoute::FixedSlotSpace1: return "FixedSlotSpace1";
+            case EffectiveMaterialBindingRoute::BindlessSpace9:  return "BindlessSpace9";
+            default:                                             return "Unknown";
+        }
+    }
+
+    const char* EffectiveSkinningRouteName(EffectiveSkinningRoute route) {
+        switch (route) {
+            case EffectiveSkinningRoute::VertexShaderSpace6ForwardSharedDepth: return "VertexShaderSpace6ForwardSharedDepth";
+            case EffectiveSkinningRoute::ComputeDeformedArenaVisBuffer:        return "ComputeDeformedArenaVisBuffer";
+            default:                                                           return "Unknown";
+        }
+    }
+
+    const char* RayTracingModeName(RayTracingIntegrationMode mode) {
+        switch (mode) {
+            case RayTracingIntegrationMode::OffRasterFallback:    return "OffRasterFallback";
+            case RayTracingIntegrationMode::DeferredPendingM16RT: return "DeferredPendingM16RT";
+            case RayTracingIntegrationMode::ActiveM16RT:          return "ActiveM16RT";
+            default:                                              return "Unknown";
+        }
+    }
+
+    std::string EffectiveViewRouteDecision::ToSummaryString() const {
+        std::ostringstream ss;
+        ss << "geometry=" << GeometryRouteName(GeometryRoute)
+           << ", indirectCount=" << IndirectCountModeName(IndirectCountMode)
+           << ", lighting=" << ClusterLightingRouteName(LightingRoute)
+           << ", materials=" << MaterialBindingRouteName(MaterialRoute)
+           << ", skinning=" << EffectiveSkinningRouteName(SkinningRoute)
+           << ", rt=" << RayTracingModeName(RayTracingMode);
+        return ss.str();
+    }
+
+    EffectiveViewRouteDecision ResolveEffectiveViewRoute(const RenderBackendPolicy& backendPolicy,
+                                                         const SceneRenderSettings& authoredSettings,
+                                                         const ViewRoutePolicyInput& input) {
+        EffectiveViewRouteDecision out;
+        const bool isNative = backendPolicy.GetPassCapabilities().NativeRHI;
+        const bool supportsIndirect = backendPolicy.Supports(BackendFeature::IndexedIndirect);
+        const bool supportsCount = backendPolicy.Supports(BackendFeature::DrawIndirectCount);
+        const bool supportsVis = backendPolicy.Supports(BackendFeature::VisibilityBuffer);
+        const bool supportsBindless = backendPolicy.Supports(BackendFeature::BindlessMaterials);
+        const bool supportsMesh = backendPolicy.Supports(BackendFeature::MeshShaders);
+        const bool supportsCluster = backendPolicy.Supports(BackendFeature::ClusteredForwardPlus);
+        const bool supportsRT = backendPolicy.Supports(BackendFeature::RayTracing);
+
+        const uint8_t samples = std::max<uint8_t>(1u, input.EffectiveMSAASamples);
+        const bool viewEligibleForVis = !input.IsSubCapture && input.HasDepth && samples == 1u &&
+            (input.ViewKind == RenderViewKind::Main || input.ViewKind == RenderViewKind::SecondaryCamera ||
+             input.ViewKind == RenderViewKind::CameraPiP || input.ViewKind == RenderViewKind::AssetPreview);
+
+        // 1. Geometry route
+        if (!isNative || authoredSettings.GeometryRouteMode == GeometryVisibilityMode::CPUForward || !supportsIndirect) {
+            out.GeometryRoute = EffectiveGeometryRoute::CPUForward;
+            out.GeometryReason = !isNative ? "compatibility_or_none_backend"
+                : (authoredSettings.GeometryRouteMode == GeometryVisibilityMode::CPUForward
+                    ? "authored_cpu_forward"
+                    : "indexed_indirect_unsupported");
+            if (isNative && authoredSettings.GeometryRouteMode != GeometryVisibilityMode::Auto &&
+                authoredSettings.GeometryRouteMode != GeometryVisibilityMode::CPUForward && !supportsIndirect) {
+                out.Diagnostics.push_back("Requested GPU geometry route downgraded to CPUForward: indexed indirect unavailable");
+            }
+        } else if (authoredSettings.GeometryRouteMode == GeometryVisibilityMode::GPUIndirectLOD ||
+                   !viewEligibleForVis || !supportsVis || !input.HasAdmittedMeshletProducts) {
+            out.GeometryRoute = EffectiveGeometryRoute::GPUCulledIndexedIndirectLOD;
+            if (authoredSettings.GeometryRouteMode == GeometryVisibilityMode::GPUIndirectLOD) {
+                out.GeometryReason = "authored_gpu_indirect_lod";
+            } else if (!input.HasAdmittedMeshletProducts) {
+                out.GeometryReason = "meshlet_products_absent_using_indirect_lod";
+            } else if (samples > 1u) {
+                out.GeometryReason = "msaa_multisample_requires_forward_indirect";
+            } else if (input.IsSubCapture || !input.HasDepth) {
+                out.GeometryReason = "subcapture_or_no_depth_uses_forward_indirect";
+            } else if (!supportsVis) {
+                out.GeometryReason = "visibility_buffer_unsupported";
+            } else {
+                out.GeometryReason = "view_kind_uses_forward_indirect";
+            }
+            if (authoredSettings.GeometryRouteMode == GeometryVisibilityMode::VisibilityIndexed ||
+                authoredSettings.GeometryRouteMode == GeometryVisibilityMode::VisibilityMeshShader) {
+                out.Diagnostics.push_back("Requested Visibility route downgraded to GPUCulledIndexedIndirectLOD: " + out.GeometryReason);
+            }
+        } else if (supportsMesh && (authoredSettings.GeometryRouteMode == GeometryVisibilityMode::Auto ||
+                                    authoredSettings.GeometryRouteMode == GeometryVisibilityMode::VisibilityMeshShader)) {
+            out.GeometryRoute = EffectiveGeometryRoute::VisibilityTaskMesh;
+            out.GeometryReason = "task_mesh_cluster_visibility";
+        } else {
+            out.GeometryRoute = EffectiveGeometryRoute::VisibilityIndexedIndirect;
+            out.GeometryReason = (authoredSettings.GeometryRouteMode == GeometryVisibilityMode::VisibilityMeshShader && !supportsMesh)
+                ? "mesh_shaders_unavailable_using_indexed_visibility"
+                : "indexed_indirect_cluster_visibility";
+            if (authoredSettings.GeometryRouteMode == GeometryVisibilityMode::VisibilityMeshShader && !supportsMesh) {
+                out.Diagnostics.push_back("Requested VisibilityMeshShader downgraded to VisibilityIndexedIndirect");
+            }
+        }
+
+        out.VisibilityBufferActive =
+            (out.GeometryRoute == EffectiveGeometryRoute::VisibilityIndexedIndirect ||
+             out.GeometryRoute == EffectiveGeometryRoute::VisibilityTaskMesh);
+
+        // 2. Indirect count mode
+        if (out.GeometryRoute == EffectiveGeometryRoute::CPUForward) {
+            out.IndirectCountMode = EffectiveIndirectCountMode::None;
+            out.IndirectCountReason = "cpu_forward_direct_draws";
+        } else if (supportsCount) {
+            out.IndirectCountMode = EffectiveIndirectCountMode::HardwareCountBuffer;
+            out.IndirectCountReason = "hardware_draw_indirect_count";
+        } else {
+            out.IndirectCountMode = EffectiveIndirectCountMode::FixedCount;
+            out.IndirectCountReason = "bounded_fixed_count_fallback";
+        }
+
+        // 3. Clustered lighting
+        const bool wantsClustered = authoredSettings.EnableClusteredLighting || input.RequestClusteredLighting;
+        if (wantsClustered && supportsCluster) {
+            out.LightingRoute = EffectiveClusterLightingRoute::ClusteredForwardPlus;
+            out.LightingReason = "space3_clustered_forward_plus";
+        } else {
+            out.LightingRoute = EffectiveClusterLightingRoute::LegacyFixedArray;
+            out.LightingReason = !wantsClustered ? "clustered_not_requested_legacy_lights" : "clustered_compute_unavailable";
+            if (wantsClustered && !supportsCluster) {
+                out.Diagnostics.push_back("Requested ClusteredForwardPlus downgraded to LegacyFixedArray");
+            }
+        }
+
+        // 4. Material binding route
+        const bool wantsBindless = out.VisibilityBufferActive || authoredSettings.EnableBindlessMaterials || input.RequestBindlessMaterials;
+        if (wantsBindless && supportsBindless) {
+            out.MaterialRoute = EffectiveMaterialBindingRoute::BindlessSpace9;
+            out.MaterialReason = "tier2_bindless_space9_tables";
+        } else {
+            out.MaterialRoute = EffectiveMaterialBindingRoute::FixedSlotSpace1;
+            out.MaterialReason = !wantsBindless ? "fixed_slot_space1_default" : "tier2_bindless_unavailable";
+            if ((authoredSettings.EnableBindlessMaterials || input.RequestBindlessMaterials) && !supportsBindless) {
+                out.Diagnostics.push_back("Requested BindlessSpace9 downgraded to FixedSlotSpace1");
+            }
+        }
+
+        // 5. Skeletal routing policy
+        if (input.HasDeformedVertexArena && out.VisibilityBufferActive) {
+            out.SkinningRoute = EffectiveSkinningRoute::ComputeDeformedArenaVisBuffer;
+            out.SkinningReason = "compute_deformed_arena_visbuffer";
+        } else {
+            out.SkinningRoute = EffectiveSkinningRoute::VertexShaderSpace6ForwardSharedDepth;
+            out.SkinningReason = "space6_vs_skinning_shared_depth";
+        }
+        out.SharedDepthForwardArbitrationRequired = out.VisibilityBufferActive && input.HasSkeletalMeshes;
+        out.ReceiverSurfacePrepRequired = out.VisibilityBufferActive;
+
+        // 6. Ray tracing integration gate
+        const bool wantsRT = authoredSettings.EnableRayTracing || input.RequestRayTracing;
+        if (wantsRT && supportsRT) {
+            out.RayTracingMode = RayTracingIntegrationMode::ActiveM16RT;
+            out.RayTracingReason = "m16_rt_active";
+        } else if (wantsRT) {
+            out.RayTracingMode = RayTracingIntegrationMode::DeferredPendingM16RT;
+            out.RayTracingReason = "rt_deferred_pending_m16_using_raster_fallback";
+            out.Diagnostics.push_back("RayTracing requested but deferred pending M16 RT; raster fallback active");
+        } else {
+            out.RayTracingMode = RayTracingIntegrationMode::OffRasterFallback;
+            out.RayTracingReason = "rt_off_raster_fallback";
+        }
+
+        return out;
+    }
+
+    MaterialVisibilityEligibility ClassifyMaterialVisibilityEligibility(const EffectiveViewRouteDecision& route,
+                                                                        SurfaceType surface,
+                                                                        bool isSkeletal,
+                                                                        bool isCustomHLSL,
+                                                                        bool isMaterialGraph,
+                                                                        bool isSupportedBindlessGraph) {
+        if (!route.VisibilityBufferActive) {
+            return MaterialVisibilityEligibility::FallbackForwardViewKind;
+        }
+        if (isSkeletal && route.SkinningRoute != EffectiveSkinningRoute::ComputeDeformedArenaVisBuffer) {
+            return MaterialVisibilityEligibility::FallbackForwardSkeletal;
+        }
+        if (surface == SurfaceType::Cutout) {
+            return MaterialVisibilityEligibility::FallbackForwardCutout;
+        }
+        if (surface == SurfaceType::Transparent || surface == SurfaceType::Additive) {
+            return MaterialVisibilityEligibility::FallbackForwardTransparent;
+        }
+        if (isCustomHLSL && !isMaterialGraph) {
+            return MaterialVisibilityEligibility::FallbackForwardCustomHLSL;
+        }
+        if (isMaterialGraph) {
+            return (isSupportedBindlessGraph && route.MaterialRoute == EffectiveMaterialBindingRoute::BindlessSpace9)
+                ? MaterialVisibilityEligibility::EligibleSupportedMaterialGraph
+                : MaterialVisibilityEligibility::FallbackForwardUnsupportedGraph;
+        }
+        return MaterialVisibilityEligibility::EligibleBuiltInOpaque;
+    }
+
+    namespace M23GraphContract {
+        const char* RoleName(M23GraphResourceRole role) {
+            switch (role) {
+                case M23GraphResourceRole::VisibilityAttachment:     return "VisibilityAttachment";
+                case M23GraphResourceRole::SceneDepth:               return "SceneDepth";
+                case M23GraphResourceRole::ConservativeHiZ:          return "ConservativeHiZ";
+                case M23GraphResourceRole::InstanceStream:           return "InstanceStream";
+                case M23GraphResourceRole::UnifiedGeometryArena:     return "UnifiedGeometryArena";
+                case M23GraphResourceRole::ClusterGridOffsetsCounts: return "ClusterGridOffsetsCounts";
+                case M23GraphResourceRole::ClusterLightIndices:      return "ClusterLightIndices";
+                case M23GraphResourceRole::IndirectArgumentBuffer:   return "IndirectArgumentBuffer";
+                case M23GraphResourceRole::IndirectCountBuffer:      return "IndirectCountBuffer";
+                case M23GraphResourceRole::BindlessMaterialTable:    return "BindlessMaterialTable";
+                case M23GraphResourceRole::DiagnosticReadback:       return "DiagnosticReadback";
+                default:                                             return "UnknownM23Resource";
+            }
+        }
+
+        std::vector<BackendFeature> RequiredFeaturesForPass(M23PassKind kind) {
+            switch (kind) {
+                case M23PassKind::ClusterLightCulling:
+                    return { BackendFeature::ClusteredForwardPlus };
+                case M23PassKind::ClusterCutAndPhase1Cull:
+                case M23PassKind::Phase2RetestDeferred:
+                    return { BackendFeature::Compute, BackendFeature::IndexedIndirect };
+                case M23PassKind::Phase1VisibilityRaster:
+                case M23PassKind::Phase2VisibilityRaster:
+                    return { BackendFeature::IndexedIndirect, BackendFeature::VisibilityBuffer };
+                case M23PassKind::BuildConservativeHiZ:
+                    return { BackendFeature::Compute, BackendFeature::StorageTextures };
+                case M23PassKind::ReceiverSurfacePrep:
+                case M23PassKind::VisibilityResolve:
+                    return { BackendFeature::VisibilityBuffer, BackendFeature::Compute, BackendFeature::StorageTextures };
+                case M23PassKind::GatedM16RTTrace:
+                    return { BackendFeature::RayTracing };
+                default:
+                    return {};
+            }
+        }
+
+        bool ValidateVisibilityTextureDesc(const RHI::RHITextureDesc& desc, std::string* outError) {
+            auto fail = [&](std::string msg) {
+                if (outError) *outError = std::move(msg);
+                return false;
+            };
+            if (desc.SampleCount != 1u) {
+                return fail("Visibility attachment requires single-sample (SampleCount == 1) target");
+            }
+            if (desc.Format != RHI::RHITextureFormat::R32_UINT && desc.Format != RHI::RHITextureFormat::RG32_UINT) {
+                return fail("Visibility attachment requires R32_UINT or RG32_UINT integer format");
+            }
+            if (!(desc.Usage & RHI::RHITextureUsage::ColorAttachment) || !(desc.Usage & RHI::RHITextureUsage::ShaderResource)) {
+                return fail("Visibility attachment must support ColorAttachment and ShaderResource usages");
+            }
+            return true;
+        }
+
+        RenderGraph::Resource ImportVisibilityAttachment(RenderGraph& graph,
+                                                         std::string name,
+                                                         const RHI::RHITexture& texture,
+                                                         bool contentsDefined,
+                                                         std::string* outError) {
+            if (!texture.IsValid() || !texture.GetNative()) {
+                if (outError) *outError = "Visibility texture is invalid or uninitialized";
+                return UINT32_MAX;
+            }
+            if (!ValidateVisibilityTextureDesc(texture.GetDesc(), outError)) {
+                return UINT32_MAX;
+            }
+            return graph.Import(std::move(name), texture.GetNative(), contentsDefined);
+        }
+
+        bool ValidateBufferRoleAccess(M23GraphResourceRole role,
+                                      RHI::RHIAccess access,
+                                      RenderGraph::Access mode,
+                                      std::string* outError) {
+            auto fail = [&](std::string msg) {
+                if (outError) *outError = std::move(msg);
+                return false;
+            };
+            if (access == RHI::RHIAccess::None) {
+                return fail("Buffer role access cannot be None");
+            }
+            const bool isReadOnly = (mode == RenderGraph::Access::Read);
+            switch (role) {
+                case M23GraphResourceRole::UnifiedGeometryArena: {
+                    const auto allowed = RHI::RHIAccess::VertexBuffer | RHI::RHIAccess::IndexBuffer |
+                                         RHI::RHIAccess::ShaderResourceRead | RHI::RHIAccess::CopyDest;
+                    if ((access & ~allowed) != RHI::RHIAccess::None) {
+                        return fail("UnifiedGeometryArena cannot be mutated as ShaderResourceStorage UAV during pass execution");
+                    }
+                    if (!isReadOnly && (access & RHI::RHIAccess::CopyDest) == RHI::RHIAccess::None) {
+                        return fail("UnifiedGeometryArena write requires CopyDest admission");
+                    }
+                    return true;
+                }
+                case M23GraphResourceRole::IndirectArgumentBuffer:
+                case M23GraphResourceRole::IndirectCountBuffer: {
+                    if (isReadOnly) {
+                        const auto allowed = RHI::RHIAccess::ArgumentBuffer | RHI::RHIAccess::ShaderResourceRead | RHI::RHIAccess::CopySource;
+                        if ((access & ~allowed) != RHI::RHIAccess::None) {
+                            return fail("Read of indirect buffer role requires ArgumentBuffer, ShaderResourceRead, or CopySource");
+                        }
+                    } else {
+                        const auto allowed = RHI::RHIAccess::ShaderResourceStorage | RHI::RHIAccess::CopyDest;
+                        if ((access & ~allowed) != RHI::RHIAccess::None) {
+                            return fail("Write to indirect buffer role requires ShaderResourceStorage or CopyDest");
+                        }
+                    }
+                    return true;
+                }
+                case M23GraphResourceRole::ClusterGridOffsetsCounts:
+                case M23GraphResourceRole::ClusterLightIndices:
+                case M23GraphResourceRole::InstanceStream:
+                case M23GraphResourceRole::BindlessMaterialTable: {
+                    if (isReadOnly && (access & (RHI::RHIAccess::ShaderResourceStorage | RHI::RHIAccess::CopyDest)) != RHI::RHIAccess::None) {
+                        return fail("Read-only buffer role access cannot include Storage/CopyDest");
+                    }
+                    if (!isReadOnly && (access & (RHI::RHIAccess::ShaderResourceStorage | RHI::RHIAccess::CopyDest)) == RHI::RHIAccess::None) {
+                        return fail("Writable buffer role requires ShaderResourceStorage or CopyDest");
+                    }
+                    return true;
+                }
+                case M23GraphResourceRole::DiagnosticReadback: {
+                    if (mode == RenderGraph::Access::Read) {
+                        const auto allowed = RHI::RHIAccess::HostRead | RHI::RHIAccess::CopySource;
+                        if ((access & ~allowed) != RHI::RHIAccess::None) {
+                            return fail("Read of DiagnosticReadback requires HostRead or CopySource");
+                        }
+                    } else if ((access & (RHI::RHIAccess::CopyDest | RHI::RHIAccess::ShaderResourceStorage)) == RHI::RHIAccess::None) {
+                        return fail("Write to DiagnosticReadback requires CopyDest or ShaderResourceStorage");
+                    }
+                    return true;
+                }
+                default:
+                    return fail("Texture-backed M23 resource role cannot be declared as a buffer");
+            }
+        }
+
+        bool DeclareBufferRole(RenderGraph& graph,
+                               std::string_view pass,
+                               M23GraphResourceRole role,
+                               RHI::RHIResourceLease lease,
+                               RHI::RHIAccess access,
+                               RenderGraph::Access mode,
+                               bool contentsDefined,
+                               std::string* outError) {
+            if (!ValidateBufferRoleAccess(role, access, mode, outError)) {
+                return false;
+            }
+            const bool ok = graph.DeclareBuffer(pass, std::move(lease), access, mode, contentsDefined, RoleName(role));
+            if (!ok && outError) {
+                *outError = graph.GetError();
+            }
+            return ok;
+        }
+
+        bool ValidateHybridPassOrder(const std::vector<M23PassKind>& order,
+                                     const EffectiveViewRouteDecision& route,
+                                     std::string& outError) {
+            outError.clear();
+            auto indexOf = [&](M23PassKind kind) -> int {
+                for (size_t i = 0; i < order.size(); ++i) {
+                    if (order[i] == kind) return static_cast<int>(i);
+                }
+                return -1;
+            };
+            const int uploadIdx = indexOf(M23PassKind::InstanceUploadAndAdmission);
+            const int clusterIdx = indexOf(M23PassKind::ClusterLightCulling);
+            const int cull1Idx = indexOf(M23PassKind::ClusterCutAndPhase1Cull);
+            const int vis1Idx = indexOf(M23PassKind::Phase1VisibilityRaster);
+            const int hizIdx = indexOf(M23PassKind::BuildConservativeHiZ);
+            const int cull2Idx = indexOf(M23PassKind::Phase2RetestDeferred);
+            const int vis2Idx = indexOf(M23PassKind::Phase2VisibilityRaster);
+            const int fwdCovIdx = indexOf(M23PassKind::ForwardFallbackAndSkeletalCoverage);
+            const int prepIdx = indexOf(M23PassKind::ReceiverSurfacePrep);
+            const int rtIdx = indexOf(M23PassKind::GatedM16RTTrace);
+            const int resolveIdx = indexOf(M23PassKind::VisibilityResolve);
+            const int specIdx = indexOf(M23PassKind::SharedIndirectSpecularResolve);
+            const int transIdx = indexOf(M23PassKind::TransparentForward);
+            const int postIdx = indexOf(M23PassKind::PostProcess);
+
+            if (rtIdx >= 0 && route.RayTracingMode != RayTracingIntegrationMode::ActiveM16RT) {
+                outError = "GatedM16RTTrace cannot execute while RayTracingMode is Off or DeferredPendingM16RT";
+                return false;
+            }
+            if (route.VisibilityBufferActive) {
+                if (uploadIdx < 0 || resolveIdx < 0) {
+                    outError = "Visibility route requires InstanceUploadAndAdmission and VisibilityResolve passes";
+                    return false;
+                }
+                if (vis1Idx < 0 && vis2Idx < 0) {
+                    outError = "Visibility route requires at least one visibility raster phase";
+                    return false;
+                }
+                if (route.ReceiverSurfacePrepRequired && prepIdx < 0) {
+                    outError = "Visibility route requires mandatory ReceiverSurfacePrep before resolve";
+                    return false;
+                }
+                if (route.SharedDepthForwardArbitrationRequired && fwdCovIdx < 0) {
+                    outError = "Skeletal space6 shared-depth view requires ForwardFallbackAndSkeletalCoverage pass";
+                    return false;
+                }
+            }
+            auto requireBefore = [&](int first, int second, const char* msg) -> bool {
+                if (first >= 0 && second >= 0 && first >= second) {
+                    outError = msg;
+                    return false;
+                }
+                return true;
+            };
+            if (!requireBefore(uploadIdx, cull1Idx, "InstanceUploadAndAdmission must precede ClusterCutAndPhase1Cull") ||
+                !requireBefore(cull1Idx, vis1Idx, "ClusterCutAndPhase1Cull must precede Phase1VisibilityRaster") ||
+                !requireBefore(vis1Idx, hizIdx, "Phase1VisibilityRaster must precede BuildConservativeHiZ") ||
+                !requireBefore(hizIdx, cull2Idx, "BuildConservativeHiZ must precede Phase2RetestDeferred") ||
+                !requireBefore(cull2Idx, vis2Idx, "Phase2RetestDeferred must precede Phase2VisibilityRaster") ||
+                !requireBefore(vis1Idx, prepIdx, "Visibility raster must precede ReceiverSurfacePrep") ||
+                !requireBefore(vis2Idx, prepIdx, "Phase2VisibilityRaster must precede ReceiverSurfacePrep") ||
+                !requireBefore(fwdCovIdx, prepIdx, "ForwardFallbackAndSkeletalCoverage must precede ReceiverSurfacePrep") ||
+                !requireBefore(prepIdx, rtIdx, "ReceiverSurfacePrep must precede GatedM16RTTrace") ||
+                !requireBefore(prepIdx, resolveIdx, "ReceiverSurfacePrep must precede VisibilityResolve") ||
+                !requireBefore(clusterIdx, resolveIdx, "ClusterLightCulling must precede VisibilityResolve") ||
+                !requireBefore(clusterIdx, transIdx, "ClusterLightCulling must precede TransparentForward") ||
+                !requireBefore(rtIdx, resolveIdx, "GatedM16RTTrace must precede VisibilityResolve/shading") ||
+                !requireBefore(resolveIdx, specIdx, "VisibilityResolve must precede SharedIndirectSpecularResolve") ||
+                !requireBefore(specIdx, transIdx, "SharedIndirectSpecularResolve must precede TransparentForward") ||
+                !requireBefore(resolveIdx, transIdx, "VisibilityResolve must precede TransparentForward") ||
+                !requireBefore(transIdx, postIdx, "TransparentForward must precede PostProcess")) {
+                return false;
+            }
+            if (route.LightingRoute == EffectiveClusterLightingRoute::ClusteredForwardPlus &&
+                (resolveIdx >= 0 || transIdx >= 0) && clusterIdx < 0) {
+                outError = "ClusteredForwardPlus route requires ClusterLightCulling producer before consumers";
+                return false;
+            }
+            return true;
+        }
+    } // namespace M23GraphContract
+
+} // namespace Axle

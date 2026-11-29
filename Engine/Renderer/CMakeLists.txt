@@ -115,6 +115,7 @@ add_library(AxleRenderer STATIC
     src/PostProcessService.cpp
     src/RenderDiagnostics.cpp
     src/RenderBackendPolicy.cpp
+    src/GeometryVisibilityPolicy.cpp
     src/RenderQualityPreset.cpp
     src/ViewContext.cpp
     src/RuntimeRenderTargetRegistry.cpp

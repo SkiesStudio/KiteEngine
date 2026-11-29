@@ -19,6 +19,14 @@ namespace Axle {
         Custom = 4
     };
 
+    enum class GeometryVisibilityMode : uint8_t {
+        Auto                 = 0,
+        CPUForward           = 1,
+        GPUIndirectLOD       = 2,
+        VisibilityIndexed    = 3,
+        VisibilityMeshShader = 4
+    };
+
     struct SceneRenderSettings {
         bool EnableShadows = true;
         uint32_t LocalShadowResolution = 512; // One tile; bounded 4x4 atlas.
@@ -103,6 +111,12 @@ namespace Axle {
         uint32_t GTAOStepCount = 7u;
         uint32_t ContactShadowSteps = 16u;
         uint32_t SSRMaxSteps = 64u;
+
+        // M23 Scalable Geometry, Clustered Lighting & Deferred RT Controls
+        GeometryVisibilityMode GeometryRouteMode = GeometryVisibilityMode::Auto;
+        bool EnableClusteredLighting = false;
+        bool EnableBindlessMaterials = false;
+        bool EnableRayTracing = false;
     };
 
 }

@@ -91,6 +91,8 @@ namespace Axle::RHI {
         bool SupportsHDRFormats = false;
         bool SupportsMSAATargets = false;
         bool SupportsDrawIndirectCount = false;
+        bool SupportsVisibilityBufferFormats = false;
+        bool SupportsMeshShaderInterface = false;
         bool SupportsPipelineCache = false;
         bool SupportsPipelineCacheControl = false;
 

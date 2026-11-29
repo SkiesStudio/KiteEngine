@@ -9,6 +9,7 @@ namespace Axle {
     RenderGraph::~RenderGraph() { EndRecording(); }
     void RenderGraph::Reset() {
         EndRecording();
+        m_BackendPolicy = nullptr;
         m_Textures.clear(); m_Passes.clear(); m_Error.clear();
         m_NextPass = m_ActivePass = 0;
         m_Compiled = m_Sealed = false;
@@ -19,17 +20,30 @@ namespace Axle {
         m_Commands = nullptr;
         m_CommandLease.Reset();
     }
-    bool RenderGraph::DeclareBuffer(std::string_view name, RHI::RHIResourceLease lease, RHI::RHIAccess access, Access mode, bool defined) {
+    bool RenderGraph::RequirePassFeatures(std::string_view name, std::vector<BackendFeature> features) {
+        if (m_Sealed) return Fail("Feature declaration after graph compile");
+        auto pass = std::find_if(m_Passes.begin(), m_Passes.end(), [&](const auto& p) { return p.Name == name; });
+        if (pass == m_Passes.end()) return Fail(std::string(name) + ": feature declaration references unknown pass");
+        for (BackendFeature f : features) {
+            if (std::find(pass->RequiredFeatures.begin(), pass->RequiredFeatures.end(), f) == pass->RequiredFeatures.end()) {
+                pass->RequiredFeatures.push_back(f);
+            }
+        }
+        return true;
+    }
+    bool RenderGraph::DeclareBuffer(std::string_view name, RHI::RHIResourceLease lease, RHI::RHIAccess access, Access mode, bool defined, std::string resourceName) {
         if (m_Sealed) return Fail("Buffer declaration after graph compile");
         auto pass = std::find_if(m_Passes.begin(), m_Passes.end(), [&](const auto& p) { return p.Name == name; });
+        const std::string tag = resourceName.empty() ? std::string{} : (" (" + resourceName + ")");
         if (pass == m_Passes.end() || !lease.IsLive() || access == RHI::RHIAccess::None)
-            return Fail(std::string(name) + ": invalid buffer input");
+            return Fail(std::string(name) + ": invalid buffer input" + tag);
         for (auto& use : pass->Buffers) if (use.Lease.GetHandle() == lease.GetHandle()) {
-            if (use.Mode != mode) return Fail(std::string(name) + ": conflicting buffer access");
+            if (use.Mode != mode) return Fail(std::string(name) + ": conflicting buffer access" + tag);
             use.Access |= access;
+            if (use.Name.empty() && !resourceName.empty()) use.Name = std::move(resourceName);
             return true;
         }
-        pass->Buffers.push_back({std::move(lease), access, mode, defined});
+        pass->Buffers.push_back({std::move(lease), access, mode, defined, std::move(resourceName)});
         return true;
     }
     bool RenderGraph::DeclareRead(std::string_view name, const void* alias) {
@@ -151,6 +165,15 @@ namespace Axle {
         for (uint32_t p = 0; p < m_Passes.size(); ++p) {
             auto& pass = m_Passes[p]; pass.Dependencies.clear();
             if (pass.Name.empty() || names.count(pass.Name)) return Fail("Duplicate or empty pass name: " + pass.Name);
+            if (m_BackendPolicy) {
+                for (BackendFeature feature : pass.RequiredFeatures) {
+                    if (!m_BackendPolicy->Supports(feature)) {
+                        const auto decision = m_BackendPolicy->GetDecision(feature);
+                        return Fail(pass.Name + ": required feature '" + BackendFeatureName(feature) +
+                                    "' unavailable (" + decision.Reason + ")");
+                    }
+                }
+            }
             auto depend = [&](uint32_t previous) {
                 if (std::find(pass.Dependencies.begin(), pass.Dependencies.end(), previous) == pass.Dependencies.end())
                     pass.Dependencies.push_back(previous);
@@ -202,6 +225,7 @@ namespace Axle {
                 } else users[use.Texture].push_back(p);
             }
             for (const auto& use : pass.Buffers) {
+                const std::string tag = use.Name.empty() ? std::string{} : (" (" + use.Name + ")");
                 auto& resources = RHI::RHIDevice::Get().GetResources();
                 bool physical = false;
                 for (const auto& input : resources.GetAccesses(use.Lease)) if (input.Buffer) {
@@ -217,16 +241,16 @@ namespace Axle {
                             !supports(RHI::RHIAccess::ShaderResourceRead,nri::BufferUsageBits::SHADER_RESOURCE) ||
                             !supports(RHI::RHIAccess::ShaderResourceStorage,nri::BufferUsageBits::SHADER_RESOURCE_STORAGE) ||
                             !supports(RHI::RHIAccess::ArgumentBuffer,nri::BufferUsageBits::ARGUMENT))
-                            return Fail(pass.Name + ": physical buffer usage does not support declaration");
+                            return Fail(pass.Name + ": physical buffer usage does not support declaration" + tag);
                     }
                 }
-                if (!use.Lease.IsLive() || (strictPhysicalResources && !physical)) return Fail(pass.Name + ": missing buffer generation");
+                if (!use.Lease.IsLive() || (strictPhysicalResources && !physical)) return Fail(pass.Name + ": missing buffer generation" + tag);
                 const auto writes = RHI::RHIAccess::CopyDest | RHI::RHIAccess::ShaderResourceStorage;
                 if ((use.Mode == Access::Read) == ((use.Access & writes) != RHI::RHIAccess::None))
-                    return Fail(pass.Name + ": buffer layout/access mismatch");
+                    return Fail(pass.Name + ": buffer layout/access mismatch" + tag);
                 auto state = std::find_if(buffers.begin(), buffers.end(), [&](const auto& b) { return b.Handle == use.Lease.GetHandle(); });
                 if (state == buffers.end()) { buffers.push_back({use.Lease.GetHandle(), use.Defined}); state = buffers.end() - 1; }
-                if (use.Mode != Access::Write && !state->Defined) return Fail(pass.Name + ": buffer read before stored write");
+                if (use.Mode != Access::Write && !state->Defined) return Fail(pass.Name + ": buffer read before stored write" + tag);
                 if (state->Writer >= 0) depend(static_cast<uint32_t>(state->Writer));
                 if (use.Mode == Access::Read) state->Readers.push_back(p);
                 else { for (auto reader : state->Readers) depend(reader); state->Readers.clear(); state->Writer = p; state->Defined = true; }
@@ -276,8 +300,9 @@ namespace Axle {
         auto& resources = RHI::RHIDevice::Get().GetResources();
         std::vector<nri::Buffer*> seenBuffers;
         for (const auto& use : m_Passes[m_NextPass].Buffers) {
+            const std::string tag = use.Name.empty() ? std::string{} : (" (" + use.Name + ")");
             if (!use.Lease.IsLive())
-                return Fail(std::string(name) + ": dead buffer generation");
+                return Fail(std::string(name) + ": dead buffer generation" + tag);
             if (use.Access == RHI::RHIAccess::ConstantBuffer && resources.IsHostBackedBuffer(use.Lease)) {
                 // Host-upload pass uniforms are frequently updated via RHIBuffer::UpdateData
                 // immediately after BeginPass; SetRootDescriptor / DeclareDescriptorRead retains
@@ -285,7 +310,7 @@ namespace Axle {
                 continue;
             }
             if (!commands.KeepAlive(use.Lease))
-                return Fail(std::string(name) + ": dead buffer generation");
+                return Fail(std::string(name) + ": dead buffer generation" + tag);
             const auto afterStage = RHI::GetDefaultStageForBufferAccess(use.Access);
             for (const auto& input : resources.GetAccesses(use.Lease)) {
                 if (!input.Buffer) continue;

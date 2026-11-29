@@ -22,6 +22,12 @@ namespace Axle {
                 caps.SupportsComputeShaders = true;
                 caps.SupportsAsyncCompute = false;
                 caps.SupportsRayTracing = false;
+                caps.SupportsIndexedIndirect = true;
+                caps.SupportsDrawIndirectCount = true;
+                caps.SupportsVisibilityBuffer = true;
+                caps.SupportsBindlessMaterials = true;
+                caps.SupportsMeshShaders = false;
+                caps.SupportsClusteredLighting = true;
                 caps.SupportsWireframeMode = false;
                 caps.AdvancedFeatureDiagnostic = "Modern scene rendering does not yet execute wireframe or asynchronous compute. Authored data is preserved; these are later rendering packages.";
                 break;
@@ -41,6 +47,12 @@ namespace Axle {
                 caps.SupportsComputeShaders = true;
                 caps.SupportsAsyncCompute = false;
                 caps.SupportsRayTracing = false;
+                caps.SupportsIndexedIndirect = true;
+                caps.SupportsDrawIndirectCount = true;
+                caps.SupportsVisibilityBuffer = true;
+                caps.SupportsBindlessMaterials = true;
+                caps.SupportsMeshShaders = false;
+                caps.SupportsClusteredLighting = true;
                 caps.SupportsWireframeMode = false;
                 caps.AdvancedFeatureDiagnostic = "Modern scene rendering does not yet execute wireframe or asynchronous compute. Authored data is preserved; these are later rendering packages.";
                 break;
@@ -59,6 +71,12 @@ namespace Axle {
                 caps.SupportsComputeShaders = false;
                 caps.SupportsAsyncCompute = false;
                 caps.SupportsRayTracing = false;
+                caps.SupportsIndexedIndirect = false;
+                caps.SupportsDrawIndirectCount = false;
+                caps.SupportsVisibilityBuffer = false;
+                caps.SupportsBindlessMaterials = false;
+                caps.SupportsMeshShaders = false;
+                caps.SupportsClusteredLighting = false;
                 caps.SupportsWireframeMode = true;
                 caps.AdvancedFeatureDiagnostic = "OpenGL Compatibility: Advanced passes (MSAA view targets, HDR floating-point targets, FXAA post-processing, screen-space refraction copies, custom HLSL shaders) are not supported. Authored scene values are preserved and rendered using standard GL PBR forward shading.";
                 break;

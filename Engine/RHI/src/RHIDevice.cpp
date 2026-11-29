@@ -463,6 +463,14 @@ namespace Axle::RHI {
         m_Capabilities.SupportsMSAATargets = modernBackend;
         m_Capabilities.SupportsDrawIndirectCount = modernBackend && desc.features.drawIndirectCount;
         m_Capabilities.MaxDrawIndirectCount = modernBackend ? desc.other.drawIndirectMaxNum : 0u;
+        const auto supportsColorAndSampled = [&](nri::Format fmt) {
+            const auto support = m_NRI.Core.GetFormatSupport(*m_Device, fmt);
+            const auto required = nri::FormatSupportBits::COLOR_ATTACHMENT | nri::FormatSupportBits::TEXTURE;
+            return (static_cast<uint32_t>(support) & static_cast<uint32_t>(required)) == static_cast<uint32_t>(required);
+        };
+        m_Capabilities.SupportsVisibilityBufferFormats =
+            modernBackend && supportsColorAndSampled(nri::Format::R32_UINT) && supportsColorAndSampled(nri::Format::RG32_UINT);
+        m_Capabilities.SupportsMeshShaderInterface = false; // Enabled in M23-H2.1 once nri::MeshShaderInterface is acquired
         m_Capabilities.SupportsPipelineCache = modernBackend && desc.features.pipelineCache;
         m_Capabilities.SupportsPipelineCacheControl = modernBackend && desc.features.pipelineCacheControl;
 
@@ -492,6 +500,9 @@ namespace Axle::RHI {
         AXLE_CORE_INFO("  Max Compute Shared Memory: {0} KB", m_Capabilities.MaxComputeSharedMemorySize / 1024);
         AXLE_CORE_INFO("  DrawIndirectCount: {0}; MaxDrawIndirectCount: {1}",
             m_Capabilities.SupportsDrawIndirectCount ? "YES" : "NO", m_Capabilities.MaxDrawIndirectCount);
+        AXLE_CORE_INFO("  Visibility Buffer Formats (R32_UINT/RG32_UINT): {0}; Mesh Shader Interface: {1}",
+            m_Capabilities.SupportsVisibilityBufferFormats ? "YES" : "NO",
+            m_Capabilities.SupportsMeshShaderInterface ? "AVAILABLE" : "DEFERRED");
         AXLE_CORE_INFO("==================================================");
     }
 

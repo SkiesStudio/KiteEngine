@@ -1524,7 +1524,10 @@ namespace Axle {
             sceneDepthDSV, sceneTargetFormat, activePipeline,
             projZO, viewProjZO, unjitteredViewProjZO, giFrame,
             {passCapabilities.NativeRHI, passCapabilities.Compute,
-             passCapabilities.StorageTextures, passCapabilities.Timestamps, passCapabilities.RayTracing},
+             passCapabilities.StorageTextures, passCapabilities.Timestamps, passCapabilities.RayTracing,
+             passCapabilities.IndexedIndirect, passCapabilities.DrawIndirectCount,
+             passCapabilities.VisibilityBuffer, passCapabilities.BindlessMaterials,
+             passCapabilities.MeshShaders, passCapabilities.ClusteredForwardPlus},
             clearMode, pixelRect
         });
     }

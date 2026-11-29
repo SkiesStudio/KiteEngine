@@ -7,6 +7,27 @@ namespace Axle {
         size_t Index(BackendFeature feature) { return static_cast<size_t>(feature); }
     }
 
+    const char* BackendFeatureName(BackendFeature feature) {
+        switch (feature) {
+            case BackendFeature::Compute:              return "Compute";
+            case BackendFeature::StorageTextures:      return "StorageTextures";
+            case BackendFeature::TimestampQueries:     return "TimestampQueries";
+            case BackendFeature::DescriptorSets:       return "DescriptorSets";
+            case BackendFeature::HDRFormats:           return "HDRFormats";
+            case BackendFeature::MSAA:                 return "MSAA";
+            case BackendFeature::FXAA:                 return "FXAA";
+            case BackendFeature::RayTracing:           return "RayTracing";
+            case BackendFeature::IndexedIndirect:      return "IndexedIndirect";
+            case BackendFeature::DrawIndirectCount:    return "DrawIndirectCount";
+            case BackendFeature::VisibilityBuffer:     return "VisibilityBuffer";
+            case BackendFeature::BindlessMaterials:    return "BindlessMaterials";
+            case BackendFeature::MeshShaders:          return "MeshShaders";
+            case BackendFeature::ClusteredForwardPlus: return "ClusteredForwardPlus";
+            case BackendFeature::Count:
+            default:                                   return "Unknown";
+        }
+    }
+
     void RenderBackendPolicy::Set(BackendFeature feature, BackendFeatureState state, std::string reason) {
         m_Features[Index(feature)] = { state, std::move(reason) };
     }
@@ -53,13 +74,32 @@ namespace Axle {
         policy.Set(BackendFeature::FXAA, modern ? BackendFeatureState::Native : BackendFeatureState::Fallback,
                    modern ? "native post-process FXAA" : "FXAA pass unavailable on compatibility renderer");
         policy.Set(BackendFeature::RayTracing, BackendFeatureState::Fallback,
-                   "ray tracing is optional; SSR/IBL fallback remains authoritative");
+                   "RT Off + raster fallback active; M16 RT pass deferred");
+        policy.Set(BackendFeature::IndexedIndirect, modern ? BackendFeatureState::Native : BackendFeatureState::Fallback,
+                   modern ? "native indexed indirect draw path" : "CPU indexed forward draw path");
+        policy.Set(BackendFeature::DrawIndirectCount, modern ? BackendFeatureState::Native : BackendFeatureState::Unavailable,
+                   modern ? "native DrawIndexedIndirectCount path" : "indirect count buffer unavailable on compatibility backend");
+        policy.Set(BackendFeature::VisibilityBuffer, modern ? BackendFeatureState::Native : BackendFeatureState::Fallback,
+                   modern ? "native integer visibility buffer and compute resolve" : "forward raster shading");
+        policy.Set(BackendFeature::BindlessMaterials, modern ? BackendFeatureState::Native : BackendFeatureState::Fallback,
+                   modern ? "space9 bindless descriptor table" : "fixed-slot material bindings");
+        policy.Set(BackendFeature::MeshShaders, BackendFeatureState::Fallback,
+                   modern ? "hardware mesh shaders gated until M23-H2 interface probe; indexed indirect visibility active"
+                          : "mesh shaders unavailable on compatibility backend");
+        policy.Set(BackendFeature::ClusteredForwardPlus, modern ? BackendFeatureState::Native : BackendFeatureState::Fallback,
+                   modern ? "space3 clustered forward+ light grid" : "legacy fixed-array forward light list");
 
         policy.m_PassCapabilities.NativeRHI = modern;
         policy.m_PassCapabilities.Compute = modern;
         policy.m_PassCapabilities.StorageTextures = modern;
         policy.m_PassCapabilities.Timestamps = modern;
         policy.m_PassCapabilities.RayTracing = false;
+        policy.m_PassCapabilities.IndexedIndirect = modern;
+        policy.m_PassCapabilities.DrawIndirectCount = modern;
+        policy.m_PassCapabilities.VisibilityBuffer = modern;
+        policy.m_PassCapabilities.BindlessMaterials = modern;
+        policy.m_PassCapabilities.MeshShaders = false;
+        policy.m_PassCapabilities.ClusteredForwardPlus = modern;
         return policy;
     }
 
@@ -94,12 +134,55 @@ namespace Axle {
         // frame scheduling. Hardware presence therefore remains a fallback
         // fact, never a false M14 feature claim.
         policy.Set(BackendFeature::RayTracing, BackendFeatureState::Fallback,
-                   capabilities.IsRayTracingSupported ? "hardware RT present but M14 pass is not enabled; use SSR/IBL" :
-                                                         "hardware RT unavailable; use SSR/IBL");
+                   capabilities.IsRayTracingSupported ? "hardware RT present but M16 RT pass is deferred; using raster fallback" :
+                                                         "hardware RT unavailable; using raster fallback");
+        const bool indexedIndirect = modern && compute && capabilities.MaxDrawIndirectCount > 0;
+        const bool drawIndirectCount = indexedIndirect && capabilities.SupportsDrawIndirectCount;
+        const bool visibilityBuffer = modern && compute && storage && descriptors && capabilities.SupportsVisibilityBufferFormats;
+        const bool bindlessMaterials = modern && descriptors && capabilities.IsBindlessSupported && capabilities.BindlessTier >= 2;
+        const bool meshShaders = modern && capabilities.IsMeshShaderSupported && capabilities.SupportsMeshShaderInterface;
+        const bool clusteredForwardPlus = modern && compute && descriptors;
+
+        policy.Set(BackendFeature::IndexedIndirect,
+                   indexedIndirect ? BackendFeatureState::Native : BackendFeatureState::Fallback,
+                   indexedIndirect ? "device supports compute-to-indexed-indirect command batches"
+                                   : "indirect culling/commands unavailable; using CPU indexed forward");
+        policy.Set(BackendFeature::DrawIndirectCount,
+                   drawIndirectCount ? BackendFeatureState::Native
+                                     : (indexedIndirect ? BackendFeatureState::Fallback : BackendFeatureState::Unavailable),
+                   drawIndirectCount ? "device supports GPU DrawIndexedIndirectCount"
+                                     : (indexedIndirect ? "GPU count buffer unavailable; using bounded FixedCount indirect mode"
+                                                        : "indexed indirect unavailable"));
+        policy.Set(BackendFeature::VisibilityBuffer,
+                   visibilityBuffer ? BackendFeatureState::Native : BackendFeatureState::Fallback,
+                   visibilityBuffer ? "device supports R32_UINT/RG32_UINT visibility targets and compute resolve"
+                                    : "integer visibility buffer or compute resolve unavailable; using forward shading");
+        policy.Set(BackendFeature::BindlessMaterials,
+                   bindlessMaterials ? BackendFeatureState::Native : BackendFeatureState::Fallback,
+                   bindlessMaterials ? "device supports Tier-2 bindless material tables (space9)"
+                                     : "Tier-2 bindless descriptor indexing unavailable; using space1 fixed-slot bindings");
+        policy.Set(BackendFeature::MeshShaders,
+                   meshShaders ? BackendFeatureState::Native
+                               : ((modern && capabilities.IsMeshShaderSupported) ? BackendFeatureState::Fallback : BackendFeatureState::Unavailable),
+                   meshShaders ? "device and nri::MeshShaderInterface support Task/Mesh rasterization"
+                               : ((modern && capabilities.IsMeshShaderSupported)
+                                      ? "hardware mesh shaders present; indexed indirect visibility active until M23-H2 interface probe"
+                                      : "hardware mesh shaders unavailable; using indexed indirect visibility"));
+        policy.Set(BackendFeature::ClusteredForwardPlus,
+                   clusteredForwardPlus ? BackendFeatureState::Native : BackendFeatureState::Fallback,
+                   clusteredForwardPlus ? "device supports compute clustered light culling (space3)"
+                                        : "clustered light compute unavailable; using legacy fixed-array forward lights");
+
         policy.m_PassCapabilities.Compute = compute;
         policy.m_PassCapabilities.StorageTextures = storage;
         policy.m_PassCapabilities.Timestamps = timestamps;
         policy.m_PassCapabilities.RayTracing = false;
+        policy.m_PassCapabilities.IndexedIndirect = indexedIndirect;
+        policy.m_PassCapabilities.DrawIndirectCount = drawIndirectCount;
+        policy.m_PassCapabilities.VisibilityBuffer = visibilityBuffer;
+        policy.m_PassCapabilities.BindlessMaterials = bindlessMaterials;
+        policy.m_PassCapabilities.MeshShaders = meshShaders;
+        policy.m_PassCapabilities.ClusteredForwardPlus = clusteredForwardPlus;
         if (!modern) policy.m_QualityTier = BackendQualityTier::Compatibility;
         else if (compute && storage) policy.m_QualityTier = BackendQualityTier::Standard;
         return policy;
@@ -157,6 +240,19 @@ namespace Axle {
         }
         if (resolved.EnableTAA) {
             resolved.EnableFXAA = false;
+        }
+        if (!Supports(BackendFeature::ClusteredForwardPlus)) resolved.EnableClusteredLighting = false;
+        if (!Supports(BackendFeature::BindlessMaterials)) resolved.EnableBindlessMaterials = false;
+        if (!Supports(BackendFeature::RayTracing)) resolved.EnableRayTracing = false;
+        const bool canVis = Supports(BackendFeature::VisibilityBuffer) && Supports(BackendFeature::IndexedIndirect) && resolved.MSAASamples == 1u;
+        const bool canInd = Supports(BackendFeature::IndexedIndirect);
+        if (resolved.GeometryRouteMode == GeometryVisibilityMode::VisibilityMeshShader && !Supports(BackendFeature::MeshShaders)) {
+            resolved.GeometryRouteMode = canVis ? GeometryVisibilityMode::VisibilityIndexed
+                                                : (canInd ? GeometryVisibilityMode::GPUIndirectLOD : GeometryVisibilityMode::CPUForward);
+        } else if (resolved.GeometryRouteMode == GeometryVisibilityMode::VisibilityIndexed && !canVis) {
+            resolved.GeometryRouteMode = canInd ? GeometryVisibilityMode::GPUIndirectLOD : GeometryVisibilityMode::CPUForward;
+        } else if (resolved.GeometryRouteMode == GeometryVisibilityMode::GPUIndirectLOD && !canInd) {
+            resolved.GeometryRouteMode = GeometryVisibilityMode::CPUForward;
         }
         return resolved;
     }
@@ -216,6 +312,25 @@ namespace Axle {
                 ? "subsurface_scattering_disabled:compatibility_backend"
                 : (hasHDR ? "subsurface_scattering_disabled:msaa_requires_single_sample" :
                             "subsurface_scattering_disabled:hdr_unavailable"));
+        }
+        if (authored.EnableClusteredLighting && !resolved.EnableClusteredLighting) {
+            reasons.push_back("clustered_lighting_disabled:compute_or_descriptors_unavailable");
+        }
+        if (authored.EnableBindlessMaterials && !resolved.EnableBindlessMaterials) {
+            reasons.push_back("bindless_materials_disabled:tier2_bindless_unavailable");
+        }
+        if (authored.EnableRayTracing && !resolved.EnableRayTracing) {
+            reasons.push_back("ray_tracing_deferred:m16_rt_gated_using_raster_fallback");
+        }
+        if (authored.GeometryRouteMode != resolved.GeometryRouteMode) {
+            if (resolved.GeometryRouteMode == GeometryVisibilityMode::VisibilityIndexed) {
+                reasons.push_back("mesh_shaders_unavailable:using_visibility_indexed_indirect");
+            } else if (resolved.GeometryRouteMode == GeometryVisibilityMode::GPUIndirectLOD) {
+                reasons.push_back(multisampled ? "visibility_buffer_disabled:msaa_requires_single_sample"
+                                               : "visibility_buffer_unavailable:using_gpu_indirect_lod");
+            } else {
+                reasons.push_back("gpu_indirect_unavailable:using_cpu_forward");
+            }
         }
         return reasons;
     }

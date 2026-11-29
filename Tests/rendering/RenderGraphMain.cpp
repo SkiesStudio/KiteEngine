@@ -1,7 +1,10 @@
 #include "RenderTestCommon.hpp"
+#include <Axle/GeometryVisibilityPolicy.hpp>
+#include <Axle/RenderBackendPolicy.hpp>
 #include <Axle/RenderGraph.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
+#include <Axle/RHI/RHIIndirectCommandBatch.hpp>
 #include <Axle/RHI/RHITexture.hpp>
 #include <Axle/RHI/RHIBuffer.hpp>
 #include <Axle/RHI/RHIDescriptorPool.hpp>
@@ -456,6 +459,270 @@ static bool Run() {
     image.Shutdown(); pool.Shutdown();
     RENDER_CHECK(device.GetResources().Acquire(handle).IsLive() && commands.Submit() && device.WaitIdle(), "recorded exact generations survive owner/graph destruction");
     RENDER_CHECK(!device.GetResources().Acquire(handle).IsLive(), "completion retires descriptor transitive inputs");
+
+    // =========================================================================
+    // M23-A1 (C23-11.1 + C23-18.1): Physical D3D12 & Vulkan M23 Graph Contracts
+    // =========================================================================
+    {
+        using Role = M23GraphContract::M23GraphResourceRole;
+        const auto& caps = device.GetCapabilities();
+        RENDER_CHECK(caps.SupportsVisibilityBufferFormats,
+            "M23-A1 physical device supports R32_UINT and RG32_UINT ColorAttachment + ShaderResource visibility formats");
+
+        const auto activePolicy = RenderBackendPolicy::FromDevice(caps);
+        RENDER_CHECK(activePolicy.Supports(BackendFeature::VisibilityBuffer) &&
+                     activePolicy.Supports(BackendFeature::ClusteredForwardPlus) &&
+                     activePolicy.Supports(BackendFeature::IndexedIndirect) &&
+                     !activePolicy.Supports(BackendFeature::MeshShaders) &&
+                     !activePolicy.Supports(BackendFeature::RayTracing),
+            "M23-A1 physical device policy exposes Vis/Clustered/Indirect while gating MeshShaders and RT");
+
+        // Verify device-created RHIAutoPipelineLayout passes M23 < 64 DWORD and space0..space9 ABI check
+        const auto visResolveRef = BuildReferenceM23PipelineLayout(M23PipelineFamily::VisibilityResolveCompute);
+        const auto rootSigCheck = ValidateM23PipelineRootSignature(visResolveRef, M23PipelineFamily::VisibilityResolveCompute);
+        RENDER_CHECK(rootSigCheck.Valid && rootSigCheck.RootDwords < MaxD3D12RootSignatureDwords,
+            "M23-A1 physical VisibilityResolveCompute layout fits within D3D12 64-DWORD ceiling");
+
+        // Allocate physical resources covering every M23-A1 RenderGraph domain
+        RHITexture visR32, visRG32, sceneDepth;
+        RENDER_CHECK(visR32.Init(RHITextureDesc::RenderTarget2D(64, 64, RHITextureFormat::R32_UINT, "M23_VisR32")) &&
+                     visRG32.Init(RHITextureDesc::RenderTarget2D(64, 64, RHITextureFormat::RG32_UINT, "M23_VisRG32")) &&
+                     sceneDepth.Init(RHITextureDesc::DepthStencil2D(64, 64, RHITextureFormat::D32_FLOAT, "M23_Depth")),
+            "M23-A1 physical integer visibility and scene depth textures created");
+
+        RHIBuffer clusterOffsets, clusterIndices, bindlessTable, storageOnlyBuf, diagReadback;
+        RENDER_CHECK(clusterOffsets.Init(RHIBufferDesc::Structured(64, 16, true, RHIMemoryLocation::Device, "M23_ClusterOffsets")) &&
+                     clusterIndices.Init(RHIBufferDesc::Structured(256, 4, true, RHIMemoryLocation::Device, "M23_ClusterIndices")) &&
+                     bindlessTable.Init(RHIBufferDesc::Structured(16, 64, false, RHIMemoryLocation::Device, "M23_BindlessMatTable")) &&
+                     storageOnlyBuf.Init(RHIBufferDesc::Structured(16, 20, true, RHIMemoryLocation::Device, "M23_StorageOnly")) &&
+                     [&]() {
+                         RHIBufferDesc rbDesc;
+                         rbDesc.Size = 256;
+                         rbDesc.MemoryLocation = RHIMemoryLocation::HostReadback;
+                         rbDesc.DebugName = "M23_DiagReadback";
+                         return diagReadback.Init(rbDesc);
+                     }(),
+            "M23-A1 physical cluster, bindless table, storage, and readback buffers created");
+
+        RHIIndirectCommandBatch indirectBatch;
+        RHIIndirectCommandBatchDesc batchDesc;
+        batchDesc.MaxDrawCount = 16;
+        batchDesc.FrameSlotCount = 2;
+        batchDesc.RequestedMode = RHIIndirectCountMode::Auto;
+        batchDesc.DebugName = "M23_CullIndirectBatch";
+        RENDER_CHECK(indirectBatch.Init(batchDesc), "M23-A1 physical indirect command batch initialized");
+
+        // Positive full chain: ClusterLightCulling -> CullIndirect -> VisibilityRaster -> VisibilityResolve -> DiagnosticReadback
+        {
+            RHICommandBuffer cmd;
+            RENDER_CHECK(cmd.Init() && cmd.Begin(), "M23-A1 positive command recording begins");
+
+            RenderGraph graph;
+            graph.SetBackendPolicy(&activePolicy);
+            std::string err;
+            const auto visTex = M23GraphContract::ImportVisibilityAttachment(graph, "M23_Vis", visRG32, false, &err);
+            const auto depthTex = graph.Import("M23_Depth", sceneDepth.GetNative(), false);
+            RENDER_CHECK(visTex != UINT32_MAX && depthTex != UINT32_MAX, "M23-A1 visibility & depth imported");
+
+            graph.AddPass("ClusterLightCulling", {});
+            RENDER_CHECK(graph.RequirePassFeatures("ClusterLightCulling",
+                             M23GraphContract::RequiredFeaturesForPass(M23GraphContract::M23PassKind::ClusterLightCulling)) &&
+                         M23GraphContract::DeclareBufferRole(graph, "ClusterLightCulling", Role::ClusterGridOffsetsCounts,
+                             clusterOffsets.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false, &err) &&
+                         M23GraphContract::DeclareBufferRole(graph, "ClusterLightCulling", Role::ClusterLightIndices,
+                             clusterIndices.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false, &err),
+                "M23-A1 ClusterLightCulling role declarations");
+
+            graph.AddPass("CullIndirect", {});
+            RENDER_CHECK(graph.RequirePassFeatures("CullIndirect",
+                             M23GraphContract::RequiredFeaturesForPass(M23GraphContract::M23PassKind::ClusterCutAndPhase1Cull)) &&
+                         M23GraphContract::DeclareBufferRole(graph, "CullIndirect", Role::IndirectArgumentBuffer,
+                             indirectBatch.AcquireArgumentLease(0), RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false, &err) &&
+                         M23GraphContract::DeclareBufferRole(graph, "CullIndirect", Role::IndirectCountBuffer,
+                             indirectBatch.AcquireCountLease(0), RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false, &err),
+                "M23-A1 CullIndirect role declarations");
+
+            graph.AddPass("VisibilityRaster", {
+                {visTex, RHIResourceLayout::ColorAttachment, RenderGraph::Access::Write, RenderGraph::Load::Clear, RenderGraph::Store::Preserve},
+                {depthTex, RHIResourceLayout::DepthStencilWrite, RenderGraph::Access::Write, RenderGraph::Load::Clear, RenderGraph::Store::Preserve}
+            }, {"CullIndirect"});
+            RENDER_CHECK(graph.RequirePassFeatures("VisibilityRaster",
+                             M23GraphContract::RequiredFeaturesForPass(M23GraphContract::M23PassKind::Phase1VisibilityRaster)) &&
+                         M23GraphContract::DeclareBufferRole(graph, "VisibilityRaster", Role::IndirectArgumentBuffer,
+                             indirectBatch.AcquireArgumentLease(0), RHIAccess::ArgumentBuffer, RenderGraph::Access::Read, false, &err) &&
+                         M23GraphContract::DeclareBufferRole(graph, "VisibilityRaster", Role::IndirectCountBuffer,
+                             indirectBatch.AcquireCountLease(0), RHIAccess::ArgumentBuffer, RenderGraph::Access::Read, false, &err),
+                "M23-A1 VisibilityRaster role declarations");
+
+            graph.AddPass("VisibilityResolve", {
+                {visTex, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read},
+                {depthTex, RHIResourceLayout::DepthStencilRead, RenderGraph::Access::Read}
+            }, {"ClusterLightCulling", "VisibilityRaster"});
+            RENDER_CHECK(graph.RequirePassFeatures("VisibilityResolve",
+                             M23GraphContract::RequiredFeaturesForPass(M23GraphContract::M23PassKind::VisibilityResolve)) &&
+                         M23GraphContract::DeclareBufferRole(graph, "VisibilityResolve", Role::ClusterGridOffsetsCounts,
+                             clusterOffsets.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, false, &err) &&
+                         M23GraphContract::DeclareBufferRole(graph, "VisibilityResolve", Role::ClusterLightIndices,
+                             clusterIndices.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, false, &err) &&
+                         M23GraphContract::DeclareBufferRole(graph, "VisibilityResolve", Role::BindlessMaterialTable,
+                             bindlessTable.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, &err),
+                "M23-A1 VisibilityResolve role declarations");
+
+            graph.AddPass("DiagnosticReadback", {}, {"ClusterLightCulling"});
+            RENDER_CHECK(M23GraphContract::DeclareBufferRole(graph, "DiagnosticReadback", Role::ClusterGridOffsetsCounts,
+                             clusterOffsets.AcquireLease(), RHIAccess::CopySource, RenderGraph::Access::Read, false, &err) &&
+                         M23GraphContract::DeclareBufferRole(graph, "DiagnosticReadback", Role::DiagnosticReadback,
+                             diagReadback.AcquireLease(), RHIAccess::CopyDest, RenderGraph::Access::Write, false, &err),
+                "M23-A1 DiagnosticReadback role declarations");
+
+            RENDER_CHECK(graph.Compile(true), "M23-A1 positive physical M23 graph compiles strictly");
+            RENDER_CHECK(graph.BeginPass("ClusterLightCulling", cmd) &&
+                         graph.BeginPass("CullIndirect", cmd) &&
+                         graph.BeginPass("VisibilityRaster", cmd) &&
+                         graph.BeginPass("VisibilityResolve", cmd) &&
+                         graph.BeginPass("DiagnosticReadback", cmd),
+                "M23-A1 all 5 graph passes begin with physical barriers");
+            cmd.CopyBuffer(*diagReadback.GetNative(), 0, *clusterOffsets.GetNative(), 0, 256);
+            graph.EndRecording();
+            RENDER_CHECK(graph.IsComplete() && cmd.End() && cmd.Submit() && device.WaitIdle(),
+                "M23-A1 physical M23 graph executes and retires cleanly on native GPU queue");
+        }
+
+        // Negative 1: Undeclared buffer use during active M23 pass recording is caught
+        {
+            RHICommandBuffer cmd;
+            RENDER_CHECK(cmd.Init() && cmd.Begin(), "M23-A1 neg-undeclared recording begins");
+            RenderGraph graph;
+            graph.AddPass("DiagnosticReadback", {});
+            std::string err;
+            RENDER_CHECK(M23GraphContract::DeclareBufferRole(graph, "DiagnosticReadback", Role::DiagnosticReadback,
+                             diagReadback.AcquireLease(), RHIAccess::CopyDest, RenderGraph::Access::Write, false, &err) &&
+                         graph.Compile(true) && graph.BeginPass("DiagnosticReadback", cmd),
+                "M23-A1 neg-undeclared partial setup");
+            cmd.CopyBuffer(*diagReadback.GetNative(), 0, *clusterOffsets.GetNative(), 0, 64);
+            RENDER_CHECK(!cmd.IsRecording() && !graph.GetError().empty() && !cmd.End() && !cmd.Submit(),
+                "M23-A1 undeclared source buffer copy rejected and aborted safely");
+        }
+
+        // Negative 2: Wrong physical usage (ArgumentBuffer on storage-only buffer without ARGUMENT, Storage on read-only table)
+        {
+            RenderGraph gArg;
+            gArg.AddPass("VisibilityRaster", {});
+            std::string err;
+            RENDER_CHECK(M23GraphContract::DeclareBufferRole(gArg, "VisibilityRaster", Role::IndirectArgumentBuffer,
+                             storageOnlyBuf.AcquireLease(), RHIAccess::ArgumentBuffer, RenderGraph::Access::Read, true, &err) &&
+                         !gArg.Compile(true) && !gArg.GetError().empty(),
+                "M23-A1 strict Compile rejects ArgumentBuffer declared on buffer missing ARGUMENT usage");
+
+            RenderGraph gRo;
+            gRo.AddPass("UpdateTable", {});
+            RENDER_CHECK(M23GraphContract::DeclareBufferRole(gRo, "UpdateTable", Role::BindlessMaterialTable,
+                             bindlessTable.AcquireLease(), RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false, &err) &&
+                         !gRo.Compile(true) && !gRo.GetError().empty(),
+                "M23-A1 strict Compile rejects ShaderResourceStorage declared on read-only Structured buffer");
+
+            RHITexture colorOnly;
+            RENDER_CHECK(colorOnly.Init(RHITextureDesc::RenderTarget2D(16, 16, RHITextureFormat::RGBA8_UNORM, "NotVis")),
+                "M23-A1 non-integer color target");
+            RenderGraph gBadVis;
+            RENDER_CHECK(M23GraphContract::ImportVisibilityAttachment(gBadVis, "BadVis", colorOnly, true, &err) == UINT32_MAX &&
+                         !err.empty(),
+                "M23-A1 ImportVisibilityAttachment rejects non-integer RGBA8_UNORM target");
+        }
+
+        // Negative 3: Incompatible access mode and read-before-producer
+        {
+            RenderGraph gMode;
+            gMode.AddPass("CullIndirect", {});
+            std::string err;
+            RENDER_CHECK(!M23GraphContract::DeclareBufferRole(gMode, "CullIndirect", Role::IndirectArgumentBuffer,
+                             indirectBatch.AcquireArgumentLease(0), RHIAccess::ArgumentBuffer, RenderGraph::Access::Write, false, &err) &&
+                         !err.empty(),
+                "M23-A1 rejects Write access paired with ArgumentBuffer");
+
+            RenderGraph gOrder;
+            const auto unproducedVis = M23GraphContract::ImportVisibilityAttachment(gOrder, "UnproducedVis", visR32, false, &err);
+            RENDER_CHECK(unproducedVis != UINT32_MAX, "M23-A1 R32_UINT visibility attachment accepted");
+            gOrder.AddPass("VisibilityResolve", {{unproducedVis, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read}});
+            RENDER_CHECK(!gOrder.Compile(true) && !gOrder.GetError().empty(),
+                "M23-A1 rejects reading unproduced R32_UINT visibility attachment");
+
+            RenderGraph gBufOrder;
+            gBufOrder.AddPass("VisibilityResolve", {});
+            RENDER_CHECK(M23GraphContract::DeclareBufferRole(gBufOrder, "VisibilityResolve", Role::ClusterLightIndices,
+                             clusterIndices.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, false, &err) &&
+                         !gBufOrder.Compile(true) && !gBufOrder.GetError().empty(),
+                "M23-A1 rejects reading unproduced cluster index buffer");
+        }
+
+        // Negative 4: Stale generation detection on visibility texture and cluster buffer during recording
+        {
+            RHITexture regenVis;
+            RENDER_CHECK(regenVis.Init(RHITextureDesc::RenderTarget2D(32, 32, RHITextureFormat::RG32_UINT, "RegenVis")),
+                "M23-A1 regen vis init");
+            RHIBuffer regenCluster;
+            RENDER_CHECK(regenCluster.Init(RHIBufferDesc::Structured(32, 16, true, RHIMemoryLocation::Device, "RegenCluster")),
+                "M23-A1 regen cluster init");
+            std::string err;
+
+            {
+                RHICommandBuffer staleTexCmd;
+                RENDER_CHECK(staleTexCmd.Init() && staleTexCmd.Begin(), "M23-A1 stale tex recording begins");
+                RenderGraph gStaleTex;
+                const auto priorTex = regenVis.GetHandle();
+                const auto texId = M23GraphContract::ImportVisibilityAttachment(gStaleTex, "RegenVis", regenVis, true, &err);
+                gStaleTex.AddPass("VisibilityResolve", {{texId, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read}});
+                RENDER_CHECK(gStaleTex.Compile(true) && gStaleTex.BeginPass("VisibilityResolve", staleTexCmd),
+                    "M23-A1 stale tex graph compiles and begins gen-1 pass");
+                RENDER_CHECK(regenVis.Init(RHITextureDesc::RenderTarget2D(32, 32, RHITextureFormat::RG32_UINT, "RegenVis")) &&
+                             regenVis.GetHandle() != priorTex,
+                    "M23-A1 re-init visibility texture bumps generation");
+                device.GetResources().RecordNativeUse(staleTexCmd.GetNative(), regenVis.GetSRV());
+                RENDER_CHECK(!staleTexCmd.IsRecording() && !gStaleTex.GetError().empty() &&
+                             !staleTexCmd.End() && !staleTexCmd.Submit(),
+                    "M23-A1 rejects stale/mismatched visibility texture generation during recording");
+            }
+
+            {
+                RHICommandBuffer staleBufCmd;
+                RENDER_CHECK(staleBufCmd.Init() && staleBufCmd.Begin(), "M23-A1 stale buf recording begins");
+                RenderGraph gStaleBuf;
+                const auto priorBuf = regenCluster.GetHandle();
+                gStaleBuf.AddPass("VisibilityResolve", {});
+                RENDER_CHECK(M23GraphContract::DeclareBufferRole(gStaleBuf, "VisibilityResolve", Role::ClusterGridOffsetsCounts,
+                                 regenCluster.AcquireLease(), RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true, &err) &&
+                             gStaleBuf.Compile(true) && gStaleBuf.BeginPass("VisibilityResolve", staleBufCmd),
+                    "M23-A1 stale buf graph compiles and begins gen-1 pass");
+                RENDER_CHECK(regenCluster.Init(RHIBufferDesc::Structured(32, 16, true, RHIMemoryLocation::Device, "RegenCluster")) &&
+                             regenCluster.GetHandle() != priorBuf,
+                    "M23-A1 re-init cluster buffer bumps generation");
+                device.GetResources().RecordNativeUse(staleBufCmd.GetNative(), regenCluster.GetSRV());
+                RENDER_CHECK(!staleBufCmd.IsRecording() && !gStaleBuf.GetError().empty() &&
+                             !staleBufCmd.End() && !staleBufCmd.Submit(),
+                    "M23-A1 rejects stale/mismatched cluster buffer generation during recording");
+            }
+        }
+
+        // Negative 5: Incompatible pass feature rejected by active device RenderBackendPolicy
+        {
+            RenderGraph gGatedRT;
+            gGatedRT.SetBackendPolicy(&activePolicy);
+            gGatedRT.AddPass("GatedM16RTTrace", {});
+            RENDER_CHECK(gGatedRT.RequirePassFeatures("GatedM16RTTrace",
+                             M23GraphContract::RequiredFeaturesForPass(M23GraphContract::M23PassKind::GatedM16RTTrace)) &&
+                         !gGatedRT.Compile(true) &&
+                         gGatedRT.GetError().find("RayTracing") != std::string::npos,
+                "M23-A1 active device policy rejects GatedM16RTTrace while M16 RT is deferred");
+
+            RenderGraph gMesh;
+            gMesh.SetBackendPolicy(&activePolicy);
+            gMesh.AddPass("VisibilityMesh", {});
+            RENDER_CHECK(gMesh.RequirePassFeatures("VisibilityMesh", { BackendFeature::MeshShaders }) &&
+                         !gMesh.Compile(true) &&
+                         gMesh.GetError().find("MeshShaders") != std::string::npos,
+                "M23-A1 active device policy rejects MeshShaders pass before M23-H2 interface acquisition");
+        }
+    }
     return true;
 }
 

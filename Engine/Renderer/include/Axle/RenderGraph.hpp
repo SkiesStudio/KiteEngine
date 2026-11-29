@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Axle/RenderBackendPolicy.hpp>
 #include <Axle/RHI/RHIBarrier.hpp>
 #include <Axle/RHI/RHIResource.hpp>
 #include <cstdint>
@@ -38,9 +39,12 @@ namespace Axle {
                      std::vector<std::string> dependencies = {});
         // Prepare may add exact immutable external inputs before Compile. Record
         // only consumes them; binding never expands the declared resource set.
+        void SetBackendPolicy(const RenderBackendPolicy* policy) { m_BackendPolicy = policy; }
+        bool RequirePassFeatures(std::string_view pass, std::vector<BackendFeature> features);
         bool DeclareRead(std::string_view pass, const void* alias);
         bool DeclareBuffer(std::string_view pass, RHI::RHIResourceLease buffer,
-            RHI::RHIAccess access, Access mode = Access::Read, bool contentsDefined = true);
+            RHI::RHIAccess access, Access mode = Access::Read, bool contentsDefined = true,
+            std::string resourceName = {});
         // When strictPhysicalResources is true, every resource used by a pass
         // must already have a native texture and live generation lease.
         bool Compile(bool strictPhysicalResources = false, bool validateBindings = true);
@@ -65,11 +69,19 @@ namespace Axle {
             std::vector<Use> Uses;
             std::vector<std::string> Required;
             std::vector<uint32_t> Dependencies;
-            struct BufferUse { RHI::RHIResourceLease Lease; RHI::RHIAccess Access; RenderGraph::Access Mode; bool Defined; };
+            struct BufferUse {
+                RHI::RHIResourceLease Lease;
+                RHI::RHIAccess Access;
+                RenderGraph::Access Mode;
+                bool Defined;
+                std::string Name;
+            };
             std::vector<BufferUse> Buffers;
+            std::vector<BackendFeature> RequiredFeatures;
         };
         bool Validate(const RHI::RHIResourceAccess& access);
         bool Fail(std::string error);
+        const RenderBackendPolicy* m_BackendPolicy = nullptr;
         std::vector<Texture> m_Textures;
         std::vector<Pass> m_Passes;
         PrePassAliasHook m_PrePassAliasHook;

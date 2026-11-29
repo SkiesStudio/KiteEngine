@@ -193,7 +193,7 @@ Six release waves organize the `23` batches (`M23-A0`..`M23-I3`) into **`34` sin
 
 #### C23-11 — Capabilities and fallbacks
 
-- [ ] **C23-11.1 — Define independent capability, Root Signature space ABI (`space0`..`space9`), and effective-view policy.** Consume the shared capability matrix and distinguish indexed indirect, draw count, visibility format/resolve, descriptor indexing, Task/Mesh, clustered shading, Skeletal `space6` Forward+ routing, and RT (explicitly separating active RT Off + raster fallback from gated M16 RT-On axes). Freeze the engine-wide `space0`..`space9` Root Signature Space Map (`< 64` DWORDs on D3D12) and classify unsupported view, sample-count, and material combinations.
+- [x] **C23-11.1 — Define independent capability, Root Signature space ABI (`space0`..`space9`), and effective-view policy.** Consume the shared capability matrix and distinguish indexed indirect, draw count, visibility format/resolve, descriptor indexing, Task/Mesh, clustered shading, Skeletal `space6` Forward+ routing, and RT (explicitly separating active RT Off + raster fallback from gated M16 RT-On axes). Freeze the engine-wide `space0`..`space9` Root Signature Space Map (`< 64` DWORDs on D3D12) and classify unsupported view, sample-count, and material combinations.
   - **PASS when** policy tests cover each independent axis, D3D12 Root Signatures across M23 pipelines remain strictly `< 64` DWORDs without colliding with `space0`..`space7`, eligibility resolves before recording, and authored settings are preserved while reporting the effective route and reason.
 - [ ] **C23-11.2 — Prove a portable indexed-indirect baseline.**
   - **PASS when** a native fixture exercises supported `HardwareCountBuffer` and bounded `FixedCount` command modes on `RHIIndirectCommandBatch`, verifies draw/instance lookup and invalid range behavior, and demonstrates indexed direct/Forward when indirect is unavailable.
@@ -250,7 +250,7 @@ Six release waves organize the `23` batches (`M23-A0`..`M23-I3`) into **`34` sin
 
 #### C23-18 — RenderGraph resource and feature contract
 
-- [ ] **C23-18.1 — Declare resource identity, usage and dependencies.** Define texture/buffer access (`RenderGraph::DeclareBuffer`, `RenderGraph::DeclareRead`) for visibility, depth, clusters, indirect args/count, material tables, and readbacks. Use the shared feature matrix for effective pass compatibility.
+- [x] **C23-18.1 — Declare resource identity, usage and dependencies.** Define texture/buffer access (`RenderGraph::DeclareBuffer`, `RenderGraph::DeclareRead`) for visibility, depth, clusters, indirect args/count, material tables, and readbacks. Use the shared feature matrix for effective pass compatibility.
   - **PASS when** graph fixtures reject undeclared or incompatible access, wrong physical usage, stale generations, and reads before producers.
 - [ ] **C23-18.2 — Validate compute-to-draw transitions and completion.**
   - **PASS when** native tests verify storage writes become visible to indirect and shader reads with correct barriers, preserve descriptor/buffer leases through overlapping submissions, and reject unsafe reuse after a recording/submission failure.

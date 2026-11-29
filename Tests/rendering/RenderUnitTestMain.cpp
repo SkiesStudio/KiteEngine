@@ -26,6 +26,7 @@ bool RunM15DDGIContractUnitTests();
 bool RunM15PostTemporalContractUnitTests();
 bool RunTemporalPostDiagnosticsUnitTests();
 bool RunM15AdvancedMaterialContractUnitTests();
+bool RunM23A1CapabilityAndGraphContractUnitTests();
 namespace Axle::RenderTests { bool RunRenderSnapshotQueueUnitTests(); }
 namespace Axle::RenderTests { bool RunRenderWorkerUnitTests(); }
 namespace Axle::RenderTests { bool RunRenderParallelRecordingUnitTests(); }
@@ -78,6 +79,9 @@ int main(int argc, char** argv) {
     }
     if (argc == 2 && std::string_view(argv[1]) == "--m15-u9-contract") {
         return RunM15AdvancedMaterialContractUnitTests() ? 0 : 1;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--m23-a1-contract") {
+        return RunM23A1CapabilityAndGraphContractUnitTests() ? 0 : 1;
     }
 
     std::cout << "========================================================\n";
@@ -188,6 +192,11 @@ int main(int argc, char** argv) {
 
     if (!RunM15AdvancedMaterialContractUnitTests()) {
         std::cerr << "[AxleRenderUnitTests] RunM15AdvancedMaterialContractUnitTests FAILED!\n";
+        return 1;
+    }
+
+    if (!RunM23A1CapabilityAndGraphContractUnitTests()) {
+        std::cerr << "[AxleRenderUnitTests] RunM23A1CapabilityAndGraphContractUnitTests FAILED!\n";
         return 1;
     }
 

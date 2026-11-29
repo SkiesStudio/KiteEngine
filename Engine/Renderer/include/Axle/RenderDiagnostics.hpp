@@ -43,6 +43,16 @@ namespace Axle {
         std::string DDGICapturePolicy;
     };
 
+    struct EffectiveRouteReport {
+        std::string EffectiveGeometryRoute;
+        std::string EffectiveIndirectCountMode;
+        std::string EffectiveLightingRoute;
+        std::string EffectiveMaterialRoute;
+        std::string EffectiveSkinningRoute;
+        std::string EffectiveRayTracingMode;
+        std::string Summary;
+    };
+
     struct RenderFrameDiagnostics {
         uint64_t FrameIndex = 0;
         uint64_t TargetGeneration = 0;
@@ -56,6 +66,7 @@ namespace Axle {
         std::vector<std::string> Fallbacks;
         std::vector<std::string> Errors;
         RenderSkinningRTDiagnostic SkinningRT{};
+        EffectiveRouteReport EffectiveRoute{};
     };
 
     class RenderDiagnostics {
@@ -78,6 +89,7 @@ namespace Axle {
         void SetFrameIndex(uint64_t frameIndex) { m_Frame.FrameIndex = frameIndex; }
         void SetTargetGeneration(uint64_t generation) { m_Frame.TargetGeneration = generation; }
         void SetSkinningRTDiagnostic(RenderSkinningRTDiagnostic diag) { m_Frame.SkinningRT = std::move(diag); }
+        void SetEffectiveRoute(EffectiveRouteReport route) { m_Frame.EffectiveRoute = std::move(route); }
 
         const RenderFrameDiagnostics& GetFrame() const { return m_Frame; }
         bool IsPassActive() const { return m_ActivePass != static_cast<size_t>(-1); }

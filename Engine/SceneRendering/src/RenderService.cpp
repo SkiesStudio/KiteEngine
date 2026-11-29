@@ -5,6 +5,7 @@
 #include <Axle/VFXCompileQueue.hpp>
 #include <Axle/RenderBackendPolicy.hpp>
 #include <Axle/RenderContracts.hpp>
+#include <Axle/GeometryVisibilityPolicy.hpp>
 #include <Axle/RHIObjectPicker.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/Window.hpp>
@@ -410,6 +411,17 @@ namespace Axle {
         auto appendUnique = [](std::vector<std::string>& dst, const std::string& item) {
             if (!item.empty() && std::find(dst.begin(), dst.end(), item) == dst.end()) dst.push_back(item);
         };
+        auto makeRouteReport = [](const EffectiveViewRouteDecision& route) {
+            EffectiveRouteReport report;
+            report.EffectiveGeometryRoute = GeometryRouteName(route.GeometryRoute);
+            report.EffectiveIndirectCountMode = IndirectCountModeName(route.IndirectCountMode);
+            report.EffectiveLightingRoute = ClusterLightingRouteName(route.LightingRoute);
+            report.EffectiveMaterialRoute = MaterialBindingRouteName(route.MaterialRoute);
+            report.EffectiveSkinningRoute = EffectiveSkinningRouteName(route.SkinningRoute);
+            report.EffectiveRayTracingMode = RayTracingModeName(route.RayTracingMode);
+            report.Summary = route.ToSummaryString();
+            return report;
+        };
         auto finish = [&](RenderResult out) {
             m_LastRenderResult = out;
             return out;
@@ -463,6 +475,18 @@ namespace Axle {
                 request.DepthTarget != nullptr || (!request.ColorTarget && request.Kind == RenderViewKind::Main);
             const auto settings = ViewTargetContract::ResolveEffectiveSettings(
                 backendPolicy.ResolveSettings(request.Settings), false, hasDepth, fog);
+            ViewRoutePolicyInput routeInput{};
+            routeInput.ViewKind = request.Kind;
+            routeInput.EffectiveMSAASamples = std::max<uint8_t>(1u, settings.MSAASamples);
+            routeInput.HasDepth = hasDepth;
+            routeInput.IsSubCapture = false;
+            routeInput.HasAdmittedMeshletProducts = false;
+            routeInput.HasSkeletalMeshes = !prepared.Skins.empty();
+            routeInput.HasDeformedVertexArena = false;
+            routeInput.RequestClusteredLighting = settings.EnableClusteredLighting;
+            routeInput.RequestBindlessMaterials = settings.EnableBindlessMaterials;
+            routeInput.RequestRayTracing = request.Settings.EnableRayTracing;
+            const auto routeDecision = ResolveEffectiveViewRoute(backendPolicy, request.Settings, routeInput);
             m_LastBudgetReport = ComputeRenderQualityBudgetReport(request.Width, request.Height, request.Settings, &backendPolicy);
             auto targets = request.ViewTargets;
             auto* color = request.ColorTarget; auto* depth = request.DepthTarget;
@@ -513,7 +537,11 @@ namespace Axle {
             result.Success = true; result.CompletionToken = m_RHIRenderer->GetLastCompletion();
             result.DrawCallCount = m_RHIRenderer->GetDrawCallCount(); result.RenderedEntityCount = m_RHIRenderer->GetRenderedEntityCount();
             result.ResolvedSettings = settings;
+            result.EffectiveRoute = makeRouteReport(routeDecision);
             result.Fallbacks = m_RHIRenderer->GetDiagnostics().GetFrame().Fallbacks;
+            for (const auto& rd : routeDecision.Diagnostics) {
+                appendUnique(result.Fallbacks, rd);
+            }
             bool customShader = false, usesMaterialGraph = false, refraction = false, subsurface = false, absorption = false;
             collectMeshFeatures(customShader, usesMaterialGraph, refraction, subsurface, absorption);
             for (const auto& md : backendPolicy.CollectMaterialFeatureDiagnostics(settings, customShader, refraction, subsurface, absorption)) {
@@ -539,6 +567,15 @@ namespace Axle {
             return finish(fail("GL view target extent does not match request"));
         const auto glPolicy = RenderBackendPolicy::FromBackend(RendererBackendType::OpenGL_Compatibility);
         const auto resolvedGL = glPolicy.ResolveSettings(request.Settings);
+        ViewRoutePolicyInput glRouteInput{};
+        glRouteInput.ViewKind = request.Kind;
+        glRouteInput.EffectiveMSAASamples = std::max<uint8_t>(1u, resolvedGL.MSAASamples);
+        glRouteInput.HasDepth = true;
+        glRouteInput.HasSkeletalMeshes = !prepared.Skins.empty();
+        glRouteInput.RequestClusteredLighting = request.Settings.EnableClusteredLighting;
+        glRouteInput.RequestBindlessMaterials = request.Settings.EnableBindlessMaterials;
+        glRouteInput.RequestRayTracing = request.Settings.EnableRayTracing;
+        const auto glRouteDecision = ResolveEffectiveViewRoute(glPolicy, request.Settings, glRouteInput);
         m_LastBudgetReport = ComputeRenderQualityBudgetReport(request.Width, request.Height, request.Settings, &glPolicy);
         m_GLRenderer->SetViewportSize(request.Width, request.Height);
         m_GLRenderer->RenderWorldView(prepared, request.Camera, request.GLTargetFBO, request.PhysicsScene, nullptr, request.Settings, &overrides);
@@ -554,6 +591,7 @@ namespace Axle {
         result.DrawCallCount = static_cast<uint32_t>(prepared.Meshes.size()) + glSkinDraws;
         result.RenderedEntityCount = result.DrawCallCount;
         result.ResolvedSettings = resolvedGL;
+        result.EffectiveRoute = makeRouteReport(glRouteDecision);
         // GL executes on the current context; an NRI completion token has no meaning here.
         bool customShader = false, usesMaterialGraph = false, refraction = false, subsurface = false, absorption = false;
         collectMeshFeatures(customShader, usesMaterialGraph, refraction, subsurface, absorption);
@@ -622,6 +660,7 @@ namespace Axle {
             m_GLDiagnostics.SetSkinningRTDiagnostic(std::move(rtDiag));
         }
         m_GLDiagnostics.SetFrameGPUTime(0.0, DiagnosticValidity::Unavailable);
+        m_GLDiagnostics.SetEffectiveRoute(result.EffectiveRoute);
         m_GLDiagnostics.SetCounters(result.DrawCallCount, 0u);
         return finish(std::move(result));
     }

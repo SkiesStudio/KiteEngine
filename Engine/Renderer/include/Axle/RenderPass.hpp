@@ -34,6 +34,12 @@ namespace Axle {
         bool StorageTextures = false;
         bool Timestamps = false;
         bool RayTracing = false;
+        bool IndexedIndirect = false;
+        bool DrawIndirectCount = false;
+        bool VisibilityBuffer = false;
+        bool BindlessMaterials = false;
+        bool MeshShaders = false;
+        bool ClusteredForwardPlus = false;
     };
 
     class IRenderPassTimestampSink {

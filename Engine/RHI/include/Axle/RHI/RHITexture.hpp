@@ -17,6 +17,7 @@ namespace Axle::RHI {
         RGBA32_FLOAT,
         R32_FLOAT,
         R32_UINT,
+        RG32_UINT,
         D32_FLOAT,
         D24_UNORM_S8_UINT,
         BC1_UNORM,
@@ -67,6 +68,7 @@ namespace Axle::RHI {
             case RHITextureFormat::R32_UINT:
             case RHITextureFormat::D32_FLOAT:
             case RHITextureFormat::D24_UNORM_S8_UINT: bpp = 4u; break;
+            case RHITextureFormat::RG32_UINT:
             case RHITextureFormat::RGBA16_FLOAT: bpp = 8u; break;
             case RHITextureFormat::RGBA32_FLOAT: bpp = 16u; break;
             default: break;
@@ -92,6 +94,7 @@ namespace Axle::RHI {
             case RHITextureFormat::RGBA32_FLOAT:      return nri::Format::RGBA32_SFLOAT;
             case RHITextureFormat::R32_FLOAT:         return nri::Format::R32_SFLOAT;
             case RHITextureFormat::R32_UINT:          return nri::Format::R32_UINT;
+            case RHITextureFormat::RG32_UINT:         return nri::Format::RG32_UINT;
             case RHITextureFormat::D32_FLOAT:         return nri::Format::D32_SFLOAT;
             case RHITextureFormat::D24_UNORM_S8_UINT: return nri::Format::D24_UNORM_S8_UINT;
             case RHITextureFormat::BC1_UNORM:         return nri::Format::BC1_RGBA_UNORM;
@@ -118,6 +121,7 @@ namespace Axle::RHI {
             case nri::Format::RGBA32_SFLOAT:     return RHITextureFormat::RGBA32_FLOAT;
             case nri::Format::R32_SFLOAT:        return RHITextureFormat::R32_FLOAT;
             case nri::Format::R32_UINT:          return RHITextureFormat::R32_UINT;
+            case nri::Format::RG32_UINT:         return RHITextureFormat::RG32_UINT;
             case nri::Format::D32_SFLOAT:        return RHITextureFormat::D32_FLOAT;
             case nri::Format::D24_UNORM_S8_UINT: return RHITextureFormat::D24_UNORM_S8_UINT;
             case nri::Format::BC1_RGBA_UNORM:    return RHITextureFormat::BC1_UNORM;

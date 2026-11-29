@@ -1063,6 +1063,7 @@ add_executable(AxleRenderUnitTests EXCLUDE_FROM_ALL
     rendering/Test_M15_DDGIContractUnit.cpp
     rendering/Test_M15_PostTemporalContractUnit.cpp
     rendering/Test_M15_AdvancedMaterialContractUnit.cpp
+    rendering/Test_M23_A1_CapabilityAndGraphContractUnit.cpp
 )
 target_include_directories(AxleRenderUnitTests PRIVATE rendering src)
 # M15-U1-01.1 & M15-U1-01.4: inspect canonical shader sources for lighting & exposure contracts.
@@ -1157,6 +1158,8 @@ add_test(NAME M15U8PostTemporalContract COMMAND $<TARGET_FILE:AxleRenderUnitTest
 set_tests_properties(M15U8PostTemporalContract PROPERTIES LABELS "render;post;taa;cpu;m15" TIMEOUT 30)
 add_test(NAME M15U9AdvancedMaterialContract COMMAND $<TARGET_FILE:AxleRenderUnitTests> --m15-u9-contract)
 set_tests_properties(M15U9AdvancedMaterialContract PROPERTIES LABELS "render;material;sheen;cpu;m15" TIMEOUT 120)
+add_test(NAME M23A1CapabilityAndGraphContract COMMAND $<TARGET_FILE:AxleRenderUnitTests> --m23-a1-contract)
+set_tests_properties(M23A1CapabilityAndGraphContract PROPERTIES LABELS "render;cpu;m23" TIMEOUT 30)
 add_test(NAME RenderHarnessFailure COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/verify_failure_probe.py" $<TARGET_FILE:AxleRenderUnitTests> --case render-probe)
 set_tests_properties(RenderUnitTests RenderHarnessFailure PROPERTIES LABELS "render;cpu")
 set_tests_properties(RenderUnitTests PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 120)

@@ -19,8 +19,16 @@ namespace Axle {
         MSAA,
         FXAA,
         RayTracing,
+        IndexedIndirect,
+        DrawIndirectCount,
+        VisibilityBuffer,
+        BindlessMaterials,
+        MeshShaders,
+        ClusteredForwardPlus,
         Count
     };
+
+    const char* BackendFeatureName(BackendFeature feature);
 
     enum class BackendFeatureState : uint8_t { Disabled, Fallback, Unavailable, Native };
     enum class BackendQualityTier : uint8_t { None, Compatibility, Standard, Advanced };
@@ -36,6 +44,12 @@ namespace Axle {
         bool StorageTextures = false;
         bool Timestamps = false;
         bool RayTracing = false;
+        bool IndexedIndirect = false;
+        bool DrawIndirectCount = false;
+        bool VisibilityBuffer = false;
+        bool BindlessMaterials = false;
+        bool MeshShaders = false;
+        bool ClusteredForwardPlus = false;
     };
 
     // Central backend policy. It converts raw device facts into the feature
