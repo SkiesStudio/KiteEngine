@@ -3,6 +3,7 @@
 #include <Axle/RHI/RHICommandBuffer.hpp>
 #include <NRI.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -12,6 +13,15 @@ namespace Axle::RHI {
     static_assert(sizeof(nri::DrawIndexedDesc) == 20, "M20-C1 ABI requires 20-byte nri::DrawIndexedDesc");
     static_assert(sizeof(nri::DrawDesc) == 16, "M20-C1 ABI requires 16-byte nri::DrawDesc");
     static_assert(sizeof(nri::DispatchDesc) == 12, "M20-C1 ABI requires 12-byte nri::DispatchDesc");
+    static_assert(offsetof(nri::DrawIndexedDesc, indexNum) == 0, "DrawIndexedDesc.indexNum ABI mismatch");
+    static_assert(offsetof(nri::DrawIndexedDesc, instanceNum) == 4, "DrawIndexedDesc.instanceNum ABI mismatch");
+    static_assert(offsetof(nri::DrawIndexedDesc, baseIndex) == 8, "DrawIndexedDesc.baseIndex ABI mismatch");
+    static_assert(offsetof(nri::DrawIndexedDesc, baseVertex) == 12, "DrawIndexedDesc.baseVertex ABI mismatch");
+    static_assert(offsetof(nri::DrawIndexedDesc, baseInstance) == 16, "DrawIndexedDesc.baseInstance ABI mismatch");
+
+    inline constexpr uint32_t kIndirectDrawIndexedCommandSize = sizeof(nri::DrawIndexedDesc);
+    inline constexpr uint32_t kIndirectCountStrideBytes = sizeof(uint32_t);
+    inline constexpr uint32_t kIndirectInstanceLookupStrideBytes = sizeof(uint32_t);
 
     enum class RHIIndirectCountMode : uint8_t {
         Auto = 0,
@@ -25,6 +35,9 @@ namespace Axle::RHI {
         uint32_t CommandStride = sizeof(nri::DrawIndexedDesc);
         RHIIndirectCountMode RequestedMode = RHIIndirectCountMode::Auto;
         bool ByteAddress = false;
+        uint32_t CountCapacity = 1;
+        bool EnableInstanceLookup = false;
+        uint32_t MaxInstanceLookupCount = 0;
         std::string DebugName = "IndirectCommandBatch";
     };
 
@@ -51,6 +64,9 @@ namespace Axle::RHI {
         uint32_t GetFrameSlotCount() const { return static_cast<uint32_t>(m_Slots.size()); }
         uint32_t GetMaxDrawCount() const { return m_MaxDrawCount; }
         uint32_t GetCommandStride() const { return m_CommandStride; }
+        uint32_t GetCountCapacity() const { return m_CountCapacity; }
+        uint32_t GetMaxInstanceLookupCount() const { return m_MaxInstanceLookupCount; }
+        bool HasInstanceLookupBuffer() const { return m_MaxInstanceLookupCount > 0; }
         RHIIndirectCountMode GetResolvedMode() const { return m_ResolvedMode; }
         bool UsesHardwareCountBuffer() const { return m_ResolvedMode == RHIIndirectCountMode::HardwareCountBuffer; }
 
@@ -58,8 +74,16 @@ namespace Axle::RHI {
         RHIBuffer* GetArgumentBuffer(uint32_t slotIndex);
         const RHIBuffer* GetCountBuffer(uint32_t slotIndex) const;
         RHIBuffer* GetCountBuffer(uint32_t slotIndex);
+        const RHIBuffer* GetInstanceLookupBuffer(uint32_t slotIndex) const;
+        RHIBuffer* GetInstanceLookupBuffer(uint32_t slotIndex);
         RHIResourceLease AcquireArgumentLease(uint32_t slotIndex) const;
         RHIResourceLease AcquireCountLease(uint32_t slotIndex) const;
+        RHIResourceLease AcquireInstanceLookupLease(uint32_t slotIndex) const;
+
+        bool IsRangeValid(uint32_t slotIndex,
+                          uint32_t drawCapOverride = 0,
+                          uint64_t argOffset = 0,
+                          uint64_t countOffset = 0) const;
 
         /**
          * @brief Record a graph-validated indexed indirect draw using the slot's argument and resolved count policy.
@@ -74,12 +98,15 @@ namespace Axle::RHI {
         struct FrameSlot {
             RHIBuffer ArgumentBuffer;
             RHIBuffer CountBuffer;
+            RHIBuffer InstanceLookupBuffer;
         };
 
         std::vector<FrameSlot> m_Slots;
         uint64_t m_DeviceEpoch = 0;
         uint32_t m_MaxDrawCount = 0;
         uint32_t m_CommandStride = sizeof(nri::DrawIndexedDesc);
+        uint32_t m_CountCapacity = 0;
+        uint32_t m_MaxInstanceLookupCount = 0;
         RHIIndirectCountMode m_ResolvedMode = RHIIndirectCountMode::FixedCount;
     };
 

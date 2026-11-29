@@ -1,4 +1,6 @@
+#include <Axle/GeometryVisibilityPolicy.hpp>
 #include <Axle/Log.hpp>
+#include <Axle/RenderBackendPolicy.hpp>
 #include <Axle/RenderGraph.hpp>
 #include <Axle/RHI/RHIBarrier.hpp>
 #include <Axle/RHI/RHIBuffer.hpp>
@@ -6,6 +8,7 @@
 #include <Axle/RHI/RHIDescriptorPool.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
 #include <Axle/RHI/RHIDiagnostics.hpp>
+#include <Axle/RHI/RHIFaultInjection.hpp>
 #include <Axle/RHI/RHIIndirectCommandBatch.hpp>
 #include <Axle/RHI/RHIPipeline.hpp>
 #include <Axle/RHI/RHIShader.hpp>
@@ -818,6 +821,833 @@ float4 PSMain(VSOut input) : SV_Target0 {
             IND_CHECK(renderDirectReference(4, refPx), "Rendered 4-quad reference for final overlapping drain check");
             IND_CHECK(finalPx == refPx, "Overlapping + ephemeral indirect frame rendered identical 4-quad output");
             std::cout << "  [RHIIndirect] Overlapping 3-slot frames + deferred lease retirement PASS\n";
+        }
+
+        // -----------------------------------------------------------------
+        // Tests 7..9 (M23-A2 / C23-11.2 + C23-18.2): Portable Geometry Indirect ABI,
+        // Multi-Bucket Sub-Ranges, Nonzero Offsets, Compute->Indirect/Vertex/SRV Barriers,
+        // Indirect-Unavailable Direct Forward Fallback, Overlapping Leases & Submit Faults
+        // -----------------------------------------------------------------
+        {
+            struct GeoPosVertex {
+                float X, Y;
+            };
+            struct GeometryDrawRecord {
+                float OffsetX, OffsetY, ScaleX, ScaleY;
+                float R, G, B, A;
+            };
+            struct M23EmitParams {
+                uint32_t EnableBucket1 = 1;
+                uint32_t Unused0 = 0;
+                uint32_t Unused1 = 0;
+                uint32_t Unused2 = 0;
+            };
+            static_assert(sizeof(GeometryDrawRecord) == 32, "GeometryDrawRecord ABI must be 32 bytes");
+            static_assert(sizeof(M23EmitParams) == 16, "M23EmitParams ABI must be 16 bytes");
+
+            const char* kM23EmitGeoIndirectHLSL = R"(
+struct DrawIndexedCommand {
+    uint indexNum;
+    uint instanceNum;
+    uint baseIndex;
+    int baseVertex;
+    uint baseInstance;
+};
+
+struct GeometryDrawRecord {
+    float OffsetX;
+    float OffsetY;
+    float ScaleX;
+    float ScaleY;
+    float R;
+    float G;
+    float B;
+    float A;
+};
+
+#if defined(__spirv__)
+struct M23EmitParams_t {
+    uint EnableBucket1;
+    uint Unused0;
+    uint Unused1;
+    uint Unused2;
+};
+[[vk::push_constant]] M23EmitParams_t M23EmitParams;
+#define EnableBucket1 (M23EmitParams.EnableBucket1)
+#else
+cbuffer M23EmitParams : register(b0, space0) {
+    uint EnableBucket1;
+    uint Unused0;
+    uint Unused1;
+    uint Unused2;
+};
+#endif
+
+RWStructuredBuffer<DrawIndexedCommand> g_Args : register(u0, space8);
+RWStructuredBuffer<uint> g_Counts : register(u1, space8);
+RWStructuredBuffer<uint> g_InstanceLookup : register(u2, space8);
+RWStructuredBuffer<GeometryDrawRecord> g_DrawRecords : register(u3, space8);
+
+void WriteZeroCmd(uint idx) {
+    DrawIndexedCommand c;
+    c.indexNum = 6u;
+    c.instanceNum = 0u;
+    c.baseIndex = 0u;
+    c.baseVertex = 0;
+    c.baseInstance = 0u;
+    g_Args[idx] = c;
+}
+
+GeometryDrawRecord MakeRec(float ox, float oy, float sx, float sy, float r, float g, float b) {
+    GeometryDrawRecord rec;
+    rec.OffsetX = ox;
+    rec.OffsetY = oy;
+    rec.ScaleX = sx;
+    rec.ScaleY = sy;
+    rec.R = r;
+    rec.G = g;
+    rec.B = b;
+    rec.A = 1.0f;
+    return rec;
+}
+
+[numthreads(1, 1, 1)]
+void M23EmitGeometryIndirectCS(uint3 tid : SV_DispatchThreadID) {
+    if (tid.x != 0u) return;
+
+    for (uint i = 0u; i < 8u; ++i) {
+        WriteZeroCmd(i);
+    }
+    for (uint k = 0u; k < 16u; ++k) {
+        g_InstanceLookup[k] = 0u;
+    }
+
+    // Bucket 0: 2 active indexed draws (indices 0..1, count slot 0)
+    g_Counts[0] = 2u;
+    {
+        DrawIndexedCommand d0;
+        d0.indexNum = 6u;
+        d0.instanceNum = 2u;
+        d0.baseIndex = 6u;
+        d0.baseVertex = 4;
+        d0.baseInstance = 3u;
+        g_Args[0] = d0;
+
+        DrawIndexedCommand d1;
+        d1.indexNum = 3u;
+        d1.instanceNum = 1u;
+        d1.baseIndex = 15u;
+        d1.baseVertex = 11;
+        d1.baseInstance = 7u;
+        g_Args[1] = d1;
+    }
+
+    // Bucket 1: 2 active indexed draws (indices 4..5, count slot 1)
+    g_Counts[1] = (EnableBucket1 != 0u) ? 2u : 0u;
+    if (EnableBucket1 != 0u) {
+        DrawIndexedCommand d2;
+        d2.indexNum = 6u;
+        d2.instanceNum = 2u;
+        d2.baseIndex = 21u;
+        d2.baseVertex = 14;
+        d2.baseInstance = 10u;
+        g_Args[4] = d2;
+
+        DrawIndexedCommand d3;
+        d3.indexNum = 6u;
+        d3.instanceNum = 1u;
+        d3.baseIndex = 6u;
+        d3.baseVertex = 4;
+        d3.baseInstance = 14u;
+        g_Args[5] = d3;
+    }
+
+    g_InstanceLookup[3]  = 10u;
+    g_InstanceLookup[4]  = 11u;
+    g_InstanceLookup[7]  = 12u;
+    g_InstanceLookup[10] = 13u;
+    g_InstanceLookup[11] = 14u;
+    g_InstanceLookup[14] = 15u;
+
+    g_DrawRecords[10] = MakeRec(-0.55f,  0.45f, 0.34f, 0.42f, 0.95f, 0.25f, 0.20f);
+    g_DrawRecords[11] = MakeRec( 0.00f,  0.45f, 0.34f, 0.42f, 0.20f, 0.90f, 0.30f);
+    g_DrawRecords[12] = MakeRec( 0.55f,  0.45f, 0.34f, 0.42f, 0.25f, 0.45f, 0.95f);
+    g_DrawRecords[13] = MakeRec(-0.55f, -0.45f, 0.38f, 0.48f, 0.95f, 0.85f, 0.15f);
+    g_DrawRecords[14] = MakeRec( 0.00f, -0.45f, 0.38f, 0.48f, 0.90f, 0.25f, 0.90f);
+    g_DrawRecords[15] = MakeRec( 0.55f, -0.45f, 0.34f, 0.42f, 0.15f, 0.90f, 0.90f);
+}
+)";
+
+            const char* kM23GeometryDrawHLSL = R"(
+struct GeometryDrawRecord {
+    float OffsetX;
+    float OffsetY;
+    float ScaleX;
+    float ScaleY;
+    float R;
+    float G;
+    float B;
+    float A;
+};
+
+StructuredBuffer<GeometryDrawRecord> g_DrawRecords : register(t0, space8);
+
+struct VSIn {
+    float2 LocalPos : POSITION;
+    uint DrawRecId  : TEXCOORD0;
+};
+
+struct VSOut {
+    float4 Position : SV_Position;
+    float4 Color    : COLOR0;
+};
+
+VSOut M23GeometryVS(VSIn input) {
+    GeometryDrawRecord rec = g_DrawRecords[input.DrawRecId];
+    VSOut o;
+    float2 p = input.LocalPos * float2(rec.ScaleX, rec.ScaleY) + float2(rec.OffsetX, rec.OffsetY);
+    o.Position = float4(p, 0.0f, 1.0f);
+    o.Color = float4(rec.R, rec.G, rec.B, rec.A);
+    return o;
+}
+
+float4 M23GeometryPS(VSOut input) : SV_Target0 {
+    return input.Color;
+}
+)";
+
+            RHIShaderBytecode emitGeoCS, m23GeoVS, m23GeoPS;
+            IND_CHECK(compile(kM23EmitGeoIndirectHLSL, "M23EmitGeometryIndirectCS", RHIShaderStage::Compute, emitGeoCS),
+                      "M23-A2 compiled M23EmitGeometryIndirectCS");
+            IND_CHECK(compile(kM23GeometryDrawHLSL, "M23GeometryVS", RHIShaderStage::Vertex, m23GeoVS),
+                      "M23-A2 compiled M23GeometryVS");
+            IND_CHECK(compile(kM23GeometryDrawHLSL, "M23GeometryPS", RHIShaderStage::Fragment, m23GeoPS),
+                      "M23-A2 compiled M23GeometryPS");
+
+            RHIPipelineLayout m23ComputeLayout;
+            {
+                nri::RootConstantDesc rc{};
+                rc.registerIndex = 0;
+                rc.size = sizeof(M23EmitParams);
+                rc.shaderStages = nri::StageBits::COMPUTE_SHADER;
+
+                nri::DescriptorRangeDesc ranges[4]{};
+                for (uint32_t r = 0; r < 4; ++r) {
+                    ranges[r].baseRegisterIndex = r;
+                    ranges[r].descriptorNum = 1;
+                    ranges[r].descriptorType = nri::DescriptorType::STORAGE_STRUCTURED_BUFFER;
+                    ranges[r].shaderStages = nri::StageBits::COMPUTE_SHADER;
+                }
+                nri::DescriptorSetDesc space8Set{};
+                space8Set.registerSpace = static_cast<uint32_t>(ShaderRegisterSpace::GeometryAndVisibility);
+                space8Set.ranges = ranges;
+                space8Set.rangeNum = 4;
+
+                nri::PipelineLayoutDesc pl{};
+                pl.rootRegisterSpace = static_cast<uint32_t>(ShaderRegisterSpace::PerDrawAndView);
+                pl.rootConstants = &rc;
+                pl.rootConstantNum = 1;
+                pl.descriptorSets = &space8Set;
+                pl.descriptorSetNum = 1;
+                pl.shaderStages = nri::StageBits::COMPUTE_SHADER;
+                IND_CHECK(m23ComputeLayout.Init(pl), "M23-A2 initialized space0+space8 compute layout");
+            }
+
+            RHIPipelineLayout m23GfxLayout;
+            {
+                nri::DescriptorRangeDesc range{};
+                range.baseRegisterIndex = 0;
+                range.descriptorNum = 1;
+                range.descriptorType = nri::DescriptorType::STRUCTURED_BUFFER;
+                range.shaderStages = nri::StageBits::VERTEX_SHADER;
+
+                nri::DescriptorSetDesc space8Set{};
+                space8Set.registerSpace = static_cast<uint32_t>(ShaderRegisterSpace::GeometryAndVisibility);
+                space8Set.ranges = &range;
+                space8Set.rangeNum = 1;
+
+                nri::PipelineLayoutDesc pl{};
+                pl.descriptorSets = &space8Set;
+                pl.descriptorSetNum = 1;
+                pl.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
+                IND_CHECK(m23GfxLayout.Init(pl), "M23-A2 initialized space8 graphics layout");
+            }
+
+            nri::Pipeline* emitGeoPSO = RHIPipelineCache::Get().GetOrCreateComputePipeline({ &m23ComputeLayout, emitGeoCS });
+            nri::Pipeline* m23GeoPSO = nullptr;
+            {
+                RHIGraphicsPipelineDesc gd;
+                gd.Layout = &m23GfxLayout;
+                gd.Shaders = { m23GeoVS, m23GeoPS };
+                gd.Rasterizer.CullMode = nri::CullMode::NONE;
+                gd.DepthStencil.DepthTestEnable = false;
+                gd.DepthStencil.DepthWriteEnable = false;
+                gd.DepthStencil.DepthStencilFormat = nri::Format::UNKNOWN;
+                gd.ColorAttachments = { RHIBlendAttachmentDesc::Opaque() };
+                gd.ColorAttachmentFormats = { nri::Format::RGBA8_UNORM };
+                gd.VertexInput.Streams = {
+                    { 0, static_cast<uint16_t>(sizeof(GeoPosVertex)), nri::VertexStreamStepRate::PER_VERTEX },
+                    { 1, static_cast<uint16_t>(sizeof(uint32_t)), nri::VertexStreamStepRate::PER_INSTANCE }
+                };
+                gd.VertexInput.Attributes = {
+                    { "POSITION", 0, 0, 0, nri::Format::RG32_SFLOAT, 0 },
+                    { "TEXCOORD", 0, 1, 0, nri::Format::R32_UINT, 1 }
+                };
+                m23GeoPSO = RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gd);
+            }
+            IND_CHECK(emitGeoPSO != nullptr && m23GeoPSO != nullptr, "M23-A2 created compute & graphics geometry pipelines");
+
+            // Shared multi-shape vertex & index buffers with sentinel padding before valid shapes
+            const std::vector<GeoPosVertex> geoVertices = {
+                // [0..3]: offscreen sentinels
+                { 99.0f, 99.0f }, { 99.0f, 99.0f }, { 99.0f, 99.0f }, { 99.0f, 99.0f },
+                // [4..7]: Unit quad (baseVertex = 4)
+                { -0.5f, -0.5f }, {  0.5f, -0.5f }, {  0.5f,  0.5f }, { -0.5f,  0.5f },
+                // [8..10]: sentinels
+                { 99.0f, 99.0f }, { 99.0f, 99.0f }, { 99.0f, 99.0f },
+                // [11..13]: Right triangle (baseVertex = 11)
+                { -0.5f, -0.5f }, {  0.5f, -0.5f }, { -0.5f,  0.5f },
+                // [14..17]: Diamond (baseVertex = 14)
+                {  0.0f, -0.5f }, {  0.5f,  0.0f }, {  0.0f,  0.5f }, { -0.5f,  0.0f }
+            };
+            const std::vector<uint32_t> geoIndices = {
+                // [0..5]: sentinel indices
+                0u, 1u, 2u, 0u, 2u, 3u,
+                // [6..11]: Quad (baseIndex = 6)
+                0u, 1u, 2u, 0u, 2u, 3u,
+                // [12..14]: sentinels
+                0u, 1u, 2u,
+                // [15..17]: Triangle (baseIndex = 15)
+                0u, 1u, 2u,
+                // [18..20]: sentinels
+                0u, 1u, 2u,
+                // [21..26]: Diamond (baseIndex = 21)
+                0u, 1u, 2u, 0u, 2u, 3u
+            };
+            RHIBuffer geoVB, geoIB;
+            IND_CHECK(geoVB.Init(RHIBufferDesc::Vertex(geoVertices.size() * sizeof(GeoPosVertex), RHIMemoryLocation::Device, "M23_GeoVB"), geoVertices.data()) &&
+                      geoIB.Init(RHIBufferDesc::Index(geoIndices.size() * sizeof(uint32_t), RHIMemoryLocation::Device, "M23_GeoIB"), geoIndices.data()),
+                      "M23-A2 initialized shared multi-shape VB/IB with nonzero offsets");
+
+            const auto activePolicy = RenderBackendPolicy::FromDevice(caps);
+            RHIBuffer drawRecordsBuf;
+            IND_CHECK(drawRecordsBuf.Init(RHIBufferDesc::Structured(32, sizeof(GeometryDrawRecord), true, RHIMemoryLocation::Device, "M23_DrawRecords")),
+                      "M23-A2 initialized DrawRecords StructuredBuffer");
+
+            auto bindComputeSpace8 = [](RHIDescriptorPool& pool, nri::DescriptorSet* set,
+                                        RHIIndirectCommandBatch& batch, uint32_t slot, RHIBuffer& records) -> bool {
+                return set &&
+                       pool.UpdateBufferRange(set, 0, 0, { batch.GetArgumentBuffer(slot)->GetUAV() }) &&
+                       pool.UpdateBufferRange(set, 1, 0, { batch.GetCountBuffer(slot)->GetUAV() }) &&
+                       pool.UpdateBufferRange(set, 2, 0, { batch.GetInstanceLookupBuffer(slot)->GetUAV() }) &&
+                       pool.UpdateBufferRange(set, 3, 0, { records.GetUAV() });
+            };
+
+            auto recordM23GeometryGraph = [&](RHICommandBuffer& cmd,
+                                              RHIDescriptorPool& pool,
+                                              nri::DescriptorSet* compSet,
+                                              nri::DescriptorSet* gfxSet,
+                                              RHIIndirectCommandBatch& batch,
+                                              uint32_t slot,
+                                              RHIBuffer& records,
+                                              uint32_t enableBucket1) -> bool {
+                RenderGraph graph;
+                graph.SetBackendPolicy(&activePolicy);
+                const auto rtId = graph.Import("IndirectRT", indirectTarget.GetNative(), false);
+                auto argLease = batch.AcquireArgumentLease(slot);
+                auto countLease = batch.AcquireCountLease(slot);
+                auto lookupLease = batch.AcquireInstanceLookupLease(slot);
+                auto recLease = records.AcquireLease();
+
+                graph.AddPass("M23EmitGeometryIndirect", {});
+                IND_CHECK(graph.RequirePassFeatures("M23EmitGeometryIndirect",
+                              M23GraphContract::RequiredFeaturesForPass(M23GraphContract::M23PassKind::ClusterCutAndPhase1Cull)),
+                          "M23-A2 compute pass feature check");
+                std::string contractErr;
+                IND_CHECK(M23GraphContract::DeclareBufferRole(graph, "M23EmitGeometryIndirect",
+                              M23GraphContract::M23GraphResourceRole::IndirectArgumentBuffer,
+                              argLease, RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false, &contractErr) &&
+                          M23GraphContract::DeclareBufferRole(graph, "M23EmitGeometryIndirect",
+                              M23GraphContract::M23GraphResourceRole::IndirectCountBuffer,
+                              countLease, RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false, &contractErr) &&
+                          graph.DeclareBuffer("M23EmitGeometryIndirect", lookupLease, RHIAccess::ShaderResourceStorage,
+                              RenderGraph::Access::Write, false, "M23_InstanceLookup") &&
+                          graph.DeclareBuffer("M23EmitGeometryIndirect", recLease, RHIAccess::ShaderResourceStorage,
+                              RenderGraph::Access::Write, false, "M23_DrawRecords"),
+                          "M23-A2 compute pass resource declarations");
+
+                graph.AddPass("M23GeometryIndirectDraw", {
+                    { rtId, RHIResourceLayout::ColorAttachment, RenderGraph::Access::Write, RenderGraph::Load::Clear, RenderGraph::Store::Preserve }
+                }, {"M23EmitGeometryIndirect"});
+                IND_CHECK(graph.DeclareBuffer("M23GeometryIndirectDraw", geoVB.AcquireLease(), RHIAccess::VertexBuffer,
+                              RenderGraph::Access::Read, true, "M23_GeoVB") &&
+                          graph.DeclareBuffer("M23GeometryIndirectDraw", geoIB.AcquireLease(), RHIAccess::IndexBuffer,
+                              RenderGraph::Access::Read, true, "M23_GeoIB") &&
+                          M23GraphContract::DeclareBufferRole(graph, "M23GeometryIndirectDraw",
+                              M23GraphContract::M23GraphResourceRole::IndirectArgumentBuffer,
+                              argLease, RHIAccess::ArgumentBuffer, RenderGraph::Access::Read, false, &contractErr) &&
+                          graph.DeclareBuffer("M23GeometryIndirectDraw", lookupLease, RHIAccess::VertexBuffer,
+                              RenderGraph::Access::Read, false, "M23_InstanceLookup") &&
+                          graph.DeclareBuffer("M23GeometryIndirectDraw", recLease, RHIAccess::ShaderResourceRead,
+                              RenderGraph::Access::Read, false, "M23_DrawRecords"),
+                          "M23-A2 graphics pass buffer declarations");
+                if (batch.UsesHardwareCountBuffer()) {
+                    IND_CHECK(M23GraphContract::DeclareBufferRole(graph, "M23GeometryIndirectDraw",
+                                  M23GraphContract::M23GraphResourceRole::IndirectCountBuffer,
+                                  countLease, RHIAccess::ArgumentBuffer, RenderGraph::Access::Read, false, &contractErr),
+                              "M23-A2 graphics pass count declaration");
+                }
+
+                IND_CHECK(graph.Compile(true), ("M23-A2 geometry graph compile failed: " + graph.GetError()).c_str());
+
+                IND_CHECK(graph.BeginPass("M23EmitGeometryIndirect", cmd), "M23-A2 BeginPass compute");
+                cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m23ComputeLayout);
+                cmd.SetPipeline(emitGeoPSO);
+                pool.Bind(cmd.GetNative());
+                RHIDescriptorPool::BindDescriptorSet(cmd.GetNative(), 0, compSet, nri::BindPoint::COMPUTE);
+                M23EmitParams params{};
+                params.EnableBucket1 = enableBucket1;
+                cmd.SetRootConstants(0, &params, sizeof(params), nri::BindPoint::COMPUTE);
+                cmd.Dispatch(1, 1, 1);
+
+                IND_CHECK(graph.BeginPass("M23GeometryIndirectDraw", cmd), "M23-A2 BeginPass graphics");
+                nri::AttachmentDesc color{};
+                color.descriptor = indirectTarget.GetRTV();
+                color.clearValue.color.f = { 0.05f, 0.06f, 0.09f, 1.0f };
+                color.loadOp = nri::LoadOp::CLEAR;
+                color.storeOp = nri::StoreOp::STORE;
+                nri::RenderingDesc rd{};
+                rd.colors = &color;
+                rd.colorNum = 1;
+                cmd.BeginRendering(rd);
+                cmd.SetPipelineLayout(nri::BindPoint::GRAPHICS, m23GfxLayout);
+                cmd.SetPipeline(m23GeoPSO);
+                pool.Bind(cmd.GetNative());
+                RHIDescriptorPool::BindDescriptorSet(cmd.GetNative(), 0, gfxSet, nri::BindPoint::GRAPHICS);
+                cmd.SetViewport({ 0.0f, 0.0f, static_cast<float>(kTargetWidth), static_cast<float>(kTargetHeight), 0.0f, 1.0f });
+                cmd.SetScissor({ 0, 0, kTargetWidth, kTargetHeight });
+                cmd.SetVertexBuffer(0, geoVB, 0, sizeof(GeoPosVertex));
+                cmd.SetVertexBuffer(1, *batch.GetInstanceLookupBuffer(slot), 0, sizeof(uint32_t));
+                cmd.SetIndexBuffer(geoIB, 0, nri::IndexType::UINT32);
+                const uint64_t bucket1ArgOffset = 4ull * kIndirectDrawIndexedCommandSize;
+                IND_CHECK(batch.RecordDrawIndexed(cmd, slot, 4u, 0ull, 0ull), "M23-A2 indirect bucket 0 draw");
+                IND_CHECK(batch.RecordDrawIndexed(cmd, slot, 4u, bucket1ArgOffset, kIndirectCountStrideBytes),
+                          "M23-A2 indirect bucket 1 draw");
+                cmd.EndRendering();
+                graph.EndRecording();
+                return graph.IsComplete();
+            };
+
+            auto renderM23DirectReference = [&](RHIBuffer& lookupBuf, RHIBuffer& records,
+                                                RHIDescriptorPool& pool, nri::DescriptorSet* gfxSet,
+                                                bool includeBucket1, std::vector<uint8_t>& outPx) -> bool {
+                RHICommandBuffer cmd;
+                IND_CHECK(cmd.Init() && cmd.Begin(), "M23-A2 direct ref cmd begin");
+                {
+                    RenderGraph graph;
+                    const auto rtId = graph.Import("DirectRT", directTarget.GetNative(), false);
+                    graph.AddPass("M23DirectRef", {
+                        { rtId, RHIResourceLayout::ColorAttachment, RenderGraph::Access::Write, RenderGraph::Load::Clear, RenderGraph::Store::Preserve }
+                    });
+                    IND_CHECK(graph.DeclareBuffer("M23DirectRef", geoVB.AcquireLease(), RHIAccess::VertexBuffer) &&
+                              graph.DeclareBuffer("M23DirectRef", geoIB.AcquireLease(), RHIAccess::IndexBuffer) &&
+                              graph.DeclareBuffer("M23DirectRef", lookupBuf.AcquireLease(), RHIAccess::VertexBuffer) &&
+                              graph.DeclareBuffer("M23DirectRef", records.AcquireLease(), RHIAccess::ShaderResourceRead),
+                              "M23-A2 direct ref declarations");
+                    IND_CHECK(graph.Compile(true) && graph.BeginPass("M23DirectRef", cmd), "M23-A2 direct ref begin");
+
+                    nri::AttachmentDesc color{};
+                    color.descriptor = directTarget.GetRTV();
+                    color.clearValue.color.f = { 0.05f, 0.06f, 0.09f, 1.0f };
+                    color.loadOp = nri::LoadOp::CLEAR;
+                    color.storeOp = nri::StoreOp::STORE;
+                    nri::RenderingDesc rd{};
+                    rd.colors = &color;
+                    rd.colorNum = 1;
+                    cmd.BeginRendering(rd);
+                    cmd.SetPipelineLayout(nri::BindPoint::GRAPHICS, m23GfxLayout);
+                    cmd.SetPipeline(m23GeoPSO);
+                    pool.Bind(cmd.GetNative());
+                    RHIDescriptorPool::BindDescriptorSet(cmd.GetNative(), 0, gfxSet, nri::BindPoint::GRAPHICS);
+                    cmd.SetViewport({ 0.0f, 0.0f, static_cast<float>(kTargetWidth), static_cast<float>(kTargetHeight), 0.0f, 1.0f });
+                    cmd.SetScissor({ 0, 0, kTargetWidth, kTargetHeight });
+                    cmd.SetVertexBuffer(0, geoVB, 0, sizeof(GeoPosVertex));
+                    cmd.SetVertexBuffer(1, lookupBuf, 0, sizeof(uint32_t));
+                    cmd.SetIndexBuffer(geoIB, 0, nri::IndexType::UINT32);
+                    cmd.DrawIndexed(6u, 2u, 6u, 4, 3u);
+                    cmd.DrawIndexed(3u, 1u, 15u, 11, 7u);
+                    if (includeBucket1) {
+                        cmd.DrawIndexed(6u, 2u, 21u, 14, 10u);
+                        cmd.DrawIndexed(6u, 1u, 6u, 4, 14u);
+                    }
+                    cmd.EndRendering();
+                    graph.EndRecording();
+                }
+                IND_CHECK(cmd.End() && cmd.Submit() && device.WaitIdle(), "M23-A2 direct ref submit");
+                outPx = ReadbackTargetRGBA8(directTarget);
+                IND_CHECK(outPx.size() == kTargetWidth * kTargetHeight * 4u, "M23-A2 direct ref readback");
+                return true;
+            };
+
+            // Test 7: Run HardwareCountBuffer (when supported) and FixedCount across nonzero offsets & 2 buckets
+            std::vector<uint8_t> m23RefAllPixels;
+            {
+                std::vector<RHIIndirectCountMode> modes;
+                if (caps.SupportsDrawIndirectCount) {
+                    modes.push_back(RHIIndirectCountMode::HardwareCountBuffer);
+                }
+                modes.push_back(RHIIndirectCountMode::FixedCount);
+
+                for (RHIIndirectCountMode mode : modes) {
+                    RHIIndirectCommandBatch batch;
+                    RHIIndirectCommandBatchDesc bd;
+                    bd.MaxDrawCount = 8;
+                    bd.FrameSlotCount = 1;
+                    bd.RequestedMode = mode;
+                    bd.CountCapacity = 2;
+                    bd.EnableInstanceLookup = true;
+                    bd.MaxInstanceLookupCount = 16;
+                    bd.DebugName = "M23A2_GeometryBatch";
+                    IND_CHECK(batch.Init(bd) && batch.GetCountCapacity() == 2 && batch.HasInstanceLookupBuffer(),
+                              "M23-A2 initialized multi-bucket geometry indirect batch");
+
+                    RHIDescriptorPool pool;
+                    RHIDescriptorPoolDesc pd;
+                    pd.MaxDescriptorSets = 8;
+                    pd.MaxStructuredBuffers = 16;
+                    pd.MaxStorageStructuredBuffers = 16;
+                    IND_CHECK(pool.Init(pd), "M23-A2 geometry pool init");
+
+                    nri::DescriptorSet* compSet = pool.AllocateDescriptorSet(m23ComputeLayout, 0);
+                    nri::DescriptorSet* gfxSet = pool.AllocateDescriptorSet(m23GfxLayout, 0);
+                    IND_CHECK(bindComputeSpace8(pool, compSet, batch, 0, drawRecordsBuf) &&
+                              gfxSet && pool.UpdateBufferRange(gfxSet, 0, 0, { drawRecordsBuf.GetSRV() }),
+                              "M23-A2 bound compute & graphics space8 descriptor sets");
+
+                    RHICommandBuffer cmd;
+                    IND_CHECK(cmd.Init() && cmd.Begin(), "M23-A2 Test 7 cmd begin");
+                    IND_CHECK(recordM23GeometryGraph(cmd, pool, compSet, gfxSet, batch, 0, drawRecordsBuf, 1u),
+                              "M23-A2 Test 7 recorded compute->indirect/vertex/srv graph");
+                    IND_CHECK(cmd.End() && cmd.Submit() && device.WaitIdle(), "M23-A2 Test 7 submit + waitIdle");
+
+                    std::vector<uint8_t> indPx = ReadbackTargetRGBA8(indirectTarget);
+                    std::vector<uint8_t> refPx;
+                    IND_CHECK(renderM23DirectReference(*batch.GetInstanceLookupBuffer(0), drawRecordsBuf, pool, gfxSet, true, refPx),
+                              "M23-A2 Test 7 direct reference");
+                    size_t nonClear = 0, diffs = 0;
+                    for (size_t i = 0; i < indPx.size(); i += 4u) {
+                        if (indPx[i] != 13 || indPx[i + 1] != 15 || indPx[i + 2] != 23) ++nonClear;
+                    }
+                    for (size_t b = 0; b < indPx.size(); ++b) {
+                        if (indPx[b] != refPx[b]) ++diffs;
+                    }
+                    std::cout << "  [M23-A2] GeometryIndirect mode="
+                              << (batch.UsesHardwareCountBuffer() ? "HardwareCountBuffer" : "FixedCount")
+                              << " nonClearPixels=" << nonClear << " pixelByteDiffs=" << diffs << "\n";
+                    IND_CHECK(nonClear > 1000u && diffs == 0u,
+                              "M23-A2 Test 7 geometry indirect matches direct reference with nonzero coverage");
+                    if (m23RefAllPixels.empty()) {
+                        m23RefAllPixels = std::move(refPx);
+                    }
+                }
+            }
+
+            // Test 8: Invalid range contract checks & Indirect-unavailable direct Forward fallback (C23-11.2)
+            {
+                RHIIndirectCommandBatch rangeBatch;
+                RHIIndirectCommandBatchDesc bd;
+                bd.MaxDrawCount = 8;
+                bd.FrameSlotCount = 2;
+                bd.RequestedMode = RHIIndirectCountMode::Auto;
+                bd.CountCapacity = 2;
+                bd.EnableInstanceLookup = true;
+                bd.MaxInstanceLookupCount = 16;
+                bd.DebugName = "M23A2_RangeCheckBatch";
+                IND_CHECK(rangeBatch.Init(bd), "M23-A2 Test 8 range batch init");
+
+                IND_CHECK(rangeBatch.IsRangeValid(0, 4, 0, 0) &&
+                          rangeBatch.IsRangeValid(1, 4, 4ull * kIndirectDrawIndexedCommandSize, kIndirectCountStrideBytes) &&
+                          !rangeBatch.IsRangeValid(2, 1, 0, 0) &&
+                          !rangeBatch.IsRangeValid(0, 9, 0, 0) &&
+                          !rangeBatch.IsRangeValid(0, 1, 2, 0) &&
+                          !rangeBatch.IsRangeValid(0, 3, 6ull * kIndirectDrawIndexedCommandSize, 0) &&
+                          !rangeBatch.IsRangeValid(0, 1, 0, 2) &&
+                          !rangeBatch.IsRangeValid(0, 1, 0, 8),
+                          "M23-A2 Test 8 IsRangeValid catches OOB slot, drawCapOverride, argOffset, and countOffset");
+
+                // Runtime RecordDrawIndexed rejection + RecordDrawIndexedIndirect maxDrawNum==0 malformed range checks
+                RHICommandBuffer cmd;
+                IND_CHECK(cmd.Init() && cmd.Begin(), "M23-A2 Test 8 cmd begin");
+                RenderGraph graph;
+                graph.AddPass("RangeReject", {});
+                IND_CHECK(graph.DeclareBuffer("RangeReject", rangeBatch.AcquireArgumentLease(0), RHIAccess::ArgumentBuffer),
+                          "M23-A2 Test 8 declare arg buffer");
+                if (rangeBatch.UsesHardwareCountBuffer()) {
+                    IND_CHECK(graph.DeclareBuffer("RangeReject", rangeBatch.AcquireCountLease(0), RHIAccess::ArgumentBuffer),
+                              "M23-A2 Test 8 declare count buffer");
+                }
+                IND_CHECK(graph.Compile(true) && graph.BeginPass("RangeReject", cmd), "M23-A2 Test 8 begin pass");
+                IND_CHECK(!rangeBatch.RecordDrawIndexed(cmd, 0, 9, 0, 0) &&
+                          !rangeBatch.RecordDrawIndexed(cmd, 0, 3, 6ull * kIndirectDrawIndexedCommandSize, 0) &&
+                          !cmd.RecordDrawIndexedIndirect(*rangeBatch.GetArgumentBuffer(0), 2, 0, kIndirectDrawIndexedCommandSize, nullptr, 0) &&
+                          !cmd.RecordDrawIndexedIndirect(*rangeBatch.GetArgumentBuffer(0), 0, 0, 16, nullptr, 0),
+                          "M23-A2 Test 8 RecordDrawIndexed & maxDrawNum==0 reject invalid ranges while keeping stream alive");
+                graph.EndRecording();
+                IND_CHECK(cmd.End() && cmd.Submit() && device.WaitIdle(), "M23-A2 Test 8 empty valid pass submits cleanly");
+
+                // Direct Forward fallback verification when device lacks GPU indirect support
+                RHIDeviceCapabilities noIndirectCaps = caps;
+                noIndirectCaps.SupportsComputeShaders = false;
+                noIndirectCaps.SupportsDrawIndirectCount = false;
+                noIndirectCaps.MaxDrawIndirectCount = 0;
+                const auto noIndirectPolicy = RenderBackendPolicy::FromDevice(noIndirectCaps);
+                SceneRenderSettings authored;
+                authored.GeometryRouteMode = GeometryVisibilityMode::GPUIndirectLOD;
+                ViewRoutePolicyInput routeInput{};
+                routeInput.ViewKind = RenderViewKind::Main;
+                routeInput.HasDepth = true;
+                const auto resolved = ResolveEffectiveViewRoute(noIndirectPolicy, authored, routeInput);
+                IND_CHECK(authored.GeometryRouteMode == GeometryVisibilityMode::GPUIndirectLOD &&
+                          resolved.GeometryRoute == EffectiveGeometryRoute::CPUForward &&
+                          resolved.IndirectCountMode == EffectiveIndirectCountMode::None,
+                          "M23-A2 Test 8 indirect-unavailable policy selects CPUForward direct draw without mutating authored settings");
+
+                // Execute direct Forward fallback drawing the exact same geometry via InstanceLookup + DrawRecords SRV
+                RHIDescriptorPool pool;
+                RHIDescriptorPoolDesc pd;
+                pd.MaxDescriptorSets = 8;
+                pd.MaxStructuredBuffers = 16;
+                pd.MaxStorageStructuredBuffers = 16;
+                IND_CHECK(pool.Init(pd), "M23-A2 Test 8 direct fallback pool init");
+                nri::DescriptorSet* compSet = pool.AllocateDescriptorSet(m23ComputeLayout, 0);
+                nri::DescriptorSet* gfxSet = pool.AllocateDescriptorSet(m23GfxLayout, 0);
+                IND_CHECK(bindComputeSpace8(pool, compSet, rangeBatch, 0, drawRecordsBuf) &&
+                          gfxSet && pool.UpdateBufferRange(gfxSet, 0, 0, { drawRecordsBuf.GetSRV() }),
+                          "M23-A2 Test 8 bound fallback descriptor sets");
+
+                // Populate lookup/drawRecords via compute then render using direct Forward reference
+                RHICommandBuffer prepCmd;
+                IND_CHECK(prepCmd.Init() && prepCmd.Begin(), "M23-A2 Test 8 prep cmd begin");
+                IND_CHECK(recordM23GeometryGraph(prepCmd, pool, compSet, gfxSet, rangeBatch, 0, drawRecordsBuf, 1u) &&
+                          prepCmd.End() && prepCmd.Submit() && device.WaitIdle(),
+                          "M23-A2 Test 8 populated fallback geometry tables");
+
+                std::vector<uint8_t> fallbackPx;
+                IND_CHECK(renderM23DirectReference(*rangeBatch.GetInstanceLookupBuffer(0), drawRecordsBuf, pool, gfxSet, true, fallbackPx) &&
+                          fallbackPx == m23RefAllPixels,
+                          "M23-A2 Test 8 indirect-unavailable direct DrawIndexed Forward fallback reproduces exact image");
+            }
+
+            // Test 9: Overlapping Leases, Recording Failure Recovery & Submission Failure Rejection (C23-18.2)
+            {
+                // 9a: Recording failure inside M23 graph (missing DrawRecords SRV declaration) -> clean Reset(false) recovery
+                {
+                    RHIIndirectCommandBatch recBatch;
+                    RHIIndirectCommandBatchDesc bd;
+                    bd.MaxDrawCount = 8;
+                    bd.FrameSlotCount = 1;
+                    bd.CountCapacity = 2;
+                    bd.EnableInstanceLookup = true;
+                    bd.MaxInstanceLookupCount = 16;
+                    IND_CHECK(recBatch.Init(bd), "M23-A2 9a batch init");
+
+                    RHIDescriptorPool pool;
+                    RHIDescriptorPoolDesc pd;
+                    pd.MaxDescriptorSets = 8;
+                    pd.MaxStructuredBuffers = 8;
+                    pd.MaxStorageStructuredBuffers = 8;
+                    IND_CHECK(pool.Init(pd), "M23-A2 9a pool init");
+                    nri::DescriptorSet* gfxSet = pool.AllocateDescriptorSet(m23GfxLayout, 0);
+                    IND_CHECK(gfxSet && pool.UpdateBufferRange(gfxSet, 0, 0, { drawRecordsBuf.GetSRV() }),
+                              "M23-A2 9a bound gfxSet");
+
+                    RHICommandBuffer cmd;
+                    IND_CHECK(cmd.Init() && cmd.Begin(), "M23-A2 9a recording begins");
+                    {
+                        RenderGraph failGraph;
+                        failGraph.AddPass("UndeclaredSrvPass", {});
+                        IND_CHECK(failGraph.Compile(true) && failGraph.BeginPass("UndeclaredSrvPass", cmd),
+                                  "M23-A2 9a begin partial pass");
+                        RHIDescriptorPool::BindDescriptorSet(cmd.GetNative(), 0, gfxSet, nri::BindPoint::GRAPHICS);
+                        IND_CHECK(!cmd.IsRecording() && !cmd.IsExecutable() && !failGraph.GetError().empty() &&
+                                  !cmd.End() && !cmd.Submit() && !cmd.Begin(),
+                                  "M23-A2 9a undeclared SRV descriptor aborts recording & blocks End/Submit/Begin");
+                    }
+                    IND_CHECK(cmd.Reset(false) && cmd.Begin() && cmd.End() && cmd.Submit() && device.WaitIdle(),
+                              "M23-A2 9a Reset(false) recovers cleanly after recording failure");
+                }
+
+                // 9b: 3-slot overlapping M23 geometry indirect + ephemeral batch/buffer destruction before drain
+                {
+                    constexpr uint32_t kSlots = 3;
+                    RHIIndirectCommandBatch streamBatch;
+                    RHIIndirectCommandBatchDesc sd;
+                    sd.MaxDrawCount = 8;
+                    sd.FrameSlotCount = kSlots;
+                    sd.RequestedMode = RHIIndirectCountMode::Auto;
+                    sd.CountCapacity = 2;
+                    sd.EnableInstanceLookup = true;
+                    sd.MaxInstanceLookupCount = 16;
+                    sd.DebugName = "M23A2_StreamBatch";
+                    IND_CHECK(streamBatch.Init(sd), "M23-A2 9b initialized 3-slot stream batch");
+
+                    RHIDescriptorPool pool;
+                    RHIDescriptorPoolDesc pd;
+                    pd.MaxDescriptorSets = 16;
+                    pd.MaxStructuredBuffers = 32;
+                    pd.MaxStorageStructuredBuffers = 32;
+                    IND_CHECK(pool.Init(pd), "M23-A2 9b stream pool init");
+
+                    std::array<nri::DescriptorSet*, kSlots> compSets{};
+                    std::array<nri::DescriptorSet*, kSlots> gfxSets{};
+                    std::array<RHICommandBuffer, kSlots> cmds{};
+                    std::array<RHICompletionToken, kSlots> tokens{};
+                    for (uint32_t s = 0; s < kSlots; ++s) {
+                        compSets[s] = pool.AllocateDescriptorSet(m23ComputeLayout, 0);
+                        gfxSets[s] = pool.AllocateDescriptorSet(m23GfxLayout, 0);
+                        IND_CHECK(bindComputeSpace8(pool, compSets[s], streamBatch, s, drawRecordsBuf) &&
+                                  gfxSets[s] && pool.UpdateBufferRange(gfxSets[s], 0, 0, { drawRecordsBuf.GetSRV() }),
+                                  "M23-A2 9b bound stream slot descriptors");
+                        IND_CHECK(cmds[s].Init(), "M23-A2 9b init slot cmd");
+                    }
+
+                    const auto drainsBefore = device.GetQueueDrainCount();
+                    for (uint32_t frame = 0; frame < 6; ++frame) {
+                        const uint32_t slot = frame % kSlots;
+                        if (tokens[slot]) {
+                            IND_CHECK(device.WaitForCompletion(tokens[slot]), "M23-A2 9b wait recycled slot fence");
+                        }
+                        IND_CHECK(cmds[slot].Reset(false) && cmds[slot].Begin(), "M23-A2 9b begin overlapping frame");
+                        IND_CHECK(recordM23GeometryGraph(cmds[slot], pool, compSets[slot], gfxSets[slot],
+                                                         streamBatch, slot, drawRecordsBuf, (frame % 2u) == 0u ? 1u : 0u) &&
+                                  cmds[slot].End(),
+                                  "M23-A2 9b recorded overlapping geometry frame");
+
+                        const nri::CommandBuffer* nativeCmd = cmds[slot].GetNative();
+                        nri::QueueSubmitDesc submitDesc{};
+                        submitDesc.commandBuffers = &nativeCmd;
+                        submitDesc.commandBufferNum = 1;
+                        IND_CHECK(device.Submit(submitDesc, nullptr, &tokens[slot]),
+                                  "M23-A2 9b submitted overlapping frame");
+                        IND_CHECK(!cmds[slot].Submit(),
+                                  "M23-A2 9b rejects unsafe duplicate Submit on already-submitted cmd");
+                    }
+
+                    // Submit ephemeral batch + ephemeral StructuredBuffer and destroy wrappers before drain
+                    {
+                        RHIIndirectCommandBatch ephBatch;
+                        RHIIndirectCommandBatchDesc ed;
+                        ed.MaxDrawCount = 8;
+                        ed.FrameSlotCount = 1;
+                        ed.CountCapacity = 2;
+                        ed.EnableInstanceLookup = true;
+                        ed.MaxInstanceLookupCount = 16;
+                        ed.DebugName = "M23A2_Ephemeral";
+                        IND_CHECK(ephBatch.Init(ed), "M23-A2 9b ephemeral batch init");
+
+                        RHIBuffer ephRecords;
+                        IND_CHECK(ephRecords.Init(RHIBufferDesc::Structured(32, sizeof(GeometryDrawRecord), true,
+                                                                          RHIMemoryLocation::Device, "M23A2_EphRecords")),
+                                  "M23-A2 9b ephemeral drawRecords init");
+
+                        nri::DescriptorSet* eComp = pool.AllocateDescriptorSet(m23ComputeLayout, 0);
+                        nri::DescriptorSet* eGfx = pool.AllocateDescriptorSet(m23GfxLayout, 0);
+                        IND_CHECK(bindComputeSpace8(pool, eComp, ephBatch, 0, ephRecords) &&
+                                  eGfx && pool.UpdateBufferRange(eGfx, 0, 0, { ephRecords.GetSRV() }),
+                                  "M23-A2 9b bound ephemeral descriptor sets");
+
+                        RHICommandBuffer eCmd;
+                        IND_CHECK(eCmd.Init() && eCmd.Begin() &&
+                                  recordM23GeometryGraph(eCmd, pool, eComp, eGfx, ephBatch, 0, ephRecords, 1u) &&
+                                  eCmd.End() && eCmd.Submit(),
+                                  "M23-A2 9b submitted ephemeral geometry batch while live");
+                    }
+
+                    IND_CHECK(device.WaitIdle() && device.GetQueueDrainCount() == drainsBefore + 1u,
+                              "M23-A2 9b drained overlapping + ephemeral frames with zero mid-loop WaitIdle stalls");
+                    const std::vector<uint8_t> finalPx = ReadbackTargetRGBA8(indirectTarget);
+                    IND_CHECK(finalPx == m23RefAllPixels,
+                              "M23-A2 9b ephemeral overlapping frame output matches reference pixel-for-pixel");
+                }
+
+                // 9c: Submission failure rejection + transitive lease retention + post-failure reuse refusal
+                // NOTE: Leaves device in RHIDeviceState::Stopping before WaitIdle() & Shutdown().
+                {
+                    RHIIndirectCommandBatch failBatch;
+                    RHIIndirectCommandBatchDesc bd;
+                    bd.MaxDrawCount = 8;
+                    bd.FrameSlotCount = 1;
+                    bd.CountCapacity = 2;
+                    bd.EnableInstanceLookup = true;
+                    bd.MaxInstanceLookupCount = 16;
+                    bd.DebugName = "M23A2_SubmitFailBatch";
+                    IND_CHECK(failBatch.Init(bd), "M23-A2 9c batch init");
+
+                    RHIDescriptorPool pool;
+                    RHIDescriptorPoolDesc pd;
+                    pd.MaxDescriptorSets = 8;
+                    pd.MaxStructuredBuffers = 16;
+                    pd.MaxStorageStructuredBuffers = 16;
+                    IND_CHECK(pool.Init(pd), "M23-A2 9c pool init");
+
+                    nri::DescriptorSet* compSet = pool.AllocateDescriptorSet(m23ComputeLayout, 0);
+                    nri::DescriptorSet* gfxSet = pool.AllocateDescriptorSet(m23GfxLayout, 0);
+                    IND_CHECK(bindComputeSpace8(pool, compSet, failBatch, 0, drawRecordsBuf) &&
+                              gfxSet && pool.UpdateBufferRange(gfxSet, 0, 0, { drawRecordsBuf.GetSRV() }),
+                              "M23-A2 9c bound descriptor sets");
+
+                    const RHIResourceLease argLease = failBatch.AcquireArgumentLease(0);
+                    const RHIResourceLease countLease = failBatch.AcquireCountLease(0);
+                    const RHIResourceLease lookupLease = failBatch.AcquireInstanceLookupLease(0);
+                    const RHIResourceLease recLease = drawRecordsBuf.AcquireLease();
+                    const RHIResourceLease compSetLease = device.GetResources().AcquireNative(compSet);
+                    const RHIResourceLease gfxSetLease = device.GetResources().AcquireNative(gfxSet);
+
+                    RHICommandBuffer cmd;
+                    IND_CHECK(cmd.Init() && cmd.Begin() &&
+                              recordM23GeometryGraph(cmd, pool, compSet, gfxSet, failBatch, 0, drawRecordsBuf, 1u) &&
+                              cmd.End() && cmd.IsExecutable(),
+                              "M23-A2 9c recorded executable geometry indirect command buffer");
+                    const RHIResourceLease cmdLease = cmd.AcquireLease();
+
+                    bool submitFaultTriggered = false;
+                    {
+                        ScopedRHIFault fault([&](std::string_view op) -> std::optional<nri::Result> {
+                            if (op == "QueueSubmit" && !submitFaultTriggered) {
+                                submitFaultTriggered = true;
+                                return nri::Result::FAILURE;
+                            }
+                            return {};
+                        });
+                        const nri::CommandBuffer* nativeCmd = cmd.GetNative();
+                        nri::QueueSubmitDesc sd{};
+                        sd.commandBuffers = &nativeCmd;
+                        sd.commandBufferNum = 1;
+                        RHICompletionToken failToken{};
+                        IND_CHECK(!device.Submit(sd, nullptr, &failToken) && !failToken && submitFaultTriggered,
+                                  "M23-A2 9c QueueSubmit failure reported cleanly with null completion token");
+                    }
+
+                    const auto state = device.GetStateSnapshot();
+                    const auto& firstError = device.GetFirstError();
+                    IND_CHECK(state.State == RHIDeviceState::Stopping && !device.CanSubmit() &&
+                              firstError && firstError->Operation == "QueueSubmit" &&
+                              firstError->SubmissionAmbiguous,
+                              "M23-A2 9c failed submit marks device Stopping and records ambiguous submit error");
+                    IND_CHECK(device.GetResources().IsInUse(cmdLease) &&
+                              device.GetResources().IsInUse(argLease) &&
+                              device.GetResources().IsInUse(countLease) &&
+                              device.GetResources().IsInUse(lookupLease) &&
+                              device.GetResources().IsInUse(recLease) &&
+                              device.GetResources().IsInUse(compSetLease) &&
+                              device.GetResources().IsInUse(gfxSetLease),
+                              "M23-A2 9c failed submit retains command, buffer, and descriptor set leases");
+                    IND_CHECK(!cmd.Submit() && !cmd.Reset(false) && !cmd.Begin() &&
+                              !pool.UpdateBufferRange(compSet, 0, 0, { failBatch.GetArgumentBuffer(0)->GetUAV() }),
+                              "M23-A2 9c rejects unsafe cmd resubmit, un-drained Reset(false), Begin, and pinned descriptor mutation");
+                    std::cout << "  [M23-A2] GeometryIndirect ABI, Fallback & Submission Lease Protection PASS\n";
+                }
+            }
         }
 
         RHIPipelineCache::Get().Clear();

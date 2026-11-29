@@ -591,8 +591,10 @@ namespace Axle::RHI {
             if (caps.MaxDrawIndirectCount > 0 && maxDrawNum > caps.MaxDrawIndirectCount) {
                 return false;
             }
-            const uint64_t requiredBytes = static_cast<uint64_t>(commandSize) +
-                                           static_cast<uint64_t>(maxDrawNum - 1u) * static_cast<uint64_t>(stride);
+            const uint64_t requiredBytes = maxDrawNum == 0
+                ? 0ull
+                : static_cast<uint64_t>(commandSize) +
+                      static_cast<uint64_t>(maxDrawNum - 1u) * static_cast<uint64_t>(stride);
             if (argOffset > argBuffer.GetSize() || requiredBytes > argBuffer.GetSize() - argOffset) {
                 return false;
             }
@@ -602,6 +604,9 @@ namespace Axle::RHI {
                     sizeof(uint32_t) > countBuffer->GetSize() - countOffset) {
                     return false;
                 }
+            }
+            if (maxDrawNum == 0) {
+                return true;
             }
             auto& resources = rhiDevice.GetResources();
             if (!resources.ValidateBufferReadyForAccess(commandBuffer, argBuffer.GetNative(), nri::AccessBits::ARGUMENT_BUFFER)) {
@@ -620,11 +625,11 @@ namespace Axle::RHI {
     bool RHICommandBuffer::RecordDrawIndirect(const RHIBuffer& argBuffer, uint64_t argOffset, uint32_t maxDrawNum,
                                               uint32_t stride, const RHIBuffer* countBuffer, uint64_t countOffset) {
         if (!CanRecord()) return false;
-        if (maxDrawNum == 0) return true;
         if (!ValidateAndRetainIndirectDraw(m_CommandBuffer, *this, argBuffer, argOffset, maxDrawNum,
                                            stride, sizeof(nri::DrawDesc), countBuffer, countOffset)) {
             return false;
         }
+        if (maxDrawNum == 0) return true;
         const auto& core = RHIDevice::Get().GetNRICore();
         if (!core.CmdDrawIndirect) return false;
         core.CmdDrawIndirect(*m_CommandBuffer, *argBuffer.GetNative(), argOffset, maxDrawNum, stride,
@@ -635,11 +640,11 @@ namespace Axle::RHI {
     bool RHICommandBuffer::RecordDrawIndexedIndirect(const RHIBuffer& argBuffer, uint64_t argOffset, uint32_t maxDrawNum,
                                                      uint32_t stride, const RHIBuffer* countBuffer, uint64_t countOffset) {
         if (!CanRecord()) return false;
-        if (maxDrawNum == 0) return true;
         if (!ValidateAndRetainIndirectDraw(m_CommandBuffer, *this, argBuffer, argOffset, maxDrawNum,
                                            stride, sizeof(nri::DrawIndexedDesc), countBuffer, countOffset)) {
             return false;
         }
+        if (maxDrawNum == 0) return true;
         const auto& core = RHIDevice::Get().GetNRICore();
         if (!core.CmdDrawIndexedIndirect) return false;
         core.CmdDrawIndexedIndirect(*m_CommandBuffer, *argBuffer.GetNative(), argOffset, maxDrawNum, stride,
@@ -741,6 +746,10 @@ namespace Axle::RHI {
 
         const auto& core = rhiDevice.GetNRICore();
         if (waitForIdle && !rhiDevice.WaitIdle()) return false;
+        if (!waitForIdle) {
+            rhiDevice.PollCompletedSubmissions();
+            if (rhiDevice.GetResources().IsInUse(m_Lease)) return false;
+        }
         if (m_NeedsRecreation) {
             const bool initialized = m_OwnsAllocator ? Init() : Init(m_CommandAllocator);
             if (!initialized) return false;

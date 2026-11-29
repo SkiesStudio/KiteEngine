@@ -635,10 +635,10 @@ if(AXLE_ENABLE_VFX_GPU_TESTS)
         add_test(NAME VFXGPU_${backend} COMMAND $<TARGET_FILE:AxleVFXGPUTests>)
         set_tests_properties(VFXGPU_${backend} PROPERTIES ENVIRONMENT "AXLE_VFX_TEST_BACKEND=${backend}" LABELS "gpu;vfx" RUN_SERIAL TRUE)
     endforeach()
-    add_test(NAME RHIIndirectFoundation_D3D12 COMMAND $<TARGET_FILE:AxleRHIIndirectTests> dx12)
-    add_test(NAME RHIIndirectFoundation_Vulkan COMMAND $<TARGET_FILE:AxleRHIIndirectTests> vulkan)
-    set_tests_properties(RHIIndirectFoundation_D3D12 RHIIndirectFoundation_Vulkan PROPERTIES LABELS "gpu;rhi;indirect" RUN_SERIAL TRUE)
 endif()
+add_test(NAME RHIIndirectFoundation_D3D12 COMMAND $<TARGET_FILE:AxleRHIIndirectTests> dx12)
+add_test(NAME RHIIndirectFoundation_Vulkan COMMAND $<TARGET_FILE:AxleRHIIndirectTests> vulkan)
+set_tests_properties(RHIIndirectFoundation_D3D12 RHIIndirectFoundation_Vulkan PROPERTIES LABELS "gpu;rhi;indirect;m23" RUN_SERIAL TRUE TIMEOUT 60)
 
 add_executable(AxleDetachedRuntimeVFXTests EXCLUDE_FROM_ALL src/Test_DetachedRuntimeVFX.cpp)
 target_link_libraries(AxleDetachedRuntimeVFXTests PRIVATE
@@ -1993,7 +1993,7 @@ add_test(NAME CookerFaultAndDeterminismTests COMMAND $<TARGET_FILE:AxleCookerFau
 set_tests_properties(CookerFaultAndDeterminismTests PROPERTIES LABELS "cooker;fault;determinism;cpu" RUN_SERIAL TRUE TIMEOUT 240)
 
 list(REMOVE_DUPLICATES AXLE_TEST_TARGETS)
-add_custom_target(AxleAllTests DEPENDS ${AXLE_TEST_TARGETS} AxleRHIFoundationTests AxleRHIResourceTests AxleRHIResourceViewTests AxleRHIErrorTests AxleRenderServiceTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleArchitectureStressTests)
+add_custom_target(AxleAllTests DEPENDS ${AXLE_TEST_TARGETS} AxleRHIFoundationTests AxleRHIResourceTests AxleRHIResourceViewTests AxleRHIErrorTests AxleRHIIndirectTests AxleRenderServiceTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleArchitectureStressTests)
 
 # Explicit review gate for known OPT-06 contract failures. Keep out of the
 # routine regression suite until the incomplete plugin candidate is repaired.
