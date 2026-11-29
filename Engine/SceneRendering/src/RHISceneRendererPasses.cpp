@@ -1168,6 +1168,9 @@ namespace Axle {
         fs.DispatchCount = 0;
         fs.Skinning.SkinAllocations.resize(world.Skins.size());
         fs.Skinning.MotionHistory.assign(world.Skins.size(), {});
+        fs.Skinning.LODSelections.assign(world.Skins.size(), {});
+        const LODSelectionPolicy frameLODPolicy = LODSelectionPolicy::FromSettings(settings);
+        viewCtx.BeginLODSelectionFrame(frameLODPolicy, useTAA);
         for (size_t skinIdx = 0; skinIdx < world.Skins.size(); ++skinIdx) {
             const auto& skin = world.Skins[skinIdx];
             if (!skin.Visible || !skin.NativeView || !skin.NativeView->IsValid()) {
@@ -1177,29 +1180,76 @@ namespace Axle {
                 viewCtx.Diagnostics().AddFallback("SKIN_PALETTE_EMPTY: visible skinned mesh has empty bone palette");
                 continue;
             }
-            if (skin.CompactPrefixPalette && skin.ActiveBoneCount > 0u &&
-                skin.CurrPalette.size() < static_cast<size_t>(skin.ActiveBoneCount)) {
-                viewCtx.Diagnostics().AddFallback(
-                    "SKIN_COMPACT_PALETTE_UNDERFLOW: compact prefix palette shorter than LOD ActiveBoneCount");
-                continue;
+
+            uint32_t requiredJointCount = static_cast<uint32_t>(skin.CurrPalette.size());
+            if (!skin.LockSelectedLOD && skin.LODEntries.size() > 1u) {
+                std::array<LODLevelMetrics, kMaxDiscreteLODLevels> skinMetrics{};
+                const uint32_t levelCount = static_cast<uint32_t>(
+                    std::min<size_t>(skin.LODEntries.size(), kMaxDiscreteLODLevels));
+                uint64_t skinGeomGen = 0ull;
+                for (uint32_t li = 0u; li < levelCount; ++li) {
+                    const auto& e = skin.LODEntries[li];
+                    skinMetrics[li] = {
+                        (e.NativeView && e.NativeView->IsValid()) ? e.NativeView->GetIndexCount() : 0u,
+                        e.RelativeError,
+                        e.ObjectSpaceError
+                    };
+                    if (e.NativeView && e.NativeView->IsValid()) {
+                        skinGeomGen ^= (static_cast<uint64_t>(e.NativeView->GetVertexHandle().Generation) << (li * 12u));
+                    }
+                }
+                const glm::vec3 localMin = skin.NativeView->GetBoundingMin();
+                const glm::vec3 localMax = skin.NativeView->GetBoundingMax();
+                const glm::mat4 evalTransform = skin.HasValidBounds ? glm::mat4(1.0f) : skin.WorldTransform;
+                const glm::vec3 evalMin = skin.HasValidBounds ? skin.WorldBoundsMin : localMin;
+                const glm::vec3 evalMax = skin.HasValidBounds ? skin.WorldBoundsMax : localMax;
+                const LODSelectionResult skinSel = viewCtx.EvaluateObjectLOD(
+                    skin.EntityID, skin.StableUUID, evalMin, evalMax, evalTransform,
+                    std::span<const LODLevelMetrics>(skinMetrics.data(), levelCount),
+                    skinGeomGen, camera, projZO, width, height, view.DeltaTime);
+                fs.Skinning.LODSelections[skinIdx] = skinSel;
+
+                auto activeBonesFor = [&](uint32_t lod) -> uint32_t {
+                    if (lod < skin.LODEntries.size() &&
+                        skin.LODEntries[lod].CompactPrefixPalette &&
+                        skin.LODEntries[lod].ActiveBoneCount > 0u) {
+                        return std::min<uint32_t>(skin.LODEntries[lod].ActiveBoneCount,
+                                                  static_cast<uint32_t>(skin.CurrPalette.size()));
+                    }
+                    return static_cast<uint32_t>(skin.CurrPalette.size());
+                };
+                requiredJointCount = activeBonesFor(skinSel.PrimaryLOD);
+                if (skinSel.IsTransitioning && frameLODPolicy.EnableTemporalDither) {
+                    requiredJointCount = std::max(requiredJointCount, activeBonesFor(skinSel.OutgoingLOD));
+                }
+                requiredJointCount = std::max(1u, std::min<uint32_t>(requiredJointCount, static_cast<uint32_t>(skin.CurrPalette.size())));
+            } else {
+                fs.Skinning.LODSelections[skinIdx].PrimaryLOD = skin.SelectedLOD;
+                fs.Skinning.LODSelections[skinIdx].OutgoingLOD = skin.SelectedLOD;
+                if (skin.CompactPrefixPalette && skin.ActiveBoneCount > 0u &&
+                    skin.CurrPalette.size() < static_cast<size_t>(skin.ActiveBoneCount)) {
+                    viewCtx.Diagnostics().AddFallback(
+                        "SKIN_COMPACT_PALETTE_UNDERFLOW: compact prefix palette shorter than LOD ActiveBoneCount");
+                    continue;
+                }
             }
             static_assert(sizeof(RenderPackedBoneMatrix3x4) == sizeof(glm::vec4) * 3u);
             static_assert(std::is_standard_layout_v<RenderPackedBoneMatrix3x4>);
             const std::span<const glm::vec4> currRows(
-                &skin.CurrPalette[0].Row0, skin.CurrPalette.size() * 3u);
+                &skin.CurrPalette[0].Row0, static_cast<size_t>(requiredJointCount) * 3u);
             const TemporalSkinHistory* cachedPrev = (useTAA && temporalSelection.HistoryValid)
                 ? viewCtx.FindPreviousSkinState(skin.EntityID, skin.StableUUID,
                                                 skin.InstanceGeneration, skin.ContinuityEpoch,
-                                                skin.CurrPalette.size())
+                                                requiredJointCount, true)
                 : nullptr;
-            const std::span<const glm::vec4> prevRows = (cachedPrev && !cachedPrev->Palette.empty())
-                ? std::span<const glm::vec4>(&cachedPrev->Palette[0].Row0, cachedPrev->Palette.size() * 3u)
+            const std::span<const glm::vec4> prevRows = (cachedPrev && cachedPrev->Palette.size() >= requiredJointCount)
+                ? std::span<const glm::vec4>(&cachedPrev->Palette[0].Row0, static_cast<size_t>(requiredJointCount) * 3u)
                 : std::span<const glm::vec4>{};
-            const bool hasPrevHistory = (cachedPrev != nullptr);
+            const bool hasPrevHistory = (cachedPrev != nullptr && !prevRows.empty());
             std::string skinDiag;
             const auto alloc = m_SkinningPalettePool.AppendActorPalette(
                 currRows, prevRows,
-                static_cast<uint32_t>(skin.CurrPalette.size()),
+                requiredJointCount,
                 hasPrevHistory, &skinDiag);
             if (!alloc.Valid) {
                 if (!skinDiag.empty()) {
@@ -1649,6 +1699,7 @@ namespace Axle {
         }
         viewCtx.Temporal().Commit(viewProjZO, useTAA, unjitteredViewProjZO);
         viewCtx.CommitTemporalObjectTransforms(frameObjectTransforms, useTAA, std::move(frameSkinStates));
+        viewCtx.CommitLODSelectionHistory();
         if (!captureActive && !planarActive) {
             if (useAutoExposure) {
                 viewCtx.CommitExposureHistory({true, true});

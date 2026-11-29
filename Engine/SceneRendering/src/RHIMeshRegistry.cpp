@@ -1,4 +1,5 @@
 #include <Axle/RHIMeshRegistry.hpp>
+#include <Axle/SceneMeshResourceResolver.hpp>
 #include <Axle/BuiltinMesh.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
 #include <Axle/AssetSerializer.hpp>
@@ -166,15 +167,13 @@ namespace Axle {
         if (FileSystem::Exists(targetPath)) {
             auto loaded = Axle::AssetSerializer::LoadMesh(targetPath);
             if (loaded.Success && !loaded.SourceData.Vertices.empty()) {
-                const auto& source=loaded.SourceData;
-                auto mesh=source.UVs.size()==source.Vertices.size()
-                    ? RHIMesh::CreateFromRaw(source.Vertices,source.Indices,source.Normals,source.UVs,source.ColorPrimary,targetPath.filename().string())
-                    : RHIMesh::CreateFromAxleMesh(source.Vertices,source.Indices,source.ColorPrimary,targetPath.filename().string());
+                const auto& source = loaded.SourceData;
+                auto mesh = CreateRHIMeshFromSource(source, targetPath.filename().string());
                 if (mesh && mesh->IsValid()) {
                     m_MeshCache[assetPath] = mesh;
                     m_FileRevisions[assetPath] = revision;
-                    AXLE_CORE_INFO("RHIMeshRegistry: Cached GPU mesh '{0}' ({1} verts, {2} idx)",
-                        assetPath, mesh->GetVertexCount(), mesh->GetIndexCount());
+                    AXLE_CORE_INFO("RHIMeshRegistry: Cached GPU mesh '{0}' ({1} verts, {2} idx, {3} LODs)",
+                        assetPath, mesh->GetVertexCount(), mesh->GetIndexCount(), mesh->GetLODCount());
                     return mesh;
                 }
             }

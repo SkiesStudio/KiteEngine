@@ -5,6 +5,7 @@
 #include <Axle/RHI/RHIBufferRing.hpp>
 #include <Axle/RHI/RHIViewTargets.hpp>
 #include <Axle/ViewRequest.hpp>
+#include <Axle/LODSelection.hpp>
 #include <Axle/RenderWorld.hpp>
 #include <Axle/TemporalService.hpp>
 #include <Axle/UUID.hpp>
@@ -113,6 +114,12 @@ namespace Axle {
         std::vector<RenderPackedBoneMatrix3x4> Palette;
     };
 
+    struct LODPickSnapshot {
+        std::unordered_map<TemporalObjectKey, LODSelectionResult, TemporalObjectKeyHash> Objects;
+        float TemporalPhase = 0.0f;
+        bool TemporalDitherEnabled = true;
+    };
+
     // Owns one view's frame recording, target generation identity, reset state
     // and completion token. Passes may borrow Frame()/Commands() while active;
     // they never submit or recycle the underlying frame themselves.
@@ -176,12 +183,34 @@ namespace Axle {
                                                          UUID stableUUID,
                                                          uint32_t instanceGeneration,
                                                          uint64_t continuityEpoch,
-                                                         size_t jointCount) const;
+                                                         size_t jointCount,
+                                                         bool allowPrefixSlice = false) const;
         void CommitTemporalObjectTransforms(const std::vector<std::pair<TemporalObjectKey, glm::mat4>>& transforms,
                                             bool valid,
                                             std::vector<std::pair<TemporalObjectKey, TemporalSkinHistory>> skinStates = {});
         void InvalidateTemporalObjectTransforms();
         size_t GetCachedTemporalObjectCount() const;
+
+        void BeginLODSelectionFrame(const LODSelectionPolicy& policy, bool useTemporalPhase);
+        LODSelectionResult EvaluateObjectLOD(
+            uint32_t entityID,
+            UUID stableUUID,
+            const glm::vec3& localMin,
+            const glm::vec3& localMax,
+            const glm::mat4& worldTransform,
+            std::span<const LODLevelMetrics> levels,
+            uint64_t geometryGeneration,
+            const PerspectiveCamera& camera,
+            const glm::mat4& projMatrixZO,
+            uint32_t viewportWidth,
+            uint32_t viewportHeight,
+            float deltaTime);
+        void CommitLODSelectionHistory();
+        void InvalidateLODSelectionHistory();
+        const LODSelectionFrameStats& GetLastLODSelectionStats() const { return m_LastLODStats; }
+        std::optional<LODSelectionResult> FindLastLODSelection(uint32_t entityID, UUID stableUUID) const;
+        float GetCurrentLODTemporalPhase() const { return m_CurrentLODTemporalPhase; }
+        LODPickSnapshot CaptureLODPickSnapshot() const;
 
         TemporalService& Temporal() { return m_Temporal; }
         const TemporalService& Temporal() const { return m_Temporal; }
@@ -231,6 +260,18 @@ namespace Axle {
             std::unordered_map<TemporalObjectKey, TemporalSkinHistory, TemporalObjectKeyHash> PrevSkinStates;
             bool Valid = false;
         };
+        struct LODHistoryEntry {
+            uint64_t TargetGeneration = 0;
+            uint64_t SceneInstanceID = 0;
+            uint64_t ViewInstanceKey = 0;
+            uint64_t PolicyHash = 0;
+            uint32_t Width = 0;
+            uint32_t Height = 0;
+            uint32_t LODFrameIndex = 0;
+            RenderViewKind Kind = RenderViewKind::Main;
+            std::unordered_map<TemporalObjectKey, LODObjectHistoryState, TemporalObjectKeyHash> Objects;
+            bool Valid = false;
+        };
         const TemporalObjectCacheEntry* FindValidTemporalObjectCacheEntry() const;
         // Concurrently live view targets retain their own history without being kept alive here.
         using ViewTargetIdentity = std::weak_ptr<RHI::RHIViewTargets>;
@@ -238,6 +279,16 @@ namespace Axle {
         std::map<ViewTargetIdentity, DDGIHistoryEntry, std::owner_less<ViewTargetIdentity>> m_DDGIHistories;
         std::map<ViewTargetIdentity, ExposureHistoryEntry, std::owner_less<ViewTargetIdentity>> m_ExposureHistories;
         std::map<ViewTargetIdentity, TemporalObjectCacheEntry, std::owner_less<ViewTargetIdentity>> m_TemporalObjectCaches;
+        std::map<ViewTargetIdentity, LODHistoryEntry, std::owner_less<ViewTargetIdentity>> m_LODHistories;
+        LODSelectionPolicy m_ActiveLODPolicy{};
+        LODResetReason m_PendingLODResetReasons = LODResetReason::None;
+        LODResetReason m_ActiveLODFrameResetReasons = LODResetReason::None;
+        uint32_t m_ActiveLODFrameIndex = 0;
+        float m_CurrentLODTemporalPhase = 0.0f;
+        bool m_LODFrameBegun = false;
+        std::unordered_map<TemporalObjectKey, LODObjectHistoryState, TemporalObjectKeyHash> m_WorkingLODStates;
+        std::unordered_map<TemporalObjectKey, LODSelectionResult, TemporalObjectKeyHash> m_LastLODSelections;
+        LODSelectionFrameStats m_LastLODStats{};
         PostProcessService m_PostProcess;
         RenderDiagnostics m_Diagnostics;
     };

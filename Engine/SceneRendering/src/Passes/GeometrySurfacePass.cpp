@@ -431,7 +431,7 @@ namespace Axle::Passes {
                     i.DrawCallCount += 1u;
                 } else {
                     item.Mesh->Bind(commands);
-                    item.Mesh->Draw(commands);
+                    item.Mesh->DrawLOD(commands, item.LODIndex);
                     i.DrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
                 }
 
@@ -509,7 +509,7 @@ namespace Axle::Passes {
                     boundMesh = item.Mesh.get();
                     boundSkinnedMesh = nullptr;
                 }
-                item.Mesh->Draw(commands);
+                item.Mesh->DrawLOD(commands, item.LODIndex);
                 i.DrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
             }
             return true;
@@ -564,7 +564,7 @@ namespace Axle::Passes {
                     boundMesh = first.Mesh.get();
                     boundSkinnedMesh = nullptr;
                 }
-                first.Mesh->Draw(commands, batch.Count);
+                first.Mesh->DrawLOD(commands, first.LODIndex, batch.Count);
                 i.DrawCallCount += static_cast<uint32_t>(first.Mesh->GetSubmeshCount());
             }
         } else {
@@ -815,7 +815,7 @@ namespace Axle::Passes {
                         boundMesh = item.Mesh.get();
                         boundSkinnedMesh = nullptr;
                     }
-                    item.Mesh->Draw(commands);
+                    item.Mesh->DrawLOD(commands, item.LODIndex);
                     i.DrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
                 }
             }
@@ -1003,7 +1003,7 @@ namespace Axle::Passes {
                     boundMesh = item.Mesh.get();
                     boundSkinnedMesh = nullptr;
                 }
-                item.Mesh->Draw(commands);
+                item.Mesh->DrawLOD(commands, item.LODIndex);
                 i.DrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
             }
             return true;

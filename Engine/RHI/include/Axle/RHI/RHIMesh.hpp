@@ -23,6 +23,35 @@ namespace Axle::RHI {
         glm::vec3 BoundingMax{ 0.0f };
     };
 
+    struct RHIMeshLODSlice {
+        uint32_t IndexOffset = 0;
+        uint32_t IndexCount = 0;
+        uint32_t VertexOffset = 0;
+        uint32_t VertexCount = 0;
+        float RelativeError = 0.0f;
+        float ObjectSpaceError = 0.0f;
+        glm::vec3 BoundingMin{ 0.0f };
+        glm::vec3 BoundingMax{ 0.0f };
+
+        bool IsValid() const { return IndexCount > 0u && VertexCount > 0u; }
+    };
+
+    struct RHIMeshLODLevelInput {
+        std::vector<RHIVertex3D> Vertices;
+        std::vector<uint32_t> Indices;
+        float RelativeError = 0.0f;
+        float ObjectSpaceError = 0.0f;
+    };
+
+    struct RHIRawMeshLODInput {
+        std::vector<glm::vec3> Positions;
+        std::vector<glm::vec3> Normals;
+        std::vector<glm::vec2> UVs;
+        std::vector<uint32_t> Indices;
+        float RelativeError = 0.0f;
+        float ObjectSpaceError = 0.0f;
+    };
+
     // Immutable geometry generation captured without GPU work. Unlike retaining
     // a mutable RHIMesh wrapper, this view survives a later wrapper Init/Shutdown.
     class RHIMeshView {
@@ -30,19 +59,32 @@ namespace Axle::RHI {
         bool IsValid() const { return m_Vertices.IsLive() && m_Indices.IsLive() && m_IndexCount>0; }
         void Bind(RHICommandBuffer& commands) const;
         void Draw(RHICommandBuffer& commands, uint32_t instances = 1) const;
+        void DrawLOD(RHICommandBuffer& commands, uint32_t lodIndex, uint32_t instances = 1) const;
         uint32_t GetIndexCount() const { return m_IndexCount; }
+        uint32_t GetLODIndexCount(uint32_t lodIndex) const;
+        uint32_t GetLODCount() const { return m_LODSlices.empty() ? (m_IndexCount > 0u ? 1u : 0u) : static_cast<uint32_t>(m_LODSlices.size()); }
+        const std::vector<RHIMeshLODSlice>& GetLODSlices() const { return m_LODSlices; }
+        const RHIMeshLODSlice& GetLODSlice(uint32_t lodIndex) const;
         size_t GetSubmeshCount() const { return m_SubmeshCount; }
         const glm::vec3& GetBoundingMin() const {return m_BoundingMin;}
         const glm::vec3& GetBoundingMax() const {return m_BoundingMax;}
         RHIResourceHandle GetVertexHandle() const {return m_Vertices.GetHandle();}
         RHIResourceHandle GetIndexHandle() const {return m_Indices.GetHandle();}
+        uint64_t GetGeometryGeneration() const {
+            return (static_cast<uint64_t>(m_Vertices.GetHandle().Slot) << 40u) ^
+                   (static_cast<uint64_t>(m_Vertices.GetHandle().Generation) << 20u) ^
+                   static_cast<uint64_t>(m_Indices.GetHandle().Generation) ^
+                   (static_cast<uint64_t>(GetLODCount()) << 56u);
+        }
     private:
         friend class RHIMesh;
         RHIResourceLease m_Vertices, m_Indices;
         nri::Buffer* m_VertexBuffer = nullptr;
         nri::Buffer* m_IndexBuffer = nullptr;
+        uint32_t m_VertexCount = 0;
         uint32_t m_IndexCount = 0;
         size_t m_SubmeshCount = 0;
+        std::vector<RHIMeshLODSlice> m_LODSlices;
         glm::vec3 m_BoundingMin{0},m_BoundingMax{0};
     };
 
@@ -59,6 +101,7 @@ namespace Axle::RHI {
 
         // Synchronous VRAM allocation & upload (via HostUpload / DeviceUpload)
         bool Init(const std::vector<RHIVertex3D>& vertices, const std::vector<uint32_t>& indices, const std::string& debugName = "");
+        bool InitWithLODs(const std::vector<RHIMeshLODLevelInput>& levels, const std::string& debugName = "");
 
         // Asynchronous Staging Upload to Device-local VRAM via RHIStreamer ring buffer
         bool StreamUpload(RHIStreamer& streamer, RHICommandBuffer& cmdBuffer,
@@ -71,6 +114,7 @@ namespace Axle::RHI {
         // GPU Command Recording helpers
         void Bind(RHICommandBuffer& cmdBuffer) const;
         void Draw(RHICommandBuffer& cmdBuffer, uint32_t instanceCount = 1) const;
+        void DrawLOD(RHICommandBuffer& cmdBuffer, uint32_t lodIndex, uint32_t instanceCount = 1) const;
         void DrawSubmesh(RHICommandBuffer& cmdBuffer, uint32_t submeshIndex, uint32_t instanceCount = 1) const;
 
         bool IsValid() const { return m_VertexBuffer.IsValid() && m_IndexBuffer.IsValid() && m_IndexCount > 0; }
@@ -85,6 +129,9 @@ namespace Axle::RHI {
 
         uint32_t GetVertexCount() const { return m_VertexCount; }
         uint32_t GetIndexCount() const { return m_IndexCount; }
+        uint32_t GetLODCount() const { return m_LODSlices.empty() ? (m_IndexCount > 0u ? 1u : 0u) : static_cast<uint32_t>(m_LODSlices.size()); }
+        const std::vector<RHIMeshLODSlice>& GetLODSlices() const { return m_LODSlices; }
+        const RHIMeshLODSlice& GetLODSlice(uint32_t lodIndex) const;
 
         const std::vector<RHISubmesh>& GetSubmeshes() const { return m_Submeshes; }
         size_t GetSubmeshCount() const { return m_Submeshes.size(); }
@@ -116,6 +163,9 @@ namespace Axle::RHI {
         static std::shared_ptr<RHIMesh> CreateFromRaw(const std::vector<glm::vec3>& positions, const std::vector<uint32_t>& indices,
                                                       const std::vector<glm::vec3>& normals = {}, const std::vector<glm::vec2>& uvs = {},
                                                       const glm::vec4& color = glm::vec4(1.0f), const std::string& name = "");
+        static std::shared_ptr<RHIMesh> CreateFromRawWithLODs(const std::vector<RHIRawMeshLODInput>& levels,
+                                                              const glm::vec4& color = glm::vec4(1.0f), const std::string& name = "",
+                                                              float creaseAngleDegrees = 45.0f);
         static std::shared_ptr<RHIMesh> CreateFromAxleMesh(const std::vector<glm::vec3>& positions, const std::vector<uint32_t>& indices,
                                                            const glm::vec4& color = glm::vec4(0.85f, 0.88f, 0.92f, 1.0f), const std::string& name = "",
                                                            float creaseAngleDegrees = 45.0f);
@@ -144,6 +194,7 @@ namespace Axle::RHI {
         uint32_t m_VertexCount = 0;
         uint32_t m_IndexCount = 0;
         std::vector<RHISubmesh> m_Submeshes;
+        std::vector<RHIMeshLODSlice> m_LODSlices;
 
         glm::vec3 m_BoundingMin{ 0.0f };
         glm::vec3 m_BoundingMax{ 0.0f };

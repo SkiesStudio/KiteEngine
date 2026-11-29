@@ -281,6 +281,15 @@ namespace Axle {
         std::string OmissionReason;
     };
 
+    struct RenderSkinLODEntry {
+        std::shared_ptr<RHI::RHISkinnedMesh> NativeMesh;
+        std::shared_ptr<const RHI::RHISkinnedMeshView> NativeView;
+        uint32_t ActiveBoneCount = 0;
+        bool CompactPrefixPalette = false;
+        float RelativeError = 0.0f;
+        float ObjectSpaceError = 0.0f;
+    };
+
     struct RenderSkinInstance {
         static constexpr uint8_t kSurfaceMaskOpaqueCutout = 0x1u;
         static constexpr uint8_t kSurfaceMaskTransparent = 0x2u;
@@ -294,6 +303,7 @@ namespace Axle {
         uint64_t ContinuityEpoch = 0;
         uint32_t RequestedLOD = 0;
         uint32_t SelectedLOD = 0;
+        bool LockSelectedLOD = false;
         bool CompactPrefixPalette = false;
         uint32_t ActiveBoneCount = 0;
         bool UsedLODFallback = false;
@@ -302,6 +312,7 @@ namespace Axle {
         uint8_t CaptureSurfaceMask = kSurfaceMaskAll;
         std::shared_ptr<RHI::RHISkinnedMesh> NativeMesh;
         std::shared_ptr<const RHI::RHISkinnedMeshView> NativeView;
+        std::vector<RenderSkinLODEntry> LODEntries;
         std::shared_ptr<const void> SourceSkinnedMesh;
         std::vector<RenderMaterialData> SubmeshMaterials;
         std::shared_ptr<VertexArray> GLMesh;

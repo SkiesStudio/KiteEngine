@@ -2010,6 +2010,15 @@ list(APPEND AXLE_TEST_TARGETS AxleSkeletalMeshLODTests)
 add_test(NAME SkeletalMeshLODUnitTests COMMAND $<TARGET_FILE:AxleSkeletalMeshLODTests>)
 set_tests_properties(SkeletalMeshLODUnitTests PROPERTIES LABELS "animation;asset;cooker;cpu;m23" TIMEOUT 60)
 
+add_executable(AxleLODSelectionTests EXCLUDE_FROM_ALL src/Test_LODSelectionUnit.cpp)
+target_link_libraries(AxleLODSelectionTests PRIVATE Axle::Core Axle::Renderer Axle::Asset Axle::Cooker)
+if(MSVC)
+    target_compile_options(AxleLODSelectionTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleLODSelectionTests)
+add_test(NAME LODSelectionUnitTests COMMAND $<TARGET_FILE:AxleLODSelectionTests>)
+set_tests_properties(LODSelectionUnitTests PROPERTIES LABELS "renderer;lod;cpu;m23" TIMEOUT 60)
+
 list(REMOVE_DUPLICATES AXLE_TEST_TARGETS)
 add_custom_target(AxleAllTests DEPENDS ${AXLE_TEST_TARGETS} AxleRHIFoundationTests AxleRHIResourceTests AxleRHIResourceViewTests AxleRHIErrorTests AxleRHIIndirectTests AxleRenderServiceTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleArchitectureStressTests)
 

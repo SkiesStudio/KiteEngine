@@ -9,7 +9,19 @@ namespace Axle::RHI {
         auto view=std::make_shared<RHIMeshView>();
         view->m_Vertices=m_VertexBuffer.AcquireLease();view->m_Indices=m_IndexBuffer.AcquireLease();
         view->m_VertexBuffer=m_VertexBuffer.GetNative();view->m_IndexBuffer=m_IndexBuffer.GetNative();
+        view->m_VertexCount=m_VertexCount;
         view->m_IndexCount=m_IndexCount;view->m_SubmeshCount=m_Submeshes.size();
+        view->m_LODSlices=m_LODSlices;
+        if (view->m_LODSlices.empty() && m_IndexCount > 0u) {
+            RHIMeshLODSlice slice{};
+            slice.IndexOffset = 0u;
+            slice.IndexCount = m_IndexCount;
+            slice.VertexOffset = 0u;
+            slice.VertexCount = m_VertexCount;
+            slice.BoundingMin = m_BoundingMin;
+            slice.BoundingMax = m_BoundingMax;
+            view->m_LODSlices.push_back(slice);
+        }
         view->m_BoundingMin=m_BoundingMin;view->m_BoundingMax=m_BoundingMax;
         return view;
     }
@@ -19,7 +31,27 @@ namespace Axle::RHI {
         commands.SetIndexBuffer(m_IndexBuffer,0,nri::IndexType::UINT32);
     }
     void RHIMeshView::Draw(RHICommandBuffer& commands,uint32_t instances) const {
-        if(IsValid())commands.DrawIndexed(m_IndexCount,instances,0,0,0);
+        DrawLOD(commands, 0u, instances);
+    }
+    void RHIMeshView::DrawLOD(RHICommandBuffer& commands, uint32_t lodIndex, uint32_t instances) const {
+        if(!IsValid()) return;
+        const auto& slice = GetLODSlice(lodIndex);
+        if (slice.IndexCount == 0u) {
+            commands.DrawIndexed(m_IndexCount, instances, 0u, 0, 0);
+            return;
+        }
+        commands.DrawIndexed(slice.IndexCount, instances, slice.IndexOffset, static_cast<int32_t>(slice.VertexOffset), 0);
+    }
+    uint32_t RHIMeshView::GetLODIndexCount(uint32_t lodIndex) const {
+        if (m_LODSlices.empty()) return m_IndexCount;
+        const auto& slice = GetLODSlice(lodIndex);
+        return slice.IndexCount > 0u ? slice.IndexCount : m_IndexCount;
+    }
+    const RHIMeshLODSlice& RHIMeshView::GetLODSlice(uint32_t lodIndex) const {
+        static const RHIMeshLODSlice s_Empty{};
+        if (m_LODSlices.empty()) return s_Empty;
+        const uint32_t clamped = std::min(lodIndex, static_cast<uint32_t>(m_LODSlices.size() - 1u));
+        return m_LODSlices[clamped];
     }
 
     namespace {
@@ -36,6 +68,7 @@ namespace Axle::RHI {
         , m_VertexCount(other.m_VertexCount)
         , m_IndexCount(other.m_IndexCount)
         , m_Submeshes(std::move(other.m_Submeshes))
+        , m_LODSlices(std::move(other.m_LODSlices))
         , m_BoundingMin(other.m_BoundingMin)
         , m_BoundingMax(other.m_BoundingMax)
         , m_DebugName(std::move(other.m_DebugName))
@@ -52,6 +85,7 @@ namespace Axle::RHI {
             m_VertexCount = other.m_VertexCount;
             m_IndexCount = other.m_IndexCount;
             m_Submeshes = std::move(other.m_Submeshes);
+            m_LODSlices = std::move(other.m_LODSlices);
             m_BoundingMin = other.m_BoundingMin;
             m_BoundingMax = other.m_BoundingMax;
             m_DebugName = std::move(other.m_DebugName);
@@ -68,6 +102,7 @@ namespace Axle::RHI {
         m_VertexCount = 0;
         m_IndexCount = 0;
         m_Submeshes.clear();
+        m_LODSlices.clear();
         m_BoundingMin = glm::vec3(0.0f);
         m_BoundingMax = glm::vec3(0.0f);
     }
@@ -130,6 +165,114 @@ namespace Axle::RHI {
             defaultSubmesh.BoundingMax = candidate.m_BoundingMax;
             candidate.m_Submeshes.push_back(defaultSubmesh);
         }
+        RHIMeshLODSlice baseSlice{};
+        baseSlice.IndexOffset = 0u;
+        baseSlice.IndexCount = candidate.m_IndexCount;
+        baseSlice.VertexOffset = 0u;
+        baseSlice.VertexCount = candidate.m_VertexCount;
+        baseSlice.BoundingMin = candidate.m_BoundingMin;
+        baseSlice.BoundingMax = candidate.m_BoundingMax;
+        candidate.m_LODSlices.push_back(baseSlice);
+
+        *this = std::move(candidate);
+        return true;
+    }
+
+    bool RHIMesh::InitWithLODs(const std::vector<RHIMeshLODLevelInput>& levels, const std::string& debugName) {
+        if (levels.empty()) {
+            return false;
+        }
+        auto isValidLevel = [](const RHIMeshLODLevelInput& level) -> bool {
+            if (level.Vertices.empty() || level.Indices.empty() ||
+                level.Vertices.size() > INT32_MAX || level.Indices.size() > UINT32_MAX) {
+                return false;
+            }
+            for (const uint32_t idx : level.Indices) {
+                if (idx >= level.Vertices.size()) return false;
+            }
+            for (const auto& v : level.Vertices) {
+                if (!std::isfinite(v.Position.x) || !std::isfinite(v.Position.y) || !std::isfinite(v.Position.z)) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        if (!isValidLevel(levels[0])) {
+            AXLE_CORE_ERROR("RHIMesh::InitWithLODs failed: invalid LOD0 geometry for '{0}'!", debugName);
+            return false;
+        }
+
+        std::vector<RHIVertex3D> combinedVertices;
+        std::vector<uint32_t> combinedIndices;
+        std::vector<RHIMeshLODSlice> slices;
+        slices.reserve(levels.size());
+
+        glm::vec3 unionMin(1e9f);
+        glm::vec3 unionMax(-1e9f);
+        for (size_t lodIdx = 0; lodIdx < levels.size(); ++lodIdx) {
+            const auto& level = levels[lodIdx];
+            if (!isValidLevel(level)) {
+                break;
+            }
+            const size_t nextVertTotal = combinedVertices.size() + level.Vertices.size();
+            const size_t nextIdxTotal = combinedIndices.size() + level.Indices.size();
+            if (nextVertTotal > static_cast<size_t>(INT32_MAX) || nextIdxTotal > static_cast<size_t>(UINT32_MAX)) {
+                break;
+            }
+            RHIMeshLODSlice slice{};
+            slice.VertexOffset = static_cast<uint32_t>(combinedVertices.size());
+            slice.VertexCount = static_cast<uint32_t>(level.Vertices.size());
+            slice.IndexOffset = static_cast<uint32_t>(combinedIndices.size());
+            slice.IndexCount = static_cast<uint32_t>(level.Indices.size());
+            slice.RelativeError = level.RelativeError;
+            slice.ObjectSpaceError = level.ObjectSpaceError;
+            glm::vec3 lMin(1e9f), lMax(-1e9f);
+            for (const auto& v : level.Vertices) {
+                lMin = glm::min(lMin, v.Position);
+                lMax = glm::max(lMax, v.Position);
+            }
+            slice.BoundingMin = lMin;
+            slice.BoundingMax = lMax;
+            unionMin = glm::min(unionMin, lMin);
+            unionMax = glm::max(unionMax, lMax);
+
+            combinedVertices.insert(combinedVertices.end(), level.Vertices.begin(), level.Vertices.end());
+            combinedIndices.insert(combinedIndices.end(), level.Indices.begin(), level.Indices.end());
+            slices.push_back(slice);
+        }
+
+        RHIMesh candidate;
+        candidate.m_DebugName = debugName;
+        candidate.m_VertexCount = slices[0].VertexCount;
+        candidate.m_IndexCount = slices[0].IndexCount;
+        candidate.m_BoundingMin = unionMin;
+        candidate.m_BoundingMax = unionMax;
+        candidate.m_LODSlices = std::move(slices);
+
+        const uint64_t vbSize = static_cast<uint64_t>(combinedVertices.size() * sizeof(RHIVertex3D));
+        const uint64_t ibSize = static_cast<uint64_t>(combinedIndices.size() * sizeof(uint32_t));
+
+        RHIBufferDesc vbDesc = RHIBufferDesc::Vertex(vbSize, RHIMemoryLocation::DeviceUpload, debugName + "_VB");
+        if (!candidate.m_VertexBuffer.Init(vbDesc, combinedVertices.data())) {
+            AXLE_CORE_ERROR("RHIMesh::InitWithLODs failed: Could not allocate Vertex Buffer for '{0}'!", debugName);
+            return false;
+        }
+
+        RHIBufferDesc ibDesc = RHIBufferDesc::Index(ibSize, RHIMemoryLocation::DeviceUpload, debugName + "_IB");
+        if (!candidate.m_IndexBuffer.Init(ibDesc, combinedIndices.data())) {
+            AXLE_CORE_ERROR("RHIMesh::InitWithLODs failed: Could not allocate Index Buffer for '{0}'!", debugName);
+            return false;
+        }
+
+        RHISubmesh defaultSubmesh;
+        defaultSubmesh.Name = debugName.empty() ? "MainSubmesh" : debugName;
+        defaultSubmesh.IndexOffset = 0u;
+        defaultSubmesh.IndexCount = candidate.m_IndexCount;
+        defaultSubmesh.VertexOffset = 0u;
+        defaultSubmesh.VertexCount = candidate.m_VertexCount;
+        defaultSubmesh.BoundingMin = candidate.m_BoundingMin;
+        defaultSubmesh.BoundingMax = candidate.m_BoundingMax;
+        candidate.m_Submeshes.push_back(defaultSubmesh);
 
         *this = std::move(candidate);
         return true;
@@ -206,6 +349,14 @@ namespace Axle::RHI {
             defaultSubmesh.BoundingMax = candidate.m_BoundingMax;
             candidate.m_Submeshes.push_back(defaultSubmesh);
         }
+        RHIMeshLODSlice baseSlice{};
+        baseSlice.IndexOffset = 0u;
+        baseSlice.IndexCount = candidate.m_IndexCount;
+        baseSlice.VertexOffset = 0u;
+        baseSlice.VertexCount = candidate.m_VertexCount;
+        baseSlice.BoundingMin = candidate.m_BoundingMin;
+        baseSlice.BoundingMax = candidate.m_BoundingMax;
+        candidate.m_LODSlices.push_back(baseSlice);
 
         *this = std::move(candidate);
         return true;
@@ -217,9 +368,25 @@ namespace Axle::RHI {
         cmdBuffer.SetIndexBuffer(m_IndexBuffer, 0, nri::IndexType::UINT32);
     }
 
+    const RHIMeshLODSlice& RHIMesh::GetLODSlice(uint32_t lodIndex) const {
+        static const RHIMeshLODSlice s_Empty{};
+        if (m_LODSlices.empty()) return s_Empty;
+        const uint32_t clamped = std::min(lodIndex, static_cast<uint32_t>(m_LODSlices.size() - 1u));
+        return m_LODSlices[clamped];
+    }
+
     void RHIMesh::Draw(RHICommandBuffer& cmdBuffer, uint32_t instanceCount) const {
+        DrawLOD(cmdBuffer, 0u, instanceCount);
+    }
+
+    void RHIMesh::DrawLOD(RHICommandBuffer& cmdBuffer, uint32_t lodIndex, uint32_t instanceCount) const {
         if (!IsValid() || m_IndexCount == 0) return;
-        cmdBuffer.DrawIndexed(m_IndexCount, instanceCount, 0, 0, 0);
+        const auto& slice = GetLODSlice(lodIndex);
+        if (slice.IndexCount == 0u) {
+            cmdBuffer.DrawIndexed(m_IndexCount, instanceCount, 0u, 0, 0);
+            return;
+        }
+        cmdBuffer.DrawIndexed(slice.IndexCount, instanceCount, slice.IndexOffset, static_cast<int32_t>(slice.VertexOffset), 0);
     }
 
     void RHIMesh::DrawSubmesh(RHICommandBuffer& cmdBuffer, uint32_t submeshIndex, uint32_t instanceCount) const {
@@ -603,34 +770,93 @@ namespace Axle::RHI {
         return mesh;
     }
 
+    static void GenerateAxleMeshGeometry(const std::vector<glm::vec3>& positions,
+                                         const std::vector<uint32_t>& indices,
+                                         const glm::vec4& color,
+                                         float creaseAngleDegrees,
+                                         std::vector<RHIVertex3D>& outVertices,
+                                         std::vector<uint32_t>& outIndices);
+
+    namespace {
+        bool BuildRawRHIVertices(const std::vector<glm::vec3>& positions,
+                                 const std::vector<uint32_t>& indices,
+                                 const std::vector<glm::vec3>& normals,
+                                 const std::vector<glm::vec2>& uvs,
+                                 const glm::vec4& color,
+                                 std::vector<RHIVertex3D>& outVertices) {
+            if (positions.empty() || indices.empty()) return false;
+            outVertices.resize(positions.size());
+            for (size_t i = 0; i < positions.size(); ++i) {
+                outVertices[i].Position = positions[i];
+                outVertices[i].Normal = (i < normals.size()) ? normals[i] : glm::vec3(0.0f, 1.0f, 0.0f);
+                outVertices[i].TexCoord = (i < uvs.size()) ? uvs[i] : glm::vec2(0.0f);
+                outVertices[i].Color = color;
+                outVertices[i].Tangent = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
+            }
+            if (normals.size() != positions.size()) {
+                for (auto& vertex : outVertices) vertex.Normal = glm::vec3(0);
+                for (size_t i = 0; i + 2 < indices.size(); i += 3) {
+                    const auto a = indices[i], b = indices[i + 1], c = indices[i + 2];
+                    if (a >= outVertices.size() || b >= outVertices.size() || c >= outVertices.size()) return false;
+                    const auto n = glm::cross(positions[b] - positions[a], positions[c] - positions[a]);
+                    outVertices[a].Normal += n;
+                    outVertices[b].Normal += n;
+                    outVertices[c].Normal += n;
+                }
+                for (auto& vertex : outVertices) {
+                    vertex.Normal = glm::length(vertex.Normal) > 1e-6f ? glm::normalize(vertex.Normal) : glm::vec3(0, 1, 0);
+                }
+            }
+            ComputeMeshTangents(outVertices, indices);
+            return true;
+        }
+    } // namespace
+
     std::shared_ptr<RHIMesh> RHIMesh::CreateFromRaw(const std::vector<glm::vec3>& positions, const std::vector<uint32_t>& indices,
                                                     const std::vector<glm::vec3>& normals, const std::vector<glm::vec2>& uvs,
                                                     const glm::vec4& color, const std::string& name) {
-        if (positions.empty() || indices.empty()) return nullptr;
-
-        std::vector<RHIVertex3D> vertices(positions.size());
-        for (size_t i = 0; i < positions.size(); ++i) {
-            vertices[i].Position = positions[i];
-            vertices[i].Normal = (i < normals.size()) ? normals[i] : glm::vec3(0.0f, 1.0f, 0.0f);
-            vertices[i].TexCoord = (i < uvs.size()) ? uvs[i] : glm::vec2(0.0f);
-            vertices[i].Color = color;
-            vertices[i].Tangent = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
-        }
-
-        if (normals.size()!=positions.size()) {
-            for (auto& vertex:vertices) vertex.Normal=glm::vec3(0);
-            for (size_t i=0;i+2<indices.size();i+=3) {
-                auto a=indices[i],b=indices[i+1],c=indices[i+2];
-                if (a>=vertices.size()||b>=vertices.size()||c>=vertices.size()) return nullptr;
-                auto n=glm::cross(positions[b]-positions[a],positions[c]-positions[a]);
-                vertices[a].Normal+=n; vertices[b].Normal+=n; vertices[c].Normal+=n;
-            }
-            for (auto& vertex:vertices) vertex.Normal=glm::length(vertex.Normal)>1e-6f?glm::normalize(vertex.Normal):glm::vec3(0,1,0);
-        }
-        ComputeMeshTangents(vertices, indices);
+        std::vector<RHIVertex3D> vertices;
+        if (!BuildRawRHIVertices(positions, indices, normals, uvs, color, vertices)) return nullptr;
 
         auto mesh = std::make_shared<RHIMesh>();
         mesh->Init(vertices, indices, name.empty() ? "RawMesh" : name);
+        return mesh;
+    }
+
+    std::shared_ptr<RHIMesh> RHIMesh::CreateFromRawWithLODs(const std::vector<RHIRawMeshLODInput>& levels,
+                                                            const glm::vec4& color, const std::string& name,
+                                                            float creaseAngleDegrees) {
+        if (levels.empty() || levels[0].Positions.empty() || levels[0].Indices.empty()) {
+            return nullptr;
+        }
+        std::vector<RHIMeshLODLevelInput> converted;
+        converted.reserve(levels.size());
+        for (const auto& src : levels) {
+            if (src.Positions.empty() || src.Indices.empty()) break;
+            RHIMeshLODLevelInput level{};
+            level.RelativeError = src.RelativeError;
+            level.ObjectSpaceError = src.ObjectSpaceError;
+            if (src.UVs.size() == src.Positions.size()) {
+                if (!BuildRawRHIVertices(src.Positions, src.Indices, src.Normals, src.UVs, color, level.Vertices)) {
+                    break;
+                }
+                level.Indices = src.Indices;
+            } else {
+                GenerateAxleMeshGeometry(src.Positions, src.Indices, color, creaseAngleDegrees, level.Vertices, level.Indices);
+                if (level.Vertices.empty() || level.Indices.empty()) break;
+            }
+            converted.push_back(std::move(level));
+        }
+        if (converted.empty()) return nullptr;
+        if (converted.size() == 1u) {
+            auto mesh = std::make_shared<RHIMesh>();
+            mesh->Init(converted[0].Vertices, converted[0].Indices, name.empty() ? "RawMeshLOD0" : name);
+            return mesh;
+        }
+        auto mesh = std::make_shared<RHIMesh>();
+        if (!mesh->InitWithLODs(converted, name.empty() ? "RawMeshLODs" : name)) {
+            return nullptr;
+        }
         return mesh;
     }
 

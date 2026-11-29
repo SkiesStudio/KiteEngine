@@ -764,7 +764,7 @@ namespace Axle::Passes {
                             boundMesh = draw.Mesh;
                             boundSkinnedMesh = nullptr;
                         }
-                        draw.Mesh->Draw(cmd);
+                        draw.Mesh->DrawLOD(cmd, draw.LODIndex);
                         outDrawCount += static_cast<uint32_t>(draw.Mesh->GetSubmeshCount());
                     }
                 }

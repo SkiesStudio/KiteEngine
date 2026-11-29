@@ -38,7 +38,7 @@ namespace Axle {
                 req.SkipTargetTextureId = rtView.TargetTextureId;
                 req.PhysicsScene = params.Physics;
                 req.Name = "RenderTarget:" + rtView.TargetTextureId;
-                req.CameraCut = true;
+                req.CameraCut = params.ForceMainCameraCut;
                 req.TransformsCurrent = params.TransformsCurrent;
                 req.DeltaTime = params.DeltaTime;
 
@@ -130,7 +130,7 @@ namespace Axle {
                 ovReq.GLTargetFBO = params.MainGLTargetFBO;
                 ovReq.PhysicsScene = params.Physics;
                 ovReq.Name = "OverlayCamera";
-                ovReq.CameraCut = true;
+                ovReq.CameraCut = params.ForceMainCameraCut;
                 ovReq.TransformsCurrent = params.TransformsCurrent;
                 ovReq.DeltaTime = params.DeltaTime;
 

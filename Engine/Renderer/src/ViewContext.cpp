@@ -98,6 +98,15 @@ namespace Axle {
         m_DDGIHistories.clear();
         m_ExposureHistories.clear();
         m_TemporalObjectCaches.clear();
+        m_LODHistories.clear();
+        m_WorkingLODStates.clear();
+        m_LastLODSelections.clear();
+        m_LastLODStats = {};
+        m_PendingLODResetReasons = LODResetReason::Initial;
+        m_ActiveLODFrameResetReasons = LODResetReason::None;
+        m_ActiveLODFrameIndex = 0;
+        m_CurrentLODTemporalPhase = 0.0f;
+        m_LODFrameBegun = false;
         m_PostProcess.Reset();
         m_Diagnostics.BeginFrame(0);
         return true;
@@ -121,6 +130,15 @@ namespace Axle {
         m_DDGIHistories.clear();
         m_ExposureHistories.clear();
         m_TemporalObjectCaches.clear();
+        m_LODHistories.clear();
+        m_WorkingLODStates.clear();
+        m_LastLODSelections.clear();
+        m_LastLODStats = {};
+        m_PendingLODResetReasons = LODResetReason::None;
+        m_ActiveLODFrameResetReasons = LODResetReason::None;
+        m_ActiveLODFrameIndex = 0;
+        m_CurrentLODTemporalPhase = 0.0f;
+        m_LODFrameBegun = false;
         m_PostProcess.Reset();
         m_Diagnostics.BeginFrame(0);
     }
@@ -141,6 +159,17 @@ namespace Axle {
         if (input.CameraCut) reasons |= ViewResetReason::CameraCut;
         if (m_HasInput && deviceEpoch != m_DeviceEpoch) reasons |= ViewResetReason::DeviceEpoch;
 
+        LODResetReason lodResets = LODResetReason::None;
+        if (Any(reasons & ViewResetReason::Initial)) lodResets |= LODResetReason::Initial;
+        if (Any(reasons & ViewResetReason::Resize)) lodResets |= LODResetReason::ViewportResize;
+        if (Any(reasons & ViewResetReason::ViewSwitch)) lodResets |= LODResetReason::ViewSwitch;
+        if (Any(reasons & ViewResetReason::CameraCut)) lodResets |= LODResetReason::CameraCut;
+        if (Any(reasons & ViewResetReason::TargetGeneration)) lodResets |= LODResetReason::TargetGeneration;
+        if (Any(reasons & ViewResetReason::DeviceEpoch)) lodResets |= LODResetReason::DeviceEpoch;
+        if (m_HasInput && input.SceneInstanceID != m_Input.SceneInstanceID) lodResets |= LODResetReason::ViewSwitch;
+        m_PendingLODResetReasons = lodResets;
+        m_LODFrameBegun = false;
+
         m_Input = input;
         m_TargetIdentity = input.Targets;
         m_TargetGeneration = targetGeneration;
@@ -152,11 +181,13 @@ namespace Axle {
             m_DDGIHistories.clear();
             m_ExposureHistories.clear();
             m_TemporalObjectCaches.clear();
+            m_LODHistories.clear();
         }
         std::erase_if(m_FroxelHistories, [](const auto& entry) { return entry.first.expired(); });
         std::erase_if(m_DDGIHistories, [](const auto& entry) { return entry.first.expired(); });
         std::erase_if(m_ExposureHistories, [](const auto& entry) { return entry.first.expired(); });
         std::erase_if(m_TemporalObjectCaches, [](const auto& entry) { return entry.first.expired(); });
+        std::erase_if(m_LODHistories, [](const auto& entry) { return entry.first.expired(); });
         if (input.CameraCut || !GetFroxelHistory().Valid) m_FroxelHistories.erase(m_TargetIdentity);
         if (!GetDDGIHistory().Valid) m_DDGIHistories.erase(m_TargetIdentity);
         if (input.CameraCut || !GetExposureHistory().Valid) m_ExposureHistories.erase(m_TargetIdentity);
@@ -282,7 +313,8 @@ namespace Axle {
                                                                   UUID stableUUID,
                                                                   uint32_t instanceGeneration,
                                                                   uint64_t continuityEpoch,
-                                                                  size_t jointCount) const {
+                                                                  size_t jointCount,
+                                                                  bool allowPrefixSlice) const {
         if (jointCount == 0) return nullptr;
         const auto* entry = FindValidTemporalObjectCacheEntry();
         if (!entry) return nullptr;
@@ -290,9 +322,12 @@ namespace Axle {
         const auto skinIt = entry->PrevSkinStates.find(key);
         if (skinIt == entry->PrevSkinStates.end()) return nullptr;
         const auto& state = skinIt->second;
+        const bool jointCountMatches = allowPrefixSlice
+            ? (state.Palette.size() >= jointCount)
+            : (state.Palette.size() == jointCount);
         if (state.InstanceGeneration != instanceGeneration ||
             state.ContinuityEpoch != continuityEpoch ||
-            state.Palette.size() != jointCount) {
+            !jointCountMatches) {
             return nullptr;
         }
         return &state;
@@ -332,6 +367,151 @@ namespace Axle {
         return (it != m_TemporalObjectCaches.end() && it->second.Valid) ? it->second.PrevWorldTransforms.size() : 0u;
     }
 
+    void ViewContext::BeginLODSelectionFrame(const LODSelectionPolicy& policy, bool useTemporalPhase) {
+        if (m_LODFrameBegun) {
+            return;
+        }
+        m_LODFrameBegun = true;
+        m_ActiveLODPolicy = policy;
+        m_WorkingLODStates.clear();
+        m_LastLODSelections.clear();
+        m_LastLODStats = {};
+
+        LODResetReason frameResets = m_PendingLODResetReasons;
+        const uint64_t policyHash = policy.ComputePolicyHash();
+        const auto it = m_LODHistories.find(m_TargetIdentity);
+        if (it == m_LODHistories.end() || !it->second.Valid) {
+            frameResets |= LODResetReason::Initial;
+            m_ActiveLODFrameIndex = 0u;
+        } else {
+            const auto& entry = it->second;
+            if (entry.TargetGeneration != m_TargetGeneration ||
+                entry.SceneInstanceID != m_Input.SceneInstanceID ||
+                entry.Kind != m_Input.Kind ||
+                entry.ViewInstanceKey != m_Input.ViewInstanceKey) {
+                frameResets |= LODResetReason::ViewSwitch;
+                m_ActiveLODFrameIndex = 0u;
+            } else {
+                m_WorkingLODStates = entry.Objects;
+                m_ActiveLODFrameIndex = entry.LODFrameIndex;
+                if (entry.Width != m_Input.Width || entry.Height != m_Input.Height) {
+                    frameResets |= LODResetReason::ViewportResize;
+                }
+                if (entry.PolicyHash != policyHash) {
+                    frameResets |= LODResetReason::PolicyChanged;
+                }
+            }
+        }
+        if (m_Input.CameraCut) {
+            frameResets |= LODResetReason::CameraCut;
+        }
+        m_ActiveLODFrameResetReasons = frameResets;
+        m_CurrentLODTemporalPhase = useTemporalPhase ? static_cast<float>(m_ActiveLODFrameIndex & 15u) : 0.0f;
+    }
+
+    LODSelectionResult ViewContext::EvaluateObjectLOD(
+        uint32_t entityID,
+        UUID stableUUID,
+        const glm::vec3& localMin,
+        const glm::vec3& localMax,
+        const glm::mat4& worldTransform,
+        std::span<const LODLevelMetrics> levels,
+        uint64_t geometryGeneration,
+        const PerspectiveCamera& camera,
+        const glm::mat4& projMatrixZO,
+        uint32_t viewportWidth,
+        uint32_t viewportHeight,
+        float deltaTime) {
+        const TemporalObjectKey key = MakeTemporalObjectKey(entityID, stableUUID);
+        if (const auto existing = m_LastLODSelections.find(key); existing != m_LastLODSelections.end()) {
+            return existing->second;
+        }
+
+        const uint32_t seed = static_cast<uint32_t>(TemporalObjectKeyHash{}(key) & 0xFFu);
+        const ConservativeWorldSphere sphere = ComputeConservativeWorldSphere(localMin, localMax, worldTransform);
+        LODObjectHistoryState& state = m_WorkingLODStates[key];
+        const LODSelectionResult result = StepObjectLODSelection(
+            seed,
+            sphere,
+            levels,
+            geometryGeneration,
+            camera.GetViewMatrix(),
+            projMatrixZO,
+            camera.GetNearClip(),
+            viewportWidth,
+            viewportHeight,
+            deltaTime,
+            m_ActiveLODPolicy,
+            m_ActiveLODFrameResetReasons,
+            state);
+
+        m_LastLODSelections.insert_or_assign(key, result);
+        ++m_LastLODStats.EvaluatedObjects;
+        if (result.IsTransitioning) ++m_LastLODStats.TransitioningObjects;
+        if (result.NearPlaneIntersected) ++m_LastLODStats.NearPlaneForcedObjects;
+        if (Any(result.ResetReasons)) ++m_LastLODStats.ResetObjects;
+        if (result.PrimaryLOD < kMaxDiscreteLODLevels) {
+            ++m_LastLODStats.PerLODCounts[result.PrimaryLOD];
+        }
+        return result;
+    }
+
+    void ViewContext::CommitLODSelectionHistory() {
+        std::erase_if(m_LODHistories, [](const auto& kv) { return kv.first.expired(); });
+        if (m_TargetIdentity.expired()) {
+            m_LODHistories.erase(m_TargetIdentity);
+            m_PendingLODResetReasons = LODResetReason::None;
+            m_LODFrameBegun = false;
+            return;
+        }
+        LODHistoryEntry entry;
+        entry.TargetGeneration = m_TargetGeneration;
+        entry.SceneInstanceID = m_Input.SceneInstanceID;
+        entry.ViewInstanceKey = m_Input.ViewInstanceKey;
+        entry.PolicyHash = m_ActiveLODPolicy.ComputePolicyHash();
+        entry.Width = m_Input.Width;
+        entry.Height = m_Input.Height;
+        entry.LODFrameIndex = m_ActiveLODFrameIndex + 1u;
+        entry.Kind = m_Input.Kind;
+        entry.Objects.reserve(m_LastLODSelections.size());
+        for (const auto& [key, sel] : m_LastLODSelections) {
+            (void)sel;
+            if (const auto stateIt = m_WorkingLODStates.find(key); stateIt != m_WorkingLODStates.end()) {
+                entry.Objects.emplace(key, stateIt->second);
+            }
+        }
+        entry.Valid = true;
+        m_LODHistories.insert_or_assign(m_TargetIdentity, std::move(entry));
+        m_PendingLODResetReasons = LODResetReason::None;
+        m_ActiveLODFrameResetReasons = LODResetReason::None;
+        m_LODFrameBegun = false;
+    }
+
+    void ViewContext::InvalidateLODSelectionHistory() {
+        m_LODHistories.erase(m_TargetIdentity);
+        m_WorkingLODStates.clear();
+        m_LastLODSelections.clear();
+        m_LastLODStats = {};
+        m_PendingLODResetReasons = LODResetReason::Initial;
+        m_ActiveLODFrameResetReasons = LODResetReason::Initial;
+        m_LODFrameBegun = false;
+    }
+
+    std::optional<LODSelectionResult> ViewContext::FindLastLODSelection(uint32_t entityID, UUID stableUUID) const {
+        const TemporalObjectKey key = MakeTemporalObjectKey(entityID, stableUUID);
+        const auto it = m_LastLODSelections.find(key);
+        if (it == m_LastLODSelections.end()) return std::nullopt;
+        return it->second;
+    }
+
+    LODPickSnapshot ViewContext::CaptureLODPickSnapshot() const {
+        LODPickSnapshot snapshot;
+        snapshot.Objects = m_LastLODSelections;
+        snapshot.TemporalPhase = m_CurrentLODTemporalPhase;
+        snapshot.TemporalDitherEnabled = m_ActiveLODPolicy.EnableTemporalDither;
+        return snapshot;
+    }
+
     bool ViewContext::ObserveMaterialGeneration(uint64_t generation) {
         const auto history = m_FroxelHistories.find(m_TargetIdentity);
         if (history != m_FroxelHistories.end() && history->second.MaterialGeneration != generation)
@@ -357,6 +537,22 @@ namespace Axle {
 
     void ViewContext::RequestReset(ViewResetReason reason) {
         m_ResetReasons |= reason;
+        if (Any(reason & ViewResetReason::DeviceEpoch)) {
+            m_FroxelHistories.clear();
+            m_DDGIHistories.clear();
+            m_ExposureHistories.clear();
+            m_TemporalObjectCaches.clear();
+            m_LODHistories.clear();
+        }
+        if (Any(reason & (ViewResetReason::Initial | ViewResetReason::Resize | ViewResetReason::ViewSwitch |
+                          ViewResetReason::CameraCut | ViewResetReason::TargetGeneration | ViewResetReason::DeviceEpoch))) {
+            if (Any(reason & ViewResetReason::Initial)) m_PendingLODResetReasons |= LODResetReason::Initial;
+            if (Any(reason & ViewResetReason::Resize)) m_PendingLODResetReasons |= LODResetReason::ViewportResize;
+            if (Any(reason & ViewResetReason::ViewSwitch)) m_PendingLODResetReasons |= LODResetReason::ViewSwitch;
+            if (Any(reason & ViewResetReason::CameraCut)) m_PendingLODResetReasons |= LODResetReason::CameraCut;
+            if (Any(reason & ViewResetReason::TargetGeneration)) m_PendingLODResetReasons |= LODResetReason::TargetGeneration;
+            if (Any(reason & ViewResetReason::DeviceEpoch)) m_PendingLODResetReasons |= LODResetReason::DeviceEpoch;
+        }
         if (Any(reason & (ViewResetReason::Initial | ViewResetReason::Resize | ViewResetReason::ViewSwitch |
                           ViewResetReason::CameraCut | ViewResetReason::SceneRevision | ViewResetReason::MaterialGeneration |
                           ViewResetReason::FeaturePolicy | ViewResetReason::TargetGeneration | ViewResetReason::DeviceEpoch))) {
@@ -420,6 +616,8 @@ namespace Axle {
             m_DDGIHistories.erase(m_TargetIdentity);
             m_ExposureHistories.erase(m_TargetIdentity);
             m_TemporalObjectCaches.erase(m_TargetIdentity);
+            m_LODFrameBegun = false;
+            m_WorkingLODStates.clear();
             m_Input.Targets.reset();
             return false;
         }
@@ -445,6 +643,8 @@ namespace Axle {
         m_DDGIHistories.erase(m_TargetIdentity);
         m_ExposureHistories.erase(m_TargetIdentity);
         m_TemporalObjectCaches.erase(m_TargetIdentity);
+        m_LODFrameBegun = false;
+        m_WorkingLODStates.clear();
         m_FrameActive = false;
         m_Input.Targets.reset();
         return result;

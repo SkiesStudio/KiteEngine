@@ -117,6 +117,16 @@ namespace Axle {
         bool EnableClusteredLighting = false;
         bool EnableBindlessMaterials = false;
         bool EnableRayTracing = false;
+
+        // M23-C1 / C2 / C2.2 Discrete LOD, Temporal Dither & Shadow LOD Controls
+        bool EnableMeshLOD = true;
+        bool EnableLODTemporalDither = true;
+        float LODBias = 0.0f;
+        float LODHysteresisFraction = 0.10f;
+        float LODTransitionDuration = 0.15f;
+        float LODMaxProjectedPixelError = 2.5f;
+        bool EnableShadowLOD = true;
+        float ShadowLODMaxTexelError = 1.5f;
     };
 
 }

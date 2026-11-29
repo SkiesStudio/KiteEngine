@@ -372,6 +372,8 @@ namespace Axle::Passes {
             if (a.UseCustomShader || b.UseCustomShader) return false;
             if (!a.PreparedPipeline || a.PreparedPipeline != b.PreparedPipeline) return false;
             if (a.DrawResourceIndex != b.DrawResourceIndex) return false;
+            if (a.LODIndex != b.LODIndex) return false;
+            if (std::abs(a.LODDitherParams.x) > 0.5f || std::abs(b.LODDitherParams.x) > 0.5f) return false;
             if (a.RenderQueue != b.RenderQueue || a.SurfaceType != b.SurfaceType ||
                 a.CullMode != b.CullMode || a.DepthWrite != b.DepthWrite) {
                 return false;
@@ -447,6 +449,13 @@ namespace Axle::Passes {
         outList.Stats = {};
         m_MaterialDrawCursor = 0;
         m_CustomDrawCursor = 0;
+
+        const auto& viewInput = viewCtx.GetInput();
+        const LODSelectionPolicy lodPolicy = LODSelectionPolicy::FromSettings(viewInput.Settings);
+        viewCtx.BeginLODSelectionFrame(lodPolicy, viewInput.Settings.EnableTAA);
+        const uint32_t viewW = std::max(1u, viewInput.Width);
+        const uint32_t viewH = std::max(1u, viewInput.Height);
+        const float deltaTime = viewInput.DeltaTime;
 
         std::unordered_map<CustomProgramKey, std::string, CustomProgramKeyHash> customFingerprints;
         std::unordered_map<std::string, std::string> graphFingerprints;
@@ -654,6 +663,22 @@ namespace Axle::Passes {
             const glm::vec3 diff = glm::vec3(worldMat[3]) - camPos;
             item.DistanceSq = glm::dot(diff, diff);
 
+            if (mesh->GetLODCount() > 1u) {
+                const auto& slices = mesh->GetLODSlices();
+                const uint32_t count = static_cast<uint32_t>(std::min<size_t>(slices.size(), kMaxDiscreteLODLevels));
+                std::array<LODLevelMetrics, kMaxDiscreteLODLevels> metrics{};
+                for (uint32_t li = 0u; li < count; ++li) {
+                    metrics[li] = { slices[li].IndexCount, slices[li].RelativeError, slices[li].ObjectSpaceError };
+                }
+                const LODSelectionResult sel = viewCtx.EvaluateObjectLOD(
+                    meshInst.EntityID, meshInst.StableUUID,
+                    mesh->GetBoundingMin(), mesh->GetBoundingMax(), worldMat,
+                    std::span<const LODLevelMetrics>(metrics.data(), count),
+                    mesh->GetGeometryGeneration(), camera, sceneConstants.Projection,
+                    viewW, viewH, deltaTime);
+                item.LODIndex = sel.PrimaryLOD;
+            }
+
             const bool isTransparent = (item.SurfaceType == Axle::SurfaceType::Transparent ||
                                         item.SurfaceType == Axle::SurfaceType::Additive);
             if (isTransparent) {
@@ -687,7 +712,18 @@ namespace Axle::Passes {
         for (size_t skinIdx = 0; skinIdx < world.Skins.size(); ++skinIdx) {
             const auto& skin = world.Skins[skinIdx];
             if (!skin.Visible) continue;
-            const auto skinnedMesh = skin.NativeView;
+            std::shared_ptr<const RHI::RHISkinnedMeshView> skinnedMesh = skin.NativeView;
+            uint32_t skinLODIndex = skin.SelectedLOD;
+            if (!skin.LockSelectedLOD && skin.LODEntries.size() > 1u &&
+                skinning && skinIdx < skinning->LODSelections.size()) {
+                const uint32_t chosenLOD = skinning->LODSelections[skinIdx].PrimaryLOD;
+                if (chosenLOD < skin.LODEntries.size() &&
+                    skin.LODEntries[chosenLOD].NativeView &&
+                    skin.LODEntries[chosenLOD].NativeView->IsValid()) {
+                    skinnedMesh = skin.LODEntries[chosenLOD].NativeView;
+                    skinLODIndex = chosenLOD;
+                }
+            }
             if (!skinnedMesh || !skinnedMesh->IsValid()) continue;
             if (!skinning || skinIdx >= skinning->SkinAllocations.size() || !skinning->SkinAllocations[skinIdx].Valid) {
                 continue;
@@ -726,6 +762,7 @@ namespace Axle::Passes {
                 DrawItem item;
                 item.IsSkinned = true;
                 item.SkinnedMesh = skinnedMesh;
+                item.LODIndex = skinLODIndex;
                 item.SubmeshIndex = static_cast<uint32_t>(subIdx);
                 item.SkinIndex = static_cast<uint32_t>(skinIdx);
                 item.SkinDrawCBOffset = alloc.DrawCBOffsetBytes;
@@ -806,6 +843,7 @@ namespace Axle::Passes {
             const auto aIdx = a.IsSkinned ? (a.SkinnedMesh ? a.SkinnedMesh->GetIndexHandle().Slot : UINT32_MAX) : (a.Mesh ? a.Mesh->GetIndexHandle().Slot : UINT32_MAX);
             const auto bIdx = b.IsSkinned ? (b.SkinnedMesh ? b.SkinnedMesh->GetIndexHandle().Slot : UINT32_MAX) : (b.Mesh ? b.Mesh->GetIndexHandle().Slot : UINT32_MAX);
             if (aIdx != bIdx) return aIdx < bIdx;
+            if (!a.IsSkinned && a.LODIndex != b.LODIndex) return a.LODIndex < b.LODIndex;
             if (a.SubmeshIndex != b.SubmeshIndex) return a.SubmeshIndex < b.SubmeshIndex;
             if (a.DistanceSq != b.DistanceSq) return a.DistanceSq < b.DistanceSq;
             return static_cast<uint32_t>(a.DiagnosticEntity) < static_cast<uint32_t>(b.DiagnosticEntity);
@@ -1288,6 +1326,7 @@ namespace Axle::Passes {
                     draw.SkinDrawCBOffset = item.SkinDrawCBOffset;
                 } else {
                     draw.Mesh = item.Mesh.get();
+                    draw.LODIndex = item.LODIndex;
                 }
                 std::memcpy(draw.PushConstants.data(), &item.PushConsts, sizeof(RHIObjectPushConstants));
                 if (allowPreparedMaterial && !item.UseCustomShader && item.DrawResourceIndex < materialDraws.size()) {
@@ -1342,7 +1381,7 @@ namespace Axle::Passes {
                 ioDrawCallCount += 1u;
             } else {
                 item.Mesh->Bind(commands);
-                item.Mesh->Draw(commands);
+                item.Mesh->DrawLOD(commands, item.LODIndex);
                 ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
             }
 
@@ -1382,7 +1421,7 @@ namespace Axle::Passes {
                 ioDrawCallCount += 1u;
             } else {
                 item.Mesh->Bind(commands);
-                item.Mesh->Draw(commands);
+                item.Mesh->DrawLOD(commands, item.LODIndex);
                 ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
             }
         }
@@ -1460,7 +1499,7 @@ namespace Axle::Passes {
                     tracker.Mesh = item.Mesh.get();
                     tracker.SkinnedMesh = nullptr;
                 }
-                item.Mesh->Draw(commands, instanceCount);
+                item.Mesh->DrawLOD(commands, item.LODIndex, instanceCount);
                 if (!commands.IsRecording()) return false;
                 ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
                 ioRenderedEntityCount += instanceCount;
@@ -1484,7 +1523,7 @@ namespace Axle::Passes {
                 ioDrawCallCount += 1u;
             } else {
                 item.Mesh->Bind(commands);
-                item.Mesh->Draw(commands);
+                item.Mesh->DrawLOD(commands, item.LODIndex);
                 ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
             }
             if (!commands.IsRecording()) return false;
@@ -1554,7 +1593,7 @@ namespace Axle::Passes {
                     ioDrawCallCount += 1u;
                 } else {
                     item.Mesh->Bind(commands);
-                    item.Mesh->Draw(commands);
+                    item.Mesh->DrawLOD(commands, item.LODIndex);
                     ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
                 }
                 if (!commands.IsRecording()) return false;
@@ -1623,7 +1662,7 @@ namespace Axle::Passes {
                     tracker.Mesh = item.Mesh.get();
                     tracker.SkinnedMesh = nullptr;
                 }
-                item.Mesh->Draw(commands);
+                item.Mesh->DrawLOD(commands, item.LODIndex);
                 if (!commands.IsRecording()) return false;
                 ioDrawCallCount += static_cast<uint32_t>(item.Mesh->GetSubmeshCount());
             }

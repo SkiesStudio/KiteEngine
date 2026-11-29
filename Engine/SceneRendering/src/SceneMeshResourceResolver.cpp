@@ -8,6 +8,36 @@
 #include <Axle/RHI/RHIDevice.hpp>
 
 namespace Axle {
+    std::shared_ptr<RHI::RHIMesh> CreateRHIMeshFromSource(const AxleMeshSource& source, const std::string& debugName) {
+        const std::string effectiveName = !debugName.empty() ? debugName : source.Name;
+        if (source.DerivedLODs.Levels.size() > 1u) {
+            std::vector<RHI::RHIRawMeshLODInput> rawLODs;
+            rawLODs.reserve(source.DerivedLODs.Levels.size());
+            for (const auto& level : source.DerivedLODs.Levels) {
+                if (level.Positions.empty() || level.Indices.empty()) break;
+                RHI::RHIRawMeshLODInput input;
+                input.Positions = level.Positions;
+                input.Normals = level.Normals;
+                input.UVs = level.UVs;
+                input.Indices = level.Indices;
+                input.RelativeError = level.RelativeError;
+                input.ObjectSpaceError = level.ObjectSpaceError;
+                rawLODs.push_back(std::move(input));
+            }
+            if (rawLODs.size() > 1u) {
+                if (auto lodMesh = RHI::RHIMesh::CreateFromRawWithLODs(rawLODs, source.ColorPrimary, effectiveName);
+                    lodMesh && lodMesh->IsValid()) {
+                    return lodMesh;
+                }
+            }
+        }
+        return (source.Normals.size() == source.Vertices.size() && source.UVs.size() == source.Vertices.size())
+            ? RHI::RHIMesh::CreateFromRaw(source.Vertices, source.Indices, source.Normals, source.UVs, source.ColorPrimary, effectiveName)
+            : (source.UVs.size() == source.Vertices.size()
+                ? RHI::RHIMesh::CreateFromRaw(source.Vertices, source.Indices, source.Normals, source.UVs, source.ColorPrimary, effectiveName)
+                : RHI::RHIMesh::CreateFromAxleMesh(source.Vertices, source.Indices, source.ColorPrimary, effectiveName));
+    }
+
     bool ResolveMeshResources(MeshInstance3D& mesh, const BuiltinMeshResources* resources) {
         CanonicalizeMeshAssetIdentity(mesh, resources);
         const auto builtin = ParseBuiltinMesh(mesh.AssetPath);
@@ -15,10 +45,7 @@ namespace Axle {
         if (device.GetBackend() == RHI::RHIType::Direct3D12 || device.GetBackend() == RHI::RHIType::Vulkan) {
             if (!device.CanCreateResources()) return false;
             if ((!mesh.RHIMeshAsset || !mesh.RHIMeshAsset->IsValid()) && mesh.Source) {
-                const auto& source = *mesh.Source;
-                mesh.RHIMeshAsset = source.Normals.size() == source.Vertices.size() && source.UVs.size() == source.Vertices.size()
-                    ? RHI::RHIMesh::CreateFromRaw(source.Vertices, source.Indices, source.Normals, source.UVs, source.ColorPrimary, source.Name)
-                    : RHI::RHIMesh::CreateFromAxleMesh(source.Vertices, source.Indices, source.ColorPrimary, source.Name);
+                mesh.RHIMeshAsset = CreateRHIMeshFromSource(*mesh.Source, mesh.Source->Name);
                 return mesh.RHIMeshAsset && mesh.RHIMeshAsset->IsValid();
             }
             if ((!mesh.RHIMeshAsset || !mesh.RHIMeshAsset->IsValid()) && !mesh.AssetPath.empty()) {

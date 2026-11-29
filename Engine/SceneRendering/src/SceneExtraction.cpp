@@ -817,6 +817,46 @@ namespace Axle {
                     }
                     skin.NativeView = skin.NativeMesh->CaptureView();
                 }
+                if (sourceMesh && !skin.LockSelectedLOD && sourceMesh->GetLODCount() > 1u) {
+                    const uint32_t lodCount = sourceMesh->GetLODCount();
+                    bool needsEntries = skin.LODEntries.size() != lodCount;
+                    if (!needsEntries) {
+                        for (const auto& e : skin.LODEntries) {
+                            if (!e.NativeView || !e.NativeView->IsValid() || e.NativeView->GetDeviceEpoch() != currentEpoch) {
+                                needsEntries = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (needsEntries) {
+                        skin.LODEntries.clear();
+                        skin.LODEntries.reserve(lodCount);
+                        const auto& chain = sourceMesh->GetData().LODChain;
+                        for (uint32_t lod = 0u; lod < lodCount; ++lod) {
+                            RenderSkinLODEntry entry;
+                            entry.NativeMesh = (lod == targetLOD && skin.NativeMesh && skin.NativeMesh->IsValid())
+                                ? skin.NativeMesh
+                                : AcquireRHISkinnedMesh(sourceMesh, lod);
+                            if (!entry.NativeMesh || !entry.NativeMesh->IsValid()) {
+                                world.ErrorMessage = "Cannot resolve native skinned LOD mesh: " + skin.MeshURI;
+                                return false;
+                            }
+                            entry.NativeView = (lod == targetLOD && skin.NativeView && skin.NativeView->IsValid())
+                                ? skin.NativeView
+                                : entry.NativeMesh->CaptureView();
+                            const ResolvedSkeletalLODView resolved = sourceMesh->ResolveLODLevel(lod);
+                            entry.ActiveBoneCount = resolved.ActiveBoneCount;
+                            entry.CompactPrefixPalette = resolved.CompactPrefixPalette;
+                            if (chain && lod < chain->Levels.size()) {
+                                entry.RelativeError = chain->Levels[lod].RelativeError;
+                                entry.ObjectSpaceError = chain->Levels[lod].ObjectSpaceError;
+                            }
+                            skin.LODEntries.push_back(std::move(entry));
+                        }
+                    }
+                } else {
+                    skin.LODEntries.clear();
+                }
                 for (auto& mat : skin.SubmeshMaterials) {
                     if (!mat.MaterialPath.empty() && !mat.RHIMaterialAsset) {
                         const auto resolvedPath = FileSystem::ResolveAssetPath(PathFromUtf8(mat.MaterialPath));
@@ -1348,6 +1388,7 @@ namespace Axle {
             if (!mesh.Visible || !mesh.Mesh) continue;
 
             auto* animator = registry.try_get<AnimatorComponent>(entity);
+            const bool lockSelectedLOD = options.SkeletalLODOverride.has_value() || mesh.ForcedLOD >= 0;
             const uint32_t requestedLOD = options.SkeletalLODOverride.value_or(
                 mesh.ForcedLOD >= 0
                     ? static_cast<uint32_t>(mesh.ForcedLOD)
@@ -1369,6 +1410,7 @@ namespace Axle {
             skin.MeshURI = mesh.AssetPath;
             skin.RequestedLOD = requestedLOD;
             skin.SelectedLOD = resolvedLOD.SelectedLOD;
+            skin.LockSelectedLOD = lockSelectedLOD;
             skin.CompactPrefixPalette = resolvedLOD.CompactPrefixPalette;
             skin.ActiveBoneCount = resolvedLOD.ActiveBoneCount;
             skin.UsedLODFallback = resolvedLOD.FellBackToBase;
@@ -1406,7 +1448,10 @@ namespace Axle {
                 skin.SubmeshMaterials.push_back(std::move(subMat));
             }
 
-            const uint32_t compactPrefix = resolvedLOD.CompactPrefixPalette ? resolvedLOD.ActiveBoneCount : 0u;
+            const bool multiLODViewDynamic = !lockSelectedLOD && mesh.Mesh->GetLODCount() > 1u;
+            const uint32_t compactPrefix = (!multiLODViewDynamic && resolvedLOD.CompactPrefixPalette)
+                ? resolvedLOD.ActiveBoneCount
+                : 0u;
             const std::span<const JointLocalBounds> jointBoundsForLOD = !resolvedLOD.JointBounds.empty()
                 ? resolvedLOD.JointBounds
                 : mesh.Mesh->GetJointBounds();
@@ -1924,7 +1969,12 @@ namespace Axle {
         }
         for (const auto& skin : world.Skins) {
             if (forNativeRHI && skin.SourceSkinnedMesh) {
+                const auto sourceMesh = std::static_pointer_cast<const SkeletalMesh>(skin.SourceSkinnedMesh);
                 if (!skin.NativeMesh || !skin.NativeMesh->IsValid() || !skin.NativeView || !skin.NativeView->IsValid()) {
+                    return true;
+                }
+                if (!skin.LockSelectedLOD && sourceMesh && sourceMesh->GetLODCount() > 1u &&
+                    skin.LODEntries.size() != sourceMesh->GetLODCount()) {
                     return true;
                 }
                 for (const auto& mat : skin.SubmeshMaterials) {

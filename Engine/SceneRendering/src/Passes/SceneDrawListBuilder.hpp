@@ -72,12 +72,14 @@ namespace Axle::Passes {
         uint64_t PoolSlotGeneration = 0;
         std::vector<RHI::RHISkinPaletteAllocation> SkinAllocations;
         std::vector<ResolvedSkinMotionHistory> MotionHistory;
+        std::vector<LODSelectionResult> LODSelections;
         bool HasActiveSkins = false;
     };
 
     struct DrawItem {
         std::shared_ptr<const RHI::RHIMeshView> Mesh;
         std::shared_ptr<const RHI::RHISkinnedMeshView> SkinnedMesh;
+        uint32_t LODIndex = 0;
         uint32_t SubmeshIndex = 0;
         uint32_t SkinIndex = 0;
         uint32_t SkinDrawCBOffset = 0;
@@ -87,6 +89,7 @@ namespace Axle::Passes {
         uint32_t SkinFlags = 0;
         UUID StableUUID = 0;
         RHI::RHIObjectPushConstants PushConsts;
+        glm::vec4 LODDitherParams{ 0.0f };
         glm::mat4 PrevWorldTransform{ 1.0f };
         uint64_t ContinuityEpoch = 0;
         bool HasSkinMotionHistory = false;

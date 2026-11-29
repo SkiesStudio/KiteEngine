@@ -39,6 +39,7 @@ namespace Axle::Passes {
     struct DDGICaptureDraw {
         const RHI::RHIMeshView* Mesh = nullptr;
         const RHI::RHISkinnedMeshView* SkinnedMesh = nullptr;
+        uint32_t LODIndex = 0;
         uint32_t SubmeshIndex = 0;
         uint32_t SkinDrawCBOffset = 0;
         bool IsSkinned = false;
