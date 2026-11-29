@@ -1349,6 +1349,23 @@ endif()
 add_test(NAME SimulationClockUnitTests COMMAND $<TARGET_FILE:AxleSimulationClockUnitTests>)
 set_tests_properties(SimulationClockUnitTests PROPERTIES LABELS "scene;sim;clock;cpu" TIMEOUT 30)
 
+add_executable(AxleM22ScaleScorecardTests EXCLUDE_FROM_ALL
+    src/Test_M22ScaleScorecard.cpp
+)
+target_include_directories(AxleM22ScaleScorecardTests PRIVATE src)
+target_link_libraries(AxleM22ScaleScorecardTests PRIVATE
+    Axle::Scene
+    Axle::Physics
+    Axle::Animation
+    Axle::Asset
+    Axle::Core
+)
+if (MSVC)
+    target_compile_options(AxleM22ScaleScorecardTests PRIVATE /bigobj /FS)
+endif()
+add_test(NAME M22ScaleScorecardTests COMMAND $<TARGET_FILE:AxleM22ScaleScorecardTests>)
+set_tests_properties(M22ScaleScorecardTests PROPERTIES LABELS "sim;benchmark;cpu" TIMEOUT 180)
+
 # Dedicated Editor Cutover Unit Test Target (EJ-13)
 add_executable(AxleEditorCutoverUnitTests EXCLUDE_FROM_ALL
     src/Test_EditorCutoverUnit.cpp
@@ -1489,7 +1506,7 @@ endif()
 add_test(NAME Opt0203ReviewRegressions COMMAND $<TARGET_FILE:AxleOpt0203ReviewTests>)
 set_tests_properties(Opt0203ReviewRegressions PROPERTIES LABELS "review;ecs-jobs;sim;cpu" TIMEOUT 60)
 
-list(APPEND AXLE_TEST_TARGETS AxleStaticPluginLifetimeTests AxleSceneDataBoundaryTests AxleOpt0203ReviewTests AxleFoundationUnitTests AxleSceneMutationUnitTests AxleSimulationClockUnitTests AxleEditorCutoverUnitTests AxleRuntimeProductParityUnitTests AxleProjectUnitTests AxleAssetUnitTests AxleAssetFormatUnitTests AxlePrefabUnitTests AxlePrefabVariantUnitTests AxleSceneDataUnitTests AxleSceneCodecUnitTests AxleSharedRuntimePhasesUnitTests AxleRenderUnitTests AxlePluginUnitTests AxleTests AxleMaterialUnitTests AxleVFXCoreTests AxleVFXUnitTests AxleVFXGPUTests AxleAssetInspectorGPUTests AxleAnimationCoreTests AxleAnimationUnitTests AxleJobsECSTests)
+list(APPEND AXLE_TEST_TARGETS AxleStaticPluginLifetimeTests AxleSceneDataBoundaryTests AxleOpt0203ReviewTests AxleFoundationUnitTests AxleSceneMutationUnitTests AxleSimulationClockUnitTests AxleM22ScaleScorecardTests AxleEditorCutoverUnitTests AxleRuntimeProductParityUnitTests AxleProjectUnitTests AxleAssetUnitTests AxleAssetFormatUnitTests AxlePrefabUnitTests AxlePrefabVariantUnitTests AxleSceneDataUnitTests AxleSceneCodecUnitTests AxleSharedRuntimePhasesUnitTests AxleRenderUnitTests AxlePluginUnitTests AxleTests AxleMaterialUnitTests AxleVFXCoreTests AxleVFXUnitTests AxleVFXGPUTests AxleAssetInspectorGPUTests AxleAnimationCoreTests AxleAnimationUnitTests AxleJobsECSTests)
 list(APPEND AXLE_TEST_TARGETS AxlePluginFoundationTests AxlePluginSelectionTests AxlePluginsPanelWorkflowTests AxlePluginRuntimeTests AxlePluginDocumentGuardTests AxlePluginRestartTests)
 list(APPEND AXLE_TEST_TARGETS AxlePrimitiveTests AxleRHIIdentityTests AxleRHIRetirementTests AxleRHIStateTests AxleRHIFrameTests AxleRHIPresentationTests AxleImageSourceTests)
 list(APPEND AXLE_TEST_TARGETS AxleTransientGraphTests AxleRHIIndirectTests)

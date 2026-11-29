@@ -262,8 +262,18 @@ namespace Axle {
         } else {
             m_DormantEntities.remove(entity);
         }
-        if (dormant != wasDormant && m_TransformHistory) {
-            m_TransformHistory->NotifyEntityDiscontinuity(entity);
+        if (dormant != wasDormant) {
+            if (m_TransformHistory) {
+                m_TransformHistory->NotifyEntityDiscontinuity(entity);
+            }
+            if (auto* ac = m_Registry.try_get<AnimatorComponent>(entity)) {
+                ++ac->ContinuityEpoch;
+                if (!dormant) {
+                    // Waking from dormancy: snap presentation history on the wake tick.
+                    ac->HasPresentationHistory = false;
+                    ac->LastPoseEvalTick = 0;
+                }
+            }
         }
         if (m_RuntimePhysicsScene &&
             m_Registry.all_of<SimulationPolicyComponent, RigidBody3D>(entity) &&

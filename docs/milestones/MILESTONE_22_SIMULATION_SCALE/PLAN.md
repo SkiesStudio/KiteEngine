@@ -164,6 +164,17 @@ runs at full rate by default.
   `InvalidArgument`, `UnsupportedVersion`, `WrongThread`, `InactiveScope`,
   `SceneMismatchOrReloaded`, `StaleEntity`, and `Ok` with exact `CommittedTick`,
   verified via real compiled plugin DLLs in Debug and Release.
+- **M22-E1.1:** Suspended dormant non-protected animators in
+  `SceneAnimationSystem::ExecuteAnimationVFXPhase` (`ContinuityEpoch` / wake
+  snap in `Scene::ApplySimulationDecision`), added `Tests/src/Test_M22ScaleScorecard.cpp`
+  (`M22ScaleScorecardTests`), and archived Release/Debug results in
+  [M22 Scale Scorecard](../../reviews/M22_SCALE_SCORECARD.md). On i5-13400
+  (`4` WorkerThreads), Scenario A at `N=10,000` reduced Release fixed-tick p50
+  **58.8x** (`7658.90 -> 130.30 µs`) with invariant active counts (`due=960`,
+  `pose=240`, `physSync=136`, `audit=0`); Scenario B (`N=2,000`), Scenario C
+  (`N=500`), Scenario D (`400` 1-tick wakes, `0` failed restores), multi-grouping
+  determinism, overload/dt discontinuities, and Prefab round-trip all passed
+  in Debug (`73.33s`) and Release (`3.09s`) `4/4` CTest gates.
 
 ## 3. Checklist (Phase 51, formerly OPT-15)
 

@@ -551,16 +551,6 @@ namespace {
             registry.get<AnimationEventBufferComponent>(entityID).Clear();
         }
 
-        // Gather all animator entities sorted deterministically by entity ID.
-        thread_local std::vector<entt::entity> allAnimators;
-        allAnimators.clear();
-        for (auto entityID : registry.view<AnimatorComponent>()) {
-            allAnimators.push_back(entityID);
-        }
-        std::sort(allAnimators.begin(), allAnimators.end(), [](entt::entity a, entt::entity b) {
-            return static_cast<uint32_t>(a) < static_cast<uint32_t>(b);
-        });
-
         // Pre-collect active BoneSocketComponent targets and required socket bone names.
         thread_local std::unordered_set<entt::entity> protectedSocketTargets;
         thread_local std::unordered_map<entt::entity, std::vector<std::string>> socketBonesByTarget;
@@ -578,6 +568,42 @@ namespace {
             }
         }
 
+        // Gather eligible animator entities sorted deterministically by entity ID.
+        thread_local std::vector<entt::entity> allAnimators;
+        allAnimators.clear();
+        for (auto entityID : registry.view<AnimatorComponent>()) {
+            if (!IsEntityActive(registry, entityID, isRuntime)) {
+                if (auto* ccc = registry.try_get<CharacterControllerComponent>(entityID)) {
+                    ccc->PurgePendingRootMotion();
+                }
+                continue;
+            }
+            auto& ac = registry.get<AnimatorComponent>(entityID);
+            if (!liveStep || !ac.Playing || !ac.AnimatorInstance) {
+                if (auto* ccc = registry.try_get<CharacterControllerComponent>(entityID)) {
+                    ccc->PurgePendingRootMotion();
+                }
+                continue;
+            }
+            if (runtimeScene && runtimeScene->IsSimulationDormant(entityID) && ac.HasPresentationHistory) {
+                const auto* footIK = registry.try_get<FootIKComponent>(entityID);
+                const bool hasFootIK = footIK && footIK->Enabled && footIK->Config.Enabled;
+                const bool protectedDormant = ac.ApplyRootMotion || ac.RequiresPrePhysicsPose ||
+                    hasFootIK || protectedSocketTargets.contains(entityID);
+                if (!protectedDormant) {
+                    if (auto* ccc = registry.try_get<CharacterControllerComponent>(entityID)) {
+                        ccc->PurgePendingRootMotion();
+                    }
+                    ++ac.SkippedPoseEvalCount;
+                    continue;
+                }
+            }
+            allAnimators.push_back(entityID);
+        }
+        std::sort(allAnimators.begin(), allAnimators.end(), [](entt::entity a, entt::entity b) {
+            return static_cast<uint32_t>(a) < static_cast<uint32_t>(b);
+        });
+
         auto hashMix = [](uint64_t& h, uint64_t v) {
             h ^= v;
             h *= 1099511628211ull;
@@ -594,19 +620,7 @@ namespace {
         playableActors.reserve(allAnimators.size());
         playableEvalPose.reserve(allAnimators.size());
         for (entt::entity entityID : allAnimators) {
-            if (!IsEntityActive(registry, entityID, isRuntime)) {
-                if (auto* ccc = registry.try_get<CharacterControllerComponent>(entityID)) {
-                    ccc->PurgePendingRootMotion();
-                }
-                continue;
-            }
             auto& ac = registry.get<AnimatorComponent>(entityID);
-            if (!liveStep || !ac.Playing || !ac.AnimatorInstance) {
-                if (auto* ccc = registry.try_get<CharacterControllerComponent>(entityID)) {
-                    ccc->PurgePendingRootMotion();
-                }
-                continue;
-            }
 
             const auto skel = ac.AnimatorInstance->GetSkeleton();
             if (skel && skel->GetBoneCount() > 0) {
