@@ -10,6 +10,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <string>
 
 namespace Axle {
 
@@ -60,6 +61,9 @@ namespace Axle {
         // Borrowed for the duration of the current fixed tick.
         const FixedTickContext* GetActiveFixedTickContext() const;
         uint64_t GetLastCommittedTickId() const;
+        bool RegisterScheduledTask(const std::string& name, uint32_t intervalTicks,
+            uint32_t maxDeferralTicks, std::function<void(uint64_t)> callback);
+        bool CancelScheduledTask(const std::string& name);
 
         // Hierarchy Traversal & Relationship Helpers
         Entity GetParent() const { return m_Entity.GetParent(); }
