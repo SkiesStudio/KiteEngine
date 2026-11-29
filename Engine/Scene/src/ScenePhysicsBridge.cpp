@@ -16,6 +16,8 @@ namespace Axle {
         struct BodyEntityIndex {
             std::unordered_map<BodyID, entt::entity> Entities;
             std::unordered_map<entt::entity, BodyID> Bodies;
+            std::vector<BodyID> ActiveBodyScratch;
+            std::vector<BodyID> JustDeactivatedScratch;
 
             static void Unbind(entt::registry& registry, entt::entity entity) {
                 auto& index = registry.ctx().get<BodyEntityIndex>();
@@ -48,12 +50,23 @@ namespace Axle {
 
     void ScenePhysicsBridge::SynchronizeTransforms(SceneData& scene, PhysicsScene* physicsScene) {
         if (!physicsScene || !scene.CanMutate()) return;
+        InitializeBodyIndex(scene);
         auto& registry = scene.GetRegistry();
-        for (auto [entity, body] : registry.view<RigidBody3D>().each()) {
-            if (body.MotionType != BodyMotionType::Static && !body.RuntimeBodyID.IsInvalid() &&
-                !registry.all_of<CharacterControllerComponent>(entity) && physicsScene->IsBodyValid(body.RuntimeBodyID)) {
-                scene.MarkTransformDirty(entity);
-            }
+        auto& bodyIndex = registry.ctx().get<BodyEntityIndex>();
+        bodyIndex.JustDeactivatedScratch.clear();
+        physicsScene->DrainJustDeactivatedBodies(bodyIndex.JustDeactivatedScratch);
+        for (const auto bodyID : bodyIndex.JustDeactivatedScratch) {
+            const auto entity = FindEntityByBodyID(scene, bodyID);
+            if (entity && !registry.all_of<CharacterControllerComponent>(static_cast<entt::entity>(entity)))
+                scene.MarkTransformDirty(static_cast<entt::entity>(entity));
+        }
+        physicsScene->GetActiveBodyIDs(bodyIndex.ActiveBodyScratch);
+        for (const auto bodyID : bodyIndex.ActiveBodyScratch) {
+            const auto entity = FindEntityByBodyID(scene, bodyID);
+            if (!entity || registry.all_of<CharacterControllerComponent>(static_cast<entt::entity>(entity))) continue;
+            const auto* body = registry.try_get<RigidBody3D>(static_cast<entt::entity>(entity));
+            if (body && body->MotionType != BodyMotionType::Static)
+                scene.MarkTransformDirty(static_cast<entt::entity>(entity));
         }
         // Update each local body pose before propagating its world pose to children.
         scene.UpdateWorldTransformsWithLocalEdits([&](entt::entity entity, const glm::mat4& inherited) {
@@ -86,7 +99,7 @@ namespace Axle {
             const auto& rb = view.get<RigidBody3D>(entity);
             const auto& tc = view.get<TransformComponent>(entity);
 
-            if (!rb.RuntimeBodyID.IsInvalid() && physicsScene->IsBodyValid(rb.RuntimeBodyID)) {
+            if (!rb.RuntimeBodyID.IsInvalid() && physicsScene->IsBodyAlive(rb.RuntimeBodyID)) {
                 glm::vec3 offset(0.0f);
                 if (registry.all_of<CollisionShape3D>(entity)) {
                     offset = registry.get<CollisionShape3D>(entity).Offset;
@@ -142,7 +155,7 @@ namespace Axle {
         if (!registry.all_of<RigidBody3D, CollisionShape3D, TransformComponent>(entityID)) return;
 
         auto& rb = registry.get<RigidBody3D>(entityID);
-        if (!rb.RuntimeBodyID.IsInvalid() && physicsScene->IsBodyValid(rb.RuntimeBodyID)) return;
+        if (!rb.RuntimeBodyID.IsInvalid() && physicsScene->IsBodyAlive(rb.RuntimeBodyID)) return;
         const auto& shape = registry.get<CollisionShape3D>(entityID);
         const auto& tc = registry.get<TransformComponent>(entityID);
         const auto world = scene.RecomputeWorldTransform(entityID);

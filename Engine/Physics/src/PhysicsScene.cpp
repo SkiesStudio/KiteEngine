@@ -16,6 +16,7 @@
 #include <Jolt/Physics/Collision/TransformedShape.h>
 #include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Body/BodyLock.h>
 
 #include <thread>
 #include <algorithm>
@@ -44,6 +45,7 @@ namespace Axle {
                              settings.MaxContactConstraints, m_BPLayerInterface, m_ObjectVsBPFilter,
                              m_ObjectLayerFilter);
         m_PhysicsSystem.SetContactListener(&m_ContactCollector);
+        m_PhysicsSystem.SetBodyActivationListener(&m_ActivationListener);
 
         SetGravity(settings.Gravity);
 
@@ -57,6 +59,7 @@ namespace Axle {
             std::terminate();
         }
         m_PhysicsSystem.SetContactListener(nullptr);
+        m_PhysicsSystem.SetBodyActivationListener(nullptr);
         m_ContactCollector.Clear();
         if (m_JobSystem) {
             m_JobSystem->Shutdown();
@@ -382,7 +385,7 @@ namespace Axle {
     }
 
     void PhysicsScene::SetBodyInSimulation(BodyID bodyID, bool inSimulation, bool activate) {
-        if (bodyID.IsInvalid())
+        if (bodyID.IsInvalid() || !IsBodyAlive(bodyID))
             return;
         auto &bi = m_PhysicsSystem.GetBodyInterface();
         const bool isAdded = bi.IsAdded(bodyID);
@@ -413,39 +416,55 @@ namespace Axle {
         m_PhysicsSystem.OptimizeBroadPhase();
     }
 
-    bool PhysicsScene::IsBodyValid(BodyID bodyID) const {
+    bool PhysicsScene::IsBodyAlive(BodyID bodyID) const {
         if (bodyID.IsInvalid())
             return false;
+        JPH::BodyLockRead lock(m_PhysicsSystem.GetBodyLockInterface(), bodyID);
+        return lock.Succeeded();
+    }
+
+    bool PhysicsScene::IsBodyInSimulation(BodyID bodyID) const {
+        if (!IsBodyAlive(bodyID)) return false;
         return m_PhysicsSystem.GetBodyInterface().IsAdded(bodyID);
     }
 
+    void PhysicsScene::GetActiveBodyIDs(std::vector<BodyID>& outBodies) const {
+        m_ActiveBodyIDs.clear();
+        m_PhysicsSystem.GetActiveBodies(JPH::EBodyType::RigidBody, m_ActiveBodyIDs);
+        outBodies.assign(m_ActiveBodyIDs.begin(), m_ActiveBodyIDs.end());
+    }
+
+    void PhysicsScene::DrainJustDeactivatedBodies(std::vector<BodyID>& outBodies) {
+        m_ActivationListener.Drain(outBodies);
+    }
+
     glm::vec3 PhysicsScene::GetBodyPosition(BodyID bodyID) const {
-        if (!IsBodyValid(bodyID))
+        if (!IsBodyAlive(bodyID))
             return glm::vec3(0.0f);
         return ToGlm(m_PhysicsSystem.GetBodyInterface().GetPosition(bodyID));
     }
 
     glm::vec3 PhysicsScene::GetCenterOfMassPosition(BodyID bodyID) const {
-        if (!IsBodyValid(bodyID))
+        if (!IsBodyAlive(bodyID))
             return glm::vec3(0.0f);
         return ToGlm(m_PhysicsSystem.GetBodyInterface().GetCenterOfMassPosition(bodyID));
     }
 
     glm::quat PhysicsScene::GetBodyRotation(BodyID bodyID) const {
-        if (!IsBodyValid(bodyID))
+        if (!IsBodyAlive(bodyID))
             return glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
         return ToGlm(m_PhysicsSystem.GetBodyInterface().GetRotation(bodyID));
     }
 
     glm::mat4 PhysicsScene::GetBodyTransform(BodyID bodyID) const {
-        if (!IsBodyValid(bodyID))
+        if (!IsBodyAlive(bodyID))
             return glm::mat4(1.0f);
         return ToGlm(m_PhysicsSystem.GetBodyInterface().GetWorldTransform(bodyID));
     }
 
     void PhysicsScene::SetBodyPositionAndRotation(BodyID bodyID, const glm::vec3 &position,
                                                   const glm::quat &rotation, bool activate) {
-        if (!IsBodyValid(bodyID))
+        if (!IsBodyAlive(bodyID))
             return;
         auto &bi = m_PhysicsSystem.GetBodyInterface();
         bi.SetPositionAndRotation(bodyID, ToJolt(position), ToJolt(rotation),
@@ -453,19 +472,30 @@ namespace Axle {
     }
 
     glm::vec3 PhysicsScene::GetLinearVelocity(BodyID bodyID) const {
-        if (!IsBodyValid(bodyID))
+        if (!IsBodyAlive(bodyID))
             return glm::vec3(0.0f);
         return ToGlm(m_PhysicsSystem.GetBodyInterface().GetLinearVelocity(bodyID));
     }
 
     void PhysicsScene::SetLinearVelocity(BodyID bodyID, const glm::vec3 &velocity) {
-        if (!IsBodyValid(bodyID))
+        if (!IsBodyAlive(bodyID))
             return;
-        m_PhysicsSystem.GetBodyInterface().SetLinearVelocity(bodyID, ToJolt(velocity));
+        auto &bi = m_PhysicsSystem.GetBodyInterface();
+        if (bi.IsAdded(bodyID)) {
+            bi.SetLinearVelocity(bodyID, ToJolt(velocity));
+            return;
+        }
+
+        // A detached body has no broad-phase entry, so Jolt's BodyInterface
+        // activation path cannot be used. Mutate its motion properties while
+        // holding the body lock and defer activation until AddBody.
+        JPH::BodyLockWrite lock(m_PhysicsSystem.GetBodyLockInterface(), bodyID);
+        if (lock.Succeeded() && !lock.GetBody().IsStatic())
+            lock.GetBody().SetLinearVelocityClamped(ToJolt(velocity));
     }
 
     bool PhysicsScene::IsActive(BodyID bodyID) const {
-        if (!IsBodyValid(bodyID))
+        if (!IsBodyAlive(bodyID))
             return false;
         return m_PhysicsSystem.GetBodyInterface().IsActive(bodyID);
     }

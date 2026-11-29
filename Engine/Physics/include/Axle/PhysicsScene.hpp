@@ -9,6 +9,7 @@
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/Body/BodyID.h>
+#include <Jolt/Physics/Body/BodyActivationListener.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Axle/JobSystemEnkiTS.hpp>
 
@@ -16,6 +17,8 @@
 #include <glm/gtc/quaternion.hpp>
 #include <memory>
 #include <span>
+#include <mutex>
+#include <vector>
 
 namespace JPH {
     class DebugRenderer;
@@ -157,9 +160,12 @@ namespace Axle {
         glm::vec3 GetLinearVelocity(BodyID bodyID) const;
         void SetLinearVelocity(BodyID bodyID, const glm::vec3& velocity);
 
-        bool IsBodyValid(BodyID bodyID) const;
-        bool IsBodyInSimulation(BodyID bodyID) const { return IsBodyValid(bodyID); }
+        bool IsBodyAlive(BodyID bodyID) const;
+        bool IsBodyValid(BodyID bodyID) const { return IsBodyInSimulation(bodyID); }
+        bool IsBodyInSimulation(BodyID bodyID) const;
         void SetBodyInSimulation(BodyID bodyID, bool inSimulation, bool activate = true);
+        void GetActiveBodyIDs(std::vector<BodyID>& outBodies) const;
+        void DrainJustDeactivatedBodies(std::vector<BodyID>& outBodies);
         void SetBodyLayer(BodyID bodyID, u8 layerIndex, bool isDynamic);
         void SetLayerCollisionMatrix(const LayerCollisionMatrix& matrix);
         const LayerCollisionMatrix& GetLayerCollisionMatrix() const { return m_LayerMatrix; }
@@ -218,6 +224,23 @@ namespace Axle {
         const JPH::TempAllocator* GetTempAllocator() const { return m_TempAllocator.get(); }
 
     private:
+        class ActivationListener final : public JPH::BodyActivationListener {
+        public:
+            void OnBodyActivated(const JPH::BodyID&, JPH::uint64) override {}
+            void OnBodyDeactivated(const JPH::BodyID& bodyID, JPH::uint64) override {
+                std::lock_guard<std::mutex> lock(Mutex);
+                JustDeactivated.push_back(bodyID);
+            }
+            void Drain(std::vector<BodyID>& output) {
+                std::lock_guard<std::mutex> lock(Mutex);
+                output.insert(output.end(), JustDeactivated.begin(), JustDeactivated.end());
+                JustDeactivated.clear();
+            }
+        private:
+            std::mutex Mutex;
+            std::vector<BodyID> JustDeactivated;
+        };
+
         PhysicsSettings m_Settings;
 
         // Jolt physics memory & unified job system
@@ -233,6 +256,8 @@ namespace Axle {
 
         // Main Physics System
         JPH::PhysicsSystem m_PhysicsSystem;
+        ActivationListener m_ActivationListener;
+        mutable JPH::BodyIDVector m_ActiveBodyIDs;
     };
 
 }

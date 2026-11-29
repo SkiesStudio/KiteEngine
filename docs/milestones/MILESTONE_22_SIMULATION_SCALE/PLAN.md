@@ -123,6 +123,16 @@ runs at full rate by default.
   Release shared runtime gates passed, with architecture checks green. Local
   logs: `build/m22-c11-Debug-final2-test.log` and
   `build/m22-c11-Release-final3-test.log`.
+- **M22-C1.2:** Jolt body lifetime now distinguishes allocated bodies from
+  bodies currently in the broad phase. Detached bodies accept restored poses
+  and velocities before `AddBody`, while an activation listener publishes
+  just-deactivated body IDs. Scene physics synchronization marks active bodies
+  and just-slept bodies through the O(1) body index, skipping sleeping and
+  static bodies on the steady-state path. Debug and Release shared runtime
+  gates, CTest checks, and architecture validation passed. Local logs:
+  `build/m22-c12-Debug-commit-ctest.log`,
+  `build/m22-c12-Release-commit-ctest.log`, and
+  `build/m22-c12-architecture-commit.log`.
 
 ## 3. Checklist (Phase 51, formerly OPT-15)
 

@@ -736,6 +736,36 @@ namespace {
         std::cout << "[PASS] TestDormantWakeProtocol" << std::endl;
     }
 
+    void TestPhysicsBodyLifetimeAndSleepPublication() {
+        using namespace Axle;
+        std::cout << "[RUN] TestPhysicsBodyLifetimeAndSleepPublication..." << std::endl;
+        PhysicsScene physics;
+        const auto body = physics.CreateBox({glm::vec3(0), glm::vec3(0.5f), glm::quat(1, 0, 0, 0),
+            true, 0.5f, 0.0f, true, 1.0f, 0, false});
+        assert(physics.IsBodyAlive(body) && !physics.IsBodyInSimulation(body));
+        physics.SetBodyPositionAndRotation(body, {4.0f, 2.0f, -3.0f}, glm::quat(1, 0, 0, 0), false);
+        physics.SetLinearVelocity(body, {1.0f, 0.0f, 0.0f});
+        assert(physics.GetBodyPosition(body).x == 4.0f && physics.GetLinearVelocity(body).x == 1.0f);
+        physics.SetBodyInSimulation(body, true, true);
+        assert(physics.IsBodyAlive(body) && physics.IsBodyInSimulation(body));
+        std::vector<BodyID> activeBodies;
+        physics.GetActiveBodyIDs(activeBodies);
+        assert(std::find(activeBodies.begin(), activeBodies.end(), body) != activeBodies.end());
+        assert(physics.GetBodyPosition(body).x == 4.0f);
+        physics.DeactivateBody(body);
+        activeBodies.clear();
+        physics.GetActiveBodyIDs(activeBodies);
+        assert(std::find(activeBodies.begin(), activeBodies.end(), body) == activeBodies.end());
+        std::vector<BodyID> deactivated;
+        physics.DrainJustDeactivatedBodies(deactivated);
+        assert(std::find(deactivated.begin(), deactivated.end(), body) != deactivated.end());
+        physics.SetBodyInSimulation(body, false);
+        assert(physics.IsBodyAlive(body) && !physics.IsBodyInSimulation(body));
+        physics.DestroyBody(body);
+        assert(!physics.IsBodyAlive(body));
+        std::cout << "[PASS] TestPhysicsBodyLifetimeAndSleepPublication" << std::endl;
+    }
+
     void CaptureSimulationPhaseBaseline() {
         constexpr float dt = 1.0f / 60.0f;
         constexpr size_t bodyCount = 64;
@@ -810,6 +840,7 @@ int main(int argc, char** argv) {
     TestDeterministicScheduledTasks();
     TestPilotAIScaling();
     TestDormantWakeProtocol();
+    TestPhysicsBodyLifetimeAndSleepPublication();
     TestCallbackInvocationCounts();
     TestSameTickControlsAndPostStepPoses();
     TestScriptABIVersionValidationAndRejection();
