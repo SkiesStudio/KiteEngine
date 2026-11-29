@@ -110,6 +110,12 @@ runs at full rate by default.
   barriers purge callbacks before script instances or modules are released.
   Debug and Release shared runtime gates passed, with architecture checks
   green. Local logs: `build/m22-b23-{Debug,Release}-retry-test.log`.
+- **M22-B2.4:** The pilot AI fixture holds eight active scheduled tasks while
+  total entity counts grow from 500 to 5,000 and 10,000. Release p50 fixed
+  step samples were 4.7, 4.7, and 4.9 µs. Candidate counts, dispatch hashes,
+  lateness bounds, and zero audit scans match across runs. Debug and Release
+  shared runtime gates passed, with architecture checks green. Local logs:
+  `build/m22-b24-{Debug,Release}-last-test.log`.
 
 ## 3. Checklist (Phase 51, formerly OPT-15)
 

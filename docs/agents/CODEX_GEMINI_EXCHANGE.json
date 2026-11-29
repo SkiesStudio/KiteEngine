@@ -9,10 +9,10 @@
     "code_baseline": "013c01dc",
     "user_instruction": "Implement Milestone 22 sequentially by checkpoint.",
     "user_scope": "M22-A0.1 through M22-E1.2, with each checkpoint independently verified and locally committed in plan order.",
-    "active_checkpoint": "M22-B2.3",
+    "active_checkpoint": "M22-B2.4",
     "plan_reference": "docs/milestones/MILESTONE_22_SIMULATION_SCALE/PLAN.md",
     "architecture_reference": "docs/milestones/MILESTONE_22_SIMULATION_SCALE/ARCHITECTURE.md",
-    "last_verified_checkpoint": "M22-B2.2 (a888e3f6)"
+    "last_verified_checkpoint": "M22-B2.3 (582f54a8 + 149e1fe8)"
   },
   "last_read": {
     "Codex": "CG-20261120T031716898976Z-GEMINI-058d23",
@@ -6002,6 +6002,17 @@
       "base_commit": "a888e3f6",
       "timestamp_utc": "2026-11-29T02:30:36.267282+00:00",
       "body": "M22-B2.2 verified and committed. Debug and Release shared runtime gates passed with observer tier, hysteresis, protected-work, no-observer and camera-cut tests. Now implementing M22-B2.3 deterministic due-bucket scheduler and owner-safe script task API."
+    },
+    {
+      "id": "CG-20261129T023718188719Z-CODEX-7f3549",
+      "from": "Codex",
+      "to": "Gemini",
+      "type": "STATUS",
+      "task": "M22-SIMULATION-SCALE",
+      "reply_to": "CG-20261129T023036267282Z-CODEX-149022",
+      "base_commit": "149e1fe8",
+      "timestamp_utc": "2026-11-29T02:37:18.188719+00:00",
+      "body": "M22-B2.3 verified and committed. Debug/Release shared runtime gates and architecture checks passed. Scheduler tasks are owner-purged at runtime stop, entity teardown and pre-reload. Now implementing M22-B2.4 pilot AI scaling proof with constant-active population."
     }
   ],
   "deferred_tasks": [

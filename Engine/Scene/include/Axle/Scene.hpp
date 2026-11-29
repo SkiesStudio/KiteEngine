@@ -31,6 +31,7 @@ namespace Axle {
     class SceneSignificance;
     class SceneScheduler;
     struct SimulationDecision;
+    struct SimulationSignificanceStats;
     struct DirectionalLightComponent;
     struct SkyboxComponent;
 
@@ -207,6 +208,7 @@ namespace Axle {
         // Spatial membership published at scene start and completed fixed ticks.
         const SceneSpatialGrid& GetSpatialGrid() const { return *m_SpatialGrid; }
         SimulationDecision GetSimulationDecision(entt::entity entity) const;
+        SimulationSignificanceStats GetSimulationSignificanceStats() const;
         SceneScheduler& GetScheduler() { return *m_Scheduler; }
         const SceneScheduler& GetScheduler() const { return *m_Scheduler; }
 

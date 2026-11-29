@@ -234,6 +234,10 @@ namespace Axle {
         return m_Significance ? m_Significance->GetCommittedDecision(entity) : SimulationDecision{};
     }
 
+    SimulationSignificanceStats Scene::GetSimulationSignificanceStats() const {
+        return m_Significance ? m_Significance->GetStats() : SimulationSignificanceStats{};
+    }
+
     Entity Scene::FindEntityByBodyID(BodyID bodyID) {
         return ScenePhysicsBridge::FindEntityByBodyID(*this, bodyID);
     }
