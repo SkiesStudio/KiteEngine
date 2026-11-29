@@ -2,6 +2,7 @@ add_library(AxleCookerLib STATIC
     src/AssetLinter.cpp
     src/CookGraphBuilder.cpp
     src/DerivedCacheStore.cpp
+    src/GeometryCooker.cpp
     src/ProjectCooker.cpp
     src/ShaderPrewarmer.cpp
     src/TextureCooker.cpp

@@ -13,6 +13,7 @@ add_library(AxleAsset STATIC
     src/TextureDescriptor.cpp
     src/ImageSource.cpp
     src/TerrainAsset.cpp
+    src/StaticMeshLODBuilder.cpp
     ${CMAKE_SOURCE_DIR}/ThirdParty/ufbx/ufbx.c
 )
 add_library(Axle::Asset ALIAS AxleAsset)
@@ -26,6 +27,8 @@ target_include_directories(AxleAsset PUBLIC
 target_link_libraries(AxleAsset
     PUBLIC
         Axle::Core
+    PRIVATE
+        AxleMeshOptimizer
 )
 
 set_source_files_properties(${CMAKE_SOURCE_DIR}/ThirdParty/ufbx/ufbx.c PROPERTIES SKIP_PRECOMPILE_HEADERS ON)

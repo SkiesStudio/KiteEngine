@@ -125,7 +125,8 @@
       "Axle::Core"
     ],
     "Asset": [
-      "Axle::Core"
+      "Axle::Core",
+      "AxleMeshOptimizer"
     ],
     "Physics": [
       "Axle::Core",
@@ -306,7 +307,8 @@
       "Axle::PluginRuntime",
       "Axle::PluginServices",
       "AxleBCnEncode",
-      "Axle::MaterialGraphCompiler"
+      "Axle::MaterialGraphCompiler",
+      "AxleMeshOptimizer"
     ],
     "AxleCooker": [
       "Axle::Cooker",

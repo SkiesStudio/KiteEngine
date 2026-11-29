@@ -1992,6 +1992,15 @@ list(APPEND AXLE_TEST_TARGETS AxleCookerFaultAndDeterminismTests)
 add_test(NAME CookerFaultAndDeterminismTests COMMAND $<TARGET_FILE:AxleCookerFaultAndDeterminismTests>)
 set_tests_properties(CookerFaultAndDeterminismTests PROPERTIES LABELS "cooker;fault;determinism;cpu" RUN_SERIAL TRUE TIMEOUT 240)
 
+add_executable(AxleStaticMeshLODTests EXCLUDE_FROM_ALL src/Test_StaticMeshLODUnit.cpp)
+target_link_libraries(AxleStaticMeshLODTests PRIVATE Axle::Core Axle::Asset Axle::Cooker)
+if(MSVC)
+    target_compile_options(AxleStaticMeshLODTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleStaticMeshLODTests)
+add_test(NAME StaticMeshLODUnitTests COMMAND $<TARGET_FILE:AxleStaticMeshLODTests>)
+set_tests_properties(StaticMeshLODUnitTests PROPERTIES LABELS "asset;cooker;cpu;m23" TIMEOUT 60)
+
 list(REMOVE_DUPLICATES AXLE_TEST_TARGETS)
 add_custom_target(AxleAllTests DEPENDS ${AXLE_TEST_TARGETS} AxleRHIFoundationTests AxleRHIResourceTests AxleRHIResourceViewTests AxleRHIErrorTests AxleRHIIndirectTests AxleRenderServiceTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleArchitectureStressTests)
 
