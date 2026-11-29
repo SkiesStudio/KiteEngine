@@ -423,7 +423,8 @@ namespace Axle {
             }
         }
 
-        if (childHC.Parent != parentID) {
+        const bool parentChanged = (childHC.Parent != parentID);
+        if (parentChanged) {
             MarkHierarchyDirty();
             ++m_SceneGeneration;
             ++m_EffectiveTransformRevision;
@@ -461,6 +462,7 @@ namespace Axle {
         }
 
         RecomputeWorldTransform(childID);
+        if (parentChanged) OnEntityHierarchyChanged(childID);
         if (m_Registry.valid(childID) && m_Registry.all_of<IDComponent>(childID)) {
             PropagateEntityState(m_Registry.get<IDComponent>(childID).ID);
         }

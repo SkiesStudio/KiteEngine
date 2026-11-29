@@ -10,6 +10,7 @@
 #include <Axle/SceneSpatialGrid.hpp>
 #include <Axle/SceneSignificance.hpp>
 #include <Axle/SceneScheduler.hpp>
+#include <Axle/SceneExtraction.hpp>
 #include <Axle/SimulationDriver.hpp>
 #include <Axle/ScriptableEntity.hpp>
 #include <Axle/ScriptRegistry.hpp>
@@ -1140,6 +1141,153 @@ namespace {
         std::cout << "[PASS] TestDormantPhysicsDetachmentImpulsesAndMassWake" << std::endl;
     }
 
+    void TestSparsePresentationInterpolation() {
+        using namespace Axle;
+        std::cout << "[RUN] TestSparsePresentationInterpolation..." << std::endl;
+
+        Scene scene;
+        for (int i = 0; i < 16; ++i) {
+            auto prop = scene.CreateEntity("StaticProp");
+            scene.SetLocalTransform(prop, {float(i) * 5.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
+        }
+
+        auto mover = scene.CreateEntity("Mover");
+        scene.SetLocalTransform(mover, {0.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1.0f));
+
+        auto child = scene.CreateEntity("AttachedChild");
+        child.SetParent(mover, false);
+        scene.SetLocalTransform(child, {0.0f, 2.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1.0f));
+        child.AddComponent<MeshInstance3D>().AssetPath = "builtin:cube";
+
+        auto sparseMover = scene.CreateEntity("SparseMover");
+        scene.SetLocalTransform(sparseMover, {0.0f, 0.0f, 5.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1.0f));
+
+        auto orphanPivot = scene.CreateEntity("OrphanPivot");
+        scene.SetLocalTransform(orphanPivot, {50.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1.0f));
+
+        auto dormantProp = scene.CreateEntity("DormantProp");
+        scene.SetLocalTransform(dormantProp, {500.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1.0f));
+        auto& dpPol = dormantProp.AddComponent<SimulationPolicyComponent>();
+        dpPol.OptIn = true;
+        dpPol.AllowDormancy = true;
+
+        auto obs = scene.CreateEntity("Obs");
+        auto& obsPol = obs.AddComponent<SimulationPolicyComponent>();
+        obsPol.OptIn = true;
+        obsPol.InterestPoint = true;
+        obsPol.PinnedFullRate = true;
+
+        scene.OnRuntimeStart();
+        // Initial static placement allocates zero sparse history entries.
+        assert(scene.GetTransformHistoryCount() == 0);
+
+        constexpr float dt = 1.0f / 60.0f;
+        const glm::quat q0(1.0f, 0.0f, 0.0f, 0.0f);
+        // Flip quaternion sign on target to explicitly exercise shortest-path slerp.
+        const glm::quat q1 = -glm::angleAxis(glm::half_pi<float>(), glm::vec3(0.0f, 1.0f, 0.0f));
+
+        // Tick 1: first move establishes current sample (no previous pair yet).
+        scene.SetLocalTransform(mover, {10.0f, 0.0f, 0.0f}, q0, glm::vec3(1.0f));
+        scene.SetLocalTransform(sparseMover, {8.0f, 0.0f, 5.0f}, q0, glm::vec3(1.0f));
+        scene.ExecuteFixedTick(dt);
+        // Static props still pay zero history memory.
+        assert(scene.GetTransformHistoryCount() <= 3);
+
+        // Tick 2: second move creates [tick1, tick2] pair with translation, rotation (flipped sign), and scale.
+        scene.SetLocalTransform(mover, {20.0f, 0.0f, 0.0f}, q1, glm::vec3(2.0f));
+        scene.ExecuteFixedTick(dt);
+
+        const glm::mat4 authWorldBefore = scene.GetWorldTransform(mover);
+        glm::mat4 sampled0(1.0f), sampled25(1.0f), sampled50(1.0f), sampled100(1.0f);
+        assert(scene.SamplePresentationWorldTransform(mover, 0.0f, sampled0));
+        assert(scene.SamplePresentationWorldTransform(mover, 0.25f, sampled25));
+        assert(scene.SamplePresentationWorldTransform(mover, 0.5f, sampled50));
+        assert(scene.SamplePresentationWorldTransform(mover, 1.0f, sampled100));
+        assert(std::abs(sampled0[3].x - 10.0f) < 1e-4f);
+        assert(std::abs(sampled25[3].x - 12.5f) < 1e-4f);
+        assert(std::abs(sampled50[3].x - 15.0f) < 1e-4f);
+        assert(std::abs(sampled100[3].x - 20.0f) < 1e-4f);
+        // Scale interpolated cleanly at alpha=0.5 -> ~1.5.
+        assert(std::abs(glm::length(glm::vec3(sampled50[0])) - 1.5f) < 1e-3f);
+        // Authoritative ECS transform must never be mutated by sampling/extraction.
+        assert(scene.GetWorldTransform(mover) == authWorldBefore);
+
+        // ExtractRenderWorld preserves child attachment interpolation and leaves authoritative ECS intact.
+        SceneExtractionOptions extOpts;
+        extOpts.UpdateTransforms = false;
+        extOpts.PresentationAlphaOverride = 0.5f;
+        const RenderWorld rw = ExtractRenderWorld(scene, extOpts);
+        bool foundChildMesh = false;
+        for (const auto& mesh : rw.Meshes) {
+            if (mesh.EntityID == static_cast<uint32_t>(static_cast<entt::entity>(child))) {
+                foundChildMesh = true;
+                assert(std::abs(mesh.WorldTransform[3].x - 15.0f) < 1e-3f);
+                assert(std::abs(mesh.WorldTransform[3].y - 3.0f) < 1e-3f);
+            }
+        }
+        assert(foundChildMesh);
+        assert(scene.GetWorldTransform(mover) == authWorldBefore);
+
+        // Teleport discontinuity: snaps cleanly without interpolating across the jump.
+        scene.SetLocalTransform(mover, {200.0f, 0.0f, 0.0f}, q0, glm::vec3(1.0f));
+        scene.NotifyTransformDiscontinuity(mover);
+        scene.ExecuteFixedTick(dt);
+        glm::mat4 postTeleport(1.0f);
+        assert(scene.SamplePresentationWorldTransform(mover, 0.25f, postTeleport));
+        assert(std::abs(postTeleport[3].x - 200.0f) < 1e-4f);
+
+        // Reparent discontinuity: snaps cleanly when parent changes.
+        scene.SetLocalTransform(mover, {210.0f, 0.0f, 0.0f}, q0, glm::vec3(1.0f));
+        scene.ExecuteFixedTick(dt);
+        child.SetParent(orphanPivot, false);
+        scene.ExecuteFixedTick(dt);
+        glm::mat4 postReparent(1.0f);
+        assert(scene.SamplePresentationWorldTransform(child, 0.5f, postReparent));
+        assert(std::abs(postReparent[3].x - 50.0f) < 1e-3f);
+
+        // Sparse 4-tick cadence: interpolate smoothly across multi-tick delay bracket without stalling.
+        for (int t = 0; t < 3; ++t) scene.ExecuteFixedTick(dt);
+        scene.SetLocalTransform(sparseMover, {40.0f, 0.0f, 5.0f}, q0, glm::vec3(1.0f));
+        scene.ExecuteFixedTick(dt); // Commit second sparse sample (span == 4 ticks).
+        glm::mat4 sparseA(1.0f), sparseB(1.0f), sparseC(1.0f);
+        assert(scene.SamplePresentationWorldTransform(sparseMover, 0.5f, sparseA));
+        scene.ExecuteFixedTick(dt);
+        assert(scene.SamplePresentationWorldTransform(sparseMover, 0.5f, sparseB));
+        scene.ExecuteFixedTick(dt);
+        assert(scene.SamplePresentationWorldTransform(sparseMover, 0.5f, sparseC));
+        assert(sparseA[3].x < sparseB[3].x && sparseB[3].x < sparseC[3].x);
+
+        // Cadence discontinuity jump (span changes 4 -> 1): snaps cleanly on the mismatch step.
+        scene.SetLocalTransform(sparseMover, {80.0f, 0.0f, 5.0f}, q0, glm::vec3(1.0f));
+        scene.ExecuteFixedTick(dt);
+        glm::mat4 cadenceJump(1.0f);
+        assert(scene.SamplePresentationWorldTransform(sparseMover, 0.5f, cadenceJump));
+        assert(std::abs(cadenceJump[3].x - 80.0f) < 1e-4f);
+
+        // Dormancy wake resets interpolation pair so waking does not blend from stale pre-sleep pose.
+        scene.ExecuteFixedTick(dt);
+        assert(scene.IsSimulationDormant(static_cast<entt::entity>(dormantProp)));
+        scene.SetLocalTransform(dormantProp, {510.0f, 0.0f, 0.0f}, q0, glm::vec3(1.0f));
+        scene.RequestSimulationWake(dormantProp);
+        scene.ExecuteFixedTick(dt);
+        glm::mat4 wakeSample(1.0f);
+        if (scene.SamplePresentationWorldTransform(dormantProp, 0.25f, wakeSample)) {
+            assert(std::abs(wakeSample[3].x - 510.0f) < 1e-4f);
+        }
+
+        // Fixed-dt discontinuity (2 * dt) bumps epoch and snaps interpolation.
+        scene.SetLocalTransform(sparseMover, {90.0f, 0.0f, 5.0f}, q0, glm::vec3(1.0f));
+        scene.ExecuteFixedTick(dt);
+        scene.SetLocalTransform(sparseMover, {120.0f, 0.0f, 5.0f}, q0, glm::vec3(1.0f));
+        scene.ExecuteFixedTick(2.0f * dt);
+        glm::mat4 dtJump(1.0f);
+        assert(scene.SamplePresentationWorldTransform(sparseMover, 0.25f, dtJump));
+        assert(std::abs(dtJump[3].x - 120.0f) < 1e-4f);
+
+        scene.OnRuntimeStop();
+        std::cout << "[PASS] TestSparsePresentationInterpolation" << std::endl;
+    }
+
     void CaptureSimulationPhaseBaseline() {
         constexpr float dt = 1.0f / 60.0f;
         constexpr size_t bodyCount = 64;
@@ -1221,6 +1369,7 @@ int main(int argc, char** argv) {
     TestDormantWakeProtocol();
     TestPhysicsBodyLifetimeAndSleepPublication();
     TestDormantPhysicsDetachmentImpulsesAndMassWake();
+    TestSparsePresentationInterpolation();
     TestCallbackInvocationCounts();
     TestSameTickControlsAndPostStepPoses();
     TestScriptABIVersionValidationAndRejection();

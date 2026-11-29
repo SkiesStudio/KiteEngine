@@ -140,6 +140,7 @@ add_library(AxleScene STATIC
     src/SceneSpatialGrid.cpp
     src/SceneSignificance.cpp
     src/SceneScheduler.cpp
+    src/SceneInterpolation.cpp
 )
 add_library(Axle::Scene ALIAS AxleScene)
 

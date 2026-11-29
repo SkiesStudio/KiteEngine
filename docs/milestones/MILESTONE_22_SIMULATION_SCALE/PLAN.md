@@ -134,6 +134,12 @@ runs at full rate by default.
   queued linear impulses cleared on `DestroyBody` and applied once pre-step,
   synthetic `Exit` / re-`Enter` contact transitions across dormancy, `PhysicsSyncStats`,
   and the 250-body mass-wake spike fixture passed in Debug and Release.
+- **M22-D1.1:** `SceneTransformHistory` maintains sparse tick-stamped TRS pairs
+  exclusively for entities moving during fixed ticks (zero bytes on static props).
+  `SceneExtraction` evaluates linear translation/scale, shortest-path quaternion
+  slerp, parent-attachment composition, and bounded multi-tick delay brackets
+  without mutating authoritative ECS transforms, and snaps cleanly across
+  teleports, reparenting, dormancy wakes, cadence jumps, and `FixedDt` changes.
 
 ## 3. Checklist (Phase 51, formerly OPT-15)
 
@@ -247,7 +253,7 @@ checkpoints in §4.
   transitions, and dormant entities contribute zero scheduled callbacks while
   grid/wake maintenance costs are reported separately.
 
-- [ ] **C22-06 — Sparse Transform Interpolation (`M22-D1.1`).**
+- [x] **C22-06 — Sparse Transform Interpolation (`M22-D1.1`).**
   Record tick-stamped previous/current presentation samples and continuity epochs
   in a **sparse Scene-owned side-table or opt-in component** (avoiding
   `TransformComponent` size bloat on static entities). Evaluate timeline

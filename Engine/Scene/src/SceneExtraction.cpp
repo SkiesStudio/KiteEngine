@@ -1143,20 +1143,23 @@ namespace Axle {
         }
 
         // 6. Mesh instances extraction
-        auto resolvePresentationEntityWorld = [&](entt::entity e) -> glm::mat4 {
+        auto hasInterpolatedRigAncestor = [&](entt::entity e) -> bool {
+            entt::entity cur = e;
+            for (int depth = 0; depth < 64 && registry.valid(cur); ++depth) {
+                const auto* hc = registry.try_get<HierarchyComponent>(cur);
+                if (!hc || hc->Parent == entt::null || !registry.valid(hc->Parent)) break;
+                cur = hc->Parent;
+                if (const auto* bsc = registry.try_get<BoneSocketComponent>(cur); bsc && bsc->Enabled) return true;
+                if (const auto* ac = registry.try_get<AnimatorComponent>(cur); ac && ac->AnimatorInstance) return true;
+            }
+            return false;
+        };
+        auto resolvePresentationEntityWorldImpl = [&](auto& self, entt::entity e, int depth) -> glm::mat4 {
+            if (!registry.valid(e) || depth > 64) return scene.GetWorldTransform(e);
             if (const auto* bsc = registry.try_get<BoneSocketComponent>(e); bsc && bsc->Enabled) {
                 glm::mat4 socketWorld(1.0f);
                 if (SceneAnimationSystem::ResolvePresentationSocketTransform(scene, e, presentationAlpha, socketWorld)) {
                     return socketWorld;
-                }
-            }
-            if (const auto* hc = registry.try_get<HierarchyComponent>(e);
-                hc && hc->Parent != entt::null && registry.valid(hc->Parent) && registry.all_of<TransformComponent>(e)) {
-                if (const auto* parentSocket = registry.try_get<BoneSocketComponent>(hc->Parent); parentSocket && parentSocket->Enabled) {
-                    glm::mat4 parentWorld(1.0f);
-                    if (SceneAnimationSystem::ResolvePresentationSocketTransform(scene, hc->Parent, presentationAlpha, parentWorld)) {
-                        return InheritedParentTransform(parentWorld, *hc) * registry.get<TransformComponent>(e).GetTransform();
-                    }
                 }
             }
             if (const auto* ac = registry.try_get<AnimatorComponent>(e); ac && ac->AnimatorInstance) {
@@ -1167,7 +1170,21 @@ namespace Axle {
                     return interpWorld;
                 }
             }
+            if (!hasInterpolatedRigAncestor(e)) {
+                glm::mat4 sampledWorld(1.0f);
+                if (scene.SamplePresentationWorldTransform(e, presentationAlpha, sampledWorld)) {
+                    return sampledWorld;
+                }
+            }
+            if (const auto* hc = registry.try_get<HierarchyComponent>(e);
+                hc && hc->Parent != entt::null && registry.valid(hc->Parent) && registry.all_of<TransformComponent>(e)) {
+                const glm::mat4 parentWorld = self(self, hc->Parent, depth + 1);
+                return InheritedParentTransform(parentWorld, *hc) * registry.get<TransformComponent>(e).GetTransform();
+            }
             return scene.GetWorldTransform(e);
+        };
+        auto resolvePresentationEntityWorld = [&](entt::entity e) -> glm::mat4 {
+            return resolvePresentationEntityWorldImpl(resolvePresentationEntityWorldImpl, e, 0);
         };
 
         auto meshView = registry.view<TransformComponent, MeshInstance3D>();

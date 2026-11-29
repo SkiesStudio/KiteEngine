@@ -2,6 +2,7 @@
 #include <Axle/SceneSpatialGrid.hpp>
 #include <Axle/SceneSignificance.hpp>
 #include <Axle/SceneScheduler.hpp>
+#include <Axle/SceneInterpolation.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/PhysicsComponents.hpp>
@@ -54,7 +55,8 @@ namespace Axle {
           m_VFXSystem(std::make_unique<SceneVFXSystem>()),
           m_SpatialGrid(std::make_unique<SceneSpatialGrid>()),
           m_Significance(std::make_unique<SceneSignificance>(*this)),
-          m_Scheduler(std::make_unique<SceneScheduler>(*this)) {
+          m_Scheduler(std::make_unique<SceneScheduler>(*this)),
+          m_TransformHistory(std::make_unique<SceneTransformHistory>()) {
         ScenePhysicsBridge::InitializeBodyIndex(*this);
         EnableWorldTransformChangeTracking();
         m_Registry.on_construct<TransformComponent>().connect<&Scene::QueueSpatialEntity>(*this);
@@ -206,8 +208,10 @@ namespace Axle {
         ClearData();
         m_SpatialGrid->Clear();
         m_PendingSpatialEntities.clear();
+        m_TickMovedEntities.clear();
         m_DormantEntities.clear();
         m_PendingPhysicsAttachRetry.clear();
+        if (m_TransformHistory) m_TransformHistory->Clear();
         if (m_Significance) m_Significance->ResetSession();
     }
 
@@ -217,8 +221,10 @@ namespace Axle {
 
     void Scene::RemoveSpatialEntity(entt::registry&, entt::entity entity) {
         m_PendingSpatialEntities.remove(entity);
+        m_TickMovedEntities.remove(entity);
         m_DormantEntities.remove(entity);
         m_PendingPhysicsAttachRetry.remove(entity);
+        if (m_TransformHistory) m_TransformHistory->Remove(entity);
         if (m_Significance) m_Significance->ForgetEntity(entity);
         m_SpatialGrid->Remove(entity);
     }
@@ -230,6 +236,7 @@ namespace Axle {
             const auto position = glm::vec3(transform.WorldMatrix[3]);
             m_SpatialGrid->Upsert({entity, identity.ID, position, {position, position}});
             if (m_Significance) m_Significance->MarkEntityChanged(entity);
+            if (m_ActiveFixedTick && !m_TickMovedEntities.contains(entity)) m_TickMovedEntities.push(entity);
         };
         for (auto entity : m_PendingSpatialEntities) publish(entity);
         m_PendingSpatialEntities.clear();
@@ -253,6 +260,9 @@ namespace Axle {
             if (!wasDormant) m_DormantEntities.push(entity);
         } else {
             m_DormantEntities.remove(entity);
+        }
+        if (dormant != wasDormant && m_TransformHistory) {
+            m_TransformHistory->NotifyEntityDiscontinuity(entity);
         }
         if (m_RuntimePhysicsScene &&
             m_Registry.all_of<SimulationPolicyComponent, RigidBody3D>(entity) &&
@@ -316,6 +326,28 @@ namespace Axle {
 
     PhysicsSyncStats Scene::GetPhysicsSyncStats() const {
         return ScenePhysicsBridge::GetLastSyncStats(*this);
+    }
+
+    void Scene::NotifyTransformDiscontinuity(entt::entity entity) {
+        if (m_TransformHistory) m_TransformHistory->NotifyEntityDiscontinuity(entity);
+        if (m_Registry.valid(entity)) {
+            if (auto* animator = m_Registry.try_get<AnimatorComponent>(entity)) {
+                animator->NotifyTeleportDiscontinuity();
+            }
+        }
+    }
+
+    bool Scene::SamplePresentationWorldTransform(entt::entity entity,
+                                                 float alpha,
+                                                 glm::mat4& outWorld,
+                                                 glm::mat4* outPrevWorld) const {
+        if (!m_TransformHistory || !m_Registry.valid(entity)) return false;
+        return m_TransformHistory->SampleWorldTransform(
+            entity, m_LastCommittedTickId, m_DiscontinuityEpoch, alpha, outWorld, outPrevWorld);
+    }
+
+    size_t Scene::GetTransformHistoryCount() const {
+        return m_TransformHistory ? m_TransformHistory->GetTrackedEntityCount() : 0;
     }
 
     Entity Scene::FindEntityByBodyID(BodyID bodyID) {
@@ -645,6 +677,21 @@ namespace Axle {
         ExecuteAnimationVFXPhase(fixedDt, physicsScene);
         if (m_ActiveFixedTick && !m_SimulationFaulted) {
             RefreshSpatialGrid();
+            if (m_TransformHistory && !m_TickMovedEntities.empty()) {
+                for (const entt::entity entity : m_TickMovedEntities) {
+                    if (!m_Registry.valid(entity) || !m_Registry.all_of<TransformComponent>(entity)) continue;
+                    const entt::entity parent = m_Registry.all_of<HierarchyComponent>(entity)
+                        ? m_Registry.get<HierarchyComponent>(entity).Parent
+                        : entt::null;
+                    m_TransformHistory->RecordCommittedTransform(
+                        entity,
+                        m_Registry.get<TransformComponent>(entity).WorldMatrix,
+                        parent,
+                        m_ActiveFixedTick->TickIndex,
+                        m_DiscontinuityEpoch);
+                }
+                m_TickMovedEntities.clear();
+            }
             m_LastCommittedTickId = m_ActiveFixedTick->TickIndex;
             ++m_CommittedTickCount;
         }
@@ -658,6 +705,8 @@ namespace Axle {
         m_PreviousFixedDt = 0.0f;
         m_ObservedClock = nullptr;
         m_ObservedClockEpoch = 0;
+        m_TickMovedEntities.clear();
+        if (m_TransformHistory) m_TransformHistory->Clear();
         if (m_Scheduler) m_Scheduler->Reset();
     }
 
@@ -866,6 +915,10 @@ namespace Axle {
         const entt::entity handle = static_cast<entt::entity>(entity);
         ScenePhysicsBridge::SyncEntityLayer(*this, handle, m_RuntimePhysicsScene, newLayer);
         SceneCharacterBridge::SyncEntityLayer(*this, handle, newLayer);
+    }
+
+    void Scene::OnEntityHierarchyChanged(entt::entity entity) {
+        if (m_TransformHistory) m_TransformHistory->NotifyEntityDiscontinuity(entity);
     }
 
 }

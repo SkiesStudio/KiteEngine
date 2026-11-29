@@ -30,6 +30,7 @@ namespace Axle {
     class SceneSpatialGrid;
     class SceneSignificance;
     class SceneScheduler;
+    class SceneTransformHistory;
     struct SimulationDecision;
     struct SimulationScaleSettings;
     struct SimulationSignificanceStats;
@@ -70,6 +71,7 @@ namespace Axle {
         void OnCommandsApplied() override;
         void OnEntityEffectiveStateChanged(Entity entity) override;
         void OnEntityLayerChanged(Entity entity, u8 newLayer) override;
+        void OnEntityHierarchyChanged(entt::entity entity) override;
 
         // Entity duplication with optional PhysicsScene creation
         Entity DuplicateEntity(Entity entity, PhysicsScene* physicsScene);
@@ -216,6 +218,10 @@ namespace Axle {
         bool IsSimulationDormant(entt::entity entity) const;
         bool QueuePhysicsLinearImpulse(entt::entity entity, const glm::vec3& impulse, bool wakeDormant = true);
         PhysicsSyncStats GetPhysicsSyncStats() const;
+        void NotifyTransformDiscontinuity(entt::entity entity);
+        bool SamplePresentationWorldTransform(entt::entity entity, float alpha,
+                                              glm::mat4& outWorld, glm::mat4* outPrevWorld = nullptr) const;
+        size_t GetTransformHistoryCount() const;
         SceneScheduler& GetScheduler() { return *m_Scheduler; }
         const SceneScheduler& GetScheduler() const { return *m_Scheduler; }
 
@@ -265,7 +271,9 @@ namespace Axle {
         std::unique_ptr<SceneSpatialGrid> m_SpatialGrid;
         std::unique_ptr<SceneSignificance> m_Significance;
         std::unique_ptr<SceneScheduler> m_Scheduler;
+        std::unique_ptr<SceneTransformHistory> m_TransformHistory;
         entt::sparse_set m_PendingSpatialEntities;
+        entt::sparse_set m_TickMovedEntities;
         entt::sparse_set m_DormantEntities;
 
         friend class Entity;

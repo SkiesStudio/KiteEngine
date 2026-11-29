@@ -104,6 +104,7 @@ namespace Axle {
     protected:
         virtual void OnEntityEffectiveStateChanged(Entity entity);
         virtual void OnEntityLayerChanged(Entity entity, u8 newLayer);
+        virtual void OnEntityHierarchyChanged(entt::entity entity) { (void)entity; }
 
     public:
 
