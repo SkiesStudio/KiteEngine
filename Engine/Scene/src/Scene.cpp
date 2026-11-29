@@ -207,6 +207,7 @@ namespace Axle {
         m_SpatialGrid->Clear();
         m_PendingSpatialEntities.clear();
         m_DormantEntities.clear();
+        m_PendingPhysicsAttachRetry.clear();
         if (m_Significance) m_Significance->ResetSession();
     }
 
@@ -217,6 +218,7 @@ namespace Axle {
     void Scene::RemoveSpatialEntity(entt::registry&, entt::entity entity) {
         m_PendingSpatialEntities.remove(entity);
         m_DormantEntities.remove(entity);
+        m_PendingPhysicsAttachRetry.remove(entity);
         if (m_Significance) m_Significance->ForgetEntity(entity);
         m_SpatialGrid->Remove(entity);
     }
@@ -252,10 +254,28 @@ namespace Axle {
         } else {
             m_DormantEntities.remove(entity);
         }
-        if (dormant != wasDormant && m_RuntimePhysicsScene &&
+        if (m_RuntimePhysicsScene &&
             m_Registry.all_of<SimulationPolicyComponent, RigidBody3D>(entity) &&
             m_Registry.get<SimulationPolicyComponent>(entity).AllowPhysicsDetachment) {
-            ScenePhysicsBridge::SyncEntityState(*this, entity, m_RuntimePhysicsScene);
+            const auto& rb = m_Registry.get<RigidBody3D>(entity);
+            const bool shouldAttach = !dormant && IsEntityActive(m_Registry, entity, m_RuntimeActive);
+            const bool needsSync = (dormant != wasDormant) ||
+                (!rb.RuntimeBodyID.IsInvalid() && m_RuntimePhysicsScene->IsBodyAlive(rb.RuntimeBodyID) &&
+                 m_RuntimePhysicsScene->IsBodyInSimulation(rb.RuntimeBodyID) != shouldAttach);
+            if (needsSync) {
+                ScenePhysicsBridge::SyncEntityState(*this, entity, m_RuntimePhysicsScene);
+                if (shouldAttach && !rb.RuntimeBodyID.IsInvalid() &&
+                    m_RuntimePhysicsScene->IsBodyAlive(rb.RuntimeBodyID) &&
+                    !m_RuntimePhysicsScene->IsBodyInSimulation(rb.RuntimeBodyID)) {
+                    if (!m_PendingPhysicsAttachRetry.contains(entity)) m_PendingPhysicsAttachRetry.push(entity);
+                } else {
+                    m_PendingPhysicsAttachRetry.remove(entity);
+                }
+            } else {
+                m_PendingPhysicsAttachRetry.remove(entity);
+            }
+        } else {
+            m_PendingPhysicsAttachRetry.remove(entity);
         }
         if (m_Scheduler && m_Registry.all_of<IDComponent>(entity)) {
             m_Scheduler->OnEntityDecisionChanged(m_Registry.get<IDComponent>(entity).ID, decision, tick);
@@ -277,6 +297,25 @@ namespace Axle {
 
     bool Scene::IsSimulationDormant(entt::entity entity) const {
         return m_DormantEntities.contains(entity);
+    }
+
+    bool Scene::QueuePhysicsLinearImpulse(entt::entity entity, const glm::vec3& impulse, bool wakeDormant) {
+        if (!m_RuntimePhysicsScene || !m_Registry.valid(entity) || !m_Registry.all_of<RigidBody3D>(entity))
+            return false;
+        if (!std::isfinite(impulse.x) || !std::isfinite(impulse.y) || !std::isfinite(impulse.z))
+            return false;
+        const auto& rb = m_Registry.get<RigidBody3D>(entity);
+        if (rb.RuntimeBodyID.IsInvalid() || !m_RuntimePhysicsScene->IsBodyAlive(rb.RuntimeBodyID))
+            return false;
+        if (wakeDormant && IsSimulationDormant(entity)) {
+            RequestSimulationWake(entity);
+        }
+        m_RuntimePhysicsScene->QueueLinearImpulse(rb.RuntimeBodyID, impulse);
+        return true;
+    }
+
+    PhysicsSyncStats Scene::GetPhysicsSyncStats() const {
+        return ScenePhysicsBridge::GetLastSyncStats(*this);
     }
 
     Entity Scene::FindEntityByBodyID(BodyID bodyID) {
@@ -446,6 +485,7 @@ namespace Axle {
         ResetFixedTickSession();
         InvalidateFixedTickContinuity();
         m_DormantEntities.clear();
+        m_PendingPhysicsAttachRetry.clear();
         if (m_Significance) m_Significance->ResetSession();
         PropagateEntityState();
         UpdateWorldTransforms();
@@ -502,6 +542,28 @@ namespace Axle {
             m_Significance->CommitTick([this, tickIndex](entt::entity entity, const SimulationDecision& decision) {
                 ApplySimulationDecision(entity, decision, tickIndex);
             });
+        }
+        if (ps && !m_PendingPhysicsAttachRetry.empty()) {
+            std::vector<entt::entity> retries(m_PendingPhysicsAttachRetry.begin(), m_PendingPhysicsAttachRetry.end());
+            for (const entt::entity entity : retries) {
+                if (!m_Registry.valid(entity) || m_DormantEntities.contains(entity) ||
+                    !IsEntityActive(m_Registry, entity, m_RuntimeActive) ||
+                    !m_Registry.all_of<RigidBody3D>(entity)) {
+                    m_PendingPhysicsAttachRetry.remove(entity);
+                    continue;
+                }
+                const auto& rb = m_Registry.get<RigidBody3D>(entity);
+                if (rb.RuntimeBodyID.IsInvalid() || !ps->IsBodyAlive(rb.RuntimeBodyID)) {
+                    m_PendingPhysicsAttachRetry.remove(entity);
+                    continue;
+                }
+                if (!ps->IsBodyInSimulation(rb.RuntimeBodyID)) {
+                    ScenePhysicsBridge::SyncEntityState(*this, entity, ps);
+                }
+                if (ps->IsBodyInSimulation(rb.RuntimeBodyID)) {
+                    m_PendingPhysicsAttachRetry.remove(entity);
+                }
+            }
         }
         if (m_Scheduler && m_ActiveFixedTick) m_Scheduler->Dispatch(m_ActiveFixedTick->TickIndex);
         UpdatePlayerControllers();
@@ -652,6 +714,7 @@ namespace Axle {
         m_RuntimeActive = false;
         ResetFixedTickSession();
         m_DormantEntities.clear();
+        m_PendingPhysicsAttachRetry.clear();
         if (m_Significance) m_Significance->ResetSession();
         SceneAudioBridge::OnRuntimeStop(*this);
         SceneCharacterBridge::OnRuntimeStop(*this);

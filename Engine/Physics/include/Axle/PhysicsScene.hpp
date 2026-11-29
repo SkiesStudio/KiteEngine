@@ -158,6 +158,7 @@ namespace Axle {
 
         void SetBodyPositionAndRotation(BodyID bodyID, const glm::vec3& position, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f), bool activate = true);
         glm::vec3 GetLinearVelocity(BodyID bodyID) const;
+        glm::vec3 GetAngularVelocity(BodyID bodyID) const;
         void SetLinearVelocity(BodyID bodyID, const glm::vec3& velocity);
         void SetAngularVelocity(BodyID bodyID, const glm::vec3& velocity);
 
@@ -166,6 +167,7 @@ namespace Axle {
         bool IsBodyInSimulation(BodyID bodyID) const;
         bool SetBodyInSimulation(BodyID bodyID, bool inSimulation, bool activate = true);
         void QueueLinearImpulse(BodyID bodyID, const glm::vec3& impulse);
+        void ClearQueuedImpulses(BodyID bodyID);
         size_t GetPendingImpulseCount() const;
         void GetActiveBodyIDs(std::vector<BodyID>& outBodies) const;
         void DrainJustDeactivatedBodies(std::vector<BodyID>& outBodies);

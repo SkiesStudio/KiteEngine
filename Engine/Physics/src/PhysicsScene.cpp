@@ -378,6 +378,7 @@ namespace Axle {
     void PhysicsScene::DestroyBody(BodyID bodyID) {
         if (bodyID.IsInvalid())
             return;
+        ClearQueuedImpulses(bodyID);
         m_ContactCollector.NotifyBodyRemoved(bodyID);
         auto &bi = m_PhysicsSystem.GetBodyInterface();
         if (bi.IsAdded(bodyID)) {
@@ -401,10 +402,19 @@ namespace Axle {
     }
 
     void PhysicsScene::QueueLinearImpulse(BodyID bodyID, const glm::vec3& impulse) {
-        if (bodyID.IsInvalid() || !std::isfinite(impulse.x) || !std::isfinite(impulse.y) || !std::isfinite(impulse.z))
+        if (bodyID.IsInvalid() || !IsBodyAlive(bodyID) ||
+            !std::isfinite(impulse.x) || !std::isfinite(impulse.y) || !std::isfinite(impulse.z))
             return;
         std::lock_guard<std::mutex> lock(m_ImpulseMutex);
         m_PendingImpulses.push_back(PendingImpulse{ bodyID, impulse });
+    }
+
+    void PhysicsScene::ClearQueuedImpulses(BodyID bodyID) {
+        if (bodyID.IsInvalid()) return;
+        std::lock_guard<std::mutex> lock(m_ImpulseMutex);
+        std::erase_if(m_PendingImpulses, [bodyID](const PendingImpulse& pending) {
+            return pending.Body == bodyID;
+        });
     }
 
     size_t PhysicsScene::GetPendingImpulseCount() const {
@@ -516,6 +526,12 @@ namespace Axle {
         if (!IsBodyAlive(bodyID))
             return glm::vec3(0.0f);
         return ToGlm(m_PhysicsSystem.GetBodyInterface().GetLinearVelocity(bodyID));
+    }
+
+    glm::vec3 PhysicsScene::GetAngularVelocity(BodyID bodyID) const {
+        if (!IsBodyAlive(bodyID))
+            return glm::vec3(0.0f);
+        return ToGlm(m_PhysicsSystem.GetBodyInterface().GetAngularVelocity(bodyID));
     }
 
     void PhysicsScene::SetLinearVelocity(BodyID bodyID, const glm::vec3 &velocity) {

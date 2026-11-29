@@ -33,6 +33,7 @@ namespace Axle {
     struct SimulationDecision;
     struct SimulationScaleSettings;
     struct SimulationSignificanceStats;
+    struct PhysicsSyncStats;
     struct DirectionalLightComponent;
     struct SkyboxComponent;
 
@@ -213,6 +214,8 @@ namespace Axle {
         SimulationSignificanceStats GetSimulationSignificanceStats() const;
         void RequestSimulationWake(entt::entity entity);
         bool IsSimulationDormant(entt::entity entity) const;
+        bool QueuePhysicsLinearImpulse(entt::entity entity, const glm::vec3& impulse, bool wakeDormant = true);
+        PhysicsSyncStats GetPhysicsSyncStats() const;
         SceneScheduler& GetScheduler() { return *m_Scheduler; }
         const SceneScheduler& GetScheduler() const { return *m_Scheduler; }
 
@@ -247,6 +250,7 @@ namespace Axle {
         float m_ExtensionFixedDelta = 0;
         uint64_t m_SimulationTickCounter = 0;
         std::unordered_set<entt::entity> m_PendingPhysicsEntities;
+        entt::sparse_set m_PendingPhysicsAttachRetry;
         std::vector<SimulationPhase> m_PhaseTrace;
         std::optional<FixedTickContext> m_ActiveFixedTick;
         uint64_t m_LastCommittedTickId = 0;

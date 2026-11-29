@@ -129,6 +129,11 @@ runs at full rate by default.
   `SyncEntityState`. An activation listener publishes just-deactivated bodies so
   `SynchronizeTransforms` captures the final resting pose on sleep and skips
   sleeping/static bodies in steady state.
+- **M22-C1.3:** Opt-in physics detachment (`AllowPhysicsDetachment`), pre-attach
+  finite transform/velocity validation with failure diagnostics (`PendingPhysicsAttachRetry`),
+  queued linear impulses cleared on `DestroyBody` and applied once pre-step,
+  synthetic `Exit` / re-`Enter` contact transitions across dormancy, `PhysicsSyncStats`,
+  and the 250-body mass-wake spike fixture passed in Debug and Release.
 
 ## 3. Checklist (Phase 51, formerly OPT-15)
 
@@ -192,7 +197,7 @@ checkpoints in §4.
 
 ### Phase 51.2: Staggered Scheduling & Spatial Partitioning
 
-- [ ] **C22-04 — Tracked Transform Writes, Incremental Propagation & Sparse 3D Grid (`M22-B1.1`, `M22-B1.2`).**
+- [x] **C22-04 — Tracked Transform Writes, Incremental Propagation & Sparse 3D Grid (`M22-B1.1`, `M22-B1.2`).**
   Add dirty-tracked transform write APIs (`MarkTransformDirty`,
   `SetLocalTransform`, `HierarchyDirty`) on `SceneData`, migrate all engine
   hot-path writers (`ScenePhysicsBridge`, `SceneCharacterBridge`,
@@ -210,7 +215,7 @@ checkpoints in §4.
   fallback audit scan count is `0` in the steady-state pilot; and dirty
   transform + spatial maintenance scales with `O(moving)` rather than `O(N)`.
 
-- [ ] **C22-03 — Deterministic Staggered Scheduler & Hot-Reload-Safe Script Tasks (`M22-B2.3`, `M22-B2.4`).**
+- [x] **C22-03 — Deterministic Staggered Scheduler & Hot-Reload-Safe Script Tasks (`M22-B2.3`, `M22-B2.4`).**
   Schedule eligible opt-in tasks by absolute next due tick in Scene-owned due
   buckets with UUID-hashed initial phase, explicit elapsed-tick delta,
   `(ExecutionOrder, EntityUUID, SlotID)` script order, deterministic work budget,
@@ -257,7 +262,7 @@ checkpoints in §4.
 
 ### Phase 51.4: Physics Fast Paths, Plugin Query API & Animation URO / Bone LOD
 
-- [ ] **C22-07 — Jolt Physics Sleeping & Fast Paths (`M22-C1.2`, `M22-C1.3`).**
+- [x] **C22-07 — Jolt Physics Sleeping & Fast Paths (`M22-C1.2`, `M22-C1.3`).**
   Keep Jolt stepping at fixed timestep and retain native sleep. Split
   `PhysicsScene::IsBodyAlive(BodyID)` from `PhysicsScene::IsBodyInSimulation(BodyID)`
   so detached bodies can have restored transform and velocity prepared *before*

@@ -8,9 +8,16 @@ namespace Axle {
     class SceneData;
     class Entity;
 
+    struct PhysicsSyncStats {
+        uint32_t ActiveBodiesSynced = 0;
+        uint32_t JustDeactivatedSynced = 0;
+        uint32_t TotalRegisteredBodies = 0;
+    };
+
     class ScenePhysicsBridge {
     public:
         static void InitializeBodyIndex(SceneData& scene);
+        static PhysicsSyncStats GetLastSyncStats(const SceneData& scene);
 
         // Synchronize Jolt physics simulation body transforms into TransformComponents
         static void SynchronizeTransforms(SceneData& scene, PhysicsScene* physicsScene);

@@ -109,6 +109,19 @@ namespace {
         void OnFixedUpdate(Axle::Timestep) override { ++FixedCount; }
     };
 
+    class ContactRecordingScript : public Axle::ScriptableEntity {
+    public:
+        int CollisionEnterCount = 0;
+        int CollisionExitCount = 0;
+        int TriggerEnterCount = 0;
+        int TriggerExitCount = 0;
+
+        void OnCollisionEnter(const Axle::CollisionInfo&) override { ++CollisionEnterCount; }
+        void OnCollisionExit(const Axle::CollisionInfo&) override { ++CollisionExitCount; }
+        void OnTriggerEnter(Axle::Entity) override { ++TriggerEnterCount; }
+        void OnTriggerExit(Axle::Entity) override { ++TriggerExitCount; }
+    };
+
     // =========================================================================
     // Mock Physics-Driving Script (Controls in OnFixedUpdate)
     // =========================================================================
@@ -959,6 +972,174 @@ namespace {
         std::cout << "[PASS] TestPhysicsBodyLifetimeAndSleepPublication" << std::endl;
     }
 
+    void TestDormantPhysicsDetachmentImpulsesAndMassWake() {
+        using namespace Axle;
+        std::cout << "[RUN] TestDormantPhysicsDetachmentImpulsesAndMassWake..." << std::endl;
+
+        // 1. Contact synthetic Exit on dormancy detach + re-Enter on wake, plus impulse-before-step wake.
+        {
+            PhysicsScene physics;
+            Scene scene;
+
+            auto observer = scene.CreateEntity("Observer");
+            auto& obsPolicy = observer.AddComponent<SimulationPolicyComponent>();
+            obsPolicy.OptIn = true;
+            obsPolicy.InterestPoint = true;
+            obsPolicy.PinnedFullRate = true;
+
+            auto sensor = scene.CreateEntity("ZoneTrigger");
+            scene.SetLocalTransform(sensor, {0.0f, 0.5f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
+            auto& sensorShape = sensor.AddComponent<CollisionShape3D>();
+            sensorShape.HalfExtent = {2.0f, 2.0f, 2.0f};
+            sensorShape.IsTrigger = true;
+            sensor.AddComponent<RigidBody3D>().MotionType = BodyMotionType::Static;
+            auto& sensorScriptSlot = sensor.AddComponent<ScriptStackComponent>().AddScript<ContactRecordingScript>();
+
+            auto actor = scene.CreateEntity("DetachActor");
+            scene.SetLocalTransform(actor, {0.0f, 0.5f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
+            actor.AddComponent<CollisionShape3D>().HalfExtent = {0.5f, 0.5f, 0.5f};
+            auto& actorRb = actor.AddComponent<RigidBody3D>();
+            actorRb.MotionType = BodyMotionType::Dynamic;
+            actorRb.Mass = 1.0f;
+            actorRb.GravityFactor = 0.0f;
+            auto& actorPolicy = actor.AddComponent<SimulationPolicyComponent>();
+            actorPolicy.OptIn = true;
+            actorPolicy.AllowDormancy = true;
+            actorPolicy.AllowPhysicsDetachment = true;
+            auto& actorScriptSlot = actor.AddComponent<ScriptStackComponent>().AddScript<ContactRecordingScript>();
+
+            scene.OnRuntimeStart(&physics);
+            auto* sensorScript = static_cast<ContactRecordingScript*>(sensorScriptSlot.GetInstance());
+            auto* actorScript = static_cast<ContactRecordingScript*>(actorScriptSlot.GetInstance());
+            assert(sensorScript && actorScript);
+
+            scene.ExecuteFixedTick(1.0f / 60.0f, &physics);
+            assert(sensorScript->TriggerEnterCount == 1);
+            assert(actorScript->TriggerEnterCount == 1);
+            assert(physics.IsBodyInSimulation(actorRb.RuntimeBodyID));
+
+            // Move observer far away so actor goes Dormant and detaches.
+            scene.SetLocalTransform(observer, {400.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
+            for (int t = 0; t < 4; ++t) scene.ExecuteFixedTick(1.0f / 60.0f, &physics);
+            assert(scene.IsSimulationDormant(static_cast<entt::entity>(actor)));
+            assert(physics.IsBodyAlive(actorRb.RuntimeBodyID));
+            assert(!physics.IsBodyInSimulation(actorRb.RuntimeBodyID));
+            // Surviving awake sensor received synthetic Exit; dormant actor received no callback while dormant.
+            assert(sensorScript->TriggerExitCount == 1);
+            assert(actorScript->TriggerExitCount == 0);
+
+            // Failure safety: NaN transform refuses attach and retains queued impulse until transform becomes valid.
+            actor.GetComponent<TransformComponent>().Translation.x = std::numeric_limits<float>::quiet_NaN();
+            assert(scene.QueuePhysicsLinearImpulse(actor, {10.0f, 0.0f, 0.0f}, true));
+            assert(physics.GetPendingImpulseCount() == 1);
+            scene.ExecuteFixedTick(1.0f / 60.0f, &physics);
+            assert(!physics.IsBodyInSimulation(actorRb.RuntimeBodyID));
+            assert(physics.GetPendingImpulseCount() == 1);
+
+            // Restore valid transform overlapping the sensor and wake via impulse-before-step.
+            scene.SetLocalTransform(actor, {0.0f, 0.5f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
+            scene.RequestSimulationWake(actor);
+            scene.ExecuteFixedTick(1.0f / 60.0f, &physics);
+            assert(!scene.IsSimulationDormant(static_cast<entt::entity>(actor)));
+            assert(physics.IsBodyInSimulation(actorRb.RuntimeBodyID));
+            assert(physics.GetPendingImpulseCount() == 0);
+            assert(sensorScript->TriggerEnterCount == 2);
+            const Entity constActor = actor;
+            const float xAfterImpulse = constActor.GetComponent<TransformComponent>().Translation.x;
+            assert(xAfterImpulse > 0.05f);
+
+            // Ensure impulse is applied exactly once and not re-applied next tick.
+            const glm::vec3 velAfterTick1 = physics.GetLinearVelocity(actorRb.RuntimeBodyID);
+            scene.RequestSimulationWake(actor);
+            scene.ExecuteFixedTick(1.0f / 60.0f, &physics);
+            const glm::vec3 velAfterTick2 = physics.GetLinearVelocity(actorRb.RuntimeBodyID);
+            assert(std::abs(velAfterTick2.x - velAfterTick1.x) < 0.25f);
+
+            // Dead body impulse clearing.
+            const BodyID destroyedID = actorRb.RuntimeBodyID;
+            assert(scene.QueuePhysicsLinearImpulse(actor, {5.0f, 0.0f, 0.0f}, false));
+            assert(physics.GetPendingImpulseCount() == 1);
+            physics.DestroyBody(destroyedID);
+            assert(physics.GetPendingImpulseCount() == 0);
+            assert(!physics.SetBodyInSimulation(destroyedID, true, true));
+
+            scene.OnRuntimeStop(&physics);
+        }
+
+        // 2. Active-vs-dormant/sleeping sync savings & Mass-Wake Spike (250 dormant detached bodies woken in 1 tick).
+        {
+            PhysicsScene physics;
+            Scene scene;
+
+            auto floor = scene.CreateEntity("Floor");
+            scene.SetLocalTransform(floor, {0.0f, -0.5f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
+            floor.AddComponent<CollisionShape3D>().HalfExtent = {500.0f, 0.5f, 500.0f};
+            floor.AddComponent<RigidBody3D>().MotionType = BodyMotionType::Static;
+
+            auto observer = scene.CreateEntity("Observer");
+            auto& obsPolicy = observer.AddComponent<SimulationPolicyComponent>();
+            obsPolicy.OptIn = true;
+            obsPolicy.InterestPoint = true;
+            obsPolicy.PinnedFullRate = true;
+
+            constexpr size_t totalDynamic = 300;
+            constexpr size_t massWakeCount = 250;
+            std::vector<Entity> dormantGroup;
+            dormantGroup.reserve(massWakeCount);
+
+            for (size_t i = 0; i < totalDynamic; ++i) {
+                auto box = scene.CreateEntity("Box");
+                const bool isDormantCandidate = i < massWakeCount;
+                const float x = isDormantCandidate ? 350.0f + float(i % 25) * 2.0f : float(i - massWakeCount) * 2.0f;
+                const float z = isDormantCandidate ? float(i / 25) * 2.0f : 0.0f;
+                scene.SetLocalTransform(box, {x, 0.5f, z}, glm::quat(1, 0, 0, 0), glm::vec3(1));
+                box.AddComponent<CollisionShape3D>().HalfExtent = {0.4f, 0.4f, 0.4f};
+                auto& rb = box.AddComponent<RigidBody3D>();
+                rb.MotionType = BodyMotionType::Dynamic;
+                rb.Mass = 1.0f;
+                rb.GravityFactor = 0.0f;
+                if (isDormantCandidate) {
+                    auto& pol = box.AddComponent<SimulationPolicyComponent>();
+                    pol.OptIn = true;
+                    pol.AllowDormancy = true;
+                    pol.AllowPhysicsDetachment = true;
+                    dormantGroup.push_back(box);
+                }
+            }
+
+            scene.OnRuntimeStart(&physics);
+            // Settle non-dormant sleeping bodies and put dormantGroup to Dormant/Detached.
+            for (int t = 0; t < 10; ++t) scene.ExecuteFixedTick(1.0f / 60.0f, &physics);
+            for (const auto& e : dormantGroup) {
+                assert(scene.IsSimulationDormant(static_cast<entt::entity>(e)));
+                assert(!physics.IsBodyInSimulation(static_cast<const Entity&>(e).GetComponent<RigidBody3D>().RuntimeBodyID));
+            }
+            const auto steadyStats = scene.GetPhysicsSyncStats();
+            assert(steadyStats.TotalRegisteredBodies == totalDynamic + 1);
+            assert(steadyStats.ActiveBodiesSynced + steadyStats.JustDeactivatedSynced <= (totalDynamic - massWakeCount));
+
+            // Mass-wake all 250 dormant detached bodies simultaneously in 1 tick.
+            const auto t0 = std::chrono::steady_clock::now();
+            scene.SetLocalTransform(observer, {360.0f, 0.0f, 10.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1));
+            scene.ExecuteFixedTick(1.0f / 60.0f, &physics);
+            const auto wakeUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - t0).count();
+            for (const auto& e : dormantGroup) {
+                assert(!scene.IsSimulationDormant(static_cast<entt::entity>(e)));
+                assert(physics.IsBodyInSimulation(static_cast<const Entity&>(e).GetComponent<RigidBody3D>().RuntimeBodyID));
+            }
+            const auto wakeStats = scene.GetPhysicsSyncStats();
+            assert(wakeStats.ActiveBodiesSynced >= massWakeCount);
+            std::cout << "M22-C1.3 mass_wake count=" << massWakeCount
+                      << " sync_active=" << wakeStats.ActiveBodiesSynced
+                      << " steady_synced=" << steadyStats.ActiveBodiesSynced
+                      << " wake_tick_us=" << wakeUs << '\n';
+            scene.OnRuntimeStop(&physics);
+        }
+
+        std::cout << "[PASS] TestDormantPhysicsDetachmentImpulsesAndMassWake" << std::endl;
+    }
+
     void CaptureSimulationPhaseBaseline() {
         constexpr float dt = 1.0f / 60.0f;
         constexpr size_t bodyCount = 64;
@@ -1039,6 +1220,7 @@ int main(int argc, char** argv) {
     TestPilotAIScaling();
     TestDormantWakeProtocol();
     TestPhysicsBodyLifetimeAndSleepPublication();
+    TestDormantPhysicsDetachmentImpulsesAndMassWake();
     TestCallbackInvocationCounts();
     TestSameTickControlsAndPostStepPoses();
     TestScriptABIVersionValidationAndRejection();

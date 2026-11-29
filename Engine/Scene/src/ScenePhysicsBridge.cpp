@@ -8,17 +8,28 @@
 #include <Axle/AnimationComponents.hpp>
 #include <Axle/ScriptableEntity.hpp>
 #include <algorithm>
+#include <cmath>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 
 namespace Axle {
     namespace {
+        bool IsFiniteVec3(const glm::vec3& v) {
+            return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+        }
+
+        bool IsFiniteQuat(const glm::quat& q) {
+            return std::isfinite(q.x) && std::isfinite(q.y) && std::isfinite(q.z) && std::isfinite(q.w) &&
+                glm::dot(q, q) > 1e-8f;
+        }
+
         struct BodyEntityIndex {
             std::unordered_map<BodyID, entt::entity> Entities;
             std::unordered_map<entt::entity, BodyID> Bodies;
             std::vector<BodyID> ActiveBodyScratch;
             std::vector<BodyID> JustDeactivatedScratch;
+            PhysicsSyncStats LastStats;
 
             static void Unbind(entt::registry& registry, entt::entity entity) {
                 auto& index = registry.ctx().get<BodyEntityIndex>();
@@ -49,28 +60,42 @@ namespace Axle {
         registry.on_destroy<RigidBody3D>().connect<&BodyEntityIndex::Unbind>();
     }
 
+    PhysicsSyncStats ScenePhysicsBridge::GetLastSyncStats(const SceneData& scene) {
+        const auto* index = scene.GetRegistry().ctx().find<BodyEntityIndex>();
+        return index ? index->LastStats : PhysicsSyncStats{};
+    }
+
     void ScenePhysicsBridge::SynchronizeTransforms(SceneData& scene, PhysicsScene* physicsScene) {
         if (!physicsScene || !scene.CanMutate()) return;
         InitializeBodyIndex(scene);
         auto& registry = scene.GetRegistry();
         auto& bodyIndex = registry.ctx().get<BodyEntityIndex>();
+        uint32_t justDeactivatedSynced = 0;
+        uint32_t activeBodiesSynced = 0;
         bodyIndex.JustDeactivatedScratch.clear();
         physicsScene->DrainJustDeactivatedBodies(bodyIndex.JustDeactivatedScratch);
         for (const auto bodyID : bodyIndex.JustDeactivatedScratch) {
             const auto entity = FindEntityByBodyID(scene, bodyID);
             if (!entity || registry.all_of<CharacterControllerComponent>(static_cast<entt::entity>(entity))) continue;
             const auto* body = registry.try_get<RigidBody3D>(static_cast<entt::entity>(entity));
-            if (body && body->MotionType != BodyMotionType::Static)
+            if (body && body->MotionType != BodyMotionType::Static) {
                 scene.MarkTransformDirty(static_cast<entt::entity>(entity));
+                ++justDeactivatedSynced;
+            }
         }
         physicsScene->GetActiveBodyIDs(bodyIndex.ActiveBodyScratch);
         for (const auto bodyID : bodyIndex.ActiveBodyScratch) {
             const auto entity = FindEntityByBodyID(scene, bodyID);
             if (!entity || registry.all_of<CharacterControllerComponent>(static_cast<entt::entity>(entity))) continue;
             const auto* body = registry.try_get<RigidBody3D>(static_cast<entt::entity>(entity));
-            if (body && body->MotionType != BodyMotionType::Static)
+            if (body && body->MotionType != BodyMotionType::Static) {
                 scene.MarkTransformDirty(static_cast<entt::entity>(entity));
+                ++activeBodiesSynced;
+            }
         }
+        bodyIndex.LastStats.ActiveBodiesSynced = activeBodiesSynced;
+        bodyIndex.LastStats.JustDeactivatedSynced = justDeactivatedSynced;
+        bodyIndex.LastStats.TotalRegisteredBodies = static_cast<uint32_t>(bodyIndex.Bodies.size());
         // Update each local body pose before propagating its world pose to children.
         scene.UpdateWorldTransformsWithLocalEdits([&](entt::entity entity, const glm::mat4& inherited) {
             const auto* body = registry.try_get<RigidBody3D>(entity);
@@ -172,7 +197,11 @@ namespace Axle {
         const auto position = glm::vec3(world[3]) + rotation * shape.Offset;
 
         const bool isRuntime = scene.IsRuntimeSimulationActive();
-        const bool startInSim = IsEntityActive(registry, entityID, isRuntime);
+        const auto* runtimeScene = scene.GetRuntimeScene();
+        const auto* policy = registry.try_get<SimulationPolicyComponent>(entityID);
+        const bool detachForDormancy = policy && policy->AllowPhysicsDetachment &&
+            runtimeScene && runtimeScene->IsSimulationDormant(entityID);
+        const bool startInSim = IsEntityActive(registry, entityID, isRuntime) && !detachForDormancy;
         const u8 layerIndex = GetEntityLayerIndex(registry, entityID);
         const u64 entityUserData = registry.all_of<IDComponent>(entityID)
             ? static_cast<u64>(registry.get<IDComponent>(entityID).ID)
@@ -302,6 +331,17 @@ namespace Axle {
         }
         if (active && !inSimulation && registry.all_of<TransformComponent>(entityID)) {
             const auto world = scene.RecomputeWorldTransform(entityID);
+            bool worldFinite = true;
+            for (int c = 0; c < 4 && worldFinite; ++c) {
+                for (int r = 0; r < 4; ++r) {
+                    if (!std::isfinite(world[c][r])) { worldFinite = false; break; }
+                }
+            }
+            if (!worldFinite) {
+                AXLE_CORE_WARN("ScenePhysicsBridge: refusing to attach body for entity {0} with non-finite world matrix",
+                               static_cast<u32>(entityID));
+                return;
+            }
             auto axes = glm::mat3(world);
             for (int axis = 0; axis < 3; ++axis) {
                 const auto length = glm::length(axes[axis]);
@@ -313,10 +353,17 @@ namespace Axle {
                 offset = registry.get<CollisionShape3D>(entityID).Offset;
             }
             const glm::vec3 position = glm::vec3(world[3]) + rotation * offset;
-            // Prepare restored pose while detached so broad-phase insertion uses the current world transform.
+            if (!IsFiniteVec3(position) || !IsFiniteQuat(rotation)) {
+                AXLE_CORE_WARN("ScenePhysicsBridge: refusing to attach body for entity {0} with non-finite transform",
+                               static_cast<u32>(entityID));
+                return;
+            }
+            // Prepare restored pose and velocities while detached so broad-phase insertion uses valid state.
             physicsScene->SetBodyPositionAndRotation(rb.RuntimeBodyID, position, rotation, false);
-            const auto velocity = physicsScene->GetLinearVelocity(rb.RuntimeBodyID);
-            physicsScene->SetLinearVelocity(rb.RuntimeBodyID, velocity);
+            const auto linearVel = physicsScene->GetLinearVelocity(rb.RuntimeBodyID);
+            const auto angularVel = physicsScene->GetAngularVelocity(rb.RuntimeBodyID);
+            if (IsFiniteVec3(linearVel)) physicsScene->SetLinearVelocity(rb.RuntimeBodyID, linearVel);
+            if (IsFiniteVec3(angularVel)) physicsScene->SetAngularVelocity(rb.RuntimeBodyID, angularVel);
             if (!physicsScene->SetBodyInSimulation(rb.RuntimeBodyID, true, rb.MotionType != BodyMotionType::Static)) {
                 AXLE_CORE_WARN("ScenePhysicsBridge: failed to add detached body for entity {0}",
                                static_cast<u32>(entityID));
@@ -406,6 +453,7 @@ namespace Axle {
         SceneData::IterationScope iteration(scene);
         auto& registry = scene.GetRegistry();
         const bool isRuntime = scene.IsRuntimeSimulationActive();
+        const auto* runtimeScene = scene.GetRuntimeScene();
 
         for (const auto& d : dispatches) {
             Entity selfEntity = scene.GetEntityByUUID(UUID(d.SenderUUID));
@@ -414,6 +462,7 @@ namespace Axle {
             if (!registry.all_of<ScriptStackComponent>(handle)) continue;
             // For Enter/Stay require both active; for Exit (synthetic removal/disable), deliver to surviving active script
             if (!IsEntityActive(registry, handle, isRuntime)) continue;
+            if (runtimeScene && runtimeScene->IsSimulationDormant(handle)) continue;
 
             Entity otherEntity = scene.GetEntityByUUID(UUID(d.ReceiverUUID));
             std::vector<UUID> slotIDs;
