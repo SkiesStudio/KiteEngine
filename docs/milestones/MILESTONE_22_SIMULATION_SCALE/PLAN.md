@@ -155,6 +155,15 @@ runs at full rate by default.
   palette via nearest-retained-ancestor fallback (activating compact prefix
   truncation only for M23 remapped meshes) and invalidating motion history on
   LOD layout changes across D3D12, Vulkan, and OpenGL compatibility paths.
+- **M22-D2.1:** Registered `SDK::SimulationScaleServiceId = 3` and pure POD
+  types (`SimulationScaleStatus`, `SimulationTier`, `SimulationActivityState`,
+  `SimulationTierReason`, `SimulationScaleQueryResult`,
+  `SimulationScaleService`) in `Engine/PluginSDK/include/Axle/PluginSDK.hpp`
+  preserving `SDK::Version == 1` and existing v1 ABI. `PluginServices.cpp`
+  serves size/version-negotiated read-only queries validating
+  `InvalidArgument`, `UnsupportedVersion`, `WrongThread`, `InactiveScope`,
+  `SceneMismatchOrReloaded`, `StaleEntity`, and `Ok` with exact `CommittedTick`,
+  verified via real compiled plugin DLLs in Debug and Release.
 
 ## 3. Checklist (Phase 51, formerly OPT-15)
 
@@ -299,7 +308,7 @@ checkpoints in §4.
   contact exits/re-entries, impulse-before-step wake, and mass-wake fixtures
   pass with measured CPU savings over full-body sync.
 
-- [ ] **C22-08 — Read-Only Plugin Query Service (`M22-D2.1`).**
+- [x] **C22-08 — Read-Only Plugin Query Service (`M22-D2.1`).**
   Register a new size/version-negotiated read-only service ID
   (`SDK::SimulationScaleService`) via `PluginHostApi::get_service` (preserving
   `SDK::Version == 1` and existing `SDK::ComponentType::Update` ABI). Accept

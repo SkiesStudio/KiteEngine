@@ -1,6 +1,7 @@
 #include <Axle/PluginServices.hpp>
 #include "PluginSDKConfig.hpp"
 #include <Axle/Scene.hpp>
+#include <Axle/SceneSignificance.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/PhysicsComponents.hpp>
@@ -96,6 +97,7 @@ struct PluginServiceSession::State : std::enable_shared_from_this<State> {
     std::uint64_t NextJob = 1;
     const SDK::EditorServices* EditorServices = nullptr;
     std::shared_ptr<void> EditorLifetime;
+    SDK::SimulationScaleService SimScaleService{};
     std::vector<std::weak_ptr<SceneExtension>> Scenes;
     bool Access(std::uint64_t owner) const {
         return Thread == std::this_thread::get_id() && JobSystem::GetActiveTaskDepth() == 0 && Alive && Registry::OwnerIsActive(Registrations, owner);
@@ -478,6 +480,88 @@ bool PluginServiceSession::Bind(std::string& error) {
         });
     };
     api.Log = [](void* user, std::uint64_t owner, const char* text) { Checked([&] { if (Access(user, owner) && text) AXLE_INFO("[Plugin {0}] {1}", owner, text); return true; }); };
+    m_State->SimScaleService = {};
+    m_State->SimScaleService.StructSize = sizeof(SDK::SimulationScaleService);
+    m_State->SimScaleService.Version = SDK::Version;
+    m_State->SimScaleService.SdkFingerprint = AXLE_PLUGIN_SDK_FINGERPRINT;
+    m_State->SimScaleService.User = m_State.get();
+    m_State->SimScaleService.QueryEntity = [](void* user, std::uint64_t owner, SDK::EntityRef ref, SDK::SimulationScaleQueryResult* out) -> SDK::SimulationScaleStatus {
+        if (!out) return SDK::SimulationScaleStatus::InvalidArgument;
+        if ((out->Version != 0 && out->Version != SDK::Version) ||
+            (out->StructSize != 0 && out->StructSize < sizeof(SDK::SimulationScaleQueryResult))) {
+            out->Status = SDK::SimulationScaleStatus::UnsupportedVersion;
+            return SDK::SimulationScaleStatus::UnsupportedVersion;
+        }
+        *out = {};
+        out->StructSize = sizeof(*out);
+        out->Version = SDK::Version;
+        auto* state = static_cast<PluginServiceSession::State*>(user);
+        if (!state) {
+            out->Status = SDK::SimulationScaleStatus::InactiveScope;
+            return SDK::SimulationScaleStatus::InactiveScope;
+        }
+        if (state->Thread != std::this_thread::get_id() || JobSystem::GetActiveTaskDepth() != 0) {
+            out->Status = SDK::SimulationScaleStatus::WrongThread;
+            return SDK::SimulationScaleStatus::WrongThread;
+        }
+        if (!state->Alive || !Registry::OwnerIsActive(state->Registrations, owner)) {
+            out->Status = SDK::SimulationScaleStatus::InactiveScope;
+            return SDK::SimulationScaleStatus::InactiveScope;
+        }
+        SceneData* sceneData = SceneData::FindInstance(ref.Scene);
+        Scene* runtimeScene = sceneData ? sceneData->GetRuntimeScene() : nullptr;
+        if (!sceneData || !runtimeScene) {
+            out->Status = SDK::SimulationScaleStatus::SceneMismatchOrReloaded;
+            return SDK::SimulationScaleStatus::SceneMismatchOrReloaded;
+        }
+        Entity entity = ref.Entity ? sceneData->GetEntityByUUID(UUID(ref.Entity)) : Entity{};
+        if (!entity) {
+            out->Status = SDK::SimulationScaleStatus::StaleEntity;
+            return SDK::SimulationScaleStatus::StaleEntity;
+        }
+        const SimulationDecision decision = runtimeScene->GetSimulationDecision(entity);
+        auto mapTier = [](SimulationTier tier) -> SDK::SimulationTier {
+            switch (tier) {
+            case SimulationTier::Full: return SDK::SimulationTier::Full;
+            case SimulationTier::Near: return SDK::SimulationTier::Near;
+            case SimulationTier::Far: return SDK::SimulationTier::Far;
+            case SimulationTier::Dormant: return SDK::SimulationTier::Dormant;
+            }
+            return SDK::SimulationTier::Full;
+        };
+        auto mapReason = [](SimulationTierReason reason) -> SDK::SimulationTierReason {
+            switch (reason) {
+            case SimulationTierReason::NoPolicy: return SDK::SimulationTierReason::NoPolicy;
+            case SimulationTierReason::OptedOut: return SDK::SimulationTierReason::OptedOut;
+            case SimulationTierReason::AuthoredPin: return SDK::SimulationTierReason::AuthoredPin;
+            case SimulationTierReason::ProtectedWork: return SDK::SimulationTierReason::ProtectedWork;
+            case SimulationTierReason::NoObserver: return SDK::SimulationTierReason::NoObserver;
+            case SimulationTierReason::AuthoredOverride: return SDK::SimulationTierReason::AuthoredOverride;
+            case SimulationTierReason::Distance: return SDK::SimulationTierReason::Distance;
+            case SimulationTierReason::Inactive: return SDK::SimulationTierReason::Inactive;
+            case SimulationTierReason::ExplicitWake: return SDK::SimulationTierReason::ExplicitWake;
+            }
+            return SDK::SimulationTierReason::NoPolicy;
+        };
+        out->Tier = mapTier(decision.Tier);
+        out->Reason = mapReason(decision.Reason);
+        if (decision.Reason == SimulationTierReason::Inactive) {
+            out->ActivityState = SDK::SimulationActivityState::Inactive;
+        } else if (decision.Tier == SimulationTier::Dormant) {
+            out->ActivityState = SDK::SimulationActivityState::Dormant;
+        } else if (decision.IntervalTicks > 1) {
+            out->ActivityState = SDK::SimulationActivityState::Throttled;
+        } else {
+            out->ActivityState = SDK::SimulationActivityState::Active;
+        }
+        out->IntervalTicks = decision.IntervalTicks;
+        out->MaxDeferralTicks = decision.MaxDeferralTicks;
+        out->Priority = decision.Priority;
+        out->CommittedTick = runtimeScene->GetLastCommittedTickId();
+        out->SinceTick = decision.SinceTick;
+        out->Status = SDK::SimulationScaleStatus::Ok;
+        return SDK::SimulationScaleStatus::Ok;
+    };
     if (!AxleRuntimeHost_BindV1(&api)) { error = "Could not bind the canonical Runtime host"; return false; }
     m_State->Alive = true;
     if (!SceneExtensionRegistry::Register(ExtensionKey, [state = m_State](SceneData& scene) {
@@ -498,6 +582,7 @@ void PluginServiceSession::Attach(PluginRuntime::LoadRequest& request) const {
         auto* state = Access(user, owner); if (!state) return nullptr;
         if (service == SDK::RuntimeService && size <= sizeof(SDK::RuntimeServices)) return AxleRuntimeHost_GetV1();
         if (service == SDK::EditorService && state->EditorServices && size <= sizeof(SDK::EditorServices)) return state->EditorServices;
+        if (service == SDK::SimulationScaleServiceId && size <= sizeof(SDK::SimulationScaleService)) return &state->SimScaleService;
         return nullptr;
     };
 }
@@ -539,6 +624,7 @@ void PluginServiceSession::Stop() {
     if (!m_State || !m_State->Alive || m_State->Thread != std::this_thread::get_id()) return;
     m_State->Alive = false;
     m_State->EditorServices = nullptr; m_State->EditorLifetime.reset();
+    m_State->SimScaleService = {};
     SceneExtensionRegistry::Unregister(ExtensionKey);
     while (!m_State->Owners.empty()) m_State->StopOwner(m_State->Owners.begin()->first);
     for (auto& [id, type] : m_State->Types) type->Active = false;

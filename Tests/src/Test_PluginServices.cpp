@@ -11,7 +11,9 @@
 #include <Axle/ExtensionDocument.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
+#include <Axle/DataComponents.hpp>
 #include <Axle/PhysicsComponents.hpp>
+#include <Axle/SceneSignificance.hpp>
 #include <Axle/PhysicsEngine.hpp>
 #include <Axle/JobSystem.hpp>
 #include <Axle/Project.hpp>
@@ -129,7 +131,13 @@ int Run(int argc, wchar_t** argv) {
     const auto workAccess = reinterpret_cast<int(*)()>(GetProcAddress(native, "ax_fixture_work_access"));
     const auto workOnOwner = reinterpret_cast<bool(*)()>(GetProcAddress(native, "ax_fixture_work_on_owner"));
     const auto completionAccess = reinterpret_cast<bool(*)()>(GetProcAddress(native, "ax_fixture_completion_access"));
-    CHECK(components && contexts && reference && starts && stops && phase && submit && completed && jobsDestroyed && startReference && startPhysics && mutate && workAccess && workOnOwner && completionAccess && observedBase && totalStarts && totalStops && dependencyStops);
+    const auto simScaleAvailable = reinterpret_cast<bool(*)()>(GetProcAddress(native, "ax_fixture_sim_scale_available"));
+    const auto querySimScale = reinterpret_cast<std::uint32_t(*)(std::uint64_t,std::uint64_t,std::uint32_t,std::uint32_t,Axle::SDK::SimulationScaleQueryResult*)>(
+        GetProcAddress(native, "ax_fixture_query_sim_scale"));
+    const auto querySimScaleOffThread = reinterpret_cast<std::uint32_t(*)(std::uint64_t,std::uint64_t)>(
+        GetProcAddress(native, "ax_fixture_query_sim_scale_off_thread"));
+    CHECK(components && contexts && reference && starts && stops && phase && submit && completed && jobsDestroyed && startReference && startPhysics && mutate && workAccess && workOnOwner && completionAccess && observedBase && totalStarts && totalStops && dependencyStops && simScaleAvailable && querySimScale && querySimScaleOffThread);
+    CHECK(simScaleAvailable());
     const auto baseTable = reinterpret_cast<const void*(*)()>(GetProcAddress(GetModuleHandleW(baseLoad.ModulePath.c_str()), "ax_fixture_base_runtime_table"));
     CHECK(baseTable && baseTable() == AxleRuntimeHost_GetV1());
     const auto& api = services.Services(); const auto owner = module.GetHostApi()->owner_id;
@@ -211,6 +219,78 @@ int Run(int argc, wchar_t** argv) {
     CHECK(physics->GetLinearVelocity(playEntity.GetComponent<Axle::RigidBody3D>().RuntimeBodyID).x > 2.9f);
     CHECK(playEntity.GetComponent<Axle::TransformComponent>().Translation.x > 0.04f);
     CHECK(entity.GetComponent<Axle::TransformComponent>().Translation.x == 0);
+
+    // M22-D2.1 Read-only Plugin SDK SimulationScaleService validation via compiled plugin DLL
+    {
+        auto observer = play->CreateEntityWithUUID(Axle::UUID(7001), "SimObserver");
+        play->SetLocalTransform(observer, {0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f});
+        auto& obsPolicy = observer.AddComponent<Axle::SimulationPolicyComponent>();
+        obsPolicy.InterestPoint = true;
+
+        auto farActor = play->CreateEntityWithUUID(Axle::UUID(7002), "DormantActor");
+        play->SetLocalTransform(farActor, {500.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f});
+        auto& farPolicy = farActor.AddComponent<Axle::SimulationPolicyComponent>();
+        farPolicy.OptIn = true;
+        farPolicy.AllowThrottle = true;
+        farPolicy.AllowDormancy = true;
+
+        auto nearActor = play->CreateEntityWithUUID(Axle::UUID(7003), "NearActor");
+        play->SetLocalTransform(nearActor, {5.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f});
+        auto& nearPolicy = nearActor.AddComponent<Axle::SimulationPolicyComponent>();
+        nearPolicy.OptIn = true;
+        nearPolicy.AllowThrottle = true;
+        nearPolicy.AllowDormancy = true;
+
+        play->ExecuteFixedTick(Axle::Timestep(1.0f / 60.0f), physics.get());
+
+        Axle::SDK::SimulationScaleQueryResult qRes{};
+        const auto sOkNear = static_cast<Axle::SDK::SimulationScaleStatus>(
+            querySimScale(play->GetInstanceId(), 7003ull, sizeof(qRes), Axle::SDK::Version, &qRes));
+        CHECK(sOkNear == Axle::SDK::SimulationScaleStatus::Ok &&
+              qRes.Status == Axle::SDK::SimulationScaleStatus::Ok &&
+              qRes.Tier == Axle::SDK::SimulationTier::Full &&
+              qRes.ActivityState == Axle::SDK::SimulationActivityState::Active &&
+              qRes.CommittedTick == play->GetLastCommittedTickId());
+
+        const auto sOkDormant = static_cast<Axle::SDK::SimulationScaleStatus>(
+            querySimScale(play->GetInstanceId(), 7002ull, sizeof(qRes), Axle::SDK::Version, &qRes));
+        CHECK(sOkDormant == Axle::SDK::SimulationScaleStatus::Ok &&
+              qRes.Tier == Axle::SDK::SimulationTier::Dormant &&
+              qRes.ActivityState == Axle::SDK::SimulationActivityState::Dormant &&
+              qRes.Reason == Axle::SDK::SimulationTierReason::Distance &&
+              qRes.CommittedTick == play->GetLastCommittedTickId());
+
+        const auto sInvalidArg = static_cast<Axle::SDK::SimulationScaleStatus>(
+            querySimScale(play->GetInstanceId(), 7003ull, 0u, 0u, nullptr));
+        CHECK(sInvalidArg == Axle::SDK::SimulationScaleStatus::InvalidArgument);
+
+        const auto sBadVer = static_cast<Axle::SDK::SimulationScaleStatus>(
+            querySimScale(play->GetInstanceId(), 7003ull, sizeof(qRes), 99u, &qRes));
+        CHECK(sBadVer == Axle::SDK::SimulationScaleStatus::UnsupportedVersion &&
+              qRes.Status == Axle::SDK::SimulationScaleStatus::UnsupportedVersion);
+
+        const auto sSmallStruct = static_cast<Axle::SDK::SimulationScaleStatus>(
+            querySimScale(play->GetInstanceId(), 7003ull, 8u, Axle::SDK::Version, &qRes));
+        CHECK(sSmallStruct == Axle::SDK::SimulationScaleStatus::UnsupportedVersion &&
+              qRes.Status == Axle::SDK::SimulationScaleStatus::UnsupportedVersion);
+
+        const auto sOffThread = static_cast<Axle::SDK::SimulationScaleStatus>(
+            querySimScaleOffThread(play->GetInstanceId(), 7003ull));
+        CHECK(sOffThread == Axle::SDK::SimulationScaleStatus::WrongThread);
+
+        const auto sStale = static_cast<Axle::SDK::SimulationScaleStatus>(
+            querySimScale(play->GetInstanceId(), 999999ull, sizeof(qRes), Axle::SDK::Version, &qRes));
+        CHECK(sStale == Axle::SDK::SimulationScaleStatus::StaleEntity &&
+              qRes.Status == Axle::SDK::SimulationScaleStatus::StaleEntity);
+
+        auto deadScene = std::make_shared<Axle::Scene>();
+        const std::uint64_t deadId = deadScene->GetInstanceId();
+        deadScene->Clear();
+        const auto sMismatch = static_cast<Axle::SDK::SimulationScaleStatus>(
+            querySimScale(deadId, 7003ull, sizeof(qRes), Axle::SDK::Version, &qRes));
+        CHECK(sMismatch == Axle::SDK::SimulationScaleStatus::SceneMismatchOrReloaded &&
+              qRes.Status == Axle::SDK::SimulationScaleStatus::SceneMismatchOrReloaded);
+    }
     auto snapshot = Axle::ExtractRenderWorld(*play); CHECK(snapshot.DebugLines.size() == 1 && snapshot.DebugLines.front().To.x == 3);
     const auto startsBeforeImport = totalStarts(), stopsBeforeImport = totalStops();
     auto runningImport = Axle::PrefabSerializer::Deserialize(assemblyFile, play.get(), physics.get()); CHECK(runningImport);
@@ -244,6 +324,13 @@ int Run(int argc, wchar_t** argv) {
     Axle::JobSystem::PumpMainThreadCompletions(); CHECK(completed() == 1);
     std::vector<std::string> errors; CHECK(!edit->ExtensionsReady(errors));
     CHECK(!api.GetComponent(api.User, owner, ref, "custom.plugin/Mover"));
+    {
+        Axle::SDK::SimulationScaleQueryResult qInactive{};
+        const auto sInactive = static_cast<Axle::SDK::SimulationScaleStatus>(
+            querySimScale(ref.Scene, 100ull, sizeof(qInactive), Axle::SDK::Version, &qInactive));
+        CHECK(sInactive == Axle::SDK::SimulationScaleStatus::InactiveScope &&
+              qInactive.Status == Axle::SDK::SimulationScaleStatus::InactiveScope);
+    }
     // Values and even an empty host wrapper pool retain their descriptors/code.
     edit->Clear(); reopened->Clear(); dataOnly->Clear(); assemblyScene->Clear(); play->Clear();
     CHECK(components() == 0 && contexts() == 1 && GetModuleHandleW(load.ModulePath.c_str()));

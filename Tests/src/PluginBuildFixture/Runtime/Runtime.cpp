@@ -21,6 +21,8 @@ std::thread::id ownerThread;
 bool completionAccess = false;
 int dependencyStops = 0;
 const Axle::SDK::RuntimeServices* services = nullptr;
+const Axle::SDK::SimulationScaleService* simScaleService = nullptr;
+bool oversizeSimScaleRejected = false;
 std::uint64_t owner = 0;
 struct Mover {
     std::string Label = "Native mover with nested data";
@@ -92,6 +94,11 @@ AXLE_PLUGIN_EXPORT bool ax_plugin_start(const Axle::PluginRuntime::PluginHostApi
         owner = host->owner_id;
         ownerThread = std::this_thread::get_id();
         services = static_cast<const Axle::SDK::RuntimeServices*>(host->get_service(host->user_data, Axle::SDK::RuntimeService, sizeof(Axle::SDK::RuntimeServices)));
+        simScaleService = static_cast<const Axle::SDK::SimulationScaleService*>(
+            host->get_service(host->user_data, Axle::SDK::SimulationScaleServiceId, sizeof(Axle::SDK::SimulationScaleService)));
+        oversizeSimScaleRejected =
+            host->get_service(host->user_data, Axle::SDK::SimulationScaleServiceId,
+                              sizeof(Axle::SDK::SimulationScaleService) + 8u) == nullptr;
         if (services) {
             auto context = std::make_unique<Context>();
             const Axle::SDK::ComponentType mover{sizeof(mover), "custom.plugin/Mover", 1, true, true, context.get(), DestroyContext,
@@ -160,3 +167,34 @@ AXLE_PLUGIN_EXPORT bool ax_fixture_submit_mutator(std::uint64_t scene, std::uint
 AXLE_PLUGIN_EXPORT int ax_fixture_work_access() noexcept { return workAccess; }
 AXLE_PLUGIN_EXPORT bool ax_fixture_work_on_owner() noexcept { return workOnOwner; }
 AXLE_PLUGIN_EXPORT bool ax_fixture_completion_access() noexcept { return completionAccess; }
+AXLE_PLUGIN_EXPORT bool ax_fixture_sim_scale_available() noexcept {
+    return simScaleService != nullptr &&
+           simScaleService->StructSize == sizeof(Axle::SDK::SimulationScaleService) &&
+           simScaleService->Version == Axle::SDK::Version &&
+           simScaleService->QueryEntity != nullptr &&
+           oversizeSimScaleRejected;
+}
+AXLE_PLUGIN_EXPORT std::uint32_t ax_fixture_query_sim_scale(
+    std::uint64_t scene, std::uint64_t entity,
+    std::uint32_t reqSize, std::uint32_t reqVersion,
+    Axle::SDK::SimulationScaleQueryResult* outResult) noexcept {
+    if (!simScaleService || !simScaleService->QueryEntity) return 999u;
+    if (outResult) {
+        *outResult = {};
+        outResult->StructSize = reqSize;
+        outResult->Version = reqVersion;
+    }
+    return static_cast<std::uint32_t>(simScaleService->QueryEntity(simScaleService->User, owner, {scene, entity}, outResult));
+}
+AXLE_PLUGIN_EXPORT std::uint32_t ax_fixture_query_sim_scale_off_thread(std::uint64_t scene, std::uint64_t entity) noexcept {
+    if (!simScaleService || !simScaleService->QueryEntity) return 999u;
+    std::uint32_t status = 999u;
+    std::thread worker([&]() {
+        Axle::SDK::SimulationScaleQueryResult res{};
+        res.StructSize = sizeof(res);
+        res.Version = Axle::SDK::Version;
+        status = static_cast<std::uint32_t>(simScaleService->QueryEntity(simScaleService->User, owner, {scene, entity}, &res));
+    });
+    worker.join();
+    return status;
+}

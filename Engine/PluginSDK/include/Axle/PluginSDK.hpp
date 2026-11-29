@@ -1,6 +1,7 @@
 #pragma once
 #include <Axle/PluginABI.hpp>
 #include <cstdint>
+#include <type_traits>
 
 // Supported plugin SDK: borrowed opaque handles and POD function tables. Plugins
 // import the shared hosts and never link Engine, EnTT, Jolt, enkiTS or ImGui code.
@@ -9,7 +10,7 @@
 // Callback implementations contain exceptions. The host also guards each call.
 namespace Axle::SDK {
 inline constexpr std::uint32_t Version = 1;
-inline constexpr std::uint32_t RuntimeService = 1, EditorService = 2;
+inline constexpr std::uint32_t RuntimeService = 1, EditorService = 2, SimulationScaleServiceId = 3;
 enum class ServiceAddress : std::uint32_t { Project, Jobs, Physics, Renderer, Components };
 enum class Phase : std::uint32_t { Frame, FixedControls, PostPhysics, Animation, Late };
 struct EntityRef { std::uint64_t Scene; std::uint64_t Entity; };
@@ -69,6 +70,51 @@ struct EditorServices {
     bool (*DragFloat)(void*, const char* label, float* value, float speed);
     bool (*Button)(void*, const char*);
 };
+enum class SimulationScaleStatus : std::uint32_t {
+    Ok = 0,
+    InvalidArgument = 1,
+    UnsupportedVersion = 2,
+    WrongThread = 3,
+    InactiveScope = 4,
+    SceneMismatchOrReloaded = 5,
+    StaleEntity = 6
+};
+enum class SimulationTier : std::uint8_t { Full = 0, Near = 1, Far = 2, Dormant = 3 };
+enum class SimulationActivityState : std::uint8_t { Active = 0, Throttled = 1, Dormant = 2, Inactive = 3 };
+enum class SimulationTierReason : std::uint8_t {
+    NoPolicy = 0,
+    OptedOut = 1,
+    AuthoredPin = 2,
+    ProtectedWork = 3,
+    NoObserver = 4,
+    AuthoredOverride = 5,
+    Distance = 6,
+    Inactive = 7,
+    ExplicitWake = 8
+};
+struct SimulationScaleQueryResult {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    SimulationScaleStatus Status;
+    SimulationTier Tier;
+    SimulationActivityState ActivityState;
+    SimulationTierReason Reason;
+    std::uint8_t Reserved;
+    std::uint32_t IntervalTicks;
+    std::uint32_t MaxDeferralTicks;
+    std::int32_t Priority;
+    std::uint64_t CommittedTick;
+    std::uint64_t SinceTick;
+};
+struct SimulationScaleService {
+    std::uint32_t StructSize;
+    std::uint32_t Version;
+    const char* SdkFingerprint;
+    void* User;
+    SimulationScaleStatus (*QueryEntity)(void* user, std::uint64_t owner, EntityRef entity, SimulationScaleQueryResult* outResult);
+};
+static_assert(std::is_standard_layout_v<SimulationScaleQueryResult> && std::is_trivially_copyable_v<SimulationScaleQueryResult>);
+static_assert(std::is_standard_layout_v<SimulationScaleService> && std::is_trivially_copyable_v<SimulationScaleService>);
 }
 
 #if defined(_WIN32)
