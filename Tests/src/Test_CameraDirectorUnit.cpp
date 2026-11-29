@@ -3,6 +3,7 @@
 #include <Axle/PrefabSerializer.hpp>
 #include <Axle/AudioListener.hpp>
 #include <Axle/CameraDirector.hpp>
+#include <Axle/SceneViewDispatcher.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/PhysicsComponents.hpp>
 #include <Axle/CameraComponents.hpp>
@@ -442,7 +443,7 @@ namespace {
         RENDER_CHECK(director.GetTargetTextureViews().size() == 1, "1 TargetTexture view queued before Main");
         RENDER_CHECK(director.GetViewportOverlayViews().size() == 1, "1 ViewportRect overlay view queued after Main");
 
-        Axle::CameraDirector::ViewDispatchParams dispatch;
+        Axle::ViewDispatchParams dispatch;
         dispatch.Width = 128;
         dispatch.Height = 64;
         dispatch.BaseSettings.EnableSkybox = false;
@@ -454,8 +455,8 @@ namespace {
         dispatch.TransformsCurrent = true;
         dispatch.DeltaTime = 1.0f / 60.0f;
 
-        const auto res = director.SubmitViews(scene, dispatch);
-        RENDER_CHECK(res.Success, "CameraDirector::SubmitViews renders TargetRT -> Main -> Overlay cleanly");
+        const auto res = Axle::SceneViewDispatcher::SubmitViews(scene, dispatch);
+        RENDER_CHECK(res.Success, "SceneViewDispatcher::SubmitViews renders TargetRT -> Main -> Overlay cleanly");
         auto rtColor = Axle::RuntimeRenderTargetRegistry::Get().FindNativeColor("DirectorFeed");
         RENDER_CHECK(rtColor && rtColor->IsValid(), "DirectorFeed texture allocated and rendered cleanly");
 

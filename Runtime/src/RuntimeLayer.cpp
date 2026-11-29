@@ -4,6 +4,7 @@
 #include <Axle/Application.hpp>
 #include <Axle/Package.hpp>
 #include <Axle/SceneSerializer.hpp>
+#include <Axle/SceneViewDispatcher.hpp>
 #include <Axle/SceneExtraction.hpp>
 #include <Axle/PrimitiveMesh.hpp>
 #include <Axle/AssetSerializer.hpp>
@@ -521,7 +522,7 @@ namespace Axle {
 
             auto& director = m_Scene->GetCameraDirector();
             const bool hasDirectorCam = director.HasActiveCamera();
-            CameraDirector::ViewDispatchParams dispatch;
+            ViewDispatchParams dispatch;
             dispatch.Width = m_WindowWidth;
             dispatch.Height = m_WindowHeight;
             dispatch.BaseSettings = settings;
@@ -534,7 +535,7 @@ namespace Axle {
             dispatch.MainCameraOverride = hasDirectorCam ? nullptr : &m_Camera;
             dispatch.ForceMainCameraCut = (hasDirectorCam != m_HadDirectorCamera);
 
-            const auto result = director.SubmitViews(*m_Scene, dispatch);
+            const auto result = SceneViewDispatcher::SubmitViews(*m_Scene, dispatch);
             if (!result.Success) throw std::runtime_error("Runtime view failed: " + result.ErrorMessage);
             m_HadDirectorCamera = hasDirectorCam;
         }

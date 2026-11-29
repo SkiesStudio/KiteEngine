@@ -1,4 +1,5 @@
 #include <Axle/RenderService.hpp>
+#include <Axle/SceneViewDispatcher.hpp>
 #include <Axle/RenderBackendPolicy.hpp>
 #include <cmath>
 #include <chrono>
@@ -1897,7 +1898,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         usingPilotOverride = true;
     }
 
-    Axle::CameraDirector::ViewDispatchParams dispatch;
+    Axle::ViewDispatchParams dispatch;
     dispatch.Width = m_ViewportWidth;
     dispatch.Height = m_ViewportHeight;
     dispatch.BaseSettings = renderSettings;
@@ -1999,7 +2000,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
     } else {
         dispatch.MainGLTargetFBO = m_Framebuffer;
     }
-    const auto result = m_Scene->GetCameraDirector().SubmitViews(*m_Scene, dispatch);
+    const auto result = Axle::SceneViewDispatcher::SubmitViews(*m_Scene, dispatch);
     m_LastMainViewFallbacks = result.Fallbacks;
     if (!result.Success) {
         ++m_FailedViewCount;

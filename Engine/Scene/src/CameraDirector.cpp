@@ -3,12 +3,11 @@
 #include <Axle/Entity.hpp>
 #include <Axle/PhysicsScene.hpp>
 #include <Axle/CharacterController.hpp>
-#include <Axle/RenderService.hpp>
-#include <Axle/RuntimeRenderTargetRegistry.hpp>
 
 #include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <limits>
 #include <unordered_map>
@@ -19,6 +18,21 @@
 namespace Axle {
 
     namespace {
+        std::string NormalizeTargetTextureId(std::string_view raw) {
+            auto trim = [](std::string_view sv) -> std::string_view {
+                size_t start = 0;
+                while (start < sv.size() && std::isspace(static_cast<unsigned char>(sv[start]))) ++start;
+                size_t end = sv.size();
+                while (end > start && std::isspace(static_cast<unsigned char>(sv[end - 1]))) --end;
+                return sv.substr(start, end - start);
+            };
+            std::string_view trimmed = trim(raw);
+            if (trimmed.rfind("rt://", 0) == 0) {
+                trimmed = trim(trimmed.substr(5));
+            }
+            return std::string(trimmed);
+        }
+
         glm::vec3 SafeNormalize(const glm::vec3& v, const glm::vec3& fallback) {
             const float lenSq = glm::dot(v, v);
             if (!std::isfinite(lenSq) || lenSq <= 1e-8f) return fallback;
@@ -537,7 +551,7 @@ namespace Axle {
                 : UUID(static_cast<uint64_t>(static_cast<uint32_t>(entity)));
 
             if (!cam.TargetTextureId.empty()) {
-                const std::string normId = RuntimeRenderTargetRegistry::NormalizeTargetId(cam.TargetTextureId);
+                const std::string normId = NormalizeTargetTextureId(cam.TargetTextureId);
                 if (normId.empty()) continue;
                 Candidate cand{ entity, uuid, cam };
                 cand.Comp.TargetTextureId = normId;
@@ -845,139 +859,6 @@ namespace Axle {
             view.PostProcess = ov.Comp.PostProcess;
             m_ViewportOverlayViews.push_back(std::move(view));
         }
-    }
-
-    RenderResult CameraDirector::SubmitViews(Scene& scene, const ViewDispatchParams& params) {
-        RenderResult mainResult;
-        auto& renderService = RenderService::Get();
-        auto& rtRegistry = RuntimeRenderTargetRegistry::Get();
-        const bool isNative = RHI::RHIDevice::Get().IsNativeReady();
-
-        // 1. Render all TargetTextureId cameras BEFORE Main so 3D screens & 2D minimaps sample live textures
-        if (!params.RenderTargetTexturesOnlyWhenActive || scene.IsRuntimeSimulationActive() || !m_TargetTextureViews.empty()) {
-            for (const auto& rtView : m_TargetTextureViews) {
-                ViewRequest req;
-                req.Kind = RenderViewKind::SecondaryCamera;
-                req.Width = rtView.TargetTextureWidth;
-                req.Height = rtView.TargetTextureHeight;
-                req.Camera = rtView.Camera;
-                req.Settings = params.BaseSettings;
-                req.Settings.ShowPhysicsDebug = false;
-                if (rtView.OverridePostProcess) {
-                    rtView.PostProcess.ApplyTo(req.Settings);
-                }
-                req.ViewportRect = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
-                req.ClearMode = rtView.ClearMode;
-                req.CullingMask = rtView.CullingMask;
-                req.IsGameplayView = params.IsGameplayView;
-                req.ViewInstanceKey = static_cast<uint64_t>(rtView.CameraUUID) ^ 0x525443414D000000ull;
-                req.SkipTargetTextureId = rtView.TargetTextureId;
-                req.PhysicsScene = params.Physics;
-                req.Name = "RenderTarget:" + rtView.TargetTextureId;
-                req.CameraCut = true;
-                req.TransformsCurrent = params.TransformsCurrent;
-                req.DeltaTime = params.DeltaTime;
-
-                if (isNative) {
-                    const auto nativeTargets = rtRegistry.AcquireNative(
-                        rtView.TargetTextureId, rtView.TargetTextureWidth, rtView.TargetTextureHeight);
-                    if (!nativeTargets.Color || !nativeTargets.Color->IsValid()) {
-                        RenderResult err;
-                        err.Success = false;
-                        err.ErrorMessage = "Failed to acquire native render target: " + rtView.TargetTextureId;
-                        return err;
-                    }
-                    req.ColorTarget = nativeTargets.Color.get();
-                    req.DepthTarget = nativeTargets.Depth.get();
-                } else {
-                    const auto glFBO = rtRegistry.AcquireGL(
-                        rtView.TargetTextureId, rtView.TargetTextureWidth, rtView.TargetTextureHeight);
-                    if (!glFBO) {
-                        RenderResult err;
-                        err.Success = false;
-                        err.ErrorMessage = "Failed to acquire GL render target: " + rtView.TargetTextureId;
-                        return err;
-                    }
-                    req.GLTargetFBO = glFBO;
-                }
-
-                const RenderResult rtRes = renderService.RenderView(scene, req);
-                if (!rtRes.Success) {
-                    return rtRes;
-                }
-            }
-        }
-
-        // 2. Render Main view
-        ViewRequest mainReq;
-        mainReq.Kind = RenderViewKind::Main;
-        mainReq.Width = params.Width;
-        mainReq.Height = params.Height;
-        mainReq.Camera = params.MainCameraOverride ? *params.MainCameraOverride : m_BlendedCamera;
-        mainReq.Settings = params.BaseSettings;
-        if (!params.MainCameraOverride && m_HasMainPostProcess) {
-            m_MainPostProcess.ApplyTo(mainReq.Settings);
-        }
-        mainReq.ViewportRect = params.MainCameraOverride ? glm::vec4(0.0f, 0.0f, 1.0f, 1.0f) : m_MainViewportRect;
-        mainReq.ClearMode = params.MainCameraOverride ? ViewClearMode::ClearColorAndDepth : m_MainClearMode;
-        mainReq.CullingMask = params.MainCameraOverride ? 0xFFFFFFFFu : m_MainCullingMask;
-        mainReq.IsGameplayView = params.IsGameplayView;
-        mainReq.ViewInstanceKey = 0;
-        mainReq.ViewTargets = params.MainViewTargets;
-        mainReq.ColorTarget = params.MainColorTarget;
-        mainReq.DepthTarget = params.MainDepthTarget;
-        mainReq.GLTargetFBO = params.MainGLTargetFBO;
-        mainReq.PhysicsScene = params.Physics;
-        if (params.MainExtraDebugLines && !params.MainExtraDebugLines->empty()) {
-            mainReq.ExtraDebugLines = *params.MainExtraDebugLines;
-        }
-        mainReq.Name = "MainView";
-        const bool directorCut = ConsumeCameraCut();
-        mainReq.CameraCut = params.ForceMainCameraCut || (!params.MainCameraOverride && directorCut);
-        mainReq.TransformsCurrent = params.TransformsCurrent;
-        mainReq.DeltaTime = params.DeltaTime;
-
-        mainResult = renderService.RenderView(scene, mainReq);
-        if (!mainResult.Success) {
-            return mainResult;
-        }
-
-        // 3. Render secondary sub-rect ViewportRect overlays (when not overridden by Editor/Eject camera)
-        if (!params.MainCameraOverride) {
-            for (const auto& ov : m_ViewportOverlayViews) {
-                ViewRequest ovReq;
-                ovReq.Kind = RenderViewKind::SecondaryCamera;
-                ovReq.Width = params.Width;
-                ovReq.Height = params.Height;
-                ovReq.Camera = ov.Camera;
-                ovReq.Settings = params.BaseSettings;
-                ovReq.Settings.ShowPhysicsDebug = false;
-                if (ov.OverridePostProcess) {
-                    ov.PostProcess.ApplyTo(ovReq.Settings);
-                }
-                ovReq.ViewportRect = ov.ViewportRect;
-                ovReq.ClearMode = ov.ClearMode;
-                ovReq.CullingMask = ov.CullingMask;
-                ovReq.IsGameplayView = params.IsGameplayView;
-                ovReq.ViewInstanceKey = static_cast<uint64_t>(ov.CameraUUID) ^ 0x4F564C5900000000ull;
-                ovReq.ViewTargets = nullptr; // Do not alias MainViewTargets onto secondary overlay policies
-                ovReq.ColorTarget = params.MainColorTarget;
-                ovReq.DepthTarget = params.MainDepthTarget;
-                ovReq.GLTargetFBO = params.MainGLTargetFBO;
-                ovReq.PhysicsScene = params.Physics;
-                ovReq.Name = "OverlayCamera";
-                ovReq.CameraCut = true;
-                ovReq.TransformsCurrent = params.TransformsCurrent;
-                ovReq.DeltaTime = params.DeltaTime;
-
-                const RenderResult ovRes = renderService.RenderView(scene, ovReq);
-                if (!ovRes.Success) {
-                    return ovRes;
-                }
-            }
-        }
-
-        return mainResult;
     }
 
 }

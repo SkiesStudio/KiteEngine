@@ -4,7 +4,6 @@
 #include <Axle/CameraComponents.hpp>
 #include <Axle/PerspectiveCamera.hpp>
 #include <Axle/SceneRenderSettings.hpp>
-#include <Axle/RenderWorld.hpp>
 #include <Axle/ViewRequest.hpp>
 #include <Axle/UUID.hpp>
 #include <glm/glm.hpp>
@@ -19,12 +18,6 @@ namespace Axle {
 
     class Scene;
     class PhysicsScene;
-    class Framebuffer;
-
-    namespace RHI {
-        class RHITexture;
-        class RHIViewTargets;
-    }
 
     /**
      * Evaluates CameraFollowComponent, SpringArmComponent, and CameraShakeComponent
@@ -68,10 +61,11 @@ namespace Axle {
     };
 
     /**
-     * Authoritative per-scene camera resolver, blend state machine, and multi-view dispatcher.
-     * Both EditorLayer (Play Mode) and RuntimeLayer dispatch views through CameraDirector so
-     * priority switching, transitions, post-process overrides, offscreen render targets, and
-     * split-screen/overlay ViewportRects behave identically across Editor and shipped builds.
+     * Authoritative pure-simulation per-scene camera resolver and blend state machine.
+     * SceneViewDispatcher (Engine/SceneRendering) consumes these pure view descriptors
+     * so priority switching, transitions, post-process overrides, offscreen render
+     * targets, and split-screen/overlay ViewportRects behave identically across Editor
+     * and shipped builds without coupling Engine/Scene to GPU render targets.
      */
     class CameraDirector {
     public:
@@ -99,26 +93,6 @@ namespace Axle {
 
         const std::vector<DirectedCameraView>& GetTargetTextureViews() const { return m_TargetTextureViews; }
         const std::vector<DirectedCameraView>& GetViewportOverlayViews() const { return m_ViewportOverlayViews; }
-
-        struct ViewDispatchParams {
-            uint32_t Width = 1280;
-            uint32_t Height = 720;
-            SceneRenderSettings BaseSettings;
-            PhysicsScene* Physics = nullptr;
-            RHI::RHITexture* MainColorTarget = nullptr;
-            RHI::RHITexture* MainDepthTarget = nullptr;
-            std::shared_ptr<RHI::RHIViewTargets> MainViewTargets;
-            std::shared_ptr<Framebuffer> MainGLTargetFBO;
-            bool IsGameplayView = true;
-            bool TransformsCurrent = true;
-            float DeltaTime = 1.0f / 60.0f;
-            const PerspectiveCamera* MainCameraOverride = nullptr;
-            bool ForceMainCameraCut = false;
-            const std::vector<RenderDebugLine>* MainExtraDebugLines = nullptr;
-            bool RenderTargetTexturesOnlyWhenActive = false;
-        };
-
-        RenderResult SubmitViews(Scene& scene, const ViewDispatchParams& params);
 
     private:
         struct BlendSnapshot {
