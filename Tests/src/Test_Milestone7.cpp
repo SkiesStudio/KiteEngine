@@ -6,6 +6,7 @@
 #include <Axle/CameraComponents.hpp>
 #include <Axle/AnimationComponents.hpp>
 #include <Axle/GLSkeletalMeshAdapter.hpp>
+#include <Axle/SceneRenderBridge.hpp>
 
 // =============================================================================
 // STEP 33 TEST: PHASE 29A SPLINE CURVE & PROCEDURAL TRACK GENERATOR PLUGIN
@@ -1948,9 +1949,9 @@ bool RunTest_Step41_Phase30_Step6_CharacterSandboxPlaygroundAndSceneIntegration(
     glm::mat4 lightSpaceMat = glm::ortho(-20.0f, 20.0f, -20.0f, 20.0f, -20.0f, 40.0f);
 
     // Pass 1: Shadow Depth Pass
-    scene->RenderSkeletalMeshes(skinningPipeline, testCam, lightSpaceMat, glm::vec3(0.5f, 1.0f, 0.3f), true);
+    Axle::SceneRenderBridge::RenderSkeletalMeshes(*scene, skinningPipeline, testCam, lightSpaceMat, glm::vec3(0.5f, 1.0f, 0.3f), true);
     // Pass 2: PBR Forward Lighting Pass
-    scene->RenderSkeletalMeshes(skinningPipeline, testCam, lightSpaceMat, glm::vec3(0.5f, 1.0f, 0.3f), false);
+    Axle::SceneRenderBridge::RenderSkeletalMeshes(*scene, skinningPipeline, testCam, lightSpaceMat, glm::vec3(0.5f, 1.0f, 0.3f), false);
     std::cout << "  -> PASS: Shadow depth and PBR lighting passes dispatched with active bone palettes." << std::endl;
 
     // Clean runtime stop

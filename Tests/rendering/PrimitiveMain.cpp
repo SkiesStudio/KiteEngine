@@ -5,6 +5,7 @@
 #include <Axle/SceneSerializer.hpp>
 #include <Axle/SceneHierarchyPanel.hpp>
 #include <Axle/MeshResourceResolver.hpp>
+#include <Axle/SceneMeshResourceResolver.hpp>
 #include <Axle/PrimitiveMesh.hpp>
 #include <Axle/PhysicsEngine.hpp>
 #include <Axle/JobSystem.hpp>
@@ -141,6 +142,7 @@ static bool Pixels(const std::filesystem::path& root, bool gl) {
         RENDER_CHECK(pixels.size() == 96 * 96 * 4 && colored > 20 && colored < 96 * 96 - 20, "all five real primitives produce mesh pixels and background");
         RENDER_CHECK(draw(copy, copied) == pixels, "copy preserves actual mesh pixels after rename/persistence");
         if (!gl) {
+            RENDER_CHECK(ResolveMeshResources(restored.GetComponent<MeshInstance3D>()), "explicit GPU mesh resolution populates RHIMeshAsset");
             auto& mesh = restored.GetComponent<MeshInstance3D>().RHIMeshAsset;
             RENDER_CHECK(mesh && mesh->IsValid() && renderer.GetRenderedEntityCount() == 2, "unresolved mesh is skipped rather than guessed from its name");
             const glm::vec3 expected = i == 0 ? glm::vec3(1) : i == 4 ? glm::vec3(1, 0, 1) : glm::vec3(2);

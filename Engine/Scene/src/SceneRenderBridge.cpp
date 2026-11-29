@@ -3,6 +3,7 @@
 #include <Axle/Scene.hpp>
 #include <Axle/GLSkeletalMeshAdapter.hpp>
 #include <Axle/MeshResourceResolver.hpp>
+#include <Axle/SceneMeshResourceResolver.hpp>
 #include <Axle/SceneData.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>

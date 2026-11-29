@@ -5,6 +5,7 @@
 #include <Axle/RHIObjectPicker.hpp>
 #include <Axle/SceneExtraction.hpp>
 #include <Axle/MeshResourceResolver.hpp>
+#include <Axle/SceneMeshResourceResolver.hpp>
 #include <Axle/RHI/RHISwitcher.hpp>
 #include <Axle/PhysicsEngine.hpp>
 #include <Axle/PhysicsScene.hpp>

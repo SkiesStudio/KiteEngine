@@ -18,6 +18,7 @@
 #include <Axle/FileSystem.hpp>
 #include <Axle/Path.hpp>
 #include <Axle/MeshResourceResolver.hpp>
+#include <Axle/SceneMeshResourceResolver.hpp>
 #include <Axle/RHIMeshRegistry.hpp>
 #include <Axle/SceneRenderBridge.hpp>
 #include <Axle/SceneAnimationSystem.hpp>
@@ -289,6 +290,33 @@ namespace Axle {
             std::unordered_map<uint32_t, EntityEntry> Entities;
             std::unordered_map<MaterialHash128, RenderMaterialData, MaterialHash128Hasher> SharedPool;
         };
+
+        struct SceneExtractionMaterialCacheBucket {
+            std::weak_ptr<const SceneLifetime> Lifetime;
+            uint64_t Epoch = 0;
+            std::shared_ptr<SceneExtractionMaterialCache> Cache;
+        };
+
+        std::shared_ptr<SceneExtractionMaterialCache> AcquireSceneExtractionMaterialCache(const Scene& scene) {
+            static std::mutex s_CacheMutex;
+            static std::unordered_map<uint64_t, SceneExtractionMaterialCacheBucket> s_Buckets;
+
+            const uint64_t instanceId = scene.GetInstanceId();
+            const auto lifetime = scene.GetLifetime();
+            const uint64_t epoch = lifetime ? lifetime->Epoch.load(std::memory_order_relaxed) : 0;
+
+            std::scoped_lock lock(s_CacheMutex);
+            std::erase_if(s_Buckets, [](const auto& kv) {
+                return kv.second.Lifetime.expired();
+            });
+            auto& bucket = s_Buckets[instanceId];
+            if (!bucket.Cache || bucket.Epoch != epoch || bucket.Lifetime.expired()) {
+                bucket.Lifetime = lifetime;
+                bucket.Epoch = epoch;
+                bucket.Cache = std::make_shared<SceneExtractionMaterialCache>();
+            }
+            return bucket.Cache;
+        }
 
         RenderMaterialData BuildMaterialSnapshotUncached(const MaterialComponent& srcComp, const MeshInstance3D& mc) {
             if (srcComp.UseMaterialGraph) {
@@ -1184,6 +1212,13 @@ namespace Axle {
         }
 
         // 6. Mesh instances extraction
+        std::shared_ptr<SceneExtractionMaterialCache> matCacheHolder;
+        auto getMatCache = [&]() -> SceneExtractionMaterialCache* {
+            if (!matCacheHolder) {
+                matCacheHolder = AcquireSceneExtractionMaterialCache(scene);
+            }
+            return matCacheHolder.get();
+        };
         auto meshView = registry.view<TransformComponent, MeshInstance3D>();
         for (auto entity : meshView) {
             if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
@@ -1213,11 +1248,7 @@ namespace Axle {
             rmi.Selected = options.SelectedEntities && (options.SelectedEntities->find(rmi.EntityID) != options.SelectedEntities->end());
 
             // Material properties (cached as immutable shared handles per content fingerprint)
-            auto& cacheSlot = scene.GetExtractionMaterialCacheSlot();
-            if (!cacheSlot) {
-                cacheSlot = std::make_shared<SceneExtractionMaterialCache>();
-            }
-            auto* matCache = static_cast<SceneExtractionMaterialCache*>(cacheSlot.get());
+            auto* matCache = getMatCache();
 
             if (registry.all_of<MaterialComponent>(entity)) {
                 const auto& srcMat = registry.get<MaterialComponent>(entity);
@@ -1805,7 +1836,7 @@ namespace Axle {
             world.DebugLines.push_back({line.CodeLease, {line.From[0], line.From[1], line.From[2]},
                 {line.To[0], line.To[1], line.To[2]}, {line.Color[0], line.Color[1], line.Color[2], line.Color[3]}});
         }
-        if (auto* matCache = static_cast<SceneExtractionMaterialCache*>(scene.GetExtractionMaterialCacheSlot().get())) {
+        if (auto* matCache = matCacheHolder.get()) {
             if (matCache->Entities.size() > world.Meshes.size() * 2 + 64) {
                 std::erase_if(matCache->Entities, [&](const auto& kv) {
                     return world.EntityToStableUUID.find(kv.first) == world.EntityToStableUUID.end();

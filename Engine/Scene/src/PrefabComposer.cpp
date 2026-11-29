@@ -654,7 +654,7 @@ namespace Axle {
                 }
             }
             if (entity.HasComponent<MeshInstance3D>()) {
-                ResolveMeshResources(entity.GetComponent<MeshInstance3D>(), context);
+                CanonicalizeMeshAssetIdentity(entity.GetComponent<MeshInstance3D>(), context);
             }
             if (entity.HasComponent<MaterialComponent>()) {
                 auto& mat = entity.GetComponent<MaterialComponent>();

@@ -11,6 +11,7 @@
 #include <Axle/LightingComponents.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/MeshResourceResolver.hpp>
+#include <Axle/SceneMeshResourceResolver.hpp>
 #include <Axle/Path.hpp>
 #include <Axle/PhysicsComponents.hpp>
 #include <Axle/RHI/RHIDevice.hpp>

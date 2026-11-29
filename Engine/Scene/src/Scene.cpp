@@ -20,7 +20,6 @@
 #include <Axle/SceneCharacterBridge.hpp>
 #include <Axle/SceneVFXSystem.hpp>
 #include <Axle/SceneAnimationSystem.hpp>
-#include <Axle/SceneRenderBridge.hpp>
 #include <Axle/CameraDirector.hpp>
 #include <Axle/MaterialCache.hpp>
 #include <Axle/AssetManager.hpp>
@@ -202,7 +201,6 @@ namespace Axle {
         m_RuntimeControl = {};
         m_EventBus.Clear();
         ResetFixedTickSession();
-        m_ExtractionMaterialCache.reset();
         m_PresentationPoseCache.reset();
         m_PresentationCameraHint = {};
         m_CameraDirector.Reset();
@@ -500,29 +498,6 @@ namespace Axle {
             }
         }
         return bestEntity != entt::null ? Entity{ bestEntity, this } : Entity{};
-    }
-
-    void Scene::RenderGeometryPass(const PerspectiveCamera& camera, Shader& shader,
-                                   const glm::mat4& lightSpaceMatrix, const glm::vec3& lightDir, int shadowMapSlot,
-                                   const std::vector<glm::mat4>& cascadeMatrices,
-                                   const std::vector<float>& cascadeSplitDistances) {
-        SceneRenderBridge::RenderGeometryPass(*this, camera, shader, lightSpaceMatrix, lightDir, shadowMapSlot, cascadeMatrices, cascadeSplitDistances);
-    }
-
-    void Scene::OnUpdate(Timestep ts, PhysicsScene* physicsScene, const PerspectiveCamera& camera, Shader& shader,
-                         const glm::mat4& lightSpaceMatrix, const glm::vec3& lightDir, int shadowMapSlot) {
-        (void)ts;
-        SynchronizePhysicsTransforms(physicsScene);
-        RenderGeometryPass(camera, shader, lightSpaceMatrix, lightDir, shadowMapSlot);
-    }
-
-    void Scene::RenderShadowPass(Shader& shadowShader, const glm::mat4& lightSpaceMatrix) {
-        SceneRenderBridge::RenderShadowPass(*this, shadowShader, lightSpaceMatrix);
-    }
-
-    void Scene::RenderSkeletalMeshes(SkinningPipeline& skinningPipeline, const PerspectiveCamera& camera,
-                                     const glm::mat4& lightSpaceMatrix, const glm::vec3& lightDir, bool shadowPass) {
-        SceneRenderBridge::RenderSkeletalMeshes(*this, skinningPipeline, camera, lightSpaceMatrix, lightDir, shadowPass);
     }
 
     void Scene::OnRuntimeStart(PhysicsScene* physicsScene) {

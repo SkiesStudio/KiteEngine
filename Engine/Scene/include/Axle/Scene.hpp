@@ -2,7 +2,6 @@
 #include <Axle/Types.hpp>
 #include <Axle/UUID.hpp>
 #include <Axle/Timestep.hpp>
-#include <Axle/Shader.hpp>
 #include <Axle/PerspectiveCamera.hpp>
 #include <Axle/PhysicsScene.hpp>
 #include <Axle/SceneData.hpp>
@@ -25,7 +24,6 @@ namespace Axle {
 
     class Entity;
     class SceneVFXSystem;
-    class SkinningPipeline;
     class SimulationClock;
     class SceneSpatialGrid;
     class SceneSignificance;
@@ -113,26 +111,6 @@ namespace Axle {
         bool GetPrimarySkybox(SkyboxComponent& outSkybox) const;
         Entity GetPrimaryCameraEntity();
 
-        // Render Bridge forwarding
-        void RenderGeometryPass(const PerspectiveCamera& camera, Shader& shader,
-                                const glm::mat4& lightSpaceMatrix = glm::mat4(1.0f),
-                                const glm::vec3& lightDir = glm::vec3(0.45f, 1.0f, 0.65f),
-                                int shadowMapSlot = 1,
-                                const std::vector<glm::mat4>& cascadeMatrices = {},
-                                const std::vector<float>& cascadeSplitDistances = {});
-
-        void OnUpdate(Timestep ts, PhysicsScene* physicsScene, const PerspectiveCamera& camera, Shader& shader,
-                      const glm::mat4& lightSpaceMatrix = glm::mat4(1.0f),
-                      const glm::vec3& lightDir = glm::vec3(0.45f, 1.0f, 0.65f),
-                      int shadowMapSlot = 1);
-
-        void RenderShadowPass(Shader& shadowShader, const glm::mat4& lightSpaceMatrix);
-
-        void RenderSkeletalMeshes(SkinningPipeline& skinningPipeline, const PerspectiveCamera& camera,
-                                 const glm::mat4& lightSpaceMatrix = glm::mat4(1.0f),
-                                 const glm::vec3& lightDir = glm::vec3(0.45f, 1.0f, 0.65f),
-                                 bool shadowPass = false);
-
         // Simulation runtime lifecycle
         void OnRuntimeStart(PhysicsScene* physicsScene = nullptr);
         void OnUpdateRuntime(Timestep ts, PhysicsScene* physicsScene = nullptr);
@@ -219,8 +197,6 @@ namespace Axle {
         }
         float GetPresentationAlpha() const { return m_PresentationAlpha; }
 
-        std::shared_ptr<void>& GetExtractionMaterialCacheSlot() const { return m_ExtractionMaterialCache; }
-
         void SetIsPreviewScene(bool isPreview) { m_IsPreviewScene = isPreview; }
         bool IsPreviewScene() const { return m_IsPreviewScene; }
 
@@ -284,7 +260,6 @@ namespace Axle {
         float m_UnscaledDeltaTime = 0.0f;
         float m_TimeScale = 1.0f;
         float m_PresentationAlpha = 1.0f;
-        mutable std::shared_ptr<void> m_ExtractionMaterialCache;
         mutable std::shared_ptr<void> m_PresentationPoseCache;
         bool m_PhaseTracingEnabled = false;
         bool m_RuntimeActive = false;

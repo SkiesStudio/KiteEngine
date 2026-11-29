@@ -1,5 +1,6 @@
 #include <Axle/SceneHierarchyPanel.hpp>
 #include <Axle/MeshResourceResolver.hpp>
+#include <Axle/SceneMeshResourceResolver.hpp>
 #include <Axle/UIPalettePanel.hpp>
 #include <Axle/AssetPreviewPanel.hpp>
 #include <Axle/Components.hpp>

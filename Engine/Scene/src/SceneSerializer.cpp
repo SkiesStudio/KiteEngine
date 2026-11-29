@@ -21,7 +21,6 @@
 #include <Axle/AssetManager.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
 #include <Axle/UI/UIParser.hpp>
 
 #include <sstream>
@@ -471,7 +470,7 @@ namespace Axle {
 
         // An unresolved identity stays unresolved; names cannot recover it.
         auto meshView = m_Scene->GetRegistry().view<MeshInstance3D>();
-        for (auto entityID : meshView) ResolveMeshResources(meshView.get<MeshInstance3D>(entityID), &m_Context);
+        for (auto entityID : meshView) CanonicalizeMeshAssetIdentity(meshView.get<MeshInstance3D>(entityID), &m_Context);
 
         // Resolve animator-only entities too; all resource reads go through FileSystem/VFS.
         auto& animationRegistry = m_Scene->GetRegistry();
