@@ -1,6 +1,6 @@
 # Milestone 22 — Simulation Scale & Logic LOD Plan
 
-**In progress.** The user released M22 in checkpoint order.
+**Completed & Self-Reviewed (All 18 Checkpoints `M22-A0.1`..`M22-E1.2` Verified).** See [M22 Scale Scorecard](../../reviews/M22_SCALE_SCORECARD.md) and [M22 Closure Report](../../reviews/M22_CLOSURE_REPORT.md).
 **Execution Structure** — **5 Release Waves / 8 Batches / 18 Atomic Checkpoints (`M22-A0.1` → `M22-E1.2`)** across Phases `51.0`–`51.4`.
 
 The source baseline is AxleEngine post-M21 (`63287583` / `ca689dc4`), with
@@ -175,6 +175,15 @@ runs at full rate by default.
   (`N=500`), Scenario D (`400` 1-tick wakes, `0` failed restores), multi-grouping
   determinism, overload/dt discontinuities, and Prefab round-trip all passed
   in Debug (`73.33s`) and Release (`3.09s`) `4/4` CTest gates.
+- **M22-E1.2:** Audited all `11` requirements (`C22-00`..`C22-09.2`) against
+  landed commits (`013c01dc`..`9fa37624`), pre-`M23-A0` one-way isolation
+  (`IsolationMatches=0`), `AXLE_SCRIPT_ABI_VERSION == 5`, `SDK::Version == 1`,
+  and consolidated Release/Debug verification (`check_architecture.py` PASS
+  across `804` files / `29` CMake files, `28` targets built, `24/24` CTest
+  passed, `AxleTests.exe` 100% passed, and `AxleSkinnedRenderingTests.exe`
+  passed across `dx12`, `vulkan`, and `gl` with `0` `[NRI Error]`). Archived
+  closure evidence in [M22 Closure Report](../../reviews/M22_CLOSURE_REPORT.md)
+  and synchronized [ROADMAP.md](../../../ROADMAP.md).
 
 ## 3. Checklist (Phase 51, formerly OPT-15)
 
