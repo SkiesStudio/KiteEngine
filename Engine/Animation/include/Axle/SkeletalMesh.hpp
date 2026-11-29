@@ -9,6 +9,15 @@
 
 namespace Axle {
 
+    struct SkeletalMeshLODChain;
+    struct ResolvedSkeletalLODView;
+
+    enum class SkeletalDeformationSupport : uint8_t {
+        RigidOrLinearBlendSkinning = 0,
+        UnsupportedMorphTargets = 1,
+        UnsupportedCustomDeformer = 2
+    };
+
     struct SkeletalMaterialSlot {
         std::string Id;
         std::string Name;
@@ -45,6 +54,10 @@ namespace Axle {
         std::vector<SkeletalMaterialSlot> MaterialSlots;
         std::vector<JointLocalBounds> JointBounds;
         glm::vec3 BoundsMin{0}, BoundsMax{0};
+        SkeletalDeformationSupport DeformationSupport = SkeletalDeformationSupport::RigidOrLinearBlendSkinning;
+        std::string DeformationDiagnostic;
+        std::shared_ptr<SkeletalMeshLODChain> LODChain;
+        std::string LODDiagnostic;
         bool Validate(std::string* diagnostic = nullptr) const;
 
         void Normalize(int rootBoneIndex = 0);
@@ -92,6 +105,13 @@ namespace Axle {
 
         u32 GetIndexCount() const { return static_cast<u32>(m_Data.Indices.size()); }
         u32 GetVertexCount() const { return static_cast<u32>(m_Data.Vertices.size()); }
+
+        uint32_t GetLODCount() const;
+        const SkeletalMeshLODChain* GetLODChain() const { return m_Data.LODChain.get(); }
+        const std::string& GetLODDiagnostic() const { return m_Data.LODDiagnostic; }
+        SkeletalDeformationSupport GetDeformationSupport() const { return m_Data.DeformationSupport; }
+        const std::string& GetDeformationDiagnostic() const { return m_Data.DeformationDiagnostic; }
+        ResolvedSkeletalLODView ResolveLODLevel(uint32_t requestedLOD, const BoneLODPlan* activeBoneLODPlan = nullptr) const;
 
     private:
         explicit SkeletalMesh(SkeletalMeshData validatedData);

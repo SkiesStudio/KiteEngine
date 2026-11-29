@@ -1,4 +1,5 @@
 #include <Axle/ProjectCooker.hpp>
+#include <Axle/AnimationAssetCodec.hpp>
 #include <Axle/AssetLinter.hpp>
 #include <Axle/AssetDSL.hpp>
 #include <Axle/AssetManager.hpp>
@@ -14,6 +15,7 @@
 #include <Axle/Entity.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/GeometryCooker.hpp>
+#include <Axle/SkeletalGeometryCooker.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/Path.hpp>
 #include <Axle/Project.hpp>
@@ -690,6 +692,43 @@ namespace Axle {
                     }
                 }
 
+                std::unordered_map<std::string, std::filesystem::path> skelGeomToSkeletonPath;
+                for (const auto& candidatePath : assetFiles) {
+                    std::string cExt = PathToUtf8(candidatePath.extension());
+                    std::transform(cExt.begin(), cExt.end(), cExt.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                    if (cExt != ".axleasset" || AssetDSL::PeekAssetKindFromFile(candidatePath) != AssetKind::SkeletalMesh) {
+                        continue;
+                    }
+                    SkeletalMeshDefinition meshDef;
+                    if (!AnimationAssetCodec::LoadSkeletalMesh(PathToUtf8(candidatePath), meshDef) ||
+                        meshDef.GeometryRef.empty() || meshDef.SkeletonRef.empty()) {
+                        continue;
+                    }
+                    auto resolveRelToAsset = [&](const std::string& ref) -> std::filesystem::path {
+                        std::error_code resolveEc;
+                        const std::filesystem::path p = PathFromUtf8(ref);
+                        if (p.is_relative()) {
+                            const auto relOwner = (candidatePath.parent_path() / p).lexically_normal();
+                            if (std::filesystem::is_regular_file(relOwner, resolveEc)) return relOwner;
+                            const auto relRoot = (assetDir / p).lexically_normal();
+                            if (std::filesystem::is_regular_file(relRoot, resolveEc)) return relRoot;
+                        } else if (std::filesystem::is_regular_file(p, resolveEc)) {
+                            return p.lexically_normal();
+                        }
+                        return {};
+                    };
+                    const std::filesystem::path geomDisk = resolveRelToAsset(meshDef.GeometryRef);
+                    const std::filesystem::path skelDisk = resolveRelToAsset(meshDef.SkeletonRef);
+                    if (!geomDisk.empty() && !skelDisk.empty()) {
+                        std::error_code relEc;
+                        const auto relGeom = std::filesystem::relative(geomDisk, assetDir, relEc);
+                        if (!relEc) {
+                            const std::string normGeom = NormalizeCookRef(PathToUtf8(relGeom));
+                            skelGeomToSkeletonPath.emplace(normGeom, skelDisk);
+                        }
+                    }
+                }
+
                 std::unordered_set<std::string> packagedNormPaths;
                 size_t total = assetFiles.size();
                 for (size_t i = 0; i < total; i++) {
@@ -770,6 +809,77 @@ namespace Axle {
                             throw std::runtime_error("Failed to append baked mesh");
                         }
                         result.TotalAssetsCooked++;
+                    } else if (ext == ".skelgeom" && settings.BakeMeshesToBinary) {
+                        bool hashOk = false;
+                        const SHA256Digest srcHash = SHA256Hasher::ComputeFile(path, &hashOk);
+                        if (!hashOk) {
+                            throw std::runtime_error("Failed hashing skeletal geometry source: " + PathToUtf8(path));
+                        }
+
+                        std::shared_ptr<Skeleton> linkedRig;
+                        SHA256Digest skelHash{};
+                        if (const auto skelIt = skelGeomToSkeletonPath.find(normVirt); skelIt != skelGeomToSkeletonPath.end()) {
+                            bool skelHashOk = false;
+                            skelHash = SHA256Hasher::ComputeFile(skelIt->second, &skelHashOk);
+                            SkeletonDefinition skelDef;
+                            std::string skelDiag;
+                            if (AnimationAssetCodec::LoadSkeleton(PathToUtf8(skelIt->second), skelDef, &skelDiag)) {
+                                linkedRig = BuildAnimationSkeleton(skelDef, &skelDiag);
+                            }
+                        }
+
+                        const SkeletalMeshLODProfile skelLodProfile = SkeletalGeometryCooker::MakeSkeletalLODProfileForCookProfile(
+                            activeProfile, linkedRig ? linkedRig->GetBoneCount() : 0u);
+                        const SHA256Digest productKey = SkeletalGeometryCooker::ComputeSkeletalMeshProductKey(
+                            static_cast<uint64_t>(uuid), normVirt, srcHash, skelHash,
+                            profileHash, skelLodProfile, activeProfile.GenerateMeshLODs);
+
+                        auto produceSkel = [&](std::vector<uint8_t>& outBytes, std::string& outErr) -> bool {
+                            const auto rawBytes = FileSystem::ReadBinaryFile(path);
+                            SkeletalMeshData geomData;
+                            std::string rigSig;
+                            if (!AnimationAssetCodec::DecodeGeometry(rawBytes, geomData, &rigSig, &outErr)) {
+                                if (outErr.empty()) {
+                                    outErr = "Failed decoding skeletal geometry: " + PathToUtf8(path);
+                                }
+                                return false;
+                            }
+                            if (linkedRig && SkeletonDefinition::ComputeSignature(linkedRig->GetBones()) == rigSig) {
+                                geomData.SkeletonRef = linkedRig;
+                            }
+                            geomData.LODChain.reset();
+                            geomData.LODDiagnostic.clear();
+                            SkeletalGeometryCookRequest skelReq;
+                            skelReq.LODProfile = skelLodProfile;
+                            return SkeletalGeometryCooker::CookSkeletalMeshBinary(
+                                geomData, rigSig, productKey, skelReq, activeProfile.GenerateMeshLODs, outBytes, outErr);
+                        };
+
+                        std::vector<uint8_t> axdcBytes;
+                        std::string cacheErr;
+                        if (derivedCache) {
+                            bool fromCache = false;
+                            if (!derivedCache->GetOrBuild(productKey, "SKLG", produceSkel, axdcBytes, &fromCache, &cacheErr)) {
+                                throw std::runtime_error(cacheErr.empty() ? ("Failed derived skeletal cache build: " + PathToUtf8(path)) : cacheErr);
+                            }
+                            if (fromCache) ++result.DerivedCacheHits;
+                            else ++result.DerivedCacheMisses;
+                        } else {
+                            if (!produceSkel(axdcBytes, cacheErr)) {
+                                throw std::runtime_error(cacheErr);
+                            }
+                        }
+
+                        if (!writer.AddData(virtPath, axdcBytes.data(), axdcBytes.size(), uuid, assetType)) {
+                            throw std::runtime_error("Failed to append cooked skeletal geometry");
+                        }
+                        packagedNormPaths.insert(normVirt);
+                        result.TotalAssetsCooked++;
+                        if (progressCb) {
+                            const float p = 0.80f * static_cast<float>(i + 1) / static_cast<float>(std::max<size_t>(total, 1));
+                            progressCb(virtPath, p);
+                        }
+                        continue;
                     } else if (settings.CookTextures && ext == ".axleasset" && AssetDSL::PeekAssetKindFromFile(path) == AssetKind::Texture) {
                         TextureDescriptor td;
                         const std::string tdText = FileSystem::ReadTextFile(path);

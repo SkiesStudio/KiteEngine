@@ -54,7 +54,8 @@ namespace Axle {
         // Shared per-frame presentation pose & packed skinning palette cache (zero double sampling).
         static const CachedPresentationPose* GetOrSamplePresentationPose(const SceneData& scene,
                                                                          entt::entity entity,
-                                                                         float alpha);
+                                                                         float alpha,
+                                                                         uint32_t compactPrefixBoneCount = 0);
         static PresentationPoseCacheStats GetPresentationCacheStats(const SceneData& scene);
         static void ResetPresentationCacheStats(const SceneData& scene);
         static void InvalidatePresentationPoseCache(const SceneData& scene);

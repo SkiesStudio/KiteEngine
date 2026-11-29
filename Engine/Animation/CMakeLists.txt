@@ -9,6 +9,7 @@ add_library(AxleAnimation STATIC
     src/Animator.cpp
     src/AnimationIK.cpp
     src/SkeletalMesh.cpp
+    src/SkeletalMeshLODBuilder.cpp
     src/SkeletalMeshImporter.cpp
     src/GltfSkeletalImporter.cpp
     src/FbxSkeletalImporter.cpp
@@ -39,6 +40,8 @@ target_link_libraries(AxleAnimation
     PUBLIC
         Axle::Core
         Axle::Asset
+    PRIVATE
+        AxleMeshOptimizer
 )
 
 axle_target_pch(AxleAnimation CORE)

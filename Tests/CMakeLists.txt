@@ -75,7 +75,7 @@ if(WIN32)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleCascadedShadowRenderingTests>/dxil.dll")
 endif()
 add_executable(AxleSkinnedRenderingTests EXCLUDE_FROM_ALL src/Test_SkinnedRenderingGPU.cpp)
-target_link_libraries(AxleSkinnedRenderingTests PRIVATE Axle::SceneRendering Axle::Scene glad glfw)
+target_link_libraries(AxleSkinnedRenderingTests PRIVATE Axle::SceneRendering Axle::Scene Axle::Cooker glad glfw)
 target_compile_definitions(AxleSkinnedRenderingTests PRIVATE
     AXLE_FORWARD_PBR_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/ForwardPBR.hlsl"
     AXLE_SKINNING_COMMON_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/SkinningCommon.hlsli"
@@ -2000,6 +2000,15 @@ endif()
 list(APPEND AXLE_TEST_TARGETS AxleStaticMeshLODTests)
 add_test(NAME StaticMeshLODUnitTests COMMAND $<TARGET_FILE:AxleStaticMeshLODTests>)
 set_tests_properties(StaticMeshLODUnitTests PROPERTIES LABELS "asset;cooker;cpu;m23" TIMEOUT 60)
+
+add_executable(AxleSkeletalMeshLODTests EXCLUDE_FROM_ALL src/Test_SkeletalMeshLODUnit.cpp)
+target_link_libraries(AxleSkeletalMeshLODTests PRIVATE Axle::Core Axle::Asset Axle::Animation Axle::Cooker Axle::Scene Axle::SceneRendering)
+if(MSVC)
+    target_compile_options(AxleSkeletalMeshLODTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleSkeletalMeshLODTests)
+add_test(NAME SkeletalMeshLODUnitTests COMMAND $<TARGET_FILE:AxleSkeletalMeshLODTests>)
+set_tests_properties(SkeletalMeshLODUnitTests PROPERTIES LABELS "animation;asset;cooker;cpu;m23" TIMEOUT 60)
 
 list(REMOVE_DUPLICATES AXLE_TEST_TARGETS)
 add_custom_target(AxleAllTests DEPENDS ${AXLE_TEST_TARGETS} AxleRHIFoundationTests AxleRHIResourceTests AxleRHIResourceViewTests AxleRHIErrorTests AxleRHIIndirectTests AxleRenderServiceTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleArchitectureStressTests)

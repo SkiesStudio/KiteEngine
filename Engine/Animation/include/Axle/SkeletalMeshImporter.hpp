@@ -1,5 +1,6 @@
 #pragma once
 #include <Axle/SkeletalMesh.hpp>
+#include <Axle/SkeletalMeshLOD.hpp>
 #include <Axle/AnimationClip.hpp>
 #include <filesystem>
 #include <memory>
@@ -22,6 +23,9 @@ namespace Axle {
         std::string BaseName;
         bool ImportClips = true;
         bool CreateStarterController = false;
+        bool GenerateLODs = true;
+        bool UseCustomLODProfile = false;
+        SkeletalMeshLODProfile LODProfile{};
     };
 
     struct CharacterImportResult {

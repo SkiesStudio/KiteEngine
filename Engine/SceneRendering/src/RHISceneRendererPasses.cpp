@@ -1177,6 +1177,12 @@ namespace Axle {
                 viewCtx.Diagnostics().AddFallback("SKIN_PALETTE_EMPTY: visible skinned mesh has empty bone palette");
                 continue;
             }
+            if (skin.CompactPrefixPalette && skin.ActiveBoneCount > 0u &&
+                skin.CurrPalette.size() < static_cast<size_t>(skin.ActiveBoneCount)) {
+                viewCtx.Diagnostics().AddFallback(
+                    "SKIN_COMPACT_PALETTE_UNDERFLOW: compact prefix palette shorter than LOD ActiveBoneCount");
+                continue;
+            }
             static_assert(sizeof(RenderPackedBoneMatrix3x4) == sizeof(glm::vec4) * 3u);
             static_assert(std::is_standard_layout_v<RenderPackedBoneMatrix3x4>);
             const std::span<const glm::vec4> currRows(

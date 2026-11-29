@@ -292,6 +292,12 @@ namespace Axle {
         std::string MeshURI;
         uint32_t InstanceGeneration = 0;
         uint64_t ContinuityEpoch = 0;
+        uint32_t RequestedLOD = 0;
+        uint32_t SelectedLOD = 0;
+        bool CompactPrefixPalette = false;
+        uint32_t ActiveBoneCount = 0;
+        bool UsedLODFallback = false;
+        std::string LODDiagnostic;
         SkinningRoutePolicy RoutePolicy = SkinningRoutePolicy::VertexShader;
         uint8_t CaptureSurfaceMask = kSurfaceMaskAll;
         std::shared_ptr<RHI::RHISkinnedMesh> NativeMesh;

@@ -7,6 +7,7 @@
 #include <Axle/Entity.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Framebuffer.hpp>
+#include <Axle/SkeletalGeometryCooker.hpp>
 #include <Axle/GLSkeletalMeshAdapter.hpp>
 #include <Axle/JobSystem.hpp>
 #include <Axle/Log.hpp>
@@ -30,6 +31,7 @@
 #include <Axle/ScriptHotReloadManager.hpp>
 #include <Axle/SimulationClock.hpp>
 #include <Axle/SkeletalMesh.hpp>
+#include <Axle/SkeletalMeshLOD.hpp>
 #include <Axle/Skeleton.hpp>
 #include <Axle/SkinningPipeline.hpp>
 #include <Axle/Window.hpp>
@@ -136,6 +138,187 @@ float4 PSMain(PSIn input) : SV_Target0 {
     return input.OutTan;
 }
 )HLSL";
+
+    struct CookedSkeletalLODTestFixture {
+        std::shared_ptr<Skeleton> Rig;
+        std::shared_ptr<const SkeletalMesh> Mesh;
+        std::shared_ptr<AnimationStateMachine> StateMachine;
+        SkeletalMeshData RawDecodedData;
+    };
+
+    CookedSkeletalLODTestFixture BuildCookedSkeletalLODTestFixture() {
+        CookedSkeletalLODTestFixture out{};
+        auto rig = std::make_shared<Skeleton>("M23B2Rig6");
+        for (int b = 0; b < 6; ++b) {
+            Bone bn;
+            bn.Name = "B" + std::to_string(b);
+            bn.ParentID = b - 1;
+            bn.HasExplicitBindTRS = true;
+            bn.BindTranslation = glm::vec3(0.0f);
+            bn.BindRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+            bn.BindScale = glm::vec3(1.0f);
+            bn.LocalTransform = glm::mat4(1.0f);
+            rig->AddBone(bn);
+        }
+        rig->RebuildDerivedData();
+        rig->ComputeInverseBindMatrices();
+
+        SkeletalMeshData src;
+        src.Name = "CookedTwoSlotPanel";
+        src.SkeletonRef = rig;
+        src.MaterialSlots = {
+            { "slot_0", "RedLeft", "" },
+            { "slot_1", "GreenRight", "" }
+        };
+
+        const uint32_t cols = 20u;
+        const uint32_t halfCols = cols / 2u;
+        const uint32_t rows = 16u;
+        const uint32_t stride = cols + 1u;
+        src.Vertices.reserve(static_cast<size_t>(rows + 1u) * stride);
+        for (uint32_t r = 0; r <= rows; ++r) {
+            const float v = static_cast<float>(r) / static_cast<float>(rows);
+            const float y = -0.8f + v * 1.6f;
+            for (uint32_t c = 0; c <= cols; ++c) {
+                const float u = static_cast<float>(c) / static_cast<float>(cols);
+                const float x = -1.2f + u * 2.4f;
+                SkeletalVertex sv{};
+                sv.Position = glm::vec3(x, y, 0.0f);
+                sv.Normal = glm::vec3(0.0f, 0.0f, 1.0f);
+                sv.Tangent = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
+                sv.TexCoord = glm::vec2(u, v);
+                sv.Color = (c <= halfCols) ? glm::vec4(0.95f, 0.1f, 0.1f, 1.0f)
+                                           : glm::vec4(0.1f, 0.95f, 0.1f, 1.0f);
+                if (c < halfCols) {
+                    sv.AddBoneData(1, 0.7f);
+                    sv.AddBoneData(2, 0.3f);
+                } else {
+                    const float t = static_cast<float>(c - halfCols) / static_cast<float>(cols - halfCols);
+                    sv.AddBoneData(2, 1.0f - t);
+                    sv.AddBoneData(5, t);
+                    if (t > 0.2f) {
+                        sv.AddBoneData(4, 0.25f);
+                    }
+                }
+                sv.NormalizeWeights(0);
+                src.Vertices.push_back(sv);
+            }
+        }
+
+        const uint32_t sub0First = 0u;
+        for (uint32_t r = 0; r < rows; ++r) {
+            for (uint32_t c = 0; c < halfCols; ++c) {
+                const uint32_t i0 = r * stride + c;
+                const uint32_t i1 = i0 + 1u;
+                const uint32_t i2 = (r + 1u) * stride + c;
+                const uint32_t i3 = i2 + 1u;
+                src.Indices.push_back(i0); src.Indices.push_back(i1); src.Indices.push_back(i2);
+                src.Indices.push_back(i1); src.Indices.push_back(i3); src.Indices.push_back(i2);
+            }
+        }
+        const uint32_t sub0Count = static_cast<uint32_t>(src.Indices.size()) - sub0First;
+
+        const uint32_t sub1First = static_cast<uint32_t>(src.Indices.size());
+        for (uint32_t r = 0; r < rows; ++r) {
+            for (uint32_t c = halfCols; c < cols; ++c) {
+                const uint32_t i0 = r * stride + c;
+                const uint32_t i1 = i0 + 1u;
+                const uint32_t i2 = (r + 1u) * stride + c;
+                const uint32_t i3 = i2 + 1u;
+                src.Indices.push_back(i0); src.Indices.push_back(i1); src.Indices.push_back(i2);
+                src.Indices.push_back(i1); src.Indices.push_back(i3); src.Indices.push_back(i2);
+            }
+        }
+        const uint32_t sub1Count = static_cast<uint32_t>(src.Indices.size()) - sub1First;
+        src.Submeshes = {
+            { sub0First, sub0Count, 0u },
+            { sub1First, sub1Count, 1u }
+        };
+        src.ComputeJointInfluenceBounds();
+
+        const std::string rigSig = SkeletonDefinition::ComputeSignature(rig->GetBones());
+        SkeletalGeometryCookRequest cookReq;
+        cookReq.LODProfile.LevelCount = 4u;
+        cookReq.LODProfile.ActiveBoneCountTargets = { 0u, 4u, 3u, 2u };
+        cookReq.LODProfile.MaxRelativeErrors = { 0.0f, 0.05f, 0.12f, 0.25f };
+        const SHA256Digest prodKey = SHA256Hasher::ComputeString("SkinnedGPUM23B2Cook");
+        std::vector<uint8_t> cookedBytes;
+        std::string cookErr;
+        if (SkeletalGeometryCooker::CookSkeletalMeshBinary(src, rigSig, prodKey, cookReq, true, cookedBytes, cookErr)) {
+            if (AnimationAssetCodec::DecodeGeometry(cookedBytes, out.RawDecodedData, nullptr, &cookErr, rigSig)) {
+                out.RawDecodedData.SkeletonRef = rig;
+                out.Mesh = SkeletalMesh::Create(out.RawDecodedData, &cookErr);
+            }
+        }
+
+        AnimationClipDefinition clipA;
+        clipA.Id = "m23b2-poseA";
+        clipA.Name = "PoseLeft";
+        clipA.Duration = 1.0f;
+        clipA.FrameRate = 60.0f;
+        {
+            AnimationChannel ch1;
+            ch1.BoneName = "B1";
+            ch1.Positions = { {0.0f, {-0.6f, 0.0f, 0.0f}}, {1.0f, {-0.6f, 0.0f, 0.0f}} };
+            clipA.Channels.push_back(ch1);
+        }
+
+        AnimationClipDefinition clipB;
+        clipB.Id = "m23b2-poseB";
+        clipB.Name = "PoseRight";
+        clipB.Duration = 1.0f;
+        clipB.FrameRate = 60.0f;
+        {
+            AnimationChannel ch1;
+            ch1.BoneName = "B1";
+            ch1.Positions = { {0.0f, {0.6f, 0.0f, 0.0f}}, {1.0f, {0.6f, 0.0f, 0.0f}} };
+            clipB.Channels.push_back(ch1);
+        }
+
+        AnimatorControllerDefinition ctrl;
+        ctrl.Id = "m23b2-ctrl";
+        ctrl.Name = "M23B2Ctrl";
+        ctrl.EntryStateId = "left";
+        ParameterDefinition poseParam;
+        poseParam.Id = "p-pose";
+        poseParam.Name = "PoseRight";
+        poseParam.Type = AnimatorParameterType::Bool;
+        poseParam.Default = false;
+        ctrl.Parameters.push_back(poseParam);
+        ctrl.States = {
+            { "left", "PoseLeft", AnimationNodeType::Clip, "inline:poseA", 1.0f, true },
+            { "right", "PoseRight", AnimationNodeType::Clip, "inline:poseB", 1.0f, true }
+        };
+        TransitionDefinition toRight;
+        toRight.Id = "t-right";
+        toRight.FromState = "left";
+        toRight.ToState = "right";
+        toRight.CrossfadeSeconds = 0.0f;
+        toRight.AllConditions = { { "p-pose", ConditionOperator::IsTrue, false } };
+        TransitionDefinition toLeft;
+        toLeft.Id = "t-left";
+        toLeft.FromState = "right";
+        toLeft.ToState = "left";
+        toLeft.CrossfadeSeconds = 0.0f;
+        toLeft.AllConditions = { { "p-pose", ConditionOperator::IsFalse, false } };
+        ctrl.Transitions = { toRight, toLeft };
+
+        std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips{
+            { "inline:poseA", [&]() {
+                auto c = std::make_shared<AnimationClip>(clipA.Name, clipA.Duration, clipA.FrameRate);
+                c->ReplaceChannels(clipA.Channels, rig.get());
+                return c;
+            }() },
+            { "inline:poseB", [&]() {
+                auto c = std::make_shared<AnimationClip>(clipB.Name, clipB.Duration, clipB.FrameRate);
+                c->ReplaceChannels(clipB.Channels, rig.get());
+                return c;
+            }() }
+        };
+        out.StateMachine = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "", nullptr, &clips);
+        out.Rig = std::move(rig);
+        return out;
+    }
 
     struct DiagPushConstants {
         uint32_t Mode = 0;
@@ -2676,6 +2859,124 @@ float4 PSMain(PSIn input) : SV_Target0 {
                                    "G3b rendered green quad shifted rigidly to center via BoneLOD ancestor fallback");
                         lodScene->OnRuntimeStop(nullptr);
                     }
+
+                    // G3c (M23-B2): Cooked Skeletal AutoLOD + Compact Prefix BoneLODPlan across multiple poses & fallback
+                    {
+                        const CookedSkeletalLODTestFixture fix = BuildCookedSkeletalLODTestFixture();
+                        SKIN_CHECK(fix.Mesh != nullptr && fix.StateMachine != nullptr && fix.Mesh->GetLODCount() >= 3u,
+                                   "G3c cooked 2-slot 6-bone SkeletalMesh with >= 3 LOD levels");
+                        const auto view0 = fix.Mesh->ResolveLODLevel(0u);
+                        const auto view2 = fix.Mesh->ResolveLODLevel(2u);
+                        SKIN_CHECK(!view0.CompactPrefixPalette && view2.SelectedLOD == 2u &&
+                                   view2.CompactPrefixPalette && view2.ActiveBoneCount == 3u &&
+                                   view2.Indices.size() < view0.Indices.size() &&
+                                   view2.Submeshes.size() == 2u,
+                                   "G3c LOD2 has decimated triangles, 2 preserved material slots, and compact prefix ActiveBoneCount=3");
+
+                        auto scene = std::make_shared<Scene>();
+                        auto actor = scene->CreateEntity("M23B2CookedActor");
+                        auto anim = std::make_shared<Animator>(fix.Rig);
+                        anim->SetStateMachine(fix.StateMachine);
+                        auto& smComp = actor.AddComponent<SkeletalMeshComponent>(fix.Mesh);
+                        auto& acComp = actor.AddComponent<AnimatorComponent>(anim);
+                        acComp.AllowSceneEventDispatch = false;
+
+                        scene->OnRuntimeStart(nullptr);
+                        auto stepTicks = [&](bool poseRight) {
+                            acComp.SetBool("PoseRight", poseRight);
+                            for (int k = 0; k < 3; ++k) {
+                                scene->ExecuteFixedTick(Timestep(1.0f / 60.0f), nullptr);
+                            }
+                        };
+
+                        auto renderAt = [&](uint32_t lodIndex, bool expectCompact, uint32_t expectedBones,
+                                            std::vector<uint8_t>& outPixels) -> bool {
+                            SceneExtractionOptions opts;
+                            opts.UpdateTransforms = false;
+                            opts.PresentationAlphaOverride = 1.0f;
+                            RenderWorld rw = ExtractRenderWorld(*scene, opts);
+                            SKIN_CHECK(rw.Skins.size() == 1u &&
+                                       rw.Skins[0].SelectedLOD == lodIndex &&
+                                       rw.Skins[0].CompactPrefixPalette == expectCompact &&
+                                       rw.Skins[0].CurrPalette.size() == expectedBones &&
+                                       !rw.Skins[0].UsedLODFallback,
+                                       ("G3c extracted LOD" + std::to_string(lodIndex) +
+                                        " paletteCount=" + std::to_string(rw.Skins[0].CurrPalette.size())).c_str());
+                            rw.Skins[0].SubmeshMaterials[0].RHIMaterialAsset = redMatG;
+                            rw.Skins[0].SubmeshMaterials[1].RHIMaterialAsset = greenMatG;
+                            rw.DirectionalLight = RenderDirectionalLight{};
+                            rw.DirectionalLight->Direction = glm::normalize(glm::vec3(0.2f, 0.5f, 1.0f));
+                            rw.DirectionalLight->Intensity = 3.0f;
+                            rw.DirectionalLight->CastsShadows = false;
+                            const RenderResult res = rs.RenderView(rw, rsReq);
+                            SKIN_CHECK(res.Success && res.ErrorMessage.empty() && !device.GetFirstError().has_value(),
+                                       ("G3c rendered LOD" + std::to_string(lodIndex) + " cleanly with 0 RHI errors").c_str());
+                            outPixels = readTextureBytes(&colorRT, 4u);
+                            return !outPixels.empty();
+                        };
+
+                        const size_t pxLeftIdx = (kViewSize / 2u) * kViewSize + (kViewSize * 22u / 100u);
+                        const size_t pxCenterIdx = (kViewSize / 2u) * kViewSize + (kViewSize / 2u);
+                        const size_t pxRightIdx = (kViewSize / 2u) * kViewSize + (kViewSize * 78u / 100u);
+                        auto isRed = [](const std::vector<uint8_t>& px, size_t idx) {
+                            return px[idx * 4u + 0u] > 170u && px[idx * 4u + 0u] > px[idx * 4u + 1u] + 80u;
+                        };
+                        auto isGreen = [](const std::vector<uint8_t>& px, size_t idx) {
+                            return px[idx * 4u + 1u] > 170u && px[idx * 4u + 1u] > px[idx * 4u + 0u] + 80u;
+                        };
+
+                        // Pose A (shifted left): slot_0 red on left, slot_1 green at center
+                        stepTicks(false);
+                        std::vector<uint8_t> pxA0, pxA2;
+                        smComp.ForcedLOD = 0;
+                        SKIN_CHECK(renderAt(0u, false, 6u, pxA0), "G3c Pose A LOD0 rendered");
+                        smComp.ForcedLOD = 2;
+                        SKIN_CHECK(renderAt(2u, true, 3u, pxA2), "G3c Pose A LOD2 rendered");
+                        SKIN_CHECK(isRed(pxA0, pxLeftIdx) && isGreen(pxA0, pxCenterIdx) &&
+                                   isRed(pxA2, pxLeftIdx) && isGreen(pxA2, pxCenterIdx),
+                                   "G3c Pose A parity: LOD0 (6 bones) & LOD2 (compact 3 bones) render red slot_0 left + green slot_1 center");
+
+                        // Pose B (shifted right): slot_0 red at center, slot_1 green on right
+                        stepTicks(true);
+                        std::vector<uint8_t> pxB0, pxB2;
+                        smComp.ForcedLOD = 0;
+                        SKIN_CHECK(renderAt(0u, false, 6u, pxB0), "G3c Pose B LOD0 rendered");
+                        smComp.ForcedLOD = 2;
+                        SKIN_CHECK(renderAt(2u, true, 3u, pxB2), "G3c Pose B LOD2 rendered");
+                        SKIN_CHECK(isRed(pxB0, pxCenterIdx) && isGreen(pxB0, pxRightIdx) &&
+                                   isRed(pxB2, pxCenterIdx) && isGreen(pxB2, pxRightIdx),
+                                   "G3c Pose B parity: LOD0 (6 bones) & LOD2 (compact 3 bones) shift red slot_0 center + green slot_1 right");
+
+                        // Incompatible derived LOD2 (corrupt BoneLODLayoutHash) must select valid base LOD0 with diagnostic
+                        SkeletalMeshData badData = fix.RawDecodedData;
+                        badData.LODChain = std::make_shared<SkeletalMeshLODChain>(*fix.Mesh->GetLODChain());
+                        badData.LODChain->Levels[2].BoneLODLayoutHash ^= 0x12345678u;
+                        auto badMesh = SkeletalMesh::Create(badData);
+                        SKIN_CHECK(badMesh != nullptr, "G3c created mesh with tampered derived LOD2");
+                        smComp.ReplaceMesh(badMesh);
+                        smComp.ForcedLOD = 2;
+                        SceneExtractionOptions badOpts;
+                        badOpts.UpdateTransforms = false;
+                        badOpts.PresentationAlphaOverride = 1.0f;
+                        RenderWorld badWorld = ExtractRenderWorld(*scene, badOpts);
+                        SKIN_CHECK(badWorld.Skins.size() == 1u &&
+                                   badWorld.Skins[0].SelectedLOD == 0u &&
+                                   badWorld.Skins[0].UsedLODFallback &&
+                                   !badWorld.Skins[0].LODDiagnostic.empty() &&
+                                   badWorld.Skins[0].CurrPalette.size() == 6u,
+                                   "G3c incompatible derived LOD2 fell back to base LOD0 (6 bones) with diagnostic");
+                        badWorld.Skins[0].SubmeshMaterials[0].RHIMaterialAsset = redMatG;
+                        badWorld.Skins[0].SubmeshMaterials[1].RHIMaterialAsset = greenMatG;
+                        badWorld.DirectionalLight = RenderDirectionalLight{};
+                        badWorld.DirectionalLight->Direction = glm::normalize(glm::vec3(0.2f, 0.5f, 1.0f));
+                        badWorld.DirectionalLight->Intensity = 3.0f;
+                        badWorld.DirectionalLight->CastsShadows = false;
+                        const RenderResult badRes = rs.RenderView(badWorld, rsReq);
+                        SKIN_CHECK(badRes.Success && badRes.ErrorMessage.empty() && !device.GetFirstError().has_value(),
+                                   "G3c incompatible LOD fallback rendered valid base LOD0 cleanly with 0 RHI errors");
+
+                        scene->OnRuntimeStop(nullptr);
+                    }
                     rs.Shutdown();
                 }
             }
@@ -3149,6 +3450,124 @@ float4 PSMain(PSIn input) : SV_Target0 {
             SKIN_CHECK(pxGL3[midIdxGL3 + 2u] > 140u &&
                        pxGL3[midIdxGL3 + 2u] > std::max(pxGL3[midIdxGL3 + 0u], pxGL3[midIdxGL3 + 1u]) + 45u,
                        "GL3 BoneLOD pruned leaf B2 followed retained B1 rigidly to center");
+        }
+
+        // GL4 (M23-B2): Cooked Skeletal AutoLOD + Compact Prefix BoneLODPlan across multiple poses & fallback
+        {
+            const CookedSkeletalLODTestFixture fixGL = BuildCookedSkeletalLODTestFixture();
+            SKIN_CHECK(fixGL.Mesh != nullptr && fixGL.StateMachine != nullptr && fixGL.Mesh->GetLODCount() >= 3u,
+                       "GL4 cooked 2-slot 6-bone SkeletalMesh with >= 3 LOD levels");
+
+            auto glScene = std::make_shared<Scene>();
+            auto actor = glScene->CreateEntity("M23B2GLActor");
+            auto anim = std::make_shared<Animator>(fixGL.Rig);
+            anim->SetStateMachine(fixGL.StateMachine);
+            auto& smComp = actor.AddComponent<SkeletalMeshComponent>(fixGL.Mesh);
+            smComp.Color1 = glm::vec4(0.1f, 0.25f, 1.0f, 1.0f);
+            auto& acComp = actor.AddComponent<AnimatorComponent>(anim);
+            acComp.AllowSceneEventDispatch = false;
+
+            glScene->OnRuntimeStart(nullptr);
+            auto stepGLTicks = [&](bool poseRight) {
+                acComp.SetBool("PoseRight", poseRight);
+                for (int k = 0; k < 3; ++k) {
+                    glScene->ExecuteFixedTick(Timestep(1.0f / 60.0f), nullptr);
+                }
+            };
+
+            ViewRequest reqGL4;
+            reqGL4.Width = 128u;
+            reqGL4.Height = 128u;
+            reqGL4.GLTargetFBO = fbo;
+            reqGL4.Camera.SetPerspective(55.0f, 1.0f, 0.1f, 100.0f);
+            reqGL4.Camera.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, 4.5f),
+                                                      glm::vec3(0.0f, 0.0f, 0.0f),
+                                                      glm::vec3(0.0f, 1.0f, 0.0f)),
+                                        glm::vec3(0.0f, 0.0f, 4.5f));
+            reqGL4.Settings.EnableShadows = false;
+            reqGL4.Settings.EnableSkybox = false;
+            reqGL4.Settings.EnableParticles = false;
+
+            auto renderGLAt = [&](uint32_t lodIndex, bool expectCompact, uint32_t expectedBones,
+                                  std::vector<uint8_t>& outPixels) -> bool {
+                SceneExtractionOptions opts;
+                opts.UpdateTransforms = false;
+                opts.PresentationAlphaOverride = 1.0f;
+                RenderWorld w = ExtractRenderWorld(*glScene, opts);
+                SKIN_CHECK(w.Skins.size() == 1u &&
+                           w.Skins[0].SelectedLOD == lodIndex &&
+                           w.Skins[0].CompactPrefixPalette == expectCompact &&
+                           w.Skins[0].BoneMatrices.size() == expectedBones &&
+                           !w.Skins[0].UsedLODFallback,
+                           ("GL4 extracted LOD" + std::to_string(lodIndex) +
+                            " boneCount=" + std::to_string(w.Skins[0].BoneMatrices.size())).c_str());
+                w.DirectionalLight = RenderDirectionalLight{};
+                w.DirectionalLight->Direction = glm::normalize(glm::vec3(0.2f, 0.5f, 1.0f));
+                w.DirectionalLight->Intensity = 1.2f;
+                w.DirectionalLight->CastsShadows = false;
+                const RenderResult res = rs.RenderView(w, reqGL4);
+                SKIN_CHECK(res.Success && res.DrawCallCount >= 1u && glGetError() == GL_NO_ERROR,
+                           ("GL4 rendered LOD" + std::to_string(lodIndex) + " cleanly with GL_NO_ERROR").c_str());
+                outPixels = readGLPixels();
+                return !outPixels.empty();
+            };
+
+            const size_t pxCenterIdx = (64u * 128u + 64u) * 4u;
+            const size_t pxRightIdx = (64u * 128u + 96u) * 4u;
+            const size_t pxLeftIdx = (64u * 128u + 32u) * 4u;
+            auto isBlue = [](const std::vector<uint8_t>& px, size_t byteOff) {
+                return px[byteOff + 2u] > 140u &&
+                       px[byteOff + 2u] > std::max(px[byteOff + 0u], px[byteOff + 1u]) + 45u;
+            };
+
+            // Pose A (shifted left): panel spans left + center, right far side clear
+            stepGLTicks(false);
+            std::vector<uint8_t> pxA0, pxA2;
+            smComp.ForcedLOD = 0;
+            SKIN_CHECK(renderGLAt(0u, false, 6u, pxA0), "GL4 Pose A LOD0 rendered");
+            smComp.ForcedLOD = 2;
+            SKIN_CHECK(renderGLAt(2u, true, 3u, pxA2), "GL4 Pose A LOD2 rendered");
+            SKIN_CHECK(isBlue(pxA0, pxLeftIdx) && isBlue(pxA0, pxCenterIdx) && !isBlue(pxA0, pxRightIdx) &&
+                       isBlue(pxA2, pxLeftIdx) && isBlue(pxA2, pxCenterIdx) && !isBlue(pxA2, pxRightIdx),
+                       "GL4 Pose A multi-pose parity: LOD0 (6 bones) & LOD2 (compact 3 bones) render shifted left");
+
+            // Pose B (shifted right): panel spans center + right, left far side clear
+            stepGLTicks(true);
+            std::vector<uint8_t> pxB0, pxB2;
+            smComp.ForcedLOD = 0;
+            SKIN_CHECK(renderGLAt(0u, false, 6u, pxB0), "GL4 Pose B LOD0 rendered");
+            smComp.ForcedLOD = 2;
+            SKIN_CHECK(renderGLAt(2u, true, 3u, pxB2), "GL4 Pose B LOD2 rendered");
+            SKIN_CHECK(!isBlue(pxB0, pxLeftIdx) && isBlue(pxB0, pxCenterIdx) && isBlue(pxB0, pxRightIdx) &&
+                       !isBlue(pxB2, pxLeftIdx) && isBlue(pxB2, pxCenterIdx) && isBlue(pxB2, pxRightIdx),
+                       "GL4 Pose B multi-pose parity: LOD0 (6 bones) & LOD2 (compact 3 bones) render shifted right");
+
+            // Incompatible derived LOD2 fallback to base LOD0
+            SkeletalMeshData badData = fixGL.RawDecodedData;
+            badData.LODChain = std::make_shared<SkeletalMeshLODChain>(*fixGL.Mesh->GetLODChain());
+            badData.LODChain->Levels[2].BoneLODLayoutHash ^= 0xCAFEBABEu;
+            auto badMesh = SkeletalMesh::Create(badData);
+            smComp.ReplaceMesh(badMesh);
+            smComp.ForcedLOD = 2;
+            SceneExtractionOptions badOpts;
+            badOpts.UpdateTransforms = false;
+            badOpts.PresentationAlphaOverride = 1.0f;
+            RenderWorld badWorld = ExtractRenderWorld(*glScene, badOpts);
+            SKIN_CHECK(badWorld.Skins.size() == 1u &&
+                       badWorld.Skins[0].SelectedLOD == 0u &&
+                       badWorld.Skins[0].UsedLODFallback &&
+                       !badWorld.Skins[0].LODDiagnostic.empty() &&
+                       badWorld.Skins[0].BoneMatrices.size() == 6u,
+                       "GL4 incompatible derived LOD2 fell back to base LOD0 (6 bones) with diagnostic");
+            badWorld.DirectionalLight = RenderDirectionalLight{};
+            badWorld.DirectionalLight->Direction = glm::normalize(glm::vec3(0.2f, 0.5f, 1.0f));
+            badWorld.DirectionalLight->Intensity = 1.2f;
+            badWorld.DirectionalLight->CastsShadows = false;
+            const RenderResult badRes = rs.RenderView(badWorld, reqGL4);
+            SKIN_CHECK(badRes.Success && badRes.DrawCallCount >= 1u && glGetError() == GL_NO_ERROR,
+                       "GL4 incompatible LOD fallback rendered valid base LOD0 cleanly with GL_NO_ERROR");
+
+            glScene->OnRuntimeStop(nullptr);
         }
         return true;
     }

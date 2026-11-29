@@ -1,8 +1,10 @@
 #include <Axle/AnimationAssetCodec.hpp>
 #include <Axle/FileSystem.hpp>
+#include <Axle/SectionedBinaryContainer.hpp>
 #include <bit>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 
 namespace Axle {
@@ -32,6 +34,72 @@ namespace {
     void Bounds(const SkeletalMeshData& data, glm::vec3& lo, glm::vec3& hi) {
         lo = glm::vec3(std::numeric_limits<float>::max()); hi = -lo;
         for (const auto& vertex : data.Vertices) { lo = glm::min(lo, vertex.Position); hi = glm::max(hi, vertex.Position); }
+    }
+
+    bool DecodeRawASMBv3(std::span<const uint8_t> bytes, SkeletalMeshData& data,
+                         std::string* signature, std::string* diagnostic,
+                         const std::string& expectedSignature) {
+        const auto fail = [&](const char* text) { if (diagnostic) *diagnostic = text; return false; };
+        Reader reader{bytes};
+        if (reader.UInt() != Magic) return fail("Invalid geometry magic");
+        const auto version = reader.UInt();
+        if (version != 3) return fail("Unsupported geometry schema version (expected v3)");
+        const auto rig = reader.String();
+        if (!reader.Good || rig.empty() || rig.size() > 1024 || (!expectedSignature.empty() && rig != expectedSignature))
+            return fail("Missing or incompatible geometry skeleton signature");
+        SkeletalMeshData candidate;
+        candidate.Name = reader.String();
+        const auto vertices = reader.UInt(), indices = reader.UInt();
+        const auto submeshes = reader.UInt(), slots = reader.UInt();
+        if (!reader.Good || vertices == 0 || vertices > 10000000 || indices == 0 || indices > 30000000 || indices % 3 || submeshes > 4096 || slots > 4096)
+            return fail("Invalid geometry counts");
+        glm::vec3 lo, hi;
+        for (int i = 0; i < 3; ++i) lo[i] = reader.Float();
+        for (int i = 0; i < 3; ++i) hi[i] = reader.Float();
+        for (int i = 0; i < 3; ++i) if (!std::isfinite(lo[i]) || !std::isfinite(hi[i]) || lo[i] > hi[i]) return fail("Invalid geometry bounds");
+        const uint64_t minimum = uint64_t(vertices) * sizeof(SkeletalVertex) + uint64_t(indices) * 4 + uint64_t(submeshes) * 12 + uint64_t(slots) * 12;
+        if (!reader.Good || minimum > reader.Left()) return fail("Truncated geometry payload");
+        candidate.Vertices.resize(vertices); candidate.Indices.resize(indices);
+        for (auto& vertex : candidate.Vertices) {
+            for (int i = 0; i < 3; ++i) vertex.Position[i] = reader.Float();
+            for (int i = 0; i < 3; ++i) vertex.Normal[i] = reader.Float();
+            for (int i = 0; i < 4; ++i) vertex.Tangent[i] = reader.Float();
+            for (int i = 0; i < 2; ++i) vertex.TexCoord[i] = reader.Float();
+            for (int i = 0; i < 4; ++i) vertex.Color[i] = reader.Float();
+            for (int i = 0; i < 4; ++i) vertex.JointIndices[i] = reader.UInt();
+            for (int i = 0; i < 4; ++i) vertex.JointWeights[i] = reader.Float();
+        }
+        for (auto& index : candidate.Indices) index = reader.UInt();
+        for (uint32_t i = 0; i < submeshes; ++i) candidate.Submeshes.push_back({reader.UInt(), reader.UInt(), reader.UInt()});
+        for (uint32_t i = 0; i < slots; ++i) {
+            SkeletalMaterialSlot slot;
+            slot.Id = reader.String();
+            slot.Name = reader.String();
+            slot.DefaultMaterialRef = reader.String();
+            candidate.MaterialSlots.push_back(std::move(slot));
+        }
+        const uint32_t jointBoundsCount = reader.UInt();
+        if (!reader.Good || jointBoundsCount > 1024 || uint64_t(jointBoundsCount) * 28 > reader.Left()) {
+            return fail("Invalid or truncated per-joint influence bounds");
+        }
+        candidate.JointBounds.resize(jointBoundsCount);
+        for (uint32_t i = 0; i < jointBoundsCount; ++i) {
+            const uint32_t validFlag = reader.UInt();
+            if (!reader.Good || validFlag > 1u) return fail("Invalid joint bound flag");
+            auto& jb = candidate.JointBounds[i];
+            jb.Valid = (validFlag != 0u);
+            for (int a = 0; a < 3; ++a) jb.Min[a] = reader.Float();
+            for (int a = 0; a < 3; ++a) jb.Max[a] = reader.Float();
+        }
+        if (!reader.Good || reader.Left() != 0) return fail("Invalid or trailing geometry payload");
+        if (!candidate.Validate(diagnostic)) return false;
+        Bounds(candidate, candidate.BoundsMin, candidate.BoundsMax);
+        for (int i = 0; i < 3; ++i) {
+            const float tolerance = 1e-5f * std::max({1.0f, std::abs(lo[i]), std::abs(hi[i])});
+            if (std::abs(lo[i] - candidate.BoundsMin[i]) > tolerance || std::abs(hi[i] - candidate.BoundsMax[i]) > tolerance)
+                return fail("Geometry bounds do not match vertices");
+        }
+        data = std::move(candidate); if (signature) *signature = rig; return true;
     }
 }
 
@@ -83,70 +151,122 @@ bool AnimationAssetCodec::EncodeGeometry(const SkeletalMeshData& data, const std
     bytes = std::move(writer.Bytes); return true;
 }
 
+bool AnimationAssetCodec::EncodeGeometryWithLODs(const SkeletalMeshData& data,
+                                                 const std::string& signature,
+                                                 const SHA256Digest& productKey,
+                                                 const SkeletalMeshLODProfile& lodProfile,
+                                                 bool generateLODs,
+                                                 std::vector<uint8_t>& outBytes,
+                                                 std::string* diagnostic,
+                                                 SkeletalMeshLODChain* outChain) {
+    outBytes.clear();
+    std::vector<uint8_t> baseBytes;
+    if (!EncodeGeometry(data, signature, baseBytes, diagnostic)) {
+        return false;
+    }
+
+    SectionedBinaryWriter::SectionInput baseSection;
+    std::memcpy(baseSection.FourCC, "BASE", 4);
+    baseSection.SchemaVersion = 3u;
+    baseSection.Flags = AXDC_SECTION_MANDATORY;
+    baseSection.Data = std::move(baseBytes);
+
+    std::vector<SectionedBinaryWriter::SectionInput> sections;
+    sections.push_back(std::move(baseSection));
+
+    SkeletalMeshLODChain chainToStore;
+    bool hasChain = false;
+    if (data.LODChain && !data.LODChain->Levels.empty() &&
+        SkeletalMeshLODBuilder::ValidateChainAgainstBase(data, *data.LODChain)) {
+        chainToStore = *data.LODChain;
+        hasChain = true;
+    } else if (generateLODs) {
+        SkeletalMeshLODBuildResult buildRes = SkeletalMeshLODBuilder::Build(data, lodProfile);
+        if (!buildRes.Success) {
+            if (diagnostic) *diagnostic = buildRes.ErrorMessage;
+            return false;
+        }
+        chainToStore = std::move(buildRes.Chain);
+        hasChain = true;
+    } else {
+        chainToStore = SkeletalMeshLODBuilder::BuildLOD0FallbackChain(data);
+        hasChain = !chainToStore.Levels.empty();
+    }
+
+    if (hasChain) {
+        SectionedBinaryWriter::SectionInput lodSection;
+        if (!SkeletalMeshLODBuilder::MakeLODSectionInput(chainToStore, lodSection, diagnostic)) {
+            return false;
+        }
+        sections.push_back(std::move(lodSection));
+        if (outChain) {
+            *outChain = std::move(chainToStore);
+        }
+    }
+
+    return SectionedBinaryWriter::Serialize(
+        kSkeletalGeometryAXDCDomain, productKey, sections, outBytes, 0u, diagnostic);
+}
+
 bool AnimationAssetCodec::DecodeGeometry(std::span<const uint8_t> bytes, SkeletalMeshData& data,
                                         std::string* signature, std::string* diagnostic,
                                         const std::string& expectedSignature) {
-    const auto fail = [&](const char* text) { if (diagnostic) *diagnostic = text; return false; };
-    Reader reader{bytes};
-    if (reader.UInt() != Magic) return fail("Invalid geometry magic");
-    const auto version = reader.UInt();
-    if (version != 3) return fail("Unsupported geometry schema version (expected v3)");
-    const auto rig = reader.String();
-    if (!reader.Good || rig.empty() || rig.size() > 1024 || (!expectedSignature.empty() && rig != expectedSignature))
-        return fail("Missing or incompatible geometry skeleton signature");
-    SkeletalMeshData candidate;
-    candidate.Name = reader.String();
-    const auto vertices = reader.UInt(), indices = reader.UInt();
-    const auto submeshes = reader.UInt(), slots = reader.UInt();
-    if (!reader.Good || vertices == 0 || vertices > 10000000 || indices == 0 || indices > 30000000 || indices % 3 || submeshes > 4096 || slots > 4096)
-        return fail("Invalid geometry counts");
-    glm::vec3 lo, hi;
-    for (int i = 0; i < 3; ++i) lo[i] = reader.Float();
-    for (int i = 0; i < 3; ++i) hi[i] = reader.Float();
-    for (int i = 0; i < 3; ++i) if (!std::isfinite(lo[i]) || !std::isfinite(hi[i]) || lo[i] > hi[i]) return fail("Invalid geometry bounds");
-    const uint64_t minimum = uint64_t(vertices) * sizeof(SkeletalVertex) + uint64_t(indices) * 4 + uint64_t(submeshes) * 12 + uint64_t(slots) * 12;
-    if (!reader.Good || minimum > reader.Left()) return fail("Truncated geometry payload");
-    candidate.Vertices.resize(vertices); candidate.Indices.resize(indices);
-    for (auto& vertex : candidate.Vertices) {
-        for (int i = 0; i < 3; ++i) vertex.Position[i] = reader.Float();
-        for (int i = 0; i < 3; ++i) vertex.Normal[i] = reader.Float();
-        for (int i = 0; i < 4; ++i) vertex.Tangent[i] = reader.Float();
-        for (int i = 0; i < 2; ++i) vertex.TexCoord[i] = reader.Float();
-        for (int i = 0; i < 4; ++i) vertex.Color[i] = reader.Float();
-        for (int i = 0; i < 4; ++i) vertex.JointIndices[i] = reader.UInt();
-        for (int i = 0; i < 4; ++i) vertex.JointWeights[i] = reader.Float();
+    if (bytes.size() >= 4u && std::memcmp(bytes.data(), "AXDC", 4) == 0) {
+        SectionedBinaryReader reader;
+        if (!reader.Parse(bytes, kSkeletalGeometryAXDCDomain, diagnostic) ||
+            !reader.ValidateMandatorySections(diagnostic)) {
+            return false;
+        }
+
+        std::span<const uint8_t> baseSpan;
+        if (reader.ReadSection("BASE", 3u, baseSpan, diagnostic) !=
+            SectionedBinaryReader::SectionReadStatus::Ok) {
+            return false;
+        }
+
+        SkeletalMeshData candidate;
+        std::string rigSig;
+        if (!DecodeRawASMBv3(baseSpan, candidate, &rigSig, diagnostic, expectedSignature)) {
+            return false;
+        }
+
+        std::span<const uint8_t> lodSpan;
+        std::string lodSectionDiag;
+        const auto lodStatus = reader.ReadSection(
+            "LODS", kSkeletalMeshLODSchemaVersion, lodSpan, &lodSectionDiag);
+        bool recoveredToLOD0 = false;
+        std::string recoveryReason;
+        if (lodStatus == SectionedBinaryReader::SectionReadStatus::Ok) {
+            SkeletalMeshLODChain decodedChain;
+            std::string lodValErr;
+            if (SkeletalMeshLODBuilder::DeserializeLODSection(lodSpan, decodedChain, &lodValErr) &&
+                SkeletalMeshLODBuilder::ValidateChainAgainstBase(candidate, decodedChain, &lodValErr)) {
+                candidate.DeformationSupport = decodedChain.DeformationSupport;
+                candidate.LODChain = std::make_shared<SkeletalMeshLODChain>(std::move(decodedChain));
+            } else {
+                recoveredToLOD0 = true;
+                recoveryReason = lodValErr.empty() ? "Skeletal LODS chain validation failed" : lodValErr;
+            }
+        } else if (lodStatus == SectionedBinaryReader::SectionReadStatus::NotFound) {
+            recoveredToLOD0 = true;
+            recoveryReason = "Optional LODS section absent";
+        } else {
+            recoveredToLOD0 = true;
+            recoveryReason = lodSectionDiag.empty() ? "Corrupt or incompatible LODS section" : lodSectionDiag;
+        }
+
+        if (recoveredToLOD0) {
+            candidate.LODChain = std::make_shared<SkeletalMeshLODChain>(
+                SkeletalMeshLODBuilder::BuildLOD0FallbackChain(candidate));
+            candidate.LODDiagnostic = "SKELETAL_LODS_FALLBACK_TO_LOD0: " + recoveryReason;
+        }
+
+        data = std::move(candidate);
+        if (signature) *signature = rigSig;
+        return true;
     }
-    for (auto& index : candidate.Indices) index = reader.UInt();
-    for (uint32_t i = 0; i < submeshes; ++i) candidate.Submeshes.push_back({reader.UInt(), reader.UInt(), reader.UInt()});
-    for (uint32_t i = 0; i < slots; ++i) {
-        SkeletalMaterialSlot slot;
-        slot.Id = reader.String();
-        slot.Name = reader.String();
-        slot.DefaultMaterialRef = reader.String();
-        candidate.MaterialSlots.push_back(std::move(slot));
-    }
-    const uint32_t jointBoundsCount = reader.UInt();
-    if (!reader.Good || jointBoundsCount > 1024 || uint64_t(jointBoundsCount) * 28 > reader.Left()) {
-        return fail("Invalid or truncated per-joint influence bounds");
-    }
-    candidate.JointBounds.resize(jointBoundsCount);
-    for (uint32_t i = 0; i < jointBoundsCount; ++i) {
-        const uint32_t validFlag = reader.UInt();
-        if (!reader.Good || validFlag > 1u) return fail("Invalid joint bound flag");
-        auto& jb = candidate.JointBounds[i];
-        jb.Valid = (validFlag != 0u);
-        for (int a = 0; a < 3; ++a) jb.Min[a] = reader.Float();
-        for (int a = 0; a < 3; ++a) jb.Max[a] = reader.Float();
-    }
-    if (!reader.Good || reader.Left() != 0) return fail("Invalid or trailing geometry payload");
-    if (!candidate.Validate(diagnostic)) return false;
-    Bounds(candidate, candidate.BoundsMin, candidate.BoundsMax);
-    for (int i = 0; i < 3; ++i) {
-        const float tolerance = 1e-5f * std::max({1.0f, std::abs(lo[i]), std::abs(hi[i])});
-        if (std::abs(lo[i] - candidate.BoundsMin[i]) > tolerance || std::abs(hi[i] - candidate.BoundsMax[i]) > tolerance)
-            return fail("Geometry bounds do not match vertices");
-    }
-    data = std::move(candidate); if (signature) *signature = rig; return true;
+
+    return DecodeRawASMBv3(bytes, data, signature, diagnostic, expectedSignature);
 }
 
 bool AnimationAssetCodec::BakeSkeletalMeshGeometry(const std::string& path, const SkeletalMeshData& data,
@@ -154,6 +274,21 @@ bool AnimationAssetCodec::BakeSkeletalMeshGeometry(const std::string& path, cons
     std::vector<uint8_t> bytes;
     return EncodeGeometry(data, signature, bytes, diagnostic) && WriteBinaryFileAtomically(path, bytes.data(), bytes.size(), diagnostic);
 }
+
+bool AnimationAssetCodec::BakeSkeletalMeshGeometryWithLODs(const std::string& path,
+                                                         const SkeletalMeshData& data,
+                                                         const std::string& skeletonSignature,
+                                                         const SHA256Digest& productKey,
+                                                         const SkeletalMeshLODProfile& lodProfile,
+                                                         bool generateLODs,
+                                                         std::string* outError,
+                                                         SkeletalMeshLODChain* outChain) {
+    std::vector<uint8_t> bytes;
+    return EncodeGeometryWithLODs(
+               data, skeletonSignature, productKey, lodProfile, generateLODs, bytes, outError, outChain) &&
+           WriteBinaryFileAtomically(path, bytes.data(), bytes.size(), outError);
+}
+
 bool AnimationAssetCodec::LoadSkeletalMeshGeometry(const std::string& path, SkeletalMeshData& data,
                                                  std::string* signature, std::string* diagnostic) {
     const auto bytes = FileSystem::ReadBinaryFile(path);

@@ -17,6 +17,7 @@ namespace Axle {
         std::optional<bool> IsGameplayViewOverride;
         std::optional<float> PresentationAlphaOverride;
         std::optional<SkinningRoutePolicy> SkinningRouteOverride;
+        std::optional<uint32_t> SkeletalLODOverride;
         std::string SkipTargetTextureId;
     };
 

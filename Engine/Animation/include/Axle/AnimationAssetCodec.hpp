@@ -2,7 +2,9 @@
 
 #include <Axle/AnimationDefinition.hpp>
 #include <Axle/AnimationResources.hpp>
+#include <Axle/CryptoHash.hpp>
 #include <Axle/SkeletalMesh.hpp>
+#include <Axle/SkeletalMeshLOD.hpp>
 #include <Axle/AssetDSL.hpp>
 #include <string>
 #include <vector>
@@ -62,12 +64,28 @@ namespace Axle {
 
         static bool EncodeGeometry(const SkeletalMeshData& data, const std::string& signature,
                                    std::vector<uint8_t>& bytes, std::string* diagnostic = nullptr);
+        static bool EncodeGeometryWithLODs(const SkeletalMeshData& data,
+                                           const std::string& signature,
+                                           const SHA256Digest& productKey,
+                                           const SkeletalMeshLODProfile& lodProfile,
+                                           bool generateLODs,
+                                           std::vector<uint8_t>& outBytes,
+                                           std::string* diagnostic = nullptr,
+                                           SkeletalMeshLODChain* outChain = nullptr);
         static bool DecodeGeometry(std::span<const uint8_t> bytes, SkeletalMeshData& data,
                                    std::string* signature = nullptr, std::string* diagnostic = nullptr,
                                    const std::string& expectedSignature = "");
 
         // --- Binary Cooked Geometry Baking & Loading ---
         static bool BakeSkeletalMeshGeometry(const std::string& binaryPath, const SkeletalMeshData& data, const std::string& skeletonSignature, std::string* outError = nullptr);
+        static bool BakeSkeletalMeshGeometryWithLODs(const std::string& binaryPath,
+                                                     const SkeletalMeshData& data,
+                                                     const std::string& skeletonSignature,
+                                                     const SHA256Digest& productKey,
+                                                     const SkeletalMeshLODProfile& lodProfile,
+                                                     bool generateLODs = true,
+                                                     std::string* outError = nullptr,
+                                                     SkeletalMeshLODChain* outChain = nullptr);
         static bool LoadSkeletalMeshGeometry(const std::string& binaryPath, SkeletalMeshData& outData, std::string* outSignature = nullptr, std::string* outError = nullptr);
 
         // --- Dependency Graph Enumeration (M21-A1.3) ---

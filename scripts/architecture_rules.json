@@ -134,7 +134,8 @@
     ],
     "Animation": [
       "Axle::Core",
-      "Axle::Asset"
+      "Axle::Asset",
+      "AxleMeshOptimizer"
     ],
     "VFX": [
       "Axle::Core",

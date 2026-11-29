@@ -21,6 +21,30 @@
 
 namespace Axle {
 
+    namespace {
+        void UploadSkinPaletteFromSnapshot(SkinningPipeline& pipeline,
+                                           Shader& shader,
+                                           const RenderSkinInstance& skin) {
+            if (!skin.BoneMatrices.empty()) {
+                pipeline.UploadBonePalette(shader, skin.BoneMatrices);
+                return;
+            }
+            if (!skin.CurrPalette.empty()) {
+                std::vector<glm::mat4> unpacked(skin.CurrPalette.size(), glm::mat4(1.0f));
+                for (size_t b = 0; b < skin.CurrPalette.size(); ++b) {
+                    const auto& p = skin.CurrPalette[b];
+                    glm::mat4& m = unpacked[b];
+                    m[0][0] = p.Row0.x; m[1][0] = p.Row0.y; m[2][0] = p.Row0.z; m[3][0] = p.Row0.w;
+                    m[0][1] = p.Row1.x; m[1][1] = p.Row1.y; m[2][1] = p.Row1.z; m[3][1] = p.Row1.w;
+                    m[0][2] = p.Row2.x; m[1][2] = p.Row2.y; m[2][2] = p.Row2.z; m[3][2] = p.Row2.w;
+                }
+                pipeline.UploadBonePalette(shader, unpacked);
+                return;
+            }
+            pipeline.UploadIdentityPalette(shader);
+        }
+    } // namespace
+
     SceneRenderer::SceneRenderer() {
         Init();
     }
@@ -182,16 +206,20 @@ namespace Axle {
                     shader->SetMat4("u_LightSpaceMatrix", cascadeMatrices[c]);
                     for (const auto& skin : world.Skins) {
                         if (!skin.Visible || !skin.GLMesh || !skin.CastsShadows) continue;
-                        if (skin.BoneMatrices.size() > SkinningPipeline::MAX_BONES ||
-                            skin.CurrPalette.size() > SkinningPipeline::MAX_BONES) {
-                            const size_t jointCount = std::max(skin.BoneMatrices.size(), skin.CurrPalette.size());
+                        const size_t jointCount = std::max(skin.BoneMatrices.size(), skin.CurrPalette.size());
+                        if (skin.CompactPrefixPalette && skin.ActiveBoneCount > 0u &&
+                            jointCount < static_cast<size_t>(skin.ActiveBoneCount)) {
+                            m_LastSkinningDiagnostic =
+                                "SKIN_COMPACT_PALETTE_UNDERFLOW: compact prefix palette shorter than LOD ActiveBoneCount";
+                            continue;
+                        }
+                        if (jointCount > SkinningPipeline::MAX_BONES) {
                             m_LastSkinningDiagnostic = "GL_SKINNING_BONE_LIMIT_CLAMPED: OpenGL compatibility clamps skeletal bone palette from " +
                                 std::to_string(jointCount) + " to " + std::to_string(SkinningPipeline::MAX_BONES) +
                                 " joints; use D3D12 or Vulkan for up to 1024 joints.";
                         }
                         shader->SetMat4("u_Transform", skin.WorldTransform);
-                        if (skin.BoneMatrices.empty()) m_SkinningPipeline->UploadIdentityPalette(*shader);
-                        else m_SkinningPipeline->UploadBonePalette(*shader, skin.BoneMatrices);
+                        UploadSkinPaletteFromSnapshot(*m_SkinningPipeline, *shader, skin);
                         RenderCommand::DrawIndexed(skin.GLMesh);
                     }
                 }
@@ -400,16 +428,20 @@ namespace Axle {
             if (!splitDists.empty()) shader->SetFloatArray("u_CascadeSplitDistances", splitDists.data(), static_cast<u32>(splitDists.size()));
             for (const auto& skin : world.Skins) {
                 if (!skin.Visible || !skin.GLMesh || (shadow && !skin.CastsShadows)) continue;
-                if (skin.BoneMatrices.size() > SkinningPipeline::MAX_BONES ||
-                    skin.CurrPalette.size() > SkinningPipeline::MAX_BONES) {
-                    const size_t jointCount = std::max(skin.BoneMatrices.size(), skin.CurrPalette.size());
+                const size_t jointCount = std::max(skin.BoneMatrices.size(), skin.CurrPalette.size());
+                if (skin.CompactPrefixPalette && skin.ActiveBoneCount > 0u &&
+                    jointCount < static_cast<size_t>(skin.ActiveBoneCount)) {
+                    m_LastSkinningDiagnostic =
+                        "SKIN_COMPACT_PALETTE_UNDERFLOW: compact prefix palette shorter than LOD ActiveBoneCount";
+                    continue;
+                }
+                if (jointCount > SkinningPipeline::MAX_BONES) {
                     m_LastSkinningDiagnostic = "GL_SKINNING_BONE_LIMIT_CLAMPED: OpenGL compatibility clamps skeletal bone palette from " +
                         std::to_string(jointCount) + " to " + std::to_string(SkinningPipeline::MAX_BONES) +
                         " joints; use D3D12 or Vulkan for up to 1024 joints.";
                 }
                 shader->SetMat4("u_Transform", skin.WorldTransform); shader->SetFloat4("u_Color1", skin.Color);
-                if (skin.BoneMatrices.empty()) m_SkinningPipeline->UploadIdentityPalette(*shader);
-                else m_SkinningPipeline->UploadBonePalette(*shader, skin.BoneMatrices);
+                UploadSkinPaletteFromSnapshot(*m_SkinningPipeline, *shader, skin);
                 RenderCommand::DrawIndexed(skin.GLMesh);
             }
         };

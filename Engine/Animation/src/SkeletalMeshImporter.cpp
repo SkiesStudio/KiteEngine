@@ -1,4 +1,5 @@
 #include <Axle/SkeletalMeshImporter.hpp>
+#include <Axle/SkeletalMeshLOD.hpp>
 #include <Axle/AnimationAssetCodec.hpp>
 #include <Axle/AnimationResources.hpp>
 #include <Axle/AssetManager.hpp>
@@ -325,7 +326,35 @@ namespace Axle {
         }
 
         if (!AnimationAssetCodec::SaveSkeleton(PathToUtf8(skelPath), skelDef, diagnostic)) return false;
-        if (!AnimationAssetCodec::BakeSkeletalMeshGeometry(PathToUtf8(geomPath), meshData, skelDef.CompatibilitySignature, diagnostic)) return false;
+        if (options.GenerateLODs) {
+            SkeletalMeshLODProfile lodProfile = options.UseCustomLODProfile
+                ? options.LODProfile
+                : [&]() {
+                      SkeletalMeshLODProfile p;
+                      p.ActiveBoneCountTargets =
+                          SkeletalMeshLODBuilder::ComputeDefaultActiveBoneTargets(skeleton->GetBoneCount());
+                      p.DeformationSupport = meshData.DeformationSupport;
+                      return p;
+                  }();
+            SHA256Hasher keyHasher;
+            keyHasher.Update("AXLE_IMPORT_SKELGEOM_V1");
+            keyHasher.Update(skelDef.CompatibilitySignature);
+            keyHasher.Update(meshData.Name);
+            keyHasher.Update(SkeletalMeshLODBuilder::ComputeProfileHash(lodProfile).Bytes.data(), 32u);
+            const SHA256Digest productKey = keyHasher.Finalize();
+            if (!AnimationAssetCodec::BakeSkeletalMeshGeometryWithLODs(
+                    PathToUtf8(geomPath),
+                    meshData,
+                    skelDef.CompatibilitySignature,
+                    productKey,
+                    lodProfile,
+                    true,
+                    diagnostic)) {
+                return false;
+            }
+        } else {
+            if (!AnimationAssetCodec::BakeSkeletalMeshGeometry(PathToUtf8(geomPath), meshData, skelDef.CompatibilitySignature, diagnostic)) return false;
+        }
         if (!AnimationAssetCodec::SaveSkeletalMesh(PathToUtf8(meshPath), meshDef, diagnostic)) return false;
 
         for (const auto& cw : clipWrites) {

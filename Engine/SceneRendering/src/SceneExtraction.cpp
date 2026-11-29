@@ -30,6 +30,7 @@
 #include <Axle/RHI/RHISkinnedMesh.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
 #include <Axle/SkeletalMesh.hpp>
+#include <Axle/SkeletalMeshLOD.hpp>
 #include <Axle/AnimationPose.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
@@ -537,13 +538,17 @@ namespace Axle {
 
         struct SkinnedMeshCacheKey {
             std::uintptr_t MeshPtr = 0;
+            uint32_t LODIndex = 0;
             uint64_t DeviceEpoch = 0;
             bool operator==(const SkinnedMeshCacheKey&) const = default;
         };
 
         struct SkinnedMeshCacheKeyHasher {
             size_t operator()(const SkinnedMeshCacheKey& k) const noexcept {
-                return static_cast<size_t>(k.MeshPtr) ^ static_cast<size_t>(k.DeviceEpoch * 0x9e3779b97f4a7c15ull);
+                const size_t h0 = static_cast<size_t>(k.MeshPtr);
+                const size_t h1 = static_cast<size_t>(k.LODIndex) * 0x517cc1b727220a95ull;
+                const size_t h2 = static_cast<size_t>(k.DeviceEpoch) * 0x9e3779b97f4a7c15ull;
+                return h0 ^ h1 ^ h2;
             }
         };
 
@@ -556,12 +561,18 @@ namespace Axle {
         std::mutex g_RHISkinnedMeshCacheMutex;
         std::unordered_map<SkinnedMeshCacheKey, SkinnedMeshCacheEntry, SkinnedMeshCacheKeyHasher> g_RHISkinnedMeshCache;
 
-        std::shared_ptr<RHI::RHISkinnedMesh> AcquireRHISkinnedMesh(const std::shared_ptr<const SkeletalMesh>& mesh) {
+        std::shared_ptr<RHI::RHISkinnedMesh> AcquireRHISkinnedMesh(const std::shared_ptr<const SkeletalMesh>& mesh,
+                                                                   uint32_t lodIndex = 0u) {
             if (!mesh || !RHI::RHIDevice::Get().CanCreateResources()) {
                 return nullptr;
             }
+            const ResolvedSkeletalLODView resolved = mesh->ResolveLODLevel(lodIndex);
             const uint64_t deviceEpoch = RHI::RHIDevice::Get().GetEpoch();
-            const SkinnedMeshCacheKey key{ reinterpret_cast<std::uintptr_t>(mesh.get()), deviceEpoch };
+            const SkinnedMeshCacheKey key{
+                reinterpret_cast<std::uintptr_t>(mesh.get()),
+                resolved.SelectedLOD,
+                deviceEpoch
+            };
 
             {
                 std::lock_guard<std::mutex> lock(g_RHISkinnedMeshCacheMutex);
@@ -581,8 +592,8 @@ namespace Axle {
                 }
             }
 
-            const auto srcVerts = mesh->GetVertices();
-            const auto srcIndices = mesh->GetIndices();
+            const auto srcVerts = resolved.Vertices;
+            const auto srcIndices = resolved.Indices;
             if (srcVerts.empty() || srcIndices.empty()) {
                 return nullptr;
             }
@@ -590,7 +601,7 @@ namespace Axle {
             std::vector<RHI::RHISkinnedVertex3D> rhiVerts(srcVerts.size());
             std::memcpy(rhiVerts.data(), srcVerts.data(), srcVerts.size() * sizeof(RHI::RHISkinnedVertex3D));
 
-            const auto srcSubmeshes = mesh->GetSubmeshes();
+            const auto srcSubmeshes = resolved.Submeshes;
             const auto srcSlots = mesh->GetMaterialSlots();
             std::vector<RHI::RHISkinnedSubmesh> rhiSubmeshes;
             rhiSubmeshes.reserve(srcSubmeshes.size());
@@ -624,13 +635,16 @@ namespace Axle {
                         hasVert = true;
                     }
                 }
-                rSub.BoundingMin = hasVert ? sMin : mesh->GetBoundsMin();
-                rSub.BoundingMax = hasVert ? sMax : mesh->GetBoundsMax();
+                rSub.BoundingMin = hasVert ? sMin : resolved.BoundsMin;
+                rSub.BoundingMax = hasVert ? sMax : resolved.BoundsMax;
                 rhiSubmeshes.push_back(std::move(rSub));
             }
 
             auto uploaded = std::make_shared<RHI::RHISkinnedMesh>();
-            const std::string debugName = mesh->GetData().Name.empty() ? "SkeletalMesh" : mesh->GetData().Name;
+            const std::string baseDebugName = mesh->GetData().Name.empty() ? "SkeletalMesh" : mesh->GetData().Name;
+            const std::string debugName = (resolved.SelectedLOD > 0u)
+                ? (baseDebugName + "_LOD" + std::to_string(resolved.SelectedLOD))
+                : baseDebugName;
             if (!uploaded->Init(rhiVerts, srcIndices, rhiSubmeshes, debugName)) {
                 return nullptr;
             }
@@ -767,6 +781,26 @@ namespace Axle {
         }
         for (auto& skin : world.Skins) {
             const auto sourceMesh = std::static_pointer_cast<const SkeletalMesh>(skin.SourceSkinnedMesh);
+            if (sourceMesh && skin.RequestedLOD != 0u && skin.SelectedLOD == 0u && !skin.UsedLODFallback) {
+                const ResolvedSkeletalLODView resolved = sourceMesh->ResolveLODLevel(skin.RequestedLOD);
+                skin.SelectedLOD = resolved.SelectedLOD;
+                skin.CompactPrefixPalette = resolved.CompactPrefixPalette;
+                skin.ActiveBoneCount = resolved.ActiveBoneCount;
+                skin.UsedLODFallback = resolved.FellBackToBase;
+                skin.LODDiagnostic = resolved.Diagnostic;
+                if (resolved.CompactPrefixPalette && resolved.ActiveBoneCount > 0u) {
+                    if (skin.CurrPalette.size() > resolved.ActiveBoneCount) {
+                        skin.CurrPalette.resize(resolved.ActiveBoneCount);
+                    }
+                    if (skin.PrevPalette.size() > resolved.ActiveBoneCount) {
+                        skin.PrevPalette.resize(resolved.ActiveBoneCount);
+                    }
+                    if (skin.BoneMatrices.size() > resolved.ActiveBoneCount) {
+                        skin.BoneMatrices.resize(resolved.ActiveBoneCount);
+                    }
+                }
+            }
+            const uint32_t targetLOD = skin.SelectedLOD;
             if (RHI::RHIDevice::Get().IsNativeReady()) {
                 const uint64_t currentEpoch = RHI::RHIDevice::Get().GetEpoch();
                 if (skin.NativeView) {
@@ -776,7 +810,7 @@ namespace Axle {
                     }
                 }
                 if (sourceMesh && !skin.NativeView) {
-                    skin.NativeMesh = AcquireRHISkinnedMesh(sourceMesh);
+                    skin.NativeMesh = AcquireRHISkinnedMesh(sourceMesh, targetLOD);
                     if (!skin.NativeMesh || !skin.NativeMesh->IsValid()) {
                         world.ErrorMessage = "Cannot resolve native skinned mesh: " + skin.MeshURI;
                         return false;
@@ -798,7 +832,7 @@ namespace Axle {
                     }
                 }
             } else if (sourceMesh && !skin.GLMesh) {
-                skin.GLMesh = AcquireGLSkeletalMeshVAO(sourceMesh);
+                skin.GLMesh = AcquireGLSkeletalMeshVAO(sourceMesh, targetLOD);
             }
         }
         for (auto& batch : world.VFX.Batches) {
@@ -1313,6 +1347,16 @@ namespace Axle {
             const auto& mesh = registry.get<SkeletalMeshComponent>(entity);
             if (!mesh.Visible || !mesh.Mesh) continue;
 
+            auto* animator = registry.try_get<AnimatorComponent>(entity);
+            const uint32_t requestedLOD = options.SkeletalLODOverride.value_or(
+                mesh.ForcedLOD >= 0
+                    ? static_cast<uint32_t>(mesh.ForcedLOD)
+                    : ((animator && animator->AnimatorInstance) ? static_cast<uint32_t>(animator->CurrentLOD) : 0u));
+            const BoneLODPlan* activePlan = (animator && animator->ActiveLODPlan.TotalBoneCount > 0)
+                ? &animator->ActiveLODPlan
+                : nullptr;
+            const ResolvedSkeletalLODView resolvedLOD = mesh.Mesh->ResolveLODLevel(requestedLOD, activePlan);
+
             RenderSkinInstance skin;
             skin.EntityID = static_cast<uint32_t>(entity);
             if (registry.all_of<IDComponent>(entity)) {
@@ -1323,6 +1367,12 @@ namespace Axle {
                 skin.Tag = registry.get<TagComponent>(entity).Tag;
             }
             skin.MeshURI = mesh.AssetPath;
+            skin.RequestedLOD = requestedLOD;
+            skin.SelectedLOD = resolvedLOD.SelectedLOD;
+            skin.CompactPrefixPalette = resolvedLOD.CompactPrefixPalette;
+            skin.ActiveBoneCount = resolvedLOD.ActiveBoneCount;
+            skin.UsedLODFallback = resolvedLOD.FellBackToBase;
+            skin.LODDiagnostic = resolvedLOD.Diagnostic;
             skin.RoutePolicy = options.SkinningRouteOverride.value_or(SkinningRoutePolicy::VertexShader);
             skin.SourceSkinnedMesh = mesh.Mesh;
             skin.Color = mesh.Color1;
@@ -1330,7 +1380,7 @@ namespace Axle {
             skin.Selected = options.SelectedEntities && (options.SelectedEntities->find(skin.EntityID) != options.SelectedEntities->end());
             skin.Visible = mesh.Visible;
 
-            const auto submeshes = mesh.Mesh->GetSubmeshes();
+            const auto submeshes = resolvedLOD.Submeshes;
             const auto slots = mesh.Mesh->GetMaterialSlots();
             const size_t submeshCount = std::max<size_t>(1, submeshes.size());
             skin.SubmeshMaterials.reserve(submeshCount);
@@ -1356,14 +1406,19 @@ namespace Axle {
                 skin.SubmeshMaterials.push_back(std::move(subMat));
             }
 
+            const uint32_t compactPrefix = resolvedLOD.CompactPrefixPalette ? resolvedLOD.ActiveBoneCount : 0u;
+            const std::span<const JointLocalBounds> jointBoundsForLOD = !resolvedLOD.JointBounds.empty()
+                ? resolvedLOD.JointBounds
+                : mesh.Mesh->GetJointBounds();
+
             skin.WorldTransform = resolvePresentationEntityWorld(entity);
-            if (auto* animator = registry.try_get<AnimatorComponent>(entity); animator && animator->AnimatorInstance) {
+            if (animator && animator->AnimatorInstance) {
                 skin.InstanceGeneration = animator->AnimatorInstance->GetInstanceGeneration();
                 skin.ContinuityEpoch = animator->ContinuityEpoch;
 
                 const auto skel = animator->AnimatorInstance->GetSkeleton();
                 const CachedPresentationPose* cachedPose =
-                    SceneAnimationSystem::GetOrSamplePresentationPose(scene, entity, presentationAlpha);
+                    SceneAnimationSystem::GetOrSamplePresentationPose(scene, entity, presentationAlpha, compactPrefix);
                 const std::vector<glm::mat4>* globalsForBounds = nullptr;
 
                 if (cachedPose) {
@@ -1384,6 +1439,9 @@ namespace Axle {
                     globalsForBounds = &cachedPose->GlobalMatrices;
                 } else {
                     skin.BoneMatrices = animator->AnimatorInstance->GetSkinningMatrices();
+                    if (compactPrefix > 0u && compactPrefix < skin.BoneMatrices.size()) {
+                        skin.BoneMatrices.resize(compactPrefix);
+                    }
                     PackPaletteFromMatrices(skin.BoneMatrices, skin.CurrPalette);
                     skin.PrevPalette = skin.CurrPalette;
                     skin.PrevWorldTransform = skin.WorldTransform;
@@ -1391,11 +1449,11 @@ namespace Axle {
                     globalsForBounds = &animator->AnimatorInstance->GetGlobalMatrices();
                 }
 
-                glm::vec3 localMin = mesh.Mesh->GetBoundsMin();
-                glm::vec3 localMax = mesh.Mesh->GetBoundsMax();
-                if (skel && !mesh.Mesh->GetJointBounds().empty() && globalsForBounds && !globalsForBounds->empty()) {
+                glm::vec3 localMin = resolvedLOD.BoundsMin;
+                glm::vec3 localMax = resolvedLOD.BoundsMax;
+                if (skel && !jointBoundsForLOD.empty() && globalsForBounds && !globalsForBounds->empty()) {
                     glm::vec3 defMin(0.0f), defMax(0.0f);
-                    if (AnimationPose::ComputeDeformedBounds(*skel, mesh.Mesh->GetJointBounds(),
+                    if (AnimationPose::ComputeDeformedBounds(*skel, jointBoundsForLOD,
                                                              *globalsForBounds, defMin, defMax)) {
                         localMin = defMin;
                         localMax = defMax;
@@ -1406,22 +1464,25 @@ namespace Axle {
                 skin.HasValidBounds = true;
             } else {
                 const auto skel = mesh.Mesh->GetSkeleton();
-                const size_t boneCount = std::max<size_t>(1, mesh.Mesh->GetBoneCount());
+                const size_t totalBoneCount = std::max<size_t>(1, mesh.Mesh->GetBoneCount());
+                const size_t emitBoneCount = (compactPrefix > 0u && compactPrefix < totalBoneCount)
+                    ? static_cast<size_t>(compactPrefix)
+                    : totalBoneCount;
                 std::vector<glm::mat4> bindGlobals;
-                glm::vec3 localMin = mesh.Mesh->GetBoundsMin();
-                glm::vec3 localMax = mesh.Mesh->GetBoundsMax();
+                glm::vec3 localMin = resolvedLOD.BoundsMin;
+                glm::vec3 localMax = resolvedLOD.BoundsMax;
                 if (skel && skel->ComputeBindPoseGlobalTransforms(bindGlobals)) {
                     // Apply bind-pose skinning so rigs carrying unit-conversion root transforms
                     // (where GlobalBind * InverseBindMatrix != I) render at posed scale/orientation.
                     const auto& bones = skel->GetBones();
-                    const size_t activeBones = std::min({ boneCount, bindGlobals.size(), bones.size() });
-                    skin.BoneMatrices.assign(boneCount, glm::mat4(1.0f));
+                    const size_t activeBones = std::min({ emitBoneCount, bindGlobals.size(), bones.size() });
+                    skin.BoneMatrices.assign(emitBoneCount, glm::mat4(1.0f));
                     for (size_t i = 0; i < activeBones; ++i) {
                         skin.BoneMatrices[i] = bindGlobals[i] * bones[i].InverseBindMatrix;
                     }
-                    if (!mesh.Mesh->GetJointBounds().empty()) {
+                    if (!jointBoundsForLOD.empty()) {
                         glm::vec3 defMin(0.0f), defMax(0.0f);
-                        if (AnimationPose::ComputeDeformedBounds(*skel, mesh.Mesh->GetJointBounds(),
+                        if (AnimationPose::ComputeDeformedBounds(*skel, jointBoundsForLOD,
                                                                  bindGlobals, defMin, defMax)) {
                             localMin = defMin;
                             localMax = defMax;
@@ -1429,8 +1490,8 @@ namespace Axle {
                     }
                     PackPaletteFromMatrices(skin.BoneMatrices, skin.CurrPalette);
                 } else {
-                    skin.BoneMatrices.assign(boneCount, glm::mat4(1.0f));
-                    skin.CurrPalette.assign(boneCount, RenderPackedBoneMatrix3x4{});
+                    skin.BoneMatrices.assign(emitBoneCount, glm::mat4(1.0f));
+                    skin.CurrPalette.assign(emitBoneCount, RenderPackedBoneMatrix3x4{});
                 }
                 skin.PrevPalette = skin.CurrPalette;
                 skin.PrevWorldTransform = skin.WorldTransform;

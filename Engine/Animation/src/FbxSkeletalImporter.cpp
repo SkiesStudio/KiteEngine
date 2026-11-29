@@ -232,6 +232,11 @@ bool SkeletalMeshImporter::LoadFBX(const std::filesystem::path& path, SkeletalMe
     if (!BuildFbxSkeletonFromNodes(path.stem().string(), nodes, indices, skin, inverseGeometryBind, rig, &oldToNew, diagnostic)) return false;
     SkeletalMeshData data; data.Name = std::string(mesh->name.data,mesh->name.length); data.SkeletonRef = rig;
     if (data.Name.empty()) data.Name = path.stem().string();
+    if (mesh->blend_deformers.count > 0) {
+        data.DeformationSupport = SkeletalDeformationSupport::UnsupportedMorphTargets;
+        data.DeformationDiagnostic =
+            "FBX mesh contains blendshape deformers; skeletal LOD simplification retains base LOD0 representation";
+    }
     std::vector<SkeletalVertex> vertices(mesh->vertices.count);
     for (size_t i=0;i<vertices.size();++i) vertices[i].Position = glm::vec3(geometryBind*glm::vec4(Vector(mesh->vertices[i]),1));
     // All influences participate before the strongest four are chosen.

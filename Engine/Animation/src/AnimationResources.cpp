@@ -2,6 +2,7 @@
 #include <Axle/AnimationAssetCodec.hpp>
 #include <Axle/CompiledControllerProgram.hpp>
 #include <Axle/FileSystem.hpp>
+#include <Axle/SkeletalMeshLOD.hpp>
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
@@ -439,6 +440,16 @@ std::shared_ptr<const SkeletalMesh> LoadAnimationMesh(const std::string& referen
     const std::string rigSig = SkeletonDefinition::ComputeSignature(rig->GetBones());
     if (!AnimationAssetCodec::DecodeGeometry(bytes, geometry, nullptr, diagnostic, rigSig)) return nullptr;
     if (!definition.MaterialSlots.empty()) geometry.MaterialSlots = definition.MaterialSlots;
+    if (geometry.LODChain && !geometry.LODChain->Levels.empty()) {
+        geometry.SkeletonRef = rig;
+        std::string lodValErr;
+        if (!SkeletalMeshLODBuilder::ValidateChainAgainstBase(geometry, *geometry.LODChain, &lodValErr)) {
+            geometry.LODChain = std::make_shared<SkeletalMeshLODChain>(
+                SkeletalMeshLODBuilder::BuildLOD0FallbackChain(geometry));
+            geometry.LODDiagnostic = "SKELETAL_LODS_FALLBACK_TO_LOD0: " + lodValErr;
+        }
+        geometry.SkeletonRef.reset();
+    }
 
     auto published = SkeletalMesh::CreateWithPublishedRig(std::move(geometry), std::move(rig), diagnostic);
     if (!published) return nullptr;

@@ -1,4 +1,5 @@
 #include <Axle/SkeletalMesh.hpp>
+#include <Axle/SkeletalMeshLOD.hpp>
 #include <Axle/GeometryTangents.hpp>
 #include <algorithm>
 #include <cmath>
@@ -193,6 +194,9 @@ namespace Axle {
             if (meshData.SkeletonRef && meshData.JointBounds.empty()) {
                 meshData.ComputeJointInfluenceBounds();
             }
+            if (meshData.LODChain) {
+                meshData.LODChain = std::make_shared<SkeletalMeshLODChain>(*meshData.LODChain);
+            }
             if (!meshData.Validate(diagnostic)) return false;
             meshData.BoundsMin = meshData.BoundsMax = meshData.Vertices.front().Position;
             for (const auto& vertex : meshData.Vertices) {
@@ -235,6 +239,85 @@ namespace Axle {
 
     SkeletalMesh::SkeletalMesh(SkeletalMeshData validatedData)
         : m_Data(std::move(validatedData)) {
+    }
+
+    uint32_t SkeletalMesh::GetLODCount() const {
+        if (!m_Data.LODChain || m_Data.LODChain->Levels.empty()) {
+            return 1u;
+        }
+        return static_cast<uint32_t>(m_Data.LODChain->Levels.size());
+    }
+
+    ResolvedSkeletalLODView SkeletalMesh::ResolveLODLevel(uint32_t requestedLOD,
+                                                          const BoneLODPlan* activeBoneLODPlan) const {
+        ResolvedSkeletalLODView baseView;
+        baseView.SelectedLOD = 0u;
+        baseView.FellBackToBase = false;
+        baseView.CompactPrefixPalette = false;
+        baseView.ActiveBoneCount = static_cast<uint32_t>(GetBoneCount());
+        baseView.MaxReferencedJoint = SkeletalMeshLODBuilder::ComputeMaxReferencedJoint(m_Data.Vertices);
+        baseView.BoneLODLayoutHash = 0ull;
+        baseView.Vertices = m_Data.Vertices;
+        baseView.Indices = m_Data.Indices;
+        baseView.Submeshes = m_Data.Submeshes;
+        baseView.JointBounds = m_Data.JointBounds;
+        baseView.BoundsMin = m_Data.BoundsMin;
+        baseView.BoundsMax = m_Data.BoundsMax;
+
+        if (requestedLOD == 0u) {
+            return baseView;
+        }
+
+        if (m_Data.DeformationSupport != SkeletalDeformationSupport::RigidOrLinearBlendSkinning) {
+            baseView.FellBackToBase = true;
+            baseView.Diagnostic = "SKELETAL_LOD_FALLBACK_UNSUPPORTED_DEFORMATION: " +
+                std::string(SkeletalDeformationSupportName(m_Data.DeformationSupport)) +
+                "; using base LOD0 representation";
+            return baseView;
+        }
+
+        if (!m_Data.LODChain || requestedLOD >= m_Data.LODChain->Levels.size()) {
+            baseView.FellBackToBase = true;
+            baseView.Diagnostic = "SKELETAL_LOD_FALLBACK_UNAVAILABLE: requested LOD" +
+                std::to_string(requestedLOD) + " not present (count=" +
+                std::to_string(GetLODCount()) + "); using base LOD0 representation";
+            return baseView;
+        }
+
+        const SkeletalMeshLODLevel& level = m_Data.LODChain->Levels[requestedLOD];
+        std::string valErr;
+        if (!SkeletalMeshLODBuilder::ValidateLevel(
+                level, m_Data.SkeletonRef.get(), m_Data.MaterialSlots.size(), &valErr)) {
+            baseView.FellBackToBase = true;
+            baseView.Diagnostic = "SKELETAL_LOD_FALLBACK_INCOMPATIBLE: LOD" +
+                std::to_string(requestedLOD) + " invalid (" + valErr + "); using base LOD0 representation";
+            return baseView;
+        }
+
+        if (activeBoneLODPlan != nullptr && m_Data.SkeletonRef &&
+            activeBoneLODPlan->IsValidFor(m_Data.SkeletonRef->GetBoneCount()) &&
+            level.CompactPrefixPalette &&
+            level.ActiveBoneCount > activeBoneLODPlan->TotalBoneCount) {
+            baseView.FellBackToBase = true;
+            baseView.Diagnostic = "SKELETAL_LOD_FALLBACK_INCOMPATIBLE: LOD" +
+                std::to_string(requestedLOD) + " ActiveBoneCount exceeds skeleton BoneLODPlan";
+            return baseView;
+        }
+
+        ResolvedSkeletalLODView view;
+        view.SelectedLOD = requestedLOD;
+        view.FellBackToBase = false;
+        view.CompactPrefixPalette = level.CompactPrefixPalette;
+        view.ActiveBoneCount = level.ActiveBoneCount > 0 ? level.ActiveBoneCount : static_cast<uint32_t>(GetBoneCount());
+        view.MaxReferencedJoint = level.MaxReferencedJoint;
+        view.BoneLODLayoutHash = level.BoneLODLayoutHash;
+        view.Vertices = level.Vertices;
+        view.Indices = level.Indices;
+        view.Submeshes = level.Submeshes;
+        view.JointBounds = level.JointBounds;
+        view.BoundsMin = level.BoundsMin;
+        view.BoundsMax = level.BoundsMax;
+        return view;
     }
 
 }

@@ -1,5 +1,6 @@
 #include <Axle/SceneAnimationSystem.hpp>
 #include <Axle/SceneVFXSystem.hpp>
+#include <Axle/SkeletalMeshLOD.hpp>
 #include <Axle/SceneData.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/SceneSignificance.hpp>
@@ -675,6 +676,19 @@ namespace {
             }
 
             uint32_t effectiveActiveBoneCount = ac.ActiveBoneCount;
+            if (effectiveActiveBoneCount == 0 && skel && skel->GetBoneCount() > 0) {
+                if (const auto* skm = registry.try_get<SkeletalMeshComponent>(entityID); skm && skm->Mesh) {
+                    const uint32_t reqLod = (skm->ForcedLOD >= 0)
+                        ? static_cast<uint32_t>(skm->ForcedLOD)
+                        : static_cast<uint32_t>(ac.CurrentLOD);
+                    const auto resolvedLod = skm->Mesh->ResolveLODLevel(reqLod);
+                    if (resolvedLod.CompactPrefixPalette &&
+                        resolvedLod.ActiveBoneCount > 0 &&
+                        resolvedLod.ActiveBoneCount < skel->GetBoneCount()) {
+                        effectiveActiveBoneCount = resolvedLod.ActiveBoneCount;
+                    }
+                }
+            }
             if (effectiveActiveBoneCount == 0 && camQualityEligible && skel && skel->GetBoneCount() > 0 && camBoneFrac < 0.999f) {
                 const uint32_t target = std::max(
                     camSettings.MinActiveBones,
@@ -1003,6 +1017,7 @@ namespace {
             const Skeleton* SkeletonPtr = nullptr;
             uint8_t CurrentLOD = 0;
             uint32_t ActiveBoneCount = 0;
+            uint32_t CompactPrefixBoneCount = 0;
             uint64_t PrevLODLayoutHash = 0;
             uint64_t LODLayoutHash = 0;
             uint32_t ContinuityEpoch = 0;
@@ -1041,7 +1056,8 @@ namespace {
 
     const CachedPresentationPose* SceneAnimationSystem::GetOrSamplePresentationPose(const SceneData& scene,
                                                                                     entt::entity entity,
-                                                                                    float alpha) {
+                                                                                    float alpha,
+                                                                                    uint32_t compactPrefixBoneCount) {
         const auto& registry = scene.GetRegistry();
         if (!registry.valid(entity)) return nullptr;
         const auto* ac = registry.try_get<AnimatorComponent>(entity);
@@ -1075,6 +1091,7 @@ namespace {
                 existing.SkeletonPtr == &skel &&
                 existing.CurrentLOD == ac->CurrentLOD &&
                 existing.ActiveBoneCount == ac->ResolvedActiveBoneCount &&
+                existing.CompactPrefixBoneCount == compactPrefixBoneCount &&
                 existing.PrevLODLayoutHash == ac->PrevLODLayoutHash &&
                 existing.LODLayoutHash == ac->CurrLODLayoutHash &&
                 existing.ContinuityEpoch == ac->ContinuityEpoch &&
@@ -1095,6 +1112,7 @@ namespace {
         entry.SkeletonPtr = &skel;
         entry.CurrentLOD = ac->CurrentLOD;
         entry.ActiveBoneCount = ac->ResolvedActiveBoneCount;
+        entry.CompactPrefixBoneCount = compactPrefixBoneCount;
         entry.PrevLODLayoutHash = ac->PrevLODLayoutHash;
         entry.LODLayoutHash = ac->CurrLODLayoutHash;
         entry.ContinuityEpoch = ac->ContinuityEpoch;
@@ -1123,6 +1141,9 @@ namespace {
             if (entry.Data.GlobalMatrices.size() != boneCount) {
                 entry.Data.Pose.ComputeGlobalMatrices(skel, entry.Data.GlobalMatrices);
                 entry.Data.Pose.ComputeSkinningMatrices(skel, entry.Data.SkinningMatrices);
+            }
+            if (compactPrefixBoneCount > 0 && compactPrefixBoneCount < entry.Data.SkinningMatrices.size()) {
+                entry.Data.SkinningMatrices.resize(compactPrefixBoneCount);
             }
             PackMat4ToPacked3x4(entry.Data.SkinningMatrices, entry.Data.CurrPackedPalette);
             entry.Data.PrevPackedPalette = entry.Data.CurrPackedPalette;
@@ -1176,20 +1197,38 @@ namespace {
             }
 
             entry.Data.Pose.BindSkeleton(skel);
+            const bool truncatePrefix = (compactPrefixBoneCount > 0 && compactPrefixBoneCount < boneCount);
+            const bool canUseCompactLODPrefix = truncatePrefix && useLODPlan &&
+                ac->ActiveLODPlan.RetainedBoneCount == compactPrefixBoneCount &&
+                SkeletalMeshLODBuilder::IsContiguousPrefixPlan(ac->ActiveLODPlan);
             if (useLODPlan) {
-                // Full-length palette with nearest-retained-ancestor fallback keeps un-remapped meshes OOB-safe.
-                entry.Data.Pose.ComputeSkinningMatricesWithLOD(
-                    skel, ac->ActiveLODPlan, entry.Data.GlobalMatrices, entry.Data.SkinningMatrices);
-                PackMat4ToPacked3x4(entry.Data.SkinningMatrices, entry.Data.CurrPackedPalette);
+                if (canUseCompactLODPrefix) {
+                    entry.Data.Pose.ComputePackedSkinningMatricesWithLOD(
+                        skel, ac->ActiveLODPlan, entry.Data.GlobalMatrices, entry.Data.CurrPackedPalette, true);
+                    entry.Data.SkinningMatrices.resize(compactPrefixBoneCount);
+                    const auto& bones = skel.GetBones();
+                    for (size_t b = 0; b < compactPrefixBoneCount && b < entry.Data.GlobalMatrices.size(); ++b) {
+                        entry.Data.SkinningMatrices[b] = entry.Data.GlobalMatrices[b] * bones[b].InverseBindMatrix;
+                    }
+                } else {
+                    // Full-length palette with nearest-retained-ancestor fallback keeps un-remapped meshes OOB-safe.
+                    entry.Data.Pose.ComputeSkinningMatricesWithLOD(
+                        skel, ac->ActiveLODPlan, entry.Data.GlobalMatrices, entry.Data.SkinningMatrices);
+                    if (truncatePrefix && compactPrefixBoneCount < entry.Data.SkinningMatrices.size()) {
+                        entry.Data.SkinningMatrices.resize(compactPrefixBoneCount);
+                    }
+                    PackMat4ToPacked3x4(entry.Data.SkinningMatrices, entry.Data.CurrPackedPalette);
+                }
             } else {
                 if (skel.IsTopologicallyOrdered()) {
                     entry.Data.Pose.ComputeLinearGlobalMatrices(skel, ac->ActiveBoneCount, entry.Data.GlobalMatrices);
                 } else {
                     entry.Data.Pose.ComputeGlobalMatrices(skel, entry.Data.GlobalMatrices);
                 }
-                entry.Data.SkinningMatrices.assign(boneCount, glm::mat4(1.0f));
+                const size_t emitBones = truncatePrefix ? compactPrefixBoneCount : boneCount;
+                entry.Data.SkinningMatrices.assign(emitBones, glm::mat4(1.0f));
                 const auto& bones = skel.GetBones();
-                for (size_t b = 0; b < boneCount; ++b) {
+                for (size_t b = 0; b < emitBones && b < entry.Data.GlobalMatrices.size(); ++b) {
                     entry.Data.SkinningMatrices[b] = entry.Data.GlobalMatrices[b] * bones[b].InverseBindMatrix;
                 }
                 PackMat4ToPacked3x4(entry.Data.SkinningMatrices, entry.Data.CurrPackedPalette);
@@ -1198,10 +1237,17 @@ namespace {
             if (lodCompatible) {
                 std::vector<glm::mat4> prevGlobals;
                 std::vector<PackedBoneMatrix3x4> packedPrev;
-                const bool prevOk = useLODPlan
-                    ? ac->PrevTickPose.ComputePackedSkinningMatricesWithLOD(
-                          skel, ac->ActiveLODPlan, prevGlobals, packedPrev, false)
-                    : ac->PrevTickPose.ComputePackedSkinningMatrices(skel, 0, prevGlobals, packedPrev);
+                bool prevOk = false;
+                if (useLODPlan) {
+                    prevOk = ac->PrevTickPose.ComputePackedSkinningMatricesWithLOD(
+                        skel, ac->ActiveLODPlan, prevGlobals, packedPrev, canUseCompactLODPrefix);
+                    if (prevOk && truncatePrefix && packedPrev.size() > compactPrefixBoneCount) {
+                        packedPrev.resize(compactPrefixBoneCount);
+                    }
+                } else {
+                    prevOk = ac->PrevTickPose.ComputePackedSkinningMatrices(
+                        skel, truncatePrefix ? compactPrefixBoneCount : 0u, prevGlobals, packedPrev);
+                }
                 if (prevOk && packedPrev.size() == entry.Data.CurrPackedPalette.size()) {
                     entry.Data.PrevPackedPalette = std::move(packedPrev);
                     entry.Data.HasMotionHistory = true;

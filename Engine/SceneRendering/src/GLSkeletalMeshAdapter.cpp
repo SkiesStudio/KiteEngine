@@ -1,6 +1,7 @@
 #include <Axle/GLSkeletalMeshAdapter.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/SkeletalMesh.hpp>
+#include <Axle/SkeletalMeshLOD.hpp>
 #include <Axle/SkinningPipeline.hpp>
 #include <Axle/Window.hpp>
 #include <Axle/RHI/RHIVertexLayout.hpp>
@@ -25,13 +26,25 @@ namespace Axle {
     static_assert(offsetof(SkeletalVertex, JointWeights) == offsetof(RHI::RHISkinnedVertex3D, JointWeights));
 
     namespace {
+        struct GLSkeletalCacheKey {
+            std::uintptr_t MeshPtr = 0;
+            uint32_t LODIndex = 0;
+            bool operator==(const GLSkeletalCacheKey&) const = default;
+        };
+
+        struct GLSkeletalCacheKeyHasher {
+            size_t operator()(const GLSkeletalCacheKey& k) const noexcept {
+                return static_cast<size_t>(k.MeshPtr) ^ (static_cast<size_t>(k.LODIndex) * 0x517cc1b727220a95ull);
+            }
+        };
+
         struct CachedGLSkeletalMeshEntry {
             std::weak_ptr<const SkeletalMesh> Owner;
             std::shared_ptr<VertexArray> VAO;
         };
 
         std::mutex g_GLSkeletalCacheMutex;
-        std::unordered_map<std::uintptr_t, CachedGLSkeletalMeshEntry> g_GLSkeletalCache;
+        std::unordered_map<GLSkeletalCacheKey, CachedGLSkeletalMeshEntry, GLSkeletalCacheKeyHasher> g_GLSkeletalCache;
 
         void PruneExpiredEntriesLocked() {
             for (auto it = g_GLSkeletalCache.begin(); it != g_GLSkeletalCache.end(); ) {
@@ -45,10 +58,14 @@ namespace Axle {
     }
 
     GLSkeletalMeshCompatibilityInfo InspectGLSkeletalMeshCompatibility(
-        const SkeletalMesh& mesh, size_t paletteBoneCount) {
+        const SkeletalMesh& mesh, size_t paletteBoneCount, uint32_t lodIndex) {
+        const ResolvedSkeletalLODView resolved = mesh.ResolveLODLevel(lodIndex);
         GLSkeletalMeshCompatibilityInfo info{};
-        info.SkeletonBoneCount = std::max(mesh.GetBoneCount(), paletteBoneCount);
-        for (const auto& v : mesh.GetVertices()) {
+        const size_t meshBoneSpan = resolved.CompactPrefixPalette
+            ? static_cast<size_t>(resolved.ActiveBoneCount)
+            : mesh.GetBoneCount();
+        info.SkeletonBoneCount = std::max(meshBoneSpan, paletteBoneCount);
+        for (const auto& v : resolved.Vertices) {
             for (int lane = 0; lane < 4; ++lane) {
                 if (v.JointWeights[lane] > 0.0f) {
                     info.MaxReferencedJoint = std::max(info.MaxReferencedJoint, v.JointIndices[lane]);
@@ -66,12 +83,14 @@ namespace Axle {
         return info;
     }
 
-    std::shared_ptr<VertexArray> AcquireGLSkeletalMeshVAO(const std::shared_ptr<const SkeletalMesh>& mesh) {
+    std::shared_ptr<VertexArray> AcquireGLSkeletalMeshVAO(const std::shared_ptr<const SkeletalMesh>& mesh,
+                                                          uint32_t lodIndex) {
         if (!mesh || !Window::HasActiveContext()) {
             return nullptr;
         }
 
-        const auto key = reinterpret_cast<std::uintptr_t>(mesh.get());
+        const ResolvedSkeletalLODView resolved = mesh->ResolveLODLevel(lodIndex);
+        const GLSkeletalCacheKey key{ reinterpret_cast<std::uintptr_t>(mesh.get()), resolved.SelectedLOD };
         {
             std::lock_guard<std::mutex> lock(g_GLSkeletalCacheMutex);
             PruneExpiredEntriesLocked();
@@ -81,13 +100,13 @@ namespace Axle {
             }
         }
 
-        const auto vertices = mesh->GetVertices();
-        const auto indices = mesh->GetIndices();
+        const auto vertices = resolved.Vertices;
+        const auto indices = resolved.Indices;
         if (vertices.empty() || indices.empty()) {
             return nullptr;
         }
 
-        const auto compat = InspectGLSkeletalMeshCompatibility(*mesh);
+        const auto compat = InspectGLSkeletalMeshCompatibility(*mesh, 0u, resolved.SelectedLOD);
         bool clampedAny = compat.ExceedsLegacyBoneLimit;
         std::vector<GLSkinnedVertex> packed(vertices.size());
         for (size_t i = 0; i < vertices.size(); ++i) {
