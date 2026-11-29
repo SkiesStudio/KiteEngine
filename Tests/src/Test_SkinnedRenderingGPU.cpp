@@ -2564,13 +2564,118 @@ float4 PSMain(PSIn input) : SV_Target0 {
                                rsPx[centerIdx * 4u + 2u] > 180u &&
                                rsPx[centerIdx * 4u + 2u] > rsPx[centerIdx * 4u + 0u] + 80u &&
                                rsPx[centerIdx * 4u + 2u] > rsPx[centerIdx * 4u + 1u] + 80u,
-                               ("Sub-test G3 RenderService rendered deformed blue submesh at center (rgb=" +
-                                (rsPx.size() > centerIdx * 4u + 3u
-                                    ? (std::to_string(rsPx[centerIdx * 4u + 0u]) + "," +
-                                       std::to_string(rsPx[centerIdx * 4u + 1u]) + "," +
-                                       std::to_string(rsPx[centerIdx * 4u + 2u]))
-                                    : std::string("empty")) +
-                                ")").c_str());
+                                ("Sub-test G3 RenderService rendered deformed blue submesh at center (rgb=" +
+                                 (rsPx.size() > centerIdx * 4u + 3u
+                                     ? (std::to_string(rsPx[centerIdx * 4u + 0u]) + "," +
+                                        std::to_string(rsPx[centerIdx * 4u + 1u]) + "," +
+                                        std::to_string(rsPx[centerIdx * 4u + 2u]))
+                                     : std::string("empty")) +
+                                 ")").c_str());
+
+                    // G3b (M22-D1.3): Extracted BoneLOD (pruned weighted leaf bone + full-length ancestor fallback + picker)
+                    {
+                        auto rig4 = std::make_shared<Skeleton>("GPUBoneLODRig4");
+                        for (int b = 0; b < 4; ++b) {
+                            Bone bn;
+                            bn.Name = "B" + std::to_string(b);
+                            bn.ParentID = b - 1;
+                            bn.HasExplicitBindTRS = true;
+                            bn.BindTranslation = glm::vec3(0.0f);
+                            bn.BindRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+                            bn.BindScale = glm::vec3(1.0f);
+                            bn.LocalTransform = glm::mat4(1.0f);
+                            rig4->AddBone(bn);
+                        }
+                        rig4->ComputeInverseBindMatrices();
+
+                        SkeletalMeshData md4;
+                        md4.Name = "GPUBoneLODQuad";
+                        md4.SkeletonRef = rig4;
+                        const glm::vec3 qC[4] = {
+                            { -3.0f, -0.9f, 0.0f }, { -1.0f, -0.9f, 0.0f },
+                            { -1.0f, +0.9f, 0.0f }, { -3.0f, +0.9f, 0.0f }
+                        };
+                        for (int c = 0; c < 4; ++c) {
+                            SkeletalVertex sv;
+                            sv.Position = qC[c];
+                            sv.Normal = { 0.0f, 0.0f, 1.0f };
+                            sv.Tangent = { 1.0f, 0.0f, 0.0f, 1.0f };
+                            sv.TexCoord = { 0.0f, 0.0f };
+                            sv.Color = { 1.0f, 1.0f, 1.0f, 1.0f };
+                            sv.AddBoneData(3u, 1.0f); // Weighted to leaf bone 3 (pruned when ActiveBoneCount=2)
+                            sv.NormalizeWeights(0);
+                            md4.Vertices.push_back(sv);
+                        }
+                        md4.Indices = { 0u, 1u, 2u, 0u, 2u, 3u };
+                        md4.Submeshes = { { 0u, 6u, 0u } };
+                        md4.MaterialSlots = { { "slot_0", "Mat", "" } };
+                        md4.ComputeJointInfluenceBounds();
+                        auto skel4 = SkeletalMesh::Create(md4);
+                        SKIN_CHECK(skel4 != nullptr, "G3b created 4-bone un-remapped SkeletalMesh");
+
+                        AnimationClipDefinition clip4;
+                        clip4.Id = "g3b-lod-clip";
+                        clip4.Name = "LODShift";
+                        clip4.Duration = 1.0f;
+                        clip4.FrameRate = 60.0f;
+                        {
+                            AnimationChannel ch1;
+                            ch1.BoneName = "B1"; // Retained ancestor moves X by +2.0 so quad centers at X = 0
+                            ch1.Positions = { {0.0f, {2.0f, 0.0f, 0.0f}}, {1.0f, {2.0f, 0.0f, 0.0f}} };
+                            clip4.Channels.push_back(ch1);
+                        }
+                        AnimatorControllerDefinition ctrl4;
+                        ctrl4.Id = "g3b-lod-ctrl";
+                        ctrl4.Name = "LODShiftCtrl";
+                        ctrl4.EntryStateId = "s0";
+                        ctrl4.States = { {"s0", "Shift", AnimationNodeType::Clip, "inline:g3b", 1.0f, true} };
+                        std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips4{
+                            {"inline:g3b", [&]() {
+                                auto clip = std::make_shared<AnimationClip>(clip4.Name, clip4.Duration, clip4.FrameRate);
+                                clip->ReplaceChannels(clip4.Channels, rig4.get());
+                                return clip;
+                            }()}
+                        };
+                        auto sm4 = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl4, rig4, "", nullptr, &clips4);
+                        SKIN_CHECK(sm4 != nullptr, "G3b compiled state machine");
+
+                        auto lodScene = std::make_shared<Scene>();
+                        auto lodActor = lodScene->CreateEntity("GPULODActor");
+                        auto lodAnim = std::make_shared<Animator>(rig4);
+                        lodAnim->SetStateMachine(sm4);
+                        auto& smComp = lodActor.AddComponent<SkeletalMeshComponent>(skel4);
+                        smComp.Color1 = glm::vec4(0.05f, 1.0f, 0.1f, 1.0f);
+                        smComp.PatternMode = 3;
+                        auto& acComp = lodActor.AddComponent<AnimatorComponent>(lodAnim);
+                        acComp.AllowSceneEventDispatch = false;
+                        acComp.ActiveBoneCount = 2; // Prune B2 & B3; B3 must rigidly inherit B1's +2.0 X translation!
+
+                        lodScene->OnRuntimeStart(nullptr);
+                        lodScene->ExecuteFixedTick(Timestep(1.0f / 60.0f), nullptr);
+                        lodScene->ExecuteFixedTick(Timestep(1.0f / 60.0f), nullptr);
+                        SceneExtractionOptions lodExtOpts;
+                        lodExtOpts.UpdateTransforms = false;
+                        lodExtOpts.PresentationAlphaOverride = 1.0f;
+                        RenderWorld lodWorld = ExtractRenderWorld(*lodScene, lodExtOpts);
+                        SKIN_CHECK(lodWorld.Skins.size() == 1 && lodWorld.Skins[0].CurrPalette.size() == 4u &&
+                                   lodWorld.Skins[0].HasMotionHistory,
+                                   "G3b extracted full 4-joint palette on ActiveBoneCount=2");
+                        lodWorld.Skins[0].SubmeshMaterials[0].RHIMaterialAsset = greenMatG;
+                        lodWorld.DirectionalLight = RenderDirectionalLight{};
+                        lodWorld.DirectionalLight->Direction = glm::normalize(glm::vec3(0.2f, 0.5f, 1.0f));
+                        lodWorld.DirectionalLight->Intensity = 3.0f;
+                        lodWorld.DirectionalLight->CastsShadows = false;
+
+                        const RenderResult lodRes = rs.RenderView(lodWorld, rsReq);
+                        SKIN_CHECK(lodRes.Success && lodRes.ErrorMessage.empty() && lodRes.DrawCallCount >= 1u,
+                                   "G3b native render of full-palette BoneLOD mesh succeeded without errors");
+                        const auto lodPx = readTextureBytes(&colorRT, 4u);
+                        SKIN_CHECK(lodPx.size() == kViewSize * kViewSize * 4u &&
+                                   lodPx[centerIdx * 4u + 1u] > 180u &&
+                                   lodPx[centerIdx * 4u + 1u] > lodPx[centerIdx * 4u + 0u] + 80u,
+                                   "G3b rendered green quad shifted rigidly to center via BoneLOD ancestor fallback");
+                        lodScene->OnRuntimeStop(nullptr);
+                    }
                     rs.Shutdown();
                 }
             }
@@ -2956,6 +3061,95 @@ float4 PSMain(PSIn input) : SV_Target0 {
         }
 
         std::cout << "  [SkinnedGPU] OpenGL Compatibility (>128-joint clamp + deformed shadow parity) PASS\n";
+
+        // GL3 (M22-D1.3): OpenGL compatibility renders pruned-bone SkeletalMesh using BoneLOD full-palette fallback
+        {
+            auto rigGL3 = std::make_shared<Skeleton>("GLBoneLODRig3");
+            for (int b = 0; b < 3; ++b) {
+                Bone bn;
+                bn.Name = "B" + std::to_string(b);
+                bn.ParentID = b - 1;
+                bn.HasExplicitBindTRS = true;
+                bn.BindTranslation = glm::vec3(0.0f);
+                bn.BindRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+                bn.BindScale = glm::vec3(1.0f);
+                bn.LocalTransform = glm::mat4(1.0f);
+                rigGL3->AddBone(bn);
+            }
+            rigGL3->ComputeInverseBindMatrices();
+
+            SkeletalMeshData mdGL3;
+            mdGL3.Name = "GLBoneLODQuad";
+            mdGL3.SkeletonRef = rigGL3;
+            const glm::vec3 qC[4] = {
+                { -2.8f, -0.9f, 0.0f }, { -1.2f, -0.9f, 0.0f },
+                { -1.2f, +0.9f, 0.0f }, { -2.8f, +0.9f, 0.0f }
+            };
+            for (int c = 0; c < 4; ++c) {
+                SkeletalVertex sv;
+                sv.Position = qC[c];
+                sv.Normal = { 0.0f, 0.0f, 1.0f };
+                sv.TexCoord = { 0.0f, 0.0f };
+                sv.Color = { 1.0f, 1.0f, 1.0f, 1.0f };
+                sv.AddBoneData(2u, 1.0f); // Weighted to pruned leaf bone B2
+                sv.NormalizeWeights(0);
+                mdGL3.Vertices.push_back(sv);
+            }
+            mdGL3.Indices = { 0u, 1u, 2u, 0u, 2u, 3u };
+            mdGL3.Submeshes = { { 0u, 6u, 0u } };
+            mdGL3.MaterialSlots = { { "slot_0", "Mat", "" } };
+            mdGL3.ComputeJointInfluenceBounds();
+            auto skelGL3 = SkeletalMesh::Create(mdGL3);
+            SKIN_CHECK(skelGL3 != nullptr, "GL3 created 3-bone BoneLOD SkeletalMesh");
+
+            BoneLODPlan glPlan;
+            const uint32_t keep[2] = { 0u, 1u };
+            SKIN_CHECK(rigGL3->BuildBoneLODPlan(keep, glPlan) && !glPlan.IsFullSkeleton(),
+                       "GL3 built ancestor-closed BoneLODPlan pruning B2");
+            AnimationPose glPose;
+            SKIN_CHECK(glPose.InitFromSkeletonBindPose(*rigGL3), "GL3 initialized pose");
+            glPose.Transforms[1].Translation = glm::vec3(2.0f, 0.0f, 0.0f); // Retained B1 shifts pruned B2 to X ~ 0
+            std::vector<glm::mat4> glGlobals, glSkinMats;
+            SKIN_CHECK(glPose.ComputeSkinningMatricesWithLOD(*rigGL3, glPlan, glGlobals, glSkinMats) &&
+                       glSkinMats.size() == 3u,
+                       "GL3 ComputeSkinningMatricesWithLOD produced full 3-joint palette");
+
+            RenderWorld wGL3;
+            wGL3.DirectionalLight = RenderDirectionalLight{};
+            wGL3.DirectionalLight->Direction = glm::normalize(glm::vec3(0.2f, 0.5f, 1.0f));
+            wGL3.DirectionalLight->Intensity = 1.2f;
+            wGL3.DirectionalLight->CastsShadows = false;
+            RenderSkinInstance sGL3;
+            sGL3.EntityID = 31u;
+            sGL3.SourceSkinnedMesh = skelGL3;
+            sGL3.Visible = true;
+            sGL3.CastsShadows = false;
+            sGL3.Color = glm::vec4(0.1f, 0.2f, 1.0f, 1.0f);
+            sGL3.BoneMatrices = std::move(glSkinMats);
+            wGL3.Skins = { sGL3 };
+
+            ViewRequest reqGL3;
+            reqGL3.Width = 128u;
+            reqGL3.Height = 128u;
+            reqGL3.GLTargetFBO = fbo;
+            reqGL3.Camera.SetPerspective(55.0f, 1.0f, 0.1f, 100.0f);
+            reqGL3.Camera.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, 4.0f),
+                                                      glm::vec3(0.0f, 0.0f, 0.0f),
+                                                      glm::vec3(0.0f, 1.0f, 0.0f)),
+                                        glm::vec3(0.0f, 0.0f, 4.0f));
+            reqGL3.Settings.EnableShadows = false;
+            reqGL3.Settings.EnableSkybox = false;
+            reqGL3.Settings.EnableParticles = false;
+
+            const RenderResult resGL3 = rs.RenderView(wGL3, reqGL3);
+            SKIN_CHECK(resGL3.Success && resGL3.DrawCallCount >= 1u && glGetError() == GL_NO_ERROR,
+                       "GL3 rendered BoneLOD full-palette mesh cleanly with GL_NO_ERROR");
+            const auto pxGL3 = readGLPixels();
+            const size_t midIdxGL3 = (64u * 128u + 64u) * 4u;
+            SKIN_CHECK(pxGL3[midIdxGL3 + 2u] > 140u &&
+                       pxGL3[midIdxGL3 + 2u] > std::max(pxGL3[midIdxGL3 + 0u], pxGL3[midIdxGL3 + 1u]) + 45u,
+                       "GL3 BoneLOD pruned leaf B2 followed retained B1 rigidly to center");
+        }
         return true;
     }
 

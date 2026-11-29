@@ -463,9 +463,10 @@ namespace Axle {
         }
     }
 
-    void AnimationStateMachine::ExecuteActiveOps(PoseEvalScratch& scratch, uint32_t activeBoneCount) {
+    void AnimationStateMachine::ExecuteActiveOps(PoseEvalScratch& scratch, uint32_t activeBoneCount,
+                                                 const BoneLODPlan* lodPlan) {
         if (m_Program) {
-            m_InstanceState.ExecuteActiveOps(scratch, activeBoneCount);
+            m_InstanceState.ExecuteActiveOps(scratch, activeBoneCount, lodPlan);
         }
     }
 

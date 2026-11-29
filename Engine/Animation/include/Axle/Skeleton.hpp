@@ -1,11 +1,40 @@
 #pragma once
 #include <Axle/Bone.hpp>
-#include <unordered_map>
+#include <cstdint>
 #include <memory>
-#include <vector>
+#include <span>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace Axle {
+
+    struct BoneLODPlan {
+        size_t TotalBoneCount = 0;
+        size_t RetainedBoneCount = 0;
+        uint64_t LayoutHash = 0;
+        std::vector<uint8_t> RetainedMask;
+        std::vector<uint32_t> RetainedOrder;
+        std::vector<uint32_t> PrunedOrder;
+        std::vector<int32_t> NearestRetainedAncestor;
+        std::vector<glm::mat4> PrunedToAncestorBind;
+        std::vector<glm::mat4> PrunedSkinningOffset;
+        std::vector<uint8_t> DirectAncestorSkinning;
+
+        bool IsValidFor(size_t boneCount) const {
+            return boneCount > 0 &&
+                   TotalBoneCount == boneCount &&
+                   RetainedMask.size() == boneCount &&
+                   NearestRetainedAncestor.size() == boneCount &&
+                   PrunedToAncestorBind.size() == boneCount &&
+                   PrunedSkinningOffset.size() == boneCount &&
+                   DirectAncestorSkinning.size() == boneCount;
+        }
+
+        bool IsFullSkeleton() const {
+            return TotalBoneCount > 0 && RetainedBoneCount == TotalBoneCount;
+        }
+    };
 
     class Skeleton {
     public:
@@ -42,6 +71,12 @@ namespace Axle {
 
         // Auto-compute InverseBindMatrices from bind pose if not explicitly provided
         bool ComputeInverseBindMatrices();
+
+        // Build ancestor-closed bone LOD plan with nearest-retained-ancestor fallback tables
+        bool BuildBoneLODPlan(std::span<const uint32_t> desiredRetainedBones, BoneLODPlan& outPlan) const;
+        bool BuildPrefixBoneLODPlan(uint32_t prefixBoneCount,
+                                    std::span<const uint32_t> requiredBones,
+                                    BoneLODPlan& outPlan) const;
 
     private:
         std::string m_Name;

@@ -561,15 +561,31 @@ namespace {
             return static_cast<uint32_t>(a) < static_cast<uint32_t>(b);
         });
 
-        // Pre-collect active BoneSocketComponent targets so actors driving authoritative sockets remain full-rate.
+        // Pre-collect active BoneSocketComponent targets and required socket bone names.
         thread_local std::unordered_set<entt::entity> protectedSocketTargets;
+        thread_local std::unordered_map<entt::entity, std::vector<std::string>> socketBonesByTarget;
         protectedSocketTargets.clear();
+        socketBonesByTarget.clear();
         for (auto socketEntity : registry.view<BoneSocketComponent>()) {
             const auto& socket = registry.get<BoneSocketComponent>(socketEntity);
             if (!socket.Enabled) continue;
             const entt::entity target = ResolveSocketTargetEntityConst(scene, socketEntity, socket);
-            if (target != entt::null) protectedSocketTargets.insert(target);
+            if (target != entt::null) {
+                protectedSocketTargets.insert(target);
+                if (!socket.BoneName.empty()) {
+                    socketBonesByTarget[target].push_back(socket.BoneName);
+                }
+            }
         }
+
+        auto hashMix = [](uint64_t& h, uint64_t v) {
+            h ^= v;
+            h *= 1099511628211ull;
+        };
+        auto hashStr = [&](uint64_t& h, const std::string& s) {
+            hashMix(h, static_cast<uint64_t>(s.size()));
+            for (unsigned char c : s) hashMix(h, c);
+        };
 
         thread_local std::vector<entt::entity> playableActors;
         thread_local std::vector<uint8_t> playableEvalPose;
@@ -590,6 +606,63 @@ namespace {
                     ccc->PurgePendingRootMotion();
                 }
                 continue;
+            }
+
+            const auto skel = ac.AnimatorInstance->GetSkeleton();
+            if (skel && skel->GetBoneCount() > 0) {
+                const auto* footIK = registry.try_get<FootIKComponent>(entityID);
+                const bool hasFootIK = footIK && footIK->Enabled && footIK->Config.Enabled;
+                const auto sockIt = socketBonesByTarget.find(entityID);
+
+                uint64_t inputHash = 14695981039346656037ull;
+                hashMix(inputHash, reinterpret_cast<uint64_t>(skel.get()));
+                hashMix(inputHash, static_cast<uint64_t>(skel->GetBoneCount()));
+                hashMix(inputHash, static_cast<uint64_t>(ac.ActiveBoneCount));
+                hashMix(inputHash, ac.ApplyRootMotion ? 1ull : 0ull);
+                hashMix(inputHash, hasFootIK ? 1ull : 0ull);
+                if (hasFootIK) {
+                    hashStr(inputHash, footIK->Config.PelvisBoneName);
+                    for (const auto& chain : footIK->Config.Feet) {
+                        hashStr(inputHash, chain.HipBoneName);
+                        hashStr(inputHash, chain.KneeBoneName);
+                        hashStr(inputHash, chain.AnkleBoneName);
+                    }
+                }
+                if (sockIt != socketBonesByTarget.end()) {
+                    for (const auto& bn : sockIt->second) hashStr(inputHash, bn);
+                }
+                for (const auto& bn : ac.RequiredBoneNames) hashStr(inputHash, bn);
+                if (inputHash == 0) inputHash = 1ull;
+
+                if (ac.CachedLODInputHash != inputHash || !ac.ActiveLODPlan.IsValidFor(skel->GetBoneCount())) {
+                    std::vector<uint32_t> requiredBones;
+                    auto addBoneName = [&](const std::string& name) {
+                        if (name.empty()) return;
+                        const int idx = skel->FindBoneIndex(name);
+                        if (idx >= 0) requiredBones.push_back(static_cast<uint32_t>(idx));
+                    };
+                    if (hasFootIK) {
+                        addBoneName(footIK->Config.PelvisBoneName);
+                        for (const auto& chain : footIK->Config.Feet) {
+                            addBoneName(chain.HipBoneName);
+                            addBoneName(chain.KneeBoneName);
+                            addBoneName(chain.AnkleBoneName);
+                        }
+                    }
+                    if (sockIt != socketBonesByTarget.end()) {
+                        for (const auto& bn : sockIt->second) addBoneName(bn);
+                    }
+                    for (const auto& bn : ac.RequiredBoneNames) addBoneName(bn);
+                    if (ac.ApplyRootMotion && ac.AnimatorInstance->GetCompiledProgram()) {
+                        for (const auto& clipEntry : ac.AnimatorInstance->GetCompiledProgram()->Clips) {
+                            if (clipEntry.LocomotionBoneIndex >= 0) {
+                                requiredBones.push_back(static_cast<uint32_t>(clipEntry.LocomotionBoneIndex));
+                            }
+                        }
+                    }
+                    skel->BuildPrefixBoneLODPlan(ac.ActiveBoneCount, requiredBones, ac.ActiveLODPlan);
+                    ac.CachedLODInputHash = inputHash;
+                }
             }
 
             uint32_t poseInterval = ac.PresentationPoseIntervalTicks;
@@ -616,6 +689,7 @@ namespace {
                 ac.PrevTickCurves = ac.CurrTickCurves;
                 ac.PrevTickWorldTransform = ac.CurrTickWorldTransform;
                 ac.PrevTickIndex = ac.CurrTickIndex;
+                ac.PrevLODLayoutHash = ac.CurrLODLayoutHash;
             }
             playableActors.push_back(entityID);
             playableEvalPose.push_back(evalPose ? 1u : 0u);
@@ -630,7 +704,8 @@ namespace {
             if (ac.AnimatorInstance->GetCompiledProgram() != nullptr) {
                 ac.AnimatorInstance->UpdateAndPrune(dt * ac.PlaybackSpeed, scratch, ac.CurrentLOD);
                 if (evalPoseData[idx]) {
-                    ac.AnimatorInstance->ExecuteActiveOps(scratch, ac.ActiveBoneCount);
+                    const BoneLODPlan* plan = ac.ActiveLODPlan.TotalBoneCount > 0 ? &ac.ActiveLODPlan : nullptr;
+                    ac.AnimatorInstance->ExecuteActiveOps(scratch, ac.ActiveBoneCount, plan);
                     ++ac.ExecutedPoseEvalCount;
                 } else {
                     ac.AnimatorInstance->SampleActiveCurvesOnly(scratch);
@@ -776,6 +851,7 @@ namespace {
             }
             ac.CurrTickIndex = tickIndex;
             ac.LastPoseEvalTick = tickIndex;
+            ac.CurrLODLayoutHash = ac.ActiveLODPlan.LayoutHash;
 
             const uint32_t instGen = ac.AnimatorInstance->GetInstanceGeneration();
             const bool genChanged = (ac.PoseGeneration != instGen);
@@ -789,6 +865,7 @@ namespace {
                 ac.PrevTickCurves = ac.CurrTickCurves;
                 ac.PrevTickWorldTransform = ac.CurrTickWorldTransform;
                 ac.PrevTickIndex = ac.CurrTickIndex;
+                ac.PrevLODLayoutHash = ac.CurrLODLayoutHash;
                 ac.PoseGeneration = instGen;
                 ac.HasPresentationHistory = true;
             }
@@ -849,6 +926,7 @@ namespace {
             const Skeleton* SkeletonPtr = nullptr;
             uint8_t CurrentLOD = 0;
             uint32_t ActiveBoneCount = 0;
+            uint64_t PrevLODLayoutHash = 0;
             uint64_t LODLayoutHash = 0;
             uint32_t ContinuityEpoch = 0;
             uint64_t PrevTickIndex = 0;
@@ -920,6 +998,7 @@ namespace {
                 existing.SkeletonPtr == &skel &&
                 existing.CurrentLOD == ac->CurrentLOD &&
                 existing.ActiveBoneCount == ac->ActiveBoneCount &&
+                existing.PrevLODLayoutHash == ac->PrevLODLayoutHash &&
                 existing.LODLayoutHash == ac->CurrLODLayoutHash &&
                 existing.ContinuityEpoch == ac->ContinuityEpoch &&
                 existing.PrevTickIndex == ac->PrevTickIndex &&
@@ -939,6 +1018,7 @@ namespace {
         entry.SkeletonPtr = &skel;
         entry.CurrentLOD = ac->CurrentLOD;
         entry.ActiveBoneCount = ac->ActiveBoneCount;
+        entry.PrevLODLayoutHash = ac->PrevLODLayoutHash;
         entry.LODLayoutHash = ac->CurrLODLayoutHash;
         entry.ContinuityEpoch = ac->ContinuityEpoch;
         entry.PrevTickIndex = ac->PrevTickIndex;
@@ -983,12 +1063,20 @@ namespace {
             }
             const float poseAlpha = static_cast<float>(frac);
 
-            if (poseAlpha <= 1e-5f) {
+            const bool useLODPlan = ac->ActiveLODPlan.IsValidFor(boneCount);
+            const bool lodCompatible = (ac->PrevLODLayoutHash == ac->CurrLODLayoutHash);
+
+            if (poseAlpha <= 1e-5f && lodCompatible) {
                 entry.Data.Pose = ac->PrevTickPose;
-            } else if (poseAlpha >= 1.0f - 1e-5f) {
+            } else if (poseAlpha >= 1.0f - 1e-5f || !lodCompatible) {
                 entry.Data.Pose = ac->CurrTickPose;
-            } else if (!AnimationPose::Blend(ac->PrevTickPose, ac->CurrTickPose, poseAlpha, entry.Data.Pose)) {
-                entry.Data.Pose = ac->CurrTickPose;
+            } else {
+                const bool blended = (useLODPlan && !ac->ActiveLODPlan.IsFullSkeleton())
+                    ? AnimationPose::BlendInPlaceMasked(ac->PrevTickPose, ac->CurrTickPose, poseAlpha, ac->ActiveLODPlan, entry.Data.Pose)
+                    : AnimationPose::Blend(ac->PrevTickPose, ac->CurrTickPose, poseAlpha, entry.Data.Pose);
+                if (!blended) {
+                    entry.Data.Pose = ac->CurrTickPose;
+                }
             }
 
             glm::mat4 worldMat(1.0f);
@@ -1011,26 +1099,40 @@ namespace {
             }
 
             entry.Data.Pose.BindSkeleton(skel);
-            if (skel.IsTopologicallyOrdered()) {
-                entry.Data.Pose.ComputeLinearGlobalMatrices(skel, ac->ActiveBoneCount, entry.Data.GlobalMatrices);
+            if (useLODPlan) {
+                // Full-length palette with nearest-retained-ancestor fallback keeps un-remapped meshes OOB-safe.
+                entry.Data.Pose.ComputeSkinningMatricesWithLOD(
+                    skel, ac->ActiveLODPlan, entry.Data.GlobalMatrices, entry.Data.SkinningMatrices);
+                PackMat4ToPacked3x4(entry.Data.SkinningMatrices, entry.Data.CurrPackedPalette);
             } else {
-                entry.Data.Pose.ComputeGlobalMatrices(skel, entry.Data.GlobalMatrices);
+                if (skel.IsTopologicallyOrdered()) {
+                    entry.Data.Pose.ComputeLinearGlobalMatrices(skel, ac->ActiveBoneCount, entry.Data.GlobalMatrices);
+                } else {
+                    entry.Data.Pose.ComputeGlobalMatrices(skel, entry.Data.GlobalMatrices);
+                }
+                entry.Data.SkinningMatrices.assign(boneCount, glm::mat4(1.0f));
+                const auto& bones = skel.GetBones();
+                for (size_t b = 0; b < boneCount; ++b) {
+                    entry.Data.SkinningMatrices[b] = entry.Data.GlobalMatrices[b] * bones[b].InverseBindMatrix;
+                }
+                PackMat4ToPacked3x4(entry.Data.SkinningMatrices, entry.Data.CurrPackedPalette);
             }
-            const size_t evalCount = (ac->ActiveBoneCount == 0 || ac->ActiveBoneCount > boneCount)
-                ? boneCount : static_cast<size_t>(ac->ActiveBoneCount);
-            entry.Data.SkinningMatrices.assign(boneCount, glm::mat4(1.0f));
-            const auto& bones = skel.GetBones();
-            for (size_t b = 0; b < evalCount; ++b) {
-                entry.Data.SkinningMatrices[b] = entry.Data.GlobalMatrices[b] * bones[b].InverseBindMatrix;
-            }
-            PackMat4ToPacked3x4(entry.Data.SkinningMatrices, entry.Data.CurrPackedPalette);
 
-            std::vector<glm::mat4> prevGlobals;
-            std::vector<PackedBoneMatrix3x4> packedPrev;
-            if (ac->PrevTickPose.ComputePackedSkinningMatrices(skel, ac->ActiveBoneCount, prevGlobals, packedPrev)) {
-                entry.Data.PrevPackedPalette = std::move(packedPrev);
-                entry.Data.HasMotionHistory = (ac->PrevLODLayoutHash == ac->CurrLODLayoutHash);
-                ++targetCache.Stats.PrevPaletteComputes;
+            if (lodCompatible) {
+                std::vector<glm::mat4> prevGlobals;
+                std::vector<PackedBoneMatrix3x4> packedPrev;
+                const bool prevOk = useLODPlan
+                    ? ac->PrevTickPose.ComputePackedSkinningMatricesWithLOD(
+                          skel, ac->ActiveLODPlan, prevGlobals, packedPrev, false)
+                    : ac->PrevTickPose.ComputePackedSkinningMatrices(skel, 0, prevGlobals, packedPrev);
+                if (prevOk && packedPrev.size() == entry.Data.CurrPackedPalette.size()) {
+                    entry.Data.PrevPackedPalette = std::move(packedPrev);
+                    entry.Data.HasMotionHistory = true;
+                    ++targetCache.Stats.PrevPaletteComputes;
+                } else {
+                    entry.Data.PrevPackedPalette = entry.Data.CurrPackedPalette;
+                    entry.Data.HasMotionHistory = false;
+                }
             } else {
                 entry.Data.PrevPackedPalette = entry.Data.CurrPackedPalette;
                 entry.Data.HasMotionHistory = false;

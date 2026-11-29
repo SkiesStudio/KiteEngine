@@ -200,6 +200,34 @@ namespace Axle {
         return true;
     }
 
+    bool AnimationPose::BlendInPlaceMasked(const AnimationPose& a, const AnimationPose& b, float weight,
+                                           const BoneLODPlan& lodPlan, AnimationPose& outPose) {
+        if (a.Transforms.size() != b.Transforms.size() || a.Transforms.empty() ||
+            a.m_SkeletonBinding != b.m_SkeletonBinding || !std::isfinite(weight) ||
+            !lodPlan.IsValidFor(a.Transforms.size())) {
+            return false;
+        }
+        if (lodPlan.IsFullSkeleton()) {
+            return BlendInPlace(a, b, weight, outPose);
+        }
+        const size_t count = a.Transforms.size();
+        if (outPose.Transforms.size() != count) {
+            outPose.Transforms = a.Transforms;
+        }
+        outPose.m_SkeletonBinding = a.m_SkeletonBinding;
+        for (uint32_t idx : lodPlan.RetainedOrder) {
+            const size_t i = static_cast<size_t>(idx);
+            if (!a.Transforms[i].IsValid() || !b.Transforms[i].IsValid()) {
+                return false;
+            }
+            outPose.Transforms[i] = BoneTransform::Blend(a.Transforms[i], b.Transforms[i], weight);
+            if (!outPose.Transforms[i].IsValid()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     void AnimationPose::ToLocalMatrices(std::vector<glm::mat4>& outLocalMatrices) const {
         outLocalMatrices.resize(Transforms.size());
         for (size_t i = 0; i < Transforms.size(); ++i) {
@@ -291,6 +319,45 @@ namespace Axle {
         return true;
     }
 
+    bool AnimationPose::ComputeGlobalMatricesWithLOD(const Skeleton& skeleton, const BoneLODPlan& lodPlan,
+                                                     std::vector<glm::mat4>& outGlobalMatrices) const {
+        const size_t totalCount = skeleton.GetBoneCount();
+        if (Transforms.size() != totalCount || totalCount == 0 ||
+            (m_SkeletonBinding && m_SkeletonBinding != &skeleton) ||
+            !lodPlan.IsValidFor(totalCount)) {
+            outGlobalMatrices.clear();
+            return false;
+        }
+        if (outGlobalMatrices.size() != totalCount) {
+            outGlobalMatrices.resize(totalCount);
+        }
+        const auto& bones = skeleton.GetBones();
+        for (uint32_t idx : lodPlan.RetainedOrder) {
+            const size_t i = static_cast<size_t>(idx);
+            if (!Transforms[i].IsValid()) {
+                outGlobalMatrices.clear();
+                return false;
+            }
+            const glm::mat4 localMat = Transforms[i].ToMatrix();
+            const int parentID = bones[i].ParentID;
+            if (parentID >= 0 && parentID < static_cast<int>(totalCount) &&
+                lodPlan.RetainedMask[static_cast<size_t>(parentID)]) {
+                outGlobalMatrices[i] = outGlobalMatrices[static_cast<size_t>(parentID)] * localMat;
+            } else {
+                outGlobalMatrices[i] = localMat;
+            }
+        }
+        for (uint32_t j : lodPlan.PrunedOrder) {
+            const int32_t ancestor = lodPlan.NearestRetainedAncestor[j];
+            if (ancestor >= 0 && ancestor < static_cast<int32_t>(totalCount)) {
+                outGlobalMatrices[j] = outGlobalMatrices[static_cast<size_t>(ancestor)] * lodPlan.PrunedToAncestorBind[j];
+            } else {
+                outGlobalMatrices[j] = bones[j].LocalTransform;
+            }
+        }
+        return true;
+    }
+
     bool AnimationPose::ComputeSkinningMatrices(const Skeleton& skeleton, std::vector<glm::mat4>& outSkinningMatrices) const {
         std::vector<size_t> order;
         if (!skeleton.BuildEvaluationOrder(order)) {
@@ -339,6 +406,85 @@ namespace Axle {
             outPacked[i].Row0 = glm::vec4(m[0][0], m[1][0], m[2][0], m[3][0]);
             outPacked[i].Row1 = glm::vec4(m[0][1], m[1][1], m[2][1], m[3][1]);
             outPacked[i].Row2 = glm::vec4(m[0][2], m[1][2], m[2][2], m[3][2]);
+        }
+        return true;
+    }
+
+    bool AnimationPose::ComputeSkinningMatricesWithLOD(const Skeleton& skeleton, const BoneLODPlan& lodPlan,
+                                                       std::vector<glm::mat4>& scratchGlobals,
+                                                       std::vector<glm::mat4>& outSkinningMatrices) const {
+        if (!ComputeGlobalMatricesWithLOD(skeleton, lodPlan, scratchGlobals)) {
+            outSkinningMatrices.clear();
+            return false;
+        }
+        const size_t totalCount = skeleton.GetBoneCount();
+        if (outSkinningMatrices.size() != totalCount) {
+            outSkinningMatrices.resize(totalCount);
+        }
+        const auto& bones = skeleton.GetBones();
+        for (uint32_t idx : lodPlan.RetainedOrder) {
+            const size_t i = static_cast<size_t>(idx);
+            outSkinningMatrices[i] = scratchGlobals[i] * bones[i].InverseBindMatrix;
+        }
+        for (uint32_t j : lodPlan.PrunedOrder) {
+            const int32_t ancestor = lodPlan.NearestRetainedAncestor[j];
+            if (ancestor >= 0 && ancestor < static_cast<int32_t>(totalCount)) {
+                const size_t a = static_cast<size_t>(ancestor);
+                outSkinningMatrices[j] = lodPlan.DirectAncestorSkinning[j]
+                    ? outSkinningMatrices[a]
+                    : (scratchGlobals[a] * lodPlan.PrunedSkinningOffset[j]);
+            } else {
+                outSkinningMatrices[j] = glm::mat4(1.0f);
+            }
+        }
+        return true;
+    }
+
+    bool AnimationPose::ComputePackedSkinningMatricesWithLOD(const Skeleton& skeleton, const BoneLODPlan& lodPlan,
+                                                             std::vector<glm::mat4>& scratchGlobals,
+                                                             std::vector<PackedBoneMatrix3x4>& outPacked,
+                                                             bool allowPrefixTruncation) const {
+        if (!ComputeGlobalMatricesWithLOD(skeleton, lodPlan, scratchGlobals)) {
+            outPacked.clear();
+            return false;
+        }
+        const size_t totalCount = skeleton.GetBoneCount();
+        bool contiguousPrefix = (lodPlan.RetainedBoneCount <= totalCount);
+        for (size_t b = 0; b < lodPlan.RetainedBoneCount && contiguousPrefix; ++b) {
+            if (!lodPlan.RetainedMask[b]) contiguousPrefix = false;
+        }
+        const size_t packCount = (allowPrefixTruncation && contiguousPrefix)
+            ? lodPlan.RetainedBoneCount
+            : totalCount;
+        if (outPacked.size() != packCount) {
+            outPacked.resize(packCount);
+        }
+        const auto& bones = skeleton.GetBones();
+        auto packMat = [](const glm::mat4& m, PackedBoneMatrix3x4& dst) {
+            dst.Row0 = glm::vec4(m[0][0], m[1][0], m[2][0], m[3][0]);
+            dst.Row1 = glm::vec4(m[0][1], m[1][1], m[2][1], m[3][1]);
+            dst.Row2 = glm::vec4(m[0][2], m[1][2], m[2][2], m[3][2]);
+        };
+        for (uint32_t idx : lodPlan.RetainedOrder) {
+            const size_t i = static_cast<size_t>(idx);
+            if (i < packCount) {
+                packMat(scratchGlobals[i] * bones[i].InverseBindMatrix, outPacked[i]);
+            }
+        }
+        if (packCount == totalCount) {
+            for (uint32_t j : lodPlan.PrunedOrder) {
+                const int32_t ancestor = lodPlan.NearestRetainedAncestor[j];
+                if (ancestor >= 0 && ancestor < static_cast<int32_t>(totalCount)) {
+                    const size_t a = static_cast<size_t>(ancestor);
+                    if (lodPlan.DirectAncestorSkinning[j] && a < packCount) {
+                        outPacked[j] = outPacked[a];
+                    } else {
+                        packMat(scratchGlobals[a] * lodPlan.PrunedSkinningOffset[j], outPacked[j]);
+                    }
+                } else {
+                    outPacked[j] = PackedBoneMatrix3x4{};
+                }
+            }
         }
         return true;
     }

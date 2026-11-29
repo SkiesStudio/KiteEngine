@@ -404,6 +404,43 @@ namespace Axle {
         return true;
     }
 
+    bool AnimationClip::SamplePosePreboundMasked(float time, const Skeleton& skeleton,
+                                                   const std::vector<int>& boneToChannel,
+                                                   const std::vector<BoneTransform>& bindPose,
+                                                   const BoneLODPlan& lodPlan,
+                                                   AnimationPose& outPose, bool loop,
+                                                   ChannelKeyCursor* cursors) const {
+        const size_t boneCount = skeleton.GetBoneCount();
+        if (!std::isfinite(time) || boneCount == 0 ||
+            boneToChannel.size() != boneCount || bindPose.size() != boneCount ||
+            !lodPlan.IsValidFor(boneCount)) {
+            return false;
+        }
+        if (lodPlan.IsFullSkeleton()) {
+            return SamplePosePrebound(time, skeleton, boneToChannel, bindPose, outPose, loop, cursors);
+        }
+        if (outPose.Transforms.size() != boneCount) {
+            outPose.Transforms = bindPose;
+        }
+        const float animTime = WrapTime(time, loop);
+        for (uint32_t b : lodPlan.RetainedOrder) {
+            const size_t i = static_cast<size_t>(b);
+            const int chIdx = boneToChannel[i];
+            BoneTransform sampled = bindPose[i];
+            if (chIdx >= 0 && static_cast<size_t>(chIdx) < m_Channels.size()) {
+                sampled = cursors
+                    ? m_Channels[static_cast<size_t>(chIdx)].EvaluateBoneTransform(animTime, bindPose[i], cursors[chIdx])
+                    : m_Channels[static_cast<size_t>(chIdx)].EvaluateBoneTransform(animTime, bindPose[i]);
+            }
+            if (!sampled.IsValid()) {
+                return false;
+            }
+            outPose.Transforms[i] = sampled;
+        }
+        outPose.BindSkeleton(skeleton);
+        return true;
+    }
+
     void AnimationClip::SampleCurves(float time, bool loop,
                                      std::span<const int32_t> curveToProgramCurve,
                                      CurveKeyCursor* cursors,

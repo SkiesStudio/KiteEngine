@@ -155,6 +155,12 @@ namespace Axle {
                                 const std::vector<BoneTransform>& bindPose,
                                 AnimationPose& outPose, bool loop = true,
                                 ChannelKeyCursor* cursors = nullptr) const;
+        bool SamplePosePreboundMasked(float time, const Skeleton& skeleton,
+                                      const std::vector<int>& boneToChannel,
+                                      const std::vector<BoneTransform>& bindPose,
+                                      const BoneLODPlan& lodPlan,
+                                      AnimationPose& outPose, bool loop = true,
+                                      ChannelKeyCursor* cursors = nullptr) const;
         void SampleCurves(float time, bool loop,
                           std::span<const int32_t> curveToProgramCurve,
                           CurveKeyCursor* cursors,

@@ -150,7 +150,8 @@ namespace Axle {
         // Update animation clock, evaluate transitions and blend poses
         void Update(float dt, const Skeleton& skeleton);
         void UpdateAndPrune(float dt, PoseEvalScratch& scratch, uint8_t currentLOD = 0);
-        void ExecuteActiveOps(PoseEvalScratch& scratch, uint32_t activeBoneCount = 0);
+        void ExecuteActiveOps(PoseEvalScratch& scratch, uint32_t activeBoneCount = 0,
+                              const BoneLODPlan* lodPlan = nullptr);
         void SampleActiveCurvesOnly(PoseEvalScratch& scratch);
 
         const AnimationPose& GetCurrentPose() const;

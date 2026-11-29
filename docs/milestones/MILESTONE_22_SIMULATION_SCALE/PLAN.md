@@ -146,6 +146,15 @@ runs at full rate by default.
   targets. `SceneAnimationSystem::GetOrSamplePresentationPose` caches sampled
   poses and packed palettes per scene, eliminating `SceneExtraction`'s double
   sampling and per-view `PrevTickPose` recomputation.
+- **M22-D1.3:** `BoneLODPlan` (`Skeleton::BuildBoneLODPlan` /
+  `BuildPrefixBoneLODPlan`) enforces ancestor-closed retained joint sets
+  preserving root, Foot IK chains, active `BoneSocketComponent` targets, and
+  explicit `RequiredBoneNames`. `CompiledControllerProgram`, `AnimationClip`,
+  `AnimationPose`, and `SceneAnimationSystem` evaluate Pose VM and FK strictly
+  on retained bones while populating pruned entries in the full-length GPU
+  palette via nearest-retained-ancestor fallback (activating compact prefix
+  truncation only for M23 remapped meshes) and invalidating motion history on
+  LOD layout changes across D3D12, Vulkan, and OpenGL compatibility paths.
 
 ## 3. Checklist (Phase 51, formerly OPT-15)
 
@@ -314,7 +323,7 @@ checkpoints in §4.
   with zero duplicate sampling, and both pose-VM and extraction CPU times are
   measured.
 
-- [ ] **C22-09.2 — Ancestor-Closed Bone LOD & Full-Palette Safety (`M22-D1.3`).**
+- [x] **C22-09.2 — Ancestor-Closed Bone LOD & Full-Palette Safety (`M22-D1.3`).**
   Select an ancestor-closed retained bone set per LOD preserving root, IK, and
   required socket joints. Evaluate Pose VM and FK only on retained bones, and
   populate pruned entries in the full-length GPU skinning palette via a

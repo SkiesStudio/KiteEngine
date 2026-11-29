@@ -1836,6 +1836,234 @@ namespace {
         return true;
     }
 
+    bool TestM22D13AncestorClosedBoneLODAndFullPaletteFallback() {
+        using namespace Axle;
+        auto rig = BuildBatch4BipedRig();
+        // Rig indices: 0 Root, 1 Pelvis, 2 ThighL, 3 CalfL, 4 FootL, 5 ThighR, 6 CalfR, 7 FootR, 8 HandR
+        const int rootIdx = rig->FindBoneIndex("Root");
+        const int pelvisIdx = rig->FindBoneIndex("Pelvis");
+        const int thighLIdx = rig->FindBoneIndex("ThighL");
+        const int calfLIdx = rig->FindBoneIndex("CalfL");
+        const int footLIdx = rig->FindBoneIndex("FootL");
+        const int footRIdx = rig->FindBoneIndex("FootR");
+        const int handRIdx = rig->FindBoneIndex("HandR");
+        ANIMATION_CHECK(rootIdx == 0 && pelvisIdx == 1 && footLIdx == 4 && footRIdx == 7 && handRIdx == 8,
+                        "Verified biped bone layout for LOD test");
+
+        // 1. Direct Skeleton::BuildBoneLODPlan ancestor-closure check
+        BoneLODPlan directPlan;
+        const std::vector<uint32_t> onlyFootL = { static_cast<uint32_t>(footLIdx) };
+        ANIMATION_CHECK(rig->BuildBoneLODPlan(onlyFootL, directPlan) &&
+                        directPlan.IsValidFor(rig->GetBoneCount()) && !directPlan.IsFullSkeleton(),
+                        "BuildBoneLODPlan succeeded for FootL leaf requirement");
+        ANIMATION_CHECK(directPlan.RetainedMask[rootIdx] == 1 &&
+                        directPlan.RetainedMask[pelvisIdx] == 1 &&
+                        directPlan.RetainedMask[thighLIdx] == 1 &&
+                        directPlan.RetainedMask[calfLIdx] == 1 &&
+                        directPlan.RetainedMask[footLIdx] == 1 &&
+                        directPlan.RetainedMask[footRIdx] == 0 &&
+                        directPlan.RetainedMask[handRIdx] == 0,
+                        "BoneLODPlan enforces strict ancestor closure while pruning sibling branches");
+        ANIMATION_CHECK(directPlan.NearestRetainedAncestor[footRIdx] == pelvisIdx &&
+                        directPlan.NearestRetainedAncestor[handRIdx] == pelvisIdx,
+                        "Pruned sibling leaves map to nearest retained ancestor Pelvis");
+
+        // 2. Scene integration: Pelvis moves +1.5m Y, FootR also has keyframe motion in clip,
+        //    so when FootR is pruned its full-length GPU skinning matrix must follow Pelvis rigidly (never identity)
+        AnimationClipDefinition clipDef;
+        clipDef.Id = "b4-m22-bonelod-clip";
+        clipDef.Name = "LODMove";
+        clipDef.Duration = 1.0f;
+        clipDef.FrameRate = 60.0f;
+        {
+            AnimationChannel pelvisCh;
+            pelvisCh.BoneName = "Pelvis";
+            pelvisCh.Positions = { {0.0f, {0.0f, 1.0f, 0.0f}}, {1.0f, {0.0f, 2.5f, 0.0f}} };
+            clipDef.Channels.push_back(pelvisCh);
+
+            AnimationChannel handCh;
+            handCh.BoneName = "HandR";
+            handCh.Positions = { {0.0f, {0.5f, 0.5f, 0.0f}}, {1.0f, {1.8f, 0.5f, 0.0f}} };
+            clipDef.Channels.push_back(handCh);
+
+            AnimationChannel footRCh;
+            footRCh.BoneName = "FootR";
+            footRCh.Positions = { {0.0f, {0.0f, -0.45f, 0.0f}}, {1.0f, {0.0f, -0.95f, 0.0f}} };
+            clipDef.Channels.push_back(footRCh);
+        }
+
+        AnimatorControllerDefinition ctrl;
+        ctrl.Id = "b4-m22-bonelod-ctrl";
+        ctrl.Name = "LODCtrl";
+        ctrl.EntryStateId = "s-lod";
+        ctrl.States = { {"s-lod", "LOD", AnimationNodeType::Clip, "inline:lod", 1.0f, true} };
+        std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips{
+            {"inline:lod", BuildBatch4Clip(clipDef, rig.get())}
+        };
+        ANIMATION_CHECK(AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "", nullptr, &clips) != nullptr,
+                        "Compiled BoneLOD test controller");
+
+        SkeletalMeshData md;
+        md.Name = "BoneLODMesh";
+        md.SkeletonRef = rig;
+        const glm::vec3 verts[3] = { {0.2f, 0.1f, 0.0f}, {0.3f, 0.1f, 0.0f}, {0.2f, 0.2f, 0.1f} };
+        for (int i = 0; i < 3; ++i) {
+            SkeletalVertex v;
+            v.Position = verts[i];
+            v.Normal = {0.0f, 0.0f, 1.0f};
+            v.TexCoord = {0.0f, 0.0f};
+            v.Color = {1.0f, 1.0f, 1.0f, 1.0f};
+            v.AddBoneData(static_cast<uint32_t>(footRIdx), 1.0f); // Weighted to pruned leaf bone!
+            v.NormalizeWeights(0);
+            md.Vertices.push_back(v);
+        }
+        md.Indices = {0, 1, 2};
+        md.Submeshes = {{0, 3, 0}};
+        md.MaterialSlots = {{"slot_0", "Mat", ""}};
+        md.ComputeJointInfluenceBounds();
+        auto skelMesh = SkeletalMesh::Create(md);
+        ANIMATION_CHECK(skelMesh != nullptr, "Created FootR-weighted SkeletalMesh for BoneLOD fallback test");
+
+        auto scene = std::make_shared<Scene>();
+        auto actor = scene->CreateEntity("LODActor");
+        auto anim = std::make_shared<Animator>(rig);
+        anim->SetStateMachine(AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "", nullptr, &clips));
+        actor.AddComponent<SkeletalMeshComponent>(skelMesh);
+        auto& ac = actor.AddComponent<AnimatorComponent>(anim);
+        ac.AllowSceneEventDispatch = false;
+        ac.ActiveBoneCount = 2; // Keep Root + Pelvis in prefix; plus socket HandR + FootIK chain
+
+        auto& ik = actor.AddComponent<FootIKComponent>();
+        ik.Enabled = true;
+        ik.Config.Enabled = true;
+        ik.Config.PelvisBoneName = "Pelvis";
+        TwoBoneIKChainConfig leftLeg;
+        leftLeg.HipBoneName = "ThighL";
+        leftLeg.KneeBoneName = "CalfL";
+        leftLeg.AnkleBoneName = "FootL";
+        ik.Config.Feet.push_back(leftLeg);
+
+        auto prop = scene->CreateEntity("HandSocket");
+        prop.SetParent(actor, false);
+        auto& bsc = prop.AddComponent<BoneSocketComponent>();
+        bsc.TargetEntityUUID = actor.GetUUID();
+        bsc.BoneName = "HandR";
+
+        scene->OnRuntimeStart(nullptr);
+        scene->ExecuteFixedTick(Timestep(0.25f), nullptr);
+        scene->ExecuteFixedTick(Timestep(0.25f), nullptr);
+
+        ANIMATION_CHECK(ac.ActiveLODPlan.IsValidFor(rig->GetBoneCount()) && !ac.ActiveLODPlan.IsFullSkeleton(),
+                        "SceneAnimationSystem built non-full ancestor-closed BoneLODPlan");
+        ANIMATION_CHECK(ac.ActiveLODPlan.RetainedMask[footLIdx] == 1 &&
+                        ac.ActiveLODPlan.RetainedMask[thighLIdx] == 1 &&
+                        ac.ActiveLODPlan.RetainedMask[handRIdx] == 1 &&
+                        ac.ActiveLODPlan.RetainedMask[footRIdx] == 0,
+                        "ActiveLODPlan retained FootIK chain + socket joint while pruning FootR");
+
+        SceneExtractionOptions extOpts;
+        extOpts.UpdateTransforms = false;
+        extOpts.PresentationAlphaOverride = 1.0f;
+        RenderWorld wLod = ExtractRenderWorld(*scene, extOpts);
+        ANIMATION_CHECK(wLod.Skins.size() == 1 && wLod.Skins[0].CurrPalette.size() == rig->GetBoneCount(),
+                        "M22-D1.3 emits full-length skinning palette for un-remapped mesh (0 OOB reads)");
+        ANIMATION_CHECK(wLod.Skins[0].HasMotionHistory, "Steady BoneLOD preserves valid motion history");
+
+        // Compare FootR skinning matrix against Pelvis skinning matrix (rigid fallback) and non-identity Pelvis motion
+        const auto& boneMats = wLod.Skins[0].BoneMatrices;
+        float maxDiff = 0.0f;
+        for (int c = 0; c < 4; ++c) {
+            for (int r = 0; r < 4; ++r) {
+                maxDiff = std::max(maxDiff, std::abs(boneMats[footRIdx][c][r] - boneMats[pelvisIdx][c][r]));
+            }
+        }
+        ANIMATION_CHECK(boneMats[pelvisIdx][3][1] > 0.5f && maxDiff < 1e-4f,
+                        "Pruned FootR inherits Pelvis rigid motion via nearest-retained-ancestor fallback");
+        ANIMATION_CHECK(wLod.Skins[0].WorldBoundsMax.y > 0.6f,
+                        "Conservative deformed bounds move upward with rigid FootR ancestor fallback");
+
+        // Switch LOD back to full skeleton (ActiveBoneCount = 0) and verify HasMotionHistory invalidates on transition tick
+        ac.ActiveBoneCount = 0;
+        scene->ExecuteFixedTick(Timestep(0.25f), nullptr);
+        RenderWorld wTransition = ExtractRenderWorld(*scene, extOpts);
+        ANIMATION_CHECK(wTransition.Skins.size() == 1 && !wTransition.Skins[0].HasMotionHistory &&
+                        ac.PrevLODLayoutHash != ac.CurrLODLayoutHash,
+                        "LOD layout transition invalidates velocity motion history on transition frame");
+        scene->ExecuteFixedTick(Timestep(0.25f), nullptr);
+        RenderWorld wSteadyFull = ExtractRenderWorld(*scene, extOpts);
+        ANIMATION_CHECK(wSteadyFull.Skins.size() == 1 && wSteadyFull.Skins[0].HasMotionHistory &&
+                        ac.PrevLODLayoutHash == ac.CurrLODLayoutHash,
+                        "Motion history recovers cleanly on subsequent steady frame");
+
+        scene->OnRuntimeStop(nullptr);
+
+        // 3. CPU timing comparison on 64-bone rig (64 vs 12 retained bones, 200 actors x 40 ticks)
+        auto rig64 = std::make_shared<Skeleton>("LODBenchRig64");
+        for (int b = 0; b < 64; ++b) {
+            Bone bone;
+            bone.Name = "B" + std::to_string(b);
+            bone.ParentID = b - 1;
+            bone.HasExplicitBindTRS = true;
+            bone.BindTranslation = {0.0f, 0.05f, 0.0f};
+            bone.BindRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+            bone.BindScale = glm::vec3(1.0f);
+            bone.LocalTransform = glm::translate(glm::mat4(1.0f), bone.BindTranslation);
+            rig64->AddBone(bone);
+        }
+        rig64->ComputeInverseBindMatrices();
+
+        AnimationClipDefinition clip64;
+        clip64.Id = "b4-m22-bonelod64-clip";
+        clip64.Name = "LODBench64";
+        clip64.Duration = 1.0f;
+        clip64.FrameRate = 60.0f;
+        for (int b = 0; b < 64; ++b) {
+            AnimationChannel ch;
+            ch.BoneName = "B" + std::to_string(b);
+            ch.Rotations = {
+                {0.0f, glm::quat(1.0f, 0.0f, 0.0f, 0.0f)},
+                {0.5f, glm::angleAxis(glm::radians(20.0f), glm::vec3(0.0f, 1.0f, 0.0f))},
+                {1.0f, glm::quat(1.0f, 0.0f, 0.0f, 0.0f)}
+            };
+            clip64.Channels.push_back(std::move(ch));
+        }
+        AnimatorControllerDefinition ctrl64;
+        ctrl64.Id = "b4-m22-bonelod64-ctrl";
+        ctrl64.Name = "LODBench64Ctrl";
+        ctrl64.EntryStateId = "s-run";
+        ctrl64.States = { {"s-run", "Run", AnimationNodeType::Clip, "inline:lod64", 1.0f, true} };
+        std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips64{
+            {"inline:lod64", BuildBatch4Clip(clip64, rig64.get())}
+        };
+        ANIMATION_CHECK(AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl64, rig64, "", nullptr, &clips64) != nullptr,
+                        "Compiled 64-bone BoneLOD benchmark controller");
+
+        auto benchBoneLOD = [&](uint32_t activeBones) -> double {
+            auto s = std::make_shared<Scene>();
+            for (int i = 0; i < 200; ++i) {
+                auto a = s->CreateEntity("L_" + std::to_string(i));
+                auto an = std::make_shared<Animator>(rig64);
+                an->SetStateMachine(AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl64, rig64, "", nullptr, &clips64));
+                auto& comp = a.AddComponent<AnimatorComponent>(an);
+                comp.AllowSceneEventDispatch = false;
+                comp.ActiveBoneCount = activeBones;
+            }
+            s->OnRuntimeStart(nullptr);
+            for (int w = 0; w < 4; ++w) s->ExecuteFixedTick(Timestep(1.0f / 60.0f), nullptr);
+            const auto t0 = std::chrono::steady_clock::now();
+            for (int t = 0; t < 40; ++t) s->ExecuteFixedTick(Timestep(1.0f / 60.0f), nullptr);
+            const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+            s->OnRuntimeStop(nullptr);
+            return us;
+        };
+        const double full64Us = benchBoneLOD(0);
+        const double lod12Us = benchBoneLOD(12);
+        std::cout << "  [M22-D1.3] BoneLOD 200x40 (64-bone): full64=" << full64Us
+                  << " us, lod12=" << lod12Us << " us\n";
+        ANIMATION_CHECK(lod12Us < full64Us, "M22-D1.3 BoneLOD reduces CPU cost across 64-bone actors");
+        return true;
+    }
+
 } // namespace
 
 bool RunAnimationBatch4Tests() {
@@ -1855,5 +2083,6 @@ bool RunAnimationBatch4Tests() {
     if (!TestM19A33CaptureFilteringRTAndOpenGLCompatibility()) return false;
     if (!TestM19MarkerSocketSpawnLerpAndScriptVFXAPI()) return false;
     if (!TestM22D12AnimationUROAndSharedCache()) return false;
+    if (!TestM22D13AncestorClosedBoneLODAndFullPaletteFallback()) return false;
     return true;
 }

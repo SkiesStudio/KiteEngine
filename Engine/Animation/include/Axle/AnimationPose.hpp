@@ -48,6 +48,8 @@ namespace Axle {
         static bool Blend(const AnimationPose& a, const AnimationPose& b, float weight, AnimationPose& outPose);
         // Zero-allocation blend when outPose is pre-sized to match a.
         static bool BlendInPlace(const AnimationPose& a, const AnimationPose& b, float weight, AnimationPose& outPose);
+        static bool BlendInPlaceMasked(const AnimationPose& a, const AnimationPose& b, float weight,
+                                       const BoneLODPlan& lodPlan, AnimationPose& outPose);
 
         // Transient rig binding; the caller owns the rig for the lifetime of a sampled pose.
         void BindSkeleton(const Skeleton& skeleton) { m_SkeletonBinding = &skeleton; }
@@ -63,6 +65,9 @@ namespace Axle {
         // Fast linear 0..activeBoneCount-1 forward kinematics (falls back to BuildEvaluationOrder if unsorted)
         bool ComputeLinearGlobalMatrices(const Skeleton& skeleton, uint32_t activeBoneCount,
                                          std::vector<glm::mat4>& outGlobalMatrices) const;
+        // Ancestor-closed Bone LOD FK with rigid nearest-retained-ancestor fallback for all pruned bones
+        bool ComputeGlobalMatricesWithLOD(const Skeleton& skeleton, const BoneLODPlan& lodPlan,
+                                          std::vector<glm::mat4>& outGlobalMatrices) const;
 
         // Compute final skinning palette matrices for GPU upload: Global[i] * InverseBindMatrix[i]
         bool ComputeSkinningMatrices(const Skeleton& skeleton, std::vector<glm::mat4>& outSkinningMatrices) const;
@@ -72,6 +77,13 @@ namespace Axle {
         bool ComputePackedSkinningMatrices(const Skeleton& skeleton, uint32_t activeBoneCount,
                                            std::vector<glm::mat4>& scratchGlobals,
                                            std::vector<PackedBoneMatrix3x4>& outPacked) const;
+        bool ComputeSkinningMatricesWithLOD(const Skeleton& skeleton, const BoneLODPlan& lodPlan,
+                                            std::vector<glm::mat4>& scratchGlobals,
+                                            std::vector<glm::mat4>& outSkinningMatrices) const;
+        bool ComputePackedSkinningMatricesWithLOD(const Skeleton& skeleton, const BoneLODPlan& lodPlan,
+                                                  std::vector<glm::mat4>& scratchGlobals,
+                                                  std::vector<PackedBoneMatrix3x4>& outPacked,
+                                                  bool allowPrefixTruncation = false) const;
 
         static bool ComputeDeformedBounds(const Skeleton& skeleton,
                                           std::span<const JointLocalBounds> jointBounds,

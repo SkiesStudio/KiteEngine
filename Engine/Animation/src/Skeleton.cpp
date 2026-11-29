@@ -222,4 +222,119 @@ namespace Axle {
         return true;
     }
 
+    namespace {
+        bool MatrixNearlyEqual(const glm::mat4& a, const glm::mat4& b, float eps = 1e-4f) {
+            for (int c = 0; c < 4; ++c) {
+                for (int r = 0; r < 4; ++r) {
+                    if (std::abs(a[c][r] - b[c][r]) > eps * std::max(1.0f, std::abs(b[c][r]))) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+    }
+
+    bool Skeleton::BuildBoneLODPlan(std::span<const uint32_t> desiredRetainedBones, BoneLODPlan& outPlan) const {
+        outPlan = BoneLODPlan{};
+        const size_t n = m_Bones.size();
+        if (n == 0) return false;
+
+        std::vector<size_t> evalOrder;
+        if (!BuildEvaluationOrder(evalOrder)) return false;
+        std::vector<glm::mat4> bindGlobals;
+        if (!ComputeBindPoseGlobalTransforms(bindGlobals) || bindGlobals.size() != n) return false;
+
+        outPlan.TotalBoneCount = n;
+        outPlan.RetainedMask.assign(n, 0u);
+        outPlan.NearestRetainedAncestor.assign(n, -1);
+        outPlan.PrunedToAncestorBind.assign(n, glm::mat4(1.0f));
+        outPlan.PrunedSkinningOffset.assign(n, glm::mat4(1.0f));
+        outPlan.DirectAncestorSkinning.assign(n, 0u);
+
+        auto markWithAncestors = [&](int idx) {
+            int cur = idx;
+            for (size_t step = 0; step < n && cur >= 0 && cur < static_cast<int>(n); ++step) {
+                if (outPlan.RetainedMask[static_cast<size_t>(cur)]) break;
+                outPlan.RetainedMask[static_cast<size_t>(cur)] = 1u;
+                cur = m_Bones[static_cast<size_t>(cur)].ParentID;
+            }
+        };
+
+        // Roots are always retained so every pruned bone has a valid retained ancestor.
+        for (size_t i = 0; i < n; ++i) {
+            if (m_Bones[i].ParentID < 0) {
+                outPlan.RetainedMask[i] = 1u;
+            }
+        }
+        if (m_RootBoneIndex >= 0 && m_RootBoneIndex < static_cast<int>(n)) {
+            markWithAncestors(m_RootBoneIndex);
+        }
+        for (uint32_t idx : desiredRetainedBones) {
+            if (idx < n) markWithAncestors(static_cast<int>(idx));
+        }
+
+        outPlan.RetainedOrder.reserve(n);
+        for (size_t idx : evalOrder) {
+            if (outPlan.RetainedMask[idx]) {
+                outPlan.RetainedOrder.push_back(static_cast<uint32_t>(idx));
+            } else {
+                outPlan.PrunedOrder.push_back(static_cast<uint32_t>(idx));
+            }
+        }
+        outPlan.RetainedBoneCount = outPlan.RetainedOrder.size();
+
+        for (uint32_t j : outPlan.PrunedOrder) {
+            int cur = m_Bones[j].ParentID;
+            int ancestor = -1;
+            for (size_t step = 0; step < n && cur >= 0 && cur < static_cast<int>(n); ++step) {
+                if (outPlan.RetainedMask[static_cast<size_t>(cur)]) {
+                    ancestor = cur;
+                    break;
+                }
+                cur = m_Bones[static_cast<size_t>(cur)].ParentID;
+            }
+            if (ancestor < 0) return false;
+            outPlan.NearestRetainedAncestor[j] = ancestor;
+            const glm::mat4 ancInvGlobal = glm::affineInverse(bindGlobals[static_cast<size_t>(ancestor)]);
+            outPlan.PrunedToAncestorBind[j] = ancInvGlobal * bindGlobals[j];
+            outPlan.PrunedSkinningOffset[j] = outPlan.PrunedToAncestorBind[j] * m_Bones[j].InverseBindMatrix;
+            outPlan.DirectAncestorSkinning[j] = MatrixNearlyEqual(
+                outPlan.PrunedSkinningOffset[j], m_Bones[static_cast<size_t>(ancestor)].InverseBindMatrix) ? 1u : 0u;
+        }
+
+        uint64_t h = 14695981039346656037ull;
+        auto hashBytes = [&](const void* ptr, size_t len) {
+            const auto* bytes = static_cast<const uint8_t*>(ptr);
+            for (size_t i = 0; i < len; ++i) {
+                h ^= bytes[i];
+                h *= 1099511628211ull;
+            }
+        };
+        hashBytes(&n, sizeof(n));
+        hashBytes(outPlan.RetainedMask.data(), outPlan.RetainedMask.size());
+        outPlan.LayoutHash = h ? h : 1ull;
+        return true;
+    }
+
+    bool Skeleton::BuildPrefixBoneLODPlan(uint32_t prefixBoneCount,
+                                          std::span<const uint32_t> requiredBones,
+                                          BoneLODPlan& outPlan) const {
+        const size_t n = m_Bones.size();
+        if (n == 0) {
+            outPlan = BoneLODPlan{};
+            return false;
+        }
+        const size_t prefix = (prefixBoneCount == 0 || prefixBoneCount > n) ? n : static_cast<size_t>(prefixBoneCount);
+        std::vector<uint32_t> desired;
+        desired.reserve(prefix + requiredBones.size());
+        for (size_t i = 0; i < prefix; ++i) {
+            desired.push_back(static_cast<uint32_t>(i));
+        }
+        for (uint32_t req : requiredBones) {
+            if (req < n) desired.push_back(req);
+        }
+        return BuildBoneLODPlan(desired, outPlan);
+    }
+
 }

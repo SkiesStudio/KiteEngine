@@ -83,6 +83,9 @@ namespace Axle {
         bool HasPresentationHistory = false;
         uint8_t CurrentLOD = 0;
         uint32_t ActiveBoneCount = 0;
+        std::vector<std::string> RequiredBoneNames;
+        BoneLODPlan ActiveLODPlan;
+        uint64_t CachedLODInputHash = 0;
         uint32_t PresentationPoseIntervalTicks = 0;
         uint64_t LastPoseEvalTick = 0;
         uint32_t ExecutedPoseEvalCount = 0;
@@ -117,6 +120,7 @@ namespace Axle {
               LastTickIndex(0),
               CurrentLOD(other.CurrentLOD),
               ActiveBoneCount(other.ActiveBoneCount),
+              RequiredBoneNames(other.RequiredBoneNames),
               PresentationPoseIntervalTicks(other.PresentationPoseIntervalTicks),
               Speed(other.Speed),
               IsGrounded(other.IsGrounded),
@@ -152,6 +156,9 @@ namespace Axle {
                 HasPresentationHistory = false;
                 CurrentLOD = other.CurrentLOD;
                 ActiveBoneCount = other.ActiveBoneCount;
+                RequiredBoneNames = other.RequiredBoneNames;
+                ActiveLODPlan = BoneLODPlan{};
+                CachedLODInputHash = 0;
                 PresentationPoseIntervalTicks = other.PresentationPoseIntervalTicks;
                 LastPoseEvalTick = 0;
                 ExecutedPoseEvalCount = 0;
@@ -284,6 +291,7 @@ namespace Axle {
             PrevTickCurves = CurrTickCurves;
             PrevTickWorldTransform = CurrTickWorldTransform;
             PrevTickIndex = CurrTickIndex;
+            PrevLODLayoutHash = CurrLODLayoutHash;
             LastPoseEvalTick = 0;
             HasPresentationHistory = false;
             PrePhysicsPoseEvaluated = false;

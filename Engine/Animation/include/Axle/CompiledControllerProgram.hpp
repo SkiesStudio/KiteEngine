@@ -353,7 +353,8 @@ namespace Axle {
 
         /// 2-Pass Bytecode VM execution for worker-thread evaluation using caller-owned scratch.
         void UpdateAndPrune(float fixedDt, PoseEvalScratch& scratch, uint8_t currentLOD = 0);
-        void ExecuteActiveOps(PoseEvalScratch& scratch, uint32_t activeBoneCount = 0);
+        void ExecuteActiveOps(PoseEvalScratch& scratch, uint32_t activeBoneCount = 0,
+                              const BoneLODPlan* lodPlan = nullptr);
         /// Evaluate active curve channels without sampling bone keyframes or running FK (for URO-skipped ticks).
         void SampleActiveCurvesOnly(PoseEvalScratch& scratch);
 
@@ -456,16 +457,20 @@ namespace Axle {
 
         void SampleStatePoseAndCurves(int32_t stateIndex, double normalizedPhase, double elapsedTime,
                                       StateCursorBank* cursors, PoseEvalScratch& scratch,
-                                      AnimationPose* outPose, float* outCurves) const;
+                                      AnimationPose* outPose, float* outCurves,
+                                      const BoneLODPlan* lodPlan = nullptr) const;
         void SampleClipAndCurves(int32_t clipIndex, float timeSeconds, bool loop,
                                  ChannelKeyCursor* channelCursors, CurveKeyCursor* curveCursors,
-                                 AnimationPose* outPose, float* outCurves) const;
+                                 AnimationPose* outPose, float* outCurves,
+                                 const BoneLODPlan* lodPlan = nullptr) const;
         void BuildActiveOpMask(PoseEvalScratch& scratch, uint8_t currentLOD) const;
         void ComputeLayerSlotWeights(size_t slotIdx, uint8_t currentLOD,
                                      float& outContWeight, float& outActionWeight,
                                      int32_t& outMaskIndex) const;
-        void ApplyInertializerToRegister(PoseRegister& reg, bool curvesOnly = false) const;
-        void ExecuteActiveOpsInternal(PoseEvalScratch& scratch, uint32_t activeBoneCount, bool curvesOnly);
+        void ApplyInertializerToRegister(PoseRegister& reg, bool curvesOnly = false,
+                                         const BoneLODPlan* lodPlan = nullptr) const;
+        void ExecuteActiveOpsInternal(PoseEvalScratch& scratch, uint32_t activeBoneCount,
+                                      bool curvesOnly, const BoneLODPlan* lodPlan = nullptr);
         void CaptureInertializationOnTransition(const AnimationPose& srcPose, const float* srcCurves,
                                                 const AnimationPose& prevSrcPose, const float* prevSrcCurves,
                                                 float srcDt, int32_t targetStateIndex, float blendDuration,
