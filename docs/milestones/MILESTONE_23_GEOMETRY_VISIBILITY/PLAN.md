@@ -138,9 +138,9 @@ Six release waves organize the `23` batches (`M23-A0`..`M23-I3`) into **`34` sin
 
 #### C23-04 — GPU instance stream
 
-- [ ] **C23-04.1 — Define `UnifiedGeometryArena` and pack the instance ABI.** Add `RenderMeshInstance::PrevWorldTransform` (populated from M22's `SceneTransformHistory`), wire a real entity AABB volume bounds provider for `SceneSpatialGrid::QueryFrustum`, and sub-allocate static/meshlet geometry into `UnifiedGeometryArena` (`ByteAddressBuffer` in `space8`). Include stable instance identity and generation, current/previous transforms, conservative bounds, geometry/material references, meshlet/LOD/arena byte offsets, and visibility flags in `GPUInstanceData` packed from the immutable `RenderWorld` snapshot.
+- [x] **C23-04.1 — Define `UnifiedGeometryArena` and pack the instance ABI.** Add `RenderMeshInstance::PrevWorldTransform` (populated from M22's `SceneTransformHistory`), wire a real entity AABB volume bounds provider for `SceneSpatialGrid::QueryFrustum`, and sub-allocate static/meshlet geometry into `UnifiedGeometryArena` (`ByteAddressBuffer` in `space8`). Include stable instance identity and generation, current/previous transforms, conservative bounds, geometry/material references, meshlet/LOD/arena byte offsets, and visibility flags in `GPUInstanceData` packed from the immutable `RenderWorld` snapshot.
   - **PASS when** CPU layout assertions and DXIL/SPIR-V use agree, `SceneSpatialGrid::QueryFrustum` uses real AABB volumes, `UnifiedGeometryArena` offsets bind cleanly within `space8`, and extraction fixtures preserve stable identity, material mapping, and non-skinned/skinned motion across reorder, spawn/despawn, and reload.
-- [ ] **C23-04.2 — Retain frame stream generations.** Use completion-owned upload slices and retain the exact geometry/material generations they reference.
+- [x] **C23-04.2 — Retain frame stream generations.** Use completion-owned upload slices and retain the exact geometry/material generations they reference.
   - **PASS when** overlapping views/frames, ring exhaustion, failed submission, and device reset preserve valid in-flight data, publish deterministic fallback/diagnostics on failure, and safely reclaim retired slices.
 
 #### C23-05 — GPU culling and indirect commands

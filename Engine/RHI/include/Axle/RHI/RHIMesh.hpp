@@ -60,7 +60,14 @@ namespace Axle::RHI {
         void Bind(RHICommandBuffer& commands) const;
         void Draw(RHICommandBuffer& commands, uint32_t instances = 1) const;
         void DrawLOD(RHICommandBuffer& commands, uint32_t lodIndex, uint32_t instances = 1) const;
+        uint32_t GetVertexCount() const { return m_VertexCount; }
         uint32_t GetIndexCount() const { return m_IndexCount; }
+        uint32_t GetTotalVertexCount() const;
+        uint32_t GetTotalIndexCount() const;
+        nri::Buffer* GetVertexBufferNative() const { return m_VertexBuffer; }
+        nri::Buffer* GetIndexBufferNative() const { return m_IndexBuffer; }
+        RHIResourceLease AcquireVertexLease() const { return m_Vertices; }
+        RHIResourceLease AcquireIndexLease() const { return m_Indices; }
         uint32_t GetLODIndexCount(uint32_t lodIndex) const;
         uint32_t GetLODCount() const { return m_LODSlices.empty() ? (m_IndexCount > 0u ? 1u : 0u) : static_cast<uint32_t>(m_LODSlices.size()); }
         const std::vector<RHIMeshLODSlice>& GetLODSlices() const { return m_LODSlices; }

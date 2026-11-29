@@ -110,6 +110,8 @@ namespace Axle {
         std::shared_ptr<RHI::RHIMesh> NativeMesh;
         std::shared_ptr<const RHI::RHIMeshView> NativeView;
         glm::mat4 WorldTransform{ 1.0f };
+        glm::mat4 PrevWorldTransform{ 1.0f };
+        bool HasMotionHistory = false;
         RenderMaterialData Material;
         bool CastsShadows = true;
         bool Selected = false;

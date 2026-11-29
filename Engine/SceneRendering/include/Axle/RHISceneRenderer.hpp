@@ -85,6 +85,8 @@ namespace Axle {
     class PhysicsScene;
     class RHIPhysicsDebugRenderer;
     class RHIObjectPicker;
+    class UnifiedGeometryArena;
+    class GPUInstanceStream;
     struct VFXReadyGeneration;
 
     struct DynamicReflectionProbeGeneration {
@@ -465,6 +467,8 @@ namespace Axle {
 
         // GPU Integer Object ID Picker
         RHIObjectPicker* GetObjectPicker() const { return m_ObjectPicker.get(); }
+        UnifiedGeometryArena* GetGeometryArena() const { return m_GeometryArena.get(); }
+        GPUInstanceStream* GetInstanceStream() const { return m_InstanceStream.get(); }
         uint32_t PickEntity(const RenderWorld& world, const PerspectiveCamera& camera,
                             uint32_t width, uint32_t height, uint32_t x, uint32_t y);
         uint32_t PickEntity(const std::shared_ptr<Scene>& scene, const PerspectiveCamera& camera,
@@ -593,6 +597,8 @@ namespace Axle {
         uint64_t m_LastVFXViewKey = 0ull;
         std::unique_ptr<RHIPhysicsDebugRenderer> m_PhysicsDebugRenderer;
         std::unique_ptr<RHIObjectPicker> m_ObjectPicker;
+        std::unique_ptr<UnifiedGeometryArena> m_GeometryArena;
+        std::unique_ptr<GPUInstanceStream> m_InstanceStream;
 
         ViewContext m_ViewContext;
         std::array<ViewContext, SecondaryViewCount> m_SecondaryViewContexts;

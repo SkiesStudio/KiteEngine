@@ -2036,6 +2036,26 @@ foreach(backend dx12 vulkan)
     set_tests_properties(LODRenderingGPU_${backend} PROPERTIES LABELS "renderer;lod;gpu;m23;${backend}" RUN_SERIAL TRUE TIMEOUT 120)
 endforeach()
 
+add_executable(AxleGPUInstanceStreamTests EXCLUDE_FROM_ALL src/Test_GPUInstanceStream.cpp)
+target_link_libraries(AxleGPUInstanceStreamTests PRIVATE
+    Axle::SceneRendering Axle::Scene Axle::Renderer Axle::Asset Axle::Animation Axle::RHI Axle::Core)
+target_compile_definitions(AxleGPUInstanceStreamTests PRIVATE AXLE_SHADER_DIR="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders")
+if(WIN32)
+    add_custom_command(TARGET AxleGPUInstanceStreamTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleGPUInstanceStreamTests>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleGPUInstanceStreamTests>/dxil.dll")
+endif()
+if(MSVC)
+    target_compile_options(AxleGPUInstanceStreamTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleGPUInstanceStreamTests)
+add_test(NAME GPUInstanceStreamCPU COMMAND $<TARGET_FILE:AxleGPUInstanceStreamTests> cpu)
+set_tests_properties(GPUInstanceStreamCPU PROPERTIES LABELS "renderer;scene;cpu;m23" TIMEOUT 60)
+foreach(backend dx12 vulkan)
+    add_test(NAME GPUInstanceStream_${backend} COMMAND $<TARGET_FILE:AxleGPUInstanceStreamTests> ${backend})
+    set_tests_properties(GPUInstanceStream_${backend} PROPERTIES LABELS "renderer;gpu;m23;${backend}" RUN_SERIAL TRUE TIMEOUT 120)
+endforeach()
+
 list(REMOVE_DUPLICATES AXLE_TEST_TARGETS)
 add_custom_target(AxleAllTests DEPENDS ${AXLE_TEST_TARGETS} AxleRHIFoundationTests AxleRHIResourceTests AxleRHIResourceViewTests AxleRHIErrorTests AxleRHIIndirectTests AxleRenderServiceTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleArchitectureStressTests)
 

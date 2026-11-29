@@ -47,6 +47,20 @@ namespace Axle::RHI {
         const auto& slice = GetLODSlice(lodIndex);
         return slice.IndexCount > 0u ? slice.IndexCount : m_IndexCount;
     }
+    uint32_t RHIMeshView::GetTotalVertexCount() const {
+        uint32_t total = m_VertexCount;
+        for (const auto& s : m_LODSlices) {
+            total = std::max(total, s.VertexOffset + s.VertexCount);
+        }
+        return total;
+    }
+    uint32_t RHIMeshView::GetTotalIndexCount() const {
+        uint32_t total = m_IndexCount;
+        for (const auto& s : m_LODSlices) {
+            total = std::max(total, s.IndexOffset + s.IndexCount);
+        }
+        return total;
+    }
     const RHIMeshLODSlice& RHIMeshView::GetLODSlice(uint32_t lodIndex) const {
         static const RHIMeshLODSlice s_Empty{};
         if (m_LODSlices.empty()) return s_Empty;

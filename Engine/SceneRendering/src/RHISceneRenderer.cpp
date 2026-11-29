@@ -29,6 +29,8 @@
 #include <Axle/RenderContracts.hpp>
 #include <Axle/RHIPhysicsDebugRenderer.hpp>
 #include <Axle/RHIObjectPicker.hpp>
+#include <Axle/UnifiedGeometryArena.hpp>
+#include <Axle/GPUInstanceStream.hpp>
 #include <Axle/RuntimeRenderTargetRegistry.hpp>
 #include <Axle/Scene.hpp>
 #include <Axle/SceneExtraction.hpp>
@@ -307,6 +309,20 @@ namespace Axle {
             return false;
         }
 
+        m_GeometryArena = std::make_unique<UnifiedGeometryArena>();
+        if (!m_GeometryArena->Init()) {
+            AXLE_CORE_WARN("RHISceneRenderer: Failed to initialize UnifiedGeometryArena!");
+            Shutdown();
+            return false;
+        }
+
+        m_InstanceStream = std::make_unique<GPUInstanceStream>();
+        if (!m_InstanceStream->Init()) {
+            AXLE_CORE_WARN("RHISceneRenderer: Failed to initialize GPUInstanceStream!");
+            Shutdown();
+            return false;
+        }
+
         if (device.GetBackend() != RHIType::OpenGL &&
             device.GetCapabilities().HasPlacedResourcePrimitives &&
             device.GetCapabilities().HasResourceAliasingFeature &&
@@ -326,6 +342,14 @@ namespace Axle {
         m_TransientCache.Clear();
         m_TransientGenerationByView.fill(0);
 
+        if (m_InstanceStream) {
+            m_InstanceStream->Shutdown();
+            m_InstanceStream.reset();
+        }
+        if (m_GeometryArena) {
+            m_GeometryArena->Shutdown();
+            m_GeometryArena.reset();
+        }
         if (m_ObjectPicker) {
             m_ObjectPicker->Shutdown();
             m_ObjectPicker.reset();

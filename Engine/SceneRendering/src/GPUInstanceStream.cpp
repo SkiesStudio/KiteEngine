@@ -1,0 +1,403 @@
+#include <Axle/GPUInstanceStream.hpp>
+#include <Axle/LODSelection.hpp>
+#include <Axle/ResolvedSurface.hpp>
+#include <Axle/ViewContext.hpp>
+
+#include <algorithm>
+#include <cstring>
+#include <limits>
+
+namespace Axle {
+    namespace {
+        uint32_t FloatAsUIntBits(float value) {
+            uint32_t bits = 0u;
+            std::memcpy(&bits, &value, sizeof(bits));
+            return bits;
+        }
+    }
+
+    GPUInstanceStream::~GPUInstanceStream() {
+        Shutdown();
+    }
+
+    bool GPUInstanceStream::InitSlotBuffer(Slot& slot, uint32_t instanceCapacity, size_t slotIdx) {
+        const uint32_t cap = std::max(1u, instanceCapacity);
+        RHI::RHIBufferDesc bufDesc = RHI::RHIBufferDesc::Structured(
+            cap,
+            sizeof(GPUInstanceData),
+            false,
+            RHI::RHIMemoryLocation::HostUpload,
+            (m_Desc.DebugName.empty() ? "GPUInstanceStream" : m_Desc.DebugName) + "_Slot" + std::to_string(slotIdx));
+        RHI::RHIBuffer candidate;
+        if (!candidate.Init(bufDesc)) {
+            return false;
+        }
+        slot.Buffer = std::move(candidate);
+        slot.InstanceCapacity = cap;
+        return true;
+    }
+
+    bool GPUInstanceStream::Init(const GPUInstanceStreamDesc& desc) {
+        Shutdown();
+        auto& device = RHI::RHIDevice::Get();
+        if (!device.CanCreateResources()) {
+            m_LastDiagnostic = "INSTANCE_STREAM_DEVICE_UNREADY: RHIDevice cannot create buffers.";
+            return false;
+        }
+
+        m_Desc = desc;
+        m_Desc.InitialInstanceCapacity = std::max(1u, desc.InitialInstanceCapacity);
+        m_Desc.MinSlots = std::max(1u, desc.MinSlots);
+        m_Desc.MaxSlots = std::max(m_Desc.MinSlots, desc.MaxSlots);
+
+        m_Slots.resize(m_Desc.MinSlots);
+        for (size_t i = 0; i < m_Slots.size(); ++i) {
+            if (!InitSlotBuffer(m_Slots[i], m_Desc.InitialInstanceCapacity, i)) {
+                Shutdown();
+                m_LastDiagnostic = "INSTANCE_STREAM_INIT_FAILED: failed to allocate slot ring buffer.";
+                return false;
+            }
+        }
+
+        m_DeviceEpoch = device.GetEpoch();
+        m_Initialized = true;
+        m_LastDiagnostic.clear();
+        return true;
+    }
+
+    void GPUInstanceStream::ReleaseSlotRetentions(Slot& slot) {
+        slot.RetainedMeshViews.clear();
+        slot.RetainedMaterials.clear();
+        slot.RetainedArenaLeases.clear();
+    }
+
+    void GPUInstanceStream::Shutdown() {
+        for (auto& slot : m_Slots) {
+            ReleaseSlotRetentions(slot);
+            slot.Buffer.Shutdown();
+            slot.InFlightToken = {};
+            slot.Recording = false;
+            slot.InstanceCount = 0u;
+            slot.InstanceCapacity = 0u;
+            slot.SliceGeneration = 0ull;
+        }
+        m_Slots.clear();
+        m_DeviceEpoch = 0ull;
+        m_Initialized = false;
+    }
+
+    bool GPUInstanceStream::EnsureDeviceEpoch() {
+        auto& device = RHI::RHIDevice::Get();
+        if (!device.CanCreateResources()) {
+            return false;
+        }
+        const uint64_t currentEpoch = device.GetEpoch();
+        if (m_Initialized && currentEpoch == m_DeviceEpoch) {
+            return true;
+        }
+
+        if (m_DeviceEpoch != 0ull && m_DeviceEpoch != currentEpoch) {
+            ++m_DeviceResetCount;
+            m_LastDiagnostic = "INSTANCE_STREAM_DEVICE_RESET: rebuilt stream slots after device epoch change.";
+        }
+
+        const uint64_t savedReclaimed = m_ReclaimedSliceCount;
+        const uint64_t savedAbandoned = m_AbandonedSliceCount;
+        const uint64_t savedExhausted = m_ExhaustionCount;
+        const uint32_t savedResets = m_DeviceResetCount;
+        const std::string savedDiag = m_LastDiagnostic;
+
+        const bool ok = Init(m_Desc);
+        m_ReclaimedSliceCount = savedReclaimed;
+        m_AbandonedSliceCount = savedAbandoned;
+        m_ExhaustionCount = savedExhausted;
+        m_DeviceResetCount = savedResets;
+        if (ok && !savedDiag.empty()) {
+            m_LastDiagnostic = savedDiag;
+        }
+        return ok;
+    }
+
+    void GPUInstanceStream::ReclaimCompletedSlices() {
+        auto& device = RHI::RHIDevice::Get();
+        if (!device.IsNativeReady()) return;
+        device.PollCompletedSubmissions();
+
+        for (auto& slot : m_Slots) {
+            if (slot.Recording) continue;
+            if (!slot.Buffer.IsValid()) {
+                ReleaseSlotRetentions(slot);
+                slot.InFlightToken = {};
+                slot.InstanceCount = 0u;
+                continue;
+            }
+            const bool busyByToken = slot.InFlightToken && !device.IsCompleted(slot.InFlightToken);
+            const bool busyByResources = device.GetResources().IsInUse(slot.Buffer.AcquireLease());
+            if (!busyByToken && !busyByResources) {
+                const bool hadRetentions = slot.InFlightToken ||
+                                           !slot.RetainedMeshViews.empty() ||
+                                           !slot.RetainedMaterials.empty() ||
+                                           !slot.RetainedArenaLeases.empty();
+                ReleaseSlotRetentions(slot);
+                slot.InFlightToken = {};
+                slot.InstanceCount = 0u;
+                if (hadRetentions) {
+                    ++m_ReclaimedSliceCount;
+                }
+            }
+        }
+    }
+
+    GPUInstanceStreamSlice GPUInstanceStream::BeginUploadSlice(const RenderWorld& world,
+                                                               UnifiedGeometryArena* arena,
+                                                               const ViewContext* viewCtx,
+                                                               RHI::RHICommandBuffer* uploadCmd) {
+        GPUInstanceStreamSlice result{};
+        if (!EnsureDeviceEpoch()) {
+            result.Diagnostic = "INSTANCE_STREAM_UNINITIALIZED: device or stream is not ready.";
+            m_LastDiagnostic = result.Diagnostic;
+            return result;
+        }
+
+        ReclaimCompletedSlices();
+
+        auto& device = RHI::RHIDevice::Get();
+        auto isSlotIdle = [&](const Slot& slot) -> bool {
+            if (slot.Recording) return false;
+            if (slot.InFlightToken && !device.IsCompleted(slot.InFlightToken)) return false;
+            if (slot.Buffer.IsValid() && device.GetResources().IsInUse(slot.Buffer.AcquireLease())) return false;
+            return true;
+        };
+
+        size_t chosenSlotIdx = m_Slots.size();
+        for (size_t i = 0; i < m_Slots.size(); ++i) {
+            if (isSlotIdle(m_Slots[i])) {
+                chosenSlotIdx = i;
+                break;
+            }
+        }
+
+        if (chosenSlotIdx == m_Slots.size()) {
+            if (m_Slots.size() < m_Desc.MaxSlots) {
+                Slot newSlot{};
+                const uint32_t reqCap = std::max(m_Desc.InitialInstanceCapacity, static_cast<uint32_t>(world.Meshes.size()));
+                if (!InitSlotBuffer(newSlot, reqCap, m_Slots.size())) {
+                    result.Diagnostic = "INSTANCE_STREAM_GROW_FAILED: failed to allocate new stream ring slot.";
+                    m_LastDiagnostic = result.Diagnostic;
+                    return result;
+                }
+                chosenSlotIdx = m_Slots.size();
+                m_Slots.push_back(std::move(newSlot));
+            } else if (m_Desc.AllowWaitOnExhaustion) {
+                size_t oldestIdx = m_Slots.size();
+                uint64_t oldestVal = std::numeric_limits<uint64_t>::max();
+                for (size_t i = 0; i < m_Slots.size(); ++i) {
+                    if (m_Slots[i].Recording) continue;
+                    const uint64_t v = m_Slots[i].InFlightToken ? m_Slots[i].InFlightToken.Value : 0ull;
+                    if (v < oldestVal) {
+                        oldestVal = v;
+                        oldestIdx = i;
+                    }
+                }
+                if (oldestIdx < m_Slots.size() &&
+                    (!m_Slots[oldestIdx].InFlightToken || device.WaitForCompletion(m_Slots[oldestIdx].InFlightToken))) {
+                    ReclaimCompletedSlices();
+                    if (isSlotIdle(m_Slots[oldestIdx])) {
+                        chosenSlotIdx = oldestIdx;
+                    }
+                }
+            }
+        }
+
+        if (chosenSlotIdx >= m_Slots.size()) {
+            ++m_ExhaustionCount;
+            result.Diagnostic = "INSTANCE_STREAM_RING_EXHAUSTED: all stream ring slots remain busy/recording.";
+            m_LastDiagnostic = result.Diagnostic;
+            return result;
+        }
+
+        Slot& slot = m_Slots[chosenSlotIdx];
+        const uint32_t neededInstances = std::max(1u, static_cast<uint32_t>(world.Meshes.size()));
+        if (!slot.Buffer.IsValid() || slot.InstanceCapacity < neededInstances) {
+            uint32_t newCap = std::max(m_Desc.InitialInstanceCapacity, slot.InstanceCapacity * 2u);
+            while (newCap < neededInstances) {
+                newCap *= 2u;
+            }
+            if (!InitSlotBuffer(slot, newCap, chosenSlotIdx)) {
+                result.Diagnostic = "INSTANCE_STREAM_RESIZE_FAILED: failed to expand slot buffer.";
+                m_LastDiagnostic = result.Diagnostic;
+                return result;
+            }
+        }
+
+        std::vector<GPUInstanceData> packed;
+        packed.reserve(world.Meshes.size());
+
+        std::vector<std::shared_ptr<const RHI::RHIMeshView>> retainedMeshes;
+        std::vector<std::shared_ptr<const RHI::RHIMaterial>> retainedMaterials;
+        std::vector<RHI::RHIResourceLease> retainedArenaLeases;
+        retainedMeshes.reserve(world.Meshes.size());
+        retainedMaterials.reserve(world.Meshes.size());
+        bool arenaAdmittedAny = false;
+
+        for (const auto& meshInst : world.Meshes) {
+            if (!meshInst.NativeView || !meshInst.NativeView->IsValid()) continue;
+
+            GPUInstanceData data{};
+            PackMatrixColumns(meshInst.WorldTransform,
+                              data.WorldCol0, data.WorldCol1, data.WorldCol2, data.WorldCol3);
+            const glm::mat4& prevTransform = meshInst.HasMotionHistory ? meshInst.PrevWorldTransform : meshInst.WorldTransform;
+            PackMatrixColumns(prevTransform,
+                              data.PrevWorldCol0, data.PrevWorldCol1, data.PrevWorldCol2, data.PrevWorldCol3);
+
+            const ConservativeWorldSphere sphere = ComputeConservativeWorldSphere(
+                meshInst.NativeView->GetBoundingMin(),
+                meshInst.NativeView->GetBoundingMax(),
+                meshInst.WorldTransform);
+            data.WorldBoundsSphere = glm::vec4(sphere.Center, sphere.Radius);
+            data.LocalBoundsMinAndScale = glm::vec4(meshInst.NativeView->GetBoundingMin(), sphere.MaxAxisScale);
+            data.LocalBoundsMaxAndPad = glm::vec4(meshInst.NativeView->GetBoundingMax(), 0.0f);
+
+            const uint64_t uuidVal = static_cast<uint64_t>(meshInst.StableUUID);
+            data.IdentityAndGeneration = glm::uvec4(
+                meshInst.EntityID,
+                static_cast<uint32_t>(uuidVal & 0xFFFFFFFFull),
+                static_cast<uint32_t>((uuidVal >> 32u) & 0xFFFFFFFFull),
+                static_cast<uint32_t>(meshInst.NativeView->GetGeometryGeneration() & 0xFFFFFFFFull));
+
+            SurfaceType surf = SurfaceType::Opaque;
+            CullMode cull = CullMode::Back;
+            uint32_t matGen = 0u;
+            if (meshInst.Material.RHIMaterialAsset) {
+                const auto& rhiMat = meshInst.Material.RHIMaterialAsset;
+                surf = rhiMat->GetSurfaceType();
+                cull = rhiMat->GetDesc().CullMode;
+                const uint64_t matGen64 = MaterialResolver::ComputeGeneration(*rhiMat);
+                matGen = static_cast<uint32_t>(matGen64 ^ (matGen64 >> 32u));
+                retainedMaterials.push_back(rhiMat);
+            }
+
+            uint8_t selectedLOD = 0u;
+            if (viewCtx) {
+                if (const auto sel = viewCtx->FindLastLODSelection(meshInst.EntityID, meshInst.StableUUID); sel.has_value()) {
+                    selectedLOD = static_cast<uint8_t>(std::min<uint32_t>(sel->PrimaryLOD, 255u));
+                }
+            }
+
+            uint32_t flags = kGPUInstanceFlagVisible;
+            if (meshInst.CastsShadows) flags |= kGPUInstanceFlagCastsShadows;
+            if (meshInst.HasMotionHistory) flags |= kGPUInstanceFlagHasMotionHistory;
+            if (cull == CullMode::None) flags |= kGPUInstanceFlagTwoSided;
+            if (surf == SurfaceType::Cutout) flags |= kGPUInstanceFlagCutout;
+
+            const uint8_t lodCount = static_cast<uint8_t>(std::min<uint32_t>(meshInst.NativeView->GetLODCount(), 255u));
+            data.MaterialAndFlags = glm::uvec4(
+                0u,
+                PackLODSurfaceCull(lodCount, selectedLOD, surf, cull),
+                flags,
+                0u);
+
+            if (arena) {
+                const ArenaGeometryHandle geo = arena->AdmitMeshView(meshInst.NativeView, uploadCmd);
+                if (geo.Valid) {
+                    data.ArenaOffsets = glm::uvec4(
+                        static_cast<uint32_t>(geo.VertexByteOffset),
+                        static_cast<uint32_t>(geo.IndexByteOffset),
+                        0u,
+                        static_cast<uint32_t>(geo.LODRecordByteOffset));
+                    const auto& slices = meshInst.NativeView->GetLODSlices();
+                    const uint32_t slice0IdxCount = !slices.empty() ? slices[0].IndexCount : geo.IndexCount;
+                    const uint32_t slice0BaseIndex = geo.BaseIndex + (!slices.empty() ? slices[0].IndexOffset : 0u);
+                    const int32_t slice0BaseVert = geo.BaseVertex + (!slices.empty() ? static_cast<int32_t>(slices[0].VertexOffset) : 0);
+                    data.PrimaryGeometryAndMatGen = glm::uvec4(
+                        slice0BaseIndex,
+                        slice0IdxCount,
+                        static_cast<uint32_t>(slice0BaseVert),
+                        matGen);
+                    arenaAdmittedAny = true;
+                } else {
+                    data.PrimaryGeometryAndMatGen = glm::uvec4(0u, meshInst.NativeView->GetLODIndexCount(0u), 0u, matGen);
+                }
+            } else {
+                data.PrimaryGeometryAndMatGen = glm::uvec4(0u, meshInst.NativeView->GetLODIndexCount(0u), 0u, matGen);
+            }
+
+            retainedMeshes.push_back(meshInst.NativeView);
+            packed.push_back(data);
+        }
+
+        if (arena && arenaAdmittedAny && arena->IsValid()) {
+            retainedArenaLeases.push_back(arena->AcquireBufferLease());
+        }
+
+        if (!packed.empty()) {
+            const uint64_t byteCount = static_cast<uint64_t>(packed.size()) * sizeof(GPUInstanceData);
+            if (!slot.Buffer.UpdateData(packed.data(), byteCount, 0ull)) {
+                result.Diagnostic = "INSTANCE_STREAM_UPLOAD_FAILED: UpdateData failed on active slot.";
+                m_LastDiagnostic = result.Diagnostic;
+                return result;
+            }
+        }
+
+        slot.Recording = true;
+        slot.InFlightToken = {};
+        slot.SliceGeneration = m_NextSliceGeneration++;
+        slot.InstanceCount = static_cast<uint32_t>(packed.size());
+        slot.RetainedMeshViews = std::move(retainedMeshes);
+        slot.RetainedMaterials = std::move(retainedMaterials);
+        slot.RetainedArenaLeases = std::move(retainedArenaLeases);
+
+        result.SlotIndex = static_cast<uint32_t>(chosenSlotIdx);
+        result.SliceGeneration = slot.SliceGeneration;
+        result.InstanceCount = slot.InstanceCount;
+        result.Buffer = &slot.Buffer;
+        result.BufferLease = slot.Buffer.AcquireLease();
+        result.Valid = true;
+        return result;
+    }
+
+    void GPUInstanceStream::CommitSlice(const GPUInstanceStreamSlice& slice, RHI::RHICompletionToken token) {
+        if (!slice.Valid || slice.SlotIndex >= m_Slots.size()) return;
+        Slot& slot = m_Slots[slice.SlotIndex];
+        if (slot.SliceGeneration != slice.SliceGeneration) return;
+        slot.Recording = false;
+        slot.InFlightToken = token;
+    }
+
+    void GPUInstanceStream::AbandonSlice(const GPUInstanceStreamSlice& slice, std::string_view reason) {
+        if (!slice.Valid || slice.SlotIndex >= m_Slots.size()) return;
+        Slot& slot = m_Slots[slice.SlotIndex];
+        if (slot.SliceGeneration != slice.SliceGeneration) return;
+        slot.Recording = false;
+        slot.InFlightToken = {};
+        slot.InstanceCount = 0u;
+        ReleaseSlotRetentions(slot);
+        ++m_AbandonedSliceCount;
+        m_LastDiagnostic = reason.empty()
+            ? "INSTANCE_STREAM_SUBMISSION_ABANDONED: unsubmitted slice released."
+            : std::string("INSTANCE_STREAM_SUBMISSION_ABANDONED: ") + std::string(reason);
+    }
+
+    GPUInstanceStreamStats GPUInstanceStream::GetStats() const {
+        auto& device = RHI::RHIDevice::Get();
+        GPUInstanceStreamStats stats{};
+        stats.SlotCount = static_cast<uint32_t>(m_Slots.size());
+        stats.ReclaimedSliceCount = m_ReclaimedSliceCount;
+        stats.AbandonedSliceCount = m_AbandonedSliceCount;
+        stats.ExhaustionCount = m_ExhaustionCount;
+        stats.DeviceResetCount = m_DeviceResetCount;
+        stats.LastDiagnostic = m_LastDiagnostic;
+
+        for (const auto& slot : m_Slots) {
+            if (slot.Recording) {
+                ++stats.RecordingSliceCount;
+            } else if (slot.InFlightToken && (!device.IsNativeReady() || !device.IsCompleted(slot.InFlightToken))) {
+                ++stats.InFlightSliceCount;
+            }
+            stats.TotalRetainedGenerations +=
+                slot.RetainedMeshViews.size() + slot.RetainedMaterials.size() + slot.RetainedArenaLeases.size();
+        }
+        return stats;
+    }
+
+} // namespace Axle

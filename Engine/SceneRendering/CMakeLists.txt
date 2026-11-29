@@ -104,6 +104,8 @@ add_library(AxleSceneRendering STATIC
     src/RHIEnvironment.cpp
     src/RHIObjectPicker.cpp
     src/RHIMeshRegistry.cpp
+    src/UnifiedGeometryArena.cpp
+    src/GPUInstanceStream.cpp
     src/VFXMaterialBinding.cpp
     src/VFXRenderPlanner.cpp
     src/VFXCompileQueue.cpp

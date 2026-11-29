@@ -998,6 +998,60 @@ namespace Axle {
         auto resolvePresentationEntityWorld = [&](entt::entity e) -> glm::mat4 {
             return resolvePresentationEntityWorldImpl(resolvePresentationEntityWorldImpl, e, 0);
         };
+        auto resolvePresentationEntityMotionImpl = [&](auto& self, entt::entity e, int depth,
+                                                       glm::mat4& outCurr, glm::mat4& outPrev, bool& outHasPrev) -> void {
+            if (!registry.valid(e) || depth > 64) {
+                outCurr = scene.GetWorldTransform(e);
+                outPrev = outCurr;
+                outHasPrev = false;
+                return;
+            }
+            if (const auto* bsc = registry.try_get<BoneSocketComponent>(e); bsc && bsc->Enabled) {
+                glm::mat4 socketWorld(1.0f);
+                if (SceneAnimationSystem::ResolvePresentationSocketTransform(scene, e, presentationAlpha, socketWorld)) {
+                    outCurr = socketWorld;
+                    outPrev = socketWorld;
+                    outHasPrev = false;
+                    return;
+                }
+            }
+            if (const auto* ac = registry.try_get<AnimatorComponent>(e); ac && ac->AnimatorInstance) {
+                if (const auto* cached = SceneAnimationSystem::GetOrSamplePresentationPose(scene, e, presentationAlpha)) {
+                    outCurr = cached->WorldTransform;
+                    outPrev = cached->PrevWorldTransform;
+                    outHasPrev = true;
+                    return;
+                }
+            }
+            if (!hasInterpolatedRigAncestor(e)) {
+                glm::mat4 sampledCurr(1.0f);
+                glm::mat4 sampledPrev(1.0f);
+                bool hasPair = false;
+                if (scene.SamplePresentationWorldTransform(e, presentationAlpha, sampledCurr, &sampledPrev, &hasPair)) {
+                    outCurr = sampledCurr;
+                    outPrev = hasPair ? sampledPrev : sampledCurr;
+                    outHasPrev = hasPair;
+                    return;
+                }
+            }
+            if (const auto* hc = registry.try_get<HierarchyComponent>(e);
+                hc && hc->Parent != entt::null && registry.valid(hc->Parent) && registry.all_of<TransformComponent>(e)) {
+                glm::mat4 parentCurr(1.0f), parentPrev(1.0f);
+                bool parentHasPrev = false;
+                self(self, hc->Parent, depth + 1, parentCurr, parentPrev, parentHasPrev);
+                const glm::mat4 localMat = registry.get<TransformComponent>(e).GetTransform();
+                outCurr = InheritedParentTransform(parentCurr, *hc) * localMat;
+                outPrev = InheritedParentTransform(parentPrev, *hc) * localMat;
+                outHasPrev = parentHasPrev;
+                return;
+            }
+            outCurr = scene.GetWorldTransform(e);
+            outPrev = outCurr;
+            outHasPrev = false;
+        };
+        auto resolvePresentationEntityMotion = [&](entt::entity e, glm::mat4& outCurr, glm::mat4& outPrev, bool& outHasPrev) {
+            resolvePresentationEntityMotionImpl(resolvePresentationEntityMotionImpl, e, 0, outCurr, outPrev, outHasPrev);
+        };
 
         // 1. Camera extraction
         if (options.CameraOverride) {
@@ -1318,7 +1372,7 @@ namespace Axle {
             rmi.NativeMesh = mc.RHIMeshAsset;
             if(rmi.NativeMesh)rmi.NativeView=rmi.NativeMesh->CaptureView();
             rmi.Source = mc.Source;
-            rmi.WorldTransform = resolvePresentationEntityWorld(entity);
+            resolvePresentationEntityMotion(entity, rmi.WorldTransform, rmi.PrevWorldTransform, rmi.HasMotionHistory);
             rmi.Selected = options.SelectedEntities && (options.SelectedEntities->find(rmi.EntityID) != options.SelectedEntities->end());
 
             // Material properties (cached as immutable shared handles per content fingerprint)

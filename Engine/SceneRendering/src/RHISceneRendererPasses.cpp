@@ -25,6 +25,8 @@
 #include <Axle/PhysicsScene.hpp>
 #include <Axle/RenderContracts.hpp>
 #include <Axle/RHIPhysicsDebugRenderer.hpp>
+#include <Axle/UnifiedGeometryArena.hpp>
+#include <Axle/GPUInstanceStream.hpp>
 #include <Axle/SceneLighting.hpp>
 #include <algorithm>
 #include <bit>
@@ -1288,6 +1290,25 @@ namespace Axle {
             ~SchedulerScopeGuard() { Scheduler.Clear(); }
         } schedulerScope{m_PassScheduler};
 
+        GPUInstanceStreamSlice instanceSlice{};
+        if (m_InstanceStream && m_InstanceStream->IsValid()) {
+            instanceSlice = m_InstanceStream->BeginUploadSlice(
+                world, m_GeometryArena.get(), &viewCtx, viewCtx.Commands());
+            if (!instanceSlice.Valid && !instanceSlice.Diagnostic.empty()) {
+                viewCtx.Diagnostics().AddFallback(instanceSlice.Diagnostic);
+            }
+        }
+        struct InstanceSliceScopeGuard {
+            GPUInstanceStream* Stream = nullptr;
+            GPUInstanceStreamSlice Slice{};
+            bool Committed = false;
+            ~InstanceSliceScopeGuard() {
+                if (Stream && Slice.Valid && !Committed) {
+                    Stream->AbandonSlice(Slice, "frame_recording_aborted");
+                }
+            }
+        } instanceSliceGuard{ m_InstanceStream.get(), instanceSlice, false };
+
         if (m_VFXSimulationPass) {
             m_VFXSimulationPass->SetFrameInputs({
                 settings.EnableParticles && m_VFXSimulationPass->HasPendingOrActiveGpuWork(),
@@ -1630,6 +1651,14 @@ namespace Axle {
             return false;
         }
         const auto frameCompletion = viewCtx.GetCompletion();
+        if (m_GeometryArena) {
+            m_GeometryArena->StampPendingStaging(frameCompletion);
+            m_GeometryArena->ReclaimCompletedAllocations();
+        }
+        if (instanceSliceGuard.Stream && instanceSliceGuard.Slice.Valid) {
+            instanceSliceGuard.Stream->CommitSlice(instanceSliceGuard.Slice, frameCompletion);
+            instanceSliceGuard.Committed = true;
+        }
         if (activeTransientScope) {
             activeTransientScope->MarkSubmitted(frameCompletion);
             transientGuard.Submitted = true;

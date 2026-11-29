@@ -6,6 +6,7 @@
 #include <Axle/PhysicsScene.hpp>
 #include <Axle/SceneData.hpp>
 #include <Axle/SceneEventBus.hpp>
+#include <Axle/SceneSpatialGrid.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/ScenePhase.hpp>
 #include <Axle/CameraDirector.hpp>
@@ -208,6 +209,11 @@ namespace Axle {
         uint64_t GetCommittedTickCount() const { return m_CommittedTickCount; }
         // Spatial membership published at scene start and completed fixed ticks.
         const SceneSpatialGrid& GetSpatialGrid() const { return *m_SpatialGrid; }
+        using EntityLocalBoundsProvider = std::function<bool(const Scene&, entt::entity, glm::vec3&, glm::vec3&)>;
+        void SetEntityLocalBoundsProvider(EntityLocalBoundsProvider provider) {
+            m_LocalBoundsProvider = std::move(provider);
+        }
+        SpatialBounds ComputeEntityWorldBounds(entt::entity entity) const;
         bool SetSimulationScaleSettings(const SimulationScaleSettings& settings);
         SimulationDecision GetSimulationDecision(entt::entity entity) const;
         SimulationSignificanceStats GetSimulationSignificanceStats() const;
@@ -284,6 +290,7 @@ namespace Axle {
         std::unique_ptr<SceneSignificance> m_Significance;
         std::unique_ptr<SceneScheduler> m_Scheduler;
         std::unique_ptr<SceneTransformHistory> m_TransformHistory;
+        EntityLocalBoundsProvider m_LocalBoundsProvider;
         entt::sparse_set m_PendingSpatialEntities;
         entt::sparse_set m_TickMovedEntities;
         entt::sparse_set m_DormantEntities;

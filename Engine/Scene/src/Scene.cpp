@@ -12,6 +12,10 @@
 #include <Axle/AudioComponents.hpp>
 #include <Axle/AnimationComponents.hpp>
 #include <Axle/VFXComponents.hpp>
+#include <Axle/BuiltinMesh.hpp>
+#include <Axle/AssetSerializer.hpp>
+#include <Axle/SkeletalMesh.hpp>
+#include <Axle/RHI/RHIMesh.hpp>
 #include <Axle/Input.hpp>
 #include <Axle/PrefabSerializer.hpp>
 #include <Axle/ScenePhysicsBridge.hpp>
@@ -63,6 +67,12 @@ namespace Axle {
         m_Registry.on_update<IDComponent>().connect<&Scene::QueueSpatialEntity>(*this);
         m_Registry.on_destroy<TransformComponent>().connect<&Scene::RemoveSpatialEntity>(*this);
         m_Registry.on_destroy<IDComponent>().connect<&Scene::RemoveSpatialEntity>(*this);
+        m_Registry.on_construct<MeshInstance3D>().connect<&Scene::QueueSpatialEntity>(*this);
+        m_Registry.on_update<MeshInstance3D>().connect<&Scene::QueueSpatialEntity>(*this);
+        m_Registry.on_destroy<MeshInstance3D>().connect<&Scene::QueueSpatialEntity>(*this);
+        m_Registry.on_construct<SkeletalMeshComponent>().connect<&Scene::QueueSpatialEntity>(*this);
+        m_Registry.on_update<SkeletalMeshComponent>().connect<&Scene::QueueSpatialEntity>(*this);
+        m_Registry.on_destroy<SkeletalMeshComponent>().connect<&Scene::QueueSpatialEntity>(*this);
         ScriptHotReloadManager::Get().RegisterScene(this);
         RegisterRuntimeComponentCodecs();
         MaterialCache::SetUUIDPathResolver([](UUID id) { return AssetManager::GetAssetPath(id); });
@@ -76,6 +86,12 @@ namespace Axle {
         m_Registry.on_update<IDComponent>().disconnect<&Scene::QueueSpatialEntity>(*this);
         m_Registry.on_destroy<TransformComponent>().disconnect<&Scene::RemoveSpatialEntity>(*this);
         m_Registry.on_destroy<IDComponent>().disconnect<&Scene::RemoveSpatialEntity>(*this);
+        m_Registry.on_construct<MeshInstance3D>().disconnect<&Scene::QueueSpatialEntity>(*this);
+        m_Registry.on_update<MeshInstance3D>().disconnect<&Scene::QueueSpatialEntity>(*this);
+        m_Registry.on_destroy<MeshInstance3D>().disconnect<&Scene::QueueSpatialEntity>(*this);
+        m_Registry.on_construct<SkeletalMeshComponent>().disconnect<&Scene::QueueSpatialEntity>(*this);
+        m_Registry.on_update<SkeletalMeshComponent>().disconnect<&Scene::QueueSpatialEntity>(*this);
+        m_Registry.on_destroy<SkeletalMeshComponent>().disconnect<&Scene::QueueSpatialEntity>(*this);
         m_Extensions.clear();
         ScriptHotReloadManager::Get().UnregisterScene(this);
     }
@@ -229,12 +245,102 @@ namespace Axle {
         m_SpatialGrid->Remove(entity);
     }
 
+    SpatialBounds Scene::ComputeEntityWorldBounds(entt::entity entity) const {
+        if (!m_Registry.valid(entity) || !m_Registry.all_of<TransformComponent>(entity)) {
+            return {};
+        }
+        const auto& transform = m_Registry.get<TransformComponent>(entity);
+        const glm::mat4& worldMat = transform.WorldMatrix;
+        const glm::vec3 position = glm::vec3(worldMat[3]);
+
+        glm::vec3 localMin(0.0f);
+        glm::vec3 localMax(0.0f);
+        bool hasLocalBounds = false;
+
+        if (m_LocalBoundsProvider && m_LocalBoundsProvider(*this, entity, localMin, localMax)) {
+            hasLocalBounds = true;
+        } else if (const auto* mc = m_Registry.try_get<MeshInstance3D>(entity)) {
+            if (mc->RHIMeshAsset && mc->RHIMeshAsset->IsValid()) {
+                localMin = mc->RHIMeshAsset->GetBoundingMin();
+                localMax = mc->RHIMeshAsset->GetBoundingMax();
+                hasLocalBounds = true;
+            } else if (mc->Source) {
+                if (!mc->Source->Vertices.empty()) {
+                    glm::vec3 mn(std::numeric_limits<float>::max());
+                    glm::vec3 mx(-std::numeric_limits<float>::max());
+                    for (const glm::vec3& v : mc->Source->Vertices) {
+                        mn = glm::min(mn, v);
+                        mx = glm::max(mx, v);
+                    }
+                    localMin = mn;
+                    localMax = mx;
+                    hasLocalBounds = true;
+                } else if (glm::all(glm::greaterThan(mc->Source->HalfExtent, glm::vec3(0.0f)))) {
+                    localMin = -mc->Source->HalfExtent;
+                    localMax = mc->Source->HalfExtent;
+                    hasLocalBounds = true;
+                }
+            } else if (const auto builtin = ParseBuiltinMesh(mc->AssetPath); builtin.has_value()) {
+                switch (*builtin) {
+                    case BuiltinMeshId::Cube:
+                        localMin = glm::vec3(-0.5f, -0.5f, -0.5f);
+                        localMax = glm::vec3( 0.5f,  0.5f,  0.5f);
+                        hasLocalBounds = true;
+                        break;
+                    case BuiltinMeshId::Sphere:
+                    case BuiltinMeshId::Cylinder:
+                    case BuiltinMeshId::Cone:
+                        localMin = glm::vec3(-1.0f, -1.0f, -1.0f);
+                        localMax = glm::vec3( 1.0f,  1.0f,  1.0f);
+                        hasLocalBounds = true;
+                        break;
+                    case BuiltinMeshId::Plane:
+                        localMin = glm::vec3(-0.5f, -0.001f, -0.5f);
+                        localMax = glm::vec3( 0.5f,  0.001f,  0.5f);
+                        hasLocalBounds = true;
+                        break;
+                    default:
+                        break;
+                }
+            }
+        } else if (const auto* sk = m_Registry.try_get<SkeletalMeshComponent>(entity); sk && sk->Mesh) {
+            const glm::vec3 skMin = sk->Mesh->GetBoundsMin();
+            const glm::vec3 skMax = sk->Mesh->GetBoundsMax();
+            if (glm::all(glm::lessThanEqual(skMin, skMax))) {
+                localMin = skMin;
+                localMax = skMax;
+                hasLocalBounds = true;
+            }
+        }
+
+        auto isFiniteVec = [](const glm::vec3& v) {
+            return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+        };
+        if (!hasLocalBounds || !isFiniteVec(localMin) || !isFiniteVec(localMax) ||
+            !glm::all(glm::lessThanEqual(localMin, localMax))) {
+            return { position, position };
+        }
+
+        const glm::vec3 localCenter = 0.5f * (localMin + localMax);
+        const glm::vec3 localExtent = 0.5f * (localMax - localMin);
+        const glm::vec3 worldCenter = glm::vec3(worldMat * glm::vec4(localCenter, 1.0f));
+        const glm::vec3 worldExtent =
+            glm::abs(glm::vec3(worldMat[0])) * localExtent.x +
+            glm::abs(glm::vec3(worldMat[1])) * localExtent.y +
+            glm::abs(glm::vec3(worldMat[2])) * localExtent.z;
+        const SpatialBounds bounds{ worldCenter - worldExtent, worldCenter + worldExtent };
+        if (!isFiniteVec(bounds.Min) || !isFiniteVec(bounds.Max)) {
+            return { position, position };
+        }
+        return bounds;
+    }
+
     void Scene::RefreshSpatialGrid() {
         const auto publish = [&](entt::entity entity) {
             if (!m_Registry.valid(entity) || !m_Registry.all_of<TransformComponent, IDComponent>(entity)) return;
             const auto& [transform, identity] = m_Registry.get<TransformComponent, IDComponent>(entity);
             const auto position = glm::vec3(transform.WorldMatrix[3]);
-            m_SpatialGrid->Upsert({entity, identity.ID, position, {position, position}});
+            m_SpatialGrid->Upsert({entity, identity.ID, position, ComputeEntityWorldBounds(entity)});
             if (m_Significance) m_Significance->MarkEntityChanged(entity);
             if (m_ActiveFixedTick && !m_TickMovedEntities.contains(entity)) m_TickMovedEntities.push(entity);
         };
