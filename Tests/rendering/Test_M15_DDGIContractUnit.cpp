@@ -37,11 +37,11 @@ using namespace Axle;
 #endif
 
 #ifndef AXLE_SCENE_RENDERER_SOURCE_PATH
-#define AXLE_SCENE_RENDERER_SOURCE_PATH "Engine/Scene/src/RHISceneRenderer.cpp"
+#define AXLE_SCENE_RENDERER_SOURCE_PATH "Engine/SceneRendering/src/RHISceneRenderer.cpp"
 #endif
 
 #ifndef AXLE_RENDER_SERVICE_SOURCE_PATH
-#define AXLE_RENDER_SERVICE_SOURCE_PATH "Engine/Scene/src/RenderService.cpp"
+#define AXLE_RENDER_SERVICE_SOURCE_PATH "Engine/SceneRendering/src/RenderService.cpp"
 #endif
 
 #ifndef AXLE_RENDER_CONTRACTS_SOURCE_PATH
@@ -69,7 +69,7 @@ using namespace Axle;
 #endif
 
 #ifndef AXLE_DDGI_PASS_SOURCE_PATH
-#define AXLE_DDGI_PASS_SOURCE_PATH "Engine/Scene/src/Passes/DDGIPass.cpp"
+#define AXLE_DDGI_PASS_SOURCE_PATH "Engine/SceneRendering/src/Passes/DDGIPass.cpp"
 #endif
 
 #ifndef AXLE_FORWARD_PBR_SHADER_PATH
@@ -81,7 +81,7 @@ using namespace Axle;
 #endif
 
 #ifndef AXLE_SCENE_PASSES_SOURCE_PATH
-#define AXLE_SCENE_PASSES_SOURCE_PATH "Engine/Scene/src/RHISceneRendererPasses.cpp"
+#define AXLE_SCENE_PASSES_SOURCE_PATH "Engine/SceneRendering/src/RHISceneRendererPasses.cpp"
 #endif
 
 namespace {

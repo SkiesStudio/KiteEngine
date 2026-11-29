@@ -21,6 +21,7 @@
 #include "Passes/VFXViewPreparePass.hpp"
 #include "Passes/VFXTranslucentPass.hpp"
 #include <Axle/Log.hpp>
+#include <Axle/MaterialGraphRuntime.hpp>
 #include <Axle/PhysicsScene.hpp>
 #include <Axle/RenderContracts.hpp>
 #include <Axle/RHIPhysicsDebugRenderer.hpp>

@@ -1,4 +1,5 @@
 #include <Axle/RenderService.hpp>
+#include <Axle/MaterialGraphRuntime.hpp>
 #include <Axle/RuntimeRenderTargetRegistry.hpp>
 #include "Passes/SubsurfaceScatteringPass.hpp"
 #include <Axle/VFXCompileQueue.hpp>

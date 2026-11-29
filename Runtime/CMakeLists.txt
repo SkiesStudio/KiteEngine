@@ -39,6 +39,7 @@ target_link_libraries(AxleRuntimePlayer PUBLIC
     Axle::Asset
     Axle::Physics
     Axle::Scene
+    Axle::SceneRendering
     Axle::Project
     Axle::UI2D
     Axle::Animation

@@ -5,7 +5,7 @@
 #include <Axle/VertexArray.hpp>
 #include <Axle/Texture2D.hpp>
 #include <Axle/Material.hpp>
-#include <Axle/MaterialGraphRuntime.hpp>
+#include <Axle/MaterialGraphProgram.hpp>
 #include <Axle/FileSystem.hpp>
 
 #include <glm/glm.hpp>

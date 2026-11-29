@@ -90,6 +90,7 @@ target_link_libraries(AxleUI
         Axle::Animation
         Axle::Physics
         Axle::Scene
+        Axle::SceneRendering
         Axle::Audio
         Axle::VFX
         Axle::RHI

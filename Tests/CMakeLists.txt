@@ -1,5 +1,5 @@
 add_executable(AxleLocalShadowRenderingTests EXCLUDE_FROM_ALL src/Test_LocalShadowRendering.cpp)
-target_link_libraries(AxleLocalShadowRenderingTests PRIVATE Axle::Scene)
+target_link_libraries(AxleLocalShadowRenderingTests PRIVATE Axle::SceneRendering Axle::Scene)
 option(AXLE_ENABLE_LOCAL_SHADOW_GPU_TESTS "Register physical local shadow map tests" OFF)
 if(AXLE_ENABLE_LOCAL_SHADOW_GPU_TESTS)
     foreach(backend dx12 vulkan)
@@ -40,7 +40,7 @@ add_executable(AxleEnvironmentRenderingTests EXCLUDE_FROM_ALL
     rendering/Test_M15_DDGIRendering.cpp rendering/Test_M15_PostTemporalRendering.cpp
     rendering/Test_M15_AdvancedMaterialRendering.cpp)
 target_include_directories(AxleEnvironmentRenderingTests PRIVATE rendering)
-target_link_libraries(AxleEnvironmentRenderingTests PRIVATE Axle::Scene AxleRenderContractOracles glad glfw)
+target_link_libraries(AxleEnvironmentRenderingTests PRIVATE Axle::SceneRendering Axle::Scene AxleRenderContractOracles glad glfw)
 target_compile_definitions(AxleEnvironmentRenderingTests PRIVATE
     AXLE_GTAO_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/GTAO.hlsl"
     AXLE_HIZ_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/HiZ.hlsl")
@@ -61,7 +61,7 @@ target_link_libraries(AxleCascadedShadowMapTests PRIVATE Axle::Renderer)
 add_test(NAME CascadedShadowMapTests COMMAND $<TARGET_FILE:AxleCascadedShadowMapTests>)
 set_tests_properties(CascadedShadowMapTests PROPERTIES LABELS "renderer;lighting;cpu" TIMEOUT 30)
 add_executable(AxleCascadedShadowRenderingTests EXCLUDE_FROM_ALL src/Test_CascadedShadowRendering.cpp)
-target_link_libraries(AxleCascadedShadowRenderingTests PRIVATE Axle::Scene)
+target_link_libraries(AxleCascadedShadowRenderingTests PRIVATE Axle::SceneRendering Axle::Scene)
 option(AXLE_ENABLE_CASCADE_GPU_TESTS "Register physical D3D12/Vulkan cascaded shadow tests" OFF)
 if(AXLE_ENABLE_CASCADE_GPU_TESTS)
     foreach(backend dx12 vulkan)
@@ -75,7 +75,7 @@ if(WIN32)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleCascadedShadowRenderingTests>/dxil.dll")
 endif()
 add_executable(AxleSkinnedRenderingTests EXCLUDE_FROM_ALL src/Test_SkinnedRenderingGPU.cpp)
-target_link_libraries(AxleSkinnedRenderingTests PRIVATE Axle::Scene glad glfw)
+target_link_libraries(AxleSkinnedRenderingTests PRIVATE Axle::SceneRendering Axle::Scene glad glfw)
 target_compile_definitions(AxleSkinnedRenderingTests PRIVATE
     AXLE_FORWARD_PBR_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/ForwardPBR.hlsl"
     AXLE_SKINNING_COMMON_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/SkinningCommon.hlsli"
@@ -95,7 +95,7 @@ endif()
 
 add_executable(AxleDetachedRuntimeAnimationTests EXCLUDE_FROM_ALL src/Test_DetachedRuntimeAnimation.cpp)
 target_link_libraries(AxleDetachedRuntimeAnimationTests PRIVATE
-    Axle::Core Axle::Asset Axle::Cooker Axle::Animation Axle::Project Axle::RHI Axle::Renderer Axle::Scene)
+    Axle::Core Axle::Asset Axle::Cooker Axle::Animation Axle::Project Axle::RHI Axle::Renderer Axle::Scene Axle::SceneRendering)
 add_dependencies(AxleDetachedRuntimeAnimationTests AxleRuntime AxleRuntimeScripts)
 target_compile_definitions(AxleDetachedRuntimeAnimationTests PRIVATE
     AXLE_DETACHED_RUNTIME_DIR="$<TARGET_FILE_DIR:AxleRuntime>"
@@ -105,7 +105,7 @@ set_tests_properties(AnimationDetachedCookUnitTests PROPERTIES LABELS "animation
 
 add_executable(AxleAnimationC11ReferenceTests EXCLUDE_FROM_ALL src/Test_AnimationC11Reference.cpp)
 target_link_libraries(AxleAnimationC11ReferenceTests PRIVATE
-    Axle::Core Axle::Asset Axle::Cooker Axle::Animation Axle::Physics Axle::Project Axle::RHI Axle::Renderer Axle::Scene)
+    Axle::Core Axle::Asset Axle::Cooker Axle::Animation Axle::Physics Axle::Project Axle::RHI Axle::Renderer Axle::Scene Axle::SceneRendering)
 add_dependencies(AxleAnimationC11ReferenceTests AxleRuntime AxleRuntimeScripts)
 target_compile_definitions(AxleAnimationC11ReferenceTests PRIVATE
     AXLE_DETACHED_RUNTIME_DIR="$<TARGET_FILE_DIR:AxleRuntime>"
@@ -132,19 +132,19 @@ endif()
 add_test(NAME AnimationC12BenchmarkUnitTests COMMAND $<TARGET_FILE:AxleAnimationC12BenchmarkTests> cpu)
 set_tests_properties(AnimationC12BenchmarkUnitTests PROPERTIES LABELS "animation;benchmark;cpu" TIMEOUT 120)
 add_executable(AxleMaterialGraphCompilerTests EXCLUDE_FROM_ALL src/Test_MaterialGraphCompiler.cpp)
-target_link_libraries(AxleMaterialGraphCompilerTests PRIVATE Axle::Asset Axle::Scene)
+target_link_libraries(AxleMaterialGraphCompilerTests PRIVATE Axle::Asset Axle::SceneRendering Axle::Scene)
 target_include_directories(AxleMaterialGraphCompilerTests PRIVATE src)
 target_compile_definitions(AxleMaterialGraphCompilerTests PRIVATE AXLE_TEST_WORKSPACE_DIR="${CMAKE_CURRENT_BINARY_DIR}/Work/$<CONFIG>")
 add_test(NAME MaterialGraphCompilerTests COMMAND $<TARGET_FILE:AxleMaterialGraphCompilerTests> policy
     "${CMAKE_CURRENT_SOURCE_DIR}/Fixtures/MaterialGraph/M_RustMetal.axleasset" "${CMAKE_CURRENT_BINARY_DIR}/MaterialGraphCompiler/$<CONFIG>/policy")
 set_tests_properties(MaterialGraphCompilerTests PROPERTIES LABELS "material;compiler;cpu" TIMEOUT 120)
 add_executable(AxleMaterialGraphOpenGLPolicyTests EXCLUDE_FROM_ALL src/Test_MaterialGraphOpenGLPolicy.cpp)
-target_link_libraries(AxleMaterialGraphOpenGLPolicyTests PRIVATE Axle::Scene)
+target_link_libraries(AxleMaterialGraphOpenGLPolicyTests PRIVATE Axle::SceneRendering Axle::Scene)
 add_test(NAME MaterialGraphOpenGLPolicyTests COMMAND $<TARGET_FILE:AxleMaterialGraphOpenGLPolicyTests>)
 set_tests_properties(MaterialGraphOpenGLPolicyTests PROPERTIES LABELS "material;opengl;cpu" TIMEOUT 60)
 option(AXLE_ENABLE_MATERIAL_GRAPH_GPU_TESTS "Register physical DX12/Vulkan graph compiler image tests" OFF)
 add_executable(AxleMaterialGraphSlangTests EXCLUDE_FROM_ALL src/Test_MaterialGraphSlang.cpp)
-target_link_libraries(AxleMaterialGraphSlangTests PRIVATE Axle::Scene)
+target_link_libraries(AxleMaterialGraphSlangTests PRIVATE Axle::SceneRendering Axle::Scene)
 target_include_directories(AxleMaterialGraphSlangTests PRIVATE src)
 target_compile_definitions(AxleMaterialGraphSlangTests PRIVATE AXLE_EXPECT_SLANG=$<BOOL:${AXLE_ENABLE_SLANG}>
     AXLE_TEST_WORKSPACE_DIR="${CMAKE_CURRENT_BINARY_DIR}/Work/$<CONFIG>")
@@ -164,14 +164,14 @@ if(AXLE_ENABLE_SLANG)
 endif()
 set_tests_properties(MaterialGraphCompilerSelectionTests PROPERTIES LABELS "material;compiler;cpu" TIMEOUT 60)
 add_executable(AxleMaterialGraphRuntimeTests EXCLUDE_FROM_ALL src/Test_MaterialGraphRuntime.cpp)
-target_link_libraries(AxleMaterialGraphRuntimeTests PRIVATE Axle::Scene)
+target_link_libraries(AxleMaterialGraphRuntimeTests PRIVATE Axle::SceneRendering Axle::Scene)
 target_include_directories(AxleMaterialGraphRuntimeTests PRIVATE src)
 target_compile_definitions(AxleMaterialGraphRuntimeTests PRIVATE AXLE_TEST_WORKSPACE_DIR="${CMAKE_CURRENT_BINARY_DIR}/Work/$<CONFIG>")
 add_test(NAME MaterialGraphRuntimeTests COMMAND $<TARGET_FILE:AxleMaterialGraphRuntimeTests> policy
     "${CMAKE_CURRENT_SOURCE_DIR}/Fixtures/MaterialGraph/M_RustMetal.axleasset" "${CMAKE_CURRENT_BINARY_DIR}/MaterialGraphRuntime/$<CONFIG>")
 set_tests_properties(MaterialGraphRuntimeTests PROPERTIES LABELS "material;compiler;cpu" TIMEOUT 120)
 add_executable(AxleMaterialGraphResourceTests EXCLUDE_FROM_ALL src/Test_MaterialGraphResources.cpp)
-target_link_libraries(AxleMaterialGraphResourceTests PRIVATE Axle::Scene)
+target_link_libraries(AxleMaterialGraphResourceTests PRIVATE Axle::SceneRendering Axle::Scene)
 target_include_directories(AxleMaterialGraphResourceTests PRIVATE src)
 target_compile_definitions(AxleMaterialGraphResourceTests PRIVATE AXLE_TEST_WORKSPACE_DIR="${CMAKE_CURRENT_BINARY_DIR}/Work/$<CONFIG>")
 add_test(NAME MaterialGraphResourceTests COMMAND $<TARGET_FILE:AxleMaterialGraphResourceTests> policy
@@ -318,6 +318,7 @@ target_link_libraries(AxleMaterialUnitTests PRIVATE
     Axle::Platform
     Axle::Renderer
     Axle::Scene
+    Axle::SceneRendering
 )
 
 if (MSVC)
@@ -660,7 +661,7 @@ set_tests_properties(DetachedRuntimeVFXTests PROPERTIES LABELS "vfx;asset;cpu" T
 
 add_executable(AxleVFXBenchmarkTests EXCLUDE_FROM_ALL src/Test_VFXBenchmark.cpp)
 target_link_libraries(AxleVFXBenchmarkTests PRIVATE
-    Axle::Core Axle::Asset Axle::VFX Axle::Physics Axle::Project Axle::RHI Axle::Renderer Axle::Scene)
+    Axle::Core Axle::Asset Axle::VFX Axle::Physics Axle::Project Axle::RHI Axle::Renderer Axle::Scene Axle::SceneRendering)
 target_compile_definitions(AxleVFXBenchmarkTests PRIVATE
     AXLE_SHADER_DIR="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders"
     AXLE_VFX_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
@@ -690,7 +691,7 @@ set_tests_properties(AnimationCoreTests PROPERTIES LABELS "animation;cpu")
 add_executable(AxleAnimationUnitTests EXCLUDE_FROM_ALL src/AnimationUnitTestMain.cpp src/Test_AnimationCorrections.cpp src/Test_AnimationAssetCorrections.cpp src/Test_AnimationImporterCorrections.cpp src/Test_AnimationControllerCorrections.cpp src/Test_AnimationSceneCorrections.cpp src/Test_AnimationPackageCorrections.cpp src/Test_AnimationBakeValidation.cpp src/Test_AnimationDocumentUnit.cpp src/Test_AnimationBatch2.cpp src/Test_AnimationBatch3.cpp src/Test_AnimationBatch4.cpp src/Test_AnimationBatch5.cpp)
 target_include_directories(AxleAnimationUnitTests PRIVATE src "${CMAKE_SOURCE_DIR}/ThirdParty/ufbx")
 target_compile_definitions(AxleAnimationUnitTests PRIVATE AXLE_ANIMATION_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-target_link_libraries(AxleAnimationUnitTests PRIVATE Axle::Animation Axle::Scene Axle::Physics Axle::Cooker)
+target_link_libraries(AxleAnimationUnitTests PRIVATE Axle::Animation Axle::SceneRendering Axle::Scene Axle::Physics Axle::Cooker)
 if(MSVC)
     target_compile_options(AxleAnimationUnitTests PRIVATE /bigobj /FS)
 endif()
@@ -828,7 +829,7 @@ set_tests_properties(TextureCookerUnitTests PROPERTIES LABELS "cooker;bcn;cpu" T
 
 add_executable(AxleTextureGPUTests EXCLUDE_FROM_ALL rendering/TextureCookerGPUMain.cpp)
 target_include_directories(AxleTextureGPUTests PRIVATE rendering)
-target_link_libraries(AxleTextureGPUTests PRIVATE Axle::Cooker Axle::Scene Axle::Renderer Axle::Asset Axle::RHI AxleBCnDecode glad glfw)
+target_link_libraries(AxleTextureGPUTests PRIVATE Axle::Cooker Axle::SceneRendering Axle::Scene Axle::Renderer Axle::Asset Axle::RHI AxleBCnDecode glad glfw)
 if(WIN32)
     add_custom_command(TARGET AxleTextureGPUTests POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleTextureGPUTests>/dxcompiler.dll"
@@ -845,8 +846,8 @@ endforeach()
 
 # Dedicated M21-B3.1 Runtime .axleshader Hook & Zero-DXC Caller Tests
 add_executable(AxleShaderPrewarmHookTests EXCLUDE_FROM_ALL rendering/ShaderPrewarmHookMain.cpp)
-target_include_directories(AxleShaderPrewarmHookTests PRIVATE rendering "${CMAKE_SOURCE_DIR}/Engine/Scene/src")
-target_link_libraries(AxleShaderPrewarmHookTests PRIVATE Axle::Scene Axle::Renderer Axle::Asset Axle::RHI glad glfw)
+target_include_directories(AxleShaderPrewarmHookTests PRIVATE rendering "${CMAKE_SOURCE_DIR}/Engine/SceneRendering/src")
+target_link_libraries(AxleShaderPrewarmHookTests PRIVATE Axle::SceneRendering Axle::Scene Axle::Renderer Axle::Asset Axle::RHI glad glfw)
 target_compile_definitions(AxleShaderPrewarmHookTests PRIVATE AXLE_SHADER_DIR="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders")
 if(WIN32)
     add_custom_command(TARGET AxleShaderPrewarmHookTests POST_BUILD
@@ -944,7 +945,7 @@ target_link_libraries(AxleRHIResourceViewTests PRIVATE Axle::UI Axle::Scene)
 add_executable(AxleRenderServiceTests EXCLUDE_FROM_ALL rendering/RenderServiceMain.cpp)
 add_executable(AxleRenderAcceptanceTests EXCLUDE_FROM_ALL rendering/RenderAcceptanceMain.cpp rendering/RenderAcceptanceMeasure.cpp)
 target_include_directories(AxleRenderAcceptanceTests PRIVATE rendering)
-target_link_libraries(AxleRenderAcceptanceTests PRIVATE Axle::Scene)
+target_link_libraries(AxleRenderAcceptanceTests PRIVATE Axle::SceneRendering Axle::Scene)
 add_test(NAME RenderAcceptancePolicy COMMAND $<TARGET_FILE:AxleRenderAcceptanceTests>)
 set_tests_properties(RenderAcceptancePolicy PROPERTIES LABELS "render;cpu;acceptance" TIMEOUT 30)
 target_include_directories(AxleRenderServiceTests PRIVATE rendering)
@@ -994,7 +995,7 @@ set_tests_properties(RHIStatePolicy PROPERTIES LABELS "render;cpu" TIMEOUT 30)
 add_executable(AxleRHIFrameTests EXCLUDE_FROM_ALL rendering/RHIFrameMain.cpp)
 add_executable(AxleRenderLifetimeStressTests EXCLUDE_FROM_ALL rendering/RenderLifetimeStressMain.cpp rendering/RenderWorkerStress.cpp rendering/RenderPluginStress.cpp rendering/RenderTransientStress.cpp)
 target_include_directories(AxleRenderLifetimeStressTests PRIVATE rendering)
-target_link_libraries(AxleRenderLifetimeStressTests PRIVATE Axle::Scene Axle::PluginRuntime)
+target_link_libraries(AxleRenderLifetimeStressTests PRIVATE Axle::SceneRendering Axle::Scene Axle::PluginRuntime)
 add_executable(AxleM15U10BaselineScorecard EXCLUDE_FROM_ALL rendering/M15U10BaselineScorecardMain.cpp)
 target_include_directories(AxleM15U10BaselineScorecard PRIVATE rendering)
 target_link_libraries(AxleM15U10BaselineScorecard PRIVATE Axle::UI Axle::Scene glad glfw)
@@ -1014,7 +1015,7 @@ target_link_libraries(AxleRHIPresentationTests PRIVATE Axle::RHI)
 
 add_executable(AxleImageSourceTests EXCLUDE_FROM_ALL rendering/ImageSourceMain.cpp)
 target_include_directories(AxleImageSourceTests PRIVATE rendering)
-target_link_libraries(AxleImageSourceTests PRIVATE Axle::Scene glad glfw)
+target_link_libraries(AxleImageSourceTests PRIVATE Axle::SceneRendering Axle::Scene glad glfw)
 add_test(NAME ImageSourcePolicy COMMAND $<TARGET_FILE:AxleImageSourceTests> policy)
 set_tests_properties(ImageSourcePolicy PROPERTIES LABELS "render;cpu" TIMEOUT 45)
 
@@ -1080,21 +1081,21 @@ target_compile_definitions(AxleRenderUnitTests PRIVATE
       AXLE_CUBEMAP_PREFILTER_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/CubemapPrefilter.hlsl"
       AXLE_SSR_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/SSR.hlsl"
       AXLE_PLANAR_REFLECTION_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/PlanarReflection.hlsl"
-      AXLE_PLANAR_PASS_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/Scene/src/Passes/PlanarReflectionPass.cpp"
+      AXLE_PLANAR_PASS_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/SceneRendering/src/Passes/PlanarReflectionPass.cpp"
       AXLE_REFLECTION_PROBE_COMMON_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/ReflectionProbeCommon.hlsli"
       AXLE_PBR_COMMON_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/PBRCommon.hlsli"
       AXLE_SSS_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/SSS.hlsl"
-      AXLE_SUBSURFACE_PASS_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/Scene/src/Passes/SubsurfaceScatteringPass.cpp"
-      AXLE_SCENE_PASSES_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/Scene/src/RHISceneRendererPasses.cpp"
-      AXLE_GTAO_PASS_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/Scene/src/Passes/GTAOPass.cpp"
+      AXLE_SUBSURFACE_PASS_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/SceneRendering/src/Passes/SubsurfaceScatteringPass.cpp"
+      AXLE_SCENE_PASSES_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/SceneRendering/src/RHISceneRendererPasses.cpp"
+      AXLE_GTAO_PASS_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/SceneRendering/src/Passes/GTAOPass.cpp"
       AXLE_RHI_VIEW_TARGETS_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/RHI/src/RHIViewTargets.cpp"
       AXLE_RHI_VIEWPORT_DESCRIPTOR_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/UI/src/RHIViewportDescriptor.cpp"
-      AXLE_SCENE_RENDERER_HEADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Scene/include/Axle/RHISceneRenderer.hpp"
-      AXLE_SCENE_RENDERER_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/Scene/src/RHISceneRenderer.cpp"
+      AXLE_SCENE_RENDERER_HEADER_PATH="${CMAKE_SOURCE_DIR}/Engine/SceneRendering/include/Axle/RHISceneRenderer.hpp"
+      AXLE_SCENE_RENDERER_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/SceneRendering/src/RHISceneRenderer.cpp"
       AXLE_VOLUMETRIC_FOG_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/VolumetricFog.hlsl"
-      AXLE_FROXEL_FOG_PASS_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/Scene/src/Passes/FroxelFogPass.cpp"
+      AXLE_FROXEL_FOG_PASS_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/SceneRendering/src/Passes/FroxelFogPass.cpp"
       AXLE_RENDER_CAPABILITIES_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/Renderer/src/RenderCapabilities.cpp"
-      AXLE_RENDER_SERVICE_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/Scene/src/RenderService.cpp"
+      AXLE_RENDER_SERVICE_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/SceneRendering/src/RenderService.cpp"
       AXLE_RENDER_CONTRACTS_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/Renderer/src/RenderContracts.cpp"
       AXLE_CUSTOM_SHADER_PICKER_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/UI/src/CustomShaderPicker.cpp"
       AXLE_DDGI_POLICY_DOC_PATH="${CMAKE_SOURCE_DIR}/docs/milestones/MILESTONE_15_LIGHTING_MATERIALS/DDGI_ACQUISITION_POLICY.md"
@@ -1103,12 +1104,12 @@ target_compile_definitions(AxleRenderUnitTests PRIVATE
       AXLE_EDITOR_LAYER_HEADER_PATH="${CMAKE_SOURCE_DIR}/Editor/src/EditorLayer.hpp"
       AXLE_DDGI_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/DDGI.hlsl"
       AXLE_DDGI_COMMON_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/DDGICommon.hlsli"
-      AXLE_DDGI_PASS_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/Scene/src/Passes/DDGIPass.cpp"
+      AXLE_DDGI_PASS_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/SceneRendering/src/Passes/DDGIPass.cpp"
       AXLE_AUTO_EXPOSURE_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/AutoExposure.hlsl"
       AXLE_BLOOM_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/Bloom.hlsl"
       AXLE_VELOCITY_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/Velocity.hlsl"
       AXLE_TAA_SHADER_PATH="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/TAA.hlsl"
-      AXLE_POST_PROCESS_PASS_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/Scene/src/Passes/PostProcessPass.cpp"
+      AXLE_POST_PROCESS_PASS_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/SceneRendering/src/Passes/PostProcessPass.cpp"
       AXLE_RUNTIME_LAYER_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Runtime/src/RuntimeLayer.cpp"
       AXLE_MATERIAL_INSPECTOR_CONTROLS_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/UI/src/MaterialInspectorControls.cpp"
       AXLE_ASSET_PREVIEW_PANEL_SOURCE_PATH="${CMAKE_SOURCE_DIR}/Engine/UI/src/AssetPreviewPanel.cpp"
@@ -1122,6 +1123,7 @@ target_link_libraries(AxleRenderUnitTests PRIVATE
     AxleRenderContractOracles
     Axle::Asset
     Axle::Scene
+    Axle::SceneRendering
 )
 if (MSVC)
     target_compile_options(AxleRenderUnitTests PRIVATE /bigobj /FS)
@@ -1322,6 +1324,7 @@ add_executable(AxleSharedRuntimePhasesUnitTests EXCLUDE_FROM_ALL
 )
 target_include_directories(AxleSharedRuntimePhasesUnitTests PRIVATE src)
 target_link_libraries(AxleSharedRuntimePhasesUnitTests PRIVATE
+    Axle::SceneRendering
     Axle::Scene
     Axle::Physics
     Axle::Core
@@ -1354,6 +1357,7 @@ add_executable(AxleM22ScaleScorecardTests EXCLUDE_FROM_ALL
 )
 target_include_directories(AxleM22ScaleScorecardTests PRIVATE src)
 target_link_libraries(AxleM22ScaleScorecardTests PRIVATE
+    Axle::SceneRendering
     Axle::Scene
     Axle::Physics
     Axle::Animation
@@ -1816,7 +1820,7 @@ add_test(NAME ScriptPersistenceAndReflectionUnitTests COMMAND $<TARGET_FILE:Axle
 set_tests_properties(ScriptPersistenceAndReflectionUnitTests PROPERTIES LABELS "script;scene;cpu" TIMEOUT 30)
 
 add_executable(AxleActorGameplayTests EXCLUDE_FROM_ALL src/Test_ActorGameplayUnit.cpp)
-target_link_libraries(AxleActorGameplayTests PRIVATE Axle::Core Axle::SceneData Axle::Scene Axle::Physics Axle::Project)
+target_link_libraries(AxleActorGameplayTests PRIVATE Axle::Core Axle::SceneData Axle::SceneRendering Axle::Scene Axle::Physics Axle::Project)
 if(MSVC)
     target_compile_options(AxleActorGameplayTests PRIVATE /bigobj /FS)
 endif()
@@ -1826,7 +1830,7 @@ set_tests_properties(ActorGameplayUnitTests PROPERTIES LABELS "scene;physics;cpu
 
 add_executable(AxleCameraFoundationTests EXCLUDE_FROM_ALL src/Test_CameraFoundationUnit.cpp)
 target_include_directories(AxleCameraFoundationTests PRIVATE rendering)
-target_link_libraries(AxleCameraFoundationTests PRIVATE Axle::Core Axle::SceneData Axle::Renderer Axle::RHI Axle::Scene)
+target_link_libraries(AxleCameraFoundationTests PRIVATE Axle::Core Axle::SceneData Axle::Renderer Axle::RHI Axle::SceneRendering Axle::Scene)
 if(MSVC)
     target_compile_options(AxleCameraFoundationTests PRIVATE /bigobj /FS)
 endif()
@@ -1841,7 +1845,7 @@ set_tests_properties(CameraFoundationUnitTests PROPERTIES LABELS "renderer;scene
 
 add_executable(AxleCameraDirectorTests EXCLUDE_FROM_ALL src/Test_CameraDirectorUnit.cpp)
 target_include_directories(AxleCameraDirectorTests PRIVATE rendering)
-target_link_libraries(AxleCameraDirectorTests PRIVATE Axle::Core Axle::SceneData Axle::Renderer Axle::RHI Axle::Physics Axle::Audio Axle::Scene)
+target_link_libraries(AxleCameraDirectorTests PRIVATE Axle::Core Axle::SceneData Axle::Renderer Axle::RHI Axle::Physics Axle::Audio Axle::SceneRendering Axle::Scene)
 if(MSVC)
     target_compile_options(AxleCameraDirectorTests PRIVATE /bigobj /FS)
 endif()
@@ -1856,7 +1860,7 @@ set_tests_properties(CameraDirectorUnitTests PROPERTIES LABELS "scene;physics;re
 
 add_executable(AxleEditorCameraUXTests EXCLUDE_FROM_ALL src/Test_EditorCameraUXUnit.cpp)
 target_include_directories(AxleEditorCameraUXTests PRIVATE rendering)
-target_link_libraries(AxleEditorCameraUXTests PRIVATE Axle::Core Axle::SceneData Axle::Renderer Axle::RHI Axle::Scene)
+target_link_libraries(AxleEditorCameraUXTests PRIVATE Axle::Core Axle::SceneData Axle::Renderer Axle::RHI Axle::SceneRendering Axle::Scene)
 if(MSVC)
     target_compile_options(AxleEditorCameraUXTests PRIVATE /bigobj /FS)
 endif()
@@ -1953,9 +1957,9 @@ add_test(NAME PackageV2UnitTests COMMAND $<TARGET_FILE:AxlePackageV2UnitTests>)
 set_tests_properties(PackageV2UnitTests PROPERTIES LABELS "core;package;cpu" TIMEOUT 90)
 
 add_executable(AxleStrictVFSAndAudioTests EXCLUDE_FROM_ALL src/Test_StrictVFSAndAudio.cpp)
-target_include_directories(AxleStrictVFSAndAudioTests PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Scene/src")
+target_include_directories(AxleStrictVFSAndAudioTests PRIVATE "${CMAKE_SOURCE_DIR}/Engine/SceneRendering/src")
 target_link_libraries(AxleStrictVFSAndAudioTests PRIVATE
-    Axle::Core Axle::Audio Axle::Asset Axle::Cooker Axle::RHI Axle::Scene Axle::UI2D)
+    Axle::Core Axle::Audio Axle::Asset Axle::Cooker Axle::RHI Axle::Scene Axle::SceneRendering Axle::UI2D)
 target_compile_definitions(AxleStrictVFSAndAudioTests PRIVATE AXLE_TEST_WORKSPACE_DIR="${CMAKE_CURRENT_BINARY_DIR}/Work/$<CONFIG>")
 if(MSVC)
     target_compile_options(AxleStrictVFSAndAudioTests PRIVATE /bigobj /FS)

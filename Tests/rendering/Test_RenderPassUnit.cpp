@@ -1,21 +1,21 @@
 #include "RenderTestCommon.hpp"
-#include "../../Engine/Scene/src/Passes/GTAOPass.hpp"
-#include "../../Engine/Scene/src/Passes/HiZGenerationPass.hpp"
-#include "../../Engine/Scene/src/Passes/PlanarReflectionPass.hpp"
-#include "../../Engine/Scene/src/Passes/ReflectionCapturePass.hpp"
-#include "../../Engine/Scene/src/Passes/ScreenSpaceReflectionPass.hpp"
-#include "../../Engine/Scene/src/Passes/SubsurfaceScatteringPass.hpp"
-#include "../../Engine/Scene/src/Passes/FroxelFogPass.hpp"
-#include "../../Engine/Scene/src/Passes/DDGIPass.hpp"
-#include "../../Engine/Scene/src/Passes/PostProcessPass.hpp"
-#include "../../Engine/Scene/src/Passes/ShadowPass.hpp"
-#include "../../Engine/Scene/src/Passes/SceneDrawListBuilder.hpp"
-#include "../../Engine/Scene/src/Passes/GeometrySurfacePass.hpp"
-#include "../../Engine/Scene/src/Passes/EnvironmentCoordinator.hpp"
-#include "../../Engine/Scene/src/Passes/CaptureCoordinator.hpp"
-#include "../../Engine/Scene/src/Passes/ForwardOpaquePass.hpp"
-#include "../../Engine/Scene/src/Passes/TransparentAndRefractionPass.hpp"
-#include "../../Engine/Scene/src/Passes/SkyboxAndResolvePass.hpp"
+#include "../../Engine/SceneRendering/src/Passes/GTAOPass.hpp"
+#include "../../Engine/SceneRendering/src/Passes/HiZGenerationPass.hpp"
+#include "../../Engine/SceneRendering/src/Passes/PlanarReflectionPass.hpp"
+#include "../../Engine/SceneRendering/src/Passes/ReflectionCapturePass.hpp"
+#include "../../Engine/SceneRendering/src/Passes/ScreenSpaceReflectionPass.hpp"
+#include "../../Engine/SceneRendering/src/Passes/SubsurfaceScatteringPass.hpp"
+#include "../../Engine/SceneRendering/src/Passes/FroxelFogPass.hpp"
+#include "../../Engine/SceneRendering/src/Passes/DDGIPass.hpp"
+#include "../../Engine/SceneRendering/src/Passes/PostProcessPass.hpp"
+#include "../../Engine/SceneRendering/src/Passes/ShadowPass.hpp"
+#include "../../Engine/SceneRendering/src/Passes/SceneDrawListBuilder.hpp"
+#include "../../Engine/SceneRendering/src/Passes/GeometrySurfacePass.hpp"
+#include "../../Engine/SceneRendering/src/Passes/EnvironmentCoordinator.hpp"
+#include "../../Engine/SceneRendering/src/Passes/CaptureCoordinator.hpp"
+#include "../../Engine/SceneRendering/src/Passes/ForwardOpaquePass.hpp"
+#include "../../Engine/SceneRendering/src/Passes/TransparentAndRefractionPass.hpp"
+#include "../../Engine/SceneRendering/src/Passes/SkyboxAndResolvePass.hpp"
 #include <Axle/CustomMaterialProgram.hpp>
 #include <Axle/LocalShadowMap.hpp>
 #include <Axle/PerspectiveCamera.hpp>
@@ -380,7 +380,7 @@ bool RunRenderPassUnitTests() {
             }
         }
         RENDER_CHECK(!legacyPassOpFound,
-                     "U11-B4: Zero PassRecordOps/StandalonePassOpState/MakeStandalonePassOps symbols remain in Engine/Scene/src/Passes");
+                     "U11-B4: Zero PassRecordOps/StandalonePassOpState/MakeStandalonePassOps symbols remain in Engine/SceneRendering/src/Passes");
 #endif
     }
 

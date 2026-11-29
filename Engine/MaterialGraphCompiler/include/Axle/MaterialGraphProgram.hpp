@@ -3,6 +3,8 @@
 #include <Axle/RHI/RHIShader.hpp>
 #include <Axle/ShaderPropertyReflection.hpp>
 #include <Axle/MaterialBindingPlan.hpp>
+#include <map>
+#include <span>
 
 namespace Axle {
     enum class MaterialGraphCompilerBackend : uint8_t { DXC, Slang };
@@ -81,4 +83,18 @@ namespace Axle {
         static bool CompilePrepared(const MaterialGraphDocument&, CompiledMaterialGraphProgram&, MaterialGraphDiagnostic*);
         static bool Finalize(CompiledMaterialGraphProgram&, MaterialGraphDiagnostic*);
     };
+
+    // Overrides retain authored, case-sensitive parameter names, never mg_pN symbols.
+    struct MaterialGraphInstance {
+        std::map<std::string, MaterialValue, std::less<>> Overrides;
+        bool Resolve(const CompiledMaterialGraphProgram& program, std::vector<ShaderPropertyInstance>& properties,
+                     MaterialGraphDiagnostic* error = nullptr) const;
+    };
+
+    // Atomic in-memory authoring transaction. All supported registry parameter
+    // references and every supplied instance are updated together, or none are.
+    // Disk persistence and discovering instances in projects are caller responsibilities.
+    bool RenameMaterialGraphParameter(MaterialGraphDocument& document, std::string_view oldName, std::string_view newName,
+                                     std::span<MaterialGraphInstance> instances, MaterialGraphDiagnostic* error = nullptr,
+                                     const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins());
 }

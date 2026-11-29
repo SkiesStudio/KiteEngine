@@ -10,17 +10,6 @@ namespace {
         if(error)*error={code,std::move(message),{},0,std::move(field),std::move(stage)};
         return false;
     }
-    bool ValidateOverrides(const MaterialGraphInstance& instance, const std::vector<MaterialGraphParameter>& schema,
-                           MaterialGraphDiagnostic* error) {
-        for(const auto& [name,value]:instance.Overrides) {
-            const auto found=std::find_if(schema.begin(),schema.end(),[&](const auto& p){return p.Name==name;});
-            if(found==schema.end())return Fail(error,"MG_INSTANCE_PARAMETER","Unknown override parameter: "+name,name);
-            if(value.Type!=found->Default.Type || value.Components.size()!=static_cast<size_t>(value.Type)+1 ||
-               std::any_of(value.Components.begin(),value.Components.end(),[](float v){return !std::isfinite(v);}))
-                return Fail(error,"MG_INSTANCE_TYPE","Override must match the declared finite numeric type: "+name,name);
-        }
-        return true;
-    }
     bool SameSchema(const auto& a, const auto& b) {
         if(a.size()!=b.size())return false;
         for(const auto& parameter:a) {
@@ -183,52 +172,6 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
         if(!MaterialGraphResources::Resolve(document,candidate.Program.Graph,candidate.Resources,error,&live))return false;
     }
     return UploadNativeResources(document,candidate,previousReady,error);
-}
-
-bool MaterialGraphInstance::Resolve(const CompiledMaterialGraphProgram& program, std::vector<ShaderPropertyInstance>& out,
-                                    MaterialGraphDiagnostic* error) const {
-    if(error)*error={};
-    if(!ValidateOverrides(*this,program.ParameterSchema,error))return false;
-    auto properties=program.DefaultProperties;
-    for(const auto& parameter:program.Graph.Parameters) {
-        const auto found=Overrides.find(parameter.Name);if(found==Overrides.end())continue;
-        for(auto& property:properties)if(property.Desc.Name==parameter.Symbol) {
-            property.FloatVal=found->second.Components[0];property.Vec4Val=glm::vec4(0);
-            for(size_t i=0;i<found->second.Components.size();++i)property.Vec4Val[static_cast<glm::length_t>(i)]=found->second.Components[i];
-        }
-    }
-    out=std::move(properties);return true;
-}
-
-bool RenameMaterialGraphParameter(MaterialGraphDocument& document, std::string_view oldName, std::string_view newName,
-                                 std::span<MaterialGraphInstance> instances, MaterialGraphDiagnostic* error,
-                                 const MaterialNodeRegistry& definitions) {
-    if(error)*error={};
-    MaterialGraphIR ir;
-    if(!MaterialGraph::Validate(document,ir,error,definitions))return false;
-    const std::string oldKey(oldName),newKey(newName);
-    if(newKey.empty() || std::none_of(document.Parameters.begin(),document.Parameters.end(),[&](const auto& p){return p.Name==oldKey;}))
-        return Fail(error,"MG_RENAME","Rename requires an existing source and a nonempty destination");
-    if(oldKey!=newKey && std::any_of(document.Parameters.begin(),document.Parameters.end(),[&](const auto& p){return p.Name==newKey;}))
-        return Fail(error,"MG_RENAME","Rename destination already exists",newKey);
-    for(const auto& instance:instances)if(!ValidateOverrides(instance,document.Parameters,error))return false;
-    auto candidate=document;
-    std::vector<MaterialGraphInstance> migrated(instances.begin(),instances.end());
-    for(auto& parameter:candidate.Parameters)if(parameter.Name==oldKey)parameter.Name=newKey;
-    for(auto& node:candidate.Nodes) {
-        const auto* definition=definitions.Find(node.Type);
-        if(!definition->ParameterAttribute)continue;
-        for(auto& attribute:node.Attributes)if(attribute.Name==*definition->ParameterAttribute && std::get<std::string>(attribute.Value)==oldKey)
-            attribute.Value=newKey;
-    }
-    for(auto& instance:migrated)if(oldKey!=newKey) {
-        auto entry=instance.Overrides.extract(oldKey);
-        if(!entry.empty()){entry.key()=newKey;instance.Overrides.insert(std::move(entry));}
-    }
-    if(!MaterialGraph::Validate(candidate,ir,error,definitions))return false;
-    document=std::move(candidate);
-    for(size_t i=0;i<migrated.size();++i)instances[i]=std::move(migrated[i]);
-    return true;
 }
 
 MaterialGraphRuntime::MaterialGraphRuntime(uint64_t identity, MaterialGraphTarget target, size_t shaderCapacity)

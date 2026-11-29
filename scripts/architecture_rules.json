@@ -45,7 +45,9 @@
     "Vehicle": "Plugins/Vehicle",
     "PhysicsDebug": "Engine/PhysicsDebug",
     "Cooker": "Engine/Cooker",
-    "AxleCooker": "Tools/AxleCooker"
+    "AxleCooker": "Tools/AxleCooker",
+    "MaterialGraphCompiler": "Engine/MaterialGraphCompiler",
+    "SceneRendering": "Engine/SceneRendering"
   },
   "layers": {
     "Level0_Foundation": [
@@ -67,7 +69,8 @@
       "UI2D",
       "Plugin",
       "PluginRuntime",
-      "PluginSDK"
+      "PluginSDK",
+      "MaterialGraphCompiler"
     ],
     "Level3_Scene_Simulation": [
       "Scene",
@@ -87,6 +90,9 @@
       "Runtime",
       "Cooker",
       "AxleCooker"
+    ],
+    "Level4_Scene_Rendering": [
+      "SceneRendering"
     ]
   },
   "allowed_target_links": {
@@ -153,7 +159,7 @@
       "Axle::Audio",
       "Axle::VFX",
       "Axle::UI2D",
-      "Axle::PhysicsDebug"
+      "Axle::MaterialGraphCompiler"
     ],
     "Spline": [
       "Axle::Core",
@@ -198,7 +204,8 @@
       "d3d12",
       "dxgi",
       "d3dcompiler",
-      "Vulkan::Vulkan"
+      "Vulkan::Vulkan",
+      "Axle::SceneRendering"
     ],
     "Runtime": [
       "Axle::Core",
@@ -215,7 +222,8 @@
       "Axle::RHI",
       "Axle::RuntimePlayer",
       "Axle::SceneData",
-      "Axle::PluginServices"
+      "Axle::PluginServices",
+      "Axle::SceneRendering"
     ],
     "Editor": [
       "Axle::Core",
@@ -235,7 +243,8 @@
       "Axle::PluginServices",
       "Axle::EditorHost",
       "Axle::ScriptTooling",
-      "Axle::Cooker"
+      "Axle::Cooker",
+      "Axle::SceneRendering"
     ],
     "ScriptTooling": [
       "Axle::Core"
@@ -296,14 +305,35 @@
       "Axle::Plugin",
       "Axle::PluginRuntime",
       "Axle::PluginServices",
-      "Axle::Scene",
-      "AxleBCnEncode"
+      "AxleBCnEncode",
+      "Axle::MaterialGraphCompiler"
     ],
     "AxleCooker": [
       "Axle::Cooker",
       "Axle::Core",
       "Axle::Project",
       "Axle::Asset"
+    ],
+    "MaterialGraphCompiler": [
+      "Axle::Core",
+      "Axle::Asset",
+      "Axle::Renderer",
+      "Axle::RHI"
+    ],
+    "SceneRendering": [
+      "Axle::Scene",
+      "Axle::MaterialGraphCompiler",
+      "Axle::SceneData",
+      "Axle::Core",
+      "Axle::RHI",
+      "Axle::Renderer",
+      "Axle::Animation",
+      "Axle::Physics",
+      "Axle::PhysicsDebug",
+      "Axle::Asset",
+      "Axle::Audio",
+      "Axle::VFX",
+      "Axle::UI2D"
     ]
   },
   "forbidden_include_rules": [
@@ -334,7 +364,9 @@
         "PhysicsDebug",
         "Vehicle",
         "Cooker",
-        "AxleCooker"
+        "AxleCooker",
+        "SceneRendering",
+        "MaterialGraphCompiler"
       ],
       "description": "Foundation Core must not have upward dependencies on platform, rendering, physics, scene, UI or applications."
     },
@@ -355,7 +387,9 @@
         "PhysicsDebug",
         "Vehicle",
         "Cooker",
-        "AxleCooker"
+        "AxleCooker",
+        "SceneRendering",
+        "MaterialGraphCompiler"
       ],
       "description": "Asset subsystem must not depend on GPU rendering, scene, or UI."
     },
@@ -377,7 +411,9 @@
         "PhysicsDebug",
         "Vehicle",
         "Cooker",
-        "AxleCooker"
+        "AxleCooker",
+        "SceneRendering",
+        "MaterialGraphCompiler"
       ],
       "description": "Physics subsystem must not depend directly on rendering, GPU resources, asset DSL, scene, or UI."
     },
@@ -400,7 +436,9 @@
         "PhysicsDebug",
         "Vehicle",
         "Cooker",
-        "AxleCooker"
+        "AxleCooker",
+        "SceneRendering",
+        "MaterialGraphCompiler"
       ],
       "description": "Animation subsystem must remain pure CPU and must not depend on GPU rendering, RHI, scene, physics, or UI."
     },
@@ -423,7 +461,9 @@
         "PhysicsDebug",
         "Vehicle",
         "Cooker",
-        "AxleCooker"
+        "AxleCooker",
+        "SceneRendering",
+        "MaterialGraphCompiler"
       ],
       "description": "VFX subsystem must remain pure CPU and must not depend on GPU rendering, RHI, scene, physics, or UI."
     },
@@ -436,7 +476,9 @@
         "PluginServices",
         "ScriptTooling",
         "Cooker",
-        "AxleCooker"
+        "AxleCooker",
+        "SceneRendering",
+        "PhysicsDebug"
       ],
       "description": "Scene data and simulation must not depend on Editor tooling UI or application hosts."
     },
@@ -447,7 +489,8 @@
         "Editor",
         "Runtime",
         "Cooker",
-        "AxleCooker"
+        "AxleCooker",
+        "SceneRendering"
       ],
       "description": "Spline plugin must not depend on Editor UI or host applications."
     },
@@ -458,7 +501,8 @@
         "Editor",
         "Runtime",
         "Cooker",
-        "AxleCooker"
+        "AxleCooker",
+        "SceneRendering"
       ],
       "description": "Terrain plugin must not depend on Editor UI or host applications."
     },
@@ -502,7 +546,9 @@
         "PhysicsDebug",
         "Vehicle",
         "Cooker",
-        "AxleCooker"
+        "AxleCooker",
+        "SceneRendering",
+        "MaterialGraphCompiler"
       ],
       "description": "Generic scene data may depend only on Core; concrete system integration belongs in Scene bridges."
     },
@@ -532,7 +578,9 @@
         "PhysicsDebug",
         "Vehicle",
         "Cooker",
-        "AxleCooker"
+        "AxleCooker",
+        "SceneRendering",
+        "MaterialGraphCompiler"
       ],
       "description": "Plugin infrastructure does not import optional modules, scene or product implementation."
     },
@@ -560,7 +608,9 @@
         "PhysicsDebug",
         "Vehicle",
         "Cooker",
-        "AxleCooker"
+        "AxleCooker",
+        "SceneRendering",
+        "MaterialGraphCompiler"
       ],
       "description": "Plugin infrastructure does not import optional modules, scene or product implementation."
     },
@@ -591,7 +641,9 @@
         "PhysicsDebug",
         "Vehicle",
         "Cooker",
-        "AxleCooker"
+        "AxleCooker",
+        "SceneRendering",
+        "MaterialGraphCompiler"
       ],
       "description": "Shared plugin gateways expose opaque SDK services and contain no private Engine/vendor/application implementation."
     },
@@ -602,7 +654,8 @@
         "Editor",
         "Runtime",
         "Cooker",
-        "AxleCooker"
+        "AxleCooker",
+        "SceneRendering"
       ],
       "description": "Vehicle native modules do not import application or Editor implementations."
     },
@@ -628,7 +681,9 @@
         "Terrain",
         "PluginServices",
         "Cooker",
-        "AxleCooker"
+        "AxleCooker",
+        "SceneRendering",
+        "MaterialGraphCompiler"
       ],
       "description": "Physics debug consumes vendor primitives and graphics services without scene/domain/product ownership."
     },
@@ -648,7 +703,9 @@
         "Runtime",
         "PluginServices",
         "Cooker",
-        "AxleCooker"
+        "AxleCooker",
+        "SceneRendering",
+        "MaterialGraphCompiler"
       ],
       "description": "Subsystem implementation must not import its higher-level consumers."
     },
@@ -669,7 +726,9 @@
         "Runtime",
         "PluginServices",
         "Cooker",
-        "AxleCooker"
+        "AxleCooker",
+        "SceneRendering",
+        "MaterialGraphCompiler"
       ],
       "description": "Subsystem implementation must not import its higher-level consumers."
     },
@@ -685,7 +744,9 @@
         "Terrain",
         "PluginServices",
         "Cooker",
-        "AxleCooker"
+        "AxleCooker",
+        "SceneRendering",
+        "MaterialGraphCompiler"
       ],
       "description": "Subsystem implementation must not import its higher-level consumers."
     },
@@ -704,7 +765,9 @@
         "Terrain",
         "PluginServices",
         "Cooker",
-        "AxleCooker"
+        "AxleCooker",
+        "SceneRendering",
+        "MaterialGraphCompiler"
       ],
       "description": "Subsystem implementation must not import its higher-level consumers."
     },
@@ -716,7 +779,9 @@
         "Runtime",
         "ScriptTooling",
         "Cooker",
-        "AxleCooker"
+        "AxleCooker",
+        "SceneRendering",
+        "PhysicsDebug"
       ],
       "description": "Gameplay scripts module must never depend on Dear ImGui Editor UI or application hosts."
     },
@@ -732,7 +797,9 @@
         "RHI",
         "Physics",
         "Cooker",
-        "AxleCooker"
+        "AxleCooker",
+        "SceneRendering",
+        "MaterialGraphCompiler"
       ],
       "description": "Editor-only script tooling depends only on Core and never pulls UI, runtime hosts, Scene, or rendering."
     },
@@ -745,7 +812,9 @@
         "Runtime",
         "Scripts",
         "Cooker",
-        "AxleCooker"
+        "AxleCooker",
+        "SceneRendering",
+        "MaterialGraphCompiler"
       ],
       "description": "ImGui-free UI2D runtime slice must never depend on Editor UI, Scene, Scripts, or host applications."
     },
@@ -764,7 +833,9 @@
         "Terrain",
         "PluginServices",
         "Cooker",
-        "AxleCooker"
+        "AxleCooker",
+        "SceneRendering",
+        "MaterialGraphCompiler"
       ],
       "description": "Subsystem implementation must not import its higher-level consumers."
     },
@@ -777,7 +848,10 @@
         "Scripts",
         "Spline",
         "Terrain",
-        "Vehicle"
+        "Vehicle",
+        "Scene",
+        "SceneRendering",
+        "PhysicsDebug"
       ],
       "description": "Cooker library is headless Editor/CI tooling and must never depend on UI, Editor, Runtime, Scripts, or optional domain plugins."
     },
@@ -794,9 +868,71 @@
         "Renderer",
         "RHI",
         "Physics",
-        "PhysicsDebug"
+        "PhysicsDebug",
+        "Scene",
+        "SceneRendering"
       ],
       "description": "AxleCooker CLI executable must remain pure CPU/CLI without UI, Editor, Runtime, GPU, or Physics dependencies."
+    },
+    {
+      "from": "MaterialGraphCompiler",
+      "forbidden_to": [
+        "Scene",
+        "SceneRendering",
+        "Physics",
+        "PhysicsDebug",
+        "Audio",
+        "Animation",
+        "VFX",
+        "UI",
+        "UI2D",
+        "Editor",
+        "Runtime",
+        "Scripts",
+        "ScriptTooling",
+        "Plugin",
+        "PluginRuntime",
+        "PluginSDK",
+        "PluginServices",
+        "Spline",
+        "Terrain",
+        "Vehicle",
+        "Cooker",
+        "AxleCooker"
+      ],
+      "description": "MaterialGraphCompiler must remain pure-CPU/DXC lowering/reflection without Scene, SceneRendering, Physics, or host applications."
+    },
+    {
+      "from": "SceneRendering",
+      "forbidden_to": [
+        "UI",
+        "Editor",
+        "Runtime",
+        "Scripts",
+        "ScriptTooling",
+        "PluginServices",
+        "Spline",
+        "Terrain",
+        "Vehicle",
+        "Cooker",
+        "AxleCooker"
+      ],
+      "description": "SceneRendering sits below UI and application hosts and never imports domain plugins or Cooker."
+    },
+    {
+      "from": "PluginServices",
+      "forbidden_to": [
+        "SceneRendering",
+        "PhysicsDebug",
+        "UI",
+        "Editor",
+        "Runtime",
+        "Scripts",
+        "ScriptTooling",
+        "Cooker",
+        "AxleCooker"
+      ],
+      "description": "PluginServices depends on Scene simulation without SceneRendering or PhysicsDebug."
     }
   ],
   "baseline_allowances": [],
@@ -919,6 +1055,17 @@
       "GLFW/",
       "NRI",
       "NRD"
+    ],
+    "MaterialGraphCompiler": [
+      "imgui.h",
+      "ImGuizmo.h",
+      "glad/",
+      "GLFW/",
+      "Jolt/",
+      "entt/"
+    ],
+    "SceneRendering": [
+      "imgui.h"
     ]
   },
   "vendor_include_roots": {
@@ -933,7 +1080,8 @@
     {
       "modules": [
         "Cooker",
-        "AxleCooker"
+        "AxleCooker",
+        "MaterialGraphCompiler"
       ],
       "patterns": [
         "RHIDevice::Init"

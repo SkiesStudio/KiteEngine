@@ -9,12 +9,12 @@
 #include <Axle/ComponentCodec.hpp>
 #include <Axle/CookedTexture.hpp>
 #include <Axle/CryptoHash.hpp>
+#include <Axle/DataComponents.hpp>
 #include <Axle/DerivedCacheStore.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/Path.hpp>
-#include <Axle/PrefabSerializer.hpp>
 #include <Axle/Project.hpp>
 #include <Axle/ProjectSerializer.hpp>
 #include <Axle/SceneComponentCodec.hpp>
@@ -36,6 +36,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
+#include <unordered_map>
 #include <unordered_set>
 
 #ifdef _WIN32
@@ -179,59 +180,104 @@ namespace Axle {
             return std::string(text.substr(0, eol + 1));
         }
 
-        bool IsNodeEditorOnly(const PrefabNode& node) {
-            const PropertyValue* p = node.FindProperty("EntityStateComponent", "EditorOnly");
-            return p != nullptr && p->AsBool(false);
-        }
-
-        void CollectPrefabSubtreeNodeUUIDs(const PrefabNode& node, std::unordered_set<uint64_t>& outUUIDs) {
-            outUUIDs.insert(static_cast<uint64_t>(node.NodeUUID));
-            for (const auto& child : node.Children) {
-                CollectPrefabSubtreeNodeUUIDs(child, outUUIDs);
-            }
-        }
-
-        void PruneEditorOnlyPrefabChildren(std::vector<PrefabNode>& nodes, std::unordered_set<uint64_t>& outPrunedUUIDs) {
-            for (auto it = nodes.begin(); it != nodes.end();) {
-                if (IsNodeEditorOnly(*it)) {
-                    CollectPrefabSubtreeNodeUUIDs(*it, outPrunedUUIDs);
-                    it = nodes.erase(it);
-                } else {
-                    PruneEditorOnlyPrefabChildren(it->Children, outPrunedUUIDs);
-                    ++it;
+        bool IsPrefabBlockEditorOnly(const AssetBlock& nodeBlock) {
+            for (const auto& sub : nodeBlock.Children) {
+                if (!sub || sub->Type != "Component") continue;
+                if (sub->GetString("type", "") != "EntityStateComponent") continue;
+                for (const auto& propBlock : sub->Children) {
+                    if (!propBlock || propBlock->Type != "Property") continue;
+                    if (propBlock->GetString("path", "") != "EditorOnly") continue;
+                    if (propBlock->GetString("kind", "null") != "bool") continue;
+                    const auto* val = propBlock->GetProperty("value");
+                    if (val && val->AsBool(false)) return true;
                 }
             }
+            return false;
         }
 
         bool TryStripEditorOnlyFromPrefabText(const std::string& text,
-                                              const std::filesystem::path& path,
+                                              const std::filesystem::path& /*path*/,
                                               std::string& outStripped,
                                               size_t& outPrunedCount) {
             outStripped.clear();
             outPrunedCount = 0;
-            PrefabDocument doc = PrefabSerializer::LoadPrefabDocumentFromString(text, path);
-            if (!doc.IsValid) return false;
 
+            AssetDocument dsl;
+            std::string parseError;
+            if (!AssetDSL::ParseSource(text, dsl, &parseError) || !dsl.Root || dsl.Kind != AssetKind::Prefab) {
+                return false;
+            }
+            if (dsl.Root->GetUInt("schemaVersion", 0) != 1) {
+                return false;
+            }
+
+            const uint64_t rootNodeUUID = dsl.Root->GetUInt64("rootNodeUUID", 0);
+            const uint64_t basePrefabUUID = dsl.Root->GetUInt64("basePrefabUUID", 0);
+            const std::string basePrefabRef = dsl.Root->GetString("basePrefabRef", "");
+            const bool isVariant = (basePrefabUUID != 0 || !basePrefabRef.empty());
+            if (!isVariant && rootNodeUUID == 0) {
+                return false;
+            }
+
+            std::unordered_set<uint64_t> seenNodeUUIDs;
+            std::unordered_map<uint64_t, uint64_t> parentByNode;
             std::unordered_set<uint64_t> prunedUUIDs;
-            PruneEditorOnlyPrefabChildren(doc.RootNode.Children, prunedUUIDs);
-            PruneEditorOnlyPrefabChildren(doc.AddedNodes, prunedUUIDs);
-            if (prunedUUIDs.empty()) return false;
+            bool hasRootNode = false;
 
-            doc.ComponentOverrides.erase(
-                std::remove_if(doc.ComponentOverrides.begin(), doc.ComponentOverrides.end(),
-                               [&](const PrefabComponentOverride& co) {
-                                   return prunedUUIDs.contains(static_cast<uint64_t>(co.TargetNodeUUID));
-                               }),
-                doc.ComponentOverrides.end());
-            doc.PropertyOverrides.erase(
-                std::remove_if(doc.PropertyOverrides.begin(), doc.PropertyOverrides.end(),
-                               [&](const PrefabPropertyOverride& po) {
-                                   return prunedUUIDs.contains(static_cast<uint64_t>(po.TargetNodeUUID));
-                               }),
-                doc.PropertyOverrides.end());
+            for (const auto& child : dsl.Root->Children) {
+                if (!child) continue;
+                const bool isNode = (child->Type == "Node");
+                const bool isAdded = (child->Type == "AddedNode");
+                if (!isNode && !isAdded) continue;
 
-            std::string serErr;
-            std::string serialized = PrefabSerializer::SerializeDocumentToString(doc, &serErr);
+                const uint64_t nodeUUID = child->GetUInt64("nodeUUID", 0);
+                if (nodeUUID == 0 || !seenNodeUUIDs.insert(nodeUUID).second) {
+                    return false;
+                }
+                const uint64_t parentUUID = child->GetUInt64("parentUUID", 0);
+                parentByNode.emplace(nodeUUID, parentUUID);
+                if (isNode && nodeUUID == rootNodeUUID) {
+                    if (parentUUID != 0) return false;
+                    hasRootNode = true;
+                } else if (IsPrefabBlockEditorOnly(*child)) {
+                    prunedUUIDs.insert(nodeUUID);
+                }
+            }
+
+            if (!isVariant && !hasRootNode) {
+                return false;
+            }
+            if (prunedUUIDs.empty()) {
+                return false;
+            }
+
+            // Cascade pruning to all descendants of pruned non-root Node / AddedNode entries.
+            bool expanded = true;
+            while (expanded) {
+                expanded = false;
+                for (const auto& [nodeUUID, parentUUID] : parentByNode) {
+                    if (parentUUID != 0 && prunedUUIDs.contains(parentUUID) && prunedUUIDs.insert(nodeUUID).second) {
+                        expanded = true;
+                    }
+                }
+            }
+
+            auto& children = dsl.Root->Children;
+            children.erase(
+                std::remove_if(children.begin(), children.end(),
+                               [&](const std::shared_ptr<AssetBlock>& child) {
+                                   if (!child) return false;
+                                   if (child->Type == "Node" || child->Type == "AddedNode") {
+                                       return prunedUUIDs.contains(child->GetUInt64("nodeUUID", 0));
+                                   }
+                                   if (child->Type == "ComponentOverride" || child->Type == "PropertyOverride") {
+                                       return prunedUUIDs.contains(child->GetUInt64("targetNodeUUID", 0));
+                                   }
+                                   return false;
+                               }),
+                children.end());
+
+            const std::string serialized = AssetDSL::SerializeDocument(dsl);
             if (serialized.empty()) return false;
             const std::string header = ExtractLeadingIdentityLine(text);
             outStripped = header + serialized;

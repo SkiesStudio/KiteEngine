@@ -24,7 +24,7 @@ using namespace Axle::FroxelFogContract;
 #endif
 
 #ifndef AXLE_RENDER_SERVICE_SOURCE_PATH
-#define AXLE_RENDER_SERVICE_SOURCE_PATH "Engine/Scene/src/RenderService.cpp"
+#define AXLE_RENDER_SERVICE_SOURCE_PATH "Engine/SceneRendering/src/RenderService.cpp"
 #endif
 
 #ifndef AXLE_RHI_VIEWPORT_DESCRIPTOR_SOURCE_PATH
@@ -32,7 +32,7 @@ using namespace Axle::FroxelFogContract;
 #endif
 
 #ifndef AXLE_SCENE_RENDERER_SOURCE_PATH
-#define AXLE_SCENE_RENDERER_SOURCE_PATH "Engine/Scene/src/RHISceneRenderer.cpp"
+#define AXLE_SCENE_RENDERER_SOURCE_PATH "Engine/SceneRendering/src/RHISceneRenderer.cpp"
 #endif
 
 #ifndef AXLE_RENDER_CONTRACTS_SOURCE_PATH
@@ -44,7 +44,7 @@ using namespace Axle::FroxelFogContract;
 #endif
 
 #ifndef AXLE_FROXEL_FOG_PASS_SOURCE_PATH
-#define AXLE_FROXEL_FOG_PASS_SOURCE_PATH "Engine/Scene/src/Passes/FroxelFogPass.cpp"
+#define AXLE_FROXEL_FOG_PASS_SOURCE_PATH "Engine/SceneRendering/src/Passes/FroxelFogPass.cpp"
 #endif
 
 namespace {

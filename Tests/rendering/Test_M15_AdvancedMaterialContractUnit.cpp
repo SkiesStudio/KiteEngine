@@ -543,6 +543,7 @@ bool RunM15AdvancedMaterialContractUnitTests() {
                      editorSrc.find("SceneRequiresSubsurfacePass") != std::string::npos &&
                      runtimeSrc.find("SceneSerializer") != std::string::npos &&
                      (runtimeSrc.find("RenderService::Get().RenderView") != std::string::npos ||
+                      runtimeSrc.find("SceneViewDispatcher::SubmitViews(*m_Scene") != std::string::npos ||
                       runtimeSrc.find("director.SubmitViews(*m_Scene") != std::string::npos),
             "06.5 & 06.6: Preview, Viewport, Editor & Runtime wire SSS single-sample targets and unified RenderView scene loading");
 

@@ -24,7 +24,7 @@ target_link_libraries(AxleCookerLib
         Axle::Plugin
         Axle::RHI
         Axle::Renderer
-        Axle::Scene
+        Axle::MaterialGraphCompiler
         AxleBCnEncode
 )
 
