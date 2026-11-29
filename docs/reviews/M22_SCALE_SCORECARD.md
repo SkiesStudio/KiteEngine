@@ -97,6 +97,35 @@ Tested across `40` dynamic rigid bodies (`10` Full, `30` Near with staggered que
 - **Handoff to M26 (Performance Rollout & Master Benchmarks):**
   - Reuse `M22ScaleScorecardTests` (`--output-on-failure`) and `AxleM22ScaleScorecardTests.exe` alongside M23–M25 telemetry under watchdog execution.
 
+---
+
+## 5. `M22-E2` Hardening Gates (Heap Allocations, Contact Divergence & Zero-Scan Dormant Scripts)
+
+Executed post-`M22-E2.2` in both **Release** and **Debug** on `main`:
+
+### 5.1 Steady-State Heap Allocation Scaling (`ScenarioA_Sparse` & `ScenarioB_MovingSweep`)
+
+| Config | Scenario (`Mode`, `N`) | Allocs / Tick | Allocated Bytes / Tick | Invariance vs `FullRate` |
+| :--- | :--- | ---: | ---: | :--- |
+| **Release** | `ScenarioA_Sparse` (`FullRate`, `N=10,000`) | `125.60` | `4,674,225.58 B` (`4.46 MiB`) | Baseline |
+| **Release** | `ScenarioA_Sparse` (`M22`, `N=500 / 5,000 / 10,000`) | `89.60 / 89.60 / 89.60` | `14,587.20 B` | Constant `O(1)` (`~320x` fewer bytes at `10k`) |
+| **Debug** | `ScenarioA_Sparse` (`FullRate`, `N=10,000`) | `63,410.55` | `6,058,366.58 B` (`5.78 MiB`) | Baseline |
+| **Debug** | `ScenarioA_Sparse` (`M22`, `N=500 / 5,000 / 10,000`) | `265.60 / 265.62 / 265.60` | `18,283.20 B` (`500`/`10k`) | Constant `O(1)` (`~331x` fewer bytes at `10k`) |
+
+### 5.2 Contact Parity & Dormant Script Zero-Scan Gates (Release & Debug PASS)
+
+- **`RunContactDivergenceGate()`:**
+  - Active pair parity (`FullRate` vs `M22`): **`ActiveDivergence = 0`** across `OnCollisionEnter`, `OnCollisionStay`, and `OnCollisionExit`.
+  - Dormant detachment & wake cycle: **`DormantDetachExit = 1`**, **`WakeReEnter = 2`** (synthetic `OnCollisionExit` delivered on active floor upon dynamic box dormancy/detachment, fresh `OnCollisionEnter` upon wake re-attachment).
+- **`RunDormantScriptStackZeroScanCheck()` (`500` dormant scripts + `4` near active scripts):**
+  - Full `ScriptStackComponent` registry scans across `40` steady-state ticks: **`scans = 0`** (`Release` & `Debug`).
+  - `SceneScriptBridge::OnFixedUpdate` steady-state heap allocations: **`bridgeAllocs = 0`** (`40` dispatches, `only 4 active scripts`).
+  - Whole-tick `ExecuteFixedTick` allocations: **`14.00/tick (760.00 B)`** in Release, **`24.00/tick (920.00 B)`** in Debug.
+- **`M22-E2.2` Targeted CTest Matrix (`10/10` PASS in both configs):**
+  - **Release (`3.96s`):** `AnimationUnitTests`, `PrefabUnitTests`, `SceneDataUnitTests`, `SceneCodecUnitTests`, `SharedRuntimePhasesUnitTests`, `SimulationClockUnitTests`, `M22ScaleScorecardTests`, `ScriptLifecycleReviewTests`, `ScriptPersistenceAndReflectionUnitTests`, `CameraDirectorUnitTests` — **`10/10` PASS**.
+  - **Debug (`77.76s`):** same `10/10` suites — **`10/10` PASS**.
+  - **`AxleSkinnedRenderingTests.exe` (Release):** `dx12` PASS, `vulkan` PASS, `gl` PASS.
+
 ### 4.2 Reproduction Commands (Windows PowerShell 5.1)
 
 ```powershell

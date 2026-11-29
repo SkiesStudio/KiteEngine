@@ -87,6 +87,10 @@ namespace Axle {
         BoneLODPlan ActiveLODPlan;
         uint64_t CachedLODInputHash = 0;
         uint32_t PresentationPoseIntervalTicks = 0;
+        bool UseCameraPresentationLOD = false;
+        uint32_t ResolvedActiveBoneCount = 0;
+        uint32_t ResolvedPoseIntervalTicks = 1;
+        float LastProjectedScreenFraction = 1.0f;
         uint64_t LastPoseEvalTick = 0;
         uint32_t ExecutedPoseEvalCount = 0;
         uint32_t SkippedPoseEvalCount = 0;
@@ -122,6 +126,7 @@ namespace Axle {
               ActiveBoneCount(other.ActiveBoneCount),
               RequiredBoneNames(other.RequiredBoneNames),
               PresentationPoseIntervalTicks(other.PresentationPoseIntervalTicks),
+              UseCameraPresentationLOD(other.UseCameraPresentationLOD),
               Speed(other.Speed),
               IsGrounded(other.IsGrounded),
               VerticalVelocity(other.VerticalVelocity),
@@ -160,6 +165,10 @@ namespace Axle {
                 ActiveLODPlan = BoneLODPlan{};
                 CachedLODInputHash = 0;
                 PresentationPoseIntervalTicks = other.PresentationPoseIntervalTicks;
+                UseCameraPresentationLOD = other.UseCameraPresentationLOD;
+                ResolvedActiveBoneCount = 0;
+                ResolvedPoseIntervalTicks = 1;
+                LastProjectedScreenFraction = 1.0f;
                 LastPoseEvalTick = 0;
                 ExecutedPoseEvalCount = 0;
                 SkippedPoseEvalCount = 0;

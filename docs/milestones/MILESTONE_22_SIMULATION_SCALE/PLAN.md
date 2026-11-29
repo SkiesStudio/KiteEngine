@@ -184,6 +184,30 @@ runs at full rate by default.
   passed across `dx12`, `vulkan`, and `gl` with `0` `[NRI Error]`). Archived
   closure evidence in [M22 Closure Report](../../reviews/M22_CLOSURE_REPORT.md)
   and synchronized [ROADMAP.md](../../../ROADMAP.md).
+- **M22-E2.1 (`3b6d3174`):** Replaced steady-state registry-wide
+  `ScriptStackComponent` scans in `SceneScriptBridge` with a maintained
+  `NonDormantEntities` index (`0` steady-state full scans over dormant scripts,
+  `0` allocations when unchanged, preserving `AXLE_SCRIPT_ABI_VERSION == 5` and
+  cross-DLL hot reload), extended `resolvePresentationEntityWorld` transform
+  interpolation in `SceneExtraction` to Camera, Directional/Point/Spot/Rect
+  lights, Reflection Probes, and Planar Reflectors, and added non-virtual
+  `ScriptableEntity::NotifyTransformDiscontinuity()` / `TeleportLocal()`.
+  Verified `check_architecture.py` PASS and `5/5` targeted CTest suites in
+  Release (`1.57s`) and Debug (`15.18s`).
+- **M22-E2.2:** Added camera-driven presentation URO & Bone LOD
+  (`AnimationPresentationCameraHint` / `AnimationPresentationQualitySettings`
+  published from `CameraDirector::Evaluate` and `EditorLayer`, opt-in via
+  `AnimatorComponent::UseCameraPresentationLOD` / `SimulationPolicyComponent`),
+  exposed `ActiveBoneCount`, `PresentationPoseIntervalTicks`,
+  `UseCameraPresentationLOD`, and `RequiredBoneNames` in `SceneComponentCodecs`
+  and `EntityInspector` (plus `NotifyScriptSlotMutated()` on Inspector/Codec
+  script edits), and added global measured-window heap allocation counters,
+  `ActiveDivergence=0` contact parity / dormant-exit / wake-reenter gate, and
+  500-dormant-script zero-scan gate (`scans=0`, `bridgeAllocs=0`) in
+  `Test_M22ScaleScorecard.cpp` & `Test_AnimationBatch4.cpp`. Verified
+  `check_architecture.py` PASS, `IsolationMatches=0`, Release (`3.96s`) & Debug
+  (`77.76s`) `10/10` CTest PASS, `AxleEditor` / `AxleRuntime` Release build PASS,
+  and `AxleSkinnedRenderingTests` (`dx12`, `vulkan`, `gl` Release) PASS.
 
 ## 3. Checklist (Phase 51, formerly OPT-15)
 

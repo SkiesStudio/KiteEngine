@@ -766,6 +766,13 @@ namespace Axle {
         m_BlendedCamera.SetPosition(finalPos);
         m_BlendedCamera.SetOrientation(finalRot);
 
+        AnimationPresentationCameraHint camHint;
+        camHint.Position = finalPos;
+        camHint.Forward = glm::normalize(finalRot * glm::vec3(0.0f, 0.0f, -1.0f));
+        camHint.VerticalFovDegrees = m_BlendedCamera.GetFOV();
+        camHint.Valid = true;
+        scene.SetAnimationPresentationCameraHint(camHint);
+
         // Record unshaken snapshot for uninterrupted mid-blend redirection
         m_LastSnapshot.Valid = true;
         m_LastSnapshot.Position = blendedUnshakenPos;

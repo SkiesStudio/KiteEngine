@@ -1909,6 +1909,14 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         ? &pilotOverrideCamera
         : (usingEditorCamera ? &m_CameraController->GetCamera() : nullptr);
     dispatch.ForceMainCameraCut = m_PendingViewCameraCut || (usingEditorCamera != m_LastViewUsedOverride);
+    if (m_Scene && dispatch.MainCameraOverride) {
+        Axle::AnimationPresentationCameraHint camHint;
+        camHint.Position = dispatch.MainCameraOverride->GetPosition();
+        camHint.Forward = glm::normalize(dispatch.MainCameraOverride->GetOrientation() * glm::vec3(0.0f, 0.0f, -1.0f));
+        camHint.VerticalFovDegrees = dispatch.MainCameraOverride->GetFOV();
+        camHint.Valid = true;
+        m_Scene->SetAnimationPresentationCameraHint(camHint);
+    }
 
     std::vector<Axle::RenderDebugLine> extraDebugLines;
     if (m_SceneState != SceneState::Play && m_Scene) {

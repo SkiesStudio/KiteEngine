@@ -46,6 +46,25 @@ namespace Axle {
         std::function<void(const std::filesystem::path&)> RequestSceneLoad;
     };
 
+    struct AnimationPresentationCameraHint {
+        glm::vec3 Position{ 0.0f };
+        glm::vec3 Forward{ 0.0f, 0.0f, -1.0f };
+        float VerticalFovDegrees = 60.0f;
+        bool Valid = false;
+    };
+
+    struct AnimationPresentationQualitySettings {
+        float NearScreenFraction = 0.14f;
+        float MidScreenFraction = 0.06f;
+        float FarScreenFraction = 0.02f;
+        float DefaultRigRadiusMeters = 1.0f;
+        float MinBoneFractionMid = 0.50f;
+        float MinBoneFractionFar = 0.25f;
+        float MinBoneFractionVeryFar = 0.15f;
+        uint32_t MinActiveBones = 8;
+        uint32_t OffscreenPoseIntervalTicks = 8;
+    };
+
     class Scene : public SceneData {
     public:
         Scene();
@@ -228,6 +247,20 @@ namespace Axle {
         SceneScheduler& GetScheduler() { return *m_Scheduler; }
         const SceneScheduler& GetScheduler() const { return *m_Scheduler; }
 
+        void SetAnimationPresentationCameraHint(const AnimationPresentationCameraHint& hint) {
+            m_PresentationCameraHint = hint;
+        }
+        const AnimationPresentationCameraHint& GetAnimationPresentationCameraHint() const {
+            return m_PresentationCameraHint;
+        }
+        void ClearAnimationPresentationCameraHint() { m_PresentationCameraHint = {}; }
+        void SetAnimationPresentationQualitySettings(const AnimationPresentationQualitySettings& settings) {
+            m_AnimationPresentationSettings = settings;
+        }
+        const AnimationPresentationQualitySettings& GetAnimationPresentationQualitySettings() const {
+            return m_AnimationPresentationSettings;
+        }
+
     private:
         void ApplySimulationDecision(entt::entity entity, const SimulationDecision& decision, uint64_t tick);
         void RefreshSpatialGrid();
@@ -279,6 +312,8 @@ namespace Axle {
         entt::sparse_set m_PendingSpatialEntities;
         entt::sparse_set m_TickMovedEntities;
         entt::sparse_set m_DormantEntities;
+        AnimationPresentationCameraHint m_PresentationCameraHint{};
+        AnimationPresentationQualitySettings m_AnimationPresentationSettings{};
 
         friend class Entity;
         friend class SimulationDriver;

@@ -2472,10 +2472,14 @@ namespace Axle {
                 }
 
                 if (openSlot) {
-                    ImGui::Checkbox("Enabled", &slot.Enabled);
+                    if (ImGui::Checkbox("Enabled", &slot.Enabled)) {
+                        NotifyScriptSlotMutated();
+                    }
                     ImGui::SameLine();
                     ImGui::SetNextItemWidth(120.0f);
-                    ImGui::DragInt("Order", &slot.ExecutionOrder, 1.0f);
+                    if (ImGui::DragInt("Order", &slot.ExecutionOrder, 1.0f)) {
+                        NotifyScriptSlotMutated();
+                    }
 
                     ImGui::Text("Script Class:");
                     ImGui::SameLine();
@@ -2485,6 +2489,7 @@ namespace Axle {
                             bool isSelected = (slot.ScriptName == name);
                             if (ImGui::Selectable(name.c_str(), isSelected)) {
                                 slot.Bind(name, false);
+                                NotifyScriptSlotMutated();
                             }
                             if (isSelected) {
                                 ImGui::SetItemDefaultFocus();
@@ -2509,6 +2514,7 @@ namespace Axle {
                             if (ext == ".hpp" || ext == ".h" || ext == ".cpp") {
                                 std::string scriptName = ScriptRegistry::ResolveScriptNameFromSourceFile(p);
                                 slot.Bind(scriptName, false);
+                                NotifyScriptSlotMutated();
                                 AXLE_INFO("Bound Script '{0}' to Entity via Inspector drop", scriptName);
                             }
                         }
@@ -2651,6 +2657,7 @@ namespace Axle {
                     m_Scene->GetUIDataContext().UnregisterActionsByOwner(removed.SlotID);
                 }
                 stack.Slots.erase(stack.Slots.begin() + slotIndexToRemove);
+                NotifyScriptSlotMutated();
             }
 
             ImGui::Separator();
@@ -3632,6 +3639,22 @@ namespace Axle {
             ImGui::SameLine();
             ImGui::Checkbox("PrePhysics Pose##Anim", &ac.RequiresPrePhysicsPose);
             ImGui::DragFloat("Playback Speed##Anim", &ac.PlaybackSpeed, 0.05f, 0.0f, 8.0f, "%.2fx");
+
+            if (ImGui::CollapsingHeader("M22 Animation LOD / URO")) {
+                ImGui::Checkbox("Use Camera Presentation LOD##AnimCamLOD", &ac.UseCameraPresentationLOD);
+                int activeBones = static_cast<int>(ac.ActiveBoneCount);
+                if (ImGui::DragInt("Active Bone Count (0=Auto)##AnimBones", &activeBones, 1.0f, 0, 512)) {
+                    ac.ActiveBoneCount = static_cast<uint32_t>(std::max(0, activeBones));
+                    ac.CachedLODInputHash = 0;
+                }
+                int poseInterval = static_cast<int>(ac.PresentationPoseIntervalTicks);
+                if (ImGui::DragInt("URO Pose Interval (0=Auto)##AnimURO", &poseInterval, 1.0f, 0, 60)) {
+                    ac.PresentationPoseIntervalTicks = static_cast<uint32_t>(std::max(0, poseInterval));
+                }
+                ImGui::TextDisabled("Resolved: bones=%u (0=all) | URO=%ut | screen=%.3f | eval=%u skip=%u",
+                    ac.ResolvedActiveBoneCount, ac.ResolvedPoseIntervalTicks,
+                    ac.LastProjectedScreenFraction, ac.ExecutedPoseEvalCount, ac.SkippedPoseEvalCount);
+            }
 
             if (needsRebind) {
                 ResolveAnimationBinding(skm, &ac);

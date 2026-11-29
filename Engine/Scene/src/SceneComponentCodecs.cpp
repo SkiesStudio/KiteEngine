@@ -1610,6 +1610,7 @@ namespace Axle {
                         slot.EntityFields[std::string(rem.substr(13))] = target;
                     }
                 }
+                NotifyScriptSlotMutated();
                 return true;
             };
             cb.WriteYamlFn = [](const ComponentWriteContext& ctx, const ComponentPropertyTree& tree, std::ostream& out) {
@@ -1841,6 +1842,14 @@ namespace Axle {
                 out.Properties["ApplyRootMotion"] = PropertyValue::FromBool(ac.ApplyRootMotion);
                 out.Properties["AllowSceneEventDispatch"] = PropertyValue::FromBool(ac.AllowSceneEventDispatch);
                 out.Properties["RequiresPrePhysicsPose"] = PropertyValue::FromBool(ac.RequiresPrePhysicsPose);
+                out.Properties["ActiveBoneCount"] = PropertyValue::FromUInt64(ac.ActiveBoneCount);
+                out.Properties["PresentationPoseIntervalTicks"] = PropertyValue::FromUInt64(ac.PresentationPoseIntervalTicks);
+                out.Properties["UseCameraPresentationLOD"] = PropertyValue::FromBool(ac.UseCameraPresentationLOD);
+                out.Properties["RequiredBoneCount"] = PropertyValue::FromUInt64(ac.RequiredBoneNames.size());
+                for (size_t i = 0; i < ac.RequiredBoneNames.size(); ++i) {
+                    out.Properties["RequiredBoneNames[" + std::to_string(i) + "]"] =
+                        PropertyValue::FromString(ac.RequiredBoneNames[i]);
+                }
                 out.Properties["Speed"] = PropertyValue::FromFloat(ac.Speed);
                 out.Properties["IsGrounded"] = PropertyValue::FromBool(ac.IsGrounded);
                 out.Properties["VerticalVelocity"] = PropertyValue::FromFloat(ac.VerticalVelocity);
@@ -1858,6 +1867,22 @@ namespace Axle {
                 if (const auto* p = FindProp(tree, "ApplyRootMotion")) ac.ApplyRootMotion = p->AsBool(ac.ApplyRootMotion);
                 if (const auto* p = FindProp(tree, "AllowSceneEventDispatch")) ac.AllowSceneEventDispatch = p->AsBool(ac.AllowSceneEventDispatch);
                 if (const auto* p = FindProp(tree, "RequiresPrePhysicsPose")) ac.RequiresPrePhysicsPose = p->AsBool(ac.RequiresPrePhysicsPose);
+                if (const auto* p = FindProp(tree, "ActiveBoneCount")) {
+                    ac.ActiveBoneCount = static_cast<uint32_t>(std::min<uint64_t>(p->AsUInt64(0), 65535ull));
+                    ac.CachedLODInputHash = 0;
+                }
+                if (const auto* p = FindProp(tree, "PresentationPoseIntervalTicks")) {
+                    ac.PresentationPoseIntervalTicks = static_cast<uint32_t>(std::min<uint64_t>(p->AsUInt64(0), 65535ull));
+                }
+                if (const auto* p = FindProp(tree, "UseCameraPresentationLOD")) {
+                    ac.UseCameraPresentationLOD = p->AsBool(ac.UseCameraPresentationLOD);
+                }
+                if (const auto* p = FindProp(tree, "RequiredBoneCount")) {
+                    const size_t n = static_cast<size_t>(std::min<uint64_t>(p->AsUInt64(0), 1024ull));
+                    ac.RequiredBoneNames.clear();
+                    ac.RequiredBoneNames.resize(n);
+                    ac.CachedLODInputHash = 0;
+                }
                 ac.FloatOverrides.clear();
                 ac.IntOverrides.clear();
                 ac.BoolOverrides.clear();
@@ -1865,7 +1890,19 @@ namespace Axle {
                 if (const auto* p = FindProp(tree, "IsGrounded")) { ac.IsGrounded = p->AsBool(ac.IsGrounded); ac.BoolOverrides["IsGrounded"] = ac.IsGrounded; }
                 if (const auto* p = FindProp(tree, "VerticalVelocity")) { ac.VerticalVelocity = p->AsFloat(ac.VerticalVelocity); ac.FloatOverrides["VerticalVelocity"] = ac.VerticalVelocity; }
                 for (const auto& [path, val] : tree.Properties) {
-                    if (path.starts_with("FloatOverrides.")) ac.FloatOverrides[path.substr(15)] = val.AsFloat();
+                    if (path.starts_with("RequiredBoneNames[")) {
+                        const size_t closeB = path.find(']', 18);
+                        if (closeB != std::string::npos) {
+                            try {
+                                const size_t idx = std::stoul(path.substr(18, closeB - 18));
+                                if (idx < 1024) {
+                                    if (idx >= ac.RequiredBoneNames.size()) ac.RequiredBoneNames.resize(idx + 1);
+                                    ac.RequiredBoneNames[idx] = val.AsString();
+                                    ac.CachedLODInputHash = 0;
+                                }
+                            } catch (...) {}
+                        }
+                    } else if (path.starts_with("FloatOverrides.")) ac.FloatOverrides[path.substr(15)] = val.AsFloat();
                     else if (path.starts_with("IntOverrides.")) ac.IntOverrides[path.substr(13)] = static_cast<int32_t>(val.AsInt());
                     else if (path.starts_with("BoolOverrides.")) ac.BoolOverrides[path.substr(14)] = val.AsBool();
                 }
@@ -1886,6 +1923,14 @@ namespace Axle {
                     out << "      ApplyRootMotion: " << (ac.ApplyRootMotion ? "true" : "false") << "\n";
                     out << "      AllowSceneEventDispatch: " << (ac.AllowSceneEventDispatch ? "true" : "false") << "\n";
                     out << "      RequiresPrePhysicsPose: " << (ac.RequiresPrePhysicsPose ? "true" : "false") << "\n";
+                    out << "      ActiveBoneCount: " << ac.ActiveBoneCount << "\n";
+                    out << "      PresentationPoseIntervalTicks: " << ac.PresentationPoseIntervalTicks << "\n";
+                    out << "      UseCameraPresentationLOD: " << (ac.UseCameraPresentationLOD ? "true" : "false") << "\n";
+                    for (const auto& boneName : ac.RequiredBoneNames) {
+                        if (!boneName.empty()) {
+                            out << "      RequiredBone: " << boneName << "\n";
+                        }
+                    }
                     out << "      Speed: " << ac.Speed << "\n";
                     out << "      IsGrounded: " << (ac.IsGrounded ? "true" : "false") << "\n";
                     out << "      VerticalVelocity: " << ac.VerticalVelocity << "\n";
@@ -1922,7 +1967,19 @@ namespace Axle {
                         else if (trimmed.rfind("ApplyRootMotion:", 0) == 0) out.Properties["ApplyRootMotion"] = PropertyValue::FromBool(CodecYaml::Trim(trimmed.substr(16)) == "true");
                         else if (trimmed.rfind("AllowSceneEventDispatch:", 0) == 0) out.Properties["AllowSceneEventDispatch"] = PropertyValue::FromBool(CodecYaml::Trim(trimmed.substr(24)) == "true");
                         else if (trimmed.rfind("RequiresPrePhysicsPose:", 0) == 0) out.Properties["RequiresPrePhysicsPose"] = PropertyValue::FromBool(CodecYaml::Trim(trimmed.substr(23)) == "true");
-                        else if (trimmed.rfind("Speed:", 0) == 0) {
+                        else if (trimmed.rfind("ActiveBoneCount:", 0) == 0) out.Properties["ActiveBoneCount"] = PropertyValue::FromUInt64(std::stoull(CodecYaml::Trim(trimmed.substr(16))));
+                        else if (trimmed.rfind("PresentationPoseIntervalTicks:", 0) == 0) out.Properties["PresentationPoseIntervalTicks"] = PropertyValue::FromUInt64(std::stoull(CodecYaml::Trim(trimmed.substr(30))));
+                        else if (trimmed.rfind("UseCameraPresentationLOD:", 0) == 0) out.Properties["UseCameraPresentationLOD"] = PropertyValue::FromBool(CodecYaml::Trim(trimmed.substr(25)) == "true");
+                        else if (trimmed.rfind("RequiredBone:", 0) == 0) {
+                            const std::string bn = CodecYaml::Trim(trimmed.substr(13));
+                            if (!bn.empty()) {
+                                const uint64_t idx = out.Properties.contains("RequiredBoneCount")
+                                    ? out.Properties["RequiredBoneCount"].AsUInt64(0)
+                                    : 0ull;
+                                out.Properties["RequiredBoneNames[" + std::to_string(idx) + "]"] = PropertyValue::FromString(bn);
+                                out.Properties["RequiredBoneCount"] = PropertyValue::FromUInt64(idx + 1ull);
+                            }
+                        } else if (trimmed.rfind("Speed:", 0) == 0) {
                             const float v = std::stof(CodecYaml::Trim(trimmed.substr(6)));
                             out.Properties["Speed"] = PropertyValue::FromFloat(v);
                             out.Properties["FloatOverrides.Speed"] = PropertyValue::FromFloat(v);

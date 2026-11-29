@@ -204,6 +204,7 @@ namespace Axle {
         ResetFixedTickSession();
         m_ExtractionMaterialCache.reset();
         m_PresentationPoseCache.reset();
+        m_PresentationCameraHint = {};
         m_CameraDirector.Reset();
 
         ClearData();
@@ -535,6 +536,7 @@ namespace Axle {
         m_DormantEntities.clear();
         m_PendingPhysicsAttachRetry.clear();
         m_PresentationPoseCache.reset();
+        m_PresentationCameraHint = {};
         if (m_Significance) m_Significance->ResetSession();
         PropagateEntityState();
         UpdateWorldTransforms();
@@ -784,6 +786,7 @@ namespace Axle {
         m_DormantEntities.clear();
         m_PendingPhysicsAttachRetry.clear();
         m_PresentationPoseCache.reset();
+        m_PresentationCameraHint = {};
         if (m_Significance) m_Significance->ResetSession();
         SceneAudioBridge::OnRuntimeStop(*this);
         SceneCharacterBridge::OnRuntimeStop(*this);

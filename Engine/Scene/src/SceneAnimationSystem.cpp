@@ -613,6 +613,13 @@ namespace {
             for (unsigned char c : s) hashMix(h, c);
         };
 
+        const AnimationPresentationCameraHint camHint = runtimeScene
+            ? runtimeScene->GetAnimationPresentationCameraHint()
+            : AnimationPresentationCameraHint{};
+        const AnimationPresentationQualitySettings camSettings = runtimeScene
+            ? runtimeScene->GetAnimationPresentationQualitySettings()
+            : AnimationPresentationQualitySettings{};
+
         thread_local std::vector<entt::entity> playableActors;
         thread_local std::vector<uint8_t> playableEvalPose;
         playableActors.clear();
@@ -621,8 +628,62 @@ namespace {
         playableEvalPose.reserve(allAnimators.size());
         for (entt::entity entityID : allAnimators) {
             auto& ac = registry.get<AnimatorComponent>(entityID);
-
+            const auto* policy = registry.try_get<SimulationPolicyComponent>(entityID);
             const auto skel = ac.AnimatorInstance->GetSkeleton();
+            const bool camQualityEligible = camHint.Valid && (ac.UseCameraPresentationLOD ||
+                (policy && policy->OptIn && policy->AllowThrottle && !policy->PinnedFullRate));
+
+            uint32_t camInterval = 1u;
+            float camBoneFrac = 1.0f;
+            float projectedScreenFrac = 1.0f;
+            if (camQualityEligible) {
+                const glm::mat4 worldM = scene.GetWorldTransform(entityID);
+                const glm::vec3 actorPos(worldM[3]);
+                const float maxScale = std::max({
+                    glm::length(glm::vec3(worldM[0])),
+                    glm::length(glm::vec3(worldM[1])),
+                    glm::length(glm::vec3(worldM[2])),
+                    0.01f
+                });
+                float rigRadius = camSettings.DefaultRigRadiusMeters * maxScale;
+                if (const auto* skm = registry.try_get<SkeletalMeshComponent>(entityID); skm && skm->Mesh) {
+                    const float meshExtent = glm::length(skm->Mesh->GetBoundsMax() - skm->Mesh->GetBoundsMin());
+                    if (std::isfinite(meshExtent) && meshExtent > 0.05f) {
+                        rigRadius = 0.5f * meshExtent * maxScale;
+                    }
+                }
+                const glm::vec3 toActor = actorPos - camHint.Position;
+                const float dist = glm::length(toActor);
+                const float forwardDist = glm::dot(toActor, camHint.Forward);
+                const bool behindCamera = (dist > rigRadius * 1.5f) && (forwardDist < -rigRadius);
+                const float halfFovRad = glm::radians(std::clamp(camHint.VerticalFovDegrees, 5.0f, 165.0f) * 0.5f);
+                const float tanHalfFov = std::max(0.05f, std::tan(halfFovRad));
+                projectedScreenFrac = behindCamera
+                    ? 0.0f
+                    : std::clamp(rigRadius / (std::max(dist, 0.25f) * tanHalfFov), 0.0f, 1.0f);
+
+                if (behindCamera || projectedScreenFrac < camSettings.FarScreenFraction) {
+                    camInterval = std::max(1u, camSettings.OffscreenPoseIntervalTicks);
+                    camBoneFrac = camSettings.MinBoneFractionVeryFar;
+                } else if (projectedScreenFrac < camSettings.MidScreenFraction) {
+                    camInterval = 4u;
+                    camBoneFrac = camSettings.MinBoneFractionFar;
+                } else if (projectedScreenFrac < camSettings.NearScreenFraction) {
+                    camInterval = 2u;
+                    camBoneFrac = camSettings.MinBoneFractionMid;
+                }
+            }
+
+            uint32_t effectiveActiveBoneCount = ac.ActiveBoneCount;
+            if (effectiveActiveBoneCount == 0 && camQualityEligible && skel && skel->GetBoneCount() > 0 && camBoneFrac < 0.999f) {
+                const uint32_t target = std::max(
+                    camSettings.MinActiveBones,
+                    static_cast<uint32_t>(std::ceil(static_cast<float>(skel->GetBoneCount()) * camBoneFrac)));
+                effectiveActiveBoneCount = (target < skel->GetBoneCount()) ? target : 0u;
+            }
+            ac.ResolvedActiveBoneCount = effectiveActiveBoneCount;
+            ac.LastProjectedScreenFraction = projectedScreenFrac;
+
             if (skel && skel->GetBoneCount() > 0) {
                 const auto* footIK = registry.try_get<FootIKComponent>(entityID);
                 const bool hasFootIK = footIK && footIK->Enabled && footIK->Config.Enabled;
@@ -631,7 +692,7 @@ namespace {
                 uint64_t inputHash = 14695981039346656037ull;
                 hashMix(inputHash, reinterpret_cast<uint64_t>(skel.get()));
                 hashMix(inputHash, static_cast<uint64_t>(skel->GetBoneCount()));
-                hashMix(inputHash, static_cast<uint64_t>(ac.ActiveBoneCount));
+                hashMix(inputHash, static_cast<uint64_t>(effectiveActiveBoneCount));
                 hashMix(inputHash, ac.ApplyRootMotion ? 1ull : 0ull);
                 hashMix(inputHash, hasFootIK ? 1ull : 0ull);
                 if (hasFootIK) {
@@ -674,18 +735,20 @@ namespace {
                             }
                         }
                     }
-                    skel->BuildPrefixBoneLODPlan(ac.ActiveBoneCount, requiredBones, ac.ActiveLODPlan);
+                    skel->BuildPrefixBoneLODPlan(effectiveActiveBoneCount, requiredBones, ac.ActiveLODPlan);
                     ac.CachedLODInputHash = inputHash;
                 }
             }
 
             uint32_t poseInterval = ac.PresentationPoseIntervalTicks;
-            if (poseInterval == 0 && runtimeScene) {
-                if (const auto* policy = registry.try_get<SimulationPolicyComponent>(entityID);
-                    policy && policy->OptIn && policy->AllowThrottle && !policy->PinnedFullRate) {
-                    poseInterval = std::max(1u, runtimeScene->GetSimulationDecision(entityID).IntervalTicks);
+            if (poseInterval == 0) {
+                uint32_t policyInterval = 1u;
+                if (runtimeScene && policy && policy->OptIn && policy->AllowThrottle && !policy->PinnedFullRate) {
+                    policyInterval = std::max(1u, runtimeScene->GetSimulationDecision(entityID).IntervalTicks);
                 }
+                poseInterval = std::max(policyInterval, camInterval);
             }
+            ac.ResolvedPoseIntervalTicks = std::max(1u, poseInterval);
             const bool hasFootIK = registry.all_of<FootIKComponent>(entityID) &&
                 registry.get<FootIKComponent>(entityID).Enabled &&
                 registry.get<FootIKComponent>(entityID).Config.Enabled;
@@ -719,7 +782,7 @@ namespace {
                 ac.AnimatorInstance->UpdateAndPrune(dt * ac.PlaybackSpeed, scratch, ac.CurrentLOD);
                 if (evalPoseData[idx]) {
                     const BoneLODPlan* plan = ac.ActiveLODPlan.TotalBoneCount > 0 ? &ac.ActiveLODPlan : nullptr;
-                    ac.AnimatorInstance->ExecuteActiveOps(scratch, ac.ActiveBoneCount, plan);
+                    ac.AnimatorInstance->ExecuteActiveOps(scratch, ac.ResolvedActiveBoneCount, plan);
                     ++ac.ExecutedPoseEvalCount;
                 } else {
                     ac.AnimatorInstance->SampleActiveCurvesOnly(scratch);
@@ -1011,7 +1074,7 @@ namespace {
                 existing.AnimatorGeneration == instGen &&
                 existing.SkeletonPtr == &skel &&
                 existing.CurrentLOD == ac->CurrentLOD &&
-                existing.ActiveBoneCount == ac->ActiveBoneCount &&
+                existing.ActiveBoneCount == ac->ResolvedActiveBoneCount &&
                 existing.PrevLODLayoutHash == ac->PrevLODLayoutHash &&
                 existing.LODLayoutHash == ac->CurrLODLayoutHash &&
                 existing.ContinuityEpoch == ac->ContinuityEpoch &&
@@ -1031,7 +1094,7 @@ namespace {
         entry.AnimatorGeneration = instGen;
         entry.SkeletonPtr = &skel;
         entry.CurrentLOD = ac->CurrentLOD;
-        entry.ActiveBoneCount = ac->ActiveBoneCount;
+        entry.ActiveBoneCount = ac->ResolvedActiveBoneCount;
         entry.PrevLODLayoutHash = ac->PrevLODLayoutHash;
         entry.LODLayoutHash = ac->CurrLODLayoutHash;
         entry.ContinuityEpoch = ac->ContinuityEpoch;

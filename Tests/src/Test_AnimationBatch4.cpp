@@ -2064,6 +2064,102 @@ namespace {
         return true;
     }
 
+    bool TestM22E22CameraPresentationLODAndAnimatorCodecRoundTrip() {
+        using namespace Axle;
+        auto rig = std::make_shared<Skeleton>("CamLODRig64");
+        for (int b = 0; b < 64; ++b) {
+            Bone bone;
+            bone.Name = "B" + std::to_string(b);
+            bone.ParentID = b - 1;
+            bone.HasExplicitBindTRS = true;
+            bone.BindTranslation = (b == 0) ? glm::vec3(0.0f) : glm::vec3(0.0f, 0.05f, 0.0f);
+            bone.BindRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+            bone.BindScale = glm::vec3(1.0f);
+            bone.LocalTransform = glm::translate(glm::mat4(1.0f), bone.BindTranslation);
+            rig->AddBone(bone);
+        }
+        rig->ComputeInverseBindMatrices();
+
+        AnimationClipDefinition clipDef;
+        clipDef.Id = "b4-m22e22-clip";
+        clipDef.Name = "CamLODClip";
+        clipDef.Duration = 1.0f;
+        clipDef.FrameRate = 60.0f;
+        {
+            AnimationChannel chReq;
+            chReq.BoneName = "B40";
+            chReq.Rotations = {
+                {0.0f, glm::quat(1.0f, 0.0f, 0.0f, 0.0f)},
+                {0.5f, glm::angleAxis(glm::radians(35.0f), glm::vec3(0.0f, 0.0f, 1.0f))},
+                {1.0f, glm::quat(1.0f, 0.0f, 0.0f, 0.0f)}
+            };
+            clipDef.Channels.push_back(std::move(chReq));
+        }
+        AnimatorControllerDefinition ctrlDef;
+        ctrlDef.Id = "b4-m22e22-ctrl";
+        ctrlDef.Name = "CamLODCtrl";
+        ctrlDef.EntryStateId = "s-run";
+        ctrlDef.States = { {"s-run", "Run", AnimationNodeType::Clip, "inline:camlod", 1.0f, true} };
+        std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips{
+            {"inline:camlod", BuildBatch4Clip(clipDef, rig.get())}
+        };
+        auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrlDef, rig, "", nullptr, &clips);
+        ANIMATION_CHECK(sm != nullptr, "Compiled M22-E2.2 camera presentation LOD controller");
+
+        auto scene = std::make_shared<Scene>();
+        auto actor = scene->CreateEntity("CamLODActor");
+        scene->SetLocalTransform(actor, {0.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1.0f));
+        auto anim = std::make_shared<Animator>(rig);
+        anim->SetStateMachine(sm);
+        auto& ac = actor.AddComponent<AnimatorComponent>(anim);
+        ac.AllowSceneEventDispatch = false;
+        ac.UseCameraPresentationLOD = true;
+        ac.RequiredBoneNames = {"B40"};
+
+        scene->OnRuntimeStart(nullptr);
+
+        // Near camera looking directly at actor -> full rate (URO=1) and all bones (ResolvedActiveBoneCount == 0).
+        scene->SetAnimationPresentationCameraHint({glm::vec3(0.0f, 0.0f, 3.0f), glm::vec3(0.0f, 0.0f, -1.0f), 60.0f, true});
+        scene->ExecuteFixedTick(Timestep(1.0f / 60.0f), nullptr);
+        ANIMATION_CHECK(ac.ResolvedPoseIntervalTicks == 1 && ac.ResolvedActiveBoneCount == 0,
+                        "Near camera hint uses full pose interval and all bones");
+
+        // Far camera -> screen fraction < 0.02 triggers thinned URO + Bone LOD while preserving RequiredBoneNames B40.
+        scene->SetAnimationPresentationCameraHint({glm::vec3(0.0f, 0.0f, 180.0f), glm::vec3(0.0f, 0.0f, -1.0f), 60.0f, true});
+        for (int t = 0; t < 4; ++t) {
+            scene->ExecuteFixedTick(Timestep(1.0f / 60.0f), nullptr);
+        }
+        ANIMATION_CHECK(ac.ResolvedPoseIntervalTicks >= 4 && ac.ResolvedActiveBoneCount > 0 && ac.ResolvedActiveBoneCount < 64 &&
+                        ac.SkippedPoseEvalCount > 0,
+                        "Far camera hint activates URO skipping and reduced active bone prefix");
+        ANIMATION_CHECK(ac.ActiveLODPlan.RetainedMask.size() == 64 && ac.ActiveLODPlan.RetainedMask[40] != 0,
+                        "RequiredBoneNames bone B40 stays active under camera-driven Bone LOD");
+
+        // Codec serialization round-trip preserves M22 AnimatorComponent fields.
+        ac.ActiveBoneCount = 16;
+        ac.PresentationPoseIntervalTicks = 3;
+        ac.UseCameraPresentationLOD = true;
+        ac.RequiredBoneNames = {"B40", "B12"};
+        SceneSerializer ser(scene.get());
+        const std::string yaml = ser.SerializeToString();
+        auto scene2 = std::make_shared<Scene>();
+        SceneSerializer deser(scene2.get());
+        ANIMATION_CHECK(deser.DeserializeFromString(yaml), "Deserialized M22 AnimatorComponent YAML");
+        Entity loaded = scene2->GetEntityByUUID(actor.GetUUID());
+        ANIMATION_CHECK((bool)loaded && loaded.HasComponent<AnimatorComponent>(), "Loaded AnimatorComponent entity");
+        const auto& loadedAc = loaded.GetComponent<AnimatorComponent>();
+        ANIMATION_CHECK(loadedAc.ActiveBoneCount == 16 &&
+                        loadedAc.PresentationPoseIntervalTicks == 3 &&
+                        loadedAc.UseCameraPresentationLOD &&
+                        loadedAc.RequiredBoneNames.size() == 2 &&
+                        loadedAc.RequiredBoneNames[0] == "B40" &&
+                        loadedAc.RequiredBoneNames[1] == "B12",
+                        "SceneSerializer round-trips all M22 AnimatorComponent LOD/URO fields cleanly");
+
+        scene->OnRuntimeStop(nullptr);
+        return true;
+    }
+
 } // namespace
 
 bool RunAnimationBatch4Tests() {
@@ -2084,5 +2180,6 @@ bool RunAnimationBatch4Tests() {
     if (!TestM19MarkerSocketSpawnLerpAndScriptVFXAPI()) return false;
     if (!TestM22D12AnimationUROAndSharedCache()) return false;
     if (!TestM22D13AncestorClosedBoneLODAndFullPaletteFallback()) return false;
+    if (!TestM22E22CameraPresentationLODAndAnimatorCodecRoundTrip()) return false;
     return true;
 }

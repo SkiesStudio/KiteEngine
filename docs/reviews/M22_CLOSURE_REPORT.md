@@ -36,6 +36,9 @@ Twenty commits (plan refinement, 17 implementation/hardening/benchmark checkpoin
 | `18` | `9506de96` | `M22-D1.3` | Ancestor-closed `BoneLODPlan` with nearest-retained-ancestor full-palette fallback (`Skeleton`, `AnimationClip`, `CompiledControllerProgram`, `AnimationPose`) + LOD history validation |
 | `19` | `f6d6ac0d` | `M22-D2.1` | Registered `SDK::SimulationScaleServiceId = 3` read-only POD query API preserving `SDK::Version == 1` |
 | `20` | `9fa37624` | `M22-E1.1` | Dormant animator suspension (`SceneAnimationSystem` / `Scene`), 4-scenario dense scorecard (`Test_M22ScaleScorecard.cpp`), determinism matrix & [`M22_SCALE_SCORECARD.md`](M22_SCALE_SCORECARD.md) |
+| `21` | `8af35bd2` | `M22-E1.2` | Consolidated requirement traceability (`C22-00`..`C22-09.2`), Debug/Release matrix & M22 closure report |
+| `22` | `3b6d3174` | `M22-E2.1` | `SceneScriptBridge` non-dormant incremental index (`0` steady-state full scans over dormant scripts), extended `SceneExtraction` presentation interpolation (Camera, Lights, Reflection Probes, Planar Reflectors, RectLights), ABI-v5 `ScriptableEntity::NotifyTransformDiscontinuity()` & `TeleportLocal()` |
+| `23` | `M22-E2.2` (this commit) | `M22-E2.2` | Camera-driven presentation URO & Bone LOD (`AnimationPresentationCameraHint` from `CameraDirector` / `EditorLayer`, `AnimatorComponent::UseCameraPresentationLOD`), M22 codec & Entity Inspector exposure, plus Scorecard heap-alloc, `ActiveDivergence=0` contact parity, and 500-dormant-script zero-scan gates |
 
 ---
 
@@ -87,7 +90,10 @@ All commands below were executed cleanly **after** the final code commit (`9fa37
 
 ## 4. M23/M26 Handoff & Explicit `NOT RUN` Scope
 
-- **Downstream M23 Boundary (`M23-A0 / C23-00`):** M22 leaves `Engine/Scene` simulation modules clean of rendering includes so `M23-A0` (`Engine/SceneRendering` extraction) remains mechanical. Compact prefix Bone LOD palette truncation (`ActiveBoneCount`) remains gated behind explicitly remapped M23 skeletal LOD meshes; un-remapped M19/M22 meshes retain safe full-length palettes filled by `BoneLODPlan` ancestor fallback.
+- **Downstream M23 Boundary (`M23-A0 / C23-00`):** M22 leaves `Engine/Scene` simulation modules clean of rendering includes (`IsolationMatches=0` across `Engine/Renderer` and `Engine/SceneData` against M22 simulation internals) so `M23-A0` (`Engine/SceneRendering` extraction) remains mechanical. Intentionally owned by M23+: real AABB volume bounds for `SceneSpatialGrid::QueryFrustum`, non-skinned `RenderMeshInstance::PrevWorldTransform` per-instance motion vectors, and compact prefix Bone LOD palette truncation (`ActiveBoneCount`) on explicitly remapped M23 skeletal LOD meshes.
+- **`M22-E2` Hardening Verification:**
+  - Compiled `AxleEditor`, `AxleRuntime`, `AxleSkinnedRenderingTests`, and `10` CTest test executables cleanly in **Release** (`10/10` CTest PASS in `3.96s`; `AxleSkinnedRenderingTests.exe` `dx12`/`vulkan`/`gl` PASS; `check_architecture.py` PASS) and **Debug** (`10/10` CTest PASS in `77.76s`).
+  - Added Scorecard gates passed in Release and Debug (`ScenarioA` `N=500..10,000` constant `O(1)` allocs/tick `89.60/t` Release / `265.60/t` Debug; `ActiveDivergence = 0`, `DormantDetachExit = 1`, `WakeReEnter = 2`; `500` dormant scripts `scans = 0`, `bridgeAllocs = 0`).
 - **Explicit `NOT RUN` Scope in This Closure Pass:**
   - Interactive manual GUI walkthrough of `AxleEditor.exe` viewport/inspector and standalone packaged `.axlepak` GUI playback (`verify_runtime_export.py` was not re-run in this M22 closure pass; build compilation of `AxleEditor`, `AxleRuntime`, and `AxleCooker` passed in Debug & Release).
   - Unrelated M15 lighting/material, M16 material graph, M18 Canvas Studio, M20 VFX Studio, and M21 cooker fault/cache CTest targets outside the 24-suite M22 matrix were not invoked individually beyond what `AxleTests.exe` covers.
