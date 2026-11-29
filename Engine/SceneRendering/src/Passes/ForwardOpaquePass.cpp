@@ -392,7 +392,8 @@ namespace Axle::Passes {
         }
         if (shaderSource.empty() || shaderSource.find("cbuffer CascadeReceiver") == std::string::npos ||
             shaderSource.find("AXLE_FORWARD_LOCAL_SHADOWS") == std::string::npos ||
-            shaderSource.find("VSMainSkinned") == std::string::npos) {
+            shaderSource.find("VSMainSkinned") == std::string::npos ||
+            shaderSource.find("AxleApplyLODDither") == std::string::npos) {
             shaderSource = kNativeForwardSource;
             shaderPath = std::filesystem::path("ForwardPBR.hlsl");
         }

@@ -46,6 +46,8 @@ cbuffer ObjectConstants : register(b0, space0) {
 Texture2D u_AlbedoMap : register(t0, space1);
 SamplerState u_Sampler : register(s0, space0);
 
+#include "LODDitherCommon.hlsli"
+
 #ifdef AXLE_SKINNED_VERTEX
 #define AXLE_SKIN_CONSTANTS_REGISTER b1
 #include "SkinningCommon.hlsli"
@@ -124,6 +126,7 @@ VSOutput VSMainParticleMesh(VSInput input, uint instanceID : SV_InstanceID) {
 // Pixel Shader: Apply alpha-cutout discard when enabled, then emit picking slot
 // -----------------------------------------------------------------------------
 uint PSMain(VSOutput input) : SV_Target0 {
+    AxleApplyLODDither(input.Position.xy, u_Reserved);
     if ((u_Flags & 1u) != 0u) {
         float2 uv = ((u_Flags & 4u) != 0u)
             ? (input.TexCoord * u_UVScaleOffset.xy + u_UVScaleOffset.zw)

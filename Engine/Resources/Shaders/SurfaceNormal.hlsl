@@ -58,6 +58,8 @@ Texture2D u_DetailNormalMap : register(t11, space1);
 Texture2D u_DetailMaskMap   : register(t12, space1);
 SamplerState u_Sampler      : register(s0);
 
+#include "LODDitherCommon.hlsli"
+
 struct PSInput {
     float4 PositionCS  : SV_Position;
     float3 WorldPos    : POSITION;
@@ -77,6 +79,8 @@ float3 DecodeMaterialNormal(float2 rg, float strength) {
 }
 
 float4 PSMain(PSInput input) : SV_Target0 {
+    AxleApplyLODDither(input.PositionCS.xy, u_MaterialReserved[0]);
+
     // 1. Cutout alpha test (SurfaceType == 1): discard fragment if alpha < cutoff
     int surfaceType = (int)(u_SurfaceType + 0.5);
     float alphaCutoff = saturate(u_AlphaCutoff);

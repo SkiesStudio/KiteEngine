@@ -1743,6 +1743,7 @@ namespace Axle {
             pickSnapshot.SceneLifetimeEpoch = world.SceneLifetimeEpoch;
             m_LastPresentedPickWorld = std::move(pickSnapshot);
             m_LastPresentedPickCamera = camera;
+            m_LastPresentedPickLODs = viewCtx.CaptureLODPickSnapshot();
             m_LastPresentedPickWidth = width;
             m_LastPresentedPickHeight = height;
             m_LastPresentedPickDeviceEpoch = m_Device ? m_Device->GetEpoch() : 0ull;

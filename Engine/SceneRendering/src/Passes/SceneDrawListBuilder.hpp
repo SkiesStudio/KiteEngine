@@ -296,7 +296,8 @@ namespace Axle::Passes {
                                              bool refractionReady,
                                              const BuiltinMaterialBindContext& ctx,
                                              const RHI::RHIObjectPushConstants* cutoutParams = nullptr,
-                                             float subsurfaceObjectKey = 0.0f) const;
+                                             float subsurfaceObjectKey = 0.0f,
+                                             const glm::vec4& lodDitherParams = glm::vec4(0.0f)) const;
 
         bool PrepareQueueResources(RenderGraph& graph,
                                    std::string_view passName,

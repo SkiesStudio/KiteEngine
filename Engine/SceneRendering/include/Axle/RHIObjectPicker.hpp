@@ -22,6 +22,8 @@
 
 namespace Axle {
 
+    struct LODPickSnapshot;
+
     class MaterialTextureCache;
 
     // 128-byte Root Constants for GPU Object ID picking
@@ -81,7 +83,8 @@ namespace Axle {
         void RenderPickingPass(const RenderWorld& world,
                                const PerspectiveCamera& camera,
                                uint32_t width, uint32_t height,
-                               MaterialTextureCache* textures = nullptr);
+                               MaterialTextureCache* textures = nullptr,
+                               const LODPickSnapshot* lodSnapshot = nullptr);
 
         // Read back the entity ID at pixel coordinate (x, y)
         // Returns InvalidEntityID (0xFFFFFFFF) if background, out of bounds, or stale
@@ -97,13 +100,15 @@ namespace Axle {
                       const PerspectiveCamera& camera,
                       uint32_t width, uint32_t height,
                       uint32_t x, uint32_t y,
-                      MaterialTextureCache* textures = nullptr);
+                      MaterialTextureCache* textures = nullptr,
+                      const LODPickSnapshot* lodSnapshot = nullptr);
 
         ObjectPickResult PickDetailed(const RenderWorld& world,
                                       const PerspectiveCamera& camera,
                                       uint32_t width, uint32_t height,
                                       uint32_t x, uint32_t y,
-                                      MaterialTextureCache* textures = nullptr);
+                                      MaterialTextureCache* textures = nullptr,
+                                      const LODPickSnapshot* lodSnapshot = nullptr);
 
         const ObjectPickContext& GetLastPickContext() const { return m_LastContext; }
 

@@ -1719,7 +1719,15 @@ namespace Axle {
             targetWorld = &fallbackWorld;
         }
 
-        const ObjectPickResult pick = m_ObjectPicker->PickDetailed(*targetWorld, camera, width, height, x, y, &m_MaterialTextures);
+        const ObjectPickResult pick = m_ObjectPicker->PickDetailed(
+            *targetWorld,
+            camera,
+            width,
+            height,
+            x,
+            y,
+            &m_MaterialTextures,
+            (targetWorld == &m_LastPresentedPickWorld) ? &m_LastPresentedPickLODs : nullptr);
         if (!pick.Valid || pick.EntityID == RHIObjectPicker::InvalidEntityID) {
             return RHIObjectPicker::InvalidEntityID;
         }

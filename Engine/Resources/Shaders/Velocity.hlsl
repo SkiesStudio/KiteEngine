@@ -52,6 +52,8 @@ cbuffer MaterialConstants : register(b3, space0) {
 Texture2D u_AlbedoMap : register(t0, space1);
 SamplerState u_Sampler : register(s0, space0);
 
+#include "LODDitherCommon.hlsli"
+
 #ifdef AXLE_SKINNED_VERTEX
 #define AXLE_SKIN_CONSTANTS_REGISTER b2
 #include "SkinningCommon.hlsli"
@@ -209,6 +211,8 @@ float SampleSurfaceAlpha(float2 texCoord) {
 }
 
 VelocityOutput PSMesh(MeshVSOutput input) {
+    AxleApplyLODDither(input.PositionCS.xy, u_MaterialReserved[0]);
+
     int surfaceType = (int)(u_MaterialReserved[3].z + 0.5);
     if (surfaceType == 1) {
         float alpha = SampleSurfaceAlpha(input.TexCoord);
@@ -233,18 +237,21 @@ VelocityOutput PSMesh(MeshVSOutput input) {
 // Transparent/Additive surfaces and intense HDR emissives write reactivity into R8_UNORM
 // without overwriting opaque object velocity vectors.
 float4 PSReactive(MeshVSOutput input) : SV_Target0 {
+    AxleApplyLODDither(input.PositionCS.xy, u_MaterialReserved[0]);
+
     int surfaceType = (int)(u_MaterialReserved[3].z + 0.5);
     float alpha = SampleSurfaceAlpha(input.TexCoord);
     if (surfaceType == 1 && alpha < saturate(u_MaterialReserved[3].y)) {
         discard;
     }
+    float ditherReactive = (abs(u_MaterialReserved[0].x) > 0.5) ? 0.55 : 0.0;
     if (surfaceType == 3) {
-        return float4(0.92, 0.0, 0.0, 1.0);
+        return float4(max(0.92, ditherReactive), 0.0, 0.0, 1.0);
     }
     if (surfaceType == 2) {
-        return float4(clamp(max(alpha, 0.65), 0.35, 0.95), 0.0, 0.0, 1.0);
+        return float4(max(clamp(max(alpha, 0.65), 0.35, 0.95), ditherReactive), 0.0, 0.0, 1.0);
     }
     float emissiveStrength = max(u_MaterialReserved[2].z, 0.0);
     float reactive = (emissiveStrength > 1.0) ? clamp((emissiveStrength - 1.0) * 0.25, 0.0, 0.90) : 0.0;
-    return float4(reactive, 0.0, 0.0, 1.0);
+    return float4(max(reactive, ditherReactive), 0.0, 0.0, 1.0);
 }

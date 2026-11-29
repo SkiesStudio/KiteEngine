@@ -3,6 +3,7 @@
 #include "Occlusion.hlsli"
 #define AXLE_FROXEL_CONSTANTS_REGISTER b7
 #include "FroxelFogCommon.hlsli"
+#include "LODDitherCommon.hlsli"
 // =============================================================================
 // ForwardPBR.hlsl - Unified D3D12 (DXIL) & Vulkan 1.3 (SPIR-V) PBR Forward+ Pipeline
 // Standardized HLSL 2021 Codebase for AxleEngine Multi-Backend 3D Viewport Renderer
@@ -369,6 +370,10 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
         float2 coatMap=u_ClearcoatMap.Sample(u_Sampler,coatUV).rg;
         coatAnisotropy.x*=saturate(coatMap.r);
         coatAnisotropy.y*=1.0-saturate(coatMap.g); // Godot-compatible green glossiness.
+    }
+
+    if (!ddgiCapture) {
+        AxleApplyLODDither(input.PositionCS.xy, u_MaterialReserved[0]);
     }
 
     // Cutout alpha test (SurfaceType == 1): discard fragment if alpha < cutoff

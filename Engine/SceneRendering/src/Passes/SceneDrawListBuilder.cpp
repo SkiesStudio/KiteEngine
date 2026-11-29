@@ -224,6 +224,7 @@ namespace Axle::Passes {
             bool RefractionReady = false;
             float SubsurfaceObjectKey = 0.0f;
             glm::vec4 MaterialExtra{0.0f};
+            glm::vec4 LODDitherParams{0.0f};
             float ColorPrimaryAlpha = 1.0f;
             float ParamsX = 1.0f;
             std::array<uint64_t, static_cast<size_t>(RHITextureSlot::Count)> TextureHandles{};
@@ -235,6 +236,7 @@ namespace Axle::Passes {
                        RefractionReady == o.RefractionReady &&
                        SubsurfaceObjectKey == o.SubsurfaceObjectKey &&
                        std::memcmp(&MaterialExtra, &o.MaterialExtra, sizeof(MaterialExtra)) == 0 &&
+                       std::memcmp(&LODDitherParams, &o.LODDitherParams, sizeof(LODDitherParams)) == 0 &&
                        std::memcmp(&ColorPrimaryAlpha, &o.ColorPrimaryAlpha, sizeof(float)) == 0 &&
                        std::memcmp(&ParamsX, &o.ParamsX, sizeof(float)) == 0 &&
                        TextureHandles == o.TextureHandles &&
@@ -256,6 +258,10 @@ namespace Axle::Passes {
                 mix(std::bit_cast<uint32_t>(k.MaterialExtra.y));
                 mix(std::bit_cast<uint32_t>(k.MaterialExtra.z));
                 mix(std::bit_cast<uint32_t>(k.MaterialExtra.w));
+                mix(std::bit_cast<uint32_t>(k.LODDitherParams.x));
+                mix(std::bit_cast<uint32_t>(k.LODDitherParams.y));
+                mix(std::bit_cast<uint32_t>(k.LODDitherParams.z));
+                mix(std::bit_cast<uint32_t>(k.LODDitherParams.w));
                 mix(std::bit_cast<uint32_t>(k.ColorPrimaryAlpha));
                 mix(std::bit_cast<uint32_t>(k.ParamsX));
                 for (const uint64_t handle : k.TextureHandles) mix(handle);
@@ -351,6 +357,7 @@ namespace Axle::Passes {
             key.RefractionReady = refractionReady;
             key.SubsurfaceObjectKey = item.SubsurfaceObjectKey;
             key.MaterialExtra = item.PushConsts.MaterialExtra;
+            key.LODDitherParams = item.LODDitherParams;
             key.ColorPrimaryAlpha = item.PushConsts.ColorPrimary.a;
             key.ParamsX = item.PushConsts.Params.x;
             for (size_t s = 0; s < key.TextureHandles.size(); ++s) {
@@ -663,6 +670,7 @@ namespace Axle::Passes {
             const glm::vec3 diff = glm::vec3(worldMat[3]) - camPos;
             item.DistanceSq = glm::dot(diff, diff);
 
+            std::optional<LODSelectionResult> staticSelection;
             if (mesh->GetLODCount() > 1u) {
                 const auto& slices = mesh->GetLODSlices();
                 const uint32_t count = static_cast<uint32_t>(std::min<size_t>(slices.size(), kMaxDiscreteLODLevels));
@@ -670,13 +678,13 @@ namespace Axle::Passes {
                 for (uint32_t li = 0u; li < count; ++li) {
                     metrics[li] = { slices[li].IndexCount, slices[li].RelativeError, slices[li].ObjectSpaceError };
                 }
-                const LODSelectionResult sel = viewCtx.EvaluateObjectLOD(
+                staticSelection = viewCtx.EvaluateObjectLOD(
                     meshInst.EntityID, meshInst.StableUUID,
                     mesh->GetBoundingMin(), mesh->GetBoundingMax(), worldMat,
                     std::span<const LODLevelMetrics>(metrics.data(), count),
                     mesh->GetGeometryGeneration(), camera, sceneConstants.Projection,
                     viewW, viewH, deltaTime);
-                item.LODIndex = sel.PrimaryLOD;
+                item.LODIndex = staticSelection->PrimaryLOD;
             }
 
             const bool isTransparent = (item.SurfaceType == Axle::SurfaceType::Transparent ||
@@ -702,10 +710,32 @@ namespace Axle::Passes {
                 continue;
             }
 
+            std::optional<DrawItem> outgoingCompanion;
+            if (staticSelection.has_value() && staticSelection->IsTransitioning && lodPolicy.EnableTemporalDither) {
+                const bool allowComplementaryDither = !item.UseCustomShader &&
+                    (!isTransparent || lodPolicy.BlendedPolicy == BlendedLODTransitionPolicy::ComplementaryScreenDither);
+                if (allowComplementaryDither) {
+                    const float temporalPhase = viewCtx.GetCurrentLODTemporalPhase();
+                    const float seedF = static_cast<float>(staticSelection->TransitionSeed & 255u);
+                    item.LODDitherParams = glm::vec4(1.0f, staticSelection->TransitionProgress, seedF, temporalPhase);
+                    DrawItem companion = item;
+                    companion.LODIndex = staticSelection->OutgoingLOD;
+                    companion.LODDitherParams = glm::vec4(-1.0f, staticSelection->TransitionProgress, seedF, temporalPhase);
+                    outgoingCompanion = std::move(companion);
+                } else {
+                    item.LODIndex = (staticSelection->TransitionProgress >= 0.5f)
+                        ? staticSelection->PrimaryLOD
+                        : staticSelection->OutgoingLOD;
+                    item.LODDitherParams = glm::vec4(0.0f);
+                }
+            }
+
             if (isTransparent) {
                 outList.TransparentQueue.push_back(std::move(item));
+                if (outgoingCompanion) outList.TransparentQueue.push_back(std::move(*outgoingCompanion));
             } else {
                 outList.OpaqueQueue.push_back(std::move(item));
+                if (outgoingCompanion) outList.OpaqueQueue.push_back(std::move(*outgoingCompanion));
             }
         }
 
@@ -713,15 +743,25 @@ namespace Axle::Passes {
             const auto& skin = world.Skins[skinIdx];
             if (!skin.Visible) continue;
             std::shared_ptr<const RHI::RHISkinnedMeshView> skinnedMesh = skin.NativeView;
+            std::shared_ptr<const RHI::RHISkinnedMeshView> outgoingSkinnedMesh;
             uint32_t skinLODIndex = skin.SelectedLOD;
+            std::optional<LODSelectionResult> skinSelection;
             if (!skin.LockSelectedLOD && skin.LODEntries.size() > 1u &&
                 skinning && skinIdx < skinning->LODSelections.size()) {
-                const uint32_t chosenLOD = skinning->LODSelections[skinIdx].PrimaryLOD;
+                skinSelection = skinning->LODSelections[skinIdx];
+                const uint32_t chosenLOD = skinSelection->PrimaryLOD;
                 if (chosenLOD < skin.LODEntries.size() &&
                     skin.LODEntries[chosenLOD].NativeView &&
                     skin.LODEntries[chosenLOD].NativeView->IsValid()) {
                     skinnedMesh = skin.LODEntries[chosenLOD].NativeView;
                     skinLODIndex = chosenLOD;
+                }
+                if (skinSelection->IsTransitioning && lodPolicy.EnableTemporalDither &&
+                    skinSelection->OutgoingLOD < skin.LODEntries.size()) {
+                    const auto& outView = skin.LODEntries[skinSelection->OutgoingLOD].NativeView;
+                    if (outView && outView->IsValid()) {
+                        outgoingSkinnedMesh = outView;
+                    }
                 }
             }
             if (!skinnedMesh || !skinnedMesh->IsValid()) continue;
@@ -813,10 +853,36 @@ namespace Axle::Passes {
                     continue;
                 }
 
+                std::optional<DrawItem> outgoingCompanion;
+                if (skinSelection.has_value() && skinSelection->IsTransitioning && lodPolicy.EnableTemporalDither &&
+                    outgoingSkinnedMesh && outgoingSkinnedMesh->IsValid()) {
+                    const bool allowComplementaryDither = !item.UseCustomShader &&
+                        (!isTransparent || lodPolicy.BlendedPolicy == BlendedLODTransitionPolicy::ComplementaryScreenDither);
+                    if (allowComplementaryDither) {
+                        const float temporalPhase = viewCtx.GetCurrentLODTemporalPhase();
+                        const float seedF = static_cast<float>(skinSelection->TransitionSeed & 255u);
+                        item.LODDitherParams = glm::vec4(1.0f, skinSelection->TransitionProgress, seedF, temporalPhase);
+                        DrawItem companion = item;
+                        companion.SkinnedMesh = outgoingSkinnedMesh;
+                        companion.LODIndex = skinSelection->OutgoingLOD;
+                        const size_t outSubCount = std::max<size_t>(1, outgoingSkinnedMesh->GetSubmeshCount());
+                        companion.SubmeshIndex = static_cast<uint32_t>(std::min(subIdx, outSubCount - 1u));
+                        companion.LODDitherParams = glm::vec4(-1.0f, skinSelection->TransitionProgress, seedF, temporalPhase);
+                        outgoingCompanion = std::move(companion);
+                    } else if (skinSelection->TransitionProgress < 0.5f) {
+                        item.SkinnedMesh = outgoingSkinnedMesh;
+                        item.LODIndex = skinSelection->OutgoingLOD;
+                        const size_t outSubCount = std::max<size_t>(1, outgoingSkinnedMesh->GetSubmeshCount());
+                        item.SubmeshIndex = static_cast<uint32_t>(std::min(subIdx, outSubCount - 1u));
+                    }
+                }
+
                 if (isTransparent) {
                     outList.TransparentQueue.push_back(std::move(item));
+                    if (outgoingCompanion) outList.TransparentQueue.push_back(std::move(*outgoingCompanion));
                 } else {
                     outList.OpaqueQueue.push_back(std::move(item));
+                    if (outgoingCompanion) outList.OpaqueQueue.push_back(std::move(*outgoingCompanion));
                 }
             }
         }
@@ -912,13 +978,15 @@ namespace Axle::Passes {
                                                              bool refractionReady,
                                                              const BuiltinMaterialBindContext& ctx,
                                                              const RHIObjectPushConstants* cutoutParams,
-                                                             float subsurfaceObjectKey) const {
+                                                             float subsurfaceObjectKey,
+                                                             const glm::vec4& lodDitherParams) const {
         if (!ctx.ForwardDescriptorPool || !ctx.MaterialTextures ||
             !ctx.IrradianceSRV || !ctx.PrefilterSRV || !ctx.BrdfLUTSRV ||
             !ctx.CascadeShadowSRV || !ctx.LocalShadowSRV) {
             return false;
         }
         RHIMaterialConstants materialData = surface.ToMaterialConstants();
+        materialData.Reserved[0] = lodDitherParams;
         const float emissiveStrength =
             glm::max(surface.EmissionColor.r, std::max(surface.EmissionColor.g, surface.EmissionColor.b)) *
             surface.EmissionIntensity;
@@ -934,7 +1002,8 @@ namespace Axle::Passes {
         materialData.Reserved[2].w = subsurfaceObjectKey;
         resource.IsReactive = (surface.Surface == SurfaceType::Transparent ||
                                surface.Surface == SurfaceType::Additive ||
-                               emissiveStrength > 1.0f);
+                               emissiveStrength > 1.0f ||
+                               std::abs(lodDitherParams.x) > 0.5f);
 
         std::vector<nri::Descriptor*> srvs(kForwardTextureCount);
         uint32_t effectiveFlags = materialData.Flags.x;
@@ -1255,7 +1324,7 @@ namespace Axle::Passes {
             }
             item.DrawResourceIndex = static_cast<uint32_t>(m_MaterialDrawCursor);
             auto& resource = *materialDraws[m_MaterialDrawCursor++];
-            if (!PopulateBuiltinMaterialResource(item.Surface, resource, refractionReady, builtinCtx, &item.PushConsts, item.SubsurfaceObjectKey)) {
+            if (!PopulateBuiltinMaterialResource(item.Surface, resource, refractionReady, builtinCtx, &item.PushConsts, item.SubsurfaceObjectKey, item.LODDitherParams)) {
                 if (outError) *outError = "built-in material descriptor update failed";
                 return false;
             }
@@ -1313,6 +1382,7 @@ namespace Axle::Passes {
         auto& ddgiCaptureDraws = ActiveDDGICaptureDraws();
         auto appendDraws = [&](std::span<DrawItem> source, bool allowPreparedMaterial) -> bool {
             for (auto& item : source) {
+                if (item.LODDitherParams.x < -0.5f) continue;
                 if (item.IsSkinned) {
                     if (!item.SkinnedMesh || !item.SkinnedMesh->IsValid()) continue;
                 } else if (!item.Mesh || !item.Mesh->IsValid()) {

@@ -15,6 +15,7 @@
 #include <Axle/PerspectiveCamera.hpp>
 #include <Axle/SceneRenderer.hpp>
 #include <Axle/RenderWorld.hpp>
+#include <Axle/ViewContext.hpp>
 #include <Axle/RHICascadedShadows.hpp>
 #include <Axle/RHIEnvironment.hpp>
 #include <Axle/RHILocalShadows.hpp>
@@ -627,6 +628,7 @@ namespace Axle {
 
         RenderWorld m_LastPresentedPickWorld;
         PerspectiveCamera m_LastPresentedPickCamera;
+        LODPickSnapshot m_LastPresentedPickLODs;
         uint32_t m_LastPresentedPickWidth = 0;
         uint32_t m_LastPresentedPickHeight = 0;
         uint64_t m_LastPresentedPickDeviceEpoch = 0;

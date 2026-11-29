@@ -116,6 +116,9 @@ namespace Axle::Passes {
         RHI::RHIShaderCompileDesc desc;
         desc.Source = source;
         desc.SourcePath = PathToUtf8(sourcePath);
+        if (sourcePath.has_parent_path()) {
+            desc.IncludeDirs = { PathToUtf8(sourcePath.parent_path()) };
+        }
         desc.EntryPoint = std::string(entryPoint);
         desc.Stage = stage;
         desc.HLSLVersion = "2021";

@@ -2019,6 +2019,23 @@ list(APPEND AXLE_TEST_TARGETS AxleLODSelectionTests)
 add_test(NAME LODSelectionUnitTests COMMAND $<TARGET_FILE:AxleLODSelectionTests>)
 set_tests_properties(LODSelectionUnitTests PROPERTIES LABELS "renderer;lod;cpu;m23" TIMEOUT 60)
 
+add_executable(AxleLODRenderingGPUTests EXCLUDE_FROM_ALL src/Test_LODRenderingGPU.cpp)
+target_link_libraries(AxleLODRenderingGPUTests PRIVATE
+    Axle::SceneRendering Axle::Scene Axle::Renderer Axle::Asset Axle::Animation Axle::Cooker Axle::RHI Axle::Core)
+if(WIN32)
+    add_custom_command(TARGET AxleLODRenderingGPUTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleLODRenderingGPUTests>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleLODRenderingGPUTests>/dxil.dll")
+endif()
+if(MSVC)
+    target_compile_options(AxleLODRenderingGPUTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleLODRenderingGPUTests)
+foreach(backend dx12 vulkan)
+    add_test(NAME LODRenderingGPU_${backend} COMMAND $<TARGET_FILE:AxleLODRenderingGPUTests> ${backend})
+    set_tests_properties(LODRenderingGPU_${backend} PROPERTIES LABELS "renderer;lod;gpu;m23;${backend}" RUN_SERIAL TRUE TIMEOUT 120)
+endforeach()
+
 list(REMOVE_DUPLICATES AXLE_TEST_TARGETS)
 add_custom_target(AxleAllTests DEPENDS ${AXLE_TEST_TARGETS} AxleRHIFoundationTests AxleRHIResourceTests AxleRHIResourceViewTests AxleRHIErrorTests AxleRHIIndirectTests AxleRenderServiceTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleArchitectureStressTests)
 

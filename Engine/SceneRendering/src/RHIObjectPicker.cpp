@@ -1,7 +1,9 @@
 #include <Axle/RHIObjectPicker.hpp>
 #include <Axle/MaterialTextureCache.hpp>
+#include <Axle/LODSelection.hpp>
 #include <Axle/RenderContracts.hpp>
 #include <Axle/ResolvedSurface.hpp>
+#include <Axle/ViewContext.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Path.hpp>
@@ -45,6 +47,7 @@ namespace {
         glm::mat4 WorldTransform{ 1.0f };
         std::shared_ptr<const RHI::RHIMeshView> Mesh;
         std::shared_ptr<const RHI::RHISkinnedMeshView> SkinnedMesh;
+        uint32_t LODIndex = 0;
         uint32_t SubmeshIndex = 0;
         uint32_t SkinDrawCBOffset = 0;
         uint32_t VFXDrawCBOffset = 0;
@@ -55,6 +58,7 @@ namespace {
         float BaseAlpha = 1.0f;
         glm::vec4 UVScaleOffset{ 1.0f, 1.0f, 0.0f, 0.0f };
         glm::vec4 TileOffset{ 1.0f, 0.0f, 0.0f, 0.0f };
+        glm::vec4 LODDitherParams{ 0.0f };
         nri::DescriptorSet* AlbedoSet = nullptr;
         bool IsSkinned = false;
         bool IsParticleMesh = false;
@@ -229,6 +233,9 @@ namespace {
         vsDesc.ShaderModel = "6_0";
         vsDesc.Format = format;
         vsDesc.Optimization = true;
+        if (shaderPath.has_parent_path()) {
+            vsDesc.IncludeDirs = { PathToUtf8(shaderPath.parent_path()) };
+        }
 
         auto vsRes = compiler.Compile(vsDesc);
         if (!vsRes.Success) {
@@ -458,9 +465,10 @@ namespace {
     }
 
     void RHIObjectPicker::RenderPickingPass(const RenderWorld& world,
-                                           const PerspectiveCamera& camera,
-                                           uint32_t width, uint32_t height,
-                                           MaterialTextureCache* textures) {
+                                            const PerspectiveCamera& camera,
+                                            uint32_t width, uint32_t height,
+                                            MaterialTextureCache* textures,
+                                            const LODPickSnapshot* lodSnapshot) {
         m_HasRendered = false;
         m_LastPickEntries.clear();
         m_LastContext = {};
@@ -569,19 +577,69 @@ namespace {
         std::vector<PickDrawCmd> drawCommands;
         drawCommands.reserve(world.Meshes.size() + world.Skins.size() * 2u);
 
+        const LODSelectionPolicy defaultLODPolicy{};
+        const glm::mat4 cameraView = camera.GetViewMatrix();
+        const glm::mat4 cameraProjZO = camera.GetProjectionMatrixZO();
+        const float cameraNearClip = camera.GetNearClip();
+
         for (const auto& meshInst : world.Meshes) {
             if (!meshInst.NativeView || !meshInst.NativeView->IsValid()) continue;
             m_LastPickEntries.push_back({ meshInst.EntityID, meshInst.StableUUID });
             const uint32_t pickSlot = static_cast<uint32_t>(m_LastPickEntries.size());
 
+            uint32_t primaryLOD = 0u;
+            std::optional<uint32_t> outgoingLOD;
+            glm::vec4 incomingDither(0.0f);
+            glm::vec4 outgoingDither(0.0f);
+            const uint32_t lodCount = meshInst.NativeView->GetLODCount();
+            if (lodCount > 1u) {
+                if (lodSnapshot) {
+                    const TemporalObjectKey objKey = MakeTemporalObjectKey(meshInst.EntityID, meshInst.StableUUID);
+                    if (const auto it = lodSnapshot->Objects.find(objKey); it != lodSnapshot->Objects.end()) {
+                        const LODSelectionResult& sel = it->second;
+                        primaryLOD = std::min(sel.PrimaryLOD, lodCount - 1u);
+                        if (sel.IsTransitioning && lodSnapshot->TemporalDitherEnabled && sel.OutgoingLOD < lodCount) {
+                            outgoingLOD = sel.OutgoingLOD;
+                            const float seedF = static_cast<float>(sel.TransitionSeed & 255u);
+                            incomingDither = glm::vec4(1.0f, sel.TransitionProgress, seedF, lodSnapshot->TemporalPhase);
+                            outgoingDither = glm::vec4(-1.0f, sel.TransitionProgress, seedF, lodSnapshot->TemporalPhase);
+                        }
+                    }
+                } else {
+                    const auto& slices = meshInst.NativeView->GetLODSlices();
+                    const uint32_t count = static_cast<uint32_t>(std::min<size_t>(slices.size(), kMaxDiscreteLODLevels));
+                    std::array<LODLevelMetrics, kMaxDiscreteLODLevels> metrics{};
+                    for (uint32_t li = 0u; li < count; ++li) {
+                        metrics[li] = { slices[li].IndexCount, slices[li].RelativeError, slices[li].ObjectSpaceError };
+                    }
+                    const ConservativeWorldSphere sphere = ComputeConservativeWorldSphere(
+                        meshInst.NativeView->GetBoundingMin(), meshInst.NativeView->GetBoundingMax(), meshInst.WorldTransform);
+                    const LODCoverageMetrics coverage = ComputeProjectedLODCoverage(
+                        sphere, cameraView, cameraProjZO, cameraNearClip, width, height, defaultLODPolicy);
+                    primaryLOD = SelectLODTargetWithHysteresis(
+                        coverage, sphere, std::span<const LODLevelMetrics>(metrics.data(), count),
+                        cameraProjZO, height, std::nullopt, defaultLODPolicy);
+                }
+            }
+
             PickDrawCmd cmd;
             cmd.PickSlot = pickSlot;
             cmd.WorldTransform = meshInst.WorldTransform;
             cmd.Mesh = meshInst.NativeView;
+            cmd.LODIndex = primaryLOD;
+            cmd.LODDitherParams = incomingDither;
             cmd.IsSkinned = false;
             resolveMaterialPickState(meshInst.Material, cmd.CullIdx, cmd.Flags, cmd.AlphaCutoff, cmd.BaseAlpha,
                                      cmd.UVScaleOffset, cmd.TileOffset, cmd.AlbedoSet);
-            drawCommands.push_back(std::move(cmd));
+            if (outgoingLOD.has_value()) {
+                PickDrawCmd companion = cmd;
+                companion.LODIndex = *outgoingLOD;
+                companion.LODDitherParams = outgoingDither;
+                drawCommands.push_back(std::move(cmd));
+                drawCommands.push_back(std::move(companion));
+            } else {
+                drawCommands.push_back(std::move(cmd));
+            }
             ++m_LastRenderedEntityCount;
         }
 
@@ -616,26 +674,85 @@ namespace {
                 ++m_LastRenderedEntityCount;
                 hasSkinnedDraws = true;
 
-                const size_t submeshCount = std::max<size_t>(1, skin.NativeView->GetSubmeshCount());
+                std::shared_ptr<const RHI::RHISkinnedMeshView> primarySkinView = skin.NativeView;
+                std::shared_ptr<const RHI::RHISkinnedMeshView> outgoingSkinView;
+                glm::vec4 incomingDither(0.0f);
+                glm::vec4 outgoingDither(0.0f);
+
+                if (!skin.LockSelectedLOD && skin.LODEntries.size() > 1u) {
+                    if (lodSnapshot) {
+                        const TemporalObjectKey objKey = MakeTemporalObjectKey(skin.EntityID, skin.StableUUID);
+                        if (const auto it = lodSnapshot->Objects.find(objKey); it != lodSnapshot->Objects.end()) {
+                            const LODSelectionResult& sel = it->second;
+                            if (sel.PrimaryLOD < skin.LODEntries.size() &&
+                                skin.LODEntries[sel.PrimaryLOD].NativeView &&
+                                skin.LODEntries[sel.PrimaryLOD].NativeView->IsValid()) {
+                                primarySkinView = skin.LODEntries[sel.PrimaryLOD].NativeView;
+                            }
+                            if (sel.IsTransitioning && lodSnapshot->TemporalDitherEnabled &&
+                                sel.OutgoingLOD < skin.LODEntries.size() &&
+                                skin.LODEntries[sel.OutgoingLOD].NativeView &&
+                                skin.LODEntries[sel.OutgoingLOD].NativeView->IsValid()) {
+                                outgoingSkinView = skin.LODEntries[sel.OutgoingLOD].NativeView;
+                                const float seedF = static_cast<float>(sel.TransitionSeed & 255u);
+                                incomingDither = glm::vec4(1.0f, sel.TransitionProgress, seedF, lodSnapshot->TemporalPhase);
+                                outgoingDither = glm::vec4(-1.0f, sel.TransitionProgress, seedF, lodSnapshot->TemporalPhase);
+                            }
+                        }
+                    } else {
+                        const uint32_t count = static_cast<uint32_t>(std::min<size_t>(skin.LODEntries.size(), kMaxDiscreteLODLevels));
+                        std::array<LODLevelMetrics, kMaxDiscreteLODLevels> metrics{};
+                        for (uint32_t li = 0u; li < count; ++li) {
+                            const auto& entry = skin.LODEntries[li];
+                            metrics[li] = {
+                                (entry.NativeView && entry.NativeView->IsValid()) ? entry.NativeView->GetIndexCount() : 0u,
+                                entry.RelativeError,
+                                entry.ObjectSpaceError
+                            };
+                        }
+                        const ConservativeWorldSphere sphere = ComputeConservativeWorldSphere(
+                            primarySkinView->GetBoundingMin(), primarySkinView->GetBoundingMax(), skin.WorldTransform);
+                        const LODCoverageMetrics coverage = ComputeProjectedLODCoverage(
+                            sphere, cameraView, cameraProjZO, cameraNearClip, width, height, defaultLODPolicy);
+                        const uint32_t selectedLOD = SelectLODTargetWithHysteresis(
+                            coverage, sphere, std::span<const LODLevelMetrics>(metrics.data(), count),
+                            cameraProjZO, height, std::nullopt, defaultLODPolicy);
+                        if (selectedLOD < skin.LODEntries.size() &&
+                            skin.LODEntries[selectedLOD].NativeView &&
+                            skin.LODEntries[selectedLOD].NativeView->IsValid()) {
+                            primarySkinView = skin.LODEntries[selectedLOD].NativeView;
+                        }
+                    }
+                }
+
                 RenderMaterialData fallbackMat{};
                 if (!skin.SubmeshMaterials.empty()) fallbackMat = skin.SubmeshMaterials[0];
                 else fallbackMat.AlbedoColor = skin.Color;
 
-                for (size_t subIdx = 0; subIdx < submeshCount; ++subIdx) {
-                    const RenderMaterialData& subMat = (subIdx < skin.SubmeshMaterials.size())
-                        ? skin.SubmeshMaterials[subIdx]
-                        : fallbackMat;
+                auto emitSkinView = [&](const std::shared_ptr<const RHI::RHISkinnedMeshView>& viewPtr, const glm::vec4& ditherParams) {
+                    if (!viewPtr || !viewPtr->IsValid()) return;
+                    const size_t submeshCount = std::max<size_t>(1, viewPtr->GetSubmeshCount());
+                    for (size_t subIdx = 0; subIdx < submeshCount; ++subIdx) {
+                        const RenderMaterialData& subMat = (subIdx < skin.SubmeshMaterials.size())
+                            ? skin.SubmeshMaterials[subIdx]
+                            : fallbackMat;
 
-                    PickDrawCmd cmd;
-                    cmd.PickSlot = pickSlot;
-                    cmd.WorldTransform = skin.WorldTransform;
-                    cmd.SkinnedMesh = skin.NativeView;
-                    cmd.SubmeshIndex = static_cast<uint32_t>(subIdx);
-                    cmd.SkinDrawCBOffset = alloc.DrawCBOffsetBytes;
-                    cmd.IsSkinned = true;
-                    resolveMaterialPickState(subMat, cmd.CullIdx, cmd.Flags, cmd.AlphaCutoff, cmd.BaseAlpha,
-                                             cmd.UVScaleOffset, cmd.TileOffset, cmd.AlbedoSet);
-                    drawCommands.push_back(std::move(cmd));
+                        PickDrawCmd cmd;
+                        cmd.PickSlot = pickSlot;
+                        cmd.WorldTransform = skin.WorldTransform;
+                        cmd.SkinnedMesh = viewPtr;
+                        cmd.SubmeshIndex = static_cast<uint32_t>(subIdx);
+                        cmd.SkinDrawCBOffset = alloc.DrawCBOffsetBytes;
+                        cmd.LODDitherParams = ditherParams;
+                        cmd.IsSkinned = true;
+                        resolveMaterialPickState(subMat, cmd.CullIdx, cmd.Flags, cmd.AlphaCutoff, cmd.BaseAlpha,
+                                                 cmd.UVScaleOffset, cmd.TileOffset, cmd.AlbedoSet);
+                        drawCommands.push_back(std::move(cmd));
+                    }
+                };
+                emitSkinView(primarySkinView, incomingDither);
+                if (outgoingSkinView) {
+                    emitSkinView(outgoingSkinView, outgoingDither);
                 }
             }
 
@@ -840,6 +957,7 @@ namespace {
             pushConsts.BaseAlpha = cmd.BaseAlpha;
             pushConsts.UVScaleOffset = cmd.UVScaleOffset;
             pushConsts.TileOffset = cmd.TileOffset;
+            pushConsts.Reserved = cmd.LODDitherParams;
             m_CommandBuffer.SetRootConstants(0, &pushConsts, sizeof(pushConsts));
 
             if (cmd.IsSkinned) {
@@ -873,7 +991,7 @@ namespace {
                     boundMesh = cmd.Mesh.get();
                     boundSkinnedMesh = nullptr;
                 }
-                cmd.Mesh->Draw(m_CommandBuffer);
+                cmd.Mesh->DrawLOD(m_CommandBuffer, cmd.LODIndex);
                 m_LastDrawCallCount += static_cast<uint32_t>(cmd.Mesh->GetSubmeshCount());
             }
         }
@@ -994,8 +1112,9 @@ namespace {
                                    const PerspectiveCamera& camera,
                                    uint32_t width, uint32_t height,
                                    uint32_t x, uint32_t y,
-                                   MaterialTextureCache* textures) {
-        RenderPickingPass(world, camera, width, height, textures);
+                                   MaterialTextureCache* textures,
+                                   const LODPickSnapshot* lodSnapshot) {
+        RenderPickingPass(world, camera, width, height, textures, lodSnapshot);
         return ReadPixel(x, y);
     }
 
@@ -1003,8 +1122,9 @@ namespace {
                                                    const PerspectiveCamera& camera,
                                                    uint32_t width, uint32_t height,
                                                    uint32_t x, uint32_t y,
-                                                   MaterialTextureCache* textures) {
-        RenderPickingPass(world, camera, width, height, textures);
+                                                   MaterialTextureCache* textures,
+                                                   const LODPickSnapshot* lodSnapshot) {
+        RenderPickingPass(world, camera, width, height, textures, lodSnapshot);
         ObjectPickContext expected{};
         expected.Width = width;
         expected.Height = height;
