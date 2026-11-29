@@ -1,14 +1,18 @@
 #pragma once
 
-#include <Axle/AssetSerializer.hpp>
+#include <Axle/CryptoHash.hpp>
+#include <Axle/SectionedBinaryContainer.hpp>
 #include <glm/glm.hpp>
 
 #include <array>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
 namespace Axle {
+
+    struct AxleMeshSource;
 
     uint32_t GetMeshOptimizerVersion();
     const char* GetMeshOptimizerPinTag();
@@ -103,6 +107,23 @@ namespace Axle {
                                               const StaticMeshLODProfile& profile = {},
                                               const std::vector<StaticMeshMaterialRange>& materialRanges = {},
                                               const std::vector<uint8_t>& lockedVertexMask = {});
+
+        static SHA256Digest ComputeProfileHash(const StaticMeshLODProfile& profile);
+
+        static StaticMeshLODChain BuildLOD0FallbackChain(const AxleMeshSource& source,
+                                                         const std::vector<StaticMeshMaterialRange>& materialRanges = {});
+
+        static bool SerializeLODSection(const StaticMeshLODChain& chain,
+                                        std::vector<uint8_t>& outBytes,
+                                        std::string* outError = nullptr);
+
+        static bool DeserializeLODSection(std::span<const uint8_t> bytes,
+                                          StaticMeshLODChain& outChain,
+                                          std::string* outError = nullptr);
+
+        static bool MakeLODSectionInput(const StaticMeshLODChain& chain,
+                                        SectionedBinaryWriter::SectionInput& outSection,
+                                        std::string* outError = nullptr);
     };
 
 } // namespace Axle

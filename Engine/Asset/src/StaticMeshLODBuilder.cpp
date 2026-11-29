@@ -1,9 +1,11 @@
 #include <Axle/StaticMeshLOD.hpp>
+#include <Axle/AssetSerializer.hpp>
 
 #include <meshoptimizer.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <map>
 #include <tuple>
@@ -675,6 +677,305 @@ namespace Axle {
         }
         res.Success = true;
         return res;
+    }
+
+    SHA256Digest StaticMeshLODBuilder::ComputeProfileHash(const StaticMeshLODProfile& profile) {
+        auto floatBits = [](float v) -> uint32_t {
+            uint32_t bits = 0;
+            const float clean = (v == 0.0f) ? 0.0f : v;
+            std::memcpy(&bits, &clean, sizeof(bits));
+            return bits;
+        };
+        SHA256Hasher hasher;
+        hasher.Update("AXLE_STATIC_LOD_PROFILE_V1");
+        hasher.UpdateU32(kStaticMeshLODSchemaVersion);
+        hasher.UpdateU32(GetMeshOptimizerVersion());
+        hasher.UpdateU32(profile.LevelCount);
+        hasher.UpdateU32(profile.MinTriangleCount);
+        for (uint32_t i = 0; i < kStaticMeshMaxLODLevels; ++i) {
+            hasher.UpdateU32(floatBits(profile.TargetRatios[i]));
+            hasher.UpdateU32(floatBits(profile.MaxRelativeErrors[i]));
+        }
+        hasher.UpdateU32(floatBits(profile.NormalAttributeWeight));
+        hasher.UpdateU32(floatBits(profile.UVAttributeWeight));
+        hasher.UpdateU32(profile.LockOpenBorders ? 1u : 0u);
+        hasher.UpdateU32(profile.LockMaterialSeams ? 1u : 0u);
+        hasher.UpdateU32(profile.PreserveMaterialAssignments ? 1u : 0u);
+        hasher.UpdateU32(profile.OptimizeVertexCacheAndFetch ? 1u : 0u);
+        return hasher.Finalize();
+    }
+
+    StaticMeshLODChain StaticMeshLODBuilder::BuildLOD0FallbackChain(
+        const AxleMeshSource& source,
+        const std::vector<StaticMeshMaterialRange>& materialRanges) {
+        StaticMeshLODChain chain;
+        chain.SchemaVersion = kStaticMeshLODSchemaVersion;
+        chain.MeshOptimizerVersion = GetMeshOptimizerVersion();
+
+        if (source.Vertices.empty() || source.Indices.empty() || (source.Indices.size() % 3u) != 0) {
+            return chain;
+        }
+        const uint32_t vertexCount = static_cast<uint32_t>(source.Vertices.size());
+        const uint32_t totalIndexCount = static_cast<uint32_t>(source.Indices.size());
+        if (!source.Normals.empty() && source.Normals.size() != vertexCount) {
+            return chain;
+        }
+        if (!source.UVs.empty() && source.UVs.size() != vertexCount) {
+            return chain;
+        }
+        for (uint32_t idx : source.Indices) {
+            if (idx >= vertexCount) {
+                return chain;
+            }
+        }
+        std::vector<StaticMeshMaterialRange> normRanges;
+        if (!NormalizeAndValidateRanges(materialRanges, totalIndexCount, normRanges, nullptr)) {
+            return chain;
+        }
+
+        chain.SimplifyScale = meshopt_simplifyScale(&source.Vertices[0].x, vertexCount, sizeof(glm::vec3));
+
+        StaticMeshLODLevel lod0;
+        lod0.LevelIndex = 0;
+        lod0.TargetRatio = 1.0f;
+        lod0.TargetTriangleCount = totalIndexCount / 3u;
+        lod0.SourceTriangleCount = lod0.TargetTriangleCount;
+        lod0.RelativeError = 0.0f;
+        lod0.ObjectSpaceError = 0.0f;
+        lod0.StopReason = StaticMeshLODStopReason::BaseLevel;
+        lod0.Positions = source.Vertices;
+        lod0.Normals = source.Normals;
+        lod0.UVs = source.UVs;
+        lod0.Indices = source.Indices;
+        lod0.MaterialRanges = std::move(normRanges);
+        ComputeBounds(lod0.Positions, lod0.BoundsMin, lod0.BoundsMax,
+                      lod0.BoundingSphereCenter, lod0.BoundingSphereRadius);
+
+        if (!ValidateLevel(lod0)) {
+            return StaticMeshLODChain{};
+        }
+        chain.Levels.push_back(std::move(lod0));
+        return chain;
+    }
+
+    namespace {
+        struct LODSectionHeaderV1 {
+            char Magic[4] = { 'L', 'O', 'D', 'S' };
+            uint32_t SchemaVersion = kStaticMeshLODSchemaVersion;
+            uint32_t MeshOptimizerVersion = 0;
+            float SimplifyScale = 0.0f;
+            uint32_t LevelCount = 0;
+            uint32_t Flags = 0;
+        };
+        static_assert(sizeof(LODSectionHeaderV1) == 24, "LODSectionHeaderV1 must be 24 bytes");
+
+        struct LODLevelRecordV1 {
+            uint32_t LevelIndex = 0;
+            float TargetRatio = 1.0f;
+            uint32_t TargetTriangleCount = 0;
+            uint32_t SourceTriangleCount = 0;
+            float RelativeError = 0.0f;
+            float ObjectSpaceError = 0.0f;
+            uint32_t StopReason = 0;
+            float BoundsMin[3]{};
+            float BoundsMax[3]{};
+            float BoundingSphereCenter[3]{};
+            float BoundingSphereRadius = 0.0f;
+            uint32_t VertexCount = 0;
+            uint32_t NormalCount = 0;
+            uint32_t UVCount = 0;
+            uint32_t IndexCount = 0;
+            uint32_t MaterialRangeCount = 0;
+        };
+        static_assert(sizeof(LODLevelRecordV1) == 88, "LODLevelRecordV1 must be 88 bytes");
+    } // namespace
+
+    bool StaticMeshLODBuilder::SerializeLODSection(const StaticMeshLODChain& chain,
+                                                   std::vector<uint8_t>& outBytes,
+                                                   std::string* outError) {
+        outBytes.clear();
+        if (!ValidateChain(chain, outError)) {
+            return false;
+        }
+
+        auto appendBytes = [&](const void* src, size_t byteCount) {
+            if (byteCount == 0) return;
+            const auto* p = static_cast<const uint8_t*>(src);
+            outBytes.insert(outBytes.end(), p, p + byteCount);
+        };
+        auto appendStruct = [&](const auto& v) {
+            appendBytes(&v, sizeof(v));
+        };
+
+        LODSectionHeaderV1 hdr{};
+        hdr.SchemaVersion = chain.SchemaVersion;
+        hdr.MeshOptimizerVersion = chain.MeshOptimizerVersion;
+        hdr.SimplifyScale = chain.SimplifyScale;
+        hdr.LevelCount = static_cast<uint32_t>(chain.Levels.size());
+        hdr.Flags = 0u;
+        appendStruct(hdr);
+
+        for (const auto& lvl : chain.Levels) {
+            LODLevelRecordV1 rec{};
+            rec.LevelIndex = lvl.LevelIndex;
+            rec.TargetRatio = lvl.TargetRatio;
+            rec.TargetTriangleCount = lvl.TargetTriangleCount;
+            rec.SourceTriangleCount = lvl.SourceTriangleCount;
+            rec.RelativeError = lvl.RelativeError;
+            rec.ObjectSpaceError = lvl.ObjectSpaceError;
+            rec.StopReason = static_cast<uint32_t>(lvl.StopReason);
+            rec.BoundsMin[0] = lvl.BoundsMin.x; rec.BoundsMin[1] = lvl.BoundsMin.y; rec.BoundsMin[2] = lvl.BoundsMin.z;
+            rec.BoundsMax[0] = lvl.BoundsMax.x; rec.BoundsMax[1] = lvl.BoundsMax.y; rec.BoundsMax[2] = lvl.BoundsMax.z;
+            rec.BoundingSphereCenter[0] = lvl.BoundingSphereCenter.x;
+            rec.BoundingSphereCenter[1] = lvl.BoundingSphereCenter.y;
+            rec.BoundingSphereCenter[2] = lvl.BoundingSphereCenter.z;
+            rec.BoundingSphereRadius = lvl.BoundingSphereRadius;
+            rec.VertexCount = static_cast<uint32_t>(lvl.Positions.size());
+            rec.NormalCount = static_cast<uint32_t>(lvl.Normals.size());
+            rec.UVCount = static_cast<uint32_t>(lvl.UVs.size());
+            rec.IndexCount = static_cast<uint32_t>(lvl.Indices.size());
+            rec.MaterialRangeCount = static_cast<uint32_t>(lvl.MaterialRanges.size());
+            appendStruct(rec);
+
+            appendBytes(lvl.Positions.data(), lvl.Positions.size() * sizeof(glm::vec3));
+            appendBytes(lvl.Normals.data(), lvl.Normals.size() * sizeof(glm::vec3));
+            appendBytes(lvl.UVs.data(), lvl.UVs.size() * sizeof(glm::vec2));
+            appendBytes(lvl.Indices.data(), lvl.Indices.size() * sizeof(uint32_t));
+            appendBytes(lvl.MaterialRanges.data(), lvl.MaterialRanges.size() * sizeof(StaticMeshMaterialRange));
+        }
+
+        return true;
+    }
+
+    bool StaticMeshLODBuilder::DeserializeLODSection(std::span<const uint8_t> bytes,
+                                                     StaticMeshLODChain& outChain,
+                                                     std::string* outError) {
+        outChain = {};
+        auto fail = [&](std::string msg) {
+            outChain = {};
+            if (outError) *outError = std::move(msg);
+            return false;
+        };
+
+        const uint8_t* ptr = bytes.data();
+        size_t remaining = bytes.size();
+
+        auto readBytes = [&](void* dst, size_t n) -> bool {
+            if (n > remaining) return false;
+            if (n > 0) std::memcpy(dst, ptr, n);
+            ptr += n;
+            remaining -= n;
+            return true;
+        };
+
+        LODSectionHeaderV1 hdr{};
+        if (!readBytes(&hdr, sizeof(hdr))) {
+            return fail("LODS section smaller than 24-byte header");
+        }
+        if (std::memcmp(hdr.Magic, "LODS", 4) != 0) {
+            return fail("LODS section magic mismatch");
+        }
+        if (hdr.SchemaVersion != kStaticMeshLODSchemaVersion) {
+            return fail("LODS section schema version mismatch");
+        }
+        if (hdr.MeshOptimizerVersion != GetMeshOptimizerVersion()) {
+            return fail("LODS section meshoptimizer version mismatch");
+        }
+        if (!std::isfinite(hdr.SimplifyScale) || hdr.SimplifyScale < 0.0f) {
+            return fail("LODS section SimplifyScale invalid");
+        }
+        if (hdr.LevelCount == 0 || hdr.LevelCount > kStaticMeshMaxLODLevels) {
+            return fail("LODS section level count out of range");
+        }
+        if (hdr.Flags != 0u) {
+            return fail("LODS section unsupported flags");
+        }
+
+        outChain.SchemaVersion = hdr.SchemaVersion;
+        outChain.MeshOptimizerVersion = hdr.MeshOptimizerVersion;
+        outChain.SimplifyScale = hdr.SimplifyScale;
+        outChain.Levels.reserve(hdr.LevelCount);
+
+        for (uint32_t i = 0; i < hdr.LevelCount; ++i) {
+            LODLevelRecordV1 rec{};
+            if (!readBytes(&rec, sizeof(rec))) {
+                return fail("LODS section truncated level header");
+            }
+            if (rec.LevelIndex != i || rec.StopReason > static_cast<uint32_t>(StaticMeshLODStopReason::DegenerateInput)) {
+                return fail("LODS level index or stop reason invalid");
+            }
+            if (rec.VertexCount == 0 || rec.IndexCount == 0 || (rec.IndexCount % 3u) != 0 ||
+                rec.MaterialRangeCount == 0 ||
+                (rec.NormalCount != 0 && rec.NormalCount != rec.VertexCount) ||
+                (rec.UVCount != 0 && rec.UVCount != rec.VertexCount)) {
+                return fail("LODS level array counts invalid");
+            }
+
+            auto checkedMul = [](uint32_t count, size_t elemSize, size_t& outBytes) -> bool {
+                if (static_cast<uint64_t>(count) > std::numeric_limits<size_t>::max() / elemSize) return false;
+                outBytes = static_cast<size_t>(count) * elemSize;
+                return true;
+            };
+            size_t posBytes = 0, normBytes = 0, uvBytes = 0, idxBytes = 0, rangeBytes = 0;
+            if (!checkedMul(rec.VertexCount, sizeof(glm::vec3), posBytes) ||
+                !checkedMul(rec.NormalCount, sizeof(glm::vec3), normBytes) ||
+                !checkedMul(rec.UVCount, sizeof(glm::vec2), uvBytes) ||
+                !checkedMul(rec.IndexCount, sizeof(uint32_t), idxBytes) ||
+                !checkedMul(rec.MaterialRangeCount, sizeof(StaticMeshMaterialRange), rangeBytes)) {
+                return fail("LODS level array byte size overflow");
+            }
+            if (posBytes > remaining ||
+                normBytes > remaining - posBytes ||
+                uvBytes > remaining - posBytes - normBytes ||
+                idxBytes > remaining - posBytes - normBytes - uvBytes ||
+                rangeBytes > remaining - posBytes - normBytes - uvBytes - idxBytes) {
+                return fail("LODS level payload truncated or out of bounds");
+            }
+
+            StaticMeshLODLevel lvl;
+            lvl.LevelIndex = rec.LevelIndex;
+            lvl.TargetRatio = rec.TargetRatio;
+            lvl.TargetTriangleCount = rec.TargetTriangleCount;
+            lvl.SourceTriangleCount = rec.SourceTriangleCount;
+            lvl.RelativeError = rec.RelativeError;
+            lvl.ObjectSpaceError = rec.ObjectSpaceError;
+            lvl.StopReason = static_cast<StaticMeshLODStopReason>(rec.StopReason);
+            lvl.BoundsMin = glm::vec3(rec.BoundsMin[0], rec.BoundsMin[1], rec.BoundsMin[2]);
+            lvl.BoundsMax = glm::vec3(rec.BoundsMax[0], rec.BoundsMax[1], rec.BoundsMax[2]);
+            lvl.BoundingSphereCenter = glm::vec3(rec.BoundingSphereCenter[0], rec.BoundingSphereCenter[1], rec.BoundingSphereCenter[2]);
+            lvl.BoundingSphereRadius = rec.BoundingSphereRadius;
+
+            lvl.Positions.resize(rec.VertexCount);
+            lvl.Normals.resize(rec.NormalCount);
+            lvl.UVs.resize(rec.UVCount);
+            lvl.Indices.resize(rec.IndexCount);
+            lvl.MaterialRanges.resize(rec.MaterialRangeCount);
+
+            if (!readBytes(lvl.Positions.data(), posBytes) ||
+                !readBytes(lvl.Normals.data(), normBytes) ||
+                !readBytes(lvl.UVs.data(), uvBytes) ||
+                !readBytes(lvl.Indices.data(), idxBytes) ||
+                !readBytes(lvl.MaterialRanges.data(), rangeBytes)) {
+                return fail("LODS level payload read failure");
+            }
+
+            outChain.Levels.push_back(std::move(lvl));
+        }
+
+        if (remaining != 0) {
+            return fail("LODS section has trailing unconsumed bytes");
+        }
+        return ValidateChain(outChain, outError);
+    }
+
+    bool StaticMeshLODBuilder::MakeLODSectionInput(const StaticMeshLODChain& chain,
+                                                   SectionedBinaryWriter::SectionInput& outSection,
+                                                   std::string* outError) {
+        outSection = {};
+        std::memcpy(outSection.FourCC, "LODS", 4);
+        outSection.SchemaVersion = kStaticMeshLODSchemaVersion;
+        outSection.Flags = AXDC_SECTION_OPTIONAL_FALLBACK;
+        return SerializeLODSection(chain, outSection.Data, outError);
     }
 
 } // namespace Axle

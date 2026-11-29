@@ -414,6 +414,44 @@ namespace Axle {
         return true;
     }
 
+    bool AssetSerializer::SerializeAxleBinaryWithLODs(
+        const AxleMeshSource& mesh,
+        std::vector<uint8_t>& outBytes,
+        const SHA256Digest& productKey,
+        const StaticMeshLODProfile& lodProfile,
+        bool generateLODs,
+        const std::vector<SectionedBinaryWriter::SectionInput>& extraOptionalSections,
+        StaticMeshLODChain* outBuiltChain) {
+        if (outBuiltChain) {
+            *outBuiltChain = {};
+        }
+
+        std::vector<SectionedBinaryWriter::SectionInput> combined = extraOptionalSections;
+        const bool hasCallerLODS = std::any_of(combined.begin(), combined.end(), [](const auto& s) {
+            return std::memcmp(s.FourCC, "LODS", 4) == 0;
+        });
+
+        if (generateLODs && !hasCallerLODS && !mesh.Vertices.empty() && !mesh.Indices.empty() && (mesh.Indices.size() % 3u) == 0) {
+            StaticMeshLODBuildResult build = StaticMeshLODBuilder::Build(mesh, lodProfile);
+            if (build.Success) {
+                SectionedBinaryWriter::SectionInput lodSec{};
+                std::string secErr;
+                if (StaticMeshLODBuilder::MakeLODSectionInput(build.Chain, lodSec, &secErr)) {
+                    combined.push_back(std::move(lodSec));
+                    if (outBuiltChain) {
+                        *outBuiltChain = std::move(build.Chain);
+                    }
+                } else {
+                    AXLE_WARN("AssetSerializer: Failed encoding LODS section for '{0}': {1}", mesh.Name, secErr);
+                }
+            } else if (!build.ErrorMessage.empty()) {
+                AXLE_WARN("AssetSerializer: LOD generation skipped for '{0}': {1}", mesh.Name, build.ErrorMessage);
+            }
+        }
+
+        return SerializeAxleBinaryToMemory(mesh, outBytes, productKey, combined);
+    }
+
     bool AssetSerializer::DeserializeAxleBinaryFromMemory(
         std::span<const uint8_t> bytes,
         AxleMeshSource& outMesh,
@@ -428,26 +466,6 @@ namespace Axle {
         }
         if (!reader.ValidateMandatorySections(&parseErr)) {
             return false;
-        }
-
-        // Check any optional M23 sections (LODS / MSHL / CDAG) so corrupt or mismatched ones fall back cleanly to BASE.
-        for (const auto& sec : reader.Sections()) {
-            if (std::memcmp(sec.SectionFourCC, "BASE", 4) == 0) continue;
-            if ((sec.SectionFlags & AXDC_SECTION_OPTIONAL_FALLBACK) != 0) {
-                std::span<const uint8_t> optPayload;
-                std::string optDiag;
-                const auto st = reader.ReadSection(
-                    sec.SectionFourCC, AXLEBIN_M23_OPTIONAL_SCHEMA_VERSION, optPayload, &optDiag);
-                if (st != SectionedBinaryReader::SectionReadStatus::Ok) {
-                    const std::string msg = "Optional AXDC section '" +
-                        std::string(sec.SectionFourCC, 4) + "' fallback to BASE LOD0 (" + optDiag + ")";
-                    AXLE_WARN("AssetSerializer: {0}", msg);
-                    if (outDiagnostics) {
-                        outDiagnostics->UsedOptionalFallback = true;
-                        outDiagnostics->Warnings.push_back(msg);
-                    }
-                }
-            }
         }
 
         std::span<const uint8_t> basePayload;
@@ -533,15 +551,62 @@ namespace Axle {
         if (normalBytes) std::memcpy(outMesh.Normals.data(), ptr, normalBytes);
         if (uvBytes) std::memcpy(outMesh.UVs.data(), ptr + normalBytes, uvBytes);
 
+        // Check any optional M23 sections (LODS / MSHL / CDAG) so corrupt or mismatched ones fall back cleanly to BASE LOD0.
+        bool lodDecodedOk = false;
+        for (const auto& sec : reader.Sections()) {
+            if (std::memcmp(sec.SectionFourCC, "BASE", 4) == 0) continue;
+            if ((sec.SectionFlags & AXDC_SECTION_OPTIONAL_FALLBACK) == 0) continue;
+
+            std::span<const uint8_t> optPayload;
+            std::string optDiag;
+            const auto st = reader.ReadSection(
+                sec.SectionFourCC, AXLEBIN_M23_OPTIONAL_SCHEMA_VERSION, optPayload, &optDiag);
+            if (std::memcmp(sec.SectionFourCC, "LODS", 4) == 0) {
+                if (st == SectionedBinaryReader::SectionReadStatus::Ok) {
+                    StaticMeshLODChain decodedChain;
+                    std::string lodErr;
+                    const bool lodOk = StaticMeshLODBuilder::DeserializeLODSection(optPayload, decodedChain, &lodErr);
+                    const bool baseMatch = lodOk &&
+                        !decodedChain.Levels.empty() &&
+                        decodedChain.Levels[0].Positions == outMesh.Vertices &&
+                        decodedChain.Levels[0].Indices == outMesh.Indices &&
+                        decodedChain.Levels[0].Normals == outMesh.Normals &&
+                        decodedChain.Levels[0].UVs == outMesh.UVs;
+                    if (baseMatch) {
+                        outMesh.DerivedLODs = std::move(decodedChain);
+                        lodDecodedOk = true;
+                        continue;
+                    }
+                    optDiag = lodOk ? "LOD0 does not match BASE geometry" : lodErr;
+                }
+            } else if (st == SectionedBinaryReader::SectionReadStatus::Ok) {
+                continue;
+            }
+
+            const std::string msg = "Optional AXDC section '" +
+                std::string(sec.SectionFourCC, 4) + "' fallback to BASE LOD0 (" + optDiag + ")";
+            AXLE_WARN("AssetSerializer: {0}", msg);
+            if (outDiagnostics) {
+                outDiagnostics->UsedOptionalFallback = true;
+                outDiagnostics->Warnings.push_back(msg);
+            }
+        }
+
+        if (!lodDecodedOk) {
+            outMesh.DerivedLODs = StaticMeshLODBuilder::BuildLOD0FallbackChain(outMesh);
+        }
+
         if (outDiagnostics) {
             outDiagnostics->FormatVersion = AXLEBIN_BASE_SCHEMA_VERSION;
+            outDiagnostics->HasDerivedLODs = lodDecodedOk;
+            outDiagnostics->DerivedLODCount = static_cast<uint32_t>(outMesh.DerivedLODs.Levels.size());
         }
         return true;
     }
 
     bool AssetSerializer::SaveToAxleBinary(const std::filesystem::path& binaryPath, const AxleMeshSource& mesh) {
         std::vector<uint8_t> bytes;
-        if (!SerializeAxleBinaryToMemory(mesh, bytes)) {
+        if (!SerializeAxleBinaryWithLODs(mesh, bytes)) {
             return false;
         }
         if (!binaryPath.parent_path().empty()) {
@@ -608,7 +673,17 @@ namespace Axle {
             if (!LoadFromAxleText(axleTextPath, source)) {
                 return result;
             }
-            SaveToAxleBinary(cachePath, source);
+            if (!FileSystem::HasMountedPackage()) {
+                if (SaveToAxleBinary(cachePath, source)) {
+                    AxleMeshSource verified;
+                    if (LoadFromAxleBinary(cachePath, verified)) {
+                        source = std::move(verified);
+                    }
+                }
+            }
+            if (source.DerivedLODs.Levels.empty()) {
+                source.DerivedLODs = StaticMeshLODBuilder::BuildLOD0FallbackChain(source);
+            }
             result.LoadedFromCache = false;
         }
 

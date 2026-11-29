@@ -7,6 +7,7 @@
 #include <Axle/Path.hpp>
 #include <Axle/ProjectCooker.hpp>
 #include <Axle/SectionedBinaryContainer.hpp>
+#include <Axle/StaticMeshLOD.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -153,11 +154,10 @@ namespace {
         const AxleMeshSource mesh = MakeSampleMesh("HeroCube", 2.5f);
         const SHA256Digest key = SHA256Hasher::ComputeString("HeroCubeKey");
 
+        const StaticMeshLODBuildResult lodBuild = StaticMeshLODBuilder::Build(mesh);
+        DC_CHECK(lodBuild.Success, "Built real LODS chain for HeroCube");
         SectionedBinaryWriter::SectionInput lods{};
-        std::memcpy(lods.FourCC, "LODS", 4);
-        lods.SchemaVersion = AssetSerializer::AXLEBIN_M23_OPTIONAL_SCHEMA_VERSION;
-        lods.Flags = AXDC_SECTION_OPTIONAL_FALLBACK;
-        lods.Data = { 0x10, 0x20, 0x30, 0x40, 0x50 };
+        DC_CHECK(StaticMeshLODBuilder::MakeLODSectionInput(lodBuild.Chain, lods), "Encoded real LODS section");
 
         SectionedBinaryWriter::SectionInput mshl{};
         std::memcpy(mshl.FourCC, "MSHL", 4);
@@ -171,7 +171,7 @@ namespace {
         cdagFuture.Flags = AXDC_SECTION_OPTIONAL_FALLBACK;
         cdagFuture.Data = { 0x01, 0x02, 0x03 };
 
-        // 1. Clean M23-ready v3 container
+        // 1. Clean M23-ready v3 container with real LODS payload
         std::vector<uint8_t> cleanBytes;
         DC_CHECK(AssetSerializer::SerializeAxleBinaryToMemory(mesh, cleanBytes, key, { lods, mshl }),
                  "Serialize AXDC v3 with optional M23 sections");
@@ -179,15 +179,49 @@ namespace {
         AxleMeshSource decoded;
         AxleBinaryLoadDiagnostics diag;
         DC_CHECK(AssetSerializer::DeserializeAxleBinaryFromMemory(cleanBytes, decoded, &diag) &&
-                 diag.FormatVersion == 3 && !diag.UsedOptionalFallback && diag.Warnings.empty(),
-                 "Clean AXDC v3 deserializes with zero fallback warnings");
+                 diag.FormatVersion == 3 && !diag.UsedOptionalFallback && diag.Warnings.empty() &&
+                 diag.HasDerivedLODs && diag.DerivedLODCount == 4u && decoded.DerivedLODs.Levels.size() == 4u,
+                 "Clean AXDC v3 deserializes real LODS section with zero fallback warnings");
         DC_CHECK(decoded.Name == mesh.Name && decoded.Vertices == mesh.Vertices &&
                  decoded.Normals == mesh.Normals && decoded.UVs == mesh.UVs && decoded.Indices == mesh.Indices,
                  "Decoded BASE LOD0 geometry matches authored mesh");
 
-        // 2. Corrupt optional MSHL payload -> falls back to BASE LOD0 cleanly with diagnostic warning
+        // 1b. Corrupt LODS CRC32 -> falls back cleanly to BASE LOD0
         SectionedBinaryReader reader;
         DC_CHECK(reader.Parse(cleanBytes, "MESH"), "Parse AXDC MESH");
+        const auto* lodsEntry = reader.FindSection("LODS");
+        DC_CHECK(lodsEntry != nullptr, "LODS section present");
+        auto corruptLodsBytes = cleanBytes;
+        corruptLodsBytes[static_cast<size_t>(lodsEntry->Offset64)] ^= 0xFF;
+
+        AxleBinaryLoadDiagnostics corruptLodsDiag;
+        AxleMeshSource fallbackFromCorruptLods;
+        DC_CHECK(AssetSerializer::DeserializeAxleBinaryFromMemory(corruptLodsBytes, fallbackFromCorruptLods, &corruptLodsDiag) &&
+                 corruptLodsDiag.UsedOptionalFallback && !corruptLodsDiag.HasDerivedLODs &&
+                 corruptLodsDiag.DerivedLODCount == 1u &&
+                 fallbackFromCorruptLods.DerivedLODs.Levels.size() == 1u &&
+                 fallbackFromCorruptLods.DerivedLODs.Levels[0].Positions == mesh.Vertices &&
+                 fallbackFromCorruptLods.DerivedLODs.Levels[0].Indices == mesh.Indices,
+                 "Corrupt optional LODS CRC falls back safely to valid 1-level BASE LOD0");
+
+        // 1c. Valid-CRC malformed LODS inner payload -> falls back cleanly to BASE LOD0
+        SectionedBinaryWriter::SectionInput badLodsInner{};
+        std::memcpy(badLodsInner.FourCC, "LODS", 4);
+        badLodsInner.SchemaVersion = AssetSerializer::AXLEBIN_M23_OPTIONAL_SCHEMA_VERSION;
+        badLodsInner.Flags = AXDC_SECTION_OPTIONAL_FALLBACK;
+        badLodsInner.Data = { 0x10, 0x20, 0x30, 0x40, 0x50 };
+        std::vector<uint8_t> malformedLodsBytes;
+        DC_CHECK(AssetSerializer::SerializeAxleBinaryToMemory(mesh, malformedLodsBytes, key, { badLodsInner }),
+                 "Serialize AXDC v3 with valid-CRC malformed LODS payload");
+        AxleBinaryLoadDiagnostics badInnerDiag;
+        AxleMeshSource fallbackFromMalformed;
+        DC_CHECK(AssetSerializer::DeserializeAxleBinaryFromMemory(malformedLodsBytes, fallbackFromMalformed, &badInnerDiag) &&
+                 badInnerDiag.UsedOptionalFallback && !badInnerDiag.HasDerivedLODs &&
+                 fallbackFromMalformed.DerivedLODs.Levels.size() == 1u &&
+                 fallbackFromMalformed.DerivedLODs.Levels[0].Positions == mesh.Vertices,
+                 "Malformed inner LODS payload falls back safely to valid BASE LOD0");
+
+        // 2. Corrupt optional MSHL payload -> falls back to BASE LOD0 cleanly with diagnostic warning
         const auto* mshlEntry = reader.FindSection("MSHL");
         DC_CHECK(mshlEntry != nullptr, "MSHL section present");
         auto corruptOptBytes = cleanBytes;
@@ -208,7 +242,8 @@ namespace {
         AxleMeshSource fallbackFromMismatch;
         DC_CHECK(AssetSerializer::DeserializeAxleBinaryFromMemory(versionMismatchBytes, fallbackFromMismatch, &mismatchDiag) &&
                  mismatchDiag.UsedOptionalFallback && !mismatchDiag.Warnings.empty() &&
-                 fallbackFromMismatch.Vertices == mesh.Vertices,
+                 fallbackFromMismatch.Vertices == mesh.Vertices &&
+                 fallbackFromMismatch.DerivedLODs.Levels.size() == 1u,
                  "Version-mismatched optional CDAG falls back safely to BASE LOD0 with diagnostic");
 
         // 4. Corrupt mandatory BASE section -> hard fail

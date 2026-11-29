@@ -112,6 +112,8 @@ namespace Axle {
         hasher.UpdateLengthFramed(profile.TextureCompressionPolicy);
         hasher.UpdateU32(static_cast<uint32_t>(profile.CompressionLevel));
         hasher.UpdateU32(profile.RejectOversizedTextures ? 1u : 0u);
+        hasher.UpdateU32(profile.GenerateMeshLODs ? 1u : 0u);
+        hasher.UpdateU32(profile.MaxMeshLODLevels);
         return hasher.Finalize();
     }
 

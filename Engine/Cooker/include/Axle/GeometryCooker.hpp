@@ -1,5 +1,8 @@
 #pragma once
 
+#include <Axle/AssetSerializer.hpp>
+#include <Axle/CryptoHash.hpp>
+#include <Axle/Project.hpp>
 #include <Axle/StaticMeshLOD.hpp>
 
 #include <cstdint>
@@ -31,8 +34,25 @@ namespace Axle {
         static uint32_t GetMeshOptimizerVersion();
         static const char* GetMeshOptimizerPinTag();
 
+        static StaticMeshLODProfile MakeLODProfileForCookProfile(const ProjectCookProfileConfig& profile);
+
+        static SHA256Digest ComputeStaticMeshProductKey(uint64_t canonicalUUID,
+                                                        const std::string& normalizedPath,
+                                                        const SHA256Digest& sourceContentHash,
+                                                        const SHA256Digest& cookProfileHash,
+                                                        const StaticMeshLODProfile& lodProfile,
+                                                        bool generateLODs = true);
+
         static GeometryCookResult BuildStaticMeshLODs(const AxleMeshSource& source,
                                                       const GeometryCookRequest& request = {});
+
+        static bool CookStaticMeshBinary(const AxleMeshSource& source,
+                                         const SHA256Digest& productKey,
+                                         const GeometryCookRequest& request,
+                                         bool generateLODs,
+                                         std::vector<uint8_t>& outBytes,
+                                         std::string& outError,
+                                         StaticMeshLODChain* outChain = nullptr);
     };
 
 } // namespace Axle

@@ -13,6 +13,7 @@
 #include <Axle/DerivedCacheStore.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/FileSystem.hpp>
+#include <Axle/GeometryCooker.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/Path.hpp>
 #include <Axle/Project.hpp>
@@ -730,21 +731,21 @@ namespace Axle {
                         if (!hashOk) {
                             throw std::runtime_error("Failed hashing mesh source: " + PathToUtf8(path));
                         }
-                        DerivedProductKeyInput keyInput;
-                        keyInput.CanonicalAssetUUID = static_cast<uint64_t>(uuid);
-                        keyInput.NormalizedPath = normVirt;
-                        keyInput.SourceContentHash = srcHash;
-                        keyInput.CookProfileHash = profileHash;
-                        keyInput.ProducerTag = "MeshAxleBin";
-                        keyInput.ProducerSchemaVersion = AssetSerializer::AXLEBIN_BASE_SCHEMA_VERSION;
-                        keyInput.ProducerToolVersion = 1;
-                        const SHA256Digest productKey = DerivedCacheStore::ComputeProductKey(keyInput);
+                        const StaticMeshLODProfile lodProfile = GeometryCooker::MakeLODProfileForCookProfile(activeProfile);
+                        const SHA256Digest productKey = GeometryCooker::ComputeStaticMeshProductKey(
+                            static_cast<uint64_t>(uuid), normVirt, srcHash, profileHash,
+                            lodProfile, activeProfile.GenerateMeshLODs);
 
                         auto produceMesh = [&](std::vector<uint8_t>& outBytes, std::string& outErr) -> bool {
                             AxleMeshSource mesh;
+                            GeometryCookRequest geomReq;
+                            geomReq.LODProfile = lodProfile;
                             if (!AssetSerializer::LoadFromAxleText(path, mesh) ||
-                                !AssetSerializer::SerializeAxleBinaryToMemory(mesh, outBytes, productKey)) {
-                                outErr = "Required mesh cannot be baked: " + PathToUtf8(path);
+                                !GeometryCooker::CookStaticMeshBinary(
+                                    mesh, productKey, geomReq, activeProfile.GenerateMeshLODs, outBytes, outErr)) {
+                                if (outErr.empty()) {
+                                    outErr = "Required mesh cannot be baked: " + PathToUtf8(path);
+                                }
                                 return false;
                             }
                             return true;

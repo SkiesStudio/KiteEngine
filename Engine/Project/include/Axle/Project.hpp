@@ -62,6 +62,8 @@ namespace Axle {
         std::string TextureCompressionPolicy = "BCn"; // "BCn" | "Uncompressed"
         int CompressionLevel = 6;                     // LZ4_HC level [0..12]
         bool RejectOversizedTextures = false;
+        bool GenerateMeshLODs = true;
+        u32 MaxMeshLODLevels = 4;
     };
 
     struct ProjectConfig {
