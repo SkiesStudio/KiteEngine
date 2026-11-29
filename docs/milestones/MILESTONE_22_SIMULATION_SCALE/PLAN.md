@@ -103,6 +103,13 @@ runs at full rate by default.
   ticks, and camera-cut independence are covered by the shared runtime suite.
   Debug and Release focused gates passed, and architecture checks remained
   green. Local logs: `build/m22-b22-{Debug,Release}-retry-test.log`.
+- **M22-B2.3:** `SceneScheduler` stores owner-keyed tasks in deterministic
+  due buckets with UUID-hashed initial phase, elapsed lateness, interval and
+  dormancy checks. `ScriptableEntity` exposes non-virtual registration and
+  cancellation helpers. Runtime stop, entity teardown, and pre-DLL-reload
+  barriers purge callbacks before script instances or modules are released.
+  Debug and Release shared runtime gates passed, with architecture checks
+  green. Local logs: `build/m22-b23-{Debug,Release}-retry-test.log`.
 
 ## 3. Checklist (Phase 51, formerly OPT-15)
 

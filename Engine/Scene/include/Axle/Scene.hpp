@@ -29,6 +29,7 @@ namespace Axle {
     class SimulationClock;
     class SceneSpatialGrid;
     class SceneSignificance;
+    class SceneScheduler;
     struct SimulationDecision;
     struct DirectionalLightComponent;
     struct SkyboxComponent;
@@ -206,6 +207,8 @@ namespace Axle {
         // Spatial membership published at scene start and completed fixed ticks.
         const SceneSpatialGrid& GetSpatialGrid() const { return *m_SpatialGrid; }
         SimulationDecision GetSimulationDecision(entt::entity entity) const;
+        SceneScheduler& GetScheduler() { return *m_Scheduler; }
+        const SceneScheduler& GetScheduler() const { return *m_Scheduler; }
 
     private:
         void RefreshSpatialGrid();
@@ -250,6 +253,7 @@ namespace Axle {
         SimulationPhaseTimings m_PhaseTimings{};
         std::unique_ptr<SceneSpatialGrid> m_SpatialGrid;
         std::unique_ptr<SceneSignificance> m_Significance;
+        std::unique_ptr<SceneScheduler> m_Scheduler;
         entt::sparse_set m_PendingSpatialEntities;
 
         friend class Entity;

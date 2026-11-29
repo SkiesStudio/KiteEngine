@@ -7,6 +7,7 @@
 #include <Axle/ScriptableEntity.hpp>
 #include <Axle/ScriptRegistry.hpp>
 #include <Axle/ScriptHotReloadManager.hpp>
+#include <Axle/SceneScheduler.hpp>
 #include <algorithm>
 #include <memory>
 #include <tuple>
@@ -241,6 +242,7 @@ namespace Axle {
     }
 
     void SceneScriptBridge::OnRuntimeStop(SceneData& scene) {
+        if (auto* runtimeScene = scene.GetRuntimeScene()) runtimeScene->GetScheduler().Reset();
         auto& registry = scene.GetRegistry();
         const auto ordered = RefreshDispatchIndex(scene, scene.IsRuntimeSimulationActive()).Ordered;
         for (auto it = ordered->rbegin(); it != ordered->rend(); ++it) {
@@ -268,11 +270,16 @@ namespace Axle {
     }
 
     void SceneScriptBridge::OnPreScriptReload(SceneData& scene) {
+        auto* runtimeScene = scene.GetRuntimeScene();
         auto& registry = scene.GetRegistry();
         const auto ordered = RefreshDispatchIndex(scene, scene.IsRuntimeSimulationActive()).Ordered;
         for (auto it = ordered->rbegin(); it != ordered->rend(); ++it) {
             auto* slot = ResolveSlot(registry, *it);
             if (!slot) continue;
+            if (runtimeScene && registry.all_of<IDComponent>(it->EntityHandle)) {
+                runtimeScene->GetScheduler().PurgeOwner(
+                    registry.get<IDComponent>(it->EntityHandle).ID, slot->SlotID);
+            }
             if (auto* instance = slot->GetInstance()) {
                 slot->SyncFieldsFromInstance();
                 if (slot->ActiveEnabled) {
@@ -339,8 +346,12 @@ namespace Axle {
 
         if (registry.all_of<ScriptStackComponent>(entityID)) {
             auto& stack = registry.get<ScriptStackComponent>(entityID);
+            auto* runtimeScene = scene.GetRuntimeScene();
+            const auto entityUUID = registry.all_of<IDComponent>(entityID)
+                ? registry.get<IDComponent>(entityID).ID : UUID(0);
             for (auto it = stack.Slots.rbegin(); it != stack.Slots.rend(); ++it) {
                 auto& slot = *it;
+                if (runtimeScene) runtimeScene->GetScheduler().PurgeOwner(entityUUID, slot.SlotID);
                 if (auto* instance = slot.GetInstance()) {
                     if (slot.ActiveEnabled) {
                         slot.ActiveEnabled = false;

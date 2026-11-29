@@ -9,6 +9,7 @@
 #include <Axle/ScenePhysicsBridge.hpp>
 #include <Axle/SceneSpatialGrid.hpp>
 #include <Axle/SceneSignificance.hpp>
+#include <Axle/SceneScheduler.hpp>
 #include <Axle/SimulationDriver.hpp>
 #include <Axle/ScriptableEntity.hpp>
 #include <Axle/ScriptRegistry.hpp>
@@ -73,6 +74,18 @@ namespace {
 
         void OnDestroy() override {
             ++s_DestroyCount;
+        }
+    };
+
+    class ScheduledProbeScript : public Axle::ScriptableEntity {
+    public:
+        std::vector<uint64_t> Lateness;
+        bool Registered = false;
+
+        void OnCreate() override {
+            Registered = RegisterScheduledTask("probe", 2, 1, [this](uint64_t lateness) {
+                Lateness.push_back(lateness);
+            });
         }
     };
 
@@ -589,6 +602,28 @@ namespace {
         std::cout << "[PASS] TestGameplaySignificanceTiers" << std::endl;
     }
 
+    void TestDeterministicScheduledTasks() {
+        using namespace Axle;
+        std::cout << "[RUN] TestDeterministicScheduledTasks..." << std::endl;
+        Scene scene;
+        auto entity = scene.CreateEntity("ScheduledProbe");
+        auto& stack = entity.AddComponent<ScriptStackComponent>();
+        auto& slot = stack.AddScript<ScheduledProbeScript>();
+        scene.OnRuntimeStart();
+        auto* probe = static_cast<ScheduledProbeScript*>(slot.GetInstance());
+        assert(probe && probe->Registered);
+        assert(scene.GetScheduler().GetTaskCount() == 1);
+        for (int i = 0; i < 7; ++i) scene.ExecuteFixedTick(1.0f / 60.0f);
+        assert(probe->Lateness.size() == 4);
+        assert(scene.GetScheduler().GetDispatchCount() == 4);
+        assert(scene.GetScheduler().GetLastMaxLateness() <= 1);
+        scene.OnPreScriptReload();
+        assert(scene.GetScheduler().GetTaskCount() == 0);
+        scene.OnRuntimeStop();
+        assert(scene.GetScheduler().GetTaskCount() == 0);
+        std::cout << "[PASS] TestDeterministicScheduledTasks" << std::endl;
+    }
+
     void CaptureSimulationPhaseBaseline() {
         constexpr float dt = 1.0f / 60.0f;
         constexpr size_t bodyCount = 64;
@@ -660,6 +695,7 @@ int main(int argc, char** argv) {
     TestFixedTickIdentity();
     TestSpatialGridAgainstBruteForce();
     TestGameplaySignificanceTiers();
+    TestDeterministicScheduledTasks();
     TestCallbackInvocationCounts();
     TestSameTickControlsAndPostStepPoses();
     TestScriptABIVersionValidationAndRejection();

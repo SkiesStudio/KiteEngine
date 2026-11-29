@@ -1,6 +1,7 @@
 #include <Axle/Scene.hpp>
 #include <Axle/SceneSpatialGrid.hpp>
 #include <Axle/SceneSignificance.hpp>
+#include <Axle/SceneScheduler.hpp>
 #include <Axle/Entity.hpp>
 #include <Axle/Components.hpp>
 #include <Axle/PhysicsComponents.hpp>
@@ -52,7 +53,8 @@ namespace Axle {
         : SceneData(),
           m_VFXSystem(std::make_unique<SceneVFXSystem>()),
           m_SpatialGrid(std::make_unique<SceneSpatialGrid>()),
-          m_Significance(std::make_unique<SceneSignificance>(*this)) {
+          m_Significance(std::make_unique<SceneSignificance>(*this)),
+          m_Scheduler(std::make_unique<SceneScheduler>(*this)) {
         ScenePhysicsBridge::InitializeBodyIndex(*this);
         EnableWorldTransformChangeTracking();
         m_Registry.on_construct<TransformComponent>().connect<&Scene::QueueSpatialEntity>(*this);
@@ -449,6 +451,7 @@ namespace Axle {
         if (m_Significance && m_ActiveFixedTick) {
             m_Significance->BeginTick(*m_SpatialGrid, m_ActiveFixedTick->TickIndex, m_RuntimeActive);
         }
+        if (m_Scheduler && m_ActiveFixedTick) m_Scheduler->Dispatch(m_ActiveFixedTick->TickIndex);
         UpdatePlayerControllers();
         SceneScriptBridge::OnFixedUpdate(*this, fixedDt);
         SceneCharacterBridge::OnFixedUpdate(*this, fixedDt, ps);
@@ -542,6 +545,7 @@ namespace Axle {
         m_PreviousFixedDt = 0.0f;
         m_ObservedClock = nullptr;
         m_ObservedClockEpoch = 0;
+        if (m_Scheduler) m_Scheduler->Reset();
     }
 
     void Scene::InvalidateFixedTickContinuity() {

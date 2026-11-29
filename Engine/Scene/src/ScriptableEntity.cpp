@@ -5,6 +5,7 @@
 #include <Axle/VFXComponents.hpp>
 #include <Axle/SceneCommandBuffer.hpp>
 #include <Axle/SceneVFXSystem.hpp>
+#include <Axle/SceneScheduler.hpp>
 #include <cassert>
 
 namespace Axle {
@@ -17,6 +18,19 @@ namespace Axle {
     uint64_t ScriptableEntity::GetLastCommittedTickId() const {
         auto* scene = m_Entity.GetScene();
         return scene ? scene->GetLastCommittedTickId() : 0;
+    }
+
+    bool ScriptableEntity::RegisterScheduledTask(const std::string& name, uint32_t intervalTicks,
+        uint32_t maxDeferralTicks, std::function<void(uint64_t)> callback) {
+        auto* scene = m_Entity.GetScene();
+        return scene && scene->GetScheduler().Register(
+            {m_Entity.GetUUID(), m_SlotID, name}, intervalTicks, maxDeferralTicks,
+            0, std::move(callback));
+    }
+
+    bool ScriptableEntity::CancelScheduledTask(const std::string& name) {
+        auto* scene = m_Entity.GetScene();
+        return scene && scene->GetScheduler().Cancel({m_Entity.GetUUID(), m_SlotID, name});
     }
 
     SceneCommandBuffer& ScriptableEntity::GetCommandBuffer() {
