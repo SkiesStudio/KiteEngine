@@ -122,9 +122,9 @@ Six release waves organize the `23` batches (`M23-A0`..`M23-I3`) into **`34` sin
 
 #### C23-02 — Screen-size selection and transitions
 
-- [ ] **C23-02.1 — Implement projected coverage and hysteresis.** Use conservative projected bounds and view-specific selection history. Freeze thresholds, projection behavior, hysteresis, and resets.
+- [x] **C23-02.1 — Implement projected coverage and hysteresis.** Use conservative projected bounds and view-specific selection history. Freeze thresholds, projection behavior, hysteresis, and resets.
   - **PASS when** threshold jitter does not oscillate across levels, expected crossings and resets occur, and distinct views select independently. Cover near-plane intersections, scale changes, viewport resizing, and camera cuts.
-- [ ] **C23-02.2 — Integrate temporal transitions.** Use consistent dither coverage across geometry, depth, normal, motion, and picking as applicable. Preserve blended-surface ordering and alpha semantics under the declared transition policy.
+- [x] **C23-02.2 — Integrate temporal transitions.** Use consistent dither coverage across geometry, depth, normal, motion, and picking as applicable. Preserve blended-surface ordering and alpha semantics under the declared transition policy.
   - **PASS when** motion sequences show no LOD pop, depth holes, doubled coverage, incorrect picking, or persistent ghosting. Exercise supported opaque, cutout, blended, and animated assets with the applicable TAA and MSAA modes.
 
 #### C23-03 — Shadow LOD and cache lifetime

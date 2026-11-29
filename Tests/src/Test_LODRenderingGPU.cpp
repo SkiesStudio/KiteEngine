@@ -1,6 +1,7 @@
 #include <Axle/RHISceneRenderer.hpp>
 #include <Axle/RHIObjectPicker.hpp>
 #include <Axle/LODSelection.hpp>
+#include <Axle/LocalShadowMap.hpp>
 #include <Axle/MaterialTextureCache.hpp>
 #include <Axle/RenderBackendPolicy.hpp>
 #include <Axle/RenderContracts.hpp>
@@ -642,8 +643,272 @@ namespace {
             }
         }
 
+        // ---------------------------------------------------------------------
+        // Subtest 5: Batch 3 CSM Shadow-Caster LOD Scale Fixture
+        //            (Triangle reduction, off-camera casters, solid & cutout parity)
+        // ---------------------------------------------------------------------
+        {
+            auto makeSphereLODLevel = [](float radius, uint32_t stacks, uint32_t sectors, float relErr, float objErr) {
+                RHIMeshLODLevelInput lvl{};
+                RHIMesh::GenerateSphere(radius, stacks, sectors, lvl.Vertices, lvl.Indices);
+                lvl.RelativeError = relErr;
+                lvl.ObjectSpaceError = objErr;
+                return lvl;
+            };
+            auto sphere4LOD = std::make_shared<RHIMesh>();
+            const float sphereRadius = 0.75f;
+            std::vector<RHIMeshLODLevelInput> sphereLevels = {
+                makeSphereLODLevel(sphereRadius, 24u, 32u, 0.0f, 0.0f),
+                makeSphereLODLevel(sphereRadius, 16u, 24u, 0.008f, 0.008f * sphereRadius),
+                makeSphereLODLevel(sphereRadius, 12u, 16u, 0.020f, 0.020f * sphereRadius),
+                makeSphereLODLevel(sphereRadius, 8u, 12u, 0.045f, 0.045f * sphereRadius)
+            };
+            LOD_GPU_CHECK(sphere4LOD->InitWithLODs(sphereLevels, "ShadowSphere4LOD"),
+                          "Create 4-LOD sphere mesh for shadow tests");
+
+            auto floorMesh = RHIMesh::CreatePlane(120.0f, 120.0f, 1u, 1u);
+            LOD_GPU_CHECK(floorMesh != nullptr, "Create shadow receiver floor plane");
+
+            RHIMaterialDesc floorMatDesc{};
+            floorMatDesc.CullMode = CullMode::None;
+            floorMatDesc.BaseColor = { 0.85f, 0.85f, 0.85f, 1.0f };
+            floorMatDesc.Roughness = 0.9f;
+            auto floorMat = std::make_shared<RHIMaterial>(floorMatDesc);
+
+            auto shadowCutoutTex = std::make_shared<RHITexture>();
+            auto shadowCutoutDesc = RHITextureDesc::RenderTarget2D(16u, 16u, RHITextureFormat::RGBA8_UNORM, "ShadowCutoutTex");
+            shadowCutoutDesc.Usage = RHITextureUsage::ShaderResource;
+            LOD_GPU_CHECK(shadowCutoutTex->Init(shadowCutoutDesc) && UploadSolidAlphaTexture(shadowCutoutTex, 255u),
+                          "Upload cutout shadow caster texture");
+            RHIMaterialDesc shadowCutoutMatDesc = floorMatDesc;
+            shadowCutoutMatDesc.SurfaceType = SurfaceType::Cutout;
+            shadowCutoutMatDesc.AlphaCutoff = 0.5f;
+            auto shadowCutoutMat = std::make_shared<RHIMaterial>(shadowCutoutMatDesc);
+            shadowCutoutMat->SetShadingModel(RHIShadingModel::TexturedPBR);
+            shadowCutoutMat->SetTexture(RHITextureSlot::Albedo, shadowCutoutTex);
+
+            auto computeShadowMaskIoU = [](const std::vector<uint8_t>& unlit,
+                                           const std::vector<uint8_t>& refImg,
+                                           const std::vector<uint8_t>& testImg,
+                                           size_t& outRefDarkCount,
+                                           size_t& outTestDarkCount) -> double {
+                size_t interCount = 0u, unionCount = 0u;
+                outRefDarkCount = 0u;
+                outTestDarkCount = 0u;
+                if (unlit.size() != refImg.size() || unlit.size() != testImg.size()) return 0.0;
+                for (size_t i = 0; i < unlit.size(); i += 4u) {
+                    const int baseSum = static_cast<int>(unlit[i]) + unlit[i + 1] + unlit[i + 2];
+                    const int refSum = static_cast<int>(refImg[i]) + refImg[i + 1] + refImg[i + 2];
+                    const int testSum = static_cast<int>(testImg[i]) + testImg[i + 1] + testImg[i + 2];
+                    const bool refDark = (baseSum > refSum + 24);
+                    const bool testDark = (baseSum > testSum + 24);
+                    if (refDark) ++outRefDarkCount;
+                    if (testDark) ++outTestDarkCount;
+                    if (refDark && testDark) ++interCount;
+                    if (refDark || testDark) ++unionCount;
+                }
+                return unionCount > 0u ? (static_cast<double>(interCount) / static_cast<double>(unionCount)) : 0.0;
+            };
+
+            RenderWorld shadowWorld;
+            shadowWorld.SceneInstanceID = 9003ull;
+            shadowWorld.SceneRevision = 1ull;
+            RenderDirectionalLight sun{};
+            sun.Direction = glm::normalize(glm::vec3(0.25f, 0.45f, 0.86f));
+            sun.Intensity = 2.0f;
+            sun.AmbientIntensity = 0.15f;
+            sun.CastsShadows = true;
+            sun.ShadowQuality = 0; // 1024 per cascade -> clear outer-cascade texel scaling
+            sun.MaxShadowDistance = 60.0f;
+            shadowWorld.DirectionalLight = sun;
+
+            RenderMeshInstance floorInst{};
+            floorInst.EntityID = 300u;
+            floorInst.StableUUID = UUID(100300ull);
+            floorInst.NativeMesh = floorMesh;
+            floorInst.NativeView = floorMesh->CaptureView();
+            floorInst.Material.RHIMaterialAsset = floorMat;
+            floorInst.CastsShadows = false;
+            shadowWorld.Meshes.push_back(floorInst);
+
+            auto addSphereCaster = [&](uint32_t eid, const glm::vec3& pos, const std::shared_ptr<RHIMaterial>& mat) {
+                RenderMeshInstance inst{};
+                inst.EntityID = eid;
+                inst.StableUUID = UUID(100000ull + eid);
+                inst.NativeMesh = sphere4LOD;
+                inst.NativeView = sphere4LOD->CaptureView();
+                inst.WorldTransform = glm::translate(glm::mat4(1.0f), pos);
+                inst.Material.RHIMaterialAsset = mat;
+                inst.CastsShadows = true;
+                shadowWorld.Meshes.push_back(inst);
+            };
+            addSphereCaster(301u, { -2.2f, 1.0f, -2.0f }, floorMat);   // near cascade solid
+            addSphereCaster(302u, {  2.2f, 1.0f, -4.0f }, shadowCutoutMat); // near cutout
+            addSphereCaster(303u, {  0.0f, 1.0f, -15.0f }, floorMat);  // mid cascade solid
+            addSphereCaster(304u, { -3.0f, 1.1f, -28.0f }, floorMat);  // far cascade solid
+            addSphereCaster(305u, {  2.5f, 1.1f, -34.0f }, floorMat);  // far cascade solid
+            // Off-camera caster placed strictly behind camPos=(0, 8, 10) whose shadow falls onto visible floor near (-1.2, 0, -2.5)
+            addSphereCaster(306u, {  2.6f, 6.8f, 12.2f }, floorMat);
+            const size_t offCameraMeshIdx = shadowWorld.Meshes.size() - 1u;
+
+            PerspectiveCamera camShadow(55.0f, 1.0f, 0.2f, 120.0f);
+            camShadow.SetViewMatrix(
+                glm::lookAtRH(glm::vec3(0.0f, 8.0f, 10.0f), glm::vec3(0.0f, 0.0f, -10.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                glm::vec3(0.0f, 8.0f, 10.0f));
+            LOD_GPU_CHECK(!FrustumIntersectsBounds(
+                              camShadow.GetViewProjectionMatrixZO(),
+                              shadowWorld.Meshes[offCameraMeshIdx].WorldTransform,
+                              sphere4LOD->GetBoundingMin(), sphere4LOD->GetBoundingMax()),
+                          "Off-camera caster is strictly outside main camera frustum");
+
+            SceneRenderSettings shadowSettings{};
+            shadowSettings.EnableSkybox = false;
+            shadowSettings.EnableParticles = false;
+            shadowSettings.EnableTAA = false;
+            shadowSettings.EnableGTAO = false;
+            shadowSettings.ShadowCascadeCount = 4u;
+            shadowSettings.EnableMeshLOD = true;
+            shadowSettings.EnableLODTemporalDither = false;
+            shadowSettings.ClearColor = { 0.02f, 0.02f, 0.04f, 1.0f };
+
+            auto vtShadow = MakeViewTargets(device, shadowSettings, kWidth, kHeight);
+            LOD_GPU_CHECK(vtShadow != nullptr, "Allocate RHIViewTargets for CSM shadow LOD test");
+
+            shadowSettings.EnableShadows = false;
+            renderer.RenderWorldView(shadowWorld, camShadow, &color, &depth, shadowSettings, nullptr, vtShadow, true);
+            LOD_GPU_CHECK(renderer.WasLastRenderSuccessful(), "Render CSM baseline without shadows");
+            const std::vector<uint8_t> csmUnlit = ReadTextureBytes(color);
+
+            shadowSettings.EnableShadows = true;
+            shadowSettings.EnableShadowLOD = false;
+            ++shadowWorld.SceneRevision;
+            renderer.RenderWorldView(shadowWorld, camShadow, &color, &depth, shadowSettings, nullptr, vtShadow, false);
+            LOD_GPU_CHECK(renderer.WasLastRenderSuccessful(), "Render CSM with EnableShadowLOD=false reference");
+            const std::vector<uint8_t> csmRef = ReadTextureBytes(color);
+
+            shadowSettings.EnableShadowLOD = true;
+            shadowSettings.ShadowLODMaxTexelError = 1.5f;
+            ++shadowWorld.SceneRevision;
+            renderer.RenderWorldView(shadowWorld, camShadow, &color, &depth, shadowSettings, nullptr, vtShadow, false);
+            LOD_GPU_CHECK(renderer.WasLastRenderSuccessful(), "Render CSM with EnableShadowLOD=true");
+            const auto csmStats = renderer.GetCascadedShadows().GetLastShadowLODStats();
+            const std::vector<uint8_t> csmLOD = ReadTextureBytes(color);
+
+            LOD_GPU_CHECK(csmStats.EvaluatedCasters > 0u && csmStats.LOD0BaselineTriangles > 0ull &&
+                          csmStats.SubmittedTriangles < csmStats.LOD0BaselineTriangles,
+                          "CSM shadow LOD reduces submitted shadow-caster triangles across cascades");
+            const uint32_t coarseDraws = csmStats.PerLODDrawCounts[1] + csmStats.PerLODDrawCounts[2] + csmStats.PerLODDrawCounts[3];
+            LOD_GPU_CHECK(coarseDraws > 0u, "CSM selects coarser shadow LODs in outer cascades");
+
+            size_t csmRefDark = 0u, csmLODDark = 0u;
+            const double csmIoU = computeShadowMaskIoU(csmUnlit, csmRef, csmLOD, csmRefDark, csmLODDark);
+            std::cout << "  CSM Shadow LOD tris: " << csmStats.SubmittedTriangles << " / " << csmStats.LOD0BaselineTriangles
+                      << " (IoU=" << csmIoU << ", refDark=" << csmRefDark << ", lodDark=" << csmLODDark << ")\n";
+            LOD_GPU_CHECK(csmRefDark > 40u && csmLODDark > 40u && csmIoU >= 0.85,
+                          "CSM shadow LOD silhouette/contact parity matches LOD0 reference");
+
+            // Verify off-camera caster independently contributes shadows onto the visible floor
+            shadowWorld.Meshes[offCameraMeshIdx].CastsShadows = false;
+            ++shadowWorld.SceneRevision;
+            renderer.RenderWorldView(shadowWorld, camShadow, &color, &depth, shadowSettings, nullptr, vtShadow, false);
+            const std::vector<uint8_t> csmNoOffCam = ReadTextureBytes(color);
+            size_t offCamShadowPixels = 0u;
+            for (size_t i = 0; i < csmLOD.size(); i += 4u) {
+                const int sNo = static_cast<int>(csmNoOffCam[i]) + csmNoOffCam[i + 1] + csmNoOffCam[i + 2];
+                const int sOn = static_cast<int>(csmLOD[i]) + csmLOD[i + 1] + csmLOD[i + 2];
+                if (sNo > sOn + 24) ++offCamShadowPixels;
+            }
+            LOD_GPU_CHECK(offCamShadowPixels > 10u, "Off-camera caster casts shadow onto visible floor independently of camera frustum");
+            shadowWorld.Meshes[offCameraMeshIdx].CastsShadows = true;
+
+            // Light + camera movement parity
+            shadowWorld.DirectionalLight->Direction = glm::normalize(glm::vec3(-0.35f, 0.72f, 0.59f));
+            camShadow.SetViewMatrix(
+                glm::lookAtRH(glm::vec3(1.5f, 8.5f, 11.0f), glm::vec3(0.0f, 0.0f, -12.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                glm::vec3(1.5f, 8.5f, 11.0f));
+            ++shadowWorld.SceneRevision;
+            renderer.RenderWorldView(shadowWorld, camShadow, &color, &depth, shadowSettings, nullptr, vtShadow, false);
+            LOD_GPU_CHECK(renderer.WasLastRenderSuccessful(), "CSM shadow LOD remains valid under light & camera motion");
+
+            // -----------------------------------------------------------------
+            // Subtest 6: Batch 3 Local Shadow (Spot Light) LOD Reduction,
+            //            Cache Invalidation & Solid+Cutout Parity
+            // -----------------------------------------------------------------
+            shadowWorld.DirectionalLight->CastsShadows = false;
+            shadowWorld.DirectionalLight->Intensity = 0.0f;
+            shadowWorld.DirectionalLight->AmbientIntensity = 0.05f;
+            shadowWorld.Meshes.clear();
+            shadowWorld.Meshes.push_back(floorInst);
+            addSphereCaster(401u, { -1.2f, 1.0f,  0.0f }, floorMat);   // close to spot
+            addSphereCaster(402u, { -2.2f, 1.0f, -9.0f }, floorMat);   // further from spot
+
+            RenderSpotLight spot{};
+            spot.EntityID = 500u;
+            spot.Position = { 2.0f, 12.0f, 8.0f };
+            spot.Direction = glm::normalize(glm::vec3(-0.5f, 0.0f, -6.0f) - spot.Position);
+            spot.Range = 50.0f;
+            spot.Intensity = 6500.0f;
+            spot.InnerAngle = 25.0f;
+            spot.OuterAngle = 45.0f;
+            shadowWorld.SpotLights = { spot };
+
+            PerspectiveCamera camSpot(55.0f, 1.0f, 0.2f, 120.0f);
+            camSpot.SetViewMatrix(
+                glm::lookAtRH(glm::vec3(4.0f, 10.0f, 12.0f), glm::vec3(-0.5f, 0.0f, -6.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                glm::vec3(4.0f, 10.0f, 12.0f));
+            shadowSettings.LocalShadowResolution = 512u;
+
+            shadowSettings.EnableShadows = false;
+            ++shadowWorld.SceneRevision;
+            renderer.RenderWorldView(shadowWorld, camSpot, &color, &depth, shadowSettings, nullptr, vtShadow, true);
+            const std::vector<uint8_t> spotUnlit = ReadTextureBytes(color);
+
+            shadowSettings.EnableShadows = true;
+            shadowSettings.EnableShadowLOD = false;
+            ++shadowWorld.SceneRevision;
+            renderer.RenderWorldView(shadowWorld, camSpot, &color, &depth, shadowSettings, nullptr, vtShadow, false);
+            LOD_GPU_CHECK(renderer.WasLastRenderSuccessful() && renderer.GetLocalShadows().GetDrawCount() > 0u,
+                          "Local shadow renders LOD0 reference");
+
+            shadowSettings.EnableShadowLOD = true;
+            ++shadowWorld.SceneRevision;
+            renderer.RenderWorldView(shadowWorld, camSpot, &color, &depth, shadowSettings, nullptr, vtShadow, false);
+            LOD_GPU_CHECK(renderer.WasLastRenderSuccessful() && renderer.GetLocalShadows().GetDrawCount() > 0u,
+                          "Toggling EnableShadowLOD invalidates local shadow cache and redraws");
+
+            // Second identical render with solid casters hits local shadow cache
+            renderer.RenderWorldView(shadowWorld, camSpot, &color, &depth, shadowSettings, nullptr, vtShadow, false);
+            LOD_GPU_CHECK(renderer.WasLastRenderSuccessful() && renderer.GetLocalShadows().GetDrawCount() == 0u,
+                          "Steady local shadow LOD frame reuses cached atlas");
+
+            // Add textured cutout caster and verify solid + cutout local shadow parity & triangle reduction
+            addSphereCaster(403u, {  1.5f, 1.0f, -11.0f }, shadowCutoutMat);
+            shadowSettings.EnableShadowLOD = false;
+            ++shadowWorld.SceneRevision;
+            renderer.RenderWorldView(shadowWorld, camSpot, &color, &depth, shadowSettings, nullptr, vtShadow, false);
+            LOD_GPU_CHECK(renderer.WasLastRenderSuccessful(), "Local shadow solid+cutout LOD0 reference");
+            const std::vector<uint8_t> spotRef = ReadTextureBytes(color);
+
+            shadowSettings.EnableShadowLOD = true;
+            ++shadowWorld.SceneRevision;
+            renderer.RenderWorldView(shadowWorld, camSpot, &color, &depth, shadowSettings, nullptr, vtShadow, false);
+            LOD_GPU_CHECK(renderer.WasLastRenderSuccessful() && renderer.GetLocalShadows().GetDrawCount() > 0u,
+                          "Local shadow solid+cutout with EnableShadowLOD=true");
+            const auto localStats = renderer.GetLocalShadows().GetLastShadowLODStats();
+            const std::vector<uint8_t> spotLOD = ReadTextureBytes(color);
+
+            LOD_GPU_CHECK(localStats.EvaluatedCasters > 0u && localStats.SubmittedTriangles < localStats.LOD0BaselineTriangles,
+                          "Local spot shadow LOD reduces submitted caster triangles");
+            size_t spotRefDark = 0u, spotLODDark = 0u;
+            const double spotIoU = computeShadowMaskIoU(spotUnlit, spotRef, spotLOD, spotRefDark, spotLODDark);
+            std::cout << "  Local Shadow LOD tris: " << localStats.SubmittedTriangles << " / " << localStats.LOD0BaselineTriangles
+                      << " (IoU=" << spotIoU << ", refDark=" << spotRefDark << ", lodDark=" << spotLODDark << ")\n";
+            LOD_GPU_CHECK(spotRefDark > 20u && spotLODDark > 20u && spotIoU >= 0.85,
+                          "Local shadow LOD silhouette/contact parity matches LOD0 reference");
+        }
+
         LOD_GPU_CHECK(GetRHIValidationErrorCount() == initialValidationErrors,
-                      "Zero new RHI/API validation errors across all Batch 2 GPU LOD tests");
+                      "Zero new RHI/API validation errors across all Batch 2 and Batch 3 GPU LOD tests");
         return true;
     }
 } // namespace

@@ -36,6 +36,7 @@ namespace Axle {
         const LocalShadowFrame& GetFrame() const {return m_Frame;}
         const std::string& GetDiagnostic() const {return m_Diagnostic;}
         uint32_t GetDrawCount() const {return m_Depth.GetDrawCount();}
+        const ShadowLODFrameStats& GetLastShadowLODStats() const {return m_Depth.GetLastShadowLODStats();}
     private:
         RHIShadowDepthAtlas m_Depth;
         RHI::RHIBufferRing m_ReceiverRing;

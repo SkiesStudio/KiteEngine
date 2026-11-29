@@ -1,5 +1,6 @@
 #pragma once
 #include <Axle/LocalShadowMap.hpp>
+#include <Axle/LODSelection.hpp>
 #include <Axle/RenderGraph.hpp>
 #include <Axle/MaterialTextureCache.hpp>
 #include <Axle/RHI/RHIMesh.hpp>
@@ -23,7 +24,8 @@ namespace Axle {
         bool Init();
         void Shutdown();
         bool Prepare(const RenderWorld&,MaterialTextureCache&,const std::vector<ShadowDepthView>&,
-                     uint32_t atlasSize,bool cull=false,bool cache=false,const ShadowSkinningInputs* skinning=nullptr);
+                     uint32_t atlasSize,bool cull=false,bool cache=false,const ShadowSkinningInputs* skinning=nullptr,
+                     const ShadowLODSelectionPolicy& lodPolicy=ShadowLODSelectionPolicy{});
         bool Record(RHI::RHICommandBuffer&);
         bool DeclareInputs(RenderGraph&, std::string_view pass) const;
         void OnSubmitted();
@@ -35,8 +37,14 @@ namespace Axle {
         nri::Descriptor* GetSRV() const;
         uint32_t GetDrawCount() const {return m_DrawCount;}
         const std::string& GetDiagnostic() const {return m_Diagnostic;}
+        const ShadowLODFrameStats& GetLastShadowLODStats() const {return m_LastShadowLODStats;}
     private:
         bool ReleaseUnusedOwners();
+        struct VisibleDrawEntry {
+            size_t DrawIndex = 0;
+            uint32_t LODIndex = 0;
+            std::shared_ptr<const RHI::RHISkinnedMeshView> SkinnedOverride;
+        };
         struct Draw {
             std::shared_ptr<const RHI::RHIMeshView> Mesh;
             std::shared_ptr<const RHI::RHISkinnedMeshView> SkinnedMesh;
@@ -83,7 +91,8 @@ namespace Axle {
         RHI::RHIBuffer m_VFXDummyRibbonBuffer;
         RHI::RHIBuffer m_VFXDummyCustomDataBuffer;
         std::vector<ShadowDepthView> m_Views;
-        std::array<std::vector<size_t>,16> m_Visible;
+        std::array<std::vector<VisibleDrawEntry>,16> m_Visible;
+        ShadowLODFrameStats m_LastShadowLODStats{};
         std::vector<Draw> m_Draws;
         std::string m_Diagnostic,m_LastKey,m_PendingKey;
         size_t m_CasterCount=0;

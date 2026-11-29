@@ -57,11 +57,22 @@ bool BuildLocalShadowFrame(const RenderWorld& world,const glm::vec3& camera,cons
         const auto first=static_cast<int>(frame.Views.size());
         if(point){frame.PointViews[prefix+candidate.Index]=first;++points;}else{frame.SpotViews[candidate.Index]=first;++spots;}
         const auto projection=glm::perspectiveRH_ZO(glm::radians(point?90.f:world.SpotLights[candidate.Index].OuterAngle*2),1.f,shadow.NearPlane,range);
+        const float projScaleY = std::abs(projection[1][1]);
         for(uint32_t face=0;face<(point?6u:1u);++face) {
             const auto direction=point?directions[face]:glm::normalize(world.SpotLights[candidate.Index].Direction);
             const auto up=point?ups[face]:(std::abs(direction.y)>.99f?glm::vec3(0,0,1):glm::vec3(0,1,0));
             const uint32_t slot=static_cast<uint32_t>(frame.Views.size());
-            frame.Views.push_back({projection*glm::lookAtRH(glm::vec3(0),direction,up)*glm::translate(glm::mat4(1),-position),(slot%4)*resolution,(slot/4)*resolution,resolution});
+            ShadowDepthView view{};
+            view.Matrix = projection*glm::lookAtRH(glm::vec3(0),direction,up)*glm::translate(glm::mat4(1),-position);
+            view.X = (slot%4)*resolution;
+            view.Y = (slot/4)*resolution;
+            view.Size = resolution;
+            view.ProjectionKind = ShadowViewProjectionKind::PerspectiveLocal;
+            view.CascadeIndex = slot;
+            view.LightPosition = position;
+            view.ProjScaleY = projScaleY;
+            view.NearPlane = shadow.NearPlane;
+            frame.Views.push_back(view);
             frame.Bias[slot]={shadow.Bias,shadow.SlopeBias,shadow.NormalBias,shadow.FilterRadius};
         }
     }

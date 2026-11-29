@@ -50,6 +50,7 @@ namespace Axle {
         const RHICascadeConstants& GetConstants() const { return m_Constants; }
         const std::string& GetDiagnostic() const { return m_Diagnostic; }
         uint32_t GetDrawCount() const { return m_Depth.GetDrawCount(); }
+        const ShadowLODFrameStats& GetLastShadowLODStats() const { return m_Depth.GetLastShadowLODStats(); }
     private:
         CascadedShadowMap m_CPU;
         RHICascadeConstants m_Constants;

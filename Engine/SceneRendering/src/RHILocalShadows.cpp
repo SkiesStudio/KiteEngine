@@ -24,7 +24,8 @@ bool RHILocalShadows::Prepare(const RenderWorld& world,const PerspectiveCamera& 
     for(size_t i=0;i<16;++i){m_Constants.LightViews[i/4][i%4]=m_Frame.PointViews[i];m_Constants.LightViews[4+i/4][i%4]=m_Frame.SpotViews[i];}
     if(!m_Frame.Views.empty())m_Constants.Atlas={1.f/m_Frame.AtlasSize,float(m_Frame.Views.size()),0,0};
     if(!receiver->UpdateData(&m_Constants,sizeof(m_Constants)))return false;
-    if(!m_Depth.Prepare(world,textures,m_Frame.Views,m_Frame.AtlasSize,true,true,skinning)){m_Diagnostic=m_Depth.GetDiagnostic();return false;}
+    const ShadowLODSelectionPolicy lodPolicy = ShadowLODSelectionPolicy::FromSettings(settings);
+    if(!m_Depth.Prepare(world,textures,m_Frame.Views,m_Frame.AtlasSize,true,true,skinning,lodPolicy)){m_Diagnostic=m_Depth.GetDiagnostic();return false;}
     if(!m_Depth.GetDiagnostic().empty()){if(!m_Diagnostic.empty())m_Diagnostic+="; ";m_Diagnostic+=m_Depth.GetDiagnostic();}
     if(m_Diagnostic.starts_with("SHADOW_"))m_Diagnostic.replace(0,7,"LOCAL_SHADOW_");
     return true;

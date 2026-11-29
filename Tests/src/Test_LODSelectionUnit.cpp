@@ -1,4 +1,5 @@
 #include <Axle/LODSelection.hpp>
+#include <Axle/LocalShadowMap.hpp>
 #include <Axle/PerspectiveCamera.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -217,12 +218,91 @@ namespace {
         return true;
     }
 
+    bool TestShadowCasterLODPolicy() {
+        const auto levels = MakeDefaultLevels();
+        Axle::ShadowLODSelectionPolicy policy{};
+        const auto sphere = Axle::ComputeConservativeWorldSphere(
+            glm::vec3(-1.0f), glm::vec3(1.0f), glm::mat4(1.0f));
+        const float r = sphere.Radius;
+        LODSEL_CHECK(r > 1.7f && r < 1.75f, "Unit cube conservative sphere radius is sqrt(3)");
+
+        // 1. Independent cascades select finer LOD in near cascade 0 and coarser LOD in far cascade 3.
+        Axle::ShadowDepthView cascade0{};
+        cascade0.Size = 1024u;
+        cascade0.ProjectionKind = Axle::ShadowViewProjectionKind::OrthographicCascade;
+        cascade0.CascadeIndex = 0u;
+        cascade0.TexelWorldSize = 0.01f;
+
+        Axle::ShadowDepthView cascade3{};
+        cascade3.Size = 1024u;
+        cascade3.ProjectionKind = Axle::ShadowViewProjectionKind::OrthographicCascade;
+        cascade3.CascadeIndex = 3u;
+        cascade3.TexelWorldSize = 0.24f; // diameter ~ 2*1.732/0.24 = 14.4 texels (* 0.85 = 12.26)
+
+        const Axle::ShadowCasterMaterialPolicy opaqueMat{ false, false };
+        const auto resC0 = Axle::SelectShadowCasterLOD(sphere, levels, cascade0, opaqueMat, policy);
+        const auto resC3 = Axle::SelectShadowCasterLOD(sphere, levels, cascade3, opaqueMat, policy);
+        LODSEL_CHECK(resC0.SelectedLOD == 0u, "Near cascade selects LOD0 for sharp close shadow silhouette");
+        LODSEL_CHECK(resC3.SelectedLOD == 3u, "Far cascade selects coarsest LOD within texel error budget");
+
+        // 2. Geometric texel error guard backs off to a finer LOD when error exceeds MaxTexelError.
+        auto highErrLevels = levels;
+        highErrLevels[2].ObjectSpaceError = 0.42f; // 0.42 / 0.24 = 1.75 > 1.5 MaxTexelError
+        highErrLevels[3].ObjectSpaceError = 0.50f; // 0.50 / 0.24 = 2.08 > 1.5 MaxTexelError
+        const auto resErrGuard = Axle::SelectShadowCasterLOD(sphere, highErrLevels, cascade3, opaqueMat, policy);
+        LODSEL_CHECK(resErrGuard.ErrorConstrained && resErrGuard.SelectedLOD == 1u &&
+                     resErrGuard.ProjectedTexelError <= policy.MaxTexelError,
+                     "Shadow texel error guard backs off to LOD within MaxTexelError");
+
+        // 3. Cutout material policy restricts max LOD, boosts effective diameter, and tightens error scale.
+        const Axle::ShadowCasterMaterialPolicy cutoutMat{ true, false };
+        const auto resCutout = Axle::SelectShadowCasterLOD(sphere, levels, cascade3, cutoutMat, policy);
+        LODSEL_CHECK(resCutout.CutoutConstrained && resCutout.SelectedLOD <= policy.CutoutMaxLOD &&
+                     resCutout.SelectedLOD < resC3.SelectedLOD,
+                     "Cutout shadow caster preserves finer LOD via CutoutMaxLOD and CutoutCoverageBoost");
+
+        // 4. Local perspective views: near selects finer LOD, far selects coarser LOD, near-plane intersection forces LOD0.
+        Axle::ShadowDepthView localView{};
+        localView.Size = 512u;
+        localView.ProjectionKind = Axle::ShadowViewProjectionKind::PerspectiveLocal;
+        localView.LightPosition = glm::vec3(0.0f, 10.0f, 0.0f);
+        localView.ProjScaleY = 1.0f;
+        localView.NearPlane = 0.1f;
+
+        const auto nearLightSphere = Axle::ComputeConservativeWorldSphere(
+            glm::vec3(-1.0f), glm::vec3(1.0f), glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 7.0f, 0.0f)));
+        const auto farLightSphere = Axle::ComputeConservativeWorldSphere(
+            glm::vec3(-1.0f), glm::vec3(1.0f), glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -65.0f, 0.0f)));
+        const auto clippingLightSphere = Axle::ComputeConservativeWorldSphere(
+            glm::vec3(-1.0f), glm::vec3(1.0f), glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 8.8f, 0.0f)));
+
+        const auto resLocalNear = Axle::SelectShadowCasterLOD(nearLightSphere, levels, localView, opaqueMat, policy);
+        const auto resLocalFar = Axle::SelectShadowCasterLOD(farLightSphere, levels, localView, opaqueMat, policy);
+        const auto resLocalClip = Axle::SelectShadowCasterLOD(clippingLightSphere, levels, localView, opaqueMat, policy);
+        LODSEL_CHECK(resLocalNear.SelectedLOD == 0u, "Caster close to local light selects LOD0");
+        LODSEL_CHECK(resLocalFar.SelectedLOD >= 2u, "Caster far from local light selects coarse LOD >= 2");
+        LODSEL_CHECK(resLocalClip.NearPlaneForced && resLocalClip.SelectedLOD == 0u,
+                     "Caster intersecting local light near plane forces LOD0");
+
+        // 5. Disabled policy / ForceLOD0 override.
+        auto disabledPolicy = policy;
+        disabledPolicy.Enabled = false;
+        LODSEL_CHECK(Axle::SelectShadowCasterLOD(sphere, levels, cascade3, opaqueMat, disabledPolicy).SelectedLOD == 0u,
+                     "Disabled ShadowLODSelectionPolicy forces LOD0");
+        const Axle::ShadowCasterMaterialPolicy forcedMat{ false, true };
+        LODSEL_CHECK(Axle::SelectShadowCasterLOD(sphere, levels, cascade3, forcedMat, policy).SelectedLOD == 0u,
+                     "ForceLOD0 material policy overrides shadow LOD to 0");
+
+        return true;
+    }
+
 } // namespace
 
 int main() {
     if (!TestReferenceTraceAndNearPlane()) return 1;
     if (!TestHysteresisAntiOscillation()) return 1;
     if (!TestScaleEditResizeCameraCutAndMultiViewIndependence()) return 1;
+    if (!TestShadowCasterLODPolicy()) return 1;
     std::cout << "[PASS] LODSelectionUnitTests\n";
     return 0;
 }
