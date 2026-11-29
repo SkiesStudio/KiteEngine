@@ -42,7 +42,7 @@ Every boundary file currently in `Engine/Scene` is assigned explicitly below so 
 | **`Engine/SceneRendering` (`Axle::SceneRendering`)** | `RenderService`, `RenderRollout`, `RenderSnapshotQueue`, `RenderWorker`, `RenderWorkerCapture`, `SceneExtraction`, `SceneViewDispatcher` (extracted from `CameraDirector::SubmitViews`), `RHISceneRenderer` (retaining the `U11-B4` friendless thin facade contract), `RHISceneRendererPasses`, `ScenePassConstants.hpp`, all `Passes/*` (including M23 Visibility Buffer, Two-Phase Hi-Z, and Clustered Forward+ passes), `RHIMeshRegistry`, `RHIObjectPicker`, `RHIEnvironment`, `RHILocalShadows`, `RHIShadowDepthAtlas`, `RHICascadedShadows`, OpenGL compatibility adapters (`SceneRenderer`, `SceneRenderBridge`, `GLSkeletalMeshAdapter`, `GLVFXCompatibilityAdapter`, `ParticleRenderer`), `VFXRenderPlanner`, `VFXCompileQueue`, `VFXMaterialBinding`, `MaterialTextureCache`, `CustomMaterialProgram`, `MaterialGraphLayout`, `MaterialGraphResources`, `MaterialGraphRuntime`, `MaterialGraphCompileQueue`, the GPU upload half of `MeshResourceResolver` (`BuiltinMeshResources`, `ResolveMeshResources`, `CreateVertexArrayFromMeshSource`), and generated embedded HLSL headers (`NativeSkySource`, `NativeForwardSource`, `CascadeDepthSource`, `NativeVFXShaderSource`). |
 | **`Axle::MaterialGraphCompiler`** | Hosts `MaterialGraphProgram.{hpp,cpp}` as an isolated pure-CPU/DXC target depending **only** on `Axle::Asset` (`MaterialGraphHLSL.hpp`), `Axle::Renderer` (`MaterialSurfaceShader`, `CustomShaderInterface`, `MaterialBindingPlan`), and `Axle::RHI` (DXC/Slang shader compiler & reflection). Keeps `Engine/Renderer` free of `Axle::Asset`, removes `Axle::Scene` completely from `Engine/Cooker/CMakeLists.txt`, and keeps `RHIDevice::Init` forbidden in `Cooker`. |
 
-* **Dependency isolation (`scripts/architecture_rules.json`):** Place `SceneRendering` above `Scene` and `PhysicsDebug`. Forbid `Scene -> SceneRendering`, `Scene -> PhysicsDebug`, `Cooker -> Scene`, `Cooker -> SceneRendering`, and `Scripts`/`PluginServices` -> `SceneRendering` with `0` allowances (`python scripts/check_architecture.py`). Preserve `m14_boundary_rules` forbidding `Editor`, `Runtime`, `UI`, and `Scripts` from including `RHISceneRenderer.hpp` or `SceneRenderer.hpp` directly (`RenderService` and `SceneViewDispatcher` remain the sole product entry points).
+* **Dependency isolation (`scripts/architecture_rules.json`):** Place `SceneRendering` above `Scene` and `PhysicsDebug`. `Plugins/*` (`Spline`, `Terrain`, `Vehicle`) and `Engine/PluginServices` already contain zero scene-rendering includes and link `Axle::Scene` only; Level-5 `Engine/UI` (`AnimationStudioPanel`, `MaterialGraphStudioPanel`, `PrefabStudioPanel`, `SceneHierarchyPanel`, `VFXEditorPanel`) adds `"Axle::SceneRendering"` to `allowed_target_links["UI"]`. Forbid `Scene -> SceneRendering`, `Scene -> PhysicsDebug`, `Cooker -> Scene`, `Cooker -> SceneRendering`, and `Scripts`/`PluginServices` -> `SceneRendering` with `0` allowances (`python scripts/check_architecture.py`). Preserve `m14_boundary_rules` forbidding `Editor`, `Runtime`, `UI`, and `Scripts` from including `RHISceneRenderer.hpp` or `SceneRenderer.hpp` directly (`RenderService` and `SceneViewDispatcher` remain the sole product entry points).
 
 ### 1.2 `CameraDirector` vs `SceneViewDispatcher` split (`C23-00.2`)
 
@@ -95,6 +95,25 @@ Per [`M22_CLOSURE_REPORT.md`](../../reviews/M22_CLOSURE_REPORT.md#L93), M23 clos
 2. **Non-skinned `RenderMeshInstance::PrevWorldTransform` (`M23-D1` / `C23-04.1`)**: Extend `RenderMeshInstance` in `Engine/Renderer/include/Axle/RenderWorld.hpp` with `PrevWorldTransform` (populated from `SceneTransformHistory` during `SceneExtraction`, matching `RenderSkinnedMeshInstance::PrevWorldTransform`) so static/dynamic non-skinned GPU instances emit accurate per-instance motion vectors.
 3. **Compact prefix Bone LOD palette truncation (`ActiveBoneCount`) (`M23-B2` / `C23-01.2`)**: M22's `Skeleton::BuildPrefixBoneLODPlan` (`BoneLODPlan`) keeps full-palette nearest-retained-ancestor fallback on unremapped base meshes. When M23 cooks explicitly vertex-remapped skeletal LOD meshes, publish and bind compact prefix `ActiveBoneCount` palettes per skeletal LOD level.
 
+### 2.3 D3D12 64-DWORD Root Signature & Register Space ABI (`space0`..`space9`)
+
+Every M23 pipeline (Forward+, Compute Culling, `VisBufferPass`, Compute `VisBufferResolvePass`, and `Task/Mesh`) must stay strictly within D3D12's **64-DWORD Root Signature** limit without colliding with existing M15/M19/M20 shader spaces:
+
+| Register Space | Domain Owner | Key Shader Bindings |
+| :--- | :--- | :--- |
+| **`space0`** | Per-draw / per-view Root Constants, dynamic Root CBVs & static/root samplers | `ObjectConstants`, `SceneConstants`, `MaterialConstants`, `CascadeReceiver`, `BatchInstanceConstants` / `SkinnedDrawConstants`, static samplers (`s0..s3`). |
+| **`space1`** | Per-material fixed-slot textures/samplers | `ForwardPBR` & fixed-slot generated `MaterialGraph` fallback textures (`t0..t15`). |
+| **`space2`** | Scene shared snapshots & pass-local compute UAV/SRVs | `MaterialSurface` / `VFX` IBL + shadow atlases, or standalone compute pass UAVs/SRVs (`HiZ`, `GTAO`, `Bloom`, `SSR`). |
+| **`space3`** | Direct & **M23 View-Local Clustered Light Grid** | `ClusteredLightConstants`, `ClusterOffsetsCounts`, `ClusterLightIndices`, `LightBuffer` (`MultiLightBuffer`). |
+| **`space4`** | Secondary Raster GI, Probes, LTC & GTAO | `u_ForwardOcclusion`, `u_ReflectionProbeCube0..3`, `u_AreaLightLTC`, `u_DDGI*`. |
+| **`space5`** | Volumetric Froxel Fog | `u_FroxelIntegrated`, `u_FroxelMedia`. |
+| **`space6`** | M19 Hardware Skinning | `g_SkinBonePalette` (`StructuredBuffer<float4>`). |
+| **`space7`** | M20 VFX Vertex-Pulling | `g_VFXParticles`, `g_VFXDrawIndices`, `g_VFXRibbonNodes`, `g_VFXEmitterHeaders`, `g_VFXCustomData`. |
+| **`space8`** | **M23 GPU Geometry & Visibility Domain** | `GPUInstanceData`, **`UnifiedGeometryArena`** (`ByteAddressBuffer` for static/meshlet vertices, indices, `MSHL`, `CDAG`), `ClusterCut` buffers, and `VisBuffer` SRV. |
+| **`space9`** | **M23 Global Generation-Safe Bindless Material Domain** | Nonuniform `Texture2D[]`, `TextureCube[]`, `ByteAddressBuffer` material parameter heap, and `SamplerState[]` table (`RHIBindlessRegistry`). |
+
+Each descriptor set compiles to a single 1-DWORD Root Descriptor Table (or 2-DWORD when SRV and Sampler tables are separated) on D3D12, keeping total Root Signature cost well below the 64-DWORD ceiling across both `Forward+` and `VisBufferResolvePass`.
+
 ---
 
 ## 3. Cooked geometry and LOD selection
@@ -120,13 +139,24 @@ An optional M23-derived RT proxy contract carries the M16 source linkage, proxy 
 
 ---
 
-## 4. GPU instance data and culling
+## 4. GPU instance data, UnifiedGeometryArena and culling
 
-`GPUInstanceData` is a packed renderer record derived from immutable `RenderWorld` (including `RenderMeshInstance::PrevWorldTransform` populated via `SceneTransformHistory`, and real entity AABB volume bounds feeding both `GPUInstanceData` and `SceneSpatialGrid::QueryFrustum`). It holds stable instance identity and generation, current and previous transforms, conservative bounds, geometry and material references, meshlet/LOD ranges, and flags. Keep the C++ and shader layouts explicitly tested. Frame-owned upload slices and draw metadata retain the exact geometry, material, and descriptor generations until completion. State carried between views or frames is keyed by its compatible identity. Publish replacements only after their inputs are valid.
+`GPUInstanceData` is a packed renderer record derived from immutable `RenderWorld` (including `RenderMeshInstance::PrevWorldTransform` populated via `SceneTransformHistory`, and real entity AABB volume bounds feeding both `GPUInstanceData` and `SceneSpatialGrid::QueryFrustum`). It holds stable instance identity and generation, current and previous transforms, conservative bounds, geometry and material references, meshlet/LOD/arena byte offsets, and flags. Keep the C++ and shader layouts explicitly tested. Frame-owned upload slices and draw metadata retain the exact geometry, material, and descriptor generations until completion. State carried between views or frames is keyed by its compatible identity. Publish replacements only after their inputs are valid.
+
+**`UnifiedGeometryArena` (`space8`):** Static and meshlet geometry is sub-allocated into a global GPU **`UnifiedGeometryArena`** (`ByteAddressBuffer` with index/vertex view support for indexed indirect) keyed by `{VertexByteOffset, IndexByteOffset, MeshletByteOffset}`. Using one shared arena instead of isolated per-mesh `RHIBuffer` bindings guarantees:
+1. Single-arena multi-draw `RHIIndirectCommandBatch` without per-mesh VB/IB rebinds (`M23-D2.1`),
+2. Arbitrary-mesh triangle/vertex fetching inside the fullscreen Compute `VisBufferResolvePass` (`M23-G2`), and
+3. Direct cluster vertex/triangle pulling inside `Task/Mesh` shaders (`M23-H2`).
+
+**GPU-Culled Indirect Shadow Casters (`M23-D2.2`):** `ShadowPass` (Cascaded Shadow Maps and active Local Shadow Atlas casters) reuses the GPU frustum culling + `UnifiedGeometryArena` + `RHIIndirectCommandBatch` pipeline with per-cascade/light GPU shadow-LOD selection (`LODS`), eliminating `O(N * Cascades)` CPU shadow draw submission for static geometry (while skeletal shadow casters continue via their `space6` skinned depth path with `LODS`).
+
+**Skeletal / Deforming Geometry Routing Contract:** Skeletal meshes (`RHISkinnedMesh`, `space6` VS skinning from 96B bind-pose `RHISkinnedVertex3D`) do **not** write directly into `VisBuffer` unless a pre-raster deformed vertex arena exists; otherwise `VisBufferResolvePass` would reconstruct bind-pose vertices and pre-cooked `MSHL` cones/`CDAG` errors would be invalid under arbitrary joint deformation. Therefore, in M23:
+- Skeletal meshes receive **Cooked Skeletal `autoLOD` (`LODS` + M22 `BoneLODPlan` compact prefix `ActiveBoneCount`)**, **Frustum/Hi-Z instance culling**, and **Clustered Forward+ (`space3`)**, and render via the **Opaque Forward+ `space6` VS-skinning path sharing final depth ownership with `VisBuffer`** (`C23-08.2`).
+- Future skeletal `VisBuffer`/`Meshlet` participation remains cleanly gated behind a Compute Skinning Deformed Vertex Arena (`SkinningRoutePolicy`).
 
 Emit indexed indirect commands (`RHIIndirectCommandBatch`) by compatible geometry binding, index type, and pipeline. Define how draw metadata and instance indices identify the packed record for nonzero index, vertex, and instance bases on each backend. Test bounded fixed-range commands and GPU draw count where available (`SupportsDrawIndirectCount`). Establish capacity from a conservative upper bound before recording or select a complete bounded route on the GPU before consumption. Use asynchronous diagnostic readback for telemetry. Missing, unsupported, or over-capacity work selects the complete applicable fallback for that scope.
 
-Measure CPU submission, binding changes, and indirect batches on both repeated geometry and many distinct meshes. Use those results to decide whether compatible meshes need shared geometry storage to meet the submission budget.
+Measure CPU submission, binding changes, and indirect batches on both repeated geometry and many distinct meshes inside `UnifiedGeometryArena`.
 
 Use frustum bounds first. Apply meshlet normal-cone rejection only when the transform and material provide a conservative cone. Disable it for unsupported cases such as two-sided surfaces or unproven transformed bounds.
 
@@ -188,9 +218,9 @@ Freeze the integer attachment and depth formats, background sentinel, instance/c
 
 Start with supported opaque, single-sample views. Route cutout, blended, and incompatible graph/view combinations to their applicable Forward path. In mixed views, arbitrate final opaque pixel ownership with a shared depth rule and a coverage marker or an equivalent graph-validated mechanism. A nearer Forward surface suppresses any older visible ID at that pixel. Preserve sky/background, picking, and the normal/motion/depth data expected downstream.
 
-`VisBufferResolvePass` reconstructs perspective-correct barycentrics, position, material attributes, and texture gradients. Derivative reconstruction uses data from the same primitive, including at silhouettes, UV seams, and tile boundaries. It consumes the shared surface and lighting evaluation and writes scene-linear HDR. Inspect native attribute and image evidence for clipped triangles, oblique/minified normal-mapped surfaces, and mixed coverage before adding specialized variants.
+`VisBufferResolvePass` executes as a **Compute Shader** (`RWTexture2D` scene-linear HDR output) reading `VisBuffer` + `UnifiedGeometryArena` (`space8`), `RHIBindlessRegistry` (`space9`), and `ClusterLightCulling` (`space3`). It computes **Analytic Clip-Space Barycentric Partial Derivatives** ($\partial \lambda / \partial x, \partial \lambda / \partial y$ derived directly from the 3 clip-space vertices $(x, y, w)$ of the decoded triangle) to reconstruct perspective-correct position, material attributes, exact `SampleGrad` UV derivatives `(ddx_uv, ddy_uv)`, tangent basis, and exact per-pixel motion vectors from `PrevClipPos`—avoiding hardware quad `ddx/ddy` silhouette/seam artifacts and directly enabling tile material binning and wave intrinsics (`M23-I1`). It consumes the shared surface and lighting evaluation and writes scene-linear HDR. Inspect native attribute and image evidence for clipped triangles, oblique/minified normal-mapped surfaces, and mixed coverage before adding specialized variants.
 
-Upgrade `RHIBindlessRegistry` (`Engine/RHI`) into generation-safe typed texture/sampler/material tables on a validated descriptor-indexing tier. Define table index domains, generation checks, defaults, descriptor tier budgets, and deferred retirement for transitive resources. Validate DXIL and SPIR-V reflection and nonuniform access. Supported generated Material Graphs can emit dynamically indexed bindings under the same contract. Their compatible fixed-slot Forward programs provide the fallback and the material parity reference. Select effective routes per view and material without changing authored settings.
+Upgrade `RHIBindlessRegistry` (`Engine/RHI`) in **`space9`** into generation-safe typed texture/sampler/material tables on a validated descriptor-indexing tier within D3D12's 64-DWORD Root Signature budget. Define table index domains, generation checks, defaults, descriptor tier budgets, and deferred retirement for transitive resources. Validate DXIL and SPIR-V reflection and nonuniform access. Supported generated Material Graphs can emit dynamically indexed bindings under the same contract. Their compatible fixed-slot Forward programs provide the fallback and the material parity reference. Select effective routes per view and material without changing authored settings.
 
 ### 5.3 Clustered Forward+
 
@@ -210,6 +240,7 @@ Begin with the generic material resolve as the reference. Add measured tile/mate
 | Task/Mesh unavailable, visibility supported | Indexed indirect visibility (`RHIIndirectCommandBatch`) with the same cut and ID contract. |
 | Meshlet product unavailable, indirect supported | GPU-culled indexed discrete LODs (`LODS`) with compatible Forward shading. |
 | Visibility format, resolve, descriptor tier, sample count, or material unsupported | Compatible fixed-slot Forward shading. Use indexed indirect and clustered lighting independently where eligible. |
+| Skeletal / deforming opaque meshes | Cooked Skeletal `LODS` (`BoneLODPlan` prefix) + Frustum/Hi-Z instance culling + `space6` Forward+ sharing final depth with `VisBuffer` (Deformed Arena `VisBuffer` gated on future `SkinningRoutePolicy`). |
 | GPU culling or indirect unavailable | CPU indexed Forward with the applicable LOD and lighting policy. |
 | OpenGL 4.5 compatibility | Existing Forward raster with supported autoLOD and effective-feature diagnostics. |
 | RT deferred / unavailable / coverage insufficient | M16's effect-specific raster shadows or planar/SSR/probe/sky reflection policy (RT-On shadow/reflection routes remain gated until M16 RT activation). |
