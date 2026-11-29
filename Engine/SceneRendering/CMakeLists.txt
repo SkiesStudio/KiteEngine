@@ -42,17 +42,35 @@ string(REPLACE "#include \"DDGICommon.hlsli\"" "${AXLE_NATIVE_DDGI}" AXLE_NATIVE
 string(REPLACE "\n" "\n)AXLEFORWARD\"\nR\"AXLEFORWARD(" AXLE_NATIVE_FORWARD "${AXLE_NATIVE_FORWARD}")
 configure_file(src/NativeForwardSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/NativeForwardSource.hpp" @ONLY)
 
+set(gpu_instance_common "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/GPUInstanceCommon.hlsli")
+file(READ "${gpu_instance_common}" AXLE_GPU_INSTANCE_COMMON)
+
 set(vfx_uber_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/VFXParticleUber.hlsl")
 set(vfx_pull_common "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/VFXVertexPullCommon.hlsli")
 file(READ "${vfx_pull_common}" AXLE_NATIVE_VFX_PULL_COMMON)
 
 set(cascade_depth_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/CascadedShadowDepth.hlsl")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${cascade_depth_source}" "${vfx_pull_common}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${cascade_depth_source}" "${vfx_pull_common}" "${gpu_instance_common}")
 file(READ "${cascade_depth_source}" AXLE_CASCADE_DEPTH)
+string(REPLACE "#include \"GPUInstanceCommon.hlsli\"" "${AXLE_GPU_INSTANCE_COMMON}" AXLE_CASCADE_DEPTH "${AXLE_CASCADE_DEPTH}")
 string(REPLACE "#include \"SkinningCommon.hlsli\"" "${AXLE_NATIVE_SKINNING_COMMON}" AXLE_CASCADE_DEPTH "${AXLE_CASCADE_DEPTH}")
 string(REPLACE "#include \"VFXVertexPullCommon.hlsli\"" "${AXLE_NATIVE_VFX_PULL_COMMON}" AXLE_CASCADE_DEPTH "${AXLE_CASCADE_DEPTH}")
 string(REPLACE "\n" "\n)AXLEDEPTH\"\nR\"AXLEDEPTH(" AXLE_CASCADE_DEPTH "${AXLE_CASCADE_DEPTH}")
 configure_file(src/CascadeDepthSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/CascadeDepthSource.hpp" @ONLY)
+
+set(gpu_cull_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/GPUFrustumLODCull.hlsl")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${gpu_cull_source}" "${gpu_instance_common}")
+file(READ "${gpu_cull_source}" AXLE_GPU_FRUSTUM_LOD_CULL)
+string(REPLACE "#include \"GPUInstanceCommon.hlsli\"" "${AXLE_GPU_INSTANCE_COMMON}" AXLE_GPU_FRUSTUM_LOD_CULL "${AXLE_GPU_FRUSTUM_LOD_CULL}")
+string(REPLACE "\n" "\n)AXLECULL\"\nR\"AXLECULL(" AXLE_GPU_FRUSTUM_LOD_CULL "${AXLE_GPU_FRUSTUM_LOD_CULL}")
+configure_file(src/GPUFrustumLODCullSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/GPUFrustumLODCullSource.hpp" @ONLY)
+
+set(gpu_indirect_draw_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/GPUArenaIndirectDraw.hlsl")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${gpu_indirect_draw_source}" "${gpu_instance_common}")
+file(READ "${gpu_indirect_draw_source}" AXLE_GPU_ARENA_INDIRECT_DRAW)
+string(REPLACE "#include \"GPUInstanceCommon.hlsli\"" "${AXLE_GPU_INSTANCE_COMMON}" AXLE_GPU_ARENA_INDIRECT_DRAW "${AXLE_GPU_ARENA_INDIRECT_DRAW}")
+string(REPLACE "\n" "\n)AXLEINDIRECTDRAW\"\nR\"AXLEINDIRECTDRAW(" AXLE_GPU_ARENA_INDIRECT_DRAW "${AXLE_GPU_ARENA_INDIRECT_DRAW}")
+configure_file(src/GPUArenaIndirectDrawSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/GPUArenaIndirectDrawSource.hpp" @ONLY)
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${vfx_uber_source}" "${vfx_pull_common}")
 file(READ "${vfx_uber_source}" AXLE_NATIVE_VFX)
@@ -106,6 +124,7 @@ add_library(AxleSceneRendering STATIC
     src/RHIMeshRegistry.cpp
     src/UnifiedGeometryArena.cpp
     src/GPUInstanceStream.cpp
+    src/GPUIndirectCuller.cpp
     src/VFXMaterialBinding.cpp
     src/VFXRenderPlanner.cpp
     src/VFXCompileQueue.cpp

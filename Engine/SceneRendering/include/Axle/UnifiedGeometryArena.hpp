@@ -77,6 +77,7 @@ namespace Axle {
         /// Admits (or returns cached) immutable RHIMeshView vertex, index, and LOD descriptor blocks.
         ArenaGeometryHandle AdmitMeshView(const std::shared_ptr<const RHI::RHIMeshView>& meshView,
                                           RHI::RHICommandBuffer* activeCmd = nullptr);
+        bool IsMeshViewAdmitted(const std::shared_ptr<const RHI::RHIMeshView>& meshView) const;
 
         /// Suballocates 64-byte aligned arena memory and copies raw payload into it.
         bool SuballocateAndUploadRaw(const void* data,

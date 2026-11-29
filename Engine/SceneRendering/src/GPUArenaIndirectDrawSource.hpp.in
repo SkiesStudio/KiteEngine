@@ -1,0 +1,2 @@
+#pragma once
+inline constexpr char kGPUArenaIndirectDrawSource[]=R"AXLEINDIRECTDRAW(@AXLE_GPU_ARENA_INDIRECT_DRAW@)AXLEINDIRECTDRAW";

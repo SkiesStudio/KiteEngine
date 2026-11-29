@@ -148,6 +148,8 @@ namespace Axle {
         uint64_t LOD0BaselineTriangles = 0ull;
         std::array<uint32_t, kMaxDiscreteLODLevels> PerLODDrawCounts{};
         std::array<uint64_t, 16> PerViewTriangles{};
+        uint32_t GPUIndirectBatchCount = 0u;
+        uint32_t GPUIndirectStaticCasters = 0u;
     };
 
     ConservativeWorldSphere ComputeConservativeWorldSphere(

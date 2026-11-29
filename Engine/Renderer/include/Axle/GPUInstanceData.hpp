@@ -15,6 +15,16 @@ namespace Axle {
     inline constexpr uint32_t kGPUInstanceFlagHasMeshlets      = 1u << 5;
     inline constexpr uint32_t kGPUInstanceFlagCutout           = 1u << 6;
     inline constexpr uint32_t kGPUInstanceFlagForceLOD0        = 1u << 7;
+    inline constexpr uint32_t kGPUInstanceFlagArenaResident    = 1u << 8;
+
+    inline constexpr uint32_t kGPUPipelineBucketOpaqueCullNone  = 0u;
+    inline constexpr uint32_t kGPUPipelineBucketOpaqueCullBack  = 1u;
+    inline constexpr uint32_t kGPUPipelineBucketOpaqueCullFront = 2u;
+    inline constexpr uint32_t kGPUPipelineBucketCutoutCullNone  = 3u;
+    inline constexpr uint32_t kGPUPipelineBucketCutoutCullBack  = 4u;
+    inline constexpr uint32_t kGPUPipelineBucketCutoutCullFront = 5u;
+    inline constexpr uint32_t kGPUPipelineBucketWildcard        = 0xFFFFFFFEu;
+    inline constexpr uint32_t kGPUPipelineBucketFallbackDirect  = 0xFFFFFFFFu;
 
     /// Byte-locked 256-byte per-instance GPU descriptor shared with `GPUInstanceCommon.hlsli` (`space8`).
     struct alignas(16) GPUInstanceData {
@@ -52,7 +62,9 @@ namespace Axle {
     static_assert(offsetof(GPUInstanceData, ClusterAndReserved) == 240);
 
     /// Byte-locked 64-byte discrete LOD descriptor stored inside UnifiedGeometryArena (`space8`).
-    /// Each uvec4 holds: x = BaseIndex (uint), y = IndexCount (uint), z = asuint(int32_t BaseVertex), w = asuint(float ObjectSpaceError).
+    /// Each uvec4 holds: x = BaseIndex (uint), y = IndexCount (uint), z = asuint(int32_t BaseVertex),
+    /// w = asuint(signedError): positive float = ObjectSpaceError (scaled by MaxAxisScale),
+    ///     negative float = -RelativeError (scaled by WorldBoundsSphere.Radius), 0.0f = zero error.
     struct alignas(16) GPUGeometryLODRecord {
         glm::uvec4 LODSlices[4]{};
     };

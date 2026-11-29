@@ -647,9 +647,18 @@ namespace Axle::Passes {
             shadowSkinning.SkinAllocations = fs.Skinning.SkinAllocations;
             shadowSkinningPtr = &shadowSkinning;
         }
+        ShadowGPUIndirectInputs shadowGPUIndirect{};
+        const ShadowGPUIndirectInputs* shadowGPUIndirectPtr = nullptr;
+        if (fs.GeometryArena && fs.GeometryArena->IsValid() && fs.InstanceSlice.Valid && fs.InstanceSlice.InstanceCount > 0u) {
+            shadowGPUIndirect.Arena = fs.GeometryArena;
+            shadowGPUIndirect.InstanceSlice = &fs.InstanceSlice;
+            shadowGPUIndirect.EnableGPUIndirect = true;
+            shadowGPUIndirectPtr = &shadowGPUIndirect;
+        }
         std::string shadowDiag;
         if (!m_Owner->m_ShadowPass->PrepareShadowMaps(
-                *context.World, *context.Camera, *context.Settings, *m_Binding->MaterialTextures, &shadowDiag, shadowSkinningPtr)) {
+                *context.World, *context.Camera, *context.Settings, *m_Binding->MaterialTextures, &shadowDiag,
+                shadowSkinningPtr, shadowGPUIndirectPtr)) {
             return RenderPassResult::Failed(shadowDiag);
         }
         return {};

@@ -2056,6 +2056,27 @@ foreach(backend dx12 vulkan)
     set_tests_properties(GPUInstanceStream_${backend} PROPERTIES LABELS "renderer;gpu;m23;${backend}" RUN_SERIAL TRUE TIMEOUT 120)
 endforeach()
 
+# Dedicated GPU Indirect Frustum + Discrete-LOD Culling & ShadowPass Indirect Test Target (M23-D2.1 / M23-D2.2)
+add_executable(AxleGPUIndirectCullingTests EXCLUDE_FROM_ALL src/Test_GPUIndirectCulling.cpp)
+target_link_libraries(AxleGPUIndirectCullingTests PRIVATE
+    Axle::SceneRendering Axle::Scene Axle::Renderer Axle::RHI Axle::Core)
+target_compile_definitions(AxleGPUIndirectCullingTests PRIVATE AXLE_SHADER_DIR="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders")
+if(WIN32)
+    add_custom_command(TARGET AxleGPUIndirectCullingTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleGPUIndirectCullingTests>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleGPUIndirectCullingTests>/dxil.dll")
+endif()
+if(MSVC)
+    target_compile_options(AxleGPUIndirectCullingTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleGPUIndirectCullingTests)
+add_test(NAME GPUIndirectCullingCPU COMMAND $<TARGET_FILE:AxleGPUIndirectCullingTests> cpu)
+set_tests_properties(GPUIndirectCullingCPU PROPERTIES LABELS "renderer;cpu;m23" TIMEOUT 60)
+foreach(backend dx12 vulkan)
+    add_test(NAME GPUIndirectCulling_${backend} COMMAND $<TARGET_FILE:AxleGPUIndirectCullingTests> ${backend})
+    set_tests_properties(GPUIndirectCulling_${backend} PROPERTIES LABELS "renderer;gpu;m23;${backend}" RUN_SERIAL TRUE TIMEOUT 120)
+endforeach()
+
 list(REMOVE_DUPLICATES AXLE_TEST_TARGETS)
 add_custom_target(AxleAllTests DEPENDS ${AXLE_TEST_TARGETS} AxleRHIFoundationTests AxleRHIResourceTests AxleRHIResourceViewTests AxleRHIErrorTests AxleRHIIndirectTests AxleRenderServiceTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleArchitectureStressTests)
 

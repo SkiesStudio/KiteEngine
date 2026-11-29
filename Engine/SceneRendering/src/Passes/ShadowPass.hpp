@@ -62,7 +62,8 @@ namespace Axle::Passes {
                                const SceneRenderSettings& settings,
                                MaterialTextureCache& textures,
                                std::string* outDiagnostic = nullptr,
-                               const ShadowSkinningInputs* skinning = nullptr);
+                               const ShadowSkinningInputs* skinning = nullptr,
+                               const ShadowGPUIndirectInputs* gpuIndirect = nullptr);
         ShadowResources DeclareShadowAtlases(RenderGraph& graph);
         bool Record(RHI::RHICommandBuffer& commands,
                     PassRecorder& recorder,

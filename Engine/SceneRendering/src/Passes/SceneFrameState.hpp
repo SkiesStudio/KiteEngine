@@ -4,6 +4,8 @@
 #include "SceneDrawListBuilder.hpp"
 #include "ShadowPass.hpp"
 #include <Axle/FroxelShaderConstants.hpp>
+#include <Axle/GPUInstanceStream.hpp>
+#include <Axle/UnifiedGeometryArena.hpp>
 #include <Axle/GIService.hpp>
 #include <Axle/LightingService.hpp>
 #include <Axle/ReflectionService.hpp>
@@ -121,6 +123,8 @@ namespace Axle::Passes {
         uint32_t* RenderedEntityCount = nullptr;
         uint64_t* StreamedTransformBytes = nullptr;
         uint32_t DispatchCount = 0;
+        const UnifiedGeometryArena* GeometryArena = nullptr;
+        GPUInstanceStreamSlice InstanceSlice{};
 
         BuiltinMaterialBindContext BuildBuiltinBindContext() const;
         SceneDrawPrepareContext BuildDrawPrepareContext() const;

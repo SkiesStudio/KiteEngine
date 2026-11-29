@@ -1,3 +1,27 @@
+#ifdef AXLE_INDIRECT_ARENA_SHADOW
+#include "GPUInstanceCommon.hlsli"
+
+cbuffer Camera : register(b1,space0) { float4x4 LightViewProjection; };
+StructuredBuffer<GPUInstanceData> g_ShadowInstances : register(t0, space8);
+
+struct IndirectShadowInput {
+    float3 Position      : POSITION;
+    float3 Normal        : NORMAL;
+    float4 Tangent       : TANGENT;
+    float2 UV            : TEXCOORD0;
+    float4 Color         : COLOR0;
+    uint   InstanceIndex : TEXCOORD5;
+};
+
+float4 VSMainIndirectArena(IndirectShadowInput input) : SV_Position {
+    GPUInstanceData inst = g_ShadowInstances[input.InstanceIndex];
+    float4 worldPos = AxleInstanceTransformPoint(inst, input.Position);
+    return mul(LightViewProjection, worldPos);
+}
+
+void PSMainIndirectArena() {
+}
+#else
 // C13-01 depth-only caster pass. Object layout matches RHIObjectPushConstants.
 struct ObjectData {
     float4x4 Model;
@@ -109,3 +133,4 @@ void PSMain(Pixel p) {
     if ((mode==5 || mode==6) && (Flags.x&1u)!=0) alpha*=Albedo.Sample(MaterialSampler,p.UV*UVTransform.xy+UVTransform.zw).a;
     clip(alpha-saturate(Object.Extra.z));
 }
+#endif

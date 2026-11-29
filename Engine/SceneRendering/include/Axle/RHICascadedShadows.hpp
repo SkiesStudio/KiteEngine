@@ -31,15 +31,19 @@ namespace Axle {
         bool Init();
         void Shutdown();
         bool Prepare(const RenderWorld&, const PerspectiveCamera&, const SceneRenderSettings&, MaterialTextureCache&,
-                     const ShadowSkinningInputs* skinning = nullptr);
+                     const ShadowSkinningInputs* skinning = nullptr,
+                     const ShadowGPUIndirectInputs* gpuIndirect = nullptr);
+        bool DeclareCullPass(RenderGraph& graph, std::string_view pass) const { return m_Depth.DeclareCullPass(graph, pass); }
+        bool RecordCull(RHI::RHICommandBuffer& commands) { return m_Depth.RecordCull(commands); }
         bool Record(RHI::RHICommandBuffer&);
         void OnSubmitted(RHI::RHICompletionToken token = RHI::RHIDevice::Get().GetLastSubmittedToken()) {
-            m_Depth.OnSubmitted();
+            m_Depth.OnSubmitted(token);
             m_ReceiverRing.StampAllActiveInUse(token);
         }
         bool DeclareInputs(RenderGraph& graph, std::string_view pass) const { return m_Depth.DeclareInputs(graph, pass); }
         bool IsSupported() const { return m_Supported; }
         bool IsActive() const { return m_CPU.GetFrame().Valid && m_Constants.Atlas.x>0; }
+        bool NeedsGPUCull() const { return m_Depth.NeedsGPUCull(); }
         RHI::RHITexture* GetAtlas() { return m_Depth.GetAtlas(); }
         RHI::RHITexture* GetSampledAtlas() { return m_Depth.GetSampledAtlas(); }
         nri::Descriptor* GetSRV() const;
@@ -50,6 +54,8 @@ namespace Axle {
         const RHICascadeConstants& GetConstants() const { return m_Constants; }
         const std::string& GetDiagnostic() const { return m_Diagnostic; }
         uint32_t GetDrawCount() const { return m_Depth.GetDrawCount(); }
+        uint32_t GetIndirectBatchCount() const { return m_Depth.GetIndirectBatchCount(); }
+        uint32_t GetIndirectStaticCasterCount() const { return m_Depth.GetIndirectStaticCasterCount(); }
         const ShadowLODFrameStats& GetLastShadowLODStats() const { return m_Depth.GetLastShadowLODStats(); }
     private:
         CascadedShadowMap m_CPU;

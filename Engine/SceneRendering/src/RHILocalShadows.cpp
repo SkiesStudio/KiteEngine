@@ -9,7 +9,7 @@ bool RHILocalShadows::Init(){
     return m_ReceiverRing.Init(ringDesc)&&m_Depth.Init();
 }
 void RHILocalShadows::Shutdown(){m_Depth.Shutdown();m_ReceiverRing.Shutdown();m_Frame={};m_Constants={};m_Diagnostic.clear();}
-bool RHILocalShadows::Prepare(const RenderWorld& world,const PerspectiveCamera& camera,const SceneRenderSettings& settings,MaterialTextureCache& textures,const ShadowSkinningInputs* skinning) {
+bool RHILocalShadows::Prepare(const RenderWorld& world,const PerspectiveCamera& camera,const SceneRenderSettings& settings,MaterialTextureCache& textures,const ShadowSkinningInputs* skinning,const ShadowGPUIndirectInputs* gpuIndirect) {
     m_Constants={};for(auto& group:m_Constants.LightViews)group=glm::ivec4(-1);
     auto* receiver=m_ReceiverRing.AcquireIdle();
     if(!receiver)return false;
@@ -25,7 +25,7 @@ bool RHILocalShadows::Prepare(const RenderWorld& world,const PerspectiveCamera& 
     if(!m_Frame.Views.empty())m_Constants.Atlas={1.f/m_Frame.AtlasSize,float(m_Frame.Views.size()),0,0};
     if(!receiver->UpdateData(&m_Constants,sizeof(m_Constants)))return false;
     const ShadowLODSelectionPolicy lodPolicy = ShadowLODSelectionPolicy::FromSettings(settings);
-    if(!m_Depth.Prepare(world,textures,m_Frame.Views,m_Frame.AtlasSize,true,true,skinning,lodPolicy)){m_Diagnostic=m_Depth.GetDiagnostic();return false;}
+    if(!m_Depth.Prepare(world,textures,m_Frame.Views,m_Frame.AtlasSize,true,true,skinning,lodPolicy,gpuIndirect)){m_Diagnostic=m_Depth.GetDiagnostic();return false;}
     if(!m_Depth.GetDiagnostic().empty()){if(!m_Diagnostic.empty())m_Diagnostic+="; ";m_Diagnostic+=m_Depth.GetDiagnostic();}
     if(m_Diagnostic.starts_with("SHADOW_"))m_Diagnostic.replace(0,7,"LOCAL_SHADOW_");
     return true;

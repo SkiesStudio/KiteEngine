@@ -445,11 +445,14 @@ namespace Axle {
                 const auto& sl = slices[li];
                 const uint32_t sliceBaseIdx = baseIndex + sl.IndexOffset;
                 const int32_t sliceBaseVert = baseVertex + static_cast<int32_t>(sl.VertexOffset);
+                const float packedSignedErr = (sl.ObjectSpaceError > 0.0f)
+                    ? sl.ObjectSpaceError
+                    : ((sl.RelativeError > 0.0f) ? -sl.RelativeError : 0.0f);
                 lodRecord.LODSlices[li] = glm::uvec4(
                     sliceBaseIdx,
                     sl.IndexCount,
                     static_cast<uint32_t>(sliceBaseVert),
-                    FloatAsUIntBits(sl.ObjectSpaceError));
+                    FloatAsUIntBits(packedSignedErr));
             }
         }
 
@@ -516,6 +519,17 @@ namespace Axle {
 
         m_CachedMeshes[key] = handle;
         return handle;
+    }
+
+    bool UnifiedGeometryArena::IsMeshViewAdmitted(const std::shared_ptr<const RHI::RHIMeshView>& meshView) const {
+        if (!IsValid() || !meshView || !meshView->IsValid()) return false;
+        const MeshCacheKey key{
+            meshView->GetGeometryGeneration(),
+            meshView->GetVertexHandle().Slot,
+            meshView->GetIndexHandle().Slot
+        };
+        const auto it = m_CachedMeshes.find(key);
+        return it != m_CachedMeshes.end() && it->second.DeviceEpoch == m_DeviceEpoch && it->second.Valid;
     }
 
     bool UnifiedGeometryArena::BindVertexAndIndexBuffers(RHI::RHICommandBuffer& commands) const {

@@ -1298,6 +1298,8 @@ namespace Axle {
                 viewCtx.Diagnostics().AddFallback(instanceSlice.Diagnostic);
             }
         }
+        fs.GeometryArena = m_GeometryArena.get();
+        fs.InstanceSlice = instanceSlice;
         struct InstanceSliceScopeGuard {
             GPUInstanceStream* Stream = nullptr;
             GPUInstanceStreamSlice Slice{};

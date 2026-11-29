@@ -53,9 +53,17 @@ namespace Axle::Passes {
             out.SampledLocalAtlas ? out.SampledLocalAtlas->GetNative() : nullptr,
             !m_LocalShadows.NeedsRender());
 
+        if (m_CascadedShadows.NeedsGPUCull()) {
+            graph.AddPass("CascadedShadowsCull", {});
+            m_CascadedShadows.DeclareCullPass(graph, "CascadedShadowsCull");
+        }
         if (m_CascadedShadows.IsActive()) {
             graph.AddPass("CascadedShadows", { { out.CascadeAtlas, Layout::DepthStencilWrite, Access::Write, Load::Clear } });
             m_CascadedShadows.DeclareInputs(graph, "CascadedShadows");
+        }
+        if (m_LocalShadows.NeedsGPUCull()) {
+            graph.AddPass("LocalShadowsCull", {});
+            m_LocalShadows.DeclareCullPass(graph, "LocalShadowsCull");
         }
         if (m_LocalShadows.NeedsRender()) {
             graph.AddPass("LocalShadows", { { out.LocalShadowAtlas, Layout::DepthStencilWrite, Access::Write, Load::Clear } });
@@ -74,12 +82,13 @@ namespace Axle::Passes {
                                      const SceneRenderSettings& settings,
                                      MaterialTextureCache& textures,
                                      std::string* outDiagnostic,
-                                     const ShadowSkinningInputs* skinning) {
-        if (!m_CascadedShadows.Prepare(world, camera, settings, textures, skinning)) {
+                                     const ShadowSkinningInputs* skinning,
+                                     const ShadowGPUIndirectInputs* gpuIndirect) {
+        if (!m_CascadedShadows.Prepare(world, camera, settings, textures, skinning, gpuIndirect)) {
             if (outDiagnostic) *outDiagnostic = m_CascadedShadows.GetDiagnostic();
             return false;
         }
-        if (!m_LocalShadows.Prepare(world, camera, settings, textures, skinning)) {
+        if (!m_LocalShadows.Prepare(world, camera, settings, textures, skinning, gpuIndirect)) {
             if (outDiagnostic) *outDiagnostic = m_LocalShadows.GetDiagnostic();
             return false;
         }
@@ -101,6 +110,15 @@ namespace Axle::Passes {
                             PassRecorder& recorder,
                             uint32_t& ioDrawCallCount,
                             std::string* outDiagnostic) {
+        if (m_CascadedShadows.NeedsGPUCull()) {
+            if (!recorder.BeginPass("CascadedShadowsCull") || !m_CascadedShadows.RecordCull(commands)) {
+                if (outDiagnostic) {
+                    *outDiagnostic = "CascadedShadowsCull: compute culling failed" +
+                        (m_CascadedShadows.GetDiagnostic().empty() ? std::string{} : " (" + m_CascadedShadows.GetDiagnostic() + ")");
+                }
+                return false;
+            }
+        }
         if (m_CascadedShadows.IsActive()) {
             if (!recorder.BeginPass("CascadedShadows") || !m_CascadedShadows.Record(commands)) {
                 if (outDiagnostic) {
@@ -112,6 +130,15 @@ namespace Axle::Passes {
         }
         ioDrawCallCount += m_CascadedShadows.GetDrawCount();
 
+        if (m_LocalShadows.NeedsGPUCull()) {
+            if (!recorder.BeginPass("LocalShadowsCull") || !m_LocalShadows.RecordCull(commands)) {
+                if (outDiagnostic) {
+                    *outDiagnostic = "LocalShadowsCull: compute culling failed" +
+                        (m_LocalShadows.GetDiagnostic().empty() ? std::string{} : " (" + m_LocalShadows.GetDiagnostic() + ")");
+                }
+                return false;
+            }
+        }
         if (m_LocalShadows.NeedsRender()) {
             if (!recorder.BeginPass("LocalShadows") || !m_LocalShadows.Record(commands)) {
                 if (outDiagnostic) {

@@ -266,7 +266,7 @@ namespace Axle {
                 static_cast<uint32_t>(meshInst.NativeView->GetGeometryGeneration() & 0xFFFFFFFFull));
 
             SurfaceType surf = SurfaceType::Opaque;
-            CullMode cull = CullMode::Back;
+            CullMode cull = CullMode::None;
             uint32_t matGen = 0u;
             if (meshInst.Material.RHIMaterialAsset) {
                 const auto& rhiMat = meshInst.Material.RHIMaterialAsset;
@@ -285,17 +285,23 @@ namespace Axle {
             }
 
             uint32_t flags = kGPUInstanceFlagVisible;
-            if (meshInst.CastsShadows) flags |= kGPUInstanceFlagCastsShadows;
+            if (meshInst.CastsShadows &&
+                !meshInst.Material.UseCustomShader &&
+                surf != SurfaceType::Transparent &&
+                surf != SurfaceType::Additive) {
+                flags |= kGPUInstanceFlagCastsShadows;
+            }
             if (meshInst.HasMotionHistory) flags |= kGPUInstanceFlagHasMotionHistory;
             if (cull == CullMode::None) flags |= kGPUInstanceFlagTwoSided;
             if (surf == SurfaceType::Cutout) flags |= kGPUInstanceFlagCutout;
 
             const uint8_t lodCount = static_cast<uint8_t>(std::min<uint32_t>(meshInst.NativeView->GetLODCount(), 255u));
+            uint32_t bucketKey = kGPUPipelineBucketFallbackDirect;
             data.MaterialAndFlags = glm::uvec4(
                 0u,
                 PackLODSurfaceCull(lodCount, selectedLOD, surf, cull),
                 flags,
-                0u);
+                bucketKey);
 
             if (arena) {
                 const ArenaGeometryHandle geo = arena->AdmitMeshView(meshInst.NativeView, uploadCmd);
@@ -314,6 +320,17 @@ namespace Axle {
                         slice0IdxCount,
                         static_cast<uint32_t>(slice0BaseVert),
                         matGen);
+                    flags |= kGPUInstanceFlagArenaResident;
+                    if (!meshInst.Material.UseCustomShader &&
+                        surf != SurfaceType::Transparent &&
+                        surf != SurfaceType::Additive) {
+                        const uint32_t cullIdx = (cull == CullMode::Back)
+                            ? 1u
+                            : ((cull == CullMode::Front) ? 2u : 0u);
+                        bucketKey = (surf == SurfaceType::Cutout) ? (3u + cullIdx) : cullIdx;
+                    }
+                    data.MaterialAndFlags.z = flags;
+                    data.MaterialAndFlags.w = bucketKey;
                     arenaAdmittedAny = true;
                 } else {
                     data.PrimaryGeometryAndMatGen = glm::uvec4(0u, meshInst.NativeView->GetLODIndexCount(0u), 0u, matGen);

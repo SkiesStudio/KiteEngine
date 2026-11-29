@@ -46,8 +46,15 @@ using namespace RHI;
         desc.Macros.clear();
         desc.EntryPoint="PSMain"; desc.Stage=RHIShaderStage::Fragment;
         const auto ps=compiler.Compile(desc);
-        if (!vs.Success || !vsSkinned.Success || !vsParticleMesh.Success || !ps.Success) {
-            AXLE_CORE_ERROR("Cascade depth shader: {0} {1} {2} {3}",vs.ErrorMessage,vsSkinned.ErrorMessage,vsParticleMesh.ErrorMessage,ps.ErrorMessage);
+        desc.EntryPoint="VSMainIndirectArena"; desc.Stage=RHIShaderStage::Vertex;
+        desc.Macros={{"AXLE_INDIRECT_ARENA_SHADOW","1"}};
+        const auto vsIndirect=compiler.Compile(desc);
+        desc.EntryPoint="PSMainIndirectArena"; desc.Stage=RHIShaderStage::Fragment;
+        const auto psIndirect=compiler.Compile(desc);
+        if (!vs.Success || !vsSkinned.Success || !vsParticleMesh.Success || !ps.Success || !vsIndirect.Success || !psIndirect.Success) {
+            AXLE_CORE_ERROR("Cascade depth shader: {0} {1} {2} {3} {4} {5}",
+                            vs.ErrorMessage,vsSkinned.ErrorMessage,vsParticleMesh.ErrorMessage,ps.ErrorMessage,
+                            vsIndirect.ErrorMessage,psIndirect.ErrorMessage);
             return false;
         }
         nri::RootConstantDesc object{}; object.registerIndex=0; object.size=sizeof(RHIObjectPushConstants); object.shaderStages=nri::StageBits::ALL;
@@ -72,6 +79,42 @@ using namespace RHI;
         layout.rootDescriptors=roots;layout.rootDescriptorNum=4;layout.descriptorSets=sets;layout.descriptorSetNum=3;
         layout.rootSamplers=&sampler;layout.rootSamplerNum=1;layout.shaderStages=nri::StageBits::VERTEX_SHADER|nri::StageBits::FRAGMENT_SHADER;
         if (!m_Layout.Init(layout)) return false;
+
+        {
+            nri::RootDescriptorDesc indRoot{};
+            indRoot.registerIndex = 1u;
+            indRoot.descriptorType = nri::DescriptorType::CONSTANT_BUFFER;
+            indRoot.shaderStages = nri::StageBits::VERTEX_SHADER;
+
+            nri::DescriptorRangeDesc space8Range{};
+            space8Range.baseRegisterIndex = 0u;
+            space8Range.descriptorNum = 1u;
+            space8Range.descriptorType = nri::DescriptorType::STRUCTURED_BUFFER;
+            space8Range.shaderStages = nri::StageBits::VERTEX_SHADER;
+
+            nri::DescriptorSetDesc indSet{};
+            indSet.registerSpace = 8u;
+            indSet.ranges = &space8Range;
+            indSet.rangeNum = 1u;
+
+            nri::PipelineLayoutDesc indLayout{};
+            indLayout.rootRegisterSpace = 0u;
+            indLayout.rootDescriptors = &indRoot;
+            indLayout.rootDescriptorNum = 1u;
+            indLayout.descriptorSets = &indSet;
+            indLayout.descriptorSetNum = 1u;
+            indLayout.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
+            if (!m_IndirectLayout.Init(indLayout)) return false;
+        }
+
+        GPUIndirectCullerDesc cullerDesc{};
+        cullerDesc.MaxDrawCount = 16384u;
+        cullerDesc.MaxViews = 48u;
+        cullerDesc.MaxCandidatesPerView = 8192u;
+        cullerDesc.RequestedCountMode = RHIIndirectCountMode::Auto;
+        cullerDesc.FrameSlotCount = 3u;
+        cullerDesc.DebugName = "ShadowAtlasGPUCuller";
+        if (!m_IndirectCuller.Init(cullerDesc)) return false;
         const VFXRibbonNode dummyRibbon{};
         const glm::vec4 dummyCustom{0.0f};
         if (!m_VFXDummyRibbonBuffer.Init(RHIBufferDesc::Structured(1u,sizeof(VFXRibbonNode),false,RHIMemoryLocation::HostUpload,"ShadowVFXDummyRibbon"),&dummyRibbon) ||
@@ -109,6 +152,18 @@ using namespace RHI;
             pipeline.VertexInput=VertexLayoutContract::GetCanonicalVertexInputDesc();
             m_ParticleMeshPipelines[c]=RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(pipeline);
             if (!m_ParticleMeshPipelines[c]) return false;
+
+            RHIGraphicsPipelineDesc indPipe;
+            indPipe.Layout=&m_IndirectLayout;
+            indPipe.Shaders={vsIndirect.Bytecode,psIndirect.Bytecode};
+            indPipe.VertexInput=VertexLayoutContract::GetCanonicalVertexInputDesc();
+            indPipe.VertexInput.Streams.push_back({ 1u, static_cast<uint16_t>(sizeof(uint32_t)), nri::VertexStreamStepRate::PER_INSTANCE });
+            indPipe.VertexInput.Attributes.push_back({ "TEXCOORD", 5u, 5u, 0u, nri::Format::R32_UINT, 1u });
+            indPipe.Rasterizer.FrontCounterClockwise=true;
+            indPipe.Rasterizer.CullMode=c==0?nri::CullMode::NONE:c==1?nri::CullMode::BACK:nri::CullMode::FRONT;
+            indPipe.DepthStencil.DepthStencilFormat=nri::Format::D32_SFLOAT;
+            m_IndirectPipelines[c]=RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(indPipe);
+            if (!m_IndirectPipelines[c]) return false;
         }
         return true;
     }
@@ -181,12 +236,15 @@ using namespace RHI;
         return true;
     }
     void RHIShadowDepthAtlas::Shutdown() {
-        m_Draws.clear();m_SlotSets.clear();m_Atlas.reset();m_DisabledAtlas.reset();m_PoolRing.Shutdown();m_Layout.Shutdown();
+        m_IndirectCuller.Shutdown();
+        m_Draws.clear();m_SlotSets.clear();m_Atlas.reset();m_DisabledAtlas.reset();m_PoolRing.Shutdown();m_Layout.Shutdown();m_IndirectLayout.Shutdown();
         m_VFXDummyRibbonBuffer.Shutdown();m_VFXDummyCustomDataBuffer.Shutdown();
         for (auto& pipeline:m_Pipelines) pipeline=nullptr;
+        for (auto& pipeline:m_IndirectPipelines) pipeline=nullptr;
         for (auto& pipeline:m_SkinnedPipelines) pipeline=nullptr;
         for (auto& pipeline:m_ParticleMeshPipelines) pipeline=nullptr;
         m_Views.clear();m_LastKey.clear();m_PendingKey.clear();m_Supported=false;m_Diagnostic.clear();m_DrawCount=0;m_CasterCount=0;m_NeedsRender=false;
+        m_IndirectBatchCount=0;m_IndirectStaticCasterCount=0;m_IndirectActiveCullMask=0;m_HasIndirectStaticCasters=false;m_GPUCullPreparedThisFrame=false;m_ActiveArena=nullptr;
         m_SkinDrawConstantsCBV=nullptr;m_HasSkinnedDraws=false;m_HasParticleMeshDraws=false;
     }
     nri::Descriptor* RHIShadowDepthAtlas::GetSRV() const {
@@ -195,9 +253,13 @@ using namespace RHI;
         const auto fallback=RHIMaterial::GetDefaultWhiteTexture();
         return fallback?fallback->GetSRV():nullptr;
     }
-    void RHIShadowDepthAtlas::OnSubmitted() {
+    void RHIShadowDepthAtlas::OnSubmitted(RHI::RHICompletionToken token) {
         if (m_NeedsRender) m_LastKey=m_PendingKey;
-        m_PoolRing.StampActiveCompletion(RHI::RHIDevice::Get().GetLastSubmittedToken());
+        if (m_GPUCullPreparedThisFrame) {
+            m_IndirectCuller.StampCompletion(token);
+            m_GPUCullPreparedThisFrame = false;
+        }
+        m_PoolRing.StampActiveCompletion(token);
     }
     bool RHIShadowDepthAtlas::ReleaseUnusedOwners() {
         auto* pool=m_PoolRing.GetActivePool();
@@ -221,8 +283,11 @@ using namespace RHI;
     }
     bool RHIShadowDepthAtlas::Prepare(const RenderWorld& world,MaterialTextureCache& textures,
         const std::vector<ShadowDepthView>& views,uint32_t size,bool cullCasters,bool cache,const ShadowSkinningInputs* skinning,
-        const ShadowLODSelectionPolicy& lodPolicy) {
+        const ShadowLODSelectionPolicy& lodPolicy,const ShadowGPUIndirectInputs* gpuIndirect) {
         m_DrawCount=0;m_CasterCount=0;m_Diagnostic.clear();m_Views=views;m_NeedsRender=false;
+        m_IndirectBatchCount=0u;m_IndirectStaticCasterCount=0u;m_IndirectActiveCullMask=0u;
+        m_HasIndirectStaticCasters=false;m_GPUCullPreparedThisFrame=false;m_ActiveArena=nullptr;
+        m_IndirectViewSlots.fill({ UINT32_MAX, UINT32_MAX, UINT32_MAX });
         m_HasSkinnedDraws=false;m_HasParticleMeshDraws=false;m_SkinDrawConstantsCBV=skinning?skinning->DrawConstantsCBV:nullptr;
         m_LastShadowLODStats={};
         for(auto& visible:m_Visible)visible.clear();
@@ -416,6 +481,16 @@ using namespace RHI;
             return true;
         };
 
+        const bool canUseGPUIndirect =
+            gpuIndirect &&
+            gpuIndirect->EnableGPUIndirect &&
+            gpuIndirect->Arena &&
+            gpuIndirect->Arena->IsValid() &&
+            gpuIndirect->InstanceSlice &&
+            gpuIndirect->InstanceSlice->Valid &&
+            gpuIndirect->InstanceSlice->InstanceCount > 0u &&
+            m_IndirectCuller.IsValid();
+
         for (const auto& instance:world.Meshes) {
             if (!instance.NativeView || !instance.NativeView->IsValid()) continue;
             if (instance.Material.UseCustomShader) {
@@ -423,7 +498,58 @@ using namespace RHI;
             }
             if (!instance.CastsShadows) continue;
             const auto& material=instance.Material.RHIMaterialAsset;
-            if (material && (material->GetSurfaceType()==SurfaceType::Transparent || material->GetSurfaceType()==SurfaceType::Additive)) continue;
+            const SurfaceType surf = material ? material->GetSurfaceType() : SurfaceType::Opaque;
+            if (surf==SurfaceType::Transparent || surf==SurfaceType::Additive) continue;
+
+            if (canUseGPUIndirect && surf == SurfaceType::Opaque &&
+                gpuIndirect->Arena->IsMeshViewAdmitted(instance.NativeView)) {
+                const CullMode cull = material ? material->GetDesc().CullMode : CullMode::None;
+                const uint32_t cullIdx = (cull == CullMode::Back) ? 1u : ((cull == CullMode::Front) ? 2u : 0u);
+                m_HasIndirectStaticCasters = true;
+                ++m_IndirectStaticCasterCount;
+                m_IndirectActiveCullMask |= (1u << cullIdx);
+                append(instance.WorldTransform);
+                append(instance.NativeView->GetVertexHandle());
+                append(instance.NativeView->GetIndexHandle());
+                append(cullIdx);
+
+                if (m_IndirectStaticCasterCount <= 512u) {
+                    const auto& slices = instance.NativeView->GetLODSlices();
+                    const uint32_t metricCount = static_cast<uint32_t>(std::min<size_t>(slices.size(), kMaxDiscreteLODLevels));
+                    std::array<LODLevelMetrics, kMaxDiscreteLODLevels> meshMetrics{};
+                    for (uint32_t li = 0u; li < metricCount; ++li) {
+                        meshMetrics[li] = { slices[li].IndexCount, slices[li].RelativeError, slices[li].ObjectSpaceError };
+                    }
+                    const uint64_t lod0Tris = (metricCount > 0u)
+                        ? (meshMetrics[0].IndexCount / 3u)
+                        : (instance.NativeView->GetIndexCount() / 3u);
+                    const ConservativeWorldSphere meshSphere = ComputeConservativeWorldSphere(
+                        instance.NativeView->GetBoundingMin(), instance.NativeView->GetBoundingMax(), instance.WorldTransform);
+                    for (size_t v = 0; v < m_Views.size(); ++v) {
+                        if (!ShadowIntersects(m_Views[v].Matrix, instance.WorldTransform,
+                                              instance.NativeView->GetBoundingMin(), instance.NativeView->GetBoundingMax())) {
+                            continue;
+                        }
+                        uint32_t chosenLOD = 0u;
+                        if (metricCount > 1u) {
+                            const ShadowLODSelectionResult sel = SelectShadowCasterLOD(
+                                meshSphere, std::span<const LODLevelMetrics>(meshMetrics.data(), metricCount),
+                                m_Views[v], ShadowCasterMaterialPolicy{ false, false }, lodPolicy);
+                            chosenLOD = (sel.SelectedLOD < metricCount) ? sel.SelectedLOD : 0u;
+                        }
+                        const uint64_t selTris = (chosenLOD < metricCount)
+                            ? (meshMetrics[chosenLOD].IndexCount / 3u)
+                            : lod0Tris;
+                        ++m_LastShadowLODStats.EvaluatedCasters;
+                        m_LastShadowLODStats.SubmittedTriangles += selTris;
+                        m_LastShadowLODStats.LOD0BaselineTriangles += lod0Tris;
+                        if (chosenLOD < kMaxDiscreteLODLevels) ++m_LastShadowLODStats.PerLODDrawCounts[chosenLOD];
+                        m_LastShadowLODStats.PerViewTriangles[v] += selTris;
+                    }
+                }
+                continue;
+            }
+
             std::array<bool,16> visible{};bool any=false;
             for(size_t v=0;v<m_Views.size();++v) {
                 visible[v]=!cullCasters||ShadowIntersects(m_Views[v].Matrix,instance.WorldTransform,instance.NativeView->GetBoundingMin(),instance.NativeView->GetBoundingMax());
@@ -595,8 +721,83 @@ using namespace RHI;
         }
 
         append(m_CasterCount);
+        append(m_IndirectStaticCasterCount);
+        append(m_IndirectActiveCullMask);
+        m_LastShadowLODStats.GPUIndirectStaticCasters = m_IndirectStaticCasterCount;
         if(!ReleaseUnusedOwners())return false;
-        m_NeedsRender=!cacheable||m_PendingKey!=m_LastKey;return true;
+        m_NeedsRender=!cacheable||m_PendingKey!=m_LastKey;
+
+        if (m_NeedsRender && m_HasIndirectStaticCasters && canUseGPUIndirect) {
+            std::vector<GPUCullViewDesc> cullViews;
+            uint32_t activeBucketCount = 0u;
+            for (uint32_t c = 0u; c < 3u; ++c) {
+                if ((m_IndirectActiveCullMask & (1u << c)) != 0u) ++activeBucketCount;
+            }
+            const uint32_t totalSlotsNeeded = static_cast<uint32_t>(m_Views.size()) * std::max(1u, activeBucketCount);
+            const uint32_t maxDrawsPerSlot = std::max(
+                1u, std::min<uint32_t>(gpuIndirect->InstanceSlice->InstanceCount, 16384u / std::max(1u, totalSlotsNeeded)));
+            const uint32_t candCount = std::min<uint32_t>(gpuIndirect->InstanceSlice->InstanceCount, 8192u);
+            uint32_t argCursor = 0u;
+            uint32_t countSlotCursor = 0u;
+            uint32_t decCursor = 0u;
+
+            for (size_t v = 0; v < m_Views.size(); ++v) {
+                for (uint32_t c = 0u; c < 3u; ++c) {
+                    if ((m_IndirectActiveCullMask & (1u << c)) == 0u) continue;
+                    const uint32_t slotId = static_cast<uint32_t>(cullViews.size());
+                    m_IndirectViewSlots[v][c] = slotId;
+                    cullViews.push_back(GPUIndirectCuller::BuildShadowCullView(
+                        m_Views[v],
+                        lodPolicy,
+                        0u,
+                        candCount,
+                        argCursor,
+                        maxDrawsPerSlot,
+                        argCursor,
+                        countSlotCursor,
+                        countSlotCursor,
+                        decCursor,
+                        c,
+                        kGPUInstanceFlagVisible | kGPUInstanceFlagCastsShadows | kGPUInstanceFlagArenaResident,
+                        kGPUInstanceFlagCutout | kGPUInstanceFlagIsSkinned,
+                        kGPUCullModeEnableFrustum | kGPUCullModeEnableGPUDiscreteLOD));
+                    argCursor += maxDrawsPerSlot;
+                    ++countSlotCursor;
+                    decCursor += candCount;
+                }
+            }
+
+            if (!m_IndirectCuller.Prepare(*gpuIndirect->InstanceSlice, *gpuIndirect->Arena, cullViews)) {
+                m_Diagnostic = m_IndirectCuller.GetDiagnostic();
+                return false;
+            }
+
+            auto* activePool = m_PoolRing.GetActivePool();
+            if (!activePool) return false;
+            if (!activeSlotData.IndirectSpace8Set) {
+                activeSlotData.IndirectSpace8Set = activePool->AllocateDescriptorSet(m_IndirectLayout, 0u);
+                if (!activeSlotData.IndirectSpace8Set) return false;
+            }
+            if (!activePool->UpdateStructuredBuffer(
+                    activeSlotData.IndirectSpace8Set, 0u, 0u, gpuIndirect->InstanceSlice->Buffer->GetSRV())) {
+                return false;
+            }
+
+            m_ActiveArena = gpuIndirect->Arena;
+            m_GPUCullPreparedThisFrame = true;
+            m_LastShadowLODStats.GPUIndirectBatchCount = static_cast<uint32_t>(cullViews.size());
+        }
+        return true;
+    }
+
+    bool RHIShadowDepthAtlas::DeclareCullPass(RenderGraph& graph, std::string_view pass) const {
+        if (!NeedsGPUCull()) return true;
+        return m_IndirectCuller.DeclareCullPass(graph, pass);
+    }
+
+    bool RHIShadowDepthAtlas::RecordCull(RHICommandBuffer& commands) {
+        if (!NeedsGPUCull()) return true;
+        return m_IndirectCuller.RecordCull(commands);
     }
     bool RHIShadowDepthAtlas::DeclareInputs(RenderGraph& graph, std::string_view pass) const {
         auto& resources = RHI::RHIDevice::Get().GetResources();
@@ -664,6 +865,9 @@ using namespace RHI;
                 }
             }
         }
+        if (NeedsGPUCull() && !m_IndirectCuller.DeclareDrawPassReads(graph, pass)) {
+            return false;
+        }
         return true;
     }
     bool RHIShadowDepthAtlas::Record(RHICommandBuffer& commands) {
@@ -677,38 +881,69 @@ using namespace RHI;
         rendering.depth.clearValue.depthStencil.depth=1;
         for(size_t i=0;i<m_CasterCount;++i)commands.TransitionTexture(m_Draws[i].Albedo->GetNative(),RHIResourceLayout::Undefined,RHIResourceLayout::ShaderResource);
         commands.BeginRendering(rendering);
-        commands.SetPipelineLayout(nri::BindPoint::GRAPHICS,m_Layout);activePool->Bind(commands.GetNative());
-        if (m_HasSkinnedDraws && slotData.SkinningSet) {
-            RHIDescriptorPool::BindDescriptorSet(commands.GetNative(),1,slotData.SkinningSet);
+
+        if (NeedsGPUCull() && m_ActiveArena && slotData.IndirectSpace8Set) {
+            commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_IndirectLayout);
+            activePool->Bind(commands.GetNative());
+            RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slotData.IndirectSpace8Set, nri::BindPoint::GRAPHICS);
+            if (!m_ActiveArena->BindVertexAndIndexBuffers(commands) ||
+                !m_IndirectCuller.BindInstanceLookupVertexStream(commands, 1u)) {
+                commands.EndRendering();
+                return false;
+            }
+            for (size_t v = 0; v < m_Views.size(); ++v) {
+                const auto& view = m_Views[v];
+                commands.SetViewport({ float(view.X), float(view.Y), float(view.Size), float(view.Size), 0.0f, 1.0f });
+                commands.SetScissor({ static_cast<int16_t>(view.X), static_cast<int16_t>(view.Y), static_cast<nri::Dim_t>(view.Size), static_cast<nri::Dim_t>(view.Size) });
+                commands.SetRootDescriptor(0u, slotData.Cameras[v].GetCBV());
+                for (uint32_t c = 0u; c < 3u; ++c) {
+                    const uint32_t cullViewSlot = m_IndirectViewSlots[v][c];
+                    if (cullViewSlot == UINT32_MAX) continue;
+                    commands.SetPipeline(m_IndirectPipelines[c]);
+                    if (!m_IndirectCuller.RecordDrawIndexed(commands, cullViewSlot)) {
+                        commands.EndRendering();
+                        return false;
+                    }
+                    ++m_DrawCount;
+                    ++m_IndirectBatchCount;
+                }
+            }
         }
-        if (m_HasParticleMeshDraws && slotData.VFXSpace7Set) {
-            RHIDescriptorPool::BindDescriptorSet(commands.GetNative(),2,slotData.VFXSpace7Set);
-        }
-        for(size_t v=0;v<m_Views.size();++v) {
-            const auto& view=m_Views[v];
-            commands.SetViewport({float(view.X),float(view.Y),float(view.Size),float(view.Size),0,1});
-            commands.SetScissor({static_cast<int16_t>(view.X),static_cast<int16_t>(view.Y),static_cast<nri::Dim_t>(view.Size),static_cast<nri::Dim_t>(view.Size)});
-            commands.SetRootDescriptor(0,slotData.Cameras[v].GetCBV());
-            for(const auto& entry : m_Visible[v]) {
-                const auto& draw=m_Draws[entry.DrawIndex];commands.SetPipeline(draw.Pipeline);
-                const auto& slotDraw = slotData.Draws[entry.DrawIndex];
-                commands.SetRootDescriptor(1,slotDraw.Material.GetCBV());
-                RHIDescriptorPool::BindDescriptorSet(commands.GetNative(),0,slotDraw.Set);
-                commands.SetRootConstants(0,&draw.Object,sizeof(draw.Object));
-                if (draw.IsSkinned) {
-                    const auto& activeSkin = entry.SkinnedOverride ? entry.SkinnedOverride : draw.SkinnedMesh;
-                    const uint32_t subCount = static_cast<uint32_t>(std::max<size_t>(1, activeSkin->GetSubmeshCount()));
-                    const uint32_t clampedSub = std::min(draw.SubmeshIndex, subCount - 1u);
-                    commands.SetRootDescriptor(2,m_SkinDrawConstantsCBV,draw.SkinDrawCBOffset);
-                    activeSkin->Bind(commands);activeSkin->DrawSubmesh(commands,clampedSub,1u);
-                    m_DrawCount+=1u;
-                } else if (draw.IsParticleMesh) {
-                    commands.SetRootDescriptor(3,slotData.VFXDrawCBVBuffer.GetCBV(),draw.VFXDrawCBOffset);
-                    draw.Mesh->Bind(commands);draw.Mesh->Draw(commands,draw.ParticleCount);
-                    m_DrawCount+=1u;
-                } else {
-                    draw.Mesh->Bind(commands);draw.Mesh->DrawLOD(commands,entry.LODIndex);
-                    m_DrawCount+=static_cast<uint32_t>(draw.Mesh->GetSubmeshCount());
+
+        if (m_CasterCount > 0u) {
+            commands.SetPipelineLayout(nri::BindPoint::GRAPHICS,m_Layout);activePool->Bind(commands.GetNative());
+            if (m_HasSkinnedDraws && slotData.SkinningSet) {
+                RHIDescriptorPool::BindDescriptorSet(commands.GetNative(),1,slotData.SkinningSet);
+            }
+            if (m_HasParticleMeshDraws && slotData.VFXSpace7Set) {
+                RHIDescriptorPool::BindDescriptorSet(commands.GetNative(),2,slotData.VFXSpace7Set);
+            }
+            for(size_t v=0;v<m_Views.size();++v) {
+                const auto& view=m_Views[v];
+                commands.SetViewport({float(view.X),float(view.Y),float(view.Size),float(view.Size),0,1});
+                commands.SetScissor({static_cast<int16_t>(view.X),static_cast<int16_t>(view.Y),static_cast<nri::Dim_t>(view.Size),static_cast<nri::Dim_t>(view.Size)});
+                commands.SetRootDescriptor(0,slotData.Cameras[v].GetCBV());
+                for(const auto& entry : m_Visible[v]) {
+                    const auto& draw=m_Draws[entry.DrawIndex];commands.SetPipeline(draw.Pipeline);
+                    const auto& slotDraw = slotData.Draws[entry.DrawIndex];
+                    commands.SetRootDescriptor(1,slotDraw.Material.GetCBV());
+                    RHIDescriptorPool::BindDescriptorSet(commands.GetNative(),0,slotDraw.Set);
+                    commands.SetRootConstants(0,&draw.Object,sizeof(draw.Object));
+                    if (draw.IsSkinned) {
+                        const auto& activeSkin = entry.SkinnedOverride ? entry.SkinnedOverride : draw.SkinnedMesh;
+                        const uint32_t subCount = static_cast<uint32_t>(std::max<size_t>(1, activeSkin->GetSubmeshCount()));
+                        const uint32_t clampedSub = std::min(draw.SubmeshIndex, subCount - 1u);
+                        commands.SetRootDescriptor(2,m_SkinDrawConstantsCBV,draw.SkinDrawCBOffset);
+                        activeSkin->Bind(commands);activeSkin->DrawSubmesh(commands,clampedSub,1u);
+                        m_DrawCount+=1u;
+                    } else if (draw.IsParticleMesh) {
+                        commands.SetRootDescriptor(3,slotData.VFXDrawCBVBuffer.GetCBV(),draw.VFXDrawCBOffset);
+                        draw.Mesh->Bind(commands);draw.Mesh->Draw(commands,draw.ParticleCount);
+                        m_DrawCount+=1u;
+                    } else {
+                        draw.Mesh->Bind(commands);draw.Mesh->DrawLOD(commands,entry.LODIndex);
+                        m_DrawCount+=static_cast<uint32_t>(draw.Mesh->GetSubmeshCount());
+                    }
                 }
             }
         }
