@@ -2157,6 +2157,26 @@ foreach(backend dx12 vulkan)
     set_tests_properties(VisibilityBufferBindless_${backend} PROPERTIES LABELS "renderer;gpu;m23;${backend}" RUN_SERIAL TRUE TIMEOUT 180)
 endforeach()
 
+add_executable(AxleM23HybridVisibilityIntegrationTests EXCLUDE_FROM_ALL src/Test_M23HybridVisibilityIntegration.cpp)
+target_link_libraries(AxleM23HybridVisibilityIntegrationTests PRIVATE
+    Axle::SceneRendering Axle::Scene Axle::MaterialGraphCompiler Axle::Asset Axle::Renderer Axle::RHI Axle::Core)
+target_compile_definitions(AxleM23HybridVisibilityIntegrationTests PRIVATE AXLE_SHADER_DIR="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders")
+if(WIN32)
+    add_custom_command(TARGET AxleM23HybridVisibilityIntegrationTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleM23HybridVisibilityIntegrationTests>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleM23HybridVisibilityIntegrationTests>/dxil.dll")
+endif()
+if(MSVC)
+    target_compile_options(AxleM23HybridVisibilityIntegrationTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleM23HybridVisibilityIntegrationTests)
+add_test(NAME M23HybridVisibilityIntegrationCPU COMMAND $<TARGET_FILE:AxleM23HybridVisibilityIntegrationTests> cpu)
+set_tests_properties(M23HybridVisibilityIntegrationCPU PROPERTIES LABELS "renderer;cpu;m23" TIMEOUT 60)
+foreach(backend dx12 vulkan)
+    add_test(NAME M23HybridVisibilityIntegration_${backend} COMMAND $<TARGET_FILE:AxleM23HybridVisibilityIntegrationTests> ${backend})
+    set_tests_properties(M23HybridVisibilityIntegration_${backend} PROPERTIES LABELS "renderer;gpu;m23;${backend}" RUN_SERIAL TRUE TIMEOUT 180)
+endforeach()
+
 list(REMOVE_DUPLICATES AXLE_TEST_TARGETS)
 add_custom_target(AxleAllTests DEPENDS ${AXLE_TEST_TARGETS} AxleRHIFoundationTests AxleRHIResourceTests AxleRHIResourceViewTests AxleRHIErrorTests AxleRHIIndirectTests AxleRenderServiceTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleArchitectureStressTests)
 

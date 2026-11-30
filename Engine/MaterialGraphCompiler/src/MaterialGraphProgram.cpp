@@ -164,6 +164,22 @@ namespace {
             return fail("Unknown material graph compiler backend","MG_SHADER_COMPILER");
         if(!MaterialGraphHLSL::Lower(document,candidate.Graph,error,definitions,lowerings)) return false;
         candidate.HLSL=AssembleMaterialSurfaceShader(candidate.Graph.Declarations,candidate.Graph.SurfaceFunction);
+        if (compiler == MaterialGraphCompilerBackend::DXC) {
+            MaterialGraphDiagnostic bindlessDiag;
+            if (MaterialGraphHLSL::EvaluateBindlessEligibility(document, candidate.BindlessEligibility, &bindlessDiag, definitions, lowerings) &&
+                MaterialGraphHLSL::LowerBindless(document, candidate.BindlessGraph, &candidate.BindlessEligibility, &bindlessDiag, definitions, lowerings)) {
+                candidate.BindlessHLSL = AssembleMaterialSurfaceShader(candidate.BindlessGraph.Declarations, candidate.BindlessGraph.SurfaceFunction);
+                candidate.BindlessFragment.Format = format;
+            } else {
+                candidate.BindlessEligibility.Eligible = false;
+                if (candidate.BindlessEligibility.Reason.empty()) {
+                    candidate.BindlessEligibility.Reason = bindlessDiag.Message;
+                }
+            }
+        } else {
+            candidate.BindlessEligibility.Eligible = false;
+            candidate.BindlessEligibility.Reason = "MG_BINDLESS_COMPILER: bindless lowering uses DXC backend";
+        }
         candidate.ParameterSchema=document.Parameters;
         candidate.SurfaceType=document.SurfaceType;
         candidate.CullMode=document.CullMode; candidate.DepthWrite=document.DepthWrite;
@@ -258,6 +274,22 @@ namespace {
         candidate.ParticleBillboardReflection=RHI::RHIShaderReflection::Merge({particleBillboardVS.Reflection,particleFrag.Reflection});
         candidate.ParticleRibbonReflection=RHI::RHIShaderReflection::Merge({particleRibbonVS.Reflection,particleFrag.Reflection});
         candidate.ParticleMeshReflection=RHI::RHIShaderReflection::Merge({particleMeshVS.Reflection,particleFrag.Reflection});
+        if (candidate.BindlessEligibility.Eligible && !candidate.BindlessHLSL.empty()) {
+            RHI::RHIShaderCompileDesc bindlessDesc;
+            bindlessDesc.Source = candidate.BindlessHLSL;
+            bindlessDesc.SourcePath = "mg_generated_bindless_material.hlsl";
+            bindlessDesc.Format = candidate.BindlessFragment.Format;
+            bindlessDesc.Stage = RHI::RHIShaderStage::Fragment;
+            bindlessDesc.EntryPoint = "PSMain";
+            auto bindlessFrag = compiler.Compile(bindlessDesc);
+            if (bindlessFrag.Success && bindlessFrag.Bytecode.IsValid()) {
+                candidate.BindlessFragment = std::move(bindlessFrag.Bytecode);
+                candidate.BindlessReflection = RHI::RHIShaderReflection::Merge({ vertex.Reflection, bindlessFrag.Reflection });
+            } else {
+                candidate.BindlessEligibility.Eligible = false;
+                candidate.BindlessEligibility.Reason = "MG_BINDLESS_SHADER: " + bindlessFrag.ErrorMessage;
+            }
+        }
         return true;
     }
 
@@ -292,6 +324,16 @@ namespace {
             return false;
         }
         if(!BuildLayout(candidate.Graph,candidate.Reflection,candidate.BindingPlan,candidate.LayoutKey,error)) return false;
+        if (candidate.BindlessEligibility.Eligible && candidate.BindlessFragment.IsValid()) {
+            sortReflection(candidate.BindlessReflection);
+            MaterialGraphDiagnostic bindlessLayoutErr;
+            if (!ValidateBindlessLayout(candidate.BindlessGraph, candidate.BindlessReflection, candidate.BindlessLayoutKey, &bindlessLayoutErr)) {
+                candidate.BindlessEligibility.Eligible = false;
+                candidate.BindlessEligibility.Reason = bindlessLayoutErr.Code + ": " + bindlessLayoutErr.Message;
+                candidate.BindlessFragment = {};
+                candidate.BindlessLayoutKey.clear();
+            }
+        }
         candidate.DefaultProperties=Defaults(candidate.Graph,candidate.Reflection);
         for(auto& schema:candidate.BindingPlan.PropertySchema)
             for(const auto& property:candidate.DefaultProperties)if(property.Desc.Name==schema.Name) schema=property.Desc;

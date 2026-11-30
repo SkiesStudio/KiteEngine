@@ -4,6 +4,7 @@
 #include "SkyboxAndResolvePass.hpp"
 #include <Axle/ClusterLightCuller.hpp>
 #include <Axle/RenderContracts.hpp>
+#include <Axle/RHI/RHIBindless.hpp>
 #include <Axle/ViewContext.hpp>
 #include <algorithm>
 #include <array>
@@ -83,6 +84,10 @@ namespace Axle::Passes {
         ctx.ClusterGridSRV = ClusterGridSRV;
         ctx.ClusterIndicesSRV = ClusterIndicesSRV;
         ctx.ClusterLightsSRV = ClusterLightsSRV;
+        ctx.EnableBindlessMaterials = EnableBindlessMaterials;
+        ctx.AnyBindlessGraphDraws = const_cast<bool*>(&AnyBindlessGraphDraws);
+        ctx.BindlessGraphDrawCount = const_cast<uint32_t*>(&BindlessGraphDrawCount);
+        ctx.BindlessGraphFallbackCount = const_cast<uint32_t*>(&BindlessGraphFallbackCount);
         ctx.Width = Width;
         ctx.Height = Height;
         return ctx;
@@ -167,6 +172,18 @@ namespace Axle::Passes {
             const auto& probeTex = activeProbes[slot];
             if (probeTex && probeTex->IsValid() && !EnvCoordinator->IsCaptureFeedbackTexture(*probeTex)) {
                 if (!graph.DeclareRead(passName, probeTex->GetSRV())) return false;
+            }
+        }
+        if (AnyBindlessGraphDraws) {
+            auto& bindless = RHI::RHIBindlessRegistry::Get();
+            if (bindless.IsInitialized()) {
+                if (!graph.DeclareBuffer(passName, bindless.GetMaterialHeapBuffer().AcquireLease(),
+                                         RHI::RHIAccess::ShaderResourceRead)) {
+                    return false;
+                }
+                for (nri::Descriptor* texSRV : bindless.CollectActiveTextureSRVs()) {
+                    if (texSRV && !graph.DeclareRead(passName, texSRV)) return false;
+                }
             }
         }
         return true;

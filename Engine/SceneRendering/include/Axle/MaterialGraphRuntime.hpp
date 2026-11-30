@@ -89,7 +89,9 @@ namespace Axle {
             RHI::RHIShaderBytecode Vertex, SkinnedVertex, ParticleBillboardVertex, ParticleRibbonVertex, ParticleMeshVertex;
             RHI::RHIShaderBytecode Fragment, NormalFragment, ReflectionFragment, SSSFragment, ReflectionSSSFragment;
             RHI::RHIShaderBytecode ParticleFragment, ParticleReactiveFragment, ParticleNormalFragment;
+            RHI::RHIShaderBytecode BindlessFragment;
             RHI::RHIShaderReflection Reflection, SkinnedReflection, ParticleBillboardReflection, ParticleRibbonReflection, ParticleMeshReflection;
+            RHI::RHIShaderReflection BindlessReflection;
         };
         uint64_t m_Identity;
         MaterialGraphTarget m_Target;

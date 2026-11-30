@@ -1,5 +1,6 @@
 #include <Axle/MaterialGraphRuntime.hpp>
 #include <Axle/MaterialSurfaceShader.hpp>
+#include <Axle/RHI/RHIBindless.hpp>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -87,6 +88,60 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
         Surface(candidate.Program.SurfaceType),Cull(candidate.Program.CullMode),candidate.Program.DepthWrite,
         false,false,false,false,true))
         return Fail(error,"MG_RELOAD_PIPELINE","Native skinned graph pipeline validation failed",{},"NativePipeline");
+    if (candidate.Program.BindlessEligibility.Eligible && candidate.Program.BindlessFragment.IsValid()) {
+        native->BindlessPSBytecode = candidate.Program.BindlessFragment;
+        native->BindlessReflection = candidate.Program.BindlessReflection;
+        native->BindlessTextureCount = candidate.Program.BindlessEligibility.TextureCount;
+        native->BindlessMinRequiredTier = candidate.Program.BindlessEligibility.MinRequiredTier;
+
+        uint32_t bindlessRootSpace = 0u;
+        for (const auto& r : candidate.Program.BindlessReflection.Resources) {
+            bindlessRootSpace = std::max(bindlessRootSpace, r.Space + 1u);
+        }
+        native->BindlessLayoutDescription = candidate.Program.BindlessReflection.BuildPipelineLayoutDesc(bindlessRootSpace);
+        auto& bindlessReg = RHI::RHIBindlessRegistry::Get();
+        const RHI::BindlessTierBudget budget = bindlessReg.IsInitialized()
+            ? bindlessReg.GetTierBudget()
+            : RHI::RHIBindlessRegistry::EvaluateTierBudget(device.GetCapabilities());
+        native->BindlessInitGeneration = bindlessReg.IsInitialized() ? bindlessReg.GetInitGeneration() : 0ull;
+
+        if (budget.Supported) {
+            for (auto& set : native->BindlessLayoutDescription.DescriptorSets) {
+                if (set.RegisterSpace == 9u) {
+                    std::array<nri::DescriptorRangeDesc, 4> s9Ranges{};
+                    RHI::RHIBindlessRegistry::FillSpace9DescriptorRanges(
+                        budget, s9Ranges, nri::StageBits::FRAGMENT_SHADER);
+                    set.Ranges.assign(s9Ranges.begin(), s9Ranges.end());
+                }
+            }
+            if (ComputeAutoPipelineLayoutRootDwords(native->BindlessLayoutDescription) < 64u &&
+                native->BindlessLayoutDescription.DescriptorSets.size() <= 7u) {
+                if (previousReady && previousReady->DeviceEpoch == candidate.DeviceEpoch &&
+                    previousReady->Program.BindlessLayoutKey == candidate.Program.BindlessLayoutKey &&
+                    previousReady->Native && previousReady->Native->HasBindlessPass &&
+                    previousReady->Native->BindlessInitGeneration == native->BindlessInitGeneration &&
+                    previousReady->Native->BindlessPipelineLayout &&
+                    previousReady->Native->BindlessPipelineLayout->IsValid()) {
+                    native->BindlessPipelineLayout = previousReady->Native->BindlessPipelineLayout;
+                } else {
+                    auto blLayout = std::make_shared<RHI::RHIPipelineLayout>();
+                    if (blLayout->Init(native->BindlessLayoutDescription)) {
+                        native->BindlessPipelineLayout = std::move(blLayout);
+                    }
+                }
+                if (native->BindlessPipelineLayout && native->BindlessPipelineLayout->IsValid()) {
+                    native->HasBindlessPass = true;
+                    if (!CreateCustomMaterialPipeline(*native, candidate.Target.Color, candidate.Target.Depth,
+                            candidate.Target.Samples, Surface(candidate.Program.SurfaceType),
+                            Cull(candidate.Program.CullMode), candidate.Program.DepthWrite,
+                            false, false, false, false, false, true)) {
+                        native->HasBindlessPass = false;
+                        native->BindlessPipelineLayout.reset();
+                    }
+                }
+            }
+        }
+    }
     if(candidate.Program.ParticleBillboardVertex.IsValid() && candidate.Program.ParticleFragment.IsValid()) {
         native->ParticleBillboardVSBytecode=candidate.Program.ParticleBillboardVertex;
         native->ParticleRibbonVSBytecode=candidate.Program.ParticleRibbonVertex;
@@ -205,10 +260,12 @@ bool MaterialGraphRuntime::Reload(const MaterialGraphDocument& document, const M
             program.ParticleFragment=code->second.ParticleFragment;
             program.ParticleReactiveFragment=code->second.ParticleReactiveFragment;
             program.ParticleNormalFragment=code->second.ParticleNormalFragment;
+            program.BindlessFragment=code->second.BindlessFragment;
             program.Reflection=code->second.Reflection;program.SkinnedReflection=code->second.SkinnedReflection;
             program.ParticleBillboardReflection=code->second.ParticleBillboardReflection;
             program.ParticleRibbonReflection=code->second.ParticleRibbonReflection;
             program.ParticleMeshReflection=code->second.ParticleMeshReflection;
+            program.BindlessReflection=code->second.BindlessReflection;
         } else {
             ++m_Stats.ShaderCompiles;
             if(!MaterialGraphProgram::CompilePrepared(document,program,&m_Diagnostic))return false;
@@ -229,11 +286,14 @@ bool MaterialGraphRuntime::Reload(const MaterialGraphDocument& document, const M
                 program.ParticleRibbonVertex,program.ParticleMeshVertex,
                 program.Fragment,program.NormalFragment,program.ReflectionFragment,program.SSSFragment,program.ReflectionSSSFragment,
                 program.ParticleFragment,program.ParticleReactiveFragment,program.ParticleNormalFragment,
+                program.BindlessFragment,
                 program.Reflection,program.SkinnedReflection,program.ParticleBillboardReflection,
-                program.ParticleRibbonReflection,program.ParticleMeshReflection});
+                program.ParticleRibbonReflection,program.ParticleMeshReflection,
+                program.BindlessReflection});
         }
         if(m_Ready && m_Ready->PipelineKey==candidate->PipelineKey && m_Ready->DeviceEpoch==candidate->DeviceEpoch &&
            m_Ready->Resources.Key==candidate->Resources.Key &&
+           (!candidate->Native || !m_Ready->Native || m_Ready->Native->BindlessInitGeneration==candidate->Native->BindlessInitGeneration) &&
            m_Ready->Program.Graph.SemanticKey==program.Graph.SemanticKey && SameSchema(m_Ready->Program.ParameterSchema,program.ParameterSchema))return true;
         // No candidate is mutable through the published interface.
         m_Ready=std::move(candidate);return true;

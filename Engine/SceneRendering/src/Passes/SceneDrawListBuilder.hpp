@@ -87,6 +87,7 @@ namespace Axle::Passes {
         uint32_t SkinPrevPaletteOffset = 0;
         uint32_t SkinJointCount = 0;
         uint32_t SkinFlags = 0;
+        uint32_t WorldMeshIndex = UINT32_MAX;
         UUID StableUUID = 0;
         RHI::RHIObjectPushConstants PushConsts;
         glm::vec4 LODDitherParams{ 0.0f };
@@ -106,6 +107,8 @@ namespace Axle::Passes {
         nri::Pipeline* PreparedPipeline = nullptr;
         RHI::RHIResourceLease PipelineLease;
         bool UseCustomShader = false;
+        bool UseBindlessMaterialGraph = false;
+        bool HandledByVisibilityBuffer = false;
         std::shared_ptr<const CustomReadyGeneration> CustomGeneration;
         PackedMaterialResultData PackedConstants;
         std::vector<TextureRequest> TextureRequests;
@@ -121,6 +124,7 @@ namespace Axle::Passes {
 
     struct CustomDrawResources {
         std::vector<RHI::RHIBuffer> ConstantBuffers;
+        RHI::RHIBuffer BindlessIndicesCB;
         std::vector<nri::DescriptorSet*> Sets;
         std::vector<std::shared_ptr<const RHI::RHITexture>> Textures;
         std::shared_ptr<const CustomReadyGeneration> Generation;
@@ -225,6 +229,10 @@ namespace Axle::Passes {
         nri::Descriptor* ClusterGridSRV = nullptr;
         nri::Descriptor* ClusterIndicesSRV = nullptr;
         nri::Descriptor* ClusterLightsSRV = nullptr;
+        bool EnableBindlessMaterials = false;
+        bool* AnyBindlessGraphDraws = nullptr;
+        uint32_t* BindlessGraphDrawCount = nullptr;
+        uint32_t* BindlessGraphFallbackCount = nullptr;
         uint32_t Width = 0;
         uint32_t Height = 0;
     };
@@ -404,7 +412,12 @@ namespace Axle::Passes {
 
         std::vector<ForwardMaterialArena> m_ForwardArenas;
         size_t m_ActiveForwardArena = 0;
+        struct CachedSpace9Set {
+            nri::DescriptorSet* Set = nullptr;
+            uint32_t ActiveTexCount = UINT32_MAX;
+        };
         std::vector<std::vector<std::unique_ptr<CustomDrawResources>>> m_CustomDrawSlots;
+        std::vector<std::unordered_map<const RHI::RHIPipelineLayout*, CachedSpace9Set>> m_CustomSpace9Sets;
         RHI::RHIDescriptorRing m_CustomDescriptorRing;
         RHI::RHISampler m_CustomSampler;
         RHI::RHISampler m_CustomShadowSampler;

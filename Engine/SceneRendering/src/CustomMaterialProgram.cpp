@@ -4,6 +4,7 @@
 #include <Axle/RenderContracts.hpp>
 #include <Axle/MaterialSurfaceShader.hpp>
 #include <Axle/ResolvedSurface.hpp>
+#include <Axle/RHI/RHIBindless.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/Path.hpp>
 #include <sstream>
@@ -14,9 +15,14 @@ namespace Axle {
     nri::Pipeline* CreateCustomMaterialPipeline(const CustomReadyGeneration& generation,
         nri::Format colorFormat, nri::Format depthFormat, uint8_t sampleCount,
         SurfaceType surfaceType, CullMode cullMode, bool depthWrite, bool normalPass, bool reflectionTerms,
-        bool reverseWinding, bool sssTerms, bool skinned) {
+        bool reverseWinding, bool sssTerms, bool skinned, bool bindless) {
         using namespace RHI;
-        const auto& layout = skinned ? generation.SkinnedPipelineLayout : generation.PipelineLayout;
+        if (bindless && (skinned || normalPass || reflectionTerms || sssTerms || !generation.HasBindlessPass ||
+                         !generation.BindlessPSBytecode.IsValid())) {
+            return nullptr;
+        }
+        const auto& layout = bindless ? generation.BindlessPipelineLayout
+                                      : (skinned ? generation.SkinnedPipelineLayout : generation.PipelineLayout);
         const auto& vsBytecode = skinned ? generation.SkinnedVSBytecode : generation.VSBytecode;
         if (skinned && !generation.HasSkinnedPass) return nullptr;
         if (!layout || !layout->IsValid() || !vsBytecode.IsValid()) return nullptr;
@@ -26,10 +32,11 @@ namespace Axle {
         }
         RHIGraphicsPipelineDesc gfxDesc;
         gfxDesc.Layout = layout.get();
-        gfxDesc.Shaders = { vsBytecode, normalPass ? generation.NormalPSBytecode :
+        gfxDesc.Shaders = { vsBytecode, bindless ? generation.BindlessPSBytecode :
+            (normalPass ? generation.NormalPSBytecode :
             (sssTerms && reflectionTerms) ? generation.ReflectionSSSPSBytecode :
             sssTerms ? generation.SSSPSBytecode :
-            reflectionTerms ? generation.ReflectionPSBytecode : generation.PSBytecode };
+            reflectionTerms ? generation.ReflectionPSBytecode : generation.PSBytecode) };
 
         gfxDesc.Rasterizer.FillMode = nri::FillMode::SOLID;
         if (cullMode == Axle::CullMode::Back) {
@@ -568,7 +575,12 @@ namespace Axle {
         }
 
         const uint64_t epoch = device.GetEpoch();
-        if (entry.LastDeviceEpoch != epoch) {
+        const uint64_t bindlessGen = RHI::RHIBindlessRegistry::Get().IsInitialized()
+            ? RHI::RHIBindlessRegistry::Get().GetInitGeneration()
+            : 0ull;
+        if (entry.LastDeviceEpoch != epoch ||
+            (entry.ReadyGeneration && entry.ReadyGeneration->Native && entry.ReadyGeneration->Native->HasBindlessPass &&
+             bindlessGen != 0ull && entry.ReadyGeneration->Native->BindlessInitGeneration != bindlessGen)) {
             entry.LastAttemptFingerprint.clear();
             entry.ReadyGeneration.reset();
         }

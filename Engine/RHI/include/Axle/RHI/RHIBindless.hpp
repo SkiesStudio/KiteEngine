@@ -125,7 +125,12 @@ namespace Axle::RHI {
         uint32_t GetCapacity() const { return m_Capacity; }
         uint32_t GetRegisteredCount() const;
         const BindlessTierBudget& GetTierBudget() const { return m_Budget; }
+        uint64_t GetInitGeneration() const { return m_InitGeneration; }
         BindlessRegistryDiagnostics GetDiagnostics() const;
+
+        static constexpr uint32_t MaxMaterialGraphTexturesForTier(uint32_t tier) {
+            return tier >= 2u ? 8u : (tier == 1u ? 4u : 0u);
+        }
 
         // Legacy 2D texture registration (returns bindless index or FallbackWhiteIndex on failure)
         uint32_t RegisterTexture(nri::Descriptor* srv);
@@ -171,6 +176,7 @@ namespace Axle::RHI {
         static constexpr uint32_t SamplerLinearClampIndex = 1u;
         static constexpr uint32_t SamplerLinearRepeatIndex = 2u;
         static constexpr uint32_t SamplerPointClampIndex = 3u;
+        static constexpr uint32_t SamplerPointRepeatIndex = 4u;
 
         uint32_t GetFallbackWhiteIndex() const { return FallbackWhiteIndex; }
         uint32_t GetFallbackFlatNormalIndex() const { return FallbackFlatNormalIndex; }
@@ -210,6 +216,7 @@ namespace Axle::RHI {
 
         bool m_Initialized = false;
         uint32_t m_Capacity = kBindlessMaxTextures2D;
+        uint64_t m_InitGeneration = 0ull;
         BindlessTierBudget m_Budget{};
         RHIBindlessDesc m_Desc{};
 
@@ -223,6 +230,7 @@ namespace Axle::RHI {
         RHISampler m_LinearClampSampler;
         RHISampler m_LinearRepeatSampler;
         RHISampler m_PointClampSampler;
+        RHISampler m_PointRepeatSampler;
 
         std::vector<TextureSlot> m_Tex2DSlots;
         std::vector<uint32_t> m_Tex2DFreeList;

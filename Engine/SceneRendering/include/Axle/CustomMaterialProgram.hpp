@@ -84,6 +84,16 @@ namespace Axle {
         std::shared_ptr<RHI::RHIPipelineLayout> ParticleRibbonPipelineLayout;
         std::shared_ptr<RHI::RHIPipelineLayout> ParticleMeshPipelineLayout;
 
+        // M23-G3.2: Validated space9 bindless MaterialGraph variant
+        RHI::RHIShaderBytecode BindlessPSBytecode;
+        bool HasBindlessPass = false;
+        uint32_t BindlessTextureCount = 0u;
+        uint32_t BindlessMinRequiredTier = 1u;
+        uint64_t BindlessInitGeneration = 0ull;
+        RHI::RHIShaderReflection BindlessReflection;
+        RHI::RHIAutoPipelineLayout BindlessLayoutDescription;
+        std::shared_ptr<RHI::RHIPipelineLayout> BindlessPipelineLayout;
+
         // Lifetime tracker for CPU testing observable destruction
         std::shared_ptr<int> LifetimeTracker;
     };
@@ -115,7 +125,7 @@ namespace Axle {
     nri::Pipeline* CreateCustomMaterialPipeline(const CustomReadyGeneration& generation,
         nri::Format colorFormat, nri::Format depthFormat, uint8_t samples,
         SurfaceType surface, CullMode cull, bool depthWrite, bool normalPass = false, bool reflectionTerms = false,
-        bool reverseWinding = false, bool sssTerms = false, bool skinned = false);
+        bool reverseWinding = false, bool sssTerms = false, bool skinned = false, bool bindless = false);
 
     nri::Pipeline* CreateCustomMaterialParticlePipeline(const CustomReadyGeneration& generation,
         VFXBlendMode blendMode, nri::Format colorFormat, nri::Format depthFormat,

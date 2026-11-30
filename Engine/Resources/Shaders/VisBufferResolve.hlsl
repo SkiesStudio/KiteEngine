@@ -139,6 +139,7 @@ Texture3D<float4> u_FroxelMedia      : register(t1, space5);
 #define AXLE_VIS_RESOLVE_FLAG_DEPTH_OWNER_CHECK       1u
 #define AXLE_VIS_RESOLVE_FLAG_WRITE_RECEIVER_OUTPUTS  2u
 #define AXLE_VIS_RESOLVE_FLAG_HAS_PREV_CORRESPONDENCE 4u
+#define AXLE_VIS_RESOLVE_FLAG_WRITE_SCRATCH_ALPHA_MASK 8u
 
 #define AXLE_VIS_MAT_FLAG_TWO_SIDED    4u
 #define AXLE_VIS_MAT_FLAG_HAS_ALBEDO   8u
@@ -293,9 +294,12 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
 
     int2 px = int2(dtid.xy);
     bool writeReceivers = (u_ResolveConfigParams.y & AXLE_VIS_RESOLVE_FLAG_WRITE_RECEIVER_OUTPUTS) != 0u;
+    bool writeScratchMask = (u_ResolveConfigParams.y & AXLE_VIS_RESOLVE_FLAG_WRITE_SCRATCH_ALPHA_MASK) != 0u;
     uint2 visID = g_VisBuffer.Load(int3(px, 0));
     if (visID.x == 0u) {
-        if ((u_ResolveConfigParams.y & AXLE_VIS_RESOLVE_FLAG_DEPTH_OWNER_CHECK) == 0u) {
+        if (writeScratchMask) {
+            out_HDRColor[px] = float4(0.0, 0.0, 0.0, 0.0);
+        } else if ((u_ResolveConfigParams.y & AXLE_VIS_RESOLVE_FLAG_DEPTH_OWNER_CHECK) == 0u) {
             out_HDRColor[px] = float4(0.0, 0.0, 0.0, 1.0);
         }
         if (writeReceivers) {
@@ -335,6 +339,9 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
     float visDepthZO;
     if (!ComputeHomogeneousBarycentrics(c0, c1, c2, pixelCenter, float2(width, height),
                                         lambda, dLambdaDX, dLambdaDY, visDepthZO)) {
+        if (writeScratchMask) {
+            out_HDRColor[px] = float4(0.0, 0.0, 0.0, 0.0);
+        }
         return;
     }
 
@@ -343,8 +350,14 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
     if ((u_ResolveConfigParams.y & AXLE_VIS_RESOLVE_FLAG_DEPTH_OWNER_CHECK) != 0u) {
         float sceneDepth = g_SceneDepth.Load(int3(px, 0));
         if (visDepthZO > sceneDepth + 5e-4) {
+            if (writeScratchMask) {
+                out_HDRColor[px] = float4(0.0, 0.0, 0.0, 0.0);
+            }
             if (writeReceivers) {
                 out_CorrespondenceID[px] = 0u;
+                out_ReceiverNormal[px] = float4(0.0, 0.0, 0.0, 0.0);
+                out_ReceiverMaterial[px] = float4(0.0, 0.0, 0.0, 0.0);
+                out_ReceiverMotionValidity[px] = float4(0.0, 0.0, 0.0, 0.0);
             }
             return;
         }
@@ -538,7 +551,7 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
     lightInput.LegacyLuxThreshold = false;
 
     ForwardSurfaceEval eval = AxleEvaluateSurfaceLighting(surface, lightInput);
-    out_HDRColor[px] = eval.Color;
+    out_HDRColor[px] = writeScratchMask ? float4(eval.Color.rgb, 1.0) : eval.Color;
 
     if (writeReceivers) {
         out_ReceiverNormal[px] = float4(N, 1.0);

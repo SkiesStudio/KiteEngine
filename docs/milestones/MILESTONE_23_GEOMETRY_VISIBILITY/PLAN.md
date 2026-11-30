@@ -172,7 +172,7 @@ Six release waves organize the `23` batches (`M23-A0`..`M23-I3`) into **`34` sin
 
 - [x] **C23-08.1 — Freeze the visibility and depth ABI (`space8`).** Define instance/cluster/primitive identity, integer attachment format, clear sentinel, capacity, multi-draw partitioning, depth convention, sample count, and supported material coverage.
   - **PASS when** native readback disambiguates repeated mesh instances, primitive offsets, and partitions, preserves exact background IDs, and exercises identity capacity without wrapping or aliasing.
-- [ ] **C23-08.2 — Record indexed visibility in mixed views and route skeletal meshes safely.** Use a dedicated pass and share depth ownership with applicable Forward opaque/cutout draws and **Skeletal `space6` Forward+ opaque meshes** (keeping skeletal meshes out of `VisBuffer` until a deformed vertex arena exists under `SkinningRoutePolicy`). Preserve sky, picking, and the downstream surface and motion inputs.
+- [x] **C23-08.2 — Record indexed visibility in mixed views and route skeletal meshes safely.** Use a dedicated pass and share depth ownership with applicable Forward opaque/cutout draws and **Skeletal `space6` Forward+ opaque meshes** (keeping skeletal meshes out of `VisBuffer` until a deformed vertex arena exists under `SkinningRoutePolicy`). Preserve sky, picking, and the downstream surface and motion inputs.
   - **PASS when** mixed coverage and depth match the product raster reference, Skeletal `space6` and unsupported materials retain their applicable Forward+ depth-shared behavior, and each opaque pixel is shaded by its selected owner.
 
 #### C23-09 — Visibility resolve and bindless material table
@@ -181,7 +181,7 @@ Six release waves organize the `23` batches (`M23-A0`..`M23-I3`) into **`34` sin
   - **PASS when** attribute/HDR readbacks and images agree with fixed-slot ForwardPBR within the frozen tolerances, including clipping, minified textures, normal maps, UV seams, and primitive boundaries with zero quad-derivative silhouette artifacts.
 - [x] **C23-09.2 — Upgrade `RHIBindlessRegistry` (`space9`) to generation-safe typed material tables.** Define descriptor index domains, default resources, nonuniform lookup, descriptor tier budgets (within D3D12's 64-DWORD Root Signature ceiling), and deferred retirement beyond the initial texture-only prototype.
   - **PASS when** native DXIL/SPIR-V use and reflection agree, Root Signatures stay `< 64` DWORDs, mixed materials sample the intended resources, and stale, missing, and exhausted entries yield specified diagnostics and valid default or fixed-slot raster output.
-- [ ] **C23-09.3 — Add validated dynamically indexed bindings for supported generated Material Graphs.** Publish the supported graph/resource classes and share the existing material interpretation. Route graphs outside that contract to their compatible fixed-slot Forward path.
+- [x] **C23-09.3 — Add validated dynamically indexed bindings for supported generated Material Graphs.** Publish the supported graph/resource classes and share the existing material interpretation. Route graphs outside that contract to their compatible fixed-slot Forward path.
   - **PASS when** supported generated shaders run with typed dynamic indexing and match their fixed-slot raster references on both native backends. Test mixed supported/unsupported graphs and a descriptor-tier downgrade in the production renderer.
 
 #### C23-10 — Task and mesh shaders
@@ -227,9 +227,9 @@ Six release waves organize the `23` batches (`M23-A0`..`M23-I3`) into **`34` sin
 
 - [x] **C23-15.1 — Validate clustered lighting on Forward opaque and transparent surfaces.**
   - **PASS when** built-in ForwardPBR and supported generated Material Graph variants consume the same view grid with consistent attenuation, shadow identity, and transparent fragment depth. Check against reference shading with overlapping lights, filters, and refraction.
-- [ ] **C23-15.2 — Use the same grid for visibility shading.**
+- [x] **C23-15.2 — Use the same grid for visibility shading.**
   - **PASS when** mixed visibility/Forward frames match the shared lighting reference and avoid double accumulation or stale cluster reads on either route.
-- [ ] **C23-15.3 — Preserve receiver surface contracts and secondary lighting readiness.** Prepare `depth/normal/material/motion` inputs from final opaque coverage and reuse shared surface terms in later shading. Provide per-sample temporal history validity when an LOD or route change alters geometry.
+- [x] **C23-15.3 — Preserve receiver surface contracts and secondary lighting readiness.** Prepare `depth/normal/material/motion` inputs from final opaque coverage and reuse shared surface terms in later shading. Provide per-sample temporal history validity when an LOD or route change alters geometry.
   - **PASS when** `depth/normal/material/motion` receiver inputs are ready for their consumers even with SSR, planar, TAA, and RT disabled, raster reflection/shadow/planar/probe fallbacks consume shared surface terms cleanly, and moving a camera through a geometry LOD or route transition on a reflective surface suppresses invalid history at affected samples while preserving valid history on unchanged samples. Record surface preparation cost and target bandwidth under RT Off; live RT-On shadow visibility and RT reflection resolve parity remain `DEFERRED (pending M16 RT)`.
 
 #### C23-16 — Material divergence
@@ -241,9 +241,9 @@ Six release waves organize the `23` batches (`M23-A0`..`M23-I3`) into **`34` sin
 
 #### C23-17 — Pass order and evidence
 
-- [ ] **C23-17.1 — Schedule one grid before its Forward and resolve consumers.**
+- [x] **C23-17.1 — Schedule one grid before its Forward and resolve consumers.**
   - **PASS when** production graph records cluster build before reads and binds one compatible grid generation across all consumers in each view.
-- [ ] **C23-17.2 — Enforce hybrid pass ordering.**
+- [x] **C23-17.2 — Enforce hybrid pass ordering.**
   - **PASS when** visibility/Forward receiver production, raster shadow/reflection/SSR/planar passes (plus declared gated M16 RT hooks), opaque direct/indirect evaluation, opaque scene-color consumers, transparency, and post-processing satisfy the declared edges in supported mixed paths. A missing producer, circular dependency, or incompatible view configuration selects a safe route or fails the graph before submission.
 - [ ] **C23-17.3 — Archive integrated cluster and fallback evidence.**
   - **PASS when** the final report links cluster parity, capacity/overflow, timings, and OpenGL 4.5 Forward evidence, including the actual backend and effective route.
@@ -254,7 +254,7 @@ Six release waves organize the `23` batches (`M23-A0`..`M23-I3`) into **`34` sin
   - **PASS when** graph fixtures reject undeclared or incompatible access, wrong physical usage, stale generations, and reads before producers.
 - [x] **C23-18.2 — Validate compute-to-draw transitions and completion.**
   - **PASS when** native tests verify storage writes become visible to indirect and shader reads with correct barriers, preserve descriptor/buffer leases through overlapping submissions, and reject unsafe reuse after a recording/submission failure.
-- [ ] **C23-18.3 — Validate mixed-view resource and history lifetime.**
+- [x] **C23-18.3 — Validate mixed-view resource and history lifetime.**
   - **PASS when** live generation checks, per-view isolation, and frame retirement hold across same-size views, resize, scene replacement, feature toggles, receiver/reflection consumers, and device reset.
 
 ---

@@ -43,6 +43,8 @@
 #include <Axle/LightingService.hpp>
 #include <Axle/ReflectionService.hpp>
 #include <Axle/GIService.hpp>
+#include <Axle/GeometryVisibilityPolicy.hpp>
+#include <Axle/VisibilityBufferData.hpp>
 
 #include <memory>
 #include <optional>
@@ -69,6 +71,7 @@ namespace Axle {
         class SceneDrawListBuilder;
         class GeometrySurfacePass;
         class ClusterLightCullPass;
+        class VisibilityBufferScenePass;
         class VFXSimulationPass;
         class VFXViewPreparePass;
         class VFXTranslucentPass;
@@ -366,6 +369,13 @@ namespace Axle {
         void SetSkyboxParameters(const SkyboxComponent& skybox);
         const SkyboxComponent& GetSkyboxParameters() const;
         const ClusterLightCuller* GetClusterLightCuller() const { return m_ClusterLightCuller.get(); }
+        const EffectiveViewRouteDecision& GetLastEffectiveViewRoute() const { return m_LastEffectiveViewRoute; }
+        const ReceiverSurfaceStats& GetLastReceiverSurfaceStats() const { return m_LastReceiverSurfaceStats; }
+        const RHI::RHITexture* GetLastVisBufferTexture() const;
+        const RHI::RHITexture* GetLastReceiverNormalTexture() const;
+        const RHI::RHITexture* GetLastReceiverMaterialTexture() const;
+        const RHI::RHITexture* GetLastReceiverMotionValidityTexture() const;
+        const RHI::RHITexture* GetLastCorrespondenceTexture() const;
         SkyboxComponent& GetSkyboxParameters();
         nri::Pipeline* GetSkyboxPipeline() const;
         nri::Pipeline* GetHDRSkyboxPipeline() const;
@@ -562,6 +572,9 @@ namespace Axle {
         std::unique_ptr<Passes::GeometrySurfacePass> m_GeometrySurfacePass;
         std::unique_ptr<Passes::ClusterLightCullPass> m_ClusterLightCullPass;
         std::unique_ptr<ClusterLightCuller> m_ClusterLightCuller;
+        std::unique_ptr<Passes::VisibilityBufferScenePass> m_VisibilityBufferScenePass;
+        EffectiveViewRouteDecision m_LastEffectiveViewRoute{};
+        ReceiverSurfaceStats m_LastReceiverSurfaceStats{};
         RHI::RHISkinningPalettePool m_SkinningPalettePool;
 
         struct GPUTimestampSlot {

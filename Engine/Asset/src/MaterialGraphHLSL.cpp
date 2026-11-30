@@ -32,8 +32,49 @@ namespace {
         return std::get<std::string>(property->second);
     }
 
-    MaterialHLSLSource LowerValidated(const MaterialGraphIR& ir, const MaterialNodeRegistry& definitions, const MaterialHLSLRegistry& lowerings) {
+    bool IsParticleOnlyGraphNode(std::string_view type) {
+        return type == "ParticleColor" || type == "ParticleAge" || type == "ParticleVelocity" ||
+               type == "ParticleRandom" || type == "ParticleCustomData" || type == "FlipbookUV" ||
+               type == "SoftParticleFade" || type == "CameraDistanceFade";
+    }
+
+    MaterialGraphBindlessEligibility EvaluateBindlessEligibilityFromIR(const MaterialGraphIR& ir, const MaterialHLSLRegistry& lowerings) {
+        MaterialGraphBindlessEligibility elig{};
+        if (ir.SurfaceType != "Opaque" && ir.SurfaceType != "Cutout" &&
+            ir.SurfaceType != "AlphaCutout" && ir.SurfaceType != "Transparent") {
+            elig.Reason = "MG_BINDLESS_SURFACE_TYPE: surface type '" + ir.SurfaceType + "' uses fixed-slot path";
+            return elig;
+        }
+        uint32_t texCount = 0u;
+        for (const auto& node : ir.Nodes) {
+            if (IsParticleOnlyGraphNode(node.Type)) {
+                elig.Reason = "MG_BINDLESS_PARTICLE_NODE: particle node '" + node.Type + "' requires vertex-pulling particle path";
+                return elig;
+            }
+            const auto* lowering = lowerings.Find(node.Type);
+            if (!lowering || lowering->DefinitionRevision != node.DefinitionRevision) {
+                elig.Reason = "MG_BINDLESS_UNSUPPORTED_NODE: node '" + node.Type + "' lacks matching HLSL lowering";
+                return elig;
+            }
+            if (lowering->TexturePathProperty) {
+                ++texCount;
+            }
+        }
+        elig.TextureCount = texCount;
+        if (texCount > kMaxMaterialGraphBindlessTexturesTier2) {
+            elig.Reason = "MG_BINDLESS_TEXTURE_LIMIT: graph samples " + std::to_string(texCount) +
+                          " textures (max " + std::to_string(kMaxMaterialGraphBindlessTexturesTier2) + " for space9 bindless)";
+            return elig;
+        }
+        elig.MinRequiredTier = (texCount > kMaxMaterialGraphBindlessTexturesTier1) ? 2u : 1u;
+        elig.Eligible = true;
+        elig.Reason = "space9_bindless_eligible";
+        return elig;
+    }
+
+    MaterialHLSLSource LowerValidated(const MaterialGraphIR& ir, const MaterialNodeRegistry& definitions, const MaterialHLSLRegistry& lowerings, bool emitBindlessSpace9 = false) {
         MaterialHLSLSource source;
+        source.UsesBindlessSpace9 = emitBindlessSpace9;
         std::map<std::string, std::string> parameterSymbols;
         std::ostringstream declarations;
         if (!ir.Parameters.empty()) {
@@ -45,6 +86,27 @@ namespace {
                 declarations << "    " << TypeName(parameter.Default.Type) << ' ' << symbol << ";\n";
             }
             declarations << "};\n";
+        }
+        bool hasAnyTextureNode = false;
+        for (const auto& node : ir.Nodes) {
+            const auto* l = lowerings.Find(node.Type);
+            if (l && l->TexturePathProperty) {
+                hasAnyTextureNode = true;
+                break;
+            }
+        }
+        if (emitBindlessSpace9) {
+            declarations << "#ifndef AXLE_MATERIAL_GRAPH_BINDLESS_SPACE9\n#define AXLE_MATERIAL_GRAPH_BINDLESS_SPACE9 1\n#endif\n";
+            if (hasAnyTextureNode) {
+                declarations << "cbuffer MaterialBindlessIndices : register(b3, space0) {\n"
+                             << "    uint4 mg_BindlessTex0;\n"
+                             << "    uint4 mg_BindlessTex1;\n"
+                             << "    uint4 mg_BindlessSmp0;\n"
+                             << "    uint4 mg_BindlessSmp1;\n"
+                             << "};\n";
+                declarations << "Texture2D g_BindlessTextures2D[] : register(t2048, space9);\n";
+                declarations << "SamplerState g_BindlessSamplers[] : register(s2600, space9);\n";
+            }
         }
         std::ostringstream function;
         function << "#ifndef AXLE_MATERIAL_GRAPH_SURFACE\n#define AXLE_MATERIAL_GRAPH_SURFACE 1\n#endif\nMaterialSurface AxleEvaluateMaterial(float2 graphUV) {\n";
@@ -91,14 +153,22 @@ namespace {
                     Fail("MG_HLSL_RESOURCE","Unsupported texture fallback",node.ID);
                 if (texture->Fallback=="FlatNormal" && texture->ColorSpace!="Linear")
                     Fail("MG_HLSL_RESOURCE","FlatNormal fallback requires Linear color space",node.ID);
-                declarations << "// [TextureColorSpace(" << texture->ColorSpace << ")] [TextureSampler(" << texture->SamplerSymbol << ", " << texture->Sampler << ")]\n";
-                declarations << "Texture2D " << texture->TextureSymbol << " : register(t" << binding << ", space1);\n";
-                declarations << "SamplerState " << texture->SamplerSymbol << " : register(s" << binding << ", space1);\n";
+                if (emitBindlessSpace9) {
+                    if (binding >= kMaxMaterialGraphBindlessTexturesTier2) {
+                        Fail("MG_BINDLESS_TEXTURE_LIMIT", "Bindless graph exceeded max 8 texture slots", node.ID);
+                    }
+                    declarations << "// [BindlessSlot(" << binding << ")] [TextureColorSpace(" << texture->ColorSpace << ")] [TextureSampler(" << texture->SamplerSymbol << ", " << texture->Sampler << ")]\n";
+                } else {
+                    declarations << "// [TextureColorSpace(" << texture->ColorSpace << ")] [TextureSampler(" << texture->SamplerSymbol << ", " << texture->Sampler << ")]\n";
+                    declarations << "Texture2D " << texture->TextureSymbol << " : register(t" << binding << ", space1);\n";
+                    declarations << "SamplerState " << texture->SamplerSymbol << " : register(s" << binding << ", space1);\n";
+                }
                 source.Textures.push_back(*texture);
             }
             MaterialHLSLNodeContext context{node, *definition, inputs, parameterSymbols,
                 texture ? &texture->TextureSymbol : nullptr, texture ? &texture->SamplerSymbol : nullptr,
-                "mg_n" + std::to_string(node.ID) + "_temp"};
+                "mg_n" + std::to_string(node.ID) + "_temp",
+                emitBindlessSpace9, texture ? texture->Binding : 0u};
             MaterialHLSLNodeEmission emission; MaterialGraphDiagnostic error;
             bool emitted=false;
             try { emitted=lowering->Emit(context, emission, error); }
@@ -228,7 +298,7 @@ namespace {
         }
         function << "#line 1 \"mg_surface_template\"\n";
         source.Declarations = declarations.str(); source.SurfaceFunction = function.str();
-        source.SemanticKey = "MaterialHLSL:1\n" + ir.SemanticKey + revisionKey.str();
+        source.SemanticKey = (emitBindlessSpace9 ? std::string("MaterialHLSLBindlessSpace9:1\n") : std::string("MaterialHLSL:1\n")) + ir.SemanticKey + revisionKey.str();
         source.CompilerKey = revisionKey.str();
         return source;
     }
@@ -256,6 +326,59 @@ namespace {
         if (!MaterialGraph::Validate(document, ir, error, definitions)) return false;
         try {
             auto candidate = LowerValidated(ir, definitions, lowerings); outSource = std::move(candidate); return true;
+        } catch (const MaterialGraphDiagnostic& diagnostic) {
+            if (error) {
+                *error = diagnostic;
+                if (error->Stage.empty()) error->Stage = "Lowering";
+                const auto node = std::find_if(document.Nodes.begin(), document.Nodes.end(), [&](const auto& n){return n.ID == error->NodeID;});
+                if (node != document.Nodes.end()) error->Source = node->Source;
+            }
+            return false;
+        } catch (const std::exception& failure) {
+            if (error) *error = {"MG_HLSL_EMIT", failure.what(), {}, 0, {}, "Lowering"};
+            return false;
+        }
+    }
+
+    bool MaterialGraphHLSL::EvaluateBindlessEligibility(const MaterialGraphDocument& document,
+                                                        MaterialGraphBindlessEligibility& outEligibility,
+                                                        MaterialGraphDiagnostic* error,
+                                                        const MaterialNodeRegistry& definitions,
+                                                        const MaterialHLSLRegistry& lowerings) {
+        if (error) *error = {};
+        outEligibility = {};
+        MaterialGraphIR ir;
+        if (!MaterialGraph::Validate(document, ir, error, definitions)) {
+            outEligibility.Reason = error ? error->Message : "Invalid material graph document";
+            return false;
+        }
+        outEligibility = EvaluateBindlessEligibilityFromIR(ir, lowerings);
+        return outEligibility.Eligible;
+    }
+
+    bool MaterialGraphHLSL::LowerBindless(const MaterialGraphDocument& document, MaterialHLSLSource& outSource,
+                                          MaterialGraphBindlessEligibility* outEligibility,
+                                          MaterialGraphDiagnostic* error,
+                                          const MaterialNodeRegistry& definitions, const MaterialHLSLRegistry& lowerings) {
+        if (error) *error = {};
+        MaterialGraphIR ir;
+        if (!MaterialGraph::Validate(document, ir, error, definitions)) {
+            if (outEligibility) {
+                *outEligibility = {};
+                outEligibility->Reason = error ? error->Message : "Invalid material graph document";
+            }
+            return false;
+        }
+        const auto elig = EvaluateBindlessEligibilityFromIR(ir, lowerings);
+        if (outEligibility) *outEligibility = elig;
+        if (!elig.Eligible) {
+            if (error) *error = {"MG_BINDLESS_INELIGIBLE", elig.Reason, {}, 0, {}, "Lowering"};
+            return false;
+        }
+        try {
+            auto candidate = LowerValidated(ir, definitions, lowerings, true);
+            outSource = std::move(candidate);
+            return true;
         } catch (const MaterialGraphDiagnostic& diagnostic) {
             if (error) {
                 *error = diagnostic;

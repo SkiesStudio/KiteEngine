@@ -88,6 +88,18 @@ namespace {
         return true;
     }
     bool Texture(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
+        if (context.UseBindlessSpace9) {
+            const uint32_t slot = context.BindlessTextureSlot;
+            const char vecIdx = (slot < 4u) ? '0' : '1';
+            static constexpr const char* kComponents[4] = { "x", "y", "z", "w" };
+            const std::string texIdxExpr = std::string("mg_BindlessTex") + vecIdx + "." + kComponents[slot % 4u];
+            const std::string smpIdxExpr = std::string("mg_BindlessSmp") + vecIdx + "." + kComponents[slot % 4u];
+            output.Statements = "    float4 " + context.Temporary +
+                " = g_BindlessTextures2D[NonUniformResourceIndex(" + texIdxExpr + ")].Sample(" +
+                "g_BindlessSamplers[NonUniformResourceIndex(" + smpIdxExpr + ")], " + context.Inputs.at("uv") + ");\n";
+            output.Outputs = {{"rgba", context.Temporary}, {"rgb", context.Temporary + ".rgb"}, {"a", context.Temporary + ".a"}};
+            return true;
+        }
         if (!context.TextureSymbol || !context.SamplerSymbol) return false;
         output.Statements = "    float4 " + context.Temporary + " = " + *context.TextureSymbol + ".Sample(" + *context.SamplerSymbol + ", " + context.Inputs.at("uv") + ");\n";
         output.Outputs = {{"rgba", context.Temporary}, {"rgb", context.Temporary + ".rgb"}, {"a", context.Temporary + ".a"}};

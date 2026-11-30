@@ -6,6 +6,7 @@
 #include <Axle/MaterialSurfaceShader.hpp>
 #include <Axle/MaterialGraphRuntime.hpp>
 #include <Axle/ShaderSurface.hpp>
+#include <Axle/RHI/RHIBindless.hpp>
 #include <algorithm>
 #include <bit>
 #include <cstring>
@@ -19,7 +20,7 @@ namespace Axle::Passes {
         RHIDescriptorRingDesc customRing;
         customRing.PoolDesc.MaxDescriptorSets = 4096;
         customRing.PoolDesc.MaxConstantBuffers = 16384;
-        customRing.PoolDesc.MaxTextures = 16384;
+        customRing.PoolDesc.MaxTextures = 65536;
         customRing.PoolDesc.MaxSamplers = 1024;
         customRing.PoolDesc.MaxStructuredBuffers = 4096;
         customRing.MinSlots = 3;
@@ -33,6 +34,7 @@ namespace Axle::Passes {
             return false;
         }
         m_CustomDrawSlots.resize(m_CustomDescriptorRing.GetSlotCount());
+        m_CustomSpace9Sets.resize(m_CustomDescriptorRing.GetSlotCount());
         m_ForwardArenas.resize(1);
         m_ActiveForwardArena = 0;
         for (const auto policy : {
@@ -53,6 +55,7 @@ namespace Axle::Passes {
         m_ForwardArenas.clear();
         m_ActiveForwardArena = 0;
         m_CustomDrawSlots.clear();
+        m_CustomSpace9Sets.clear();
         m_CustomDescriptorRing.Shutdown();
         m_CustomSampler.Shutdown();
         m_CustomShadowSampler.Shutdown();
@@ -124,6 +127,13 @@ namespace Axle::Passes {
         }
         if (m_CustomDrawSlots.size() < m_CustomDescriptorRing.GetSlotCount()) {
             m_CustomDrawSlots.resize(m_CustomDescriptorRing.GetSlotCount());
+        }
+        if (m_CustomSpace9Sets.size() < m_CustomDescriptorRing.GetSlotCount()) {
+            m_CustomSpace9Sets.resize(m_CustomDescriptorRing.GetSlotCount());
+        }
+        const size_t activeSlot = m_CustomDescriptorRing.GetActiveSlotIndex();
+        if (activeSlot < m_CustomSpace9Sets.size()) {
+            m_CustomSpace9Sets[activeSlot].clear();
         }
         return true;
     }
@@ -377,6 +387,7 @@ namespace Axle::Passes {
             if (currentCount >= MaxInstancedBatchCount) return false;
             if (a.IsSkinned || b.IsSkinned) return false;
             if (a.UseCustomShader || b.UseCustomShader) return false;
+            if (a.HandledByVisibilityBuffer != b.HandledByVisibilityBuffer) return false;
             if (!a.PreparedPipeline || a.PreparedPipeline != b.PreparedPipeline) return false;
             if (a.DrawResourceIndex != b.DrawResourceIndex) return false;
             if (a.LODIndex != b.LODIndex) return false;
@@ -649,7 +660,8 @@ namespace Axle::Passes {
             return true;
         };
 
-        for (const auto& meshInst : world.Meshes) {
+        for (size_t meshIdx = 0u; meshIdx < world.Meshes.size(); ++meshIdx) {
+            const auto& meshInst = world.Meshes[meshIdx];
             const auto entityID = static_cast<entt::entity>(meshInst.EntityID);
             auto mesh = meshInst.NativeView;
             if (!mesh || !mesh->IsValid()) continue;
@@ -657,6 +669,7 @@ namespace Axle::Passes {
             m_MaterialDiagnostics[meshInst.EntityID] = "";
             glm::mat4 worldMat = meshInst.WorldTransform;
             DrawItem item;
+            item.WorldMeshIndex = static_cast<uint32_t>(meshIdx);
             item.DiagnosticEntity = entityID;
             if (useSSS && nextSubsurfaceKey < (1u << 22) - 1u) {
                 item.SubsurfaceObjectKey = static_cast<float>(++nextSubsurfaceKey);
@@ -1071,10 +1084,8 @@ namespace Axle::Passes {
 
             bool customReady = false;
             if (item.UseCustomShader && item.CustomGeneration) {
-                auto prepareCustom = [&]() -> bool {
+                auto prepareCustom = [&](bool forceFixedSlot) -> bool {
                     const auto& generation = *item.CustomGeneration;
-                    const auto& customLayout = item.IsSkinned ? generation.SkinnedPipelineLayout : generation.PipelineLayout;
-                    const auto& customLayoutDesc = item.IsSkinned ? generation.SkinnedLayoutDescription : generation.LayoutDescription;
                     const bool supportsFog = std::any_of(generation.Reflection.ConstantBuffers.begin(),
                         generation.Reflection.ConstantBuffers.end(), [](const auto& buffer) {
                             return buffer.Name == "VolumetricFogConstants" && IsMaterialSurfaceEngineBuffer(buffer);
@@ -1083,11 +1094,96 @@ namespace Axle::Passes {
                         viewCtx.Diagnostics().AddFallback("froxel_custom_transparency_unsupported: custom shader has no fog surface contract");
                     }
                     const bool sssMRT = ctx.UseSSS && item.SurfaceType < SurfaceType::Transparent;
-                    nri::Pipeline* pipeline = CreateCustomMaterialPipeline(
-                        generation, ctx.SceneTargetFormat, ctx.DepthFormat, ctx.SampleCount,
-                        item.SurfaceType, item.CullMode, item.DepthWrite,
-                        false, reflectionMRT && item.SurfaceType < SurfaceType::Transparent,
-                        ctx.ReverseWinding, sssMRT, item.IsSkinned);
+
+                    auto& bindlessReg = RHI::RHIBindlessRegistry::Get();
+                    bool tryBindless = !forceFixedSlot && ctx.EnableBindlessMaterials && bindlessReg.IsInitialized() &&
+                        generation.HasBindlessPass && !item.IsSkinned &&
+                        item.SurfaceType != SurfaceType::Additive && !reflectionMRT && !sssMRT;
+                    if (!forceFixedSlot && ctx.EnableBindlessMaterials &&
+                        item.Surface.Evaluation == SurfaceEvaluation::MaterialGraph && !item.IsSkinned &&
+                        item.SurfaceType != SurfaceType::Additive && !tryBindless) {
+                        viewCtx.Diagnostics().AddFallback(
+                            "BINDLESS_GRAPH_INELIGIBLE: Material Graph routed to fixed-slot space1 Forward path");
+                    } else if (tryBindless) {
+                        const uint32_t maxAllowed = RHI::RHIBindlessRegistry::MaxMaterialGraphTexturesForTier(
+                            bindlessReg.GetTierBudget().Tier);
+                        if (item.TextureRequests.size() > maxAllowed || item.TextureRequests.size() > 8u) {
+                            tryBindless = false;
+                            viewCtx.Diagnostics().AddFallback(
+                                "BINDLESS_TIER_DOWNGRADE: Material Graph texture count exceeds active bindless tier; using fixed-slot space1");
+                        }
+                    }
+
+                    std::vector<std::shared_ptr<const RHITexture>> resolvedTextures;
+                    if (!ResolveCustomTextureRequests(item.Surface, item.TextureRequests, ctx.MaterialTextures,
+                                                      ctx.FeedbackFilter, viewCtx, resolvedTextures)) {
+                        return false;
+                    }
+
+                    struct alignas(16) BindlessGraphIndicesCBData {
+                        uint32_t Tex[8]{};
+                        uint32_t Smp[8]{};
+                    } bindlessIndices{};
+                    if (tryBindless && !item.TextureRequests.empty()) {
+                        auto whiteTex = RHIMaterial::GetDefaultWhiteTexture();
+                        nri::Descriptor* whiteSRV = whiteTex ? whiteTex->GetSRV() : nullptr;
+                        for (size_t ti = 0; ti < item.TextureRequests.size() && ti < 8u; ++ti) {
+                            const auto& req = item.TextureRequests[ti];
+                            const auto& texPtr = resolvedTextures[ti];
+                            const uint32_t prevExh = bindlessReg.GetDiagnostics().CapacityExhaustions;
+                            const auto handle = (texPtr && texPtr->IsValid())
+                                ? bindlessReg.RegisterTextureHandle(*texPtr)
+                                : RHI::BindlessResourceHandle{};
+                            const uint32_t postExh = bindlessReg.GetDiagnostics().CapacityExhaustions;
+                            if (!handle.IsValid() || postExh > prevExh ||
+                                (texPtr && texPtr->GetSRV() != whiteSRV && handle.Index == RHI::RHIBindlessRegistry::FallbackWhiteIndex)) {
+                                tryBindless = false;
+                                viewCtx.Diagnostics().AddFallback(
+                                    "BINDLESS_SLOT_EXHAUSTION: space9 texture slots exhausted; falling back to fixed-slot space1");
+                                break;
+                            }
+                            const uint32_t slot = std::min<uint32_t>(req.Address.RegisterIndex, 7u);
+                            bindlessIndices.Tex[slot] = handle.Index;
+                            uint32_t smpIdx = RHI::RHIBindlessRegistry::SamplerAniso16xIndex;
+                            for (const auto& sp : generation.BindingPlan.Samplers) {
+                                if (sp.Address == ShaderAddress{ 1u, req.Address.RegisterIndex }) {
+                                    switch (sp.Policy) {
+                                        case ShaderSamplerPolicy::LinearClamp:  smpIdx = RHI::RHIBindlessRegistry::SamplerLinearClampIndex; break;
+                                        case ShaderSamplerPolicy::LinearRepeat: smpIdx = RHI::RHIBindlessRegistry::SamplerLinearRepeatIndex; break;
+                                        case ShaderSamplerPolicy::PointClamp:   smpIdx = RHI::RHIBindlessRegistry::SamplerPointClampIndex; break;
+                                        case ShaderSamplerPolicy::PointRepeat:  smpIdx = RHI::RHIBindlessRegistry::SamplerPointRepeatIndex; break;
+                                        default:                                smpIdx = RHI::RHIBindlessRegistry::SamplerAniso16xIndex; break;
+                                    }
+                                    break;
+                                }
+                            }
+                            bindlessIndices.Smp[slot] = smpIdx;
+                        }
+                    }
+
+                    nri::Pipeline* pipeline = nullptr;
+                    bool useBindlessGraph = false;
+                    if (tryBindless) {
+                        pipeline = CreateCustomMaterialPipeline(
+                            generation, ctx.SceneTargetFormat, ctx.DepthFormat, ctx.SampleCount,
+                            item.SurfaceType, item.CullMode, item.DepthWrite,
+                            false, false, ctx.ReverseWinding, false, false, true);
+                        if (pipeline && generation.BindlessPipelineLayout && generation.BindlessPipelineLayout->IsValid()) {
+                            useBindlessGraph = true;
+                        }
+                    }
+                    if (!useBindlessGraph) {
+                        pipeline = CreateCustomMaterialPipeline(
+                            generation, ctx.SceneTargetFormat, ctx.DepthFormat, ctx.SampleCount,
+                            item.SurfaceType, item.CullMode, item.DepthWrite,
+                            false, reflectionMRT && item.SurfaceType < SurfaceType::Transparent,
+                            ctx.ReverseWinding, sssMRT, item.IsSkinned, false);
+                    }
+                    const auto& customLayout = useBindlessGraph ? generation.BindlessPipelineLayout
+                                                                : (item.IsSkinned ? generation.SkinnedPipelineLayout : generation.PipelineLayout);
+                    const auto& customLayoutDesc = useBindlessGraph ? generation.BindlessLayoutDescription
+                                                                    : (item.IsSkinned ? generation.SkinnedLayoutDescription : generation.LayoutDescription);
+                    const auto& customReflection = useBindlessGraph ? generation.BindlessReflection : generation.Reflection;
                     if (!pipeline || !customLayout || !customLayout->IsValid()) return false;
 
                     auto& customDraws = ActiveCustomDraws();
@@ -1099,11 +1195,11 @@ namespace Axle::Passes {
                     auto* customPool = m_CustomDescriptorRing.GetActivePool();
                     if (!customPool || !customPool->IsValid()) return false;
                     resource.Generation = item.CustomGeneration;
-                    resource.Textures.clear();
+                    resource.Textures = std::move(resolvedTextures);
                     resource.Sets.clear();
 
                     auto buffers = item.PackedConstants.Buffers;
-                    for (const auto& reflected : generation.Reflection.ConstantBuffers) {
+                    for (const auto& reflected : customReflection.ConstantBuffers) {
                         if (reflected.Name == "EngineRefraction" && reflected.Space == 0 && reflected.BindPoint == 9) {
                             const bool exists = std::any_of(buffers.begin(), buffers.end(), [](const auto& b) {
                                 return b.Address == ShaderAddress{0, 9};
@@ -1144,16 +1240,40 @@ namespace Axle::Passes {
                         }
                         if (!buffer.UpdateData(buffers[i].Bytes.data(), buffers[i].Bytes.size())) return false;
                     }
-                    if (!ResolveCustomTextureRequests(item.Surface, item.TextureRequests, ctx.MaterialTextures,
-                                                      ctx.FeedbackFilter, viewCtx, resource.Textures)) {
-                        return false;
+                    if (useBindlessGraph && !item.TextureRequests.empty()) {
+                        if ((!resource.BindlessIndicesCB.IsValid() || resource.BindlessIndicesCB.GetDesc().Size < 256u) &&
+                            !resource.BindlessIndicesCB.Init(RHIBufferDesc::Constant(256u, RHIMemoryLocation::HostUpload, "BindlessGraphIndices"))) {
+                            return false;
+                        }
+                        if (!resource.BindlessIndicesCB.UpdateData(&bindlessIndices, sizeof(bindlessIndices))) return false;
                     }
 
                     for (size_t setIndex = 0; setIndex < customLayoutDesc.DescriptorSets.size(); ++setIndex) {
+                        const auto& description = customLayoutDesc.DescriptorSets[setIndex];
+                        if (description.RegisterSpace == 9u && useBindlessGraph) {
+                            const size_t ringSlot = m_CustomDescriptorRing.GetActiveSlotIndex();
+                            if (ringSlot >= m_CustomSpace9Sets.size()) m_CustomSpace9Sets.resize(ringSlot + 1u);
+                            auto& cached = m_CustomSpace9Sets[ringSlot][customLayout.get()];
+                            const uint32_t currentTexCount = bindlessReg.GetDiagnostics().ActiveTextures2D;
+                            if (!cached.Set) {
+                                cached.Set = customPool->AllocateDescriptorSet(*customLayout, static_cast<uint32_t>(setIndex));
+                                if (!cached.Set) {
+                                    return false;
+                                }
+                                cached.ActiveTexCount = UINT32_MAX;
+                            }
+                            if (cached.ActiveTexCount != currentTexCount) {
+                                if (!bindlessReg.PopulateSpace9DescriptorSet(*customPool, cached.Set)) {
+                                    return false;
+                                }
+                                cached.ActiveTexCount = currentTexCount;
+                            }
+                            resource.Sets.push_back(cached.Set);
+                            continue;
+                        }
                         auto* set = customPool->AllocateDescriptorSet(*customLayout, static_cast<uint32_t>(setIndex));
                         if (!set) return false;
                         resource.Sets.push_back(set);
-                        const auto& description = customLayoutDesc.DescriptorSets[setIndex];
                         for (size_t rangeIndex = 0; rangeIndex < description.Ranges.size(); ++rangeIndex) {
                             const auto& range = description.Ranges[rangeIndex];
                             nri::Descriptor* descriptor = nullptr;
@@ -1161,6 +1281,9 @@ namespace Axle::Passes {
                             if (range.descriptorType == nri::DescriptorType::CONSTANT_BUFFER) {
                                 for (size_t i = 0; i < buffers.size(); ++i) {
                                     if (buffers[i].Address == address) descriptor = resource.ConstantBuffers[i].GetCBV();
+                                }
+                                if (!descriptor && useBindlessGraph && address == ShaderAddress{0, 3}) {
+                                    descriptor = resource.BindlessIndicesCB.GetCBV();
                                 }
                                 if (!descriptor && address == ShaderAddress{3, 0}) descriptor = ctx.LightCBV;
                                 if (!descriptor && address == ShaderAddress{0, 4}) descriptor = ctx.CascadeShadowCBV;
@@ -1239,8 +1362,19 @@ namespace Axle::Passes {
                             if (!updated) return false;
                         }
                     }
+                    item.UseBindlessMaterialGraph = useBindlessGraph;
                     item.PreparedPipeline = pipeline;
                     item.PipelineLease = ctx.Device->GetResources().AcquireNative(pipeline);
+                    if (useBindlessGraph) {
+                        if (ctx.AnyBindlessGraphDraws) *ctx.AnyBindlessGraphDraws = true;
+                        if (ctx.BindlessGraphDrawCount) ++(*ctx.BindlessGraphDrawCount);
+                    } else if (ctx.EnableBindlessMaterials && item.Surface.Evaluation == SurfaceEvaluation::MaterialGraph) {
+                        if (ctx.BindlessGraphFallbackCount) ++(*ctx.BindlessGraphFallbackCount);
+                    }
+                    if (useBindlessGraph && resource.BindlessIndicesCB.IsValid() &&
+                        !graph.DeclareRead(passName, resource.BindlessIndicesCB.GetCBV())) {
+                        return false;
+                    }
                     for (const auto& buffer : resource.ConstantBuffers) {
                         if (!graph.DeclareRead(passName, buffer.GetCBV())) return false;
                     }
@@ -1250,7 +1384,15 @@ namespace Axle::Passes {
                     return item.PipelineLease.IsLive();
                 };
 
-                customReady = prepareCustom();
+                const size_t savedCustomCursor = m_CustomDrawCursor;
+                customReady = prepareCustom(false);
+                if (!customReady && ctx.EnableBindlessMaterials && item.CustomGeneration->HasBindlessPass && graph.GetError().empty()) {
+                    m_CustomDrawCursor = savedCustomCursor;
+                    customReady = prepareCustom(true);
+                }
+                if (!customReady) {
+                    m_CustomDrawCursor = savedCustomCursor;
+                }
                 if (!customReady) {
                     if (!graph.GetError().empty()) {
                         if (outError) *outError = graph.GetError();
@@ -1442,7 +1584,9 @@ namespace Axle::Passes {
                                               uint64_t& ioStreamedTransformBytes) const {
         if (item.UseCustomShader) {
             const auto& generation = *item.CustomGeneration;
-            const auto& customLayout = item.IsSkinned ? generation.SkinnedPipelineLayout : generation.PipelineLayout;
+            const auto& customLayout = item.UseBindlessMaterialGraph
+                ? generation.BindlessPipelineLayout
+                : (item.IsSkinned ? generation.SkinnedPipelineLayout : generation.PipelineLayout);
             const auto& resource = *ActiveCustomDraws()[item.DrawResourceIndex];
             commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *customLayout);
             const_cast<RHIDescriptorPool*>(m_CustomDescriptorRing.GetActivePool())->Bind(commands.GetNative());
@@ -1586,7 +1730,9 @@ namespace Axle::Passes {
 
         auto drawCustomItem = [&](const DrawItem& item) -> bool {
             const auto& generation = *item.CustomGeneration;
-            const auto& customLayout = item.IsSkinned ? generation.SkinnedPipelineLayout : generation.PipelineLayout;
+            const auto& customLayout = item.UseBindlessMaterialGraph
+                ? generation.BindlessPipelineLayout
+                : (item.IsSkinned ? generation.SkinnedPipelineLayout : generation.PipelineLayout);
             const auto& resource = *ActiveCustomDraws()[item.DrawResourceIndex];
             commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *customLayout);
             const_cast<RHIDescriptorPool*>(m_CustomDescriptorRing.GetActivePool())->Bind(commands.GetNative());
@@ -1622,6 +1768,7 @@ namespace Axle::Passes {
             for (const auto& batch : list.OpaqueBatches) {
                 if (batch.Count == 0) continue;
                 const auto& first = list.OpaqueQueue[batch.StartIndex];
+                if (first.HandledByVisibilityBuffer) continue;
                 if (first.UseCustomShader) {
                     for (uint32_t offset = 0; offset < batch.Count; ++offset) {
                         if (!drawCustomItem(list.OpaqueQueue[batch.StartIndex + offset])) return false;
@@ -1632,6 +1779,7 @@ namespace Axle::Passes {
             }
         } else {
             for (const auto& item : list.OpaqueQueue) {
+                if (item.HandledByVisibilityBuffer) continue;
                 if (item.UseCustomShader) {
                     if (!drawCustomItem(item)) return false;
                 } else {
@@ -1656,7 +1804,9 @@ namespace Axle::Passes {
         for (const auto& item : list.TransparentQueue) {
             if (item.UseCustomShader) {
                 const auto& generation = *item.CustomGeneration;
-                const auto& customLayout = item.IsSkinned ? generation.SkinnedPipelineLayout : generation.PipelineLayout;
+                const auto& customLayout = item.UseBindlessMaterialGraph
+                    ? generation.BindlessPipelineLayout
+                    : (item.IsSkinned ? generation.SkinnedPipelineLayout : generation.PipelineLayout);
                 const auto& resource = *ActiveCustomDraws()[item.DrawResourceIndex];
                 commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *customLayout);
                 const_cast<RHIDescriptorPool*>(m_CustomDescriptorRing.GetActivePool())->Bind(commands.GetNative());

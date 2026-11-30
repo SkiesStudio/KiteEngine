@@ -139,7 +139,7 @@ namespace Axle {
         const bool indexedIndirect = modern && compute && capabilities.MaxDrawIndirectCount > 0;
         const bool drawIndirectCount = indexedIndirect && capabilities.SupportsDrawIndirectCount;
         const bool visibilityBuffer = modern && compute && storage && descriptors && capabilities.SupportsVisibilityBufferFormats;
-        const bool bindlessMaterials = modern && descriptors && capabilities.IsBindlessSupported && capabilities.BindlessTier >= 2;
+        const bool bindlessMaterials = modern && descriptors && capabilities.IsBindlessSupported && capabilities.BindlessTier >= 1;
         const bool meshShaders = modern && capabilities.IsMeshShaderSupported && capabilities.SupportsMeshShaderInterface;
         const bool clusteredForwardPlus = modern && compute && descriptors;
 
@@ -159,8 +159,8 @@ namespace Axle {
                                     : "integer visibility buffer or compute resolve unavailable; using forward shading");
         policy.Set(BackendFeature::BindlessMaterials,
                    bindlessMaterials ? BackendFeatureState::Native : BackendFeatureState::Fallback,
-                   bindlessMaterials ? "device supports Tier-2 bindless material tables (space9)"
-                                     : "Tier-2 bindless descriptor indexing unavailable; using space1 fixed-slot bindings");
+                   bindlessMaterials ? "device supports bindless material tables (space9)"
+                                     : "bindless descriptor indexing unavailable; using space1 fixed-slot bindings");
         policy.Set(BackendFeature::MeshShaders,
                    meshShaders ? BackendFeatureState::Native
                                : ((modern && capabilities.IsMeshShaderSupported) ? BackendFeatureState::Fallback : BackendFeatureState::Unavailable),
@@ -317,7 +317,7 @@ namespace Axle {
             reasons.push_back("clustered_lighting_disabled:compute_or_descriptors_unavailable");
         }
         if (authored.EnableBindlessMaterials && !resolved.EnableBindlessMaterials) {
-            reasons.push_back("bindless_materials_disabled:tier2_bindless_unavailable");
+            reasons.push_back("bindless_materials_disabled:bindless_unavailable");
         }
         if (authored.EnableRayTracing && !resolved.EnableRayTracing) {
             reasons.push_back("ray_tracing_deferred:m16_rt_gated_using_raster_fallback");

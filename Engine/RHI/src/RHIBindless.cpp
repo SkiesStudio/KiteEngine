@@ -119,11 +119,12 @@ namespace Axle::RHI {
 
         auto fail = [this] { ReleaseResources(); return false; };
 
-        // 1. Samplers for s2600[0..3]
+        // 1. Samplers for s2600[0..4]
         if (!m_AnisoSampler.Init(RHISamplerDesc::Anisotropic16x()) ||
             !m_LinearClampSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge)) ||
             !m_LinearRepeatSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::Repeat)) ||
-            !m_PointClampSampler.Init(RHISamplerDesc::Point(RHIAddressMode::ClampToEdge))) {
+            !m_PointClampSampler.Init(RHISamplerDesc::Point(RHIAddressMode::ClampToEdge)) ||
+            !m_PointRepeatSampler.Init(RHISamplerDesc::Point(RHIAddressMode::Repeat))) {
             AXLE_CORE_ERROR("RHIBindlessRegistry: Failed to create space9 samplers!");
             return fail();
         }
@@ -182,6 +183,7 @@ namespace Axle::RHI {
         samplerPtrs[SamplerLinearClampIndex] = m_LinearClampSampler.GetNative();
         samplerPtrs[SamplerLinearRepeatIndex] = m_LinearRepeatSampler.GetNative();
         samplerPtrs[SamplerPointClampIndex] = m_PointClampSampler.GetNative();
+        samplerPtrs[SamplerPointRepeatIndex] = m_PointRepeatSampler.GetNative();
         if (!m_Pool.UpdateSamplerRange(m_DescriptorSet, 3u, 0u, samplerPtrs)) {
             return fail();
         }
@@ -257,6 +259,7 @@ namespace Axle::RHI {
         m_Diagnostics.ActiveMaterials = 1u;
         m_MaterialHeapDirty = false;
         m_Initialized = true;
+        ++m_InitGeneration;
         AXLE_CORE_INFO("RHIBindlessRegistry: Initialized space9 typed bindless tables (2D: {0}, Cube: {1}, Samplers: {2}, Materials: {3})",
                        m_Budget.MaxTextures2D, m_Budget.MaxTexturesCube, m_Budget.MaxSamplers, m_Budget.MaxMaterials);
         return true;
@@ -277,6 +280,7 @@ namespace Axle::RHI {
         m_LinearClampSampler.Shutdown();
         m_LinearRepeatSampler.Shutdown();
         m_PointClampSampler.Shutdown();
+        m_PointRepeatSampler.Shutdown();
         m_DescriptorSet = nullptr;
         m_MaterialHeapDirty = false;
         m_Initialized = false;
@@ -622,12 +626,13 @@ namespace Axle::RHI {
             return false;
         }
 
-        const uint32_t sampCount = std::max(4u, m_Budget.MaxSamplers);
+        const uint32_t sampCount = std::max(5u, m_Budget.MaxSamplers);
         std::vector<nri::Descriptor*> samplers(sampCount, m_AnisoSampler.GetNative());
         samplers[SamplerAniso16xIndex] = m_AnisoSampler.GetNative();
         samplers[SamplerLinearClampIndex] = m_LinearClampSampler.GetNative();
         samplers[SamplerLinearRepeatIndex] = m_LinearRepeatSampler.GetNative();
         samplers[SamplerPointClampIndex] = m_PointClampSampler.GetNative();
+        samplers[SamplerPointRepeatIndex] = m_PointRepeatSampler.GetNative();
         return targetPool.UpdateSamplerRange(targetSet, 3u, 0u, samplers);
     }
 

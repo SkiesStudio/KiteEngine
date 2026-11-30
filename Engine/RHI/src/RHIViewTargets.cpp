@@ -292,7 +292,12 @@ namespace Axle::RHI {
             auto texture = std::make_unique<RHITexture>();
             auto native = depth ? RHITextureDesc::DepthStencil2D(w, h, format) :
                 RHITextureDesc::RenderTarget2D(w, h, format);
-            native.SampleCount = samples; native.DebugName = "ViewTarget_" + std::to_string(static_cast<unsigned>(slot));
+            native.SampleCount = samples;
+            if (!depth && slot == RHIViewTarget::HDR && samples == 1u) {
+                native.Usage = static_cast<RHITextureUsage>(
+                    static_cast<uint32_t>(native.Usage) | static_cast<uint32_t>(RHITextureUsage::Storage));
+            }
+            native.DebugName = "ViewTarget_" + std::to_string(static_cast<unsigned>(slot));
             if (!texture->Init(native)) return false;
             candidate.m_Textures[static_cast<size_t>(slot)] = std::move(texture); return true;
         };

@@ -19,6 +19,7 @@
 #include "Passes/SkyboxAndResolvePass.hpp"
 #include "Passes/SubsurfaceScatteringPass.hpp"
 #include "Passes/TransparentAndRefractionPass.hpp"
+#include "Passes/VisibilityBufferScenePass.hpp"
 #include "Passes/VFXSimulationPass.hpp"
 #include "Passes/VFXViewPreparePass.hpp"
 #include "Passes/VFXTranslucentPass.hpp"
@@ -119,7 +120,8 @@ namespace Axle {
           m_DrawListBuilder(std::make_unique<Passes::SceneDrawListBuilder>()),
           m_GeometrySurfacePass(std::make_unique<Passes::GeometrySurfacePass>()),
           m_ClusterLightCullPass(std::make_unique<Passes::ClusterLightCullPass>()),
-          m_ClusterLightCuller(std::make_unique<ClusterLightCuller>()) {
+          m_ClusterLightCuller(std::make_unique<ClusterLightCuller>()),
+          m_VisibilityBufferScenePass(std::make_unique<Passes::VisibilityBufferScenePass>()) {
         m_EnvironmentCoordinator->SetCaptureCoordinator(m_CaptureCoordinator.get());
         m_ForwardOpaquePass->SetDependencies(
             m_ShadowPass.get(), m_DrawListBuilder.get(),
@@ -268,6 +270,9 @@ namespace Axle {
             Shutdown();
             return false;
         }
+        if (!m_VisibilityBufferScenePass || !m_VisibilityBufferScenePass->Init()) {
+            AXLE_CORE_WARN("RHISceneRenderer: VisibilityBuffer GPU resources are unavailable; using Forward fallback");
+        }
         {
             RHI::RHISkinningPalettePoolDesc skinPoolDesc{};
             skinPoolDesc.DebugName = "SceneRendererSkinningPool";
@@ -403,6 +408,9 @@ namespace Axle {
         if (m_SkyboxAndResolvePass) m_SkyboxAndResolvePass->Shutdown();
         if (m_ClusterLightCullPass) m_ClusterLightCullPass->SetFrameInputs({});
         if (m_ClusterLightCuller) m_ClusterLightCuller->Shutdown();
+        if (m_VisibilityBufferScenePass) m_VisibilityBufferScenePass->Shutdown();
+        m_LastEffectiveViewRoute = {};
+        m_LastReceiverSurfaceStats = {};
         if (m_ForwardOpaquePass) m_ForwardOpaquePass->Shutdown();
         if (m_ShadowPass) m_ShadowPass->Shutdown();
         if (m_EnvironmentCoordinator) m_EnvironmentCoordinator->Shutdown();
@@ -871,6 +879,26 @@ namespace Axle {
 
     SkyboxComponent& RHISceneRenderer::GetSkyboxParameters() {
         return m_SkyboxAndResolvePass->GetSkyboxParameters();
+    }
+
+    const RHI::RHITexture* RHISceneRenderer::GetLastVisBufferTexture() const {
+        return m_VisibilityBufferScenePass ? m_VisibilityBufferScenePass->GetLastVisBufferTexture() : nullptr;
+    }
+
+    const RHI::RHITexture* RHISceneRenderer::GetLastReceiverNormalTexture() const {
+        return m_VisibilityBufferScenePass ? m_VisibilityBufferScenePass->GetLastReceiverNormalTexture() : nullptr;
+    }
+
+    const RHI::RHITexture* RHISceneRenderer::GetLastReceiverMaterialTexture() const {
+        return m_VisibilityBufferScenePass ? m_VisibilityBufferScenePass->GetLastReceiverMaterialTexture() : nullptr;
+    }
+
+    const RHI::RHITexture* RHISceneRenderer::GetLastReceiverMotionValidityTexture() const {
+        return m_VisibilityBufferScenePass ? m_VisibilityBufferScenePass->GetLastReceiverMotionValidityTexture() : nullptr;
+    }
+
+    const RHI::RHITexture* RHISceneRenderer::GetLastCorrespondenceTexture() const {
+        return m_VisibilityBufferScenePass ? m_VisibilityBufferScenePass->GetLastCorrespondenceTexture() : nullptr;
     }
 
     nri::Pipeline* RHISceneRenderer::GetSkyboxPipeline() const {

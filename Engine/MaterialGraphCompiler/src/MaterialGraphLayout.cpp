@@ -152,4 +152,86 @@ bool MaterialGraphProgram::BuildLayout(const MaterialHLSLSource& graph, const RH
     }
     outKey=std::move(key);return true;
 }
+
+bool MaterialGraphProgram::ValidateBindlessLayout(const MaterialHLSLSource& graph, const RHI::RHIShaderReflection& reflection,
+                                                  std::string& outKey, MaterialGraphDiagnostic* error) {
+    using namespace RHI;
+    if (error) *error = {};
+    auto fail = [&](std::string message) {
+        if (error) *error = {"MG_BINDLESS_LAYOUT", std::move(message), {}, 0, {}, "Layout"};
+        return false;
+    };
+    if (!graph.UsesBindlessSpace9) {
+        return fail("Bindless layout requires UsesBindlessSpace9 HLSL source");
+    }
+    std::string engineDiag;
+    if (!ValidateMaterialSurfaceEngineBuffers(reflection, engineDiag)) {
+        return fail(engineDiag);
+    }
+    const auto stages = RHIShaderCompiler::StageToNRI(reflection.Stage) | reflection.AdditionalStages;
+    if ((reflection.Format != RHIShaderFormat::DXIL && reflection.Format != RHIShaderFormat::SPIRV) ||
+        stages != (nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER)) {
+        return fail("Bindless graph layout requires merged vertex/fragment reflection");
+    }
+    const auto validation = CustomShaderInterface::Validate(reflection);
+    std::string collision;
+    if (!validation.IsValid || validation.Type != CustomInterfaceType::Canonical ||
+        CustomShaderInterface::HasVulkanBindingCollision(reflection, collision)) {
+        return fail(validation.IsValid ? collision : validation.Diagnostic);
+    }
+
+    std::set<std::string> names;
+    std::vector<std::string> records;
+    for (const auto& resource : reflection.Resources) {
+        if (resource.Space == 1u) {
+            return fail("Bindless MaterialGraph shader must not reference fixed-slot space1 descriptor: " + resource.Name);
+        }
+        const auto visibility = RHIShaderCompiler::StageToNRI(resource.Stage) | resource.AdditionalStages;
+        if (!names.insert(resource.Name).second ||
+            (static_cast<uint64_t>(visibility) & ~static_cast<uint64_t>(stages)) != 0 ||
+            (resource.Stage != RHIShaderStage::Vertex && resource.Stage != RHIShaderStage::Fragment)) {
+            return fail("Duplicate or unsupported-stage descriptor in bindless graph: " + resource.Name);
+        }
+        bool expected = false;
+        if (resource.Space != 9u && resource.BindCount != 1u) {
+            return fail("Non-space9 descriptor array unsupported in bindless graph: " + resource.Name);
+        }
+        if (resource.Type == RHIResourceType::ConstantBuffer) {
+            expected = resource.Space == 0 && ((resource.Name == "EngineObject" && resource.BindPoint == 0) ||
+                (resource.Name == "EngineScene" && resource.BindPoint == 1) ||
+                (resource.Name == "MaterialParameters" && resource.BindPoint == 2) ||
+                (resource.Name == "MaterialBindlessIndices" && resource.BindPoint == 3));
+            expected = expected || IsMaterialSurfaceEngineResource(resource);
+        } else {
+            expected = IsMaterialSurfaceEngineResource(resource);
+        }
+        if (!expected) {
+            return fail("Unexpected descriptor in bindless MaterialGraph layout: " + resource.Name);
+        }
+        std::string record = "resource";
+        Field(record, resource.Name);
+        Number(record, resource.Type);
+        Number(record, resource.Space);
+        Number(record, resource.BindPoint);
+        Number(record, visibility);
+        records.push_back(std::move(record));
+    }
+
+    uint32_t maxSpace = 0u;
+    for (const auto& r : reflection.Resources) maxSpace = std::max(maxSpace, r.Space + 1u);
+    const auto autoLayout = reflection.BuildPipelineLayoutDesc(maxSpace);
+    const uint32_t rootDwords = ComputeAutoPipelineLayoutRootDwords(autoLayout);
+    if (rootDwords >= 64u) {
+        return fail("Bindless MaterialGraph Root Signature exceeds 64 DWORD D3D12 limit (" + std::to_string(rootDwords) + ")");
+    }
+    if (autoLayout.DescriptorSets.size() > 7u) {
+        return fail("Bindless MaterialGraph descriptor set count exceeds limit (" + std::to_string(autoLayout.DescriptorSets.size()) + ")");
+    }
+
+    std::sort(records.begin(), records.end());
+    std::string key = "MaterialGraphBindlessLayout:1";
+    for (const auto& record : records) Field(key, record);
+    outKey = std::move(key);
+    return true;
+}
 }

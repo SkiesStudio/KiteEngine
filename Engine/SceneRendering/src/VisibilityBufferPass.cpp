@@ -510,6 +510,14 @@ namespace Axle {
             { visRes, RHI::RHIResourceLayout::ColorAttachment, RenderGraph::Access::Write, loadOp },
             { depthRes, RHI::RHIResourceLayout::DepthStencilWrite, RenderGraph::Access::Write, loadOp }
         });
+        return DeclareRasterReads(graph, passName, geometryArena, instancesBuffer);
+    }
+
+    bool VisibilityBufferPass::DeclareRasterReads(RenderGraph& graph,
+                                                  std::string_view passName,
+                                                  const RHI::RHIBuffer& geometryArena,
+                                                  const RHI::RHIBuffer& instancesBuffer) const {
+        if (!IsValid() || m_ActiveSlot >= m_Slots.size()) return false;
         return graph.RequirePassFeatures(passName, M23GraphContract::RequiredFeaturesForPass(M23GraphContract::M23PassKind::Phase1VisibilityRaster)) &&
                M23GraphContract::DeclareBufferRole(graph, passName, M23GraphContract::M23GraphResourceRole::UnifiedGeometryArena,
                                                    geometryArena.AcquireLease(), RHI::RHIAccess::VertexBuffer | RHI::RHIAccess::IndexBuffer,
@@ -606,6 +614,19 @@ namespace Axle {
         }
 
         graph.AddPass(std::string(passName), usages);
+        return DeclareResolveReads(graph, passName, inputs, clusterHeaderBuf, clusterGridBuf, clusterIndicesBuf, clusterLightsBuf);
+    }
+
+    bool VisibilityBufferPass::DeclareResolveReads(RenderGraph& graph,
+                                                   std::string_view passName,
+                                                   const VisResolveDispatchInputs& inputs,
+                                                   const RHI::RHIBuffer* clusterHeaderBuf,
+                                                   const RHI::RHIBuffer* clusterGridBuf,
+                                                   const RHI::RHIBuffer* clusterIndicesBuf,
+                                                   const RHI::RHIBuffer* clusterLightsBuf) const {
+        if (!IsValid() || !inputs.GeometryArena || !inputs.Instances || m_ActiveSlot >= m_Slots.size()) {
+            return false;
+        }
         const auto& recordsBuf = inputs.DrawRecords ? *inputs.DrawRecords : m_Slots[m_ActiveSlot].DrawRecordsBuffer;
         bool ok = graph.RequirePassFeatures(passName, M23GraphContract::RequiredFeaturesForPass(M23GraphContract::M23PassKind::VisibilityResolve)) &&
                   M23GraphContract::DeclareBufferRole(graph, passName, M23GraphContract::M23GraphResourceRole::UnifiedGeometryArena,

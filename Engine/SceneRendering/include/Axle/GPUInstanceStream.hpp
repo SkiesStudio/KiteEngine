@@ -33,6 +33,8 @@ namespace Axle {
         uint32_t InstanceCount   = 0u;
         const RHI::RHIBuffer* Buffer = nullptr;
         RHI::RHIResourceLease BufferLease;
+        std::vector<uint32_t> WorldMeshToInstanceIndex;
+        std::vector<ArenaGeometryHandle> WorldMeshArenaHandles;
         bool     Valid           = false;
         std::string Diagnostic;
     };

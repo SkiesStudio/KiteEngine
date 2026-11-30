@@ -18,14 +18,18 @@
 #include "Passes/SkyboxAndResolvePass.hpp"
 #include "Passes/SubsurfaceScatteringPass.hpp"
 #include "Passes/TransparentAndRefractionPass.hpp"
+#include "Passes/VisibilityBufferScenePass.hpp"
 #include "Passes/VFXSimulationPass.hpp"
 #include "Passes/VFXViewPreparePass.hpp"
 #include "Passes/VFXTranslucentPass.hpp"
+#include <Axle/GeometryVisibilityPolicy.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/MaterialGraphRuntime.hpp>
 #include <Axle/PhysicsScene.hpp>
+#include <Axle/RenderBackendPolicy.hpp>
 #include <Axle/RenderContracts.hpp>
 #include <Axle/RHIPhysicsDebugRenderer.hpp>
+#include <Axle/RHI/RHIBindless.hpp>
 #include <Axle/UnifiedGeometryArena.hpp>
 #include <Axle/GPUInstanceStream.hpp>
 #include <Axle/SceneLighting.hpp>
@@ -1376,6 +1380,111 @@ namespace Axle {
             }
         } instanceSliceGuard{ m_InstanceStream.get(), instanceSlice, false };
 
+        if (m_Device && (settings.EnableBindlessMaterials ||
+                         settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityIndexed ||
+                         settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityMeshShader)) {
+            auto& bindlessReg = RHI::RHIBindlessRegistry::Get();
+            if (!bindlessReg.IsInitialized() ||
+                bindlessReg.GetMaterialHeapBuffer().GetHandle().Epoch != m_Device->GetEpoch()) {
+                bindlessReg.InitWithDesc({});
+            }
+        }
+        fs.EnableBindlessMaterials = settings.EnableBindlessMaterials && RHI::RHIBindlessRegistry::Get().IsInitialized();
+
+        const auto backendPolicy = RenderBackendPolicy::FromDevice(m_Device->GetCapabilities());
+        ViewRoutePolicyInput routeInput{};
+        routeInput.ViewKind = view.Kind;
+        routeInput.EffectiveMSAASamples = activeSampleCount;
+        routeInput.HasDepth = (sceneDepthTexture != nullptr);
+        routeInput.IsSubCapture = captureActive || planarActive;
+        routeInput.HasAdmittedMeshletProducts =
+            (settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityIndexed ||
+             settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityMeshShader);
+        routeInput.HasSkeletalMeshes = !world.Skins.empty();
+        routeInput.HasDeformedVertexArena = false;
+        routeInput.RequestClusteredLighting = settings.EnableClusteredLighting;
+        routeInput.RequestBindlessMaterials = settings.EnableBindlessMaterials;
+        routeInput.RequestRayTracing = settings.EnableRayTracing;
+        m_LastEffectiveViewRoute = ResolveEffectiveViewRoute(backendPolicy, settings, routeInput);
+
+        bool useVisibilityBuffer = m_LastEffectiveViewRoute.VisibilityBufferActive &&
+            settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityIndexed &&
+            !captureActive && !planarActive && activeSampleCount == 1 &&
+            sceneDepthTexture != nullptr && sceneDepthDSV != nullptr && sceneDepthHasSRV &&
+            viewportPixelRect.IsFullTarget(width, height) &&
+            !useSSS &&
+            m_VisibilityBufferScenePass && m_VisibilityBufferScenePass->IsValid() &&
+            fs.GeometryArena && fs.GeometryArena->IsValid() && fs.InstanceSlice.Valid;
+        if (m_LastEffectiveViewRoute.VisibilityBufferActive && !useVisibilityBuffer) {
+            m_LastEffectiveViewRoute.VisibilityBufferActive = false;
+            m_LastEffectiveViewRoute.ReceiverSurfacePrepRequired = false;
+            m_LastEffectiveViewRoute.GeometryRoute = EffectiveGeometryRoute::CPUForward;
+            m_LastEffectiveViewRoute.GeometryReason = "visibility_buffer_runtime_preconditions_unmet";
+            viewCtx.Diagnostics().AddFallback(
+                "visibility_buffer_fallback: runtime preconditions unmet; using CPUForward");
+        }
+        if (useVisibilityBuffer) {
+            m_LastEffectiveViewRoute.SharedDepthForwardArbitrationRequired = !world.Skins.empty() || !world.Meshes.empty();
+        }
+
+        const uint64_t visViewKey = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&viewCtx));
+        if (m_VisibilityBufferScenePass && (!useVisibilityBuffer || view.CameraCut)) {
+            m_VisibilityBufferScenePass->ResetViewHistory(visViewKey);
+        }
+
+        Passes::VisibilityBufferSceneBinding visBinding{};
+        if (useVisibilityBuffer) {
+            auto* viewVis = m_VisibilityBufferScenePass->EnsureViewResources(
+                visViewKey, width, height, m_Device->GetEpoch());
+            if (!viewVis) {
+                return false;
+            }
+            const uint32_t currSlot = viewVis->CorrespondenceSlot & 1u;
+            const uint32_t prevSlot = currSlot ^ 1u;
+            visBinding.Enabled = true;
+            visBinding.ViewKey = visViewKey;
+            visBinding.FrameState = &fs;
+            visBinding.EffectiveRoute = &m_LastEffectiveViewRoute;
+            visBinding.VisBufferTarget = graph.Import("VisBufferTarget", viewVis->VisBuffer.GetNative());
+            visBinding.SceneDepth = sceneDepth;
+            visBinding.ForwardOutColor = forwardOutSlot.Res;
+            visBinding.ScratchResolveColor = graph.Import("VisScratchResolve", viewVis->ResolveColor.GetNative());
+            visBinding.ReceiverNormal = graph.Import("VisReceiverNormal", viewVis->ReceiverNormal.GetNative());
+            visBinding.ReceiverMaterial = graph.Import("VisReceiverMaterial", viewVis->ReceiverMaterial.GetNative());
+            visBinding.ReceiverMotionValidity = graph.Import("VisReceiverMotionValidity", viewVis->ReceiverMotionValidity.GetNative());
+            visBinding.CurrCorrespondence = graph.Import("VisCurrCorr", viewVis->Correspondence[currSlot].GetNative());
+            visBinding.PrevCorrespondence = viewVis->HasPrevCorrespondence
+                ? graph.Import("VisPrevCorr", viewVis->Correspondence[prevSlot].GetNative(), true)
+                : visBinding.CurrCorrespondence;
+            visBinding.DepthTextureWrapper = sceneDepthWrapper;
+            visBinding.SceneDepthDSV = sceneDepthDSV;
+            visBinding.ForwardOutTextureWrapper = forwardOutSlot.Tex;
+            visBinding.ForwardOutNative = forwardOutSlot.Native;
+            visBinding.ForwardOutRTV = forwardOutSlot.RTV;
+            visBinding.SceneTargetFormat = sceneTargetFormat;
+            visBinding.DepthFormat = m_CurrentDepthFormat;
+            visBinding.Width = width;
+            visBinding.Height = height;
+            visBinding.PreserveDepth = preserveDepth;
+            visBinding.LinearHDROutput = (useToneMap || captureLinearHdr);
+            visBinding.ResolveInPlace = (forwardOutSlot.Tex && forwardOutSlot.Tex->IsValid() &&
+                forwardOutSlot.Tex->GetFormat() == RHITextureFormat::RGBA16_FLOAT &&
+                forwardOutSlot.Tex->GetUAV() != nullptr);
+            visBinding.ViewProjectionZO = viewProjZO;
+        }
+        if (m_VisibilityBufferScenePass) {
+            m_VisibilityBufferScenePass->SetFrameInputs(visBinding);
+        }
+        struct VisSceneScopeGuard {
+            Passes::VisibilityBufferScenePass* Pass = nullptr;
+            bool Stamped = false;
+            ~VisSceneScopeGuard() {
+                if (Pass && !Stamped) {
+                    Pass->ClearFrameInputs();
+                }
+            }
+        } visSceneGuard{ m_VisibilityBufferScenePass.get(), false };
+
         if (m_VFXSimulationPass) {
             m_VFXSimulationPass->SetFrameInputs({
                 settings.EnableParticles && m_VFXSimulationPass->HasPendingOrActiveGpuWork(),
@@ -1439,7 +1548,8 @@ namespace Axle {
             forwardOutSlot.Res, sceneDepth, reflectionEnvironment, reflectionResponse,
             sssDiffuseRes, sssControlRes, sssCrispRes, ddgiOutput, ddgiDistanceOutput, output,
             sceneTargetFormat, m_CurrentDepthFormat, activeSampleCount, width, height,
-            viewportPixelRect, preserveColor, preserveDepth, clearDepthSubRect,
+            viewportPixelRect, preserveColor, preserveDepth || useVisibilityBuffer,
+            clearDepthSubRect && !useVisibilityBuffer,
             useSSR, usePlanarResolve, useSSS, useDDGI, useSurfaceNormal,
             m_OpaqueSceneNormal && m_OpaqueSceneNormal->IsValid() && geometrySurfaceReady
         });
@@ -1633,7 +1743,14 @@ namespace Axle {
         }
         m_PassScheduler.AddBorrowed(*m_GTAOPass);
         m_PassScheduler.AddBorrowed(*m_DDGIPass);
+        if (useVisibilityBuffer && m_VisibilityBufferScenePass) {
+            m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->RasterStage());
+        }
         m_PassScheduler.AddBorrowed(*m_ForwardOpaquePass);
+        if (useVisibilityBuffer && m_VisibilityBufferScenePass) {
+            m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->ResolveStage());
+            m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->CompositeStage());
+        }
         if (!useGTAO) {
             m_PassScheduler.AddBorrowed(m_GeometrySurfacePass->SurfaceNormalStage());
         }
@@ -1670,6 +1787,24 @@ namespace Axle {
         passContext.Commands = &Commands();
         passContext.Capabilities = capabilities;
         passContext.TimestampSink = &tsSink;
+
+        if (useVisibilityBuffer) {
+            using M23Pass = M23GraphContract::M23PassKind;
+            std::vector<M23Pass> passOrder = { M23Pass::InstanceUploadAndAdmission };
+            if (useClusteredLighting) passOrder.push_back(M23Pass::ClusterLightCulling);
+            passOrder.push_back(M23Pass::Phase1VisibilityRaster);
+            passOrder.push_back(M23Pass::ForwardFallbackAndSkeletalCoverage);
+            passOrder.push_back(M23Pass::ReceiverSurfacePrep);
+            passOrder.push_back(M23Pass::VisibilityResolve);
+            if (useSSR || usePlanarResolve) passOrder.push_back(M23Pass::SharedIndirectSpecularResolve);
+            if (allowCaptureTransparent) passOrder.push_back(M23Pass::TransparentForward);
+            if (useToneMap || useBloom || useFXAA || useTAA) passOrder.push_back(M23Pass::PostProcess);
+            std::string orderErr;
+            if (!M23GraphContract::ValidateHybridPassOrder(passOrder, m_LastEffectiveViewRoute, orderErr)) {
+                AXLE_CORE_ERROR("M23 hybrid pass order contract failed: {0}", orderErr);
+                return false;
+            }
+        }
 
         const auto frameResult = m_PassScheduler.Execute(passContext, true);
         if (!frameResult) {
@@ -1743,6 +1878,28 @@ namespace Axle {
         }
         m_EnvironmentCoordinator->StampCompletion(frameCompletion);
         m_ForwardOpaquePass->MarkFrameSubmitted(frameCompletion);
+        if (m_VisibilityBufferScenePass) {
+            if (useVisibilityBuffer) {
+                m_VisibilityBufferScenePass->StampCompletion(frameCompletion);
+                visSceneGuard.Stamped = true;
+                m_LastReceiverSurfaceStats = m_VisibilityBufferScenePass->GetLastStats();
+            } else {
+                m_VisibilityBufferScenePass->ClearFrameInputs();
+                visSceneGuard.Stamped = true;
+                uint32_t skeletalDrawCount = 0u;
+                for (const auto& item : fs.DrawList.OpaqueQueue) {
+                    if (item.IsSkinned) ++skeletalDrawCount;
+                }
+                ReceiverSurfaceStats fwdStats{};
+                fwdStats.Width = width;
+                fwdStats.Height = height;
+                fwdStats.FallbackForwardDrawCount = static_cast<uint32_t>(fs.DrawList.OpaqueQueue.size());
+                fwdStats.SkeletalForwardDrawCount = skeletalDrawCount;
+                fwdStats.MaterialGraphBindlessDrawCount = fs.BindlessGraphDrawCount;
+                fwdStats.MaterialGraphFixedFallbackCount = fs.BindlessGraphFallbackCount;
+                m_LastReceiverSurfaceStats = fwdStats;
+            }
+        }
         if (clusterCullGuard.Prepared && m_ClusterLightCuller) {
             m_ClusterLightCuller->StampCompletion(frameCompletion);
             clusterCullGuard.Stamped = true;

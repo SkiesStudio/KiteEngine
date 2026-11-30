@@ -40,6 +40,14 @@ namespace Axle {
         std::string SurfaceType = "Opaque";
         std::string CullMode;
         bool DepthWrite = true;
+
+        // M23-G3.2: Validated dynamic space9 bindless MaterialGraph variant (empty if ineligible)
+        MaterialGraphBindlessEligibility BindlessEligibility;
+        MaterialHLSLSource BindlessGraph;
+        std::string BindlessHLSL;
+        RHI::RHIShaderBytecode BindlessFragment;
+        RHI::RHIShaderReflection BindlessReflection;
+        std::string BindlessLayoutKey;
     };
 
     class MaterialGraphProgram {
@@ -58,6 +66,8 @@ namespace Axle {
         // All outputs remain unchanged on failure. No synthetic legacy metadata.
         static bool BuildLayout(const MaterialHLSLSource& graph, const RHI::RHIShaderReflection& reflection,
                                 MaterialBindingPlan& plan, std::string& key, MaterialGraphDiagnostic* error = nullptr);
+        static bool ValidateBindlessLayout(const MaterialHLSLSource& graph, const RHI::RHIShaderReflection& reflection,
+                                           std::string& key, MaterialGraphDiagnostic* error = nullptr);
         static bool EnumerateCompileDescs(
             const MaterialGraphDocument& document,
             RHI::RHIShaderFormat format,

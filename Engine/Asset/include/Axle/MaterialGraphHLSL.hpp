@@ -4,6 +4,16 @@
 #include <map>
 
 namespace Axle {
+    inline constexpr uint32_t kMaxMaterialGraphBindlessTexturesTier2 = 8u;
+    inline constexpr uint32_t kMaxMaterialGraphBindlessTexturesTier1 = 4u;
+
+    struct MaterialGraphBindlessEligibility {
+        bool Eligible = false;
+        uint32_t TextureCount = 0u;
+        uint32_t MinRequiredTier = 1u;
+        std::string Reason;
+    };
+
     struct MaterialHLSLParameter {
         std::string Name;
         std::string Symbol;
@@ -35,6 +45,7 @@ namespace Axle {
         bool UsesRefraction = false;
         bool UsesSubsurface = false;
         bool UsesAbsorptionOrDispersion = false;
+        bool UsesBindlessSpace9 = false;
     };
 
     struct MaterialHLSLNodeContext {
@@ -46,6 +57,8 @@ namespace Axle {
         const std::string* SamplerSymbol = nullptr;
         // Inputs and symbols are compiler-generated identifiers/expressions.
         std::string Temporary;
+        bool UseBindlessSpace9 = false;
+        uint32_t BindlessTextureSlot = 0u;
     };
 
     struct MaterialHLSLNodeEmission {
@@ -89,5 +102,15 @@ namespace Axle {
                           MaterialGraphDiagnostic* error = nullptr,
                           const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
                           const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins());
+        static bool EvaluateBindlessEligibility(const MaterialGraphDocument& document,
+                                                MaterialGraphBindlessEligibility& outEligibility,
+                                                MaterialGraphDiagnostic* error = nullptr,
+                                                const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
+                                                const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins());
+        static bool LowerBindless(const MaterialGraphDocument& document, MaterialHLSLSource& outSource,
+                                  MaterialGraphBindlessEligibility* outEligibility = nullptr,
+                                  MaterialGraphDiagnostic* error = nullptr,
+                                  const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
+                                  const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins());
     };
 }

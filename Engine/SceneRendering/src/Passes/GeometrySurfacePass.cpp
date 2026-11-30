@@ -308,7 +308,7 @@ namespace Axle::Passes {
             } else {
                 if (!item.Mesh || !SceneDrawListBuilder::DeclareMesh(graph, device, passName, *item.Mesh)) return false;
             }
-            if (item.UseCustomShader && item.CustomGeneration && item.CustomGeneration->HasNormalPass &&
+            if (item.UseCustomShader && !item.UseBindlessMaterialGraph && item.CustomGeneration && item.CustomGeneration->HasNormalPass &&
                 item.SurfaceType == SurfaceType::Opaque && item.DepthWrite) {
                 const auto* customRes = builder.GetCustomDraw(item.DrawResourceIndex);
                 if (!customRes) continue;
@@ -400,11 +400,11 @@ namespace Axle::Passes {
                                 : (!item.Mesh || !item.Mesh->IsValid()))) {
                 return true;
             }
-            if (item.UseCustomShader && (!item.CustomGeneration || !item.CustomGeneration->HasNormalPass)) {
+            if (item.UseCustomShader && (item.UseBindlessMaterialGraph || !item.CustomGeneration || !item.CustomGeneration->HasNormalPass)) {
                 viewCtx.Diagnostics().AddFallback("screen_normal_unavailable: custom shader has no companion normal pass; excluded from occlusion guides");
                 return true;
             }
-            if (item.UseCustomShader && item.CustomGeneration && item.CustomGeneration->HasNormalPass &&
+            if (item.UseCustomShader && !item.UseBindlessMaterialGraph && item.CustomGeneration && item.CustomGeneration->HasNormalPass &&
                 item.SurfaceType == SurfaceType::Opaque && item.DepthWrite) {
                 const auto* customRes = i.Builder->GetCustomDraw(item.DrawResourceIndex);
                 if (!customRes) return true;

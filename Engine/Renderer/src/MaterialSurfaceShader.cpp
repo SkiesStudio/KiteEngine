@@ -7,6 +7,7 @@
 namespace Axle {
     bool IsMaterialSurfaceEngineBuffer(const RHI::RHIShaderConstantBuffer& buffer) {
         return (buffer.Name == "MultiLightBuffer" && buffer.Space == 3 && buffer.BindPoint == 0) ||
+               (buffer.Name == "MaterialBindlessIndices" && buffer.Space == 0 && buffer.BindPoint == 3) ||
                (buffer.Name == "EngineRefraction" && buffer.Space == 0 && buffer.BindPoint == 9) ||
                (buffer.Name == "SkinnedDrawConstants" && buffer.Space == 0 && buffer.BindPoint == 10) ||
                (buffer.Name == "VFXDrawConstantsBuffer" && buffer.Space == 0 && buffer.BindPoint == 11) ||
@@ -21,6 +22,7 @@ namespace Axle {
         using RHI::RHIResourceType;
         if (resource.Type == RHIResourceType::ConstantBuffer)
             return (resource.Name == "MultiLightBuffer" && resource.Space == 3 && resource.BindPoint == 0) ||
+                   (resource.Name == "MaterialBindlessIndices" && resource.Space == 0 && resource.BindPoint == 3) ||
                    (resource.Name == "EngineRefraction" && resource.Space == 0 && resource.BindPoint == 9) ||
                    (resource.Name == "SkinnedDrawConstants" && resource.Space == 0 && resource.BindPoint == 10) ||
                    (resource.Name == "VFXDrawConstantsBuffer" && resource.Space == 0 && resource.BindPoint == 11) ||
@@ -58,6 +60,10 @@ namespace Axle {
             };
             return resource.BindPoint < std::size(space4Names) && resource.Name == space4Names[resource.BindPoint];
         }
+        if (resource.Space == 9) {
+            return (resource.Type == RHIResourceType::Texture && resource.BindPoint == 2048u && resource.Name == "g_BindlessTextures2D") ||
+                   (resource.Type == RHIResourceType::Sampler && resource.BindPoint == 2600u && resource.Name == "g_BindlessSamplers");
+        }
         if (resource.Space != 2) return false;
         if (resource.Type == RHIResourceType::Texture) {
             static constexpr std::string_view names[]{
@@ -82,6 +88,7 @@ namespace Axle {
             if (!IsMaterialSurfaceEngineBuffer(buffer)) continue;
             // Logical shader bytes; native CBV allocations may include padding.
             const uint32_t expected = buffer.Name == "MultiLightBuffer" ? 2304u
+                : buffer.Name == "MaterialBindlessIndices" ? 64u
                 : buffer.Name == "EngineRefraction" ? 16u
                 : buffer.Name == "SkinnedDrawConstants" ? 16u
                 : buffer.Name == "VFXDrawConstantsBuffer" ? 256u

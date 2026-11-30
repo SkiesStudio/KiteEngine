@@ -232,6 +232,8 @@ namespace Axle {
 
         std::vector<GPUInstanceData> packed;
         packed.reserve(world.Meshes.size());
+        std::vector<uint32_t> worldToInst(world.Meshes.size(), UINT32_MAX);
+        std::vector<ArenaGeometryHandle> worldArena(world.Meshes.size());
 
         std::vector<std::shared_ptr<const RHI::RHIMeshView>> retainedMeshes;
         std::vector<std::shared_ptr<const RHI::RHIMaterial>> retainedMaterials;
@@ -240,7 +242,8 @@ namespace Axle {
         retainedMaterials.reserve(world.Meshes.size());
         bool arenaAdmittedAny = false;
 
-        for (const auto& meshInst : world.Meshes) {
+        for (size_t meshIdx = 0u; meshIdx < world.Meshes.size(); ++meshIdx) {
+            const auto& meshInst = world.Meshes[meshIdx];
             if (!meshInst.NativeView || !meshInst.NativeView->IsValid()) continue;
 
             GPUInstanceData data{};
@@ -306,6 +309,7 @@ namespace Axle {
             if (arena) {
                 const ArenaGeometryHandle geo = arena->AdmitMeshView(meshInst.NativeView, uploadCmd);
                 if (geo.Valid) {
+                    worldArena[meshIdx] = geo;
                     data.ArenaOffsets = glm::uvec4(
                         static_cast<uint32_t>(geo.VertexByteOffset),
                         static_cast<uint32_t>(geo.IndexByteOffset),
@@ -347,6 +351,7 @@ namespace Axle {
                 data.PrimaryGeometryAndMatGen = glm::uvec4(0u, meshInst.NativeView->GetLODIndexCount(0u), 0u, matGen);
             }
 
+            worldToInst[meshIdx] = static_cast<uint32_t>(packed.size());
             retainedMeshes.push_back(meshInst.NativeView);
             packed.push_back(data);
         }
@@ -377,6 +382,8 @@ namespace Axle {
         result.InstanceCount = slot.InstanceCount;
         result.Buffer = &slot.Buffer;
         result.BufferLease = slot.Buffer.AcquireLease();
+        result.WorldMeshToInstanceIndex = std::move(worldToInst);
+        result.WorldMeshArenaHandles = std::move(worldArena);
         result.Valid = true;
         return result;
     }

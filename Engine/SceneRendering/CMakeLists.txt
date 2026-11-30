@@ -178,6 +178,7 @@ add_library(AxleSceneRendering STATIC
     src/GPUClusterCuller.cpp
     src/ClusterLightCuller.cpp
     src/VisibilityBufferPass.cpp
+    src/Passes/VisibilityBufferScenePass.cpp
     src/VFXMaterialBinding.cpp
     src/VFXRenderPlanner.cpp
     src/VFXCompileQueue.cpp

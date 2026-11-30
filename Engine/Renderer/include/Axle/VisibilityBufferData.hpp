@@ -15,6 +15,22 @@ namespace Axle {
     inline constexpr uint32_t kVisResolveFlagDepthOwnerCheck       = 1u << 0;
     inline constexpr uint32_t kVisResolveFlagWriteReceiverOutputs  = 1u << 1;
     inline constexpr uint32_t kVisResolveFlagHasPrevCorrespondence = 1u << 2;
+    inline constexpr uint32_t kVisResolveFlagWriteScratchAlphaMask = 1u << 3;
+
+    struct ReceiverSurfaceStats {
+        uint32_t Width = 0u;
+        uint32_t Height = 0u;
+        uint32_t EligibleVisDrawCount = 0u;
+        uint32_t FallbackForwardDrawCount = 0u;
+        uint32_t SkeletalForwardDrawCount = 0u;
+        uint32_t MaterialGraphBindlessDrawCount = 0u;
+        uint32_t MaterialGraphFixedFallbackCount = 0u;
+        uint64_t VisBufferBytes = 0ull;
+        uint64_t ReceiverTargetBytes = 0ull;
+        uint32_t ActiveRouteEpoch = 0u;
+        bool UsedInPlaceResolve = false;
+        bool Valid = false;
+    };
 
     inline constexpr uint32_t kVisMaterialFlagBuiltInOpaque  = 1u << 0;
     inline constexpr uint32_t kVisMaterialFlagMaterialGraph  = 1u << 1;

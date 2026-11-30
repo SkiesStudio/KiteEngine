@@ -119,6 +119,11 @@ namespace Axle {
                                const RHI::RHIBuffer& instancesBuffer,
                                bool clearTargets = true) const;
 
+        bool DeclareRasterReads(RenderGraph& graph,
+                                std::string_view passName,
+                                const RHI::RHIBuffer& geometryArena,
+                                const RHI::RHIBuffer& instancesBuffer) const;
+
         bool RecordRasterDraws(RHI::RHICommandBuffer& commands,
                                nri::Format depthFormat,
                                std::span<const VisRasterDrawItem> draws,
@@ -132,6 +137,14 @@ namespace Axle {
                                 const RHI::RHIBuffer* clusterGridBuf = nullptr,
                                 const RHI::RHIBuffer* clusterIndicesBuf = nullptr,
                                 const RHI::RHIBuffer* clusterLightsBuf = nullptr) const;
+
+        bool DeclareResolveReads(RenderGraph& graph,
+                                 std::string_view passName,
+                                 const VisResolveDispatchInputs& inputs,
+                                 const RHI::RHIBuffer* clusterHeaderBuf = nullptr,
+                                 const RHI::RHIBuffer* clusterGridBuf = nullptr,
+                                 const RHI::RHIBuffer* clusterIndicesBuf = nullptr,
+                                 const RHI::RHIBuffer* clusterLightsBuf = nullptr) const;
 
         bool RecordResolve(RHI::RHICommandBuffer& commands,
                            const VisResolveDispatchInputs& inputs,
