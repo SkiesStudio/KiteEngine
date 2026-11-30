@@ -163,30 +163,29 @@ namespace Axle {
                 auto& s0 = AddSet(layout, ShaderRegisterSpace::PerDrawAndView);
                 AddRange(s0, nri::DescriptorType::CONSTANT_BUFFER, 1, 1, layout.ShaderStages);
                 auto& s8 = AddSet(layout, ShaderRegisterSpace::GeometryAndVisibility);
-                AddRange(s8, nri::DescriptorType::BUFFER, 0, 3, layout.ShaderStages);
+                AddRange(s8, nri::DescriptorType::STRUCTURED_BUFFER, 0, 2, layout.ShaderStages);
                 break;
             }
             case M23PipelineFamily::VisibilityResolveCompute: {
                 layout.ShaderStages = nri::StageBits::COMPUTE_SHADER;
-                layout.RootConstants.push_back({ 0u, 64u, nri::StageBits::COMPUTE_SHADER });
+                layout.RootDescriptors.push_back({ 0u, nri::DescriptorType::CONSTANT_BUFFER, nri::StageBits::COMPUTE_SHADER });
                 auto& s2 = AddSet(layout, ShaderRegisterSpace::SharedSceneOrPassLocal);
-                AddRange(s2, nri::DescriptorType::STORAGE_TEXTURE, 0, 4, nri::StageBits::COMPUTE_SHADER);
-                AddRange(s2, nri::DescriptorType::TEXTURE, 0, 4, nri::StageBits::COMPUTE_SHADER);
-                AddRange(s2, nri::DescriptorType::SAMPLER, 0, 2, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s2, nri::DescriptorType::STORAGE_TEXTURE, 0, 5, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s2, nri::DescriptorType::TEXTURE, 5, 5, nri::StageBits::COMPUTE_SHADER);
                 auto& s3 = AddSet(layout, ShaderRegisterSpace::ClusteredLights);
-                AddRange(s3, nri::DescriptorType::CONSTANT_BUFFER, 0, 1, nri::StageBits::COMPUTE_SHADER);
                 AddRange(s3, nri::DescriptorType::STRUCTURED_BUFFER, 1, 4, nri::StageBits::COMPUTE_SHADER);
                 auto& s4 = AddSet(layout, ShaderRegisterSpace::SecondaryGIAndProbes);
-                AddRange(s4, nri::DescriptorType::TEXTURE, 0, 8, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s4, nri::DescriptorType::TEXTURE, 0, 9, nri::StageBits::COMPUTE_SHADER);
                 auto& s5 = AddSet(layout, ShaderRegisterSpace::VolumetricFroxelFog);
                 AddRange(s5, nri::DescriptorType::TEXTURE, 0, 2, nri::StageBits::COMPUTE_SHADER);
                 auto& s8 = AddSet(layout, ShaderRegisterSpace::GeometryAndVisibility);
-                AddRange(s8, nri::DescriptorType::TEXTURE, 0, 2, nri::StageBits::COMPUTE_SHADER);
-                AddRange(s8, nri::DescriptorType::BUFFER, 0, 3, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s8, nri::DescriptorType::TEXTURE, 0, 3, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s8, nri::DescriptorType::STRUCTURED_BUFFER, 3, 3, nri::StageBits::COMPUTE_SHADER);
                 auto& s9 = AddSet(layout, ShaderRegisterSpace::BindlessMaterials);
-                AddRange(s9, nri::DescriptorType::TEXTURE, 0, 2048, nri::StageBits::COMPUTE_SHADER);
-                AddRange(s9, nri::DescriptorType::BUFFER, 0, 1, nri::StageBits::COMPUTE_SHADER);
-                AddRange(s9, nri::DescriptorType::SAMPLER, 0, 64, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s9, nri::DescriptorType::STRUCTURED_BUFFER, 0, 1, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s9, nri::DescriptorType::TEXTURE, 16, 64, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s9, nri::DescriptorType::TEXTURE, 2048, 2048, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s9, nri::DescriptorType::SAMPLER, 2600, 16, nri::StageBits::COMPUTE_SHADER);
                 break;
             }
             case M23PipelineFamily::ClusterLightCullingCompute: {

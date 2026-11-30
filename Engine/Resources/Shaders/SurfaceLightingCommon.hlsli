@@ -883,7 +883,7 @@ ForwardSurfaceEval AxleEvaluateSurfaceLighting(MaterialSurface surface, AxleSurf
     }
     float MAX_REFLECTION_LOD = max(0.0, float(envLevels) - 1.0);
     float3 R = reflect(-V, N);
-    float2 envBRDF = u_BRDFLUT.Sample(u_EnvironmentSampler, float2(max(NdotV, 0.0), roughness)).rg;
+    float2 envBRDF = u_BRDFLUT.SampleLevel(u_EnvironmentSampler, float2(max(NdotV, 0.0), roughness), 0.0).rg;
     float envIntensity = max(u_LightReserved[0].y, 0.0);
     float3 diffuseAO = ComputeMultiBounceAO(ao, albedo.rgb, saturate(u_LightReserved[1].w));
     float specAO = ComputeSpecularOcclusion(NdotV, ao, roughness);
@@ -895,7 +895,7 @@ ForwardSurfaceEval AxleEvaluateSurfaceLighting(MaterialSurface surface, AxleSurf
     }
 
     if (hasSplitSumIBL) {
-        float3 irradiance = u_IrradianceMap.Sample(u_EnvironmentSampler, RotateEnvironmentDirection(N)).rgb;
+        float3 irradiance = u_IrradianceMap.SampleLevel(u_EnvironmentSampler, RotateEnvironmentDirection(N), 0.0).rgb;
         diffuseAmbient = lerp(irradiance * albedo.rgb * ambientKD * envIntensity, ddgiDiffuse, ddgiSample.a);
 
         float3 skyPrefilter = u_PrefilterMap.SampleLevel(u_EnvironmentSampler, RotateEnvironmentDirection(R), roughness * MAX_REFLECTION_LOD).rgb * envIntensity;
@@ -943,7 +943,7 @@ ForwardSurfaceEval AxleEvaluateSurfaceLighting(MaterialSurface surface, AxleSurf
         ApplyCharlieSheenIBLSplit(diffuseAmbient, specularAmbient, reflectionEnvironment, reflectionResponse, sheenEnv, NdotV, ao, surface.SheenColor, surface.SheenRoughness, envToggle);
     }
     if (hasSSS) {
-        float3 sssEnv = (hasSplitSumIBL ? u_IrradianceMap.Sample(u_EnvironmentSampler, RotateEnvironmentDirection(N)).rgb : u_SunLight.AmbientColor.rgb);
+        float3 sssEnv = (hasSplitSumIBL ? u_IrradianceMap.SampleLevel(u_EnvironmentSampler, RotateEnvironmentDirection(N), 0.0).rgb : u_SunLight.AmbientColor.rgb);
         float3 sssAmbient = sssEnv * albedo.rgb * sssTint * sssGain * 0.5 * (1.0 - metallic);
         diffuseAmbient += sssAmbient * envIntensity * diffuseAO;
     }

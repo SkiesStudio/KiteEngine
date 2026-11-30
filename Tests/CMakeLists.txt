@@ -2137,6 +2137,26 @@ foreach(backend dx12 vulkan)
     set_tests_properties(ClusteredForwardPlus_${backend} PROPERTIES LABELS "renderer;gpu;m23;${backend}" RUN_SERIAL TRUE TIMEOUT 180)
 endforeach()
 
+add_executable(AxleVisibilityBufferBindlessTests EXCLUDE_FROM_ALL src/Test_VisibilityBufferAndBindless.cpp)
+target_link_libraries(AxleVisibilityBufferBindlessTests PRIVATE
+    Axle::SceneRendering Axle::Scene Axle::Renderer Axle::RHI Axle::Core)
+target_compile_definitions(AxleVisibilityBufferBindlessTests PRIVATE AXLE_SHADER_DIR="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders")
+if(WIN32)
+    add_custom_command(TARGET AxleVisibilityBufferBindlessTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleVisibilityBufferBindlessTests>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleVisibilityBufferBindlessTests>/dxil.dll")
+endif()
+if(MSVC)
+    target_compile_options(AxleVisibilityBufferBindlessTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleVisibilityBufferBindlessTests)
+add_test(NAME VisibilityBufferBindlessCPU COMMAND $<TARGET_FILE:AxleVisibilityBufferBindlessTests> cpu)
+set_tests_properties(VisibilityBufferBindlessCPU PROPERTIES LABELS "renderer;cpu;m23" TIMEOUT 60)
+foreach(backend dx12 vulkan)
+    add_test(NAME VisibilityBufferBindless_${backend} COMMAND $<TARGET_FILE:AxleVisibilityBufferBindlessTests> ${backend})
+    set_tests_properties(VisibilityBufferBindless_${backend} PROPERTIES LABELS "renderer;gpu;m23;${backend}" RUN_SERIAL TRUE TIMEOUT 180)
+endforeach()
+
 list(REMOVE_DUPLICATES AXLE_TEST_TARGETS)
 add_custom_target(AxleAllTests DEPENDS ${AXLE_TEST_TARGETS} AxleRHIFoundationTests AxleRHIResourceTests AxleRHIResourceViewTests AxleRHIErrorTests AxleRHIIndirectTests AxleRenderServiceTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleArchitectureStressTests)
 

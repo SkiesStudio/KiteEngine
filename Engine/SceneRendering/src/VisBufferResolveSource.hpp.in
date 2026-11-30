@@ -1,0 +1,7 @@
+#pragma once
+
+namespace Axle {
+    inline constexpr const char* kVisBufferResolveSource = R"AXLE_VIS_RES(
+@AXLE_VIS_BUFFER_RESOLVE_SOURCE@
+)AXLE_VIS_RES";
+}

@@ -1,7 +1,9 @@
 #include <Axle/RHI/RHIBindless.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
+#include <Axle/RHI/RHIMaterial.hpp>
 #include <Axle/Log.hpp>
+
+#include <algorithm>
 
 namespace Axle::RHI {
 
@@ -14,7 +16,82 @@ namespace Axle::RHI {
         Shutdown();
     }
 
+    BindlessTierBudget RHIBindlessRegistry::EvaluateTierBudget(const RHIDeviceCapabilities& caps,
+                                                                   uint32_t requestedTex2D,
+                                                                   uint32_t requestedCube,
+                                                                   uint32_t requestedMaterials,
+                                                                   bool forceDowngradeToTier1) {
+        BindlessTierBudget out{};
+        if (!caps.IsBindlessSupported || caps.BindlessTier == 0u) {
+            out.Tier = 0u;
+            out.Supported = false;
+            out.Diagnostic = "BINDLESS_UNSUPPORTED: adapter lacks descriptor indexing; fixed-slot space1 fallback active.";
+            return out;
+        }
+        const uint32_t effectiveTier = forceDowngradeToTier1 ? 1u : caps.BindlessTier;
+        out.Tier = effectiveTier;
+        out.Supported = true;
+        if (effectiveTier <= 1u) {
+            out.MaxTextures2D = std::clamp(requestedTex2D, 256u, 512u);
+            out.MaxTexturesCube = std::clamp(requestedCube, 8u, 32u);
+            out.MaxMaterials = std::clamp(requestedMaterials, 64u, 256u);
+            out.MaxSamplers = kBindlessMaxSamplers;
+            out.Diagnostic = forceDowngradeToTier1
+                ? "BINDLESS_TIER1_DOWNGRADE: forced Tier-1 descriptor budget active."
+                : "BINDLESS_TIER1_BUDGET: capped dynamic resource heap for Tier-1 adapter.";
+        } else {
+            out.MaxTextures2D = std::clamp(requestedTex2D, 256u, kBindlessMaxTextures2D);
+            out.MaxTexturesCube = std::clamp(requestedCube, 8u, kBindlessMaxTexturesCube);
+            out.MaxMaterials = std::clamp(requestedMaterials, 64u, kBindlessDefaultMaxMaterials);
+            out.MaxSamplers = kBindlessMaxSamplers;
+            out.Diagnostic = "BINDLESS_TIER2_READY: full space9 typed bindless tables active.";
+        }
+        return out;
+    }
+
+    void RHIBindlessRegistry::FillSpace9DescriptorRanges(const BindlessTierBudget& budget,
+                                                         std::array<nri::DescriptorRangeDesc, 4>& outRanges,
+                                                         nri::StageBits stageBits) {
+        const uint32_t tex2DNum = std::max(16u, budget.MaxTextures2D);
+        const uint32_t cubeNum = std::max(4u, budget.MaxTexturesCube);
+        const uint32_t sampNum = std::max(4u, budget.MaxSamplers);
+
+        outRanges[0] = {};
+        outRanges[0].baseRegisterIndex = kBindlessSpace9Tex2DBaseReg;
+        outRanges[0].descriptorNum = tex2DNum;
+        outRanges[0].descriptorType = nri::DescriptorType::TEXTURE;
+        outRanges[0].shaderStages = stageBits;
+        outRanges[0].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND | nri::DescriptorRangeBits::ARRAY;
+
+        outRanges[1] = {};
+        outRanges[1].baseRegisterIndex = kBindlessSpace9TexCubeBaseReg;
+        outRanges[1].descriptorNum = cubeNum;
+        outRanges[1].descriptorType = nri::DescriptorType::TEXTURE;
+        outRanges[1].shaderStages = stageBits;
+        outRanges[1].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND | nri::DescriptorRangeBits::ARRAY;
+
+        outRanges[2] = {};
+        outRanges[2].baseRegisterIndex = kBindlessSpace9MatHeapBaseReg;
+        outRanges[2].descriptorNum = 1u;
+        outRanges[2].descriptorType = nri::DescriptorType::STRUCTURED_BUFFER;
+        outRanges[2].shaderStages = stageBits;
+        outRanges[2].flags = nri::DescriptorRangeBits::NONE;
+
+        outRanges[3] = {};
+        outRanges[3].baseRegisterIndex = kBindlessSpace9SamplerBaseReg;
+        outRanges[3].descriptorNum = sampNum;
+        outRanges[3].descriptorType = nri::DescriptorType::SAMPLER;
+        outRanges[3].shaderStages = stageBits;
+        outRanges[3].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND | nri::DescriptorRangeBits::ARRAY;
+    }
+
     bool RHIBindlessRegistry::Init(uint32_t maxTextures) {
+        RHIBindlessDesc desc{};
+        desc.MaxTextures2D = std::max(256u, maxTextures);
+        return InitWithDesc(desc);
+    }
+
+    bool RHIBindlessRegistry::InitWithDesc(const RHIBindlessDesc& desc) {
         if (IsInitialized()) return true;
         Shutdown();
 
@@ -25,99 +102,184 @@ namespace Axle::RHI {
         }
 
         std::lock_guard<std::mutex> lock(m_Mutex);
-        m_Capacity = std::max(256u, maxTextures);
+        m_Desc = desc;
+        m_Budget = EvaluateTierBudget(
+            rhiDevice.GetCapabilities(),
+            desc.MaxTextures2D,
+            desc.MaxTexturesCube,
+            desc.MaxMaterials,
+            desc.ForceTier1Downgrade);
+        if (!m_Budget.Supported) {
+            m_Budget.MaxTextures2D = std::clamp(desc.MaxTextures2D, 256u, kBindlessMaxTextures2D);
+            m_Budget.MaxTexturesCube = std::clamp(desc.MaxTexturesCube, 8u, kBindlessMaxTexturesCube);
+            m_Budget.MaxSamplers = kBindlessMaxSamplers;
+            m_Budget.MaxMaterials = std::clamp(desc.MaxMaterials, 64u, kBindlessDefaultMaxMaterials);
+        }
+        m_Capacity = m_Budget.MaxTextures2D;
+
         auto fail = [this] { ReleaseResources(); return false; };
 
-        // 1. Create 16x Anisotropic Trilinear Sampler
-        if (!m_AnisoSampler.Init(RHISamplerDesc::Anisotropic16x())) {
-            AXLE_CORE_ERROR("RHIBindlessRegistry: Failed to create 16x Anisotropic Sampler!");
+        // 1. Samplers for s2600[0..3]
+        if (!m_AnisoSampler.Init(RHISamplerDesc::Anisotropic16x()) ||
+            !m_LinearClampSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge)) ||
+            !m_LinearRepeatSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::Repeat)) ||
+            !m_PointClampSampler.Init(RHISamplerDesc::Point(RHIAddressMode::ClampToEdge))) {
+            AXLE_CORE_ERROR("RHIBindlessRegistry: Failed to create space9 samplers!");
             return fail();
         }
 
-        // 2. Build Pipeline Layout for Tier 2 Bindless Indexing
-        nri::RootConstantDesc rootConst = {};
-        rootConst.registerIndex = 0;
-        rootConst.size = sizeof(RHIObjectPushConstants); // 128 bytes
-        rootConst.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
+        // 2. Build space9 Pipeline Layout
+        nri::RootConstantDesc rootConst{};
+        rootConst.registerIndex = 0u;
+        rootConst.size = 128u;
+        rootConst.shaderStages = nri::StageBits::COMPUTE_SHADER | nri::StageBits::FRAGMENT_SHADER;
 
-        nri::DescriptorRangeDesc ranges[2] = {};
-        // Unbounded / large texture array: Texture2D g_Textures[m_Capacity] : register(t0, space1);
-        ranges[0].baseRegisterIndex = 0;
-        ranges[0].descriptorNum = m_Capacity;
-        ranges[0].descriptorType = nri::DescriptorType::TEXTURE;
-        ranges[0].shaderStages = nri::StageBits::FRAGMENT_SHADER;
-        ranges[0].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND | nri::DescriptorRangeBits::ARRAY;
+        std::array<nri::DescriptorRangeDesc, 4> ranges{};
+        FillSpace9DescriptorRanges(
+            m_Budget,
+            ranges,
+            nri::StageBits::COMPUTE_SHADER | nri::StageBits::FRAGMENT_SHADER);
 
-        // Sampler: SamplerState g_Sampler : register(s0, space1);
-        ranges[1].baseRegisterIndex = 0;
-        ranges[1].descriptorNum = 1;
-        ranges[1].descriptorType = nri::DescriptorType::SAMPLER;
-        ranges[1].shaderStages = nri::StageBits::FRAGMENT_SHADER;
-        ranges[1].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+        nri::DescriptorSetDesc setDesc{};
+        setDesc.registerSpace = 9u;
+        setDesc.ranges = ranges.data();
+        setDesc.rangeNum = static_cast<uint32_t>(ranges.size());
 
-        nri::DescriptorSetDesc setDesc = {};
-        setDesc.registerSpace = 1;
-        setDesc.ranges = ranges;
-        setDesc.rangeNum = 2;
-
-        nri::PipelineLayoutDesc layoutDesc = {};
-        layoutDesc.rootRegisterSpace = 0;
+        nri::PipelineLayoutDesc layoutDesc{};
+        layoutDesc.rootRegisterSpace = 0u;
         layoutDesc.rootConstants = &rootConst;
-        layoutDesc.rootConstantNum = 1;
+        layoutDesc.rootConstantNum = 1u;
         layoutDesc.descriptorSets = &setDesc;
-        layoutDesc.descriptorSetNum = 1;
-        layoutDesc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
+        layoutDesc.descriptorSetNum = 1u;
+        layoutDesc.shaderStages = nri::StageBits::COMPUTE_SHADER | nri::StageBits::FRAGMENT_SHADER;
 
         if (!m_Layout.Init(layoutDesc)) {
-            AXLE_CORE_ERROR("RHIBindlessRegistry: Failed to initialize bindless pipeline layout!");
+            AXLE_CORE_ERROR("RHIBindlessRegistry: Failed to initialize space9 pipeline layout!");
             return fail();
         }
 
-        // 3. Initialize Descriptor Pool with Tier 2 capacity
-        RHIDescriptorPoolDesc poolDesc = RHIDescriptorPoolDesc::Tier2Bindless(m_Capacity, 16);
+        // 3. Descriptor Pool matching Tier budget
+        RHIDescriptorPoolDesc poolDesc = RHIDescriptorPoolDesc::Tier2Bindless(
+            m_Budget.MaxTextures2D + m_Budget.MaxTexturesCube + 16u, 16u);
+        poolDesc.MaxStructuredBuffers = 16u;
+        poolDesc.MaxSamplers = std::max(64u, m_Budget.MaxSamplers + 16u);
+        poolDesc.DebugName = "DescriptorPool_Space9Bindless";
         if (!m_Pool.Init(poolDesc)) {
             AXLE_CORE_ERROR("RHIBindlessRegistry: Failed to initialize descriptor pool!");
             return fail();
         }
 
-        // 4. Allocate Master Bindless Descriptor Set
-        m_DescriptorSet = m_Pool.AllocateDescriptorSet(m_Layout, 0);
+        // 4. Allocate Master space9 Descriptor Set
+        m_DescriptorSet = m_Pool.AllocateDescriptorSet(m_Layout, 0u);
         if (!m_DescriptorSet) {
             AXLE_CORE_ERROR("RHIBindlessRegistry: Failed to allocate master bindless descriptor set!");
             return fail();
         }
 
-        // 5. Update Sampler in Set (Range index 1, slot 0)
-        if (!m_Pool.UpdateSampler(m_DescriptorSet, 1, 0, m_AnisoSampler.GetNative())) return fail();
-
-        // 6. Pre-populate Slots 0..3 with Default Fallback Textures
-        m_Slots.resize(m_Capacity, nullptr);
-        m_FreeList.clear();
-        for (uint32_t i = m_Capacity - 1; i >= 4; --i) {
-            m_FreeList.push_back(i);
+        // 5. Populate Samplers s2600[0..MaxSamplers-1] (Range 3)
+        std::vector<nri::Descriptor*> samplerPtrs(m_Budget.MaxSamplers, m_AnisoSampler.GetNative());
+        samplerPtrs[SamplerAniso16xIndex] = m_AnisoSampler.GetNative();
+        samplerPtrs[SamplerLinearClampIndex] = m_LinearClampSampler.GetNative();
+        samplerPtrs[SamplerLinearRepeatIndex] = m_LinearRepeatSampler.GetNative();
+        samplerPtrs[SamplerPointClampIndex] = m_PointClampSampler.GetNative();
+        if (!m_Pool.UpdateSamplerRange(m_DescriptorSet, 3u, 0u, samplerPtrs)) {
+            return fail();
         }
 
+        // 6. Initialize StructuredBuffer Material Heap (Range 2: t2560)
+        std::vector<GPUBindlessMaterialRecord> initMats(m_Budget.MaxMaterials);
+        initMats[0].TextureIndices1AndMeta.w = 1u;
+        if (!m_MaterialHeapBuffer.Init(RHIBufferDesc::Structured(
+                m_Budget.MaxMaterials,
+                sizeof(GPUBindlessMaterialRecord),
+                false,
+                RHIMemoryLocation::HostUpload,
+                "BindlessMaterialHeap"),
+                initMats.data())) {
+            AXLE_CORE_ERROR("RHIBindlessRegistry: Failed to create material heap buffer!");
+            return fail();
+        }
+        if (!m_Pool.UpdateStructuredBuffer(m_DescriptorSet, 2u, 0u, m_MaterialHeapBuffer.GetSRV())) {
+            return fail();
+        }
+
+        // 7. Pre-populate Fallback Texture2D Slots 0..3 & Cubemap Fallback 0
         auto whiteTex = RHIMaterial::GetDefaultWhiteTexture();
         auto normalTex = RHIMaterial::GetDefaultFlatNormalTexture();
         auto roughTex = RHIMaterial::GetDefaultRoughnessTexture();
         auto blackTex = RHIMaterial::GetDefaultBlackTexture();
+        auto cubeFallback = RHIMaterial::GetDefaultPrefilterCubemap();
 
-        const std::shared_ptr<RHITexture> defaults[] = {whiteTex, normalTex, roughTex, blackTex};
-        for (uint32_t i = 0; i < 4; ++i) {
-            if (!defaults[i] || !defaults[i]->IsValid() || !m_Pool.UpdateTexture(m_DescriptorSet, 0, i, defaults[i]->GetSRV()))
-                return fail();
-            m_Slots[i] = defaults[i]->GetSRV();
+        m_Tex2DSlots.assign(m_Budget.MaxTextures2D, {});
+        m_Tex2DFreeList.clear();
+        for (uint32_t i = m_Budget.MaxTextures2D - 1u; i >= 4u; --i) {
+            m_Tex2DFreeList.push_back(i);
         }
 
+        const std::shared_ptr<RHITexture> defaults2D[] = { whiteTex, normalTex, roughTex, blackTex };
+        for (uint32_t i = 0u; i < 4u; ++i) {
+            if (!defaults2D[i] || !defaults2D[i]->IsValid() ||
+                !m_Pool.UpdateTexture(m_DescriptorSet, 0u, i, defaults2D[i]->GetSRV())) {
+                return fail();
+            }
+            m_Tex2DSlots[i].SRV = defaults2D[i]->GetSRV();
+            m_Tex2DSlots[i].Lease = defaults2D[i]->AcquireLease();
+            m_Tex2DSlots[i].Generation = 1u;
+            m_Tex2DSlots[i].Occupied = true;
+        }
+
+        m_CubeSlots.assign(m_Budget.MaxTexturesCube, {});
+        m_CubeFreeList.clear();
+        for (uint32_t i = m_Budget.MaxTexturesCube - 1u; i >= 1u; --i) {
+            m_CubeFreeList.push_back(i);
+        }
+        if (!cubeFallback || !cubeFallback->IsValid() ||
+            !m_Pool.UpdateTexture(m_DescriptorSet, 1u, 0u, cubeFallback->GetSRV())) {
+            return fail();
+        }
+        m_CubeSlots[0].SRV = cubeFallback->GetSRV();
+        m_CubeSlots[0].Lease = cubeFallback->AcquireLease();
+        m_CubeSlots[0].Generation = 1u;
+        m_CubeSlots[0].Occupied = true;
+
+        m_MaterialSlots.assign(m_Budget.MaxMaterials, {});
+        m_MaterialSlots[0].Record = initMats[0];
+        m_MaterialSlots[0].Generation = 1u;
+        m_MaterialSlots[0].Occupied = true;
+        m_MaterialFreeList.clear();
+        for (uint32_t i = m_Budget.MaxMaterials - 1u; i >= 1u; --i) {
+            m_MaterialFreeList.push_back(i);
+        }
+
+        m_Diagnostics = {};
+        m_Diagnostics.ActiveTextures2D = 4u;
+        m_Diagnostics.ActiveTexturesCube = 1u;
+        m_Diagnostics.ActiveMaterials = 1u;
+        m_MaterialHeapDirty = false;
         m_Initialized = true;
-        AXLE_CORE_INFO("RHIBindlessRegistry: Initialized with Tier 2 Bindless Indexing (Capacity: {0} textures, 16x Anisotropic)",
-            m_Capacity);
+        AXLE_CORE_INFO("RHIBindlessRegistry: Initialized space9 typed bindless tables (2D: {0}, Cube: {1}, Samplers: {2}, Materials: {3})",
+                       m_Budget.MaxTextures2D, m_Budget.MaxTexturesCube, m_Budget.MaxSamplers, m_Budget.MaxMaterials);
         return true;
     }
 
     void RHIBindlessRegistry::ReleaseResources() {
-        m_Pool.Shutdown(); m_Layout.Shutdown(); m_AnisoSampler.Shutdown();
-        m_DescriptorSet = nullptr; m_Slots.clear(); m_FreeList.clear(); m_Initialized = false;
+        m_PendingRetirements.clear();
+        m_Tex2DSlots.clear();
+        m_Tex2DFreeList.clear();
+        m_CubeSlots.clear();
+        m_CubeFreeList.clear();
+        m_MaterialSlots.clear();
+        m_MaterialFreeList.clear();
+        m_MaterialHeapBuffer.Shutdown();
+        m_Pool.Shutdown();
+        m_Layout.Shutdown();
+        m_AnisoSampler.Shutdown();
+        m_LinearClampSampler.Shutdown();
+        m_LinearRepeatSampler.Shutdown();
+        m_PointClampSampler.Shutdown();
+        m_DescriptorSet = nullptr;
+        m_MaterialHeapDirty = false;
+        m_Initialized = false;
     }
 
     void RHIBindlessRegistry::Shutdown() {
@@ -126,33 +288,65 @@ namespace Axle::RHI {
     }
 
     uint32_t RHIBindlessRegistry::GetRegisteredCount() const {
-        uint32_t count = 4; // fallbacks
-        for (size_t i = 4; i < m_Slots.size(); ++i) {
-            if (m_Slots[i] != nullptr) count++;
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        uint32_t count = 4u;
+        for (size_t i = 4u; i < m_Tex2DSlots.size(); ++i) {
+            if (m_Tex2DSlots[i].Occupied && !m_Tex2DSlots[i].PendingRetire && m_Tex2DSlots[i].SRV != nullptr) {
+                ++count;
+            }
         }
         return count;
     }
 
-    uint32_t RHIBindlessRegistry::RegisterTexture(nri::Descriptor* srv) {
-        if (!IsInitialized() || !srv) return FallbackWhiteIndex;
-
+    BindlessRegistryDiagnostics RHIBindlessRegistry::GetDiagnostics() const {
         std::lock_guard<std::mutex> lock(m_Mutex);
+        BindlessRegistryDiagnostics snap = m_Diagnostics;
+        snap.DeferredPendingRetirements = static_cast<uint32_t>(m_PendingRetirements.size());
+        return snap;
+    }
 
-        // Check if already registered
-        for (uint32_t i = 0; i < m_Slots.size(); ++i) {
-            if (m_Slots[i] == srv) return i;
+    BindlessResourceHandle RHIBindlessRegistry::RegisterTextureHandle(nri::Descriptor* srv) {
+        if (!IsInitialized() || !srv) {
+            return { FallbackWhiteIndex, 1u, BindlessResourceDomain::Texture2D };
+        }
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        ReclaimRetiredSlotsLocked();
+
+        for (uint32_t i = 0u; i < static_cast<uint32_t>(m_Tex2DSlots.size()); ++i) {
+            if (m_Tex2DSlots[i].Occupied && !m_Tex2DSlots[i].PendingRetire && m_Tex2DSlots[i].SRV == srv) {
+                return { i, m_Tex2DSlots[i].Generation, BindlessResourceDomain::Texture2D };
+            }
         }
 
-        if (m_FreeList.empty()) {
-            AXLE_CORE_WARN("RHIBindlessRegistry: Capacity full ({0}), falling back to slot 0", m_Capacity);
-            return FallbackWhiteIndex;
+        if (m_Tex2DFreeList.empty()) {
+            ++m_Diagnostics.CapacityExhaustions;
+            AXLE_CORE_WARN("RHIBindlessRegistry: 2D texture capacity full ({0}), falling back to slot 0", m_Capacity);
+            return { FallbackWhiteIndex, 1u, BindlessResourceDomain::Texture2D };
         }
 
-        uint32_t index = m_FreeList.back();
-        if (!m_Pool.UpdateTexture(m_DescriptorSet, 0, index, srv)) return FallbackWhiteIndex;
-        m_FreeList.pop_back();
-        m_Slots[index] = srv;
-        return index;
+        const uint32_t index = m_Tex2DFreeList.back();
+        if (!m_Pool.UpdateTexture(m_DescriptorSet, 0u, index, srv)) {
+            return { FallbackWhiteIndex, 1u, BindlessResourceDomain::Texture2D };
+        }
+        m_Tex2DFreeList.pop_back();
+        auto& slot = m_Tex2DSlots[index];
+        slot.SRV = srv;
+        slot.Lease = RHIDevice::Get().GetResources().AcquireNative(srv);
+        slot.Occupied = true;
+        slot.PendingRetire = false;
+        ++m_Diagnostics.ActiveTextures2D;
+        return { index, slot.Generation, BindlessResourceDomain::Texture2D };
+    }
+
+    BindlessResourceHandle RHIBindlessRegistry::RegisterTextureHandle(const RHITexture& texture) {
+        if (!texture.IsValid()) {
+            return { FallbackWhiteIndex, 1u, BindlessResourceDomain::Texture2D };
+        }
+        return RegisterTextureHandle(texture.GetSRV());
+    }
+
+    uint32_t RHIBindlessRegistry::RegisterTexture(nri::Descriptor* srv) {
+        return RegisterTextureHandle(srv).Index;
     }
 
     uint32_t RHIBindlessRegistry::RegisterTexture(const RHITexture& texture) {
@@ -160,15 +354,368 @@ namespace Axle::RHI {
         return RegisterTexture(texture.GetSRV());
     }
 
-    bool RHIBindlessRegistry::UnregisterTexture(uint32_t index) {
-        if (!IsInitialized() || index < 4 || index >= m_Capacity) return false;
+    uint32_t RHIBindlessRegistry::ResolveTexture2DIndex(BindlessResourceHandle handle) {
         std::lock_guard<std::mutex> lock(m_Mutex);
-        if (!m_Slots[index]) return true;
+        if (!m_Initialized || handle.Domain != BindlessResourceDomain::Texture2D || handle.Generation == 0u) {
+            ++m_Diagnostics.MissingHandleLookups;
+            return FallbackWhiteIndex;
+        }
+        if (handle.Index >= m_Tex2DSlots.size()) {
+            ++m_Diagnostics.StaleHandleLookups;
+            return FallbackWhiteIndex;
+        }
+        const TextureSlot& slot = m_Tex2DSlots[handle.Index];
+        if (!slot.Occupied || slot.PendingRetire || slot.Generation != handle.Generation || !slot.SRV) {
+            ++m_Diagnostics.StaleHandleLookups;
+            return FallbackWhiteIndex;
+        }
+        return handle.Index;
+    }
+
+    bool RHIBindlessRegistry::UnregisterTexture(uint32_t index) {
+        if (!IsInitialized() || index < 4u || index >= m_Tex2DSlots.size()) return false;
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        TextureSlot& slot = m_Tex2DSlots[index];
+        if (!slot.Occupied || !slot.SRV) return true;
         auto black = RHIMaterial::GetDefaultBlackTexture();
-        if (!black || !m_Pool.UpdateTexture(m_DescriptorSet, 0, index, black->GetSRV())) return false;
-        m_Slots[index] = nullptr;
-        m_FreeList.push_back(index);
+        if (!black || !m_Pool.UpdateTexture(m_DescriptorSet, 0u, index, black->GetSRV())) {
+            return false;
+        }
+        slot.SRV = nullptr;
+        slot.Lease.Reset();
+        slot.Occupied = false;
+        slot.PendingRetire = false;
+        ++slot.Generation;
+        if (m_Diagnostics.ActiveTextures2D > 4u) --m_Diagnostics.ActiveTextures2D;
+        m_Tex2DFreeList.push_back(index);
         return true;
+    }
+
+    bool RHIBindlessRegistry::UnregisterTextureDeferred(BindlessResourceHandle handle, RHICompletionToken inFlightToken) {
+        if (!IsInitialized() || handle.Domain != BindlessResourceDomain::Texture2D ||
+            handle.Index < 4u || handle.Index >= m_Tex2DSlots.size()) {
+            return false;
+        }
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        TextureSlot& slot = m_Tex2DSlots[handle.Index];
+        if (!slot.Occupied || slot.Generation != handle.Generation || slot.PendingRetire) {
+            ++m_Diagnostics.StaleHandleLookups;
+            return false;
+        }
+        auto& device = RHIDevice::Get();
+        const bool tokenDone = !inFlightToken || device.IsCompleted(inFlightToken);
+        if (tokenDone && !m_Pool.IsInUse()) {
+            auto black = RHIMaterial::GetDefaultBlackTexture();
+            if (black && m_Pool.UpdateTexture(m_DescriptorSet, 0u, handle.Index, black->GetSRV())) {
+                slot.SRV = nullptr;
+                slot.Lease.Reset();
+                slot.Occupied = false;
+                ++slot.Generation;
+                if (m_Diagnostics.ActiveTextures2D > 4u) --m_Diagnostics.ActiveTextures2D;
+                m_Tex2DFreeList.push_back(handle.Index);
+                ++m_Diagnostics.ReclaimedRetirements;
+                return true;
+            }
+        }
+        slot.PendingRetire = true;
+        m_PendingRetirements.push_back({ BindlessResourceDomain::Texture2D, handle.Index, inFlightToken, std::move(slot.Lease) });
+        return true;
+    }
+
+    BindlessResourceHandle RHIBindlessRegistry::RegisterCubeTexture(nri::Descriptor* srv) {
+        if (!IsInitialized() || !srv) {
+            return { 0u, 1u, BindlessResourceDomain::TextureCube };
+        }
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        ReclaimRetiredSlotsLocked();
+        for (uint32_t i = 0u; i < static_cast<uint32_t>(m_CubeSlots.size()); ++i) {
+            if (m_CubeSlots[i].Occupied && !m_CubeSlots[i].PendingRetire && m_CubeSlots[i].SRV == srv) {
+                return { i, m_CubeSlots[i].Generation, BindlessResourceDomain::TextureCube };
+            }
+        }
+        if (m_CubeFreeList.empty()) {
+            ++m_Diagnostics.CapacityExhaustions;
+            return { 0u, 1u, BindlessResourceDomain::TextureCube };
+        }
+        const uint32_t idx = m_CubeFreeList.back();
+        if (!m_Pool.UpdateTexture(m_DescriptorSet, 1u, idx, srv)) {
+            return { 0u, 1u, BindlessResourceDomain::TextureCube };
+        }
+        m_CubeFreeList.pop_back();
+        auto& slot = m_CubeSlots[idx];
+        slot.SRV = srv;
+        slot.Lease = RHIDevice::Get().GetResources().AcquireNative(srv);
+        slot.Occupied = true;
+        slot.PendingRetire = false;
+        ++m_Diagnostics.ActiveTexturesCube;
+        return { idx, slot.Generation, BindlessResourceDomain::TextureCube };
+    }
+
+    BindlessResourceHandle RHIBindlessRegistry::RegisterCubeTexture(const RHITexture& texture) {
+        if (!texture.IsValid()) return { 0u, 1u, BindlessResourceDomain::TextureCube };
+        return RegisterCubeTexture(texture.GetSRV());
+    }
+
+    uint32_t RHIBindlessRegistry::ResolveCubeTextureIndex(BindlessResourceHandle handle) {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        if (!m_Initialized || handle.Domain != BindlessResourceDomain::TextureCube || handle.Generation == 0u) {
+            ++m_Diagnostics.MissingHandleLookups;
+            return 0u;
+        }
+        if (handle.Index >= m_CubeSlots.size() || !m_CubeSlots[handle.Index].Occupied ||
+            m_CubeSlots[handle.Index].PendingRetire || m_CubeSlots[handle.Index].Generation != handle.Generation) {
+            ++m_Diagnostics.StaleHandleLookups;
+            return 0u;
+        }
+        return handle.Index;
+    }
+
+    bool RHIBindlessRegistry::UnregisterCubeTextureDeferred(BindlessResourceHandle handle, RHICompletionToken inFlightToken) {
+        if (!IsInitialized() || handle.Domain != BindlessResourceDomain::TextureCube ||
+            handle.Index < 1u || handle.Index >= m_CubeSlots.size()) {
+            return false;
+        }
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        TextureSlot& slot = m_CubeSlots[handle.Index];
+        if (!slot.Occupied || slot.Generation != handle.Generation || slot.PendingRetire) {
+            ++m_Diagnostics.StaleHandleLookups;
+            return false;
+        }
+        slot.PendingRetire = true;
+        m_PendingRetirements.push_back({ BindlessResourceDomain::TextureCube, handle.Index, inFlightToken, std::move(slot.Lease) });
+        ReclaimRetiredSlotsLocked();
+        return true;
+    }
+
+    BindlessResourceHandle RHIBindlessRegistry::RegisterMaterialRecord(const GPUBindlessMaterialRecord& record) {
+        if (!IsInitialized()) return {};
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        ReclaimRetiredSlotsLocked();
+        if (m_MaterialFreeList.empty()) {
+            ++m_Diagnostics.CapacityExhaustions;
+            return { 0u, 1u, BindlessResourceDomain::MaterialRecord };
+        }
+        const uint32_t idx = m_MaterialFreeList.back();
+        m_MaterialFreeList.pop_back();
+        MaterialSlot& slot = m_MaterialSlots[idx];
+        slot.Record = record;
+        slot.Record.TextureIndices1AndMeta.w = slot.Generation;
+        slot.Occupied = true;
+        slot.PendingRetire = false;
+        ++m_Diagnostics.ActiveMaterials;
+        m_MaterialHeapDirty = true;
+        return { idx, slot.Generation, BindlessResourceDomain::MaterialRecord };
+    }
+
+    bool RHIBindlessRegistry::UpdateMaterialRecord(BindlessResourceHandle handle, const GPUBindlessMaterialRecord& record) {
+        if (!IsInitialized() || handle.Domain != BindlessResourceDomain::MaterialRecord ||
+            handle.Index >= m_MaterialSlots.size()) {
+            return false;
+        }
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        MaterialSlot& slot = m_MaterialSlots[handle.Index];
+        if (!slot.Occupied || slot.PendingRetire || slot.Generation != handle.Generation) {
+            ++m_Diagnostics.StaleHandleLookups;
+            return false;
+        }
+        slot.Record = record;
+        slot.Record.TextureIndices1AndMeta.w = slot.Generation;
+        m_MaterialHeapDirty = true;
+        return true;
+    }
+
+    uint32_t RHIBindlessRegistry::ResolveMaterialIndex(BindlessResourceHandle handle) {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        if (!m_Initialized || handle.Domain != BindlessResourceDomain::MaterialRecord || handle.Generation == 0u) {
+            ++m_Diagnostics.MissingHandleLookups;
+            return 0u;
+        }
+        if (handle.Index >= m_MaterialSlots.size() || !m_MaterialSlots[handle.Index].Occupied ||
+            m_MaterialSlots[handle.Index].PendingRetire || m_MaterialSlots[handle.Index].Generation != handle.Generation) {
+            ++m_Diagnostics.StaleHandleLookups;
+            return 0u;
+        }
+        return handle.Index;
+    }
+
+    bool RHIBindlessRegistry::UnregisterMaterialRecord(BindlessResourceHandle handle, RHICompletionToken inFlightToken) {
+        if (!IsInitialized() || handle.Domain != BindlessResourceDomain::MaterialRecord ||
+            handle.Index < 1u || handle.Index >= m_MaterialSlots.size()) {
+            return false;
+        }
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        MaterialSlot& slot = m_MaterialSlots[handle.Index];
+        if (!slot.Occupied || slot.Generation != handle.Generation || slot.PendingRetire) {
+            ++m_Diagnostics.StaleHandleLookups;
+            return false;
+        }
+        if (!inFlightToken || RHIDevice::Get().IsCompleted(inFlightToken)) {
+            slot.Record = {};
+            slot.Occupied = false;
+            ++slot.Generation;
+            if (m_Diagnostics.ActiveMaterials > 1u) --m_Diagnostics.ActiveMaterials;
+            m_MaterialFreeList.push_back(handle.Index);
+            m_MaterialHeapDirty = true;
+            ++m_Diagnostics.ReclaimedRetirements;
+            return true;
+        }
+        slot.PendingRetire = true;
+        m_PendingRetirements.push_back({ BindlessResourceDomain::MaterialRecord, handle.Index, inFlightToken, {} });
+        return true;
+    }
+
+    bool RHIBindlessRegistry::FlushMaterialHeapLocked() {
+        if (!m_MaterialHeapDirty) return true;
+        std::vector<GPUBindlessMaterialRecord> packed(m_MaterialSlots.size());
+        for (size_t i = 0u; i < m_MaterialSlots.size(); ++i) {
+            packed[i] = m_MaterialSlots[i].Record;
+        }
+        if (!m_MaterialHeapBuffer.UpdateData(packed.data(), packed.size() * sizeof(GPUBindlessMaterialRecord))) {
+            return false;
+        }
+        m_MaterialHeapDirty = false;
+        return true;
+    }
+
+    bool RHIBindlessRegistry::FlushMaterialHeap() {
+        if (!IsInitialized()) return false;
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        ReclaimRetiredSlotsLocked();
+        return FlushMaterialHeapLocked();
+    }
+
+    bool RHIBindlessRegistry::PopulateSpace9DescriptorSet(RHIDescriptorPool& targetPool, nri::DescriptorSet* targetSet) {
+        if (!IsInitialized() || !targetPool.IsValid() || !targetSet) return false;
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        ReclaimRetiredSlotsLocked();
+        if (!FlushMaterialHeapLocked()) return false;
+
+        auto black = RHIMaterial::GetDefaultBlackTexture();
+        auto cubeFallback = RHIMaterial::GetDefaultPrefilterCubemap();
+        if (!black || !black->IsValid() || !cubeFallback || !cubeFallback->IsValid()) {
+            return false;
+        }
+
+        const uint32_t tex2DCount = static_cast<uint32_t>(m_Tex2DSlots.size());
+        std::vector<nri::Descriptor*> tex2Ds(tex2DCount, black->GetSRV());
+        for (uint32_t i = 0u; i < tex2DCount; ++i) {
+            if (m_Tex2DSlots[i].Occupied && !m_Tex2DSlots[i].PendingRetire && m_Tex2DSlots[i].SRV != nullptr) {
+                tex2Ds[i] = m_Tex2DSlots[i].SRV;
+            }
+        }
+        if (!targetPool.UpdateTextureRange(targetSet, 0u, 0u, tex2Ds)) {
+            return false;
+        }
+
+        const uint32_t cubeCount = static_cast<uint32_t>(m_CubeSlots.size());
+        std::vector<nri::Descriptor*> cubes(cubeCount, cubeFallback->GetSRV());
+        for (uint32_t i = 0u; i < cubeCount; ++i) {
+            if (m_CubeSlots[i].Occupied && !m_CubeSlots[i].PendingRetire && m_CubeSlots[i].SRV != nullptr) {
+                cubes[i] = m_CubeSlots[i].SRV;
+            }
+        }
+        if (!targetPool.UpdateTextureRange(targetSet, 1u, 0u, cubes)) {
+            return false;
+        }
+
+        if (!targetPool.UpdateStructuredBuffer(targetSet, 2u, 0u, m_MaterialHeapBuffer.GetSRV())) {
+            return false;
+        }
+
+        const uint32_t sampCount = std::max(4u, m_Budget.MaxSamplers);
+        std::vector<nri::Descriptor*> samplers(sampCount, m_AnisoSampler.GetNative());
+        samplers[SamplerAniso16xIndex] = m_AnisoSampler.GetNative();
+        samplers[SamplerLinearClampIndex] = m_LinearClampSampler.GetNative();
+        samplers[SamplerLinearRepeatIndex] = m_LinearRepeatSampler.GetNative();
+        samplers[SamplerPointClampIndex] = m_PointClampSampler.GetNative();
+        return targetPool.UpdateSamplerRange(targetSet, 3u, 0u, samplers);
+    }
+
+    std::vector<nri::Descriptor*> RHIBindlessRegistry::CollectActiveTextureSRVs() const {
+        std::vector<nri::Descriptor*> srvs;
+        if (!IsInitialized()) return srvs;
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        auto black = RHIMaterial::GetDefaultBlackTexture();
+        auto cubeFallback = RHIMaterial::GetDefaultPrefilterCubemap();
+        if (black && black->IsValid() && black->GetSRV()) srvs.push_back(black->GetSRV());
+        if (cubeFallback && cubeFallback->IsValid() && cubeFallback->GetSRV()) srvs.push_back(cubeFallback->GetSRV());
+        for (const auto& slot : m_Tex2DSlots) {
+            if (slot.Occupied && !slot.PendingRetire && slot.SRV != nullptr) {
+                srvs.push_back(slot.SRV);
+            }
+        }
+        for (const auto& slot : m_CubeSlots) {
+            if (slot.Occupied && !slot.PendingRetire && slot.SRV != nullptr) {
+                srvs.push_back(slot.SRV);
+            }
+        }
+        return srvs;
+    }
+
+    void RHIBindlessRegistry::ReclaimRetiredSlots() {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        ReclaimRetiredSlotsLocked();
+    }
+
+    void RHIBindlessRegistry::ReclaimRetiredSlotsLocked() {
+        if (!m_Initialized || m_PendingRetirements.empty()) return;
+        auto& device = RHIDevice::Get();
+        device.PollCompletedSubmissions();
+        const bool poolInUse = m_Pool.IsInUse();
+        auto black = RHIMaterial::GetDefaultBlackTexture();
+        auto cubeFallback = RHIMaterial::GetDefaultPrefilterCubemap();
+
+        size_t remaining = m_PendingRetirements.size();
+        while (remaining-- > 0u) {
+            DeferredRetirement item = std::move(m_PendingRetirements.front());
+            m_PendingRetirements.pop_front();
+
+            const bool tokenReady = !item.Token || device.IsCompleted(item.Token);
+            if (!tokenReady || (item.Domain != BindlessResourceDomain::MaterialRecord && poolInUse)) {
+                m_PendingRetirements.push_back(std::move(item));
+                continue;
+            }
+
+            if (item.Domain == BindlessResourceDomain::Texture2D && item.Index >= 4u && item.Index < m_Tex2DSlots.size()) {
+                if (black && m_Pool.UpdateTexture(m_DescriptorSet, 0u, item.Index, black->GetSRV())) {
+                    TextureSlot& slot = m_Tex2DSlots[item.Index];
+                    slot.SRV = nullptr;
+                    slot.Lease.Reset();
+                    slot.Occupied = false;
+                    slot.PendingRetire = false;
+                    ++slot.Generation;
+                    if (m_Diagnostics.ActiveTextures2D > 4u) --m_Diagnostics.ActiveTextures2D;
+                    m_Tex2DFreeList.push_back(item.Index);
+                    ++m_Diagnostics.ReclaimedRetirements;
+                } else {
+                    m_PendingRetirements.push_back(std::move(item));
+                }
+            } else if (item.Domain == BindlessResourceDomain::TextureCube && item.Index >= 1u && item.Index < m_CubeSlots.size()) {
+                if (cubeFallback && m_Pool.UpdateTexture(m_DescriptorSet, 1u, item.Index, cubeFallback->GetSRV())) {
+                    TextureSlot& slot = m_CubeSlots[item.Index];
+                    slot.SRV = nullptr;
+                    slot.Lease.Reset();
+                    slot.Occupied = false;
+                    slot.PendingRetire = false;
+                    ++slot.Generation;
+                    if (m_Diagnostics.ActiveTexturesCube > 1u) --m_Diagnostics.ActiveTexturesCube;
+                    m_CubeFreeList.push_back(item.Index);
+                    ++m_Diagnostics.ReclaimedRetirements;
+                } else {
+                    m_PendingRetirements.push_back(std::move(item));
+                }
+            } else if (item.Domain == BindlessResourceDomain::MaterialRecord && item.Index >= 1u && item.Index < m_MaterialSlots.size()) {
+                MaterialSlot& slot = m_MaterialSlots[item.Index];
+                slot.Record = {};
+                slot.Occupied = false;
+                slot.PendingRetire = false;
+                ++slot.Generation;
+                if (m_Diagnostics.ActiveMaterials > 1u) --m_Diagnostics.ActiveMaterials;
+                m_MaterialFreeList.push_back(item.Index);
+                m_MaterialHeapDirty = true;
+                ++m_Diagnostics.ReclaimedRetirements;
+            }
+        }
     }
 
     void RHIBindlessRegistry::Bind(nri::CommandBuffer* cmdBuffer, uint32_t setIndex) {
@@ -177,4 +724,10 @@ namespace Axle::RHI {
         RHIDescriptorPool::BindDescriptorSet(cmdBuffer, setIndex, m_DescriptorSet, nri::BindPoint::GRAPHICS);
     }
 
-}
+    void RHIBindlessRegistry::BindCompute(nri::CommandBuffer* cmdBuffer, uint32_t setIndex) {
+        if (!IsInitialized() || !cmdBuffer || !m_DescriptorSet) return;
+        m_Pool.Bind(cmdBuffer);
+        RHIDescriptorPool::BindDescriptorSet(cmdBuffer, setIndex, m_DescriptorSet, nri::BindPoint::COMPUTE);
+    }
+
+} // namespace Axle::RHI

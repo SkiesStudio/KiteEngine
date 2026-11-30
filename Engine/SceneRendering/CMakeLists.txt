@@ -88,6 +88,40 @@ string(REPLACE "#include \"GPUInstanceCommon.hlsli\"" "${AXLE_GPU_INSTANCE_COMMO
 string(REPLACE "\n" "\n)AXLEINDIRECTDRAW\"\nR\"AXLEINDIRECTDRAW(" AXLE_GPU_ARENA_INDIRECT_DRAW "${AXLE_GPU_ARENA_INDIRECT_DRAW}")
 configure_file(src/GPUArenaIndirectDrawSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/GPUArenaIndirectDrawSource.hpp" @ONLY)
 
+set(vis_buffer_raster_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/VisBufferRaster.hlsl")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${vis_buffer_raster_source}" "${gpu_instance_common}")
+file(READ "${vis_buffer_raster_source}" AXLE_VIS_BUFFER_RASTER_SOURCE)
+string(REPLACE "#include \"GPUInstanceCommon.hlsli\"" "${AXLE_GPU_INSTANCE_COMMON}" AXLE_VIS_BUFFER_RASTER_SOURCE "${AXLE_VIS_BUFFER_RASTER_SOURCE}")
+string(REPLACE "\n" "\n)AXLE_VIS_RAS\"\nR\"AXLE_VIS_RAS(" AXLE_VIS_BUFFER_RASTER_SOURCE "${AXLE_VIS_BUFFER_RASTER_SOURCE}")
+configure_file(src/VisBufferRasterSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/VisBufferRasterSource.hpp" @ONLY)
+
+set(vis_buffer_resolve_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/VisBufferResolve.hlsl")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${vis_buffer_resolve_source}"
+    "${gpu_instance_common}"
+    "${native_occlusion}"
+    "${native_froxel_fog}"
+    "${native_clustered_lighting_common}"
+    "${native_local_shadow}"
+    "${native_reflection_common}"
+    "${native_ddgi_common}"
+    "${native_forward_common}"
+    "${native_procedural_checker}"
+    "${native_surface_lighting}")
+file(READ "${vis_buffer_resolve_source}" AXLE_VIS_BUFFER_RESOLVE_SOURCE)
+string(REPLACE "#include \"GPUInstanceCommon.hlsli\"" "${AXLE_GPU_INSTANCE_COMMON}" AXLE_VIS_BUFFER_RESOLVE_SOURCE "${AXLE_VIS_BUFFER_RESOLVE_SOURCE}")
+string(REPLACE "#include \"Occlusion.hlsli\"" "${AXLE_NATIVE_OCCLUSION}" AXLE_VIS_BUFFER_RESOLVE_SOURCE "${AXLE_VIS_BUFFER_RESOLVE_SOURCE}")
+string(REPLACE "#include \"FroxelFogCommon.hlsli\"" "${AXLE_NATIVE_FROXEL}" AXLE_VIS_BUFFER_RESOLVE_SOURCE "${AXLE_VIS_BUFFER_RESOLVE_SOURCE}")
+string(REPLACE "#include \"ClusteredLightingCommon.hlsli\"" "${AXLE_NATIVE_CLUSTERED_LIGHTING_COMMON}" AXLE_VIS_BUFFER_RESOLVE_SOURCE "${AXLE_VIS_BUFFER_RESOLVE_SOURCE}")
+string(REPLACE "#include \"LocalShadows.hlsli\"" "${AXLE_NATIVE_LOCAL_SHADOW}" AXLE_VIS_BUFFER_RESOLVE_SOURCE "${AXLE_VIS_BUFFER_RESOLVE_SOURCE}")
+string(REPLACE "#include \"ReflectionProbeCommon.hlsli\"" "${AXLE_NATIVE_REFLECTION}" AXLE_VIS_BUFFER_RESOLVE_SOURCE "${AXLE_VIS_BUFFER_RESOLVE_SOURCE}")
+string(REPLACE "#include \"DDGICommon.hlsli\"" "${AXLE_NATIVE_DDGI}" AXLE_VIS_BUFFER_RESOLVE_SOURCE "${AXLE_VIS_BUFFER_RESOLVE_SOURCE}")
+string(REPLACE "#include \"PBRCommon.hlsli\"" "${AXLE_NATIVE_FORWARD_COMMON}" AXLE_VIS_BUFFER_RESOLVE_SOURCE "${AXLE_VIS_BUFFER_RESOLVE_SOURCE}")
+string(REPLACE "#include \"ProceduralChecker.hlsli\"" "${AXLE_NATIVE_PROCEDURAL_CHECKER}" AXLE_VIS_BUFFER_RESOLVE_SOURCE "${AXLE_VIS_BUFFER_RESOLVE_SOURCE}")
+string(REPLACE "#include \"SurfaceLightingCommon.hlsli\"" "${AXLE_NATIVE_SURFACE_LIGHTING}" AXLE_VIS_BUFFER_RESOLVE_SOURCE "${AXLE_VIS_BUFFER_RESOLVE_SOURCE}")
+string(REPLACE "\n" "\n)AXLE_VIS_RES\"\nR\"AXLE_VIS_RES(" AXLE_VIS_BUFFER_RESOLVE_SOURCE "${AXLE_VIS_BUFFER_RESOLVE_SOURCE}")
+configure_file(src/VisBufferResolveSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/VisBufferResolveSource.hpp" @ONLY)
+
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${vfx_uber_source}" "${vfx_pull_common}")
 file(READ "${vfx_uber_source}" AXLE_NATIVE_VFX)
 string(REPLACE "#include \"VFXVertexPullCommon.hlsli\"" "${AXLE_NATIVE_VFX_PULL_COMMON}" AXLE_NATIVE_VFX "${AXLE_NATIVE_VFX}")
@@ -143,6 +177,7 @@ add_library(AxleSceneRendering STATIC
     src/GPUIndirectCuller.cpp
     src/GPUClusterCuller.cpp
     src/ClusterLightCuller.cpp
+    src/VisibilityBufferPass.cpp
     src/VFXMaterialBinding.cpp
     src/VFXRenderPlanner.cpp
     src/VFXCompileQueue.cpp
