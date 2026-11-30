@@ -742,7 +742,7 @@ namespace Axle {
     }
 
     bool UnifiedGeometryArena::UploadOptionalInternal(const ArenaGeometryHandle& fallbackHandle,
-                                                      const StaticMeshletData& meshlets,
+                                                      const StaticMeshletData* meshlets,
                                                       const void* hierarchyData,
                                                       uint64_t hierarchyBytes,
                                                       RHI::RHICommandBuffer* activeCmd,
@@ -752,29 +752,38 @@ namespace Axle {
                                                       GeometryAdmissionStatus& outFailStatus,
                                                       std::string& outFailReason) {
         outStagingBytes = 0ull;
-        std::string valErr;
-        if (!StaticMeshletBuilder::Validate(meshlets, nullptr, &valErr)) {
-            outFailStatus = GeometryAdmissionStatus::FallbackOnlyMeshletInvalid;
-            outFailReason = "Meshlet data failed validation: " + valErr;
-            return false;
-        }
-        if (meshlets.SourceVertexCount > fallbackHandle.VertexCount) {
-            outFailStatus = GeometryAdmissionStatus::FallbackOnlyMeshletInvalid;
-            outFailReason = "Meshlet source vertex count exceeds resident fallback vertex count.";
+        const bool hasMeshletsInput = (meshlets != nullptr && !meshlets->Empty());
+        const bool hasHierarchyInput = (hierarchyData != nullptr && hierarchyBytes > 0ull);
+        if (!hasMeshletsInput && !hasHierarchyInput) {
+            outFailStatus = GeometryAdmissionStatus::FallbackOnlyNoMeshletsProvided;
+            outFailReason = "No optional meshlet or hierarchy payload supplied.";
             return false;
         }
 
         std::vector<uint32_t> expandedIndices;
-        meshlets.BuildExpandedIndices(expandedIndices);
-        if (expandedIndices.empty()) {
-            outFailStatus = GeometryAdmissionStatus::FallbackOnlyMeshletInvalid;
-            outFailReason = "Meshlet expanded index array is empty.";
-            return false;
+        if (hasMeshletsInput) {
+            std::string valErr;
+            if (!StaticMeshletBuilder::Validate(*meshlets, nullptr, &valErr)) {
+                outFailStatus = GeometryAdmissionStatus::FallbackOnlyMeshletInvalid;
+                outFailReason = "Meshlet data failed validation: " + valErr;
+                return false;
+            }
+            if (meshlets->SourceVertexCount > fallbackHandle.VertexCount) {
+                outFailStatus = GeometryAdmissionStatus::FallbackOnlyMeshletInvalid;
+                outFailReason = "Meshlet source vertex count exceeds resident fallback vertex count.";
+                return false;
+            }
+            meshlets->BuildExpandedIndices(expandedIndices);
+            if (expandedIndices.empty()) {
+                outFailStatus = GeometryAdmissionStatus::FallbackOnlyMeshletInvalid;
+                outFailReason = "Meshlet expanded index array is empty.";
+                return false;
+            }
         }
 
-        const uint64_t descBytes = static_cast<uint64_t>(meshlets.Meshlets.size()) * sizeof(GPUMeshletDescriptor);
-        const uint64_t idxBytes = static_cast<uint64_t>(expandedIndices.size()) * sizeof(uint32_t);
-        const uint64_t hierBytes = (hierarchyData && hierarchyBytes > 0ull) ? hierarchyBytes : 0ull;
+        const uint64_t descBytes = hasMeshletsInput ? (static_cast<uint64_t>(meshlets->Meshlets.size()) * sizeof(GPUMeshletDescriptor)) : 0ull;
+        const uint64_t idxBytes = hasMeshletsInput ? (static_cast<uint64_t>(expandedIndices.size()) * sizeof(uint32_t)) : 0ull;
+        const uint64_t hierBytes = hasHierarchyInput ? hierarchyBytes : 0ull;
 
         const uint64_t descAligned = AlignUp64(descBytes);
         const uint64_t idxAligned = AlignUp64(idxBytes);
@@ -800,78 +809,78 @@ namespace Axle {
         if (!CheckStagingBudget(optStagingAligned)) {
             ++m_BudgetRejectionCount;
             outFailStatus = GeometryAdmissionStatus::FallbackOnlyStagingBudgetExceeded;
-            outFailReason = "Staging memory domain budget exceeded for optional meshlet upload; using indexed fallback.";
+            outFailReason = "Staging memory domain budget exceeded for optional meshlet/hierarchy upload; using indexed fallback.";
             m_LastDiagnostic = "UNIFIED_ARENA_STAGING_BUDGET_EXCEEDED: " + outFailReason;
             return false;
         }
         if (simulateFailure) {
             ++m_FailedUploadCount;
             outFailStatus = GeometryAdmissionStatus::FallbackOnlyUploadFailed;
-            outFailReason = "Optional meshlet upload failed (simulated failure); retained indexed fallback.";
+            outFailReason = "Optional meshlet/hierarchy upload failed (simulated failure); retained indexed fallback.";
             m_LastDiagnostic = "UNIFIED_ARENA_OPTIONAL_UPLOAD_FAILED: " + outFailReason;
             return false;
         }
 
         uint64_t descOff = 0ull, idxOff = 0ull, hierOff = 0ull;
-        if (!AllocateRange(descAligned, MemoryDomain::Meshlet, descOff, activeCmd)) {
+        if (descAligned > 0ull && !AllocateRange(descAligned, MemoryDomain::Meshlet, descOff, activeCmd)) {
             ++m_BudgetRejectionCount;
             outFailStatus = GeometryAdmissionStatus::FallbackOnlyMeshletBudgetExceeded;
             outFailReason = "Failed allocating meshlet descriptor range.";
             return false;
         }
-        if (!AllocateRange(idxAligned, MemoryDomain::Meshlet, idxOff, activeCmd)) {
-            RollbackRange(descOff, descAligned, MemoryDomain::Meshlet);
+        if (idxAligned > 0ull && !AllocateRange(idxAligned, MemoryDomain::Meshlet, idxOff, activeCmd)) {
+            if (descAligned > 0ull) RollbackRange(descOff, descAligned, MemoryDomain::Meshlet);
             ++m_BudgetRejectionCount;
             outFailStatus = GeometryAdmissionStatus::FallbackOnlyMeshletBudgetExceeded;
             outFailReason = "Failed allocating meshlet expanded index range.";
             return false;
         }
         if (hierAligned > 0ull && !AllocateRange(hierAligned, MemoryDomain::Hierarchy, hierOff, activeCmd)) {
-            RollbackRange(descOff, descAligned, MemoryDomain::Meshlet);
-            RollbackRange(idxOff, idxAligned, MemoryDomain::Meshlet);
+            if (descAligned > 0ull) RollbackRange(descOff, descAligned, MemoryDomain::Meshlet);
+            if (idxAligned > 0ull) RollbackRange(idxOff, idxAligned, MemoryDomain::Meshlet);
             ++m_BudgetRejectionCount;
             outFailStatus = GeometryAdmissionStatus::FallbackOnlyOptionalBudgetExceeded;
             outFailReason = "Failed allocating hierarchy payload range.";
             return false;
         }
 
-        const uint32_t expBaseIndex = static_cast<uint32_t>(idxOff / sizeof(uint32_t));
         std::vector<GPUMeshletDescriptor> gpuDescs;
-        gpuDescs.reserve(meshlets.Meshlets.size());
-        for (const auto& m : meshlets.Meshlets) {
-            GPUMeshletDescriptor gd{};
-            gd.BoundingSphere = glm::vec4(m.BoundingSphereCenter, m.BoundingSphereRadius);
-            gd.ConeApexAndCutoff = glm::vec4(m.ConeApex, m.ConeCutoff);
-            const uint32_t gpuFlags = ((m.Flags & kStaticMeshletFlagConeCullable) != 0u) ? kGPUMeshletFlagConeCullable : 0u;
-            float flagFloat = 0.0f;
-            std::memcpy(&flagFloat, &gpuFlags, sizeof(flagFloat));
-            gd.ConeAxisAndFlags = glm::vec4(m.ConeAxis, flagFloat);
-            gd.IndexRangeAndMeta = glm::uvec4(
-                expBaseIndex + m.TriangleOffset,
-                m.TriangleCount * 3u,
-                static_cast<uint32_t>(fallbackHandle.BaseVertex),
-                m.MaterialSlot);
-            gpuDescs.push_back(gd);
+        if (hasMeshletsInput) {
+            const uint32_t expBaseIndex = static_cast<uint32_t>(idxOff / sizeof(uint32_t));
+            gpuDescs.reserve(meshlets->Meshlets.size());
+            for (const auto& m : meshlets->Meshlets) {
+                GPUMeshletDescriptor gd{};
+                gd.BoundingSphere = glm::vec4(m.BoundingSphereCenter, m.BoundingSphereRadius);
+                gd.ConeApexAndCutoff = glm::vec4(m.ConeApex, m.ConeCutoff);
+                const uint32_t gpuFlags = ((m.Flags & kStaticMeshletFlagConeCullable) != 0u) ? kGPUMeshletFlagConeCullable : 0u;
+                float flagFloat = 0.0f;
+                std::memcpy(&flagFloat, &gpuFlags, sizeof(flagFloat));
+                gd.ConeAxisAndFlags = glm::vec4(m.ConeAxis, flagFloat);
+                gd.IndexRangeAndMeta = glm::uvec4(
+                    expBaseIndex + m.TriangleOffset,
+                    m.TriangleCount * 3u,
+                    static_cast<uint32_t>(fallbackHandle.BaseVertex),
+                    m.MaterialSlot);
+                gpuDescs.push_back(gd);
+            }
         }
 
         const size_t stagingCountBefore = m_StagingAllocations.size();
         auto rollbackAll = [&]() {
             m_StagingAllocations.resize(stagingCountBefore);
-            RollbackRange(descOff, descAligned, MemoryDomain::Meshlet);
-            RollbackRange(idxOff, idxAligned, MemoryDomain::Meshlet);
+            if (descAligned > 0ull) RollbackRange(descOff, descAligned, MemoryDomain::Meshlet);
+            if (idxAligned > 0ull) RollbackRange(idxOff, idxAligned, MemoryDomain::Meshlet);
             if (hierAligned > 0ull) RollbackRange(hierOff, hierAligned, MemoryDomain::Hierarchy);
         };
 
-        RHI::RHIBuffer* stDesc = AcquireStagingBuffer(descBytes, gpuDescs.data(), true, {});
-        RHI::RHIBuffer* stIdx = stDesc ? AcquireStagingBuffer(idxBytes, expandedIndices.data(), true, {}) : nullptr;
-        RHI::RHIBuffer* stHier = (stIdx && hierBytes > 0ull)
-            ? AcquireStagingBuffer(hierBytes, hierarchyData, true, {})
-            : nullptr;
-        if (!stDesc || !stIdx || (hierBytes > 0ull && !stHier)) {
+        RHI::RHIBuffer* stDesc = descBytes > 0ull ? AcquireStagingBuffer(descBytes, gpuDescs.data(), true, {}) : nullptr;
+        RHI::RHIBuffer* stIdx = (idxBytes > 0ull && (!hasMeshletsInput || stDesc)) ? AcquireStagingBuffer(idxBytes, expandedIndices.data(), true, {}) : nullptr;
+        RHI::RHIBuffer* stHier = (hierBytes > 0ull && (!hasMeshletsInput || stIdx)) ? AcquireStagingBuffer(hierBytes, hierarchyData, true, {}) : nullptr;
+        if ((descBytes > 0ull && !stDesc) || (idxBytes > 0ull && !stIdx) || (hierBytes > 0ull && !stHier)) {
             rollbackAll();
             ++m_BudgetRejectionCount;
             outFailStatus = GeometryAdmissionStatus::FallbackOnlyStagingBudgetExceeded;
-            outFailReason = "Failed acquiring staging buffers within StagingBudgetBytes for optional meshlets.";
+            outFailReason = "Failed acquiring staging buffers within StagingBudgetBytes for optional products.";
             return false;
         }
 
@@ -881,15 +890,19 @@ namespace Axle {
             rollbackAll();
             ++m_FailedUploadCount;
             outFailStatus = GeometryAdmissionStatus::FallbackOnlyUploadFailed;
-            outFailReason = "Failed beginning command buffer for optional meshlets.";
+            outFailReason = "Failed beginning command buffer for optional products.";
             return false;
         }
 
         cmd->KeepAlive(m_Buffer.AcquireLease());
-        cmd->KeepAlive(stDesc->AcquireLease());
-        cmd->KeepAlive(stIdx->AcquireLease());
-        cmd->CopyBuffer(*m_Buffer.GetNative(), descOff, *stDesc->GetNative(), 0ull, descBytes);
-        cmd->CopyBuffer(*m_Buffer.GetNative(), idxOff, *stIdx->GetNative(), 0ull, idxBytes);
+        if (stDesc) {
+            cmd->KeepAlive(stDesc->AcquireLease());
+            cmd->CopyBuffer(*m_Buffer.GetNative(), descOff, *stDesc->GetNative(), 0ull, descBytes);
+        }
+        if (stIdx) {
+            cmd->KeepAlive(stIdx->AcquireLease());
+            cmd->CopyBuffer(*m_Buffer.GetNative(), idxOff, *stIdx->GetNative(), 0ull, idxBytes);
+        }
         if (stHier) {
             cmd->KeepAlive(stHier->AcquireLease());
             cmd->CopyBuffer(*m_Buffer.GetNative(), hierOff, *stHier->GetNative(), 0ull, hierBytes);
@@ -899,7 +912,7 @@ namespace Axle {
             rollbackAll();
             ++m_FailedUploadCount;
             outFailStatus = GeometryAdmissionStatus::FallbackOnlyUploadFailed;
-            outFailReason = "Immediate GPU submission failed during optional meshlet upload.";
+            outFailReason = "Immediate GPU submission failed during optional product upload.";
             return false;
         }
 
@@ -909,11 +922,14 @@ namespace Axle {
         inOutHandle.MeshletIndexByteSize = idxBytes;
         inOutHandle.HierarchyByteOffset = hierOff;
         inOutHandle.HierarchyByteSize = hierBytes;
-        inOutHandle.MeshletCount = static_cast<uint32_t>(meshlets.Meshlets.size());
-        inOutHandle.MeshletExpandedIndexCount = static_cast<uint32_t>(expandedIndices.size());
-        inOutHandle.HasMeshlets = true;
+        inOutHandle.MeshletCount = hasMeshletsInput ? static_cast<uint32_t>(meshlets->Meshlets.size()) : 0u;
+        inOutHandle.MeshletExpandedIndexCount = hasMeshletsInput ? static_cast<uint32_t>(expandedIndices.size()) : 0u;
+        inOutHandle.HasMeshlets = hasMeshletsInput;
+        inOutHandle.HasHierarchy = hasHierarchyInput;
 
-        outStagingBytes = stDesc->GetSize() + stIdx->GetSize() + (stHier ? stHier->GetSize() : 0ull);
+        outStagingBytes = (stDesc ? stDesc->GetSize() : 0ull) +
+                          (stIdx ? stIdx->GetSize() : 0ull) +
+                          (stHier ? stHier->GetSize() : 0ull);
         return true;
     }
 
@@ -964,7 +980,7 @@ namespace Axle {
 
         if (sameFallbackGen) {
             activeHandle = activeIt->second.Handle;
-            if (activeHandle.HasMeshlets) {
+            if (activeHandle.HasMeshlets || activeHandle.HasHierarchy) {
                 RetireHandleBlocks(activeHandle, request.PreviousInFlightToken, false, true);
                 activeHandle.MeshletDescByteOffset = 0ull;
                 activeHandle.MeshletDescByteSize = 0ull;
@@ -975,6 +991,7 @@ namespace Axle {
                 activeHandle.MeshletCount = 0u;
                 activeHandle.MeshletExpandedIndexCount = 0u;
                 activeHandle.HasMeshlets = false;
+                activeHandle.HasHierarchy = false;
             }
         } else {
             GeometryAdmissionStatus fbFailStatus = GeometryAdmissionStatus::RejectedUploadFailed;
@@ -993,6 +1010,7 @@ namespace Axle {
                     const auto& prevH = activeIt->second.Handle;
                     report.FallbackResident = true;
                     report.MeshletsResident = prevH.HasMeshlets;
+                    report.HierarchyResident = prevH.HasHierarchy;
                     report.RetainedPreviousGeneration = true;
                     report.ActiveGeometryGeneration = prevH.GeometryGeneration;
                     report.FallbackBytes = AlignUp64(prevH.VertexByteSize) + AlignUp64(prevH.IndexByteSize) + AlignUp64(prevH.LODRecordByteSize);
@@ -1015,11 +1033,13 @@ namespace Axle {
         }
 
         uint64_t optStaging = 0ull;
-        if (request.OptionalMeshlets && !request.OptionalMeshlets->Empty()) {
+        const bool hasValidMeshletReq = (request.OptionalMeshlets && !request.OptionalMeshlets->Empty());
+        const bool hasHierReq = (request.OptionalHierarchyData != nullptr && request.OptionalHierarchyBytes > 0ull);
+        if (hasValidMeshletReq || hasHierReq) {
             GeometryAdmissionStatus optFailStatus = GeometryAdmissionStatus::FallbackOnlyUploadFailed;
             std::string optFailReason;
             if (UploadOptionalInternal(activeHandle,
-                                       *request.OptionalMeshlets,
+                                       hasValidMeshletReq ? request.OptionalMeshlets : nullptr,
                                        request.OptionalHierarchyData,
                                        request.OptionalHierarchyBytes,
                                        activeCmd,
@@ -1029,7 +1049,9 @@ namespace Axle {
                                        optFailStatus,
                                        optFailReason)) {
                 report.Status = GeometryAdmissionStatus::AdmittedFallbackAndMeshlets;
-                report.Reason = "Admitted indexed fallback and flat meshlet product.";
+                report.Reason = activeHandle.HasHierarchy
+                    ? "Admitted indexed fallback, flat meshlets, and cluster DAG hierarchy."
+                    : "Admitted indexed fallback and flat meshlet product.";
             } else {
                 report.Status = optFailStatus;
                 report.Reason = optFailReason;
@@ -1045,6 +1067,7 @@ namespace Axle {
         report.AcceptedNewGeneration = true;
         report.FallbackResident = true;
         report.MeshletsResident = activeHandle.HasMeshlets;
+        report.HierarchyResident = activeHandle.HasHierarchy;
         report.RetainedPreviousGeneration = false;
         report.ActiveGeometryGeneration = activeHandle.GeometryGeneration;
         report.FallbackBytes = AlignUp64(activeHandle.VertexByteSize) + AlignUp64(activeHandle.IndexByteSize) + AlignUp64(activeHandle.LODRecordByteSize);

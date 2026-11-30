@@ -15,6 +15,7 @@ add_library(AxleAsset STATIC
     src/TerrainAsset.cpp
     src/StaticMeshLODBuilder.cpp
     src/StaticMeshletBuilder.cpp
+    src/StaticClusterDAGBuilder.cpp
     ${CMAKE_SOURCE_DIR}/ThirdParty/ufbx/ufbx.c
 )
 add_library(Axle::Asset ALIAS AxleAsset)

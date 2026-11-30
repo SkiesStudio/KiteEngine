@@ -318,7 +318,7 @@ namespace Axle {
                     data.ClusterAndReserved = glm::uvec4(
                         geo.HasMeshlets ? geo.MeshletCount : 0u,
                         geo.HierarchyByteSize > 0ull ? static_cast<uint32_t>(geo.HierarchyByteOffset) : 0u,
-                        0u,
+                        geo.HierarchyByteSize > 0ull ? static_cast<uint32_t>(geo.HierarchyByteSize) : 0u,
                         0u);
                     const auto& slices = meshInst.NativeView->GetLODSlices();
                     const uint32_t slice0IdxCount = !slices.empty() ? slices[0].IndexCount : geo.IndexCount;
@@ -332,6 +332,9 @@ namespace Axle {
                     flags |= kGPUInstanceFlagArenaResident;
                     if (geo.HasMeshlets) {
                         flags |= kGPUInstanceFlagHasMeshlets;
+                    }
+                    if (geo.HierarchyByteSize > 0ull) {
+                        flags |= kGPUInstanceFlagHasClusterDAG;
                     }
                     if (!meshInst.Material.UseCustomShader &&
                         surf != SurfaceType::Transparent &&

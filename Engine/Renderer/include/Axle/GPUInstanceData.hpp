@@ -16,6 +16,7 @@ namespace Axle {
     inline constexpr uint32_t kGPUInstanceFlagCutout           = 1u << 6;
     inline constexpr uint32_t kGPUInstanceFlagForceLOD0        = 1u << 7;
     inline constexpr uint32_t kGPUInstanceFlagArenaResident    = 1u << 8;
+    inline constexpr uint32_t kGPUInstanceFlagHasClusterDAG    = 1u << 9;
 
     inline constexpr uint32_t kGPUPipelineBucketOpaqueCullNone  = 0u;
     inline constexpr uint32_t kGPUPipelineBucketOpaqueCullBack  = 1u;
@@ -46,7 +47,7 @@ namespace Axle {
         glm::uvec4 ArenaOffsets{ 0u };            // x = VertexByteOffset, y = IndexByteOffset, z = MeshletByteOffset, w = GeometryLODDescOffset
         glm::uvec4 MaterialAndFlags{ 0u };        // x = MaterialIndex, y = PackedLODSurfaceCull, z = VisibilityFlags, w = PipelineBucketKey
         glm::uvec4 PrimaryGeometryAndMatGen{ 0u }; // x = LOD0BaseIndex, y = LOD0IndexCount, z = asuint(LOD0BaseVertex), w = MaterialGeneration
-        glm::uvec4 ClusterAndReserved{ 0u };      // x = MeshletCount, y = ClusterDAGRootOffset, z = Reserved0, w = Reserved1
+        glm::uvec4 ClusterAndReserved{ 0u };      // x = MeshletCount, y = ClusterDAGRootOffset, z = ClusterDAGByteSize, w = Reserved1
     };
 
     static_assert(sizeof(GPUInstanceData) == 256, "GPUInstanceData must be 256 bytes");

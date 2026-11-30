@@ -7,6 +7,7 @@
 #include <Axle/RHI/RHIBuffer.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
 #include <Axle/RHI/RHIDescriptorRing.hpp>
+#include <Axle/RHI/RHIIndirectCommandBatch.hpp>
 #include <Axle/RHI/RHIMaterial.hpp>
 #include <Axle/RHI/RHIPipeline.hpp>
 #include <Axle/RHI/RHISampler.hpp>
@@ -106,6 +107,12 @@ namespace Axle {
                              std::span<const VisDrawRecord> records,
                              const RHI::RHIBuffer* instancesBuffer);
 
+        /// Zero-readback indirect preparation binding GPU-selected `VisDrawRecord` buffer directly in `space8`.
+        bool PrepareIndirectDrawData(const glm::mat4& viewProjection,
+                                     const glm::vec3& cameraPos,
+                                     const RHI::RHIBuffer* instancesBuffer,
+                                     const RHI::RHIBuffer* gpuDrawRecordsBuffer);
+
         nri::Pipeline* GetOrCreateRasterPipeline(nri::Format depthFormat,
                                                  CullMode cullMode,
                                                  bool reverseWinding,
@@ -129,6 +136,35 @@ namespace Axle {
                                std::span<const VisRasterDrawItem> draws,
                                uint32_t viewportWidth,
                                uint32_t viewportHeight);
+
+        bool DeclareIndirectRasterPass(RenderGraph& graph,
+                                       std::string_view passName,
+                                       const RHI::RHITexture& visBuffer,
+                                       const RHI::RHITexture& sceneDepth,
+                                       const RHI::RHIBuffer& geometryArena,
+                                       const RHI::RHIBuffer& instancesBuffer,
+                                       const RHI::RHIBuffer& gpuDrawRecordsBuffer,
+                                       const RHI::RHIIndirectCommandBatch& indirectBatch,
+                                       uint32_t batchSlot,
+                                       bool clearTargets = true) const;
+
+        bool DeclareIndirectRasterReads(RenderGraph& graph,
+                                        std::string_view passName,
+                                        const RHI::RHIBuffer& geometryArena,
+                                        const RHI::RHIBuffer& instancesBuffer,
+                                        const RHI::RHIBuffer& gpuDrawRecordsBuffer,
+                                        const RHI::RHIIndirectCommandBatch& indirectBatch,
+                                        uint32_t batchSlot) const;
+
+        bool RecordIndirectRaster(RHI::RHICommandBuffer& commands,
+                                  nri::Format depthFormat,
+                                  const RHI::RHIIndirectCommandBatch& indirectBatch,
+                                  uint32_t batchSlot,
+                                  uint32_t viewportWidth,
+                                  uint32_t viewportHeight,
+                                  CullMode cullMode = CullMode::Back,
+                                  bool reverseWinding = false,
+                                  uint32_t drawCapOverride = 0u);
 
         bool DeclareResolvePass(RenderGraph& graph,
                                 std::string_view passName,
@@ -213,8 +249,9 @@ namespace Axle {
         RHI::RHITexture m_FallbackUIntUAV;
         RHI::RHITexture m_FallbackDepthSRV;
         RHI::BindlessTierBudget m_Space9Budget{};
-        // Cached instance SRV per raster prepare
+        // Cached instance/draw-record leases per raster prepare
         RHI::RHIResourceLease m_ActiveInstancesLease;
+        RHI::RHIResourceLease m_ActiveDrawRecordsLease;
         nri::Descriptor* m_ActiveInstancesSRV = nullptr;
     };
 

@@ -11,6 +11,7 @@
 #define AXLE_GPU_INSTANCE_FLAG_CUTOUT             64u
 #define AXLE_GPU_INSTANCE_FLAG_FORCE_LOD0         128u
 #define AXLE_GPU_INSTANCE_FLAG_ARENA_RESIDENT     256u
+#define AXLE_GPU_INSTANCE_FLAG_HAS_CLUSTER_DAG    512u
 
 #define AXLE_GPU_PIPELINE_BUCKET_OPAQUE_CULL_NONE  0u
 #define AXLE_GPU_PIPELINE_BUCKET_OPAQUE_CULL_BACK  1u
@@ -40,7 +41,7 @@ struct GPUInstanceData {
     uint4 ArenaOffsets;             // x=VertexByteOffset, y=IndexByteOffset, z=MeshletByteOffset, w=GeometryLODDescOffset
     uint4 MaterialAndFlags;         // x=MaterialIndex, y=PackedLODSurfaceCull, z=VisibilityFlags, w=PipelineBucketKey
     uint4 PrimaryGeometryAndMatGen; // x=LOD0BaseIndex, y=LOD0IndexCount, z=asuint(LOD0BaseVertex), w=MaterialGeneration
-    uint4 ClusterAndReserved;       // x=MeshletCount, y=ClusterDAGRootOffset, z=Reserved0, w=Reserved1
+    uint4 ClusterAndReserved;       // x=MeshletCount, y=ClusterDAGRootOffset, z=ClusterDAGByteSize, w=Reserved1
 };
 
 #define AXLE_GPU_MESHLET_FLAG_CONE_CULLABLE 1u

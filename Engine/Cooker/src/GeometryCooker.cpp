@@ -27,11 +27,15 @@ namespace Axle {
                                                              const StaticMeshLODProfile& lodProfile,
                                                              bool generateLODs,
                                                              const StaticMeshletProfile& meshletProfile,
-                                                             bool generateMeshlets) {
+                                                             bool generateMeshlets,
+                                                             const StaticClusterDAGProfile& clusterDAGProfile,
+                                                             bool generateClusterDAG) {
         SHA256Hasher depsHasher;
-        depsHasher.Update("AXLE_STATIC_GEOM_DEPS_V2");
+        depsHasher.Update("AXLE_STATIC_GEOM_DEPS_V3");
         depsHasher.Update(StaticMeshLODBuilder::ComputeProfileHash(lodProfile).Bytes.data(), 32u);
         depsHasher.Update(StaticMeshletBuilder::ComputeProfileHash(meshletProfile).Bytes.data(), 32u);
+        depsHasher.Update(StaticClusterDAGBuilder::ComputeProfileHash(clusterDAGProfile).Bytes.data(), 32u);
+        depsHasher.UpdateU32(generateClusterDAG ? 1u : 0u);
 
         DerivedProductKeyInput keyInput;
         keyInput.CanonicalAssetUUID = canonicalUUID;
@@ -39,9 +43,13 @@ namespace Axle {
         keyInput.SourceContentHash = sourceContentHash;
         keyInput.TransitiveDepsHash = depsHasher.Finalize();
         keyInput.CookProfileHash = cookProfileHash;
-        if (generateLODs && generateMeshlets) keyInput.ProducerTag = "MeshAxleBin_LODS_MSHL";
+        if (generateLODs && generateMeshlets && generateClusterDAG) keyInput.ProducerTag = "MeshAxleBin_LODS_MSHL_CDAG";
+        else if (generateLODs && generateMeshlets) keyInput.ProducerTag = "MeshAxleBin_LODS_MSHL";
+        else if (generateLODs && generateClusterDAG) keyInput.ProducerTag = "MeshAxleBin_LODS_CDAG";
         else if (generateLODs) keyInput.ProducerTag = "MeshAxleBin_LODS";
+        else if (generateMeshlets && generateClusterDAG) keyInput.ProducerTag = "MeshAxleBin_MSHL_CDAG";
         else if (generateMeshlets) keyInput.ProducerTag = "MeshAxleBin_MSHL";
+        else if (generateClusterDAG) keyInput.ProducerTag = "MeshAxleBin_CDAG";
         else keyInput.ProducerTag = "MeshAxleBin_BASE";
         keyInput.ProducerSchemaVersion =
             (AssetSerializer::AXLEBIN_BASE_SCHEMA_VERSION << 16u) |
@@ -69,6 +77,12 @@ namespace Axle {
             source, request.MeshletProfile, request.MaterialRanges, request.LockedVertexMask);
     }
 
+    StaticClusterDAGBuildResult GeometryCooker::BuildStaticClusterDAG(const AxleMeshSource& source,
+                                                                      const GeometryCookRequest& request) {
+        return StaticClusterDAGBuilder::Build(
+            source, request.ClusterDAGProfile, request.MaterialRanges, request.LockedVertexMask);
+    }
+
     bool GeometryCooker::CookStaticMeshBinary(const AxleMeshSource& source,
                                               const SHA256Digest& productKey,
                                               const GeometryCookRequest& request,
@@ -77,10 +91,13 @@ namespace Axle {
                                               std::string& outError,
                                               StaticMeshLODChain* outChain,
                                               bool generateMeshlets,
-                                              StaticMeshletData* outMeshlets) {
+                                              StaticMeshletData* outMeshlets,
+                                              bool generateClusterDAG,
+                                              StaticClusterDAGData* outClusterDAG) {
         if (!AssetSerializer::SerializeAxleBinaryWithDerived(
                 source, outBytes, productKey, request.LODProfile, generateLODs,
-                request.MeshletProfile, generateMeshlets, {}, outChain, outMeshlets)) {
+                request.MeshletProfile, generateMeshlets, {}, outChain, outMeshlets,
+                request.ClusterDAGProfile, generateClusterDAG, outClusterDAG)) {
             outError = "Failed serializing AXDC v3 static mesh binary for '" + source.Name + "'";
             return false;
         }

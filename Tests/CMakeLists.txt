@@ -2157,6 +2157,26 @@ foreach(backend dx12 vulkan)
     set_tests_properties(VisibilityBufferBindless_${backend} PROPERTIES LABELS "renderer;gpu;m23;${backend}" RUN_SERIAL TRUE TIMEOUT 180)
 endforeach()
 
+add_executable(AxleClusterDAGTests EXCLUDE_FROM_ALL src/Test_ClusterDAG.cpp)
+target_link_libraries(AxleClusterDAGTests PRIVATE
+    Axle::Cooker Axle::SceneRendering Axle::Scene Axle::Asset Axle::Renderer Axle::RHI Axle::Core)
+target_compile_definitions(AxleClusterDAGTests PRIVATE AXLE_SHADER_DIR="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders")
+if(WIN32)
+    add_custom_command(TARGET AxleClusterDAGTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleClusterDAGTests>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleClusterDAGTests>/dxil.dll")
+endif()
+if(MSVC)
+    target_compile_options(AxleClusterDAGTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleClusterDAGTests)
+add_test(NAME ClusterDAGCPU COMMAND $<TARGET_FILE:AxleClusterDAGTests> cpu)
+set_tests_properties(ClusterDAGCPU PROPERTIES LABELS "renderer;asset;cooker;cpu;m23" TIMEOUT 60)
+foreach(backend dx12 vulkan)
+    add_test(NAME ClusterDAG_${backend} COMMAND $<TARGET_FILE:AxleClusterDAGTests> ${backend})
+    set_tests_properties(ClusterDAG_${backend} PROPERTIES LABELS "renderer;gpu;m23;${backend}" RUN_SERIAL TRUE TIMEOUT 180)
+endforeach()
+
 add_executable(AxleM23HybridVisibilityIntegrationTests EXCLUDE_FROM_ALL src/Test_M23HybridVisibilityIntegration.cpp)
 target_link_libraries(AxleM23HybridVisibilityIntegrationTests PRIVATE
     Axle::SceneRendering Axle::Scene Axle::MaterialGraphCompiler Axle::Asset Axle::Renderer Axle::RHI Axle::Core)

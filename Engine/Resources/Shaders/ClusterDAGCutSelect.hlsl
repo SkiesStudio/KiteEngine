@@ -1,0 +1,460 @@
+#include "GPUInstanceCommon.hlsli"
+#include "ClusterDAGCommon.hlsli"
+
+cbuffer DAGCutConstantsCB : register(b0, space0) {
+    DAGCutConstants u_Cut;
+};
+
+RWStructuredBuffer<DrawIndexedCommand> g_OutIndirectArgs     : register(u0, space2);
+RWStructuredBuffer<uint>               g_OutIndirectCounts   : register(u1, space2);
+RWStructuredBuffer<uint>               g_OutDrawLookup       : register(u2, space2);
+RWStructuredBuffer<VisDrawRecord>      g_OutVisDrawRecords   : register(u3, space2);
+RWStructuredBuffer<GPUSelectedCluster> g_OutSelectedClusters : register(u4, space2);
+StructuredBuffer<DAGInstanceInput>     g_DAGInputs           : register(t5, space2);
+
+StructuredBuffer<GPUInstanceData>      g_Instances           : register(t0, space8);
+ByteAddressBuffer                      g_GeometryArena       : register(t1, space8);
+
+[numthreads(64, 1, 1)]
+void CSClear(uint3 tid : SV_DispatchThreadID) {
+    uint idx = tid.x;
+    if (idx < AXLE_CDAG_TELEMETRY_COUNT) {
+        g_OutIndirectCounts[idx] = 0u;
+    }
+    if (idx < u_Cut.Budgets.y) {
+        DrawIndexedCommand zeroCmd;
+        zeroCmd.indexNum = 0u;
+        zeroCmd.instanceNum = 0u;
+        zeroCmd.baseIndex = 0u;
+        zeroCmd.baseVertex = 0;
+        zeroCmd.baseInstance = 0u;
+        g_OutIndirectArgs[idx] = zeroCmd;
+        g_OutDrawLookup[idx] = 0u;
+    }
+}
+
+groupshared uint                gs_ActiveWords[AXLE_CDAG_ACTIVE_WORDS];
+groupshared uint                gs_WordPrefix[AXLE_CDAG_ACTIVE_WORDS];
+groupshared uint                gs_GroupEligibleWords[AXLE_CDAG_GROUP_WORDS];
+groupshared GPUClusterDAGHeader gs_Header;
+groupshared GPUInstanceData     gs_Inst;
+groupshared DAGInstanceInput    gs_Input;
+groupshared uint                gs_ValidHier;
+groupshared uint                gs_UseDiscreteFallback;
+groupshared uint                gs_ActiveCount;
+groupshared uint                gs_StepsUsed;
+groupshared uint                gs_GroupsRefined;
+groupshared uint                gs_HitTraversalBound;
+groupshared uint                gs_HitOutputBound;
+groupshared uint                gs_CoarserCut;
+groupshared uint                gs_ReservedBase;
+groupshared uint                gs_EmitMode; // 0=exhausted, 1=DAG, 2=DiscreteFallback
+groupshared uint                gs_LocalCap;
+groupshared int                 gs_BaseVertex;
+groupshared uint                gs_SelectedDiscreteLOD;
+
+bool TryReserveGlobalSlots(uint count, out uint outBase) {
+    outBase = 0u;
+    if (count == 0u) return false;
+    uint cur = 0u;
+    InterlockedAdd(g_OutIndirectCounts[0], 0u, cur);
+    [loop]
+    while (true) {
+        if (cur + count > u_Cut.Budgets.y) {
+            return false;
+        }
+        uint prev = 0u;
+        InterlockedCompareExchange(g_OutIndirectCounts[0], cur, cur + count, prev);
+        if (prev == cur) {
+            outBase = cur;
+            return true;
+        }
+        cur = prev;
+    }
+    return false;
+}
+
+uint SelectDiscreteLODLane0(GPUInstanceData inst) {
+    uint lodCount = clamp(inst.MaterialAndFlags.y & 0xFFu, 1u, 4u);
+    if ((inst.MaterialAndFlags.z & AXLE_GPU_INSTANCE_FLAG_FORCE_LOD0) != 0u || lodCount <= 1u) {
+        return 0u;
+    }
+    if (inst.ArenaOffsets.w + 64u > u_Cut.FlagsAndArena.y) {
+        return 0u;
+    }
+    float dist = max(length(inst.WorldBoundsSphere.xyz - u_Cut.CameraPosAndNear.xyz) - inst.WorldBoundsSphere.w,
+                     max(u_Cut.CameraPosAndNear.w, 1e-4));
+    float projScalePixels = u_Cut.ProjectionParams.x;
+    float errThresholdPx = u_Cut.ProjectionParams.y;
+    float axisScale = max(inst.LocalBoundsMinAndScale.w, 1e-6);
+    uint chosen = 0u;
+    for (uint l = 1u; l < lodCount; ++l) {
+        uint4 sl = AxleLoadGeometryLODSlice(g_GeometryArena, inst.ArenaOffsets.w, l);
+        if (sl.y == 0u) continue;
+        float signedErr = asfloat(sl.w);
+        float worldErr = (signedErr >= 0.0)
+            ? (signedErr * axisScale)
+            : (-signedErr * max(inst.WorldBoundsSphere.w, 0.0));
+        float projErr = (u_Cut.ProjectionParams.w > 0.5)
+            ? (worldErr * projScalePixels / dist)
+            : (worldErr * projScalePixels);
+        if (projErr <= errThresholdPx) {
+            chosen = l;
+        }
+    }
+    return chosen;
+}
+
+void ResetActiveToRootsLane0(uint hierOff, uint nodeCount, uint rootCount, uint rootListByteOffset) {
+    for (uint w = 0u; w < AXLE_CDAG_ACTIVE_WORDS; ++w) {
+        gs_ActiveWords[w] = 0u;
+    }
+    gs_ActiveCount = 0u;
+    for (uint r = 0u; r < rootCount; ++r) {
+        uint ni = g_GeometryArena.Load(hierOff + rootListByteOffset + r * 4u);
+        if (ni >= nodeCount) {
+            gs_UseDiscreteFallback = 1u;
+            InterlockedAdd(g_OutIndirectCounts[4], 1u);
+            return;
+        }
+        gs_ActiveWords[ni >> 5u] |= (1u << (ni & 31u));
+        gs_ActiveCount += 1u;
+    }
+}
+
+[numthreads(64, 1, 1)]
+void CSSelectCut(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
+    uint inputSlot = gid.x;
+    if (inputSlot >= u_Cut.Budgets.x) {
+        return;
+    }
+
+    gs_ActiveWords[gtid * 2u + 0u] = 0u;
+    gs_ActiveWords[gtid * 2u + 1u] = 0u;
+
+    if (gtid == 0u) {
+        InterlockedAdd(g_OutIndirectCounts[1], 1u);
+        gs_Input = g_DAGInputs[inputSlot];
+        gs_Inst = g_Instances[gs_Input.InstanceIndex];
+        gs_BaseVertex = asint(gs_Inst.ArenaOffsets.x >> 6u);
+
+        uint globalLocalCap = (u_Cut.Budgets.w > 0u)
+            ? min(u_Cut.Budgets.w, AXLE_CDAG_MAX_GPU_NODES)
+            : AXLE_CDAG_MAX_GPU_NODES;
+        gs_LocalCap = (gs_Input.MaxLocalClustersOverride > 0u)
+            ? min(gs_Input.MaxLocalClustersOverride, globalLocalCap)
+            : globalLocalCap;
+
+        uint hierOff = gs_Inst.ClusterAndReserved.y;
+        uint hierSize = gs_Inst.ClusterAndReserved.z;
+        bool hasHierFlag = (gs_Inst.MaterialAndFlags.z & AXLE_GPU_INSTANCE_FLAG_HAS_CLUSTER_DAG) != 0u;
+        bool forceDiscrete = (gs_Input.ForceDiscreteLOD != 0u);
+        bool validHier = false;
+        GPUClusterDAGHeader hdr;
+        hdr.Magic = 0u;
+        hdr.Version = 0u;
+        hdr.NodeCount = 0u;
+        hdr.GroupCount = 0u;
+        hdr.RootNodeCount = 0u;
+        hdr.LevelCount = 0u;
+        hdr.TotalIndexCount = 0u;
+        hdr.Flags = 0u;
+        hdr.GroupsByteOffset = 0u;
+        hdr.NodesByteOffset = 0u;
+        hdr.GroupMembersByteOffset = 0u;
+        hdr.RootListByteOffset = 0u;
+        hdr.IndicesByteOffset = 0u;
+        hdr.TotalBlobBytes = 0u;
+        hdr.GeometryHashLo = 0u;
+        hdr.GeometryHashHi = 0u;
+
+        if (!forceDiscrete && hasHierFlag && hierSize >= 192u &&
+            hierOff + hierSize <= u_Cut.FlagsAndArena.y) {
+            hdr = AxleLoadDAGHeader(g_GeometryArena, hierOff);
+            validHier =
+                (hdr.Magic == AXLE_CDAG_MAGIC) &&
+                (hdr.Version == AXLE_CDAG_VERSION) &&
+                (hdr.NodeCount >= 1u && hdr.NodeCount <= AXLE_CDAG_MAX_GPU_NODES) &&
+                (hdr.GroupCount <= AXLE_CDAG_MAX_GPU_GROUPS) &&
+                (hdr.RootNodeCount >= 1u && hdr.RootNodeCount <= hdr.NodeCount) &&
+                (hdr.LevelCount >= 1u && hdr.LevelCount <= AXLE_CDAG_MAX_LEVELS) &&
+                (hdr.TotalIndexCount > 0u) &&
+                (hdr.TotalBlobBytes <= hierSize) &&
+                (hdr.IndicesByteOffset + hdr.TotalIndexCount * 4u <= hdr.TotalBlobBytes);
+        }
+
+        gs_Header = hdr;
+        gs_ValidHier = validHier ? 1u : 0u;
+        gs_UseDiscreteFallback = (forceDiscrete || !validHier) ? 1u : 0u;
+        if (!validHier && !forceDiscrete) {
+            InterlockedAdd(g_OutIndirectCounts[4], 1u);
+        }
+
+        gs_ActiveCount = 0u;
+        gs_StepsUsed = 0u;
+        gs_GroupsRefined = 0u;
+        gs_HitTraversalBound = 0u;
+        gs_HitOutputBound = 0u;
+        gs_CoarserCut = 0u;
+        gs_ReservedBase = 0u;
+        gs_EmitMode = 0u;
+        gs_SelectedDiscreteLOD = 0u;
+
+        if (gs_UseDiscreteFallback == 0u) {
+            if (hdr.RootNodeCount > gs_LocalCap) {
+                gs_UseDiscreteFallback = 1u;
+            } else {
+                ResetActiveToRootsLane0(hierOff, hdr.NodeCount, hdr.RootNodeCount, hdr.RootListByteOffset);
+            }
+        }
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    if (gs_UseDiscreteFallback == 0u && gs_Header.LevelCount >= 2u && gs_Header.GroupCount > 0u) {
+        uint hierOff = gs_Inst.ClusterAndReserved.y;
+        int startLevel = int(gs_Header.LevelCount) - 2;
+        for (int level = startLevel; level >= 0; --level) {
+            gs_GroupEligibleWords[gtid] = 0u;
+            GroupMemoryBarrierWithGroupSync();
+
+            uint gStart = 0u;
+            uint gCount = 0u;
+            AxleLoadDAGLevelGroupRange(g_GeometryArena, hierOff, uint(level), gStart, gCount);
+
+            for (uint i = gtid; i < gCount; i += 64u) {
+                uint gIdx = gStart + i;
+                if (gIdx >= gs_Header.GroupCount) break;
+                GPUClusterDAGGroup grp = AxleLoadDAGGroup(g_GeometryArena, hierOff, gs_Header.GroupsByteOffset, gIdx);
+                if (grp.ParentCount == 0u || grp.ChildCount == 0u) continue;
+
+                bool allParentsActive = true;
+                for (uint p = 0u; p < grp.ParentCount; ++p) {
+                    uint pNode = g_GeometryArena.Load(
+                        hierOff + gs_Header.GroupMembersByteOffset + (grp.ParentOffset + p) * 4u);
+                    if (pNode >= gs_Header.NodeCount ||
+                        (gs_ActiveWords[pNode >> 5u] & (1u << (pNode & 31u))) == 0u) {
+                        allParentsActive = false;
+                        break;
+                    }
+                }
+                if (!allParentsActive) continue;
+
+                float projErr = AxleComputeDAGProjectedError(grp.BoundsSphere, grp.Error, gs_Inst, u_Cut);
+                if (projErr > u_Cut.ProjectionParams.y) {
+                    InterlockedOr(gs_GroupEligibleWords[gIdx >> 5u], (1u << (gIdx & 31u)));
+                }
+            }
+
+            GroupMemoryBarrierWithGroupSync();
+
+            if (gtid == 0u) {
+                for (uint i = 0u; i < gCount; ++i) {
+                    uint gIdx = gStart + i;
+                    if (gIdx >= gs_Header.GroupCount) break;
+                    if ((gs_GroupEligibleWords[gIdx >> 5u] & (1u << (gIdx & 31u))) == 0u) continue;
+
+                    GPUClusterDAGGroup grp = AxleLoadDAGGroup(g_GeometryArena, hierOff, gs_Header.GroupsByteOffset, gIdx);
+                    if (gs_StepsUsed >= u_Cut.Budgets.z) {
+                        gs_HitTraversalBound = 1u;
+                        gs_CoarserCut = 1u;
+                        break;
+                    }
+                    uint nextActive = gs_ActiveCount - grp.ParentCount + grp.ChildCount;
+                    if (nextActive > gs_LocalCap) {
+                        gs_HitOutputBound += 1u;
+                        gs_CoarserCut = 1u;
+                        continue;
+                    }
+
+                    for (uint p = 0u; p < grp.ParentCount; ++p) {
+                        uint pNode = g_GeometryArena.Load(
+                            hierOff + gs_Header.GroupMembersByteOffset + (grp.ParentOffset + p) * 4u);
+                        gs_ActiveWords[pNode >> 5u] &= ~(1u << (pNode & 31u));
+                    }
+                    for (uint c = 0u; c < grp.ChildCount; ++c) {
+                        uint cNode = g_GeometryArena.Load(
+                            hierOff + gs_Header.GroupMembersByteOffset + (grp.ChildOffset + c) * 4u);
+                        gs_ActiveWords[cNode >> 5u] |= (1u << (cNode & 31u));
+                    }
+                    gs_ActiveCount = nextActive;
+                    gs_StepsUsed += 1u;
+                    gs_GroupsRefined += 1u;
+                }
+            }
+
+            GroupMemoryBarrierWithGroupSync();
+            if (gs_HitTraversalBound != 0u) {
+                break;
+            }
+        }
+    }
+
+    if (gtid == 0u) {
+        if (gs_HitTraversalBound != 0u) {
+            InterlockedAdd(g_OutIndirectCounts[6], 1u);
+        }
+        if (gs_HitOutputBound > 0u) {
+            InterlockedAdd(g_OutIndirectCounts[7], gs_HitOutputBound);
+        }
+        if (gs_GroupsRefined > 0u) {
+            InterlockedAdd(g_OutIndirectCounts[9], gs_GroupsRefined);
+        }
+
+        if (gs_UseDiscreteFallback == 0u) {
+            uint baseSlot = 0u;
+            if (TryReserveGlobalSlots(gs_ActiveCount, baseSlot)) {
+                gs_ReservedBase = baseSlot;
+                gs_EmitMode = 1u;
+            } else {
+                InterlockedAdd(g_OutIndirectCounts[7], 1u);
+                if (TryReserveGlobalSlots(gs_Header.RootNodeCount, baseSlot)) {
+                    ResetActiveToRootsLane0(
+                        gs_Inst.ClusterAndReserved.y,
+                        gs_Header.NodeCount,
+                        gs_Header.RootNodeCount,
+                        gs_Header.RootListByteOffset);
+                    gs_CoarserCut = 1u;
+                    gs_ReservedBase = baseSlot;
+                    gs_EmitMode = 1u;
+                    InterlockedAdd(g_OutIndirectCounts[5], 1u);
+                } else {
+                    gs_UseDiscreteFallback = 1u;
+                }
+            }
+        }
+
+        if (gs_UseDiscreteFallback != 0u) {
+            uint baseSlot = 0u;
+            if (TryReserveGlobalSlots(1u, baseSlot)) {
+                gs_ReservedBase = baseSlot;
+                gs_EmitMode = 2u;
+                gs_SelectedDiscreteLOD = SelectDiscreteLODLane0(gs_Inst);
+                InterlockedAdd(g_OutIndirectCounts[3], 1u);
+            } else {
+                gs_EmitMode = 0u;
+                InterlockedAdd(g_OutIndirectCounts[8], 1u);
+            }
+        }
+
+        if (gs_EmitMode == 1u) {
+            InterlockedAdd(g_OutIndirectCounts[2], 1u);
+            InterlockedAdd(g_OutIndirectCounts[10], gs_ActiveCount);
+            uint running = 0u;
+            for (uint w = 0u; w < AXLE_CDAG_ACTIVE_WORDS; ++w) {
+                gs_WordPrefix[w] = running;
+                running += countbits(gs_ActiveWords[w]);
+            }
+        }
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    if (gs_EmitMode == 2u) {
+        if (gtid == 0u) {
+            uint4 sl = uint4(gs_Inst.PrimaryGeometryAndMatGen.x,
+                             gs_Inst.PrimaryGeometryAndMatGen.y,
+                             asuint(gs_BaseVertex),
+                             0u);
+            if (gs_Inst.ArenaOffsets.w + 64u <= u_Cut.FlagsAndArena.y) {
+                uint4 loaded = AxleLoadGeometryLODSlice(g_GeometryArena, gs_Inst.ArenaOffsets.w, gs_SelectedDiscreteLOD);
+                if (loaded.y > 0u) {
+                    sl = loaded;
+                }
+            }
+            uint slot = gs_ReservedBase;
+            int bv = asint(sl.z);
+            uint gen = AxlePackDAGGeometryGeneration(gs_Inst.IdentityAndGeneration.w, gs_SelectedDiscreteLOD, AXLE_CDAG_INVALID_INDEX);
+
+            DrawIndexedCommand cmd;
+            cmd.indexNum = sl.y;
+            cmd.instanceNum = 1u;
+            cmd.baseIndex = sl.x;
+            cmd.baseVertex = bv;
+            cmd.baseInstance = slot;
+            g_OutIndirectArgs[slot] = cmd;
+            g_OutDrawLookup[slot] = slot;
+
+            VisDrawRecord vr;
+            vr.InstanceIndex = gs_Input.InstanceIndex;
+            vr.ClusterIndex = AXLE_CDAG_INVALID_INDEX;
+            vr.BaseIndex = sl.x;
+            vr.BaseVertex = bv;
+            vr.MaterialIndex = gs_Input.MaterialIndex;
+            vr.MaterialFlags = gs_Input.MaterialFlags;
+            vr.PartitionID = gs_Input.PartitionBase + slot;
+            vr.GeometryGeneration = gen;
+            g_OutVisDrawRecords[slot] = vr;
+
+            GPUSelectedCluster sc;
+            sc.InstanceIndex = gs_Input.InstanceIndex;
+            sc.ClusterIndex = AXLE_CDAG_INVALID_INDEX;
+            sc.FirstIndex = sl.x;
+            sc.IndexCount = sl.y;
+            sc.BaseVertex = bv;
+            sc.MaterialIndex = gs_Input.MaterialIndex;
+            sc.Flags = AXLE_SELECTED_CLUSTER_DISCRETE_FB;
+            sc.GeometryGeneration = gen;
+            g_OutSelectedClusters[slot] = sc;
+        }
+        return;
+    }
+
+    if (gs_EmitMode != 1u) {
+        return;
+    }
+
+    uint hierOff = gs_Inst.ClusterAndReserved.y;
+    uint arenaIndexBase = (hierOff + gs_Header.IndicesByteOffset) >> 2u;
+
+    for (uint pass = 0u; pass < 2u; ++pass) {
+        uint w = gtid * 2u + pass;
+        uint mask = gs_ActiveWords[w];
+        uint localOff = gs_WordPrefix[w];
+        while (mask != 0u) {
+            uint bit = firstbitlow(mask);
+            mask &= ~(1u << bit);
+            uint ni = (w << 5u) + bit;
+            uint slot = gs_ReservedBase + localOff;
+            localOff += 1u;
+
+            if (slot < u_Cut.Budgets.y && ni < gs_Header.NodeCount) {
+                GPUClusterDAGNode node = AxleLoadDAGNode(g_GeometryArena, hierOff, gs_Header.NodesByteOffset, ni);
+                uint firstIndex = arenaIndexBase + node.IndexRangeAndMeta.x;
+                uint idxCount = node.IndexRangeAndMeta.y;
+                uint gen = AxlePackDAGGeometryGeneration(gs_Inst.IdentityAndGeneration.w, node.IndexRangeAndMeta.z, ni);
+
+                DrawIndexedCommand cmd;
+                cmd.indexNum = idxCount;
+                cmd.instanceNum = 1u;
+                cmd.baseIndex = firstIndex;
+                cmd.baseVertex = gs_BaseVertex;
+                cmd.baseInstance = slot;
+                g_OutIndirectArgs[slot] = cmd;
+                g_OutDrawLookup[slot] = slot;
+
+                VisDrawRecord vr;
+                vr.InstanceIndex = gs_Input.InstanceIndex;
+                vr.ClusterIndex = ni;
+                vr.BaseIndex = firstIndex;
+                vr.BaseVertex = gs_BaseVertex;
+                vr.MaterialIndex = gs_Input.MaterialIndex;
+                vr.MaterialFlags = gs_Input.MaterialFlags;
+                vr.PartitionID = gs_Input.PartitionBase + slot;
+                vr.GeometryGeneration = gen;
+                g_OutVisDrawRecords[slot] = vr;
+
+                GPUSelectedCluster sc;
+                sc.InstanceIndex = gs_Input.InstanceIndex;
+                sc.ClusterIndex = ni;
+                sc.FirstIndex = firstIndex;
+                sc.IndexCount = idxCount;
+                sc.BaseVertex = gs_BaseVertex;
+                sc.MaterialIndex = gs_Input.MaterialIndex;
+                sc.Flags = (gs_CoarserCut != 0u) ? AXLE_SELECTED_CLUSTER_COARSER_CUT : 0u;
+                sc.GeometryGeneration = gen;
+                g_OutSelectedClusters[slot] = sc;
+            }
+        }
+    }
+}

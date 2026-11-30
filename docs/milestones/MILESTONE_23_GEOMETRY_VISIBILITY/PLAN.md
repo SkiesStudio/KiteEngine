@@ -163,9 +163,9 @@ Six release waves organize the `23` batches (`M23-A0`..`M23-I3`) into **`34` sin
 
 #### C23-07 — Cluster DAG
 
-- [ ] **C23-07.1 — Cook a deterministic hierarchy with locked shared boundaries.** Emit `AXDC` v3 `CDAG` optional-fallback sections recording complete group replacements with shared conservative bounds and error. Validate parent/child coverage, stable IDs, material mapping, and compatible seams.
+- [x] **C23-07.1 — Cook a deterministic hierarchy with locked shared boundaries.** Emit `AXDC` v3 `CDAG` optional-fallback sections recording complete group replacements with shared conservative bounds and error. Validate parent/child coverage, stable IDs, material mapping, and compatible seams.
   - **PASS when** topology validation detects cycles, invalid ranges, incomplete group replacements, and broken coverage. Adjacent levels preserve shared boundary loops in deterministic fixtures. With the production hierarchy payload, recheck admission, replacement, and fallback under `C23-06.3`.
-- [ ] **C23-07.2 — Select legal cluster cuts on the GPU by projected error.** Traverse the cooked DAG per view with declared work and output bounds. Apply each group transition as a unit. Publish one complete cut for indexed rasterization and the later Task/Mesh route. Select a valid coarser cut or discrete LOD when traversal cannot finish within its bounds.
+- [x] **C23-07.2 — Select legal cluster cuts on the GPU by projected error.** Traverse the cooked DAG per view with declared work and output bounds. Apply each group transition as a unit. Publish one complete cut for indexed rasterization and the later Task/Mesh route. Select a valid coarser cut or discrete LOD when traversal cannot finish within its bounds.
   - **PASS when** both native backends match a CPU reference on deterministic cuts and budget decisions without reading back to submit the frame. Exercise invalid hierarchy fallback and force traversal/output exhaustion during a group refinement. Verify complete coverage and compare mixed-level neighbors and moving-camera transitions for cracks, duplicate coverage, and visible pop. Rerun the per-sample history validity fixture from `C23-15.3` with an actual DAG cut change.
 
 #### C23-08 — Visibility Buffer

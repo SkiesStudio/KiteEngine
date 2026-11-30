@@ -3,6 +3,7 @@
 #include <Axle/SectionedBinaryContainer.hpp>
 #include <Axle/StaticMeshLOD.hpp>
 #include <Axle/StaticMeshlet.hpp>
+#include <Axle/StaticClusterDAG.hpp>
 #include <Axle/Types.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -31,6 +32,7 @@ namespace Axle {
 
         StaticMeshLODChain DerivedLODs;
         StaticMeshletData DerivedMeshlets;
+        StaticClusterDAGData DerivedClusterDAG;
     };
 
     struct AxleLoadedMesh {
@@ -60,6 +62,7 @@ namespace Axle {
 
         StaticMeshLODChain DerivedLODs;
         StaticMeshletData DerivedMeshlets;
+        StaticClusterDAGData DerivedClusterDAG;
     };
 
     struct AxlePackagePart {
@@ -89,6 +92,12 @@ namespace Axle {
         uint32_t DerivedMeshletCount = 0;
         bool MeshletFallbackToDiscreteLOD = false;
         std::string MeshletFallbackReason;
+        bool HasDerivedClusterDAG = false;
+        uint32_t DerivedClusterDAGNodeCount = 0;
+        uint32_t DerivedClusterDAGGroupCount = 0;
+        uint32_t DerivedClusterDAGLevelCount = 0;
+        bool ClusterDAGFallbackToDiscreteLOD = false;
+        std::string ClusterDAGFallbackReason;
         std::vector<std::string> Warnings;
     };
 
@@ -125,7 +134,10 @@ namespace Axle {
             bool generateMeshlets = true,
             const std::vector<SectionedBinaryWriter::SectionInput>& extraOptionalSections = {},
             StaticMeshLODChain* outBuiltChain = nullptr,
-            StaticMeshletData* outBuiltMeshlets = nullptr);
+            StaticMeshletData* outBuiltMeshlets = nullptr,
+            const StaticClusterDAGProfile& clusterDAGProfile = {},
+            bool generateClusterDAG = true,
+            StaticClusterDAGData* outBuiltClusterDAG = nullptr);
         static bool DeserializeAxleBinaryFromMemory(
             std::span<const uint8_t> bytes,
             AxleMeshSource& outMesh,

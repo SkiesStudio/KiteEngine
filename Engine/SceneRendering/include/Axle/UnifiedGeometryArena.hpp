@@ -71,6 +71,7 @@ namespace Axle {
         uint32_t MeshletCount              = 0u;
         uint32_t MeshletExpandedIndexCount = 0u;
         bool     HasMeshlets               = false;
+        bool     HasHierarchy              = false;
         bool     Valid                     = false;
     };
 
@@ -93,6 +94,7 @@ namespace Axle {
         bool AcceptedNewGeneration         = false;
         bool FallbackResident              = false;
         bool MeshletsResident              = false;
+        bool HierarchyResident             = false;
         bool RetainedPreviousGeneration    = false;
         uint64_t ActiveGeometryGeneration  = 0ull;
         uint64_t FallbackBytes             = 0ull;
@@ -274,7 +276,7 @@ namespace Axle {
                                     GeometryAdmissionStatus& outFailStatus,
                                     std::string& outFailReason);
         bool UploadOptionalInternal(const ArenaGeometryHandle& fallbackHandle,
-                                    const StaticMeshletData& meshlets,
+                                    const StaticMeshletData* meshlets,
                                     const void* hierarchyData,
                                     uint64_t hierarchyBytes,
                                     RHI::RHICommandBuffer* activeCmd,

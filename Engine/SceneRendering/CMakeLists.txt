@@ -88,6 +88,16 @@ string(REPLACE "#include \"GPUInstanceCommon.hlsli\"" "${AXLE_GPU_INSTANCE_COMMO
 string(REPLACE "\n" "\n)AXLEINDIRECTDRAW\"\nR\"AXLEINDIRECTDRAW(" AXLE_GPU_ARENA_INDIRECT_DRAW "${AXLE_GPU_ARENA_INDIRECT_DRAW}")
 configure_file(src/GPUArenaIndirectDrawSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/GPUArenaIndirectDrawSource.hpp" @ONLY)
 
+set(cluster_dag_select_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/ClusterDAGCutSelect.hlsl")
+set(cluster_dag_common "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/ClusterDAGCommon.hlsli")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${cluster_dag_select_source}" "${cluster_dag_common}" "${gpu_instance_common}")
+file(READ "${cluster_dag_select_source}" AXLE_CLUSTER_DAG_CUT_SELECT)
+file(READ "${cluster_dag_common}" AXLE_CLUSTER_DAG_COMMON)
+string(REPLACE "#include \"GPUInstanceCommon.hlsli\"" "${AXLE_GPU_INSTANCE_COMMON}" AXLE_CLUSTER_DAG_CUT_SELECT "${AXLE_CLUSTER_DAG_CUT_SELECT}")
+string(REPLACE "#include \"ClusterDAGCommon.hlsli\"" "${AXLE_CLUSTER_DAG_COMMON}" AXLE_CLUSTER_DAG_CUT_SELECT "${AXLE_CLUSTER_DAG_CUT_SELECT}")
+string(REPLACE "\n" "\n)AXLE_CDAG_SEL\"\nR\"AXLE_CDAG_SEL(" AXLE_CLUSTER_DAG_CUT_SELECT "${AXLE_CLUSTER_DAG_CUT_SELECT}")
+configure_file(src/ClusterDAGCutSelectSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/ClusterDAGCutSelectSource.hpp" @ONLY)
+
 set(vis_buffer_raster_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/VisBufferRaster.hlsl")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${vis_buffer_raster_source}" "${gpu_instance_common}")
 file(READ "${vis_buffer_raster_source}" AXLE_VIS_BUFFER_RASTER_SOURCE)
@@ -176,6 +186,7 @@ add_library(AxleSceneRendering STATIC
     src/GPUInstanceStream.cpp
     src/GPUIndirectCuller.cpp
     src/GPUClusterCuller.cpp
+    src/GPUClusterDAGSelector.cpp
     src/ClusterLightCuller.cpp
     src/VisibilityBufferPass.cpp
     src/Passes/VisibilityBufferScenePass.cpp

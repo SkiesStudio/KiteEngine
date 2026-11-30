@@ -5,6 +5,7 @@
 #include <Axle/Project.hpp>
 #include <Axle/StaticMeshLOD.hpp>
 #include <Axle/StaticMeshlet.hpp>
+#include <Axle/StaticClusterDAG.hpp>
 
 #include <cstdint>
 #include <string>
@@ -17,6 +18,7 @@ namespace Axle {
         std::vector<StaticMeshMaterialRange> MaterialRanges;
         std::vector<uint8_t> LockedVertexMask;
         StaticMeshletProfile MeshletProfile{};
+        StaticClusterDAGProfile ClusterDAGProfile{};
     };
 
     struct GeometryCookResult {
@@ -25,6 +27,7 @@ namespace Axle {
         uint32_t MeshOptimizerVersion = 0;
         StaticMeshLODChain LODChain;
         StaticMeshletData Meshlets;
+        StaticClusterDAGData ClusterDAG;
         std::string ErrorMessage;
         std::vector<std::string> Diagnostics;
     };
@@ -46,13 +49,18 @@ namespace Axle {
                                                         const StaticMeshLODProfile& lodProfile,
                                                         bool generateLODs = true,
                                                         const StaticMeshletProfile& meshletProfile = {},
-                                                        bool generateMeshlets = true);
+                                                        bool generateMeshlets = true,
+                                                        const StaticClusterDAGProfile& clusterDAGProfile = {},
+                                                        bool generateClusterDAG = true);
 
         static GeometryCookResult BuildStaticMeshLODs(const AxleMeshSource& source,
                                                       const GeometryCookRequest& request = {});
 
         static StaticMeshletBuildResult BuildStaticMeshlets(const AxleMeshSource& source,
                                                             const GeometryCookRequest& request = {});
+
+        static StaticClusterDAGBuildResult BuildStaticClusterDAG(const AxleMeshSource& source,
+                                                                 const GeometryCookRequest& request = {});
 
         static bool CookStaticMeshBinary(const AxleMeshSource& source,
                                          const SHA256Digest& productKey,
@@ -62,7 +70,9 @@ namespace Axle {
                                          std::string& outError,
                                          StaticMeshLODChain* outChain = nullptr,
                                          bool generateMeshlets = true,
-                                         StaticMeshletData* outMeshlets = nullptr);
+                                         StaticMeshletData* outMeshlets = nullptr,
+                                         bool generateClusterDAG = true,
+                                         StaticClusterDAGData* outClusterDAG = nullptr);
     };
 
 } // namespace Axle

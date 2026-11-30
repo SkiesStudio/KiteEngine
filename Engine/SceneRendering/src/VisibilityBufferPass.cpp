@@ -72,6 +72,7 @@ namespace Axle {
         m_PreparedFrame = false;
         m_PreparedRecordCount = 0u;
         m_ActiveInstancesLease.Reset();
+        m_ActiveDrawRecordsLease.Reset();
         m_ActiveInstancesSRV = nullptr;
 
         m_Slots.clear();
@@ -439,6 +440,45 @@ namespace Axle {
         }
         m_PreparedRecordCount = static_cast<uint32_t>(records.size());
         m_ActiveInstancesLease = instancesBuffer->AcquireLease();
+        m_ActiveDrawRecordsLease = slot.DrawRecordsBuffer.AcquireLease();
+        m_ActiveInstancesSRV = instancesBuffer->GetSRV();
+        return true;
+    }
+
+    bool VisibilityBufferPass::PrepareIndirectDrawData(const glm::mat4& viewProjection,
+                                                       const glm::vec3& cameraPos,
+                                                       const RHI::RHIBuffer* instancesBuffer,
+                                                       const RHI::RHIBuffer* gpuDrawRecordsBuffer) {
+        if (!m_PreparedFrame && !BeginFrame()) {
+            return false;
+        }
+        if (!instancesBuffer || !instancesBuffer->IsValid() ||
+            !gpuDrawRecordsBuffer || !gpuDrawRecordsBuffer->IsValid()) {
+            m_Diagnostic = "VIS_BUFFER_PREPARE_INDIRECT: invalid instances or GPU draw records buffer.";
+            return false;
+        }
+        auto& slot = m_Slots[m_ActiveSlot];
+        auto* pool = m_DescriptorRing.GetActivePool();
+        if (!pool) return false;
+
+        VisRasterCameraCB camCB{};
+        camCB.ViewProjection = viewProjection;
+        camCB.CameraPos = glm::vec4(cameraPos, 1.0f);
+        if (!slot.RasterCameraCB.UpdateData(&camCB, sizeof(camCB))) {
+            m_Diagnostic = "VIS_BUFFER_PREPARE_INDIRECT: failed updating RasterCameraCB.";
+            return false;
+        }
+        std::vector<nri::Descriptor*> space8SRVs = {
+            instancesBuffer->GetSRV(),
+            gpuDrawRecordsBuffer->GetSRV()
+        };
+        if (!pool->UpdateBufferRange(slot.RasterSpace8Set, 0u, 0u, space8SRVs)) {
+            m_Diagnostic = "VIS_BUFFER_PREPARE_INDIRECT: failed updating RasterSpace8Set.";
+            return false;
+        }
+        m_PreparedRecordCount = m_Desc.MaxDrawRecords;
+        m_ActiveInstancesLease = instancesBuffer->AcquireLease();
+        m_ActiveDrawRecordsLease = gpuDrawRecordsBuffer->AcquireLease();
         m_ActiveInstancesSRV = instancesBuffer->GetSRV();
         return true;
     }
@@ -559,6 +599,107 @@ namespace Axle {
             commands.DrawIndexed(d.IndexCount, std::max(1u, d.InstanceCount), d.FirstIndex, d.BaseVertex, 0u);
         }
         return true;
+    }
+
+    bool VisibilityBufferPass::DeclareIndirectRasterPass(RenderGraph& graph,
+                                                         std::string_view passName,
+                                                         const RHI::RHITexture& visBuffer,
+                                                         const RHI::RHITexture& sceneDepth,
+                                                         const RHI::RHIBuffer& geometryArena,
+                                                         const RHI::RHIBuffer& instancesBuffer,
+                                                         const RHI::RHIBuffer& gpuDrawRecordsBuffer,
+                                                         const RHI::RHIIndirectCommandBatch& indirectBatch,
+                                                         uint32_t batchSlot,
+                                                         bool clearTargets) const {
+        if (!IsValid() || !visBuffer.IsValid() || !sceneDepth.IsValid() || m_ActiveSlot >= m_Slots.size()) {
+            return false;
+        }
+        std::string err;
+        if (!M23GraphContract::ValidateVisibilityTextureDesc(visBuffer.GetDesc(), &err)) {
+            return false;
+        }
+        const auto visRes = M23GraphContract::ImportVisibilityAttachment(
+            graph, std::string(passName) + "_VisTarget", visBuffer, !clearTargets, &err);
+        const auto depthRes = graph.Import(std::string(passName) + "_DepthTarget", sceneDepth.GetNative(), !clearTargets);
+        const RenderGraph::Load loadOp = clearTargets ? RenderGraph::Load::Clear : RenderGraph::Load::Load;
+        graph.AddPass(std::string(passName), {
+            { visRes, RHI::RHIResourceLayout::ColorAttachment, RenderGraph::Access::Write, loadOp },
+            { depthRes, RHI::RHIResourceLayout::DepthStencilWrite, RenderGraph::Access::Write, loadOp }
+        });
+        return DeclareIndirectRasterReads(graph, passName, geometryArena, instancesBuffer, gpuDrawRecordsBuffer, indirectBatch, batchSlot);
+    }
+
+    bool VisibilityBufferPass::DeclareIndirectRasterReads(RenderGraph& graph,
+                                                          std::string_view passName,
+                                                          const RHI::RHIBuffer& geometryArena,
+                                                          const RHI::RHIBuffer& instancesBuffer,
+                                                          const RHI::RHIBuffer& gpuDrawRecordsBuffer,
+                                                          const RHI::RHIIndirectCommandBatch& indirectBatch,
+                                                          uint32_t batchSlot) const {
+        if (!IsValid() || m_ActiveSlot >= m_Slots.size() || !indirectBatch.IsValid() ||
+            !indirectBatch.HasInstanceLookupBuffer() || batchSlot >= indirectBatch.GetFrameSlotCount()) {
+            return false;
+        }
+        bool ok =
+            graph.RequirePassFeatures(passName, M23GraphContract::RequiredFeaturesForPass(M23GraphContract::M23PassKind::Phase1VisibilityRaster)) &&
+            M23GraphContract::DeclareBufferRole(graph, passName, M23GraphContract::M23GraphResourceRole::UnifiedGeometryArena,
+                                                geometryArena.AcquireLease(), RHI::RHIAccess::VertexBuffer | RHI::RHIAccess::IndexBuffer,
+                                                RenderGraph::Access::Read, true) &&
+            M23GraphContract::DeclareBufferRole(graph, passName, M23GraphContract::M23GraphResourceRole::InstanceStream,
+                                                instancesBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead,
+                                                RenderGraph::Access::Read, true) &&
+            graph.DeclareBuffer(passName, gpuDrawRecordsBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead) &&
+            graph.DeclareBuffer(passName, m_Slots[m_ActiveSlot].RasterCameraCB.AcquireLease(), RHI::RHIAccess::ConstantBuffer) &&
+            M23GraphContract::DeclareBufferRole(graph, passName, M23GraphContract::M23GraphResourceRole::IndirectArgumentBuffer,
+                                                indirectBatch.AcquireArgumentLease(batchSlot), RHI::RHIAccess::ArgumentBuffer,
+                                                RenderGraph::Access::Read, true) &&
+            graph.DeclareBuffer(passName, indirectBatch.AcquireInstanceLookupLease(batchSlot), RHI::RHIAccess::VertexBuffer,
+                                RenderGraph::Access::Read, true);
+        if (ok && indirectBatch.UsesHardwareCountBuffer()) {
+            ok = M23GraphContract::DeclareBufferRole(graph, passName, M23GraphContract::M23GraphResourceRole::IndirectCountBuffer,
+                                                     indirectBatch.AcquireCountLease(batchSlot), RHI::RHIAccess::ArgumentBuffer,
+                                                     RenderGraph::Access::Read, true);
+        }
+        return ok;
+    }
+
+    bool VisibilityBufferPass::RecordIndirectRaster(RHI::RHICommandBuffer& commands,
+                                                    nri::Format depthFormat,
+                                                    const RHI::RHIIndirectCommandBatch& indirectBatch,
+                                                    uint32_t batchSlot,
+                                                    uint32_t viewportWidth,
+                                                    uint32_t viewportHeight,
+                                                    CullMode cullMode,
+                                                    bool reverseWinding,
+                                                    uint32_t drawCapOverride) {
+        if (!IsValid() || !commands.IsRecording() || m_ActiveSlot >= m_Slots.size() ||
+            !indirectBatch.IsValid() || !indirectBatch.HasInstanceLookupBuffer()) {
+            return false;
+        }
+        const auto& slot = m_Slots[m_ActiveSlot];
+        auto* pool = m_DescriptorRing.GetActivePool();
+        const auto* lookupBuf = indirectBatch.GetInstanceLookupBuffer(batchSlot);
+        if (!pool || !lookupBuf || !lookupBuf->IsValid()) return false;
+
+        nri::Pipeline* pso = GetOrCreateRasterPipeline(depthFormat, cullMode, reverseWinding, true);
+        if (!pso) return false;
+
+        commands.KeepAlive(m_ActiveInstancesLease);
+        commands.KeepAlive(m_ActiveDrawRecordsLease);
+        commands.KeepAlive(slot.RasterCameraCB.AcquireLease());
+        commands.KeepAlive(indirectBatch.AcquireInstanceLookupLease(batchSlot));
+
+        commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_RasterLayout);
+        pool->Bind(commands.GetNative());
+        RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slot.RasterSpace8Set, nri::BindPoint::GRAPHICS);
+        commands.SetRootDescriptor(0u, slot.RasterCameraCB.GetCBV());
+        const uint32_t pushConsts[4] = { 0u, 1u, 0u, 0u };
+        commands.SetRootConstants(0u, pushConsts, sizeof(pushConsts), nri::BindPoint::GRAPHICS);
+        commands.SetViewport({ 0.0f, 0.0f, static_cast<float>(viewportWidth), static_cast<float>(viewportHeight), 0.0f, 1.0f });
+        commands.SetScissor({ 0, 0, static_cast<nri::Dim_t>(viewportWidth), static_cast<nri::Dim_t>(viewportHeight) });
+        commands.SetVertexBuffer(1u, lookupBuf->GetNative(), 0ull, sizeof(uint32_t));
+        commands.SetPipeline(pso);
+        return indirectBatch.RecordDrawIndexed(commands, batchSlot, drawCapOverride);
     }
 
     bool VisibilityBufferPass::DeclareResolvePass(RenderGraph& graph,

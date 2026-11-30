@@ -424,12 +424,18 @@ namespace Axle {
         bool generateMeshlets,
         const std::vector<SectionedBinaryWriter::SectionInput>& extraOptionalSections,
         StaticMeshLODChain* outBuiltChain,
-        StaticMeshletData* outBuiltMeshlets) {
+        StaticMeshletData* outBuiltMeshlets,
+        const StaticClusterDAGProfile& clusterDAGProfile,
+        bool generateClusterDAG,
+        StaticClusterDAGData* outBuiltClusterDAG) {
         if (outBuiltChain) {
             *outBuiltChain = {};
         }
         if (outBuiltMeshlets) {
             *outBuiltMeshlets = {};
+        }
+        if (outBuiltClusterDAG) {
+            *outBuiltClusterDAG = {};
         }
 
         std::vector<SectionedBinaryWriter::SectionInput> combined = extraOptionalSections;
@@ -438,6 +444,9 @@ namespace Axle {
         });
         const bool hasCallerMSHL = std::any_of(combined.begin(), combined.end(), [](const auto& s) {
             return std::memcmp(s.FourCC, "MSHL", 4) == 0;
+        });
+        const bool hasCallerCDAG = std::any_of(combined.begin(), combined.end(), [](const auto& s) {
+            return std::memcmp(s.FourCC, "CDAG", 4) == 0;
         });
 
         if (generateLODs && !hasCallerLODS && !mesh.Vertices.empty() && !mesh.Indices.empty() && (mesh.Indices.size() % 3u) == 0) {
@@ -473,6 +482,24 @@ namespace Axle {
                 }
             } else if (!mBuild.ErrorMessage.empty()) {
                 AXLE_WARN("AssetSerializer: Meshlet generation skipped for '{0}': {1}", mesh.Name, mBuild.ErrorMessage);
+            }
+        }
+
+        if (generateClusterDAG && !hasCallerCDAG && mesh.Vertices.size() >= 3u && !mesh.Indices.empty() && (mesh.Indices.size() % 3u) == 0) {
+            StaticClusterDAGBuildResult dagBuild = StaticClusterDAGBuilder::Build(mesh, clusterDAGProfile);
+            if (dagBuild.Success) {
+                SectionedBinaryWriter::SectionInput cdagSec{};
+                std::string secErr;
+                if (StaticClusterDAGBuilder::MakeClusterDAGSectionInput(dagBuild.Data, cdagSec, &secErr)) {
+                    combined.push_back(std::move(cdagSec));
+                    if (outBuiltClusterDAG) {
+                        *outBuiltClusterDAG = std::move(dagBuild.Data);
+                    }
+                } else {
+                    AXLE_WARN("AssetSerializer: Failed encoding CDAG section for '{0}': {1}", mesh.Name, secErr);
+                }
+            } else if (!dagBuild.ErrorMessage.empty()) {
+                AXLE_WARN("AssetSerializer: ClusterDAG generation skipped for '{0}': {1}", mesh.Name, dagBuild.ErrorMessage);
             }
         }
 
@@ -596,6 +623,9 @@ namespace Axle {
         bool mshlDecodedOk = false;
         bool mshlAttempted = false;
         std::string mshlFallbackReason;
+        bool cdagDecodedOk = false;
+        bool cdagAttempted = false;
+        std::string cdagFallbackReason;
         for (const auto& sec : reader.Sections()) {
             if (std::memcmp(sec.SectionFourCC, "BASE", 4) == 0) continue;
             if ((sec.SectionFlags & AXDC_SECTION_OPTIONAL_FALLBACK) == 0) continue;
@@ -637,6 +667,21 @@ namespace Axle {
                     optDiag = mshlErr.empty() ? "MSHL does not match BASE geometry" : mshlErr;
                 }
                 mshlFallbackReason = optDiag;
+            } else if (std::memcmp(sec.SectionFourCC, "CDAG", 4) == 0) {
+                cdagAttempted = true;
+                if (st == SectionedBinaryReader::SectionReadStatus::Ok) {
+                    StaticClusterDAGData decodedDAG;
+                    std::string cdagErr;
+                    const bool decOk = StaticClusterDAGBuilder::DeserializeClusterDAGSection(optPayload, decodedDAG, &cdagErr);
+                    const bool srcMatch = decOk && StaticClusterDAGBuilder::Validate(decodedDAG, &outMesh, &cdagErr);
+                    if (srcMatch) {
+                        outMesh.DerivedClusterDAG = std::move(decodedDAG);
+                        cdagDecodedOk = true;
+                        continue;
+                    }
+                    optDiag = cdagErr.empty() ? "CDAG does not match BASE geometry" : cdagErr;
+                }
+                cdagFallbackReason = optDiag;
             } else if (st == SectionedBinaryReader::SectionReadStatus::Ok) {
                 continue;
             }
@@ -665,6 +710,16 @@ namespace Axle {
                 outDiagnostics->MeshletFallbackReason = mshlAttempted
                     ? (mshlFallbackReason.empty() ? "MSHL section invalid; routed to discrete LOD" : mshlFallbackReason)
                     : "MSHL section absent; routed to discrete LOD";
+            }
+            outDiagnostics->HasDerivedClusterDAG = cdagDecodedOk;
+            outDiagnostics->DerivedClusterDAGNodeCount = cdagDecodedOk ? static_cast<uint32_t>(outMesh.DerivedClusterDAG.Nodes.size()) : 0u;
+            outDiagnostics->DerivedClusterDAGGroupCount = cdagDecodedOk ? static_cast<uint32_t>(outMesh.DerivedClusterDAG.Groups.size()) : 0u;
+            outDiagnostics->DerivedClusterDAGLevelCount = cdagDecodedOk ? outMesh.DerivedClusterDAG.LevelCount : 0u;
+            outDiagnostics->ClusterDAGFallbackToDiscreteLOD = !cdagDecodedOk;
+            if (!cdagDecodedOk) {
+                outDiagnostics->ClusterDAGFallbackReason = cdagAttempted
+                    ? (cdagFallbackReason.empty() ? "CDAG section invalid; routed to discrete LOD" : cdagFallbackReason)
+                    : "CDAG section absent; routed to discrete LOD";
             }
         }
         return true;
