@@ -65,6 +65,13 @@ string(REPLACE "#include \"GPUInstanceCommon.hlsli\"" "${AXLE_GPU_INSTANCE_COMMO
 string(REPLACE "\n" "\n)AXLECULL\"\nR\"AXLECULL(" AXLE_GPU_FRUSTUM_LOD_CULL "${AXLE_GPU_FRUSTUM_LOD_CULL}")
 configure_file(src/GPUFrustumLODCullSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/GPUFrustumLODCullSource.hpp" @ONLY)
 
+set(gpu_cluster_cull_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/GPUClusterCull.hlsl")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${gpu_cluster_cull_source}" "${gpu_instance_common}")
+file(READ "${gpu_cluster_cull_source}" AXLE_GPU_CLUSTER_CULL)
+string(REPLACE "#include \"GPUInstanceCommon.hlsli\"" "${AXLE_GPU_INSTANCE_COMMON}" AXLE_GPU_CLUSTER_CULL "${AXLE_GPU_CLUSTER_CULL}")
+string(REPLACE "\n" "\n)AXLECLUSTERCULL\"\nR\"AXLECLUSTERCULL(" AXLE_GPU_CLUSTER_CULL "${AXLE_GPU_CLUSTER_CULL}")
+configure_file(src/GPUClusterCullSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/GPUClusterCullSource.hpp" @ONLY)
+
 set(gpu_indirect_draw_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/GPUArenaIndirectDraw.hlsl")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${gpu_indirect_draw_source}" "${gpu_instance_common}")
 file(READ "${gpu_indirect_draw_source}" AXLE_GPU_ARENA_INDIRECT_DRAW)
@@ -125,6 +132,7 @@ add_library(AxleSceneRendering STATIC
     src/UnifiedGeometryArena.cpp
     src/GPUInstanceStream.cpp
     src/GPUIndirectCuller.cpp
+    src/GPUClusterCuller.cpp
     src/VFXMaterialBinding.cpp
     src/VFXRenderPlanner.cpp
     src/VFXCompileQueue.cpp

@@ -21,7 +21,7 @@ namespace Axle::Passes {
         ringDesc.PoolDesc.MaxStorageTextures = 36;
         ringDesc.PoolDesc.MaxConstantBuffers = 36;
         ringDesc.MinSlots = 3;
-        ringDesc.MaxSlots = 8;
+        ringDesc.MaxSlots = 16;
         ringDesc.DebugName = "HiZDescriptorRing";
         if (!m_DescriptorRing.Init(ringDesc, [this](RHIDescriptorPool& pool, std::vector<nri::DescriptorSet*>& sets) {
                 const size_t levelCount = RHIViewTargets::MaxHiZLevels;
@@ -40,6 +40,17 @@ namespace Axle::Passes {
             Shutdown();
             return false;
         }
+        m_StandaloneConstants.resize(ringDesc.MaxSlots);
+        for (size_t slot = 0; slot < m_StandaloneConstants.size(); ++slot) {
+            for (size_t level = 0; level < RHIViewTargets::MaxHiZLevels; ++level) {
+                if (!m_StandaloneConstants[slot][level].Init(
+                        RHIBufferDesc::Constant(sizeof(RHIHiZConstants), RHIMemoryLocation::HostUpload,
+                                                "HiZStandaloneCB_" + std::to_string(slot) + "_" + std::to_string(level)))) {
+                    Shutdown();
+                    return false;
+                }
+            }
+        }
         m_Initialized = true;
         return true;
     }
@@ -53,6 +64,9 @@ namespace Axle::Passes {
         m_PipelineLayout.Shutdown();
         m_VisualizePipelineLayout.Shutdown();
         m_DescriptorRing.Shutdown();
+        m_StandaloneConstants.clear();
+        m_StandaloneCBSlotCursor = 0;
+        m_PendingPyramidCBSlots.clear();
         m_Sampler.Shutdown();
         m_ComputeShader = {};
         m_VisualizeVertexShader = {};
@@ -246,6 +260,31 @@ namespace Axle::Passes {
         }
     }
 
+    bool HiZGenerationPass::DeclarePyramid(RenderGraph& graph,
+                                           RenderGraph::Resource depthRes,
+                                           std::span<const RenderGraph::Resource> levelResources,
+                                           std::string_view passPrefix) {
+        using Layout = RHI::RHIResourceLayout;
+        using Access = RenderGraph::Access;
+        if (!IsInitialized() || levelResources.empty() ||
+            levelResources.size() > RHIViewTargets::MaxHiZLevels || m_StandaloneConstants.empty()) {
+            return false;
+        }
+        const size_t cbSlot = m_StandaloneCBSlotCursor;
+        m_StandaloneCBSlotCursor = (m_StandaloneCBSlotCursor + 1u) % m_StandaloneConstants.size();
+        m_PendingPyramidCBSlots[std::string(passPrefix)] = cbSlot;
+        for (size_t level = 0; level < levelResources.size(); ++level) {
+            const std::string passName = std::string(passPrefix) + std::to_string(level);
+            graph.AddPass(passName, {
+                {level == 0 ? depthRes : levelResources[level - 1], Layout::ShaderResource},
+                {levelResources[level], Layout::ShaderResourceStorage, Access::Write}});
+            if (!graph.DeclareRead(passName, m_StandaloneConstants[cbSlot][level].GetCBV())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     void HiZGenerationPass::Declare(RenderGraph& graph, const HiZResources& r) const {
         DeclareHierarchy(graph, r);
     }
@@ -299,6 +338,80 @@ namespace Axle::Passes {
             commands.Dispatch((destination->GetWidth() + 7) / 8,
                 (destination->GetHeight() + 7) / 8, 1);
             ++i.DispatchCount;
+        }
+        return commands.IsRecording();
+    }
+
+    bool HiZGenerationPass::RecordPyramid(RHICommandBuffer& commands,
+                                          RenderGraph& graph,
+                                          RHITexture* depthSource,
+                                          std::span<RHITexture* const> levels,
+                                          HiZReductionMode mode,
+                                          std::string_view passPrefix,
+                                          uint32_t& dispatchCount) {
+        const uint32_t levelCount = static_cast<uint32_t>(levels.size());
+        if (!IsInitialized() || !depthSource || !depthSource->IsValid() ||
+            levelCount == 0 || levelCount > RHIViewTargets::MaxHiZLevels) {
+            return false;
+        }
+        if (!m_DescriptorRing.EnsureIdleSlot(true)) return false;
+        const size_t slotIdx = m_DescriptorRing.GetActiveSlotIndex();
+        size_t cbSlot = slotIdx;
+        if (auto it = m_PendingPyramidCBSlots.find(std::string(passPrefix)); it != m_PendingPyramidCBSlots.end()) {
+            cbSlot = it->second;
+            m_PendingPyramidCBSlots.erase(it);
+        }
+        auto* pool = m_DescriptorRing.GetActivePool();
+        auto& sets = m_DescriptorRing.GetActiveSets();
+        constexpr size_t nLevels = RHIViewTargets::MaxHiZLevels;
+        if (!pool || sets.size() < nLevels * 2u + 1u || cbSlot >= m_StandaloneConstants.size()) {
+            return false;
+        }
+
+        for (uint32_t level = 0; level < levelCount; ++level) {
+            if (!graph.BeginPass(std::string(passPrefix) + std::to_string(level), commands)) return false;
+            RHITexture* source = (level == 0u) ? depthSource : levels[level - 1u];
+            RHITexture* destination = levels[level];
+            if (!source || !destination || !source->IsValid() || !destination->IsValid()) return false;
+
+            RHIHiZConstants constants{};
+            constants.SourceSize = glm::vec4(static_cast<float>(source->GetWidth()),
+                static_cast<float>(source->GetHeight()),
+                1.0f / static_cast<float>(source->GetWidth()),
+                1.0f / static_cast<float>(source->GetHeight()));
+            constants.DestinationSize = glm::vec4(static_cast<float>(destination->GetWidth()),
+                static_cast<float>(destination->GetHeight()),
+                1.0f / static_cast<float>(destination->GetWidth()),
+                1.0f / static_cast<float>(destination->GetHeight()));
+            constants.Params.x = (level == 0u) ? 1.0f : 0.0f;
+            constants.Params.y = static_cast<float>(level);
+            constants.Params.z = (mode == HiZReductionMode::MaxFarthest) ? 1.0f : 0.0f;
+
+            RHIBuffer& cb = m_StandaloneConstants[cbSlot][level];
+            if (!cb.UpdateData(&constants, sizeof(constants)) || !commands.KeepAlive(cb.AcquireLease())) {
+                return false;
+            }
+            if (!commands.KeepAlive(source->AcquireLease()) || !commands.KeepAlive(destination->AcquireLease())) {
+                return false;
+            }
+
+            nri::DescriptorSet* textureSet = sets[level];
+            nri::DescriptorSet* storageSet = sets[nLevels + level];
+            if (!textureSet || !storageSet ||
+                !pool->UpdateTexture(textureSet, 0, 0, source->GetSRV()) ||
+                !pool->UpdateSampler(textureSet, 1, 0, m_Sampler.GetNative()) ||
+                !pool->UpdateStorageTexture(storageSet, 0, 0, destination->GetUAV())) {
+                return false;
+            }
+
+            commands.SetPipeline(m_Pipeline);
+            commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_PipelineLayout);
+            commands.SetRootDescriptor(0, cb.GetCBV(), 0, nri::BindPoint::COMPUTE);
+            pool->Bind(commands.GetNative());
+            RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0, textureSet, nri::BindPoint::COMPUTE);
+            RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 1, storageSet, nri::BindPoint::COMPUTE);
+            commands.Dispatch((destination->GetWidth() + 7u) / 8u, (destination->GetHeight() + 7u) / 8u, 1u);
+            ++dispatchCount;
         }
         return commands.IsRecording();
     }

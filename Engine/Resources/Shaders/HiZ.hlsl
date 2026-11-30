@@ -5,7 +5,7 @@
 cbuffer HiZConstants : register(b0, space0) {
     float4 u_SourceSize;       // width, height, 1/width, 1/height
     float4 u_DestinationSize;  // width, height, 1/width, 1/height
-    float4 u_Params;           // x: source is hardware depth, y: level
+    float4 u_Params;           // x: source is hardware depth, y: level, z: reduction mode (0=min nearest SSR, 1=max farthest occlusion)
     float4 u_Reserved[13];
 };
 
@@ -41,23 +41,29 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID) {
     float b = LoadSource(base + uint2(1u, 0u));
     float c = LoadSource(base + uint2(0u, 1u));
     float d = LoadSource(base + uint2(1u, 1u));
-    // Engine depth is [0, 1] (0=near, 1=far). Nearest blocker uses min().
-    float minDepth = min(min(a, b), min(c, d));
+    // Engine depth is [0, 1] (0=near, 1=far). Nearest blocker uses min() (SSR); farthest occlusion uses max() (Hi-Z culling).
+    bool useMax = (u_Params.z >= 0.5);
+    float reduced = useMax ? max(max(a, b), max(c, d)) : min(min(a, b), min(c, d));
 
     // Conservative odd-edge reduction: fold the trailing odd border column/row
-    // into the last destination texel so no closer blocker is dropped at odd views.
+    // into the last destination texel so neither nearest nor farthest bounds drop edge texels on odd viewports.
     bool includeExtraX = (srcSize.x > 1u) && ((srcSize.x & 1u) != 0u) && (pixel.x + 1u == dstSize.x);
     bool includeExtraY = (srcSize.y > 1u) && ((srcSize.y & 1u) != 0u) && (pixel.y + 1u == dstSize.y);
     if (includeExtraX) {
-        minDepth = min(minDepth, min(LoadSource(base + uint2(2u, 0u)), LoadSource(base + uint2(2u, 1u))));
+        float e0 = LoadSource(base + uint2(2u, 0u));
+        float e1 = LoadSource(base + uint2(2u, 1u));
+        reduced = useMax ? max(reduced, max(e0, e1)) : min(reduced, min(e0, e1));
     }
     if (includeExtraY) {
-        minDepth = min(minDepth, min(LoadSource(base + uint2(0u, 2u)), LoadSource(base + uint2(1u, 2u))));
+        float f0 = LoadSource(base + uint2(0u, 2u));
+        float f1 = LoadSource(base + uint2(1u, 2u));
+        reduced = useMax ? max(reduced, max(f0, f1)) : min(reduced, min(f0, f1));
     }
     if (includeExtraX && includeExtraY) {
-        minDepth = min(minDepth, LoadSource(base + uint2(2u, 2u)));
+        float g0 = LoadSource(base + uint2(2u, 2u));
+        reduced = useMax ? max(reduced, g0) : min(reduced, g0);
     }
-    u_Destination[pixel] = minDepth;
+    u_Destination[pixel] = reduced;
 }
 
 // =============================================================================

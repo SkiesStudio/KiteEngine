@@ -1,0 +1,2 @@
+#pragma once
+inline constexpr char kGPUClusterCullSource[]=R"AXLECLUSTERCULL(@AXLE_GPU_CLUSTER_CULL@)AXLECLUSTERCULL";

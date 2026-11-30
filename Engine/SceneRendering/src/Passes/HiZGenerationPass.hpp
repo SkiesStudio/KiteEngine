@@ -3,6 +3,7 @@
 #include "PassShaderUtils.hpp"
 #include <Axle/RenderGraph.hpp>
 #include <Axle/RenderPass.hpp>
+#include <Axle/RHI/RHIBuffer.hpp>
 #include <Axle/RHI/RHICommandBuffer.hpp>
 #include <Axle/RHI/RHIDescriptorPool.hpp>
 #include <Axle/RHI/RHIDescriptorRing.hpp>
@@ -14,9 +15,17 @@
 #include <array>
 #include <memory>
 #include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace Axle::Passes {
+    enum class HiZReductionMode : uint8_t {
+        MinNearest = 0, // Nearest-blocker min() reduction preserved for SSR
+        MaxFarthest = 1 // Conservative farthest-depth max() reduction for Hi-Z occlusion culling
+    };
     struct HiZResources {
         RenderGraph::Resource Depth;
         std::vector<RenderGraph::Resource> Levels;
@@ -83,6 +92,18 @@ namespace Axle::Passes {
         bool Record(RHI::RHICommandBuffer& commands,
                     const HiZRecordInputs& inputs,
                     PassRecorder& recorder);
+
+        bool DeclarePyramid(RenderGraph& graph,
+                            RenderGraph::Resource depthRes,
+                            std::span<const RenderGraph::Resource> levelResources,
+                            std::string_view passPrefix = "HiZMax");
+        bool RecordPyramid(RHI::RHICommandBuffer& commands,
+                           RenderGraph& graph,
+                           RHI::RHITexture* depthSource,
+                           std::span<RHI::RHITexture* const> levels,
+                           HiZReductionMode mode,
+                           std::string_view passPrefix,
+                           uint32_t& dispatchCount);
         void DeclareVisualization(RenderGraph& graph, const HiZVisualizationResources& resources) const;
         bool RecordVisualization(RHI::RHICommandBuffer& commands,
                                  const HiZVisualizationInputs& inputs,
@@ -103,6 +124,9 @@ namespace Axle::Passes {
         RHI::RHIShaderBytecode m_VisualizePixelShader;
         RHI::RHISampler m_Sampler;
         RHI::RHIDescriptorRing m_DescriptorRing;
+        std::vector<std::array<RHI::RHIBuffer, RHI::RHIViewTargets::MaxHiZLevels>> m_StandaloneConstants;
+        size_t m_StandaloneCBSlotCursor = 0;
+        std::unordered_map<std::string, size_t> m_PendingPyramidCBSlots;
         bool m_Initialized = false;
 
         std::optional<HiZFrameBinding> m_Frame;

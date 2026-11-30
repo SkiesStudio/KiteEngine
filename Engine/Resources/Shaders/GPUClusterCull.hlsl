@@ -1,0 +1,548 @@
+#include "GPUInstanceCommon.hlsli"
+
+struct GPUClusterCandidate {
+    uint InstanceIndex;
+    uint MeshletIndex; // 0xFFFFFFFFu = discrete-LOD instance fallback draw
+};
+
+struct GPUClusterCullViewDesc {
+    float4 ViewProjCol0;
+    float4 ViewProjCol1;
+    float4 ViewProjCol2;
+    float4 ViewProjCol3;
+
+    float4 PrevViewProjCol0;
+    float4 PrevViewProjCol1;
+    float4 PrevViewProjCol2;
+    float4 PrevViewProjCol3;
+
+    float4 ViewCol0;
+    float4 ViewCol1;
+    float4 ViewCol2;
+    float4 ViewCol3;
+
+    float4 CameraPosAndNear; // xyz = world cam pos, w = nearClip
+    float4 HiZParams;        // x = width, y = height, z = levelCount, w = historyValid (0 or 1)
+    float4 ProjParams;       // x = isPerspective (0 or 1), y = hiZDepthEps, z = coneEps, w = reserved
+    uint4  FilterParams;     // x = requiredFlags, y = excludedFlags, z = pipelineBucketFilter, w = modeFlags
+    uint4  RangeParams;      // x = candidateCount, y = argCapacity, z = deferredCapacity, w = reserved
+};
+
+struct DrawIndexedCommand {
+    uint indexNum;
+    uint instanceNum;
+    uint baseIndex;
+    int  baseVertex;
+    uint baseInstance;
+};
+
+#define AXLE_CLUSTER_CULL_ENABLE_FRUSTUM     1u
+#define AXLE_CLUSTER_CULL_ENABLE_NORMAL_CONE 2u
+#define AXLE_CLUSTER_CULL_ENABLE_HIZ         4u
+#define AXLE_CLUSTER_CULL_ZERO_UNUSED_FIXED  8u
+
+#if defined(__spirv__)
+struct ClusterCullPushConstants_t {
+    uint Phase;          // 0 = Phase 1, 1 = Phase 2
+    uint MaxBlocks;
+    uint MaxEmitBlocks;
+    uint ModeFlags;
+    uint Pad0;
+    uint Pad1;
+    uint Pad2;
+    uint Pad3;
+};
+[[vk::push_constant]] ClusterCullPushConstants_t ClusterCullPush;
+#define u_Phase         (ClusterCullPush.Phase)
+#define u_MaxBlocks     (ClusterCullPush.MaxBlocks)
+#define u_MaxEmitBlocks (ClusterCullPush.MaxEmitBlocks)
+#define u_ModeFlags     (ClusterCullPush.ModeFlags)
+#else
+cbuffer ClusterCullPushConstants : register(b0, space0) {
+    uint u_Phase;
+    uint u_MaxBlocks;
+    uint u_MaxEmitBlocks;
+    uint u_ModeFlags;
+    uint u_Pad0;
+    uint u_Pad1;
+    uint u_Pad2;
+    uint u_Pad3;
+};
+#endif
+
+RWStructuredBuffer<DrawIndexedCommand>  g_IndirectArgs    : register(u0, space2);
+RWStructuredBuffer<uint>                g_IndirectCounts  : register(u1, space2); // [0]=Emit, [1]=TotalVis, [2]=ConeRej, [3]=Phase1Def, [4]=FrustumRej, [5]=HiZOcc, [6]=Eval, [7]=Res
+RWStructuredBuffer<uint>                g_InstanceLookup  : register(u2, space2);
+RWStructuredBuffer<uint>                g_VisDecisions    : register(u3, space2);
+RWStructuredBuffer<uint>                g_BlockSums       : register(u4, space2); // [0..255]=Vis, [256..511]=Def
+RWStructuredBuffer<GPUClusterCandidate> g_DeferredOut     : register(u5, space2);
+RWStructuredBuffer<uint>                g_DefDecisions    : register(u6, space2);
+StructuredBuffer<GPUClusterCullViewDesc> g_View           : register(t7, space2);
+StructuredBuffer<GPUClusterCandidate>   g_Candidates      : register(t8, space2);
+StructuredBuffer<uint>                  g_Phase1CountsSRV : register(t9, space2);
+
+StructuredBuffer<GPUInstanceData>       g_Instances       : register(t0, space8);
+ByteAddressBuffer                       g_GeometryArena   : register(t1, space8);
+Texture2D<float>                        g_HiZLevels[16]   : register(t2, space8);
+
+groupshared uint  gs_VisScan[256];
+groupshared uint  gs_DefScan[256];
+groupshared uint4 gs_StatRed[256];
+
+float AxleLoadHiZMip(uint mip, uint2 coord) {
+    int3 p = int3(int2(coord), 0);
+    switch (mip) {
+    case 0u:  return g_HiZLevels[0].Load(p);
+    case 1u:  return g_HiZLevels[1].Load(p);
+    case 2u:  return g_HiZLevels[2].Load(p);
+    case 3u:  return g_HiZLevels[3].Load(p);
+    case 4u:  return g_HiZLevels[4].Load(p);
+    case 5u:  return g_HiZLevels[5].Load(p);
+    case 6u:  return g_HiZLevels[6].Load(p);
+    case 7u:  return g_HiZLevels[7].Load(p);
+    case 8u:  return g_HiZLevels[8].Load(p);
+    case 9u:  return g_HiZLevels[9].Load(p);
+    case 10u: return g_HiZLevels[10].Load(p);
+    case 11u: return g_HiZLevels[11].Load(p);
+    case 12u: return g_HiZLevels[12].Load(p);
+    case 13u: return g_HiZLevels[13].Load(p);
+    case 14u: return g_HiZLevels[14].Load(p);
+    default:  return g_HiZLevels[15].Load(p);
+    }
+}
+
+bool AxleFrustumTestAABB(GPUClusterCullViewDesc view, GPUInstanceData inst, float3 bMin, float3 bMax, bool usePrev) {
+    if (bMin.x > bMax.x || bMin.y > bMax.y || bMin.z > bMax.z) {
+        return true;
+    }
+    float4 c0 = usePrev ? view.PrevViewProjCol0 : view.ViewProjCol0;
+    float4 c1 = usePrev ? view.PrevViewProjCol1 : view.ViewProjCol1;
+    float4 c2 = usePrev ? view.PrevViewProjCol2 : view.ViewProjCol2;
+    float4 c3 = usePrev ? view.PrevViewProjCol3 : view.ViewProjCol3;
+
+    float4 clips[8];
+    [unroll]
+    for (uint i = 0u; i < 8u; ++i) {
+        float3 lp = float3(
+            (i & 1u) != 0u ? bMax.x : bMin.x,
+            (i & 2u) != 0u ? bMax.y : bMin.y,
+            (i & 4u) != 0u ? bMax.z : bMin.z);
+        float4 wp = usePrev ? AxleInstanceTransformPrevPoint(inst, lp) : AxleInstanceTransformPoint(inst, lp);
+        clips[i] = c0 * wp.x + c1 * wp.y + c2 * wp.z + c3 * wp.w;
+    }
+
+    [unroll]
+    for (int plane = 0; plane < 6; ++plane) {
+        bool outside = true;
+        [unroll]
+        for (int c = 0; c < 8; ++c) {
+            float4 p = clips[c];
+            float v = (plane == 0) ? (p.x + p.w) :
+                      (plane == 1) ? (p.w - p.x) :
+                      (plane == 2) ? (p.y + p.w) :
+                      (plane == 3) ? (p.w - p.y) :
+                      (plane == 4) ? p.z : (p.w - p.z);
+            if (v >= 0.0f) {
+                outside = false;
+                break;
+            }
+        }
+        if (outside) return false;
+    }
+    return true;
+}
+
+bool AxleIsMeshletConeCulled(GPUClusterCullViewDesc view, GPUInstanceData inst, GPUMeshletDescriptor ml) {
+    uint cullMode = (inst.MaterialAndFlags.y >> 24u) & 0xFFu;
+    if ((inst.MaterialAndFlags.z & AXLE_GPU_INSTANCE_FLAG_TWO_SIDED) != 0u || cullMode != 0u) {
+        return false; // Keep two-sided and non-back-face-culled materials visible
+    }
+    uint mFlags = asuint(ml.ConeAxisAndFlags.w);
+    float cutoff = ml.ConeApexAndCutoff.w;
+    float3 localAxis = ml.ConeAxisAndFlags.xyz;
+    if ((mFlags & AXLE_GPU_MESHLET_FLAG_CONE_CULLABLE) == 0u || cutoff >= 0.999f || length(localAxis) < 0.5f) {
+        return false;
+    }
+
+    // Transform safety gates: reject cone culling if mirrored (det <= 0), nonuniformly scaled, or sheared.
+    float3 c0 = inst.WorldCol0.xyz;
+    float3 c1 = inst.WorldCol1.xyz;
+    float3 c2 = inst.WorldCol2.xyz;
+    float s0 = length(c0);
+    float s1 = length(c1);
+    float s2 = length(c2);
+    float sMin = min(s0, min(s1, s2));
+    float sMax = max(s0, max(s1, s2));
+    float det = dot(c0, cross(c1, c2));
+    if (sMin <= 1e-6f || det <= 1e-12f || sMax > sMin * 1.001f) {
+        return false;
+    }
+    if (abs(dot(c0, c1)) > 1e-3f * s0 * s1 ||
+        abs(dot(c1, c2)) > 1e-3f * s1 * s2 ||
+        abs(dot(c2, c0)) > 1e-3f * s2 * s0) {
+        return false;
+    }
+
+    float3 worldCenter = AxleInstanceTransformPoint(inst, ml.BoundingSphere.xyz).xyz;
+    float worldRadius = max(ml.BoundingSphere.w * s0, 0.0f);
+    float3 viewPos = (view.ViewCol0 * worldCenter.x +
+                      view.ViewCol1 * worldCenter.y +
+                      view.ViewCol2 * worldCenter.z +
+                      view.ViewCol3).xyz;
+    float depth = -viewPos.z;
+    float safeNear = max(view.CameraPosAndNear.w, 0.001f);
+    if ((depth - worldRadius) <= safeNear * 1.05f ||
+        length(worldCenter - view.CameraPosAndNear.xyz) <= worldRadius * 1.05f) {
+        return false; // Near-plane intersection / inside sphere guard
+    }
+
+    float3 worldAxis = normalize(c0 * localAxis.x + c1 * localAxis.y + c2 * localAxis.z);
+    if (view.ProjParams.x > 0.5f) {
+        float3 worldApex = AxleInstanceTransformPoint(inst, ml.ConeApexAndCutoff.xyz).xyz;
+        float3 viewVec = worldApex - view.CameraPosAndNear.xyz;
+        float dist = length(viewVec);
+        if (dist <= 1e-4f) return false;
+        return dot(viewVec, worldAxis) >= (cutoff + view.ProjParams.z) * dist;
+    }
+    float3 worldForward = normalize(-float3(view.ViewCol0.z, view.ViewCol1.z, view.ViewCol2.z));
+    return dot(worldForward, worldAxis) >= (cutoff + view.ProjParams.z);
+}
+
+bool AxleIsOccludedByHiZ(GPUClusterCullViewDesc view, GPUInstanceData inst, float3 bMin, float3 bMax, bool usePrev) {
+    if (view.HiZParams.x < 1.0f || view.HiZParams.y < 1.0f || view.HiZParams.z < 1.0f) {
+        return false;
+    }
+    if (bMin.x > bMax.x || bMin.y > bMax.y || bMin.z > bMax.z) {
+        return false; // Fail-open for invalid bounds
+    }
+
+    float4 c0 = usePrev ? view.PrevViewProjCol0 : view.ViewProjCol0;
+    float4 c1 = usePrev ? view.PrevViewProjCol1 : view.ViewProjCol1;
+    float4 c2 = usePrev ? view.PrevViewProjCol2 : view.ViewProjCol2;
+    float4 c3 = usePrev ? view.PrevViewProjCol3 : view.ViewProjCol3;
+
+    float3 minNDC = float3(1e9f, 1e9f, 1e9f);
+    float3 maxNDC = float3(-1e9f, -1e9f, -1e9f);
+    [unroll]
+    for (uint i = 0u; i < 8u; ++i) {
+        float3 lp = float3(
+            (i & 1u) != 0u ? bMax.x : bMin.x,
+            (i & 2u) != 0u ? bMax.y : bMin.y,
+            (i & 4u) != 0u ? bMax.z : bMin.z);
+        float4 wp = usePrev ? AxleInstanceTransformPrevPoint(inst, lp) : AxleInstanceTransformPoint(inst, lp);
+        float4 clip = c0 * wp.x + c1 * wp.y + c2 * wp.z + c3 * wp.w;
+        if (!all(isfinite(clip)) || clip.w <= 1e-4f || clip.z <= 0.0f) {
+            return false; // Near-plane cross or invalid projection fails open
+        }
+        float3 ndc = clip.xyz / clip.w;
+        minNDC = min(minNDC, ndc);
+        maxNDC = max(maxNDC, ndc);
+    }
+
+    float objMinZ = saturate(minNDC.z);
+    // NDC (+y up) -> UV (+v down, matching SSR.hlsl)
+    float2 uvMin = saturate(float2(minNDC.x * 0.5f + 0.5f, 0.5f - maxNDC.y * 0.5f));
+    float2 uvMax = saturate(float2(maxNDC.x * 0.5f + 0.5f, 0.5f - minNDC.y * 0.5f));
+
+    uint W = max((uint)view.HiZParams.x, 1u);
+    uint H = max((uint)view.HiZParams.y, 1u);
+    uint maxMip = min(max((uint)view.HiZParams.z, 1u) - 1u, 15u);
+
+    int minPx = clamp((int)floor(uvMin.x * (float)W) - 1, 0, (int)W - 1);
+    int maxPx = clamp((int)ceil(uvMax.x * (float)W) + 1, 0, (int)W - 1);
+    int minPy = clamp((int)floor(uvMin.y * (float)H) - 1, 0, (int)H - 1);
+    int maxPy = clamp((int)ceil(uvMax.y * (float)H) + 1, 0, (int)H - 1);
+
+    uint mip = 0u;
+    [loop]
+    for (uint l = 0u; l <= maxMip; ++l) {
+        mip = l;
+        if ((((uint)maxPx >> l) - ((uint)minPx >> l)) <= 1u &&
+            (((uint)maxPy >> l) - ((uint)minPy >> l)) <= 1u) {
+            break;
+        }
+    }
+
+    uint2 mipDim = max(uint2(1u, 1u), uint2(W, H) >> mip);
+    uint tx0 = min((uint)minPx >> mip, mipDim.x - 1u);
+    uint tx1 = min((uint)maxPx >> mip, mipDim.x - 1u);
+    uint ty0 = min((uint)minPy >> mip, mipDim.y - 1u);
+    uint ty1 = min((uint)maxPy >> mip, mipDim.y - 1u);
+
+    float z00 = AxleLoadHiZMip(mip, uint2(tx0, ty0));
+    float z10 = AxleLoadHiZMip(mip, uint2(tx1, ty0));
+    float z01 = AxleLoadHiZMip(mip, uint2(tx0, ty1));
+    float z11 = AxleLoadHiZMip(mip, uint2(tx1, ty1));
+    float hizMax = max(max(z00, z10), max(z01, z11));
+    if (!isfinite(hizMax) || hizMax >= 0.99999f) {
+        return false;
+    }
+    return objMinZ > (hizMax + view.ProjParams.y);
+}
+
+[numthreads(256, 1, 1)]
+void ClusterEvalBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThreadID) {
+    uint blockIdx = groupId.x;
+    uint localIdx = groupThreadId.x;
+    if (blockIdx >= u_MaxBlocks) return;
+
+    if (blockIdx == 0u && localIdx < 8u) {
+        g_IndirectCounts[localIdx] = 0u;
+    }
+
+    GPUClusterCullViewDesc view = g_View[0];
+    uint candIdx = blockIdx * 256u + localIdx;
+    uint candCount = (u_Phase == 0u) ? view.RangeParams.x : min(g_Phase1CountsSRV[3], view.RangeParams.z);
+    uint modeFlags = view.FilterParams.w | u_ModeFlags;
+
+    uint visible = 0u;
+    uint deferred = 0u;
+    uint evaluated = 0u;
+    uint rejectReason = 0u; // 1 = cone, 2 = frustum, 3 = hizOccluded
+
+    if (candIdx < candCount) {
+        GPUClusterCandidate cand = g_Candidates[candIdx];
+        GPUInstanceData inst = g_Instances[cand.InstanceIndex];
+        uint flags = inst.MaterialAndFlags.z;
+        uint bucket = inst.MaterialAndFlags.w;
+
+        bool passFilter =
+            ((flags & view.FilterParams.x) == view.FilterParams.x) &&
+            ((flags & view.FilterParams.y) == 0u) &&
+            (view.FilterParams.z == AXLE_GPU_PIPELINE_BUCKET_WILDCARD || bucket == view.FilterParams.z);
+
+        bool hasMeshlet = (cand.MeshletIndex != 0xFFFFFFFFu) &&
+                          ((flags & AXLE_GPU_INSTANCE_FLAG_HAS_MESHLETS) != 0u) &&
+                          (cand.MeshletIndex < inst.ClusterAndReserved.x);
+        if (cand.MeshletIndex != 0xFFFFFFFFu && !hasMeshlet) {
+            passFilter = false;
+        }
+
+        if (passFilter) {
+            evaluated = 1u;
+            float3 bMin = inst.LocalBoundsMinAndScale.xyz;
+            float3 bMax = inst.LocalBoundsMaxAndPad.xyz;
+            GPUMeshletDescriptor ml = (GPUMeshletDescriptor)0;
+            if (hasMeshlet) {
+                ml = AxleLoadMeshletDescriptor(g_GeometryArena, inst.ArenaOffsets.z, cand.MeshletIndex);
+                bMin = ml.BoundingSphere.xyz - float3(ml.BoundingSphere.w, ml.BoundingSphere.w, ml.BoundingSphere.w);
+                bMax = ml.BoundingSphere.xyz + float3(ml.BoundingSphere.w, ml.BoundingSphere.w, ml.BoundingSphere.w);
+            }
+
+            if (u_Phase == 0u) {
+                bool inFrustum = ((modeFlags & AXLE_CLUSTER_CULL_ENABLE_FRUSTUM) == 0u) ||
+                                 AxleFrustumTestAABB(view, inst, bMin, bMax, false);
+                if (!inFrustum) {
+                    rejectReason = 2u;
+                } else if (hasMeshlet &&
+                           ((modeFlags & AXLE_CLUSTER_CULL_ENABLE_NORMAL_CONE) != 0u) &&
+                           AxleIsMeshletConeCulled(view, inst, ml)) {
+                    rejectReason = 1u;
+                } else {
+                    bool hiZDefer = false;
+                    if (((modeFlags & AXLE_CLUSTER_CULL_ENABLE_HIZ) != 0u) && view.HiZParams.w > 0.5f) {
+                        hiZDefer = AxleIsOccludedByHiZ(view, inst, bMin, bMax, true);
+                    }
+                    if (hiZDefer) {
+                        deferred = 1u;
+                    } else {
+                        visible = 1u;
+                    }
+                }
+            } else {
+                bool occluded = false;
+                if ((modeFlags & AXLE_CLUSTER_CULL_ENABLE_HIZ) != 0u) {
+                    occluded = AxleIsOccludedByHiZ(view, inst, bMin, bMax, false);
+                }
+                if (occluded) {
+                    rejectReason = 3u;
+                } else {
+                    visible = 1u;
+                }
+            }
+        }
+    }
+
+    gs_VisScan[localIdx] = visible;
+    gs_DefScan[localIdx] = deferred;
+    GroupMemoryBarrierWithGroupSync();
+
+    [unroll]
+    for (uint offset = 1u; offset < 256u; offset <<= 1u) {
+        uint addV = (localIdx >= offset) ? gs_VisScan[localIdx - offset] : 0u;
+        uint addD = (localIdx >= offset) ? gs_DefScan[localIdx - offset] : 0u;
+        GroupMemoryBarrierWithGroupSync();
+        gs_VisScan[localIdx] += addV;
+        gs_DefScan[localIdx] += addD;
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    uint incV = gs_VisScan[localIdx];
+    uint excV = incV - visible;
+    uint incD = gs_DefScan[localIdx];
+    uint excD = incD - deferred;
+
+    if (candIdx < candCount) {
+        g_VisDecisions[candIdx] = (visible != 0u ? 0x80000000u : 0u) |
+                                  (evaluated != 0u ? 0x40000000u : 0u) |
+                                  ((rejectReason & 3u) << 28u) |
+                                  (excV & 0xFFu);
+        if (u_Phase == 0u) {
+            g_DefDecisions[candIdx] = (deferred != 0u ? 0x80000000u : 0u) | (excD & 0xFFu);
+        }
+    }
+
+    if (localIdx == 255u) {
+        g_BlockSums[blockIdx] = incV;
+        g_BlockSums[256u + blockIdx] = incD;
+    }
+}
+
+[numthreads(256, 1, 1)]
+void ClusterScanBlockSumsCS(uint3 groupThreadId : SV_GroupThreadID) {
+    uint tid = groupThreadId.x;
+    uint n = min(u_MaxBlocks, 256u);
+
+    uint vVal = (tid < n) ? g_BlockSums[tid] : 0u;
+    uint dVal = (tid < n) ? g_BlockSums[256u + tid] : 0u;
+
+    gs_VisScan[tid] = vVal;
+    gs_DefScan[tid] = dVal;
+    GroupMemoryBarrierWithGroupSync();
+
+    [unroll]
+    for (uint offset = 1u; offset < 256u; offset <<= 1u) {
+        uint addV = (tid >= offset) ? gs_VisScan[tid - offset] : 0u;
+        uint addD = (tid >= offset) ? gs_DefScan[tid - offset] : 0u;
+        GroupMemoryBarrierWithGroupSync();
+        gs_VisScan[tid] += addV;
+        gs_DefScan[tid] += addD;
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    uint vExc = gs_VisScan[tid] - vVal;
+    uint dExc = gs_DefScan[tid] - dVal;
+    if (tid < n) {
+        g_BlockSums[tid] = vExc;
+        g_BlockSums[256u + tid] = dExc;
+    }
+
+    if (tid == 0u) {
+        GPUClusterCullViewDesc view = g_View[0];
+        uint totalV = gs_VisScan[max(n, 1u) - 1u];
+        uint totalD = gs_DefScan[max(n, 1u) - 1u];
+        g_IndirectCounts[0] = min(totalV, view.RangeParams.y);
+        g_IndirectCounts[1] = totalV;
+        g_IndirectCounts[2] = 0u;
+        g_IndirectCounts[3] = (u_Phase == 0u) ? min(totalD, view.RangeParams.z) : 0u;
+        g_IndirectCounts[4] = 0u;
+        g_IndirectCounts[5] = 0u;
+        g_IndirectCounts[6] = 0u;
+        g_IndirectCounts[7] = 0u;
+    }
+}
+
+[numthreads(256, 1, 1)]
+void ClusterEmitCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThreadID) {
+    uint blockIdx = groupId.x;
+    uint localIdx = groupThreadId.x;
+    if (blockIdx >= u_MaxEmitBlocks) return;
+
+    GPUClusterCullViewDesc view = g_View[0];
+    uint candIdx = blockIdx * 256u + localIdx;
+    uint candCount = (u_Phase == 0u) ? view.RangeParams.x : min(g_Phase1CountsSRV[3], view.RangeParams.z);
+    uint argCap = view.RangeParams.y;
+    uint defCap = view.RangeParams.z;
+
+    uint coneRej = 0u;
+    uint frustumRej = 0u;
+    uint hizOcc = 0u;
+    uint evalCnt = 0u;
+
+    if (candIdx < candCount && blockIdx < u_MaxBlocks) {
+        uint visDec = g_VisDecisions[candIdx];
+        if ((visDec & 0x40000000u) != 0u) {
+            evalCnt = 1u;
+            uint reason = (visDec >> 28u) & 3u;
+            if (reason == 1u) coneRej = 1u;
+            else if (reason == 2u) frustumRej = 1u;
+            else if (reason == 3u) hizOcc = 1u;
+        }
+
+        if ((visDec & 0x80000000u) != 0u) {
+            uint outIdx = g_BlockSums[blockIdx] + (visDec & 0xFFu);
+            if (outIdx < argCap) {
+                GPUClusterCandidate cand = g_Candidates[candIdx];
+                GPUInstanceData inst = g_Instances[cand.InstanceIndex];
+                uint flags = inst.MaterialAndFlags.z;
+                bool hasMeshlet = (cand.MeshletIndex != 0xFFFFFFFFu) &&
+                                  ((flags & AXLE_GPU_INSTANCE_FLAG_HAS_MESHLETS) != 0u) &&
+                                  (cand.MeshletIndex < inst.ClusterAndReserved.x);
+
+                DrawIndexedCommand cmd;
+                if (hasMeshlet) {
+                    GPUMeshletDescriptor ml = AxleLoadMeshletDescriptor(g_GeometryArena, inst.ArenaOffsets.z, cand.MeshletIndex);
+                    cmd.indexNum = ml.IndexRangeAndMeta.y;
+                    cmd.instanceNum = 1u;
+                    cmd.baseIndex = ml.IndexRangeAndMeta.x;
+                    cmd.baseVertex = asint(ml.IndexRangeAndMeta.z);
+                    cmd.baseInstance = outIdx;
+                } else {
+                    uint preselected = min((inst.MaterialAndFlags.y >> 8u) & 0xFFu, max(1u, inst.MaterialAndFlags.y & 0xFFu) - 1u);
+                    uint4 sl = AxleLoadGeometryLODSlice(g_GeometryArena, inst.ArenaOffsets.w, preselected);
+                    if (sl.y == 0u) {
+                        sl = uint4(inst.PrimaryGeometryAndMatGen.x, inst.PrimaryGeometryAndMatGen.y, inst.PrimaryGeometryAndMatGen.z, 0u);
+                    }
+                    cmd.indexNum = sl.y;
+                    cmd.instanceNum = 1u;
+                    cmd.baseIndex = sl.x;
+                    cmd.baseVertex = asint(sl.z);
+                    cmd.baseInstance = outIdx;
+                }
+                g_IndirectArgs[outIdx] = cmd;
+                g_InstanceLookup[outIdx] = cand.InstanceIndex;
+            }
+        }
+
+        if (u_Phase == 0u) {
+            uint defDec = g_DefDecisions[candIdx];
+            if ((defDec & 0x80000000u) != 0u) {
+                uint defIdx = g_BlockSums[256u + blockIdx] + (defDec & 0xFFu);
+                if (defIdx < defCap) {
+                    g_DeferredOut[defIdx] = g_Candidates[candIdx];
+                }
+            }
+        }
+    }
+
+    gs_StatRed[localIdx] = uint4(coneRej, frustumRej, hizOcc, evalCnt);
+    GroupMemoryBarrierWithGroupSync();
+    [unroll]
+    for (uint s = 128u; s > 0u; s >>= 1u) {
+        if (localIdx < s) {
+            gs_StatRed[localIdx] += gs_StatRed[localIdx + s];
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (localIdx == 0u && blockIdx < u_MaxBlocks) {
+        uint4 sums = gs_StatRed[0];
+        if (sums.x > 0u) InterlockedAdd(g_IndirectCounts[2], sums.x);
+        if (sums.y > 0u) InterlockedAdd(g_IndirectCounts[4], sums.y);
+        if (sums.z > 0u) InterlockedAdd(g_IndirectCounts[5], sums.z);
+        if (sums.w > 0u) InterlockedAdd(g_IndirectCounts[6], sums.w);
+    }
+
+    if ((u_ModeFlags & AXLE_CLUSTER_CULL_ZERO_UNUSED_FIXED) != 0u) {
+        uint totalV = g_IndirectCounts[1];
+        if (candIdx >= totalV && candIdx < argCap) {
+            DrawIndexedCommand zeroCmd;
+            zeroCmd.indexNum = 0u;
+            zeroCmd.instanceNum = 0u;
+            zeroCmd.baseIndex = 0u;
+            zeroCmd.baseVertex = 0;
+            zeroCmd.baseInstance = 0u;
+            g_IndirectArgs[candIdx] = zeroCmd;
+            g_InstanceLookup[candIdx] = 0u;
+        }
+    }
+}
