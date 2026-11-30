@@ -67,6 +67,7 @@ namespace Axle {
         uint32_t GetActiveSlotIndex() const { return static_cast<uint32_t>(m_ActiveSlot); }
         const RHI::RHIBuffer* GetVisDrawRecordsBuffer() const;
         const RHI::RHIBuffer* GetSelectedClustersBuffer() const;
+        const RHI::RHIBuffer* GetMeshTaskArgBuffer() const;
 
         /// Test/diagnostic helper (NEVER called during frame submission).
         bool ReadbackSelection(DAGCutTelemetry& outTelemetry,
@@ -80,6 +81,7 @@ namespace Axle {
             RHI::RHIBuffer InputsBuffer;
             RHI::RHIBuffer VisDrawRecordsBuffer;
             RHI::RHIBuffer SelectedClustersBuffer;
+            RHI::RHIBuffer MeshTaskArgBuffer;
             nri::DescriptorSet* Space2Set = nullptr;
             nri::DescriptorSet* Space8Set = nullptr;
         };
@@ -99,8 +101,10 @@ namespace Axle {
         RHI::RHIPipelineLayout m_Layout;
         RHI::RHIShaderBytecode m_ClearCS;
         RHI::RHIShaderBytecode m_SelectCS;
+        RHI::RHIShaderBytecode m_FinalizeMeshTaskCS;
         nri::Pipeline* m_ClearPSO = nullptr;
         nri::Pipeline* m_SelectPSO = nullptr;
+        nri::Pipeline* m_FinalizeMeshTaskPSO = nullptr;
 
         RHI::RHIIndirectCommandBatch m_IndirectBatch;
         RHI::RHIDescriptorRing m_DescriptorRing;

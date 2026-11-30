@@ -7,6 +7,7 @@
 #include <NRI.h>
 #include <Extensions/NRIDeviceCreation.h>
 #include <Extensions/NRIHelper.h>
+#include <Extensions/NRIMeshShader.h>
 #include <Extensions/NRIStreamer.h>
 #include <Extensions/NRISwapChain.h>
 #include <Extensions/NRIWrapperVK.h>
@@ -21,6 +22,7 @@ namespace Axle::RHI {
     struct NRIInterfaces {
         nri::CoreInterface Core = {};
         nri::HelperInterface Helper = {};
+        nri::MeshShaderInterface MeshShader = {};
         nri::StreamerInterface Streamer = {};
         nri::SwapChainInterface SwapChain = {};
         nri::WrapperVKInterface WrapperVK = {};
@@ -102,6 +104,7 @@ namespace Axle::RHI {
         nri::Queue* GetGraphicsQueue() const { return m_GraphicsQueue; }
         const nri::CoreInterface& GetNRICore() const { return m_NRI.Core; }
         const nri::HelperInterface& GetNRIHelper() const { return m_NRI.Helper; }
+        const nri::MeshShaderInterface& GetNRIMeshShader() const { return m_NRI.MeshShader; }
         const nri::StreamerInterface& GetNRIStreamer() const { return m_NRI.Streamer; }
         const nri::SwapChainInterface& GetNRISwapChain() const { return m_NRI.SwapChain; }
         const nri::WrapperVKInterface& GetNRIWrapperVK() const { return m_NRI.WrapperVK; }

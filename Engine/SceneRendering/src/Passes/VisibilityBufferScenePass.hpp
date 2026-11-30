@@ -168,9 +168,11 @@ namespace Axle::Passes {
         ViewVisibilityResources* m_ActiveViewRes = nullptr;
         std::vector<VisDrawRecord> m_PreparedRecords;
         std::vector<VisRasterDrawItem> m_PreparedRasterItems;
+        std::vector<GPUSelectedCluster> m_PreparedSelectedClusters;
         std::vector<RHI::BindlessResourceHandle> m_FrameMaterialHandles;
         VisResolveDispatchInputs m_PreparedResolveInputs{};
         bool m_FramePrepared = false;
+        bool m_UseMeshShaderForFrame = false;
         uint32_t m_FrameSeed = 1u;
 
         // Scratch composite PSO (when SceneTarget cannot bind as RGBA16F UAV directly)

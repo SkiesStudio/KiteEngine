@@ -105,9 +105,27 @@ string(REPLACE "#include \"GPUInstanceCommon.hlsli\"" "${AXLE_GPU_INSTANCE_COMMO
 string(REPLACE "\n" "\n)AXLE_VIS_RAS\"\nR\"AXLE_VIS_RAS(" AXLE_VIS_BUFFER_RASTER_SOURCE "${AXLE_VIS_BUFFER_RASTER_SOURCE}")
 configure_file(src/VisBufferRasterSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/VisBufferRasterSource.hpp" @ONLY)
 
+set(vis_buffer_mesh_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/VisBufferMeshShader.hlsl")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${vis_buffer_mesh_source}" "${cluster_dag_common}" "${gpu_instance_common}")
+file(READ "${vis_buffer_mesh_source}" AXLE_VIS_BUFFER_MESH_SHADER_SOURCE)
+string(REPLACE "#include \"GPUInstanceCommon.hlsli\"" "${AXLE_GPU_INSTANCE_COMMON}" AXLE_VIS_BUFFER_MESH_SHADER_SOURCE "${AXLE_VIS_BUFFER_MESH_SHADER_SOURCE}")
+string(REPLACE "#include \"ClusterDAGCommon.hlsli\"" "${AXLE_CLUSTER_DAG_COMMON}" AXLE_VIS_BUFFER_MESH_SHADER_SOURCE "${AXLE_VIS_BUFFER_MESH_SHADER_SOURCE}")
+string(REPLACE "\n" "\n)AXLE_VIS_MESH\"\nR\"AXLE_VIS_MESH(" AXLE_VIS_BUFFER_MESH_SHADER_SOURCE "${AXLE_VIS_BUFFER_MESH_SHADER_SOURCE}")
+configure_file(src/VisBufferMeshShaderSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/VisBufferMeshShaderSource.hpp" @ONLY)
+
+set(vis_buffer_binning_common "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/VisBufferBinningCommon.hlsli")
+set(vis_buffer_binning_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/VisBufferBinning.hlsl")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${vis_buffer_binning_source}" "${vis_buffer_binning_common}")
+file(READ "${vis_buffer_binning_common}" AXLE_VIS_BUFFER_BINNING_COMMON)
+file(READ "${vis_buffer_binning_source}" AXLE_VIS_BUFFER_BINNING_SOURCE)
+string(REPLACE "#include \"VisBufferBinningCommon.hlsli\"" "${AXLE_VIS_BUFFER_BINNING_COMMON}" AXLE_VIS_BUFFER_BINNING_SOURCE "${AXLE_VIS_BUFFER_BINNING_SOURCE}")
+string(REPLACE "\n" "\n)AXLE_VIS_BIN\"\nR\"AXLE_VIS_BIN(" AXLE_VIS_BUFFER_BINNING_SOURCE "${AXLE_VIS_BUFFER_BINNING_SOURCE}")
+configure_file(src/VisBufferBinningSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/VisBufferBinningSource.hpp" @ONLY)
+
 set(vis_buffer_resolve_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/VisBufferResolve.hlsl")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${vis_buffer_resolve_source}"
+    "${vis_buffer_binning_common}"
     "${gpu_instance_common}"
     "${native_occlusion}"
     "${native_froxel_fog}"
@@ -119,6 +137,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${native_procedural_checker}"
     "${native_surface_lighting}")
 file(READ "${vis_buffer_resolve_source}" AXLE_VIS_BUFFER_RESOLVE_SOURCE)
+string(REPLACE "#include \"VisBufferBinningCommon.hlsli\"" "${AXLE_VIS_BUFFER_BINNING_COMMON}" AXLE_VIS_BUFFER_RESOLVE_SOURCE "${AXLE_VIS_BUFFER_RESOLVE_SOURCE}")
 string(REPLACE "#include \"GPUInstanceCommon.hlsli\"" "${AXLE_GPU_INSTANCE_COMMON}" AXLE_VIS_BUFFER_RESOLVE_SOURCE "${AXLE_VIS_BUFFER_RESOLVE_SOURCE}")
 string(REPLACE "#include \"Occlusion.hlsli\"" "${AXLE_NATIVE_OCCLUSION}" AXLE_VIS_BUFFER_RESOLVE_SOURCE "${AXLE_VIS_BUFFER_RESOLVE_SOURCE}")
 string(REPLACE "#include \"FroxelFogCommon.hlsli\"" "${AXLE_NATIVE_FROXEL}" AXLE_VIS_BUFFER_RESOLVE_SOURCE "${AXLE_VIS_BUFFER_RESOLVE_SOURCE}")

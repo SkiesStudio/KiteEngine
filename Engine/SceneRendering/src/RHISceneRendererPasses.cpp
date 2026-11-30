@@ -1408,7 +1408,8 @@ namespace Axle {
         m_LastEffectiveViewRoute = ResolveEffectiveViewRoute(backendPolicy, settings, routeInput);
 
         bool useVisibilityBuffer = m_LastEffectiveViewRoute.VisibilityBufferActive &&
-            settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityIndexed &&
+            (settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityIndexed ||
+             settings.GeometryRouteMode == GeometryVisibilityMode::VisibilityMeshShader) &&
             !captureActive && !planarActive && activeSampleCount == 1 &&
             sceneDepthTexture != nullptr && sceneDepthDSV != nullptr && sceneDepthHasSRV &&
             viewportPixelRect.IsFullTarget(width, height) &&

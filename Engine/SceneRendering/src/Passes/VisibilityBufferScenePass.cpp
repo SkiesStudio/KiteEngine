@@ -161,7 +161,9 @@ namespace Axle::Passes {
         m_ActiveViewRes = nullptr;
         m_PreparedRecords.clear();
         m_PreparedRasterItems.clear();
+        m_PreparedSelectedClusters.clear();
         m_FramePrepared = false;
+        m_UseMeshShaderForFrame = false;
 
         m_CompositePSOs.clear();
         m_CompositeSets.clear();
@@ -307,7 +309,9 @@ namespace Axle::Passes {
 
         m_Owner->m_PreparedRecords.clear();
         m_Owner->m_PreparedRasterItems.clear();
+        m_Owner->m_PreparedSelectedClusters.clear();
         m_Owner->m_FrameMaterialHandles.clear();
+        m_Owner->m_UseMeshShaderForFrame = false;
 
         uint32_t eligibleCount = 0u;
         uint32_t fallbackCount = 0u;
@@ -442,6 +446,17 @@ namespace Axle::Passes {
             rItem.ReverseWinding = fs.ReverseWinding;
             m_Owner->m_PreparedRasterItems.push_back(rItem);
 
+            GPUSelectedCluster sc{};
+            sc.InstanceIndex = instIdx;
+            sc.ClusterIndex = 0xFFFFFFFFu;
+            sc.FirstIndex = drawBaseIndex;
+            sc.IndexCount = drawIndexCount;
+            sc.BaseVertex = drawBaseVertex;
+            sc.MaterialIndex = matHandle.Index;
+            sc.Flags = kSelectedClusterFlagDiscreteFallback;
+            sc.GeometryGeneration = geomGen;
+            m_Owner->m_PreparedSelectedClusters.push_back(sc);
+
             item.HandledByVisibilityBuffer = true;
             ++eligibleCount;
         }
@@ -454,12 +469,35 @@ namespace Axle::Passes {
         if (!reg.FlushMaterialHeap()) {
             return RenderPassResult::Failed("VisBufferRaster: failed flushing space9 material heap");
         }
-        if (!m_Owner->m_Pass.PrepareDrawData(b.ViewProjectionZO, context.Camera->GetPosition(),
-                                             m_Owner->m_PreparedRecords, fs.InstanceSlice.Buffer)) {
-            return RenderPassResult::Failed("VisBufferRaster: PrepareDrawData failed: " + m_Owner->m_Pass.GetDiagnostic());
+
+        const bool wantsMeshShader = b.EffectiveRoute &&
+            (b.EffectiveRoute->GeometryRoute == EffectiveGeometryRoute::VisibilityTaskMesh);
+        if (wantsMeshShader && !m_Owner->m_Pass.HasMeshShaderPipeline()) {
+            if (context.View) {
+                context.View->Diagnostics().AddFallback(
+                    "visibility_mesh_shader_downgraded: " + m_Owner->m_Pass.GetMeshShaderDiagnostic());
+            }
         }
-        if (!m_Owner->m_Pass.DeclareRasterReads(*context.Graph, GetName(), *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer)) {
-            return RenderPassResult::Failed("VisBufferRaster: DeclareRasterReads failed");
+        m_Owner->m_UseMeshShaderForFrame = wantsMeshShader && m_Owner->m_Pass.HasMeshShaderPipeline();
+
+        if (m_Owner->m_UseMeshShaderForFrame) {
+            if (!m_Owner->m_Pass.PrepareMeshDrawData(b.ViewProjectionZO, context.Camera->GetPosition(),
+                                                     fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
+                                                     m_Owner->m_PreparedRecords, m_Owner->m_PreparedSelectedClusters)) {
+                return RenderPassResult::Failed("VisBufferRaster: PrepareMeshDrawData failed: " + m_Owner->m_Pass.GetDiagnostic());
+            }
+            if (!m_Owner->m_Pass.DeclareMeshRasterReads(*context.Graph, GetName(),
+                                                        *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer)) {
+                return RenderPassResult::Failed("VisBufferRaster: DeclareMeshRasterReads failed");
+            }
+        } else {
+            if (!m_Owner->m_Pass.PrepareDrawData(b.ViewProjectionZO, context.Camera->GetPosition(),
+                                                 m_Owner->m_PreparedRecords, fs.InstanceSlice.Buffer)) {
+                return RenderPassResult::Failed("VisBufferRaster: PrepareDrawData failed: " + m_Owner->m_Pass.GetDiagnostic());
+            }
+            if (!m_Owner->m_Pass.DeclareRasterReads(*context.Graph, GetName(), *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer)) {
+                return RenderPassResult::Failed("VisBufferRaster: DeclareRasterReads failed");
+            }
         }
 
         const uint64_t visBytes = static_cast<uint64_t>(b.Width) * b.Height * 8ull;
@@ -514,10 +552,17 @@ namespace Axle::Passes {
         rd.depth = vd;
         m_Recorder.BeginRendering(rd);
         if (!m_Owner->m_PreparedRasterItems.empty()) {
-            if (!fs.GeometryArena->BindVertexAndIndexBuffers(cmd) ||
-                !m_Owner->m_Pass.RecordRasterDraws(cmd, b.DepthFormat, m_Owner->m_PreparedRasterItems, b.Width, b.Height)) {
-                m_Recorder.EndRendering();
-                return RenderPassResult::Failed("VisBufferRaster: RecordRasterDraws failed");
+            if (m_Owner->m_UseMeshShaderForFrame) {
+                if (!m_Owner->m_Pass.RecordMeshShaderDraws(cmd, b.DepthFormat, m_Owner->m_PreparedRasterItems, b.Width, b.Height)) {
+                    m_Recorder.EndRendering();
+                    return RenderPassResult::Failed("VisBufferRaster: RecordMeshShaderDraws failed");
+                }
+            } else {
+                if (!fs.GeometryArena->BindVertexAndIndexBuffers(cmd) ||
+                    !m_Owner->m_Pass.RecordRasterDraws(cmd, b.DepthFormat, m_Owner->m_PreparedRasterItems, b.Width, b.Height)) {
+                    m_Recorder.EndRendering();
+                    return RenderPassResult::Failed("VisBufferRaster: RecordRasterDraws failed");
+                }
             }
             if (fs.DrawCallCount) *fs.DrawCallCount += static_cast<uint32_t>(m_Owner->m_PreparedRasterItems.size());
             if (fs.RenderedEntityCount) *fs.RenderedEntityCount += static_cast<uint32_t>(m_Owner->m_PreparedRasterItems.size());

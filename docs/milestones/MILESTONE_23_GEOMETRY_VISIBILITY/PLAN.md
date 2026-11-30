@@ -186,9 +186,9 @@ Six release waves organize the `23` batches (`M23-A0`..`M23-I3`) into **`34` sin
 
 #### C23-10 — Task and mesh shaders
 
-- [ ] **C23-10.1 — Add native RHI pipeline and command support.** Acquire `nri::MeshShaderInterface` in `RHIDevice`, implement `DrawMeshTasks`/`DrawMeshTasksIndirect` in `RHICommandBuffer`, and add Mesh/Task PSO creation in `RHIPipelineCache`. Gate task/mesh on `IsMeshShaderSupported`, limits, shader reflection, and validated native commands while retaining indexed indirect as the equivalent geometry path.
+- [x] **C23-10.1 — Add native RHI pipeline and command support.** Acquire `nri::MeshShaderInterface` in `RHIDevice`, implement `DrawMeshTasks`/`DrawMeshTasksIndirect` in `RHICommandBuffer`, and add Mesh/Task PSO creation in `RHIPipelineCache`. Gate task/mesh on `IsMeshShaderSupported`, limits, shader reflection, and validated native commands while retaining indexed indirect as the equivalent geometry path.
   - **PASS when** D3D12 and Vulkan compile (`as_6_5+`/`ms_6_5+`), reflect, and run a native fixture, with unsupported features, limits, or shader failures selecting the declared indexed fallback.
-- [ ] **C23-10.2 — Rasterize the same cluster cut and identity.**
+- [x] **C23-10.2 — Rasterize the same cluster cut and identity.**
   - **PASS when** native mesh and indexed modes match selected cluster/primitive coverage, depth, visibility IDs, and images at a fixed cluster cut. Test route changes and capture diagnostics.
 
 #### C23-11 — Capabilities and fallbacks
@@ -234,9 +234,9 @@ Six release waves organize the `23` batches (`M23-A0`..`M23-I3`) into **`34` sin
 
 #### C23-16 — Material divergence
 
-- [ ] **C23-16.1 — Add bounded tile/material bins and built-in PBR families over the generic resolve.**
+- [x] **C23-16.1 — Add bounded tile/material bins and built-in PBR families over the generic resolve.**
   - **PASS when** classification and permuted dispatch match the generic result, mixed/overflow cases recover through the generic path, and controlled coherent and mixed scenes report classification, resolve, and pipeline costs.
-- [ ] **C23-16.2 — Add a same-material wave fast path.**
+- [x] **C23-16.2 — Add a same-material wave fast path.**
   - **PASS when** supported wave modes preserve output across wave sizes and heterogeneous material keys, fall back to the generic path when required, and have measured evidence and a documented shader-family/permutation cap.
 
 #### C23-17 — Pass order and evidence

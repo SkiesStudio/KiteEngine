@@ -18,6 +18,7 @@ namespace Axle {
                m_Layout.IsValid() &&
                m_ClearPSO != nullptr &&
                m_SelectPSO != nullptr &&
+               m_FinalizeMeshTaskPSO != nullptr &&
                m_IndirectBatch.IsValid() &&
                m_DescriptorRing.IsValid() &&
                !m_Slots.empty();
@@ -75,8 +76,10 @@ namespace Axle {
         m_IndirectBatch.Shutdown();
         m_ClearPSO = nullptr;
         m_SelectPSO = nullptr;
+        m_FinalizeMeshTaskPSO = nullptr;
         m_ClearCS = {};
         m_SelectCS = {};
+        m_FinalizeMeshTaskCS = {};
         m_Layout.Shutdown();
 
         m_DeviceEpoch = 0ull;
@@ -88,8 +91,8 @@ namespace Axle {
         nri::RootDescriptorDesc rootCutCB{ 0u, nri::DescriptorType::CONSTANT_BUFFER, cs }; // b0, space0 (2 DWORDs)
 
         std::array<nri::DescriptorRangeDesc, 2> space2Ranges{};
-        space2Ranges[0] = { 0u, 5u, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE }; // u0..u4
-        space2Ranges[1] = { 5u, 1u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };         // t5
+        space2Ranges[0] = { 0u, 6u, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE }; // u0..u5
+        space2Ranges[1] = { 6u, 1u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };         // t6
 
         nri::DescriptorRangeDesc space8Range{ 0u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
 
@@ -151,7 +154,9 @@ namespace Axle {
             return out.IsValid();
         };
 
-        if (!compile("CSClear", m_ClearCS) || !compile("CSSelectCut", m_SelectCS)) {
+        if (!compile("CSClear", m_ClearCS) ||
+            !compile("CSSelectCut", m_SelectCS) ||
+            !compile("CSFinalizeMeshTaskArg", m_FinalizeMeshTaskCS)) {
             return false;
         }
 
@@ -165,7 +170,12 @@ namespace Axle {
         selDesc.ComputeShader = m_SelectCS;
         m_SelectPSO = RHI::RHIPipelineCache::Get().GetOrCreateComputePipeline(selDesc);
 
-        if (!m_ClearPSO || !m_SelectPSO) {
+        RHI::RHIComputePipelineDesc finDesc{};
+        finDesc.Layout = &m_Layout;
+        finDesc.ComputeShader = m_FinalizeMeshTaskCS;
+        m_FinalizeMeshTaskPSO = RHI::RHIPipelineCache::Get().GetOrCreateComputePipeline(finDesc);
+
+        if (!m_ClearPSO || !m_SelectPSO || !m_FinalizeMeshTaskPSO) {
             m_Diagnostic = "CLUSTER_DAG_SELECTOR_INIT: failed creating compute PSOs.";
             return false;
         }
@@ -194,6 +204,15 @@ namespace Axle {
             if (!pool) return false;
             auto& s = m_Slots[m_DescriptorRing.GetActiveSlotIndex()];
 
+            RHI::RHIBufferDesc meshArgDesc{};
+            meshArgDesc.Size = sizeof(GPUMeshTaskArg);
+            meshArgDesc.StructureStride = sizeof(GPUMeshTaskArg);
+            meshArgDesc.Usage = RHI::RHIBufferUsage::ShaderResource |
+                                RHI::RHIBufferUsage::ShaderResourceStorage |
+                                RHI::RHIBufferUsage::Argument;
+            meshArgDesc.MemoryLocation = RHI::RHIMemoryLocation::Device;
+            meshArgDesc.DebugName = m_Desc.DebugName + "_MeshTaskArg_" + std::to_string(i);
+
             if (!s.CutConstantsCB.Init(RHI::RHIBufferDesc::Constant(
                     256u, RHI::RHIMemoryLocation::HostUpload, m_Desc.DebugName + "_CutCB_" + std::to_string(i)), zerosCB.data()) ||
                 !s.InputsBuffer.Init(RHI::RHIBufferDesc::Structured(
@@ -204,7 +223,8 @@ namespace Axle {
                     m_Desc.DebugName + "_VisRecords_" + std::to_string(i))) ||
                 !s.SelectedClustersBuffer.Init(RHI::RHIBufferDesc::Structured(
                     m_Desc.MaxOutputClusters, sizeof(GPUSelectedCluster), true, RHI::RHIMemoryLocation::Device,
-                    m_Desc.DebugName + "_SelectedClusters_" + std::to_string(i)))) {
+                    m_Desc.DebugName + "_SelectedClusters_" + std::to_string(i))) ||
+                !s.MeshTaskArgBuffer.Init(meshArgDesc)) {
                 m_Diagnostic = "CLUSTER_DAG_SELECTOR_INIT: failed allocating per-slot buffers.";
                 return false;
             }
@@ -286,7 +306,8 @@ namespace Axle {
             cntBuf->GetUAV(),
             lkpBuf->GetUAV(),
             slot.VisDrawRecordsBuffer.GetUAV(),
-            slot.SelectedClustersBuffer.GetUAV()
+            slot.SelectedClustersBuffer.GetUAV(),
+            slot.MeshTaskArgBuffer.GetUAV()
         };
         std::vector<nri::Descriptor*> space2SRVs = { slot.InputsBuffer.GetSRV() };
         std::vector<nri::Descriptor*> space8SRVs = { instancesBuffer.GetSRV(), geometryArena.GetSRV() };
@@ -333,6 +354,8 @@ namespace Axle {
                graph.DeclareBuffer(passName, slot.VisDrawRecordsBuffer.AcquireLease(),
                                    RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false) &&
                graph.DeclareBuffer(passName, slot.SelectedClustersBuffer.AcquireLease(),
+                                   RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false) &&
+               graph.DeclareBuffer(passName, slot.MeshTaskArgBuffer.AcquireLease(),
                                    RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false);
     }
 
@@ -353,6 +376,7 @@ namespace Axle {
         commands.KeepAlive(slot.InputsBuffer.AcquireLease());
         commands.KeepAlive(slot.VisDrawRecordsBuffer.AcquireLease());
         commands.KeepAlive(slot.SelectedClustersBuffer.AcquireLease());
+        commands.KeepAlive(slot.MeshTaskArgBuffer.AcquireLease());
         commands.KeepAlive(m_IndirectBatch.AcquireArgumentLease(batchSlot));
         commands.KeepAlive(m_IndirectBatch.AcquireCountLease(batchSlot));
         commands.KeepAlive(m_IndirectBatch.AcquireInstanceLookupLease(batchSlot));
@@ -374,9 +398,19 @@ namespace Axle {
                                       RHI::RHIPipelineStage::ComputeShader, RHI::RHIPipelineStage::ComputeShader);
             commands.TransitionBuffer(lkpBuf->GetNative(), RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::ShaderResourceStorage,
                                       RHI::RHIPipelineStage::ComputeShader, RHI::RHIPipelineStage::ComputeShader);
+            commands.TransitionBuffer(slot.MeshTaskArgBuffer.GetNative(), RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::ShaderResourceStorage,
+                                      RHI::RHIPipelineStage::ComputeShader, RHI::RHIPipelineStage::ComputeShader);
 
             commands.SetPipeline(m_SelectPSO);
             commands.Dispatch(m_PreparedInstanceCount, 1u, 1u);
+
+            commands.TransitionBuffer(cntBuf->GetNative(), RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::ShaderResourceStorage,
+                                      RHI::RHIPipelineStage::ComputeShader, RHI::RHIPipelineStage::ComputeShader);
+            commands.TransitionBuffer(slot.MeshTaskArgBuffer.GetNative(), RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::ShaderResourceStorage,
+                                      RHI::RHIPipelineStage::ComputeShader, RHI::RHIPipelineStage::ComputeShader);
+
+            commands.SetPipeline(m_FinalizeMeshTaskPSO);
+            commands.Dispatch(1u, 1u, 1u);
         }
         return true;
     }
@@ -394,6 +428,10 @@ namespace Axle {
 
     const RHI::RHIBuffer* GPUClusterDAGSelector::GetSelectedClustersBuffer() const {
         return m_ActiveSlot < m_Slots.size() ? &m_Slots[m_ActiveSlot].SelectedClustersBuffer : nullptr;
+    }
+
+    const RHI::RHIBuffer* GPUClusterDAGSelector::GetMeshTaskArgBuffer() const {
+        return m_ActiveSlot < m_Slots.size() ? &m_Slots[m_ActiveSlot].MeshTaskArgBuffer : nullptr;
     }
 
     bool GPUClusterDAGSelector::ReadbackSelection(DAGCutTelemetry& outTelemetry,

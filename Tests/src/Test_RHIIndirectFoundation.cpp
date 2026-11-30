@@ -52,6 +52,7 @@ namespace {
     static_assert(sizeof(nri::DrawIndexedDesc) == 20, "nri::DrawIndexedDesc must be 20 bytes");
     static_assert(sizeof(nri::DrawDesc) == 16, "nri::DrawDesc must be 16 bytes");
     static_assert(sizeof(nri::DispatchDesc) == 12, "nri::DispatchDesc must be 12 bytes");
+    static_assert(sizeof(nri::DrawMeshTasksDesc) == 12);
     static_assert(offsetof(nri::DrawIndexedDesc, indexNum) == 0);
     static_assert(offsetof(nri::DrawIndexedDesc, instanceNum) == 4);
     static_assert(offsetof(nri::DrawIndexedDesc, baseIndex) == 8);
@@ -285,6 +286,150 @@ float4 PSMain(VSOut input) : SV_Target0 {
         return true;
     }
 
+    bool VerifyMeshTasks(RHITexture& target, const std::vector<uint8_t>& indexedPixels,
+                         RHIShaderFormat format, const RHIShaderBytecode& indexedVS,
+                         const RHIShaderBytecode& pixelShader,
+                         RHIShaderBytecode* outTask = nullptr,
+                         RHIShaderBytecode* outMesh = nullptr) {
+        constexpr const char* source = R"(
+struct Payload { float4 Color; };
+struct Vertex { float4 Position : SV_Position; float4 Color : COLOR0; };
+groupshared Payload g_Payload;
+
+[numthreads(32, 1, 1)]
+void TaskMain(uint thread : SV_GroupIndex) {
+    if (thread == 0) g_Payload.Color = float4(1, 0, 0, 1);
+    DispatchMesh(1, 1, 1, g_Payload);
+}
+
+[numthreads(32, 1, 1)]
+[outputtopology("triangle")]
+void MeshMain(uint thread : SV_GroupIndex, in payload Payload task,
+              out vertices Vertex vertices[4], out indices uint3 triangles[2]) {
+    SetMeshOutputCounts(4, 2);
+    const float2 corners[4] = {float2(-0.90, 0.12), float2(-0.52, 0.12),
+                               float2(-0.52, 0.82), float2(-0.90, 0.82)};
+    if (thread < 4) {
+        vertices[thread].Position = float4(corners[thread], 0, 1);
+        vertices[thread].Color = task.Color;
+    }
+    if (thread == 0) triangles[0] = uint3(0, 1, 2);
+    if (thread == 1) triangles[1] = uint3(0, 2, 3);
+}
+)";
+        auto compile = [&](RHIShaderStage stage, const char* entry) {
+            RHIShaderCompileDesc desc;
+            desc.Source = source;
+            desc.Stage = stage;
+            desc.EntryPoint = entry;
+            desc.Format = format;
+            return RHIShaderCompiler::Get().Compile(desc);
+        };
+        const auto task = compile(RHIShaderStage::Task, "TaskMain");
+        const auto mesh = compile(RHIShaderStage::Mesh, "MeshMain");
+        IND_CHECK(task.Success && mesh.Success, "Task and mesh shader compilation");
+        IND_CHECK(task.Reflection.Stage == RHIShaderStage::Task && mesh.Reflection.Stage == RHIShaderStage::Mesh &&
+                  task.Reflection.ThreadGroupSizeX == 32 && mesh.Reflection.ThreadGroupSizeX == 32,
+                  "Reflected distinct task and mesh stages and workgroup sizes");
+        if (outTask) *outTask = task.Bytecode;
+        if (outMesh) *outMesh = mesh.Bytecode;
+
+        auto& device = RHIDevice::Get();
+        const auto& caps = device.GetCapabilities();
+        if (!caps.SupportsMeshShaderInterface) {
+            RHICommandBuffer cmd;
+            IND_CHECK(cmd.Init() && cmd.Begin() && !cmd.DrawMeshTasks(1), "Reject native mesh dispatch on unsupported device");
+            std::cout << "  [M23-H2.1] Native mesh unavailable; indexed reference rendered\n";
+            return true;
+        }
+
+        RHIPipelineLayout layout;
+        nri::PipelineLayoutDesc nativeLayout{};
+        nativeLayout.shaderStages = nri::StageBits::TASK_SHADER | nri::StageBits::MESH_SHADER | nri::StageBits::FRAGMENT_SHADER;
+        IND_CHECK(layout.Init(nativeLayout), "Task/mesh pipeline layout");
+        RHIGraphicsPipelineDesc pipelineDesc;
+        pipelineDesc.Layout = &layout;
+        pipelineDesc.Shaders = { task.Bytecode, mesh.Bytecode, pixelShader };
+        pipelineDesc.Rasterizer.CullMode = nri::CullMode::NONE;
+        pipelineDesc.DepthStencil.DepthTestEnable = false;
+        pipelineDesc.DepthStencil.DepthWriteEnable = false;
+        pipelineDesc.ColorAttachmentFormats = { nri::Format::RGBA8_UNORM };
+
+        auto& pipelines = RHIPipelineCache::Get();
+        auto mixed = pipelineDesc;
+        mixed.Shaders.push_back(indexedVS);
+        IND_CHECK(!pipelines.GetOrCreateGraphicsPipeline(mixed), "Reject mesh pipeline with a vertex stage");
+        mixed = pipelineDesc;
+        mixed.Shaders.erase(mixed.Shaders.begin() + 1);
+        IND_CHECK(!pipelines.GetOrCreateGraphicsPipeline(mixed), "Reject standalone task shader");
+        auto* pipeline = pipelines.GetOrCreateGraphicsPipeline(pipelineDesc);
+        IND_CHECK(pipeline, "Create native task/mesh graphics pipeline");
+
+        constexpr nri::DrawMeshTasksDesc meshArgs[] = {{0, 1, 1}, {1, 1, 1}};
+        constexpr uint32_t meshCount[] = {0, 1};
+        RHIBufferDesc argDesc{};
+        argDesc.Usage = RHIBufferUsage::Argument;
+        argDesc.Size = sizeof(meshArgs);
+        RHIBuffer args, count;
+        IND_CHECK(args.Init(argDesc, meshArgs), "Mesh argument buffer");
+        argDesc.Size = sizeof(meshCount);
+        IND_CHECK(count.Init(argDesc, meshCount), "Mesh indirect count buffer");
+        {
+            RHICommandBuffer cmd;
+            IND_CHECK(cmd.Init() && cmd.Begin() && !cmd.DrawMeshTasksIndirect(args, 0u),
+                      "Reject mesh indirect without graph access validation");
+        }
+
+        const uint32_t modes = caps.SupportsDrawIndirectCount ? 3u : 2u;
+        for (uint32_t mode = 0; mode < modes; ++mode) {
+            RHICommandBuffer cmd;
+            IND_CHECK(cmd.Init() && cmd.Begin(), "Begin mesh pass commands");
+            RenderGraph graph;
+            const auto rt = graph.Import("MeshRT", target.GetNative(), false);
+            graph.AddPass("MeshTasks", {
+                { rt, RHIResourceLayout::ColorAttachment, RenderGraph::Access::Write,
+                  RenderGraph::Load::Clear, RenderGraph::Store::Preserve }
+            });
+            IND_CHECK(graph.DeclareBuffer("MeshTasks", args.AcquireLease(), RHIAccess::ArgumentBuffer),
+                      "Declare mesh indirect arguments");
+            if (mode == 2) {
+                IND_CHECK(graph.DeclareBuffer("MeshTasks", count.AcquireLease(), RHIAccess::ArgumentBuffer),
+                          "Declare mesh indirect count");
+            }
+            IND_CHECK(graph.Compile(true) && graph.BeginPass("MeshTasks", cmd), "Begin mesh render graph pass");
+            nri::AttachmentDesc color{};
+            color.descriptor = target.GetRTV();
+            color.clearValue.color.f = { 0.08f, 0.08f, 0.12f, 1.0f };
+            color.loadOp = nri::LoadOp::CLEAR;
+            color.storeOp = nri::StoreOp::STORE;
+            nri::RenderingDesc rendering{};
+            rendering.colors = &color;
+            rendering.colorNum = 1;
+            cmd.BeginRendering(rendering);
+            cmd.SetPipelineLayout(nri::BindPoint::GRAPHICS, layout);
+            cmd.SetPipeline(pipeline);
+            cmd.SetViewport({ 0.0f, 0.0f, static_cast<float>(kTargetWidth), static_cast<float>(kTargetHeight), 0.0f, 1.0f });
+            cmd.SetScissor({ 0, 0, kTargetWidth, kTargetHeight });
+            IND_CHECK(!cmd.DrawMeshTasks(UINT32_MAX), "Reject direct mesh task count outside device limits");
+            IND_CHECK(!cmd.DrawMeshTasksIndirect(args, 2) && !cmd.DrawMeshTasksIndirect(args, sizeof(meshArgs)),
+                      "Reject misaligned and out-of-range mesh arguments");
+            if (mode == 0) {
+                IND_CHECK(cmd.DrawMeshTasks(1), "Record direct task/mesh command");
+            } else {
+                IND_CHECK(cmd.DrawMeshTasksIndirect(args, sizeof(nri::DrawMeshTasksDesc), 1, sizeof(nri::DrawMeshTasksDesc),
+                                                    mode == 2 ? &count : nullptr, mode == 2 ? sizeof(uint32_t) : 0),
+                          "Record mesh indirect command at nonzero argument offset");
+            }
+            cmd.EndRendering();
+            graph.EndRecording();
+            IND_CHECK(cmd.End() && cmd.Submit() && device.WaitIdle(), "Submit and drain mesh commands");
+            IND_CHECK(ReadbackTargetRGBA8(target) == indexedPixels, "Mesh raster matches indexed reference byte-for-byte");
+        }
+        std::cout << "  [M23-H2.1] Reflected task/mesh stages and matched indexed raster in "
+                  << modes << " direct/fixed/count modes\n";
+        return true;
+    }
+
     bool RunAllTests(RHIType backend) {
         auto& device = RHIDevice::Get();
         RHIDeviceDesc devDesc;
@@ -488,6 +633,13 @@ float4 PSMain(VSOut input) : SV_Target0 {
             IND_CHECK(outPixels.size() == kTargetWidth * kTargetHeight * 4u, "Direct ref readback non-empty");
             return true;
         };
+
+        std::vector<uint8_t> meshReference;
+        RHIShaderBytecode taskShaderForFaultCheck, meshShaderForFaultCheck;
+        IND_CHECK(renderDirectReference(1, meshReference) &&
+                  VerifyMeshTasks(indirectTarget, meshReference, fmt, quadVS, quadPS,
+                                  &taskShaderForFaultCheck, &meshShaderForFaultCheck),
+                  "Task/mesh foundation");
 
         // -----------------------------------------------------------------
         // Test 1: Negative safety checks for RecordDrawIndexedIndirect
@@ -1652,6 +1804,44 @@ float4 M23GeometryPS(VSOut input) : SV_Target0 {
 
         RHIPipelineCache::Get().Clear();
         compiler.Shutdown();
+
+        // Test mesh PSO creation failure isolation in a clean device epoch (so 9c above stays first-error clean)
+        if (caps.SupportsMeshShaderInterface && taskShaderForFaultCheck.IsValid() && meshShaderForFaultCheck.IsValid()) {
+            const RHIShaderBytecode quadPSCopy = quadPS;
+            const RHIShaderBytecode taskCopy = taskShaderForFaultCheck;
+            const RHIShaderBytecode meshCopy = meshShaderForFaultCheck;
+            device.WaitIdle();
+            device.Shutdown();
+            IND_CHECK(device.Init(devDesc), "Reinitialized device for M23-H2.1 PSO fault check");
+            RHIPipelineLayout layout;
+            nri::PipelineLayoutDesc nativeLayout{};
+            nativeLayout.shaderStages = nri::StageBits::TASK_SHADER | nri::StageBits::MESH_SHADER | nri::StageBits::FRAGMENT_SHADER;
+            IND_CHECK(layout.Init(nativeLayout), "M23-H2.1 fault check pipeline layout");
+            RHIGraphicsPipelineDesc pDesc{};
+            pDesc.Layout = &layout;
+            pDesc.Shaders = { taskCopy, meshCopy, quadPSCopy };
+            pDesc.Rasterizer.CullMode = nri::CullMode::NONE;
+            pDesc.DepthStencil.DepthTestEnable = false;
+            pDesc.DepthStencil.DepthWriteEnable = false;
+            pDesc.ColorAttachmentFormats = { nri::Format::RGBA8_UNORM };
+
+            auto& pipelines = RHIPipelineCache::Get();
+            pipelines.Clear();
+            {
+                ScopedRHIFault fault([](std::string_view name) -> std::optional<nri::Result> {
+                    if (name == "CreateGraphicsPipeline") return nri::Result::FAILURE;
+                    return {};
+                });
+                IND_CHECK(!pipelines.GetOrCreateGraphicsPipeline(pDesc),
+                          "Report mesh PSO failure to the indexed route owner");
+            }
+            const auto& psoErr = device.GetFirstError();
+            IND_CHECK(psoErr && psoErr->Operation == "CreateGraphicsPipeline" && device.CanCreateResources(),
+                      "Recoverable mesh PSO failure records CreateGraphicsPipeline without stopping device");
+            IND_CHECK(pipelines.GetOrCreateGraphicsPipeline(pDesc) != nullptr,
+                      "Create native task/mesh graphics pipeline after recoverable PSO failure");
+            pipelines.Clear();
+        }
         return true;
     }
 

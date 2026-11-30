@@ -2197,6 +2197,46 @@ foreach(backend dx12 vulkan)
     set_tests_properties(M23HybridVisibilityIntegration_${backend} PROPERTIES LABELS "renderer;gpu;m23;${backend}" RUN_SERIAL TRUE TIMEOUT 180)
 endforeach()
 
+add_executable(AxleMeshShaderVisibilityTests EXCLUDE_FROM_ALL src/Test_MeshShaderVisibility.cpp)
+target_link_libraries(AxleMeshShaderVisibilityTests PRIVATE
+    Axle::Cooker Axle::SceneRendering Axle::Scene Axle::Asset Axle::Renderer Axle::RHI Axle::Core)
+target_compile_definitions(AxleMeshShaderVisibilityTests PRIVATE AXLE_SHADER_DIR="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders")
+if(WIN32)
+    add_custom_command(TARGET AxleMeshShaderVisibilityTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleMeshShaderVisibilityTests>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleMeshShaderVisibilityTests>/dxil.dll")
+endif()
+if(MSVC)
+    target_compile_options(AxleMeshShaderVisibilityTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleMeshShaderVisibilityTests)
+add_test(NAME MeshShaderVisibilityCPU COMMAND $<TARGET_FILE:AxleMeshShaderVisibilityTests> cpu)
+set_tests_properties(MeshShaderVisibilityCPU PROPERTIES LABELS "renderer;rhi;cpu;m23" TIMEOUT 60)
+foreach(backend dx12 vulkan)
+    add_test(NAME MeshShaderVisibility_${backend} COMMAND $<TARGET_FILE:AxleMeshShaderVisibilityTests> ${backend})
+    set_tests_properties(MeshShaderVisibility_${backend} PROPERTIES LABELS "renderer;rhi;gpu;m23;${backend}" RUN_SERIAL TRUE TIMEOUT 180)
+endforeach()
+
+add_executable(AxleVisBufferBinningTests EXCLUDE_FROM_ALL src/Test_VisBufferBinning.cpp)
+target_link_libraries(AxleVisBufferBinningTests PRIVATE
+    Axle::SceneRendering Axle::Scene Axle::Asset Axle::Renderer Axle::RHI Axle::Core)
+target_compile_definitions(AxleVisBufferBinningTests PRIVATE AXLE_SHADER_DIR="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders")
+if(WIN32)
+    add_custom_command(TARGET AxleVisBufferBinningTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleVisBufferBinningTests>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleVisBufferBinningTests>/dxil.dll")
+endif()
+if(MSVC)
+    target_compile_options(AxleVisBufferBinningTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleVisBufferBinningTests)
+add_test(NAME VisBufferBinningCPU COMMAND $<TARGET_FILE:AxleVisBufferBinningTests> cpu)
+set_tests_properties(VisBufferBinningCPU PROPERTIES LABELS "renderer;rhi;cpu;m23" TIMEOUT 60)
+foreach(backend dx12 vulkan)
+    add_test(NAME VisBufferBinning_${backend} COMMAND $<TARGET_FILE:AxleVisBufferBinningTests> ${backend})
+    set_tests_properties(VisBufferBinning_${backend} PROPERTIES LABELS "renderer;rhi;gpu;m23;${backend}" RUN_SERIAL TRUE TIMEOUT 180)
+endforeach()
+
 list(REMOVE_DUPLICATES AXLE_TEST_TARGETS)
 add_custom_target(AxleAllTests DEPENDS ${AXLE_TEST_TARGETS} AxleRHIFoundationTests AxleRHIResourceTests AxleRHIResourceViewTests AxleRHIErrorTests AxleRHIIndirectTests AxleRenderServiceTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleArchitectureStressTests)
 

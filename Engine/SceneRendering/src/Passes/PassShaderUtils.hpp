@@ -200,8 +200,9 @@ namespace Axle::Passes {
                 return true;
             }
             if (m_Context->View) {
-                m_Context->View->Diagnostics().AddError("graph_begin_failed:" + m_ActivePass);
+                m_Context->View->Diagnostics().AddError("graph_begin_failed:" + m_ActivePass + ":" + m_Context->Graph->GetError());
             }
+            AXLE_CORE_ERROR("PassRecorder::BeginPass('{0}') failed: {1}", m_ActivePass, m_Context->Graph->GetError());
             return false;
         }
 

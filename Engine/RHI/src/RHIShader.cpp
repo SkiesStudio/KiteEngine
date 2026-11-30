@@ -613,6 +613,10 @@ namespace Axle::RHI {
             wargs.push_back(L"128");
             wargs.push_back(L"all");
 
+            if (desc.Stage == RHIShaderStage::Task || desc.Stage == RHIShaderStage::Mesh) {
+                wargs.push_back(L"-fspv-extension=SPV_EXT_mesh_shader");
+            }
+
             // Preprocessor defines for Vulkan/SPIR-V
             wargs.push_back(L"-D");
             wargs.push_back(L"__spirv__=1");
@@ -1354,8 +1358,13 @@ namespace Axle::RHI {
             case RHIShaderStage::Geometry:     return "gs_" + sm;
             case RHIShaderStage::Hull:         return "hs_" + sm;
             case RHIShaderStage::Domain:       return "ds_" + sm;
-            case RHIShaderStage::Mesh:         return "ms_" + (sm == "6_0" ? "6_5" : sm);
-            case RHIShaderStage::Task:         return "as_" + (sm == "6_0" ? "6_5" : sm);
+            case RHIShaderStage::Mesh:
+            case RHIShaderStage::Task: {
+                const bool needsUpgradeTo65 =
+                    sm == "6_0" || sm == "6_1" || sm == "6_2" || sm == "6_3" || sm == "6_4";
+                const std::string meshSm = needsUpgradeTo65 ? "6_5" : sm;
+                return (stage == RHIShaderStage::Mesh ? "ms_" : "as_") + meshSm;
+            }
             case RHIShaderStage::RayGen:
             case RHIShaderStage::Miss:
             case RHIShaderStage::ClosestHit:
@@ -1620,7 +1629,7 @@ namespace Axle::RHI {
                 merged.VertexInputs = refl.VertexInputs;
             }
 
-            // Merge Thread Group Dimensions (from Compute Shader)
+            // Thread group dimensions for graphics stages are stage-specific.
             if (refl.Stage == RHIShaderStage::Compute) {
                 merged.ThreadGroupSizeX = refl.ThreadGroupSizeX;
                 merged.ThreadGroupSizeY = refl.ThreadGroupSizeY;
@@ -1670,7 +1679,7 @@ namespace Axle::RHI {
 
         D3D12_SHADER_DESC shaderDesc = {};
         if (SUCCEEDED(pShaderReflection->GetDesc(&shaderDesc))) {
-            // 1. Thread group size (for compute shaders)
+            // 1. Thread group size (for compute, amplification and mesh shaders)
             pShaderReflection->GetThreadGroupSize(
                 &reflection.ThreadGroupSizeX,
                 &reflection.ThreadGroupSizeY,

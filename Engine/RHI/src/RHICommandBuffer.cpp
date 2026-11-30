@@ -572,6 +572,22 @@ namespace Axle::RHI {
         DispatchIndirect(*streamBuffer.Buffer, streamBuffer.Offset);
     }
 
+    bool RHICommandBuffer::DrawMeshTasks(uint32_t x, uint32_t y, uint32_t z) {
+        const auto& device = RHIDevice::Get();
+        if (!CanRecord() || !device.GetCapabilities().SupportsMeshShaderInterface || !x || !y || !z) return false;
+
+        // Use the common dispatch domain for pipelines with and without a task stage.
+        const auto& stages = device.GetNRICore().GetDeviceDesc(*device.GetNRIDevice()).shaderStage;
+        if (x > (std::min)(stages.task.dispatchMaxDim[0], stages.mesh.dispatchMaxDim[0]) ||
+            y > (std::min)(stages.task.dispatchMaxDim[1], stages.mesh.dispatchMaxDim[1]) ||
+            z > (std::min)(stages.task.dispatchMaxDim[2], stages.mesh.dispatchMaxDim[2])) return false;
+        const uint64_t maxGroups = (std::min)(stages.task.dispatchWorkGroupMaxNum, stages.mesh.dispatchWorkGroupMaxNum);
+        if (static_cast<uint64_t>(x) * y > maxGroups / z) return false;
+
+        device.GetNRIMeshShader().CmdDrawMeshTasks(*m_CommandBuffer, { x, y, z });
+        return true;
+    }
+
     namespace {
         bool ValidateAndRetainIndirectDraw(nri::CommandBuffer* commandBuffer,
                                            RHICommandBuffer& owner,
@@ -649,6 +665,22 @@ namespace Axle::RHI {
         if (!core.CmdDrawIndexedIndirect) return false;
         core.CmdDrawIndexedIndirect(*m_CommandBuffer, *argBuffer.GetNative(), argOffset, maxDrawNum, stride,
                                     countBuffer ? countBuffer->GetNative() : nullptr, countOffset);
+        return true;
+    }
+
+    bool RHICommandBuffer::DrawMeshTasksIndirect(const RHIBuffer& argBuffer, uint64_t argOffset, uint32_t maxDrawNum,
+                                                 uint32_t stride, const RHIBuffer* countBuffer, uint64_t countOffset) {
+        if (!CanRecord()) return false;
+        auto& rhiDevice = RHIDevice::Get();
+        if (!rhiDevice.GetCapabilities().SupportsMeshShaderInterface) return false;
+        if (!ValidateAndRetainIndirectDraw(m_CommandBuffer, *this, argBuffer, argOffset, maxDrawNum,
+                                           stride, sizeof(nri::DrawMeshTasksDesc), countBuffer, countOffset)) {
+            return false;
+        }
+        if (maxDrawNum == 0) return true;
+        const auto& meshShader = rhiDevice.GetNRIMeshShader();
+        meshShader.CmdDrawMeshTasksIndirect(*m_CommandBuffer, *argBuffer.GetNative(), argOffset, maxDrawNum, stride,
+                                            countBuffer ? countBuffer->GetNative() : nullptr, countOffset);
         return true;
     }
 

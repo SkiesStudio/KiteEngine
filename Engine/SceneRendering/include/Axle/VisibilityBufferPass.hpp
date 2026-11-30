@@ -1,7 +1,9 @@
 #pragma once
 
+#include <Axle/ClusterDAGData.hpp>
 #include <Axle/GeometryVisibilityPolicy.hpp>
 #include <Axle/RenderGraph.hpp>
+#include <Axle/VisBufferBinningData.hpp>
 #include <Axle/VisibilityBufferData.hpp>
 #include <Axle/RHI/RHIBindless.hpp>
 #include <Axle/RHI/RHIBuffer.hpp>
@@ -14,6 +16,7 @@
 #include <Axle/RHI/RHIShader.hpp>
 #include <Axle/RHI/RHITexture.hpp>
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -27,6 +30,8 @@ namespace Axle {
         uint32_t FrameSlotCount = 3u;
         uint32_t MaxDrawRecords = 4096u;
         std::string DebugName   = "VisibilityBufferPass";
+        bool     EnableMaterialBinning = false;
+        uint32_t BinningTileCapacity = kVisBinDefaultTileCapacity;
     };
 
     struct VisRasterDrawItem {
@@ -79,6 +84,10 @@ namespace Axle {
 
         // space4 AreaLight LTC SRV (optional)
         nri::Descriptor* AreaLightLTCSRV = nullptr;
+
+        // Optional M23-I1 wave/binning overrides
+        uint32_t BinModeFlagsOverride = 0u;
+        bool     HasBinModeFlagsOverride = false;
     };
 
     /**
@@ -98,7 +107,15 @@ namespace Axle {
 
         const std::string& GetDiagnostic() const { return m_Diagnostic; }
         const RootSignatureValidationResult& GetRasterLayoutValidation() const { return m_RasterValidation; }
+        const RootSignatureValidationResult& GetMeshRasterLayoutValidation() const { return m_MeshRasterValidation; }
         const RootSignatureValidationResult& GetResolveLayoutValidation() const { return m_ResolveValidation; }
+        const RootSignatureValidationResult& GetBinningLayoutValidation() const { return m_BinningValidation; }
+        bool HasMeshShaderPipeline() const { return m_MeshRasterAvailable; }
+        const std::string& GetMeshShaderDiagnostic() const { return m_MeshRasterDiagnostic; }
+        bool HasBinnedResolvePipelines() const { return m_BinningAvailable; }
+        const std::string& GetBinnedDiagnostic() const { return m_BinningDiagnostic; }
+        uint32_t GetSpecializedFamilyPipelineCount() const;
+        bool EnsureBinnedResolveInitialized();
 
         bool BeginFrame();
 
@@ -112,6 +129,23 @@ namespace Axle {
                                      const glm::vec3& cameraPos,
                                      const RHI::RHIBuffer* instancesBuffer,
                                      const RHI::RHIBuffer* gpuDrawRecordsBuffer);
+
+        /// Task/Mesh direct draw preparation (`M23-H2.2`). Uploads both `records` (for Compute Resolve)
+        /// and `selectedClusters` (for Mesh Shader rasterization).
+        bool PrepareMeshDrawData(const glm::mat4& viewProjection,
+                                 const glm::vec3& cameraPos,
+                                 const RHI::RHIBuffer* geometryArena,
+                                 const RHI::RHIBuffer* instancesBuffer,
+                                 std::span<const VisDrawRecord> records,
+                                 std::span<const GPUSelectedCluster> selectedClusters);
+
+        /// Zero-readback Task/Mesh indirect preparation (`M23-H2.2`) consuming `GPUClusterDAGSelector` outputs.
+        bool PrepareMeshIndirectDrawData(const glm::mat4& viewProjection,
+                                         const glm::vec3& cameraPos,
+                                         const RHI::RHIBuffer* geometryArena,
+                                         const RHI::RHIBuffer* instancesBuffer,
+                                         const RHI::RHIBuffer* selectedClustersBuffer,
+                                         const RHI::RHIBuffer* meshTaskArgBuffer);
 
         nri::Pipeline* GetOrCreateRasterPipeline(nri::Format depthFormat,
                                                  CullMode cullMode,
@@ -166,6 +200,38 @@ namespace Axle {
                                   bool reverseWinding = false,
                                   uint32_t drawCapOverride = 0u);
 
+        bool DeclareMeshRasterPass(RenderGraph& graph,
+                                   std::string_view passName,
+                                   const RHI::RHITexture& visBuffer,
+                                   const RHI::RHITexture& sceneDepth,
+                                   bool clearTargets,
+                                   const RHI::RHIBuffer& geometryArena,
+                                   const RHI::RHIBuffer& instancesBuffer,
+                                   const RHI::RHIBuffer* selectedClustersBuffer = nullptr,
+                                   const RHI::RHIBuffer* meshTaskArgBuffer = nullptr) const;
+
+        bool DeclareMeshRasterReads(RenderGraph& graph,
+                                    std::string_view passName,
+                                    const RHI::RHIBuffer& geometryArena,
+                                    const RHI::RHIBuffer& instancesBuffer,
+                                    const RHI::RHIBuffer* selectedClustersBuffer = nullptr,
+                                    const RHI::RHIBuffer* meshTaskArgBuffer = nullptr) const;
+
+        bool RecordMeshShaderDraws(RHI::RHICommandBuffer& commands,
+                                   nri::Format depthFormat,
+                                   std::span<const VisRasterDrawItem> draws,
+                                   uint32_t viewportWidth,
+                                   uint32_t viewportHeight);
+
+        bool RecordMeshShaderIndirect(RHI::RHICommandBuffer& commands,
+                                      nri::Format depthFormat,
+                                      const RHI::RHIBuffer& meshTaskArgBuffer,
+                                      uint64_t argOffset,
+                                      uint32_t viewportWidth,
+                                      uint32_t viewportHeight,
+                                      CullMode cullMode = CullMode::Back,
+                                      bool reverseWinding = false);
+
         bool DeclareResolvePass(RenderGraph& graph,
                                 std::string_view passName,
                                 const VisResolveDispatchInputs& inputs,
@@ -186,6 +252,35 @@ namespace Axle {
                            const VisResolveDispatchInputs& inputs,
                            RHI::RHIBindlessRegistry& bindless);
 
+        bool PrepareBinnedResolve(const VisResolveDispatchInputs& inputs,
+                                  uint32_t specializedBinCap = kVisBinDefaultTileCapacity,
+                                  uint32_t tileCapacityOverride = 0u,
+                                  uint32_t resolveBinModeFlags = kVisResolveBinFlagEnableWave);
+
+        bool DeclareBinnedResolvePasses(RenderGraph& graph,
+                                        std::string_view classifyPassName,
+                                        std::string_view resolvePassName,
+                                        const VisResolveDispatchInputs& inputs,
+                                        const RHI::RHIBuffer* clusterHeaderBuf = nullptr,
+                                        const RHI::RHIBuffer* clusterGridBuf = nullptr,
+                                        const RHI::RHIBuffer* clusterIndicesBuf = nullptr,
+                                        const RHI::RHIBuffer* clusterLightsBuf = nullptr) const;
+
+        bool RecordBinClassify(RHI::RHICommandBuffer& commands,
+                               const VisResolveDispatchInputs& inputs,
+                               RHI::RHIBindlessRegistry& bindless);
+
+        bool RecordBinnedResolveDispatch(RHI::RHICommandBuffer& commands,
+                                         const VisResolveDispatchInputs& inputs,
+                                         RHI::RHIBindlessRegistry& bindless);
+
+        bool RecordBinnedResolve(RHI::RHICommandBuffer& commands,
+                                 const VisResolveDispatchInputs& inputs,
+                                 RHI::RHIBindlessRegistry& bindless);
+
+        bool ReadbackBinnedTelemetry(VisBinTelemetry& outTelemetry) const;
+        bool ReadbackWaveTelemetry(uint32_t& outFastExecutions, uint32_t& outSlowFallbacks) const;
+
         void StampCompletion(RHI::RHICompletionToken token);
 
     private:
@@ -196,41 +291,101 @@ namespace Axle {
 
         struct SlotResources {
             RHI::RHIBuffer DrawRecordsBuffer;
+            RHI::RHIBuffer MeshClustersBuffer;
             RHI::RHIBuffer RasterCameraCB;
             RHI::RHIBuffer ResolveCB;
+            RHI::RHIBuffer WaveTelemetryBuffer;
+            RHI::RHIBuffer BinCB;
+            RHI::RHIBuffer BinArgsBuffer;
+            RHI::RHIBuffer BinTileListBuffer;
+            RHI::RHIBuffer BinTelemetryBuffer;
+            uint32_t BinTileCapacity = 0u;
             nri::DescriptorSet* RasterSpace8Set = nullptr;
+            nri::DescriptorSet* MeshRasterSpace8Set = nullptr;
             nri::DescriptorSet* ResolveSpace2Set = nullptr;
             nri::DescriptorSet* ResolveSpace3Set = nullptr;
             nri::DescriptorSet* ResolveSpace4Set = nullptr;
             nri::DescriptorSet* ResolveSpace5Set = nullptr;
             nri::DescriptorSet* ResolveSpace8Set = nullptr;
             nri::DescriptorSet* ResolveSpace9Set = nullptr;
+            nri::DescriptorSet* WaveClearSpace2Set = nullptr;
+            nri::DescriptorSet* BinningSpace2Set = nullptr;
+            nri::DescriptorSet* BinningSpace8Set = nullptr;
+            nri::DescriptorSet* BinningSpace9Set = nullptr;
         };
 
         bool CreateFallbackResources();
         bool CreatePipelineLayouts();
         bool CompileShaders();
         bool InitSlots();
+        bool EnsureWaveClearInitialized();
+        bool EnsureBinningSlotBuffers(SlotResources& slot, size_t slotIndex, uint32_t minTileCapacity);
+        bool DeclareResolveCore(RenderGraph& graph,
+                                std::string_view passName,
+                                const VisResolveDispatchInputs& inputs,
+                                bool preserveAllOutputs,
+                                const RHI::RHIBuffer* clusterHeaderBuf,
+                                const RHI::RHIBuffer* clusterGridBuf,
+                                const RHI::RHIBuffer* clusterIndicesBuf,
+                                const RHI::RHIBuffer* clusterLightsBuf) const;
+        bool UpdateCommonResolveBindings(SlotResources& slot,
+                                         RHI::RHIDescriptorPool& pool,
+                                         const VisResolveDispatchInputs& inputs,
+                                         RHI::RHIBindlessRegistry& bindless,
+                                         const RHI::RHIBuffer& tileListBuf,
+                                         const RHI::RHIBuffer& binTelemetryBuf);
+        void BindCommonResolveState(RHI::RHICommandBuffer& commands,
+                                    const SlotResources& slot,
+                                    RHI::RHIDescriptorPool& pool,
+                                    const VisResolveDispatchInputs& inputs);
+        nri::Pipeline* GetOrCreateMeshRasterPipeline(nri::Format depthFormat, CullMode cullMode, bool reverseWinding);
 
         VisibilityBufferPassDesc m_Desc{};
         std::string m_Diagnostic;
+        std::string m_MeshRasterDiagnostic;
+        std::string m_BinningDiagnostic;
         uint64_t m_DeviceEpoch = 0ull;
         bool m_Initialized = false;
         bool m_PreparedFrame = false;
+        bool m_MeshRasterAvailable = false;
+        bool m_WaveClearAvailable = false;
+        bool m_BinningAvailable = false;
+        bool m_PreparedBinning = false;
         size_t m_ActiveSlot = 0u;
         uint32_t m_PreparedRecordCount = 0u;
+        uint32_t m_PreparedBinTileCapacity = 0u;
+        uint32_t m_PreparedBinModeFlags = 0u;
 
         RootSignatureValidationResult m_RasterValidation{};
+        RootSignatureValidationResult m_MeshRasterValidation{};
         RootSignatureValidationResult m_ResolveValidation{};
+        RootSignatureValidationResult m_BinningValidation{};
 
         RHI::RHIPipelineLayout m_RasterLayout;
+        RHI::RHIPipelineLayout m_MeshRasterLayout;
         RHI::RHIPipelineLayout m_ResolveLayout;
+        RHI::RHIPipelineLayout m_BinningLayout;
+        RHI::RHIPipelineLayout m_WaveClearLayout;
         RHI::RHIShaderBytecode m_RasterVSDirect;
         RHI::RHIShaderBytecode m_RasterVSIndirect;
         RHI::RHIShaderBytecode m_RasterPS;
+        RHI::RHIShaderBytecode m_MeshRasterTS;
+        RHI::RHIShaderBytecode m_MeshRasterMS;
+        RHI::RHIShaderBytecode m_MeshRasterPS;
         RHI::RHIShaderBytecode m_ResolveCS;
+        RHI::RHIShaderBytecode m_WaveClearCS;
+        RHI::RHIShaderBytecode m_BinClearCS;
+        RHI::RHIShaderBytecode m_BinClassifyCS;
+        RHI::RHIShaderBytecode m_BinFinalizeCS;
+        std::array<RHI::RHIShaderBytecode, kVisBinFamilyCount> m_BinnedFamilyCS{};
         nri::Pipeline* m_ResolvePSO = nullptr;
+        nri::Pipeline* m_WaveClearPSO = nullptr;
+        nri::Pipeline* m_BinClearPSO = nullptr;
+        nri::Pipeline* m_BinClassifyPSO = nullptr;
+        nri::Pipeline* m_BinFinalizePSO = nullptr;
+        std::array<nri::Pipeline*, kVisBinFamilyCount> m_BinnedFamilyPSOs{};
         std::unordered_map<uint64_t, nri::Pipeline*> m_RasterPSOs;
+        std::unordered_map<uint64_t, nri::Pipeline*> m_MeshRasterPSOs;
 
         RHI::RHIDescriptorRing m_DescriptorRing;
         std::vector<SlotResources> m_Slots;
@@ -244,6 +399,7 @@ namespace Axle {
         RHI::RHIBuffer m_FallbackFroxelCB;
         RHI::RHIBuffer m_FallbackDDGICB;
         RHI::RHIBuffer m_FallbackZeroUIntBuf;
+        RHI::RHIBuffer m_FallbackMeshArgBuf;
         RHI::RHITexture m_FallbackFloatUAV;
         RHI::RHITexture m_FallbackUIntSRV;
         RHI::RHITexture m_FallbackUIntUAV;
@@ -252,6 +408,9 @@ namespace Axle {
         // Cached instance/draw-record leases per raster prepare
         RHI::RHIResourceLease m_ActiveInstancesLease;
         RHI::RHIResourceLease m_ActiveDrawRecordsLease;
+        RHI::RHIResourceLease m_ActiveMeshArenaLease;
+        RHI::RHIResourceLease m_ActiveMeshClustersLease;
+        RHI::RHIResourceLease m_ActiveMeshTaskArgLease;
         nri::Descriptor* m_ActiveInstancesSRV = nullptr;
     };
 

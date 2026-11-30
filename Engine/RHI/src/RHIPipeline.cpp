@@ -295,8 +295,29 @@ namespace Axle::RHI {
         if (!nativeDevice) return nullptr;
 
         const auto& limits = nriCore.GetDeviceDesc(*nativeDevice);
-        if (desc.VertexInput.Attributes.size() > limits.shaderStage.vertex.attributeMaxNum ||
-            desc.VertexInput.Streams.size() > limits.shaderStage.vertex.streamMaxNum ||
+        const auto countStage = [&](RHIShaderStage stage) {
+            return std::count_if(desc.Shaders.begin(), desc.Shaders.end(),
+                [stage](const auto& shader) { return shader.Stage == stage; });
+        };
+        const auto meshStages = countStage(RHIShaderStage::Mesh);
+        const auto taskStages = countStage(RHIShaderStage::Task);
+        const bool isMeshPipeline = meshStages != 0 || taskStages != 0;
+        if (isMeshPipeline) {
+            const auto fragmentStages = countStage(RHIShaderStage::Fragment);
+            if (meshStages != 1 || taskStages > 1 || fragmentStages > 1 ||
+                static_cast<size_t>(meshStages + taskStages + fragmentStages) != desc.Shaders.size() ||
+                !rhiDevice.GetCapabilities().SupportsMeshShaderInterface) {
+                AXLE_CORE_ERROR("RHIPipelineCache: Invalid or unsupported Task/Mesh graphics pipeline configuration!");
+                return nullptr;
+            }
+            if (!desc.VertexInput.Attributes.empty() || !desc.VertexInput.Streams.empty()) {
+                AXLE_CORE_ERROR("RHIPipelineCache: Task/Mesh graphics pipeline must not declare VertexInput attributes or streams!");
+                return nullptr;
+            }
+        }
+        if ((!isMeshPipeline &&
+             (desc.VertexInput.Attributes.size() > limits.shaderStage.vertex.attributeMaxNum ||
+              desc.VertexInput.Streams.size() > limits.shaderStage.vertex.streamMaxNum)) ||
             desc.ColorAttachmentFormats.size() > limits.shaderStage.fragment.attachmentMaxNum) return nullptr;
         auto supports = [&](nri::Format format, nri::FormatSupportBits usage) {
             if (format <= nri::Format::UNKNOWN || format >= nri::Format::MAX_NUM) return false;

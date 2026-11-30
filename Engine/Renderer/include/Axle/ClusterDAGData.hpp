@@ -3,6 +3,7 @@
 #include <Axle/GPUInstanceData.hpp>
 #include <Axle/VisibilityBufferData.hpp>
 #include <NRI.h>
+#include <Extensions/NRIMeshShader.h>
 #include <glm/glm.hpp>
 
 #include <algorithm>
@@ -137,6 +138,18 @@ namespace Axle {
         bool operator==(const DAGCutTelemetry&) const = default;
     };
     static_assert(sizeof(DAGCutTelemetry) == 64, "DAGCutTelemetry must be 64 bytes");
+
+    /// Byte-locked 16-byte indirect Task/Mesh dispatch argument written on GPU (`M23-H2.2`).
+    struct alignas(16) GPUMeshTaskArg {
+        uint32_t DispatchX            = 0u;
+        uint32_t DispatchY            = 1u;
+        uint32_t DispatchZ            = 1u;
+        uint32_t SelectedClusterCount = 0u;
+
+        bool operator==(const GPUMeshTaskArg&) const = default;
+    };
+    static_assert(sizeof(GPUMeshTaskArg) == 16, "GPUMeshTaskArg must be 16 bytes");
+    static_assert(sizeof(GPUMeshTaskArg) >= sizeof(nri::DrawMeshTasksDesc), "GPUMeshTaskArg must hold nri::DrawMeshTasksDesc");
 
     inline float ComputeDAGProjectionScalePixels(const glm::mat4& projMatrix, uint32_t viewportHeight) {
         return 0.5f * static_cast<float>(std::max(1u, viewportHeight)) * std::abs(projMatrix[1][1]);

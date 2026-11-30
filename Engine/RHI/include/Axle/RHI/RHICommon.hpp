@@ -93,6 +93,7 @@ namespace Axle::RHI {
         bool SupportsDrawIndirectCount = false;
         bool SupportsVisibilityBufferFormats = false;
         bool SupportsMeshShaderInterface = false;
+        bool SupportsWaveOpsCompute = false;
         bool SupportsPipelineCache = false;
         bool SupportsPipelineCacheControl = false;
 
@@ -101,6 +102,14 @@ namespace Axle::RHI {
         uint32_t MaxComputeWorkGroupInvocations = 0;
         uint32_t MaxComputeSharedMemorySize = 0;
         uint32_t MaxDrawIndirectCount = 0;
+        uint32_t MaxTaskWorkGroupInvocations = 0;
+        uint32_t MaxMeshWorkGroupInvocations = 0;
+        uint32_t MaxMeshOutputVertices = 0;
+        uint32_t MaxMeshOutputPrimitives = 0;
+        uint32_t MaxMeshWorkGroupTotalCount = 0;
+        uint32_t MaxTaskPayloadSize = 0;
+        uint32_t WaveLaneMinCount = 0;
+        uint32_t WaveLaneMaxCount = 0;
         uint64_t TimestampFrequencyHz = 0;
     };
 

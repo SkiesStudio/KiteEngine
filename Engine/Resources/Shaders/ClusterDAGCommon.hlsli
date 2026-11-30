@@ -81,6 +81,13 @@ struct VisDrawRecord {
     uint GeometryGeneration;
 };
 
+struct DrawMeshTasksCommand {
+    uint DispatchX;
+    uint DispatchY;
+    uint DispatchZ;
+    uint SelectedClusterCount;
+};
+
 struct DAGInstanceInput {
     uint InstanceIndex;
     uint MaterialIndex;

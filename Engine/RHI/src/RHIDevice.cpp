@@ -356,6 +356,14 @@ namespace Axle::RHI {
                 return reject("WrapperVKInterface");
             if (res != nri::Result::SUCCESS) interfaces.WrapperVK = {};
         }
+        if (interfaces.Core.GetDeviceDesc(*device).features.meshShader) {
+            res = probeOptionalInterface("MeshShaderInterface", [&] {
+                return nri::nriGetInterface(*device, NRI_INTERFACE(nri::MeshShaderInterface), &interfaces.MeshShader);
+            });
+            if (res != nri::Result::SUCCESS) {
+                interfaces.MeshShader = {};
+            }
+        }
         res = ScopedRHIFault::Invoke("GetGraphicsQueue", [&] { return interfaces.Core.GetQueue(*device, nri::QueueType::GRAPHICS, 0, queue); });
         if (res != nri::Result::SUCCESS || !queue) return reject("GraphicsQueue");
         m_Device = device;
@@ -470,7 +478,39 @@ namespace Axle::RHI {
         };
         m_Capabilities.SupportsVisibilityBufferFormats =
             modernBackend && supportsColorAndSampled(nri::Format::R32_UINT) && supportsColorAndSampled(nri::Format::RG32_UINT);
-        m_Capabilities.SupportsMeshShaderInterface = false; // Enabled in M23-H2.1 once nri::MeshShaderInterface is acquired
+        m_Capabilities.MaxTaskWorkGroupInvocations =
+            (modernBackend && desc.features.meshShader) ? desc.shaderStage.task.workGroupInvocationMaxNum : 0u;
+        m_Capabilities.MaxMeshWorkGroupInvocations =
+            (modernBackend && desc.features.meshShader) ? desc.shaderStage.mesh.workGroupInvocationMaxNum : 0u;
+        m_Capabilities.MaxMeshOutputVertices =
+            (modernBackend && desc.features.meshShader) ? desc.shaderStage.mesh.outputVerticesMaxNum : 0u;
+        m_Capabilities.MaxMeshOutputPrimitives =
+            (modernBackend && desc.features.meshShader) ? desc.shaderStage.mesh.outputPrimitiveMaxNum : 0u;
+        m_Capabilities.MaxMeshWorkGroupTotalCount =
+            (modernBackend && desc.features.meshShader) ? desc.shaderStage.mesh.dispatchWorkGroupMaxNum : 0u;
+        m_Capabilities.MaxTaskPayloadSize =
+            (modernBackend && desc.features.meshShader) ? desc.shaderStage.task.payloadMaxSize : 0u;
+
+        const bool hasMeshShaderCmds =
+            (m_NRI.MeshShader.CmdDrawMeshTasks != nullptr &&
+             m_NRI.MeshShader.CmdDrawMeshTasksIndirect != nullptr);
+        const bool meetsMeshShaderLimits =
+            m_Capabilities.MaxTaskWorkGroupInvocations >= 32u &&
+            m_Capabilities.MaxMeshWorkGroupInvocations >= 32u &&
+            m_Capabilities.MaxMeshOutputVertices >= 64u &&
+            m_Capabilities.MaxMeshOutputPrimitives >= 126u &&
+            m_Capabilities.MaxTaskPayloadSize >= sizeof(uint32_t) &&
+            m_Capabilities.MaxMeshWorkGroupTotalCount > 0u &&
+            desc.shaderStage.task.dispatchWorkGroupMaxNum > 0u;
+        m_Capabilities.SupportsMeshShaderInterface =
+            modernBackend && desc.features.meshShader && hasMeshShaderCmds && meetsMeshShaderLimits;
+        m_Capabilities.WaveLaneMinCount = modernBackend ? desc.wave.laneMinNum : 0u;
+        m_Capabilities.WaveLaneMaxCount = modernBackend ? desc.wave.laneMaxNum : 0u;
+        const bool computeWaveOps =
+            (static_cast<uint32_t>(desc.wave.waveOpsStages) & static_cast<uint32_t>(nri::StageBits::COMPUTE_SHADER)) != 0u;
+        m_Capabilities.SupportsWaveOpsCompute =
+            modernBackend && m_Capabilities.SupportsComputeShaders && computeWaveOps &&
+            m_Capabilities.WaveLaneMinCount >= 4u && m_Capabilities.WaveLaneMaxCount >= m_Capabilities.WaveLaneMinCount;
         m_Capabilities.SupportsPipelineCache = modernBackend && desc.features.pipelineCache;
         m_Capabilities.SupportsPipelineCacheControl = modernBackend && desc.features.pipelineCacheControl;
 
@@ -502,7 +542,15 @@ namespace Axle::RHI {
             m_Capabilities.SupportsDrawIndirectCount ? "YES" : "NO", m_Capabilities.MaxDrawIndirectCount);
         AXLE_CORE_INFO("  Visibility Buffer Formats (R32_UINT/RG32_UINT): {0}; Mesh Shader Interface: {1}",
             m_Capabilities.SupportsVisibilityBufferFormats ? "YES" : "NO",
-            m_Capabilities.SupportsMeshShaderInterface ? "AVAILABLE" : "DEFERRED");
+            m_Capabilities.SupportsMeshShaderInterface ? "AVAILABLE" : "UNAVAILABLE (fallback to IndexedIndirect)");
+        if (m_Capabilities.SupportsMeshShaderInterface) {
+            AXLE_CORE_INFO("  Mesh Shader Limits: TaskThreads={0}, MeshThreads={1}, OutVerts={2}, OutPrims={3}, Payload={4} B",
+                m_Capabilities.MaxTaskWorkGroupInvocations,
+                m_Capabilities.MaxMeshWorkGroupInvocations,
+                m_Capabilities.MaxMeshOutputVertices,
+                m_Capabilities.MaxMeshOutputPrimitives,
+                m_Capabilities.MaxTaskPayloadSize);
+        }
         AXLE_CORE_INFO("==================================================");
     }
 

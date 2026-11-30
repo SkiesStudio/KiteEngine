@@ -5,6 +5,7 @@
 #define AXLE_REFLECTION_PROBE_CBUFFER_REGISTER b6
 #define AXLE_DDGI_CBUFFER_REGISTER b8
 
+#include "VisBufferBinningCommon.hlsli"
 #include "GPUInstanceCommon.hlsli"
 #include "Occlusion.hlsli"
 #include "FroxelFogCommon.hlsli"
@@ -77,6 +78,15 @@ cbuffer CascadeReceiver : register(b4, space0) {
     float4   u_CascadeBias;
 };
 
+#if defined(__spirv__)
+[[vk::push_constant]]
+VisResolveBinPushConstants u_ResolveBinPush;
+#else
+cbuffer VisResolveBinPushBuffer : register(b9, space0) {
+    VisResolveBinPushConstants u_ResolveBinPush;
+};
+#endif
+
 SamplerState           u_Sampler            : register(s0, space0);
 SamplerState           u_EnvironmentSampler : register(s1, space0);
 SamplerComparisonState u_ShadowSampler      : register(s2, space0);
@@ -105,6 +115,7 @@ RWTexture2D<float4> out_ReceiverMotionValidity : register(u3, space2);
 [[vk::image_format("r32ui")]]
 #endif
 RWTexture2D<uint>   out_CorrespondenceID       : register(u4, space2);
+RWStructuredBuffer<uint> out_WaveTelemetry     : register(u10, space2);
 
 TextureCube      u_IrradianceMap : register(t5, space2);
 TextureCube      u_PrefilterMap  : register(t6, space2);
@@ -167,6 +178,8 @@ Texture2D<uint>                   g_PrevCorrespondence : register(t2, space8);
 ByteAddressBuffer                 g_GeometryArena      : register(t3, space8);
 StructuredBuffer<GPUInstanceData> g_Instances          : register(t4, space8);
 StructuredBuffer<VisDrawRecord>   g_VisDrawRecords     : register(t5, space8);
+StructuredBuffer<uint>            g_BinnedTileList     : register(t6, space8);
+StructuredBuffer<uint>            g_BinTelemetrySRV    : register(t7, space8);
 
 // =============================================================================
 // space9: Generation-Safe Typed Bindless Resource & Material Heap Tables
@@ -284,18 +297,303 @@ bool ComputeHomogeneousBarycentrics(
     return all(isfinite(lambda)) && all(isfinite(dLambdaDX)) && all(isfinite(dLambdaDY)) && isfinite(depthZO);
 }
 
-[numthreads(8, 8, 1)]
-void CSMain(uint3 dtid : SV_DispatchThreadID) {
+float4 SampleVisBindless2D(uint texIdx, uint samplerIdx, float2 uv, float2 uvDX, float2 uvDY, bool uniformHandles) {
+    if (uniformHandles) {
+        return g_BindlessTextures2D[texIdx].SampleGrad(g_BindlessSamplers[samplerIdx], uv, uvDX, uvDY);
+    }
+    return g_BindlessTextures2D[NonUniformResourceIndex(texIdx)].SampleGrad(
+        g_BindlessSamplers[NonUniformResourceIndex(samplerIdx)], uv, uvDX, uvDY);
+}
+
+void EvalVisProceduralPBR(
+    GPUBindlessMaterialRecord mat,
+    uint shadingMode,
+    float3 worldPos,
+    float3 localPos,
+    float3 v0Pos,
+    float3 v1Pos,
+    float3 v2Pos,
+    float3 wPos0,
+    float3 wPos1,
+    float3 wPos2,
+    float3 dLambdaDX,
+    float3 dLambdaDY,
+    inout float4 albedo) {
+    float tileScale = max(0.01, mat.UVAndCoat.x);
+    if (shadingMode == 0u) {
+        float3 dWPosDX = dLambdaDX.x * wPos0 + dLambdaDX.y * wPos1 + dLambdaDX.z * wPos2;
+        float3 dWPosDY = dLambdaDY.x * wPos0 + dLambdaDY.y * wPos1 + dLambdaDY.z * wPos2;
+        float2 coord = worldPos.xz * tileScale;
+        float2 widthXZ = (abs(dWPosDX.xz) + abs(dWPosDY.xz)) * tileScale;
+        float pattern = mat.BaseColor.a == mat.SecondaryColor.a
+            ? (0.5 - 0.5 * CheckerStripeAverage(coord.x, widthXZ.x) * CheckerStripeAverage(coord.y, widthXZ.y))
+            : glsl_mod(dot(floor(coord), float2(1.0, 1.0)), 2.0);
+        albedo = lerp(mat.BaseColor, mat.SecondaryColor, pattern);
+    } else if (shadingMode == 1u) {
+        float3 dLPosDX = dLambdaDX.x * v0Pos + dLambdaDX.y * v1Pos + dLambdaDX.z * v2Pos;
+        float3 dLPosDY = dLambdaDY.x * v0Pos + dLambdaDY.y * v1Pos + dLambdaDY.z * v2Pos;
+        float3 coord = (localPos + 0.5) * tileScale + 0.0001;
+        float3 widthXYZ = (abs(dLPosDX) + abs(dLPosDY)) * tileScale;
+        float pattern = mat.BaseColor.a == mat.SecondaryColor.a
+            ? (0.5 - 0.5 * CheckerStripeAverage(coord.x, widthXYZ.x) *
+                             CheckerStripeAverage(coord.y, widthXYZ.y) *
+                             CheckerStripeAverage(coord.z, widthXYZ.z))
+            : glsl_mod(dot(floor(coord), float3(1.0, 1.0, 1.0)), 2.0);
+        albedo = lerp(mat.BaseColor, mat.SecondaryColor, pattern);
+    } else {
+        float3 nLocal = normalize(localPos);
+        float uSph = atan2(nLocal.z, nLocal.x) / (2.0 * PI) + 0.5;
+        float vSph = asin(clamp(nLocal.y, -1.0, 1.0)) / PI + 0.5;
+        float2 coord = floor(float2(uSph * tileScale, vSph * (tileScale * 0.5)));
+        float pattern = glsl_mod(coord.x + coord.y, 2.0);
+        albedo = lerp(mat.BaseColor, mat.SecondaryColor, pattern);
+    }
+}
+
+void EvalVisSolidPBR(
+    GPUBindlessMaterialRecord mat,
+    uint shadingMode,
+    float4 vertCol,
+    inout float4 albedo,
+    inout float3 emissive) {
+    if (shadingMode == 3u) {
+        albedo = mat.BaseColor;
+        if (mat.SecondaryColor.w > 0.0) {
+            emissive = mat.SecondaryColor.rgb * mat.SecondaryColor.w;
+        }
+    } else {
+        albedo = mat.BaseColor * vertCol;
+    }
+}
+
+void EvalVisStandardTexturedPBR(
+    GPUBindlessMaterialRecord mat,
+    uint samplerIdx,
+    uint texFlags,
+    float2 uv,
+    float2 uvDX,
+    float2 uvDY,
+    bool uniformHandles,
+    inout float4 albedo,
+    inout float roughness,
+    inout float metallic,
+    inout float ao,
+    inout float3 emissive) {
+    if ((texFlags & AXLE_VIS_MAT_FLAG_HAS_ALBEDO) != 0u) {
+        albedo = SampleVisBindless2D(mat.TextureIndices0.x, samplerIdx, uv, uvDX, uvDY, uniformHandles) * mat.BaseColor;
+    }
+    if ((texFlags & AXLE_VIS_MAT_FLAG_HAS_ROUGH) != 0u) {
+        roughness *= SampleVisBindless2D(mat.TextureIndices0.z, samplerIdx, uv, uvDX, uvDY, uniformHandles).r;
+    }
+    roughness = clamp(roughness, 0.04, 1.0);
+    if ((texFlags & AXLE_VIS_MAT_FLAG_HAS_METAL) != 0u) {
+        metallic *= SampleVisBindless2D(mat.TextureIndices0.w, samplerIdx, uv, uvDX, uvDY, uniformHandles).r;
+    }
+    metallic = clamp(metallic, 0.0, 1.0);
+    if ((texFlags & AXLE_VIS_MAT_FLAG_HAS_AO) != 0u) {
+        ao = SampleVisBindless2D(mat.TextureIndices1AndMeta.x, samplerIdx, uv, uvDX, uvDY, uniformHandles).r;
+    }
+    if ((texFlags & AXLE_VIS_MAT_FLAG_HAS_EMISSIVE) != 0u) {
+        float3 emSample = SampleVisBindless2D(mat.TextureIndices1AndMeta.y, samplerIdx, uv, uvDX, uvDY, uniformHandles).rgb;
+        emissive = emSample * mat.SecondaryColor.rgb * max(0.0, mat.SecondaryColor.w);
+    } else if (mat.SecondaryColor.w > 0.0) {
+        emissive = mat.SecondaryColor.rgb * mat.SecondaryColor.w;
+    }
+}
+
+void EvalVisPackedORMTexturedPBR(
+    GPUBindlessMaterialRecord mat,
+    uint samplerIdx,
+    uint texFlags,
+    float2 uv,
+    float2 uvDX,
+    float2 uvDY,
+    bool uniformHandles,
+    inout float4 albedo,
+    inout float roughness,
+    inout float metallic,
+    inout float ao,
+    inout float3 emissive) {
+    if ((texFlags & AXLE_VIS_MAT_FLAG_HAS_ALBEDO) != 0u) {
+        albedo = SampleVisBindless2D(mat.TextureIndices0.x, samplerIdx, uv, uvDX, uvDY, uniformHandles) * mat.BaseColor;
+    }
+    if ((texFlags & (AXLE_VIS_MAT_FLAG_HAS_ROUGH | AXLE_VIS_MAT_FLAG_PACKED_ORM)) != 0u) {
+        float3 orm = SampleVisBindless2D(mat.TextureIndices0.z, samplerIdx, uv, uvDX, uvDY, uniformHandles).rgb;
+        ao = orm.r;
+        roughness = clamp(orm.g * roughness, 0.04, 1.0);
+        metallic = clamp(orm.b * metallic, 0.0, 1.0);
+    }
+    if ((texFlags & AXLE_VIS_MAT_FLAG_HAS_EMISSIVE) != 0u) {
+        float3 emSample = SampleVisBindless2D(mat.TextureIndices1AndMeta.y, samplerIdx, uv, uvDX, uvDY, uniformHandles).rgb;
+        emissive = emSample * mat.SecondaryColor.rgb * max(0.0, mat.SecondaryColor.w);
+    } else if (mat.SecondaryColor.w > 0.0) {
+        emissive = mat.SecondaryColor.rgb * mat.SecondaryColor.w;
+    }
+}
+
+float3 ApplyVisTangentNormal(
+    GPUBindlessMaterialRecord mat,
+    uint samplerIdx,
+    uint texFlags,
+    float2 uv,
+    float2 uvDX,
+    float2 uvDY,
+    float3 nrmWS,
+    float4 tangentWS,
+    bool uniformHandles) {
+    float3 N = nrmWS;
+    if ((texFlags & AXLE_VIS_MAT_FLAG_HAS_NORMAL) != 0u && abs(tangentWS.w) > 0.1) {
+        float3 T = tangentWS.xyz - N * dot(N, tangentWS.xyz);
+        float3 fallbackTangent = abs(N.z) < 0.99 ? cross(float3(0.0, 0.0, 1.0), N) : cross(float3(0.0, 1.0, 0.0), N);
+        T = dot(T, T) > 1e-12 ? normalize(T) : normalize(fallbackTangent);
+        float3 B = cross(N, T) * (tangentWS.w < 0.0 ? -1.0 : 1.0);
+        float2 nmRG = SampleVisBindless2D(mat.TextureIndices0.y, samplerIdx, uv, uvDX, uvDY, uniformHandles).rg;
+        float3 baseNormal = DecodeVisMaterialNormal(nmRG, mat.PBRParams.w);
+        N = normalize(mul(baseNormal, float3x3(T, B, N)));
+    }
+    return N;
+}
+
+void EvalVisMaterialProperties(
+    GPUBindlessMaterialRecord mat,
+    uint packedMeta,
+    uint recMaterialFlags,
+    float3 worldPos,
+    float3 localPos,
+    float3 v0Pos,
+    float3 v1Pos,
+    float3 v2Pos,
+    float3 wPos0,
+    float3 wPos1,
+    float3 wPos2,
+    float3 dLambdaDX,
+    float3 dLambdaDY,
+    float2 rawUV,
+    float2 dUVdx,
+    float2 dUVdy,
+    float4 vertCol,
+    float3 nrmWS,
+    float4 tangentWS,
+    bool uniformHandles,
+    out float4 albedo,
+    out float roughness,
+    out float metallic,
+    out float ao,
+    out float3 emissive,
+    out float3 N) {
+    uint samplerIdx = min(packedMeta & 0xFFu, 15u);
+    uint shadingMode = (packedMeta >> 8u) & 0xFFu;
+    uint texFlags = ((packedMeta >> 16u) & 0xFFFFu) | recMaterialFlags;
+
+    float2 uv = rawUV * mat.UVAndCoat.xy + mat.UVAndCoat.zw;
+    float2 uvDX = dUVdx * mat.UVAndCoat.xy;
+    float2 uvDY = dUVdy * mat.UVAndCoat.xy;
+
+    albedo = mat.BaseColor;
+    roughness = clamp(mat.PBRParams.x, 0.04, 1.0);
+    metallic = clamp(mat.PBRParams.y, 0.0, 1.0);
+    ao = 1.0;
+    emissive = float3(0.0, 0.0, 0.0);
+
+#if defined(AXLE_VIS_FIXED_FAMILY) && (AXLE_VIS_FIXED_FAMILY == 0)
+    EvalVisSolidPBR(mat, shadingMode, vertCol, albedo, emissive);
+    ao = lerp(1.0, ao, saturate(mat.PBRParams.z));
+    N = nrmWS;
+#elif defined(AXLE_VIS_FIXED_FAMILY) && (AXLE_VIS_FIXED_FAMILY == 1)
+    EvalVisProceduralPBR(mat, shadingMode, worldPos, localPos, v0Pos, v1Pos, v2Pos,
+                         wPos0, wPos1, wPos2, dLambdaDX, dLambdaDY, albedo);
+    ao = lerp(1.0, ao, saturate(mat.PBRParams.z));
+    N = nrmWS;
+#elif defined(AXLE_VIS_FIXED_FAMILY) && (AXLE_VIS_FIXED_FAMILY == 2)
+    EvalVisStandardTexturedPBR(mat, samplerIdx, texFlags, uv, uvDX, uvDY, uniformHandles,
+                               albedo, roughness, metallic, ao, emissive);
+    ao = lerp(1.0, ao, saturate(mat.PBRParams.z));
+    N = ApplyVisTangentNormal(mat, samplerIdx, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles);
+#elif defined(AXLE_VIS_FIXED_FAMILY) && (AXLE_VIS_FIXED_FAMILY == 3)
+    EvalVisPackedORMTexturedPBR(mat, samplerIdx, texFlags, uv, uvDX, uvDY, uniformHandles,
+                                albedo, roughness, metallic, ao, emissive);
+    ao = lerp(1.0, ao, saturate(mat.PBRParams.z));
+    N = ApplyVisTangentNormal(mat, samplerIdx, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles);
+#else
+    if (shadingMode <= 2u) {
+        EvalVisProceduralPBR(mat, shadingMode, worldPos, localPos, v0Pos, v1Pos, v2Pos,
+                             wPos0, wPos1, wPos2, dLambdaDX, dLambdaDY, albedo);
+    } else if (shadingMode <= 4u) {
+        EvalVisSolidPBR(mat, shadingMode, vertCol, albedo, emissive);
+    } else if (shadingMode == 5u) {
+        EvalVisStandardTexturedPBR(mat, samplerIdx, texFlags, uv, uvDX, uvDY, uniformHandles,
+                                   albedo, roughness, metallic, ao, emissive);
+    } else {
+        EvalVisPackedORMTexturedPBR(mat, samplerIdx, texFlags, uv, uvDX, uvDY, uniformHandles,
+                                    albedo, roughness, metallic, ao, emissive);
+    }
+    ao = lerp(1.0, ao, saturate(mat.PBRParams.z));
+    N = ApplyVisTangentNormal(mat, samplerIdx, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles);
+#endif
+}
+
+[numthreads(AXLE_VIS_BIN_TILE_SIZE, AXLE_VIS_BIN_TILE_SIZE, 1)]
+void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : SV_DispatchThreadID) {
     uint width = uint(u_ResolveViewportParams.x);
     uint height = uint(u_ResolveViewportParams.y);
-    if (dtid.x >= width || dtid.y >= height) {
-        return;
-    }
 
-    int2 px = int2(dtid.xy);
+    bool isBinned = (u_ResolveBinPush.ModeFlags & AXLE_VIS_RESOLVE_BIN_FLAG_BINNED) != 0u;
+    bool isGlobalFallback = isBinned && ((g_BinTelemetrySRV[15] & AXLE_VIS_BIN_TELEM_FLAG_GLOBAL_FALLBACK) != 0u);
+    uint2 tileCoord = gid.xy;
+    if (isBinned && !isGlobalFallback) {
+        uint packedTile = g_BinnedTileList[u_ResolveBinPush.TileListOffset + gid.x];
+        tileCoord = uint2(packedTile & 0xFFFFu, (packedTile >> 16u) & 0xFFFFu);
+    }
+    uint2 pixelCoord = tileCoord * AXLE_VIS_BIN_TILE_SIZE + gtid.xy;
+
+    bool inBounds = (pixelCoord.x < width && pixelCoord.y < height);
+    int2 px = int2(pixelCoord);
     bool writeReceivers = (u_ResolveConfigParams.y & AXLE_VIS_RESOLVE_FLAG_WRITE_RECEIVER_OUTPUTS) != 0u;
     bool writeScratchMask = (u_ResolveConfigParams.y & AXLE_VIS_RESOLVE_FLAG_WRITE_SCRATCH_ALPHA_MASK) != 0u;
-    uint2 visID = g_VisBuffer.Load(int3(px, 0));
+
+    uint2 visID = uint2(0u, 0u);
+    if (inBounds) {
+        visID = g_VisBuffer.Load(int3(px, 0));
+    }
+    bool validVis = inBounds && (visID.x != 0u) && ((visID.x - 1u) < u_ResolveConfigParams.x);
+
+    VisDrawRecord rec = (VisDrawRecord)0;
+    GPUBindlessMaterialRecord mat = (GPUBindlessMaterialRecord)0;
+    if (validVis) {
+        rec = g_VisDrawRecords[visID.x - 1u];
+        mat = g_BindlessMaterials[rec.MaterialIndex];
+    }
+
+    bool waveSameMat = false;
+    uint waveMatIdx = 0u;
+    uint wavePackedMeta = 0u;
+    uint waveRecFlags = 0u;
+#if defined(AXLE_VIS_WAVE_FAST_PATH) && (AXLE_VIS_WAVE_FAST_PATH == 1)
+    bool waveEligible = validVis && ((rec.MaterialFlags & 2u) == 0u);
+    bool enableWave = (u_ResolveBinPush.ModeFlags & AXLE_VIS_RESOLVE_BIN_FLAG_WAVE) != 0u;
+    bool waveAnyFg = WaveActiveAnyTrue(validVis);
+    bool allElig = WaveActiveAllTrue(waveEligible);
+    bool eqMat   = WaveActiveAllEqual(rec.MaterialIndex);
+    bool eqMeta  = WaveActiveAllEqual(mat.TextureIndices1AndMeta.z);
+    bool eqFlags = WaveActiveAllEqual(rec.MaterialFlags);
+    waveSameMat = enableWave && allElig && eqMat && eqMeta && eqFlags;
+    if (waveSameMat) {
+        waveMatIdx = WaveReadLaneFirst(rec.MaterialIndex);
+        wavePackedMeta = WaveReadLaneFirst(mat.TextureIndices1AndMeta.z);
+        waveRecFlags = WaveReadLaneFirst(rec.MaterialFlags);
+    }
+    if ((u_ResolveBinPush.ModeFlags & AXLE_VIS_RESOLVE_BIN_FLAG_WAVE_STATS) != 0u && waveAnyFg && WaveIsFirstLane()) {
+        if (waveSameMat) {
+            InterlockedAdd(out_WaveTelemetry[0], 1u);
+        } else {
+            InterlockedAdd(out_WaveTelemetry[1], 1u);
+        }
+    }
+#endif
+
+    if (!inBounds) {
+        return;
+    }
     if (visID.x == 0u) {
         if (writeScratchMask) {
             out_HDRColor[px] = float4(0.0, 0.0, 0.0, 0.0);
@@ -317,7 +615,6 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
         return;
     }
 
-    VisDrawRecord rec = g_VisDrawRecords[drawIdx];
     GPUInstanceData inst = g_Instances[rec.InstanceIndex];
 
     uint iByte0 = (rec.BaseIndex + primID * 3u) * 4u;
@@ -334,7 +631,7 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
     float4 c1 = mul(u_ResolveViewProjection, wPos1);
     float4 c2 = mul(u_ResolveViewProjection, wPos2);
 
-    float2 pixelCenter = float2(dtid.xy) + 0.5;
+    float2 pixelCenter = float2(pixelCoord) + 0.5;
     float3 lambda, dLambdaDX, dLambdaDY;
     float visDepthZO;
     if (!ComputeHomogeneousBarycentrics(c0, c1, c2, pixelCenter, float2(width, height),
@@ -385,119 +682,32 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
     float3 tanWS3 = aCol * localTan.x + bCol * localTan.y + cCol * localTan.z;
     float4 tangentWS = float4(tanWS3, tanSign * handedness);
 
-    GPUBindlessMaterialRecord mat = g_BindlessMaterials[rec.MaterialIndex];
-    uint packedMeta = mat.TextureIndices1AndMeta.z;
-    uint samplerIdx = min(packedMeta & 0xFFu, 15u);
-    uint shadingMode = (packedMeta >> 8u) & 0xFFu;
-    uint texFlags = ((packedMeta >> 16u) & 0xFFFFu) | rec.MaterialFlags;
+    float4 albedo;
+    float roughness;
+    float metallic;
+    float ao;
+    float3 emissive;
+    float3 N;
+    GPUBindlessMaterialRecord shadingMat = mat;
 
-    float2 uv = rawUV * mat.UVAndCoat.xy + mat.UVAndCoat.zw;
-    float2 uvDX = dUVdx * mat.UVAndCoat.xy;
-    float2 uvDY = dUVdy * mat.UVAndCoat.xy;
-
-    float4 albedo = mat.BaseColor;
-    float roughness = clamp(mat.PBRParams.x, 0.04, 1.0);
-    float metallic  = clamp(mat.PBRParams.y, 0.0, 1.0);
-    float ao = 1.0;
-    float3 emissive = float3(0.0, 0.0, 0.0);
-
-    if (shadingMode == 0u) {
-        float tileScale = max(0.01, mat.UVAndCoat.x);
-        float3 dWPosDX = dLambdaDX.x * wPos0.xyz + dLambdaDX.y * wPos1.xyz + dLambdaDX.z * wPos2.xyz;
-        float3 dWPosDY = dLambdaDY.x * wPos0.xyz + dLambdaDY.y * wPos1.xyz + dLambdaDY.z * wPos2.xyz;
-        float2 coord = worldPos.xz * tileScale;
-        float2 widthXZ = (abs(dWPosDX.xz) + abs(dWPosDY.xz)) * tileScale;
-        float pattern = mat.BaseColor.a == mat.SecondaryColor.a
-            ? (0.5 - 0.5 * CheckerStripeAverage(coord.x, widthXZ.x) * CheckerStripeAverage(coord.y, widthXZ.y))
-            : glsl_mod(dot(floor(coord), float2(1.0, 1.0)), 2.0);
-        albedo = lerp(mat.BaseColor, mat.SecondaryColor, pattern);
-    } else if (shadingMode == 1u) {
-        float tileScale = max(0.01, mat.UVAndCoat.x);
-        float3 dLPosDX = dLambdaDX.x * v0.Position + dLambdaDX.y * v1.Position + dLambdaDX.z * v2.Position;
-        float3 dLPosDY = dLambdaDY.x * v0.Position + dLambdaDY.y * v1.Position + dLambdaDY.z * v2.Position;
-        float3 coord = (localPos + 0.5) * tileScale + 0.0001;
-        float3 widthXYZ = (abs(dLPosDX) + abs(dLPosDY)) * tileScale;
-        float pattern = mat.BaseColor.a == mat.SecondaryColor.a
-            ? (0.5 - 0.5 * CheckerStripeAverage(coord.x, widthXYZ.x) *
-                             CheckerStripeAverage(coord.y, widthXYZ.y) *
-                             CheckerStripeAverage(coord.z, widthXYZ.z))
-            : glsl_mod(dot(floor(coord), float3(1.0, 1.0, 1.0)), 2.0);
-        albedo = lerp(mat.BaseColor, mat.SecondaryColor, pattern);
-    } else if (shadingMode == 2u) {
-        float tileScale = max(0.01, mat.UVAndCoat.x);
-        float3 nLocal = normalize(localPos);
-        float uSph = atan2(nLocal.z, nLocal.x) / (2.0 * PI) + 0.5;
-        float vSph = asin(clamp(nLocal.y, -1.0, 1.0)) / PI + 0.5;
-        float2 coord = floor(float2(uSph * tileScale, vSph * (tileScale * 0.5)));
-        float pattern = glsl_mod(coord.x + coord.y, 2.0);
-        albedo = lerp(mat.BaseColor, mat.SecondaryColor, pattern);
-    } else if (shadingMode == 3u) {
-        albedo = mat.BaseColor;
-        if (mat.SecondaryColor.w > 0.0) {
-            emissive = mat.SecondaryColor.rgb * mat.SecondaryColor.w;
-        }
-    } else if (shadingMode == 4u) {
-        albedo = mat.BaseColor * vertCol;
-    } else if (shadingMode == 5u) {
-        if ((texFlags & AXLE_VIS_MAT_FLAG_HAS_ALBEDO) != 0u) {
-            albedo = g_BindlessTextures2D[NonUniformResourceIndex(mat.TextureIndices0.x)].SampleGrad(
-                g_BindlessSamplers[NonUniformResourceIndex(samplerIdx)], uv, uvDX, uvDY) * mat.BaseColor;
-        }
-        if ((texFlags & AXLE_VIS_MAT_FLAG_HAS_ROUGH) != 0u) {
-            roughness *= g_BindlessTextures2D[NonUniformResourceIndex(mat.TextureIndices0.z)].SampleGrad(
-                g_BindlessSamplers[NonUniformResourceIndex(samplerIdx)], uv, uvDX, uvDY).r;
-        }
-        roughness = clamp(roughness, 0.04, 1.0);
-        if ((texFlags & AXLE_VIS_MAT_FLAG_HAS_METAL) != 0u) {
-            metallic *= g_BindlessTextures2D[NonUniformResourceIndex(mat.TextureIndices0.w)].SampleGrad(
-                g_BindlessSamplers[NonUniformResourceIndex(samplerIdx)], uv, uvDX, uvDY).r;
-        }
-        metallic = clamp(metallic, 0.0, 1.0);
-        if ((texFlags & AXLE_VIS_MAT_FLAG_HAS_AO) != 0u) {
-            ao = g_BindlessTextures2D[NonUniformResourceIndex(mat.TextureIndices1AndMeta.x)].SampleGrad(
-                g_BindlessSamplers[NonUniformResourceIndex(samplerIdx)], uv, uvDX, uvDY).r;
-        }
-        if ((texFlags & AXLE_VIS_MAT_FLAG_HAS_EMISSIVE) != 0u) {
-            float3 emSample = g_BindlessTextures2D[NonUniformResourceIndex(mat.TextureIndices1AndMeta.y)].SampleGrad(
-                g_BindlessSamplers[NonUniformResourceIndex(samplerIdx)], uv, uvDX, uvDY).rgb;
-            emissive = emSample * mat.SecondaryColor.rgb * max(0.0, mat.SecondaryColor.w);
-        } else if (mat.SecondaryColor.w > 0.0) {
-            emissive = mat.SecondaryColor.rgb * mat.SecondaryColor.w;
-        }
-    } else {
-        // Mode 6: Packed ORM (R=AO, G=Roughness, B=Metallic)
-        if ((texFlags & AXLE_VIS_MAT_FLAG_HAS_ALBEDO) != 0u) {
-            albedo = g_BindlessTextures2D[NonUniformResourceIndex(mat.TextureIndices0.x)].SampleGrad(
-                g_BindlessSamplers[NonUniformResourceIndex(samplerIdx)], uv, uvDX, uvDY) * mat.BaseColor;
-        }
-        if ((texFlags & (AXLE_VIS_MAT_FLAG_HAS_ROUGH | AXLE_VIS_MAT_FLAG_PACKED_ORM)) != 0u) {
-            float3 orm = g_BindlessTextures2D[NonUniformResourceIndex(mat.TextureIndices0.z)].SampleGrad(
-                g_BindlessSamplers[NonUniformResourceIndex(samplerIdx)], uv, uvDX, uvDY).rgb;
-            ao = orm.r;
-            roughness = clamp(orm.g * roughness, 0.04, 1.0);
-            metallic = clamp(orm.b * metallic, 0.0, 1.0);
-        }
-        if ((texFlags & AXLE_VIS_MAT_FLAG_HAS_EMISSIVE) != 0u) {
-            float3 emSample = g_BindlessTextures2D[NonUniformResourceIndex(mat.TextureIndices1AndMeta.y)].SampleGrad(
-                g_BindlessSamplers[NonUniformResourceIndex(samplerIdx)], uv, uvDX, uvDY).rgb;
-            emissive = emSample * mat.SecondaryColor.rgb * max(0.0, mat.SecondaryColor.w);
-        } else if (mat.SecondaryColor.w > 0.0) {
-            emissive = mat.SecondaryColor.rgb * mat.SecondaryColor.w;
-        }
-    }
-
-    ao = lerp(1.0, ao, saturate(mat.PBRParams.z));
-
-    float3 N = nrmWS;
-    if ((texFlags & AXLE_VIS_MAT_FLAG_HAS_NORMAL) != 0u && abs(tangentWS.w) > 0.1) {
-        float3 T = tangentWS.xyz - N * dot(N, tangentWS.xyz);
-        float3 fallbackTangent = abs(N.z) < 0.99 ? cross(float3(0.0, 0.0, 1.0), N) : cross(float3(0.0, 1.0, 0.0), N);
-        T = dot(T, T) > 1e-12 ? normalize(T) : normalize(fallbackTangent);
-        float3 B = cross(N, T) * (tangentWS.w < 0.0 ? -1.0 : 1.0);
-        float2 nmRG = g_BindlessTextures2D[NonUniformResourceIndex(mat.TextureIndices0.y)].SampleGrad(
-            g_BindlessSamplers[NonUniformResourceIndex(samplerIdx)], uv, uvDX, uvDY).rg;
-        float3 baseNormal = DecodeVisMaterialNormal(nmRG, mat.PBRParams.w);
-        N = normalize(mul(baseNormal, float3x3(T, B, N)));
+#if defined(AXLE_VIS_WAVE_FAST_PATH) && (AXLE_VIS_WAVE_FAST_PATH == 1)
+    if (waveSameMat) {
+        shadingMat = g_BindlessMaterials[waveMatIdx];
+        EvalVisMaterialProperties(
+            shadingMat, wavePackedMeta, waveRecFlags,
+            worldPos, localPos, v0.Position, v1.Position, v2.Position,
+            wPos0.xyz, wPos1.xyz, wPos2.xyz, dLambdaDX, dLambdaDY,
+            rawUV, dUVdx, dUVdy, vertCol, nrmWS, tangentWS, true,
+            albedo, roughness, metallic, ao, emissive, N);
+    } else
+#endif
+    {
+        EvalVisMaterialProperties(
+            shadingMat, shadingMat.TextureIndices1AndMeta.z, rec.MaterialFlags,
+            worldPos, localPos, v0.Position, v1.Position, v2.Position,
+            wPos0.xyz, wPos1.xyz, wPos2.xyz, dLambdaDX, dLambdaDY,
+            rawUV, dUVdx, dUVdy, vertCol, nrmWS, tangentWS, false,
+            albedo, roughness, metallic, ao, emissive, N);
     }
 
     float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : u_ResolveCameraPosAndHDR.xyz;
@@ -521,13 +731,13 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
     surface.Normal = N;
     surface.Emission = emissive;
     surface.AO = ao;
-    surface.Clearcoat = mat.ExtraMaterial.x;
-    surface.ClearcoatRoughness = mat.ExtraMaterial.y;
-    surface.Anisotropy = mat.ExtraMaterial.z;
-    surface.SheenColor = mat.SheenAndSSS.rgb;
-    surface.SheenRoughness = mat.ExtraMaterial.w;
-    surface.SubsurfaceColor = mat.SheenAndSSS.rgb;
-    surface.SubsurfaceRadius = mat.SheenAndSSS.w;
+    surface.Clearcoat = shadingMat.ExtraMaterial.x;
+    surface.ClearcoatRoughness = shadingMat.ExtraMaterial.y;
+    surface.Anisotropy = shadingMat.ExtraMaterial.z;
+    surface.SheenColor = shadingMat.SheenAndSSS.rgb;
+    surface.SheenRoughness = shadingMat.ExtraMaterial.w;
+    surface.SubsurfaceColor = shadingMat.SheenAndSSS.rgb;
+    surface.SubsurfaceRadius = shadingMat.SheenAndSSS.w;
 
     float viewDepth = -mul(u_View, float4(worldPos, 1.0)).z;
     AxleSurfaceLightingInput lightInput;

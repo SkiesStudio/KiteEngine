@@ -5,12 +5,13 @@ cbuffer DAGCutConstantsCB : register(b0, space0) {
     DAGCutConstants u_Cut;
 };
 
-RWStructuredBuffer<DrawIndexedCommand> g_OutIndirectArgs     : register(u0, space2);
-RWStructuredBuffer<uint>               g_OutIndirectCounts   : register(u1, space2);
-RWStructuredBuffer<uint>               g_OutDrawLookup       : register(u2, space2);
-RWStructuredBuffer<VisDrawRecord>      g_OutVisDrawRecords   : register(u3, space2);
-RWStructuredBuffer<GPUSelectedCluster> g_OutSelectedClusters : register(u4, space2);
-StructuredBuffer<DAGInstanceInput>     g_DAGInputs           : register(t5, space2);
+RWStructuredBuffer<DrawIndexedCommand>   g_OutIndirectArgs     : register(u0, space2);
+RWStructuredBuffer<uint>                 g_OutIndirectCounts   : register(u1, space2);
+RWStructuredBuffer<uint>                 g_OutDrawLookup       : register(u2, space2);
+RWStructuredBuffer<VisDrawRecord>        g_OutVisDrawRecords   : register(u3, space2);
+RWStructuredBuffer<GPUSelectedCluster>   g_OutSelectedClusters : register(u4, space2);
+RWStructuredBuffer<DrawMeshTasksCommand> g_OutMeshTaskArg      : register(u5, space2);
+StructuredBuffer<DAGInstanceInput>       g_DAGInputs           : register(t6, space2);
 
 StructuredBuffer<GPUInstanceData>      g_Instances           : register(t0, space8);
 ByteAddressBuffer                      g_GeometryArena       : register(t1, space8);
@@ -20,6 +21,14 @@ void CSClear(uint3 tid : SV_DispatchThreadID) {
     uint idx = tid.x;
     if (idx < AXLE_CDAG_TELEMETRY_COUNT) {
         g_OutIndirectCounts[idx] = 0u;
+    }
+    if (idx == 0u) {
+        DrawMeshTasksCommand zeroTask;
+        zeroTask.DispatchX = 0u;
+        zeroTask.DispatchY = 1u;
+        zeroTask.DispatchZ = 1u;
+        zeroTask.SelectedClusterCount = 0u;
+        g_OutMeshTaskArg[0] = zeroTask;
     }
     if (idx < u_Cut.Budgets.y) {
         DrawIndexedCommand zeroCmd;
@@ -457,4 +466,15 @@ void CSSelectCut(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
             }
         }
     }
+}
+
+[numthreads(1, 1, 1)]
+void CSFinalizeMeshTaskArg() {
+    uint count = min(g_OutIndirectCounts[0], u_Cut.Budgets.y);
+    DrawMeshTasksCommand cmd;
+    cmd.DispatchX = (count > 0u) ? ((count + 31u) >> 5u) : 0u;
+    cmd.DispatchY = 1u;
+    cmd.DispatchZ = 1u;
+    cmd.SelectedClusterCount = count;
+    g_OutMeshTaskArg[0] = cmd;
 }

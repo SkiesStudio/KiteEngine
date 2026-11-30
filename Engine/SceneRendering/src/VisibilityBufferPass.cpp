@@ -2,6 +2,8 @@
 #include <Axle/RHI/RHIDevice.hpp>
 #include <Axle/RHI/RHIVertexLayout.hpp>
 #include "VisBufferRasterSource.hpp"
+#include "VisBufferMeshShaderSource.hpp"
+#include "VisBufferBinningSource.hpp"
 #include "VisBufferResolveSource.hpp"
 
 #include <algorithm>
@@ -11,11 +13,28 @@
 
 namespace Axle {
     namespace {
+        constexpr const char* kVisWaveClearShaderSource = R"AXLE_WC(
+RWStructuredBuffer<uint> out_WaveTelemetry : register(u10, space2);
+[numthreads(4, 1, 1)]
+void CSMain(uint3 dtid : SV_DispatchThreadID) {
+    if (dtid.x < 4u) {
+        out_WaveTelemetry[dtid.x] = 0u;
+    }
+}
+)AXLE_WC";
+
         uint64_t MakeRasterPSOKey(nri::Format depthFormat, CullMode cullMode, bool reverseWinding, bool indirectLookupStream) {
             uint64_t key = static_cast<uint64_t>(depthFormat);
             key |= (static_cast<uint64_t>(cullMode) << 16u);
             key |= (static_cast<uint64_t>(reverseWinding ? 1u : 0u) << 24u);
             key |= (static_cast<uint64_t>(indirectLookupStream ? 1u : 0u) << 25u);
+            return key;
+        }
+
+        uint64_t MakeMeshRasterPSOKey(nri::Format depthFormat, CullMode cullMode, bool reverseWinding) {
+            uint64_t key = static_cast<uint64_t>(depthFormat);
+            key |= (static_cast<uint64_t>(cullMode) << 16u);
+            key |= (static_cast<uint64_t>(reverseWinding ? 1u : 0u) << 24u);
             return key;
         }
     } // namespace
@@ -44,6 +63,7 @@ namespace Axle {
         m_Desc = desc;
         m_Desc.FrameSlotCount = std::clamp(m_Desc.FrameSlotCount, 1u, 8u);
         m_Desc.MaxDrawRecords = std::clamp(m_Desc.MaxDrawRecords, 64u, kVisBufferMaxDrawRecords);
+        m_Desc.BinningTileCapacity = std::clamp(m_Desc.BinningTileCapacity, 64u, 262144u);
 
         auto& bindless = RHI::RHIBindlessRegistry::Get();
         m_Space9Budget = bindless.IsInitialized()
@@ -64,27 +84,63 @@ namespace Axle {
         m_DeviceEpoch = device.GetEpoch();
         m_Initialized = true;
         m_PreparedFrame = false;
+        m_PreparedBinning = false;
         m_Diagnostic.clear();
+
+        if (m_Desc.EnableMaterialBinning && !EnsureBinnedResolveInitialized()) {
+            Shutdown();
+            return false;
+        }
         return true;
     }
 
     void VisibilityBufferPass::Shutdown() {
         m_PreparedFrame = false;
+        m_PreparedBinning = false;
         m_PreparedRecordCount = 0u;
+        m_PreparedBinTileCapacity = 0u;
+        m_PreparedBinModeFlags = 0u;
+        m_MeshRasterAvailable = false;
+        m_WaveClearAvailable = false;
+        m_BinningAvailable = false;
+        m_MeshRasterDiagnostic.clear();
+        m_BinningDiagnostic.clear();
         m_ActiveInstancesLease.Reset();
         m_ActiveDrawRecordsLease.Reset();
+        m_ActiveMeshArenaLease.Reset();
+        m_ActiveMeshClustersLease.Reset();
+        m_ActiveMeshTaskArgLease.Reset();
         m_ActiveInstancesSRV = nullptr;
 
         m_Slots.clear();
         m_DescriptorRing.Shutdown();
         m_RasterPSOs.clear();
+        m_MeshRasterPSOs.clear();
         m_ResolvePSO = nullptr;
+        m_WaveClearPSO = nullptr;
+        m_BinClearPSO = nullptr;
+        m_BinClassifyPSO = nullptr;
+        m_BinFinalizePSO = nullptr;
+        m_BinnedFamilyPSOs.fill(nullptr);
         m_RasterVSDirect = {};
         m_RasterVSIndirect = {};
         m_RasterPS = {};
+        m_MeshRasterTS = {};
+        m_MeshRasterMS = {};
+        m_MeshRasterPS = {};
         m_ResolveCS = {};
+        m_WaveClearCS = {};
+        m_BinClearCS = {};
+        m_BinClassifyCS = {};
+        m_BinFinalizeCS = {};
+        for (auto& cs : m_BinnedFamilyCS) {
+            cs = {};
+        }
         m_RasterLayout.Shutdown();
+        m_MeshRasterLayout.Shutdown();
         m_ResolveLayout.Shutdown();
+        m_BinningLayout.Shutdown();
+        m_WaveClearLayout.Shutdown();
 
         m_FallbackSceneCB.Shutdown();
         m_FallbackLightCB.Shutdown();
@@ -94,6 +150,7 @@ namespace Axle {
         m_FallbackFroxelCB.Shutdown();
         m_FallbackDDGICB.Shutdown();
         m_FallbackZeroUIntBuf.Shutdown();
+        m_FallbackMeshArgBuf.Shutdown();
         m_FallbackFloatUAV.Shutdown();
         m_FallbackUIntSRV.Shutdown();
         m_FallbackUIntUAV.Shutdown();
@@ -121,7 +178,9 @@ namespace Axle {
             !makeCB(m_FallbackFroxelCB, "VisFallbackFroxelCB") ||
             !makeCB(m_FallbackDDGICB, "VisFallbackDDGICB") ||
             !m_FallbackZeroUIntBuf.Init(RHI::RHIBufferDesc::Structured(
-                kFallbackStructuredCount, kFallbackStructuredStride, false, RHI::RHIMemoryLocation::HostUpload, "VisFallbackStructured"), zeros.data())) {
+                kFallbackStructuredCount, kFallbackStructuredStride, false, RHI::RHIMemoryLocation::HostUpload, "VisFallbackStructured"), zeros.data()) ||
+            !m_FallbackMeshArgBuf.Init(RHI::RHIBufferDesc::Structured(
+                1u, sizeof(GPUMeshTaskArg), false, RHI::RHIMemoryLocation::HostUpload, "VisFallbackMeshArg"), zeros.data())) {
             m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed creating fallback constant/structured buffers.";
             return false;
         }
@@ -213,6 +272,45 @@ namespace Axle {
             }
         }
 
+        // 1b. Optional Task/Mesh Visibility Raster Graphics Layout (space0 + space8)
+        m_MeshRasterValidation = {};
+        m_MeshRasterDiagnostic.clear();
+        if (RHI::RHIDevice::Get().GetCapabilities().SupportsMeshShaderInterface) {
+            const nri::StageBits meshStages =
+                nri::StageBits::TASK_SHADER | nri::StageBits::MESH_SHADER | nri::StageBits::FRAGMENT_SHADER;
+            nri::RootConstantDesc rootConst{ 0u, 16u, meshStages };
+            nri::RootDescriptorDesc rootCamCB{ 1u, nri::DescriptorType::CONSTANT_BUFFER, meshStages };
+            nri::DescriptorRangeDesc space8Range{ 0u, 4u, nri::DescriptorType::STRUCTURED_BUFFER, meshStages, nri::DescriptorRangeBits::NONE };
+            nri::DescriptorSetDesc space8Set{ 8u, &space8Range, 1u };
+
+            nri::PipelineLayoutDesc pl{};
+            pl.rootRegisterSpace = 0u;
+            pl.rootConstants = &rootConst;
+            pl.rootConstantNum = 1u;
+            pl.rootDescriptors = &rootCamCB;
+            pl.rootDescriptorNum = 1u;
+            pl.descriptorSets = &space8Set;
+            pl.descriptorSetNum = 1u;
+            pl.shaderStages = meshStages;
+
+            RHI::RHIAutoPipelineLayout autoCheck;
+            autoCheck.ShaderStages = meshStages;
+            autoCheck.RootConstants.push_back(rootConst);
+            autoCheck.RootDescriptors.push_back(rootCamCB);
+            RHI::RHIAutoPipelineLayout::DescriptorSetStorage s8{};
+            s8.RegisterSpace = 8u;
+            s8.Ranges.push_back(space8Range);
+            autoCheck.DescriptorSets.push_back(std::move(s8));
+            m_MeshRasterValidation = ValidateM23PipelineRootSignature(autoCheck, M23PipelineFamily::VisibilityRasterMeshShader);
+            if (!m_MeshRasterValidation.Valid) {
+                m_MeshRasterDiagnostic = "VIS_MESH_RASTER_LAYOUT_INVALID: " + m_MeshRasterValidation.Diagnostic;
+            } else if (!m_MeshRasterLayout.Init(pl)) {
+                m_MeshRasterDiagnostic = "VIS_MESH_RASTER_LAYOUT_INIT_FAILED: failed creating mesh raster pipeline layout.";
+            }
+        } else {
+            m_MeshRasterDiagnostic = "MeshShaderInterface unavailable on active RHI device; using VisibilityIndexedIndirect.";
+        }
+
         // 2. Visibility Resolve Compute Layout (space0 root + sets 0..5 = space2,3,4,5,8,9)
         {
             const nri::StageBits cs = nri::StageBits::COMPUTE_SHADER;
@@ -232,9 +330,12 @@ namespace Axle {
             rootSamplers[2] = { 2u, RHI::RHISamplerDesc::ShadowPCF().ToNRIDesc(), cs };
             rootSamplers[3] = { 3u, RHI::RHISamplerDesc::Trilinear(RHI::RHIAddressMode::ClampToEdge).ToNRIDesc(), cs };
 
-            nri::DescriptorRangeDesc s2Ranges[2]{};
+            nri::RootConstantDesc rootBinPush{ 9u, sizeof(VisResolveBinPushConstants), cs };
+
+            nri::DescriptorRangeDesc s2Ranges[3]{};
             s2Ranges[0] = { 0u, 5u, nri::DescriptorType::STORAGE_TEXTURE, cs, nri::DescriptorRangeBits::NONE };
             s2Ranges[1] = { 5u, 5u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::NONE };
+            s2Ranges[2] = { 10u, 1u, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
 
             nri::DescriptorRangeDesc s3Range{ 1u, 4u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
             nri::DescriptorRangeDesc s4Range{ 0u, 9u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::PARTIALLY_BOUND };
@@ -242,13 +343,13 @@ namespace Axle {
 
             nri::DescriptorRangeDesc s8Ranges[2]{};
             s8Ranges[0] = { 0u, 3u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::NONE };
-            s8Ranges[1] = { 3u, 3u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
+            s8Ranges[1] = { 3u, 5u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
 
             std::array<nri::DescriptorRangeDesc, 4> s9Ranges{};
             RHI::RHIBindlessRegistry::FillSpace9DescriptorRanges(m_Space9Budget, s9Ranges, cs);
 
             nri::DescriptorSetDesc sets[6]{};
-            sets[0] = { 2u, s2Ranges, 2u };
+            sets[0] = { 2u, s2Ranges, 3u };
             sets[1] = { 3u, &s3Range, 1u };
             sets[2] = { 4u, &s4Range, 1u };
             sets[3] = { 5u, &s5Range, 1u };
@@ -257,6 +358,8 @@ namespace Axle {
 
             nri::PipelineLayoutDesc pl{};
             pl.rootRegisterSpace = 0u;
+            pl.rootConstants = &rootBinPush;
+            pl.rootConstantNum = 1u;
             pl.rootDescriptors = rootCBs;
             pl.rootDescriptorNum = 8u;
             pl.rootSamplers = rootSamplers;
@@ -267,6 +370,7 @@ namespace Axle {
 
             RHI::RHIAutoPipelineLayout autoCheck;
             autoCheck.ShaderStages = cs;
+            autoCheck.RootConstants.push_back(rootBinPush);
             autoCheck.RootDescriptors.assign(rootCBs, rootCBs + 8u);
             autoCheck.RootSamplers.assign(rootSamplers, rootSamplers + 4u);
             for (const auto& ds : sets) {
@@ -285,6 +389,70 @@ namespace Axle {
                 return false;
             }
         }
+
+        // 2b. Material Binning Compute Layout (space0 root CB0 + sets 0..2 = space2,8,9)
+        {
+            const nri::StageBits cs = nri::StageBits::COMPUTE_SHADER;
+            nri::RootDescriptorDesc rootCB{ 0u, nri::DescriptorType::CONSTANT_BUFFER, cs };
+
+            nri::DescriptorRangeDesc s2Ranges[2]{};
+            s2Ranges[0] = { 0u, 5u, nri::DescriptorType::STORAGE_TEXTURE, cs, nri::DescriptorRangeBits::NONE };
+            s2Ranges[1] = { 5u, 3u, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
+
+            nri::DescriptorRangeDesc s8Ranges[2]{};
+            s8Ranges[0] = { 0u, 1u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::NONE };
+            s8Ranges[1] = { 1u, 1u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
+
+            nri::DescriptorRangeDesc s9Range{ 0u, 1u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
+
+            nri::DescriptorSetDesc sets[3]{};
+            sets[0] = { 2u, s2Ranges, 2u };
+            sets[1] = { 8u, s8Ranges, 2u };
+            sets[2] = { 9u, &s9Range, 1u };
+
+            nri::PipelineLayoutDesc pl{};
+            pl.rootRegisterSpace = 0u;
+            pl.rootDescriptors = &rootCB;
+            pl.rootDescriptorNum = 1u;
+            pl.descriptorSets = sets;
+            pl.descriptorSetNum = 3u;
+            pl.shaderStages = cs;
+
+            RHI::RHIAutoPipelineLayout autoCheck;
+            autoCheck.ShaderStages = cs;
+            autoCheck.RootDescriptors.push_back(rootCB);
+            for (const auto& ds : sets) {
+                RHI::RHIAutoPipelineLayout::DescriptorSetStorage storage{};
+                storage.RegisterSpace = ds.registerSpace;
+                storage.Ranges.assign(ds.ranges, ds.ranges + ds.rangeNum);
+                autoCheck.DescriptorSets.push_back(std::move(storage));
+            }
+            m_BinningValidation = ValidateM23PipelineRootSignature(autoCheck, M23PipelineFamily::VisibilityResolveCompute);
+            if (!m_BinningValidation.Valid) {
+                m_Diagnostic = "VIS_BINNING_LAYOUT_INVALID: " + m_BinningValidation.Diagnostic;
+                return false;
+            }
+            if (!m_BinningLayout.Init(pl)) {
+                m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed creating binning pipeline layout.";
+                return false;
+            }
+        }
+
+        // 2c. Wave Telemetry Clear Compute Layout (space2 u10)
+        {
+            const nri::StageBits cs = nri::StageBits::COMPUTE_SHADER;
+            nri::DescriptorRangeDesc s2Range{ 10u, 1u, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
+            nri::DescriptorSetDesc s2Set{ 2u, &s2Range, 1u };
+            nri::PipelineLayoutDesc pl{};
+            pl.rootRegisterSpace = 0u;
+            pl.descriptorSets = &s2Set;
+            pl.descriptorSetNum = 1u;
+            pl.shaderStages = cs;
+            if (!m_WaveClearLayout.Init(pl)) {
+                m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed creating wave clear pipeline layout.";
+                return false;
+            }
+        }
         return true;
     }
 
@@ -298,19 +466,23 @@ namespace Axle {
             ? RHI::RHIShaderFormat::SPIRV
             : RHI::RHIShaderFormat::DXIL;
 
-        auto compile = [&](const char* src, const char* path, const char* entry, RHI::RHIShaderStage stage, RHI::RHIShaderBytecode& out) -> bool {
+        const bool hasWaveOps = RHI::RHIDevice::Get().GetCapabilities().SupportsWaveOpsCompute;
+        auto compile = [&](const char* src, const char* path, const char* entry, RHI::RHIShaderStage stage, RHI::RHIShaderBytecode& out, const char* sm = "6_0", std::string* errOut = nullptr) -> bool {
             RHI::RHIShaderCompileDesc cd{};
             cd.Source = src;
             cd.SourcePath = path;
             cd.EntryPoint = entry;
             cd.Stage = stage;
             cd.Format = fmt;
-            cd.ShaderModel = "6_0";
+            cd.ShaderModel = sm;
             cd.HLSLVersion = "2021";
             cd.Macros.push_back({ "AXLE_BINDLESS_CUBE_CAPACITY", std::to_string(std::max(4u, m_Space9Budget.MaxTexturesCube)) });
+            cd.Macros.push_back({ "AXLE_VIS_WAVE_FAST_PATH", hasWaveOps ? "1" : "0" });
             const auto res = compiler.Compile(cd);
             if (!res.Success) {
-                m_Diagnostic = std::string("VIS_BUFFER_SHADER(") + path + ":" + entry + "): " + res.ErrorMessage;
+                std::string msg = std::string("VIS_BUFFER_SHADER(") + path + ":" + entry + "): " + res.ErrorMessage;
+                if (errOut) *errOut = msg;
+                else m_Diagnostic = std::move(msg);
                 return false;
             }
             out = res.Bytecode;
@@ -322,6 +494,24 @@ namespace Axle {
             !compile(kVisBufferRasterSource, "VisBufferRaster.hlsl", "PSMain", RHI::RHIShaderStage::Fragment, m_RasterPS) ||
             !compile(kVisBufferResolveSource, "VisBufferResolve.hlsl", "CSMain", RHI::RHIShaderStage::Compute, m_ResolveCS)) {
             return false;
+        }
+
+        m_MeshRasterAvailable = false;
+        if (RHI::RHIDevice::Get().GetCapabilities().SupportsMeshShaderInterface && m_MeshRasterLayout.IsValid()) {
+            std::string meshErr;
+            if (compile(kVisBufferMeshShaderSource, "VisBufferMeshShader.hlsl", "TSMain", RHI::RHIShaderStage::Task, m_MeshRasterTS, "6_5", &meshErr) &&
+                compile(kVisBufferMeshShaderSource, "VisBufferMeshShader.hlsl", "MSMain", RHI::RHIShaderStage::Mesh, m_MeshRasterMS, "6_5", &meshErr) &&
+                compile(kVisBufferMeshShaderSource, "VisBufferMeshShader.hlsl", "PSMain", RHI::RHIShaderStage::Fragment, m_MeshRasterPS, "6_5", &meshErr)) {
+                m_MeshRasterAvailable = true;
+                m_MeshRasterDiagnostic.clear();
+            } else {
+                m_MeshRasterTS = {};
+                m_MeshRasterMS = {};
+                m_MeshRasterPS = {};
+                m_MeshRasterDiagnostic = meshErr.empty()
+                    ? "VIS_MESH_RASTER_SHADER_FAILED: downgrading to VisibilityIndexedIndirect."
+                    : meshErr;
+            }
         }
 
         RHI::RHIComputePipelineDesc cp{};
@@ -341,9 +531,10 @@ namespace Axle {
         ringDesc.MaxSlots = m_Desc.FrameSlotCount;
         ringDesc.PoolDesc = RHI::RHIDescriptorPoolDesc::Tier2Bindless(
             m_Space9Budget.MaxTextures2D + m_Space9Budget.MaxTexturesCube + 64u,
-            12u);
-        ringDesc.PoolDesc.MaxStorageTextures = 16u;
-        ringDesc.PoolDesc.MaxStructuredBuffers = 24u;
+            18u);
+        ringDesc.PoolDesc.MaxStorageTextures = 28u;
+        ringDesc.PoolDesc.MaxStructuredBuffers = 48u;
+        ringDesc.PoolDesc.MaxStorageStructuredBuffers = 16u;
         ringDesc.PoolDesc.MaxSamplers = std::max(64u, m_Space9Budget.MaxSamplers + 16u);
         ringDesc.DebugName = m_Desc.DebugName + "_DescRing";
         if (!m_DescriptorRing.Init(ringDesc)) {
@@ -361,28 +552,240 @@ namespace Axle {
             if (!s.DrawRecordsBuffer.Init(RHI::RHIBufferDesc::Structured(
                     recCap, sizeof(VisDrawRecord), false, RHI::RHIMemoryLocation::HostUpload,
                     m_Desc.DebugName + "_DrawRecords_" + std::to_string(i))) ||
+                !s.MeshClustersBuffer.Init(RHI::RHIBufferDesc::Structured(
+                    recCap, sizeof(GPUSelectedCluster), false, RHI::RHIMemoryLocation::HostUpload,
+                    m_Desc.DebugName + "_MeshClusters_" + std::to_string(i))) ||
                 !s.RasterCameraCB.Init(RHI::RHIBufferDesc::Constant(
                     256u, RHI::RHIMemoryLocation::HostUpload,
                     m_Desc.DebugName + "_RasterCamCB_" + std::to_string(i))) ||
                 !s.ResolveCB.Init(RHI::RHIBufferDesc::Constant(
                     256u, RHI::RHIMemoryLocation::HostUpload,
-                    m_Desc.DebugName + "_ResolveCB_" + std::to_string(i)))) {
+                    m_Desc.DebugName + "_ResolveCB_" + std::to_string(i))) ||
+                !s.WaveTelemetryBuffer.Init(RHI::RHIBufferDesc::Structured(
+                    4u, sizeof(uint32_t), true, RHI::RHIMemoryLocation::Device,
+                    m_Desc.DebugName + "_WaveTelemetry_" + std::to_string(i)))) {
                 m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed allocating per-slot buffers.";
                 return false;
             }
             s.RasterSpace8Set = pool->AllocateDescriptorSet(m_RasterLayout, 0u);
+            if (m_MeshRasterLayout.IsValid()) {
+                s.MeshRasterSpace8Set = pool->AllocateDescriptorSet(m_MeshRasterLayout, 0u);
+            }
             s.ResolveSpace2Set = pool->AllocateDescriptorSet(m_ResolveLayout, 0u);
             s.ResolveSpace3Set = pool->AllocateDescriptorSet(m_ResolveLayout, 1u);
             s.ResolveSpace4Set = pool->AllocateDescriptorSet(m_ResolveLayout, 2u);
             s.ResolveSpace5Set = pool->AllocateDescriptorSet(m_ResolveLayout, 3u);
             s.ResolveSpace8Set = pool->AllocateDescriptorSet(m_ResolveLayout, 4u);
             s.ResolveSpace9Set = pool->AllocateDescriptorSet(m_ResolveLayout, 5u);
+            s.WaveClearSpace2Set = pool->AllocateDescriptorSet(m_WaveClearLayout, 0u);
+            s.BinningSpace2Set = pool->AllocateDescriptorSet(m_BinningLayout, 0u);
+            s.BinningSpace8Set = pool->AllocateDescriptorSet(m_BinningLayout, 1u);
+            s.BinningSpace9Set = pool->AllocateDescriptorSet(m_BinningLayout, 2u);
             if (!s.RasterSpace8Set || !s.ResolveSpace2Set || !s.ResolveSpace3Set ||
-                !s.ResolveSpace4Set || !s.ResolveSpace5Set || !s.ResolveSpace8Set || !s.ResolveSpace9Set) {
+                !s.ResolveSpace4Set || !s.ResolveSpace5Set || !s.ResolveSpace8Set || !s.ResolveSpace9Set ||
+                !s.WaveClearSpace2Set || !s.BinningSpace2Set || !s.BinningSpace8Set || !s.BinningSpace9Set) {
                 m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed allocating per-slot descriptor sets.";
                 return false;
             }
         }
+        return true;
+    }
+
+    uint32_t VisibilityBufferPass::GetSpecializedFamilyPipelineCount() const {
+        uint32_t count = 0u;
+        for (nri::Pipeline* p : m_BinnedFamilyPSOs) {
+            if (p != nullptr) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    bool VisibilityBufferPass::EnsureWaveClearInitialized() {
+        if (m_WaveClearAvailable && m_WaveClearPSO) {
+            return true;
+        }
+        if (!m_WaveClearLayout.IsValid()) {
+            m_BinningDiagnostic = "VIS_WAVE_CLEAR_INIT: wave clear pipeline layout unavailable.";
+            return false;
+        }
+        auto& compiler = RHI::RHIShaderCompiler::Get();
+        if (!compiler.Init()) {
+            m_BinningDiagnostic = "VIS_WAVE_CLEAR_INIT: shader compiler init failed.";
+            return false;
+        }
+        const auto fmt = (RHI::RHIDevice::Get().GetBackend() == RHI::RHIType::Vulkan)
+            ? RHI::RHIShaderFormat::SPIRV
+            : RHI::RHIShaderFormat::DXIL;
+        RHI::RHIShaderCompileDesc cd{};
+        cd.Source = kVisWaveClearShaderSource;
+        cd.SourcePath = "VisWaveTelemetryClear.hlsl";
+        cd.EntryPoint = "CSMain";
+        cd.Stage = RHI::RHIShaderStage::Compute;
+        cd.Format = fmt;
+        cd.ShaderModel = "6_0";
+        cd.HLSLVersion = "2021";
+        const auto res = compiler.Compile(cd);
+        if (!res.Success || !res.Bytecode.IsValid()) {
+            m_BinningDiagnostic = "VIS_WAVE_CLEAR_SHADER: " + res.ErrorMessage;
+            return false;
+        }
+        m_WaveClearCS = res.Bytecode;
+
+        RHI::RHIComputePipelineDesc cp{};
+        cp.Layout = &m_WaveClearLayout;
+        cp.ComputeShader = m_WaveClearCS;
+        m_WaveClearPSO = RHI::RHIPipelineCache::Get().GetOrCreateComputePipeline(cp);
+        m_WaveClearAvailable = (m_WaveClearPSO != nullptr);
+        if (!m_WaveClearAvailable) {
+            m_BinningDiagnostic = "VIS_WAVE_CLEAR_PSO: failed creating wave telemetry clear PSO.";
+        }
+        return m_WaveClearAvailable;
+    }
+
+    bool VisibilityBufferPass::EnsureBinningSlotBuffers(SlotResources& slot, size_t slotIndex, uint32_t minTileCapacity) {
+        const uint32_t targetCap = std::max(1u, minTileCapacity);
+        if (!slot.BinCB.IsValid()) {
+            if (!slot.BinCB.Init(RHI::RHIBufferDesc::Constant(
+                    256u, RHI::RHIMemoryLocation::HostUpload,
+                    m_Desc.DebugName + "_BinCB_" + std::to_string(slotIndex)))) {
+                m_BinningDiagnostic = "VIS_BINNING_INIT: failed creating BinCB.";
+                return false;
+            }
+        }
+        if (!slot.BinArgsBuffer.IsValid()) {
+            RHI::RHIBufferDesc argsDesc = RHI::RHIBufferDesc::Structured(
+                kVisBinTotalDispatchSlots, sizeof(VisBinDispatchArg), true,
+                RHI::RHIMemoryLocation::Device,
+                m_Desc.DebugName + "_BinArgs_" + std::to_string(slotIndex));
+            argsDesc.Usage |= RHI::RHIBufferUsage::Argument;
+            if (!slot.BinArgsBuffer.Init(argsDesc)) {
+                m_BinningDiagnostic = "VIS_BINNING_INIT: failed creating BinArgsBuffer.";
+                return false;
+            }
+        }
+        if (!slot.BinTelemetryBuffer.IsValid()) {
+            if (!slot.BinTelemetryBuffer.Init(RHI::RHIBufferDesc::Structured(
+                    16u, sizeof(uint32_t), true, RHI::RHIMemoryLocation::Device,
+                    m_Desc.DebugName + "_BinTelemetry_" + std::to_string(slotIndex)))) {
+                m_BinningDiagnostic = "VIS_BINNING_INIT: failed creating BinTelemetryBuffer.";
+                return false;
+            }
+        }
+        if (!slot.BinTileListBuffer.IsValid() || slot.BinTileCapacity < targetCap) {
+            slot.BinTileListBuffer.Shutdown();
+            const uint32_t allocElems = kVisBinTotalDispatchSlots * targetCap;
+            if (!slot.BinTileListBuffer.Init(RHI::RHIBufferDesc::Structured(
+                    allocElems, sizeof(uint32_t), true, RHI::RHIMemoryLocation::Device,
+                    m_Desc.DebugName + "_BinTileList_" + std::to_string(slotIndex)))) {
+                m_BinningDiagnostic = "VIS_BINNING_INIT: failed creating BinTileListBuffer.";
+                return false;
+            }
+            slot.BinTileCapacity = targetCap;
+        }
+        return true;
+    }
+
+    bool VisibilityBufferPass::EnsureBinnedResolveInitialized() {
+        if (m_BinningAvailable && m_BinClearPSO && m_BinClassifyPSO && m_BinFinalizePSO &&
+            GetSpecializedFamilyPipelineCount() == kVisBinFamilyCount) {
+            return true;
+        }
+        if (!m_BinningLayout.IsValid() || !m_ResolveLayout.IsValid()) {
+            m_BinningDiagnostic = "VIS_BINNING_INIT: pipeline layouts unavailable.";
+            return false;
+        }
+        if (!EnsureWaveClearInitialized()) {
+            return false;
+        }
+
+        const uint32_t initTileCap = std::max(64u, m_Desc.BinningTileCapacity);
+        for (size_t i = 0u; i < m_Slots.size(); ++i) {
+            if (!EnsureBinningSlotBuffers(m_Slots[i], i, initTileCap)) {
+                return false;
+            }
+        }
+
+        auto& compiler = RHI::RHIShaderCompiler::Get();
+        if (!compiler.Init()) {
+            m_BinningDiagnostic = "VIS_BINNING_INIT: shader compiler init failed.";
+            return false;
+        }
+        const auto fmt = (RHI::RHIDevice::Get().GetBackend() == RHI::RHIType::Vulkan)
+            ? RHI::RHIShaderFormat::SPIRV
+            : RHI::RHIShaderFormat::DXIL;
+        const bool hasWaveOps = RHI::RHIDevice::Get().GetCapabilities().SupportsWaveOpsCompute;
+
+        auto compileBin = [&](const char* entry, RHI::RHIShaderBytecode& out) -> bool {
+            RHI::RHIShaderCompileDesc cd{};
+            cd.Source = kVisBufferBinningSource;
+            cd.SourcePath = "VisBufferBinning.hlsl";
+            cd.EntryPoint = entry;
+            cd.Stage = RHI::RHIShaderStage::Compute;
+            cd.Format = fmt;
+            cd.ShaderModel = "6_0";
+            cd.HLSLVersion = "2021";
+            const auto res = compiler.Compile(cd);
+            if (!res.Success || !res.Bytecode.IsValid()) {
+                m_BinningDiagnostic = std::string("VIS_BINNING_SHADER(") + entry + "): " + res.ErrorMessage;
+                return false;
+            }
+            out = res.Bytecode;
+            return true;
+        };
+
+        if (!compileBin("CSBinClear", m_BinClearCS) ||
+            !compileBin("CSBinClassify", m_BinClassifyCS) ||
+            !compileBin("CSBinFinalize", m_BinFinalizeCS)) {
+            return false;
+        }
+
+        auto makeBinPSO = [&](const RHI::RHIShaderBytecode& cs) -> nri::Pipeline* {
+            RHI::RHIComputePipelineDesc cp{};
+            cp.Layout = &m_BinningLayout;
+            cp.ComputeShader = cs;
+            return RHI::RHIPipelineCache::Get().GetOrCreateComputePipeline(cp);
+        };
+        m_BinClearPSO = makeBinPSO(m_BinClearCS);
+        m_BinClassifyPSO = makeBinPSO(m_BinClassifyCS);
+        m_BinFinalizePSO = makeBinPSO(m_BinFinalizeCS);
+        if (!m_BinClearPSO || !m_BinClassifyPSO || !m_BinFinalizePSO) {
+            m_BinningDiagnostic = "VIS_BINNING_PSO: failed creating binning compute pipelines.";
+            return false;
+        }
+
+        static_assert(kVisBinFamilyCount + 1u <= kVisBinMaxShaderPermutations,
+                      "Resolve specialized permutations + generic PSO must fit within kVisBinMaxShaderPermutations");
+        for (uint32_t fam = 0u; fam < kVisBinFamilyCount; ++fam) {
+            RHI::RHIShaderCompileDesc cd{};
+            cd.Source = kVisBufferResolveSource;
+            cd.SourcePath = "VisBufferResolve.hlsl";
+            cd.EntryPoint = "CSMain";
+            cd.Stage = RHI::RHIShaderStage::Compute;
+            cd.Format = fmt;
+            cd.ShaderModel = "6_0";
+            cd.HLSLVersion = "2021";
+            cd.Macros.push_back({ "AXLE_BINDLESS_CUBE_CAPACITY", std::to_string(std::max(4u, m_Space9Budget.MaxTexturesCube)) });
+            cd.Macros.push_back({ "AXLE_VIS_WAVE_FAST_PATH", hasWaveOps ? "1" : "0" });
+            cd.Macros.push_back({ "AXLE_VIS_FIXED_FAMILY", std::to_string(fam) });
+            const auto res = compiler.Compile(cd);
+            if (!res.Success || !res.Bytecode.IsValid()) {
+                m_BinningDiagnostic = "VIS_BINNED_RESOLVE_SHADER(fam=" + std::to_string(fam) + "): " + res.ErrorMessage;
+                return false;
+            }
+            m_BinnedFamilyCS[fam] = res.Bytecode;
+            RHI::RHIComputePipelineDesc cp{};
+            cp.Layout = &m_ResolveLayout;
+            cp.ComputeShader = m_BinnedFamilyCS[fam];
+            m_BinnedFamilyPSOs[fam] = RHI::RHIPipelineCache::Get().GetOrCreateComputePipeline(cp);
+            if (!m_BinnedFamilyPSOs[fam]) {
+                m_BinningDiagnostic = "VIS_BINNED_RESOLVE_PSO(fam=" + std::to_string(fam) + "): pipeline creation failed.";
+                return false;
+            }
+        }
+
+        m_BinningAvailable = true;
+        m_BinningDiagnostic.clear();
         return true;
     }
 
@@ -399,6 +802,7 @@ namespace Axle {
         }
         m_ActiveSlot = m_DescriptorRing.GetActiveSlotIndex();
         m_PreparedFrame = true;
+        m_PreparedBinning = false;
         return m_ActiveSlot < m_Slots.size();
     }
 
@@ -524,6 +928,44 @@ namespace Axle {
         nri::Pipeline* pso = RHI::RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfx);
         if (pso) {
             m_RasterPSOs.emplace(key, pso);
+        }
+        return pso;
+    }
+
+    nri::Pipeline* VisibilityBufferPass::GetOrCreateMeshRasterPipeline(nri::Format depthFormat,
+                                                                       CullMode cullMode,
+                                                                       bool reverseWinding) {
+        if (!IsValid() || !m_MeshRasterAvailable || !m_MeshRasterLayout.IsValid() ||
+            !m_MeshRasterTS.IsValid() || !m_MeshRasterMS.IsValid() || !m_MeshRasterPS.IsValid()) {
+            return nullptr;
+        }
+        const uint64_t key = MakeMeshRasterPSOKey(depthFormat, cullMode, reverseWinding);
+        if (auto it = m_MeshRasterPSOs.find(key); it != m_MeshRasterPSOs.end()) {
+            return it->second;
+        }
+
+        RHI::RHIGraphicsPipelineDesc gfx{};
+        gfx.Layout = &m_MeshRasterLayout;
+        gfx.Shaders = { m_MeshRasterTS, m_MeshRasterMS, m_MeshRasterPS };
+        gfx.InputAssembly.Topology = nri::Topology::TRIANGLE_LIST;
+        gfx.Rasterizer.FillMode = nri::FillMode::SOLID;
+        gfx.Rasterizer.CullMode = (cullMode == CullMode::Back) ? nri::CullMode::BACK :
+                                  (cullMode == CullMode::Front) ? nri::CullMode::FRONT :
+                                  nri::CullMode::NONE;
+        gfx.Rasterizer.FrontCounterClockwise = !reverseWinding;
+        gfx.DepthStencil.DepthTestEnable = true;
+        gfx.DepthStencil.DepthWriteEnable = true;
+        gfx.DepthStencil.DepthCompareOp = nri::CompareOp::LESS;
+        gfx.DepthStencil.DepthStencilFormat = depthFormat;
+        gfx.ColorAttachments = { RHI::RHIBlendAttachmentDesc::Opaque() };
+        gfx.ColorAttachmentFormats = { RHI::ToNRIFormat(kVisBufferFormat) };
+        gfx.SampleCount = 1u;
+
+        nri::Pipeline* pso = RHI::RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfx);
+        if (pso) {
+            m_MeshRasterPSOs.emplace(key, pso);
+        } else {
+            m_MeshRasterDiagnostic = "VIS_MESH_RASTER_PSO_FAILED: failed creating Task/Mesh PSO.";
         }
         return pso;
     }
@@ -702,9 +1144,265 @@ namespace Axle {
         return indirectBatch.RecordDrawIndexed(commands, batchSlot, drawCapOverride);
     }
 
+    bool VisibilityBufferPass::PrepareMeshDrawData(const glm::mat4& viewProjection,
+                                                    const glm::vec3& cameraPos,
+                                                    const RHI::RHIBuffer* geometryArena,
+                                                    const RHI::RHIBuffer* instancesBuffer,
+                                                    std::span<const VisDrawRecord> records,
+                                                    std::span<const GPUSelectedCluster> selectedClusters) {
+        if (!m_MeshRasterAvailable || !m_MeshRasterLayout.IsValid()) {
+            m_Diagnostic = m_MeshRasterDiagnostic.empty() ? "VIS_MESH_RASTER_UNAVAILABLE" : m_MeshRasterDiagnostic;
+            return false;
+        }
+        if (!PrepareDrawData(viewProjection, cameraPos, records, instancesBuffer)) {
+            return false;
+        }
+        if (!geometryArena || !geometryArena->IsValid() || selectedClusters.size() > m_Desc.MaxDrawRecords) {
+            m_Diagnostic = "VIS_MESH_PREPARE: invalid geometry arena or cluster count overflow.";
+            return false;
+        }
+        auto& slot = m_Slots[m_ActiveSlot];
+        auto* pool = m_DescriptorRing.GetActivePool();
+        if (!pool || !slot.MeshRasterSpace8Set) {
+            m_Diagnostic = "VIS_MESH_PREPARE: missing MeshRasterSpace8Set.";
+            return false;
+        }
+        if (!selectedClusters.empty()) {
+            if (!slot.MeshClustersBuffer.UpdateData(selectedClusters.data(), selectedClusters.size() * sizeof(GPUSelectedCluster))) {
+                m_Diagnostic = "VIS_MESH_PREPARE: failed updating MeshClustersBuffer.";
+                return false;
+            }
+        }
+        std::vector<nri::Descriptor*> space8SRVs = {
+            instancesBuffer->GetSRV(),
+            slot.MeshClustersBuffer.GetSRV(),
+            geometryArena->GetSRV(),
+            m_FallbackMeshArgBuf.GetSRV()
+        };
+        if (!pool->UpdateBufferRange(slot.MeshRasterSpace8Set, 0u, 0u, space8SRVs)) {
+            m_Diagnostic = "VIS_MESH_PREPARE: failed updating MeshRasterSpace8Set.";
+            return false;
+        }
+        m_ActiveMeshArenaLease = geometryArena->AcquireLease();
+        m_ActiveMeshClustersLease = slot.MeshClustersBuffer.AcquireLease();
+        m_ActiveMeshTaskArgLease.Reset();
+        return true;
+    }
+
+    bool VisibilityBufferPass::PrepareMeshIndirectDrawData(const glm::mat4& viewProjection,
+                                                            const glm::vec3& cameraPos,
+                                                            const RHI::RHIBuffer* geometryArena,
+                                                            const RHI::RHIBuffer* instancesBuffer,
+                                                            const RHI::RHIBuffer* selectedClustersBuffer,
+                                                            const RHI::RHIBuffer* meshTaskArgBuffer) {
+        if (!m_MeshRasterAvailable || !m_MeshRasterLayout.IsValid()) {
+            m_Diagnostic = m_MeshRasterDiagnostic.empty() ? "VIS_MESH_RASTER_UNAVAILABLE" : m_MeshRasterDiagnostic;
+            return false;
+        }
+        if (!m_PreparedFrame && !BeginFrame()) {
+            return false;
+        }
+        if (!geometryArena || !geometryArena->IsValid() ||
+            !instancesBuffer || !instancesBuffer->IsValid() ||
+            !selectedClustersBuffer || !selectedClustersBuffer->IsValid() ||
+            !meshTaskArgBuffer || !meshTaskArgBuffer->IsValid()) {
+            m_Diagnostic = "VIS_MESH_PREPARE_INDIRECT: missing arena/instances/selectedClusters/meshTaskArg buffer.";
+            return false;
+        }
+        auto& slot = m_Slots[m_ActiveSlot];
+        auto* pool = m_DescriptorRing.GetActivePool();
+        if (!pool || !slot.MeshRasterSpace8Set) return false;
+
+        VisRasterCameraCB camCB{};
+        camCB.ViewProjection = viewProjection;
+        camCB.CameraPos = glm::vec4(cameraPos, 1.0f);
+        if (!slot.RasterCameraCB.UpdateData(&camCB, sizeof(camCB))) {
+            m_Diagnostic = "VIS_MESH_PREPARE_INDIRECT: failed updating RasterCameraCB.";
+            return false;
+        }
+        std::vector<nri::Descriptor*> space8SRVs = {
+            instancesBuffer->GetSRV(),
+            selectedClustersBuffer->GetSRV(),
+            geometryArena->GetSRV(),
+            meshTaskArgBuffer->GetSRV()
+        };
+        if (!pool->UpdateBufferRange(slot.MeshRasterSpace8Set, 0u, 0u, space8SRVs)) {
+            m_Diagnostic = "VIS_MESH_PREPARE_INDIRECT: failed updating MeshRasterSpace8Set.";
+            return false;
+        }
+        m_ActiveInstancesLease = instancesBuffer->AcquireLease();
+        m_ActiveMeshArenaLease = geometryArena->AcquireLease();
+        m_ActiveMeshClustersLease = selectedClustersBuffer->AcquireLease();
+        m_ActiveMeshTaskArgLease = meshTaskArgBuffer->AcquireLease();
+        m_ActiveInstancesSRV = instancesBuffer->GetSRV();
+        return true;
+    }
+
+    bool VisibilityBufferPass::DeclareMeshRasterPass(RenderGraph& graph,
+                                                     std::string_view passName,
+                                                     const RHI::RHITexture& visBuffer,
+                                                     const RHI::RHITexture& sceneDepth,
+                                                     bool clearTargets,
+                                                     const RHI::RHIBuffer& geometryArena,
+                                                     const RHI::RHIBuffer& instancesBuffer,
+                                                     const RHI::RHIBuffer* selectedClustersBuffer,
+                                                     const RHI::RHIBuffer* meshTaskArgBuffer) const {
+        if (!IsValid() || !m_MeshRasterAvailable || !visBuffer.IsValid() || !sceneDepth.IsValid() || m_ActiveSlot >= m_Slots.size()) {
+            return false;
+        }
+        std::string err;
+        if (!M23GraphContract::ValidateVisibilityTextureDesc(visBuffer.GetDesc(), &err)) {
+            return false;
+        }
+        const auto visRes = M23GraphContract::ImportVisibilityAttachment(
+            graph, std::string(passName) + "_VisTarget", visBuffer, !clearTargets, &err);
+        const auto depthRes = graph.Import(std::string(passName) + "_DepthTarget", sceneDepth.GetNative(), !clearTargets);
+        const RenderGraph::Load loadOp = clearTargets ? RenderGraph::Load::Clear : RenderGraph::Load::Load;
+        graph.AddPass(std::string(passName), {
+            { visRes, RHI::RHIResourceLayout::ColorAttachment, RenderGraph::Access::Write, loadOp },
+            { depthRes, RHI::RHIResourceLayout::DepthStencilWrite, RenderGraph::Access::Write, loadOp }
+        });
+        return DeclareMeshRasterReads(graph, passName, geometryArena, instancesBuffer, selectedClustersBuffer, meshTaskArgBuffer);
+    }
+
+    bool VisibilityBufferPass::DeclareMeshRasterReads(RenderGraph& graph,
+                                                      std::string_view passName,
+                                                      const RHI::RHIBuffer& geometryArena,
+                                                      const RHI::RHIBuffer& instancesBuffer,
+                                                      const RHI::RHIBuffer* selectedClustersBuffer,
+                                                      const RHI::RHIBuffer* meshTaskArgBuffer) const {
+        if (!IsValid() || !m_MeshRasterAvailable || m_ActiveSlot >= m_Slots.size()) return false;
+        const auto& slot = m_Slots[m_ActiveSlot];
+        bool ok =
+            graph.RequirePassFeatures(passName, M23GraphContract::RequiredFeaturesForPass(M23GraphContract::M23PassKind::Phase1VisibilityRaster)) &&
+            M23GraphContract::DeclareBufferRole(graph, passName, M23GraphContract::M23GraphResourceRole::UnifiedGeometryArena,
+                                                geometryArena.AcquireLease(), RHI::RHIAccess::ShaderResourceRead,
+                                                RenderGraph::Access::Read, true) &&
+            M23GraphContract::DeclareBufferRole(graph, passName, M23GraphContract::M23GraphResourceRole::InstanceStream,
+                                                instancesBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead,
+                                                RenderGraph::Access::Read, true) &&
+            graph.DeclareBuffer(passName, slot.RasterCameraCB.AcquireLease(), RHI::RHIAccess::ConstantBuffer);
+
+        if (selectedClustersBuffer && selectedClustersBuffer->IsValid()) {
+            ok = ok && graph.DeclareBuffer(passName, selectedClustersBuffer->AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        } else {
+            ok = ok && graph.DeclareBuffer(passName, slot.MeshClustersBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+            ok = ok && graph.DeclareBuffer(passName, slot.DrawRecordsBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        }
+        if (meshTaskArgBuffer && meshTaskArgBuffer->IsValid()) {
+            ok = ok && M23GraphContract::DeclareBufferRole(
+                graph, passName, M23GraphContract::M23GraphResourceRole::IndirectArgumentBuffer,
+                meshTaskArgBuffer->AcquireLease(),
+                RHI::RHIAccess::ArgumentBuffer | RHI::RHIAccess::ShaderResourceRead,
+                RenderGraph::Access::Read, true);
+        } else if (m_FallbackMeshArgBuf.IsValid()) {
+            ok = ok && graph.DeclareBuffer(passName, m_FallbackMeshArgBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        }
+        return ok;
+    }
+
+    bool VisibilityBufferPass::RecordMeshShaderDraws(RHI::RHICommandBuffer& commands,
+                                                     nri::Format depthFormat,
+                                                     std::span<const VisRasterDrawItem> draws,
+                                                     uint32_t viewportWidth,
+                                                     uint32_t viewportHeight) {
+        if (!IsValid() || !m_MeshRasterAvailable || !commands.IsRecording() || m_ActiveSlot >= m_Slots.size()) return false;
+        const auto& slot = m_Slots[m_ActiveSlot];
+        auto* pool = m_DescriptorRing.GetActivePool();
+        if (!pool || !slot.MeshRasterSpace8Set) return false;
+        if (draws.empty()) return true;
+
+        commands.KeepAlive(m_ActiveInstancesLease);
+        commands.KeepAlive(m_ActiveDrawRecordsLease);
+        commands.KeepAlive(m_ActiveMeshArenaLease);
+        commands.KeepAlive(m_ActiveMeshClustersLease);
+        if (m_FallbackMeshArgBuf.IsValid()) {
+            commands.KeepAlive(m_FallbackMeshArgBuf.AcquireLease());
+        }
+        commands.KeepAlive(slot.RasterCameraCB.AcquireLease());
+
+        commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_MeshRasterLayout);
+        pool->Bind(commands.GetNative());
+        RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slot.MeshRasterSpace8Set, nri::BindPoint::GRAPHICS);
+        commands.SetRootDescriptor(0u, slot.RasterCameraCB.GetCBV());
+        commands.SetViewport({ 0.0f, 0.0f, static_cast<float>(viewportWidth), static_cast<float>(viewportHeight), 0.0f, 1.0f });
+        commands.SetScissor({ 0, 0, static_cast<nri::Dim_t>(viewportWidth), static_cast<nri::Dim_t>(viewportHeight) });
+
+        nri::Pipeline* lastPSO = nullptr;
+        size_t i = 0u;
+        while (i < draws.size()) {
+            const CullMode cull = draws[i].Cull;
+            const bool rev = draws[i].ReverseWinding;
+            size_t end = i + 1u;
+            while (end < draws.size() && draws[end].Cull == cull && draws[end].ReverseWinding == rev) {
+                ++end;
+            }
+            nri::Pipeline* pso = GetOrCreateMeshRasterPipeline(depthFormat, cull, rev);
+            if (!pso) return false;
+            if (pso != lastPSO) {
+                commands.SetPipeline(pso);
+                lastPSO = pso;
+            }
+            const uint32_t batchStart = static_cast<uint32_t>(i);
+            const uint32_t batchCount = static_cast<uint32_t>(end - i);
+            const uint32_t pushConsts[4] = { batchStart, batchCount, 0u, 0u };
+            commands.SetRootConstants(0u, pushConsts, sizeof(pushConsts), nri::BindPoint::GRAPHICS);
+            const uint32_t taskGroups = (batchCount + 31u) / 32u;
+            commands.DrawMeshTasks(taskGroups, 1u, 1u);
+            i = end;
+        }
+        return true;
+    }
+
+    bool VisibilityBufferPass::RecordMeshShaderIndirect(RHI::RHICommandBuffer& commands,
+                                                        nri::Format depthFormat,
+                                                        const RHI::RHIBuffer& meshTaskArgBuffer,
+                                                        uint64_t argOffset,
+                                                        uint32_t viewportWidth,
+                                                        uint32_t viewportHeight,
+                                                        CullMode cullMode,
+                                                        bool reverseWinding) {
+        if (!IsValid() || !m_MeshRasterAvailable || !commands.IsRecording() || m_ActiveSlot >= m_Slots.size()) return false;
+        const auto& slot = m_Slots[m_ActiveSlot];
+        auto* pool = m_DescriptorRing.GetActivePool();
+        if (!pool || !slot.MeshRasterSpace8Set) return false;
+
+        nri::Pipeline* pso = GetOrCreateMeshRasterPipeline(depthFormat, cullMode, reverseWinding);
+        if (!pso) return false;
+
+        commands.KeepAlive(m_ActiveInstancesLease);
+        commands.KeepAlive(m_ActiveMeshArenaLease);
+        commands.KeepAlive(m_ActiveMeshClustersLease);
+        commands.KeepAlive(m_ActiveMeshTaskArgLease);
+        commands.KeepAlive(slot.RasterCameraCB.AcquireLease());
+
+        commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_MeshRasterLayout);
+        pool->Bind(commands.GetNative());
+        RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slot.MeshRasterSpace8Set, nri::BindPoint::GRAPHICS);
+        commands.SetRootDescriptor(0u, slot.RasterCameraCB.GetCBV());
+        const uint32_t pushConsts[4] = { 0u, 0u, 0u, 0u };
+        commands.SetRootConstants(0u, pushConsts, sizeof(pushConsts), nri::BindPoint::GRAPHICS);
+        commands.SetViewport({ 0.0f, 0.0f, static_cast<float>(viewportWidth), static_cast<float>(viewportHeight), 0.0f, 1.0f });
+        commands.SetScissor({ 0, 0, static_cast<nri::Dim_t>(viewportWidth), static_cast<nri::Dim_t>(viewportHeight) });
+        commands.SetPipeline(pso);
+        return commands.DrawMeshTasksIndirect(meshTaskArgBuffer, argOffset, 1u, sizeof(GPUMeshTaskArg), nullptr, 0ull);
+    }
+
     bool VisibilityBufferPass::DeclareResolvePass(RenderGraph& graph,
                                                   std::string_view passName,
                                                   const VisResolveDispatchInputs& inputs,
+                                                  const RHI::RHIBuffer* clusterHeaderBuf,
+                                                  const RHI::RHIBuffer* clusterGridBuf,
+                                                  const RHI::RHIBuffer* clusterIndicesBuf,
+                                                  const RHI::RHIBuffer* clusterLightsBuf) const {
+        return DeclareResolveCore(graph, passName, inputs, false,
+                                  clusterHeaderBuf, clusterGridBuf, clusterIndicesBuf, clusterLightsBuf);
+    }
+
+    bool VisibilityBufferPass::DeclareResolveCore(RenderGraph& graph,
+                                                  std::string_view passName,
+                                                  const VisResolveDispatchInputs& inputs,
+                                                  bool preserveAllOutputs,
                                                   const RHI::RHIBuffer* clusterHeaderBuf,
                                                   const RHI::RHIBuffer* clusterGridBuf,
                                                   const RHI::RHIBuffer* clusterIndicesBuf,
@@ -715,7 +1413,8 @@ namespace Axle {
         }
         const auto visRes = graph.Import(std::string(passName) + "_VisSRV", inputs.VisBuffer->GetNative(), true);
         const auto depthRes = graph.Import(std::string(passName) + "_DepthSRV", inputs.SceneDepth->GetNative(), true);
-        const bool preserveColor = (inputs.ResolveConstants.ConfigParams.y & kVisResolveFlagDepthOwnerCheck) != 0u;
+        const bool preserveColor = preserveAllOutputs ||
+                                   ((inputs.ResolveConstants.ConfigParams.y & kVisResolveFlagDepthOwnerCheck) != 0u);
         const auto hdrRes = graph.Import(std::string(passName) + "_HDR", inputs.OutHDRColor->GetNative(), preserveColor);
 
         std::vector<RenderGraph::Use> usages = {
@@ -729,25 +1428,19 @@ namespace Axle {
         declaredTextures.insert(inputs.SceneDepth->GetNative());
         declaredTextures.insert(inputs.OutHDRColor->GetNative());
 
-        auto addOptionalUAV = [&](const RHI::RHITexture* tex, const char* suffix) {
-            const RHI::RHITexture* resolved = (tex && tex->IsValid()) ? tex : nullptr;
-            if (resolved && declaredTextures.insert(resolved->GetNative()).second) {
-                const auto r = graph.Import(std::string(passName) + suffix, resolved->GetNative(), false);
-                usages.push_back({ r, RHI::RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None });
-            }
-        };
         auto addFallbackUAVIfNeeded = [&](const RHI::RHITexture* tex, const RHI::RHITexture& fallback, const char* suffix) {
             const RHI::RHITexture* target = (tex && tex->IsValid()) ? tex : &fallback;
             if (target->IsValid() && declaredTextures.insert(target->GetNative()).second) {
-                const auto r = graph.Import(std::string(passName) + suffix, target->GetNative(), false);
-                usages.push_back({ r, RHI::RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None });
+                const auto r = graph.Import(std::string(passName) + suffix, target->GetNative(), preserveAllOutputs);
+                usages.push_back({ r, RHI::RHIResourceLayout::ShaderResourceStorage,
+                                   preserveAllOutputs ? RenderGraph::Access::ReadWrite : RenderGraph::Access::Write,
+                                   RenderGraph::Load::None });
             }
         };
         addFallbackUAVIfNeeded(inputs.OutReceiverNormal, m_FallbackFloatUAV, "_RecNrm");
         addFallbackUAVIfNeeded(inputs.OutReceiverMaterial, m_FallbackFloatUAV, "_RecMat");
         addFallbackUAVIfNeeded(inputs.OutReceiverMotionValidity, m_FallbackFloatUAV, "_RecMot");
         addFallbackUAVIfNeeded(inputs.OutCorrespondenceID, m_FallbackUIntUAV, "_CorrID");
-        (void)addOptionalUAV;
         if (inputs.PrevCorrespondence && inputs.PrevCorrespondence->IsValid() &&
             declaredTextures.insert(inputs.PrevCorrespondence->GetNative()).second) {
             const auto prevR = graph.Import(std::string(passName) + "_PrevCorr", inputs.PrevCorrespondence->GetNative(), true);
@@ -768,7 +1461,8 @@ namespace Axle {
         if (!IsValid() || !inputs.GeometryArena || !inputs.Instances || m_ActiveSlot >= m_Slots.size()) {
             return false;
         }
-        const auto& recordsBuf = inputs.DrawRecords ? *inputs.DrawRecords : m_Slots[m_ActiveSlot].DrawRecordsBuffer;
+        const auto& slot = m_Slots[m_ActiveSlot];
+        const auto& recordsBuf = inputs.DrawRecords ? *inputs.DrawRecords : slot.DrawRecordsBuffer;
         bool ok = graph.RequirePassFeatures(passName, M23GraphContract::RequiredFeaturesForPass(M23GraphContract::M23PassKind::VisibilityResolve)) &&
                   M23GraphContract::DeclareBufferRole(graph, passName, M23GraphContract::M23GraphResourceRole::UnifiedGeometryArena,
                                                       inputs.GeometryArena->AcquireLease(), RHI::RHIAccess::ShaderResourceRead,
@@ -777,7 +1471,10 @@ namespace Axle {
                                                       inputs.Instances->AcquireLease(), RHI::RHIAccess::ShaderResourceRead,
                                                       RenderGraph::Access::Read, true) &&
                   graph.DeclareBuffer(passName, recordsBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead) &&
-                  graph.DeclareBuffer(passName, m_Slots[m_ActiveSlot].ResolveCB.AcquireLease(), RHI::RHIAccess::ConstantBuffer);
+                  graph.DeclareBuffer(passName, slot.ResolveCB.AcquireLease(), RHI::RHIAccess::ConstantBuffer) &&
+                  graph.DeclareBuffer(passName, slot.WaveTelemetryBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage,
+                                      RenderGraph::Access::Write, false, "VisWaveTelemetry") &&
+                  graph.DeclareBuffer(passName, m_FallbackZeroUIntBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
 
         auto white = RHI::RHIMaterial::GetDefaultWhiteTexture();
         auto irr = inputs.IrradianceSRV ? inputs.IrradianceSRV : RHI::RHIMaterial::GetDefaultIrradianceCubemap()->GetSRV();
@@ -831,21 +1528,12 @@ namespace Axle {
         return ok;
     }
 
-    bool VisibilityBufferPass::RecordResolve(RHI::RHICommandBuffer& commands,
-                                             const VisResolveDispatchInputs& inputs,
-                                             RHI::RHIBindlessRegistry& bindless) {
-        if (!IsValid() || !commands.IsRecording() || m_ActiveSlot >= m_Slots.size()) return false;
-        if (!m_PreparedFrame && !BeginFrame()) return false;
-        if (!inputs.VisBuffer || !inputs.SceneDepth || !inputs.GeometryArena ||
-            !inputs.Instances || !inputs.OutHDRColor || !bindless.IsInitialized()) {
-            m_Diagnostic = "VIS_BUFFER_RESOLVE: missing required resolve input or uninitialized bindless registry.";
-            return false;
-        }
-
-        auto& slot = m_Slots[m_ActiveSlot];
-        auto* pool = m_DescriptorRing.GetActivePool();
-        if (!pool) return false;
-
+    bool VisibilityBufferPass::UpdateCommonResolveBindings(SlotResources& slot,
+                                                           RHI::RHIDescriptorPool& pool,
+                                                           const VisResolveDispatchInputs& inputs,
+                                                           RHI::RHIBindlessRegistry& bindless,
+                                                           const RHI::RHIBuffer& tileListBuf,
+                                                           const RHI::RHIBuffer& binTelemetryBuf) {
         if (!slot.ResolveCB.UpdateData(&inputs.ResolveConstants, sizeof(VisResolveConstants))) {
             m_Diagnostic = "VIS_BUFFER_RESOLVE: failed uploading VisResolveConstants.";
             return false;
@@ -869,6 +1557,7 @@ namespace Axle {
             (inputs.OutCorrespondenceID && inputs.OutCorrespondenceID->IsValid()) ? inputs.OutCorrespondenceID->GetUAV() : m_FallbackUIntUAV.GetUAV()
         };
         std::vector<nri::Descriptor*> space2SRVs = { irr, pref, lut, casDepth, locDepth };
+        std::vector<nri::Descriptor*> space2UAVBufs = { slot.WaveTelemetryBuffer.GetUAV() };
         std::vector<nri::Descriptor*> space3SRVs = {
             inputs.ClusterHeaderSRV ? inputs.ClusterHeaderSRV : m_FallbackZeroUIntBuf.GetSRV(),
             inputs.ClusterGridSRV ? inputs.ClusterGridSRV : m_FallbackZeroUIntBuf.GetSRV(),
@@ -890,24 +1579,33 @@ namespace Axle {
         std::vector<nri::Descriptor*> space8BufSRVs = {
             inputs.GeometryArena->GetSRV(),
             inputs.Instances->GetSRV(),
-            recBuf.GetSRV()
+            recBuf.GetSRV(),
+            tileListBuf.GetSRV(),
+            binTelemetryBuf.GetSRV()
         };
 
-        if (!pool->UpdateTextureRange(slot.ResolveSpace2Set, 0u, 0u, space2UAVs) ||
-            !pool->UpdateTextureRange(slot.ResolveSpace2Set, 1u, 0u, space2SRVs) ||
-            !pool->UpdateBufferRange(slot.ResolveSpace3Set, 0u, 0u, space3SRVs) ||
-            !pool->UpdateTextureRange(slot.ResolveSpace4Set, 0u, 0u, space4SRVs) ||
-            !pool->UpdateTextureRange(slot.ResolveSpace5Set, 0u, 0u, space5SRVs) ||
-            !pool->UpdateTextureRange(slot.ResolveSpace8Set, 0u, 0u, space8TexSRVs) ||
-            !pool->UpdateBufferRange(slot.ResolveSpace8Set, 1u, 0u, space8BufSRVs) ||
-            !bindless.PopulateSpace9DescriptorSet(*pool, slot.ResolveSpace9Set)) {
+        if (!pool.UpdateTextureRange(slot.ResolveSpace2Set, 0u, 0u, space2UAVs) ||
+            !pool.UpdateTextureRange(slot.ResolveSpace2Set, 1u, 0u, space2SRVs) ||
+            !pool.UpdateBufferRange(slot.ResolveSpace2Set, 2u, 0u, space2UAVBufs) ||
+            !pool.UpdateBufferRange(slot.ResolveSpace3Set, 0u, 0u, space3SRVs) ||
+            !pool.UpdateTextureRange(slot.ResolveSpace4Set, 0u, 0u, space4SRVs) ||
+            !pool.UpdateTextureRange(slot.ResolveSpace5Set, 0u, 0u, space5SRVs) ||
+            !pool.UpdateTextureRange(slot.ResolveSpace8Set, 0u, 0u, space8TexSRVs) ||
+            !pool.UpdateBufferRange(slot.ResolveSpace8Set, 1u, 0u, space8BufSRVs) ||
+            !bindless.PopulateSpace9DescriptorSet(pool, slot.ResolveSpace9Set)) {
             m_Diagnostic = "VIS_BUFFER_RESOLVE: failed updating resolve descriptor sets.";
             return false;
         }
+        return true;
+    }
 
+    void VisibilityBufferPass::BindCommonResolveState(RHI::RHICommandBuffer& commands,
+                                                      const SlotResources& slot,
+                                                      RHI::RHIDescriptorPool& pool,
+                                                      const VisResolveDispatchInputs& inputs) {
+        commands.KeepAlive(slot.WaveTelemetryBuffer.AcquireLease());
         commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_ResolveLayout);
-        commands.SetPipeline(m_ResolvePSO);
-        pool->Bind(commands.GetNative());
+        pool.Bind(commands.GetNative());
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slot.ResolveSpace2Set, nri::BindPoint::COMPUTE);
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 1u, slot.ResolveSpace3Set, nri::BindPoint::COMPUTE);
         RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 2u, slot.ResolveSpace4Set, nri::BindPoint::COMPUTE);
@@ -923,10 +1621,495 @@ namespace Axle {
         commands.SetRootDescriptor(5u, inputs.ReflectionProbeCBV ? inputs.ReflectionProbeCBV : m_FallbackProbeCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
         commands.SetRootDescriptor(6u, inputs.FroxelFogCBV ? inputs.FroxelFogCBV : m_FallbackFroxelCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
         commands.SetRootDescriptor(7u, inputs.DDGICBV ? inputs.DDGICBV : m_FallbackDDGICB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
+    }
+
+    bool VisibilityBufferPass::RecordResolve(RHI::RHICommandBuffer& commands,
+                                             const VisResolveDispatchInputs& inputs,
+                                             RHI::RHIBindlessRegistry& bindless) {
+        if (!IsValid() || !commands.IsRecording() || m_ActiveSlot >= m_Slots.size()) return false;
+        if (!m_PreparedFrame && !BeginFrame()) return false;
+        if (!inputs.VisBuffer || !inputs.SceneDepth || !inputs.GeometryArena ||
+            !inputs.Instances || !inputs.OutHDRColor || !bindless.IsInitialized()) {
+            m_Diagnostic = "VIS_BUFFER_RESOLVE: missing required resolve input or uninitialized bindless registry.";
+            return false;
+        }
+
+        auto& slot = m_Slots[m_ActiveSlot];
+        auto* pool = m_DescriptorRing.GetActivePool();
+        if (!pool) return false;
+
+        const bool hasWaveOps = RHI::RHIDevice::Get().GetCapabilities().SupportsWaveOpsCompute;
+        uint32_t modeFlags = inputs.HasBinModeFlagsOverride
+            ? inputs.BinModeFlagsOverride
+            : (hasWaveOps ? kVisResolveBinFlagEnableWave : 0u);
+        modeFlags &= ~kVisResolveBinFlagBinnedDispatch;
+        if (!hasWaveOps) {
+            modeFlags &= ~kVisResolveBinFlagEnableWave;
+        }
+
+        if ((modeFlags & kVisResolveBinFlagRecordWaveStats) != 0u) {
+            if (!EnsureWaveClearInitialized()) return false;
+            std::vector<nri::Descriptor*> waveClearUAVs = { slot.WaveTelemetryBuffer.GetUAV() };
+            if (!pool->UpdateBufferRange(slot.WaveClearSpace2Set, 0u, 0u, waveClearUAVs)) {
+                m_Diagnostic = "VIS_BUFFER_RESOLVE: failed updating wave telemetry clear descriptor.";
+                return false;
+            }
+            commands.KeepAlive(slot.WaveTelemetryBuffer.AcquireLease());
+            commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_WaveClearLayout);
+            pool->Bind(commands.GetNative());
+            RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slot.WaveClearSpace2Set, nri::BindPoint::COMPUTE);
+            commands.SetPipeline(m_WaveClearPSO);
+            commands.Dispatch(1u, 1u, 1u);
+            commands.TransitionBuffer(slot.WaveTelemetryBuffer.GetNative(),
+                                      RHI::RHIAccess::ShaderResourceStorage,
+                                      RHI::RHIAccess::ShaderResourceStorage,
+                                      RHI::RHIPipelineStage::ComputeShader,
+                                      RHI::RHIPipelineStage::ComputeShader);
+        }
+
+        if (!UpdateCommonResolveBindings(slot, *pool, inputs, bindless, m_FallbackZeroUIntBuf, m_FallbackZeroUIntBuf)) {
+            return false;
+        }
+
+        BindCommonResolveState(commands, slot, *pool, inputs);
+        commands.SetPipeline(m_ResolvePSO);
+
+        VisResolveBinPushConstants push{};
+        push.FamilySlot = kVisBinGenericSlot;
+        push.TileListOffset = 0u;
+        push.ModeFlags = modeFlags;
+        push.TileCapacity = 0u;
+        commands.SetRootConstants(0u, &push, sizeof(push), nri::BindPoint::COMPUTE);
 
         const uint32_t w = std::max(1u, static_cast<uint32_t>(inputs.ResolveConstants.ViewportParams.x));
         const uint32_t h = std::max(1u, static_cast<uint32_t>(inputs.ResolveConstants.ViewportParams.y));
-        commands.Dispatch((w + 7u) / 8u, (h + 7u) / 8u, 1u);
+        commands.Dispatch((w + kVisBinTileSize - 1u) / kVisBinTileSize,
+                          (h + kVisBinTileSize - 1u) / kVisBinTileSize, 1u);
+        return true;
+    }
+
+    bool VisibilityBufferPass::PrepareBinnedResolve(const VisResolveDispatchInputs& inputs,
+                                                    uint32_t specializedBinCap,
+                                                    uint32_t tileCapacityOverride,
+                                                    uint32_t resolveBinModeFlags) {
+        if (!IsValid() || !EnsureBinnedResolveInitialized()) {
+            return false;
+        }
+        if (!m_PreparedFrame && !BeginFrame()) {
+            return false;
+        }
+        if (m_ActiveSlot >= m_Slots.size()) {
+            return false;
+        }
+        auto& slot = m_Slots[m_ActiveSlot];
+
+        const uint32_t w = std::max(1u, static_cast<uint32_t>(inputs.ResolveConstants.ViewportParams.x));
+        const uint32_t h = std::max(1u, static_cast<uint32_t>(inputs.ResolveConstants.ViewportParams.y));
+        const uint32_t tileX = (w + kVisBinTileSize - 1u) / kVisBinTileSize;
+        const uint32_t tileY = (h + kVisBinTileSize - 1u) / kVisBinTileSize;
+        const uint32_t totalTiles = std::max(1u, tileX * tileY);
+        const uint32_t effectiveTileCap = (tileCapacityOverride > 0u)
+            ? tileCapacityOverride
+            : std::max(m_Desc.BinningTileCapacity, totalTiles);
+
+        if (!EnsureBinningSlotBuffers(slot, m_ActiveSlot, effectiveTileCap)) {
+            return false;
+        }
+
+        const uint32_t resolveFlags = inputs.ResolveConstants.ConfigParams.y;
+        uint32_t binFlags = 0u;
+        if ((resolveFlags & kVisResolveFlagWriteReceiverOutputs) != 0u) {
+            binFlags |= kVisBinClassifyFlagWriteEmptyClear;
+        }
+        if ((resolveFlags & kVisResolveFlagHasPrevCorrespondence) != 0u) {
+            binFlags |= kVisBinClassifyFlagHasPrevCorr;
+        }
+        if ((resolveFlags & kVisResolveFlagWriteScratchAlphaMask) != 0u) {
+            binFlags |= kVisBinClassifyFlagScratchAlpha;
+        }
+        if ((resolveFlags & kVisResolveFlagDepthOwnerCheck) != 0u) {
+            binFlags |= kVisBinClassifyFlagDepthOwnerCheck;
+        }
+
+        VisBinConstants binCB{};
+        binCB.Width = w;
+        binCB.Height = h;
+        binCB.TileCountX = tileX;
+        binCB.TileCountY = tileY;
+        binCB.DrawRecordCount = inputs.ResolveConstants.ConfigParams.x;
+        binCB.SpecializedBinCap = (specializedBinCap > 0u) ? specializedBinCap : effectiveTileCap;
+        binCB.TotalTileCapacity = effectiveTileCap;
+        binCB.Flags = binFlags;
+        if (!slot.BinCB.UpdateData(&binCB, sizeof(binCB))) {
+            m_BinningDiagnostic = "VIS_BINNING_PREPARE: failed uploading VisBinConstants.";
+            return false;
+        }
+
+        uint32_t effectiveModeFlags = resolveBinModeFlags | kVisResolveBinFlagBinnedDispatch;
+        if (!RHI::RHIDevice::Get().GetCapabilities().SupportsWaveOpsCompute) {
+            effectiveModeFlags &= ~kVisResolveBinFlagEnableWave;
+        }
+        m_PreparedBinTileCapacity = effectiveTileCap;
+        m_PreparedBinModeFlags = effectiveModeFlags;
+        m_PreparedBinning = true;
+        return true;
+    }
+
+    bool VisibilityBufferPass::DeclareBinnedResolvePasses(RenderGraph& graph,
+                                                          std::string_view classifyPassName,
+                                                          std::string_view resolvePassName,
+                                                          const VisResolveDispatchInputs& inputs,
+                                                          const RHI::RHIBuffer* clusterHeaderBuf,
+                                                          const RHI::RHIBuffer* clusterGridBuf,
+                                                          const RHI::RHIBuffer* clusterIndicesBuf,
+                                                          const RHI::RHIBuffer* clusterLightsBuf) const {
+        if (!IsValid() || !m_BinningAvailable || !inputs.VisBuffer || !inputs.SceneDepth ||
+            !inputs.GeometryArena || !inputs.Instances || !inputs.OutHDRColor ||
+            m_ActiveSlot >= m_Slots.size()) {
+            return false;
+        }
+        const auto& slot = m_Slots[m_ActiveSlot];
+        if (!slot.BinArgsBuffer.IsValid() || !slot.BinTileListBuffer.IsValid() || !slot.BinTelemetryBuffer.IsValid()) {
+            return false;
+        }
+
+        // Pass 1: Tile Material Bin Classify + Empty Sky Clear
+        {
+            const auto visRes = graph.Import(std::string(classifyPassName) + "_VisSRV", inputs.VisBuffer->GetNative(), true);
+            const bool preserveColor = (inputs.ResolveConstants.ConfigParams.y & kVisResolveFlagDepthOwnerCheck) != 0u;
+            const auto hdrRes = graph.Import(std::string(classifyPassName) + "_HDR", inputs.OutHDRColor->GetNative(), preserveColor);
+
+            std::vector<RenderGraph::Use> usages = {
+                { visRes, RHI::RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None },
+                { hdrRes, RHI::RHIResourceLayout::ShaderResourceStorage,
+                  preserveColor ? RenderGraph::Access::ReadWrite : RenderGraph::Access::Write, RenderGraph::Load::None }
+            };
+            std::unordered_set<nri::Texture*> declaredTextures;
+            declaredTextures.insert(inputs.VisBuffer->GetNative());
+            declaredTextures.insert(inputs.OutHDRColor->GetNative());
+
+            auto addFallbackUAV = [&](const RHI::RHITexture* tex, const RHI::RHITexture& fallback, const char* suffix) {
+                const RHI::RHITexture* target = (tex && tex->IsValid()) ? tex : &fallback;
+                if (target->IsValid() && declaredTextures.insert(target->GetNative()).second) {
+                    const auto r = graph.Import(std::string(classifyPassName) + suffix, target->GetNative(), false);
+                    usages.push_back({ r, RHI::RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None });
+                }
+            };
+            addFallbackUAV(inputs.OutReceiverNormal, m_FallbackFloatUAV, "_RecNrm");
+            addFallbackUAV(inputs.OutReceiverMaterial, m_FallbackFloatUAV, "_RecMat");
+            addFallbackUAV(inputs.OutReceiverMotionValidity, m_FallbackFloatUAV, "_RecMot");
+            addFallbackUAV(inputs.OutCorrespondenceID, m_FallbackUIntUAV, "_CorrID");
+
+            graph.AddPass(std::string(classifyPassName), usages);
+
+            const auto& recordsBuf = inputs.DrawRecords ? *inputs.DrawRecords : slot.DrawRecordsBuffer;
+            bool ok = graph.RequirePassFeatures(classifyPassName, M23GraphContract::RequiredFeaturesForPass(M23GraphContract::M23PassKind::VisibilityResolve)) &&
+                      graph.DeclareBuffer(classifyPassName, recordsBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead) &&
+                      graph.DeclareBuffer(classifyPassName, slot.BinCB.AcquireLease(), RHI::RHIAccess::ConstantBuffer) &&
+                      graph.DeclareBuffer(classifyPassName, slot.BinArgsBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage,
+                                          RenderGraph::Access::Write, false, "VisBinArgs") &&
+                      graph.DeclareBuffer(classifyPassName, slot.BinTileListBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage,
+                                          RenderGraph::Access::Write, false, "VisBinTileList") &&
+                      graph.DeclareBuffer(classifyPassName, slot.BinTelemetryBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage,
+                                          RenderGraph::Access::Write, false, "VisBinTelemetry") &&
+                      graph.DeclareBuffer(classifyPassName, slot.WaveTelemetryBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage,
+                                          RenderGraph::Access::Write, false, "VisWaveTelemetry");
+            auto& bindless = RHI::RHIBindlessRegistry::Get();
+            if (bindless.IsInitialized()) {
+                ok = ok && graph.DeclareBuffer(classifyPassName, bindless.GetMaterialHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+            }
+            if (!ok) {
+                return false;
+            }
+        }
+
+        // Pass 2: Binned Visibility Resolve (Indirect Dispatch per Material Family)
+        if (!DeclareResolveCore(graph, resolvePassName, inputs, true,
+                                clusterHeaderBuf, clusterGridBuf, clusterIndicesBuf, clusterLightsBuf)) {
+            return false;
+        }
+        return graph.DeclareBuffer(resolvePassName, slot.BinArgsBuffer.AcquireLease(), RHI::RHIAccess::ArgumentBuffer,
+                                   RenderGraph::Access::Read, true, "VisBinArgs") &&
+               graph.DeclareBuffer(resolvePassName, slot.BinTileListBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead,
+                                   RenderGraph::Access::Read, true, "VisBinTileList") &&
+               graph.DeclareBuffer(resolvePassName, slot.BinTelemetryBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead,
+                                   RenderGraph::Access::Read, true, "VisBinTelemetry");
+    }
+
+    bool VisibilityBufferPass::RecordBinClassify(RHI::RHICommandBuffer& commands,
+                                                 const VisResolveDispatchInputs& inputs,
+                                                 RHI::RHIBindlessRegistry& bindless) {
+        if (!IsValid() || !m_BinningAvailable || !m_PreparedBinning || !commands.IsRecording() ||
+            m_ActiveSlot >= m_Slots.size() || !inputs.VisBuffer || !inputs.OutHDRColor || !bindless.IsInitialized()) {
+            m_BinningDiagnostic = "VIS_BIN_CLASSIFY: missing initialized binning state or inputs.";
+            return false;
+        }
+        auto& slot = m_Slots[m_ActiveSlot];
+        auto* pool = m_DescriptorRing.GetActivePool();
+        if (!pool) return false;
+
+        const auto& recBuf = inputs.DrawRecords ? *inputs.DrawRecords : slot.DrawRecordsBuffer;
+
+        std::vector<nri::Descriptor*> waveClearUAVs = { slot.WaveTelemetryBuffer.GetUAV() };
+        if (!pool->UpdateBufferRange(slot.WaveClearSpace2Set, 0u, 0u, waveClearUAVs)) {
+            m_BinningDiagnostic = "VIS_BIN_CLASSIFY: failed updating wave telemetry clear descriptor.";
+            return false;
+        }
+
+        std::vector<nri::Descriptor*> binSpace2UAVs = {
+            inputs.OutHDRColor->GetUAV(),
+            (inputs.OutReceiverNormal && inputs.OutReceiverNormal->IsValid()) ? inputs.OutReceiverNormal->GetUAV() : m_FallbackFloatUAV.GetUAV(),
+            (inputs.OutReceiverMaterial && inputs.OutReceiverMaterial->IsValid()) ? inputs.OutReceiverMaterial->GetUAV() : m_FallbackFloatUAV.GetUAV(),
+            (inputs.OutReceiverMotionValidity && inputs.OutReceiverMotionValidity->IsValid()) ? inputs.OutReceiverMotionValidity->GetUAV() : m_FallbackFloatUAV.GetUAV(),
+            (inputs.OutCorrespondenceID && inputs.OutCorrespondenceID->IsValid()) ? inputs.OutCorrespondenceID->GetUAV() : m_FallbackUIntUAV.GetUAV()
+        };
+        std::vector<nri::Descriptor*> binSpace2UAVBufs = {
+            slot.BinArgsBuffer.GetUAV(),
+            slot.BinTileListBuffer.GetUAV(),
+            slot.BinTelemetryBuffer.GetUAV()
+        };
+        std::vector<nri::Descriptor*> binSpace8Tex = { inputs.VisBuffer->GetSRV() };
+        std::vector<nri::Descriptor*> binSpace8Buf = { recBuf.GetSRV() };
+
+        if (!pool->UpdateTextureRange(slot.BinningSpace2Set, 0u, 0u, binSpace2UAVs) ||
+            !pool->UpdateBufferRange(slot.BinningSpace2Set, 1u, 0u, binSpace2UAVBufs) ||
+            !pool->UpdateTextureRange(slot.BinningSpace8Set, 0u, 0u, binSpace8Tex) ||
+            !pool->UpdateBufferRange(slot.BinningSpace8Set, 1u, 0u, binSpace8Buf) ||
+            !pool->UpdateStructuredBuffer(slot.BinningSpace9Set, 0u, 0u, bindless.GetMaterialHeapBuffer().GetSRV())) {
+            m_BinningDiagnostic = "VIS_BIN_CLASSIFY: failed updating binning descriptor sets.";
+            return false;
+        }
+
+        commands.KeepAlive(slot.WaveTelemetryBuffer.AcquireLease());
+        commands.KeepAlive(slot.BinCB.AcquireLease());
+        commands.KeepAlive(slot.BinArgsBuffer.AcquireLease());
+        commands.KeepAlive(slot.BinTileListBuffer.AcquireLease());
+        commands.KeepAlive(slot.BinTelemetryBuffer.AcquireLease());
+        commands.KeepAlive(recBuf.AcquireLease());
+        commands.KeepAlive(bindless.GetMaterialHeapBuffer().AcquireLease());
+
+        // Clear wave telemetry buffer first
+        commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_WaveClearLayout);
+        pool->Bind(commands.GetNative());
+        RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slot.WaveClearSpace2Set, nri::BindPoint::COMPUTE);
+        commands.SetPipeline(m_WaveClearPSO);
+        commands.Dispatch(1u, 1u, 1u);
+
+        commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_BinningLayout);
+        RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slot.BinningSpace2Set, nri::BindPoint::COMPUTE);
+        RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 1u, slot.BinningSpace8Set, nri::BindPoint::COMPUTE);
+        RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 2u, slot.BinningSpace9Set, nri::BindPoint::COMPUTE);
+        commands.SetRootDescriptor(0u, slot.BinCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
+
+        // 1. CSBinClear
+        commands.SetPipeline(m_BinClearPSO);
+        commands.Dispatch(1u, 1u, 1u);
+
+        commands.TransitionBuffer(slot.BinArgsBuffer.GetNative(), RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::ShaderResourceStorage,
+                                  RHI::RHIPipelineStage::ComputeShader, RHI::RHIPipelineStage::ComputeShader);
+        commands.TransitionBuffer(slot.BinTelemetryBuffer.GetNative(), RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::ShaderResourceStorage,
+                                  RHI::RHIPipelineStage::ComputeShader, RHI::RHIPipelineStage::ComputeShader);
+        commands.TransitionBuffer(slot.BinTileListBuffer.GetNative(), RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::ShaderResourceStorage,
+                                  RHI::RHIPipelineStage::ComputeShader, RHI::RHIPipelineStage::ComputeShader);
+
+        // 2. CSBinClassify
+        const uint32_t w = std::max(1u, static_cast<uint32_t>(inputs.ResolveConstants.ViewportParams.x));
+        const uint32_t h = std::max(1u, static_cast<uint32_t>(inputs.ResolveConstants.ViewportParams.y));
+        const uint32_t tileX = (w + kVisBinTileSize - 1u) / kVisBinTileSize;
+        const uint32_t tileY = (h + kVisBinTileSize - 1u) / kVisBinTileSize;
+        commands.SetPipeline(m_BinClassifyPSO);
+        commands.Dispatch(tileX, tileY, 1u);
+
+        commands.TransitionBuffer(slot.BinArgsBuffer.GetNative(), RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::ShaderResourceStorage,
+                                  RHI::RHIPipelineStage::ComputeShader, RHI::RHIPipelineStage::ComputeShader);
+        commands.TransitionBuffer(slot.BinTelemetryBuffer.GetNative(), RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::ShaderResourceStorage,
+                                  RHI::RHIPipelineStage::ComputeShader, RHI::RHIPipelineStage::ComputeShader);
+        commands.TransitionBuffer(slot.BinTileListBuffer.GetNative(), RHI::RHIAccess::ShaderResourceStorage, RHI::RHIAccess::ShaderResourceStorage,
+                                  RHI::RHIPipelineStage::ComputeShader, RHI::RHIPipelineStage::ComputeShader);
+
+        // 3. CSBinFinalize
+        commands.SetPipeline(m_BinFinalizePSO);
+        commands.Dispatch(1u, 1u, 1u);
+        return true;
+    }
+
+    bool VisibilityBufferPass::RecordBinnedResolveDispatch(RHI::RHICommandBuffer& commands,
+                                                           const VisResolveDispatchInputs& inputs,
+                                                           RHI::RHIBindlessRegistry& bindless) {
+        if (!IsValid() || !m_BinningAvailable || !m_PreparedBinning || !commands.IsRecording() ||
+            m_ActiveSlot >= m_Slots.size() || !inputs.VisBuffer || !inputs.SceneDepth ||
+            !inputs.GeometryArena || !inputs.Instances || !inputs.OutHDRColor || !bindless.IsInitialized()) {
+            m_BinningDiagnostic = "VIS_BIN_RESOLVE_DISPATCH: missing initialized binning state or resolve inputs.";
+            return false;
+        }
+        auto& slot = m_Slots[m_ActiveSlot];
+        auto* pool = m_DescriptorRing.GetActivePool();
+        if (!pool) return false;
+
+        if (!UpdateCommonResolveBindings(slot, *pool, inputs, bindless, slot.BinTileListBuffer, slot.BinTelemetryBuffer)) {
+            return false;
+        }
+
+        commands.KeepAlive(slot.BinArgsBuffer.AcquireLease());
+        commands.KeepAlive(slot.BinTileListBuffer.AcquireLease());
+        commands.KeepAlive(slot.BinTelemetryBuffer.AcquireLease());
+        BindCommonResolveState(commands, slot, *pool, inputs);
+
+        const uint32_t modeFlags = inputs.HasBinModeFlagsOverride
+            ? (inputs.BinModeFlagsOverride | kVisResolveBinFlagBinnedDispatch)
+            : m_PreparedBinModeFlags;
+
+        for (uint32_t s = 0u; s < kVisBinTotalDispatchSlots; ++s) {
+            nri::Pipeline* pso = (s < kVisBinFamilyCount) ? m_BinnedFamilyPSOs[s] : m_ResolvePSO;
+            if (!pso) {
+                m_BinningDiagnostic = "VIS_BIN_RESOLVE_DISPATCH: null pipeline for slot " + std::to_string(s);
+                return false;
+            }
+            VisResolveBinPushConstants push{};
+            push.FamilySlot = s;
+            push.TileListOffset = s * m_PreparedBinTileCapacity;
+            push.ModeFlags = RHI::RHIDevice::Get().GetCapabilities().SupportsWaveOpsCompute
+                ? modeFlags
+                : (modeFlags & ~kVisResolveBinFlagEnableWave);
+            push.TileCapacity = m_PreparedBinTileCapacity;
+
+            commands.SetPipeline(pso);
+            commands.SetRootConstants(0u, &push, sizeof(push), nri::BindPoint::COMPUTE);
+            if (!commands.RecordDispatchIndirect(slot.BinArgsBuffer, static_cast<uint64_t>(s) * sizeof(VisBinDispatchArg))) {
+                m_BinningDiagnostic = "VIS_BIN_RESOLVE_DISPATCH: RecordDispatchIndirect failed for slot " + std::to_string(s);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool VisibilityBufferPass::RecordBinnedResolve(RHI::RHICommandBuffer& commands,
+                                                   const VisResolveDispatchInputs& inputs,
+                                                   RHI::RHIBindlessRegistry& bindless) {
+        if (!RecordBinClassify(commands, inputs, bindless)) {
+            return false;
+        }
+        const auto& slot = m_Slots[m_ActiveSlot];
+        commands.TransitionBuffer(slot.BinArgsBuffer.GetNative(),
+                                  RHI::RHIAccess::ShaderResourceStorage,
+                                  RHI::RHIAccess::ArgumentBuffer,
+                                  RHI::RHIPipelineStage::ComputeShader,
+                                  RHI::RHIPipelineStage::Indirect);
+        commands.TransitionBuffer(slot.BinTileListBuffer.GetNative(),
+                                  RHI::RHIAccess::ShaderResourceStorage,
+                                  RHI::RHIAccess::ShaderResourceRead,
+                                  RHI::RHIPipelineStage::ComputeShader,
+                                  RHI::RHIPipelineStage::ComputeShader);
+        commands.TransitionBuffer(slot.BinTelemetryBuffer.GetNative(),
+                                  RHI::RHIAccess::ShaderResourceStorage,
+                                  RHI::RHIAccess::ShaderResourceRead,
+                                  RHI::RHIPipelineStage::ComputeShader,
+                                  RHI::RHIPipelineStage::ComputeShader);
+        commands.TransitionBuffer(slot.WaveTelemetryBuffer.GetNative(),
+                                  RHI::RHIAccess::ShaderResourceStorage,
+                                  RHI::RHIAccess::ShaderResourceStorage,
+                                  RHI::RHIPipelineStage::ComputeShader,
+                                  RHI::RHIPipelineStage::ComputeShader);
+        commands.TransitionTexture(inputs.OutHDRColor->GetNative(),
+                                   RHI::RHIResourceLayout::ShaderResourceStorage,
+                                   RHI::RHIResourceLayout::ShaderResourceStorage);
+        auto transitionOptUAV = [&](const RHI::RHITexture* tex) {
+            if (tex && tex->IsValid()) {
+                commands.TransitionTexture(tex->GetNative(),
+                                           RHI::RHIResourceLayout::ShaderResourceStorage,
+                                           RHI::RHIResourceLayout::ShaderResourceStorage);
+            }
+        };
+        transitionOptUAV(inputs.OutReceiverNormal);
+        transitionOptUAV(inputs.OutReceiverMaterial);
+        transitionOptUAV(inputs.OutReceiverMotionValidity);
+        transitionOptUAV(inputs.OutCorrespondenceID);
+
+        return RecordBinnedResolveDispatch(commands, inputs, bindless);
+    }
+
+    bool VisibilityBufferPass::ReadbackWaveTelemetry(uint32_t& outFastExecutions, uint32_t& outSlowFallbacks) const {
+        outFastExecutions = 0u;
+        outSlowFallbacks = 0u;
+        if (!IsValid() || m_ActiveSlot >= m_Slots.size()) {
+            return false;
+        }
+        const auto& slot = m_Slots[m_ActiveSlot];
+        if (!slot.WaveTelemetryBuffer.IsValid()) {
+            return false;
+        }
+        if (!RHI::RHIDevice::Get().WaitIdle()) {
+            return false;
+        }
+        RHI::RHIBufferDesc rbDesc{};
+        rbDesc.Size = 16ull;
+        rbDesc.Usage = RHI::RHIBufferUsage::None;
+        rbDesc.MemoryLocation = RHI::RHIMemoryLocation::HostReadback;
+        rbDesc.DebugName = "VisWaveTelemetryReadback";
+        RHI::RHIBuffer rb;
+        if (!rb.Init(rbDesc)) {
+            return false;
+        }
+        RHI::RHICommandBuffer cmd;
+        if (!cmd.Init() || !cmd.Begin()) {
+            return false;
+        }
+        cmd.CopyBuffer(*rb.GetNative(), 0ull, *slot.WaveTelemetryBuffer.GetNative(), 0ull, 16ull);
+        if (!cmd.End() || !cmd.Submit() || !RHI::RHIDevice::Get().WaitIdle()) {
+            return false;
+        }
+        uint32_t words[4]{};
+        void* mapped = rb.Map();
+        if (!mapped) {
+            return false;
+        }
+        std::memcpy(words, mapped, sizeof(words));
+        rb.Unmap();
+        outFastExecutions = words[0];
+        outSlowFallbacks = words[1];
+        return true;
+    }
+
+    bool VisibilityBufferPass::ReadbackBinnedTelemetry(VisBinTelemetry& outTelemetry) const {
+        outTelemetry = {};
+        if (!IsValid() || !m_BinningAvailable || m_ActiveSlot >= m_Slots.size()) {
+            return false;
+        }
+        const auto& slot = m_Slots[m_ActiveSlot];
+        if (!slot.BinTelemetryBuffer.IsValid() || !slot.WaveTelemetryBuffer.IsValid()) {
+            return false;
+        }
+        if (!RHI::RHIDevice::Get().WaitIdle()) {
+            return false;
+        }
+        RHI::RHIBufferDesc rbDesc{};
+        rbDesc.Size = sizeof(VisBinTelemetry) + 16ull;
+        rbDesc.Usage = RHI::RHIBufferUsage::None;
+        rbDesc.MemoryLocation = RHI::RHIMemoryLocation::HostReadback;
+        rbDesc.DebugName = "VisBinTelemetryReadback";
+        RHI::RHIBuffer rb;
+        if (!rb.Init(rbDesc)) {
+            return false;
+        }
+        RHI::RHICommandBuffer cmd;
+        if (!cmd.Init() || !cmd.Begin()) {
+            return false;
+        }
+        cmd.CopyBuffer(*rb.GetNative(), 0ull, *slot.BinTelemetryBuffer.GetNative(), 0ull, sizeof(VisBinTelemetry));
+        cmd.CopyBuffer(*rb.GetNative(), sizeof(VisBinTelemetry), *slot.WaveTelemetryBuffer.GetNative(), 0ull, 16ull);
+        if (!cmd.End() || !cmd.Submit() || !RHI::RHIDevice::Get().WaitIdle()) {
+            return false;
+        }
+        const uint8_t* mapped = static_cast<const uint8_t*>(rb.Map());
+        if (!mapped) {
+            return false;
+        }
+        std::memcpy(&outTelemetry, mapped, sizeof(VisBinTelemetry));
+        uint32_t waveWords[4]{};
+        std::memcpy(waveWords, mapped + sizeof(VisBinTelemetry), sizeof(waveWords));
+        rb.Unmap();
+        outTelemetry.WaveFastPathExecutions = waveWords[0];
+        outTelemetry.WaveSlowFallbackExecutions = waveWords[1];
         return true;
     }
 
@@ -935,6 +2118,7 @@ namespace Axle {
             m_DescriptorRing.StampActiveCompletion(token);
         }
         m_PreparedFrame = false;
+        m_PreparedBinning = false;
     }
 
 } // namespace Axle

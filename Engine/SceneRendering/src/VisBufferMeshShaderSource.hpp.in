@@ -1,0 +1,7 @@
+#pragma once
+
+namespace Axle {
+    inline constexpr const char* kVisBufferMeshShaderSource = R"AXLE_VIS_MESH(
+@AXLE_VIS_BUFFER_MESH_SHADER_SOURCE@
+)AXLE_VIS_MESH";
+} // namespace Axle
