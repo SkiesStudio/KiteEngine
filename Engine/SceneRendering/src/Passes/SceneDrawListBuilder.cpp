@@ -1174,6 +1174,11 @@ namespace Axle::Passes {
                             } else if (range.descriptorType == nri::DescriptorType::STRUCTURED_BUFFER) {
                                 if (item.IsSkinned && address == ShaderAddress{6, 0}) {
                                     descriptor = ctx.SkinningPaletteSRV;
+                                } else if (address.RegisterSpace == 3) {
+                                    if (address.RegisterIndex == 1) descriptor = ctx.ClusterHeaderSRV;
+                                    else if (address.RegisterIndex == 2) descriptor = ctx.ClusterGridSRV;
+                                    else if (address.RegisterIndex == 3) descriptor = ctx.ClusterIndicesSRV;
+                                    else if (address.RegisterIndex == 4) descriptor = ctx.ClusterLightsSRV;
                                 }
                             } else if (range.descriptorType == nri::DescriptorType::TEXTURE) {
                                 for (size_t i = 0; i < item.TextureRequests.size(); ++i) {
@@ -1473,7 +1478,8 @@ namespace Axle::Passes {
             commands.SetRootDescriptor(2, resource.Constants.GetCBV());
             if (!recorder.BindDescriptor(0, resource.Set, nri::BindPoint::GRAPHICS) ||
                 !recorder.BindDescriptor(1, state.ForwardOcclusionSet, nri::BindPoint::GRAPHICS) ||
-                !recorder.BindDescriptor(2, state.ActiveForwardFogSet, nri::BindPoint::GRAPHICS)) {
+                !recorder.BindDescriptor(2, state.ActiveForwardFogSet, nri::BindPoint::GRAPHICS) ||
+                (state.ClusteredLightSet && !recorder.BindDescriptor(4, state.ClusteredLightSet, nri::BindPoint::GRAPHICS))) {
                 return false;
             }
             if (item.IsSkinned) {
@@ -1517,7 +1523,8 @@ namespace Axle::Passes {
             }
             if (!tracker.OcclusionAndFogBound) {
                 if (!recorder.BindDescriptor(1, state.ForwardOcclusionSet, nri::BindPoint::GRAPHICS) ||
-                    !recorder.BindDescriptor(2, state.ActiveForwardFogSet, nri::BindPoint::GRAPHICS)) {
+                    !recorder.BindDescriptor(2, state.ActiveForwardFogSet, nri::BindPoint::GRAPHICS) ||
+                    (state.ClusteredLightSet && !recorder.BindDescriptor(4, state.ClusteredLightSet, nri::BindPoint::GRAPHICS))) {
                     return false;
                 }
                 tracker.OcclusionAndFogBound = true;
@@ -1685,7 +1692,8 @@ namespace Axle::Passes {
             }
             if (!tracker.OcclusionAndFogBound) {
                 if (!recorder.BindDescriptor(1, state.ForwardOcclusionSet, nri::BindPoint::GRAPHICS) ||
-                    !recorder.BindDescriptor(2, state.ActiveForwardFogSet, nri::BindPoint::GRAPHICS)) {
+                    !recorder.BindDescriptor(2, state.ActiveForwardFogSet, nri::BindPoint::GRAPHICS) ||
+                    (state.ClusteredLightSet && !recorder.BindDescriptor(4, state.ClusteredLightSet, nri::BindPoint::GRAPHICS))) {
                     return false;
                 }
                 tracker.OcclusionAndFogBound = true;

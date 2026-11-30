@@ -4,6 +4,7 @@
 #define AXLE_FROXEL_CONSTANTS_REGISTER b7
 #include "FroxelFogCommon.hlsli"
 #include "LODDitherCommon.hlsli"
+#include "ClusteredLightingCommon.hlsli"
 // =============================================================================
 // ForwardPBR.hlsl - Unified D3D12 (DXIL) & Vulkan 1.3 (SPIR-V) PBR Forward+ Pipeline
 // Standardized HLSL 2021 Codebase for AxleEngine Multi-Backend 3D Viewport Renderer

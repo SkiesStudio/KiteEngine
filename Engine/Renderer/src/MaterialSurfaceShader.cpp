@@ -29,6 +29,12 @@ namespace Axle {
                    (resource.Name == "ReflectionProbeBuffer" && resource.Space == 0 && resource.BindPoint == 6) ||
                    (resource.Name == "VolumetricFogConstants" && resource.Space == 0 && resource.BindPoint == 7) ||
                    (resource.Name == "DDGIConstants" && resource.Space == 0 && resource.BindPoint == 8);
+        if (resource.Type == RHIResourceType::StructuredBuffer && resource.Space == 3) {
+            return (resource.BindPoint == 1 && resource.Name == "g_ClusterLightHeader") ||
+                   (resource.BindPoint == 2 && resource.Name == "g_ClusterGrid") ||
+                   (resource.BindPoint == 3 && resource.Name == "g_ClusterLightIndices") ||
+                   (resource.BindPoint == 4 && resource.Name == "g_ClusteredLights");
+        }
         if (resource.Type == RHIResourceType::StructuredBuffer && resource.Space == 6) {
             return resource.BindPoint == 0 && resource.Name == "g_SkinBonePalette";
         }

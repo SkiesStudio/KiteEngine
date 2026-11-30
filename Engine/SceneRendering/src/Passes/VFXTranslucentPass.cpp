@@ -464,7 +464,7 @@ namespace Axle::Passes {
         }
 
         RHIDescriptorPoolDesc graphPoolDesc = RHIDescriptorPoolDesc::Tier2Bindless(1024u, 512u);
-        graphPoolDesc.MaxStructuredBuffers = 128u;
+        graphPoolDesc.MaxStructuredBuffers = 512u;
         graphPoolDesc.MaxSamplers = 128u;
         graphPoolDesc.MaxConstantBuffers = 256u;
         graphPoolDesc.DebugName = "VFXGraphDescriptorPool_" + suffix;
@@ -1497,6 +1497,11 @@ namespace Axle::Passes {
                                 if (!desc && address == ShaderAddress{0, 8}) {
                                     desc = fs.ActiveForwardDDGICBV ? fs.ActiveForwardDDGICBV : m_DisabledDDGICBV.GetCBV();
                                 }
+                            } else if (range.descriptorType == nri::DescriptorType::STRUCTURED_BUFFER && address.RegisterSpace == 3u) {
+                                if (address.RegisterIndex == 1u) desc = fs.ClusterHeaderSRV;
+                                else if (address.RegisterIndex == 2u) desc = fs.ClusterGridSRV;
+                                else if (address.RegisterIndex == 3u) desc = fs.ClusterIndicesSRV;
+                                else if (address.RegisterIndex == 4u) desc = fs.ClusterLightsSRV;
                             } else if (range.descriptorType == nri::DescriptorType::STRUCTURED_BUFFER && address.RegisterSpace == 7u) {
                                 if (address.RegisterIndex == 0u) {
                                     desc = (draw.IsGpuIndirect && draw.GpuParticlesBuffer)

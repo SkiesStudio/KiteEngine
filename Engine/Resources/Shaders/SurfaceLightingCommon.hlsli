@@ -312,6 +312,255 @@ struct AxleSurfaceLightingInput {
     bool LegacyLuxThreshold;
 };
 
+struct AxleLocalLightEvalContext {
+    float3 WorldPos;
+    float3 N;
+    float3 V;
+    float  NdotV;
+    float3 Tangent;
+    float3 Bitangent;
+    float3 Albedo;
+    float  Metallic;
+    float  Roughness;
+    float3 F0;
+    float3 GGXEnergyComp;
+    float  SpecularToggle;
+    float  CoatStrength;
+    float  CoatRoughness;
+    float  Anisotropy;
+    float3 SheenColor;
+    float  SheenRoughness;
+    bool   HasSSS;
+    float3 SSSTint;
+    float  SSSGain;
+};
+
+void AxleAccumulatePointOrDir(
+    AxleLocalLightEvalContext ctx,
+    float4 posAndRadius,
+    float4 colorAndIntensity,
+    float  falloffExp,
+    float  minRadiusSq,
+    bool   isDirectional,
+    uint   shadowSlot,
+    inout float3 diffLo,
+    inout float3 specLo) {
+    float3 L;
+    float3 radiance;
+    if (isDirectional) {
+        L = normalize(posAndRadius.xyz);
+        radiance = max(colorAndIntensity.rgb, 0.0) * colorAndIntensity.w;
+    } else {
+        float radius = posAndRadius.w;
+        if (radius <= 0.0) return;
+        float3 lightVec = posAndRadius.xyz - ctx.WorldPos;
+        float dist = length(lightVec);
+        if (dist >= radius || dist <= 0.0001) return;
+        L = lightVec / dist;
+
+        float minRadius = max(0.0025, minRadiusSq);
+        float distSq = max(dist * dist, minRadius);
+        float ratio = dist / radius;
+        float ratio4 = ratio * ratio * ratio * ratio;
+        float window = ClampZeroOne(1.0 - ratio4);
+        float attenuation = (window * window) / distSq;
+        if (falloffExp > 0.1 && abs(falloffExp - 1.0) > 0.01) {
+            attenuation = pow(max(attenuation, 0.0), falloffExp);
+        }
+        float shadowVis = (shadowSlot < 16u)
+            ? PointShadowVisibility(shadowSlot, posAndRadius.xyz, ctx.WorldPos, ctx.N, L)
+            : 1.0;
+        radiance = max(colorAndIntensity.rgb, 0.0) * (colorAndIntensity.w * attenuation * LOCAL_INTENSITY_SCALE) * shadowVis;
+    }
+
+    float NdotL = max(dot(ctx.N, L), 0.0);
+    float pWrap = 0.0;
+    float NdotL_Diff = saturate((dot(ctx.N, L) + pWrap) / ((1.0 + pWrap) * (1.0 + pWrap)));
+    if (ctx.HasSSS)
+        diffLo += EvaluateDirectSubsurfaceDiffuse(ctx.N, ctx.V, L, ctx.Metallic, ctx.SSSTint, ctx.SSSGain) * radiance;
+    if (NdotL <= 0.0 && NdotL_Diff <= 0.0) return;
+
+    float3 H = AxleSafeNormal(ctx.V + L, ctx.N);
+    float  NDF = MaterialDistribution(ctx.N, H, ctx.Tangent, ctx.Bitangent, ctx.Roughness, ctx.Anisotropy);
+    float  G   = MaterialGeometry(ctx.N, ctx.V, L, ctx.Tangent, ctx.Bitangent, ctx.Roughness, ctx.Anisotropy);
+    float3 F   = FresnelSchlick(max(dot(H, ctx.V), 0.0), ctx.F0);
+
+    float3 numerator   = NDF * G * F;
+    float  denominator = BRDF_SPECULAR_DENOMINATOR_SCALE * ctx.NdotV * max(NdotL, 0.001) + 0.0001;
+    float3 specular    = numerator / denominator * ctx.SpecularToggle * ctx.GGXEnergyComp;
+
+    float3 kS = F;
+    float3 kD = (float3(1.0, 1.0, 1.0) - kS) * (1.0 - ctx.Metallic);
+    float3 diffuse = kD * ctx.Albedo * BRDF_DIFFUSE_NORMALIZATION;
+
+    float3 pointDiff = diffuse * NdotL_Diff;
+    float3 pointSpec = specular * NdotL;
+    ApplyClearcoatSplit(pointDiff, pointSpec, ctx.N, ctx.V, L, NdotL, ctx.CoatStrength, ctx.CoatRoughness, ctx.SpecularToggle);
+    ApplyCharlieSheenDirectSplit(pointDiff, pointSpec, ctx.N, H, NdotL, ctx.NdotV, ctx.SheenColor, ctx.SheenRoughness, ctx.SpecularToggle);
+    diffLo += pointDiff * radiance;
+    specLo += pointSpec * radiance;
+}
+
+void AxleAccumulateSpotLight(
+    AxleLocalLightEvalContext ctx,
+    float4 posAndRange,
+    float4 dirAndIntensity,
+    float4 colorAndInner,
+    float  cosOuter,
+    uint   shadowSlot,
+    inout float3 diffLo,
+    inout float3 specLo) {
+    float range = posAndRange.w;
+    if (range <= 0.0) return;
+
+    float3 lightVec = posAndRange.xyz - ctx.WorldPos;
+    float dist = length(lightVec);
+    if (dist >= range || dist <= 0.0001) return;
+
+    float3 L = lightVec / dist;
+    float NdotL = max(dot(ctx.N, L), 0.0);
+
+    float3 spotDir = normalize(dirAndIntensity.xyz);
+    float cosTheta = dot(-L, spotDir);
+    float cosInner = colorAndInner.w;
+    if (cosTheta <= cosOuter) return;
+
+    float spotAtten = ClampZeroOne((cosTheta - cosOuter) / max(0.0001, cosInner - cosOuter));
+    spotAtten = spotAtten * spotAtten;
+
+    float distSq = max(dist * dist, 0.0025);
+    float ratio = dist / range;
+    float ratio4 = ratio * ratio * ratio * ratio;
+    float window = ClampZeroOne(1.0 - ratio4);
+    float distAtten = (1.0 / distSq) * (window * window);
+
+    float totalAtten = distAtten * spotAtten;
+    float shadowVis = (shadowSlot < 16u)
+        ? LocalShadowVisibility(u_LocalShadowViews[4u + shadowSlot / 4u][shadowSlot % 4u], ctx.WorldPos, ctx.N, L)
+        : 1.0;
+    float3 radiance = max(colorAndInner.rgb, 0.0) * (dirAndIntensity.w * totalAtten * LOCAL_INTENSITY_SCALE) * shadowVis;
+    if (ctx.HasSSS)
+        diffLo += EvaluateDirectSubsurfaceDiffuse(ctx.N, ctx.V, L, ctx.Metallic, ctx.SSSTint, ctx.SSSGain) * radiance;
+    if (NdotL <= 0.0) return;
+
+    float3 H = AxleSafeNormal(ctx.V + L, ctx.N);
+    float  NDF = MaterialDistribution(ctx.N, H, ctx.Tangent, ctx.Bitangent, ctx.Roughness, ctx.Anisotropy);
+    float  G   = MaterialGeometry(ctx.N, ctx.V, L, ctx.Tangent, ctx.Bitangent, ctx.Roughness, ctx.Anisotropy);
+    float3 F   = FresnelSchlick(max(dot(H, ctx.V), 0.0), ctx.F0);
+
+    float3 numerator   = NDF * G * F;
+    float  denominator = BRDF_SPECULAR_DENOMINATOR_SCALE * ctx.NdotV * max(NdotL, 0.001) + 0.0001;
+    float3 specular    = numerator / denominator * ctx.SpecularToggle * ctx.GGXEnergyComp;
+
+    float3 kS = F;
+    float3 kD = (float3(1.0, 1.0, 1.0) - kS) * (1.0 - ctx.Metallic);
+    float3 diffuse = kD * ctx.Albedo * BRDF_DIFFUSE_NORMALIZATION;
+
+    float3 spotDiff = diffuse * NdotL;
+    float3 spotSpec = specular * NdotL;
+    ApplyClearcoatSplit(spotDiff, spotSpec, ctx.N, ctx.V, L, NdotL, ctx.CoatStrength, ctx.CoatRoughness, ctx.SpecularToggle);
+    ApplyCharlieSheenDirectSplit(spotDiff, spotSpec, ctx.N, H, NdotL, ctx.NdotV, ctx.SheenColor, ctx.SheenRoughness, ctx.SpecularToggle);
+    diffLo += spotDiff * radiance;
+    specLo += spotSpec * radiance;
+}
+
+void AxleAccumulateRectLight(
+    AxleLocalLightEvalContext ctx,
+    RectLightData rLight,
+    inout float3 diffLo,
+    inout float3 specLo) {
+    LTCAreaLightResult ltc = EvaluateLTCAreaLightTerms(
+        rLight.PositionAndWidth,
+        rLight.DirectionAndHeight,
+        rLight.UpAndRange,
+        rLight.ColorAndIntensity,
+        ctx.WorldPos,
+        ctx.N,
+        ctx.V,
+        ctx.Albedo,
+        ctx.Metallic,
+        ctx.Roughness,
+        ctx.F0,
+        LOCAL_INTENSITY_SCALE);
+    if (ltc.RangeAttenuation <= 0.0) return;
+
+    float3 areaDiff = ltc.DiffuseLighting;
+    float3 areaSpecular = ltc.SpecularLighting;
+    if (abs(ctx.Anisotropy) > 0.00001) {
+        float3 anisotropicSpecular = EvaluateAnisotropicAreaSpecular(rLight, ctx.WorldPos, ctx.N, ctx.V,
+            ctx.Tangent, ctx.Bitangent, ctx.Roughness, ctx.Anisotropy, ctx.F0, ltc.DiffuseFormFactor);
+        float anisotropyBlend = smoothstep(0.0, 0.1, abs(ctx.Anisotropy));
+        areaSpecular = lerp(areaSpecular, anisotropicSpecular, anisotropyBlend * anisotropyBlend);
+    }
+    float3 areaSpec = areaSpecular * ctx.SpecularToggle * ctx.GGXEnergyComp;
+    float coat = ctx.CoatStrength * ctx.SpecularToggle;
+    if (coat > 0.0) {
+        LTCAreaLightResult coatLTC = EvaluateLTCAreaLightTerms(
+            rLight.PositionAndWidth, rLight.DirectionAndHeight, rLight.UpAndRange, rLight.ColorAndIntensity,
+            ctx.WorldPos, ctx.N, ctx.V, 1.0, 1.0, ctx.CoatRoughness, 0.04, LOCAL_INTENSITY_SCALE);
+        float3 attenuation = 1.0 - coat * coatLTC.SpecularAlbedo;
+        float3 atten2 = attenuation * attenuation;
+        areaDiff *= atten2;
+        areaSpec = areaSpec * atten2 + coat * coatLTC.SpecularLighting;
+    }
+    ApplyCharlieSheenAreaSplit(
+        areaDiff,
+        areaSpec,
+        rLight.PositionAndWidth,
+        rLight.DirectionAndHeight,
+        rLight.UpAndRange,
+        ctx.WorldPos,
+        ctx.N,
+        ctx.V,
+        ltc.DiffuseFormFactor,
+        ctx.SheenColor,
+        ctx.SheenRoughness,
+        ctx.SpecularToggle);
+    diffLo += areaDiff * ltc.Radiance;
+    specLo += areaSpec * ltc.Radiance;
+    if (ctx.HasSSS) {
+        diffLo += ltc.DiffuseFormFactor * ctx.SSSTint * ctx.SSSGain * (1.0 - ctx.Metallic) * ltc.Radiance;
+    }
+}
+
+#ifdef AXLE_CLUSTERED_LIGHTING_COMMON_INCLUDED
+void AxleAccumulateClusteredRecord(
+    AxleLocalLightEvalContext ctx,
+    ClusteredLightRecord rec,
+    inout float3 diffLo,
+    inout float3 specLo) {
+    uint lType = rec.Meta.x;
+    uint shadowSlot = rec.Meta.y;
+    if (lType == AXLE_CLUSTER_LIGHT_TYPE_DIRECTIONAL) {
+        AxleAccumulatePointOrDir(
+            ctx,
+            float4(rec.DirectionAndIntensity.xyz, 0.0),
+            float4(rec.ColorAndParam0.rgb, rec.DirectionAndIntensity.w),
+            1.0, 0.0025, true, 0xFFFFFFFFu, diffLo, specLo);
+    } else if (lType == AXLE_CLUSTER_LIGHT_TYPE_POINT) {
+        AxleAccumulatePointOrDir(
+            ctx,
+            rec.PositionAndRange,
+            float4(rec.ColorAndParam0.rgb, rec.DirectionAndIntensity.w),
+            rec.ColorAndParam0.w, rec.AuxAndParam1.w, false, shadowSlot, diffLo, specLo);
+    } else if (lType == AXLE_CLUSTER_LIGHT_TYPE_SPOT) {
+        AxleAccumulateSpotLight(
+            ctx,
+            rec.PositionAndRange,
+            rec.DirectionAndIntensity,
+            float4(rec.ColorAndParam0.rgb, rec.ColorAndParam0.w),
+            rec.AuxAndParam1.w, shadowSlot, diffLo, specLo);
+    } else if (lType == AXLE_CLUSTER_LIGHT_TYPE_RECT) {
+        RectLightData rLight;
+        rLight.PositionAndWidth = float4(rec.PositionAndRange.xyz, rec.ColorAndParam0.w);
+        rLight.DirectionAndHeight = float4(rec.DirectionAndIntensity.xyz, rec.AuxAndParam1.w);
+        rLight.UpAndRange = float4(rec.AuxAndParam1.xyz, rec.PositionAndRange.w);
+        rLight.ColorAndIntensity = float4(rec.ColorAndParam0.rgb, rec.DirectionAndIntensity.w);
+        AxleAccumulateRectLight(ctx, rLight, diffLo, specLo);
+    }
+}
+#endif
+
 // Shared physically based forward lighting integration kernel:
 // Direct sun/point/spot/LTC-area + Anisotropy + Clearcoat + Charlie Sheen +
 // Separable SSS + GGX energy compensation + Multi-bounce AO + IBL/Multi-Probe/DDGI +
@@ -400,178 +649,222 @@ ForwardSurfaceEval AxleEvaluateSurfaceLighting(MaterialSurface surface, AxleSurf
         specLo += sunSpec * sunRadiance;
     }
 
-    // 7. Point & Additional Directional Lights (up to 16 combined)
-    uint numPointLights = min(u_LightCounts.x, 16u);
-    [loop] for (uint p = 0; p < numPointLights; ++p) {
-        PointLightData pLight = u_PointLights[p];
-        float3 L;
-        float3 radiance;
-        if (pLight.Params.z > 0.5) {
-            L = normalize(pLight.PositionAndRadius.xyz);
-            radiance = max(pLight.ColorAndIntensity.rgb, 0.0) * pLight.ColorAndIntensity.w;
-        } else {
-            float radius = pLight.PositionAndRadius.w;
-            if (radius <= 0.0) continue;
-            float3 lightVec = pLight.PositionAndRadius.xyz - input.WorldPos;
-            float dist = length(lightVec);
-            if (dist >= radius || dist <= 0.0001) continue;
-            L = lightVec / dist;
+    // 7/8/8b. Local Lights (Clustered Forward+ space3 when active; legacy fixed arrays otherwise)
+    AxleLocalLightEvalContext localCtx;
+    localCtx.WorldPos = input.WorldPos;
+    localCtx.N = N;
+    localCtx.V = V;
+    localCtx.NdotV = NdotV;
+    localCtx.Tangent = tangent;
+    localCtx.Bitangent = bitangent;
+    localCtx.Albedo = albedo.rgb;
+    localCtx.Metallic = metallic;
+    localCtx.Roughness = roughness;
+    localCtx.F0 = F0;
+    localCtx.GGXEnergyComp = ggxEnergyCompensation;
+    localCtx.SpecularToggle = specularToggle;
+    localCtx.CoatStrength = coatStrength;
+    localCtx.CoatRoughness = coatRoughness;
+    localCtx.Anisotropy = anisotropy;
+    localCtx.SheenColor = surface.SheenColor;
+    localCtx.SheenRoughness = surface.SheenRoughness;
+    localCtx.HasSSS = hasSSS;
+    localCtx.SSSTint = sssTint;
+    localCtx.SSSGain = sssGain;
 
-            float minRadius = max(0.0025, pLight.Params.y);
-            float distSq = max(dist * dist, minRadius);
-            float ratio = dist / radius;
+#ifdef AXLE_CLUSTERED_LIGHTING_COMMON_INCLUDED
+    if (AxleClusteredLightingEnabled()) {
+        ClusterLightHeader clHdr = g_ClusterLightHeader[0];
+        uint clusterIdx = AxleComputeClusterIndexFromFragment(input.PositionCS.xy, input.WorldPos);
+        uint4 clCell = g_ClusterGrid[clusterIdx];
+        uint listCount = clCell.y;
+        [loop] for (uint ci = 0u; ci < listCount; ++ci) {
+            uint lightIdx = g_ClusterLightIndices[clCell.x + ci];
+            AxleAccumulateClusteredRecord(localCtx, g_ClusteredLights[lightIdx], diffLo, specLo);
+        }
+        if (clCell.z != AXLE_CLUSTER_NO_OVERFLOW &&
+            (clHdr.LightAndMode.y & AXLE_CLUSTER_MODE_OVERFLOW_FALLBACK) != 0u) {
+            uint tailEnd = min(clHdr.LightAndMode.x, clHdr.CapacityParams.z);
+            [loop] for (uint fi = clCell.z; fi < tailEnd; ++fi) {
+                AxleAccumulateClusteredRecord(localCtx, g_ClusteredLights[fi], diffLo, specLo);
+            }
+        }
+    } else
+#endif
+    {
+        // 7. Point & Additional Directional Lights (up to 16 combined)
+        uint numPointLights = min(u_LightCounts.x, 16u);
+        [loop] for (uint p = 0; p < numPointLights; ++p) {
+            PointLightData pLight = u_PointLights[p];
+            float3 L;
+            float3 radiance;
+            if (pLight.Params.z > 0.5) {
+                L = normalize(pLight.PositionAndRadius.xyz);
+                radiance = max(pLight.ColorAndIntensity.rgb, 0.0) * pLight.ColorAndIntensity.w;
+            } else {
+                float radius = pLight.PositionAndRadius.w;
+                if (radius <= 0.0) continue;
+                float3 lightVec = pLight.PositionAndRadius.xyz - input.WorldPos;
+                float dist = length(lightVec);
+                if (dist >= radius || dist <= 0.0001) continue;
+                L = lightVec / dist;
+
+                float minRadius = max(0.0025, pLight.Params.y);
+                float distSq = max(dist * dist, minRadius);
+                float ratio = dist / radius;
+                float ratio4 = ratio * ratio * ratio * ratio;
+                float window = ClampZeroOne(1.0 - ratio4);
+                float attenuation = (window * window) / distSq;
+                float falloffExp = pLight.Params.x;
+                if (falloffExp > 0.1 && abs(falloffExp - 1.0) > 0.01) {
+                    attenuation = pow(max(attenuation, 0.0), falloffExp);
+                }
+                radiance = max(pLight.ColorAndIntensity.rgb, 0.0) * (pLight.ColorAndIntensity.w * attenuation * LOCAL_INTENSITY_SCALE) *
+                    PointShadowVisibility(p,pLight.PositionAndRadius.xyz,input.WorldPos,N,L);
+            }
+            float NdotL = max(dot(N, L), 0.0);
+            float pWrap = 0.0;
+            float NdotL_Diff = saturate((dot(N, L) + pWrap) / ((1.0 + pWrap) * (1.0 + pWrap)));
+            if (hasSSS)
+                diffLo += EvaluateDirectSubsurfaceDiffuse(N, V, L, metallic, sssTint, sssGain) * radiance;
+            if (NdotL <= 0.0 && NdotL_Diff <= 0.0) continue;
+
+            float3 H = AxleSafeNormal(V + L, N);
+            float  NDF = MaterialDistribution(N, H, tangent, bitangent, roughness, anisotropy);
+            float  G   = MaterialGeometry(N, V, L, tangent, bitangent, roughness, anisotropy);
+            float3 F   = FresnelSchlick(max(dot(H, V), 0.0), F0);
+
+            float3 numerator   = NDF * G * F;
+            float  denominator = BRDF_SPECULAR_DENOMINATOR_SCALE * NdotV * max(NdotL, 0.001) + 0.0001;
+            float3 specular    = numerator / denominator * specularToggle * ggxEnergyCompensation;
+
+            float3 kS = F;
+            float3 kD = (float3(1.0, 1.0, 1.0) - kS) * (1.0 - metallic);
+            float3 diffuse = kD * albedo.rgb * BRDF_DIFFUSE_NORMALIZATION;
+
+            float3 pointDiff = diffuse * NdotL_Diff;
+            float3 pointSpec = specular * NdotL;
+            ApplyClearcoatSplit(pointDiff, pointSpec, N, V, L, NdotL, coatStrength, coatRoughness, specularToggle);
+            ApplyCharlieSheenDirectSplit(pointDiff, pointSpec, N, H, NdotL, NdotV, surface.SheenColor, surface.SheenRoughness, specularToggle);
+            diffLo += pointDiff * radiance;
+            specLo += pointSpec * radiance;
+        }
+
+        // 8. Spot Lights (up to 16)
+        uint numSpotLights = min(u_LightCounts.y, 16u);
+        [loop] for (uint s = 0; s < numSpotLights; ++s) {
+            SpotLightData sLight = u_SpotLights[s];
+            float range = sLight.PositionAndRange.w;
+            if (range <= 0.0) continue;
+
+            float3 lightVec = sLight.PositionAndRange.xyz - input.WorldPos;
+            float dist = length(lightVec);
+            if (dist >= range || dist <= 0.0001) continue;
+
+            float3 L = lightVec / dist;
+            float NdotL = max(dot(N, L), 0.0);
+
+            float3 spotDir = normalize(sLight.DirectionAndIntensity.xyz);
+            float cosTheta = dot(-L, spotDir);
+            float cosInner = sLight.ColorAndInnerAngle.w;
+            float cosOuter = sLight.AngleParams.x;
+
+            if (cosTheta <= cosOuter) continue;
+
+            float spotAtten = ClampZeroOne((cosTheta - cosOuter) / max(0.0001, cosInner - cosOuter));
+            spotAtten = spotAtten * spotAtten;
+
+            float distSq = max(dist * dist, 0.0025);
+            float ratio = dist / range;
             float ratio4 = ratio * ratio * ratio * ratio;
             float window = ClampZeroOne(1.0 - ratio4);
-            float attenuation = (window * window) / distSq;
-            float falloffExp = pLight.Params.x;
-            if (falloffExp > 0.1 && abs(falloffExp - 1.0) > 0.01) {
-                attenuation = pow(max(attenuation, 0.0), falloffExp);
+            float distAtten = (1.0 / distSq) * (window * window);
+
+            float totalAtten = distAtten * spotAtten;
+            float3 radiance = max(sLight.ColorAndInnerAngle.rgb, 0.0) *
+                (sLight.DirectionAndIntensity.w * totalAtten * LOCAL_INTENSITY_SCALE) *
+                LocalShadowVisibility(u_LocalShadowViews[4+s/4][s%4],input.WorldPos,N,L);
+            if (hasSSS)
+                diffLo += EvaluateDirectSubsurfaceDiffuse(N, V, L, metallic, sssTint, sssGain) * radiance;
+            if (NdotL <= 0.0) continue;
+
+            float3 H = AxleSafeNormal(V + L, N);
+            float  NDF = MaterialDistribution(N, H, tangent, bitangent, roughness, anisotropy);
+            float  G   = MaterialGeometry(N, V, L, tangent, bitangent, roughness, anisotropy);
+            float3 F   = FresnelSchlick(max(dot(H, V), 0.0), F0);
+
+            float3 numerator   = NDF * G * F;
+            float  denominator = BRDF_SPECULAR_DENOMINATOR_SCALE * NdotV * max(NdotL, 0.001) + 0.0001;
+            float3 specular    = numerator / denominator * specularToggle * ggxEnergyCompensation;
+
+            float3 kS = F;
+            float3 kD = (float3(1.0, 1.0, 1.0) - kS) * (1.0 - metallic);
+            float3 diffuse = kD * albedo.rgb * BRDF_DIFFUSE_NORMALIZATION;
+
+            float3 spotDiff = diffuse * NdotL;
+            float3 spotSpec = specular * NdotL;
+            ApplyClearcoatSplit(spotDiff, spotSpec, N, V, L, NdotL, coatStrength, coatRoughness, specularToggle);
+            ApplyCharlieSheenDirectSplit(spotDiff, spotSpec, N, H, NdotL, NdotV, surface.SheenColor, surface.SheenRoughness, specularToggle);
+            diffLo += spotDiff * radiance;
+            specLo += spotSpec * radiance;
+        }
+
+        // 8b. Rect / Disk Area Lights (Validated LTC Diffuse & Specular)
+        uint numRectLights = min((uint)u_LightReserved[1].x, 2u);
+        [loop] for (uint r = 0; r < numRectLights; ++r) {
+            RectLightData rLight = u_RectLights[r];
+            LTCAreaLightResult ltc = EvaluateLTCAreaLightTerms(
+                rLight.PositionAndWidth,
+                rLight.DirectionAndHeight,
+                rLight.UpAndRange,
+                rLight.ColorAndIntensity,
+                input.WorldPos,
+                N,
+                V,
+                albedo.rgb,
+                metallic,
+                roughness,
+                F0,
+                LOCAL_INTENSITY_SCALE);
+            if (ltc.RangeAttenuation <= 0.0) continue;
+
+            float3 areaDiff = ltc.DiffuseLighting;
+            float3 areaSpecular = ltc.SpecularLighting;
+            if (abs(anisotropy) > 0.00001) {
+                float3 anisotropicSpecular = EvaluateAnisotropicAreaSpecular(rLight, input.WorldPos, N, V,
+                    tangent, bitangent, roughness, anisotropy, F0, ltc.DiffuseFormFactor);
+                float anisotropyBlend = smoothstep(0.0, 0.1, abs(anisotropy));
+                areaSpecular = lerp(areaSpecular, anisotropicSpecular, anisotropyBlend * anisotropyBlend);
             }
-            radiance = max(pLight.ColorAndIntensity.rgb, 0.0) * (pLight.ColorAndIntensity.w * attenuation * LOCAL_INTENSITY_SCALE) *
-                PointShadowVisibility(p,pLight.PositionAndRadius.xyz,input.WorldPos,N,L);
-        }
-        float NdotL = max(dot(N, L), 0.0);
-        float pWrap = 0.0;
-        float NdotL_Diff = saturate((dot(N, L) + pWrap) / ((1.0 + pWrap) * (1.0 + pWrap)));
-        if (hasSSS)
-            diffLo += EvaluateDirectSubsurfaceDiffuse(N, V, L, metallic, sssTint, sssGain) * radiance;
-        if (NdotL <= 0.0 && NdotL_Diff <= 0.0) continue;
-
-        float3 H = AxleSafeNormal(V + L, N);
-        float  NDF = MaterialDistribution(N, H, tangent, bitangent, roughness, anisotropy);
-        float  G   = MaterialGeometry(N, V, L, tangent, bitangent, roughness, anisotropy);
-        float3 F   = FresnelSchlick(max(dot(H, V), 0.0), F0);
-
-        float3 numerator   = NDF * G * F;
-        float  denominator = BRDF_SPECULAR_DENOMINATOR_SCALE * NdotV * max(NdotL, 0.001) + 0.0001;
-        float3 specular    = numerator / denominator * specularToggle * ggxEnergyCompensation;
-
-        float3 kS = F;
-        float3 kD = (float3(1.0, 1.0, 1.0) - kS) * (1.0 - metallic);
-        float3 diffuse = kD * albedo.rgb * BRDF_DIFFUSE_NORMALIZATION;
-
-        float3 pointDiff = diffuse * NdotL_Diff;
-        float3 pointSpec = specular * NdotL;
-        ApplyClearcoatSplit(pointDiff, pointSpec, N, V, L, NdotL, coatStrength, coatRoughness, specularToggle);
-        ApplyCharlieSheenDirectSplit(pointDiff, pointSpec, N, H, NdotL, NdotV, surface.SheenColor, surface.SheenRoughness, specularToggle);
-        diffLo += pointDiff * radiance;
-        specLo += pointSpec * radiance;
-    }
-
-    // 8. Spot Lights (up to 16)
-    uint numSpotLights = min(u_LightCounts.y, 16u);
-    [loop] for (uint s = 0; s < numSpotLights; ++s) {
-        SpotLightData sLight = u_SpotLights[s];
-        float range = sLight.PositionAndRange.w;
-        if (range <= 0.0) continue;
-
-        float3 lightVec = sLight.PositionAndRange.xyz - input.WorldPos;
-        float dist = length(lightVec);
-        if (dist >= range || dist <= 0.0001) continue;
-
-        float3 L = lightVec / dist;
-        float NdotL = max(dot(N, L), 0.0);
-
-        float3 spotDir = normalize(sLight.DirectionAndIntensity.xyz);
-        float cosTheta = dot(-L, spotDir);
-        float cosInner = sLight.ColorAndInnerAngle.w;
-        float cosOuter = sLight.AngleParams.x;
-
-        if (cosTheta <= cosOuter) continue;
-
-        float spotAtten = ClampZeroOne((cosTheta - cosOuter) / max(0.0001, cosInner - cosOuter));
-        spotAtten = spotAtten * spotAtten;
-
-        float distSq = max(dist * dist, 0.0025);
-        float ratio = dist / range;
-        float ratio4 = ratio * ratio * ratio * ratio;
-        float window = ClampZeroOne(1.0 - ratio4);
-        float distAtten = (1.0 / distSq) * (window * window);
-
-        float totalAtten = distAtten * spotAtten;
-        float3 radiance = max(sLight.ColorAndInnerAngle.rgb, 0.0) *
-            (sLight.DirectionAndIntensity.w * totalAtten * LOCAL_INTENSITY_SCALE) *
-            LocalShadowVisibility(u_LocalShadowViews[4+s/4][s%4],input.WorldPos,N,L);
-        if (hasSSS)
-            diffLo += EvaluateDirectSubsurfaceDiffuse(N, V, L, metallic, sssTint, sssGain) * radiance;
-        if (NdotL <= 0.0) continue;
-
-        float3 H = AxleSafeNormal(V + L, N);
-        float  NDF = MaterialDistribution(N, H, tangent, bitangent, roughness, anisotropy);
-        float  G   = MaterialGeometry(N, V, L, tangent, bitangent, roughness, anisotropy);
-        float3 F   = FresnelSchlick(max(dot(H, V), 0.0), F0);
-
-        float3 numerator   = NDF * G * F;
-        float  denominator = BRDF_SPECULAR_DENOMINATOR_SCALE * NdotV * max(NdotL, 0.001) + 0.0001;
-        float3 specular    = numerator / denominator * specularToggle * ggxEnergyCompensation;
-
-        float3 kS = F;
-        float3 kD = (float3(1.0, 1.0, 1.0) - kS) * (1.0 - metallic);
-        float3 diffuse = kD * albedo.rgb * BRDF_DIFFUSE_NORMALIZATION;
-
-        float3 spotDiff = diffuse * NdotL;
-        float3 spotSpec = specular * NdotL;
-        ApplyClearcoatSplit(spotDiff, spotSpec, N, V, L, NdotL, coatStrength, coatRoughness, specularToggle);
-        ApplyCharlieSheenDirectSplit(spotDiff, spotSpec, N, H, NdotL, NdotV, surface.SheenColor, surface.SheenRoughness, specularToggle);
-        diffLo += spotDiff * radiance;
-        specLo += spotSpec * radiance;
-    }
-
-    // 8b. Rect / Disk Area Lights (Validated LTC Diffuse & Specular)
-    uint numRectLights = min((uint)u_LightReserved[1].x, 2u);
-    [loop] for (uint r = 0; r < numRectLights; ++r) {
-        RectLightData rLight = u_RectLights[r];
-        LTCAreaLightResult ltc = EvaluateLTCAreaLightTerms(
-            rLight.PositionAndWidth,
-            rLight.DirectionAndHeight,
-            rLight.UpAndRange,
-            rLight.ColorAndIntensity,
-            input.WorldPos,
-            N,
-            V,
-            albedo.rgb,
-            metallic,
-            roughness,
-            F0,
-            LOCAL_INTENSITY_SCALE);
-        if (ltc.RangeAttenuation <= 0.0) continue;
-
-        float3 areaDiff = ltc.DiffuseLighting;
-        float3 areaSpecular = ltc.SpecularLighting;
-        if (abs(anisotropy) > 0.00001) {
-            float3 anisotropicSpecular = EvaluateAnisotropicAreaSpecular(rLight, input.WorldPos, N, V,
-                tangent, bitangent, roughness, anisotropy, F0, ltc.DiffuseFormFactor);
-            float anisotropyBlend = smoothstep(0.0, 0.1, abs(anisotropy));
-            areaSpecular = lerp(areaSpecular, anisotropicSpecular, anisotropyBlend * anisotropyBlend);
-        }
-        float3 areaSpec = areaSpecular * specularToggle * ggxEnergyCompensation;
-        float coat = coatStrength * specularToggle;
-        if (coat > 0.0) {
-            LTCAreaLightResult coatLTC = EvaluateLTCAreaLightTerms(
-                rLight.PositionAndWidth, rLight.DirectionAndHeight, rLight.UpAndRange, rLight.ColorAndIntensity,
-                input.WorldPos, N, V, 1.0, 1.0, coatRoughness, 0.04, LOCAL_INTENSITY_SCALE);
-            float3 attenuation = 1.0 - coat * coatLTC.SpecularAlbedo;
-            float3 atten2 = attenuation * attenuation;
-            areaDiff *= atten2;
-            areaSpec = areaSpec * atten2 + coat * coatLTC.SpecularLighting;
-        }
-        ApplyCharlieSheenAreaSplit(
-            areaDiff,
-            areaSpec,
-            rLight.PositionAndWidth,
-            rLight.DirectionAndHeight,
-            rLight.UpAndRange,
-            input.WorldPos,
-            N,
-            V,
-            ltc.DiffuseFormFactor,
-            surface.SheenColor,
-            surface.SheenRoughness,
-            specularToggle);
-        diffLo += areaDiff * ltc.Radiance;
-        specLo += areaSpec * ltc.Radiance;
-        if (hasSSS) {
-            diffLo += ltc.DiffuseFormFactor * sssTint * sssGain * (1.0 - metallic) * ltc.Radiance;
+            float3 areaSpec = areaSpecular * specularToggle * ggxEnergyCompensation;
+            float coat = coatStrength * specularToggle;
+            if (coat > 0.0) {
+                LTCAreaLightResult coatLTC = EvaluateLTCAreaLightTerms(
+                    rLight.PositionAndWidth, rLight.DirectionAndHeight, rLight.UpAndRange, rLight.ColorAndIntensity,
+                    input.WorldPos, N, V, 1.0, 1.0, coatRoughness, 0.04, LOCAL_INTENSITY_SCALE);
+                float3 attenuation = 1.0 - coat * coatLTC.SpecularAlbedo;
+                float3 atten2 = attenuation * attenuation;
+                areaDiff *= atten2;
+                areaSpec = areaSpec * atten2 + coat * coatLTC.SpecularLighting;
+            }
+            ApplyCharlieSheenAreaSplit(
+                areaDiff,
+                areaSpec,
+                rLight.PositionAndWidth,
+                rLight.DirectionAndHeight,
+                rLight.UpAndRange,
+                input.WorldPos,
+                N,
+                V,
+                ltc.DiffuseFormFactor,
+                surface.SheenColor,
+                surface.SheenRoughness,
+                specularToggle);
+            diffLo += areaDiff * ltc.Radiance;
+            specLo += areaSpec * ltc.Radiance;
+            if (hasSSS) {
+                diffLo += ltc.DiffuseFormFactor * sssTint * sssGain * (1.0 - metallic) * ltc.Radiance;
+            }
         }
     }
 

@@ -19,6 +19,7 @@
 #include <vector>
 
 namespace Axle {
+    class ClusterLightCuller;
     class CustomProgramCache;
     class MaterialTextureCache;
     class PerspectiveCamera;
@@ -95,6 +96,15 @@ namespace Axle::Passes {
         nri::Descriptor* AdditiveFogCBV = nullptr;
         nri::DescriptorSet* TransparentFogSet = nullptr;
         RHIVolumetricFogConstants ActiveFogConstants{};
+
+        ClusterLightCuller* ClusterCuller = nullptr;
+        bool UseClusteredLighting = false;
+        nri::DescriptorSet* ActiveClusteredLightSet = nullptr;
+        nri::DescriptorSet* ClusteredLightFallbackSet = nullptr;
+        nri::Descriptor* ClusterHeaderSRV = nullptr;
+        nri::Descriptor* ClusterGridSRV = nullptr;
+        nri::Descriptor* ClusterIndicesSRV = nullptr;
+        nri::Descriptor* ClusterLightsSRV = nullptr;
 
         CaptureFeedbackFilter FeedbackFilter{};
         bool CaptureActive = false;

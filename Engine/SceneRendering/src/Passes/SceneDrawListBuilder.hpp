@@ -221,6 +221,10 @@ namespace Axle::Passes {
         nri::Descriptor* LocalShadowSRV = nullptr;
         nri::Descriptor* SkinningPaletteSRV = nullptr;
         nri::Descriptor* SkinDrawConstantsCBV = nullptr;
+        nri::Descriptor* ClusterHeaderSRV = nullptr;
+        nri::Descriptor* ClusterGridSRV = nullptr;
+        nri::Descriptor* ClusterIndicesSRV = nullptr;
+        nri::Descriptor* ClusterLightsSRV = nullptr;
         uint32_t Width = 0;
         uint32_t Height = 0;
     };
@@ -240,6 +244,7 @@ namespace Axle::Passes {
         nri::DescriptorSet* ActiveForwardFogSet = nullptr;
         nri::DescriptorSet* SkinningPaletteSet = nullptr;
         nri::Descriptor* SkinDrawConstantsCBV = nullptr;
+        nri::DescriptorSet* ClusteredLightSet = nullptr;
     };
 
     class SceneDrawListBuilder {

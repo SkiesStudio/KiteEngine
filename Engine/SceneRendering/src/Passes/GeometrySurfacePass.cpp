@@ -420,6 +420,7 @@ namespace Axle::Passes {
                 for (size_t setIndex = 0; setIndex < customRes->Sets.size(); ++setIndex) {
                     if (setIndex < customLayoutDesc.DescriptorSets.size() &&
                         customLayoutDesc.DescriptorSets[setIndex].RegisterSpace != 4 &&
+                        customLayoutDesc.DescriptorSets[setIndex].RegisterSpace != 3 &&
                         !recorder.BindDescriptor(static_cast<uint32_t>(setIndex), customRes->Sets[setIndex], nri::BindPoint::GRAPHICS)) {
                         return false;
                     }

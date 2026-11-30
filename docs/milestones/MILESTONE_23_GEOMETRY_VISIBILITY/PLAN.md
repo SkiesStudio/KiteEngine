@@ -213,19 +213,19 @@ Six release waves organize the `23` batches (`M23-A0`..`M23-I3`) into **`34` sin
 
 #### C23-13 — View-frustum cluster grid
 
-- [ ] **C23-13.1 — Build a view-local grid (`space3`) with explicit tile and depth slicing.** Freeze tile dimensions, logarithmic depth mapping, clip range, projection policy, precision, and resource identity in `space3`. Reuse M15 `FroxelShaderConstants` projection math where equivalent.
+- [x] **C23-13.1 — Build a view-local grid (`space3`) with explicit tile and depth slicing.** Freeze tile dimensions, logarithmic depth mapping, clip range, projection policy, precision, and resource identity in `space3`. Reuse M15 `FroxelShaderConstants` projection math where equivalent.
   - **PASS when** CPU and native GPU references agree over tile/clip/slice boundaries, odd view sizes, and different views. Transparent samples select clusters using their own fragment depth.
 
 #### C23-14 — Light culling and overflow
 
-- [ ] **C23-14.1 — Emit deterministic light offsets and indices (`space3`).** Source the eligible `RenderWorld` light lists and classify directional, point, spot, and rect lights conservatively. Keep shadow-map budgets explicit and distinct from cluster list capacity.
+- [x] **C23-14.1 — Emit deterministic light offsets and indices (`space3`).** Source the eligible `RenderWorld` light lists and classify directional, point, spot, and rect lights conservatively. Keep shadow-map budgets explicit and distinct from cluster list capacity.
   - **PASS when** readbacks match reference classification for all types, resolve stable light identity across order changes, and cover a workload beyond the legacy fixed-array limits.
-- [ ] **C23-14.2 — Handle capacity limits with diagnostic fallback.** Bound total and per-cluster work, define a deterministic over-capacity route, and publish counters and the effective policy.
+- [x] **C23-14.2 — Handle capacity limits with diagnostic fallback.** Bound total and per-cluster work, define a deterministic over-capacity route, and publish counters and the effective policy.
   - **PASS when** repeated overflow produces the same documented result and diagnostics, writes stay in bounds, remaining supported lights are evaluated once, and removing pressure recovers the normal route.
 
 #### C23-15 — Shared clustered consumers and hybrid lighting
 
-- [ ] **C23-15.1 — Validate clustered lighting on Forward opaque and transparent surfaces.**
+- [x] **C23-15.1 — Validate clustered lighting on Forward opaque and transparent surfaces.**
   - **PASS when** built-in ForwardPBR and supported generated Material Graph variants consume the same view grid with consistent attenuation, shadow identity, and transparent fragment depth. Check against reference shading with overlapping lights, filters, and refraction.
 - [ ] **C23-15.2 — Use the same grid for visibility shading.**
   - **PASS when** mixed visibility/Forward frames match the shared lighting reference and avoid double accumulation or stale cluster reads on either route.

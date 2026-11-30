@@ -567,7 +567,8 @@ namespace Axle::Passes {
             !graph.DeclareRead("DDGICapture", b.DefaultMaterialSet) ||
             (b.DefaultInstanceCBV && !graph.DeclareRead("DDGICapture", b.DefaultInstanceCBV)) ||
             (b.SkinningPaletteSet && !graph.DeclareRead("DDGICapture", b.SkinningPaletteSet)) ||
-            (b.SkinDrawConstantsCBV && !graph.DeclareRead("DDGICapture", b.SkinDrawConstantsCBV))) {
+            (b.SkinDrawConstantsCBV && !graph.DeclareRead("DDGICapture", b.SkinDrawConstantsCBV)) ||
+            (b.ClusteredLightFallbackSet && !graph.DeclareRead("DDGICapture", b.ClusteredLightFallbackSet))) {
             return false;
         }
         for (auto* cbv : {b.LightCBV, b.CascadeShadowCBV, b.LocalShadowCBV, b.ReflectionProbeCBV}) {
@@ -685,7 +686,9 @@ namespace Axle::Passes {
             }
             inputs.ForwardDescriptorPool->Bind(cmd.GetNative());
             if (!recorder.BindDescriptor(1, inputs.CaptureOcclusionSet, nri::BindPoint::GRAPHICS) ||
-                !recorder.BindDescriptor(2, inputs.ForwardFogFallbackSet, nri::BindPoint::GRAPHICS)) {
+                !recorder.BindDescriptor(2, inputs.ForwardFogFallbackSet, nri::BindPoint::GRAPHICS) ||
+                (inputs.ClusteredLightFallbackSet &&
+                 !recorder.BindDescriptor(4, inputs.ClusteredLightFallbackSet, nri::BindPoint::GRAPHICS))) {
                 recorder.EndRendering();
                 return false;
             }

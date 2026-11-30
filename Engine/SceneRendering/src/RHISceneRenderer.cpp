@@ -1,6 +1,7 @@
 #include <Axle/RHISceneRenderer.hpp>
 #include "RHISceneRendererPasses.hpp"
 #include "Passes/CaptureCoordinator.hpp"
+#include "Passes/ClusterLightCullPass.hpp"
 #include "Passes/DDGIPass.hpp"
 #include "Passes/EnvironmentCoordinator.hpp"
 #include "Passes/ForwardOpaquePass.hpp"
@@ -116,7 +117,9 @@ namespace Axle {
           m_PostProcessPass(std::make_unique<Passes::PostProcessPass>()),
           m_ShadowPass(std::make_unique<Passes::ShadowPass>()),
           m_DrawListBuilder(std::make_unique<Passes::SceneDrawListBuilder>()),
-          m_GeometrySurfacePass(std::make_unique<Passes::GeometrySurfacePass>()) {
+          m_GeometrySurfacePass(std::make_unique<Passes::GeometrySurfacePass>()),
+          m_ClusterLightCullPass(std::make_unique<Passes::ClusterLightCullPass>()),
+          m_ClusterLightCuller(std::make_unique<ClusterLightCuller>()) {
         m_EnvironmentCoordinator->SetCaptureCoordinator(m_CaptureCoordinator.get());
         m_ForwardOpaquePass->SetDependencies(
             m_ShadowPass.get(), m_DrawListBuilder.get(),
@@ -206,6 +209,15 @@ namespace Axle {
             !m_ForwardOpaquePass->Init(device, *m_ShadowPass, *m_EnvironmentCoordinator) ||
             !m_SkyboxAndResolvePass->Init(device, m_ForwardOpaquePass->GetDescriptorPool()) ||
             !m_DrawListBuilder->Init(device)) {
+            Shutdown();
+            return false;
+        }
+        if (!m_ClusterLightCuller || !m_ClusterLightCuller->Init() ||
+            !m_ForwardOpaquePass->SetClusteredLightFallbackSRVs(
+                m_ClusterLightCuller->GetDisabledHeaderSRV(),
+                m_ClusterLightCuller->GetDisabledGridSRV(),
+                m_ClusterLightCuller->GetDisabledIndicesSRV(),
+                m_ClusterLightCuller->GetDisabledLightsSRV())) {
             Shutdown();
             return false;
         }
@@ -389,6 +401,8 @@ namespace Axle {
         if (m_SubsurfaceScatteringPass) m_SubsurfaceScatteringPass->Shutdown();
         if (m_TransparentAndRefractionPass) m_TransparentAndRefractionPass->ClearFrameInputs();
         if (m_SkyboxAndResolvePass) m_SkyboxAndResolvePass->Shutdown();
+        if (m_ClusterLightCullPass) m_ClusterLightCullPass->SetFrameInputs({});
+        if (m_ClusterLightCuller) m_ClusterLightCuller->Shutdown();
         if (m_ForwardOpaquePass) m_ForwardOpaquePass->Shutdown();
         if (m_ShadowPass) m_ShadowPass->Shutdown();
         if (m_EnvironmentCoordinator) m_EnvironmentCoordinator->Shutdown();

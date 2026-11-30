@@ -219,9 +219,23 @@ namespace Axle::Passes {
         if (!slot.SkinningPaletteDescriptorSet) {
             return false;
         }
+        slot.ClusteredLightDescriptorSet = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 4);
+        slot.ClusteredLightFallbackDescriptorSet = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 4);
+        if (!slot.ClusteredLightDescriptorSet || !slot.ClusteredLightFallbackDescriptorSet) {
+            return false;
+        }
+        if (m_ClusterFallbackSRVs[0] && m_ClusterFallbackSRVs[1] &&
+            m_ClusterFallbackSRVs[2] && m_ClusterFallbackSRVs[3]) {
+            const std::vector<nri::Descriptor*> srvs(m_ClusterFallbackSRVs.begin(), m_ClusterFallbackSRVs.end());
+            if (!slot.DescriptorPool.UpdateBufferRange(slot.ClusteredLightFallbackDescriptorSet, 0, 0, srvs) ||
+                !slot.DescriptorPool.UpdateBufferRange(slot.ClusteredLightDescriptorSet, 0, 0, srvs)) {
+                return false;
+            }
+        }
         slot.BoundLocalAtlas = {};
         slot.BoundCascadeAtlas = {};
         slot.BoundSkinningPaletteSRV = {};
+        slot.BoundClusterLightSRVs = {};
         slot.BoundIBL = {};
         slot.LastUsedToken = {};
         return true;
@@ -337,6 +351,73 @@ namespace Axle::Passes {
         return true;
     }
 
+    bool ForwardOpaquePass::SetClusteredLightFallbackSRVs(nri::Descriptor* hdr,
+                                                          nri::Descriptor* grid,
+                                                          nri::Descriptor* indices,
+                                                          nri::Descriptor* lights) {
+        if (!m_Initialized || !m_Device || !hdr || !grid || !indices || !lights) {
+            return false;
+        }
+        m_ClusterFallbackSRVs = { hdr, grid, indices, lights };
+        const std::vector<nri::Descriptor*> srvs(m_ClusterFallbackSRVs.begin(), m_ClusterFallbackSRVs.end());
+        const std::array<RHIResourceHandle, 4> handles = {
+            m_Device->GetResources().AcquireNative(hdr).GetHandle(),
+            m_Device->GetResources().AcquireNative(grid).GetHandle(),
+            m_Device->GetResources().AcquireNative(indices).GetHandle(),
+            m_Device->GetResources().AcquireNative(lights).GetHandle()
+        };
+        if (!handles[0] || !handles[1] || !handles[2] || !handles[3]) {
+            return false;
+        }
+        for (auto& slot : m_Slots) {
+            if (!slot.DescriptorPool.IsValid() || !slot.ClusteredLightFallbackDescriptorSet ||
+                !slot.ClusteredLightDescriptorSet) {
+                continue;
+            }
+            if (!slot.DescriptorPool.UpdateBufferRange(slot.ClusteredLightFallbackDescriptorSet, 0, 0, srvs)) {
+                return false;
+            }
+            if (!IsSlotBusy(*m_Device, slot)) {
+                if (!slot.DescriptorPool.UpdateBufferRange(slot.ClusteredLightDescriptorSet, 0, 0, srvs)) {
+                    return false;
+                }
+                slot.BoundClusterLightSRVs = handles;
+            }
+        }
+        return true;
+    }
+
+    bool ForwardOpaquePass::UpdateActiveClusteredLights(nri::Descriptor* hdr,
+                                                        nri::Descriptor* grid,
+                                                        nri::Descriptor* indices,
+                                                        nri::Descriptor* lights) {
+        if (!m_Initialized || !m_Device || m_ActiveSlot >= m_Slots.size()) {
+            return false;
+        }
+        auto& slot = m_Slots[m_ActiveSlot];
+        if (!slot.ClusteredLightDescriptorSet || !hdr || !grid || !indices || !lights) {
+            return false;
+        }
+        const std::array<RHIResourceHandle, 4> handles = {
+            m_Device->GetResources().AcquireNative(hdr).GetHandle(),
+            m_Device->GetResources().AcquireNative(grid).GetHandle(),
+            m_Device->GetResources().AcquireNative(indices).GetHandle(),
+            m_Device->GetResources().AcquireNative(lights).GetHandle()
+        };
+        if (!handles[0] || !handles[1] || !handles[2] || !handles[3]) {
+            return false;
+        }
+        if (slot.BoundClusterLightSRVs == handles) {
+            return true;
+        }
+        const std::vector<nri::Descriptor*> srvs = { hdr, grid, indices, lights };
+        if (!slot.DescriptorPool.UpdateBufferRange(slot.ClusteredLightDescriptorSet, 0, 0, srvs)) {
+            return false;
+        }
+        slot.BoundClusterLightSRVs = handles;
+        return true;
+    }
+
     void ForwardOpaquePass::Shutdown() {
         m_LightingStage.ClearFrameInputs();
         m_Frame.reset();
@@ -362,11 +443,14 @@ namespace Axle::Passes {
             slot.ForwardFogFallbackDescriptorSet = nullptr;
             slot.DDGICaptureOcclusionSet = nullptr;
             slot.SkinningPaletteDescriptorSet = nullptr;
+            slot.ClusteredLightDescriptorSet = nullptr;
+            slot.ClusteredLightFallbackDescriptorSet = nullptr;
             slot.DefaultDescriptorSet = nullptr;
             slot.ForwardOcclusionDescriptorSet = nullptr;
             slot.BoundLocalAtlas = {};
             slot.BoundCascadeAtlas = {};
             slot.BoundSkinningPaletteSRV = {};
+            slot.BoundClusterLightSRVs = {};
             slot.BoundIBL = {};
             slot.LastUsedToken = {};
             slot.LightBuffer.Shutdown();
@@ -379,6 +463,7 @@ namespace Axle::Passes {
         m_AreaLightLTC.Shutdown();
         m_AnisoSampler.Shutdown();
         m_PipelineLayout.Shutdown();
+        m_ClusterFallbackSRVs = {};
 
         m_Device = nullptr;
         m_Initialized = false;
@@ -393,7 +478,8 @@ namespace Axle::Passes {
         if (shaderSource.empty() || shaderSource.find("cbuffer CascadeReceiver") == std::string::npos ||
             shaderSource.find("AXLE_FORWARD_LOCAL_SHADOWS") == std::string::npos ||
             shaderSource.find("VSMainSkinned") == std::string::npos ||
-            shaderSource.find("AxleApplyLODDither") == std::string::npos) {
+            shaderSource.find("AxleApplyLODDither") == std::string::npos ||
+            shaderSource.find("g_ClusterLightHeader") == std::string::npos) {
             shaderSource = kNativeForwardSource;
             shaderPath = std::filesystem::path("ForwardPBR.hlsl");
         }
@@ -499,7 +585,14 @@ namespace Axle::Passes {
         skinningPaletteRange.shaderStages = nri::StageBits::VERTEX_SHADER;
         skinningPaletteRange.flags = nri::DescriptorRangeBits::NONE;
 
-        nri::DescriptorSetDesc descriptorSets[4]{};
+        nri::DescriptorRangeDesc clusteredLightRange{};
+        clusteredLightRange.baseRegisterIndex = 1;
+        clusteredLightRange.descriptorNum = 4;
+        clusteredLightRange.descriptorType = nri::DescriptorType::STRUCTURED_BUFFER;
+        clusteredLightRange.shaderStages = nri::StageBits::FRAGMENT_SHADER;
+        clusteredLightRange.flags = nri::DescriptorRangeBits::NONE;
+
+        nri::DescriptorSetDesc descriptorSets[5]{};
         descriptorSets[0].registerSpace = 1;
         descriptorSets[0].ranges = ranges;
         descriptorSets[0].rangeNum = 1;
@@ -512,6 +605,9 @@ namespace Axle::Passes {
         descriptorSets[3].registerSpace = 6;
         descriptorSets[3].ranges = &skinningPaletteRange;
         descriptorSets[3].rangeNum = 1;
+        descriptorSets[4].registerSpace = 3;
+        descriptorSets[4].ranges = &clusteredLightRange;
+        descriptorSets[4].rangeNum = 1;
 
         nri::PipelineLayoutDesc layoutDesc{};
         layoutDesc.rootRegisterSpace = 0;
@@ -522,7 +618,7 @@ namespace Axle::Passes {
         layoutDesc.rootSamplers = samplers;
         layoutDesc.rootSamplerNum = 4;
         layoutDesc.descriptorSets = descriptorSets;
-        layoutDesc.descriptorSetNum = 4;
+        layoutDesc.descriptorSetNum = 5;
         layoutDesc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
         return m_PipelineLayout.Init(layoutDesc);
     }
@@ -1123,7 +1219,8 @@ namespace Axle::Passes {
             activeSlot.ForwardOcclusionDescriptorSet,
             activeSlot.ForwardFogFallbackDescriptorSet,
             fs.Skinning.ForwardSkinningSet,
-            fs.Skinning.DrawConstantsCBV};
+            fs.Skinning.DrawConstantsCBV,
+            fs.ActiveClusteredLightSet ? fs.ActiveClusteredLightSet : activeSlot.ClusteredLightFallbackDescriptorSet};
 
         uint32_t localDraws = 0, localEntities = 0;
         uint64_t localBytes = 0;

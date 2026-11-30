@@ -1,0 +1,7 @@
+#pragma once
+
+namespace Axle {
+    inline constexpr const char* kClusterLightCullSource = R"AXLE_CL_HLSL(
+@AXLE_CLUSTER_LIGHT_CULL_SOURCE@
+)AXLE_CL_HLSL";
+}

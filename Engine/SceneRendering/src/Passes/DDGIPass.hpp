@@ -100,6 +100,7 @@ namespace Axle::Passes {
         nri::Descriptor* DefaultInstanceCBV = nullptr;
         nri::DescriptorSet* SkinningPaletteSet = nullptr;
         nri::Descriptor* SkinDrawConstantsCBV = nullptr;
+        nri::DescriptorSet* ClusteredLightFallbackSet = nullptr;
     };
 
     struct DDGICaptureRecordInputs {
@@ -120,6 +121,7 @@ namespace Axle::Passes {
         nri::Descriptor* DefaultInstanceCBV = nullptr;
         nri::DescriptorSet* SkinningPaletteSet = nullptr;
         nri::Descriptor* SkinDrawConstantsCBV = nullptr;
+        nri::DescriptorSet* ClusteredLightFallbackSet = nullptr;
     };
 
     struct DDGIFrameBinding {

@@ -135,7 +135,7 @@ namespace Axle {
                 AddRange(s2, nri::DescriptorType::SAMPLER, 0, 2, nri::StageBits::FRAGMENT_SHADER);
                 auto& s3 = AddSet(layout, ShaderRegisterSpace::ClusteredLights);
                 AddRange(s3, nri::DescriptorType::CONSTANT_BUFFER, 0, 1, nri::StageBits::FRAGMENT_SHADER);
-                AddRange(s3, nri::DescriptorType::STRUCTURED_BUFFER, 0, 3, nri::StageBits::FRAGMENT_SHADER);
+                AddRange(s3, nri::DescriptorType::STRUCTURED_BUFFER, 1, 4, nri::StageBits::FRAGMENT_SHADER);
                 auto& s4 = AddSet(layout, ShaderRegisterSpace::SecondaryGIAndProbes);
                 AddRange(s4, nri::DescriptorType::TEXTURE, 0, 8, nri::StageBits::FRAGMENT_SHADER);
                 auto& s5 = AddSet(layout, ShaderRegisterSpace::VolumetricFroxelFog);
@@ -175,7 +175,7 @@ namespace Axle {
                 AddRange(s2, nri::DescriptorType::SAMPLER, 0, 2, nri::StageBits::COMPUTE_SHADER);
                 auto& s3 = AddSet(layout, ShaderRegisterSpace::ClusteredLights);
                 AddRange(s3, nri::DescriptorType::CONSTANT_BUFFER, 0, 1, nri::StageBits::COMPUTE_SHADER);
-                AddRange(s3, nri::DescriptorType::STRUCTURED_BUFFER, 0, 3, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s3, nri::DescriptorType::STRUCTURED_BUFFER, 1, 4, nri::StageBits::COMPUTE_SHADER);
                 auto& s4 = AddSet(layout, ShaderRegisterSpace::SecondaryGIAndProbes);
                 AddRange(s4, nri::DescriptorType::TEXTURE, 0, 8, nri::StageBits::COMPUTE_SHADER);
                 auto& s5 = AddSet(layout, ShaderRegisterSpace::VolumetricFroxelFog);

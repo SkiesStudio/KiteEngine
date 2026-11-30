@@ -1,5 +1,6 @@
 #include "RHISceneRendererPasses.hpp"
 #include "Passes/CaptureCoordinator.hpp"
+#include "Passes/ClusterLightCullPass.hpp"
 #include "Passes/DDGIPass.hpp"
 #include "Passes/EnvironmentCoordinator.hpp"
 #include "Passes/ForwardOpaquePass.hpp"
@@ -1284,6 +1285,70 @@ namespace Axle {
             m_ForwardOpaquePass->UpdateActiveSkinningPalette(m_SkinningPalettePool.GetActivePaletteSRV());
         }
 
+        struct ClusterCullScopeGuard {
+            ClusterLightCuller* Culler = nullptr;
+            bool Prepared = false;
+            bool Stamped = false;
+            ~ClusterCullScopeGuard() {
+                if (Culler && Prepared && !Stamped) {
+                    Culler->StampCompletion({});
+                }
+            }
+        } clusterCullGuard{ m_ClusterLightCuller.get(), false, false };
+
+        bool useClusteredLighting = settings.EnableClusteredLighting &&
+                                    capabilities.Compute &&
+                                    m_ClusterLightCuller &&
+                                    m_ClusterLightCuller->IsValid() &&
+                                    m_ClusterLightCullPass != nullptr;
+        if (useClusteredLighting) {
+            const uint32_t clusterW = viewportPixelRect.Width > 0u ? viewportPixelRect.Width : width;
+            const uint32_t clusterH = viewportPixelRect.Height > 0u ? viewportPixelRect.Height : height;
+            if (m_ClusterLightCuller->PrepareFromWorld(
+                    world,
+                    camera.GetViewMatrix(),
+                    projZO,
+                    clusterW,
+                    clusterH,
+                    camera.GetNearClip(),
+                    camera.GetFarClip(),
+                    true,
+                    static_cast<float>(viewportPixelRect.X),
+                    static_cast<float>(viewportPixelRect.Y))) {
+                clusterCullGuard.Prepared = true;
+            } else {
+                useClusteredLighting = false;
+                if (!m_ClusterLightCuller->GetDiagnostic().empty()) {
+                    viewCtx.Diagnostics().AddFallback(m_ClusterLightCuller->GetDiagnostic());
+                } else {
+                    viewCtx.Diagnostics().AddFallback("CLUSTER_LIGHT_CULLER_PREPARE: falling back to disabled cluster buffers");
+                }
+            }
+        }
+        fs.ClusterCuller = (m_ClusterLightCuller && m_ClusterLightCuller->IsValid()) ? m_ClusterLightCuller.get() : nullptr;
+        fs.UseClusteredLighting = useClusteredLighting;
+        if (fs.ClusterCuller) {
+            fs.ClusterHeaderSRV = useClusteredLighting ? fs.ClusterCuller->GetActiveHeaderSRV() : fs.ClusterCuller->GetDisabledHeaderSRV();
+            fs.ClusterGridSRV = useClusteredLighting ? fs.ClusterCuller->GetActiveGridSRV() : fs.ClusterCuller->GetDisabledGridSRV();
+            fs.ClusterIndicesSRV = useClusteredLighting ? fs.ClusterCuller->GetActiveIndicesSRV() : fs.ClusterCuller->GetDisabledIndicesSRV();
+            fs.ClusterLightsSRV = useClusteredLighting ? fs.ClusterCuller->GetActiveLightsSRV() : fs.ClusterCuller->GetDisabledLightsSRV();
+            if (!m_ForwardOpaquePass->UpdateActiveClusteredLights(
+                    fs.ClusterHeaderSRV, fs.ClusterGridSRV, fs.ClusterIndicesSRV, fs.ClusterLightsSRV)) {
+                useClusteredLighting = false;
+                fs.UseClusteredLighting = false;
+                clusterCullGuard.Prepared = false;
+                fs.ClusterCuller->StampCompletion({});
+                fs.ClusterHeaderSRV = fs.ClusterCuller->GetDisabledHeaderSRV();
+                fs.ClusterGridSRV = fs.ClusterCuller->GetDisabledGridSRV();
+                fs.ClusterIndicesSRV = fs.ClusterCuller->GetDisabledIndicesSRV();
+                fs.ClusterLightsSRV = fs.ClusterCuller->GetDisabledLightsSRV();
+                fs.ActiveClusteredLightSet = m_ForwardOpaquePass->GetClusteredLightFallbackDescriptorSet();
+            } else {
+                fs.ActiveClusteredLightSet = m_ForwardOpaquePass->GetClusteredLightDescriptorSet();
+            }
+            fs.ClusteredLightFallbackSet = m_ForwardOpaquePass->GetClusteredLightFallbackDescriptorSet();
+        }
+
         m_PassScheduler.Clear();
         struct SchedulerScopeGuard {
             RenderPassScheduler& Scheduler;
@@ -1331,6 +1396,14 @@ namespace Axle {
             &reflectionFrame, &m_LastLightingFrame, &m_LastReflectionFrame,
             EffectiveReflectionCaptureSource(world)
         });
+
+        if (m_ClusterLightCullPass) {
+            m_ClusterLightCullPass->SetFrameInputs({
+                useClusteredLighting,
+                m_ClusterLightCuller.get(),
+                &fs.DispatchCount
+            });
+        }
 
         m_GeometrySurfacePass->SurfaceNormalStage().SetFrameInputs({
             Passes::GeometrySurfaceMode::SurfaceNormals, useSurfaceNormal, normalPassName,
@@ -1552,6 +1625,9 @@ namespace Axle {
             m_PassScheduler.AddBorrowed(*m_VFXViewPreparePass);
         }
         m_PassScheduler.AddBorrowed(m_ForwardOpaquePass->LightingAndShadowsStage());
+        if (m_ClusterLightCullPass) {
+            m_PassScheduler.AddBorrowed(*m_ClusterLightCullPass);
+        }
         if (useGTAO) {
             m_PassScheduler.AddBorrowed(m_GeometrySurfacePass->SurfaceNormalStage());
         }
@@ -1667,6 +1743,10 @@ namespace Axle {
         }
         m_EnvironmentCoordinator->StampCompletion(frameCompletion);
         m_ForwardOpaquePass->MarkFrameSubmitted(frameCompletion);
+        if (clusterCullGuard.Prepared && m_ClusterLightCuller) {
+            m_ClusterLightCuller->StampCompletion(frameCompletion);
+            clusterCullGuard.Stamped = true;
+        }
         if (m_VFXSimulationPass) m_VFXSimulationPass->StampCompletion(frameCompletion);
         if (m_VFXViewPreparePass) m_VFXViewPreparePass->StampCompletion(frameCompletion);
         if (m_VFXTranslucentPass) m_VFXTranslucentPass->StampCompletion(frameCompletion);

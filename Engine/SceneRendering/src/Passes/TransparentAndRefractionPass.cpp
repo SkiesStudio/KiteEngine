@@ -204,7 +204,8 @@ namespace Axle::Passes {
                 b.ForwardPass->GetForwardOcclusionDescriptorSet(),
                 activeFogSet,
                 fs.Skinning.ForwardSkinningSet,
-                fs.Skinning.DrawConstantsCBV};
+                fs.Skinning.DrawConstantsCBV,
+                fs.ActiveClusteredLightSet ? fs.ActiveClusteredLightSet : b.ForwardPass->GetClusteredLightFallbackDescriptorSet()};
 
             uint32_t localDraws = 0, localEntities = 0;
             uint64_t localBytes = 0;

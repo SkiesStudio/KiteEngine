@@ -172,7 +172,11 @@ namespace Axle::Passes {
         nri::DescriptorSet* GetDDGICaptureOcclusionSet() const { return m_Slots[m_ActiveSlot].DDGICaptureOcclusionSet; }
         nri::DescriptorSet* GetForwardFogFallbackDescriptorSet() const { return m_Slots[m_ActiveSlot].ForwardFogFallbackDescriptorSet; }
         nri::DescriptorSet* GetSkinningPaletteDescriptorSet() const { return m_Slots[m_ActiveSlot].SkinningPaletteDescriptorSet; }
+        nri::DescriptorSet* GetClusteredLightDescriptorSet() const { return m_Slots[m_ActiveSlot].ClusteredLightDescriptorSet; }
+        nri::DescriptorSet* GetClusteredLightFallbackDescriptorSet() const { return m_Slots[m_ActiveSlot].ClusteredLightFallbackDescriptorSet; }
         bool UpdateActiveSkinningPalette(nri::Descriptor* paletteSRV);
+        bool SetClusteredLightFallbackSRVs(nri::Descriptor* hdr, nri::Descriptor* grid, nri::Descriptor* indices, nri::Descriptor* lights);
+        bool UpdateActiveClusteredLights(nri::Descriptor* hdr, nri::Descriptor* grid, nri::Descriptor* indices, nri::Descriptor* lights);
         std::vector<nri::DescriptorSet*>& GetForwardFogSets() { return m_Slots[m_ActiveSlot].ForwardFogSets; }
         const RHI::RHIBuffer& GetDisabledFogConstantBuffer() const { return m_DisabledFogConstantBuffer; }
         RHI::RHIBuffer& GetDisabledFogConstantBuffer() { return m_DisabledFogConstantBuffer; }
@@ -202,13 +206,18 @@ namespace Axle::Passes {
             nri::DescriptorSet* DDGICaptureOcclusionSet = nullptr;
             nri::DescriptorSet* ForwardFogFallbackDescriptorSet = nullptr;
             nri::DescriptorSet* SkinningPaletteDescriptorSet = nullptr;
+            nri::DescriptorSet* ClusteredLightDescriptorSet = nullptr;
+            nri::DescriptorSet* ClusteredLightFallbackDescriptorSet = nullptr;
             std::vector<nri::DescriptorSet*> ForwardFogSets;
             RHI::RHIResourceHandle BoundLocalAtlas{};
             RHI::RHIResourceHandle BoundCascadeAtlas{};
             RHI::RHIResourceHandle BoundSkinningPaletteSRV{};
             std::array<RHI::RHIResourceHandle, 3> BoundIBL{};
+            std::array<RHI::RHIResourceHandle, 4> BoundClusterLightSRVs{};
             RHI::RHICompletionToken LastUsedToken{};
         };
+
+        std::array<nri::Descriptor*, 4> m_ClusterFallbackSRVs{};
 
         bool InitFrameSlot(ForwardFrameSlot& slot, size_t slotIndex);
         static bool IsSlotBusy(RHI::RHIDevice& device, const ForwardFrameSlot& slot);

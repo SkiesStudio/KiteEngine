@@ -15,7 +15,8 @@ set(native_reflection_common "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/Refle
 set(native_ddgi_common "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/DDGICommon.hlsli")
 set(native_skinning_common "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/SkinningCommon.hlsli")
 set(native_lod_dither_common "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/LODDitherCommon.hlsli")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${native_occlusion}" "${native_froxel_fog}" "${native_reflection_common}" "${native_ddgi_common}" "${native_surface_lighting}" "${native_skinning_common}" "${native_lod_dither_common}")
+set(native_clustered_lighting_common "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/ClusteredLightingCommon.hlsli")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${native_occlusion}" "${native_froxel_fog}" "${native_reflection_common}" "${native_ddgi_common}" "${native_surface_lighting}" "${native_skinning_common}" "${native_lod_dither_common}" "${native_clustered_lighting_common}")
 file(READ "${native_occlusion}" AXLE_NATIVE_OCCLUSION)
 file(READ "${native_froxel_fog}" AXLE_NATIVE_FROXEL)
 file(READ "${native_reflection_common}" AXLE_NATIVE_REFLECTION)
@@ -23,6 +24,7 @@ file(READ "${native_ddgi_common}" AXLE_NATIVE_DDGI)
 file(READ "${native_surface_lighting}" AXLE_NATIVE_SURFACE_LIGHTING)
 file(READ "${native_skinning_common}" AXLE_NATIVE_SKINNING_COMMON)
 file(READ "${native_lod_dither_common}" AXLE_NATIVE_LOD_DITHER_COMMON)
+file(READ "${native_clustered_lighting_common}" AXLE_NATIVE_CLUSTERED_LIGHTING_COMMON)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${native_forward_source}" "${native_forward_common}" "${native_local_shadow}" "${native_procedural_checker}")
 file(READ "${native_forward_source}" AXLE_NATIVE_FORWARD)
 file(READ "${native_local_shadow}" AXLE_NATIVE_LOCAL_SHADOW)
@@ -30,6 +32,7 @@ file(READ "${native_forward_common}" AXLE_NATIVE_FORWARD_COMMON)
 file(READ "${native_procedural_checker}" AXLE_NATIVE_PROCEDURAL_CHECKER)
 
 string(REPLACE "#include \"LODDitherCommon.hlsli\"" "${AXLE_NATIVE_LOD_DITHER_COMMON}" AXLE_NATIVE_FORWARD "${AXLE_NATIVE_FORWARD}")
+string(REPLACE "#include \"ClusteredLightingCommon.hlsli\"" "${AXLE_NATIVE_CLUSTERED_LIGHTING_COMMON}" AXLE_NATIVE_FORWARD "${AXLE_NATIVE_FORWARD}")
 string(REPLACE "#include \"SkinningCommon.hlsli\"" "${AXLE_NATIVE_SKINNING_COMMON}" AXLE_NATIVE_FORWARD "${AXLE_NATIVE_FORWARD}")
 string(REPLACE "#include \"SurfaceLightingCommon.hlsli\"" "${AXLE_NATIVE_SURFACE_LIGHTING}" AXLE_NATIVE_FORWARD "${AXLE_NATIVE_FORWARD}")
 string(REPLACE "#include \"PBRCommon.hlsli\"" "${AXLE_NATIVE_FORWARD_COMMON}" AXLE_NATIVE_FORWARD "${AXLE_NATIVE_FORWARD}")
@@ -71,6 +74,12 @@ file(READ "${gpu_cluster_cull_source}" AXLE_GPU_CLUSTER_CULL)
 string(REPLACE "#include \"GPUInstanceCommon.hlsli\"" "${AXLE_GPU_INSTANCE_COMMON}" AXLE_GPU_CLUSTER_CULL "${AXLE_GPU_CLUSTER_CULL}")
 string(REPLACE "\n" "\n)AXLECLUSTERCULL\"\nR\"AXLECLUSTERCULL(" AXLE_GPU_CLUSTER_CULL "${AXLE_GPU_CLUSTER_CULL}")
 configure_file(src/GPUClusterCullSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/GPUClusterCullSource.hpp" @ONLY)
+
+set(cluster_light_cull_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/ClusterLightCull.hlsl")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${cluster_light_cull_source}")
+file(READ "${cluster_light_cull_source}" AXLE_CLUSTER_LIGHT_CULL_SOURCE)
+string(REPLACE "\n" "\n)AXLE_CL_HLSL\"\nR\"AXLE_CL_HLSL(" AXLE_CLUSTER_LIGHT_CULL_SOURCE "${AXLE_CLUSTER_LIGHT_CULL_SOURCE}")
+configure_file(src/ClusterLightCullSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/ClusterLightCullSource.hpp" @ONLY)
 
 set(gpu_indirect_draw_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/GPUArenaIndirectDraw.hlsl")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${gpu_indirect_draw_source}" "${gpu_instance_common}")
@@ -133,6 +142,7 @@ add_library(AxleSceneRendering STATIC
     src/GPUInstanceStream.cpp
     src/GPUIndirectCuller.cpp
     src/GPUClusterCuller.cpp
+    src/ClusterLightCuller.cpp
     src/VFXMaterialBinding.cpp
     src/VFXRenderPlanner.cpp
     src/VFXCompileQueue.cpp

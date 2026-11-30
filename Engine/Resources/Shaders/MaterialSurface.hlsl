@@ -91,6 +91,7 @@ cbuffer EngineRefraction : register(b9, space0) {
 
 #define AXLE_HAS_REFRACTION_RESOURCES 1
 #define AXLE_FOG_SAMPLER u_EnvironmentSampler
+#include "ClusteredLightingCommon.hlsli"
 #include "SurfaceLightingCommon.hlsli"
 
 // Per-invocation surface context populated before AxleEvaluateMaterial(float2)

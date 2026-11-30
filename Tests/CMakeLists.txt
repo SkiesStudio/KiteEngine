@@ -2117,6 +2117,26 @@ foreach(backend dx12 vulkan)
     set_tests_properties(ClusterConeAndHiZ_${backend} PROPERTIES LABELS "renderer;gpu;m23;${backend}" RUN_SERIAL TRUE TIMEOUT 120)
 endforeach()
 
+add_executable(AxleClusteredForwardPlusTests EXCLUDE_FROM_ALL src/Test_ClusteredForwardPlus.cpp)
+target_link_libraries(AxleClusteredForwardPlusTests PRIVATE
+    Axle::SceneRendering Axle::Scene Axle::MaterialGraphCompiler Axle::Renderer Axle::RHI Axle::Core)
+target_compile_definitions(AxleClusteredForwardPlusTests PRIVATE AXLE_SHADER_DIR="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders")
+if(WIN32)
+    add_custom_command(TARGET AxleClusteredForwardPlusTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleClusteredForwardPlusTests>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleClusteredForwardPlusTests>/dxil.dll")
+endif()
+if(MSVC)
+    target_compile_options(AxleClusteredForwardPlusTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleClusteredForwardPlusTests)
+add_test(NAME ClusteredForwardPlusCPU COMMAND $<TARGET_FILE:AxleClusteredForwardPlusTests> cpu)
+set_tests_properties(ClusteredForwardPlusCPU PROPERTIES LABELS "renderer;cpu;m23" TIMEOUT 60)
+foreach(backend dx12 vulkan)
+    add_test(NAME ClusteredForwardPlus_${backend} COMMAND $<TARGET_FILE:AxleClusteredForwardPlusTests> ${backend})
+    set_tests_properties(ClusteredForwardPlus_${backend} PROPERTIES LABELS "renderer;gpu;m23;${backend}" RUN_SERIAL TRUE TIMEOUT 180)
+endforeach()
+
 list(REMOVE_DUPLICATES AXLE_TEST_TARGETS)
 add_custom_target(AxleAllTests DEPENDS ${AXLE_TEST_TARGETS} AxleRHIFoundationTests AxleRHIResourceTests AxleRHIResourceViewTests AxleRHIErrorTests AxleRHIIndirectTests AxleRenderServiceTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleArchitectureStressTests)
 

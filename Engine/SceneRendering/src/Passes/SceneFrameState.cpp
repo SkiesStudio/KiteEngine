@@ -2,6 +2,7 @@
 #include "EnvironmentCoordinator.hpp"
 #include "ForwardOpaquePass.hpp"
 #include "SkyboxAndResolvePass.hpp"
+#include <Axle/ClusterLightCuller.hpp>
 #include <Axle/RenderContracts.hpp>
 #include <Axle/ViewContext.hpp>
 #include <algorithm>
@@ -78,6 +79,10 @@ namespace Axle::Passes {
         ctx.LocalShadowSRV = ShadowsPass->GetLocalShadows().GetSRV();
         ctx.SkinningPaletteSRV = Skinning.PaletteSRV;
         ctx.SkinDrawConstantsCBV = Skinning.DrawConstantsCBV;
+        ctx.ClusterHeaderSRV = ClusterHeaderSRV;
+        ctx.ClusterGridSRV = ClusterGridSRV;
+        ctx.ClusterIndicesSRV = ClusterIndicesSRV;
+        ctx.ClusterLightsSRV = ClusterLightsSRV;
         ctx.Width = Width;
         ctx.Height = Height;
         return ctx;
@@ -152,6 +157,11 @@ namespace Axle::Passes {
         }
         if (Skinning.ForwardSkinningSet && !graph.DeclareRead(passName, Skinning.ForwardSkinningSet)) return false;
         if (Skinning.DrawConstantsCBV && !graph.DeclareRead(passName, Skinning.DrawConstantsCBV)) return false;
+        nri::DescriptorSet* clusterSet = ActiveClusteredLightSet
+            ? ActiveClusteredLightSet
+            : ForwardPass->GetClusteredLightFallbackDescriptorSet();
+        if (clusterSet && !graph.DeclareRead(passName, clusterSet)) return false;
+        if (ClusterCuller && !ClusterCuller->DeclareConsumerReads(graph, passName, UseClusteredLighting)) return false;
         const auto& activeProbes = EnvCoordinator->GetActiveProbePrefilters();
         for (uint32_t slot = 0; slot < MaxActiveReflectionProbes; ++slot) {
             const auto& probeTex = activeProbes[slot];
@@ -214,7 +224,8 @@ namespace Axle::Passes {
             SkyboxPass->GetSkyboxDescriptorSet(),
             ForwardPass->GetDefaultInstanceBuffer().GetCBV(),
             Skinning.ForwardSkinningSet,
-            Skinning.DrawConstantsCBV};
+            Skinning.DrawConstantsCBV,
+            ClusteredLightFallbackSet ? ClusteredLightFallbackSet : ForwardPass->GetClusteredLightFallbackDescriptorSet()};
 
         if (!ddgiPass.BuildPlan(*ViewCtx, *World, filteredPrev, DDGIHash, CurrentGIFrame, SceneConstants,
                                 hasSkyDraw ? &skyboxBase : nullptr, hasSkyDraw, ViewTargets.get(),
@@ -241,7 +252,12 @@ namespace Axle::Passes {
             SkyboxPass->GetSkyboxDescriptorSet(),
             ForwardPass->GetDefaultInstanceBuffer().GetCBV(),
             Skinning.ForwardSkinningSet,
-            Skinning.DrawConstantsCBV};
+            Skinning.DrawConstantsCBV,
+            ClusteredLightFallbackSet ? ClusteredLightFallbackSet : ForwardPass->GetClusteredLightFallbackDescriptorSet()};
+
+        if (ClusterCuller && !ClusterCuller->DeclareConsumerReads(graph, "DDGICapture", false)) {
+            return false;
+        }
 
         if (LastGIFrame) {
             LastGIFrame->IrradianceAvailable = true;

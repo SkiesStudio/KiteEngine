@@ -68,6 +68,7 @@ namespace Axle {
         class ShadowPass;
         class SceneDrawListBuilder;
         class GeometrySurfacePass;
+        class ClusterLightCullPass;
         class VFXSimulationPass;
         class VFXViewPreparePass;
         class VFXTranslucentPass;
@@ -87,6 +88,7 @@ namespace Axle {
     class RHIObjectPicker;
     class UnifiedGeometryArena;
     class GPUInstanceStream;
+    class ClusterLightCuller;
     struct VFXReadyGeneration;
 
     struct DynamicReflectionProbeGeneration {
@@ -363,6 +365,7 @@ namespace Axle {
         // Procedural Atmospheric Skybox pass configuration
         void SetSkyboxParameters(const SkyboxComponent& skybox);
         const SkyboxComponent& GetSkyboxParameters() const;
+        const ClusterLightCuller* GetClusterLightCuller() const { return m_ClusterLightCuller.get(); }
         SkyboxComponent& GetSkyboxParameters();
         nri::Pipeline* GetSkyboxPipeline() const;
         nri::Pipeline* GetHDRSkyboxPipeline() const;
@@ -557,6 +560,8 @@ namespace Axle {
         std::unique_ptr<Passes::ShadowPass> m_ShadowPass;
         std::unique_ptr<Passes::SceneDrawListBuilder> m_DrawListBuilder;
         std::unique_ptr<Passes::GeometrySurfacePass> m_GeometrySurfacePass;
+        std::unique_ptr<Passes::ClusterLightCullPass> m_ClusterLightCullPass;
+        std::unique_ptr<ClusterLightCuller> m_ClusterLightCuller;
         RHI::RHISkinningPalettePool m_SkinningPalettePool;
 
         struct GPUTimestampSlot {

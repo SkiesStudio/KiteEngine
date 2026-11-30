@@ -1,0 +1,139 @@
+#pragma once
+
+#include <Axle/ClusteredLightData.hpp>
+#include <Axle/RenderGraph.hpp>
+#include <Axle/RenderWorld.hpp>
+#include <Axle/RHI/RHIBuffer.hpp>
+#include <Axle/RHI/RHICommandBuffer.hpp>
+#include <Axle/RHI/RHIDescriptorRing.hpp>
+#include <Axle/RHI/RHIPipeline.hpp>
+#include <glm/glm.hpp>
+
+#include <cstdint>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace Axle {
+
+    struct ClusterLightCullerDesc {
+        uint32_t TileSizePx = kClusterTileSizePx;
+        uint32_t DepthSlices = kClusterDepthSlices;
+        uint32_t MaxLights = kClusterMaxLights;
+        uint32_t MaxLightsPerCluster = kClusterDefaultMaxLightsPerCluster;
+        uint32_t MaxTotalIndices = kClusterDefaultMaxTotalIndices;
+        uint32_t SlotCount = 3u;
+        std::string DebugName = "ClusterLightCuller";
+    };
+
+    /**
+     * @brief Builds the view-frustum 3D cluster grid and runs deterministic GPU light culling
+     *        in space3 (C23-13.1, C23-14.1, C23-14.2) for both Forward+ and Visibility Resolve.
+     */
+    class ClusterLightCuller {
+    public:
+        ClusterLightCuller() = default;
+        ~ClusterLightCuller() { Shutdown(); }
+
+        ClusterLightCuller(const ClusterLightCuller&) = delete;
+        ClusterLightCuller& operator=(const ClusterLightCuller&) = delete;
+
+        bool Init(const ClusterLightCullerDesc& desc = {});
+        void Shutdown();
+
+        bool IsValid() const { return m_Initialized; }
+        bool HasPreparedFrame() const { return m_Prepared; }
+        const std::string& GetDiagnostic() const { return m_Diagnostic; }
+
+        bool PrepareFromWorld(const RenderWorld& world,
+                              const glm::mat4& viewMatrix,
+                              const glm::mat4& projMatrixZO,
+                              uint32_t width,
+                              uint32_t height,
+                              float nearClip,
+                              float farClip,
+                              bool enabled,
+                              float viewportOriginX = 0.0f,
+                              float viewportOriginY = 0.0f,
+                              std::optional<uint32_t> overrideMaxPerCluster = std::nullopt,
+                              std::optional<uint32_t> overrideMaxTotalIndices = std::nullopt);
+
+        bool PrepareFromLights(const ClusterLightHeader& header,
+                               std::span<const ClusteredLightRecord> lights);
+
+        bool DeclareCullPass(RenderGraph& graph, std::string_view passName = "ClusterLightCull") const;
+        bool DeclareConsumerReads(RenderGraph& graph, std::string_view passName, bool activeClustered = true) const;
+        bool RecordCull(RHI::RHICommandBuffer& commands);
+
+        void StampCompletion(RHI::RHICompletionToken token);
+
+        nri::Descriptor* GetActiveHeaderSRV() const;
+        nri::Descriptor* GetActiveGridSRV() const;
+        nri::Descriptor* GetActiveIndicesSRV() const;
+        nri::Descriptor* GetActiveLightsSRV() const;
+
+        nri::Descriptor* GetDisabledHeaderSRV() const { return m_DisabledHeaderBuffer.GetSRV(); }
+        nri::Descriptor* GetDisabledGridSRV() const { return m_DisabledGridBuffer.GetSRV(); }
+        nri::Descriptor* GetDisabledIndicesSRV() const { return m_DisabledIndicesBuffer.GetSRV(); }
+        nri::Descriptor* GetDisabledLightsSRV() const { return m_DisabledLightsBuffer.GetSRV(); }
+
+        const RHI::RHIBuffer* GetActiveGridBuffer() const;
+        const RHI::RHIBuffer* GetActiveIndicesBuffer() const;
+        const RHI::RHIBuffer* GetActiveTelemetryBuffer() const;
+
+        const ClusterLightHeader& GetLastHeader() const { return m_ActiveHeader; }
+        const std::vector<ClusteredLightRecord>& GetLastLights() const { return m_LastLights; }
+
+    private:
+        struct SlotScratch {
+            RHI::RHIBuffer HeaderBuffer;
+            RHI::RHIBuffer LightsBuffer;
+            RHI::RHIBuffer GridBuffer;
+            RHI::RHIBuffer IndicesBuffer;
+            RHI::RHIBuffer ScratchCountsBuffer;
+            RHI::RHIBuffer BlockSumsBuffer;
+            RHI::RHIBuffer TelemetryBuffer;
+            nri::DescriptorSet* Space2Set = nullptr;
+            uint32_t ClusterCapacity = 0u;
+            uint32_t IndexCapacity = 0u;
+            uint32_t LightCapacity = 0u;
+        };
+
+        struct PushConstants {
+            uint32_t TotalClusters = 0u;
+            uint32_t BlockCount = 0u;
+            uint32_t ModeFlags = 0u;
+            uint32_t Pad = 0u;
+        };
+        static_assert(sizeof(PushConstants) == 16, "ClusterLightCuller PushConstants must be 16 bytes");
+
+        bool EnsureSlotCapacity(size_t slotIdx, uint32_t clusterCount, uint32_t indexCount, uint32_t lightCount);
+
+        ClusterLightCullerDesc m_Desc{};
+        bool m_Initialized = false;
+        bool m_Prepared = false;
+        size_t m_ActiveSlot = 0u;
+        uint32_t m_GridGeneration = 0u;
+        uint32_t m_ActiveClusterCount = 0u;
+        uint32_t m_ActiveBlockCount = 0u;
+
+        RHI::RHIPipelineLayout m_ComputeLayout;
+        RHI::RHIResourceRef<nri::Pipeline> m_CountPSO;
+        RHI::RHIResourceRef<nri::Pipeline> m_ScanPSO;
+        RHI::RHIResourceRef<nri::Pipeline> m_WritePSO;
+        RHI::RHIDescriptorRing m_DescriptorRing;
+        std::vector<SlotScratch> m_SlotScratch;
+
+        // Permanent zero-mode fallback buffers bound when clustered lighting is disabled or bypassed (e.g. DDGI capture).
+        RHI::RHIBuffer m_DisabledHeaderBuffer;
+        RHI::RHIBuffer m_DisabledGridBuffer;
+        RHI::RHIBuffer m_DisabledIndicesBuffer;
+        RHI::RHIBuffer m_DisabledLightsBuffer;
+
+        ClusterLightHeader m_ActiveHeader{};
+        std::vector<ClusteredLightRecord> m_LastLights;
+        std::string m_Diagnostic;
+    };
+
+} // namespace Axle
