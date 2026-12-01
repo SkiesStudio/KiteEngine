@@ -15,6 +15,7 @@
 
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <array>
 #include <memory>
 #include <span>
 #include <mutex>
@@ -42,6 +43,22 @@ namespace Kite {
         f32 PenetrationSlop = 0.02f;
         bool AllowSleepingByDefault = true;
         bool DeterministicSimulation = false;
+    };
+
+    struct PhysicsStepTelemetry {
+        static constexpr u32 ErrorNone = 0;
+        static constexpr u32 ErrorManifoldCacheFull = 1u << 0;
+        static constexpr u32 ErrorBodyPairCacheFull = 1u << 1;
+        static constexpr u32 ErrorContactConstraintsFull = 1u << 2;
+
+        u32 LastUpdateErrorFlags = ErrorNone;
+        u64 TotalSteps = 0;
+        u64 ManifoldCacheFullCount = 0;
+        u64 BodyPairCacheFullCount = 0;
+        u64 ContactConstraintsFullCount = 0;
+        f32 LastStepTimeMs = 0.0f;
+        u32 LastActiveBodies = 0;
+        u32 LastTotalBodies = 0;
     };
 
     struct RayCastHit {
@@ -210,9 +227,14 @@ namespace Kite {
                         BodyID ignoreBody = BodyID(),
                         std::span<const BodyID> additionalIgnoredBodies = {}) const;
 
-        // Scene statistics
+        // Scene statistics & step telemetry
         u32 GetNumBodies() const;
         u32 GetNumActiveBodies() const;
+        const PhysicsStepTelemetry& GetLastStepTelemetry() const { return m_StepTelemetry; }
+        void ResetStepTelemetry() {
+            m_StepTelemetry = {};
+            m_LastErrorLogStep.fill(0);
+        }
 
         // Raw Jolt accessors
         JPH::PhysicsSystem& GetSystem() { return m_PhysicsSystem; }
@@ -264,7 +286,7 @@ namespace Kite {
         PhysicsSettings m_Settings;
 
         // Jolt physics memory & unified job system
-        std::unique_ptr<JPH::TempAllocatorImpl> m_TempAllocator;
+        std::unique_ptr<JPH::TempAllocatorImplWithMallocFallback> m_TempAllocator;
         std::unique_ptr<JobSystemEnkiTS> m_JobSystem;
 
         // Broadphase and collision filters
@@ -280,6 +302,8 @@ namespace Kite {
         mutable JPH::BodyIDVector m_ActiveBodyIDs;
         mutable std::mutex m_ImpulseMutex;
         std::vector<PendingImpulse> m_PendingImpulses;
+        PhysicsStepTelemetry m_StepTelemetry{};
+        std::array<u64, 3> m_LastErrorLogStep{};
     };
 
 }

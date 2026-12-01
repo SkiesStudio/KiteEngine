@@ -20,6 +20,7 @@
 
 #include <thread>
 #include <algorithm>
+#include <chrono>
 #include <exception>
 #include <cmath>
 
@@ -33,9 +34,12 @@ namespace Kite {
             PhysicsEngine::Init();
         }
 
-        // 1. Allocate temporary buffer for physics updates
+        // 1. Allocate temporary buffer for physics updates with safe malloc fallback on overflow
+        const size_t initialTempBytes = (settings.TempAllocatorSizeMB > 0)
+            ? static_cast<size_t>(settings.TempAllocatorSizeMB) * 1024ull * 1024ull
+            : 1024ull;
         m_TempAllocator =
-            std::make_unique<JPH::TempAllocatorImpl>(settings.TempAllocatorSizeMB * 1024 * 1024);
+            std::make_unique<JPH::TempAllocatorImplWithMallocFallback>(static_cast<JPH::uint>(initialTempBytes));
 
         // 2. Initialize multithreaded job system bridged to Kite::JobSystem (enkiTS)
         m_JobSystem = std::make_unique<JobSystemEnkiTS>(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers);
@@ -107,7 +111,49 @@ namespace Kite {
         ApplyQueuedImpulses();
 
         // Jolt physics simulation update
-        m_PhysicsSystem.Update(dt, effectiveCollisionSteps, m_TempAllocator.get(), m_JobSystem.get());
+        const auto stepStart = std::chrono::steady_clock::now();
+        const JPH::EPhysicsUpdateError updateErr =
+            m_PhysicsSystem.Update(dt, effectiveCollisionSteps, m_TempAllocator.get(), m_JobSystem.get());
+        const auto stepEnd = std::chrono::steady_clock::now();
+
+        ++m_StepTelemetry.TotalSteps;
+        m_StepTelemetry.LastStepTimeMs = std::chrono::duration<f32, std::milli>(stepEnd - stepStart).count();
+        m_StepTelemetry.LastActiveBodies = GetNumActiveBodies();
+        m_StepTelemetry.LastTotalBodies = GetNumBodies();
+        m_StepTelemetry.LastUpdateErrorFlags = static_cast<u32>(updateErr);
+
+        if (updateErr != JPH::EPhysicsUpdateError::None) {
+            constexpr u64 kWarningThrottleSteps = 120;
+            const u64 stepIdx = m_StepTelemetry.TotalSteps;
+            auto shouldLog = [&](size_t slot) {
+                if (m_LastErrorLogStep[slot] == 0 || (stepIdx - m_LastErrorLogStep[slot]) >= kWarningThrottleSteps) {
+                    m_LastErrorLogStep[slot] = stepIdx;
+                    return true;
+                }
+                return false;
+            };
+            if ((updateErr & JPH::EPhysicsUpdateError::ManifoldCacheFull) != JPH::EPhysicsUpdateError::None) {
+                ++m_StepTelemetry.ManifoldCacheFullCount;
+                if (shouldLog(0)) {
+                    KITE_CORE_WARN("PhysicsScene::Step [step={0}]: ManifoldCacheFull (increase MaxContactConstraints, currently {1})",
+                                   stepIdx, m_Settings.MaxContactConstraints);
+                }
+            }
+            if ((updateErr & JPH::EPhysicsUpdateError::BodyPairCacheFull) != JPH::EPhysicsUpdateError::None) {
+                ++m_StepTelemetry.BodyPairCacheFullCount;
+                if (shouldLog(1)) {
+                    KITE_CORE_WARN("PhysicsScene::Step [step={0}]: BodyPairCacheFull (increase MaxBodyPairs, currently {1})",
+                                   stepIdx, m_Settings.MaxBodyPairs);
+                }
+            }
+            if ((updateErr & JPH::EPhysicsUpdateError::ContactConstraintsFull) != JPH::EPhysicsUpdateError::None) {
+                ++m_StepTelemetry.ContactConstraintsFullCount;
+                if (shouldLog(2)) {
+                    KITE_CORE_WARN("PhysicsScene::Step [step={0}]: ContactConstraintsFull (increase MaxContactConstraints, currently {1})",
+                                   stepIdx, m_Settings.MaxContactConstraints);
+                }
+            }
+        }
     }
 
     void PhysicsScene::DrawDebug(JPH::DebugRenderer &renderer, const PhysicsDrawSettings &settings) {

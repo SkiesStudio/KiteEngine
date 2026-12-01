@@ -719,6 +719,84 @@ namespace {
         std::cout << "[PASS] TestProjectPhysicsSettingsRoundTripAnd120HzParity" << std::endl;
     }
 
+    void TestUndersizedPoolsAndTempAllocatorFallback() {
+        using namespace Kite;
+        std::cout << "[RUN] TestUndersizedPoolsAndTempAllocatorFallback..." << std::endl;
+
+        // 1. Force undersized MaxBodyPairs = 4 and MaxContactConstraints = 8; must record LastUpdateErrorFlags without crashing.
+        {
+            PhysicsSettings smallPools;
+            smallPools.MaxBodies = 64;
+            smallPools.MaxBodyPairs = 4;
+            smallPools.MaxContactConstraints = 8;
+            smallPools.TempAllocatorSizeMB = 4;
+            PhysicsScene physics(smallPools);
+
+            BoxBodyProps floorProps;
+            floorProps.Position = { 0.0f, -0.5f, 0.0f };
+            floorProps.HalfExtent = { 10.0f, 0.5f, 10.0f };
+            floorProps.IsDynamic = false;
+            physics.CreateBox(floorProps);
+
+            for (int i = 0; i < 16; ++i) {
+                SphereBodyProps sp;
+                sp.Position = { float(i % 4) * 0.4f, 0.25f + float(i / 4) * 0.4f, 0.0f };
+                sp.Radius = 0.5f;
+                sp.IsDynamic = true;
+                sp.Mass = 1.0f;
+                physics.CreateSphere(sp);
+            }
+            physics.OptimizeBroadPhase();
+
+            u32 seenErrors = 0;
+            for (int step = 0; step < 5; ++step) {
+                physics.Step(1.0f / 60.0f);
+                seenErrors |= physics.GetLastStepTelemetry().LastUpdateErrorFlags;
+            }
+            const auto& tel = physics.GetLastStepTelemetry();
+            PHYS_CHECK(tel.TotalSteps == 5);
+            PHYS_CHECK(seenErrors != PhysicsStepTelemetry::ErrorNone);
+            PHYS_CHECK((seenErrors & (PhysicsStepTelemetry::ErrorBodyPairCacheFull |
+                                      PhysicsStepTelemetry::ErrorContactConstraintsFull |
+                                      PhysicsStepTelemetry::ErrorManifoldCacheFull)) != 0);
+            PHYS_CHECK(tel.BodyPairCacheFullCount > 0 || tel.ContactConstraintsFullCount > 0 || tel.ManifoldCacheFullCount > 0);
+        }
+
+        // 2. Force TempAllocatorSizeMB = 0 (1 KB arena) with default MaxContactConstraints=10240 (~10 MB needed):
+        // TempAllocatorImplWithMallocFallback must serve the step via malloc fallback without aborting.
+        {
+            PhysicsSettings tinyTemp;
+            tinyTemp.TempAllocatorSizeMB = 0;
+            tinyTemp.MaxBodyPairs = 1024;
+            tinyTemp.MaxContactConstraints = 10240;
+            PhysicsScene physics(tinyTemp);
+
+            BoxBodyProps floorProps;
+            floorProps.Position = { 0.0f, -0.5f, 0.0f };
+            floorProps.HalfExtent = { 5.0f, 0.5f, 5.0f };
+            floorProps.IsDynamic = false;
+            physics.CreateBox(floorProps);
+
+            SphereBodyProps sp;
+            sp.Position = { 0.0f, 5.0f, 0.0f };
+            sp.Radius = 0.5f;
+            sp.IsDynamic = true;
+            sp.Mass = 1.0f;
+            const BodyID ball = physics.CreateSphere(sp);
+            physics.OptimizeBroadPhase();
+
+            for (int i = 0; i < 15; ++i) {
+                physics.Step(1.0f / 60.0f);
+            }
+            const auto& tel = physics.GetLastStepTelemetry();
+            PHYS_CHECK(tel.TotalSteps == 15);
+            PHYS_CHECK(tel.LastUpdateErrorFlags == PhysicsStepTelemetry::ErrorNone);
+            PHYS_CHECK(physics.GetBodyPosition(ball).y < 4.9f);
+        }
+
+        std::cout << "[PASS] TestUndersizedPoolsAndTempAllocatorFallback" << std::endl;
+    }
+
 } // namespace
 
 int main() {
@@ -731,6 +809,7 @@ int main() {
     TestRestoreBodiesWorldTransformChild();
     TestTeleportEntityParity();
     TestProjectPhysicsSettingsRoundTripAnd120HzParity();
+    TestUndersizedPoolsAndTempAllocatorFallback();
 
     Kite::PhysicsEngine::Shutdown();
     Kite::JobSystem::Shutdown();

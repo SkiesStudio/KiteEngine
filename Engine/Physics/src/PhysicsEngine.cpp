@@ -9,6 +9,7 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <string_view>
 
 namespace Kite {
 
@@ -26,6 +27,11 @@ namespace Kite {
 #ifdef JPH_ENABLE_ASSERTS
     // Jolt assert callback mapped to Kite::Log
     static bool JoltAssertFailedImpl(const char* inExpression, const char* inMessage, const char* inFile, JPH::uint inLine) {
+        if (inExpression && std::string_view(inExpression) == "errors == EPhysicsUpdateError::None") {
+            // PhysicsScene::Step captures the returned EPhysicsUpdateError flags into PhysicsStepTelemetry
+            // and emits throttled warnings without crashing or deadlocking Debug sessions.
+            return false;
+        }
         KITE_CORE_ERROR("[Jolt Assert] {0}:{1}: ({2}) {3}", inFile, inLine, inExpression, inMessage ? inMessage : "");
         return true; // Trigger breakpoint
     }
