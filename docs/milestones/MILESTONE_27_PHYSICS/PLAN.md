@@ -136,7 +136,7 @@ Milestone 27 turns KiteEngine's Physics stack into a **deterministic, header-iso
   - **Acceptance:** A one-way platform filter passes bodies moving upward and blocks bodies landing downward; `static_assert` verifies `KITE_SCRIPT_ABI_VERSION == 5` and vtable parity.
 
 ### Phase 56.2 — Header Isolation, Unified Factory & `PhysicsMaterial` (`Wave 2`)
-- [ ] **M27-C1.1 (`C27-08`) — Jolt-Free Public Handles & Boundary Enforcement:**
+- [x] **M27-C1.1 (`C27-08`) — Jolt-Free Public Handles & Boundary Enforcement:**
   - Create `Engine/Physics/include/Kite/PhysicsHandles.hpp` (zero Jolt/enkiTS/glm) and `Engine/Physics/include/Kite/PhysicsJoltInterop.hpp`.
   - Migrate [`PhysicsComponents.hpp`](../../../Engine/Scene/include/Kite/PhysicsComponents.hpp) to `PhysicsHandles.hpp`; remove all `JPH::` usage from `Engine/UI` (`EntityInspector.cpp`).
   - Update [`scripts/architecture_rules.json`](../../../scripts/architecture_rules.json) to forbid `Jolt/` includes in `UI`, `Scripts`, and `Runtime`.

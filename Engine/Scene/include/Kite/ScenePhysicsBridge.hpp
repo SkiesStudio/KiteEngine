@@ -48,10 +48,12 @@ namespace Kite {
         // Clean up entity physics body and spatial index on destruction
         static void TeardownEntityPhysics(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene);
 
-        // Find entity associated with a given Jolt BodyID
+        // Find entity associated with a given physics body handle / Jolt BodyID
+        static Entity FindEntityByBodyID(SceneData& scene, PhysicsBodyHandle handle);
         static Entity FindEntityByBodyID(SceneData& scene, BodyID bodyID);
 
         // Bind a body created by the bridge or an external scene loader.
+        static void SetRuntimeBody(SceneData& scene, entt::entity entityID, PhysicsBodyHandle handle);
         static void SetRuntimeBody(SceneData& scene, entt::entity entityID, BodyID bodyID);
 
         // Create, rebuild, or synchronize runtime body properties and transforms for an entity

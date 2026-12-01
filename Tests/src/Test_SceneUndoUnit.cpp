@@ -158,7 +158,7 @@ namespace {
         box.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(0.5f));
         box.AddComponent<RigidBody3D>().MotionType = BodyMotionType::Dynamic;
         ScenePhysicsBridge::CreateBodyForEntity(scene, static_cast<entt::entity>(box), physics.get());
-        const BodyID initialBody = box.GetComponent<RigidBody3D>().RuntimeBodyID;
+        const PhysicsBodyHandle initialBody = box.GetComponent<RigidBody3D>().RuntimeBodyID;
         SU_CHECK(!initialBody.IsInvalid() && physics->IsBodyValid(initialBody), "Initial Jolt body created");
 
         // Move entity & sync body

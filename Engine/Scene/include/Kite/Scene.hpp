@@ -101,6 +101,7 @@ namespace Kite {
         virtual void Clear() override;
 
         // Physics body query and restoration (Physics Bridge)
+        Entity FindEntityByBodyID(PhysicsBodyHandle handle);
         Entity FindEntityByBodyID(BodyID bodyID);
         void RestorePhysicsBodies(PhysicsScene* physicsScene);
         void SynchronizePhysicsTransforms(PhysicsScene* physicsScene);

@@ -1057,7 +1057,7 @@ namespace {
             assert(std::abs(velAfterTick2.x - velAfterTick1.x) < 0.25f);
 
             // Dead body impulse clearing.
-            const BodyID destroyedID = actorRb.RuntimeBodyID;
+            const PhysicsBodyHandle destroyedID = actorRb.RuntimeBodyID;
             assert(scene.QueuePhysicsLinearImpulse(actor, {5.0f, 0.0f, 0.0f}, false));
             assert(physics.GetPendingImpulseCount() == 1);
             physics.DestroyBody(destroyedID);

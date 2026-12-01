@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Kite/PhysicsScene.hpp>
+#include <Kite/PhysicsHandles.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
@@ -63,7 +63,7 @@ namespace Kite {
     };
 
     struct RigidBody3D {
-        BodyID RuntimeBodyID;
+        PhysicsBodyHandle RuntimeBodyID;
         BodyMotionType MotionType = BodyMotionType::Dynamic;
         bool IsDynamic = true;
         float Mass = 1.0f;
@@ -72,12 +72,12 @@ namespace Kite {
         float GravityFactor = 1.0f;
 
         RigidBody3D() = default;
-        RigidBody3D(BodyID bodyId, bool isDynamic = true)
+        RigidBody3D(PhysicsBodyHandle bodyId, bool isDynamic = true)
             : RuntimeBodyID(bodyId), IsDynamic(isDynamic), MotionType(isDynamic ? BodyMotionType::Dynamic : BodyMotionType::Static) {}
-        RigidBody3D(BodyID bodyId, BodyMotionType motionType)
+        RigidBody3D(PhysicsBodyHandle bodyId, BodyMotionType motionType)
             : RuntimeBodyID(bodyId), MotionType(motionType), IsDynamic(motionType == BodyMotionType::Dynamic) {}
         // Backward compatibility constructor overload (shape moved to CollisionShape3D)
-        RigidBody3D(BodyID bodyId, bool isDynamic, CollisionShapeType /*shape*/, const glm::vec3& /*halfExtent*/, float /*friction*/ = 0.5f, float /*restitution*/ = 0.0f)
+        RigidBody3D(PhysicsBodyHandle bodyId, bool isDynamic, CollisionShapeType /*shape*/, const glm::vec3& /*halfExtent*/, float /*friction*/ = 0.5f, float /*restitution*/ = 0.0f)
             : RuntimeBodyID(bodyId), IsDynamic(isDynamic), MotionType(isDynamic ? BodyMotionType::Dynamic : BodyMotionType::Static) {}
     };
     using RigidBodyComponent = RigidBody3D; // Backward compatibility alias

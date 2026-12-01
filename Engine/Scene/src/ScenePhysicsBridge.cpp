@@ -1,4 +1,5 @@
 #include <Kite/ScenePhysicsBridge.hpp>
+#include <Kite/PhysicsJoltInterop.hpp>
 #include <Kite/Scene.hpp>
 #include <Kite/SceneCharacterBridge.hpp>
 #include <Kite/SceneData.hpp>
@@ -109,8 +110,8 @@ namespace Kite {
         }
 
         struct BodyEntityIndex {
-            std::unordered_map<BodyID, entt::entity> Entities;
-            std::unordered_map<entt::entity, BodyID> Bodies;
+            std::unordered_map<PhysicsBodyHandle, entt::entity> Entities;
+            std::unordered_map<entt::entity, PhysicsBodyHandle> Bodies;
             entt::sparse_set KinematicEntities;
             std::vector<BodyID> ActiveBodyScratch;
             std::vector<BodyID> JustDeactivatedScratch;
@@ -330,29 +331,37 @@ namespace Kite {
                 auto& rb = registry.get<RigidBody3D>(entityID);
                 if (!rb.RuntimeBodyID.IsInvalid()) {
                     physicsScene->DestroyBody(rb.RuntimeBodyID);
-                    SetRuntimeBody(scene, entityID, {});
+                    SetRuntimeBody(scene, entityID, PhysicsBodyHandle{});
                 }
             }
         }
     }
 
-    Entity ScenePhysicsBridge::FindEntityByBodyID(SceneData& scene, BodyID bodyID) {
-        if (bodyID.IsInvalid()) return {};
+    Entity ScenePhysicsBridge::FindEntityByBodyID(SceneData& scene, PhysicsBodyHandle handle) {
+        if (handle.IsInvalid()) return {};
 
         auto& registry = scene.GetRegistry();
         const auto* index = registry.ctx().find<BodyEntityIndex>();
         if (!index) return {};
-        const auto it = index->Entities.find(bodyID);
+        const auto it = index->Entities.find(handle);
         if (it == index->Entities.end()) return {};
         const auto* body = registry.try_get<RigidBody3D>(it->second);
-        return body && body->RuntimeBodyID == bodyID ? Entity{it->second, &scene} : Entity{};
+        return body && body->RuntimeBodyID == handle ? Entity{it->second, &scene} : Entity{};
+    }
+
+    Entity ScenePhysicsBridge::FindEntityByBodyID(SceneData& scene, BodyID bodyID) {
+        return FindEntityByBodyID(scene, FromJoltBodyID(bodyID));
+    }
+
+    void ScenePhysicsBridge::SetRuntimeBody(SceneData& scene, entt::entity entityID, PhysicsBodyHandle handle) {
+        InitializeBodyIndex(scene);
+        scene.GetRegistry().patch<RigidBody3D>(entityID, [handle](RigidBody3D& body) {
+            body.RuntimeBodyID = handle;
+        });
     }
 
     void ScenePhysicsBridge::SetRuntimeBody(SceneData& scene, entt::entity entityID, BodyID bodyID) {
-        InitializeBodyIndex(scene);
-        scene.GetRegistry().patch<RigidBody3D>(entityID, [bodyID](RigidBody3D& body) {
-            body.RuntimeBodyID = bodyID;
-        });
+        SetRuntimeBody(scene, entityID, FromJoltBodyID(bodyID));
     }
 
     void ScenePhysicsBridge::CreateBodyForEntity(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene) {

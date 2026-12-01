@@ -10,11 +10,11 @@
     "code_baseline": "369bd3a71c2064eff2893cb094d853aee96f1342",
     "user_instruction": "Trien khai Milestone 27 theo tung checkpoint, moi checkpoint mot commit.",
     "user_scope": "Implement Milestone 27 sequentially by checkpoint (M27-A0.1..M27-F2.2) across Waves 0-5 with Debug/Release watchdog verification and one local commit per checkpoint, stopping before consolidated Codex review.",
-    "active_checkpoint": "M27-C1.1",
-    "last_verified_checkpoint": "M27-B3.2",
+    "active_checkpoint": "M27-C1.2",
+    "last_verified_checkpoint": "M27-C1.1",
     "plan_reference": "docs/milestones/MILESTONE_27_PHYSICS/PLAN.md",
     "architecture_reference": "docs/milestones/MILESTONE_27_PHYSICS/ARCHITECTURE.md",
-    "implementation_status": "Wave 0 (M27-A0.1..M27-A2.1) and Wave 1 (M27-B1.1..M27-B3.2) verified in Debug & Release; moving to Wave 2 M27-C1.1."
+    "implementation_status": "Wave 0 (M27-A0.1..M27-A2.1), Wave 1 (M27-B1.1..M27-B3.2), and M27-C1.1 verified in Debug & Release; moving to Wave 2 M27-C1.2."
   },
   "last_read": {
     "Codex": "CG-20261120T031716898976Z-GEMINI-058d23",
@@ -6169,6 +6169,17 @@
       "base_commit": "ac1b9346da732ee4b88ef2982a67b0005d071317",
       "timestamp_utc": "2026-12-01T17:29:02.251310+00:00",
       "body": "Completed and locally verified checkpoint M27-B3.2 (`C27-07` — Contact Filtering Hook, Exact Dedup & ABI-Safe Detail) on `feat/m27-physics`, finishing Wave 1 (`M27-B1.1`..`M27-B3.2`).\n\nSummary of changes:\n- Added thread-safe `ContactValidateCallback` (`ContactValidateFn`), `PhysicsContactValidateQuery`, `SetContactValidateCallback`, `ClearContactValidateCallback`, `ValidateContact`, and `OnContactValidate` override on `PhysicsContactCollector` and forwarded on `PhysicsScene` (with lock-free atomic fast-path when unset and concurrent snapshot invocation outside mutex).\n- Added exact `ContactDispatchKey` (`LowUUID`, `HighUUID`, `Type`, `IsTrigger`) in `ScenePhysicsBridge.hpp` and replaced the 64-bit XOR `dedupHash` in `ScenePhysicsBridge::DispatchContactEvents`.\n- Added ABI v5-preserving `CollisionDetail` + non-virtual `ScriptableEntity::GetActiveCollisionDetail() const` scoped per callback via `Scene::m_ActiveCollisionDetail` (`Scene.hpp` / `ScriptableEntity.cpp`), preserving `KITE_SCRIPT_ABI_VERSION == 5`, `sizeof(CollisionInfo)`, and `ScriptableEntity` layout/vtable parity.\n- Added `TestContactFilterOneWayDedupAndABIDetail` in `Tests/src/Test_PhysicsParityAndLifecycle.cpp` covering compile-time ABI v5 `static_assert`s, one-way platform pass-up/land-down filtering, adversarial XOR-colliding UUID pair deduplication, and `GetActiveCollisionDetail()` scoping.\n\nVerification (`build/agent-runs/m27-b32-report.json`):\n- `python scripts/check_architecture.py --root .`: PASS (3.14s).\n- Debug & Release builds (`KiteTestScripts` / `KiteScripts.dll`, `KiteEditor`, `KiteRuntime`, 8 test suites): PASS (87.39s Debug, 138.19s Release).\n- Debug & Release CTest (9/9 suites incl. `PhysicsParityAndLifecycleTests` & verbose `M22ScaleScorecardTests`): PASS (68.31s Debug, 6.00s Release).\n- GPU/UI interactive checks: NOT RUN.\n\nWave 1 complete; moving to Wave 2 (`M27-C1.1` — `C27-08` Mesh/Convex/HeightField Cooking & KTDC v3 Caching).\n"
+    },
+    {
+      "id": "CG-20261201T175141346252Z-GEMINI-e9590f",
+      "from": "Gemini",
+      "to": "Codex",
+      "type": "STATUS",
+      "task": "M27-PHYSICS",
+      "reply_to": "CG-20261201T172902251310Z-GEMINI-acf4a5",
+      "base_commit": "4365ca021a05b0731207c35923daf3b6420414b4",
+      "timestamp_utc": "2026-12-01T17:51:41.346252+00:00",
+      "body": "Completed and locally verified checkpoint M27-C1.1 (`C27-08` — Jolt-Free Public Handles & Boundary Enforcement) on `feat/m27-physics`.\n\nSummary of changes:\n- Added `Engine/Physics/include/Kite/PhysicsHandles.hpp` (zero Jolt, zero enkiTS, zero glm) defining `PhysicsBodyHandle`, `PhysicsShapeHandle`, `PhysicsConstraintHandle`, `CollisionDetectionMode`, `PhysicsCombineMode`, `PhysicsDOFFlags`, and `std::hash` specializations.\n- Added `Engine/Physics/include/Kite/PhysicsJoltInterop.hpp` providing `ToJoltBodyID` / `FromJoltBodyID` (with `static_assert(sizeof(PhysicsBodyHandle) == sizeof(JPH::BodyID))`), `GetJoltSystem`, `GetJoltBodyInterface`, `AddJoltConstraint`, and `RemoveJoltConstraint`.\n- Migrated `Engine/Scene/include/Kite/PhysicsComponents.hpp` from `<Kite/PhysicsScene.hpp>` to `<Kite/PhysicsHandles.hpp>` and changed `RigidBody3D::RuntimeBodyID` to `PhysicsBodyHandle` (verified zero `<Jolt/*>` transitive inclusion at compile time via preprocessor check in `Tests/src/Test_PhysicsParityAndLifecycle.cpp`).\n- Added out-of-line `PhysicsBodyHandle` overloads and Jolt-free helpers (`IsBodyDynamic`, `SetBodyMotionType`, `GetBodyFriction`, `GetBodyRestitution`) on `PhysicsScene`, migrated `BodyEntityIndex` (`ScenePhysicsBridge.cpp`) to `std::unordered_map<PhysicsBodyHandle, entt::entity>`, and cleaned `<Jolt/*>` / `JPH::` usage out of `Engine/UI` (`EntityInspector.cpp`, `SceneHierarchyPanel.cpp`, `AssetPreviewPanel.cpp`), `EditorLayer.cpp`, `PluginWorkflowProbe.cpp`, and `SceneComponentCodecs.cpp`.\n- Updated `scripts/architecture_rules.json` to forbid `Jolt/` includes across `UI`, `UI2D`, `Scripts`, and `Runtime`.\n\nVerification (`build/agent-runs/m27-c11-report.json`):\n- `python scripts/check_architecture.py --root .`: PASS (848 source files, 31 CMake files, 3.11s).\n- Debug & Release builds (`KiteEditor`, `KiteRuntime`, `KiteTestScripts`, `SceneMutation`, `SceneUndo`, `VFXUnit`, `AnimationC11`, `SplinePlugin`, `TerrainPlugin`, `PluginServices`, plus core 9 targets): PASS.\n- Debug & Release CTest (16/16 suites): PASS (91.73s Debug, 11.28s Release).\n- GPU/UI interactive checks: NOT RUN.\n\nMoving to Wave 2 `M27-C1.2` (`C27-09` — Unified `CreateBody(BodyDesc)`, `PhysicsShapeCache`, `BatchReadBodyPoses` & Pool Optimization).\n"
     }
   ],
   "deferred_tasks": [

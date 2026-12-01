@@ -7,6 +7,7 @@
 #include <Kite/JobSystem.hpp>
 #include <Kite/PhysicsEngine.hpp>
 #include <Kite/PhysicsScene.hpp>
+#include <Kite/PhysicsJoltInterop.hpp>
 #include <Kite/ScriptableEntity.hpp>
 
 #include <iostream>
@@ -144,7 +145,7 @@ namespace {
         TEST_ASSERT(physicsScene->IsBodyValid(rb.RuntimeBodyID), "Body must be valid in physicsScene");
         TEST_ASSERT(scene.FindEntityByBodyID(rb.RuntimeBodyID) == entity, "The new body must resolve to its owner");
 
-        Kite::BodyID savedBodyID = rb.RuntimeBodyID;
+        Kite::PhysicsBodyHandle savedBodyID = rb.RuntimeBodyID;
 
         // Destroy entity through scene with physicsScene
         scene.DestroyEntity(entity, physicsScene.get());
@@ -156,7 +157,7 @@ namespace {
 
         auto external = scene.CreateEntity("Externally created body");
         const auto externalID = physicsScene->CreateBox(glm::vec3(0.0f), glm::vec3(0.5f), false);
-        external.AddComponent<Kite::RigidBody3D>(externalID, false);
+        external.AddComponent<Kite::RigidBody3D>(Kite::FromJoltBodyID(externalID), false);
         TEST_ASSERT(scene.FindEntityByBodyID(externalID) == external, "An attached external body must be indexed");
         external.RemoveComponent<Kite::RigidBody3D>();
         TEST_ASSERT(!scene.FindEntityByBodyID(externalID), "Removing the body component must erase its index");

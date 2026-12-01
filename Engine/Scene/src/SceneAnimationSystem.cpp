@@ -10,6 +10,7 @@
 #include <Kite/AnimationComponents.hpp>
 #include <Kite/VFXComponents.hpp>
 #include <Kite/PhysicsScene.hpp>
+#include <Kite/PhysicsJoltInterop.hpp>
 #include <Kite/JobSystem.hpp>
 #include <Kite/CompiledControllerProgram.hpp>
 #include <Kite/AnimationIK.hpp>
@@ -107,7 +108,7 @@ namespace {
             stack.pop_back();
             if (!registry.valid(curr) || !visited.insert(curr).second) continue;
             if (auto* rb = registry.try_get<RigidBody3D>(curr)) {
-                AppendBodyIfValid(outBodies, rb->RuntimeBodyID);
+                AppendBodyIfValid(outBodies, ToJoltBodyID(rb->RuntimeBodyID));
             }
             if (auto* hc = registry.try_get<HierarchyComponent>(curr)) {
                 for (entt::entity child : hc->Children) {

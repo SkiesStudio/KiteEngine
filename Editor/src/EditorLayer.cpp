@@ -1476,11 +1476,11 @@ void EditorLayer::ResetSimulation() {
 
     // Reset all registered dynamic bodies (pyramid crates, cones, tires, demo shapes) to initial poses
     for (const auto& [bodyIDRaw, state] : m_InitialDynamicStates) {
-        Kite::BodyID bodyID(bodyIDRaw);
+        Kite::PhysicsBodyHandle bodyID(bodyIDRaw);
         if (!bodyID.IsInvalid() && m_PhysicsScene && m_PhysicsScene->IsBodyValid(bodyID)) {
             m_PhysicsScene->SetBodyPositionAndRotation(bodyID, state.Position, state.Rotation, true);
             m_PhysicsScene->SetLinearVelocity(bodyID, glm::vec3(0.0f));
-            m_PhysicsScene->GetBodyInterface().SetAngularVelocity(bodyID, JPH::Vec3::sZero());
+            m_PhysicsScene->SetAngularVelocity(bodyID, glm::vec3(0.0f));
         }
     }
 
@@ -3689,11 +3689,11 @@ void EditorLayer::OnImGuiRender() {
                 if (selectedEntity.HasComponent<Kite::RigidBody3D>() && m_PhysicsScene) {
                     auto& rb = selectedEntity.GetComponent<Kite::RigidBody3D>();
                     if (!rb.RuntimeBodyID.IsInvalid() && m_PhysicsScene->IsBodyValid(rb.RuntimeBodyID)) {
-                        bool isDynamic = (m_PhysicsScene->GetBodyInterface().GetMotionType(rb.RuntimeBodyID) == JPH::EMotionType::Dynamic);
+                        const bool isDynamic = m_PhysicsScene->IsBodyDynamic(rb.RuntimeBodyID);
                         m_PhysicsScene->SetBodyPositionAndRotation(rb.RuntimeBodyID, tc.Translation, tc.Rotation, isDynamic);
                         if (isDynamic) {
                             m_PhysicsScene->SetLinearVelocity(rb.RuntimeBodyID, glm::vec3(0.0f));
-                            m_PhysicsScene->GetBodyInterface().SetAngularVelocity(rb.RuntimeBodyID, JPH::Vec3::sZero());
+                            m_PhysicsScene->SetAngularVelocity(rb.RuntimeBodyID, glm::vec3(0.0f));
                         }
                     }
                 }

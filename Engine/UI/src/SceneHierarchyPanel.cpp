@@ -41,7 +41,6 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <glm/gtc/type_ptr.hpp>
-#include <Jolt/Physics/Body/BodyLock.h>
 #include <cstring>
 #include <filesystem>
 
@@ -202,7 +201,7 @@ namespace Kite {
                 ResolveMeshResources(mesh);
                 if (isDynamic) {
                     entity.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(0.5f));
-                    entity.AddComponent<RigidBody3D>(BodyID{}, true);
+                    entity.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, true);
                 }
                 break;
             }
@@ -216,7 +215,7 @@ namespace Kite {
                 ResolveMeshResources(mesh);
                 if (isDynamic) {
                     entity.AddComponent<CollisionShape3D>(CollisionShapeType::Sphere, 0.5f);
-                    entity.AddComponent<RigidBody3D>(BodyID{}, true);
+                    entity.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, true);
                 }
                 break;
             }
@@ -230,7 +229,7 @@ namespace Kite {
                 ResolveMeshResources(mesh);
                 if (isDynamic) {
                     entity.AddComponent<CollisionShape3D>(CollisionShapeType::Cylinder, 0.5f, 0.5f);
-                    entity.AddComponent<RigidBody3D>(BodyID{}, true);
+                    entity.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, true);
                 }
                 break;
             }
@@ -244,7 +243,7 @@ namespace Kite {
                 ResolveMeshResources(mesh);
                 if (isDynamic) {
                     entity.AddComponent<CollisionShape3D>(CollisionShapeType::Cone, 0.5f, 0.5f);
-                    entity.AddComponent<RigidBody3D>(BodyID{}, true);
+                    entity.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, true);
                 }
                 break;
             }

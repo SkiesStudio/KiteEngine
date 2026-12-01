@@ -448,7 +448,7 @@ namespace Kite {
             auto& rootHierarchy = rootEntity.AddComponent<HierarchyComponent>();
 
             rootEntity.AddComponent<CollisionShape3D>(CollisionShapeType::Box, m_CurrentPackage.HalfExtent, 0.70f, 0.15f);
-            rootEntity.AddComponent<RigidBody3D>(BodyID{}, true);
+            rootEntity.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, true);
             if (m_PhysicsScene && m_Scene) {
                 ScenePhysicsBridge::CreateBodyForEntity(*m_Scene, static_cast<entt::entity>(rootEntity), m_PhysicsScene);
                 m_PhysicsScene->OptimizeBroadPhase();
@@ -491,7 +491,7 @@ namespace Kite {
             );
 
             entity.AddComponent<CollisionShape3D>(CollisionShapeType::Box, part.LoadedMesh.SourceData.HalfExtent, 0.70f, 0.15f);
-            entity.AddComponent<RigidBody3D>(BodyID{}, true);
+            entity.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, true);
             if (m_PhysicsScene && m_Scene) {
                 ScenePhysicsBridge::CreateBodyForEntity(*m_Scene, static_cast<entt::entity>(entity), m_PhysicsScene);
                 m_PhysicsScene->OptimizeBroadPhase();

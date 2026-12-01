@@ -1370,7 +1370,7 @@ namespace Kite {
                 if (ctx.IncludeRuntimeQueries) {
                     if (const auto* uctx = GetWriteUserCtx(ctx); uctx && uctx->Physics &&
                         !rb.RuntimeBodyID.IsInvalid() && uctx->Physics->IsBodyValid(rb.RuntimeBodyID)) {
-                        isDynamic = (uctx->Physics->GetBodyInterface().GetMotionType(rb.RuntimeBodyID) == JPH::EMotionType::Dynamic);
+                        isDynamic = uctx->Physics->IsBodyDynamic(rb.RuntimeBodyID);
                     }
                 }
                 std::string motionStr = isDynamic ? "Dynamic" : "Static";
@@ -1456,8 +1456,8 @@ namespace Kite {
                     const auto& rb = ctx.Registry.get<RigidBody3D>(ctx.Entity);
                     if (const auto* uctx = GetWriteUserCtx(ctx); uctx && uctx->Physics &&
                         !rb.RuntimeBodyID.IsInvalid() && uctx->Physics->IsBodyValid(rb.RuntimeBodyID)) {
-                        friction = uctx->Physics->GetBodyInterface().GetFriction(rb.RuntimeBodyID);
-                        restitution = uctx->Physics->GetBodyInterface().GetRestitution(rb.RuntimeBodyID);
+                        friction = uctx->Physics->GetBodyFriction(rb.RuntimeBodyID);
+                        restitution = uctx->Physics->GetBodyRestitution(rb.RuntimeBodyID);
                     }
                 }
                 out.Properties["ShapeType"] = PropertyValue::FromString(shapeName);

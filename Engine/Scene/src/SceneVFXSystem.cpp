@@ -470,9 +470,8 @@ namespace Kite {
             const auto& registry = scene->GetRegistry();
             if (registry.valid(inst.OwnerEntity)) {
                 inst.OwnerIgnoreBodyRawIDs.clear();
-                auto appendUniqueBody = [&](BodyID bid) {
-                    if (bid.IsInvalid()) return;
-                    const uint32_t raw = bid.GetIndexAndSequenceNumber();
+                auto appendUniqueBodyRaw = [&](uint32_t raw, bool isInvalid) {
+                    if (isInvalid) return;
                     if (std::find(inst.OwnerIgnoreBodyRawIDs.begin(), inst.OwnerIgnoreBodyRawIDs.end(), raw) ==
                         inst.OwnerIgnoreBodyRawIDs.end()) {
                         inst.OwnerIgnoreBodyRawIDs.push_back(raw);
@@ -481,10 +480,11 @@ namespace Kite {
                 auto collectEntityBodies = [&](entt::entity e) {
                     if (!registry.valid(e)) return;
                     if (const auto* rb = registry.try_get<RigidBody3D>(e)) {
-                        appendUniqueBody(rb->RuntimeBodyID);
+                        appendUniqueBodyRaw(rb->RuntimeBodyID.GetIndexAndSequenceNumber(), rb->RuntimeBodyID.IsInvalid());
                     }
                     if (const auto* ccc = registry.try_get<CharacterControllerComponent>(e); ccc && ccc->RuntimeController) {
-                        appendUniqueBody(ccc->RuntimeController->GetInnerBodyID());
+                        const BodyID inner = ccc->RuntimeController->GetInnerBodyID();
+                        appendUniqueBodyRaw(inner.GetIndexAndSequenceNumber(), inner.IsInvalid());
                     }
                 };
                 collectEntityBodies(inst.OwnerEntity);

@@ -1,3 +1,12 @@
+#include <Kite/PhysicsHandles.hpp>
+#if defined(JPH_NAMESPACE_BEGIN) || defined(GLM_VERSION)
+#error "PhysicsHandles.hpp must not transitively include Jolt or glm headers"
+#endif
+#include <Kite/PhysicsComponents.hpp>
+#if defined(JPH_NAMESPACE_BEGIN)
+#error "PhysicsComponents.hpp must not transitively include Jolt headers"
+#endif
+
 #include <Kite/Scene.hpp>
 #include <Kite/SceneSerializer.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
@@ -5,9 +14,9 @@
 #include <Kite/Project.hpp>
 #include <Kite/ProjectSerializer.hpp>
 #include <Kite/PhysicsScene.hpp>
+#include <Kite/PhysicsJoltInterop.hpp>
 #include <Kite/PhysicsEngine.hpp>
 #include <Kite/PhysicsLayers.hpp>
-#include <Kite/PhysicsComponents.hpp>
 #include <Kite/ScriptableEntity.hpp>
 #include <Kite/ScriptModule.hpp>
 #include <Kite/ScriptComponents.hpp>
@@ -76,11 +85,11 @@ namespace {
         glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
     };
 
-    JoltBodySnapshot CaptureJoltSnapshot(const Kite::PhysicsScene& ps, Kite::BodyID id) {
+    JoltBodySnapshot CaptureJoltSnapshot(const Kite::PhysicsScene& ps, Kite::PhysicsBodyHandle id) {
         JoltBodySnapshot out{};
         if (id.IsInvalid()) return out;
         out.InSimulation = ps.IsBodyInSimulation(id);
-        JPH::BodyLockRead lock(ps.GetSystem().GetBodyLockInterface(), id);
+        JPH::BodyLockRead lock(ps.GetSystem().GetBodyLockInterface(), Kite::ToJoltBodyID(id));
         if (!lock.Succeeded()) return out;
         const JPH::Body& b = lock.GetBody();
         out.Alive = true;
@@ -110,7 +119,7 @@ namespace {
         trigger.GetComponent<Kite::TransformComponent>().Translation = { -4.0f, 1.0f, 0.0f };
         auto& trigShape = trigger.AddComponent<Kite::CollisionShape3D>(Kite::CollisionShapeType::Box, glm::vec3(1.0f, 1.0f, 1.0f));
         trigShape.IsTrigger = true;
-        trigger.AddComponent<Kite::RigidBody3D>(Kite::BodyID{}, Kite::BodyMotionType::Static);
+        trigger.AddComponent<Kite::RigidBody3D>(Kite::PhysicsBodyHandle{}, Kite::BodyMotionType::Static);
 
         // 2. Layer 5 dynamic sphere
         auto layer5 = authoring->CreateEntity("Layer5Sphere");
@@ -118,7 +127,7 @@ namespace {
         layer5.GetComponent<Kite::TransformComponent>().Translation = { 0.0f, 8.0f, 0.0f };
         layer5.SetLayer(5);
         layer5.AddComponent<Kite::CollisionShape3D>(Kite::CollisionShapeType::Sphere, 0.75f);
-        auto& l5rb = layer5.AddComponent<Kite::RigidBody3D>(Kite::BodyID{}, Kite::BodyMotionType::Dynamic);
+        auto& l5rb = layer5.AddComponent<Kite::RigidBody3D>(Kite::PhysicsBodyHandle{}, Kite::BodyMotionType::Dynamic);
         l5rb.Mass = 3.5f;
 
         // 3. Kinematic platform
@@ -126,14 +135,14 @@ namespace {
         outKinematicUUID = kinematic.GetUUID();
         kinematic.GetComponent<Kite::TransformComponent>().Translation = { 4.0f, 2.0f, 0.0f };
         kinematic.AddComponent<Kite::CollisionShape3D>(Kite::CollisionShapeType::Cylinder, 0.5f, 0.8f);
-        kinematic.AddComponent<Kite::RigidBody3D>(Kite::BodyID{}, Kite::BodyMotionType::Kinematic);
+        kinematic.AddComponent<Kite::RigidBody3D>(Kite::PhysicsBodyHandle{}, Kite::BodyMotionType::Kinematic);
 
         // 4. Non-unit GravityFactor dynamic box
         auto lowGrav = authoring->CreateEntity("LowGravBox");
         outLowGravUUID = lowGrav.GetUUID();
         lowGrav.GetComponent<Kite::TransformComponent>().Translation = { 8.0f, 10.0f, 0.0f };
         lowGrav.AddComponent<Kite::CollisionShape3D>(Kite::CollisionShapeType::Box, glm::vec3(0.5f));
-        auto& lgRb = lowGrav.AddComponent<Kite::RigidBody3D>(Kite::BodyID{}, Kite::BodyMotionType::Dynamic);
+        auto& lgRb = lowGrav.AddComponent<Kite::RigidBody3D>(Kite::PhysicsBodyHandle{}, Kite::BodyMotionType::Dynamic);
         lgRb.GravityFactor = 0.25f;
 
         // 5. Disabled entity
@@ -142,7 +151,7 @@ namespace {
         disabled.GetComponent<Kite::TransformComponent>().Translation = { -8.0f, 3.0f, 0.0f };
         disabled.SetEnabled(false);
         disabled.AddComponent<Kite::CollisionShape3D>(Kite::CollisionShapeType::Box, glm::vec3(0.5f));
-        disabled.AddComponent<Kite::RigidBody3D>(Kite::BodyID{}, Kite::BodyMotionType::Dynamic);
+        disabled.AddComponent<Kite::RigidBody3D>(Kite::PhysicsBodyHandle{}, Kite::BodyMotionType::Dynamic);
 
         // 6. EditorOnly entity
         auto editorOnly = authoring->CreateEntity("EditorOnlyBody");
@@ -150,7 +159,7 @@ namespace {
         editorOnly.GetComponent<Kite::TransformComponent>().Translation = { -12.0f, 3.0f, 0.0f };
         editorOnly.SetEditorOnly(true);
         editorOnly.AddComponent<Kite::CollisionShape3D>(Kite::CollisionShapeType::Box, glm::vec3(0.5f));
-        editorOnly.AddComponent<Kite::RigidBody3D>(Kite::BodyID{}, Kite::BodyMotionType::Dynamic);
+        editorOnly.AddComponent<Kite::RigidBody3D>(Kite::PhysicsBodyHandle{}, Kite::BodyMotionType::Dynamic);
 
         // 7. Nested Child RigidBody3D under rotated parent
         auto parent = authoring->CreateEntity("ParentRig");
@@ -166,7 +175,7 @@ namespace {
         cTc.Rotation = glm::angleAxis(glm::radians(45.0f), glm::vec3(1.0f, 0.0f, 0.0f));
         auto& cShape = child.AddComponent<Kite::CollisionShape3D>(Kite::CollisionShapeType::Box, glm::vec3(0.4f));
         cShape.Offset = { 0.2f, 0.0f, 0.0f };
-        child.AddComponent<Kite::RigidBody3D>(Kite::BodyID{}, Kite::BodyMotionType::Dynamic);
+        child.AddComponent<Kite::RigidBody3D>(Kite::PhysicsBodyHandle{}, Kite::BodyMotionType::Dynamic);
 
         Kite::SceneSerializer serializer(authoring.get(), nullptr);
         return serializer.SerializeToString();
@@ -949,13 +958,13 @@ namespace {
         scene->SetLocalTransform(floor, { 0.0f, 0.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), { 3.0f, 1.0f, 2.0f });
         auto& floorShape = floor.AddComponent<CollisionShape3D>(CollisionShapeType::Plane);
         floorShape.HalfExtent = { 5.0f, 0.5f, 5.0f }; // Expected Jolt plane halfExtent = 5 * max(3,2) = 15m
-        floor.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Static);
+        floor.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Static);
 
         // 2. Switching a body Static -> Dynamic via SyncBodyProperties updates ObjectLayer & collides with floor
         auto switcher = scene->CreateEntity("StaticToDynamicBox");
         scene->SetLocalTransform(switcher, { 12.0f, 2.5f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
         switcher.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(0.5f));
-        auto& swRb = switcher.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Static);
+        auto& swRb = switcher.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Static);
         swRb.Mass = 4.0f;
 
         // 3. Offset + Rotated collider pivot via RotatedTranslatedShape (body origin == entity world origin)
@@ -965,20 +974,20 @@ namespace {
         auto& rigShape = pivotRig.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(1.5f, 0.25f, 0.5f));
         rigShape.Offset = { 2.0f, 0.0f, 0.0f };
         rigShape.Rotation = glm::normalize(glm::angleAxis(glm::radians(45.0f), glm::vec3(0.0f, 0.0f, 1.0f)));
-        auto& rigRb = pivotRig.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Kinematic);
+        auto& rigRb = pivotRig.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Kinematic);
 
         // 4. World-scaled Sphere (uniform max scale 3 -> radius 0.5 * 3 = 1.5m)
         auto scaledSphere = scene->CreateEntity("ScaledSphere");
         scene->SetLocalTransform(scaledSphere, { -25.0f, 10.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), { 1.0f, 3.0f, 2.0f });
         scaledSphere.AddComponent<CollisionShape3D>(CollisionShapeType::Sphere, 0.5f);
-        auto& spRb = scaledSphere.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Static);
+        auto& spRb = scaledSphere.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Static);
 
         // 5. LinearDamping & AngularDamping measurably slow moving Dynamic bodies
         auto makeLaunchedSphere = [&](const char* name, const glm::vec3& pos, float linDamp, float angDamp) {
             auto e = scene->CreateEntity(name);
             scene->SetLocalTransform(e, pos, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
             e.AddComponent<CollisionShape3D>(CollisionShapeType::Sphere, 0.4f);
-            auto& rb = e.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Dynamic);
+            auto& rb = e.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Dynamic);
             rb.Mass = 2.0f;
             rb.GravityFactor = 0.0f;
             rb.LinearDamping = linDamp;
@@ -1223,7 +1232,7 @@ namespace {
             auto platform = scene->CreateEntity("MovingPlatform");
             scene->SetLocalTransform(platform, { 0.0f, 5.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
             platform.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(1.2f, 0.25f, 1.5f));
-            auto& pRb = platform.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Kinematic);
+            auto& pRb = platform.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Kinematic);
 
             auto hero = scene->CreateEntity("PlatformWalker");
             scene->SetLocalTransform(hero, { 0.8f, 5.25f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
@@ -1340,7 +1349,7 @@ namespace {
             auto pad = scene->CreateEntityWithUUID(sharedPadID, "SharedContactPad");
             scene->SetLocalTransform(pad, { 0.0f, -0.5f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
             pad.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(10.0f, 0.5f, 10.0f));
-            pad.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Static);
+            pad.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Static);
             {
                 auto& stack = pad.AddComponent<ScriptStackComponent>();
                 auto& slot = stack.AddScript("ContactRecorder");
@@ -1535,13 +1544,13 @@ namespace {
             auto floor = scene->CreateEntity("TriggerFloor");
             scene->SetLocalTransform(floor, { 0.0f, -0.5f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
             floor.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(15.0f, 0.5f, 15.0f));
-            floor.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Static);
+            floor.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Static);
 
             auto triggerZone = scene->CreateEntity("TriggerZone");
             scene->SetLocalTransform(triggerZone, { 0.0f, 1.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
             auto& tzShape = triggerZone.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(3.0f, 1.0f, 3.0f));
             tzShape.IsTrigger = true;
-            triggerZone.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Static);
+            triggerZone.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Static);
             {
                 auto& stack = triggerZone.AddComponent<ScriptStackComponent>();
                 auto& slot = stack.AddScript("ContactRecorder");
@@ -1553,7 +1562,7 @@ namespace {
                 auto c = scene->CreateEntity(name);
                 scene->SetLocalTransform(c, { xPos, 0.7f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
                 c.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(0.4f));
-                auto& rb = c.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Dynamic);
+                auto& rb = c.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Dynamic);
                 rb.Mass = 1.0f;
                 return c;
             };
@@ -1567,8 +1576,8 @@ namespace {
                 triggerZone.GetComponent<ScriptStackComponent>().Slots[0].GetInstance());
             PHYS_CHECK(tzScript != nullptr);
 
-            const BodyID idDisable = crateDisable.GetComponent<RigidBody3D>().RuntimeBodyID;
-            const BodyID idDestroy = crateDestroy.GetComponent<RigidBody3D>().RuntimeBodyID;
+            const PhysicsBodyHandle idDisable = crateDisable.GetComponent<RigidBody3D>().RuntimeBodyID;
+            const PhysicsBodyHandle idDestroy = crateDestroy.GetComponent<RigidBody3D>().RuntimeBodyID;
 
             // Step until both dynamic crates rest on the floor inside TriggerZone and enter Jolt sleep
             for (int i = 0; i < 300; ++i) {
@@ -1700,7 +1709,7 @@ namespace {
             auto platform = scene->CreateEntityWithUUID(platformUUID, "OneWayPlatform");
             scene->SetLocalTransform(platform, { 0.0f, 2.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
             platform.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(6.0f, 0.25f, 4.0f));
-            platform.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Static);
+            platform.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Static);
 
             auto attachRecorder = [&](Entity e) {
                 auto& stack = e.AddComponent<ScriptStackComponent>();
@@ -1712,20 +1721,20 @@ namespace {
             auto upBall = scene->CreateEntity("UpwardBall");
             scene->SetLocalTransform(upBall, { -2.0f, 0.5f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
             upBall.AddComponent<CollisionShape3D>(CollisionShapeType::Sphere, glm::vec3(0.4f));
-            upBall.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Dynamic).Mass = 1.0f;
+            upBall.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Dynamic).Mass = 1.0f;
             attachRecorder(upBall);
 
             auto downBall = scene->CreateEntity("DownwardBall");
             scene->SetLocalTransform(downBall, { +2.0f, 3.6f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
             downBall.AddComponent<CollisionShape3D>(CollisionShapeType::Sphere, glm::vec3(0.4f));
-            downBall.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Dynamic).Mass = 1.0f;
+            downBall.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Dynamic).Mass = 1.0f;
             attachRecorder(downBall);
 
             auto sensorZone = scene->CreateEntity("DetailSensorZone");
             scene->SetLocalTransform(sensorZone, { +2.0f, 2.8f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
             auto& tzShape = sensorZone.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(1.2f, 0.6f, 1.2f));
             tzShape.IsTrigger = true;
-            sensorZone.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Static);
+            sensorZone.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Static);
 
             physics.SetContactValidateCallback([platformUUID](const PhysicsContactValidateQuery& q) -> JPH::ValidateResult {
                 const bool aIsPlatform = (q.UserDataA == static_cast<uint64_t>(platformUUID));
@@ -1764,8 +1773,8 @@ namespace {
             PHYS_CHECK(upScript->GetActiveCollisionDetail() == nullptr);
             PHYS_CHECK(downScript->GetActiveCollisionDetail() == nullptr);
 
-            const BodyID upBodyID = upBall.GetComponent<RigidBody3D>().RuntimeBodyID;
-            const BodyID downBodyID = downBall.GetComponent<RigidBody3D>().RuntimeBodyID;
+            const PhysicsBodyHandle upBodyID = upBall.GetComponent<RigidBody3D>().RuntimeBodyID;
+            const PhysicsBodyHandle downBodyID = downBall.GetComponent<RigidBody3D>().RuntimeBodyID;
             physics.SetLinearVelocity(upBodyID, { 0.0f, 14.0f, 0.0f });
             physics.SetLinearVelocity(downBodyID, { 0.0f, -4.0f, 0.0f });
 
@@ -1828,7 +1837,7 @@ namespace {
                 auto floorEnt = scene->CreateEntityWithUUID(UUID(floorId), "DedupFloor");
                 scene->SetLocalTransform(floorEnt, { xOffset, 0.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
                 floorEnt.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(2.0f, 0.5f, 2.0f));
-                floorEnt.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Static);
+                floorEnt.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Static);
                 auto& stack = floorEnt.AddComponent<ScriptStackComponent>();
                 auto& slot = stack.AddScript("DetailRecorder");
                 slot.InstantiateScript = []() -> ScriptableEntity* { return new DetailRecorderScript(); };
@@ -1837,7 +1846,7 @@ namespace {
                 auto dropEnt = scene->CreateEntityWithUUID(UUID(dropId), "DedupDrop");
                 scene->SetLocalTransform(dropEnt, { xOffset, 1.4f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
                 dropEnt.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(0.4f));
-                dropEnt.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Dynamic).Mass = 1.0f;
+                dropEnt.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Dynamic).Mass = 1.0f;
                 return floorEnt;
             };
 
@@ -1867,6 +1876,56 @@ namespace {
         std::cout << "[PASS] TestContactFilterOneWayDedupAndABIDetail" << std::endl;
     }
 
+    void TestJoltFreeHandlesAndBoundary() {
+        using namespace Kite;
+        std::cout << "[RUN] TestJoltFreeHandlesAndBoundary..." << std::endl;
+
+        // 1. Verify PhysicsBodyHandle/ShapeHandle/ConstraintHandle ABI & hash parity
+        static_assert(sizeof(PhysicsBodyHandle) == sizeof(JPH::BodyID), "Handle size mismatch");
+        PhysicsBodyHandle invalidHandle;
+        PHYS_CHECK(!invalidHandle.IsValid() && invalidHandle.IsInvalid());
+        PHYS_CHECK(invalidHandle.GetIndexAndSequenceNumber() == JPH::BodyID::cInvalidBodyID);
+
+        const PhysicsShapeHandle sInvalid;
+        const PhysicsShapeHandle sValid{ 3u, 7u };
+        PHYS_CHECK(!sInvalid.IsValid() && sValid.IsValid() && sInvalid != sValid);
+
+        const PhysicsConstraintHandle cInvalid;
+        const PhysicsConstraintHandle cValid{ 1u, 2u };
+        PHYS_CHECK(!cInvalid.IsValid() && cValid.IsValid() && cInvalid != cValid);
+
+        PhysicsScene physics;
+        const JPH::BodyID rawJolt = physics.CreateBox(glm::vec3(0.0f, 3.0f, 0.0f), glm::vec3(0.5f), true, 0.72f, 0.34f, 2.0f);
+        const PhysicsBodyHandle h = FromJoltBodyID(rawJolt);
+        PHYS_CHECK(h.IsValid() && !h.IsInvalid());
+        PHYS_CHECK(ToJoltBodyID(h) == rawJolt);
+        PHYS_CHECK(std::hash<PhysicsBodyHandle>{}(h) == std::hash<uint32_t>{}(h.Raw));
+
+        // 2. Verify Jolt-free PhysicsScene property helpers + Scene::FindEntityByBodyID(PhysicsBodyHandle)
+        PHYS_CHECK(physics.IsBodyDynamic(h));
+        PHYS_CHECK(Near(physics.GetBodyFriction(h), 0.72f, 1e-4f));
+        PHYS_CHECK(Near(physics.GetBodyRestitution(h), 0.34f, 1e-4f));
+        PHYS_CHECK(physics.SetBodyMotionType(h, false, false, false));
+        PHYS_CHECK(!physics.IsBodyDynamic(h));
+        PHYS_CHECK(physics.SetBodyMotionType(h, true, false, true));
+        PHYS_CHECK(physics.IsBodyDynamic(h));
+
+        auto scene = std::make_shared<Scene>();
+        auto ent = scene->CreateEntity("HandleRoundTrip");
+        ent.AddComponent<RigidBody3D>(h, true);
+        ScenePhysicsBridge::SetRuntimeBody(*scene, static_cast<entt::entity>(ent), h);
+        PHYS_CHECK(scene->FindEntityByBodyID(h) == ent);
+        PHYS_CHECK(scene->FindEntityByBodyID(rawJolt) == ent);
+        scene->DestroyEntity(ent, &physics);
+        PHYS_CHECK(!scene->FindEntityByBodyID(h));
+
+        // 3. Verify JoltSystem & BodyInterface interop helpers
+        PHYS_CHECK(&GetJoltSystem(physics) == &physics.GetSystem());
+        PHYS_CHECK(&GetJoltBodyInterface(physics) == &physics.GetBodyInterface());
+
+        std::cout << "[PASS] TestJoltFreeHandlesAndBoundary" << std::endl;
+    }
+
 } // namespace
 
 int main() {
@@ -1886,6 +1945,7 @@ int main() {
     TestCharacterResizeHeadroomAnd64BitAttribution();
     TestContactTelemetryAndSleepingTriggerStayExit();
     TestContactFilterOneWayDedupAndABIDetail();
+    TestJoltFreeHandlesAndBoundary();
 
     Kite::PhysicsEngine::Shutdown();
     Kite::JobSystem::Shutdown();

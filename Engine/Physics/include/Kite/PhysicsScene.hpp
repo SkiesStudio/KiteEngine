@@ -1,5 +1,6 @@
 #pragma once
 #include <Kite/PhysicsDrawSettings.hpp>
+#include <Kite/PhysicsHandles.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/Timestep.hpp>
 #include <Kite/PhysicsLayers.hpp>
@@ -250,6 +251,42 @@ namespace Kite {
         bool IsActive(BodyID bodyID) const;
         void ActivateBody(BodyID bodyID);
         void DeactivateBody(BodyID bodyID);
+
+        // Jolt-free PhysicsBodyHandle helpers and overloads for UI/Scene/Editor callers
+        bool IsBodyDynamic(BodyID bodyID) const;
+        bool IsBodyDynamic(PhysicsBodyHandle handle) const;
+        bool SetBodyMotionType(BodyID bodyID, bool isDynamic, bool isKinematic = false, bool activate = false);
+        bool SetBodyMotionType(PhysicsBodyHandle handle, bool isDynamic, bool isKinematic = false, bool activate = false);
+        f32 GetBodyFriction(BodyID bodyID) const;
+        f32 GetBodyFriction(PhysicsBodyHandle handle) const;
+        f32 GetBodyRestitution(BodyID bodyID) const;
+        f32 GetBodyRestitution(PhysicsBodyHandle handle) const;
+
+        void DestroyBody(PhysicsBodyHandle handle);
+        glm::vec3 GetBodyPosition(PhysicsBodyHandle handle) const;
+        glm::vec3 GetCenterOfMassPosition(PhysicsBodyHandle handle) const;
+        glm::quat GetBodyRotation(PhysicsBodyHandle handle) const;
+        glm::mat4 GetBodyTransform(PhysicsBodyHandle handle) const;
+        void SetBodyPositionAndRotation(PhysicsBodyHandle handle, const glm::vec3& position, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f), bool activate = true);
+        void MoveKinematic(PhysicsBodyHandle handle, const glm::vec3& targetPosition, const glm::quat& targetRotation, f32 deltaTime);
+        glm::vec3 GetLinearVelocity(PhysicsBodyHandle handle) const;
+        glm::vec3 GetAngularVelocity(PhysicsBodyHandle handle) const;
+        void SetLinearVelocity(PhysicsBodyHandle handle, const glm::vec3& velocity);
+        void SetAngularVelocity(PhysicsBodyHandle handle, const glm::vec3& velocity);
+        bool IsBodyAlive(PhysicsBodyHandle handle) const;
+        bool IsBodyValid(PhysicsBodyHandle handle) const;
+        bool IsBodyInSimulation(PhysicsBodyHandle handle) const;
+        bool SetBodyInSimulation(PhysicsBodyHandle handle, bool inSimulation, bool activate = true);
+        void QueueLinearImpulse(PhysicsBodyHandle handle, const glm::vec3& impulse);
+        void ClearQueuedImpulses(PhysicsBodyHandle handle);
+        void SetBodyLayer(PhysicsBodyHandle handle, u8 layerIndex, bool isDynamic);
+        bool UpdateBodyProperties(PhysicsBodyHandle handle, const BodyPropertiesDesc& desc);
+        void SetBodyGravityFactor(PhysicsBodyHandle handle, f32 gravityFactor);
+        bool GetBodyAllowSleeping(PhysicsBodyHandle handle) const;
+        void SetBodyAllowSleeping(PhysicsBodyHandle handle, bool allowSleeping);
+        bool IsActive(PhysicsBodyHandle handle) const;
+        void ActivateBody(PhysicsBodyHandle handle);
+        void DeactivateBody(PhysicsBodyHandle handle);
 
         // Raycasting & Shape Queries
         bool CastRay(const glm::vec3& origin,

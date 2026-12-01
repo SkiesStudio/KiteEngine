@@ -55,7 +55,7 @@ void EditorLayer::VerifyPluginWorkflow() {
     OnScenePlay(); Require(m_SceneState == SceneState::Play && m_RuntimeScene && m_RuntimeScene->IsRuntimeActive(), "Template Play failed");
     SaveProjectAs(); Require(m_CurrentProjectPath == projectBeforePlay && Project::GetProjectDirectory() == root, "Save Project As changed the project during Play");
     const auto runtimeBody = m_RuntimeScene->GetEntityByUUID(bodyActor.GetUUID()).GetComponent<RigidBody3D>().RuntimeBodyID;
-    m_PhysicsScene->GetBodyInterface().SetMotionType(runtimeBody,JPH::EMotionType::Static,JPH::EActivation::DontActivate);
+    m_PhysicsScene->SetBodyMotionType(runtimeBody, false, false, false);
     Require(SerializeEditorScene() == bodyAuthored, "Dirty capture read the Play physics world");
     Require(SaveScene(root/"assets/scenes/AuthoredBody.kitescene"), "Could not save the edit scene during Play");
     m_ShowPluginsPanel = true;

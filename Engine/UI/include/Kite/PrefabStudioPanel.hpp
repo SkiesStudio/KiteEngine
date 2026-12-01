@@ -5,7 +5,6 @@
 #include <Kite/PrefabSerializer.hpp>
 #include <Kite/Framebuffer.hpp>
 #include <Kite/Scene.hpp>
-#include <Kite/PhysicsScene.hpp>
 #include <Kite/RenderService.hpp>
 #include <Kite/RHIViewportDescriptor.hpp>
 

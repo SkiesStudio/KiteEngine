@@ -2,6 +2,7 @@
 #include <Kite/Scene.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/PhysicsScene.hpp>
+#include <Kite/PhysicsJoltInterop.hpp>
 #include <Kite/CharacterController.hpp>
 
 #include <Jolt/Physics/Character/CharacterVirtual.h>
@@ -102,7 +103,7 @@ namespace Kite {
                 }
                 if (reg.all_of<RigidBody3D>(cur)) {
                     const auto& rb = reg.get<RigidBody3D>(cur);
-                    if (!rb.RuntimeBodyID.IsInvalid()) return rb.RuntimeBodyID;
+                    if (!rb.RuntimeBodyID.IsInvalid()) return ToJoltBodyID(rb.RuntimeBodyID);
                 }
                 if (!reg.all_of<HierarchyComponent>(cur)) break;
                 cur = reg.get<HierarchyComponent>(cur).Parent;

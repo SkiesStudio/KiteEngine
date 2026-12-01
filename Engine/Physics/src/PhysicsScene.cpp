@@ -616,6 +616,99 @@ namespace Kite {
         lock.GetBody().SetAllowSleeping(allowSleeping);
     }
 
+    bool PhysicsScene::IsBodyDynamic(BodyID bodyID) const {
+        if (bodyID.IsInvalid())
+            return false;
+        JPH::BodyLockRead lock(m_PhysicsSystem.GetBodyLockInterface(), bodyID);
+        if (!lock.Succeeded())
+            return false;
+        return lock.GetBody().GetMotionType() == JPH::EMotionType::Dynamic;
+    }
+
+    bool PhysicsScene::SetBodyMotionType(BodyID bodyID, bool isDynamic, bool isKinematic, bool activate) {
+        if (bodyID.IsInvalid())
+            return false;
+        const JPH::EMotionType targetMotion = isKinematic
+            ? JPH::EMotionType::Kinematic
+            : (isDynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static);
+        const bool isMoving = (targetMotion != JPH::EMotionType::Static);
+
+        JPH::ObjectLayer layer = Layers::Make(isMoving, 0);
+        {
+            JPH::BodyLockRead lock(m_PhysicsSystem.GetBodyLockInterface(), bodyID);
+            if (!lock.Succeeded())
+                return false;
+            const JPH::Body& body = lock.GetBody();
+            if (isMoving && !body.CanBeKinematicOrDynamic())
+                return false;
+            layer = Layers::Make(isMoving, Layers::GetGameLayer(body.GetObjectLayer()));
+        }
+
+        auto& bi = m_PhysicsSystem.GetBodyInterface();
+        const JPH::EActivation act = (activate && isMoving && bi.IsAdded(bodyID))
+            ? JPH::EActivation::Activate
+            : JPH::EActivation::DontActivate;
+        bi.SetMotionType(bodyID, targetMotion, act);
+        bi.SetObjectLayer(bodyID, layer);
+        return true;
+    }
+
+    f32 PhysicsScene::GetBodyFriction(BodyID bodyID) const {
+        if (bodyID.IsInvalid())
+            return 0.5f;
+        JPH::BodyLockRead lock(m_PhysicsSystem.GetBodyLockInterface(), bodyID);
+        if (!lock.Succeeded())
+            return 0.5f;
+        return lock.GetBody().GetFriction();
+    }
+
+    f32 PhysicsScene::GetBodyRestitution(BodyID bodyID) const {
+        if (bodyID.IsInvalid())
+            return 0.0f;
+        JPH::BodyLockRead lock(m_PhysicsSystem.GetBodyLockInterface(), bodyID);
+        if (!lock.Succeeded())
+            return 0.0f;
+        return lock.GetBody().GetRestitution();
+    }
+
+    bool PhysicsScene::IsBodyDynamic(PhysicsBodyHandle handle) const { return IsBodyDynamic(JPH::BodyID(handle.Raw)); }
+    bool PhysicsScene::SetBodyMotionType(PhysicsBodyHandle handle, bool isDynamic, bool isKinematic, bool activate) {
+        return SetBodyMotionType(JPH::BodyID(handle.Raw), isDynamic, isKinematic, activate);
+    }
+    f32 PhysicsScene::GetBodyFriction(PhysicsBodyHandle handle) const { return GetBodyFriction(JPH::BodyID(handle.Raw)); }
+    f32 PhysicsScene::GetBodyRestitution(PhysicsBodyHandle handle) const { return GetBodyRestitution(JPH::BodyID(handle.Raw)); }
+    void PhysicsScene::DestroyBody(PhysicsBodyHandle handle) { DestroyBody(JPH::BodyID(handle.Raw)); }
+    glm::vec3 PhysicsScene::GetBodyPosition(PhysicsBodyHandle handle) const { return GetBodyPosition(JPH::BodyID(handle.Raw)); }
+    glm::vec3 PhysicsScene::GetCenterOfMassPosition(PhysicsBodyHandle handle) const { return GetCenterOfMassPosition(JPH::BodyID(handle.Raw)); }
+    glm::quat PhysicsScene::GetBodyRotation(PhysicsBodyHandle handle) const { return GetBodyRotation(JPH::BodyID(handle.Raw)); }
+    glm::mat4 PhysicsScene::GetBodyTransform(PhysicsBodyHandle handle) const { return GetBodyTransform(JPH::BodyID(handle.Raw)); }
+    void PhysicsScene::SetBodyPositionAndRotation(PhysicsBodyHandle handle, const glm::vec3& position, const glm::quat& rotation, bool activate) {
+        SetBodyPositionAndRotation(JPH::BodyID(handle.Raw), position, rotation, activate);
+    }
+    void PhysicsScene::MoveKinematic(PhysicsBodyHandle handle, const glm::vec3& targetPosition, const glm::quat& targetRotation, f32 deltaTime) {
+        MoveKinematic(JPH::BodyID(handle.Raw), targetPosition, targetRotation, deltaTime);
+    }
+    glm::vec3 PhysicsScene::GetLinearVelocity(PhysicsBodyHandle handle) const { return GetLinearVelocity(JPH::BodyID(handle.Raw)); }
+    glm::vec3 PhysicsScene::GetAngularVelocity(PhysicsBodyHandle handle) const { return GetAngularVelocity(JPH::BodyID(handle.Raw)); }
+    void PhysicsScene::SetLinearVelocity(PhysicsBodyHandle handle, const glm::vec3& velocity) { SetLinearVelocity(JPH::BodyID(handle.Raw), velocity); }
+    void PhysicsScene::SetAngularVelocity(PhysicsBodyHandle handle, const glm::vec3& velocity) { SetAngularVelocity(JPH::BodyID(handle.Raw), velocity); }
+    bool PhysicsScene::IsBodyAlive(PhysicsBodyHandle handle) const { return IsBodyAlive(JPH::BodyID(handle.Raw)); }
+    bool PhysicsScene::IsBodyValid(PhysicsBodyHandle handle) const { return IsBodyValid(JPH::BodyID(handle.Raw)); }
+    bool PhysicsScene::IsBodyInSimulation(PhysicsBodyHandle handle) const { return IsBodyInSimulation(JPH::BodyID(handle.Raw)); }
+    bool PhysicsScene::SetBodyInSimulation(PhysicsBodyHandle handle, bool inSimulation, bool activate) {
+        return SetBodyInSimulation(JPH::BodyID(handle.Raw), inSimulation, activate);
+    }
+    void PhysicsScene::QueueLinearImpulse(PhysicsBodyHandle handle, const glm::vec3& impulse) { QueueLinearImpulse(JPH::BodyID(handle.Raw), impulse); }
+    void PhysicsScene::ClearQueuedImpulses(PhysicsBodyHandle handle) { ClearQueuedImpulses(JPH::BodyID(handle.Raw)); }
+    void PhysicsScene::SetBodyLayer(PhysicsBodyHandle handle, u8 layerIndex, bool isDynamic) { SetBodyLayer(JPH::BodyID(handle.Raw), layerIndex, isDynamic); }
+    bool PhysicsScene::UpdateBodyProperties(PhysicsBodyHandle handle, const BodyPropertiesDesc& desc) { return UpdateBodyProperties(JPH::BodyID(handle.Raw), desc); }
+    void PhysicsScene::SetBodyGravityFactor(PhysicsBodyHandle handle, f32 gravityFactor) { SetBodyGravityFactor(JPH::BodyID(handle.Raw), gravityFactor); }
+    bool PhysicsScene::GetBodyAllowSleeping(PhysicsBodyHandle handle) const { return GetBodyAllowSleeping(JPH::BodyID(handle.Raw)); }
+    void PhysicsScene::SetBodyAllowSleeping(PhysicsBodyHandle handle, bool allowSleeping) { SetBodyAllowSleeping(JPH::BodyID(handle.Raw), allowSleeping); }
+    bool PhysicsScene::IsActive(PhysicsBodyHandle handle) const { return IsActive(JPH::BodyID(handle.Raw)); }
+    void PhysicsScene::ActivateBody(PhysicsBodyHandle handle) { ActivateBody(JPH::BodyID(handle.Raw)); }
+    void PhysicsScene::DeactivateBody(PhysicsBodyHandle handle) { DeactivateBody(JPH::BodyID(handle.Raw)); }
+
     void PhysicsScene::SetLayerCollisionMatrix(const LayerCollisionMatrix &matrix) {
         m_LayerMatrix = matrix;
         m_PhysicsSystem.OptimizeBroadPhase();

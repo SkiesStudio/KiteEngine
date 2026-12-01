@@ -55,7 +55,6 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <glm/gtc/type_ptr.hpp>
-#include <Jolt/Physics/Body/BodyLock.h>
 #include <cstring>
 #include <filesystem>
 #include <algorithm>
@@ -3985,7 +3984,7 @@ namespace Kite {
 
                 const auto& cs = entity.GetComponent<CollisionShape3D>();
                 const bool isDynamic = (cs.ShapeType != CollisionShapeType::Plane);
-                entity.AddComponent<RigidBody3D>(BodyID{}, isDynamic);
+                entity.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, isDynamic);
                 if (m_PhysicsScene) {
                     ScenePhysicsBridge::CreateBodyForEntity(*m_Scene, static_cast<entt::entity>(entity), m_PhysicsScene);
                     m_PhysicsScene->OptimizeBroadPhase();

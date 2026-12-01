@@ -471,6 +471,10 @@ namespace Kite {
         return m_TransformHistory ? m_TransformHistory->GetTrackedEntityCount() : 0;
     }
 
+    Entity Scene::FindEntityByBodyID(PhysicsBodyHandle handle) {
+        return ScenePhysicsBridge::FindEntityByBodyID(*this, handle);
+    }
+
     Entity Scene::FindEntityByBodyID(BodyID bodyID) {
         return ScenePhysicsBridge::FindEntityByBodyID(*this, bodyID);
     }
