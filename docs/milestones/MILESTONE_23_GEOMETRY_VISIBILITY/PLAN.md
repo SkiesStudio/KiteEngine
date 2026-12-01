@@ -197,14 +197,14 @@ Six release waves organize the `23` batches (`M23-A0`..`M23-I3`) into **`34` sin
   - **PASS when** policy tests cover each independent axis, D3D12 Root Signatures across M23 pipelines remain strictly `< 64` DWORDs without colliding with `space0`..`space7`, eligibility resolves before recording, and authored settings are preserved while reporting the effective route and reason.
 - [x] **C23-11.2 — Prove a portable indexed-indirect baseline.**
   - **PASS when** a native fixture exercises supported `HardwareCountBuffer` and bounded `FixedCount` command modes on `RHIIndirectCommandBatch`, verifies draw/instance lookup and invalid range behavior, and demonstrates indexed direct/Forward when indirect is unavailable.
-- [ ] **C23-11.3 — Verify production downgrades and recovery.**
+- [x] **C23-11.3 — Verify production downgrades and recovery.**
   - **PASS when** forced Off, capability masks, resource/shader failures, and budget overflow preserve applicable visuals and authored data across Editor, Preview, Runtime loose/cooked, and declared subcaptures. Archive OpenGL 4.5 Forward evidence and distinguish physical adapter limits from forced downgrades.
 
 #### C23-12 — Scale and final acceptance
 
-- [ ] **C23-12.1 — Measure dense-scene geometry and lighting.** Compare the M15/M16 raster baseline (`M23 Off`) and eligible M23 routes under identical inputs (with M22 CPU simulation scaling active so CPU throttling does not mask GPU measurements). Isolate draw submission, triangle reduction, visibility bandwidth, resolve, and cluster costs. Include a close-to-far path with subpixel triangles and a layered opaque case with substantial overdraw.
+- [x] **C23-12.1 — Measure dense-scene geometry and lighting.** Compare the M15/M16 raster baseline (`M23 Off`) and eligible M23 routes under identical inputs (with M22 CPU simulation scaling active so CPU throttling does not mask GPU measurements). Isolate draw submission, triangle reduction, visibility bandwidth, resolve, and cluster costs. Include a close-to-far path with subpixel triangles and a layered opaque case with substantial overdraw.
   - **PASS when** the Release scorecards meet frozen fixture-specific CPU/GPU and memory budgets, show the target gain for promoted routes, and record reproducible counts and distributions. Report GPU geometry memory, derived package growth, and cold cook/load costs for the dense assets.
-- [ ] **C23-12.2 — Verify integrated visual and lifecycle stability.**
+- [x] **C23-12.2 — Verify integrated visual and lifecycle stability.**
   - **PASS when** the final candidate passes the native, fallback, deterministic readback, Editor visual, and lifecycle/soak matrix in Section 4. Report validation errors, effective routes, resource retirement, and image/temporal comparisons.
 - [ ] **C23-12.3 — Complete the consolidated independent acceptance.**
   - **PASS when** the report maps every atomic leaf to production callers and verified evidence, closes required findings and rechecks, and records the accepted feature matrix, defaults, and source.
@@ -245,7 +245,7 @@ Six release waves organize the `23` batches (`M23-A0`..`M23-I3`) into **`34` sin
   - **PASS when** production graph records cluster build before reads and binds one compatible grid generation across all consumers in each view.
 - [x] **C23-17.2 — Enforce hybrid pass ordering.**
   - **PASS when** visibility/Forward receiver production, raster shadow/reflection/SSR/planar passes (plus declared gated M16 RT hooks), opaque direct/indirect evaluation, opaque scene-color consumers, transparency, and post-processing satisfy the declared edges in supported mixed paths. A missing producer, circular dependency, or incompatible view configuration selects a safe route or fails the graph before submission.
-- [ ] **C23-17.3 — Archive integrated cluster and fallback evidence.**
+- [x] **C23-17.3 — Archive integrated cluster and fallback evidence.**
   - **PASS when** the final report links cluster parity, capacity/overflow, timings, and OpenGL 4.5 Forward evidence, including the actual backend and effective route.
 
 #### C23-18 — RenderGraph resource and feature contract
