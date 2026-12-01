@@ -101,6 +101,23 @@ namespace Kite {
         std::vector<std::string> Warnings;
     };
 
+    enum class PhysicsMaterialCombineMode : uint8_t {
+        Average = 0,
+        Min = 1,
+        Max = 2,
+        Multiply = 3
+    };
+
+    struct KitePhysicsMaterialAsset {
+        std::string Name = "PhysicsMaterial";
+        float Friction = 0.5f;
+        float Restitution = 0.0f;
+        float Density = 1000.0f;
+        std::string SurfaceTag = "Default";
+        PhysicsMaterialCombineMode FrictionCombine = PhysicsMaterialCombineMode::Average;
+        PhysicsMaterialCombineMode RestitutionCombine = PhysicsMaterialCombineMode::Max;
+    };
+
     class AssetSerializer {
     public:
         static constexpr uint32_t KITEBIN_BASE_SCHEMA_VERSION = 3;
@@ -227,6 +244,18 @@ namespace Kite {
         // Export multi-part package subparts into individual .obj files in a folder
         static bool ConvertKitePackagePartsToOBJ(const std::filesystem::path& manifestPath,
                                                  const std::filesystem::path& outDir = {});
+
+        // Canonical .kiteasset PhysicsMaterial serialization & parsing (AssetKind::PhysicsMaterial)
+        static std::string SerializePhysicsMaterial(const KitePhysicsMaterialAsset& material);
+        static bool DeserializePhysicsMaterial(std::string_view source,
+                                               KitePhysicsMaterialAsset& outMaterial,
+                                               std::string* outError = nullptr);
+        static bool SavePhysicsMaterial(const std::filesystem::path& path,
+                                        const KitePhysicsMaterialAsset& material,
+                                        std::string* outError = nullptr);
+        static bool LoadPhysicsMaterial(const std::filesystem::path& path,
+                                        KitePhysicsMaterialAsset& outMaterial,
+                                        std::string* outError = nullptr);
     };
 
 }

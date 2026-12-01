@@ -1,6 +1,7 @@
 #pragma once
 #include <Kite/PhysicsDrawSettings.hpp>
 #include <Kite/PhysicsHandles.hpp>
+#include <Kite/PhysicsMaterial.hpp>
 #include <Kite/Types.hpp>
 #include <Kite/Timestep.hpp>
 #include <Kite/PhysicsLayers.hpp>
@@ -200,6 +201,21 @@ namespace Kite {
         bool StartInSimulation = true;
         bool IsSensor = false;
         u64 UserData = 0;
+        std::string SurfaceTag;
+
+        void ApplyMaterial(const PhysicsMaterial& mat, u64 assetID = 0) {
+            Friction = mat.Friction;
+            Restitution = mat.Restitution;
+            SurfaceTag = mat.SurfaceTag;
+            Shape.HasCustomMaterial = true;
+            Shape.MaterialAssetID = assetID;
+            Shape.SurfaceTagId = SurfaceTagRegistry::ComputeTagId(mat.SurfaceTag);
+            Shape.Friction = mat.Friction;
+            Shape.Restitution = mat.Restitution;
+            Shape.Density = mat.Density;
+            Shape.FrictionCombine = mat.FrictionCombine;
+            Shape.RestitutionCombine = mat.RestitutionCombine;
+        }
     };
 
     struct BodyPoseResult {

@@ -1,4 +1,5 @@
 #include <Kite/PhysicsEngine.hpp>
+#include <Kite/KiteJoltMaterial.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/JobSystem.hpp>
 
@@ -57,6 +58,7 @@ namespace Kite {
 
         // 4. Register all physics types
         JPH::RegisterTypes();
+        KiteJoltMaterial::RegisterWithJoltFactory();
 
         s_Initialized = true;
         KITE_CORE_INFO("Jolt Physics Engine initialized successfully (v5.2.0)");

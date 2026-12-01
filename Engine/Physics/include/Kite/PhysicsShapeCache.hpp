@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Kite/Types.hpp>
+#include <Kite/PhysicsHandles.hpp>
 #include <Kite/PhysicsMath.hpp>
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
@@ -36,6 +37,14 @@ namespace Kite {
         f32 PlaneHalfExtent = 100.0f;
         glm::vec3 Offset{ 0.0f };
         glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+        bool HasCustomMaterial = false;
+        u64 MaterialAssetID = 0;
+        u32 SurfaceTagId = 0;
+        f32 Friction = 0.5f;
+        f32 Restitution = 0.0f;
+        f32 Density = 1000.0f;
+        PhysicsCombineMode FrictionCombine = PhysicsCombineMode::Average;
+        PhysicsCombineMode RestitutionCombine = PhysicsCombineMode::Max;
         u64 MaterialKey = 0;
         u64 GeometryHash = 0;
     };
@@ -94,6 +103,28 @@ namespace Kite {
                 q = -q;
             }
             s.Rotation = glm::quat(cleanZero(q.w), cleanZero(q.x), cleanZero(q.y), cleanZero(q.z));
+
+            s.Friction = cleanZero(std::max(0.0f, std::isfinite(raw.Friction) ? raw.Friction : 0.5f));
+            s.Restitution = cleanZero(std::clamp(std::isfinite(raw.Restitution) ? raw.Restitution : 0.0f, 0.0f, 1.0f));
+            s.Density = cleanZero((std::isfinite(raw.Density) && raw.Density > 0.0f) ? raw.Density : 1000.0f);
+
+            if (s.HasCustomMaterial) {
+                auto mixFn = [](u64 h, u64 v) -> u64 {
+                    h ^= v;
+                    h *= 1099511628211ull;
+                    return h;
+                };
+                u64 mk = 14695981039346656037ull;
+                mk = mixFn(mk, 1ull);
+                mk = mixFn(mk, s.MaterialAssetID);
+                mk = mixFn(mk, static_cast<u64>(s.SurfaceTagId));
+                mk = mixFn(mk, static_cast<u64>(Quantize(s.Friction)));
+                mk = mixFn(mk, static_cast<u64>(Quantize(s.Restitution)));
+                mk = mixFn(mk, static_cast<u64>(Quantize(s.Density)));
+                mk = mixFn(mk, static_cast<u64>(s.FrictionCombine));
+                mk = mixFn(mk, static_cast<u64>(s.RestitutionCombine));
+                s.MaterialKey = (mk == 0ull) ? 1ull : mk;
+            }
             return s;
         }
 

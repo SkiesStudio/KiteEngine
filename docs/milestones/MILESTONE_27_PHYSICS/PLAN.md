@@ -146,7 +146,7 @@ Milestone 27 turns KiteEngine's Physics stack into a **deterministic, header-iso
   - Add `PhysicsScene::BatchReadBodyPoses` using `GetBodyInterfaceNoLock()` (asserting owner thread and `!m_IsStepping`) and use it in `ScenePhysicsBridge::SynchronizeTransforms`.
   - Pre-allocate `JobSystemEnkiTS` record pool and remove per-task linear drain scans.
   - **Acceptance:** 1,000 identical boxes share 1 cached `JPH::ShapeRefC` (`CacheHits == 999`); `SynchronizeTransforms` executes zero per-body `BodyLockRead` calls.
-- [ ] **M27-C2.1 (`C27-10`) — `KiteJoltMaterial`, Combine Modes & `SurfaceTagRegistry`:**
+- [x] **M27-C2.1 (`C27-10`) — `KiteJoltMaterial`, Combine Modes & `SurfaceTagRegistry`:**
   - Implement `KiteJoltMaterial : public JPH::PhysicsMaterial`, `SurfaceTagRegistry`, canonical `.kiteasset` `AssetKind::PhysicsMaterial` parsing, and `ContactListener` combine-mode calculation (`Max > Multiply > Min > Average`).
   - **Acceptance:** Two colliding shapes with `FrictionCombine::Min` vs `Max` use exact expected combined friction/restitution during solver step.
 - [ ] **M27-C2.2 (`C27-10`) — Component, Terrain & Hit Surface Integration:**

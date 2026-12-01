@@ -266,6 +266,64 @@ namespace {
         std::cout << "[PASS] TestMaterialCacheDeduplicationAndReload" << std::endl;
     }
 
+    void TestCanonicalPhysicsMaterialDSL() {
+        std::cout << "[RUN] TestCanonicalPhysicsMaterialDSL..." << std::endl;
+        static_assert(static_cast<uint8_t>(Kite::PhysicsMaterialCombineMode::Average) ==
+                      static_cast<uint8_t>(Kite::PhysicsCombineMode::Average));
+        static_assert(static_cast<uint8_t>(Kite::PhysicsMaterialCombineMode::Min) ==
+                      static_cast<uint8_t>(Kite::PhysicsCombineMode::Min));
+        static_assert(static_cast<uint8_t>(Kite::PhysicsMaterialCombineMode::Max) ==
+                      static_cast<uint8_t>(Kite::PhysicsCombineMode::Max));
+        static_assert(static_cast<uint8_t>(Kite::PhysicsMaterialCombineMode::Multiply) ==
+                      static_cast<uint8_t>(Kite::PhysicsCombineMode::Multiply));
+
+        auto root = CreateTempDir("CanonicalPhysMatDSL");
+        const auto dslPath = root / "GrateSurface.kiteasset";
+
+        Kite::KitePhysicsMaterialAsset asset;
+        asset.Name = "GrateSurface";
+        asset.Friction = 0.72f;
+        asset.Restitution = 0.35f;
+        asset.Density = 2400.0f;
+        asset.SurfaceTag = "Metal_Grate";
+        asset.FrictionCombine = Kite::PhysicsMaterialCombineMode::Multiply;
+        asset.RestitutionCombine = Kite::PhysicsMaterialCombineMode::Min;
+
+        std::string saveErr;
+        assert(Kite::AssetSerializer::SavePhysicsMaterial(dslPath, asset, &saveErr));
+        assert(saveErr.empty());
+        assert(Kite::AssetDSL::PeekAssetKindFromFile(dslPath) == Kite::AssetKind::PhysicsMaterial);
+
+        Kite::KitePhysicsMaterialAsset loadedAsset;
+        std::string loadErr;
+        assert(Kite::AssetSerializer::LoadPhysicsMaterial(dslPath, loadedAsset, &loadErr));
+        assert(loadErr.empty());
+        assert(loadedAsset.Name == "GrateSurface");
+        assert(std::abs(loadedAsset.Friction - 0.72f) < 1e-4f);
+        assert(std::abs(loadedAsset.Restitution - 0.35f) < 1e-4f);
+        assert(std::abs(loadedAsset.Density - 2400.0f) < 1e-2f);
+        assert(loadedAsset.SurfaceTag == "Metal_Grate");
+        assert(loadedAsset.FrictionCombine == Kite::PhysicsMaterialCombineMode::Multiply);
+        assert(loadedAsset.RestitutionCombine == Kite::PhysicsMaterialCombineMode::Min);
+
+        // Interoperability with Kite::PhysicsMaterial
+        Kite::PhysicsMaterial physMat;
+        assert(Kite::PhysicsMaterial::Load(dslPath, physMat));
+        assert(physMat.SurfaceTag == "Metal_Grate");
+        assert(physMat.FrictionCombine == Kite::PhysicsCombineMode::Multiply);
+        assert(physMat.RestitutionCombine == Kite::PhysicsCombineMode::Min);
+
+        // Reject unrelated DSL asset kinds cleanly
+        Kite::KitePhysicsMaterialAsset wrongKind;
+        std::string wrongErr;
+        assert(!Kite::AssetSerializer::DeserializePhysicsMaterial(
+            "Material {\n  name: \"NotPhys\"\n  roughness: 0.4\n}\n", wrongKind, &wrongErr));
+        assert(!wrongErr.empty());
+
+        CleanupTempDir(root);
+        std::cout << "[PASS] TestCanonicalPhysicsMaterialDSL" << std::endl;
+    }
+
 }
 
 int main() {
@@ -278,6 +336,7 @@ int main() {
     TestAssetSerializerCPUBoundary();
     TestDecoupledPhysicsMaterial();
     TestMaterialCacheDeduplicationAndReload();
+    TestCanonicalPhysicsMaterialDSL();
 
     std::cout << "=========================================" << std::endl;
     std::cout << "  ALL ASSET UNIT TESTS PASSED (100%)     " << std::endl;

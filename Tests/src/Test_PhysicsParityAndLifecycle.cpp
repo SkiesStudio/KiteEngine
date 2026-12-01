@@ -14,6 +14,8 @@
 #include <Kite/Project.hpp>
 #include <Kite/ProjectSerializer.hpp>
 #include <Kite/PhysicsScene.hpp>
+#include <Kite/PhysicsMaterial.hpp>
+#include <Kite/KiteJoltMaterial.hpp>
 #include <Kite/PhysicsJoltInterop.hpp>
 #include <Kite/PhysicsEngine.hpp>
 #include <Kite/PhysicsLayers.hpp>
@@ -31,6 +33,7 @@
 #endif
 
 #include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Core/StreamWrapper.h>
 
 #define GLM_ENABLE_EXPERIMENTAL
 #include <glm/gtc/constants.hpp>
@@ -2067,6 +2070,208 @@ namespace {
         std::cout << "[PASS] TestUnifiedCreateBodyShapeCacheBatchPosesAndPool" << std::endl;
     }
 
+    void TestPhysicsMaterialCombineModesAndSurfaceTags() {
+        std::cout << "[RUN] TestPhysicsMaterialCombineModesAndSurfaceTags..." << std::endl;
+        using namespace Kite;
+
+        // 1. SurfaceTagRegistry canonical normalization & deterministic FNV-1a IDs
+        auto& reg = SurfaceTagRegistry::Get();
+        reg.Clear();
+        PHYS_CHECK(reg.Register("") == 0u);
+        PHYS_CHECK(reg.Register("Default") == 0u);
+        PHYS_CHECK(reg.Register("  default  ") == 0u);
+        PHYS_CHECK(reg.Resolve(0u) == "Default");
+
+        const u32 iceId = reg.Register("Ice");
+        const u32 iceLowerId = reg.Register("  ice  ");
+        const u32 rubberId = reg.Register("BouncyRubber");
+        const u32 asphaltId = reg.Register("Asphalt");
+        PHYS_CHECK(iceId != 0u);
+        PHYS_CHECK(iceId == iceLowerId);
+        PHYS_CHECK(rubberId != 0u && rubberId != iceId);
+        PHYS_CHECK(asphaltId != 0u && asphaltId != iceId && asphaltId != rubberId);
+        PHYS_CHECK(reg.Resolve(iceId) == "Ice");
+        PHYS_CHECK(reg.Resolve(rubberId) == "BouncyRubber");
+        PHYS_CHECK(reg.Contains("Asphalt"));
+
+        // 2. Combine mode precedence: Max > Multiply > Min > Average
+        constexpr float a = 0.2f;
+        constexpr float b = 0.8f;
+        PHYS_CHECK(Near(PhysicsMaterial::CombineValues(a, b, PhysicsCombineMode::Average, PhysicsCombineMode::Average), 0.5f, 1e-5f));
+        PHYS_CHECK(Near(PhysicsMaterial::CombineValues(a, b, PhysicsCombineMode::Min, PhysicsCombineMode::Average), 0.2f, 1e-5f));
+        PHYS_CHECK(Near(PhysicsMaterial::CombineValues(a, b, PhysicsCombineMode::Multiply, PhysicsCombineMode::Min), 0.16f, 1e-5f));
+        PHYS_CHECK(Near(PhysicsMaterial::CombineValues(a, b, PhysicsCombineMode::Max, PhysicsCombineMode::Multiply), 0.8f, 1e-5f));
+        PHYS_CHECK(Near(PhysicsMaterial::CombineValues(a, b, PhysicsCombineMode::Min, PhysicsCombineMode::Max), 0.8f, 1e-5f));
+
+        // 3. KiteJoltMaterial RTTI & binary stream serialization round-trip
+        {
+            PhysicsMaterial srcMat;
+            srcMat.Name = "AlloyPlate";
+            srcMat.Friction = 0.42f;
+            srcMat.Restitution = 0.65f;
+            srcMat.Density = 7800.0f;
+            srcMat.SurfaceTag = "Alloy";
+            srcMat.FrictionCombine = PhysicsCombineMode::Multiply;
+            srcMat.RestitutionCombine = PhysicsCombineMode::Min;
+            auto matRef = KiteJoltMaterial::CreateFrom(srcMat, 0xCAFEBABE1234ULL);
+            PHYS_CHECK(matRef != nullptr);
+
+            std::stringstream ss(std::ios::in | std::ios::out | std::ios::binary);
+            {
+                JPH::StreamOutWrapper outStream(ss);
+                matRef->SaveBinaryState(outStream);
+                PHYS_CHECK(!outStream.IsFailed());
+            }
+            ss.seekg(0);
+            JPH::StreamInWrapper inStream(ss);
+            auto restored = JPH::PhysicsMaterial::sRestoreFromBinaryState(inStream);
+            PHYS_CHECK(!restored.HasError());
+            const auto* kiteRestored = JPH::DynamicCast<KiteJoltMaterial>(restored.Get().GetPtr());
+            PHYS_CHECK(kiteRestored != nullptr);
+            if (kiteRestored) {
+                PHYS_CHECK(kiteRestored->GetAssetID() == 0xCAFEBABE1234ULL);
+                PHYS_CHECK(kiteRestored->GetSurfaceTag() == "Alloy");
+                PHYS_CHECK(kiteRestored->GetSurfaceTagId() == reg.Find("Alloy"));
+                PHYS_CHECK(Near(kiteRestored->GetFriction(), 0.42f, 1e-5f));
+                PHYS_CHECK(Near(kiteRestored->GetRestitution(), 0.65f, 1e-5f));
+                PHYS_CHECK(Near(kiteRestored->GetDensity(), 7800.0f, 1e-2f));
+                PHYS_CHECK(kiteRestored->GetFrictionCombine() == PhysicsCombineMode::Multiply);
+                PHYS_CHECK(kiteRestored->GetRestitutionCombine() == PhysicsCombineMode::Min);
+            }
+        }
+
+        // 4. Solver verification: Min vs Max friction and restitution combine modes
+        {
+            PhysicsSettings settings;
+            settings.Gravity = glm::vec3(0.0f, -9.81f, 0.0f);
+            PhysicsScene physics(settings);
+
+            std::vector<PhysicsContactEvent> observedContacts;
+            std::vector<PhysicsContactEvent> stepEvents;
+
+            // Floor A (FrictionCombine::Min: friction=0.05, RestitutionCombine::Average: restitution=0.0, tag="Ice")
+            PhysicsMaterial iceFloorMat;
+            iceFloorMat.Name = "IceFloor";
+            iceFloorMat.Friction = 0.05f;
+            iceFloorMat.Restitution = 0.0f;
+            iceFloorMat.SurfaceTag = "Ice";
+            iceFloorMat.FrictionCombine = PhysicsCombineMode::Min;
+            iceFloorMat.RestitutionCombine = PhysicsCombineMode::Average;
+
+            // Floor B (FrictionCombine::Max: friction=0.95, RestitutionCombine::Max: restitution=0.0, tag="Asphalt")
+            PhysicsMaterial asphaltFloorMat;
+            asphaltFloorMat.Name = "AsphaltFloor";
+            asphaltFloorMat.Friction = 0.95f;
+            asphaltFloorMat.Restitution = 0.0f;
+            asphaltFloorMat.SurfaceTag = "Asphalt";
+            asphaltFloorMat.FrictionCombine = PhysicsCombineMode::Max;
+            asphaltFloorMat.RestitutionCombine = PhysicsCombineMode::Max;
+
+            // Dynamic Slider A & B: identical slider material (friction=0.90, Average combine)
+            PhysicsMaterial sliderMat;
+            sliderMat.Name = "RubberSlider";
+            sliderMat.Friction = 0.90f;
+            sliderMat.Restitution = 0.85f;
+            sliderMat.SurfaceTag = "BouncyRubber";
+            sliderMat.FrictionCombine = PhysicsCombineMode::Average;
+            sliderMat.RestitutionCombine = PhysicsCombineMode::Min;
+
+            auto makeFloor = [&](const glm::vec3& pos, const PhysicsMaterial& mat) {
+                BodyDesc bd;
+                bd.Shape.Kind = PhysicsShapeKind::Box;
+                bd.Shape.HalfExtent = glm::vec3(40.0f, 0.5f, 5.0f);
+                bd.Position = pos;
+                bd.IsDynamic = false;
+                bd.ApplyMaterial(mat);
+                return physics.CreateBody(bd);
+            };
+            makeFloor(glm::vec3(0.0f, -0.5f, 0.0f), iceFloorMat);
+            makeFloor(glm::vec3(0.0f, -0.5f, 20.0f), asphaltFloorMat);
+
+            auto makeSlider = [&](const glm::vec3& pos) {
+                BodyDesc bd;
+                bd.Shape.Kind = PhysicsShapeKind::Box;
+                bd.Shape.HalfExtent = glm::vec3(0.5f, 0.5f, 0.5f);
+                bd.Position = pos;
+                bd.IsDynamic = true;
+                bd.Mass = 5.0f;
+                bd.AllowSleeping = false;
+                bd.LinearDamping = 0.0f;
+                bd.AngularDamping = 0.0f;
+                bd.ApplyMaterial(sliderMat);
+                PhysicsBodyHandle h = physics.CreateBody(bd);
+                physics.SetLinearVelocity(h, glm::vec3(8.0f, -0.2f, 0.0f));
+                return h;
+            };
+            const PhysicsBodyHandle minFrictionBox = makeSlider(glm::vec3(0.0f, 0.505f, 0.0f));
+            const PhysicsBodyHandle maxFrictionBox = makeSlider(glm::vec3(0.0f, 0.505f, 20.0f));
+
+            // Restitution test balls (Restitution=0.85, RestitutionCombine::Min) dropped from y=3.0:
+            // Ball 1 onto Ice (RestitutionCombine::Average -> Min beats Average -> min(0.85, 0.0) = 0.0, no bounce)
+            // Ball 2 onto Asphalt (RestitutionCombine::Max -> Max beats Min -> max(0.85, 0.0) = 0.85, high bounce)
+            auto makeBouncer = [&](const glm::vec3& pos) {
+                BodyDesc bd;
+                bd.Shape.Kind = PhysicsShapeKind::Sphere;
+                bd.Shape.Radius = 0.4f;
+                bd.Position = pos;
+                bd.IsDynamic = true;
+                bd.Mass = 1.0f;
+                bd.AllowSleeping = false;
+                bd.LinearDamping = 0.0f;
+                bd.ApplyMaterial(sliderMat);
+                return physics.CreateBody(bd);
+            };
+            const PhysicsBodyHandle bounceMinBall = makeBouncer(glm::vec3(-10.0f, 3.0f, 0.0f));
+            const PhysicsBodyHandle bounceMaxBall = makeBouncer(glm::vec3(-10.0f, 3.0f, 20.0f));
+
+            // Verify ShapeCache kept separate entries for distinct materials & cached matching slider/bouncer shapes
+            PHYS_CHECK(physics.GetShapeCacheStats().EntryCount == 4);
+
+            float maxPeakAfterBounce = 0.0f;
+            float minPeakAfterBounce = 0.0f;
+            bool maxBouncedUp = false;
+            bool minBouncedUp = false;
+            for (int step = 0; step < 110; ++step) {
+                physics.Step(Timestep(1.0f / 60.0f), 1);
+                stepEvents.clear();
+                physics.DrainContactEvents(stepEvents);
+                observedContacts.insert(observedContacts.end(), stepEvents.begin(), stepEvents.end());
+                if (step >= 35) {
+                    const float yMax = physics.GetBodyPosition(bounceMaxBall).y;
+                    const float yMin = physics.GetBodyPosition(bounceMinBall).y;
+                    if (physics.GetLinearVelocity(bounceMaxBall).y > 0.5f) {
+                        maxBouncedUp = true;
+                        maxPeakAfterBounce = std::max(maxPeakAfterBounce, yMax);
+                    }
+                    if (physics.GetLinearVelocity(bounceMinBall).y > 0.5f) {
+                        minBouncedUp = true;
+                        minPeakAfterBounce = std::max(minPeakAfterBounce, yMin);
+                    }
+                }
+            }
+
+            const float minDist = physics.GetBodyPosition(minFrictionBox).x;
+            const float maxDist = physics.GetBodyPosition(maxFrictionBox).x;
+            PHYS_CHECK(minDist > maxDist + 2.5f);
+            PHYS_CHECK(maxBouncedUp);
+            PHYS_CHECK(!minBouncedUp || maxPeakAfterBounce > minPeakAfterBounce + 1.0f);
+
+            bool sawIceTag = false;
+            bool sawAsphaltTag = false;
+            bool sawRubberTag = false;
+            for (const auto& ev : observedContacts) {
+                if (ev.SurfaceTagA == iceId || ev.SurfaceTagB == iceId) sawIceTag = true;
+                if (ev.SurfaceTagA == asphaltId || ev.SurfaceTagB == asphaltId) sawAsphaltTag = true;
+                if (ev.SurfaceTagA == rubberId || ev.SurfaceTagB == rubberId) sawRubberTag = true;
+            }
+            PHYS_CHECK(sawIceTag);
+            PHYS_CHECK(sawAsphaltTag);
+            PHYS_CHECK(sawRubberTag);
+        }
+
+        std::cout << "[PASS] TestPhysicsMaterialCombineModesAndSurfaceTags" << std::endl;
+    }
+
 } // namespace
 
 int main() {
@@ -2088,6 +2293,7 @@ int main() {
     TestContactFilterOneWayDedupAndABIDetail();
     TestJoltFreeHandlesAndBoundary();
     TestUnifiedCreateBodyShapeCacheBatchPosesAndPool();
+    TestPhysicsMaterialCombineModesAndSurfaceTags();
 
     Kite::PhysicsEngine::Shutdown();
     Kite::JobSystem::Shutdown();

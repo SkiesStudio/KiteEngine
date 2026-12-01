@@ -2,6 +2,8 @@
 #include <Kite/Types.hpp>
 #include <Kite/PhysicsLayers.hpp>
 #include <Kite/PhysicsMath.hpp>
+#include <Kite/PhysicsMaterial.hpp>
+#include <Kite/KiteJoltMaterial.hpp>
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/Body/Body.h>
@@ -452,12 +454,36 @@ namespace Kite {
         void RecordJoltContact(const JPH::Body& inBody1,
                                const JPH::Body& inBody2,
                                const JPH::ContactManifold& inManifold,
-                               const JPH::ContactSettings& ioSettings,
+                               JPH::ContactSettings& ioSettings,
                                bool persisted) {
             const JPH::BodyID id1 = inBody1.GetID();
             const JPH::BodyID id2 = inBody2.GetID();
             const PairKey key = MakePairKey(id1, id2);
             const bool body1IsLow = (id1.GetIndexAndSequenceNumber() <= id2.GetIndexAndSequenceNumber());
+
+            const JPH::PhysicsMaterial* rawMat1 = inBody1.GetShape()
+                ? inBody1.GetShape()->GetMaterial(inManifold.mSubShapeID1)
+                : nullptr;
+            const JPH::PhysicsMaterial* rawMat2 = inBody2.GetShape()
+                ? inBody2.GetShape()->GetMaterial(inManifold.mSubShapeID2)
+                : nullptr;
+            const KiteJoltMaterial* kiteMat1 = JPH::DynamicCast<KiteJoltMaterial>(rawMat1);
+            const KiteJoltMaterial* kiteMat2 = JPH::DynamicCast<KiteJoltMaterial>(rawMat2);
+
+            if (kiteMat1 != nullptr || kiteMat2 != nullptr) {
+                const float f1 = kiteMat1 ? kiteMat1->GetFriction() : inBody1.GetFriction();
+                const float f2 = kiteMat2 ? kiteMat2->GetFriction() : inBody2.GetFriction();
+                const PhysicsCombineMode fc1 = kiteMat1 ? kiteMat1->GetFrictionCombine() : PhysicsCombineMode::Average;
+                const PhysicsCombineMode fc2 = kiteMat2 ? kiteMat2->GetFrictionCombine() : PhysicsCombineMode::Average;
+
+                const float r1 = kiteMat1 ? kiteMat1->GetRestitution() : inBody1.GetRestitution();
+                const float r2 = kiteMat2 ? kiteMat2->GetRestitution() : inBody2.GetRestitution();
+                const PhysicsCombineMode rc1 = kiteMat1 ? kiteMat1->GetRestitutionCombine() : PhysicsCombineMode::Max;
+                const PhysicsCombineMode rc2 = kiteMat2 ? kiteMat2->GetRestitutionCombine() : PhysicsCombineMode::Max;
+
+                ioSettings.mCombinedFriction = std::max(0.0f, PhysicsMaterial::CombineValues(f1, f2, fc1, fc2));
+                ioSettings.mCombinedRestitution = std::clamp(PhysicsMaterial::CombineValues(r1, r2, rc1, rc2), 0.0f, 1.0f);
+            }
 
             PendingRecord rec;
             rec.Key = key;
@@ -465,6 +491,10 @@ namespace Kite {
             rec.BodyB = body1IsLow ? id2 : id1;
             rec.UserDataA = body1IsLow ? inBody1.GetUserData() : inBody2.GetUserData();
             rec.UserDataB = body1IsLow ? inBody2.GetUserData() : inBody1.GetUserData();
+            const uint32_t tag1 = kiteMat1 ? kiteMat1->GetSurfaceTagId() : 0u;
+            const uint32_t tag2 = kiteMat2 ? kiteMat2->GetSurfaceTagId() : 0u;
+            rec.SurfaceTagA = body1IsLow ? tag1 : tag2;
+            rec.SurfaceTagB = body1IsLow ? tag2 : tag1;
             rec.SubShapeIndexA = body1IsLow ? inManifold.mSubShapeID1.GetValue() : inManifold.mSubShapeID2.GetValue();
             rec.SubShapeIndexB = body1IsLow ? inManifold.mSubShapeID2.GetValue() : inManifold.mSubShapeID1.GetValue();
             rec.IsTrigger = inBody1.IsSensor() || inBody2.IsSensor();

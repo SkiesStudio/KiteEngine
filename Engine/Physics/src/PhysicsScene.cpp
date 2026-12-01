@@ -1,5 +1,6 @@
 #include <Kite/PhysicsScene.hpp>
 #include <Kite/PhysicsEngine.hpp>
+#include <Kite/KiteJoltMaterial.hpp>
 #include <Jolt/Renderer/DebugRenderer.h>
 #include <Kite/Log.hpp>
 
@@ -243,15 +244,33 @@ namespace Kite {
             JPH::ShapeSettings::ShapeResult innerResult;
             glm::quat effectiveRotation = s.Rotation;
 
+            JPH::RefConst<JPH::PhysicsMaterial> joltMaterial;
+            if (s.HasCustomMaterial) {
+                PhysicsMaterial mat;
+                std::string resolvedTag = SurfaceTagRegistry::Get().Resolve(s.SurfaceTagId);
+                if (resolvedTag.empty()) {
+                    resolvedTag = "Default";
+                }
+                mat.Name = resolvedTag;
+                mat.SurfaceTag = resolvedTag;
+                mat.Friction = s.Friction;
+                mat.Restitution = s.Restitution;
+                mat.Density = s.Density;
+                mat.FrictionCombine = s.FrictionCombine;
+                mat.RestitutionCombine = s.RestitutionCombine;
+                joltMaterial = new KiteJoltMaterial(mat, s.MaterialAssetID, s.SurfaceTagId);
+            }
+
             switch (s.Kind) {
                 case PhysicsShapeKind::Box:
-                    innerResult = JPH::BoxShapeSettings(ToJolt(s.HalfExtent)).Create();
+                    innerResult = JPH::BoxShapeSettings(
+                        ToJolt(s.HalfExtent), JPH::cDefaultConvexRadius, joltMaterial.GetPtr()).Create();
                     break;
                 case PhysicsShapeKind::Sphere:
-                    innerResult = JPH::SphereShapeSettings(s.Radius).Create();
+                    innerResult = JPH::SphereShapeSettings(s.Radius, joltMaterial.GetPtr()).Create();
                     break;
                 case PhysicsShapeKind::Capsule: {
-                    innerResult = JPH::CapsuleShapeSettings(s.HalfHeight, s.Radius).Create();
+                    innerResult = JPH::CapsuleShapeSettings(s.HalfHeight, s.Radius, joltMaterial.GetPtr()).Create();
                     if (s.CapsuleAxis == 0) {
                         effectiveRotation = effectiveRotation * glm::angleAxis(glm::half_pi<float>(), glm::vec3(0.0f, 0.0f, -1.0f));
                     } else if (s.CapsuleAxis == 2) {
@@ -260,13 +279,16 @@ namespace Kite {
                     break;
                 }
                 case PhysicsShapeKind::Cylinder:
-                    innerResult = JPH::CylinderShapeSettings(s.HalfHeight, s.Radius).Create();
+                    innerResult = JPH::CylinderShapeSettings(
+                        s.HalfHeight, s.Radius, JPH::cDefaultConvexRadius, joltMaterial.GetPtr()).Create();
                     break;
                 case PhysicsShapeKind::Cone:
-                    innerResult = JPH::TaperedCylinderShapeSettings(s.HalfHeight, 0.0f, s.Radius, 0.0f).Create();
+                    innerResult = JPH::TaperedCylinderShapeSettings(
+                        s.HalfHeight, 0.0f, s.Radius, 0.0f, joltMaterial.GetPtr()).Create();
                     break;
                 case PhysicsShapeKind::Plane:
-                    innerResult = JPH::PlaneShapeSettings(JPH::Plane(ToJolt(s.PlaneNormal), 0.0f), nullptr, s.PlaneHalfExtent).Create();
+                    innerResult = JPH::PlaneShapeSettings(
+                        JPH::Plane(ToJolt(s.PlaneNormal), 0.0f), joltMaterial.GetPtr(), s.PlaneHalfExtent).Create();
                     break;
                 default:
                     KITE_CORE_ERROR("PhysicsScene::CreateBody unsupported ShapeKind {0}", label);
@@ -343,7 +365,20 @@ namespace Kite {
     } // namespace
 
     PhysicsBodyHandle PhysicsScene::CreateBody(const BodyDesc& desc) {
-        const JPH::ShapeRefC cachedShape = m_ShapeCache.GetOrCreate(desc.Shape, [](const ShapeDesc& s) {
+        ShapeDesc shapeDesc = desc.Shape;
+        if (!desc.SurfaceTag.empty()) {
+            const u32 tagId = SurfaceTagRegistry::Get().Register(desc.SurfaceTag);
+            if (!shapeDesc.HasCustomMaterial) {
+                shapeDesc.HasCustomMaterial = true;
+                shapeDesc.Friction = desc.Friction;
+                shapeDesc.Restitution = desc.Restitution;
+            }
+            if (shapeDesc.SurfaceTagId == 0u) {
+                shapeDesc.SurfaceTagId = tagId;
+            }
+        }
+
+        const JPH::ShapeRefC cachedShape = m_ShapeCache.GetOrCreate(shapeDesc, [](const ShapeDesc& s) {
             return BuildShapeFromDesc(s);
         });
         if (!cachedShape) {
