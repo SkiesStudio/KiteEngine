@@ -15,6 +15,7 @@ namespace Kite {
         bool Deserialize(const std::filesystem::path& filepath);
 
         static void AppendRenderSettingsYaml(std::ostream& out, const ProjectRenderSettings& settings);
+        static void AppendPhysicsSettingsYaml(std::ostream& out, const ProjectPhysicsSettings& settings);
 
     private:
         std::shared_ptr<Project> m_Project;

@@ -35,6 +35,13 @@ namespace Kite {
         u32 MaxContactConstraints = 10240;
         u32 TempAllocatorSizeMB = 10;
         glm::vec3 Gravity{ 0.0f, -9.81f, 0.0f };
+        i32 DefaultCollisionSteps = 1;
+        u32 NumVelocitySteps = 10;
+        u32 NumPositionSteps = 2;
+        f32 BounceVelocityThreshold = 1.0f;
+        f32 PenetrationSlop = 0.02f;
+        bool AllowSleepingByDefault = true;
+        bool DeterministicSimulation = false;
     };
 
     struct RayCastHit {
@@ -125,8 +132,9 @@ namespace Kite {
         PhysicsScene(const PhysicsSettings& settings = PhysicsSettings());
         ~PhysicsScene();
 
-        // Step simulation by delta time
-        void Step(Timestep ts, i32 collisionSteps = 1);
+        // Step simulation by delta time (collisionSteps < 0 uses PhysicsSettings::DefaultCollisionSteps)
+        void Step(Timestep ts, i32 collisionSteps = -1);
+        const PhysicsSettings& GetSettings() const { return m_Settings; }
 
         // Emit vendor debug primitives into a caller-owned consumer, without graphics dependencies.
         void DrawDebug(JPH::DebugRenderer& renderer, const PhysicsDrawSettings& settings = PhysicsDrawSettings());

@@ -1,6 +1,9 @@
 #include <Kite/Scene.hpp>
 #include <Kite/SceneSerializer.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
+#include <Kite/SimulationDriver.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/ProjectSerializer.hpp>
 #include <Kite/PhysicsScene.hpp>
 #include <Kite/PhysicsEngine.hpp>
 #include <Kite/PhysicsLayers.hpp>
@@ -24,7 +27,10 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -533,6 +539,186 @@ namespace {
         std::cout << "[PASS] TestTeleportEntityParity" << std::endl;
     }
 
+    Kite::PhysicsSettings ConvertProjectPhysicsSettings(const Kite::ProjectPhysicsSettings& ps) {
+        Kite::PhysicsSettings out;
+        out.MaxBodies = ps.MaxBodies;
+        out.MaxBodyPairs = ps.MaxBodyPairs;
+        out.MaxContactConstraints = ps.MaxContactConstraints;
+        out.TempAllocatorSizeMB = ps.TempAllocatorSizeMB;
+        out.Gravity = ps.Gravity;
+        out.DefaultCollisionSteps = ps.CollisionSteps;
+        out.NumVelocitySteps = ps.NumVelocitySteps;
+        out.NumPositionSteps = ps.NumPositionSteps;
+        out.BounceVelocityThreshold = ps.BounceVelocityThreshold;
+        out.PenetrationSlop = ps.PenetrationSlop;
+        out.AllowSleepingByDefault = ps.AllowSleepingByDefault;
+        out.DeterministicSimulation = ps.DeterministicSimulation;
+        return out;
+    }
+
+    void TestProjectPhysicsSettingsRoundTripAnd120HzParity() {
+        using namespace Kite;
+        std::cout << "[RUN] TestProjectPhysicsSettingsRoundTripAnd120HzParity..." << std::endl;
+
+        const auto tempRoot = std::filesystem::temp_directory_path() / "KiteEngine" / "M27_A1_1_Test";
+        std::filesystem::remove_all(tempRoot);
+        std::filesystem::create_directories(tempRoot / "assets");
+
+        // 1. Out-of-range and non-finite PhysicsSettings values are clamped cleanly on round-trip
+        {
+            const auto dirtyProjPath = tempRoot / "Clamped.kiteproj";
+            std::ofstream ofs(dirtyProjPath);
+            ofs << "Project:\n"
+                << "  SchemaVersion: 2\n"
+                << "  Name: ClampTest\n"
+                << "  AssetDirectory: assets\n"
+                << "  PhysicsSettings:\n"
+                << "    Gravity: 0 nan -9.81\n"
+                << "    FixedTimestep: 0.0001\n"
+                << "    MaxFixedSubsteps: 99\n"
+                << "    CollisionSteps: 0\n"
+                << "    NumVelocitySteps: 1\n"
+                << "    NumPositionSteps: 0\n"
+                << "    MaxBodies: 12\n"
+                << "    MaxBodyPairs: 100\n"
+                << "    MaxContactConstraints: 100\n"
+                << "    TempAllocatorSizeMB: 1\n"
+                << "    BounceVelocityThreshold: -5.0\n"
+                << "    PenetrationSlop: 0.0\n";
+            ofs.close();
+
+            auto clampedProj = std::make_shared<Project>();
+            PHYS_CHECK(ProjectSerializer(clampedProj).Deserialize(dirtyProjPath));
+            const auto& ps = clampedProj->GetConfig().PhysicsSettings;
+            PHYS_CHECK(NearVec3(ps.Gravity, glm::vec3(0.0f, -9.81f, 0.0f)));
+            PHYS_CHECK(Near(ps.FixedTimestep, 1.0f / 240.0f, 1e-6f));
+            PHYS_CHECK(ps.MaxFixedSubsteps == 16u);
+            PHYS_CHECK(ps.CollisionSteps == 1);
+            PHYS_CHECK(ps.NumVelocitySteps == 2u);
+            PHYS_CHECK(ps.NumPositionSteps == 1u);
+            PHYS_CHECK(ps.MaxBodies == 256u);
+            PHYS_CHECK(ps.MaxBodyPairs == 512u);
+            PHYS_CHECK(ps.MaxContactConstraints == 512u);
+            PHYS_CHECK(ps.TempAllocatorSizeMB == 4u);
+            PHYS_CHECK(Near(ps.BounceVelocityThreshold, 0.0f));
+            PHYS_CHECK(Near(ps.PenetrationSlop, 1.0e-4f, 1e-6f));
+        }
+
+        // 2. Legacy v2 .kiteproj without PhysicsSettings defaults safely
+        {
+            const auto legacyV2Path = tempRoot / "LegacyV2.kiteproj";
+            std::ofstream ofs(legacyV2Path);
+            ofs << "Project:\n"
+                << "  SchemaVersion: 2\n"
+                << "  Name: LegacyV2\n"
+                << "  AssetDirectory: assets\n";
+            ofs.close();
+            auto legacyProj = std::make_shared<Project>();
+            PHYS_CHECK(ProjectSerializer(legacyProj).Deserialize(legacyV2Path));
+            PHYS_CHECK(!legacyProj->GetConfig().HasAuthoredPhysicsSettings);
+            PHYS_CHECK(NearVec3(legacyProj->GetConfig().PhysicsSettings.Gravity, glm::vec3(0.0f, -9.81f, 0.0f)));
+            PHYS_CHECK(Near(legacyProj->GetConfig().PhysicsSettings.FixedTimestep, 1.0f / 60.0f, 1e-6f));
+        }
+
+        // 3. Author custom {0, -3.0f, 0} gravity + 120 Hz fixed timestep + 2 collision steps + verify Editor vs Runtime parity
+        auto proj = Project::New(tempRoot);
+        auto& cfg = proj->GetConfig();
+        cfg.PhysicsSettings.Gravity = glm::vec3(0.0f, -3.0f, 0.0f);
+        cfg.PhysicsSettings.FixedTimestep = 1.0f / 120.0f;
+        cfg.PhysicsSettings.MaxFixedSubsteps = 8;
+        cfg.PhysicsSettings.CollisionSteps = 2;
+        cfg.PhysicsSettings.DeterministicSimulation = true;
+        const auto customProjPath = tempRoot / "CustomPhysics.kiteproj";
+        PHYS_CHECK(ProjectSerializer(proj).Serialize(customProjPath));
+
+        auto loadedProj = std::make_shared<Project>();
+        PHYS_CHECK(ProjectSerializer(loadedProj).Deserialize(customProjPath));
+        const auto& lps = loadedProj->GetConfig().PhysicsSettings;
+        PHYS_CHECK(NearVec3(lps.Gravity, glm::vec3(0.0f, -3.0f, 0.0f)));
+        PHYS_CHECK(Near(lps.FixedTimestep, 1.0f / 120.0f, 1e-5f));
+
+        // Build scene YAML with one falling dynamic sphere at y = 10.0
+        std::string sceneYaml;
+        {
+            PhysicsScene authorPhysics(ConvertProjectPhysicsSettings(lps));
+            auto authorScene = std::make_shared<Scene>();
+            auto sphere = authorScene->CreateEntity("LowGravitySphere");
+            authorScene->SetLocalTransform(sphere, { 0.0f, 10.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+            sphere.AddComponent<CollisionShape3D>(CollisionShapeType::Sphere, 0.5f);
+            auto& rb = sphere.AddComponent<RigidBody3D>();
+            rb.MotionType = BodyMotionType::Dynamic;
+            rb.Mass = 1.0f;
+            rb.LinearDamping = 0.0f;
+            SceneSerializer ser(authorScene.get(), &authorPhysics);
+            sceneYaml = ser.SerializeToString();
+            authorScene->Clear();
+        }
+
+        const auto physCfg = ConvertProjectPhysicsSettings(lps);
+
+        // Editor Play path
+        float editorFinalY = 0.0f;
+        uint64_t editorTicks = 0;
+        {
+            PhysicsScene editPhysics(physCfg);
+            auto editScene = std::make_shared<Scene>();
+            SceneSerializer des(editScene.get(), &editPhysics);
+            PHYS_CHECK(des.DeserializeFromString(sceneYaml));
+
+            auto playPhysics = std::make_unique<PhysicsScene>(physCfg);
+            PHYS_CHECK(NearVec3(playPhysics->GetGravity(), glm::vec3(0.0f, -3.0f, 0.0f)));
+            PHYS_CHECK(playPhysics->GetSettings().DefaultCollisionSteps == 2);
+            auto playScene = Scene::Copy(editScene);
+            playScene->OnRuntimeStart(playPhysics.get());
+
+            SimulationDriver driver;
+            driver.GetClock().SetFixedTimestep(lps.FixedTimestep);
+            driver.GetClock().SetMaxFixedSubsteps(lps.MaxFixedSubsteps);
+            for (int f = 0; f < 30; ++f) {
+                driver.AdvanceFrame(1.0f / 60.0f, *playScene, playPhysics.get());
+            }
+            editorTicks = driver.GetClock().GetDiagnostics().TotalTicksExecuted;
+            for (auto e : playScene->GetRegistry().view<RigidBody3D, TransformComponent>()) {
+                editorFinalY = playScene->GetRegistry().get<TransformComponent>(e).Translation.y;
+            }
+            playScene->OnRuntimeStop(playPhysics.get());
+            playScene->Clear();
+            editScene->Clear();
+        }
+
+        // Standalone Runtime path
+        float runtimeFinalY = 0.0f;
+        uint64_t runtimeTicks = 0;
+        {
+            auto runtimePhysics = std::make_unique<PhysicsScene>(physCfg);
+            auto runtimeScene = std::make_shared<Scene>();
+            SceneSerializer des(runtimeScene.get(), runtimePhysics.get());
+            PHYS_CHECK(des.DeserializeFromString(sceneYaml));
+            runtimeScene->OnRuntimeStart(runtimePhysics.get());
+
+            SimulationDriver driver;
+            driver.GetClock().SetFixedTimestep(lps.FixedTimestep);
+            driver.GetClock().SetMaxFixedSubsteps(lps.MaxFixedSubsteps);
+            for (int f = 0; f < 30; ++f) {
+                driver.AdvanceFrame(1.0f / 60.0f, *runtimeScene, runtimePhysics.get());
+            }
+            runtimeTicks = driver.GetClock().GetDiagnostics().TotalTicksExecuted;
+            for (auto e : runtimeScene->GetRegistry().view<RigidBody3D, TransformComponent>()) {
+                runtimeFinalY = runtimeScene->GetRegistry().get<TransformComponent>(e).Translation.y;
+            }
+            runtimeScene->OnRuntimeStop(runtimePhysics.get());
+            runtimeScene->Clear();
+        }
+
+        // 0.5s at 120 Hz = 60 fixed ticks; displacement at g=-3.0 is ~ -0.375m (y ~ 9.625, NOT ~8.77 at g=-9.81)
+        PHYS_CHECK(editorTicks == 60u && runtimeTicks == 60u);
+        PHYS_CHECK(Near(editorFinalY, runtimeFinalY, 1e-4f));
+        PHYS_CHECK(editorFinalY > 9.5f && editorFinalY < 9.7f);
+
+        std::filesystem::remove_all(tempRoot);
+        std::cout << "[PASS] TestProjectPhysicsSettingsRoundTripAnd120HzParity" << std::endl;
+    }
+
 } // namespace
 
 int main() {
@@ -544,6 +730,7 @@ int main() {
     TestRuntimeStopRepeatedCyclesNoLeak();
     TestRestoreBodiesWorldTransformChild();
     TestTeleportEntityParity();
+    TestProjectPhysicsSettingsRoundTripAnd120HzParity();
 
     Kite::PhysicsEngine::Shutdown();
     Kite::JobSystem::Shutdown();

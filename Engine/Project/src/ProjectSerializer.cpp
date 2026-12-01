@@ -99,6 +99,43 @@ namespace Kite {
         out << "    SSRMaxSteps: " << rs.SSRMaxSteps << "\n";
     }
 
+    static void ClampPhysicsSettings(ProjectPhysicsSettings& cfg) {
+        cfg.Gravity.x = ClampFiniteFloat(cfg.Gravity.x, -1000.0f, 1000.0f, 0.0f);
+        cfg.Gravity.y = ClampFiniteFloat(cfg.Gravity.y, -1000.0f, 1000.0f, -9.81f);
+        cfg.Gravity.z = ClampFiniteFloat(cfg.Gravity.z, -1000.0f, 1000.0f, 0.0f);
+        cfg.FixedTimestep = ClampFiniteFloat(cfg.FixedTimestep, 1.0f / 240.0f, 1.0f / 15.0f, 1.0f / 60.0f);
+        cfg.MaxFixedSubsteps = std::clamp(cfg.MaxFixedSubsteps, 1u, 16u);
+        cfg.CollisionSteps = std::clamp(cfg.CollisionSteps, 1, 4);
+        cfg.NumVelocitySteps = std::clamp(cfg.NumVelocitySteps, 2u, 64u);
+        cfg.NumPositionSteps = std::clamp(cfg.NumPositionSteps, 1u, 32u);
+        cfg.MaxBodies = std::clamp(cfg.MaxBodies, 256u, 1048576u);
+        cfg.MaxBodyPairs = std::clamp(cfg.MaxBodyPairs, 512u, 1048576u);
+        cfg.MaxContactConstraints = std::clamp(cfg.MaxContactConstraints, 512u, 1048576u);
+        cfg.TempAllocatorSizeMB = std::clamp(cfg.TempAllocatorSizeMB, 4u, 256u);
+        cfg.BounceVelocityThreshold = ClampFiniteFloat(cfg.BounceVelocityThreshold, 0.0f, 100.0f, 1.0f);
+        cfg.PenetrationSlop = ClampFiniteFloat(cfg.PenetrationSlop, 1.0e-4f, 0.5f, 0.02f);
+    }
+
+    void ProjectSerializer::AppendPhysicsSettingsYaml(std::ostream& out, const ProjectPhysicsSettings& raw) {
+        ProjectPhysicsSettings ps = raw;
+        ClampPhysicsSettings(ps);
+        out << "  PhysicsSettings:\n";
+        out << "    Gravity: " << ps.Gravity.x << " " << ps.Gravity.y << " " << ps.Gravity.z << "\n";
+        out << "    FixedTimestep: " << ps.FixedTimestep << "\n";
+        out << "    MaxFixedSubsteps: " << ps.MaxFixedSubsteps << "\n";
+        out << "    CollisionSteps: " << ps.CollisionSteps << "\n";
+        out << "    NumVelocitySteps: " << ps.NumVelocitySteps << "\n";
+        out << "    NumPositionSteps: " << ps.NumPositionSteps << "\n";
+        out << "    MaxBodies: " << ps.MaxBodies << "\n";
+        out << "    MaxBodyPairs: " << ps.MaxBodyPairs << "\n";
+        out << "    MaxContactConstraints: " << ps.MaxContactConstraints << "\n";
+        out << "    TempAllocatorSizeMB: " << ps.TempAllocatorSizeMB << "\n";
+        out << "    BounceVelocityThreshold: " << ps.BounceVelocityThreshold << "\n";
+        out << "    PenetrationSlop: " << ps.PenetrationSlop << "\n";
+        out << "    AllowSleepingByDefault: " << (ps.AllowSleepingByDefault ? "true" : "false") << "\n";
+        out << "    DeterministicSimulation: " << (ps.DeterministicSimulation ? "true" : "false") << "\n";
+    }
+
     ProjectSerializer::ProjectSerializer(std::shared_ptr<Project> project)
         : m_Project(project) {
     }
@@ -150,6 +187,7 @@ namespace Kite {
             }
         }
         AppendRenderSettingsYaml(fout, config.RenderSettings);
+        AppendPhysicsSettingsYaml(fout, config.PhysicsSettings);
         fout << "  LayerNames:\n";
         for (size_t i = 0; i < ProjectConfig::NumPhysicsLayers; ++i) {
             fout << "    " << i << ": " << config.LayerNames[i] << "\n";
@@ -206,6 +244,7 @@ namespace Kite {
             None,
             Plugins,
             RenderSettings,
+            PhysicsSettings,
             LayerNames,
             LayerMatrix,
             InputBindings,
@@ -248,6 +287,9 @@ namespace Kite {
             } else if (trimmed == "RenderSettings:") {
                 section = Section::RenderSettings;
                 parsedConfig.HasAuthoredRenderSettings = true;
+            } else if (trimmed == "PhysicsSettings:") {
+                section = Section::PhysicsSettings;
+                parsedConfig.HasAuthoredPhysicsSettings = true;
             } else if (trimmed == "LayerNames:") {
                 section = Section::LayerNames;
             } else if (trimmed == "LayerCollisionMatrix:") {
@@ -466,6 +508,32 @@ namespace Kite {
                         else if (key == "SSRMaxSteps") rs.SSRMaxSteps = std::stoi(val);
                     } catch (...) {}
                 }
+            } else if (section == Section::PhysicsSettings) {
+                auto& ps = parsedConfig.PhysicsSettings;
+                const auto colon = trimmed.find(':');
+                if (colon != std::string::npos) {
+                    const std::string key = Trim(trimmed.substr(0, colon));
+                    const std::string val = Trim(trimmed.substr(colon + 1));
+                    try {
+                        if (key == "Gravity") {
+                            std::istringstream gss(val);
+                            glm::vec3 g = ps.Gravity;
+                            if (gss >> g.x >> g.y >> g.z) ps.Gravity = g;
+                        } else if (key == "FixedTimestep") ps.FixedTimestep = std::stof(val);
+                        else if (key == "MaxFixedSubsteps") ps.MaxFixedSubsteps = static_cast<u32>(std::stoul(val));
+                        else if (key == "CollisionSteps") ps.CollisionSteps = std::stoi(val);
+                        else if (key == "NumVelocitySteps") ps.NumVelocitySteps = static_cast<u32>(std::stoul(val));
+                        else if (key == "NumPositionSteps") ps.NumPositionSteps = static_cast<u32>(std::stoul(val));
+                        else if (key == "MaxBodies") ps.MaxBodies = static_cast<u32>(std::stoul(val));
+                        else if (key == "MaxBodyPairs") ps.MaxBodyPairs = static_cast<u32>(std::stoul(val));
+                        else if (key == "MaxContactConstraints") ps.MaxContactConstraints = static_cast<u32>(std::stoul(val));
+                        else if (key == "TempAllocatorSizeMB") ps.TempAllocatorSizeMB = static_cast<u32>(std::stoul(val));
+                        else if (key == "BounceVelocityThreshold") ps.BounceVelocityThreshold = std::stof(val);
+                        else if (key == "PenetrationSlop") ps.PenetrationSlop = std::stof(val);
+                        else if (key == "AllowSleepingByDefault") ps.AllowSleepingByDefault = parseBool(val);
+                        else if (key == "DeterministicSimulation") ps.DeterministicSimulation = parseBool(val);
+                    } catch (...) {}
+                }
             }
         }
 
@@ -498,6 +566,7 @@ namespace Kite {
         }
 
         ClampRenderSettings(parsedConfig.RenderSettings);
+        ClampPhysicsSettings(parsedConfig.PhysicsSettings);
         parsedConfig.SelectedPlugins = std::move(selectedPlugins);
         m_Project->GetConfig() = std::move(parsedConfig);
 

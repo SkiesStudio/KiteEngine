@@ -187,6 +187,20 @@ int main() {
         };
         cfg.LayerNames[5] = "Projectiles";
         cfg.LayerCollisionMatrix[5] = 0x00FF00FFu;
+        cfg.PhysicsSettings.Gravity = { 0.0f, -3.0f, 0.5f };
+        cfg.PhysicsSettings.FixedTimestep = 1.0f / 120.0f;
+        cfg.PhysicsSettings.MaxFixedSubsteps = 8;
+        cfg.PhysicsSettings.CollisionSteps = 2;
+        cfg.PhysicsSettings.NumVelocitySteps = 16;
+        cfg.PhysicsSettings.NumPositionSteps = 4;
+        cfg.PhysicsSettings.MaxBodies = 20480;
+        cfg.PhysicsSettings.MaxBodyPairs = 131072;
+        cfg.PhysicsSettings.MaxContactConstraints = 40960;
+        cfg.PhysicsSettings.TempAllocatorSizeMB = 32;
+        cfg.PhysicsSettings.BounceVelocityThreshold = 2.5f;
+        cfg.PhysicsSettings.PenetrationSlop = 0.01f;
+        cfg.PhysicsSettings.AllowSleepingByDefault = false;
+        cfg.PhysicsSettings.DeterministicSimulation = true;
         cfg.InputActions.push_back(Kite::ProjectConfig::InputActionData{
             "Fire", { Kite::ProjectConfig::InputActionBindingData{ 1, 0 } } });
         cfg.InputAxes.push_back(Kite::ProjectConfig::InputAxisData{
@@ -211,6 +225,22 @@ int main() {
               lcfg.CookProfiles[1].CompressionLevel == 9 &&
               lcfg.CookProfiles[1].RejectOversizedTextures &&
               lcfg.LayerNames[5] == "Projectiles" && lcfg.LayerCollisionMatrix[5] == 0x00FF00FFu &&
+              lcfg.HasAuthoredPhysicsSettings &&
+              std::abs(lcfg.PhysicsSettings.Gravity.y - (-3.0f)) < 1e-4f &&
+              std::abs(lcfg.PhysicsSettings.Gravity.z - 0.5f) < 1e-4f &&
+              std::abs(lcfg.PhysicsSettings.FixedTimestep - (1.0f / 120.0f)) < 1e-5f &&
+              lcfg.PhysicsSettings.MaxFixedSubsteps == 8 &&
+              lcfg.PhysicsSettings.CollisionSteps == 2 &&
+              lcfg.PhysicsSettings.NumVelocitySteps == 16 &&
+              lcfg.PhysicsSettings.NumPositionSteps == 4 &&
+              lcfg.PhysicsSettings.MaxBodies == 20480 &&
+              lcfg.PhysicsSettings.MaxBodyPairs == 131072 &&
+              lcfg.PhysicsSettings.MaxContactConstraints == 40960 &&
+              lcfg.PhysicsSettings.TempAllocatorSizeMB == 32 &&
+              std::abs(lcfg.PhysicsSettings.BounceVelocityThreshold - 2.5f) < 1e-4f &&
+              std::abs(lcfg.PhysicsSettings.PenetrationSlop - 0.01f) < 1e-4f &&
+              !lcfg.PhysicsSettings.AllowSleepingByDefault &&
+              lcfg.PhysicsSettings.DeterministicSimulation &&
               lcfg.InputActions.size() == 1 && lcfg.InputActions[0].Name == "Fire" &&
               lcfg.InputAxes.size() == 1 && lcfg.InputAxes[0].Name == "MoveX",
               "ProjectConfig v2 fields + M17 settings round-trip cleanly");

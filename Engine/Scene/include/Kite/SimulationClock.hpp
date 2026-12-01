@@ -48,6 +48,8 @@ namespace Kite {
         // Parameters
         void SetFixedTimestep(float fixedDt);
         float GetFixedTimestep() const { return m_FixedTimestep; }
+        void SetMaxFixedSubsteps(uint32_t maxSubsteps);
+        uint32_t GetMaxFixedSubsteps() const { return m_MaxTicksPerFrame; }
         uint64_t GetDiscontinuityEpoch() const { return m_DiscontinuityEpoch; }
 
         void SetSpeed(float speed);
@@ -72,7 +74,8 @@ namespace Kite {
         float m_FixedTimestep = 1.0f / 60.0f;
         double m_Accumulator = 0.0;
         float m_MaxAccumulator = 0.25f; // Maximum wall interval admitted per frame
-        static constexpr uint32_t MaxTicksPerFrame = 8;
+        static constexpr uint32_t DefaultMaxTicksPerFrame = 8;
+        uint32_t m_MaxTicksPerFrame = DefaultMaxTicksPerFrame;
         float m_FrameSimulationDelta = 0.0f;
         float m_FrameUnscaledDelta = 0.0f;
         float m_Speed = 1.0f;

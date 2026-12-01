@@ -47,6 +47,15 @@ namespace Kite {
         m_PhysicsSystem.SetContactListener(&m_ContactCollector);
         m_PhysicsSystem.SetBodyActivationListener(&m_ActivationListener);
 
+        JPH::PhysicsSettings joltSettings = m_PhysicsSystem.GetPhysicsSettings();
+        joltSettings.mNumVelocitySteps = std::clamp(settings.NumVelocitySteps, 2u, 64u);
+        joltSettings.mNumPositionSteps = std::clamp(settings.NumPositionSteps, 1u, 32u);
+        joltSettings.mMinVelocityForRestitution = std::max(0.0f, settings.BounceVelocityThreshold);
+        joltSettings.mPenetrationSlop = std::clamp(settings.PenetrationSlop, 1.0e-4f, 0.5f);
+        joltSettings.mAllowSleeping = settings.AllowSleepingByDefault;
+        joltSettings.mDeterministicSimulation = settings.DeterministicSimulation;
+        m_PhysicsSystem.SetPhysicsSettings(joltSettings);
+
         SetGravity(settings.Gravity);
 
         KITE_CORE_INFO("PhysicsScene initialized with JobSystemEnkiTS (Concurrency: {0}, MaxBodies: {1})",
@@ -89,13 +98,16 @@ namespace Kite {
             return;
         }
         const f32 dt = ts.GetSeconds();
-        if (!std::isfinite(dt) || dt <= 0.0f || collisionSteps <= 0)
+        const i32 effectiveCollisionSteps = (collisionSteps < 0)
+            ? std::clamp(m_Settings.DefaultCollisionSteps, 1, 4)
+            : collisionSteps;
+        if (!std::isfinite(dt) || dt <= 0.0f || effectiveCollisionSteps <= 0)
             return;
 
         ApplyQueuedImpulses();
 
         // Jolt physics simulation update
-        m_PhysicsSystem.Update(dt, collisionSteps, m_TempAllocator.get(), m_JobSystem.get());
+        m_PhysicsSystem.Update(dt, effectiveCollisionSteps, m_TempAllocator.get(), m_JobSystem.get());
     }
 
     void PhysicsScene::DrawDebug(JPH::DebugRenderer &renderer, const PhysicsDrawSettings &settings) {

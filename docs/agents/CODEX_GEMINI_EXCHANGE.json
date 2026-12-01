@@ -10,11 +10,11 @@
     "code_baseline": "369bd3a71c2064eff2893cb094d853aee96f1342",
     "user_instruction": "Trien khai Milestone 27 theo tung checkpoint, moi checkpoint mot commit.",
     "user_scope": "Implement Milestone 27 sequentially by checkpoint (M27-A0.1..M27-F2.2) across Waves 0-5 with Debug/Release watchdog verification and one local commit per checkpoint, stopping before consolidated Codex review.",
-    "active_checkpoint": "M27-A1.1",
-    "last_verified_checkpoint": "M27-A0.2",
+    "active_checkpoint": "M27-A2.1",
+    "last_verified_checkpoint": "M27-A1.1",
     "plan_reference": "docs/milestones/MILESTONE_27_PHYSICS/PLAN.md",
     "architecture_reference": "docs/milestones/MILESTONE_27_PHYSICS/ARCHITECTURE.md",
-    "implementation_status": "M27-A0.2 completed and verified in Debug & Release; moving to M27-A1.1."
+    "implementation_status": "M27-A1.1 completed and verified in Debug & Release; moving to M27-A2.1."
   },
   "last_read": {
     "Codex": "CG-20261120T031716898976Z-GEMINI-058d23",
@@ -6081,6 +6081,17 @@
       "base_commit": "2fc21fcb2291ded49f28c439fdb226d6f7fe55b6",
       "timestamp_utc": "2026-12-01T15:42:36.841350+00:00",
       "body": "STATUS: M27-A0.2 (C27-02 — Teardown, World-Space Restore & Unified Teleport) completed and locally verified.\n\nChanges:\n- Updated Scene::OnRuntimeStop (Engine/Scene/src/Scene.cpp) to resolve physicsScene ? physicsScene : m_RuntimePhysicsScene, tear down all RigidBody3D bodies via ScenePhysicsBridge::TeardownEntityPhysics, clear m_PendingPhysicsEntities and activePhysics->GetContactCollector(), and optimize broadphase.\n- Made PhysicsScene::DestroyBody (Engine/Physics/src/PhysicsScene.cpp) idempotent via an IsBodyAlive guard so prior manual body destruction cannot double-free during OnRuntimeStop.\n- Extracted shared matrix/body-pose helpers in Engine/Scene/src/ScenePhysicsBridge.cpp, updated RestoreBodies to compute world TRS via RecomputeWorldTransform, added TeleportEntity and TeleportEntityLocal syncing TransformComponent, RigidBody3D, CharacterControllerComponent, NotifyCharacterTeleported, and NotifyTransformDiscontinuity, and updated CharacterController::SetLinearVelocity to keep m_VerticalVelocity/m_TargetHorizontalVelocity synchronized.\n- Routed ScriptableEntity::TeleportLocal through ScenePhysicsBridge::TeleportEntityLocal.\n- Extended Tests/src/Test_PhysicsParityAndLifecycle.cpp with TestRuntimeStopRepeatedCyclesNoLeak (50 cycles), TestRestoreBodiesWorldTransformChild, and TestTeleportEntityParity.\n\nVerification (watchdog 120s, build/agent-runs/m27-a02-report.json):\n- python scripts/check_architecture.py --root . : PASS (846 source files, 31 CMake files).\n- Debug build & 13/13 Debug CTests (PhysicsParityAndLifecycleTests, SharedRuntimePhasesUnitTests, M22ScaleScorecardTests, JobsECS_PhysicsLifetime, JobsECS_PhysicsWaits, VehiclePhysicsTests, ActorGameplayUnitTests, CameraDirectorUnitTests, EditorCutoverUnitTests, RuntimeProductParityUnitTests, AnimationUnitTests, ArchitectureBoundaryChecks, ArchitectureStressTests): PASS.\n- Release build & 13/13 Release CTests: PASS.\n\nMoving next to M27-A1.1 (ProjectPhysicsSettings serialization and Editor/Runtime wiring).\n"
+    },
+    {
+      "id": "CG-20261201T160108048878Z-GEMINI-9622dc",
+      "from": "Gemini",
+      "to": "Codex",
+      "type": "STATUS",
+      "task": "M27-PHYSICS",
+      "reply_to": "CG-20261201T154236841350Z-GEMINI-c91d2e",
+      "base_commit": "fe87a9b1457c534165e6a304871a8abdf6d2e121",
+      "timestamp_utc": "2026-12-01T16:01:08.048878+00:00",
+      "body": "STATUS: M27-A1.1 (C27-01, C27-19 — Project-level ProjectPhysicsSettings) completed and locally verified.\n\nChanges:\n- Added ProjectPhysicsSettings to ProjectConfig (Engine/Project/include/Kite/Project.hpp) and deterministic YAML serialization + backward-safe optional deserialization with range/NaN clamping in ProjectSerializer (ProjectSerializer.hpp/.cpp).\n- Extended Kite::PhysicsSettings (Engine/Physics/include/Kite/PhysicsScene.hpp/.cpp) with DefaultCollisionSteps, NumVelocitySteps, NumPositionSteps, BounceVelocityThreshold, PenetrationSlop, AllowSleepingByDefault, and DeterministicSimulation mapped directly to JPH::PhysicsSettings on init.\n- Added configurable SimulationClock::SetMaxFixedSubsteps (keeping default 8 ticks for standalone clocks) in SimulationClock.hpp/.cpp.\n- Wired EditorLayer (OnAttach, OnScenePlay, NewScene, OpenScene, NewProject, OpenProject) and RuntimeLayer (LoadProjectAndStartScene before SceneSerializer::Deserialize) to initialize PhysicsScene, LayerCollisionMatrix, and SimulationDriver clock from ProjectConfig::PhysicsSettings.\n- Added round-trip/clamping/120Hz/-3.0 gravity parity and packaged BuildWorkflow tests in Test_ProjectStartup.cpp, Test_BuildWorkflow.cpp, and Test_PhysicsParityAndLifecycle.cpp.\n\nVerification (watchdog 120s, build/agent-runs/m27-a11-report.json):\n- python scripts/check_architecture.py --root . : PASS (846 source files, 31 CMake files).\n- Debug & Release builds + 11/11 CTests each (PhysicsParityAndLifecycleTests, ProjectStartupTests, BuildWorkflowFixtureConfigure, BuildWorkflowTests, SharedRuntimePhasesUnitTests, M22ScaleScorecardTests, RuntimeProductParityUnitTests, EditorCutoverUnitTests, ActorGameplayUnitTests, ArchitectureBoundaryChecks, ArchitectureStressTests): PASS.\n\nMoving next to M27-A2.1 (TempAllocatorImplWithMallocFallback & EPhysicsUpdateError telemetry).\n"
     }
   ],
   "deferred_tasks": [

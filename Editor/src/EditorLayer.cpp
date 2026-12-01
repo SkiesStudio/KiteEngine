@@ -93,7 +93,8 @@ void EditorLayer::OnAttach() {
     m_CameraController->SetRotation(glm::vec3(-12.0f, 0.0f, 0.0f));
 
     // 2. Jolt Physics Scene
-    m_PhysicsScene = std::make_unique<Kite::PhysicsScene>();
+    m_PhysicsScene = std::make_unique<Kite::PhysicsScene>(BuildProjectPhysicsSettings());
+    ApplyProjectPhysicsSettingsToEditor();
 
     // 3. Decoupled Multi-Pass Scene Renderer (Phase 21)
     if (!Kite::RenderService::Get().Init()) throw std::runtime_error("Editor render service initialization failed");
@@ -750,7 +751,8 @@ void EditorLayer::OnScenePlay() {
     std::unique_ptr<Kite::PhysicsScene> candidatePhysics;
     std::shared_ptr<Kite::Scene> candidate;
     try {
-        candidatePhysics = std::make_unique<Kite::PhysicsScene>();
+        candidatePhysics = std::make_unique<Kite::PhysicsScene>(BuildProjectPhysicsSettings());
+        ApplyProjectPhysicsSettingsToEditor();
         if (auto proj = Kite::Project::GetActive()) {
             const auto& cfg = proj->GetConfig();
             Kite::LayerCollisionMatrix matrix;
@@ -1011,11 +1013,15 @@ void EditorLayer::NewScene() {
     m_SimulationDriver.Reset();
 
     m_Scene->Clear();
-    m_PhysicsScene = std::make_unique<Kite::PhysicsScene>();
+    m_PhysicsScene = std::make_unique<Kite::PhysicsScene>(BuildProjectPhysicsSettings());
+    ApplyProjectPhysicsSettingsToEditor();
     m_CurrentScenePath.clear();
 
     m_SceneHierarchyPanel.SetContext(m_Scene.get(), m_PhysicsScene.get());
     if (auto proj = Kite::Project::GetActive()) {
+        Kite::LayerCollisionMatrix matrix;
+        matrix.Rows = proj->GetConfig().LayerCollisionMatrix;
+        m_PhysicsScene->SetLayerCollisionMatrix(matrix);
         m_SceneHierarchyPanel.SetLayerNames(proj->GetConfig().LayerNames);
     }
     m_UIPalettePanel.SetContext(m_Scene.get());
@@ -1069,7 +1075,8 @@ void EditorLayer::OpenScene(const std::filesystem::path& filepath) {
 
     // 3. Create a fresh PhysicsScene; rendering remains owned by the view service
     m_Scene->Clear();
-    m_PhysicsScene = std::make_unique<Kite::PhysicsScene>();
+    m_PhysicsScene = std::make_unique<Kite::PhysicsScene>(BuildProjectPhysicsSettings());
+    ApplyProjectPhysicsSettingsToEditor();
     if (auto proj = Kite::Project::GetActive()) {
         Kite::LayerCollisionMatrix matrix;
         matrix.Rows = proj->GetConfig().LayerCollisionMatrix;
@@ -1214,6 +1221,7 @@ void EditorLayer::NewProject() {
     m_ContentBrowserPanel.SetRootPath(Kite::Project::GetAssetDirectory());
     m_PluginsPanel.SetActiveProject(project, m_CurrentProjectPath);
     ApplyProjectRenderSettingsToEditor();
+    ApplyProjectPhysicsSettingsToEditor();
     m_CompileNotificationMessage = "Created project: " + project->GetConfig().Name;
     m_CompileNotificationTimer = 4.0f;
     UpdateWindowTitle();
@@ -1252,6 +1260,7 @@ void EditorLayer::OpenProject(const std::filesystem::path& filepath) {
         SyncProjectScriptEnvironment();
         m_PluginsPanel.SetActiveProject(project, m_CurrentProjectPath);
         ApplyProjectRenderSettingsToEditor();
+        ApplyProjectPhysicsSettingsToEditor();
 
         // Load project's StartScene if specified
         const auto& startSceneRel = project->GetConfig().StartScene;
@@ -4928,6 +4937,44 @@ void EditorLayer::ApplyProjectRenderSettingsToEditor() {
     m_ReflectionCaptureMaxFacesPerFrame = ps.ReflectionCaptureMaxFacesPerFrame;
     m_ReflectionCaptureCacheBudgetMB = static_cast<int>(std::clamp<uint64_t>(
         ps.ReflectionCaptureCacheBudgetBytes / (1024ull * 1024ull), 8ull, 512ull));
+}
+
+Kite::PhysicsSettings EditorLayer::BuildProjectPhysicsSettings() const {
+    const auto activeProj = Kite::Project::GetActive();
+    const Kite::ProjectPhysicsSettings ps = activeProj
+        ? activeProj->GetConfig().PhysicsSettings
+        : Kite::ProjectPhysicsSettings{};
+    Kite::PhysicsSettings out;
+    out.MaxBodies = ps.MaxBodies;
+    out.MaxBodyPairs = ps.MaxBodyPairs;
+    out.MaxContactConstraints = ps.MaxContactConstraints;
+    out.TempAllocatorSizeMB = ps.TempAllocatorSizeMB;
+    out.Gravity = ps.Gravity;
+    out.DefaultCollisionSteps = ps.CollisionSteps;
+    out.NumVelocitySteps = ps.NumVelocitySteps;
+    out.NumPositionSteps = ps.NumPositionSteps;
+    out.BounceVelocityThreshold = ps.BounceVelocityThreshold;
+    out.PenetrationSlop = ps.PenetrationSlop;
+    out.AllowSleepingByDefault = ps.AllowSleepingByDefault;
+    out.DeterministicSimulation = ps.DeterministicSimulation;
+    return out;
+}
+
+void EditorLayer::ApplyProjectPhysicsSettingsToEditor() {
+    const auto activeProj = Kite::Project::GetActive();
+    const Kite::ProjectPhysicsSettings ps = activeProj
+        ? activeProj->GetConfig().PhysicsSettings
+        : Kite::ProjectPhysicsSettings{};
+    m_SimulationDriver.GetClock().SetFixedTimestep(ps.FixedTimestep);
+    m_SimulationDriver.GetClock().SetMaxFixedSubsteps(ps.MaxFixedSubsteps);
+    if (m_PhysicsScene) {
+        m_PhysicsScene->SetGravity(ps.Gravity);
+        if (activeProj) {
+            Kite::LayerCollisionMatrix matrix;
+            matrix.Rows = activeProj->GetConfig().LayerCollisionMatrix;
+            m_PhysicsScene->SetLayerCollisionMatrix(matrix);
+        }
+    }
 }
 
 void EditorLayer::SyncEditorRenderSettingsToProject() {

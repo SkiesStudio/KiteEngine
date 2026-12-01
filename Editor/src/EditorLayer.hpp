@@ -523,4 +523,6 @@ private:
     void ApplyProjectRenderSettingsToEditor();
     void SyncEditorRenderSettingsToProject();
     void ResetRenderFXDefaults();
+    Kite::PhysicsSettings BuildProjectPhysicsSettings() const;
+    void ApplyProjectPhysicsSettingsToEditor();
 };
