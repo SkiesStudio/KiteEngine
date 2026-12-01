@@ -109,6 +109,7 @@ namespace Axle::Passes {
         bool UseCustomShader = false;
         bool UseBindlessMaterialGraph = false;
         bool HandledByVisibilityBuffer = false;
+        bool HandledByGPUIndirect = false;
         std::shared_ptr<const CustomReadyGeneration> CustomGeneration;
         PackedMaterialResultData PackedConstants;
         std::vector<TextureRequest> TextureRequests;

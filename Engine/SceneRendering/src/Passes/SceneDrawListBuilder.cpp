@@ -388,6 +388,7 @@ namespace Axle::Passes {
             if (a.IsSkinned || b.IsSkinned) return false;
             if (a.UseCustomShader || b.UseCustomShader) return false;
             if (a.HandledByVisibilityBuffer != b.HandledByVisibilityBuffer) return false;
+            if (a.HandledByGPUIndirect != b.HandledByGPUIndirect) return false;
             if (!a.PreparedPipeline || a.PreparedPipeline != b.PreparedPipeline) return false;
             if (a.DrawResourceIndex != b.DrawResourceIndex) return false;
             if (a.LODIndex != b.LODIndex) return false;
@@ -1767,19 +1768,36 @@ namespace Axle::Passes {
         if (!list.OpaqueBatches.empty()) {
             for (const auto& batch : list.OpaqueBatches) {
                 if (batch.Count == 0) continue;
+                uint32_t unhandledCount = 0u;
+                for (uint32_t offset = 0u; offset < batch.Count; ++offset) {
+                    const auto& item = list.OpaqueQueue[batch.StartIndex + offset];
+                    if (!item.HandledByVisibilityBuffer && !item.HandledByGPUIndirect) {
+                        ++unhandledCount;
+                    }
+                }
+                if (unhandledCount == 0u) continue;
                 const auto& first = list.OpaqueQueue[batch.StartIndex];
-                if (first.HandledByVisibilityBuffer) continue;
                 if (first.UseCustomShader) {
                     for (uint32_t offset = 0; offset < batch.Count; ++offset) {
-                        if (!drawCustomItem(list.OpaqueQueue[batch.StartIndex + offset])) return false;
+                        const auto& item = list.OpaqueQueue[batch.StartIndex + offset];
+                        if (item.HandledByVisibilityBuffer || item.HandledByGPUIndirect) continue;
+                        if (!drawCustomItem(item)) return false;
                     }
                     continue;
                 }
-                if (!drawBuiltinItemOrBatch(first, batch.Count, batch.InstanceCB)) return false;
+                if (unhandledCount == batch.Count) {
+                    if (!drawBuiltinItemOrBatch(first, batch.Count, batch.InstanceCB)) return false;
+                } else {
+                    for (uint32_t offset = 0; offset < batch.Count; ++offset) {
+                        const auto& item = list.OpaqueQueue[batch.StartIndex + offset];
+                        if (item.HandledByVisibilityBuffer || item.HandledByGPUIndirect) continue;
+                        if (!drawBuiltinItemOrBatch(item, 1u, nullptr)) return false;
+                    }
+                }
             }
         } else {
             for (const auto& item : list.OpaqueQueue) {
-                if (item.HandledByVisibilityBuffer) continue;
+                if (item.HandledByVisibilityBuffer || item.HandledByGPUIndirect) continue;
                 if (item.UseCustomShader) {
                     if (!drawCustomItem(item)) return false;
                 } else {

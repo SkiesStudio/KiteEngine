@@ -138,6 +138,7 @@ namespace Axle::Passes {
         uint32_t BindlessGraphDrawCount = 0;
         uint32_t BindlessGraphFallbackCount = 0;
         const UnifiedGeometryArena* GeometryArena = nullptr;
+        GPUInstanceStream* InstanceStream = nullptr;
         GPUInstanceStreamSlice InstanceSlice{};
 
         BuiltinMaterialBindContext BuildBuiltinBindContext() const;

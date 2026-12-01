@@ -297,7 +297,8 @@ void EvaluateAndBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV
         bool passFilter =
             ((flags & view.PolicyFlags.x) == view.PolicyFlags.x) &&
             ((flags & view.PolicyFlags.y) == 0u) &&
-            (view.OutputParams.w == AXLE_GPU_PIPELINE_BUCKET_WILDCARD || bucket == view.OutputParams.w);
+            (view.OutputParams.w == AXLE_GPU_PIPELINE_BUCKET_WILDCARD || bucket == view.OutputParams.w) &&
+            (view.Reserved0.x == 0u || inst.ClusterAndReserved.w == view.Reserved0.x);
 
         if (passFilter) {
             bool inFrustum = ((modeFlags & AXLE_CULL_MODE_ENABLE_FRUSTUM) == 0u) ||

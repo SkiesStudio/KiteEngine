@@ -211,6 +211,7 @@ namespace Axle {
             !m_ForwardOpaquePass->Init(device, *m_ShadowPass, *m_EnvironmentCoordinator) ||
             !m_SkyboxAndResolvePass->Init(device, m_ForwardOpaquePass->GetDescriptorPool()) ||
             !m_DrawListBuilder->Init(device)) {
+            AXLE_CORE_ERROR("RHISceneRenderer: Core scene pass initialization failed");
             Shutdown();
             return false;
         }
@@ -220,6 +221,8 @@ namespace Axle {
                 m_ClusterLightCuller->GetDisabledGridSRV(),
                 m_ClusterLightCuller->GetDisabledIndicesSRV(),
                 m_ClusterLightCuller->GetDisabledLightsSRV())) {
+            AXLE_CORE_ERROR("RHISceneRenderer: ClusterLightCuller init failed ({0})",
+                            m_ClusterLightCuller ? m_ClusterLightCuller->GetDiagnostic() : std::string("null"));
             Shutdown();
             return false;
         }
@@ -513,6 +516,45 @@ namespace Axle {
 
     const RHITexture& RHISceneRenderer::GetAreaLightLTC() const {
         return m_ForwardOpaquePass->GetAreaLightLTC();
+    }
+
+    uint32_t RHISceneRenderer::GetLastCameraGPUIndirectBatchCount() const {
+        return m_ForwardOpaquePass ? m_ForwardOpaquePass->GetCameraIndirectBatchCount() : 0u;
+    }
+
+    uint32_t RHISceneRenderer::GetLastCameraGPUIndirectCandidateCount() const {
+        return m_ForwardOpaquePass ? m_ForwardOpaquePass->GetCameraIndirectCandidateCount() : 0u;
+    }
+
+    bool RHISceneRenderer::WasLastVisibilityBinnedResolveUsed() const {
+        return m_VisibilityBufferScenePass && m_VisibilityBufferScenePass->WasLastBinnedResolveUsed();
+    }
+
+    bool RHISceneRenderer::WasLastVisibilityTwoPhaseHiZUsed() const {
+        return m_VisibilityBufferScenePass && m_VisibilityBufferScenePass->WasLastTwoPhaseHiZUsed();
+    }
+
+    uint32_t RHISceneRenderer::GetLastVisibilityDAGCandidateCount() const {
+        return m_VisibilityBufferScenePass ? m_VisibilityBufferScenePass->GetLastDAGCandidateCount() : 0u;
+    }
+
+    bool RHISceneRenderer::ReadbackLastVisibilityBinnedTelemetry(VisBinTelemetry& outTelemetry) const {
+        return m_VisibilityBufferScenePass && m_VisibilityBufferScenePass->GetPass().ReadbackBinnedTelemetry(outTelemetry);
+    }
+
+    bool RHISceneRenderer::ReadbackLastVisibilityWaveTelemetry(std::array<uint32_t, 4>& outCounters) const {
+        outCounters = {};
+        if (!m_VisibilityBufferScenePass) {
+            return false;
+        }
+        uint32_t fastExec = 0u;
+        uint32_t slowFallback = 0u;
+        if (!m_VisibilityBufferScenePass->GetPass().ReadbackWaveTelemetry(fastExec, slowFallback)) {
+            return false;
+        }
+        outCounters[0] = fastExec;
+        outCounters[1] = slowFallback;
+        return true;
     }
 
     bool RHISceneRenderer::WasLastPlanarCaptureSuccessful() const {

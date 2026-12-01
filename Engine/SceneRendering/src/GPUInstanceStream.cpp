@@ -391,6 +391,26 @@ namespace Axle {
         return result;
     }
 
+    bool GPUInstanceStream::PatchReservedTags(const GPUInstanceStreamSlice& slice,
+                                              std::span<const uint32_t> reservedTagsByInstance) {
+        if (!slice.Valid || slice.SlotIndex >= m_Slots.size()) return false;
+        Slot& slot = m_Slots[slice.SlotIndex];
+        if (!slot.Recording || slot.SliceGeneration != slice.SliceGeneration) return false;
+        if (reservedTagsByInstance.empty() || slot.InstanceCount == 0u) return true;
+        if (reservedTagsByInstance.size() > slot.InstanceCount) return false;
+
+        const uint64_t patchBytes = static_cast<uint64_t>(reservedTagsByInstance.size()) * sizeof(GPUInstanceData);
+        auto* mapped = static_cast<GPUInstanceData*>(slot.Buffer.Map(0ull, patchBytes));
+        if (!mapped) return false;
+        for (size_t i = 0; i < reservedTagsByInstance.size(); ++i) {
+            if (reservedTagsByInstance[i] != 0u) {
+                mapped[i].ClusterAndReserved.w = reservedTagsByInstance[i];
+            }
+        }
+        slot.Buffer.Unmap();
+        return true;
+    }
+
     void GPUInstanceStream::CommitSlice(const GPUInstanceStreamSlice& slice, RHI::RHICompletionToken token) {
         if (!slice.Valid || slice.SlotIndex >= m_Slots.size()) return;
         Slot& slot = m_Slots[slice.SlotIndex];

@@ -6,6 +6,8 @@
 #include "VFXTranslucentPass.hpp"
 #include "NativeForwardSource.hpp"
 #include <Axle/GIService.hpp>
+#include <Axle/GPUInstanceStream.hpp>
+#include <Axle/LODSelection.hpp>
 #include <Axle/LightingService.hpp>
 #include <Axle/Log.hpp>
 #include <Axle/MaterialTextureCache.hpp>
@@ -21,6 +23,16 @@
 
 namespace Axle::Passes {
     using namespace Axle::RHI;
+
+    namespace {
+        struct alignas(16) ForwardIndirectInstanceMaterial {
+            glm::vec4 ColorPrimary{ 1.0f, 1.0f, 1.0f, 1.0f };
+            glm::vec4 ColorSecondary{ 1.0f, 1.0f, 1.0f, 0.0f };
+            glm::vec4 Params{ 1.0f, 3.0f, 0.5f, 0.0f };
+            glm::vec4 MaterialExtra{ 0.0f, 0.0f, 0.5f, 0.0f };
+        };
+        static_assert(sizeof(ForwardIndirectInstanceMaterial) == 64u);
+    }
 
     static constexpr uint32_t kForwardTextureCount = static_cast<uint32_t>(RHITextureSlot::Count) + 7;
 
@@ -70,6 +82,22 @@ namespace Axle::Passes {
             Shutdown();
             return false;
         }
+        if (!m_FallbackInstanceDataBuffer.Init(RHIBufferDesc::Structured(
+                1u, sizeof(GPUInstanceData), false, RHIMemoryLocation::HostUpload, "ForwardIndirectFallbackInst")) ||
+            !m_FallbackIndirectMaterialBuffer.Init(RHIBufferDesc::Structured(
+                1u, sizeof(ForwardIndirectInstanceMaterial), false, RHIMemoryLocation::HostUpload, "ForwardIndirectFallbackMat"))) {
+            Shutdown();
+            return false;
+        }
+        {
+            const GPUInstanceData dummyInst{};
+            const ForwardIndirectInstanceMaterial dummyMat{};
+            if (!m_FallbackInstanceDataBuffer.UpdateData(&dummyInst, sizeof(dummyInst)) ||
+                !m_FallbackIndirectMaterialBuffer.UpdateData(&dummyMat, sizeof(dummyMat))) {
+                Shutdown();
+                return false;
+            }
+        }
 
         m_Slots.resize(kMinForwardSlots);
         for (size_t idx = 0; idx < m_Slots.size(); ++idx) {
@@ -112,6 +140,20 @@ namespace Axle::Passes {
         }
 
         m_Initialized = true;
+        if (device.GetCapabilities().SupportsComputeShaders) {
+            GPUIndirectCullerDesc cullerDesc{};
+            cullerDesc.MaxDrawCount = 16384u;
+            cullerDesc.MaxViews = 64u;
+            cullerDesc.MaxCandidatesPerView = 16384u;
+            cullerDesc.RequestedCountMode = RHIIndirectCountMode::Auto;
+            cullerDesc.FrameSlotCount = 3u;
+            cullerDesc.DebugName = "CameraGPUIndirectCuller";
+            if (!m_CameraIndirectCuller.Init(cullerDesc)) {
+                AXLE_CORE_WARN("ForwardOpaquePass: CameraGPUIndirectCuller init failed ({}); using CPUForward batching.",
+                               m_CameraIndirectCuller.GetDiagnostic());
+                m_CameraIndirectCuller.Shutdown();
+            }
+        }
         return true;
     }
 
@@ -119,7 +161,7 @@ namespace Axle::Passes {
         if (!m_Device || !m_ShadowPass || !m_Environment || !m_PipelineLayout.IsValid() || !m_AreaLightLTC.IsValid()) {
             return false;
         }
-        constexpr uint32_t materialSets = 4096 + 16;
+        constexpr uint32_t materialSets = 4096 + 24;
         auto materialPoolDesc = RHIDescriptorPoolDesc::Tier2Bindless(materialSets * kForwardTextureCount + 16u, materialSets);
         materialPoolDesc.MaxSamplers = 0;
         materialPoolDesc.DebugName = "ForwardDescriptorPool_Slot" + std::to_string(slotIndex);
@@ -232,6 +274,18 @@ namespace Axle::Passes {
                 return false;
             }
         }
+        if (m_IndirectPipelineLayout.IsValid() && m_FallbackInstanceDataBuffer.IsValid() &&
+            m_FallbackIndirectMaterialBuffer.IsValid()) {
+            slot.IndirectSpace8Set = slot.DescriptorPool.AllocateDescriptorSet(m_IndirectPipelineLayout, 5);
+            if (!slot.IndirectSpace8Set ||
+                !slot.DescriptorPool.UpdateBufferRange(
+                    slot.IndirectSpace8Set, 0, 0,
+                    { m_FallbackInstanceDataBuffer.GetSRV(), m_FallbackIndirectMaterialBuffer.GetSRV() })) {
+                return false;
+            }
+            slot.BoundIndirectInstanceSRV = m_FallbackInstanceDataBuffer.GetHandle();
+            slot.BoundIndirectMaterialSRV = m_FallbackIndirectMaterialBuffer.GetHandle();
+        }
         slot.BoundLocalAtlas = {};
         slot.BoundCascadeAtlas = {};
         slot.BoundSkinningPaletteSRV = {};
@@ -317,6 +371,10 @@ namespace Axle::Passes {
     }
 
     void ForwardOpaquePass::MarkFrameSubmitted(RHICompletionToken token) {
+        if (m_CameraIndirectPreparedThisFrame) {
+            m_CameraIndirectCuller.StampCompletion(token);
+            m_CameraIndirectPreparedThisFrame = false;
+        }
         if (m_ActiveSlot < m_Slots.size() && token) {
             m_Slots[m_ActiveSlot].LastUsedToken = token;
         }
@@ -420,10 +478,18 @@ namespace Axle::Passes {
 
     void ForwardOpaquePass::Shutdown() {
         m_LightingStage.ClearFrameInputs();
+        m_CameraIndirectStage.Finalize({}, {});
+        m_CameraIndirectCuller.Shutdown();
+        m_IndirectBuckets.clear();
+        m_CameraIndirectCandidateCount = 0u;
+        m_CameraIndirectActive = false;
+        m_CameraIndirectPreparedThisFrame = false;
         m_Frame.reset();
         m_Recorder.Reset();
 
         m_DisabledFogConstantBuffer.Shutdown();
+        m_FallbackInstanceDataBuffer.Shutdown();
+        m_FallbackIndirectMaterialBuffer.Shutdown();
 
         m_DDGICapturePipeline = nullptr;
         m_DDGICapturePipelineSkinned = nullptr;
@@ -431,10 +497,15 @@ namespace Axle::Passes {
         m_PipelineHDR = nullptr;
         m_VertexShader = {};
         m_VertexShaderSkinned = {};
+        m_VertexShaderIndirect = {};
         m_PixelShader = {};
         m_ReflectionPixelShader = {};
         m_SSSPixelShader = {};
         m_ReflectionSSSPixelShader = {};
+        m_PixelShaderIndirect = {};
+        m_ReflectionPixelShaderIndirect = {};
+        m_SSSPixelShaderIndirect = {};
+        m_ReflectionSSSPixelShaderIndirect = {};
         m_DDGICapturePixelShader = {};
 
         m_DefaultInstanceBuffer.Shutdown();
@@ -447,12 +518,17 @@ namespace Axle::Passes {
             slot.ClusteredLightFallbackDescriptorSet = nullptr;
             slot.DefaultDescriptorSet = nullptr;
             slot.ForwardOcclusionDescriptorSet = nullptr;
+            slot.IndirectSpace8Set = nullptr;
             slot.BoundLocalAtlas = {};
             slot.BoundCascadeAtlas = {};
             slot.BoundSkinningPaletteSRV = {};
+            slot.BoundIndirectInstanceSRV = {};
+            slot.BoundIndirectMaterialSRV = {};
             slot.BoundClusterLightSRVs = {};
             slot.BoundIBL = {};
             slot.LastUsedToken = {};
+            slot.IndirectMaterialBuffer.Shutdown();
+            slot.IndirectMaterialCapacity = 0u;
             slot.LightBuffer.Shutdown();
             slot.SceneConstantBuffer.Shutdown();
             slot.DescriptorPool.Shutdown();
@@ -463,6 +539,7 @@ namespace Axle::Passes {
         m_AreaLightLTC.Shutdown();
         m_AnisoSampler.Shutdown();
         m_PipelineLayout.Shutdown();
+        m_IndirectPipelineLayout.Shutdown();
         m_ClusterFallbackSRVs = {};
 
         m_Device = nullptr;
@@ -478,22 +555,34 @@ namespace Axle::Passes {
         if (shaderSource.empty() || shaderSource.find("cbuffer CascadeReceiver") == std::string::npos ||
             shaderSource.find("AXLE_FORWARD_LOCAL_SHADOWS") == std::string::npos ||
             shaderSource.find("VSMainSkinned") == std::string::npos ||
+            shaderSource.find("VSMainIndirectArena") == std::string::npos ||
             shaderSource.find("AxleApplyLODDither") == std::string::npos ||
             shaderSource.find("g_ClusterLightHeader") == std::string::npos) {
             shaderSource = kNativeForwardSource;
             shaderPath = std::filesystem::path("ForwardPBR.hlsl");
         }
 
+        const std::vector<RHIShaderMacro> indirectMacros = { { "AXLE_INDIRECT_ARENA_FORWARD", "1" } };
         return CompileSceneShaderEntry(device, shaderSource, shaderPath, "VSMain", RHIShaderStage::Vertex, m_VertexShader, "ForwardOpaquePass VS") &&
                CompileSceneShaderEntry(device, shaderSource, shaderPath, "VSMainSkinned", RHIShaderStage::Vertex, m_VertexShaderSkinned, "ForwardOpaquePass Skinned VS", { { "AXLE_SKINNED_VERTEX", "1" } }) &&
+               CompileSceneShaderEntry(device, shaderSource, shaderPath, "VSMainIndirectArena", RHIShaderStage::Vertex, m_VertexShaderIndirect, "ForwardOpaquePass Indirect VS", indirectMacros) &&
                CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSMain", RHIShaderStage::Fragment, m_PixelShader, "ForwardOpaquePass PS") &&
                CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSReflectionMain", RHIShaderStage::Fragment, m_ReflectionPixelShader, "ForwardOpaquePass ReflectionPS") &&
                CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSSSSMain", RHIShaderStage::Fragment, m_SSSPixelShader, "ForwardOpaquePass SSSPS") &&
                CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSReflectionSSSMain", RHIShaderStage::Fragment, m_ReflectionSSSPixelShader, "ForwardOpaquePass ReflectionSSSPS") &&
+               CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSMain", RHIShaderStage::Fragment, m_PixelShaderIndirect, "ForwardOpaquePass Indirect PS", indirectMacros) &&
+               CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSReflectionMain", RHIShaderStage::Fragment, m_ReflectionPixelShaderIndirect, "ForwardOpaquePass Indirect ReflectionPS", indirectMacros) &&
+               CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSSSSMain", RHIShaderStage::Fragment, m_SSSPixelShaderIndirect, "ForwardOpaquePass Indirect SSSPS", indirectMacros) &&
+               CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSReflectionSSSMain", RHIShaderStage::Fragment, m_ReflectionSSSPixelShaderIndirect, "ForwardOpaquePass Indirect ReflectionSSSPS", indirectMacros) &&
                CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSDDGICapture", RHIShaderStage::Fragment, m_DDGICapturePixelShader, "ForwardOpaquePass DDGICapturePS");
     }
 
     bool ForwardOpaquePass::CreatePipelineLayout() {
+        return CreatePipelineLayoutVariant(m_PipelineLayout, false) &&
+               CreatePipelineLayoutVariant(m_IndirectPipelineLayout, true);
+    }
+
+    bool ForwardOpaquePass::CreatePipelineLayoutVariant(RHIPipelineLayout& outLayout, bool includeIndirectSpace8) {
         nri::RootConstantDesc rootConst{};
         rootConst.registerIndex = 0;
         rootConst.size = sizeof(RHIObjectPushConstants);
@@ -592,7 +681,14 @@ namespace Axle::Passes {
         clusteredLightRange.shaderStages = nri::StageBits::FRAGMENT_SHADER;
         clusteredLightRange.flags = nri::DescriptorRangeBits::NONE;
 
-        nri::DescriptorSetDesc descriptorSets[5]{};
+        nri::DescriptorRangeDesc indirectInstanceRange{};
+        indirectInstanceRange.baseRegisterIndex = 0;
+        indirectInstanceRange.descriptorNum = 2; // t0: g_ForwardInstances (VS), t1: g_ForwardIndirectMaterials (PS)
+        indirectInstanceRange.descriptorType = nri::DescriptorType::STRUCTURED_BUFFER;
+        indirectInstanceRange.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
+        indirectInstanceRange.flags = nri::DescriptorRangeBits::NONE;
+
+        nri::DescriptorSetDesc descriptorSets[6]{};
         descriptorSets[0].registerSpace = 1;
         descriptorSets[0].ranges = ranges;
         descriptorSets[0].rangeNum = 1;
@@ -608,6 +704,9 @@ namespace Axle::Passes {
         descriptorSets[4].registerSpace = 3;
         descriptorSets[4].ranges = &clusteredLightRange;
         descriptorSets[4].rangeNum = 1;
+        descriptorSets[5].registerSpace = 8;
+        descriptorSets[5].ranges = &indirectInstanceRange;
+        descriptorSets[5].rangeNum = 1;
 
         nri::PipelineLayoutDesc layoutDesc{};
         layoutDesc.rootRegisterSpace = 0;
@@ -618,9 +717,9 @@ namespace Axle::Passes {
         layoutDesc.rootSamplers = samplers;
         layoutDesc.rootSamplerNum = 4;
         layoutDesc.descriptorSets = descriptorSets;
-        layoutDesc.descriptorSetNum = 5;
+        layoutDesc.descriptorSetNum = includeIndirectSpace8 ? 6u : 5u;
         layoutDesc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
-        return m_PipelineLayout.Init(layoutDesc);
+        return outLayout.Init(layoutDesc);
     }
 
     nri::Pipeline* ForwardOpaquePass::GetOrCreatePipeline(
@@ -634,17 +733,48 @@ namespace Axle::Passes {
         bool reverseWinding,
         bool sssTerms,
         bool skinned) {
-        if (!m_PipelineLayout.IsValid() ||
-            (!skinned && !m_VertexShader.IsValid()) ||
-            (skinned && !m_VertexShaderSkinned.IsValid())) {
+        return CreateGraphicsPipelineInternal(
+            colorFormat, depthFormat, sampleCount, surfaceType, cullMode,
+            depthWrite, reflectionTerms, reverseWinding, sssTerms, skinned, false);
+    }
+
+    nri::Pipeline* ForwardOpaquePass::CreateGraphicsPipelineInternal(
+        nri::Format colorFormat,
+        nri::Format depthFormat,
+        uint8_t sampleCount,
+        SurfaceType surfaceType,
+        CullMode cullMode,
+        bool depthWrite,
+        bool reflectionTerms,
+        bool reverseWinding,
+        bool sssTerms,
+        bool skinned,
+        bool indirectArena) {
+        if (indirectArena) {
+            if (!m_IndirectPipelineLayout.IsValid() || !m_VertexShaderIndirect.IsValid()) {
+                return nullptr;
+            }
+        } else if (!m_PipelineLayout.IsValid() ||
+                   (!skinned && !m_VertexShader.IsValid()) ||
+                   (skinned && !m_VertexShaderSkinned.IsValid())) {
             return nullptr;
         }
         RHIGraphicsPipelineDesc gfxDesc;
-        gfxDesc.Layout = &m_PipelineLayout;
-        const auto& pixelShader = (sssTerms && reflectionTerms) ? m_ReflectionSSSPixelShader :
-                                  sssTerms ? m_SSSPixelShader :
-                                  reflectionTerms ? m_ReflectionPixelShader : m_PixelShader;
-        gfxDesc.Shaders = { skinned ? m_VertexShaderSkinned : m_VertexShader, pixelShader };
+        gfxDesc.Layout = indirectArena ? &m_IndirectPipelineLayout : &m_PipelineLayout;
+        const auto& pixelShader = indirectArena
+            ? ((sssTerms && reflectionTerms) ? m_ReflectionSSSPixelShaderIndirect :
+               sssTerms ? m_SSSPixelShaderIndirect :
+               reflectionTerms ? m_ReflectionPixelShaderIndirect : m_PixelShaderIndirect)
+            : ((sssTerms && reflectionTerms) ? m_ReflectionSSSPixelShader :
+               sssTerms ? m_SSSPixelShader :
+               reflectionTerms ? m_ReflectionPixelShader : m_PixelShader);
+        const auto& vertexShader = indirectArena
+            ? m_VertexShaderIndirect
+            : (skinned ? m_VertexShaderSkinned : m_VertexShader);
+        if (!vertexShader.IsValid() || !pixelShader.IsValid()) {
+            return nullptr;
+        }
+        gfxDesc.Shaders = { vertexShader, pixelShader };
         gfxDesc.Rasterizer.FillMode = nri::FillMode::SOLID;
         if (cullMode == CullMode::Back) gfxDesc.Rasterizer.CullMode = nri::CullMode::BACK;
         else if (cullMode == CullMode::Front) gfxDesc.Rasterizer.CullMode = nri::CullMode::FRONT;
@@ -678,6 +808,10 @@ namespace Axle::Passes {
         gfxDesc.VertexInput = skinned
             ? VertexLayoutContract::GetCanonicalSkinnedVertexInputDesc()
             : VertexLayoutContract::GetCanonicalVertexInputDesc();
+        if (indirectArena) {
+            gfxDesc.VertexInput.Streams.push_back({ 1u, static_cast<uint16_t>(sizeof(uint32_t)), nri::VertexStreamStepRate::PER_INSTANCE });
+            gfxDesc.VertexInput.Attributes.push_back({ "TEXCOORD", 5u, 5u, 0u, nri::Format::R32_UINT, 1u });
+        }
         return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
     }
 
@@ -998,6 +1132,380 @@ namespace Axle::Passes {
         m_Binding.reset();
     }
 
+    RenderPassResult ForwardOpaquePass::CameraIndirectCullStagePass::Configure(const RenderPassContext& context) {
+        if (!m_Owner) {
+            return RenderPassResult::Failed("CameraIndirectCull: uninitialized owner");
+        }
+        if (m_Owner->m_CameraIndirectPreparedThisFrame) {
+            m_Owner->m_CameraIndirectCuller.StampCompletion({});
+            m_Owner->m_CameraIndirectPreparedThisFrame = false;
+        }
+        m_Owner->m_IndirectBuckets.clear();
+        m_Owner->m_CameraIndirectCandidateCount = 0u;
+        m_Owner->m_CameraIndirectActive = false;
+
+        if (!m_Owner->m_Frame.has_value() || !m_Owner->m_Frame->FrameState) {
+            return RenderPassResult::Failed("CameraIndirectCull: missing frame binding");
+        }
+        if (!context.World || !context.Camera || !context.Settings || !context.View ||
+            !context.Graph || !context.Commands || !context.Commands->IsRecording()) {
+            return RenderPassResult::Failed("CameraIndirectCull: incomplete active frame context");
+        }
+        if (!context.Capabilities.NativeRHI) {
+            return RenderPassResult::Failed("CameraIndirectCull: native RHI unavailable");
+        }
+        const auto& f = *m_Owner->m_Frame;
+        if (!f.EnableCameraGPUIndirect || !m_Owner->IsCameraIndirectAvailable()) {
+            return { RenderPassStatus::Disabled, "CameraIndirectCull: disabled" };
+        }
+        return {};
+    }
+
+    void ForwardOpaquePass::CameraIndirectCullStagePass::Declare(RenderGraph& graph) {
+        if (!m_Owner || !m_Owner->m_Frame.has_value()) return;
+        const auto& f = *m_Owner->m_Frame;
+        if (!f.EnableCameraGPUIndirect || !m_Owner->IsCameraIndirectAvailable()) {
+            return;
+        }
+        graph.AddPass("CameraIndirectCull", {});
+    }
+
+    RenderPassResult ForwardOpaquePass::CameraIndirectCullStagePass::Prepare(const RenderPassContext& context) {
+        if (!m_Owner || !m_Owner->m_Frame.has_value() || !m_Owner->m_Frame->FrameState) {
+            return RenderPassResult::Failed("CameraIndirectCull: missing frame binding");
+        }
+        m_Recorder.Reset(&context);
+        const auto& f = *m_Owner->m_Frame;
+        auto& fs = *f.FrameState;
+        if (!f.EnableCameraGPUIndirect || !m_Owner->IsCameraIndirectAvailable()) {
+            return {};
+        }
+        if (!fs.PrepareSceneQueues(*context.Graph)) {
+            return RenderPassResult::Failed(fs.QueuesPrepareError.empty()
+                ? "CameraIndirectCull: scene queue preparation failed"
+                : fs.QueuesPrepareError);
+        }
+        if (!fs.GeometryArena || !fs.GeometryArena->IsValid() || !fs.InstanceStream ||
+            !fs.InstanceSlice.Valid || !fs.InstanceSlice.Buffer || fs.InstanceSlice.InstanceCount == 0u ||
+            !m_Owner->m_DrawListBuilder) {
+            return {};
+        }
+        if (!m_Owner->m_InFrame && !m_Owner->EnsureActiveSlotReady(false)) {
+            return RenderPassResult::Failed("CameraIndirectCull: failed to acquire idle descriptor slot");
+        }
+        auto& activeSlot = m_Owner->m_Slots[m_Owner->m_ActiveSlot];
+        if (!activeSlot.IndirectSpace8Set) {
+            return {};
+        }
+
+        // Skip transitioning temporal-dither meshes so incoming/outgoing companion draws stay atomic.
+        std::vector<uint8_t> skipWorldMesh(fs.InstanceSlice.WorldMeshToInstanceIndex.size(), 0u);
+        for (const auto& item : fs.DrawList.OpaqueQueue) {
+            if (item.WorldMeshIndex < skipWorldMesh.size() && std::abs(item.LODDitherParams.x) > 0.5f) {
+                skipWorldMesh[item.WorldMeshIndex] = 1u;
+            }
+        }
+
+        struct IndirectMaterialCompatKey {
+            SurfaceType Surface = SurfaceType::Opaque;
+            CullMode Cull = CullMode::None;
+            bool DepthWrite = true;
+            float SubsurfaceObjectKey = 0.0f;
+            glm::vec4 UV{ 1.0f, 1.0f, 0.0f, 0.0f };
+            glm::vec4 MaterialSurface{ 1.0f };
+            glm::vec4 CoatAnisotropy{ 0.0f };
+            glm::uvec4 Flags{ 0u };
+            glm::vec4 DetailUV{ 1.0f, 1.0f, 0.0f, 0.0f };
+            glm::vec4 DetailParameters{ 0.0f };
+            glm::vec4 Refraction{ 0.0f };
+            glm::vec4 RefractionTint{ 1.0f };
+            glm::vec4 Sheen{ 0.0f };
+            glm::vec4 Subsurface{ 0.0f };
+            glm::vec4 Absorption{ 0.0f };
+            std::array<uint64_t, static_cast<size_t>(RHITextureSlot::Count)> TextureHandles{};
+            std::array<std::string, static_cast<size_t>(RHITextureSlot::Count)> TexturePaths{};
+
+            bool Matches(const IndirectMaterialCompatKey& o) const {
+                if (Surface != o.Surface || Cull != o.Cull || DepthWrite != o.DepthWrite) return false;
+                if (std::memcmp(&SubsurfaceObjectKey, &o.SubsurfaceObjectKey, sizeof(float)) != 0) return false;
+                if (Flags != o.Flags) return false;
+                if (std::memcmp(&UV, &o.UV, sizeof(UV)) != 0 ||
+                    std::memcmp(&MaterialSurface, &o.MaterialSurface, sizeof(MaterialSurface)) != 0 ||
+                    std::memcmp(&CoatAnisotropy, &o.CoatAnisotropy, sizeof(CoatAnisotropy)) != 0 ||
+                    std::memcmp(&DetailUV, &o.DetailUV, sizeof(DetailUV)) != 0 ||
+                    std::memcmp(&DetailParameters, &o.DetailParameters, sizeof(DetailParameters)) != 0 ||
+                    std::memcmp(&Refraction, &o.Refraction, sizeof(Refraction)) != 0 ||
+                    std::memcmp(&RefractionTint, &o.RefractionTint, sizeof(RefractionTint)) != 0 ||
+                    std::memcmp(&Sheen, &o.Sheen, sizeof(Sheen)) != 0 ||
+                    std::memcmp(&Subsurface, &o.Subsurface, sizeof(Subsurface)) != 0 ||
+                    std::memcmp(&Absorption, &o.Absorption, sizeof(Absorption)) != 0) {
+                    return false;
+                }
+                for (size_t s = 0; s < TextureHandles.size(); ++s) {
+                    if ((Flags.x & (1u << s)) != 0u) {
+                        if (TextureHandles[s] != o.TextureHandles[s] || TexturePaths[s] != o.TexturePaths[s]) {
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            }
+        };
+
+        auto makeCompatKey = [](const DrawItem& item) -> IndirectMaterialCompatKey {
+            const RHIMaterialConstants mc = item.Surface.ToMaterialConstants();
+            IndirectMaterialCompatKey k{};
+            k.Surface = item.SurfaceType;
+            k.Cull = item.CullMode;
+            k.DepthWrite = item.DepthWrite;
+            k.SubsurfaceObjectKey = item.SubsurfaceObjectKey;
+            k.UV = mc.UVTransform;
+            k.MaterialSurface = mc.Surface;
+            k.CoatAnisotropy = mc.CoatAnisotropy;
+            k.Flags = mc.Flags;
+            k.Flags.x = item.Surface.TextureFlags;
+            k.DetailUV = mc.DetailUVTransform;
+            k.DetailParameters = mc.DetailParameters;
+            k.Refraction = mc.Refraction;
+            k.RefractionTint = mc.RefractionTint;
+            k.Sheen = mc.Sheen;
+            k.Subsurface = mc.Subsurface;
+            k.Absorption = mc.Absorption;
+            for (size_t s = 0; s < k.TextureHandles.size(); ++s) {
+                if ((k.Flags.x & (1u << s)) != 0u) {
+                    const auto& binding = item.Surface.Textures[s];
+                    if (binding.Native) {
+                        const auto h = binding.Native->GetHandle();
+                        k.TextureHandles[s] = (static_cast<uint64_t>(h.Slot) << 32) | h.Generation;
+                    }
+                    k.TexturePaths[s] = binding.Path;
+                }
+            }
+            return k;
+        };
+
+        struct BucketGroup {
+            SurfaceType Surface = SurfaceType::Opaque;
+            CullMode Cull = CullMode::None;
+            bool DepthWrite = true;
+            uint32_t DrawResourceIndex = 0u;
+            IndirectMaterialCompatKey CompatKey{};
+            RHIObjectPushConstants PushConsts{};
+            std::vector<size_t> QueueIndices;
+            uint32_t MinInst = UINT32_MAX;
+            uint32_t MaxInst = 0u;
+        };
+        std::vector<BucketGroup> groups;
+        std::vector<uint8_t> claimedInstances(fs.InstanceSlice.InstanceCount, 0u);
+        std::vector<ForwardIndirectInstanceMaterial> indirectMaterials(fs.InstanceSlice.InstanceCount);
+        constexpr size_t kMaxBuckets = 64u;
+        constexpr uint32_t kMaxIndirectDraws = 16384u;
+        uint32_t totalEligible = 0u;
+        const size_t matCount = m_Owner->m_DrawListBuilder->GetMaterialDrawCount();
+
+        for (size_t qi = 0u; qi < fs.DrawList.OpaqueQueue.size() && totalEligible < kMaxIndirectDraws; ++qi) {
+            const auto& item = fs.DrawList.OpaqueQueue[qi];
+            if (item.IsSkinned || item.UseCustomShader || item.HandledByVisibilityBuffer) continue;
+            if (item.SurfaceType != SurfaceType::Opaque && item.SurfaceType != SurfaceType::Cutout) continue;
+            if (item.WorldMeshIndex >= fs.InstanceSlice.WorldMeshToInstanceIndex.size() ||
+                item.WorldMeshIndex >= fs.InstanceSlice.WorldMeshArenaHandles.size() ||
+                skipWorldMesh[item.WorldMeshIndex] != 0u) {
+                continue;
+            }
+            const uint32_t instIdx = fs.InstanceSlice.WorldMeshToInstanceIndex[item.WorldMeshIndex];
+            if (instIdx == UINT32_MAX || instIdx >= fs.InstanceSlice.InstanceCount || claimedInstances[instIdx] != 0u) {
+                continue;
+            }
+            if (!fs.InstanceSlice.WorldMeshArenaHandles[item.WorldMeshIndex].Valid) continue;
+            if (item.DrawResourceIndex >= matCount || !m_Owner->m_DrawListBuilder->GetMaterialDraw(item.DrawResourceIndex)) continue;
+
+            // Per-instance ColorPrimary/Secondary/Params/MaterialExtra travel via t1/space8
+            // so instances sharing fixed-slot b3/space1 material bindings merge into one indirect draw.
+            IndirectMaterialCompatKey itemKey = makeCompatKey(item);
+            size_t foundGroup = groups.size();
+            for (size_t gi = 0u; gi < groups.size(); ++gi) {
+                if (groups[gi].CompatKey.Matches(itemKey)) {
+                    foundGroup = gi;
+                    break;
+                }
+            }
+            if (foundGroup == groups.size()) {
+                if (groups.size() >= kMaxBuckets) continue;
+                BucketGroup ng{};
+                ng.Surface = item.SurfaceType;
+                ng.Cull = item.CullMode;
+                ng.DepthWrite = item.DepthWrite;
+                ng.DrawResourceIndex = item.DrawResourceIndex;
+                ng.CompatKey = std::move(itemKey);
+                ng.PushConsts = item.PushConsts;
+                groups.push_back(std::move(ng));
+            }
+            auto& g = groups[foundGroup];
+            g.QueueIndices.push_back(qi);
+            g.MinInst = std::min(g.MinInst, instIdx);
+            g.MaxInst = std::max(g.MaxInst, instIdx);
+            claimedInstances[instIdx] = 1u;
+            indirectMaterials[instIdx] = {
+                item.PushConsts.ColorPrimary,
+                item.PushConsts.ColorSecondary,
+                item.PushConsts.Params,
+                item.PushConsts.MaterialExtra
+            };
+            ++totalEligible;
+        }
+        if (groups.empty()) {
+            return {};
+        }
+
+        const bool reflectionMRT = f.UseSSR || f.UsePlanarResolve;
+        const bool sssMRT = f.UseSSS;
+        const ViewPixelRect vpRect = f.ViewportPixelRect.IsEmpty()
+            ? ViewPixelRect{ 0u, 0u, f.Width, f.Height }
+            : f.ViewportPixelRect;
+        const LODSelectionPolicy lodPolicy = LODSelectionPolicy::FromSettings(*context.Settings);
+        const glm::mat4& viewMat = context.Camera->GetViewMatrix();
+        const glm::mat4& projZO = fs.SceneConstants.Projection;
+        const float nearClip = context.Camera->GetNearClip();
+
+        std::vector<uint32_t> instanceTags(fs.InstanceSlice.InstanceCount, 0u);
+        std::vector<GPUCullViewDesc> cullViews;
+        std::vector<IndirectDrawBucket> preparedBuckets;
+        std::vector<size_t> markedQueueIndices;
+        cullViews.reserve(groups.size());
+        preparedBuckets.reserve(groups.size());
+        markedQueueIndices.reserve(totalEligible);
+
+        uint32_t argCursor = 0u;
+        uint32_t decCursor = 0u;
+        for (size_t gi = 0u; gi < groups.size(); ++gi) {
+            const auto& g = groups[gi];
+            if (g.QueueIndices.empty()) continue;
+            nri::Pipeline* pipe = m_Owner->CreateGraphicsPipelineInternal(
+                f.SceneTargetFormat, f.DepthFormat, f.SampleCount,
+                g.Surface, g.Cull, g.DepthWrite,
+                reflectionMRT, fs.ReverseWinding, sssMRT, false, true);
+            const auto* matRes = m_Owner->m_DrawListBuilder->GetMaterialDraw(g.DrawResourceIndex);
+            if (!pipe || !matRes || !matRes->Constants.IsValid() || !matRes->Set) {
+                continue;
+            }
+            const uint32_t tag = static_cast<uint32_t>(gi + 1u);
+            for (const size_t qi : g.QueueIndices) {
+                const auto& item = fs.DrawList.OpaqueQueue[qi];
+                const uint32_t instIdx = fs.InstanceSlice.WorldMeshToInstanceIndex[item.WorldMeshIndex];
+                instanceTags[instIdx] = tag;
+                markedQueueIndices.push_back(qi);
+            }
+            const uint32_t candBase = g.MinInst;
+            const uint32_t candCount = g.MaxInst - g.MinInst + 1u;
+            const uint32_t argCap = static_cast<uint32_t>(g.QueueIndices.size());
+            const uint32_t slotId = static_cast<uint32_t>(cullViews.size());
+            GPUCullViewDesc cv = GPUIndirectCuller::BuildCameraCullView(
+                viewMat, projZO, nearClip,
+                std::max(1u, vpRect.Width), std::max(1u, vpRect.Height),
+                lodPolicy,
+                candBase, candCount,
+                argCursor, argCap,
+                argCursor, slotId, slotId, decCursor,
+                kGPUPipelineBucketWildcard,
+                kGPUInstanceFlagVisible | kGPUInstanceFlagArenaResident,
+                kGPUInstanceFlagIsSkinned,
+                kGPUCullModeEnableFrustum | kGPUCullModeEnableGPUDiscreteLOD);
+            cv.Reserved0.x = tag;
+            cullViews.push_back(cv);
+            preparedBuckets.push_back({
+                slotId, argCap, pipe, matRes->Constants.GetCBV(), matRes->Set, g.PushConsts
+            });
+            argCursor += argCap;
+            decCursor += candCount;
+        }
+        if (cullViews.empty()) {
+            return {};
+        }
+
+        if (!activeSlot.IndirectMaterialBuffer.IsValid() ||
+            activeSlot.IndirectMaterialCapacity < fs.InstanceSlice.InstanceCount) {
+            uint32_t newCap = std::max(256u, activeSlot.IndirectMaterialCapacity);
+            while (newCap < fs.InstanceSlice.InstanceCount) {
+                newCap *= 2u;
+            }
+            activeSlot.IndirectMaterialBuffer.Shutdown();
+            if (!activeSlot.IndirectMaterialBuffer.Init(RHIBufferDesc::Structured(
+                    newCap, sizeof(ForwardIndirectInstanceMaterial), false,
+                    RHIMemoryLocation::HostUpload, "ForwardIndirectMaterials"))) {
+                m_Owner->m_CameraIndirectCuller.StampCompletion({});
+                return RenderPassResult::Failed("CameraIndirectCull: failed to allocate indirect material buffer");
+            }
+            activeSlot.IndirectMaterialCapacity = newCap;
+            activeSlot.BoundIndirectMaterialSRV = {};
+        }
+        if (!activeSlot.IndirectMaterialBuffer.UpdateData(
+                indirectMaterials.data(),
+                indirectMaterials.size() * sizeof(ForwardIndirectInstanceMaterial))) {
+            m_Owner->m_CameraIndirectCuller.StampCompletion({});
+            return RenderPassResult::Failed("CameraIndirectCull: failed to upload indirect materials");
+        }
+
+        if (!fs.InstanceStream->PatchReservedTags(fs.InstanceSlice, instanceTags) ||
+            !m_Owner->m_CameraIndirectCuller.Prepare(fs.InstanceSlice, *fs.GeometryArena, cullViews)) {
+            return {};
+        }
+
+        const auto instHandle = fs.InstanceSlice.Buffer->GetHandle();
+        const auto matHandle = activeSlot.IndirectMaterialBuffer.GetHandle();
+        if (activeSlot.BoundIndirectInstanceSRV != instHandle ||
+            activeSlot.BoundIndirectMaterialSRV != matHandle) {
+            if (!activeSlot.DescriptorPool.UpdateBufferRange(
+                    activeSlot.IndirectSpace8Set, 0, 0,
+                    { fs.InstanceSlice.Buffer->GetSRV(), activeSlot.IndirectMaterialBuffer.GetSRV() })) {
+                m_Owner->m_CameraIndirectCuller.StampCompletion({});
+                return RenderPassResult::Failed("CameraIndirectCull: failed to update instance space8 descriptors");
+            }
+            activeSlot.BoundIndirectInstanceSRV = instHandle;
+            activeSlot.BoundIndirectMaterialSRV = matHandle;
+        }
+
+        auto& graph = *context.Graph;
+        if (!m_Owner->m_CameraIndirectCuller.DeclareCullPass(graph, "CameraIndirectCull") ||
+            !m_Owner->m_CameraIndirectCuller.DeclareDrawPassReads(graph, "OpaqueAndSky") ||
+            !graph.DeclareRead("OpaqueAndSky", activeSlot.IndirectSpace8Set)) {
+            m_Owner->m_CameraIndirectCuller.StampCompletion({});
+            return RenderPassResult::Failed("CameraIndirectCull: RenderGraph declaration failed");
+        }
+
+        for (const size_t qi : markedQueueIndices) {
+            fs.DrawList.OpaqueQueue[qi].HandledByGPUIndirect = true;
+        }
+        m_Owner->m_IndirectBuckets = std::move(preparedBuckets);
+        m_Owner->m_CameraIndirectCandidateCount = static_cast<uint32_t>(markedQueueIndices.size());
+        m_Owner->m_CameraIndirectActive = true;
+        m_Owner->m_CameraIndirectPreparedThisFrame = true;
+        return {};
+    }
+
+    RenderPassResult ForwardOpaquePass::CameraIndirectCullStagePass::Record(const RenderPassContext& context) {
+        if (!m_Owner || !m_Owner->m_Frame.has_value() || !m_Owner->m_Frame->FrameState || !context.Commands) {
+            return RenderPassResult::Failed("CameraIndirectCull: missing record inputs");
+        }
+        m_Recorder.SetContext(&context);
+        if (!m_Recorder.BeginPass("CameraIndirectCull")) {
+            return RenderPassResult::Failed("CameraIndirectCull: begin pass failed");
+        }
+        if (!m_Owner->m_CameraIndirectActive) {
+            return {};
+        }
+        if (!m_Owner->m_CameraIndirectCuller.RecordCull(*context.Commands)) {
+            return RenderPassResult::Failed(m_Owner->m_CameraIndirectCuller.GetDiagnostic().empty()
+                ? "CameraIndirectCull: compute cull dispatch failed"
+                : m_Owner->m_CameraIndirectCuller.GetDiagnostic());
+        }
+        m_Owner->m_Frame->FrameState->DispatchCount += 3u;
+        return {};
+    }
+
+    void ForwardOpaquePass::CameraIndirectCullStagePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
+        m_Recorder.Reset();
+    }
+
     RenderPassResult ForwardOpaquePass::Configure(const RenderPassContext& context) {
         if (!IsInitialized() || !m_DrawListBuilder || !m_ShadowPass || !m_Environment || !m_SkyboxPass) {
             return RenderPassResult::Failed("OpaqueAndSky: GPU resources not initialized");
@@ -1205,6 +1713,79 @@ namespace Axle::Passes {
             }
         }
 
+        uint32_t localDraws = 0, localEntities = 0;
+        uint64_t localBytes = 0;
+        uint32_t& drawRef = fs.DrawCallCount ? *fs.DrawCallCount : localDraws;
+        uint32_t& entityRef = fs.RenderedEntityCount ? *fs.RenderedEntityCount : localEntities;
+        uint64_t& byteRef = fs.StreamedTransformBytes ? *fs.StreamedTransformBytes : localBytes;
+
+        if (m_CameraIndirectActive && !m_IndirectBuckets.empty() &&
+            fs.GeometryArena && fs.GeometryArena->IsValid() && activeSlot.IndirectSpace8Set) {
+            commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_IndirectPipelineLayout);
+            activeSlot.DescriptorPool.Bind(commands.GetNative());
+            if (activeSlot.SceneConstantBuffer.IsValid() && activeSlot.SceneConstantBuffer.GetCBV()) {
+                commands.SetRootDescriptor(0, activeSlot.SceneConstantBuffer.GetCBV());
+            }
+            if (activeSlot.LightBuffer.IsValid() && activeSlot.LightBuffer.GetCBV()) {
+                commands.SetRootDescriptor(1, activeSlot.LightBuffer.GetCBV());
+            }
+            commands.SetRootDescriptor(3, m_ShadowPass->GetCascadedShadows().GetConstantsCBV());
+            commands.SetRootDescriptor(4, m_ShadowPass->GetLocalShadows().GetConstantsCBV());
+            commands.SetRootDescriptor(5, m_Environment->GetReflectionProbeBuffer().GetCBV());
+            commands.SetRootDescriptor(6, m_DisabledFogConstantBuffer.GetCBV());
+            commands.SetRootDescriptor(7, fs.ActiveForwardDDGICBV);
+            commands.SetRootDescriptor(8, m_DefaultInstanceBuffer.GetCBV());
+            if (!m_Recorder.BindDescriptor(1, activeSlot.ForwardOcclusionDescriptorSet) ||
+                !m_Recorder.BindDescriptor(2, activeSlot.ForwardFogFallbackDescriptorSet) ||
+                ((fs.ActiveClusteredLightSet || activeSlot.ClusteredLightFallbackDescriptorSet) &&
+                 !m_Recorder.BindDescriptor(4, fs.ActiveClusteredLightSet ? fs.ActiveClusteredLightSet : activeSlot.ClusteredLightFallbackDescriptorSet)) ||
+                !m_Recorder.BindDescriptor(5, activeSlot.IndirectSpace8Set)) {
+                m_Recorder.EndRendering();
+                return RenderPassResult::Failed("OpaqueAndSky: camera GPU indirect descriptor bind failed");
+            }
+            if (!fs.GeometryArena->BindVertexAndIndexBuffers(commands) ||
+                !m_CameraIndirectCuller.BindInstanceLookupVertexStream(commands, 1u)) {
+                m_Recorder.EndRendering();
+                return RenderPassResult::Failed("OpaqueAndSky: camera GPU indirect geometry stream bind failed");
+            }
+            for (const auto& bucket : m_IndirectBuckets) {
+                commands.SetPipeline(bucket.Pipeline);
+                commands.SetRootDescriptor(2, bucket.MaterialCBV);
+                if (!m_Recorder.BindDescriptor(0, bucket.MaterialSet)) {
+                    m_Recorder.EndRendering();
+                    return RenderPassResult::Failed("OpaqueAndSky: camera GPU indirect material bind failed");
+                }
+                commands.SetRootConstants(0, &bucket.PushConsts, sizeof(bucket.PushConsts));
+                byteRef += sizeof(bucket.PushConsts);
+                if (!m_CameraIndirectCuller.RecordDrawIndexed(commands, bucket.CullViewSlot)) {
+                    m_Recorder.EndRendering();
+                    return RenderPassResult::Failed("OpaqueAndSky: camera GPU indirect draw failed");
+                }
+                ++drawRef;
+                entityRef += bucket.CandidateCount;
+            }
+
+            // Restore baseline Forward pipeline layout & global root descriptors before remaining CPU batches/skybox.
+            commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_PipelineLayout);
+            activeSlot.DescriptorPool.Bind(commands.GetNative());
+            if (activeSlot.SceneConstantBuffer.IsValid() && activeSlot.SceneConstantBuffer.GetCBV()) {
+                commands.SetRootDescriptor(0, activeSlot.SceneConstantBuffer.GetCBV());
+            }
+            if (activeSlot.LightBuffer.IsValid() && activeSlot.LightBuffer.GetCBV()) {
+                commands.SetRootDescriptor(1, activeSlot.LightBuffer.GetCBV());
+            }
+            commands.SetRootDescriptor(3, m_ShadowPass->GetCascadedShadows().GetConstantsCBV());
+            commands.SetRootDescriptor(4, m_ShadowPass->GetLocalShadows().GetConstantsCBV());
+            commands.SetRootDescriptor(5, m_Environment->GetReflectionProbeBuffer().GetCBV());
+            commands.SetRootDescriptor(6, m_DisabledFogConstantBuffer.GetCBV());
+            commands.SetRootDescriptor(7, fs.ActiveForwardDDGICBV);
+            commands.SetRootDescriptor(8, m_DefaultInstanceBuffer.GetCBV());
+            if (activeSlot.DefaultDescriptorSet && !m_Recorder.BindDescriptor(0, activeSlot.DefaultDescriptorSet)) {
+                m_Recorder.EndRendering();
+                return RenderPassResult::Failed("OpaqueAndSky: forward default descriptor restore failed");
+            }
+        }
+
         const ForwardDrawBindState drawBindState{
             &m_PipelineLayout,
             &activeSlot.DescriptorPool,
@@ -1221,12 +1802,6 @@ namespace Axle::Passes {
             fs.Skinning.ForwardSkinningSet,
             fs.Skinning.DrawConstantsCBV,
             fs.ActiveClusteredLightSet ? fs.ActiveClusteredLightSet : activeSlot.ClusteredLightFallbackDescriptorSet};
-
-        uint32_t localDraws = 0, localEntities = 0;
-        uint64_t localBytes = 0;
-        uint32_t& drawRef = fs.DrawCallCount ? *fs.DrawCallCount : localDraws;
-        uint32_t& entityRef = fs.RenderedEntityCount ? *fs.RenderedEntityCount : localEntities;
-        uint64_t& byteRef = fs.StreamedTransformBytes ? *fs.StreamedTransformBytes : localBytes;
 
         if (!m_DrawListBuilder->RenderOpaqueBatches(commands, fs.DrawList, drawBindState, m_Recorder,
                                                     drawRef, entityRef, byteRef)) {

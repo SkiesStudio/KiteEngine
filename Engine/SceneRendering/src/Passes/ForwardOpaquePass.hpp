@@ -2,6 +2,7 @@
 
 #include "EnvironmentCoordinator.hpp"
 #include "PassShaderUtils.hpp"
+#include <Axle/GPUIndirectCuller.hpp>
 #include <Axle/RenderGraph.hpp>
 #include <Axle/RenderPass.hpp>
 #include <Axle/ScenePassConstants.hpp>
@@ -79,10 +80,26 @@ namespace Axle::Passes {
         bool UseDDGI = false;
         bool UseSurfaceNormal = false;
         bool OpaqueNormalValid = false;
+        bool EnableCameraGPUIndirect = false;
     };
 
     class ForwardOpaquePass final : public IRenderPass {
     public:
+        class CameraIndirectCullStagePass final : public IRenderPass {
+        public:
+            explicit CameraIndirectCullStagePass(ForwardOpaquePass& owner) : m_Owner(&owner) {}
+            const char* GetName() const override { return "CameraIndirectCull"; }
+            RenderPassResult Configure(const RenderPassContext& context) override;
+            void Declare(RenderGraph& graph) override;
+            RenderPassResult Prepare(const RenderPassContext& context) override;
+            RenderPassResult Record(const RenderPassContext& context) override;
+            void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+
+        private:
+            ForwardOpaquePass* m_Owner = nullptr;
+            PassRecorder m_Recorder;
+        };
+
         class LightingAndShadowsStagePass final : public IRenderPass {
         public:
             explicit LightingAndShadowsStagePass(ForwardOpaquePass& owner) : m_Owner(&owner) {}
@@ -125,6 +142,9 @@ namespace Axle::Passes {
         void InvalidateBoundIBL();
 
         LightingAndShadowsStagePass& LightingAndShadowsStage() { return m_LightingStage; }
+        CameraIndirectCullStagePass& CameraIndirectCullStage() { return m_CameraIndirectStage; }
+        uint32_t GetCameraIndirectBatchCount() const { return m_CameraIndirectActive ? static_cast<uint32_t>(m_IndirectBuckets.size()) : 0u; }
+        uint32_t GetCameraIndirectCandidateCount() const { return m_CameraIndirectCandidateCount; }
 
         void SetDependencies(ShadowPass* shadowPass,
                              SceneDrawListBuilder* drawListBuilder,
@@ -201,6 +221,8 @@ namespace Axle::Passes {
             RHI::RHIDescriptorPool DescriptorPool;
             RHI::RHIBuffer SceneConstantBuffer;
             RHI::RHIMultiLightBuffer LightBuffer;
+            RHI::RHIBuffer IndirectMaterialBuffer;
+            uint32_t IndirectMaterialCapacity = 0u;
             nri::DescriptorSet* DefaultDescriptorSet = nullptr;
             nri::DescriptorSet* ForwardOcclusionDescriptorSet = nullptr;
             nri::DescriptorSet* DDGICaptureOcclusionSet = nullptr;
@@ -208,22 +230,52 @@ namespace Axle::Passes {
             nri::DescriptorSet* SkinningPaletteDescriptorSet = nullptr;
             nri::DescriptorSet* ClusteredLightDescriptorSet = nullptr;
             nri::DescriptorSet* ClusteredLightFallbackDescriptorSet = nullptr;
+            nri::DescriptorSet* IndirectSpace8Set = nullptr;
             std::vector<nri::DescriptorSet*> ForwardFogSets;
             RHI::RHIResourceHandle BoundLocalAtlas{};
             RHI::RHIResourceHandle BoundCascadeAtlas{};
             RHI::RHIResourceHandle BoundSkinningPaletteSRV{};
+            RHI::RHIResourceHandle BoundIndirectInstanceSRV{};
+            RHI::RHIResourceHandle BoundIndirectMaterialSRV{};
             std::array<RHI::RHIResourceHandle, 3> BoundIBL{};
             std::array<RHI::RHIResourceHandle, 4> BoundClusterLightSRVs{};
             RHI::RHICompletionToken LastUsedToken{};
+        };
+
+        struct IndirectDrawBucket {
+            uint32_t CullViewSlot = 0u;
+            uint32_t CandidateCount = 0u;
+            nri::Pipeline* Pipeline = nullptr;
+            nri::Descriptor* MaterialCBV = nullptr;
+            nri::DescriptorSet* MaterialSet = nullptr;
+            RHI::RHIObjectPushConstants PushConsts{};
         };
 
         std::array<nri::Descriptor*, 4> m_ClusterFallbackSRVs{};
 
         bool InitFrameSlot(ForwardFrameSlot& slot, size_t slotIndex);
         static bool IsSlotBusy(RHI::RHIDevice& device, const ForwardFrameSlot& slot);
+        bool IsCameraIndirectAvailable() const {
+            return m_CameraIndirectCuller.IsValid() &&
+                   m_IndirectPipelineLayout.IsValid() &&
+                   m_VertexShaderIndirect.IsValid() &&
+                   m_PixelShaderIndirect.IsValid();
+        }
         bool CompileShaders(RHI::RHIDevice& device);
         bool CreatePipelineLayout();
+        bool CreatePipelineLayoutVariant(RHI::RHIPipelineLayout& outLayout, bool includeIndirectSpace8);
         bool CreateGraphicsPipeline();
+        nri::Pipeline* CreateGraphicsPipelineInternal(nri::Format colorFormat,
+                                                      nri::Format depthFormat,
+                                                      uint8_t sampleCount,
+                                                      Axle::SurfaceType surfaceType,
+                                                      Axle::CullMode cullMode,
+                                                      bool depthWrite,
+                                                      bool reflectionTerms,
+                                                      bool reverseWinding,
+                                                      bool sssTerms,
+                                                      bool skinned,
+                                                      bool indirectArena);
 
         RHI::RHIDevice* m_Device = nullptr;
         ShadowPass* m_ShadowPass = nullptr;
@@ -232,6 +284,7 @@ namespace Axle::Passes {
         EnvironmentCoordinator* m_Environment = nullptr;
 
         RHI::RHIPipelineLayout m_PipelineLayout;
+        RHI::RHIPipelineLayout m_IndirectPipelineLayout;
         RHI::RHIResourceRef<nri::Pipeline> m_Pipeline;
         RHI::RHIResourceRef<nri::Pipeline> m_PipelineHDR;
         RHI::RHIResourceRef<nri::Pipeline> m_DDGICapturePipeline;
@@ -243,19 +296,32 @@ namespace Axle::Passes {
         size_t m_ActiveSlot = 0;
         bool m_InFrame = false;
         RHI::RHIBuffer m_DisabledFogConstantBuffer;
+        RHI::RHIBuffer m_FallbackInstanceDataBuffer;
+        RHI::RHIBuffer m_FallbackIndirectMaterialBuffer;
         RHI::RHITexture m_AreaLightLTC;
         RHI::RHIShaderBytecode m_VertexShader;
         RHI::RHIShaderBytecode m_VertexShaderSkinned;
+        RHI::RHIShaderBytecode m_VertexShaderIndirect;
         RHI::RHIShaderBytecode m_PixelShader;
         RHI::RHIShaderBytecode m_ReflectionPixelShader;
         RHI::RHIShaderBytecode m_SSSPixelShader;
         RHI::RHIShaderBytecode m_ReflectionSSSPixelShader;
+        RHI::RHIShaderBytecode m_PixelShaderIndirect;
+        RHI::RHIShaderBytecode m_ReflectionPixelShaderIndirect;
+        RHI::RHIShaderBytecode m_SSSPixelShaderIndirect;
+        RHI::RHIShaderBytecode m_ReflectionSSSPixelShaderIndirect;
         RHI::RHIShaderBytecode m_DDGICapturePixelShader;
         RHI::RHIBuffer m_DefaultInstanceBuffer;
+        GPUIndirectCuller m_CameraIndirectCuller;
+        std::vector<IndirectDrawBucket> m_IndirectBuckets;
+        uint32_t m_CameraIndirectCandidateCount = 0u;
+        bool m_CameraIndirectActive = false;
+        bool m_CameraIndirectPreparedThisFrame = false;
 
         bool m_Initialized = false;
         std::optional<ForwardOpaqueBinding> m_Frame;
         PassRecorder m_Recorder;
         LightingAndShadowsStagePass m_LightingStage{*this};
+        CameraIndirectCullStagePass m_CameraIndirectStage{*this};
     };
 }

@@ -76,6 +76,9 @@ namespace Axle {
                                                 const ViewContext* viewCtx = nullptr,
                                                 RHI::RHICommandBuffer* uploadCmd = nullptr);
 
+        bool PatchReservedTags(const GPUInstanceStreamSlice& slice,
+                               std::span<const uint32_t> reservedTagsByInstance);
+
         void CommitSlice(const GPUInstanceStreamSlice& slice, RHI::RHICompletionToken token);
         void AbandonSlice(const GPUInstanceStreamSlice& slice, std::string_view reason = "");
 

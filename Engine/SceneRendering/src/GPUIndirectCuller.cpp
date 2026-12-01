@@ -260,7 +260,7 @@ namespace Axle {
         }
 
         auto& compiler = RHI::RHIShaderCompiler::Get();
-        if (!compiler.Init()) {
+        if (compiler.IsDXCFallbackAllowed() && !compiler.Init()) {
             Shutdown();
             m_Diagnostic = "GPU_CULLER_INIT: failed to initialize RHIShaderCompiler.";
             return false;
@@ -752,6 +752,7 @@ namespace Axle {
                 if ((flags & v.PolicyFlags.x) != v.PolicyFlags.x) continue;
                 if ((flags & v.PolicyFlags.y) != 0u) continue;
                 if (v.OutputParams.w != kGPUPipelineBucketWildcard && bucket != v.OutputParams.w) continue;
+                if (v.Reserved0.x != 0u && inst.ClusterAndReserved.w != v.Reserved0.x) continue;
 
                 if ((mode & kGPUCullModeEnableFrustum) != 0u && !CPUFrustumIntersectsBounds(v, inst, mode)) {
                     continue;

@@ -43,7 +43,7 @@ namespace Axle {
         }
 
         auto& compiler = RHI::RHIShaderCompiler::Get();
-        if (!compiler.Init()) {
+        if (compiler.IsDXCFallbackAllowed() && !compiler.Init()) {
             Shutdown();
             m_Diagnostic = "CLUSTER_LIGHT_CULLER_INIT: shader compiler init failed.";
             return false;

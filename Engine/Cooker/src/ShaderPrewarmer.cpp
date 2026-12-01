@@ -11,6 +11,8 @@
 #include <Axle/VFXAssetCodec.hpp>
 #include <Axle/VFXGraph.hpp>
 #include <Axle/VFXHlslGenerator.hpp>
+#include <Axle/VisBufferInlineShaders.hpp>
+#include <Axle/VisBufferBinningData.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -81,12 +83,24 @@ namespace Axle {
             const char* EntryPoint;
             RHI::RHIShaderStage Stage;
             std::vector<RHI::RHIShaderMacro> Macros{};
+            const char* ShaderModel = "6_0";
         };
 
         struct EngineShaderFileSpec {
             const char* Filename;
             std::vector<EngineShaderEntrySpec> Entries;
         };
+
+        const std::vector<EngineShaderEntrySpec>& FindCanonicalShaderEntries(
+            const std::vector<EngineShaderFileSpec>& specs,
+            std::string_view filename) {
+            for (const auto& s : specs) {
+                if (filename == s.Filename) {
+                    return s.Entries;
+                }
+            }
+            return specs.front().Entries;
+        }
 
         std::vector<EngineShaderFileSpec> BuildCanonicalEngineShaderSpecs() {
             using S = RHI::RHIShaderStage;
@@ -96,10 +110,15 @@ namespace Axle {
                 { "ForwardPBR.hlsl", {
                     { "VSMain", S::Vertex },
                     { "VSMainSkinned", S::Vertex, { { "AXLE_SKINNED_VERTEX", "1" } } },
+                    { "VSMainIndirectArena", S::Vertex, { { "AXLE_INDIRECT_ARENA_FORWARD", "1" } } },
                     { "PSMain", S::Fragment },
+                    { "PSMain", S::Fragment, { { "AXLE_INDIRECT_ARENA_FORWARD", "1" } } },
                     { "PSReflectionMain", S::Fragment },
+                    { "PSReflectionMain", S::Fragment, { { "AXLE_INDIRECT_ARENA_FORWARD", "1" } } },
                     { "PSSSSMain", S::Fragment },
+                    { "PSSSSMain", S::Fragment, { { "AXLE_INDIRECT_ARENA_FORWARD", "1" } } },
                     { "PSReflectionSSSMain", S::Fragment },
+                    { "PSReflectionSSSMain", S::Fragment, { { "AXLE_INDIRECT_ARENA_FORWARD", "1" } } },
                     { "PSDDGICapture", S::Fragment }
                 } },
                 { "AtmosphericSkybox.hlsl", {
@@ -234,7 +253,39 @@ namespace Axle {
                     { "VSMain", S::Vertex },
                     { "VSMainSkinned", S::Vertex, { { "AXLE_SKINNED_VERTEX", "1" } } },
                     { "VSMainParticleMesh", S::Vertex, { { "AXLE_PARTICLE_MESH_VERTEX", "1" } } },
+                    { "PSMain", S::Fragment },
+                    { "VSMainIndirectArena", S::Vertex, { { "AXLE_INDIRECT_ARENA_SHADOW", "1" } } },
+                    { "PSMainIndirectArena", S::Fragment, { { "AXLE_INDIRECT_ARENA_SHADOW", "1" } } }
+                } },
+                { "GPUFrustumLODCull.hlsl", {
+                    { "EvaluateAndBlockScanCS", S::Compute },
+                    { "ScanBlockSumsCS", S::Compute },
+                    { "EmitIndirectCS", S::Compute }
+                } },
+                { "GPUClusterCull.hlsl", {
+                    { "ClusterEvalBlockScanCS", S::Compute },
+                    { "ClusterScanBlockSumsCS", S::Compute },
+                    { "ClusterEmitCS", S::Compute },
+                    { "ClusterFinalizeMeshArgCS", S::Compute }
+                } },
+                { "ClusterLightCull.hlsl", {
+                    { "ClusterLightCountCS", S::Compute },
+                    { "ClusterLightScanBlocksCS", S::Compute },
+                    { "ClusterLightWriteCS", S::Compute }
+                } },
+                { "GPUArenaIndirectDraw.hlsl", {
+                    { "VSMain", S::Vertex },
                     { "PSMain", S::Fragment }
+                } },
+                { "ClusterDAGCutSelect.hlsl", {
+                    { "CSClear", S::Compute },
+                    { "CSSelectCut", S::Compute },
+                    { "CSFinalizeMeshTaskArg", S::Compute }
+                } },
+                { "VisBufferBinning.hlsl", {
+                    { "CSBinClear", S::Compute },
+                    { "CSBinClassify", S::Compute },
+                    { "CSBinFinalize", S::Compute }
                 } }
             };
         }
@@ -450,7 +501,7 @@ namespace Axle {
                         desc.EntryPoint = entrySpec.EntryPoint;
                         desc.Stage = entrySpec.Stage;
                         desc.Format = fmt;
-                        desc.ShaderModel = "6_0";
+                        desc.ShaderModel = entrySpec.ShaderModel;
                         desc.HLSLVersion = "2021";
                         desc.Optimization = true;
                         desc.EnableVulkanDXLayout = true;
@@ -489,6 +540,7 @@ namespace Axle {
             };
             std::string skinningCommon, vfxPullCommon, surfaceLighting, pbrCommon, procChecker;
             std::string localShadows, occlusion, froxelFog, reflectionCommon, ddgiCommon;
+            std::string lodDitherCommon, clusteredLightingCommon, gpuInstanceCommon, clusterDagCommon, visBinningCommon;
             const bool hasIncludes =
                 readInc("SkinningCommon.hlsli", skinningCommon) &&
                 readInc("VFXVertexPullCommon.hlsli", vfxPullCommon) &&
@@ -499,35 +551,57 @@ namespace Axle {
                 readInc("Occlusion.hlsli", occlusion) &&
                 readInc("FroxelFogCommon.hlsli", froxelFog) &&
                 readInc("ReflectionProbeCommon.hlsli", reflectionCommon) &&
-                readInc("DDGICommon.hlsli", ddgiCommon);
+                readInc("DDGICommon.hlsli", ddgiCommon) &&
+                readInc("LODDitherCommon.hlsli", lodDitherCommon) &&
+                readInc("ClusteredLightingCommon.hlsli", clusteredLightingCommon) &&
+                readInc("GPUInstanceCommon.hlsli", gpuInstanceCommon) &&
+                readInc("ClusterDAGCommon.hlsli", clusterDagCommon) &&
+                readInc("VisBufferBinningCommon.hlsli", visBinningCommon);
 
             if (hasIncludes) {
-                // Inline Source B: CascadeDepthSource.hpp.in (CascadedShadowDepth.hlsl inline fallback)
-                std::string cascadeSrc;
-                if (ReadFileTextRaw(request.ShaderDirectory / "CascadedShadowDepth.hlsl", cascadeSrc)) {
-                    ReplaceAllInPlace(cascadeSrc, "#include \"SkinningCommon.hlsli\"", skinningCommon);
-                    ReplaceAllInPlace(cascadeSrc, "#include \"VFXVertexPullCommon.hlsli\"", vfxPullCommon);
-                    const auto cascadeEntries = BuildCanonicalEngineShaderSpecs().back().Entries;
+                const auto canonicalSpecs = BuildCanonicalEngineShaderSpecs();
+                auto prewarmInlineEntries = [&](const std::string& inlinedSource,
+                                                const char* sourcePath,
+                                                const std::vector<EngineShaderEntrySpec>& entries,
+                                                const char* labelPrefix) -> bool {
                     for (const auto fmt : targetFormats) {
-                        for (const auto& entry : cascadeEntries) {
+                        for (const auto& entry : entries) {
                             RHI::RHIShaderCompileDesc desc;
-                            desc.Source = cascadeSrc;
-                            desc.SourcePath = "CascadedShadowDepth.hlsl";
+                            desc.Source = inlinedSource;
+                            desc.SourcePath = sourcePath;
                             desc.EntryPoint = entry.EntryPoint;
                             desc.Stage = entry.Stage;
                             desc.Format = fmt;
+                            desc.ShaderModel = entry.ShaderModel;
                             desc.Macros = entry.Macros;
-                            if (!compileAndCollect(desc, std::string("InlineCascadeDepth:") + entry.EntryPoint,
+                            if (!compileAndCollect(desc, std::string(labelPrefix) + ":" + entry.EntryPoint,
                                                    &result.InlineShadersCompiled)) {
-                                return result;
+                                return false;
                             }
                         }
+                    }
+                    return true;
+                };
+
+                // Inline Source B: CascadeDepthSource.hpp.in (CascadedShadowDepth.hlsl inline fallback)
+                std::string cascadeSrc;
+                if (ReadFileTextRaw(request.ShaderDirectory / "CascadedShadowDepth.hlsl", cascadeSrc)) {
+                    ReplaceAllInPlace(cascadeSrc, "#include \"GPUInstanceCommon.hlsli\"", gpuInstanceCommon);
+                    ReplaceAllInPlace(cascadeSrc, "#include \"SkinningCommon.hlsli\"", skinningCommon);
+                    ReplaceAllInPlace(cascadeSrc, "#include \"VFXVertexPullCommon.hlsli\"", vfxPullCommon);
+                    if (!prewarmInlineEntries(cascadeSrc, "CascadedShadowDepth.hlsl",
+                                              FindCanonicalShaderEntries(canonicalSpecs, "CascadedShadowDepth.hlsl"),
+                                              "InlineCascadeDepth")) {
+                        return result;
                     }
                 }
 
                 // Inline Source C: NativeForwardSource.hpp.in (ForwardPBR.hlsl inline fallback)
                 std::string forwardSrc;
                 if (ReadFileTextRaw(request.ShaderDirectory / "ForwardPBR.hlsl", forwardSrc)) {
+                    ReplaceAllInPlace(forwardSrc, "#include \"LODDitherCommon.hlsli\"", lodDitherCommon);
+                    ReplaceAllInPlace(forwardSrc, "#include \"ClusteredLightingCommon.hlsli\"", clusteredLightingCommon);
+                    ReplaceAllInPlace(forwardSrc, "#include \"GPUInstanceCommon.hlsli\"", gpuInstanceCommon);
                     ReplaceAllInPlace(forwardSrc, "#include \"SkinningCommon.hlsli\"", skinningCommon);
                     ReplaceAllInPlace(forwardSrc, "#include \"SurfaceLightingCommon.hlsli\"", surfaceLighting);
                     ReplaceAllInPlace(forwardSrc, "#include \"PBRCommon.hlsli\"", pbrCommon);
@@ -537,21 +611,10 @@ namespace Axle {
                     ReplaceAllInPlace(forwardSrc, "#include \"FroxelFogCommon.hlsli\"", froxelFog);
                     ReplaceAllInPlace(forwardSrc, "#include \"ReflectionProbeCommon.hlsli\"", reflectionCommon);
                     ReplaceAllInPlace(forwardSrc, "#include \"DDGICommon.hlsli\"", ddgiCommon);
-                    const auto forwardEntries = BuildCanonicalEngineShaderSpecs().front().Entries;
-                    for (const auto fmt : targetFormats) {
-                        for (const auto& entry : forwardEntries) {
-                            RHI::RHIShaderCompileDesc desc;
-                            desc.Source = forwardSrc;
-                            desc.SourcePath = "ForwardPBR.hlsl";
-                            desc.EntryPoint = entry.EntryPoint;
-                            desc.Stage = entry.Stage;
-                            desc.Format = fmt;
-                            desc.Macros = entry.Macros;
-                            if (!compileAndCollect(desc, std::string("InlineForwardPBR:") + entry.EntryPoint,
-                                                   &result.InlineShadersCompiled)) {
-                                return result;
-                            }
-                        }
+                    if (!prewarmInlineEntries(forwardSrc, "ForwardPBR.hlsl",
+                                              FindCanonicalShaderEntries(canonicalSpecs, "ForwardPBR.hlsl"),
+                                              "InlineForwardPBR")) {
+                        return result;
                     }
                 }
 
@@ -561,27 +624,186 @@ namespace Axle {
                     ReplaceAllInPlace(vfxSrc, "#include \"VFXVertexPullCommon.hlsli\"", vfxPullCommon);
                     ReplaceAllInPlace(vfxSrc, "#include \"FroxelFogCommon.hlsli\"", froxelFog);
                     ReplaceAllInPlace(vfxSrc, "#include \"DDGICommon.hlsli\"", ddgiCommon);
-                    const std::vector<EngineShaderEntrySpec> vfxEntries = {
-                        { "VSMain", RHI::RHIShaderStage::Vertex },
-                        { "VSMainRibbon", RHI::RHIShaderStage::Vertex },
-                        { "VSMainMesh", RHI::RHIShaderStage::Vertex },
-                        { "PSMain", RHI::RHIShaderStage::Fragment },
-                        { "PSReactive", RHI::RHIShaderStage::Fragment },
-                        { "PSNormal", RHI::RHIShaderStage::Fragment }
-                    };
-                    for (const auto fmt : targetFormats) {
-                        for (const auto& entry : vfxEntries) {
-                            RHI::RHIShaderCompileDesc desc;
-                            desc.Source = vfxSrc;
-                            desc.EntryPoint = entry.EntryPoint;
-                            desc.Stage = entry.Stage;
-                            desc.Format = fmt;
-                            if (!compileAndCollect(desc, std::string("InlineVFXParticleUber:") + entry.EntryPoint,
-                                                   &result.InlineShadersCompiled)) {
+                    if (!prewarmInlineEntries(vfxSrc, "",
+                                              FindCanonicalShaderEntries(canonicalSpecs, "VFXParticleUber.hlsl"),
+                                              "InlineVFXParticleUber")) {
+                        return result;
+                    }
+                }
+
+                // Inline M23 Compute & Geometry Shaders (matching Engine/SceneRendering/CMakeLists.txt)
+                std::string gpuCullSrc;
+                if (ReadFileTextRaw(request.ShaderDirectory / "GPUFrustumLODCull.hlsl", gpuCullSrc)) {
+                    ReplaceAllInPlace(gpuCullSrc, "#include \"GPUInstanceCommon.hlsli\"", gpuInstanceCommon);
+                    if (!prewarmInlineEntries(gpuCullSrc, "GPUFrustumLODCull.hlsl",
+                                              FindCanonicalShaderEntries(canonicalSpecs, "GPUFrustumLODCull.hlsl"),
+                                              "InlineGPUFrustumLODCull")) {
+                        return result;
+                    }
+                }
+                std::string gpuClusterCullSrc;
+                if (ReadFileTextRaw(request.ShaderDirectory / "GPUClusterCull.hlsl", gpuClusterCullSrc)) {
+                    ReplaceAllInPlace(gpuClusterCullSrc, "#include \"GPUInstanceCommon.hlsli\"", gpuInstanceCommon);
+                    ReplaceAllInPlace(gpuClusterCullSrc, "#include \"ClusterDAGCommon.hlsli\"", clusterDagCommon);
+                    if (!prewarmInlineEntries(gpuClusterCullSrc, "",
+                                              FindCanonicalShaderEntries(canonicalSpecs, "GPUClusterCull.hlsl"),
+                                              "InlineGPUClusterCull")) {
+                        return result;
+                    }
+                }
+                auto wrapMultiline = [](std::string s) {
+                    return "\n" + std::move(s) + "\n";
+                };
+                std::string clusterLightCullSrc;
+                if (ReadFileTextRaw(request.ShaderDirectory / "ClusterLightCull.hlsl", clusterLightCullSrc)) {
+                    if (!prewarmInlineEntries(wrapMultiline(std::move(clusterLightCullSrc)), "",
+                                              FindCanonicalShaderEntries(canonicalSpecs, "ClusterLightCull.hlsl"),
+                                              "InlineClusterLightCull")) {
+                        return result;
+                    }
+                }
+                std::string gpuArenaDrawSrc;
+                if (ReadFileTextRaw(request.ShaderDirectory / "GPUArenaIndirectDraw.hlsl", gpuArenaDrawSrc)) {
+                    ReplaceAllInPlace(gpuArenaDrawSrc, "#include \"GPUInstanceCommon.hlsli\"", gpuInstanceCommon);
+                    if (!prewarmInlineEntries(gpuArenaDrawSrc, "GPUArenaIndirectDraw.hlsl",
+                                              FindCanonicalShaderEntries(canonicalSpecs, "GPUArenaIndirectDraw.hlsl"),
+                                              "InlineGPUArenaIndirectDraw")) {
+                        return result;
+                    }
+                }
+                std::string clusterDagSelSrc;
+                if (ReadFileTextRaw(request.ShaderDirectory / "ClusterDAGCutSelect.hlsl", clusterDagSelSrc)) {
+                    ReplaceAllInPlace(clusterDagSelSrc, "#include \"GPUInstanceCommon.hlsli\"", gpuInstanceCommon);
+                    ReplaceAllInPlace(clusterDagSelSrc, "#include \"ClusterDAGCommon.hlsli\"", clusterDagCommon);
+                    if (!prewarmInlineEntries(clusterDagSelSrc, "ClusterDAGCutSelect.hlsl",
+                                              FindCanonicalShaderEntries(canonicalSpecs, "ClusterDAGCutSelect.hlsl"),
+                                              "InlineClusterDAGCutSelect")) {
+                        return result;
+                    }
+                }
+                std::string visBinSrc;
+                if (ReadFileTextRaw(request.ShaderDirectory / "VisBufferBinning.hlsl", visBinSrc)) {
+                    ReplaceAllInPlace(visBinSrc, "#include \"VisBufferBinningCommon.hlsli\"", visBinningCommon);
+                    if (!prewarmInlineEntries(wrapMultiline(std::move(visBinSrc)), "VisBufferBinning.hlsl",
+                                              FindCanonicalShaderEntries(canonicalSpecs, "VisBufferBinning.hlsl"),
+                                              "InlineVisBufferBinning")) {
+                        return result;
+                    }
+                }
+
+                // Inline VisibilityBuffer Raster, Mesh Shader, Resolve (+ Binned Families), WaveClear, and Composite
+                std::string visRasterSrc, visMeshSrc, visResolveSrc;
+                const bool hasVisRaster = ReadFileTextRaw(request.ShaderDirectory / "VisBufferRaster.hlsl", visRasterSrc);
+                if (hasVisRaster) {
+                    ReplaceAllInPlace(visRasterSrc, "#include \"GPUInstanceCommon.hlsli\"", gpuInstanceCommon);
+                    visRasterSrc = wrapMultiline(std::move(visRasterSrc));
+                }
+                const bool hasVisMesh = ReadFileTextRaw(request.ShaderDirectory / "VisBufferMeshShader.hlsl", visMeshSrc);
+                if (hasVisMesh) {
+                    ReplaceAllInPlace(visMeshSrc, "#include \"GPUInstanceCommon.hlsli\"", gpuInstanceCommon);
+                    ReplaceAllInPlace(visMeshSrc, "#include \"ClusterDAGCommon.hlsli\"", clusterDagCommon);
+                    visMeshSrc = wrapMultiline(std::move(visMeshSrc));
+                }
+                const bool hasVisResolve = ReadFileTextRaw(request.ShaderDirectory / "VisBufferResolve.hlsl", visResolveSrc);
+                if (hasVisResolve) {
+                    ReplaceAllInPlace(visResolveSrc, "#include \"VisBufferBinningCommon.hlsli\"", visBinningCommon);
+                    ReplaceAllInPlace(visResolveSrc, "#include \"GPUInstanceCommon.hlsli\"", gpuInstanceCommon);
+                    ReplaceAllInPlace(visResolveSrc, "#include \"Occlusion.hlsli\"", occlusion);
+                    ReplaceAllInPlace(visResolveSrc, "#include \"FroxelFogCommon.hlsli\"", froxelFog);
+                    ReplaceAllInPlace(visResolveSrc, "#include \"ClusteredLightingCommon.hlsli\"", clusteredLightingCommon);
+                    ReplaceAllInPlace(visResolveSrc, "#include \"LocalShadows.hlsli\"", localShadows);
+                    ReplaceAllInPlace(visResolveSrc, "#include \"ReflectionProbeCommon.hlsli\"", reflectionCommon);
+                    ReplaceAllInPlace(visResolveSrc, "#include \"DDGICommon.hlsli\"", ddgiCommon);
+                    ReplaceAllInPlace(visResolveSrc, "#include \"PBRCommon.hlsli\"", pbrCommon);
+                    ReplaceAllInPlace(visResolveSrc, "#include \"ProceduralChecker.hlsli\"", procChecker);
+                    ReplaceAllInPlace(visResolveSrc, "#include \"SurfaceLightingCommon.hlsli\"", surfaceLighting);
+                    visResolveSrc = wrapMultiline(std::move(visResolveSrc));
+                }
+
+                auto prewarmInlineEntriesForFormat = [&](RHI::RHIShaderFormat fmt,
+                                                         const std::string& inlinedSource,
+                                                         const char* sourcePath,
+                                                         const std::vector<EngineShaderEntrySpec>& entries,
+                                                         const char* labelPrefix) -> bool {
+                    for (const auto& entry : entries) {
+                        RHI::RHIShaderCompileDesc desc;
+                        desc.Source = inlinedSource;
+                        desc.SourcePath = sourcePath;
+                        desc.EntryPoint = entry.EntryPoint;
+                        desc.Stage = entry.Stage;
+                        desc.Format = fmt;
+                        desc.ShaderModel = entry.ShaderModel;
+                        desc.Macros = entry.Macros;
+                        if (!compileAndCollect(desc, std::string(labelPrefix) + ":" + entry.EntryPoint,
+                                               &result.InlineShadersCompiled)) {
+                            return false;
+                        }
+                    }
+                    return true;
+                };
+
+                struct VisVariantSpec {
+                    const char* CubeCap;
+                    const char* WaveFast;
+                    bool IncludeBinnedFamilies;
+                };
+                for (const auto fmt : targetFormats) {
+                    const std::vector<VisVariantSpec> variants = (fmt == RHI::RHIShaderFormat::SPIRV)
+                        ? std::vector<VisVariantSpec>{
+                            { "32", "1", true  },
+                            { "32", "0", false },
+                            { "8",  "0", false }
+                        }
+                        : std::vector<VisVariantSpec>{
+                            { "64", "1", true  },
+                            { "64", "0", false },
+                            { "32", "1", false },
+                            { "8",  "0", false }
+                        };
+                    for (const auto& v : variants) {
+                        const std::vector<RHI::RHIShaderMacro> visMacros = {
+                            { "AXLE_BINDLESS_CUBE_CAPACITY", v.CubeCap },
+                            { "AXLE_VIS_WAVE_FAST_PATH", v.WaveFast }
+                        };
+                        if (hasVisRaster && !prewarmInlineEntriesForFormat(fmt, visRasterSrc, "VisBufferRaster.hlsl", {
+                                { "VSMain", RHI::RHIShaderStage::Vertex, visMacros },
+                                { "VSIndirectMain", RHI::RHIShaderStage::Vertex, visMacros },
+                                { "PSMain", RHI::RHIShaderStage::Fragment, visMacros }
+                            }, "InlineVisBufferRaster")) {
+                            return result;
+                        }
+                        if (hasVisMesh && !prewarmInlineEntriesForFormat(fmt, visMeshSrc, "VisBufferMeshShader.hlsl", {
+                                { "TSMain", RHI::RHIShaderStage::Task, visMacros, "6_5" },
+                                { "MSMain", RHI::RHIShaderStage::Mesh, visMacros, "6_5" },
+                                { "PSMain", RHI::RHIShaderStage::Fragment, visMacros, "6_5" }
+                            }, "InlineVisBufferMeshShader")) {
+                            return result;
+                        }
+                        if (hasVisResolve) {
+                            std::vector<EngineShaderEntrySpec> resEntries;
+                            resEntries.push_back({ "CSMain", RHI::RHIShaderStage::Compute, visMacros });
+                            if (v.IncludeBinnedFamilies) {
+                                for (uint32_t fam = 0u; fam < kVisBinFamilyCount; ++fam) {
+                                    auto famMacros = visMacros;
+                                    famMacros.push_back({ "AXLE_VIS_FIXED_FAMILY", std::to_string(fam) });
+                                    resEntries.push_back({ "CSMain", RHI::RHIShaderStage::Compute, std::move(famMacros) });
+                                }
+                            }
+                            if (!prewarmInlineEntriesForFormat(fmt, visResolveSrc, "VisBufferResolve.hlsl", resEntries, "InlineVisBufferResolve")) {
                                 return result;
                             }
                         }
                     }
+                }
+
+                if (!prewarmInlineEntries(kVisWaveClearShaderSource, "VisWaveTelemetryClear.hlsl", {
+                        { "CSMain", RHI::RHIShaderStage::Compute }
+                    }, "InlineVisWaveTelemetryClear") ||
+                    !prewarmInlineEntries(kVisCompositeShaderHLSL, "VisBufferComposite.hlsl", {
+                        { "VSMain", RHI::RHIShaderStage::Vertex },
+                        { "PSMain", RHI::RHIShaderStage::Fragment }
+                    }, "InlineVisBufferComposite")) {
+                    return result;
                 }
             }
         }

@@ -371,6 +371,13 @@ namespace Axle {
         const ClusterLightCuller* GetClusterLightCuller() const { return m_ClusterLightCuller.get(); }
         const EffectiveViewRouteDecision& GetLastEffectiveViewRoute() const { return m_LastEffectiveViewRoute; }
         const ReceiverSurfaceStats& GetLastReceiverSurfaceStats() const { return m_LastReceiverSurfaceStats; }
+        uint32_t GetLastCameraGPUIndirectBatchCount() const;
+        uint32_t GetLastCameraGPUIndirectCandidateCount() const;
+        bool WasLastVisibilityBinnedResolveUsed() const;
+        bool WasLastVisibilityTwoPhaseHiZUsed() const;
+        uint32_t GetLastVisibilityDAGCandidateCount() const;
+        bool ReadbackLastVisibilityBinnedTelemetry(struct VisBinTelemetry& outTelemetry) const;
+        bool ReadbackLastVisibilityWaveTelemetry(std::array<uint32_t, 4>& outCounters) const;
         const RHI::RHITexture* GetLastVisBufferTexture() const;
         const RHI::RHITexture* GetLastReceiverNormalTexture() const;
         const RHI::RHITexture* GetLastReceiverMaterialTexture() const;

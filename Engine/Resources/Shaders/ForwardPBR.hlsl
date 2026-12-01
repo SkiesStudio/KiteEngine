@@ -65,6 +65,18 @@ cbuffer MaterialConstants : register(b3, space0) {
 };
 bool HasMaterialMap(uint slot) { return (u_MaterialFlags.x & (1u << slot)) != 0; }
 
+#ifdef AXLE_INDIRECT_ARENA_FORWARD
+#include "GPUInstanceCommon.hlsli"
+struct GPUForwardIndirectMaterial {
+    float4 ColorPrimary;
+    float4 ColorSecondary;
+    float4 Params;
+    float4 MaterialExtra;
+};
+StructuredBuffer<GPUInstanceData>            g_ForwardInstances         : register(t0, space8);
+StructuredBuffer<GPUForwardIndirectMaterial> g_ForwardIndirectMaterials : register(t1, space8);
+#endif
+
 #ifndef AXLE_SKINNED_VERTEX
 cbuffer BatchInstanceConstants : register(b9, space0) {
     float4x4 u_InstanceModels[64];
@@ -203,6 +215,9 @@ struct PSInput {
     float2 TexCoord    : TEXCOORD0;
     float4 VertexColor : COLOR0;
     float3 LocalPos    : TEXCOORD1;
+#ifdef AXLE_INDIRECT_ARENA_FORWARD
+    nointerpolation uint InstanceIndex : TEXCOORD2;
+#endif
 };
 
 // =============================================================================
@@ -246,6 +261,37 @@ PSInput VSMainSkinned(VSInputSkinned input) {
     output.TexCoord    = input.TexCoord;
     output.VertexColor = input.Color;
     output.LocalPos    = skinnedPos;
+    return output;
+}
+#elif defined(AXLE_INDIRECT_ARENA_FORWARD)
+struct VSInputIndirect {
+    float3 Position      : POSITION;
+    float3 Normal        : NORMAL;
+    float4 Tangent       : TANGENT;
+    float2 TexCoord      : TEXCOORD0;
+    float4 Color         : COLOR0;
+    uint   InstanceIndex : TEXCOORD5;
+};
+
+PSInput VSMainIndirectArena(VSInputIndirect input) {
+    PSInput output;
+    GPUInstanceData inst = g_ForwardInstances[input.InstanceIndex];
+    float4 worldPos    = AxleInstanceTransformPoint(inst, input.Position);
+    output.PositionCS  = mul(u_ViewProjection, worldPos);
+    output.WorldPos    = worldPos.xyz;
+    // Cofactors implement inverse-transpose without requiring a second matrix.
+    float3 a = inst.WorldCol0.xyz;
+    float3 b = inst.WorldCol1.xyz;
+    float3 c = inst.WorldCol2.xyz;
+    float handedness = dot(a, cross(b, c)) < 0.0 ? -1.0 : 1.0;
+    float3 transformedNormal = (cross(b, c) * input.Normal.x + cross(c, a) * input.Normal.y + cross(a, b) * input.Normal.z) * handedness;
+    output.NormalWS = dot(transformedNormal, transformedNormal) > 1e-12 ? normalize(transformedNormal) : float3(0, 1, 0);
+    float3 transformedTangent = a * input.Tangent.x + b * input.Tangent.y + c * input.Tangent.z;
+    output.TangentWS = float4(transformedTangent, input.Tangent.w * handedness);
+    output.TexCoord      = input.TexCoord;
+    output.VertexColor   = input.Color;
+    output.LocalPos      = input.Position;
+    output.InstanceIndex = input.InstanceIndex;
     return output;
 }
 #else
@@ -294,29 +340,44 @@ float3 DecodeMaterialNormal(float2 rg,float strength) {
 }
 
 ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = false) {
-    // 1. Unpack Shading Controls from Object Push Constants
+    // 1. Unpack Shading Controls from Object Push Constants / Per-Instance Material Table
+#ifdef AXLE_INDIRECT_ARENA_FORWARD
+    const GPUForwardIndirectMaterial fwdMat = g_ForwardIndirectMaterials[input.InstanceIndex];
+    const float4 colorPrimary   = fwdMat.ColorPrimary;
+    const float4 colorSecondary = fwdMat.ColorSecondary;
+    const float4 matParams      = fwdMat.Params;
+    const float4 matExtra       = fwdMat.MaterialExtra;
+    float tileScale = max(0.01, matParams.x);
+    int shadingMode = (int)matParams.y;
+    float roughness = clamp(matParams.z, 0.04, 1.0);
+    float metallic  = clamp(matParams.w, 0.0, 1.0);
+#else
+    const float4 colorPrimary   = u_ColorPrimary;
+    const float4 colorSecondary = u_ColorSecondary;
+    const float4 matExtra       = u_MaterialExtra;
     float tileScale = max(0.01, u_Params.x);
     int shadingMode = (int)u_Params.y;
     float roughness = clamp(u_Params.z, 0.04, 1.0);
     float metallic  = clamp(u_Params.w, 0.0, 1.0);
+#endif
 
     // 2. BaseColor / Albedo & Material Property Evaluation
-    float4 albedo = u_ColorPrimary;
+    float4 albedo = colorPrimary;
     float ao = 1.0;
     float3 emissive = float3(0.0, 0.0, 0.0);
 
     if (shadingMode == 0) {
         // Mode 0: Procedural World XZ Caro / Checkerboard Pattern (Matches OpenGL Floor)
         float2 coord = input.WorldPos.xz * tileScale;
-        float pattern = u_ColorPrimary.a == u_ColorSecondary.a ? FilterWorldChecker(coord)
+        float pattern = colorPrimary.a == colorSecondary.a ? FilterWorldChecker(coord)
             : glsl_mod(dot(floor(coord), float2(1.0, 1.0)), 2.0);
-        albedo = lerp(u_ColorPrimary, u_ColorSecondary, pattern);
+        albedo = lerp(colorPrimary, colorSecondary, pattern);
     } else if (shadingMode == 1) {
         // Mode 1: Local 3D Caro / Checkerboard Pattern (Matches OpenGL 3D Mesh default)
         float3 coord = (input.LocalPos + 0.5) * tileScale + 0.0001;
-        float pattern = u_ColorPrimary.a == u_ColorSecondary.a ? FilterLocalChecker(coord)
+        float pattern = colorPrimary.a == colorSecondary.a ? FilterLocalChecker(coord)
             : glsl_mod(dot(floor(coord), float3(1.0, 1.0, 1.0)), 2.0);
-        albedo = lerp(u_ColorPrimary, u_ColorSecondary, pattern);
+        albedo = lerp(colorPrimary, colorSecondary, pattern);
     } else if (shadingMode == 2) {
         // Mode 2: Spherical Caro Pattern (Matches OpenGL Spheres)
         float3 nLocal = normalize(input.LocalPos);
@@ -324,21 +385,21 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
         float vSph = asin(clamp(nLocal.y, -1.0, 1.0)) / PI + 0.5;
         float2 coord = floor(float2(uSph * tileScale, vSph * (tileScale * 0.5)));
         float pattern = glsl_mod(coord.x + coord.y, 2.0);
-        albedo = lerp(u_ColorPrimary, u_ColorSecondary, pattern);
+        albedo = lerp(colorPrimary, colorSecondary, pattern);
     } else if (shadingMode == 3) {
         // Mode 3: Solid Color / Solid PBR Material (Matches OpenGL PatternMode 3)
-        albedo = u_ColorPrimary;
-        if (u_ColorSecondary.w > 0.0) {
-            emissive = u_ColorSecondary.rgb * u_ColorSecondary.w;
+        albedo = colorPrimary;
+        if (colorSecondary.w > 0.0) {
+            emissive = colorSecondary.rgb * colorSecondary.w;
         }
     } else if (shadingMode == 4) {
         // Mode 4: Splatmap Terrain Heightfield (Blended with Vertex Color)
-        albedo = u_ColorPrimary * input.VertexColor;
+        albedo = colorPrimary * input.VertexColor;
     } else if (shadingMode == 5) {
         // Mode 5: Textured PBR Material (Separate Maps: Albedo, Roughness, Metallic, AO)
-        float2 uv = (u_MaterialFlags.y != 0 ? input.TexCoord * u_MaterialUV.xy + u_MaterialUV.zw : input.TexCoord * tileScale + u_UVOffset);
+        float2 uv = (u_MaterialFlags.y != 0 ? input.TexCoord * u_MaterialUV.xy + u_MaterialUV.zw : input.TexCoord * tileScale + matExtra.xy);
         float4 albedoSample = (HasMaterialMap(0) ? u_AlbedoMap.Sample(u_Sampler, uv) : float4(1, 1, 1, 1));
-        albedo = albedoSample * u_ColorPrimary;
+        albedo = albedoSample * colorPrimary;
 
         roughness = (HasMaterialMap(2) ? u_RoughnessMap.Sample(u_Sampler, uv).r : 1.0) * roughness;
         roughness = clamp(roughness, 0.04, 1.0);
@@ -348,12 +409,12 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
 
         ao = (HasMaterialMap(4) ? u_AOMap.Sample(u_Sampler, uv).r : 1.0);
         float3 emissiveSample = (HasMaterialMap(5) ? u_EmissiveMap.Sample(u_Sampler, uv).rgb : float3(1, 1, 1));
-        emissive = emissiveSample * u_ColorSecondary.rgb * max(0.0, u_ColorSecondary.w);
+        emissive = emissiveSample * colorSecondary.rgb * max(0.0, colorSecondary.w);
     } else if (shadingMode == 6) {
         // Mode 6: Packed ORM Textured PBR (R: Occlusion, G: Roughness, B: Metallic)
-        float2 uv = (u_MaterialFlags.y != 0 ? input.TexCoord * u_MaterialUV.xy + u_MaterialUV.zw : input.TexCoord * tileScale + u_UVOffset);
+        float2 uv = (u_MaterialFlags.y != 0 ? input.TexCoord * u_MaterialUV.xy + u_MaterialUV.zw : input.TexCoord * tileScale + matExtra.xy);
         float4 albedoSample = (HasMaterialMap(0) ? u_AlbedoMap.Sample(u_Sampler, uv) : float4(1, 1, 1, 1));
-        albedo = albedoSample * u_ColorPrimary;
+        albedo = albedoSample * colorPrimary;
 
         // Sample Packed ORM from slot t2 (u_RoughnessMap)
         float3 orm = HasMaterialMap(2) ? u_RoughnessMap.Sample(u_Sampler, uv).rgb : float3(1, 1, 1);
@@ -362,7 +423,7 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
         metallic = clamp(orm.b * metallic, 0.0, 1.0);
 
         float3 emissiveSample = (HasMaterialMap(5) ? u_EmissiveMap.Sample(u_Sampler, uv).rgb : float3(1, 1, 1));
-        emissive = emissiveSample * u_ColorSecondary.rgb * max(0.0, u_ColorSecondary.w);
+        emissive = emissiveSample * colorSecondary.rgb * max(0.0, colorSecondary.w);
     }
 
     float4 coatAnisotropy=u_CoatAnisotropy;
@@ -378,8 +439,8 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
     }
 
     // Cutout alpha test (SurfaceType == 1): discard fragment if alpha < cutoff
-    int surfaceType = (int)(u_SurfaceType + 0.5);
-    float alphaCutoff = saturate(u_AlphaCutoff);
+    int surfaceType = (int)(matExtra.w + 0.5);
+    float alphaCutoff = saturate(matExtra.z);
     ao = lerp(1.0, ao, saturate(u_MaterialSurface.y));
     if (surfaceType == 1 && albedo.a < alphaCutoff) {
         discard;

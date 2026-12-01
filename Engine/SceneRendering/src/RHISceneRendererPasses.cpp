@@ -1368,6 +1368,7 @@ namespace Axle {
             }
         }
         fs.GeometryArena = m_GeometryArena.get();
+        fs.InstanceStream = m_InstanceStream.get();
         fs.InstanceSlice = instanceSlice;
         struct InstanceSliceScopeGuard {
             GPUInstanceStream* Stream = nullptr;
@@ -1457,6 +1458,22 @@ namespace Axle {
             visBinding.PrevCorrespondence = viewVis->HasPrevCorrespondence
                 ? graph.Import("VisPrevCorr", viewVis->Correspondence[prevSlot].GetNative(), true)
                 : visBinding.CurrCorrespondence;
+            const auto histPtrs = viewVis->OcclusionHiZ.GetHistoryLevelPtrs();
+            const auto curPtrs = viewVis->OcclusionHiZ.GetCurrentLevelPtrs();
+            visBinding.HistoryHiZResources.reserve(histPtrs.size());
+            visBinding.CurrentHiZResources.reserve(curPtrs.size());
+            for (size_t li = 0u; li < histPtrs.size(); ++li) {
+                visBinding.HistoryHiZResources.push_back(
+                    graph.Import("VisHiZHist_" + std::to_string(li), histPtrs[li]->GetNative(), true));
+            }
+            for (size_t li = 0u; li < curPtrs.size(); ++li) {
+                visBinding.CurrentHiZResources.push_back(
+                    graph.Import("VisHiZCur_" + std::to_string(li), curPtrs[li]->GetNative(), false));
+            }
+            if (auto* failOpen = viewVis->OcclusionHiZ.GetFailOpenTexture(); failOpen && failOpen->IsValid()) {
+                visBinding.FailOpenHiZResource = graph.Import("VisHiZFailOpen", failOpen->GetNative(), true);
+            }
+            visBinding.DepthTargetGeneration = std::max<uint64_t>(1ull, sceneDepthWrapper->GetHandle().Generation);
             visBinding.DepthTextureWrapper = sceneDepthWrapper;
             visBinding.SceneDepthDSV = sceneDepthDSV;
             visBinding.ForwardOutTextureWrapper = forwardOutSlot.Tex;
@@ -1552,7 +1569,8 @@ namespace Axle {
             viewportPixelRect, preserveColor, preserveDepth || useVisibilityBuffer,
             clearDepthSubRect && !useVisibilityBuffer,
             useSSR, usePlanarResolve, useSSS, useDDGI, useSurfaceNormal,
-            m_OpaqueSceneNormal && m_OpaqueSceneNormal->IsValid() && geometrySurfaceReady
+            m_OpaqueSceneNormal && m_OpaqueSceneNormal->IsValid() && geometrySurfaceReady,
+            !useVisibilityBuffer && m_LastEffectiveViewRoute.GeometryRoute == EffectiveGeometryRoute::GPUCulledIndexedIndirectLOD
         });
 
         m_GeometrySurfacePass->MotionVectorsStage().SetFrameInputs({
@@ -1745,10 +1763,17 @@ namespace Axle {
         m_PassScheduler.AddBorrowed(*m_GTAOPass);
         m_PassScheduler.AddBorrowed(*m_DDGIPass);
         if (useVisibilityBuffer && m_VisibilityBufferScenePass) {
+            m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->DAGSelectStage());
+            m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->Phase1CullStage());
             m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->RasterStage());
+            m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->HiZMaxStage());
+            m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->Phase2RetestStage());
+            m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->Phase2RasterStage());
         }
+        m_PassScheduler.AddBorrowed(m_ForwardOpaquePass->CameraIndirectCullStage());
         m_PassScheduler.AddBorrowed(*m_ForwardOpaquePass);
         if (useVisibilityBuffer && m_VisibilityBufferScenePass) {
+            m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->BinClassifyStage());
             m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->ResolveStage());
             m_PassScheduler.AddBorrowed(m_VisibilityBufferScenePass->CompositeStage());
         }
@@ -1793,7 +1818,11 @@ namespace Axle {
             using M23Pass = M23GraphContract::M23PassKind;
             std::vector<M23Pass> passOrder = { M23Pass::InstanceUploadAndAdmission };
             if (useClusteredLighting) passOrder.push_back(M23Pass::ClusterLightCulling);
+            passOrder.push_back(M23Pass::ClusterCutAndPhase1Cull);
             passOrder.push_back(M23Pass::Phase1VisibilityRaster);
+            passOrder.push_back(M23Pass::BuildConservativeHiZ);
+            passOrder.push_back(M23Pass::Phase2RetestDeferred);
+            passOrder.push_back(M23Pass::Phase2VisibilityRaster);
             passOrder.push_back(M23Pass::ForwardFallbackAndSkeletalCoverage);
             passOrder.push_back(M23Pass::ReceiverSurfacePrep);
             passOrder.push_back(M23Pass::VisibilityResolve);
@@ -1809,6 +1838,7 @@ namespace Axle {
 
         const auto frameResult = m_PassScheduler.Execute(passContext, true);
         if (!frameResult) {
+            m_ForwardOpaquePass->MarkFrameSubmitted({});
             if (viewCtx.Diagnostics().IsPassActive()) {
                 viewCtx.Diagnostics().EndPass(DiagnosticStatus::Failed);
             }
