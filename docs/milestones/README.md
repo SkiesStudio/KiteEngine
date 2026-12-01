@@ -2,7 +2,7 @@
 
 This directory organizes all milestone-level plans and technical architecture documents across the entire engine lifecycle:
 
-Every milestone (01 through 26) owns two canonical planning documents:
+Every milestone (01 through 27) owns two canonical planning documents:
 
 - **`ARCHITECTURE.md`**: Subsystem architectures, Mermaid data-flow diagrams, data contracts, and technology limits.
 - **`PLAN.md`**: Granular work breakdown, status checkboxes, child Phases, and review criteria.
@@ -23,6 +23,7 @@ The root [ROADMAP.md](../../ROADMAP.md) is the master index and single source of
 | M24 Advanced Scene Rendering (Probes, Decals & Route Unification) | 53 | [Plan](MILESTONE_24_SCENE_RENDERING/PLAN.md) | [Architecture](MILESTONE_24_SCENE_RENDERING/ARCHITECTURE.md) |
 | M25 Visual Diagnostics, Wind & Navigation | 54 | [Plan](MILESTONE_25_DIAGNOSTICS_WIND_NAVIGATION/PLAN.md) | [Architecture](MILESTONE_25_DIAGNOSTICS_WIND_NAVIGATION/ARCHITECTURE.md) |
 | M26 Performance Profiling, Parity & Master Rollout | 55 | [Plan](MILESTONE_26_PERFORMANCE_ROLLOUT/PLAN.md) | [Architecture](MILESTONE_26_PERFORMANCE_ROLLOUT/ARCHITECTURE.md) |
+| M27 Physics Architecture, Production Hardening & Full 3D Simulation | 56 | [Plan](MILESTONE_27_PHYSICS/PLAN.md) | [Architecture](MILESTONE_27_PHYSICS/ARCHITECTURE.md) |
 
 ## Previous numbering
 

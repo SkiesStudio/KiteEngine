@@ -1,7 +1,7 @@
 # KiteEngine Master Development Roadmap
 
 This is the canonical master execution roadmap for KiteEngine.
-The engine lifecycle spans **Milestones 01 through 26**. Each milestone manages its sequential phases or execution checkpoints.
+The engine lifecycle spans **Milestones 01 through 27**. Each milestone manages its sequential phases or execution checkpoints.
 
 Task checklists, checkpoints and verification criteria live in each milestone's `PLAN.md` under [docs/milestones](docs/milestones/README.md). Its companion `ARCHITECTURE.md` establishes subsystem ownership, data contracts and platform limits.
 
@@ -35,8 +35,9 @@ Task checklists, checkpoints and verification criteria live in each milestone's 
 | **22** | **Simulation Scale & Logic LOD** | **Completed & Self-Reviewed (`M22-A0.1`..`M22-E1.2`; `cdabbde3`..`9fa37624` + Closure Commit; 5 Waves / 8 Batches / 18 Checkpoints):** `C22-00` `O(N)` hot-path cleanup (`O(1)` UUID/`BodyID` maps, indexed scripts, unified fixed tick), latched gameplay significance tiers (pawns/interest points, not `CameraDirector`), tracked dirty transforms + incremental `ParallelECS` (`AuditPasses == 0`) + sparse 3D grid, hot-reload-safe due-bucket scheduler (`due=960` invariant across `N=500..10,000`), dormancy (`EntityState` composition, dormant animator suspension & Jolt `IsBodyAlive`/activation fast paths, `400` 1-tick wakes), sparse presentation history, shared M19 Animation URO cache & ancestor-closed Bone LOD, and read-only Plugin SDK query service (`SDK::SimulationScaleService`); proves **58.8x** Release sparse-tick speedup (`7658.90 -> 130.30 µs` at `N=10,000`) ahead of M23 dense GPU benchmarks (Phases 51.0–51.4). | [Plan](docs/milestones/MILESTONE_22_SIMULATION_SCALE/PLAN.md) · [Architecture](docs/milestones/MILESTONE_22_SIMULATION_SCALE/ARCHITECTURE.md) · [Review](docs/reviews/M22_CLOSURE_REPORT.md) · [Scorecard](docs/reviews/M22_SCALE_SCORECARD.md) |
 | **23** | **Scalable Geometry & Virtual Geometry** | **Completed & Verified (`186b52d9`):** Phase `52.0` (`M23-A0` / `C23-00`: extracted `Engine/SceneRendering` & `Engine/MaterialGraphCompiler`, split `CameraDirector` from `SceneViewDispatcher`, removed legacy `Scene` render seams), cooked `meshoptimizer` autoLOD / `MSHL` / `CDAG` in `KTDC` v3 & `KTPK` v2, `UnifiedGeometryArena` (`space8`), GPU frustum/LOD indirect culling, Two-Phase Hi-Z & Cluster DAG selection, Task/Mesh & Indexed Visibility Buffer + Binned/Wave Resolve (`space9` bindless), `space3` Clustered Forward+, and `space6` Skeletal shared-depth integration (`45/46` self-verified leaves; `M16 RT` deferred; Phases `52.0–52.3`). | [Plan](docs/milestones/MILESTONE_23_GEOMETRY_VISIBILITY/PLAN.md) · [Architecture](docs/milestones/MILESTONE_23_GEOMETRY_VISIBILITY/ARCHITECTURE.md) · [Closure](docs/reviews/M23_CLOSURE_REPORT.md) · [Scorecard](docs/reviews/M23_SCALE_SCORECARD.md) |
 | **24** | **Advanced Scene Rendering** | **Proposed:** Reflection probe integration/octahedral evaluation, Decal volumes built once on M23's finalized Clustered Forward+ / Visibility Buffer + M16 RT routes, and unified Material Graph route acceptance (`M24-01`–`M24-03`; Phase 53). | [Plan](docs/milestones/MILESTONE_24_SCENE_RENDERING/PLAN.md) · [Architecture](docs/milestones/MILESTONE_24_SCENE_RENDERING/ARCHITECTURE.md) |
-| **25** | **Visual Diagnostics, Wind & Navigation** | **Proposed:** Stage 1 (`M25-01`–`M25-04`): CPU/GPU scoped profiler, Editor Profiler & Debug Draw overlay, and `Engine/Scene` `WindField`; Stage 2 (`M25-05`–`M25-08`): `Engine/Navigation` (Recast/Detour), walkable geometry bake (`Scene`/`Physics`/`Terrain`), runtime pathfinding/crowd, and Editor NavMesh tooling (Phase 54). | [Plan](docs/milestones/MILESTONE_25_DIAGNOSTICS_WIND_NAVIGATION/PLAN.md) · [Architecture](docs/milestones/MILESTONE_25_DIAGNOSTICS_WIND_NAVIGATION/ARCHITECTURE.md) |
+| **25** | **Visual Diagnostics, Wind & Navigation** | **Proposed (`5` Waves / `11` Batches / `24` Checkpoints `M25-A0.1`..`M25-E2.3`; Phase 54):** Stage 1: lock-free thread-local CPU Scoped Profiler + `240`-frame ring + `MemoryTelemetryRegistry` + Chrome Trace JSON (`Engine/Core`), full M15–M24 NRI/OpenGL GPU timestamps + VRAM aliasing telemetry via `RenderService` (`C26-03`), `ProfilerPanel` & unified `RenderWorld::DebugLines` overlay, and unified CPU/GPU `WindField` + `WindZoneComponent` (`SceneWind` Material Graph, GPU/CPU VFX, `SDK::EnvironmentServiceId = 6`); Stage 2: Level-1 `Engine/Navigation` (`Recast`, `Detour`, `DetourTileCache`, `DetourCrowd`, zero `Scene` reverse edges), multi-agent async tiled bake (`Mesh`/`Physics`/`Terrain` callback), `KTDC` `NAVM` `.kitenav` cooking & strict VFS + `AssetLinter` `N001`–`N004`, `CharacterController` steering & M22 Dormancy crowd integration, `SDK::NavigationServiceId = 5`, and Editor `NavMeshBakerPanel`. | [Plan](docs/milestones/MILESTONE_25_DIAGNOSTICS_WIND_NAVIGATION/PLAN.md) · [Architecture](docs/milestones/MILESTONE_25_DIAGNOSTICS_WIND_NAVIGATION/ARCHITECTURE.md) |
 | **26** | **Performance Profiling, Parity & Master Rollout** | **Proposed:** Canonical M15–M24 benchmark suite, cross-pass telemetry aggregation, multi-backend image parity, device recovery, M13 Phase 43.3 Async Render Thread qualification, final production defaults and scorecard (Phases 55.1–55.6). | [Plan](docs/milestones/MILESTONE_26_PERFORMANCE_ROLLOUT/PLAN.md) · [Architecture](docs/milestones/MILESTONE_26_PERFORMANCE_ROLLOUT/ARCHITECTURE.md) |
+| **27** | **Physics Architecture, Production Hardening & Full 3D Simulation** | **Proposed:** Single-source `ScenePhysicsBridge` lifecycle & Editor/Runtime parity, `ProjectPhysicsSettings`, Kinematic `MoveKinematic` sync, `CharacterController` & `PhysicsContactCollector` hardening, Jolt-free `PhysicsHandles.hpp` isolation, `PhysicsMaterial` + `SurfaceTagId`, `Capsule`/`ConvexHull`/`Mesh`/`Compound` + `KTDC` `PHYS` cooking, CCD & `AllowedDOFs`, ECS Joints (`BreakForce`), full spatial queries + `SDK::PhysicsServiceId = 4`, `JPH::Ragdoll`, `RVec3` / `StateRecorder` determinism, multi-chunk `RHIPhysicsDebugRenderer`, and 5-suite `KitePhysics*Tests` (Phases `56.0`–`56.6`). | [Plan](docs/milestones/MILESTONE_27_PHYSICS/PLAN.md) · [Architecture](docs/milestones/MILESTONE_27_PHYSICS/ARCHITECTURE.md) |
 
 ---
 
@@ -64,12 +65,13 @@ flowchart LR
         M21["M21: Prefab Variants,<br/>Scene Undo/Redo & Cooker (Done)"]
     end
 
-    subgraph Era4 ["Scale, Final Scene Rendering & Release (M22–M26)"]
+    subgraph Era4 ["Scale, Final Scene Rendering, Physics & Release (M22–M27)"]
         M22["M22: Simulation Scale (Done)<br/>CPU Logic LOD & URO"]
         M23["M23: Geometry, Visibility<br/>& Clustered Forward+"]
         M24["M24: Advanced Scene Rendering<br/>Probes, Decals & Routes"]
         M25["M25: Visual Diagnostics,<br/>Wind & Navigation"]
         M26["M26: Performance, Async RT<br/>& Master Rollout"]
+        M27["M27: Physics Architecture<br/>Parity, Shapes, Joints, Ragdoll"]
     end
 
     M01_11 --> M12 --> M13 --> M14 --> M15
@@ -86,13 +88,19 @@ flowchart LR
     M17 --> M22
     M19 --> M22
     M17 --> M25
+    M21 --> M25
+    M22 --> M25
     M20 --> M23
     M21 --> M23
     M22 --> M23
+    M21 --> M27
+    M22 --> M27
     M23 --> M24
     M24 --> M26
     M22 --> M26
     M25 --> M26
+    M27 --> M25
+    M27 --> M26
 ```
 
 ### 2.1. Historical Foundations (Milestones 01 through 11)
@@ -117,13 +125,14 @@ flowchart LR
 - **M19 Animation** and **M20 VFX** build atop M16 `MAT-E` / M17 Core Systems (`SceneEventBus`, layer/body-filtered `PhysicsScene` queries, `EntityStateComponent`, `LatePresentation` socket sync; RT-specific coverage checks remain tied to deferred M16 RT when activated). `M20-C1` produces the shared native compute-to-indirect foundation consumed by M23.
 - **M21 (Completed & Self-Reviewed — Clean-Slate v2, 8 Batches / 5 Waves / 21 Checkpoints `M21-A0.1`..`M21-C2.3`; [review](docs/reviews/M21_SELF_REVIEW_AND_CLOSURE.md))** delivers **Phase 50.0 (`M21-A0`) Unified Level 0/3 `SceneComponentCodec`, Canonical `AssetKind::Prefab` Nested Variants (`3-ID` + `.kitescene` Deltas), `PrefabStudioPanel` & Zero-Disk `SceneTransactionHistory` Undo/Redo** (retiring `.kite` `AssemblyNode` atop M17's `PrefabInstanceComponent`), extracts cooking/linting out of `Engine/Asset` into pure-CPU/DXC **`Engine/Cooker` + `Tools/KiteCooker`** (`EditorOnly` subtree pruning, `JSON v1` diagnostics, `ProjectConfig` / `RuntimeBuild` `SchemaVersion = 2`), introduces **64-bit `KTDC` (`80B`/`40B`) sectioned containers & SHA-256 `DerivedCacheStore`** (`.kitebin` `KTDC` v3 reused directly by M23 for `LODS`/`MSHL`/`CDAG`), **`.kitetex` `BC1`–`BC5`/`BC7` & `RGBA16F` mip/normal cooking (`ThirdParty/bc7enc_rdo` + `CookManifest` across all image consumers)**, **content-hash DXC-free `.kiteshader` bytecode+reflection prewarm across file/embedded/generated HLSL + Shipping DLL gate + external `nri::PipelineCache`**, and **64-bit lock-free `KTPK` v2 (`LZ4_HC`) + strict package-only VFS + `Engine/Audio` VFS playback + atomic directory swap**—validating nested prefab variants together with M18 UI, M19 Animation, and M20 VFX in one integrated packaged `KiteRuntime` pass.
 
-### 2.5. Scalable Simulation, Geometry, Scene Rendering and Release (Milestones 22 through 26)
+### 2.5. Scalable Simulation, Geometry, Scene Rendering, Physics and Release (Milestones 22 through 27)
 
 - **M22 Simulation Scale (Completed & Self-Reviewed — 5 Waves / 8 Batches / 18 Checkpoints `M22-A0.1`..`M22-E1.2`; [review](docs/reviews/M22_CLOSURE_REPORT.md), [scorecard](docs/reviews/M22_SCALE_SCORECARD.md))** is a pure CPU scaling track (Phases `51.0–51.4`, `C22-00`..`C22-09.2`) built atop M17 (`EntityStateComponent`, `SceneEventBus`, `PhysicsScene::SetBodyInSimulation`), M19 (two-gate animation contract), and M21 (Level-0 `SceneComponentCodec` for authored `SimulationPolicyComponent`), obeying strict one-way isolation from rendering ahead of `M23-A0`. It clears `O(N)` baseline bottlenecks (`C22-00`), establishes monotonic tick identity (`C22-01`), introduces tracked dirty transforms, incremental `ParallelECS`, and a sparse 3D spatial grid (`C22-04`), drives opt-in staggered scheduling and dormancy from gameplay observers (`C22-02`, `C22-03`, `C22-05`), optimizes Jolt sync/wake (`C22-07`), adds sparse presentation interpolation (`C22-06`), shared Animation URO caching & ancestor-closed Bone LOD (`C22-09.1`, `C22-09.2`), and exposes read-only decisions via the Plugin SDK (`C22-08`) to provide dense-scene CPU headroom (**58.8x** Release tick reduction at `N=10,000`) before M23 GPU geometry benchmarks.
 - **M23 Scalable Geometry & Virtual Geometry (Completed & Verified — `186b52d9`; [closure](docs/reviews/M23_CLOSURE_REPORT.md), [scorecard](docs/reviews/M23_SCALE_SCORECARD.md))** completes **Phase 52.0 (`M23-A0` / `C23-00`)** extracting `Engine/SceneRendering` (`Kite::SceneRendering`) and `Engine/MaterialGraphCompiler`, separating pure-simulation `CameraDirector` (`Engine/Scene`) from GPU `SceneViewDispatcher` (`Engine/SceneRendering`), and cleaning legacy `Scene::Render*` seams & eager GPU mesh resolution in serialization/prefabs/undo; then delivers cooked `meshoptimizer` autoLOD / `MSHL` / `CDAG` in `KTDC` v3 & `KTPK` v2, `UnifiedGeometryArena` (`space8`), GPU frustum/LOD indirect culling (`48.3x` draw reduction), Two-Phase conservative Hi-Z & Cluster DAG selection, Task/Mesh & Indexed Visibility Buffer + Binned/Wave Resolve (`space9` bindless), `space3` Clustered Forward+, and `space6` Skeletal shared-depth integration (`M16 RT` deferred).
 - **M24 Advanced Scene Rendering** builds reflection probe integration/POT octahedral evaluation (`M24-01`), decal volumes (`M24-02`), and unified Material Graph route acceptance (`M24-03`) **once** cleanly on top of M23's finalized Clustered Forward+ / Visibility Buffer and M16 RT receiver boundaries.
-- **M25 Visual Diagnostics, Wind & Navigation** delivers scoped CPU/GPU profiling, Editor Profiler & Debug Draw overlays, `Engine/Scene` `WindField` (Stage 1), and `Engine/Navigation` (Recast/Detour) walkable bake, crowd pathfinding, and Editor NavMesh tooling (Stage 2; Phase 54).
+- **M25 Visual Diagnostics, Wind & Navigation** (`5` Waves / `11` Batches / `24` Checkpoints `M25-A0.1`..`M25-E2.3`; Phase 54) delivers lock-free thread-local CPU profiling + `MemoryTelemetryRegistry` + Chrome Trace JSON (`Engine/Core`), full M15–M24 NRI/OpenGL GPU timestamps & VRAM aliasing telemetry via `RenderService`, `ProfilerPanel` & unified `RenderWorld::DebugLines` overlay, and deterministic CPU/GPU `WindField` + `SDK::EnvironmentServiceId = 6` (Stage 1); alongside Level-1 `Engine/Navigation` (`Recast`, `Detour`, `DetourTileCache`, `DetourCrowd`, zero `Scene` reverse dependencies), multi-agent async tiled baking from `Mesh`/`Physics`/`Terrain` callback, `KTDC` `NAVM` `.kitenav` cooking + `AssetLinter` `N001`–`N004`, `CharacterController` steering + M22 Dormancy integration, `SDK::NavigationServiceId = 5`, and Editor `NavMeshBakerPanel` (Stage 2).
 - **M26 Performance & Rollout** benchmarks the canonical M15–M24 fixtures, aggregates cross-pass GPU/CPU telemetry, qualifies [M13 Phase 43.3 Asynchronous Render Thread](docs/milestones/MILESTONE_13_RENDER_CONCURRENCY/PLAN.md) alongside M22–M24 pipelines, and promotes verified engine defaults across D3D12, Vulkan and supported OpenGL paths (Phase 55).
+- **M27 Physics Architecture, Production Hardening & Full 3D Simulation** (`6` Waves / `16` Batches / `29` Checkpoints `M27-A0.1`..`M27-F2.2`; Phase 56) consolidates all body creation onto `ScenePhysicsBridge` for Editor Play / Standalone Runtime parity, fixes Kinematic `MoveKinematic` sync, `CharacterController`, `PhysicsContactCollector`, and lifecycle leaks, isolates Jolt headers via `PhysicsHandles.hpp`, binds `PhysicsMaterial` + `SurfaceTagId`, adds `Capsule`/`ConvexHull`/`Mesh`/`Compound` + `KTDC` `PHYS` cooking, CCD, `AllowedDOFs`, ECS Joints (`BreakForce`), full spatial queries + `SDK::PhysicsServiceId = 4`, `JPH::Ragdoll`, `RVec3`/`StateRecorder` determinism, chunked `RHIPhysicsDebugRenderer` + Collider Gizmos, and closes 5 headless `KitePhysics*Tests` regression gates.
 - Each proposed implementation range requires an explicit release. See the [milestone index](docs/milestones/README.md) for the previous numbering.
 
 ---
