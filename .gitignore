@@ -41,9 +41,9 @@
 *.idb
 
 # CMake Build Directories & Artifacts
-build/
+/build/
 /build-debug/
-build-ninja/
+/build-ninja/
 /build-opt10/
 /bin/
 /lib/
@@ -89,7 +89,7 @@ imgui.ini
 sandbox_dragdrop_*/
 test_output/
 
-# ThirdParty Prebuilt Binaries Whitelist (DXC for RHI Shader Compilation)
+# ThirdParty Prebuilt & Vendored Files Whitelist
 !ThirdParty/dxc/
 !ThirdParty/dxc/bin/
 !ThirdParty/dxc/bin/**
@@ -98,6 +98,9 @@ test_output/
 !ThirdParty/dxc/**/*.dll
 !ThirdParty/dxc/**/*.lib
 !ThirdParty/dxc/**/*.exe
+!ThirdParty/**/*.cmake
+!ThirdParty/**/Makefile
+!ThirdParty/**/*.vcxproj*
 
 # Short-lived local agent exchange writer artifacts
 /docs/agents/CODEX_GEMINI_EXCHANGE.json.lock

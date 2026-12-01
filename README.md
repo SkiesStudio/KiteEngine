@@ -161,16 +161,13 @@ KiteEngine brings the seamless ergonomics of commercial game engines to high-per
 ### Prerequisites
 * **Compiler**: Modern C++20 compiler (MSVC 2022 v19.30+, Clang 16+, GCC 12+)
 * **Build System**: CMake 3.22 or higher
-* **Git** (with submodule support)
+* **Git**
 
-### Clone Repository (with Submodules)
+### Clone Repository
+All core third-party dependencies are vendored directly under `ThirdParty/`, so no submodule initialization is required:
 ```bash
-git clone --recursive https://github.com/nguyenphong0210/KiteEngine.git
+git clone https://github.com/nguyenphong0210/KiteEngine.git
 cd KiteEngine
-```
-*If cloned without `--recursive`, initialize submodules manually:*
-```bash
-git submodule update --init --recursive
 ```
 
 Development startup opens `Samples/Sandbox/Sandbox.kiteproj`. Use
