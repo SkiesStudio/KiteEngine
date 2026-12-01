@@ -141,7 +141,7 @@ Milestone 27 turns KiteEngine's Physics stack into a **deterministic, header-iso
   - Migrate [`PhysicsComponents.hpp`](../../../Engine/Scene/include/Kite/PhysicsComponents.hpp) to `PhysicsHandles.hpp`; remove all `JPH::` usage from `Engine/UI` (`EntityInspector.cpp`).
   - Update [`scripts/architecture_rules.json`](../../../scripts/architecture_rules.json) to forbid `Jolt/` includes in `UI`, `Scripts`, and `Runtime`.
   - **Acceptance:** `python scripts/check_architecture.py` passes with `0` violations; `EntityInspector.cpp` and `RuntimeLayer.cpp` compile with zero `<Jolt/*>` transitive inclusion from `PhysicsComponents.hpp`.
-- [ ] **M27-C1.2 (`C27-09`) — Unified `CreateBody(BodyDesc)`, `PhysicsShapeCache`, `BatchReadBodyPoses` & Pool Optimization:**
+- [x] **M27-C1.2 (`C27-09`) — Unified `CreateBody(BodyDesc)`, `PhysicsShapeCache`, `BatchReadBodyPoses` & Pool Optimization:**
   - Consolidate shape/body creation into `PhysicsScene::CreateBody(const BodyDesc&)` backed by `PhysicsShapeCache`.
   - Add `PhysicsScene::BatchReadBodyPoses` using `GetBodyInterfaceNoLock()` (asserting owner thread and `!m_IsStepping`) and use it in `ScenePhysicsBridge::SynchronizeTransforms`.
   - Pre-allocate `JobSystemEnkiTS` record pool and remove per-task linear drain scans.

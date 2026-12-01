@@ -1926,6 +1926,147 @@ namespace {
         std::cout << "[PASS] TestJoltFreeHandlesAndBoundary" << std::endl;
     }
 
+    void TestUnifiedCreateBodyShapeCacheBatchPosesAndPool() {
+        using namespace Kite;
+        std::cout << "[RUN] TestUnifiedCreateBodyShapeCacheBatchPosesAndPool..." << std::endl;
+
+        // 1. 1,000 identical boxes share 1 cached JPH::ShapeRefC (CacheHits == 999, CacheMisses == 1)
+        {
+            PhysicsScene physics;
+            physics.GetShapeCache().ResetTelemetry();
+
+            BodyDesc boxDesc;
+            boxDesc.Shape.Kind = PhysicsShapeKind::Box;
+            boxDesc.Shape.HalfExtent = { 0.5f, 0.5f, 0.5f };
+            boxDesc.IsDynamic = true;
+            boxDesc.Mass = 1.0f;
+            boxDesc.StartInSimulation = false;
+
+            std::vector<PhysicsBodyHandle> handles;
+            handles.reserve(1000);
+            for (int i = 0; i < 1000; ++i) {
+                boxDesc.Position = { static_cast<float>(i % 50) * 2.0f, 5.0f + static_cast<float>(i / 50) * 2.0f, 0.0f };
+                const PhysicsBodyHandle h = physics.CreateBody(boxDesc);
+                PHYS_CHECK(h.IsValid());
+                handles.push_back(h);
+            }
+
+            const PhysicsShapeCacheStats stats1000 = physics.GetShapeCacheStats();
+            PHYS_CHECK(stats1000.CacheMisses == 1);
+            PHYS_CHECK(stats1000.CacheHits == 999);
+            PHYS_CHECK(stats1000.EntryCount == 1);
+
+            const JPH::Shape* shape0 = nullptr;
+            const JPH::Shape* shape999 = nullptr;
+            {
+                JPH::BodyLockRead l0(physics.GetSystem().GetBodyLockInterface(), ToJoltBodyID(handles.front()));
+                PHYS_CHECK(l0.Succeeded());
+                shape0 = l0.GetBody().GetShape();
+            }
+            {
+                JPH::BodyLockRead l999(physics.GetSystem().GetBodyLockInterface(), ToJoltBodyID(handles.back()));
+                PHYS_CHECK(l999.Succeeded());
+                shape999 = l999.GetBody().GetShape();
+            }
+            PHYS_CHECK(shape0 != nullptr && shape0 == shape999);
+
+            // Legacy CreateBox with identical half-extents must also hit the shared cache entry.
+            const JPH::BodyID legacyBox = physics.CreateBox({ 0.0f, 30.0f, 0.0f }, { 0.5f, 0.5f, 0.5f }, false);
+            PHYS_CHECK(!legacyBox.IsInvalid());
+            PHYS_CHECK(physics.GetShapeCacheStats().CacheHits == 1000);
+            PHYS_CHECK(physics.GetShapeCacheStats().CacheMisses == 1);
+
+            // Quaternion double-cover (-q == +q) must share the same cached RotatedTranslatedShape.
+            BodyDesc rotDesc = boxDesc;
+            rotDesc.Shape.Offset = { 0.25f, 0.0f, 0.0f };
+            rotDesc.Shape.Rotation = glm::angleAxis(glm::radians(35.0f), glm::normalize(glm::vec3(0.0f, 1.0f, 1.0f)));
+            const PhysicsBodyHandle rPos = physics.CreateBody(rotDesc);
+            rotDesc.Shape.Rotation = -rotDesc.Shape.Rotation;
+            const PhysicsBodyHandle rNeg = physics.CreateBody(rotDesc);
+            PHYS_CHECK(rPos.IsValid() && rNeg.IsValid());
+            PHYS_CHECK(physics.GetShapeCacheStats().EntryCount == 2);
+            PHYS_CHECK(physics.GetShapeCacheStats().CacheHits == 1001);
+        }
+
+        // 2. Eviction policy evicts unreferenced (RefCount == 1) cached shapes above MaxCachedShapes
+        {
+            PhysicsScene physics;
+            physics.GetShapeCache().SetMaxCachedShapes(3);
+            for (int i = 0; i < 6; ++i) {
+                BodyDesc d;
+                d.Shape.Kind = PhysicsShapeKind::Sphere;
+                d.Shape.Radius = 0.5f + 0.2f * static_cast<float>(i);
+                d.IsDynamic = false;
+                const PhysicsBodyHandle h = physics.CreateBody(d);
+                PHYS_CHECK(h.IsValid());
+                // Destroy the first bodies so their shape RefCount drops to 1 and can be evicted cleanly
+                if (i < 4) {
+                    physics.DestroyBody(h);
+                }
+            }
+            const auto st = physics.GetShapeCacheStats();
+            PHYS_CHECK(st.Evictions >= 2);
+            PHYS_CHECK(st.EntryCount <= 3);
+        }
+
+        // 3. BatchReadBodyPoses & SynchronizeTransforms parity (including NoLock owner-thread check & JobSystem pool)
+        {
+            PhysicsSettings pSettings;
+            pSettings.MaxBodies = 2048;
+            PhysicsScene physics(pSettings);
+            auto scene = std::make_shared<Scene>();
+
+            auto floor = scene->CreateEntity("BatchFloor");
+            scene->SetLocalTransform(floor, { 0.0f, -0.5f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+            floor.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(20.0f, 0.5f, 20.0f));
+            floor.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Static);
+
+            std::vector<Entity> dynEntities;
+            for (int i = 0; i < 16; ++i) {
+                auto e = scene->CreateEntity("BatchBox_" + std::to_string(i));
+                scene->SetLocalTransform(e, { static_cast<float>(i - 8) * 1.5f, 5.0f, 0.0f },
+                    glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+                e.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(0.4f));
+                e.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Dynamic).Mass = 1.0f;
+                dynEntities.push_back(e);
+            }
+
+            scene->OnRuntimeStart(&physics);
+            // All 16 identical boxes in the scene share one cached Box shape!
+            PHYS_CHECK(physics.GetShapeCacheStats().EntryCount <= 2);
+            PHYS_CHECK(physics.GetShapeCacheStats().CacheHits >= 15);
+
+            for (int step = 0; step < 15; ++step) {
+                scene->ExecuteFixedTick(Timestep(1.0f / 60.0f), &physics);
+            }
+
+            std::vector<PhysicsBodyHandle> handles;
+            handles.reserve(dynEntities.size() + 1);
+            for (const Entity& e : dynEntities) {
+                handles.push_back(e.GetComponent<RigidBody3D>().RuntimeBodyID);
+            }
+            handles.push_back(PhysicsBodyHandle{}); // invalid sentinel
+
+            std::vector<BodyPoseResult> batchPoses(handles.size());
+            PHYS_CHECK(physics.BatchReadBodyPoses(handles, batchPoses));
+            for (size_t i = 0; i < dynEntities.size(); ++i) {
+                PHYS_CHECK(batchPoses[i].Valid);
+                PHYS_CHECK(NearVec3(batchPoses[i].Position, dynEntities[i].GetComponent<TransformComponent>().Translation, 1e-4f));
+                PHYS_CHECK(batchPoses[i].Position.y < 4.9f);
+            }
+            PHYS_CHECK(!batchPoses.back().Valid);
+
+            // Verify JobSystemEnkiTS pool drained cleanly without leaking or excessive allocations
+            PHYS_CHECK(physics.GetJobSystem()->GetLiveTaskCount() == 0);
+            PHYS_CHECK(physics.GetJobSystem()->GetAllocatedHighWaterMark() >= 1);
+
+            scene->OnRuntimeStop(&physics);
+            scene->Clear();
+        }
+
+        std::cout << "[PASS] TestUnifiedCreateBodyShapeCacheBatchPosesAndPool" << std::endl;
+    }
+
 } // namespace
 
 int main() {
@@ -1946,6 +2087,7 @@ int main() {
     TestContactTelemetryAndSleepingTriggerStayExit();
     TestContactFilterOneWayDedupAndABIDetail();
     TestJoltFreeHandlesAndBoundary();
+    TestUnifiedCreateBodyShapeCacheBatchPosesAndPool();
 
     Kite::PhysicsEngine::Shutdown();
     Kite::JobSystem::Shutdown();

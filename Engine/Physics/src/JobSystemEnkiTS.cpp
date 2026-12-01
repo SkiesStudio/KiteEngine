@@ -77,8 +77,24 @@ namespace Kite {
         }
         m_Jobs.Init(inMaxJobs, pageSize);
 
-        KITE_CORE_INFO("JobSystemEnkiTS initialized (MaxJobs: {0}, MaxBarriers: {1}, Concurrency: {2})",
-            inMaxJobs, inMaxBarriers, GetMaxConcurrency());
+        {
+            std::lock_guard<std::mutex> lock(m_PoolMutex);
+            m_PreallocatedCapacity = std::min<u32>(inMaxJobs, 1024u);
+            m_PreallocatedBlock = m_PreallocatedCapacity > 0
+                ? std::make_unique<PhysicsTaskRecord[]>(m_PreallocatedCapacity)
+                : nullptr;
+            m_PreallocatedNextIndex = 0;
+            m_OverflowRecords.clear();
+            m_FreeRecords.clear();
+            m_FreeRecords.reserve(m_PreallocatedCapacity);
+            m_PendingReclaim.clear();
+            m_PendingReclaim.reserve(m_PreallocatedCapacity);
+            m_InFlightRecords.clear();
+            m_InFlightRecords.reserve(m_PreallocatedCapacity);
+        }
+
+        KITE_CORE_INFO("JobSystemEnkiTS initialized (MaxJobs: {0}, MaxBarriers: {1}, PreallocatedPool: {2}, Concurrency: {3})",
+            inMaxJobs, inMaxBarriers, m_PreallocatedCapacity, GetMaxConcurrency());
     }
 
     int JobSystemEnkiTS::GetMaxConcurrency() const {
@@ -136,24 +152,57 @@ namespace Kite {
     }
 
     void JobSystemEnkiTS::QueueJobs(Job** inJobs, JPH::uint inNumJobs) {
-        for (JPH::uint i = 0; i < inNumJobs; ++i) {
-            Job* job = inJobs[i];
-            job->AddRef();
+        if (inNumJobs == 0) return;
 
-            PhysicsTaskRecord* record = AcquireRecord();
-            record->m_Job = job;
+        // With no dedicated worker, run only this physics job synchronously without worker admission.
+        const bool synchronous = !Kite::JobSystem::IsInitialized() ||
+                                 Kite::JobSystem::GetDedicatedWorkerThreadCount() == 0;
 
-            // With no dedicated worker, run only this physics job. A scheduler
-            // wait here could steal arbitrary Scene/UI work under Jolt locks.
-            const bool synchronous = !Kite::JobSystem::IsInitialized() ||
-                                     Kite::JobSystem::GetDedicatedWorkerThreadCount() == 0;
-            if (synchronous || !Kite::JobSystem::TryAdmitPhysicsTaskSet(record)) {
-                // If admission fails (e.g. Quiescing/Stopped/Queue full), execute synchronously
+        if (synchronous) {
+            for (JPH::uint i = 0; i < inNumJobs; ++i) {
+                Job* job = inJobs[i];
+                job->AddRef();
+                PhysicsTaskRecord* record = nullptr;
+                {
+                    std::lock_guard<std::mutex> lock(m_PoolMutex);
+                    DrainPendingReclaimLocked();
+                    record = AcquireRecordLocked();
+                }
+                record->m_Job = job;
                 record->ExecuteSynchronous();
                 ReclaimRecordSynchronous(record);
-            } else {
-                record->m_Published.store(true, std::memory_order_release);
             }
+            return;
+        }
+
+        // Batch-acquire records under one mutex lock instead of locking per job.
+        for (JPH::uint offset = 0; offset < inNumJobs; ) {
+            constexpr JPH::uint kBatchMax = 64u;
+            PhysicsTaskRecord* batchRecords[kBatchMax]{};
+            const JPH::uint batchCount = std::min<JPH::uint>(inNumJobs - offset, kBatchMax);
+
+            {
+                std::lock_guard<std::mutex> lock(m_PoolMutex);
+                DrainPendingReclaimLocked();
+                for (JPH::uint b = 0; b < batchCount; ++b) {
+                    batchRecords[b] = AcquireRecordLocked();
+                }
+            }
+
+            for (JPH::uint b = 0; b < batchCount; ++b) {
+                Job* job = inJobs[offset + b];
+                job->AddRef();
+                PhysicsTaskRecord* record = batchRecords[b];
+                record->m_Job = job;
+
+                if (!Kite::JobSystem::TryAdmitPhysicsTaskSet(record)) {
+                    record->ExecuteSynchronous();
+                    ReclaimRecordSynchronous(record);
+                } else {
+                    record->m_Published.store(true, std::memory_order_release);
+                }
+            }
+            offset += batchCount;
         }
     }
 
@@ -165,7 +214,7 @@ namespace Kite {
         JobSystemWithBarrier::WaitForJobs(inBarrier);
 
         std::lock_guard<std::mutex> lock(m_PoolMutex);
-        DrainPendingReclaim();
+        DrainPendingReclaimLocked();
     }
 
     void JobSystemEnkiTS::OnTaskBodyCompleted(PhysicsTaskRecord* record) {
@@ -173,21 +222,20 @@ namespace Kite {
         m_PendingReclaim.push_back(record);
     }
 
-    JobSystemEnkiTS::PhysicsTaskRecord* JobSystemEnkiTS::AcquireRecord() {
-        std::lock_guard<std::mutex> lock(m_PoolMutex);
-        DrainPendingReclaim();
-
+    JobSystemEnkiTS::PhysicsTaskRecord* JobSystemEnkiTS::AcquireRecordLocked() {
         PhysicsTaskRecord* record = nullptr;
         if (!m_FreeRecords.empty()) {
             record = m_FreeRecords.back();
             m_FreeRecords.pop_back();
+        } else if (m_PreallocatedBlock && m_PreallocatedNextIndex < m_PreallocatedCapacity) {
+            record = &m_PreallocatedBlock[m_PreallocatedNextIndex++];
         } else {
             auto newRec = std::make_unique<PhysicsTaskRecord>();
             record = newRec.get();
-            m_AllRecords.push_back(std::move(newRec));
+            m_OverflowRecords.push_back(std::move(newRec));
         }
 
-        u32 live = m_LiveTaskCount.fetch_add(1, std::memory_order_relaxed) + 1;
+        const u32 live = m_LiveTaskCount.fetch_add(1, std::memory_order_relaxed) + 1;
         u32 currentHw = m_AllocatedHighWaterMark.load(std::memory_order_relaxed);
         while (live > currentHw && !m_AllocatedHighWaterMark.compare_exchange_weak(currentHw, live, std::memory_order_relaxed)) {
         }
@@ -196,44 +244,56 @@ namespace Kite {
         record->m_Job = nullptr;
         record->m_BodyCompleted.store(false, std::memory_order_relaxed);
         record->m_Published.store(false, std::memory_order_relaxed);
+        record->m_InFlightIndex = m_InFlightRecords.size();
+        m_InFlightRecords.push_back(record);
         return record;
     }
 
-    void JobSystemEnkiTS::DrainPendingReclaim() {
-        if (m_PendingReclaim.empty()) return;
-
-        auto it = m_PendingReclaim.begin();
-        while (it != m_PendingReclaim.end()) {
-            PhysicsTaskRecord* record = *it;
-            if (record->m_Published.load(std::memory_order_acquire) && record->GetIsComplete()) {
-                record->m_Job = nullptr;
-                record->m_BodyCompleted.store(false, std::memory_order_relaxed);
-                m_FreeRecords.push_back(record);
-                m_LiveTaskCount.fetch_sub(1, std::memory_order_release);
-                it = m_PendingReclaim.erase(it);
-            } else {
-                ++it;
-            }
+    void JobSystemEnkiTS::ReclaimRecordLocked(PhysicsTaskRecord* record) {
+        const size_t idx = record->m_InFlightIndex;
+        if (idx < m_InFlightRecords.size() && m_InFlightRecords[idx] == record) {
+            PhysicsTaskRecord* back = m_InFlightRecords.back();
+            m_InFlightRecords[idx] = back;
+            back->m_InFlightIndex = idx;
+            m_InFlightRecords.pop_back();
         }
-    }
-
-    void JobSystemEnkiTS::ReclaimRecordSynchronous(PhysicsTaskRecord* record) {
-        std::lock_guard<std::mutex> lock(m_PoolMutex);
+        record->m_InFlightIndex = SIZE_MAX;
         record->m_Job = nullptr;
         record->m_BodyCompleted.store(false, std::memory_order_relaxed);
         m_FreeRecords.push_back(record);
         m_LiveTaskCount.fetch_sub(1, std::memory_order_release);
     }
 
+    void JobSystemEnkiTS::DrainPendingReclaimLocked() {
+        if (m_PendingReclaim.empty()) return;
+
+        // O(N) in-place compaction eliminates O(N^2) vector::erase shifts.
+        size_t writeIdx = 0;
+        for (size_t i = 0; i < m_PendingReclaim.size(); ++i) {
+            PhysicsTaskRecord* record = m_PendingReclaim[i];
+            if (record->m_Published.load(std::memory_order_acquire) && record->GetIsComplete()) {
+                ReclaimRecordLocked(record);
+            } else {
+                m_PendingReclaim[writeIdx++] = record;
+            }
+        }
+        m_PendingReclaim.resize(writeIdx);
+    }
+
+    void JobSystemEnkiTS::ReclaimRecordSynchronous(PhysicsTaskRecord* record) {
+        std::lock_guard<std::mutex> lock(m_PoolMutex);
+        ReclaimRecordLocked(record);
+    }
+
     u32 JobSystemEnkiTS::GetLiveTaskCount() const {
         std::lock_guard<std::mutex> lock(m_PoolMutex);
-        const_cast<JobSystemEnkiTS*>(this)->DrainPendingReclaim();
+        const_cast<JobSystemEnkiTS*>(this)->DrainPendingReclaimLocked();
         return m_LiveTaskCount.load(std::memory_order_relaxed);
     }
 
     u32 JobSystemEnkiTS::GetAllocatedTaskCount() const {
         std::lock_guard<std::mutex> lock(m_PoolMutex);
-        return static_cast<u32>(m_AllRecords.size());
+        return m_PreallocatedNextIndex + static_cast<u32>(m_OverflowRecords.size());
     }
 
     u32 JobSystemEnkiTS::GetAllocatedHighWaterMark() const {
@@ -250,9 +310,9 @@ namespace Kite {
             PhysicsTaskRecord* pending = nullptr;
             {
                 std::lock_guard<std::mutex> lock(m_PoolMutex);
-                for (auto& record : m_AllRecords) {
+                for (PhysicsTaskRecord* record : m_InFlightRecords) {
                     if (record->m_Published.load(std::memory_order_acquire) && !record->GetIsComplete()) {
-                        pending = record.get();
+                        pending = record;
                         break;
                     }
                 }

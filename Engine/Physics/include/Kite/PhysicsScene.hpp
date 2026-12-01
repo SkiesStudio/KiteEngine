@@ -6,6 +6,7 @@
 #include <Kite/PhysicsLayers.hpp>
 #include <Kite/PhysicsMath.hpp>
 #include <Kite/PhysicsContactCollector.hpp>
+#include <Kite/PhysicsShapeCache.hpp>
 
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -17,6 +18,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <array>
+#include <atomic>
 #include <memory>
 #include <span>
 #include <mutex>
@@ -181,6 +183,31 @@ namespace Kite {
         bool AllowSleeping = true;
     };
 
+    struct BodyDesc {
+        ShapeDesc Shape;
+        glm::vec3 Position{ 0.0f };
+        glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+        bool IsDynamic = true;
+        bool IsKinematic = false;
+        f32 Friction = 0.5f;
+        f32 Restitution = 0.0f;
+        f32 Mass = 0.0f;
+        f32 LinearDamping = 0.05f;
+        f32 AngularDamping = 0.05f;
+        f32 GravityFactor = 1.0f;
+        bool AllowSleeping = true;
+        u8 LayerIndex = 0;
+        bool StartInSimulation = true;
+        bool IsSensor = false;
+        u64 UserData = 0;
+    };
+
+    struct BodyPoseResult {
+        glm::vec3 Position{ 0.0f };
+        glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+        bool Valid = false;
+    };
+
     class PhysicsScene {
     public:
         PhysicsScene(const PhysicsSettings& settings = PhysicsSettings());
@@ -193,7 +220,14 @@ namespace Kite {
         // Emit vendor debug primitives into a caller-owned consumer, without graphics dependencies.
         void DrawDebug(JPH::DebugRenderer& renderer, const PhysicsDrawSettings& settings = PhysicsDrawSettings());
 
-        // Body creation and management
+        // Unified shape-cached body creation & legacy primitive convenience forwards
+        PhysicsBodyHandle CreateBody(const BodyDesc& desc);
+        bool BatchReadBodyPoses(std::span<const PhysicsBodyHandle> bodies, std::span<BodyPoseResult> outPoses) const;
+
+        PhysicsShapeCache& GetShapeCache() { return m_ShapeCache; }
+        const PhysicsShapeCache& GetShapeCache() const { return m_ShapeCache; }
+        PhysicsShapeCacheStats GetShapeCacheStats() const { return m_ShapeCache.GetStats(); }
+
         BodyID CreateBox(const BoxBodyProps& props);
         BodyID CreateBox(const glm::vec3& position, const glm::vec3& halfExtent, bool isDynamic = true, f32 friction = 0.5f, f32 restitution = 0.0f, f32 mass = 0.0f);
 
@@ -376,6 +410,7 @@ namespace Kite {
         ObjectVsBroadPhaseLayerFilterImpl m_ObjectVsBPFilter;
         ObjectLayerPairFilterImpl m_ObjectLayerFilter;
         PhysicsContactCollector m_ContactCollector;
+        PhysicsShapeCache m_ShapeCache;
 
         // Main Physics System
         JPH::PhysicsSystem m_PhysicsSystem;
@@ -383,6 +418,7 @@ namespace Kite {
         mutable JPH::BodyIDVector m_ActiveBodyIDs;
         mutable std::mutex m_ImpulseMutex;
         std::vector<PendingImpulse> m_PendingImpulses;
+        std::atomic<bool> m_IsStepping{ false };
         PhysicsStepTelemetry m_StepTelemetry{};
         std::array<u64, 3> m_LastErrorLogStep{};
     };

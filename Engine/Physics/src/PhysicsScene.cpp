@@ -5,6 +5,7 @@
 
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/TaperedCylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/PlaneShape.h>
@@ -94,6 +95,7 @@ namespace Kite {
             }
             bi.DestroyBodies(bodyIDs.data(), static_cast<int>(bodyIDs.size()));
         }
+        m_ShapeCache.Clear();
         KITE_CORE_INFO("PhysicsScene destroyed");
     }
 
@@ -110,6 +112,16 @@ namespace Kite {
             return;
 
         ApplyQueuedImpulses();
+
+        struct SteppingGuard {
+            std::atomic<bool>& Flag;
+            explicit SteppingGuard(std::atomic<bool>& flag) : Flag(flag) {
+                Flag.store(true, std::memory_order_release);
+            }
+            ~SteppingGuard() {
+                Flag.store(false, std::memory_order_release);
+            }
+        } steppingGuard(m_IsStepping);
 
         // Jolt physics simulation update
         const auto stepStart = std::chrono::steady_clock::now();
@@ -212,6 +224,63 @@ namespace Kite {
             return rtResult.Get();
         }
 
+        const char* ShapeKindLabel(PhysicsShapeKind kind) {
+            switch (kind) {
+                case PhysicsShapeKind::Box: return "Box";
+                case PhysicsShapeKind::Sphere: return "Sphere";
+                case PhysicsShapeKind::Capsule: return "Capsule";
+                case PhysicsShapeKind::Cylinder: return "Cylinder";
+                case PhysicsShapeKind::Cone: return "Cone";
+                case PhysicsShapeKind::Plane: return "Plane";
+                case PhysicsShapeKind::ConvexHull: return "ConvexHull";
+                case PhysicsShapeKind::Mesh: return "Mesh";
+            }
+            return "Shape";
+        }
+
+        JPH::ShapeRefC BuildShapeFromDesc(const ShapeDesc& s) {
+            const char* label = ShapeKindLabel(s.Kind);
+            JPH::ShapeSettings::ShapeResult innerResult;
+            glm::quat effectiveRotation = s.Rotation;
+
+            switch (s.Kind) {
+                case PhysicsShapeKind::Box:
+                    innerResult = JPH::BoxShapeSettings(ToJolt(s.HalfExtent)).Create();
+                    break;
+                case PhysicsShapeKind::Sphere:
+                    innerResult = JPH::SphereShapeSettings(s.Radius).Create();
+                    break;
+                case PhysicsShapeKind::Capsule: {
+                    innerResult = JPH::CapsuleShapeSettings(s.HalfHeight, s.Radius).Create();
+                    if (s.CapsuleAxis == 0) {
+                        effectiveRotation = effectiveRotation * glm::angleAxis(glm::half_pi<float>(), glm::vec3(0.0f, 0.0f, -1.0f));
+                    } else if (s.CapsuleAxis == 2) {
+                        effectiveRotation = effectiveRotation * glm::angleAxis(glm::half_pi<float>(), glm::vec3(1.0f, 0.0f, 0.0f));
+                    }
+                    break;
+                }
+                case PhysicsShapeKind::Cylinder:
+                    innerResult = JPH::CylinderShapeSettings(s.HalfHeight, s.Radius).Create();
+                    break;
+                case PhysicsShapeKind::Cone:
+                    innerResult = JPH::TaperedCylinderShapeSettings(s.HalfHeight, 0.0f, s.Radius, 0.0f).Create();
+                    break;
+                case PhysicsShapeKind::Plane:
+                    innerResult = JPH::PlaneShapeSettings(JPH::Plane(ToJolt(s.PlaneNormal), 0.0f), nullptr, s.PlaneHalfExtent).Create();
+                    break;
+                default:
+                    KITE_CORE_ERROR("PhysicsScene::CreateBody unsupported ShapeKind {0}", label);
+                    return nullptr;
+            }
+
+            if (innerResult.HasError()) {
+                KITE_CORE_ERROR("Failed to create {0} shape: {1}", label, innerResult.GetError().c_str());
+                return nullptr;
+            }
+
+            return WrapShapeWithOffsetRotation(innerResult.Get(), s.Offset, effectiveRotation, label);
+        }
+
         BodyID CreateBodyFromShape(JPH::PhysicsSystem& system,
                                    const JPH::Shape* shape,
                                    const glm::vec3& position,
@@ -224,6 +293,7 @@ namespace Kite {
                                    f32 mass,
                                    f32 linearDamping,
                                    f32 angularDamping,
+                                   f32 gravityFactor,
                                    u8 layerIndex,
                                    bool startInSimulation,
                                    bool isSensor,
@@ -246,6 +316,7 @@ namespace Kite {
             bodySettings.mRestitution = std::clamp(std::isfinite(restitution) ? restitution : 0.0f, 0.0f, 1.0f);
             bodySettings.mLinearDamping = std::max(0.0f, std::isfinite(linearDamping) ? linearDamping : 0.05f);
             bodySettings.mAngularDamping = std::max(0.0f, std::isfinite(angularDamping) ? angularDamping : 0.05f);
+            bodySettings.mGravityFactor = std::isfinite(gravityFactor) ? gravityFactor : 1.0f;
             bodySettings.mAllowSleeping = allowSleeping;
             bodySettings.mIsSensor = isSensor;
             bodySettings.mUserData = userData;
@@ -271,22 +342,83 @@ namespace Kite {
         }
     } // namespace
 
-    BodyID PhysicsScene::CreateBox(const BoxBodyProps &props) {
-        const glm::vec3 halfExtent = IsFiniteVec3Local(props.HalfExtent)
-            ? glm::max(glm::abs(props.HalfExtent), glm::vec3(0.005f))
-            : glm::vec3(0.5f);
-        JPH::BoxShapeSettings shapeSettings(ToJolt(halfExtent));
-        JPH::ShapeSettings::ShapeResult shapeResult = shapeSettings.Create();
-        if (shapeResult.HasError()) {
-            KITE_CORE_ERROR("Failed to create Box shape: {0}", shapeResult.GetError().c_str());
-            return BodyID();
+    PhysicsBodyHandle PhysicsScene::CreateBody(const BodyDesc& desc) {
+        const JPH::ShapeRefC cachedShape = m_ShapeCache.GetOrCreate(desc.Shape, [](const ShapeDesc& s) {
+            return BuildShapeFromDesc(s);
+        });
+        if (!cachedShape) {
+            return PhysicsBodyHandle{};
         }
-        const JPH::ShapeRefC finalShape = WrapShapeWithOffsetRotation(
-            shapeResult.Get(), props.ShapeOffset, props.ShapeRotation, "Box");
-        return CreateBodyFromShape(m_PhysicsSystem, finalShape.GetPtr(), props.Position, props.Rotation,
-            props.IsDynamic, props.IsKinematic, props.Friction, props.Restitution, props.AllowSleeping,
-            props.Mass, props.LinearDamping, props.AngularDamping,
-            props.LayerIndex, props.StartInSimulation, props.IsSensor, props.UserData, "Box");
+
+        const BodyID id = CreateBodyFromShape(
+            m_PhysicsSystem,
+            cachedShape.GetPtr(),
+            desc.Position,
+            desc.Rotation,
+            desc.IsDynamic,
+            desc.IsKinematic,
+            desc.Friction,
+            desc.Restitution,
+            desc.AllowSleeping,
+            desc.Mass,
+            desc.LinearDamping,
+            desc.AngularDamping,
+            desc.GravityFactor,
+            desc.LayerIndex,
+            desc.StartInSimulation,
+            desc.IsSensor,
+            desc.UserData,
+            ShapeKindLabel(desc.Shape.Kind));
+        return PhysicsBodyHandle{ id.GetIndexAndSequenceNumber() };
+    }
+
+    bool PhysicsScene::BatchReadBodyPoses(std::span<const PhysicsBodyHandle> bodies, std::span<BodyPoseResult> outPoses) const {
+        if (!JobSystem::IsMainThread() || JobSystem::GetActiveTaskDepth() > 0 || m_IsStepping.load(std::memory_order_acquire)) {
+            JPH_ASSERT(false && "PhysicsScene::BatchReadBodyPoses requires owner thread outside Step()");
+            KITE_CORE_ERROR("PhysicsScene::BatchReadBodyPoses rejected outside owner-thread boundary or during Step");
+            for (auto& p : outPoses) p = {};
+            return false;
+        }
+
+        const JPH::BodyInterface& biNoLock = m_PhysicsSystem.GetBodyInterfaceNoLock();
+        const size_t count = std::min(bodies.size(), outPoses.size());
+        for (size_t i = 0; i < count; ++i) {
+            outPoses[i] = {};
+            const PhysicsBodyHandle handle = bodies[i];
+            if (handle.IsInvalid()) continue;
+            const JPH::BodyID jid(handle.Raw);
+            if (!biNoLock.IsAdded(jid)) continue;
+            JPH::RVec3 pos;
+            JPH::Quat rot;
+            biNoLock.GetPositionAndRotation(jid, pos, rot);
+            outPoses[i].Position = ToGlm(pos);
+            outPoses[i].Rotation = ToGlm(rot);
+            outPoses[i].Valid = true;
+        }
+        return true;
+    }
+
+    BodyID PhysicsScene::CreateBox(const BoxBodyProps &props) {
+        BodyDesc desc;
+        desc.Shape.Kind = PhysicsShapeKind::Box;
+        desc.Shape.HalfExtent = props.HalfExtent;
+        desc.Shape.Offset = props.ShapeOffset;
+        desc.Shape.Rotation = props.ShapeRotation;
+        desc.Position = props.Position;
+        desc.Rotation = props.Rotation;
+        desc.IsDynamic = props.IsDynamic;
+        desc.IsKinematic = props.IsKinematic;
+        desc.Friction = props.Friction;
+        desc.Restitution = props.Restitution;
+        desc.AllowSleeping = props.AllowSleeping;
+        desc.Mass = props.Mass;
+        desc.LinearDamping = props.LinearDamping;
+        desc.AngularDamping = props.AngularDamping;
+        desc.LayerIndex = props.LayerIndex;
+        desc.StartInSimulation = props.StartInSimulation;
+        desc.IsSensor = props.IsSensor;
+        desc.UserData = props.UserData;
+        return BodyID(CreateBody(desc).Raw);
     }
 
     BodyID PhysicsScene::CreateBox(const glm::vec3 &position, const glm::vec3 &halfExtent, bool isDynamic,
@@ -302,19 +434,26 @@ namespace Kite {
     }
 
     BodyID PhysicsScene::CreateSphere(const SphereBodyProps &props) {
-        const f32 radius = std::max(0.005f, std::isfinite(props.Radius) ? std::abs(props.Radius) : 0.5f);
-        JPH::SphereShapeSettings shapeSettings(radius);
-        JPH::ShapeSettings::ShapeResult shapeResult = shapeSettings.Create();
-        if (shapeResult.HasError()) {
-            KITE_CORE_ERROR("Failed to create Sphere shape: {0}", shapeResult.GetError().c_str());
-            return BodyID();
-        }
-        const JPH::ShapeRefC finalShape = WrapShapeWithOffsetRotation(
-            shapeResult.Get(), props.ShapeOffset, props.ShapeRotation, "Sphere");
-        return CreateBodyFromShape(m_PhysicsSystem, finalShape.GetPtr(), props.Position, props.Rotation,
-            props.IsDynamic, props.IsKinematic, props.Friction, props.Restitution, props.AllowSleeping,
-            props.Mass, props.LinearDamping, props.AngularDamping,
-            props.LayerIndex, props.StartInSimulation, props.IsSensor, props.UserData, "Sphere");
+        BodyDesc desc;
+        desc.Shape.Kind = PhysicsShapeKind::Sphere;
+        desc.Shape.Radius = props.Radius;
+        desc.Shape.Offset = props.ShapeOffset;
+        desc.Shape.Rotation = props.ShapeRotation;
+        desc.Position = props.Position;
+        desc.Rotation = props.Rotation;
+        desc.IsDynamic = props.IsDynamic;
+        desc.IsKinematic = props.IsKinematic;
+        desc.Friction = props.Friction;
+        desc.Restitution = props.Restitution;
+        desc.AllowSleeping = props.AllowSleeping;
+        desc.Mass = props.Mass;
+        desc.LinearDamping = props.LinearDamping;
+        desc.AngularDamping = props.AngularDamping;
+        desc.LayerIndex = props.LayerIndex;
+        desc.StartInSimulation = props.StartInSimulation;
+        desc.IsSensor = props.IsSensor;
+        desc.UserData = props.UserData;
+        return BodyID(CreateBody(desc).Raw);
     }
 
     BodyID PhysicsScene::CreateSphere(const glm::vec3 &position, f32 radius, bool isDynamic, f32 friction,
@@ -330,20 +469,27 @@ namespace Kite {
     }
 
     BodyID PhysicsScene::CreateCylinder(const CylinderBodyProps &props) {
-        const f32 halfHeight = std::max(0.005f, std::isfinite(props.HalfHeight) ? std::abs(props.HalfHeight) : 0.5f);
-        const f32 radius = std::max(0.005f, std::isfinite(props.Radius) ? std::abs(props.Radius) : 0.5f);
-        JPH::CylinderShapeSettings shapeSettings(halfHeight, radius);
-        JPH::ShapeSettings::ShapeResult shapeResult = shapeSettings.Create();
-        if (shapeResult.HasError()) {
-            KITE_CORE_ERROR("Failed to create Cylinder shape: {0}", shapeResult.GetError().c_str());
-            return BodyID();
-        }
-        const JPH::ShapeRefC finalShape = WrapShapeWithOffsetRotation(
-            shapeResult.Get(), props.ShapeOffset, props.ShapeRotation, "Cylinder");
-        return CreateBodyFromShape(m_PhysicsSystem, finalShape.GetPtr(), props.Position, props.Rotation,
-            props.IsDynamic, props.IsKinematic, props.Friction, props.Restitution, props.AllowSleeping,
-            props.Mass, props.LinearDamping, props.AngularDamping,
-            props.LayerIndex, props.StartInSimulation, props.IsSensor, props.UserData, "Cylinder");
+        BodyDesc desc;
+        desc.Shape.Kind = PhysicsShapeKind::Cylinder;
+        desc.Shape.HalfHeight = props.HalfHeight;
+        desc.Shape.Radius = props.Radius;
+        desc.Shape.Offset = props.ShapeOffset;
+        desc.Shape.Rotation = props.ShapeRotation;
+        desc.Position = props.Position;
+        desc.Rotation = props.Rotation;
+        desc.IsDynamic = props.IsDynamic;
+        desc.IsKinematic = props.IsKinematic;
+        desc.Friction = props.Friction;
+        desc.Restitution = props.Restitution;
+        desc.AllowSleeping = props.AllowSleeping;
+        desc.Mass = props.Mass;
+        desc.LinearDamping = props.LinearDamping;
+        desc.AngularDamping = props.AngularDamping;
+        desc.LayerIndex = props.LayerIndex;
+        desc.StartInSimulation = props.StartInSimulation;
+        desc.IsSensor = props.IsSensor;
+        desc.UserData = props.UserData;
+        return BodyID(CreateBody(desc).Raw);
     }
 
     BodyID PhysicsScene::CreateCylinder(const glm::vec3 &position, f32 halfHeight, f32 radius, bool isDynamic,
@@ -360,20 +506,27 @@ namespace Kite {
     }
 
     BodyID PhysicsScene::CreateCone(const ConeBodyProps &props) {
-        const f32 halfHeight = std::max(0.005f, std::isfinite(props.HalfHeight) ? std::abs(props.HalfHeight) : 0.5f);
-        const f32 radius = std::max(0.005f, std::isfinite(props.Radius) ? std::abs(props.Radius) : 0.5f);
-        JPH::TaperedCylinderShapeSettings shapeSettings(halfHeight, 0.0f, radius, 0.0f);
-        JPH::ShapeSettings::ShapeResult shapeResult = shapeSettings.Create();
-        if (shapeResult.HasError()) {
-            KITE_CORE_ERROR("Failed to create Cone shape: {0}", shapeResult.GetError().c_str());
-            return BodyID();
-        }
-        const JPH::ShapeRefC finalShape = WrapShapeWithOffsetRotation(
-            shapeResult.Get(), props.ShapeOffset, props.ShapeRotation, "Cone");
-        return CreateBodyFromShape(m_PhysicsSystem, finalShape.GetPtr(), props.Position, props.Rotation,
-            props.IsDynamic, props.IsKinematic, props.Friction, props.Restitution, props.AllowSleeping,
-            props.Mass, props.LinearDamping, props.AngularDamping,
-            props.LayerIndex, props.StartInSimulation, props.IsSensor, props.UserData, "Cone");
+        BodyDesc desc;
+        desc.Shape.Kind = PhysicsShapeKind::Cone;
+        desc.Shape.HalfHeight = props.HalfHeight;
+        desc.Shape.Radius = props.Radius;
+        desc.Shape.Offset = props.ShapeOffset;
+        desc.Shape.Rotation = props.ShapeRotation;
+        desc.Position = props.Position;
+        desc.Rotation = props.Rotation;
+        desc.IsDynamic = props.IsDynamic;
+        desc.IsKinematic = props.IsKinematic;
+        desc.Friction = props.Friction;
+        desc.Restitution = props.Restitution;
+        desc.AllowSleeping = props.AllowSleeping;
+        desc.Mass = props.Mass;
+        desc.LinearDamping = props.LinearDamping;
+        desc.AngularDamping = props.AngularDamping;
+        desc.LayerIndex = props.LayerIndex;
+        desc.StartInSimulation = props.StartInSimulation;
+        desc.IsSensor = props.IsSensor;
+        desc.UserData = props.UserData;
+        return BodyID(CreateBody(desc).Raw);
     }
 
     BodyID PhysicsScene::CreateCone(const glm::vec3 &position, f32 halfHeight, f32 radius, bool isDynamic,
@@ -390,26 +543,27 @@ namespace Kite {
     }
 
     BodyID PhysicsScene::CreatePlane(const PlaneBodyProps &props) {
-        glm::vec3 n = IsFiniteVec3Local(props.Normal) ? props.Normal : glm::vec3(0.0f, 1.0f, 0.0f);
-        if (glm::dot(n, n) < 1e-6f) {
-            n = glm::vec3(0.0f, 1.0f, 0.0f);
-        } else {
-            n = glm::normalize(n);
-        }
-
-        const f32 halfExtent = std::max(0.005f, std::isfinite(props.HalfExtent) ? std::abs(props.HalfExtent) : 100.0f);
-        JPH::PlaneShapeSettings shapeSettings(JPH::Plane(ToJolt(n), 0.0f), nullptr, halfExtent);
-        JPH::ShapeSettings::ShapeResult shapeResult = shapeSettings.Create();
-        if (shapeResult.HasError()) {
-            KITE_CORE_ERROR("Failed to create Plane shape: {0}", shapeResult.GetError().c_str());
-            return BodyID();
-        }
-
-        const JPH::ShapeRefC finalShape = WrapShapeWithOffsetRotation(
-            shapeResult.Get(), props.ShapeOffset, props.ShapeRotation, "Plane");
-        return CreateBodyFromShape(m_PhysicsSystem, finalShape.GetPtr(), props.Position, props.Rotation,
-            false, false, props.Friction, props.Restitution, true, 0.0f, 0.05f, 0.05f,
-            props.LayerIndex, props.StartInSimulation, props.IsSensor, props.UserData, "Plane");
+        BodyDesc desc;
+        desc.Shape.Kind = PhysicsShapeKind::Plane;
+        desc.Shape.PlaneNormal = props.Normal;
+        desc.Shape.PlaneHalfExtent = props.HalfExtent;
+        desc.Shape.Offset = props.ShapeOffset;
+        desc.Shape.Rotation = props.ShapeRotation;
+        desc.Position = props.Position;
+        desc.Rotation = props.Rotation;
+        desc.IsDynamic = false;
+        desc.IsKinematic = false;
+        desc.Friction = props.Friction;
+        desc.Restitution = props.Restitution;
+        desc.AllowSleeping = true;
+        desc.Mass = 0.0f;
+        desc.LinearDamping = 0.05f;
+        desc.AngularDamping = 0.05f;
+        desc.LayerIndex = props.LayerIndex;
+        desc.StartInSimulation = props.StartInSimulation;
+        desc.IsSensor = props.IsSensor;
+        desc.UserData = props.UserData;
+        return BodyID(CreateBody(desc).Raw);
     }
 
     BodyID PhysicsScene::CreatePlane(const glm::vec3 &position, const glm::vec3 &normal, f32 halfExtent,

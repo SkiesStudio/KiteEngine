@@ -110,11 +110,20 @@ namespace Kite {
         }
 
         struct BodyEntityIndex {
+            struct PoseSlot {
+                uint32_t Epoch = 0;
+                uint32_t Index = 0;
+            };
+
             std::unordered_map<PhysicsBodyHandle, entt::entity> Entities;
             std::unordered_map<entt::entity, PhysicsBodyHandle> Bodies;
             entt::sparse_set KinematicEntities;
             std::vector<BodyID> ActiveBodyScratch;
             std::vector<BodyID> JustDeactivatedScratch;
+            std::vector<PhysicsBodyHandle> DirtyDynamicBodiesScratch;
+            std::vector<BodyPoseResult> DirtyDynamicPosesScratch;
+            std::vector<PoseSlot> DirtyPoseEntitySlots;
+            uint32_t SyncPoseEpoch = 0;
             PhysicsSyncStats LastStats;
 
             static void Unbind(entt::registry& registry, entt::entity entity) {
@@ -207,40 +216,82 @@ namespace Kite {
         auto& bodyIndex = registry.ctx().get<BodyEntityIndex>();
         uint32_t justDeactivatedSynced = 0;
         uint32_t activeBodiesSynced = 0;
+
+        ++bodyIndex.SyncPoseEpoch;
+        if (bodyIndex.SyncPoseEpoch == 0) {
+            for (auto& slot : bodyIndex.DirtyPoseEntitySlots) {
+                slot.Epoch = 0;
+            }
+            bodyIndex.SyncPoseEpoch = 1;
+        }
+        const uint32_t epoch = bodyIndex.SyncPoseEpoch;
+        bodyIndex.DirtyDynamicBodiesScratch.clear();
+
+        auto queueDynamicEntity = [&](BodyID bodyID, uint32_t& statCounter) {
+            const auto entity = FindEntityByBodyID(scene, bodyID);
+            if (!entity) return;
+            const entt::entity handle = static_cast<entt::entity>(entity);
+            if (registry.all_of<CharacterControllerComponent>(handle)) return;
+            const auto* body = registry.try_get<RigidBody3D>(handle);
+            if (!body || body->MotionType != BodyMotionType::Dynamic || body->RuntimeBodyID.IsInvalid()) return;
+
+            scene.MarkTransformDirty(handle);
+            ++statCounter;
+
+            const uint32_t entitySlot = static_cast<uint32_t>(entt::to_entity(handle));
+            if (entitySlot >= bodyIndex.DirtyPoseEntitySlots.size()) {
+                bodyIndex.DirtyPoseEntitySlots.resize(static_cast<size_t>(entitySlot) + 1u);
+            }
+            auto& slot = bodyIndex.DirtyPoseEntitySlots[entitySlot];
+            if (slot.Epoch != epoch) {
+                slot.Epoch = epoch;
+                slot.Index = static_cast<uint32_t>(bodyIndex.DirtyDynamicBodiesScratch.size());
+                bodyIndex.DirtyDynamicBodiesScratch.push_back(body->RuntimeBodyID);
+            }
+        };
+
         bodyIndex.JustDeactivatedScratch.clear();
         physicsScene->DrainJustDeactivatedBodies(bodyIndex.JustDeactivatedScratch);
         for (const auto bodyID : bodyIndex.JustDeactivatedScratch) {
-            const auto entity = FindEntityByBodyID(scene, bodyID);
-            if (!entity || registry.all_of<CharacterControllerComponent>(static_cast<entt::entity>(entity))) continue;
-            const auto* body = registry.try_get<RigidBody3D>(static_cast<entt::entity>(entity));
-            if (body && body->MotionType == BodyMotionType::Dynamic) {
-                scene.MarkTransformDirty(static_cast<entt::entity>(entity));
-                ++justDeactivatedSynced;
-            }
+            queueDynamicEntity(bodyID, justDeactivatedSynced);
         }
+
         physicsScene->GetActiveBodyIDs(bodyIndex.ActiveBodyScratch);
         for (const auto bodyID : bodyIndex.ActiveBodyScratch) {
-            const auto entity = FindEntityByBodyID(scene, bodyID);
-            if (!entity || registry.all_of<CharacterControllerComponent>(static_cast<entt::entity>(entity))) continue;
-            const auto* body = registry.try_get<RigidBody3D>(static_cast<entt::entity>(entity));
-            if (body && body->MotionType == BodyMotionType::Dynamic) {
-                scene.MarkTransformDirty(static_cast<entt::entity>(entity));
-                ++activeBodiesSynced;
-            }
+            queueDynamicEntity(bodyID, activeBodiesSynced);
         }
+
         bodyIndex.LastStats.ActiveBodiesSynced = activeBodiesSynced;
         bodyIndex.LastStats.JustDeactivatedSynced = justDeactivatedSynced;
         bodyIndex.LastStats.TotalRegisteredBodies = static_cast<uint32_t>(bodyIndex.Bodies.size());
+
+        bodyIndex.DirtyDynamicPosesScratch.resize(bodyIndex.DirtyDynamicBodiesScratch.size());
+        if (!bodyIndex.DirtyDynamicBodiesScratch.empty()) {
+            physicsScene->BatchReadBodyPoses(bodyIndex.DirtyDynamicBodiesScratch, bodyIndex.DirtyDynamicPosesScratch);
+        }
+
         // Update each dynamic body pose before propagating its world pose to children.
         scene.UpdateWorldTransformsWithLocalEdits([&](entt::entity entity, const glm::mat4& inherited) {
             const auto* body = registry.try_get<RigidBody3D>(entity);
-            if (!body || body->MotionType != BodyMotionType::Dynamic || registry.all_of<CharacterControllerComponent>(entity) ||
-                body->RuntimeBodyID.IsInvalid() || !physicsScene->IsBodyValid(body->RuntimeBodyID)) return;
+            if (!body || body->MotionType != BodyMotionType::Dynamic ||
+                registry.all_of<CharacterControllerComponent>(entity) ||
+                body->RuntimeBodyID.IsInvalid()) {
+                return;
+            }
 
-            const auto position = physicsScene->GetBodyPosition(body->RuntimeBodyID);
-            const auto rotation = physicsScene->GetBodyRotation(body->RuntimeBodyID);
+            BodyPoseResult pose{};
+            const uint32_t entitySlot = static_cast<uint32_t>(entt::to_entity(entity));
+            if (entitySlot < bodyIndex.DirtyPoseEntitySlots.size() &&
+                bodyIndex.DirtyPoseEntitySlots[entitySlot].Epoch == epoch) {
+                pose = bodyIndex.DirtyDynamicPosesScratch[bodyIndex.DirtyPoseEntitySlots[entitySlot].Index];
+            } else {
+                const PhysicsBodyHandle h = body->RuntimeBodyID;
+                physicsScene->BatchReadBodyPoses({ &h, 1 }, { &pose, 1 });
+            }
+            if (!pose.Valid) return;
+
             const auto local = glm::inverse(inherited) *
-                (glm::translate(glm::mat4(1.0f), position) * glm::mat4_cast(rotation));
+                (glm::translate(glm::mat4(1.0f), pose.Position) * glm::mat4_cast(pose.Rotation));
             auto& transform = registry.get<TransformComponent>(entity);
             transform.Translation = glm::vec3(local[3]);
             transform.Rotation = ExtractRotationFromMatrix(local);
@@ -404,102 +455,79 @@ namespace Kite {
             rb.IsDynamic = false;
         }
 
-        const bool isDynamic = (rb.MotionType == BodyMotionType::Dynamic);
-        const bool isKinematic = (rb.MotionType == BodyMotionType::Kinematic);
-        const f32 friction = std::max(0.0f, std::isfinite(shape.Friction) ? shape.Friction : 0.5f);
-        const f32 restitution = std::clamp(std::isfinite(shape.Restitution) ? shape.Restitution : 0.0f, 0.0f, 1.0f);
-        const f32 mass = (rb.Mass > 0.0f && std::isfinite(rb.Mass)) ? std::max(0.001f, rb.Mass) : 0.0f;
-        const f32 linearDamping = std::max(0.0f, std::isfinite(rb.LinearDamping) ? rb.LinearDamping : 0.05f);
-        const f32 angularDamping = std::max(0.0f, std::isfinite(rb.AngularDamping) ? rb.AngularDamping : 0.05f);
-        const glm::vec3 shapeOffset = (IsFiniteVec3(shape.Offset) ? shape.Offset : glm::vec3(0.0f)) * absScale;
-        const glm::quat shapeRotation = IsFiniteQuat(shape.Rotation)
+        BodyDesc bodyDesc;
+        bodyDesc.Position = position;
+        bodyDesc.Rotation = rotation;
+        bodyDesc.IsDynamic = (rb.MotionType == BodyMotionType::Dynamic);
+        bodyDesc.IsKinematic = (rb.MotionType == BodyMotionType::Kinematic);
+        bodyDesc.Friction = std::max(0.0f, std::isfinite(shape.Friction) ? shape.Friction : 0.5f);
+        bodyDesc.Restitution = std::clamp(std::isfinite(shape.Restitution) ? shape.Restitution : 0.0f, 0.0f, 1.0f);
+        bodyDesc.Mass = (rb.Mass > 0.0f && std::isfinite(rb.Mass)) ? std::max(0.001f, rb.Mass) : 0.0f;
+        bodyDesc.LinearDamping = std::max(0.0f, std::isfinite(rb.LinearDamping) ? rb.LinearDamping : 0.05f);
+        bodyDesc.AngularDamping = std::max(0.0f, std::isfinite(rb.AngularDamping) ? rb.AngularDamping : 0.05f);
+        bodyDesc.GravityFactor = std::isfinite(rb.GravityFactor) ? rb.GravityFactor : 1.0f;
+        bodyDesc.LayerIndex = layerIndex;
+        bodyDesc.StartInSimulation = startInSim;
+        bodyDesc.IsSensor = shape.IsTrigger;
+        bodyDesc.UserData = entityUserData;
+        bodyDesc.Shape.Offset = (IsFiniteVec3(shape.Offset) ? shape.Offset : glm::vec3(0.0f)) * absScale;
+        bodyDesc.Shape.Rotation = IsFiniteQuat(shape.Rotation)
             ? glm::normalize(shape.Rotation)
             : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
 
-        auto populateBodyProps = [&](auto& props) {
-            props.Position = position;
-            props.Rotation = rotation;
-            props.IsDynamic = isDynamic;
-            props.IsKinematic = isKinematic;
-            props.Friction = friction;
-            props.Restitution = restitution;
-            props.Mass = mass;
-            props.LayerIndex = layerIndex;
-            props.StartInSimulation = startInSim;
-            props.IsSensor = shape.IsTrigger;
-            props.UserData = entityUserData;
-            props.ShapeOffset = shapeOffset;
-            props.ShapeRotation = shapeRotation;
-            props.LinearDamping = linearDamping;
-            props.AngularDamping = angularDamping;
-        };
-
-        BodyID newBodyID{};
+        bool supportedShape = true;
         switch (shape.ShapeType) {
             case CollisionShapeType::Box: {
-                BoxBodyProps bProps;
-                populateBodyProps(bProps);
+                bodyDesc.Shape.Kind = PhysicsShapeKind::Box;
                 const glm::vec3 safeExtent = IsFiniteVec3(shape.HalfExtent) ? glm::abs(shape.HalfExtent) : glm::vec3(0.5f);
-                bProps.HalfExtent = glm::max(safeExtent * absScale, glm::vec3(0.005f));
-                newBodyID = physicsScene->CreateBox(bProps);
+                bodyDesc.Shape.HalfExtent = glm::max(safeExtent * absScale, glm::vec3(0.005f));
                 break;
             }
             case CollisionShapeType::Sphere: {
-                SphereBodyProps sProps;
-                populateBodyProps(sProps);
+                bodyDesc.Shape.Kind = PhysicsShapeKind::Sphere;
                 const f32 safeRadius = std::isfinite(shape.Radius) ? std::abs(shape.Radius) : 0.5f;
                 const f32 uniformScale = std::max({ absScale.x, absScale.y, absScale.z });
-                sProps.Radius = std::max(0.005f, safeRadius * uniformScale);
-                newBodyID = physicsScene->CreateSphere(sProps);
+                bodyDesc.Shape.Radius = std::max(0.005f, safeRadius * uniformScale);
                 break;
             }
             case CollisionShapeType::Cylinder: {
-                CylinderBodyProps cProps;
-                populateBodyProps(cProps);
+                bodyDesc.Shape.Kind = PhysicsShapeKind::Cylinder;
                 const f32 safeHalfHeight = std::isfinite(shape.HalfHeight) ? std::abs(shape.HalfHeight) : 0.5f;
                 const f32 safeRadius = std::isfinite(shape.Radius) ? std::abs(shape.Radius) : 0.5f;
-                cProps.HalfHeight = std::max(0.005f, safeHalfHeight * absScale.y);
-                cProps.Radius = std::max(0.005f, safeRadius * std::max(absScale.x, absScale.z));
-                newBodyID = physicsScene->CreateCylinder(cProps);
+                bodyDesc.Shape.HalfHeight = std::max(0.005f, safeHalfHeight * absScale.y);
+                bodyDesc.Shape.Radius = std::max(0.005f, safeRadius * std::max(absScale.x, absScale.z));
                 break;
             }
             case CollisionShapeType::Plane: {
-                PlaneBodyProps pProps;
-                pProps.Position = position;
-                pProps.Normal = glm::vec3(0.0f, 1.0f, 0.0f);
-                pProps.Rotation = rotation;
+                bodyDesc.Shape.Kind = PhysicsShapeKind::Plane;
+                bodyDesc.Shape.PlaneNormal = glm::vec3(0.0f, 1.0f, 0.0f);
                 const f32 rawHalfExtent = (std::isfinite(shape.HalfExtent.x) && shape.HalfExtent.x > 0.0f)
                     ? shape.HalfExtent.x
                     : 100.0f;
-                pProps.HalfExtent = std::max(0.005f, rawHalfExtent * std::max(absScale.x, absScale.z));
-                pProps.Friction = friction;
-                pProps.Restitution = restitution;
-                pProps.LayerIndex = layerIndex;
-                pProps.StartInSimulation = startInSim;
-                pProps.IsSensor = shape.IsTrigger;
-                pProps.UserData = entityUserData;
-                pProps.ShapeOffset = shapeOffset;
-                pProps.ShapeRotation = shapeRotation;
-                newBodyID = physicsScene->CreatePlane(pProps);
+                bodyDesc.Shape.PlaneHalfExtent = std::max(0.005f, rawHalfExtent * std::max(absScale.x, absScale.z));
+                bodyDesc.LinearDamping = 0.05f;
+                bodyDesc.AngularDamping = 0.05f;
+                bodyDesc.Mass = 0.0f;
                 break;
             }
             case CollisionShapeType::Cone: {
-                ConeBodyProps coneProps;
-                populateBodyProps(coneProps);
+                bodyDesc.Shape.Kind = PhysicsShapeKind::Cone;
                 const f32 safeHalfHeight = std::isfinite(shape.HalfHeight) ? std::abs(shape.HalfHeight) : 0.5f;
                 const f32 safeRadius = std::isfinite(shape.Radius) ? std::abs(shape.Radius) : 0.5f;
-                coneProps.HalfHeight = std::max(0.005f, safeHalfHeight * absScale.y);
-                coneProps.Radius = std::max(0.005f, safeRadius * std::max(absScale.x, absScale.z));
-                newBodyID = physicsScene->CreateCone(coneProps);
+                bodyDesc.Shape.HalfHeight = std::max(0.005f, safeHalfHeight * absScale.y);
+                bodyDesc.Shape.Radius = std::max(0.005f, safeRadius * std::max(absScale.x, absScale.z));
                 break;
             }
             default:
+                supportedShape = false;
                 break;
         }
 
-        if (!newBodyID.IsInvalid()) {
-            SetRuntimeBody(scene, entityID, newBodyID);
-            physicsScene->SetBodyGravityFactor(newBodyID, rb.GravityFactor);
+        if (!supportedShape) return;
+
+        const PhysicsBodyHandle newBodyHandle = physicsScene->CreateBody(bodyDesc);
+        if (!newBodyHandle.IsInvalid()) {
+            SetRuntimeBody(scene, entityID, newBodyHandle);
         }
     }
 
