@@ -344,10 +344,11 @@ namespace Kite {
 
             nri::RootConstantDesc rootBinPush{ 9u, sizeof(VisResolveBinPushConstants), cs };
 
-            nri::DescriptorRangeDesc s2Ranges[3]{};
+            nri::DescriptorRangeDesc s2Ranges[4]{};
             s2Ranges[0] = { 0u, 5u, nri::DescriptorType::STORAGE_TEXTURE, cs, nri::DescriptorRangeBits::NONE };
             s2Ranges[1] = { 5u, 5u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::NONE };
             s2Ranges[2] = { 10u, 1u, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
+            s2Ranges[3] = { 11u, 2u, nri::DescriptorType::STORAGE_TEXTURE, cs, nri::DescriptorRangeBits::NONE };
 
             nri::DescriptorRangeDesc s3Range{ 1u, 4u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
             nri::DescriptorRangeDesc s4Range{ 0u, 16u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::PARTIALLY_BOUND };
@@ -362,7 +363,7 @@ namespace Kite {
             RHI::RHIBindlessRegistry::FillSpace9DescriptorRanges(m_Space9Budget, s9Ranges, cs);
 
             nri::DescriptorSetDesc sets[6]{};
-            sets[0] = { 2u, s2Ranges, 3u };
+            sets[0] = { 2u, s2Ranges, 4u };
             sets[1] = { 3u, &s3Range, 1u };
             sets[2] = { 4u, &s4Range, 1u };
             sets[3] = { 5u, &s5Range, 1u };
@@ -408,9 +409,10 @@ namespace Kite {
             const nri::StageBits cs = nri::StageBits::COMPUTE_SHADER;
             nri::RootDescriptorDesc rootCB{ 0u, nri::DescriptorType::CONSTANT_BUFFER, cs };
 
-            nri::DescriptorRangeDesc s2Ranges[2]{};
+            nri::DescriptorRangeDesc s2Ranges[3]{};
             s2Ranges[0] = { 0u, 5u, nri::DescriptorType::STORAGE_TEXTURE, cs, nri::DescriptorRangeBits::NONE };
             s2Ranges[1] = { 5u, 3u, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
+            s2Ranges[2] = { 11u, 2u, nri::DescriptorType::STORAGE_TEXTURE, cs, nri::DescriptorRangeBits::NONE };
 
             nri::DescriptorRangeDesc s8Ranges[2]{};
             s8Ranges[0] = { 0u, 1u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::NONE };
@@ -419,7 +421,7 @@ namespace Kite {
             nri::DescriptorRangeDesc s9Range{ 0u, 1u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
 
             nri::DescriptorSetDesc sets[3]{};
-            sets[0] = { 2u, s2Ranges, 2u };
+            sets[0] = { 2u, s2Ranges, 3u };
             sets[1] = { 8u, s8Ranges, 2u };
             sets[2] = { 9u, &s9Range, 1u };
 
@@ -1538,6 +1540,18 @@ namespace Kite {
         addFallbackUAVIfNeeded(inputs.OutReceiverMaterial, m_FallbackFloatUAV, "_RecMat");
         addFallbackUAVIfNeeded(inputs.OutReceiverMotionValidity, m_FallbackFloatUAV, "_RecMot");
         addFallbackUAVIfNeeded(inputs.OutCorrespondenceID, m_FallbackUIntUAV, "_CorrID");
+        auto addReflectionUAVIfNeeded = [&](const RHI::RHITexture* tex, const char* suffix) {
+            const RHI::RHITexture* target = (tex && tex->IsValid()) ? tex : &m_FallbackFloatUAV;
+            if (target->IsValid() && declaredTextures.insert(target->GetNative()).second) {
+                const bool preserveRefl = preserveColor;
+                const auto r = graph.Import(std::string(passName) + suffix, target->GetNative(), preserveRefl);
+                usages.push_back({ r, RHI::RHIResourceLayout::ShaderResourceStorage,
+                                   preserveRefl ? RenderGraph::Access::ReadWrite : RenderGraph::Access::Write,
+                                   RenderGraph::Load::None });
+            }
+        };
+        addReflectionUAVIfNeeded(inputs.OutReflectionEnvironment, "_ReflEnv");
+        addReflectionUAVIfNeeded(inputs.OutReflectionResponse, "_ReflResp");
         if (inputs.PrevCorrespondence && inputs.PrevCorrespondence->IsValid() &&
             declaredTextures.insert(inputs.PrevCorrespondence->GetNative()).second) {
             const auto prevR = graph.Import(std::string(passName) + "_PrevCorr", inputs.PrevCorrespondence->GetNative(), true);
@@ -1588,6 +1602,14 @@ namespace Kite {
         auto locDepth = inputs.LocalShadowDepthSRV ? inputs.LocalShadowDepthSRV : m_FallbackDepthSRV.GetSRV();
         auto froxel = RHI::RHIMaterial::GetDefaultEmptyFroxelVolumeTexture()->GetSRV();
         auto ltc = inputs.AreaLightLTCSRV ? inputs.AreaLightLTCSRV : white->GetSRV();
+        auto gtaoSRV = inputs.ForwardOcclusionSRV ? inputs.ForwardOcclusionSRV : white->GetSRV();
+        auto gtaoDepthSRV = inputs.ForwardOcclusionDepthSRV ? inputs.ForwardOcclusionDepthSRV : white->GetSRV();
+        auto probe0 = inputs.ReflectionProbeCubeSRVs[0] ? inputs.ReflectionProbeCubeSRVs[0] : pref;
+        auto probe1 = inputs.ReflectionProbeCubeSRVs[1] ? inputs.ReflectionProbeCubeSRVs[1] : pref;
+        auto probe2 = inputs.ReflectionProbeCubeSRVs[2] ? inputs.ReflectionProbeCubeSRVs[2] : pref;
+        auto probe3 = inputs.ReflectionProbeCubeSRVs[3] ? inputs.ReflectionProbeCubeSRVs[3] : pref;
+        auto ddgiIrrad = inputs.DDGIIrradianceSRV ? inputs.DDGIIrradianceSRV : white->GetSRV();
+        auto ddgiDist = inputs.DDGIDistanceSRV ? inputs.DDGIDistanceSRV : white->GetSRV();
         auto prevCorrSRV = (inputs.PrevCorrespondence && inputs.PrevCorrespondence->IsValid())
             ? inputs.PrevCorrespondence->GetSRV() : m_FallbackUIntSRV.GetSRV();
         auto decCorrSRV = (inputs.DecalCorrespondenceHash && inputs.DecalCorrespondenceHash->IsValid())
@@ -1606,7 +1628,10 @@ namespace Kite {
             inputs.ClusterGridSRV ? inputs.ClusterGridSRV : m_FallbackZeroUIntBuf.GetSRV(),
             inputs.ClusterIndicesSRV ? inputs.ClusterIndicesSRV : m_FallbackZeroUIntBuf.GetSRV(),
             inputs.ClusteredLightsSRV ? inputs.ClusteredLightsSRV : m_FallbackZeroUIntBuf.GetSRV(),
-            white->GetSRV(), black->GetSRV(), transparentBlack->GetSRV(), ltc, froxel, prevCorrSRV, decCorrSRV
+            gtaoSRV, gtaoDepthSRV,
+            probe0, probe1, probe2, probe3,
+            ltc, ddgiIrrad, ddgiDist,
+            black->GetSRV(), transparentBlack->GetSRV(), froxel, prevCorrSRV, decCorrSRV
         };
         for (const nri::Descriptor* d : readDescs) {
             if (d) ok = ok && graph.DeclareRead(passName, d);
@@ -1655,6 +1680,14 @@ namespace Kite {
         auto locDepth = inputs.LocalShadowDepthSRV ? inputs.LocalShadowDepthSRV : m_FallbackDepthSRV.GetSRV();
         auto froxel = RHI::RHIMaterial::GetDefaultEmptyFroxelVolumeTexture()->GetSRV();
         auto ltc = inputs.AreaLightLTCSRV ? inputs.AreaLightLTCSRV : white->GetSRV();
+        auto gtaoSRV = inputs.ForwardOcclusionSRV ? inputs.ForwardOcclusionSRV : white->GetSRV();
+        auto gtaoDepthSRV = inputs.ForwardOcclusionDepthSRV ? inputs.ForwardOcclusionDepthSRV : white->GetSRV();
+        auto probe0 = inputs.ReflectionProbeCubeSRVs[0] ? inputs.ReflectionProbeCubeSRVs[0] : pref;
+        auto probe1 = inputs.ReflectionProbeCubeSRVs[1] ? inputs.ReflectionProbeCubeSRVs[1] : pref;
+        auto probe2 = inputs.ReflectionProbeCubeSRVs[2] ? inputs.ReflectionProbeCubeSRVs[2] : pref;
+        auto probe3 = inputs.ReflectionProbeCubeSRVs[3] ? inputs.ReflectionProbeCubeSRVs[3] : pref;
+        auto ddgiIrrad = inputs.DDGIIrradianceSRV ? inputs.DDGIIrradianceSRV : white->GetSRV();
+        auto ddgiDist = inputs.DDGIDistanceSRV ? inputs.DDGIDistanceSRV : white->GetSRV();
         const auto& recBuf = inputs.DrawRecords ? *inputs.DrawRecords : slot.DrawRecordsBuffer;
 
         std::vector<nri::Descriptor*> space2UAVs = {
@@ -1666,6 +1699,10 @@ namespace Kite {
         };
         std::vector<nri::Descriptor*> space2SRVs = { irr, pref, lut, casDepth, locDepth };
         std::vector<nri::Descriptor*> space2UAVBufs = { slot.WaveTelemetryBuffer.GetUAV() };
+        std::vector<nri::Descriptor*> space2ReflUAVs = {
+            (inputs.OutReflectionEnvironment && inputs.OutReflectionEnvironment->IsValid()) ? inputs.OutReflectionEnvironment->GetUAV() : m_FallbackFloatUAV.GetUAV(),
+            (inputs.OutReflectionResponse && inputs.OutReflectionResponse->IsValid()) ? inputs.OutReflectionResponse->GetUAV() : m_FallbackFloatUAV.GetUAV()
+        };
         std::vector<nri::Descriptor*> space3SRVs = {
             inputs.ClusterHeaderSRV ? inputs.ClusterHeaderSRV : m_FallbackZeroUIntBuf.GetSRV(),
             inputs.ClusterGridSRV ? inputs.ClusterGridSRV : m_FallbackZeroUIntBuf.GetSRV(),
@@ -1673,10 +1710,10 @@ namespace Kite {
             inputs.ClusteredLightsSRV ? inputs.ClusteredLightsSRV : m_FallbackZeroUIntBuf.GetSRV()
         };
         std::vector<nri::Descriptor*> space4SRVs = {
-            white->GetSRV(), white->GetSRV(),
-            pref, pref, pref, pref,
+            gtaoSRV, gtaoDepthSRV,
+            probe0, probe1, probe2, probe3,
             ltc,
-            white->GetSRV(), white->GetSRV(),
+            ddgiIrrad, ddgiDist,
             black->GetSRV(), black->GetSRV(), black->GetSRV(), black->GetSRV(),
             transparentBlack->GetSRV(), transparentBlack->GetSRV(), transparentBlack->GetSRV()
         };
@@ -1700,6 +1737,7 @@ namespace Kite {
         if (!pool.UpdateTextureRange(slot.ResolveSpace2Set, 0u, 0u, space2UAVs) ||
             !pool.UpdateTextureRange(slot.ResolveSpace2Set, 1u, 0u, space2SRVs) ||
             !pool.UpdateBufferRange(slot.ResolveSpace2Set, 2u, 0u, space2UAVBufs) ||
+            !pool.UpdateTextureRange(slot.ResolveSpace2Set, 3u, 0u, space2ReflUAVs) ||
             !pool.UpdateBufferRange(slot.ResolveSpace3Set, 0u, 0u, space3SRVs) ||
             !pool.UpdateTextureRange(slot.ResolveSpace4Set, 0u, 0u, space4SRVs) ||
             !pool.UpdateTextureRange(slot.ResolveSpace5Set, 0u, 0u, space5SRVs) ||
@@ -1844,6 +1882,9 @@ namespace Kite {
         if ((resolveFlags & kVisResolveFlagDepthOwnerCheck) != 0u) {
             binFlags |= kVisBinClassifyFlagDepthOwnerCheck;
         }
+        if ((resolveFlags & kVisResolveFlagWriteReflectionOutputs) != 0u) {
+            binFlags |= kVisBinClassifyFlagWriteReflection;
+        }
 
         VisBinConstants binCB{};
         binCB.Width = w;
@@ -1913,6 +1954,17 @@ namespace Kite {
             addFallbackUAV(inputs.OutReceiverMaterial, m_FallbackFloatUAV, "_RecMat");
             addFallbackUAV(inputs.OutReceiverMotionValidity, m_FallbackFloatUAV, "_RecMot");
             addFallbackUAV(inputs.OutCorrespondenceID, m_FallbackUIntUAV, "_CorrID");
+            auto addReflectionUAV = [&](const RHI::RHITexture* tex, const char* suffix) {
+                const RHI::RHITexture* target = (tex && tex->IsValid()) ? tex : &m_FallbackFloatUAV;
+                if (target->IsValid() && declaredTextures.insert(target->GetNative()).second) {
+                    const auto r = graph.Import(std::string(classifyPassName) + suffix, target->GetNative(), preserveColor);
+                    usages.push_back({ r, RHI::RHIResourceLayout::ShaderResourceStorage,
+                                       preserveColor ? RenderGraph::Access::ReadWrite : RenderGraph::Access::Write,
+                                       RenderGraph::Load::None });
+                }
+            };
+            addReflectionUAV(inputs.OutReflectionEnvironment, "_ReflEnv");
+            addReflectionUAV(inputs.OutReflectionResponse, "_ReflResp");
 
             graph.AddPass(std::string(classifyPassName), usages);
         }
@@ -2003,11 +2055,16 @@ namespace Kite {
             slot.BinTileListBuffer.GetUAV(),
             slot.BinTelemetryBuffer.GetUAV()
         };
+        std::vector<nri::Descriptor*> binSpace2ReflUAVs = {
+            (inputs.OutReflectionEnvironment && inputs.OutReflectionEnvironment->IsValid()) ? inputs.OutReflectionEnvironment->GetUAV() : m_FallbackFloatUAV.GetUAV(),
+            (inputs.OutReflectionResponse && inputs.OutReflectionResponse->IsValid()) ? inputs.OutReflectionResponse->GetUAV() : m_FallbackFloatUAV.GetUAV()
+        };
         std::vector<nri::Descriptor*> binSpace8Tex = { inputs.VisBuffer->GetSRV() };
         std::vector<nri::Descriptor*> binSpace8Buf = { recBuf.GetSRV() };
 
         if (!pool->UpdateTextureRange(slot.BinningSpace2Set, 0u, 0u, binSpace2UAVs) ||
             !pool->UpdateBufferRange(slot.BinningSpace2Set, 1u, 0u, binSpace2UAVBufs) ||
+            !pool->UpdateTextureRange(slot.BinningSpace2Set, 2u, 0u, binSpace2ReflUAVs) ||
             !pool->UpdateTextureRange(slot.BinningSpace8Set, 0u, 0u, binSpace8Tex) ||
             !pool->UpdateBufferRange(slot.BinningSpace8Set, 1u, 0u, binSpace8Buf) ||
             !pool->UpdateStructuredBuffer(slot.BinningSpace9Set, 0u, 0u, bindless.GetMaterialHeapBuffer().GetSRV())) {

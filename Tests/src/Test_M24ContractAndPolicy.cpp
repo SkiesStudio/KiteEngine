@@ -18,6 +18,7 @@
 #include <Kite/SceneExtraction.hpp>
 #include <Kite/SceneRenderSettings.hpp>
 #include <Kite/Types.hpp>
+#include <Kite/VisBufferBinningData.hpp>
 #include <Kite/VisibilityBufferData.hpp>
 #include <Kite/VisibilityBufferPass.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
@@ -117,6 +118,9 @@ namespace {
         M24_CHECK(defaultInst.ClusterAndReserved.w == kDefaultGPUInstanceDecalReceiverMask &&
                   defaultInst.ClusterAndReserved.w == 0xFFFFFFFFu,
                   "M24-A1: GPUInstanceData::ClusterAndReserved.w defaults to full DecalReceiverMask");
+        M24_CHECK(kVisResolveFlagWriteReflectionOutputs == (1u << 4) &&
+                  kVisBinClassifyFlagWriteReflection == (1u << 4),
+                  "M24-B1.1: VisBuffer reflection output resolve & binning flags match (1u << 4)");
 
         // 3. Backend capabilities & policy axes
         const auto d3dCaps = QueryRendererCapabilities(RendererBackendType::ModernRHI_D3D12);
@@ -846,9 +850,10 @@ namespace {
                 return finish(false);
             }
             const std::filesystem::path shaderDir(KITE_SHADER_DIR);
-            std::string fwdSrc, visSrc, velSrc;
+            std::string fwdSrc, visSrc, visBinSrc, velSrc;
             if (!ReadShaderText(shaderDir / "ForwardPBR.hlsl", fwdSrc) ||
                 !ReadShaderText(shaderDir / "VisBufferResolve.hlsl", visSrc) ||
+                !ReadShaderText(shaderDir / "VisBufferBinning.hlsl", visBinSrc) ||
                 !ReadShaderText(shaderDir / "Velocity.hlsl", velSrc)) {
                 std::cerr << "FAIL: Could not load core HLSL shaders\n";
                 return finish(false);
@@ -899,11 +904,25 @@ namespace {
                 return true;
             };
 
-            RHIShaderCompileResult fwdDxil, fwdSpv, visDxil, visSpv, velDxil, velSpv;
+            RHIShaderCompileResult fwdDxil, fwdSpv, visDxil, visSpv, binClearDxil, binClearSpv, binClsDxil, binClsSpv, velDxil, velSpv;
             if (!compileBoth(fwdSrc, "ForwardPBR.hlsl", "PSMain", RHIShaderStage::Fragment, fwdDxil, fwdSpv) ||
                 !compileBoth(visSrc, "VisBufferResolve.hlsl", "CSMain", RHIShaderStage::Compute, visDxil, visSpv) ||
+                !compileBoth(visBinSrc, "VisBufferBinning.hlsl", "CSBinClear", RHIShaderStage::Compute, binClearDxil, binClearSpv) ||
+                !compileBoth(visBinSrc, "VisBufferBinning.hlsl", "CSBinClassify", RHIShaderStage::Compute, binClsDxil, binClsSpv) ||
                 !compileBoth(velSrc, "Velocity.hlsl", "PSMesh", RHIShaderStage::Fragment, velDxil, velSpv)) {
                 return finish(false);
+            }
+
+            // M24-B1.1: Verify out_ReflectionEnvironment (u11, space2) & out_ReflectionResponse (u12, space2)
+            // exist consistently in both VisBufferResolve.hlsl and VisBufferBinning.hlsl
+            for (const auto* refl : { &visDxil.Reflection, &visSpv.Reflection, &binClsDxil.Reflection, &binClsSpv.Reflection }) {
+                const auto* envRes = refl->FindResource("out_ReflectionEnvironment");
+                const auto* respRes = refl->FindResource("out_ReflectionResponse");
+                if (!envRes || envRes->Space != 2u || envRes->BindPoint != 11u ||
+                    !respRes || respRes->Space != 2u || respRes->BindPoint != 12u) {
+                    std::cerr << "FAIL: VisBuffer space2 reflection output UAVs (u11/u12) missing or misbound\n";
+                    return finish(false);
+                }
             }
 
             // Test MaterialSurfaceShader engine resource recognition on space4 t9..t15

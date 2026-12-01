@@ -13,10 +13,11 @@ namespace Kite {
     inline constexpr uint32_t kVisBufferMaxDrawRecords      = 65536u;
     inline constexpr uint32_t kVisMeshModeIndirectList      = 0x80000000u;
 
-    inline constexpr uint32_t kVisResolveFlagDepthOwnerCheck       = 1u << 0;
-    inline constexpr uint32_t kVisResolveFlagWriteReceiverOutputs  = 1u << 1;
-    inline constexpr uint32_t kVisResolveFlagHasPrevCorrespondence = 1u << 2;
-    inline constexpr uint32_t kVisResolveFlagWriteScratchAlphaMask = 1u << 3;
+    inline constexpr uint32_t kVisResolveFlagDepthOwnerCheck         = 1u << 0;
+    inline constexpr uint32_t kVisResolveFlagWriteReceiverOutputs    = 1u << 1;
+    inline constexpr uint32_t kVisResolveFlagHasPrevCorrespondence   = 1u << 2;
+    inline constexpr uint32_t kVisResolveFlagWriteScratchAlphaMask   = 1u << 3;
+    inline constexpr uint32_t kVisResolveFlagWriteReflectionOutputs  = 1u << 4;
 
     struct ReceiverSurfaceStats {
         uint32_t Width = 0u;

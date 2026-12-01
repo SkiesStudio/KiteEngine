@@ -1,0 +1,1094 @@
+#include "OcclusionTestSupport.hpp"
+#include "RHIReadback.hpp"
+#include <Kite/Components.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/ScenePassConstants.hpp>
+#include <Kite/SceneRenderSettings.hpp>
+#include <Kite/UnifiedGeometryArena.hpp>
+#include <Kite/VisBufferBinningData.hpp>
+#include <Kite/VisibilityBufferData.hpp>
+#include <Kite/VisibilityBufferPass.hpp>
+#include <Kite/RHI/RHIBindless.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/packing.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <string>
+#include <vector>
+
+#define M24_REFL_CHECK(cond, msg)                                                              \
+    do {                                                                                       \
+        if (!(cond)) {                                                                         \
+            std::cerr << "FAIL (" << __FILE__ << ":" << __LINE__ << "): " << (msg) << "\n";    \
+            return false;                                                                      \
+        }                                                                                      \
+    } while (0)
+
+namespace {
+    using namespace Kite;
+    using namespace Kite::RHI;
+
+    bool WriteSolidHDRFile(const std::filesystem::path& path, const glm::vec3& color) {
+        std::filesystem::create_directories(path.parent_path());
+        std::ofstream file(path, std::ios::binary);
+        if (!file.is_open()) return false;
+        file << "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 16 +X 32\n";
+        unsigned char pixel[4]{ 0, 0, 0, 0 };
+        const float maximum = std::max({ color.x, color.y, color.z });
+        if (maximum > 1e-6f) {
+            int exponent = 0;
+            const float scale = std::frexp(maximum, &exponent) * 256.0f / maximum;
+            pixel[0] = static_cast<unsigned char>(std::clamp(color.x * scale, 0.0f, 255.0f));
+            pixel[1] = static_cast<unsigned char>(std::clamp(color.y * scale, 0.0f, 255.0f));
+            pixel[2] = static_cast<unsigned char>(std::clamp(color.z * scale, 0.0f, 255.0f));
+            pixel[3] = static_cast<unsigned char>(exponent + 128);
+        }
+        for (int i = 0; i < 16 * 32; ++i) {
+            file.write(reinterpret_cast<const char*>(pixel), 4);
+        }
+        return static_cast<bool>(file);
+    }
+
+    std::shared_ptr<RHIMaterial> MakeChromeMaterial(float roughness = 0.04f, float metallic = 1.0f) {
+        RHIMaterialDesc desc{};
+        desc.ShadingModel = RHIShadingModel::SolidColor;
+        desc.SurfaceType = SurfaceType::Opaque;
+        desc.CullMode = CullMode::None;
+        desc.BaseColor = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
+        desc.Metallic = metallic;
+        desc.Roughness = roughness;
+        return std::make_shared<RHIMaterial>(desc);
+    }
+
+    std::shared_ptr<RHIMaterial> MakeEmissiveMaterial(const glm::vec3& color, float intensity = 1.0f, CullMode cull = CullMode::None) {
+        RHIMaterialDesc desc{};
+        desc.ShadingModel = RHIShadingModel::SolidColor;
+        desc.SurfaceType = SurfaceType::Opaque;
+        desc.CullMode = cull;
+        desc.BaseColor = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        desc.Roughness = 1.0f;
+        desc.Metallic = 0.0f;
+        desc.EmissiveColor = color;
+        desc.EmissiveIntensity = intensity;
+        return std::make_shared<RHIMaterial>(desc);
+    }
+
+    RenderMeshInstance MakeBoxInstance(uint32_t entityID,
+                                       const std::shared_ptr<RHIMesh>& mesh,
+                                       const std::shared_ptr<const RHIMeshView>& meshView,
+                                       const std::shared_ptr<RHIMaterial>& material,
+                                       const glm::vec3& position,
+                                       const glm::vec3& scale,
+                                       bool castsShadows = false) {
+        RenderMeshInstance inst{};
+        inst.EntityID = entityID;
+        inst.StableUUID = entityID;
+        inst.NativeMesh = mesh;
+        inst.NativeView = meshView;
+        inst.Material.RHIMaterialAsset = material;
+        inst.Material.AlbedoColor = material->GetDesc().BaseColor;
+        inst.WorldTransform = glm::scale(glm::translate(glm::mat4(1.0f), position), scale);
+        inst.CastsShadows = castsShadows;
+        return inst;
+    }
+
+    bool ReadTexture2DRGBA16(RHITexture& texture, std::vector<glm::vec4>& pixels) {
+        if (!texture.IsValid() || texture.GetFormat() != RHITextureFormat::RGBA16_FLOAT) {
+            return false;
+        }
+        auto& device = RHIDevice::Get();
+        const auto alignment = device.GetNRICore().GetDeviceDesc(*device.GetNRIDevice()).memoryAlignment;
+        const auto align = [](uint32_t value, uint32_t step) { return (value + step - 1u) / step * step; };
+        const uint32_t w = texture.GetWidth();
+        const uint32_t h = texture.GetHeight();
+        nri::TextureDataLayoutDesc layout{};
+        layout.rowPitch = align(w * 8u, alignment.uploadBufferTextureRow);
+        layout.slicePitch = align(layout.rowPitch * h, alignment.uploadBufferTextureSlice);
+
+        RHIBufferDesc desc{};
+        desc.Size = layout.slicePitch;
+        desc.MemoryLocation = RHIMemoryLocation::HostReadback;
+        RHIBuffer readback;
+        RHICommandBuffer cmd;
+        if (!readback.Init(desc) || !cmd.Init() || !cmd.Begin()) {
+            return false;
+        }
+
+        nri::TextureRegionDesc region{};
+        region.width = static_cast<nri::Dim_t>(w);
+        region.height = static_cast<nri::Dim_t>(h);
+        region.depth = 1u;
+        region.planes = nri::PlaneBits::COLOR;
+
+        cmd.TransitionTexture(texture.GetNative(), RHIResourceLayout::Undefined, RHIResourceLayout::CopySource);
+        cmd.ReadbackTextureToBuffer(*readback.GetNative(), layout, *texture.GetNative(), region);
+        cmd.TransitionTexture(texture.GetNative(), RHIResourceLayout::CopySource, RHIResourceLayout::ShaderResource);
+        if (!cmd.End() || !cmd.Submit() || !device.WaitIdle()) {
+            return false;
+        }
+
+        const auto* data = static_cast<const uint8_t*>(readback.Map());
+        if (!data) return false;
+        pixels.resize(size_t(w) * h);
+        for (uint32_t y = 0u; y < h; ++y) {
+            for (uint32_t x = 0u; x < w; ++x) {
+                uint32_t packed[2]{};
+                std::memcpy(packed, data + size_t(y) * layout.rowPitch + size_t(x) * 8u, 8);
+                pixels[size_t(y) * w + x] = glm::vec4(
+                    glm::unpackHalf2x16(packed[0]),
+                    glm::unpackHalf2x16(packed[1]));
+            }
+        }
+        readback.Unmap();
+        return true;
+    }
+
+    bool ProjectWorldToPixel(const PerspectiveCamera& camera,
+                             uint32_t width,
+                             uint32_t height,
+                             const glm::vec3& worldPos,
+                             uint32_t& outX,
+                             uint32_t& outY) {
+        const glm::vec4 clip = camera.GetViewProjectionMatrix() * glm::vec4(worldPos, 1.0f);
+        if (clip.w <= 1e-4f) return false;
+        const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+        const float u = ndc.x * 0.5f + 0.5f;
+        const float v = 0.5f - ndc.y * 0.5f;
+        if (u <= 0.02f || u >= 0.98f || v <= 0.02f || v >= 0.98f) return false;
+        outX = static_cast<uint32_t>(std::clamp(u * static_cast<float>(width), 0.0f, static_cast<float>(width - 1u)));
+        outY = static_cast<uint32_t>(std::clamp(v * static_cast<float>(height), 0.0f, static_cast<float>(height - 1u)));
+        return true;
+    }
+
+    glm::vec3 AverageRegion(const std::vector<glm::vec4>& pixels,
+                            uint32_t width,
+                            uint32_t x0, uint32_t y0,
+                            uint32_t x1, uint32_t y1) {
+        glm::vec3 sum(0.0f);
+        uint32_t count = 0u;
+        for (uint32_t y = y0; y < y1; ++y) {
+            for (uint32_t x = x0; x < x1; ++x) {
+                sum += glm::vec3(pixels[size_t(y) * width + x]);
+                ++count;
+            }
+        }
+        return count > 0u ? (sum / static_cast<float>(count)) : glm::vec3(0.0f);
+    }
+
+    glm::vec3 SampleWindowAroundPixel(const std::vector<glm::vec4>& pixels,
+                                      uint32_t width,
+                                      uint32_t height,
+                                      uint32_t cx,
+                                      uint32_t cy,
+                                      uint32_t halfExtent = 2u) {
+        const uint32_t x0 = cx > halfExtent ? cx - halfExtent : 0u;
+        const uint32_t y0 = cy > halfExtent ? cy - halfExtent : 0u;
+        const uint32_t x1 = std::min(width, cx + halfExtent + 1u);
+        const uint32_t y1 = std::min(height, cy + halfExtent + 1u);
+        return AverageRegion(pixels, width, x0, y0, x1, y1);
+    }
+
+    float MeanRGBDiff(const std::vector<glm::vec4>& a, const std::vector<glm::vec4>& b) {
+        if (a.size() != b.size() || a.empty()) return 1e9f;
+        double sum = 0.0;
+        for (size_t i = 0u; i < a.size(); ++i) {
+            sum += (std::abs(a[i].r - b[i].r) + std::abs(a[i].g - b[i].g) + std::abs(a[i].b - b[i].b)) / 3.0;
+        }
+        return static_cast<float>(sum / static_cast<double>(a.size()));
+    }
+
+    float MaxRGBDiff(const std::vector<glm::vec4>& a, const std::vector<glm::vec4>& b) {
+        if (a.size() != b.size() || a.empty()) return 1e9f;
+        float mx = 0.0f;
+        for (size_t i = 0u; i < a.size(); ++i) {
+            mx = std::max(mx, std::abs(a[i].r - b[i].r));
+            mx = std::max(mx, std::abs(a[i].g - b[i].g));
+            mx = std::max(mx, std::abs(a[i].b - b[i].b));
+        }
+        return mx;
+    }
+
+    std::shared_ptr<RHIViewTargets> BuildTargetsForSettings(const RHIDevice& device,
+                                                            const SceneRenderSettings& reqSettings,
+                                                            uint32_t width,
+                                                            uint32_t height,
+                                                            RHITextureFormat colorFmt = RHITextureFormat::RGBA8_UNORM) {
+        const auto backendPolicy = RenderBackendPolicy::FromDevice(device.GetCapabilities());
+        const auto effective = ViewTargetContract::ResolveEffectiveSettings(
+            backendPolicy.ResolveSettings(reqSettings), false, true, nullptr);
+        ViewTargetContract::ViewTargetPolicyInput ti{};
+        ti.Width = width;
+        ti.Height = height;
+        ti.ColorFormat = colorFmt;
+        ti.DepthFormat = RHITextureFormat::D32_FLOAT;
+        ti.EnableDepth = true;
+        ti.OwnPrimary = true;
+        ti.IsSubCapture = false;
+        ti.WantsSubsurface = false;
+        const RHIViewTargetDesc desc = ViewTargetContract::BuildViewTargetDesc(effective, ti);
+        auto vt = std::make_shared<RHIViewTargets>();
+        if (!vt->Configure(desc, nullptr, nullptr, FroxelHistoryPolicy::AllowStaticFog)) {
+            return nullptr;
+        }
+        return vt;
+    }
+
+    bool TestCPU() {
+        M24_REFL_CHECK(kVisResolveFlagWriteReflectionOutputs == (1u << 4),
+                       "kVisResolveFlagWriteReflectionOutputs must equal (1u << 4)");
+        M24_REFL_CHECK(kVisBinClassifyFlagWriteReflection == (1u << 4),
+                       "kVisBinClassifyFlagWriteReflection must equal (1u << 4)");
+
+        VisResolveDispatchInputs def{};
+        M24_REFL_CHECK(def.OutReflectionEnvironment == nullptr &&
+                       def.OutReflectionResponse == nullptr &&
+                       def.ForwardOcclusionSRV == nullptr &&
+                       def.ForwardOcclusionDepthSRV == nullptr &&
+                       def.DDGIIrradianceSRV == nullptr &&
+                       def.DDGIDistanceSRV == nullptr,
+                       "VisResolveDispatchInputs reflection/occlusion/DDGI slots default to nullptr");
+        for (const auto* s : def.ReflectionProbeCubeSRVs) {
+            M24_REFL_CHECK(s == nullptr, "ReflectionProbeCubeSRVs entries default to nullptr");
+        }
+        std::cout << "PASS M24ReflectionProbeCPU\n";
+        return true;
+    }
+
+    bool RunSubtestA_BoxSphereOverlapParity(RHISceneRenderer& renderer, const std::filesystem::path& outputDir) {
+        auto& device = RHIDevice::Get();
+        renderer.ClearDynamicReflectionProbes();
+        M24_REFL_CHECK(device.WaitIdle(), "SubA WaitIdle");
+
+        M24_REFL_CHECK(
+            WriteSolidHDRFile(outputDir / "m24_red.hdr",   { 2.0f, 0.04f, 0.04f }) &&
+            WriteSolidHDRFile(outputDir / "m24_green.hdr", { 0.04f, 2.0f, 0.04f }) &&
+            WriteSolidHDRFile(outputDir / "m24_blue.hdr",  { 0.04f, 0.04f, 2.0f }) &&
+            WriteSolidHDRFile(outputDir / "m24_white.hdr", { 1.2f, 1.2f, 1.2f }),
+            "SubA authored HDR probe assets");
+
+        auto cube = RHIMesh::CreateCube(1.0f);
+        M24_REFL_CHECK(cube && cube->IsValid(), "SubA cube mesh");
+        auto cubeView = cube->CaptureView();
+        auto chromeMat = MakeChromeMaterial(0.04f, 1.0f);
+
+        constexpr uint32_t W = 256u;
+        constexpr uint32_t H = 128u;
+        RHITexture hdrColor, depthTex;
+        M24_REFL_CHECK(hdrColor.Init(RHITextureDesc::RenderTarget2D(W, H, RHITextureFormat::RGBA16_FLOAT)) &&
+                       depthTex.Init(RHITextureDesc::DepthStencil2D(W, H)),
+                       "SubA targets init");
+
+        PerspectiveCamera cam(45.0f, float(W) / float(H), 0.1f, 100.0f);
+        cam.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, 12.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                          glm::vec3(0.0f, 0.0f, 12.0f));
+
+        RenderWorld world{};
+        world.SceneRevision = 9201u;
+        world.Skybox.Authored = true;
+        world.Skybox.Enabled = false;
+        world.Meshes.push_back(MakeBoxInstance(101u, cube, cubeView, chromeMat, { 0.0f, 0.0f, 0.0f }, { 16.0f, 2.5f, 0.5f }));
+
+        RenderReflectionProbe leftProbe{};
+        leftProbe.EntityID = 5201u;
+        leftProbe.Shape = 0; // Box
+        leftProbe.Position = { -6.0f, 0.0f, 0.0f };
+        leftProbe.BoxExtents = { 4.0f, 12.0f, 12.0f };
+        leftProbe.BlendDistance = 8.0f;
+        leftProbe.Intensity = 1.0f;
+        leftProbe.ParallaxCorrected = false;
+        leftProbe.CubemapPath = "m24_red.hdr";
+
+        RenderReflectionProbe rightProbe{};
+        rightProbe.EntityID = 5202u;
+        rightProbe.Shape = 0; // Box
+        rightProbe.Position = { 6.0f, 0.0f, 0.0f };
+        rightProbe.BoxExtents = { 4.0f, 12.0f, 12.0f };
+        rightProbe.BlendDistance = 8.0f;
+        rightProbe.Intensity = 1.0f;
+        rightProbe.ParallaxCorrected = false;
+        rightProbe.CubemapPath = "m24_green.hdr";
+
+        world.ReflectionProbes = { leftProbe, rightProbe };
+
+        auto renderAndReadLinear = [&](GeometryVisibilityMode mode, std::vector<glm::vec4>& outPixels) -> bool {
+            SceneRenderSettings s{};
+            s.GeometryRouteMode = mode;
+            s.EnableBindlessMaterials = true;
+            s.EnableClusteredLighting = false;
+            s.EnableShadows = false;
+            s.EnableSkybox = false;
+            s.EnableGTAO = false;
+            s.EnableSSR = false;
+            s.EnablePlanarReflections = false;
+            s.EnableToneMapping = true;
+            s.EnableParticles = false;
+            s.EnableStudioLightLobes = false;
+            renderer.RenderWorldView(world, cam, &hdrColor, &depthTex, s);
+            if (!renderer.WasLastRenderSuccessful() || renderer.GetDiagnostics().HasErrors() || !device.WaitIdle()) {
+                return false;
+            }
+            auto* linear = renderer.GetIntermediateHDRTarget();
+            return linear && ReadTexture2DRGBA16(*linear, outPixels);
+        };
+
+        // 1. Box probe overlap parity: CPUForward vs VisibilityIndexed
+        std::vector<glm::vec4> fwdBoxPixels, visBoxPixels;
+        M24_REFL_CHECK(renderAndReadLinear(GeometryVisibilityMode::CPUForward, fwdBoxPixels), "SubA Box CPUForward render");
+        M24_REFL_CHECK(renderAndReadLinear(GeometryVisibilityMode::VisibilityIndexed, visBoxPixels), "SubA Box VisibilityIndexed render");
+        M24_REFL_CHECK(renderer.GetLastEffectiveViewRoute().VisibilityBufferActive &&
+                       renderer.GetLastReceiverSurfaceStats().EligibleVisDrawCount >= 1u &&
+                       renderer.GetLastReflectionFrame().ActiveProbeCount == 2u &&
+                       renderer.WasLastVisibilityBinnedResolveUsed(),
+                       "SubA expected VisibilityIndexed binned resolve + 2 active box probes");
+
+        const float boxDiff = MeanRGBDiff(visBoxPixels, fwdBoxPixels);
+        uint32_t lx = 0, ly = 0, cx = 0, cy = 0, rx = 0, ry = 0;
+        M24_REFL_CHECK(ProjectWorldToPixel(cam, W, H, { -6.0f, 0.0f, 0.25f }, lx, ly) &&
+                       ProjectWorldToPixel(cam, W, H, {  0.0f, 0.0f, 0.25f }, cx, cy) &&
+                       ProjectWorldToPixel(cam, W, H, {  6.0f, 0.0f, 0.25f }, rx, ry),
+                       "SubA sample projections");
+        const glm::vec3 visL = SampleWindowAroundPixel(visBoxPixels, W, H, lx, ly);
+        const glm::vec3 visC = SampleWindowAroundPixel(visBoxPixels, W, H, cx, cy);
+        const glm::vec3 visR = SampleWindowAroundPixel(visBoxPixels, W, H, rx, ry);
+        std::cout << "  [M24-B1.1 SubA Box] meanDiff=" << boxDiff
+                  << " L=(" << visL.r << "," << visL.g << ")"
+                  << " C=(" << visC.r << "," << visC.g << ")"
+                  << " R=(" << visR.r << "," << visR.g << ")\n";
+        M24_REFL_CHECK(boxDiff < 0.025f &&
+                       visL.r > visL.g * 4.0f &&
+                       visC.r > 0.3f && visC.g > 0.3f &&
+                       visR.g > visR.r * 4.0f,
+                       "SubA Box probe VisibilityIndexed matches ForwardPBR closely");
+
+        // 2. Sphere probe overlap parity: CPUForward vs VisibilityIndexed
+        world.SceneRevision = 9202u;
+        world.ReflectionProbes[0].Shape = 1; // Sphere
+        world.ReflectionProbes[0].Radius = 4.0f;
+        world.ReflectionProbes[1].Shape = 1; // Sphere
+        world.ReflectionProbes[1].Radius = 4.0f;
+        std::vector<glm::vec4> fwdSpherePixels, visSpherePixels;
+        M24_REFL_CHECK(renderAndReadLinear(GeometryVisibilityMode::CPUForward, fwdSpherePixels), "SubA Sphere CPUForward render");
+        M24_REFL_CHECK(renderAndReadLinear(GeometryVisibilityMode::VisibilityIndexed, visSpherePixels), "SubA Sphere VisibilityIndexed render");
+        const float sphereDiff = MeanRGBDiff(visSpherePixels, fwdSpherePixels);
+        std::cout << "  [M24-B1.1 SubA Sphere] meanDiff=" << sphereDiff << "\n";
+        M24_REFL_CHECK(sphereDiff < 0.025f &&
+                       renderer.GetLastEffectiveViewRoute().VisibilityBufferActive &&
+                       renderer.GetLastReflectionFrame().ActiveProbeCount == 2u,
+                       "SubA Sphere probe VisibilityIndexed matches ForwardPBR closely");
+        return true;
+    }
+
+    bool RunSubtestB_ParallaxParity(RHISceneRenderer& renderer) {
+        auto& device = RHIDevice::Get();
+        renderer.ClearDynamicReflectionProbes();
+        M24_REFL_CHECK(device.WaitIdle(), "SubB WaitIdle");
+
+        auto cube = RHIMesh::CreateCube(1.0f);
+        M24_REFL_CHECK(cube && cube->IsValid(), "SubB cube mesh");
+        auto cubeView = cube->CaptureView();
+        auto chromeMat = MakeChromeMaterial(0.04f, 1.0f);
+
+        RenderWorld pWorld{};
+        pWorld.SceneRevision = 9203u;
+        pWorld.Skybox.Authored = true;
+        pWorld.Skybox.Enabled = false;
+        pWorld.Meshes.push_back(MakeBoxInstance(201u, cube, cubeView, chromeMat, { 3.5f, 0.0f, 0.0f }, { 2.0f, 2.0f, 0.2f }));
+        pWorld.Meshes.push_back(MakeBoxInstance(202u, cube, cubeView, MakeEmissiveMaterial({ 0.0f, 1.0f, 0.0f }, 3.0f), { -2.0f, 0.0f, 8.0f }, { 4.0f, 8.0f, 0.5f }));
+        pWorld.Meshes.push_back(MakeBoxInstance(203u, cube, cubeView, MakeEmissiveMaterial({ 1.0f, 0.0f, 0.0f }, 3.0f), {  3.5f, 0.0f, 8.0f }, { 4.5f, 8.0f, 0.5f }));
+
+        RenderReflectionProbe dynProbe{};
+        dynProbe.EntityID = 5231u;
+        dynProbe.Shape = 0;
+        dynProbe.Position = { -2.0f, 0.0f, 0.0f };
+        dynProbe.BoxExtents = { 16.0f, 16.0f, 16.0f };
+        dynProbe.BlendDistance = 4.0f;
+        dynProbe.Intensity = 1.0f;
+        dynProbe.DynamicCapture = true;
+        dynProbe.CaptureResolution = 64u;
+        dynProbe.CaptureShadows = false;
+        dynProbe.CaptureMode = ReflectionProbeCaptureMode::Manual;
+        dynProbe.ParallaxCorrected = false;
+
+        const auto cap = renderer.CaptureDynamicReflectionProbe(pWorld, dynProbe);
+        M24_REFL_CHECK(cap.Success && cap.CapturedFaces == 6u, "SubB dynamic reflection probe capture");
+
+        constexpr uint32_t W = 256u;
+        constexpr uint32_t H = 128u;
+        RHITexture hdrColor, depthTex;
+        M24_REFL_CHECK(hdrColor.Init(RHITextureDesc::RenderTarget2D(W, H, RHITextureFormat::RGBA16_FLOAT)) &&
+                       depthTex.Init(RHITextureDesc::DepthStencil2D(W, H)),
+                       "SubB targets init");
+
+        PerspectiveCamera cam(45.0f, float(W) / float(H), 0.1f, 100.0f);
+        cam.SetViewMatrix(glm::lookAtRH(glm::vec3(3.5f, 0.0f, 5.0f), glm::vec3(3.5f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                          glm::vec3(3.5f, 0.0f, 5.0f));
+
+        auto renderMode = [&](GeometryVisibilityMode mode, std::vector<glm::vec4>& outPixels) -> bool {
+            SceneRenderSettings s{};
+            s.GeometryRouteMode = mode;
+            s.EnableBindlessMaterials = true;
+            s.EnableClusteredLighting = false;
+            s.EnableShadows = false;
+            s.EnableSkybox = false;
+            s.EnableGTAO = false;
+            s.EnableSSR = false;
+            s.EnablePlanarReflections = false;
+            s.EnableToneMapping = true;
+            s.EnableParticles = false;
+            s.EnableStudioLightLobes = false;
+            renderer.RenderWorldView(pWorld, cam, &hdrColor, &depthTex, s);
+            if (!renderer.WasLastRenderSuccessful() || renderer.GetDiagnostics().HasErrors() || !device.WaitIdle()) {
+                return false;
+            }
+            auto* linear = renderer.GetIntermediateHDRTarget();
+            return linear && ReadTexture2DRGBA16(*linear, outPixels);
+        };
+
+        uint32_t px = 0, py = 0;
+        M24_REFL_CHECK(ProjectWorldToPixel(cam, W, H, { 3.5f, 0.0f, 0.1f }, px, py), "SubB plate projection");
+
+        // Case A: ParallaxCorrected = false -> Green wall
+        pWorld.ReflectionProbes = { dynProbe };
+        std::vector<glm::vec4> rawFwd, rawVis;
+        M24_REFL_CHECK(renderMode(GeometryVisibilityMode::CPUForward, rawFwd) &&
+                       renderMode(GeometryVisibilityMode::VisibilityIndexed, rawVis),
+                       "SubB uncorrected renders");
+        const glm::vec3 visRawCol = SampleWindowAroundPixel(rawVis, W, H, px, py);
+        const float rawDiff = MeanRGBDiff(rawVis, rawFwd);
+
+        // Case B: ParallaxCorrected = true -> Red off-axis wall + overlapping second probe
+        dynProbe.ParallaxCorrected = true;
+        RenderReflectionProbe secondParallax = dynProbe;
+        secondParallax.EntityID = 5232u;
+        secondParallax.DynamicCapture = false;
+        secondParallax.CubemapPath = "m24_red.hdr";
+        secondParallax.Intensity = 0.25f;
+        pWorld.ReflectionProbes = { dynProbe, secondParallax };
+        std::vector<glm::vec4> corrFwd, corrVis;
+        M24_REFL_CHECK(renderMode(GeometryVisibilityMode::CPUForward, corrFwd) &&
+                       renderMode(GeometryVisibilityMode::VisibilityIndexed, corrVis),
+                       "SubB parallax-corrected renders");
+        const glm::vec3 visCorrCol = SampleWindowAroundPixel(corrVis, W, H, px, py);
+        const float corrDiff = MeanRGBDiff(corrVis, corrFwd);
+
+        std::cout << "  [M24-B1.1 SubB Parallax] rawDiff=" << rawDiff << " corrDiff=" << corrDiff
+                  << " visRaw=(" << visRawCol.r << "," << visRawCol.g << ")"
+                  << " visCorr=(" << visCorrCol.r << "," << visCorrCol.g << ")\n";
+        M24_REFL_CHECK(rawDiff < 0.03f && corrDiff < 0.03f &&
+                       visRawCol.g > visRawCol.r * 2.5f && visRawCol.g > 0.5f &&
+                       visCorrCol.r > visCorrCol.g * 2.5f && visCorrCol.r > 0.5f,
+                       "SubB Parallax correction on VisibilityIndexed matches ForwardPBR closely");
+
+        renderer.ClearDynamicReflectionProbes();
+        return true;
+    }
+
+    bool RunSubtestC_FourProbesAndGTAO(RHISceneRenderer& renderer) {
+        auto& device = RHIDevice::Get();
+        renderer.ClearDynamicReflectionProbes();
+        M24_REFL_CHECK(device.WaitIdle(), "SubC WaitIdle");
+
+        auto cube = RHIMesh::CreateCube(1.0f);
+        M24_REFL_CHECK(cube && cube->IsValid(), "SubC cube mesh");
+        auto cubeView = cube->CaptureView();
+        auto chromeMat = MakeChromeMaterial(0.06f, 1.0f);
+
+        constexpr uint32_t W = 256u;
+        constexpr uint32_t H = 128u;
+        PerspectiveCamera cam(45.0f, float(W) / float(H), 0.1f, 100.0f);
+        cam.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, 12.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                          glm::vec3(0.0f, 0.0f, 12.0f));
+
+        RenderWorld world{};
+        world.SceneRevision = 9204u;
+        world.Skybox.Authored = true;
+        world.Skybox.Enabled = false;
+        world.Meshes.push_back(MakeBoxInstance(301u, cube, cubeView, chromeMat, { 0.0f, 0.0f, 0.0f }, { 18.0f, 2.5f, 0.5f }));
+
+        const std::array<std::pair<float, const char*>, 4> probeSpecs = {
+            std::make_pair(-6.5f, "m24_red.hdr"),
+            std::make_pair(-2.2f, "m24_green.hdr"),
+            std::make_pair( 2.2f, "m24_blue.hdr"),
+            std::make_pair( 6.5f, "m24_white.hdr")
+        };
+        for (uint32_t i = 0u; i < 4u; ++i) {
+            RenderReflectionProbe p{};
+            p.EntityID = 5301u + i;
+            p.Shape = 0;
+            p.Position = { probeSpecs[i].first, 0.0f, 0.0f };
+            p.BoxExtents = { 6.0f, 10.0f, 10.0f };
+            p.BlendDistance = 3.0f;
+            p.Intensity = 1.0f;
+            p.CubemapPath = probeSpecs[i].second;
+            world.ReflectionProbes.push_back(p);
+        }
+
+        SceneRenderSettings base{};
+        base.EnableBindlessMaterials = true;
+        base.EnableClusteredLighting = false;
+        base.EnableShadows = false;
+        base.EnableSkybox = false;
+        base.EnableGTAO = true;
+        base.EnableSSR = false;
+        base.EnablePlanarReflections = false;
+        base.EnableToneMapping = true;
+        base.EnableParticles = false;
+        base.EnableStudioLightLobes = false;
+
+        auto vt = BuildTargetsForSettings(device, base, W, H, RHITextureFormat::RGBA8_UNORM);
+        M24_REFL_CHECK(vt != nullptr, "SubC ViewTargets");
+        auto* colorTex = vt->Get(RHIViewTarget::Color);
+        auto* depthTex = vt->Get(RHIViewTarget::Depth);
+        M24_REFL_CHECK(colorTex && depthTex, "SubC Color/Depth ViewTargets");
+
+        auto runMode = [&](GeometryVisibilityMode mode, std::vector<glm::vec4>& outPixels) -> bool {
+            SceneRenderSettings s = base;
+            s.GeometryRouteMode = mode;
+            renderer.RenderWorldView(world, cam, colorTex, depthTex, s, nullptr, vt);
+            if (!renderer.WasLastRenderSuccessful() || renderer.GetDiagnostics().HasErrors() || !device.WaitIdle()) {
+                return false;
+            }
+            auto* linear = renderer.GetIntermediateHDRTarget();
+            return linear && ReadTexture2DRGBA16(*linear, outPixels);
+        };
+
+        std::vector<glm::vec4> fwdPixels, visPixels;
+        M24_REFL_CHECK(runMode(GeometryVisibilityMode::CPUForward, fwdPixels) &&
+                       runMode(GeometryVisibilityMode::VisibilityIndexed, visPixels),
+                       "SubC 4-probe + GTAO renders");
+        M24_REFL_CHECK(renderer.GetLastReflectionFrame().ActiveProbeCount == 4u &&
+                       renderer.GetLastEffectiveViewRoute().VisibilityBufferActive,
+                       "SubC expected 4 active reflection probes + VisibilityIndexed");
+        const float diff = MeanRGBDiff(visPixels, fwdPixels);
+        std::cout << "  [M24-B1.1 SubC 4-Probe + GTAO] meanDiff=" << diff << "\n";
+        M24_REFL_CHECK(diff < 0.035f, "SubC 4-probe + GTAO VisibilityIndexed matches ForwardPBR closely");
+        return true;
+    }
+
+    bool RunSubtestD_SSRPlanarSurfaceNormalUnification(RHISceneRenderer& renderer) {
+        auto& device = RHIDevice::Get();
+        renderer.ClearDynamicReflectionProbes();
+        renderer.ClearPlanarReflectionCaptures();
+        M24_REFL_CHECK(device.WaitIdle(), "SubD WaitIdle");
+
+        auto cube = RHIMesh::CreateCube(1.0f);
+        M24_REFL_CHECK(cube && cube->IsValid(), "SubD cube mesh");
+        auto cubeView = cube->CaptureView();
+        auto mirrorMat = MakeChromeMaterial(0.04f, 1.0f);
+        auto greenMat = MakeEmissiveMaterial({ 0.0f, 8.0f, 0.0f }, 1.0f);
+
+        RenderWorld world{};
+        world.SceneRevision = 9205u;
+        world.Skybox.Authored = true;
+        world.Skybox.Enabled = false;
+        // Smooth reflector floor with top at y = 0.0
+        world.Meshes.push_back(MakeBoxInstance(401u, cube, cubeView, mirrorMat, { 0.0f, -0.05f, -4.0f }, { 7.0f, 0.1f, 7.0f }));
+        // Bright green emissive beacon cube on the reflected ray from (0, 2, 0) through (0, 0, -4) -> (0, 1.5, -7)
+        world.Meshes.push_back(MakeBoxInstance(402u, cube, cubeView, greenMat, { 0.0f, 1.5f, -7.0f }, { 3.0f, 3.0f, 1.5f }));
+        // Extra background opaque VisBuffer cubes inside the camera frustum (DrawCallCount jumps if SurfaceNormal re-rasterized them)
+        for (uint32_t k = 0u; k < 6u; ++k) {
+            world.Meshes.push_back(MakeBoxInstance(
+                410u + k, cube, cubeView, MakeEmissiveMaterial({ 0.1f, 0.1f, 0.4f }, 1.0f),
+                { -2.5f + float(k) * 1.0f, 2.2f, -9.0f }, { 0.45f, 0.45f, 0.45f }));
+        }
+
+        RenderPlanarReflector reflector{};
+        reflector.EntityID = 401u;
+        reflector.StableUUID = 401u;
+        reflector.Position = { 0.0f, 0.0f, -4.0f };
+        reflector.Normal = { 0.0f, 1.0f, 0.0f };
+        reflector.Tangent = { 1.0f, 0.0f, 0.0f };
+        reflector.Bitangent = { 0.0f, 0.0f, 1.0f };
+        reflector.HalfExtents = { 3.5f, 3.5f };
+        reflector.EdgeFadeDistance = 0.25f;
+        reflector.MaxRoughness = 0.45f;
+        reflector.CaptureShadows = false;
+        reflector.CaptureSkybox = false;
+        reflector.ClipToExtents = true;
+        reflector.Intensity = 1.0f;
+        reflector.CaptureMode = PlanarReflectionCaptureMode::Automatic;
+        reflector.ResolutionScale = 0.5f;
+        world.PlanarReflectors = { reflector };
+
+        constexpr uint32_t W = 256u;
+        constexpr uint32_t H = 256u;
+        PerspectiveCamera cam(50.0f, 1.0f, 0.1f, 100.0f);
+        cam.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 2.0f, 0.0f), glm::vec3(0.0f, 0.2f, -4.5f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                          glm::vec3(0.0f, 2.0f, 0.0f));
+
+        SceneRenderSettings base{};
+        base.EnableBindlessMaterials = true;
+        base.EnableClusteredLighting = false;
+        base.EnableShadows = false;
+        base.EnableSkybox = false;
+        base.EnableGTAO = false;
+        base.EnableSSR = true;
+        base.SSRStrength = 1.0f;
+        base.SSRMaxSteps = 64u;
+        base.SSRLengthPixels = 160.0f;
+        base.EnablePlanarReflections = true;
+        base.EnableToneMapping = true;
+        base.EnableParticles = false;
+        base.EnableStudioLightLobes = false;
+
+        auto vt = BuildTargetsForSettings(device, base, W, H, RHITextureFormat::RGBA8_UNORM);
+        M24_REFL_CHECK(vt != nullptr, "SubD ViewTargets");
+        auto* colorTex = vt->Get(RHIViewTarget::Color);
+        auto* depthTex = vt->Get(RHIViewTarget::Depth);
+        M24_REFL_CHECK(colorTex && depthTex, "SubD Color/Depth ViewTargets");
+
+        uint32_t fx = 0u, fy = 0u;
+        M24_REFL_CHECK(ProjectWorldToPixel(cam, W, H, { 0.0f, 0.0f, -4.0f }, fx, fy), "SubD floor projection");
+
+        // 1. Measure VisibilityIndexed draw call count with SSR/Planar OFF vs ON -> must NOT re-rasterize VisBuffer items in SurfaceNormal
+        SceneRenderSettings noRefl = base;
+        noRefl.GeometryRouteMode = GeometryVisibilityMode::VisibilityIndexed;
+        noRefl.EnableSSR = false;
+        noRefl.EnablePlanarReflections = false;
+        auto vtNoRefl = BuildTargetsForSettings(device, noRefl, W, H, RHITextureFormat::RGBA8_UNORM);
+        M24_REFL_CHECK(vtNoRefl && vtNoRefl->Get(RHIViewTarget::Color) && vtNoRefl->Get(RHIViewTarget::Depth),
+                       "SubD noRefl ViewTargets");
+        renderer.RenderWorldView(world, cam,
+                                 vtNoRefl->Get(RHIViewTarget::Color), vtNoRefl->Get(RHIViewTarget::Depth),
+                                 noRefl, nullptr, vtNoRefl);
+        M24_REFL_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubD VisBuffer no-refl frame failed");
+        const uint32_t drawsWithoutNormalPass = renderer.GetDrawCallCount();
+        M24_REFL_CHECK(renderer.GetLastReceiverSurfaceStats().EligibleVisDrawCount == 8u,
+                       "SubD expected all 8 opaque meshes eligible for VisBuffer");
+
+        auto readRGBA8AsVec4 = [](RHITexture& tex, std::vector<glm::vec4>& outPixels) -> bool {
+            const auto bytes = Kite::RenderTests::ReadTexture(tex);
+            const size_t n = static_cast<size_t>(tex.GetWidth()) * tex.GetHeight();
+            if (bytes.size() != n * 4u) return false;
+            outPixels.resize(n);
+            for (size_t i = 0u; i < n; ++i) {
+                outPixels[i] = glm::vec4(
+                    static_cast<float>(bytes[i * 4u + 0u]) / 255.0f,
+                    static_cast<float>(bytes[i * 4u + 1u]) / 255.0f,
+                    static_cast<float>(bytes[i * 4u + 2u]) / 255.0f,
+                    static_cast<float>(bytes[i * 4u + 3u]) / 255.0f);
+            }
+            return true;
+        };
+
+        // 2. Render CPUForward reference with SSR + Planar ON
+        SceneRenderSettings fwdRefl = base;
+        fwdRefl.GeometryRouteMode = GeometryVisibilityMode::CPUForward;
+        renderer.ClearPlanarReflectionCaptures();
+        renderer.RenderWorldView(world, cam, colorTex, depthTex, fwdRefl, nullptr, vt);
+        M24_REFL_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubD CPUForward SSR+Planar failed");
+        std::vector<glm::vec4> fwdImg;
+        M24_REFL_CHECK(readRGBA8AsVec4(*colorTex, fwdImg), "SubD CPUForward Color readback");
+
+        // 3. Render VisibilityIndexed with SSR + Planar ON
+        SceneRenderSettings visRefl = base;
+        visRefl.GeometryRouteMode = GeometryVisibilityMode::VisibilityIndexed;
+        renderer.ClearPlanarReflectionCaptures();
+        renderer.RenderWorldView(world, cam, colorTex, depthTex, visRefl, nullptr, vt);
+        M24_REFL_CHECK(renderer.WasLastRenderSuccessful() && !renderer.GetDiagnostics().HasErrors() && device.WaitIdle(),
+                       "SubD VisibilityIndexed SSR+Planar failed");
+        const uint32_t drawsWithRefl = renderer.GetDrawCallCount();
+
+        std::vector<glm::vec4> visImg, envPixels, respPixels, nrmPixels;
+        auto* reflEnv = vt->Get(RHIViewTarget::ReflectionEnvironment);
+        auto* reflResp = vt->Get(RHIViewTarget::ReflectionResponse);
+        auto* screenNrm = vt->Get(RHIViewTarget::ScreenNormal);
+        M24_REFL_CHECK(readRGBA8AsVec4(*colorTex, visImg) &&
+                       reflEnv && ReadTexture2DRGBA16(*reflEnv, envPixels) &&
+                       reflResp && ReadTexture2DRGBA16(*reflResp, respPixels) &&
+                       screenNrm && ReadTexture2DRGBA16(*screenNrm, nrmPixels),
+                       "SubD readback Color / ReflectionEnvironment / ReflectionResponse / ScreenNormal");
+
+        const glm::vec3 fwdFloor = SampleWindowAroundPixel(fwdImg, W, H, fx, fy);
+        const glm::vec3 visFloor = SampleWindowAroundPixel(visImg, W, H, fx, fy);
+        const glm::vec4 envCenter = envPixels[size_t(fy) * W + fx];
+        const glm::vec4 respCenter = respPixels[size_t(fy) * W + fx];
+        const glm::vec4 nrmCenter = nrmPixels[size_t(fy) * W + fx];
+        const float meanDiff = MeanRGBDiff(visImg, fwdImg);
+
+        std::cout << "  [M24-B1.1 SubD SSR+Planar] meanDiff=" << meanDiff
+                  << " drawsNoRefl=" << drawsWithoutNormalPass << " drawsWithRefl=" << drawsWithRefl
+                  << " fwdFloorG=" << fwdFloor.g << " visFloorG=" << visFloor.g
+                  << " envRough=" << envCenter.a << " respR=" << respCenter.r
+                  << " screenNrm=(" << nrmCenter.x << "," << nrmCenter.y << "," << nrmCenter.z << "," << nrmCenter.w << ")\n";
+
+        // PlanarReflection resolve adds +1 fullscreen draw call; SurfaceNormal adds 0 CPU draws for the 8 VisBuffer meshes.
+        M24_REFL_CHECK(drawsWithRefl == drawsWithoutNormalPass + 1u,
+                       "SubD SurfaceNormal must not CPU re-rasterize HandledByVisibilityBuffer meshes");
+        M24_REFL_CHECK(meanDiff < 0.035f,
+                       "SubD VisibilityIndexed + SSR + Planar must match CPUForward closely");
+        M24_REFL_CHECK(visFloor.g > 0.35f && std::abs(visFloor.g - fwdFloor.g) < 0.15f,
+                       "SubD VisBuffer floor shows green Planar/SSR reflection matching ForwardPBR");
+        M24_REFL_CHECK(envCenter.a > 0.0f && respCenter.r > 0.2f &&
+                       nrmCenter.w > 0.5f && nrmCenter.y > 0.9f,
+                       "SubD VisBuffer populated ReflectionEnvironment, ReflectionResponse & GPU ScreenNormal");
+
+        // 4. SSR-only pass check (Planar disabled) -> 0 extra draws compared to noRefl
+        SceneRenderSettings visSSROnly = visRefl;
+        visSSROnly.EnablePlanarReflections = false;
+        auto vtSSROnly = BuildTargetsForSettings(device, visSSROnly, W, H, RHITextureFormat::RGBA8_UNORM);
+        M24_REFL_CHECK(vtSSROnly && vtSSROnly->Get(RHIViewTarget::Color) && vtSSROnly->Get(RHIViewTarget::Depth),
+                       "SubD visSSROnly ViewTargets");
+        renderer.RenderWorldView(world, cam,
+                                 vtSSROnly->Get(RHIViewTarget::Color), vtSSROnly->Get(RHIViewTarget::Depth),
+                                 visSSROnly, nullptr, vtSSROnly);
+        M24_REFL_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubD SSR-only VisBuffer failed");
+        std::vector<glm::vec4> ssrOnlyVis;
+        M24_REFL_CHECK(readRGBA8AsVec4(*vtSSROnly->Get(RHIViewTarget::Color), ssrOnlyVis), "SubD SSR-only readback");
+        const glm::vec3 ssrFloor = SampleWindowAroundPixel(ssrOnlyVis, W, H, fx, fy);
+        std::cout << "  [M24-B1.1 SubD SSR-only] ssrFloorG=" << ssrFloor.g
+                  << " drawsSSROnly=" << renderer.GetDrawCallCount() << "\n";
+        M24_REFL_CHECK(ssrFloor.g > 0.30f && renderer.GetDrawCallCount() == drawsWithoutNormalPass,
+                       "SubD SSR-only reflects green beacon via VisBuffer ReflectionEnvironment/Response + GPU ScreenNormal");
+        return true;
+    }
+
+    bool RunSubtestE_ResolveModesReflectionParity() {
+        auto& device = RHIDevice::Get();
+        auto& bindless = RHIBindlessRegistry::Get();
+        if (!bindless.IsInitialized()) {
+            M24_REFL_CHECK(bindless.InitWithDesc({}), "SubE bindless init");
+        }
+
+        // 1. Minimal cube mesh uploaded into UnifiedGeometryArena
+        auto cube = RHIMesh::CreateCube(2.0f);
+        M24_REFL_CHECK(cube && cube->IsValid(), "SubE cube mesh");
+        auto cubeView = cube->CaptureView();
+        M24_REFL_CHECK(cubeView && cubeView->IsValid(), "SubE cubeView invalid");
+        UnifiedGeometryArena arena;
+        UnifiedGeometryArenaDesc arenaDesc{};
+        arenaDesc.InitialCapacityBytes = 2ull * 1024ull * 1024ull;
+        arenaDesc.MaxCapacityBytes = 4ull * 1024ull * 1024ull;
+        M24_REFL_CHECK(arena.Init(arenaDesc), "SubE arena init");
+        const ArenaGeometryHandle arenaHandle = arena.AdmitAssetGeneration({ 9101ull, "SubE_Cube", cubeView });
+        M24_REFL_CHECK(arenaHandle.Valid, "SubE AdmitAssetGeneration");
+
+        // 2. Register reflective chrome material in bindless heap
+        GPUBindlessMaterialRecord chromeRec{};
+        chromeRec.BaseColor = { 1.0f, 1.0f, 1.0f, 1.0f };
+        chromeRec.SecondaryColor = { 0.0f, 0.0f, 0.0f, 0.0f };
+        chromeRec.PBRParams = { 0.04f, 1.0f, 1.0f, 1.0f }; // rough=0.04, metallic=1.0
+        chromeRec.UVAndCoat = { 1.0f, 1.0f, 0.0f, 0.0f };
+        chromeRec.TextureIndices0 = {
+            bindless.GetFallbackWhiteIndex(),
+            bindless.GetFallbackFlatNormalIndex(),
+            bindless.GetFallbackHalfRoughnessIndex(),
+            bindless.GetFallbackBlackIndex()
+        };
+        chromeRec.TextureIndices1AndMeta = {
+            bindless.GetFallbackWhiteIndex(),
+            bindless.GetFallbackBlackIndex(),
+            PackBindlessMaterialMeta(0u, 3u, kVisMaterialFlagBuiltInOpaque),
+            0u
+        };
+        const auto matHandle = bindless.RegisterMaterialRecord(chromeRec);
+        M24_REFL_CHECK(matHandle.IsValid() && bindless.FlushMaterialHeap(), "SubE RegisterMaterialRecord + FlushMaterialHeap");
+
+        // 3. Instance buffer
+        GPUInstanceData inst{};
+        inst.WorldCol0 = { 1.0f, 0.0f, 0.0f, 0.0f };
+        inst.WorldCol1 = { 0.0f, 1.0f, 0.0f, 0.0f };
+        inst.WorldCol2 = { 0.0f, 0.0f, 1.0f, 0.0f };
+        inst.WorldCol3 = { 0.0f, 0.0f, 0.0f, 1.0f };
+        inst.PrevWorldCol0 = inst.WorldCol0;
+        inst.PrevWorldCol1 = inst.WorldCol1;
+        inst.PrevWorldCol2 = inst.WorldCol2;
+        inst.PrevWorldCol3 = inst.WorldCol3;
+        inst.IdentityAndGeneration = { 77u, 1u, 1u, 0u };
+        RHIBuffer instBuf;
+        M24_REFL_CHECK(instBuf.Init(RHIBufferDesc::Structured(1u, sizeof(GPUInstanceData), false, RHIMemoryLocation::HostUpload, "SubE_Inst"),
+                                    &inst),
+                       "SubE instance upload");
+
+        // 4. Reflection Probe Constant Buffer + distinct solid probe cubemaps in slots 0..1
+        RHIReflectionProbeBufferData probeCBData{};
+        probeCBData.Header = { 2u, 0u, 0u, 0u }; // 2 active probes
+        probeCBData.Params = { 0.0f, 1.0f, 0.0f, 0.0f };
+        for (uint32_t i = 0u; i < 2u; ++i) {
+            auto& gp = probeCBData.Probes[i];
+            gp.PositionAndShape = { (i == 0u ? -0.35f : 0.35f), 0.0f, 0.0f, 0.0f };
+            gp.HalfExtentsAndRadius = { 10.0f, 10.0f, 10.0f, 10.0f };
+            gp.Params = { 1.0f, 0.0f, 4.0f, 0.0f }; // intensity=1, parallax=0, blendDist=4, stale=0
+            gp.AxisX = { 1.0f, 0.0f, 0.0f, 0.0f };
+            gp.AxisY = { 0.0f, 1.0f, 0.0f, 0.0f };
+            gp.AxisZ = { 0.0f, 0.0f, 1.0f, 0.0f };
+            gp.PrefilterInfo = { 0.0f, 1.0f, 1.0f, 0.0f }; // maxLod=0, ready=1, storageMode=1 (Cubemap)
+        }
+        RHIBuffer probeCB;
+        M24_REFL_CHECK(probeCB.Init(RHIBufferDesc::Constant(sizeof(RHIReflectionProbeBufferData), RHIMemoryLocation::HostUpload, "SubE_ProbeCB"),
+                                    &probeCBData),
+                       "SubE probe CB upload");
+
+        auto makeSolidCube = [&](const std::array<uint8_t, 4>& rgba, RHITexture& outTex) -> bool {
+            RHITextureDesc td = RHITextureDesc::Cubemap(4u, 1u, RHITextureFormat::RGBA8_UNORM, "SubE_ProbeCube");
+            td.Usage = RHITextureUsage::ShaderResource;
+            if (!outTex.Init(td)) return false;
+            std::vector<uint8_t> faceData(4u * 4u * 4u);
+            for (size_t i = 0u; i < 16u; ++i) {
+                faceData[i * 4u + 0u] = rgba[0];
+                faceData[i * 4u + 1u] = rgba[1];
+                faceData[i * 4u + 2u] = rgba[2];
+                faceData[i * 4u + 3u] = rgba[3];
+            }
+            std::array<nri::TextureSubresourceUploadDesc, 6> subs{};
+            for (uint32_t f = 0u; f < 6u; ++f) {
+                subs[f] = { faceData.data(), 1u, 4u * 4u, 4u * 4u * 4u };
+            }
+            nri::TextureUploadDesc up{};
+            up.texture = outTex.GetNative();
+            up.subresources = subs.data();
+            up.planes = nri::PlaneBits::COLOR;
+            up.after = { nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE, nri::StageBits::COMPUTE_SHADER };
+            return device.UploadData(&up, 1, nullptr, 0) == nri::Result::SUCCESS;
+        };
+        RHITexture cubeRed, cubeCyan;
+        M24_REFL_CHECK(makeSolidCube({ 230u, 30u, 30u, 255u }, cubeRed) &&
+                       makeSolidCube({ 20u, 220u, 230u, 255u }, cubeCyan),
+                       "SubE solid probe cubemaps upload");
+
+        constexpr uint32_t W = 64u;
+        constexpr uint32_t H = 64u;
+        RHITexture visBuf, sceneDepth, outHDR, outReflEnv, outReflResp;
+        auto visD = RHITextureDesc::RenderTarget2D(W, H, kVisBufferFormat, "SubE_Vis");
+        visD.Usage = RHITextureUsage::ColorAttachment | RHITextureUsage::ShaderResource;
+        auto depD = RHITextureDesc::DepthStencil2D(W, H, RHITextureFormat::D32_FLOAT, "SubE_Depth");
+        auto hdrD = RHITextureDesc::StorageTexture2D(W, H, RHITextureFormat::RGBA16_FLOAT, "SubE_HDR");
+        hdrD.Usage = RHITextureUsage::Storage | RHITextureUsage::ShaderResource | RHITextureUsage::ColorAttachment;
+        auto envD = RHITextureDesc::StorageTexture2D(W, H, RHITextureFormat::RGBA16_FLOAT, "SubE_Env");
+        auto respD = RHITextureDesc::StorageTexture2D(W, H, RHITextureFormat::RGBA16_FLOAT, "SubE_Resp");
+        M24_REFL_CHECK(visBuf.Init(visD) && sceneDepth.Init(depD) &&
+                       outHDR.Init(hdrD) && outReflEnv.Init(envD) && outReflResp.Init(respD),
+                       "SubE textures init");
+
+        VisibilityBufferPass pass;
+        VisibilityBufferPassDesc pDesc{};
+        pDesc.FrameSlotCount = 1u;
+        pDesc.EnableMaterialBinning = true;
+        M24_REFL_CHECK(pass.Init(pDesc) && pass.EnsureBinnedResolveInitialized(), "SubE VisibilityBufferPass init");
+
+        PerspectiveCamera cam(45.0f, 1.0f, 0.1f, 50.0f);
+        cam.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, 4.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                          glm::vec3(0.0f, 0.0f, 4.0f));
+        const glm::mat4 vp = cam.GetViewProjectionMatrixZO();
+
+        VisDrawRecord rec{};
+        rec.InstanceIndex = 0u;
+        rec.ClusterIndex = 0xFFFFFFFFu;
+        rec.BaseIndex = arenaHandle.BaseIndex;
+        rec.BaseVertex = arenaHandle.BaseVertex;
+        rec.MaterialIndex = matHandle.Index;
+        rec.MaterialFlags = kVisMaterialFlagBuiltInOpaque;
+
+        RHIBuffer sceneCB;
+        RHISceneConstants sceneConst{};
+        sceneConst.ViewProjection = vp;
+        sceneConst.View = cam.GetViewMatrix();
+        sceneConst.Projection = cam.GetProjectionMatrixZO();
+        sceneConst.CameraPosition = { 0.0f, 0.0f, 4.0f, 1.0f };
+        M24_REFL_CHECK(sceneCB.Init(RHIBufferDesc::Constant(sizeof(RHISceneConstants), RHIMemoryLocation::HostUpload, "SubE_SceneCB"),
+                                    &sceneConst),
+                       "SubE SceneCB");
+
+        std::array<std::vector<glm::vec4>, 3> envResults, respResults;
+        for (uint32_t path = 0u; path < 3u; ++path) {
+            M24_REFL_CHECK(pass.BeginFrame(), "SubE BeginFrame");
+            M24_REFL_CHECK(pass.PrepareDrawData(vp, cam.GetPosition(), { &rec, 1u }, &instBuf), "SubE PrepareDrawData");
+
+            VisResolveDispatchInputs in{};
+            in.ResolveConstants.ViewProjection = vp;
+            in.ResolveConstants.PrevViewProjection = vp;
+            in.ResolveConstants.Projection = cam.GetProjectionMatrixZO();
+            in.ResolveConstants.CameraPosAndHDR = { 0.0f, 0.0f, 4.0f, 1.0f };
+            in.ResolveConstants.ViewportParams = { float(W), float(H), 1.0f / float(W), 1.0f / float(H) };
+            in.ResolveConstants.ConfigParams = { 1u, kVisResolveFlagWriteReceiverOutputs | kVisResolveFlagWriteReflectionOutputs, 1u, 1u };
+            in.VisBuffer = &visBuf;
+            in.SceneDepth = &sceneDepth;
+            in.GeometryArena = arena.GetBuffer();
+            in.Instances = &instBuf;
+            in.OutHDRColor = &outHDR;
+            in.OutReflectionEnvironment = &outReflEnv;
+            in.OutReflectionResponse = &outReflResp;
+            in.SceneCBV = sceneCB.GetCBV();
+            in.ReflectionProbeCBV = probeCB.GetCBV();
+            in.ReflectionProbeCubeSRVs[0] = cubeRed.GetSRV();
+            in.ReflectionProbeCubeSRVs[1] = cubeCyan.GetSRV();
+
+            if (path == 0u) {
+                in.HasBinModeFlagsOverride = true;
+                in.BinModeFlagsOverride = 0u; // Generic scalar
+            } else if (path == 1u) {
+                in.HasBinModeFlagsOverride = true;
+                in.BinModeFlagsOverride = kVisResolveBinFlagEnableWave; // Generic Wave Fast Path
+            } else {
+                M24_REFL_CHECK(pass.PrepareBinnedResolve(in, 0u, 0u,
+                    kVisResolveBinFlagBinnedDispatch | kVisResolveBinFlagEnableWave | kVisResolveBinFlagRecordWaveStats),
+                    "SubE PrepareBinnedResolve");
+            }
+
+            RenderGraph graph;
+            M24_REFL_CHECK(pass.DeclareRasterPass(graph, "VisRaster", visBuf, sceneDepth, *arena.GetBuffer(), instBuf, true),
+                           "SubE DeclareRasterPass");
+            if (path == 2u) {
+                M24_REFL_CHECK(pass.DeclareBinnedResolvePasses(graph, "VisBin", "VisResolve", in), "SubE DeclareBinned");
+            } else {
+                M24_REFL_CHECK(pass.DeclareResolvePass(graph, "VisResolve", in), "SubE DeclareResolve");
+            }
+            M24_REFL_CHECK(graph.Compile(true), "SubE graph compile: " + graph.GetError());
+
+            RHICommandBuffer cmd;
+            M24_REFL_CHECK(cmd.Init() && cmd.Begin(), "SubE cmd begin");
+            {
+                M24_REFL_CHECK(graph.BeginPass("VisRaster", cmd), "SubE BeginPass VisRaster: " + graph.GetError());
+                // Transition vertex/index buffers outside the dynamic rendering scope before BeginRendering.
+                M24_REFL_CHECK(arena.BindVertexAndIndexBuffers(cmd) && cmd.IsRecording(), "SubE BindVertexAndIndexBuffers");
+                nri::AttachmentDesc ca{};
+                ca.descriptor = visBuf.GetRTV();
+                ca.loadOp = nri::LoadOp::CLEAR;
+                ca.storeOp = nri::StoreOp::STORE;
+                ca.clearValue.color.ui = { 0u, 0u, 0u, 0u };
+                nri::AttachmentDesc da{};
+                da.descriptor = sceneDepth.GetDSV();
+                da.loadOp = nri::LoadOp::CLEAR;
+                da.storeOp = nri::StoreOp::STORE;
+                da.clearValue.depthStencil.depth = 1.0f;
+                nri::RenderingDesc rd{};
+                rd.colors = &ca;
+                rd.colorNum = 1u;
+                rd.depth = da;
+                cmd.BeginRendering(rd);
+                VisRasterDrawItem di{};
+                di.IndexCount = arenaHandle.IndexCount;
+                di.InstanceCount = 1u;
+                di.FirstIndex = arenaHandle.BaseIndex;
+                di.BaseVertex = arenaHandle.BaseVertex;
+                di.DrawRecordIndex = 0u;
+                di.Cull = CullMode::None;
+                M24_REFL_CHECK(pass.RecordRasterDraws(cmd, nri::Format::D32_SFLOAT, { &di, 1u }, W, H),
+                               "SubE RecordRasterDraws");
+                cmd.EndRendering();
+                M24_REFL_CHECK(cmd.IsRecording(), "SubE cmd invalidated during VisRaster path=" + std::to_string(path));
+            }
+            if (path == 2u) {
+                M24_REFL_CHECK(graph.BeginPass("VisBin", cmd) && pass.RecordBinClassify(cmd, in, bindless),
+                               "SubE VisBin: " + graph.GetError() + " diag=" + pass.GetDiagnostic());
+                M24_REFL_CHECK(graph.BeginPass("VisResolve", cmd) && pass.RecordBinnedResolveDispatch(cmd, in, bindless),
+                               "SubE BinnedResolve: " + graph.GetError() + " diag=" + pass.GetDiagnostic());
+            } else {
+                M24_REFL_CHECK(graph.BeginPass("VisResolve", cmd) && pass.RecordResolve(cmd, in, bindless),
+                               "SubE Resolve: " + graph.GetError() + " diag=" + pass.GetDiagnostic());
+            }
+            M24_REFL_CHECK(cmd.IsRecording(), "SubE cmd invalidated before EndRecording path=" + std::to_string(path));
+            graph.EndRecording();
+            M24_REFL_CHECK(graph.GetError().empty(), "SubE EndRecording error: " + graph.GetError() + " path=" + std::to_string(path));
+            M24_REFL_CHECK(cmd.IsRecording(), "SubE cmd invalidated by EndRecording path=" + std::to_string(path));
+            M24_REFL_CHECK(cmd.End(), "SubE cmd.End failed path=" + std::to_string(path));
+            M24_REFL_CHECK(cmd.Submit(), "SubE cmd.Submit failed path=" + std::to_string(path));
+            M24_REFL_CHECK(device.WaitIdle(), "SubE waitIdle failed path=" + std::to_string(path));
+
+            M24_REFL_CHECK(ReadTexture2DRGBA16(outReflEnv, envResults[path]) &&
+                           ReadTexture2DRGBA16(outReflResp, respResults[path]),
+                           "SubE readback ReflectionEnvironment/ReflectionResponse");
+            pass.StampCompletion(device.GetLastSubmittedToken());
+        }
+
+        const float diffWaveEnv = MaxRGBDiff(envResults[1], envResults[0]);
+        const float diffBinEnv = MaxRGBDiff(envResults[2], envResults[0]);
+        const float diffWaveResp = MaxRGBDiff(respResults[1], respResults[0]);
+        const float diffBinResp = MaxRGBDiff(respResults[2], respResults[0]);
+        const glm::vec4 centerEnv = envResults[0][size_t(H / 2u) * W + (W / 2u)];
+        const glm::vec4 cornerEnv = envResults[0][0];
+        std::cout << "  [M24-B1.1 SubE Resolve Parity] waveEnvDiff=" << diffWaveEnv
+                  << " binEnvDiff=" << diffBinEnv
+                  << " waveRespDiff=" << diffWaveResp
+                  << " binRespDiff=" << diffBinResp
+                  << " centerEnv=(" << centerEnv.r << "," << centerEnv.g << "," << centerEnv.b << "," << centerEnv.a << ")\n";
+        M24_REFL_CHECK(diffWaveEnv < 1e-3f && diffBinEnv < 1e-3f &&
+                       diffWaveResp < 1e-3f && diffBinResp < 1e-3f &&
+                       centerEnv.a > 0.0f && (centerEnv.r + centerEnv.g + centerEnv.b) > 0.2f &&
+                       cornerEnv.a < -0.5f,
+                       "SubE Generic, WaveFastPath & Binned resolve produce matching ReflectionEnvironment/Response and clean empty clear");
+
+        bindless.UnregisterMaterialRecord(matHandle, {});
+        pass.Shutdown();
+        arena.Shutdown();
+        return true;
+    }
+
+    bool TestGPU(RHIType backend, const std::filesystem::path& outputDir) {
+        const char* backendName = (backend == RHIType::Vulkan) ? "vulkan" : "dx12";
+        std::cout << "=== M24ReflectionProbe_" << backendName << " ===\n";
+
+        auto& device = RHIDevice::Get();
+        RHIDeviceDesc devDesc{};
+        devDesc.PreferredBackend = backend;
+        devDesc.AllowFallback = false;
+        devDesc.Headless = true;
+        devDesc.EnableValidation = true;
+        M24_REFL_CHECK(device.Init(devDesc), "RHIDevice::Init failed");
+        const uint32_t errStart = Kite::RHI::GetRHIValidationErrorCount();
+
+        FileSystem::SetAssetDirectory(outputDir);
+        bool ok = true;
+        RHISceneRenderer renderer;
+        if (!renderer.Init(device, false)) {
+            std::cerr << "FAIL: RHISceneRenderer::Init failed\n";
+            ok = false;
+        }
+        ok = ok && RunSubtestA_BoxSphereOverlapParity(renderer, outputDir);
+        ok = ok && RunSubtestB_ParallaxParity(renderer);
+        ok = ok && RunSubtestC_FourProbesAndGTAO(renderer);
+        ok = ok && RunSubtestD_SSRPlanarSurfaceNormalUnification(renderer);
+        renderer.Shutdown();
+        ok = ok && RunSubtestE_ResolveModesReflectionParity();
+
+        const uint32_t valErrs = Kite::RHI::GetRHIValidationErrorCount();
+        device.WaitIdle();
+        device.Shutdown();
+        M24_REFL_CHECK(ok && valErrs == errStart,
+                       std::string("Validation errors delta=") + std::to_string(valErrs - errStart));
+        std::cout << "PASS M24ReflectionProbe_" << backendName << "\n";
+        return true;
+    }
+} // namespace
+
+int main(int argc, char** argv) {
+    const std::string mode = (argc > 1) ? argv[1] : "cpu";
+    if (mode == "cpu") {
+        return TestCPU() ? 0 : 1;
+    }
+    const std::filesystem::path outDir = (argc > 2)
+        ? std::filesystem::path(argv[2])
+        : (std::filesystem::current_path() / "M24ReflectionProbe_out");
+    if (mode == "dx12") {
+        return TestGPU(Kite::RHI::RHIType::Direct3D12, outDir) ? 0 : 1;
+    }
+    if (mode == "vulkan") {
+        return TestGPU(Kite::RHI::RHIType::Vulkan, outDir) ? 0 : 1;
+    }
+    std::cerr << "Usage: KiteM24ReflectionProbeTests [cpu|dx12|vulkan] [outDir]\n";
+    return 1;
+}

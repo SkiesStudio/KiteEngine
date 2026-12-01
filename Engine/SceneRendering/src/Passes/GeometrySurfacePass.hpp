@@ -52,6 +52,8 @@ namespace Kite::Passes {
         nri::DescriptorSet* SkinningPaletteSet = nullptr;
         nri::Descriptor* SkinDrawConstantsCBV = nullptr;
         uint32_t& DrawCallCount;
+        bool SkipVisibilityBufferItems = false;
+        bool PreserveExistingNormal = false;
     };
 
     struct MotionVectorsRecordInputs {
@@ -142,6 +144,11 @@ namespace Kite::Passes {
         const RHI::RHITexture* CurrDecalCorrespondenceHash = nullptr;
         const RHI::RHITexture* PrevDecalCorrespondenceHash = nullptr;
         nri::DescriptorSet* PreparedVelocitySpace2Set = nullptr;
+        bool SkipVisibilityBufferItems = false;
+        bool PreserveExistingNormal = false;
+        bool CopyReceiverNormal = false;
+        RenderGraph::Resource VisReceiverNormal = UINT32_MAX;
+        const RHI::RHITexture* VisReceiverNormalTex = nullptr;
     };
 
     class GeometrySurfacePass final : public IRenderPass {
@@ -217,7 +224,8 @@ namespace Kite::Passes {
                                          const char* passName,
                                          RenderGraph::Resource depthRes,
                                          RenderGraph::Resource normalRes,
-                                         bool clearDepth);
+                                         bool clearDepth,
+                                         bool preserveNormal = false);
         bool PrepareSurfaceNormal(RenderGraph& graph,
                                   const RHI::RHIDevice& device,
                                   const char* passName,
@@ -227,7 +235,8 @@ namespace Kite::Passes {
                                   nri::Descriptor* sceneConstantCBV,
                                   nri::Descriptor* defaultInstanceCBV,
                                   nri::DescriptorSet* skinningPaletteSet = nullptr,
-                                  nri::Descriptor* skinDrawConstantsCBV = nullptr) const;
+                                  nri::Descriptor* skinDrawConstantsCBV = nullptr,
+                                  bool skipVisibilityBufferItems = false) const;
         bool RecordSurfaceNormal(RHI::RHICommandBuffer& commands,
                                  ViewContext& viewCtx,
                                  const SurfaceNormalRecordInputs& inputs,

@@ -332,13 +332,14 @@ namespace Kite::Passes {
                                                    const char* passName,
                                                    RenderGraph::Resource depthRes,
                                                    RenderGraph::Resource normalRes,
-                                                   bool clearDepth) {
+                                                   bool clearDepth,
+                                                   bool preserveNormal) {
         using Layout = RHIResourceLayout;
         using Access = RenderGraph::Access;
         using Load = RenderGraph::Load;
         graph.AddPass(passName, {
             { depthRes, Layout::DepthStencilWrite, Access::Write, clearDepth ? Load::Clear : Load::Load },
-            { normalRes, Layout::ColorAttachment, Access::Write, Load::Clear } });
+            { normalRes, Layout::ColorAttachment, Access::Write, preserveNormal ? Load::Load : Load::Clear } });
     }
 
     bool GeometrySurfacePass::PrepareSurfaceNormal(RenderGraph& graph,
@@ -350,7 +351,8 @@ namespace Kite::Passes {
                                                    nri::Descriptor* sceneConstantCBV,
                                                    nri::Descriptor* defaultInstanceCBV,
                                                    nri::DescriptorSet* skinningPaletteSet,
-                                                   nri::Descriptor* skinDrawConstantsCBV) const {
+                                                   nri::Descriptor* skinDrawConstantsCBV,
+                                                   bool skipVisibilityBufferItems) const {
         if (!defaultDescriptorSet || !sceneConstantCBV ||
             !graph.DeclareRead(passName, defaultDescriptorSet) ||
             !graph.DeclareRead(passName, sceneConstantCBV) ||
@@ -360,6 +362,9 @@ namespace Kite::Passes {
             return false;
         }
         for (const auto& item : drawList.OpaqueQueue) {
+            if (skipVisibilityBufferItems && item.HandledByVisibilityBuffer) {
+                continue;
+            }
             if (item.IsSkinned) {
                 if (!item.SkinnedMesh || !SceneDrawListBuilder::DeclareSkinnedMesh(graph, device, passName, *item.SkinnedMesh)) return false;
             } else {
@@ -402,13 +407,44 @@ namespace Kite::Passes {
         }
         if (!recorder.BeginPass(i.PassName)) return false;
 
+        auto shouldDrawOpaqueItem = [&](const DrawItem& item) -> bool {
+            if (!item.DepthWrite || (i.SkipVisibilityBufferItems && item.HandledByVisibilityBuffer)) {
+                return false;
+            }
+            if (item.IsSkinned ? (!item.SkinnedMesh || !item.SkinnedMesh->IsValid())
+                               : (!item.Mesh || !item.Mesh->IsValid())) {
+                return false;
+            }
+            if (item.UseCustomShader && (item.UseBindlessMaterialGraph || !item.CustomGeneration || !item.CustomGeneration->HasNormalPass)) {
+                return false;
+            }
+            return true;
+        };
+
+        bool hasNonVisNormalWork = i.RenderParticles && i.VFXPass && i.FrameState && i.VFXPass->HasOpaqueMeshDraws();
+        if (!hasNonVisNormalWork && i.PreserveExistingNormal) {
+            for (const auto& item : i.DrawList->OpaqueQueue) {
+                if (shouldDrawOpaqueItem(item)) {
+                    hasNonVisNormalWork = true;
+                    break;
+                }
+                if (item.DepthWrite && (!i.SkipVisibilityBufferItems || !item.HandledByVisibilityBuffer) &&
+                    item.UseCustomShader && (item.UseBindlessMaterialGraph || !item.CustomGeneration || !item.CustomGeneration->HasNormalPass)) {
+                    viewCtx.Diagnostics().AddFallback("screen_normal_unavailable: custom shader has no companion normal pass; excluded from occlusion guides");
+                }
+            }
+            if (!hasNonVisNormalWork) {
+                return true;
+            }
+        }
+
         nri::Pipeline* normalPipeline = GetOrCreateSurfaceNormalPipeline(
             ToNRIFormat(i.OpaqueSceneNormal->GetFormat()), i.DepthFormat, i.UseGTAO, CullMode::None, i.ReverseWinding, false);
         if (!normalPipeline) return false;
 
         nri::AttachmentDesc normalAttachment{};
         normalAttachment.descriptor = i.OpaqueSceneNormal->GetRTV();
-        normalAttachment.loadOp = nri::LoadOp::CLEAR;
+        normalAttachment.loadOp = i.PreserveExistingNormal ? nri::LoadOp::LOAD : nri::LoadOp::CLEAR;
         normalAttachment.storeOp = nri::StoreOp::STORE;
         normalAttachment.clearValue.color.f = { 0.0f, 0.0f, 0.0f, 0.0f };
 
@@ -453,12 +489,15 @@ namespace Kite::Passes {
 
         auto drawSingleItem = [&](const DrawItem& item) -> bool {
             if (!item.DepthWrite ||
+                (i.SkipVisibilityBufferItems && item.HandledByVisibilityBuffer) ||
                 (item.IsSkinned ? (!item.SkinnedMesh || !item.SkinnedMesh->IsValid())
                                 : (!item.Mesh || !item.Mesh->IsValid()))) {
                 return true;
             }
             if (item.UseCustomShader && (item.UseBindlessMaterialGraph || !item.CustomGeneration || !item.CustomGeneration->HasNormalPass)) {
-                viewCtx.Diagnostics().AddFallback("screen_normal_unavailable: custom shader has no companion normal pass; excluded from occlusion guides");
+                if (!i.PreserveExistingNormal) {
+                    viewCtx.Diagnostics().AddFallback("screen_normal_unavailable: custom shader has no companion normal pass; excluded from occlusion guides");
+                }
                 return true;
             }
             if (item.UseCustomShader && !item.UseBindlessMaterialGraph && item.CustomGeneration && item.CustomGeneration->HasNormalPass &&
@@ -576,8 +615,17 @@ namespace Kite::Passes {
         if (!i.DrawList->OpaqueBatches.empty()) {
             for (const auto& batch : i.DrawList->OpaqueBatches) {
                 if (batch.Count == 0) continue;
+                uint32_t unhandledCount = 0u;
+                for (uint32_t offset = 0u; offset < batch.Count; ++offset) {
+                    const auto& item = i.DrawList->OpaqueQueue[batch.StartIndex + offset];
+                    if (!i.SkipVisibilityBufferItems || !item.HandledByVisibilityBuffer) {
+                        ++unhandledCount;
+                    }
+                }
+                if (unhandledCount == 0u) continue;
                 const auto& first = i.DrawList->OpaqueQueue[batch.StartIndex];
-                if (batch.Count == 1 || first.IsSkinned || first.UseCustomShader || !batch.InstanceCB) {
+                if (batch.Count == 1 || first.IsSkinned || first.UseCustomShader || !batch.InstanceCB ||
+                    unhandledCount != batch.Count) {
                     for (uint32_t offset = 0; offset < batch.Count; ++offset) {
                         if (!drawSingleItem(i.DrawList->OpaqueQueue[batch.StartIndex + offset])) {
                             recorder.EndRendering();
@@ -1135,7 +1183,16 @@ namespace Kite::Passes {
         const auto& f = *binding;
         switch (f.Mode) {
             case GeometrySurfaceMode::SurfaceNormals:
-                DeclareSurfaceNormal(graph, f.SurfaceNormalPassName, f.ClearDepth ? f.TargetDepth : f.SceneDepth, f.SurfaceNormal, f.ClearDepth);
+                if (f.CopyReceiverNormal && f.VisReceiverNormal != UINT32_MAX) {
+                    graph.AddPass("SurfaceNormalVisCopy", {
+                        { f.VisReceiverNormal, RHIResourceLayout::CopySource, RenderGraph::Access::Read, RenderGraph::Load::None },
+                        { f.SurfaceNormal, RHIResourceLayout::CopyDest, RenderGraph::Access::Write, RenderGraph::Load::None }
+                    });
+                }
+                DeclareSurfaceNormal(graph, f.SurfaceNormalPassName,
+                                     f.ClearDepth ? f.TargetDepth : f.SceneDepth,
+                                     f.SurfaceNormal, f.ClearDepth,
+                                     f.PreserveExistingNormal || f.CopyReceiverNormal);
                 break;
             case GeometrySurfaceMode::MotionVectors:
                 DeclareMotionVectors(graph, f.SceneDepth, f.Velocity, f.MotionPreviousDepth);
@@ -1193,7 +1250,8 @@ namespace Kite::Passes {
                 return PrepareSurfaceNormal(*context.Graph, device, f.SurfaceNormalPassName,
                                             *f.DrawList, *f.Builder, f.DefaultDescriptorSet,
                                             f.SceneConstantCBV, f.DefaultInstanceCBV,
-                                            f.SkinningPaletteSet, f.SkinDrawConstantsCBV)
+                                            f.SkinningPaletteSet, f.SkinDrawConstantsCBV,
+                                            f.SkipVisibilityBufferItems)
                     ? RenderPassResult{}
                     : RenderPassResult::Failed("GeometrySurfacePass: SurfaceNormal prepare failed");
             case GeometrySurfaceMode::MotionVectors: {
@@ -1287,13 +1345,25 @@ namespace Kite::Passes {
         bool ok = false;
         switch (f.Mode) {
             case GeometrySurfaceMode::SurfaceNormals:
+                if (f.CopyReceiverNormal && f.VisReceiverNormal != UINT32_MAX) {
+                    if (!f.VisReceiverNormalTex || !f.VisReceiverNormalTex->IsValid() ||
+                        !f.OpaqueSceneNormal || !f.OpaqueSceneNormal->IsValid() ||
+                        f.VisReceiverNormalTex->GetWidth() != f.OpaqueSceneNormal->GetWidth() ||
+                        f.VisReceiverNormalTex->GetHeight() != f.OpaqueSceneNormal->GetHeight() ||
+                        !recorder.BeginPass("SurfaceNormalVisCopy")) {
+                        return RenderPassResult::Failed("SurfaceNormalVisCopy: invalid normal copy state");
+                    }
+                    context.Commands->CopyTexture(*f.OpaqueSceneNormal->GetNative(), nullptr,
+                                                  *f.VisReceiverNormalTex->GetNative(), nullptr);
+                }
                 ok = RecordSurfaceNormal(*context.Commands, *context.View,
                     { f.DrawList, f.Builder, f.OpaqueSceneNormal, f.OpaqueSceneDepth,
                       f.SceneDepthDSV, f.DepthFormat, f.SampleCount, f.Width, f.Height,
                       f.UseGTAO, f.ReverseWinding, f.SurfaceNormalPassName,
                       f.RenderParticles, f.VFXPass, f.FrameState,
                       f.ForwardDescriptorPool, f.DefaultDescriptorSet, f.SceneConstantCBV,
-                      f.DefaultInstanceCBV, f.SkinningPaletteSet, f.SkinDrawConstantsCBV, drawRef },
+                      f.DefaultInstanceCBV, f.SkinningPaletteSet, f.SkinDrawConstantsCBV, drawRef,
+                      f.SkipVisibilityBufferItems, f.PreserveExistingNormal },
                     recorder);
                 break;
             case GeometrySurfaceMode::MotionVectors:

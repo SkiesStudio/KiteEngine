@@ -1435,6 +1435,8 @@ namespace Kite {
         }
 
         Passes::VisibilityBufferSceneBinding visBinding{};
+        RenderGraph::Resource visReceiverNormalRes = UINT32_MAX;
+        const RHI::RHITexture* visReceiverNormalTex = nullptr;
         if (useVisibilityBuffer) {
             auto* viewVis = m_VisibilityBufferScenePass->EnsureViewResources(
                 visViewKey, width, height, m_Device->GetEpoch());
@@ -1452,12 +1454,22 @@ namespace Kite {
             visBinding.ForwardOutColor = forwardOutSlot.Res;
             visBinding.ScratchResolveColor = graph.Import("VisScratchResolve", viewVis->ResolveColor.GetNative());
             visBinding.ReceiverNormal = graph.Import("VisReceiverNormal", viewVis->ReceiverNormal.GetNative());
+            visReceiverNormalRes = visBinding.ReceiverNormal;
+            visReceiverNormalTex = &viewVis->ReceiverNormal;
             visBinding.ReceiverMaterial = graph.Import("VisReceiverMaterial", viewVis->ReceiverMaterial.GetNative());
             visBinding.ReceiverMotionValidity = graph.Import("VisReceiverMotionValidity", viewVis->ReceiverMotionValidity.GetNative());
             visBinding.CurrCorrespondence = graph.Import("VisCurrCorr", viewVis->Correspondence[currSlot].GetNative());
             visBinding.PrevCorrespondence = viewVis->HasPrevCorrespondence
                 ? graph.Import("VisPrevCorr", viewVis->Correspondence[prevSlot].GetNative(), true)
                 : visBinding.CurrCorrespondence;
+            visBinding.ReflectionEnvironment = reflectionEnvironment;
+            visBinding.ReflectionResponse = reflectionResponse;
+            visBinding.GTAOResolved = gtaoResolvedStorage;
+            visBinding.OpaqueSceneDepth = gtaoDepth;
+            visBinding.DDGIOutput = ddgiOutput;
+            visBinding.DDGIDistanceOutput = ddgiDistanceOutput;
+            visBinding.ReflectionEnvironmentTex = viewTargets->Get(RHIViewTarget::ReflectionEnvironment);
+            visBinding.ReflectionResponseTex = viewTargets->Get(RHIViewTarget::ReflectionResponse);
             const auto histPtrs = viewVis->OcclusionHiZ.GetHistoryLevelPtrs();
             const auto curPtrs = viewVis->OcclusionHiZ.GetCurrentLevelPtrs();
             visBinding.HistoryHiZResources.reserve(histPtrs.size());
@@ -1532,6 +1544,8 @@ namespace Kite {
             });
         }
 
+        const bool copyVisNormalsToSurface =
+            useSurfaceNormal && useVisibilityBuffer && !useGTAO && visReceiverNormalTex != nullptr;
         m_GeometrySurfacePass->SurfaceNormalStage().SetFrameInputs({
             Passes::GeometrySurfaceMode::SurfaceNormals, useSurfaceNormal, normalPassName,
             sceneDepth, useGTAO ? gtaoDepth : sceneDepth, sceneNormal, {}, {}, {},
@@ -1542,7 +1556,13 @@ namespace Kite {
             viewProjZO, unjitteredViewProjZO, temporalSelection,
             &m_ForwardOpaquePass->GetDescriptorPool(), m_ForwardOpaquePass->GetDefaultDescriptorSet(),
             m_ForwardOpaquePass->GetSceneConstantBuffer().GetCBV(),
-            m_ForwardOpaquePass->GetDefaultInstanceBuffer().GetCBV(), &m_LastDrawCallCount, &fs
+            m_ForwardOpaquePass->GetDefaultInstanceBuffer().GetCBV(), &m_LastDrawCallCount, &fs,
+            nullptr, nullptr, nullptr, nullptr, nullptr,
+            useVisibilityBuffer && !useGTAO,
+            copyVisNormalsToSurface,
+            copyVisNormalsToSurface,
+            visReceiverNormalRes,
+            visReceiverNormalTex
         });
 
         m_GTAOPass->SetFrameInputs({

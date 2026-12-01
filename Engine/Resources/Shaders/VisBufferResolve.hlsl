@@ -93,7 +93,7 @@ SamplerComparisonState u_ShadowSampler      : register(s2, space0);
 SamplerState           u_LinearClampSampler : register(s3, space0);
 
 // =============================================================================
-// space2: Pass-Local Compute UAV Outputs (u0..u4) & Shared IBL/Shadow SRVs (t5..t9)
+// space2: Pass-Local Compute UAV Outputs (u0..u4, u11..u12) & Shared IBL/Shadow SRVs (t5..t9)
 // =============================================================================
 #if defined(__spirv__)
 [[vk::image_format("rgba16f")]]
@@ -116,6 +116,14 @@ RWTexture2D<float4> out_ReceiverMotionValidity : register(u3, space2);
 #endif
 RWTexture2D<uint>   out_CorrespondenceID       : register(u4, space2);
 RWStructuredBuffer<uint> out_WaveTelemetry     : register(u10, space2);
+#if defined(__spirv__)
+[[vk::image_format("rgba16f")]]
+#endif
+RWTexture2D<float4> out_ReflectionEnvironment  : register(u11, space2);
+#if defined(__spirv__)
+[[vk::image_format("rgba16f")]]
+#endif
+RWTexture2D<float4> out_ReflectionResponse     : register(u12, space2);
 
 TextureCube      u_IrradianceMap : register(t5, space2);
 TextureCube      u_PrefilterMap  : register(t6, space2);
@@ -154,10 +162,11 @@ Texture3D<float4> u_FroxelMedia      : register(t1, space5);
 // =============================================================================
 // space8: Visibility Buffer, Shared Depth, Arena, Instances & Draw Records
 // =============================================================================
-#define KITE_VIS_RESOLVE_FLAG_DEPTH_OWNER_CHECK       1u
-#define KITE_VIS_RESOLVE_FLAG_WRITE_RECEIVER_OUTPUTS  2u
-#define KITE_VIS_RESOLVE_FLAG_HAS_PREV_CORRESPONDENCE 4u
+#define KITE_VIS_RESOLVE_FLAG_DEPTH_OWNER_CHECK        1u
+#define KITE_VIS_RESOLVE_FLAG_WRITE_RECEIVER_OUTPUTS   2u
+#define KITE_VIS_RESOLVE_FLAG_HAS_PREV_CORRESPONDENCE  4u
 #define KITE_VIS_RESOLVE_FLAG_WRITE_SCRATCH_ALPHA_MASK 8u
+#define KITE_VIS_RESOLVE_FLAG_WRITE_REFLECTION_OUTPUTS 16u
 
 #define KITE_VIS_MAT_FLAG_TWO_SIDED    4u
 #define KITE_VIS_MAT_FLAG_HAS_ALBEDO   8u
@@ -558,6 +567,8 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     int2 px = int2(pixelCoord);
     bool writeReceivers = (u_ResolveConfigParams.y & KITE_VIS_RESOLVE_FLAG_WRITE_RECEIVER_OUTPUTS) != 0u;
     bool writeScratchMask = (u_ResolveConfigParams.y & KITE_VIS_RESOLVE_FLAG_WRITE_SCRATCH_ALPHA_MASK) != 0u;
+    bool depthOwnerCheck = (u_ResolveConfigParams.y & KITE_VIS_RESOLVE_FLAG_DEPTH_OWNER_CHECK) != 0u;
+    bool writeReflection = (u_ResolveConfigParams.y & KITE_VIS_RESOLVE_FLAG_WRITE_REFLECTION_OUTPUTS) != 0u;
 
     uint2 visID = uint2(0u, 0u);
     if (inBounds) {
@@ -605,7 +616,7 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     if (visID.x == 0u) {
         if (writeScratchMask) {
             out_HDRColor[px] = float4(0.0, 0.0, 0.0, 0.0);
-        } else if ((u_ResolveConfigParams.y & KITE_VIS_RESOLVE_FLAG_DEPTH_OWNER_CHECK) == 0u) {
+        } else if (!depthOwnerCheck) {
             out_HDRColor[px] = float4(0.0, 0.0, 0.0, 1.0);
         }
         if (writeReceivers) {
@@ -613,6 +624,10 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
             out_ReceiverMaterial[px] = float4(0.0, 0.0, 0.0, 0.0);
             out_ReceiverMotionValidity[px] = float4(0.0, 0.0, 0.0, 0.0);
             out_CorrespondenceID[px] = 0u;
+        }
+        if (writeReflection && !depthOwnerCheck) {
+            out_ReflectionEnvironment[px] = float4(0.0, 0.0, 0.0, -1.0);
+            out_ReflectionResponse[px] = float4(0.0, 0.0, 0.0, 1.0);
         }
         return;
     }
@@ -647,12 +662,16 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
         if (writeScratchMask) {
             out_HDRColor[px] = float4(0.0, 0.0, 0.0, 0.0);
         }
+        if (writeReflection && !depthOwnerCheck) {
+            out_ReflectionEnvironment[px] = float4(0.0, 0.0, 0.0, -1.0);
+            out_ReflectionResponse[px] = float4(0.0, 0.0, 0.0, 1.0);
+        }
         return;
     }
 
     // Shared Depth Ownership Arbitration (`C23-08.2`):
     // Preserve pixels overwritten closer by Forward/Skeletal(space6)/Cutout passes.
-    if ((u_ResolveConfigParams.y & KITE_VIS_RESOLVE_FLAG_DEPTH_OWNER_CHECK) != 0u) {
+    if (depthOwnerCheck) {
         float sceneDepth = g_SceneDepth.Load(int3(px, 0));
         if (visDepthZO > sceneDepth + 5e-4) {
             if (writeScratchMask) {
@@ -770,6 +789,13 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
 
     ForwardSurfaceEval eval = KiteEvaluateSurfaceLighting(surface, lightInput);
     out_HDRColor[px] = writeScratchMask ? float4(eval.Color.rgb, 1.0) : eval.Color;
+    if (writeReflection) {
+        float packedReflRoughness = clamp(eval.Roughness, 0.04, 1.0);
+        out_ReflectionEnvironment[px] = float4(
+            clamp(eval.Environment, 0.0, 65000.0),
+            eval.ReflectionEnabled > 0.001 ? packedReflRoughness : -packedReflRoughness);
+        out_ReflectionResponse[px] = float4(clamp(eval.Response, 0.0, 65000.0), 1.0);
+    }
 
     if (writeReceivers) {
         out_ReceiverNormal[px] = float4(N, 1.0);

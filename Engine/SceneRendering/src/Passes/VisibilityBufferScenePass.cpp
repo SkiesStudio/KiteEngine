@@ -362,6 +362,13 @@ namespace Kite::Passes {
         in.OutReceiverMaterial = &viewRes.ReceiverMaterial;
         in.OutReceiverMotionValidity = &viewRes.ReceiverMotionValidity;
         in.OutCorrespondenceID = &viewRes.Correspondence[currSlot];
+        if ((fs.UseSSR || fs.UsePlanarResolve) &&
+            b.ReflectionEnvironmentTex && b.ReflectionEnvironmentTex->IsValid() && b.ReflectionEnvironmentTex->GetUAV() != nullptr &&
+            b.ReflectionResponseTex && b.ReflectionResponseTex->IsValid() && b.ReflectionResponseTex->GetUAV() != nullptr) {
+            in.ResolveConstants.ConfigParams.y |= kVisResolveFlagWriteReflectionOutputs;
+            in.OutReflectionEnvironment = b.ReflectionEnvironmentTex;
+            in.OutReflectionResponse = b.ReflectionResponseTex;
+        }
 
         in.SceneCBV = fs.ForwardPass->GetSceneConstantBuffer().GetCBV();
         in.MultiLightCBV = fs.ForwardPass->GetLightBuffer().GetCBV();
@@ -378,7 +385,23 @@ namespace Kite::Passes {
         in.ClusterGridSRV = fs.ClusterGridSRV;
         in.ClusterIndicesSRV = fs.ClusterIndicesSRV;
         in.ClusteredLightsSRV = fs.ClusterLightsSRV;
+        if (fs.UseGTAO && fs.ViewTargets && fs.ViewTargets->GetGTAOResolved() && fs.ViewTargets->GetGTAOResolved()->IsValid() &&
+            fs.OpaqueSceneDepth && fs.OpaqueSceneDepth->IsValid()) {
+            in.ForwardOcclusionSRV = fs.ViewTargets->GetGTAOResolved()->GetSRV();
+            in.ForwardOcclusionDepthSRV = fs.OpaqueSceneDepth->GetSRV();
+        }
+        const auto& activeProbes = fs.EnvCoordinator->GetActiveProbePrefilters();
+        for (uint32_t slot = 0u; slot < 4u; ++slot) {
+            const auto& probeTex = activeProbes[slot];
+            if (probeTex && probeTex->IsValid() && !fs.EnvCoordinator->IsCaptureFeedbackTexture(*probeTex)) {
+                in.ReflectionProbeCubeSRVs[slot] = probeTex->GetSRV();
+            }
+        }
         in.AreaLightLTCSRV = fs.ForwardPass->GetAreaLightLTC().IsValid() ? fs.ForwardPass->GetAreaLightLTC().GetSRV() : nullptr;
+        if (fs.UseDDGI) {
+            in.DDGIIrradianceSRV = (fs.DDGIIrradTex && fs.DDGIIrradTex->IsValid()) ? fs.DDGIIrradTex->GetSRV() : nullptr;
+            in.DDGIDistanceSRV = (fs.DDGIDistTex && fs.DDGIDistTex->IsValid()) ? fs.DDGIDistTex->GetSRV() : nullptr;
+        }
         return in;
     }
 
@@ -1219,14 +1242,24 @@ namespace Kite::Passes {
         const auto& b = *m_Owner->m_Binding;
         const auto hdrRes = b.ResolveInPlace ? b.ForwardOutColor : b.ScratchResolveColor;
         const auto hdrAccess = b.ResolveInPlace ? RenderGraph::Access::ReadWrite : RenderGraph::Access::Write;
-        graph.AddPass(GetName(), {
+        std::vector<RenderGraph::Use> uses = {
             { b.VisBufferTarget, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None },
             { hdrRes, RHIResourceLayout::ShaderResourceStorage, hdrAccess, RenderGraph::Load::None },
             { b.ReceiverNormal, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None },
             { b.ReceiverMaterial, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None },
             { b.ReceiverMotionValidity, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None },
             { b.CurrCorrespondence, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None }
-        });
+        };
+        if (b.FrameState && (b.FrameState->UseSSR || b.FrameState->UsePlanarResolve) &&
+            b.ReflectionEnvironmentTex && b.ReflectionEnvironmentTex->IsValid() && b.ReflectionEnvironmentTex->GetUAV() != nullptr &&
+            b.ReflectionResponseTex && b.ReflectionResponseTex->IsValid() && b.ReflectionResponseTex->GetUAV() != nullptr) {
+            uses.push_back({ b.ReflectionEnvironment, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::ReadWrite, RenderGraph::Load::None });
+            uses.push_back({ b.ReflectionResponse, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::ReadWrite, RenderGraph::Load::None });
+        } else if (m_Owner->m_Pass.GetFallbackFloatUAVTexture().IsValid()) {
+            const auto fbRes = graph.Import("VisFallbackReflUAV", m_Owner->m_Pass.GetFallbackFloatUAVTexture().GetNative(), false);
+            uses.push_back({ fbRes, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None });
+        }
+        graph.AddPass(GetName(), std::move(uses));
     }
 
     RenderPassResult VisibilityBufferScenePass::BinClassifyStagePass::Prepare(const RenderPassContext& context) {
@@ -1316,6 +1349,15 @@ namespace Kite::Passes {
         };
         if (viewRes.HasPrevCorrespondence) {
             uses.push_back({ b.PrevCorrespondence, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None });
+        }
+        if (b.FrameState && (b.FrameState->UseSSR || b.FrameState->UsePlanarResolve) &&
+            b.ReflectionEnvironmentTex && b.ReflectionEnvironmentTex->IsValid() && b.ReflectionEnvironmentTex->GetUAV() != nullptr &&
+            b.ReflectionResponseTex && b.ReflectionResponseTex->IsValid() && b.ReflectionResponseTex->GetUAV() != nullptr) {
+            uses.push_back({ b.ReflectionEnvironment, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::ReadWrite, RenderGraph::Load::None });
+            uses.push_back({ b.ReflectionResponse, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::ReadWrite, RenderGraph::Load::None });
+        } else if (m_Owner->m_Pass.GetFallbackFloatUAVTexture().IsValid()) {
+            const auto fbRes = graph.Import("VisFallbackReflUAV", m_Owner->m_Pass.GetFallbackFloatUAVTexture().GetNative(), false);
+            uses.push_back({ fbRes, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None });
         }
         graph.AddPass(GetName(), std::move(uses));
     }

@@ -60,6 +60,8 @@ namespace Kite {
         const RHI::RHITexture* OutReceiverMaterial = nullptr;  // Optional RGBA16_SFLOAT UAV
         const RHI::RHITexture* OutReceiverMotionValidity = nullptr; // Optional RGBA16_SFLOAT UAV
         const RHI::RHITexture* OutCorrespondenceID = nullptr;  // Optional R32_UINT UAV
+        const RHI::RHITexture* OutReflectionEnvironment = nullptr; // Optional RGBA16_SFLOAT UAV (u11, space2)
+        const RHI::RHITexture* OutReflectionResponse = nullptr;    // Optional RGBA16_SFLOAT UAV (u12, space2)
 
         // space0 shared CBVs (optional; internal fallbacks supplied when null)
         nri::Descriptor* SceneCBV = nullptr;
@@ -83,8 +85,13 @@ namespace Kite {
         nri::Descriptor* ClusterIndicesSRV = nullptr;
         nri::Descriptor* ClusteredLightsSRV = nullptr;
 
-        // space4 AreaLight LTC SRV (optional)
+        // space4 shared GTAO, reflection probes, AreaLight LTC & DDGI SRVs (optional)
+        nri::Descriptor* ForwardOcclusionSRV = nullptr;
+        nri::Descriptor* ForwardOcclusionDepthSRV = nullptr;
+        std::array<nri::Descriptor*, 4> ReflectionProbeCubeSRVs{};
         nri::Descriptor* AreaLightLTCSRV = nullptr;
+        nri::Descriptor* DDGIIrradianceSRV = nullptr;
+        nri::Descriptor* DDGIDistanceSRV = nullptr;
 
         // Optional M23-I1 wave/binning overrides
         uint32_t BinModeFlagsOverride = 0u;
@@ -117,6 +124,7 @@ namespace Kite {
         const std::string& GetBinnedDiagnostic() const { return m_BinningDiagnostic; }
         uint32_t GetSpecializedFamilyPipelineCount() const;
         bool EnsureBinnedResolveInitialized();
+        const RHI::RHITexture& GetFallbackFloatUAVTexture() const { return m_FallbackFloatUAV; }
 
         bool BeginFrame();
 

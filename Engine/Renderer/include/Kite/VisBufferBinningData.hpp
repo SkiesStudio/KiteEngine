@@ -13,10 +13,11 @@ namespace Kite {
     inline constexpr uint32_t kVisBinMaxShaderPermutations       = 5u; // 1 generic + 4 specialized resolve compute PSOs
     inline constexpr uint32_t kVisBinDefaultTileCapacity         = 65536u;
 
-    inline constexpr uint32_t kVisBinClassifyFlagWriteEmptyClear = 1u << 0;
-    inline constexpr uint32_t kVisBinClassifyFlagHasPrevCorr     = 1u << 1;
-    inline constexpr uint32_t kVisBinClassifyFlagScratchAlpha    = 1u << 2;
-    inline constexpr uint32_t kVisBinClassifyFlagDepthOwnerCheck = 1u << 3;
+    inline constexpr uint32_t kVisBinClassifyFlagWriteEmptyClear   = 1u << 0;
+    inline constexpr uint32_t kVisBinClassifyFlagHasPrevCorr       = 1u << 1;
+    inline constexpr uint32_t kVisBinClassifyFlagScratchAlpha      = 1u << 2;
+    inline constexpr uint32_t kVisBinClassifyFlagDepthOwnerCheck   = 1u << 3;
+    inline constexpr uint32_t kVisBinClassifyFlagWriteReflection   = 1u << 4;
 
     inline constexpr uint32_t kVisBinTelemetryFlagOverflow       = 1u << 0;
     inline constexpr uint32_t kVisBinTelemetryFlagGlobalFallback = 1u << 1;

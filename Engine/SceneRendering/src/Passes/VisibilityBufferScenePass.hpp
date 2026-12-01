@@ -68,6 +68,14 @@ namespace Kite::Passes {
         RenderGraph::Resource ReceiverMotionValidity{};
         RenderGraph::Resource CurrCorrespondence{};
         RenderGraph::Resource PrevCorrespondence{};
+        RenderGraph::Resource ReflectionEnvironment{};
+        RenderGraph::Resource ReflectionResponse{};
+        RenderGraph::Resource GTAOResolved{};
+        RenderGraph::Resource OpaqueSceneDepth{};
+        RenderGraph::Resource DDGIOutput{};
+        RenderGraph::Resource DDGIDistanceOutput{};
+        RHI::RHITexture* ReflectionEnvironmentTex = nullptr;
+        RHI::RHITexture* ReflectionResponseTex = nullptr;
         std::vector<RenderGraph::Resource> HistoryHiZResources;
         std::vector<RenderGraph::Resource> CurrentHiZResources;
         RenderGraph::Resource FailOpenHiZResource = UINT32_MAX;

@@ -4,14 +4,37 @@ cbuffer VisBinConstantsCB : register(b0, space0) {
     VisBinConstants u_Bin;
 };
 
+#if defined(__spirv__)
+[[vk::image_format("rgba16f")]]
+#endif
 RWTexture2D<float4>                out_HDRColor               : register(u0, space2);
+#if defined(__spirv__)
+[[vk::image_format("rgba16f")]]
+#endif
 RWTexture2D<float4>                out_ReceiverNormal         : register(u1, space2);
+#if defined(__spirv__)
+[[vk::image_format("rgba16f")]]
+#endif
 RWTexture2D<float4>                out_ReceiverMaterial       : register(u2, space2);
+#if defined(__spirv__)
+[[vk::image_format("rgba16f")]]
+#endif
 RWTexture2D<float4>                out_ReceiverMotionValidity : register(u3, space2);
+#if defined(__spirv__)
+[[vk::image_format("r32ui")]]
+#endif
 RWTexture2D<uint>                  out_CorrespondenceID       : register(u4, space2);
 RWStructuredBuffer<VisBinDispatchArg> g_OutBinArgs            : register(u5, space2);
 RWStructuredBuffer<uint>           g_OutTileLists             : register(u6, space2);
 RWStructuredBuffer<uint>           g_OutBinTelemetry          : register(u7, space2);
+#if defined(__spirv__)
+[[vk::image_format("rgba16f")]]
+#endif
+RWTexture2D<float4>                out_ReflectionEnvironment  : register(u11, space2);
+#if defined(__spirv__)
+[[vk::image_format("rgba16f")]]
+#endif
+RWTexture2D<float4>                out_ReflectionResponse     : register(u12, space2);
 
 Texture2D<uint2>                   g_VisBuffer                : register(t0, space8);
 
@@ -106,6 +129,7 @@ void CSBinClassify(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
             bool writeScratchMask = (u_Bin.Flags & KITE_VIS_BIN_CLASSIFY_SCRATCH_ALPHA) != 0u;
             bool depthOwnerCheck = (u_Bin.Flags & KITE_VIS_BIN_CLASSIFY_DEPTH_CHECK) != 0u;
             bool writeReceivers = (u_Bin.Flags & KITE_VIS_BIN_CLASSIFY_WRITE_EMPTY) != 0u;
+            bool writeReflection = (u_Bin.Flags & KITE_VIS_BIN_CLASSIFY_WRITE_REFL) != 0u;
             if (writeScratchMask) {
                 out_HDRColor[px] = float4(0.0, 0.0, 0.0, 0.0);
             } else if (!depthOwnerCheck) {
@@ -116,6 +140,10 @@ void CSBinClassify(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
                 out_ReceiverMaterial[px] = float4(0.0, 0.0, 0.0, 0.0);
                 out_ReceiverMotionValidity[px] = float4(0.0, 0.0, 0.0, 0.0);
                 out_CorrespondenceID[px] = 0u;
+            }
+            if (writeReflection && !depthOwnerCheck) {
+                out_ReflectionEnvironment[px] = float4(0.0, 0.0, 0.0, -1.0);
+                out_ReflectionResponse[px] = float4(0.0, 0.0, 0.0, 1.0);
             }
         }
         if (gtid.x == 0u && gtid.y == 0u) {

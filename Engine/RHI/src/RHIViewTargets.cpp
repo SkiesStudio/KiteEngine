@@ -308,6 +308,10 @@ namespace Kite::RHI {
                 native.Usage = static_cast<RHITextureUsage>(
                     static_cast<uint32_t>(native.Usage) | static_cast<uint32_t>(RHITextureUsage::Storage));
             }
+            if (!depth && slot == RHIViewTarget::ScreenNormal) {
+                native.Usage = static_cast<RHITextureUsage>(
+                    static_cast<uint32_t>(native.Usage) | static_cast<uint32_t>(RHITextureUsage::CopyDest));
+            }
             native.DebugName = "ViewTarget_" + std::to_string(static_cast<unsigned>(slot));
             if (!texture->Init(native)) return false;
             candidate.m_Textures[static_cast<size_t>(slot)] = std::move(texture); return true;
