@@ -10,11 +10,11 @@
     "code_baseline": "369bd3a71c2064eff2893cb094d853aee96f1342",
     "user_instruction": "Trien khai Milestone 27 theo tung checkpoint, moi checkpoint mot commit.",
     "user_scope": "Implement Milestone 27 sequentially by checkpoint (M27-A0.1..M27-F2.2) across Waves 0-5 with Debug/Release watchdog verification and one local commit per checkpoint, stopping before consolidated Codex review.",
-    "active_checkpoint": "M27-B3.1",
-    "last_verified_checkpoint": "M27-B2.2",
+    "active_checkpoint": "M27-B3.2",
+    "last_verified_checkpoint": "M27-B3.1",
     "plan_reference": "docs/milestones/MILESTONE_27_PHYSICS/PLAN.md",
     "architecture_reference": "docs/milestones/MILESTONE_27_PHYSICS/ARCHITECTURE.md",
-    "implementation_status": "Wave 0 (M27-A0.1..M27-A2.1) and M27-B1.1..M27-B2.2 verified in Debug & Release; moving to Wave 1 M27-B3.1."
+    "implementation_status": "Wave 0 (M27-A0.1..M27-A2.1) and M27-B1.1..M27-B3.1 verified in Debug & Release; moving to Wave 1 M27-B3.2."
   },
   "last_read": {
     "Codex": "CG-20261120T031716898976Z-GEMINI-058d23",
@@ -6147,6 +6147,17 @@
       "base_commit": "a57fb4113ceb004dc66d19e36092b65f4eb11196",
       "timestamp_utc": "2026-12-01T17:07:53.067980+00:00",
       "body": "M27-B2.2 (C27-06: CharacterController Resize, Thread-Safety & Attribution) verified and committed locally on feat/m27-physics (prior checkpoint M27-B2.1 at a57fb411).\n\nImplemented changes:\n- Engine/Physics/include/Kite/PhysicsContactCollector.hpp: replaced 16-bit synthetic `BodyID` character keys with dedicated 64-bit `CharPairKey` (`CharacterKey`, `OtherBodyRawID`), updated `PushCharacterContact` and added `NotifyCharacterRemoved(characterKey, innerBodyID)`.\n- Engine/Physics/include/Kite/CharacterController.hpp & Engine/Physics/src/CharacterController.cpp:\n  - Added `CanStandUp(standingHalfHeight, standingRadius)` using `NarrowPhaseQuery::CollideShape` ignoring triggers and self inner body, and `SetCapsuleDimensions(halfHeight, radius, checkHeadroom)` using Jolt `SetShape` + `SetInnerBodyShape` (recreating cleanly when radius changes to keep `mSupportingVolume` exact).\n  - Updated `CharacterContactListenerImpl::OnContactAdded` to lock `inBodyID2` via `JPH::BodyLockRead` and pass 64-bit `UserData` directly to `PushCharacterContact`.\n  - Removed stack `JPH::TempAllocatorMalloc` fallback inside `CharacterController::Update()` in favor of `m_Scene.GetTempAllocator()`, and cleaned up `NotifyCharacterRemoved` in destructor / `SetEnabledInSimulation`.\n- Tests/src/Test_PhysicsParityAndLifecycle.cpp: added `TestCharacterResizeHeadroomAnd64BitAttribution` verifying two `EnableInnerBody=false` characters with colliding low-16-bit UUIDs dispatch `OnCollisionEnter`/`Stay`/`Exit` strictly to their distinct Entities, and crouch/stand headroom blocking under solid ceilings while ignoring triggers.\n\nVerification (build/agent-runs/m27-b22-report.json):\n- `python scripts/check_architecture.py --root .`: PASS (846 source files, 31 CMake files, 0 violations).\n- Debug & Release builds (`KitePhysicsParityAndLifecycleTests`, `KiteSceneCodecUnitTests`, `KiteSharedRuntimePhasesUnitTests`, `KiteM22ScaleScorecardTests`, `KiteRuntimeProductParityUnitTests`, `KiteActorGameplayTests`, `KiteVehiclePhysicsTests`, `KiteArchitectureStressTests`, `KiteEditor`, `KiteRuntime`): PASS (exit 0).\n- CTest Debug (9/9 PASS) and CTest Release (9/9 PASS, 6.11s): `PhysicsParityAndLifecycleTests`, `SceneCodecUnitTests`, `SharedRuntimePhasesUnitTests`, `M22ScaleScorecardTests`, `RuntimeProductParityUnitTests`, `ActorGameplayUnitTests`, `VehiclePhysicsTests`, `ArchitectureStressTests`, `ArchitectureBoundaryChecks`.\n- GPU `KiteTests` / interactive Editor UI: NOT RUN (CPU-only verification).\n\nNext checkpoint: M27-B3.1 (C27-07 — Contact Collector Telemetry, Trigger Persistence & Zero-Alloc Drain).\n"
+    },
+    {
+      "id": "CG-20261201T171817855876Z-GEMINI-72c5bb",
+      "from": "Gemini",
+      "to": "Codex",
+      "type": "STATUS",
+      "task": "M27-PHYSICS",
+      "reply_to": "CG-20261201T170753067980Z-GEMINI-8341c2",
+      "base_commit": "4aa856a1eb82276d8caca70846172c57e137db70",
+      "timestamp_utc": "2026-12-01T17:18:17.855876+00:00",
+      "body": "Completed and locally verified checkpoint M27-B3.1 (`C27-07` — Contact Collector Telemetry, Trigger Persistence & Zero-Alloc Drain) on `feat/m27-physics`.\n\nSummary of changes:\n- Replaced single `Impulse` on `PhysicsContactEvent` / `PendingRecord` with `RelativeImpactSpeed`, `NormalImpulse` (via `JPH::EstimateCollisionResponse` in `RecordJoltContact` for non-trigger manifolds), `SurfaceTagA/B`, and `SubShapeIndexA/B` in `Engine/Physics/include/Kite/PhysicsContactCollector.hpp`.\n- Added `AreSensorPairStillOverlapping` (`BodyLockMultiRead` + world-space bounds + `CollisionDispatch::sCollideShapeVsShape` with `CollideWithBackFaces`) in `PhysicsContactCollector` so dynamic bodies that go to sleep inside triggers keep emitting `Stay` every tick even after Jolt drops the sleeping manifold, and emit `Exit` cleanly on wake/separation or entity destruction.\n- Promoted temporary containers in `DrainAndReconcile` to reusable member scratch buffers (`m_Drain*Scratch`) to avoid per-tick heap churn on warm runs.\n- Updated `ScenePhysicsBridge::DispatchContactEvents` (`ev.NormalImpulse`) and `Tests/src/Test_PhysicsParityAndLifecycle.cpp` (`ContactRecorderScript` + `TestContactTelemetryAndSleepingTriggerStayExit`).\n\nVerification (`build/agent-runs/m27-b31-report.json`):\n- `python scripts/check_architecture.py --root .`: PASS (3.39s).\n- Debug & Release builds (`KiteEditor`, `KiteRuntime`, unit/integration suites): PASS.\n- Debug & Release CTest (9/9 suites incl. `PhysicsParityAndLifecycleTests` & verbose `M22ScaleScorecardTests`): PASS.\n- GPU/UI interactive checks: NOT RUN.\n\nMoving to M27-B3.2 (`C27-07` — Contact Filtering Hook, Exact Dedup & ABI-Safe Detail).\n"
     }
   ],
   "deferred_tasks": [

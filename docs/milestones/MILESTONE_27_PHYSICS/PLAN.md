@@ -124,7 +124,7 @@ Milestone 27 turns KiteEngine's Physics stack into a **deterministic, header-iso
   - Implement `SetCapsuleDimensions(halfHeight, radius, checkHeadroom = true)` with upward overlap/cast check (`CanStandUp()`).
   - Switch `CharacterContactListenerImpl::OnContactAdded` to `JPH::BodyLockRead`, pass 64-bit owner UUID cleanly to `PhysicsContactCollector::PushCharacterContact` (eliminating 16-bit synthetic `BodyID` hash collisions), and remove per-tick stack `TempAllocatorMalloc`.
   - **Acceptance:** Two characters with `EnableInnerBody = false` and colliding low-16-bit UUIDs dispatch contact events to their exact distinct Entities without misattribution; standing under a low ceiling keeps crouch height.
-- [ ] **M27-B3.1 (`C27-07`) — Contact Collector Telemetry, Trigger Persistence & Zero-Alloc Drain:**
+- [x] **M27-B3.1 (`C27-07`) — Contact Collector Telemetry, Trigger Persistence & Zero-Alloc Drain:**
   - Provide both `RelativeImpactSpeed` (m/s) and `NormalImpulse` (N·s via `JPH::EstimateCollisionResponse`) on `PhysicsContactEvent`.
   - Maintain `OnTriggerStay` delivery for active sensor pairs even when the dynamic body goes to sleep inside the trigger.
   - Reuse member scratch containers in `PhysicsContactCollector::DrainAndReconcile`.

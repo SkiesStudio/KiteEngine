@@ -1288,6 +1288,7 @@ namespace {
         std::vector<uint64_t> CollisionStays;
         std::vector<uint64_t> CollisionExits;
         std::vector<uint64_t> TriggerEnters;
+        std::vector<uint64_t> TriggerStays;
         std::vector<uint64_t> TriggerExits;
 
         void ClearCounts() {
@@ -1295,6 +1296,7 @@ namespace {
             CollisionStays.clear();
             CollisionExits.clear();
             TriggerEnters.clear();
+            TriggerStays.clear();
             TriggerExits.clear();
         }
 
@@ -1310,8 +1312,11 @@ namespace {
         void OnTriggerEnter(Kite::Entity other) override {
             if (other) TriggerEnters.push_back(static_cast<uint64_t>(other.GetUUID()));
         }
+        void OnTriggerStay(Kite::Entity other) override {
+            if (other) TriggerStays.push_back(static_cast<uint64_t>(other.GetUUID()));
+        }
         void OnTriggerExit(Kite::Entity other) override {
-            if (other) TriggerExits.push_back(static_cast<uint64_t>(other.GetUUID()));
+            TriggerExits.push_back(other ? static_cast<uint64_t>(other.GetUUID()) : 0ull);
         }
     };
 
@@ -1465,6 +1470,148 @@ namespace {
         std::cout << "[PASS] TestCharacterResizeHeadroomAnd64BitAttribution" << std::endl;
     }
 
+    void TestContactTelemetryAndSleepingTriggerStayExit() {
+        using namespace Kite;
+        std::cout << "[RUN] TestContactTelemetryAndSleepingTriggerStayExit..." << std::endl;
+
+        const float dt = 1.0f / 60.0f;
+
+        // 1. RelativeImpactSpeed (m/s) vs NormalImpulse (N*s via EstimateCollisionResponse)
+        {
+            PhysicsScene physics;
+            physics.CreatePlane({ 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, 100.0f, 0.5f, 0.0f);
+
+            BoxBodyProps lightProps;
+            lightProps.Position = { -3.0f, 1.0f, 0.0f };
+            lightProps.HalfExtent = glm::vec3(0.5f);
+            lightProps.IsDynamic = true;
+            lightProps.Mass = 2.0f;
+            lightProps.Restitution = 0.0f;
+            lightProps.UserData = 101;
+            const BodyID lightID = physics.CreateBox(lightProps);
+
+            BoxBodyProps heavyProps = lightProps;
+            heavyProps.Position = { +3.0f, 1.0f, 0.0f };
+            heavyProps.Mass = 20.0f;
+            heavyProps.UserData = 202;
+            const BodyID heavyID = physics.CreateBox(heavyProps);
+
+            physics.OptimizeBroadPhase();
+            physics.SetLinearVelocity(lightID, { 0.0f, -5.0f, 0.0f });
+            physics.SetLinearVelocity(heavyID, { 0.0f, -5.0f, 0.0f });
+
+            float lightRelSpeed = 0.0f, lightNormalImp = 0.0f;
+            float heavyRelSpeed = 0.0f, heavyNormalImp = 0.0f;
+            std::vector<PhysicsContactEvent> events;
+
+            for (int i = 0; i < 30; ++i) {
+                physics.Step(dt);
+                physics.DrainContactEvents(events);
+                for (const auto& ev : events) {
+                    if (ev.Type == PhysicsContactEventType::Enter && !ev.IsTrigger) {
+                        if (ev.UserDataA == 101 || ev.UserDataB == 101) {
+                            lightRelSpeed = std::max(lightRelSpeed, ev.RelativeImpactSpeed);
+                            lightNormalImp = std::max(lightNormalImp, ev.NormalImpulse);
+                        }
+                        if (ev.UserDataA == 202 || ev.UserDataB == 202) {
+                            heavyRelSpeed = std::max(heavyRelSpeed, ev.RelativeImpactSpeed);
+                            heavyNormalImp = std::max(heavyNormalImp, ev.NormalImpulse);
+                        }
+                    }
+                }
+            }
+
+            PHYS_CHECK(Near(lightRelSpeed, heavyRelSpeed, 0.25f) && lightRelSpeed > 4.5f);
+            PHYS_CHECK(lightNormalImp > 5.0f && heavyNormalImp > 5.0f * lightNormalImp);
+        }
+
+        // 2. Sleeping Dynamic Box inside Trigger stays firing OnTriggerStay every tick,
+        //    then fires OnTriggerExit immediately when disabled or destroyed.
+        {
+            PhysicsScene physics;
+            auto scene = std::make_shared<Scene>();
+
+            auto floor = scene->CreateEntity("TriggerFloor");
+            scene->SetLocalTransform(floor, { 0.0f, -0.5f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+            floor.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(15.0f, 0.5f, 15.0f));
+            floor.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Static);
+
+            auto triggerZone = scene->CreateEntity("TriggerZone");
+            scene->SetLocalTransform(triggerZone, { 0.0f, 1.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+            auto& tzShape = triggerZone.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(3.0f, 1.0f, 3.0f));
+            tzShape.IsTrigger = true;
+            triggerZone.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Static);
+            {
+                auto& stack = triggerZone.AddComponent<ScriptStackComponent>();
+                auto& slot = stack.AddScript("ContactRecorder");
+                slot.InstantiateScript = []() -> ScriptableEntity* { return new ContactRecorderScript(); };
+                slot.DestroyScript = [](ScriptableEntity* p) { delete p; };
+            }
+
+            auto makeCrate = [&](const char* name, float xPos) {
+                auto c = scene->CreateEntity(name);
+                scene->SetLocalTransform(c, { xPos, 0.7f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+                c.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(0.4f));
+                auto& rb = c.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Dynamic);
+                rb.Mass = 1.0f;
+                return c;
+            };
+
+            auto crateDisable = makeCrate("SleepCrateDisable", -1.2f);
+            auto crateDestroy = makeCrate("SleepCrateDestroy", +1.2f);
+
+            scene->OnRuntimeStart(&physics);
+
+            auto* tzScript = dynamic_cast<ContactRecorderScript*>(
+                triggerZone.GetComponent<ScriptStackComponent>().Slots[0].GetInstance());
+            PHYS_CHECK(tzScript != nullptr);
+
+            const BodyID idDisable = crateDisable.GetComponent<RigidBody3D>().RuntimeBodyID;
+            const BodyID idDestroy = crateDestroy.GetComponent<RigidBody3D>().RuntimeBodyID;
+
+            // Step until both dynamic crates rest on the floor inside TriggerZone and enter Jolt sleep
+            for (int i = 0; i < 300; ++i) {
+                scene->ExecuteFixedTick(Timestep(dt), &physics);
+                if (i > 20 && !physics.IsActive(idDisable) && !physics.IsActive(idDestroy)) {
+                    break;
+                }
+            }
+            PHYS_CHECK(!physics.IsActive(idDisable) && !physics.IsActive(idDestroy));
+            PHYS_CHECK(tzScript->TriggerEnters.size() == 2);
+            PHYS_CHECK(tzScript->TriggerExits.empty());
+
+            // Step 30 more ticks while BOTH crates are completely asleep -> must deliver Stay every tick (2 * 30 = 60)
+            tzScript->ClearCounts();
+            for (int i = 0; i < 30; ++i) {
+                scene->ExecuteFixedTick(Timestep(dt), &physics);
+                PHYS_CHECK(!physics.IsActive(idDisable) && !physics.IsActive(idDestroy));
+            }
+            PHYS_CHECK(tzScript->TriggerStays.size() == 60);
+            PHYS_CHECK(tzScript->TriggerExits.empty());
+
+            // Immediate Exit on disable
+            const UUID disableUUID = crateDisable.GetUUID();
+            const UUID destroyUUID = crateDestroy.GetUUID();
+            tzScript->ClearCounts();
+            scene->SetEntityEnabled(crateDisable, false);
+            scene->ExecuteFixedTick(Timestep(dt), &physics);
+            PHYS_CHECK(tzScript->TriggerExits.size() == 1 && tzScript->TriggerExits[0] == static_cast<uint64_t>(disableUUID));
+            PHYS_CHECK(tzScript->TriggerStays.size() == 1 && tzScript->TriggerStays[0] == static_cast<uint64_t>(destroyUUID));
+
+            // Immediate Exit on destroy (EnTT entity already removed -> safe null Entity delivered immediately once)
+            tzScript->ClearCounts();
+            scene->DestroyEntity(crateDestroy);
+            scene->ExecuteFixedTick(Timestep(dt), &physics);
+            PHYS_CHECK(tzScript->TriggerExits.size() == 1 && tzScript->TriggerExits[0] == 0ull);
+            PHYS_CHECK(tzScript->TriggerStays.empty());
+
+            scene->OnRuntimeStop(&physics);
+            scene->Clear();
+        }
+
+        std::cout << "[PASS] TestContactTelemetryAndSleepingTriggerStayExit" << std::endl;
+    }
+
 } // namespace
 
 int main() {
@@ -1482,6 +1629,7 @@ int main() {
     TestAuthoringParityDampingScaleRotationAndLiveSync();
     TestCharacterControllerPhysicsAndMovement();
     TestCharacterResizeHeadroomAnd64BitAttribution();
+    TestContactTelemetryAndSleepingTriggerStayExit();
 
     Kite::PhysicsEngine::Shutdown();
     Kite::JobSystem::Shutdown();

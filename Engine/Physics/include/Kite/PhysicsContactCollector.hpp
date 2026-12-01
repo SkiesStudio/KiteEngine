@@ -5,7 +5,12 @@
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Body/BodyID.h>
+#include <Jolt/Physics/Body/BodyLockMulti.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/CollisionDispatch.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
+#include <Jolt/Physics/Collision/EstimateCollisionResponse.h>
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <cstdint>
@@ -29,7 +34,12 @@ namespace Kite {
         u64 UserDataB = 0;
         glm::vec3 ContactPoint{ 0.0f };
         glm::vec3 ContactNormal{ 0.0f, 1.0f, 0.0f };
-        float Impulse = 0.0f;
+        float RelativeImpactSpeed = 0.0f;
+        float NormalImpulse = 0.0f;
+        uint32_t SurfaceTagA = 0;
+        uint32_t SurfaceTagB = 0;
+        uint32_t SubShapeIndexA = 0;
+        uint32_t SubShapeIndexB = 0;
         bool IsTrigger = false;
         PhysicsContactEventType Type = PhysicsContactEventType::Enter;
     };
@@ -45,15 +55,15 @@ namespace Kite {
         void OnContactAdded(const JPH::Body& inBody1,
                             const JPH::Body& inBody2,
                             const JPH::ContactManifold& inManifold,
-                            JPH::ContactSettings& /*ioSettings*/) override {
-            RecordJoltContact(inBody1, inBody2, inManifold, false);
+                            JPH::ContactSettings& ioSettings) override {
+            RecordJoltContact(inBody1, inBody2, inManifold, ioSettings, false);
         }
 
         void OnContactPersisted(const JPH::Body& inBody1,
                                 const JPH::Body& inBody2,
                                 const JPH::ContactManifold& inManifold,
-                                JPH::ContactSettings& /*ioSettings*/) override {
-            RecordJoltContact(inBody1, inBody2, inManifold, true);
+                                JPH::ContactSettings& ioSettings) override {
+            RecordJoltContact(inBody1, inBody2, inManifold, ioSettings, true);
         }
 
         void OnContactRemoved(const JPH::SubShapeIDPair& inSubShapePair) override {
@@ -79,7 +89,8 @@ namespace Kite {
             rec.UserDataB = otherUserData;
             rec.Point = contactPoint;
             rec.Normal = contactNormal;
-            rec.Impulse = 0.0f;
+            rec.RelativeImpactSpeed = 0.0f;
+            rec.NormalImpulse = 0.0f;
             rec.IsTrigger = isTrigger;
 
             std::lock_guard<std::mutex> lock(m_Mutex);
@@ -105,37 +116,40 @@ namespace Kite {
         void DrainAndReconcile(const JPH::PhysicsSystem& system, std::vector<PhysicsContactEvent>& outEvents) {
             outEvents.clear();
 
-            std::vector<PendingRecord> joltEvents;
-            std::vector<PairKey> joltRemovals;
-            std::unordered_map<CharPairKey, PendingRecord, CharPairKeyHash> currentCharPairs;
-            std::unordered_set<uint32_t> removedBodies;
-            std::unordered_set<u64> removedCharKeys;
+            m_DrainJoltEventsScratch.clear();
+            m_DrainJoltRemovalsScratch.clear();
+            m_DrainCurrentCharPairsScratch.clear();
+            m_DrainRemovedBodiesScratch.clear();
+            m_DrainRemovedCharKeysScratch.clear();
+            m_DrainStepJoltPairsScratch.clear();
+            m_DrainUniqueRemovalsScratch.clear();
+            m_DrainTriggerEraseScratch.clear();
 
             {
                 std::lock_guard<std::mutex> lock(m_Mutex);
-                joltEvents.swap(m_PendingJoltEvents);
-                joltRemovals.swap(m_PendingJoltRemovals);
-                currentCharPairs.swap(m_CurrentCharPairs);
+                m_DrainJoltEventsScratch.swap(m_PendingJoltEvents);
+                m_DrainJoltRemovalsScratch.swap(m_PendingJoltRemovals);
+                m_DrainCurrentCharPairsScratch.swap(m_CurrentCharPairs);
                 for (uint32_t raw : m_RemovedBodyRawIDs) {
-                    removedBodies.insert(raw);
+                    m_DrainRemovedBodiesScratch.insert(raw);
                 }
                 m_RemovedBodyRawIDs.clear();
                 for (u64 charKey : m_RemovedCharKeys) {
-                    removedCharKeys.insert(charKey);
+                    m_DrainRemovedCharKeysScratch.insert(charKey);
                 }
                 m_RemovedCharKeys.clear();
             }
 
             auto isCharPairRemoved = [&](const CharPairKey& k, const PendingRecord& rec) {
-                return removedCharKeys.contains(k.CharacterKey) ||
-                       removedBodies.contains(k.OtherBodyRawID) ||
-                       (!rec.BodyA.IsInvalid() && removedBodies.contains(rec.BodyA.GetIndexAndSequenceNumber()));
+                return m_DrainRemovedCharKeysScratch.contains(k.CharacterKey) ||
+                       m_DrainRemovedBodiesScratch.contains(k.OtherBodyRawID) ||
+                       (!rec.BodyA.IsInvalid() && m_DrainRemovedBodiesScratch.contains(rec.BodyA.GetIndexAndSequenceNumber()));
             };
 
             // 1. Emit synthetic Exit events first for explicitly removed/disabled/destroyed bodies or characters
-            if (!removedBodies.empty() || !removedCharKeys.empty()) {
+            if (!m_DrainRemovedBodiesScratch.empty() || !m_DrainRemovedCharKeysScratch.empty()) {
                 for (auto it = m_ActiveJoltPairs.begin(); it != m_ActiveJoltPairs.end();) {
-                    if (removedBodies.contains(it->first.Low) || removedBodies.contains(it->first.High)) {
+                    if (m_DrainRemovedBodiesScratch.contains(it->first.Low) || m_DrainRemovedBodiesScratch.contains(it->first.High)) {
                         outEvents.push_back(MakeEvent(it->second, PhysicsContactEventType::Exit));
                         it = m_ActiveJoltPairs.erase(it);
                     } else {
@@ -150,9 +164,9 @@ namespace Kite {
                         ++it;
                     }
                 }
-                for (auto it = currentCharPairs.begin(); it != currentCharPairs.end();) {
+                for (auto it = m_DrainCurrentCharPairsScratch.begin(); it != m_DrainCurrentCharPairsScratch.end();) {
                     if (isCharPairRemoved(it->first, it->second)) {
-                        it = currentCharPairs.erase(it);
+                        it = m_DrainCurrentCharPairsScratch.erase(it);
                     } else {
                         ++it;
                     }
@@ -160,31 +174,35 @@ namespace Kite {
             }
 
             // 2. Deduplicate Jolt rigid/sensor contacts recorded during this PhysicsSystem::Update
-            std::unordered_map<PairKey, PendingRecord, PairKeyHash> stepJoltPairs;
-            for (const auto& rec : joltEvents) {
-                if (removedBodies.contains(rec.Key.Low) || removedBodies.contains(rec.Key.High)) {
+            for (const auto& rec : m_DrainJoltEventsScratch) {
+                if (m_DrainRemovedBodiesScratch.contains(rec.Key.Low) || m_DrainRemovedBodiesScratch.contains(rec.Key.High)) {
                     continue;
                 }
-                auto [it, inserted] = stepJoltPairs.emplace(rec.Key, rec);
-                if (!inserted && rec.Impulse > it->second.Impulse) {
+                auto [it, inserted] = m_DrainStepJoltPairsScratch.emplace(rec.Key, rec);
+                if (!inserted &&
+                    (rec.NormalImpulse > it->second.NormalImpulse ||
+                     (rec.NormalImpulse == it->second.NormalImpulse && rec.RelativeImpactSpeed > it->second.RelativeImpactSpeed))) {
                     it->second = rec;
                 }
             }
 
-            for (const auto& [key, rec] : stepJoltPairs) {
+            for (const auto& [key, rec] : m_DrainStepJoltPairsScratch) {
                 auto activeIt = m_ActiveJoltPairs.find(key);
                 const bool alreadyActive = (activeIt != m_ActiveJoltPairs.end());
                 m_ActiveJoltPairs[key] = rec;
                 outEvents.push_back(MakeEvent(rec, alreadyActive ? PhysicsContactEventType::Stay : PhysicsContactEventType::Enter));
             }
 
-            // 3. Process Jolt OnContactRemoved notifications
-            if (!joltRemovals.empty()) {
-                std::unordered_set<PairKey, PairKeyHash> uniqueRemovals(joltRemovals.begin(), joltRemovals.end());
-                for (const auto& key : uniqueRemovals) {
-                    if (stepJoltPairs.contains(key)) continue;
+            // 3. Process Jolt OnContactRemoved notifications (deferring triggers to sleeping-sensor overlap check)
+            if (!m_DrainJoltRemovalsScratch.empty()) {
+                for (const auto& k : m_DrainJoltRemovalsScratch) {
+                    m_DrainUniqueRemovalsScratch.insert(k);
+                }
+                for (const auto& key : m_DrainUniqueRemovalsScratch) {
+                    if (m_DrainStepJoltPairsScratch.contains(key)) continue;
                     auto activeIt = m_ActiveJoltPairs.find(key);
                     if (activeIt == m_ActiveJoltPairs.end()) continue;
+                    if (activeIt->second.IsTrigger) continue;
                     if (!system.WereBodiesInContact(activeIt->second.BodyA, activeIt->second.BodyB)) {
                         outEvents.push_back(MakeEvent(activeIt->second, PhysicsContactEventType::Exit));
                         m_ActiveJoltPairs.erase(activeIt);
@@ -192,17 +210,34 @@ namespace Kite {
                 }
             }
 
+            // 3.5. Maintain OnTriggerStay for active sensor pairs even when the dynamic body sleeps inside the trigger
+            for (auto& [key, rec] : m_ActiveJoltPairs) {
+                if (!rec.IsTrigger || m_DrainStepJoltPairsScratch.contains(key)) continue;
+                if (AreSensorPairStillOverlapping(system, rec.BodyA, rec.BodyB)) {
+                    rec.RelativeImpactSpeed = 0.0f;
+                    rec.NormalImpulse = 0.0f;
+                    outEvents.push_back(MakeEvent(rec, PhysicsContactEventType::Stay));
+                } else {
+                    outEvents.push_back(MakeEvent(rec, PhysicsContactEventType::Exit));
+                    m_DrainTriggerEraseScratch.push_back(key);
+                }
+            }
+            for (const PairKey& k : m_DrainTriggerEraseScratch) {
+                m_ActiveJoltPairs.erase(k);
+            }
+
             // 4. Reconcile CharacterVirtual step contacts against previous step
-            for (const auto& [key, rec] : currentCharPairs) {
+            for (const auto& [key, rec] : m_DrainCurrentCharPairsScratch) {
                 const bool alreadyActive = m_ActiveCharPairs.contains(key);
                 outEvents.push_back(MakeEvent(rec, alreadyActive ? PhysicsContactEventType::Stay : PhysicsContactEventType::Enter));
             }
             for (const auto& [key, prevRec] : m_ActiveCharPairs) {
-                if (!currentCharPairs.contains(key)) {
+                if (!m_DrainCurrentCharPairsScratch.contains(key)) {
                     outEvents.push_back(MakeEvent(prevRec, PhysicsContactEventType::Exit));
                 }
             }
-            m_ActiveCharPairs = std::move(currentCharPairs);
+            m_ActiveCharPairs.swap(m_DrainCurrentCharPairsScratch);
+            m_DrainCurrentCharPairsScratch.clear();
         }
 
         void Clear() {
@@ -250,7 +285,12 @@ namespace Kite {
             u64 UserDataB = 0;
             glm::vec3 Point{ 0.0f };
             glm::vec3 Normal{ 0.0f, 1.0f, 0.0f };
-            float Impulse = 0.0f;
+            float RelativeImpactSpeed = 0.0f;
+            float NormalImpulse = 0.0f;
+            uint32_t SurfaceTagA = 0;
+            uint32_t SurfaceTagB = 0;
+            uint32_t SubShapeIndexA = 0;
+            uint32_t SubShapeIndexB = 0;
             bool IsTrigger = false;
             bool IsPersisted = false;
         };
@@ -269,15 +309,54 @@ namespace Kite {
                 rec.UserDataB,
                 rec.Point,
                 rec.Normal,
-                rec.Impulse,
+                rec.RelativeImpactSpeed,
+                rec.NormalImpulse,
+                rec.SurfaceTagA,
+                rec.SurfaceTagB,
+                rec.SubShapeIndexA,
+                rec.SubShapeIndexB,
                 rec.IsTrigger,
                 type
             };
         }
 
+        static bool AreSensorPairStillOverlapping(const JPH::PhysicsSystem& system,
+                                                  JPH::BodyID bodyA,
+                                                  JPH::BodyID bodyB) {
+            if (bodyA.IsInvalid() || bodyB.IsInvalid()) return false;
+            const JPH::BodyID ids[2] = { bodyA, bodyB };
+            JPH::BodyLockMultiRead lock(system.GetBodyLockInterface(), ids, 2);
+            const JPH::Body* b0 = lock.GetBody(0);
+            const JPH::Body* b1 = lock.GetBody(1);
+            if (!b0 || !b1 || !b0->IsInBroadPhase() || !b1->IsInBroadPhase()) return false;
+            if (!b0->GetWorldSpaceBounds().Overlaps(b1->GetWorldSpaceBounds())) return false;
+
+            JPH::CollideShapeSettings colSettings;
+            colSettings.mMaxSeparationDistance = 0.0f;
+            colSettings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
+            JPH::AnyHitCollisionCollector<JPH::CollideShapeCollector> collector;
+            const JPH::RVec3 com0 = b0->GetCenterOfMassPosition();
+            const JPH::RMat44 comT0 = JPH::RMat44::sRotationTranslation(b0->GetRotation(), JPH::RVec3::sZero());
+            const JPH::RMat44 comT1 = JPH::RMat44::sRotationTranslation(
+                b1->GetRotation(), b1->GetCenterOfMassPosition() - com0);
+            JPH::CollisionDispatch::sCollideShapeVsShape(
+                b0->GetShape(),
+                b1->GetShape(),
+                JPH::Vec3::sReplicate(1.0f),
+                JPH::Vec3::sReplicate(1.0f),
+                comT0.ToMat44(),
+                comT1.ToMat44(),
+                JPH::SubShapeIDCreator(),
+                JPH::SubShapeIDCreator(),
+                colSettings,
+                collector);
+            return collector.HadHit();
+        }
+
         void RecordJoltContact(const JPH::Body& inBody1,
                                const JPH::Body& inBody2,
                                const JPH::ContactManifold& inManifold,
+                               const JPH::ContactSettings& ioSettings,
                                bool persisted) {
             const JPH::BodyID id1 = inBody1.GetID();
             const JPH::BodyID id2 = inBody2.GetID();
@@ -290,6 +369,8 @@ namespace Kite {
             rec.BodyB = body1IsLow ? id2 : id1;
             rec.UserDataA = body1IsLow ? inBody1.GetUserData() : inBody2.GetUserData();
             rec.UserDataB = body1IsLow ? inBody2.GetUserData() : inBody1.GetUserData();
+            rec.SubShapeIndexA = body1IsLow ? inManifold.mSubShapeID1.GetValue() : inManifold.mSubShapeID2.GetValue();
+            rec.SubShapeIndexB = body1IsLow ? inManifold.mSubShapeID2.GetValue() : inManifold.mSubShapeID1.GetValue();
             rec.IsTrigger = inBody1.IsSensor() || inBody2.IsSensor();
             rec.IsPersisted = persisted;
 
@@ -302,7 +383,23 @@ namespace Kite {
             rec.Normal = body1IsLow ? worldNormal : -worldNormal;
 
             const glm::vec3 relVel = ToGlm(inBody1.GetLinearVelocity() - inBody2.GetLinearVelocity());
-            rec.Impulse = std::abs(glm::dot(relVel, worldNormal));
+            rec.RelativeImpactSpeed = std::abs(glm::dot(relVel, worldNormal));
+
+            if (!rec.IsTrigger && !inManifold.mRelativeContactPointsOn1.empty()) {
+                JPH::CollisionEstimationResult est;
+                JPH::EstimateCollisionResponse(
+                    inBody1,
+                    inBody2,
+                    inManifold,
+                    est,
+                    ioSettings.mCombinedFriction,
+                    ioSettings.mCombinedRestitution);
+                float totalNormalImpulse = 0.0f;
+                for (const auto& imp : est.mImpulses) {
+                    totalNormalImpulse += std::max(0.0f, imp.mContactImpulse);
+                }
+                rec.NormalImpulse = totalNormalImpulse;
+            }
 
             std::lock_guard<std::mutex> lock(m_Mutex);
             m_PendingJoltEvents.push_back(rec);
@@ -317,6 +414,16 @@ namespace Kite {
 
         std::unordered_map<PairKey, PendingRecord, PairKeyHash> m_ActiveJoltPairs;
         std::unordered_map<CharPairKey, PendingRecord, CharPairKeyHash> m_ActiveCharPairs;
+
+        // Reusable owner-thread scratch containers for zero-alloc DrainAndReconcile
+        std::vector<PendingRecord> m_DrainJoltEventsScratch;
+        std::vector<PairKey> m_DrainJoltRemovalsScratch;
+        std::unordered_map<CharPairKey, PendingRecord, CharPairKeyHash> m_DrainCurrentCharPairsScratch;
+        std::unordered_set<uint32_t> m_DrainRemovedBodiesScratch;
+        std::unordered_set<u64> m_DrainRemovedCharKeysScratch;
+        std::unordered_map<PairKey, PendingRecord, PairKeyHash> m_DrainStepJoltPairsScratch;
+        std::unordered_set<PairKey, PairKeyHash> m_DrainUniqueRemovalsScratch;
+        std::vector<PairKey> m_DrainTriggerEraseScratch;
     };
 
 }

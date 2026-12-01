@@ -677,12 +677,12 @@ namespace Kite {
 
             if (entA) {
                 dispatches.push_back(SortedContact{
-                    low, high, uuidA, uuidB, ev.ContactPoint, ev.ContactNormal, ev.Impulse, ev.IsTrigger, ev.Type
+                    low, high, uuidA, uuidB, ev.ContactPoint, ev.ContactNormal, ev.NormalImpulse, ev.IsTrigger, ev.Type
                 });
             }
             if (entB) {
                 dispatches.push_back(SortedContact{
-                    low, high, uuidB, uuidA, ev.ContactPoint, -ev.ContactNormal, ev.Impulse, ev.IsTrigger, ev.Type
+                    low, high, uuidB, uuidA, ev.ContactPoint, -ev.ContactNormal, ev.NormalImpulse, ev.IsTrigger, ev.Type
                 });
             }
         }
