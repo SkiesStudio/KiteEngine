@@ -83,6 +83,10 @@ namespace Kite {
         bool IsSensor = false;
         u64 UserData = 0;
         bool IsKinematic = false;
+        glm::vec3 ShapeOffset{ 0.0f };
+        glm::quat ShapeRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+        f32 LinearDamping = 0.05f;
+        f32 AngularDamping = 0.05f;
     };
 
     struct SphereBodyProps {
@@ -99,6 +103,10 @@ namespace Kite {
         bool IsSensor = false;
         u64 UserData = 0;
         bool IsKinematic = false;
+        glm::vec3 ShapeOffset{ 0.0f };
+        glm::quat ShapeRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+        f32 LinearDamping = 0.05f;
+        f32 AngularDamping = 0.05f;
     };
 
     struct CylinderBodyProps {
@@ -116,6 +124,10 @@ namespace Kite {
         bool IsSensor = false;
         u64 UserData = 0;
         bool IsKinematic = false;
+        glm::vec3 ShapeOffset{ 0.0f };
+        glm::quat ShapeRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+        f32 LinearDamping = 0.05f;
+        f32 AngularDamping = 0.05f;
     };
 
     struct ConeBodyProps {
@@ -133,6 +145,10 @@ namespace Kite {
         bool IsSensor = false;
         u64 UserData = 0;
         bool IsKinematic = false;
+        glm::vec3 ShapeOffset{ 0.0f };
+        glm::quat ShapeRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+        f32 LinearDamping = 0.05f;
+        f32 AngularDamping = 0.05f;
     };
 
     struct PlaneBodyProps {
@@ -146,6 +162,22 @@ namespace Kite {
         bool StartInSimulation = true;
         bool IsSensor = false;
         u64 UserData = 0;
+        glm::vec3 ShapeOffset{ 0.0f };
+        glm::quat ShapeRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+    };
+
+    struct BodyPropertiesDesc {
+        bool IsDynamic = true;
+        bool IsKinematic = false;
+        u8 LayerIndex = 0;
+        f32 Friction = 0.5f;
+        f32 Restitution = 0.0f;
+        f32 Mass = 1.0f;
+        f32 LinearDamping = 0.05f;
+        f32 AngularDamping = 0.05f;
+        f32 GravityFactor = 1.0f;
+        bool IsSensor = false;
+        bool AllowSleeping = true;
     };
 
     class PhysicsScene {
@@ -202,6 +234,10 @@ namespace Kite {
         void GetActiveBodyIDs(std::vector<BodyID>& outBodies) const;
         void DrainJustDeactivatedBodies(std::vector<BodyID>& outBodies);
         void SetBodyLayer(BodyID bodyID, u8 layerIndex, bool isDynamic);
+        bool UpdateBodyProperties(BodyID bodyID, const BodyPropertiesDesc& desc);
+        void SetBodyGravityFactor(BodyID bodyID, f32 gravityFactor);
+        bool GetBodyAllowSleeping(BodyID bodyID) const;
+        void SetBodyAllowSleeping(BodyID bodyID, bool allowSleeping);
         void SetLayerCollisionMatrix(const LayerCollisionMatrix& matrix);
         const LayerCollisionMatrix& GetLayerCollisionMatrix() const { return m_LayerMatrix; }
 

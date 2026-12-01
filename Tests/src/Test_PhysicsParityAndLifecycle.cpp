@@ -253,13 +253,17 @@ namespace {
         const auto sEd = CaptureJoltSnapshot(*rtPhysics, rtScene->GetEntityByUUID(edOnlyID).GetComponent<Kite::RigidBody3D>().RuntimeBodyID);
         PHYS_CHECK(!sEd.InSimulation);
 
-        // Child RigidBody3D must be at ParentRig(10,2,-4)*RotY(90) * ChildLocal(0,1.5,3) = (13, 3.5, -4) + childWorldRot * offset(0.2, 0, 0)
+        // With RotatedTranslatedShape (M27-B1.2), Jolt body origin equals entity world origin (13, 3.5, -4)
+        // while the collider/center-of-mass is placed at entityOrigin + childWorldRot * offset(0.2, 0, 0).
         auto rtChild = rtScene->GetEntityByUUID(childID);
-        const auto sChild = CaptureJoltSnapshot(*rtPhysics, rtChild.GetComponent<Kite::RigidBody3D>().RuntimeBodyID);
+        const auto rtChildBodyID = rtChild.GetComponent<Kite::RigidBody3D>().RuntimeBodyID;
+        const auto sChild = CaptureJoltSnapshot(*rtPhysics, rtChildBodyID);
         const glm::quat expectedChildRot = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f)) *
                                            glm::angleAxis(glm::radians(45.0f), glm::vec3(1.0f, 0.0f, 0.0f));
-        const glm::vec3 expectedChildPos = glm::vec3(13.0f, 3.5f, -4.0f) + expectedChildRot * glm::vec3(0.2f, 0.0f, 0.0f);
-        PHYS_CHECK(NearVec3(sChild.Position, expectedChildPos, 1e-3f));
+        const glm::vec3 expectedChildOrigin(13.0f, 3.5f, -4.0f);
+        const glm::vec3 expectedChildCom = expectedChildOrigin + expectedChildRot * glm::vec3(0.2f, 0.0f, 0.0f);
+        PHYS_CHECK(NearVec3(sChild.Position, expectedChildOrigin, 1e-3f));
+        PHYS_CHECK(NearVec3(rtPhysics->GetCenterOfMassPosition(rtChildBodyID), expectedChildCom, 1e-3f));
         PHYS_CHECK(NearQuat(sChild.Rotation, expectedChildRot, 1e-3f));
 
         // Step 10 ticks on both Play and Standalone Runtime and verify identical trajectories
@@ -420,23 +424,27 @@ namespace {
         scene->SetParent(child, parent, false);
         scene->UpdateWorldTransforms();
 
-        // parentRot (90deg around +Y) maps +X -> -Z, so local (3, 0, 0) -> world (10, 5, -5), plus offset (0, 1, 0) -> (10, 6, -5)
-        const glm::vec3 expectedWorldBodyPos{ 10.0f, 6.0f, -5.0f };
+        // parentRot (90deg around +Y) maps +X -> -Z, so local (3, 0, 0) -> world origin (10, 5, -5),
+        // while offset (0, 1, 0) places COM at (10, 6, -5) inside RotatedTranslatedShape.
+        const glm::vec3 expectedWorldOrigin{ 10.0f, 5.0f, -5.0f };
+        const glm::vec3 expectedWorldCom{ 10.0f, 6.0f, -5.0f };
 
         scene->OnRuntimeStart(&physics);
         PHYS_CHECK(!childRb.RuntimeBodyID.IsInvalid());
-        PHYS_CHECK(NearVec3(physics.GetBodyPosition(childRb.RuntimeBodyID), expectedWorldBodyPos, 1e-3f));
+        PHYS_CHECK(NearVec3(physics.GetBodyPosition(childRb.RuntimeBodyID), expectedWorldOrigin, 1e-3f));
+        PHYS_CHECK(NearVec3(physics.GetCenterOfMassPosition(childRb.RuntimeBodyID), expectedWorldCom, 1e-3f));
 
         for (int i = 0; i < 15; ++i) {
             scene->StepSimulation(Timestep(1.0f / 60.0f), &physics);
         }
-        PHYS_CHECK(physics.GetBodyPosition(childRb.RuntimeBodyID).y < 5.9f);
+        PHYS_CHECK(physics.GetBodyPosition(childRb.RuntimeBodyID).y < 4.9f);
 
         // Reset authored child local transform back to initial and restore physics bodies via world transform.
         scene->SetLocalTransform(child, { 3.0f, 0.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
         ScenePhysicsBridge::RestoreBodies(*scene, &physics);
 
-        PHYS_CHECK(NearVec3(physics.GetBodyPosition(childRb.RuntimeBodyID), expectedWorldBodyPos, 1e-3f));
+        PHYS_CHECK(NearVec3(physics.GetBodyPosition(childRb.RuntimeBodyID), expectedWorldOrigin, 1e-3f));
+        PHYS_CHECK(NearVec3(physics.GetCenterOfMassPosition(childRb.RuntimeBodyID), expectedWorldCom, 1e-3f));
         PHYS_CHECK(NearVec3(physics.GetLinearVelocity(childRb.RuntimeBodyID), glm::vec3(0.0f), 1e-5f));
         PHYS_CHECK(NearVec3(physics.GetAngularVelocity(childRb.RuntimeBodyID), glm::vec3(0.0f), 1e-5f));
 
@@ -500,7 +508,8 @@ namespace {
         PHYS_CHECK(ScenePhysicsBridge::TeleportEntity(*scene, static_cast<entt::entity>(dyn), &physics,
             targetDynOrigin, yaw45, true));
         PHYS_CHECK(NearVec3(dyn.GetComponent<TransformComponent>().Translation, targetDynOrigin, 1e-4f));
-        PHYS_CHECK(NearVec3(physics.GetBodyPosition(dynRb.RuntimeBodyID), targetDynOrigin + yaw45 * dynShape.Offset, 1e-3f));
+        PHYS_CHECK(NearVec3(physics.GetBodyPosition(dynRb.RuntimeBodyID), targetDynOrigin, 1e-3f));
+        PHYS_CHECK(NearVec3(physics.GetCenterOfMassPosition(dynRb.RuntimeBodyID), targetDynOrigin + yaw45 * dynShape.Offset, 1e-3f));
         PHYS_CHECK(NearVec3(physics.GetLinearVelocity(dynRb.RuntimeBodyID), glm::vec3(0.0f), 1e-5f));
 
         // Presentation interpolation immediately after teleport must not blend across the jump.
@@ -927,6 +936,137 @@ namespace {
         std::cout << "[PASS] TestTwoWayKinematicSyncAndElevator" << std::endl;
     }
 
+    void TestAuthoringParityDampingScaleRotationAndLiveSync() {
+        using namespace Kite;
+        std::cout << "[RUN] TestAuthoringParityDampingScaleRotationAndLiveSync..." << std::endl;
+
+        PhysicsScene physics;
+        auto scene = std::make_shared<Scene>();
+
+        // 1. Plane HalfExtent * max(sx, sz) world scale parity (ignores Scale=(1,1,1) trap!)
+        auto floor = scene->CreateEntity("ScaledPlaneFloor");
+        scene->SetLocalTransform(floor, { 0.0f, 0.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), { 3.0f, 1.0f, 2.0f });
+        auto& floorShape = floor.AddComponent<CollisionShape3D>(CollisionShapeType::Plane);
+        floorShape.HalfExtent = { 5.0f, 0.5f, 5.0f }; // Expected Jolt plane halfExtent = 5 * max(3,2) = 15m
+        floor.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Static);
+
+        // 2. Switching a body Static -> Dynamic via SyncBodyProperties updates ObjectLayer & collides with floor
+        auto switcher = scene->CreateEntity("StaticToDynamicBox");
+        scene->SetLocalTransform(switcher, { 12.0f, 2.5f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        switcher.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(0.5f));
+        auto& swRb = switcher.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Static);
+        swRb.Mass = 4.0f;
+
+        // 3. Offset + Rotated collider pivot via RotatedTranslatedShape (body origin == entity world origin)
+        auto pivotRig = scene->CreateEntity("OffsetRotatedPivot");
+        const glm::vec3 pivotOrigin{ -10.0f, 12.0f, 0.0f };
+        scene->SetLocalTransform(pivotRig, pivotOrigin, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        auto& rigShape = pivotRig.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(1.5f, 0.25f, 0.5f));
+        rigShape.Offset = { 2.0f, 0.0f, 0.0f };
+        rigShape.Rotation = glm::normalize(glm::angleAxis(glm::radians(45.0f), glm::vec3(0.0f, 0.0f, 1.0f)));
+        auto& rigRb = pivotRig.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Kinematic);
+
+        // 4. World-scaled Sphere (uniform max scale 3 -> radius 0.5 * 3 = 1.5m)
+        auto scaledSphere = scene->CreateEntity("ScaledSphere");
+        scene->SetLocalTransform(scaledSphere, { -25.0f, 10.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), { 1.0f, 3.0f, 2.0f });
+        scaledSphere.AddComponent<CollisionShape3D>(CollisionShapeType::Sphere, 0.5f);
+        auto& spRb = scaledSphere.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Static);
+
+        // 5. LinearDamping & AngularDamping measurably slow moving Dynamic bodies
+        auto makeLaunchedSphere = [&](const char* name, const glm::vec3& pos, float linDamp, float angDamp) {
+            auto e = scene->CreateEntity(name);
+            scene->SetLocalTransform(e, pos, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+            e.AddComponent<CollisionShape3D>(CollisionShapeType::Sphere, 0.4f);
+            auto& rb = e.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Dynamic);
+            rb.Mass = 2.0f;
+            rb.GravityFactor = 0.0f;
+            rb.LinearDamping = linDamp;
+            rb.AngularDamping = angDamp;
+            return e;
+        };
+        auto lowDampEnt = makeLaunchedSphere("LowDamp", { 0.0f, 30.0f, -20.0f }, 0.0f, 0.0f);
+        auto highDampEnt = makeLaunchedSphere("HighDamp", { 0.0f, 35.0f, -20.0f }, 4.0f, 4.0f);
+
+        scene->OnRuntimeStart(&physics);
+
+        // Verify Plane extends to 15m (x=12,z=3 hits clear of switcher at z=0; x=20 misses)
+        RayCastHit hit;
+        PHYS_CHECK(physics.CastRay({ 12.0f, 5.0f, 3.0f }, { 0.0f, -1.0f, 0.0f }, 10.0f, hit));
+        PHYS_CHECK(Near(hit.Position.y, 0.0f, 0.02f));
+        PHYS_CHECK(!physics.CastRay({ 20.0f, 5.0f, 0.0f }, { 0.0f, -1.0f, 0.0f }, 10.0f, hit));
+
+        // Verify ScaledSphere radius = 1.5m (raycast from y=14 downward hits at y=11.5m)
+        PHYS_CHECK(physics.CastRay({ -25.0f, 14.0f, 0.0f }, { 0.0f, -1.0f, 0.0f }, 5.0f, hit));
+        PHYS_CHECK(Near(hit.Position.y, 11.5f, 0.05f));
+
+        // Switch Static -> Dynamic live via SyncBodyProperties
+        PHYS_CHECK(physics.GetBodyPosition(swRb.RuntimeBodyID).y == 2.5f);
+        swRb.MotionType = BodyMotionType::Dynamic;
+        ScenePhysicsBridge::SyncBodyProperties(*scene, static_cast<entt::entity>(switcher), &physics);
+        PHYS_CHECK(CaptureJoltSnapshot(physics, swRb.RuntimeBodyID).MotionType == JPH::EMotionType::Dynamic);
+        PHYS_CHECK(CaptureJoltSnapshot(physics, swRb.RuntimeBodyID).ObjectLayer == Layers::Make(true, 0));
+
+        // Verify Offset + Rotated pivot body origin == entity world origin
+        PHYS_CHECK(NearVec3(physics.GetBodyPosition(rigRb.RuntimeBodyID), pivotOrigin, 1e-4f));
+        PHYS_CHECK(NearVec3(physics.GetCenterOfMassPosition(rigRb.RuntimeBodyID), pivotOrigin + rigShape.Offset, 1e-4f));
+        // Raycast at outer corner of 45deg-rotated box (1.5m along +X tilted 45deg -> COM + (0.8, 0.8, 0)) hits
+        PHYS_CHECK(physics.CastRay(pivotOrigin + glm::vec3(2.8f, 3.0f, 0.0f), { 0.0f, -1.0f, 0.0f }, 5.0f, hit));
+        PHYS_CHECK(Near(hit.Position.y, 12.0f + 0.8f + 0.25f * std::sqrt(2.0f), 0.12f));
+
+        // Rotate kinematic parent Transform by 90 deg around Y -> COM revolves to -Z while body origin remains fixed at pivotOrigin
+        const glm::quat yaw90 = glm::angleAxis(glm::half_pi<float>(), glm::vec3(0.0f, 1.0f, 0.0f));
+        scene->SetLocalTransform(pivotRig, pivotOrigin, yaw90, glm::vec3(1.0f));
+
+        // Launch damping test spheres identically
+        const auto lowID = lowDampEnt.GetComponent<RigidBody3D>().RuntimeBodyID;
+        const auto highID = highDampEnt.GetComponent<RigidBody3D>().RuntimeBodyID;
+        physics.SetLinearVelocity(lowID, { 10.0f, 0.0f, 0.0f });
+        physics.SetAngularVelocity(lowID, { 0.0f, 10.0f, 0.0f });
+        physics.SetLinearVelocity(highID, { 10.0f, 0.0f, 0.0f });
+        physics.SetAngularVelocity(highID, { 0.0f, 10.0f, 0.0f });
+
+        // Step 90 ticks (1.5s)
+        for (int i = 0; i < 90; ++i) {
+            scene->ExecuteFixedTick(Timestep(1.0f / 60.0f), &physics);
+        }
+
+        // Static -> Dynamic box must have landed on the 15m scaled floor at y ~ 0.5 (never tunneling through!)
+        const float swY = switcher.GetComponent<TransformComponent>().Translation.y;
+        PHYS_CHECK(swY >= 0.45f && swY <= 0.65f);
+
+        // Offset + rotated collider pivot stayed pinned at pivotOrigin with zero drift, COM revolved to (0, 0, -2)
+        PHYS_CHECK(NearVec3(physics.GetBodyPosition(rigRb.RuntimeBodyID), pivotOrigin, 1e-4f));
+        PHYS_CHECK(NearVec3(physics.GetCenterOfMassPosition(rigRb.RuntimeBodyID), pivotOrigin + glm::vec3(0.0f, 0.0f, -2.0f), 1e-3f));
+
+        // Damping slowed high-damped sphere dramatically relative to zero-damping sphere
+        const float lowSpeed = glm::length(physics.GetLinearVelocity(lowID));
+        const float highSpeed = glm::length(physics.GetLinearVelocity(highID));
+        const float lowAngSpeed = glm::length(physics.GetAngularVelocity(lowID));
+        const float highAngSpeed = glm::length(physics.GetAngularVelocity(highID));
+        PHYS_CHECK(lowSpeed > 9.9f && highSpeed < 0.25f);
+        PHYS_CHECK(lowAngSpeed > 9.9f && highAngSpeed < 0.25f);
+
+        // Live damping & rebuild test via SyncBodyProperties & RebuildBodyForEntity
+        lowDampEnt.GetComponent<RigidBody3D>().LinearDamping = 6.0f;
+        ScenePhysicsBridge::SyncBodyProperties(*scene, static_cast<entt::entity>(lowDampEnt), &physics);
+        for (int i = 0; i < 30; ++i) {
+            scene->ExecuteFixedTick(Timestep(1.0f / 60.0f), &physics);
+        }
+        PHYS_CHECK(glm::length(physics.GetLinearVelocity(lowID)) < 2.0f);
+
+        // RebuildBodyForEntity after inspector-style scale + shape change reflects immediately in raycasts
+        auto& spShape = scaledSphere.GetComponent<CollisionShape3D>();
+        spShape.Radius = 1.0f; // with max scale 3.0 -> 3.0m radius
+        ScenePhysicsBridge::RebuildBodyForEntity(*scene, static_cast<entt::entity>(scaledSphere), &physics);
+        PHYS_CHECK(physics.CastRay({ -25.0f, 15.0f, 0.0f }, { 0.0f, -1.0f, 0.0f }, 5.0f, hit));
+        PHYS_CHECK(Near(hit.Position.y, 13.0f, 0.05f));
+        (void)spRb;
+
+        scene->OnRuntimeStop(&physics);
+        scene->Clear();
+        std::cout << "[PASS] TestAuthoringParityDampingScaleRotationAndLiveSync" << std::endl;
+    }
+
 } // namespace
 
 int main() {
@@ -941,6 +1081,7 @@ int main() {
     TestProjectPhysicsSettingsRoundTripAnd120HzParity();
     TestUndersizedPoolsAndTempAllocatorFallback();
     TestTwoWayKinematicSyncAndElevator();
+    TestAuthoringParityDampingScaleRotationAndLiveSync();
 
     Kite::PhysicsEngine::Shutdown();
     Kite::JobSystem::Shutdown();

@@ -45,8 +45,11 @@ namespace Kite {
         // Bind a body created by the bridge or an external scene loader.
         static void SetRuntimeBody(SceneData& scene, entt::entity entityID, BodyID bodyID);
 
-        // Create body in PhysicsScene for entity if it has RigidBody3D and CollisionShape3D
+        // Create, rebuild, or synchronize runtime body properties and transforms for an entity
         static void CreateBodyForEntity(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene);
+        static void RebuildBodyForEntity(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene);
+        static void SyncBodyProperties(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene);
+        static void SyncBodyTransformFromECS(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene);
 
         // Synchronize entity active state and collision layer with Jolt PhysicsScene
         static void SyncEntityState(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene);

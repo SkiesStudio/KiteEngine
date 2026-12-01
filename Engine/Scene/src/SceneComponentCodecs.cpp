@@ -1465,6 +1465,7 @@ namespace Kite {
                 out.Properties["Radius"] = PropertyValue::FromFloat(cs.Radius);
                 out.Properties["HalfHeight"] = PropertyValue::FromFloat(cs.HalfHeight);
                 out.Properties["Offset"] = PropertyValue::FromVec3(cs.Offset);
+                out.Properties["Rotation"] = PropertyValue::FromQuat(cs.Rotation);
                 out.Properties["Friction"] = PropertyValue::FromFloat(friction);
                 out.Properties["Restitution"] = PropertyValue::FromFloat(restitution);
                 out.Properties["IsTrigger"] = PropertyValue::FromBool(cs.IsTrigger);
@@ -1485,6 +1486,7 @@ namespace Kite {
                 if (const auto* p = FindProp(tree, "Radius")) cs.Radius = p->AsFloat(cs.Radius);
                 if (const auto* p = FindProp(tree, "HalfHeight")) cs.HalfHeight = p->AsFloat(cs.HalfHeight);
                 if (const auto* p = FindProp(tree, "Offset")) cs.Offset = p->AsVec3(cs.Offset);
+                if (const auto* p = FindProp(tree, "Rotation")) cs.Rotation = p->AsQuat(cs.Rotation);
                 if (const auto* p = FindProp(tree, "Friction")) cs.Friction = p->AsFloat(cs.Friction);
                 if (const auto* p = FindProp(tree, "Restitution")) cs.Restitution = p->AsFloat(cs.Restitution);
                 if (const auto* p = FindProp(tree, "IsTrigger")) cs.IsTrigger = p->AsBool(cs.IsTrigger);
@@ -1496,6 +1498,7 @@ namespace Kite {
                 const auto* r = FindProp(tree, "Radius");
                 const auto* hh = FindProp(tree, "HalfHeight");
                 const auto* off = FindProp(tree, "Offset");
+                const auto* rot = FindProp(tree, "Rotation");
                 const auto* fr = FindProp(tree, "Friction");
                 const auto* re = FindProp(tree, "Restitution");
                 const auto* tr = FindProp(tree, "IsTrigger");
@@ -1505,6 +1508,7 @@ namespace Kite {
                 out << "      Radius: " << (r ? r->AsFloat(0.5f) : 0.5f) << "\n";
                 out << "      HalfHeight: " << (hh ? hh->AsFloat(0.5f) : 0.5f) << "\n";
                 CodecYaml::WriteVec3(out, "Offset", off ? off->AsVec3(glm::vec3(0.0f)) : glm::vec3(0.0f));
+                CodecYaml::WriteQuat(out, "Rotation", rot ? rot->AsQuat(glm::quat(1.0f, 0.0f, 0.0f, 0.0f)) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
                 out << "      Friction: " << (fr ? fr->AsFloat(0.5f) : 0.5f) << "\n";
                 out << "      Restitution: " << (re ? re->AsFloat(0.0f) : 0.0f) << "\n";
                 out << "      IsTrigger: " << ((tr ? tr->AsBool(false) : false) ? "true" : "false") << "\n";
@@ -1516,10 +1520,12 @@ namespace Kite {
                     std::string k, v;
                     if (!CodecYaml::TrySplitKeyValue(line, k, v)) continue;
                     glm::vec3 v3{ 0.0f };
+                    glm::quat q{ 1.0f, 0.0f, 0.0f, 0.0f };
                     bool b = false;
                     try {
                         if (k == "ShapeType") out.Properties[k] = PropertyValue::FromString(v);
                         else if ((k == "HalfExtent" || k == "Offset") && CodecYaml::ParseVec3(v, v3)) out.Properties[k] = PropertyValue::FromVec3(v3);
+                        else if (k == "Rotation" && CodecYaml::ParseQuat(v, q)) out.Properties[k] = PropertyValue::FromQuat(q);
                         else if (k == "Radius" || k == "HalfHeight" || k == "Friction" || k == "Restitution") {
                             out.Properties[k] = PropertyValue::FromFloat(std::stof(v));
                         } else if (k == "IsTrigger" && CodecYaml::ParseBool(v, b)) {

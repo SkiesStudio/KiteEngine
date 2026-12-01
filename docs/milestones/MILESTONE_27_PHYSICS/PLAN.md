@@ -111,7 +111,7 @@ Milestone 27 turns KiteEngine's Physics stack into a **deterministic, header-iso
   - Add `ScenePhysicsBridge::SyncKinematicBodies(SceneData&, PhysicsScene*, float fixedDt)` called at the end of `Scene::ExecuteFixedControlsPhase` before `ExecutePhysicsPhase`, invoking `MoveKinematic` only when world pose changes (or `SetPositionAndRotation` past teleport threshold).
   - Restrict `ScenePhysicsBridge::SynchronizeTransforms` exclusively to `BodyMotionType::Dynamic`; create Kinematic bodies directly as `JPH::EMotionType::Kinematic`.
   - **Acceptance:** A scripted Kinematic elevator carries both a resting Dynamic crate and a `CharacterController` upward/laterally without penetration or transform overwrite.
-- [ ] **M27-B1.2 (`C27-04`) — Complete Authoring Parity & Live Inspector Sync:**
+- [x] **M27-B1.2 (`C27-04`) — Complete Authoring Parity & Live Inspector Sync:**
   - Wire `LinearDamping`, `AngularDamping`, and `CollisionShape3D::Rotation` (via `JPH::RotatedTranslatedShape` so body origin equals entity world origin).
   - Apply consistent World Scale rules per shape type and fix `Plane` scale to honor `HalfExtent` + world scale.
   - Add `ScenePhysicsBridge::SyncBodyProperties` and `RebuildBodyForEntity`; update [`EntityInspector.cpp`](../../../Engine/UI/src/EntityInspector.cpp) so changing `MotionType` updates `ObjectLayer` (`Layers::Make(motionType != Static, layer)`) and editing shape/material/damping/gravity updates live Editor debug wireframes immediately.

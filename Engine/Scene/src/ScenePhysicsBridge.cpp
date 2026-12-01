@@ -34,35 +34,34 @@ namespace Kite {
             return true;
         }
 
-        glm::quat ExtractRotationFromMatrix(const glm::mat4& m) {
+        glm::quat ExtractRotationFromMatrix(const glm::mat4& m, glm::vec3* outAbsScale = nullptr) {
             auto axes = glm::mat3(m);
+            glm::vec3 absScale(1.0f);
             for (int axis = 0; axis < 3; ++axis) {
-                const auto length = glm::length(axes[axis]);
+                const float length = glm::length(axes[axis]);
+                absScale[axis] = std::max(0.005f, std::isfinite(length) ? length : 1.0f);
                 axes[axis] = length > 1e-6f ? axes[axis] / length : glm::vec3(axis == 0, axis == 1, axis == 2);
             }
+            if (glm::determinant(axes) < 0.0f) {
+                axes[0] = -axes[0];
+            }
+            if (outAbsScale) *outAbsScale = absScale;
             return glm::normalize(glm::quat_cast(axes));
         }
 
-        bool ComputeEntityWorldPose(SceneData& scene, entt::entity entityID,
-                                    glm::vec3& outPos, glm::quat& outRot) {
+        bool ComputeEntityWorldPoseAndScale(SceneData& scene, entt::entity entityID,
+                                            glm::vec3& outPos, glm::quat& outRot,
+                                            glm::vec3* outAbsScale = nullptr) {
             const auto world = scene.RecomputeWorldTransform(entityID);
             if (!IsFiniteMatrix(world)) return false;
-            outRot = ExtractRotationFromMatrix(world);
+            outRot = ExtractRotationFromMatrix(world, outAbsScale);
             outPos = glm::vec3(world[3]);
             return IsFiniteVec3(outPos) && IsFiniteQuat(outRot);
         }
 
-        bool ComputeEntityBodyWorldPose(SceneData& scene, entt::entity entityID,
-                                        glm::vec3& outBodyPos, glm::quat& outBodyRot) {
-            glm::vec3 originPos(0.0f);
-            if (!ComputeEntityWorldPose(scene, entityID, originPos, outBodyRot)) return false;
-            glm::vec3 offset(0.0f);
-            const auto& registry = scene.GetRegistry();
-            if (registry.all_of<CollisionShape3D>(entityID)) {
-                offset = registry.get<CollisionShape3D>(entityID).Offset;
-            }
-            outBodyPos = originPos + outBodyRot * offset;
-            return IsFiniteVec3(outBodyPos);
+        bool ComputeEntityWorldPose(SceneData& scene, entt::entity entityID,
+                                    glm::vec3& outPos, glm::quat& outRot) {
+            return ComputeEntityWorldPoseAndScale(scene, entityID, outPos, outRot, nullptr);
         }
 
         void SyncTeleportedRuntimePose(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene,
@@ -75,15 +74,9 @@ namespace Kite {
             if (physicsScene && registry.all_of<RigidBody3D>(entityID)) {
                 const auto& rb = registry.get<RigidBody3D>(entityID);
                 if (!rb.RuntimeBodyID.IsInvalid() && physicsScene->IsBodyAlive(rb.RuntimeBodyID)) {
-                    glm::vec3 bodyPos = originWorldPos;
-                    glm::quat bodyRot = originWorldRot;
-                    if (!ComputeEntityBodyWorldPose(scene, entityID, bodyPos, bodyRot)) {
-                        bodyPos = originWorldPos;
-                        bodyRot = originWorldRot;
-                    }
                     const bool activate = (rb.MotionType != BodyMotionType::Static) &&
                         entityActive && physicsScene->IsBodyInSimulation(rb.RuntimeBodyID);
-                    physicsScene->SetBodyPositionAndRotation(rb.RuntimeBodyID, bodyPos, bodyRot, activate);
+                    physicsScene->SetBodyPositionAndRotation(rb.RuntimeBodyID, originWorldPos, originWorldRot, activate);
                     if (resetVelocity) {
                         physicsScene->ClearQueuedImpulses(rb.RuntimeBodyID);
                         if (rb.MotionType != BodyMotionType::Static) {
@@ -181,7 +174,7 @@ namespace Kite {
 
             glm::vec3 targetPos(0.0f);
             glm::quat targetRot(1.0f, 0.0f, 0.0f, 0.0f);
-            if (!ComputeEntityBodyWorldPose(scene, entity, targetPos, targetRot)) continue;
+            if (!ComputeEntityWorldPose(scene, entity, targetPos, targetRot)) continue;
 
             const glm::vec3 currentPos = physicsScene->GetBodyPosition(rb.RuntimeBodyID);
             const glm::quat currentRot = glm::normalize(physicsScene->GetBodyRotation(rb.RuntimeBodyID));
@@ -243,9 +236,8 @@ namespace Kite {
             if (!body || body->MotionType != BodyMotionType::Dynamic || registry.all_of<CharacterControllerComponent>(entity) ||
                 body->RuntimeBodyID.IsInvalid() || !physicsScene->IsBodyValid(body->RuntimeBodyID)) return;
 
-            auto position = physicsScene->GetBodyPosition(body->RuntimeBodyID);
+            const auto position = physicsScene->GetBodyPosition(body->RuntimeBodyID);
             const auto rotation = physicsScene->GetBodyRotation(body->RuntimeBodyID);
-            if (const auto* shape = registry.try_get<CollisionShape3D>(entity)) position -= rotation * shape->Offset;
             const auto local = glm::inverse(inherited) *
                 (glm::translate(glm::mat4(1.0f), position) * glm::mat4_cast(rotation));
             auto& transform = registry.get<TransformComponent>(entity);
@@ -265,7 +257,7 @@ namespace Kite {
             if (!rb.RuntimeBodyID.IsInvalid() && physicsScene->IsBodyAlive(rb.RuntimeBodyID)) {
                 glm::vec3 worldPos(0.0f);
                 glm::quat worldRot(1.0f, 0.0f, 0.0f, 0.0f);
-                if (!ComputeEntityBodyWorldPose(scene, entity, worldPos, worldRot)) continue;
+                if (!ComputeEntityWorldPose(scene, entity, worldPos, worldRot)) continue;
                 const bool activate = (rb.MotionType != BodyMotionType::Static) &&
                     IsEntityActive(registry, entity, isRuntime) &&
                     physicsScene->IsBodyInSimulation(rb.RuntimeBodyID);
@@ -376,10 +368,14 @@ namespace Kite {
         rb.IsDynamic = (rb.MotionType == BodyMotionType::Dynamic);
         if (!rb.RuntimeBodyID.IsInvalid() && physicsScene->IsBodyAlive(rb.RuntimeBodyID)) return;
         const auto& shape = registry.get<CollisionShape3D>(entityID);
-        const auto& tc = registry.get<TransformComponent>(entityID);
         glm::vec3 position(0.0f);
         glm::quat rotation(1.0f, 0.0f, 0.0f, 0.0f);
-        if (!ComputeEntityBodyWorldPose(scene, entityID, position, rotation)) return;
+        glm::vec3 absScale(1.0f);
+        if (!ComputeEntityWorldPoseAndScale(scene, entityID, position, rotation, &absScale)) {
+            KITE_CORE_WARN("ScenePhysicsBridge: skipping physics body creation for entity {0} with non-finite transform",
+                           static_cast<u32>(entityID));
+            return;
+        }
 
         const bool isRuntime = scene.IsRuntimeSimulationActive();
         const auto* runtimeScene = scene.GetRuntimeScene();
@@ -392,60 +388,69 @@ namespace Kite {
             ? static_cast<u64>(registry.get<IDComponent>(entityID).ID)
             : 0;
 
+        if (shape.ShapeType == CollisionShapeType::Plane && rb.MotionType != BodyMotionType::Static) {
+            KITE_CORE_WARN("ScenePhysicsBridge: Plane collider on entity {0} supports Static motion only; coercing to Static",
+                           static_cast<u32>(entityID));
+            rb.MotionType = BodyMotionType::Static;
+            rb.IsDynamic = false;
+        }
+
         const bool isDynamic = (rb.MotionType == BodyMotionType::Dynamic);
         const bool isKinematic = (rb.MotionType == BodyMotionType::Kinematic);
+        const f32 friction = std::max(0.0f, std::isfinite(shape.Friction) ? shape.Friction : 0.5f);
+        const f32 restitution = std::clamp(std::isfinite(shape.Restitution) ? shape.Restitution : 0.0f, 0.0f, 1.0f);
+        const f32 mass = (rb.Mass > 0.0f && std::isfinite(rb.Mass)) ? std::max(0.001f, rb.Mass) : 0.0f;
+        const f32 linearDamping = std::max(0.0f, std::isfinite(rb.LinearDamping) ? rb.LinearDamping : 0.05f);
+        const f32 angularDamping = std::max(0.0f, std::isfinite(rb.AngularDamping) ? rb.AngularDamping : 0.05f);
+        const glm::vec3 shapeOffset = (IsFiniteVec3(shape.Offset) ? shape.Offset : glm::vec3(0.0f)) * absScale;
+        const glm::quat shapeRotation = IsFiniteQuat(shape.Rotation)
+            ? glm::normalize(shape.Rotation)
+            : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+
+        auto populateBodyProps = [&](auto& props) {
+            props.Position = position;
+            props.Rotation = rotation;
+            props.IsDynamic = isDynamic;
+            props.IsKinematic = isKinematic;
+            props.Friction = friction;
+            props.Restitution = restitution;
+            props.Mass = mass;
+            props.LayerIndex = layerIndex;
+            props.StartInSimulation = startInSim;
+            props.IsSensor = shape.IsTrigger;
+            props.UserData = entityUserData;
+            props.ShapeOffset = shapeOffset;
+            props.ShapeRotation = shapeRotation;
+            props.LinearDamping = linearDamping;
+            props.AngularDamping = angularDamping;
+        };
 
         BodyID newBodyID{};
         switch (shape.ShapeType) {
             case CollisionShapeType::Box: {
                 BoxBodyProps bProps;
-                bProps.Position = position;
-                bProps.Rotation = rotation;
-                bProps.HalfExtent = shape.HalfExtent;
-                bProps.IsDynamic = isDynamic;
-                bProps.IsKinematic = isKinematic;
-                bProps.Friction = shape.Friction;
-                bProps.Restitution = shape.Restitution;
-                bProps.Mass = rb.Mass;
-                bProps.LayerIndex = layerIndex;
-                bProps.StartInSimulation = startInSim;
-                bProps.IsSensor = shape.IsTrigger;
-                bProps.UserData = entityUserData;
+                populateBodyProps(bProps);
+                const glm::vec3 safeExtent = IsFiniteVec3(shape.HalfExtent) ? glm::abs(shape.HalfExtent) : glm::vec3(0.5f);
+                bProps.HalfExtent = glm::max(safeExtent * absScale, glm::vec3(0.005f));
                 newBodyID = physicsScene->CreateBox(bProps);
                 break;
             }
             case CollisionShapeType::Sphere: {
                 SphereBodyProps sProps;
-                sProps.Position = position;
-                sProps.Rotation = rotation;
-                sProps.Radius = shape.Radius;
-                sProps.IsDynamic = isDynamic;
-                sProps.IsKinematic = isKinematic;
-                sProps.Friction = shape.Friction;
-                sProps.Restitution = shape.Restitution;
-                sProps.Mass = rb.Mass;
-                sProps.LayerIndex = layerIndex;
-                sProps.StartInSimulation = startInSim;
-                sProps.IsSensor = shape.IsTrigger;
-                sProps.UserData = entityUserData;
+                populateBodyProps(sProps);
+                const f32 safeRadius = std::isfinite(shape.Radius) ? std::abs(shape.Radius) : 0.5f;
+                const f32 uniformScale = std::max({ absScale.x, absScale.y, absScale.z });
+                sProps.Radius = std::max(0.005f, safeRadius * uniformScale);
                 newBodyID = physicsScene->CreateSphere(sProps);
                 break;
             }
             case CollisionShapeType::Cylinder: {
                 CylinderBodyProps cProps;
-                cProps.Position = position;
-                cProps.Rotation = rotation;
-                cProps.HalfHeight = shape.HalfHeight;
-                cProps.Radius = shape.Radius;
-                cProps.IsDynamic = isDynamic;
-                cProps.IsKinematic = isKinematic;
-                cProps.Friction = shape.Friction;
-                cProps.Restitution = shape.Restitution;
-                cProps.Mass = rb.Mass;
-                cProps.LayerIndex = layerIndex;
-                cProps.StartInSimulation = startInSim;
-                cProps.IsSensor = shape.IsTrigger;
-                cProps.UserData = entityUserData;
+                populateBodyProps(cProps);
+                const f32 safeHalfHeight = std::isfinite(shape.HalfHeight) ? std::abs(shape.HalfHeight) : 0.5f;
+                const f32 safeRadius = std::isfinite(shape.Radius) ? std::abs(shape.Radius) : 0.5f;
+                cProps.HalfHeight = std::max(0.005f, safeHalfHeight * absScale.y);
+                cProps.Radius = std::max(0.005f, safeRadius * std::max(absScale.x, absScale.z));
                 newBodyID = physicsScene->CreateCylinder(cProps);
                 break;
             }
@@ -454,31 +459,28 @@ namespace Kite {
                 pProps.Position = position;
                 pProps.Normal = glm::vec3(0.0f, 1.0f, 0.0f);
                 pProps.Rotation = rotation;
-                pProps.HalfExtent = tc.Scale.x * 0.5f;
-                pProps.Friction = shape.Friction;
-                pProps.Restitution = shape.Restitution;
+                const f32 rawHalfExtent = (std::isfinite(shape.HalfExtent.x) && shape.HalfExtent.x > 0.0f)
+                    ? shape.HalfExtent.x
+                    : 100.0f;
+                pProps.HalfExtent = std::max(0.005f, rawHalfExtent * std::max(absScale.x, absScale.z));
+                pProps.Friction = friction;
+                pProps.Restitution = restitution;
                 pProps.LayerIndex = layerIndex;
                 pProps.StartInSimulation = startInSim;
                 pProps.IsSensor = shape.IsTrigger;
                 pProps.UserData = entityUserData;
+                pProps.ShapeOffset = shapeOffset;
+                pProps.ShapeRotation = shapeRotation;
                 newBodyID = physicsScene->CreatePlane(pProps);
                 break;
             }
             case CollisionShapeType::Cone: {
                 ConeBodyProps coneProps;
-                coneProps.Position = position;
-                coneProps.Rotation = rotation;
-                coneProps.HalfHeight = shape.HalfHeight;
-                coneProps.Radius = shape.Radius;
-                coneProps.IsDynamic = isDynamic;
-                coneProps.IsKinematic = isKinematic;
-                coneProps.Friction = shape.Friction;
-                coneProps.Restitution = shape.Restitution;
-                coneProps.Mass = rb.Mass;
-                coneProps.LayerIndex = layerIndex;
-                coneProps.StartInSimulation = startInSim;
-                coneProps.IsSensor = shape.IsTrigger;
-                coneProps.UserData = entityUserData;
+                populateBodyProps(coneProps);
+                const f32 safeHalfHeight = std::isfinite(shape.HalfHeight) ? std::abs(shape.HalfHeight) : 0.5f;
+                const f32 safeRadius = std::isfinite(shape.Radius) ? std::abs(shape.Radius) : 0.5f;
+                coneProps.HalfHeight = std::max(0.005f, safeHalfHeight * absScale.y);
+                coneProps.Radius = std::max(0.005f, safeRadius * std::max(absScale.x, absScale.z));
                 newBodyID = physicsScene->CreateCone(coneProps);
                 break;
             }
@@ -488,11 +490,88 @@ namespace Kite {
 
         if (!newBodyID.IsInvalid()) {
             SetRuntimeBody(scene, entityID, newBodyID);
-            if (startInSim) {
-                physicsScene->SetBodyPositionAndRotation(newBodyID, position, rotation, true);
-            }
-            physicsScene->GetBodyInterface().SetGravityFactor(newBodyID, rb.GravityFactor);
+            physicsScene->SetBodyGravityFactor(newBodyID, rb.GravityFactor);
         }
+    }
+
+    void ScenePhysicsBridge::RebuildBodyForEntity(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene) {
+        if (!physicsScene) return;
+        auto& registry = scene.GetRegistry();
+        if (!registry.valid(entityID)) return;
+
+        TeardownEntityPhysics(scene, entityID, physicsScene);
+        if (registry.all_of<RigidBody3D, CollisionShape3D, TransformComponent>(entityID)) {
+            CreateBodyForEntity(scene, entityID, physicsScene);
+        }
+        physicsScene->OptimizeBroadPhase();
+    }
+
+    void ScenePhysicsBridge::SyncBodyProperties(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene) {
+        if (!physicsScene) return;
+        auto& registry = scene.GetRegistry();
+        if (!registry.valid(entityID) || !registry.all_of<RigidBody3D>(entityID)) return;
+
+        auto& rb = registry.get<RigidBody3D>(entityID);
+        rb.IsDynamic = (rb.MotionType == BodyMotionType::Dynamic);
+
+        if (!registry.all_of<CollisionShape3D>(entityID)) {
+            TeardownEntityPhysics(scene, entityID, physicsScene);
+            physicsScene->OptimizeBroadPhase();
+            return;
+        }
+
+        const auto& shape = registry.get<CollisionShape3D>(entityID);
+        if (shape.ShapeType == CollisionShapeType::Plane && rb.MotionType != BodyMotionType::Static) {
+            KITE_CORE_WARN("ScenePhysicsBridge: Plane collider on entity {0} supports Static motion only; coercing to Static",
+                           static_cast<u32>(entityID));
+            rb.MotionType = BodyMotionType::Static;
+            rb.IsDynamic = false;
+        }
+
+        if (rb.RuntimeBodyID.IsInvalid() || !physicsScene->IsBodyAlive(rb.RuntimeBodyID)) {
+            CreateBodyForEntity(scene, entityID, physicsScene);
+            physicsScene->OptimizeBroadPhase();
+            return;
+        }
+
+        BodyPropertiesDesc desc;
+        desc.IsDynamic = (rb.MotionType == BodyMotionType::Dynamic);
+        desc.IsKinematic = (rb.MotionType == BodyMotionType::Kinematic);
+        desc.LayerIndex = GetEntityLayerIndex(registry, entityID);
+        desc.Friction = shape.Friction;
+        desc.Restitution = shape.Restitution;
+        desc.Mass = rb.Mass;
+        desc.LinearDamping = rb.LinearDamping;
+        desc.AngularDamping = rb.AngularDamping;
+        desc.GravityFactor = rb.GravityFactor;
+        desc.IsSensor = shape.IsTrigger;
+
+        if (!physicsScene->UpdateBodyProperties(rb.RuntimeBodyID, desc)) {
+            RebuildBodyForEntity(scene, entityID, physicsScene);
+            return;
+        }
+
+        InitializeBodyIndex(scene);
+        registry.patch<RigidBody3D>(entityID);
+        physicsScene->OptimizeBroadPhase();
+    }
+
+    void ScenePhysicsBridge::SyncBodyTransformFromECS(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene) {
+        if (!physicsScene) return;
+        auto& registry = scene.GetRegistry();
+        if (!registry.valid(entityID) || !registry.all_of<RigidBody3D, TransformComponent>(entityID)) return;
+
+        const auto& rb = registry.get<RigidBody3D>(entityID);
+        if (rb.RuntimeBodyID.IsInvalid() || !physicsScene->IsBodyAlive(rb.RuntimeBodyID)) return;
+
+        glm::vec3 worldPos(0.0f);
+        glm::quat worldRot(1.0f, 0.0f, 0.0f, 0.0f);
+        if (!ComputeEntityWorldPose(scene, entityID, worldPos, worldRot)) return;
+
+        const bool activate = (rb.MotionType != BodyMotionType::Static) &&
+            IsEntityActive(registry, entityID, scene.IsRuntimeSimulationActive()) &&
+            physicsScene->IsBodyInSimulation(rb.RuntimeBodyID);
+        physicsScene->SetBodyPositionAndRotation(rb.RuntimeBodyID, worldPos, worldRot, activate);
     }
 
     void ScenePhysicsBridge::SyncEntityState(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene) {
@@ -518,7 +597,7 @@ namespace Kite {
         if (active && !inSimulation && registry.all_of<TransformComponent>(entityID)) {
             glm::vec3 position(0.0f);
             glm::quat rotation(1.0f, 0.0f, 0.0f, 0.0f);
-            if (!ComputeEntityBodyWorldPose(scene, entityID, position, rotation)) {
+            if (!ComputeEntityWorldPose(scene, entityID, position, rotation)) {
                 KITE_CORE_WARN("ScenePhysicsBridge: refusing to attach body for entity {0} with non-finite transform",
                                static_cast<u32>(entityID));
                 return;

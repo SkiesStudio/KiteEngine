@@ -209,6 +209,8 @@ namespace {
         auto& col = child.AddComponent<Kite::CollisionShape3D>();
         col.ShapeType = Kite::CollisionShapeType::Sphere;
         col.Radius = 1.25f;
+        col.Offset = { 0.25f, -0.5f, 0.75f };
+        col.Rotation = glm::normalize(glm::angleAxis(glm::radians(35.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
         col.Friction = 0.8f;
         col.Restitution = 0.3f;
         col.IsTrigger = true;
@@ -327,6 +329,12 @@ namespace {
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::DDGIProbeGridComponent>().GridDimensions == glm::ivec3(8, 4, 12), "DDGI GridDimensions mismatch");
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::RigidBody3D>().MotionType == Kite::BodyMotionType::Kinematic, "RigidBody3D mismatch");
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::CollisionShape3D>().IsTrigger, "CollisionShape3D mismatch");
+        CODEC_TEST_CHECK(NearVec3(dstChild.GetComponent<Kite::CollisionShape3D>().Offset, { 0.25f, -0.5f, 0.75f }), "CollisionShape3D Offset mismatch");
+        {
+            const glm::quat expectedRot = glm::normalize(glm::angleAxis(glm::radians(35.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
+            const glm::quat actualRot = dstChild.GetComponent<Kite::CollisionShape3D>().Rotation;
+            CODEC_TEST_CHECK(std::abs(glm::dot(expectedRot, actualRot)) > 0.9999f, "CollisionShape3D Rotation snapshot mismatch");
+        }
         const auto* dstSlot = dstChild.GetComponent<Kite::ScriptStackComponent>().PrimarySlot();
         CODEC_TEST_CHECK(dstSlot && dstSlot->StringFields.at("Greeting") == "line1\n\"quoted\"\\slash", "Escaped StringField mismatch");
         CODEC_TEST_CHECK(dstSlot && dstSlot->EntityFields.at("Target") == Kite::UUID(1001), "EntityField mismatch");
@@ -455,6 +463,10 @@ namespace {
         policy.MaxDeferralTicks = 17;
         policy.Priority = -42;
 
+        auto& eCol = e.AddComponent<Kite::CollisionShape3D>(Kite::CollisionShapeType::Box, glm::vec3(1.0f, 0.5f, 2.0f));
+        eCol.Offset = { 0.5f, 1.25f, -0.25f };
+        eCol.Rotation = glm::normalize(glm::angleAxis(glm::radians(60.0f), glm::vec3(0.0f, 0.0f, 1.0f)));
+
         auto& vfx = e.AddComponent<Kite::VFXComponent>();
         vfx.BindingMode = Kite::VFXBindingMode::Inline;
         vfx.InlineDefinition.Name = "InlineSmoke";
@@ -493,6 +505,10 @@ namespace {
         CODEC_TEST_CHECK(dstE1.HasComponent<Kite::SimulationPolicyComponent>() &&
             dstE1.GetComponent<Kite::SimulationPolicyComponent>() == policy,
             "Canonical scene YAML round-trips all authored simulation policy fields");
+        CODEC_TEST_CHECK(dstE1.HasComponent<Kite::CollisionShape3D>() &&
+            NearVec3(dstE1.GetComponent<Kite::CollisionShape3D>().Offset, eCol.Offset) &&
+            std::abs(glm::dot(dstE1.GetComponent<Kite::CollisionShape3D>().Rotation, eCol.Rotation)) > 0.9999f,
+            "Canonical scene YAML round-trips CollisionShape3D Rotation and Offset");
         CODEC_TEST_CHECK(dst->HasPassiveSections(dstE1), "Passive section lost");
 
         auto dstE2 = dst->GetEntityByUUID(Kite::UUID(4002));
