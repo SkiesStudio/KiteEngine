@@ -116,7 +116,7 @@ Milestone 27 turns KiteEngine's Physics stack into a **deterministic, header-iso
   - Apply consistent World Scale rules per shape type and fix `Plane` scale to honor `HalfExtent` + world scale.
   - Add `ScenePhysicsBridge::SyncBodyProperties` and `RebuildBodyForEntity`; update [`EntityInspector.cpp`](../../../Engine/UI/src/EntityInspector.cpp) so changing `MotionType` updates `ObjectLayer` (`Layers::Make(motionType != Static, layer)`) and editing shape/material/damping/gravity updates live Editor debug wireframes immediately.
   - **Acceptance:** Switching a body `Static -> Dynamic` in Inspector collides properly with static floors; offset + rotated colliders rotate around entity pivot without drift; `LinearDamping` measurably slows moving bodies.
-- [ ] **M27-B2.1 (`C27-06`) — `CharacterController` Physics & Movement Fix:**
+- [x] **M27-B2.1 (`C27-06`) — `CharacterController` Physics & Movement Fix:**
   - Set `mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -m_Settings.Radius)` and `mEnhancedInternalEdgeRemoval = true` in [`CharacterController.cpp`](../../../Engine/Physics/src/CharacterController.cpp).
   - Restrict `Jump()` to ground/Coyote Time (`0.10s`) / `MaxAirJumps` (`0` default) + Jump Buffer (`0.10s`); preserve horizontal momentum & ground-platform velocity on takeoff; blend airborne input via `AirControl`; expose `AddImpulse(vec3)`.
   - **Acceptance:** Lateral cylinder/wall contact at torso height never reports `OnGround`; `Jump()` mid-air returns/does nothing by default; stepping off a moving kinematic platform preserves horizontal inertia.

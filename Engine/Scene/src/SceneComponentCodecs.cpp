@@ -2031,6 +2031,13 @@ namespace Kite {
                 out.Properties["Settings.Mass"] = PropertyValue::FromFloat(ccc.Settings.Mass);
                 out.Properties["Settings.MaxSlopeAngle"] = PropertyValue::FromFloat(ccc.Settings.MaxSlopeAngle);
                 out.Properties["Settings.StepOffset"] = PropertyValue::FromFloat(ccc.Settings.StepOffset);
+                out.Properties["Settings.CoyoteTimeSeconds"] = PropertyValue::FromFloat(ccc.Settings.CoyoteTimeSeconds);
+                out.Properties["Settings.JumpBufferSeconds"] = PropertyValue::FromFloat(ccc.Settings.JumpBufferSeconds);
+                out.Properties["Settings.MaxAirJumps"] = PropertyValue::FromUInt64(ccc.Settings.MaxAirJumps);
+                out.Properties["Settings.GroundAcceleration"] = PropertyValue::FromFloat(ccc.Settings.GroundAcceleration);
+                out.Properties["Settings.GroundDeceleration"] = PropertyValue::FromFloat(ccc.Settings.GroundDeceleration);
+                out.Properties["Settings.AirControl"] = PropertyValue::FromFloat(ccc.Settings.AirControl);
+                out.Properties["Settings.AirDrag"] = PropertyValue::FromFloat(ccc.Settings.AirDrag);
                 out.Properties["ConsumeRootMotion"] = PropertyValue::FromBool(ccc.ConsumeRootMotion);
             },
             [](const ComponentReadContext&, const ComponentPropertyTree& tree, CharacterControllerComponent& ccc) {
@@ -2044,6 +2051,13 @@ namespace Kite {
                 if (const auto* p = FindProp(tree, "Settings.Mass")) ccc.Settings.Mass = p->AsFloat(ccc.Settings.Mass);
                 if (const auto* p = FindProp(tree, "Settings.MaxSlopeAngle")) ccc.Settings.MaxSlopeAngle = p->AsFloat(ccc.Settings.MaxSlopeAngle);
                 if (const auto* p = FindProp(tree, "Settings.StepOffset")) ccc.Settings.StepOffset = p->AsFloat(ccc.Settings.StepOffset);
+                if (const auto* p = FindProp(tree, "Settings.CoyoteTimeSeconds")) ccc.Settings.CoyoteTimeSeconds = p->AsFloat(ccc.Settings.CoyoteTimeSeconds);
+                if (const auto* p = FindProp(tree, "Settings.JumpBufferSeconds")) ccc.Settings.JumpBufferSeconds = p->AsFloat(ccc.Settings.JumpBufferSeconds);
+                if (const auto* p = FindProp(tree, "Settings.MaxAirJumps")) ccc.Settings.MaxAirJumps = static_cast<u32>(p->AsUInt64(ccc.Settings.MaxAirJumps));
+                if (const auto* p = FindProp(tree, "Settings.GroundAcceleration")) ccc.Settings.GroundAcceleration = p->AsFloat(ccc.Settings.GroundAcceleration);
+                if (const auto* p = FindProp(tree, "Settings.GroundDeceleration")) ccc.Settings.GroundDeceleration = p->AsFloat(ccc.Settings.GroundDeceleration);
+                if (const auto* p = FindProp(tree, "Settings.AirControl")) ccc.Settings.AirControl = p->AsFloat(ccc.Settings.AirControl);
+                if (const auto* p = FindProp(tree, "Settings.AirDrag")) ccc.Settings.AirDrag = p->AsFloat(ccc.Settings.AirDrag);
                 if (const auto* p = FindProp(tree, "ConsumeRootMotion")) ccc.ConsumeRootMotion = p->AsBool(ccc.ConsumeRootMotion);
             },
             [](const CharacterControllerComponent& ccc, std::ostream& out) {
@@ -2058,6 +2072,13 @@ namespace Kite {
                 out << "      Mass: " << ccc.Settings.Mass << "\n";
                 out << "      MaxSlopeAngle: " << ccc.Settings.MaxSlopeAngle << "\n";
                 out << "      StepOffset: " << ccc.Settings.StepOffset << "\n";
+                out << "      CoyoteTimeSeconds: " << ccc.Settings.CoyoteTimeSeconds << "\n";
+                out << "      JumpBufferSeconds: " << ccc.Settings.JumpBufferSeconds << "\n";
+                out << "      MaxAirJumps: " << ccc.Settings.MaxAirJumps << "\n";
+                out << "      GroundAcceleration: " << ccc.Settings.GroundAcceleration << "\n";
+                out << "      GroundDeceleration: " << ccc.Settings.GroundDeceleration << "\n";
+                out << "      AirControl: " << ccc.Settings.AirControl << "\n";
+                out << "      AirDrag: " << ccc.Settings.AirDrag << "\n";
                 out << "      ConsumeRootMotion: " << (ccc.ConsumeRootMotion ? "true" : "false") << "\n";
             },
             [](const std::string& trimmed, CharacterControllerComponent& ccc) {
@@ -2072,6 +2093,13 @@ namespace Kite {
                     else if (trimmed.rfind("Mass:", 0) == 0) ccc.Settings.Mass = std::stof(CodecYaml::Trim(trimmed.substr(5)));
                     else if (trimmed.rfind("MaxSlopeAngle:", 0) == 0) ccc.Settings.MaxSlopeAngle = std::stof(CodecYaml::Trim(trimmed.substr(14)));
                     else if (trimmed.rfind("StepOffset:", 0) == 0) ccc.Settings.StepOffset = std::stof(CodecYaml::Trim(trimmed.substr(11)));
+                    else if (trimmed.rfind("CoyoteTimeSeconds:", 0) == 0) ccc.Settings.CoyoteTimeSeconds = std::stof(CodecYaml::Trim(trimmed.substr(18)));
+                    else if (trimmed.rfind("JumpBufferSeconds:", 0) == 0) ccc.Settings.JumpBufferSeconds = std::stof(CodecYaml::Trim(trimmed.substr(18)));
+                    else if (trimmed.rfind("MaxAirJumps:", 0) == 0) ccc.Settings.MaxAirJumps = static_cast<u32>(std::stoul(CodecYaml::Trim(trimmed.substr(12))));
+                    else if (trimmed.rfind("GroundAcceleration:", 0) == 0) ccc.Settings.GroundAcceleration = std::stof(CodecYaml::Trim(trimmed.substr(19)));
+                    else if (trimmed.rfind("GroundDeceleration:", 0) == 0) ccc.Settings.GroundDeceleration = std::stof(CodecYaml::Trim(trimmed.substr(19)));
+                    else if (trimmed.rfind("AirControl:", 0) == 0) ccc.Settings.AirControl = std::stof(CodecYaml::Trim(trimmed.substr(11)));
+                    else if (trimmed.rfind("AirDrag:", 0) == 0) ccc.Settings.AirDrag = std::stof(CodecYaml::Trim(trimmed.substr(8)));
                     else if (trimmed.rfind("ConsumeRootMotion:", 0) == 0) ccc.ConsumeRootMotion = (CodecYaml::Trim(trimmed.substr(18)) == "true");
                 } catch (...) {}
             },

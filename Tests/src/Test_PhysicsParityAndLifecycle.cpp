@@ -1067,6 +1067,221 @@ namespace {
         std::cout << "[PASS] TestAuthoringParityDampingScaleRotationAndLiveSync" << std::endl;
     }
 
+    void TestCharacterControllerPhysicsAndMovement() {
+        using namespace Kite;
+        std::cout << "[RUN] TestCharacterControllerPhysicsAndMovement..." << std::endl;
+
+        const float dt = 1.0f / 60.0f;
+
+        // 1. Lateral wall / cylinder torso contact NEVER reports OnGround (mSupportingVolume = -Radius)
+        {
+            PhysicsScene physics;
+            BoxBodyProps wall;
+            wall.Position = { 2.0f, 5.0f, 0.0f };
+            wall.HalfExtent = { 0.5f, 3.0f, 3.0f };
+            wall.IsDynamic = false;
+            physics.CreateBox(wall);
+            physics.OptimizeBroadPhase();
+
+            CharacterControllerSettings cs;
+            cs.Radius = 0.35f;
+            cs.HalfHeight = 0.65f;
+            CharacterController ch(physics, { 1.15f, 5.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), cs);
+            ch.SetTargetVelocity({ 2.0f, 0.0f, 0.0f }); // Press continuously against vertical wall torso height
+
+            for (int i = 0; i < 20; ++i) {
+                physics.Step(dt);
+                ch.Update(dt);
+                PHYS_CHECK(!ch.IsOnGround());
+                PHYS_CHECK(ch.GetGroundState() != CharacterGroundState::OnGround);
+            }
+            PHYS_CHECK(ch.GetPosition().y < 4.5f);
+            PHYS_CHECK(ch.GetPosition().x < 1.25f);
+        }
+
+        // 2. Mid-air jump gate (MaxAirJumps == 0), Coyote Time (0.10s), Jump Buffer (0.10s), MaxAirJumps == 1, AddImpulse
+        {
+            PhysicsScene physics;
+            physics.CreatePlane(glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 100.0f, 0.6f, 0.0f);
+            BoxBodyProps ledge;
+            ledge.Position = { 0.0f, 1.0f, 0.0f };
+            ledge.HalfExtent = { 2.0f, 1.0f, 2.0f }; // top at y = 2.0, X edge at x = +2.0
+            ledge.IsDynamic = false;
+            physics.CreateBox(ledge);
+            physics.OptimizeBroadPhase();
+
+            CharacterControllerSettings cs;
+            cs.MaxAirJumps = 0;
+            cs.CoyoteTimeSeconds = 0.10f;
+            cs.JumpBufferSeconds = 0.10f;
+            CharacterController ch(physics, { 0.0f, 6.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), cs);
+
+            // Spawned mid-air -> Jump() must be blocked
+            physics.Step(dt);
+            ch.Update(dt);
+            ch.Jump(8.0f);
+            for (int i = 0; i < 10; ++i) {
+                physics.Step(dt);
+                ch.Update(dt);
+            }
+            PHYS_CHECK(ch.GetLinearVelocity().y < 0.0f);
+            PHYS_CHECK(ch.GetPosition().y < 5.9f);
+
+            // Wait to land on top of ledge at y = 2.0 (testing Jump Buffer slightly before touchdown too)
+            while (ch.GetPosition().y > 2.35f) {
+                physics.Step(dt);
+                ch.Update(dt);
+            }
+            // Buffer a jump within ~0.05s of landing on y=2.0 -> should auto-jump shortly after touchdown
+            ch.Jump(6.0f);
+            bool bufferedJumpFired = false;
+            float postTouchMinY = 10.0f;
+            for (int i = 0; i < 20; ++i) {
+                physics.Step(dt);
+                ch.Update(dt);
+                postTouchMinY = std::min(postTouchMinY, ch.GetPosition().y);
+                if (ch.GetLinearVelocity().y > 2.0f) {
+                    bufferedJumpFired = true;
+                    break;
+                }
+            }
+            PHYS_CHECK(postTouchMinY < 2.15f);
+            PHYS_CHECK(bufferedJumpFired);
+
+            // Immediately call Jump() mid-air right after ground jump (<0.10s!) -> must NOT coyote double-jump
+            const float vyBeforeExtra = ch.GetLinearVelocity().y;
+            ch.Jump(12.0f);
+            physics.Step(dt);
+            ch.Update(dt);
+            PHYS_CHECK(ch.GetLinearVelocity().y < vyBeforeExtra);
+
+            // Settle back onto ledge top at y = 2.0
+            for (int i = 0; i < 60; ++i) {
+                physics.Step(dt);
+                ch.Update(dt);
+            }
+            PHYS_CHECK(ch.IsOnGround());
+
+            // Walk off X=+2.0 ledge edge WITHOUT jumping, then jump within 0.10s -> Coyote Time works!
+            ch.SetPosition({ 1.85f, 2.0f, 0.0f });
+            ch.SetTargetVelocity({ 4.0f, 0.0f, 0.0f });
+            while (ch.IsOnGround()) {
+                physics.Step(dt);
+                ch.Update(dt);
+            }
+            // One tick after walking off edge (dt ~ 0.017s <= 0.10s)
+            ch.Jump(7.0f);
+            physics.Step(dt);
+            ch.Update(dt);
+            PHYS_CHECK(ch.GetLinearVelocity().y > 5.0f);
+
+            // Double jump test (MaxAirJumps = 1)
+            cs.MaxAirJumps = 1;
+            CharacterController doubleJumper(physics, { -5.0f, 0.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), cs);
+            for (int i = 0; i < 5; ++i) {
+                physics.Step(dt);
+                doubleJumper.Update(dt);
+            }
+            PHYS_CHECK(doubleJumper.IsOnGround());
+            doubleJumper.Jump(6.0f);
+            for (int i = 0; i < 5; ++i) {
+                physics.Step(dt);
+                doubleJumper.Update(dt);
+            }
+            doubleJumper.Jump(6.0f); // Air jump #1 succeeds
+            physics.Step(dt);
+            doubleJumper.Update(dt);
+            PHYS_CHECK(doubleJumper.GetLinearVelocity().y > 4.5f);
+            doubleJumper.Jump(10.0f); // Air jump #2 must fail
+            const float preBlockedVy = doubleJumper.GetLinearVelocity().y;
+            physics.Step(dt);
+            doubleJumper.Update(dt);
+            PHYS_CHECK(doubleJumper.GetLinearVelocity().y < preBlockedVy);
+
+            // AddImpulse launches grounded character
+            for (int i = 0; i < 60; ++i) {
+                physics.Step(dt);
+                doubleJumper.Update(dt);
+            }
+            PHYS_CHECK(doubleJumper.IsOnGround());
+            const glm::vec3 preImpPos = doubleJumper.GetPosition();
+            doubleJumper.AddImpulse({ 0.0f, 7.0f, -5.0f });
+            for (int i = 0; i < 8; ++i) {
+                physics.Step(dt);
+                doubleJumper.Update(dt);
+            }
+            PHYS_CHECK(doubleJumper.GetPosition().y > preImpPos.y + 0.35f);
+            PHYS_CHECK(doubleJumper.GetPosition().z < preImpPos.z - 0.35f);
+        }
+
+        // 3. Stepping off a moving kinematic platform preserves platform + character horizontal inertia + AirControl
+        {
+            PhysicsScene physics;
+            auto scene = std::make_shared<Scene>();
+
+            auto platform = scene->CreateEntity("MovingPlatform");
+            scene->SetLocalTransform(platform, { 0.0f, 5.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+            platform.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(1.2f, 0.25f, 1.5f));
+            auto& pRb = platform.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Kinematic);
+
+            auto hero = scene->CreateEntity("PlatformWalker");
+            scene->SetLocalTransform(hero, { 0.8f, 5.25f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+            auto& ccc = hero.AddComponent<CharacterControllerComponent>();
+            ccc.Settings.GroundAcceleration = 50.0f;
+            ccc.Settings.AirDrag = 0.05f;
+            ccc.WalkSpeed = 3.0f;
+            ccc.Settings.StickToFloorStepDown = 0.1f;
+
+            scene->OnRuntimeStart(&physics);
+
+            // Settle onto platform for 10 ticks while moving platform at +3.0 m/s
+            glm::vec3 platPos{ 0.0f, 5.0f, 0.0f };
+            for (int i = 0; i < 15; ++i) {
+                platPos.x += 3.0f * dt;
+                scene->SetLocalTransform(platform, platPos, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+                scene->ExecuteFixedTick(Timestep(dt), &physics);
+            }
+            PHYS_CHECK(ccc.IsGrounded);
+
+            // Walk off the front +X edge of the platform (+2.5 m/s relative) while platform continues at +3.0 m/s
+            ccc.MoveDirection = { 1.0f, 0.0f, 0.0f };
+            ccc.WalkSpeed = 2.5f;
+            for (int i = 0; i < 40 && ccc.IsGrounded; ++i) {
+                platPos.x += 3.0f * dt;
+                scene->SetLocalTransform(platform, platPos, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+                scene->ExecuteFixedTick(Timestep(dt), &physics);
+            }
+            PHYS_CHECK(!ccc.IsGrounded); // Stepped past +1.2m edge
+
+            // Release movement input mid-air: preserved horizontal inertia (platform 3.0 + walk 2.5 ~ 5.5 m/s) stays > 4.0 m/s!
+            ccc.MoveDirection = { 0.0f, 0.0f, 0.0f };
+            const float xAtStepOff = hero.GetComponent<TransformComponent>().Translation.x;
+            for (int i = 0; i < 15; ++i) {
+                platPos.x += 3.0f * dt;
+                scene->SetLocalTransform(platform, platPos, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+                scene->ExecuteFixedTick(Timestep(dt), &physics);
+            }
+            const float xAfterAir = hero.GetComponent<TransformComponent>().Translation.x;
+            PHYS_CHECK(ccc.RuntimeController->GetLinearVelocity().x > 4.0f);
+            PHYS_CHECK((xAfterAir - xAtStepOff) > 1.0f);
+
+            // AirControl test: input along +Z smoothly accelerates lateral Z velocity while airborne
+            ccc.MoveDirection = { 0.0f, 0.0f, 1.0f };
+            ccc.WalkSpeed = 4.0f;
+            for (int i = 0; i < 15; ++i) {
+                scene->ExecuteFixedTick(Timestep(dt), &physics);
+            }
+            const float vzMidAir = ccc.RuntimeController->GetLinearVelocity().z;
+            PHYS_CHECK(vzMidAir > 1.0f && vzMidAir <= 4.05f);
+            (void)pRb;
+
+            scene->OnRuntimeStop(&physics);
+            scene->Clear();
+        }
+
+        std::cout << "[PASS] TestCharacterControllerPhysicsAndMovement" << std::endl;
+    }
+
 } // namespace
 
 int main() {
@@ -1082,6 +1297,7 @@ int main() {
     TestUndersizedPoolsAndTempAllocatorFallback();
     TestTwoWayKinematicSyncAndElevator();
     TestAuthoringParityDampingScaleRotationAndLiveSync();
+    TestCharacterControllerPhysicsAndMovement();
 
     Kite::PhysicsEngine::Shutdown();
     Kite::JobSystem::Shutdown();
