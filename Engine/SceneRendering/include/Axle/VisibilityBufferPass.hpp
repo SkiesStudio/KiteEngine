@@ -147,6 +147,15 @@ namespace Axle {
                                          const RHI::RHIBuffer* selectedClustersBuffer,
                                          const RHI::RHIBuffer* meshTaskArgBuffer);
 
+        bool PrepareMeshIndirectSlot(uint32_t variantSlot,
+                                     const glm::mat4& viewProjection,
+                                     const glm::vec3& cameraPos,
+                                     const RHI::RHIBuffer* geometryArena,
+                                     const RHI::RHIBuffer* instancesBuffer,
+                                     const RHI::RHIBuffer* selectedClustersBuffer,
+                                     const RHI::RHIBuffer* meshTaskArgBuffer,
+                                     const RHI::RHIBuffer* visibleClusterIndicesBuffer);
+
         nri::Pipeline* GetOrCreateRasterPipeline(nri::Format depthFormat,
                                                  CullMode cullMode,
                                                  bool reverseWinding,
@@ -208,14 +217,16 @@ namespace Axle {
                                    const RHI::RHIBuffer& geometryArena,
                                    const RHI::RHIBuffer& instancesBuffer,
                                    const RHI::RHIBuffer* selectedClustersBuffer = nullptr,
-                                   const RHI::RHIBuffer* meshTaskArgBuffer = nullptr) const;
+                                   const RHI::RHIBuffer* meshTaskArgBuffer = nullptr,
+                                   const RHI::RHIBuffer* visibleClusterIndicesBuffer = nullptr) const;
 
         bool DeclareMeshRasterReads(RenderGraph& graph,
                                     std::string_view passName,
                                     const RHI::RHIBuffer& geometryArena,
                                     const RHI::RHIBuffer& instancesBuffer,
                                     const RHI::RHIBuffer* selectedClustersBuffer = nullptr,
-                                    const RHI::RHIBuffer* meshTaskArgBuffer = nullptr) const;
+                                    const RHI::RHIBuffer* meshTaskArgBuffer = nullptr,
+                                    const RHI::RHIBuffer* visibleClusterIndicesBuffer = nullptr) const;
 
         bool RecordMeshShaderDraws(RHI::RHICommandBuffer& commands,
                                    nri::Format depthFormat,
@@ -230,7 +241,9 @@ namespace Axle {
                                       uint32_t viewportWidth,
                                       uint32_t viewportHeight,
                                       CullMode cullMode = CullMode::Back,
-                                      bool reverseWinding = false);
+                                      bool reverseWinding = false,
+                                      bool useIndirectList = false,
+                                      uint32_t space8VariantSlot = 0u);
 
         bool DeclareResolvePass(RenderGraph& graph,
                                 std::string_view passName,
@@ -265,6 +278,19 @@ namespace Axle {
                                         const RHI::RHIBuffer* clusterGridBuf = nullptr,
                                         const RHI::RHIBuffer* clusterIndicesBuf = nullptr,
                                         const RHI::RHIBuffer* clusterLightsBuf = nullptr) const;
+
+        bool DeclareBinnedResolveReads(RenderGraph& graph,
+                                       std::string_view classifyPassName,
+                                       std::string_view resolvePassName,
+                                       const VisResolveDispatchInputs& inputs,
+                                       const RHI::RHIBuffer* clusterHeaderBuf = nullptr,
+                                       const RHI::RHIBuffer* clusterGridBuf = nullptr,
+                                       const RHI::RHIBuffer* clusterIndicesBuf = nullptr,
+                                       const RHI::RHIBuffer* clusterLightsBuf = nullptr) const;
+
+        bool EnsureBinnedResolveReady() { return EnsureBinnedResolveInitialized(); }
+        bool HasPreparedBinning() const { return m_PreparedBinning; }
+        uint32_t GetActiveSlotIndex() const { return static_cast<uint32_t>(m_ActiveSlot); }
 
         bool RecordBinClassify(RHI::RHICommandBuffer& commands,
                                const VisResolveDispatchInputs& inputs,
@@ -302,6 +328,7 @@ namespace Axle {
             uint32_t BinTileCapacity = 0u;
             nri::DescriptorSet* RasterSpace8Set = nullptr;
             nri::DescriptorSet* MeshRasterSpace8Set = nullptr;
+            std::array<nri::DescriptorSet*, 6> MeshRasterIndirectSpace8Sets{};
             nri::DescriptorSet* ResolveSpace2Set = nullptr;
             nri::DescriptorSet* ResolveSpace3Set = nullptr;
             nri::DescriptorSet* ResolveSpace4Set = nullptr;
@@ -411,6 +438,8 @@ namespace Axle {
         RHI::RHIResourceLease m_ActiveMeshArenaLease;
         RHI::RHIResourceLease m_ActiveMeshClustersLease;
         RHI::RHIResourceLease m_ActiveMeshTaskArgLease;
+        std::array<RHI::RHIResourceLease, 6> m_ActiveMeshVariantArgLeases;
+        std::array<RHI::RHIResourceLease, 6> m_ActiveMeshVariantVisibleIndicesLeases;
         nri::Descriptor* m_ActiveInstancesSRV = nullptr;
     };
 

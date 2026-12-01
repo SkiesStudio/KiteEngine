@@ -3,6 +3,8 @@
 #include "ForwardOpaquePass.hpp"
 #include "ShadowPass.hpp"
 #include <Axle/ClusterLightCuller.hpp>
+#include <Axle/LODSelection.hpp>
+#include <Axle/VisBufferInlineShaders.hpp>
 #include <Axle/ViewContext.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
 #include <Axle/RHI/RHIMaterial.hpp>
@@ -14,34 +16,42 @@ namespace Axle::Passes {
     using namespace Axle::RHI;
 
     namespace {
-        const char* kVisCompositeShaderHLSL = R"(
-            Texture2D<float4> g_VisResolveTex : register(t0, space1);
-            SamplerState      g_VisCompositeSampler : register(s0, space1);
+        uint32_t BucketIndexForCullMode(CullMode cull) {
+            return (cull == CullMode::Back) ? 1u : ((cull == CullMode::Front) ? 2u : 0u);
+        }
 
-            struct VSOut {
-                float4 Position : SV_Position;
-                float2 TexCoord : TEXCOORD0;
-            };
-
-            VSOut VSMain(uint vid : SV_VertexID) {
-                float2 pos = float2((vid << 1) & 2, vid & 2);
-                VSOut o;
-                o.TexCoord = pos;
-                o.Position = float4(pos.x * 2.0 - 1.0, 1.0 - pos.y * 2.0, 0.0, 1.0);
-                return o;
-            }
-
-            float4 PSMain(VSOut i) : SV_Target0 {
-                return g_VisResolveTex.SampleLevel(g_VisCompositeSampler, i.TexCoord, 0.0);
-            }
-        )";
+        CullMode CullModeForBucketIndex(uint32_t idx) {
+            if (idx == 1u) return CullMode::Back;
+            if (idx == 2u) return CullMode::Front;
+            return CullMode::None;
+        }
     } // namespace
 
     VisibilityBufferScenePass::VisibilityBufferScenePass()
-        : m_RasterStage(*this), m_ResolveStage(*this), m_CompositeStage(*this) {}
+        : m_DAGSelectStage(*this),
+          m_Phase1CullStage(*this),
+          m_RasterStage(*this),
+          m_HiZMaxStage(*this),
+          m_Phase2RetestStage(*this),
+          m_Phase2RasterStage(*this),
+          m_BinClassifyStage(*this),
+          m_ResolveStage(*this),
+          m_CompositeStage(*this) {}
 
     VisibilityBufferScenePass::~VisibilityBufferScenePass() {
         Shutdown();
+    }
+
+    bool VisibilityBufferScenePass::EnsureCullerInitialized(uint32_t cullIdx) {
+        if (cullIdx >= m_Cullers.size()) return false;
+        if (m_Cullers[cullIdx].IsValid()) return true;
+        GPUClusterCullerDesc cullerDesc{};
+        cullerDesc.MaxCandidates = 32768u;
+        cullerDesc.MaxDrawCount = 32768u;
+        cullerDesc.RequestedCountMode = RHIIndirectCountMode::Auto;
+        cullerDesc.FrameSlotCount = 3u;
+        cullerDesc.DebugName = "SceneVisClusterCuller_" + std::to_string(cullIdx);
+        return m_Cullers[cullIdx].Init(cullerDesc);
     }
 
     bool VisibilityBufferScenePass::Init() {
@@ -51,7 +61,21 @@ namespace Axle::Passes {
             return false;
         }
         m_DeviceEpoch = device.GetEpoch();
-        if (!m_Pass.Init({ 3u, kVisBufferMaxDrawRecords, "SceneVisibilityBufferPass" })) {
+        if (!m_Pass.Init({ 3u, 32768u, "SceneVisibilityBufferPass", true })) {
+            Shutdown();
+            return false;
+        }
+        GPUClusterDAGSelectorDesc dagDesc{};
+        dagDesc.MaxInstances = 8192u;
+        dagDesc.MaxOutputClusters = 32768u;
+        dagDesc.RequestedCountMode = RHIIndirectCountMode::Auto;
+        dagDesc.FrameSlotCount = 3u;
+        dagDesc.DebugName = "SceneVisDAGSelector";
+        if (!m_DAGSelector.Init(dagDesc)) {
+            Shutdown();
+            return false;
+        }
+        if (!EnsureCullerInitialized(1u)) {
             Shutdown();
             return false;
         }
@@ -65,7 +89,7 @@ namespace Axle::Passes {
     bool VisibilityBufferScenePass::InitCompositeResources() {
         auto& device = RHIDevice::Get();
         auto& compiler = RHIShaderCompiler::Get();
-        if (!compiler.Init()) return false;
+        if (compiler.IsDXCFallbackAllowed() && !compiler.Init()) return false;
         const auto fmt = (device.GetBackend() == RHIType::Vulkan)
             ? RHIShaderFormat::SPIRV
             : RHIShaderFormat::DXIL;
@@ -159,11 +183,13 @@ namespace Axle::Passes {
         m_ViewResources.clear();
         m_Binding.reset();
         m_ActiveViewRes = nullptr;
-        m_PreparedRecords.clear();
-        m_PreparedRasterItems.clear();
-        m_PreparedSelectedClusters.clear();
         m_FramePrepared = false;
+        m_HasEligibleDraws = false;
         m_UseMeshShaderForFrame = false;
+        m_BinnedResolveActive = false;
+        m_DeclaredCullMask = 0u;
+        m_ActiveCullMask = 0u;
+        m_PreparedEligibleCount = 0u;
 
         m_CompositePSOs.clear();
         m_CompositeSets.clear();
@@ -180,20 +206,26 @@ namespace Axle::Passes {
         m_LastRecMotionTex = nullptr;
         m_LastCorrTex = nullptr;
         m_DeviceEpoch = 0ull;
+
+        for (auto& culler : m_Cullers) {
+            culler.Shutdown();
+        }
+        m_DAGSelector.Shutdown();
         m_Pass.Shutdown();
     }
 
     bool VisibilityBufferScenePass::IsValid() const {
-        return m_Pass.IsValid() && m_CompositeReady;
+        return m_Pass.IsValid() && m_CompositeReady &&
+               m_DAGSelector.IsValid() && m_Cullers[1].IsValid();
     }
 
     ViewVisibilityResources* VisibilityBufferScenePass::EnsureViewResources(uint64_t viewKey, uint32_t width, uint32_t height, uint64_t deviceEpoch) {
         if (width == 0u || height == 0u || deviceEpoch == 0ull) return nullptr;
-        auto& res = m_ViewResources[viewKey];
-        if (res.IsValidFor(width, height, deviceEpoch)) {
-            return &res;
+        if (auto it = m_ViewResources.find(viewKey); it != m_ViewResources.end() && it->second.IsValidFor(width, height, deviceEpoch)) {
+            return &it->second;
         }
-        res = ViewVisibilityResources{};
+        m_ViewResources.erase(viewKey);
+        auto& res = m_ViewResources[viewKey];
 
         RHITextureDesc visD = RHITextureDesc::RenderTarget2D(width, height, kVisBufferFormat, "SceneVisBuffer_" + std::to_string(viewKey));
         visD.Usage = RHITextureUsage::ColorAttachment | RHITextureUsage::ShaderResource | RHITextureUsage::CopySource;
@@ -213,8 +245,9 @@ namespace Axle::Passes {
             !res.ReceiverMaterial.Init(recD) ||
             !res.ReceiverMotionValidity.Init(recD) ||
             !res.Correspondence[0].Init(corD) ||
-            !res.Correspondence[1].Init(corD)) {
-            res = ViewVisibilityResources{};
+            !res.Correspondence[1].Init(corD) ||
+            !res.OcclusionHiZ.EnsureResolution(width, height, viewKey, 1ull)) {
+            m_ViewResources.erase(viewKey);
             return nullptr;
         }
         res.Width = width;
@@ -224,6 +257,7 @@ namespace Axle::Passes {
         res.HasPrevCorrespondence = false;
         res.HasPrevViewProj = false;
         res.ActiveRouteEpoch = 0u;
+        res.HiZTargetGeneration = 1ull;
         return &res;
     }
 
@@ -232,6 +266,7 @@ namespace Axle::Passes {
         if (it != m_ViewResources.end()) {
             it->second.HasPrevCorrespondence = false;
             it->second.HasPrevViewProj = false;
+            it->second.OcclusionHiZ.InvalidateHistory();
         }
     }
 
@@ -242,8 +277,11 @@ namespace Axle::Passes {
     void VisibilityBufferScenePass::SetFrameInputs(const VisibilityBufferSceneBinding& binding) {
         m_Binding = binding;
         m_FramePrepared = false;
-        m_PreparedRecords.clear();
-        m_PreparedRasterItems.clear();
+        m_HasEligibleDraws = false;
+        m_BinnedResolveActive = false;
+        m_DeclaredCullMask = 0u;
+        m_ActiveCullMask = 0u;
+        m_PreparedEligibleCount = 0u;
         m_ActiveViewRes = nullptr;
         if (binding.Enabled) {
             auto it = m_ViewResources.find(binding.ViewKey);
@@ -254,36 +292,155 @@ namespace Axle::Passes {
     }
 
     void VisibilityBufferScenePass::ClearFrameInputs() {
+        if (m_DAGSelector.IsPrepared()) {
+            m_DAGSelector.StampCompletion({});
+        }
+        for (auto& culler : m_Cullers) {
+            if (culler.IsPrepared()) {
+                culler.StampCompletion({});
+            }
+        }
+        if (!m_FrameMaterialHandles.empty() && RHIBindlessRegistry::Get().IsInitialized()) {
+            auto& reg = RHIBindlessRegistry::Get();
+            for (const auto& h : m_FrameMaterialHandles) {
+                reg.UnregisterMaterialRecord(h, {});
+            }
+        }
+        m_FrameMaterialHandles.clear();
         m_Binding.reset();
+        m_ActiveViewRes = nullptr;
         m_FramePrepared = false;
+        m_HasEligibleDraws = false;
+        m_BinnedResolveActive = false;
+        m_DeclaredCullMask = 0u;
+        m_ActiveCullMask = 0u;
+        m_PreparedEligibleCount = 0u;
+    }
+
+    VisResolveDispatchInputs VisibilityBufferScenePass::BuildResolveInputs(const PerspectiveCamera& camera) {
+        auto& b = *m_Binding;
+        auto& fs = *b.FrameState;
+        auto& viewRes = *m_ActiveViewRes;
+
+        const uint32_t currSlot = viewRes.CorrespondenceSlot & 1u;
+        const uint32_t prevSlot = currSlot ^ 1u;
+        const glm::mat4 prevVP = viewRes.HasPrevViewProj ? viewRes.PrevViewProj : b.ViewProjectionZO;
+        const uint32_t routeTag = static_cast<uint32_t>(b.EffectiveRoute->GeometryRoute) + 1u;
+        uint32_t resolveFlags = kVisResolveFlagDepthOwnerCheck | kVisResolveFlagWriteReceiverOutputs;
+        if (viewRes.HasPrevCorrespondence) {
+            resolveFlags |= kVisResolveFlagHasPrevCorrespondence;
+        }
+        if (!b.ResolveInPlace) {
+            resolveFlags |= kVisResolveFlagWriteScratchAlphaMask;
+        }
+
+        VisResolveDispatchInputs in{};
+        in.ResolveConstants.ViewProjection = b.ViewProjectionZO;
+        in.ResolveConstants.PrevViewProjection = prevVP;
+        in.ResolveConstants.Projection = camera.GetProjectionMatrixZO();
+        in.ResolveConstants.CameraPosAndHDR = glm::vec4(camera.GetPosition(), b.LinearHDROutput ? 1.0f : 0.0f);
+        in.ResolveConstants.ViewportParams = {
+            static_cast<float>(b.Width),
+            static_cast<float>(b.Height),
+            1.0f / static_cast<float>(std::max(1u, b.Width)),
+            1.0f / static_cast<float>(std::max(1u, b.Height))
+        };
+        in.ResolveConstants.ConfigParams = {
+            m_HasEligibleDraws ? m_DAGSelector.GetMaxOutputClusters() : 0u,
+            resolveFlags,
+            m_FrameSeed++,
+            routeTag
+        };
+        in.VisBuffer = &viewRes.VisBuffer;
+        in.SceneDepth = b.DepthTextureWrapper;
+        in.PrevCorrespondence = viewRes.HasPrevCorrespondence ? &viewRes.Correspondence[prevSlot] : nullptr;
+        in.GeometryArena = fs.GeometryArena->GetBuffer();
+        in.Instances = fs.InstanceSlice.Buffer;
+        in.DrawRecords = m_HasEligibleDraws ? m_DAGSelector.GetVisDrawRecordsBuffer() : nullptr;
+        in.OutHDRColor = b.ResolveInPlace ? b.ForwardOutTextureWrapper : &viewRes.ResolveColor;
+        in.OutReceiverNormal = &viewRes.ReceiverNormal;
+        in.OutReceiverMaterial = &viewRes.ReceiverMaterial;
+        in.OutReceiverMotionValidity = &viewRes.ReceiverMotionValidity;
+        in.OutCorrespondenceID = &viewRes.Correspondence[currSlot];
+
+        in.SceneCBV = fs.ForwardPass->GetSceneConstantBuffer().GetCBV();
+        in.MultiLightCBV = fs.ForwardPass->GetLightBuffer().GetCBV();
+        in.CascadeReceiverCBV = fs.ShadowsPass->GetCascadedShadows().GetConstantsCBV();
+        in.LocalShadowCBV = fs.ShadowsPass->GetLocalShadows().GetConstantsCBV();
+        in.ReflectionProbeCBV = fs.EnvCoordinator->GetReflectionProbeBuffer().GetCBV();
+        in.DDGICBV = fs.ActiveForwardDDGICBV;
+        in.IrradianceSRV = fs.EnvCoordinator->ActiveIrradiance() ? fs.EnvCoordinator->ActiveIrradiance()->GetSRV() : nullptr;
+        in.PrefilterSRV = fs.EnvCoordinator->ActivePrefilter() ? fs.EnvCoordinator->ActivePrefilter()->GetSRV() : nullptr;
+        in.BRDFLUTSRV = fs.EnvCoordinator->ActiveBRDF() ? fs.EnvCoordinator->ActiveBRDF()->GetSRV() : nullptr;
+        in.CascadeDepthSRV = fs.ShadowsPass->GetCascadedShadows().GetSRV();
+        in.LocalShadowDepthSRV = fs.ShadowsPass->GetLocalShadows().GetSRV();
+        in.ClusterHeaderSRV = fs.ClusterHeaderSRV;
+        in.ClusterGridSRV = fs.ClusterGridSRV;
+        in.ClusterIndicesSRV = fs.ClusterIndicesSRV;
+        in.ClusteredLightsSRV = fs.ClusterLightsSRV;
+        in.AreaLightLTCSRV = fs.ForwardPass->GetAreaLightLTC().IsValid() ? fs.ForwardPass->GetAreaLightLTC().GetSRV() : nullptr;
+        return in;
     }
 
     // -------------------------------------------------------------------------
-    // RasterStagePass ("VisBufferRaster")
+    // DAGSelectStagePass ("VisBufferDAGSelect")
     // -------------------------------------------------------------------------
-    RenderPassResult VisibilityBufferScenePass::RasterStagePass::Configure(const RenderPassContext&) {
+    RenderPassResult VisibilityBufferScenePass::DAGSelectStagePass::Configure(const RenderPassContext& context) {
         if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled) {
-            return { RenderPassStatus::Disabled, "VisBufferRaster: disabled" };
+            return { RenderPassStatus::Disabled, "VisBufferDAGSelect: disabled" };
         }
-        if (!m_Owner->IsValid() || !m_Owner->m_ActiveViewRes || !m_Owner->m_Binding->FrameState) {
-            return RenderPassResult::Failed("VisBufferRaster: invalid pass or view resources");
+        if (!m_Owner->IsValid() || !m_Owner->m_ActiveViewRes || !m_Owner->m_Binding->FrameState ||
+            !context.World || !context.Camera || !context.Settings) {
+            return RenderPassResult::Failed("VisBufferDAGSelect: invalid pass or view resources");
+        }
+        auto& b = *m_Owner->m_Binding;
+        auto& viewRes = *m_Owner->m_ActiveViewRes;
+        const uint64_t depthGen = std::max<uint64_t>(1ull, b.DepthTargetGeneration);
+        if (depthGen != viewRes.HiZTargetGeneration) {
+            viewRes.OcclusionHiZ.InvalidateHistory();
+            viewRes.HiZTargetGeneration = depthGen;
+        }
+        viewRes.OcclusionHiZ.EnsureResolution(b.Width, b.Height, b.ViewKey, depthGen);
+
+        m_Owner->m_DeclaredCullMask = 0u;
+        m_Owner->m_ActiveCullMask = 0u;
+        m_Owner->m_HasEligibleDraws = false;
+        m_Owner->m_LastUsedBinnedResolve = false;
+        m_Owner->m_LastUsedTwoPhaseHiZ = false;
+        m_Owner->m_HiZBuilderIdx = 1u;
+
+        for (const auto& mi : context.World->Meshes) {
+            if (!mi.NativeView || !mi.NativeView->IsValid()) continue;
+            if (mi.Material.UseCustomShader || mi.Material.UseMaterialGraph) continue;
+            const auto& mat = mi.Material.RHIMaterialAsset;
+            const SurfaceType surf = mat ? mat->GetSurfaceType() : SurfaceType::Opaque;
+            if (surf != SurfaceType::Opaque) continue;
+            const CullMode cull = mat ? mat->GetDesc().CullMode : CullMode::None;
+            const uint32_t cullIdx = BucketIndexForCullMode(cull);
+            if (!m_Owner->EnsureCullerInitialized(cullIdx)) {
+                return RenderPassResult::Failed("VisBufferDAGSelect: failed initializing cluster culler for cull mode");
+            }
+            m_Owner->m_DeclaredCullMask |= (1u << cullIdx);
+        }
+        if (m_Owner->m_DeclaredCullMask != 0u) {
+            for (uint32_t c = 0u; c < 3u; ++c) {
+                if ((m_Owner->m_DeclaredCullMask & (1u << c)) != 0u) {
+                    m_Owner->m_HiZBuilderIdx = c;
+                    break;
+                }
+            }
         }
         return {};
     }
 
-    void VisibilityBufferScenePass::RasterStagePass::Declare(RenderGraph& graph) {
+    void VisibilityBufferScenePass::DAGSelectStagePass::Declare(RenderGraph& graph) {
         if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled || !m_Owner->m_ActiveViewRes) return;
-        const auto& b = *m_Owner->m_Binding;
-        const auto loadDepth = b.PreserveDepth ? RenderGraph::Load::Load : RenderGraph::Load::Clear;
-        graph.AddPass(GetName(), {
-            { b.VisBufferTarget, RHIResourceLayout::ColorAttachment, RenderGraph::Access::Write, RenderGraph::Load::Clear },
-            { b.SceneDepth, RHIResourceLayout::DepthStencilWrite, RenderGraph::Access::Write, loadDepth }
-        });
+        graph.AddPass(GetName(), {});
     }
 
-    RenderPassResult VisibilityBufferScenePass::RasterStagePass::Prepare(const RenderPassContext& context) {
+    RenderPassResult VisibilityBufferScenePass::DAGSelectStagePass::Prepare(const RenderPassContext& context) {
         if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled || !m_Owner->m_ActiveViewRes) {
-            return RenderPassResult::Failed("VisBufferRaster: missing active binding");
+            return RenderPassResult::Failed("VisBufferDAGSelect: missing active binding");
         }
         m_Recorder.Reset(&context);
         auto& b = *m_Owner->m_Binding;
@@ -292,26 +449,30 @@ namespace Axle::Passes {
 
         if (!fs.PrepareSceneQueues(*context.Graph)) {
             return RenderPassResult::Failed(fs.QueuesPrepareError.empty()
-                ? "VisBufferRaster: PrepareSceneQueues failed" : fs.QueuesPrepareError);
+                ? "VisBufferDAGSelect: PrepareSceneQueues failed" : fs.QueuesPrepareError);
         }
         if (!fs.GeometryArena || !fs.GeometryArena->IsValid() || !fs.InstanceSlice.Valid || !fs.InstanceSlice.Buffer) {
-            return RenderPassResult::Failed("VisBufferRaster: UnifiedGeometryArena or GPUInstanceStreamSlice unavailable");
+            return RenderPassResult::Failed("VisBufferDAGSelect: UnifiedGeometryArena or GPUInstanceStreamSlice unavailable");
         }
 
         auto& device = RHIDevice::Get();
         auto& reg = RHIBindlessRegistry::Get();
         if (!reg.IsInitialized() || reg.GetMaterialHeapBuffer().GetHandle().Epoch != device.GetEpoch()) {
             if (!reg.InitWithDesc({})) {
-                return RenderPassResult::Failed("VisBufferRaster: failed initializing RHIBindlessRegistry space9 tables");
+                return RenderPassResult::Failed("VisBufferDAGSelect: failed initializing RHIBindlessRegistry space9 tables");
             }
         }
         reg.ReclaimRetiredSlots();
 
-        m_Owner->m_PreparedRecords.clear();
-        m_Owner->m_PreparedRasterItems.clear();
-        m_Owner->m_PreparedSelectedClusters.clear();
         m_Owner->m_FrameMaterialHandles.clear();
         m_Owner->m_UseMeshShaderForFrame = false;
+        m_Owner->m_HasEligibleDraws = false;
+        m_Owner->m_ActiveCullMask = 0u;
+
+        std::vector<DAGInstanceInput> dagInputs;
+        std::vector<uint8_t> seenInstance(std::max<size_t>(1u, fs.InstanceSlice.InstanceCount), 0u);
+        std::vector<uint8_t> queuedInstanceHandled(std::max<size_t>(1u, fs.InstanceSlice.InstanceCount), 0u);
+        const uint32_t maxInstances = m_Owner->m_DAGSelector.GetMaxInstances();
 
         uint32_t eligibleCount = 0u;
         uint32_t fallbackCount = 0u;
@@ -337,21 +498,31 @@ namespace Axle::Passes {
             }
             const uint32_t instIdx = fs.InstanceSlice.WorldMeshToInstanceIndex[item.WorldMeshIndex];
             const ArenaGeometryHandle& geo = fs.InstanceSlice.WorldMeshArenaHandles[item.WorldMeshIndex];
-            if (instIdx == UINT32_MAX || !geo.Valid) {
+            if (instIdx == UINT32_MAX || instIdx >= fs.InstanceSlice.InstanceCount || !geo.Valid || geo.IndexCount == 0u) {
                 ++fallbackCount;
                 continue;
             }
+            const uint32_t cullIdx = BucketIndexForCullMode(item.CullMode);
+            if ((m_Owner->m_DeclaredCullMask & (1u << cullIdx)) == 0u) {
+                ++fallbackCount;
+                continue;
+            }
+            if (seenInstance[instIdx] != 0u) {
+                if (queuedInstanceHandled[instIdx] != 0u) {
+                    item.HandledByVisibilityBuffer = true;
+                } else {
+                    ++fallbackCount;
+                }
+                continue;
+            }
+            seenInstance[instIdx] = 1u;
 
-            uint32_t drawBaseIndex = geo.BaseIndex;
             uint32_t drawIndexCount = geo.IndexCount;
-            int32_t drawBaseVertex = geo.BaseVertex;
             const auto& slices = item.Mesh->GetLODSlices();
             if (item.LODIndex < slices.size()) {
-                drawBaseIndex = geo.BaseIndex + slices[item.LODIndex].IndexOffset;
                 drawIndexCount = slices[item.LODIndex].IndexCount;
-                drawBaseVertex = geo.BaseVertex + static_cast<int32_t>(slices[item.LODIndex].VertexOffset);
             }
-            if (drawIndexCount == 0u) {
+            if (drawIndexCount == 0u || dagInputs.size() >= maxInstances) {
                 ++fallbackCount;
                 continue;
             }
@@ -422,52 +593,30 @@ namespace Axle::Passes {
             }
             m_Owner->m_FrameMaterialHandles.push_back(matHandle);
 
-            const uint32_t drawRecIdx = static_cast<uint32_t>(m_Owner->m_PreparedRecords.size());
-            const uint32_t geomGen = static_cast<uint32_t>(geo.GeometryGeneration & 0xFFFFull) |
-                ((item.LODIndex & 0xFFu) << 16u) | ((item.SubmeshIndex & 0xFFu) << 24u);
-            VisDrawRecord rec{};
-            rec.InstanceIndex = instIdx;
-            rec.ClusterIndex = 0xFFFFFFFFu;
-            rec.BaseIndex = drawBaseIndex;
-            rec.BaseVertex = drawBaseVertex;
-            rec.MaterialIndex = matHandle.Index;
-            rec.MaterialFlags = kVisMaterialFlagBuiltInOpaque | texFlags;
-            rec.PartitionID = 1u + drawRecIdx;
-            rec.GeometryGeneration = geomGen;
-            m_Owner->m_PreparedRecords.push_back(rec);
+            DAGInstanceInput dagIn{};
+            dagIn.InstanceIndex = instIdx;
+            dagIn.MaterialIndex = matHandle.Index;
+            dagIn.MaterialFlags = kVisMaterialFlagBuiltInOpaque | texFlags;
+            dagIn.PartitionBase = 1u + static_cast<uint32_t>(dagInputs.size());
+            dagIn.Reserved0 = 0x80000000u | (item.LODIndex & 0xFFu);
+            dagInputs.push_back(dagIn);
 
-            VisRasterDrawItem rItem{};
-            rItem.IndexCount = drawIndexCount;
-            rItem.InstanceCount = 1u;
-            rItem.FirstIndex = drawBaseIndex;
-            rItem.BaseVertex = drawBaseVertex;
-            rItem.DrawRecordIndex = drawRecIdx;
-            rItem.Cull = item.CullMode;
-            rItem.ReverseWinding = fs.ReverseWinding;
-            m_Owner->m_PreparedRasterItems.push_back(rItem);
-
-            GPUSelectedCluster sc{};
-            sc.InstanceIndex = instIdx;
-            sc.ClusterIndex = 0xFFFFFFFFu;
-            sc.FirstIndex = drawBaseIndex;
-            sc.IndexCount = drawIndexCount;
-            sc.BaseVertex = drawBaseVertex;
-            sc.MaterialIndex = matHandle.Index;
-            sc.Flags = kSelectedClusterFlagDiscreteFallback;
-            sc.GeometryGeneration = geomGen;
-            m_Owner->m_PreparedSelectedClusters.push_back(sc);
-
+            m_Owner->m_ActiveCullMask |= (1u << cullIdx);
+            queuedInstanceHandled[instIdx] = 1u;
             item.HandledByVisibilityBuffer = true;
             ++eligibleCount;
         }
 
         if (eligibleCount > 0u &&
             !fs.DrawListBuilder->PrepareOpaqueBatches(*context.View, fs.DrawList)) {
-            return RenderPassResult::Failed("VisBufferRaster: PrepareOpaqueBatches rebuild failed");
+            return RenderPassResult::Failed("VisBufferDAGSelect: PrepareOpaqueBatches rebuild failed");
         }
 
         if (!reg.FlushMaterialHeap()) {
-            return RenderPassResult::Failed("VisBufferRaster: failed flushing space9 material heap");
+            return RenderPassResult::Failed("VisBufferDAGSelect: failed flushing space9 material heap");
+        }
+        if (!m_Owner->m_Pass.BeginFrame()) {
+            return RenderPassResult::Failed("VisBufferDAGSelect: VisibilityBufferPass BeginFrame failed");
         }
 
         const bool wantsMeshShader = b.EffectiveRoute &&
@@ -479,25 +628,88 @@ namespace Axle::Passes {
             }
         }
         m_Owner->m_UseMeshShaderForFrame = wantsMeshShader && m_Owner->m_Pass.HasMeshShaderPipeline();
+        m_Owner->m_PreparedEligibleCount = eligibleCount;
+        m_Owner->m_LastDAGInputCount = static_cast<uint32_t>(dagInputs.size());
+        m_Owner->m_LastActiveCullMask = m_Owner->m_ActiveCullMask;
 
-        if (m_Owner->m_UseMeshShaderForFrame) {
-            if (!m_Owner->m_Pass.PrepareMeshDrawData(b.ViewProjectionZO, context.Camera->GetPosition(),
-                                                     fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
-                                                     m_Owner->m_PreparedRecords, m_Owner->m_PreparedSelectedClusters)) {
-                return RenderPassResult::Failed("VisBufferRaster: PrepareMeshDrawData failed: " + m_Owner->m_Pass.GetDiagnostic());
+        if (!dagInputs.empty()) {
+            const glm::mat4 projZO = context.Camera->GetProjectionMatrixZO();
+            const bool isPersp = std::abs(projZO[2][3]) > 0.5f;
+            const float projScalePx = 0.5f * std::abs(projZO[1][1]) * static_cast<float>(std::max(1u, b.Height));
+            const LODSelectionPolicy lodPolicy = LODSelectionPolicy::FromSettings(*context.Settings);
+            const float biasFactor = std::exp2(std::clamp(lodPolicy.LODBias, -8.0f, 8.0f));
+            const float errThresh = std::max(0.1f, lodPolicy.MaxProjectedPixelError / biasFactor);
+
+            DAGCutConstants cutCB{};
+            cutCB.CameraPosAndNear = glm::vec4(context.Camera->GetPosition(), std::max(0.001f, context.Camera->GetNearClip()));
+            cutCB.ProjectionParams = glm::vec4(projScalePx, errThresh, static_cast<float>(std::max(1u, b.Height)), isPersp ? 1.0f : 0.0f);
+            cutCB.Budgets = glm::uvec4(
+                static_cast<uint32_t>(dagInputs.size()),
+                m_Owner->m_DAGSelector.GetMaxOutputClusters(),
+                512u,
+                kClusterDAGMaxGPUNodesPerMesh);
+            cutCB.FlagsAndArena = glm::uvec4(0u, static_cast<uint32_t>(fs.GeometryArena->GetBuffer()->GetSize()), 1u, 0u);
+
+            if (!m_Owner->m_DAGSelector.Prepare(cutCB, dagInputs, *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer) ||
+                !m_Owner->m_DAGSelector.DeclareSelectReads(*context.Graph, GetName(), *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer)) {
+                return RenderPassResult::Failed("VisBufferDAGSelect: GPUClusterDAGSelector prepare failed: " + m_Owner->m_DAGSelector.GetDiagnostic());
             }
-            if (!m_Owner->m_Pass.DeclareMeshRasterReads(*context.Graph, GetName(),
-                                                        *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer)) {
-                return RenderPassResult::Failed("VisBufferRaster: DeclareMeshRasterReads failed");
+
+            if (!m_Owner->m_Pass.PrepareIndirectDrawData(
+                    b.ViewProjectionZO, context.Camera->GetPosition(),
+                    fs.InstanceSlice.Buffer, m_Owner->m_DAGSelector.GetVisDrawRecordsBuffer())) {
+                return RenderPassResult::Failed("VisBufferDAGSelect: PrepareIndirectDrawData failed: " + m_Owner->m_Pass.GetDiagnostic());
             }
+
+            GPUClusterCullPrepParams cullParams{};
+            cullParams.ViewMatrix = context.Camera->GetViewMatrix();
+            cullParams.ProjMatrixZO = projZO;
+            cullParams.CameraPosition = context.Camera->GetPosition();
+            cullParams.NearClip = context.Camera->GetNearClip();
+            cullParams.ViewID = b.ViewKey;
+            cullParams.TargetGeneration = viewRes.HiZTargetGeneration;
+            cullParams.ModeFlags = kGPUClusterCullEnableFrustum |
+                                   kGPUClusterCullEnableNormalCone |
+                                   kGPUClusterCullEnableHiZ |
+                                   kGPUClusterCullDAGSelectedMode;
+            cullParams.RequiredFlags = kGPUInstanceFlagVisible | kGPUInstanceFlagArenaResident;
+            cullParams.ExcludedFlags = kGPUInstanceFlagCutout | kGPUInstanceFlagIsSkinned;
+
+            for (uint32_t c = 0u; c < 3u; ++c) {
+                if ((m_Owner->m_ActiveCullMask & (1u << c)) == 0u) continue;
+                cullParams.BucketFilter = c;
+                if (!m_Owner->m_Cullers[c].PrepareTwoPhaseDAG(
+                        fs.InstanceSlice, *fs.GeometryArena,
+                        *m_Owner->m_DAGSelector.GetSelectedClustersBuffer(),
+                        *m_Owner->m_DAGSelector.GetMeshTaskArgBuffer(),
+                        m_Owner->m_DAGSelector.GetMaxOutputClusters(),
+                        cullParams, viewRes.OcclusionHiZ)) {
+                    return RenderPassResult::Failed("VisBufferDAGSelect: GPUClusterCuller prepare failed: " + m_Owner->m_Cullers[c].GetDiagnostic());
+                }
+                if (m_Owner->m_UseMeshShaderForFrame) {
+                    const auto* p1Arg = m_Owner->m_Cullers[c].GetActivePhase1MeshTaskArgBuffer();
+                    const auto* p1Lkp = m_Owner->m_Cullers[c].GetActivePhase1LookupBuffer();
+                    const auto* p2Arg = m_Owner->m_Cullers[c].GetActivePhase2MeshTaskArgBuffer();
+                    const auto* p2Lkp = m_Owner->m_Cullers[c].GetActivePhase2LookupBuffer();
+                    if (!m_Owner->m_Pass.PrepareMeshIndirectSlot(
+                            c, b.ViewProjectionZO, context.Camera->GetPosition(),
+                            fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
+                            m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p1Arg, p1Lkp) ||
+                        !m_Owner->m_Pass.PrepareMeshIndirectSlot(
+                            3u + c, b.ViewProjectionZO, context.Camera->GetPosition(),
+                            fs.GeometryArena->GetBuffer(), fs.InstanceSlice.Buffer,
+                            m_Owner->m_DAGSelector.GetSelectedClustersBuffer(), p2Arg, p2Lkp)) {
+                        return RenderPassResult::Failed("VisBufferDAGSelect: PrepareMeshIndirectSlot failed: " + m_Owner->m_Pass.GetDiagnostic());
+                    }
+                }
+            }
+            m_Owner->m_HasEligibleDraws = true;
         } else {
-            if (!m_Owner->m_Pass.PrepareDrawData(b.ViewProjectionZO, context.Camera->GetPosition(),
-                                                 m_Owner->m_PreparedRecords, fs.InstanceSlice.Buffer)) {
-                return RenderPassResult::Failed("VisBufferRaster: PrepareDrawData failed: " + m_Owner->m_Pass.GetDiagnostic());
+            if (!m_Owner->m_Pass.PrepareDrawData(
+                    b.ViewProjectionZO, context.Camera->GetPosition(), {}, fs.InstanceSlice.Buffer)) {
+                return RenderPassResult::Failed("VisBufferDAGSelect: PrepareDrawData (empty) failed: " + m_Owner->m_Pass.GetDiagnostic());
             }
-            if (!m_Owner->m_Pass.DeclareRasterReads(*context.Graph, GetName(), *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer)) {
-                return RenderPassResult::Failed("VisBufferRaster: DeclareRasterReads failed");
-            }
+            m_Owner->m_HasEligibleDraws = false;
         }
 
         const uint64_t visBytes = static_cast<uint64_t>(b.Width) * b.Height * 8ull;
@@ -518,6 +730,157 @@ namespace Axle::Passes {
         m_Owner->SetLastStats(stats);
 
         m_Owner->m_FramePrepared = true;
+        return {};
+    }
+
+    RenderPassResult VisibilityBufferScenePass::DAGSelectStagePass::Record(const RenderPassContext& context) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_ActiveViewRes || !context.Commands) {
+            return RenderPassResult::Failed("VisBufferDAGSelect: missing record inputs");
+        }
+        m_Recorder.SetContext(&context);
+        if (!m_Recorder.BeginPass(GetName())) {
+            return RenderPassResult::Failed("VisBufferDAGSelect: BeginPass failed");
+        }
+        if (m_Owner->m_HasEligibleDraws && m_Owner->m_DAGSelector.IsPrepared()) {
+            if (!m_Owner->m_DAGSelector.RecordSelect(*context.Commands)) {
+                return RenderPassResult::Failed("VisBufferDAGSelect: RecordSelect failed: " + m_Owner->m_DAGSelector.GetDiagnostic());
+            }
+            if (m_Owner->m_Binding->FrameState) {
+                m_Owner->m_Binding->FrameState->DispatchCount += 3u;
+            }
+        }
+        return {};
+    }
+
+    void VisibilityBufferScenePass::DAGSelectStagePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
+        m_Recorder.Reset();
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase1CullStagePass ("VisBufferPhase1Cull")
+    // -------------------------------------------------------------------------
+    RenderPassResult VisibilityBufferScenePass::Phase1CullStagePass::Configure(const RenderPassContext&) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled) {
+            return { RenderPassStatus::Disabled, "VisBufferPhase1Cull: disabled" };
+        }
+        if (m_Owner->m_DeclaredCullMask == 0u || m_Owner->m_Binding->HistoryHiZResources.empty() ||
+            m_Owner->m_Binding->FailOpenHiZResource == UINT32_MAX) {
+            return { RenderPassStatus::Disabled, "VisBufferPhase1Cull: no cluster candidates" };
+        }
+        return {};
+    }
+
+    void VisibilityBufferScenePass::Phase1CullStagePass::Declare(RenderGraph& graph) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled ||
+            !m_Owner->m_ActiveViewRes || m_Owner->m_DeclaredCullMask == 0u) {
+            return;
+        }
+        const auto& b = *m_Owner->m_Binding;
+        const auto& viewRes = *m_Owner->m_ActiveViewRes;
+        const bool histValid = viewRes.OcclusionHiZ.IsHistoryValid(
+            viewRes.OcclusionHiZ.GetWidth(), viewRes.OcclusionHiZ.GetHeight(), b.ViewKey, viewRes.HiZTargetGeneration);
+        for (uint32_t c = 0u; c < 3u; ++c) {
+            if ((m_Owner->m_DeclaredCullMask & (1u << c)) == 0u) continue;
+            const std::string passName = "VisBufferPhase1Cull_" + std::to_string(c);
+            m_Owner->m_Cullers[c].DeclarePhase1CullTextures(
+                graph, passName, b.HistoryHiZResources, b.FailOpenHiZResource, histValid);
+        }
+    }
+
+    RenderPassResult VisibilityBufferScenePass::Phase1CullStagePass::Prepare(const RenderPassContext& context) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled) {
+            return RenderPassResult::Failed("VisBufferPhase1Cull: missing binding");
+        }
+        m_Recorder.Reset(&context);
+        for (uint32_t c = 0u; c < 3u; ++c) {
+            if ((m_Owner->m_DeclaredCullMask & (1u << c)) == 0u) continue;
+            if ((m_Owner->m_ActiveCullMask & (1u << c)) == 0u || !m_Owner->m_Cullers[c].IsPrepared()) continue;
+            const std::string passName = "VisBufferPhase1Cull_" + std::to_string(c);
+            if (!m_Owner->m_Cullers[c].DeclarePhase1CullReads(*context.Graph, passName)) {
+                return RenderPassResult::Failed("VisBufferPhase1Cull: DeclarePhase1CullReads failed");
+            }
+        }
+        return {};
+    }
+
+    RenderPassResult VisibilityBufferScenePass::Phase1CullStagePass::Record(const RenderPassContext& context) {
+        if (!m_Owner->m_Binding.has_value() || !context.Commands || !context.Graph) {
+            return RenderPassResult::Failed("VisBufferPhase1Cull: missing record inputs");
+        }
+        m_Recorder.SetContext(&context);
+        for (uint32_t c = 0u; c < 3u; ++c) {
+            if ((m_Owner->m_DeclaredCullMask & (1u << c)) == 0u) continue;
+            const std::string passName = "VisBufferPhase1Cull_" + std::to_string(c);
+            if (!context.Graph->BeginPass(passName, *context.Commands)) {
+                return RenderPassResult::Failed("VisBufferPhase1Cull: BeginPass failed: " + context.Graph->GetError());
+            }
+            if ((m_Owner->m_ActiveCullMask & (1u << c)) == 0u || !m_Owner->m_Cullers[c].IsPrepared()) continue;
+            if (!m_Owner->m_Cullers[c].RecordPhase1Cull(*context.Commands)) {
+                return RenderPassResult::Failed("VisBufferPhase1Cull: RecordPhase1Cull failed");
+            }
+            if (m_Owner->m_Binding->FrameState) {
+                m_Owner->m_Binding->FrameState->DispatchCount += 4u;
+            }
+        }
+        return {};
+    }
+
+    void VisibilityBufferScenePass::Phase1CullStagePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
+        m_Recorder.Reset();
+    }
+
+    // -------------------------------------------------------------------------
+    // RasterStagePass ("VisBufferRaster" - Phase 1)
+    // -------------------------------------------------------------------------
+    RenderPassResult VisibilityBufferScenePass::RasterStagePass::Configure(const RenderPassContext&) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled) {
+            return { RenderPassStatus::Disabled, "VisBufferRaster: disabled" };
+        }
+        if (!m_Owner->IsValid() || !m_Owner->m_ActiveViewRes || !m_Owner->m_Binding->FrameState) {
+            return RenderPassResult::Failed("VisBufferRaster: invalid pass or view resources");
+        }
+        return {};
+    }
+
+    void VisibilityBufferScenePass::RasterStagePass::Declare(RenderGraph& graph) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled || !m_Owner->m_ActiveViewRes) return;
+        const auto& b = *m_Owner->m_Binding;
+        const auto loadDepth = b.PreserveDepth ? RenderGraph::Load::Load : RenderGraph::Load::Clear;
+        graph.AddPass(GetName(), {
+            { b.VisBufferTarget, RHIResourceLayout::ColorAttachment, RenderGraph::Access::Write, RenderGraph::Load::Clear },
+            { b.SceneDepth, RHIResourceLayout::DepthStencilWrite, RenderGraph::Access::Write, loadDepth }
+        });
+    }
+
+    RenderPassResult VisibilityBufferScenePass::RasterStagePass::Prepare(const RenderPassContext& context) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled || !m_Owner->m_ActiveViewRes || !m_Owner->m_FramePrepared) {
+            return RenderPassResult::Failed("VisBufferRaster: frame not prepared");
+        }
+        m_Recorder.Reset(&context);
+        const auto& fs = *m_Owner->m_Binding->FrameState;
+        if (!m_Owner->m_HasEligibleDraws || m_Owner->m_ActiveCullMask == 0u) {
+            return {};
+        }
+
+        for (uint32_t c = 0u; c < 3u; ++c) {
+            if ((m_Owner->m_ActiveCullMask & (1u << c)) == 0u || !m_Owner->m_Cullers[c].IsPrepared()) continue;
+            if (m_Owner->m_UseMeshShaderForFrame) {
+                if (!m_Owner->m_Pass.DeclareMeshRasterReads(
+                        *context.Graph, GetName(), *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer,
+                        m_Owner->m_DAGSelector.GetSelectedClustersBuffer(),
+                        m_Owner->m_Cullers[c].GetActivePhase1MeshTaskArgBuffer(),
+                        m_Owner->m_Cullers[c].GetActivePhase1LookupBuffer())) {
+                    return RenderPassResult::Failed("VisBufferRaster: Phase 1 mesh read declaration failed");
+                }
+            } else {
+                if (!m_Owner->m_Pass.DeclareIndirectRasterReads(
+                        *context.Graph, GetName(), *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer,
+                        *m_Owner->m_DAGSelector.GetVisDrawRecordsBuffer(),
+                        m_Owner->m_Cullers[c].GetPhase1Batch(), m_Owner->m_Cullers[c].GetActiveSlot())) {
+                    return RenderPassResult::Failed("VisBufferRaster: Phase 1 indirect read declaration failed");
+                }
+            }
+        }
         return {};
     }
 
@@ -551,21 +914,33 @@ namespace Axle::Passes {
         rd.colorNum = 1u;
         rd.depth = vd;
         m_Recorder.BeginRendering(rd);
-        if (!m_Owner->m_PreparedRasterItems.empty()) {
-            if (m_Owner->m_UseMeshShaderForFrame) {
-                if (!m_Owner->m_Pass.RecordMeshShaderDraws(cmd, b.DepthFormat, m_Owner->m_PreparedRasterItems, b.Width, b.Height)) {
-                    m_Recorder.EndRendering();
-                    return RenderPassResult::Failed("VisBufferRaster: RecordMeshShaderDraws failed");
-                }
-            } else {
-                if (!fs.GeometryArena->BindVertexAndIndexBuffers(cmd) ||
-                    !m_Owner->m_Pass.RecordRasterDraws(cmd, b.DepthFormat, m_Owner->m_PreparedRasterItems, b.Width, b.Height)) {
-                    m_Recorder.EndRendering();
-                    return RenderPassResult::Failed("VisBufferRaster: RecordRasterDraws failed");
-                }
+
+        if (m_Owner->m_HasEligibleDraws && m_Owner->m_ActiveCullMask != 0u) {
+            if (!m_Owner->m_UseMeshShaderForFrame && !fs.GeometryArena->BindVertexAndIndexBuffers(cmd)) {
+                m_Recorder.EndRendering();
+                return RenderPassResult::Failed("VisBufferRaster: GeometryArena bind failed");
             }
-            if (fs.DrawCallCount) *fs.DrawCallCount += static_cast<uint32_t>(m_Owner->m_PreparedRasterItems.size());
-            if (fs.RenderedEntityCount) *fs.RenderedEntityCount += static_cast<uint32_t>(m_Owner->m_PreparedRasterItems.size());
+            for (uint32_t c = 0u; c < 3u; ++c) {
+                if ((m_Owner->m_ActiveCullMask & (1u << c)) == 0u || !m_Owner->m_Cullers[c].IsPrepared()) continue;
+                const CullMode cullMode = CullModeForBucketIndex(c);
+                if (m_Owner->m_UseMeshShaderForFrame) {
+                    const auto* argBuf = m_Owner->m_Cullers[c].GetActivePhase1MeshTaskArgBuffer();
+                    if (!argBuf || !m_Owner->m_Pass.RecordMeshShaderIndirect(
+                            cmd, b.DepthFormat, *argBuf, 0ull, b.Width, b.Height, cullMode, fs.ReverseWinding, true, c)) {
+                        m_Recorder.EndRendering();
+                        return RenderPassResult::Failed("VisBufferRaster: RecordMeshShaderIndirect (Phase 1) failed");
+                    }
+                } else {
+                    if (!m_Owner->m_Pass.RecordIndirectRaster(
+                            cmd, b.DepthFormat, m_Owner->m_Cullers[c].GetPhase1Batch(),
+                            m_Owner->m_Cullers[c].GetActiveSlot(), b.Width, b.Height, cullMode, fs.ReverseWinding)) {
+                        m_Recorder.EndRendering();
+                        return RenderPassResult::Failed("VisBufferRaster: RecordIndirectRaster (Phase 1) failed");
+                    }
+                }
+                if (fs.DrawCallCount) *fs.DrawCallCount += 1u;
+            }
+            if (fs.RenderedEntityCount) *fs.RenderedEntityCount += m_Owner->m_PreparedEligibleCount;
         }
         m_Recorder.EndRendering();
         return {};
@@ -573,6 +948,338 @@ namespace Axle::Passes {
 
     void VisibilityBufferScenePass::RasterStagePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
         m_Recorder.EndRendering();
+        m_Recorder.Reset();
+    }
+
+    // -------------------------------------------------------------------------
+    // HiZMaxStagePass ("VisBufferHiZMax")
+    // -------------------------------------------------------------------------
+    RenderPassResult VisibilityBufferScenePass::HiZMaxStagePass::Configure(const RenderPassContext&) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled) {
+            return { RenderPassStatus::Disabled, "VisBufferHiZMax: disabled" };
+        }
+        if (m_Owner->m_DeclaredCullMask == 0u || m_Owner->m_Binding->CurrentHiZResources.empty()) {
+            return { RenderPassStatus::Disabled, "VisBufferHiZMax: no cluster candidates" };
+        }
+        return {};
+    }
+
+    void VisibilityBufferScenePass::HiZMaxStagePass::Declare(RenderGraph& graph) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled ||
+            m_Owner->m_DeclaredCullMask == 0u || m_Owner->m_Binding->CurrentHiZResources.empty()) {
+            return;
+        }
+        const auto& b = *m_Owner->m_Binding;
+        m_Owner->m_Cullers[m_Owner->m_HiZBuilderIdx].DeclareCurrentMaxHiZPasses(
+            graph, b.SceneDepth, b.CurrentHiZResources, "VisHiZMax");
+    }
+
+    RenderPassResult VisibilityBufferScenePass::HiZMaxStagePass::Prepare(const RenderPassContext& context) {
+        m_Recorder.Reset(&context);
+        return {};
+    }
+
+    RenderPassResult VisibilityBufferScenePass::HiZMaxStagePass::Record(const RenderPassContext& context) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_ActiveViewRes ||
+            !m_Owner->m_Binding->DepthTextureWrapper || !context.Commands || !context.Graph) {
+            return RenderPassResult::Failed("VisBufferHiZMax: missing record inputs");
+        }
+        auto& b = *m_Owner->m_Binding;
+        auto& viewRes = *m_Owner->m_ActiveViewRes;
+        uint32_t localDispatch = 0u;
+        uint32_t& dispRef = b.FrameState ? b.FrameState->DispatchCount : localDispatch;
+        if (!m_Owner->m_Cullers[m_Owner->m_HiZBuilderIdx].RecordCurrentMaxHiZ(
+                *context.Commands, *context.Graph, b.DepthTextureWrapper,
+                viewRes.OcclusionHiZ, dispRef, "VisHiZMax")) {
+            return RenderPassResult::Failed("VisBufferHiZMax: RecordCurrentMaxHiZ failed");
+        }
+        m_Owner->m_LastUsedTwoPhaseHiZ = m_Owner->m_HasEligibleDraws;
+        return {};
+    }
+
+    void VisibilityBufferScenePass::HiZMaxStagePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
+        m_Recorder.Reset();
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase2RetestStagePass ("VisBufferPhase2Retest")
+    // -------------------------------------------------------------------------
+    RenderPassResult VisibilityBufferScenePass::Phase2RetestStagePass::Configure(const RenderPassContext&) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled) {
+            return { RenderPassStatus::Disabled, "VisBufferPhase2Retest: disabled" };
+        }
+        if (m_Owner->m_DeclaredCullMask == 0u || m_Owner->m_Binding->CurrentHiZResources.empty() ||
+            m_Owner->m_Binding->FailOpenHiZResource == UINT32_MAX) {
+            return { RenderPassStatus::Disabled, "VisBufferPhase2Retest: no cluster candidates" };
+        }
+        return {};
+    }
+
+    void VisibilityBufferScenePass::Phase2RetestStagePass::Declare(RenderGraph& graph) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled || m_Owner->m_DeclaredCullMask == 0u) {
+            return;
+        }
+        const auto& b = *m_Owner->m_Binding;
+        for (uint32_t c = 0u; c < 3u; ++c) {
+            if ((m_Owner->m_DeclaredCullMask & (1u << c)) == 0u) continue;
+            const std::string passName = "VisBufferPhase2Retest_" + std::to_string(c);
+            m_Owner->m_Cullers[c].DeclarePhase2RetestTextures(
+                graph, passName, b.CurrentHiZResources, b.FailOpenHiZResource);
+        }
+    }
+
+    RenderPassResult VisibilityBufferScenePass::Phase2RetestStagePass::Prepare(const RenderPassContext& context) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled) {
+            return RenderPassResult::Failed("VisBufferPhase2Retest: missing binding");
+        }
+        m_Recorder.Reset(&context);
+        for (uint32_t c = 0u; c < 3u; ++c) {
+            if ((m_Owner->m_DeclaredCullMask & (1u << c)) == 0u) continue;
+            if ((m_Owner->m_ActiveCullMask & (1u << c)) == 0u || !m_Owner->m_Cullers[c].IsPrepared()) continue;
+            const std::string passName = "VisBufferPhase2Retest_" + std::to_string(c);
+            if (!m_Owner->m_Cullers[c].DeclarePhase2RetestReads(*context.Graph, passName)) {
+                return RenderPassResult::Failed("VisBufferPhase2Retest: DeclarePhase2RetestReads failed");
+            }
+        }
+        return {};
+    }
+
+    RenderPassResult VisibilityBufferScenePass::Phase2RetestStagePass::Record(const RenderPassContext& context) {
+        if (!m_Owner->m_Binding.has_value() || !context.Commands || !context.Graph) {
+            return RenderPassResult::Failed("VisBufferPhase2Retest: missing record inputs");
+        }
+        m_Recorder.SetContext(&context);
+        for (uint32_t c = 0u; c < 3u; ++c) {
+            if ((m_Owner->m_DeclaredCullMask & (1u << c)) == 0u) continue;
+            const std::string passName = "VisBufferPhase2Retest_" + std::to_string(c);
+            if (!context.Graph->BeginPass(passName, *context.Commands)) {
+                return RenderPassResult::Failed("VisBufferPhase2Retest: BeginPass failed: " + context.Graph->GetError());
+            }
+            if ((m_Owner->m_ActiveCullMask & (1u << c)) == 0u || !m_Owner->m_Cullers[c].IsPrepared()) continue;
+            if (!m_Owner->m_Cullers[c].RecordPhase2Retest(*context.Commands)) {
+                return RenderPassResult::Failed("VisBufferPhase2Retest: RecordPhase2Retest failed");
+            }
+            if (m_Owner->m_Binding->FrameState) {
+                m_Owner->m_Binding->FrameState->DispatchCount += 4u;
+            }
+        }
+        return {};
+    }
+
+    void VisibilityBufferScenePass::Phase2RetestStagePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
+        m_Recorder.Reset();
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase2RasterStagePass ("VisBufferPhase2Raster")
+    // -------------------------------------------------------------------------
+    RenderPassResult VisibilityBufferScenePass::Phase2RasterStagePass::Configure(const RenderPassContext&) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled) {
+            return { RenderPassStatus::Disabled, "VisBufferPhase2Raster: disabled" };
+        }
+        if (m_Owner->m_DeclaredCullMask == 0u) {
+            return { RenderPassStatus::Disabled, "VisBufferPhase2Raster: no cluster candidates" };
+        }
+        if (!m_Owner->IsValid() || !m_Owner->m_ActiveViewRes || !m_Owner->m_Binding->FrameState) {
+            return RenderPassResult::Failed("VisBufferPhase2Raster: invalid pass or view resources");
+        }
+        return {};
+    }
+
+    void VisibilityBufferScenePass::Phase2RasterStagePass::Declare(RenderGraph& graph) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled ||
+            !m_Owner->m_ActiveViewRes || m_Owner->m_DeclaredCullMask == 0u) {
+            return;
+        }
+        const auto& b = *m_Owner->m_Binding;
+        graph.AddPass(GetName(), {
+            { b.VisBufferTarget, RHIResourceLayout::ColorAttachment, RenderGraph::Access::Write, RenderGraph::Load::Load },
+            { b.SceneDepth, RHIResourceLayout::DepthStencilWrite, RenderGraph::Access::Write, RenderGraph::Load::Load }
+        });
+    }
+
+    RenderPassResult VisibilityBufferScenePass::Phase2RasterStagePass::Prepare(const RenderPassContext& context) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled || !m_Owner->m_ActiveViewRes || !m_Owner->m_FramePrepared) {
+            return RenderPassResult::Failed("VisBufferPhase2Raster: frame not prepared");
+        }
+        m_Recorder.Reset(&context);
+        const auto& fs = *m_Owner->m_Binding->FrameState;
+        if (!m_Owner->m_HasEligibleDraws || m_Owner->m_ActiveCullMask == 0u) {
+            return {};
+        }
+
+        for (uint32_t c = 0u; c < 3u; ++c) {
+            if ((m_Owner->m_ActiveCullMask & (1u << c)) == 0u || !m_Owner->m_Cullers[c].IsPrepared()) continue;
+            if (m_Owner->m_UseMeshShaderForFrame) {
+                if (!m_Owner->m_Pass.DeclareMeshRasterReads(
+                        *context.Graph, GetName(), *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer,
+                        m_Owner->m_DAGSelector.GetSelectedClustersBuffer(),
+                        m_Owner->m_Cullers[c].GetActivePhase2MeshTaskArgBuffer(),
+                        m_Owner->m_Cullers[c].GetActivePhase2LookupBuffer())) {
+                    return RenderPassResult::Failed("VisBufferPhase2Raster: Phase 2 mesh read declaration failed");
+                }
+            } else {
+                if (!m_Owner->m_Pass.DeclareIndirectRasterReads(
+                        *context.Graph, GetName(), *fs.GeometryArena->GetBuffer(), *fs.InstanceSlice.Buffer,
+                        *m_Owner->m_DAGSelector.GetVisDrawRecordsBuffer(),
+                        m_Owner->m_Cullers[c].GetPhase2Batch(), m_Owner->m_Cullers[c].GetActiveSlot())) {
+                    return RenderPassResult::Failed("VisBufferPhase2Raster: Phase 2 indirect read declaration failed");
+                }
+            }
+        }
+        return {};
+    }
+
+    RenderPassResult VisibilityBufferScenePass::Phase2RasterStagePass::Record(const RenderPassContext& context) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_ActiveViewRes || !context.Commands) {
+            return RenderPassResult::Failed("VisBufferPhase2Raster: missing record inputs");
+        }
+        m_Recorder.SetContext(&context);
+        if (!m_Recorder.BeginPass(GetName())) {
+            return RenderPassResult::Failed("VisBufferPhase2Raster: BeginPass failed");
+        }
+        const auto& b = *m_Owner->m_Binding;
+        const auto& fs = *b.FrameState;
+        auto& viewRes = *m_Owner->m_ActiveViewRes;
+        auto& cmd = *context.Commands;
+
+        nri::AttachmentDesc vc{};
+        vc.descriptor = viewRes.VisBuffer.GetRTV();
+        vc.loadOp = nri::LoadOp::LOAD;
+        vc.storeOp = nri::StoreOp::STORE;
+
+        nri::AttachmentDesc vd{};
+        vd.descriptor = b.SceneDepthDSV;
+        vd.loadOp = nri::LoadOp::LOAD;
+        vd.storeOp = nri::StoreOp::STORE;
+
+        nri::RenderingDesc rd{};
+        rd.colors = &vc;
+        rd.colorNum = 1u;
+        rd.depth = vd;
+        m_Recorder.BeginRendering(rd);
+
+        if (m_Owner->m_HasEligibleDraws && m_Owner->m_ActiveCullMask != 0u) {
+            if (!m_Owner->m_UseMeshShaderForFrame && !fs.GeometryArena->BindVertexAndIndexBuffers(cmd)) {
+                m_Recorder.EndRendering();
+                return RenderPassResult::Failed("VisBufferPhase2Raster: GeometryArena bind failed");
+            }
+            for (uint32_t c = 0u; c < 3u; ++c) {
+                if ((m_Owner->m_ActiveCullMask & (1u << c)) == 0u || !m_Owner->m_Cullers[c].IsPrepared()) continue;
+                const CullMode cullMode = CullModeForBucketIndex(c);
+                if (m_Owner->m_UseMeshShaderForFrame) {
+                    const auto* argBuf = m_Owner->m_Cullers[c].GetActivePhase2MeshTaskArgBuffer();
+                    if (!argBuf || !m_Owner->m_Pass.RecordMeshShaderIndirect(
+                            cmd, b.DepthFormat, *argBuf, 0ull, b.Width, b.Height, cullMode, fs.ReverseWinding, true, 3u + c)) {
+                        m_Recorder.EndRendering();
+                        return RenderPassResult::Failed("VisBufferPhase2Raster: RecordMeshShaderIndirect (Phase 2) failed");
+                    }
+                } else {
+                    if (!m_Owner->m_Pass.RecordIndirectRaster(
+                            cmd, b.DepthFormat, m_Owner->m_Cullers[c].GetPhase2Batch(),
+                            m_Owner->m_Cullers[c].GetActiveSlot(), b.Width, b.Height, cullMode, fs.ReverseWinding)) {
+                        m_Recorder.EndRendering();
+                        return RenderPassResult::Failed("VisBufferPhase2Raster: RecordIndirectRaster (Phase 2) failed");
+                    }
+                }
+                if (fs.DrawCallCount) *fs.DrawCallCount += 1u;
+            }
+        }
+        m_Recorder.EndRendering();
+        return {};
+    }
+
+    void VisibilityBufferScenePass::Phase2RasterStagePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
+        m_Recorder.EndRendering();
+        m_Recorder.Reset();
+    }
+
+    // -------------------------------------------------------------------------
+    // BinClassifyStagePass ("VisBinClassify")
+    // -------------------------------------------------------------------------
+    RenderPassResult VisibilityBufferScenePass::BinClassifyStagePass::Configure(const RenderPassContext&) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled) {
+            return { RenderPassStatus::Disabled, "VisBinClassify: disabled" };
+        }
+        if (!m_Owner->m_Pass.EnsureBinnedResolveReady()) {
+            return { RenderPassStatus::Disabled, "VisBinClassify: binned resolve unavailable" };
+        }
+        if (!m_Owner->IsValid() || !m_Owner->m_ActiveViewRes || !m_Owner->m_Binding->FrameState ||
+            !m_Owner->m_Binding->DepthTextureWrapper) {
+            return RenderPassResult::Failed("VisBinClassify: missing view resources or depth SRV wrapper");
+        }
+        return {};
+    }
+
+    void VisibilityBufferScenePass::BinClassifyStagePass::Declare(RenderGraph& graph) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled || !m_Owner->m_ActiveViewRes ||
+            !m_Owner->m_Pass.HasBinnedResolvePipelines()) {
+            return;
+        }
+        const auto& b = *m_Owner->m_Binding;
+        const auto hdrRes = b.ResolveInPlace ? b.ForwardOutColor : b.ScratchResolveColor;
+        const auto hdrAccess = b.ResolveInPlace ? RenderGraph::Access::ReadWrite : RenderGraph::Access::Write;
+        graph.AddPass(GetName(), {
+            { b.VisBufferTarget, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None },
+            { hdrRes, RHIResourceLayout::ShaderResourceStorage, hdrAccess, RenderGraph::Load::None },
+            { b.ReceiverNormal, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None },
+            { b.ReceiverMaterial, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None },
+            { b.ReceiverMotionValidity, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None },
+            { b.CurrCorrespondence, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None }
+        });
+    }
+
+    RenderPassResult VisibilityBufferScenePass::BinClassifyStagePass::Prepare(const RenderPassContext& context) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled || !m_Owner->m_ActiveViewRes || !m_Owner->m_FramePrepared) {
+            return RenderPassResult::Failed("VisBinClassify: frame not prepared");
+        }
+        m_Recorder.Reset(&context);
+        if (!m_Owner->m_Pass.HasBinnedResolvePipelines()) {
+            m_Owner->m_BinnedResolveActive = false;
+            return {};
+        }
+        auto& b = *m_Owner->m_Binding;
+        auto& fs = *b.FrameState;
+        m_Owner->m_PreparedResolveInputs = m_Owner->BuildResolveInputs(*context.Camera);
+
+        constexpr uint32_t kDefaultBinModeFlags =
+            kVisResolveBinFlagEnableWave |
+            kVisResolveBinFlagBinnedDispatch |
+            kVisResolveBinFlagRecordWaveStats;
+        if (!m_Owner->m_Pass.PrepareBinnedResolve(m_Owner->m_PreparedResolveInputs, 0u, 0u, kDefaultBinModeFlags)) {
+            return RenderPassResult::Failed("VisBinClassify: PrepareBinnedResolve failed: " + m_Owner->m_Pass.GetBinnedDiagnostic());
+        }
+        if (!m_Owner->m_Pass.DeclareBinnedResolveReads(*context.Graph, GetName(), "VisBufferResolve", m_Owner->m_PreparedResolveInputs)) {
+            return RenderPassResult::Failed("VisBinClassify: DeclareBinnedResolveReads failed");
+        }
+        if (fs.ClusterCuller && !fs.ClusterCuller->DeclareConsumerReads(*context.Graph, "VisBufferResolve", fs.UseClusteredLighting)) {
+            return RenderPassResult::Failed("VisBinClassify: DeclareConsumerReads on ClusterLightCuller failed");
+        }
+        m_Owner->m_BinnedResolveActive = true;
+        return {};
+    }
+
+    RenderPassResult VisibilityBufferScenePass::BinClassifyStagePass::Record(const RenderPassContext& context) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_ActiveViewRes || !context.Commands) {
+            return RenderPassResult::Failed("VisBinClassify: missing record inputs");
+        }
+        if (!m_Owner->m_BinnedResolveActive) {
+            return {};
+        }
+        m_Recorder.SetContext(&context);
+        if (!m_Recorder.BeginPass(GetName())) {
+            return RenderPassResult::Failed("VisBinClassify: BeginPass failed");
+        }
+        if (!m_Owner->m_Pass.RecordBinClassify(*context.Commands, m_Owner->m_PreparedResolveInputs, RHIBindlessRegistry::Get())) {
+            return RenderPassResult::Failed("VisBinClassify: RecordBinClassify failed: " + m_Owner->m_Pass.GetBinnedDiagnostic());
+        }
+        if (m_Owner->m_Binding->FrameState) {
+            m_Owner->m_Binding->FrameState->DispatchCount += 4u;
+        }
+        return {};
+    }
+
+    void VisibilityBufferScenePass::BinClassifyStagePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
         m_Recorder.Reset();
     }
 
@@ -594,16 +1301,18 @@ namespace Axle::Passes {
         if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled || !m_Owner->m_ActiveViewRes) return;
         const auto& b = *m_Owner->m_Binding;
         const auto& viewRes = *m_Owner->m_ActiveViewRes;
-        const auto hdrAccess = b.ResolveInPlace ? RenderGraph::Access::ReadWrite : RenderGraph::Access::Write;
+        const bool preserveBin = m_Owner->m_Pass.HasBinnedResolvePipelines();
+        const auto hdrAccess = (b.ResolveInPlace || preserveBin) ? RenderGraph::Access::ReadWrite : RenderGraph::Access::Write;
+        const auto recAccess = preserveBin ? RenderGraph::Access::ReadWrite : RenderGraph::Access::Write;
         const auto hdrRes = b.ResolveInPlace ? b.ForwardOutColor : b.ScratchResolveColor;
         std::vector<RenderGraph::Use> uses = {
             { b.VisBufferTarget, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None },
             { b.SceneDepth, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None },
             { hdrRes, RHIResourceLayout::ShaderResourceStorage, hdrAccess, RenderGraph::Load::None },
-            { b.ReceiverNormal, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None },
-            { b.ReceiverMaterial, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None },
-            { b.ReceiverMotionValidity, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None },
-            { b.CurrCorrespondence, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None }
+            { b.ReceiverNormal, RHIResourceLayout::ShaderResourceStorage, recAccess, RenderGraph::Load::None },
+            { b.ReceiverMaterial, RHIResourceLayout::ShaderResourceStorage, recAccess, RenderGraph::Load::None },
+            { b.ReceiverMotionValidity, RHIResourceLayout::ShaderResourceStorage, recAccess, RenderGraph::Load::None },
+            { b.CurrCorrespondence, RHIResourceLayout::ShaderResourceStorage, recAccess, RenderGraph::Load::None }
         };
         if (viewRes.HasPrevCorrespondence) {
             uses.push_back({ b.PrevCorrespondence, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None });
@@ -616,69 +1325,14 @@ namespace Axle::Passes {
             return RenderPassResult::Failed("VisBufferResolve: frame not prepared");
         }
         m_Recorder.Reset(&context);
-        auto& b = *m_Owner->m_Binding;
-        auto& fs = *b.FrameState;
-        auto& viewRes = *m_Owner->m_ActiveViewRes;
-
-        const uint32_t currSlot = viewRes.CorrespondenceSlot & 1u;
-        const uint32_t prevSlot = currSlot ^ 1u;
-        const glm::mat4 prevVP = viewRes.HasPrevViewProj ? viewRes.PrevViewProj : b.ViewProjectionZO;
-        const uint32_t routeTag = static_cast<uint32_t>(b.EffectiveRoute->GeometryRoute) + 1u;
-        uint32_t resolveFlags = kVisResolveFlagDepthOwnerCheck | kVisResolveFlagWriteReceiverOutputs;
-        if (viewRes.HasPrevCorrespondence) {
-            resolveFlags |= kVisResolveFlagHasPrevCorrespondence;
-        }
-        if (!b.ResolveInPlace) {
-            resolveFlags |= kVisResolveFlagWriteScratchAlphaMask;
+        if (m_Owner->m_BinnedResolveActive) {
+            // DeclareBinnedResolveReads & ClusterLightCuller reads already registered by BinClassifyStagePass.
+            return {};
         }
 
-        VisResolveDispatchInputs in{};
-        in.ResolveConstants.ViewProjection = b.ViewProjectionZO;
-        in.ResolveConstants.PrevViewProjection = prevVP;
-        in.ResolveConstants.Projection = context.Camera->GetProjectionMatrixZO();
-        in.ResolveConstants.CameraPosAndHDR = glm::vec4(context.Camera->GetPosition(), b.LinearHDROutput ? 1.0f : 0.0f);
-        in.ResolveConstants.ViewportParams = {
-            static_cast<float>(b.Width),
-            static_cast<float>(b.Height),
-            1.0f / static_cast<float>(std::max(1u, b.Width)),
-            1.0f / static_cast<float>(std::max(1u, b.Height))
-        };
-        in.ResolveConstants.ConfigParams = {
-            static_cast<uint32_t>(m_Owner->m_PreparedRecords.size()),
-            resolveFlags,
-            m_Owner->m_FrameSeed++,
-            routeTag
-        };
-        in.VisBuffer = &viewRes.VisBuffer;
-        in.SceneDepth = b.DepthTextureWrapper;
-        in.PrevCorrespondence = viewRes.HasPrevCorrespondence ? &viewRes.Correspondence[prevSlot] : nullptr;
-        in.GeometryArena = fs.GeometryArena->GetBuffer();
-        in.Instances = fs.InstanceSlice.Buffer;
-        in.OutHDRColor = b.ResolveInPlace ? b.ForwardOutTextureWrapper : &viewRes.ResolveColor;
-        in.OutReceiverNormal = &viewRes.ReceiverNormal;
-        in.OutReceiverMaterial = &viewRes.ReceiverMaterial;
-        in.OutReceiverMotionValidity = &viewRes.ReceiverMotionValidity;
-        in.OutCorrespondenceID = &viewRes.Correspondence[currSlot];
-
-        in.SceneCBV = fs.ForwardPass->GetSceneConstantBuffer().GetCBV();
-        in.MultiLightCBV = fs.ForwardPass->GetLightBuffer().GetCBV();
-        in.CascadeReceiverCBV = fs.ShadowsPass->GetCascadedShadows().GetConstantsCBV();
-        in.LocalShadowCBV = fs.ShadowsPass->GetLocalShadows().GetConstantsCBV();
-        in.ReflectionProbeCBV = fs.EnvCoordinator->GetReflectionProbeBuffer().GetCBV();
-        in.DDGICBV = fs.ActiveForwardDDGICBV;
-        in.IrradianceSRV = fs.EnvCoordinator->ActiveIrradiance() ? fs.EnvCoordinator->ActiveIrradiance()->GetSRV() : nullptr;
-        in.PrefilterSRV = fs.EnvCoordinator->ActivePrefilter() ? fs.EnvCoordinator->ActivePrefilter()->GetSRV() : nullptr;
-        in.BRDFLUTSRV = fs.EnvCoordinator->ActiveBRDF() ? fs.EnvCoordinator->ActiveBRDF()->GetSRV() : nullptr;
-        in.CascadeDepthSRV = fs.ShadowsPass->GetCascadedShadows().GetSRV();
-        in.LocalShadowDepthSRV = fs.ShadowsPass->GetLocalShadows().GetSRV();
-        in.ClusterHeaderSRV = fs.ClusterHeaderSRV;
-        in.ClusterGridSRV = fs.ClusterGridSRV;
-        in.ClusterIndicesSRV = fs.ClusterIndicesSRV;
-        in.ClusteredLightsSRV = fs.ClusterLightsSRV;
-        in.AreaLightLTCSRV = fs.ForwardPass->GetAreaLightLTC().IsValid() ? fs.ForwardPass->GetAreaLightLTC().GetSRV() : nullptr;
-
-        m_Owner->m_PreparedResolveInputs = in;
-        if (!m_Owner->m_Pass.DeclareResolveReads(*context.Graph, GetName(), in)) {
+        auto& fs = *m_Owner->m_Binding->FrameState;
+        m_Owner->m_PreparedResolveInputs = m_Owner->BuildResolveInputs(*context.Camera);
+        if (!m_Owner->m_Pass.DeclareResolveReads(*context.Graph, GetName(), m_Owner->m_PreparedResolveInputs)) {
             return RenderPassResult::Failed("VisBufferResolve: DeclareResolveReads failed");
         }
         if (fs.ClusterCuller && !fs.ClusterCuller->DeclareConsumerReads(*context.Graph, GetName(), fs.UseClusteredLighting)) {
@@ -697,12 +1351,25 @@ namespace Axle::Passes {
         }
         auto& b = *m_Owner->m_Binding;
         auto& viewRes = *m_Owner->m_ActiveViewRes;
-        if (!m_Owner->m_Pass.RecordResolve(*context.Commands, m_Owner->m_PreparedResolveInputs, RHIBindlessRegistry::Get())) {
-            return RenderPassResult::Failed("VisBufferResolve: RecordResolve failed: " + m_Owner->m_Pass.GetDiagnostic());
+
+        if (m_Owner->m_BinnedResolveActive) {
+            if (!m_Owner->m_Pass.RecordBinnedResolveDispatch(*context.Commands, m_Owner->m_PreparedResolveInputs, RHIBindlessRegistry::Get())) {
+                return RenderPassResult::Failed("VisBufferResolve: RecordBinnedResolveDispatch failed: " + m_Owner->m_Pass.GetBinnedDiagnostic());
+            }
+            if (b.FrameState) {
+                b.FrameState->DispatchCount += kVisBinTotalDispatchSlots;
+            }
+            m_Owner->m_LastUsedBinnedResolve = true;
+        } else {
+            if (!m_Owner->m_Pass.RecordResolve(*context.Commands, m_Owner->m_PreparedResolveInputs, RHIBindlessRegistry::Get())) {
+                return RenderPassResult::Failed("VisBufferResolve: RecordResolve failed: " + m_Owner->m_Pass.GetDiagnostic());
+            }
+            if (b.FrameState) {
+                b.FrameState->DispatchCount += 1u;
+            }
+            m_Owner->m_LastUsedBinnedResolve = false;
         }
-        if (b.FrameState) {
-            b.FrameState->DispatchCount += 1u;
-        }
+
         const uint32_t currSlot = viewRes.CorrespondenceSlot & 1u;
         m_Owner->m_LastVisBufferTex = &viewRes.VisBuffer;
         m_Owner->m_LastRecNormalTex = &viewRes.ReceiverNormal;
@@ -715,6 +1382,9 @@ namespace Axle::Passes {
         viewRes.HasPrevCorrespondence = true;
         viewRes.CorrespondenceSlot = currSlot ^ 1u;
         viewRes.ActiveRouteEpoch += 1u;
+        if (m_Owner->m_DeclaredCullMask != 0u && m_Owner->m_HasEligibleDraws) {
+            viewRes.OcclusionHiZ.PromoteCurrentToHistory(b.ViewProjectionZO, b.ViewKey, viewRes.HiZTargetGeneration);
+        }
         return {};
     }
 
@@ -803,6 +1473,14 @@ namespace Axle::Passes {
 
     void VisibilityBufferScenePass::StampCompletion(RHICompletionToken token) {
         m_Pass.StampCompletion(token);
+        if (m_DAGSelector.IsPrepared()) {
+            m_DAGSelector.StampCompletion(token);
+        }
+        for (auto& culler : m_Cullers) {
+            if (culler.IsPrepared()) {
+                culler.StampCompletion(token);
+            }
+        }
         if (m_CompositeRing.IsValid()) {
             m_CompositeRing.StampActiveCompletion(token);
         }
@@ -815,7 +1493,11 @@ namespace Axle::Passes {
         m_FrameMaterialHandles.clear();
         m_Binding.reset();
         m_FramePrepared = false;
+        m_HasEligibleDraws = false;
+        m_BinnedResolveActive = false;
+        m_DeclaredCullMask = 0u;
+        m_ActiveCullMask = 0u;
+        m_PreparedEligibleCount = 0u;
     }
 
 } // namespace Axle::Passes
-

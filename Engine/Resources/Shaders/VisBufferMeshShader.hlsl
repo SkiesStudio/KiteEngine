@@ -22,11 +22,13 @@ cbuffer VisRasterCameraConstants : register(b1, space0) {
     float4   u_CameraPos;
 };
 
-StructuredBuffer<GPUInstanceData>      g_Instances        : register(t0, space8);
-StructuredBuffer<GPUSelectedCluster>   g_SelectedClusters : register(t1, space8);
-ByteAddressBuffer                      g_GeometryArena    : register(t2, space8);
-StructuredBuffer<DrawMeshTasksCommand> g_MeshTaskArg      : register(t3, space8);
+StructuredBuffer<GPUInstanceData>      g_Instances             : register(t0, space8);
+StructuredBuffer<GPUSelectedCluster>   g_SelectedClusters      : register(t1, space8);
+ByteAddressBuffer                      g_GeometryArena         : register(t2, space8);
+StructuredBuffer<DrawMeshTasksCommand> g_MeshTaskArg           : register(t3, space8);
+StructuredBuffer<uint>                 g_VisibleClusterIndices : register(t4, space8);
 
+#define AXLE_VIS_MESH_MODE_INDIRECT_LIST 0x80000000u
 #define AXLE_MESH_CLUSTERS_PER_TASK 32u
 #define AXLE_MESH_CHUNK_TRIS        64u
 #define AXLE_MESH_CHUNK_VERTS       192u
@@ -36,6 +38,7 @@ struct MeshTaskPayload {
     uint ClusterCount;
     uint ChunkPrefix[AXLE_MESH_CLUSTERS_PER_TASK];
     uint ChunkTotal[AXLE_MESH_CLUSTERS_PER_TASK];
+    uint OrigClusterIdx[AXLE_MESH_CLUSTERS_PER_TASK];
 };
 
 groupshared MeshTaskPayload s_Payload;
@@ -43,8 +46,9 @@ groupshared uint gs_LaneChunks[AXLE_MESH_CLUSTERS_PER_TASK];
 
 [numthreads(AXLE_MESH_CLUSTERS_PER_TASK, 1, 1)]
 void TSMain(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
-    uint baseOffset = (u_VisRasterPush.ModeFlags > 0u) ? u_VisRasterPush.DrawRecordIndex : 0u;
-    uint totalEnd = (u_VisRasterPush.ModeFlags > 0u)
+    bool useIndirectList = (u_VisRasterPush.ModeFlags & AXLE_VIS_MESH_MODE_INDIRECT_LIST) != 0u;
+    uint baseOffset = (!useIndirectList && u_VisRasterPush.ModeFlags > 0u) ? u_VisRasterPush.DrawRecordIndex : 0u;
+    uint totalEnd = (!useIndirectList && u_VisRasterPush.ModeFlags > 0u)
         ? (baseOffset + u_VisRasterPush.ModeFlags)
         : g_MeshTaskArg[0].SelectedClusterCount;
 
@@ -54,12 +58,15 @@ void TSMain(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
         : 0u;
 
     uint chunks = 0u;
+    uint origIdx = 0u;
     if (gtid < validCount) {
-        GPUSelectedCluster sc = g_SelectedClusters[baseCluster + gtid];
+        origIdx = useIndirectList ? g_VisibleClusterIndices[baseCluster + gtid] : (baseCluster + gtid);
+        GPUSelectedCluster sc = g_SelectedClusters[origIdx];
         uint triCount = sc.IndexCount / 3u;
         chunks = (triCount + (AXLE_MESH_CHUNK_TRIS - 1u)) / AXLE_MESH_CHUNK_TRIS;
     }
     gs_LaneChunks[gtid] = chunks;
+    s_Payload.OrigClusterIdx[gtid] = origIdx;
     GroupMemoryBarrierWithGroupSync();
 
     if (gtid == 0u) {
@@ -113,7 +120,7 @@ void MSMain(
     GPUSelectedCluster sc = (GPUSelectedCluster)0;
 
     if (localSlot < p.ClusterCount) {
-        selectedIdx = p.BaseSelectedIdx + localSlot;
+        selectedIdx = p.OrigClusterIdx[localSlot];
         sc = g_SelectedClusters[selectedIdx];
         uint totalTris = sc.IndexCount / 3u;
         uint localChunk = gid.x - p.ChunkPrefix[localSlot];

@@ -85,6 +85,9 @@ bool TryReserveGlobalSlots(uint count, out uint outBase) {
 
 uint SelectDiscreteLODLane0(GPUInstanceData inst) {
     uint lodCount = clamp(inst.MaterialAndFlags.y & 0xFFu, 1u, 4u);
+    if ((gs_Input.Reserved0 & 0x80000000u) != 0u) {
+        return min(gs_Input.Reserved0 & 0xFFu, lodCount - 1u);
+    }
     if ((inst.MaterialAndFlags.z & AXLE_GPU_INSTANCE_FLAG_FORCE_LOD0) != 0u || lodCount <= 1u) {
         return 0u;
     }

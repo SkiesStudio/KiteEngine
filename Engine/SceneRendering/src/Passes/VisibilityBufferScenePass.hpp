@@ -4,6 +4,8 @@
 #include "SceneDrawListBuilder.hpp"
 #include "SceneFrameState.hpp"
 #include <Axle/GeometryVisibilityPolicy.hpp>
+#include <Axle/GPUClusterCuller.hpp>
+#include <Axle/GPUClusterDAGSelector.hpp>
 #include <Axle/RenderGraph.hpp>
 #include <Axle/RenderPass.hpp>
 #include <Axle/VisibilityBufferData.hpp>
@@ -31,6 +33,8 @@ namespace Axle::Passes {
         RHI::RHITexture ReceiverMaterial;
         RHI::RHITexture ReceiverMotionValidity;
         std::array<RHI::RHITexture, 2> Correspondence;
+        ConservativeHiZPyramid OcclusionHiZ;
+        uint64_t HiZTargetGeneration = 1ull;
         uint32_t Width = 0u;
         uint32_t Height = 0u;
         uint64_t DeviceEpoch = 0ull;
@@ -45,7 +49,8 @@ namespace Axle::Passes {
                    VisBuffer.IsValid() && ResolveColor.IsValid() &&
                    ReceiverNormal.IsValid() && ReceiverMaterial.IsValid() &&
                    ReceiverMotionValidity.IsValid() &&
-                   Correspondence[0].IsValid() && Correspondence[1].IsValid();
+                   Correspondence[0].IsValid() && Correspondence[1].IsValid() &&
+                   OcclusionHiZ.IsValid();
         }
     };
 
@@ -63,6 +68,10 @@ namespace Axle::Passes {
         RenderGraph::Resource ReceiverMotionValidity{};
         RenderGraph::Resource CurrCorrespondence{};
         RenderGraph::Resource PrevCorrespondence{};
+        std::vector<RenderGraph::Resource> HistoryHiZResources;
+        std::vector<RenderGraph::Resource> CurrentHiZResources;
+        RenderGraph::Resource FailOpenHiZResource = UINT32_MAX;
+        uint64_t DepthTargetGeneration = 1ull;
         RHI::RHITexture* DepthTextureWrapper = nullptr;
         nri::Descriptor* SceneDepthDSV = nullptr;
         RHI::RHITexture* ForwardOutTextureWrapper = nullptr;
@@ -85,10 +94,94 @@ namespace Axle::Passes {
      */
     class VisibilityBufferScenePass {
     public:
+        class DAGSelectStagePass final : public IRenderPass {
+        public:
+            explicit DAGSelectStagePass(VisibilityBufferScenePass& owner) : m_Owner(&owner) {}
+            const char* GetName() const override { return "VisBufferDAGSelect"; }
+            RenderPassResult Configure(const RenderPassContext& context) override;
+            void Declare(RenderGraph& graph) override;
+            RenderPassResult Prepare(const RenderPassContext& context) override;
+            RenderPassResult Record(const RenderPassContext& context) override;
+            void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+        private:
+            VisibilityBufferScenePass* m_Owner = nullptr;
+            PassRecorder m_Recorder;
+        };
+
+        class Phase1CullStagePass final : public IRenderPass {
+        public:
+            explicit Phase1CullStagePass(VisibilityBufferScenePass& owner) : m_Owner(&owner) {}
+            const char* GetName() const override { return "VisBufferPhase1Cull"; }
+            RenderPassResult Configure(const RenderPassContext& context) override;
+            void Declare(RenderGraph& graph) override;
+            RenderPassResult Prepare(const RenderPassContext& context) override;
+            RenderPassResult Record(const RenderPassContext& context) override;
+            void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+        private:
+            VisibilityBufferScenePass* m_Owner = nullptr;
+            PassRecorder m_Recorder;
+        };
+
         class RasterStagePass final : public IRenderPass {
         public:
             explicit RasterStagePass(VisibilityBufferScenePass& owner) : m_Owner(&owner) {}
             const char* GetName() const override { return "VisBufferRaster"; }
+            RenderPassResult Configure(const RenderPassContext& context) override;
+            void Declare(RenderGraph& graph) override;
+            RenderPassResult Prepare(const RenderPassContext& context) override;
+            RenderPassResult Record(const RenderPassContext& context) override;
+            void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+        private:
+            VisibilityBufferScenePass* m_Owner = nullptr;
+            PassRecorder m_Recorder;
+        };
+
+        class HiZMaxStagePass final : public IRenderPass {
+        public:
+            explicit HiZMaxStagePass(VisibilityBufferScenePass& owner) : m_Owner(&owner) {}
+            const char* GetName() const override { return "VisBufferHiZMax"; }
+            RenderPassResult Configure(const RenderPassContext& context) override;
+            void Declare(RenderGraph& graph) override;
+            RenderPassResult Prepare(const RenderPassContext& context) override;
+            RenderPassResult Record(const RenderPassContext& context) override;
+            void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+        private:
+            VisibilityBufferScenePass* m_Owner = nullptr;
+            PassRecorder m_Recorder;
+        };
+
+        class Phase2RetestStagePass final : public IRenderPass {
+        public:
+            explicit Phase2RetestStagePass(VisibilityBufferScenePass& owner) : m_Owner(&owner) {}
+            const char* GetName() const override { return "VisBufferPhase2Retest"; }
+            RenderPassResult Configure(const RenderPassContext& context) override;
+            void Declare(RenderGraph& graph) override;
+            RenderPassResult Prepare(const RenderPassContext& context) override;
+            RenderPassResult Record(const RenderPassContext& context) override;
+            void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+        private:
+            VisibilityBufferScenePass* m_Owner = nullptr;
+            PassRecorder m_Recorder;
+        };
+
+        class Phase2RasterStagePass final : public IRenderPass {
+        public:
+            explicit Phase2RasterStagePass(VisibilityBufferScenePass& owner) : m_Owner(&owner) {}
+            const char* GetName() const override { return "VisBufferPhase2Raster"; }
+            RenderPassResult Configure(const RenderPassContext& context) override;
+            void Declare(RenderGraph& graph) override;
+            RenderPassResult Prepare(const RenderPassContext& context) override;
+            RenderPassResult Record(const RenderPassContext& context) override;
+            void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+        private:
+            VisibilityBufferScenePass* m_Owner = nullptr;
+            PassRecorder m_Recorder;
+        };
+
+        class BinClassifyStagePass final : public IRenderPass {
+        public:
+            explicit BinClassifyStagePass(VisibilityBufferScenePass& owner) : m_Owner(&owner) {}
+            const char* GetName() const override { return "VisBinClassify"; }
             RenderPassResult Configure(const RenderPassContext& context) override;
             void Declare(RenderGraph& graph) override;
             RenderPassResult Prepare(const RenderPassContext& context) override;
@@ -143,7 +236,13 @@ namespace Axle::Passes {
         void SetFrameInputs(const VisibilityBufferSceneBinding& binding);
         void ClearFrameInputs();
 
+        DAGSelectStagePass& DAGSelectStage() { return m_DAGSelectStage; }
+        Phase1CullStagePass& Phase1CullStage() { return m_Phase1CullStage; }
         RasterStagePass& RasterStage() { return m_RasterStage; }
+        HiZMaxStagePass& HiZMaxStage() { return m_HiZMaxStage; }
+        Phase2RetestStagePass& Phase2RetestStage() { return m_Phase2RetestStage; }
+        Phase2RasterStagePass& Phase2RasterStage() { return m_Phase2RasterStage; }
+        BinClassifyStagePass& BinClassifyStage() { return m_BinClassifyStage; }
         ResolveStagePass& ResolveStage() { return m_ResolveStage; }
         CompositeStagePass& CompositeStage() { return m_CompositeStage; }
 
@@ -151,6 +250,11 @@ namespace Axle::Passes {
 
         const ReceiverSurfaceStats& GetLastStats() const { return m_LastStats; }
         void SetLastStats(const ReceiverSurfaceStats& stats) { m_LastStats = stats; }
+        bool WasLastBinnedResolveUsed() const { return m_LastUsedBinnedResolve; }
+        bool WasLastTwoPhaseHiZUsed() const { return m_LastUsedTwoPhaseHiZ; }
+        uint32_t GetLastDAGCandidateCount() const { return m_LastDAGInputCount; }
+        uint32_t GetLastActiveCullMask() const { return m_LastActiveCullMask; }
+        const VisibilityBufferPass& GetPass() const { return m_Pass; }
 
         const RHI::RHITexture* GetLastVisBufferTexture() const { return m_LastVisBufferTex; }
         const RHI::RHITexture* GetLastReceiverNormalTexture() const { return m_LastRecNormalTex; }
@@ -159,20 +263,31 @@ namespace Axle::Passes {
         const RHI::RHITexture* GetLastCorrespondenceTexture() const { return m_LastCorrTex; }
 
     private:
+        bool EnsureCullerInitialized(uint32_t cullIdx);
+        VisResolveDispatchInputs BuildResolveInputs(const PerspectiveCamera& camera);
         bool InitCompositeResources();
         nri::Pipeline* GetOrCreateCompositePipeline(nri::Format colorFormat);
 
         VisibilityBufferPass m_Pass;
+        GPUClusterDAGSelector m_DAGSelector;
+        std::array<GPUClusterCuller, 3> m_Cullers;
         std::unordered_map<uint64_t, ViewVisibilityResources> m_ViewResources;
         std::optional<VisibilityBufferSceneBinding> m_Binding;
         ViewVisibilityResources* m_ActiveViewRes = nullptr;
-        std::vector<VisDrawRecord> m_PreparedRecords;
-        std::vector<VisRasterDrawItem> m_PreparedRasterItems;
-        std::vector<GPUSelectedCluster> m_PreparedSelectedClusters;
         std::vector<RHI::BindlessResourceHandle> m_FrameMaterialHandles;
         VisResolveDispatchInputs m_PreparedResolveInputs{};
         bool m_FramePrepared = false;
+        bool m_HasEligibleDraws = false;
         bool m_UseMeshShaderForFrame = false;
+        bool m_BinnedResolveActive = false;
+        bool m_LastUsedBinnedResolve = false;
+        bool m_LastUsedTwoPhaseHiZ = false;
+        uint32_t m_LastDAGInputCount = 0u;
+        uint32_t m_LastActiveCullMask = 0u;
+        uint32_t m_DeclaredCullMask = 0u;
+        uint32_t m_ActiveCullMask = 0u;
+        uint32_t m_HiZBuilderIdx = 1u;
+        uint32_t m_PreparedEligibleCount = 0u;
         uint32_t m_FrameSeed = 1u;
 
         // Scratch composite PSO (when SceneTarget cannot bind as RGBA16F UAV directly)
@@ -194,7 +309,13 @@ namespace Axle::Passes {
         const RHI::RHITexture* m_LastCorrTex = nullptr;
         uint64_t m_DeviceEpoch = 0ull;
 
+        DAGSelectStagePass m_DAGSelectStage;
+        Phase1CullStagePass m_Phase1CullStage;
         RasterStagePass m_RasterStage;
+        HiZMaxStagePass m_HiZMaxStage;
+        Phase2RetestStagePass m_Phase2RetestStage;
+        Phase2RasterStagePass m_Phase2RasterStage;
+        BinClassifyStagePass m_BinClassifyStage;
         ResolveStagePass m_ResolveStage;
         CompositeStagePass m_CompositeStage;
     };

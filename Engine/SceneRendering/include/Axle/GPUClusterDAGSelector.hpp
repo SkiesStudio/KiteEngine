@@ -45,7 +45,9 @@ namespace Axle {
 
         const std::string& GetDiagnostic() const { return m_Diagnostic; }
         const RootSignatureValidationResult& GetLayoutValidation() const { return m_LayoutValidation; }
+        uint32_t GetMaxInstances() const { return m_Desc.MaxInstances; }
         uint32_t GetMaxOutputClusters() const { return m_Desc.MaxOutputClusters; }
+        bool IsPrepared() const { return m_Prepared; }
 
         bool BeginFrame();
 
@@ -58,6 +60,11 @@ namespace Axle {
                                std::string_view passName,
                                const RHI::RHIBuffer& geometryArena,
                                const RHI::RHIBuffer& instancesBuffer) const;
+
+        bool DeclareSelectReads(RenderGraph& graph,
+                                std::string_view passName,
+                                const RHI::RHIBuffer& geometryArena,
+                                const RHI::RHIBuffer& instancesBuffer) const;
 
         bool RecordSelect(RHI::RHICommandBuffer& commands);
 

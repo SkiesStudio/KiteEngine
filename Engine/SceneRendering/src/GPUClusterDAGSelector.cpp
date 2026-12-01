@@ -128,7 +128,7 @@ namespace Axle {
         }
 
         auto& compiler = RHI::RHIShaderCompiler::Get();
-        if (!compiler.Init()) {
+        if (compiler.IsDXCFallbackAllowed() && !compiler.Init()) {
             m_Diagnostic = "CLUSTER_DAG_SELECTOR_INIT: shader compiler init failed.";
             return false;
         }
@@ -331,9 +331,17 @@ namespace Axle {
                                                   const RHI::RHIBuffer& geometryArena,
                                                   const RHI::RHIBuffer& instancesBuffer) const {
         if (!m_Prepared || m_ActiveSlot >= m_Slots.size()) return false;
+        graph.AddPass(std::string(passName), {});
+        return DeclareSelectReads(graph, passName, geometryArena, instancesBuffer);
+    }
+
+    bool GPUClusterDAGSelector::DeclareSelectReads(RenderGraph& graph,
+                                                   std::string_view passName,
+                                                   const RHI::RHIBuffer& geometryArena,
+                                                   const RHI::RHIBuffer& instancesBuffer) const {
+        if (!m_Prepared || m_ActiveSlot >= m_Slots.size()) return false;
         const auto& slot = m_Slots[m_ActiveSlot];
         const uint32_t batchSlot = static_cast<uint32_t>(m_ActiveSlot);
-        graph.AddPass(std::string(passName), {});
         return graph.RequirePassFeatures(passName, M23GraphContract::RequiredFeaturesForPass(M23GraphContract::M23PassKind::ClusterCutAndPhase1Cull)) &&
                M23GraphContract::DeclareBufferRole(graph, passName, M23GraphContract::M23GraphResourceRole::UnifiedGeometryArena,
                                                    geometryArena.AcquireLease(), RHI::RHIAccess::ShaderResourceRead,

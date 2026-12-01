@@ -11,6 +11,7 @@ namespace Axle {
     inline constexpr RHI::RHITextureFormat kVisBufferFormat = RHI::RHITextureFormat::RG32_UINT;
     inline constexpr uint32_t kVisBufferClearDrawID         = 0u;
     inline constexpr uint32_t kVisBufferMaxDrawRecords      = 65536u;
+    inline constexpr uint32_t kVisMeshModeIndirectList      = 0x80000000u;
 
     inline constexpr uint32_t kVisResolveFlagDepthOwnerCheck       = 1u << 0;
     inline constexpr uint32_t kVisResolveFlagWriteReceiverOutputs  = 1u << 1;

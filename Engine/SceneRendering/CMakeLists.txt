@@ -16,7 +16,9 @@ set(native_ddgi_common "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/DDGICommon.
 set(native_skinning_common "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/SkinningCommon.hlsli")
 set(native_lod_dither_common "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/LODDitherCommon.hlsli")
 set(native_clustered_lighting_common "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/ClusteredLightingCommon.hlsli")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${native_occlusion}" "${native_froxel_fog}" "${native_reflection_common}" "${native_ddgi_common}" "${native_surface_lighting}" "${native_skinning_common}" "${native_lod_dither_common}" "${native_clustered_lighting_common}")
+set(gpu_instance_common "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/GPUInstanceCommon.hlsli")
+file(READ "${gpu_instance_common}" AXLE_GPU_INSTANCE_COMMON)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${native_occlusion}" "${native_froxel_fog}" "${native_reflection_common}" "${native_ddgi_common}" "${native_surface_lighting}" "${native_skinning_common}" "${native_lod_dither_common}" "${native_clustered_lighting_common}" "${gpu_instance_common}")
 file(READ "${native_occlusion}" AXLE_NATIVE_OCCLUSION)
 file(READ "${native_froxel_fog}" AXLE_NATIVE_FROXEL)
 file(READ "${native_reflection_common}" AXLE_NATIVE_REFLECTION)
@@ -33,6 +35,7 @@ file(READ "${native_procedural_checker}" AXLE_NATIVE_PROCEDURAL_CHECKER)
 
 string(REPLACE "#include \"LODDitherCommon.hlsli\"" "${AXLE_NATIVE_LOD_DITHER_COMMON}" AXLE_NATIVE_FORWARD "${AXLE_NATIVE_FORWARD}")
 string(REPLACE "#include \"ClusteredLightingCommon.hlsli\"" "${AXLE_NATIVE_CLUSTERED_LIGHTING_COMMON}" AXLE_NATIVE_FORWARD "${AXLE_NATIVE_FORWARD}")
+string(REPLACE "#include \"GPUInstanceCommon.hlsli\"" "${AXLE_GPU_INSTANCE_COMMON}" AXLE_NATIVE_FORWARD "${AXLE_NATIVE_FORWARD}")
 string(REPLACE "#include \"SkinningCommon.hlsli\"" "${AXLE_NATIVE_SKINNING_COMMON}" AXLE_NATIVE_FORWARD "${AXLE_NATIVE_FORWARD}")
 string(REPLACE "#include \"SurfaceLightingCommon.hlsli\"" "${AXLE_NATIVE_SURFACE_LIGHTING}" AXLE_NATIVE_FORWARD "${AXLE_NATIVE_FORWARD}")
 string(REPLACE "#include \"PBRCommon.hlsli\"" "${AXLE_NATIVE_FORWARD_COMMON}" AXLE_NATIVE_FORWARD "${AXLE_NATIVE_FORWARD}")
@@ -44,9 +47,6 @@ string(REPLACE "#include \"ReflectionProbeCommon.hlsli\"" "${AXLE_NATIVE_REFLECT
 string(REPLACE "#include \"DDGICommon.hlsli\"" "${AXLE_NATIVE_DDGI}" AXLE_NATIVE_FORWARD "${AXLE_NATIVE_FORWARD}")
 string(REPLACE "\n" "\n)AXLEFORWARD\"\nR\"AXLEFORWARD(" AXLE_NATIVE_FORWARD "${AXLE_NATIVE_FORWARD}")
 configure_file(src/NativeForwardSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/NativeForwardSource.hpp" @ONLY)
-
-set(gpu_instance_common "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/GPUInstanceCommon.hlsli")
-file(READ "${gpu_instance_common}" AXLE_GPU_INSTANCE_COMMON)
 
 set(vfx_uber_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/VFXParticleUber.hlsl")
 set(vfx_pull_common "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/VFXVertexPullCommon.hlsli")
@@ -68,10 +68,14 @@ string(REPLACE "#include \"GPUInstanceCommon.hlsli\"" "${AXLE_GPU_INSTANCE_COMMO
 string(REPLACE "\n" "\n)AXLECULL\"\nR\"AXLECULL(" AXLE_GPU_FRUSTUM_LOD_CULL "${AXLE_GPU_FRUSTUM_LOD_CULL}")
 configure_file(src/GPUFrustumLODCullSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/GPUFrustumLODCullSource.hpp" @ONLY)
 
+set(cluster_dag_common "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/ClusterDAGCommon.hlsli")
+file(READ "${cluster_dag_common}" AXLE_CLUSTER_DAG_COMMON)
+
 set(gpu_cluster_cull_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/GPUClusterCull.hlsl")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${gpu_cluster_cull_source}" "${gpu_instance_common}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${gpu_cluster_cull_source}" "${gpu_instance_common}" "${cluster_dag_common}")
 file(READ "${gpu_cluster_cull_source}" AXLE_GPU_CLUSTER_CULL)
 string(REPLACE "#include \"GPUInstanceCommon.hlsli\"" "${AXLE_GPU_INSTANCE_COMMON}" AXLE_GPU_CLUSTER_CULL "${AXLE_GPU_CLUSTER_CULL}")
+string(REPLACE "#include \"ClusterDAGCommon.hlsli\"" "${AXLE_CLUSTER_DAG_COMMON}" AXLE_GPU_CLUSTER_CULL "${AXLE_GPU_CLUSTER_CULL}")
 string(REPLACE "\n" "\n)AXLECLUSTERCULL\"\nR\"AXLECLUSTERCULL(" AXLE_GPU_CLUSTER_CULL "${AXLE_GPU_CLUSTER_CULL}")
 configure_file(src/GPUClusterCullSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/GPUClusterCullSource.hpp" @ONLY)
 
@@ -89,10 +93,8 @@ string(REPLACE "\n" "\n)AXLEINDIRECTDRAW\"\nR\"AXLEINDIRECTDRAW(" AXLE_GPU_ARENA
 configure_file(src/GPUArenaIndirectDrawSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/GPUArenaIndirectDrawSource.hpp" @ONLY)
 
 set(cluster_dag_select_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/ClusterDAGCutSelect.hlsl")
-set(cluster_dag_common "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/ClusterDAGCommon.hlsli")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${cluster_dag_select_source}" "${cluster_dag_common}" "${gpu_instance_common}")
 file(READ "${cluster_dag_select_source}" AXLE_CLUSTER_DAG_CUT_SELECT)
-file(READ "${cluster_dag_common}" AXLE_CLUSTER_DAG_COMMON)
 string(REPLACE "#include \"GPUInstanceCommon.hlsli\"" "${AXLE_GPU_INSTANCE_COMMON}" AXLE_CLUSTER_DAG_CUT_SELECT "${AXLE_CLUSTER_DAG_CUT_SELECT}")
 string(REPLACE "#include \"ClusterDAGCommon.hlsli\"" "${AXLE_CLUSTER_DAG_COMMON}" AXLE_CLUSTER_DAG_CUT_SELECT "${AXLE_CLUSTER_DAG_CUT_SELECT}")
 string(REPLACE "\n" "\n)AXLE_CDAG_SEL\"\nR\"AXLE_CDAG_SEL(" AXLE_CLUSTER_DAG_CUT_SELECT "${AXLE_CLUSTER_DAG_CUT_SELECT}")

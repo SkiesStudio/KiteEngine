@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Axle/ClusterDAGData.hpp>
 #include <Axle/GPUInstanceData.hpp>
 #include <Axle/GPUInstanceStream.hpp>
 #include <Axle/RenderGraph.hpp>
@@ -33,6 +34,7 @@ namespace Axle {
     inline constexpr uint32_t kGPUClusterCullEnableNormalCone  = 1u << 1;
     inline constexpr uint32_t kGPUClusterCullEnableHiZ         = 1u << 2;
     inline constexpr uint32_t kGPUClusterCullZeroUnusedFixed   = 1u << 3;
+    inline constexpr uint32_t kGPUClusterCullDAGSelectedMode   = 1u << 4;
 
     struct GPUClusterCandidate {
         uint32_t InstanceIndex = 0u;
@@ -160,6 +162,7 @@ namespace Axle {
         void Shutdown();
 
         bool IsValid() const;
+        bool IsPrepared() const { return m_Prepared; }
         bool UsesHardwareCountBuffer() const { return m_Phase1Batch.UsesHardwareCountBuffer(); }
         const std::string& GetDiagnostic() const { return m_Diagnostic; }
 
@@ -172,10 +175,24 @@ namespace Axle {
                              const GPUClusterCullPrepParams& params,
                              ConservativeHiZPyramid& pyramid);
 
+        bool PrepareTwoPhaseDAG(const GPUInstanceStreamSlice& instanceSlice,
+                                const UnifiedGeometryArena& arena,
+                                const RHI::RHIBuffer& dagSelectedClusters,
+                                const RHI::RHIBuffer& dagMeshTaskArg,
+                                uint32_t maxCandidateBudget,
+                                const GPUClusterCullPrepParams& params,
+                                ConservativeHiZPyramid& pyramid);
+
         bool DeclarePhase1CullPass(RenderGraph& graph,
                                    std::string_view passName,
                                    std::span<const RenderGraph::Resource> historyHiZResources,
                                    RenderGraph::Resource failOpenHiZResource) const;
+        bool DeclarePhase1CullTextures(RenderGraph& graph,
+                                       std::string_view passName,
+                                       std::span<const RenderGraph::Resource> historyHiZResources,
+                                       RenderGraph::Resource failOpenHiZResource,
+                                       bool historyValid) const;
+        bool DeclarePhase1CullReads(RenderGraph& graph, std::string_view passName) const;
         bool DeclarePhase1DrawReads(RenderGraph& graph, std::string_view passName) const;
 
         bool DeclareCurrentMaxHiZPasses(RenderGraph& graph,
@@ -191,6 +208,11 @@ namespace Axle {
                                      std::string_view passName,
                                      std::span<const RenderGraph::Resource> currentHiZResources,
                                      RenderGraph::Resource failOpenHiZResource) const;
+        bool DeclarePhase2RetestTextures(RenderGraph& graph,
+                                        std::string_view passName,
+                                        std::span<const RenderGraph::Resource> currentHiZResources,
+                                        RenderGraph::Resource failOpenHiZResource) const;
+        bool DeclarePhase2RetestReads(RenderGraph& graph, std::string_view passName) const;
         bool DeclarePhase2DrawReads(RenderGraph& graph, std::string_view passName) const;
 
         bool RecordPhase1Cull(RHI::RHICommandBuffer& commands);
@@ -217,12 +239,17 @@ namespace Axle {
 
         void StampCompletion(RHI::RHICompletionToken token);
 
+        uint32_t GetActiveSlot() const { return m_ActiveSlot; }
+        const RHI::RHIIndirectCommandBatch& GetPhase1Batch() const { return m_Phase1Batch; }
+        const RHI::RHIIndirectCommandBatch& GetPhase2Batch() const { return m_Phase2Batch; }
         const RHI::RHIBuffer* GetActivePhase1ArgumentBuffer() const { return m_Phase1Batch.GetArgumentBuffer(m_ActiveSlot); }
         const RHI::RHIBuffer* GetActivePhase1CountBuffer() const { return m_Phase1Batch.GetCountBuffer(m_ActiveSlot); }
         const RHI::RHIBuffer* GetActivePhase1LookupBuffer() const { return m_Phase1Batch.GetInstanceLookupBuffer(m_ActiveSlot); }
+        const RHI::RHIBuffer* GetActivePhase1MeshTaskArgBuffer() const;
         const RHI::RHIBuffer* GetActivePhase2ArgumentBuffer() const { return m_Phase2Batch.GetArgumentBuffer(m_ActiveSlot); }
         const RHI::RHIBuffer* GetActivePhase2CountBuffer() const { return m_Phase2Batch.GetCountBuffer(m_ActiveSlot); }
         const RHI::RHIBuffer* GetActivePhase2LookupBuffer() const { return m_Phase2Batch.GetInstanceLookupBuffer(m_ActiveSlot); }
+        const RHI::RHIBuffer* GetActivePhase2MeshTaskArgBuffer() const;
 
         static GPUClusterConeCPUStats EvaluateConeReferenceCPU(std::span<const GPUInstanceData> instances,
                                                                std::span<const GPUMeshletDescriptor* const> meshletTablesByInstance,
@@ -240,12 +267,23 @@ namespace Axle {
             RHI::RHIBuffer VisDecisionsBuffer;
             RHI::RHIBuffer DefDecisionsBuffer;
             RHI::RHIBuffer BlockSumsBuffer;
+            RHI::RHIBuffer Phase1MeshTaskArgBuffer;
+            RHI::RHIBuffer Phase2MeshTaskArgBuffer;
             nri::DescriptorSet* Phase1Space2Set = nullptr;
             nri::DescriptorSet* Phase1Space8Set = nullptr;
             nri::DescriptorSet* Phase2Space2Set = nullptr;
             nri::DescriptorSet* Phase2Space8Set = nullptr;
             uint32_t CandidateCapacity = 0u;
         };
+
+        bool PrepareTwoPhaseImpl(const GPUInstanceStreamSlice& instanceSlice,
+                                 const UnifiedGeometryArena& arena,
+                                 std::span<const GPUClusterCandidate> candidates,
+                                 const RHI::RHIBuffer* dagSelectedClusters,
+                                 const RHI::RHIBuffer* dagMeshTaskArg,
+                                 uint32_t maxCandidateBudget,
+                                 const GPUClusterCullPrepParams& params,
+                                 ConservativeHiZPyramid& pyramid);
 
         bool EnsureSlotCapacity(size_t slotIdx, uint32_t candidateCap);
 
@@ -257,6 +295,12 @@ namespace Axle {
         nri::Pipeline* m_EvalScanPSO = nullptr;
         nri::Pipeline* m_ScanBlocksPSO = nullptr;
         nri::Pipeline* m_EmitPSO = nullptr;
+        nri::Pipeline* m_FinalizeMeshArgPSO = nullptr;
+        RHI::RHIBuffer m_DAGDummySelectedBuf;
+        RHI::RHIBuffer m_DAGDummyMeshArgBuf;
+        RHI::RHIResourceLease m_ActiveDAGSelectedLease;
+        RHI::RHIResourceLease m_ActiveDAGMeshArgLease;
+        bool m_ActiveDAGMode = false;
         std::unique_ptr<Passes::HiZGenerationPass> m_HiZPass;
         std::vector<SlotScratch> m_SlotScratch;
 

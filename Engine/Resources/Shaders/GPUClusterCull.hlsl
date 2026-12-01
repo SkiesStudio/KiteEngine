@@ -1,4 +1,5 @@
 #include "GPUInstanceCommon.hlsli"
+#include "ClusterDAGCommon.hlsli"
 
 struct GPUClusterCandidate {
     uint InstanceIndex;
@@ -28,18 +29,11 @@ struct GPUClusterCullViewDesc {
     uint4  RangeParams;      // x = candidateCount, y = argCapacity, z = deferredCapacity, w = reserved
 };
 
-struct DrawIndexedCommand {
-    uint indexNum;
-    uint instanceNum;
-    uint baseIndex;
-    int  baseVertex;
-    uint baseInstance;
-};
-
 #define AXLE_CLUSTER_CULL_ENABLE_FRUSTUM     1u
 #define AXLE_CLUSTER_CULL_ENABLE_NORMAL_CONE 2u
 #define AXLE_CLUSTER_CULL_ENABLE_HIZ         4u
 #define AXLE_CLUSTER_CULL_ZERO_UNUSED_FIXED  8u
+#define AXLE_CLUSTER_CULL_DAG_SELECTED_MODE  16u
 
 #if defined(__spirv__)
 struct ClusterCullPushConstants_t {
@@ -75,15 +69,18 @@ RWStructuredBuffer<uint>                g_IndirectCounts  : register(u1, space2)
 RWStructuredBuffer<uint>                g_InstanceLookup  : register(u2, space2);
 RWStructuredBuffer<uint>                g_VisDecisions    : register(u3, space2);
 RWStructuredBuffer<uint>                g_BlockSums       : register(u4, space2); // [0..255]=Vis, [256..511]=Def
-RWStructuredBuffer<GPUClusterCandidate> g_DeferredOut     : register(u5, space2);
-RWStructuredBuffer<uint>                g_DefDecisions    : register(u6, space2);
-StructuredBuffer<GPUClusterCullViewDesc> g_View           : register(t7, space2);
-StructuredBuffer<GPUClusterCandidate>   g_Candidates      : register(t8, space2);
-StructuredBuffer<uint>                  g_Phase1CountsSRV : register(t9, space2);
+RWStructuredBuffer<GPUClusterCandidate>  g_DeferredOut         : register(u5, space2);
+RWStructuredBuffer<uint>                 g_DefDecisions        : register(u6, space2);
+RWStructuredBuffer<DrawMeshTasksCommand> g_PhaseMeshTaskArg    : register(u7, space2);
+StructuredBuffer<GPUClusterCullViewDesc> g_View                : register(t8, space2);
+StructuredBuffer<GPUClusterCandidate>    g_Candidates          : register(t9, space2);
+StructuredBuffer<uint>                   g_Phase1CountsSRV     : register(t10, space2);
 
-StructuredBuffer<GPUInstanceData>       g_Instances       : register(t0, space8);
-ByteAddressBuffer                       g_GeometryArena   : register(t1, space8);
-Texture2D<float>                        g_HiZLevels[16]   : register(t2, space8);
+StructuredBuffer<GPUInstanceData>        g_Instances           : register(t0, space8);
+ByteAddressBuffer                        g_GeometryArena       : register(t1, space8);
+Texture2D<float>                         g_HiZLevels[16]       : register(t2, space8);
+StructuredBuffer<GPUSelectedCluster>     g_DAGSelectedClusters : register(t18, space8);
+StructuredBuffer<DrawMeshTasksCommand>   g_DAGMeshTaskArg      : register(t19, space8);
 
 groupshared uint  gs_VisScan[256];
 groupshared uint  gs_DefScan[256];
@@ -292,8 +289,11 @@ void ClusterEvalBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV
 
     GPUClusterCullViewDesc view = g_View[0];
     uint candIdx = blockIdx * 256u + localIdx;
-    uint candCount = (u_Phase == 0u) ? view.RangeParams.x : min(g_Phase1CountsSRV[3], view.RangeParams.z);
     uint modeFlags = view.FilterParams.w | u_ModeFlags;
+    bool dagMode = (modeFlags & AXLE_CLUSTER_CULL_DAG_SELECTED_MODE) != 0u;
+    uint candCount = (u_Phase == 0u)
+        ? (dagMode ? min(g_DAGMeshTaskArg[0].SelectedClusterCount, view.RangeParams.x) : view.RangeParams.x)
+        : min(g_Phase1CountsSRV[3], view.RangeParams.z);
 
     uint visible = 0u;
     uint deferred = 0u;
@@ -301,8 +301,20 @@ void ClusterEvalBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV
     uint rejectReason = 0u; // 1 = cone, 2 = frustum, 3 = hizOccluded
 
     if (candIdx < candCount) {
-        GPUClusterCandidate cand = g_Candidates[candIdx];
-        GPUInstanceData inst = g_Instances[cand.InstanceIndex];
+        uint instIdx = 0u;
+        uint candMeshletIdx = 0xFFFFFFFFu;
+        GPUSelectedCluster dagSC = (GPUSelectedCluster)0;
+        if (dagMode) {
+            uint origIdx = (u_Phase == 0u) ? candIdx : g_Candidates[candIdx].MeshletIndex;
+            dagSC = g_DAGSelectedClusters[origIdx];
+            instIdx = dagSC.InstanceIndex;
+        } else {
+            GPUClusterCandidate cand = g_Candidates[candIdx];
+            instIdx = cand.InstanceIndex;
+            candMeshletIdx = cand.MeshletIndex;
+        }
+
+        GPUInstanceData inst = g_Instances[instIdx];
         uint flags = inst.MaterialAndFlags.z;
         uint bucket = inst.MaterialAndFlags.w;
 
@@ -311,30 +323,53 @@ void ClusterEvalBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV
             ((flags & view.FilterParams.y) == 0u) &&
             (view.FilterParams.z == AXLE_GPU_PIPELINE_BUCKET_WILDCARD || bucket == view.FilterParams.z);
 
-        bool hasMeshlet = (cand.MeshletIndex != 0xFFFFFFFFu) &&
-                          ((flags & AXLE_GPU_INSTANCE_FLAG_HAS_MESHLETS) != 0u) &&
-                          (cand.MeshletIndex < inst.ClusterAndReserved.x);
-        if (cand.MeshletIndex != 0xFFFFFFFFu && !hasMeshlet) {
-            passFilter = false;
+        bool hasConeBounds = false;
+        GPUMeshletDescriptor ml = (GPUMeshletDescriptor)0;
+        float3 bMin = inst.LocalBoundsMinAndScale.xyz;
+        float3 bMax = inst.LocalBoundsMaxAndPad.xyz;
+
+        if (dagMode) {
+            if (dagSC.IndexCount == 0u) {
+                passFilter = false;
+            } else if (dagSC.ClusterIndex != AXLE_CDAG_INVALID_INDEX &&
+                       (flags & AXLE_GPU_INSTANCE_FLAG_HAS_CLUSTER_DAG) != 0u) {
+                uint hierOff = inst.ClusterAndReserved.y;
+                GPUClusterDAGHeader hdr = AxleLoadDAGHeader(g_GeometryArena, hierOff);
+                if (hdr.Magic == AXLE_CDAG_MAGIC && dagSC.ClusterIndex < hdr.NodeCount) {
+                    GPUClusterDAGNode node = AxleLoadDAGNode(g_GeometryArena, hierOff, hdr.NodesByteOffset, dagSC.ClusterIndex);
+                    bMin = node.SelfSphere.xyz - float3(node.SelfSphere.w, node.SelfSphere.w, node.SelfSphere.w);
+                    bMax = node.SelfSphere.xyz + float3(node.SelfSphere.w, node.SelfSphere.w, node.SelfSphere.w);
+                    ml.BoundingSphere = node.SelfSphere;
+                    ml.ConeApexAndCutoff = node.ConeApexAndCutoff;
+                    ml.ConeAxisAndFlags = float4(
+                        node.ConeAxisAndError.xyz,
+                        (node.ConeApexAndCutoff.w < 0.999f) ? asfloat(AXLE_GPU_MESHLET_FLAG_CONE_CULLABLE) : 0.0f);
+                    hasConeBounds = true;
+                }
+            }
+        } else {
+            bool hasMeshlet = (candMeshletIdx != 0xFFFFFFFFu) &&
+                              ((flags & AXLE_GPU_INSTANCE_FLAG_HAS_MESHLETS) != 0u) &&
+                              (candMeshletIdx < inst.ClusterAndReserved.x);
+            if (candMeshletIdx != 0xFFFFFFFFu && !hasMeshlet) {
+                passFilter = false;
+            } else if (hasMeshlet) {
+                ml = AxleLoadMeshletDescriptor(g_GeometryArena, inst.ArenaOffsets.z, candMeshletIdx);
+                bMin = ml.BoundingSphere.xyz - float3(ml.BoundingSphere.w, ml.BoundingSphere.w, ml.BoundingSphere.w);
+                bMax = ml.BoundingSphere.xyz + float3(ml.BoundingSphere.w, ml.BoundingSphere.w, ml.BoundingSphere.w);
+                hasConeBounds = true;
+            }
         }
 
         if (passFilter) {
             evaluated = 1u;
-            float3 bMin = inst.LocalBoundsMinAndScale.xyz;
-            float3 bMax = inst.LocalBoundsMaxAndPad.xyz;
-            GPUMeshletDescriptor ml = (GPUMeshletDescriptor)0;
-            if (hasMeshlet) {
-                ml = AxleLoadMeshletDescriptor(g_GeometryArena, inst.ArenaOffsets.z, cand.MeshletIndex);
-                bMin = ml.BoundingSphere.xyz - float3(ml.BoundingSphere.w, ml.BoundingSphere.w, ml.BoundingSphere.w);
-                bMax = ml.BoundingSphere.xyz + float3(ml.BoundingSphere.w, ml.BoundingSphere.w, ml.BoundingSphere.w);
-            }
 
             if (u_Phase == 0u) {
                 bool inFrustum = ((modeFlags & AXLE_CLUSTER_CULL_ENABLE_FRUSTUM) == 0u) ||
                                  AxleFrustumTestAABB(view, inst, bMin, bMax, false);
                 if (!inFrustum) {
                     rejectReason = 2u;
-                } else if (hasMeshlet &&
+                } else if (hasConeBounds &&
                            ((modeFlags & AXLE_CLUSTER_CULL_ENABLE_NORMAL_CONE) != 0u) &&
                            AxleIsMeshletConeCulled(view, inst, ml)) {
                     rejectReason = 1u;
@@ -450,7 +485,10 @@ void ClusterEmitCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThr
 
     GPUClusterCullViewDesc view = g_View[0];
     uint candIdx = blockIdx * 256u + localIdx;
-    uint candCount = (u_Phase == 0u) ? view.RangeParams.x : min(g_Phase1CountsSRV[3], view.RangeParams.z);
+    bool dagMode = ((view.FilterParams.w | u_ModeFlags) & AXLE_CLUSTER_CULL_DAG_SELECTED_MODE) != 0u;
+    uint candCount = (u_Phase == 0u)
+        ? (dagMode ? min(g_DAGMeshTaskArg[0].SelectedClusterCount, view.RangeParams.x) : view.RangeParams.x)
+        : min(g_Phase1CountsSRV[3], view.RangeParams.z);
     uint argCap = view.RangeParams.y;
     uint defCap = view.RangeParams.z;
 
@@ -472,35 +510,48 @@ void ClusterEmitCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThr
         if ((visDec & 0x80000000u) != 0u) {
             uint outIdx = g_BlockSums[blockIdx] + (visDec & 0xFFu);
             if (outIdx < argCap) {
-                GPUClusterCandidate cand = g_Candidates[candIdx];
-                GPUInstanceData inst = g_Instances[cand.InstanceIndex];
-                uint flags = inst.MaterialAndFlags.z;
-                bool hasMeshlet = (cand.MeshletIndex != 0xFFFFFFFFu) &&
-                                  ((flags & AXLE_GPU_INSTANCE_FLAG_HAS_MESHLETS) != 0u) &&
-                                  (cand.MeshletIndex < inst.ClusterAndReserved.x);
-
-                DrawIndexedCommand cmd;
-                if (hasMeshlet) {
-                    GPUMeshletDescriptor ml = AxleLoadMeshletDescriptor(g_GeometryArena, inst.ArenaOffsets.z, cand.MeshletIndex);
-                    cmd.indexNum = ml.IndexRangeAndMeta.y;
+                if (dagMode) {
+                    uint origIdx = (u_Phase == 0u) ? candIdx : g_Candidates[candIdx].MeshletIndex;
+                    GPUSelectedCluster sc = g_DAGSelectedClusters[origIdx];
+                    DrawIndexedCommand cmd;
+                    cmd.indexNum = sc.IndexCount;
                     cmd.instanceNum = 1u;
-                    cmd.baseIndex = ml.IndexRangeAndMeta.x;
-                    cmd.baseVertex = asint(ml.IndexRangeAndMeta.z);
+                    cmd.baseIndex = sc.FirstIndex;
+                    cmd.baseVertex = sc.BaseVertex;
                     cmd.baseInstance = outIdx;
+                    g_IndirectArgs[outIdx] = cmd;
+                    g_InstanceLookup[outIdx] = origIdx;
                 } else {
-                    uint preselected = min((inst.MaterialAndFlags.y >> 8u) & 0xFFu, max(1u, inst.MaterialAndFlags.y & 0xFFu) - 1u);
-                    uint4 sl = AxleLoadGeometryLODSlice(g_GeometryArena, inst.ArenaOffsets.w, preselected);
-                    if (sl.y == 0u) {
-                        sl = uint4(inst.PrimaryGeometryAndMatGen.x, inst.PrimaryGeometryAndMatGen.y, inst.PrimaryGeometryAndMatGen.z, 0u);
+                    GPUClusterCandidate cand = g_Candidates[candIdx];
+                    GPUInstanceData inst = g_Instances[cand.InstanceIndex];
+                    uint flags = inst.MaterialAndFlags.z;
+                    bool hasMeshlet = (cand.MeshletIndex != 0xFFFFFFFFu) &&
+                                      ((flags & AXLE_GPU_INSTANCE_FLAG_HAS_MESHLETS) != 0u) &&
+                                      (cand.MeshletIndex < inst.ClusterAndReserved.x);
+
+                    DrawIndexedCommand cmd;
+                    if (hasMeshlet) {
+                        GPUMeshletDescriptor ml = AxleLoadMeshletDescriptor(g_GeometryArena, inst.ArenaOffsets.z, cand.MeshletIndex);
+                        cmd.indexNum = ml.IndexRangeAndMeta.y;
+                        cmd.instanceNum = 1u;
+                        cmd.baseIndex = ml.IndexRangeAndMeta.x;
+                        cmd.baseVertex = asint(ml.IndexRangeAndMeta.z);
+                        cmd.baseInstance = outIdx;
+                    } else {
+                        uint preselected = min((inst.MaterialAndFlags.y >> 8u) & 0xFFu, max(1u, inst.MaterialAndFlags.y & 0xFFu) - 1u);
+                        uint4 sl = AxleLoadGeometryLODSlice(g_GeometryArena, inst.ArenaOffsets.w, preselected);
+                        if (sl.y == 0u) {
+                            sl = uint4(inst.PrimaryGeometryAndMatGen.x, inst.PrimaryGeometryAndMatGen.y, inst.PrimaryGeometryAndMatGen.z, 0u);
+                        }
+                        cmd.indexNum = sl.y;
+                        cmd.instanceNum = 1u;
+                        cmd.baseIndex = sl.x;
+                        cmd.baseVertex = asint(sl.z);
+                        cmd.baseInstance = outIdx;
                     }
-                    cmd.indexNum = sl.y;
-                    cmd.instanceNum = 1u;
-                    cmd.baseIndex = sl.x;
-                    cmd.baseVertex = asint(sl.z);
-                    cmd.baseInstance = outIdx;
+                    g_IndirectArgs[outIdx] = cmd;
+                    g_InstanceLookup[outIdx] = cand.InstanceIndex;
                 }
-                g_IndirectArgs[outIdx] = cmd;
-                g_InstanceLookup[outIdx] = cand.InstanceIndex;
             }
         }
 
@@ -509,7 +560,14 @@ void ClusterEmitCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThr
             if ((defDec & 0x80000000u) != 0u) {
                 uint defIdx = g_BlockSums[256u + blockIdx] + (defDec & 0xFFu);
                 if (defIdx < defCap) {
-                    g_DeferredOut[defIdx] = g_Candidates[candIdx];
+                    if (dagMode) {
+                        GPUClusterCandidate defCand;
+                        defCand.InstanceIndex = g_DAGSelectedClusters[candIdx].InstanceIndex;
+                        defCand.MeshletIndex = candIdx;
+                        g_DeferredOut[defIdx] = defCand;
+                    } else {
+                        g_DeferredOut[defIdx] = g_Candidates[candIdx];
+                    }
                 }
             }
         }
@@ -545,4 +603,15 @@ void ClusterEmitCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThr
             g_InstanceLookup[candIdx] = 0u;
         }
     }
+}
+
+[numthreads(1, 1, 1)]
+void ClusterFinalizeMeshArgCS() {
+    uint emitted = g_IndirectCounts[0];
+    DrawMeshTasksCommand cmd;
+    cmd.DispatchX = (emitted > 0u) ? ((emitted + 31u) >> 5u) : 0u;
+    cmd.DispatchY = (emitted > 0u) ? 1u : 0u;
+    cmd.DispatchZ = (emitted > 0u) ? 1u : 0u;
+    cmd.SelectedClusterCount = emitted;
+    g_PhaseMeshTaskArg[0] = cmd;
 }

@@ -1,4 +1,5 @@
 #include <Axle/VisibilityBufferPass.hpp>
+#include <Axle/VisBufferInlineShaders.hpp>
 #include <Axle/RHI/RHIDevice.hpp>
 #include <Axle/RHI/RHIVertexLayout.hpp>
 #include "VisBufferRasterSource.hpp"
@@ -13,16 +14,6 @@
 
 namespace Axle {
     namespace {
-        constexpr const char* kVisWaveClearShaderSource = R"AXLE_WC(
-RWStructuredBuffer<uint> out_WaveTelemetry : register(u10, space2);
-[numthreads(4, 1, 1)]
-void CSMain(uint3 dtid : SV_DispatchThreadID) {
-    if (dtid.x < 4u) {
-        out_WaveTelemetry[dtid.x] = 0u;
-    }
-}
-)AXLE_WC";
-
         uint64_t MakeRasterPSOKey(nri::Format depthFormat, CullMode cullMode, bool reverseWinding, bool indirectLookupStream) {
             uint64_t key = static_cast<uint64_t>(depthFormat);
             key |= (static_cast<uint64_t>(cullMode) << 16u);
@@ -110,6 +101,8 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
         m_ActiveMeshArenaLease.Reset();
         m_ActiveMeshClustersLease.Reset();
         m_ActiveMeshTaskArgLease.Reset();
+        for (auto& l : m_ActiveMeshVariantArgLeases) l.Reset();
+        for (auto& l : m_ActiveMeshVariantVisibleIndicesLeases) l.Reset();
         m_ActiveInstancesSRV = nullptr;
 
         m_Slots.clear();
@@ -280,7 +273,7 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
                 nri::StageBits::TASK_SHADER | nri::StageBits::MESH_SHADER | nri::StageBits::FRAGMENT_SHADER;
             nri::RootConstantDesc rootConst{ 0u, 16u, meshStages };
             nri::RootDescriptorDesc rootCamCB{ 1u, nri::DescriptorType::CONSTANT_BUFFER, meshStages };
-            nri::DescriptorRangeDesc space8Range{ 0u, 4u, nri::DescriptorType::STRUCTURED_BUFFER, meshStages, nri::DescriptorRangeBits::NONE };
+            nri::DescriptorRangeDesc space8Range{ 0u, 5u, nri::DescriptorType::STRUCTURED_BUFFER, meshStages, nri::DescriptorRangeBits::NONE };
             nri::DescriptorSetDesc space8Set{ 8u, &space8Range, 1u };
 
             nri::PipelineLayoutDesc pl{};
@@ -458,7 +451,7 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
 
     bool VisibilityBufferPass::CompileShaders() {
         auto& compiler = RHI::RHIShaderCompiler::Get();
-        if (!compiler.Init()) {
+        if (compiler.IsDXCFallbackAllowed() && !compiler.Init()) {
             m_Diagnostic = "VIS_BUFFER_PASS_INIT: shader compiler init failed.";
             return false;
         }
@@ -531,9 +524,9 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
         ringDesc.MaxSlots = m_Desc.FrameSlotCount;
         ringDesc.PoolDesc = RHI::RHIDescriptorPoolDesc::Tier2Bindless(
             m_Space9Budget.MaxTextures2D + m_Space9Budget.MaxTexturesCube + 64u,
-            18u);
+            26u);
         ringDesc.PoolDesc.MaxStorageTextures = 28u;
-        ringDesc.PoolDesc.MaxStructuredBuffers = 48u;
+        ringDesc.PoolDesc.MaxStructuredBuffers = 96u;
         ringDesc.PoolDesc.MaxStorageStructuredBuffers = 16u;
         ringDesc.PoolDesc.MaxSamplers = std::max(64u, m_Space9Budget.MaxSamplers + 16u);
         ringDesc.DebugName = m_Desc.DebugName + "_DescRing";
@@ -570,6 +563,13 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
             s.RasterSpace8Set = pool->AllocateDescriptorSet(m_RasterLayout, 0u);
             if (m_MeshRasterLayout.IsValid()) {
                 s.MeshRasterSpace8Set = pool->AllocateDescriptorSet(m_MeshRasterLayout, 0u);
+                for (auto& varSet : s.MeshRasterIndirectSpace8Sets) {
+                    varSet = pool->AllocateDescriptorSet(m_MeshRasterLayout, 0u);
+                    if (!varSet) {
+                        m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed allocating mesh indirect descriptor sets.";
+                        return false;
+                    }
+                }
             }
             s.ResolveSpace2Set = pool->AllocateDescriptorSet(m_ResolveLayout, 0u);
             s.ResolveSpace3Set = pool->AllocateDescriptorSet(m_ResolveLayout, 1u);
@@ -610,7 +610,7 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
             return false;
         }
         auto& compiler = RHI::RHIShaderCompiler::Get();
-        if (!compiler.Init()) {
+        if (compiler.IsDXCFallbackAllowed() && !compiler.Init()) {
             m_BinningDiagnostic = "VIS_WAVE_CLEAR_INIT: shader compiler init failed.";
             return false;
         }
@@ -707,7 +707,7 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
         }
 
         auto& compiler = RHI::RHIShaderCompiler::Get();
-        if (!compiler.Init()) {
+        if (compiler.IsDXCFallbackAllowed() && !compiler.Init()) {
             m_BinningDiagnostic = "VIS_BINNING_INIT: shader compiler init failed.";
             return false;
         }
@@ -1177,7 +1177,8 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
             instancesBuffer->GetSRV(),
             slot.MeshClustersBuffer.GetSRV(),
             geometryArena->GetSRV(),
-            m_FallbackMeshArgBuf.GetSRV()
+            m_FallbackMeshArgBuf.GetSRV(),
+            m_FallbackZeroUIntBuf.GetSRV()
         };
         if (!pool->UpdateBufferRange(slot.MeshRasterSpace8Set, 0u, 0u, space8SRVs)) {
             m_Diagnostic = "VIS_MESH_PREPARE: failed updating MeshRasterSpace8Set.";
@@ -1224,7 +1225,8 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
             instancesBuffer->GetSRV(),
             selectedClustersBuffer->GetSRV(),
             geometryArena->GetSRV(),
-            meshTaskArgBuffer->GetSRV()
+            meshTaskArgBuffer->GetSRV(),
+            m_FallbackZeroUIntBuf.GetSRV()
         };
         if (!pool->UpdateBufferRange(slot.MeshRasterSpace8Set, 0u, 0u, space8SRVs)) {
             m_Diagnostic = "VIS_MESH_PREPARE_INDIRECT: failed updating MeshRasterSpace8Set.";
@@ -1238,6 +1240,61 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
         return true;
     }
 
+    bool VisibilityBufferPass::PrepareMeshIndirectSlot(uint32_t variantSlot,
+                                                       const glm::mat4& viewProjection,
+                                                       const glm::vec3& cameraPos,
+                                                       const RHI::RHIBuffer* geometryArena,
+                                                       const RHI::RHIBuffer* instancesBuffer,
+                                                       const RHI::RHIBuffer* selectedClustersBuffer,
+                                                       const RHI::RHIBuffer* meshTaskArgBuffer,
+                                                       const RHI::RHIBuffer* visibleClusterIndicesBuffer) {
+        if (!m_MeshRasterAvailable || !m_MeshRasterLayout.IsValid() || variantSlot >= 6u) {
+            m_Diagnostic = m_MeshRasterDiagnostic.empty() ? "VIS_MESH_RASTER_UNAVAILABLE" : m_MeshRasterDiagnostic;
+            return false;
+        }
+        if (!m_PreparedFrame && !BeginFrame()) {
+            return false;
+        }
+        if (!geometryArena || !geometryArena->IsValid() ||
+            !instancesBuffer || !instancesBuffer->IsValid() ||
+            !selectedClustersBuffer || !selectedClustersBuffer->IsValid() ||
+            !meshTaskArgBuffer || !meshTaskArgBuffer->IsValid() ||
+            !visibleClusterIndicesBuffer || !visibleClusterIndicesBuffer->IsValid()) {
+            m_Diagnostic = "VIS_MESH_PREPARE_SLOT: missing required mesh indirect buffer.";
+            return false;
+        }
+        auto& slot = m_Slots[m_ActiveSlot];
+        auto* pool = m_DescriptorRing.GetActivePool();
+        nri::DescriptorSet* targetSet = slot.MeshRasterIndirectSpace8Sets[variantSlot];
+        if (!pool || !targetSet) return false;
+
+        VisRasterCameraCB camCB{};
+        camCB.ViewProjection = viewProjection;
+        camCB.CameraPos = glm::vec4(cameraPos, 1.0f);
+        if (!slot.RasterCameraCB.UpdateData(&camCB, sizeof(camCB))) {
+            m_Diagnostic = "VIS_MESH_PREPARE_SLOT: failed updating RasterCameraCB.";
+            return false;
+        }
+        std::vector<nri::Descriptor*> space8SRVs = {
+            instancesBuffer->GetSRV(),
+            selectedClustersBuffer->GetSRV(),
+            geometryArena->GetSRV(),
+            meshTaskArgBuffer->GetSRV(),
+            visibleClusterIndicesBuffer->GetSRV()
+        };
+        if (!pool->UpdateBufferRange(targetSet, 0u, 0u, space8SRVs)) {
+            m_Diagnostic = "VIS_MESH_PREPARE_SLOT: failed updating MeshRasterIndirectSpace8Set.";
+            return false;
+        }
+        m_ActiveInstancesLease = instancesBuffer->AcquireLease();
+        m_ActiveMeshArenaLease = geometryArena->AcquireLease();
+        m_ActiveMeshClustersLease = selectedClustersBuffer->AcquireLease();
+        m_ActiveMeshVariantArgLeases[variantSlot] = meshTaskArgBuffer->AcquireLease();
+        m_ActiveMeshVariantVisibleIndicesLeases[variantSlot] = visibleClusterIndicesBuffer->AcquireLease();
+        m_ActiveInstancesSRV = instancesBuffer->GetSRV();
+        return true;
+    }
+
     bool VisibilityBufferPass::DeclareMeshRasterPass(RenderGraph& graph,
                                                      std::string_view passName,
                                                      const RHI::RHITexture& visBuffer,
@@ -1246,7 +1303,8 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
                                                      const RHI::RHIBuffer& geometryArena,
                                                      const RHI::RHIBuffer& instancesBuffer,
                                                      const RHI::RHIBuffer* selectedClustersBuffer,
-                                                     const RHI::RHIBuffer* meshTaskArgBuffer) const {
+                                                     const RHI::RHIBuffer* meshTaskArgBuffer,
+                                                     const RHI::RHIBuffer* visibleClusterIndicesBuffer) const {
         if (!IsValid() || !m_MeshRasterAvailable || !visBuffer.IsValid() || !sceneDepth.IsValid() || m_ActiveSlot >= m_Slots.size()) {
             return false;
         }
@@ -1262,7 +1320,8 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
             { visRes, RHI::RHIResourceLayout::ColorAttachment, RenderGraph::Access::Write, loadOp },
             { depthRes, RHI::RHIResourceLayout::DepthStencilWrite, RenderGraph::Access::Write, loadOp }
         });
-        return DeclareMeshRasterReads(graph, passName, geometryArena, instancesBuffer, selectedClustersBuffer, meshTaskArgBuffer);
+        return DeclareMeshRasterReads(graph, passName, geometryArena, instancesBuffer,
+                                      selectedClustersBuffer, meshTaskArgBuffer, visibleClusterIndicesBuffer);
     }
 
     bool VisibilityBufferPass::DeclareMeshRasterReads(RenderGraph& graph,
@@ -1270,7 +1329,8 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
                                                       const RHI::RHIBuffer& geometryArena,
                                                       const RHI::RHIBuffer& instancesBuffer,
                                                       const RHI::RHIBuffer* selectedClustersBuffer,
-                                                      const RHI::RHIBuffer* meshTaskArgBuffer) const {
+                                                      const RHI::RHIBuffer* meshTaskArgBuffer,
+                                                      const RHI::RHIBuffer* visibleClusterIndicesBuffer) const {
         if (!IsValid() || !m_MeshRasterAvailable || m_ActiveSlot >= m_Slots.size()) return false;
         const auto& slot = m_Slots[m_ActiveSlot];
         bool ok =
@@ -1297,6 +1357,12 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
                 RenderGraph::Access::Read, true);
         } else if (m_FallbackMeshArgBuf.IsValid()) {
             ok = ok && graph.DeclareBuffer(passName, m_FallbackMeshArgBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        }
+        const RHI::RHIBuffer& visIndicesBuf = (visibleClusterIndicesBuffer && visibleClusterIndicesBuffer->IsValid())
+            ? *visibleClusterIndicesBuffer
+            : m_FallbackZeroUIntBuf;
+        if (visIndicesBuf.IsValid()) {
+            ok = ok && graph.DeclareBuffer(passName, visIndicesBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
         }
         return ok;
     }
@@ -1361,11 +1427,17 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
                                                         uint32_t viewportWidth,
                                                         uint32_t viewportHeight,
                                                         CullMode cullMode,
-                                                        bool reverseWinding) {
+                                                        bool reverseWinding,
+                                                        bool useIndirectList,
+                                                        uint32_t space8VariantSlot) {
         if (!IsValid() || !m_MeshRasterAvailable || !commands.IsRecording() || m_ActiveSlot >= m_Slots.size()) return false;
+        if (useIndirectList && space8VariantSlot >= 6u) return false;
         const auto& slot = m_Slots[m_ActiveSlot];
         auto* pool = m_DescriptorRing.GetActivePool();
-        if (!pool || !slot.MeshRasterSpace8Set) return false;
+        nri::DescriptorSet* space8Set = useIndirectList
+            ? slot.MeshRasterIndirectSpace8Sets[space8VariantSlot]
+            : slot.MeshRasterSpace8Set;
+        if (!pool || !space8Set) return false;
 
         nri::Pipeline* pso = GetOrCreateMeshRasterPipeline(depthFormat, cullMode, reverseWinding);
         if (!pso) return false;
@@ -1373,14 +1445,19 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
         commands.KeepAlive(m_ActiveInstancesLease);
         commands.KeepAlive(m_ActiveMeshArenaLease);
         commands.KeepAlive(m_ActiveMeshClustersLease);
-        commands.KeepAlive(m_ActiveMeshTaskArgLease);
+        if (useIndirectList) {
+            commands.KeepAlive(m_ActiveMeshVariantArgLeases[space8VariantSlot]);
+            commands.KeepAlive(m_ActiveMeshVariantVisibleIndicesLeases[space8VariantSlot]);
+        } else {
+            commands.KeepAlive(m_ActiveMeshTaskArgLease);
+        }
         commands.KeepAlive(slot.RasterCameraCB.AcquireLease());
 
         commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_MeshRasterLayout);
         pool->Bind(commands.GetNative());
-        RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slot.MeshRasterSpace8Set, nri::BindPoint::GRAPHICS);
+        RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, space8Set, nri::BindPoint::GRAPHICS);
         commands.SetRootDescriptor(0u, slot.RasterCameraCB.GetCBV());
-        const uint32_t pushConsts[4] = { 0u, 0u, 0u, 0u };
+        const uint32_t pushConsts[4] = { 0u, useIndirectList ? kVisMeshModeIndirectList : 0u, 0u, 0u };
         commands.SetRootConstants(0u, pushConsts, sizeof(pushConsts), nri::BindPoint::GRAPHICS);
         commands.SetViewport({ 0.0f, 0.0f, static_cast<float>(viewportWidth), static_cast<float>(viewportHeight), 0.0f, 1.0f });
         commands.SetScissor({ 0, 0, static_cast<nri::Dim_t>(viewportWidth), static_cast<nri::Dim_t>(viewportHeight) });
@@ -1801,26 +1878,6 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
             addFallbackUAV(inputs.OutCorrespondenceID, m_FallbackUIntUAV, "_CorrID");
 
             graph.AddPass(std::string(classifyPassName), usages);
-
-            const auto& recordsBuf = inputs.DrawRecords ? *inputs.DrawRecords : slot.DrawRecordsBuffer;
-            bool ok = graph.RequirePassFeatures(classifyPassName, M23GraphContract::RequiredFeaturesForPass(M23GraphContract::M23PassKind::VisibilityResolve)) &&
-                      graph.DeclareBuffer(classifyPassName, recordsBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead) &&
-                      graph.DeclareBuffer(classifyPassName, slot.BinCB.AcquireLease(), RHI::RHIAccess::ConstantBuffer) &&
-                      graph.DeclareBuffer(classifyPassName, slot.BinArgsBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage,
-                                          RenderGraph::Access::Write, false, "VisBinArgs") &&
-                      graph.DeclareBuffer(classifyPassName, slot.BinTileListBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage,
-                                          RenderGraph::Access::Write, false, "VisBinTileList") &&
-                      graph.DeclareBuffer(classifyPassName, slot.BinTelemetryBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage,
-                                          RenderGraph::Access::Write, false, "VisBinTelemetry") &&
-                      graph.DeclareBuffer(classifyPassName, slot.WaveTelemetryBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage,
-                                          RenderGraph::Access::Write, false, "VisWaveTelemetry");
-            auto& bindless = RHI::RHIBindlessRegistry::Get();
-            if (bindless.IsInitialized()) {
-                ok = ok && graph.DeclareBuffer(classifyPassName, bindless.GetMaterialHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
-            }
-            if (!ok) {
-                return false;
-            }
         }
 
         // Pass 2: Binned Visibility Resolve (Indirect Dispatch per Material Family)
@@ -1828,7 +1885,48 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
                                 clusterHeaderBuf, clusterGridBuf, clusterIndicesBuf, clusterLightsBuf)) {
             return false;
         }
-        return graph.DeclareBuffer(resolvePassName, slot.BinArgsBuffer.AcquireLease(), RHI::RHIAccess::ArgumentBuffer,
+        return DeclareBinnedResolveReads(graph, classifyPassName, resolvePassName, inputs,
+                                         clusterHeaderBuf, clusterGridBuf, clusterIndicesBuf, clusterLightsBuf);
+    }
+
+    bool VisibilityBufferPass::DeclareBinnedResolveReads(RenderGraph& graph,
+                                                         std::string_view classifyPassName,
+                                                         std::string_view resolvePassName,
+                                                         const VisResolveDispatchInputs& inputs,
+                                                         const RHI::RHIBuffer* clusterHeaderBuf,
+                                                         const RHI::RHIBuffer* clusterGridBuf,
+                                                         const RHI::RHIBuffer* clusterIndicesBuf,
+                                                         const RHI::RHIBuffer* clusterLightsBuf) const {
+        if (!IsValid() || !m_BinningAvailable || !inputs.GeometryArena || !inputs.Instances ||
+            m_ActiveSlot >= m_Slots.size()) {
+            return false;
+        }
+        const auto& slot = m_Slots[m_ActiveSlot];
+        if (!slot.BinArgsBuffer.IsValid() || !slot.BinTileListBuffer.IsValid() || !slot.BinTelemetryBuffer.IsValid()) {
+            return false;
+        }
+        const auto& recordsBuf = inputs.DrawRecords ? *inputs.DrawRecords : slot.DrawRecordsBuffer;
+        bool ok = graph.RequirePassFeatures(classifyPassName, M23GraphContract::RequiredFeaturesForPass(M23GraphContract::M23PassKind::VisibilityResolve)) &&
+                  graph.DeclareBuffer(classifyPassName, recordsBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead) &&
+                  graph.DeclareBuffer(classifyPassName, slot.BinCB.AcquireLease(), RHI::RHIAccess::ConstantBuffer) &&
+                  graph.DeclareBuffer(classifyPassName, slot.BinArgsBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage,
+                                      RenderGraph::Access::Write, false, "VisBinArgs") &&
+                  graph.DeclareBuffer(classifyPassName, slot.BinTileListBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage,
+                                      RenderGraph::Access::Write, false, "VisBinTileList") &&
+                  graph.DeclareBuffer(classifyPassName, slot.BinTelemetryBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage,
+                                      RenderGraph::Access::Write, false, "VisBinTelemetry") &&
+                  graph.DeclareBuffer(classifyPassName, slot.WaveTelemetryBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage,
+                                      RenderGraph::Access::Write, false, "VisWaveTelemetry");
+        auto& bindless = RHI::RHIBindlessRegistry::Get();
+        if (bindless.IsInitialized()) {
+            ok = ok && graph.DeclareBuffer(classifyPassName, bindless.GetMaterialHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        }
+        if (!ok) {
+            return false;
+        }
+        return DeclareResolveReads(graph, resolvePassName, inputs,
+                                   clusterHeaderBuf, clusterGridBuf, clusterIndicesBuf, clusterLightsBuf) &&
+               graph.DeclareBuffer(resolvePassName, slot.BinArgsBuffer.AcquireLease(), RHI::RHIAccess::ArgumentBuffer,
                                    RenderGraph::Access::Read, true, "VisBinArgs") &&
                graph.DeclareBuffer(resolvePassName, slot.BinTileListBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceRead,
                                    RenderGraph::Access::Read, true, "VisBinTileList") &&

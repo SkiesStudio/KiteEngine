@@ -255,20 +255,21 @@ namespace Axle {
         }
 
         // Compute pipeline layout matching GPUClusterCull.hlsl
-        // Set 0 (space2): u0..u6 StorageBuffers, t7..t9 StructuredBuffers
-        // Set 1 (space8): t0..t1 Buffers, t2..t17 Texture2D[16]
+        // Set 0 (space2): u0..u7 StorageBuffers, t8..t10 StructuredBuffers
+        // Set 1 (space8): t0..t1 Buffers, t2..t17 Texture2D[16], t18..t19 DAG buffers
         nri::RootConstantDesc pushConst{ 0u, sizeof(ClusterPushConstants), nri::StageBits::COMPUTE_SHADER };
         nri::DescriptorRangeDesc space2Ranges[2]{};
-        space2Ranges[0] = { 0u, 7u, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, nri::StageBits::COMPUTE_SHADER };
-        space2Ranges[1] = { 7u, 3u, nri::DescriptorType::STRUCTURED_BUFFER, nri::StageBits::COMPUTE_SHADER };
+        space2Ranges[0] = { 0u, 8u, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, nri::StageBits::COMPUTE_SHADER };
+        space2Ranges[1] = { 8u, 3u, nri::DescriptorType::STRUCTURED_BUFFER, nri::StageBits::COMPUTE_SHADER };
 
-        nri::DescriptorRangeDesc space8Ranges[2]{};
+        nri::DescriptorRangeDesc space8Ranges[3]{};
         space8Ranges[0] = { 0u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, nri::StageBits::COMPUTE_SHADER };
         space8Ranges[1] = { 2u, 16u, nri::DescriptorType::TEXTURE, nri::StageBits::COMPUTE_SHADER, nri::DescriptorRangeBits::ARRAY };
+        space8Ranges[2] = { 18u, 2u, nri::DescriptorType::STRUCTURED_BUFFER, nri::StageBits::COMPUTE_SHADER };
 
         nri::DescriptorSetDesc sets[2]{};
         sets[0] = { 2u, space2Ranges, 2u };
-        sets[1] = { 8u, space8Ranges, 2u };
+        sets[1] = { 8u, space8Ranges, 3u };
 
         nri::PipelineLayoutDesc plDesc{};
         plDesc.rootRegisterSpace = 0u;
@@ -284,7 +285,7 @@ namespace Axle {
         }
 
         auto& compiler = RHI::RHIShaderCompiler::Get();
-        if (!compiler.Init()) {
+        if (compiler.IsDXCFallbackAllowed() && !compiler.Init()) {
             Shutdown();
             return false;
         }
@@ -309,10 +310,11 @@ namespace Axle {
             return true;
         };
 
-        RHI::RHIShaderBytecode evalBC, scanBC, emitBC;
+        RHI::RHIShaderBytecode evalBC, scanBC, emitBC, finalizeBC;
         if (!compileCS("ClusterEvalBlockScanCS", evalBC) ||
             !compileCS("ClusterScanBlockSumsCS", scanBC) ||
-            !compileCS("ClusterEmitCS", emitBC)) {
+            !compileCS("ClusterEmitCS", emitBC) ||
+            !compileCS("ClusterFinalizeMeshArgCS", finalizeBC)) {
             Shutdown();
             return false;
         }
@@ -325,16 +327,29 @@ namespace Axle {
         m_ScanBlocksPSO = RHI::RHIPipelineCache::Get().GetOrCreateComputePipeline(cp);
         cp.ComputeShader = emitBC;
         m_EmitPSO = RHI::RHIPipelineCache::Get().GetOrCreateComputePipeline(cp);
-        if (!m_EvalScanPSO || !m_ScanBlocksPSO || !m_EmitPSO) {
+        cp.ComputeShader = finalizeBC;
+        m_FinalizeMeshArgPSO = RHI::RHIPipelineCache::Get().GetOrCreateComputePipeline(cp);
+        if (!m_EvalScanPSO || !m_ScanBlocksPSO || !m_EmitPSO || !m_FinalizeMeshArgPSO) {
             Shutdown();
             m_Diagnostic = "CLUSTER_CULLER_INIT: failed creating compute PSOs.";
             return false;
         }
 
+        const GPUSelectedCluster dummySel{};
+        const GPUMeshTaskArg dummyMeshArg{};
+        if (!m_DAGDummySelectedBuf.Init(RHI::RHIBufferDesc::Structured(
+                1u, sizeof(GPUSelectedCluster), false, RHI::RHIMemoryLocation::HostUpload, desc.DebugName + "_DummyDAGSel"), &dummySel) ||
+            !m_DAGDummyMeshArgBuf.Init(RHI::RHIBufferDesc::Structured(
+                1u, sizeof(GPUMeshTaskArg), false, RHI::RHIMemoryLocation::HostUpload, desc.DebugName + "_DummyDAGArg"), &dummyMeshArg)) {
+            Shutdown();
+            m_Diagnostic = "CLUSTER_CULLER_INIT: dummy DAG buffers init failed.";
+            return false;
+        }
+
         RHI::RHIDescriptorRingDesc ringDesc{};
         ringDesc.PoolDesc.MaxDescriptorSets = 8u;
-        ringDesc.PoolDesc.MaxStructuredBuffers = 16u;
-        ringDesc.PoolDesc.MaxStorageStructuredBuffers = 24u;
+        ringDesc.PoolDesc.MaxStructuredBuffers = 32u;
+        ringDesc.PoolDesc.MaxStorageStructuredBuffers = 36u;
         ringDesc.PoolDesc.MaxTextures = 48u;
         ringDesc.MinSlots = slots;
         ringDesc.MaxSlots = slots;
@@ -358,6 +373,23 @@ namespace Axle {
         m_SlotScratch.resize(slots);
         for (size_t i = 0u; i < m_SlotScratch.size(); ++i) {
             SlotScratch& sc = m_SlotScratch[i];
+            RHI::RHIBufferDesc meshArgDesc{};
+            meshArgDesc.Size = sizeof(GPUMeshTaskArg);
+            meshArgDesc.StructureStride = sizeof(GPUMeshTaskArg);
+            meshArgDesc.Usage = RHI::RHIBufferUsage::ShaderResource |
+                                RHI::RHIBufferUsage::ShaderResourceStorage |
+                                RHI::RHIBufferUsage::Argument;
+            meshArgDesc.MemoryLocation = RHI::RHIMemoryLocation::Device;
+            meshArgDesc.DebugName = desc.DebugName + "_Phase1MeshArg_" + std::to_string(i);
+            if (!sc.Phase1MeshTaskArgBuffer.Init(meshArgDesc)) {
+                Shutdown();
+                return false;
+            }
+            meshArgDesc.DebugName = desc.DebugName + "_Phase2MeshArg_" + std::to_string(i);
+            if (!sc.Phase2MeshTaskArgBuffer.Init(meshArgDesc)) {
+                Shutdown();
+                return false;
+            }
             if (!sc.Phase1ViewBuffer.Init(RHI::RHIBufferDesc::Structured(1u, sizeof(GPUClusterCullViewDesc), false, RHI::RHIMemoryLocation::HostUpload, "ClusterP1View")) ||
                 !sc.Phase2ViewBuffer.Init(RHI::RHIBufferDesc::Structured(1u, sizeof(GPUClusterCullViewDesc), false, RHI::RHIMemoryLocation::HostUpload, "ClusterP2View")) ||
                 !sc.DummyDeferredBuffer.Init(RHI::RHIBufferDesc::Structured(1u, sizeof(GPUClusterCandidate), true, RHI::RHIMemoryLocation::Device, "ClusterDummyDef")) ||
@@ -377,13 +409,18 @@ namespace Axle {
 
     void GPUClusterCuller::Shutdown() {
         m_Prepared = false;
+        m_ActiveDAGMode = false;
         m_ActiveInstanceLease = {};
         m_ActiveArenaLease = {};
+        m_ActiveDAGSelectedLease = {};
+        m_ActiveDAGMeshArgLease = {};
         m_ActiveHistoryHiZLeases.clear();
         m_ActiveCurrentHiZLeases.clear();
         if (m_HiZPass) m_HiZPass->Shutdown();
         m_HiZPass.reset();
         m_SlotScratch.clear();
+        m_DAGDummySelectedBuf.Shutdown();
+        m_DAGDummyMeshArgBuf.Shutdown();
         m_DescriptorRing.Shutdown();
         m_ComputeLayout.Shutdown();
         m_Phase1Batch.Shutdown();
@@ -391,12 +428,13 @@ namespace Axle {
         m_EvalScanPSO = nullptr;
         m_ScanBlocksPSO = nullptr;
         m_EmitPSO = nullptr;
+        m_FinalizeMeshArgPSO = nullptr;
         m_DeviceEpoch = 0ull;
     }
 
     bool GPUClusterCuller::IsValid() const {
         return m_Phase1Batch.IsValid() && m_Phase2Batch.IsValid() &&
-               m_ComputeLayout.IsValid() && m_EvalScanPSO && m_ScanBlocksPSO && m_EmitPSO &&
+               m_ComputeLayout.IsValid() && m_EvalScanPSO && m_ScanBlocksPSO && m_EmitPSO && m_FinalizeMeshArgPSO &&
                m_HiZPass && m_HiZPass->IsInitialized() &&
                m_DeviceEpoch == RHI::RHIDevice::Get().GetEpoch();
     }
@@ -443,11 +481,42 @@ namespace Axle {
                                            std::span<const GPUClusterCandidate> candidates,
                                            const GPUClusterCullPrepParams& params,
                                            ConservativeHiZPyramid& pyramid) {
+        return PrepareTwoPhaseImpl(instanceSlice, arena, candidates, nullptr, nullptr,
+                                   static_cast<uint32_t>(candidates.size()), params, pyramid);
+    }
+
+    bool GPUClusterCuller::PrepareTwoPhaseDAG(const GPUInstanceStreamSlice& instanceSlice,
+                                              const UnifiedGeometryArena& arena,
+                                              const RHI::RHIBuffer& dagSelectedClusters,
+                                              const RHI::RHIBuffer& dagMeshTaskArg,
+                                              uint32_t maxCandidateBudget,
+                                              const GPUClusterCullPrepParams& params,
+                                              ConservativeHiZPyramid& pyramid) {
+        return PrepareTwoPhaseImpl(instanceSlice, arena, {}, &dagSelectedClusters, &dagMeshTaskArg,
+                                   maxCandidateBudget, params, pyramid);
+    }
+
+    bool GPUClusterCuller::PrepareTwoPhaseImpl(const GPUInstanceStreamSlice& instanceSlice,
+                                               const UnifiedGeometryArena& arena,
+                                               std::span<const GPUClusterCandidate> candidates,
+                                               const RHI::RHIBuffer* dagSelectedClusters,
+                                               const RHI::RHIBuffer* dagMeshTaskArg,
+                                               uint32_t maxCandidateBudget,
+                                               const GPUClusterCullPrepParams& params,
+                                               ConservativeHiZPyramid& pyramid) {
+        const bool dagMode = (dagSelectedClusters != nullptr && dagMeshTaskArg != nullptr);
         if (!IsValid() || !instanceSlice.Valid || !instanceSlice.Buffer || !arena.IsValid() || !pyramid.IsValid()) {
             m_Diagnostic = "CLUSTER_CULLER_PREPARE: invalid inputs.";
             return false;
         }
-        if (candidates.size() > m_Desc.MaxCandidates) {
+        if (dagMode && (!dagSelectedClusters->IsValid() || !dagMeshTaskArg->IsValid())) {
+            m_Diagnostic = "CLUSTER_CULLER_PREPARE: invalid DAG cluster or mesh arg buffer.";
+            return false;
+        }
+        const uint32_t candCount = dagMode
+            ? std::min<uint32_t>(maxCandidateBudget, m_Desc.MaxCandidates)
+            : static_cast<uint32_t>(candidates.size());
+        if (!dagMode && candidates.size() > m_Desc.MaxCandidates) {
             m_Diagnostic = "CLUSTER_CULLER_PREPARE: candidate count exceeds MaxCandidates.";
             return false;
         }
@@ -460,11 +529,10 @@ namespace Axle {
         auto* pool = m_DescriptorRing.GetActivePool();
         if (!pool || slotIdx >= m_SlotScratch.size()) return false;
 
-        const uint32_t candCount = static_cast<uint32_t>(candidates.size());
         if (!EnsureSlotCapacity(slotIdx, candCount)) return false;
 
         SlotScratch& sc = m_SlotScratch[slotIdx];
-        if (candCount > 0u) {
+        if (!dagMode && candCount > 0u) {
             if (!sc.CandidatesBuffer.UpdateData(candidates.data(), static_cast<uint64_t>(candCount) * sizeof(GPUClusterCandidate))) {
                 return false;
             }
@@ -488,6 +556,8 @@ namespace Axle {
                                  histValid ? 1.0f : 0.0f);
         v1.ProjParams = glm::vec4(isPersp ? 1.0f : 0.0f, params.HiZDepthEps, params.ConeEps, 0.0f);
         uint32_t modeFlags = params.ModeFlags;
+        if (dagMode) modeFlags |= kGPUClusterCullDAGSelectedMode;
+        else modeFlags &= ~kGPUClusterCullDAGSelectedMode;
         if (!UsesHardwareCountBuffer()) modeFlags |= kGPUClusterCullZeroUnusedFixed;
         v1.FilterParams = glm::uvec4(params.RequiredFlags, params.ExcludedFlags, params.BucketFilter, modeFlags);
         v1.RangeParams = glm::uvec4(candCount, m_Desc.MaxDrawCount, sc.CandidateCapacity, 0u);
@@ -544,11 +614,16 @@ namespace Axle {
             m_ActiveHistoryHiZLeases.push_back(failTex->AcquireLease());
         }
 
+        const RHI::RHIBuffer& activeDagSel = dagMode ? *dagSelectedClusters : m_DAGDummySelectedBuf;
+        const RHI::RHIBuffer& activeDagArg = dagMode ? *dagMeshTaskArg : m_DAGDummyMeshArgBuf;
+        const std::vector<nri::Descriptor*> dagSRVs = { activeDagSel.GetSRV(), activeDagArg.GetSRV() };
+
         const bool updOk =
             pool->UpdateBufferRange(sc.Phase1Space2Set, 0u, 0u, {
                 p1Args->GetUAV(), p1Cnt->GetUAV(), p1Lkp->GetUAV(),
                 sc.VisDecisionsBuffer.GetUAV(), sc.BlockSumsBuffer.GetUAV(),
-                sc.DeferredBuffer.GetUAV(), sc.DefDecisionsBuffer.GetUAV()
+                sc.DeferredBuffer.GetUAV(), sc.DefDecisionsBuffer.GetUAV(),
+                sc.Phase1MeshTaskArgBuffer.GetUAV()
             }) &&
             pool->UpdateBufferRange(sc.Phase1Space2Set, 1u, 0u, {
                 sc.Phase1ViewBuffer.GetSRV(), sc.CandidatesBuffer.GetSRV(), sc.DummyCountsBuffer.GetSRV()
@@ -557,10 +632,12 @@ namespace Axle {
                 instanceSlice.Buffer->GetSRV(), arena.GetSRV()
             }) &&
             pool->UpdateTextureRange(sc.Phase1Space8Set, 1u, 0u, histSRVs) &&
+            pool->UpdateBufferRange(sc.Phase1Space8Set, 2u, 0u, dagSRVs) &&
             pool->UpdateBufferRange(sc.Phase2Space2Set, 0u, 0u, {
                 p2Args->GetUAV(), p2Cnt->GetUAV(), p2Lkp->GetUAV(),
                 sc.VisDecisionsBuffer.GetUAV(), sc.BlockSumsBuffer.GetUAV(),
-                sc.DummyDeferredBuffer.GetUAV(), sc.DefDecisionsBuffer.GetUAV()
+                sc.DummyDeferredBuffer.GetUAV(), sc.DefDecisionsBuffer.GetUAV(),
+                sc.Phase2MeshTaskArgBuffer.GetUAV()
             }) &&
             pool->UpdateBufferRange(sc.Phase2Space2Set, 1u, 0u, {
                 sc.Phase2ViewBuffer.GetSRV(), sc.DeferredBuffer.GetSRV(), p1Cnt->GetSRV()
@@ -568,7 +645,8 @@ namespace Axle {
             pool->UpdateBufferRange(sc.Phase2Space8Set, 0u, 0u, {
                 instanceSlice.Buffer->GetSRV(), arena.GetSRV()
             }) &&
-            pool->UpdateTextureRange(sc.Phase2Space8Set, 1u, 0u, curSRVs);
+            pool->UpdateTextureRange(sc.Phase2Space8Set, 1u, 0u, curSRVs) &&
+            pool->UpdateBufferRange(sc.Phase2Space8Set, 2u, 0u, dagSRVs);
 
         if (!updOk) {
             m_Diagnostic = "CLUSTER_CULLER_PREPARE: descriptor update failed.";
@@ -587,24 +665,32 @@ namespace Axle {
         m_HistoryValidThisFrame = histValid;
         m_ActiveInstanceLease = instanceSlice.BufferLease;
         m_ActiveArenaLease = arena.AcquireBufferLease();
+        m_ActiveDAGMode = dagMode;
+        m_ActiveDAGSelectedLease = activeDagSel.AcquireLease();
+        m_ActiveDAGMeshArgLease = activeDagArg.AcquireLease();
         m_Prepared = true;
         return true;
     }
 
-    bool GPUClusterCuller::DeclarePhase1CullPass(RenderGraph& graph,
-                                                 std::string_view passName,
-                                                 std::span<const RenderGraph::Resource> historyHiZResources,
-                                                 RenderGraph::Resource failOpenHiZResource) const {
-        if (!m_Prepared || m_ActiveSlot >= m_SlotScratch.size()) return false;
-        const SlotScratch& sc = m_SlotScratch[m_ActiveSlot];
+    bool GPUClusterCuller::DeclarePhase1CullTextures(RenderGraph& graph,
+                                                     std::string_view passName,
+                                                     std::span<const RenderGraph::Resource> historyHiZResources,
+                                                     RenderGraph::Resource failOpenHiZResource,
+                                                     bool historyValid) const {
         std::vector<RenderGraph::Use> texUses;
         texUses.push_back({ failOpenHiZResource, RHI::RHIResourceLayout::ShaderResource });
-        if (m_HistoryValidThisFrame) {
+        if (historyValid) {
             for (const auto& res : historyHiZResources) {
                 texUses.push_back({ res, RHI::RHIResourceLayout::ShaderResource });
             }
         }
         graph.AddPass(std::string(passName), std::move(texUses));
+        return true;
+    }
+
+    bool GPUClusterCuller::DeclarePhase1CullReads(RenderGraph& graph, std::string_view passName) const {
+        if (!m_Prepared || m_ActiveSlot >= m_SlotScratch.size()) return false;
+        const SlotScratch& sc = m_SlotScratch[m_ActiveSlot];
         return
             M23GraphContract::DeclareBufferRole(graph, passName, M23GraphContract::M23GraphResourceRole::InstanceStream,
                                                 m_ActiveInstanceLease, RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true) &&
@@ -621,11 +707,24 @@ namespace Axle {
             graph.DeclareBuffer(passName, sc.DeferredBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false) &&
             graph.DeclareBuffer(passName, sc.VisDecisionsBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false) &&
             graph.DeclareBuffer(passName, sc.DefDecisionsBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false) &&
-            graph.DeclareBuffer(passName, sc.BlockSumsBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false);
+            graph.DeclareBuffer(passName, sc.BlockSumsBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false) &&
+            graph.DeclareBuffer(passName, sc.Phase1MeshTaskArgBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false) &&
+            graph.DeclareBuffer(passName, m_ActiveDAGSelectedLease, RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true) &&
+            graph.DeclareBuffer(passName, m_ActiveDAGMeshArgLease, RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true);
+    }
+
+    bool GPUClusterCuller::DeclarePhase1CullPass(RenderGraph& graph,
+                                                 std::string_view passName,
+                                                 std::span<const RenderGraph::Resource> historyHiZResources,
+                                                 RenderGraph::Resource failOpenHiZResource) const {
+        if (!m_Prepared || m_ActiveSlot >= m_SlotScratch.size()) return false;
+        return DeclarePhase1CullTextures(graph, passName, historyHiZResources, failOpenHiZResource, m_HistoryValidThisFrame) &&
+               DeclarePhase1CullReads(graph, passName);
     }
 
     bool GPUClusterCuller::DeclarePhase1DrawReads(RenderGraph& graph, std::string_view passName) const {
-        if (!m_Prepared) return false;
+        if (!m_Prepared || m_ActiveSlot >= m_SlotScratch.size()) return false;
+        const SlotScratch& sc = m_SlotScratch[m_ActiveSlot];
         bool ok = M23GraphContract::DeclareBufferRole(graph, passName, M23GraphContract::M23GraphResourceRole::IndirectArgumentBuffer,
                                                       m_Phase1Batch.AcquireArgumentLease(m_ActiveSlot), RHI::RHIAccess::ArgumentBuffer, RenderGraph::Access::Read, true);
         if (m_Phase1Batch.UsesHardwareCountBuffer()) {
@@ -633,6 +732,9 @@ namespace Axle {
                                                            m_Phase1Batch.AcquireCountLease(m_ActiveSlot), RHI::RHIAccess::ArgumentBuffer, RenderGraph::Access::Read, true);
         }
         return ok &&
+               graph.DeclareBuffer(passName, sc.Phase1MeshTaskArgBuffer.AcquireLease(),
+                                   RHI::RHIAccess::ArgumentBuffer | RHI::RHIAccess::ShaderResourceRead,
+                                   RenderGraph::Access::Read, true) &&
                graph.DeclareBuffer(passName, m_Phase1Batch.AcquireInstanceLookupLease(m_ActiveSlot),
                                    RHI::RHIAccess::VertexBuffer | RHI::RHIAccess::ShaderResourceRead) &&
                M23GraphContract::DeclareBufferRole(graph, passName, M23GraphContract::M23GraphResourceRole::InstanceStream,
@@ -647,7 +749,7 @@ namespace Axle {
                                                       RenderGraph::Resource phase1DepthRes,
                                                       std::span<const RenderGraph::Resource> currentHiZResources,
                                                       std::string_view passPrefix) {
-        if (!m_Prepared || currentHiZResources.empty()) return false;
+        if (currentHiZResources.empty()) return false;
         return DeclareHiZPyramidPasses(graph, phase1DepthRes, currentHiZResources, passPrefix);
     }
 
@@ -659,18 +761,22 @@ namespace Axle {
         return m_HiZPass->DeclarePyramid(graph, depthRes, hiZResources, passPrefix);
     }
 
-    bool GPUClusterCuller::DeclarePhase2RetestPass(RenderGraph& graph,
-                                                   std::string_view passName,
-                                                   std::span<const RenderGraph::Resource> currentHiZResources,
-                                                   RenderGraph::Resource failOpenHiZResource) const {
-        if (!m_Prepared || m_ActiveSlot >= m_SlotScratch.size()) return false;
-        const SlotScratch& sc = m_SlotScratch[m_ActiveSlot];
+    bool GPUClusterCuller::DeclarePhase2RetestTextures(RenderGraph& graph,
+                                                      std::string_view passName,
+                                                      std::span<const RenderGraph::Resource> currentHiZResources,
+                                                      RenderGraph::Resource failOpenHiZResource) const {
         std::vector<RenderGraph::Use> texUses;
         texUses.push_back({ failOpenHiZResource, RHI::RHIResourceLayout::ShaderResource });
         for (const auto& res : currentHiZResources) {
             texUses.push_back({ res, RHI::RHIResourceLayout::ShaderResource });
         }
         graph.AddPass(std::string(passName), std::move(texUses));
+        return true;
+    }
+
+    bool GPUClusterCuller::DeclarePhase2RetestReads(RenderGraph& graph, std::string_view passName) const {
+        if (!m_Prepared || m_ActiveSlot >= m_SlotScratch.size()) return false;
+        const SlotScratch& sc = m_SlotScratch[m_ActiveSlot];
         return
             M23GraphContract::DeclareBufferRole(graph, passName, M23GraphContract::M23GraphResourceRole::InstanceStream,
                                                 m_ActiveInstanceLease, RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true) &&
@@ -688,11 +794,24 @@ namespace Axle {
             graph.DeclareBuffer(passName, sc.DummyDeferredBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false) &&
             graph.DeclareBuffer(passName, sc.VisDecisionsBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false) &&
             graph.DeclareBuffer(passName, sc.DefDecisionsBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false) &&
-            graph.DeclareBuffer(passName, sc.BlockSumsBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false);
+            graph.DeclareBuffer(passName, sc.BlockSumsBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false) &&
+            graph.DeclareBuffer(passName, sc.Phase2MeshTaskArgBuffer.AcquireLease(), RHI::RHIAccess::ShaderResourceStorage, RenderGraph::Access::Write, false) &&
+            graph.DeclareBuffer(passName, m_ActiveDAGSelectedLease, RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true) &&
+            graph.DeclareBuffer(passName, m_ActiveDAGMeshArgLease, RHI::RHIAccess::ShaderResourceRead, RenderGraph::Access::Read, true);
+    }
+
+    bool GPUClusterCuller::DeclarePhase2RetestPass(RenderGraph& graph,
+                                                   std::string_view passName,
+                                                   std::span<const RenderGraph::Resource> currentHiZResources,
+                                                   RenderGraph::Resource failOpenHiZResource) const {
+        if (!m_Prepared || m_ActiveSlot >= m_SlotScratch.size()) return false;
+        return DeclarePhase2RetestTextures(graph, passName, currentHiZResources, failOpenHiZResource) &&
+               DeclarePhase2RetestReads(graph, passName);
     }
 
     bool GPUClusterCuller::DeclarePhase2DrawReads(RenderGraph& graph, std::string_view passName) const {
-        if (!m_Prepared) return false;
+        if (!m_Prepared || m_ActiveSlot >= m_SlotScratch.size()) return false;
+        const SlotScratch& sc = m_SlotScratch[m_ActiveSlot];
         bool ok = M23GraphContract::DeclareBufferRole(graph, passName, M23GraphContract::M23GraphResourceRole::IndirectArgumentBuffer,
                                                       m_Phase2Batch.AcquireArgumentLease(m_ActiveSlot), RHI::RHIAccess::ArgumentBuffer, RenderGraph::Access::Read, true);
         if (m_Phase2Batch.UsesHardwareCountBuffer()) {
@@ -700,6 +819,9 @@ namespace Axle {
                                                            m_Phase2Batch.AcquireCountLease(m_ActiveSlot), RHI::RHIAccess::ArgumentBuffer, RenderGraph::Access::Read, true);
         }
         return ok &&
+               graph.DeclareBuffer(passName, sc.Phase2MeshTaskArgBuffer.AcquireLease(),
+                                   RHI::RHIAccess::ArgumentBuffer | RHI::RHIAccess::ShaderResourceRead,
+                                   RenderGraph::Access::Read, true) &&
                graph.DeclareBuffer(passName, m_Phase2Batch.AcquireInstanceLookupLease(m_ActiveSlot),
                                    RHI::RHIAccess::VertexBuffer | RHI::RHIAccess::ShaderResourceRead) &&
                M23GraphContract::DeclareBufferRole(graph, passName, M23GraphContract::M23GraphResourceRole::InstanceStream,
@@ -717,6 +839,9 @@ namespace Axle {
         if (!pool || !sc.Phase1Space2Set || !sc.Phase1Space8Set) return false;
 
         for (const auto& lease : m_ActiveHistoryHiZLeases) commands.KeepAlive(lease);
+        commands.KeepAlive(sc.Phase1MeshTaskArgBuffer.AcquireLease());
+        commands.KeepAlive(m_ActiveDAGSelectedLease);
+        commands.KeepAlive(m_ActiveDAGMeshArgLease);
 
         commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_ComputeLayout);
         pool->Bind(commands.GetNative());
@@ -744,6 +869,10 @@ namespace Axle {
 
         commands.SetPipeline(m_EmitPSO);
         commands.Dispatch(m_Phase1MaxEmitBlocks, 1u, 1u);
+        commands.PipelineBarrier(uavBarrier);
+
+        commands.SetPipeline(m_FinalizeMeshArgPSO);
+        commands.Dispatch(1u, 1u, 1u);
         return commands.IsRecording();
     }
 
@@ -754,6 +883,9 @@ namespace Axle {
         if (!pool || !sc.Phase2Space2Set || !sc.Phase2Space8Set) return false;
 
         for (const auto& lease : m_ActiveCurrentHiZLeases) commands.KeepAlive(lease);
+        commands.KeepAlive(sc.Phase2MeshTaskArgBuffer.AcquireLease());
+        commands.KeepAlive(m_ActiveDAGSelectedLease);
+        commands.KeepAlive(m_ActiveDAGMeshArgLease);
 
         commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_ComputeLayout);
         pool->Bind(commands.GetNative());
@@ -781,6 +913,10 @@ namespace Axle {
 
         commands.SetPipeline(m_EmitPSO);
         commands.Dispatch(m_Phase2MaxEmitBlocks, 1u, 1u);
+        commands.PipelineBarrier(uavBarrier);
+
+        commands.SetPipeline(m_FinalizeMeshArgPSO);
+        commands.Dispatch(1u, 1u, 1u);
         return commands.IsRecording();
     }
 
@@ -837,6 +973,14 @@ namespace Axle {
         m_DescriptorRing.StampActiveCompletion(token);
         if (m_HiZPass) m_HiZPass->StampCompletion(token);
         m_Prepared = false;
+    }
+
+    const RHI::RHIBuffer* GPUClusterCuller::GetActivePhase1MeshTaskArgBuffer() const {
+        return m_ActiveSlot < m_SlotScratch.size() ? &m_SlotScratch[m_ActiveSlot].Phase1MeshTaskArgBuffer : nullptr;
+    }
+
+    const RHI::RHIBuffer* GPUClusterCuller::GetActivePhase2MeshTaskArgBuffer() const {
+        return m_ActiveSlot < m_SlotScratch.size() ? &m_SlotScratch[m_ActiveSlot].Phase2MeshTaskArgBuffer : nullptr;
     }
 
     GPUClusterConeCPUStats GPUClusterCuller::EvaluateConeReferenceCPU(
