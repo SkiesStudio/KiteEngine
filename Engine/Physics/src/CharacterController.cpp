@@ -203,6 +203,12 @@ namespace Kite {
     }
 
     void CharacterController::SetLinearVelocity(const glm::vec3& velocity) {
+        m_TargetHorizontalVelocity = glm::vec3(velocity.x, 0.0f, velocity.z);
+        m_VerticalVelocity = velocity.y;
+        if (glm::dot(velocity, velocity) <= 1e-8f) {
+            m_JumpRequested = false;
+            m_PendingJumpSpeed = 0.0f;
+        }
         if (m_Character) {
             m_Character->SetLinearVelocity(ToJolt(velocity));
         }

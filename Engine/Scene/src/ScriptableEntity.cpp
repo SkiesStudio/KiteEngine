@@ -1,5 +1,6 @@
 #include <Kite/ScriptableEntity.hpp>
 #include <Kite/Scene.hpp>
+#include <Kite/ScenePhysicsBridge.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/ScriptComponents.hpp>
 #include <Kite/VFXComponents.hpp>
@@ -52,8 +53,9 @@ namespace Kite {
                                          const glm::vec3& scale) {
         auto* sceneData = m_Entity.GetSceneData();
         if (sceneData && m_Entity) {
-            sceneData->SetLocalTransform(m_Entity, translation, rotation, scale);
-            NotifyTransformDiscontinuity();
+            ScenePhysicsBridge::TeleportEntityLocal(
+                *sceneData, static_cast<entt::entity>(m_Entity), GetPhysicsScene(),
+                translation, rotation, scale, true);
         }
     }
 

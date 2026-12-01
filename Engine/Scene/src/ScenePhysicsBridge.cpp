@@ -1,5 +1,6 @@
 #include <Kite/ScenePhysicsBridge.hpp>
 #include <Kite/Scene.hpp>
+#include <Kite/SceneCharacterBridge.hpp>
 #include <Kite/SceneData.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/Components.hpp>
@@ -22,6 +23,96 @@ namespace Kite {
         bool IsFiniteQuat(const glm::quat& q) {
             return std::isfinite(q.x) && std::isfinite(q.y) && std::isfinite(q.z) && std::isfinite(q.w) &&
                 glm::dot(q, q) > 1e-8f;
+        }
+
+        bool IsFiniteMatrix(const glm::mat4& m) {
+            for (int c = 0; c < 4; ++c) {
+                for (int r = 0; r < 4; ++r) {
+                    if (!std::isfinite(m[c][r])) return false;
+                }
+            }
+            return true;
+        }
+
+        glm::quat ExtractRotationFromMatrix(const glm::mat4& m) {
+            auto axes = glm::mat3(m);
+            for (int axis = 0; axis < 3; ++axis) {
+                const auto length = glm::length(axes[axis]);
+                axes[axis] = length > 1e-6f ? axes[axis] / length : glm::vec3(axis == 0, axis == 1, axis == 2);
+            }
+            return glm::normalize(glm::quat_cast(axes));
+        }
+
+        bool ComputeEntityWorldPose(SceneData& scene, entt::entity entityID,
+                                    glm::vec3& outPos, glm::quat& outRot) {
+            const auto world = scene.RecomputeWorldTransform(entityID);
+            if (!IsFiniteMatrix(world)) return false;
+            outRot = ExtractRotationFromMatrix(world);
+            outPos = glm::vec3(world[3]);
+            return IsFiniteVec3(outPos) && IsFiniteQuat(outRot);
+        }
+
+        bool ComputeEntityBodyWorldPose(SceneData& scene, entt::entity entityID,
+                                        glm::vec3& outBodyPos, glm::quat& outBodyRot) {
+            glm::vec3 originPos(0.0f);
+            if (!ComputeEntityWorldPose(scene, entityID, originPos, outBodyRot)) return false;
+            glm::vec3 offset(0.0f);
+            const auto& registry = scene.GetRegistry();
+            if (registry.all_of<CollisionShape3D>(entityID)) {
+                offset = registry.get<CollisionShape3D>(entityID).Offset;
+            }
+            outBodyPos = originPos + outBodyRot * offset;
+            return IsFiniteVec3(outBodyPos);
+        }
+
+        void SyncTeleportedRuntimePose(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene,
+                                       const glm::vec3& originWorldPos, const glm::quat& originWorldRot,
+                                       bool resetVelocity) {
+            auto& registry = scene.GetRegistry();
+            const bool isRuntime = scene.IsRuntimeSimulationActive();
+            const bool entityActive = IsEntityActive(registry, entityID, isRuntime);
+
+            if (physicsScene && registry.all_of<RigidBody3D>(entityID)) {
+                const auto& rb = registry.get<RigidBody3D>(entityID);
+                if (!rb.RuntimeBodyID.IsInvalid() && physicsScene->IsBodyAlive(rb.RuntimeBodyID)) {
+                    glm::vec3 bodyPos = originWorldPos;
+                    glm::quat bodyRot = originWorldRot;
+                    if (!ComputeEntityBodyWorldPose(scene, entityID, bodyPos, bodyRot)) {
+                        bodyPos = originWorldPos;
+                        bodyRot = originWorldRot;
+                    }
+                    const bool activate = (rb.MotionType != BodyMotionType::Static) &&
+                        entityActive && physicsScene->IsBodyInSimulation(rb.RuntimeBodyID);
+                    physicsScene->SetBodyPositionAndRotation(rb.RuntimeBodyID, bodyPos, bodyRot, activate);
+                    if (resetVelocity) {
+                        physicsScene->ClearQueuedImpulses(rb.RuntimeBodyID);
+                        if (rb.MotionType != BodyMotionType::Static) {
+                            physicsScene->SetLinearVelocity(rb.RuntimeBodyID, glm::vec3(0.0f));
+                            physicsScene->SetAngularVelocity(rb.RuntimeBodyID, glm::vec3(0.0f));
+                        }
+                    }
+                }
+            }
+
+            if (registry.all_of<CharacterControllerComponent>(entityID)) {
+                auto& ccc = registry.get<CharacterControllerComponent>(entityID);
+                if (ccc.RuntimeController) {
+                    ccc.RuntimeController->SetPosition(originWorldPos);
+                    ccc.RuntimeController->SetRotation(originWorldRot);
+                    if (resetVelocity) {
+                        ccc.RuntimeController->SetLinearVelocity(glm::vec3(0.0f));
+                        ccc.Velocity = glm::vec3(0.0f);
+                        ccc.VerticalVelocity = 0.0f;
+                        ccc.CurrentSpeed = 0.0f;
+                        ccc.JumpRequested = false;
+                    }
+                }
+                SceneCharacterBridge::NotifyCharacterTeleported(scene, entityID);
+            }
+
+            if (auto* rtScene = scene.GetRuntimeScene()) {
+                rtScene->NotifyTransformDiscontinuity(entityID);
+            }
         }
 
         struct BodyEntityIndex {
@@ -109,12 +200,7 @@ namespace Kite {
                 (glm::translate(glm::mat4(1.0f), position) * glm::mat4_cast(rotation));
             auto& transform = registry.get<TransformComponent>(entity);
             transform.Translation = glm::vec3(local[3]);
-            auto axes = glm::mat3(local);
-            for (int axis = 0; axis < 3; ++axis) {
-                const auto length = glm::length(axes[axis]);
-                axes[axis] = length > 1e-6f ? axes[axis] / length : glm::vec3(axis == 0, axis == 1, axis == 2);
-            }
-            transform.Rotation = glm::normalize(glm::quat_cast(axes));
+            transform.Rotation = ExtractRotationFromMatrix(local);
         });
     }
 
@@ -122,22 +208,75 @@ namespace Kite {
         if (!physicsScene) return;
 
         auto& registry = scene.GetRegistry();
+        const bool isRuntime = scene.IsRuntimeSimulationActive();
         auto view = registry.view<RigidBody3D, TransformComponent>();
         for (auto entity : view) {
             const auto& rb = view.get<RigidBody3D>(entity);
-            const auto& tc = view.get<TransformComponent>(entity);
-
             if (!rb.RuntimeBodyID.IsInvalid() && physicsScene->IsBodyAlive(rb.RuntimeBodyID)) {
-                glm::vec3 offset(0.0f);
-                if (registry.all_of<CollisionShape3D>(entity)) {
-                    offset = registry.get<CollisionShape3D>(entity).Offset;
+                glm::vec3 worldPos(0.0f);
+                glm::quat worldRot(1.0f, 0.0f, 0.0f, 0.0f);
+                if (!ComputeEntityBodyWorldPose(scene, entity, worldPos, worldRot)) continue;
+                const bool activate = (rb.MotionType != BodyMotionType::Static) &&
+                    IsEntityActive(registry, entity, isRuntime) &&
+                    physicsScene->IsBodyInSimulation(rb.RuntimeBodyID);
+                physicsScene->SetBodyPositionAndRotation(rb.RuntimeBodyID, worldPos, worldRot, activate);
+                physicsScene->ClearQueuedImpulses(rb.RuntimeBodyID);
+                if (rb.MotionType != BodyMotionType::Static) {
+                    physicsScene->SetLinearVelocity(rb.RuntimeBodyID, glm::vec3(0.0f));
+                    physicsScene->SetAngularVelocity(rb.RuntimeBodyID, glm::vec3(0.0f));
                 }
-                glm::vec3 worldPos = tc.Translation + tc.Rotation * offset;
-                physicsScene->SetBodyPositionAndRotation(rb.RuntimeBodyID, worldPos, tc.Rotation, true);
-                physicsScene->SetLinearVelocity(rb.RuntimeBodyID, glm::vec3(0.0f));
-                physicsScene->SetAngularVelocity(rb.RuntimeBodyID, glm::vec3(0.0f));
             }
         }
+    }
+
+    bool ScenePhysicsBridge::TeleportEntity(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene,
+                                            const glm::vec3& worldPosition, const glm::quat& worldRotation,
+                                            bool resetVelocity) {
+        if (!scene.CanMutate()) return false;
+        auto& registry = scene.GetRegistry();
+        if (!registry.valid(entityID) || !registry.all_of<TransformComponent>(entityID)) return false;
+        if (!IsFiniteVec3(worldPosition) || !IsFiniteQuat(worldRotation)) return false;
+
+        const glm::quat normWorldRot = glm::normalize(worldRotation);
+        const auto& tc = registry.get<TransformComponent>(entityID);
+        glm::vec3 localPos = worldPosition;
+        glm::quat localRot = normWorldRot;
+        const glm::vec3 localScale = tc.Scale;
+
+        if (registry.all_of<HierarchyComponent>(entityID)) {
+            const auto& hc = registry.get<HierarchyComponent>(entityID);
+            if (hc.Parent != entt::null && registry.valid(hc.Parent) && hc.InheritTransform) {
+                const glm::mat4 parentWorld = scene.RecomputeWorldTransform(hc.Parent);
+                const glm::mat4 inherited = InheritedParentTransform(parentWorld, hc);
+                const float det = glm::determinant(inherited);
+                if (std::abs(det) > 1e-8f) {
+                    const glm::mat4 worldPose = glm::translate(glm::mat4(1.0f), worldPosition) *
+                        glm::mat4_cast(normWorldRot);
+                    const glm::mat4 localPose = glm::inverse(inherited) * worldPose;
+                    localPos = glm::vec3(localPose[3]);
+                    localRot = ExtractRotationFromMatrix(localPose);
+                }
+            }
+        }
+
+        if (!scene.SetLocalTransform(entityID, localPos, localRot, localScale)) return false;
+        scene.RecomputeWorldTransform(entityID);
+        SyncTeleportedRuntimePose(scene, entityID, physicsScene, worldPosition, normWorldRot, resetVelocity);
+        return true;
+    }
+
+    bool ScenePhysicsBridge::TeleportEntityLocal(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene,
+                                                 const glm::vec3& localTranslation, const glm::quat& localRotation,
+                                                 const glm::vec3& localScale, bool resetVelocity) {
+        if (!scene.CanMutate()) return false;
+        if (!IsFiniteVec3(localTranslation) || !IsFiniteQuat(localRotation) || !IsFiniteVec3(localScale)) return false;
+        const glm::quat normLocalRot = glm::normalize(localRotation);
+        if (!scene.SetLocalTransform(entityID, localTranslation, normLocalRot, localScale)) return false;
+        glm::vec3 worldPos(0.0f);
+        glm::quat worldRot(1.0f, 0.0f, 0.0f, 0.0f);
+        if (!ComputeEntityWorldPose(scene, entityID, worldPos, worldRot)) return false;
+        SyncTeleportedRuntimePose(scene, entityID, physicsScene, worldPos, worldRot, resetVelocity);
+        return true;
     }
 
     void ScenePhysicsBridge::TeardownEntityPhysics(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene) {
@@ -188,15 +327,9 @@ namespace Kite {
         if (!rb.RuntimeBodyID.IsInvalid() && physicsScene->IsBodyAlive(rb.RuntimeBodyID)) return;
         const auto& shape = registry.get<CollisionShape3D>(entityID);
         const auto& tc = registry.get<TransformComponent>(entityID);
-        const auto world = scene.RecomputeWorldTransform(entityID);
-        auto axes = glm::mat3(world);
-        for (int axis = 0; axis < 3; ++axis) {
-            const auto length = glm::length(axes[axis]);
-            axes[axis] = length > 1e-6f ? axes[axis] / length : glm::vec3(axis == 0, axis == 1, axis == 2);
-        }
-        const auto rotation = glm::normalize(glm::quat_cast(axes));
-        // Authored collider offsets live in the entity's rotated frame.
-        const auto position = glm::vec3(world[3]) + rotation * shape.Offset;
+        glm::vec3 position(0.0f);
+        glm::quat rotation(1.0f, 0.0f, 0.0f, 0.0f);
+        if (!ComputeEntityBodyWorldPose(scene, entityID, position, rotation)) return;
 
         const bool isRuntime = scene.IsRuntimeSimulationActive();
         const auto* runtimeScene = scene.GetRuntimeScene();
@@ -332,30 +465,9 @@ namespace Kite {
             return;
         }
         if (active && !inSimulation && registry.all_of<TransformComponent>(entityID)) {
-            const auto world = scene.RecomputeWorldTransform(entityID);
-            bool worldFinite = true;
-            for (int c = 0; c < 4 && worldFinite; ++c) {
-                for (int r = 0; r < 4; ++r) {
-                    if (!std::isfinite(world[c][r])) { worldFinite = false; break; }
-                }
-            }
-            if (!worldFinite) {
-                KITE_CORE_WARN("ScenePhysicsBridge: refusing to attach body for entity {0} with non-finite world matrix",
-                               static_cast<u32>(entityID));
-                return;
-            }
-            auto axes = glm::mat3(world);
-            for (int axis = 0; axis < 3; ++axis) {
-                const auto length = glm::length(axes[axis]);
-                axes[axis] = length > 1e-6f ? axes[axis] / length : glm::vec3(axis == 0, axis == 1, axis == 2);
-            }
-            const auto rotation = glm::normalize(glm::quat_cast(axes));
-            glm::vec3 offset(0.0f);
-            if (registry.all_of<CollisionShape3D>(entityID)) {
-                offset = registry.get<CollisionShape3D>(entityID).Offset;
-            }
-            const glm::vec3 position = glm::vec3(world[3]) + rotation * offset;
-            if (!IsFiniteVec3(position) || !IsFiniteQuat(rotation)) {
+            glm::vec3 position(0.0f);
+            glm::quat rotation(1.0f, 0.0f, 0.0f, 0.0f);
+            if (!ComputeEntityBodyWorldPose(scene, entityID, position, rotation)) {
                 KITE_CORE_WARN("ScenePhysicsBridge: refusing to attach body for entity {0} with non-finite transform",
                                static_cast<u32>(entityID));
                 return;

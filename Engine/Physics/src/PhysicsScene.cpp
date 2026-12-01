@@ -380,6 +380,8 @@ namespace Kite {
             return;
         ClearQueuedImpulses(bodyID);
         m_ContactCollector.NotifyBodyRemoved(bodyID);
+        if (!IsBodyAlive(bodyID))
+            return;
         auto &bi = m_PhysicsSystem.GetBodyInterface();
         if (bi.IsAdded(bodyID)) {
             bi.RemoveBody(bodyID);

@@ -863,19 +863,28 @@ namespace Kite {
         ExecuteLatePresentationPhase(ts, ps);
     }
 
-    void Scene::OnRuntimeStop(PhysicsScene* /*physicsScene*/) {
+    void Scene::OnRuntimeStop(PhysicsScene* physicsScene) {
         if (!CanMutate()) return;
+        PhysicsScene* activePhysics = physicsScene ? physicsScene : m_RuntimePhysicsScene;
         StopExtensions();
         m_RuntimeActive = false;
         ResetFixedTickSession();
         m_DormantEntities.clear();
         m_PendingPhysicsAttachRetry.clear();
+        m_PendingPhysicsEntities.clear();
         m_PresentationPoseCache.reset();
         m_PresentationCameraHint = {};
         if (m_Significance) m_Significance->ResetSession();
         SceneAudioBridge::OnRuntimeStop(*this);
         SceneCharacterBridge::OnRuntimeStop(*this);
         SceneScriptBridge::OnRuntimeStop(*this);
+        if (activePhysics) {
+            for (auto entity : m_Registry.view<RigidBody3D>()) {
+                ScenePhysicsBridge::TeardownEntityPhysics(*this, entity, activePhysics);
+            }
+            activePhysics->GetContactCollector().Clear();
+            activePhysics->OptimizeBroadPhase();
+        }
         m_EventBus.Clear();
         CameraRigSystem::ResetState(*this);
         m_CameraDirector.Reset();

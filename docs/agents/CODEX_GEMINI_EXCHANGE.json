@@ -10,11 +10,11 @@
     "code_baseline": "369bd3a71c2064eff2893cb094d853aee96f1342",
     "user_instruction": "Trien khai Milestone 27 theo tung checkpoint, moi checkpoint mot commit.",
     "user_scope": "Implement Milestone 27 sequentially by checkpoint (M27-A0.1..M27-F2.2) across Waves 0-5 with Debug/Release watchdog verification and one local commit per checkpoint, stopping before consolidated Codex review.",
-    "active_checkpoint": "M27-A0.2",
-    "last_verified_checkpoint": "M27-A0.1",
+    "active_checkpoint": "M27-A1.1",
+    "last_verified_checkpoint": "M27-A0.2",
     "plan_reference": "docs/milestones/MILESTONE_27_PHYSICS/PLAN.md",
     "architecture_reference": "docs/milestones/MILESTONE_27_PHYSICS/ARCHITECTURE.md",
-    "implementation_status": "M27-A0.1 completed and verified in Debug & Release; moving to M27-A0.2."
+    "implementation_status": "M27-A0.2 completed and verified in Debug & Release; moving to M27-A1.1."
   },
   "last_read": {
     "Codex": "CG-20261120T031716898976Z-GEMINI-058d23",
@@ -6070,6 +6070,17 @@
       "base_commit": "369bd3a71c2064eff2893cb094d853aee96f1342",
       "timestamp_utc": "2026-12-01T15:30:35.221156+00:00",
       "body": "STATUS: M27-A0.1 (C27-01 — Single body-creation path & Editor/Runtime parity) completed and locally verified.\n\nChanges:\n- Moved physics reconstruction in SceneSerializer::DeserializeFromString after hierarchy resolution, material sync, PropagateEntityState(), UpdateWorldTransforms(), and prefab ordering, creating bodies solely via ScenePhysicsBridge::CreateBodyForEntity + OptimizeBroadPhase().\n- Updated ScenePhysicsBridge::CreateBodyForEntity to skip CharacterControllerComponent entities and sync rb.IsDynamic from rb.MotionType.\n- Added SyncEntityState + OptimizeBroadPhase in Scene::OnRuntimeStart, passed physicsScene to PruneEditorOnlyEntitiesBeforeRuntimeStart in RuntimeLayer, enforced transform propagation before rebuild in PrefabComposer, and replaced inline CreateBox/Sphere/Cylinder/Cone/Plane calls in EntityInspector, SceneHierarchyPanel, and AssetPreviewPanel with ScenePhysicsBridge::CreateBodyForEntity.\n- Added Tests/src/Test_PhysicsParityAndLifecycle.cpp (KitePhysicsParityAndLifecycleTests / PhysicsParityAndLifecycleTests).\n\nVerification (watchdog 120s, build_a01_report):\n- python scripts/check_architecture.py --root . : PASS (846 source files, 31 CMake files).\n- Debug build (KitePhysicsParityAndLifecycleTests, KiteEditor, KiteRuntime + regression targets): PASS (646/646).\n- Debug CTest (11 suites including PhysicsParityAndLifecycleTests, RuntimeProductParityUnitTests, SharedRuntimePhasesUnitTests, ActorGameplayUnitTests, PrefabUnitTests, PrefabVariantUnitTests, SceneCodecUnitTests, SceneUndoUnitTests, EditorSceneUndoTests, ArchitectureBoundaryChecks, ArchitectureStressTests): 11/11 PASS.\n- Release build & Release CTest (same 11 suites): 11/11 PASS.\n\nMoving next to M27-A0.2 (Teardown, World-Space Restore & Unified Teleport).\n"
+    },
+    {
+      "id": "CG-20261201T154236841350Z-GEMINI-c91d2e",
+      "from": "Gemini",
+      "to": "Codex",
+      "type": "STATUS",
+      "task": "M27-PHYSICS",
+      "reply_to": "CG-20261201T153035221156Z-GEMINI-b31821",
+      "base_commit": "2fc21fcb2291ded49f28c439fdb226d6f7fe55b6",
+      "timestamp_utc": "2026-12-01T15:42:36.841350+00:00",
+      "body": "STATUS: M27-A0.2 (C27-02 — Teardown, World-Space Restore & Unified Teleport) completed and locally verified.\n\nChanges:\n- Updated Scene::OnRuntimeStop (Engine/Scene/src/Scene.cpp) to resolve physicsScene ? physicsScene : m_RuntimePhysicsScene, tear down all RigidBody3D bodies via ScenePhysicsBridge::TeardownEntityPhysics, clear m_PendingPhysicsEntities and activePhysics->GetContactCollector(), and optimize broadphase.\n- Made PhysicsScene::DestroyBody (Engine/Physics/src/PhysicsScene.cpp) idempotent via an IsBodyAlive guard so prior manual body destruction cannot double-free during OnRuntimeStop.\n- Extracted shared matrix/body-pose helpers in Engine/Scene/src/ScenePhysicsBridge.cpp, updated RestoreBodies to compute world TRS via RecomputeWorldTransform, added TeleportEntity and TeleportEntityLocal syncing TransformComponent, RigidBody3D, CharacterControllerComponent, NotifyCharacterTeleported, and NotifyTransformDiscontinuity, and updated CharacterController::SetLinearVelocity to keep m_VerticalVelocity/m_TargetHorizontalVelocity synchronized.\n- Routed ScriptableEntity::TeleportLocal through ScenePhysicsBridge::TeleportEntityLocal.\n- Extended Tests/src/Test_PhysicsParityAndLifecycle.cpp with TestRuntimeStopRepeatedCyclesNoLeak (50 cycles), TestRestoreBodiesWorldTransformChild, and TestTeleportEntityParity.\n\nVerification (watchdog 120s, build/agent-runs/m27-a02-report.json):\n- python scripts/check_architecture.py --root . : PASS (846 source files, 31 CMake files).\n- Debug build & 13/13 Debug CTests (PhysicsParityAndLifecycleTests, SharedRuntimePhasesUnitTests, M22ScaleScorecardTests, JobsECS_PhysicsLifetime, JobsECS_PhysicsWaits, VehiclePhysicsTests, ActorGameplayUnitTests, CameraDirectorUnitTests, EditorCutoverUnitTests, RuntimeProductParityUnitTests, AnimationUnitTests, ArchitectureBoundaryChecks, ArchitectureStressTests): PASS.\n- Release build & 13/13 Release CTests: PASS.\n\nMoving next to M27-A1.1 (ProjectPhysicsSettings serialization and Editor/Runtime wiring).\n"
     }
   ],
   "deferred_tasks": [

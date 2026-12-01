@@ -5,6 +5,9 @@
 #include <Kite/PhysicsEngine.hpp>
 #include <Kite/PhysicsLayers.hpp>
 #include <Kite/PhysicsComponents.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/JobSystem.hpp>
@@ -15,6 +18,10 @@
 #endif
 
 #include <Jolt/Physics/Body/BodyLock.h>
+
+#define GLM_ENABLE_EXPERIMENTAL
+#include <glm/gtc/constants.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <cmath>
 #include <iostream>
@@ -321,6 +328,211 @@ namespace {
         std::cout << "[PASS] TestLegacyMissingShapeFallbackAndUISinglePath" << std::endl;
     }
 
+    class TeleportTestScript final : public Kite::ScriptableEntity {
+    public:
+        void PerformLocalTeleport(const glm::vec3& pos, const glm::quat& rot, const glm::vec3& scale) {
+            TeleportLocal(pos, rot, scale);
+        }
+    };
+
+    void TestRuntimeStopRepeatedCyclesNoLeak() {
+        using namespace Kite;
+        std::cout << "[RUN] TestRuntimeStopRepeatedCyclesNoLeak..." << std::endl;
+
+        PhysicsScene physics;
+        auto scene = std::make_shared<Scene>();
+
+        auto floor = scene->CreateEntity("Floor");
+        scene->SetLocalTransform(floor, { 0.0f, -0.5f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        floor.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(10.0f, 0.5f, 10.0f));
+        floor.AddComponent<RigidBody3D>().MotionType = BodyMotionType::Static;
+
+        auto trigger = scene->CreateEntity("TriggerZone");
+        scene->SetLocalTransform(trigger, { 0.0f, 1.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        auto& trigShape = trigger.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(2.0f));
+        trigShape.IsTrigger = true;
+        trigger.AddComponent<RigidBody3D>().MotionType = BodyMotionType::Static;
+
+        auto box = scene->CreateEntity("FallingBox");
+        scene->SetLocalTransform(box, { 0.0f, 1.5f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        box.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(0.5f));
+        auto& boxRb = box.AddComponent<RigidBody3D>();
+        boxRb.MotionType = BodyMotionType::Dynamic;
+        boxRb.Mass = 2.0f;
+
+        auto kin = scene->CreateEntity("KinematicMover");
+        scene->SetLocalTransform(kin, { 4.0f, 1.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        kin.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(0.5f));
+        kin.AddComponent<RigidBody3D>().MotionType = BodyMotionType::Kinematic;
+
+        auto hero = scene->CreateEntity("Hero");
+        scene->SetLocalTransform(hero, { -3.0f, 1.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        auto& ccc = hero.AddComponent<CharacterControllerComponent>();
+
+        for (int cycle = 0; cycle < 50; ++cycle) {
+            scene->SetLocalTransform(box, { 0.0f, 1.5f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+            scene->SetLocalTransform(hero, { -3.0f, 1.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+            scene->OnRuntimeStart(&physics);
+            PHYS_CHECK(physics.GetNumBodies() > 0);
+            for (int tick = 0; tick < 3; ++tick) {
+                scene->ExecuteFixedTick(Timestep(1.0f / 60.0f), &physics);
+            }
+            if (cycle % 2 == 0) {
+                scene->OnRuntimeStop(&physics);
+            } else {
+                // Verify default nullptr argument resolves m_RuntimePhysicsScene cleanly.
+                scene->OnRuntimeStop();
+            }
+            PHYS_CHECK(physics.GetNumBodies() == 0);
+            PHYS_CHECK(boxRb.RuntimeBodyID.IsInvalid());
+            PHYS_CHECK(floor.GetComponent<RigidBody3D>().RuntimeBodyID.IsInvalid());
+            PHYS_CHECK(ccc.RuntimeController == nullptr);
+        }
+
+        scene->Clear();
+        std::cout << "[PASS] TestRuntimeStopRepeatedCyclesNoLeak" << std::endl;
+    }
+
+    void TestRestoreBodiesWorldTransformChild() {
+        using namespace Kite;
+        std::cout << "[RUN] TestRestoreBodiesWorldTransformChild..." << std::endl;
+
+        PhysicsScene physics;
+        auto scene = std::make_shared<Scene>();
+
+        auto parent = scene->CreateEntity("ParentRig");
+        const glm::quat parentRot = glm::angleAxis(glm::half_pi<float>(), glm::vec3(0.0f, 1.0f, 0.0f));
+        scene->SetLocalTransform(parent, { 10.0f, 5.0f, -2.0f }, parentRot, glm::vec3(1.0f));
+
+        auto child = scene->CreateEntity("ChildBody");
+        scene->SetLocalTransform(child, { 3.0f, 0.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        auto& childShape = child.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(0.5f));
+        childShape.Offset = glm::vec3(0.0f, 1.0f, 0.0f);
+        auto& childRb = child.AddComponent<RigidBody3D>();
+        childRb.MotionType = BodyMotionType::Dynamic;
+        childRb.Mass = 2.0f;
+        scene->SetParent(child, parent, false);
+        scene->UpdateWorldTransforms();
+
+        // parentRot (90deg around +Y) maps +X -> -Z, so local (3, 0, 0) -> world (10, 5, -5), plus offset (0, 1, 0) -> (10, 6, -5)
+        const glm::vec3 expectedWorldBodyPos{ 10.0f, 6.0f, -5.0f };
+
+        scene->OnRuntimeStart(&physics);
+        PHYS_CHECK(!childRb.RuntimeBodyID.IsInvalid());
+        PHYS_CHECK(NearVec3(physics.GetBodyPosition(childRb.RuntimeBodyID), expectedWorldBodyPos, 1e-3f));
+
+        for (int i = 0; i < 15; ++i) {
+            scene->StepSimulation(Timestep(1.0f / 60.0f), &physics);
+        }
+        PHYS_CHECK(physics.GetBodyPosition(childRb.RuntimeBodyID).y < 5.9f);
+
+        // Reset authored child local transform back to initial and restore physics bodies via world transform.
+        scene->SetLocalTransform(child, { 3.0f, 0.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        ScenePhysicsBridge::RestoreBodies(*scene, &physics);
+
+        PHYS_CHECK(NearVec3(physics.GetBodyPosition(childRb.RuntimeBodyID), expectedWorldBodyPos, 1e-3f));
+        PHYS_CHECK(NearVec3(physics.GetLinearVelocity(childRb.RuntimeBodyID), glm::vec3(0.0f), 1e-5f));
+        PHYS_CHECK(NearVec3(physics.GetAngularVelocity(childRb.RuntimeBodyID), glm::vec3(0.0f), 1e-5f));
+
+        scene->OnRuntimeStop(&physics);
+        scene->Clear();
+        std::cout << "[PASS] TestRestoreBodiesWorldTransformChild" << std::endl;
+    }
+
+    void TestTeleportEntityParity() {
+        using namespace Kite;
+        std::cout << "[RUN] TestTeleportEntityParity..." << std::endl;
+
+        PhysicsScene physics;
+        auto scene = std::make_shared<Scene>();
+
+        auto dyn = scene->CreateEntity("TeleportDynamic");
+        scene->SetLocalTransform(dyn, { 0.0f, 10.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        auto& dynShape = dyn.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(0.5f));
+        dynShape.Offset = glm::vec3(0.0f, 0.5f, 0.0f);
+        auto& dynRb = dyn.AddComponent<RigidBody3D>();
+        dynRb.MotionType = BodyMotionType::Dynamic;
+        dynRb.Mass = 1.0f;
+
+        auto parent = scene->CreateEntity("TeleportParent");
+        scene->SetLocalTransform(parent, { 10.0f, 0.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+
+        auto scriptedChild = scene->CreateEntity("TeleportScriptedChild");
+        scene->SetLocalTransform(scriptedChild, { 1.0f, 2.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        scriptedChild.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(0.5f));
+        auto& childRb = scriptedChild.AddComponent<RigidBody3D>();
+        childRb.MotionType = BodyMotionType::Dynamic;
+        childRb.GravityFactor = 0.0f;
+        TeleportTestScript* teleportScript = nullptr;
+        {
+            auto& stack = scriptedChild.AddComponent<ScriptStackComponent>();
+            auto& slot = stack.AddScript("TeleportTestScript");
+            slot.InstantiateScript = []() -> ScriptableEntity* { return new TeleportTestScript(); };
+            slot.DestroyScript = [](ScriptableEntity* ptr) { delete ptr; };
+        }
+        scene->SetParent(scriptedChild, parent, false);
+
+        auto hero = scene->CreateEntity("TeleportHero");
+        scene->SetLocalTransform(hero, { -5.0f, 10.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        auto& ccc = hero.AddComponent<CharacterControllerComponent>();
+
+        scene->OnRuntimeStart(&physics);
+        teleportScript = dynamic_cast<TeleportTestScript*>(
+            scriptedChild.GetComponent<ScriptStackComponent>().Slots[0].GetInstance());
+        PHYS_CHECK(teleportScript != nullptr);
+
+        // Build significant falling velocity before teleporting
+        for (int i = 0; i < 15; ++i) {
+            scene->StepSimulation(Timestep(1.0f / 60.0f), &physics);
+        }
+        PHYS_CHECK(physics.GetLinearVelocity(dynRb.RuntimeBodyID).y < -1.0f);
+        PHYS_CHECK(ccc.VerticalVelocity < -1.0f);
+
+        // 1. World-space TeleportEntity on falling dynamic entity -> zero velocity & zero rubber-banding next tick
+        const glm::vec3 targetDynOrigin{ 25.0f, 30.0f, -8.0f };
+        const glm::quat yaw45 = glm::angleAxis(glm::quarter_pi<float>(), glm::vec3(0.0f, 1.0f, 0.0f));
+        PHYS_CHECK(ScenePhysicsBridge::TeleportEntity(*scene, static_cast<entt::entity>(dyn), &physics,
+            targetDynOrigin, yaw45, true));
+        PHYS_CHECK(NearVec3(dyn.GetComponent<TransformComponent>().Translation, targetDynOrigin, 1e-4f));
+        PHYS_CHECK(NearVec3(physics.GetBodyPosition(dynRb.RuntimeBodyID), targetDynOrigin + yaw45 * dynShape.Offset, 1e-3f));
+        PHYS_CHECK(NearVec3(physics.GetLinearVelocity(dynRb.RuntimeBodyID), glm::vec3(0.0f), 1e-5f));
+
+        // Presentation interpolation immediately after teleport must not blend across the jump.
+        glm::mat4 sampledWorld(1.0f), prevWorld(1.0f);
+        bool hasPair = true;
+        if (scene->SamplePresentationWorldTransform(static_cast<entt::entity>(dyn), 0.5f, sampledWorld, &prevWorld, &hasPair)) {
+            PHYS_CHECK(!hasPair || NearVec3(glm::vec3(sampledWorld[3]), targetDynOrigin, 1e-3f));
+        }
+
+        // Next fixed tick drops only by 1 tick of gravity (~0.003m), never old falling speed
+        scene->ExecuteFixedTick(Timestep(1.0f / 60.0f), &physics);
+        PHYS_CHECK(dyn.GetComponent<TransformComponent>().Translation.y > 29.95f);
+
+        // 2. ScriptableEntity::TeleportLocal on parented dynamic entity preserves parent hierarchy & scale
+        const glm::vec3 localTarget{ 5.0f, 4.0f, 2.0f };
+        const glm::vec3 scaleTarget{ 1.5f, 1.5f, 1.5f };
+        teleportScript->PerformLocalTeleport(localTarget, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), scaleTarget);
+        const glm::vec3 expectedChildWorld{ 15.0f, 4.0f, 2.0f };
+        PHYS_CHECK(NearVec3(scriptedChild.GetComponent<TransformComponent>().Scale, scaleTarget, 1e-4f));
+        PHYS_CHECK(NearVec3(physics.GetBodyPosition(childRb.RuntimeBodyID), expectedChildWorld, 1e-3f));
+        scene->ExecuteFixedTick(Timestep(1.0f / 60.0f), &physics);
+        PHYS_CHECK(NearVec3(physics.GetBodyPosition(childRb.RuntimeBodyID), expectedChildWorld, 1e-3f));
+
+        // 3. World-space TeleportEntity on falling CharacterControllerComponent resets vertical fall speed cleanly
+        const glm::vec3 heroTarget{ 40.0f, 12.0f, 3.0f };
+        PHYS_CHECK(ScenePhysicsBridge::TeleportEntity(*scene, static_cast<entt::entity>(hero), &physics,
+            heroTarget, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true));
+        PHYS_CHECK(NearVec3(ccc.RuntimeController->GetPosition(), heroTarget, 1e-4f));
+        PHYS_CHECK(Near(ccc.VerticalVelocity, 0.0f, 1e-5f));
+        scene->ExecuteFixedTick(Timestep(1.0f / 60.0f), &physics);
+        PHYS_CHECK(NearVec3(hero.GetComponent<TransformComponent>().Translation, heroTarget + glm::vec3(0.0f, hero.GetComponent<TransformComponent>().Translation.y - heroTarget.y, 0.0f), 1e-2f));
+        PHYS_CHECK(hero.GetComponent<TransformComponent>().Translation.y > 11.9f);
+
+        scene->OnRuntimeStop(&physics);
+        scene->Clear();
+        std::cout << "[PASS] TestTeleportEntityParity" << std::endl;
+    }
+
 } // namespace
 
 int main() {
@@ -329,6 +541,9 @@ int main() {
 
     TestEditorPlayVsStandaloneRuntimeParity();
     TestLegacyMissingShapeFallbackAndUISinglePath();
+    TestRuntimeStopRepeatedCyclesNoLeak();
+    TestRestoreBodiesWorldTransformChild();
+    TestTeleportEntityParity();
 
     Kite::PhysicsEngine::Shutdown();
     Kite::JobSystem::Shutdown();

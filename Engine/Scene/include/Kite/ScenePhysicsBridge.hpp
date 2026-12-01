@@ -25,6 +25,14 @@ namespace Kite {
         // Zero-drift physics restoration for pristine scene reset
         static void RestoreBodies(SceneData& scene, PhysicsScene* physicsScene);
 
+        // Atomically relocate an entity in world or local space, syncing ECS transform, physics body, character controller, and interpolation history
+        static bool TeleportEntity(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene,
+                                   const glm::vec3& worldPosition, const glm::quat& worldRotation,
+                                   bool resetVelocity = true);
+        static bool TeleportEntityLocal(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene,
+                                        const glm::vec3& localTranslation, const glm::quat& localRotation,
+                                        const glm::vec3& localScale, bool resetVelocity = true);
+
         // Clean up entity physics body and spatial index on destruction
         static void TeardownEntityPhysics(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene);
 
