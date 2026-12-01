@@ -63,17 +63,17 @@ The 96 source PNGs, logs, capture plans and copied fixtures are packaged in `M15
 
 ## Native and build evidence
 
-Builds and reruns were launched from the repository root. The CMake build targets were `AxleEditor AxleEnvironmentRenderingTests AxleRenderUnitTests AxleRHIPresentationTests AxleRuntimeRenderTests AxleRenderServiceTests`. The MSBuild worker count was six for Release and three for Debug. Both Editor binaries were rebuilt after the diagnostics-only edit.
+Builds and reruns were launched from the repository root. The CMake build targets were `KiteEditor KiteEnvironmentRenderingTests KiteRenderUnitTests KiteRHIPresentationTests KiteRuntimeRenderTests KiteRenderServiceTests`. The MSBuild worker count was six for Release and three for Debug. Both Editor binaries were rebuilt after the diagnostics-only edit.
 
 ```powershell
 cmake --build build --config <Config> --target <targets above> -- /m:<workers> /v:minimal /p:MultiProcessorCompilation=true /p:CL_MPCount=<4 or 2>
 ctest --test-dir build -C <Config> --output-on-failure -R "^(M15(HiZ|Occlusion|ReflectionCapture|FroxelFog)Contract|RenderHarnessFailure)$"
-build/Tests/<Config>/AxleRenderUnitTests.exe
-build/Tests/<Config>/AxleEnvironmentRenderingTests.exe <dx12|vulkan|gl> <run-directory>
-build/Tests/<Config>/AxleRenderServiceTests.exe <dx12|vulkan|gl>
-build/Tests/<Config>/AxleRHIPresentationTests.exe <dx12|vulkan>
-build/Tests/<Config>/AxleRuntimeRenderTests.exe <dx12|vulkan|gl> [cooked]
-build/Editor/<Config>/AxleEditor.exe --project=<fixture> --rhi=<dx12|vulkan> --no-fallback --rhi-validation --capture-plan=<plan>
+build/Tests/<Config>/KiteRenderUnitTests.exe
+build/Tests/<Config>/KiteEnvironmentRenderingTests.exe <dx12|vulkan|gl> <run-directory>
+build/Tests/<Config>/KiteRenderServiceTests.exe <dx12|vulkan|gl>
+build/Tests/<Config>/KiteRHIPresentationTests.exe <dx12|vulkan>
+build/Tests/<Config>/KiteRuntimeRenderTests.exe <dx12|vulkan|gl> [cooked]
+build/Editor/<Config>/KiteEditor.exe --project=<fixture> --rhi=<dx12|vulkan> --no-fallback --rhi-validation --capture-plan=<plan>
 python scripts/check_architecture.py
 ```
 
@@ -115,4 +115,4 @@ The following values are mean absolute horizontal second differences of 8-bit lu
 
 The original and corrected viewport images, fixed-camera plan, per-backend logs and same-scale crop `ssr-before-after.png` are under `build/agent-runs/codex-m15-vertical-streaks`.
 
-`cmake --build build --config Release --target AxleEnvironmentRenderingTests -- /m:2 /v:minimal /p:BuildProjectReferences=false` exited 0. The rebuilt binary ran with `dx12` and `vulkan` and separate output directories. Both full runs exited 0, including the two roughness cases. At 0.055, each backend reported full SSR hit coverage and a relative horizontal difference of 0.0023 in the separate native floor fixture. The Release CTest Hi-Z and reflection capture contracts passed 2/2, and the architecture check passed.
+`cmake --build build --config Release --target KiteEnvironmentRenderingTests -- /m:2 /v:minimal /p:BuildProjectReferences=false` exited 0. The rebuilt binary ran with `dx12` and `vulkan` and separate output directories. Both full runs exited 0, including the two roughness cases. At 0.055, each backend reported full SSR hit coverage and a relative horizontal difference of 0.0023 in the separate native floor fixture. The Release CTest Hi-Z and reflection capture contracts passed 2/2, and the architecture check passed.

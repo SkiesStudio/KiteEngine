@@ -30,7 +30,7 @@
         "unexpected_failures": 0
       },
       "harness_report": "build/opt01-fix/harness-debug.json",
-      "adversarial_report": "D:\\WorkSpace\\AxleEngine\\build\\opt01-fix\\adversarial-debug\\review-ciac00g5\\results.json",
+      "adversarial_report": "D:\\WorkSpace\\KiteEngine\\build\\opt01-fix\\adversarial-debug\\review-ciac00g5\\results.json",
       "adversarial_passed": 9,
       "adversarial_failed": 0
     },
@@ -48,7 +48,7 @@
         "unexpected_failures": 0
       },
       "harness_report": "build/opt01-fix/harness-release.json",
-      "adversarial_report": "D:\\WorkSpace\\AxleEngine\\build\\opt01-fix\\adversarial-release\\review-39frcj94\\results.json",
+      "adversarial_report": "D:\\WorkSpace\\KiteEngine\\build\\opt01-fix\\adversarial-release\\review-39frcj94\\results.json",
       "adversarial_passed": 9,
       "adversarial_failed": 0
     }

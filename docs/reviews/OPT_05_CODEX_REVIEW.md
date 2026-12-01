@@ -57,7 +57,7 @@ snapshot adapter, checked RHI frame submissions and actual completion tokens,
 transactional default targets, owner/context/epoch checks and pre-device-close
 retirement. No GL renderer is constructed without a current GL context.
 
-Debug AxleRenderUnitTests, AxleRHIResourceViewTests and new AxleRenderServiceTests
+Debug KiteRenderUnitTests, KiteRHIResourceViewTests and new KiteRenderServiceTests
 builds passed (opt05-*-build-debug.log under ignored OPT-04 runner folder).
 The CPU suite passed, including owned material/purity regressions. New physical
 D3D12/Vulkan service tests passed with actual API validation: intended red/green
@@ -87,7 +87,7 @@ SaveAssemblyData; the existing material serializer block is now used for node
 saves as well. They also reproduced GL debug renderer initialization before Jolt's
 allocator; SceneRenderer initializes PhysicsEngine before constructing that bridge.
 Debug consumer3-results.json records actual D3D12/Vulkan/GL thumbnail pixels and
-invalidate-before-submit lifetime checks, all exit 0. Debug AxleEditor and focused
+invalidate-before-submit lifetime checks, all exit 0. Debug KiteEditor and focused
 target builds pass. These are intermediate checks, not phase acceptance.
 
 ## Correction checkpoint 3
@@ -187,7 +187,7 @@ Native probes require installed API validation and zero NRI/API errors; Vulkan
 confirms synchronization validation. Cooked fixtures contain no loose authored
 payload. GL fallback matches explicit GL byte-for-byte before and after resize.
 
-The actual AxleRuntime.exe also passes six bounded loose/cooked startup/present
+The actual KiteRuntime.exe also passes six bounded loose/cooked startup/present
 cases; Vulkan inherits its backend from the project without an RHI CLI override.
 Six missing-startup-scene executable cases fail with exit 1 as required, without
 silently substituting an empty scene or producing API errors. Evidence is under
@@ -199,7 +199,7 @@ Editor-disabled build closure remains a separate later package.
 
 ## Correction checkpoint 7
 
-Further source inspection found that AXLE_BUILD_RHI is never defined by the
+Further source inspection found that KITE_BUILD_RHI is never defined by the
 current build. Its stale guards compiled out Assembly's native viewport and the
 actual Runtime executable's presentation context. The earlier Runtime library
 fixture proved the shared presenter, but the executable smoke alone did not
@@ -262,8 +262,8 @@ The first arc-only Debug focused matrix passed all nine CPU/native/GL cases
 (fr01-focused-debug-results.json). The complete repairs and new regressions are
 being built and remain unaccepted pending actual results and reviewer recheck.
 
-Checkpoint 8 corrected-source self-checks: full Debug AxleAllTests/AxleEditor/
-AxleRuntime build passed (opt05-review-repairs2-debug.log); final fixture-only
+Checkpoint 8 corrected-source self-checks: full Debug KiteAllTests/KiteEditor/
+KiteRuntime build passed (opt05-review-repairs2-debug.log); final fixture-only
 rebuild passed (opt05-particle-owner-debug.log). Nine focused CPU/service/Canvas
 cases passed (review-repairs-debug-results.json). Nine panel/physics/surface
 cases passed; the three new particle cases passed after fixture corrections
@@ -338,14 +338,14 @@ physical pixel/API and product results below were executed by the implementing
 Codex context; they are not represented as independently executed by that reviewer.
 
 Final commands (all exit 0), run sequentially per configuration:
-`python build/agent-runs/OPT-05/build.py <Debug|Release> opt05-final9-source AxleAllTests AxleEditor AxleRuntime`
+`python build/agent-runs/OPT-05/build.py <Debug|Release> opt05-final9-source KiteAllTests KiteEditor KiteRuntime`
 and `python build/agent-runs/OPT-05/final_gates.py <Debug|Release>`.
 The complete command lists, durations and logs are recorded in
 `build/agent-runs/OPT-05/final/{debug,release}/results.json`.
 
 | Final gate | Debug | Release |
 | --- | --- | --- |
-| Full AxleAllTests / AxleEditor / AxleRuntime build | PASS | PASS |
+| Full KiteAllTests / KiteEditor / KiteRuntime build | PASS | PASS |
 | Full CTest | 50/50 | 50/50 |
 | CPU/shared service/Canvas focused cases | 9/9 | 9/9 |
 | Actual panel/physics/surface/VFX consumer cases | 12/12 | 12/12 |

@@ -6,7 +6,7 @@ Reviewed: **2026-11-07** (OPT-02/03 corrections). See the [independent review](.
 
 `SceneData` owns an `entt::registry` and manages entity storage, hierarchy relationships, and transform propagation without coupling to concrete graphics or physics runtimes. `Scene` provides the high-level coordinator facade.
 
-`Axle::SceneData` is a separate target in `Engine/SceneData`, linked only to Core.
+`Kite::SceneData` is a separate target in `Engine/SceneData`, linked only to Core.
 Use `DataComponents.hpp` and `SceneDataDocument` for CPU construction/copy and
 structural document loading with passive system/plugin sections. Concrete codecs
 are installed by Scene composition; generic data tools do not initialize them implicitly.
@@ -14,13 +14,13 @@ are installed by Scene composition; generic data tools do not initialize them im
 `Entity` is a lightweight value facade wrapping an `entt::entity` and a non-owning pointer to its `SceneData`/`Scene`. Registry-local handles and persistent 64-bit UUIDs are distinct; `IDComponent` stores the persistent UUID.
 
 ```cpp
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
 
-Axle::Scene scene;
-Axle::Entity player = scene.CreateEntity("Player");
-auto& transform = player.GetComponent<Axle::TransformComponent>();
+Kite::Scene scene;
+Kite::Entity player = scene.CreateEntity("Player");
+auto& transform = player.GetComponent<Kite::TransformComponent>();
 transform.Translation = { 0.0f, 1.0f, 0.0f };
 ```
 
@@ -28,7 +28,7 @@ Validate handles with `if (entity)` before use. A weak lifetime token and reset 
 
 ## 2. Component families
 
-Basic identity, transform and hierarchy types live in [DataComponents.hpp](../../Engine/SceneData/include/Axle/DataComponents.hpp). Concrete system types are exposed by [Components.hpp](../../Engine/Scene/include/Axle/Components.hpp):
+Basic identity, transform and hierarchy types live in [DataComponents.hpp](../../Engine/SceneData/include/Kite/DataComponents.hpp). Concrete system types are exposed by [Components.hpp](../../Engine/Scene/include/Kite/Components.hpp):
 
 | Family | Representative types |
 |---|---|
@@ -52,12 +52,12 @@ $$M_{world} = M_{parent\ world} M_{local}, \qquad M_{local} = T R S.$$
 Use `Entity::SetParent` or `Scene::SetParent` for relationship updates and `keepWorldPosition` preservation. Parent/child relationships are strictly validated with Floyd cycle detection to prevent recursive infinite loops.
 
 ```cpp
-Axle::Entity vehicle = scene.CreateEntity("Vehicle");
-Axle::Entity camera = scene.CreateEntity("Camera");
+Kite::Entity vehicle = scene.CreateEntity("Vehicle");
+Kite::Entity camera = scene.CreateEntity("Camera");
 camera.SetParent(vehicle, true);
 
-for (Axle::Entity child : vehicle.GetChildren()) {
-    auto& childTransform = child.GetComponent<Axle::TransformComponent>();
+for (Kite::Entity child : vehicle.GetChildren()) {
+    auto& childTransform = child.GetComponent<Kite::TransformComponent>();
     // Work with child local transform.
 }
 ```
@@ -67,7 +67,7 @@ for (Axle::Entity child : vehicle.GetChildren()) {
 
 ## 4. Scenes, assemblies and play-mode clones
 
-- **SceneSerializer**: Persists scenes to `.axlescene` format using embedded native UUIDs and raw root-relative asset paths.
+- **SceneSerializer**: Persists scenes to `.kitescene` format using embedded native UUIDs and raw root-relative asset paths.
 - **AssemblySerializer**: Persists reusable sub-hierarchies and handles entity reference remapping upon instantiation.
 - **Scene::Copy**: Creates an isolated `SceneData` copy for Editor Play while preserving UUIDs and mapping parent-child handles.
 - **Play/Stop lifecycle**: On stopping Play mode, runtime state is released and the pristine authoring scene is restored.
@@ -82,11 +82,11 @@ authored values; the runtime bridge creates bodies in the destination world.
 Parallel ECS iteration dispatches work across workers via `JobSystem`:
 
 ```cpp
-#include <Axle/ParallelECS.hpp>
+#include <Kite/ParallelECS.hpp>
 
-Axle::ParallelECS::ForEach<Axle::TransformComponent>(
+Kite::ParallelECS::ForEach<Kite::TransformComponent>(
     scene.GetRegistry(),
-    [](Axle::TransformComponent& transform) {
+    [](Kite::TransformComponent& transform) {
         // Independent per-component work.
         transform.Scale = glm::max(transform.Scale, glm::vec3(0.001f));
     }
@@ -97,12 +97,12 @@ Axle::ParallelECS::ForEach<Axle::TransformComponent>(
 Iterators handle EnTT view chunks correctly and explicitly skip tombstones/destroyed entities during parallel iterations.
 
 ### Structural mutation boundaries (`SceneCommandBuffer`)
-Never call `CreateEntity`, `DestroyEntity`, `AddComponent`, or `RemoveComponent` directly inside parallel worker callbacks or active iteration loops. Instead, record structural changes into a [SceneCommandBuffer](../../Engine/SceneData/include/Axle/SceneCommandBuffer.hpp):
+Never call `CreateEntity`, `DestroyEntity`, `AddComponent`, or `RemoveComponent` directly inside parallel worker callbacks or active iteration loops. Instead, record structural changes into a [SceneCommandBuffer](../../Engine/SceneData/include/Kite/SceneCommandBuffer.hpp):
 
 ```cpp
-Axle::SceneCommandBuffer cmdBuffer;
+Kite::SceneCommandBuffer cmdBuffer;
 cmdBuffer.DestroyEntity(deadEntity);
-cmdBuffer.EmplaceOrReplace<Axle::TagComponent>(targetEntity, "Updated");
+cmdBuffer.EmplaceOrReplace<Kite::TagComponent>(targetEntity, "Updated");
 
 // Flush synchronously at the end of the frame or phase:
 cmdBuffer.Execute(scene);
@@ -115,7 +115,7 @@ In the current codebase baseline:
 - `CameraComponent` exposes four fields (`FOV`, `NearClip`, `FarClip`, `Primary`), with a single active `ViewRequest` selected by `Scene::GetPrimaryCameraEntity()` and hard-cut switches (`CameraCut`).
 - `ThirdPersonCamera.hpp` (`Tests/Fixtures/Assets/scripts/`) is a sample-only script rather than an engine-owned `SpringArmComponent`.
 
-For the target zero-legacy Script/Canvas cutover (`ScriptStackComponent` replacing `NativeScriptComponent` with no backward compat), hybrid EnTT Actor model, and 3-layer Camera design (Unity ECS entity model + Godot `.axle` hierarchy + UE5 camera rig/Editor UX), see [Core System Architecture](../design/CAMERA_AND_ACTOR_ARCHITECTURE.md) and [Milestone 17 Plan](../milestones/MILESTONE_17_CORE_SYSTEMS/PLAN.md).
+For the target zero-legacy Script/Canvas cutover (`ScriptStackComponent` replacing `NativeScriptComponent` with no backward compat), hybrid EnTT Actor model, and 3-layer Camera design (Unity ECS entity model + Godot `.kite` hierarchy + UE5 camera rig/Editor UX), see [Core System Architecture](../design/CAMERA_AND_ACTOR_ARCHITECTURE.md) and [Milestone 17 Plan](../milestones/MILESTONE_17_CORE_SYSTEMS/PLAN.md).
 
 ## 7. Extension checklist
 

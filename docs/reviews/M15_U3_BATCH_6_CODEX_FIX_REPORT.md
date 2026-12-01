@@ -29,10 +29,10 @@ fallback bit was diagnostic only.
 
 ## Verification
 
-- `cmake --build build --config Debug --target AxleRenderUnitTests AxleEnvironmentRenderingTests -j 6` — PASS.
-- `build/Tests/Debug/AxleRenderUnitTests.exe --m15-surface-material-contract` — PASS.
-- `build/Tests/Debug/AxleEnvironmentRenderingTests.exe dx12 build/Tests/EnvironmentRendering/CodexFix3-DX12` — PASS; native graph shader compiled and the SDR/HDR center-pixel diffs were zero.
-- Earlier corrected Vulkan run: `build/Tests/Debug/AxleEnvironmentRenderingTests.exe vulkan build/Tests/EnvironmentRendering/CodexFix-Vulkan` — PASS; active backend was Vulkan 1.3 and parity diff was zero.
+- `cmake --build build --config Debug --target KiteRenderUnitTests KiteEnvironmentRenderingTests -j 6` — PASS.
+- `build/Tests/Debug/KiteRenderUnitTests.exe --m15-surface-material-contract` — PASS.
+- `build/Tests/Debug/KiteEnvironmentRenderingTests.exe dx12 build/Tests/EnvironmentRendering/CodexFix3-DX12` — PASS; native graph shader compiled and the SDR/HDR center-pixel diffs were zero.
+- Earlier corrected Vulkan run: `build/Tests/Debug/KiteEnvironmentRenderingTests.exe vulkan build/Tests/EnvironmentRendering/CodexFix-Vulkan` — PASS; active backend was Vulkan 1.3 and parity diff was zero.
 - `python scripts/check_architecture.py` — PASS.
 
 ## Remaining gate

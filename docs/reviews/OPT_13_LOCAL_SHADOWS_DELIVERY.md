@@ -61,8 +61,8 @@ below belongs to the implementer and was performed after rebuilding the targets.
 
 ## Final verification
 
-Final verification completed after rebuilding the final source. Debug `AxleEditor`,
-`AxleRuntime` and `AxleAllTests` build successfully; full Debug CTest passes
+Final verification completed after rebuilding the final source. Debug `KiteEditor`,
+`KiteRuntime` and `KiteAllTests` build successfully; full Debug CTest passes
 117/117 in `build/c13_local_verified_debug_ctest.log`. Release affected products
 and focused targets build successfully; Release focused CTest passes 28/28 in
 `build/c13_local_verified_release_ctest.log`, including local D3D12/Vulkan,

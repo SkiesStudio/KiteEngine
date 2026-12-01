@@ -20,16 +20,16 @@ Run from the repository root with the MSVC developer environment loaded.
 
 ```powershell
 foreach ($m22Config in @('Debug', 'Release')) {
-    python scripts/run_with_watchdog.py --inactivity-timeout 120 -- cmake --build build --config $m22Config --target AxleSharedRuntimePhasesUnitTests
+    python scripts/run_with_watchdog.py --inactivity-timeout 120 -- cmake --build build --config $m22Config --target KiteSharedRuntimePhasesUnitTests
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    python scripts/run_with_watchdog.py --inactivity-timeout 120 -- "build/Tests/$m22Config/AxleSharedRuntimePhasesUnitTests.exe" --m22-baseline
+    python scripts/run_with_watchdog.py --inactivity-timeout 120 -- "build/Tests/$m22Config/KiteSharedRuntimePhasesUnitTests.exe" --m22-baseline
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 ```
 
 Local capture logs are `build/m22-a11-Debug-baseline-idle.log` and
 `build/m22-a11-Release-baseline-idle.log`. The 11 focused CTest suites and
-the full `AxleTests` runner exited zero in both configurations. The focused
+the full `KiteTests` runner exited zero in both configurations. The focused
 gate covered clock admission, Editor Play and Runtime parity, pause and
 single-step, restart, external physics, same-tick script context, and stale
 root-motion source and animator generation rejection.

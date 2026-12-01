@@ -31,7 +31,7 @@ This documentation delivery releases no production code changes.
 | Startup/readiness | `Editor/src/Main.cpp`, `Engine/RHI/src/RHISwitcher.cpp`, `RHIDevice.cpp`, `Engine/Core/src/Application.cpp`, `Engine/Platform/src/Window.cpp` |
 | Resource creation | `Engine/RHI/src/RHITexture.cpp`, `RHIBuffer.cpp`, `RHIMesh.cpp`, `RHIPipeline.cpp`, `RHIDescriptorPool.cpp` |
 | Frame/state/present | `Engine/RHI/src/RHICommandBuffer.cpp`, `RHIBarrier.cpp`, `RHISwapChain.cpp`, `Engine/UI/src/ImGuiLayer.cpp` |
-| Scene extraction/resolution | `Engine/Scene/include/Axle/Components.hpp`, `Engine/Scene/src/RHIMeshRegistry.cpp`, `RHISceneRenderer.cpp`, `RHIObjectPicker.cpp`, `SceneSerializer.cpp` |
+| Scene extraction/resolution | `Engine/Scene/include/Kite/Components.hpp`, `Engine/Scene/src/RHIMeshRegistry.cpp`, `RHISceneRenderer.cpp`, `RHIObjectPicker.cpp`, `SceneSerializer.cpp` |
 | Asset decode/upload | `Engine/Asset/src/AssetSerializer.cpp`, `AssetManager.cpp`, `Engine/Scene/src/MaterialTextureCache.cpp` |
 | View consumers | `Editor/src/EditorLayer.cpp`, `Engine/UI/src/{AssetPreviewPanel,VFXEditorPanel,AssemblyEditorPanel,AssetThumbnailManager,RHIViewportDescriptor,AssetInspector}.cpp` |
 | Runtime/build boundaries | `Runtime/src/{Main,RuntimeLayer}.cpp`, root/module/plugin CMake, `Editor/CMakeLists.txt` |
@@ -207,9 +207,9 @@ The following names/options are **proposed; not available at the planning baseli
 
 | Proposed target | Coverage |
 | --- | --- |
-| `AxleRenderUnitTests` | Backend policy, identities, extraction, graph validation and retirement decisions; no GPU/window/UI initialization |
-| `AxleRenderGPUTests` | Real D3D12/Vulkan resource/pixel/state/lifetime checks with explicit backend selection |
-| `AxleRenderProductTests` | Real window/present/GL compatibility and standalone fixtures; process exit/timeout evidence |
+| `KiteRenderUnitTests` | Backend policy, identities, extraction, graph validation and retirement decisions; no GPU/window/UI initialization |
+| `KiteRenderGPUTests` | Real D3D12/Vulkan resource/pixel/state/lifetime checks with explicit backend selection |
+| `KiteRenderProductTests` | Real window/present/GL compatibility and standalone fixtures; process exit/timeout evidence |
 
 Add an always-active failure self-test, backend-explicit test selection, labels and
 nonzero failure exits. Missing prerequisites are NOT RUN; required acceptance CI
@@ -219,16 +219,16 @@ acceptance distinct from software-adapter policy tests.
 Once the corresponding targets/options really exist, commands may look like:
 
 ```powershell
-cmake --build build --config Debug --target AxleRenderUnitTests
+cmake --build build --config Debug --target KiteRenderUnitTests
 ctest --test-dir build -C Debug -L '^render$' -L '^cpu$' --output-on-failure
-cmake --build build --config Release --target AxleRenderUnitTests AxleRenderGPUTests AxleRenderProductTests
+cmake --build build --config Release --target KiteRenderUnitTests KiteRenderGPUTests KiteRenderProductTests
 ctest --test-dir build -C Release -L '^render$' -L '^cpu$' --output-on-failure
-cmake -S . -B build/render-runtime -DAXLE_BUILD_EDITOR=OFF -DAXLE_BUILD_RUNTIME=ON
-cmake --build build/render-runtime --config Release --target AxleRuntime
+cmake -S . -B build/render-runtime -DKITE_BUILD_EDITOR=OFF -DKITE_BUILD_RUNTIME=ON
+cmake --build build/render-runtime --config Release --target KiteRuntime
 ```
 
 Verify actual test label definitions/selection and consumed CMake options before
-using these examples. An unused `AXLE_BUILD_EDITOR=OFF` cache variable does not
+using these examples. An unused `KITE_BUILD_EDITOR=OFF` cache variable does not
 prove an Editor-free build. Run backend-specific hardware/windowed checks through
 the harness flags implemented in P41-00; do not invent passing commands in reports.
 

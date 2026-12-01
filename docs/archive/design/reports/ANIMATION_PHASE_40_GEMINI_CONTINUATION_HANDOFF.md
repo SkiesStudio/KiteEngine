@@ -190,7 +190,7 @@ Use the current configured build or an isolated compatible build directory. Do
 not replace another platform's CMake cache merely to make these commands run.
 
 ```powershell
-cmake --build build --config Release --target AxleAnimationUnitTests --parallel 6
+cmake --build build --config Release --target KiteAnimationUnitTests --parallel 6
 if ($LASTEXITCODE -ne 0) { throw "Animation build failed" }
 ctest --test-dir build -C Release -R '^Animation' --output-on-failure
 if ($LASTEXITCODE -ne 0) { throw "Animation tests failed" }

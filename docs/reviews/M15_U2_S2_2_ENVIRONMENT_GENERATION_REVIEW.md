@@ -21,7 +21,7 @@ The native fixture in `Tests/src/Test_EnvironmentRendering.cpp` exercises these 
 
 ## Source changes
 
-- `Engine/Scene/include/Axle/RHIEnvironment.hpp`: documented the immutable generation/publication and same-source fallback contract.
+- `Engine/Scene/include/Kite/RHIEnvironment.hpp`: documented the immutable generation/publication and same-source fallback contract.
 - `Engine/Scene/src/RHIEnvironment.cpp`: named the four-generation cache limit and documented failure retention.
 
 ## Verification
@@ -29,20 +29,20 @@ The native fixture in `Tests/src/Test_EnvironmentRendering.cpp` exercises these 
 Builds (exit 0):
 
 ```text
-cmake --build build --config Debug --target AxleEnvironmentRenderingTests --parallel 4
-cmake --build build --config Release --target AxleEnvironmentRenderingTests --parallel 4
+cmake --build build --config Debug --target KiteEnvironmentRenderingTests --parallel 4
+cmake --build build --config Release --target KiteEnvironmentRenderingTests --parallel 4
 ```
 
 Native direct runs (all exit 0):
 
 | Configuration | Backend | Command | Log |
 |---|---|---|---|
-| Debug | D3D12 | `build\Tests\Debug\AxleEnvironmentRenderingTests.exe dx12 build\Tests\Environment\Debug\dx12` | `build/agent-runs/M15-U2-S2.2/debug-dx12.log` |
-| Debug | Vulkan 1.3 | `build\Tests\Debug\AxleEnvironmentRenderingTests.exe vulkan build\Tests\Environment\Debug\vulkan` | `build/agent-runs/M15-U2-S2.2/debug-vulkan.log` |
-| Debug | OpenGL 4.5 fallback | `build\Tests\Debug\AxleEnvironmentRenderingTests.exe gl build\Tests\Environment\Debug\gl` | `build/agent-runs/M15-U2-S2.2/debug-gl.log` |
-| Release | D3D12 | `build\Tests\Release\AxleEnvironmentRenderingTests.exe dx12 build\Tests\Environment\Release\dx12` | `build/agent-runs/M15-U2-S2.2/release-dx12.log` |
-| Release | Vulkan 1.3 | `build\Tests\Release\AxleEnvironmentRenderingTests.exe vulkan build\Tests\Environment\Release\vulkan` | `build/agent-runs/M15-U2-S2.2/release-vulkan.log` |
-| Release | OpenGL 4.5 fallback | `build\Tests\Release\AxleEnvironmentRenderingTests.exe gl build\Tests\Environment\Release\gl` | `build/agent-runs/M15-U2-S2.2/release-gl.log` |
+| Debug | D3D12 | `build\Tests\Debug\KiteEnvironmentRenderingTests.exe dx12 build\Tests\Environment\Debug\dx12` | `build/agent-runs/M15-U2-S2.2/debug-dx12.log` |
+| Debug | Vulkan 1.3 | `build\Tests\Debug\KiteEnvironmentRenderingTests.exe vulkan build\Tests\Environment\Debug\vulkan` | `build/agent-runs/M15-U2-S2.2/debug-vulkan.log` |
+| Debug | OpenGL 4.5 fallback | `build\Tests\Debug\KiteEnvironmentRenderingTests.exe gl build\Tests\Environment\Debug\gl` | `build/agent-runs/M15-U2-S2.2/debug-gl.log` |
+| Release | D3D12 | `build\Tests\Release\KiteEnvironmentRenderingTests.exe dx12 build\Tests\Environment\Release\dx12` | `build/agent-runs/M15-U2-S2.2/release-dx12.log` |
+| Release | Vulkan 1.3 | `build\Tests\Release\KiteEnvironmentRenderingTests.exe vulkan build\Tests\Environment\Release\vulkan` | `build/agent-runs/M15-U2-S2.2/release-vulkan.log` |
+| Release | OpenGL 4.5 fallback | `build\Tests\Release\KiteEnvironmentRenderingTests.exe gl build\Tests\Environment\Release\gl` | `build/agent-runs/M15-U2-S2.2/release-gl.log` |
 
 DX12/Vulkan logs end with:
 

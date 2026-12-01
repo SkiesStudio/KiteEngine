@@ -54,7 +54,7 @@ All commands below ran locally against this slice; exit codes were zero.
 
 | Gate | Command | Result/log |
 | --- | --- | --- |
-| Debug baseline build | `cmake --build build --config Debug --target AxleRenderUnitTests AxleRHIStateTests --parallel 6` | `build/c11_05_1_baseline_debug_build.log` |
+| Debug baseline build | `cmake --build build --config Debug --target KiteRenderUnitTests KiteRHIStateTests --parallel 6` | `build/c11_05_1_baseline_debug_build.log` |
 | Debug baseline tests | `ctest --test-dir build -C Debug -R '^(RenderUnitTests\|RHIStatePolicy)$' --output-on-failure` | 2/2; `build/c11_05_1_baseline_debug_tests.log` |
 | Release baseline build | Same targets with `--config Release` | `build/c11_05_1_baseline_release_build.log` |
 | Release baseline tests | Same baseline CTest selection with `-C Release` | 2/2; `build/c11_05_1_baseline_release_tests.log` |

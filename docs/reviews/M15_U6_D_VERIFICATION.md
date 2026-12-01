@@ -25,9 +25,9 @@ ViewContext invalidates fog history at the first frame, camera cuts, extent or t
 Commands ran from the repository root. The logs and native readbacks are under `build/agent-runs/M15-U6-D/codex`.
 
 ```powershell
-cmake --build build --config <Config> --target AxleRenderUnitTests AxleRHIResourceViewTests AxleRHIStateTests AxleRenderServiceTests AxleEnvironmentRenderingTests AxleEditor AxleRuntime -- /m:4 /v:minimal
-build/Tests/<Config>/AxleEnvironmentRenderingTests.exe <backend> build/agent-runs/M15-U6-D/codex/<Config>/<backend>
-build/Tests/<Config>/AxleRenderUnitTests.exe
+cmake --build build --config <Config> --target KiteRenderUnitTests KiteRHIResourceViewTests KiteRHIStateTests KiteRenderServiceTests KiteEnvironmentRenderingTests KiteEditor KiteRuntime -- /m:4 /v:minimal
+build/Tests/<Config>/KiteEnvironmentRenderingTests.exe <backend> build/agent-runs/M15-U6-D/codex/<Config>/<backend>
+build/Tests/<Config>/KiteRenderUnitTests.exe
 ctest --test-dir build -C <Config> --output-on-failure -R "^(M15FroxelFogContract|M15HiZContract|M15OcclusionContract|M15ReflectionCaptureContract|RenderHarnessFailure)$"
 ```
 

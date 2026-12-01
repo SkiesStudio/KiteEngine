@@ -7,7 +7,7 @@ As visual fidelity scales through **Post-OPT-10** (Meshlet virtual geometry, GPU
 This roadmap establishes the formal architecture for **Logic & Simulation LOD** (also known as **Significance Management & Tick Rate Optimization**), ensuring that:
 - CPU computational effort is strictly proportional to player-perceived significance.
 - Distant and offscreen entities do not degrade frame rates or cause frame-time spikes.
-- The system integrates natively with AxleEngine's existing **EnTT ECS**, **enkiTS task scheduler**, **Jolt Physics**, and **SimulationClock**.
+- The system integrates natively with KiteEngine's existing **EnTT ECS**, **enkiTS task scheduler**, **Jolt Physics**, and **SimulationClock**.
 
 ```mermaid
 flowchart TD
@@ -90,7 +90,7 @@ flowchart TD
 
 ---
 
-## 3. Subsystem Integration in AxleEngine
+## 3. Subsystem Integration in KiteEngine
 
 | Subsystem | Existing Architecture Asset | Logic LOD Role |
 | :--- | :--- | :--- |

@@ -43,26 +43,26 @@ Full scorecards are in `build/agent-runs/M15-U6-A/codex/<Config>/<backend>/M15_U
 The review rebuilt the repair sources in Debug and Release with this CMake command.
 
 ```powershell
-cmake --build build --config <Config> --target AxleRenderUnitTests AxleRHIResourceViewTests AxleRHIStateTests AxleRenderServiceTests AxleEnvironmentRenderingTests AxleEditor AxleRuntime -- /m:<N> /v:minimal
+cmake --build build --config <Config> --target KiteRenderUnitTests KiteRHIResourceViewTests KiteRHIStateTests KiteRenderServiceTests KiteEnvironmentRenderingTests KiteEditor KiteRuntime -- /m:<N> /v:minimal
 ```
 
-Both builds exited 0 with `N=5` for Debug and `N=4` for Release. A final incremental rerun for `AxleRenderUnitTests` also exited 0 in each configuration. Logs are `build/agent-runs/M15-U6-A/codex-build-{debug,release}.log` and `codex-build-{debug,release}-unit-final.log` in the same directory. The Runtime link reported warning LNK4098 in both configurations.
+Both builds exited 0 with `N=5` for Debug and `N=4` for Release. A final incremental rerun for `KiteRenderUnitTests` also exited 0 in each configuration. Logs are `build/agent-runs/M15-U6-A/codex-build-{debug,release}.log` and `codex-build-{debug,release}-unit-final.log` in the same directory. The Runtime link reported warning LNK4098 in both configurations.
 
-The commands below ran from the repository root in both configurations. Each test executable is under `build/Tests/<Config>`, and `AxleEditor.exe` is under `build/Editor/<Config>`. Each exact command, working directory and exit code is in `build/agent-runs/M15-U6-A/codex/<Config>/*.log`. Test processes using native RHI validation reported zero validation errors on successful executions.
+The commands below ran from the repository root in both configurations. Each test executable is under `build/Tests/<Config>`, and `KiteEditor.exe` is under `build/Editor/<Config>`. Each exact command, working directory and exit code is in `build/agent-runs/M15-U6-A/codex/<Config>/*.log`. Test processes using native RHI validation reported zero validation errors on successful executions.
 
 | Command | Debug | Release |
 | --- | --- | --- |
-| `AxleRenderUnitTests.exe` | 0 | 0 |
+| `KiteRenderUnitTests.exe` | 0 | 0 |
 | `ctest --test-dir build -C <Config> --output-on-failure -R "^(M15FroxelFogContract\|M15HiZContract\|M15OcclusionContract\|M15ReflectionCaptureContract)$"` | 0, 4/4 | 0, 4/4 |
-| `AxleRHIStateTests.exe policy` | 0 | 0 |
-| `AxleRHIStateTests.exe <dx12 or vulkan>` | 0, both | 0, both |
-| `AxleRHIResourceViewTests.exe <dx12 or vulkan> storage` | 0, both | 0, both |
-| `AxleRenderServiceTests.exe <dx12 or vulkan>` | 0, both | 0, both |
-| `AxleEnvironmentRenderingTests.exe <dx12 or vulkan> build/agent-runs/M15-U6-A/codex/<Config>/<backend>` | 0, both | 0, both |
-| `AxleRHIResourceViewTests.exe vulkan targets` | 0 | 0 |
-| `AxleEditor.exe --verify-empty-startup --rhi=vulkan --no-fallback --rhi-validation` | 0, five UI frames | 0, five UI frames |
-| `AxleRHIResourceViewTests.exe dx12 targets` | 1, blocked at swap-chain capability | 1, blocked at swap-chain capability |
-| `AxleEditor.exe --verify-empty-startup --rhi=dx12 --no-fallback --rhi-validation` | 1, blocked at swap-chain capability | 1, blocked at swap-chain capability |
+| `KiteRHIStateTests.exe policy` | 0 | 0 |
+| `KiteRHIStateTests.exe <dx12 or vulkan>` | 0, both | 0, both |
+| `KiteRHIResourceViewTests.exe <dx12 or vulkan> storage` | 0, both | 0, both |
+| `KiteRenderServiceTests.exe <dx12 or vulkan>` | 0, both | 0, both |
+| `KiteEnvironmentRenderingTests.exe <dx12 or vulkan> build/agent-runs/M15-U6-A/codex/<Config>/<backend>` | 0, both | 0, both |
+| `KiteRHIResourceViewTests.exe vulkan targets` | 0 | 0 |
+| `KiteEditor.exe --verify-empty-startup --rhi=vulkan --no-fallback --rhi-validation` | 0, five UI frames | 0, five UI frames |
+| `KiteRHIResourceViewTests.exe dx12 targets` | 1, blocked at swap-chain capability | 1, blocked at swap-chain capability |
+| `KiteEditor.exe --verify-empty-startup --rhi=dx12 --no-fallback --rhi-validation` | 1, blocked at swap-chain capability | 1, blocked at swap-chain capability |
 
 The Debug and Release memory scorecards match byte for byte within each backend. `python scripts/check_architecture.py --root .`, `python scripts/agent_exchange.py validate`, and `git diff --check` exited 0.
 

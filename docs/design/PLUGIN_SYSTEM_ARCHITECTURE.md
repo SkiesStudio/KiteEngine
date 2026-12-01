@@ -63,15 +63,15 @@ in `fa74981`; OPT-00 reviews that delivery and PLG-17 verifies the final cutover
 | [Root CMake](../../CMakeLists.txt) | Unconditionally adds Vehicle, Spline, Terrain, Editor and Runtime directories | Product-specific configuration and resolved module selection |
 | `Engine/Vehicle/CMakeLists.txt` (retired source path) | Static library contained simulation, audio and VFX | Retirement and compatibility purge delivered; verify clean Engine and new plugin cutover |
 | [Core](../../Engine/Core/CMakeLists.txt), Application composition | Static Core includes application composition and uses concrete platform/render/physics services | Establish a valid shared-host boundary before loading DLLs |
-| [Scene interface](../../Engine/Scene/include/Axle/Scene.hpp), [implementation](../../Engine/Scene/src/Scene.cpp) | Owns vehicle instances and exposes vehicle queries; creates, updates, copies and renders vehicle state | Generic scene extensions and plugin-owned systems |
-| [Components](../../Engine/Scene/include/Axle/Components.hpp) | Vehicle, wheel, audio and VFX component declarations are in the common header | New Vehicle components live in the plugin |
+| [Scene interface](../../Engine/Scene/include/Kite/Scene.hpp), [implementation](../../Engine/Scene/src/Scene.cpp) | Owns vehicle instances and exposes vehicle queries; creates, updates, copies and renders vehicle state | Generic scene extensions and plugin-owned systems |
+| [Components](../../Engine/Scene/include/Kite/Components.hpp) | Vehicle, wheel, audio and VFX component declarations are in the common header | New Vehicle components live in the plugin |
 | [Scene serializer](../../Engine/Scene/src/SceneSerializer.cpp) | Built-in Vehicle branches and custom section callbacks coexist | Generic codecs, missing-type preservation, explicit readiness checks |
 | [Assembly serializer](../../Engine/Scene/src/AssemblySerializer.cpp) | Built-in Vehicle handling; context argument alone does not establish complete custom callback support | Audit and implement equivalent extension handling for every assembly path |
-| [Entity Inspector](../../Engine/UI/src/EntityInspector.cpp), [icons](../../Engine/UI/include/Axle/UIVectorIcons.hpp) | Vehicle-specific controls/add actions/icons are compiled into Engine UI | Owner-scoped Editor registrations |
+| [Entity Inspector](../../Engine/UI/src/EntityInspector.cpp), [icons](../../Engine/UI/include/Kite/UIVectorIcons.hpp) | Vehicle-specific controls/add actions/icons are compiled into Engine UI | Owner-scoped Editor registrations |
 | [RHI scene renderer](../../Engine/Scene/src/RHISceneRenderer.cpp) | Knows Vehicle instances, debug constraints and Vehicle VFX components | Plugin extraction/debug contributions with retained lifetimes |
 | [Spline](../../Plugins/Spline/CMakeLists.txt), [Terrain](../../Plugins/Terrain/CMakeLists.txt) | Static targets mix Runtime algorithms and Editor tooling; Terrain links Spline | Split modules and declare dependencies explicitly |
 | [Editor composition](../../Editor/src/EditorLayer.cpp) | Hardcoded plugin serializers, inspector callbacks, mesh/collider rebuilding and vehicle queries | Compose discovered modules through the common API |
-| [Project configuration](../../Engine/Project/include/Axle/Project.hpp), [serializer](../../Engine/Project/src/ProjectSerializer.cpp) | No plugin selection schema | Versioned explicit choices, atomic persistence and legacy policy |
+| [Project configuration](../../Engine/Project/include/Kite/Project.hpp), [serializer](../../Engine/Project/src/ProjectSerializer.cpp) | No plugin selection schema | Versioned explicit choices, atomic persistence and legacy policy |
 | [Project Settings](../../Editor/src/EditorLayer.cpp) | Existing modal edits metadata and RHI; no Plugins window | New first-class Plugins window and settings entry |
 | [Runtime target](../../Runtime/CMakeLists.txt), [layer](../../Runtime/src/RuntimeLayer.cpp) | Always links plugins and repeats domain-specific setup | Selected static registration and common scene lifecycle |
 | [Runtime build helper](../../Editor/src/RuntimeBuild.cpp) | Builds Runtime in the configured Editor build tree | Separate immutable, project-specific build requests |
@@ -91,7 +91,7 @@ discovered plugin to the build graph with `EXCLUDE_FROM_ALL`: unselected plugins
 must not have their configure scripts evaluated either.
 
 Use a stable namespaced ID independent of directory/display name, for example
-`axle.vehicle` and `mygame.racing-ai`. Duplicate IDs across roots are an error with
+`kite.vehicle` and `mygame.racing-ai`. Duplicate IDs across roots are an error with
 both paths shown; no implicit project override. Select one installed version per
 ID in version one. A version constraint validates that version; this is not a
 package downloader or a multi-version solver.
@@ -114,22 +114,22 @@ graphs must be acyclic. Platform support is checked over the full effective grap
 Names below are proposed contracts, not existing files, targets or commands.
 
 ```text
-AxleEngine/
+KiteEngine/
   Engine/Plugin/                 metadata, resolver, lifecycle and registration
   Engine/EditorFramework/        plugin-facing tools; no standalone dependency
   cmake/                        product/module configuration helpers
   Plugins/Vehicle/
-    Vehicle.axleplugin
+    Vehicle.kiteplugin
     CMakeLists.txt
-    Runtime/include/AxleVehicle/
+    Runtime/include/KiteVehicle/
     Runtime/src/
-    Editor/include/AxleVehicleEditor/
+    Editor/include/KiteVehicleEditor/
     Editor/src/
     Content/                    optional authored assets
 MyGame/
-  MyGame.axleproj
+  MyGame.kiteproj
   Plugins/RacingAI/
-    RacingAI.axleplugin
+    RacingAI.kiteplugin
     CMakeLists.txt
     Runtime/
     Editor/
@@ -144,7 +144,7 @@ schema package; test malformed input. Do not implement ad hoc regex JSON parsing
 ```json
 {
   "schemaVersion": 1,
-  "id": "axle.vehicle",
+  "id": "kite.vehicle",
   "name": "Vehicle",
   "version": "1.0.0",
   "engineApiVersion": 1,
@@ -153,7 +153,7 @@ schema package; test malformed input. Do not implement ad hoc regex JSON parsing
   "dependencies": [],
   "modules": [
     {"name": "VehicleRuntime", "kind": "Runtime", "dependencies": []},
-    {"name": "VehicleEditor", "kind": "Editor", "dependencies": ["axle.vehicle/VehicleRuntime"]}
+    {"name": "VehicleEditor", "kind": "Editor", "dependencies": ["kite.vehicle/VehicleRuntime"]}
   ],
   "content": []
 }
@@ -172,9 +172,9 @@ can declare, for example:
   "engineApiVersion": 1,
   "description": "Project-specific vehicle drivers",
   "platforms": ["windows-x64"],
-  "dependencies": [{"id": "axle.vehicle", "version": "1.0.0"}],
+  "dependencies": [{"id": "kite.vehicle", "version": "1.0.0"}],
   "modules": [
-    {"name": "RacingAIRuntime", "kind": "Runtime", "dependencies": ["axle.vehicle/VehicleRuntime"]}
+    {"name": "RacingAIRuntime", "kind": "Runtime", "dependencies": ["kite.vehicle/VehicleRuntime"]}
   ],
   "content": []
 }
@@ -185,16 +185,16 @@ manifest-provided DLL paths. Resolve paths relative to the manifest, canonicaliz
 them and reject escapes outside the declared plugin root. Load only from the
 matching build receipt with scoped dependency search directories.
 
-Keep project metadata in `.axleproj`. Proposed additive fields:
+Keep project metadata in `.kiteproj`. Proposed additive fields:
 
 ```yaml
 Project:
   Name: MyGame
-  StartScene: assets/scenes/Main.axlescene
+  StartScene: assets/scenes/Main.kitescene
   AssetDirectory: assets
   RHIBackend: Direct3D12
   PluginSelectionVersion: 1
-  EnabledPlugins: axle.vehicle,mygame.racing-ai
+  EnabledPlugins: kite.vehicle,mygame.racing-ai
 ```
 
 Plugin IDs match `[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*`; display names are separate
@@ -301,7 +301,7 @@ Proposed Editor layout:
 
 ```mermaid
 flowchart TD
-    E[AxleEditor executable] --> EH[Editor host DLL]
+    E[KiteEditor executable] --> EH[Editor host DLL]
     E --> RH[Runtime host DLL]
     EH --> RH
     VE[Vehicle Editor DLL] --> EH
@@ -358,8 +358,8 @@ cross-module `delete`. Do not store unstable numeric EnTT type indices in assets
 ### Implemented facade decision (2026-11-08 correction)
 
 The corrected OPT-06 implementation uses opaque C/POD host tables instead of
-exporting Engine C++ classes or vendor SDKs to DLLs. AxleRuntimeHost and
-AxleEditorHost own the canonical shared gateway tables; one application-owned
+exporting Engine C++ classes or vendor SDKs to DLLs. KiteRuntimeHost and
+KiteEditorHost own the canonical shared gateway tables; one application-owned
 PluginServiceSession supplies their callbacks to its existing Project, Scene,
 JobSystem, Jolt and renderer instances. The SDK import targets expose no Engine
 static libraries, EnTT, Jolt, enkiTS or ImGui implementation. Physics operations
@@ -393,7 +393,7 @@ Unbinding a host installs callable revoked operations, so retained destructors
 can safely use a borrowed table after service shutdown. Module Stop/FreeLibrary
 and final code retirement run on the loading thread, including worker releases.
 
-Canonical AxlePlugin sections contain type/schema/required/reference metadata and
+Canonical KitePlugin sections contain type/schema/required/reference metadata and
 hex-encoded payload bytes. Missing data remains passive and byte-preserved;
 required/incompatible data blocks simulation, and unresolved entity references
 block unsafe copying. The scene, generic data document, Assembly and private
@@ -552,8 +552,8 @@ not accidentally create a generic rigid body for an unresolved chassis.
 ## 14. Build products, cache and scripts
 
 Build Editor hosts, Editor plugin DLLs and shipping Runtime in distinct product
-configurations. Proposed CMake inputs: `AXLE_PRODUCT=Editor|Runtime|Tests`,
-`AXLE_PROJECT_FILE`, `AXLE_PLUGIN_RESOLUTION_FILE`. These are not implemented options.
+configurations. Proposed CMake inputs: `KITE_PRODUCT=Editor|Runtime|Tests`,
+`KITE_PROJECT_FILE`, `KITE_PLUGIN_RESOLUTION_FILE`. These are not implemented options.
 Module linkage follows product policy, not arbitrary user CMake switches that can
 contradict the resolution. Runtime never needs to configure the Editor subdirectory.
 
@@ -578,7 +578,7 @@ project gameplay scripts as a static project module with generated registration,
 so shipping scripts can call selected static plugin modules without a second Engine
 copy. Preserve existing Editor script reload behavior through the shared host;
 script reload must not unload a DLL still owning live plugin callbacks.
-Update cooker expectations: an `AxleScripts.dll` is no longer an unconditional
+Update cooker expectations: an `KiteScripts.dll` is no longer an unconditional
 shipping artifact. General binary modding or shipped script DLL reload is deferred.
 
 ## 15. Exact export and content policy
@@ -606,7 +606,7 @@ directory-wide asset scan would otherwise copy them. Full unrelated asset stripp
 is not required to prove optional plugin code exclusion.
 
 Package into staging and atomically publish after success; never mix a failed new
-player with an earlier `.axlepak`. Shipping plugin selection is build-time only.
+player with an earlier `.kitepak`. Shipping plugin selection is build-time only.
 Static linkage is a deployment choice, not a guarantee of higher FPS.
 
 ## 16. Scope boundaries and interaction with rendering work
@@ -657,6 +657,6 @@ boundary. Overlapping source files require a coordinated handoff in the exchange
 - [EnTT ECS](https://skypjack.github.io/entt/md_docs_2md_2entity.html): component/system freedom and concurrency constraints.
 - [enkiTS](https://github.com/dougbinks/enkiTS): task scheduling and completion semantics; local headers are authoritative for this checkout.
 
-These sources inform the proposal; they do not establish AxleEngine compatibility,
+These sources inform the proposal; they do not establish KiteEngine compatibility,
 performance or a successful implementation. This planning task runs documentation
 checks only, not C++ builds, DLL loading, GPU rendering or native UI acceptance.

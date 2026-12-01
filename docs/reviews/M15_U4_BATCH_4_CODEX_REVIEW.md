@@ -85,7 +85,7 @@ The original PLAN marked U4-06.5 complete and said an interactive Editor capture
 was recorded; the delivery report explicitly deferred that capture. Codex has
 removed that claim and left the checkbox open.
 
-The committed fixture is `Tests/Fixtures/M15/U4D/U4D.axleproj`, containing one
+The committed fixture is `Tests/Fixtures/M15/U4D/U4D.kiteproj`, containing one
 metallic sphere, a deterministic HDR gradient, and no sun. Debug and Release
 Editor build and load the actual two-entity scene for five UI frames using
 explicit Vulkan startup verification. A requested DX12 Editor startup cannot
@@ -102,18 +102,18 @@ replace this gate. The disposable Editor process was closed afterward.
 
 ## Independently executed verification
 
-Commands run from `D:/WorkSpace/AxleEngine`. Every final command below exits **0**.
+Commands run from `D:/WorkSpace/KiteEngine`. Every final command below exits **0**.
 `<Config>` means each of `Debug`, `Release`; `<backend>` means each of `dx12`,
 `vulkan`. Native GPU runs were serial and used hardware RTX 3070 with validation.
 
 ```text
-cmake --build build --config <Config> --target AxleEnvironmentRenderingTests AxleRenderUnitTests AxleEditor --parallel 8
-cmake --build build --config <Config> --target AxleEnvironmentRenderingTests --parallel 8
-build/Tests/<Config>/AxleRenderUnitTests.exe --m15-occlusion-contract
-build/Tests/<Config>/AxleRenderUnitTests.exe
+cmake --build build --config <Config> --target KiteEnvironmentRenderingTests KiteRenderUnitTests KiteEditor --parallel 8
+cmake --build build --config <Config> --target KiteEnvironmentRenderingTests --parallel 8
+build/Tests/<Config>/KiteRenderUnitTests.exe --m15-occlusion-contract
+build/Tests/<Config>/KiteRenderUnitTests.exe
 ctest --test-dir build -C <Config> -R ^M15OcclusionContract$ --output-on-failure
-build/Tests/<Config>/AxleEnvironmentRenderingTests.exe <backend> build/Tests/EnvironmentRendering/Codex-U4D-<Config>-<backend>
-build/Editor/<Config>/AxleEditor.exe --project=D:/WorkSpace/AxleEngine/Tests/Fixtures/M15/U4D/U4D.axleproj --rhi=vulkan --verify-startup
+build/Tests/<Config>/KiteEnvironmentRenderingTests.exe <backend> build/Tests/EnvironmentRendering/Codex-U4D-<Config>-<backend>
+build/Editor/<Config>/KiteEditor.exe --project=D:/WorkSpace/KiteEngine/Tests/Fixtures/M15/U4D/U4D.kiteproj --rhi=vulkan --verify-startup
 python scripts/check_architecture.py
 git diff --check
 ```

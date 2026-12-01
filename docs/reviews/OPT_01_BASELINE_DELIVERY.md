@@ -34,20 +34,20 @@ Per user instructions and the recorded OPT-01 scope:
 
 ### 2.2 Narrow Expiring Baseline Allowances
 Existing baseline architectural violations are cataloged into 10 explicit, narrow allowances with owning packages and expiration conditions:
-1. `ALLOW-001` (`AF-02`): `Application.cpp` includes `<Axle/Window.hpp>` and `<Axle/Input.hpp>`.
+1. `ALLOW-001` (`AF-02`): `Application.cpp` includes `<Kite/Window.hpp>` and `<Kite/Input.hpp>`.
 2. `ALLOW-002` (`AF-02`): `Application.cpp` directly invokes `PhysicsEngine::Init()` / `Shutdown()`.
 3. `ALLOW-003` (`AF-02`): `Application.cpp` directly calls `RenderCommand::Init()`.
-4. `ALLOW-004` (`AF-04` / `P41-11`): `AssetManager` references `Texture2D` and links `Axle::Renderer`.
-5. `ALLOW-005` (`AF-04` / `P41-11`): `AssetSerializer` includes `Axle/RHI/RHIDevice.hpp` and links `Axle::RHI`.
-6. `ALLOW-006` (`P41-25`): `PhysicsDebugRenderer` draws through `RenderCommand` and links `Axle::Renderer`.
-7. `ALLOW-007` (`P41-25`): `RHIPhysicsDebugRenderer` records RHI command buffers and links `Axle::RHI`.
-8. `ALLOW-008` (`AF-01`): `PhysicsMaterial` includes `Axle/AssetDSL.hpp` and links `Axle::Asset`.
-9. `ALLOW-009` (`PLG-19`): `Spline` plugin embeds ImGui editor tooling and links `Axle::UI`.
-10. `ALLOW-010` (`PLG-19`): `Terrain` plugin embeds ImGui editor tooling and links `Axle::UI`.
+4. `ALLOW-004` (`AF-04` / `P41-11`): `AssetManager` references `Texture2D` and links `Kite::Renderer`.
+5. `ALLOW-005` (`AF-04` / `P41-11`): `AssetSerializer` includes `Kite/RHI/RHIDevice.hpp` and links `Kite::RHI`.
+6. `ALLOW-006` (`P41-25`): `PhysicsDebugRenderer` draws through `RenderCommand` and links `Kite::Renderer`.
+7. `ALLOW-007` (`P41-25`): `RHIPhysicsDebugRenderer` records RHI command buffers and links `Kite::RHI`.
+8. `ALLOW-008` (`AF-01`): `PhysicsMaterial` includes `Kite/AssetDSL.hpp` and links `Kite::Asset`.
+9. `ALLOW-009` (`PLG-19`): `Spline` plugin embeds ImGui editor tooling and links `Kite::UI`.
+10. `ALLOW-010` (`PLG-19`): `Terrain` plugin embeds ImGui editor tooling and links `Kite::UI`.
 
 ### 2.3 Intentional Architecture Violation Fixture
 - Created `Tests/Fixtures/ArchitectureViolationFixture/`.
-- Introduces forbidden upward includes (`Axle/Scene.hpp` and `Axle/ImGuiLayer.hpp` inside `Engine/Core`) and unallowed CMake target links (`Axle::Scene` and `Axle::UI` in `AxleCore`).
+- Introduces forbidden upward includes (`Kite/Scene.hpp` and `Kite/ImGuiLayer.hpp` inside `Engine/Core`) and unallowed CMake target links (`Kite::Scene` and `Kite::UI` in `KiteCore`).
 - Verified: Running `scripts/check_architecture.py` against this fixture detects all 4 violations and exits with returncode `1`. Registered in CTest as `ArchitectureForbiddenEdgeFixture` with `WILL_FAIL TRUE`.
 
 ---
@@ -55,7 +55,7 @@ Existing baseline architectural violations are cataloged into 10 explicit, narro
 ## 3. EJ-00: Permanent Meaningful Jobs/ECS Fault Harness
 
 ### 3.1 Test Target & Process Watchdog Runner
-- Created test target `AxleJobsECSTests` in `Tests/CMakeLists.txt` (`EXCLUDE_FROM_ALL`, CPU-only, links `Axle::Core`, `Axle::Physics`, `Axle::Scene`; no Editor/Runtime dependencies).
+- Created test target `KiteJobsECSTests` in `Tests/CMakeLists.txt` (`EXCLUDE_FROM_ALL`, CPU-only, links `Kite::Core`, `Kite::Physics`, `Kite::Scene`; no Editor/Runtime dependencies).
 - Created Python runner `scripts/run_jobs_ecs_harness.py`.
 - Isolates every scenario into its own subprocess with an explicit watchdog timeout, logs stderr/stdout, and records structured results in JSON.
 
@@ -113,18 +113,18 @@ Passing registered tests:
 
 ### 4.2 Permanent Harness Runner Results
 Commands executed:
-- `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/AxleJobsECSTests.exe --report docs/reviews/OPT_01_BASELINE_RESULTS_DEBUG.json` : exit 0, all 10 scenarios behaved as expected.
-- `python scripts/run_jobs_ecs_harness.py build/Tests/Release/AxleJobsECSTests.exe --report docs/reviews/OPT_01_BASELINE_RESULTS_RELEASE.json` : exit 0, all 10 scenarios behaved as expected.
+- `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/KiteJobsECSTests.exe --report docs/reviews/OPT_01_BASELINE_RESULTS_DEBUG.json` : exit 0, all 10 scenarios behaved as expected.
+- `python scripts/run_jobs_ecs_harness.py build/Tests/Release/KiteJobsECSTests.exe --report docs/reviews/OPT_01_BASELINE_RESULTS_RELEASE.json` : exit 0, all 10 scenarios behaved as expected.
 - Saved unified default report: `docs/reviews/OPT_01_BASELINE_RESULTS.json`.
 
-### 4.3 Full Integration Runner (`AxleTests.exe`)
+### 4.3 Full Integration Runner (`KiteTests.exe`)
 Command executed:
-- `build/Tests/Debug/AxleTests.exe` : exit 0.
+- `build/Tests/Debug/KiteTests.exe` : exit 0.
 - All 68 test steps (including VFX Step 47, RHI/NRI physical D3D12/Vulkan on RTX 3070, UI2D, and PBR shaders) passed 100%.
 
 ### 4.4 Product Builds & Native Executables
-- `AxleEditor` and `AxleRuntime` successfully rebuilt in both Debug and Release configurations (exit 0).
-- `AxleAllTests` aggregate target builds successfully in both configurations (exit 0).
+- `KiteEditor` and `KiteRuntime` successfully rebuilt in both Debug and Release configurations (exit 0).
+- `KiteAllTests` aggregate target builds successfully in both configurations (exit 0).
 
 ---
 

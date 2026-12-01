@@ -1,8 +1,8 @@
 # Milestone 20 · `M20-D1.2` Benchmark Scorecard & Downstream Handoffs
 
 **Date:** 2026-11-28  
-**Executable Harness:** [`Tests/src/Test_VFXBenchmark.cpp`](../../Tests/src/Test_VFXBenchmark.cpp) (`AxleVFXBenchmarkTests`)  
-**Scope Covered:** Frozen hardware/tolerance contract, 1,000-frame zero-allocation soak benchmarks across `cpu`, `dx12`, and `vulkan` (Debug & Release), `AxleAllTests` Debug & Release build gate, `check_architecture.py`, 19-test Debug & Release CTest regression matrix, and M21/M22/M23/M24/M26 handoff inventories.
+**Executable Harness:** [`Tests/src/Test_VFXBenchmark.cpp`](../../Tests/src/Test_VFXBenchmark.cpp) (`KiteVFXBenchmarkTests`)  
+**Scope Covered:** Frozen hardware/tolerance contract, 1,000-frame zero-allocation soak benchmarks across `cpu`, `dx12`, and `vulkan` (Debug & Release), `KiteAllTests` Debug & Release build gate, `check_architecture.py`, 19-test Debug & Release CTest regression matrix, and M21/M22/M23/M24/M26 handoff inventories.
 
 ---
 
@@ -27,15 +27,15 @@
 To achieve `cpuSteadyStateAllocs == 0` under MSVC Debug (`_ITERATOR_DEBUG_LEVEL == 2`, where empty stack-local containers still allocate a `_Container_proxy`) as well as Release:
 
 1. **`Engine/VFX/src/VFXProgramIR.cpp`**: Converted VM scratch register vectors (`EvaluateInitializeCpu`, `EvaluateUpdateCpu`) to `thread_local std::vector<ResolvedValue>` reused via `.clear()`.
-2. **`Engine/SceneData/include/Axle/SceneEventBus.hpp`**: Added reusable scratch queues (`m_DrainBatch`, `m_MatchingIds`, `DrainWithBuffers`), preserved in-place `m_WriteQueue` slots without shrinking, and added zero-allocation `Publish(std::string_view, UUID, UUID, const SceneEvent::PayloadType&)`.
-3. **`Engine/SceneData/include/Axle/ParallelECS.hpp`**: Reused `thread_local` entity/root lists in `UpdateWorldTransforms` across `JobSystem::ParallelForRange`.
+2. **`Engine/SceneData/include/Kite/SceneEventBus.hpp`**: Added reusable scratch queues (`m_DrainBatch`, `m_MatchingIds`, `DrainWithBuffers`), preserved in-place `m_WriteQueue` slots without shrinking, and added zero-allocation `Publish(std::string_view, UUID, UUID, const SceneEvent::PayloadType&)`.
+3. **`Engine/SceneData/include/Kite/ParallelECS.hpp`**: Reused `thread_local` entity/root lists in `UpdateWorldTransforms` across `JobSystem::ParallelForRange`.
 4. **`Engine/SceneData/src/SceneExtension.cpp`**: Converted `errors` vectors in `StartExtensions` and `UpdateExtensions` to `thread_local std::vector<std::string>` cleared in place.
-5. **`Engine/VFX/include/Axle/ParticleSystem.hpp`**: Replaced `std::string` emitter names in `ParticleEvent` with fixed-capacity `VFXFixedName` (`kCapacity = 64`).
-6. **`Engine/Scene/include/Axle/SceneVFXSystem.hpp` & `Engine/Scene/src/SceneVFXSystem.cpp`**: Cached Jolt physics ignore-body hashes (`BoundPhysicsScene`, `BoundIgnoreBodiesHash`, `PhysicsBindingsDirty`), reused `thread_local` event sort buffers in `DispatchEffectEvents`, added `sameAssetFastReuse` in `SpawnTransientEffect`, removed per-tick `VFXRuntimeTelemetry` copies, and switched VFX event publishing to zero-alloc `SceneEventBus::Publish(...)`.
+5. **`Engine/VFX/include/Kite/ParticleSystem.hpp`**: Replaced `std::string` emitter names in `ParticleEvent` with fixed-capacity `VFXFixedName` (`kCapacity = 64`).
+6. **`Engine/Scene/include/Kite/SceneVFXSystem.hpp` & `Engine/Scene/src/SceneVFXSystem.cpp`**: Cached Jolt physics ignore-body hashes (`BoundPhysicsScene`, `BoundIgnoreBodiesHash`, `PhysicsBindingsDirty`), reused `thread_local` event sort buffers in `DispatchEffectEvents`, added `sameAssetFastReuse` in `SpawnTransientEffect`, removed per-tick `VFXRuntimeTelemetry` copies, and switched VFX event publishing to zero-alloc `SceneEventBus::Publish(...)`.
 
 ---
 
-## 3. CPU Benchmark Results (`AxleVFXBenchmarkTests.exe cpu`)
+## 3. CPU Benchmark Results (`KiteVFXBenchmarkTests.exe cpu`)
 
 | Metric / Scenario | Debug (`cpu`) | Release (`cpu`) | Allocs / Clones / Readbacks |
 | --- | --- | --- | --- |
@@ -46,7 +46,7 @@ To achieve `cpuSteadyStateAllocs == 0` under MSVC Debug (`_ITERATOR_DEBUG_LEVEL 
 
 ---
 
-## 4. Physical GPU Benchmark Results — Direct3D 12 (`AxleVFXBenchmarkTests.exe dx12`)
+## 4. Physical GPU Benchmark Results — Direct3D 12 (`KiteVFXBenchmarkTests.exe dx12`)
 
 `ColdPipelineCompile+FirstDraw`: Debug **`16039.3ms`**, Release **`9928.35ms`** (`98` cached pipelines; `EpochReset oldEpoch=1 newEpoch=2 PASS`; `[NRI Error] = 0`).
 
@@ -65,7 +65,7 @@ To achieve `cpuSteadyStateAllocs == 0` under MSVC Debug (`_ITERATOR_DEBUG_LEVEL 
 
 ---
 
-## 5. Physical GPU Benchmark Results — Vulkan 1.3 (`AxleVFXBenchmarkTests.exe vulkan`)
+## 5. Physical GPU Benchmark Results — Vulkan 1.3 (`KiteVFXBenchmarkTests.exe vulkan`)
 
 `ColdPipelineCompile+FirstDraw`: Debug **`21103.3ms`**, Release **`15479.4ms`** (`98` cached pipelines; `EpochReset oldEpoch=1 newEpoch=2 PASS`; `[NRI Error] = 0`).
 
@@ -86,10 +86,10 @@ To achieve `cpuSteadyStateAllocs == 0` under MSVC Debug (`_ITERATOR_DEBUG_LEVEL 
 
 ## 6. Whole-Repository & CTest Regression Gate Results
 
-- **`python scripts/check_architecture.py`**: `PASS` (`Files scanned: 763; CMake files: 27; AXLE_ARCH_CHECK PASS`).
-- **`AxleAllTests` Debug build**: `PASS` (`0` errors).
-- **`AxleAllTests` Release build**: `PASS` (`0` errors).
-- **`AxleAnimationCoreTests` (Debug & Release)**: `PASS` (after removing stray `<Axle/AnimationComponents.hpp>` include from `Tests/src/AnimationCoreTestMain.cpp`).
+- **`python scripts/check_architecture.py`**: `PASS` (`Files scanned: 763; CMake files: 27; KITE_ARCH_CHECK PASS`).
+- **`KiteAllTests` Debug build**: `PASS` (`0` errors).
+- **`KiteAllTests` Release build**: `PASS` (`0` errors).
+- **`KiteAnimationCoreTests` (Debug & Release)**: `PASS` (after removing stray `<Kite/AnimationComponents.hpp>` include from `Tests/src/AnimationCoreTestMain.cpp`).
 - **Debug CTest Regression Matrix (`19/19` PASS)**: `MaterialUnitTests`, `VFXUnitTests`, `MaterialGraphStudioUnitTests`, `VFXStudioTests`, `VFXCoreTests`, `VFXGPU_D3D12`, `VFXGPU_Vulkan`, `RHIIndirectFoundation_D3D12`, `RHIIndirectFoundation_Vulkan`, `DetachedRuntimeVFXTests`, `VFXBenchmarkTests`, `AnimationUnitTests`, `ProjectStartupTests`, `PluginDocumentGuardTests`, `AssetFormatUnitTests`, `RenderUnitTests`, `BuildWorkflowFixtureConfigure`, `BuildWorkflowTests`, `VehicleAudioVFXTests`.
 - **Release CTest Regression Matrix (`19/19` PASS, `223.66 sec`)**: All 19 tests listed above `PASS` (`100% tests passed, 0 tests failed out of 19`).
 
@@ -101,8 +101,8 @@ All handoff surface contracts below are compile-time and runtime verified by `Ve
 
 | Downstream Milestone | Verified Handoff Surface & Symbols |
 | --- | --- |
-| **M21 (Decals & Surface Impacts)** | - Collision event bus notifications via `SceneEventBus::Publish("OnVFXCollision", ...)` (`Engine/SceneData/include/Axle/SceneEventBus.hpp`) and Jolt physics cascade dispatch in `SceneVFXSystem` (`Engine/Scene/include/Axle/SceneVFXSystem.hpp`).<br>- Transitive asset dependency closure via `VFXAssetCodec::EnumerateVFXDependencies(const ParticleEffectDefinition&)` (`Engine/VFX/include/Axle/VFXAssetCodec.hpp`).<br>- Deterministic shader prewarm export via `VFXHlslGenerator::ExportPrewarmDescriptors(...)` (`PrewarmKey`, e.g., `vfx_cs_v1_...` in `Engine/VFX/include/Axle/VFXHlslGenerator.hpp`). |
-| **M22 (AI / Logic LOD & Significance)** | - Significance evaluation API: `VFXScalability::EvaluateSignificance(...)` returning `VFXSignificanceTier` (`High`, `Medium`, `Low`, etc.) and `TickDivisor` from `VFXSignificancePolicy`, `VFXOffscreenPolicy`, `VFXQualityScaling`, `VFXQualityLevel`, `VFXSignificanceThresholds`, and `VFXSignificanceObserver` (`Engine/VFX/include/Axle/VFXScalability.hpp`).<br>- Generation-safe pooled lifecycle recycling: `VFXInstancePool` (`Acquire`, `Release`, `IsAlive`, `GetRecycleCount`, `VFXInstanceHandle{Slot, Generation}`) (`Engine/VFX/include/Axle/VFXInstancePool.hpp`). |
-| **M23 (Audio Event Bus & Spatial Triggers)** | - Zero-allocation `SceneEventBus::Publish(...)` emitting `OnVFXCollision` and `OnVFXFinished` with fixed-size `VFXFixedName` metadata (`Engine/VFX/include/Axle/ParticleSystem.hpp`, `Engine/Scene/src/SceneVFXSystem.cpp`).<br>- Binary indirect & particle/mesh ABI: `sizeof(nri::DrawIndexedDesc) == 20`, `sizeof(RHIVertex3D) == 64`, `sizeof(VFXRenderParticle) == 64`, `sizeof(VFXEmitterHeader) == 128`. |
-| **M24 (Destruction / Fracture & Debris)** | - `SceneVFXSystem::SpawnTransientEffect(...)` (`sameAssetFastReuse` zero-alloc pooling) and `EmitBurst(...)` for one-shot fracture debris/dust bursts.<br>- Jolt query/event cap enforcement (`maxQueries=64`, `maxEvents=64` validated at `cpu_jolt_collision_cascade` & `gpu_jolt_collision_cascade`) and Mesh Particle `RHIVertex3D` (`64B`) + `VFXRenderParticle` (`64B`) GPU buffers (`Engine/Renderer/include/Axle/VFXRenderTypes.hpp`). |
+| **M21 (Decals & Surface Impacts)** | - Collision event bus notifications via `SceneEventBus::Publish("OnVFXCollision", ...)` (`Engine/SceneData/include/Kite/SceneEventBus.hpp`) and Jolt physics cascade dispatch in `SceneVFXSystem` (`Engine/Scene/include/Kite/SceneVFXSystem.hpp`).<br>- Transitive asset dependency closure via `VFXAssetCodec::EnumerateVFXDependencies(const ParticleEffectDefinition&)` (`Engine/VFX/include/Kite/VFXAssetCodec.hpp`).<br>- Deterministic shader prewarm export via `VFXHlslGenerator::ExportPrewarmDescriptors(...)` (`PrewarmKey`, e.g., `vfx_cs_v1_...` in `Engine/VFX/include/Kite/VFXHlslGenerator.hpp`). |
+| **M22 (AI / Logic LOD & Significance)** | - Significance evaluation API: `VFXScalability::EvaluateSignificance(...)` returning `VFXSignificanceTier` (`High`, `Medium`, `Low`, etc.) and `TickDivisor` from `VFXSignificancePolicy`, `VFXOffscreenPolicy`, `VFXQualityScaling`, `VFXQualityLevel`, `VFXSignificanceThresholds`, and `VFXSignificanceObserver` (`Engine/VFX/include/Kite/VFXScalability.hpp`).<br>- Generation-safe pooled lifecycle recycling: `VFXInstancePool` (`Acquire`, `Release`, `IsAlive`, `GetRecycleCount`, `VFXInstanceHandle{Slot, Generation}`) (`Engine/VFX/include/Kite/VFXInstancePool.hpp`). |
+| **M23 (Audio Event Bus & Spatial Triggers)** | - Zero-allocation `SceneEventBus::Publish(...)` emitting `OnVFXCollision` and `OnVFXFinished` with fixed-size `VFXFixedName` metadata (`Engine/VFX/include/Kite/ParticleSystem.hpp`, `Engine/Scene/src/SceneVFXSystem.cpp`).<br>- Binary indirect & particle/mesh ABI: `sizeof(nri::DrawIndexedDesc) == 20`, `sizeof(RHIVertex3D) == 64`, `sizeof(VFXRenderParticle) == 64`, `sizeof(VFXEmitterHeader) == 128`. |
+| **M24 (Destruction / Fracture & Debris)** | - `SceneVFXSystem::SpawnTransientEffect(...)` (`sameAssetFastReuse` zero-alloc pooling) and `EmitBurst(...)` for one-shot fracture debris/dust bursts.<br>- Jolt query/event cap enforcement (`maxQueries=64`, `maxEvents=64` validated at `cpu_jolt_collision_cascade` & `gpu_jolt_collision_cascade`) and Mesh Particle `RHIVertex3D` (`64B`) + `VFXRenderParticle` (`64B`) GPU buffers (`Engine/Renderer/include/Kite/VFXRenderTypes.hpp`). |
 | **M26 (Packaging / Shipping / Shader Prewarm)** | - `VFXAssetCodec::EnumerateVFXDependencies` transitive closure + `VFXHlslGenerator::ExportPrewarmDescriptors` deterministic `PrewarmKey` manifest.<br>- Frozen binary ABI layouts: `VFXRenderParticle` (`64B`), `VFXEmitterHeader` (`128B`), `VFXRibbonNode` (`48B`), `nri::DrawIndexedDesc` (`20B`).<br>- Bounded runtime pool telemetry via `SceneVFXSystem::GetTelemetry()` (`VFXRuntimeTelemetry`: `CpuPoolBytes`, `GpuPoolBytes`, `ActiveInstanceCount`, `RecycledInstanceCount`, `PoolClones`). |

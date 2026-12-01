@@ -101,17 +101,17 @@ buffer contents. Native main-frame continuation and TAA progression still pass.
 
 ## Independently executed verification
 
-From `D:/WorkSpace/AxleEngine`; `<Config>` means Debug and Release,
+From `D:/WorkSpace/KiteEngine`; `<Config>` means Debug and Release,
 `<backend>` means dx12 and vulkan. All following final commands exit **0**:
 
 ```text
-cmake --build build --config <Config> --target AxleRenderUnitTests AxleEnvironmentRenderingTests AxleEnvironmentBakeTests AxleRHIResourceViewTests AxleEditor --parallel 8
-build/Tests/<Config>/AxleRenderUnitTests.exe --m15-reflection-capture-contract
-build/Tests/<Config>/AxleRenderUnitTests.exe
+cmake --build build --config <Config> --target KiteRenderUnitTests KiteEnvironmentRenderingTests KiteEnvironmentBakeTests KiteRHIResourceViewTests KiteEditor --parallel 8
+build/Tests/<Config>/KiteRenderUnitTests.exe --m15-reflection-capture-contract
+build/Tests/<Config>/KiteRenderUnitTests.exe
 ctest --test-dir build -C <Config> -R ^(M15ReflectionCaptureContract|EnvironmentBakeTests)$ --output-on-failure
-build/Tests/<Config>/AxleEnvironmentRenderingTests.exe <backend> build/Tests/EnvironmentRendering/Codex-U5B-<Config>-<backend>
-build/Tests/<Config>/AxleRHIResourceViewTests.exe <backend>
-build/Editor/<Config>/AxleEditor.exe --verify-empty-startup --rhi=<backend>
+build/Tests/<Config>/KiteEnvironmentRenderingTests.exe <backend> build/Tests/EnvironmentRendering/Codex-U5B-<Config>-<backend>
+build/Tests/<Config>/KiteRHIResourceViewTests.exe <backend>
+build/Editor/<Config>/KiteEditor.exe --verify-empty-startup --rhi=<backend>
 python scripts/check_architecture.py
 python scripts/agent_exchange.py validate
 git diff --check

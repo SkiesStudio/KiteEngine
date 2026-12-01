@@ -52,7 +52,7 @@ identified. Re-inspect the active revision before implementing them.
 | AR-05 | [Scene submission](../../Engine/Scene/src/RHISceneRenderer.cpp) ignores submit result and waits the queue idle per render | Checked submission, frame ownership and bounded reuse |
 | AR-06 | Scene passes manually assume prior color/depth layouts; the [state tracker](../../Engine/RHI/src/RHIBarrier.cpp) is not integrated in the main renderer | Declared usage, first-use state, submission-aware tracking |
 | AR-07 | [ImGuiLayer](../../Engine/UI/src/ImGuiLayer.cpp) owns native swapchains/present/fences while [RHISwapChain](../../Engine/RHI/src/RHISwapChain.cpp) is separate | One frame/presentation owner; UI becomes a render consumer |
-| AR-08 | [MeshInstance3D](../../Engine/Scene/include/Axle/Components.hpp) stores GL and RHI resources; scene renderer/picker duplicate resolution and name guessing | CPU identity, shared resolver and immutable render snapshots |
+| AR-08 | [MeshInstance3D](../../Engine/Scene/include/Kite/Components.hpp) stores GL and RHI resources; scene renderer/picker duplicate resolution and name guessing | CPU identity, shared resolver and immutable render snapshots |
 | AR-09 | [Runtime](../../Runtime/src/RuntimeLayer.cpp) uses GL rendering; plugin build targets pull Editor UI into Runtime | Shared render service and Runtime-only composition/build |
 | AR-10 | [Assembly preview](../../Engine/UI/src/AssemblyEditorPanel.cpp) and mesh/assembly [thumbnails](../../Engine/UI/src/AssetThumbnailManager.cpp) require GL | Service-driven private views and previews |
 | AR-11 | GL has skeletal/shadow/HDR environment paths; modern scene renderer lacks equivalent complete integration | Separately accepted modern passes and capability reporting |
@@ -275,7 +275,7 @@ Completion requires the [execution plan's acceptance matrix](RHI_PRIMARY_RENDERE
 including standalone and real windowed Editor checks. No percentage or parity
 claim follows from class names, successful shader compilation or CPU tests alone.
 
-These sources motivate the design; they do not prescribe Axle's exact interfaces:
+These sources motivate the design; they do not prescribe Kite's exact interfaces:
 
 - [Godot rendering architecture](https://docs.godotengine.org/en/stable/engine_details/architecture/internal_rendering_architecture.html): modern RenderingDevice and compatibility rendering boundaries.
 - [Unreal Render Dependency Graph](https://dev.epicgames.com/documentation/en-us/unreal-engine/render-dependency-graph-in-unreal-engine): declared dependencies, transitions, transient lifetimes and validation.

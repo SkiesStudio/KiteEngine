@@ -35,10 +35,10 @@ blocker in these paths or the earlier identity/status/lifetime corrections.
 Codex ran the following against the unchanged final source; all returned exit 0:
 
 ```text
-cmake --build build --config Debug --target AxleRenderUnitTests AxleMaterialGraphCompilerTests --parallel 6
-build/Tests/Debug/AxleRenderUnitTests.exe
-build/Tests/Debug/AxleMaterialGraphCompilerTests.exe dx12 D:/WorkSpace/AxleEngine/Tests/Fixtures/MaterialGraph/M_RustMetal.axleasset D:/WorkSpace/AxleEngine/build/Tests/Work/M14-u3-close/Compiler/dx12
-build/Tests/Debug/AxleMaterialGraphCompilerTests.exe vulkan D:/WorkSpace/AxleEngine/Tests/Fixtures/MaterialGraph/M_RustMetal.axleasset D:/WorkSpace/AxleEngine/build/Tests/Work/M14-u3-close/Compiler/vulkan
+cmake --build build --config Debug --target KiteRenderUnitTests KiteMaterialGraphCompilerTests --parallel 6
+build/Tests/Debug/KiteRenderUnitTests.exe
+build/Tests/Debug/KiteMaterialGraphCompilerTests.exe dx12 D:/WorkSpace/KiteEngine/Tests/Fixtures/MaterialGraph/M_RustMetal.kiteasset D:/WorkSpace/KiteEngine/build/Tests/Work/M14-u3-close/Compiler/dx12
+build/Tests/Debug/KiteMaterialGraphCompilerTests.exe vulkan D:/WorkSpace/KiteEngine/Tests/Fixtures/MaterialGraph/M_RustMetal.kiteasset D:/WorkSpace/KiteEngine/build/Tests/Work/M14-u3-close/Compiler/vulkan
 ```
 
 Logs: `build/m14-u3-close-build.log`, `build/m14-u3-close-unit.log`,

@@ -27,8 +27,8 @@ execute/merge operation.
 
 ## Verification
 
-`AxleRenderUnitTests.exe` covers the primary-batch selection, deterministic DAG
-levels, unsafe-pass isolation and cycle rejection. `AxleRHIStateTests.exe dx12`
+`KiteRenderUnitTests.exe` covers the primary-batch selection, deterministic DAG
+levels, unsafe-pass isolation and cycle rejection. `KiteRHIStateTests.exe dx12`
 creates two native primary command buffers and submits them as one batch.
 Debug and Release builds pass; `python scripts/check_architecture.py` passes
 with no violations.

@@ -23,7 +23,7 @@ presentation pose use separate cadences.
 The M22 core takes CPU values and supports headless replay without a graphics
 device.
 
-**Pre-`M23-A0` (`C23-00`) one-way isolation rule.** Today `Axle::Scene` still
+**Pre-`M23-A0` (`C23-00`) one-way isolation rule.** Today `Kite::Scene` still
 hosts rendering and `CameraDirector::SubmitViews` ahead of
 [M23-A0 / C23-00](../MILESTONE_23_GEOMETRY_VISIBILITY/PLAN.md#phase-520--scene--scenerendering-module-separation).
 M22 may execute before `C23-00` without blocking on the link-time split,
@@ -130,7 +130,7 @@ flowchart TB
 - **ABI-safe context access & root-motion contract:**
   - Expose `GetActiveFixedTickContext()` and `GetLastCommittedTickId()` on
     `ScriptableEntity` as **non-virtual** helpers, preserving the vtable layout
-    and `AXLE_SCRIPT_ABI_VERSION == 5`. Native extensions and plugins query
+    and `KITE_SCRIPT_ABI_VERSION == 5`. Native extensions and plugins query
     committed tick state via versioned host services (`SDK::Version == 1`).
   - M19 root motion written in tick `N` is consumed at most once during
     `FixedControls` of tick `N + 1` only when
@@ -169,8 +169,8 @@ rate per its policy.
   - **Authored policy** lives in an `Engine/SceneData` component (e.g.,
     `SimulationPolicyComponent` with opt-in flags, tier overrides, suspendability,
     max deferral ticks, and interest-point tags) registered with Level-0
-    `SceneComponentCodec`. Because it uses the unified codec, `.axlescene`,
-    nested `.axleasset` Prefab Variants (`3-ID` deltas), zero-disk
+    `SceneComponentCodec`. Because it uses the unified codec, `.kitescene`,
+    nested `.kiteasset` Prefab Variants (`3-ID` deltas), zero-disk
     `SceneTransactionHistory` Undo/Redo, and `Engine/Cooker` linter/pruning
     work automatically with zero custom special-casing.
   - **Transient runtime state** (resolved tier, current interval, next due tick,
@@ -228,7 +228,7 @@ in EnTT, so raw member writes emit no ECS update signals. To achieve genuine
    `SceneAnimationSystem::ResolveBoneSockets`, `CameraRigSystem`,
    `PluginServices::SetTransform`, and pilot AI scripts.
 3. Upgrade `ParallelECS::UpdateWorldTransforms`
-   ([`ParallelECS.hpp`](../../../Engine/SceneData/include/Axle/ParallelECS.hpp))
+   ([`ParallelECS.hpp`](../../../Engine/SceneData/include/Kite/ParallelECS.hpp))
    from a full-scene `view<TransformComponent>()` scan + unconditional cycle
    check to **incremental dirty-subtree propagation**: run Floyd cycle detection
    and `Children` list rebuilds *only* when `HierarchyDirty` is set; otherwise
@@ -275,7 +275,7 @@ stateDiagram-v2
     drops queued impulses.
   - **Awake + Just-Deactivated Sync via `BodyActivationListener`:** Register a
     `JPH::BodyActivationListener` on `JPH::PhysicsSystem` (matching the pattern
-    of [`PhysicsContactCollector`](../../../Engine/Physics/include/Axle/PhysicsContactCollector.hpp))
+    of [`PhysicsContactCollector`](../../../Engine/Physics/include/Kite/PhysicsContactCollector.hpp))
     to capture `justDeactivatedBodies` during `PhysicsScene::Step()`.
     `ScenePhysicsBridge::SynchronizeTransforms` iterates only
     `ActiveBodies ∪ JustDeactivatedBodies` using an `O(1)` `BodyID -> entt::entity`
@@ -349,7 +349,7 @@ Expose committed M22 decisions to native plugins without changing
 `SDK::ComponentType::Update` or breaking `SDK::Version == 1`:
 - Register a new read-only size/version-negotiated service ID via
   `PluginHostApi::get_service(user, service_id, minimum_size)`
-  ([`PluginABI.hpp`](../../../Engine/PluginSDK/include/Axle/PluginABI.hpp)).
+  ([`PluginABI.hpp`](../../../Engine/PluginSDK/include/Kite/PluginABI.hpp)).
 - Queries take `SDK::EntityRef { Scene, Entity }` and return a pure POD value
   struct containing effective `SignificanceTier`, activity/dormancy state,
   override/fallback reason code, committed `TickIndex`, and an explicit status
@@ -360,5 +360,5 @@ Expose committed M22 decisions to native plugins without changing
 
 See the baseline [Scene extraction](../../../Engine/Scene/src/SceneExtraction.cpp),
 [Jolt wrapper](../../../Engine/Physics/src/PhysicsScene.cpp),
-[contact collector](../../../Engine/Physics/include/Axle/PhysicsContactCollector.hpp),
+[contact collector](../../../Engine/Physics/include/Kite/PhysicsContactCollector.hpp),
 and [skinning shader](../../../Engine/Resources/Shaders/SkinningCommon.hlsli).

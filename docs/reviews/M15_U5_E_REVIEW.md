@@ -27,35 +27,35 @@ Self-verification delivery report for Milestone 15 Unit 5 Batch E (`U5-E`, SubUn
 ## 2. Modified & Added Files
 
 - **Renderer Contracts, Multi-Probe Policy & Shared HLSL Inclusion:**
-  - [RenderWorld.hpp](file:///d:/WorkSpace/AxleEngine/Engine/Renderer/include/Axle/RenderWorld.hpp)
-  - [ReflectionService.hpp](file:///d:/WorkSpace/AxleEngine/Engine/Renderer/include/Axle/ReflectionService.hpp)
-  - [ReflectionService.cpp](file:///d:/WorkSpace/AxleEngine/Engine/Renderer/src/ReflectionService.cpp)
-  - [MaterialSurfaceShader.cpp](file:///d:/WorkSpace/AxleEngine/Engine/Renderer/src/MaterialSurfaceShader.cpp)
-  - [Engine/Renderer/CMakeLists.txt](file:///d:/WorkSpace/AxleEngine/Engine/Renderer/CMakeLists.txt)
+  - [RenderWorld.hpp](file:///d:/WorkSpace/KiteEngine/Engine/Renderer/include/Kite/RenderWorld.hpp)
+  - [ReflectionService.hpp](file:///d:/WorkSpace/KiteEngine/Engine/Renderer/include/Kite/ReflectionService.hpp)
+  - [ReflectionService.cpp](file:///d:/WorkSpace/KiteEngine/Engine/Renderer/src/ReflectionService.cpp)
+  - [MaterialSurfaceShader.cpp](file:///d:/WorkSpace/KiteEngine/Engine/Renderer/src/MaterialSurfaceShader.cpp)
+  - [Engine/Renderer/CMakeLists.txt](file:///d:/WorkSpace/KiteEngine/Engine/Renderer/CMakeLists.txt)
 - **Scene Component, Extraction, Serialization, Pipeline & Passes:**
-  - [Components.hpp](file:///d:/WorkSpace/AxleEngine/Engine/Scene/include/Axle/Components.hpp)
-  - [SceneExtraction.cpp](file:///d:/WorkSpace/AxleEngine/Engine/Scene/src/SceneExtraction.cpp)
-  - [SceneSerializer.cpp](file:///d:/WorkSpace/AxleEngine/Engine/Scene/src/SceneSerializer.cpp)
-  - [RHISceneRenderer.hpp](file:///d:/WorkSpace/AxleEngine/Engine/Scene/include/Axle/RHISceneRenderer.hpp)
-  - [RHISceneRenderer.cpp](file:///d:/WorkSpace/AxleEngine/Engine/Scene/src/RHISceneRenderer.cpp)
-  - [RHISceneRendererPasses.cpp](file:///d:/WorkSpace/AxleEngine/Engine/Scene/src/RHISceneRendererPasses.cpp)
-  - [ScreenSpaceReflectionPass.cpp](file:///d:/WorkSpace/AxleEngine/Engine/Scene/src/Passes/ScreenSpaceReflectionPass.cpp)
-  - [Engine/Scene/CMakeLists.txt](file:///d:/WorkSpace/AxleEngine/Engine/Scene/CMakeLists.txt)
+  - [Components.hpp](file:///d:/WorkSpace/KiteEngine/Engine/Scene/include/Kite/Components.hpp)
+  - [SceneExtraction.cpp](file:///d:/WorkSpace/KiteEngine/Engine/Scene/src/SceneExtraction.cpp)
+  - [SceneSerializer.cpp](file:///d:/WorkSpace/KiteEngine/Engine/Scene/src/SceneSerializer.cpp)
+  - [RHISceneRenderer.hpp](file:///d:/WorkSpace/KiteEngine/Engine/Scene/include/Kite/RHISceneRenderer.hpp)
+  - [RHISceneRenderer.cpp](file:///d:/WorkSpace/KiteEngine/Engine/Scene/src/RHISceneRenderer.cpp)
+  - [RHISceneRendererPasses.cpp](file:///d:/WorkSpace/KiteEngine/Engine/Scene/src/RHISceneRendererPasses.cpp)
+  - [ScreenSpaceReflectionPass.cpp](file:///d:/WorkSpace/KiteEngine/Engine/Scene/src/Passes/ScreenSpaceReflectionPass.cpp)
+  - [Engine/Scene/CMakeLists.txt](file:///d:/WorkSpace/KiteEngine/Engine/Scene/CMakeLists.txt)
 - **Shaders:**
-  - [ReflectionProbeCommon.hlsli](file:///d:/WorkSpace/AxleEngine/Engine/Resources/Shaders/ReflectionProbeCommon.hlsli) *(new)*
-  - [ForwardPBR.hlsl](file:///d:/WorkSpace/AxleEngine/Engine/Resources/Shaders/ForwardPBR.hlsl)
-  - [MaterialSurface.hlsl](file:///d:/WorkSpace/AxleEngine/Engine/Resources/Shaders/MaterialSurface.hlsl)
-  - [SSR.hlsl](file:///d:/WorkSpace/AxleEngine/Engine/Resources/Shaders/SSR.hlsl)
+  - [ReflectionProbeCommon.hlsli](file:///d:/WorkSpace/KiteEngine/Engine/Resources/Shaders/ReflectionProbeCommon.hlsli) *(new)*
+  - [ForwardPBR.hlsl](file:///d:/WorkSpace/KiteEngine/Engine/Resources/Shaders/ForwardPBR.hlsl)
+  - [MaterialSurface.hlsl](file:///d:/WorkSpace/KiteEngine/Engine/Resources/Shaders/MaterialSurface.hlsl)
+  - [SSR.hlsl](file:///d:/WorkSpace/KiteEngine/Engine/Resources/Shaders/SSR.hlsl)
 - **Automated Tests:**
-  - [Tests/CMakeLists.txt](file:///d:/WorkSpace/AxleEngine/Tests/CMakeLists.txt)
-  - [Test_LightingServicesUnit.cpp](file:///d:/WorkSpace/AxleEngine/Tests/rendering/Test_LightingServicesUnit.cpp)
-  - [Test_M15_ReflectionCaptureContractUnit.cpp](file:///d:/WorkSpace/AxleEngine/Tests/rendering/Test_M15_ReflectionCaptureContractUnit.cpp)
-  - [Test_M15_ReflectionCaptureRendering.cpp](file:///d:/WorkSpace/AxleEngine/Tests/rendering/Test_M15_ReflectionCaptureRendering.cpp)
-  - [Test_M15_OcclusionRendering.cpp](file:///d:/WorkSpace/AxleEngine/Tests/rendering/Test_M15_OcclusionRendering.cpp)
+  - [Tests/CMakeLists.txt](file:///d:/WorkSpace/KiteEngine/Tests/CMakeLists.txt)
+  - [Test_LightingServicesUnit.cpp](file:///d:/WorkSpace/KiteEngine/Tests/rendering/Test_LightingServicesUnit.cpp)
+  - [Test_M15_ReflectionCaptureContractUnit.cpp](file:///d:/WorkSpace/KiteEngine/Tests/rendering/Test_M15_ReflectionCaptureContractUnit.cpp)
+  - [Test_M15_ReflectionCaptureRendering.cpp](file:///d:/WorkSpace/KiteEngine/Tests/rendering/Test_M15_ReflectionCaptureRendering.cpp)
+  - [Test_M15_OcclusionRendering.cpp](file:///d:/WorkSpace/KiteEngine/Tests/rendering/Test_M15_OcclusionRendering.cpp)
 - **Documentation & Coordination:**
-  - [PLAN.md](file:///d:/WorkSpace/AxleEngine/docs/milestones/MILESTONE_15_LIGHTING_MATERIALS/PLAN.md)
-  - [M15_U5_E_REVIEW.md](file:///d:/WorkSpace/AxleEngine/docs/reviews/M15_U5_E_REVIEW.md)
-  - [CODEX_GEMINI_EXCHANGE.json](file:///d:/WorkSpace/AxleEngine/docs/agents/CODEX_GEMINI_EXCHANGE.json)
+  - [PLAN.md](file:///d:/WorkSpace/KiteEngine/docs/milestones/MILESTONE_15_LIGHTING_MATERIALS/PLAN.md)
+  - [M15_U5_E_REVIEW.md](file:///d:/WorkSpace/KiteEngine/docs/reviews/M15_U5_E_REVIEW.md)
+  - [CODEX_GEMINI_EXCHANGE.json](file:///d:/WorkSpace/KiteEngine/docs/agents/CODEX_GEMINI_EXCHANGE.json)
 
 ---
 
@@ -65,19 +65,19 @@ All builds and checks below were executed after the final code/test edit (`exit 
 
 | Check | Debug Result | Release Result | Notes |
 | :--- | :--- | :--- | :--- |
-| `cmake --build build --config {Debug,Release} --target AxleRenderUnitTests AxleEnvironmentRenderingTests AxleEnvironmentBakeTests AxleRHIResourceViewTests AxleEditor AxleMaterialGraph*` | PASS (`exit 0`) | PASS (`exit 0`) | Clean compilation of engine libs, shaders, test binaries, and editor |
-| `AxleRenderUnitTests.exe --lighting-services` | PASS (`exit 0`) | PASS (`exit 0`) | Box/sphere influence, parallax, overlap, energy policy, missing/stale checks |
-| `AxleRenderUnitTests.exe --m15-reflection-capture-contract` | PASS (`exit 0`) | PASS (`exit 0`) | `BlendDistance` extraction/YAML round-trip, `512B` GPU CBV, shader tokens |
-| `AxleRenderUnitTests.exe` (full suite) | PASS (`exit 0`) | PASS (`exit 0`) | All CPU render unit suites pass |
+| `cmake --build build --config {Debug,Release} --target KiteRenderUnitTests KiteEnvironmentRenderingTests KiteEnvironmentBakeTests KiteRHIResourceViewTests KiteEditor KiteMaterialGraph*` | PASS (`exit 0`) | PASS (`exit 0`) | Clean compilation of engine libs, shaders, test binaries, and editor |
+| `KiteRenderUnitTests.exe --lighting-services` | PASS (`exit 0`) | PASS (`exit 0`) | Box/sphere influence, parallax, overlap, energy policy, missing/stale checks |
+| `KiteRenderUnitTests.exe --m15-reflection-capture-contract` | PASS (`exit 0`) | PASS (`exit 0`) | `BlendDistance` extraction/YAML round-trip, `512B` GPU CBV, shader tokens |
+| `KiteRenderUnitTests.exe` (full suite) | PASS (`exit 0`) | PASS (`exit 0`) | All CPU render unit suites pass |
 | `ctest --test-dir build -C {Debug,Release} -R "M15ReflectionCaptureContract\|M15EnvironmentContract\|MaterialGraph" --output-on-failure` | 8/8 PASS (`exit 0`) | 8/8 PASS (`exit 0`) | Includes all 6 registered `MaterialGraph*` CPU/policy/runtime/resource tests + M15 contracts |
-| `AxleEnvironmentBakeTests.exe` | PASS (`exit 0`) | PASS (`exit 0`) | Bake orientation & transactional validation |
-| `AxleRHIResourceViewTests.exe dx12 {storage,targets}` | PASS (`exit 0`) | PASS (`exit 0`) | `RHIResourceView: PASS` on D3D12 storage and swapchain targets |
-| `AxleRHIResourceViewTests.exe vulkan {storage,targets}` | PASS (`exit 0`) | PASS (`exit 0`) | `RHIResourceView: PASS` on Vulkan storage and swapchain targets |
-| `AxleEnvironmentRenderingTests.exe dx12 <out>` | PASS (`exit 0`) | PASS (`exit 0`) | Full U3/U4/U5-A/B/C/D/E + device reset on D3D12 (`0` validation errors) |
-| `AxleEnvironmentRenderingTests.exe vulkan <out>` | PASS (`exit 0`) | PASS (`exit 0`) | Full U3/U4/U5-A/B/C/D/E + device reset on Vulkan (`0` validation errors) |
-| `AxleEditor.exe --verify-empty-startup --rhi=dx12 --no-fallback` | PASS (`exit 0`) | PASS (`exit 0`) | Clean D3D12 editor startup (`0 entities, 0 assets, 5 UI frames`, `fallback=none`) |
-| `AxleEditor.exe --verify-empty-startup --rhi=vulkan --no-fallback` | PASS (`exit 0`) | PASS (`exit 0`) | Clean Vulkan editor startup (`0 entities, 0 assets, 5 UI frames`, `fallback=none`) |
-| `python scripts/check_architecture.py` | PASS (`exit 0`) | — | `Files scanned: 613; CMake files: 25` (`AXLE_ARCH_CHECK PASS`) |
+| `KiteEnvironmentBakeTests.exe` | PASS (`exit 0`) | PASS (`exit 0`) | Bake orientation & transactional validation |
+| `KiteRHIResourceViewTests.exe dx12 {storage,targets}` | PASS (`exit 0`) | PASS (`exit 0`) | `RHIResourceView: PASS` on D3D12 storage and swapchain targets |
+| `KiteRHIResourceViewTests.exe vulkan {storage,targets}` | PASS (`exit 0`) | PASS (`exit 0`) | `RHIResourceView: PASS` on Vulkan storage and swapchain targets |
+| `KiteEnvironmentRenderingTests.exe dx12 <out>` | PASS (`exit 0`) | PASS (`exit 0`) | Full U3/U4/U5-A/B/C/D/E + device reset on D3D12 (`0` validation errors) |
+| `KiteEnvironmentRenderingTests.exe vulkan <out>` | PASS (`exit 0`) | PASS (`exit 0`) | Full U3/U4/U5-A/B/C/D/E + device reset on Vulkan (`0` validation errors) |
+| `KiteEditor.exe --verify-empty-startup --rhi=dx12 --no-fallback` | PASS (`exit 0`) | PASS (`exit 0`) | Clean D3D12 editor startup (`0 entities, 0 assets, 5 UI frames`, `fallback=none`) |
+| `KiteEditor.exe --verify-empty-startup --rhi=vulkan --no-fallback` | PASS (`exit 0`) | PASS (`exit 0`) | Clean Vulkan editor startup (`0 entities, 0 assets, 5 UI frames`, `fallback=none`) |
+| `python scripts/check_architecture.py` | PASS (`exit 0`) | — | `Files scanned: 613; CMake files: 25` (`KITE_ARCH_CHECK PASS`) |
 
 ### Observed GPU Readback Highlights (Debug & Release, D3D12 & Vulkan)
 - `[U5-E BoxOverlap]`: `left=(0.959961,0.172974) mid=(0.869629,0.873438) right=(0.172974,0.959961)`
@@ -92,7 +92,7 @@ All builds and checks below were executed after the final code/test edit (`exit 
 - `[P5 Exit Roughness SSR=OFF]`: `R(0.05)=3.29863 R(0.40)=1.09219 R(0.85)=0.138735`
 
 ### Explicit Scope & Verification Limits
-- Interactive `EDITOR VISUAL` items (`M15-U5-27.2`, `28`, `29`, `30.1`, `31.5`) remain `NOT RUN` and unchecked (`[ ]`) in [PLAN.md](file:///d:/WorkSpace/AxleEngine/docs/milestones/MILESTONE_15_LIGHTING_MATERIALS/PLAN.md), deferred per user direction to the consolidated post-U5 visual pass.
+- Interactive `EDITOR VISUAL` items (`M15-U5-27.2`, `28`, `29`, `30.1`, `31.5`) remain `NOT RUN` and unchecked (`[ ]`) in [PLAN.md](file:///d:/WorkSpace/KiteEngine/docs/milestones/MILESTONE_15_LIGHTING_MATERIALS/PLAN.md), deferred per user direction to the consolidated post-U5 visual pass.
 
 
 ## Codex independent review outcome (2026-11-17)

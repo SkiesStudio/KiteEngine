@@ -4,15 +4,15 @@ Status: current workflow and boundaries, reviewed **2026-11-01**. Source locatio
 
 ## 1. Resource model
 
-Material descriptors use a Material-root `.axleasset`. AssetManager caches resources by path and UUID. MaterialComponent retains identity, shared resources and instance overrides; both Material and RHI::RHIMaterial participate in current rendering paths.
+Material descriptors use a Material-root `.kiteasset`. AssetManager caches resources by path and UUID. MaterialComponent retains identity, shared resources and instance overrides; both Material and RHI::RHIMaterial participate in current rendering paths.
 
 An asset change, a component override, compiling shader source and replacing an active GPU pipeline are different operations. Verify each intended path rather than assuming one operation completes all of them.
 
-Sources: [Material](../../Engine/Renderer/include/Axle/Material.hpp), [RHIMaterial](../../Engine/RHI/include/Axle/RHI/RHIMaterial.hpp), [MaterialComponent](../../Engine/Scene/include/Axle/Components.hpp), [AssetManager](../../Engine/Asset/src/AssetManager.cpp).
+Sources: [Material](../../Engine/Renderer/include/Kite/Material.hpp), [RHIMaterial](../../Engine/RHI/include/Kite/RHI/RHIMaterial.hpp), [MaterialComponent](../../Engine/Scene/include/Kite/Components.hpp), [AssetManager](../../Engine/Asset/src/AssetManager.cpp).
 
 ## 2. Descriptor editing
 
-The [SilverCarPaint descriptor](../../Tests/Fixtures/Assets/materials/SilverCarPaint.axleasset) shows a compact material definition:
+The [SilverCarPaint descriptor](../../Tests/Fixtures/Assets/materials/SilverCarPaint.kiteasset) shows a compact material definition:
 
 ```text
 Material {

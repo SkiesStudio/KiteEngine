@@ -2,10 +2,10 @@
 
 ## 1. Executive Summary & Strategic Positioning
 
-With the completion of **OPT-04** (Modern RHI Device & GPU Lifetime Foundation) and **OPT-05** (Unified Rendering across Editor, Previews, and Standalone Runtime), AxleEngine has established a modern, data-driven, and unified rendering foundation:
-- Pure CPU extraction into an immutable snapshot ([`RenderWorld`](file:///d:/WorkSpace/AxleEngine/Engine/Renderer/include/Axle/RenderWorld.hpp)).
-- Centralized execution and target leasing coordinator ([`RenderService`](file:///d:/WorkSpace/AxleEngine/Engine/Scene/include/Axle/RenderService.hpp)).
-- Strict rendering and color pipeline contracts ([`RenderContracts.hpp`](file:///d:/WorkSpace/AxleEngine/Engine/Renderer/include/Axle/RenderContracts.hpp)).
+With the completion of **OPT-04** (Modern RHI Device & GPU Lifetime Foundation) and **OPT-05** (Unified Rendering across Editor, Previews, and Standalone Runtime), KiteEngine has established a modern, data-driven, and unified rendering foundation:
+- Pure CPU extraction into an immutable snapshot ([`RenderWorld`](file:///d:/WorkSpace/KiteEngine/Engine/Renderer/include/Kite/RenderWorld.hpp)).
+- Centralized execution and target leasing coordinator ([`RenderService`](file:///d:/WorkSpace/KiteEngine/Engine/Scene/include/Kite/RenderService.hpp)).
+- Strict rendering and color pipeline contracts ([`RenderContracts.hpp`](file:///d:/WorkSpace/KiteEngine/Engine/Renderer/include/Kite/RenderContracts.hpp)).
 - Modern RHI (D3D12 and Vulkan via NRI) as the first-class backend, with OpenGL as a non-destructive fallback.
 
 Per project strategy, the immediate engineering focus remains on completing the core architectural stabilization sequence (**OPT-06 through OPT-10**). This document defines the formal technical roadmap for **five advanced rendering criteria** to be implemented following the acceptance of OPT-10.
@@ -67,7 +67,7 @@ flowchart LR
        - **SPIR-V** for Vulkan.
        - **GLSL 4.50** for OpenGL Compatibility fallback.
   2. **Node-Based Visual Material Editor (UI):**
-     - Integrate a lightweight, open-source node graph UI (`ImGui Node Editor` or `imnodes`) into the AxleEditor workspace (`Editor/src/Panels/MaterialNodeEditorPanel`).
+     - Integrate a lightweight, open-source node graph UI (`ImGui Node Editor` or `imnodes`) into the KiteEditor workspace (`Editor/src/Panels/MaterialNodeEditorPanel`).
      - Standard node library: Arithmetic, Vector Math, Texture Sample, Normal Unpack, Fresnel, Masking, and Standard PBR Output.
   3. **Abstract Syntax Tree (AST) Code Generation:**
      - The visual graph compiler translates connected nodes into HLSL/Slang function blocks, injecting them into canonical PBR surface shader templates before registration in `CustomProgramCache`.
@@ -91,7 +91,7 @@ flowchart LR
        - Evaluates projected screen-space pixel error per cluster to select continuous LOD level dynamically with zero popping.
   2. **Cascaded Shadow Maps (CSM):**
      - Split the primary camera view frustum into 3 to 4 depth cascades.
-     - Model each cascade as an independent [`ViewRequest`](file:///d:/WorkSpace/AxleEngine/Engine/Renderer/include/Axle/ViewRequest.hpp) with an orthographic projection and depth-only target.
+     - Model each cascade as an independent [`ViewRequest`](file:///d:/WorkSpace/KiteEngine/Engine/Renderer/include/Kite/ViewRequest.hpp) with an orthographic projection and depth-only target.
      - Implement Percentage-Closer Filtering (PCF 5x5) or Poisson Disk Sampling with cascade blend bands.
   3. **GPU-Driven Pipeline:**
      - Upload scene transforms, bounding spheres, and material IDs into a unified GPU Instance Buffer (Structured Buffer).

@@ -30,14 +30,14 @@ Self-verification delivery report for Milestone 15 Unit 5 Batch B (`U5-B`, SubUn
 ## 2. Modified and Added Files
 
 - **Scene & Renderer Contracts:**
-  - `Engine/Scene/include/Axle/Components.hpp`
-  - `Engine/Renderer/include/Axle/RenderWorld.hpp`
-  - `Engine/Renderer/include/Axle/ReflectionService.hpp`, `Engine/Renderer/src/ReflectionService.cpp`
-  - `Engine/Renderer/include/Axle/RenderContracts.hpp`, `Engine/Renderer/src/RenderContracts.cpp`
+  - `Engine/Scene/include/Kite/Components.hpp`
+  - `Engine/Renderer/include/Kite/RenderWorld.hpp`
+  - `Engine/Renderer/include/Kite/ReflectionService.hpp`, `Engine/Renderer/src/ReflectionService.cpp`
+  - `Engine/Renderer/include/Kite/RenderContracts.hpp`, `Engine/Renderer/src/RenderContracts.cpp`
 - **Shader, Passes & Scene Pipeline:**
   - `Engine/Resources/Shaders/CubemapCapture.hlsl`
   - `Engine/Scene/CMakeLists.txt`
-  - `Engine/Scene/include/Axle/RHISceneRenderer.hpp`, `Engine/Scene/src/RHISceneRenderer.cpp`, `Engine/Scene/src/RHISceneRendererPasses.cpp`
+  - `Engine/Scene/include/Kite/RHISceneRenderer.hpp`, `Engine/Scene/src/RHISceneRenderer.cpp`, `Engine/Scene/src/RHISceneRendererPasses.cpp`
   - `Engine/Scene/src/Passes/ReflectionCapturePass.hpp`, `Engine/Scene/src/Passes/ReflectionCapturePass.cpp`, `Engine/Scene/src/Passes/PostProcessPass.cpp`
   - `Engine/Scene/src/SceneExtraction.cpp`, `Engine/Scene/src/SceneSerializer.cpp`
 - **Automated Tests:**
@@ -67,24 +67,24 @@ All four native GPU configurations (`Debug-DX12`, `Debug-Vulkan`, `Release-DX12`
 
 | Gate / Configuration | Command | Exit Code | Result Summary |
 | :--- | :--- | :--- | :--- |
-| **Debug Build** | `cmake --build build --config Debug --target AxleRenderUnitTests AxleRHIResourceViewTests AxleEnvironmentRenderingTests AxleEnvironmentBakeTests AxleEditor --parallel 8` | `0` | **PASS** |
-| **Debug Focused CPU Unit** | `build\Tests\Debug\AxleRenderUnitTests.exe --m15-reflection-capture-contract` | `0` | **PASS**: `M15-U5-08.1`..`U5-15` CPU contract & serializer round-trip passed |
-| **Debug Full CPU Suite** | `build\Tests\Debug\AxleRenderUnitTests.exe` (repo root) | `0` | **PASS**: all CPU contract suites passed |
-| **Debug Bake Suite** | `build\Tests\Debug\AxleEnvironmentBakeTests.exe` | `0` | **PASS** |
+| **Debug Build** | `cmake --build build --config Debug --target KiteRenderUnitTests KiteRHIResourceViewTests KiteEnvironmentRenderingTests KiteEnvironmentBakeTests KiteEditor --parallel 8` | `0` | **PASS** |
+| **Debug Focused CPU Unit** | `build\Tests\Debug\KiteRenderUnitTests.exe --m15-reflection-capture-contract` | `0` | **PASS**: `M15-U5-08.1`..`U5-15` CPU contract & serializer round-trip passed |
+| **Debug Full CPU Suite** | `build\Tests\Debug\KiteRenderUnitTests.exe` (repo root) | `0` | **PASS**: all CPU contract suites passed |
+| **Debug Bake Suite** | `build\Tests\Debug\KiteEnvironmentBakeTests.exe` | `0` | **PASS** |
 | **Debug Focused CTest** | `ctest --test-dir build -C Debug --output-on-failure -R "^(M15ReflectionCaptureContract\|EnvironmentBakeTests)$"` | `0` | **PASS**: `2/2` (`EnvironmentBakeTests`, `M15ReflectionCaptureContract`) |
-| **Debug RHI Resource View** | `build\Tests\Debug\AxleRHIResourceViewTests.exe` | `0` | **PASS**: `RHIResourceView: PASS` |
-| **Debug D3D12 Native GPU** | `build\Tests\Debug\AxleEnvironmentRenderingTests.exe dx12 build\agent-runs\M15-U5-B\Debug\dx12` | `0` | **PASS**: `All U5-B native D3D12/Vulkan checks passed!`, `0` validation errors |
-| **Debug Vulkan Native GPU** | `build\Tests\Debug\AxleEnvironmentRenderingTests.exe vulkan build\agent-runs\M15-U5-B\Debug\vulkan` | `0` | **PASS**: `All U5-B native D3D12/Vulkan checks passed!`, `0` validation errors |
-| **Debug Editor Startup (Vulkan / DX12)** | `AxleEditor.exe --verify-empty-startup --rhi=vulkan` & `--rhi=dx12` (in `build\Editor\Debug`) | `0` / `0` | **PASS**: `5 UI frames`, clean shutdown |
-| **Release Build** | `cmake --build build --config Release --target AxleRenderUnitTests AxleRHIResourceViewTests AxleEnvironmentRenderingTests AxleEnvironmentBakeTests AxleEditor --parallel 8` | `0` | **PASS** |
-| **Release Focused CPU Unit** | `build\Tests\Release\AxleRenderUnitTests.exe --m15-reflection-capture-contract` | `0` | **PASS** |
-| **Release Full CPU Suite** | `build\Tests\Release\AxleRenderUnitTests.exe` (repo root) | `0` | **PASS**: all CPU contract suites passed |
+| **Debug RHI Resource View** | `build\Tests\Debug\KiteRHIResourceViewTests.exe` | `0` | **PASS**: `RHIResourceView: PASS` |
+| **Debug D3D12 Native GPU** | `build\Tests\Debug\KiteEnvironmentRenderingTests.exe dx12 build\agent-runs\M15-U5-B\Debug\dx12` | `0` | **PASS**: `All U5-B native D3D12/Vulkan checks passed!`, `0` validation errors |
+| **Debug Vulkan Native GPU** | `build\Tests\Debug\KiteEnvironmentRenderingTests.exe vulkan build\agent-runs\M15-U5-B\Debug\vulkan` | `0` | **PASS**: `All U5-B native D3D12/Vulkan checks passed!`, `0` validation errors |
+| **Debug Editor Startup (Vulkan / DX12)** | `KiteEditor.exe --verify-empty-startup --rhi=vulkan` & `--rhi=dx12` (in `build\Editor\Debug`) | `0` / `0` | **PASS**: `5 UI frames`, clean shutdown |
+| **Release Build** | `cmake --build build --config Release --target KiteRenderUnitTests KiteRHIResourceViewTests KiteEnvironmentRenderingTests KiteEnvironmentBakeTests KiteEditor --parallel 8` | `0` | **PASS** |
+| **Release Focused CPU Unit** | `build\Tests\Release\KiteRenderUnitTests.exe --m15-reflection-capture-contract` | `0` | **PASS** |
+| **Release Full CPU Suite** | `build\Tests\Release\KiteRenderUnitTests.exe` (repo root) | `0` | **PASS**: all CPU contract suites passed |
 | **Release Focused CTest** | `ctest --test-dir build -C Release --output-on-failure -R "^(M15ReflectionCaptureContract\|EnvironmentBakeTests)$"` | `0` | **PASS**: `2/2` (`EnvironmentBakeTests`, `M15ReflectionCaptureContract`) |
-| **Release RHI Resource View** | `build\Tests\Release\AxleRHIResourceViewTests.exe` | `0` | **PASS** |
-| **Release D3D12 Native GPU** | `build\Tests\Release\AxleEnvironmentRenderingTests.exe dx12 build\agent-runs\M15-U5-B\Release\dx12` | `0` | **PASS**: `All U5-B native D3D12/Vulkan checks passed!`, `0` validation errors |
-| **Release Vulkan Native GPU** | `build\Tests\Release\AxleEnvironmentRenderingTests.exe vulkan build\agent-runs\M15-U5-B\Release\vulkan` | `0` | **PASS**: `All U5-B native D3D12/Vulkan checks passed!`, `0` validation errors |
-| **Release Editor Startup (Vulkan / DX12)** | `AxleEditor.exe --verify-empty-startup --rhi=vulkan` & `--rhi=dx12` (in `build\Editor\Release`) | `0` / `0` | **PASS**: `5 UI frames`, clean shutdown |
-| **Architecture Gate** | `python scripts/check_architecture.py` | `0` | **PASS**: `Files scanned: 613; CMake files: 25`, `AXLE_ARCH_CHECK PASS` |
+| **Release RHI Resource View** | `build\Tests\Release\KiteRHIResourceViewTests.exe` | `0` | **PASS** |
+| **Release D3D12 Native GPU** | `build\Tests\Release\KiteEnvironmentRenderingTests.exe dx12 build\agent-runs\M15-U5-B\Release\dx12` | `0` | **PASS**: `All U5-B native D3D12/Vulkan checks passed!`, `0` validation errors |
+| **Release Vulkan Native GPU** | `build\Tests\Release\KiteEnvironmentRenderingTests.exe vulkan build\agent-runs\M15-U5-B\Release\vulkan` | `0` | **PASS**: `All U5-B native D3D12/Vulkan checks passed!`, `0` validation errors |
+| **Release Editor Startup (Vulkan / DX12)** | `KiteEditor.exe --verify-empty-startup --rhi=vulkan` & `--rhi=dx12` (in `build\Editor\Release`) | `0` / `0` | **PASS**: `5 UI frames`, clean shutdown |
+| **Architecture Gate** | `python scripts/check_architecture.py` | `0` | **PASS**: `Files scanned: 613; CMake files: 25`, `KITE_ARCH_CHECK PASS` |
 | **Exchange Schema Gate** | `python scripts/agent_exchange.py validate` | `0` | **PASS** |
 | **Diff / Style Gate** | `git diff --check` | `0` | **PASS** |
 | **Interactive Editor Capture** | — | — | **NOT RUN (deferred per user direction)** |

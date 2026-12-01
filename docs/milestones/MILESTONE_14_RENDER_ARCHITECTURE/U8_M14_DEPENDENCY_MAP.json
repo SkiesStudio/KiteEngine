@@ -5,24 +5,24 @@
   "source_files_scanned": 600,
   "cmake_files": 25,
   "contract_owners": {
-    "ViewContext": "Engine/Renderer/include/Axle/ViewContext.hpp",
-    "IRenderPass / RenderPassScheduler": "Engine/Renderer/include/Axle/RenderPass.hpp",
-    "RenderBackendPolicy": "Engine/Renderer/include/Axle/RenderBackendPolicy.hpp",
-    "RenderGraph": "Engine/Renderer/include/Axle/RenderGraph.hpp",
-    "ResolvedSurface": "Engine/Renderer/include/Axle/ResolvedSurface.hpp",
-    "ShaderSurface": "Engine/Renderer/include/Axle/ShaderSurface.hpp",
-    "RHIFrameContext": "Engine/RHI/include/Axle/RHI/RHIFrameContext.hpp",
-    "RHIViewTargets": "Engine/RHI/include/Axle/RHI/RHIViewTargets.hpp",
-    "RHIResourceService": "Engine/RHI/include/Axle/RHI/RHIResource.hpp",
-    "LightingService": "Engine/Renderer/include/Axle/LightingService.hpp",
-    "ReflectionService": "Engine/Renderer/include/Axle/ReflectionService.hpp",
-    "GIService": "Engine/Renderer/include/Axle/GIService.hpp",
-    "TemporalService": "Engine/Renderer/include/Axle/TemporalService.hpp",
-    "PostProcessService": "Engine/Renderer/include/Axle/PostProcessService.hpp",
-    "RenderDiagnostics": "Engine/Renderer/include/Axle/RenderDiagnostics.hpp",
-    "RenderService": "Engine/Scene/include/Axle/RenderService.hpp",
-    "RHISceneRenderer": "Engine/Scene/include/Axle/RHISceneRenderer.hpp (facade/legacy adapter)",
-    "SceneRenderer": "Engine/Scene/include/Axle/SceneRenderer.hpp (OpenGL compatibility backend)"
+    "ViewContext": "Engine/Renderer/include/Kite/ViewContext.hpp",
+    "IRenderPass / RenderPassScheduler": "Engine/Renderer/include/Kite/RenderPass.hpp",
+    "RenderBackendPolicy": "Engine/Renderer/include/Kite/RenderBackendPolicy.hpp",
+    "RenderGraph": "Engine/Renderer/include/Kite/RenderGraph.hpp",
+    "ResolvedSurface": "Engine/Renderer/include/Kite/ResolvedSurface.hpp",
+    "ShaderSurface": "Engine/Renderer/include/Kite/ShaderSurface.hpp",
+    "RHIFrameContext": "Engine/RHI/include/Kite/RHI/RHIFrameContext.hpp",
+    "RHIViewTargets": "Engine/RHI/include/Kite/RHI/RHIViewTargets.hpp",
+    "RHIResourceService": "Engine/RHI/include/Kite/RHI/RHIResource.hpp",
+    "LightingService": "Engine/Renderer/include/Kite/LightingService.hpp",
+    "ReflectionService": "Engine/Renderer/include/Kite/ReflectionService.hpp",
+    "GIService": "Engine/Renderer/include/Kite/GIService.hpp",
+    "TemporalService": "Engine/Renderer/include/Kite/TemporalService.hpp",
+    "PostProcessService": "Engine/Renderer/include/Kite/PostProcessService.hpp",
+    "RenderDiagnostics": "Engine/Renderer/include/Kite/RenderDiagnostics.hpp",
+    "RenderService": "Engine/Scene/include/Kite/RenderService.hpp",
+    "RHISceneRenderer": "Engine/Scene/include/Kite/RHISceneRenderer.hpp (facade/legacy adapter)",
+    "SceneRenderer": "Engine/Scene/include/Kite/SceneRenderer.hpp (OpenGL compatibility backend)"
   },
   "product_caller_audit": {
     "product_roots": {
@@ -50,8 +50,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 22,
       "from_module": "Editor",
-      "from_target": "AxleEditor",
-      "to": "Axle::Core",
+      "from_target": "KiteEditor",
+      "to": "Kite::Core",
       "to_module": "Core",
       "allowance": null
     },
@@ -60,8 +60,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 22,
       "from_module": "Editor",
-      "from_target": "AxleEditor",
-      "to": "Axle::RHI",
+      "from_target": "KiteEditor",
+      "to": "Kite::RHI",
       "to_module": "RHI",
       "allowance": null
     },
@@ -70,8 +70,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 22,
       "from_module": "Editor",
-      "from_target": "AxleEditor",
-      "to": "Axle::Renderer",
+      "from_target": "KiteEditor",
+      "to": "Kite::Renderer",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -80,8 +80,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 22,
       "from_module": "Editor",
-      "from_target": "AxleEditor",
-      "to": "Axle::UI",
+      "from_target": "KiteEditor",
+      "to": "Kite::UI",
       "to_module": "UI",
       "allowance": null
     },
@@ -90,8 +90,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 22,
       "from_module": "Editor",
-      "from_target": "AxleEditor",
-      "to": "Axle::Scene",
+      "from_target": "KiteEditor",
+      "to": "Kite::Scene",
       "to_module": "Scene",
       "allowance": null
     },
@@ -100,8 +100,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 84,
       "from_module": "Editor",
-      "from_target": "AxleScripts",
-      "to": "Axle::Core",
+      "from_target": "KiteScripts",
+      "to": "Kite::Core",
       "to_module": "Core",
       "allowance": null
     },
@@ -110,8 +110,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 84,
       "from_module": "Editor",
-      "from_target": "AxleScripts",
-      "to": "Axle::Renderer",
+      "from_target": "KiteScripts",
+      "to": "Kite::Renderer",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -120,8 +120,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 84,
       "from_module": "Editor",
-      "from_target": "AxleScripts",
-      "to": "Axle::Scene",
+      "from_target": "KiteScripts",
+      "to": "Kite::Scene",
       "to_module": "Scene",
       "allowance": null
     },
@@ -130,8 +130,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 84,
       "from_module": "Editor",
-      "from_target": "AxleScripts",
-      "to": "Axle::UI",
+      "from_target": "KiteScripts",
+      "to": "Kite::UI",
       "to_module": "UI",
       "allowance": null
     },
@@ -140,7 +140,7 @@
       "file": "Engine/Core/CMakeLists.txt",
       "line": 20,
       "from_module": "Core",
-      "from_target": "AxleCore",
+      "from_target": "KiteCore",
       "to": "spdlog::spdlog",
       "to_module": null,
       "allowance": null
@@ -150,7 +150,7 @@
       "file": "Engine/Core/CMakeLists.txt",
       "line": 20,
       "from_module": "Core",
-      "from_target": "AxleCore",
+      "from_target": "KiteCore",
       "to": "enkiTS",
       "to_module": null,
       "allowance": null
@@ -160,8 +160,8 @@
       "file": "Engine/Renderer/CMakeLists.txt",
       "line": 95,
       "from_module": "Renderer",
-      "from_target": "AxleRenderer",
-      "to": "Axle::Core",
+      "from_target": "KiteRenderer",
+      "to": "Kite::Core",
       "to_module": "Core",
       "allowance": null
     },
@@ -170,8 +170,8 @@
       "file": "Engine/Renderer/CMakeLists.txt",
       "line": 95,
       "from_module": "Renderer",
-      "from_target": "AxleRenderer",
-      "to": "Axle::RHI",
+      "from_target": "KiteRenderer",
+      "to": "Kite::RHI",
       "to_module": "RHI",
       "allowance": null
     },
@@ -180,7 +180,7 @@
       "file": "Engine/Renderer/CMakeLists.txt",
       "line": 95,
       "from_module": "Renderer",
-      "from_target": "AxleRenderer",
+      "from_target": "KiteRenderer",
       "to": "glad",
       "to_module": null,
       "allowance": null
@@ -190,7 +190,7 @@
       "file": "Engine/RHI/CMakeLists.txt",
       "line": 55,
       "from_module": "RHI",
-      "from_target": "AxleRHI",
+      "from_target": "KiteRHI",
       "to": "Slang::Compiler",
       "to_module": "RHI",
       "allowance": null
@@ -200,7 +200,7 @@
       "file": "Engine/RHI/CMakeLists.txt",
       "line": 55,
       "from_module": "RHI",
-      "from_target": "AxleRHI",
+      "from_target": "KiteRHI",
       "to": "delayimp",
       "to_module": null,
       "allowance": null
@@ -210,8 +210,8 @@
       "file": "Engine/RHI/CMakeLists.txt",
       "line": 74,
       "from_module": "RHI",
-      "from_target": "AxleRHI",
-      "to": "Axle::Core",
+      "from_target": "KiteRHI",
+      "to": "Kite::Core",
       "to_module": "Core",
       "allowance": null
     },
@@ -220,7 +220,7 @@
       "file": "Engine/RHI/CMakeLists.txt",
       "line": 74,
       "from_module": "RHI",
-      "from_target": "AxleRHI",
+      "from_target": "KiteRHI",
       "to": "NRI",
       "to_module": null,
       "allowance": null
@@ -230,8 +230,8 @@
       "file": "Engine/Scene/CMakeLists.txt",
       "line": 74,
       "from_module": "Scene",
-      "from_target": "AxleScene",
-      "to": "Axle::Core",
+      "from_target": "KiteScene",
+      "to": "Kite::Core",
       "to_module": "Core",
       "allowance": null
     },
@@ -240,8 +240,8 @@
       "file": "Engine/Scene/CMakeLists.txt",
       "line": 74,
       "from_module": "Scene",
-      "from_target": "AxleScene",
-      "to": "Axle::RHI",
+      "from_target": "KiteScene",
+      "to": "Kite::RHI",
       "to_module": "RHI",
       "allowance": null
     },
@@ -250,8 +250,8 @@
       "file": "Engine/Scene/CMakeLists.txt",
       "line": 74,
       "from_module": "Scene",
-      "from_target": "AxleScene",
-      "to": "Axle::Renderer",
+      "from_target": "KiteScene",
+      "to": "Kite::Renderer",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -260,8 +260,8 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 73,
       "from_module": "UI",
-      "from_target": "AxleUI",
-      "to": "Axle::Core",
+      "from_target": "KiteUI",
+      "to": "Kite::Core",
       "to_module": "Core",
       "allowance": null
     },
@@ -270,8 +270,8 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 73,
       "from_module": "UI",
-      "from_target": "AxleUI",
-      "to": "Axle::Renderer",
+      "from_target": "KiteUI",
+      "to": "Kite::Renderer",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -280,8 +280,8 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 73,
       "from_module": "UI",
-      "from_target": "AxleUI",
-      "to": "Axle::Scene",
+      "from_target": "KiteUI",
+      "to": "Kite::Scene",
       "to_module": "Scene",
       "allowance": null
     },
@@ -290,8 +290,8 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 73,
       "from_module": "UI",
-      "from_target": "AxleUI",
-      "to": "Axle::RHI",
+      "from_target": "KiteUI",
+      "to": "Kite::RHI",
       "to_module": "RHI",
       "allowance": null
     },
@@ -300,7 +300,7 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 73,
       "from_module": "UI",
-      "from_target": "AxleUI",
+      "from_target": "KiteUI",
       "to": "glfw",
       "to_module": null,
       "allowance": null
@@ -310,7 +310,7 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 73,
       "from_module": "UI",
-      "from_target": "AxleUI",
+      "from_target": "KiteUI",
       "to": "glad",
       "to_module": null,
       "allowance": null
@@ -320,7 +320,7 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 94,
       "from_module": "UI",
-      "from_target": "AxleUI",
+      "from_target": "KiteUI",
       "to": "d3d12",
       "to_module": null,
       "allowance": null
@@ -330,7 +330,7 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 94,
       "from_module": "UI",
-      "from_target": "AxleUI",
+      "from_target": "KiteUI",
       "to": "dxgi",
       "to_module": null,
       "allowance": null
@@ -340,7 +340,7 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 94,
       "from_module": "UI",
-      "from_target": "AxleUI",
+      "from_target": "KiteUI",
       "to": "d3dcompiler",
       "to_module": null,
       "allowance": null
@@ -350,7 +350,7 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 107,
       "from_module": "UI",
-      "from_target": "AxleUI",
+      "from_target": "KiteUI",
       "to": "Vulkan::Vulkan",
       "to_module": null,
       "allowance": null
@@ -360,8 +360,8 @@
       "file": "Runtime/CMakeLists.txt",
       "line": 26,
       "from_module": "Runtime",
-      "from_target": "AxleRuntime",
-      "to": "Axle::RuntimePlayer",
+      "from_target": "KiteRuntime",
+      "to": "Kite::RuntimePlayer",
       "to_module": "Runtime",
       "allowance": null
     },
@@ -370,8 +370,8 @@
       "file": "Runtime/CMakeLists.txt",
       "line": 33,
       "from_module": "Runtime",
-      "from_target": "AxleRuntimePlayer",
-      "to": "Axle::Core",
+      "from_target": "KiteRuntimePlayer",
+      "to": "Kite::Core",
       "to_module": "Core",
       "allowance": null
     },
@@ -380,8 +380,8 @@
       "file": "Runtime/CMakeLists.txt",
       "line": 33,
       "from_module": "Runtime",
-      "from_target": "AxleRuntimePlayer",
-      "to": "Axle::RHI",
+      "from_target": "KiteRuntimePlayer",
+      "to": "Kite::RHI",
       "to_module": "RHI",
       "allowance": null
     },
@@ -390,8 +390,8 @@
       "file": "Runtime/CMakeLists.txt",
       "line": 33,
       "from_module": "Runtime",
-      "from_target": "AxleRuntimePlayer",
-      "to": "Axle::Renderer",
+      "from_target": "KiteRuntimePlayer",
+      "to": "Kite::Renderer",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -400,8 +400,8 @@
       "file": "Runtime/CMakeLists.txt",
       "line": 33,
       "from_module": "Runtime",
-      "from_target": "AxleRuntimePlayer",
-      "to": "Axle::Scene",
+      "from_target": "KiteRuntimePlayer",
+      "to": "Kite::Scene",
       "to_module": "Scene",
       "allowance": null
     },
@@ -410,7 +410,7 @@
       "file": "Editor/src/EditorLayer.cpp",
       "line": 1,
       "from_module": "Editor",
-      "to": "Axle/RenderService.hpp",
+      "to": "Kite/RenderService.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -419,7 +419,7 @@
       "file": "Editor/src/EditorLayer.cpp",
       "line": 8,
       "from_module": "Editor",
-      "to": "Axle/RenderCommand.hpp",
+      "to": "Kite/RenderCommand.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -428,7 +428,7 @@
       "file": "Editor/src/EditorLayer.cpp",
       "line": 9,
       "from_module": "Editor",
-      "to": "Axle/Components.hpp",
+      "to": "Kite/Components.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -437,7 +437,7 @@
       "file": "Editor/src/EditorLayer.cpp",
       "line": 10,
       "from_module": "Editor",
-      "to": "Axle/ScriptableEntity.hpp",
+      "to": "Kite/ScriptableEntity.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -446,7 +446,7 @@
       "file": "Editor/src/EditorLayer.cpp",
       "line": 11,
       "from_module": "Editor",
-      "to": "Axle/ScriptRegistry.hpp",
+      "to": "Kite/ScriptRegistry.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -455,7 +455,7 @@
       "file": "Editor/src/EditorLayer.cpp",
       "line": 12,
       "from_module": "Editor",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -464,7 +464,7 @@
       "file": "Editor/src/EditorLayer.cpp",
       "line": 14,
       "from_module": "Editor",
-      "to": "Axle/AssemblySerializer.hpp",
+      "to": "Kite/AssemblySerializer.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -473,7 +473,7 @@
       "file": "Editor/src/EditorLayer.cpp",
       "line": 16,
       "from_module": "Editor",
-      "to": "Axle/MaterialCache.hpp",
+      "to": "Kite/MaterialCache.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -482,7 +482,7 @@
       "file": "Editor/src/EditorLayer.cpp",
       "line": 17,
       "from_module": "Editor",
-      "to": "Axle/SceneRenderBridge.hpp",
+      "to": "Kite/SceneRenderBridge.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -491,7 +491,7 @@
       "file": "Editor/src/EditorLayer.cpp",
       "line": 22,
       "from_module": "Editor",
-      "to": "Axle/Path.hpp",
+      "to": "Kite/Path.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -500,7 +500,7 @@
       "file": "Editor/src/EditorLayer.cpp",
       "line": 23,
       "from_module": "Editor",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -509,7 +509,7 @@
       "file": "Editor/src/EditorLayer.cpp",
       "line": 25,
       "from_module": "Editor",
-      "to": "Axle/RHI/RHIDevice.hpp",
+      "to": "Kite/RHI/RHIDevice.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -518,7 +518,7 @@
       "file": "Editor/src/EditorLayer.cpp",
       "line": 26,
       "from_module": "Editor",
-      "to": "Axle/RHI/RHICommandBuffer.hpp",
+      "to": "Kite/RHI/RHICommandBuffer.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -527,7 +527,7 @@
       "file": "Editor/src/EditorLayer.cpp",
       "line": 27,
       "from_module": "Editor",
-      "to": "Axle/RHIObjectPicker.hpp",
+      "to": "Kite/RHIObjectPicker.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -536,7 +536,7 @@
       "file": "Editor/src/EditorLayer.cpp",
       "line": 28,
       "from_module": "Editor",
-      "to": "Axle/RHI/RHISwitcher.hpp",
+      "to": "Kite/RHI/RHISwitcher.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -545,7 +545,7 @@
       "file": "Editor/src/EditorLayer.cpp",
       "line": 29,
       "from_module": "Editor",
-      "to": "Axle/RHI/RHIMesh.hpp",
+      "to": "Kite/RHI/RHIMesh.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -554,7 +554,7 @@
       "file": "Editor/src/EditorLayer.cpp",
       "line": 32,
       "from_module": "Editor",
-      "to": "Axle/UICanvasImGuiRenderer.hpp",
+      "to": "Kite/UICanvasImGuiRenderer.hpp",
       "to_module": "UI",
       "allowance": null
     },
@@ -563,7 +563,7 @@
       "file": "Editor/src/EditorLayer.cpp",
       "line": 33,
       "from_module": "Editor",
-      "to": "Axle/UIVectorIcons.hpp",
+      "to": "Kite/UIVectorIcons.hpp",
       "to_module": "UI",
       "allowance": null
     },
@@ -572,7 +572,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 3,
       "from_module": "Editor",
-      "to": "Axle/PerspectiveCameraController.hpp",
+      "to": "Kite/PerspectiveCameraController.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -581,7 +581,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 4,
       "from_module": "Editor",
-      "to": "Axle/Shader.hpp",
+      "to": "Kite/Shader.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -590,7 +590,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 5,
       "from_module": "Editor",
-      "to": "Axle/Buffer.hpp",
+      "to": "Kite/Buffer.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -599,7 +599,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 6,
       "from_module": "Editor",
-      "to": "Axle/VertexArray.hpp",
+      "to": "Kite/VertexArray.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -608,7 +608,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 7,
       "from_module": "Editor",
-      "to": "Axle/Framebuffer.hpp",
+      "to": "Kite/Framebuffer.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -617,7 +617,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 8,
       "from_module": "Editor",
-      "to": "Axle/ShadowMap.hpp",
+      "to": "Kite/ShadowMap.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -626,7 +626,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 9,
       "from_module": "Editor",
-      "to": "Axle/Skybox.hpp",
+      "to": "Kite/Skybox.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -635,7 +635,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 10,
       "from_module": "Editor",
-      "to": "Axle/DebugPanel.hpp",
+      "to": "Kite/DebugPanel.hpp",
       "to_module": "UI",
       "allowance": null
     },
@@ -644,7 +644,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 11,
       "from_module": "Editor",
-      "to": "Axle/SceneHierarchyPanel.hpp",
+      "to": "Kite/SceneHierarchyPanel.hpp",
       "to_module": "UI",
       "allowance": null
     },
@@ -653,7 +653,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 12,
       "from_module": "Editor",
-      "to": "Axle/ConsolePanel.hpp",
+      "to": "Kite/ConsolePanel.hpp",
       "to_module": "UI",
       "allowance": null
     },
@@ -662,7 +662,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 13,
       "from_module": "Editor",
-      "to": "Axle/ContentBrowserPanel.hpp",
+      "to": "Kite/ContentBrowserPanel.hpp",
       "to_module": "UI",
       "allowance": null
     },
@@ -671,7 +671,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 14,
       "from_module": "Editor",
-      "to": "Axle/AssetPreviewPanel.hpp",
+      "to": "Kite/AssetPreviewPanel.hpp",
       "to_module": "UI",
       "allowance": null
     },
@@ -680,7 +680,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 15,
       "from_module": "Editor",
-      "to": "Axle/AssemblyEditorPanel.hpp",
+      "to": "Kite/AssemblyEditorPanel.hpp",
       "to_module": "UI",
       "allowance": null
     },
@@ -689,7 +689,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 16,
       "from_module": "Editor",
-      "to": "Axle/VFXEditorPanel.hpp",
+      "to": "Kite/VFXEditorPanel.hpp",
       "to_module": "UI",
       "allowance": null
     },
@@ -698,7 +698,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 17,
       "from_module": "Editor",
-      "to": "Axle/UIPalettePanel.hpp",
+      "to": "Kite/UIPalettePanel.hpp",
       "to_module": "UI",
       "allowance": null
     },
@@ -707,7 +707,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 18,
       "from_module": "Editor",
-      "to": "Axle/UICanvasDesignerPanel.hpp",
+      "to": "Kite/UICanvasDesignerPanel.hpp",
       "to_module": "UI",
       "allowance": null
     },
@@ -716,7 +716,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 19,
       "from_module": "Editor",
-      "to": "Axle/HLSLStudioPanel.hpp",
+      "to": "Kite/HLSLStudioPanel.hpp",
       "to_module": "UI",
       "allowance": null
     },
@@ -725,7 +725,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 22,
       "from_module": "Editor",
-      "to": "Axle/Scene.hpp",
+      "to": "Kite/Scene.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -734,7 +734,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 23,
       "from_module": "Editor",
-      "to": "Axle/RenderService.hpp",
+      "to": "Kite/RenderService.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -743,7 +743,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 24,
       "from_module": "Editor",
-      "to": "Axle/SceneSerializer.hpp",
+      "to": "Kite/SceneSerializer.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -752,7 +752,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 26,
       "from_module": "Editor",
-      "to": "Axle/PrimitiveMesh.hpp",
+      "to": "Kite/PrimitiveMesh.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -761,7 +761,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 27,
       "from_module": "Editor",
-      "to": "Axle/Texture2D.hpp",
+      "to": "Kite/Texture2D.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -770,7 +770,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 28,
       "from_module": "Editor",
-      "to": "Axle/ScriptCompiler.hpp",
+      "to": "Kite/ScriptCompiler.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -779,7 +779,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 29,
       "from_module": "Editor",
-      "to": "Axle/ScriptHotReloadManager.hpp",
+      "to": "Kite/ScriptHotReloadManager.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -788,7 +788,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 30,
       "from_module": "Editor",
-      "to": "Axle/RHIViewportDescriptor.hpp",
+      "to": "Kite/RHIViewportDescriptor.hpp",
       "to_module": "UI",
       "allowance": null
     },
@@ -797,7 +797,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 31,
       "from_module": "Editor",
-      "to": "Axle/RHI/RHIBarrier.hpp",
+      "to": "Kite/RHI/RHIBarrier.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -806,7 +806,7 @@
       "file": "Editor/src/EditorLayer.hpp",
       "line": 32,
       "from_module": "Editor",
-      "to": "Axle/SimulationDriver.hpp",
+      "to": "Kite/SimulationDriver.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -815,7 +815,7 @@
       "file": "Editor/src/Main.cpp",
       "line": 4,
       "from_module": "Editor",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -824,7 +824,7 @@
       "file": "Editor/src/Main.cpp",
       "line": 5,
       "from_module": "Editor",
-      "to": "Axle/ImGuiLayer.hpp",
+      "to": "Kite/ImGuiLayer.hpp",
       "to_module": "UI",
       "allowance": null
     },
@@ -833,7 +833,7 @@
       "file": "Editor/src/Main.cpp",
       "line": 9,
       "from_module": "Editor",
-      "to": "Axle/Path.hpp",
+      "to": "Kite/Path.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -842,7 +842,7 @@
       "file": "Editor/src/Main.cpp",
       "line": 10,
       "from_module": "Editor",
-      "to": "Axle/RHI/RHISwitcher.hpp",
+      "to": "Kite/RHI/RHISwitcher.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -851,7 +851,7 @@
       "file": "Editor/src/Main.cpp",
       "line": 11,
       "from_module": "Editor",
-      "to": "Axle/RHI/RHIFaultInjection.hpp",
+      "to": "Kite/RHI/RHIFaultInjection.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -860,7 +860,7 @@
       "file": "Editor/src/Main.cpp",
       "line": 12,
       "from_module": "Editor",
-      "to": "Axle/RHIMeshRegistry.hpp",
+      "to": "Kite/RHIMeshRegistry.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -869,7 +869,7 @@
       "file": "Editor/src/Main.cpp",
       "line": 13,
       "from_module": "Editor",
-      "to": "Axle/RenderCommand.hpp",
+      "to": "Kite/RenderCommand.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -878,7 +878,7 @@
       "file": "Editor/src/Main.cpp",
       "line": 14,
       "from_module": "Editor",
-      "to": "Axle/RenderService.hpp",
+      "to": "Kite/RenderService.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -887,7 +887,7 @@
       "file": "Editor/src/PluginBuild.cpp",
       "line": 4,
       "from_module": "Editor",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -896,7 +896,7 @@
       "file": "Editor/src/PluginBuild.cpp",
       "line": 5,
       "from_module": "Editor",
-      "to": "Axle/UUID.hpp",
+      "to": "Kite/UUID.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -905,7 +905,7 @@
       "file": "Editor/src/PluginEditorServices.cpp",
       "line": 3,
       "from_module": "Editor",
-      "to": "Axle/JobSystem.hpp",
+      "to": "Kite/JobSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -914,7 +914,7 @@
       "file": "Editor/src/PluginSession.cpp",
       "line": 3,
       "from_module": "Editor",
-      "to": "Axle/UUID.hpp",
+      "to": "Kite/UUID.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -923,7 +923,7 @@
       "file": "Editor/src/PluginSession.cpp",
       "line": 4,
       "from_module": "Editor",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -932,7 +932,7 @@
       "file": "Editor/src/PluginsPanel.cpp",
       "line": 3,
       "from_module": "Editor",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -941,7 +941,7 @@
       "file": "Editor/src/PluginsPanel.cpp",
       "line": 5,
       "from_module": "Editor",
-      "to": "Axle/Path.hpp",
+      "to": "Kite/Path.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -950,7 +950,7 @@
       "file": "Editor/src/PluginWorkflow.cpp",
       "line": 5,
       "from_module": "Editor",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -959,7 +959,7 @@
       "file": "Editor/src/PluginWorkflow.cpp",
       "line": 6,
       "from_module": "Editor",
-      "to": "Axle/Path.hpp",
+      "to": "Kite/Path.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -968,7 +968,7 @@
       "file": "Editor/src/PluginWorkflow.cpp",
       "line": 11,
       "from_module": "Editor",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -977,7 +977,7 @@
       "file": "Editor/src/PluginWorkflow.cpp",
       "line": 12,
       "from_module": "Editor",
-      "to": "Axle/ScriptCompiler.hpp",
+      "to": "Kite/ScriptCompiler.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -986,7 +986,7 @@
       "file": "Editor/src/PluginWorkflowProbe.cpp",
       "line": 4,
       "from_module": "Editor",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -995,7 +995,7 @@
       "file": "Editor/src/PluginWorkflowProbe.cpp",
       "line": 5,
       "from_module": "Editor",
-      "to": "Axle/Path.hpp",
+      "to": "Kite/Path.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1004,7 +1004,7 @@
       "file": "Editor/src/PluginWorkflowProbe.cpp",
       "line": 7,
       "from_module": "Editor",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1013,7 +1013,7 @@
       "file": "Editor/src/ProjectPluginCreator.cpp",
       "line": 4,
       "from_module": "Editor",
-      "to": "Axle/UUID.hpp",
+      "to": "Kite/UUID.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1022,7 +1022,7 @@
       "file": "Editor/src/RuntimeBuild.cpp",
       "line": 5,
       "from_module": "Editor",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1031,7 +1031,7 @@
       "file": "Editor/src/RuntimeBuild.cpp",
       "line": 9,
       "from_module": "Editor",
-      "to": "Axle/Path.hpp",
+      "to": "Kite/Path.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1040,7 +1040,7 @@
       "file": "Editor/src/RuntimeBuild.cpp",
       "line": 10,
       "from_module": "Editor",
-      "to": "Axle/UUID.hpp",
+      "to": "Kite/UUID.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1049,7 +1049,7 @@
       "file": "Editor/src/Scripts/ScriptsModule.cpp",
       "line": 1,
       "from_module": "Editor",
-      "to": "Axle/ScriptModule.hpp",
+      "to": "Kite/ScriptModule.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -1058,601 +1058,601 @@
       "file": "Editor/src/Scripts/ScriptsModule.cpp",
       "line": 3,
       "from_module": "Editor",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/Buffer.hpp",
+      "file": "Engine/Renderer/include/Kite/Buffer.hpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/CanvasRenderer.hpp",
+      "file": "Engine/Renderer/include/Kite/CanvasRenderer.hpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/DecodedImage.hpp",
+      "to": "Kite/DecodedImage.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/CascadedShadowMap.hpp",
+      "file": "Engine/Renderer/include/Kite/CascadedShadowMap.hpp",
       "line": 3,
       "from_module": "Renderer",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/Cubemap.hpp",
+      "file": "Engine/Renderer/include/Kite/Cubemap.hpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/CustomShaderInterface.hpp",
+      "file": "Engine/Renderer/include/Kite/CustomShaderInterface.hpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/CustomShaderInterface.hpp",
+      "file": "Engine/Renderer/include/Kite/CustomShaderInterface.hpp",
       "line": 3,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIShader.hpp",
+      "to": "Kite/RHI/RHIShader.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/EnvironmentBake.hpp",
+      "file": "Engine/Renderer/include/Kite/EnvironmentBake.hpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/DecodedImage.hpp",
+      "to": "Kite/DecodedImage.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/Framebuffer.hpp",
+      "file": "Engine/Renderer/include/Kite/Framebuffer.hpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/ImageTextureCache.hpp",
+      "file": "Engine/Renderer/include/Kite/ImageTextureCache.hpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/DecodedImage.hpp",
+      "to": "Kite/DecodedImage.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/ImageTextureCache.hpp",
+      "file": "Engine/Renderer/include/Kite/ImageTextureCache.hpp",
       "line": 4,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHITexture.hpp",
+      "to": "Kite/RHI/RHITexture.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/LightingService.hpp",
+      "file": "Engine/Renderer/include/Kite/LightingService.hpp",
       "line": 5,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIResource.hpp",
+      "to": "Kite/RHI/RHIResource.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/Material.hpp",
+      "file": "Engine/Renderer/include/Kite/Material.hpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/Material.hpp",
+      "file": "Engine/Renderer/include/Kite/Material.hpp",
       "line": 3,
       "from_module": "Renderer",
-      "to": "Axle/UUID.hpp",
+      "to": "Kite/UUID.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/MaterialBindingPlan.hpp",
+      "file": "Engine/Renderer/include/Kite/MaterialBindingPlan.hpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/MaterialBindingPlan.hpp",
+      "file": "Engine/Renderer/include/Kite/MaterialBindingPlan.hpp",
       "line": 3,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIShader.hpp",
+      "to": "Kite/RHI/RHIShader.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/MaterialBindingPlan.hpp",
+      "file": "Engine/Renderer/include/Kite/MaterialBindingPlan.hpp",
       "line": 4,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIVertexLayout.hpp",
+      "to": "Kite/RHI/RHIVertexLayout.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/MaterialBindingPlan.hpp",
+      "file": "Engine/Renderer/include/Kite/MaterialBindingPlan.hpp",
       "line": 6,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHISampler.hpp",
+      "to": "Kite/RHI/RHISampler.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/MaterialCache.hpp",
+      "file": "Engine/Renderer/include/Kite/MaterialCache.hpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/MaterialCache.hpp",
+      "file": "Engine/Renderer/include/Kite/MaterialCache.hpp",
       "line": 3,
       "from_module": "Renderer",
-      "to": "Axle/UUID.hpp",
+      "to": "Kite/UUID.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/MaterialCache.hpp",
+      "file": "Engine/Renderer/include/Kite/MaterialCache.hpp",
       "line": 6,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIMaterial.hpp",
+      "to": "Kite/RHI/RHIMaterial.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/PerspectiveCamera.hpp",
+      "file": "Engine/Renderer/include/Kite/PerspectiveCamera.hpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/PerspectiveCameraController.hpp",
+      "file": "Engine/Renderer/include/Kite/PerspectiveCameraController.hpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/PerspectiveCameraController.hpp",
+      "file": "Engine/Renderer/include/Kite/PerspectiveCameraController.hpp",
       "line": 4,
       "from_module": "Renderer",
-      "to": "Axle/Timestep.hpp",
+      "to": "Kite/Timestep.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/PrimitiveMesh.hpp",
+      "file": "Engine/Renderer/include/Kite/PrimitiveMesh.hpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/PrimitiveMesh.hpp",
+      "file": "Engine/Renderer/include/Kite/PrimitiveMesh.hpp",
       "line": 3,
       "from_module": "Renderer",
-      "to": "Axle/BuiltinMesh.hpp",
+      "to": "Kite/BuiltinMesh.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/ReflectionService.hpp",
+      "file": "Engine/Renderer/include/Kite/ReflectionService.hpp",
       "line": 3,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIResource.hpp",
+      "to": "Kite/RHI/RHIResource.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/RenderBackendPolicy.hpp",
+      "file": "Engine/Renderer/include/Kite/RenderBackendPolicy.hpp",
       "line": 3,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHICommon.hpp",
+      "to": "Kite/RHI/RHICommon.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/RenderCapabilities.hpp",
+      "file": "Engine/Renderer/include/Kite/RenderCapabilities.hpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/RenderCommand.hpp",
+      "file": "Engine/Renderer/include/Kite/RenderCommand.hpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/RenderContracts.hpp",
+      "file": "Engine/Renderer/include/Kite/RenderContracts.hpp",
       "line": 3,
       "from_module": "Renderer",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/RenderContracts.hpp",
+      "file": "Engine/Renderer/include/Kite/RenderContracts.hpp",
       "line": 5,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHICommon.hpp",
+      "to": "Kite/RHI/RHICommon.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/RenderContracts.hpp",
+      "file": "Engine/Renderer/include/Kite/RenderContracts.hpp",
       "line": 6,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIPipeline.hpp",
+      "to": "Kite/RHI/RHIPipeline.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/RenderContracts.hpp",
+      "file": "Engine/Renderer/include/Kite/RenderContracts.hpp",
       "line": 7,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIMaterial.hpp",
+      "to": "Kite/RHI/RHIMaterial.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/RenderContracts.hpp",
+      "file": "Engine/Renderer/include/Kite/RenderContracts.hpp",
       "line": 8,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIMaterialConstants.hpp",
+      "to": "Kite/RHI/RHIMaterialConstants.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/RenderContracts.hpp",
+      "file": "Engine/Renderer/include/Kite/RenderContracts.hpp",
       "line": 9,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIVertexLayout.hpp",
+      "to": "Kite/RHI/RHIVertexLayout.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/RenderGraph.hpp",
+      "file": "Engine/Renderer/include/Kite/RenderGraph.hpp",
       "line": 3,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIBarrier.hpp",
+      "to": "Kite/RHI/RHIBarrier.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/RenderGraph.hpp",
+      "file": "Engine/Renderer/include/Kite/RenderGraph.hpp",
       "line": 4,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIResource.hpp",
+      "to": "Kite/RHI/RHIResource.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/RenderPass.hpp",
+      "file": "Engine/Renderer/include/Kite/RenderPass.hpp",
       "line": 8,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHICommandBuffer.hpp",
+      "to": "Kite/RHI/RHICommandBuffer.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/RenderTransientFrame.hpp",
+      "file": "Engine/Renderer/include/Kite/RenderTransientFrame.hpp",
       "line": 3,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHICommandBuffer.hpp",
+      "to": "Kite/RHI/RHICommandBuffer.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/RenderTransientFrame.hpp",
+      "file": "Engine/Renderer/include/Kite/RenderTransientFrame.hpp",
       "line": 4,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHITransientResources.hpp",
+      "to": "Kite/RHI/RHITransientResources.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/RenderTransientGraph.hpp",
+      "file": "Engine/Renderer/include/Kite/RenderTransientGraph.hpp",
       "line": 3,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIBuffer.hpp",
+      "to": "Kite/RHI/RHIBuffer.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/RenderTransientGraph.hpp",
+      "file": "Engine/Renderer/include/Kite/RenderTransientGraph.hpp",
       "line": 4,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHITexture.hpp",
+      "to": "Kite/RHI/RHITexture.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/RenderWorld.hpp",
+      "file": "Engine/Renderer/include/Kite/RenderWorld.hpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/RenderWorld.hpp",
+      "file": "Engine/Renderer/include/Kite/RenderWorld.hpp",
       "line": 4,
       "from_module": "Renderer",
-      "to": "Axle/UUID.hpp",
+      "to": "Kite/UUID.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/RenderWorld.hpp",
+      "file": "Engine/Renderer/include/Kite/RenderWorld.hpp",
       "line": 5,
       "from_module": "Renderer",
-      "to": "Axle/BuiltinMesh.hpp",
+      "to": "Kite/BuiltinMesh.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/ResolvedSurface.hpp",
+      "file": "Engine/Renderer/include/Kite/ResolvedSurface.hpp",
       "line": 3,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIMaterial.hpp",
+      "to": "Kite/RHI/RHIMaterial.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/ResolvedSurface.hpp",
+      "file": "Engine/Renderer/include/Kite/ResolvedSurface.hpp",
       "line": 4,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIMaterialConstants.hpp",
+      "to": "Kite/RHI/RHIMaterialConstants.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/ResolvedSurface.hpp",
+      "file": "Engine/Renderer/include/Kite/ResolvedSurface.hpp",
       "line": 5,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHITransform.hpp",
+      "to": "Kite/RHI/RHITransform.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/ResolvedSurface.hpp",
+      "file": "Engine/Renderer/include/Kite/ResolvedSurface.hpp",
       "line": 6,
       "from_module": "Renderer",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/RHIECSStreamer.hpp",
+      "file": "Engine/Renderer/include/Kite/RHIECSStreamer.hpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHICommon.hpp",
+      "to": "Kite/RHI/RHICommon.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/RHIECSStreamer.hpp",
+      "file": "Engine/Renderer/include/Kite/RHIECSStreamer.hpp",
       "line": 3,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIDevice.hpp",
+      "to": "Kite/RHI/RHIDevice.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/RHIECSStreamer.hpp",
+      "file": "Engine/Renderer/include/Kite/RHIECSStreamer.hpp",
       "line": 4,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIBuffer.hpp",
+      "to": "Kite/RHI/RHIBuffer.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/RHIECSStreamer.hpp",
+      "file": "Engine/Renderer/include/Kite/RHIECSStreamer.hpp",
       "line": 5,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIStreamer.hpp",
+      "to": "Kite/RHI/RHIStreamer.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/SceneRenderSettings.hpp",
+      "file": "Engine/Renderer/include/Kite/SceneRenderSettings.hpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/PhysicsDrawSettings.hpp",
+      "to": "Kite/PhysicsDrawSettings.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/Shader.hpp",
+      "file": "Engine/Renderer/include/Kite/Shader.hpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/ShaderPropertyReflection.hpp",
+      "file": "Engine/Renderer/include/Kite/ShaderPropertyReflection.hpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/ShaderPropertyReflection.hpp",
+      "file": "Engine/Renderer/include/Kite/ShaderPropertyReflection.hpp",
       "line": 3,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIShader.hpp",
+      "to": "Kite/RHI/RHIShader.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/ShadowMap.hpp",
+      "file": "Engine/Renderer/include/Kite/ShadowMap.hpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/SkinningPipeline.hpp",
+      "file": "Engine/Renderer/include/Kite/SkinningPipeline.hpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/Skybox.hpp",
+      "file": "Engine/Renderer/include/Kite/Skybox.hpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/Texture2D.hpp",
+      "file": "Engine/Renderer/include/Kite/Texture2D.hpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/ViewContext.hpp",
+      "file": "Engine/Renderer/include/Kite/ViewContext.hpp",
       "line": 3,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIFrameContext.hpp",
+      "to": "Kite/RHI/RHIFrameContext.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/ViewContext.hpp",
+      "file": "Engine/Renderer/include/Kite/ViewContext.hpp",
       "line": 4,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIViewTargets.hpp",
+      "to": "Kite/RHI/RHIViewTargets.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/ViewRequest.hpp",
+      "file": "Engine/Renderer/include/Kite/ViewRequest.hpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/ViewRequest.hpp",
+      "file": "Engine/Renderer/include/Kite/ViewRequest.hpp",
       "line": 5,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIViewTargets.hpp",
+      "to": "Kite/RHI/RHIViewTargets.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Renderer/include/Axle/ViewRequest.hpp",
+      "file": "Engine/Renderer/include/Kite/ViewRequest.hpp",
       "line": 6,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIDevice.hpp",
+      "to": "Kite/RHI/RHIDevice.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -1661,7 +1661,7 @@
       "file": "Engine/Renderer/src/CanvasRenderer.cpp",
       "line": 5,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIFrameContext.hpp",
+      "to": "Kite/RHI/RHIFrameContext.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -1670,7 +1670,7 @@
       "file": "Engine/Renderer/src/CanvasRenderer.cpp",
       "line": 6,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIBuffer.hpp",
+      "to": "Kite/RHI/RHIBuffer.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -1679,7 +1679,7 @@
       "file": "Engine/Renderer/src/CanvasRenderer.cpp",
       "line": 7,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIMaterial.hpp",
+      "to": "Kite/RHI/RHIMaterial.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -1688,7 +1688,7 @@
       "file": "Engine/Renderer/src/CanvasRenderer.cpp",
       "line": 8,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHISampler.hpp",
+      "to": "Kite/RHI/RHISampler.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -1697,7 +1697,7 @@
       "file": "Engine/Renderer/src/CanvasRenderer.cpp",
       "line": 9,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIPipeline.hpp",
+      "to": "Kite/RHI/RHIPipeline.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -1706,7 +1706,7 @@
       "file": "Engine/Renderer/src/CanvasRenderer.cpp",
       "line": 10,
       "from_module": "Renderer",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1715,7 +1715,7 @@
       "file": "Engine/Renderer/src/Cubemap.cpp",
       "line": 5,
       "from_module": "Renderer",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1724,7 +1724,7 @@
       "file": "Engine/Renderer/src/Cubemap.cpp",
       "line": 7,
       "from_module": "Renderer",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1733,7 +1733,7 @@
       "file": "Engine/Renderer/src/EnvironmentBake.cpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/JobSystem.hpp",
+      "to": "Kite/JobSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1742,7 +1742,7 @@
       "file": "Engine/Renderer/src/Framebuffer.cpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1751,7 +1751,7 @@
       "file": "Engine/Renderer/src/ImageTextureCache.cpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIDevice.hpp",
+      "to": "Kite/RHI/RHIDevice.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -1760,7 +1760,7 @@
       "file": "Engine/Renderer/src/ImageTextureCache.cpp",
       "line": 4,
       "from_module": "Renderer",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1769,7 +1769,7 @@
       "file": "Engine/Renderer/src/Material.cpp",
       "line": 4,
       "from_module": "Renderer",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1778,7 +1778,7 @@
       "file": "Engine/Renderer/src/Material.cpp",
       "line": 5,
       "from_module": "Renderer",
-      "to": "Axle/BlockText.hpp",
+      "to": "Kite/BlockText.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1787,7 +1787,7 @@
       "file": "Engine/Renderer/src/Material.cpp",
       "line": 6,
       "from_module": "Renderer",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1796,7 +1796,7 @@
       "file": "Engine/Renderer/src/MaterialCache.cpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1805,7 +1805,7 @@
       "file": "Engine/Renderer/src/MaterialCache.cpp",
       "line": 3,
       "from_module": "Renderer",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1814,7 +1814,7 @@
       "file": "Engine/Renderer/src/PrimitiveMesh.cpp",
       "line": 3,
       "from_module": "Renderer",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1823,7 +1823,7 @@
       "file": "Engine/Renderer/src/RenderCommand.cpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1832,7 +1832,7 @@
       "file": "Engine/Renderer/src/RenderGraph.cpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHICommandBuffer.hpp",
+      "to": "Kite/RHI/RHICommandBuffer.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -1841,7 +1841,7 @@
       "file": "Engine/Renderer/src/RenderGraph.cpp",
       "line": 3,
       "from_module": "Renderer",
-      "to": "Axle/RHI/RHIDevice.hpp",
+      "to": "Kite/RHI/RHIDevice.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -1850,7 +1850,7 @@
       "file": "Engine/Renderer/src/RHIECSStreamer.cpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1859,7 +1859,7 @@
       "file": "Engine/Renderer/src/Shader.cpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1868,7 +1868,7 @@
       "file": "Engine/Renderer/src/ShadowMap.cpp",
       "line": 3,
       "from_module": "Renderer",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1877,7 +1877,7 @@
       "file": "Engine/Renderer/src/SkinningPipeline.cpp",
       "line": 3,
       "from_module": "Renderer",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1886,7 +1886,7 @@
       "file": "Engine/Renderer/src/SkinningPipeline.cpp",
       "line": 4,
       "from_module": "Renderer",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1895,7 +1895,7 @@
       "file": "Engine/Renderer/src/Skybox.cpp",
       "line": 5,
       "from_module": "Renderer",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1904,7 +1904,7 @@
       "file": "Engine/Renderer/src/Skybox.cpp",
       "line": 6,
       "from_module": "Renderer",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1913,7 +1913,7 @@
       "file": "Engine/Renderer/src/Texture2D.cpp",
       "line": 2,
       "from_module": "Renderer",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1922,7 +1922,7 @@
       "file": "Engine/Renderer/src/Texture2D.cpp",
       "line": 4,
       "from_module": "Renderer",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1931,25 +1931,25 @@
       "file": "Engine/Renderer/src/Texture2D.cpp",
       "line": 7,
       "from_module": "Renderer",
-      "to": "Axle/DecodedImage.hpp",
+      "to": "Kite/DecodedImage.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/RHI/include/Axle/RHI/RHICommon.hpp",
+      "file": "Engine/RHI/include/Kite/RHI/RHICommon.hpp",
       "line": 2,
       "from_module": "RHI",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/RHI/include/Axle/RHI/RHISwitcher.hpp",
+      "file": "Engine/RHI/include/Kite/RHI/RHISwitcher.hpp",
       "line": 5,
       "from_module": "RHI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1958,7 +1958,7 @@
       "file": "Engine/RHI/src/RHIBarrier.cpp",
       "line": 2,
       "from_module": "RHI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1967,7 +1967,7 @@
       "file": "Engine/RHI/src/RHIBindless.cpp",
       "line": 4,
       "from_module": "RHI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1976,7 +1976,7 @@
       "file": "Engine/RHI/src/RHIBuffer.cpp",
       "line": 2,
       "from_module": "RHI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1985,7 +1985,7 @@
       "file": "Engine/RHI/src/RHICommandBuffer.cpp",
       "line": 4,
       "from_module": "RHI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -1994,7 +1994,7 @@
       "file": "Engine/RHI/src/RHIDescriptorPool.cpp",
       "line": 3,
       "from_module": "RHI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -2003,7 +2003,7 @@
       "file": "Engine/RHI/src/RHIDevice.cpp",
       "line": 6,
       "from_module": "RHI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -2012,7 +2012,7 @@
       "file": "Engine/RHI/src/RHILight.cpp",
       "line": 2,
       "from_module": "RHI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -2021,7 +2021,7 @@
       "file": "Engine/RHI/src/RHIMaterial.cpp",
       "line": 4,
       "from_module": "RHI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -2030,7 +2030,7 @@
       "file": "Engine/RHI/src/RHIMaterial.cpp",
       "line": 5,
       "from_module": "RHI",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -2039,7 +2039,7 @@
       "file": "Engine/RHI/src/RHIMaterial.cpp",
       "line": 6,
       "from_module": "RHI",
-      "to": "Axle/BlockText.hpp",
+      "to": "Kite/BlockText.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -2048,7 +2048,7 @@
       "file": "Engine/RHI/src/RHIMesh.cpp",
       "line": 2,
       "from_module": "RHI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -2057,7 +2057,7 @@
       "file": "Engine/RHI/src/RHIPipeline.cpp",
       "line": 2,
       "from_module": "RHI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -2066,7 +2066,7 @@
       "file": "Engine/RHI/src/RHISampler.cpp",
       "line": 3,
       "from_module": "RHI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -2075,7 +2075,7 @@
       "file": "Engine/RHI/src/RHIShader.cpp",
       "line": 2,
       "from_module": "RHI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -2084,7 +2084,7 @@
       "file": "Engine/RHI/src/RHIShader.cpp",
       "line": 3,
       "from_module": "RHI",
-      "to": "Axle/Path.hpp",
+      "to": "Kite/Path.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -2093,7 +2093,7 @@
       "file": "Engine/RHI/src/RHISlangCompiler.cpp",
       "line": 2,
       "from_module": "RHI",
-      "to": "Axle/Path.hpp",
+      "to": "Kite/Path.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -2102,7 +2102,7 @@
       "file": "Engine/RHI/src/RHIStreamer.cpp",
       "line": 3,
       "from_module": "RHI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -2111,7 +2111,7 @@
       "file": "Engine/RHI/src/RHISurface.cpp",
       "line": 2,
       "from_module": "RHI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -2120,7 +2120,7 @@
       "file": "Engine/RHI/src/RHISwapChain.cpp",
       "line": 2,
       "from_module": "RHI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -2129,1087 +2129,1087 @@
       "file": "Engine/RHI/src/RHITexture.cpp",
       "line": 3,
       "from_module": "RHI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/AssemblySerializer.hpp",
+      "file": "Engine/Scene/include/Kite/AssemblySerializer.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/CharacterVFX.hpp",
+      "file": "Engine/Scene/include/Kite/CharacterVFX.hpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/CharacterVFX.hpp",
+      "file": "Engine/Scene/include/Kite/CharacterVFX.hpp",
       "line": 4,
       "from_module": "Scene",
-      "to": "Axle/Timestep.hpp",
+      "to": "Kite/Timestep.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/Components.hpp",
+      "file": "Engine/Scene/include/Kite/Components.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/LocalShadowSettings.hpp",
+      "to": "Kite/LocalShadowSettings.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/Components.hpp",
+      "file": "Engine/Scene/include/Kite/Components.hpp",
       "line": 4,
       "from_module": "Scene",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/Components.hpp",
+      "file": "Engine/Scene/include/Kite/Components.hpp",
       "line": 5,
       "from_module": "Scene",
-      "to": "Axle/UUID.hpp",
+      "to": "Kite/UUID.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/Components.hpp",
+      "file": "Engine/Scene/include/Kite/Components.hpp",
       "line": 6,
       "from_module": "Scene",
-      "to": "Axle/VertexArray.hpp",
+      "to": "Kite/VertexArray.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/Components.hpp",
+      "file": "Engine/Scene/include/Kite/Components.hpp",
       "line": 7,
       "from_module": "Scene",
-      "to": "Axle/Texture2D.hpp",
+      "to": "Kite/Texture2D.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/Components.hpp",
+      "file": "Engine/Scene/include/Kite/Components.hpp",
       "line": 8,
       "from_module": "Scene",
-      "to": "Axle/Material.hpp",
+      "to": "Kite/Material.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/Components.hpp",
+      "file": "Engine/Scene/include/Kite/Components.hpp",
       "line": 9,
       "from_module": "Scene",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/Components.hpp",
+      "file": "Engine/Scene/include/Kite/Components.hpp",
       "line": 33,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIMaterial.hpp",
+      "to": "Kite/RHI/RHIMaterial.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/CustomMaterialProgram.hpp",
+      "file": "Engine/Scene/include/Kite/CustomMaterialProgram.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/CustomMaterialProgram.hpp",
+      "file": "Engine/Scene/include/Kite/CustomMaterialProgram.hpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/MaterialBindingPlan.hpp",
+      "to": "Kite/MaterialBindingPlan.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/CustomMaterialProgram.hpp",
+      "file": "Engine/Scene/include/Kite/CustomMaterialProgram.hpp",
       "line": 4,
       "from_module": "Scene",
-      "to": "Axle/CustomShaderInterface.hpp",
+      "to": "Kite/CustomShaderInterface.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/CustomMaterialProgram.hpp",
+      "file": "Engine/Scene/include/Kite/CustomMaterialProgram.hpp",
       "line": 5,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIShader.hpp",
+      "to": "Kite/RHI/RHIShader.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/CustomMaterialProgram.hpp",
+      "file": "Engine/Scene/include/Kite/CustomMaterialProgram.hpp",
       "line": 6,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIPipeline.hpp",
+      "to": "Kite/RHI/RHIPipeline.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/MaterialGraphProgram.hpp",
+      "file": "Engine/Scene/include/Kite/MaterialGraphProgram.hpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIShader.hpp",
+      "to": "Kite/RHI/RHIShader.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/MaterialGraphProgram.hpp",
+      "file": "Engine/Scene/include/Kite/MaterialGraphProgram.hpp",
       "line": 4,
       "from_module": "Scene",
-      "to": "Axle/ShaderPropertyReflection.hpp",
+      "to": "Kite/ShaderPropertyReflection.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/MaterialGraphProgram.hpp",
+      "file": "Engine/Scene/include/Kite/MaterialGraphProgram.hpp",
       "line": 5,
       "from_module": "Scene",
-      "to": "Axle/MaterialBindingPlan.hpp",
+      "to": "Kite/MaterialBindingPlan.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/MaterialGraphRuntime.hpp",
+      "file": "Engine/Scene/include/Kite/MaterialGraphRuntime.hpp",
       "line": 5,
       "from_module": "Scene",
-      "to": "Axle/ShaderSurface.hpp",
+      "to": "Kite/ShaderSurface.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/MaterialGraphRuntime.hpp",
+      "file": "Engine/Scene/include/Kite/MaterialGraphRuntime.hpp",
       "line": 6,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIDescriptorPool.hpp",
+      "to": "Kite/RHI/RHIDescriptorPool.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/MaterialTextureCache.hpp",
+      "file": "Engine/Scene/include/Kite/MaterialTextureCache.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHITexture.hpp",
+      "to": "Kite/RHI/RHITexture.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/MeshResourceResolver.hpp",
+      "file": "Engine/Scene/include/Kite/MeshResourceResolver.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/BuiltinMesh.hpp",
+      "to": "Kite/BuiltinMesh.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RenderService.hpp",
+      "file": "Engine/Scene/include/Kite/RenderService.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/RenderWorld.hpp",
+      "to": "Kite/RenderWorld.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RenderService.hpp",
+      "file": "Engine/Scene/include/Kite/RenderService.hpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/ViewRequest.hpp",
+      "to": "Kite/ViewRequest.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RenderService.hpp",
+      "file": "Engine/Scene/include/Kite/RenderService.hpp",
       "line": 8,
       "from_module": "Scene",
-      "to": "Axle/RenderCapabilities.hpp",
+      "to": "Kite/RenderCapabilities.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RenderService.hpp",
+      "file": "Engine/Scene/include/Kite/RenderService.hpp",
       "line": 10,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIViewTargets.hpp",
+      "to": "Kite/RHI/RHIViewTargets.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RenderSnapshotQueue.hpp",
+      "file": "Engine/Scene/include/Kite/RenderSnapshotQueue.hpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/RenderWorld.hpp",
+      "to": "Kite/RenderWorld.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHICascadedShadows.hpp",
+      "file": "Engine/Scene/include/Kite/RHICascadedShadows.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/CascadedShadowMap.hpp",
+      "to": "Kite/CascadedShadowMap.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHICascadedShadows.hpp",
+      "file": "Engine/Scene/include/Kite/RHICascadedShadows.hpp",
       "line": 4,
       "from_module": "Scene",
-      "to": "Axle/RenderWorld.hpp",
+      "to": "Kite/RenderWorld.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHICascadedShadows.hpp",
+      "file": "Engine/Scene/include/Kite/RHICascadedShadows.hpp",
       "line": 5,
       "from_module": "Scene",
-      "to": "Axle/SceneRenderSettings.hpp",
+      "to": "Kite/SceneRenderSettings.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHICascadedShadows.hpp",
+      "file": "Engine/Scene/include/Kite/RHICascadedShadows.hpp",
       "line": 6,
       "from_module": "Scene",
-      "to": "Axle/PerspectiveCamera.hpp",
+      "to": "Kite/PerspectiveCamera.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHICascadedShadows.hpp",
+      "file": "Engine/Scene/include/Kite/RHICascadedShadows.hpp",
       "line": 8,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIBuffer.hpp",
+      "to": "Kite/RHI/RHIBuffer.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHICascadedShadows.hpp",
+      "file": "Engine/Scene/include/Kite/RHICascadedShadows.hpp",
       "line": 9,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHITransform.hpp",
+      "to": "Kite/RHI/RHITransform.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHICascadedShadows.hpp",
+      "file": "Engine/Scene/include/Kite/RHICascadedShadows.hpp",
       "line": 10,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIMesh.hpp",
+      "to": "Kite/RHI/RHIMesh.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHICascadedShadows.hpp",
+      "file": "Engine/Scene/include/Kite/RHICascadedShadows.hpp",
       "line": 11,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHICommandBuffer.hpp",
+      "to": "Kite/RHI/RHICommandBuffer.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHICascadedShadows.hpp",
+      "file": "Engine/Scene/include/Kite/RHICascadedShadows.hpp",
       "line": 12,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIPipeline.hpp",
+      "to": "Kite/RHI/RHIPipeline.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHICascadedShadows.hpp",
+      "file": "Engine/Scene/include/Kite/RHICascadedShadows.hpp",
       "line": 13,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIDescriptorPool.hpp",
+      "to": "Kite/RHI/RHIDescriptorPool.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHIEnvironment.hpp",
+      "file": "Engine/Scene/include/Kite/RHIEnvironment.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/EnvironmentBake.hpp",
+      "to": "Kite/EnvironmentBake.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHIEnvironment.hpp",
+      "file": "Engine/Scene/include/Kite/RHIEnvironment.hpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/RenderWorld.hpp",
+      "to": "Kite/RenderWorld.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHIEnvironment.hpp",
+      "file": "Engine/Scene/include/Kite/RHIEnvironment.hpp",
       "line": 4,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHITexture.hpp",
+      "to": "Kite/RHI/RHITexture.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHILocalShadows.hpp",
+      "file": "Engine/Scene/include/Kite/RHILocalShadows.hpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/PerspectiveCamera.hpp",
+      "to": "Kite/PerspectiveCamera.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHIMeshRegistry.hpp",
+      "file": "Engine/Scene/include/Kite/RHIMeshRegistry.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHIMeshRegistry.hpp",
+      "file": "Engine/Scene/include/Kite/RHIMeshRegistry.hpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIMesh.hpp",
+      "to": "Kite/RHI/RHIMesh.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHIObjectPicker.hpp",
+      "file": "Engine/Scene/include/Kite/RHIObjectPicker.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHIObjectPicker.hpp",
+      "file": "Engine/Scene/include/Kite/RHIObjectPicker.hpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/PerspectiveCamera.hpp",
+      "to": "Kite/PerspectiveCamera.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHIObjectPicker.hpp",
+      "file": "Engine/Scene/include/Kite/RHIObjectPicker.hpp",
       "line": 4,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIDevice.hpp",
+      "to": "Kite/RHI/RHIDevice.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHIObjectPicker.hpp",
+      "file": "Engine/Scene/include/Kite/RHIObjectPicker.hpp",
       "line": 5,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHICommandBuffer.hpp",
+      "to": "Kite/RHI/RHICommandBuffer.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHIObjectPicker.hpp",
+      "file": "Engine/Scene/include/Kite/RHIObjectPicker.hpp",
       "line": 6,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIPipeline.hpp",
+      "to": "Kite/RHI/RHIPipeline.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHIObjectPicker.hpp",
+      "file": "Engine/Scene/include/Kite/RHIObjectPicker.hpp",
       "line": 7,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIShader.hpp",
+      "to": "Kite/RHI/RHIShader.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHIObjectPicker.hpp",
+      "file": "Engine/Scene/include/Kite/RHIObjectPicker.hpp",
       "line": 8,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHITexture.hpp",
+      "to": "Kite/RHI/RHITexture.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHISceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/RHISceneRenderer.hpp",
       "line": 5,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIFrameContext.hpp",
+      "to": "Kite/RHI/RHIFrameContext.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHISceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/RHISceneRenderer.hpp",
       "line": 6,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIViewTargets.hpp",
+      "to": "Kite/RHI/RHIViewTargets.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHISceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/RHISceneRenderer.hpp",
       "line": 7,
       "from_module": "Scene",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHISceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/RHISceneRenderer.hpp",
       "line": 8,
       "from_module": "Scene",
-      "to": "Axle/PerspectiveCamera.hpp",
+      "to": "Kite/PerspectiveCamera.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHISceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/RHISceneRenderer.hpp",
       "line": 10,
       "from_module": "Scene",
-      "to": "Axle/RenderWorld.hpp",
+      "to": "Kite/RenderWorld.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHISceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/RHISceneRenderer.hpp",
       "line": 15,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIDevice.hpp",
+      "to": "Kite/RHI/RHIDevice.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHISceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/RHISceneRenderer.hpp",
       "line": 16,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHICommandBuffer.hpp",
+      "to": "Kite/RHI/RHICommandBuffer.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHISceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/RHISceneRenderer.hpp",
       "line": 17,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIPipeline.hpp",
+      "to": "Kite/RHI/RHIPipeline.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHISceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/RHISceneRenderer.hpp",
       "line": 18,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIShader.hpp",
+      "to": "Kite/RHI/RHIShader.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHISceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/RHISceneRenderer.hpp",
       "line": 19,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIStreamer.hpp",
+      "to": "Kite/RHI/RHIStreamer.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHISceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/RHISceneRenderer.hpp",
       "line": 20,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHITransform.hpp",
+      "to": "Kite/RHI/RHITransform.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHISceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/RHISceneRenderer.hpp",
       "line": 21,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHITexture.hpp",
+      "to": "Kite/RHI/RHITexture.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHISceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/RHISceneRenderer.hpp",
       "line": 22,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHISampler.hpp",
+      "to": "Kite/RHI/RHISampler.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHISceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/RHISceneRenderer.hpp",
       "line": 23,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIDescriptorPool.hpp",
+      "to": "Kite/RHI/RHIDescriptorPool.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHISceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/RHISceneRenderer.hpp",
       "line": 24,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHILight.hpp",
+      "to": "Kite/RHI/RHILight.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHISceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/RHISceneRenderer.hpp",
       "line": 29,
       "from_module": "Scene",
-      "to": "Axle/ViewContext.hpp",
+      "to": "Kite/ViewContext.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHISceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/RHISceneRenderer.hpp",
       "line": 30,
       "from_module": "Scene",
-      "to": "Axle/RenderPass.hpp",
+      "to": "Kite/RenderPass.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHISceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/RHISceneRenderer.hpp",
       "line": 31,
       "from_module": "Scene",
-      "to": "Axle/ResolvedSurface.hpp",
+      "to": "Kite/ResolvedSurface.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHISceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/RHISceneRenderer.hpp",
       "line": 32,
       "from_module": "Scene",
-      "to": "Axle/LightingService.hpp",
+      "to": "Kite/LightingService.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHISceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/RHISceneRenderer.hpp",
       "line": 33,
       "from_module": "Scene",
-      "to": "Axle/ReflectionService.hpp",
+      "to": "Kite/ReflectionService.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHISceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/RHISceneRenderer.hpp",
       "line": 34,
       "from_module": "Scene",
-      "to": "Axle/GIService.hpp",
+      "to": "Kite/GIService.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHIShadowDepthAtlas.hpp",
+      "file": "Engine/Scene/include/Kite/RHIShadowDepthAtlas.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/LocalShadowMap.hpp",
+      "to": "Kite/LocalShadowMap.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHIShadowDepthAtlas.hpp",
+      "file": "Engine/Scene/include/Kite/RHIShadowDepthAtlas.hpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/RenderGraph.hpp",
+      "to": "Kite/RenderGraph.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHIShadowDepthAtlas.hpp",
+      "file": "Engine/Scene/include/Kite/RHIShadowDepthAtlas.hpp",
       "line": 5,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIMesh.hpp",
+      "to": "Kite/RHI/RHIMesh.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHIShadowDepthAtlas.hpp",
+      "file": "Engine/Scene/include/Kite/RHIShadowDepthAtlas.hpp",
       "line": 6,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIPipeline.hpp",
+      "to": "Kite/RHI/RHIPipeline.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHIShadowDepthAtlas.hpp",
+      "file": "Engine/Scene/include/Kite/RHIShadowDepthAtlas.hpp",
       "line": 7,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIDescriptorPool.hpp",
+      "to": "Kite/RHI/RHIDescriptorPool.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/RHIShadowDepthAtlas.hpp",
+      "file": "Engine/Scene/include/Kite/RHIShadowDepthAtlas.hpp",
       "line": 8,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHITransform.hpp",
+      "to": "Kite/RHI/RHITransform.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/Scene.hpp",
+      "file": "Engine/Scene/include/Kite/Scene.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/Scene.hpp",
+      "file": "Engine/Scene/include/Kite/Scene.hpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/UUID.hpp",
+      "to": "Kite/UUID.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/Scene.hpp",
+      "file": "Engine/Scene/include/Kite/Scene.hpp",
       "line": 4,
       "from_module": "Scene",
-      "to": "Axle/Timestep.hpp",
+      "to": "Kite/Timestep.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/Scene.hpp",
+      "file": "Engine/Scene/include/Kite/Scene.hpp",
       "line": 5,
       "from_module": "Scene",
-      "to": "Axle/Shader.hpp",
+      "to": "Kite/Shader.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/Scene.hpp",
+      "file": "Engine/Scene/include/Kite/Scene.hpp",
       "line": 6,
       "from_module": "Scene",
-      "to": "Axle/PerspectiveCamera.hpp",
+      "to": "Kite/PerspectiveCamera.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SceneAudioBridge.hpp",
+      "file": "Engine/Scene/include/Kite/SceneAudioBridge.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SceneAudioBridge.hpp",
+      "file": "Engine/Scene/include/Kite/SceneAudioBridge.hpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/Timestep.hpp",
+      "to": "Kite/Timestep.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SceneCharacterBridge.hpp",
+      "file": "Engine/Scene/include/Kite/SceneCharacterBridge.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SceneCharacterBridge.hpp",
+      "file": "Engine/Scene/include/Kite/SceneCharacterBridge.hpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/Timestep.hpp",
+      "to": "Kite/Timestep.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SceneExtraction.hpp",
+      "file": "Engine/Scene/include/Kite/SceneExtraction.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/RenderWorld.hpp",
+      "to": "Kite/RenderWorld.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SceneExtraction.hpp",
+      "file": "Engine/Scene/include/Kite/SceneExtraction.hpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/PerspectiveCamera.hpp",
+      "to": "Kite/PerspectiveCamera.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/ScenePhase.hpp",
+      "file": "Engine/Scene/include/Kite/ScenePhase.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/ScenePhysicsBridge.hpp",
+      "file": "Engine/Scene/include/Kite/ScenePhysicsBridge.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SceneRenderBridge.hpp",
+      "file": "Engine/Scene/include/Kite/SceneRenderBridge.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SceneRenderBridge.hpp",
+      "file": "Engine/Scene/include/Kite/SceneRenderBridge.hpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/Shader.hpp",
+      "to": "Kite/Shader.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SceneRenderBridge.hpp",
+      "file": "Engine/Scene/include/Kite/SceneRenderBridge.hpp",
       "line": 4,
       "from_module": "Scene",
-      "to": "Axle/PerspectiveCamera.hpp",
+      "to": "Kite/PerspectiveCamera.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/SceneRenderer.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/SceneRenderSettings.hpp",
+      "to": "Kite/SceneRenderSettings.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/SceneRenderer.hpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/SceneRenderer.hpp",
       "line": 4,
       "from_module": "Scene",
-      "to": "Axle/PerspectiveCamera.hpp",
+      "to": "Kite/PerspectiveCamera.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/SceneRenderer.hpp",
       "line": 5,
       "from_module": "Scene",
-      "to": "Axle/Framebuffer.hpp",
+      "to": "Kite/Framebuffer.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/SceneRenderer.hpp",
       "line": 6,
       "from_module": "Scene",
-      "to": "Axle/Shader.hpp",
+      "to": "Kite/Shader.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/SceneRenderer.hpp",
       "line": 7,
       "from_module": "Scene",
-      "to": "Axle/ShadowMap.hpp",
+      "to": "Kite/ShadowMap.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/SceneRenderer.hpp",
       "line": 8,
       "from_module": "Scene",
-      "to": "Axle/Skybox.hpp",
+      "to": "Kite/Skybox.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/SceneRenderer.hpp",
       "line": 11,
       "from_module": "Scene",
-      "to": "Axle/SkinningPipeline.hpp",
+      "to": "Kite/SkinningPipeline.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SceneRenderer.hpp",
+      "file": "Engine/Scene/include/Kite/SceneRenderer.hpp",
       "line": 12,
       "from_module": "Scene",
-      "to": "Axle/RenderWorld.hpp",
+      "to": "Kite/RenderWorld.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SceneScriptBridge.hpp",
+      "file": "Engine/Scene/include/Kite/SceneScriptBridge.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SceneScriptBridge.hpp",
+      "file": "Engine/Scene/include/Kite/SceneScriptBridge.hpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/Timestep.hpp",
+      "to": "Kite/Timestep.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SceneSerializer.hpp",
+      "file": "Engine/Scene/include/Kite/SceneSerializer.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SceneSerializer.hpp",
+      "file": "Engine/Scene/include/Kite/SceneSerializer.hpp",
       "line": 5,
       "from_module": "Scene",
-      "to": "Axle/VertexArray.hpp",
+      "to": "Kite/VertexArray.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/ScriptableEntity.hpp",
+      "file": "Engine/Scene/include/Kite/ScriptableEntity.hpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/Timestep.hpp",
+      "to": "Kite/Timestep.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/ScriptCompiler.hpp",
+      "file": "Engine/Scene/include/Kite/ScriptCompiler.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/ScriptCompiler.hpp",
+      "file": "Engine/Scene/include/Kite/ScriptCompiler.hpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/JobSystem.hpp",
+      "to": "Kite/JobSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/ScriptField.hpp",
+      "file": "Engine/Scene/include/Kite/ScriptField.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/ScriptField.hpp",
+      "file": "Engine/Scene/include/Kite/ScriptField.hpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/UUID.hpp",
+      "to": "Kite/UUID.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/ScriptHotReloadManager.hpp",
+      "file": "Engine/Scene/include/Kite/ScriptHotReloadManager.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/ScriptModule.hpp",
+      "file": "Engine/Scene/include/Kite/ScriptModule.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/ScriptRegistry.hpp",
+      "file": "Engine/Scene/include/Kite/ScriptRegistry.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SimulationClock.hpp",
+      "file": "Engine/Scene/include/Kite/SimulationClock.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SimulationClock.hpp",
+      "file": "Engine/Scene/include/Kite/SimulationClock.hpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/Timestep.hpp",
+      "to": "Kite/Timestep.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SimulationDriver.hpp",
+      "file": "Engine/Scene/include/Kite/SimulationDriver.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SimulationDriver.hpp",
+      "file": "Engine/Scene/include/Kite/SimulationDriver.hpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/Timestep.hpp",
+      "to": "Kite/Timestep.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/Scene/include/Axle/SimulationInput.hpp",
+      "file": "Engine/Scene/include/Kite/SimulationInput.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3218,7 +3218,7 @@
       "file": "Engine/Scene/src/AssemblySerializer.cpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/Path.hpp",
+      "to": "Kite/Path.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3227,7 +3227,7 @@
       "file": "Engine/Scene/src/AssemblySerializer.cpp",
       "line": 12,
       "from_module": "Scene",
-      "to": "Axle/MaterialCache.hpp",
+      "to": "Kite/MaterialCache.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3236,7 +3236,7 @@
       "file": "Engine/Scene/src/AssemblySerializer.cpp",
       "line": 14,
       "from_module": "Scene",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3245,7 +3245,7 @@
       "file": "Engine/Scene/src/AssemblySerializer.cpp",
       "line": 15,
       "from_module": "Scene",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3254,7 +3254,7 @@
       "file": "Engine/Scene/src/CustomMaterialProgram.cpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/RenderContracts.hpp",
+      "to": "Kite/RenderContracts.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3263,7 +3263,7 @@
       "file": "Engine/Scene/src/CustomMaterialProgram.cpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3272,7 +3272,7 @@
       "file": "Engine/Scene/src/CustomMaterialProgram.cpp",
       "line": 4,
       "from_module": "Scene",
-      "to": "Axle/Path.hpp",
+      "to": "Kite/Path.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3281,7 +3281,7 @@
       "file": "Engine/Scene/src/LocalShadowPersistence.hpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/LocalShadowSettings.hpp",
+      "to": "Kite/LocalShadowSettings.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3290,7 +3290,7 @@
       "file": "Engine/Scene/src/MaterialComponentCodec.cpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/MaterialCache.hpp",
+      "to": "Kite/MaterialCache.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3299,7 +3299,7 @@
       "file": "Engine/Scene/src/MaterialComponentCodec.cpp",
       "line": 5,
       "from_module": "Scene",
-      "to": "Axle/ShaderPropertyPersistence.hpp",
+      "to": "Kite/ShaderPropertyPersistence.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3308,7 +3308,7 @@
       "file": "Engine/Scene/src/MaterialGraphLayout.cpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/CustomShaderInterface.hpp",
+      "to": "Kite/CustomShaderInterface.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3317,7 +3317,7 @@
       "file": "Engine/Scene/src/MaterialGraphProgram.cpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/MaterialSurfaceShader.hpp",
+      "to": "Kite/MaterialSurfaceShader.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3326,7 +3326,7 @@
       "file": "Engine/Scene/src/MaterialGraphProgram.cpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/CustomShaderInterface.hpp",
+      "to": "Kite/CustomShaderInterface.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3335,7 +3335,7 @@
       "file": "Engine/Scene/src/MaterialGraphProgram.cpp",
       "line": 4,
       "from_module": "Scene",
-      "to": "Axle/MaterialBindingPlan.hpp",
+      "to": "Kite/MaterialBindingPlan.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3344,7 +3344,7 @@
       "file": "Engine/Scene/src/MaterialGraphProgram.cpp",
       "line": 5,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHISlangCompiler.hpp",
+      "to": "Kite/RHI/RHISlangCompiler.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -3353,7 +3353,7 @@
       "file": "Engine/Scene/src/MaterialTextureCache.cpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/ImageTextureCache.hpp",
+      "to": "Kite/ImageTextureCache.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3362,7 +3362,7 @@
       "file": "Engine/Scene/src/MaterialTextureCache.cpp",
       "line": 4,
       "from_module": "Scene",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3371,7 +3371,7 @@
       "file": "Engine/Scene/src/MeshResourceResolver.cpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/PrimitiveMesh.hpp",
+      "to": "Kite/PrimitiveMesh.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3380,7 +3380,7 @@
       "file": "Engine/Scene/src/MeshResourceResolver.cpp",
       "line": 7,
       "from_module": "Scene",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3389,7 +3389,7 @@
       "file": "Engine/Scene/src/MeshResourceResolver.cpp",
       "line": 8,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIDevice.hpp",
+      "to": "Kite/RHI/RHIDevice.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -3398,7 +3398,7 @@
       "file": "Engine/Scene/src/RenderService.cpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3407,7 +3407,7 @@
       "file": "Engine/Scene/src/RenderService.cpp",
       "line": 6,
       "from_module": "Scene",
-      "to": "Axle/ImageTextureCache.hpp",
+      "to": "Kite/ImageTextureCache.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3416,7 +3416,7 @@
       "file": "Engine/Scene/src/RenderWorker.cpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIDevice.hpp",
+      "to": "Kite/RHI/RHIDevice.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -3425,7 +3425,7 @@
       "file": "Engine/Scene/src/RenderWorkerCapture.cpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIBuffer.hpp",
+      "to": "Kite/RHI/RHIBuffer.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -3434,7 +3434,7 @@
       "file": "Engine/Scene/src/RenderWorkerCapture.cpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHICommandBuffer.hpp",
+      "to": "Kite/RHI/RHICommandBuffer.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -3443,7 +3443,7 @@
       "file": "Engine/Scene/src/RHIEnvironment.cpp",
       "line": 4,
       "from_module": "Scene",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3452,7 +3452,7 @@
       "file": "Engine/Scene/src/RHIEnvironment.cpp",
       "line": 5,
       "from_module": "Scene",
-      "to": "Axle/Path.hpp",
+      "to": "Kite/Path.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3461,7 +3461,7 @@
       "file": "Engine/Scene/src/RHIEnvironment.cpp",
       "line": 6,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIDevice.hpp",
+      "to": "Kite/RHI/RHIDevice.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -3470,7 +3470,7 @@
       "file": "Engine/Scene/src/RHIMeshRegistry.cpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/BuiltinMesh.hpp",
+      "to": "Kite/BuiltinMesh.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3479,7 +3479,7 @@
       "file": "Engine/Scene/src/RHIMeshRegistry.cpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIDevice.hpp",
+      "to": "Kite/RHI/RHIDevice.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -3488,7 +3488,7 @@
       "file": "Engine/Scene/src/RHIMeshRegistry.cpp",
       "line": 5,
       "from_module": "Scene",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3497,7 +3497,7 @@
       "file": "Engine/Scene/src/RHIMeshRegistry.cpp",
       "line": 6,
       "from_module": "Scene",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3506,7 +3506,7 @@
       "file": "Engine/Scene/src/RHIObjectPicker.cpp",
       "line": 5,
       "from_module": "Scene",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3515,7 +3515,7 @@
       "file": "Engine/Scene/src/RHIObjectPicker.cpp",
       "line": 6,
       "from_module": "Scene",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3524,7 +3524,7 @@
       "file": "Engine/Scene/src/RHIObjectPicker.cpp",
       "line": 7,
       "from_module": "Scene",
-      "to": "Axle/Path.hpp",
+      "to": "Kite/Path.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3533,7 +3533,7 @@
       "file": "Engine/Scene/src/RHIObjectPicker.cpp",
       "line": 8,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIBarrier.hpp",
+      "to": "Kite/RHI/RHIBarrier.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -3542,7 +3542,7 @@
       "file": "Engine/Scene/src/RHIObjectPicker.cpp",
       "line": 9,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIVertexLayout.hpp",
+      "to": "Kite/RHI/RHIVertexLayout.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -3551,7 +3551,7 @@
       "file": "Engine/Scene/src/RHISceneRenderer.cpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/Path.hpp",
+      "to": "Kite/Path.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3560,7 +3560,7 @@
       "file": "Engine/Scene/src/RHISceneRenderer.cpp",
       "line": 4,
       "from_module": "Scene",
-      "to": "Axle/RenderGraph.hpp",
+      "to": "Kite/RenderGraph.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3569,7 +3569,7 @@
       "file": "Engine/Scene/src/RHISceneRenderer.cpp",
       "line": 5,
       "from_module": "Scene",
-      "to": "Axle/SceneLighting.hpp",
+      "to": "Kite/SceneLighting.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3578,7 +3578,7 @@
       "file": "Engine/Scene/src/RHISceneRenderer.cpp",
       "line": 6,
       "from_module": "Scene",
-      "to": "Axle/RenderContracts.hpp",
+      "to": "Kite/RenderContracts.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3587,7 +3587,7 @@
       "file": "Engine/Scene/src/RHISceneRenderer.cpp",
       "line": 7,
       "from_module": "Scene",
-      "to": "Axle/RenderBackendPolicy.hpp",
+      "to": "Kite/RenderBackendPolicy.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3596,7 +3596,7 @@
       "file": "Engine/Scene/src/RHISceneRenderer.cpp",
       "line": 17,
       "from_module": "Scene",
-      "to": "Axle/MaterialCache.hpp",
+      "to": "Kite/MaterialCache.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3605,7 +3605,7 @@
       "file": "Engine/Scene/src/RHISceneRenderer.cpp",
       "line": 20,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIVertexLayout.hpp",
+      "to": "Kite/RHI/RHIVertexLayout.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -3614,7 +3614,7 @@
       "file": "Engine/Scene/src/RHISceneRenderer.cpp",
       "line": 21,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIMaterial.hpp",
+      "to": "Kite/RHI/RHIMaterial.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -3623,7 +3623,7 @@
       "file": "Engine/Scene/src/RHISceneRenderer.cpp",
       "line": 22,
       "from_module": "Scene",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3632,7 +3632,7 @@
       "file": "Engine/Scene/src/RHISceneRenderer.cpp",
       "line": 23,
       "from_module": "Scene",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3641,7 +3641,7 @@
       "file": "Engine/Scene/src/RHISceneRendererPasses.cpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/Path.hpp",
+      "to": "Kite/Path.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3650,7 +3650,7 @@
       "file": "Engine/Scene/src/RHISceneRendererPasses.cpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3659,7 +3659,7 @@
       "file": "Engine/Scene/src/RHISceneRendererPasses.cpp",
       "line": 4,
       "from_module": "Scene",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3668,7 +3668,7 @@
       "file": "Engine/Scene/src/RHISceneRendererPasses.cpp",
       "line": 5,
       "from_module": "Scene",
-      "to": "Axle/SceneLighting.hpp",
+      "to": "Kite/SceneLighting.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3677,7 +3677,7 @@
       "file": "Engine/Scene/src/RHISceneRendererPasses.cpp",
       "line": 6,
       "from_module": "Scene",
-      "to": "Axle/ShaderSurface.hpp",
+      "to": "Kite/ShaderSurface.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3686,7 +3686,7 @@
       "file": "Engine/Scene/src/RHIShadowDepthAtlas.cpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/ResolvedSurface.hpp",
+      "to": "Kite/ResolvedSurface.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3695,7 +3695,7 @@
       "file": "Engine/Scene/src/RHIShadowDepthAtlas.cpp",
       "line": 3,
       "from_module": "Scene",
-      "to": "Axle/RenderContracts.hpp",
+      "to": "Kite/RenderContracts.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3704,7 +3704,7 @@
       "file": "Engine/Scene/src/RHIShadowDepthAtlas.cpp",
       "line": 4,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIMaterial.hpp",
+      "to": "Kite/RHI/RHIMaterial.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -3713,7 +3713,7 @@
       "file": "Engine/Scene/src/RHIShadowDepthAtlas.cpp",
       "line": 5,
       "from_module": "Scene",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3722,7 +3722,7 @@
       "file": "Engine/Scene/src/Scene.cpp",
       "line": 10,
       "from_module": "Scene",
-      "to": "Axle/MaterialCache.hpp",
+      "to": "Kite/MaterialCache.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3731,7 +3731,7 @@
       "file": "Engine/Scene/src/Scene.cpp",
       "line": 15,
       "from_module": "Scene",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3740,7 +3740,7 @@
       "file": "Engine/Scene/src/SceneExtraction.cpp",
       "line": 5,
       "from_module": "Scene",
-      "to": "Axle/MaterialCache.hpp",
+      "to": "Kite/MaterialCache.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3749,7 +3749,7 @@
       "file": "Engine/Scene/src/SceneExtraction.cpp",
       "line": 10,
       "from_module": "Scene",
-      "to": "Axle/ImageTextureCache.hpp",
+      "to": "Kite/ImageTextureCache.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3758,7 +3758,7 @@
       "file": "Engine/Scene/src/SceneExtraction.cpp",
       "line": 11,
       "from_module": "Scene",
-      "to": "Axle/RHI/RHIMesh.hpp",
+      "to": "Kite/RHI/RHIMesh.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -3767,7 +3767,7 @@
       "file": "Engine/Scene/src/SceneRenderBridge.cpp",
       "line": 6,
       "from_module": "Scene",
-      "to": "Axle/RenderCommand.hpp",
+      "to": "Kite/RenderCommand.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3776,7 +3776,7 @@
       "file": "Engine/Scene/src/SceneRenderBridge.cpp",
       "line": 7,
       "from_module": "Scene",
-      "to": "Axle/VertexArray.hpp",
+      "to": "Kite/VertexArray.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3785,7 +3785,7 @@
       "file": "Engine/Scene/src/SceneRenderBridge.cpp",
       "line": 8,
       "from_module": "Scene",
-      "to": "Axle/Buffer.hpp",
+      "to": "Kite/Buffer.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3794,7 +3794,7 @@
       "file": "Engine/Scene/src/SceneRenderBridge.cpp",
       "line": 9,
       "from_module": "Scene",
-      "to": "Axle/SkinningPipeline.hpp",
+      "to": "Kite/SkinningPipeline.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3803,7 +3803,7 @@
       "file": "Engine/Scene/src/SceneRenderBridge.cpp",
       "line": 13,
       "from_module": "Scene",
-      "to": "Axle/MaterialCache.hpp",
+      "to": "Kite/MaterialCache.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3812,7 +3812,7 @@
       "file": "Engine/Scene/src/SceneRenderBridge.cpp",
       "line": 16,
       "from_module": "Scene",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3821,7 +3821,7 @@
       "file": "Engine/Scene/src/SceneRenderer.cpp",
       "line": 4,
       "from_module": "Scene",
-      "to": "Axle/RenderCommand.hpp",
+      "to": "Kite/RenderCommand.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3830,7 +3830,7 @@
       "file": "Engine/Scene/src/SceneRenderer.cpp",
       "line": 6,
       "from_module": "Scene",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3839,7 +3839,7 @@
       "file": "Engine/Scene/src/SceneRenderer.cpp",
       "line": 7,
       "from_module": "Scene",
-      "to": "Axle/Texture2D.hpp",
+      "to": "Kite/Texture2D.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3848,7 +3848,7 @@
       "file": "Engine/Scene/src/SceneRenderer.cpp",
       "line": 8,
       "from_module": "Scene",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3857,7 +3857,7 @@
       "file": "Engine/Scene/src/SceneRenderer.cpp",
       "line": 11,
       "from_module": "Scene",
-      "to": "Axle/SceneLighting.hpp",
+      "to": "Kite/SceneLighting.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3866,7 +3866,7 @@
       "file": "Engine/Scene/src/SceneRenderer.cpp",
       "line": 12,
       "from_module": "Scene",
-      "to": "Axle/BuiltinSceneShader.hpp",
+      "to": "Kite/BuiltinSceneShader.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3875,7 +3875,7 @@
       "file": "Engine/Scene/src/SceneSerializer.cpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/Path.hpp",
+      "to": "Kite/Path.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3884,7 +3884,7 @@
       "file": "Engine/Scene/src/SceneSerializer.cpp",
       "line": 6,
       "from_module": "Scene",
-      "to": "Axle/ShaderPropertyPersistence.hpp",
+      "to": "Kite/ShaderPropertyPersistence.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3893,7 +3893,7 @@
       "file": "Engine/Scene/src/SceneSerializer.cpp",
       "line": 13,
       "from_module": "Scene",
-      "to": "Axle/MaterialCache.hpp",
+      "to": "Kite/MaterialCache.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3902,7 +3902,7 @@
       "file": "Engine/Scene/src/SceneSerializer.cpp",
       "line": 15,
       "from_module": "Scene",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3911,7 +3911,7 @@
       "file": "Engine/Scene/src/SceneSerializer.cpp",
       "line": 16,
       "from_module": "Scene",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3920,7 +3920,7 @@
       "file": "Engine/Scene/src/ScriptCompiler.cpp",
       "line": 2,
       "from_module": "Scene",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3929,7 +3929,7 @@
       "file": "Engine/Scene/src/ScriptHotReloadManager.cpp",
       "line": 7,
       "from_module": "Scene",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -3938,358 +3938,358 @@
       "file": "Engine/Scene/src/ScriptHotReloadManager.cpp",
       "line": 12,
       "from_module": "Scene",
-      "to": "Axle/JobSystem.hpp",
+      "to": "Kite/JobSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/AssemblyEditorPanel.hpp",
+      "file": "Engine/UI/include/Kite/AssemblyEditorPanel.hpp",
       "line": 2,
       "from_module": "UI",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/AssemblyEditorPanel.hpp",
+      "file": "Engine/UI/include/Kite/AssemblyEditorPanel.hpp",
       "line": 3,
       "from_module": "UI",
-      "to": "Axle/AssemblySerializer.hpp",
+      "to": "Kite/AssemblySerializer.hpp",
       "to_module": "Scene",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/AssemblyEditorPanel.hpp",
+      "file": "Engine/UI/include/Kite/AssemblyEditorPanel.hpp",
       "line": 4,
       "from_module": "UI",
-      "to": "Axle/Framebuffer.hpp",
+      "to": "Kite/Framebuffer.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/AssemblyEditorPanel.hpp",
+      "file": "Engine/UI/include/Kite/AssemblyEditorPanel.hpp",
       "line": 5,
       "from_module": "UI",
-      "to": "Axle/Scene.hpp",
+      "to": "Kite/Scene.hpp",
       "to_module": "Scene",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/AssemblyEditorPanel.hpp",
+      "file": "Engine/UI/include/Kite/AssemblyEditorPanel.hpp",
       "line": 7,
       "from_module": "UI",
-      "to": "Axle/RenderService.hpp",
+      "to": "Kite/RenderService.hpp",
       "to_module": "Scene",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/AssetPreviewPanel.hpp",
+      "file": "Engine/UI/include/Kite/AssetPreviewPanel.hpp",
       "line": 2,
       "from_module": "UI",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/AssetPreviewPanel.hpp",
+      "file": "Engine/UI/include/Kite/AssetPreviewPanel.hpp",
       "line": 4,
       "from_module": "UI",
-      "to": "Axle/AssemblySerializer.hpp",
+      "to": "Kite/AssemblySerializer.hpp",
       "to_module": "Scene",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/AssetPreviewPanel.hpp",
+      "file": "Engine/UI/include/Kite/AssetPreviewPanel.hpp",
       "line": 5,
       "from_module": "UI",
-      "to": "Axle/SceneSerializer.hpp",
+      "to": "Kite/SceneSerializer.hpp",
       "to_module": "Scene",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/AssetPreviewPanel.hpp",
+      "file": "Engine/UI/include/Kite/AssetPreviewPanel.hpp",
       "line": 6,
       "from_module": "UI",
-      "to": "Axle/Framebuffer.hpp",
+      "to": "Kite/Framebuffer.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/AssetPreviewPanel.hpp",
+      "file": "Engine/UI/include/Kite/AssetPreviewPanel.hpp",
       "line": 7,
       "from_module": "UI",
-      "to": "Axle/Scene.hpp",
+      "to": "Kite/Scene.hpp",
       "to_module": "Scene",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/AssetPreviewPanel.hpp",
+      "file": "Engine/UI/include/Kite/AssetPreviewPanel.hpp",
       "line": 11,
       "from_module": "UI",
-      "to": "Axle/Components.hpp",
+      "to": "Kite/Components.hpp",
       "to_module": "Scene",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/AssetPreviewPanel.hpp",
+      "file": "Engine/UI/include/Kite/AssetPreviewPanel.hpp",
       "line": 12,
       "from_module": "UI",
-      "to": "Axle/RenderService.hpp",
+      "to": "Kite/RenderService.hpp",
       "to_module": "Scene",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/AssetThumbnailManager.hpp",
+      "file": "Engine/UI/include/Kite/AssetThumbnailManager.hpp",
       "line": 2,
       "from_module": "UI",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/AssetThumbnailManager.hpp",
+      "file": "Engine/UI/include/Kite/AssetThumbnailManager.hpp",
       "line": 5,
       "from_module": "UI",
-      "to": "Axle/Shader.hpp",
+      "to": "Kite/Shader.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/AssetThumbnailManager.hpp",
+      "file": "Engine/UI/include/Kite/AssetThumbnailManager.hpp",
       "line": 6,
       "from_module": "UI",
-      "to": "Axle/Texture2D.hpp",
+      "to": "Kite/Texture2D.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/AssetThumbnailManager.hpp",
+      "file": "Engine/UI/include/Kite/AssetThumbnailManager.hpp",
       "line": 7,
       "from_module": "UI",
-      "to": "Axle/VertexArray.hpp",
+      "to": "Kite/VertexArray.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/ConsolePanel.hpp",
+      "file": "Engine/UI/include/Kite/ConsolePanel.hpp",
       "line": 2,
       "from_module": "UI",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/ContentBrowserPanel.hpp",
+      "file": "Engine/UI/include/Kite/ContentBrowserPanel.hpp",
       "line": 2,
       "from_module": "UI",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/DebugPanel.hpp",
+      "file": "Engine/UI/include/Kite/DebugPanel.hpp",
       "line": 2,
       "from_module": "UI",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/HLSLStudioPanel.hpp",
+      "file": "Engine/UI/include/Kite/HLSLStudioPanel.hpp",
       "line": 2,
       "from_module": "UI",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/HLSLStudioPanel.hpp",
+      "file": "Engine/UI/include/Kite/HLSLStudioPanel.hpp",
       "line": 3,
       "from_module": "UI",
-      "to": "Axle/RHI/RHIShader.hpp",
+      "to": "Kite/RHI/RHIShader.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/ImGuiLayer.hpp",
+      "file": "Engine/UI/include/Kite/ImGuiLayer.hpp",
       "line": 2,
       "from_module": "UI",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/ImGuiLayer.hpp",
+      "file": "Engine/UI/include/Kite/ImGuiLayer.hpp",
       "line": 6,
       "from_module": "UI",
-      "to": "Axle/RHI/RHIResource.hpp",
+      "to": "Kite/RHI/RHIResource.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/RHIViewportDescriptor.hpp",
+      "file": "Engine/UI/include/Kite/RHIViewportDescriptor.hpp",
       "line": 2,
       "from_module": "UI",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/RHIViewportDescriptor.hpp",
+      "file": "Engine/UI/include/Kite/RHIViewportDescriptor.hpp",
       "line": 3,
       "from_module": "UI",
-      "to": "Axle/RHI/RHITexture.hpp",
+      "to": "Kite/RHI/RHITexture.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/RHIViewportDescriptor.hpp",
+      "file": "Engine/UI/include/Kite/RHIViewportDescriptor.hpp",
       "line": 4,
       "from_module": "UI",
-      "to": "Axle/RHI/RHIViewTargets.hpp",
+      "to": "Kite/RHI/RHIViewTargets.hpp",
       "to_module": "RHI",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/RHIViewportDescriptor.hpp",
+      "file": "Engine/UI/include/Kite/RHIViewportDescriptor.hpp",
       "line": 5,
       "from_module": "UI",
-      "to": "Axle/SceneRenderSettings.hpp",
+      "to": "Kite/SceneRenderSettings.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/SceneHierarchyPanel.hpp",
+      "file": "Engine/UI/include/Kite/SceneHierarchyPanel.hpp",
       "line": 2,
       "from_module": "UI",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/SceneHierarchyPanel.hpp",
+      "file": "Engine/UI/include/Kite/SceneHierarchyPanel.hpp",
       "line": 4,
       "from_module": "UI",
-      "to": "Axle/Scene.hpp",
+      "to": "Kite/Scene.hpp",
       "to_module": "Scene",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/SceneHierarchyPanel.hpp",
+      "file": "Engine/UI/include/Kite/SceneHierarchyPanel.hpp",
       "line": 6,
       "from_module": "UI",
-      "to": "Axle/Components.hpp",
+      "to": "Kite/Components.hpp",
       "to_module": "Scene",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/UICanvasDesignerPanel.hpp",
+      "file": "Engine/UI/include/Kite/UICanvasDesignerPanel.hpp",
       "line": 2,
       "from_module": "UI",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/UIPalettePanel.hpp",
+      "file": "Engine/UI/include/Kite/UIPalettePanel.hpp",
       "line": 2,
       "from_module": "UI",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/UIPalettePanel.hpp",
+      "file": "Engine/UI/include/Kite/UIPalettePanel.hpp",
       "line": 3,
       "from_module": "UI",
-      "to": "Axle/Scene.hpp",
+      "to": "Kite/Scene.hpp",
       "to_module": "Scene",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/UIVectorIcons.hpp",
+      "file": "Engine/UI/include/Kite/UIVectorIcons.hpp",
       "line": 4,
       "from_module": "UI",
-      "to": "Axle/Components.hpp",
+      "to": "Kite/Components.hpp",
       "to_module": "Scene",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/VFXEditorPanel.hpp",
+      "file": "Engine/UI/include/Kite/VFXEditorPanel.hpp",
       "line": 2,
       "from_module": "UI",
-      "to": "Axle/Types.hpp",
+      "to": "Kite/Types.hpp",
       "to_module": "Core",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/VFXEditorPanel.hpp",
+      "file": "Engine/UI/include/Kite/VFXEditorPanel.hpp",
       "line": 9,
       "from_module": "UI",
-      "to": "Axle/Framebuffer.hpp",
+      "to": "Kite/Framebuffer.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/VFXEditorPanel.hpp",
+      "file": "Engine/UI/include/Kite/VFXEditorPanel.hpp",
       "line": 12,
       "from_module": "UI",
-      "to": "Axle/PerspectiveCamera.hpp",
+      "to": "Kite/PerspectiveCamera.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/VFXEditorPanel.hpp",
+      "file": "Engine/UI/include/Kite/VFXEditorPanel.hpp",
       "line": 13,
       "from_module": "UI",
-      "to": "Axle/Components.hpp",
+      "to": "Kite/Components.hpp",
       "to_module": "Scene",
       "allowance": null
     },
     {
       "kind": "SourceInclude",
-      "file": "Engine/UI/include/Axle/VFXEditorPanel.hpp",
+      "file": "Engine/UI/include/Kite/VFXEditorPanel.hpp",
       "line": 14,
       "from_module": "UI",
-      "to": "Axle/RenderService.hpp",
+      "to": "Kite/RenderService.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -4298,7 +4298,7 @@
       "file": "Engine/UI/src/AssemblyEditorPanel.cpp",
       "line": 3,
       "from_module": "UI",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -4307,7 +4307,7 @@
       "file": "Engine/UI/src/AssemblyEditorPanel.cpp",
       "line": 5,
       "from_module": "UI",
-      "to": "Axle/SceneRenderBridge.hpp",
+      "to": "Kite/SceneRenderBridge.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -4316,7 +4316,7 @@
       "file": "Engine/UI/src/AssemblyEditorPanel.cpp",
       "line": 6,
       "from_module": "UI",
-      "to": "Axle/MeshResourceResolver.hpp",
+      "to": "Kite/MeshResourceResolver.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -4325,7 +4325,7 @@
       "file": "Engine/UI/src/AssemblyEditorPanel.cpp",
       "line": 7,
       "from_module": "UI",
-      "to": "Axle/SceneExtraction.hpp",
+      "to": "Kite/SceneExtraction.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -4334,7 +4334,7 @@
       "file": "Engine/UI/src/AssemblyEditorPanel.cpp",
       "line": 8,
       "from_module": "UI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -4343,7 +4343,7 @@
       "file": "Engine/UI/src/AssemblyEditorPanel.cpp",
       "line": 9,
       "from_module": "UI",
-      "to": "Axle/Path.hpp",
+      "to": "Kite/Path.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -4352,7 +4352,7 @@
       "file": "Engine/UI/src/AssemblyEditorPanel.cpp",
       "line": 11,
       "from_module": "UI",
-      "to": "Axle/RHI/RHIDevice.hpp",
+      "to": "Kite/RHI/RHIDevice.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -4361,7 +4361,7 @@
       "file": "Engine/UI/src/AssetInspector.cpp",
       "line": 4,
       "from_module": "UI",
-      "to": "Axle/Components.hpp",
+      "to": "Kite/Components.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -4370,7 +4370,7 @@
       "file": "Engine/UI/src/AssetInspector.cpp",
       "line": 6,
       "from_module": "UI",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -4379,7 +4379,7 @@
       "file": "Engine/UI/src/AssetInspector.cpp",
       "line": 7,
       "from_module": "UI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -4388,7 +4388,7 @@
       "file": "Engine/UI/src/AssetInspector.cpp",
       "line": 8,
       "from_module": "UI",
-      "to": "Axle/Texture2D.hpp",
+      "to": "Kite/Texture2D.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -4397,7 +4397,7 @@
       "file": "Engine/UI/src/AssetInspector.cpp",
       "line": 11,
       "from_module": "UI",
-      "to": "Axle/MaterialCache.hpp",
+      "to": "Kite/MaterialCache.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -4406,7 +4406,7 @@
       "file": "Engine/UI/src/AssetInspector.cpp",
       "line": 16,
       "from_module": "UI",
-      "to": "Axle/RHI/RHITexture.hpp",
+      "to": "Kite/RHI/RHITexture.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -4415,7 +4415,7 @@
       "file": "Engine/UI/src/AssetInspector.cpp",
       "line": 17,
       "from_module": "UI",
-      "to": "Axle/RHI/RHIDevice.hpp",
+      "to": "Kite/RHI/RHIDevice.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -4424,7 +4424,7 @@
       "file": "Engine/UI/src/AssetInspector.cpp",
       "line": 19,
       "from_module": "UI",
-      "to": "Axle/ShaderPropertyReflection.hpp",
+      "to": "Kite/ShaderPropertyReflection.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -4433,7 +4433,7 @@
       "file": "Engine/UI/src/AssetInspector.cpp",
       "line": 22,
       "from_module": "UI",
-      "to": "Axle/ImageTextureCache.hpp",
+      "to": "Kite/ImageTextureCache.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -4442,7 +4442,7 @@
       "file": "Engine/UI/src/AssetPreviewPanel.cpp",
       "line": 1,
       "from_module": "UI",
-      "to": "Axle/Path.hpp",
+      "to": "Kite/Path.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -4451,7 +4451,7 @@
       "file": "Engine/UI/src/AssetPreviewPanel.cpp",
       "line": 12,
       "from_module": "UI",
-      "to": "Axle/RenderService.hpp",
+      "to": "Kite/RenderService.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -4460,7 +4460,7 @@
       "file": "Engine/UI/src/AssetPreviewPanel.cpp",
       "line": 13,
       "from_module": "UI",
-      "to": "Axle/RHIMeshRegistry.hpp",
+      "to": "Kite/RHIMeshRegistry.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -4469,7 +4469,7 @@
       "file": "Engine/UI/src/AssetPreviewPanel.cpp",
       "line": 14,
       "from_module": "UI",
-      "to": "Axle/RHI/RHIMaterial.hpp",
+      "to": "Kite/RHI/RHIMaterial.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -4478,7 +4478,7 @@
       "file": "Engine/UI/src/AssetPreviewPanel.cpp",
       "line": 15,
       "from_module": "UI",
-      "to": "Axle/RHI/RHIDevice.hpp",
+      "to": "Kite/RHI/RHIDevice.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -4487,7 +4487,7 @@
       "file": "Engine/UI/src/AssetPreviewPanel.cpp",
       "line": 16,
       "from_module": "UI",
-      "to": "Axle/RHI/RHITexture.hpp",
+      "to": "Kite/RHI/RHITexture.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -4496,7 +4496,7 @@
       "file": "Engine/UI/src/AssetPreviewPanel.cpp",
       "line": 17,
       "from_module": "UI",
-      "to": "Axle/Texture2D.hpp",
+      "to": "Kite/Texture2D.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -4505,7 +4505,7 @@
       "file": "Engine/UI/src/AssetPreviewPanel.cpp",
       "line": 20,
       "from_module": "UI",
-      "to": "Axle/ImageTextureCache.hpp",
+      "to": "Kite/ImageTextureCache.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -4514,7 +4514,7 @@
       "file": "Engine/UI/src/AssetPreviewPanel.cpp",
       "line": 23,
       "from_module": "UI",
-      "to": "Axle/RenderCommand.hpp",
+      "to": "Kite/RenderCommand.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -4523,7 +4523,7 @@
       "file": "Engine/UI/src/AssetPreviewPanel.cpp",
       "line": 25,
       "from_module": "UI",
-      "to": "Axle/Components.hpp",
+      "to": "Kite/Components.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -4532,7 +4532,7 @@
       "file": "Engine/UI/src/AssetPreviewPanel.cpp",
       "line": 27,
       "from_module": "UI",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -4541,7 +4541,7 @@
       "file": "Engine/UI/src/AssetPreviewPanel.cpp",
       "line": 29,
       "from_module": "UI",
-      "to": "Axle/SceneRenderBridge.hpp",
+      "to": "Kite/SceneRenderBridge.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -4550,7 +4550,7 @@
       "file": "Engine/UI/src/AssetPreviewPanel.cpp",
       "line": 30,
       "from_module": "UI",
-      "to": "Axle/PrimitiveMesh.hpp",
+      "to": "Kite/PrimitiveMesh.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -4559,7 +4559,7 @@
       "file": "Engine/UI/src/AssetPreviewPanel.cpp",
       "line": 31,
       "from_module": "UI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -4568,7 +4568,7 @@
       "file": "Engine/UI/src/AssetThumbnailManager.cpp",
       "line": 1,
       "from_module": "UI",
-      "to": "Axle/Path.hpp",
+      "to": "Kite/Path.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -4577,7 +4577,7 @@
       "file": "Engine/UI/src/AssetThumbnailManager.cpp",
       "line": 2,
       "from_module": "UI",
-      "to": "Axle/SceneExtraction.hpp",
+      "to": "Kite/SceneExtraction.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -4586,7 +4586,7 @@
       "file": "Engine/UI/src/AssetThumbnailManager.cpp",
       "line": 8,
       "from_module": "UI",
-      "to": "Axle/RHI/RHITexture.hpp",
+      "to": "Kite/RHI/RHITexture.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -4595,7 +4595,7 @@
       "file": "Engine/UI/src/AssetThumbnailManager.cpp",
       "line": 9,
       "from_module": "UI",
-      "to": "Axle/RHI/RHIDevice.hpp",
+      "to": "Kite/RHI/RHIDevice.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -4604,7 +4604,7 @@
       "file": "Engine/UI/src/AssetThumbnailManager.cpp",
       "line": 10,
       "from_module": "UI",
-      "to": "Axle/RHI/RHIMesh.hpp",
+      "to": "Kite/RHI/RHIMesh.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -4613,7 +4613,7 @@
       "file": "Engine/UI/src/AssetThumbnailManager.cpp",
       "line": 11,
       "from_module": "UI",
-      "to": "Axle/RHIMeshRegistry.hpp",
+      "to": "Kite/RHIMeshRegistry.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -4622,7 +4622,7 @@
       "file": "Engine/UI/src/AssetThumbnailManager.cpp",
       "line": 12,
       "from_module": "UI",
-      "to": "Axle/RenderService.hpp",
+      "to": "Kite/RenderService.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -4631,7 +4631,7 @@
       "file": "Engine/UI/src/AssetThumbnailManager.cpp",
       "line": 13,
       "from_module": "UI",
-      "to": "Axle/RenderWorld.hpp",
+      "to": "Kite/RenderWorld.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -4640,7 +4640,7 @@
       "file": "Engine/UI/src/AssetThumbnailManager.cpp",
       "line": 14,
       "from_module": "UI",
-      "to": "Axle/ViewRequest.hpp",
+      "to": "Kite/ViewRequest.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -4649,7 +4649,7 @@
       "file": "Engine/UI/src/AssetThumbnailManager.cpp",
       "line": 15,
       "from_module": "UI",
-      "to": "Axle/Framebuffer.hpp",
+      "to": "Kite/Framebuffer.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -4658,7 +4658,7 @@
       "file": "Engine/UI/src/AssetThumbnailManager.cpp",
       "line": 18,
       "from_module": "UI",
-      "to": "Axle/ImageTextureCache.hpp",
+      "to": "Kite/ImageTextureCache.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -4667,7 +4667,7 @@
       "file": "Engine/UI/src/AssetThumbnailManager.cpp",
       "line": 19,
       "from_module": "UI",
-      "to": "Axle/RenderCommand.hpp",
+      "to": "Kite/RenderCommand.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -4676,7 +4676,7 @@
       "file": "Engine/UI/src/AssetThumbnailManager.cpp",
       "line": 21,
       "from_module": "UI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -4685,7 +4685,7 @@
       "file": "Engine/UI/src/AssetThumbnailManager.cpp",
       "line": 22,
       "from_module": "UI",
-      "to": "Axle/PrimitiveMesh.hpp",
+      "to": "Kite/PrimitiveMesh.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -4694,7 +4694,7 @@
       "file": "Engine/UI/src/AssetThumbnailManager.cpp",
       "line": 23,
       "from_module": "UI",
-      "to": "Axle/AssemblySerializer.hpp",
+      "to": "Kite/AssemblySerializer.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -4703,7 +4703,7 @@
       "file": "Engine/UI/src/AssetThumbnailManager.cpp",
       "line": 25,
       "from_module": "UI",
-      "to": "Axle/SceneRenderBridge.hpp",
+      "to": "Kite/SceneRenderBridge.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -4712,7 +4712,7 @@
       "file": "Engine/UI/src/AssetThumbnailManager.cpp",
       "line": 26,
       "from_module": "UI",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -4721,7 +4721,7 @@
       "file": "Engine/UI/src/ConsolePanel.cpp",
       "line": 2,
       "from_module": "UI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -4730,7 +4730,7 @@
       "file": "Engine/UI/src/ContentBrowserPanel.cpp",
       "line": 1,
       "from_module": "UI",
-      "to": "Axle/Path.hpp",
+      "to": "Kite/Path.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -4739,7 +4739,7 @@
       "file": "Engine/UI/src/ContentBrowserPanel.cpp",
       "line": 14,
       "from_module": "UI",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -4748,7 +4748,7 @@
       "file": "Engine/UI/src/ContentBrowserPanel.cpp",
       "line": 15,
       "from_module": "UI",
-      "to": "Axle/AssemblySerializer.hpp",
+      "to": "Kite/AssemblySerializer.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -4757,7 +4757,7 @@
       "file": "Engine/UI/src/ContentBrowserPanel.cpp",
       "line": 21,
       "from_module": "UI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -4766,7 +4766,7 @@
       "file": "Engine/UI/src/CustomShaderPicker.cpp",
       "line": 2,
       "from_module": "UI",
-      "to": "Axle/Components.hpp",
+      "to": "Kite/Components.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -4775,7 +4775,7 @@
       "file": "Engine/UI/src/CustomShaderPicker.cpp",
       "line": 3,
       "from_module": "UI",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -4784,7 +4784,7 @@
       "file": "Engine/UI/src/CustomShaderPicker.cpp",
       "line": 5,
       "from_module": "UI",
-      "to": "Axle/ShaderPropertyReflection.hpp",
+      "to": "Kite/ShaderPropertyReflection.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -4793,7 +4793,7 @@
       "file": "Engine/UI/src/CustomShaderPicker.cpp",
       "line": 6,
       "from_module": "UI",
-      "to": "Axle/ShaderDragDropDecoder.hpp",
+      "to": "Kite/ShaderDragDropDecoder.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -4802,7 +4802,7 @@
       "file": "Engine/UI/src/EntityInspector.cpp",
       "line": 3,
       "from_module": "UI",
-      "to": "Axle/Components.hpp",
+      "to": "Kite/Components.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -4811,7 +4811,7 @@
       "file": "Engine/UI/src/EntityInspector.cpp",
       "line": 4,
       "from_module": "UI",
-      "to": "Axle/ScriptableEntity.hpp",
+      "to": "Kite/ScriptableEntity.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -4820,7 +4820,7 @@
       "file": "Engine/UI/src/EntityInspector.cpp",
       "line": 5,
       "from_module": "UI",
-      "to": "Axle/ScriptRegistry.hpp",
+      "to": "Kite/ScriptRegistry.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -4829,7 +4829,7 @@
       "file": "Engine/UI/src/EntityInspector.cpp",
       "line": 6,
       "from_module": "UI",
-      "to": "Axle/PrimitiveMesh.hpp",
+      "to": "Kite/PrimitiveMesh.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -4838,7 +4838,7 @@
       "file": "Engine/UI/src/EntityInspector.cpp",
       "line": 8,
       "from_module": "UI",
-      "to": "Axle/AssemblySerializer.hpp",
+      "to": "Kite/AssemblySerializer.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -4847,7 +4847,7 @@
       "file": "Engine/UI/src/EntityInspector.cpp",
       "line": 9,
       "from_module": "UI",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -4856,7 +4856,7 @@
       "file": "Engine/UI/src/EntityInspector.cpp",
       "line": 10,
       "from_module": "UI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -4865,7 +4865,7 @@
       "file": "Engine/UI/src/EntityInspector.cpp",
       "line": 11,
       "from_module": "UI",
-      "to": "Axle/Texture2D.hpp",
+      "to": "Kite/Texture2D.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -4874,7 +4874,7 @@
       "file": "Engine/UI/src/EntityInspector.cpp",
       "line": 14,
       "from_module": "UI",
-      "to": "Axle/MaterialCache.hpp",
+      "to": "Kite/MaterialCache.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -4883,7 +4883,7 @@
       "file": "Engine/UI/src/EntityInspector.cpp",
       "line": 15,
       "from_module": "UI",
-      "to": "Axle/SceneRenderBridge.hpp",
+      "to": "Kite/SceneRenderBridge.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -4892,7 +4892,7 @@
       "file": "Engine/UI/src/EntityInspector.cpp",
       "line": 23,
       "from_module": "UI",
-      "to": "Axle/CharacterVFX.hpp",
+      "to": "Kite/CharacterVFX.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -4901,7 +4901,7 @@
       "file": "Engine/UI/src/EntityInspector.cpp",
       "line": 26,
       "from_module": "UI",
-      "to": "Axle/ShaderPropertyReflection.hpp",
+      "to": "Kite/ShaderPropertyReflection.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -4910,7 +4910,7 @@
       "file": "Engine/UI/src/HLSLStudioPanel.cpp",
       "line": 2,
       "from_module": "UI",
-      "to": "Axle/RHI/RHIShader.hpp",
+      "to": "Kite/RHI/RHIShader.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -4919,7 +4919,7 @@
       "file": "Engine/UI/src/HLSLStudioPanel.cpp",
       "line": 3,
       "from_module": "UI",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -4928,7 +4928,7 @@
       "file": "Engine/UI/src/HLSLStudioPanel.cpp",
       "line": 4,
       "from_module": "UI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -4937,7 +4937,7 @@
       "file": "Engine/UI/src/HLSLStudioPanel.cpp",
       "line": 5,
       "from_module": "UI",
-      "to": "Axle/CustomShaderInterface.hpp",
+      "to": "Kite/CustomShaderInterface.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -4946,7 +4946,7 @@
       "file": "Engine/UI/src/HLSLStudioPanel.cpp",
       "line": 7,
       "from_module": "UI",
-      "to": "Axle/Path.hpp",
+      "to": "Kite/Path.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -4955,7 +4955,7 @@
       "file": "Engine/UI/src/ImGuiLayer.cpp",
       "line": 2,
       "from_module": "UI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -4964,7 +4964,7 @@
       "file": "Engine/UI/src/ImGuiLayer.cpp",
       "line": 3,
       "from_module": "UI",
-      "to": "Axle/RHI/RHIDevice.hpp",
+      "to": "Kite/RHI/RHIDevice.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -4973,7 +4973,7 @@
       "file": "Engine/UI/src/ImGuiLayer.cpp",
       "line": 4,
       "from_module": "UI",
-      "to": "Axle/RHI/RHIFaultInjection.hpp",
+      "to": "Kite/RHI/RHIFaultInjection.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -4982,7 +4982,7 @@
       "file": "Engine/UI/src/ImGuiLayer.cpp",
       "line": 5,
       "from_module": "UI",
-      "to": "Axle/RHI/RHITexture.hpp",
+      "to": "Kite/RHI/RHITexture.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -4991,7 +4991,7 @@
       "file": "Engine/UI/src/ImGuiLayer.cpp",
       "line": 6,
       "from_module": "UI",
-      "to": "Axle/RHI/RHIPresentationContext.hpp",
+      "to": "Kite/RHI/RHIPresentationContext.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -5000,7 +5000,7 @@
       "file": "Engine/UI/src/ImGuiLayer.cpp",
       "line": 8,
       "from_module": "UI",
-      "to": "Axle/ImageTextureCache.hpp",
+      "to": "Kite/ImageTextureCache.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -5009,7 +5009,7 @@
       "file": "Engine/UI/src/ImGuiLayer.cpp",
       "line": 45,
       "from_module": "UI",
-      "to": "Axle/RHI/RHIDevice.hpp",
+      "to": "Kite/RHI/RHIDevice.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -5018,7 +5018,7 @@
       "file": "Engine/UI/src/ImGuiLayer.cpp",
       "line": 46,
       "from_module": "UI",
-      "to": "Axle/RHI/RHICommandBuffer.hpp",
+      "to": "Kite/RHI/RHICommandBuffer.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -5027,7 +5027,7 @@
       "file": "Engine/UI/src/MaterialInspectorControls.cpp",
       "line": 2,
       "from_module": "UI",
-      "to": "Axle/Components.hpp",
+      "to": "Kite/Components.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -5036,7 +5036,7 @@
       "file": "Engine/UI/src/MaterialInspectorControls.cpp",
       "line": 4,
       "from_module": "UI",
-      "to": "Axle/MaterialCache.hpp",
+      "to": "Kite/MaterialCache.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -5045,7 +5045,7 @@
       "file": "Engine/UI/src/MaterialInspectorControls.cpp",
       "line": 7,
       "from_module": "UI",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -5054,7 +5054,7 @@
       "file": "Engine/UI/src/MaterialInspectorControls.cpp",
       "line": 9,
       "from_module": "UI",
-      "to": "Axle/ShaderDragDropDecoder.hpp",
+      "to": "Kite/ShaderDragDropDecoder.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -5063,7 +5063,7 @@
       "file": "Engine/UI/src/RHIViewportDescriptor.cpp",
       "line": 2,
       "from_module": "UI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -5072,7 +5072,7 @@
       "file": "Engine/UI/src/RHIViewportDescriptor.cpp",
       "line": 3,
       "from_module": "UI",
-      "to": "Axle/RHI/RHIFaultInjection.hpp",
+      "to": "Kite/RHI/RHIFaultInjection.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -5081,7 +5081,7 @@
       "file": "Engine/UI/src/SceneHierarchyPanel.cpp",
       "line": 2,
       "from_module": "UI",
-      "to": "Axle/MeshResourceResolver.hpp",
+      "to": "Kite/MeshResourceResolver.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -5090,7 +5090,7 @@
       "file": "Engine/UI/src/SceneHierarchyPanel.cpp",
       "line": 5,
       "from_module": "UI",
-      "to": "Axle/Components.hpp",
+      "to": "Kite/Components.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -5099,7 +5099,7 @@
       "file": "Engine/UI/src/SceneHierarchyPanel.cpp",
       "line": 6,
       "from_module": "UI",
-      "to": "Axle/ScriptableEntity.hpp",
+      "to": "Kite/ScriptableEntity.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -5108,7 +5108,7 @@
       "file": "Engine/UI/src/SceneHierarchyPanel.cpp",
       "line": 7,
       "from_module": "UI",
-      "to": "Axle/ScriptRegistry.hpp",
+      "to": "Kite/ScriptRegistry.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -5117,7 +5117,7 @@
       "file": "Engine/UI/src/SceneHierarchyPanel.cpp",
       "line": 8,
       "from_module": "UI",
-      "to": "Axle/PrimitiveMesh.hpp",
+      "to": "Kite/PrimitiveMesh.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -5126,7 +5126,7 @@
       "file": "Engine/UI/src/SceneHierarchyPanel.cpp",
       "line": 10,
       "from_module": "UI",
-      "to": "Axle/SceneRenderBridge.hpp",
+      "to": "Kite/SceneRenderBridge.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -5135,7 +5135,7 @@
       "file": "Engine/UI/src/SceneHierarchyPanel.cpp",
       "line": 11,
       "from_module": "UI",
-      "to": "Axle/AssemblySerializer.hpp",
+      "to": "Kite/AssemblySerializer.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -5144,7 +5144,7 @@
       "file": "Engine/UI/src/SceneHierarchyPanel.cpp",
       "line": 12,
       "from_module": "UI",
-      "to": "Axle/SceneSerializer.hpp",
+      "to": "Kite/SceneSerializer.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -5153,7 +5153,7 @@
       "file": "Engine/UI/src/SceneHierarchyPanel.cpp",
       "line": 13,
       "from_module": "UI",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -5162,7 +5162,7 @@
       "file": "Engine/UI/src/SceneHierarchyPanel.cpp",
       "line": 14,
       "from_module": "UI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -5171,7 +5171,7 @@
       "file": "Engine/UI/src/SceneHierarchyPanel.cpp",
       "line": 15,
       "from_module": "UI",
-      "to": "Axle/Texture2D.hpp",
+      "to": "Kite/Texture2D.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -5180,7 +5180,7 @@
       "file": "Engine/UI/src/SceneHierarchyPanel.cpp",
       "line": 33,
       "from_module": "UI",
-      "to": "Axle/VertexArray.hpp",
+      "to": "Kite/VertexArray.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -5189,7 +5189,7 @@
       "file": "Engine/UI/src/SceneHierarchyPanel.cpp",
       "line": 34,
       "from_module": "UI",
-      "to": "Axle/RHIMeshRegistry.hpp",
+      "to": "Kite/RHIMeshRegistry.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -5198,7 +5198,7 @@
       "file": "Engine/UI/src/UICanvasDesignerPanel.cpp",
       "line": 4,
       "from_module": "UI",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -5207,7 +5207,7 @@
       "file": "Engine/UI/src/UICanvasDesignerPanel.cpp",
       "line": 5,
       "from_module": "UI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -5216,7 +5216,7 @@
       "file": "Engine/UI/src/UICanvasDesignerPanel.cpp",
       "line": 6,
       "from_module": "UI",
-      "to": "Axle/Path.hpp",
+      "to": "Kite/Path.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -5225,7 +5225,7 @@
       "file": "Engine/UI/src/UIPalettePanel.cpp",
       "line": 3,
       "from_module": "UI",
-      "to": "Axle/Components.hpp",
+      "to": "Kite/Components.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -5234,7 +5234,7 @@
       "file": "Engine/UI/src/UIPalettePanel.cpp",
       "line": 4,
       "from_module": "UI",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -5243,7 +5243,7 @@
       "file": "Engine/UI/src/VFXEditorPanel.cpp",
       "line": 1,
       "from_module": "UI",
-      "to": "Axle/Path.hpp",
+      "to": "Kite/Path.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -5252,7 +5252,7 @@
       "file": "Engine/UI/src/VFXEditorPanel.cpp",
       "line": 4,
       "from_module": "UI",
-      "to": "Axle/Components.hpp",
+      "to": "Kite/Components.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -5261,7 +5261,7 @@
       "file": "Engine/UI/src/VFXEditorPanel.cpp",
       "line": 6,
       "from_module": "UI",
-      "to": "Axle/RenderService.hpp",
+      "to": "Kite/RenderService.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -5270,7 +5270,7 @@
       "file": "Engine/UI/src/VFXEditorPanel.cpp",
       "line": 7,
       "from_module": "UI",
-      "to": "Axle/RenderCommand.hpp",
+      "to": "Kite/RenderCommand.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -5279,7 +5279,7 @@
       "file": "Engine/UI/src/VFXEditorPanel.cpp",
       "line": 9,
       "from_module": "UI",
-      "to": "Axle/Shader.hpp",
+      "to": "Kite/Shader.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -5288,7 +5288,7 @@
       "file": "Engine/UI/src/VFXEditorPanel.cpp",
       "line": 10,
       "from_module": "UI",
-      "to": "Axle/Texture2D.hpp",
+      "to": "Kite/Texture2D.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -5297,7 +5297,7 @@
       "file": "Engine/UI/src/VFXEditorPanel.cpp",
       "line": 11,
       "from_module": "UI",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -5306,7 +5306,7 @@
       "file": "Engine/UI/src/VFXEditorPanel.cpp",
       "line": 12,
       "from_module": "UI",
-      "to": "Axle/Scene.hpp",
+      "to": "Kite/Scene.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -5315,7 +5315,7 @@
       "file": "Engine/UI/src/VFXEditorPanel.cpp",
       "line": 13,
       "from_module": "UI",
-      "to": "Axle/RHI/RHIDevice.hpp",
+      "to": "Kite/RHI/RHIDevice.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -5324,7 +5324,7 @@
       "file": "Engine/UI/src/VFXEditorPanel.cpp",
       "line": 16,
       "from_module": "UI",
-      "to": "Axle/ShaderDragDropDecoder.hpp",
+      "to": "Kite/ShaderDragDropDecoder.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -5333,7 +5333,7 @@
       "file": "Engine/UI/src/VulkanWindowBridge.hpp",
       "line": 5,
       "from_module": "UI",
-      "to": "Axle/RHI/RHIFaultInjection.hpp",
+      "to": "Kite/RHI/RHIFaultInjection.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -5342,7 +5342,7 @@
       "file": "Runtime/src/Main.cpp",
       "line": 3,
       "from_module": "Runtime",
-      "to": "Axle/ImageTextureCache.hpp",
+      "to": "Kite/ImageTextureCache.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -5351,7 +5351,7 @@
       "file": "Runtime/src/Main.cpp",
       "line": 4,
       "from_module": "Runtime",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -5360,7 +5360,7 @@
       "file": "Runtime/src/Main.cpp",
       "line": 5,
       "from_module": "Runtime",
-      "to": "Axle/JobSystem.hpp",
+      "to": "Kite/JobSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -5369,7 +5369,7 @@
       "file": "Runtime/src/Main.cpp",
       "line": 6,
       "from_module": "Runtime",
-      "to": "Axle/RenderCommand.hpp",
+      "to": "Kite/RenderCommand.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -5378,7 +5378,7 @@
       "file": "Runtime/src/Main.cpp",
       "line": 8,
       "from_module": "Runtime",
-      "to": "Axle/RHI/RHISwitcher.hpp",
+      "to": "Kite/RHI/RHISwitcher.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -5387,7 +5387,7 @@
       "file": "Runtime/src/Main.cpp",
       "line": 9,
       "from_module": "Runtime",
-      "to": "Axle/RHI/RHIPresentationContext.hpp",
+      "to": "Kite/RHI/RHIPresentationContext.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -5396,7 +5396,7 @@
       "file": "Runtime/src/Main.cpp",
       "line": 10,
       "from_module": "Runtime",
-      "to": "Axle/RenderService.hpp",
+      "to": "Kite/RenderService.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -5405,7 +5405,7 @@
       "file": "Runtime/src/Main.cpp",
       "line": 13,
       "from_module": "Runtime",
-      "to": "Axle/Path.hpp",
+      "to": "Kite/Path.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -5414,7 +5414,7 @@
       "file": "Runtime/src/RuntimeComposition.cpp",
       "line": 7,
       "from_module": "Runtime",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -5423,7 +5423,7 @@
       "file": "Runtime/src/RuntimeComposition.cpp",
       "line": 8,
       "from_module": "Runtime",
-      "to": "Axle/Package.hpp",
+      "to": "Kite/Package.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -5432,7 +5432,7 @@
       "file": "Runtime/src/RuntimeComposition.cpp",
       "line": 9,
       "from_module": "Runtime",
-      "to": "Axle/Path.hpp",
+      "to": "Kite/Path.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -5441,7 +5441,7 @@
       "file": "Runtime/src/RuntimeComposition.cpp",
       "line": 10,
       "from_module": "Runtime",
-      "to": "Axle/AssemblySerializer.hpp",
+      "to": "Kite/AssemblySerializer.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -5450,7 +5450,7 @@
       "file": "Runtime/src/RuntimeComposition.cpp",
       "line": 11,
       "from_module": "Runtime",
-      "to": "Axle/ScriptRegistry.hpp",
+      "to": "Kite/ScriptRegistry.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -5459,7 +5459,7 @@
       "file": "Runtime/src/RuntimeLayer.cpp",
       "line": 4,
       "from_module": "Runtime",
-      "to": "Axle/Package.hpp",
+      "to": "Kite/Package.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -5468,7 +5468,7 @@
       "file": "Runtime/src/RuntimeLayer.cpp",
       "line": 5,
       "from_module": "Runtime",
-      "to": "Axle/SceneSerializer.hpp",
+      "to": "Kite/SceneSerializer.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -5477,7 +5477,7 @@
       "file": "Runtime/src/RuntimeLayer.cpp",
       "line": 6,
       "from_module": "Runtime",
-      "to": "Axle/PrimitiveMesh.hpp",
+      "to": "Kite/PrimitiveMesh.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -5486,7 +5486,7 @@
       "file": "Runtime/src/RuntimeLayer.cpp",
       "line": 8,
       "from_module": "Runtime",
-      "to": "Axle/Components.hpp",
+      "to": "Kite/Components.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -5495,7 +5495,7 @@
       "file": "Runtime/src/RuntimeLayer.cpp",
       "line": 9,
       "from_module": "Runtime",
-      "to": "Axle/ScriptableEntity.hpp",
+      "to": "Kite/ScriptableEntity.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -5504,7 +5504,7 @@
       "file": "Runtime/src/RuntimeLayer.cpp",
       "line": 10,
       "from_module": "Runtime",
-      "to": "Axle/ScriptRegistry.hpp",
+      "to": "Kite/ScriptRegistry.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -5513,7 +5513,7 @@
       "file": "Runtime/src/RuntimeLayer.cpp",
       "line": 11,
       "from_module": "Runtime",
-      "to": "Axle/Path.hpp",
+      "to": "Kite/Path.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -5522,7 +5522,7 @@
       "file": "Runtime/src/RuntimeLayer.cpp",
       "line": 13,
       "from_module": "Runtime",
-      "to": "Axle/RenderCommand.hpp",
+      "to": "Kite/RenderCommand.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -5531,7 +5531,7 @@
       "file": "Runtime/src/RuntimeLayer.hpp",
       "line": 3,
       "from_module": "Runtime",
-      "to": "Axle/Scene.hpp",
+      "to": "Kite/Scene.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -5540,7 +5540,7 @@
       "file": "Runtime/src/RuntimeLayer.hpp",
       "line": 5,
       "from_module": "Runtime",
-      "to": "Axle/RenderService.hpp",
+      "to": "Kite/RenderService.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -5549,7 +5549,7 @@
       "file": "Runtime/src/RuntimeLayer.hpp",
       "line": 7,
       "from_module": "Runtime",
-      "to": "Axle/PerspectiveCamera.hpp",
+      "to": "Kite/PerspectiveCamera.hpp",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -5558,7 +5558,7 @@
       "file": "Runtime/src/RuntimeLayer.hpp",
       "line": 9,
       "from_module": "Runtime",
-      "to": "Axle/ScriptHotReloadManager.hpp",
+      "to": "Kite/ScriptHotReloadManager.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -5567,7 +5567,7 @@
       "file": "Runtime/src/RuntimeLayer.hpp",
       "line": 10,
       "from_module": "Runtime",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -5576,7 +5576,7 @@
       "file": "Runtime/src/RuntimeLayer.hpp",
       "line": 11,
       "from_module": "Runtime",
-      "to": "Axle/Log.hpp",
+      "to": "Kite/Log.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -5585,7 +5585,7 @@
       "file": "Runtime/src/RuntimeLayer.hpp",
       "line": 16,
       "from_module": "Runtime",
-      "to": "Axle/SimulationDriver.hpp",
+      "to": "Kite/SimulationDriver.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -5594,7 +5594,7 @@
       "file": "Runtime/src/RuntimeRenderContext.cpp",
       "line": 2,
       "from_module": "Runtime",
-      "to": "Axle/RenderService.hpp",
+      "to": "Kite/RenderService.hpp",
       "to_module": "Scene",
       "allowance": null
     },
@@ -5603,7 +5603,7 @@
       "file": "Runtime/src/RuntimeRenderContext.hpp",
       "line": 3,
       "from_module": "Runtime",
-      "to": "Axle/RHI/RHIPresentationContext.hpp",
+      "to": "Kite/RHI/RHIPresentationContext.hpp",
       "to_module": "RHI",
       "allowance": null
     },
@@ -5612,7 +5612,7 @@
       "file": "Runtime/src/RuntimeStartup.cpp",
       "line": 3,
       "from_module": "Runtime",
-      "to": "Axle/FileSystem.hpp",
+      "to": "Kite/FileSystem.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -5621,7 +5621,7 @@
       "file": "Runtime/src/RuntimeStartup.cpp",
       "line": 5,
       "from_module": "Runtime",
-      "to": "Axle/Path.hpp",
+      "to": "Kite/Path.hpp",
       "to_module": "Core",
       "allowance": null
     },
@@ -5630,7 +5630,7 @@
       "file": "Runtime/src/RuntimeStartup.hpp",
       "line": 3,
       "from_module": "Runtime",
-      "to": "Axle/RHI/RHISwitcher.hpp",
+      "to": "Kite/RHI/RHISwitcher.hpp",
       "to_module": "RHI",
       "allowance": null
     }

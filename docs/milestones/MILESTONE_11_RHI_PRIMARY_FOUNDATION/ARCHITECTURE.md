@@ -2,20 +2,20 @@
 
 ## 1. Target and Mandate
 
-Milestone 11 (Phase 41) establishes the modern Hardware Abstraction Layer (RHI) as AxleEngine's primary, canonical rendering path. By integrating the NVIDIA Render Hardware Interface (NRI), AxleEngine transitions from legacy monolithic OpenGL calls to explicit, multi-backend GPU execution across **Direct3D 12** and **Vulkan**.
+Milestone 11 (Phase 41) establishes the modern Hardware Abstraction Layer (RHI) as KiteEngine's primary, canonical rendering path. By integrating the NVIDIA Render Hardware Interface (NRI), KiteEngine transitions from legacy monolithic OpenGL calls to explicit, multi-backend GPU execution across **Direct3D 12** and **Vulkan**.
 
 Legacy OpenGL 4.5 is strictly retained as a secondary **compatibility fallback adapter** operating behind the exact same product-level rendering contracts.
 
 ```mermaid
 flowchart TD
     subgraph Products ["Client Products"]
-        Editor["AxleEditor: Viewports & Scene Previews"]
-        Runtime["AxleRuntime: Standalone Game Player"]
+        Editor["KiteEditor: Viewports & Scene Previews"]
+        Runtime["KiteRuntime: Standalone Game Player"]
         Previews["Material, VFX & Asset Thumbnails"]
     end
 
     subgraph ServiceLayer ["Render Orchestration Layer"]
-        RenderService["Axle::RenderService"]
+        RenderService["Kite::RenderService"]
         Extractor["Scene Render Extractor"]
         Snapshot["Immutable RenderWorld + ViewRequest"]
     end
@@ -143,7 +143,7 @@ stateDiagram-v2
 
 ### 3.4 Frame Scheduling & Deferred Retirement
 
-To support overlapping GPU/CPU frames without stalls, AxleEngine employs a multi-frame in-flight architecture:
+To support overlapping GPU/CPU frames without stalls, KiteEngine employs a multi-frame in-flight architecture:
 
 - **Frame Slots**: Managed across $N$ ring slots (typically $N=2$ or $3$).
 - **Completion Tokens**: Every command buffer submission returns an epoch fence token.

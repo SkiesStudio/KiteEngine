@@ -2,20 +2,20 @@
 
 ## 1. Target and Mandate
 
-Milestone 05 (Phases 20 through 23) transitions AxleEngine from monolithic object-oriented hierarchies to a modern Data-Oriented Entity Component System (ECS) powered by `EnTT`, and establishes the architectural separation between the authoring Editor and the standalone game Runtime.
+Milestone 05 (Phases 20 through 23) transitions KiteEngine from monolithic object-oriented hierarchies to a modern Data-Oriented Entity Component System (ECS) powered by `EnTT`, and establishes the architectural separation between the authoring Editor and the standalone game Runtime.
 
 Its architectural mandate establishes:
 1. **ECS Foundation via EnTT** (Phase 20): Contiguous memory component pools, sparse sets, and cache-friendly entity iteration.
 2. **Component Reflection & Extension** (Phase 21): Dynamic component registration, inspector UI reflection, and serialization adapters.
-3. **Standalone Runtime Player Architecture** (Phase 22): Decoupled `AxleRuntime.exe` stripped of Editor UI and authoring dependencies.
+3. **Standalone Runtime Player Architecture** (Phase 22): Decoupled `KiteRuntime.exe` stripped of Editor UI and authoring dependencies.
 4. **Standalone Packaging & Cooker Pipeline** (Phase 23): Cooked asset packaging and standalone game executable distribution.
 
 ```mermaid
 flowchart TD
     subgraph Products ["Target Executables"]
-        Editor["AxleEditor.exe: Interactive Authoring & Tooling"]
-        Runtime["AxleRuntime.exe: Standalone Game Client"]
-        Headless["AxleHeadless: Automated CTest & CI Runner"]
+        Editor["KiteEditor.exe: Interactive Authoring & Tooling"]
+        Runtime["KiteRuntime.exe: Standalone Game Client"]
+        Headless["KiteHeadless: Automated CTest & CI Runner"]
     end
 
     subgraph ECSCore ["EnTT Entity Component Subsystem"]
@@ -25,7 +25,7 @@ flowchart TD
     end
 
     subgraph RuntimeBoundary ["Runtime Abstraction Layer"]
-        RuntimeLayer["Axle::RuntimeLayer: Scene Lifecycle & Game Logic"]
+        RuntimeLayer["Kite::RuntimeLayer: Scene Lifecycle & Game Logic"]
         CookedLoader["Cooked Asset VFS Loader"]
         Presentation["Direct Window Swapchain Presentation"]
     end
@@ -48,7 +48,7 @@ flowchart TD
 
 ### 2.1 Sparse Set Component Storage
 
-AxleEngine utilizes `EnTT` sparse set storage to achieve maximum memory locality:
+KiteEngine utilizes `EnTT` sparse set storage to achieve maximum memory locality:
 - **Entity Identifier**: 32-bit integer decomposed into 20-bit index and 12-bit generation version (preventing use-after-free bugs when entities are recycled).
 - **Sparse Array**: Maps entity index to packed array position.
 - **Packed Array**: Stores contiguous component instances without holes, enabling SIMD vectorization and prefetching during system updates.
@@ -66,7 +66,7 @@ Packed Density:   [ C0  |  C2  |   C4   ]     <- Packed Array (Cache-line friend
 
 ### 3.1 Decoupling Contract
 
-| Architectural Facet | AxleEditor.exe | AxleRuntime.exe |
+| Architectural Facet | KiteEditor.exe | KiteRuntime.exe |
 | :--- | :--- | :--- |
 | **ImGui Dependency** | Required (Docking, Inspectors, Viewport frames) | **Zero Linkage / Excluded** |
 | **Presentation Model**| Rendered into offscreen framebuffer $\rightarrow$ ImGui texture | Rendered directly to backbuffer swapchain |
@@ -80,9 +80,9 @@ Packed Density:   [ C0  |  C2  |   C4   ]     <- Packed Array (Cache-line friend
 sequenceDiagram
     autonumber
     participant Main as Runtime::main()
-    participant App as Axle::Application
-    participant Layer as Axle::RuntimeLayer
-    participant Scene as Axle::Scene
+    participant App as Kite::Application
+    participant Layer as Kite::RuntimeLayer
+    participant Scene as Kite::Scene
 
     Main->>App: Initialize(CookedProjectPath)
     App->>Layer: PushLayer(RuntimeLayer)

@@ -44,20 +44,20 @@ The user authorized implementation of milestone 15 package M15-U3-14 through M15
 - **19.1 (Asset <-> Component):** Full property synchronization verified via `SetAsset()` (`SyncFromAsset()`) and `SyncToAsset()`.
 - **19.2 (Component -> Extraction):** `SyncToRHI()` accurately populates `RHIMaterialDesc`.
 - **19.3 (Extraction -> GPU):** `BuildConstants()` formats GPU `MaterialConstants` matching shader cbuffer layout.
-- **19.4 (Save / Reopen):** Verified round-trip disk serialization and reloading across both structured `.axleasset` and flat `.mat` file formats.
+- **19.4 (Save / Reopen):** Verified round-trip disk serialization and reloading across both structured `.kiteasset` and flat `.mat` file formats.
 
 ## Verification Evidence Matrix
 
 1. **Architecture & Standards:**
-   - `python scripts/check_architecture.py`: `AXLE_ARCH_CHECK PASS` (611 files, 25 CMake files).
+   - `python scripts/check_architecture.py`: `KITE_ARCH_CHECK PASS` (611 files, 25 CMake files).
    - `git diff --check`: Exit 0 (clean formatting, no trailing whitespace).
 2. **CPU Contracts & Unit Tests:**
-   - Debug: `build/Tests/Debug/AxleRenderUnitTests.exe --m15-surface-material-contract` (exit 0).
-   - Debug Suite: `build/Tests/Debug/AxleRenderUnitTests.exe` (all CPU tests pass, exit 0).
-   - Release: `build/Tests/Release/AxleRenderUnitTests.exe --m15-surface-material-contract` (exit 0).
-   - Release Suite: `build/Tests/Release/AxleRenderUnitTests.exe` (all CPU tests pass, exit 0).
+   - Debug: `build/Tests/Debug/KiteRenderUnitTests.exe --m15-surface-material-contract` (exit 0).
+   - Debug Suite: `build/Tests/Debug/KiteRenderUnitTests.exe` (all CPU tests pass, exit 0).
+   - Release: `build/Tests/Release/KiteRenderUnitTests.exe --m15-surface-material-contract` (exit 0).
+   - Release Suite: `build/Tests/Release/KiteRenderUnitTests.exe` (all CPU tests pass, exit 0).
 3. **GPU Runtime Rendering (D3D12 & Vulkan):**
-   - Debug D3D12: `build/Tests/Debug/AxleEnvironmentRenderingTests.exe dx12` (exit 0).
-   - Debug Vulkan: `build/Tests/Debug/AxleEnvironmentRenderingTests.exe vulkan` (exit 0).
-   - Release D3D12: `build/Tests/Release/AxleEnvironmentRenderingTests.exe dx12` (exit 0).
-   - Release Vulkan: `build/Tests/Release/AxleEnvironmentRenderingTests.exe vulkan` (exit 0).
+   - Debug D3D12: `build/Tests/Debug/KiteEnvironmentRenderingTests.exe dx12` (exit 0).
+   - Debug Vulkan: `build/Tests/Debug/KiteEnvironmentRenderingTests.exe vulkan` (exit 0).
+   - Release D3D12: `build/Tests/Release/KiteEnvironmentRenderingTests.exe dx12` (exit 0).
+   - Release Vulkan: `build/Tests/Release/KiteEnvironmentRenderingTests.exe vulkan` (exit 0).

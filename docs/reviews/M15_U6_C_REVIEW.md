@@ -26,10 +26,10 @@ The visible Render FX toggle goes through scene extraction and the same renderer
 
 ## Editor capture record
 
-The reproducible project is [FroxelSlit.axleproj](../../Tests/Fixtures/M15/U6C/FroxelSlit.axleproj). The Debug and Release capture runs used identical scene data in temporary project copies under `build/agent-runs/M15-U6-C/codex/visual/<Config>`. The working directory was each Editor executable's directory.
+The reproducible project is [FroxelSlit.kiteproj](../../Tests/Fixtures/M15/U6C/FroxelSlit.kiteproj). The Debug and Release capture runs used identical scene data in temporary project copies under `build/agent-runs/M15-U6-C/codex/visual/<Config>`. The working directory was each Editor executable's directory.
 
 ```powershell
-AxleEditor.exe --rhi=dx12 --no-fallback --rhi-validation --project <absolute-path-to-FroxelSlit.axleproj>
+KiteEditor.exe --rhi=dx12 --no-fallback --rhi-validation --project <absolute-path-to-FroxelSlit.kiteproj>
 ```
 
 Play selected the fixture's game camera. Render FX isolated High-quality Volumetric Fog from SSR, planar reflections, GTAO, contact shadows, and bloom. The fog-off and fog-on screenshots are in the review conversation for both configurations. The native Editor logs are `visual/<Config>/editor-capture.log` under the same run directory. Both instances closed cleanly.
@@ -51,11 +51,11 @@ The slit row had 10 bright columns within the geometry and filter margin. Scatte
 The build commands ran for Debug and Release. The full build and both incremental runs exited 0 in each configuration. Logs are `build-<Config>.log`, `build-final-<Config>.log`, and `build-review-<Config>.log` under `build/agent-runs/M15-U6-C/codex`. MSVC reported warning LNK4098 during linking.
 
 ```powershell
-cmake --build build --config <Config> --target AxleRenderUnitTests AxleRHIResourceViewTests AxleRHIStateTests AxleRenderServiceTests AxleEnvironmentRenderingTests AxleEditor AxleRuntime -- /m:4 /v:minimal
-cmake --build build --config <Config> --target AxleEnvironmentRenderingTests AxleEditor AxleRuntime -- /m:4 /v:minimal
+cmake --build build --config <Config> --target KiteRenderUnitTests KiteRHIResourceViewTests KiteRHIStateTests KiteRenderServiceTests KiteEnvironmentRenderingTests KiteEditor KiteRuntime -- /m:4 /v:minimal
+cmake --build build --config <Config> --target KiteEnvironmentRenderingTests KiteEditor KiteRuntime -- /m:4 /v:minimal
 ```
 
-The final `CSInjectMedia` shader compiled to DXIL and SPIR-V with exit 0 using DXC. The second compile used `-D AXLE_FOG_SHADOWS_DISABLED=1`. The SPIR-V disassemblies `shadowed.spvasm` and `unshadowed.spvasm` in the run directory both declare `Rgba16f` storage. Only the shadow variant contains depth-comparison sampling and atlas descriptors.
+The final `CSInjectMedia` shader compiled to DXIL and SPIR-V with exit 0 using DXC. The second compile used `-D KITE_FOG_SHADOWS_DISABLED=1`. The SPIR-V disassemblies `shadowed.spvasm` and `unshadowed.spvasm` in the run directory both declare `Rgba16f` storage. Only the shadow variant contains depth-comparison sampling and atlas descriptors.
 
 ```powershell
 dxc -spirv "-fspv-target-env=vulkan1.3" -fvk-use-dx-layout -D __spirv__=1 -T cs_6_0 -E CSInjectMedia -Fo <output.spv> Engine/Resources/Shaders/VolumetricFog.hlsl
@@ -67,17 +67,17 @@ The test working directory was the repository root. Tests used the binaries unde
 
 | Command | Debug | Release |
 | --- | --- | --- |
-| `AxleRenderUnitTests.exe` | 0 | 0 |
+| `KiteRenderUnitTests.exe` | 0 | 0 |
 | `ctest --test-dir build -C <Config> --output-on-failure -R "^(M15FroxelFogContract\|M15HiZContract\|M15OcclusionContract\|M15ReflectionCaptureContract\|RenderHarnessFailure)$"` | 0, 5/5 | 0, 5/5 |
-| `AxleRHIStateTests.exe policy` | 0 | 0 |
-| `AxleRHIStateTests.exe <dx12 or vulkan>` | 0, both | 0, both |
-| `AxleRHIResourceViewTests.exe <dx12 or vulkan> storage` | 0, both | 0, both |
-| `AxleRenderServiceTests.exe <dx12 or vulkan>` | 0, both | 0, both |
-| `AxleEnvironmentRenderingTests.exe <backend> build/agent-runs/M15-U6-C/codex/<Config>/<backend>` | 0, both | 0, both |
-| `AxleRHIResourceViewTests.exe vulkan targets` | 0 | 0 |
-| `AxleEditor.exe --verify-empty-startup --rhi=vulkan --no-fallback --rhi-validation` | 0 | 0 |
-| `AxleRHIResourceViewTests.exe dx12 targets` | 1, blocked at swap-chain initialization | 1, blocked at swap-chain initialization |
-| `AxleEditor.exe --verify-empty-startup --rhi=dx12 --no-fallback --rhi-validation` | 1, blocked at swap-chain initialization | 1, blocked at swap-chain initialization |
+| `KiteRHIStateTests.exe policy` | 0 | 0 |
+| `KiteRHIStateTests.exe <dx12 or vulkan>` | 0, both | 0, both |
+| `KiteRHIResourceViewTests.exe <dx12 or vulkan> storage` | 0, both | 0, both |
+| `KiteRenderServiceTests.exe <dx12 or vulkan>` | 0, both | 0, both |
+| `KiteEnvironmentRenderingTests.exe <backend> build/agent-runs/M15-U6-C/codex/<Config>/<backend>` | 0, both | 0, both |
+| `KiteRHIResourceViewTests.exe vulkan targets` | 0 | 0 |
+| `KiteEditor.exe --verify-empty-startup --rhi=vulkan --no-fallback --rhi-validation` | 0 | 0 |
+| `KiteRHIResourceViewTests.exe dx12 targets` | 1, blocked at swap-chain initialization | 1, blocked at swap-chain initialization |
+| `KiteEditor.exe --verify-empty-startup --rhi=dx12 --no-fallback --rhi-validation` | 1, blocked at swap-chain initialization | 1, blocked at swap-chain initialization |
 
 All four native shadow readbacks match byte for byte. The environment test exits include the validation error count. The matched corrected fog shader is packaged with Editor and Runtime in both configurations. `python scripts/check_architecture.py --root .`, `python scripts/agent_exchange.py validate` and `git diff --check` exited 0.
 

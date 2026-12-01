@@ -30,28 +30,28 @@ Self-verification delivery report for Milestone 15 Unit 5 Batch D (`U5-D`, SubUn
 ## 2. Modified Files
 
 - **Core / Renderer Contracts & Reflection Policy:**
-  - [Types.hpp](file:///d:/WorkSpace/AxleEngine/Engine/Core/include/Axle/Types.hpp)
-  - [RenderWorld.hpp](file:///d:/WorkSpace/AxleEngine/Engine/Renderer/include/Axle/RenderWorld.hpp)
-  - [SceneRenderSettings.hpp](file:///d:/WorkSpace/AxleEngine/Engine/Renderer/include/Axle/SceneRenderSettings.hpp)
-  - [ReflectionService.hpp](file:///d:/WorkSpace/AxleEngine/Engine/Renderer/include/Axle/ReflectionService.hpp)
-  - [ReflectionService.cpp](file:///d:/WorkSpace/AxleEngine/Engine/Renderer/src/ReflectionService.cpp)
-  - [RenderContracts.hpp](file:///d:/WorkSpace/AxleEngine/Engine/Renderer/include/Axle/RenderContracts.hpp)
-  - [RenderContracts.cpp](file:///d:/WorkSpace/AxleEngine/Engine/Renderer/src/RenderContracts.cpp)
+  - [Types.hpp](file:///d:/WorkSpace/KiteEngine/Engine/Core/include/Kite/Types.hpp)
+  - [RenderWorld.hpp](file:///d:/WorkSpace/KiteEngine/Engine/Renderer/include/Kite/RenderWorld.hpp)
+  - [SceneRenderSettings.hpp](file:///d:/WorkSpace/KiteEngine/Engine/Renderer/include/Kite/SceneRenderSettings.hpp)
+  - [ReflectionService.hpp](file:///d:/WorkSpace/KiteEngine/Engine/Renderer/include/Kite/ReflectionService.hpp)
+  - [ReflectionService.cpp](file:///d:/WorkSpace/KiteEngine/Engine/Renderer/src/ReflectionService.cpp)
+  - [RenderContracts.hpp](file:///d:/WorkSpace/KiteEngine/Engine/Renderer/include/Kite/RenderContracts.hpp)
+  - [RenderContracts.cpp](file:///d:/WorkSpace/KiteEngine/Engine/Renderer/src/RenderContracts.cpp)
 - **Scene Extraction, Serialization & Renderer Scheduler/Cache:**
-  - [Components.hpp](file:///d:/WorkSpace/AxleEngine/Engine/Scene/include/Axle/Components.hpp)
-  - [SceneExtraction.cpp](file:///d:/WorkSpace/AxleEngine/Engine/Scene/src/SceneExtraction.cpp)
-  - [SceneSerializer.cpp](file:///d:/WorkSpace/AxleEngine/Engine/Scene/src/SceneSerializer.cpp)
-  - [RHISceneRenderer.hpp](file:///d:/WorkSpace/AxleEngine/Engine/Scene/include/Axle/RHISceneRenderer.hpp)
-  - [RHISceneRenderer.cpp](file:///d:/WorkSpace/AxleEngine/Engine/Scene/src/RHISceneRenderer.cpp)
+  - [Components.hpp](file:///d:/WorkSpace/KiteEngine/Engine/Scene/include/Kite/Components.hpp)
+  - [SceneExtraction.cpp](file:///d:/WorkSpace/KiteEngine/Engine/Scene/src/SceneExtraction.cpp)
+  - [SceneSerializer.cpp](file:///d:/WorkSpace/KiteEngine/Engine/Scene/src/SceneSerializer.cpp)
+  - [RHISceneRenderer.hpp](file:///d:/WorkSpace/KiteEngine/Engine/Scene/include/Kite/RHISceneRenderer.hpp)
+  - [RHISceneRenderer.cpp](file:///d:/WorkSpace/KiteEngine/Engine/Scene/src/RHISceneRenderer.cpp)
 - **Automated Tests:**
-  - [Test_LightingServicesUnit.cpp](file:///d:/WorkSpace/AxleEngine/Tests/rendering/Test_LightingServicesUnit.cpp)
-  - [Test_M15_ReflectionCaptureContractUnit.cpp](file:///d:/WorkSpace/AxleEngine/Tests/rendering/Test_M15_ReflectionCaptureContractUnit.cpp)
-  - [Test_M15_ReflectionCaptureRendering.cpp](file:///d:/WorkSpace/AxleEngine/Tests/rendering/Test_M15_ReflectionCaptureRendering.cpp)
-  - [Test_EnvironmentRendering.cpp](file:///d:/WorkSpace/AxleEngine/Tests/src/Test_EnvironmentRendering.cpp)
+  - [Test_LightingServicesUnit.cpp](file:///d:/WorkSpace/KiteEngine/Tests/rendering/Test_LightingServicesUnit.cpp)
+  - [Test_M15_ReflectionCaptureContractUnit.cpp](file:///d:/WorkSpace/KiteEngine/Tests/rendering/Test_M15_ReflectionCaptureContractUnit.cpp)
+  - [Test_M15_ReflectionCaptureRendering.cpp](file:///d:/WorkSpace/KiteEngine/Tests/rendering/Test_M15_ReflectionCaptureRendering.cpp)
+  - [Test_EnvironmentRendering.cpp](file:///d:/WorkSpace/KiteEngine/Tests/src/Test_EnvironmentRendering.cpp)
 - **Documentation & Coordination:**
-  - [PLAN.md](file:///d:/WorkSpace/AxleEngine/docs/milestones/MILESTONE_15_LIGHTING_MATERIALS/PLAN.md)
-  - [M15_U5_D_REVIEW.md](file:///d:/WorkSpace/AxleEngine/docs/reviews/M15_U5_D_REVIEW.md)
-  - [CODEX_GEMINI_EXCHANGE.json](file:///d:/WorkSpace/AxleEngine/docs/agents/CODEX_GEMINI_EXCHANGE.json)
+  - [PLAN.md](file:///d:/WorkSpace/KiteEngine/docs/milestones/MILESTONE_15_LIGHTING_MATERIALS/PLAN.md)
+  - [M15_U5_D_REVIEW.md](file:///d:/WorkSpace/KiteEngine/docs/reviews/M15_U5_D_REVIEW.md)
+  - [CODEX_GEMINI_EXCHANGE.json](file:///d:/WorkSpace/KiteEngine/docs/agents/CODEX_GEMINI_EXCHANGE.json)
 
 ---
 
@@ -61,23 +61,23 @@ All 24 automated verification runs executed cleanly after the final code/test ed
 
 | Check | Debug Result | Release Result | Notes |
 | :--- | :--- | :--- | :--- |
-| `AxleRenderUnitTests.exe --m15-reflection-capture-contract` | PASS (`exit 0`) | PASS (`exit 0`) | Contract, YAML round-trip, stamps, LRU plan, scheduler plan |
-| `AxleRenderUnitTests.exe --lighting-services` | PASS (`exit 0`) | PASS (`exit 0`) | Domain invalidation, retained Pending/Stale/Failed diagnostics |
-| `AxleRenderUnitTests.exe` (full suite) | PASS (`exit 0`) | PASS (`exit 0`) | All CPU render unit suites pass |
-| `AxleEnvironmentBakeTests.exe` | PASS (`exit 0`) | PASS (`exit 0`) | Bake orientation & transactional validation |
+| `KiteRenderUnitTests.exe --m15-reflection-capture-contract` | PASS (`exit 0`) | PASS (`exit 0`) | Contract, YAML round-trip, stamps, LRU plan, scheduler plan |
+| `KiteRenderUnitTests.exe --lighting-services` | PASS (`exit 0`) | PASS (`exit 0`) | Domain invalidation, retained Pending/Stale/Failed diagnostics |
+| `KiteRenderUnitTests.exe` (full suite) | PASS (`exit 0`) | PASS (`exit 0`) | All CPU render unit suites pass |
+| `KiteEnvironmentBakeTests.exe` | PASS (`exit 0`) | PASS (`exit 0`) | Bake orientation & transactional validation |
 | `ctest -C {Debug,Release} -R "M15ReflectionCaptureContract\|M15EnvironmentContract"` | 2/2 PASS (`exit 0`) | 2/2 PASS (`exit 0`) | Registered CTest contracts |
-| `AxleRHIResourceViewTests.exe dx12 storage` | PASS (`exit 0`) | PASS (`exit 0`) | Per-mip storage views on D3D12 |
-| `AxleRHIResourceViewTests.exe vulkan storage` | PASS (`exit 0`) | PASS (`exit 0`) | Per-mip storage views on Vulkan |
-| `AxleRHIResourceViewTests.exe vulkan targets` | PASS (`exit 0`) | PASS (`exit 0`) | Swapchain presentation targets on Vulkan |
-| `AxleEnvironmentRenderingTests.exe dx12` | PASS (`exit 0`) | PASS (`exit 0`) | Native D3D12 U5-B/C/D + device reset, 0 validation errors |
-| `AxleEnvironmentRenderingTests.exe vulkan` | PASS (`exit 0`) | PASS (`exit 0`) | Native Vulkan U5-B/C/D + device reset, 0 validation errors |
-| `AxleEditor.exe --verify-empty-startup --rhi=vulkan --no-fallback` | PASS (`exit 0`) | PASS (`exit 0`) | Strict Vulkan startup (`5 UI frames`, `fallback=none`) |
-| `python scripts/check_architecture.py` | PASS (`exit 0`) | — | 613 files, 25 CMake files (`AXLE_ARCH_CHECK PASS`) |
+| `KiteRHIResourceViewTests.exe dx12 storage` | PASS (`exit 0`) | PASS (`exit 0`) | Per-mip storage views on D3D12 |
+| `KiteRHIResourceViewTests.exe vulkan storage` | PASS (`exit 0`) | PASS (`exit 0`) | Per-mip storage views on Vulkan |
+| `KiteRHIResourceViewTests.exe vulkan targets` | PASS (`exit 0`) | PASS (`exit 0`) | Swapchain presentation targets on Vulkan |
+| `KiteEnvironmentRenderingTests.exe dx12` | PASS (`exit 0`) | PASS (`exit 0`) | Native D3D12 U5-B/C/D + device reset, 0 validation errors |
+| `KiteEnvironmentRenderingTests.exe vulkan` | PASS (`exit 0`) | PASS (`exit 0`) | Native Vulkan U5-B/C/D + device reset, 0 validation errors |
+| `KiteEditor.exe --verify-empty-startup --rhi=vulkan --no-fallback` | PASS (`exit 0`) | PASS (`exit 0`) | Strict Vulkan startup (`5 UI frames`, `fallback=none`) |
+| `python scripts/check_architecture.py` | PASS (`exit 0`) | — | 613 files, 25 CMake files (`KITE_ARCH_CHECK PASS`) |
 | `git diff --check` | PASS (`exit 0`) | — | Clean whitespace/EOF check |
 
 ### Explicit Scope & Verification Limits
-- **DX12 Presentation Target Limit:** As established in U5-C (`M15_U5_C_CODEX_REVIEW.md`), `SwapChainInterface` initialization for `AxleRHIResourceViewTests dx12 targets` and strict `--rhi=dx12 --no-fallback` Editor startup is unsupported on this local adapter/driver setup and was not claimed as D3D12 presentation evidence; native D3D12 compute/rendering/storage views (`dx12 storage`, `AxleEnvironmentRenderingTests dx12`) passed in both Debug and Release.
-- **Deferred Interactive Visual Checks:** Interactive `EDITOR VISUAL` items (`M15-U5-21.3`, `21.4`, `26.1`) remain `NOT RUN` and unchecked in [PLAN.md](file:///d:/WorkSpace/AxleEngine/docs/milestones/MILESTONE_15_LIGHTING_MATERIALS/PLAN.md), deferred per user direction to the consolidated post-U5 visual verification pass.
+- **DX12 Presentation Target Limit:** As established in U5-C (`M15_U5_C_CODEX_REVIEW.md`), `SwapChainInterface` initialization for `KiteRHIResourceViewTests dx12 targets` and strict `--rhi=dx12 --no-fallback` Editor startup is unsupported on this local adapter/driver setup and was not claimed as D3D12 presentation evidence; native D3D12 compute/rendering/storage views (`dx12 storage`, `KiteEnvironmentRenderingTests dx12`) passed in both Debug and Release.
+- **Deferred Interactive Visual Checks:** Interactive `EDITOR VISUAL` items (`M15-U5-21.3`, `21.4`, `26.1`) remain `NOT RUN` and unchecked in [PLAN.md](file:///d:/WorkSpace/KiteEngine/docs/milestones/MILESTONE_15_LIGHTING_MATERIALS/PLAN.md), deferred per user direction to the consolidated post-U5 visual verification pass.
 
 
 ## Codex review outcome (2026-11-17)

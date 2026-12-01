@@ -28,7 +28,7 @@ shadows D3D12/Vulkan; resource-view D3D12/Vulkan; preview surfaces D3D12/Vulkan,
 particles D3D12/Vulkan and physics D3D12. All returned exit 0. The reviewer
 inspected source and logs but did not execute the GPU commands.
 
-`AxleRuntimeRenderTests.exe dx12` reached startup and native presentation but
+`KiteRuntimeRenderTests.exe dx12` reached startup and native presentation but
 failed its bounded application-loop assertion. That is a U9/product gate and does
 not reduce the U4 verdict.
 

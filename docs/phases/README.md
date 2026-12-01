@@ -1,4 +1,4 @@
-# AxleEngine Phases
+# KiteEngine Phases
 
 All Phase and Milestone documentation has been standardized under [docs/milestones](../milestones/README.md).
 

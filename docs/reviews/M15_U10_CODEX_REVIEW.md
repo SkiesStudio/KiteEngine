@@ -36,11 +36,11 @@ All 21 current pairs exceed 40 dB PSNR and 0.985 SSIM. Fourteen satisfy every th
 
 | Independent execution | Result and evidence |
 | --- | --- |
-| `cmake --build build --config <Debug\|Release> --target AxleAllTests AxleEditor AxleRuntime --parallel 8` | Both configurations pass on `8297e79e`. Final timing-only rebuilds are tracked separately in the execution ledger. |
+| `cmake --build build --config <Debug\|Release> --target KiteAllTests KiteEditor KiteRuntime --parallel 8` | Both configurations pass on `8297e79e`. Final timing-only rebuilds are tracked separately in the execution ledger. |
 | `ctest --test-dir build -C <Debug\|Release> --output-on-failure` | 107/107 Debug and 107/107 Release. See `logs/ctest-debug.log` and `logs/ctest-release.log`. |
-| `AxleRenderServiceTests`, `AxlePreviewRenderTests ... policy` and `AxleRuntimeRenderTests ... m15parity` | Release D3D12, Vulkan and OpenGL all pass. Release native Preview `surfaces` and Runtime `cooked` pass on both native backends. |
-| `AxleLocalShadowRenderingTests.exe <backend> <output>` | Release D3D12 and Vulkan pass with the graph receiver and emissive caster regression. |
-| `AxleEnvironmentRenderingTests.exe <backend> <output> --m15-froxel-fog\|--m15-u8\|--m15-u9` | Release D3D12 and Vulkan pass all six targeted runs. The initial full native run caught a missing legacy MSAA fog diagnostic. The repair retains the old diagnostic and the unified policy receipt. |
+| `KiteRenderServiceTests`, `KitePreviewRenderTests ... policy` and `KiteRuntimeRenderTests ... m15parity` | Release D3D12, Vulkan and OpenGL all pass. Release native Preview `surfaces` and Runtime `cooked` pass on both native backends. |
+| `KiteLocalShadowRenderingTests.exe <backend> <output>` | Release D3D12 and Vulkan pass with the graph receiver and emissive caster regression. |
+| `KiteEnvironmentRenderingTests.exe <backend> <output> --m15-froxel-fog\|--m15-u8\|--m15-u9` | Release D3D12 and Vulkan pass all six targeted runs. The initial full native run caught a missing legacy MSAA fog diagnostic. The repair retains the old diagnostic and the unified policy receipt. |
 | Editor project switches and reopen | D3D12 copied U6C and U7 projects with an authored master switch off each match the corresponding forced-off viewport pixel for pixel. The explicit enabled override changes the output. The U10-B2 reopen captures also pass on D3D12 and Vulkan. |
 | `python scripts/check_architecture.py` | PASS, 629 source files and 25 CMake files. |
 

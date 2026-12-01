@@ -13,11 +13,11 @@ This document specifies the architectural plan to eliminate immediate-mode Edito
 
 ### Key Objectives:
 1. **Purity of Game Logic:** Remove `virtual void OnImGuiRender() {}` from `ScriptableEntity` and `Scene`. Game scripts must have zero dependency on ImGui or Editor UI code.
-2. **Standardized In-Game UI Pipeline:** In-game HUDs, menus, and overlays must be authored declaratively in `.axleasset` and rendered by `CanvasRenderer` (`Canvas2D.hlsl`) via the RenderGraph.
+2. **Standardized In-Game UI Pipeline:** In-game HUDs, menus, and overlays must be authored declaratively in `.kiteasset` and rendered by `CanvasRenderer` (`Canvas2D.hlsl`) via the RenderGraph.
 3. **Ergonomic Two-Way Bridge:**
    - **Data Flow (Script → UI):** Scripts publish state (e.g., Health, Speed) into `UIDataContext` with zero layout knowledge.
    - **Event Flow (UI → Script):** Interactive UI elements (buttons, sliders) dispatch typed action events back to registered script callbacks.
-4. **Standalone Runtime Purity:** Ensure `AxleRuntime` (shipping game builds) can execute with ImGui completely disabled/stripped.
+4. **Standalone Runtime Purity:** Ensure `KiteRuntime` (shipping game builds) can execute with ImGui completely disabled/stripped.
 
 ---
 
@@ -27,18 +27,18 @@ An exhaustive audit of the codebase reveals that `ScriptableEntity::OnImGuiRende
 
 | File | Location | Current Usage |
 | :--- | :--- | :--- |
-| `Engine/Scene/include/Axle/ScriptableEntity.hpp` | Line 45 | Declares `virtual void OnImGuiRender() {}` |
-| `Engine/Scene/include/Axle/Scene.hpp` | Line 98 | Declares `void OnImGuiRender();` |
+| `Engine/Scene/include/Kite/ScriptableEntity.hpp` | Line 45 | Declares `virtual void OnImGuiRender() {}` |
+| `Engine/Scene/include/Kite/Scene.hpp` | Line 98 | Declares `void OnImGuiRender();` |
 | `Engine/Scene/src/Scene.cpp` | Lines 404–413 | Iterates all `NativeScriptComponent` instances and dispatches `OnImGuiRender()` |
 | `Editor/src/EditorLayer.cpp` | Lines 3022–3025 | Calls `m_Scene->OnImGuiRender()` during `Play` and `Simulate` states |
 | `Tests/Fixtures/Assets/scripts/RacingHUD.hpp` | Line 258 | Legacy sample HUD using `ImDrawList` as a fallback when `UICanvasComponent` is missing |
 
 ### Existing Canvas Foundation:
 The engine already possesses a robust, declarative Retained-Mode UI framework:
-- [`UICanvasComponent`](file:///d:/WorkSpace/AxleEngine/Engine/Scene/include/Axle/Components.hpp#L1783): Holds `AssetPath` and `std::shared_ptr<UIDocument>`.
-- [`UIDocument`](file:///d:/WorkSpace/AxleEngine/Engine/UI/include/Axle/UI/UIDocument.hpp): Node hierarchy (`UINode`, `UIButton`, `UIText`, `UIImage`), layout solver, and input processing.
-- [`UIDataContext`](file:///d:/WorkSpace/AxleEngine/Engine/UI/include/Axle/UI/UIDataContext.hpp): Key-value store supporting direct, interpolated (`"Speed: {Vehicle.SpeedKmh}"`), and ternary bindings (`"{IsRedline ? #FF0000 : #00FF00}"`).
-- [`CanvasRenderer`](file:///d:/WorkSpace/AxleEngine/Engine/Renderer/include/Axle/CanvasRenderer.hpp): Batch-renders UI primitives to GPU using `Canvas2D.hlsl` / `Canvas2D.vert` / `Canvas2D.frag`.
+- [`UICanvasComponent`](file:///d:/WorkSpace/KiteEngine/Engine/Scene/include/Kite/Components.hpp#L1783): Holds `AssetPath` and `std::shared_ptr<UIDocument>`.
+- [`UIDocument`](file:///d:/WorkSpace/KiteEngine/Engine/UI/include/Kite/UI/UIDocument.hpp): Node hierarchy (`UINode`, `UIButton`, `UIText`, `UIImage`), layout solver, and input processing.
+- [`UIDataContext`](file:///d:/WorkSpace/KiteEngine/Engine/UI/include/Kite/UI/UIDataContext.hpp): Key-value store supporting direct, interpolated (`"Speed: {Vehicle.SpeedKmh}"`), and ternary bindings (`"{IsRedline ? #FF0000 : #00FF00}"`).
+- [`CanvasRenderer`](file:///d:/WorkSpace/KiteEngine/Engine/Renderer/include/Kite/CanvasRenderer.hpp): Batch-renders UI primitives to GPU using `Canvas2D.hlsl` / `Canvas2D.vert` / `Canvas2D.frag`.
 
 **The Missing Piece:** The ergonomics of connecting `ScriptableEntity` to `UIDataContext` and handling button click events back into gameplay scripts.
 
@@ -54,7 +54,7 @@ flowchart TD
         EVT_REG[Script Event Handlers\ne.g., OnPauseClicked] <--|4. Dispatch Action| SE
     end
 
-    subgraph UI_SYSTEM["Declarative Canvas UI (.axleasset)"]
+    subgraph UI_SYSTEM["Declarative Canvas UI (.kiteasset)"]
         DC -->|2. Reactive Property Evaluation| Doc[UIDocument\nUINode Tree]
         Doc -->|3. Button Clicked / Action Triggered| EVT_REG
     end
@@ -86,7 +86,7 @@ flowchart TD
   - Remove the dispatch block in `EditorLayer.cpp` (lines 3022–3025).
   - Clean up `RacingHUD.hpp`: Remove the `OnImGuiRender()` override and its `ImDrawList` code.
 * **Verification:**
-  - Rebuild `AxleEngine`, `AxleEditor`, `AxleRuntime`, and `AllTests`.
+  - Rebuild `KiteEngine`, `KiteEditor`, `KiteRuntime`, and `AllTests`.
   - Verify zero compiler warnings regarding missing overrides.
 
 ### Package SC-02: Script-to-Canvas Data Binding Ergonomics
@@ -119,7 +119,7 @@ flowchart TD
 
 ### Package SC-04: Runtime Canvas Render Pass Verification
 * **Scope:**
-  - Verify that `AxleRuntime` (cooked & loose modes) compiles and runs without any ImGui initialization.
+  - Verify that `KiteRuntime` (cooked & loose modes) compiles and runs without any ImGui initialization.
   - Ensure the `CanvasRenderer` pass executes seamlessly after scene post-processing in `SceneRenderer` / `RenderGraph`.
 * **Verification:**
   - Run `scripts/run_opt11_product_acceptance.py` to confirm that Editor and Runtime tests continue passing 100% on D3D12, Vulkan, and OpenGL.
@@ -139,5 +139,5 @@ When reviewing this plan, Codex should specifically check:
 ## 6. Acceptance Criteria
 
 1. Zero references to `ImGui` inside `ScriptableEntity.hpp` and `Scene.cpp`.
-2. Full build and test pass on Debug & Release for `AxleEditor`, `AxleRuntime`, and `AllTests`.
+2. Full build and test pass on Debug & Release for `KiteEditor`, `KiteRuntime`, and `AllTests`.
 3. Working end-to-end sample demonstrating data binding (HP bar / Speedometer) and action callbacks (Pause/Play button) without a single line of immediate-mode GUI code.

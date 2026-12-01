@@ -20,10 +20,10 @@ temporal/diagnostics contract assertions.
 
 ## Verification
 
-- `cmake --build build --config Debug --target AxleRenderUnitTests AxleEnvironmentRenderingTests -j 6` — PASS.
-- `build/Tests/Debug/AxleRenderUnitTests.exe --m15-surface-material-contract` — PASS.
-- `build/Tests/Debug/AxleEnvironmentRenderingTests.exe dx12 build/Tests/EnvironmentRendering/CodexU3Batch7-DX12` — PASS; SDR/HDR parity diffs `(0,0,0)`.
-- `build/Tests/Debug/AxleEnvironmentRenderingTests.exe vulkan build/Tests/EnvironmentRendering/CodexU3Batch7-Vulkan` — PASS; active Vulkan 1.3, SDR/HDR parity diffs `(0,0,0)`.
+- `cmake --build build --config Debug --target KiteRenderUnitTests KiteEnvironmentRenderingTests -j 6` — PASS.
+- `build/Tests/Debug/KiteRenderUnitTests.exe --m15-surface-material-contract` — PASS.
+- `build/Tests/Debug/KiteEnvironmentRenderingTests.exe dx12 build/Tests/EnvironmentRendering/CodexU3Batch7-DX12` — PASS; SDR/HDR parity diffs `(0,0,0)`.
+- `build/Tests/Debug/KiteEnvironmentRenderingTests.exe vulkan build/Tests/EnvironmentRendering/CodexU3Batch7-Vulkan` — PASS; active Vulkan 1.3, SDR/HDR parity diffs `(0,0,0)`.
 - `python scripts/check_architecture.py` — PASS.
 
 The native logs contain expected injected failure-path messages for lighting

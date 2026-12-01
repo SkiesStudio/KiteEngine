@@ -23,10 +23,10 @@ The exact `c5b3d23` snapshot was built in a detached review worktree with the re
 | Check | Result |
 | --- | --- |
 | `cmake -S . -B build-review -G "Visual Studio 17 2022" -A x64` | Exit 0 |
-| `cmake --build build-review --config Debug --target AxleJobsECSTests --parallel 6` | Exit 0; `AxleJobsECSTests.exe` rebuilt |
-| `cmake --build build-review --config Release --target AxleJobsECSTests --parallel 6` | Exit 0; `AxleJobsECSTests.exe` rebuilt |
-| `build-review/Tests/Debug/AxleJobsECSTests.exe ej01-lifecycle-admission` | Exit 0; `RESULT ej01-lifecycle-admission PASS` |
-| `build-review/Tests/Release/AxleJobsECSTests.exe ej01-lifecycle-admission` | Exit 0; `RESULT ej01-lifecycle-admission PASS` |
+| `cmake --build build-review --config Debug --target KiteJobsECSTests --parallel 6` | Exit 0; `KiteJobsECSTests.exe` rebuilt |
+| `cmake --build build-review --config Release --target KiteJobsECSTests --parallel 6` | Exit 0; `KiteJobsECSTests.exe` rebuilt |
+| `build-review/Tests/Debug/KiteJobsECSTests.exe ej01-lifecycle-admission` | Exit 0; `RESULT ej01-lifecycle-admission PASS` |
+| `build-review/Tests/Release/KiteJobsECSTests.exe ej01-lifecycle-admission` | Exit 0; `RESULT ej01-lifecycle-admission PASS` |
 | `git diff --check c5b3d23^ c5b3d23` | Exit 0 |
 
 On the current shared HEAD (`3145a30`, which already contains EJ-02 on top of EJ-01), the independent regression run was:
@@ -34,7 +34,7 @@ On the current shared HEAD (`3145a30`, which already contains EJ-02 on top of EJ
 | Check | Debug | Release |
 | --- | --- | --- |
 | `ctest --test-dir build -C <config> --output-on-failure` | 24/24, exit 0 | 24/24, exit 0 |
-| `AxleJobsECSTests.exe ej01-lifecycle-admission` | Exit 0 | Exit 0 |
+| `KiteJobsECSTests.exe ej01-lifecycle-admission` | Exit 0 | Exit 0 |
 | `python scripts/check_architecture.py --root .` | PASS, 342 files / 17 CMake files | same |
 | `python scripts/test_baseline_tools.py` | 18/18, exit 0 | same |
 

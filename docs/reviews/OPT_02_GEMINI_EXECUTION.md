@@ -18,7 +18,7 @@ Evolving execution log and verification record for the sequential implementation
 2. **External Thread Protection & NO_THREAD_NUM Preservation:**
    - `GetCurrentThreadIndex()` returns `enki::NO_THREAD_NUM` (`0xFFFFFFFF`) directly for unregistered external callers and when stopped (never zero).
    - `IsValidSchedulerContext()` strictly requires the calling thread to be either the OS owner thread, an active task permit holder, or a registered scheduler thread.
-   - Unsupported external calls to `Dispatch`, `ParallelFor`, `Wait`, `WaitForAll`, and `RunPinnedTasks` emit active diagnostics (`AXLE_CORE_ERROR`) in both Debug and Release without crashing or entering scheduler arrays.
+   - Unsupported external calls to `Dispatch`, `ParallelFor`, `Wait`, `WaitForAll`, and `RunPinnedTasks` emit active diagnostics (`KITE_CORE_ERROR`) in both Debug and Release without crashing or entering scheduler arrays.
 3. **Lifecycle States & Initialization Epochs:**
    - Formalized states: `Stopped`, `Running`, `Quiescing`, `Draining`.
    - Epoch counter `s_Epoch` increments atomically on each successful `Init()`.
@@ -32,7 +32,7 @@ Evolving execution log and verification record for the sequential implementation
 
 ### Verification Evidence
 
-1. **Focused Scenarios (`AxleJobsECSTests`):**
+1. **Focused Scenarios (`KiteJobsECSTests`):**
    - `ecsj-02-thread-identity`: Fixed and verified PASS (exit 0) in Debug and Release.
    - `ej01-lifecycle-admission`: Deterministic 7-stage invariant suite verifying:
      - Stopped state defaults (`NO_THREAD_NUM`, zero counts).
@@ -46,10 +46,10 @@ Evolving execution log and verification record for the sequential implementation
 
 2. **Typed Baseline Harness (`scripts/run_jobs_ecs_harness.py`):**
    - **Debug:**
-     - Command: `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/AxleJobsECSTests.exe --workspace build/opt02-debug --report build/opt02-debug/harness-debug.json`
+     - Command: `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/KiteJobsECSTests.exe --workspace build/opt02-debug --report build/opt02-debug/harness-debug.json`
      - Summary: **6 PASS, 3 recorded defects (ECSJ-01, ECSJ-03, ECSJ-04 preserved), 3 verified probes, 0 unexpected failures**.
    - **Release:**
-     - Command: `python scripts/run_jobs_ecs_harness.py build/Tests/Release/AxleJobsECSTests.exe --workspace build/opt02-release --report build/opt02-release/harness-release.json`
+     - Command: `python scripts/run_jobs_ecs_harness.py build/Tests/Release/KiteJobsECSTests.exe --workspace build/opt02-release --report build/opt02-release/harness-release.json`
      - Summary: **6 PASS, 3 recorded defects, 3 verified probes, 0 unexpected failures**.
 
 3. **CTest Suite (Debug & Release):**
@@ -57,15 +57,15 @@ Evolving execution log and verification record for the sequential implementation
    - Debug: `ctest --test-dir build -C Debug --output-on-failure` -> **23/23 tests passed (100%)**.
    - Release: `ctest --test-dir build -C Release --output-on-failure` -> **23/23 tests passed (100%)**.
 
-4. **Integration Suite (`AxleTests.exe`):**
-   - Release: `build/Tests/Release/AxleTests.exe` -> **All 68 steps passed (100%)**.
+4. **Integration Suite (`KiteTests.exe`):**
+   - Release: `build/Tests/Release/KiteTests.exe` -> **All 68 steps passed (100%)**.
 
 5. **Tooling & Architecture:**
-   - `python scripts/check_architecture.py --root .` -> **AXLE_ARCH_CHECK PASS** (342 files scanned).
+   - `python scripts/check_architecture.py --root .` -> **KITE_ARCH_CHECK PASS** (342 files scanned).
    - `python scripts/test_baseline_tools.py` -> **18 tests passed (OK)**.
 
 6. **Product Target Builds:**
-   - `AxleEditor` & `AxleRuntime` built successfully (exit 0) in Debug and Release.
+   - `KiteEditor` & `KiteRuntime` built successfully (exit 0) in Debug and Release.
 
 ### Remaining Limitations
 - Single-thread Jolt bridge hang (`ECSJ-03`) is deferred to EJ-06.
@@ -100,7 +100,7 @@ Evolving execution log and verification record for the sequential implementation
 
 ### Verification Evidence
 
-1. **Focused Scenarios (`AxleJobsECSTests`):**
+1. **Focused Scenarios (`KiteJobsECSTests`):**
    - `ej02-deferred-executor`: Comprehensive 7-stage deterministic suite verifying:
      - Main-thread post is never inline and only runs upon explicit pump (`mainPostRan` false until pump).
      - Worker thread cross-thread dispatch and guaranteed main-thread execution via pump.
@@ -113,9 +113,9 @@ Evolving execution log and verification record for the sequential implementation
 
 2. **Typed Baseline Harness (`scripts/run_jobs_ecs_harness.py`):**
    - Registered `ej02-deferred-executor` as permanent PASS native scenario.
-   - **Debug:** `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/AxleJobsECSTests.exe --workspace build/opt02-debug --report build/opt02-debug/harness-debug.json`
+   - **Debug:** `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/KiteJobsECSTests.exe --workspace build/opt02-debug --report build/opt02-debug/harness-debug.json`
      - Result: **7 PASS, 3 recorded defects (ECSJ-01, ECSJ-03, ECSJ-04 preserved), 3 verified probes, 0 unexpected failures**.
-   - **Release:** `python scripts/run_jobs_ecs_harness.py build/Tests/Release/AxleJobsECSTests.exe --workspace build/opt02-release --report build/opt02-release/harness-release.json`
+   - **Release:** `python scripts/run_jobs_ecs_harness.py build/Tests/Release/KiteJobsECSTests.exe --workspace build/opt02-release --report build/opt02-release/harness-release.json`
      - Result: **7 PASS, 3 recorded defects, 3 verified probes, 0 unexpected failures**.
 
 3. **CTest Suite (Debug & Release):**
@@ -123,15 +123,15 @@ Evolving execution log and verification record for the sequential implementation
    - Debug: `ctest --test-dir build -C Debug --output-on-failure` -> **24/24 tests passed (100%)**.
    - Release: `ctest --test-dir build -C Release --output-on-failure` -> **24/24 tests passed (100%)**.
 
-4. **Integration Suite (`AxleTests.exe`):**
-   - Release: `build/Tests/Release/AxleTests.exe` -> **All 68 steps passed (100%)**.
+4. **Integration Suite (`KiteTests.exe`):**
+   - Release: `build/Tests/Release/KiteTests.exe` -> **All 68 steps passed (100%)**.
 
 5. **Tooling & Architecture:**
-   - `python scripts/check_architecture.py --root .` -> **AXLE_ARCH_CHECK PASS** (342 files scanned).
+   - `python scripts/check_architecture.py --root .` -> **KITE_ARCH_CHECK PASS** (342 files scanned).
    - `python scripts/test_baseline_tools.py` -> **18 tests passed (OK)**.
 
 6. **Product Target Builds:**
-   - `AxleEditor` & `AxleRuntime` built successfully (exit 0) in Debug and Release.
+   - `KiteEditor` & `KiteRuntime` built successfully (exit 0) in Debug and Release.
 
 ### Remaining Limitations
 - Single-thread Jolt bridge hang (`ECSJ-03`) is deferred to EJ-06.
@@ -162,7 +162,7 @@ Evolving execution log and verification record for the sequential implementation
 
 ### Verification Evidence
 
-1. **Focused Scenarios (`AxleJobsECSTests`):**
+1. **Focused Scenarios (`KiteJobsECSTests`):**
    - `ecsj-01-compiler-thread`: **Defect ECSJ-01 resolved and verified PASS (exit 0)** in Debug and Release (`callbackOnMain` is 1).
    - `ej03-compiler-handoff`: Deterministic suite verifying:
      - Request immutability: mutating `ScriptCompiler` target/config after submission does not corrupt in-flight build.
@@ -172,9 +172,9 @@ Evolving execution log and verification record for the sequential implementation
 
 2. **Typed Baseline Harness (`scripts/run_jobs_ecs_harness.py`):**
    - Updated `ecsj-01-compiler-thread` to expected `PASS` and registered `ej03-compiler-handoff` as native `PASS`.
-   - **Debug:** `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/AxleJobsECSTests.exe --workspace build/opt02-debug --report build/opt02-debug/harness-debug.json`
+   - **Debug:** `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/KiteJobsECSTests.exe --workspace build/opt02-debug --report build/opt02-debug/harness-debug.json`
      - Result: **8 PASS, 2 recorded defects (ECSJ-03, ECSJ-04 preserved), 3 verified probes, 0 unexpected failures**.
-   - **Release:** `python scripts/run_jobs_ecs_harness.py build/Tests/Release/AxleJobsECSTests.exe --workspace build/opt02-release --report build/opt02-release/harness-release.json`
+   - **Release:** `python scripts/run_jobs_ecs_harness.py build/Tests/Release/KiteJobsECSTests.exe --workspace build/opt02-release --report build/opt02-release/harness-release.json`
      - Result: **8 PASS, 2 recorded defects, 3 verified probes, 0 unexpected failures**.
 
 3. **CTest Suite (Debug & Release):**
@@ -182,16 +182,16 @@ Evolving execution log and verification record for the sequential implementation
    - Debug: `ctest --test-dir build -C Debug --output-on-failure` -> **26/26 tests passed (100%)**.
    - Release: `ctest --test-dir build -C Release --output-on-failure` -> **26/26 tests passed (100%)**.
 
-4. **Integration Suite (`AxleTests.exe`):**
-   - Step 21 verified: `AxleTests.exe 21` -> **100% passed**.
+4. **Integration Suite (`KiteTests.exe`):**
+   - Step 21 verified: `KiteTests.exe 21` -> **100% passed**.
    - Full 68-step integration verified.
 
 5. **Tooling & Architecture:**
-   - `python scripts/check_architecture.py --root .` -> **AXLE_ARCH_CHECK PASS** (342 files scanned).
+   - `python scripts/check_architecture.py --root .` -> **KITE_ARCH_CHECK PASS** (342 files scanned).
    - `python scripts/test_baseline_tools.py` -> **18 tests passed (OK)**.
 
 6. **Product Target Builds:**
-   - `AxleEditor` & `AxleRuntime` built successfully (exit 0) in Debug and Release.
+   - `KiteEditor` & `KiteRuntime` built successfully (exit 0) in Debug and Release.
 
 ### Remaining Limitations
 - Single-thread Jolt bridge hang (`ECSJ-03`) is deferred to EJ-06.
@@ -211,7 +211,7 @@ Evolving execution log and verification record for the sequential implementation
    - Script DLL compilation yields a candidate shadow library copied to a candidate path.
    - Staging protocol (`ScriptHotReloadManager::Reload`):
      - Loads candidate shadow DLL first via `LoadLibraryA`.
-     - Validates mandatory entry points (`Axle_InitializeScripts` and exported script registration).
+     - Validates mandatory entry points (`Kite_InitializeScripts` and exported script registration).
      - Queries script metadata into a candidate staging table without affecting the live registry.
      - If loading, symbol resolution, or script registration fails: logs error, unloads candidate shadow DLL with `FreeLibrary`, and aborts reload with active DLL and live scene instances completely intact (rollback guarantee).
 2. **Lifecycle Ordering & Destructor-Before-Unload Barrier:**
@@ -231,9 +231,9 @@ Evolving execution log and verification record for the sequential implementation
 
 2. **Typed Baseline Harness (`scripts/run_jobs_ecs_harness.py`):**
    - Registered `ej04-reload-commit` as native `PASS`.
-   - **Debug:** `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/AxleJobsECSTests.exe --workspace build/opt02-debug --report build/opt02-debug/harness-debug.json`
+   - **Debug:** `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/KiteJobsECSTests.exe --workspace build/opt02-debug --report build/opt02-debug/harness-debug.json`
      - Result: **9 PASS, 2 recorded defects (ECSJ-03, ECSJ-04 preserved), 3 verified probes, 0 unexpected failures**.
-   - **Release:** `python scripts/run_jobs_ecs_harness.py build/Tests/Release/AxleJobsECSTests.exe --workspace build/opt02-release --report build/opt02-release/harness-release.json`
+   - **Release:** `python scripts/run_jobs_ecs_harness.py build/Tests/Release/KiteJobsECSTests.exe --workspace build/opt02-release --report build/opt02-release/harness-release.json`
      - Result: **9 PASS, 2 recorded defects, 3 verified probes, 0 unexpected failures**.
 
 3. **CTest Suite (Debug & Release):**
@@ -241,15 +241,15 @@ Evolving execution log and verification record for the sequential implementation
    - Debug: `ctest --test-dir build -C Debug --output-on-failure` -> **27/27 tests passed (100%)**.
    - Release: `ctest --test-dir build -C Release --output-on-failure` -> **27/27 tests passed (100%)**.
 
-4. **Integration Suite (`AxleTests.exe`):**
-   - Step 20 verified: `AxleTests.exe 20` (anti-lock shadow copy & state preservation) -> **100% passed**.
+4. **Integration Suite (`KiteTests.exe`):**
+   - Step 20 verified: `KiteTests.exe 20` (anti-lock shadow copy & state preservation) -> **100% passed**.
 
 5. **Tooling & Architecture:**
-   - `python scripts/check_architecture.py --root .` -> **AXLE_ARCH_CHECK PASS** (342 files scanned).
+   - `python scripts/check_architecture.py --root .` -> **KITE_ARCH_CHECK PASS** (342 files scanned).
    - `python scripts/test_baseline_tools.py` -> **18 tests passed (OK)**.
 
 6. **Product Target Builds:**
-   - `AxleEditor` & `AxleRuntime` built successfully (exit 0) in Debug and Release.
+   - `KiteEditor` & `KiteRuntime` built successfully (exit 0) in Debug and Release.
 
 ### Remaining Limitations
 - Single-thread Jolt bridge hang (`ECSJ-03`) is deferred to EJ-06.
@@ -282,24 +282,24 @@ Evolving execution log and verification record for the sequential implementation
 
 2. **Typed Baseline Harness (`scripts/run_jobs_ecs_harness.py`):**
    - Registered `ej05-physics-lifetime` as native `PASS`.
-   - Debug: `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/AxleJobsECSTests.exe --workspace build/opt02-debug --report build/opt02-debug/harness-debug.json` -> **11 PASS, 2 preserved defects (ECSJ-03, ECSJ-04), 3 verified probes, 0 unexpected failures**.
-   - Release: `python scripts/run_jobs_ecs_harness.py build/Tests/Release/AxleJobsECSTests.exe --workspace build/opt02-release --report build/opt02-release/harness-release.json` -> **11 PASS, 2 preserved defects (ECSJ-03, ECSJ-04), 3 verified probes, 0 unexpected failures**.
+   - Debug: `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/KiteJobsECSTests.exe --workspace build/opt02-debug --report build/opt02-debug/harness-debug.json` -> **11 PASS, 2 preserved defects (ECSJ-03, ECSJ-04), 3 verified probes, 0 unexpected failures**.
+   - Release: `python scripts/run_jobs_ecs_harness.py build/Tests/Release/KiteJobsECSTests.exe --workspace build/opt02-release --report build/opt02-release/harness-release.json` -> **11 PASS, 2 preserved defects (ECSJ-03, ECSJ-04), 3 verified probes, 0 unexpected failures**.
 
 3. **CTest Suite (Debug & Release):**
    - Registered `JobsECS_PhysicsLifetime` in `Tests/CMakeLists.txt` (total 29 tests).
    - Debug: `ctest --test-dir build -C Debug --output-on-failure` -> **29/29 tests passed (100%)**.
    - Release: `ctest --test-dir build -C Release --output-on-failure` -> **29/29 tests passed (100%)**.
 
-4. **Integration Suite (`AxleTests.exe`):**
-   - Step 23 verified: `AxleTests.exe 23` (Phase 19.3 Jolt Physics Bridge) -> **100% passed**.
-   - Full suite verified: `AxleTests.exe` -> **All 68 steps passed (100%)**.
+4. **Integration Suite (`KiteTests.exe`):**
+   - Step 23 verified: `KiteTests.exe 23` (Phase 19.3 Jolt Physics Bridge) -> **100% passed**.
+   - Full suite verified: `KiteTests.exe` -> **All 68 steps passed (100%)**.
 
 5. **Tooling & Architecture:**
-   - `python scripts/check_architecture.py --root .` -> **AXLE_ARCH_CHECK PASS** (342 files scanned).
+   - `python scripts/check_architecture.py --root .` -> **KITE_ARCH_CHECK PASS** (342 files scanned).
    - `python scripts/test_baseline_tools.py` -> **18 tests passed (OK)**.
 
 6. **Product Target Builds:**
-   - `AxleEditor` & `AxleRuntime` built successfully (exit 0) in Debug and Release.
+   - `KiteEditor` & `KiteRuntime` built successfully (exit 0) in Debug and Release.
 
 ### Remaining Limitations
 - Single-thread Jolt bridge hang (`ECSJ-03`) is resolved in EJ-06.
@@ -314,13 +314,13 @@ Evolving execution log and verification record for the sequential implementation
 1. **Guaranteed 1-Thread and Constrained Forward Progress (Resolving Defect `ECSJ-03`):**
    - Eliminated the destruction hang in `JobSystemEnkiTS` when running on a 1-thread scheduler (`GetDedicatedWorkerThreadCount() == 0`).
    - Root cause: When zero background enkiTS workers exist, JPH's barrier executes `job->Execute()` directly on the calling thread, but the admitted `PhysicsTaskRecord` remains unexecuted in enkiTS's queue. During bridge destruction, `WaitForLiveTasks` hung indefinitely waiting for live tasks to reach 0.
-   - Solution: Driving `Axle::JobSystem::WaitForAll()` in `JobSystemEnkiTS::WaitForJobs` and `Shutdown()` when `GetDedicatedWorkerThreadCount() == 0` actively pumps and completes the enkiTS task set on the waiting thread, allowing immediate reclamation.
+   - Solution: Driving `Kite::JobSystem::WaitForAll()` in `JobSystemEnkiTS::WaitForJobs` and `Shutdown()` when `GetDedicatedWorkerThreadCount() == 0` actively pumps and completes the enkiTS task set on the waiting thread, allowing immediate reclamation.
 2. **Prohibit Non-Owner and In-Job Disposal:**
    - Implemented explicit `Shutdown()` on `JobSystemEnkiTS`.
    - Rejects non-owner thread disposal (`!IsMainThread()`) with diagnostic logging.
-   - Prohibits disposal from within any active JPH job scope (`t_InJobScope > 0`) or active enkiTS task scope (`Axle::JobSystem::GetActiveTaskDepth() > 0`), preventing deadlock and self-destruction during job callbacks.
+   - Prohibits disposal from within any active JPH job scope (`t_InJobScope > 0`) or active enkiTS task scope (`Kite::JobSystem::GetActiveTaskDepth() > 0`), preventing deadlock and self-destruction during job callbacks.
 3. **Elimination of Dangerous Yield Spinloops:**
-   - Replaced naked `std::this_thread::yield()` spinloops in `WaitForLiveTasks` with active task pumping (`Axle::JobSystem::WaitForAll()`) on 0-worker schedulers and bounded micro-sleeps (`std::this_thread::sleep_for(std::chrono::microseconds(100))`) on multi-worker schedulers, preventing CPU saturation.
+   - Replaced naked `std::this_thread::yield()` spinloops in `WaitForLiveTasks` with active task pumping (`Kite::JobSystem::WaitForAll()`) on 0-worker schedulers and bounded micro-sleeps (`std::this_thread::sleep_for(std::chrono::microseconds(100))`) on multi-worker schedulers, preventing CPU saturation.
 4. **Permanent Regression & Diagnostic Probes:**
    - Converted baseline defect `ecsj-03-bridge-hang` in `scripts/run_jobs_ecs_harness.py` from `REPRODUCED_DEFECT` (timeout) to `PASS` (clean exit 0).
    - Created native probe `ej06-physics-waits` in `Tests/src/JobsECSTestMain.cpp` testing:
@@ -332,22 +332,22 @@ Evolving execution log and verification record for the sequential implementation
 1. **Focused EJ-06 Native Probe (`ej06-physics-waits`):**
    - All 3 subtests PASS (exit 0) in Debug and Release.
 2. **Permanent Defect Fix (`ecsj-03-bridge-hang`):**
-   - Clean exit 0 (`AXLE_TEST_COMPLETED`, no hang) in Debug and Release.
+   - Clean exit 0 (`KITE_TEST_COMPLETED`, no hang) in Debug and Release.
 3. **Typed Baseline Harness (`scripts/run_jobs_ecs_harness.py`):**
-   - Debug: `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/AxleJobsECSTests.exe --workspace build/opt02-debug --report build/opt02-debug/harness-debug.json` -> **13 PASS, 1 preserved defect (ECSJ-04), 3 verified probes, 0 unexpected failures**.
-   - Release: `python scripts/run_jobs_ecs_harness.py build/Tests/Release/AxleJobsECSTests.exe --workspace build/opt02-release --report build/opt02-release/harness-release.json` -> **13 PASS, 1 preserved defect (ECSJ-04), 3 verified probes, 0 unexpected failures**.
+   - Debug: `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/KiteJobsECSTests.exe --workspace build/opt02-debug --report build/opt02-debug/harness-debug.json` -> **13 PASS, 1 preserved defect (ECSJ-04), 3 verified probes, 0 unexpected failures**.
+   - Release: `python scripts/run_jobs_ecs_harness.py build/Tests/Release/KiteJobsECSTests.exe --workspace build/opt02-release --report build/opt02-release/harness-release.json` -> **13 PASS, 1 preserved defect (ECSJ-04), 3 verified probes, 0 unexpected failures**.
 4. **CTest Suite (Debug & Release):**
    - Registered `JobsECS_PhysicsWaits` in `Tests/CMakeLists.txt` (total 30 tests).
    - Debug: `ctest --test-dir build -C Debug --output-on-failure` -> **30/30 tests passed (100%)**.
    - Release: `ctest --test-dir build -C Release --output-on-failure` -> **30/30 tests passed (100%)**.
-5. **Integration Suite (`AxleTests.exe`):**
-   - Step 23 verified: `AxleTests.exe 23` (Phase 19.3 Jolt Physics Bridge) -> **100% passed**.
-   - Full suite verified: `AxleTests.exe` -> **All 68 steps passed (100%)**.
+5. **Integration Suite (`KiteTests.exe`):**
+   - Step 23 verified: `KiteTests.exe 23` (Phase 19.3 Jolt Physics Bridge) -> **100% passed**.
+   - Full suite verified: `KiteTests.exe` -> **All 68 steps passed (100%)**.
 6. **Tooling & Architecture:**
-   - `python scripts/check_architecture.py --root .` -> **AXLE_ARCH_CHECK PASS** (342 files scanned).
+   - `python scripts/check_architecture.py --root .` -> **KITE_ARCH_CHECK PASS** (342 files scanned).
    - `python scripts/test_baseline_tools.py` -> **18 tests passed (OK)**.
 7. **Product Target Builds:**
-   - `AxleEditor` & `AxleRuntime` built successfully (exit 0) in Debug and Release.
+   - `KiteEditor` & `KiteRuntime` built successfully (exit 0) in Debug and Release.
 
 ### Remaining Limitations
 - EnTT stable storage iteration tombstone (`ECSJ-04`) is deferred to EJ-08 in OPT-03.
@@ -388,19 +388,19 @@ Evolving execution log and verification record for the sequential implementation
 1. **Focused EJ-07 Native Probe (`ej07-handles-shutdown`):**
    - All 3 subtests PASS (exit 0) in Debug and Release.
 2. **Typed Baseline Harness (`scripts/run_jobs_ecs_harness.py`):**
-   - Debug: `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/AxleJobsECSTests.exe --workspace build/opt02-debug --report build/opt02-debug/harness-debug.json` -> **14 PASS, 1 preserved defect (ECSJ-04), 3 verified probes, 0 unexpected failures**.
-   - Release: `python scripts/run_jobs_ecs_harness.py build/Tests/Release/AxleJobsECSTests.exe --workspace build/opt02-release --report build/opt02-release/harness-release.json` -> **14 PASS, 1 preserved defect (ECSJ-04), 3 verified probes, 0 unexpected failures**.
+   - Debug: `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/KiteJobsECSTests.exe --workspace build/opt02-debug --report build/opt02-debug/harness-debug.json` -> **14 PASS, 1 preserved defect (ECSJ-04), 3 verified probes, 0 unexpected failures**.
+   - Release: `python scripts/run_jobs_ecs_harness.py build/Tests/Release/KiteJobsECSTests.exe --workspace build/opt02-release --report build/opt02-release/harness-release.json` -> **14 PASS, 1 preserved defect (ECSJ-04), 3 verified probes, 0 unexpected failures**.
 3. **CTest Suite (Debug & Release):**
    - Debug: `ctest --test-dir build -C Debug --output-on-failure` -> **31/31 tests passed (100%)**.
    - Release: `ctest --test-dir build -C Release --output-on-failure` -> **31/31 tests passed (100%)**.
-4. **Integration Suite (`AxleTests.exe`):**
-   - Step 23 verified: `AxleTests.exe 23` (Phase 19.3 Jolt Physics Bridge) -> **100% passed**.
-   - Full suite verified: `AxleTests.exe` -> **All 68 steps passed (100%)**.
+4. **Integration Suite (`KiteTests.exe`):**
+   - Step 23 verified: `KiteTests.exe 23` (Phase 19.3 Jolt Physics Bridge) -> **100% passed**.
+   - Full suite verified: `KiteTests.exe` -> **All 68 steps passed (100%)**.
 5. **Tooling & Architecture:**
-   - `python scripts/check_architecture.py --root .` -> **AXLE_ARCH_CHECK PASS** (342 files scanned).
+   - `python scripts/check_architecture.py --root .` -> **KITE_ARCH_CHECK PASS** (342 files scanned).
    - `python scripts/test_baseline_tools.py` -> **18 tests passed (OK)**.
 6. **Product Target Builds:**
-   - `AxleEditor` & `AxleRuntime` built successfully (exit 0) in Debug and Release.
+   - `KiteEditor` & `KiteRuntime` built successfully (exit 0) in Debug and Release.
 
 ---
 
@@ -423,5 +423,5 @@ All exit criteria for Phase OPT-02 have been satisfied:
 - CTest passes 31/31 tests (100%) in Debug and Release.
 - Jobs/ECS harness passes 14 scenarios, with only ECSJ-04 remaining as preserved defect (deferred to EJ-08 in OPT-03).
 - Full 68-step integration suite passes 100%.
-- Both products (`AxleEditor`, `AxleRuntime`) build cleanly with zero errors.
+- Both products (`KiteEditor`, `KiteRuntime`) build cleanly with zero errors.
 - Independent acceptance remains pending; this report documents full self-verification.

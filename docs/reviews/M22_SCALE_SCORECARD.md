@@ -1,6 +1,6 @@
 # Milestone 22 — Dense-Scene Scale Scorecard, Determinism Matrix & M23/M26 Handoff
 
-- **Source Fixture & Harness:** [Test_M22ScaleScorecard.cpp](../../Tests/src/Test_M22ScaleScorecard.cpp) (`AxleM22ScaleScorecardTests` / CTest `M22ScaleScorecardTests`)
+- **Source Fixture & Harness:** [Test_M22ScaleScorecard.cpp](../../Tests/src/Test_M22ScaleScorecard.cpp) (`KiteM22ScaleScorecardTests` / CTest `M22ScaleScorecardTests`)
 - **Hardware & Runtime Configuration:** `13th Gen Intel(R) Core(TM) i5-13400`, Windows, `JobSystem` `WorkerThreads = 4` (`3` dedicated workers + scheduler thread, `HWThreads = 16`), Jolt Physics v5.2.0 (`Concurrency = 4`)
 - **Deterministic Run Parameters:** `Seed = 0x4d32325343414c45`, `FixedDt = 1/60s` (`0.0166667s`)
 - **Default `SimulationScaleSettings`:**
@@ -15,7 +15,7 @@
 
 All tick timings are reported in microseconds (`µs`) across the post-warmup measured window; `ctrl`, `phys`, `sync`, and `anim` are per-tick phase averages (`SimulationPhase`), `ext` is `ExtractRenderWorld` latency (`µs`, 1 snapshot at end of Scenario A, mean over 6 snapshots every 10 ticks in Scenario B). In Scenario A (`FullRate` and `M22`), every 4th actor has a 24-bone `AnimatorComponent` + `SkeletalMeshComponent` and every 4th actor has a dynamic `RigidBody3D` (`kNearActive = 32`: 16 `Full`, 16 `Near`, remainder far/dormant beyond `420 m`).
 
-### 1.1 Release Results (`Tests/Release/AxleM22ScaleScorecardTests.exe`, `elapsed = 1.84s`)
+### 1.1 Release Results (`Tests/Release/KiteM22ScaleScorecardTests.exe`, `elapsed = 1.84s`)
 
 | Scenario | Mode | `N` | Tick `p50 / p95 / p99` (`µs`) | Phases (`ctrl / phys / sync / anim / ext`, `µs`) | `due` Dispatches | `pose` Eval (`skip`) | `physSync` (`sleep`) | `cand` / `hist` / `audit` | `StateHash` / `DispatchHash` |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :--- |
@@ -37,7 +37,7 @@ All tick timings are reported in microseconds (`µs`) across the post-warmup mea
   - Median fixed-tick CPU drops **58.8x** (`7658.90 µs` -> `130.30 µs`); `FixedControls` drops **92.8x** (`2812.21 µs` -> `30.30 µs`); `AnimationVFX` drops **61.6x** (`4492.43 µs` -> `72.89 µs`); `PostStepSync` drops **150.7x** (`559.09 µs` -> `3.71 µs`).
   - Constant-active work counters remain **invariant across 20x total scene growth (`500 -> 10,000`)**: `due = 960`, `pose = 240`, `physSync = 136`, `sleep = 8`, `cand = 33`, `DispatchHash = 0x660bb0cf2b8f3a75`.
 
-### 1.2 Debug Results (`Tests/Debug/AxleM22ScaleScorecardTests.exe`, `elapsed = 59.22s`)
+### 1.2 Debug Results (`Tests/Debug/KiteM22ScaleScorecardTests.exe`, `elapsed = 59.22s`)
 
 | Scenario | Mode | `N` | Tick `p50 / p95 / p99` (`µs`) | Phases (`ctrl / phys / sync / anim / ext`, `µs`) | `due` Dispatches | `pose` Eval (`skip`) | `physSync` (`sleep`) | `cand` / `hist` / `audit` | `StateHash` / `DispatchHash` |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :--- |
@@ -80,7 +80,7 @@ Tested across `40` dynamic rigid bodies (`10` Full, `30` Near with staggered que
 
 ## 3. Focused CTest Gates (`M22-E1.1`)
 
-- `python scripts/check_architecture.py` -> `AXLE_ARCH_CHECK PASS` (`Files scanned: 804; CMake files: 29`).
+- `python scripts/check_architecture.py` -> `KITE_ARCH_CHECK PASS` (`Files scanned: 804; CMake files: 29`).
 - **Release (`3.09s`):** `AnimationCoreTests` (`0.09s`), `AnimationUnitTests` (`1.07s`), `SharedRuntimePhasesUnitTests` (`0.14s`), `M22ScaleScorecardTests` (`1.78s`) — **4/4 PASSED**.
 - **Debug (`73.33s`):** `AnimationCoreTests` (`0.64s`), `AnimationUnitTests` (`9.86s`), `SharedRuntimePhasesUnitTests` (`2.91s`), `M22ScaleScorecardTests` (`59.91s`) — **4/4 PASSED**.
 
@@ -95,7 +95,7 @@ Tested across `40` dynamic rigid bodies (`10` Full, `30` Near with staggered que
   - M23 begins with `M23-A0 / C23-00` (`Engine/SceneRendering` extraction from `Engine/Scene`); M22 simulation files under `Engine/Scene` and `Engine/SceneData` contain zero `SceneRendering` / GPU-pass includes.
   - Note in `ScenarioA_Sparse` at `N = 10,000`: while fixed-tick simulation dropped `58.8x` to `130.30 µs`, unculled `ExtractRenderWorld` took `19,736.60 µs` because M22 does not perform render-side frustum/HiZ culling (owned by M23). M23 can also activate compact prefix Bone LOD palette truncation (`ActiveBoneCount`) on explicitly remapped skeletal mesh LODs.
 - **Handoff to M26 (Performance Rollout & Master Benchmarks):**
-  - Reuse `M22ScaleScorecardTests` (`--output-on-failure`) and `AxleM22ScaleScorecardTests.exe` alongside M23–M25 telemetry under watchdog execution.
+  - Reuse `M22ScaleScorecardTests` (`--output-on-failure`) and `KiteM22ScaleScorecardTests.exe` alongside M23–M25 telemetry under watchdog execution.
 
 ---
 
@@ -124,7 +124,7 @@ Executed post-`M22-E2.2` in both **Release** and **Debug** on `main`:
 - **`M22-E2.2` Targeted CTest Matrix (`10/10` PASS in both configs):**
   - **Release (`3.96s`):** `AnimationUnitTests`, `PrefabUnitTests`, `SceneDataUnitTests`, `SceneCodecUnitTests`, `SharedRuntimePhasesUnitTests`, `SimulationClockUnitTests`, `M22ScaleScorecardTests`, `ScriptLifecycleReviewTests`, `ScriptPersistenceAndReflectionUnitTests`, `CameraDirectorUnitTests` — **`10/10` PASS**.
   - **Debug (`77.76s`):** same `10/10` suites — **`10/10` PASS**.
-  - **`AxleSkinnedRenderingTests.exe` (Release):** `dx12` PASS, `vulkan` PASS, `gl` PASS.
+  - **`KiteSkinnedRenderingTests.exe` (Release):** `dx12` PASS, `vulkan` PASS, `gl` PASS.
 
 ### 4.2 Reproduction Commands (Windows PowerShell 5.1)
 
@@ -133,9 +133,9 @@ python scripts/check_architecture.py
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 foreach ($cfg in @('Debug', 'Release')) {
-    python scripts/run_with_watchdog.py --inactivity-timeout 120 --name "m22-scorecard-build-$cfg" -- cmake --build build --config $cfg --target AxleM22ScaleScorecardTests AxleSharedRuntimePhasesUnitTests AxleAnimationUnitTests AxleAnimationCoreTests
+    python scripts/run_with_watchdog.py --inactivity-timeout 120 --name "m22-scorecard-build-$cfg" -- cmake --build build --config $cfg --target KiteM22ScaleScorecardTests KiteSharedRuntimePhasesUnitTests KiteAnimationUnitTests KiteAnimationCoreTests
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    python scripts/run_with_watchdog.py --inactivity-timeout 120 --name "m22-scorecard-run-$cfg" -- ".\build\Tests\$cfg\AxleM22ScaleScorecardTests.exe"
+    python scripts/run_with_watchdog.py --inactivity-timeout 120 --name "m22-scorecard-run-$cfg" -- ".\build\Tests\$cfg\KiteM22ScaleScorecardTests.exe"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     python scripts/run_with_watchdog.py --inactivity-timeout 120 --name "m22-scorecard-ctest-$cfg" -- ctest --test-dir build -C $cfg --output-on-failure -R "^(M22ScaleScorecardTests|SharedRuntimePhasesUnitTests|AnimationUnitTests|AnimationCoreTests)$"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

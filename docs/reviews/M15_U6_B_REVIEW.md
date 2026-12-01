@@ -36,23 +36,23 @@ Representative D3D12 Release red-channel readbacks were 0.865723 at center and o
 Both configurations built and linked with exit 0. After the final Vulkan storage-format edit, the environment fixture, Editor and Runtime were rebuilt in both configurations with exit 0. The packaged Editor and Runtime fog shader hashes match the corrected source.
 
 ```powershell
-cmake --build build --config <Config> --target AxleRenderUnitTests AxleRHIResourceViewTests AxleRHIStateTests AxleRenderServiceTests AxleEnvironmentRenderingTests AxleEditor AxleRuntime -- /m:4 /v:minimal
-cmake --build build --config <Config> --target AxleEnvironmentRenderingTests AxleEditor AxleRuntime -- /m:4 /v:minimal
+cmake --build build --config <Config> --target KiteRenderUnitTests KiteRHIResourceViewTests KiteRHIStateTests KiteRenderServiceTests KiteEnvironmentRenderingTests KiteEditor KiteRuntime -- /m:4 /v:minimal
+cmake --build build --config <Config> --target KiteEnvironmentRenderingTests KiteEditor KiteRuntime -- /m:4 /v:minimal
 ```
 
 Build logs are `build/agent-runs/M15-U6-B/codex/build-<Config>.log` and `build-format-<Config>.log` in the same directory. The MSVC linker emitted LNK4098 during the builds. The exact test command lines, working directory and exit codes are in the `<Config>/*.log` subdirectories.
 
 | Command from repository root | Debug | Release |
 | --- | --- | --- |
-| `build/Tests/<Config>/AxleRenderUnitTests.exe` | 0 | 0 |
+| `build/Tests/<Config>/KiteRenderUnitTests.exe` | 0 | 0 |
 | `ctest --test-dir build -C <Config> --output-on-failure -R "^(M15FroxelFogContract\|M15HiZContract\|M15OcclusionContract\|M15ReflectionCaptureContract\|RenderHarnessFailure)$"` | 0, 5/5 | 0, 5/5 |
-| `AxleRHIStateTests.exe policy` | 0 | 0 |
-| `AxleRHIStateTests.exe <backend>` | 0, both | 0, both |
-| `AxleRHIResourceViewTests.exe <backend> storage` | 0, both | 0, both |
-| `AxleRenderServiceTests.exe <backend>` | 0, both | 0, both |
-| `AxleEnvironmentRenderingTests.exe <backend> build/agent-runs/M15-U6-B/codex/<Config>/<backend>` | 0, both | 0, both |
-| `AxleRHIResourceViewTests.exe <backend> targets` | 0, both | 0, both |
-| `AxleEditor.exe --verify-empty-startup --rhi=<backend> --no-fallback --rhi-validation` | 0, both | 0, both |
+| `KiteRHIStateTests.exe policy` | 0 | 0 |
+| `KiteRHIStateTests.exe <backend>` | 0, both | 0, both |
+| `KiteRHIResourceViewTests.exe <backend> storage` | 0, both | 0, both |
+| `KiteRenderServiceTests.exe <backend>` | 0, both | 0, both |
+| `KiteEnvironmentRenderingTests.exe <backend> build/agent-runs/M15-U6-B/codex/<Config>/<backend>` | 0, both | 0, both |
+| `KiteRHIResourceViewTests.exe <backend> targets` | 0, both | 0, both |
+| `KiteEditor.exe --verify-empty-startup --rhi=<backend> --no-fallback --rhi-validation` | 0, both | 0, both |
 
 The backend arguments were `dx12` and `vulkan`. Test binaries are under `build/Tests/<Config>` and Editor is under `build/Editor/<Config>`. The previously open U6-A D3D12 windowed viewport and Editor startup checks passed during this review. Both windowed Editor checks exercised five UI frames per configuration.
 

@@ -116,12 +116,12 @@ Native linear-HDR oracles agree across Debug/Release DX12/Vulkan:
   clip bias leaves the real receiver visible. Pre/post-submit failure tests retain
   the old native generation and pixels, and unchanged transient inputs retry.
 
-Commands: build `AxleRenderUnitTests`, `AxleEnvironmentRenderingTests`,
-`AxleEnvironmentBakeTests`, `AxleRHIResourceViewTests`, `AxleEditor`, `AxleRuntime`,
-`AxleMaterialGraphTests`, `AxleMaterialGraphCompilerTests`,
-`AxleMaterialGraphOpenGLPolicyTests`, `AxleMaterialGraphSlangTests`,
-`AxleMaterialGraphRuntimeTests`, `AxleMaterialGraphResourceTests`,
-`AxlePluginSessionTests` using `cmake --build build --config {Debug,Release}
+Commands: build `KiteRenderUnitTests`, `KiteEnvironmentRenderingTests`,
+`KiteEnvironmentBakeTests`, `KiteRHIResourceViewTests`, `KiteEditor`, `KiteRuntime`,
+`KiteMaterialGraphTests`, `KiteMaterialGraphCompilerTests`,
+`KiteMaterialGraphOpenGLPolicyTests`, `KiteMaterialGraphSlangTests`,
+`KiteMaterialGraphRuntimeTests`, `KiteMaterialGraphResourceTests`,
+`KitePluginSessionTests` using `cmake --build build --config {Debug,Release}
 --target <the 13 targets above> --parallel 8`. Execute the 34 commands in
 `build/Codex-U5H-verify.ps1`. The two affected native Release reruns are recorded
 by `build/Codex-U5H-retry.ps1` with exact arguments in the final JSON.

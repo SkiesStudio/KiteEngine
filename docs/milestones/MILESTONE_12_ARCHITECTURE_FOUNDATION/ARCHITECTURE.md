@@ -2,7 +2,7 @@
 
 ## 1. Target and Scope
 
-Phase 00 defines the foundational architecture of AxleEngine. Its mandate is to enforce strict, unidirectional layering across the entire engine, eliminate monolithic coupling (such as retiring legacy built-in vehicle subsystems into decoupled plugins), establish modern multi-backend RHI rendering (Direct3D 12 and Vulkan via NVIDIA NRI), and guarantee that the engine core operates without depending on the Editor or windowing systems.
+Phase 00 defines the foundational architecture of KiteEngine. Its mandate is to enforce strict, unidirectional layering across the entire engine, eliminate monolithic coupling (such as retiring legacy built-in vehicle subsystems into decoupled plugins), establish modern multi-backend RHI rendering (Direct3D 12 and Vulkan via NVIDIA NRI), and guarantee that the engine core operates without depending on the Editor or windowing systems.
 
 All subsystems follow the **Single Ownership Principle**: every engine capability (simulation clock, job scheduler, physics world, asset registry, RHI device, and presentation swapchain) is owned by exactly one service and exposed through clean, testable interfaces.
 
@@ -10,14 +10,14 @@ All subsystems follow the **Single Ownership Principle**: every engine capabilit
 
 ## 2. Architectural Layers and Hierarchy
 
-AxleEngine is structured into strict, unidirectional layers. A lower layer may never include, link against, or depend upon a higher layer.
+KiteEngine is structured into strict, unidirectional layers. A lower layer may never include, link against, or depend upon a higher layer.
 
 ```mermaid
 flowchart TD
     subgraph Products ["Layer 7: Shipping Products"]
-        Editor["AxleEditor.exe: Authoring & UI"]
-        Runtime["AxleRuntime.exe: Standalone Player"]
-        Tests["AxleTests.exe: CTest Runner & Suites"]
+        Editor["KiteEditor.exe: Authoring & UI"]
+        Runtime["KiteRuntime.exe: Standalone Player"]
+        Tests["KiteTests.exe: CTest Runner & Suites"]
         Plugins["Optional Plugins: Spline, Terrain, Vehicle"]
     end
 
@@ -96,7 +96,7 @@ flowchart TD
 
 ### 3.4. Fixed-Step Physics Simulation (Jolt Physics)
 - **Clock Authority:** Physics stepping is strictly tied to SimulationClock fixed monotonic intervals (e.g., 60 Hz), completely decoupled from variable frame rates.
-- **Physics Boundary:** Engine/Physics is completely isolated from graphics rendering. Debug visualizations are published via Axle::PhysicsDebug interface, preventing physics code from referencing rendering headers.
+- **Physics Boundary:** Engine/Physics is completely isolated from graphics rendering. Debug visualizations are published via Kite::PhysicsDebug interface, preventing physics code from referencing rendering headers.
 
 ### 3.5. Data-Oriented Component Architecture (EnTT ECS)
 - High-performance, cache-aligned sparse sets.
@@ -104,13 +104,13 @@ flowchart TD
 - Hierarchical parent-child transforms evaluated in derived topological order.
 
 ### 3.6. Sidecar-Free Asset Identity & Persistence
-- **Native Assets:** Embed a canonical first-line header: # AxleFileIdentity: 1 <UUID>. Native assets survive file renaming, external moves, and project relocation.
+- **Native Assets:** Embed a canonical first-line header: # KiteFileIdentity: 1 <UUID>. Native assets survive file renaming, external moves, and project relocation.
 - **Raw Media:** External files (PNG, JPEG, WAV, OBJ, glTF) are referenced by project-root-relative canonical paths.
 - **Zero Sidecar Files:** Eliminates fragile .meta / .uid files; asset registry rebuilds fast in-memory indexes on startup.
 
 ### 3.7. Decoupled Modular Plugins
 - **Plugin SDK:** Clean C-compatible ABI boundary.
-- **Editor vs. Runtime:** Plugins compile as dynamic DLLs during Editor authoring, enabling rapid iteration, and link statically into shipping standalone AxleRuntime.exe.
+- **Editor vs. Runtime:** Plugins compile as dynamic DLLs during Editor authoring, enabling rapid iteration, and link statically into shipping standalone KiteRuntime.exe.
 - **Domain Independence:** Game-specific mechanics (such as vehicles, tracks, terrain) exist exclusively as plugins outside Engine/.
 
 ---
@@ -121,5 +121,5 @@ flowchart TD
 - **Zero Tolerance:** All historical baseline allowances have been permanently retired. Any upward dependency (e.g. Core including Scene, or Physics linking Renderer) immediately triggers build failure:
   ```text
   Files scanned: 576; CMake files: 25
-  AXLE_ARCH_CHECK PASS
+  KITE_ARCH_CHECK PASS
   ```

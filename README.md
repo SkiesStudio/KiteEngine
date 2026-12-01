@@ -1,4 +1,4 @@
-# AxleEngine
+# KiteEngine
 
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-blue.svg)](https://en.wikipedia.org/wiki/C%2B%2B20)
 [![Direct3D 12](https://img.shields.io/badge/D3D12-Primary%20RHI-0078D4.svg)](https://docs.microsoft.com/en-us/windows/win32/direct3d12/direct3d-12-graphics)
@@ -12,11 +12,11 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-lightgrey.svg)]()
 [![Architecture](https://img.shields.io/badge/Architecture-Zero%20Allowance%20(PASS)-brightgreen.svg)](scripts/check_architecture.py)
 
-**AxleEngine** is a modern, modular, high-performance **General-Purpose 3D Game Engine** written in **C++20**.
+**KiteEngine** is a modern, modular, high-performance **General-Purpose 3D Game Engine** written in **C++20**.
 
-Engineered with a **Data-Oriented Design (DOD)** philosophy, AxleEngine blends the ergonomics, component-driven workflows, and WYSIWYG tooling of modern commercial game engines with native C++ execution speed, lock-free multithreaded task scheduling, explicit multi-backend RHI rendering, and zero bloat.
+Engineered with a **Data-Oriented Design (DOD)** philosophy, KiteEngine blends the ergonomics, component-driven workflows, and WYSIWYG tooling of modern commercial game engines with native C++ execution speed, lock-free multithreaded task scheduling, explicit multi-backend RHI rendering, and zero bloat.
 
-Whether building **3D Action/Adventure titles, First/Third-Person Shooters, Physics Sandboxes, Mechanical Simulators, or Procedural Worlds**, AxleEngine provides a clean, robust, and extensible architectural foundation.
+Whether building **3D Action/Adventure titles, First/Third-Person Shooters, Physics Sandboxes, Mechanical Simulators, or Procedural Worlds**, KiteEngine provides a clean, robust, and extensible architectural foundation.
 
 Agent collaboration & review tracking: [shared Codex/Gemini protocol](docs/agents/WORKING_PROTOCOL.md).
 
@@ -31,12 +31,12 @@ Agent collaboration & review tracking: [shared Codex/Gemini protocol](docs/agent
   * **Cascaded Shadow Maps (CSM)**: 4-cascade logarithmic view-frustum splits with sub-texel snapping and 16-tap Vogel spiral / PCF soft filtering.
   * **Local Shadow Atlas**: Omnidirectional cubemap and spot light shadow atlas with grounded fixture stability.
   * **Atmospheric Skybox & Image-Based Lighting (IBL)**: Analytical Rayleigh/Mie scattering, dynamic irradiance cubemap convolution, specular prefiltered environment maps, and 2D BRDF integration LUT.
-  * **ACES Filmic Tone Mapping**, exposure adjustment, and automated `.axlebin` flat binary mesh caching.
+  * **ACES Filmic Tone Mapping**, exposure adjustment, and automated `.kitebin` flat binary mesh caching.
 * **Data-Oriented Entity Component System (ECS)**:
   * Powered by **[EnTT](https://github.com/skypjack/entt)** for contiguous, cache-friendly component storage with zero virtual function dispatch in bulk updates.
   * Hierarchical **Parent-Child Scene Graph** (`HierarchyComponent`) with world-space matrix propagation and Floyd cycle prevention.
   * Read-only transform evaluation with monotonic revisions (`GetTransformRevision()`) avoiding redundant recalculations.
-  * Multithreaded batch processing via `Axle::ParallelECS` with tombstone safety and deferred `SceneCommandBuffer` mutation boundaries.
+  * Multithreaded batch processing via `Kite::ParallelECS` with tombstone safety and deferred `SceneCommandBuffer` mutation boundaries.
 * **Multithreaded 3D Physics Simulation**:
   * Powered by **[Jolt Physics](https://github.com/jrouwe/JoltPhysics)** (v5.2.0).
   * Lock-free task scheduling via **[enkiTS](https://github.com/dougbinks/enkiTS)** (`JobSystemEnkiTS`), eliminating thread oversubscription.
@@ -47,12 +47,12 @@ Agent collaboration & review tracking: [shared Codex/Gemini protocol](docs/agent
   * Full 3D spatial attenuation (Inverse, Linear, Exponential), Doppler shift, directional sound emission cones, and ear listener tracking.
 * **Native C++ Scripting with In-Editor Hot-Reloading**:
   * Write clean, type-safe gameplay code in C++20 inheriting `ScriptableEntity` (`OnCreate`, `OnFixedUpdate`, `OnUpdate`, `OnLateUpdate`, `OnImGuiRender`, `OnDestroy`).
-  * Lightweight static reflection via `AXLE_SCRIPT_FIELDS` macro exposing live sliders, checkboxes, colors, and entity references in the Inspector.
-  * Dynamic DLL hot-reloading (`AxleScripts.dll`) with shadow-copy anti-locking (`F9` / `[🔨 Compile]`) and ABI validation (`AXLE_SCRIPT_ABI_VERSION = 2`).
+  * Lightweight static reflection via `KITE_SCRIPT_FIELDS` macro exposing live sliders, checkboxes, colors, and entity references in the Inspector.
+  * Dynamic DLL hot-reloading (`KiteScripts.dll`) with shadow-copy anti-locking (`F9` / `[🔨 Compile]`) and ABI validation (`KITE_SCRIPT_ABI_VERSION = 2`).
 * **Unified Simulation Architecture & Dual Runtime Targets**:
   * Shared `SimulationDriver`, `SimulationClock` (fixed 60Hz tick accumulation with overload protection), and `SimulationInputAdapter` resolving Editor vs Runtime divergence.
-  * **`AxleEditor.exe`**: Multi-window docking IDE with ImGuizmo 3D gizmos, viewport mouse picking, asset browser, prefab authoring, and safe simulation controls (Play, Pause, Step, Stop).
-  * **`AxleRuntime.exe`**: Standalone player sharing the exact simulation pipeline, scene loading, native scripts, and shipping package support (`Data.axlepak`).
+  * **`KiteEditor.exe`**: Multi-window docking IDE with ImGuizmo 3D gizmos, viewport mouse picking, asset browser, prefab authoring, and safe simulation controls (Play, Pause, Step, Stop).
+  * **`KiteRuntime.exe`**: Standalone player sharing the exact simulation pipeline, scene loading, native scripts, and shipping package support (`Data.kitepak`).
 * **Skeletal Animation & GPU Vertex Skinning (`Engine/Animation`)**:
   * Embedded zero-dependency asset parsing using **[ufbx](https://github.com/bqqbarbhg/ufbx)** (`.fbx`) and **[cgltf](https://github.com/jkuhlmann/cgltf)** (`.gltf`/`.glb`) with procedural biped fallback skeleton.
   * **Linear Blend Skinning (LBS)** pipeline (`SkinningPipeline`) with 64-byte vertex stride (`ivec4 BoneIDs`, `vec4 BoneWeights`) supporting up to 128 bones per palette.
@@ -61,7 +61,7 @@ Agent collaboration & review tracking: [shared Codex/Gemini protocol](docs/agent
   * Powered by **Jolt Physics** `JPH::CharacterVirtual` with capsule collision, slope traversal limits, automatic curb/stair step-up (`StepOffset`), ground snapping (`StickToFloor`), and dynamic push impulse transfer.
   * Decoupled `CharacterControllerComponent`, smooth camera-relative `ThirdPersonController.hpp`, and spring-arm chase camera (`ThirdPersonCamera.hpp`).
 * **Modular Plugin Architecture (`Engine/Plugin`, `Plugins/Spline`, `Plugins/Terrain`)**:
-  * Decoupled C-ABI plugin host interface (`axle_plugin_api.h`) with runtime module isolation.
+  * Decoupled C-ABI plugin host interface (`kite_plugin_api.h`) with runtime module isolation.
   * Dynamic DLL loading for the Editor and static compilation linkage for the shipping runtime.
   * **Spline Curves & Procedural Tracks (`Plugins/Spline`)**: Parametric Catmull-Rom & Cubic Bézier 3D curves with Rotation Minimizing Frames (RMF), continuous cross-section extrusion, and static Jolt `MeshShape` collision.
   * **Off-Road Terrain & Sculpting (`Plugins/Terrain`)**: Multithreaded chunked heightfields (`enkiTS`), dynamic Level of Detail (LOD), viewport sculpting brushes, triplanar splatmap multi-texturing, and native Jolt `HeightFieldShape`.
@@ -81,7 +81,7 @@ Agent collaboration & review tracking: [shared Codex/Gemini protocol](docs/agent
 The engine follows a strict, unidirectional 7-layer architecture:
 
 ```plaintext
-Layer 7:  [ AxleEditor (Authoring IDE) ]    [ AxleRuntime (Standalone Player) ]    [ AxleTests (CI/CD) ]
+Layer 7:  [ KiteEditor (Authoring IDE) ]    [ KiteRuntime (Standalone Player) ]    [ KiteTests (CI/CD) ]
 Layer 6:  [ Engine/Plugin (C-ABI SDK, Host Session, Spline & Terrain Plugins) ]
 Layer 5:  [ Engine/Asset (VFS, Registry, UUID) ]    [ Engine/UI (ImGui Host, Viewports, Canvas2D) ]
 Layer 4:  [ Engine/Scene (EnTT SceneData, Transform DAG) ]    [ Engine/Physics (Jolt 3D, CharacterVirtual) ]
@@ -95,7 +95,7 @@ Layer 0:  [ Pinned Foundations: NVIDIA NRI, Jolt Physics, EnTT, enkiTS, miniaudi
 
 ## 🗺️ Project Milestones & Master Roadmap
 
-AxleEngine’s development lifecycle is organized into **18 sequential Milestones** across **6 strategic Eras**, formally tracked in **[ROADMAP.md](ROADMAP.md)**.
+KiteEngine’s development lifecycle is organized into **18 sequential Milestones** across **6 strategic Eras**, formally tracked in **[ROADMAP.md](ROADMAP.md)**.
 
 Every single milestone (Milestones 01 through 18) maintains the canonical companion pair in [`docs/milestones/`](docs/milestones/):
 - **`ARCHITECTURE.md`**: Subsystem technical architectures, Mermaid dataflow diagrams, data contracts, and technology limits.
@@ -123,14 +123,14 @@ For in-depth guides, API references, and architectural specifications, consult t
 | **[Architecture Hub](docs/architecture/README.md)** | Subsystem SAD, SDD, UML class relationships, and target layered architecture. |
 | **[Agent Working Protocol](docs/agents/WORKING_PROTOCOL.md)** | Collaboration rules, task card scopes, and exchange protocols between Codex and Gemini. |
 | **[ECS & Scene Graph Guide](docs/guides/SCENE_AND_ECS.md)** | EnTT component schemas, parent-child transform propagation, and `SceneCommandBuffer`. |
-| **[C++ Native Scripting Guide](docs/guides/SCRIPTING.md)** | `ScriptableEntity` lifecycle, reflection macros (`AXLE_SCRIPT_FIELDS`), and dynamic DLL hot-reloading (`F9`). |
+| **[C++ Native Scripting Guide](docs/guides/SCRIPTING.md)** | `ScriptableEntity` lifecycle, reflection macros (`KITE_SCRIPT_FIELDS`), and dynamic DLL hot-reloading (`F9`). |
 | **[Physics & Simulation Guide](docs/guides/PHYSICS.md)** | Unified `SimulationDriver`, 60Hz fixed clock, Jolt Physics, and CharacterVirtual integration. |
-| **[Rendering Pipeline & Shading](docs/guides/RENDERING.md)** | Multi-pass rendering, Cook-Torrance BRDF, Vogel spiral soft shadows, and `.axlebin` caching. |
+| **[Rendering Pipeline & Shading](docs/guides/RENDERING.md)** | Multi-pass rendering, Cook-Torrance BRDF, Vogel spiral soft shadows, and `.kitebin` caching. |
 | **[AI Agent & Developer Handbook](docs/guides/DEVELOPMENT.md)** | Engineering handbook: non-negotiable rules, extension recipes, and common pitfalls. |
 
 ## ⚙️ Closed-Loop Scripting Workflow
 
-AxleEngine brings the seamless ergonomics of commercial game engines to high-performance native C++:
+KiteEngine brings the seamless ergonomics of commercial game engines to high-performance native C++:
 
 ```
 ┌───────────────────────────────────────────────────────────────────────────────────────┐
@@ -165,17 +165,17 @@ AxleEngine brings the seamless ergonomics of commercial game engines to high-per
 
 ### Clone Repository (with Submodules)
 ```bash
-git clone --recursive https://github.com/nguyenphong0210/AxleEngine.git
-cd AxleEngine
+git clone --recursive https://github.com/nguyenphong0210/KiteEngine.git
+cd KiteEngine
 ```
 *If cloned without `--recursive`, initialize submodules manually:*
 ```bash
 git submodule update --init --recursive
 ```
 
-Development startup opens `Samples/Sandbox/Sandbox.axleproj`. Use
+Development startup opens `Samples/Sandbox/Sandbox.kiteproj`. Use
 `--empty-project` for a fresh untitled project, or open another project with
-File -> Open Project / `--project path/to/Game.axleproj`. Test fixtures remain
+File -> Open Project / `--project path/to/Game.kiteproj`. Test fixtures remain
 isolated under [Tests/Fixtures](Tests/README.md).
 
 Build/export details: [separate Editor, tests and on-demand Runtime workflows](docs/guides/BUILD_WORKFLOWS.md).
@@ -189,11 +189,11 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release
 # 2. Build all engine targets in parallel
 cmake --build build --config Release --parallel
 
-# 3. Launch the Axle Editor into the configured Samples project
-./build/Editor/Release/AxleEditor.exe
+# 3. Launch the Kite Editor into the configured Samples project
+./build/Editor/Release/KiteEditor.exe
 
 # 4. Build tests explicitly (Editor builds exclude Runtime and tests)
-cmake --build build --config Release --target AxleAllTests --parallel
+cmake --build build --config Release --target KiteAllTests --parallel
 
 # 5. Run registered tests via CTest
 ctest --test-dir build -C Release --output-on-failure
@@ -207,14 +207,14 @@ ctest --test-dir build -C Release --output-on-failure
 | Hotkey | Action |
 | :--- | :--- |
 | **Ctrl + N** | New Empty Scene |
-| **Ctrl + O** | Open Scene (`.axlescene`) via native OS file dialog |
+| **Ctrl + O** | Open Scene (`.kitescene`) via native OS file dialog |
 | **Ctrl + S** | Quick Save active scene |
 | **Ctrl + Shift + S** | Save Scene As... |
 | **F5** | **Play Simulation** (Starts physics, scripts, and simulation driver) |
 | **F6** | **Pause Simulation** (Freezes simulation clock for inspection) |
 | **F7 / Escape** | **Stop Simulation** (Restores pristine editor scene with zero physics drift) |
 | **O** | Single Frame Step (Fixed 60Hz tick + presentation when paused) |
-| **F9 / Ctrl + B** | **Compile & Hot-Reload C++ Scripts** (`AxleScripts.dll`) |
+| **F9 / Ctrl + B** | **Compile & Hot-Reload C++ Scripts** (`KiteScripts.dll`) |
 | **F11** | Toggle Window Fullscreen / Maximize |
 | **F1** | Toggle Jolt Physics Collision Wireframes |
 | **F2** | **Toggle Camera Mode** (Game View / Primary Camera vs Eject Free-Fly Camera in Play Mode) |
@@ -233,4 +233,4 @@ ctest --test-dir build -C Release --output-on-failure
 
 ## 📜 License
 
-AxleEngine is open-source software licensed under the MIT License.
+KiteEngine is open-source software licensed under the MIT License.

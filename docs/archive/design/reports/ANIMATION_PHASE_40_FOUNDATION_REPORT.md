@@ -14,7 +14,7 @@ by a passing CPU foundation test.
 
 | Package | Status and evidence |
 | --- | --- |
-| A0 | PASS: `AxleAnimationUnitTests` links the existing Animation library and evaluates a tiny rig/clip without starting the application or creating a window/device. The Release harness uses always-active checks. CTest's expected-failure case verifies a failing expectation returns a nonzero status. |
+| A0 | PASS: `KiteAnimationUnitTests` links the existing Animation library and evaluates a tiny rig/clip without starting the application or creating a window/device. The Release harness uses always-active checks. CTest's expected-failure case verifies a failing expectation returns a nonzero status. |
 | A1 | CPU PASS: topology, signed/partial bind fallback, inverse binds, pose/rig compatibility, finite validation and derived data. |
 | A2 | PARTIAL: glTF STEP/cubic/helper/bind tests and FBX normals/UV seams/helper/axis/keyed-pose tests pass. FBX currently uses bounded 30 Hz resampling; error-bounded curve baking and broader exporter fixtures remain open. |
 | A3 | PARTIAL: typed runtime copies, owned rig/legacy motion snapshots, source-destruction lifetime and independent scene/assembly instances pass. Opaque predicate clones fail explicitly. Enforced immutable mesh-resource publication remains open. |
@@ -37,13 +37,13 @@ The current package statuses above supersede the review-open table.
 ## Commands and evidence
 
 ```powershell
-cmake --build build --config Release --target AxleAnimationUnitTests --parallel 12
+cmake --build build --config Release --target KiteAnimationUnitTests --parallel 12
 ctest --test-dir build -C Release -R '^Animation' --output-on-failure
 ```
 
 Final correction verification:
 
-- Release Editor, Runtime, AxleTests, Animation/Material/VFX CPU and VFX GPU targets build successfully.
+- Release Editor, Runtime, KiteTests, Animation/Material/VFX CPU and VFX GPU targets build successfully.
 - All 6 registered CTests PASS, including the intentional expected-failure harness and physical DX12/Vulkan VFX checks.
 - Legacy animation Steps 36-41 PASS. Rendering-related legacy steps create hidden OpenGL contexts on the RTX 3070. These exercise old shader/buffer paths; they do not establish new animation RHI pixel acceptance.
 - Build: `build/animation-fix-final-build.log`; CTest: `build/animation-fix-final-ctest.log`; legacy evidence: `build/animation-fix-legacy-36.log` through `build/animation-fix-legacy-41.log`.

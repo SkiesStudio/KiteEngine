@@ -2,7 +2,7 @@
 
 ## 1. Target and Mandate
 
-Milestone 07 (Phases 29 through 30) introduces outdoor environment authoring and character deformation to AxleEngine. Its architectural mandate establishes:
+Milestone 07 (Phases 29 through 30) introduces outdoor environment authoring and character deformation to KiteEngine. Its architectural mandate establishes:
 1. **Terrain & Spline Architecture** (Phase 29): Chunked heightfield terrain rendering, quadtree LOD, multi-texture splatting, and parametric Catmull-Rom spline path systems.
 2. **Skeletal Animation Pipeline** (Phase 30): Hierarchical bone transform evaluation, keyframe interpolation, and GPU vertex skinning via bone matrix palettes.
 

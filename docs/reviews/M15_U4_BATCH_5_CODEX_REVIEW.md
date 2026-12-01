@@ -89,7 +89,7 @@ directions/projections to fail and a valid vertical view to succeed.
 PLAN and the task card now distinguish CPU affine references, actual deformed
 vertex publication, real normal mapping, native automated acceptance and visual
 inspection. The new Editor project is
-`Tests/Fixtures/M15/U4E/U4E.axleproj`: two genuinely normal-mapped spheres under
+`Tests/Fixtures/M15/U4E/U4E.kiteproj`: two genuinely normal-mapped spheres under
 mirrored/nonuniform scale in an HDR environment. Debug and Release Vulkan
 Editor load this **three-entity scene for five UI frames**, exit 0.
 
@@ -116,18 +116,18 @@ four-backend/configuration matrix below includes both cases.
 
 ## Independently executed verification
 
-Run from `D:/WorkSpace/AxleEngine`. `<Config>` means each of Debug and Release;
+Run from `D:/WorkSpace/KiteEngine`. `<Config>` means each of Debug and Release;
 `<backend>` means each of dx12 and vulkan. All final commands below exit **0**.
 The four native runs are serial, on hardware RTX 3070 with validation enabled.
 Changed executables were rebuilt before final runs.
 
 ```text
-cmake --build build --config <Config> --target AxleRenderUnitTests AxleEnvironmentRenderingTests AxleEditor --parallel 8
-build/Tests/<Config>/AxleRenderUnitTests.exe --m15-occlusion-contract
-build/Tests/<Config>/AxleRenderUnitTests.exe
+cmake --build build --config <Config> --target KiteRenderUnitTests KiteEnvironmentRenderingTests KiteEditor --parallel 8
+build/Tests/<Config>/KiteRenderUnitTests.exe --m15-occlusion-contract
+build/Tests/<Config>/KiteRenderUnitTests.exe
 ctest --test-dir build -C <Config> -R ^M15OcclusionContract$ --output-on-failure
-build/Tests/<Config>/AxleEnvironmentRenderingTests.exe <backend> build/Tests/EnvironmentRendering/Codex-U4E-<Config>-<backend>
-build/Editor/<Config>/AxleEditor.exe --project=D:/WorkSpace/AxleEngine/Tests/Fixtures/M15/U4E/U4E.axleproj --rhi=vulkan --verify-startup
+build/Tests/<Config>/KiteEnvironmentRenderingTests.exe <backend> build/Tests/EnvironmentRendering/Codex-U4E-<Config>-<backend>
+build/Editor/<Config>/KiteEditor.exe --project=D:/WorkSpace/KiteEngine/Tests/Fixtures/M15/U4E/U4E.kiteproj --rhi=vulkan --verify-startup
 python scripts/check_architecture.py
 git diff --check
 ```

@@ -11,7 +11,7 @@
 
 All builds and checks ran on final integrated binaries (`265215BC...` `Release`, `CD2184EF...` `Debug`, `152` binaries in `build/agent-runs/u11e/binary_manifest.json`) wrapped with `python scripts/run_with_watchdog.py --inactivity-timeout 120`:
 
-- **CMake Debug & Release Builds (`--parallel 16`):** `ALL_BUILD` + `AxleAllTests` clean (`0` errors, Debug `20.28s`, Release `20.19s`).
+- **CMake Debug & Release Builds (`--parallel 16`):** `ALL_BUILD` + `KiteAllTests` clean (`0` errors, Debug `20.28s`, Release `20.19s`).
 - **Architecture Policy Gate (`ArchCheck`):** `python scripts/check_architecture.py --root .` -> **PASS** (`Files scanned: 652; CMake files: 25`).
 - **Full Default CTest Matrix (Debug & Release, `0` skipped, `0` failed):**
   - `ctest --test-dir build -C Debug -LE gpu --parallel 4 --output-on-failure`: **`106/106` PASSED** (`169.58s`, `02_CTest_Debug_CPU.log`).
@@ -19,25 +19,25 @@ All builds and checks ran on final integrated binaries (`265215BC...` `Release`,
   - `ctest --test-dir build -C Release -LE gpu --parallel 4 --output-on-failure`: **`106/106` PASSED** (`131.75s`, `04_CTest_Release_CPU.log`).
   - `ctest --test-dir build -C Release -L gpu --output-on-failure`: **`2/2` PASSED** (`2.66s`, `RenderGraphGPU_{dx12,vulkan}`, `05_CTest_Release_GPU.log`).
 - **Physical Multi-Backend Standalone Matrix (`233/233` PASS, `0` FAIL across `Debug` & `Release`):**
-  - **Transient Aliasing (`22` runs):** `AxleTransientGraphTests` (`policy`, `{dx12,vulkan}{,_placed,_alias,_fail_submit,_alias_fail_submit}`) Debug & Release **PASS**.
-  - **M15 Environment, Shadow & Capture (`14` runs):** `AxleEnvironmentRenderingTests` (`dx12`, `vulkan`, `gl`), `AxleLocalShadowRenderingTests` (`dx12`, `vulkan`), `AxleCascadedShadowRenderingTests` (`dx12`, `vulkan`) Debug & Release **PASS** (confirming `[U11-C1]` `steadyPoolCreations=0`, `[U11-C2]` `overlappingFrames=6 interleavedViews=19 steadyQueueDrains=0 validTimestamps=1`, `[U11-D2]` `aliases=5 steadyAllocCreates=0 taaFullResCopies=1 noTaaFullResCopies=0`).
-  - **Product Paths (`RenderService`, `Preview`, `Runtime` + GL Compatibility, `50` runs):** `AxleRenderServiceTests` (`dx12`, `vulkan`, `gl`, `{dx12,vulkan} {canvas,consumers}`), `AxlePreviewRenderTests` (`{dx12,vulkan} x {policy,default,particles,physics,surfaces}`, `gl x {policy,particles,physics,surfaces}`), `AxleRuntimeRenderTests` (`{dx12,vulkan} x {m15parity,loose,cooked}`, `gl x {m15parity,loose}`) Debug & Release **PASS**.
-  - **Direct Shipping Runtime Launches (`8` runs):** `AxleRuntime.exe --rhi={dx12,vulkan} --no-fallback --rhi-validation --frames=10` on both `build/agent-runs/u10b2_visual/fixture/U10B2.axleproj` and `Samples/Sandbox/Sandbox.axleproj` in Debug & Release **PASS** (`8/8`, `exit 0`).
-  - **MaterialGraph (`16` runs):** `AxleMaterialGraphCompilerTests`, `AxleMaterialGraphRuntimeTests`, `AxleMaterialGraphResourceTests` (`dx12`, `vulkan` against `M_RustMetal.axleasset`), `AxleMaterialGraphSlangTests selection`, and `AxleMaterialGraphOpenGLPolicyTests` Debug & Release **PASS** (optional `AXLE_ENABLE_SLANG=OFF` remains cleanly diagnosed as `selection` / unavailable per policy).
-  - **RHI Foundation & Resource Views (`56` runs):** `AxleRHIFoundationTests` (`policy`, `dx12`, `vulkan`, `vulkan-window`, `gl`), `AxleRHI{Error,Identity,Resource,Retirement,State}Tests` (`policy`, `dx12`, `vulkan`), `AxleRHIFrameTests` (`dx12`, `vulkan`), `AxleRHIResourceViewTests` (`{dx12,vulkan} x {default,targets,storage,leases,epoch,errors}`) Debug & Release **PASS**.
+  - **Transient Aliasing (`22` runs):** `KiteTransientGraphTests` (`policy`, `{dx12,vulkan}{,_placed,_alias,_fail_submit,_alias_fail_submit}`) Debug & Release **PASS**.
+  - **M15 Environment, Shadow & Capture (`14` runs):** `KiteEnvironmentRenderingTests` (`dx12`, `vulkan`, `gl`), `KiteLocalShadowRenderingTests` (`dx12`, `vulkan`), `KiteCascadedShadowRenderingTests` (`dx12`, `vulkan`) Debug & Release **PASS** (confirming `[U11-C1]` `steadyPoolCreations=0`, `[U11-C2]` `overlappingFrames=6 interleavedViews=19 steadyQueueDrains=0 validTimestamps=1`, `[U11-D2]` `aliases=5 steadyAllocCreates=0 taaFullResCopies=1 noTaaFullResCopies=0`).
+  - **Product Paths (`RenderService`, `Preview`, `Runtime` + GL Compatibility, `50` runs):** `KiteRenderServiceTests` (`dx12`, `vulkan`, `gl`, `{dx12,vulkan} {canvas,consumers}`), `KitePreviewRenderTests` (`{dx12,vulkan} x {policy,default,particles,physics,surfaces}`, `gl x {policy,particles,physics,surfaces}`), `KiteRuntimeRenderTests` (`{dx12,vulkan} x {m15parity,loose,cooked}`, `gl x {m15parity,loose}`) Debug & Release **PASS**.
+  - **Direct Shipping Runtime Launches (`8` runs):** `KiteRuntime.exe --rhi={dx12,vulkan} --no-fallback --rhi-validation --frames=10` on both `build/agent-runs/u10b2_visual/fixture/U10B2.kiteproj` and `Samples/Sandbox/Sandbox.kiteproj` in Debug & Release **PASS** (`8/8`, `exit 0`).
+  - **MaterialGraph (`16` runs):** `KiteMaterialGraphCompilerTests`, `KiteMaterialGraphRuntimeTests`, `KiteMaterialGraphResourceTests` (`dx12`, `vulkan` against `M_RustMetal.kiteasset`), `KiteMaterialGraphSlangTests selection`, and `KiteMaterialGraphOpenGLPolicyTests` Debug & Release **PASS** (optional `KITE_ENABLE_SLANG=OFF` remains cleanly diagnosed as `selection` / unavailable per policy).
+  - **RHI Foundation & Resource Views (`56` runs):** `KiteRHIFoundationTests` (`policy`, `dx12`, `vulkan`, `vulkan-window`, `gl`), `KiteRHI{Error,Identity,Resource,Retirement,State}Tests` (`policy`, `dx12`, `vulkan`), `KiteRHIFrameTests` (`dx12`, `vulkan`), `KiteRHIResourceViewTests` (`{dx12,vulkan} x {default,targets,storage,leases,epoch,errors}`) Debug & Release **PASS**.
   - **Lifetime Stress, Swapchain Presentation, Lifecycle, VFX GPU & Legacy Suite (`56` runs):**
-    - `AxleRenderLifetimeStressTests` (`policy`, `plugin`, `{dx12,vulkan}_{plugin,native,submit,lost,worker,exception,sync}`) Debug & Release **PASS**.
-    - `AxleRHIPresentationTests` (`{dx12,vulkan}` default & `stress`) Debug & Release **PASS**.
-    - `AxleM15U10BaselineScorecard --mode=lifecycle --backend={dx12,vulkan} --validate` Debug & Release **PASS** (`M15-U10-12.1`, `12.2`, `M15-U11-03.3` `epoch1` & `epoch2` with `steadyQueueDrains=0`, `0` validation errors).
-    - `AxleVFXGPUTests` (`AXLE_VFX_TEST_BACKEND=D3D12` & `Vulkan`) Debug & Release **PASS** (`4/4` — note U10's pre-existing `ParticlesAndResolve` OOM failure is resolved in U11).
-    - `AxleTests` (`Step 1..106`) Debug & Release **PASS** (`2/2`).
+    - `KiteRenderLifetimeStressTests` (`policy`, `plugin`, `{dx12,vulkan}_{plugin,native,submit,lost,worker,exception,sync}`) Debug & Release **PASS**.
+    - `KiteRHIPresentationTests` (`{dx12,vulkan}` default & `stress`) Debug & Release **PASS**.
+    - `KiteM15U10BaselineScorecard --mode=lifecycle --backend={dx12,vulkan} --validate` Debug & Release **PASS** (`M15-U10-12.1`, `12.2`, `M15-U11-03.3` `epoch1` & `epoch2` with `steadyQueueDrains=0`, `0` validation errors).
+    - `KiteVFXGPUTests` (`KITE_VFX_TEST_BACKEND=D3D12` & `Vulkan`) Debug & Release **PASS** (`4/4` — note U10's pre-existing `ParticlesAndResolve` OOM failure is resolved in U11).
+    - `KiteTests` (`Step 1..106`) Debug & Release **PASS** (`2/2`).
 
 ---
 
 ## 2. `EDITOR VISUAL` & `U10 -> U11` Image Parity Matrix (`M15-U11-05.2`)
 
-All 20 `AxleEditor.exe --no-fallback --rhi-validation` capture runs across Debug DX12 and Release Vulkan (`build/agent-runs/u11e/visual_out/{dx12,vk}/`) completed with **`okViews > 0`, `failedViews = 0`, `errors = 0`, `nonFinite = 0`**:
-- **Visual Inspection Confirmed:** `U4D` unoccluded sphere, `M15_RoughnessSweep` (`0.04..0.80`), `RedReflect` (`Planar+SSR+Probe`, `SSR+Probe`, `Probe Only`, `Low`), `U4E`, `U6C` froxel god-rays, `U7` warm/cyan DDGI bounce, `U8` bloom + TAA, `U9` SSS/dispersion/checkerboard, `U10D2_Workload` (`High`/`Ultra`), and `Samples/Sandbox/assets/scenes/M15_Showcase.axlescene` (`High`).
+All 20 `KiteEditor.exe --no-fallback --rhi-validation` capture runs across Debug DX12 and Release Vulkan (`build/agent-runs/u11e/visual_out/{dx12,vk}/`) completed with **`okViews > 0`, `failedViews = 0`, `errors = 0`, `nonFinite = 0`**:
+- **Visual Inspection Confirmed:** `U4D` unoccluded sphere, `M15_RoughnessSweep` (`0.04..0.80`), `RedReflect` (`Planar+SSR+Probe`, `SSR+Probe`, `Probe Only`, `Low`), `U4E`, `U6C` froxel god-rays, `U7` warm/cyan DDGI bounce, `U8` bloom + TAA, `U9` SSS/dispersion/checkerboard, `U10D2_Workload` (`High`/`Ultra`), and `Samples/Sandbox/assets/scenes/M15_Showcase.kitescene` (`High`).
 - **Frozen Comparison Policy (`scripts/compare_images.py`):** `PSNR >= 40.0 dB`, `SSIM >= 0.985`, strict channel tolerance `<= 4/255 (0.015686)` (no threshold relaxation).
 
 | Pair (`1472x891`, `sRGB`) | `U11` DX12 vs VK (`PSNR / SSIM / MaxErr`) | `U10 -> U11` DX12 (`PSNR / MaxErr`) | `U10 -> U11` VK (`PSNR / MaxErr`) | Strict Disposition |
@@ -79,4 +79,4 @@ All 20 `AxleEditor.exe --no-fallback --rhi-validation` capture runs across Debug
 4. **Zero Steady Per-Frame Clones & Stat-Cached Shader Fingerprints:** `SceneExtractionMaterialCache` caches `RenderMaterialData` per entity/material hash (`BuildMaterialSnapshotUncached` runs only on cache miss), `RenderService::RenderView` borrows immutable `RenderWorld`, and `CustomProgramCache::ComputeFingerprint(const CustomProgramKey&)` stat/revision-caches dependencies on steady frames.
 5. **Dirty-Only Transform & Capture Revisions:** `SceneData::m_EffectiveTransformRevision` drives `SceneExtraction` and probe/planar domain stamps (`0` idle recaptures verified across 1,000 frames).
 6. **Zero Steady `WaitIdle` Stalls:** `RHISwapChain::BeginFrame` and `PublishPlanarScratchCopy` use completion-token sync without `WaitIdle`; `WaitIdle` remains confined to init/shutdown/resize/device-loss and explicit picker/probe teardown paths.
-7. **`architecture_rules.json` Compliance:** `python scripts/check_architecture.py --root .` -> **`AXLE_ARCH_CHECK PASS`** (`652` files, `25` CMake).
+7. **`architecture_rules.json` Compliance:** `python scripts/check_architecture.py --root .` -> **`KITE_ARCH_CHECK PASS`** (`652` files, `25` CMake).

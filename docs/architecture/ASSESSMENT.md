@@ -9,7 +9,7 @@ Reviewed: **2026-11-01**. Scope: first-party C++/CMake architecture and its inte
 
 ## 1. Overall assessment
 
-AxleEngine has a useful subsystem decomposition and can be improved incrementally. Individual libraries, include/src separation, EnTT storage, common scheduling, serializer callbacks and separate application entry points provide practical foundations.
+KiteEngine has a useful subsystem decomposition and can be improved incrementally. Individual libraries, include/src separation, EnTT storage, common scheduling, serializer callbacks and separate application entry points provide practical foundations.
 
 Its main constraint is dependency isolation. Module directories and static-library targets exist, but Core includes upper-level services, Scene integrates many concrete systems, and runtime plugins pull editor tooling. The current design is best described as **a modular subsystem engine with incomplete layering**.
 
@@ -20,9 +20,9 @@ The recommended approach is to preserve working subsystem behavior while extract
 | Strength | Architectural value | Evidence |
 |---|---|---|
 | Subsystem CMake targets and aliases | Clear starting points for independently checked boundaries | [Root build composition](../../CMakeLists.txt), [module map](DEPENDENCY_MAP.md) |
-| EnTT registry with Entity facade | Keeps component storage distinct from scripting ergonomics | [Scene](../../Engine/Scene/include/Axle/Scene.hpp), [Entity](../../Engine/Scene/include/Axle/Entity.hpp) |
-| Common enkiTS scheduler/Jolt adapter | Shared scheduling rather than an independent physics worker pool | [JobSystem](../../Engine/Core/include/Axle/JobSystem.hpp), [adapter](../../Engine/Physics/include/Axle/JobSystemEnkiTS.hpp) |
-| Serializer callbacks | Allows caller-installed plugin serialization without making Scene link every plugin | [SceneSerializerContext](../../Engine/Scene/include/Axle/SceneSerializer.hpp) |
+| EnTT registry with Entity facade | Keeps component storage distinct from scripting ergonomics | [Scene](../../Engine/Scene/include/Kite/Scene.hpp), [Entity](../../Engine/Scene/include/Kite/Entity.hpp) |
+| Common enkiTS scheduler/Jolt adapter | Shared scheduling rather than an independent physics worker pool | [JobSystem](../../Engine/Core/include/Kite/JobSystem.hpp), [adapter](../../Engine/Physics/include/Kite/JobSystemEnkiTS.hpp) |
+| Serializer callbacks | Allows caller-installed plugin serialization without making Scene link every plugin | [SceneSerializerContext](../../Engine/Scene/include/Kite/SceneSerializer.hpp) |
 | Separate edit/runtime scenes | Supports restoring authoring state after play | [Scene::Copy](../../Engine/Scene/src/Scene.cpp), [Editor play/stop](../../Editor/src/EditorLayer.cpp) |
 | Separate UI2D/editor UI targets | Existing seam for runtime/tooling isolation | [UI targets](../../Engine/UI/CMakeLists.txt) |
 | Behavioral test sources | Provides regression material for staged refactoring | [Test groups](../../Tests/src), [runner](../../Tests/src/Test.cpp) |
@@ -34,7 +34,7 @@ Priorities rank migration attention, not confirmed production incident severity.
 | ID | Priority | Current limitation | Practical impact | Improvement direction |
 |---|---|---|---|---|
 | A1 | High | Core/Application calls Platform, Renderer and Physics; upper include paths are exported | Core is not independently reusable/headless; target-only checks miss reverse source dependencies | Extract Application/bootstrap; remove upper includes from Core |
-| A2 | High | Runtime → Spline/Terrain → AxleUI; scripts and resource staging are defined around Editor | Runtime-only builds and optional toolkit use are coupled to tools | Split runtime/editor plugin targets; configure scripts and resource staging independently |
+| A2 | High | Runtime → Spline/Terrain → KiteUI; scripts and resource staging are defined around Editor | Runtime-only builds and optional toolkit use are coupled to tools | Split runtime/editor plugin targets; configure scripts and resource staging independently |
 | A3 | High | `.meta` is ignored while missing metadata creates random UUIDs | Fresh checkouts can change identity used by serialized references | Version stable identity or introduce a committed equivalent registry; validate clean-checkout references |
 | A4 | High | ScriptCompiler completion executes reload/editor state mutation on its worker | Scene/script/UI ownership is not explicitly confined to a controlling thread | Marshal state mutation to the owning thread; define reload synchronization and failure behavior |
 | A5 | High | Editor and Runtime use different scene/physics ordering and time scaling | Play/step/standalone semantics can diverge | Share a documented simulation scheduler and pause/step/scaled-time contract |
@@ -53,9 +53,9 @@ Priorities rank migration attention, not confirmed production incident severity.
 - A3: [Git ignore policy](../../.gitignore), [AssetManager metadata creation](../../Engine/Asset/src/AssetManager.cpp), [scene material handles](../../Engine/Scene/src/SceneSerializer.cpp).
 - A4: [CompileAsync](../../Engine/Scene/src/ScriptCompiler.cpp), [Editor compile callback](../../Editor/src/EditorLayer.cpp), [DLL reload](../../Engine/Scene/src/ScriptHotReloadManager.cpp).
 - A5: [Editor update](../../Editor/src/EditorLayer.cpp), [Runtime update](../../Runtime/src/RuntimeLayer.cpp), [sequence comparison](RUNTIME_FLOWS.md#4-different-editor-and-runtime-update-order).
-- A6/A12: [Scene API](../../Engine/Scene/include/Axle/Scene.hpp), [common components](../../Engine/Scene/include/Axle/Components.hpp), [Editor composition](../../Editor/src/EditorLayer.hpp).
-- A7: [Renderer target](../../Engine/Renderer/CMakeLists.txt), [RHI target](../../Engine/RHI/CMakeLists.txt), [RHI scene renderer](../../Engine/Scene/include/Axle/RHISceneRenderer.hpp), [VFX OpenGL renderer](../../Engine/VFX/src/ParticleRenderer.cpp).
-- A8: [Asset target](../../Engine/Asset/CMakeLists.txt), [AssetManager](../../Engine/Asset/include/Axle/AssetManager.hpp).
+- A6/A12: [Scene API](../../Engine/Scene/include/Kite/Scene.hpp), [common components](../../Engine/Scene/include/Kite/Components.hpp), [Editor composition](../../Editor/src/EditorLayer.hpp).
+- A7: [Renderer target](../../Engine/Renderer/CMakeLists.txt), [RHI target](../../Engine/RHI/CMakeLists.txt), [RHI scene renderer](../../Engine/Scene/include/Kite/RHISceneRenderer.hpp), [VFX OpenGL renderer](../../Engine/VFX/src/ParticleRenderer.cpp).
+- A8: [Asset target](../../Engine/Asset/CMakeLists.txt), [AssetManager](../../Engine/Asset/include/Kite/AssetManager.hpp).
 - A9: [Editor/test target definitions](../../Editor/CMakeLists.txt).
 - A10: [ownership design](SDD.md), [class diagrams](CLASS_RELATIONSHIPS.md).
 - A11: [Canvas2D implementation](../../Engine/UI/src/UI2D/Canvas2D.cpp), [Runtime UI path](../../Runtime/src/RuntimeLayer.cpp).

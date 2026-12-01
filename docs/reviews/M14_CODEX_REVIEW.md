@@ -12,10 +12,10 @@ Finding **M14-R4 is FIXED** in the current repair. `RHISceneRenderer` now tracks
 
 Rebuilt and reran after the correction:
 
-- Debug `AxleEnvironmentRenderingTests`: native D3D12, native Vulkan 1.3, and OpenGL fallback all exit 0 with no recorded RHI validation errors.
+- Debug `KiteEnvironmentRenderingTests`: native D3D12, native Vulkan 1.3, and OpenGL fallback all exit 0 with no recorded RHI validation errors.
 - Debug focused CTest (`EnvironmentBakeTests`, `RenderAcceptancePolicy`, `RenderUnitTests`): 3/3 PASS.
 - The environment fixture now checks that the first TAA frame stays within 32 code values of the non-TAA baseline, exercising the invalid-history path.
-- Release `AxleEnvironmentRenderingTests`: native D3D12, native Vulkan 1.3, and OpenGL fallback all exit 0.
+- Release `KiteEnvironmentRenderingTests`: native D3D12, native Vulkan 1.3, and OpenGL fallback all exit 0.
 - Release focused CTest (`EnvironmentBakeTests`, `RenderAcceptancePolicy`, `RenderUnitTests`): 3/3 PASS.
 - `python scripts/check_architecture.py`: PASS, 576 source files and 25 CMake files.
 
@@ -23,11 +23,11 @@ Rebuilt and reran after the correction:
 
 - Base reviewed: `6e8e9a3`; reviewed head: `f5f677f`.
 - `python scripts/check_architecture.py`: PASS, 576 source files and 25 CMake files.
-- Debug build: `AxleRenderUnitTests`, `AxleEnvironmentRenderingTests`, `AxleEditor`, and `AxleRuntime`: exit 0.
+- Debug build: `KiteRenderUnitTests`, `KiteEnvironmentRenderingTests`, `KiteEditor`, and `KiteRuntime`: exit 0.
 - Debug CTest: `EnvironmentBakeTests`, `RenderAcceptancePolicy`, and `RenderUnitTests`: 3/3 PASS.
-- Release build: `AxleRenderUnitTests`, `AxleEnvironmentRenderingTests`, `AxleEnvironmentBakeTests`, and `AxleRenderAcceptanceTests`: exit 0.
+- Release build: `KiteRenderUnitTests`, `KiteEnvironmentRenderingTests`, `KiteEnvironmentBakeTests`, and `KiteRenderAcceptanceTests`: exit 0.
 - Release CTest: the same three focused tests: 3/3 PASS.
-- `AxleEnvironmentRenderingTests`: exit 0 on native D3D12, native Vulkan 1.3, and OpenGL 4.5 fallback in Debug and Release. The fixtures record zero RHI validation errors and exercise shader compilation, storage views, ScreenNormal/ScreenStorage targets, GTAO/contact toggles, and fallback rendering.
+- `KiteEnvironmentRenderingTests`: exit 0 on native D3D12, native Vulkan 1.3, and OpenGL 4.5 fallback in Debug and Release. The fixtures record zero RHI validation errors and exercise shader compilation, storage views, ScreenNormal/ScreenStorage targets, GTAO/contact toggles, and fallback rendering.
 
 These checks are real reruns in this review. The test fixture mostly asserts successful submission, non-empty readback, and selected pixels; it is not proof of all advertised algorithms or the U9 performance budget.
 
@@ -42,7 +42,7 @@ These checks are real reruns in this review. The test fixture mostly asserts suc
 
 ### M14-R2 — P1 — DDGI is data-only and never rendered
 
-- **Source:** `Engine/Scene/src/SceneExtraction.cpp:230-243`; `Engine/Renderer/include/Axle/SceneRenderSettings.hpp:22`; `Engine/Scene/src/RHISceneRenderer.cpp:3326-3348`; `Engine/Resources/Shaders/VolumetricFog.hlsl:11-22`.
+- **Source:** `Engine/Scene/src/SceneExtraction.cpp:230-243`; `Engine/Renderer/include/Kite/SceneRenderSettings.hpp:22`; `Engine/Scene/src/RHISceneRenderer.cpp:3326-3348`; `Engine/Resources/Shaders/VolumetricFog.hlsl:11-22`.
 - **Expected:** A $32\times16\times32$ probe grid, irradiance/distance atlases, visibility updates, temporal scheduling, and an IBL/ambient fallback.
 - **Observed:** ECS extraction and serialization populate a `RenderDDGIProbeGrid`, but the renderer has no DDGI resource, update pass, atlas binding, probe sampling, or `EnableDDGI` use. `u_DDGIParams` is only a constant in the fog pass.
 - **Impact:** Phase 44.13 is not implemented; the experimental feature has no runtime behavior to verify.
@@ -97,6 +97,6 @@ No source repair was made in this review because R1–R3 and R5 require feature 
 - **M14-R7 FIXED:** GTAO writes a half-resolution RGBA16 storage target and dispatches at the half-resolution footprint before bilateral reconstruction.
 - **M14-R2 PARTIAL RUNTIME:** DDGI now allocates a bounded irradiance atlas and dispatches an authored-grid update pass. A full irradiance/visibility feedback loop into ForwardPBR remains open.
 
-Debug native `AxleEnvironmentRenderingTests` passes on D3D12 and Vulkan after these changes with zero recorded RHI validation errors; the focused CPU CTest set remains 3/3 PASS. The U9 scorecard probe records timestamp frequency, but the local command-only probe currently returns a zero delta (`gpu_scope_valid=0`), so the GPU-budget acceptance gate remains **OPEN** until a renderer-integrated timestamp scope produces non-zero measurements.
+Debug native `KiteEnvironmentRenderingTests` passes on D3D12 and Vulkan after these changes with zero recorded RHI validation errors; the focused CPU CTest set remains 3/3 PASS. The U9 scorecard probe records timestamp frequency, but the local command-only probe currently returns a zero delta (`gpu_scope_valid=0`), so the GPU-budget acceptance gate remains **OPEN** until a renderer-integrated timestamp scope produces non-zero measurements.
 
 The renderer now owns a timestamp query/readback scope around each submitted view frame (`ce86df0`). The local D3D12 probe still reports `renderer_gpu_scope_valid=0` because the driver returns identical endpoints for this headless fixture; this is recorded as an environment limitation rather than a fabricated budget pass.

@@ -1,4 +1,4 @@
-# AxleEngine Architecture Self-Review Report: Phase OPT-02
+# KiteEngine Architecture Self-Review Report: Phase OPT-02
 
 **Document:** `docs/reviews/OPT_02_SELF_REVIEW_REPORT.md`
 **Reviewer:** Gemini (historical self-review; the autonomous-plan document has been retired)
@@ -17,7 +17,7 @@ This report performs a comprehensive, forensic self-review of all 7 packages imp
 - All 7 packages (`EJ-01` to `EJ-07`) satisfy their technical contracts without regressing existing systems.
 - Baseline defects **`ECSJ-01`**, **`ECSJ-02`**, and **`ECSJ-03`** are fully resolved and verified with positive regression assertions.
 - Baseline defect **`ECSJ-04`** is correctly preserved as an expected failure, strictly deferred to `EJ-08` in Phase OPT-03.
-- Full verification passed 100% in both **Debug** and **Release**: 31/31 CTest tests, 14/1/3 Jobs/ECS harness scenarios, and 68/68 AxleTests integration steps.
+- Full verification passed 100% in both **Debug** and **Release**: 31/31 CTest tests, 14/1/3 Jobs/ECS harness scenarios, and 68/68 KiteTests integration steps.
 
 ---
 
@@ -27,10 +27,10 @@ This report performs a comprehensive, forensic self-review of all 7 packages imp
 
 ### Package EJ-01: Thread Identity and Lifecycle Admission
 * **Commit:** `c5b3d23` (Initial delivery), `fc04a4a` (Corrections addressing findings EJ01-R1..EJ01-R3)
-* **Audited Files:** `Engine/Core/include/Axle/JobSystem.hpp`, `Engine/Core/src/JobSystem.cpp`
+* **Audited Files:** `Engine/Core/include/Kite/JobSystem.hpp`, `Engine/Core/src/JobSystem.cpp`
 
 #### Forensic Code Inspection:
-1. **OS Thread Pinning:** `s_OwnerThreadId` captures the OS thread that calls `JobSystem::Init()`. Any subsequent call to `Init()` or `Shutdown()` from any other OS thread is strictly rejected and logged with `AXLE_CORE_ERROR`.
+1. **OS Thread Pinning:** `s_OwnerThreadId` captures the OS thread that calls `JobSystem::Init()`. Any subsequent call to `Init()` or `Shutdown()` from any other OS thread is strictly rejected and logged with `KITE_CORE_ERROR`.
 2. **Lifecycle State Machine:** `JobSystemState` transitions through `Stopped` -> `Running` -> `Quiescing` -> `Draining` -> `Stopped`. Under `AdmissionMutex`, new top-level application work is strictly rejected once the state moves away from `Running`.
 3. **Unforgeable Permit (`Detail::TaskExecutionScope`):**
    - Corrected Codex finding `EJ01-R3`. Public increment/decrement functions for `ActiveTaskDepth` were removed.
@@ -51,7 +51,7 @@ This report performs a comprehensive, forensic self-review of all 7 packages imp
 
 ### Package EJ-02: Deferred Main-Thread Executor and Owner Tokens
 * **Commit:** `3145a30`
-* **Audited Files:** `Engine/Core/include/Axle/JobSystem.hpp`, `Engine/Core/src/JobSystem.cpp`
+* **Audited Files:** `Engine/Core/include/Kite/JobSystem.hpp`, `Engine/Core/src/JobSystem.cpp`
 
 #### Forensic Code Inspection:
 1. **Generation-Based Invalidation:**
@@ -75,7 +75,7 @@ This report performs a comprehensive, forensic self-review of all 7 packages imp
 
 ### Package EJ-03: Compiler Request / Result Handoff
 * **Commit:** `b3e3ca2` (Resolves defect `ECSJ-01`)
-* **Audited Files:** `Engine/Scene/include/Axle/ScriptCompiler.hpp`, `Engine/Scene/src/ScriptCompiler.cpp`, `Editor/src/EditorLayer.cpp`
+* **Audited Files:** `Engine/Scene/include/Kite/ScriptCompiler.hpp`, `Engine/Scene/src/ScriptCompiler.cpp`, `Editor/src/EditorLayer.cpp`
 
 #### Forensic Code Inspection:
 1. **Immutable Snapshotting:**
@@ -98,7 +98,7 @@ This report performs a comprehensive, forensic self-review of all 7 packages imp
 
 ### Package EJ-04: Reload Commit and Scene/DLL Teardown
 * **Commit:** `f950fbe`
-* **Audited Files:** `Engine/Scene/include/Axle/ScriptHotReloadManager.hpp`, `Engine/Scene/src/ScriptHotReloadManager.cpp`, `Engine/Scene/src/ScriptRegistry.cpp`
+* **Audited Files:** `Engine/Scene/include/Kite/ScriptHotReloadManager.hpp`, `Engine/Scene/src/ScriptHotReloadManager.cpp`, `Engine/Scene/src/ScriptRegistry.cpp`
 
 #### Forensic Code Inspection:
 1. **Candidate Staging & Rollback:**
@@ -123,7 +123,7 @@ This report performs a comprehensive, forensic self-review of all 7 packages imp
 
 ### Package EJ-05: Stable Physics Submission Lifetime
 * **Commit:** `2b31691`
-* **Audited Files:** `Engine/Physics/include/Axle/JobSystemEnkiTS.hpp`, `Engine/Physics/src/JobSystemEnkiTS.cpp`
+* **Audited Files:** `Engine/Physics/include/Kite/JobSystemEnkiTS.hpp`, `Engine/Physics/src/JobSystemEnkiTS.cpp`
 
 #### Forensic Code Inspection:
 1. **Pool Architecture (`PhysicsTaskRecord`):**
@@ -146,7 +146,7 @@ This report performs a comprehensive, forensic self-review of all 7 packages imp
 
 ### Package EJ-06: Physics Waits and Forward Progress
 * **Commit:** `d46e23d` (Resolves defect `ECSJ-03`)
-* **Audited Files:** `Engine/Physics/include/Axle/JobSystemEnkiTS.hpp`, `Engine/Physics/src/JobSystemEnkiTS.cpp`
+* **Audited Files:** `Engine/Physics/include/Kite/JobSystemEnkiTS.hpp`, `Engine/Physics/src/JobSystemEnkiTS.cpp`
 
 #### Forensic Code Inspection:
 1. **Root Cause Analysis of `ECSJ-03`:**
@@ -154,7 +154,7 @@ This report performs a comprehensive, forensic self-review of all 7 packages imp
    - JPH's barrier executes `job->Execute()` directly on the calling thread. However, the admitted enkiTS task remained stranded in enkiTS's queue.
    - On bridge destruction, `~JobSystemEnkiTS()` waited for live tasks to reach 0; because no background thread existed, it hung indefinitely.
 2. **Active Work Pumping Fix:**
-   - In `WaitForJobs()` and `Shutdown()`, when `GetDedicatedWorkerThreadCount() == 0`, the bridge calls `Axle::JobSystem::WaitForAll()`.
+   - In `WaitForJobs()` and `Shutdown()`, when `GetDedicatedWorkerThreadCount() == 0`, the bridge calls `Kite::JobSystem::WaitForAll()`.
    - This drives enkiTS tasks to completion on the waiting thread immediately, allowing `m_LiveTaskCount` to decrement to 0 in microseconds.
 3. **Disposal Guards:**
    - Added `static thread_local uint32_t t_InJobScope` tracking whether the thread is currently executing inside a JPH job callback.
@@ -172,7 +172,7 @@ This report performs a comprehensive, forensic self-review of all 7 packages imp
 
 ### Package EJ-07: Handles, Draining and Shutdown
 * **Commit:** `98fe297`
-* **Audited Files:** `Engine/Core/include/Axle/JobSystem.hpp`, `Engine/Core/src/JobSystem.cpp`, `Engine/Core/src/Application.cpp`, `Engine/Physics/src/PhysicsScene.cpp`
+* **Audited Files:** `Engine/Core/include/Kite/JobSystem.hpp`, `Engine/Core/src/JobSystem.cpp`, `Engine/Core/src/Application.cpp`, `Engine/Physics/src/PhysicsScene.cpp`
 
 #### Forensic Code Inspection:
 1. **Owning `JobHandle` Lifetime Retention:**
@@ -183,18 +183,18 @@ This report performs a comprehensive, forensic self-review of all 7 packages imp
    - `JobHandle::Cancel()` atomically flips `m_Cancelled`. If the task has not started executing, `ExecuteRange` skips `TaskFunc()`, and enkiTS marks the task complete.
    - `JobHandle::Detach()` clears internal references; the background task completes without leaking.
 3. **Engine-Wide Teardown Ordering:**
-   - [`Application::~Application`](file:///d:/WorkSpace/AxleEngine/Engine/Core/src/Application.cpp#L69-L89) executes the canonical 6-step teardown:
+   - [`Application::~Application`](file:///d:/WorkSpace/KiteEngine/Engine/Core/src/Application.cpp#L69-L89) executes the canonical 6-step teardown:
      1. Clear `LayerStack` (detaches `EditorLayer`/`RuntimeLayer`, joins compiler, clears scenes).
      2. Drain deferred main-thread completions (`JobSystem::PumpMainThreadCompletions()`).
      3. Shutdown `UIContext`.
      4. Shutdown `PhysicsEngine` (unregisters Jolt types and factory only after all `PhysicsScene` instances are destroyed).
      5. Shutdown `JobSystem` (quiesces admission, drains tasks, terminates enkiTS).
      6. Complete.
-   - [`PhysicsScene::~PhysicsScene`](file:///d:/WorkSpace/AxleEngine/Engine/Physics/src/PhysicsScene.cpp#L46-L56) explicitly calls `m_JobSystem->Shutdown()` before removing bodies or destroying `m_PhysicsSystem`.
+   - [`PhysicsScene::~PhysicsScene`](file:///d:/WorkSpace/KiteEngine/Engine/Physics/src/PhysicsScene.cpp#L46-L56) explicitly calls `m_JobSystem->Shutdown()` before removing bodies or destroying `m_PhysicsSystem`.
 
 #### Edge Cases & Stress Scenarios:
 - **Handle Outliving JobSystem:** Tested in `ej07-handles-shutdown` subtest 1: handle held across `JobSystem::Shutdown()` queried and waited on safely with zero errors.
-- **In-Task Shutdown Reentrancy:** Tested in `ej07-handles-shutdown` subtest 2: in-task shutdown attempt rejected with `AXLE_CORE_ERROR` without deadlock.
+- **In-Task Shutdown Reentrancy:** Tested in `ej07-handles-shutdown` subtest 2: in-task shutdown attempt rejected with `KITE_CORE_ERROR` without deadlock.
 
 #### Residual Notes & Observations:
 - All 3 subtests passed with exit 0 in Debug and Release.
@@ -233,11 +233,11 @@ This report performs a comprehensive, forensic self-review of all 7 packages imp
 - [x] **Release CTest:** 31/31 passed (100%), exit 0.
 - [x] **Debug Jobs/ECS Harness:** 14 PASS, 1 preserved defect (`ECSJ-04`), 3 verified probes, exit 0.
 - [x] **Release Jobs/ECS Harness:** 14 PASS, 1 preserved defect (`ECSJ-04`), 3 verified probes, exit 0.
-- [x] **Debug Full Integration (`AxleTests.exe`):** 68/68 steps passed (100%), exit 0.
-- [x] **Release Full Integration (`AxleTests.exe`):** 68/68 steps passed (100%), exit 0.
-- [x] **Architecture Rules:** `python scripts/check_architecture.py --root .` -> `AXLE_ARCH_CHECK PASS` (342 source files, 17 CMake files).
+- [x] **Debug Full Integration (`KiteTests.exe`):** 68/68 steps passed (100%), exit 0.
+- [x] **Release Full Integration (`KiteTests.exe`):** 68/68 steps passed (100%), exit 0.
+- [x] **Architecture Rules:** `python scripts/check_architecture.py --root .` -> `KITE_ARCH_CHECK PASS` (342 source files, 17 CMake files).
 - [x] **Tool Regression Tests:** `python scripts/test_baseline_tools.py` -> 18/18 tests passed (OK).
-- [x] **Product Builds:** `AxleEditor` & `AxleRuntime` build and link cleanly in Debug and Release.
+- [x] **Product Builds:** `KiteEditor` & `KiteRuntime` build and link cleanly in Debug and Release.
 
 ---
 

@@ -21,7 +21,7 @@ fallback path until the graph schema/fallback diagnostics package is completed.
 
 ## Verified changes
 
-- `MaterialSurface.hlsl` adds `AxleEvaluateWorldNormal` and `PSNormalMain`.
+- `MaterialSurface.hlsl` adds `KiteEvaluateWorldNormal` and `PSNormalMain`.
 - `CompiledMaterialGraphProgram`, `ShaderCode`, and `CustomReadyGeneration` carry
   the normal bytecode through compile, cache, reload, and native generation.
 - `CreateCustomMaterialPipeline(..., normalPass)` rejects missing normal bytecode
@@ -36,8 +36,8 @@ fallback path until the graph schema/fallback diagnostics package is completed.
 
 | Configuration | Result |
 |---|---|
-| Debug `AxleRenderUnitTests --m15-surface-material-contract` | PASS |
-| Release `AxleRenderUnitTests --m15-surface-material-contract` | PASS |
+| Debug `KiteRenderUnitTests --m15-surface-material-contract` | PASS |
+| Release `KiteRenderUnitTests --m15-surface-material-contract` | PASS |
 | Debug Material Graph compiler policy | PASS (DXIL + SPIR-V) |
 | Release Material Graph compiler policy | PASS (DXIL + SPIR-V) |
 | Debug Material Graph runtime native | PASS (D3D12 + Vulkan) |

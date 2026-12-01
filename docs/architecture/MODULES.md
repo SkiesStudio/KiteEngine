@@ -51,13 +51,13 @@ Source: [Engine/Asset](../../Engine/Asset).
 
 ## 8. Engine/Project
 
-ProjectConfig, static active Project and ProjectSerializer manage .axleproj settings and asset-path configuration.
+ProjectConfig, static active Project and ProjectSerializer manage .kiteproj settings and asset-path configuration.
 
 Source: [Engine/Project](../../Engine/Project).
 
 ## 9. Engine/UI
 
-Two targets share this directory: AxleUI2D provides documents/nodes/layout/binding/font/canvas geometry; AxleUI provides ImGui integration, inspectors, previews, content browser, UI/VFX designers and HLSLStudioPanel. Canvas2D currently retains CPU geometry rather than submitting it to the GPU.
+Two targets share this directory: KiteUI2D provides documents/nodes/layout/binding/font/canvas geometry; KiteUI provides ImGui integration, inspectors, previews, content browser, UI/VFX designers and HLSLStudioPanel. Canvas2D currently retains CPU geometry rather than submitting it to the GPU.
 
 Source: [Engine/UI](../../Engine/UI).
 
@@ -99,7 +99,7 @@ Source: [Engine/VFX](../../Engine/VFX).
 
 ## 16. Spline and Terrain Plugins
 
-Static libraries contain procedural data/generation, colliders, serialization and authoring in the same targets. Terrain depends on Spline; both publicly depend on AxleUI. They are not a general dynamic plugin loading system.
+Static libraries contain procedural data/generation, colliders, serialization and authoring in the same targets. Terrain depends on Spline; both publicly depend on KiteUI. They are not a general dynamic plugin loading system.
 
 Source: [Plugins](../../Plugins).
 

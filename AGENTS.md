@@ -1,4 +1,4 @@
-# AxleEngine collaboration entry point
+# KiteEngine collaboration entry point
 
 Before working, read [the shared protocol](docs/agents/WORKING_PROTOCOL.md) and
 [the exchange](docs/agents/CODEX_GEMINI_EXCHANGE.json). Use

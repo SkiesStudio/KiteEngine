@@ -30,7 +30,7 @@ CTest uses the runner's owned watchdog for bridge, queued-delivery, lifecycle,
 intentional-failure and watchdog controls. Deliberate failure requires the expected
 marker plus exact exit 1; generic WILL_FAIL cannot convert a setup error to PASS.
 Python is a required baseline toolchain component. Tests remain EXCLUDE_FROM_ALL,
-and neither AxleJobsECSTests nor AxleAllTests acquires Editor/Runtime prerequisites.
+and neither KiteJobsECSTests nor KiteAllTests acquires Editor/Runtime prerequisites.
 The runner defaults to ignored build output and owns a unique workspace per run.
 
 ## Executed evidence
@@ -43,18 +43,18 @@ now run the permanent passing/negative controls without temporary CMake injectio
 | Commands/checks | Result |
 | --- | --- |
 | `cmake -S . -B build` | Exit 0; configured actual File API data |
-| `cmake --build build --config Debug --target AxleJobsECSTests --parallel 6` | Exit 0; final changed native executable rebuilt |
+| `cmake --build build --config Debug --target KiteJobsECSTests --parallel 6` | Exit 0; final changed native executable rebuilt |
 | Same build command with Release | Exit 0; existing LNK4098 warning recorded |
 | `python scripts/test_baseline_tools.py` | Exit 0; **18 tests** including launch/setup errors, scenario identity, timeout phase, unknown/variable/relative/nested dependencies, exact/expired allowances and included helpers |
 | `ctest --test-dir build -C Debug --output-on-failure` | Exit 0; **15/15** |
 | Same CTest command with Release | Exit 0; **15/15** |
-| `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/AxleJobsECSTests.exe --workspace build/opt01-fix/debug --report build/opt01-fix/harness-debug.json` | Exit 0; **4 ordinary PASS, 4 genuine recorded defects, 3 intentional validations, 0 unexpected failures** |
+| `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/KiteJobsECSTests.exe --workspace build/opt01-fix/debug --report build/opt01-fix/harness-debug.json` | Exit 0; **4 ordinary PASS, 4 genuine recorded defects, 3 intentional validations, 0 unexpected failures** |
 | Same runner with Release binary/workspace/report | Same classifications; exit 0 |
-| `python Tests/Review/ArchitectureBaseline/run_review.py --binary build/Tests/Debug/AxleJobsECSTests.exe --workspace build/opt01-fix/adversarial-debug` | Exit 0; **9/9 acceptance controls** |
+| `python Tests/Review/ArchitectureBaseline/run_review.py --binary build/Tests/Debug/KiteJobsECSTests.exe --workspace build/opt01-fix/adversarial-debug` | Exit 0; **9/9 acceptance controls** |
 | Same review with Release binary/workspace | Exit 0; **9/9** |
 | Full runner CLI restricted to compiler case with CMake intentionally unavailable in PATH | Expected exit **1**; JSON has 1 unexpected infrastructure failure, 0 defects; `negative-cli.json` |
 | `python scripts/check_architecture.py --report build/opt01-fix/source-graph.json` | Exit 0; 342 unique source files, 17 CMake files, 104 source link edges, 694 cross-module includes |
-| `python scripts/capture_architecture_baseline.py --report docs/architecture/OPT_01_BASELINE_INVENTORY.json` | Exit 0; all eight submodules match clean pinned revisions; actual Debug/Release graph has 29 Axle targets each and no test-to-product build prerequisite |
+| `python scripts/capture_architecture_baseline.py --report docs/architecture/OPT_01_BASELINE_INVENTORY.json` | Exit 0; all eight submodules match clean pinned revisions; actual Debug/Release graph has 29 Kite targets each and no test-to-product build prerequisite |
 
 The four actual production defects remain the compiler background callback,
 external-thread identity/inline delivery, single-thread bridge destructor hang,
@@ -66,7 +66,7 @@ acceptance controls are fixed; their production repairs remain later EJ packages
 
 No Engine/Editor/Runtime/Plugins production source or vendor was modified. No old
 format reader, Vehicle holder, migration or compatibility fallback was introduced.
-Editor/Runtime rebuild/full AxleTests/GPU/manual UI/player/export/sanitizer/performance
+Editor/Runtime rebuild/full KiteTests/GPU/manual UI/player/export/sanitizer/performance
 checks were not rerun for these tooling corrections. The current-format lifecycle
 passes; OPT-00's remaining full product verification is still separately recorded.
 

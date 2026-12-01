@@ -115,34 +115,34 @@
     "MinSizeRel",
     "RelWithDebInfo"
   ],
-  "configured_graph_scope": "Debug/Release Axle targets, actual File API build prerequisites (including transitive) and compile includes",
+  "configured_graph_scope": "Debug/Release Kite targets, actual File API build prerequisites (including transitive) and compile includes",
   "configured_graph": {
     "Debug": {
-      "AxleAllTests": {
+      "KiteAllTests": {
         "type": "UTILITY",
         "source_directory": "Tests",
         "build_dependencies": [
-          "AxleAnimationUnitTests",
-          "AxleBuildWorkflowTests",
-          "AxleJobsECSTests",
-          "AxleMaterialUnitTests",
-          "AxleProjectUnitTests",
-          "AxleTests",
-          "AxleVFXGPUTests",
-          "AxleVFXUnitTests",
+          "KiteAnimationUnitTests",
+          "KiteBuildWorkflowTests",
+          "KiteJobsECSTests",
+          "KiteMaterialUnitTests",
+          "KiteProjectUnitTests",
+          "KiteTests",
+          "KiteVFXGPUTests",
+          "KiteVFXUnitTests",
           "ZERO_CHECK"
         ],
         "include_directories": []
       },
-      "AxleAnimation": {
+      "KiteAnimation": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Engine/Animation",
         "build_dependencies": [
-          "AxleAsset",
-          "AxleCore",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
+          "KiteAsset",
+          "KiteCore",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
           "NRI",
           "NRI_D3D12",
           "NRI_NONE",
@@ -175,22 +175,22 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleAnimationUnitTests": {
+      "KiteAnimationUnitTests": {
         "type": "EXECUTABLE",
         "source_directory": "Tests",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleTestResources",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteTestResources",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -231,14 +231,14 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleAsset": {
+      "KiteAsset": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Engine/Asset",
         "build_dependencies": [
-          "AxleCore",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
+          "KiteCore",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
           "NRI",
           "NRI_D3D12",
           "NRI_NONE",
@@ -270,11 +270,11 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleAudio": {
+      "KiteAudio": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Engine/Audio",
         "build_dependencies": [
-          "AxleCore",
+          "KiteCore",
           "ZERO_CHECK",
           "enkiTS",
           "glfw",
@@ -293,16 +293,16 @@
           "ThirdParty/spdlog/include"
         ]
       },
-      "AxleBuildWorkflowTests": {
+      "KiteBuildWorkflowTests": {
         "type": "EXECUTABLE",
         "source_directory": "Tests",
         "build_dependencies": [
-          "AxleAsset",
-          "AxleCore",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleTestResources",
+          "KiteAsset",
+          "KiteCore",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteTestResources",
           "NRI",
           "NRI_D3D12",
           "NRI_NONE",
@@ -337,7 +337,7 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleCore": {
+      "KiteCore": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Engine/Core",
         "build_dependencies": [
@@ -357,26 +357,26 @@
           "ThirdParty/spdlog/include"
         ]
       },
-      "AxleEditor": {
+      "KiteEditor": {
         "type": "EXECUTABLE",
         "source_directory": "Editor",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleProject",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleScripts",
-          "AxleSpline",
-          "AxleTerrain",
-          "AxleUI",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteProject",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteScripts",
+          "KiteSpline",
+          "KiteTerrain",
+          "KiteUI",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -425,22 +425,22 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleJobsECSTests": {
+      "KiteJobsECSTests": {
         "type": "EXECUTABLE",
         "source_directory": "Tests",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleTestResources",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteTestResources",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -481,22 +481,22 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleMaterialUnitTests": {
+      "KiteMaterialUnitTests": {
         "type": "EXECUTABLE",
         "source_directory": "Tests",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleTestResources",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteTestResources",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -537,15 +537,15 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxlePhysics": {
+      "KitePhysics": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Engine/Physics",
         "build_dependencies": [
-          "AxleAsset",
-          "AxleCore",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
+          "KiteAsset",
+          "KiteCore",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -579,11 +579,11 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxlePlatform": {
+      "KitePlatform": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Engine/Platform",
         "build_dependencies": [
-          "AxleCore",
+          "KiteCore",
           "ZERO_CHECK",
           "enkiTS",
           "glfw",
@@ -600,11 +600,11 @@
           "ThirdParty/spdlog/include"
         ]
       },
-      "AxleProject": {
+      "KiteProject": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Engine/Project",
         "build_dependencies": [
-          "AxleCore",
+          "KiteCore",
           "ZERO_CHECK",
           "enkiTS",
           "glfw",
@@ -622,24 +622,24 @@
           "ThirdParty/spdlog/include"
         ]
       },
-      "AxleProjectUnitTests": {
+      "KiteProjectUnitTests": {
         "type": "EXECUTABLE",
         "source_directory": "Tests",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleProject",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleTestResources",
-          "AxleUI",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteProject",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteTestResources",
+          "KiteUI",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -686,12 +686,12 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleRHI": {
+      "KiteRHI": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Engine/RHI",
         "build_dependencies": [
-          "AxleCore",
-          "AxlePlatform",
+          "KiteCore",
+          "KitePlatform",
           "NRI",
           "NRI_D3D12",
           "NRI_NONE",
@@ -718,13 +718,13 @@
           "ThirdParty/spdlog/include"
         ]
       },
-      "AxleRenderer": {
+      "KiteRenderer": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Engine/Renderer",
         "build_dependencies": [
-          "AxleCore",
-          "AxlePlatform",
-          "AxleRHI",
+          "KiteCore",
+          "KitePlatform",
+          "KiteRHI",
           "NRI",
           "NRI_D3D12",
           "NRI_NONE",
@@ -754,26 +754,26 @@
           "ThirdParty/stb"
         ]
       },
-      "AxleRuntime": {
+      "KiteRuntime": {
         "type": "EXECUTABLE",
         "source_directory": "Runtime",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleProject",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleScripts",
-          "AxleSpline",
-          "AxleTerrain",
-          "AxleUI",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteProject",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteScripts",
+          "KiteSpline",
+          "KiteTerrain",
+          "KiteUI",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -821,20 +821,20 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleScene": {
+      "KiteScene": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Engine/Scene",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -874,22 +874,22 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleScripts": {
+      "KiteScripts": {
         "type": "SHARED_LIBRARY",
         "source_directory": "Editor",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleUI",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteUI",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -936,22 +936,22 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleSpline": {
+      "KiteSpline": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Plugins/Spline",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleUI",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteUI",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -996,23 +996,23 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleTerrain": {
+      "KiteTerrain": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Plugins/Terrain",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleSpline",
-          "AxleUI",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteSpline",
+          "KiteUI",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -1058,7 +1058,7 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleTestResources": {
+      "KiteTestResources": {
         "type": "UTILITY",
         "source_directory": "Tests",
         "build_dependencies": [
@@ -1066,23 +1066,23 @@
         ],
         "include_directories": []
       },
-      "AxleTestScripts": {
+      "KiteTestScripts": {
         "type": "SHARED_LIBRARY",
         "source_directory": "Tests",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleTestResources",
-          "AxleUI",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteTestResources",
+          "KiteUI",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -1128,27 +1128,27 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleTests": {
+      "KiteTests": {
         "type": "EXECUTABLE",
         "source_directory": "Tests",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleProject",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleSpline",
-          "AxleTerrain",
-          "AxleTestResources",
-          "AxleTestScripts",
-          "AxleUI",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteProject",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteSpline",
+          "KiteTerrain",
+          "KiteTestResources",
+          "KiteTestScripts",
+          "KiteUI",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -1197,21 +1197,21 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleUI": {
+      "KiteUI": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Engine/UI",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -1256,14 +1256,14 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleUI2D": {
+      "KiteUI2D": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Engine/UI",
         "build_dependencies": [
-          "AxleCore",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
+          "KiteCore",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
           "NRI",
           "NRI_D3D12",
           "NRI_NONE",
@@ -1293,15 +1293,15 @@
           "ThirdParty/stb"
         ]
       },
-      "AxleVFX": {
+      "KiteVFX": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Engine/VFX",
         "build_dependencies": [
-          "AxleAsset",
-          "AxleCore",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
+          "KiteAsset",
+          "KiteCore",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
           "NRI",
           "NRI_D3D12",
           "NRI_NONE",
@@ -1335,23 +1335,23 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleVFXGPUTests": {
+      "KiteVFXGPUTests": {
         "type": "EXECUTABLE",
         "source_directory": "Tests",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleTestResources",
-          "AxleUI",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteTestResources",
+          "KiteUI",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -1396,23 +1396,23 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleVFXUnitTests": {
+      "KiteVFXUnitTests": {
         "type": "EXECUTABLE",
         "source_directory": "Tests",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleTestResources",
-          "AxleUI",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteTestResources",
+          "KiteUI",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -1459,31 +1459,31 @@
       }
     },
     "Release": {
-      "AxleAllTests": {
+      "KiteAllTests": {
         "type": "UTILITY",
         "source_directory": "Tests",
         "build_dependencies": [
-          "AxleAnimationUnitTests",
-          "AxleBuildWorkflowTests",
-          "AxleJobsECSTests",
-          "AxleMaterialUnitTests",
-          "AxleProjectUnitTests",
-          "AxleTests",
-          "AxleVFXGPUTests",
-          "AxleVFXUnitTests",
+          "KiteAnimationUnitTests",
+          "KiteBuildWorkflowTests",
+          "KiteJobsECSTests",
+          "KiteMaterialUnitTests",
+          "KiteProjectUnitTests",
+          "KiteTests",
+          "KiteVFXGPUTests",
+          "KiteVFXUnitTests",
           "ZERO_CHECK"
         ],
         "include_directories": []
       },
-      "AxleAnimation": {
+      "KiteAnimation": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Engine/Animation",
         "build_dependencies": [
-          "AxleAsset",
-          "AxleCore",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
+          "KiteAsset",
+          "KiteCore",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
           "NRI",
           "NRI_D3D12",
           "NRI_NONE",
@@ -1516,22 +1516,22 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleAnimationUnitTests": {
+      "KiteAnimationUnitTests": {
         "type": "EXECUTABLE",
         "source_directory": "Tests",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleTestResources",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteTestResources",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -1572,14 +1572,14 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleAsset": {
+      "KiteAsset": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Engine/Asset",
         "build_dependencies": [
-          "AxleCore",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
+          "KiteCore",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
           "NRI",
           "NRI_D3D12",
           "NRI_NONE",
@@ -1611,11 +1611,11 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleAudio": {
+      "KiteAudio": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Engine/Audio",
         "build_dependencies": [
-          "AxleCore",
+          "KiteCore",
           "ZERO_CHECK",
           "enkiTS",
           "glfw",
@@ -1634,16 +1634,16 @@
           "ThirdParty/spdlog/include"
         ]
       },
-      "AxleBuildWorkflowTests": {
+      "KiteBuildWorkflowTests": {
         "type": "EXECUTABLE",
         "source_directory": "Tests",
         "build_dependencies": [
-          "AxleAsset",
-          "AxleCore",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleTestResources",
+          "KiteAsset",
+          "KiteCore",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteTestResources",
           "NRI",
           "NRI_D3D12",
           "NRI_NONE",
@@ -1678,7 +1678,7 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleCore": {
+      "KiteCore": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Engine/Core",
         "build_dependencies": [
@@ -1698,26 +1698,26 @@
           "ThirdParty/spdlog/include"
         ]
       },
-      "AxleEditor": {
+      "KiteEditor": {
         "type": "EXECUTABLE",
         "source_directory": "Editor",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleProject",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleScripts",
-          "AxleSpline",
-          "AxleTerrain",
-          "AxleUI",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteProject",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteScripts",
+          "KiteSpline",
+          "KiteTerrain",
+          "KiteUI",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -1766,22 +1766,22 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleJobsECSTests": {
+      "KiteJobsECSTests": {
         "type": "EXECUTABLE",
         "source_directory": "Tests",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleTestResources",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteTestResources",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -1822,22 +1822,22 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleMaterialUnitTests": {
+      "KiteMaterialUnitTests": {
         "type": "EXECUTABLE",
         "source_directory": "Tests",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleTestResources",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteTestResources",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -1878,15 +1878,15 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxlePhysics": {
+      "KitePhysics": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Engine/Physics",
         "build_dependencies": [
-          "AxleAsset",
-          "AxleCore",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
+          "KiteAsset",
+          "KiteCore",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -1920,11 +1920,11 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxlePlatform": {
+      "KitePlatform": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Engine/Platform",
         "build_dependencies": [
-          "AxleCore",
+          "KiteCore",
           "ZERO_CHECK",
           "enkiTS",
           "glfw",
@@ -1941,11 +1941,11 @@
           "ThirdParty/spdlog/include"
         ]
       },
-      "AxleProject": {
+      "KiteProject": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Engine/Project",
         "build_dependencies": [
-          "AxleCore",
+          "KiteCore",
           "ZERO_CHECK",
           "enkiTS",
           "glfw",
@@ -1963,24 +1963,24 @@
           "ThirdParty/spdlog/include"
         ]
       },
-      "AxleProjectUnitTests": {
+      "KiteProjectUnitTests": {
         "type": "EXECUTABLE",
         "source_directory": "Tests",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleProject",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleTestResources",
-          "AxleUI",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteProject",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteTestResources",
+          "KiteUI",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -2027,12 +2027,12 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleRHI": {
+      "KiteRHI": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Engine/RHI",
         "build_dependencies": [
-          "AxleCore",
-          "AxlePlatform",
+          "KiteCore",
+          "KitePlatform",
           "NRI",
           "NRI_D3D12",
           "NRI_NONE",
@@ -2059,13 +2059,13 @@
           "ThirdParty/spdlog/include"
         ]
       },
-      "AxleRenderer": {
+      "KiteRenderer": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Engine/Renderer",
         "build_dependencies": [
-          "AxleCore",
-          "AxlePlatform",
-          "AxleRHI",
+          "KiteCore",
+          "KitePlatform",
+          "KiteRHI",
           "NRI",
           "NRI_D3D12",
           "NRI_NONE",
@@ -2095,26 +2095,26 @@
           "ThirdParty/stb"
         ]
       },
-      "AxleRuntime": {
+      "KiteRuntime": {
         "type": "EXECUTABLE",
         "source_directory": "Runtime",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleProject",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleScripts",
-          "AxleSpline",
-          "AxleTerrain",
-          "AxleUI",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteProject",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteScripts",
+          "KiteSpline",
+          "KiteTerrain",
+          "KiteUI",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -2162,20 +2162,20 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleScene": {
+      "KiteScene": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Engine/Scene",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -2215,22 +2215,22 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleScripts": {
+      "KiteScripts": {
         "type": "SHARED_LIBRARY",
         "source_directory": "Editor",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleUI",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteUI",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -2277,22 +2277,22 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleSpline": {
+      "KiteSpline": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Plugins/Spline",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleUI",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteUI",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -2337,23 +2337,23 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleTerrain": {
+      "KiteTerrain": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Plugins/Terrain",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleSpline",
-          "AxleUI",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteSpline",
+          "KiteUI",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -2399,7 +2399,7 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleTestResources": {
+      "KiteTestResources": {
         "type": "UTILITY",
         "source_directory": "Tests",
         "build_dependencies": [
@@ -2407,23 +2407,23 @@
         ],
         "include_directories": []
       },
-      "AxleTestScripts": {
+      "KiteTestScripts": {
         "type": "SHARED_LIBRARY",
         "source_directory": "Tests",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleTestResources",
-          "AxleUI",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteTestResources",
+          "KiteUI",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -2469,27 +2469,27 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleTests": {
+      "KiteTests": {
         "type": "EXECUTABLE",
         "source_directory": "Tests",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleProject",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleSpline",
-          "AxleTerrain",
-          "AxleTestResources",
-          "AxleTestScripts",
-          "AxleUI",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteProject",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteSpline",
+          "KiteTerrain",
+          "KiteTestResources",
+          "KiteTestScripts",
+          "KiteUI",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -2538,21 +2538,21 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleUI": {
+      "KiteUI": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Engine/UI",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -2597,14 +2597,14 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleUI2D": {
+      "KiteUI2D": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Engine/UI",
         "build_dependencies": [
-          "AxleCore",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
+          "KiteCore",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
           "NRI",
           "NRI_D3D12",
           "NRI_NONE",
@@ -2634,15 +2634,15 @@
           "ThirdParty/stb"
         ]
       },
-      "AxleVFX": {
+      "KiteVFX": {
         "type": "STATIC_LIBRARY",
         "source_directory": "Engine/VFX",
         "build_dependencies": [
-          "AxleAsset",
-          "AxleCore",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
+          "KiteAsset",
+          "KiteCore",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
           "NRI",
           "NRI_D3D12",
           "NRI_NONE",
@@ -2676,23 +2676,23 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleVFXGPUTests": {
+      "KiteVFXGPUTests": {
         "type": "EXECUTABLE",
         "source_directory": "Tests",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleTestResources",
-          "AxleUI",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteTestResources",
+          "KiteUI",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -2737,23 +2737,23 @@
           "ThirdParty/ufbx"
         ]
       },
-      "AxleVFXUnitTests": {
+      "KiteVFXUnitTests": {
         "type": "EXECUTABLE",
         "source_directory": "Tests",
         "build_dependencies": [
-          "AxleAnimation",
-          "AxleAsset",
-          "AxleAudio",
-          "AxleCore",
-          "AxlePhysics",
-          "AxlePlatform",
-          "AxleRHI",
-          "AxleRenderer",
-          "AxleScene",
-          "AxleTestResources",
-          "AxleUI",
-          "AxleUI2D",
-          "AxleVFX",
+          "KiteAnimation",
+          "KiteAsset",
+          "KiteAudio",
+          "KiteCore",
+          "KitePhysics",
+          "KitePlatform",
+          "KiteRHI",
+          "KiteRenderer",
+          "KiteScene",
+          "KiteTestResources",
+          "KiteUI",
+          "KiteUI2D",
+          "KiteVFX",
           "Jolt",
           "NRI",
           "NRI_D3D12",
@@ -2828,8 +2828,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 11,
       "from_module": "Editor",
-      "from_target": "AxleEditor",
-      "to": "Axle::Core",
+      "from_target": "KiteEditor",
+      "to": "Kite::Core",
       "to_module": "Core",
       "allowance": null
     },
@@ -2838,8 +2838,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 11,
       "from_module": "Editor",
-      "from_target": "AxleEditor",
-      "to": "Axle::Platform",
+      "from_target": "KiteEditor",
+      "to": "Kite::Platform",
       "to_module": "Platform",
       "allowance": null
     },
@@ -2848,8 +2848,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 11,
       "from_module": "Editor",
-      "from_target": "AxleEditor",
-      "to": "Axle::RHI",
+      "from_target": "KiteEditor",
+      "to": "Kite::RHI",
       "to_module": "RHI",
       "allowance": null
     },
@@ -2858,8 +2858,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 11,
       "from_module": "Editor",
-      "from_target": "AxleEditor",
-      "to": "Axle::Renderer",
+      "from_target": "KiteEditor",
+      "to": "Kite::Renderer",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -2868,8 +2868,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 11,
       "from_module": "Editor",
-      "from_target": "AxleEditor",
-      "to": "Axle::Audio",
+      "from_target": "KiteEditor",
+      "to": "Kite::Audio",
       "to_module": "Audio",
       "allowance": null
     },
@@ -2878,8 +2878,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 11,
       "from_module": "Editor",
-      "from_target": "AxleEditor",
-      "to": "Axle::Asset",
+      "from_target": "KiteEditor",
+      "to": "Kite::Asset",
       "to_module": "Asset",
       "allowance": null
     },
@@ -2888,8 +2888,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 11,
       "from_module": "Editor",
-      "from_target": "AxleEditor",
-      "to": "Axle::UI",
+      "from_target": "KiteEditor",
+      "to": "Kite::UI",
       "to_module": "UI",
       "allowance": null
     },
@@ -2898,8 +2898,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 11,
       "from_module": "Editor",
-      "from_target": "AxleEditor",
-      "to": "Axle::Physics",
+      "from_target": "KiteEditor",
+      "to": "Kite::Physics",
       "to_module": "Physics",
       "allowance": null
     },
@@ -2908,8 +2908,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 11,
       "from_module": "Editor",
-      "from_target": "AxleEditor",
-      "to": "Axle::Scene",
+      "from_target": "KiteEditor",
+      "to": "Kite::Scene",
       "to_module": "Scene",
       "allowance": null
     },
@@ -2918,8 +2918,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 11,
       "from_module": "Editor",
-      "from_target": "AxleEditor",
-      "to": "Axle::Project",
+      "from_target": "KiteEditor",
+      "to": "Kite::Project",
       "to_module": "Project",
       "allowance": null
     },
@@ -2928,8 +2928,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 11,
       "from_module": "Editor",
-      "from_target": "AxleEditor",
-      "to": "Axle::Spline",
+      "from_target": "KiteEditor",
+      "to": "Kite::Spline",
       "to_module": "Spline",
       "allowance": null
     },
@@ -2938,8 +2938,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 11,
       "from_module": "Editor",
-      "from_target": "AxleEditor",
-      "to": "Axle::Terrain",
+      "from_target": "KiteEditor",
+      "to": "Kite::Terrain",
       "to_module": "Terrain",
       "allowance": null
     },
@@ -2948,8 +2948,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 11,
       "from_module": "Editor",
-      "from_target": "AxleEditor",
-      "to": "Axle::Animation",
+      "from_target": "KiteEditor",
+      "to": "Kite::Animation",
       "to_module": "Animation",
       "allowance": null
     },
@@ -2958,8 +2958,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 11,
       "from_module": "Editor",
-      "from_target": "AxleEditor",
-      "to": "Axle::VFX",
+      "from_target": "KiteEditor",
+      "to": "Kite::VFX",
       "to_module": "VFX",
       "allowance": null
     },
@@ -2968,8 +2968,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 70,
       "from_module": "Editor",
-      "from_target": "AxleScripts",
-      "to": "Axle::Core",
+      "from_target": "KiteScripts",
+      "to": "Kite::Core",
       "to_module": "Core",
       "allowance": null
     },
@@ -2978,8 +2978,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 70,
       "from_module": "Editor",
-      "from_target": "AxleScripts",
-      "to": "Axle::Platform",
+      "from_target": "KiteScripts",
+      "to": "Kite::Platform",
       "to_module": "Platform",
       "allowance": null
     },
@@ -2988,8 +2988,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 70,
       "from_module": "Editor",
-      "from_target": "AxleScripts",
-      "to": "Axle::Renderer",
+      "from_target": "KiteScripts",
+      "to": "Kite::Renderer",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -2998,8 +2998,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 70,
       "from_module": "Editor",
-      "from_target": "AxleScripts",
-      "to": "Axle::Scene",
+      "from_target": "KiteScripts",
+      "to": "Kite::Scene",
       "to_module": "Scene",
       "allowance": null
     },
@@ -3008,8 +3008,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 70,
       "from_module": "Editor",
-      "from_target": "AxleScripts",
-      "to": "Axle::Physics",
+      "from_target": "KiteScripts",
+      "to": "Kite::Physics",
       "to_module": "Physics",
       "allowance": null
     },
@@ -3018,8 +3018,8 @@
       "file": "Editor/CMakeLists.txt",
       "line": 70,
       "from_module": "Editor",
-      "from_target": "AxleScripts",
-      "to": "Axle::UI",
+      "from_target": "KiteScripts",
+      "to": "Kite::UI",
       "to_module": "UI",
       "allowance": null
     },
@@ -3028,8 +3028,8 @@
       "file": "Engine/Animation/CMakeLists.txt",
       "line": 30,
       "from_module": "Animation",
-      "from_target": "AxleAnimation",
-      "to": "Axle::Core",
+      "from_target": "KiteAnimation",
+      "to": "Kite::Core",
       "to_module": "Core",
       "allowance": null
     },
@@ -3038,8 +3038,8 @@
       "file": "Engine/Animation/CMakeLists.txt",
       "line": 30,
       "from_module": "Animation",
-      "from_target": "AxleAnimation",
-      "to": "Axle::Renderer",
+      "from_target": "KiteAnimation",
+      "to": "Kite::Renderer",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3048,8 +3048,8 @@
       "file": "Engine/Animation/CMakeLists.txt",
       "line": 30,
       "from_module": "Animation",
-      "from_target": "AxleAnimation",
-      "to": "Axle::Asset",
+      "from_target": "KiteAnimation",
+      "to": "Kite::Asset",
       "to_module": "Asset",
       "allowance": null
     },
@@ -3058,8 +3058,8 @@
       "file": "Engine/Asset/CMakeLists.txt",
       "line": 19,
       "from_module": "Asset",
-      "from_target": "AxleAsset",
-      "to": "Axle::Core",
+      "from_target": "KiteAsset",
+      "to": "Kite::Core",
       "to_module": "Core",
       "allowance": null
     },
@@ -3068,8 +3068,8 @@
       "file": "Engine/Asset/CMakeLists.txt",
       "line": 19,
       "from_module": "Asset",
-      "from_target": "AxleAsset",
-      "to": "Axle::Renderer",
+      "from_target": "KiteAsset",
+      "to": "Kite::Renderer",
       "to_module": "Renderer",
       "allowance": "ALLOW-004"
     },
@@ -3078,8 +3078,8 @@
       "file": "Engine/Asset/CMakeLists.txt",
       "line": 19,
       "from_module": "Asset",
-      "from_target": "AxleAsset",
-      "to": "Axle::RHI",
+      "from_target": "KiteAsset",
+      "to": "Kite::RHI",
       "to_module": "RHI",
       "allowance": "ALLOW-005"
     },
@@ -3088,8 +3088,8 @@
       "file": "Engine/Audio/CMakeLists.txt",
       "line": 15,
       "from_module": "Audio",
-      "from_target": "AxleAudio",
-      "to": "Axle::Core",
+      "from_target": "KiteAudio",
+      "to": "Kite::Core",
       "to_module": "Core",
       "allowance": null
     },
@@ -3098,7 +3098,7 @@
       "file": "Engine/Core/CMakeLists.txt",
       "line": 22,
       "from_module": "Core",
-      "from_target": "AxleCore",
+      "from_target": "KiteCore",
       "to": "spdlog::spdlog",
       "to_module": null,
       "allowance": null
@@ -3108,7 +3108,7 @@
       "file": "Engine/Core/CMakeLists.txt",
       "line": 22,
       "from_module": "Core",
-      "from_target": "AxleCore",
+      "from_target": "KiteCore",
       "to": "glfw",
       "to_module": null,
       "allowance": null
@@ -3118,7 +3118,7 @@
       "file": "Engine/Core/CMakeLists.txt",
       "line": 22,
       "from_module": "Core",
-      "from_target": "AxleCore",
+      "from_target": "KiteCore",
       "to": "enkiTS",
       "to_module": null,
       "allowance": null
@@ -3128,8 +3128,8 @@
       "file": "Engine/Physics/CMakeLists.txt",
       "line": 15,
       "from_module": "Physics",
-      "from_target": "AxlePhysics",
-      "to": "Axle::Core",
+      "from_target": "KitePhysics",
+      "to": "Kite::Core",
       "to_module": "Core",
       "allowance": null
     },
@@ -3138,8 +3138,8 @@
       "file": "Engine/Physics/CMakeLists.txt",
       "line": 15,
       "from_module": "Physics",
-      "from_target": "AxlePhysics",
-      "to": "Axle::Renderer",
+      "from_target": "KitePhysics",
+      "to": "Kite::Renderer",
       "to_module": "Renderer",
       "allowance": "ALLOW-006"
     },
@@ -3148,8 +3148,8 @@
       "file": "Engine/Physics/CMakeLists.txt",
       "line": 15,
       "from_module": "Physics",
-      "from_target": "AxlePhysics",
-      "to": "Axle::RHI",
+      "from_target": "KitePhysics",
+      "to": "Kite::RHI",
       "to_module": "RHI",
       "allowance": "ALLOW-007"
     },
@@ -3158,8 +3158,8 @@
       "file": "Engine/Physics/CMakeLists.txt",
       "line": 15,
       "from_module": "Physics",
-      "from_target": "AxlePhysics",
-      "to": "Axle::Asset",
+      "from_target": "KitePhysics",
+      "to": "Kite::Asset",
       "to_module": "Asset",
       "allowance": "ALLOW-008"
     },
@@ -3168,7 +3168,7 @@
       "file": "Engine/Physics/CMakeLists.txt",
       "line": 15,
       "from_module": "Physics",
-      "from_target": "AxlePhysics",
+      "from_target": "KitePhysics",
       "to": "Jolt",
       "to_module": null,
       "allowance": null
@@ -3178,8 +3178,8 @@
       "file": "Engine/Platform/CMakeLists.txt",
       "line": 13,
       "from_module": "Platform",
-      "from_target": "AxlePlatform",
-      "to": "Axle::Core",
+      "from_target": "KitePlatform",
+      "to": "Kite::Core",
       "to_module": "Core",
       "allowance": null
     },
@@ -3188,7 +3188,7 @@
       "file": "Engine/Platform/CMakeLists.txt",
       "line": 13,
       "from_module": "Platform",
-      "from_target": "AxlePlatform",
+      "from_target": "KitePlatform",
       "to": "glfw",
       "to_module": null,
       "allowance": null
@@ -3198,7 +3198,7 @@
       "file": "Engine/Platform/CMakeLists.txt",
       "line": 21,
       "from_module": "Platform",
-      "from_target": "AxlePlatform",
+      "from_target": "KitePlatform",
       "to": "comdlg32",
       "to_module": null,
       "allowance": null
@@ -3208,8 +3208,8 @@
       "file": "Engine/Project/CMakeLists.txt",
       "line": 11,
       "from_module": "Project",
-      "from_target": "AxleProject",
-      "to": "Axle::Core",
+      "from_target": "KiteProject",
+      "to": "Kite::Core",
       "to_module": "Core",
       "allowance": null
     },
@@ -3218,8 +3218,8 @@
       "file": "Engine/Renderer/CMakeLists.txt",
       "line": 30,
       "from_module": "Renderer",
-      "from_target": "AxleRenderer",
-      "to": "Axle::Core",
+      "from_target": "KiteRenderer",
+      "to": "Kite::Core",
       "to_module": "Core",
       "allowance": null
     },
@@ -3228,8 +3228,8 @@
       "file": "Engine/Renderer/CMakeLists.txt",
       "line": 30,
       "from_module": "Renderer",
-      "from_target": "AxleRenderer",
-      "to": "Axle::Platform",
+      "from_target": "KiteRenderer",
+      "to": "Kite::Platform",
       "to_module": "Platform",
       "allowance": null
     },
@@ -3238,8 +3238,8 @@
       "file": "Engine/Renderer/CMakeLists.txt",
       "line": 30,
       "from_module": "Renderer",
-      "from_target": "AxleRenderer",
-      "to": "Axle::RHI",
+      "from_target": "KiteRenderer",
+      "to": "Kite::RHI",
       "to_module": "RHI",
       "allowance": null
     },
@@ -3248,7 +3248,7 @@
       "file": "Engine/Renderer/CMakeLists.txt",
       "line": 30,
       "from_module": "Renderer",
-      "from_target": "AxleRenderer",
+      "from_target": "KiteRenderer",
       "to": "glad",
       "to_module": null,
       "allowance": null
@@ -3258,8 +3258,8 @@
       "file": "Engine/RHI/CMakeLists.txt",
       "line": 30,
       "from_module": "RHI",
-      "from_target": "AxleRHI",
-      "to": "Axle::Core",
+      "from_target": "KiteRHI",
+      "to": "Kite::Core",
       "to_module": "Core",
       "allowance": null
     },
@@ -3268,8 +3268,8 @@
       "file": "Engine/RHI/CMakeLists.txt",
       "line": 30,
       "from_module": "RHI",
-      "from_target": "AxleRHI",
-      "to": "Axle::Platform",
+      "from_target": "KiteRHI",
+      "to": "Kite::Platform",
       "to_module": "Platform",
       "allowance": null
     },
@@ -3278,7 +3278,7 @@
       "file": "Engine/RHI/CMakeLists.txt",
       "line": 30,
       "from_module": "RHI",
-      "from_target": "AxleRHI",
+      "from_target": "KiteRHI",
       "to": "NRI",
       "to_module": null,
       "allowance": null
@@ -3288,8 +3288,8 @@
       "file": "Engine/Scene/CMakeLists.txt",
       "line": 25,
       "from_module": "Scene",
-      "from_target": "AxleScene",
-      "to": "Axle::Core",
+      "from_target": "KiteScene",
+      "to": "Kite::Core",
       "to_module": "Core",
       "allowance": null
     },
@@ -3298,8 +3298,8 @@
       "file": "Engine/Scene/CMakeLists.txt",
       "line": 25,
       "from_module": "Scene",
-      "from_target": "AxleScene",
-      "to": "Axle::RHI",
+      "from_target": "KiteScene",
+      "to": "Kite::RHI",
       "to_module": "RHI",
       "allowance": null
     },
@@ -3308,8 +3308,8 @@
       "file": "Engine/Scene/CMakeLists.txt",
       "line": 25,
       "from_module": "Scene",
-      "from_target": "AxleScene",
-      "to": "Axle::Renderer",
+      "from_target": "KiteScene",
+      "to": "Kite::Renderer",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3318,8 +3318,8 @@
       "file": "Engine/Scene/CMakeLists.txt",
       "line": 25,
       "from_module": "Scene",
-      "from_target": "AxleScene",
-      "to": "Axle::Animation",
+      "from_target": "KiteScene",
+      "to": "Kite::Animation",
       "to_module": "Animation",
       "allowance": null
     },
@@ -3328,8 +3328,8 @@
       "file": "Engine/Scene/CMakeLists.txt",
       "line": 25,
       "from_module": "Scene",
-      "from_target": "AxleScene",
-      "to": "Axle::Physics",
+      "from_target": "KiteScene",
+      "to": "Kite::Physics",
       "to_module": "Physics",
       "allowance": null
     },
@@ -3338,8 +3338,8 @@
       "file": "Engine/Scene/CMakeLists.txt",
       "line": 25,
       "from_module": "Scene",
-      "from_target": "AxleScene",
-      "to": "Axle::Asset",
+      "from_target": "KiteScene",
+      "to": "Kite::Asset",
       "to_module": "Asset",
       "allowance": null
     },
@@ -3348,8 +3348,8 @@
       "file": "Engine/Scene/CMakeLists.txt",
       "line": 25,
       "from_module": "Scene",
-      "from_target": "AxleScene",
-      "to": "Axle::Audio",
+      "from_target": "KiteScene",
+      "to": "Kite::Audio",
       "to_module": "Audio",
       "allowance": null
     },
@@ -3358,8 +3358,8 @@
       "file": "Engine/Scene/CMakeLists.txt",
       "line": 25,
       "from_module": "Scene",
-      "from_target": "AxleScene",
-      "to": "Axle::VFX",
+      "from_target": "KiteScene",
+      "to": "Kite::VFX",
       "to_module": "VFX",
       "allowance": null
     },
@@ -3368,8 +3368,8 @@
       "file": "Engine/Scene/CMakeLists.txt",
       "line": 25,
       "from_module": "Scene",
-      "from_target": "AxleScene",
-      "to": "Axle::UI2D",
+      "from_target": "KiteScene",
+      "to": "Kite::UI2D",
       "to_module": "UI2D",
       "allowance": null
     },
@@ -3378,8 +3378,8 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 20,
       "from_module": "UI2D",
-      "from_target": "AxleUI2D",
-      "to": "Axle::Core",
+      "from_target": "KiteUI2D",
+      "to": "Kite::Core",
       "to_module": "Core",
       "allowance": null
     },
@@ -3388,8 +3388,8 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 20,
       "from_module": "UI2D",
-      "from_target": "AxleUI2D",
-      "to": "Axle::Platform",
+      "from_target": "KiteUI2D",
+      "to": "Kite::Platform",
       "to_module": "Platform",
       "allowance": null
     },
@@ -3398,8 +3398,8 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 20,
       "from_module": "UI2D",
-      "from_target": "AxleUI2D",
-      "to": "Axle::Renderer",
+      "from_target": "KiteUI2D",
+      "to": "Kite::Renderer",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3408,8 +3408,8 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 20,
       "from_module": "UI2D",
-      "from_target": "AxleUI2D",
-      "to": "Axle::RHI",
+      "from_target": "KiteUI2D",
+      "to": "Kite::RHI",
       "to_module": "RHI",
       "allowance": null
     },
@@ -3418,8 +3418,8 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 71,
       "from_module": "UI",
-      "from_target": "AxleUI",
-      "to": "Axle::UI2D",
+      "from_target": "KiteUI",
+      "to": "Kite::UI2D",
       "to_module": "UI2D",
       "allowance": null
     },
@@ -3428,8 +3428,8 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 71,
       "from_module": "UI",
-      "from_target": "AxleUI",
-      "to": "Axle::Core",
+      "from_target": "KiteUI",
+      "to": "Kite::Core",
       "to_module": "Core",
       "allowance": null
     },
@@ -3438,8 +3438,8 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 71,
       "from_module": "UI",
-      "from_target": "AxleUI",
-      "to": "Axle::Platform",
+      "from_target": "KiteUI",
+      "to": "Kite::Platform",
       "to_module": "Platform",
       "allowance": null
     },
@@ -3448,8 +3448,8 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 71,
       "from_module": "UI",
-      "from_target": "AxleUI",
-      "to": "Axle::Renderer",
+      "from_target": "KiteUI",
+      "to": "Kite::Renderer",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3458,8 +3458,8 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 71,
       "from_module": "UI",
-      "from_target": "AxleUI",
-      "to": "Axle::Asset",
+      "from_target": "KiteUI",
+      "to": "Kite::Asset",
       "to_module": "Asset",
       "allowance": null
     },
@@ -3468,8 +3468,8 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 71,
       "from_module": "UI",
-      "from_target": "AxleUI",
-      "to": "Axle::Physics",
+      "from_target": "KiteUI",
+      "to": "Kite::Physics",
       "to_module": "Physics",
       "allowance": null
     },
@@ -3478,8 +3478,8 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 71,
       "from_module": "UI",
-      "from_target": "AxleUI",
-      "to": "Axle::Scene",
+      "from_target": "KiteUI",
+      "to": "Kite::Scene",
       "to_module": "Scene",
       "allowance": null
     },
@@ -3488,8 +3488,8 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 71,
       "from_module": "UI",
-      "from_target": "AxleUI",
-      "to": "Axle::Audio",
+      "from_target": "KiteUI",
+      "to": "Kite::Audio",
       "to_module": "Audio",
       "allowance": null
     },
@@ -3498,8 +3498,8 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 71,
       "from_module": "UI",
-      "from_target": "AxleUI",
-      "to": "Axle::VFX",
+      "from_target": "KiteUI",
+      "to": "Kite::VFX",
       "to_module": "VFX",
       "allowance": null
     },
@@ -3508,8 +3508,8 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 71,
       "from_module": "UI",
-      "from_target": "AxleUI",
-      "to": "Axle::RHI",
+      "from_target": "KiteUI",
+      "to": "Kite::RHI",
       "to_module": "RHI",
       "allowance": null
     },
@@ -3518,7 +3518,7 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 71,
       "from_module": "UI",
-      "from_target": "AxleUI",
+      "from_target": "KiteUI",
       "to": "glfw",
       "to_module": null,
       "allowance": null
@@ -3528,7 +3528,7 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 71,
       "from_module": "UI",
-      "from_target": "AxleUI",
+      "from_target": "KiteUI",
       "to": "glad",
       "to_module": null,
       "allowance": null
@@ -3538,7 +3538,7 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 92,
       "from_module": "UI",
-      "from_target": "AxleUI",
+      "from_target": "KiteUI",
       "to": "d3d12",
       "to_module": null,
       "allowance": null
@@ -3548,7 +3548,7 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 92,
       "from_module": "UI",
-      "from_target": "AxleUI",
+      "from_target": "KiteUI",
       "to": "dxgi",
       "to_module": null,
       "allowance": null
@@ -3558,7 +3558,7 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 92,
       "from_module": "UI",
-      "from_target": "AxleUI",
+      "from_target": "KiteUI",
       "to": "d3dcompiler",
       "to_module": null,
       "allowance": null
@@ -3568,7 +3568,7 @@
       "file": "Engine/UI/CMakeLists.txt",
       "line": 105,
       "from_module": "UI",
-      "from_target": "AxleUI",
+      "from_target": "KiteUI",
       "to": "Vulkan::Vulkan",
       "to_module": null,
       "allowance": null
@@ -3578,8 +3578,8 @@
       "file": "Engine/VFX/CMakeLists.txt",
       "line": 24,
       "from_module": "VFX",
-      "from_target": "AxleVFX",
-      "to": "Axle::Core",
+      "from_target": "KiteVFX",
+      "to": "Kite::Core",
       "to_module": "Core",
       "allowance": null
     },
@@ -3588,8 +3588,8 @@
       "file": "Engine/VFX/CMakeLists.txt",
       "line": 24,
       "from_module": "VFX",
-      "from_target": "AxleVFX",
-      "to": "Axle::Renderer",
+      "from_target": "KiteVFX",
+      "to": "Kite::Renderer",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3598,8 +3598,8 @@
       "file": "Engine/VFX/CMakeLists.txt",
       "line": 24,
       "from_module": "VFX",
-      "from_target": "AxleVFX",
-      "to": "Axle::RHI",
+      "from_target": "KiteVFX",
+      "to": "Kite::RHI",
       "to_module": "RHI",
       "allowance": null
     },
@@ -3608,8 +3608,8 @@
       "file": "Engine/VFX/CMakeLists.txt",
       "line": 24,
       "from_module": "VFX",
-      "from_target": "AxleVFX",
-      "to": "Axle::Asset",
+      "from_target": "KiteVFX",
+      "to": "Kite::Asset",
       "to_module": "Asset",
       "allowance": null
     },
@@ -3618,7 +3618,7 @@
       "file": "Engine/VFX/CMakeLists.txt",
       "line": 24,
       "from_module": "VFX",
-      "from_target": "AxleVFX",
+      "from_target": "KiteVFX",
       "to": "glad",
       "to_module": null,
       "allowance": null
@@ -3628,8 +3628,8 @@
       "file": "Plugins/Spline/CMakeLists.txt",
       "line": 39,
       "from_module": "Spline",
-      "from_target": "AxleSpline",
-      "to": "Axle::Core",
+      "from_target": "KiteSpline",
+      "to": "Kite::Core",
       "to_module": "Core",
       "allowance": null
     },
@@ -3638,8 +3638,8 @@
       "file": "Plugins/Spline/CMakeLists.txt",
       "line": 39,
       "from_module": "Spline",
-      "from_target": "AxleSpline",
-      "to": "Axle::Renderer",
+      "from_target": "KiteSpline",
+      "to": "Kite::Renderer",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3648,8 +3648,8 @@
       "file": "Plugins/Spline/CMakeLists.txt",
       "line": 39,
       "from_module": "Spline",
-      "from_target": "AxleSpline",
-      "to": "Axle::Physics",
+      "from_target": "KiteSpline",
+      "to": "Kite::Physics",
       "to_module": "Physics",
       "allowance": null
     },
@@ -3658,8 +3658,8 @@
       "file": "Plugins/Spline/CMakeLists.txt",
       "line": 39,
       "from_module": "Spline",
-      "from_target": "AxleSpline",
-      "to": "Axle::Scene",
+      "from_target": "KiteSpline",
+      "to": "Kite::Scene",
       "to_module": "Scene",
       "allowance": null
     },
@@ -3668,8 +3668,8 @@
       "file": "Plugins/Spline/CMakeLists.txt",
       "line": 39,
       "from_module": "Spline",
-      "from_target": "AxleSpline",
-      "to": "Axle::UI",
+      "from_target": "KiteSpline",
+      "to": "Kite::UI",
       "to_module": "UI",
       "allowance": "ALLOW-009"
     },
@@ -3678,8 +3678,8 @@
       "file": "Plugins/Terrain/CMakeLists.txt",
       "line": 48,
       "from_module": "Terrain",
-      "from_target": "AxleTerrain",
-      "to": "Axle::Core",
+      "from_target": "KiteTerrain",
+      "to": "Kite::Core",
       "to_module": "Core",
       "allowance": null
     },
@@ -3688,8 +3688,8 @@
       "file": "Plugins/Terrain/CMakeLists.txt",
       "line": 48,
       "from_module": "Terrain",
-      "from_target": "AxleTerrain",
-      "to": "Axle::Renderer",
+      "from_target": "KiteTerrain",
+      "to": "Kite::Renderer",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3698,8 +3698,8 @@
       "file": "Plugins/Terrain/CMakeLists.txt",
       "line": 48,
       "from_module": "Terrain",
-      "from_target": "AxleTerrain",
-      "to": "Axle::Physics",
+      "from_target": "KiteTerrain",
+      "to": "Kite::Physics",
       "to_module": "Physics",
       "allowance": null
     },
@@ -3708,8 +3708,8 @@
       "file": "Plugins/Terrain/CMakeLists.txt",
       "line": 48,
       "from_module": "Terrain",
-      "from_target": "AxleTerrain",
-      "to": "Axle::Scene",
+      "from_target": "KiteTerrain",
+      "to": "Kite::Scene",
       "to_module": "Scene",
       "allowance": null
     },
@@ -3718,8 +3718,8 @@
       "file": "Plugins/Terrain/CMakeLists.txt",
       "line": 48,
       "from_module": "Terrain",
-      "from_target": "AxleTerrain",
-      "to": "Axle::UI",
+      "from_target": "KiteTerrain",
+      "to": "Kite::UI",
       "to_module": "UI",
       "allowance": "ALLOW-010"
     },
@@ -3728,8 +3728,8 @@
       "file": "Plugins/Terrain/CMakeLists.txt",
       "line": 48,
       "from_module": "Terrain",
-      "from_target": "AxleTerrain",
-      "to": "Axle::Spline",
+      "from_target": "KiteTerrain",
+      "to": "Kite::Spline",
       "to_module": "Spline",
       "allowance": null
     },
@@ -3738,8 +3738,8 @@
       "file": "Runtime/CMakeLists.txt",
       "line": 10,
       "from_module": "Runtime",
-      "from_target": "AxleRuntime",
-      "to": "Axle::Core",
+      "from_target": "KiteRuntime",
+      "to": "Kite::Core",
       "to_module": "Core",
       "allowance": null
     },
@@ -3748,8 +3748,8 @@
       "file": "Runtime/CMakeLists.txt",
       "line": 10,
       "from_module": "Runtime",
-      "from_target": "AxleRuntime",
-      "to": "Axle::Platform",
+      "from_target": "KiteRuntime",
+      "to": "Kite::Platform",
       "to_module": "Platform",
       "allowance": null
     },
@@ -3758,8 +3758,8 @@
       "file": "Runtime/CMakeLists.txt",
       "line": 10,
       "from_module": "Runtime",
-      "from_target": "AxleRuntime",
-      "to": "Axle::Renderer",
+      "from_target": "KiteRuntime",
+      "to": "Kite::Renderer",
       "to_module": "Renderer",
       "allowance": null
     },
@@ -3768,8 +3768,8 @@
       "file": "Runtime/CMakeLists.txt",
       "line": 10,
       "from_module": "Runtime",
-      "from_target": "AxleRuntime",
-      "to": "Axle::Audio",
+      "from_target": "KiteRuntime",
+      "to": "Kite::Audio",
       "to_module": "Audio",
       "allowance": null
     },
@@ -3778,8 +3778,8 @@
       "file": "Runtime/CMakeLists.txt",
       "line": 10,
       "from_module": "Runtime",
-      "from_target": "AxleRuntime",
-      "to": "Axle::Asset",
+      "from_target": "KiteRuntime",
+      "to": "Kite::Asset",
       "to_module": "Asset",
       "allowance": null
     },
@@ -3788,8 +3788,8 @@
       "file": "Runtime/CMakeLists.txt",
       "line": 10,
       "from_module": "Runtime",
-      "from_target": "AxleRuntime",
-      "to": "Axle::Physics",
+      "from_target": "KiteRuntime",
+      "to": "Kite::Physics",
       "to_module": "Physics",
       "allowance": null
     },
@@ -3798,8 +3798,8 @@
       "file": "Runtime/CMakeLists.txt",
       "line": 10,
       "from_module": "Runtime",
-      "from_target": "AxleRuntime",
-      "to": "Axle::Scene",
+      "from_target": "KiteRuntime",
+      "to": "Kite::Scene",
       "to_module": "Scene",
       "allowance": null
     },
@@ -3808,8 +3808,8 @@
       "file": "Runtime/CMakeLists.txt",
       "line": 10,
       "from_module": "Runtime",
-      "from_target": "AxleRuntime",
-      "to": "Axle::Project",
+      "from_target": "KiteRuntime",
+      "to": "Kite::Project",
       "to_module": "Project",
       "allowance": null
     },
@@ -3818,8 +3818,8 @@
       "file": "Runtime/CMakeLists.txt",
       "line": 10,
       "from_module": "Runtime",
-      "from_target": "AxleRuntime",
-      "to": "Axle::UI2D",
+      "from_target": "KiteRuntime",
+      "to": "Kite::UI2D",
       "to_module": "UI2D",
       "allowance": null
     },
@@ -3828,8 +3828,8 @@
       "file": "Runtime/CMakeLists.txt",
       "line": 10,
       "from_module": "Runtime",
-      "from_target": "AxleRuntime",
-      "to": "Axle::Spline",
+      "from_target": "KiteRuntime",
+      "to": "Kite::Spline",
       "to_module": "Spline",
       "allowance": null
     },
@@ -3838,8 +3838,8 @@
       "file": "Runtime/CMakeLists.txt",
       "line": 10,
       "from_module": "Runtime",
-      "from_target": "AxleRuntime",
-      "to": "Axle::Terrain",
+      "from_target": "KiteRuntime",
+      "to": "Kite::Terrain",
       "to_module": "Terrain",
       "allowance": null
     },
@@ -3848,8 +3848,8 @@
       "file": "Runtime/CMakeLists.txt",
       "line": 10,
       "from_module": "Runtime",
-      "from_target": "AxleRuntime",
-      "to": "Axle::Animation",
+      "from_target": "KiteRuntime",
+      "to": "Kite::Animation",
       "to_module": "Animation",
       "allowance": null
     },
@@ -3858,8 +3858,8 @@
       "file": "Runtime/CMakeLists.txt",
       "line": 10,
       "from_module": "Runtime",
-      "from_target": "AxleRuntime",
-      "to": "Axle::VFX",
+      "from_target": "KiteRuntime",
+      "to": "Kite::VFX",
       "to_module": "VFX",
       "allowance": null
     }
@@ -3868,15 +3868,15 @@
     "Animation -> Asset": {
       "include_count": 1,
       "files": [
-        "Engine/Animation/include/Axle/AnimationAssetCodec.hpp"
+        "Engine/Animation/include/Kite/AnimationAssetCodec.hpp"
       ]
     },
     "Animation -> Core": {
       "include_count": 9,
       "files": [
-        "Engine/Animation/include/Axle/AnimationPose.hpp",
-        "Engine/Animation/include/Axle/Bone.hpp",
-        "Engine/Animation/include/Axle/SkeletalMesh.hpp",
+        "Engine/Animation/include/Kite/AnimationPose.hpp",
+        "Engine/Animation/include/Kite/Bone.hpp",
+        "Engine/Animation/include/Kite/SkeletalMesh.hpp",
         "Engine/Animation/src/AnimationAssetCodec.cpp",
         "Engine/Animation/src/AnimationControllerCompiler.cpp",
         "Engine/Animation/src/AnimationDefinition.cpp",
@@ -3894,7 +3894,7 @@
     "Animation -> Renderer": {
       "include_count": 4,
       "files": [
-        "Engine/Animation/include/Axle/SkeletalMesh.hpp",
+        "Engine/Animation/include/Kite/SkeletalMesh.hpp",
         "Engine/Animation/src/Animator.cpp",
         "Engine/Animation/src/SkeletalMesh.cpp"
       ]
@@ -3902,14 +3902,14 @@
     "Asset -> Core": {
       "include_count": 21,
       "files": [
-        "Engine/Asset/include/Axle/AssetCooker.hpp",
-        "Engine/Asset/include/Axle/AssetDSL.hpp",
-        "Engine/Asset/include/Axle/AssetManager.hpp",
-        "Engine/Asset/include/Axle/AssetMetadata.hpp",
-        "Engine/Asset/include/Axle/AssetSerializer.hpp",
-        "Engine/Asset/include/Axle/AssetTypes.hpp",
-        "Engine/Asset/include/Axle/TerrainAsset.hpp",
-        "Engine/Asset/include/Axle/TextureDescriptor.hpp",
+        "Engine/Asset/include/Kite/AssetCooker.hpp",
+        "Engine/Asset/include/Kite/AssetDSL.hpp",
+        "Engine/Asset/include/Kite/AssetManager.hpp",
+        "Engine/Asset/include/Kite/AssetMetadata.hpp",
+        "Engine/Asset/include/Kite/AssetSerializer.hpp",
+        "Engine/Asset/include/Kite/AssetTypes.hpp",
+        "Engine/Asset/include/Kite/TerrainAsset.hpp",
+        "Engine/Asset/include/Kite/TextureDescriptor.hpp",
         "Engine/Asset/src/AssetCooker.cpp",
         "Engine/Asset/src/AssetManager.cpp",
         "Engine/Asset/src/AssetMetadataSerializer.cpp",
@@ -3927,25 +3927,25 @@
     "Asset -> RHI": {
       "include_count": 2,
       "files": [
-        "Engine/Asset/include/Axle/AssetManager.hpp",
+        "Engine/Asset/include/Kite/AssetManager.hpp",
         "Engine/Asset/src/AssetSerializer.cpp"
       ]
     },
     "Asset -> Renderer": {
       "include_count": 4,
       "files": [
-        "Engine/Asset/include/Axle/AssetManager.hpp",
-        "Engine/Asset/include/Axle/AssetSerializer.hpp",
+        "Engine/Asset/include/Kite/AssetManager.hpp",
+        "Engine/Asset/include/Kite/AssetSerializer.hpp",
         "Engine/Asset/src/AssetSerializer.cpp"
       ]
     },
     "Audio -> Core": {
       "include_count": 10,
       "files": [
-        "Engine/Audio/include/Axle/AudioClip.hpp",
-        "Engine/Audio/include/Axle/AudioEngine.hpp",
-        "Engine/Audio/include/Axle/AudioListener.hpp",
-        "Engine/Audio/include/Axle/AudioSource.hpp",
+        "Engine/Audio/include/Kite/AudioClip.hpp",
+        "Engine/Audio/include/Kite/AudioEngine.hpp",
+        "Engine/Audio/include/Kite/AudioListener.hpp",
+        "Engine/Audio/include/Kite/AudioSource.hpp",
         "Engine/Audio/src/AudioClip.cpp",
         "Engine/Audio/src/AudioEngine.cpp",
         "Engine/Audio/src/AudioSource.cpp"
@@ -3960,7 +3960,7 @@
     "Core -> Platform": {
       "include_count": 2,
       "files": [
-        "Engine/Core/include/Axle/Application.hpp",
+        "Engine/Core/include/Kite/Application.hpp",
         "Engine/Core/src/Application.cpp"
       ]
     },
@@ -4067,21 +4067,21 @@
     "Physics -> Asset": {
       "include_count": 1,
       "files": [
-        "Engine/Physics/include/Axle/PhysicsMaterial.hpp"
+        "Engine/Physics/include/Kite/PhysicsMaterial.hpp"
       ]
     },
     "Physics -> Core": {
       "include_count": 18,
       "files": [
-        "Engine/Physics/include/Axle/CharacterController.hpp",
-        "Engine/Physics/include/Axle/JobSystemEnkiTS.hpp",
-        "Engine/Physics/include/Axle/PhysicsDebugRenderer.hpp",
-        "Engine/Physics/include/Axle/PhysicsEngine.hpp",
-        "Engine/Physics/include/Axle/PhysicsLayers.hpp",
-        "Engine/Physics/include/Axle/PhysicsMaterial.hpp",
-        "Engine/Physics/include/Axle/PhysicsMath.hpp",
-        "Engine/Physics/include/Axle/PhysicsScene.hpp",
-        "Engine/Physics/include/Axle/RHIPhysicsDebugRenderer.hpp",
+        "Engine/Physics/include/Kite/CharacterController.hpp",
+        "Engine/Physics/include/Kite/JobSystemEnkiTS.hpp",
+        "Engine/Physics/include/Kite/PhysicsDebugRenderer.hpp",
+        "Engine/Physics/include/Kite/PhysicsEngine.hpp",
+        "Engine/Physics/include/Kite/PhysicsLayers.hpp",
+        "Engine/Physics/include/Kite/PhysicsMaterial.hpp",
+        "Engine/Physics/include/Kite/PhysicsMath.hpp",
+        "Engine/Physics/include/Kite/PhysicsScene.hpp",
+        "Engine/Physics/include/Kite/RHIPhysicsDebugRenderer.hpp",
         "Engine/Physics/src/CharacterController.cpp",
         "Engine/Physics/src/JobSystemEnkiTS.cpp",
         "Engine/Physics/src/PhysicsEngine.cpp",
@@ -4098,23 +4098,23 @@
     "Physics -> RHI": {
       "include_count": 7,
       "files": [
-        "Engine/Physics/include/Axle/RHIPhysicsDebugRenderer.hpp",
+        "Engine/Physics/include/Kite/RHIPhysicsDebugRenderer.hpp",
         "Engine/Physics/src/RHIPhysicsDebugRenderer.cpp"
       ]
     },
     "Physics -> Renderer": {
       "include_count": 4,
       "files": [
-        "Engine/Physics/include/Axle/PhysicsDebugRenderer.hpp",
+        "Engine/Physics/include/Kite/PhysicsDebugRenderer.hpp",
         "Engine/Physics/src/PhysicsDebugRenderer.cpp"
       ]
     },
     "Platform -> Core": {
       "include_count": 5,
       "files": [
-        "Engine/Platform/include/Axle/Events.hpp",
-        "Engine/Platform/include/Axle/KeyCodes.hpp",
-        "Engine/Platform/include/Axle/Window.hpp",
+        "Engine/Platform/include/Kite/Events.hpp",
+        "Engine/Platform/include/Kite/KeyCodes.hpp",
+        "Engine/Platform/include/Kite/Window.hpp",
         "Engine/Platform/src/PlatformUtils.cpp",
         "Engine/Platform/src/Window.cpp"
       ]
@@ -4122,7 +4122,7 @@
     "Project -> Core": {
       "include_count": 6,
       "files": [
-        "Engine/Project/include/Axle/Project.hpp",
+        "Engine/Project/include/Kite/Project.hpp",
         "Engine/Project/src/Project.cpp",
         "Engine/Project/src/ProjectSerializer.cpp"
       ]
@@ -4130,8 +4130,8 @@
     "RHI -> Core": {
       "include_count": 20,
       "files": [
-        "Engine/RHI/include/Axle/RHI/RHICommon.hpp",
-        "Engine/RHI/include/Axle/RHI/RHISwitcher.hpp",
+        "Engine/RHI/include/Kite/RHI/RHICommon.hpp",
+        "Engine/RHI/include/Kite/RHI/RHISwitcher.hpp",
         "Engine/RHI/src/RHIBarrier.cpp",
         "Engine/RHI/src/RHIBindless.cpp",
         "Engine/RHI/src/RHIBuffer.cpp",
@@ -4154,29 +4154,29 @@
     "RHI -> Platform": {
       "include_count": 2,
       "files": [
-        "Engine/RHI/include/Axle/RHI/RHISurface.hpp",
-        "Engine/RHI/include/Axle/RHI/RHISwitcher.hpp"
+        "Engine/RHI/include/Kite/RHI/RHISurface.hpp",
+        "Engine/RHI/include/Kite/RHI/RHISwitcher.hpp"
       ]
     },
     "Renderer -> Core": {
       "include_count": 33,
       "files": [
-        "Engine/Renderer/include/Axle/Buffer.hpp",
-        "Engine/Renderer/include/Axle/Cubemap.hpp",
-        "Engine/Renderer/include/Axle/CustomShaderInterface.hpp",
-        "Engine/Renderer/include/Axle/Framebuffer.hpp",
-        "Engine/Renderer/include/Axle/Material.hpp",
-        "Engine/Renderer/include/Axle/MaterialBindingPlan.hpp",
-        "Engine/Renderer/include/Axle/PerspectiveCamera.hpp",
-        "Engine/Renderer/include/Axle/PerspectiveCameraController.hpp",
-        "Engine/Renderer/include/Axle/PrimitiveMesh.hpp",
-        "Engine/Renderer/include/Axle/RenderCommand.hpp",
-        "Engine/Renderer/include/Axle/Shader.hpp",
-        "Engine/Renderer/include/Axle/ShaderPropertyReflection.hpp",
-        "Engine/Renderer/include/Axle/ShadowMap.hpp",
-        "Engine/Renderer/include/Axle/SkinningPipeline.hpp",
-        "Engine/Renderer/include/Axle/Skybox.hpp",
-        "Engine/Renderer/include/Axle/Texture2D.hpp",
+        "Engine/Renderer/include/Kite/Buffer.hpp",
+        "Engine/Renderer/include/Kite/Cubemap.hpp",
+        "Engine/Renderer/include/Kite/CustomShaderInterface.hpp",
+        "Engine/Renderer/include/Kite/Framebuffer.hpp",
+        "Engine/Renderer/include/Kite/Material.hpp",
+        "Engine/Renderer/include/Kite/MaterialBindingPlan.hpp",
+        "Engine/Renderer/include/Kite/PerspectiveCamera.hpp",
+        "Engine/Renderer/include/Kite/PerspectiveCameraController.hpp",
+        "Engine/Renderer/include/Kite/PrimitiveMesh.hpp",
+        "Engine/Renderer/include/Kite/RenderCommand.hpp",
+        "Engine/Renderer/include/Kite/Shader.hpp",
+        "Engine/Renderer/include/Kite/ShaderPropertyReflection.hpp",
+        "Engine/Renderer/include/Kite/ShadowMap.hpp",
+        "Engine/Renderer/include/Kite/SkinningPipeline.hpp",
+        "Engine/Renderer/include/Kite/Skybox.hpp",
+        "Engine/Renderer/include/Kite/Texture2D.hpp",
         "Engine/Renderer/src/Cubemap.cpp",
         "Engine/Renderer/src/Framebuffer.cpp",
         "Engine/Renderer/src/Material.cpp",
@@ -4203,9 +4203,9 @@
     "Renderer -> RHI": {
       "include_count": 4,
       "files": [
-        "Engine/Renderer/include/Axle/CustomShaderInterface.hpp",
-        "Engine/Renderer/include/Axle/MaterialBindingPlan.hpp",
-        "Engine/Renderer/include/Axle/ShaderPropertyReflection.hpp"
+        "Engine/Renderer/include/Kite/CustomShaderInterface.hpp",
+        "Engine/Renderer/include/Kite/MaterialBindingPlan.hpp",
+        "Engine/Renderer/include/Kite/ShaderPropertyReflection.hpp"
       ]
     },
     "Runtime -> Asset": {
@@ -4281,7 +4281,7 @@
     "Scene -> Animation": {
       "include_count": 15,
       "files": [
-        "Engine/Scene/include/Axle/Components.hpp",
+        "Engine/Scene/include/Kite/Components.hpp",
         "Engine/Scene/src/AnimationSceneBinding.cpp",
         "Engine/Scene/src/AssemblySerializer.cpp",
         "Engine/Scene/src/SceneSerializer.cpp"
@@ -4300,30 +4300,30 @@
     "Scene -> Audio": {
       "include_count": 2,
       "files": [
-        "Engine/Scene/include/Axle/Components.hpp"
+        "Engine/Scene/include/Kite/Components.hpp"
       ]
     },
     "Scene -> Core": {
       "include_count": 43,
       "files": [
-        "Engine/Scene/include/Axle/AssemblySerializer.hpp",
-        "Engine/Scene/include/Axle/CharacterVFX.hpp",
-        "Engine/Scene/include/Axle/Components.hpp",
-        "Engine/Scene/include/Axle/CustomMaterialProgram.hpp",
-        "Engine/Scene/include/Axle/Entity.hpp",
-        "Engine/Scene/include/Axle/ParallelECS.hpp",
-        "Engine/Scene/include/Axle/RHIMeshRegistry.hpp",
-        "Engine/Scene/include/Axle/RHIObjectPicker.hpp",
-        "Engine/Scene/include/Axle/RHISceneRenderer.hpp",
-        "Engine/Scene/include/Axle/Scene.hpp",
-        "Engine/Scene/include/Axle/SceneRenderer.hpp",
-        "Engine/Scene/include/Axle/SceneSerializer.hpp",
-        "Engine/Scene/include/Axle/ScriptCompiler.hpp",
-        "Engine/Scene/include/Axle/ScriptField.hpp",
-        "Engine/Scene/include/Axle/ScriptHotReloadManager.hpp",
-        "Engine/Scene/include/Axle/ScriptModule.hpp",
-        "Engine/Scene/include/Axle/ScriptRegistry.hpp",
-        "Engine/Scene/include/Axle/ScriptableEntity.hpp",
+        "Engine/Scene/include/Kite/AssemblySerializer.hpp",
+        "Engine/Scene/include/Kite/CharacterVFX.hpp",
+        "Engine/Scene/include/Kite/Components.hpp",
+        "Engine/Scene/include/Kite/CustomMaterialProgram.hpp",
+        "Engine/Scene/include/Kite/Entity.hpp",
+        "Engine/Scene/include/Kite/ParallelECS.hpp",
+        "Engine/Scene/include/Kite/RHIMeshRegistry.hpp",
+        "Engine/Scene/include/Kite/RHIObjectPicker.hpp",
+        "Engine/Scene/include/Kite/RHISceneRenderer.hpp",
+        "Engine/Scene/include/Kite/Scene.hpp",
+        "Engine/Scene/include/Kite/SceneRenderer.hpp",
+        "Engine/Scene/include/Kite/SceneSerializer.hpp",
+        "Engine/Scene/include/Kite/ScriptCompiler.hpp",
+        "Engine/Scene/include/Kite/ScriptField.hpp",
+        "Engine/Scene/include/Kite/ScriptHotReloadManager.hpp",
+        "Engine/Scene/include/Kite/ScriptModule.hpp",
+        "Engine/Scene/include/Kite/ScriptRegistry.hpp",
+        "Engine/Scene/include/Kite/ScriptableEntity.hpp",
         "Engine/Scene/src/AssemblySerializer.cpp",
         "Engine/Scene/src/CustomMaterialProgram.cpp",
         "Engine/Scene/src/MaterialTextureCache.cpp",
@@ -4339,11 +4339,11 @@
     "Scene -> Physics": {
       "include_count": 10,
       "files": [
-        "Engine/Scene/include/Axle/AssemblySerializer.hpp",
-        "Engine/Scene/include/Axle/Components.hpp",
-        "Engine/Scene/include/Axle/Scene.hpp",
-        "Engine/Scene/include/Axle/SceneRenderer.hpp",
-        "Engine/Scene/include/Axle/SceneSerializer.hpp",
+        "Engine/Scene/include/Kite/AssemblySerializer.hpp",
+        "Engine/Scene/include/Kite/Components.hpp",
+        "Engine/Scene/include/Kite/Scene.hpp",
+        "Engine/Scene/include/Kite/SceneRenderer.hpp",
+        "Engine/Scene/include/Kite/SceneSerializer.hpp",
         "Engine/Scene/src/RHISceneRenderer.cpp"
       ]
     },
@@ -4357,12 +4357,12 @@
     "Scene -> RHI": {
       "include_count": 26,
       "files": [
-        "Engine/Scene/include/Axle/Components.hpp",
-        "Engine/Scene/include/Axle/CustomMaterialProgram.hpp",
-        "Engine/Scene/include/Axle/MaterialTextureCache.hpp",
-        "Engine/Scene/include/Axle/RHIMeshRegistry.hpp",
-        "Engine/Scene/include/Axle/RHIObjectPicker.hpp",
-        "Engine/Scene/include/Axle/RHISceneRenderer.hpp",
+        "Engine/Scene/include/Kite/Components.hpp",
+        "Engine/Scene/include/Kite/CustomMaterialProgram.hpp",
+        "Engine/Scene/include/Kite/MaterialTextureCache.hpp",
+        "Engine/Scene/include/Kite/RHIMeshRegistry.hpp",
+        "Engine/Scene/include/Kite/RHIObjectPicker.hpp",
+        "Engine/Scene/include/Kite/RHISceneRenderer.hpp",
         "Engine/Scene/src/MaterialTextureCache.cpp",
         "Engine/Scene/src/RHIMeshRegistry.cpp",
         "Engine/Scene/src/RHIObjectPicker.cpp",
@@ -4372,13 +4372,13 @@
     "Scene -> Renderer": {
       "include_count": 21,
       "files": [
-        "Engine/Scene/include/Axle/Components.hpp",
-        "Engine/Scene/include/Axle/CustomMaterialProgram.hpp",
-        "Engine/Scene/include/Axle/RHIObjectPicker.hpp",
-        "Engine/Scene/include/Axle/RHISceneRenderer.hpp",
-        "Engine/Scene/include/Axle/Scene.hpp",
-        "Engine/Scene/include/Axle/SceneRenderer.hpp",
-        "Engine/Scene/include/Axle/SceneSerializer.hpp",
+        "Engine/Scene/include/Kite/Components.hpp",
+        "Engine/Scene/include/Kite/CustomMaterialProgram.hpp",
+        "Engine/Scene/include/Kite/RHIObjectPicker.hpp",
+        "Engine/Scene/include/Kite/RHISceneRenderer.hpp",
+        "Engine/Scene/include/Kite/Scene.hpp",
+        "Engine/Scene/include/Kite/SceneRenderer.hpp",
+        "Engine/Scene/include/Kite/SceneSerializer.hpp",
         "Engine/Scene/src/Scene.cpp",
         "Engine/Scene/src/SceneRenderer.cpp",
         "Engine/Scene/src/SceneSerializer.cpp"
@@ -4387,16 +4387,16 @@
     "Scene -> UI2D": {
       "include_count": 3,
       "files": [
-        "Engine/Scene/include/Axle/Components.hpp",
-        "Engine/Scene/include/Axle/Scene.hpp",
+        "Engine/Scene/include/Kite/Components.hpp",
+        "Engine/Scene/include/Kite/Scene.hpp",
         "Engine/Scene/src/SceneSerializer.cpp"
       ]
     },
     "Scene -> VFX": {
       "include_count": 11,
       "files": [
-        "Engine/Scene/include/Axle/CharacterVFX.hpp",
-        "Engine/Scene/include/Axle/Components.hpp",
+        "Engine/Scene/include/Kite/CharacterVFX.hpp",
+        "Engine/Scene/include/Kite/Components.hpp",
         "Engine/Scene/src/RHISceneRenderer.cpp",
         "Engine/Scene/src/Scene.cpp",
         "Engine/Scene/src/SceneRenderer.cpp"
@@ -4405,9 +4405,9 @@
     "Spline -> Core": {
       "include_count": 7,
       "files": [
-        "Plugins/Spline/include/AxleSpline/Curve3D.hpp",
-        "Plugins/Spline/include/AxleSpline/SplineComponent.hpp",
-        "Plugins/Spline/include/AxleSpline/TrackGenerator.hpp",
+        "Plugins/Spline/include/KiteSpline/Curve3D.hpp",
+        "Plugins/Spline/include/KiteSpline/SplineComponent.hpp",
+        "Plugins/Spline/include/KiteSpline/TrackGenerator.hpp",
         "Plugins/Spline/src/SplineEditor.cpp",
         "Plugins/Spline/src/SplinePlugin.cpp",
         "Plugins/Spline/src/SplineSerializer.cpp",
@@ -4417,36 +4417,36 @@
     "Spline -> Physics": {
       "include_count": 4,
       "files": [
-        "Plugins/Spline/include/AxleSpline/SplineComponent.hpp",
-        "Plugins/Spline/include/AxleSpline/SplineEditor.hpp",
-        "Plugins/Spline/include/AxleSpline/TrackGenerator.hpp",
+        "Plugins/Spline/include/KiteSpline/SplineComponent.hpp",
+        "Plugins/Spline/include/KiteSpline/SplineEditor.hpp",
+        "Plugins/Spline/include/KiteSpline/TrackGenerator.hpp",
         "Plugins/Spline/src/TrackGenerator.cpp"
       ]
     },
     "Spline -> Renderer": {
       "include_count": 3,
       "files": [
-        "Plugins/Spline/include/AxleSpline/SplineComponent.hpp",
-        "Plugins/Spline/include/AxleSpline/TrackGenerator.hpp",
+        "Plugins/Spline/include/KiteSpline/SplineComponent.hpp",
+        "Plugins/Spline/include/KiteSpline/TrackGenerator.hpp",
         "Plugins/Spline/src/TrackGenerator.cpp"
       ]
     },
     "Spline -> Scene": {
       "include_count": 3,
       "files": [
-        "Plugins/Spline/include/AxleSpline/SplineEditor.hpp",
-        "Plugins/Spline/include/AxleSpline/SplineSerializer.hpp",
+        "Plugins/Spline/include/KiteSpline/SplineEditor.hpp",
+        "Plugins/Spline/include/KiteSpline/SplineSerializer.hpp",
         "Plugins/Spline/src/SplineEditor.cpp"
       ]
     },
     "Terrain -> Core": {
       "include_count": 13,
       "files": [
-        "Plugins/Terrain/include/AxleTerrain/TerrainChunk.hpp",
-        "Plugins/Terrain/include/AxleTerrain/TerrainCollider.hpp",
-        "Plugins/Terrain/include/AxleTerrain/TerrainData.hpp",
-        "Plugins/Terrain/include/AxleTerrain/TerrainPlugin.hpp",
-        "Plugins/Terrain/include/AxleTerrain/TerrainSculptor.hpp",
+        "Plugins/Terrain/include/KiteTerrain/TerrainChunk.hpp",
+        "Plugins/Terrain/include/KiteTerrain/TerrainCollider.hpp",
+        "Plugins/Terrain/include/KiteTerrain/TerrainData.hpp",
+        "Plugins/Terrain/include/KiteTerrain/TerrainPlugin.hpp",
+        "Plugins/Terrain/include/KiteTerrain/TerrainSculptor.hpp",
         "Plugins/Terrain/src/TerrainCollider.cpp",
         "Plugins/Terrain/src/TerrainData.cpp",
         "Plugins/Terrain/src/TerrainEditor.cpp",
@@ -4458,33 +4458,33 @@
     "Terrain -> Physics": {
       "include_count": 4,
       "files": [
-        "Plugins/Terrain/include/AxleTerrain/TerrainCollider.hpp",
-        "Plugins/Terrain/include/AxleTerrain/TerrainComponent.hpp",
-        "Plugins/Terrain/include/AxleTerrain/TerrainEditor.hpp",
+        "Plugins/Terrain/include/KiteTerrain/TerrainCollider.hpp",
+        "Plugins/Terrain/include/KiteTerrain/TerrainComponent.hpp",
+        "Plugins/Terrain/include/KiteTerrain/TerrainEditor.hpp",
         "Plugins/Terrain/src/TerrainCollider.cpp"
       ]
     },
     "Terrain -> Renderer": {
       "include_count": 4,
       "files": [
-        "Plugins/Terrain/include/AxleTerrain/TerrainChunk.hpp",
-        "Plugins/Terrain/include/AxleTerrain/TerrainComponent.hpp",
-        "Plugins/Terrain/include/AxleTerrain/TerrainMesh.hpp",
+        "Plugins/Terrain/include/KiteTerrain/TerrainChunk.hpp",
+        "Plugins/Terrain/include/KiteTerrain/TerrainComponent.hpp",
+        "Plugins/Terrain/include/KiteTerrain/TerrainMesh.hpp",
         "Plugins/Terrain/src/TerrainMesh.cpp"
       ]
     },
     "Terrain -> Scene": {
       "include_count": 4,
       "files": [
-        "Plugins/Terrain/include/AxleTerrain/TerrainEditor.hpp",
-        "Plugins/Terrain/include/AxleTerrain/TerrainSerializer.hpp",
+        "Plugins/Terrain/include/KiteTerrain/TerrainEditor.hpp",
+        "Plugins/Terrain/include/KiteTerrain/TerrainSerializer.hpp",
         "Plugins/Terrain/src/TerrainEditor.cpp"
       ]
     },
     "Terrain -> Spline": {
       "include_count": 5,
       "files": [
-        "Plugins/Terrain/include/AxleTerrain/TerrainSplineCarver.hpp",
+        "Plugins/Terrain/include/KiteTerrain/TerrainSplineCarver.hpp",
         "Plugins/Terrain/src/TerrainEditor.cpp",
         "Plugins/Terrain/src/TerrainSplineCarver.cpp"
       ]
@@ -4492,8 +4492,8 @@
     "UI -> Asset": {
       "include_count": 22,
       "files": [
-        "Engine/UI/include/Axle/AssetPreviewPanel.hpp",
-        "Engine/UI/include/Axle/AssetThumbnailManager.hpp",
+        "Engine/UI/include/Kite/AssetPreviewPanel.hpp",
+        "Engine/UI/include/Kite/AssetThumbnailManager.hpp",
         "Engine/UI/src/AssemblyEditorPanel.cpp",
         "Engine/UI/src/AssetInspector.cpp",
         "Engine/UI/src/AssetPreviewPanel.cpp",
@@ -4516,19 +4516,19 @@
     "UI -> Core": {
       "include_count": 42,
       "files": [
-        "Engine/UI/include/Axle/AssemblyEditorPanel.hpp",
-        "Engine/UI/include/Axle/AssetPreviewPanel.hpp",
-        "Engine/UI/include/Axle/AssetThumbnailManager.hpp",
-        "Engine/UI/include/Axle/ConsolePanel.hpp",
-        "Engine/UI/include/Axle/ContentBrowserPanel.hpp",
-        "Engine/UI/include/Axle/DebugPanel.hpp",
-        "Engine/UI/include/Axle/HLSLStudioPanel.hpp",
-        "Engine/UI/include/Axle/ImGuiLayer.hpp",
-        "Engine/UI/include/Axle/RHIViewportDescriptor.hpp",
-        "Engine/UI/include/Axle/SceneHierarchyPanel.hpp",
-        "Engine/UI/include/Axle/UICanvasDesignerPanel.hpp",
-        "Engine/UI/include/Axle/UIPalettePanel.hpp",
-        "Engine/UI/include/Axle/VFXEditorPanel.hpp",
+        "Engine/UI/include/Kite/AssemblyEditorPanel.hpp",
+        "Engine/UI/include/Kite/AssetPreviewPanel.hpp",
+        "Engine/UI/include/Kite/AssetThumbnailManager.hpp",
+        "Engine/UI/include/Kite/ConsolePanel.hpp",
+        "Engine/UI/include/Kite/ContentBrowserPanel.hpp",
+        "Engine/UI/include/Kite/DebugPanel.hpp",
+        "Engine/UI/include/Kite/HLSLStudioPanel.hpp",
+        "Engine/UI/include/Kite/ImGuiLayer.hpp",
+        "Engine/UI/include/Kite/RHIViewportDescriptor.hpp",
+        "Engine/UI/include/Kite/SceneHierarchyPanel.hpp",
+        "Engine/UI/include/Kite/UICanvasDesignerPanel.hpp",
+        "Engine/UI/include/Kite/UIPalettePanel.hpp",
+        "Engine/UI/include/Kite/VFXEditorPanel.hpp",
         "Engine/UI/src/AssemblyEditorPanel.cpp",
         "Engine/UI/src/AssetInspector.cpp",
         "Engine/UI/src/AssetPreviewPanel.cpp",
@@ -4550,9 +4550,9 @@
     "UI -> Physics": {
       "include_count": 7,
       "files": [
-        "Engine/UI/include/Axle/AssemblyEditorPanel.hpp",
-        "Engine/UI/include/Axle/AssetPreviewPanel.hpp",
-        "Engine/UI/include/Axle/SceneHierarchyPanel.hpp",
+        "Engine/UI/include/Kite/AssemblyEditorPanel.hpp",
+        "Engine/UI/include/Kite/AssetPreviewPanel.hpp",
+        "Engine/UI/include/Kite/SceneHierarchyPanel.hpp",
         "Engine/UI/src/AssetInspector.cpp",
         "Engine/UI/src/ContentBrowserPanel.cpp",
         "Engine/UI/src/EntityInspector.cpp",
@@ -4562,7 +4562,7 @@
     "UI -> Platform": {
       "include_count": 11,
       "files": [
-        "Engine/UI/include/Axle/ImGuiLayer.hpp",
+        "Engine/UI/include/Kite/ImGuiLayer.hpp",
         "Engine/UI/src/AssemblyEditorPanel.cpp",
         "Engine/UI/src/AssetInspector.cpp",
         "Engine/UI/src/AssetPreviewPanel.cpp",
@@ -4576,8 +4576,8 @@
     "UI -> RHI": {
       "include_count": 13,
       "files": [
-        "Engine/UI/include/Axle/HLSLStudioPanel.hpp",
-        "Engine/UI/include/Axle/RHIViewportDescriptor.hpp",
+        "Engine/UI/include/Kite/HLSLStudioPanel.hpp",
+        "Engine/UI/include/Kite/RHIViewportDescriptor.hpp",
         "Engine/UI/src/AssetInspector.cpp",
         "Engine/UI/src/AssetPreviewPanel.cpp",
         "Engine/UI/src/AssetThumbnailManager.cpp",
@@ -4589,10 +4589,10 @@
     "UI -> Renderer": {
       "include_count": 31,
       "files": [
-        "Engine/UI/include/Axle/AssemblyEditorPanel.hpp",
-        "Engine/UI/include/Axle/AssetPreviewPanel.hpp",
-        "Engine/UI/include/Axle/AssetThumbnailManager.hpp",
-        "Engine/UI/include/Axle/VFXEditorPanel.hpp",
+        "Engine/UI/include/Kite/AssemblyEditorPanel.hpp",
+        "Engine/UI/include/Kite/AssetPreviewPanel.hpp",
+        "Engine/UI/include/Kite/AssetThumbnailManager.hpp",
+        "Engine/UI/include/Kite/VFXEditorPanel.hpp",
         "Engine/UI/src/AssemblyEditorPanel.cpp",
         "Engine/UI/src/AssetInspector.cpp",
         "Engine/UI/src/AssetPreviewPanel.cpp",
@@ -4608,12 +4608,12 @@
     "UI -> Scene": {
       "include_count": 40,
       "files": [
-        "Engine/UI/include/Axle/AssemblyEditorPanel.hpp",
-        "Engine/UI/include/Axle/AssetPreviewPanel.hpp",
-        "Engine/UI/include/Axle/SceneHierarchyPanel.hpp",
-        "Engine/UI/include/Axle/UIPalettePanel.hpp",
-        "Engine/UI/include/Axle/UIVectorIcons.hpp",
-        "Engine/UI/include/Axle/VFXEditorPanel.hpp",
+        "Engine/UI/include/Kite/AssemblyEditorPanel.hpp",
+        "Engine/UI/include/Kite/AssetPreviewPanel.hpp",
+        "Engine/UI/include/Kite/SceneHierarchyPanel.hpp",
+        "Engine/UI/include/Kite/UIPalettePanel.hpp",
+        "Engine/UI/include/Kite/UIVectorIcons.hpp",
+        "Engine/UI/include/Kite/VFXEditorPanel.hpp",
         "Engine/UI/src/AssetInspector.cpp",
         "Engine/UI/src/AssetPreviewPanel.cpp",
         "Engine/UI/src/AssetThumbnailManager.cpp",
@@ -4629,9 +4629,9 @@
     "UI -> UI2D": {
       "include_count": 13,
       "files": [
-        "Engine/UI/include/Axle/UICanvasDesignerPanel.hpp",
-        "Engine/UI/include/Axle/UICanvasImGuiRenderer.hpp",
-        "Engine/UI/include/Axle/UIPalettePanel.hpp",
+        "Engine/UI/include/Kite/UICanvasDesignerPanel.hpp",
+        "Engine/UI/include/Kite/UICanvasImGuiRenderer.hpp",
+        "Engine/UI/include/Kite/UIPalettePanel.hpp",
         "Engine/UI/src/ContentBrowserPanel.cpp",
         "Engine/UI/src/EntityInspector.cpp",
         "Engine/UI/src/RectTransformGizmo.cpp",
@@ -4644,8 +4644,8 @@
     "UI -> VFX": {
       "include_count": 13,
       "files": [
-        "Engine/UI/include/Axle/CurveEditorWidget.hpp",
-        "Engine/UI/include/Axle/VFXEditorPanel.hpp",
+        "Engine/UI/include/Kite/CurveEditorWidget.hpp",
+        "Engine/UI/include/Kite/VFXEditorPanel.hpp",
         "Engine/UI/src/ContentBrowserPanel.cpp",
         "Engine/UI/src/EntityInspector.cpp",
         "Engine/UI/src/VFXEditorPanel.cpp"
@@ -4667,8 +4667,8 @@
     "VFX -> Core": {
       "include_count": 7,
       "files": [
-        "Engine/VFX/include/Axle/ParticleRenderer.hpp",
-        "Engine/VFX/include/Axle/RHIParticleRenderer.hpp",
+        "Engine/VFX/include/Kite/ParticleRenderer.hpp",
+        "Engine/VFX/include/Kite/RHIParticleRenderer.hpp",
         "Engine/VFX/src/ParticleMaterialAdapter.cpp",
         "Engine/VFX/src/ParticleRenderer.cpp",
         "Engine/VFX/src/RHIParticleRenderer.cpp"
@@ -4683,16 +4683,16 @@
     "VFX -> RHI": {
       "include_count": 12,
       "files": [
-        "Engine/VFX/include/Axle/RHIParticleRenderer.hpp",
+        "Engine/VFX/include/Kite/RHIParticleRenderer.hpp",
         "Engine/VFX/src/RHIParticleRenderer.cpp"
       ]
     },
     "VFX -> Renderer": {
       "include_count": 8,
       "files": [
-        "Engine/VFX/include/Axle/ParticleMaterialAdapter.hpp",
-        "Engine/VFX/include/Axle/ParticleRenderer.hpp",
-        "Engine/VFX/include/Axle/RHIParticleRenderer.hpp",
+        "Engine/VFX/include/Kite/ParticleMaterialAdapter.hpp",
+        "Engine/VFX/include/Kite/ParticleRenderer.hpp",
+        "Engine/VFX/include/Kite/RHIParticleRenderer.hpp",
         "Engine/VFX/src/ParticleRenderer.cpp"
       ]
     }
@@ -4705,13 +4705,13 @@
       "exact_edges": [
         {
           "kind": "SourceInclude",
-          "file": "Engine/Core/include/Axle/Application.hpp",
-          "to": "Axle/Window.hpp"
+          "file": "Engine/Core/include/Kite/Application.hpp",
+          "to": "Kite/Window.hpp"
         },
         {
           "kind": "SourceInclude",
           "file": "Engine/Core/src/Application.cpp",
-          "to": "Axle/Input.hpp"
+          "to": "Kite/Input.hpp"
         }
       ]
     },
@@ -4723,7 +4723,7 @@
         {
           "kind": "SourceInclude",
           "file": "Engine/Core/src/Application.cpp",
-          "to": "Axle/PhysicsEngine.hpp"
+          "to": "Kite/PhysicsEngine.hpp"
         }
       ]
     },
@@ -4735,7 +4735,7 @@
         {
           "kind": "SourceInclude",
           "file": "Engine/Core/src/Application.cpp",
-          "to": "Axle/RenderCommand.hpp"
+          "to": "Kite/RenderCommand.hpp"
         }
       ]
     },
@@ -4747,28 +4747,28 @@
         {
           "kind": "CMakeLink",
           "file": "Engine/Asset/CMakeLists.txt",
-          "from_target": "AxleAsset",
-          "to": "Axle::Renderer"
+          "from_target": "KiteAsset",
+          "to": "Kite::Renderer"
         },
         {
           "kind": "SourceInclude",
-          "file": "Engine/Asset/include/Axle/AssetManager.hpp",
-          "to": "Axle/Texture2D.hpp"
+          "file": "Engine/Asset/include/Kite/AssetManager.hpp",
+          "to": "Kite/Texture2D.hpp"
         },
         {
           "kind": "SourceInclude",
-          "file": "Engine/Asset/include/Axle/AssetManager.hpp",
-          "to": "Axle/Material.hpp"
+          "file": "Engine/Asset/include/Kite/AssetManager.hpp",
+          "to": "Kite/Material.hpp"
         },
         {
           "kind": "SourceInclude",
-          "file": "Engine/Asset/include/Axle/AssetSerializer.hpp",
-          "to": "Axle/VertexArray.hpp"
+          "file": "Engine/Asset/include/Kite/AssetSerializer.hpp",
+          "to": "Kite/VertexArray.hpp"
         },
         {
           "kind": "SourceInclude",
           "file": "Engine/Asset/src/AssetSerializer.cpp",
-          "to": "Axle/Buffer.hpp"
+          "to": "Kite/Buffer.hpp"
         }
       ]
     },
@@ -4780,18 +4780,18 @@
         {
           "kind": "CMakeLink",
           "file": "Engine/Asset/CMakeLists.txt",
-          "from_target": "AxleAsset",
-          "to": "Axle::RHI"
+          "from_target": "KiteAsset",
+          "to": "Kite::RHI"
         },
         {
           "kind": "SourceInclude",
-          "file": "Engine/Asset/include/Axle/AssetManager.hpp",
-          "to": "Axle/RHI/RHIMaterial.hpp"
+          "file": "Engine/Asset/include/Kite/AssetManager.hpp",
+          "to": "Kite/RHI/RHIMaterial.hpp"
         },
         {
           "kind": "SourceInclude",
           "file": "Engine/Asset/src/AssetSerializer.cpp",
-          "to": "Axle/RHI/RHIDevice.hpp"
+          "to": "Kite/RHI/RHIDevice.hpp"
         }
       ]
     },
@@ -4803,28 +4803,28 @@
         {
           "kind": "CMakeLink",
           "file": "Engine/Physics/CMakeLists.txt",
-          "from_target": "AxlePhysics",
-          "to": "Axle::Renderer"
+          "from_target": "KitePhysics",
+          "to": "Kite::Renderer"
         },
         {
           "kind": "SourceInclude",
-          "file": "Engine/Physics/include/Axle/PhysicsDebugRenderer.hpp",
-          "to": "Axle/Shader.hpp"
+          "file": "Engine/Physics/include/Kite/PhysicsDebugRenderer.hpp",
+          "to": "Kite/Shader.hpp"
         },
         {
           "kind": "SourceInclude",
-          "file": "Engine/Physics/include/Axle/PhysicsDebugRenderer.hpp",
-          "to": "Axle/VertexArray.hpp"
+          "file": "Engine/Physics/include/Kite/PhysicsDebugRenderer.hpp",
+          "to": "Kite/VertexArray.hpp"
         },
         {
           "kind": "SourceInclude",
-          "file": "Engine/Physics/include/Axle/PhysicsDebugRenderer.hpp",
-          "to": "Axle/Buffer.hpp"
+          "file": "Engine/Physics/include/Kite/PhysicsDebugRenderer.hpp",
+          "to": "Kite/Buffer.hpp"
         },
         {
           "kind": "SourceInclude",
           "file": "Engine/Physics/src/PhysicsDebugRenderer.cpp",
-          "to": "Axle/RenderCommand.hpp"
+          "to": "Kite/RenderCommand.hpp"
         }
       ]
     },
@@ -4836,43 +4836,43 @@
         {
           "kind": "CMakeLink",
           "file": "Engine/Physics/CMakeLists.txt",
-          "from_target": "AxlePhysics",
-          "to": "Axle::RHI"
+          "from_target": "KitePhysics",
+          "to": "Kite::RHI"
         },
         {
           "kind": "SourceInclude",
-          "file": "Engine/Physics/include/Axle/RHIPhysicsDebugRenderer.hpp",
-          "to": "Axle/RHI/RHICommon.hpp"
+          "file": "Engine/Physics/include/Kite/RHIPhysicsDebugRenderer.hpp",
+          "to": "Kite/RHI/RHICommon.hpp"
         },
         {
           "kind": "SourceInclude",
-          "file": "Engine/Physics/include/Axle/RHIPhysicsDebugRenderer.hpp",
-          "to": "Axle/RHI/RHIDevice.hpp"
+          "file": "Engine/Physics/include/Kite/RHIPhysicsDebugRenderer.hpp",
+          "to": "Kite/RHI/RHIDevice.hpp"
         },
         {
           "kind": "SourceInclude",
-          "file": "Engine/Physics/include/Axle/RHIPhysicsDebugRenderer.hpp",
-          "to": "Axle/RHI/RHIBuffer.hpp"
+          "file": "Engine/Physics/include/Kite/RHIPhysicsDebugRenderer.hpp",
+          "to": "Kite/RHI/RHIBuffer.hpp"
         },
         {
           "kind": "SourceInclude",
-          "file": "Engine/Physics/include/Axle/RHIPhysicsDebugRenderer.hpp",
-          "to": "Axle/RHI/RHIPipeline.hpp"
+          "file": "Engine/Physics/include/Kite/RHIPhysicsDebugRenderer.hpp",
+          "to": "Kite/RHI/RHIPipeline.hpp"
         },
         {
           "kind": "SourceInclude",
-          "file": "Engine/Physics/include/Axle/RHIPhysicsDebugRenderer.hpp",
-          "to": "Axle/RHI/RHICommandBuffer.hpp"
-        },
-        {
-          "kind": "SourceInclude",
-          "file": "Engine/Physics/src/RHIPhysicsDebugRenderer.cpp",
-          "to": "Axle/RHI/RHIShader.hpp"
+          "file": "Engine/Physics/include/Kite/RHIPhysicsDebugRenderer.hpp",
+          "to": "Kite/RHI/RHICommandBuffer.hpp"
         },
         {
           "kind": "SourceInclude",
           "file": "Engine/Physics/src/RHIPhysicsDebugRenderer.cpp",
-          "to": "Axle/RHI/RHIPipeline.hpp"
+          "to": "Kite/RHI/RHIShader.hpp"
+        },
+        {
+          "kind": "SourceInclude",
+          "file": "Engine/Physics/src/RHIPhysicsDebugRenderer.cpp",
+          "to": "Kite/RHI/RHIPipeline.hpp"
         }
       ]
     },
@@ -4884,13 +4884,13 @@
         {
           "kind": "CMakeLink",
           "file": "Engine/Physics/CMakeLists.txt",
-          "from_target": "AxlePhysics",
-          "to": "Axle::Asset"
+          "from_target": "KitePhysics",
+          "to": "Kite::Asset"
         },
         {
           "kind": "SourceInclude",
-          "file": "Engine/Physics/include/Axle/PhysicsMaterial.hpp",
-          "to": "Axle/AssetDSL.hpp"
+          "file": "Engine/Physics/include/Kite/PhysicsMaterial.hpp",
+          "to": "Kite/AssetDSL.hpp"
         }
       ]
     },
@@ -4902,8 +4902,8 @@
         {
           "kind": "CMakeLink",
           "file": "Plugins/Spline/CMakeLists.txt",
-          "from_target": "AxleSpline",
-          "to": "Axle::UI"
+          "from_target": "KiteSpline",
+          "to": "Kite::UI"
         }
       ]
     },
@@ -4915,8 +4915,8 @@
         {
           "kind": "CMakeLink",
           "file": "Plugins/Terrain/CMakeLists.txt",
-          "from_target": "AxleTerrain",
-          "to": "Axle::UI"
+          "from_target": "KiteTerrain",
+          "to": "Kite::UI"
         }
       ]
     }

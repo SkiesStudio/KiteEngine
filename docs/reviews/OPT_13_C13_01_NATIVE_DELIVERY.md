@@ -85,13 +85,13 @@ Executed against final corrected source on the physical NVIDIA GeForce RTX
 
 | Command | Result |
 | --- | --- |
-| `cmake -S . -B build -DAXLE_ENABLE_CASCADE_GPU_TESTS=ON` | Exit 0; existing Slang/material GPU and OPT-11 lifetime options retained |
-| `cmake --build build --config Debug --target AxleAllTests AxleEditor AxleRuntime --parallel 6` | Exit 0 |
+| `cmake -S . -B build -DKITE_ENABLE_CASCADE_GPU_TESTS=ON` | Exit 0; existing Slang/material GPU and OPT-11 lifetime options retained |
+| `cmake --build build --config Debug --target KiteAllTests KiteEditor KiteRuntime --parallel 6` | Exit 0 |
 | Release focused target build (listed below) | Exit 0 |
 | `ctest --test-dir build -C Debug --output-on-failure` | Exit 0; **109/109**, final run 247.42 seconds |
 | Release focused CTest selection (listed below) | Exit 0; **18/18**, final run 25.94 seconds |
-| `build/Tests/Debug/AxleTests.exe 73` | Exit 0; existing OpenGL CSM contract regression |
-| `build/Tests/Debug/AxleRenderServiceTests.exe gl` | Exit 0; actual OpenGL compatibility service |
+| `build/Tests/Debug/KiteTests.exe 73` | Exit 0; existing OpenGL CSM contract regression |
+| `build/Tests/Debug/KiteRenderServiceTests.exe gl` | Exit 0; actual OpenGL compatibility service |
 | `python scripts/verify_cascade_images.py build/Tests/CascadedShadows/Debug` | Exit 0; PASS |
 | `python scripts/verify_cascade_images.py build/Tests/CascadedShadows/Release` | Exit 0; PASS |
 | `python scripts/check_architecture.py` | Exit 0; PASS, 564 source / 25 CMake files |
@@ -101,7 +101,7 @@ Executed against final corrected source on the physical NVIDIA GeForce RTX
 Exact Release commands:
 
 ```powershell
-cmake --build build --config Release --target AxleCascadedShadowRenderingTests AxleCascadedShadowMapTests AxleRenderUnitTests AxleMaterialGraphCompilerTests AxleMaterialGraphRuntimeTests AxleMaterialGraphResourceTests AxleMaterialGraphSlangTests AxleMaterialGraphOpenGLPolicyTests --parallel 6
+cmake --build build --config Release --target KiteCascadedShadowRenderingTests KiteCascadedShadowMapTests KiteRenderUnitTests KiteMaterialGraphCompilerTests KiteMaterialGraphRuntimeTests KiteMaterialGraphResourceTests KiteMaterialGraphSlangTests KiteMaterialGraphOpenGLPolicyTests --parallel 6
 ctest --test-dir build -C Release -R '^(CascadedShadow|RenderUnitTests|MaterialGraph(Compiler|OpenGL|Runtime|Resource|Slang|GPU))' --output-on-failure
 ```
 
@@ -145,7 +145,7 @@ Artifacts are generated under `build/Tests/CascadedShadows/{Debug,Release}/`:
 `dx12/` and `vulkan/` contain RGB PPM readbacks; `parity.json` records dimensions,
 channel differences and image hashes. All GPU tests require real hardware and
 return failure for missing prerequisites; CTest registration is opt-in through
-`AXLE_ENABLE_CASCADE_GPU_TESTS`.
+`KITE_ENABLE_CASCADE_GPU_TESTS`.
 
 ## Limits
 

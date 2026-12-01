@@ -26,12 +26,12 @@ Scope:
 - **Scope & Contract:** `docs/design/RHI_PRIMARY_RENDERER_IMPLEMENTATION_PLAN.md` lines 241-250
 
 ### Implementation Summary
-1. **RenderWorld (`Engine/Renderer/include/Axle/RenderWorld.hpp`):**
+1. **RenderWorld (`Engine/Renderer/include/Kite/RenderWorld.hpp`):**
    - Pure, self-contained data structures representing an immutable snapshot of extracted scene data.
    - Zero mutable references to `Scene`, `entt::registry`, or GPU device pointers.
    - Structures: `RenderCamera`, `RenderMaterialData`, `RenderMeshInstance`, `RenderDirectionalLight`, `RenderPointLight`, `RenderSpotLight`, `RenderSkyboxData`.
    - Built-in lookup: `EntityToStableUUID` mapping for stable entity picking correlation.
-2. **Scene Extraction (`Engine/Scene/include/Axle/SceneExtraction.hpp`, `Engine/Scene/src/SceneExtraction.cpp`):**
+2. **Scene Extraction (`Engine/Scene/include/Kite/SceneExtraction.hpp`, `Engine/Scene/src/SceneExtraction.cpp`):**
    - `ExtractRenderWorld(Scene& scene, const SceneExtractionOptions& options)` updates world transforms and snapshots all meshes, lights, skybox, camera, and selection flags.
    - `ExtractRenderWorld(const Scene& scene, const SceneExtractionOptions& options)` provides pure read-only extraction without mutating scene state.
    - Correctly propagates hierarchical parent transforms for both meshes and lights.
@@ -45,10 +45,10 @@ Scope:
    - `RenderWorld_ImmutabilityAndIsolation`: Proves that subsequent scene mutations (deleting an entity, moving another) have zero effect on an already extracted snapshot, while re-extraction reflects the changes.
 
 ### Verification Evidence
-- `cmake --build build --config Debug --target AxleRenderUnitTests`: exit 0
-- `cmake --build build --config Release --target AxleRenderUnitTests`: exit 0
-- `build/Tests/Debug/AxleRenderUnitTests.exe`: exit 0 (all tests passed)
-- `build/Tests/Release/AxleRenderUnitTests.exe`: exit 0 (all tests passed)
+- `cmake --build build --config Debug --target KiteRenderUnitTests`: exit 0
+- `cmake --build build --config Release --target KiteRenderUnitTests`: exit 0
+- `build/Tests/Debug/KiteRenderUnitTests.exe`: exit 0 (all tests passed)
+- `build/Tests/Release/KiteRenderUnitTests.exe`: exit 0 (all tests passed)
 - `ctest --test-dir build -C Debug -R RenderUnitTests`: 1/1 passed, exit 0
 - `ctest --test-dir build -C Release -R RenderUnitTests`: 1/1 passed, exit 0
 - `python scripts/check_architecture.py --root .`: PASS (400 files / 18 CMake files)
@@ -63,11 +63,11 @@ Scope:
 - **Scope & Contract:** `docs/design/RHI_PRIMARY_RENDERER_IMPLEMENTATION_PLAN.md` lines 251-260
 
 ### Implementation Summary
-1. **ViewRequest & RenderResult Contracts (`Engine/Renderer/include/Axle/ViewRequest.hpp`):**
+1. **ViewRequest & RenderResult Contracts (`Engine/Renderer/include/Kite/ViewRequest.hpp`):**
    - `RenderViewKind`: `Main`, `AssetPreview`, `VFXPreview`, `AssemblyPreview`, `Thumbnail`.
    - `ViewRequest`: Viewport dimensions, `PerspectiveCamera`, `SceneRenderSettings`, leased modern targets (`ColorTarget`, `DepthTarget`, `ViewTargets`), legacy OpenGL target (`GLTargetFBO`), optional `PhysicsScene`, and view diagnostic name.
    - `RenderResult`: Structured execution record reporting `Success`, `RHICompletionToken`, `DrawCallCount`, `RenderedEntityCount`, and `ErrorMessage`.
-2. **RenderService Coordinator (`Engine/Scene/include/Axle/RenderService.hpp`, `Engine/Scene/src/RenderService.cpp`):**
+2. **RenderService Coordinator (`Engine/Scene/include/Kite/RenderService.hpp`, `Engine/Scene/src/RenderService.cpp`):**
    - Central coordinator orchestrating views across modern RHI and legacy GL rendering backends.
    - Entry points: `RenderView(const RenderWorld& world, const ViewRequest& request)` and `RenderView(Scene& scene, const ViewRequest& request)`.
    - Automatic target validation: gracefully rejects view requests with missing targets or unavailable backends without crashing.
@@ -83,10 +83,10 @@ Scope:
    - `Test_RenderServiceMultipleViewKinds`: Validates across all 5 view kinds without state leakage.
 
 ### Verification Evidence
-- `cmake --build build --config Debug --target AxleRenderUnitTests`: exit 0
-- `cmake --build build --config Release --target AxleRenderUnitTests`: exit 0
-- `build/Tests/Debug/AxleRenderUnitTests.exe`: exit 0 (all 5 suites passed)
-- `build/Tests/Release/AxleRenderUnitTests.exe`: exit 0 (all 5 suites passed)
+- `cmake --build build --config Debug --target KiteRenderUnitTests`: exit 0
+- `cmake --build build --config Release --target KiteRenderUnitTests`: exit 0
+- `build/Tests/Debug/KiteRenderUnitTests.exe`: exit 0 (all 5 suites passed)
+- `build/Tests/Release/KiteRenderUnitTests.exe`: exit 0 (all 5 suites passed)
 - `ctest --test-dir build -C Debug -R RenderUnitTests`: 1/1 passed, exit 0
 - `ctest --test-dir build -C Release -R RenderUnitTests`: 1/1 passed, exit 0
 - `python scripts/check_architecture.py --root .`: PASS (403 files / 18 CMake files)
@@ -102,11 +102,11 @@ Scope:
 - **Scope & Contract:** `docs/design/RHI_PRIMARY_RENDERER_IMPLEMENTATION_PLAN.md` lines 261-270
 
 ### Implementation Summary
-1. **RenderCapabilities Contract (`Engine/Renderer/include/Axle/RenderCapabilities.hpp`, `Engine/Renderer/src/RenderCapabilities.cpp`):**
+1. **RenderCapabilities Contract (`Engine/Renderer/include/Kite/RenderCapabilities.hpp`, `Engine/Renderer/src/RenderCapabilities.cpp`):**
    - Cleanly separated physical capabilities from implemented renderer features and active per-view enabled features.
    - Enums & Structs: `RendererBackendType`, `RenderCapabilities`, `QueryRendererCapabilities()`, `LogRenderCapabilities()`.
    - Distinguishes RHI backend capabilities (Modern Bindless/DX12/Vulkan) from OpenGL compatibility mode capabilities.
-2. **OpenGL RenderWorld Execution (`Engine/Scene/include/Axle/SceneRenderer.hpp`, `Engine/Scene/src/SceneRenderer.cpp`):**
+2. **OpenGL RenderWorld Execution (`Engine/Scene/include/Kite/SceneRenderer.hpp`, `Engine/Scene/src/SceneRenderer.cpp`):**
    - Implemented `RenderWorldView` in legacy `SceneRenderer`.
    - Renders extracted `RenderWorld` meshes, lighting (directional, point, spot with shadow maps), skybox, and physics debug visualization in OpenGL without depending on `Scene` or `entt::registry`.
 3. **Honest Compatibility Diagnostics in RenderService (`Engine/Scene/src/RenderService.cpp`):**
@@ -117,10 +117,10 @@ Scope:
    - `Test_GLCompatibilityReporting`: Validates that requesting advanced post-processing / HDR under GL compatibility triggers diagnostics and records appropriate status.
 
 ### Verification Evidence
-- `cmake --build build --config Debug --target AxleRenderUnitTests`: exit 0
-- `cmake --build build --config Release --target AxleRenderUnitTests`: exit 0
-- `build/Tests/Debug/AxleRenderUnitTests.exe`: exit 0 (all 5 suites passed)
-- `build/Tests/Release/AxleRenderUnitTests.exe`: exit 0 (all 5 suites passed)
+- `cmake --build build --config Debug --target KiteRenderUnitTests`: exit 0
+- `cmake --build build --config Release --target KiteRenderUnitTests`: exit 0
+- `build/Tests/Debug/KiteRenderUnitTests.exe`: exit 0 (all 5 suites passed)
+- `build/Tests/Release/KiteRenderUnitTests.exe`: exit 0 (all 5 suites passed)
 - `ctest --test-dir build -C Debug -R RenderUnitTests`: 1/1 passed, exit 0
 - `ctest --test-dir build -C Release -R RenderUnitTests`: 1/1 passed, exit 0
 - `python scripts/check_architecture.py --root .`: PASS (405 files / 18 CMake files)
@@ -136,12 +136,12 @@ Scope:
 - **Scope & Contract:** `docs/design/RHI_PRIMARY_RENDERER_IMPLEMENTATION_PLAN.md` lines 271-278
 
 ### Implementation Summary
-1. **Migrated `AssetPreviewPanel` to RenderService (`Engine/UI/src/AssetPreviewPanel.cpp`, `Engine/UI/include/Axle/AssetPreviewPanel.hpp`):**
+1. **Migrated `AssetPreviewPanel` to RenderService (`Engine/UI/src/AssetPreviewPanel.cpp`, `Engine/UI/include/Kite/AssetPreviewPanel.hpp`):**
    - Removed private renderer instance (`std::unique_ptr<RHISceneRenderer> m_RHISceneRenderer`), duplicate vertex/fragment shaders (`s_PreviewVertSrc`, `s_PreviewFragSrc`), and raw OpenGL submission (`RenderPreview3D`).
    - Unified rendering behind `RenderService::Get().RenderView(*m_PreviewScene, request)` across both Modern RHI (Direct3D 12, Vulkan) and OpenGL compatibility backends.
    - Preserved all interactive functionality: material editing, two preview lights (key & fill), camera turntable and gestures, checkerboard grid, custom mesh drag-and-drop, and icon overlays.
    - Leased output textures via `RHIViewportDescriptor` for RHI and managed `Framebuffer` for OpenGL without any idle waiting or private queue submission.
-2. **Multi-Light and Material Scene Extraction (`Engine/Renderer/include/Axle/RenderWorld.hpp`, `Engine/Scene/src/SceneExtraction.cpp`, `Engine/Scene/src/RHISceneRenderer.cpp`):**
+2. **Multi-Light and Material Scene Extraction (`Engine/Renderer/include/Kite/RenderWorld.hpp`, `Engine/Scene/src/SceneExtraction.cpp`, `Engine/Scene/src/RHISceneRenderer.cpp`):**
    - Added `AdditionalDirectionalLights` to `RenderWorld` to support the Godot-style two-light studio rig (primary key light + secondary fill light) through extracted snapshots.
    - Extracted `MaterialComponent` instance properties (`AlbedoColor`, `Roughness`, `Metallic`, `EmissionIntensity`) directly into `RenderMeshInstance::Material`, ensuring complete isolation between main scene materials and preview materials.
    - Handled additional directional lights in `RHISceneRenderer::RenderWorldView` consistent with standard scene rendering.
@@ -151,10 +151,10 @@ Scope:
    - `Test_PreviewViewRequestResizeIsolation`: Verifies that same-frame and rapid view request resizes preserve request parameters cleanly.
 
 ### Verification Evidence
-- `cmake --build build --config Debug --target AxleUI AxleRenderUnitTests`: exit 0
-- `cmake --build build --config Release --target AxleUI AxleRenderUnitTests`: exit 0
-- `build/Tests/Debug/AxleRenderUnitTests.exe`: exit 0 (all 5 suites passed)
-- `build/Tests/Release/AxleRenderUnitTests.exe`: exit 0 (all 5 suites passed)
+- `cmake --build build --config Debug --target KiteUI KiteRenderUnitTests`: exit 0
+- `cmake --build build --config Release --target KiteUI KiteRenderUnitTests`: exit 0
+- `build/Tests/Debug/KiteRenderUnitTests.exe`: exit 0 (all 5 suites passed)
+- `build/Tests/Release/KiteRenderUnitTests.exe`: exit 0 (all 5 suites passed)
 - `ctest --test-dir build -C Debug -R RenderUnitTests`: 1/1 passed, exit 0
 - `ctest --test-dir build -C Release -R RenderUnitTests`: 1/1 passed, exit 0
 - `python scripts/check_architecture.py --root .`: PASS (405 files / 18 CMake files)
@@ -169,7 +169,7 @@ Scope:
 - **Scope & Contract:** `docs/design/RHI_PRIMARY_RENDERER_IMPLEMENTATION_PLAN.md` lines 279-286
 
 ### Implementation Summary
-1. **Migrated `VFXEditorPanel` to RenderService (`Engine/UI/include/Axle/VFXEditorPanel.hpp`, `Engine/UI/src/VFXEditorPanel.cpp`):**
+1. **Migrated `VFXEditorPanel` to RenderService (`Engine/UI/include/Kite/VFXEditorPanel.hpp`, `Engine/UI/src/VFXEditorPanel.cpp`):**
    - Removed private `RHISceneRenderer` instance (`std::unique_ptr<RHISceneRenderer> m_RHISceneRenderer`) and raw GL drawing (`RenderPreview3D`).
    - Unified preview rendering through `RenderPreview(float width, float height)` using `RenderService::Get().RenderView(*m_PreviewScene, request)`.
    - Leveraged leased viewport targets via `RHIViewportDescriptor` on modern RHI and managed `Framebuffer` on OpenGL compatibility mode.
@@ -183,10 +183,10 @@ Scope:
    - `Test_VFXPreviewIsolationAndMultiEmitter`: Sets up a dedicated preview scene with multi-stack particle emitters, extracts and executes view requests, and verifies that particle stack configurations and preview scene mutations remain completely isolated from main scene state.
 
 ### Verification Evidence
-- `cmake --build build --config Debug --target AxleUI AxleRenderUnitTests`: exit 0
-- `cmake --build build --config Release --target AxleUI AxleRenderUnitTests`: exit 0
-- `build/Tests/Debug/AxleRenderUnitTests.exe`: exit 0 (all 5 suites passed)
-- `build/Tests/Release/AxleRenderUnitTests.exe`: exit 0 (all 5 suites passed)
+- `cmake --build build --config Debug --target KiteUI KiteRenderUnitTests`: exit 0
+- `cmake --build build --config Release --target KiteUI KiteRenderUnitTests`: exit 0
+- `build/Tests/Debug/KiteRenderUnitTests.exe`: exit 0 (all 5 suites passed)
+- `build/Tests/Release/KiteRenderUnitTests.exe`: exit 0 (all 5 suites passed)
 - `ctest --test-dir build -C Debug -R RenderUnitTests`: 1/1 passed, exit 0
 - `ctest --test-dir build -C Release -R RenderUnitTests`: 1/1 passed, exit 0
 - `python scripts/check_architecture.py --root .`: PASS (405 files / 18 CMake files)
@@ -201,7 +201,7 @@ Scope:
 - **Scope & Contract:** `docs/design/RHI_PRIMARY_RENDERER_IMPLEMENTATION_PLAN.md` lines 287-295
 
 ### Implementation Summary
-1. **Migrated `AssemblyEditorPanel` to RenderService (`Engine/UI/include/Axle/AssemblyEditorPanel.hpp`, `Engine/UI/src/AssemblyEditorPanel.cpp`):**
+1. **Migrated `AssemblyEditorPanel` to RenderService (`Engine/UI/include/Kite/AssemblyEditorPanel.hpp`, `Engine/UI/src/AssemblyEditorPanel.cpp`):**
    - Replaced GL-only viewport, raw OpenGL calls (`glPolygonMode`, `glDrawElements`), and duplicate shaders (`s_AsmVertSrc`, `s_AsmFragSrc`).
    - Unified preview rendering via `RenderService::Get().RenderView(world, request)` with `RenderViewKind::AssemblyPreview`.
    - Private preview scene `m_PreviewScene` dynamically built from the authored assembly hierarchy (`m_AssemblyData.RootNode` and nested children).
@@ -209,7 +209,7 @@ Scope:
    - Parent-child transform propagation preserved: child parts inherit parent transforms accurately via `Entity::SetParent`.
    - Leased viewport targets via `RHIViewportDescriptor` on modern RHI and managed `Framebuffer` on OpenGL compatibility mode.
    - Interactive features preserved: hierarchy navigation, adding child parts, transform editing (translation/rotation/scale), mesh paths / drag-drop from content browser, collision shapes, rigid bodies, turntable auto-orbit, LMB orbit / RMB-MMB pan / zoom, save (`SaveAssembly`), and instantiate into active scene (`InstantiateIntoScene`).
-2. **Wireframe Mode & Selection Highlighting (`Engine/Renderer/include/Axle/RenderCommand.hpp`, `Engine/Renderer/src/RenderCommand.cpp`, `Engine/Scene/src/SceneRenderer.cpp`, `Engine/Scene/src/RHISceneRenderer.cpp`, `Engine/Scene/src/RenderService.cpp`):**
+2. **Wireframe Mode & Selection Highlighting (`Engine/Renderer/include/Kite/RenderCommand.hpp`, `Engine/Renderer/src/RenderCommand.cpp`, `Engine/Scene/src/SceneRenderer.cpp`, `Engine/Scene/src/RHISceneRenderer.cpp`, `Engine/Scene/src/RenderService.cpp`):**
    - Added `RenderCommand::SetWireframeMode(bool enabled)` OpenGL abstraction without exposing raw GL symbols.
    - OpenGL renderer executes wireframe rasterization when `request.Settings.Wireframe` is enabled.
    - Modern RHI reports honest capability diagnostics in `RenderResult::ErrorMessage` when wireframe is requested and renders solid geometry.
@@ -218,10 +218,10 @@ Scope:
    - `Test_AssemblyPreviewExtractionAndIsolation`: Builds a multi-part assembly with parent-child hierarchy, verifies world transform propagation (parent 1.0 + child 2.5 = 3.5), extracts `RenderWorld` with child selected, proves `Selected` flag propagation, validates `ViewRequest` parameters (AssemblyPreview, Wireframe), and verifies zero state leakage into the main scene.
 
 ### Verification Evidence
-- `cmake --build build --config Debug --target AxleRenderer AxleUI AxleRenderUnitTests`: exit 0
-- `cmake --build build --config Release --target AxleRenderer AxleUI AxleRenderUnitTests`: exit 0
-- `build/Tests/Debug/AxleRenderUnitTests.exe`: exit 0 (all 5 suites passed)
-- `build/Tests/Release/AxleRenderUnitTests.exe`: exit 0 (all 5 suites passed)
+- `cmake --build build --config Debug --target KiteRenderer KiteUI KiteRenderUnitTests`: exit 0
+- `cmake --build build --config Release --target KiteRenderer KiteUI KiteRenderUnitTests`: exit 0
+- `build/Tests/Debug/KiteRenderUnitTests.exe`: exit 0 (all 5 suites passed)
+- `build/Tests/Release/KiteRenderUnitTests.exe`: exit 0 (all 5 suites passed)
 - `ctest --test-dir build -C Debug -R RenderUnitTests`: 1/1 passed, exit 0
 - `ctest --test-dir build -C Release -R RenderUnitTests`: 1/1 passed, exit 0
 - `python scripts/check_architecture.py --root .`: PASS (405 files / 18 CMake files)
@@ -236,9 +236,9 @@ Scope:
 - **Scope & Contract:** `docs/design/RHI_PRIMARY_RENDERER_IMPLEMENTATION_PLAN.md` lines 296-302
 
 ### Implementation Summary
-1. **Migrated `AssetThumbnailManager` to RenderService (`Engine/UI/include/Axle/AssetThumbnailManager.hpp`, `Engine/UI/src/AssetThumbnailManager.cpp`):**
+1. **Migrated `AssetThumbnailManager` to RenderService (`Engine/UI/include/Kite/AssetThumbnailManager.hpp`, `Engine/UI/src/AssetThumbnailManager.cpp`):**
    - Removed duplicate embedded shaders (`s_ThumbnailVertSrc`, `s_ThumbnailFragSrc`), raw GL Framebuffer (`m_FBO`), and Renderbuffer (`m_RBO`).
-   - Unified 3D asset thumbnail generation (`.axlemesh`, `.axle`, `.axlebin`, `.obj`, `.gltf`, `.glb`, `.fbx`) behind `RenderService::Get().RenderView(world, request)` with `RenderViewKind::Thumbnail`.
+   - Unified 3D asset thumbnail generation (`.kitemesh`, `.kite`, `.kitebin`, `.obj`, `.gltf`, `.glb`, `.fbx`) behind `RenderService::Get().RenderView(world, request)` with `RenderViewKind::Thumbnail`.
    - Maintained asset texture pipeline (`ImageTextureCache`) and CPU PBR material thumbnail rendering (`RenderMaterialThumbnail`).
    - Leased RHI texture render targets via `RHI::RHITexture` and registered via `GuiTextureLease` on modern RHI; allocated clean `Framebuffer` targets on OpenGL compatibility mode.
    - Retired textures safely via `GuiDeferredReleaser`, preventing descriptor or memory reuse before frame completion.
@@ -250,10 +250,10 @@ Scope:
    - `Test_ThumbnailRenderJobAndCacheContracts`: Verifies thumbnail `ViewRequest` configuration (`RenderViewKind::Thumbnail`, 128x128 resolution, disabled shadows/skybox), clean `RenderService` snapshot execution, and asset write-time eviction logic without lingering stale cache references.
 
 ### Verification Evidence
-- `cmake --build build --config Debug --target AxleUI AxleRenderUnitTests`: exit 0
-- `cmake --build build --config Release --target AxleUI AxleRenderUnitTests`: exit 0
-- `build/Tests/Debug/AxleRenderUnitTests.exe`: exit 0 (all 5 suites passed)
-- `build/Tests/Release/AxleRenderUnitTests.exe`: exit 0 (all 5 suites passed)
+- `cmake --build build --config Debug --target KiteUI KiteRenderUnitTests`: exit 0
+- `cmake --build build --config Release --target KiteUI KiteRenderUnitTests`: exit 0
+- `build/Tests/Debug/KiteRenderUnitTests.exe`: exit 0 (all 5 suites passed)
+- `build/Tests/Release/KiteRenderUnitTests.exe`: exit 0 (all 5 suites passed)
 - `ctest --test-dir build -C Debug -R RenderUnitTests`: 1/1 passed, exit 0
 - `ctest --test-dir build -C Release -R RenderUnitTests`: 1/1 passed, exit 0
 - `python scripts/check_architecture.py --root .`: PASS (405 files / 18 CMake files)
@@ -271,15 +271,15 @@ Scope:
 1. **Migrated `RuntimeLayer` to RenderService (`Runtime/src/RuntimeLayer.hpp`, `Runtime/src/RuntimeLayer.cpp`):**
    - Removed private OpenGL `SceneRenderer` instance (`std::unique_ptr<SceneRenderer> m_SceneRenderer`).
    - Integrated `RenderService::Get().RenderView(*m_Scene, request)` with `RenderViewKind::Main` on every frame update (`OnUpdate`).
-   - Strictly preserved the Standalone Runtime zero-ImGui boundary: no dependency on `Axle::UI`, no headers from `Engine/UI/` (e.g. `RHIViewportDescriptor.hpp`), and no Dear ImGui context or widget calls.
-2. **Direct Swapchain Blit Presentation (`Engine/RHI/include/Axle/RHI/RHIPresentationContext.hpp`, `Engine/RHI/src/RHIPresentationContext.cpp`):**
+   - Strictly preserved the Standalone Runtime zero-ImGui boundary: no dependency on `Kite::UI`, no headers from `Engine/UI/` (e.g. `RHIViewportDescriptor.hpp`), and no Dear ImGui context or widget calls.
+2. **Direct Swapchain Blit Presentation (`Engine/RHI/include/Kite/RHI/RHIPresentationContext.hpp`, `Engine/RHI/src/RHIPresentationContext.cpp`):**
    - Extended `RHIPresentationContext::RenderFrame` with an optional `nri::Texture* blitSource` parameter.
    - When running in standalone mode (no UI draw callback), directly copies the rendered scene target texture to the current swapchain backbuffer:
      - Transitions `blitSource` to `nri::TextureTransitionBarrierDesc` with `AccessBits::COPY_SOURCE` and `TextureLayout::COPY_SOURCE`.
      - Transitions swapchain backbuffer to `AccessBits::COPY_DEST` and `TextureLayout::COPY_DEST`.
      - Executes `nri::CmdCopyTexture`.
      - Transitions backbuffer to `TextureLayout::PRESENT` and executes swapchain queue submission and `PresentBuffers`.
-3. **Default Presentation Targets in RenderService (`Engine/Scene/include/Axle/RenderService.hpp`, `Engine/Scene/src/RenderService.cpp`):**
+3. **Default Presentation Targets in RenderService (`Engine/Scene/include/Kite/RenderService.hpp`, `Engine/Scene/src/RenderService.cpp`):**
    - `RenderService` automatically manages and resizes default presentation targets (`m_DefaultMainTargets`) for `RenderViewKind::Main` when no custom offscreen target descriptor is passed.
    - Exposes `GetDefaultMainColorTarget()` returning the allocated `nri::Texture*` for swapchain presentation blit.
 4. **Runtime Backend Selection & Product Parity (`Runtime/src/Main.cpp`):**
@@ -289,10 +289,10 @@ Scope:
    - `Test_StandaloneRuntimeContracts`: Verifies CLI backend argument parsing (`--rhi=dx12`, `--rhi=vulkan`, `--rhi=opengl`), `RenderViewKind::Main` default target allocation and resize semantics in `RenderService`, and validates that Runtime layer contracts do not depend on UI headers.
 
 ### Verification Evidence
-- `cmake --build build --config Debug --target AxleRHI AxleScene Runtime AxleRenderUnitTests`: exit 0
-- `cmake --build build --config Release --target AxleRHI AxleScene Runtime AxleRenderUnitTests`: exit 0
-- `build/Tests/Debug/AxleRenderUnitTests.exe`: exit 0 (all 5 suites passed)
-- `build/Tests/Release/AxleRenderUnitTests.exe`: exit 0 (all 5 suites passed)
+- `cmake --build build --config Debug --target KiteRHI KiteScene Runtime KiteRenderUnitTests`: exit 0
+- `cmake --build build --config Release --target KiteRHI KiteScene Runtime KiteRenderUnitTests`: exit 0
+- `build/Tests/Debug/KiteRenderUnitTests.exe`: exit 0 (all 5 suites passed)
+- `build/Tests/Release/KiteRenderUnitTests.exe`: exit 0 (all 5 suites passed)
 - `ctest --test-dir build -C Release -R RuntimeProductParityUnitTests`: 1/1 passed, exit 0
 - `python scripts/check_architecture.py --root .`: PASS (405 files / 18 CMake files)
 - `python scripts/test_baseline_tools.py`: 18/18 PASS
@@ -306,7 +306,7 @@ Scope:
 - **Scope & Contract:** `docs/design/RHI_PRIMARY_RENDERER_IMPLEMENTATION_PLAN.md` lines 316-325
 
 ### Implementation Summary
-1. **Consolidated Render Contracts (`Engine/Renderer/include/Axle/RenderContracts.hpp`, `Engine/Renderer/src/RenderContracts.cpp`):**
+1. **Consolidated Render Contracts (`Engine/Renderer/include/Kite/RenderContracts.hpp`, `Engine/Renderer/src/RenderContracts.cpp`):**
    - **Canonical Vertex Layout:** Consolidated static 64-byte PBR vertex stream (`RHIVertex3D`: Position, Normal, Tangent with handedness w, TexCoord, Color) and skinned 96-byte stream (`RHISkinnedVertex3D`). Added `GetCanonicalVertexInputDesc()` and `VerifyVertexLayout()` checking expected offsets, formats, and stride.
    - **Constant Buffer Layouts & Packing:** Consolidated frame constants (register b0, space0, 256B CBV aligned), object root constants (128B push constants), light constants (b2, space0), material constants (`RHIMaterialConstants`, b3, space0, 256B), and tone mapping constants (b0, space0, 256B). Verified byte packing matching HLSL layouts.
    - **Texture Slot Table & Color Spaces:** Consolidated table of 10 standard slots (Albedo, Normal, Roughness, Metallic, AO, Emissive, Clearcoat, AnisotropyFlow, DetailNormal, DetailMask) declaring exact semantic roles, formats, and color space contracts (`IsSRGBSlot`: true for Albedo and Emissive, false for Normal, Roughness, Metallic, AO, Clearcoat, Anisotropy, Detail).
@@ -332,10 +332,10 @@ Scope:
    - Added `Test_RenderContractsSpecifications()` verifying vertex input descriptions, constant buffer packing, all 10 texture slot color spaces, linear/sRGB conversions, depth/clip ranges, surface blend states, and non-destructive OpenGL fallback.
 
 ### Verification Evidence
-- `cmake --build build --config Debug --target AxleRenderer AxleRenderUnitTests`: exit 0
-- `cmake --build build --config Release --target AxleRenderer AxleRenderUnitTests`: exit 0
-- `build/Tests/Debug/AxleRenderUnitTests.exe`: exit 0 (all 5 suites passed)
-- `build/Tests/Release/AxleRenderUnitTests.exe`: exit 0 (all 5 suites passed)
+- `cmake --build build --config Debug --target KiteRenderer KiteRenderUnitTests`: exit 0
+- `cmake --build build --config Release --target KiteRenderer KiteRenderUnitTests`: exit 0
+- `build/Tests/Debug/KiteRenderUnitTests.exe`: exit 0 (all 5 suites passed)
+- `build/Tests/Release/KiteRenderUnitTests.exe`: exit 0 (all 5 suites passed)
 - `ctest --test-dir build -C Release -R "RenderUnitTests|MaterialUnitTests"`: 2/2 passed, exit 0
 - `python scripts/check_architecture.py --root .`: PASS (407 files / 18 CMake files)
 - `python scripts/test_baseline_tools.py`: 18/18 PASS
@@ -352,7 +352,7 @@ Scope:
 1. **Supplied Active Edit/Play `PhysicsScene` to ViewRequest & Viewports (`Editor/src/EditorLayer.cpp`):**
    - Fixed modern RHI viewport scene submission in `EditorLayer::RenderMainViewport()`: replaced hardcoded `nullptr` with `m_PhysicsScene.get()`.
    - The active `m_PhysicsScene` is now consistently supplied across all lifecycle states (Edit mode, Play mode simulation clone, Pause inspection, and Stop restoration).
-2. **Internal Fallback Physics Debug Renderer (`Engine/Scene/include/Axle/SceneRenderer.hpp`, `Engine/Scene/src/SceneRenderer.cpp`):**
+2. **Internal Fallback Physics Debug Renderer (`Engine/Scene/include/Kite/SceneRenderer.hpp`, `Engine/Scene/src/SceneRenderer.cpp`):**
    - Added `std::unique_ptr<PhysicsDebugRenderer> m_InternalDebugRenderer` to `SceneRenderer`.
    - In `SceneRenderer::Init()`, allocates `m_InternalDebugRenderer` when a window context is active.
    - When callers (such as `RenderService::RenderView`) pass `physicsDebugRenderer = nullptr`, `SceneRenderer` automatically falls back to `m_InternalDebugRenderer.get()`, ensuring physics wireframes render without requiring callers to construct or pass ad-hoc debug renderers.
@@ -369,10 +369,10 @@ Scope:
      - Verifies Edit / Play / Pause / Stop lifecycle transitions, proving zero physics drift and safe pointer lifetimes.
 
 ### Verification Evidence
-- `cmake --build build --config Debug --target AxleScene AxleEditor AxleRenderUnitTests`: exit 0
-- `cmake --build build --config Release --target AxleScene AxleEditor AxleRenderUnitTests`: exit 0
-- `build/Tests/Debug/AxleRenderUnitTests.exe`: exit 0 (all 5 suites passed)
-- `build/Tests/Release/AxleRenderUnitTests.exe`: exit 0 (all 5 suites passed)
+- `cmake --build build --config Debug --target KiteScene KiteEditor KiteRenderUnitTests`: exit 0
+- `cmake --build build --config Release --target KiteScene KiteEditor KiteRenderUnitTests`: exit 0
+- `build/Tests/Debug/KiteRenderUnitTests.exe`: exit 0 (all 5 suites passed)
+- `build/Tests/Release/KiteRenderUnitTests.exe`: exit 0 (all 5 suites passed)
 - `ctest --test-dir build -C Release -R "RenderUnitTests|MaterialUnitTests"`: 2/2 passed, exit 0
 - `python scripts/check_architecture.py --root .`: PASS (407 files / 18 CMake files)
 - `python scripts/test_baseline_tools.py`: 18/18 PASS
@@ -401,5 +401,5 @@ All 10 packages of Phase OPT-05 have been implemented, self-verified in Debug an
 - **Full CTest Suite:** `ctest --test-dir build -C Release --output-on-failure`: **50/50 tests passed (100%)**.
 - **Architecture Integrity:** `python scripts/check_architecture.py --root .`: **PASS** (407 source files, 18 CMake files).
 - **Baseline Tools:** `python scripts/test_baseline_tools.py`: **18/18 PASS**.
-- **Dedicated Rendering Unit Tests:** `AxleRenderUnitTests.exe` (Debug & Release): **5/5 suites passed** (`RenderContracts`, `RenderPolicy`, `RenderPrimitives`, `RenderWorld`, `RenderService`).
+- **Dedicated Rendering Unit Tests:** `KiteRenderUnitTests.exe` (Debug & Release): **5/5 suites passed** (`RenderContracts`, `RenderPolicy`, `RenderPrimitives`, `RenderWorld`, `RenderService`).
 - **Vendor Integrity:** Pinned NRI commit `6998e3fbbaed1b132f386a9d49743a2481003487` completely pristine.

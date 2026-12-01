@@ -9,7 +9,7 @@ The user authorized implementation of Milestone 15 items `M15-U4-04.1` and `M15-
 **PASS (self-verification).**
 
 ### Contract & Formulation
-In `Axle::OcclusionContract`:
+In `Kite::OcclusionContract`:
 - Directional contact shadow visibility $V_{\text{contact}} \in [0.0, 1.0]$ modulates strictly the matching directional sun radiance:
   $$L_{\text{sun}} = (\text{SunDiffuse} + \text{SunSpecular}) \cdot V_{\text{sun}}$$
 - **Local Light Isolation:**
@@ -57,19 +57,19 @@ $$V_{\text{sun}} = \text{CombineDirectionalVisibility}(V_{\text{csm}}, V_{\text{
 ### 1. Architecture Layering & Code Standards
 | Check | Command | Result |
 | :--- | :--- | :--- |
-| Layering rules | `python scripts/check_architecture.py` | `AXLE_ARCH_CHECK PASS` (611 files, 25 CMake files) |
+| Layering rules | `python scripts/check_architecture.py` | `KITE_ARCH_CHECK PASS` (611 files, 25 CMake files) |
 | Git whitespace | `git diff --check` | Exit 0 (no trailing whitespace or format issues) |
 
 ### 2. CPU Contracts & Unit Tests
 | Configuration | Command | Exit Code | Result |
 | :--- | :--- | :---: | :--- |
-| Debug Focused | `build\Tests\Debug\AxleRenderUnitTests.exe --m15-occlusion-contract` | 0 | PASS (U4-01 through U4-04.2) |
-| Debug Full | `build\Tests\Debug\AxleRenderUnitTests.exe` | 0 | PASS (All unit suites pass) |
-| Release Focused | `build\Tests\Release\AxleRenderUnitTests.exe --m15-occlusion-contract` | 0 | PASS (U4-01 through U4-04.2) |
-| Release Full | `build\Tests\Release\AxleRenderUnitTests.exe` | 0 | PASS (All unit suites pass) |
+| Debug Focused | `build\Tests\Debug\KiteRenderUnitTests.exe --m15-occlusion-contract` | 0 | PASS (U4-01 through U4-04.2) |
+| Debug Full | `build\Tests\Debug\KiteRenderUnitTests.exe` | 0 | PASS (All unit suites pass) |
+| Release Focused | `build\Tests\Release\KiteRenderUnitTests.exe --m15-occlusion-contract` | 0 | PASS (U4-01 through U4-04.2) |
+| Release Full | `build\Tests\Release\KiteRenderUnitTests.exe` | 0 | PASS (All unit suites pass) |
 
 ### 3. Native GPU Parity & Regression (Release)
 | Backend | Command | Exit Code | Result |
 | :--- | :--- | :---: | :--- |
-| Direct3D 12 | `build\Tests\Release\AxleEnvironmentRenderingTests.exe dx12 build/Tests/EnvironmentRendering/U4-DX12` | 0 | PASS (Parity `diff=(0,0,0)`, HDR, CSM, Pass list preserved) |
-| Vulkan 1.3 | `build\Tests\Release\AxleEnvironmentRenderingTests.exe vulkan build/Tests/EnvironmentRendering/U4-Vulkan` | 0 | PASS (Parity `diff=(0,0,0)`, HDR, CSM, Pass list preserved) |
+| Direct3D 12 | `build\Tests\Release\KiteEnvironmentRenderingTests.exe dx12 build/Tests/EnvironmentRendering/U4-DX12` | 0 | PASS (Parity `diff=(0,0,0)`, HDR, CSM, Pass list preserved) |
+| Vulkan 1.3 | `build\Tests\Release\KiteEnvironmentRenderingTests.exe vulkan build/Tests/EnvironmentRendering/U4-Vulkan` | 0 | PASS (Parity `diff=(0,0,0)`, HDR, CSM, Pass list preserved) |

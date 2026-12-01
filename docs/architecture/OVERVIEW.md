@@ -1,6 +1,6 @@
-# AxleEngine Architecture Overview
+# KiteEngine Architecture Overview
 
-Reviewed: **2026-11-06** (post OPT-03). AxleEngine is organized into subsystem libraries and application targets with a progressively enforced layered dependency graph.
+Reviewed: **2026-11-06** (post OPT-03). KiteEngine is organized into subsystem libraries and application targets with a progressively enforced layered dependency graph.
 
 The complete [architecture and design documentation](README.md) details current subsystem contracts and target layering:
 
@@ -21,8 +21,8 @@ For a prioritized evaluation, read the [current architecture assessment](ASSESSM
 ```mermaid
 flowchart TD
     subgraph Level 4: Applications
-        Editor[AxleEditor]
-        Runtime[AxleRuntime]
+        Editor[KiteEditor]
+        Runtime[KiteRuntime]
     end
 
     subgraph Level 3: Systems & Features
@@ -96,4 +96,4 @@ Both Editor and Runtime share the `SimulationClock` (fixed 60Hz tick accumulatio
 
 - **Ownership**: Explicit RAII throughout. Scene owns its registry; `Entity` is a non-owning handle.
 - **Concurrency**: `JobSystemEnkiTS` manages parallel work across available CPU cores. EnTT parallel view iterations (`ParallelECS`) handle chunk iteration safely with explicit tombstone skipping. Structural entity mutations are recorded via `SceneCommandBuffer` and executed at deterministic frame boundaries.
-- **Asset Pipeline**: Pure CPU asset descriptors are indexed by UUID and path. `PackageWriter` writes shipping `.axlepak` archives, and `AssetCooker` prepares distribution assets.
+- **Asset Pipeline**: Pure CPU asset descriptors are indexed by UUID and path. `PackageWriter` writes shipping `.kitepak` archives, and `AssetCooker` prepares distribution assets.

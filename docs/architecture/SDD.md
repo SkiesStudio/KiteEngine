@@ -9,7 +9,7 @@ see [`ARCHITECTURE_ACCEPTANCE.md`](../guides/ARCHITECTURE_ACCEPTANCE.md) and the
 
 ## 1. Core and persistence
 
-`Axle::Core` provides `JobSystem`, owner-scoped completion (`OperationOwner`,
+`Kite::Core` provides `JobSystem`, owner-scoped completion (`OperationOwner`,
 `OwnerToken`), UUID/identity helpers and atomic file operations. A caller keeps
 an owner token alive until its callback work is complete; shutdown invalidates
 owners, drains admitted work and then tears down the scheduler. Native asset
@@ -66,9 +66,9 @@ the owner thread.
 
 ## 3. Physics and debug rendering
 
-`Axle::Physics` depends on Core and Jolt only. It owns the physics world,
+`Kite::Physics` depends on Core and Jolt only. It owns the physics world,
 submission records and job bridge. It exposes physics state and Jolt debug
-primitives without including Renderer or RHI. `Axle::PhysicsDebug` is the
+primitives without including Renderer or RHI. `Kite::PhysicsDebug` is the
 higher-level adapter used by Scene/rendering consumers. This keeps debug drawing
 above the Physics boundary and avoids a graphics dependency in Physics.
 

@@ -7,16 +7,16 @@ not describe additional released work.
 
 ## Boundaries
 
-`Axle::Core` owns jobs, identity and CPU IO. `Axle::SceneData` owns registry,
-hierarchy, transforms and generic extension persistence. `Axle::Asset` owns CPU
+`Kite::Core` owns jobs, identity and CPU IO. `Kite::SceneData` owns registry,
+hierarchy, transforms and generic extension persistence. `Kite::Asset` owns CPU
 formats, registry and import/cook interpretation. These targets do not require
-native device creation. `Axle::Physics` links Core and Jolt, with no graphics link.
-`Axle::PhysicsDebug` integrates Physics with Renderer/RHI above that boundary;
+native device creation. `Kite::Physics` links Core and Jolt, with no graphics link.
+`Kite::PhysicsDebug` integrates Physics with Renderer/RHI above that boundary;
 `PhysicsScene::DrawDebug(JPH::DebugRenderer&, ...)` emits vendor primitives into
 the caller's consumer. Scene composition links that adapter. There is no concrete
 OpenGL debug overload in Physics.
 
-Renderer owns `Axle/RHIECSStreamer.hpp`; the old RHI forwarding header is removed.
+Renderer owns `Kite/RHIECSStreamer.hpp`; the old RHI forwarding header is removed.
 RHI cannot include Renderer, Scene, EnTT or Jolt. The default architecture scan
 has no baseline allowances. It inspects declared source/CMake unions, including
 inactive branches, nested helpers, relative includes and known vendor roots.
@@ -61,11 +61,11 @@ Discovery rebuilds the in-memory index; generated caches remain ignored. See the
 ## Reproduce acceptance
 
 ```powershell
-cmake -S . -B build-opt10 -DAXLE_ENABLE_VFX_GPU_TESTS=ON
+cmake -S . -B build-opt10 -DKITE_ENABLE_VFX_GPU_TESTS=ON
 python scripts/run_architecture_acceptance.py --build build-opt10 --output build-opt10/acceptance
 ```
 
-The default runner rebuilds Editor, Runtime and AxleAllTests in Debug/Release,
+The default runner rebuilds Editor, Runtime and KiteAllTests in Debug/Release,
 runs full CTest, default integration, repeated stress/real-script-DLL lifecycles,
 the typed jobs harness, actual product simulation parity, physical D3D12/Vulkan/GL
 rendering/failure/Canvas/presentation checks, and five detached exported products.

@@ -13,16 +13,16 @@
   - [x] **Phase 20.3: Modern Unity ECS (`com.unity.vehicles`) Architecture & Full Scripting Decoupling**: Pure data container components, dynamic N-wheel discovery, and 100% neutral `EditorLayer`.
   - [x] **Phase 20.4: Editor Decoupling & Camera / Input Standardization**: Decoupled Game View & Eject Mode (`F2` key), `CarController.hpp` template, and `VehicleChaseCamera.hpp` dynamic script.
 - [x] **Phase 21: Decoupled Scene Renderer Architecture (`Engine/Scene`)**
-  - [x] Encapsulate full OpenGL rendering pipeline into `Axle::SceneRenderer`.
+  - [x] Encapsulate full OpenGL rendering pipeline into `Kite::SceneRenderer`.
   - [x] Multi-pass pipeline: Shadow depth pass, PBR lighting pass, atmospheric skybox pass, and tonemapping/gamma post-processing.
   - [x] Clean separation of concerns between `EditorLayer` and rendering backend.
-- [x] **Phase 22: Standalone Game Runtime Player (`AxleRuntime.exe`)**
-  - [x] Standalone Executable Target (`Runtime/`): completely detached from `Axle::UI` (zero ImGui overhead for maximum FPS).
-  - [x] Clean `RuntimeLayer` bootstrapping directly into `.axleproj` startup scenes.
+- [x] **Phase 22: Standalone Game Runtime Player (`KiteRuntime.exe`)**
+  - [x] Standalone Executable Target (`Runtime/`): completely detached from `Kite::UI` (zero ImGui overhead for maximum FPS).
+  - [x] Clean `RuntimeLayer` bootstrapping directly into `.kiteproj` startup scenes.
   - [x] Game Controls & Windowing Ergonomics: Fullscreen toggle (`Alt+Enter` / `F11`), pause menu (`Escape`), and smooth exit handling.
-- [x] **Phase 23: Asset Packaging & Cooking Pipeline (`.axlepak` & VFS)**
-  - [x] Binary Package Specification (`.axlepak`) with `AXPK` magic header, TOC, and CRC32 checksums.
+- [x] **Phase 23: Asset Packaging & Cooking Pipeline (`.kitepak` & VFS)**
+  - [x] Binary Package Specification (`.kitepak`) with `KTPK` magic header, TOC, and CRC32 checksums.
   - [x] In-Editor Asset Cooker & Project Exporter (`File -> Export Standalone Game...` and headless CLI `--export`).
-  - [x] Virtual File System (VFS) in `Axle::FileSystem`: Mount and stream directly from `Data.axlepak` in runtime distribution mode.
+  - [x] Virtual File System (VFS) in `Kite::FileSystem`: Mount and stream directly from `Data.kitepak` in runtime distribution mode.
 
 ---

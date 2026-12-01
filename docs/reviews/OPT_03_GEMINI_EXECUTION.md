@@ -12,10 +12,10 @@ Evolving execution log and verification record for the sequential implementation
 
 ### Implementation Summary
 1. **Extraction of Application & Bootstrap from Core into Platform Composition:**
-   - Moved `Application.hpp`, `ApplicationUI.hpp`, `Layer.hpp`, `LayerStack.hpp` from `Engine/Core/include/Axle/` to `Engine/Platform/include/Axle/`.
+   - Moved `Application.hpp`, `ApplicationUI.hpp`, `Layer.hpp`, `LayerStack.hpp` from `Engine/Core/include/Kite/` to `Engine/Platform/include/Kite/`.
    - Moved `Application.cpp`, `LayerStack.cpp` from `Engine/Core/src/` to `Engine/Platform/src/`.
    - Purged all upward includes (`Window.hpp`, `Input.hpp`, `RenderCommand.hpp`, `PhysicsEngine.hpp`, `<GLFW/glfw3.h>`) and link/include dependencies (`glfw`, `Engine/Platform/include`, `Engine/Renderer/include`, `Engine/Physics/include`) from `Engine/Core`.
-   - `AxleCore` is now purely Level 0 Foundation (`Log`, `FileSystem`, `UUID`, `JobSystem`, `Package`), linking only `spdlog` and `enkiTS`.
+   - `KiteCore` is now purely Level 0 Foundation (`Log`, `FileSystem`, `UUID`, `JobSystem`, `Package`), linking only `spdlog` and `enkiTS`.
 2. **Explicit Service Ownership on Application:**
    - Introduced `IApplicationService` interface with `OnInit()`, `OnUpdate(ts)`, `OnShutdown()`.
    - Added service registration on `Application`: `RegisterService()`, `UnregisterService()`, `GetService()`, `GetService<T>()`.
@@ -29,17 +29,17 @@ Evolving execution log and verification record for the sequential implementation
 5. **Architectural Allowance Retirement:**
    - Retired `ALLOW-001`, `ALLOW-002`, `ALLOW-003` from Core: verified `check_architecture.py --root . --closed-package AF-02` passes with zero violations.
 6. **Dedicated Foundation Unit Test Target:**
-   - Added `AxleFoundationUnitTests` covering pure headless Core (Log, UUID, FileSystem, JobSystem) and Application service registration/lifecycle/reverse-shutdown.
+   - Added `KiteFoundationUnitTests` covering pure headless Core (Log, UUID, FileSystem, JobSystem) and Application service registration/lifecycle/reverse-shutdown.
 
 ### Verification Evidence
-- `cmake --build build --config Debug --target AxleCore AxlePlatform AxleFoundationUnitTests AxleJobsECSTests AxleEditor AxleRuntime AxleTests`: exit 0.
-- `cmake --build build --config Release --target AxleCore AxlePlatform AxleFoundationUnitTests AxleJobsECSTests`: exit 0.
-- `build/Tests/Debug/AxleFoundationUnitTests.exe`: exit 0, PASS (100%).
-- `build/Tests/Release/AxleFoundationUnitTests.exe`: exit 0, PASS (100%).
+- `cmake --build build --config Debug --target KiteCore KitePlatform KiteFoundationUnitTests KiteJobsECSTests KiteEditor KiteRuntime KiteTests`: exit 0.
+- `cmake --build build --config Release --target KiteCore KitePlatform KiteFoundationUnitTests KiteJobsECSTests`: exit 0.
+- `build/Tests/Debug/KiteFoundationUnitTests.exe`: exit 0, PASS (100%).
+- `build/Tests/Release/KiteFoundationUnitTests.exe`: exit 0, PASS (100%).
 - `python scripts/check_architecture.py --root . --closed-package AF-02`: exit 0, PASS (342 files scanned, 17 CMake files, 0 violations).
 - `python scripts/test_baseline_tools.py`: exit 0, 18/18 tests passed.
-- `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/AxleJobsECSTests.exe`: exit 0 (14 PASS, 1 reproduced defect ECSJ-04 preserved, 3 verified probes, 0 unexpected failures).
-- `python scripts/run_jobs_ecs_harness.py build/Tests/Release/AxleJobsECSTests.exe`: exit 0 (14 PASS, 1 reproduced defect ECSJ-04 preserved, 3 verified probes, 0 unexpected failures).
+- `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/KiteJobsECSTests.exe`: exit 0 (14 PASS, 1 reproduced defect ECSJ-04 preserved, 3 verified probes, 0 unexpected failures).
+- `python scripts/run_jobs_ecs_harness.py build/Tests/Release/KiteJobsECSTests.exe`: exit 0 (14 PASS, 1 reproduced defect ECSJ-04 preserved, 3 verified probes, 0 unexpected failures).
 - `ctest --test-dir build -C Debug --output-on-failure`: 32/32 passed (100%).
 - `ctest --test-dir build -C Release --output-on-failure`: 32/32 passed (100%).
 - `git diff --check`: exit 0.
@@ -69,12 +69,12 @@ Evolving execution log and verification record for the sequential implementation
      - `ForEachEntity` deduplication and tombstone/null filtering with duplicate inputs.
 
 ### Verification Evidence
-- `cmake --build build --config Debug --target AxleJobsECSTests`: exit 0.
-- `cmake --build build --config Release --target AxleJobsECSTests`: exit 0.
-- `build/Tests/Debug/AxleJobsECSTests.exe ecsj-04-entt-tombstone`: exit 0, PASS (sequential=1 parallel=1 multiCount=666 dedupCount=66 invalidCallbacks=0).
-- `build/Tests/Release/AxleJobsECSTests.exe ecsj-04-entt-tombstone`: exit 0, PASS.
-- `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/AxleJobsECSTests.exe`: exit 0 (16 PASS, 0 defects, 3 verified probes, 0 unexpected failures).
-- `python scripts/run_jobs_ecs_harness.py build/Tests/Release/AxleJobsECSTests.exe`: exit 0 (16 PASS, 0 defects, 3 verified probes, 0 unexpected failures).
+- `cmake --build build --config Debug --target KiteJobsECSTests`: exit 0.
+- `cmake --build build --config Release --target KiteJobsECSTests`: exit 0.
+- `build/Tests/Debug/KiteJobsECSTests.exe ecsj-04-entt-tombstone`: exit 0, PASS (sequential=1 parallel=1 multiCount=666 dedupCount=66 invalidCallbacks=0).
+- `build/Tests/Release/KiteJobsECSTests.exe ecsj-04-entt-tombstone`: exit 0, PASS.
+- `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/KiteJobsECSTests.exe`: exit 0 (16 PASS, 0 defects, 3 verified probes, 0 unexpected failures).
+- `python scripts/run_jobs_ecs_harness.py build/Tests/Release/KiteJobsECSTests.exe`: exit 0 (16 PASS, 0 defects, 3 verified probes, 0 unexpected failures).
 - `ctest --test-dir build -C Debug --output-on-failure`: 32/32 tests passed (100%).
 - `ctest --test-dir build -C Release --output-on-failure`: 32/32 tests passed (100%).
 - `python scripts/check_architecture.py --root . --closed-package AF-02`: exit 0, PASS.
@@ -90,8 +90,8 @@ Evolving execution log and verification record for the sequential implementation
 - **Scope & Contract:** [ARCHITECTURE_FOUNDATION_MASTER_PLAN.md](../design/ARCHITECTURE_FOUNDATION_MASTER_PLAN.md)
 
 ### Implementation Summary
-1. **Scene Command Buffer (`Axle::SceneCommandBuffer`):**
-   - Introduced dedicated lifecycle-aware `SceneCommandBuffer` in `Engine/Scene/include/Axle/SceneCommandBuffer.hpp` and `Engine/Scene/src/SceneCommandBuffer.cpp`.
+1. **Scene Command Buffer (`Kite::SceneCommandBuffer`):**
+   - Introduced dedicated lifecycle-aware `SceneCommandBuffer` in `Engine/Scene/include/Kite/SceneCommandBuffer.hpp` and `Engine/Scene/src/SceneCommandBuffer.cpp`.
    - Supports thread-safe recording of `DestroyEntity`, `SetParent`, `CreateEntity`, `CreateEntityWithUUID`, `EmplaceOrReplace`, `Remove`, and `Custom` operations.
    - Enforces scene generation, entity generation, and conflict resolution rules during execution.
 2. **Conflict & Boundary Resolution:**
@@ -106,7 +106,7 @@ Evolving execution log and verification record for the sequential implementation
      - Cleans up `AudioSourceComponent`, `CharacterControllerComponent`, and `CharacterVFXComponent`.
    - Hardened `Entity::SetParent`: rejects cross-scene parenting, self-parenting, and cycle creation; safely copies old parent handle before pool modifications.
    - Added `Entity::Destroy()` convenience method delegating to `Scene::DestroyEntity()`.
-4. **Dedicated Test Fixture (`AxleSceneMutationUnitTests`):**
+4. **Dedicated Test Fixture (`KiteSceneMutationUnitTests`):**
    - Created `Tests/src/Test_SceneCommandAndMutationUnit.cpp` registered in `Tests/CMakeLists.txt` and CTest.
    - Verifies:
      - `TestParentChildRecursiveDestroy`: full subtree destruction without dangling references.
@@ -118,13 +118,13 @@ Evolving execution log and verification record for the sequential implementation
      - `TestCommandBufferMerge`: buffer move-merge and sequential execution.
 
 ### Verification Evidence
-- `cmake --build build --config Debug --target AxleSceneMutationUnitTests AxleFoundationUnitTests AxleJobsECSTests AxleEditor AxleRuntime`: exit 0.
-- `cmake --build build --config Release --target AxleSceneMutationUnitTests`: exit 0.
-- `build/Tests/Debug/AxleSceneMutationUnitTests.exe`: exit 0, ALL SCENE MUTATION UNIT TESTS PASSED.
-- `build/Tests/Release/AxleSceneMutationUnitTests.exe`: exit 0, ALL SCENE MUTATION UNIT TESTS PASSED.
+- `cmake --build build --config Debug --target KiteSceneMutationUnitTests KiteFoundationUnitTests KiteJobsECSTests KiteEditor KiteRuntime`: exit 0.
+- `cmake --build build --config Release --target KiteSceneMutationUnitTests`: exit 0.
+- `build/Tests/Debug/KiteSceneMutationUnitTests.exe`: exit 0, ALL SCENE MUTATION UNIT TESTS PASSED.
+- `build/Tests/Release/KiteSceneMutationUnitTests.exe`: exit 0, ALL SCENE MUTATION UNIT TESTS PASSED.
 - `ctest --test-dir build -C Debug --output-on-failure`: 33/33 tests passed (100%).
 - `ctest --test-dir build -C Release --output-on-failure`: 33/33 tests passed (100%).
-- `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/AxleJobsECSTests.exe`: exit 0 (16 PASS, 0 defects, 3 verified probes, 0 unexpected failures).
+- `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/KiteJobsECSTests.exe`: exit 0 (16 PASS, 0 defects, 3 verified probes, 0 unexpected failures).
 - `python scripts/check_architecture.py --root . --closed-package AF-02`: exit 0, PASS (344 files, 17 CMake files, 0 violations).
 - `python scripts/test_baseline_tools.py`: exit 0, 18/18 tests passed.
 - `git diff --check`: exit 0.
@@ -152,7 +152,7 @@ Evolving execution log and verification record for the sequential implementation
    - `RHISceneRenderer::RenderScene` and `RHIObjectPicker::RenderPickingPass` ensure world transforms are evaluated (`if (scene) scene->UpdateWorldTransforms();`) prior to geometry extraction or draw call dispatch.
    - `Scene::OnUpdateRuntime` now evaluates `UpdateWorldTransformsParallel(64)` during frame simulation before audio listener/3D spatial audio synchronization, aligning with `OnUpdateEditor`.
    - `EntityInspector` and `EditorLayer` gizmo manipulation explicitly trigger `RecomputeWorldTransform()`.
-4. **Comprehensive Unit Tests (`AxleSceneMutationUnitTests`):**
+4. **Comprehensive Unit Tests (`KiteSceneMutationUnitTests`):**
    - Added 5 dedicated EJ-10 tests:
      - `TestTransformEvaluationSerialVsParallel`: 120 entities across 20 multi-level hierarchy trees; verified serial fallback and parallel evaluation yield identical `WorldMatrix` results.
      - `TestTransformScaleInheritance`: verified rigid parent transform when `InheritScale == false` vs full scale propagation when `InheritScale == true`.
@@ -161,14 +161,14 @@ Evolving execution log and verification record for the sequential implementation
      - `TestTransformReadOnlyQueryConcurrency`: 8 reader threads executing 50,000 concurrent `GetWorldTransform` queries on hierarchy nodes without data races or corruption.
 
 ### Verification Evidence
-- `cmake --build build --config Debug --target AxleSceneMutationUnitTests AxleFoundationUnitTests AxleJobsECSTests AxleEditor AxleRuntime AxleTests`: exit 0.
-- `cmake --build build --config Release --target AxleSceneMutationUnitTests`: exit 0.
-- `build/Tests/Debug/AxleSceneMutationUnitTests.exe`: exit 0, ALL 12 SCENE MUTATION & TRANSFORM UNIT TESTS PASSED.
-- `build/Tests/Release/AxleSceneMutationUnitTests.exe`: exit 0, ALL 12 SCENE MUTATION & TRANSFORM UNIT TESTS PASSED.
-- `build/Tests/Debug/AxleTests.exe`: exit 0, ALL REQUESTED TESTS PASSED (100%, all 68 steps passed).
+- `cmake --build build --config Debug --target KiteSceneMutationUnitTests KiteFoundationUnitTests KiteJobsECSTests KiteEditor KiteRuntime KiteTests`: exit 0.
+- `cmake --build build --config Release --target KiteSceneMutationUnitTests`: exit 0.
+- `build/Tests/Debug/KiteSceneMutationUnitTests.exe`: exit 0, ALL 12 SCENE MUTATION & TRANSFORM UNIT TESTS PASSED.
+- `build/Tests/Release/KiteSceneMutationUnitTests.exe`: exit 0, ALL 12 SCENE MUTATION & TRANSFORM UNIT TESTS PASSED.
+- `build/Tests/Debug/KiteTests.exe`: exit 0, ALL REQUESTED TESTS PASSED (100%, all 68 steps passed).
 - `ctest --test-dir build -C Debug --output-on-failure`: 33/33 tests passed (100%).
 - `ctest --test-dir build -C Release --output-on-failure`: 33/33 tests passed (100%).
-- `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/AxleJobsECSTests.exe`: exit 0 (16 PASS, 0 defects, 3 verified probes, 0 unexpected failures).
+- `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/KiteJobsECSTests.exe`: exit 0 (16 PASS, 0 defects, 3 verified probes, 0 unexpected failures).
 - `python scripts/check_architecture.py --root . --closed-package AF-02`: exit 0, PASS (344 files, 17 CMake files, 0 violations).
 - `python scripts/test_baseline_tools.py`: exit 0, 18/18 tests passed.
 - `git diff --check`: exit 0.
@@ -182,12 +182,12 @@ Evolving execution log and verification record for the sequential implementation
 - **Scope & Contract:** [ARCHITECTURE_FOUNDATION_MASTER_PLAN.md](../design/ARCHITECTURE_FOUNDATION_MASTER_PLAN.md)
 
 ### Implementation Summary
-1. **Generic SceneData Ownership (`Engine/Scene/include/Axle/SceneData.hpp`, `src/SceneData.cpp`):**
+1. **Generic SceneData Ownership (`Engine/Scene/include/Kite/SceneData.hpp`, `src/SceneData.cpp`):**
    - Extracted headless `SceneData` owning `entt::registry m_Registry`, `u32 m_SceneGeneration`, monotonic `uint64_t m_TransformRevision`, and `SceneCommandBuffer`.
    - Manages headless entity lifecycle (`CreateEntity`, `CreateEntityWithUUID`, `DestroyEntity`, `DuplicateEntity`, `Clear`, `GetEntityByUUID`).
    - Owns hierarchy traversal and world transform evaluation (`GetWorldTransform`, `RecomputeWorldTransform`, `UpdateWorldTransforms`, `UpdateWorldTransformsParallel`).
    - Deep copying (`SceneData::Copy`): clones all entities, duplicates components via extensible component codecs, and remaps hierarchy relationships without requiring GPU, physics, or script context.
-2. **Component Codec Registry (`Engine/Scene/include/Axle/ComponentCodec.hpp`, `src/ComponentCodec.cpp`):**
+2. **Component Codec Registry (`Engine/Scene/include/Kite/ComponentCodec.hpp`, `src/ComponentCodec.cpp`):**
    - Introduced `IComponentCodec` and `ComponentCodecRegistry` singleton.
    - Built-in codecs for 20+ components (`Transform`, `MeshInstance3D`, `Material`, `DirectionalLight`, `PointLight`, `SpotLight`, `Camera`, `Skybox`, `Assembly`, `CollisionShape3D`, `RigidBody3D`, `NativeScript`, `AudioListener`, `AudioSource`, `SkeletalMesh`, `Animator`, `CharacterController`, `ParticleEmitter`, `CharacterVFX`, `UICanvas`, `PassiveExtensionComponent`).
    - Provides an extensible registration seam for plugin components to register copy/remap codecs cleanly.
@@ -203,20 +203,20 @@ Evolving execution log and verification record for the sequential implementation
    - `SceneRenderBridge`: geometry pass with lights/shadows, shadow pass, skeletal mesh pass, and particle rendering (OpenGL & RHI).
 5. **EnTT Decoupled from Low-Level RHI:**
    - Moved `RHIECSStreamer` from `Engine/RHI/` to `Engine/Renderer/`.
-   - Purged EnTT dependency and includes from `AxleRHI`.
-6. **Dedicated Test Fixture (`AxleSceneDataUnitTests`):**
+   - Purged EnTT dependency and includes from `KiteRHI`.
+6. **Dedicated Test Fixture (`KiteSceneDataUnitTests`):**
    - Added `Tests/src/Test_SceneDataUnit.cpp` registered in CTest as `SceneDataUnitTests`.
    - 6 test cases verifying entity lifecycle, hierarchy cycle rejection & unparenting, transform evaluation & revision progression, component codecs & deep copying, passive extension storage roundtrip through serialization & copying, and `Scene` facade parity.
 
 ### Verification Evidence
-- `cmake --build build --config Debug --target AxleSceneDataUnitTests AxleFoundationUnitTests AxleJobsECSTests AxleEditor AxleRuntime AxleTests`: exit 0.
-- `cmake --build build --config Release --target AxleSceneDataUnitTests`: exit 0.
-- `build/Tests/Debug/AxleSceneDataUnitTests.exe`: exit 0, ALL 6 SCENE DATA UNIT TESTS PASSED (100%).
-- `build/Tests/Release/AxleSceneDataUnitTests.exe`: exit 0, ALL 6 SCENE DATA UNIT TESTS PASSED (100%).
-- `build/Tests/Debug/AxleTests.exe`: exit 0, ALL REQUESTED TESTS PASSED (100%, all 68 steps passed).
+- `cmake --build build --config Debug --target KiteSceneDataUnitTests KiteFoundationUnitTests KiteJobsECSTests KiteEditor KiteRuntime KiteTests`: exit 0.
+- `cmake --build build --config Release --target KiteSceneDataUnitTests`: exit 0.
+- `build/Tests/Debug/KiteSceneDataUnitTests.exe`: exit 0, ALL 6 SCENE DATA UNIT TESTS PASSED (100%).
+- `build/Tests/Release/KiteSceneDataUnitTests.exe`: exit 0, ALL 6 SCENE DATA UNIT TESTS PASSED (100%).
+- `build/Tests/Debug/KiteTests.exe`: exit 0, ALL REQUESTED TESTS PASSED (100%, all 68 steps passed).
 - `ctest --test-dir build -C Debug --output-on-failure`: 34/34 tests passed (100%).
 - `ctest --test-dir build -C Release --output-on-failure`: 34/34 tests passed (100%).
-- `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/AxleJobsECSTests.exe`: exit 0 (16 PASS, 0 defects, 3 verified probes, 0 unexpected failures).
+- `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/KiteJobsECSTests.exe`: exit 0 (16 PASS, 0 defects, 3 verified probes, 0 unexpected failures).
 - `python scripts/check_architecture.py --root . --closed-package AF-02`: exit 0, PASS (360 files, 17 CMake files, 0 violations).
 - `python scripts/test_baseline_tools.py`: exit 0, 18/18 tests passed.
 - `git diff --check`: exit 0.
@@ -230,27 +230,27 @@ Evolving execution log and verification record for the sequential implementation
 - **Scope & Contract:** [ARCHITECTURE_FOUNDATION_MASTER_PLAN.md](../design/ARCHITECTURE_FOUNDATION_MASTER_PLAN.md)
 
 ### Implementation Summary
-1. **Extraction of GPU Material & Texture Caching into Renderer (`Engine/Renderer/include/Axle/MaterialCache.hpp`, `src/MaterialCache.cpp`):**
-   - Introduced `MaterialCache` in `AxleRenderer` owning `Texture2D`, `Material`, and `RHI::RHIMaterial` caching, normalized path keys, embedded native UUID lookup via `FileSystem::ReadFileIdentity`, in-place live reloading (`ReloadMaterial`), and texture attachment.
+1. **Extraction of GPU Material & Texture Caching into Renderer (`Engine/Renderer/include/Kite/MaterialCache.hpp`, `src/MaterialCache.cpp`):**
+   - Introduced `MaterialCache` in `KiteRenderer` owning `Texture2D`, `Material`, and `RHI::RHIMaterial` caching, normalized path keys, embedded native UUID lookup via `FileSystem::ReadFileIdentity`, in-place live reloading (`ReloadMaterial`), and texture attachment.
    - Introduced dependency inversion hooks (`UUIDPathResolver` and `PathUUIDResolver`) on `MaterialCache` so that `MaterialCache` can query asset paths and validate handles against `AssetManager` without introducing upward dependencies from `Renderer` to `Asset`.
-2. **Purged GPU Dependencies from Asset Module (`Engine/Asset/include/Axle/AssetManager.hpp`, `src/AssetManager.cpp`, `AssetSerializer.hpp`, `AssetSerializer.cpp`):**
+2. **Purged GPU Dependencies from Asset Module (`Engine/Asset/include/Kite/AssetManager.hpp`, `src/AssetManager.cpp`, `AssetSerializer.hpp`, `AssetSerializer.cpp`):**
    - Removed `Texture2D.hpp`, `Material.hpp`, `RHIMaterial.hpp`, and GPU cache maps from `AssetManager`. `AssetManager` is now 100% pure CPU Asset Registry and Identity index.
    - Removed `VertexArray.hpp`, `Buffer.hpp`, and `RHI/RHIDevice.hpp` from `AssetSerializer`.
-   - `AxleLoadedMesh` now encapsulates pure CPU mesh data (`AxleMeshSource SourceData; bool LoadedFromCache; bool Success;`), loading and caching `.axle` and `.axlebin` files without touching GPU vertex arrays.
-   - Removed `Axle::Renderer` and `Axle::RHI` links from `Engine/Asset/CMakeLists.txt`. `AxleAsset` links purely `Axle::Core`.
-3. **Decoupled PhysicsMaterial from AssetDSL (`Engine/Physics/include/Axle/PhysicsMaterial.hpp`, `CMakeLists.txt`):**
-   - Removed `#include <Axle/AssetDSL.hpp>`.
-   - Implemented self-contained string parser in `PhysicsMaterial::Deserialize` supporting declarative `.axleasset` format and legacy YAML format without any dependency on `AssetDSL` or `Asset`.
-   - Removed `Axle::Asset` link from `Engine/Physics/CMakeLists.txt`.
-4. **Decoupled VAO Instantiation in Scene (`Engine/Scene/include/Axle/SceneRenderBridge.hpp`, `src/SceneRenderBridge.cpp`):**
-   - Introduced `CreateVertexArrayFromMeshSource(const AxleMeshSource& source)` in `SceneRenderBridge`, bridging CPU mesh sources to OpenGL `VertexArray` inside `AxleScene`.
+   - `KiteLoadedMesh` now encapsulates pure CPU mesh data (`KiteMeshSource SourceData; bool LoadedFromCache; bool Success;`), loading and caching `.kite` and `.kitebin` files without touching GPU vertex arrays.
+   - Removed `Kite::Renderer` and `Kite::RHI` links from `Engine/Asset/CMakeLists.txt`. `KiteAsset` links purely `Kite::Core`.
+3. **Decoupled PhysicsMaterial from AssetDSL (`Engine/Physics/include/Kite/PhysicsMaterial.hpp`, `CMakeLists.txt`):**
+   - Removed `#include <Kite/AssetDSL.hpp>`.
+   - Implemented self-contained string parser in `PhysicsMaterial::Deserialize` supporting declarative `.kiteasset` format and legacy YAML format without any dependency on `AssetDSL` or `Asset`.
+   - Removed `Kite::Asset` link from `Engine/Physics/CMakeLists.txt`.
+4. **Decoupled VAO Instantiation in Scene (`Engine/Scene/include/Kite/SceneRenderBridge.hpp`, `src/SceneRenderBridge.cpp`):**
+   - Introduced `CreateVertexArrayFromMeshSource(const KiteMeshSource& source)` in `SceneRenderBridge`, bridging CPU mesh sources to OpenGL `VertexArray` inside `KiteScene`.
    - Updated all VAO instantiation sites across Editor and UI panels (`AssemblySerializer.cpp`, `SceneSerializer.cpp`, `EditorLayer.cpp`, `AssemblyEditorPanel.cpp`, `AssetPreviewPanel.cpp`, `AssetThumbnailManager.cpp`, `EntityInspector.cpp`, `SceneHierarchyPanel.cpp`).
 5. **Architectural Allowance Retirement:**
    - Retired `ALLOW-004` (Asset -> Renderer).
    - Retired `ALLOW-005` (Asset -> RHI).
    - Retired `ALLOW-008` (Physics -> Asset).
    - Verified `check_architecture.py --root . --closed-package AF-04` passes with zero violations across all 362 scanned files.
-6. **Dedicated Headless Asset Unit Test Target (`AxleAssetFormatUnitTests`):**
+6. **Dedicated Headless Asset Unit Test Target (`KiteAssetFormatUnitTests`):**
    - Added `Tests/src/Test_AssetUnit.cpp` registered in CTest as `AssetFormatUnitTests`.
    - 5 comprehensive headless test cases verifying:
      - Pure headless `AssetManager` registry and identity mapping.
@@ -260,15 +260,15 @@ Evolving execution log and verification record for the sequential implementation
      - `MaterialCache` deduplication, path resolution, and in-place reload.
 
 ### Verification Evidence
-- `cmake --build build --config Debug --target AxleAssetFormatUnitTests AxleAssetUnitTests AxleSceneDataUnitTests AxleTests AxleEditor AxleRuntime`: exit 0.
-- `cmake --build build --config Release --target AxleAssetFormatUnitTests AxleAssetUnitTests AxleSceneDataUnitTests AxleTests AxleEditor AxleRuntime`: exit 0.
-- `build/Tests/Debug/AxleAssetFormatUnitTests.exe`: exit 0, ALL ASSET UNIT TESTS PASSED (100%).
-- `build/Tests/Release/AxleAssetFormatUnitTests.exe`: exit 0, ALL ASSET UNIT TESTS PASSED (100%).
-- `build/Tests/Debug/AxleAssetUnitTests.exe`: exit 0, PASS 14/14 asset suites (100%).
-- `build/Tests/Debug/AxleTests.exe`: exit 0, ALL REQUESTED TESTS PASSED (100%, all 68 steps passed).
+- `cmake --build build --config Debug --target KiteAssetFormatUnitTests KiteAssetUnitTests KiteSceneDataUnitTests KiteTests KiteEditor KiteRuntime`: exit 0.
+- `cmake --build build --config Release --target KiteAssetFormatUnitTests KiteAssetUnitTests KiteSceneDataUnitTests KiteTests KiteEditor KiteRuntime`: exit 0.
+- `build/Tests/Debug/KiteAssetFormatUnitTests.exe`: exit 0, ALL ASSET UNIT TESTS PASSED (100%).
+- `build/Tests/Release/KiteAssetFormatUnitTests.exe`: exit 0, ALL ASSET UNIT TESTS PASSED (100%).
+- `build/Tests/Debug/KiteAssetUnitTests.exe`: exit 0, PASS 14/14 asset suites (100%).
+- `build/Tests/Debug/KiteTests.exe`: exit 0, ALL REQUESTED TESTS PASSED (100%, all 68 steps passed).
 - `ctest --test-dir build -C Debug --output-on-failure`: 35/35 tests passed (100%).
 - `ctest --test-dir build -C Release --output-on-failure`: 35/35 tests passed (100%).
-- `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/AxleJobsECSTests.exe`: exit 0 (16 PASS, 0 defects, 3 verified probes, 0 unexpected failures).
+- `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/KiteJobsECSTests.exe`: exit 0 (16 PASS, 0 defects, 3 verified probes, 0 unexpected failures).
 - `python scripts/check_architecture.py --root . --closed-package AF-04`: exit 0, PASS (362 files scanned, 17 CMake files, 0 violations).
 - `python scripts/test_baseline_tools.py`: exit 0, 18/18 tests passed.
 - `git diff --check`: exit 0.
@@ -282,26 +282,26 @@ Evolving execution log and verification record for the sequential implementation
 - **Scope & Contract:** [ARCHITECTURE_FOUNDATION_MASTER_PLAN.md](../design/ARCHITECTURE_FOUNDATION_MASTER_PLAN.md) / [ENTT_ENKITS_REFACTOR_PLAN.md](../design/ENTT_ENKITS_REFACTOR_PLAN.md)
 
 ### Implementation Summary
-1. **Discrete Simulation Phase Architecture (`Engine/Scene/include/Axle/ScenePhase.hpp`):**
+1. **Discrete Simulation Phase Architecture (`Engine/Scene/include/Kite/ScenePhase.hpp`):**
    - Formalized canonical simulation phases: `FrameScripts`, `FixedControls`, `Physics`, `PostStepSync`, `AnimationVFX`, and `LatePresentation`.
    - Added phase telemetry trace (`EnablePhaseTracing`, `ClearPhaseTrace`, `GetPhaseTrace`, `RecordPhase`) for sequence verification and regression profiling.
    - Decomposed monolithic `Scene::OnUpdateRuntime` into discrete phase invokers: `ExecuteFrameScriptPhase`, `ExecuteFixedControlsPhase`, `ExecutePhysicsPhase`, `ExecutePostStepSyncPhase`, `ExecuteAnimationVFXPhase`, and `ExecuteLatePresentationPhase`.
    - Added `ExecuteFixedTick(fixedDt, physicsScene)` and `StepSimulation(dt, physicsScene)` executing full end-to-end discrete phases with command buffer flushing at phase boundaries.
-2. **Extended Script Lifecycle Callbacks (`Engine/Scene/include/Axle/ScriptableEntity.hpp`, `SceneScriptBridge.hpp`, `SceneScriptBridge.cpp`):**
+2. **Extended Script Lifecycle Callbacks (`Engine/Scene/include/Kite/ScriptableEntity.hpp`, `SceneScriptBridge.hpp`, `SceneScriptBridge.cpp`):**
    - Added `virtual void OnFixedUpdate(Timestep ts) {}` for fixed simulation ticks, vehicle/character input polling, and rigid body impulses before physics integration.
    - Added `virtual void OnLateUpdate(Timestep ts) {}` for post-physics camera follow, HUD telemetry, and presentation updates after physics transforms have synchronized.
    - Preserved `virtual void OnUpdate(Timestep ts) {}` for frame-rate variable updates.
    - Updated `SceneScriptBridge` to provide distinct iteration passes: `OnUpdate`, `OnFixedUpdate`, and `OnLateUpdate`.
-3. **Script Module ABI Handshake & Versioning (`Engine/Scene/include/Axle/ScriptModule.hpp`, `Editor/src/Scripts/ScriptsModule.cpp`, `Engine/Scene/src/ScriptHotReloadManager.cpp`):**
-   - Defined `constexpr uint32_t AXLE_SCRIPT_ABI_VERSION = 2;`.
-   - Exported `AXLE_SCRIPT_API uint32_t Axle_GetScriptABIVersion()` from `ScriptsModule.cpp`.
-   - Enforced ABI handshake in `ScriptHotReloadManager::Reload`: candidate script DLLs missing `Axle_GetScriptABIVersion` or exporting mismatched ABI versions are gracefully rejected before touching active vtables or unmapping active DLLs.
-4. **Decoupled Character and Animation/VFX Bridges (`Engine/Scene/include/Axle/SceneCharacterBridge.hpp`, `SceneCharacterBridge.cpp`):**
+3. **Script Module ABI Handshake & Versioning (`Engine/Scene/include/Kite/ScriptModule.hpp`, `Editor/src/Scripts/ScriptsModule.cpp`, `Engine/Scene/src/ScriptHotReloadManager.cpp`):**
+   - Defined `constexpr uint32_t KITE_SCRIPT_ABI_VERSION = 2;`.
+   - Exported `KITE_SCRIPT_API uint32_t Kite_GetScriptABIVersion()` from `ScriptsModule.cpp`.
+   - Enforced ABI handshake in `ScriptHotReloadManager::Reload`: candidate script DLLs missing `Kite_GetScriptABIVersion` or exporting mismatched ABI versions are gracefully rejected before touching active vtables or unmapping active DLLs.
+4. **Decoupled Character and Animation/VFX Bridges (`Engine/Scene/include/Kite/SceneCharacterBridge.hpp`, `SceneCharacterBridge.cpp`):**
    - Decomposed character update into discrete phases: `OnFixedUpdate` (kinematic controller physics updates), `OnPostStepSync` (post-physics state synchronization to `AnimatorComponent` for speed, vertical velocity, grounded state, and `CharacterVFXComponent`), and `UpdateAnimationAndVFX` (updating standalone animators and particle emitters).
 5. **Script Fixture Migration (`Tests/Fixtures/Assets/scripts/`):**
    - Migrated `ThirdPersonController.hpp` and `CarController.hpp` to implement `OnFixedUpdate` for responsive same-tick physics input.
    - Migrated `ThirdPersonCamera.hpp`, `VehicleChaseCamera.hpp`, and `RacingHUD.hpp` to implement `OnLateUpdate` for zero-jitter camera tracking after physics transform synchronization.
-6. **Dedicated Test Fixture (`AxleSharedRuntimePhasesUnitTests`):**
+6. **Dedicated Test Fixture (`KiteSharedRuntimePhasesUnitTests`):**
    - Added `Tests/src/Test_SharedRuntimePhasesUnit.cpp` registered in CTest as `SharedRuntimePhasesUnitTests`.
    - 5 comprehensive headless test cases:
      - `TestPhaseTraceOrder`: validates exact execution order across `ExecuteFixedTick` and full simulation frames.
@@ -311,14 +311,14 @@ Evolving execution log and verification record for the sequential implementation
      - `TestCharacterBridgePhaseIsolation`: validates kinematic character movement in fixed tick and animator telemetry sync post-step.
 
 ### Verification Evidence
-- `cmake --build build --config Debug --target AxleSharedRuntimePhasesUnitTests AxleAssetFormatUnitTests AxleAssetUnitTests AxleSceneDataUnitTests AxleTests AxleEditor AxleRuntime`: exit 0.
-- `cmake --build build --config Release --target AxleSharedRuntimePhasesUnitTests AxleAssetFormatUnitTests AxleAssetUnitTests AxleSceneDataUnitTests AxleTests AxleEditor AxleRuntime`: exit 0.
-- `build/Tests/Debug/AxleSharedRuntimePhasesUnitTests.exe`: exit 0, ALL RUNTIME PHASE TESTS PASSED (100%).
-- `build/Tests/Release/AxleSharedRuntimePhasesUnitTests.exe`: exit 0, ALL RUNTIME PHASE TESTS PASSED (100%).
-- `build/Tests/Debug/AxleTests.exe`: exit 0, ALL REQUESTED TESTS PASSED (100%, all 68 steps passed).
+- `cmake --build build --config Debug --target KiteSharedRuntimePhasesUnitTests KiteAssetFormatUnitTests KiteAssetUnitTests KiteSceneDataUnitTests KiteTests KiteEditor KiteRuntime`: exit 0.
+- `cmake --build build --config Release --target KiteSharedRuntimePhasesUnitTests KiteAssetFormatUnitTests KiteAssetUnitTests KiteSceneDataUnitTests KiteTests KiteEditor KiteRuntime`: exit 0.
+- `build/Tests/Debug/KiteSharedRuntimePhasesUnitTests.exe`: exit 0, ALL RUNTIME PHASE TESTS PASSED (100%).
+- `build/Tests/Release/KiteSharedRuntimePhasesUnitTests.exe`: exit 0, ALL RUNTIME PHASE TESTS PASSED (100%).
+- `build/Tests/Debug/KiteTests.exe`: exit 0, ALL REQUESTED TESTS PASSED (100%, all 68 steps passed).
 - `ctest --test-dir build -C Debug --output-on-failure`: 36/36 tests passed (100%).
 - `ctest --test-dir build -C Release --output-on-failure`: 36/36 tests passed (100%).
-- `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/AxleJobsECSTests.exe`: exit 0 (16 PASS, 0 defects, 3 verified probes, 0 unexpected failures).
+- `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/KiteJobsECSTests.exe`: exit 0 (16 PASS, 0 defects, 3 verified probes, 0 unexpected failures).
 - `python scripts/check_architecture.py --root . --closed-package AF-04`: exit 0, PASS (363 files scanned, 17 CMake files, 0 violations).
 - `python scripts/test_baseline_tools.py`: exit 0, 18/18 tests passed.
 - `git diff --check`: exit 0.
@@ -332,7 +332,7 @@ Evolving execution log and verification record for the sequential implementation
 - **Scope & Contract:** [ARCHITECTURE_FOUNDATION_MASTER_PLAN.md](../design/ARCHITECTURE_FOUNDATION_MASTER_PLAN.md) / [ENTT_ENKITS_REFACTOR_PLAN.md](../design/ENTT_ENKITS_REFACTOR_PLAN.md)
 
 ### Implementation Summary
-1. **Simulation Clock & Fixed Accumulator (`Engine/Scene/include/Axle/SimulationClock.hpp`, `src/SimulationClock.cpp`):**
+1. **Simulation Clock & Fixed Accumulator (`Engine/Scene/include/Kite/SimulationClock.hpp`, `src/SimulationClock.cpp`):**
    - Implemented `SimulationClock` managing double-precision accumulator `m_Accumulator`, configurable fixed timestep (default 1/60s), configurable speed factor (0.0x, 0.5x, 1.0x, 2.0x, 4.0x), and spiral-of-death overload protection.
    - Enforced delta time validation: non-finite (NaN, inf) and negative delta times are rejected and counted via `InvalidDtDrops`.
    - Enforced overload cap: accumulator exceeding `m_MaxAccumulator` (default 0.2s = 12 ticks at 60Hz) is clamped (or dropped based on `ClockOverloadPolicy`), incrementing `OverloadDrops`.
@@ -340,15 +340,15 @@ Evolving execution log and verification record for the sequential implementation
    - Pause/Resume semantics: pausing clears the accumulator to prevent catch-up bursts on resume.
    - Paused single-step: `RequestSingleStep()` produces exactly 1 fixed tick on the next frame while maintaining paused state.
    - Independent instantiability: supports private preview clocks (e.g. for VFX and asset previews) that run independently without touching the main simulation clock.
-2. **Simulation Input Adapter (`Engine/Scene/include/Axle/SimulationInput.hpp`, `src/SimulationInput.cpp`):**
+2. **Simulation Input Adapter (`Engine/Scene/include/Kite/SimulationInput.hpp`, `src/SimulationInput.cpp`):**
    - Implemented `SimulationInputAdapter` and `SimulationInputSnapshot` capturing continuous key/mouse states and discrete single-tick edge triggers (`KeysJustPressed`, `KeysJustReleased`, `MouseButtonsJustPressed`, `MouseButtonsJustReleased`).
    - Consistent multi-tick consumption (SIM-05): edge triggers latched during 0-tick frames are preserved; in multi-tick frames (e.g. 30 Hz running 2 ticks), edge triggers are consumed exclusively on tick 0, while subsequent catch-up ticks observe held state without replaying edges.
    - Paused UI isolation (SIM-05): `Flush()` clears all pending game input buffers on pause/resume, ensuring paused UI events never bleed into gameplay.
-   - Non-intrusive `InputContext` bridging: activates a scoped tick context during fixed updates so that scripts calling `Axle::Input::IsKeyPressed` or `Axle::Input::IsMouseButtonPressed` read transparently from the tick snapshot.
-3. **Unified Simulation Driver (`Engine/Scene/include/Axle/SimulationDriver.hpp`, `src/SimulationDriver.cpp`):**
+   - Non-intrusive `InputContext` bridging: activates a scoped tick context during fixed updates so that scripts calling `Kite::Input::IsKeyPressed` or `Kite::Input::IsMouseButtonPressed` read transparently from the tick snapshot.
+3. **Unified Simulation Driver (`Engine/Scene/include/Kite/SimulationDriver.hpp`, `src/SimulationDriver.cpp`):**
    - Implemented `SimulationDriver` combining `SimulationClock`, `SimulationInputAdapter`, and phase execution into one cohesive driver for both Editor and Runtime.
    - `AdvanceFrame(rawDt, scene, physicsScene)` orchestrates: input polling, paused check & flush, clock advance, frame script execution (rawDt), per-tick input context activation & `ExecuteFixedTick` (fixedDt), and late presentation phase (rawDt).
-4. **Dedicated Test Fixture (`AxleSimulationClockUnitTests`):**
+4. **Dedicated Test Fixture (`KiteSimulationClockUnitTests`):**
    - Added `Tests/src/Test_SimulationClockAndInputUnit.cpp` registered in CTest as `SimulationClockUnitTests`.
    - 9 comprehensive headless unit tests covering:
      - `TestClockDtValidation`: rejects negative, NaN, and inf delta times; counts `InvalidDtDrops`.
@@ -362,14 +362,14 @@ Evolving execution log and verification record for the sequential implementation
      - `TestSimulationDriverEndToEnd`: validates headless scene simulation, physics falling under gravity, and telemetry tracking through `SimulationDriver::AdvanceFrame`.
 
 ### Verification Evidence
-- `cmake --build build --config Debug --target AxleSimulationClockUnitTests AxleSharedRuntimePhasesUnitTests AxleAssetFormatUnitTests AxleAssetUnitTests AxleSceneDataUnitTests AxleTests AxleEditor AxleRuntime`: exit 0.
-- `cmake --build build --config Release --target AxleSimulationClockUnitTests AxleSharedRuntimePhasesUnitTests AxleAssetFormatUnitTests AxleAssetUnitTests AxleSceneDataUnitTests AxleTests AxleEditor AxleRuntime`: exit 0.
-- `build/Tests/Debug/AxleSimulationClockUnitTests.exe`: exit 0, ALL 9 CLOCK & INPUT TESTS PASSED (100%).
-- `build/Tests/Release/AxleSimulationClockUnitTests.exe`: exit 0, ALL 9 CLOCK & INPUT TESTS PASSED (100%).
-- `build/Tests/Debug/AxleTests.exe`: exit 0, ALL REQUESTED TESTS PASSED (100%, all 68 steps passed).
+- `cmake --build build --config Debug --target KiteSimulationClockUnitTests KiteSharedRuntimePhasesUnitTests KiteAssetFormatUnitTests KiteAssetUnitTests KiteSceneDataUnitTests KiteTests KiteEditor KiteRuntime`: exit 0.
+- `cmake --build build --config Release --target KiteSimulationClockUnitTests KiteSharedRuntimePhasesUnitTests KiteAssetFormatUnitTests KiteAssetUnitTests KiteSceneDataUnitTests KiteTests KiteEditor KiteRuntime`: exit 0.
+- `build/Tests/Debug/KiteSimulationClockUnitTests.exe`: exit 0, ALL 9 CLOCK & INPUT TESTS PASSED (100%).
+- `build/Tests/Release/KiteSimulationClockUnitTests.exe`: exit 0, ALL 9 CLOCK & INPUT TESTS PASSED (100%).
+- `build/Tests/Debug/KiteTests.exe`: exit 0, ALL REQUESTED TESTS PASSED (100%, all 68 steps passed).
 - `ctest --test-dir build -C Debug --output-on-failure`: 37/37 tests passed (100%).
 - `ctest --test-dir build -C Release --output-on-failure`: 37/37 tests passed (100%).
-- `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/AxleJobsECSTests.exe`: exit 0 (16 PASS, 0 defects, 3 verified probes, 0 unexpected failures).
+- `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/KiteJobsECSTests.exe`: exit 0 (16 PASS, 0 defects, 3 verified probes, 0 unexpected failures).
 - `python scripts/check_architecture.py --root . --closed-package AF-04`: exit 0, PASS (369 files scanned, 17 CMake files, 0 violations).
 - `python scripts/test_baseline_tools.py`: exit 0, 18/18 tests passed.
 - `git diff --check`: exit 0.
@@ -384,7 +384,7 @@ Evolving execution log and verification record for the sequential implementation
 
 ### Implementation Summary
 1. **Editor Simulation Driver Integration (`Editor/src/EditorLayer.hpp`, `Editor/src/EditorLayer.cpp`):**
-   - Added `Axle::SimulationDriver m_SimulationDriver;` member with const and non-const `GetSimulationDriver()` accessors.
+   - Added `Kite::SimulationDriver m_SimulationDriver;` member with const and non-const `GetSimulationDriver()` accessors.
    - Wired `OnScenePlay`: resets driver, sets configured `m_SimulationSpeed`, and resumes driver.
    - Wired `OnScenePause`: pauses driver, clears accumulator, and enables free-fly viewport inspection.
    - Wired `OnSceneStop`: resets simulation driver and tears down runtime physics state.
@@ -393,7 +393,7 @@ Evolving execution log and verification record for the sequential implementation
    - Cut over `EditorLayer::OnUpdate(ts)`: replaced separate `m_Scene->OnUpdateRuntime(ts)` and separate standalone `m_PhysicsScene->Step(simTs)` with `m_SimulationDriver.AdvanceFrame(ts.GetSeconds(), *m_Scene, m_PhysicsScene.get())`.
    - Single-step requests (`m_StepSingleFrame = true`) now trigger `m_SimulationDriver.RequestSingleStep()`, advancing exactly 1 fixed tick through all phases without standalone physics bypass.
    - Completely eliminated the previous disparity where Pause single-step stepped physics without running scripts or animation/VFX updates.
-3. **Dedicated Test Fixture (`AxleEditorCutoverUnitTests`):**
+3. **Dedicated Test Fixture (`KiteEditorCutoverUnitTests`):**
    - Added `Tests/src/Test_EditorCutoverUnit.cpp` registered in CTest as `EditorCutoverUnitTests`.
    - 4 comprehensive headless unit tests covering:
      - `TestEditorSimulationDriverIntegration`: validates Play/Pause/SingleStep/Resume/Stop lifecycle through `SimulationDriver` with gravity simulation on dynamic bodies.
@@ -402,14 +402,14 @@ Evolving execution log and verification record for the sequential implementation
      - `TestEditorPrivatePreviewClockIsolation`: validates that private asset/VFX preview clocks run independently and are not affected by editor play/pause state.
 
 ### Verification Evidence
-- `cmake --build build --config Debug --target AxleEditorCutoverUnitTests AxleEditor`: exit 0.
-- `cmake --build build --config Release --target AxleEditorCutoverUnitTests AxleEditor`: exit 0.
-- `build/Tests/Debug/AxleEditorCutoverUnitTests.exe`: exit 0, ALL 4 EDITOR CUTOVER TESTS PASSED (100%).
-- `build/Tests/Release/AxleEditorCutoverUnitTests.exe`: exit 0, ALL 4 EDITOR CUTOVER TESTS PASSED (100%).
-- `build/Tests/Debug/AxleTests.exe`: exit 0, ALL REQUESTED TESTS PASSED (100%, all 68 steps passed).
+- `cmake --build build --config Debug --target KiteEditorCutoverUnitTests KiteEditor`: exit 0.
+- `cmake --build build --config Release --target KiteEditorCutoverUnitTests KiteEditor`: exit 0.
+- `build/Tests/Debug/KiteEditorCutoverUnitTests.exe`: exit 0, ALL 4 EDITOR CUTOVER TESTS PASSED (100%).
+- `build/Tests/Release/KiteEditorCutoverUnitTests.exe`: exit 0, ALL 4 EDITOR CUTOVER TESTS PASSED (100%).
+- `build/Tests/Debug/KiteTests.exe`: exit 0, ALL REQUESTED TESTS PASSED (100%, all 68 steps passed).
 - `ctest --test-dir build -C Debug --output-on-failure`: 38/38 tests passed (100%).
 - `ctest --test-dir build -C Release --output-on-failure`: 38/38 tests passed (100%).
-- `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/AxleJobsECSTests.exe`: exit 0 (16 PASS, 0 defects, 3 verified probes, 0 unexpected failures).
+- `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/KiteJobsECSTests.exe`: exit 0 (16 PASS, 0 defects, 3 verified probes, 0 unexpected failures).
 - `python scripts/check_architecture.py --root . --closed-package AF-04`: exit 0, PASS (369 files scanned, 17 CMake files, 0 violations).
 - `python scripts/test_baseline_tools.py`: exit 0, 18/18 tests passed.
 - `git diff --check`: exit 0.
@@ -424,7 +424,7 @@ Evolving execution log and verification record for the sequential implementation
 
 ### Implementation Summary
 1. **Runtime Simulation Driver Integration (`Runtime/src/RuntimeLayer.hpp`, `Runtime/src/RuntimeLayer.cpp`):**
-   - Added `Axle::SimulationDriver m_SimulationDriver;` member with const and non-const `GetSimulationDriver()` accessors.
+   - Added `Kite::SimulationDriver m_SimulationDriver;` member with const and non-const `GetSimulationDriver()` accessors.
    - Cut over `LoadProjectAndStartScene()`: resets driver, resumes simulation, and calls `m_Scene->OnRuntimeStart(m_PhysicsScene.get())`.
    - Cut over `OnUpdate(ts)`: replaced separate reversed `m_PhysicsScene->Step(ts)` and `m_Scene->OnUpdateRuntime(ts)` with unified `m_SimulationDriver.AdvanceFrame(ts.GetSeconds(), *m_Scene, m_PhysicsScene.get())`.
    - Wired Pause/Resume via Escape key toggle and UI pause menu buttons directly to `m_SimulationDriver.SetPaused()` and `Resume()`.
@@ -433,7 +433,7 @@ Evolving execution log and verification record for the sequential implementation
    - Prior to this cutover, Editor updated scripts before stepping physics, while Runtime stepped physics before updating scripts. Controls and telemetry were inverted between products, causing a 1-tick phase disparity.
    - Now, both Editor and Runtime execute the identical discrete simulation phases (`FrameScripts` -> `FixedControls` -> `Physics` -> `PostStepSync` -> `AnimationVFX` -> `LatePresentation`).
    - Controls applied in `OnFixedUpdate` are integrated by Jolt physics during the fixed tick, transforms are synchronized in post-step sync, and camera/HUD scripts in `OnLateUpdate` observe the synchronized pose in that exact same tick with 0-tick latency in both products.
-3. **Dedicated Test Fixture (`AxleRuntimeProductParityUnitTests`):**
+3. **Dedicated Test Fixture (`KiteRuntimeProductParityUnitTests`):**
    - Added `Tests/src/Test_RuntimeProductParityUnit.cpp` registered in CTest as `RuntimeProductParityUnitTests`.
    - 5 comprehensive headless unit tests covering:
      - `TestSimulationParitySameTickSequence`: verifies exact match in total fixed ticks, script callback invocation counts (`OnUpdate`, `OnFixedUpdate`, `OnLateUpdate`), entity positions (`< 1e-4` tolerance), and physics linear velocities across variable-rate frame streams (60Hz, 30Hz, 120Hz, 144Hz) between Editor and Runtime drivers.
@@ -443,14 +443,14 @@ Evolving execution log and verification record for the sequential implementation
      - `TestRuntimeCleanTeardownAndPhysicsDeregistration`: verifies that simulation teardown cleans up all dynamic physics bodies without leaks.
 
 ### Verification Evidence
-- `cmake --build build --config Debug --target AxleRuntimeProductParityUnitTests AxleRuntime AxleEditor`: exit 0.
-- `cmake --build build --config Release --target AxleRuntimeProductParityUnitTests AxleRuntime AxleEditor`: exit 0.
-- `build/Tests/Debug/AxleRuntimeProductParityUnitTests.exe`: exit 0, ALL 5 PRODUCT PARITY TESTS PASSED (100%).
-- `build/Tests/Release/AxleRuntimeProductParityUnitTests.exe`: exit 0, ALL 5 PRODUCT PARITY TESTS PASSED (100%).
-- `build/Tests/Debug/AxleTests.exe`: exit 0, ALL REQUESTED TESTS PASSED (100%, all 68 steps passed).
+- `cmake --build build --config Debug --target KiteRuntimeProductParityUnitTests KiteRuntime KiteEditor`: exit 0.
+- `cmake --build build --config Release --target KiteRuntimeProductParityUnitTests KiteRuntime KiteEditor`: exit 0.
+- `build/Tests/Debug/KiteRuntimeProductParityUnitTests.exe`: exit 0, ALL 5 PRODUCT PARITY TESTS PASSED (100%).
+- `build/Tests/Release/KiteRuntimeProductParityUnitTests.exe`: exit 0, ALL 5 PRODUCT PARITY TESTS PASSED (100%).
+- `build/Tests/Debug/KiteTests.exe`: exit 0, ALL REQUESTED TESTS PASSED (100%, all 68 steps passed).
 - `ctest --test-dir build -C Debug --output-on-failure`: 39/39 tests passed (100%).
 - `ctest --test-dir build -C Release --output-on-failure`: 39/39 tests passed (100%).
-- `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/AxleJobsECSTests.exe`: exit 0 (16 PASS, 0 defects, 3 verified probes, 0 unexpected failures).
+- `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/KiteJobsECSTests.exe`: exit 0 (16 PASS, 0 defects, 3 verified probes, 0 unexpected failures).
 - `python scripts/check_architecture.py --root . --closed-package AF-04`: exit 0, PASS (369 files scanned, 17 CMake files, 0 violations).
 - `python scripts/test_baseline_tools.py`: exit 0, 18/18 tests passed.
 - `git diff --check`: exit 0.

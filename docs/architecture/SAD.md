@@ -11,7 +11,7 @@ OPT-11 or deferred feature expansion.
 
 ## 1. System context
 
-AxleEngine has two products. The Editor hosts authoring tools and selected
+KiteEngine has two products. The Editor hosts authoring tools and selected
 plugin DLLs. The Runtime is built from a frozen project snapshot and statically
 includes only the selected Runtime plugin modules. Both products use the same
 CPU scene/simulation contracts and the same rendering service boundary.

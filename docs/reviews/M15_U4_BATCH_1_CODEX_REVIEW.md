@@ -53,10 +53,10 @@ specular, and emissive radiance.
 
 ## Verification performed
 
-- `cmake --build build --config Debug --target AxleRenderUnitTests AxleEnvironmentRenderingTests -j 6` — PASS.
-- `cmake --build build --config Release --target AxleRenderUnitTests AxleEnvironmentRenderingTests -j 6` — PASS.
-- Debug `AxleRenderUnitTests.exe --m15-occlusion-contract` — PASS, exit 0.
-- Release `AxleRenderUnitTests.exe --m15-occlusion-contract` — PASS, exit 0.
+- `cmake --build build --config Debug --target KiteRenderUnitTests KiteEnvironmentRenderingTests -j 6` — PASS.
+- `cmake --build build --config Release --target KiteRenderUnitTests KiteEnvironmentRenderingTests -j 6` — PASS.
+- Debug `KiteRenderUnitTests.exe --m15-occlusion-contract` — PASS, exit 0.
+- Release `KiteRenderUnitTests.exe --m15-occlusion-contract` — PASS, exit 0.
 - Debug native D3D12 and Vulkan environment fixtures — PASS, exit 0, baseline parity checks pass.
 - Release native D3D12 and Vulkan environment fixtures — PASS, exit 0, baseline parity checks pass.
 - `python scripts/check_architecture.py` — PASS (`611` files, `25` CMake files).

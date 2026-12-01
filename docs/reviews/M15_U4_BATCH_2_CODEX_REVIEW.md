@@ -29,9 +29,9 @@ The helper verification also now computes the effective CSM visibility as
 
 ## Verification
 
-- Debug `AxleRenderUnitTests.exe --m15-occlusion-contract` — PASS, exit 0.
-- Release `AxleRenderUnitTests.exe --m15-occlusion-contract` — PASS, exit 0.
-- Debug/Release full `AxleRenderUnitTests.exe` — PASS, exit 0.
+- Debug `KiteRenderUnitTests.exe --m15-occlusion-contract` — PASS, exit 0.
+- Release `KiteRenderUnitTests.exe --m15-occlusion-contract` — PASS, exit 0.
+- Debug/Release full `KiteRenderUnitTests.exe` — PASS, exit 0.
 - Debug native D3D12 and Vulkan environment fixtures — PASS, exit 0.
 - Release native D3D12 and Vulkan environment fixtures — PASS, exit 0.
 - `python scripts/check_architecture.py` — PASS (`611` files, `25` CMake files).

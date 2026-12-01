@@ -2,7 +2,7 @@
 
 ## 1. Target and Mandate
 
-Milestone 09 (Phases 35 through 37) elevates AxleEngine to commercial-grade runtime stability. Its architectural mandate establishes:
+Milestone 09 (Phases 35 through 37) elevates KiteEngine to commercial-grade runtime stability. Its architectural mandate establishes:
 1. **Explicit Vulkan Architecture** (Phase 35): Initializing modern Vulkan rendering via explicit device selection, memory validation layers, and Vulkan command queues.
 2. **Telemetry & Profiler Architecture** (Phase 36): Multi-threaded CPU/GPU instrumentation, Tracy profiler zone tracking, and memory budget telemetry.
 3. **Fault Diagnostics & Crash Breadcrumbs** (Phase 37): Device-loss isolation, GPU breadcrumb ring buffers, and automated crash dump telemetry.
@@ -68,7 +68,7 @@ sequenceDiagram
     participant Cmd as Command List
     participant GPU as GPU Timestamp Query
 
-    Frame->>CPU: AXLE_PROFILE_ZONE("RenderFrame")
+    Frame->>CPU: KITE_PROFILE_ZONE("RenderFrame")
     CPU->>Cmd: Begin Recording
     Cmd->>GPU: WriteTimestamp(Begin)
     Cmd->>Cmd: Execute Passes & Draws

@@ -4,20 +4,20 @@
 
 ```powershell
 cmake -S . -B build
-cmake --build build --config Release --target AxleEditor --parallel 6
+cmake --build build --config Release --target KiteEditor --parallel 6
 ```
 
 The default `cmake --build build --config Release` also excludes Runtime and test
-executables. Editor still builds its required engine libraries and `AxleScripts`
-for gameplay/hot reload. It does not build `AxleRuntime` or any test executable.
+executables. Editor still builds its required engine libraries and `KiteScripts`
+for gameplay/hot reload. It does not build `KiteRuntime` or any test executable.
 Regenerate the CMake project after updating from an older revision.
 
 ## Development sample, empty startup and explicit projects
 
-Development builds open `Samples/Sandbox/Sandbox.axleproj` when launched
-without an explicit project. This loads the sample's authored `scenes/Test.axlescene`;
+Development builds open `Samples/Sandbox/Sandbox.kiteproj` when launched
+without an explicit project. This loads the sample's authored `scenes/Test.kitescene`;
 it does not inject sample entities into every scene. The CMake cache entry
-`AXLE_EDITOR_DEFAULT_PROJECT` embeds an absolute startup project path in Editor
+`KITE_EDITOR_DEFAULT_PROJECT` embeds an absolute startup project path in Editor
 only. Relative configured paths resolve from the repository root; runtime working
 directory does not select a project. Engine resources remain in `Engine/Resources`.
 
@@ -29,13 +29,13 @@ opening another project. The Editor never scans nearby legacy configs or staged
 
 ```powershell
 # Open the configured development sample (the default after building).
-./build/Editor/Release/AxleEditor.exe
+./build/Editor/Release/KiteEditor.exe
 # Open a fresh project with zero entities and zero project assets.
-./build/Editor/Release/AxleEditor.exe --empty-project
+./build/Editor/Release/KiteEditor.exe --empty-project
 # Change the build's default project.
-cmake -S . -B build -DAXLE_EDITOR_DEFAULT_PROJECT=D:/Projects/MyGame/MyGame.axleproj
+cmake -S . -B build -DKITE_EDITOR_DEFAULT_PROJECT=D:/Projects/MyGame/MyGame.kiteproj
 # Disable the development convenience, including for distributed Editor builds.
-cmake -S . -B build '-DAXLE_EDITOR_DEFAULT_PROJECT:FILEPATH='
+cmake -S . -B build '-DKITE_EDITOR_DEFAULT_PROJECT:FILEPATH='
 ```
 
 Rebuild Editor after changing the cache entry. The sample remains a real project
@@ -43,11 +43,11 @@ in `Samples`; edits/save operations affect that project. No sample content is
 copied into Editor or Engine, and Runtime/test builds retain their separate paths.
 
 The built-in sample is named **Sandbox**. Existing build trees configured with
-the former built-in `Samples/TestProject/TestProject.axleproj` path update to
+the former built-in `Samples/TestProject/TestProject.kiteproj` path update to
 Sandbox on regeneration; explicit custom defaults and a disabled default remain
 unchanged.
 
-The untitled asset root is unique under `%TEMP%/AxleEngine/UntitledProjects`.
+The untitled asset root is unique under `%TEMP%/KiteEngine/UntitledProjects`.
 Use **Save Project As** to preserve authored assets in the chosen project folder.
 Save As rejects a nonempty destination asset folder rather than overwriting it.
 Temporary workspaces are retained for recovery; they are not a permanent project
@@ -56,7 +56,7 @@ location. Saving the project configuration does not replace **Save Scene**.
 Open an existing project through **Open Project** or explicitly on launch:
 
 ```powershell
-./build/Editor/Release/AxleEditor.exe --project D:/Projects/MyGame/MyGame.axleproj
+./build/Editor/Release/KiteEditor.exe --project D:/Projects/MyGame/MyGame.kiteproj
 ```
 
 The selected project's configured start scene opens. A missing asset folder
@@ -66,9 +66,9 @@ The CLI cooker likewise requires an explicit `--project` argument.
 For automated five-frame startup checks (real update/UI/render loop):
 
 ```powershell
-./build/Editor/Release/AxleEditor.exe --verify-empty-startup --rhi=dx12
+./build/Editor/Release/KiteEditor.exe --verify-empty-startup --rhi=dx12
 # Check normal project selection without forcing an empty project.
-./build/Editor/Release/AxleEditor.exe --verify-startup --rhi=dx12
+./build/Editor/Release/KiteEditor.exe --verify-startup --rhi=dx12
 ```
 
 ## Tests, explicitly
@@ -76,18 +76,18 @@ For automated five-frame startup checks (real update/UI/render loop):
 Build all existing test executables without building Editor or Runtime:
 
 ```powershell
-cmake --build build --config Release --target AxleAllTests --parallel 6
+cmake --build build --config Release --target KiteAllTests --parallel 6
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-`AxleAllTests` builds tests; it does not run them. Legacy interactive suites in
-`AxleTests.exe` retain their own runner. Physical GPU tests remain explicitly
+`KiteAllTests` builds tests; it does not run them. Legacy interactive suites in
+`KiteTests.exe` retain their own runner. Physical GPU tests remain explicitly
 selected/configured; normal CTest registration is not a claim of GPU acceptance.
 
 For a smaller check:
 
 ```powershell
-cmake --build build --config Release --target AxleVFXUnitTests --parallel 6
+cmake --build build --config Release --target KiteVFXUnitTests --parallel 6
 ctest --test-dir build -C Release -R '^VFXUnitTests$' --output-on-failure
 ```
 
@@ -121,8 +121,8 @@ Asset-only export follows the same snapshot rules and does not build a player.
 Closing/cancelling the owned build preserves the earlier successful output.
 
 ```powershell
-./build/Editor/Release/AxleEditor.exe --project=D:/Projects/MyGame/MyGame.axleproj --export D:/Exports/MyGame --runtime-configuration=Release
-./build/Editor/Release/AxleEditor.exe --project=D:/Projects/MyGame/MyGame.axleproj --cook D:/Exports/MyGameData
+./build/Editor/Release/KiteEditor.exe --project=D:/Projects/MyGame/MyGame.kiteproj --export D:/Exports/MyGame --runtime-configuration=Release
+./build/Editor/Release/KiteEditor.exe --project=D:/Projects/MyGame/MyGame.kiteproj --cook D:/Exports/MyGameData
 ```
 
 The UI uses its running Editor configuration by default. CLI
@@ -134,16 +134,16 @@ vendor dependencies; moving only Editor.exe does not install a build SDK.
 
 ## Product switches and architecture gates
 
-`AXLE_BUILD_EDITOR`, `AXLE_BUILD_RUNTIME` and `AXLE_BUILD_TESTS` control target
+`KITE_BUILD_EDITOR`, `KITE_BUILD_RUNTIME` and `KITE_BUILD_TESTS` control target
 configuration. Editor-only builds use Runtime/tests OFF. Editor-free tests have
 an independent CPU suite. Shipping export configures Editor/tests OFF and the
-validated selected Runtime graph. `AXLE_ENABLE_GL_COMPATIBILITY=OFF` rejects GL
+validated selected Runtime graph. `KITE_ENABLE_GL_COMPATIBILITY=OFF` rejects GL
 admission/fallback; compatibility code is still compiled, so this is not binary
 GL exclusion or the deferred full renderer cutover.
 
 ```powershell
-cmake -S . -B out/player -DAXLE_BUILD_EDITOR=OFF -DAXLE_BUILD_RUNTIME=ON -DAXLE_BUILD_TESTS=OFF
-cmake --build out/player --config Release --target AxleRuntime --parallel 8
+cmake -S . -B out/player -DKITE_BUILD_EDITOR=OFF -DKITE_BUILD_RUNTIME=ON -DKITE_BUILD_TESTS=OFF
+cmake --build out/player --config Release --target KiteRuntime --parallel 8
 python scripts/check_architecture.py
 python scripts/run_architecture_acceptance.py --build build --output build/acceptance
 ```
@@ -154,10 +154,10 @@ historical verification, not results newly produced by these commands.
 
 ## Verification of the layout/startup change (2026-11-03)
 
-Release `AxleEditor` and `AxleAllTests` builds succeeded. CTest passed **9/9**,
+Release `KiteEditor` and `KiteAllTests` builds succeeded. CTest passed **9/9**,
 including `ProjectStartupTests`, physical `VFXGPU_D3D12`/`VFXGPU_Vulkan`, and the
 build-workflow success/failure/cancellation fixture. Running
-`build/Tests/Release/AxleBuildWorkflowTests.exe --real-runtime` built the player
+`build/Tests/Release/KiteBuildWorkflowTests.exe --real-runtime` built the player
 through the Editor's production build helper successfully.
 
 The real Editor was initialized and shut down with `--verify-empty-startup` on
@@ -191,7 +191,7 @@ remain historical initialization evidence. Manual UI interaction was not tested.
 
 ### Follow-up: configured development sample (2026-11-03)
 
-`AXLE_EDITOR_DEFAULT_PROJECT` now selects `Samples/TestProject/TestProject.axleproj`
+`KITE_EDITOR_DEFAULT_PROJECT` now selects `Samples/TestProject/TestProject.kiteproj`
 by default, as requested for development. Explicit project selection still wins;
 empty/missing/disabled defaults preserve untitled startup. CPU tests cover these
 precedence cases, including a missing explicit project failing rather than falling
@@ -199,7 +199,7 @@ back to the sample.
 
 Release Editor and project tests built successfully; CTest passed 9/9. The real
 Editor ran five frames with the sample on D3D12, Vulkan and OpenGL, each reporting
-its sample root and the 10 entities authored in `Test.axlescene`. Additional native
+its sample root and the 10 entities authored in `Test.kitescene`. Additional native
 D3D12 runs passed for explicit override, `--empty-project`, the empty-startup
 assertion and launch from the executable directory. CMake generation was checked
 with the default disabled and with a repository-relative sample path, then the

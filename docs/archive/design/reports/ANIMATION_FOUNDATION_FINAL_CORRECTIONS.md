@@ -25,7 +25,7 @@ Follow-up to [the second review](ANIMATION_A3_A2_SECOND_REVIEW.md).
 
 ## Final integration evidence
 
-- Release build PASS (exit 0): `AxleEditor`, `AxleRuntime`, `AxleTests`, Animation/Material/VFX CPU targets and VFX GPU target.
+- Release build PASS (exit 0): `KiteEditor`, `KiteRuntime`, `KiteTests`, Animation/Material/VFX CPU targets and VFX GPU target.
 - CTest: 6/6 PASS, including actual physical DX12/Vulkan **VFX** regression tests.
 - Legacy animation Steps 36-41: 6/6 PASS. Rendering-related steps use hidden OpenGL contexts.
 - Final logs: `build/animation-foundation-final-build.log`, `build/animation-foundation-final-ctest.log`, `build/animation-foundation-final-legacy-36.log` through `build/animation-foundation-final-legacy-41.log`.

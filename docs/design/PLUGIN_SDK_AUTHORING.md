@@ -8,7 +8,7 @@ seams, reproduction commands and separately required UI/review evidence.
 
 ## Create and activate a plugin
 
-Build `AxleEditor` for the desired configuration. Its `AxlePluginSDKPackage`
+Build `KiteEditor` for the desired configuration. Its `KitePluginSDKPackage`
 dependency produces `build/PluginSDK/<configuration>` with matched headers,
 CMake helpers, import libraries and shared host DLLs. Use the same Windows x64
 MSVC compiler, CRT and configuration as the Editor.
@@ -30,7 +30,7 @@ Cancel creates no files. Plugin IDs remain persistent authored identities.
 The repository also provides a command-line generator:
 
 ```powershell
-python scripts/create_project_plugin.py D:\Projects\Example\Example.axleproj --id studio.mover --module StudioMover --name "Studio Mover"
+python scripts/create_project_plugin.py D:\Projects\Example\Example.kiteproj --id studio.mover --module StudioMover --name "Studio Mover"
 ```
 
 The generator refuses an existing destination. It writes only
@@ -64,12 +64,12 @@ retry. Markers held by other live Editors are left alone.
 
 ## Implement components and tools
 
-Include `Axle/PluginSDK.hpp` and declare each selected module with
-`axle_add_plugin_module`. The generated manifest declares the Editor module's
+Include `Kite/PluginSDK.hpp` and declare each selected module with
+`kite_add_plugin_module`. The generated manifest declares the Editor module's
 dependency on Runtime. The helper supplies exact descriptor identities; use
-`AXLE_PLUGIN_DESCRIPTOR` rather than guessing SDK or compiler strings.
+`KITE_PLUGIN_DESCRIPTOR` rather than guessing SDK or compiler strings.
 
-Plugins import the shared `AxleRuntimeHost`/`AxleEditorHost` gateways. They do not
+Plugins import the shared `KiteRuntimeHost`/`KiteEditorHost` gateways. They do not
 link private Engine, EnTT, Jolt, enkiTS or ImGui implementations. Opaque entity
 handles and POD service tables resolve to the canonical application Project,
 scene registry, physics and scheduler. Inspector controls execute in the actual
@@ -104,7 +104,7 @@ and rendering services rather than introducing another clock, scheduler or devic
 ## Standalone composition and content
 
 OPT-09 exports configure an Editor-free product from the saved project's selected
-Runtime graph. Keep Runtime code on the SDK boundary; `axle_add_plugin_module`
+Runtime graph. Keep Runtime code on the SDK boundary; `kite_add_plugin_module`
 builds the same source as a DLL in Editor and a static library in the player.
 Static builds rename entrypoints automatically. Do not hardcode paths to original
 source installations or add private Engine, imported/shared or unselected library
@@ -115,18 +115,18 @@ at `Plugins/<plugin-id>/` in the project's asset namespace; use those canonical
 paths in authored references. Unselected plugin installations/content are excluded.
 Project gameplay sources belong under project `Scripts/`: headers are included in
 the generated registration unit, and `.cpp` files are linked into the executable.
-Use `AXLE_REGISTER_SCRIPT` and the supported host APIs; shipping has no script DLL.
+Use `KITE_REGISTER_SCRIPT` and the supported host APIs; shipping has no script DLL.
 
-The Editor Export action and `AxleEditor --project=<file> --export <directory>`
+The Editor Export action and `KiteEditor --project=<file> --export <directory>`
 build and preflight the exact player before publishing. `--cook` produces data
 only from the same frozen selection/content rules. Add
 `--runtime-configuration=Debug` or `--runtime-configuration=Release` to select the
 player configuration independently of the running Editor's configuration.
 A changed source, selection,
-asset or mismatched receipt requires a fresh export. `AxleRuntime --check-content`
+asset or mismatched receipt requires a fresh export. `KiteRuntime --check-content`
 checks the compiled plugin/script requirements without creating a GPU/window.
 Existing authored output directories cannot be used as export targets. Previous
-successful export directories carry `AxleExport.receipt` and are replaced only
+successful export directories carry `KiteExport.receipt` and are replaced only
 after a new export succeeds.
 
 ## Verify your plugin
@@ -141,6 +141,6 @@ Conflicting edited buffers targeting one file are rejected before overwriting it
 
 Repository evidence uses `PluginSessionTests` to generate/build this actual
 template outside the Engine tree (including Unicode paths). The opt-in
-`AxlePluginSubmissionTests <project> dx12|vulkan` checks real DLL ownership and
+`KitePluginSubmissionTests <project> dx12|vulkan` checks real DLL ownership and
 green pixels on a physical adapter. Native product probes are disposable-fixture
 only; they are not a substitute for a plugin's own domain tests.

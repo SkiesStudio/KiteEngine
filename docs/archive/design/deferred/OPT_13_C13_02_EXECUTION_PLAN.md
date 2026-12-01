@@ -31,7 +31,7 @@ not create render threads or a private GPU submission path.
 
 The CPU checkpoint tests constant HDR energy, analytic directional diffuse,
 GGX roughness contrast, face orientation, analytic smooth-surface DFG,
-determinism and malformed inputs. Commands: build AxleEnvironmentBakeTests in
+determinism and malformed inputs. Commands: build KiteEnvironmentBakeTests in
 Debug and Release, then `ctest --test-dir build -C <config> -R '^EnvironmentBakeTests$' --output-on-failure`;
 all exited 0, one test per configuration. Native execution is not claimed here.
 
@@ -58,8 +58,8 @@ sets when the selected generation changes. The sky uses the existing HDR/display
 path and IBL has a separate clamped sampler.
 
 Checkpoint .2 commands (all exit 0): Debug build of
-`AxleEnvironmentRenderingTests`, CTest `^EnvironmentGPU_` (2/2); Release build of
-`AxleEnvironmentRenderingTests AxleEnvironmentBakeTests AxleCascadedShadowRenderingTests`,
+`KiteEnvironmentRenderingTests`, CTest `^EnvironmentGPU_` (2/2); Release build of
+`KiteEnvironmentRenderingTests KiteEnvironmentBakeTests KiteCascadedShadowRenderingTests`,
 CTest `^(EnvironmentBakeTests|EnvironmentGPU_.*|CascadedShadowGPU_.*)$` (5/5).
 Physical D3D12 and Vulkan used the RTX 3070, with no validation errors. Native
 subresource readbacks preserve (2,.25,.125) in every cube face/mip; receiver and

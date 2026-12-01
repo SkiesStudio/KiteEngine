@@ -42,20 +42,20 @@ are verified. The per-level descriptor sets remain distinct during recording.
 
 ## Independently executed checks
 
-All commands below exit **0**, from `D:/WorkSpace/AxleEngine`. `<Config>` expands
+All commands below exit **0**, from `D:/WorkSpace/KiteEngine`. `<Config>` expands
 to Debug and Release; `<backend>` expands to dx12 and vulkan. GPU runs were
 serial on hardware, with native validation enabled and zero validation errors.
 Changed executables were rebuilt before use.
 
 ```text
-cmake --build build --config <Config> --target AxleRenderUnitTests AxleEnvironmentRenderingTests AxleRHIResourceViewTests AxleEditor --parallel 8
-build/Tests/<Config>/AxleRenderUnitTests.exe --m15-hiz-contract
-build/Tests/<Config>/AxleRenderUnitTests.exe
-build/Tests/<Config>/AxleRHIResourceViewTests.exe
+cmake --build build --config <Config> --target KiteRenderUnitTests KiteEnvironmentRenderingTests KiteRHIResourceViewTests KiteEditor --parallel 8
+build/Tests/<Config>/KiteRenderUnitTests.exe --m15-hiz-contract
+build/Tests/<Config>/KiteRenderUnitTests.exe
+build/Tests/<Config>/KiteRHIResourceViewTests.exe
 ctest --test-dir build -C <Config> -R ^(M15HiZContract|M15HiZReference)$ --output-on-failure
 python scripts/test_m15_hiz_reference.py
-build/Tests/<Config>/AxleEnvironmentRenderingTests.exe <backend> build/Tests/EnvironmentRendering/Codex-U5A-<Config>-<backend>
-build/Editor/<Config>/AxleEditor.exe --rhi=<backend> --verify-empty-startup
+build/Tests/<Config>/KiteEnvironmentRenderingTests.exe <backend> build/Tests/EnvironmentRendering/Codex-U5A-<Config>-<backend>
+build/Editor/<Config>/KiteEditor.exe --rhi=<backend> --verify-empty-startup
 python scripts/check_architecture.py
 git diff --check
 ```

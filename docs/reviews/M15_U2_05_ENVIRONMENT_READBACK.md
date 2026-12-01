@@ -2,7 +2,7 @@
 
 ## Scope and fixture
 
-This report verifies the existing `AxleEnvironmentRenderingTests` fixture on
+This report verifies the existing `KiteEnvironmentRenderingTests` fixture on
 each backend, with new output directories under `build/agent-runs/M15-U2-05`.
 The source tree baseline is `22f41ad8`; this checkpoint changes no rendering
 source. The fixture reads native HDR cubemap faces/mips and the rendered color
@@ -22,8 +22,8 @@ artifacts retain their native binary/UTF-8 formats.
 Builds (both exit 0):
 
 ```text
-cmake --build build --config Debug --target AxleEnvironmentRenderingTests --parallel 4
-cmake --build build --config Release --target AxleEnvironmentRenderingTests --parallel 4
+cmake --build build --config Debug --target KiteEnvironmentRenderingTests --parallel 4
+cmake --build build --config Release --target KiteEnvironmentRenderingTests --parallel 4
 ```
 
 Build logs: `build/agent-runs/M15-U2-05/build-debug.log` and
@@ -31,8 +31,8 @@ Build logs: `build/agent-runs/M15-U2-05/build-debug.log` and
 
 | Configuration | Direct command | Exit | Log | Artifact directory |
 |---|---|---:|---|---|
-| Debug | `build/Tests/Debug/AxleEnvironmentRenderingTests.exe dx12 build/agent-runs/M15-U2-05/debug-dx12` | 0 | `build/agent-runs/M15-U2-05/debug-dx12.log` | `build/agent-runs/M15-U2-05/debug-dx12/` |
-| Release | `build/Tests/Release/AxleEnvironmentRenderingTests.exe dx12 build/agent-runs/M15-U2-05/release-dx12` | 0 | `build/agent-runs/M15-U2-05/release-dx12.log` | `build/agent-runs/M15-U2-05/release-dx12/` |
+| Debug | `build/Tests/Debug/KiteEnvironmentRenderingTests.exe dx12 build/agent-runs/M15-U2-05/debug-dx12` | 0 | `build/agent-runs/M15-U2-05/debug-dx12.log` | `build/agent-runs/M15-U2-05/debug-dx12/` |
+| Release | `build/Tests/Release/KiteEnvironmentRenderingTests.exe dx12 build/agent-runs/M15-U2-05/release-dx12` | 0 | `build/agent-runs/M15-U2-05/release-dx12.log` | `build/agent-runs/M15-U2-05/release-dx12/` |
 
 Both logs end in `PASS HDR native subresources, sky/specular/diffuse, cache,
 exposure, reload, fallback and upload retry`. Each output directory contains
@@ -53,8 +53,8 @@ The Debug and Release builds above also produced the Vulkan-capable fixture
 
 | Configuration | Direct command | Exit | Log | Artifact directory |
 |---|---|---:|---|---|
-| Debug | `build/Tests/Debug/AxleEnvironmentRenderingTests.exe vulkan build/agent-runs/M15-U2-05/debug-vulkan` | 0 | `build/agent-runs/M15-U2-05/debug-vulkan.log` | `build/agent-runs/M15-U2-05/debug-vulkan/` |
-| Release | `build/Tests/Release/AxleEnvironmentRenderingTests.exe vulkan build/agent-runs/M15-U2-05/release-vulkan` | 0 | `build/agent-runs/M15-U2-05/release-vulkan.log` | `build/agent-runs/M15-U2-05/release-vulkan/` |
+| Debug | `build/Tests/Debug/KiteEnvironmentRenderingTests.exe vulkan build/agent-runs/M15-U2-05/debug-vulkan` | 0 | `build/agent-runs/M15-U2-05/debug-vulkan.log` | `build/agent-runs/M15-U2-05/debug-vulkan/` |
+| Release | `build/Tests/Release/KiteEnvironmentRenderingTests.exe vulkan build/agent-runs/M15-U2-05/release-vulkan` | 0 | `build/agent-runs/M15-U2-05/release-vulkan.log` | `build/agent-runs/M15-U2-05/release-vulkan/` |
 
 Both logs end in the native `PASS HDR subresources...` result quoted above.
 The four PPM outputs in each directory are valid 128x128 P6 images with distinct
@@ -71,8 +71,8 @@ The same Debug and Release builds also produced the OpenGL fixture (both exit
 
 | Configuration | Direct command | Exit | Log | Artifact directory |
 |---|---|---:|---|---|
-| Debug | `build/Tests/Debug/AxleEnvironmentRenderingTests.exe gl build/agent-runs/M15-U2-05/debug-gl` | 0 | `build/agent-runs/M15-U2-05/debug-gl.log` | `build/agent-runs/M15-U2-05/debug-gl/` |
-| Release | `build/Tests/Release/AxleEnvironmentRenderingTests.exe gl build/agent-runs/M15-U2-05/release-gl` | 0 | `build/agent-runs/M15-U2-05/release-gl.log` | `build/agent-runs/M15-U2-05/release-gl/` |
+| Debug | `build/Tests/Debug/KiteEnvironmentRenderingTests.exe gl build/agent-runs/M15-U2-05/debug-gl` | 0 | `build/agent-runs/M15-U2-05/debug-gl.log` | `build/agent-runs/M15-U2-05/debug-gl/` |
+| Release | `build/Tests/Release/KiteEnvironmentRenderingTests.exe gl build/agent-runs/M15-U2-05/release-gl` | 0 | `build/agent-runs/M15-U2-05/release-gl.log` | `build/agent-runs/M15-U2-05/release-gl/` |
 
 Both logs end in `PASS OpenGL background-only and explicit IBL pixels, snapshot
 and ECS bridge gates`. `gl-background.ppm` and `gl-environment.ppm` are valid

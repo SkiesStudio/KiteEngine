@@ -66,11 +66,11 @@ reported Vulkan evidence, although the correct independent run below did pass.
 
 | Check | Result |
 |---|---|
-| `cmake --build build --config Debug --target AxleRenderUnitTests AxleEnvironmentRenderingTests -j 6` | PASS, exit 0 |
+| `cmake --build build --config Debug --target KiteRenderUnitTests KiteEnvironmentRenderingTests -j 6` | PASS, exit 0 |
 | `python scripts/check_architecture.py` | PASS, exit 0 |
-| `build/Tests/Debug/AxleRenderUnitTests.exe --m15-surface-material-contract` | PASS, exit 0 |
-| `build/Tests/Debug/AxleEnvironmentRenderingTests.exe dx12 build/Tests/EnvironmentRendering/CodexReview-DX12-rerun` | PASS, exit 0; graph parity diff `(0,0,0)` in reduced sun-only fixture |
-| `build/Tests/Debug/AxleEnvironmentRenderingTests.exe vulkan build/Tests/EnvironmentRendering/CodexReview-Vulkan-correct` | PASS, exit 0; log confirms `RHI Active Backend: Vulkan 1.3`, graph parity diff `(0,0,0)` in reduced sun-only fixture |
+| `build/Tests/Debug/KiteRenderUnitTests.exe --m15-surface-material-contract` | PASS, exit 0 |
+| `build/Tests/Debug/KiteEnvironmentRenderingTests.exe dx12 build/Tests/EnvironmentRendering/CodexReview-DX12-rerun` | PASS, exit 0; graph parity diff `(0,0,0)` in reduced sun-only fixture |
+| `build/Tests/Debug/KiteEnvironmentRenderingTests.exe vulkan build/Tests/EnvironmentRendering/CodexReview-Vulkan-correct` | PASS, exit 0; log confirms `RHI Active Backend: Vulkan 1.3`, graph parity diff `(0,0,0)` in reduced sun-only fixture |
 
 The native runs also exercise the existing environment/reflection and lifecycle suite;
 no RHI validation error caused the process to fail. They do not close F1–F4.

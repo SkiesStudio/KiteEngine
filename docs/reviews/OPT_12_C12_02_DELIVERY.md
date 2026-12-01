@@ -8,7 +8,7 @@ Status: **C12-02 complete within the released compiler/native baseline.**
 ## Released boundary
 
 The user directly assigned C12-02 to Codex after the C12-01 delivery. Preserve
-the approved `.axleasset` syntax and explicit registry extension model. This
+the approved `.kiteasset` syntax and explicit registry extension model. This
 package lowers validated graph documents to HLSL and invokes the existing DXC
 backend for real DXIL and SPIR-V bytecode. It includes bounded physical GPU
 evidence through existing custom-material rendering APIs.
@@ -97,15 +97,15 @@ Final-source verification executed by Codex on the resumed assignment:
 
 | Command | Result | Evidence |
 | --- | --- | --- |
-| `cmake --build build --config Debug --target AxleAllTests AxleEditor AxleRuntime --parallel 12` | PASS, exit 0 | `build/agent-runs/c12_02_resume_debug_build.log` |
+| `cmake --build build --config Debug --target KiteAllTests KiteEditor KiteRuntime --parallel 12` | PASS, exit 0 | `build/agent-runs/c12_02_resume_debug_build.log` |
 | `ctest --test-dir build -C Debug --output-on-failure` | **95/95 PASS**, 253.67 seconds | `build/agent-runs/c12_02_final_debug_ctest.log` |
-| `cmake --build build --config Release --target AxleMaterialGraphCompilerTests --parallel 12` | PASS, exit 0 | `build/agent-runs/c12_02_close_release_build.log` |
+| `cmake --build build --config Release --target KiteMaterialGraphCompilerTests --parallel 12` | PASS, exit 0 | `build/agent-runs/c12_02_close_release_build.log` |
 | `ctest --test-dir build -C Release -R "MaterialGraph(Tests\|CompilerTests)\|MaterialGraphGPU_(dx12\|vulkan)\|MaterialUnitTests" --output-on-failure` | **5/5 PASS**, exit 0 | `build/agent-runs/c12_02_close_release_ctest.log` |
 | `python scripts/check_architecture.py` | **552 sources / 25 CMake files PASS**, exit 0 | Resumed-session tool output |
 | `git diff --check` | PASS, exit 0 | Resumed-session tool output |
 
 The physical tests were explicitly enabled with
-`AXLE_ENABLE_MATERIAL_GRAPH_GPU_TESTS=ON`; they are opt-in in default builds.
+`KITE_ENABLE_MATERIAL_GRAPH_GPU_TESTS=ON`; they are opt-in in default builds.
 The focused corrected Debug 4/4 and Release 3/3 CPU plus 2/2 native runs from the
 prior session remain recorded in `build/agent-runs/c12_02_debug_corrected_tests.log`,
 `c12_02_release_policy.log` and `c12_02_release_native.log`. The final resumed

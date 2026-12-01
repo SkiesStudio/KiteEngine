@@ -50,18 +50,18 @@ Commands ran from the repository root. In this table, `C` is each of `Debug` and
 
 | Check | Command | Exit / observed result |
 | --- | --- | --- |
-| Build | `cmake --build build --config C --target AxleRenderUnitTests AxleEnvironmentRenderingTests AxleEnvironmentBakeTests AxleRHIResourceViewTests AxleEditor --parallel 8` | 0 / 0; existing LNK4098 warning remains |
-| Focused CPU | `build/Tests/C/AxleRenderUnitTests.exe --m15-reflection-capture-contract` | 0 / 0 |
-| Full CPU | `build/Tests/C/AxleRenderUnitTests.exe` | 0 / 0 |
-| Bake | `build/Tests/C/AxleEnvironmentBakeTests.exe` | 0 / 0 |
+| Build | `cmake --build build --config C --target KiteRenderUnitTests KiteEnvironmentRenderingTests KiteEnvironmentBakeTests KiteRHIResourceViewTests KiteEditor --parallel 8` | 0 / 0; existing LNK4098 warning remains |
+| Focused CPU | `build/Tests/C/KiteRenderUnitTests.exe --m15-reflection-capture-contract` | 0 / 0 |
+| Full CPU | `build/Tests/C/KiteRenderUnitTests.exe` | 0 / 0 |
+| Bake | `build/Tests/C/KiteEnvironmentBakeTests.exe` | 0 / 0 |
 | Registered contracts | `ctest --test-dir build -C C --output-on-failure -R "M15ReflectionCaptureContract\|M15EnvironmentContract"` | 0 / 0; 2/2 each |
-| Native storage views | `build/Tests/C/AxleRHIResourceViewTests.exe B storage` | 0 in all 4 combinations |
-| Native rendering | `build/Tests/C/AxleEnvironmentRenderingTests.exe B build/Tests/EnvironmentRendering/Codex-U5C-C-B` | 0 in all 4 combinations; full environment/U4/U5 rendering regressions, including both prefilter fault boundaries |
-| Vulkan view/presentation | `build/Tests/C/AxleRHIResourceViewTests.exe vulkan targets` | 0 / 0 |
-| DX12 view/presentation | `build/Tests/C/AxleRHIResourceViewTests.exe dx12 targets` | 1 / 1 at device initialization; `SwapChainInterface` unavailable, target fixture NOT RUN |
-| Strict Vulkan Editor | `build/Editor/C/AxleEditor.exe --verify-empty-startup --rhi=vulkan --no-fallback` | 0 / 0; Vulkan active, 5 UI frames |
-| Strict DX12 Editor | `build/Editor/C/AxleEditor.exe --verify-empty-startup --rhi=dx12 --no-fallback` | 1 / 1; `SwapChainInterface` unavailable, startup gate NOT RUN |
-| DX12-requested fallback | `build/Editor/C/AxleEditor.exe --verify-empty-startup --rhi=dx12` | 0 / 0; actual backend Vulkan, not DX12 presentation evidence |
+| Native storage views | `build/Tests/C/KiteRHIResourceViewTests.exe B storage` | 0 in all 4 combinations |
+| Native rendering | `build/Tests/C/KiteEnvironmentRenderingTests.exe B build/Tests/EnvironmentRendering/Codex-U5C-C-B` | 0 in all 4 combinations; full environment/U4/U5 rendering regressions, including both prefilter fault boundaries |
+| Vulkan view/presentation | `build/Tests/C/KiteRHIResourceViewTests.exe vulkan targets` | 0 / 0 |
+| DX12 view/presentation | `build/Tests/C/KiteRHIResourceViewTests.exe dx12 targets` | 1 / 1 at device initialization; `SwapChainInterface` unavailable, target fixture NOT RUN |
+| Strict Vulkan Editor | `build/Editor/C/KiteEditor.exe --verify-empty-startup --rhi=vulkan --no-fallback` | 0 / 0; Vulkan active, 5 UI frames |
+| Strict DX12 Editor | `build/Editor/C/KiteEditor.exe --verify-empty-startup --rhi=dx12 --no-fallback` | 1 / 1; `SwapChainInterface` unavailable, startup gate NOT RUN |
+| DX12-requested fallback | `build/Editor/C/KiteEditor.exe --verify-empty-startup --rhi=dx12` | 0 / 0; actual backend Vulkan, not DX12 presentation evidence |
 | Architecture | `python scripts/check_architecture.py` | 0; 613 source files / 25 CMake files |
 | Exchange / whitespace | `python scripts/agent_exchange.py validate`; `git diff --check` | 0 / 0 |
 

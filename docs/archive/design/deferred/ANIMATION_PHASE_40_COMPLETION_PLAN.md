@@ -76,13 +76,13 @@ for this planning-only change.
 Source anchors: [Animation module](../../../../Engine/Animation/CMakeLists.txt),
 [clip sampling](../../../../Engine/Animation/src/AnimationClip.cpp),
 [controller](../../../../Engine/Animation/src/AnimationStateMachine.cpp),
-[components](../../../../Engine/Scene/include/Axle/Components.hpp),
+[components](../../../../Engine/Scene/include/Kite/Components.hpp),
 [scene lifecycle](../../../../Engine/Scene/src/Scene.cpp),
 [scene persistence](../../../../Engine/Scene/src/SceneSerializer.cpp),
-[assembly data](../../../../Engine/Scene/include/Axle/AssemblySerializer.hpp),
-[RHI vertex layouts](../../../../Engine/RHI/include/Axle/RHI/RHIVertexLayout.hpp),
+[assembly data](../../../../Engine/Scene/include/Kite/AssemblySerializer.hpp),
+[RHI vertex layouts](../../../../Engine/RHI/include/Kite/RHI/RHIVertexLayout.hpp),
 [RHI scene draws](../../../../Engine/Scene/src/RHISceneRenderer.cpp),
-[asset types](../../../../Engine/Asset/include/Axle/AssetTypes.hpp),
+[asset types](../../../../Engine/Asset/include/Kite/AssetTypes.hpp),
 [test runner](../../../../Tests/src/Test.cpp).
 
 ### Rendering boundary discovered during inspection
@@ -103,7 +103,7 @@ skeleton overlays remain required DX12/Vulkan work.
 - Device-free skeleton/import/clip/controller evaluation with validation and
   deterministic instance ownership. Runtime logic uses seconds and normalized
   phases; timeline FPS is a display/snap/step setting, not a unit conversion.
-- Versioned `.axleasset` roots for `Skeleton`, `SkeletalMesh`, `AnimationClip`
+- Versioned `.kiteasset` roots for `Skeleton`, `SkeletalMesh`, `AnimationClip`
   and `AnimatorController`; explicit import/bake, editable clip copies and
   cooked geometry readable through FileSystem/VFS. Append enum values.
 - One single-layer controller with Clip, BlendSpace1D and BlendSpace2D motions,
@@ -174,7 +174,7 @@ implementation; K integrates coverage rather than postponing all tests.
 
 | ID | Depends on | Implementation and owned files | Required evidence before package closure | Proposed commit subject |
 | --- | --- | --- | --- | --- |
-| A0 | none | CPU test main/harness and `AxleAnimationUnitTests` in Editor CMake; isolate it from AxleTests window startup | Release checks actually fail on a failing expectation; no window/device creation | `test(animation): add a device-free animation test harness` |
+| A0 | none | CPU test main/harness and `KiteAnimationUnitTests` in Editor CMake; isolate it from KiteTests window startup | Release checks actually fail on a failing expectation; no window/device creation | `test(animation): add a device-free animation test harness` |
 | A1 | A0 | Skeleton validation/topological order, partial-TRS bind fallback, pose validation and lookup rebuilding in Animation | Child-before-parent, multi-root, cycles, rotation-only track, antipodal quaternion, signed scale | `fix(animation): validate rigs and preserve partial bind transforms` |
 | A2 | A1 | SkeletalMeshImporter and CPU mesh preparation; mesh/skin selection, source basis, intermediary nodes, interpolation, four influences | Tiny glTF fixtures with known transforms; unsupported/malformed input diagnosed; no GL context | `fix(animation): normalize skeletal imports without graphics state` |
 | A3 | A1 | Animator/controller definition-instance boundary; duplicate/copy/start/stop adapters in Scene/Components | Two entities and an edit/play scene copy cannot share clocks/triggers; no owning lambda cycle | `fix(animation): isolate animator runtime instances` |
@@ -200,7 +200,7 @@ implementation; K integrates coverage rather than postponing all tests.
 | J1 | B3, G3, H2, I2, E2 | Entity inspector assignment, Content Browser create/open/import, scene detach/rebind, explicit Apply/Make Unique/reload | Closed-loop author -> save -> assign -> duplicate -> reload; scene selection cannot reset dirty assets | `feat(editor): integrate animation assets with scene authoring` |
 | J2 | J1, B2 | Pre-cook bake/validation bridge and Runtime loading; no Editor callback/UI dependency; reference assets | Device-free package load with source files absent; external standalone visual/event run specified | `feat(runtime): load cooked animation assets independently of editor tools` |
 | K1 | all CPU contracts | Consolidate CPU suites, retained Steps 36-41, register actual Step 103/aliases and honest failure propagation | Exact commands/exit codes; unknown/missing suites cannot produce a false PASS | `test(animation): register Phase 40 CPU and integration acceptance` |
-| K2 | F3, H2, I2, J2 | Physical `AxleAnimationGPUTests`, DX12/Vulkan opt-in CTests, deterministic references/captures | Test implementation compiles where possible; physical results are NOT RUN until executed by a capable reviewer | `test(animation): add physical skeletal rendering acceptance fixtures` |
+| K2 | F3, H2, I2, J2 | Physical `KiteAnimationGPUTests`, DX12/Vulkan opt-in CTests, deterministic references/captures | Test implementation compiles where possible; physical results are NOT RUN until executed by a capable reviewer | `test(animation): add physical skeletal rendering acceptance fixtures` |
 | K3 | K1, K2 and external UI | User guide, support matrix, measured acceptance report and roadmap evidence | Record actual CPU/build/GPU/UI/runtime status separately; unchecked gates remain open | `docs(animation): record supported workflows and acceptance evidence` |
 
 ### Execution waves and first useful delivery
@@ -239,16 +239,16 @@ Proposed CPU commands, available only after A0/K1 introduces the target:
 
 ```powershell
 cmake -S . -B build
-cmake --build build --config Release --target AxleAnimationUnitTests --parallel 8
+cmake --build build --config Release --target KiteAnimationUnitTests --parallel 8
 ctest --test-dir build -C Release -R '^AnimationUnitTests$' --output-on-failure
-cmake --build build --config Release --target AxleEditor AxleRuntime AxleTests --parallel 8
-.\build\Editor\Release\AxleTests.exe --step103
+cmake --build build --config Release --target KiteEditor KiteRuntime KiteTests --parallel 8
+.\build\Editor\Release\KiteTests.exe --step103
 ```
 
-The current AxleTests executable initializes graphics. Its TestCommon.hpp already
+The current KiteTests executable initializes graphics. Its TestCommon.hpp already
 keeps test assertions active in Release; preserve that behavior. Its Step 103
 integration is not the device-free entry point. Gemini must
-run the new CPU target even if AxleTests cannot initialize a device, and report
+run the new CPU target even if KiteTests cannot initialize a device, and report
 the latter accurately. Never disable validation, redefine test expectations or
 replace backend drawing with mocked counts to obtain a green report. Record
 pre-existing warnings separately from new warnings; no warning-free claim without

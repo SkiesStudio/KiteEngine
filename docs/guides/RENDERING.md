@@ -2,13 +2,13 @@
 
 Navigation: [documentation hub](../README.md).
 
-AxleEngine currently has an OpenGL rendering path and a separate NRI-based RHI path for Direct3D 12/Vulkan. EditorLayer selects SceneRenderer or RHISceneRenderer; standalone RuntimeLayer currently uses the OpenGL SceneRenderer. This guide primarily explains the OpenGL pipeline. See the [SAD rendering view](../architecture/SAD.md#5-rendering-paths-and-backend-selection), [SDD](../architecture/SDD.md) and [execution flows](../architecture/RUNTIME_FLOWS.md) for current cross-backend boundaries and limitations.
+KiteEngine currently has an OpenGL rendering path and a separate NRI-based RHI path for Direct3D 12/Vulkan. EditorLayer selects SceneRenderer or RHISceneRenderer; standalone RuntimeLayer currently uses the OpenGL SceneRenderer. This guide primarily explains the OpenGL pipeline. See the [SAD rendering view](../architecture/SAD.md#5-rendering-paths-and-backend-selection), [SDD](../architecture/SDD.md) and [execution flows](../architecture/RUNTIME_FLOWS.md) for current cross-backend boundaries and limitations.
 
 ---
 
 ## 🏛️ Pipeline Overview & Multi-Pass Execution
 
-The OpenGL scene path is orchestrated by [`Axle::SceneRenderer`](../../Engine/Scene/include/Axle/SceneRenderer.hpp). Its principal pass structure is illustrated below; feature flags and other rendering paths can change the work executed:
+The OpenGL scene path is orchestrated by [`Kite::SceneRenderer`](../../Engine/Scene/include/Kite/SceneRenderer.hpp). Its principal pass structure is illustrated below; feature flags and other rendering paths can change the work executed:
 
 ```mermaid
 flowchart TD
@@ -39,7 +39,7 @@ flowchart TD
 
 ## ☀️ Real-Time Soft Shadows (Vogel Spiral & Hardware PCF)
 
-AxleEngine utilizes a 16-tap **Vogel Spiral / Poisson Disk** soft shadow sampling technique coupled with hardware bilinear depth comparisons:
+KiteEngine utilizes a 16-tap **Vogel Spiral / Poisson Disk** soft shadow sampling technique coupled with hardware bilinear depth comparisons:
 
 1. **Hardware Comparison Mode**:
    Depth textures are configured with:
@@ -84,7 +84,7 @@ $$F_0 = \text{mix}(\text{vec3}(0.04), \; \text{Albedo}, \; \text{Metallic})$$
 
 ## 🌌 Atmospheric Skybox & Image-Based Lighting (IBL)
 
-AxleEngine supports two distinct environmental skybox pipelines:
+KiteEngine supports two distinct environmental skybox pipelines:
 1. **Procedural Atmospheric Scattering**:
    * Analytical Rayleigh and Mie atmospheric scattering equations evaluated in real time based on Sun elevation and azimuth.
    * Produces realistic day-night cycles: golden sunrise/sunset horizon warming, sharp sun disk with anti-aliasing corona, and twilight star fields.
@@ -96,14 +96,14 @@ AxleEngine supports two distinct environmental skybox pipelines:
 
 ---
 
-## ⚡ Binary Mesh Cache Architecture (`.axlebin`)
+## ⚡ Binary Mesh Cache Architecture (`.kitebin`)
 
 Parsing human-readable 3D formats (such as `.obj` or `.gltf`) at runtime wastes significant CPU cycles parsing text floats and reconstructing index buffers.
 
 ```mermaid
 flowchart LR
-    A["Raw 3D Model (.obj, .gltf) or Text .axle"] -->|AssetSerializer Ingest| B["Normalized Vertex & Index Buffer"]
-    B -->|Save Binary Cache| C["Flat Cache File (.axlebin)"]
+    A["Raw 3D Model (.obj, .gltf) or Text .kite"] -->|AssetSerializer Ingest| B["Normalized Vertex & Index Buffer"]
+    B -->|Save Binary Cache| C["Flat Cache File (.kitebin)"]
     C -->|Timestamp Check: Cache Fresh| D["Binary read and GPU upload"]
     C -->|Timestamp Check: Text Modified| B
 ```
@@ -119,7 +119,7 @@ flowchart LR
 
 ## 🎬 ACES Filmic Tone Mapping & Gamma Correction
 
-PBR lighting accumulates high radiant intensity values ($> 1.0$) that cannot be natively displayed on standard sRGB monitors. AxleEngine applies the **Narkowicz ACES Filmic Tone Mapping** curve:
+PBR lighting accumulates high radiant intensity values ($> 1.0$) that cannot be natively displayed on standard sRGB monitors. KiteEngine applies the **Narkowicz ACES Filmic Tone Mapping** curve:
 
 $$f(x) = \frac{x(2.51x + 0.03)}{x(2.43x + 0.59) + 0.14}$$
 

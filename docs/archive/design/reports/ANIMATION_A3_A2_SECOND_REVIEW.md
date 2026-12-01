@@ -33,9 +33,9 @@ alone. The supplied two Animation CTests pass.
 
 ### S1 / P1: Public construction still bypasses validated mesh publication
 
-Sources: `Engine/Animation/include/Axle/SkeletalMesh.hpp:44`;
+Sources: `Engine/Animation/include/Kite/SkeletalMesh.hpp:44`;
 `Engine/Animation/src/SkeletalMesh.cpp:119`;
-`Engine/Scene/include/Axle/Components.hpp:1371`.
+`Engine/Scene/include/Kite/Components.hpp:1371`.
 
 The report says constructors were made private. The draft constructor is still
 public and does not call `Validate` before storing data or optionally uploading
@@ -124,12 +124,12 @@ unsupported universal guarantee with another.
 
 ## Verification
 
-- Release `AxleAnimationUnitTests` build: PASS.
+- Release `KiteAnimationUnitTests` build: PASS.
 - Registered `AnimationUnitTests` and expected `AnimationHarnessFailure`: 2/2 PASS.
 - Supplementary production-API probe: exit 1, six failing expectations in S1-S4.
 - Known mesh assignment, representable close STEP and constant-next interior
   controls in the probe pass; these are not reported as unfixed.
-- Release `AxleTests` build including Editor/Runtime dependencies: PASS.
+- Release `KiteTests` build including Editor/Runtime dependencies: PASS.
   Existing linker warnings remain; this is not a warning-free-build claim.
 - Native animation UI, new animation RHI pixels and standalone packaged playback
   were not tested in this review.

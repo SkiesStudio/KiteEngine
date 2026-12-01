@@ -11,20 +11,20 @@
 | Responsibility | Current source owner | Observed callers / evidence | M14 migration owner |
 |---|---|---|---|
 | Scene extraction | `Engine/Scene/src/SceneExtraction.cpp` | Builds immutable `RenderWorld`; material sync at lines 310-311 | `ViewContext` input remains `RenderWorld` |
-| RHI-primary renderer facade | `Engine/Scene/include/Axle/RHISceneRenderer.hpp`, `Engine/Scene/src/RHISceneRenderer.cpp` | Editor, RenderService and rendering tests call `RenderScene`/`RenderWorldView` | `RHISceneRenderer` remains public facade; delegates to `RenderScheduler` |
-| Legacy/GL renderer | `Engine/Scene/include/Axle/SceneRenderer.hpp`, `Engine/Scene/src/SceneRenderer.cpp` | OpenGL fallback and legacy scene path | Explicit backend adapter; no direct ECS access from new passes |
-| Snapshot data | `Engine/Renderer/include/Axle/RenderWorld.hpp` | `RenderMaterialData`, mesh instances, lights, probes, fog and DDGI data | Immutable `RenderWorld` contract |
-| Frame recording | `Engine/RHI/include/Axle/RHI/RHIFrameContext.hpp` | Per-view command buffer, upload/uniform arenas and completion token | Owned by `ViewContext` frame execution |
-| Native device/queue | `Engine/RHI/include/Axle/RHI/RHIDevice.hpp` | NRI backend selection, submission, epoch and resource service | Remains below renderer pass layer |
-| Target generation | `Engine/RHI/include/Axle/RHI/RHIViewTargets.hpp` | Color/depth/MSAA/normal/storage/history/AO/bloom/exposure/DDGI/Hi-Z slots | `ViewResourceRegistry` publishes generations |
-| Texture lifetime | `Engine/RHI/include/Axle/RHI/RHITexture.hpp` | Native views plus `RHIResourceLease` and generation retention | Registry and graph retain exact generations through completion |
-| Logical graph | `Engine/Renderer/include/Axle/RenderGraph.hpp`, `Engine/Renderer/src/RenderGraph.cpp` | `RHISceneRenderer.cpp` declares the current pass sequence; tests cover ordering and invalid uses | Graph becomes the only dependency/transition authority |
-| Authoring material | `Engine/Renderer/include/Axle/Material.hpp` | Serialized PBR, texture, surface and advanced material fields | `MaterialResolver` input |
-| Component material mirror | `Engine/Scene/include/Axle/Components.hpp` | `SyncFromAsset()` and `SyncToRHI()` copy authoring state | Generation-tracked instance state |
-| GPU material | `Engine/RHI/include/Axle/RHI/RHIMaterial.hpp`, `Engine/RHI/src/RHIMaterial.cpp` | Texture slots, descriptors and `BuildConstants()` | Output representation of `ResolvedSurface`, not a second authoring model |
+| RHI-primary renderer facade | `Engine/Scene/include/Kite/RHISceneRenderer.hpp`, `Engine/Scene/src/RHISceneRenderer.cpp` | Editor, RenderService and rendering tests call `RenderScene`/`RenderWorldView` | `RHISceneRenderer` remains public facade; delegates to `RenderScheduler` |
+| Legacy/GL renderer | `Engine/Scene/include/Kite/SceneRenderer.hpp`, `Engine/Scene/src/SceneRenderer.cpp` | OpenGL fallback and legacy scene path | Explicit backend adapter; no direct ECS access from new passes |
+| Snapshot data | `Engine/Renderer/include/Kite/RenderWorld.hpp` | `RenderMaterialData`, mesh instances, lights, probes, fog and DDGI data | Immutable `RenderWorld` contract |
+| Frame recording | `Engine/RHI/include/Kite/RHI/RHIFrameContext.hpp` | Per-view command buffer, upload/uniform arenas and completion token | Owned by `ViewContext` frame execution |
+| Native device/queue | `Engine/RHI/include/Kite/RHI/RHIDevice.hpp` | NRI backend selection, submission, epoch and resource service | Remains below renderer pass layer |
+| Target generation | `Engine/RHI/include/Kite/RHI/RHIViewTargets.hpp` | Color/depth/MSAA/normal/storage/history/AO/bloom/exposure/DDGI/Hi-Z slots | `ViewResourceRegistry` publishes generations |
+| Texture lifetime | `Engine/RHI/include/Kite/RHI/RHITexture.hpp` | Native views plus `RHIResourceLease` and generation retention | Registry and graph retain exact generations through completion |
+| Logical graph | `Engine/Renderer/include/Kite/RenderGraph.hpp`, `Engine/Renderer/src/RenderGraph.cpp` | `RHISceneRenderer.cpp` declares the current pass sequence; tests cover ordering and invalid uses | Graph becomes the only dependency/transition authority |
+| Authoring material | `Engine/Renderer/include/Kite/Material.hpp` | Serialized PBR, texture, surface and advanced material fields | `MaterialResolver` input |
+| Component material mirror | `Engine/Scene/include/Kite/Components.hpp` | `SyncFromAsset()` and `SyncToRHI()` copy authoring state | Generation-tracked instance state |
+| GPU material | `Engine/RHI/include/Kite/RHI/RHIMaterial.hpp`, `Engine/RHI/src/RHIMaterial.cpp` | Texture slots, descriptors and `BuildConstants()` | Output representation of `ResolvedSurface`, not a second authoring model |
 | Material Graph | `Engine/Asset/src/MaterialGraphHLSL.cpp`, `Engine/Renderer/src/MaterialSurfaceShader.cpp` | Graph surface generation and custom program path | Must emit the same `ResolvedSurface` fields or explicit unsupported status |
 | Preview | `Engine/UI/src/AssetPreviewPanel.cpp` | Separate `SceneRenderSettings`, RHI viewport and material sync path | Uses same material resolver/defaults as runtime |
-| Feature policy | `Engine/Renderer/include/Axle/SceneRenderSettings.hpp`, `Engine/UI/src/RHIViewportDescriptor.cpp`, `Engine/Scene/src/RenderService.cpp` | SSR/GTAO/contact/fog/DDGI/bloom/exposure/TAA/FXAA target mapping | Capability-aware `ViewContext` policy |
+| Feature policy | `Engine/Renderer/include/Kite/SceneRenderSettings.hpp`, `Engine/UI/src/RHIViewportDescriptor.cpp`, `Engine/Scene/src/RenderService.cpp` | SSR/GTAO/contact/fog/DDGI/bloom/exposure/TAA/FXAA target mapping | Capability-aware `ViewContext` policy |
 
 ### Current pass ownership observed in `RHISceneRenderer.cpp`
 
@@ -52,7 +52,7 @@ The following rules are now frozen for M14 migration:
 Command:
 
 ```text
-cmake --build build --config Debug --target AxleRenderUnitTests AxleEnvironmentRenderingTests --parallel 4
+cmake --build build --config Debug --target KiteRenderUnitTests KiteEnvironmentRenderingTests --parallel 4
 ```
 
 Result: **exit code 0**. Both executables linked successfully. MSVC emitted the existing `LNK4098 defaultlib 'LIBCMT' conflicts` warning for the test targets; no compile or link failure occurred.
@@ -62,7 +62,7 @@ Result: **exit code 0**. Both executables linked successfully. MSVC emitted the 
 Command:
 
 ```text
-build/Tests/Debug/AxleRenderUnitTests.exe
+build/Tests/Debug/KiteRenderUnitTests.exe
 ```
 
 Result: **exit code 0**. Passed RenderContracts, RenderPolicy, RenderPrimitives, RenderWorld extraction, RenderService/ViewRequest, snapshot queue, worker lifecycle, parallel-recording probe/fallback and transient-graph planner suites.
@@ -72,7 +72,7 @@ Result: **exit code 0**. Passed RenderContracts, RenderPolicy, RenderPrimitives,
 Command:
 
 ```text
-build/Tests/Debug/AxleEnvironmentRenderingTests.exe dx12 build/Tests/Work/M14-U0-baseline
+build/Tests/Debug/KiteEnvironmentRenderingTests.exe dx12 build/Tests/Work/M14-U0-baseline
 ```
 
 Result: **exit code 0**. The fixture initialized native D3D12 on an NVIDIA GeForce RTX 3070, compiled the ForwardPBR and auxiliary pipelines, rendered the HDR/environment cases and reported:
@@ -137,7 +137,7 @@ ldr.ppm=8DEE30E2CAA26A23F15A2E903788B34B4BD247A15CCB4FEED7EC8B3DB1BC71EE
 - The graph is declared in the renderer but pass recording and descriptor mutation remain colocated there.
 - Material data is duplicated across asset, component, snapshot and runtime representations until U3 introduces `ResolvedSurface`.
 - The native fixture intentionally logs missing-HDR fallback attempts; the fallback path is part of the test and passed.
-- The no-argument invocation of `AxleEnvironmentRenderingTests.exe` returns exit code 1 because its contract requires `<backend> <output-directory>`; the correctly parameterized invocation passed.
+- The no-argument invocation of `KiteEnvironmentRenderingTests.exe` returns exit code 1 because its contract requires `<backend> <output-directory>`; the correctly parameterized invocation passed.
 - OpenGL/Vulkan evidence is not required to close U0's baseline fixture, but is required by U7/U9 before the architecture milestone is accepted.
 
 ## 5. U0 decision

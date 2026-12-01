@@ -36,15 +36,15 @@ interactive editor checklist below; Phase 40 has not started.
 From the repository root, with MSVC and the project's native dependencies:
 
 ```powershell
-cmake -S . -B build -DAXLE_ENABLE_VFX_GPU_TESTS=ON
-cmake --build build --config Release --target AxleVFXUnitTests AxleVFXGPUTests AxleTests AxleMaterialUnitTests --parallel 12
+cmake -S . -B build -DKITE_ENABLE_VFX_GPU_TESTS=ON
+cmake --build build --config Release --target KiteVFXUnitTests KiteVFXGPUTests KiteTests KiteMaterialUnitTests --parallel 12
 ctest --test-dir build -C Release --output-on-failure
 ```
 
 GPU CTest registration is off by default. Enabling it explicitly requires real
 supported hardware; the tests reject software adapters and backend fallback.
-`AxleVFXGPUTests` uses `AXLE_VFX_TEST_BACKEND=D3D12` or `Vulkan`.
-`AXLE_VFX_CAPTURE_DIR` optionally redirects captures outside project assets.
+`KiteVFXGPUTests` uses `KITE_VFX_TEST_BACKEND=D3D12` or `Vulkan`.
+`KITE_VFX_CAPTURE_DIR` optionally redirects captures outside project assets.
 Default artifacts are in `build/vfx-captures/d3d12` and `build/vfx-captures/vulkan`.
 
 The GPU fixtures cover independent textures/instance data with reversed draw
@@ -61,8 +61,8 @@ timestamp measurements or a general engine performance benchmark.
 
 ## Final validation record
 
-- Release builds: `AxleVFXUnitTests`, `AxleVFXGPUTests`, `AxleTests`,
-  `AxleMaterialUnitTests`, and their `AxleEditor`/`AxleRuntime` dependencies: PASS.
+- Release builds: `KiteVFXUnitTests`, `KiteVFXGPUTests`, `KiteTests`,
+  `KiteMaterialUnitTests`, and their `KiteEditor`/`KiteRuntime` dependencies: PASS.
 - CTest: **4/4 PASS** (Material CPU, VFX CPU with seven suites, physical D3D12 VFX,
   physical Vulkan VFX), NVIDIA GeForce RTX 3070, fallback disabled.
 - Historical Step 102 with requested physical D3D12 acceptance: PASS.
@@ -130,7 +130,7 @@ was retired; use this report and actual source names for current status.
 
 A user-provided crash log after Content Browser Create VFX records an access
 violation in NRI D3D12 `CommandBufferD3D12::SetVertexBuffers`, reading the native
-resource in `BufferD3D12::GetDeviceAddress`. The new `.axleasset` had already been
+resource in `BufferD3D12::GetDeviceAddress`. The new `.kiteasset` had already been
 written. This identifies the failing draw path; it does not establish why the
 original native allocation failed, since that driver/allocation diagnostic was
 not captured. Ordinary continuous emission also passed before this correction.
@@ -160,7 +160,7 @@ Corrections:
 Verification:
 
 ```powershell
-cmake --build build --config Release --target AxleVFXUnitTests AxleVFXGPUTests AxleEditor AxleTests AxleMaterialUnitTests --parallel 12
+cmake --build build --config Release --target KiteVFXUnitTests KiteVFXGPUTests KiteEditor KiteTests KiteMaterialUnitTests --parallel 12
 ctest --test-dir build -C Release --output-on-failure
 ```
 
@@ -177,7 +177,7 @@ interface override; ordinary rendering/readback still uses the real device.
 Final build/test logs: `build/vfx-create-final-regression-build.log` and
 `build/vfx-create-final-regression-tests.log`; the pre-fix failure is recorded in
 `build/vfx-create-failure-before.log`. Step 102 also passed with
-`AXLE_VFX_TEST_BACKEND=D3D12` and captures outside project assets; its log is
+`KITE_VFX_TEST_BACKEND=D3D12` and captures outside project assets; its log is
 `build/vfx-create-step102.log`. These are local generated evidence.
 
 The actual right-click menu was **NOT RUN** interactively: the Computer Use native
@@ -223,7 +223,7 @@ fixture is D3D12-only. Actual context-menu mouse input and OpenGL remain NOT RUN
 Verification commands:
 
 ```powershell
-cmake --build build --config Release --target AxleVFXGPUTests AxleVFXUnitTests AxleTests --parallel 12
+cmake --build build --config Release --target KiteVFXGPUTests KiteVFXUnitTests KiteTests --parallel 12
 ctest --test-dir build -C Release --output-on-failure
 ```
 
@@ -235,7 +235,7 @@ recreation or general device-loss recovery is claimed by this change.
 
 Result: Release build and all four CTest entries PASS on the physical RTX 3070
 (Material CPU, VFX CPU, particle D3D12 and Vulkan). Step 102 also PASS with
-`AXLE_VFX_TEST_BACKEND=D3D12`; see `build/thumbnail-retirement-step102.log`.
+`KITE_VFX_TEST_BACKEND=D3D12`; see `build/thumbnail-retirement-step102.log`.
 The existing LNK4098 link warning remains. The thumbnail ImGui readback and heap
 bounds checks execute as part of the D3D12 GPU fixture.
 
@@ -279,10 +279,10 @@ mouse/keyboard interaction and a separate OpenGL session remain **NOT RUN**.
 Verification commands:
 
 ```powershell
-cmake --build build --config Release --target AxleVFXUnitTests AxleVFXGPUTests AxleEditor AxleTests --parallel 12
+cmake --build build --config Release --target KiteVFXUnitTests KiteVFXGPUTests KiteEditor KiteTests --parallel 12
 ctest --test-dir build -C Release --output-on-failure
-$env:AXLE_VFX_TEST_BACKEND = 'D3D12'
-& build/Editor/Release/AxleTests.exe --step102
+$env:KITE_VFX_TEST_BACKEND = 'D3D12'
+& build/Editor/Release/KiteTests.exe --step102
 ```
 
 Evidence logs: `build/vfx-authoring-verified-build.log`,

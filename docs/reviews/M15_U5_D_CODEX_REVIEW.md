@@ -58,7 +58,7 @@ the primary Codex reviewer, not delegated or copied from Gemini.
 Built the final source in Debug and Release with:
 
 ```text
-cmake --build build --config C --target AxleRenderUnitTests AxleEnvironmentRenderingTests AxleEnvironmentBakeTests AxleRHIResourceViewTests AxleEditor --parallel 6
+cmake --build build --config C --target KiteRenderUnitTests KiteEnvironmentRenderingTests KiteEnvironmentBakeTests KiteRHIResourceViewTests KiteEditor --parallel 6
 ```
 
 `C` is `Debug` or `Release`. Both full builds exited 0. After the fixture ordering
@@ -68,19 +68,19 @@ and `build/Codex-U5D-{Debug,Release}-rebuild*.log`.
 
 | Final command/check | Debug | Release |
 | --- | --- | --- |
-| `AxleRenderUnitTests.exe --m15-reflection-capture-contract` | exit 0 | exit 0 |
-| `AxleRenderUnitTests.exe --lighting-services` | exit 0 | exit 0 |
-| `AxleRenderUnitTests.exe` (full) | exit 0 | exit 0 |
-| `AxleEnvironmentBakeTests.exe` | exit 0 | exit 0 |
+| `KiteRenderUnitTests.exe --m15-reflection-capture-contract` | exit 0 | exit 0 |
+| `KiteRenderUnitTests.exe --lighting-services` | exit 0 | exit 0 |
+| `KiteRenderUnitTests.exe` (full) | exit 0 | exit 0 |
+| `KiteEnvironmentBakeTests.exe` | exit 0 | exit 0 |
 | `ctest --test-dir build -C C -R "M15ReflectionCaptureContract\|M15EnvironmentContract" --output-on-failure` | exit 0, 2/2 | exit 0, 2/2 |
-| `AxleRHIResourceViewTests.exe dx12 storage` | exit 0 | exit 0 |
-| `AxleRHIResourceViewTests.exe vulkan storage` | exit 0 | exit 0 |
-| `AxleRHIResourceViewTests.exe dx12 targets` | exit 0 | exit 0 |
-| `AxleRHIResourceViewTests.exe vulkan targets` | exit 0 | exit 0 |
-| `AxleEnvironmentRenderingTests.exe dx12 <artifact-dir>` | exit 0 | exit 0 |
-| `AxleEnvironmentRenderingTests.exe vulkan <artifact-dir>` | exit 0 | exit 0 |
-| `AxleEditor.exe --verify-empty-startup --rhi=dx12 --no-fallback` | exit 0, 5 UI frames | exit 0, 5 UI frames |
-| `AxleEditor.exe --verify-empty-startup --rhi=vulkan --no-fallback` | exit 0, 5 UI frames | exit 0, 5 UI frames |
+| `KiteRHIResourceViewTests.exe dx12 storage` | exit 0 | exit 0 |
+| `KiteRHIResourceViewTests.exe vulkan storage` | exit 0 | exit 0 |
+| `KiteRHIResourceViewTests.exe dx12 targets` | exit 0 | exit 0 |
+| `KiteRHIResourceViewTests.exe vulkan targets` | exit 0 | exit 0 |
+| `KiteEnvironmentRenderingTests.exe dx12 <artifact-dir>` | exit 0 | exit 0 |
+| `KiteEnvironmentRenderingTests.exe vulkan <artifact-dir>` | exit 0 | exit 0 |
+| `KiteEditor.exe --verify-empty-startup --rhi=dx12 --no-fallback` | exit 0, 5 UI frames | exit 0, 5 UI frames |
+| `KiteEditor.exe --verify-empty-startup --rhi=vulkan --no-fallback` | exit 0, 5 UI frames | exit 0, 5 UI frames |
 
 All four native rendering runs cover U4/U5 regressions, U5D-R1 through R5,
 prefilter rollback at both command boundaries, retained HDR texels, and real

@@ -7,7 +7,7 @@
 
 ## 1. Executive Summary & The Triad of Optimization
 
-Following the formal completion and acceptance of the architectural stabilization sequence (**OPT-00 through OPT-10**), AxleEngine will transition from core foundation hardening into the **Engine Evolution & Upgrade Phase**.
+Following the formal completion and acceptance of the architectural stabilization sequence (**OPT-00 through OPT-10**), KiteEngine will transition from core foundation hardening into the **Engine Evolution & Upgrade Phase**.
 
 This roadmap consolidates three interconnected, high-performance systems into a unified master blueprint:
 1. **Performance-First Lighting Stack:** Cinematic lighting (3.5ms – 5.0ms GPU budget) delivering 90% of Lumen's visual impact at 5–10x higher frame rates.
@@ -47,7 +47,7 @@ flowchart TD
 > [!IMPORTANT]
 > **Core Mandate:** DDGI Probes is designated as a **First-Class Mandatory Pillar** of the Post-OPT-10 visual upgrade. It replaces flat ambient lighting with real-time, multi-bounce indirect illumination and realistic color bleeding (e.g. sun hitting a red brick wall casts a warm crimson bounce light onto adjacent floors and ceilings) without the crippling hardware penalty of Lumen.
 
-#### Technical Architecture of DDGI in AxleEngine:
+#### Technical Architecture of DDGI in KiteEngine:
 1. **Probe Grid Volume:**
    - An axis-aligned 3D lattice of probes enclosing the playable scene space (e.g., $32 \times 16 \times 32$ probes spaced 2–3 meters apart).
    - Can dynamically scroll with the player (Cascaded / Scrolling Probe Volume) to support vast open-world areas.
@@ -126,7 +126,7 @@ Prevents CPU saturation and frame hitching when populating large worlds with tho
 
 ---
 
-## 5. Architectural Subsystem Mapping in AxleEngine
+## 5. Architectural Subsystem Mapping in KiteEngine
 
 | Feature | Engine Layer | Existing Core Component Utilized |
 | :--- | :--- | :--- |

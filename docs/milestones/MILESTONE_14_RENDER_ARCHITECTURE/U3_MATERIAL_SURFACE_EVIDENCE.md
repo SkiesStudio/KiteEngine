@@ -32,7 +32,7 @@ as supported. This does not implement M15 feature nodes or visual fidelity.
 
 | Check | Result | Source anchor |
 |---|---|---|
-| Canonical schema and texture owners | PASS (self-verified) | `Engine/Renderer/include/Axle/ResolvedSurface.hpp:16` |
+| Canonical schema and texture owners | PASS (self-verified) | `Engine/Renderer/include/Kite/ResolvedSurface.hpp:16` |
 | Snapshot/material validation and procedural adapter | PASS (self-verified) | `Engine/Renderer/src/ResolvedSurface.cpp:81`, `:153` |
 | Common shader inputs, effective properties, unsupported status | PASS (self-verified) | `Engine/Renderer/src/ShaderSurface.cpp:37` |
 | Live custom/built-in lowering | PASS (self-verified) | `Engine/Scene/src/RHISceneRendererPasses.cpp:728`, `:765` |
@@ -77,10 +77,10 @@ are ignored build artifacts. Fresh closeout runs are recorded in section 4.
 ### Builds
 
 ```text
-cmake --build build --config Debug --target AxleRenderUnitTests AxleMaterialGraphRuntimeTests AxleMaterialGraphCompilerTests AxleMaterialGraphResourceTests --parallel 6
-cmake --build build --config Debug --target AxleEnvironmentRenderingTests AxleCascadedShadowRenderingTests AxleLocalShadowRenderingTests AxlePreviewRenderTests AxleRuntimeRenderTests AxleMaterialGraphOpenGLPolicyTests --parallel 6
-cmake --build build --config Release --target AxleRenderUnitTests AxleMaterialGraphRuntimeTests AxleMaterialGraphCompilerTests AxleMaterialGraphResourceTests --parallel 6
-cmake --build build --config Debug --target AxleMaterialUnitTests --parallel 6
+cmake --build build --config Debug --target KiteRenderUnitTests KiteMaterialGraphRuntimeTests KiteMaterialGraphCompilerTests KiteMaterialGraphResourceTests --parallel 6
+cmake --build build --config Debug --target KiteEnvironmentRenderingTests KiteCascadedShadowRenderingTests KiteLocalShadowRenderingTests KitePreviewRenderTests KiteRuntimeRenderTests KiteMaterialGraphOpenGLPolicyTests --parallel 6
+cmake --build build --config Release --target KiteRenderUnitTests KiteMaterialGraphRuntimeTests KiteMaterialGraphCompilerTests KiteMaterialGraphResourceTests --parallel 6
+cmake --build build --config Debug --target KiteMaterialUnitTests --parallel 6
 ```
 
 Logs: `build/m14-u3-integration-build.log`,
@@ -91,15 +91,15 @@ default-library warning; linking and all five material suites succeeded.
 ### CPU and graph fixtures
 
 ```text
-build/Tests/{Debug,Release}/AxleRenderUnitTests.exe
-build/Tests/Debug/AxleMaterialUnitTests.exe
-build/Tests/Debug/AxleMaterialGraphOpenGLPolicyTests.exe
-build/Tests/{Debug,Release}/{AxleMaterialGraphCompilerTests,AxleMaterialGraphRuntimeTests,AxleMaterialGraphResourceTests}.exe {policy,dx12,vulkan} <fixture> <output>
+build/Tests/{Debug,Release}/KiteRenderUnitTests.exe
+build/Tests/Debug/KiteMaterialUnitTests.exe
+build/Tests/Debug/KiteMaterialGraphOpenGLPolicyTests.exe
+build/Tests/{Debug,Release}/{KiteMaterialGraphCompilerTests,KiteMaterialGraphRuntimeTests,KiteMaterialGraphResourceTests}.exe {policy,dx12,vulkan} <fixture> <output>
 ```
 
 The braces above denote separately executed matrix entries, not literal shell
 syntax. Fixture:
-`D:/WorkSpace/AxleEngine/Tests/Fixtures/MaterialGraph/M_RustMetal.axleasset`.
+`D:/WorkSpace/KiteEngine/Tests/Fixtures/MaterialGraph/M_RustMetal.kiteasset`.
 An absolute input is required because fixture bootstrap changes the asset root.
 Output is under `build/Tests/Work/M14-u3-final`, with Release runs in its
 `Release` subdirectory. Native GPU runs were sequential.
@@ -124,8 +124,8 @@ Output is under `build/Tests/Work/M14-u3-final`, with Release runs in its
 
 Logs: `build/m14-u3-final-unit.log`, `build/m14-u3-release-unit.log`,
 `build/m14-u3-material-unit.log`, `build/m14-u3-opengl-policy.log`,
-`build/m14-u3-AxleMaterialGraph*Tests-{policy,dx12,vulkan}.log` and
-`build/m14-u3-release-AxleMaterialGraph*Tests-{policy,dx12,vulkan}.log`.
+`build/m14-u3-KiteMaterialGraph*Tests-{policy,dx12,vulkan}.log` and
+`build/m14-u3-release-KiteMaterialGraph*Tests-{policy,dx12,vulkan}.log`.
 Source: `Tests/rendering/Test_ResolvedSurfaceUnit.cpp:105`,
 `Tests/rendering/Test_ViewContextUnit.cpp:64`,
 `Tests/src/Test_MaterialGraphCompiler.cpp:290`,
@@ -134,19 +134,19 @@ Source: `Tests/rendering/Test_ResolvedSurfaceUnit.cpp:105`,
 ### Native and product regressions (Debug)
 
 ```text
-build/Tests/Debug/AxleEnvironmentRenderingTests.exe {dx12,vulkan,gl} <output>
-build/Tests/Debug/{AxleCascadedShadowRenderingTests,AxleLocalShadowRenderingTests}.exe {dx12,vulkan} <output>
-build/Tests/Debug/AxlePreviewRenderTests.exe {dx12,vulkan,gl} surfaces
-build/Tests/Debug/AxlePreviewRenderTests.exe {dx12,vulkan} particles
-AxleRuntimeRenderTests.exe dx12
-AxleRuntimeRenderTests.exe dx12 cooked
+build/Tests/Debug/KiteEnvironmentRenderingTests.exe {dx12,vulkan,gl} <output>
+build/Tests/Debug/{KiteCascadedShadowRenderingTests,KiteLocalShadowRenderingTests}.exe {dx12,vulkan} <output>
+build/Tests/Debug/KitePreviewRenderTests.exe {dx12,vulkan,gl} surfaces
+build/Tests/Debug/KitePreviewRenderTests.exe {dx12,vulkan} particles
+KiteRuntimeRenderTests.exe dx12
+KiteRuntimeRenderTests.exe dx12 cooked
 ```
 
 Environment, cascade/local shadow cache/cutout/resize/retry, surface preview,
 soft-particle preview and Runtime startup/input/simulation/presentation/shutdown
 passed. Runtime ran from `build/Tests/Debug`; product runs prepend the absolute
 Debug test, Engine/PluginSDK, Runtime and Editor binary directories to PATH.
-Logs: `build/m14-u3-regression-Axle*Tests-*.log`,
+Logs: `build/m14-u3-regression-Kite*Tests-*.log`,
 `build/m14-u3-preview-{dx12,vulkan,gl}-surfaces.log`,
 `build/m14-u3-preview-{dx12,vulkan}-particles.log`,
 `build/m14-u3-runtime-dx12.log`, `build/m14-u3-runtime-dx12-cooked.log`.
@@ -183,7 +183,7 @@ lifetime/negative fixtures at `b476686`, and explicitly returned **PASS: no
 remaining U3 blocker; the pending correction gate may close**. This satisfies the
 working protocol's final correction recheck. No Gemini approval is inferred.
 
-Fresh Debug build of `AxleRenderUnitTests` and `AxleMaterialGraphCompilerTests`,
+Fresh Debug build of `KiteRenderUnitTests` and `KiteMaterialGraphCompilerTests`,
 the CPU suite and native compiler fixtures on D3D12/Vulkan all returned exit 0.
 Both native image comparisons had maximum error zero; cube/no-SRV negative cases
 and the unchanged validation-error-count assertion passed. Logs are

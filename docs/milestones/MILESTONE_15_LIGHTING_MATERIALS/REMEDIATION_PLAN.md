@@ -12,7 +12,7 @@ This is a correction and completion plan for the existing [PLAN.md](PLAN.md) and
 ## 1. Scope, preservation, and acceptance boundaries
 
 - Preserve working CSM, local shadows, environment baking/publication/cache, useful BRDF work, and RHI ownership infrastructure unless focused verification finds a defect.
-- Do not hard-reset the shared checkout. `Samples/Sandbox/assets/scenes/Test.axlescene` has user changes at the inspected baseline. Do not overwrite, stage, or commit them.
+- Do not hard-reset the shared checkout. `Samples/Sandbox/assets/scenes/Test.kitescene` has user changes at the inspected baseline. Do not overwrite, stage, or commit them.
 - Save a recovery reference and a non-destructive backup of user changes before any future structural implementation. A separate worktree may be used for before/after comparisons; it is not permission for concurrent source writers.
 - Keep implementation, self-verification, independent review, and acceptance as separate states. A compiled shader, allocated texture, dispatched pass, nonempty image, or working UI toggle is not evidence of algorithm correctness.
 - Core readiness, full M15 contract completion, experimental DDGI readiness, and precise dynamic mirror rendering are distinct acceptance results. Do not silently remove failed items from the full milestone claim.

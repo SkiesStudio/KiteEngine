@@ -16,14 +16,14 @@ python scripts/check_architecture.py --report build/opt01-fix/source-graph.json
 The first command requests CMake File API codemodel v2 and reconfigures the selected
 build directory. It records repository HEAD, gitlink pins and actual submodule
 checkouts, vendor source-tree hashes, CMake version/generator and actual Debug/Release
-Axle target build prerequisites and compiler include directories. Repository/build
+Kite target build prerequisites and compiler include directories. Repository/build
 paths are normalized; external include paths retain only their leaf name. It is a
 dated inventory, not a runtime performance or packaged-product test.
 
-The snapshot contains **29 Axle targets in each configuration**, including products,
+The snapshot contains **29 Kite targets in each configuration**, including products,
 modules and explicit tests. File API dependency lists include transitive build
 prerequisites; they are not mislabeled direct link statements. It verifies that
-`AxleJobsECSTests` and `AxleAllTests` have no Editor/Runtime build prerequisite.
+`KiteJobsECSTests` and `KiteAllTests` have no Editor/Runtime build prerequisite.
 CMake **3.31.5**, Visual Studio 17 2022, x64, multi-config were observed.
 
 Separately, the source checker records **104 source-declared link edges**, **694
@@ -74,7 +74,7 @@ that AF-01 is implemented or failure-injection tests already pass.
 
 | Source | Current behavior | Owning follow-up |
 | --- | --- | --- |
-| [AssetMetadata](../../Engine/Asset/include/Axle/AssetMetadata.hpp), [metadata serializer](../../Engine/Asset/src/AssetMetadataSerializer.cpp), lines 15-89 | Sidecar is `assetPath + .meta`; stores UUID, Type, FilePath; no explicit schema version. Metadata writes directly with ofstream. | AF-01 version/identity rules and safe persistence |
+| [AssetMetadata](../../Engine/Asset/include/Kite/AssetMetadata.hpp), [metadata serializer](../../Engine/Asset/src/AssetMetadataSerializer.cpp), lines 15-89 | Sidecar is `assetPath + .meta`; stores UUID, Type, FilePath; no explicit schema version. Metadata writes directly with ofstream. | AF-01 version/identity rules and safe persistence |
 | [AssetManager](../../Engine/Asset/src/AssetManager.cpp), lines 83-122 | Valid metadata UUID is reused; missing or corrupt metadata generates a new UUID. Serialize result is ignored before publication into maps. Duplicate UUID map entries can replace previous metadata without a collision diagnostic. | AF-01 stable identity, recovery and checked publication |
 | [AssetManager](../../Engine/Asset/src/AssetManager.cpp), lines 25-35 and 190-216 | Keys are lowercased relative paths; rename moves the sidecar and updates registry paths, but does not surface rename failure as a recovery transaction. | AF-01 root/relocation/copy policy and diagnostics |
 | [Ignore policy](../../.gitignore) | Blanket `*.meta` ignore; `git ls-files '*.meta'` finds zero tracked sidecars. Fresh-checkout asset UUID continuity is not established. | AF-01 authored metadata versus generated workspace ignores |
@@ -107,7 +107,7 @@ violations. Completing AF-01 does not require the later AF-04 module extraction.
 
 [Maintained build guide](../guides/BUILD_WORKFLOWS.md) and
 [Tests layout](../../Tests/README.md) define product/fixture locations. Tests are
-EXCLUDE_FROM_ALL and grouped by AxleAllTests. The corrections rebuild the changed
+EXCLUDE_FROM_ALL and grouped by KiteAllTests. The corrections rebuild the changed
 jobs/ECS target in Debug/Release and run CTest **15/15** in each configuration.
 Native baseline collection has four ordinary PASS results, four real recorded
 Engine defects and three intentional harness validations. The defects are not
@@ -120,7 +120,7 @@ is claimed. Rendering/device and plugin/product changes remain later packages.
 
 The corrected current-format scene/assembly/copy/duplicate and ordinary physics
 lifecycle checks pass. OPT-00's full product/startup verification remains pending.
-Editor/Runtime rebuilds, full AxleTests/GPU execution, interactive UI, packaged
+Editor/Runtime rebuilds, full KiteTests/GPU execution, interactive UI, packaged
 export, sanitizer and performance checks were not rerun for these tool corrections.
 Gemini's earlier product/integration results remain reported evidence. This
 baseline does not mark OPT-00 or all OPT-01 complete.

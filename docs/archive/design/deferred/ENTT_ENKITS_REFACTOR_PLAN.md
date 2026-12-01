@@ -402,7 +402,7 @@ Current ScriptableEntity exposes only OnUpdate. Preserve that frame callback's
 role, add explicit OnFixedUpdate and OnLateUpdate contracts, and migrate the
 known physics-driving versus camera/HUD scripts deliberately. Adding virtuals
 changes the C++ script ABI: rebuild all script modules, version the ABI handshake
-and reject old DLLs before using their vtables. Do not load an old AxleScripts.dll
+and reject old DLLs before using their vtables. Do not load an old KiteScripts.dll
 against a new ScriptableEntity layout or silently call old OnUpdate N times/frame.
 
 Held input applies to all applicable ticks. Edge input is consumed once by its
@@ -473,7 +473,7 @@ not authorization to start all packages or run concurrent writers.
   contexts and synchronize submit-versus-shutdown admission.
 - Define stopped/reinitialized epoch behavior; remove accidental zero-thread identity
   fallback. Separate total scheduler threads from worker-count diagnostics.
-- **Files:** `Engine/Core/include/Axle/JobSystem.hpp`, its implementation,
+- **Files:** `Engine/Core/include/Kite/JobSystem.hpp`, its implementation,
   Application runtime setup and the thread/lifecycle fixtures.
 - **Verification:** owner/enki worker/external thread identities, Init(1/2), invalid
   external scheduler calls, admission races and reinitialization all have defined results.
@@ -555,7 +555,7 @@ not authorization to start all packages or run concurrent writers.
 - Partition IDs from valid view iteration initially; prepare storage, define empty
   component/const access behavior and require unique ForEachEntity write targets.
 - Preserve callback signatures and synchronous join; structural changes are deferred.
-- **Files:** `Engine/Scene/include/Axle/ParallelECS.hpp` and focused EnTT tests.
+- **Files:** `Engine/Scene/include/Kite/ParallelECS.hpp` and focused EnTT tests.
 - **Verification:** serial/parallel set equivalence after removals with packed/stable
   pools, single/multiple components, empty components, sparse matches and duplicate input IDs.
 - **Done:** ECSJ-04 tombstone reproduction passes without weakening callback validation.
@@ -706,15 +706,15 @@ mock callback test cannot substitute for the real DLL teardown rows.
 
 ## 11. Build, evidence and measurement
 
-Implemented targets include `AxleJobsECSTests`, `AxleArchitectureStressTests`,
-`AxleScriptLifecycleReviewTests` and the SceneData/simulation suites under `Tests/`.
-They are EXCLUDE_FROM_ALL and built explicitly by AxleAllTests. CTest labels
+Implemented targets include `KiteJobsECSTests`, `KiteArchitectureStressTests`,
+`KiteScriptLifecycleReviewTests` and the SceneData/simulation suites under `Tests/`.
+They are EXCLUDE_FROM_ALL and built explicitly by KiteAllTests. CTest labels
 `ecs-jobs` and `architecture` select the CPU/stress gates. Actual Editor/Runtime
 parity and physical render/product probes are separately invoked by the maintained
 acceptance runner; they are not transitive CPU-test build dependencies.
 
 ```powershell
-cmake --build build --config Debug --target AxleAllTests --parallel 8
+cmake --build build --config Debug --target KiteAllTests --parallel 8
 ctest --test-dir build -C Debug -L ecs-jobs --output-on-failure
 python scripts/run_architecture_acceptance.py --build build --output build/acceptance
 ```

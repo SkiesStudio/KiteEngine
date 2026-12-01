@@ -68,9 +68,9 @@ Those checks belong to the later U1 validation leaves.
 
 | Command | Result |
 |---|---|
-| `cmake --build build --config Debug --target AxleRenderUnitTests --parallel 6` | exit 0 |
+| `cmake --build build --config Debug --target KiteRenderUnitTests --parallel 6` | exit 0 |
 | `ctest --test-dir build -C Debug -R '^RenderUnitTests$' --output-on-failure` | exit 0, 1/1 |
-| `cmake --build build --config Release --target AxleRenderUnitTests --parallel 6` | exit 0 |
+| `cmake --build build --config Release --target KiteRenderUnitTests --parallel 6` | exit 0 |
 | `ctest --test-dir build -C Release -R '^RenderUnitTests$' --output-on-failure` | exit 0, 1/1 |
 | Independent threshold reproduction using the `LightingService.cpp` expressions | directional, point and spot discontinuities reproduced |
 
@@ -105,7 +105,7 @@ compares actual output pixels at fixed authored exposure 1.0:
 | Vulkan Release | 245 → 147 | 32 → 142 |
 
 All four native runs exited 0 with validation enabled. Debug and Release
-`AxleEditor` builds exited 0. Computer Use returned `native pipe is unavailable`,
+`KiteEditor` builds exited 0. Computer Use returned `native pipe is unavailable`,
 so the user supplied Editor screenshots directly in the conversation.
 
 ## Final Editor evidence and acceptance

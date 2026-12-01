@@ -69,8 +69,8 @@ Dynamic probe capture, multi-probe blending and DDGI feedback remain M15 scope.
 Both commands returned exit 0 at source `3af60f6`:
 
 ```text
-cmake --build build --config Debug --target AxleRenderUnitTests AxleEnvironmentRenderingTests AxleCascadedShadowRenderingTests AxleLocalShadowRenderingTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleRenderGraphTests --parallel 4
-cmake --build build --config Release --target AxleRenderUnitTests AxleEnvironmentRenderingTests AxleCascadedShadowRenderingTests AxleLocalShadowRenderingTests AxleRuntimeRenderTests AxlePreviewRenderTests AxleRenderGraphTests --parallel 4
+cmake --build build --config Debug --target KiteRenderUnitTests KiteEnvironmentRenderingTests KiteCascadedShadowRenderingTests KiteLocalShadowRenderingTests KiteRuntimeRenderTests KitePreviewRenderTests KiteRenderGraphTests --parallel 4
+cmake --build build --config Release --target KiteRenderUnitTests KiteEnvironmentRenderingTests KiteCascadedShadowRenderingTests KiteLocalShadowRenderingTests KiteRuntimeRenderTests KitePreviewRenderTests KiteRenderGraphTests --parallel 4
 ```
 
 | Executed suite | Debug | Release |

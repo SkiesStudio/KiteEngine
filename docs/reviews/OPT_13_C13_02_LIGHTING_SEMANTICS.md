@@ -57,7 +57,7 @@ below.
 
 | Final gate | Result |
 | --- | --- |
-| Debug Editor, Runtime and AxleAllTests build | Exit 0; `build/c13_02_semantics_all_final_debug_build.log` |
+| Debug Editor, Runtime and KiteAllTests build | Exit 0; `build/c13_02_semantics_all_final_debug_build.log` |
 | Debug all registered CTest | **113/113**, exit 0; `build/c13_02_semantics_all_final_debug_ctest.log` |
 | Release products and affected tests | Build exit 0; focused CTest **9/9**, exit 0; `build/c13_02_semantics_verified_release_build.log` and `build/c13_02_semantics_verified_release_ctest.log` |
 | Physical OpenGL source/cache explicit and fallback regression | **4/4** Debug/Release command outcomes, exit 0; `build/c13_02_semantics_verified_opengl_<config>_<mode>.log` |

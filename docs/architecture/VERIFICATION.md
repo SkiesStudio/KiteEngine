@@ -11,7 +11,7 @@ Review date: **2026-11-01**. Source revision inspected: `c58a650` (working tree,
 
 - 420 first-party source/text-asset/configuration files scanned completely by tooling, totaling 113,222 lines.
 - 445 lexical C++ class/struct declaration locations, including nested/local/test/sample types. This is not a count of unique public engine classes.
-- 114 direct Axle target link edges and 92 cross-directory include pairs, extracted from first-party configuration/source.
+- 114 direct Kite target link edges and 92 cross-directory include pairs, extracted from first-party configuration/source.
 - Manual interpretation focused on public APIs, target boundaries, ownership, entry points and major integration paths. Existing domain guides were cross-checked where they contradicted current code.
 
 ThirdParty implementation internals, media, generated build output and cache/binary payloads are outside the class audit. Textual scanning does not establish that every algorithm or shader line was manually audited. Lexical extraction does not resolve the C++ AST, templates, namespaces, conditional compilation or complete symbol/call graphs.

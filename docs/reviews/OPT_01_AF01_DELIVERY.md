@@ -12,8 +12,8 @@ Status: **Delivered (pending Codex independent review)**
 
 In strict accordance with the user steering and AF-01 contract:
 1. **Canonical Root Registry Authority**:
-   - Implemented `AssetRegistrySerializer` (`Engine/Asset/include/Axle/AssetRegistrySerializer.hpp`, `Engine/Asset/src/AssetRegistrySerializer.cpp`).
-   - Single source-controlled root registry `AssetRegistry.axleregistry` located at project asset root.
+   - Implemented `AssetRegistrySerializer` (`Engine/Asset/include/Kite/AssetRegistrySerializer.hpp`, `Engine/Asset/src/AssetRegistrySerializer.cpp`).
+   - Single source-controlled root registry `AssetRegistry.kiteregistry` located at project asset root.
    - Deterministic lexical sorting by relative path for reproducible Git diffs.
    - Versioned schema (version 1) with schema validation, rejecting unsupported versions (> 1) and reporting corrupt records.
 2. **Rejection & Retirement of Per-Asset Sidecars**:
@@ -27,7 +27,7 @@ In strict accordance with the user steering and AF-01 contract:
    - `AssetManager::CopyAsset`: Duplicates the physical file and allocates a brand-new distinct authored UUID in the registry.
    - `AssetManager::RelinkAsset`: Supports recovery from external filesystem moves, binding the moved asset to its existing UUID and persisting the registry atomically.
 5. **Checked New-Import Persistence**:
-   - Genuinely new imports allocate a UUID once and atomically write `AssetRegistry.axleregistry` before publishing to in-memory lookup maps.
+   - Genuinely new imports allocate a UUID once and atomically write `AssetRegistry.kiteregistry` before publishing to in-memory lookup maps.
    - If persistence fails, the in-memory registration is cleanly rolled back.
 6. **Diagnostics & Missing Identity Handling**:
    - Duplicate UUID detection in registry emits an explicit diagnostic error and rejects collisions without corrupting valid entries.
@@ -42,7 +42,7 @@ In strict accordance with the user steering and AF-01 contract:
 
 ## 2. Verification Evidence
 
-### 2.1 Isolated Unit Test Suite (`AxleAssetUnitTests` / `AssetIdentityAndPersistenceTests`)
+### 2.1 Isolated Unit Test Suite (`KiteAssetUnitTests` / `AssetIdentityAndPersistenceTests`)
 Executed executable directly and via CTest in both Debug and Release configurations.
 11/11 dedicated test cases passed:
 - `Clean Checkout Reference Resolution`: PASSED (asserted zero sidecars)
@@ -67,13 +67,13 @@ Executed executable directly and via CTest in both Debug and Release configurati
 
 ### 2.3 Architecture & Tooling Regressions
 - `python scripts/check_architecture.py`:
-  - Result: `AXLE_ARCH_CHECK PASS` (344 source files scanned, 17 CMake files).
+  - Result: `KITE_ARCH_CHECK PASS` (344 source files scanned, 17 CMake files).
   - No illegal layer crossings or dependency boundary violations.
 - `python scripts/test_baseline_tools.py`:
   - Result: 18/18 tests passed (`OK`).
 
 ### 2.4 Product Builds
-- `AxleEditor` and `AxleRuntime` built cleanly in both Debug and Release configurations without errors or warnings.
+- `KiteEditor` and `KiteRuntime` built cleanly in both Debug and Release configurations without errors or warnings.
 
 ---
 

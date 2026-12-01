@@ -31,8 +31,8 @@ command wrapper itself.
 Executed on NVIDIA GeForce RTX 3070, NRI pinned at `6998e3fb`:
 
 - Debug and Release builds: `cmake --build build --config CONFIG --target
-  AxleTransientGraphTests AxleRenderUnitTests --parallel 6`, exit 0.
-- Both configurations: `AxleTransientGraphTests.exe dx12`, `vulkan`,
+  KiteTransientGraphTests KiteRenderUnitTests --parallel 6`, exit 0.
+- Both configurations: `KiteTransientGraphTests.exe dx12`, `vulkan`,
   `dx12_fail_submit`, `vulkan_fail_submit`: 8/8 process outcomes PASS, exit 0.
 - Both configurations: CTest selection
   `^(RenderUnitTests|TransientGraphPolicy|RHIStatePolicy)$`: 3/3 PASS, exit 0.
@@ -73,7 +73,7 @@ original memory/texture wrapper is released.
 
 Debug native graph modes `dx12`, `vulkan`, `dx12_placed`, `vulkan_placed`,
 `dx12_placed_fail_submit`, `vulkan_placed_fail_submit` pass. The existing native
-`AxleRHIResourceTests.exe dx12` and `vulkan` regression suites also pass.
+`KiteRHIResourceTests.exe dx12` and `vulkan` regression suites also pass.
 Debug CTest selection `^(RenderUnitTests|TransientGraphPolicy|RHIResourcePolicy|RHIStatePolicy)$`
 passes 4/4. Release rebuilt the graph, render-unit and resource targets; placed
 normal/failure modes pass on both backends (4/4), and the same CTest selection
@@ -222,7 +222,7 @@ normal/failure modes in both configurations after the wider matrix completed.
 
 | Gate | Debug | Release |
 | --- | --- | --- |
-| Build `AxleTransientGraphTests AxleRenderUnitTests AxleRHIResourceTests AxleRHIStateTests AxleRHIRetirementTests AxleRHIFrameTests` | PASS | PASS |
+| Build `KiteTransientGraphTests KiteRenderUnitTests KiteRHIResourceTests KiteRHIStateTests KiteRHIRetirementTests KiteRHIFrameTests` | PASS | PASS |
 | Native graph: committed, placed, alias, each normal and submit failure, D3D12 + Vulkan | 12/12 PASS | 12/12 PASS |
 | Existing native resource, state, retirement and frame suites, D3D12 + Vulkan | 8/8 PASS | 8/8 PASS |
 | CTest render units/harness failure and transient/resource/state/retirement policy | 6/6 PASS | 6/6 PASS |
@@ -232,8 +232,8 @@ Build command: `cmake --build build --config CONFIG --target` followed by the
 six targets above and `--parallel 6`. Each native executable was invoked from
 `build/Tests/CONFIG/`. Graph modes are `dx12`, `vulkan`, `dx12_placed`,
 `vulkan_placed`, `dx12_alias`, `vulkan_alias`, and each corresponding
-`_fail_submit` mode. Existing suites are `AxleRHIResourceTests`, `AxleRHIStateTests`,
-`AxleRHIRetirementTests`, `AxleRHIFrameTests`, each with `dx12` and `vulkan`.
+`_fail_submit` mode. Existing suites are `KiteRHIResourceTests`, `KiteRHIStateTests`,
+`KiteRHIRetirementTests`, `KiteRHIFrameTests`, each with `dx12` and `vulkan`.
 CTest command: `ctest --test-dir build -C CONFIG -R
 '^(RenderUnitTests|RenderHarnessFailure|TransientGraphPolicy|RHIResourcePolicy|RHIStatePolicy|RHIRetirementPolicy)$'
 --output-on-failure`.
@@ -250,7 +250,7 @@ Final graph and startup-probe allocation-request totals agree in both builds:
 `build/c11_05_final_{debug,release}_build.log`,
 `build/c11_05_6_{debug,release}_fixture_build.log`,
 `build/c11_05_final_{Debug,Release}_graph_MODE.log`,
-`build/c11_05_final_{Debug,Release}_AxleRHI{Resource,State,Retirement,Frame}Tests_BACKEND.log`,
+`build/c11_05_final_{Debug,Release}_KiteRHI{Resource,State,Retirement,Frame}Tests_BACKEND.log`,
 `build/c11_05_final_{Debug,Release}_ctest.log`.
 
 ### Consolidated independent review

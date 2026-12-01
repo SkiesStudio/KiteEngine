@@ -18,7 +18,7 @@ The user requested a fresh Codex review of U6-D. A separate-context reviewer aud
 | M15-U6-04.1 Reprojection | FAIL, live scene history was discarded | `SceneExtraction`, `ViewContext`, `FogReproject`, integration and composition. Mutable-scene and immutable-world fixtures both match projected history. Native injected layout, history texture and temporal constant allocation failures exercise static fog. | PASS |
 | M15-U6-04.2 Rejection | PASS | `CSReproject` preserves current extinction and rejects frustum, depth, extinction and neighborhood mismatches. The separate reviewer compiled DXIL and Vulkan 1.3 SPIR-V and ran `spirv-val`. Native readbacks verify frustum and near-depth rejection and the six-neighbor bound. | PASS |
 | M15-U6-04.3 Invalidation | FAIL, live scene revision and camera cuts were incomplete | `SceneData`, `ViewContext`, `RenderService` and Editor camera selection. A live scene cut and structural edit seed fresh history. GPU and unit cases exercise frame zero, media and feature changes, scene instance, epoch, failure and reset. | PASS |
-| M15-U6-07.3 Camera motion | FAIL through the normal scene caller | `AxleEnvironmentRenderingTests` drives a mutable scene through `RenderService::RenderView(Scene&)`, interleaves an asset preview and verifies the opposite volume's extinction and scattering against the predicted world-space history address. | PASS |
+| M15-U6-07.3 Camera motion | FAIL through the normal scene caller | `KiteEnvironmentRenderingTests` drives a mutable scene through `RenderService::RenderView(Scene&)`, interleaves an asset preview and verifies the opposite volume's extinction and scattering against the predicted world-space history address. | PASS |
 | M15-U6-07.4 Resize | PASS | The native same-wrapper resize and quality switch checks verify the new target generation starts with fresh history, followed by ping-pong on the resized grid. | PASS |
 
 ## Verification
@@ -26,9 +26,9 @@ The user requested a fresh Codex review of U6-D. A separate-context reviewer aud
 The separate-context reviewer independently inspected both source versions and ran the shader checks. The coordinating Codex session rebuilt and ran the corrected native and CPU checks. Commands ran from the repository root. The working logs and readbacks are in `build/agent-runs/M15-U6-D/codex-independent`.
 
 ```powershell
-cmake --build build --config <Config> --target AxleEnvironmentRenderingTests AxleRenderUnitTests AxleRenderServiceTests AxleRHIResourceViewTests AxleRHIStateTests AxleEditor AxleRuntime AxleSceneMutationUnitTests AxleSceneDataUnitTests -- /m:4 /v:minimal
-build/Tests/<Config>/AxleEnvironmentRenderingTests.exe <backend> build/agent-runs/M15-U6-D/codex-independent/<Config>/<backend>
-build/Tests/<Config>/AxleRenderUnitTests.exe
+cmake --build build --config <Config> --target KiteEnvironmentRenderingTests KiteRenderUnitTests KiteRenderServiceTests KiteRHIResourceViewTests KiteRHIStateTests KiteEditor KiteRuntime KiteSceneMutationUnitTests KiteSceneDataUnitTests -- /m:4 /v:minimal
+build/Tests/<Config>/KiteEnvironmentRenderingTests.exe <backend> build/agent-runs/M15-U6-D/codex-independent/<Config>/<backend>
+build/Tests/<Config>/KiteRenderUnitTests.exe
 ctest --test-dir build -C <Config> --output-on-failure -R "^(SceneMutationUnitTests|SceneDataUnitTests|M15FroxelFogContract|M15HiZContract|M15OcclusionContract|M15ReflectionCaptureContract|RenderHarnessFailure)$"
 ```
 

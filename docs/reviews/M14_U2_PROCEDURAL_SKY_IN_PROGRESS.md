@@ -13,13 +13,13 @@ Implemented and independently verified. Procedural skies now generate a floating
 - [x] Allow modern PBR IBL selection for procedural sky when `EnvironmentLighting` is explicitly enabled.
 - [x] Preserve background-only semantics when environment lighting is disabled.
 - [x] Compile changed production sources and test sources with MSVC directly.
-- [x] Rebuild `AxleEnvironmentBakeTests` and run the new procedural CPU assertions.
-- [x] Rebuild `AxleEnvironmentRenderingTests` Debug/Release and run native D3D12/Vulkan plus OpenGL policy fixtures.
+- [x] Rebuild `KiteEnvironmentBakeTests` and run the new procedural CPU assertions.
+- [x] Rebuild `KiteEnvironmentRenderingTests` Debug/Release and run native D3D12/Vulkan plus OpenGL policy fixtures.
 - [x] Record native readback/parity evidence and tick Phase 44.5 in the M14 checklist.
 
 ## Changed Sources
 
-- `Engine/Renderer/include/Axle/EnvironmentBake.hpp`
+- `Engine/Renderer/include/Kite/EnvironmentBake.hpp`
 - `Engine/Renderer/src/EnvironmentBake.cpp`
 - `Engine/Scene/src/RHIEnvironment.cpp`
 - `Engine/Scene/src/RHISceneRenderer.cpp`
@@ -34,9 +34,9 @@ Implemented and independently verified. Procedural skies now generate a floating
 - Direct MSVC compile of `Test_EnvironmentBake.cpp`: PASS.
 - Direct MSVC compile of `Test_EnvironmentRendering.cpp`: PASS.
 - Standalone linked procedural bake probe: PASS; generated 32x16 HDR source, baked 16px radiance/irradiance/prefilter products, and verified zenith/horizon color separation.
-- `cmake --build build --config Debug --target AxleEnvironmentBakeTests AxleEnvironmentRenderingTests --parallel 6`: PASS (exit 0).
-- Debug `AxleEnvironmentBakeTests.exe`: PASS (exit 0); procedural generation and transactional validation assertions pass.
-- Debug `AxleEnvironmentRenderingTests.exe` on D3D12, Vulkan, and OpenGL: PASS (exit 0 for each backend); HDR background-only behavior, procedural IBL response, cache reuse, and readback policy fixtures pass.
-- `cmake --build build --config Release --target AxleEnvironmentBakeTests AxleEnvironmentRenderingTests --parallel 6`: PASS (exit 0).
-- Release `AxleEnvironmentBakeTests.exe`: PASS (exit 0).
-- Release `AxleEnvironmentRenderingTests.exe` on D3D12, Vulkan, and OpenGL: PASS (exit 0 for each backend).
+- `cmake --build build --config Debug --target KiteEnvironmentBakeTests KiteEnvironmentRenderingTests --parallel 6`: PASS (exit 0).
+- Debug `KiteEnvironmentBakeTests.exe`: PASS (exit 0); procedural generation and transactional validation assertions pass.
+- Debug `KiteEnvironmentRenderingTests.exe` on D3D12, Vulkan, and OpenGL: PASS (exit 0 for each backend); HDR background-only behavior, procedural IBL response, cache reuse, and readback policy fixtures pass.
+- `cmake --build build --config Release --target KiteEnvironmentBakeTests KiteEnvironmentRenderingTests --parallel 6`: PASS (exit 0).
+- Release `KiteEnvironmentBakeTests.exe`: PASS (exit 0).
+- Release `KiteEnvironmentRenderingTests.exe` on D3D12, Vulkan, and OpenGL: PASS (exit 0 for each backend).

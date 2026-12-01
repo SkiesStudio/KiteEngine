@@ -13,7 +13,7 @@
   - [x] Implement `DebugPanel` to display real-time FPS, delta time, and camera transform.
 - [x] **Phase 2: Physics Engine Foundation (`Engine/Physics`)**
   - [x] Integrate Jolt Physics submodule into `ThirdParty/JoltPhysics` (v5.2.0).
-  - [x] Configure CMake build options for Jolt Physics and `Axle::Physics`.
+  - [x] Configure CMake build options for Jolt Physics and `Kite::Physics`.
   - [x] Implement `PhysicsSystem` & `PhysicsScene` (multithreaded job system, gravity, collision layers).
   - [x] Simulate static ground plane, dynamic falling box, and bouncy sphere.
   - [x] Integrate `JPH::DebugRenderer` (`PhysicsDebugRenderer`) to draw collider wireframes in OpenGL.

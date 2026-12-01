@@ -9,7 +9,7 @@ The user authorized implementation of Milestone 15 items `M15-U4-07.1` through `
 **PASS (self-verification).**
 
 ### Contract & Native Behavior
-- **CPU Contracts (`Axle::OcclusionContract::EvaluateTangentSpaceNormal`, `VerifyNormalMapOcclusionStability`):**
+- **CPU Contracts (`Kite::OcclusionContract::EvaluateTangentSpaceNormal`, `VerifyNormalMapOcclusionStability`):**
   - **Tangent-space normal decoding:** Raw texture samples $(rg \in [0, 1])$ are decoded to $[-1, 1]$ with reconstructed $z = \sqrt{\max(0, 1 - x^2 - y^2)}$ and scaled by authored normal strength.
   - **Orthonormal TBN construction:** Reuses existing U3 normal transformation rules (`TransformNormalCofactors`, `TransformTangent`). Gram-Schmidt orthonormalization guarantees $N \cdot T = 0$, and bitangent handedness ($B = (N \times T) \cdot \text{sign}(T.w)$) is preserved under mirrored transforms.
   - **ScreenNormal buffer generation:** Declared as valid `RGBA16_FLOAT` render target with $w = 1.0$ surface coverage marker (background cleared to 0.0). Both built-in `SurfaceNormal.hlsl` and custom graph `MaterialSurface.hlsl` (`PSNormalMain`) evaluate identical normal perturbation.
@@ -40,7 +40,7 @@ The user authorized implementation of Milestone 15 items `M15-U4-07.1` through `
 **PASS (self-verification).**
 
 ### Contract & Native Behavior
-- **CPU Contracts (`Axle::OcclusionContract::EvaluateDeformedVertex`, `VerifyDeformedMeshOcclusionStability`):**
+- **CPU Contracts (`Kite::OcclusionContract::EvaluateDeformedVertex`, `VerifyDeformedMeshOcclusionStability`):**
   - **Vertex deformation:** Linear blend skinning / dynamic mesh deformation evaluates:
     $$P' = M_{\text{skin}} P, \quad N' = \text{normalize}((M_{\text{skin}})_{\text{invT}} N), \quad T' = \text{normalize}(M_{\text{skin}} T)$$
     Normals and tangents preserve strict orthogonality under non-uniform scaling and skeletal rotation ($|N' \cdot T'| < 10^{-3}$).
@@ -63,18 +63,18 @@ The user authorized implementation of Milestone 15 items `M15-U4-07.1` through `
 
 | Gate / Configuration | Command | Exit Code | Result Summary |
 | :--- | :--- | :--- | :--- |
-| **Debug Occlusion Unit** | `build\Tests\Debug\AxleRenderUnitTests.exe --m15-occlusion-contract` | `0` | **PASS**: 11/11 contract sections pass (U4-01 through U4-07.2). |
-| **Debug Full Unit Suite** | `build\Tests\Debug\AxleRenderUnitTests.exe` | `0` | **PASS**: 100% of all unit test suites pass. |
+| **Debug Occlusion Unit** | `build\Tests\Debug\KiteRenderUnitTests.exe --m15-occlusion-contract` | `0` | **PASS**: 11/11 contract sections pass (U4-01 through U4-07.2). |
+| **Debug Full Unit Suite** | `build\Tests\Debug\KiteRenderUnitTests.exe` | `0` | **PASS**: 100% of all unit test suites pass. |
 | **Debug Focused CTest** | `ctest --test-dir build -C Debug -R ^M15OcclusionContract$ --output-on-failure` | `0` | **PASS**: 1/1 CTest passed (0.03s). |
-| **Debug D3D12 Native** | `build\Tests\Debug\AxleEnvironmentRenderingTests.exe dx12 build/Tests/EnvironmentRendering/U4E-Debug-DX12` | `0` | **PASS**: 135 PSOs, zero validation errors, parity `diff=(0,0,0)`. |
-| **Debug Vulkan Native** | `build\Tests\Debug\AxleEnvironmentRenderingTests.exe vulkan build/Tests/EnvironmentRendering/U4E-Debug-Vulkan` | `0` | **PASS**: 135 PSOs, zero validation errors, parity `diff=(0,0,0)`. |
-| **Release Occlusion Unit** | `build\Tests\Release\AxleRenderUnitTests.exe --m15-occlusion-contract` | `0` | **PASS**: 11/11 contract sections pass (U4-01 through U4-07.2). |
-| **Release Full Unit Suite** | `build\Tests\Release\AxleRenderUnitTests.exe` | `0` | **PASS**: 100% of all unit test suites pass. |
+| **Debug D3D12 Native** | `build\Tests\Debug\KiteEnvironmentRenderingTests.exe dx12 build/Tests/EnvironmentRendering/U4E-Debug-DX12` | `0` | **PASS**: 135 PSOs, zero validation errors, parity `diff=(0,0,0)`. |
+| **Debug Vulkan Native** | `build\Tests\Debug\KiteEnvironmentRenderingTests.exe vulkan build/Tests/EnvironmentRendering/U4E-Debug-Vulkan` | `0` | **PASS**: 135 PSOs, zero validation errors, parity `diff=(0,0,0)`. |
+| **Release Occlusion Unit** | `build\Tests\Release\KiteRenderUnitTests.exe --m15-occlusion-contract` | `0` | **PASS**: 11/11 contract sections pass (U4-01 through U4-07.2). |
+| **Release Full Unit Suite** | `build\Tests\Release\KiteRenderUnitTests.exe` | `0` | **PASS**: 100% of all unit test suites pass. |
 | **Release Focused CTest** | `ctest --test-dir build -C Release -R ^M15OcclusionContract$ --output-on-failure` | `0` | **PASS**: 1/1 CTest passed (0.01s). |
-| **Release D3D12 Native** | `build\Tests\Release\AxleEnvironmentRenderingTests.exe dx12 build/Tests/EnvironmentRendering/U4E-Release-DX12` | `0` | **PASS**: 135 PSOs, zero validation errors, parity `diff=(0,0,0)`. |
-| **Release Vulkan Native** | `build\Tests\Release\AxleEnvironmentRenderingTests.exe vulkan build/Tests/EnvironmentRendering/U4E-Release-Vulkan` | `0` | **PASS**: 135 PSOs, zero validation errors, parity `diff=(0,0,0)`. |
-| **Release Editor Startup** | `build/Editor/Release/AxleEditor.exe --project=D:/WorkSpace/AxleEngine/Tests/Fixtures/M15/U4D/U4D.axleproj --rhi=vulkan --verify-startup` | `0` | **PASS**: loads 2 entities, renders 5 UI frames, clean teardown. |
-| **Debug Editor Startup** | `build/Editor/Debug/AxleEditor.exe --project=D:/WorkSpace/AxleEngine/Tests/Fixtures/M15/U4D/U4D.axleproj --rhi=vulkan --verify-startup` | `0` | **PASS**: loads 2 entities, renders 5 UI frames, clean teardown. |
+| **Release D3D12 Native** | `build\Tests\Release\KiteEnvironmentRenderingTests.exe dx12 build/Tests/EnvironmentRendering/U4E-Release-DX12` | `0` | **PASS**: 135 PSOs, zero validation errors, parity `diff=(0,0,0)`. |
+| **Release Vulkan Native** | `build\Tests\Release\KiteEnvironmentRenderingTests.exe vulkan build/Tests/EnvironmentRendering/U4E-Release-Vulkan` | `0` | **PASS**: 135 PSOs, zero validation errors, parity `diff=(0,0,0)`. |
+| **Release Editor Startup** | `build/Editor/Release/KiteEditor.exe --project=D:/WorkSpace/KiteEngine/Tests/Fixtures/M15/U4D/U4D.kiteproj --rhi=vulkan --verify-startup` | `0` | **PASS**: loads 2 entities, renders 5 UI frames, clean teardown. |
+| **Debug Editor Startup** | `build/Editor/Debug/KiteEditor.exe --project=D:/WorkSpace/KiteEngine/Tests/Fixtures/M15/U4D/U4D.kiteproj --rhi=vulkan --verify-startup` | `0` | **PASS**: loads 2 entities, renders 5 UI frames, clean teardown. |
 | **Architecture Gate** | `python scripts/check_architecture.py` | `0` | **PASS**: 611 files, 25 CMake files. |
 | **Diff / Style Gate** | `git diff --check` | `0` | **PASS**: no whitespace / formatting anomalies. |
 
@@ -82,7 +82,7 @@ The user authorized implementation of Milestone 15 items `M15-U4-07.1` through `
 
 ## 4. Open Gates & Next Actions
 
-- **Interactive Editor Visual Inspection:** Both Debug and Release `AxleEditor` compile, link, and successfully load the dedicated test scene (`Tests/Fixtures/M15/U4D/U4D.axleproj`) for 5 UI frames. Interactive screen capture remains open per project protocol.
+- **Interactive Editor Visual Inspection:** Both Debug and Release `KiteEditor` compile, link, and successfully load the dedicated test scene (`Tests/Fixtures/M15/U4D/U4D.kiteproj`) for 5 UI frames. Interactive screen capture remains open per project protocol.
 - **Stop Condition:** Stopping at the `M15-U4-E` boundary (`M15-U4-07.1` through `U4-07.2`). Handoff to Codex for independent review.
 
 ## Independent Codex review supersedes self-verification

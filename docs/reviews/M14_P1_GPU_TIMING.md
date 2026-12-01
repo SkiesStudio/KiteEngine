@@ -16,9 +16,9 @@
 Command:
 
 ```text
-cmake --build build --config Debug --target AxleEnvironmentRenderingTests --parallel 6
-build/Tests/Debug/AxleEnvironmentRenderingTests.exe dx12 build/m14_p1_env_dx12
-build/Tests/Debug/AxleEnvironmentRenderingTests.exe vulkan build/m14_p1_env_vulkan
+cmake --build build --config Debug --target KiteEnvironmentRenderingTests --parallel 6
+build/Tests/Debug/KiteEnvironmentRenderingTests.exe dx12 build/m14_p1_env_dx12
+build/Tests/Debug/KiteEnvironmentRenderingTests.exe vulkan build/m14_p1_env_vulkan
 ```
 
 Results from this session:

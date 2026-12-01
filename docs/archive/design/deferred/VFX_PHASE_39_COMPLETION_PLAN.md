@@ -81,7 +81,7 @@ Source entry points:
 
 - [VFXEditorPanel.cpp](../../../../Engine/UI/src/VFXEditorPanel.cpp),
   [EditorLayer.cpp](../../../../Editor/src/EditorLayer.cpp).
-- [Components.hpp](../../../../Engine/Scene/include/Axle/Components.hpp),
+- [Components.hpp](../../../../Engine/Scene/include/Kite/Components.hpp),
   [SceneSerializer.cpp](../../../../Engine/Scene/src/SceneSerializer.cpp).
 - [ParticleEmitterSerializer.cpp](../../../../Engine/VFX/src/ParticleEmitterSerializer.cpp),
   [ParticleSystem.cpp](../../../../Engine/VFX/src/ParticleSystem.cpp).
@@ -450,10 +450,10 @@ Suggested commits: `test(vfx): cover complete effect authoring and playback cont
 Existing commands are regression entry points, not proof of the new work:
 
 ```powershell
-cmake --build build --config Release --target AxleTests --parallel 12
-./build/Editor/Release/AxleTests.exe --step47
-./build/Editor/Release/AxleTests.exe --step99
-./build/Editor/Release/AxleTests.exe --step102
+cmake --build build --config Release --target KiteTests --parallel 12
+./build/Editor/Release/KiteTests.exe --step47
+./build/Editor/Release/KiteTests.exe --step99
+./build/Editor/Release/KiteTests.exe --step102
 ```
 
 Run one step per process. Update existing tests when APIs change while preserving

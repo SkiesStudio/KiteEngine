@@ -99,13 +99,13 @@ matrix is rebuilt and rerun. Historical failure log:
 Configure native registration (off by default on other machines):
 
 ```powershell
-cmake -S . -B build -DAXLE_ENABLE_OPT11_LIFETIME_NATIVE_TESTS=ON
+cmake -S . -B build -DKITE_ENABLE_OPT11_LIFETIME_NATIVE_TESTS=ON
 ```
 
 For Debug and Release, build:
 
 ```powershell
-cmake --build build --config CONFIG --target AxleRenderLifetimeStressTests AxleRenderUnitTests AxleTransientGraphTests AxleRHIResourceTests AxleRHIStateTests AxleRHIRetirementTests AxleRHIFrameTests AxleRHIPresentationTests AxlePluginRuntimeTests AxleStaticPluginLifetimeTests --parallel 6
+cmake --build build --config CONFIG --target KiteRenderLifetimeStressTests KiteRenderUnitTests KiteTransientGraphTests KiteRHIResourceTests KiteRHIStateTests KiteRHIRetirementTests KiteRHIFrameTests KiteRHIPresentationTests KitePluginRuntimeTests KiteStaticPluginLifetimeTests --parallel 6
 ctest --test-dir build -C CONFIG -R '^(RenderLifetime.*|RenderUnitTests|RenderHarnessFailure|PluginRuntimeTests|StaticPluginLifetimeTests|TransientGraphPolicy|RHIResourcePolicy|RHIStatePolicy|RHIRetirementPolicy)$' --output-on-failure
 ```
 
@@ -129,10 +129,10 @@ reconcile exactly. Across both configurations/backends/terminal modes this is
 13824 successful native transient frames, excluding probe/reference/regression
 work. The three-slot batching bound remains fixed throughout.
 
-Regression commands: from `build/Tests/CONFIG/`, run `AxleTransientGraphTests.exe`
+Regression commands: from `build/Tests/CONFIG/`, run `KiteTransientGraphTests.exe`
 with `dx12_alias`, `vulkan_alias`, `dx12_alias_fail_submit`,
-`vulkan_alias_fail_submit`; then each of `AxleRHIResourceTests.exe`,
-`AxleRHIStateTests.exe`, `AxleRHIRetirementTests.exe`, `AxleRHIFrameTests.exe`
+`vulkan_alias_fail_submit`; then each of `KiteRHIResourceTests.exe`,
+`KiteRHIStateTests.exe`, `KiteRHIRetirementTests.exe`, `KiteRHIFrameTests.exe`
 with `dx12` and `vulkan`.
 
 Hardware: NVIDIA GeForce RTX 3070, NVIDIA driver 610.88, Windows. Pinned NRI:
@@ -143,8 +143,8 @@ warnings are disclosed; builds succeed and fixtures check zero validation errors
 
 Logs: `build/c11_06_final_{debug,release}_build.log`,
 `build/c11_06_final_{Debug,Release}_ctest.log`,
-`build/c11_06_final_CONFIG_AxleTransientGraphTests_MODE.log`,
-`build/c11_06_final_CONFIG_AxleRHI{Resource,State,Retirement,Frame}Tests_BACKEND.log`.
+`build/c11_06_final_CONFIG_KiteTransientGraphTests_MODE.log`,
+`build/c11_06_final_CONFIG_KiteRHI{Resource,State,Retirement,Frame}Tests_BACKEND.log`.
 CTest additionally records per-case native output in
 `build/Testing/Temporary/LastTest.log` (most recent configuration only).
 

@@ -36,15 +36,15 @@ It also checks endpoint clamping, `ResolvedSurface` packing of base color/metall
 
 ## Executed verification
 
-All commands below were run from `D:\WorkSpace\AxleEngine` against the source recorded in implementation commit `5c65cd84`. The last CMake edit before commit changed indentation only.
+All commands below were run from `D:\WorkSpace\KiteEngine` against the source recorded in implementation commit `5c65cd84`. The last CMake edit before commit changed indentation only.
 
 | Command or gate | Debug | Release | Evidence |
 | --- | --- | --- | --- |
-| `cmake --build build --config <config> --target AxleRenderUnitTests --parallel 6` | exit 0 | exit 0 | `build/Tests/<config>/AxleRenderUnitTests.exe` |
+| `cmake --build build --config <config> --target KiteRenderUnitTests --parallel 6` | exit 0 | exit 0 | `build/Tests/<config>/KiteRenderUnitTests.exe` |
 | `ctest --test-dir build -C <config> -R '^(M15BRDFReference\|RenderUnitTests)$' --output-on-failure` | exit 0, 2/2 | exit 0, 2/2 | `build/Testing/Temporary/LastTest.log`; dedicated fixture can also run with `--m15-brdf-reference` |
-| `cmake --build build --config <config> --target AxlePreviewRenderTests --parallel 6` | exit 0 | exit 0 | `build/Tests/<config>/AxlePreviewRenderTests.exe` |
-| `AxlePreviewRenderTests.exe dx12 surfaces` | exit 0, PASS | exit 0, PASS | `build/agent-runs/m15-s12/<config>-dx12-surfaces.log` |
-| `AxlePreviewRenderTests.exe vulkan surfaces` | exit 0, PASS | exit 0, PASS | `build/agent-runs/m15-s12/<config>-vulkan-surfaces.log` |
+| `cmake --build build --config <config> --target KitePreviewRenderTests --parallel 6` | exit 0 | exit 0 | `build/Tests/<config>/KitePreviewRenderTests.exe` |
+| `KitePreviewRenderTests.exe dx12 surfaces` | exit 0, PASS | exit 0, PASS | `build/agent-runs/m15-s12/<config>-dx12-surfaces.log` |
+| `KitePreviewRenderTests.exe vulkan surfaces` | exit 0, PASS | exit 0, PASS | `build/agent-runs/m15-s12/<config>-vulkan-surfaces.log` |
 | DXC `-T ps_6_0 -E PSMain` and `-spirv -T ps_6_0 -E PSMain` on `ForwardPBR.hlsl` | exit 0 | same source | `build/agent-runs/m15-s12-forward.dxil` and `.spv` |
 | `git diff --cached --check` before source commit | exit 0 | same source | clean diff |
 
@@ -54,4 +54,4 @@ The native surface fixture exercises shader compilation, valid material pixels, 
 
 A separate read-only reviewer inspected `5c65cd84`, `EnvironmentBake::IntegrateEnvironmentBRDF`, `ForwardPBR.hlsl`, the RHI BRDF binding/default, the independent fixture, and the documentation. It reported no P0, P1 or P2 findings and confirmed that both M15-U1-02.1 and M15-U1-02.2 meet the source and test evidence requirements.
 
-The reviewer reran Debug and Release `AxleRenderUnitTests` with `M15BRDFReference` (2/2 in each configuration), native D3D12 and Vulkan surface fixtures (PASS in both configurations), and `git diff --check`. Therefore S1.2 is accepted at source `5c65cd84`; no Editor visual evidence is required for these two numeric reference leaves.
+The reviewer reran Debug and Release `KiteRenderUnitTests` with `M15BRDFReference` (2/2 in each configuration), native D3D12 and Vulkan surface fixtures (PASS in both configurations), and `git diff --check`. Therefore S1.2 is accepted at source `5c65cd84`; no Editor visual evidence is required for these two numeric reference leaves.

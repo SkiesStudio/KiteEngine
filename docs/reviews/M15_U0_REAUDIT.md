@@ -27,9 +27,9 @@ Next sequential leaf: `M15-U0-01.2 — Preserve user-authored scene changes`.
 
 Result: **PASS**.
 
-- `Samples/Sandbox/assets/scenes/Test.axlescene` exists and was not modified by this checkpoint.
-- `git status --porcelain -- Samples/Sandbox/assets/scenes/Test.axlescene` is empty.
-- `git diff --name-status 19ac2a1..HEAD -- Samples/Sandbox/assets/scenes/Test.axlescene` is empty.
+- `Samples/Sandbox/assets/scenes/Test.kitescene` exists and was not modified by this checkpoint.
+- `git status --porcelain -- Samples/Sandbox/assets/scenes/Test.kitescene` is empty.
+- `git diff --name-status 19ac2a1..HEAD -- Samples/Sandbox/assets/scenes/Test.kitescene` is empty.
 - The recovery plan explicitly prohibits hard reset, overwrite, staging or commit of this user-authored scene.
 - Existing scene history remains available for recovery; no scene file was staged or rewritten.
 
@@ -48,9 +48,9 @@ Result: **PASS**.
 - `python scripts/test_m14_p0_baseline.py` passed 5/5 and
   `python scripts/m14_p0_baseline.py --check` passed, confirming manifest schema,
   fixture identity and diagnostic channels.
-- The Debug `AxleRenderUnitTests` target was rebuilt from the current tree and
+- The Debug `KiteRenderUnitTests` target was rebuilt from the current tree and
   passed (exit 0); the log is `build/m15-u0-02-1-unit.log`.
-- The user supplied an Editor screenshot showing `Axle Engine - Sandbox - [Test.axlescene]` with the sphere rendered in the Scene viewport.
+- The user supplied an Editor screenshot showing `Kite Engine - Sandbox - [Test.kitescene]` with the sphere rendered in the Scene viewport.
 - Visual result: the sphere appears smooth without visible triangle bands/faceting, black pixels or invalid radiance; the scene renders stably with the plane and light.
 - This screenshot is the required visual evidence for the leaf; no Computer Use claim is made.
 
@@ -58,8 +58,8 @@ Result: **PASS**.
 
 Result: **PARTIAL / NOT RUN for the required visual gate**.
 
-- Added tracked Editor fixture `Tests/Fixtures/M15/M15_RoughnessSweep.axlescene`
-  and project `M15_RoughnessSweep.axleproj` in commit `93c44c3`.
+- Added tracked Editor fixture `Tests/Fixtures/M15/M15_RoughnessSweep.kitescene`
+  and project `M15_RoughnessSweep.kiteproj` in commit `93c44c3`.
 - Fixture contains five builtin spheres tagged `roughness_004`, `roughness_012`,
   `roughness_025`, `roughness_050` and `roughness_080`, with a shared metallic
   material policy and roughness values 0.04/0.12/0.25/0.50/0.80.
@@ -75,7 +75,7 @@ not advance the sequential checklist until the screenshot/readback is recorded.
 
 Result: **PARTIAL / NOT RUN for the required visual gate**.
 
-- Repaired the fixture project `Tests/Fixtures/M15/M15_RoughnessSweep.axleproj` so
+- Repaired the fixture project `Tests/Fixtures/M15/M15_RoughnessSweep.kiteproj` so
   its `StartScene` resolves to the tracked roughness scene while retaining the
   Sandbox asset root required by the renderer's shader/material resources.
 - Repaired the scene structure: the five sweep spheres now have distinct entity
@@ -86,7 +86,7 @@ Result: **PARTIAL / NOT RUN for the required visual gate**.
   roughness values `0.04, 0.12, 0.25, 0.50, 0.80`.
 - Fixture validation passed: `python scripts/test_m15_roughness_fixture.py`,
   exit 0; `ctest --test-dir build -C Debug -R ^M15RoughnessFixture$`, exit 0.
-- Rebuilt `AxleEditor` Debug and Release, exit 0. D3D12 strict startup verification
+- Rebuilt `KiteEditor` Debug and Release, exit 0. D3D12 strict startup verification
   loaded the fixture scene and rendered five UI frames in both configurations;
   both runs reported eight scene entities and exit 0.
 - Native Computer Use was retried twice and remains unavailable, so the required
@@ -99,7 +99,7 @@ available; do not mark this leaf PASS from startup or schema evidence alone.
 ## M15-U0-02.2 — Inline material isolation correction
 
 User visual inspection found a fixture defect: all five sweep entities referenced
-the shared `materials/Metal_Gold.axleasset`, so editing `roughness_080` changed the
+the shared `materials/Metal_Gold.kiteasset`, so editing `roughness_080` changed the
 other four spheres through the shared material identity.
 
 - Removed the shared `MaterialHandle` and `AssetPath` from each sweep entity.
@@ -217,11 +217,11 @@ Result: **PASS**.
 
 Result: **PASS**.
 
-- The existing `AxleEnvironmentBakeTests` directional fixture assigns analytic
+- The existing `KiteEnvironmentBakeTests` directional fixture assigns analytic
   axis-coded radiance and checks all six face centers against `+X, -X, +Y, -Y,
   +Z, -Z`, including top/bottom orientation and no vertical flip.
 - This is a CPU environment-bake reference; no Editor evidence is required.
-- Debug and Release `AxleEnvironmentBakeTests`: exit 0. Both runs report
+- Debug and Release `KiteEnvironmentBakeTests`: exit 0. Both runs report
   `probe_direction_reference faces=6 center_axes=PASS up_orientation=PASS`.
 
 Both U0-06.3 child leaves now pass; the derived parent may be checked PASS.
@@ -275,7 +275,7 @@ Result: **PARTIAL / NOT RUN for the required Editor visual gate**.
   error and the maximum adjacent triangle-edge normal angle.
 - Current measured reference: `8385` vertices, maximum position/normal error
   `1.46001e-07`, maximum adjacent normal angle `3.97675` degrees.
-- Debug and Release `AxleRenderUnitTests` builds pass; Debug and Release
+- Debug and Release `KiteRenderUnitTests` builds pass; Debug and Release
   `RenderUnitTests` CTest pass.
 - The Editor visual gate is still open. The user must open the smooth sphere fixture
   and supply a screenshot showing a smooth sphere without triangle bands or invalid

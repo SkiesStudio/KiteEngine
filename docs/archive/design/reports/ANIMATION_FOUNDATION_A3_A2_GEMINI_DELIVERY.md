@@ -138,14 +138,14 @@ All test fixtures are located in `Editor/src/Tests/Fixtures/Animation/` and auth
 
 ### 5.1 Build
 ```powershell
-cmake --build build --config Debug --target AxleAnimationUnitTests
+cmake --build build --config Debug --target KiteAnimationUnitTests
 ```
 - **Exit Code**: `0`
 - **Warnings / Errors**: `0`
 
 ### 5.2 Unit Test Execution
 ```powershell
-.\build\Editor\Debug\AxleAnimationUnitTests.exe
+.\build\Editor\Debug\KiteAnimationUnitTests.exe
 ```
 - **Exit Code**: `0`
 - **Output**:

@@ -21,13 +21,13 @@ The key distinction is between a tested interface and an interface that owns the
 | U6 Temporal/post/diagnostics | **PASS** | Temporal, post-process and diagnostics ownership is wired into the view path (`RHISceneRenderer.cpp:2661-2665`, `3030-3036`, `4250-4264`); timestamp zero/unavailable handling is explicit (`RHISceneRenderer.cpp:2513-2533`). |
 | U7 Backend/fallback parity | **PASS** | Policy is centralized and current Debug native D3D12/Vulkan acceptance plus GL preview fallback passed. The reduced OpenGL subset is explicitly documented. |
 | U8 Migration/tests/tooling | **PASS** | Editor/Runtime product callers use `RenderService`; architecture checker/dependency map/tooling tests passed. This does not compensate for U2/U5 live ownership gaps. |
-| U9 Final acceptance/M15 handoff | **BLOCKED** | The scorecard depends on U2/U4/U5 structural PASS. A current runtime fixture attempt could not launch (`AxleRuntimeRenderTests.exe dx12` returned Windows `0xC0000135` in the available build), so runtime evidence is reported but not independently verified in this checkout. |
+| U9 Final acceptance/M15 handoff | **BLOCKED** | The scorecard depends on U2/U4/U5 structural PASS. A current runtime fixture attempt could not launch (`KiteRuntimeRenderTests.exe dx12` returned Windows `0xC0000135` in the available build), so runtime evidence is reported but not independently verified in this checkout. |
 
 ## Findings
 
 ### M14-R1 — Scheduler is an unconnected no-op adapter (HIGH)
 
-**Source:** `Engine/Scene/src/RHISceneRenderer.cpp:86-100`; `Engine/Renderer/include/Axle/RenderPass.hpp:68-74`; `Engine/Scene/src/RHISceneRenderer.cpp:3167-3189`.
+**Source:** `Engine/Scene/src/RHISceneRenderer.cpp:86-100`; `Engine/Renderer/include/Kite/RenderPass.hpp:68-74`; `Engine/Scene/src/RHISceneRenderer.cpp:3167-3189`.
 
 **Expected:** each live pass/group declares resources and records through `IRenderPass`/`RenderPassScheduler`; the facade owns only orchestration.
 
@@ -77,23 +77,23 @@ The key distinction is between a tested interface and an interface that owns the
 
 ### M14-R6 — U9 runtime evidence is reported, not independently reproducible here (BLOCKER for final acceptance)
 
-**Evidence:** U9 lists a cooked runtime D3D12 PASS (`U9_FINAL_ACCEPTANCE_AND_M15_HANDOFF.md:29-36`), but the available `AxleRuntimeRenderTests.exe dx12` returned `0xC0000135` before running in this review environment. The current editor startup verification did pass: `AxleEditor.exe --verify-empty-startup --rhi=dx12` exited 0 and logged “PASS (0 entities, 0 assets; 5 UI frames)”.
+**Evidence:** U9 lists a cooked runtime D3D12 PASS (`U9_FINAL_ACCEPTANCE_AND_M15_HANDOFF.md:29-36`), but the available `KiteRuntimeRenderTests.exe dx12` returned `0xC0000135` before running in this review environment. The current editor startup verification did pass: `KiteEditor.exe --verify-empty-startup --rhi=dx12` exited 0 and logged “PASS (0 entities, 0 assets; 5 UI frames)”.
 
 **Recommendation:** rebuild/package the runtime fixture with its required DLL/plugin closure, rerun it from a clean environment, and attach the exact exit code/log to U9. Do not convert the launch failure into a PASS by relying only on the historical report.
 
 ## Independently rerun evidence
 
-- Debug build of `AxleRenderUnitTests`, `AxlePreviewRenderTests`, `AxleRenderAcceptanceTests`, `AxleRHIFoundationTests`, `AxleEditor`, `AxleRuntime`: **exit 0**.
-- Release build of `AxleRenderUnitTests`: **exit 0**; Release unit executable: **exit 0**.
-- `AxleRenderUnitTests`: **exit 0** (all listed contract suites).
+- Debug build of `KiteRenderUnitTests`, `KitePreviewRenderTests`, `KiteRenderAcceptanceTests`, `KiteRHIFoundationTests`, `KiteEditor`, `KiteRuntime`: **exit 0**.
+- Release build of `KiteRenderUnitTests`: **exit 0**; Release unit executable: **exit 0**.
+- `KiteRenderUnitTests`: **exit 0** (all listed contract suites).
 - `python scripts/check_architecture.py`: **exit 0**, 596 files / 25 CMake files, no violations.
 - `python scripts/generate_m14_dependency_map.py`: **exit 0**, 0 architecture/caller violations.
 - `python scripts/test_baseline_tools.py`: **23/23 pass**.
-- `AxleRenderAcceptanceTests.exe dx12 ...`: **exit 0**.
-- `AxleRenderAcceptanceTests.exe vulkan ...`: **exit 0**.
-- `AxlePreviewRenderTests.exe gl surfaces`: **exit 0**.
-- `AxleEditor.exe --verify-empty-startup --rhi=dx12`: **exit 0**, 5 UI frames, empty scene/assets.
-- `AxleRuntimeRenderTests.exe dx12`: **NOT RUN to completion**; process launch failed with `0xC0000135` (missing runtime dependency in the available build).
+- `KiteRenderAcceptanceTests.exe dx12 ...`: **exit 0**.
+- `KiteRenderAcceptanceTests.exe vulkan ...`: **exit 0**.
+- `KitePreviewRenderTests.exe gl surfaces`: **exit 0**.
+- `KiteEditor.exe --verify-empty-startup --rhi=dx12`: **exit 0**, 5 UI frames, empty scene/assets.
+- `KiteRuntimeRenderTests.exe dx12`: **NOT RUN to completion**; process launch failed with `0xC0000135` (missing runtime dependency in the available build).
 
 These results validate the existing contracts and native paths; they do not close M14-R1 through M14-R5.
 

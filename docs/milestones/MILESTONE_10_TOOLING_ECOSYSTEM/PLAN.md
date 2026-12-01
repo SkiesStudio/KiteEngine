@@ -17,7 +17,7 @@
     - [x] Add `DepthWrite` toggle (true for Opaque, false for Transparent/Additive).
     - [x] Add UV controls: `UVTiling` (`glm::vec2`), `UVOffset` (`glm::vec2`).
     - [x] Add `EmissionHDR` (RGB Color + `EmissionIntensity` multiplier 0.0 -> 20.0+) and `OcclusionMap` (Ambient Occlusion texture slot + strength).
-    - [x] Round-trip AST serialization in `.axleasset` format with 100% backward compatibility.
+    - [x] Round-trip AST serialization in `.kiteasset` format with 100% backward compatibility.
   - [x] **Step 2 - HLSL Shader & Multi-Pass RHI Forward Pipeline (`Engine/Renderer`, `Engine/RHI`)**:
     - [x] In `ForwardPBR.hlsl`, apply UV transformations: `uv = inUV * u_UVTiling + u_UVOffset`.
     - [x] Cutout support: discard fragments below alpha cutoff in pixel shader.
@@ -26,12 +26,12 @@
     - [x] Sorter in `SceneRenderer`: separate opaque queue from back-to-front sorted translucent queue.
   - [x] **Step 3 - Dedicated Material Studio Panel & Content Browser Integration (`Engine/UI`, `Editor`)**:
     - [x] Create `MaterialEditorPanel` (dockable or standalone tab).
-    - [x] Double-clicking any `.axleasset` (Material) in Content Browser opens `MaterialEditorPanel`.
+    - [x] Double-clicking any `.kiteasset` (Material) in Content Browser opens `MaterialEditorPanel`.
     - [x] 3D Preview Turntable with sample mesh switcher: Sphere, Cube, Cylinder, Plane, Teapot.
     - [x] HDRI Environment lighting selector: *Studio Neutral*, *Sunny Sky*, *Sunset Glow*, *Night Sky*.
     - [x] Inspector group accordions (*Surface Options*, *Surface Inputs*, *Advanced Options*).
-    - [x] Toolbar with `Save (.axleasset)`, `Revert`, Shader selector, and Unity-grade 2-column PBR layout.
-  - [x] **Step 4 - Automated Verification Suite Step 101 (`AxleTests.exe --step101`)**:
+    - [x] Toolbar with `Save (.kiteasset)`, `Revert`, Shader selector, and Unity-grade 2-column PBR layout.
+  - [x] **Step 4 - Automated Verification Suite Step 101 (`KiteTests.exe --step101`)**:
     - [x] Step 101 tests verifying: DSL round-trip serialization of new surface properties, Cutout alpha clipping math, Two-sided culling flags, RHI pipeline blend mode configs, and headless Material Studio operations.
 
 - [x] **Phase 38.1: Unity & Godot Parity Phase 1 - Embedded 3D Material Preview & HLSL Studio (`Engine/UI`, `Engine/RHI`, `Editor`)**
@@ -51,7 +51,7 @@
     - [x] Add dockable `HLSLStudioPanel` with multi-line code editor, line numbering, and HLSL syntax highlighting.
     - [x] Right-click in Content Browser -> `Create > HLSL Shader` in `assets/shaders/` generating standard PBR template.
     - [x] Zero-downtime hot-reloading: `Ctrl + S` / `F5` compiles via `RHIShaderCompiler` (DXC) to DXIL/SPIR-V and updates live GPU PSOs.
-  - [x] **Step 5 - Automated Verification Suite Step 104 (`AxleTests.exe --step104`)**:
+  - [x] **Step 5 - Automated Verification Suite Step 104 (`KiteTests.exe --step104`)**:
     - [x] Step 104 tests verifying: Material preview offscreen render targets, orbit camera math, advanced options serialization, and runtime HLSL compilation hot-reload.
 
 - [x] **Phase 38.2: Unity & Godot Parity Phase 2 - Dynamic Shader Reflection & Advanced Shading (`Engine/RHI`, `Engine/Asset`, `Engine/UI`)**
@@ -67,17 +67,17 @@
     - [x] Implement `Anisotropy` shading for brushed alloy wheel rims and carbon fiber weaves.
   - [x] **Step 4 - Multi-Angle Preview Lighting & Custom Mesh Preview**:
     - [x] Right-click drag in preview viewport to rotate HDRI environment and sun angle.
-    - [x] Support dragging custom game meshes (`.axlemesh`) into preview turntable.
+    - [x] Support dragging custom game meshes (`.kitemesh`) into preview turntable.
   - [x] **Step 5 - HLSL Compiler Diagnostics Jump & Autocomplete**:
     - [x] Double-clicking compile error in console jumps cursor directly to erroneous line in `HLSLStudioPanel`.
     - [x] Autocomplete suggestions for HLSL intrinsic functions (`saturate`, `lerp`, `mul`, `dot`, `cross`, `normalize`).
-  - [x] **Step 6 - Automated Verification Suite Step 105 (`AxleTests.exe --step105`)**:
+  - [x] **Step 6 - Automated Verification Suite Step 105 (`KiteTests.exe --step105`)**:
     - [x] Step 105 tests verifying: DXC reflection parser, packed ORM texture sampling, Clearcoat push constants, and error jump navigation.
 
 - [ ] **Phase 38.3: Material Pipeline Completion, Godot-style Inspector & Automotive Materials (`Engine/Scene`, `Engine/Asset`, `Engine/Renderer`, `Engine/RHI`, `Engine/UI`, `Editor`)**
   - **Execution Order**: Complete existing material behavior first, reorganize authoring second, then add automotive extensions. DX12/Vulkan GPU acceptance now passes on RTX 3070; the remaining interactive editor checklist keeps the phase open. See [acceptance report](docs/design/MATERIAL_PHASE_38_3_ACCEPTANCE_REPORT.md).
   - [x] **Step 1 - Complete Existing Inspector -> Asset -> Renderer -> Shader Paths**:
-    - [x] Audit every existing material property across the asset inspector, entity inspector, material component, `.axleasset` serialization, renderer bindings, and shader consumption; record missing or ineffective connections. See [Material Pipeline Audit](docs/design/MATERIAL_PIPELINE_AUDIT.md).
+    - [x] Audit every existing material property across the asset inspector, entity inspector, material component, `.kiteasset` serialization, renderer bindings, and shader consumption; record missing or ineffective connections. See [Material Pipeline Audit](docs/design/MATERIAL_PIPELINE_AUDIT.md).
     - [x] Complete both save/load and live updates for Albedo, Normal Strength, Metallic, Roughness, AO Strength, Emission, Separate Maps / Packed ORM, independent UV X/Y tiling, and UV offset.
       - [x] Preserve inspector asset and inline scene material values on save/reload, including HDR color, alpha, map paths and enable states, ORM, coat, anisotropy, and shader flags (Step 106).
     - [x] Verify Surface Type, Alpha Cutoff, Cull Mode, Depth Write, Specular Highlights, Environment Reflections, and Render Queue affect the intended shader or pipeline state, including transparent draw ordering.
@@ -107,7 +107,7 @@
     - [x] Add complete schema, serialization, texture bindings, inspector groups, and preview support for each new feature as its own implementation step.
   - [ ] **Step 4 - Acceptance Scenes & Backend Verification**:
     - [x] Maintain reference materials for car paint, brushed metal, carbon fiber, rubber / leather with detail normal, and automotive glass under fixed lighting.
-    - [x] Standalone CPU unit-test executable `AxleMaterialUnitTests` (`ctest -R MaterialUnitTests`) covering all 5 core material test suites (100% PASS).
+    - [x] Standalone CPU unit-test executable `KiteMaterialUnitTests` (`ctest -R MaterialUnitTests`) covering all 5 core material test suites (100% PASS).
     - [x] Wire headless acceptance into Step 106 with strict backend selection, actual-backend checks, protected capture paths, aligned RGBA8/RGBA16F readback, PPM export and report write-failure handling (CPU and real GPU verified).
     - [x] Check save/reopen pixel equivalence, shared/inline reuse, live parameter changes, missing/replaced textures, old assets and common preview/scene material rendering with automated checks and reference capture inspection.
     - [ ] Complete interactive preview-versus-scene comparisons and authoring/save/reopen checks listed in the acceptance report.
@@ -177,8 +177,8 @@
     - [x] **I1**: OBJ triangle-area CDF sampling, runtime mesh-path binding and defined missing/degenerate geometry fallback.
     - [x] **I2**: Authored floor/planes/boxes and their controls, actual Jolt service binding with hit normals, and world-space collision resolution for local particles.
   - [ ] **J - Layered Acceptance**:
-    - [x] **J1**: Eight always-active CPU suites in `AxleVFXUnitTests`; temporary fixtures never overwrite project VFX assets.
-    - [x] **J2**: `AxleVFXGPUTests` executes real offscreen rendering/readback on physical DX12 and Vulkan with fallback disabled. CTest registration is opt-in through `AXLE_ENABLE_VFX_GPU_TESTS=ON`; Step 102 propagates GPU failures.
+    - [x] **J1**: Eight always-active CPU suites in `KiteVFXUnitTests`; temporary fixtures never overwrite project VFX assets.
+    - [x] **J2**: `KiteVFXGPUTests` executes real offscreen rendering/readback on physical DX12 and Vulkan with fallback disabled. CTest registration is opt-in through `KITE_ENABLE_VFX_GPU_TESTS=ON`; Step 102 propagates GPU failures.
     - [x] **J3**: Checked-in Campfire, CollisionSparks and VehicleBackfire effects load, render and reproduce their seeded pixels through production save/reopen adapters on both backends.
     - [ ] **J4**: Complete interactive editor acceptance and record a separate OpenGL regression result. Automated readbacks do not substitute for these checks.
   - [x] **K - Neutral Modular Authoring (2026-11-03; automated coverage)**:
@@ -191,9 +191,9 @@
     - [x] CPU ImGui wide/narrow layout and hidden-Effect-tab dirty-dialog checks; actual D3D12 panel/preview readbacks and an exported workspace capture. Native input and OpenGL acceptance remain in J4.
     - **Usage and remaining capability backlog**: [VFX Editor Authoring Guide](docs/design/VFX_EDITOR_AUTHORING_GUIDE.md). This delivery does not claim full Unity Particle System or VFX Graph parity.
   - **Verified commands/evidence**:
-    - [x] Build `AxleVFXUnitTests`, `AxleVFXGPUTests`, `AxleTests` and `AxleMaterialUnitTests` in Release; dependencies build `AxleEditor` and `AxleRuntime`.
+    - [x] Build `KiteVFXUnitTests`, `KiteVFXGPUTests`, `KiteTests` and `KiteMaterialUnitTests` in Release; dependencies build `KiteEditor` and `KiteRuntime`.
     - [x] `ctest --test-dir build -C Release --output-on-failure`: Material CPU, VFX CPU, VFX GPU D3D12 and VFX GPU Vulkan pass.
-    - [x] `AxleTests.exe --step102` passes with physical D3D12 VFX acceptance enabled; invalid backend requests produce a failing exit status.
+    - [x] `KiteTests.exe --step102` passes with physical D3D12 VFX acceptance enabled; invalid backend requests produce a failing exit status.
     - [x] Material Step 106 regression passes on D3D12 and Vulkan. Phase 38.3 manual acceptance remains separately owned by the user.
     - [x] GPU coverage includes descriptor/order isolation, resource replacement/disable/fallback, material tint/emission/UV/cutout, normal maps, blend/fade behavior, opaque-depth intersection, SDR/HDR, MSAA, odd-sized row-padded readback and reference persistence.
     - [x] Failed file replacement preserves the old bytes and document dirty state; CPU test destinations are isolated temporary directories.
@@ -243,7 +243,7 @@
   - **Current coordination**: G1 was delivered in `7ba4361`/`d4dbb75` and awaits independent review. **Phase 41 rendering foundations now take priority; D1/D2 and new authoring work are deferred.** P41-23/24 reuse the relevant Phase 40 F1-F3 contracts and evidence rather than creating a parallel renderer. Use the [shared exchange](docs/agents/CODEX_GEMINI_EXCHANGE.json); no new implementation is released by this roadmap.
   - **Execution**: 28 separately committed packages. First deliver A0-A3, B1/B2, C1/C2, B3, F1/F2 and G1/G2 as an executable import -> persist -> independent animator -> RHI preview slice; then complete authoring and acceptance. Package dependencies in the plan take precedence over the display order below.
   - [ ] **A - CPU Foundations & Instance Safety**:
-    - [x] **A0**: Always-active, device-free `AxleAnimationUnitTests` target and temporary fixtures.
+    - [x] **A0**: Always-active, device-free `KiteAnimationUnitTests` target and temporary fixtures.
     - [x] **A1**: Validated skeleton topology, partial-channel bind TRS fallback, quaternion/signed-scale handling and derived lookup rebuilding.
     - [ ] **A2**: Context-free skeletal import with correct mesh/skin/basis/intermediary-node/interpolation handling and explicit limits. Reviewed S1-S4 defects are corrected: exact constant-next keys/open intervals, float-collision rejection, round-trip asset precision and finite/work-bounded transactional baking are verified. Broader weighted/layered/extrapolated source behavior, accuracy guarantees and multi-exporter corpus remain open. [Final Corrections](docs/design/ANIMATION_FOUNDATION_FINAL_CORRECTIONS.md).
     - [x] **A3**: Immutable authored resources and independent animator clocks/parameters/triggers/poses across entity duplication and Scene::Copy. Private validated factory-only mesh construction, owned immutable rig/geometry snapshots, derived bounds, non-assignability, last-good replacement and migrated legacy callers verified by CPU and integration checks. [Final Corrections](docs/design/ANIMATION_FOUNDATION_FINAL_CORRECTIONS.md).
@@ -280,7 +280,7 @@
     - [ ] **J2**: Generic pre-cook integration, complete packaged dependencies and standalone runtime loading without source-media/editor services.
   - [ ] **K - Layered Acceptance & Documentation**:
     - [ ] **K1**: Consolidated CPU suites, retained legacy Steps 36-41 and actual Step 103 registration/failure propagation in `Editor/src/Test.cpp`.
-    - [ ] **K2**: Real offscreen `AxleAnimationGPUTests`, strict physical DX12/Vulkan opt-in CTests and deterministic reference scenes/captures.
+    - [ ] **K2**: Real offscreen `KiteAnimationGPUTests`, strict physical DX12/Vulkan opt-in CTests and deterministic reference scenes/captures.
     - [ ] **K3**: Supported-workflow guide and evidence report; complete interactive UI, packaged Runtime and separate OpenGL checks before closing the phase.
   - **Scope**: single-layer controllers, Clip/1D/2D motions, in-place locomotion, four influences and a validated 128-joint GPU cap. Root motion, retargeting, foot IK, layers/masks/additive poses and arbitrary custom vertex shaders are not parity claims for this phase. Phase matching alone does not guarantee no foot sliding.
   - **Historical Step mapping**: original Step 1 -> G, Step 2 -> H, Step 3 -> C/I, Step 4 -> D/E, Step 5 -> K. Step 103 remains the integration entry point; the separate CPU executable is required for Gemini's environment.

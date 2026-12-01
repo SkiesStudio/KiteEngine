@@ -7,7 +7,7 @@ OPT-10 and advanced plugin domain features are not released by this work.
 
 ## Delivered design
 
-- `AXLE_BUILD_EDITOR`, `AXLE_BUILD_RUNTIME` and `AXLE_BUILD_TESTS` control real
+- `KITE_BUILD_EDITOR`, `KITE_BUILD_RUNTIME` and `KITE_BUILD_TESTS` control real
   target configuration. Editor-free CPU tests have their own small suite.
   Editor-only configuration has no dependency on a Runtime target.
 - Selected SDK Runtime modules compile as static libraries. Generated, ordered
@@ -76,7 +76,7 @@ Logs are under `build/opt09-*`; generated outputs are ignored.
 - Editor-free, Runtime-free CPU configuration/build/CTest: **2/2 PASS (Debug)**,
   `opt09-cpu-{configure,build,tests}.log`.
 - Full final Debug/Release builds: **exit 0** for
-  `cmake --build build --config <configuration> --target AxleEditor AxleAllTests --parallel 8`.
+  `cmake --build build --config <configuration> --target KiteEditor KiteAllTests --parallel 8`.
   Logs: `opt09-delivery-{debug,release}-build.log`.
 - Full final CTest: **69/69 PASS per configuration**, exit 0 for
   `ctest --test-dir build -C <configuration> --output-on-failure`.
@@ -98,10 +98,10 @@ Logs are under `build/opt09-*`; generated outputs are ignored.
   image identity presence/absence checks cover all ten player images;
   `build/opt09-native-closure-summary.json` records hashes and artifact paths.
   Reproduce using the optimized exporter independently of player configuration:
-  `python scripts/verify_runtime_export.py build/Editor/Release/AxleEditor.exe --configuration Debug --output build/opt09-native-debug`
+  `python scripts/verify_runtime_export.py build/Editor/Release/KiteEditor.exe --configuration Debug --output build/opt09-native-debug`
   and the same command with `--configuration Release --output build/opt09-native-release`.
-- Editor-only configure: **exit 0** with `AXLE_BUILD_EDITOR=ON`,
-  `AXLE_BUILD_RUNTIME=OFF`, `AXLE_BUILD_TESTS=OFF`; `opt09-editor-only-final.log`.
+- Editor-only configure: **exit 0** with `KITE_BUILD_EDITOR=ON`,
+  `KITE_BUILD_RUNTIME=OFF`, `KITE_BUILD_TESTS=OFF`; `opt09-editor-only-final.log`.
   Final architecture scan: **PASS**, 522 source files / 24 CMake files. Its
   deliberately forbidden-edge and tool regression probes pass in both full suites.
 
@@ -116,7 +116,7 @@ Vehicle, Spline and Terrain use the foundation behavior accepted by OPT-07/08.
 Jolt driving, track meshing, sculpting/LOD/carving and audio/VFX prototypes do not
 become completed shipping features through static composition.
 
-`AXLE_ENABLE_GL_COMPATIBILITY=OFF` rejects OpenGL admission/fallback. Compatibility
+`KITE_ENABLE_GL_COMPATIBILITY=OFF` rejects OpenGL admission/fallback. Compatibility
 implementation and GL dependencies remain compiled as transition adapters; this is
 not a claim of binary GL exclusion or completion of the later renderer cutover.
 No vendor upgrade, backend-default change, performance claim, push or OPT-10

@@ -8,10 +8,10 @@ PhysicsEngine initializes and shuts down Jolt at process level. PhysicsScene con
 
 Platform/Application initializes the baseline systems, while simulation scenes and worlds are owned and stepped explicitly. Avoid mixing independent teardown with a live application or simulation context.
 
-Sources: [PhysicsEngine](../../Engine/Physics/include/Axle/PhysicsEngine.hpp), [PhysicsScene](../../Engine/Physics/include/Axle/PhysicsScene.hpp), [job adapter](../../Engine/Physics/include/Axle/JobSystemEnkiTS.hpp).
+Sources: [PhysicsEngine](../../Engine/Physics/include/Kite/PhysicsEngine.hpp), [PhysicsScene](../../Engine/Physics/include/Kite/PhysicsScene.hpp), [job adapter](../../Engine/Physics/include/Kite/JobSystemEnkiTS.hpp).
 
-`Axle::Physics` links only Core and Jolt. Graphics debug consumers live in
-`Axle::PhysicsDebug`; Scene composition links that target. Physics emits through
+`Kite::Physics` links only Core and Jolt. Graphics debug consumers live in
+`Kite::PhysicsDebug`; Scene composition links that target. Physics emits through
 `DrawDebug(JPH::DebugRenderer&, ...)` and does not include concrete GL/RHI renderers.
 See [architecture acceptance](ARCHITECTURE_ACCEPTANCE.md) for the boundary/stress
 gates and actual verification status.
@@ -27,16 +27,16 @@ PhysicsScene exposes body creation/destruction, transform/velocity access, activ
 This fragment assumes an initialized physics context and an existing PhysicsScene named `world`:
 
 ```cpp
-Axle::BoxBodyProps props;
+Kite::BoxBodyProps props;
 props.Position = { 0.0f, 2.0f, 0.0f };
 props.HalfExtent = { 0.5f, 0.5f, 0.5f };
 props.IsDynamic = true;
-Axle::BodyID body = world.CreateBox(props);
+Kite::BodyID body = world.CreateBox(props);
 
-Axle::RayCastHit hit;
+Kite::RayCastHit hit;
 if (world.CastRay(glm::vec3(0.0f, 10.0f, 0.0f),
                   glm::vec3(0.0f, -1.0f, 0.0f), 100.0f, hit)) {
-    Axle::BodyID hitBody = hit.HitBodyID;
+    Kite::BodyID hitBody = hit.HitBodyID;
     float distance = hit.Distance;
 }
 
@@ -47,7 +47,7 @@ world.DestroyBody(body);
 
 ## 4. Unified simulation driver and scheduling
 
-Simulation execution is governed by a unified [SimulationDriver](../../Engine/Scene/include/Axle/Simulation/SimulationDriver.hpp), [SimulationClock](../../Engine/Scene/include/Axle/Simulation/SimulationClock.hpp), and [SimulationInputAdapter](../../Engine/Scene/include/Axle/Simulation/SimulationInputAdapter.hpp). Both the Editor and standalone Runtime share this exact pipeline, resolving the legacy update order divergence (defect `ECSJ-05`).
+Simulation execution is governed by a unified [SimulationDriver](../../Engine/Scene/include/Kite/Simulation/SimulationDriver.hpp), [SimulationClock](../../Engine/Scene/include/Kite/Simulation/SimulationClock.hpp), and [SimulationInputAdapter](../../Engine/Scene/include/Kite/Simulation/SimulationInputAdapter.hpp). Both the Editor and standalone Runtime share this exact pipeline, resolving the legacy update order divergence (defect `ECSJ-05`).
 
 ### Discrete simulation phases
 

@@ -53,7 +53,7 @@ classDiagram
 
 Application exclusively owns Window/UIContext and contains LayerStack; the stack retains shared layers. EditorLayer and RuntimeLayer derive from Layer, not Application.
 
-Sources: [Engine/Core/include/Axle/Application.hpp](../../Engine/Core/include/Axle/Application.hpp), [Engine/Core/include/Axle/LayerStack.hpp](../../Engine/Core/include/Axle/LayerStack.hpp), [Engine/UI/include/Axle/ImGuiLayer.hpp](../../Engine/UI/include/Axle/ImGuiLayer.hpp).
+Sources: [Engine/Core/include/Kite/Application.hpp](../../Engine/Core/include/Kite/Application.hpp), [Engine/Core/include/Kite/LayerStack.hpp](../../Engine/Core/include/Kite/LayerStack.hpp), [Engine/UI/include/Kite/ImGuiLayer.hpp](../../Engine/UI/include/Kite/ImGuiLayer.hpp).
 
 ## 2. Editor composition and contexts
 
@@ -84,7 +84,7 @@ classDiagram
 
 Editor owns panel values and scene/controller references. Panel context pointers observe the active scene and are updated on play/stop. Preview tools may own independent rendering resources.
 
-Sources: [Editor/src/EditorLayer.hpp](../../Editor/src/EditorLayer.hpp), [Engine/UI/include/Axle/AssetPreviewPanel.hpp](../../Engine/UI/include/Axle/AssetPreviewPanel.hpp), [Engine/UI/include/Axle/VFXEditorPanel.hpp](../../Engine/UI/include/Axle/VFXEditorPanel.hpp).
+Sources: [Editor/src/EditorLayer.hpp](../../Editor/src/EditorLayer.hpp), [Engine/UI/include/Kite/AssetPreviewPanel.hpp](../../Engine/UI/include/Kite/AssetPreviewPanel.hpp), [Engine/UI/include/Kite/VFXEditorPanel.hpp](../../Engine/UI/include/Kite/VFXEditorPanel.hpp).
 
 ## 3. ECS storage and entity facade
 
@@ -126,7 +126,7 @@ classDiagram
 
 Scene owns the registry and runtime vehicle records. Entity is a non-owning facade. Hierarchy links store entity handles; they do not own another registry.
 
-Sources: [Engine/Scene/include/Axle/Scene.hpp](../../Engine/Scene/include/Axle/Scene.hpp), [Engine/Scene/include/Axle/Entity.hpp](../../Engine/Scene/include/Axle/Entity.hpp), [Engine/Scene/include/Axle/Components.hpp](../../Engine/Scene/include/Axle/Components.hpp).
+Sources: [Engine/Scene/include/Kite/Scene.hpp](../../Engine/Scene/include/Kite/Scene.hpp), [Engine/Scene/include/Kite/Entity.hpp](../../Engine/Scene/include/Kite/Entity.hpp), [Engine/Scene/include/Kite/Components.hpp](../../Engine/Scene/include/Kite/Components.hpp).
 
 ## 4. Native scripting
 
@@ -153,7 +153,7 @@ classDiagram
 
 NativeScriptComponent manages instance lifecycle through callbacks despite using a raw pointer. Script metadata/registration differs between host and DLL builds. Sample projects also contain some script names shown here.
 
-Sources: [Engine/Scene/include/Axle/ScriptableEntity.hpp](../../Engine/Scene/include/Axle/ScriptableEntity.hpp), [Engine/Scene/include/Axle/ScriptRegistry.hpp](../../Engine/Scene/include/Axle/ScriptRegistry.hpp), [Engine/Scene/include/Axle/ScriptModule.hpp](../../Engine/Scene/include/Axle/ScriptModule.hpp), [Editor/src/Scripts/ScriptsModule.cpp](../../Editor/src/Scripts/ScriptsModule.cpp).
+Sources: [Engine/Scene/include/Kite/ScriptableEntity.hpp](../../Engine/Scene/include/Kite/ScriptableEntity.hpp), [Engine/Scene/include/Kite/ScriptRegistry.hpp](../../Engine/Scene/include/Kite/ScriptRegistry.hpp), [Engine/Scene/include/Kite/ScriptModule.hpp](../../Engine/Scene/include/Kite/ScriptModule.hpp), [Editor/src/Scripts/ScriptsModule.cpp](../../Editor/src/Scripts/ScriptsModule.cpp).
 
 ## 5. Physics, jobs and vehicles
 
@@ -186,7 +186,7 @@ classDiagram
 
 Vehicle observes PhysicsScene and holds Jolt references. VehicleAudio/VFX consume telemetry; Vehicle does not directly own them. The RHI debug renderer also privately inherits an initialization helper omitted from this overview.
 
-Sources: [Engine/Physics/include/Axle/PhysicsScene.hpp](../../Engine/Physics/include/Axle/PhysicsScene.hpp), [Engine/Physics/include/Axle/JobSystemEnkiTS.hpp](../../Engine/Physics/include/Axle/JobSystemEnkiTS.hpp), `Engine/Vehicle/include/Axle/Vehicle.hpp` (historical path; unavailable in this checkout).
+Sources: [Engine/Physics/include/Kite/PhysicsScene.hpp](../../Engine/Physics/include/Kite/PhysicsScene.hpp), [Engine/Physics/include/Kite/JobSystemEnkiTS.hpp](../../Engine/Physics/include/Kite/JobSystemEnkiTS.hpp), `Engine/Vehicle/include/Kite/Vehicle.hpp` (historical path; unavailable in this checkout).
 
 ## 6. Parallel OpenGL and RHI rendering
 
@@ -214,7 +214,7 @@ classDiagram
 
 The scene renderers are independent concrete classes, not a base/derived pair. RHISceneRenderer owns its particle/debug/picker helpers. Components retain both OpenGL and RHI resources.
 
-Sources: [Engine/Scene/include/Axle/SceneRenderer.hpp](../../Engine/Scene/include/Axle/SceneRenderer.hpp), [Engine/Scene/include/Axle/RHISceneRenderer.hpp](../../Engine/Scene/include/Axle/RHISceneRenderer.hpp), [Engine/Scene/include/Axle/Components.hpp](../../Engine/Scene/include/Axle/Components.hpp).
+Sources: [Engine/Scene/include/Kite/SceneRenderer.hpp](../../Engine/Scene/include/Kite/SceneRenderer.hpp), [Engine/Scene/include/Kite/RHISceneRenderer.hpp](../../Engine/Scene/include/Kite/RHISceneRenderer.hpp), [Engine/Scene/include/Kite/Components.hpp](../../Engine/Scene/include/Kite/Components.hpp).
 
 ## 7. RHI resource dependencies
 
@@ -241,7 +241,7 @@ classDiagram
 
 Dotted arrows indicate API use, not retained members. Native device/queue labels abbreviate NRI types. Wrappers may manage native handles explicitly.
 
-Sources: [Engine/RHI/include/Axle/RHI/RHIDevice.hpp](../../Engine/RHI/include/Axle/RHI/RHIDevice.hpp), [Engine/RHI/include/Axle/RHI/RHISwapChain.hpp](../../Engine/RHI/include/Axle/RHI/RHISwapChain.hpp), [Engine/Renderer/include/Axle/RHIECSStreamer.hpp](../../Engine/Renderer/include/Axle/RHIECSStreamer.hpp).
+Sources: [Engine/RHI/include/Kite/RHI/RHIDevice.hpp](../../Engine/RHI/include/Kite/RHI/RHIDevice.hpp), [Engine/RHI/include/Kite/RHI/RHISwapChain.hpp](../../Engine/RHI/include/Kite/RHI/RHISwapChain.hpp), [Engine/Renderer/include/Kite/RHIECSStreamer.hpp](../../Engine/Renderer/include/Kite/RHIECSStreamer.hpp).
 
 ## 8. Asset registry, DSL and packages
 
@@ -268,7 +268,7 @@ classDiagram
 
 AssetManager caches are static, process-wide shared references. FileSystem owns the mounted Package through an implementation-level static unique_ptr. Package indexes store entry values rather than a single shared entry object.
 
-Sources: [Engine/Asset/include/Axle/AssetManager.hpp](../../Engine/Asset/include/Axle/AssetManager.hpp), [Engine/Asset/include/Axle/AssetDSL.hpp](../../Engine/Asset/include/Axle/AssetDSL.hpp), [Engine/Core/src/FileSystem.cpp](../../Engine/Core/src/FileSystem.cpp), [Engine/Core/include/Axle/Package.hpp](../../Engine/Core/include/Axle/Package.hpp).
+Sources: [Engine/Asset/include/Kite/AssetManager.hpp](../../Engine/Asset/include/Kite/AssetManager.hpp), [Engine/Asset/include/Kite/AssetDSL.hpp](../../Engine/Asset/include/Kite/AssetDSL.hpp), [Engine/Core/src/FileSystem.cpp](../../Engine/Core/src/FileSystem.cpp), [Engine/Core/include/Kite/Package.hpp](../../Engine/Core/include/Kite/Package.hpp).
 
 ## 9. Animation
 
@@ -296,7 +296,7 @@ classDiagram
 
 Animator holds shared skeleton/state machine references and a fallback pose. The state machine owns its current pose. AnimationState references clips/blend spaces; it does not inherit from them.
 
-Sources: [Engine/Animation/include/Axle/Animator.hpp](../../Engine/Animation/include/Axle/Animator.hpp), [Engine/Animation/include/Axle/AnimationStateMachine.hpp](../../Engine/Animation/include/Axle/AnimationStateMachine.hpp), [Engine/Animation/include/Axle/SkeletalMesh.hpp](../../Engine/Animation/include/Axle/SkeletalMesh.hpp).
+Sources: [Engine/Animation/include/Kite/Animator.hpp](../../Engine/Animation/include/Kite/Animator.hpp), [Engine/Animation/include/Kite/AnimationStateMachine.hpp](../../Engine/Animation/include/Kite/AnimationStateMachine.hpp), [Engine/Animation/include/Kite/SkeletalMesh.hpp](../../Engine/Animation/include/Kite/SkeletalMesh.hpp).
 
 ## 10. Audio and particle simulation
 
@@ -321,7 +321,7 @@ classDiagram
 
 Particle renderers consume simulation state rather than inheriting from ParticleSystem. Force evaluation uses ParticleForceField records from config. MiniaudioSound denotes ma_sound.
 
-Sources: [Engine/Audio/include/Axle/AudioSource.hpp](../../Engine/Audio/include/Axle/AudioSource.hpp), [Engine/VFX/include/Axle/ParticleSystem.hpp](../../Engine/VFX/include/Axle/ParticleSystem.hpp), [Engine/VFX/src/ParticleSystem.cpp](../../Engine/VFX/src/ParticleSystem.cpp), [Engine/Scene/include/Axle/Components.hpp](../../Engine/Scene/include/Axle/Components.hpp).
+Sources: [Engine/Audio/include/Kite/AudioSource.hpp](../../Engine/Audio/include/Kite/AudioSource.hpp), [Engine/VFX/include/Kite/ParticleSystem.hpp](../../Engine/VFX/include/Kite/ParticleSystem.hpp), [Engine/VFX/src/ParticleSystem.cpp](../../Engine/VFX/src/ParticleSystem.cpp), [Engine/Scene/include/Kite/Components.hpp](../../Engine/Scene/include/Kite/Components.hpp).
 
 ## 11. UI arena, tree and binding
 
@@ -352,7 +352,7 @@ classDiagram
 
 UIDocument owns all nodes in its arena. Parent/children, root, ID lookup and binding targets are observers. Reload/clear must rebuild references into the node arena.
 
-Sources: [Engine/UI/include/Axle/UI/UIDocument.hpp](../../Engine/UI/include/Axle/UI/UIDocument.hpp), [Engine/UI/include/Axle/UI/UINode.hpp](../../Engine/UI/include/Axle/UI/UINode.hpp), [Engine/UI/include/Axle/UI/UIDataContext.hpp](../../Engine/UI/include/Axle/UI/UIDataContext.hpp).
+Sources: [Engine/UI/include/Kite/UI/UIDocument.hpp](../../Engine/UI/include/Kite/UI/UIDocument.hpp), [Engine/UI/include/Kite/UI/UINode.hpp](../../Engine/UI/include/Kite/UI/UINode.hpp), [Engine/UI/include/Kite/UI/UIDataContext.hpp](../../Engine/UI/include/Kite/UI/UIDataContext.hpp).
 
 ## 12. Spline, terrain and serializer extensions
 
@@ -385,7 +385,7 @@ classDiagram
 
 Serializer callbacks are installed by callers in Editor/Runtime; these edges do not establish a Scene target dependency on plugin libraries. Geometry/collider creation is still backend/world specific.
 
-Sources: [Plugins/Spline/include/AxleSpline/SplineComponent.hpp](../../Plugins/Spline/include/AxleSpline/SplineComponent.hpp), [Plugins/Terrain/include/AxleTerrain/TerrainComponent.hpp](../../Plugins/Terrain/include/AxleTerrain/TerrainComponent.hpp), [Engine/Scene/include/Axle/SceneSerializer.hpp](../../Engine/Scene/include/Axle/SceneSerializer.hpp), [Runtime/src/RuntimeLayer.cpp](../../Runtime/src/RuntimeLayer.cpp).
+Sources: [Plugins/Spline/include/KiteSpline/SplineComponent.hpp](../../Plugins/Spline/include/KiteSpline/SplineComponent.hpp), [Plugins/Terrain/include/KiteTerrain/TerrainComponent.hpp](../../Plugins/Terrain/include/KiteTerrain/TerrainComponent.hpp), [Engine/Scene/include/Kite/SceneSerializer.hpp](../../Engine/Scene/include/Kite/SceneSerializer.hpp), [Runtime/src/RuntimeLayer.cpp](../../Runtime/src/RuntimeLayer.cpp).
 
 ## 13. Project and standalone runtime
 
@@ -408,7 +408,7 @@ classDiagram
 
 RuntimeLayer owns SceneRenderer, not RHISceneRenderer. ProjectSerializer retains a shared Project; active project state is static.
 
-Sources: [Engine/Project/include/Axle/Project.hpp](../../Engine/Project/include/Axle/Project.hpp), [Engine/Project/include/Axle/ProjectSerializer.hpp](../../Engine/Project/include/Axle/ProjectSerializer.hpp), [Runtime/src/RuntimeLayer.hpp](../../Runtime/src/RuntimeLayer.hpp).
+Sources: [Engine/Project/include/Kite/Project.hpp](../../Engine/Project/include/Kite/Project.hpp), [Engine/Project/include/Kite/ProjectSerializer.hpp](../../Engine/Project/include/Kite/ProjectSerializer.hpp), [Runtime/src/RuntimeLayer.hpp](../../Runtime/src/RuntimeLayer.hpp).
 
 ## 14. HLSL Studio
 
@@ -423,4 +423,4 @@ classDiagram
 
 EditorLayer wires content-browser and inspector open callbacks and renders the panel. CompileForActiveBackend validates the selected shader stages; pipeline replacement is a separate concern.
 
-Sources: [Engine/UI/include/Axle/HLSLStudioPanel.hpp](../../Engine/UI/include/Axle/HLSLStudioPanel.hpp), [Engine/UI/src/HLSLStudioPanel.cpp](../../Engine/UI/src/HLSLStudioPanel.cpp), [Editor/src/EditorLayer.cpp](../../Editor/src/EditorLayer.cpp).
+Sources: [Engine/UI/include/Kite/HLSLStudioPanel.hpp](../../Engine/UI/include/Kite/HLSLStudioPanel.hpp), [Engine/UI/src/HLSLStudioPanel.cpp](../../Engine/UI/src/HLSLStudioPanel.cpp), [Editor/src/EditorLayer.cpp](../../Editor/src/EditorLayer.cpp).

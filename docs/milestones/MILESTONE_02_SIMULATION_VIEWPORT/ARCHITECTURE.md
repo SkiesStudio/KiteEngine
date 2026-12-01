@@ -2,7 +2,7 @@
 
 ## 1. Target and Mandate
 
-Milestone 02 (Phases 5 through 7) transforms AxleEngine into an interactive 3D simulation environment. Its architectural mandate establishes:
+Milestone 02 (Phases 5 through 7) transforms KiteEngine into an interactive 3D simulation environment. Its architectural mandate establishes:
 1. **Mathematical Core & Geometric Primitives** (Phase 5): Hardware-accelerated linear algebra via `GLM`, bounding volumes (AABB, Frustum, Ray), and spatial intersection algorithms.
 2. **Editor Camera & Offscreen Viewport** (Phase 6): Decoupled editor camera controller and offscreen framebuffer presentation inside Dear ImGui.
 3. **Simulation Tick & Input Architecture** (Phase 7): Deterministic fixed timestep accumulator loop and unified input polling.
@@ -12,7 +12,7 @@ flowchart TD
     subgraph AppLoop ["Application Frame Loop"]
         Clock["High-Resolution Frame Clock: std::chrono"]
         TimeStep["Delta Time & Accumulator"]
-        InputPoll["Axle::Input Polling Subsystem"]
+        InputPoll["Kite::Input Polling Subsystem"]
     end
 
     subgraph SimulationTick ["Fixed Timestep Loop"]
@@ -42,7 +42,7 @@ flowchart TD
 
 ## 2. Fixed Timestep Simulation Loop
 
-To guarantee physics determinism and prevent numerical instability caused by variable frame rate stuttering, AxleEngine implements a canonical accumulator loop:
+To guarantee physics determinism and prevent numerical instability caused by variable frame rate stuttering, KiteEngine implements a canonical accumulator loop:
 
 ```mermaid
 flowchart TD

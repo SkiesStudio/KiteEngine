@@ -33,8 +33,8 @@ are derived from the local `slangc -help`, not assumed to match DXC defaults.
 
 ## Implementation
 
-- `AXLE_ENABLE_SLANG` defaults **OFF**. Enabling it requires an explicit
-  `AXLE_SLANG_SDK_ROOT`; this evaluation adapter currently supports Windows/MSVC.
+- `KITE_ENABLE_SLANG` defaults **OFF**. Enabling it requires an explicit
+  `KITE_SLANG_SDK_ROOT`; this evaluation adapter currently supports Windows/MSVC.
   Missing headers/import library/DLL fail enabled configuration rather than silently
   compiling a stub. Changing the SDK root refreshes header/import discovery.
 - `RHISlangCompiler` exposes no SDK headers publicly. Enabled builds keep the SDK
@@ -95,7 +95,7 @@ The final source rebuilds and regression matrix are:
 
 | Configuration | Build/test result | Evidence |
 | --- | --- | --- |
-| Slang enabled, Debug | **105/105 CTest PASS**; `AxleAllTests`, Editor and Runtime build PASS | `build/agent-runs/c12_05_enabled_debug_build_final2.log`, `c12_05_enabled_debug_ctest_final.log` |
+| Slang enabled, Debug | **105/105 CTest PASS**; `KiteAllTests`, Editor and Runtime build PASS | `build/agent-runs/c12_05_enabled_debug_build_final2.log`, `c12_05_enabled_debug_ctest_final.log` |
 | Slang enabled, Release | Material Graph/MaterialUnit/Slang focused **15/15 PASS**; Slang test, Editor and Runtime build PASS | `build/agent-runs/c12_05_enabled_release_build_final.log`, `c12_05_enabled_release_ctest_final.log` |
 | Slang disabled, Debug | Material Graph/MaterialUnit focused **12/12 PASS**; Slang test, Editor and Runtime rebuild PASS | `build/agent-runs/c12_05_disabled_debug_build_final2.log`, `c12_05_disabled_debug_tests_final.log` |
 | Architecture/whitespace | **560 sources / 25 CMake PASS**, `git diff --check` PASS | final source checkout |

@@ -2,21 +2,21 @@
 
 **Date:** 2026-11-12  
 **Target:** Direct3D 12 Native Viewport & PBR Pipeline  
-**Scene Fixture:** `Samples/Sandbox/assets/scenes/Test.axlescene`  
+**Scene Fixture:** `Samples/Sandbox/assets/scenes/Test.kitescene`  
 **Related Documents:** `docs/agents/WORKING_PROTOCOL.md`, `docs/reviews/SCENE_LIGHTING_PARITY.md`
 
 ---
 
 ## 1. Context & Setup Overview
 
-In the Axle Editor running on Windows with the **Direct3D 12** RHI backend (`DXIL` shaders compiled via `DXC -Zpc`), the Sandbox scene (`Test.axlescene`) exhibits noticeable visual discrepancies:
+In the Kite Editor running on Windows with the **Direct3D 12** RHI backend (`DXIL` shaders compiled via `DXC -Zpc`), the Sandbox scene (`Test.kitescene`) exhibits noticeable visual discrepancies:
 
 | Entity | Transform | Components & Properties |
 | :--- | :--- | :--- |
 | **Atmospheric Skybox** | `T:[0, 0, 0]`, `R:[1,0,0,0]`, `S:[1,1,1]` | `SkyboxComponent`: `SkyboxType: 1 (HDRCubemap)`, `HDRPath: assets/lighting/Studio_Softbox.hdr`, `EnvironmentLighting: true`, `Intensity: 1.0` |
 | **Plane** | `T:[0, 2, 0]`, `R:[1,0,0,0]`, `S:[20, 1, 20]` | `MeshInstance3D`: `builtin://plane`, `PatternMode: 1 (Checkerboard)`, `TileScale: 8.0`, `Color1: [0.35, 0.38, 0.42]`, `Color2: [0.20, 0.22, 0.25]` |
 | **Directional Light** | `T:[0, 25, 0]`, `R:[1,0,0,0]`, `S:[1,1,1]` | `DirectionalLightComponent`: `Elevation: 50.0°`, `Azimuth: 45.0°`, `Color: [1, 0.98, 0.92]`, `Intensity: 1.0`, `AmbientIntensity: 0.28`, `CastShadows: true` |
-| **Sphere** | `T:[0, 3, 0]`, `R:[1,0,0,0]`, `S:[1,1,1]` | `MeshInstance3D`: `builtin://sphere` (radius 1.0). `MaterialComponent`: `materials/Metal_Gold.axleasset` (`Metallic: 1.0`, `Roughness: 0.22`, `AlbedoColor: [1, 0.766, 0.336]`) |
+| **Sphere** | `T:[0, 3, 0]`, `R:[1,0,0,0]`, `S:[1,1,1]` | `MeshInstance3D`: `builtin://sphere` (radius 1.0). `MaterialComponent`: `materials/Metal_Gold.kiteasset` (`Metallic: 1.0`, `Roughness: 0.22`, `AlbedoColor: [1, 0.766, 0.336]`) |
 | **Editor Camera** | `Pos:[0, 6, 18]`, `Rot:[-12°, 0°, 0°]` | `PerspectiveCamera`: looking down toward origin along $-Z$. |
 
 ---
@@ -29,7 +29,7 @@ In the Axle Editor running on Windows with the **Direct3D 12** RHI backend (`DXI
   * The bright white specular highlight appears at the **lower-left hemisphere** (pixel coordinate offset $\Delta x < 0, \Delta y > 0$ relative to sphere center).
   * The sphere appears lit from beneath the floor rather than from the sky.
 * **Root Cause Trace:**
-  1. `Engine/Scene/include/Axle/Components.hpp` line 891:
+  1. `Engine/Scene/include/Kite/Components.hpp` line 891:
      ```cpp
      glm::vec3 GetDirection() const {
          float radAz = glm::radians(Azimuth);
@@ -54,7 +54,7 @@ In the Axle Editor running on Windows with the **Direct3D 12** RHI backend (`DXI
 ---
 
 ### Defect 2: Metal_Gold Material Appears Dull & Muddy (Missing IBL Reflections)
-* **Symptom:** The sphere is assigned `Metal_Gold.axleasset` (`Metallic: 1.0`, `Roughness: 0.22`), which is a reflective gold metal. In the viewport, it renders as a flat, muddy olive/khaki plastic with zero metallic reflection.
+* **Symptom:** The sphere is assigned `Metal_Gold.kiteasset` (`Metallic: 1.0`, `Roughness: 0.22`), which is a reflective gold metal. In the viewport, it renders as a flat, muddy olive/khaki plastic with zero metallic reflection.
 * **Root Cause Trace:**
   1. In standard PBR, pure metals (`Metallic = 1.0`) have zero diffuse reflection ($\vec{k}_D = (1 - \text{metallic}) = 0$). All color and luminance originate from specular reflections of direct lights and environment maps (IBL).
   2. In `Engine/Scene/src/RHISceneRenderer.cpp` (lines 1199–1203):
@@ -89,7 +89,7 @@ In the Axle Editor running on Windows with the **Direct3D 12** RHI backend (`DXI
 ### Defect 4: Ground Plane Clipping & Floating Sphere Illusion
 * **Symptom:** The checkerboard floor cuts off abruptly with a horizontal edge across the bottom of the viewport, exposing a grey void. The sphere appears to float above the floor.
 * **Root Cause Trace:**
-  1. In `Test.axlescene`: `Plane` has `Translation: [0, 2, 0]` and `Scale: [20, 1, 20]`. The floor is elevated to $Y = 2.0$ instead of $Y = 0.0$.
+  1. In `Test.kitescene`: `Plane` has `Translation: [0, 2, 0]` and `Scale: [20, 1, 20]`. The floor is elevated to $Y = 2.0$ instead of $Y = 0.0$.
   2. The editor camera is at `[0, 6, 18]` ($Z = 18$). The front edge of the plane ends at $Z = 10$, leaving an 8-unit empty gap between the camera and the floor.
   3. The sphere center is at `[0, 3, 0]` with radius 1.0 (bottom touches $Y = 2.0$). Due to the inverted specular highlight at the bottom and lack of contact ambient occlusion (SSAO), the contact point lacks grounding shadow contrast, producing an optical illusion that the sphere is hovering.
 
@@ -104,9 +104,9 @@ In the Axle Editor running on Windows with the **Direct3D 12** RHI backend (`DXI
    - Trace `RHIEnvironment::Prepare()` in `Engine/Scene/src/RHIEnvironment.cpp` with `assets/lighting/Studio_Softbox.hdr`. Verify path resolution via `FileSystem::ResolveAssetPath()`.
    - Confirm whether `Studio_Softbox.hdr` (32x16 RGBE) decodes and bakes valid cubemap mip levels in `BakeEnvironment()`.
    - Verify `m_Environment.Ready()` and ensure `u_LightCounts.w = 1` activates the IBL path in `ForwardPBR.hlsl`.
-3. **Scene Setup Adjustment (`Test.axlescene`):**
+3. **Scene Setup Adjustment (`Test.kitescene`):**
    - Ground the Plane at `Translation: [0, 0, 0]` and Sphere at `Translation: [0, 1, 0]` (or scale Plane to cover the camera frustum).
-   - Ensure `SkyboxComponent` points to a verified `.hdr` or `.axleasset` cubemap descriptor.
+   - Ensure `SkyboxComponent` points to a verified `.hdr` or `.kiteasset` cubemap descriptor.
 4. **Verification:**
    - Run existing automated test suites:
      `ctest --test-dir build -C Debug -R '^Test_EnvironmentRendering$' --output-on-failure`

@@ -2,24 +2,24 @@
 
 ## 1. Target and Mandate
 
-Milestone 03 (Phases 8 through 13) provides AxleEngine with data persistence, asset virtualization, and gameplay scripting. Its architectural mandate establishes:
-1. **Virtual File System & Asset Registry** (Phase 8): 128-bit GUIDs, metadata sidecars (`.axleasset`), and `axle://` virtual path resolution.
+Milestone 03 (Phases 8 through 13) provides KiteEngine with data persistence, asset virtualization, and gameplay scripting. Its architectural mandate establishes:
+1. **Virtual File System & Asset Registry** (Phase 8): 128-bit GUIDs, metadata sidecars (`.kiteasset`), and `kite://` virtual path resolution.
 2. **Asset Import Pipeline** (Phase 9): Concrete importers for textures (`stb_image`) and 3D meshes (`Assimp`), compiling source assets into engine-ready binaries.
 3. **Structured Serialization Schema** (Phase 10): Human-readable YAML emitter and parser for entities and components.
-4. **Project Configuration Architecture** (Phase 11): `.axleproj` workspace descriptors and path resolution.
+4. **Project Configuration Architecture** (Phase 11): `.kiteproj` workspace descriptors and path resolution.
 5. **Lua Scripting Runtime** (Phases 12 & 13): Sandboxed Lua state machine, C++ reflection bindings, and script lifecycle hooks.
 
 ```mermaid
 flowchart TD
     subgraph VFS ["Virtual File System & Registry"]
         AssetReg["AssetRegistry: GUID to Metadata Map"]
-        VirtualPath["Virtual Path Resolver: axle://assets/..."]
+        VirtualPath["Virtual Path Resolver: kite://assets/..."]
         DiskWatcher["Directory Watcher & Hot-Reload Listener"]
     end
 
     subgraph Importers ["Asset Compilation Pipeline"]
         TexImporter["Texture Importer: stb_image -> Raw Pixel Buffers"]
-        MeshImporter["Mesh Importer: Assimp -> Axle Mesh Geometry"]
+        MeshImporter["Mesh Importer: Assimp -> Kite Mesh Geometry"]
         MatImporter["Material Importer: PBR Parameter JSON/YAML"]
     end
 
@@ -46,7 +46,7 @@ flowchart TD
 ### 2.1 GUID-Centric Asset Identity
 
 - **UUID Representation**: 128-bit RFC 4122 compliant unique identifiers ensure asset references remain completely immune to file renaming or moving on disk.
-- **Sidecar Metadata**: Every authored asset (e.g. `Wood_Albedo.png`) pairs with a companion sidecar file (`Wood_Albedo.png.axleasset`) storing:
+- **Sidecar Metadata**: Every authored asset (e.g. `Wood_Albedo.png`) pairs with a companion sidecar file (`Wood_Albedo.png.kiteasset`) storing:
   - Asset UUID.
   - Asset Type (`Texture2D`, `Mesh`, `Material`, `Scene`, `Script`).
   - Import settings (sRGB color space, compression format, generate mipmaps).
@@ -57,7 +57,7 @@ flowchart TD
 Authoring Project:    [ D:/WorkSpace/MyGame/assets/textures/Wood.png ]
                              | (Normalized by VFS)
                              v
-Virtual URI:          [ axle://textures/Wood.png ]
+Virtual URI:          [ kite://textures/Wood.png ]
                              | (Resolved by AssetRegistry)
                              v
 Asset Handle:         [ AssetHandle { UUID: 7f3b... } ]
@@ -72,7 +72,7 @@ Asset Handle:         [ AssetHandle { UUID: 7f3b... } ]
 ```mermaid
 sequenceDiagram
     autonumber
-    participant Scene as Axle::Scene
+    participant Scene as Kite::Scene
     participant Comp as ScriptComponent
     participant VM as Lua Virtual Machine
     participant Entity as Target Entity
@@ -91,4 +91,4 @@ sequenceDiagram
 
 ```
 
-- **Safety & Error Handling**: Lua execution runs within protected `pcall` boundaries, routing Lua script syntax errors and runtime exceptions to the AxleEngine logger (`AXLE_CORE_ERROR`) without crashing the editor or simulation thread.
+- **Safety & Error Handling**: Lua execution runs within protected `pcall` boundaries, routing Lua script syntax errors and runtime exceptions to the KiteEngine logger (`KITE_CORE_ERROR`) without crashing the editor or simulation thread.

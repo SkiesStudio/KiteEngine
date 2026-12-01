@@ -60,7 +60,7 @@ Runtime continues to declare its existing GL scene-rendering capability; its
 full modern renderer cutover remains P41-19.
 
 The production `ScopedRHIFault` seam injects a result at a named native operation;
-all surrounding native creation and cleanup remain real. `AxleRHIFoundationTests`
+all surrounding native creation and cleanup remain real. `KiteRHIFoundationTests`
 covers policy, required native interfaces/queue, strict rejection, physical backend
 recovery, explicit/fallback GL mesh pixels and nine partial Vulkan UI construction
 failures followed by successful real presentation. Editor verification additionally
@@ -70,16 +70,16 @@ Reproduction commands (run after building the changed targets):
 
 ```powershell
 cmake -S . -B build
-cmake --build build --config Debug --target AxleRHIFoundationTests AxleRenderUnitTests AxleEditor AxleRuntime --parallel 6 -- /p:UseMultiToolTask=true /p:CL_MPCount=4
-cmake --build build --config Release --target AxleRHIFoundationTests AxleRenderUnitTests AxleEditor AxleRuntime --parallel 6 -- /p:UseMultiToolTask=true /p:CL_MPCount=4
+cmake --build build --config Debug --target KiteRHIFoundationTests KiteRenderUnitTests KiteEditor KiteRuntime --parallel 6 -- /p:UseMultiToolTask=true /p:CL_MPCount=4
+cmake --build build --config Release --target KiteRHIFoundationTests KiteRenderUnitTests KiteEditor KiteRuntime --parallel 6 -- /p:UseMultiToolTask=true /p:CL_MPCount=4
 ctest --test-dir build -C Debug -R '^(RenderUnitTests|RenderHarnessFailure|RHIFoundationPolicy)$' --output-on-failure
 ctest --test-dir build -C Release -R '^(RenderUnitTests|RenderHarnessFailure|RHIFoundationPolicy)$' --output-on-failure
 # Repeat for Debug and Release, each mode as a separate process:
-build/Tests/Debug/AxleRHIFoundationTests.exe policy
-build/Tests/Debug/AxleRHIFoundationTests.exe dx12
-build/Tests/Debug/AxleRHIFoundationTests.exe vulkan
-build/Tests/Debug/AxleRHIFoundationTests.exe gl
-build/Tests/Debug/AxleRHIFoundationTests.exe vulkan-window
+build/Tests/Debug/KiteRHIFoundationTests.exe policy
+build/Tests/Debug/KiteRHIFoundationTests.exe dx12
+build/Tests/Debug/KiteRHIFoundationTests.exe vulkan
+build/Tests/Debug/KiteRHIFoundationTests.exe gl
+build/Tests/Debug/KiteRHIFoundationTests.exe vulkan-window
 ```
 
 Run Editor commands from its executable directory. Each uses
@@ -106,7 +106,7 @@ not acceptance evidence. The final current-source runs all passed:
 | Real Editor/Runtime simulation probe | PASS, exit 0 | PASS, exit 0 |
 
 Simulation was rerun using `python scripts/run_simulation_product_probe.py
-build/Editor/<Config>/AxleEditor.exe build/Runtime/<Config>/AxleRuntime.exe
+build/Editor/<Config>/KiteEditor.exe build/Runtime/<Config>/KiteRuntime.exe
 --report build/agent-runs/OPT-04/p41-01-product-simulation-<config>.json`.
 Architecture AF-04 check passed (377 files, 18 CMake files); baseline tooling
 regressions passed 18/18. `git diff --check` passed. The pinned NRI working tree
@@ -136,7 +136,7 @@ target sets are candidates. Late snapshot allocation failure abandons recording.
 Recording/submission retirement and device ownership remain P41-05/06/10 work;
 this package does not claim those lifetimes are already solved.
 
-`AxleRHIResourceTests` is active in both configurations: policy, physical D3D12
+`KiteRHIResourceTests` is active in both configurations: policy, physical D3D12
 and Vulkan passed initial current-library runs (all exits 0), with embedded NRI
 validation. Tests cover every texture/buffer allocation/binding/view boundary,
 real pixel and byte readbacks after failed replacement, invalid descriptors,
@@ -144,7 +144,7 @@ borrow/adopt/group ownership, helper rollback and partial streamed-mesh failure.
 Logs: `p41-02-{debug,release}-{policy,dx12,vulkan}.log` and corresponding results
 JSON under `build/agent-runs/OPT-04/`. No unexpected NRI errors in those runs.
 
-`AxleRHIResourceViewTests` adds real native windows/ImGui registration and production
+`KiteRHIResourceViewTests` adds real native windows/ImGui registration and production
 scene rendering, mesh pixel preservation, MSAA target recovery and picking-pair
 rollback. All final Debug/Release checks passed after rebuilding the changed targets:
 
@@ -157,9 +157,9 @@ rollback. All final Debug/Release checks passed after rebuilding the changed tar
 | Focused rendering/material/VFX CTest | 6/6, exit 0 | 6/6, exit 0 |
 | Physical VFX GPU regression, both APIs | 2/2, exit 0 | 2/2, exit 0 |
 
-Final builds include AxleRHIResourceTests, AxleRHIResourceViewTests,
-AxleRHIFoundationTests, AxleRenderUnitTests, AxleVFXGPUTests,
-AxleMaterialUnitTests, AxleVFXUnitTests, AxleEditor and AxleRuntime; both exit 0.
+Final builds include KiteRHIResourceTests, KiteRHIResourceViewTests,
+KiteRHIFoundationTests, KiteRenderUnitTests, KiteVFXGPUTests,
+KiteMaterialUnitTests, KiteVFXUnitTests, KiteEditor and KiteRuntime; both exit 0.
 Build logs: `p41-02-final-build-{debug,release}.log`. Commands/results/log paths
 are recorded in `p41-02-final-{debug,release}-results.json`; the ignored runner
 `verify02.py <Config>` reproduces the final test batch. Existing VFX allocation
@@ -202,8 +202,8 @@ Final current-source Debug/Release builds and all package checks passed:
 | Focused rendering CTest | 5/5, exit 0 | 5/5, exit 0 |
 | Physical VFX GPU regression, both APIs | 2/2, exit 0 | 2/2, exit 0 |
 
-Build command is the P41-01 command extended with AxleRHIErrorTests,
-AxleRHIResourceTests, AxleRHIResourceViewTests and AxleVFXGPUTests. Both builds
+Build command is the P41-01 command extended with KiteRHIErrorTests,
+KiteRHIResourceTests, KiteRHIResourceViewTests and KiteVFXGPUTests. Both builds
 exit 0. Logs: `p41-03-final-build-{debug,release}.log`; exact test commands/results
 are in the ignored `verify03.py <Config>` and
 `p41-03-final-{debug,release}-results.json`. Architecture AF-04 passed (378 files,
@@ -234,7 +234,7 @@ checker colors and existing static/dynamic Jolt defaults remain unchanged. Cache
 shutdown releases shared ownership without invalidating a scene's live mesh.
 Picker submission/drain failures are consumed before publishing readable results.
 
-AxlePrimitiveTests exercises the actual authoring API, real Jolt bodies, all five
+KitePrimitiveTests exercises the actual authoring API, real Jolt bodies, all five
 rename/duplicate/copy/save/reopen paths, assembly save/load/instantiate, native
 production scene/picking pixels and GL pixels. Both Debug/Release passed policy,
 physical D3D12, physical Vulkan, explicit GL and automatic GL fallback (all exits
@@ -242,7 +242,7 @@ physical D3D12, physical Vulkan, explicit GL and automatic GL fallback (all exit
 1/1 in each configuration. Runner: run04.py <Config>; logs and results:
 p41-04-{debug,release}-{policy,dx12,vulkan,gl,fallback}.log and results JSON.
 
-Both configurations built AxlePrimitiveTests, AxleEditor and AxleRuntime (exit 0)
+Both configurations built KitePrimitiveTests, KiteEditor and KiteRuntime (exit 0)
 before the final pure-header relocation to Core. After relocation the primitive
 target/dependencies rebuilt and all modes above reran. Final build evidence:
 p41-04-verified-build-debug.log (exit 0) and p41-04-core-build-release.log (exit 0).
@@ -277,16 +277,16 @@ rebuilds stale device caches while preserving sharing inside the current epoch.
 Raw native lookup remains a migration adapter: an address alone cannot detect
 reuse; new persistent callers use the handle/lease contract.
 
-AxleRHIIdentityTests covers stale handles, actual slot reuse, strong shared leases,
+KiteRHIIdentityTests covers stale handles, actual slot reuse, strong shared leases,
 worker-thread release without native cleanup, owning-device close/reopen, all native
 wrapper types, descriptor dependency/arena replacement, grouped memory and late
 old-wrapper teardown. Native view tests also close a device while the original
 UI and shared builtin mesh are still alive, reopen it, and render through a new
 UI/mesh generation. Both physical backends pass with embedded NRI validation.
 
-Final Debug/Release builds of AxleRHIIdentityTests, AxleRHIResourceTests,
-AxleRHIErrorTests, AxlePrimitiveTests, AxleRHIResourceViewTests,
-AxleRHIFoundationTests and AxleVFXGPUTests passed (exit 0). Build logs:
+Final Debug/Release builds of KiteRHIIdentityTests, KiteRHIResourceTests,
+KiteRHIErrorTests, KitePrimitiveTests, KiteRHIResourceViewTests,
+KiteRHIFoundationTests and KiteVFXGPUTests passed (exit 0). Build logs:
 p41-05-final-build-{debug,release}.log. Each configuration then passed all 29
 runner cases: identity 3, resources 3, errors 5, primitives 5, views 2, UI epoch/error
 4, VFX GPU 2 and foundation 5. Commands/logs/exits are in run05.py <Config> --views,
@@ -334,7 +334,7 @@ Viewport replacement retains the old GUI generation and uses a saved factory
 without dereferencing a dead UI pointer. Full per-view history/MSAA ownership is
 still P41-10 work; shared presentation is still P41-09 work.
 
-AxleRHIRetirementTests verifies transitive CPU recording pins, transfer, nested
+KiteRHIRetirementTests verifies transitive CPU recording pins, transfer, nested
 retirement, real original GPU pixels after replacing a source before submit,
 unobserved completion, mapped reuse rejection, completed slot reuse, abandon and
 ambiguous failed submission on both physical APIs. Windowed GUI fixtures verify
@@ -345,9 +345,9 @@ object is destroyed before command submission. The Vulkan RHI UI pipeline/target
 composition is part of P41-09; this package's Vulkan GUI test uses its real native
 windowed presenter. No cross-API interop/presentation acceptance is inferred.
 
-Final Debug/Release builds of AxleRHIRetirementTests, AxleRHIIdentityTests,
-AxleRHIResourceTests, AxleRHIErrorTests, AxleRHIResourceViewTests,
-AxlePrimitiveTests, AxleRHIFoundationTests and AxleVFXGPUTests passed (exit 0).
+Final Debug/Release builds of KiteRHIRetirementTests, KiteRHIIdentityTests,
+KiteRHIResourceTests, KiteRHIErrorTests, KiteRHIResourceViewTests,
+KitePrimitiveTests, KiteRHIFoundationTests and KiteVFXGPUTests passed (exit 0).
 Logs: p41-06-final-build-{debug,release}.log. Each configuration passed 34 runner
 cases: run06.py <Config> --views (18), more06.py <Config> (13) and retire06.py
 <Config> (3). Corresponding p41-06-{debug,release}{,-more,-retirement}-results.json
@@ -423,7 +423,7 @@ rotation cannot reclaim them while unsubmitted commands retain its backing.
 Scene rendering handles constant pressure and explicitly retires the streamer
 only after its successful submit/drain. No GPU overlap optimization was enabled.
 
-Debug/Release builds of AxleRHIFrameTests, AxlePrimitiveTests and AxleVFXGPUTests
+Debug/Release builds of KiteRHIFrameTests, KitePrimitiveTests and KiteVFXGPUTests
 passed: p41-08-streamer-build-{debug,release}.log and final frame-only builds.
 frame08.py <Config> passed physical D3D12/Vulkan in both configurations. Two
 logical slots cycle six times with multiple view ranges; a deliberately unobserved
@@ -463,8 +463,8 @@ frames explicitly transition the image to PRESENT. Partial-construction tests no
 inject the active UI/presentation boundaries rather than retired vendor window
 operations; rollback and successful recovery remain asserted.
 
-Final Debug/Release builds of AxleRHIPresentationTests, AxleRHIResourceViewTests,
-AxleVFXGPUTests, AxleRHIFoundationTests, AxleRHIErrorTests and AxleEditor passed:
+Final Debug/Release builds of KiteRHIPresentationTests, KiteRHIResourceViewTests,
+KiteVFXGPUTests, KiteRHIFoundationTests, KiteRHIErrorTests and KiteEditor passed:
 p41-09-final-checked-build-{debug,release}.log. Each configuration passed 29 cases:
 more09.py (13), present09.py (2), additional09.py (7) and product09.py (7).
 Corresponding p41-09 manifests/logs record actual exits; strict startup rejection
@@ -508,8 +508,8 @@ whole-view replacement/close. Enabling the real physics debug renderer in this
 fixture exposed its lazy ALL stage mask, which pinned NRI validation rejected;
 production layout/root stages now explicitly declare vertex and fragment stages.
 
-Final Debug/Release builds of AxleRHIResourceViewTests, AxleVFXGPUTests,
-AxlePrimitiveTests and AxleEditor passed: p41-10-physics-layout-build-*.log.
+Final Debug/Release builds of KiteRHIResourceViewTests, KiteVFXGPUTests,
+KitePrimitiveTests and KiteEditor passed: p41-10-physics-layout-build-*.log.
 An intermediate Editor Debug COMDAT link error was resolved by recompiling only
 the generated RHISceneRenderer.obj (p41-10-object-rebuild-debug.log); no tracked
 compiler workaround or vendor change was introduced. Each configuration passed
@@ -537,7 +537,7 @@ the same mip bytes, color policy and HDR data. Mesh decoding already satisfies
 the CPU Asset boundary and remains unchanged. Cubemap CPU decoding uses the same
 source resolver; GL fallback resources reject stale context names.
 
-AxleImageSourceTests covers raw/descriptor forms, sRGB/linear, canonical mips,
+KiteImageSourceTests covers raw/descriptor forms, sRGB/linear, canonical mips,
 HDR float bytes, bad descriptor/source reload, role changes, rename/delete,
 restored timestamps, duplicate consumers, non-default roots and mounted VFS.
 Physical native readbacks exercise failed replacement creation/upload, retained
@@ -551,13 +551,13 @@ All commands below returned exit 0 in both Debug and Release unless an expected
 negative control is explicitly noted. Generated evidence is under
 `build/agent-runs/OPT-04/`; no source vendor revision was changed.
 
-- `cmake --build build --config <config> --target AxleAllTests AxleEditor AxleRuntime --parallel 4`
+- `cmake --build build --config <config> --target KiteAllTests KiteEditor KiteRuntime --parallel 4`
   with `CL=/MP4`: final-source phase-upload-retention-build-*.log; earlier full
   builds and fixture-only rebuilds are retained. Script DLL ABI 4 was rebuilt normally.
 - `ctest --test-dir build -C <config> --output-on-failure`: **50/50** each,
   phase-<config>-ctest.log. Final-source repeats are phase-final-<config>-ctest.log.
   The new image CPU policy case is included.
-- Full default `build/Tests/<config>/AxleTests.exe`: **PASS**, final logs
+- Full default `build/Tests/<config>/KiteTests.exe`: **PASS**, final logs
   phase-final-<config>-integration.log (also passed before the upload-capacity
   hardening in phase-integration-adapt7-<config>.log). Earlier failing attempts are retained.
 - Typed jobs/ECS harness: **16 PASS, 3 verified probes, 0 unexpected failures**
@@ -643,7 +643,7 @@ policy/D3D12/Vulkan modes passed after the repairs (review-fixes-*-retirement-
 results.json); native mains enforce zero embedded NRI errors through teardown.
 Final correction commit: `00eba99e9fb161d411b071076b408fe8e8b2425d`.
 
-After correction, full Debug/Release AxleAllTests/Editor/Runtime builds passed
+After correction, full Debug/Release KiteAllTests/Editor/Runtime builds passed
 (review-fixes-full-build-*.log). Both configurations passed all 15 gate groups in
 reviewfixedgates.py: 50/50 CTest, full default integration, jobs/ECS, simulation
 products and the 54 focused rendering/policy/product cases. Exact commands/exits
@@ -695,8 +695,8 @@ configuration and reproduced these issues in Debug/Release:
   and available API validation. Policy and real Step 65 passed in Debug/Release
   (api-validation/read-scope2-results.json).
 - API-07: installing the SDK selected FindVulkan's SDK branch, which exported
-  AXLE_HAS_VULKAN without its header include path. Full Debug/Release rebuilds
-  failed in the existing Vulkan-native integration fixtures (C1083). AxleUI now
+  KITE_HAS_VULKAN without its header include path. Full Debug/Release rebuilds
+  failed in the existing Vulkan-native integration fixtures (C1083). KiteUI now
   exports Vulkan_INCLUDE_DIRS consistently with its public capability definition
   and its existing fallback-header branch. Loader linkage stays private.
 
@@ -735,9 +735,9 @@ Correction commits are `4daf9c813dfde1ea4fce86dd7e2366b1ac3b06ae` (API-01..06)
 and `38cc7372c6782b1ee0a7585b82ba5a285daf2978` (API-07). The SAME reviewer's
 36/36 targeted cases passed with no new findings. The parent then completed:
 
-- Full Debug/Release builds of AxleAllTests, AxleEditor and AxleRuntime: exit 0.
+- Full Debug/Release builds of KiteAllTests, KiteEditor and KiteRuntime: exit 0.
   Exact command wrapper: `python build/agent-runs/OPT-04/build.py <Config>
-  api-sdk-build AxleAllTests AxleEditor AxleRuntime`; api-sdk-build-*.log.
+  api-sdk-build KiteAllTests KiteEditor KiteRuntime`; api-sdk-build-*.log.
 - `python build/agent-runs/OPT-04/api-validation/final2/phase.py <Config>`:
   all 9/9 groups passed in each configuration, exit 0. Each group records its
   exact command/exit in final2/<config>/phase-results.json.

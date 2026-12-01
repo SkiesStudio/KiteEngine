@@ -2,7 +2,7 @@
 
 ## 1. Target and Mandate
 
-Milestone 06 (Phases 24 through 28) establishes the photorealistic visual and spatial audio foundation of AxleEngine. Its architectural mandate establishes:
+Milestone 06 (Phases 24 through 28) establishes the photorealistic visual and spatial audio foundation of KiteEngine. Its architectural mandate establishes:
 1. **Cook-Torrance PBR Shading Model** (Phase 24): Energy-conserving metallic-roughness BRDF.
 2. **Image-Based Lighting (IBL)** (Phase 25): Split-Sum approximation for ambient diffuse and specular reflections.
 3. **Advanced Shadow Mapping** (Phase 26): Cascaded Shadow Maps (CSM) for directional lights and cubemap shadows for local point lights.

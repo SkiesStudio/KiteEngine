@@ -28,16 +28,16 @@ Gemini delivered `5c140f37..7568cd5e` and reported additional Editor captures in
 
 ## Reproduce and inspect
 
-The [replay fixture](../../Tests/Fixtures/M15/U9_Materials/) includes the scene, two native materials and the UTF-8 capture plan. Copy its directory before starting the Editor. Run at the repository root with `AxleEditor.exe --project=<copied project> --rhi=<dx12|vulkan> --no-fallback --rhi-validation --capture-plan=<copied plan>`. The [capture guide](../agents/EDITOR_VISUAL_CAPTURE.md) describes the raw viewport and full Editor GPU readbacks.
+The [replay fixture](../../Tests/Fixtures/M15/U9_Materials/) includes the scene, two native materials and the UTF-8 capture plan. Copy its directory before starting the Editor. Run at the repository root with `KiteEditor.exe --project=<copied project> --rhi=<dx12|vulkan> --no-fallback --rhi-validation --capture-plan=<copied plan>`. The [capture guide](../agents/EDITOR_VISUAL_CAPTURE.md) describes the raw viewport and full Editor GPU readbacks.
 
 Evidence root is build/agent-runs/codex-m15-u9. Both builds completed with exit 0. The [capture plan](../../Tests/Fixtures/M15/U9_Materials/capture-plan.txt) fixes the camera and exposure and runs a second viewport capture with SSR enabled.
 
 | Run | Independent result |
 |---|---|
 | `ctest --test-dir build -C <config> -R '^(M15U9AdvancedMaterialContract\|M15U8PostTemporalContract\|M15DDGIContract\|MaterialGraphRuntimeTests\|MaterialUnitTests)$' --output-on-failure` | 5/5 in Debug and Release. Dedicated surface-material contract also passed from the repo root. |
-| `AxleEnvironmentRenderingTests.exe <backend> <output> --m15-u9` | 4/4. The side-lit sphere reads 0.191895 and 0.196899 across adjacent terminator pixels before diffusion. Silhouette, original seam and same-profile seam leakage are zero. The specular peak is 590.309 with scattering off and 589.597 with it on. The sampled patch differs by at most 0.002873 relative between the graph and built-in SSS paths. The package-only graph matches the loose shader pixel for pixel. |
-| `AxlePreviewRenderTests.exe <backend> surfaces` and `AxleRuntimeRenderTests.exe <backend> cooked` | 4/4 Preview and 4/4 cooked Runtime. |
-| `AxleEditor.exe ... --capture-plan=<plan>` | 4/4. Every replay logs 60 successful views, 0 failed views, 0 Console errors and 0 nonfinite viewport pixels. Vulkan emits 10 unused vertex interface warnings. Raw viewport captures are 1472×891 and full Editor captures are 2560×1369. |
+| `KiteEnvironmentRenderingTests.exe <backend> <output> --m15-u9` | 4/4. The side-lit sphere reads 0.191895 and 0.196899 across adjacent terminator pixels before diffusion. Silhouette, original seam and same-profile seam leakage are zero. The specular peak is 590.309 with scattering off and 589.597 with it on. The sampled patch differs by at most 0.002873 relative between the graph and built-in SSS paths. The package-only graph matches the loose shader pixel for pixel. |
+| `KitePreviewRenderTests.exe <backend> surfaces` and `KiteRuntimeRenderTests.exe <backend> cooked` | 4/4 Preview and 4/4 cooked Runtime. |
+| `KiteEditor.exe ... --capture-plan=<plan>` | 4/4. Every replay logs 60 successful views, 0 failed views, 0 Console errors and 0 nonfinite viewport pixels. Vulkan emits 10 unused vertex interface warnings. Raw viewport captures are 1472×891 and full Editor captures are 2560×1369. |
 | `python scripts/check_architecture.py` and `git diff --check` | PASS. The architecture gate scanned 625 source files and 25 CMake files. |
 
 Open `materials_viewport.png` for the plum sheen, wax edge and glass over reference stripes. The paired `sss_with_ssr.png` verifies that reflection and SSS attachments can run together. The two `preview_*_editor.png` captures show a fully framed wax sphere with a smooth transition across the light terminator and refractive glass bending the opaque preview bars. Each configuration stores its original PNGs under `<config>_<backend>/`. The exit ledger is `verification-final.txt`.

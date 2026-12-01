@@ -374,7 +374,7 @@ commits are regression baselines, not substitutes for these package contracts.
   include dependencies from Core as affected services move to composition.
 - Add real build switches for Editor, Runtime, tests and GL compatibility. Preserve
   public transition adapters until every caller migrates.
-- Verify configure/build Runtime with Editor OFF and no ImGui/AxleUI/editor plugin
+- Verify configure/build Runtime with Editor OFF and no ImGui/KiteUI/editor plugin
   link dependencies; verify the full Editor configuration separately. CPU tests
   must remain buildable without a GPU/window. Avoid a global folder-only rename.
 
@@ -437,12 +437,12 @@ Hardware unavailable means NOT RUN with an owner, not silently passing via WARP.
 Current existing commands (run only after rebuilding their targets):
 
 ```powershell
-cmake --build build --config Release --target AxleEditor AxleRuntime AxleVFXUnitTests AxleVFXGPUTests --parallel 6
+cmake --build build --config Release --target KiteEditor KiteRuntime KiteVFXUnitTests KiteVFXGPUTests --parallel 6
 ctest --test-dir build -C Release -R '^VFXUnitTests$' --output-on-failure
-$env:AXLE_VFX_TEST_BACKEND = 'D3D12'
-& .\build\Editor\Release\AxleVFXGPUTests.exe
-$env:AXLE_VFX_TEST_BACKEND = 'Vulkan'
-& .\build\Editor\Release\AxleVFXGPUTests.exe
+$env:KITE_VFX_TEST_BACKEND = 'D3D12'
+& .\build\Editor\Release\KiteVFXGPUTests.exe
+$env:KITE_VFX_TEST_BACKEND = 'Vulkan'
+& .\build\Editor\Release\KiteVFXGPUTests.exe
 ```
 
 These commands are not complete Phase 41 acceptance. New target/option names in

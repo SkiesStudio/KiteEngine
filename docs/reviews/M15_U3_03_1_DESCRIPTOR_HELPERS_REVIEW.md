@@ -27,9 +27,9 @@ error and disables IBL instead of silently claiming the new maps are bound.
 Build commands (each exit 0):
 
 ```text
-cmake --build build --config Debug --target AxleRenderGraphTests AxleEditor --parallel 4
-cmake --build build --config Debug --target AxleRenderGraphTests AxleEnvironmentRenderingTests --parallel 4
-cmake --build build --config Release --target AxleRenderGraphTests AxleEnvironmentRenderingTests --parallel 4
+cmake --build build --config Debug --target KiteRenderGraphTests KiteEditor --parallel 4
+cmake --build build --config Debug --target KiteRenderGraphTests KiteEnvironmentRenderingTests --parallel 4
+cmake --build build --config Release --target KiteRenderGraphTests KiteEnvironmentRenderingTests --parallel 4
 ```
 
 Each test command below exited 0. The RenderGraph fixture tests real texture and
@@ -39,10 +39,10 @@ submitted renderer view and pixel/readback checks through the changed callers.
 
 | Config | Backend | Commands | Logs |
 |---|---|---|---|
-| Debug | D3D12 | `build/Tests/Debug/AxleRenderGraphTests.exe dx12`; `build/Tests/Debug/AxleEnvironmentRenderingTests.exe dx12 build/agent-runs/M15-U3-03.1/env-debug-dx12` | `build/agent-runs/M15-U3-03.1/debug-dx12.log`; `debug-env-dx12.log` |
-| Debug | Vulkan | `build/Tests/Debug/AxleRenderGraphTests.exe vulkan`; `build/Tests/Debug/AxleEnvironmentRenderingTests.exe vulkan build/agent-runs/M15-U3-03.1/env-debug-vulkan` | `debug-vulkan.log`; `debug-env-vulkan.log` |
-| Release | D3D12 | `build/Tests/Release/AxleRenderGraphTests.exe dx12`; `build/Tests/Release/AxleEnvironmentRenderingTests.exe dx12 build/agent-runs/M15-U3-03.1/env-release-dx12` | `release-dx12.log`; `release-env-dx12.log` |
-| Release | Vulkan | `build/Tests/Release/AxleRenderGraphTests.exe vulkan`; `build/Tests/Release/AxleEnvironmentRenderingTests.exe vulkan build/agent-runs/M15-U3-03.1/env-release-vulkan` | `release-vulkan.log`; `release-env-vulkan.log` |
+| Debug | D3D12 | `build/Tests/Debug/KiteRenderGraphTests.exe dx12`; `build/Tests/Debug/KiteEnvironmentRenderingTests.exe dx12 build/agent-runs/M15-U3-03.1/env-debug-dx12` | `build/agent-runs/M15-U3-03.1/debug-dx12.log`; `debug-env-dx12.log` |
+| Debug | Vulkan | `build/Tests/Debug/KiteRenderGraphTests.exe vulkan`; `build/Tests/Debug/KiteEnvironmentRenderingTests.exe vulkan build/agent-runs/M15-U3-03.1/env-debug-vulkan` | `debug-vulkan.log`; `debug-env-vulkan.log` |
+| Release | D3D12 | `build/Tests/Release/KiteRenderGraphTests.exe dx12`; `build/Tests/Release/KiteEnvironmentRenderingTests.exe dx12 build/agent-runs/M15-U3-03.1/env-release-dx12` | `release-dx12.log`; `release-env-dx12.log` |
+| Release | Vulkan | `build/Tests/Release/KiteRenderGraphTests.exe vulkan`; `build/Tests/Release/KiteEnvironmentRenderingTests.exe vulkan build/agent-runs/M15-U3-03.1/env-release-vulkan` | `release-vulkan.log`; `release-env-vulkan.log` |
 
 All RenderGraph logs end `RenderGraph authority PASS`. All environment logs end
 `PASS HDR native subresources, sky/specular/diffuse, cache, exposure, reload,

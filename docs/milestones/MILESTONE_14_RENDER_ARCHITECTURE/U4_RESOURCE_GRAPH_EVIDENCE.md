@@ -52,10 +52,10 @@ CLOSED. GPU runs were sequential.
 ### CPU and authority fixtures
 
 ```text
-cmake --build build --config Debug --target AxleRenderUnitTests AxleRenderGraphTests --parallel 6
-build/Tests/Debug/AxleRenderUnitTests.exe
-build/Tests/Debug/AxleRenderGraphTests.exe dx12
-build/Tests/Debug/AxleRenderGraphTests.exe vulkan
+cmake --build build --config Debug --target KiteRenderUnitTests KiteRenderGraphTests --parallel 6
+build/Tests/Debug/KiteRenderUnitTests.exe
+build/Tests/Debug/KiteRenderGraphTests.exe dx12
+build/Tests/Debug/KiteRenderGraphTests.exe vulkan
 ```
 
 Logs: `build/m14-u4-final-cpu-build.log`, `build/m14-u4-final-unit-2.log`,
@@ -75,33 +75,33 @@ canvas runs also returned exit 0.
 ### Native renderer and lifetime gates
 
 ```text
-AxleEnvironmentRenderingTests.exe dx12 <output>       => exit 0
-AxleEnvironmentRenderingTests.exe vulkan <output>     => exit 0
-AxleCascadedShadowRenderingTests.exe dx12|vulkan      => exit 0
-AxleLocalShadowRenderingTests.exe dx12|vulkan         => exit 0
-AxleRHIResourceViewTests.exe dx12|vulkan              => exit 0
+KiteEnvironmentRenderingTests.exe dx12 <output>       => exit 0
+KiteEnvironmentRenderingTests.exe vulkan <output>     => exit 0
+KiteCascadedShadowRenderingTests.exe dx12|vulkan      => exit 0
+KiteLocalShadowRenderingTests.exe dx12|vulkan         => exit 0
+KiteRHIResourceViewTests.exe dx12|vulkan              => exit 0
 ```
 
 Environment logs: `build/m14-u4-followup-environment-{dx12,vulkan}.log`.
 They include the existing HDR/specular/diffuse, cache/reload/fallback and upload
 retry checks, 270 successful TAA frames and injected `TemporalDescriptors`
 creation failure followed by a successful retry. Shadow logs are
-`build/m14-u4-final-Axle{Cascaded,Local}ShadowRenderingTests-{dx12,vulkan}.log`.
+`build/m14-u4-final-Kite{Cascaded,Local}ShadowRenderingTests-{dx12,vulkan}.log`.
 Resource-view logs are `build/m14-u4-final-resource-view-{dx12,vulkan}.log`.
 
 ### Product callers
 
 ```text
-AxlePreviewRenderTests.exe dx12|vulkan surfaces   => exit 0
-AxlePreviewRenderTests.exe dx12|vulkan particles  => exit 0
-AxlePreviewRenderTests.exe dx12 physics           => exit 0
+KitePreviewRenderTests.exe dx12|vulkan surfaces   => exit 0
+KitePreviewRenderTests.exe dx12|vulkan particles  => exit 0
+KitePreviewRenderTests.exe dx12 physics           => exit 0
 ```
 
 Logs: `build/m14-u4-final-preview-{dx12,vulkan}-{surfaces,particles}.log` and
 `build/m14-u4-final-preview-dx12-physics.log`. Particle and physics products cover
 actual dynamic resources and the new failure-aware recording paths.
 
-`AxleRuntimeRenderTests.exe dx12` with the required absolute Debug DLL search
+`KiteRuntimeRenderTests.exe dx12` with the required absolute Debug DLL search
 path passed both loose and cooked fixtures. The logs show startup scene load,
 native presentation, the bounded application loop, UI input/player frames and
 clean shutdown: `build/m14-u4-followup-runtime-{loose,cooked}.log`.

@@ -10,7 +10,7 @@ Full Vehicle/Spline/Terrain feature completion and OPT-11 are not released here.
 
 ## Delivered corrections
 
-- Extracted the two graphics debug consumers into `Axle::PhysicsDebug`, above
+- Extracted the two graphics debug consumers into `Kite::PhysicsDebug`, above
   Physics/Renderer/RHI. Physics now links only Core/Jolt; Scene links the consumer.
   Removed Physics' concrete graphics overload; existing callers use the vendor
   debug primitive interface. Rendering behavior is preserved for native/GL gates.
@@ -81,8 +81,8 @@ AF-05 cannot close until all applicable mandatory rows, including UI, are verifi
   passed (`StaticPluginLifetimeTests`, `ArchitectureStressTests`,
   `PluginFoundationTests`). Stress output covered scheduler 1/2/16, 2,048 Jolt
   jobs per run and bounded records high-water 1/4/3.
-- Fresh Debug `build-opt10`: build of Editor/Runtime/AxleAllTests exit 0; full
-  CTest **73/73** passed; default `AxleTests.exe` integration passed after current
+- Fresh Debug `build-opt10`: build of Editor/Runtime/KiteAllTests exit 0; full
+  CTest **73/73** passed; default `KiteTests.exe` integration passed after current
   fixture repairs; repeated stress/DLL/simulation rows passed. Native Debug rows
   passed for D3D12/Vulkan RHI/resource/frame/presentation/error/viewport/service,
   GL/fallback image/primitive/Canvas, Editor startup/rejection, generated external

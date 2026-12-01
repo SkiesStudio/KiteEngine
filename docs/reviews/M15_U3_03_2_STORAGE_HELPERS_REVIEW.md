@@ -12,7 +12,7 @@ storage updates were already checked.
 
 ## Dedicated fixture
 
-`AxleRenderGraphTests` allocates a real `STORAGE_TEXTURE` descriptor set and
+`KiteRenderGraphTests` allocates a real `STORAGE_TEXTURE` descriptor set and
 binds a real UAV. It rejects SRV role and out-of-range updates, injects an
 `UpdateDescriptorRanges` rejection before the native call, and verifies that
 the old texture and `SHADER_RESOURCE_STORAGE` access/layout remain published.
@@ -25,22 +25,22 @@ helper cannot observe a driver-returned error after that call.
 Builds (exit 0):
 
 ```text
-cmake --build build --config Debug --target AxleRenderGraphTests AxleEnvironmentRenderingTests --parallel 4
-cmake --build build --config Release --target AxleRenderGraphTests AxleEnvironmentRenderingTests --parallel 4
+cmake --build build --config Debug --target KiteRenderGraphTests KiteEnvironmentRenderingTests --parallel 4
+cmake --build build --config Release --target KiteRenderGraphTests KiteEnvironmentRenderingTests --parallel 4
 ```
 
 Build logs: `build/agent-runs/M15-U3-03.2/build-debug.log` and
 `build/agent-runs/M15-U3-03.2/build-release.log`. After the final access-layout
-assertion was added, `AxleRenderGraphTests` was rebuilt in both configurations
+assertion was added, `KiteRenderGraphTests` was rebuilt in both configurations
 with exit 0; logs are `build-rendergraph-debug.log` and
 `build-rendergraph-release.log` in the same directory.
 
 | Config | Backend | Commands | Result / logs |
 |---|---|---|---|
-| Debug | D3D12 | `build/Tests/Debug/AxleRenderGraphTests.exe dx12`; `build/Tests/Debug/AxleEnvironmentRenderingTests.exe dx12 build/agent-runs/M15-U3-03.2/env-debug-dx12` | Both exit 0: `debug-rendergraph-dx12.log`, `debug-env-dx12.log` |
-| Debug | Vulkan | `build/Tests/Debug/AxleRenderGraphTests.exe vulkan`; `build/Tests/Debug/AxleEnvironmentRenderingTests.exe vulkan build/agent-runs/M15-U3-03.2/env-debug-vulkan` | Both exit 0: `debug-rendergraph-vulkan.log`, `debug-env-vulkan.log` |
-| Release | D3D12 | `build/Tests/Release/AxleRenderGraphTests.exe dx12`; `build/Tests/Release/AxleEnvironmentRenderingTests.exe dx12 build/agent-runs/M15-U3-03.2/env-release-dx12` | Both exit 0: `release-rendergraph-dx12.log`, `release-env-dx12.log` |
-| Release | Vulkan | `build/Tests/Release/AxleRenderGraphTests.exe vulkan`; `build/Tests/Release/AxleEnvironmentRenderingTests.exe vulkan build/agent-runs/M15-U3-03.2/env-release-vulkan` | Both exit 0: `release-rendergraph-vulkan.log`, `release-env-vulkan.log` |
+| Debug | D3D12 | `build/Tests/Debug/KiteRenderGraphTests.exe dx12`; `build/Tests/Debug/KiteEnvironmentRenderingTests.exe dx12 build/agent-runs/M15-U3-03.2/env-debug-dx12` | Both exit 0: `debug-rendergraph-dx12.log`, `debug-env-dx12.log` |
+| Debug | Vulkan | `build/Tests/Debug/KiteRenderGraphTests.exe vulkan`; `build/Tests/Debug/KiteEnvironmentRenderingTests.exe vulkan build/agent-runs/M15-U3-03.2/env-debug-vulkan` | Both exit 0: `debug-rendergraph-vulkan.log`, `debug-env-vulkan.log` |
+| Release | D3D12 | `build/Tests/Release/KiteRenderGraphTests.exe dx12`; `build/Tests/Release/KiteEnvironmentRenderingTests.exe dx12 build/agent-runs/M15-U3-03.2/env-release-dx12` | Both exit 0: `release-rendergraph-dx12.log`, `release-env-dx12.log` |
+| Release | Vulkan | `build/Tests/Release/KiteRenderGraphTests.exe vulkan`; `build/Tests/Release/KiteEnvironmentRenderingTests.exe vulkan build/agent-runs/M15-U3-03.2/env-release-vulkan` | Both exit 0: `release-rendergraph-vulkan.log`, `release-env-vulkan.log` |
 
 All RenderGraph logs end `RenderGraph authority PASS`. All environment logs
 end `PASS HDR native subresources, sky/specular/diffuse, cache, exposure,

@@ -22,9 +22,9 @@ of `--rhi=dx12|vulkan|gl` and `--strict-rhi`, which select the backend/fallback
 policy. For example:
 
 ```text
-AxleEditor --empty-project --rhi=vulkan --strict-rhi --render-thread=sync
-AxleRuntime --project=Project.axleproj --rhi=dx12 --render-thread=worker
-AxleRuntime --project=Project.axleproj --render-thread=worker --strict-render-features
+KiteEditor --empty-project --rhi=vulkan --strict-rhi --render-thread=sync
+KiteRuntime --project=Project.kiteproj --rhi=dx12 --render-thread=worker
+KiteRuntime --project=Project.kiteproj --render-thread=worker --strict-render-features
 ```
 
 The second command explicitly reports synchronous fallback; the third exits with

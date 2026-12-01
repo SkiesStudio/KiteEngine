@@ -68,9 +68,9 @@ post-composite fallback remain unchanged.
 The following commands passed with exit 0 for **both Debug and Release**:
 
 ```powershell
-cmake --build build --config <Config> --target AxleRenderUnitTests AxleEnvironmentRenderingTests --parallel 8
-build/Tests/<Config>/AxleRenderUnitTests.exe --m15-occlusion-contract
-build/Tests/<Config>/AxleRenderUnitTests.exe
+cmake --build build --config <Config> --target KiteRenderUnitTests KiteEnvironmentRenderingTests --parallel 8
+build/Tests/<Config>/KiteRenderUnitTests.exe --m15-occlusion-contract
+build/Tests/<Config>/KiteRenderUnitTests.exe
 ctest --test-dir build -C <Config> -R '^M15OcclusionContract$' --output-on-failure
 ```
 
@@ -78,10 +78,10 @@ All four native commands passed with exit 0, production edge/dispatch assertions
 passing, no validation errors, and SDR/HDR parity `diff=(0,0,0)`:
 
 ```powershell
-build/Tests/Debug/AxleEnvironmentRenderingTests.exe dx12 build/Tests/EnvironmentRendering/Codex-U4C-Final-Debug-DX12
-build/Tests/Debug/AxleEnvironmentRenderingTests.exe vulkan build/Tests/EnvironmentRendering/Codex-U4C-Final-Debug-Vulkan
-build/Tests/Release/AxleEnvironmentRenderingTests.exe dx12 build/Tests/EnvironmentRendering/Codex-U4C-Final-Release-DX12
-build/Tests/Release/AxleEnvironmentRenderingTests.exe vulkan build/Tests/EnvironmentRendering/Codex-U4C-Final-Release-Vulkan
+build/Tests/Debug/KiteEnvironmentRenderingTests.exe dx12 build/Tests/EnvironmentRendering/Codex-U4C-Final-Debug-DX12
+build/Tests/Debug/KiteEnvironmentRenderingTests.exe vulkan build/Tests/EnvironmentRendering/Codex-U4C-Final-Debug-Vulkan
+build/Tests/Release/KiteEnvironmentRenderingTests.exe dx12 build/Tests/EnvironmentRendering/Codex-U4C-Final-Release-DX12
+build/Tests/Release/KiteEnvironmentRenderingTests.exe vulkan build/Tests/EnvironmentRendering/Codex-U4C-Final-Release-Vulkan
 ```
 
 Each native artifact directory contains `M15_U4C_reconstruction.txt` (per-case

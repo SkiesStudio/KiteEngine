@@ -15,7 +15,7 @@ The user authorized implementation of Milestone 15 items `M15-U4-05.1` through `
 **PASS (self-verification).**
 
 ### Contract & Formulation
-In `Axle::OcclusionContract::ComputeHalfResolution`:
+In `Kite::OcclusionContract::ComputeHalfResolution`:
 - Half-resolution dimensions are computed from full-resolution render dimensions using bitwise shift clamped to at least 1:
   $$W_{\text{half}} = \max(1u, W_{\text{full}} \gg 1), \quad H_{\text{half}} = \max(1u, H_{\text{full}} \gg 1)$$
 - **Standard Resolution Mapping:**
@@ -40,7 +40,7 @@ In `Axle::OcclusionContract::ComputeHalfResolution`:
 **PASS (self-verification).**
 
 ### Kernel & Spatial Weight Formulation
-In `Axle::OcclusionContract::EvaluateBilateralWeight` and `Engine/Resources/Shaders/GTAO.hlsl`:
+In `Kite::OcclusionContract::EvaluateBilateralWeight` and `Engine/Resources/Shaders/GTAO.hlsl`:
 - Cross-bilateral 5x5 reconstruction filter uses a separable Gaussian kernel with weights:
   $$\mathbf{w}_{\text{spatial}} = \{ 0.06136, \, 0.24477, \, 0.38774, \, 0.24477, \, 0.06136 \}$$
 - **Normalization:**
@@ -110,19 +110,19 @@ In `Axle::OcclusionContract::EvaluateBilateralWeight` and `Engine/Resources/Shad
 ### 1. Architecture Layering & Code Standards
 | Check | Command | Result |
 | :--- | :--- | :--- |
-| Layering rules | `python scripts/check_architecture.py` | `AXLE_ARCH_CHECK PASS` (611 files, 25 CMake files) |
+| Layering rules | `python scripts/check_architecture.py` | `KITE_ARCH_CHECK PASS` (611 files, 25 CMake files) |
 | Git whitespace | `git diff --check` | Exit 0 (clean, no trailing whitespace or format issues) |
 
 ### 2. CPU Contracts & Unit Tests
 | Configuration | Command | Exit Code | Result |
 | :--- | :--- | :---: | :--- |
-| Debug Focused | `build\Tests\Debug\AxleRenderUnitTests.exe --m15-occlusion-contract` | 0 | PASS (U4-01 through U4-05.4) |
-| Debug Full | `build\Tests\Debug\AxleRenderUnitTests.exe` | 0 | PASS (All unit suites pass) |
-| Release Focused | `build\Tests\Release\AxleRenderUnitTests.exe --m15-occlusion-contract` | 0 | PASS (U4-01 through U4-05.4) |
-| Release Full | `build\Tests\Release\AxleRenderUnitTests.exe` | 0 | PASS (All unit suites pass) |
+| Debug Focused | `build\Tests\Debug\KiteRenderUnitTests.exe --m15-occlusion-contract` | 0 | PASS (U4-01 through U4-05.4) |
+| Debug Full | `build\Tests\Debug\KiteRenderUnitTests.exe` | 0 | PASS (All unit suites pass) |
+| Release Focused | `build\Tests\Release\KiteRenderUnitTests.exe --m15-occlusion-contract` | 0 | PASS (U4-01 through U4-05.4) |
+| Release Full | `build\Tests\Release\KiteRenderUnitTests.exe` | 0 | PASS (All unit suites pass) |
 
 ### 3. Native GPU Parity & Regression (Release)
 | Backend | Command | Exit Code | Result |
 | :--- | :--- | :---: | :--- |
-| Direct3D 12 | `build\Tests\Release\AxleEnvironmentRenderingTests.exe dx12 build/Tests/EnvironmentRendering/U4-DX12` | 0 | PASS (Parity `diff=(0,0,0)`, HDR, CSM, Pass list preserved) |
-| Vulkan 1.3 | `build\Tests\Release\AxleEnvironmentRenderingTests.exe vulkan build/Tests/EnvironmentRendering/U4-Vulkan` | 0 | PASS (Parity `diff=(0,0,0)`, HDR, CSM, Pass list preserved) |
+| Direct3D 12 | `build\Tests\Release\KiteEnvironmentRenderingTests.exe dx12 build/Tests/EnvironmentRendering/U4-DX12` | 0 | PASS (Parity `diff=(0,0,0)`, HDR, CSM, Pass list preserved) |
+| Vulkan 1.3 | `build\Tests\Release\KiteEnvironmentRenderingTests.exe vulkan build/Tests/EnvironmentRendering/U4-Vulkan` | 0 | PASS (Parity `diff=(0,0,0)`, HDR, CSM, Pass list preserved) |

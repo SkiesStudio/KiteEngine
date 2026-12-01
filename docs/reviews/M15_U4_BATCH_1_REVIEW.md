@@ -9,7 +9,7 @@ The user authorized implementation of Milestone 15 items `M15-U4-03.1` and `M15-
 **PASS (self-verification).**
 
 ### Contract & Mathematical Formulation
-Under the pre-lighting occlusion contract (`Axle::OcclusionContract::DataflowMode::PreLightingSeparated`):
+Under the pre-lighting occlusion contract (`Kite::OcclusionContract::DataflowMode::PreLightingSeparated`):
 - Total surface radiance is evaluated with strict term separation:
   $$L_o = L_{\text{ambient}} \cdot ao + (L_d + L_s) \cdot cs + L_e$$
   where:
@@ -54,7 +54,7 @@ Under the pre-lighting occlusion contract (`Axle::OcclusionContract::DataflowMod
 4. **Decoupled / Auxiliary Target Support:**
    If decoupled indirect evaluation or debug visualization is requested in the future, `RHIViewTargetDesc::EnableScreenStorage` and `RHIViewTarget::ScreenStorage` provide the standardized mechanism to bind and allocate auxiliary screen storage without altering view target generation contracts.
 
-The decision is codified in `Axle::OcclusionContract::IsSeparateIndirectTargetRequired()` and `Axle::OcclusionContract::GetIndirectTargetDecisionRationale()`.
+The decision is codified in `Kite::OcclusionContract::IsSeparateIndirectTargetRequired()` and `Kite::OcclusionContract::GetIndirectTargetDecisionRationale()`.
 
 ---
 
@@ -63,19 +63,19 @@ The decision is codified in `Axle::OcclusionContract::IsSeparateIndirectTargetRe
 ### 1. Architecture Layering & Code Standards
 | Check | Command | Result |
 | :--- | :--- | :--- |
-| Layering rules | `python scripts/check_architecture.py` | `AXLE_ARCH_CHECK PASS` (611 files, 25 CMake files) |
+| Layering rules | `python scripts/check_architecture.py` | `KITE_ARCH_CHECK PASS` (611 files, 25 CMake files) |
 | Git whitespace | `git diff --check` | Exit 0 (no trailing whitespace or format issues) |
 
 ### 2. CPU Contracts & Unit Tests
 | Configuration | Command | Exit Code | Result |
 | :--- | :--- | :---: | :--- |
-| Debug Focused | `build\Tests\Debug\AxleRenderUnitTests.exe --m15-occlusion-contract` | 0 | PASS (U4-01, U4-02, U4-03.1, U4-03.2) |
-| Debug Full | `build\Tests\Debug\AxleRenderUnitTests.exe` | 0 | PASS (All unit suites pass) |
-| Release Focused | `build\Tests\Release\AxleRenderUnitTests.exe --m15-occlusion-contract` | 0 | PASS (U4-01, U4-02, U4-03.1, U4-03.2) |
-| Release Full | `build\Tests\Release\AxleRenderUnitTests.exe` | 0 | PASS (All unit suites pass) |
+| Debug Focused | `build\Tests\Debug\KiteRenderUnitTests.exe --m15-occlusion-contract` | 0 | PASS (U4-01, U4-02, U4-03.1, U4-03.2) |
+| Debug Full | `build\Tests\Debug\KiteRenderUnitTests.exe` | 0 | PASS (All unit suites pass) |
+| Release Focused | `build\Tests\Release\KiteRenderUnitTests.exe --m15-occlusion-contract` | 0 | PASS (U4-01, U4-02, U4-03.1, U4-03.2) |
+| Release Full | `build\Tests\Release\KiteRenderUnitTests.exe` | 0 | PASS (All unit suites pass) |
 
 ### 3. Native GPU Parity & Regression (Release)
 | Backend | Command | Exit Code | Result |
 | :--- | :--- | :---: | :--- |
-| Direct3D 12 | `build\Tests\Release\AxleEnvironmentRenderingTests.exe dx12 build/Tests/EnvironmentRendering/U4-DX12` | 0 | PASS (Parity `diff=(0,0,0)`, HDR, CSM, Pass list preserved) |
-| Vulkan 1.3 | `build\Tests\Release\AxleEnvironmentRenderingTests.exe vulkan build/Tests/EnvironmentRendering/U4-Vulkan` | 0 | PASS (Parity `diff=(0,0,0)`, HDR, CSM, Pass list preserved) |
+| Direct3D 12 | `build\Tests\Release\KiteEnvironmentRenderingTests.exe dx12 build/Tests/EnvironmentRendering/U4-DX12` | 0 | PASS (Parity `diff=(0,0,0)`, HDR, CSM, Pass list preserved) |
+| Vulkan 1.3 | `build\Tests\Release\KiteEnvironmentRenderingTests.exe vulkan build/Tests/EnvironmentRendering/U4-Vulkan` | 0 | PASS (Parity `diff=(0,0,0)`, HDR, CSM, Pass list preserved) |

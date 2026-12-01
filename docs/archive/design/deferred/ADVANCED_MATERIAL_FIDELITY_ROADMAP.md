@@ -1,16 +1,16 @@
-﻿# AxleEngine: Kỹ thuật Nâng cao Chất lượng Hiển thị Vật liệu & Lộ trình Triển khai Đồ họa Điện ảnh (Photorealistic Fidelity Roadmap)
+﻿# KiteEngine: Kỹ thuật Nâng cao Chất lượng Hiển thị Vật liệu & Lộ trình Triển khai Đồ họa Điện ảnh (Photorealistic Fidelity Roadmap)
 
 **Tài liệu kỹ thuật & Thiết kế kiến trúc Rendering**
 *Mã tài liệu:* `DOC-RENDERING-PBR-FIDELITY-2026`
 *Trạng thái:* Hoàn chỉnh / Đề xuất kiến trúc
-*Mục tiêu:* Đưa chất lượng hiển thị vật liệu PBR của AxleEngine từ mức cơ bản (punctual lights, flat ambient) lên chuẩn đồ họa điện ảnh (AAA Photorealism) tương đương Unreal Engine 5, Frostbite và Blender EEVEE Next.
+*Mục tiêu:* Đưa chất lượng hiển thị vật liệu PBR của KiteEngine từ mức cơ bản (punctual lights, flat ambient) lên chuẩn đồ họa điện ảnh (AAA Photorealism) tương đương Unreal Engine 5, Frostbite và Blender EEVEE Next.
 
 ---
 
 ## 1. Tổng quan & Tầm nhìn Kiến trúc (Executive Summary)
 
-### 1.1. Hiện trạng của AxleEngine
-Hệ thống rendering hiện tại của AxleEngine (`RHISceneRenderer.cpp`, `ForwardPBR.hlsl`) đã sở hữu nền tảng PBR tiêu chuẩn:
+### 1.1. Hiện trạng của KiteEngine
+Hệ thống rendering hiện tại của KiteEngine (`RHISceneRenderer.cpp`, `ForwardPBR.hlsl`) đã sở hữu nền tảng PBR tiêu chuẩn:
 - **Cook-Torrance BRDF:** GGX Distribution ($D$), Smith Joint Height-Correlated Masking-Shadowing ($G$), Fresnel-Schlick ($F$).
 - **Tham số mở rộng:** Anisotropy (dòng chảy sợi kim loại), Clearcoat (lớp phủ bóng xe hơi), Thin Refraction (kính mỏng).
 - **Chiếu sáng:** Cascaded Shadow Maps (CSM 4-cascade PCF 5x5), Local Shadow Atlas (Point/Spot lights), Split-Sum IBL (khi dùng Cubemap HDR).
@@ -115,7 +115,7 @@ flowchart TD
 
 ```mermaid
 gantt
-    title Lộ trình Nâng cấp Hiển thị Vật liệu AxleEngine
+    title Lộ trình Nâng cấp Hiển thị Vật liệu KiteEngine
     dateFormat  YYYY-MM-DD
     section Phase 1: Nền tảng Phản xạ & Năng lượng
     Multi-bounce GGX Energy Conservation :done, p1_1, 2026-11-15, 5d
@@ -196,4 +196,4 @@ gantt
 Để giải quyết ngay cảm giác **"kim loại trông cứ nhựa nhựa"** mà người dùng vừa phản hồi mà không làm xáo trộn kiến trúc lớn:
 1. **Bước thực hiện ngay lập tức:** Triển khai **Giai đoạn 1.2 (Dynamic Atmospheric Skybox IBL)**. Đây là nguyên nhân trực tiếp nhất khiến quả cầu trong scene hiện tại bị bôi màu xám phẳng.
 2. **Bước tiếp theo:** Bổ sung **GTAO** (Giai đoạn 2.1) để vật thể gắn kết hoàn toàn với sàn nhà.
-3. **Bước đột phá thị giác:** Triển khai **SSR** và **LTC Area Lights** (Giai đoạn 3) để đưa AxleEngine sánh ngang các engine thương mại hàng đầu hiện nay.
+3. **Bước đột phá thị giác:** Triển khai **SSR** và **LTC Area Lights** (Giai đoạn 3) để đưa KiteEngine sánh ngang các engine thương mại hàng đầu hiện nay.

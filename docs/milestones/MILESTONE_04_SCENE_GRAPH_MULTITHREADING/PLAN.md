@@ -19,19 +19,19 @@
 - [x] **Phase 16: Properties Panel & C++ Scripting Reflection (Category Component Adder & Macro Fields)**
   - [x] Structured Component Widgets with collapsible headers and `DrawVec3Control`.
   - [x] Categorized `+ Add Component` Popup (Rendering, Physics, Scripts, Audio/VFX).
-  - [x] C++ Script Reflection Macro (`AXLE_SCRIPT_FIELDS`) supporting `Float`, `Int`, `Bool`, `Vec3`, `String`, and `Entity Reference` (UUID).
+  - [x] C++ Script Reflection Macro (`KITE_SCRIPT_FIELDS`) supporting `Float`, `Int`, `Bool`, `Vec3`, `String`, and `Entity Reference` (UUID).
   - [x] Dual-Context Properties Inspector (Entity inspection vs Asset inspection).
 - [x] **Phase 17: Content Browser & Material/Asset System (.meta & Physical Asset Creation)**
   - [x] Asset UUID & `.meta` File Pipeline with persistent 64-bit UUIDs.
   - [x] Right-Click Asset Creation (`New Folder`, `Scene`, `Material Asset`, `C++ Script`, `Physics Material`).
-  - [x] Dedicated Material Inspector for `.amat` / `.axlemat`.
+  - [x] Dedicated Material Inspector for `.amat` / `.kitemat`.
 - [x] **Phase 18: Integrated Drag & Drop, Safe Simulation & In-Editor Live Coding (Hot-Reload DLL)**
   - [x] Full 3-Flow ImGui Drag & Drop (`"CONTENT_BROWSER_ITEM"` and `"SCENE_HIERARCHY_ENTITY"`).
   - [x] Safe Scene State Simulation (Play / Stop Mode) with deep ephemeral scene cloning.
-  - [x] In-Editor C++ Script Hot-Reload & Live Coding: Decoupled `AxleScripts.dll` shared library, anti-lock timestamped shadow-copying (`AxleScripts_Runtime_<timestamp>.dll`), async background compiler (`ScriptCompiler`), and `[🔨 Compile] (F9 / Ctrl+B)` toolbar button.
+  - [x] In-Editor C++ Script Hot-Reload & Live Coding: Decoupled `KiteScripts.dll` shared library, anti-lock timestamped shadow-copying (`KiteScripts_Runtime_<timestamp>.dll`), async background compiler (`ScriptCompiler`), and `[🔨 Compile] (F9 / Ctrl+B)` toolbar button.
 - [x] **Phase 19: Multithreaded Job System & enkiTS Integration (`Engine/Core` & `Engine/Physics`)**
   - [x] Embedded `enkiTS` (Enki Task Scheduler) in `ThirdParty/enkiTS`.
-  - [x] Core JobSystem Engine (`Axle::JobSystem`) managing lock-free worker threads matching CPU hardware concurrency.
+  - [x] Core JobSystem Engine (`Kite::JobSystem`) managing lock-free worker threads matching CPU hardware concurrency.
   - [x] Custom `JPH::JobSystem` backend (`JobSystemEnkiTS`) routing Jolt Physics constraint solving and collision tasks into enkiTS.
   - [x] Parallel ECS Processing (`ParallelECS::ForEach`) distributing bulk entity iteration across worker threads.
 

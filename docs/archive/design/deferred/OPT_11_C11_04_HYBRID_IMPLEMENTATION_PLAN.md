@@ -37,7 +37,7 @@ C11-05 pure planner and unaliased transient resources on the accepted owner path
 ```
 
 Secondary execution is not a prerequisite for parallel primary recording. NRI
-already exposes primary command buffers and array submission. AxleEngine must
+already exposes primary command buffers and array submission. KiteEngine must
 first provide worker-local ownership/state tracking to use that functionality
 safely. A primary-only result is a useful milestone but is not delivery of the
 requested hybrid feature.
@@ -74,11 +74,11 @@ Missing contracts and their implementation locations:
 
 Source seams to inspect before implementation:
 
-- `Engine/RHI/include/Axle/RHI/RHICommandBuffer.hpp` and `src/RHICommandBuffer.cpp`;
-- `Engine/RHI/include/Axle/RHI/RHIParallelRecording.hpp` and its implementation;
-- `Engine/RHI/include/Axle/RHI/RHIResource.hpp` and `src/RHIResource.cpp`;
+- `Engine/RHI/include/Kite/RHI/RHICommandBuffer.hpp` and `src/RHICommandBuffer.cpp`;
+- `Engine/RHI/include/Kite/RHI/RHIParallelRecording.hpp` and its implementation;
+- `Engine/RHI/include/Kite/RHI/RHIResource.hpp` and `src/RHIResource.cpp`;
 - `Engine/RHI/src/RHIDevice.cpp`, `RHIFrameContext.cpp`, `RHIDescriptorPool.cpp`;
-- `Engine/Renderer/include/Axle/RenderGraph.hpp` and `src/RenderGraph.cpp`;
+- `Engine/Renderer/include/Kite/RenderGraph.hpp` and `src/RenderGraph.cpp`;
 - `Engine/Scene/src/RHISceneRenderer.cpp`;
 - `ThirdParty/NRI/Source/{VK,D3D12,Validation}` and interface registration.
 
@@ -125,7 +125,7 @@ Ownership rules:
 
 ## 4. NRI fork and extension strategy
 
-Use a narrow extension tentatively named `AxleCommandExecutionInterface`. The name
+Use a narrow extension tentatively named `KiteCommandExecutionInterface`. The name
 and signatures are design proposals, not existing NRI APIs. Keep existing
 `CoreInterface` callers working and avoid changing its structure layout if possible.
 Backend implementations, validation wrappers, extension registration and interface
@@ -214,7 +214,7 @@ child submission and premature reset/destruction. Audit validation-side caches
 for shared mutation during concurrent calls on distinct command buffers. API
 support without validation integration is an experimental fixture, not production.
 
-## 6. AxleEngine recording context and state journal
+## 6. KiteEngine recording context and state journal
 
 Proposed values, not final ABI:
 

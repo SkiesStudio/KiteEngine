@@ -2,7 +2,7 @@
 
 Navigation: [documentation hub](../README.md).
 
-This guide is written specifically for **AI coding assistants** (e.g. Antigravity, Gemini, Claude, Codex) and **software engineers** contributing to or extending **AxleEngine**. It outlines architectural rules, step-by-step implementation recipes, and common pitfalls to avoid.
+This guide is written specifically for **AI coding assistants** (e.g. Antigravity, Gemini, Claude, Codex) and **software engineers** contributing to or extending **KiteEngine**. It outlines architectural rules, step-by-step implementation recipes, and common pitfalls to avoid.
 
 For implemented behavior, ownership and thread boundaries, consult the [architecture documentation](../architecture/README.md).
 
@@ -19,11 +19,11 @@ For implemented behavior, ownership and thread boundaries, consult the [architec
 4. **Explicit Ownership and RAII**:
    Prefer value members and `std::unique_ptr` for exclusive ownership, and `std::shared_ptr` only for shared asset resources. Observer pointers must have a documented lifetime. Destroy script instances through their matching callbacks before unloading their DLL.
 5. **Pure CPU Asset Pipeline**:
-   `AssetManager` is a pure CPU registry decoupled from GPU device resources. Native asset documents embed their persistent 64-bit UUID directly within the `.axleasset` / `.axlescene` payload. No `.meta` companion sidecars are used. Raw media files (textures, audio, meshes) are resolved via canonical root-relative paths (`assets/...`).
+   `AssetManager` is a pure CPU registry decoupled from GPU device resources. Native asset documents embed their persistent 64-bit UUID directly within the `.kiteasset` / `.kitescene` payload. No `.meta` companion sidecars are used. Raw media files (textures, audio, meshes) are resolved via canonical root-relative paths (`assets/...`).
 6. **Unified Simulation Driver**:
    Both Editor (Play mode) and standalone Runtime step simulation via the shared `SimulationDriver` and `SimulationClock`. Frame ordering strictly follows: `FramePhase::FixedControls` $\to$ `FramePhase::Physics` $\to$ `FramePhase::PostStepSync` $\to$ `FramePhase::FrameScripts` $\to$ `FramePhase::AnimationVFX` $\to$ `FramePhase::LatePresentation`.
 7. **Public Visibility for Script Reflection**:
-   The reflection macro `AXLE_SCRIPT_FIELDS` **must always be declared under `public:` visibility**. AxleEngine uses a C++20 concept to verify field registration:
+   The reflection macro `KITE_SCRIPT_FIELDS` **must always be declared under `public:` visibility**. KiteEngine uses a C++20 concept to verify field registration:
    ```cpp
    template<typename T>
    concept HasScriptFields = requires(ScriptFieldRegistry& reg) { T::RegisterFields(reg); };
@@ -42,7 +42,7 @@ For implemented behavior, ownership and thread boundaries, consult the [architec
 
 When introducing a new component:
 
-1. Define its data and ownership in [Components.hpp](../../Engine/Scene/include/Axle/Components.hpp).
+1. Define its data and ownership in [Components.hpp](../../Engine/Scene/include/Kite/Components.hpp).
 2. Update the human-readable text-writing/parsing paths in [SceneSerializer.cpp](../../Engine/Scene/src/SceneSerializer.cpp) and [AssemblySerializer.cpp](../../Engine/Scene/src/AssemblySerializer.cpp).
 3. Check `Scene::Copy`, duplicate/destroy, and runtime start/update/stop behavior. Preserve persistent UUIDs and remap registry handles/references when cloning.
 4. Add inspection and add-component UI in the Editor properties panel.
@@ -55,36 +55,36 @@ See [Scene design](../architecture/SDD.md#4-scene-and-entity) and [class relatio
 ### Recipe 2: Authoring a New Gameplay Script
 
 1. Create a new header in `Editor/assets/scripts/` (e.g., `RotateObject.hpp`).
-2. Inherit from `Axle::ScriptableEntity`.
-3. Add fields and the `AXLE_SCRIPT_FIELDS` macro under `public:`.
-4. Register the script at file scope with `AXLE_REGISTER_SCRIPT`.
+2. Inherit from `Kite::ScriptableEntity`.
+3. Add fields and the `KITE_SCRIPT_FIELDS` macro under `public:`.
+4. Register the script at file scope with `KITE_REGISTER_SCRIPT`.
 
 ```cpp
 #pragma once
-#include <Axle/ScriptableEntity.hpp>
-#include <Axle/ScriptRegistry.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/ScriptRegistry.hpp>
 
-class RotateObject : public Axle::ScriptableEntity {
+class RotateObject : public Kite::ScriptableEntity {
 public:
     float Speed = 45.0f;
 
-    void OnUpdate(Axle::Timestep ts) override {
-        auto& tc = GetComponent<Axle::TransformComponent>();
+    void OnUpdate(Kite::Timestep ts) override {
+        auto& tc = GetComponent<Kite::TransformComponent>();
         tc.Rotation = glm::angleAxis(glm::radians(Speed * ts.GetSeconds()), glm::vec3(0, 1, 0)) * tc.Rotation;
     }
 
-    AXLE_SCRIPT_FIELDS(RotateObject,
-        AXLE_FIELD(Speed, -180.0f, 180.0f, "Rotation speed in degrees per second")
+    KITE_SCRIPT_FIELDS(RotateObject,
+        KITE_FIELD(Speed, -180.0f, 180.0f, "Rotation speed in degrees per second")
     )
 };
 
-AXLE_REGISTER_SCRIPT(RotateObject);
+KITE_REGISTER_SCRIPT(RotateObject);
 ```
-5. Compile via `cmake --build build --config Release --target AxleScripts` or press `F9` in the Editor.
+5. Compile via `cmake --build build --config Release --target KiteScripts` or press `F9` in the Editor.
 
 ---
 
-### Recipe 3: Writing an Automated Headless Test in `AxleTests.exe`
+### Recipe 3: Writing an Automated Headless Test in `KiteTests.exe`
 
 Suites live in [Tests/src](../../Tests/src) and are registered in [Tests/CMakeLists.txt](../../Tests/CMakeLists.txt).
 
@@ -94,13 +94,13 @@ bool RunTest_MyNewFeature() {
     std::cout << " [TEST] MY NEW FEATURE VERIFICATION                     " << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    auto scene = std::make_shared<Axle::Scene>();
-    auto physicsScene = std::make_unique<Axle::PhysicsScene>();
-    Axle::SimulationDriver driver;
+    auto scene = std::make_shared<Kite::Scene>();
+    auto physicsScene = std::make_unique<Kite::PhysicsScene>();
+    Kite::SimulationDriver driver;
 
     // Setup entities and components
     auto entity = scene->CreateEntity("TestSubject");
-    entity.AddComponent<Axle::TransformComponent>();
+    entity.AddComponent<Kite::TransformComponent>();
 
     // Advance simulation via the unified SimulationDriver
     driver.Start(*scene, physicsScene.get());
@@ -110,7 +110,7 @@ bool RunTest_MyNewFeature() {
     driver.Stop(*scene, physicsScene.get());
 
     // Assert conditions
-    if (!entity.GetComponent<Axle::TransformComponent>().Valid()) {
+    if (!entity.GetComponent<Kite::TransformComponent>().Valid()) {
         std::cerr << "FAIL: Expected transform to remain valid!" << std::endl;
         return false;
     }
@@ -128,7 +128,7 @@ bool RunTest_MyNewFeature() {
 | :--- | :--- | :--- |
 | **Unchecked EnTT Entity** | Calling `entity.GetComponent<T>()` on a null or deleted entity causes memory corruption. | Always check `if (entity)` or `if (registry.valid(e))` before accessing components. |
 | **Direct Mutation in Parallel ECS** | Adding or removing components inside `ParallelECS::ForEach` corrupts entity pools. | Record structural changes in a `SceneCommandBuffer` and execute them synchronously at the frame boundary. |
-| **Windows DLL Locking (`LNK1104`)** | Building `AxleScripts.dll` while `AxleEditor.exe` has it directly open locks the file. | Never load the primary `AxleScripts.dll` directly. Use `ScriptHotReloadManager` which copies to a timestamped shadow DLL first. |
+| **Windows DLL Locking (`LNK1104`)** | Building `KiteScripts.dll` while `KiteEditor.exe` has it directly open locks the file. | Never load the primary `KiteScripts.dll` directly. Use `ScriptHotReloadManager` which copies to a timestamped shadow DLL first. |
 | **Degree vs Radian Confusion** | Passing degrees directly to GLM trigonometric functions (`glm::sin`, `glm::cos`, `glm::angleAxis`). | Always convert via `glm::radians(degrees)`. |
 | **Missing `io.DeltaTime` in Tests** | Calling `ImGui::NewFrame()` without setting `io.DeltaTime` triggers division by zero. | Explicitly assign `io.DeltaTime = 1.0f / 60.0f;` in headless test harnesses. |
-| **Overwriting Asset UUIDs** | Generating a new UUID upon saving an existing asset breaks scene cross-references. | Preserve the existing embedded `UUID` in `.axleasset` / `.axlescene`; only generate new UUIDs on asset duplication or fresh creation. |
+| **Overwriting Asset UUIDs** | Generating a new UUID upon saving an existing asset breaks scene cross-references. | Preserve the existing embedded `UUID` in `.kiteasset` / `.kitescene`; only generate new UUIDs on asset duplication or fresh creation. |

@@ -4,7 +4,7 @@
 > [optimization roadmap](../../../ROADMAP.md); embedded prompts and old priorities
 > are historical guidance, not a current assignment. Recheck APIs before resuming.
 
-Open `Editor/assets/scenes/MaterialReference.axlescene`. The primary camera is
+Open `Editor/assets/scenes/MaterialReference.kitescene`. The primary camera is
 at (0, 0, 10), facing -Z. The top row contains car paint, brushed metal and carbon
 fiber; the bottom row contains rubber, leather and glass. A colored checkerboard
 behind the samples makes transmitted distortion visible. Lighting is fixed.
@@ -29,25 +29,25 @@ editor preview intentionally uses its own studio lights and camera framing.
 To export reference images and end-to-end timings in PowerShell:
 
 ```powershell
-$env:AXLE_MATERIAL_TEST_BACKEND = 'dx12'
-$env:AXLE_MATERIAL_CAPTURE_DIR = "$PWD/build/material-captures/dx12"
-./build/Editor/Release/AxleTests.exe --step106
-$env:AXLE_MATERIAL_TEST_BACKEND = 'vulkan'
-$env:AXLE_MATERIAL_CAPTURE_DIR = "$PWD/build/material-captures/vulkan"
-./build/Editor/Release/AxleTests.exe --step106
-Remove-Item Env:AXLE_MATERIAL_TEST_BACKEND
-Remove-Item Env:AXLE_MATERIAL_CAPTURE_DIR
+$env:KITE_MATERIAL_TEST_BACKEND = 'dx12'
+$env:KITE_MATERIAL_CAPTURE_DIR = "$PWD/build/material-captures/dx12"
+./build/Editor/Release/KiteTests.exe --step106
+$env:KITE_MATERIAL_TEST_BACKEND = 'vulkan'
+$env:KITE_MATERIAL_CAPTURE_DIR = "$PWD/build/material-captures/vulkan"
+./build/Editor/Release/KiteTests.exe --step106
+Remove-Item Env:KITE_MATERIAL_TEST_BACKEND
+Remove-Item Env:KITE_MATERIAL_CAPTURE_DIR
 ```
 
 ### Environment Variables & Options
 
 The acceptance test harness in `Editor/src/Tests/Test_MaterialAcceptance.cpp` implements and enforces these configuration options:
 
-- `AXLE_MATERIAL_TEST_BACKEND`:
+- `KITE_MATERIAL_TEST_BACKEND`:
   - Accepted values: `dx12` (or `d3d12`), `vulkan` (or `vk`).
   - Unset defaults to Direct3D 12 for backwards compatibility.
   - Specifying an unknown or unsupported backend strictly fails the test (no silent fallback).
-- `AXLE_MATERIAL_CAPTURE_DIR`:
+- `KITE_MATERIAL_CAPTURE_DIR`:
   - Explicit output path for captured offscreen framebuffers.
   - Automatically created if it does not already exist.
   - Must not be inside the project source tree or assets directory (`Editor/assets`, `Engine/Resources`). Capturing into protected asset trees fails immediately with a validation error.
@@ -62,7 +62,7 @@ Each timing configuration uses three warm-up frames followed by 24 measured
 frames at 1024x640, 1x MSAA: baseline (detail/refraction disabled), detail normal,
 and detail normal with refraction. Results include CPU recording, GPU submission
 and queue idle. They are not isolated shader timings and have no pass/fail
-performance threshold. Run one `--stepNNN` option per AxleTests process.
+performance threshold. Run one `--stepNNN` option per KiteTests process.
 
 See the [2026-11-02 acceptance report](../reports/MATERIAL_PHASE_38_3_ACCEPTANCE_REPORT.md)
 for verified DX12/Vulkan results, measurements and remaining interactive checks.

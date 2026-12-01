@@ -23,16 +23,16 @@
   ],
   "storage_contract": {
     "raw_resources": "canonical root-relative paths; no persistent UUID",
-    "native_assets": "first-line # AxleFileIdentity: 1 <decimal uint64> inside file",
+    "native_assets": "first-line # KiteFileIdentity: 1 <decimal uint64> inside file",
     "sidecars": false,
     "authored_central_registry": false,
     "index": "read-only discovery, in-memory, rebuildable",
     "legacy_migration": false
   },
   "original_independent_results": {
-    "AxleAssetUnitTests": 0,
-    "AxleRenderUnitTests": 0,
-    "AxlePluginUnitTests": 0
+    "KiteAssetUnitTests": 0,
+    "KiteRenderUnitTests": 0,
+    "KitePluginUnitTests": 0
   },
   "builds": [
     {
@@ -44,9 +44,9 @@
         "--config",
         "Debug",
         "--target",
-        "AxleAllTests",
-        "AxleEditor",
-        "AxleRuntime",
+        "KiteAllTests",
+        "KiteEditor",
+        "KiteRuntime",
         "--parallel",
         "4"
       ],
@@ -62,9 +62,9 @@
         "--config",
         "Release",
         "--target",
-        "AxleAllTests",
-        "AxleEditor",
-        "AxleRuntime",
+        "KiteAllTests",
+        "KiteEditor",
+        "KiteRuntime",
         "--parallel",
         "6"
       ],
@@ -77,7 +77,7 @@
       {
         "name": "asset-direct",
         "command": [
-          "D:\\WorkSpace\\AxleEngine\\build\\Tests\\Debug\\AxleAssetUnitTests.exe"
+          "D:\\WorkSpace\\KiteEngine\\build\\Tests\\Debug\\KiteAssetUnitTests.exe"
         ],
         "expected_exit": 0,
         "exit_code": 0,
@@ -104,7 +104,7 @@
       {
         "name": "integration",
         "command": [
-          "D:\\WorkSpace\\AxleEngine\\build\\Tests\\Debug\\AxleTests.exe"
+          "D:\\WorkSpace\\KiteEngine\\build\\Tests\\Debug\\KiteTests.exe"
         ],
         "expected_exit": 0,
         "exit_code": 0,
@@ -117,11 +117,11 @@
         "command": [
           "C:\\Users\\nguyenphong\\AppData\\Local\\Programs\\Python\\Python312\\python.exe",
           "scripts/run_jobs_ecs_harness.py",
-          "build/Tests/Debug/AxleJobsECSTests.exe",
+          "build/Tests/Debug/KiteJobsECSTests.exe",
           "--workspace",
-          "D:\\WorkSpace\\AxleEngine\\build\\opt01-final-review\\jobs-Debug",
+          "D:\\WorkSpace\\KiteEngine\\build\\opt01-final-review\\jobs-Debug",
           "--report",
-          "D:\\WorkSpace\\AxleEngine\\build\\opt01-final-review\\jobs-Debug.json"
+          "D:\\WorkSpace\\KiteEngine\\build\\opt01-final-review\\jobs-Debug.json"
         ],
         "expected_exit": 0,
         "exit_code": 0,
@@ -134,7 +134,7 @@
         "command": [
           "C:\\Users\\nguyenphong\\AppData\\Local\\Programs\\Python\\Python312\\python.exe",
           "scripts/verify_failure_probe.py",
-          "build/Tests/Debug/AxleRenderUnitTests.exe",
+          "build/Tests/Debug/KiteRenderUnitTests.exe",
           "--case",
           "plugin-probe"
         ],
@@ -149,7 +149,7 @@
         "command": [
           "C:\\Users\\nguyenphong\\AppData\\Local\\Programs\\Python\\Python312\\python.exe",
           "scripts/verify_failure_probe.py",
-          "D:\\WorkSpace\\AxleEngine\\build\\opt01-final-review\\missing.exe",
+          "D:\\WorkSpace\\KiteEngine\\build\\opt01-final-review\\missing.exe",
           "--case",
           "render-probe"
         ],
@@ -164,7 +164,7 @@
       {
         "name": "asset-direct",
         "command": [
-          "D:\\WorkSpace\\AxleEngine\\build\\Tests\\Release\\AxleAssetUnitTests.exe"
+          "D:\\WorkSpace\\KiteEngine\\build\\Tests\\Release\\KiteAssetUnitTests.exe"
         ],
         "expected_exit": 0,
         "exit_code": 0,
@@ -191,7 +191,7 @@
       {
         "name": "integration",
         "command": [
-          "D:\\WorkSpace\\AxleEngine\\build\\Tests\\Release\\AxleTests.exe"
+          "D:\\WorkSpace\\KiteEngine\\build\\Tests\\Release\\KiteTests.exe"
         ],
         "expected_exit": 0,
         "exit_code": 0,
@@ -204,11 +204,11 @@
         "command": [
           "C:\\Users\\nguyenphong\\AppData\\Local\\Programs\\Python\\Python312\\python.exe",
           "scripts/run_jobs_ecs_harness.py",
-          "build/Tests/Release/AxleJobsECSTests.exe",
+          "build/Tests/Release/KiteJobsECSTests.exe",
           "--workspace",
-          "D:\\WorkSpace\\AxleEngine\\build\\opt01-final-review\\jobs-Release",
+          "D:\\WorkSpace\\KiteEngine\\build\\opt01-final-review\\jobs-Release",
           "--report",
-          "D:\\WorkSpace\\AxleEngine\\build\\opt01-final-review\\jobs-Release.json"
+          "D:\\WorkSpace\\KiteEngine\\build\\opt01-final-review\\jobs-Release.json"
         ],
         "expected_exit": 0,
         "exit_code": 0,
@@ -221,7 +221,7 @@
         "command": [
           "C:\\Users\\nguyenphong\\AppData\\Local\\Programs\\Python\\Python312\\python.exe",
           "scripts/verify_failure_probe.py",
-          "build/Tests/Release/AxleRenderUnitTests.exe",
+          "build/Tests/Release/KiteRenderUnitTests.exe",
           "--case",
           "plugin-probe"
         ],
@@ -236,7 +236,7 @@
         "command": [
           "C:\\Users\\nguyenphong\\AppData\\Local\\Programs\\Python\\Python312\\python.exe",
           "scripts/verify_failure_probe.py",
-          "D:\\WorkSpace\\AxleEngine\\build\\opt01-final-review\\missing.exe",
+          "D:\\WorkSpace\\KiteEngine\\build\\opt01-final-review\\missing.exe",
           "--case",
           "render-probe"
         ],
@@ -275,8 +275,8 @@
         ".",
         "-B",
         "build",
-        "-DAXLE_ENABLE_RENDER_GPU_TESTS=ON",
-        "-DAXLE_ENABLE_RENDER_WINDOW_TESTS=ON"
+        "-DKITE_ENABLE_RENDER_GPU_TESTS=ON",
+        "-DKITE_ENABLE_RENDER_WINDOW_TESTS=ON"
       ],
       "exit_code": 0,
       "log": "build\\opt01-final-review\\hardware-configure.log"
@@ -332,8 +332,8 @@
         ".",
         "-B",
         "build",
-        "-DAXLE_ENABLE_RENDER_GPU_TESTS=OFF",
-        "-DAXLE_ENABLE_RENDER_WINDOW_TESTS=OFF"
+        "-DKITE_ENABLE_RENDER_GPU_TESTS=OFF",
+        "-DKITE_ENABLE_RENDER_WINDOW_TESTS=OFF"
       ],
       "exit_code": 0,
       "log": "build\\opt01-final-review\\restore-default-tests.log"

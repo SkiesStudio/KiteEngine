@@ -28,9 +28,9 @@ This review does not change production code.
 
 ### R1 / P1: Invalid non-null meshes bypass last-good replacement
 
-Sources: `Engine/Scene/include/Axle/Components.hpp:1374`;
+Sources: `Engine/Scene/include/Kite/Components.hpp:1374`;
 `Engine/Animation/src/SkeletalMesh.cpp:119`;
-`Engine/Animation/include/Axle/SkeletalMesh.hpp:43`.
+`Engine/Animation/include/Kite/SkeletalMesh.hpp:43`.
 
 `ReplaceMesh` checks only whether the pointer is null. The public constructor
 still accepts unvalidated data, and the default constructor creates an empty
@@ -48,7 +48,7 @@ do not remove legacy callers without migrating them coherently.
 
 ### R2 / P2: The published mesh object itself is still assignable
 
-Source: `Engine/Animation/include/Axle/SkeletalMesh.hpp:41`.
+Source: `Engine/Animation/include/Kite/SkeletalMesh.hpp:41`.
 
 Read-only accessors protect members through those accessors, but `Create` returns
 `shared_ptr<SkeletalMesh>` and copy/move assignment remains public and implicit.
@@ -166,9 +166,9 @@ accounting on failure explicitly; at minimum preserve the caller's valid channel
 
 ## Verification
 
-- Release `AxleAnimationUnitTests` build: PASS.
+- Release `KiteAnimationUnitTests` build: PASS.
 - Supplied `AnimationUnitTests` and expected `AnimationHarnessFailure`: 2/2 PASS.
-- Release `AxleTests` build including Editor/Runtime dependencies: PASS.
+- Release `KiteTests` build including Editor/Runtime dependencies: PASS.
 - Supplementary production-API probe: **exit 1; eight expectations fail**.
 - New animation GPU pixels, native authoring UI and standalone packaged playback:
   NOT RUN in this review.

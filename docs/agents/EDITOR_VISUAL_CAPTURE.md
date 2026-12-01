@@ -1,6 +1,6 @@
 # Editor GPU Visual Capture Guide (`--capture-plan`)
 
-This guide explains how to use AxleEngine's deterministic GPU capture runner (added in `82e82d82`) to inspect live Debug/Release `AxleEditor` rendering and ImGui UI frames when running in non-interactive or secondary-desktop terminals where OS window capture (`PrintWindow` / Windows Graphics Capture) returns blank white frames from DWM.
+This guide explains how to use KiteEngine's deterministic GPU capture runner (added in `82e82d82`) to inspect live Debug/Release `KiteEditor` rendering and ImGui UI frames when running in non-interactive or secondary-desktop terminals where OS window capture (`PrintWindow` / Windows Graphics Capture) returns blank white frames from DWM.
 
 > **Authority reminder:** This is a tooling reference only (`docs/agents`). It does not release implementation tasks or alter `WORKING_PROTOCOL.md` acceptance rules. Always inspect generated PNGs directly and distinguish GPU pre-DWM readbacks from physical monitor output.
 
@@ -11,7 +11,7 @@ This guide explains how to use AxleEngine's deterministic GPU capture runner (ad
 Two in-engine readback paths capture real GPU frames inside the normal process without crossing desktop boundaries:
 
 1. **Full Composited Editor Window (`capture_editor`):**
-   - Owned by `Axle::RHI::RHIPresentationContext::RequestNextFrameCapture` (`Engine/RHI/include/Axle/RHI/RHIPresentationContext.hpp`, `Engine/RHI/src/RHIPresentationContext.cpp`).
+   - Owned by `Kite::RHI::RHIPresentationContext::RequestNextFrameCapture` (`Engine/RHI/include/Kite/RHI/RHIPresentationContext.hpp`, `Engine/RHI/src/RHIPresentationContext.cpp`).
    - During `RenderFrame`, renders the viewport blit + ImGui UI into an offscreen `CaptureColor` attachment, copies it to a `HostReadback` buffer (`ReadbackTextureToBuffer`), swizzles `BGRA8 -> RGBA8` if needed, presents cleanly to the `SwapChain`, and writes a lossless RGBA8 PNG.
 2. **Raw 3D Viewport Texture (`capture_viewport`):**
    - Owned by `VisualCaptureLayer` (`Editor/src/VisualCapture.hpp`, `Editor/src/VisualCapture.cpp`).
@@ -19,28 +19,28 @@ Two in-engine readback paths capture real GPU frames inside the normal process w
 
 ---
 
-## 2. Launching `AxleEditor` with a Plan
+## 2. Launching `KiteEditor` with a Plan
 
-Run from the **repository root** (`d:\WorkSpace\AxleEngine`) under the mandatory **120s/step inactivity watchdog** (`scripts/run_with_watchdog.py`) so relative asset/shader paths resolve cleanly and any hung GPU/window capture aborts immediately:
+Run from the **repository root** (`d:\WorkSpace\KiteEngine`) under the mandatory **120s/step inactivity watchdog** (`scripts/run_with_watchdog.py`) so relative asset/shader paths resolve cleanly and any hung GPU/window capture aborts immediately:
 
 ```powershell
 # Debug Direct3D 12 (strict, GPU validation enabled, 120s inactivity watchdog)
 python scripts/run_with_watchdog.py --inactivity-timeout 120 --name editor_capture_dx12 -- `
-  build/Editor/Debug/AxleEditor.exe `
-  --project=Tests/Fixtures/M15/M15_RoughnessSweep.axleproj `
+  build/Editor/Debug/KiteEditor.exe `
+  --project=Tests/Fixtures/M15/M15_RoughnessSweep.kiteproj `
   --rhi=dx12 --no-fallback --rhi-validation `
   --capture-plan=build/agent-runs/my_capture/plan.txt
 
 # Release Vulkan (strict, GPU validation enabled, 120s inactivity watchdog)
 python scripts/run_with_watchdog.py --inactivity-timeout 120 --name editor_capture_vk -- `
-  build/Editor/Release/AxleEditor.exe `
-  --project=Tests/Fixtures/M15/M15_RoughnessSweep.axleproj `
+  build/Editor/Release/KiteEditor.exe `
+  --project=Tests/Fixtures/M15/M15_RoughnessSweep.kiteproj `
   --rhi=vulkan --no-fallback --rhi-validation `
   --capture-plan=build/agent-runs/my_capture/plan.txt
 ```
 
 ### Relevant CLI Flags (`Editor/src/Main.cpp`, `Engine/RHI/src/RHISwitcher.cpp`)
-- `--project=<path.axleproj>` (or `--project <path>`): startup project (use a copied project under `build/agent-runs/` if you do not want Editor edits/metadata touching tracked fixtures).
+- `--project=<path.kiteproj>` (or `--project <path>`): startup project (use a copied project under `build/agent-runs/` if you do not want Editor edits/metadata touching tracked fixtures).
 - `--empty-project`: start without opening a project fixture.
 - `--rhi=<backend>` (or `-rhi=`, `--backend=`): `dx12`/`d3d12`, `vulkan`/`vk`, `gl`/`opengl`, or `auto`.
 - `--no-fallback` (or `--strict-rhi`): fail instead of silently falling back to another RHI backend.
@@ -61,7 +61,7 @@ python scripts/run_with_watchdog.py --inactivity-timeout 120 --name editor_captu
 | Command | Arguments | Effect |
 | --- | --- | --- |
 | `output_dir` | `<dir>` | Change base directory (`ResolveOutput`: relative to previous `output_dir`, which starts at plan parent dir). |
-| `scene` | `<path.axlescene>` | Open scene (asset-root-relative, plan-dir-relative, or absolute path) and wait 2 frames. |
+| `scene` | `<path.kitescene>` | Open scene (asset-root-relative, plan-dir-relative, or absolute path) and wait 2 frames. |
 | `camera` | `<px> <py> <pz> <pitch> <yaw>` | Move the Editor camera and notify the renderer of a camera cut. |
 | `camera_continuous` | `<px> <py> <pz> <pitch> <yaw>` | Move the Editor camera with history preserved for temporal captures. |
 | `fx` | `<k=v ...>` | Apply `RenderFXOverride` toggles/values (see table below). |
@@ -102,7 +102,7 @@ Save as UTF-8 without BOM (e.g. `build/agent-runs/u5_recheck/plan.txt`):
 # Verify SSR ON vs OFF with RenderFXPopup & Inspector visible
 output_dir Release_vulkan
 
-scene d:/WorkSpace/AxleEngine/Tests/Fixtures/M15/M15_RoughnessSweep.axlescene
+scene d:/WorkSpace/KiteEngine/Tests/Fixtures/M15/M15_RoughnessSweep.kitescene
 wait 4
 select_entity Directional Light
 fx ssr=1 popup=1
@@ -127,4 +127,4 @@ quit
 2. **Inspect images directly, do not rely on byte size alone:** open captured PNGs to confirm reflections, shadows, exposure, silhouettes, and Inspector/Popup UI controls actually render cleanly. Pair `ssr_on_vp.png` vs `ssr_off_vp.png` (or any feature ON/OFF frames) when quantifying visual deltas (`meanAbsDiff`, `changedPct`), keeping in mind `capture_viewport` clamps HDR `> 1.0` to `255` in PNG output while preserving raw stats in stdout (`min`/`max`/`meanLuma`).
 3. **Scope limits:**
    - Captures reflect GPU presentation output **before** Windows DWM composition and monitor ICC calibration.
-   - `capture_editor` / `capture_viewport` plan execution has been exercised on `dx12` and `vulkan` Editor builds (OpenGL WGL is verified through test binaries such as `AxleEnvironmentRenderingTests.exe gl` and `AxleRenderServiceTests.exe gl`).
+   - `capture_editor` / `capture_viewport` plan execution has been exercised on `dx12` and `vulkan` Editor builds (OpenGL WGL is verified through test binaries such as `KiteEnvironmentRenderingTests.exe gl` and `KiteRenderServiceTests.exe gl`).

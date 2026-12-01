@@ -36,12 +36,12 @@ The compensation scales the single-scatter specular lobe for the sun, point, spo
 
 | Run | Result |
 |---|---|
-| Baseline D3D12 `build/Tests/Debug/AxleEnvironmentRenderingTests.exe dx12 build/agent-runs/m14-u1-baseline/dx12` | PASS; sharp 255, rough 150 |
-| Final D3D12 `build/Tests/Debug/AxleEnvironmentRenderingTests.exe dx12 build/agent-runs/m14-u1-ggx/dx12` | PASS; sharp 255, rough 197 |
-| Final Vulkan `build/Tests/Debug/AxleEnvironmentRenderingTests.exe vulkan build/agent-runs/m14-u1-ggx/vulkan` | PASS; sharp 255, rough 197; no reported validation failure |
-| OpenGL `build/Tests/Debug/AxleEnvironmentRenderingTests.exe gl build/agent-runs/m14-u1-ggx/gl` | PASS; background-only and explicit IBL gates |
-| Debug MSBuild target `AxleEnvironmentRenderingTests.vcxproj` | PASS, exit 0; Visual Studio MSBuild with installed `cl.exe`/`link.exe` |
-| Release MSBuild target `AxleEnvironmentRenderingTests.vcxproj` | PASS, exit 0; Visual Studio MSBuild with installed `cl.exe`/`link.exe` |
+| Baseline D3D12 `build/Tests/Debug/KiteEnvironmentRenderingTests.exe dx12 build/agent-runs/m14-u1-baseline/dx12` | PASS; sharp 255, rough 150 |
+| Final D3D12 `build/Tests/Debug/KiteEnvironmentRenderingTests.exe dx12 build/agent-runs/m14-u1-ggx/dx12` | PASS; sharp 255, rough 197 |
+| Final Vulkan `build/Tests/Debug/KiteEnvironmentRenderingTests.exe vulkan build/agent-runs/m14-u1-ggx/vulkan` | PASS; sharp 255, rough 197; no reported validation failure |
+| OpenGL `build/Tests/Debug/KiteEnvironmentRenderingTests.exe gl build/agent-runs/m14-u1-ggx/gl` | PASS; background-only and explicit IBL gates |
+| Debug MSBuild target `KiteEnvironmentRenderingTests.vcxproj` | PASS, exit 0; Visual Studio MSBuild with installed `cl.exe`/`link.exe` |
+| Release MSBuild target `KiteEnvironmentRenderingTests.vcxproj` | PASS, exit 0; Visual Studio MSBuild with installed `cl.exe`/`link.exe` |
 | Final Debug D3D12/Vulkan/OpenGL fixture | PASS; sharp 255, rough 197 and `rough >= 180` assertion |
 | Final Release D3D12/Vulkan/OpenGL fixture | PASS; sharp 255, rough 197 and `rough >= 180` assertion |
 

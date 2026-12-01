@@ -83,7 +83,7 @@ Initial Debug build and compiler/runtime/native/material focused tests passed
 final device-state guard and additional device-lost fixture; final-source checks
 must supersede this checkpoint before acceptance.
 
-`AxleMaterialGraphRuntimeTests` covers actual DXC compilation, strict malformed
+`KiteMaterialGraphRuntimeTests` covers actual DXC compilation, strict malformed
 reflection rollback, cross-backend layout equivalence, shader/pipeline key changes,
 uniform/path cache reuse without stale metadata, immutable old generations, bounded
 cache eviction, named instance mapping, rename conflicts and custom parameter aliases,
@@ -112,14 +112,14 @@ Final-source verification (all commands exit 0):
 
 | Command | Result | Log under `build/agent-runs/` |
 | --- | --- | --- |
-| `cmake --build build --config Debug --target AxleAllTests AxleEditor AxleRuntime --parallel 12` | PASS | `c12_03_final_debug_build.log` |
+| `cmake --build build --config Debug --target KiteAllTests KiteEditor KiteRuntime --parallel 12` | PASS | `c12_03_final_debug_build.log` |
 | `ctest --test-dir build -C Debug --output-on-failure` | **98/98 PASS**, 234.44 seconds | `c12_03_final_debug_ctest.log` |
-| `cmake --build build --config Release --target AxleMaterialGraphRuntimeTests AxleMaterialGraphCompilerTests AxleMaterialGraphTests AxleMaterialUnitTests AxleEditor AxleRuntime --parallel 8` | PASS | `c12_03_final_release_build.log` |
+| `cmake --build build --config Release --target KiteMaterialGraphRuntimeTests KiteMaterialGraphCompilerTests KiteMaterialGraphTests KiteMaterialUnitTests KiteEditor KiteRuntime --parallel 8` | PASS | `c12_03_final_release_build.log` |
 | `ctest --test-dir build -C Release -R '^MaterialGraph(Tests\|CompilerTests\|GPU_.*\|RuntimeTests\|RuntimeGPU_.*)$\|^MaterialUnitTests$' --output-on-failure` | **8/8 PASS** | `c12_03_final_release_ctest.log` |
 | `python scripts/check_architecture.py` | **555 sources / 25 CMake PASS** | Session tool output and independent review |
 | `git diff --check`; exchange validation; changed-document local links | PASS; **137 links** | Session tool output |
 
-The GPU modes were enabled with `AXLE_ENABLE_MATERIAL_GRAPH_GPU_TESTS=ON`; they
+The GPU modes were enabled with `KITE_ENABLE_MATERIAL_GRAPH_GPU_TESTS=ON`; they
 remain opt-in by default. All four native compiler/runtime modes ran in both
 configurations, including the final device-lost readiness guard/epoch fixture.
 Native runtime artifacts are `build/Tests/MaterialGraphRuntime/{Debug,Release}/`

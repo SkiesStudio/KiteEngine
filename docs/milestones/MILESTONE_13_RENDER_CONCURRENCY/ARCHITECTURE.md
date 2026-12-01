@@ -2,10 +2,10 @@
 
 ## 1. Target and Scope
 
-Phase 01 establishes modern rendering execution and material pipeline architectures for AxleEngine. The primary targets are:
+Phase 01 establishes modern rendering execution and material pipeline architectures for KiteEngine. The primary targets are:
 1. **Decoupled Concurrency:** Separating the Main/Simulation Thread from GPU command recording and presentation, eliminating frame hitches caused by game logic or physics.
 2. **Transient Memory Aliasing:** Reclaiming 40%–60% of transient Render Target VRAM by analyzing pass lifetimes and suballocating from shared GPU heaps.
-3. **Transactional Material Pipeline:** Providing a versioned node-based material representation (.axleasset), compiling to native DXIL and SPIR-V via DXC with strict reflection, layout caching, and last-known-good fault tolerance.
+3. **Transactional Material Pipeline:** Providing a versioned node-based material representation (.kiteasset), compiling to native DXIL and SPIR-V via DXC with strict reflection, layout caching, and last-known-good fault tolerance.
 
 ---
 
@@ -65,7 +65,7 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    AssetFile["Material Asset .axleasset"] --> Parser["Document Parser & AST Validator"]
+    AssetFile["Material Asset .kiteasset"] --> Parser["Document Parser & AST Validator"]
     Parser --> AST["Abstract Syntax Tree IR"]
     AST --> Lowering["Registry-Driven HLSL Lowering"]
     Lowering --> DXC["DXC Shader Compiler"]
@@ -80,7 +80,7 @@ flowchart LR
 ```
 
 ### 3.1. Document Model & AST Representation
-- .axleasset files store graph nodes, explicit pin connections, and named parameter values.
+- .kiteasset files store graph nodes, explicit pin connections, and named parameter values.
 - Authoring data remains clean and decoupled from backend compiler IR.
 
 ### 3.2. DXC Cross-Compilation

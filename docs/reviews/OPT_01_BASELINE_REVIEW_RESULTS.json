@@ -16,7 +16,7 @@
   },
   "verification": {
     "debug": {
-      "rebuilt_target": "AxleJobsECSTests",
+      "rebuilt_target": "KiteJobsECSTests",
       "build_exit": 0,
       "ctest_exit": 0,
       "ctest_passed": 11,
@@ -34,75 +34,75 @@
           "status": "PASS",
           "exit_code": 0,
           "timed_out": false,
-          "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\debug\\arch-boundary-checks.log"
+          "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\debug\\arch-boundary-checks.log"
         },
         {
           "scenario": "arch-forbidden-fixture",
           "status": "PROBE_VERIFIED",
           "exit_code": 1,
           "timed_out": false,
-          "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\debug\\arch-forbidden-fixture.log"
+          "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\debug\\arch-forbidden-fixture.log"
         },
         {
           "scenario": "ecsj-01-compiler-thread",
           "status": "REPRODUCED_DEFECT",
           "exit_code": 1,
           "timed_out": false,
-          "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\debug\\ecsj-01-compiler-thread.log"
+          "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\debug\\ecsj-01-compiler-thread.log"
         },
         {
           "scenario": "ecsj-02-thread-identity",
           "status": "REPRODUCED_DEFECT",
           "exit_code": 1,
           "timed_out": false,
-          "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\debug\\ecsj-02-thread-identity.log"
+          "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\debug\\ecsj-02-thread-identity.log"
         },
         {
           "scenario": "ecsj-03-bridge-hang",
           "status": "REPRODUCED_DEFECT",
           "exit_code": -9,
           "timed_out": true,
-          "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\debug\\ecsj-03-bridge-hang.log"
+          "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\debug\\ecsj-03-bridge-hang.log"
         },
         {
           "scenario": "ecsj-03-bridge-control",
           "status": "PASS",
           "exit_code": 0,
           "timed_out": false,
-          "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\debug\\ecsj-03-bridge-control.log"
+          "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\debug\\ecsj-03-bridge-control.log"
         },
         {
           "scenario": "ecsj-04-entt-tombstone",
           "status": "REPRODUCED_DEFECT",
           "exit_code": 1,
           "timed_out": false,
-          "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\debug\\ecsj-04-entt-tombstone.log"
+          "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\debug\\ecsj-04-entt-tombstone.log"
         },
         {
           "scenario": "current-format-lifecycle",
           "status": "PASS",
           "exit_code": 0,
           "timed_out": false,
-          "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\debug\\current-format-lifecycle.log"
+          "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\debug\\current-format-lifecycle.log"
         },
         {
           "scenario": "deliberate-failure",
           "status": "PROBE_VERIFIED",
           "exit_code": 1,
           "timed_out": false,
-          "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\debug\\deliberate-failure.log"
+          "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\debug\\deliberate-failure.log"
         },
         {
           "scenario": "watchdog-hang",
           "status": "WATCHDOG_TERMINATED",
           "exit_code": -9,
           "timed_out": true,
-          "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\debug\\watchdog-hang.log"
+          "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\debug\\watchdog-hang.log"
         }
       ]
     },
     "release": {
-      "rebuilt_target": "AxleJobsECSTests",
+      "rebuilt_target": "KiteJobsECSTests",
       "build_exit": 0,
       "ctest_exit": 0,
       "ctest_passed": 11,
@@ -120,77 +120,77 @@
           "status": "PASS",
           "exit_code": 0,
           "timed_out": false,
-          "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\release\\arch-boundary-checks.log"
+          "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\release\\arch-boundary-checks.log"
         },
         {
           "scenario": "arch-forbidden-fixture",
           "status": "PROBE_VERIFIED",
           "exit_code": 1,
           "timed_out": false,
-          "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\release\\arch-forbidden-fixture.log"
+          "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\release\\arch-forbidden-fixture.log"
         },
         {
           "scenario": "ecsj-01-compiler-thread",
           "status": "REPRODUCED_DEFECT",
           "exit_code": 1,
           "timed_out": false,
-          "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\release\\ecsj-01-compiler-thread.log"
+          "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\release\\ecsj-01-compiler-thread.log"
         },
         {
           "scenario": "ecsj-02-thread-identity",
           "status": "REPRODUCED_DEFECT",
           "exit_code": 1,
           "timed_out": false,
-          "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\release\\ecsj-02-thread-identity.log"
+          "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\release\\ecsj-02-thread-identity.log"
         },
         {
           "scenario": "ecsj-03-bridge-hang",
           "status": "REPRODUCED_DEFECT",
           "exit_code": -9,
           "timed_out": true,
-          "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\release\\ecsj-03-bridge-hang.log"
+          "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\release\\ecsj-03-bridge-hang.log"
         },
         {
           "scenario": "ecsj-03-bridge-control",
           "status": "PASS",
           "exit_code": 0,
           "timed_out": false,
-          "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\release\\ecsj-03-bridge-control.log"
+          "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\release\\ecsj-03-bridge-control.log"
         },
         {
           "scenario": "ecsj-04-entt-tombstone",
           "status": "REPRODUCED_DEFECT",
           "exit_code": 1,
           "timed_out": false,
-          "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\release\\ecsj-04-entt-tombstone.log"
+          "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\release\\ecsj-04-entt-tombstone.log"
         },
         {
           "scenario": "current-format-lifecycle",
           "status": "PASS",
           "exit_code": 0,
           "timed_out": false,
-          "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\release\\current-format-lifecycle.log"
+          "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\release\\current-format-lifecycle.log"
         },
         {
           "scenario": "deliberate-failure",
           "status": "PROBE_VERIFIED",
           "exit_code": 1,
           "timed_out": false,
-          "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\release\\deliberate-failure.log"
+          "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\release\\deliberate-failure.log"
         },
         {
           "scenario": "watchdog-hang",
           "status": "WATCHDOG_TERMINATED",
           "exit_code": -9,
           "timed_out": true,
-          "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\release\\watchdog-hang.log"
+          "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\release\\watchdog-hang.log"
         }
       ]
     }
   },
   "adversarial_review": {
     "reviewed_implementation": "95a6c9d",
-    "workspace": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\adversarial\\review-ayj9v_o6",
+    "workspace": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\adversarial\\review-ayj9v_o6",
     "results": [
       {
         "name": "missing-executable-is-not-engine-defect",
@@ -204,7 +204,7 @@
           "exit_code": -1,
           "timed_out": false,
           "elapsed_seconds": 0.0,
-          "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\adversarial\\review-ayj9v_o6\\missing-executable-is-not-engine-defect.log",
+          "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\adversarial\\review-ayj9v_o6\\missing-executable-is-not-engine-defect.log",
           "log_preview": "Failed to launch process: [WinError 2] The system cannot find the file specified"
         }
       },
@@ -220,7 +220,7 @@
           "exit_code": 73,
           "timed_out": false,
           "elapsed_seconds": 0.063,
-          "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\adversarial\\review-ayj9v_o6\\unrelated-exit-is-not-specific-defect.log",
+          "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\adversarial\\review-ayj9v_o6\\unrelated-exit-is-not-specific-defect.log",
           "log_preview": ""
         }
       },
@@ -236,7 +236,7 @@
           "exit_code": -9,
           "timed_out": true,
           "elapsed_seconds": 0.219,
-          "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\adversarial\\review-ayj9v_o6\\early-timeout-is-not-specific-defect.log",
+          "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\adversarial\\review-ayj9v_o6\\early-timeout-is-not-specific-defect.log",
           "log_preview": ""
         }
       },
@@ -245,39 +245,39 @@
         "expected": "checker exit 1 for a new forbidden dependency",
         "observed": "exit 1",
         "contract_satisfied": true,
-        "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\adversarial\\review-ayj9v_o6\\direct-forbidden-link-control.log",
-        "fixture": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\adversarial\\review-ayj9v_o6\\direct-forbidden-link-control"
+        "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\adversarial\\review-ayj9v_o6\\direct-forbidden-link-control.log",
+        "fixture": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\adversarial\\review-ayj9v_o6\\direct-forbidden-link-control"
       },
       {
         "name": "nested-cmake-forbidden-link",
         "expected": "checker exit 1 for a new forbidden dependency",
         "observed": "exit 0",
         "contract_satisfied": false,
-        "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\adversarial\\review-ayj9v_o6\\nested-cmake-forbidden-link.log",
-        "fixture": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\adversarial\\review-ayj9v_o6\\nested-cmake-forbidden-link"
+        "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\adversarial\\review-ayj9v_o6\\nested-cmake-forbidden-link.log",
+        "fixture": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\adversarial\\review-ayj9v_o6\\nested-cmake-forbidden-link"
       },
       {
         "name": "variable-forbidden-link-with-existing-allowance",
         "expected": "checker exit 1 for a new forbidden dependency",
         "observed": "exit 0",
         "contract_satisfied": false,
-        "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\adversarial\\review-ayj9v_o6\\variable-forbidden-link-with-existing-allowance.log",
-        "fixture": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\adversarial\\review-ayj9v_o6\\variable-forbidden-link-with-existing-allowance"
+        "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\adversarial\\review-ayj9v_o6\\variable-forbidden-link-with-existing-allowance.log",
+        "fixture": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\adversarial\\review-ayj9v_o6\\variable-forbidden-link-with-existing-allowance"
       },
       {
         "name": "relative-forbidden-include",
         "expected": "checker exit 1 for a new forbidden dependency",
         "observed": "exit 0",
         "contract_satisfied": false,
-        "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\adversarial\\review-ayj9v_o6\\relative-forbidden-include.log",
-        "fixture": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\adversarial\\review-ayj9v_o6\\relative-forbidden-include"
+        "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\adversarial\\review-ayj9v_o6\\relative-forbidden-include.log",
+        "fixture": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\adversarial\\review-ayj9v_o6\\relative-forbidden-include"
       },
       {
         "name": "identity-probe-rejects-correct-deferred-control",
         "expected": "correct queued delivery is accepted",
         "observed": "exit 1",
         "contract_satisfied": false,
-        "log": "D:\\WorkSpace\\AxleEngine\\build\\opt01-review\\adversarial\\review-ayj9v_o6\\queued-delivery-native-control.log",
+        "log": "D:\\WorkSpace\\KiteEngine\\build\\opt01-review\\adversarial\\review-ayj9v_o6\\queued-delivery-native-control.log",
         "evidence_kind": "native production queue; actor is a registered enki worker; original probe predicate unchanged"
       }
     ],
@@ -286,7 +286,7 @@
   "queued_control": {
     "exit_code": 1,
     "actor": "registered enki worker using production DispatchToMainThread; original probe predicate unchanged",
-    "stdout": "[10:55:07.835] [AXLE] JobSystem initialized with 2 worker threads (Hardware concurrency: 16)\nexternal enki index=1 wrapper index=1\nincorrectlyMain=0 calledBeforePump=0 callbackOnMain=0\nreview_after_pump incorrectlyMain=0 calledBeforePump=1 callbackOnMain=1\n[10:55:07.836] [AXLE] JobSystem shutting down...\n[10:55:07.836] [AXLE] JobSystem shutdown complete.\nDEFECT REPRODUCED [ECSJ-02]: External thread classified as main thread zero; callback executed inline before pump\n"
+    "stdout": "[10:55:07.835] [KITE] JobSystem initialized with 2 worker threads (Hardware concurrency: 16)\nexternal enki index=1 wrapper index=1\nincorrectlyMain=0 calledBeforePump=0 callbackOnMain=0\nreview_after_pump incorrectlyMain=0 calledBeforePump=1 callbackOnMain=1\n[10:55:07.836] [KITE] JobSystem shutting down...\n[10:55:07.836] [KITE] JobSystem shutdown complete.\nDEFECT REPRODUCED [ECSJ-02]: External thread classified as main thread zero; callback executed inline before pump\n"
   },
   "compiler_prerequisite_control": {
     "exit_code": 1,

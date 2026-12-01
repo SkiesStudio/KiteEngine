@@ -13,15 +13,15 @@ Status: **Delivered (pending Codex independent review)**
 In strict accordance with the PLG-00 requirements:
 1. **Authored Comprehensive Baseline & Retirement Inventory Report**:
    - Created [current inventory](../architecture/PLUGIN_BASELINE_INVENTORY.md) (original delivery path: `docs/design/PLUGIN_BASELINE_INVENTORY.md`).
-   - Analyzed current build & module link topology: root `CMakeLists.txt`, monolithic static libraries `AxleSpline` and `AxleTerrain`, and static linkage into `AxleEditor` and `AxleRuntime`.
+   - Analyzed current build & module link topology: root `CMakeLists.txt`, monolithic static libraries `KiteSpline` and `KiteTerrain`, and static linkage into `KiteEditor` and `KiteRuntime`.
    - Documented Editor and Runtime startup sequencing (`EditorLayer::OnAttach`, `RuntimeLayer::OnAttach`) and `Scene::OnUpdateRuntime` lifecycle execution flow.
    - Audited physics step ordering (`PhysicsScene::Step`), confirming Jolt simulation boundaries and complete separation from domain-specific vehicle code.
    - Cataloged all consumers of Spline and Terrain includes and link libraries across `Editor/`, `Runtime/`, and `Tests/`.
    - Established the exhaustive Vehicle Monolith Retirement Ledger:
      - Documented retired components (`VehicleComponent`, `VehicleWheelComponent`, `VehicleAudioComponent`, `VehicleVFXComponent`) and module removal (`fa74981`, `be7b071`).
-     - Separated general physics (retained in `Engine/Physics`), vehicle behavior (to be re-implemented cleanly in `axle.vehicle` under PLG-11..17), domain-specific demo scripts (`CarController`, `RacingHUD`, `VehicleChaseCamera`), and obsolete APIs (`GetRuntimeVehicle`).
-     - Classified remaining authored scene and assembly assets (`SportsCar_Assembly.axle`, `CarTest.axlescene`, etc.) under the clean Engine contract: unknown legacy tags are ignored safely without crashing or polluting Engine core.
-2. **Dedicated Device-Free Plugin Baseline Test Target (`AxlePluginUnitTests`)**:
+     - Separated general physics (retained in `Engine/Physics`), vehicle behavior (to be re-implemented cleanly in `kite.vehicle` under PLG-11..17), domain-specific demo scripts (`CarController`, `RacingHUD`, `VehicleChaseCamera`), and obsolete APIs (`GetRuntimeVehicle`).
+     - Classified remaining authored scene and assembly assets (`SportsCar_Assembly.kite`, `CarTest.kitescene`, etc.) under the clean Engine contract: unknown legacy tags are ignored safely without crashing or polluting Engine core.
+2. **Dedicated Device-Free Plugin Baseline Test Target (`KitePluginUnitTests`)**:
    - Authored test suite under [`Tests/plugin/`](../../Tests/plugin/):
      - `PluginTestCommon.hpp`: Assertion macros (`PLUGIN_CHECK`, `Check`) and floating-point near-equality comparator (`Near`).
      - `Test_PluginBaselineUnit.cpp`: 6 isolated unit tests verifying:
@@ -33,9 +33,9 @@ In strict accordance with the PLG-00 requirements:
        6. Generic `UIDataContext` telemetry bindings (evaluating, overriding, and querying bindings independently of concrete vehicle classes).
      - `PluginUnitTestMain.cpp`: Always-active harness entry point supporting intentional `--self-test-failure` probe.
 3. **Always-Active CTest Harness Integration**:
-   - Added `AxlePluginUnitTests` to `Tests/CMakeLists.txt` and `AXLE_TEST_TARGETS`.
+   - Added `KitePluginUnitTests` to `Tests/CMakeLists.txt` and `KITE_TEST_TARGETS`.
    - Registered `PluginUnitTests` test in CTest (labels `plugin;cpu`).
-   - Registered `PluginHarnessFailure` test running `AxlePluginUnitTests --self-test-failure` with `WILL_FAIL TRUE` (labels `plugin;cpu`), verifying that harness detection and failure propagation are always active.
+   - Registered `PluginHarnessFailure` test running `KitePluginUnitTests --self-test-failure` with `WILL_FAIL TRUE` (labels `plugin;cpu`), verifying that harness detection and failure propagation are always active.
 
 ---
 
@@ -43,11 +43,11 @@ In strict accordance with the PLG-00 requirements:
 
 ### 2.1 Direct Test Execution
 - **Debug Configuration**:
-  - `.\build\Tests\Debug\AxlePluginUnitTests.exe` -> Exit Code: 0 (All suites PASS).
-  - `.\build\Tests\Debug\AxlePluginUnitTests.exe --self-test-failure` -> Exit Code: 1 (Intentional failure correctly reported).
+  - `.\build\Tests\Debug\KitePluginUnitTests.exe` -> Exit Code: 0 (All suites PASS).
+  - `.\build\Tests\Debug\KitePluginUnitTests.exe --self-test-failure` -> Exit Code: 1 (Intentional failure correctly reported).
 - **Release Configuration**:
-  - `.\build\Tests\Release\AxlePluginUnitTests.exe` -> Exit Code: 0 (All suites PASS).
-  - `.\build\Tests\Release\AxlePluginUnitTests.exe --self-test-failure` -> Exit Code: 1 (Intentional failure correctly reported).
+  - `.\build\Tests\Release\KitePluginUnitTests.exe` -> Exit Code: 0 (All suites PASS).
+  - `.\build\Tests\Release\KitePluginUnitTests.exe --self-test-failure` -> Exit Code: 1 (Intentional failure correctly reported).
 
 ### 2.2 CTest Regression Suites
 - **Debug Configuration**:
@@ -61,12 +61,12 @@ In strict accordance with the PLG-00 requirements:
 
 ### 2.3 Architecture & Tooling Regressions
 - `python scripts/check_architecture.py --root .`:
-  - Result: `AXLE_ARCH_CHECK PASS` (344 files scanned, 17 CMake files).
+  - Result: `KITE_ARCH_CHECK PASS` (344 files scanned, 17 CMake files).
 - `python scripts/test_baseline_tools.py`:
   - Result: 18/18 tests passed (`OK`).
 
 ### 2.4 Product Builds
-- `AxleEditor` and `AxleRuntime` built cleanly in both Debug and Release configurations without errors or warnings.
+- `KiteEditor` and `KiteRuntime` built cleanly in both Debug and Release configurations without errors or warnings.
 
 ---
 

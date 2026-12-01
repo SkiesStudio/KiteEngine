@@ -24,7 +24,7 @@ Milestone 25 delivers two foundational phases agreed upon before expanding into 
 ## 3. Checklist (Phase 54)
 
 ### Phase 54.1: CPU/GPU Profiling & Visual Debug Overlay (Stage 1)
-- [ ] **M25-01: CPU Scoped Profiler & Memory Telemetry (`Engine/Core`)** — Implement lightweight RAII `AXLE_PROFILE_SCOPE` instrumentation, lock-free/per-thread sample collection into a fixed-frame ring buffer, and allocator/subsystem memory counters.
+- [ ] **M25-01: CPU Scoped Profiler & Memory Telemetry (`Engine/Core`)** — Implement lightweight RAII `KITE_PROFILE_SCOPE` instrumentation, lock-free/per-thread sample collection into a fixed-frame ring buffer, and allocator/subsystem memory counters.
 - [ ] **M25-02: GPU Pass Timings & RHI Counters (`Engine/RHI`, `Engine/Renderer`)** — Expose per-pass GPU timestamp query resolution across D3D12/Vulkan/GL backends alongside draw-call, triangle, and transient VRAM usage counters.
 - [ ] **M25-03: Editor Profiler Panel & Unified Debug Draw (`Editor/`)** — Build interactive frame-time timeline (16.6 ms / 8.3 ms reference lines), CPU/GPU pass breakdown table, and viewport Debug Draw toggles (Physics colliders via `PhysicsDebug`, bounds, wireframe).
 

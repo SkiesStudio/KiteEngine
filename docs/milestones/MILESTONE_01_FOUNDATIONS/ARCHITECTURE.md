@@ -2,9 +2,9 @@
 
 ## 1. Target and Mandate
 
-Milestone 01 (Phases 1 through 4) establishes the bedrock infrastructure of AxleEngine. Its architectural mandate establishes:
+Milestone 01 (Phases 1 through 4) establishes the bedrock infrastructure of KiteEngine. Its architectural mandate establishes:
 1. **Engine Foundation & Build Matrix** (Phase 1): Modern modular CMake target tree (`Engine/Core`, `Engine/Scene`, `Engine/Renderer`, `Editor`, `Runtime`).
-2. **Application Lifecycle & Layer Stack** (Phase 2): Central `Axle::Application` coordinator, bidirectional `LayerStack`, and `spdlog` diagnostic logging.
+2. **Application Lifecycle & Layer Stack** (Phase 2): Central `Kite::Application` coordinator, bidirectional `LayerStack`, and `spdlog` diagnostic logging.
 3. **Platform Windowing & Event Bus** (Phase 3): Operating system window abstraction via `GLFW` and type-safe `EventDispatcher`.
 4. **Rendering Hardware Spike** (Phase 4): Baseline OpenGL context creation, hardware shader compilation, and buffer abstractions (`VertexArray`, `VertexBuffer`, `IndexBuffer`).
 
@@ -16,7 +16,7 @@ flowchart TD
     end
 
     subgraph CoreApplication ["Engine Core & Lifecycle"]
-        App["Axle::Application Singleton"]
+        App["Kite::Application Singleton"]
         LayerStack["LayerStack: Layers & Overlays"]
         EventBus["EventDispatcher: Type-Safe Event Dispatch"]
         Logger["Logging Core: spdlog Multi-Sink Logger"]
@@ -42,7 +42,7 @@ flowchart TD
 
 ## 2. LayerStack & Application Coordination
 
-AxleEngine structures execution logic across an ordered `LayerStack`:
+KiteEngine structures execution logic across an ordered `LayerStack`:
 - **Normal Layers**: Pushed onto the lower half of the stack (e.g. `GameLogicLayer`, `SceneLayer`). Executed in forward order during updates, and reverse order during event handling.
 - **Overlays**: Pushed onto the upper half of the stack (e.g. `ImGuiLayer`, `ProfilerOverlay`). Always updated and rendered *after* normal layers to ensure debug tools and HUDs draw on top.
 

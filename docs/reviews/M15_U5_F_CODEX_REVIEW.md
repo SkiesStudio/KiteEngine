@@ -63,7 +63,7 @@ Historical Gemini results remain in
 Build command, for each `C = Debug, Release`:
 
 ```text
-cmake --build build --config C --target AxleRenderUnitTests AxleEnvironmentRenderingTests AxleEnvironmentBakeTests AxleRHIResourceViewTests AxleEditor AxleMaterialGraphTests AxleMaterialGraphCompilerTests AxleMaterialGraphOpenGLPolicyTests AxleMaterialGraphSlangTests AxleMaterialGraphRuntimeTests AxleMaterialGraphResourceTests --parallel 8
+cmake --build build --config C --target KiteRenderUnitTests KiteEnvironmentRenderingTests KiteEnvironmentBakeTests KiteRHIResourceViewTests KiteEditor KiteMaterialGraphTests KiteMaterialGraphCompilerTests KiteMaterialGraphOpenGLPolicyTests KiteMaterialGraphSlangTests KiteMaterialGraphRuntimeTests KiteMaterialGraphResourceTests --parallel 8
 ```
 
 The final matrix uses the following commands for both configurations and every
@@ -71,14 +71,14 @@ The final matrix uses the following commands for both configurations and every
 
 | Gate | Command |
 | --- | --- |
-| Focused CPU | `build/Tests/C/AxleRenderUnitTests.exe --m15-hiz-contract`; `--m15-reflection-capture-contract`; `--lighting-services` |
-| Full CPU | `build/Tests/C/AxleRenderUnitTests.exe` |
-| Bake | `build/Tests/C/AxleEnvironmentBakeTests.exe` |
+| Focused CPU | `build/Tests/C/KiteRenderUnitTests.exe --m15-hiz-contract`; `--m15-reflection-capture-contract`; `--lighting-services` |
+| Full CPU | `build/Tests/C/KiteRenderUnitTests.exe` |
+| Bake | `build/Tests/C/KiteEnvironmentBakeTests.exe` |
 | Registered contracts/material graphs | `ctest --test-dir build -C C --output-on-failure -R "M15HiZContract\|M15ReflectionCaptureContract\|M15EnvironmentContract\|MaterialGraph"` |
-| Native RHI | `build/Tests/C/AxleRHIResourceViewTests.exe B storage`; `B targets` |
-| Native rendering | `build/Tests/C/AxleEnvironmentRenderingTests.exe B build/Tests/EnvironmentRendering/Codex-U5F-C-B` |
-| Strict empty Editor startup | `build/Editor/C/AxleEditor.exe --verify-empty-startup --rhi=B --no-fallback` |
-| Strict U4E Editor startup | `build/Editor/C/AxleEditor.exe --verify-startup --project Tests/Fixtures/M15/U4E/U4E.axleproj --rhi=B --no-fallback` |
+| Native RHI | `build/Tests/C/KiteRHIResourceViewTests.exe B storage`; `B targets` |
+| Native rendering | `build/Tests/C/KiteEnvironmentRenderingTests.exe B build/Tests/EnvironmentRendering/Codex-U5F-C-B` |
+| Strict empty Editor startup | `build/Editor/C/KiteEditor.exe --verify-empty-startup --rhi=B --no-fallback` |
+| Strict U4E Editor startup | `build/Editor/C/KiteEditor.exe --verify-startup --project Tests/Fixtures/M15/U4E/U4E.kiteproj --rhi=B --no-fallback` |
 | Architecture | `python scripts/check_architecture.py` |
 | Exchange / whitespace | `python scripts/agent_exchange.py validate`; `git diff --check` |
 

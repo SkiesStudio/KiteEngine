@@ -33,9 +33,9 @@ Source anchors: `Engine/RHI/src/RHIResource.cpp:383-410`,
 
 Fresh reported verification evidence:
 
-- Debug build of `AxleRenderUnitTests`, `AxleRenderGraphTests`,
-  `AxleEnvironmentRenderingTests`, `AxleRenderServiceTests` and
-  `AxleRuntimeRenderTests`: exit 0.
+- Debug build of `KiteRenderUnitTests`, `KiteRenderGraphTests`,
+  `KiteEnvironmentRenderingTests`, `KiteRenderServiceTests` and
+  `KiteRuntimeRenderTests`: exit 0.
 - Debug RenderGraph authority: D3D12 and Vulkan PASS.
 - Debug environment: D3D12 and Vulkan PASS, including 270 TAA frames and the
   injected `CreateDescriptorPool` failure for `TemporalDescriptors`, followed

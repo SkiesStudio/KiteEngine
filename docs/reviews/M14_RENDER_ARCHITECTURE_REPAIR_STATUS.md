@@ -17,8 +17,8 @@ now follows the GI service decision. `RHIViewTargets::Validate` checks
 
 Verified:
 
-- Debug build of `AxleRenderUnitTests` and `AxleEnvironmentRenderingTests`: exit 0.
-- `AxleRenderUnitTests`: exit 0.
+- Debug build of `KiteRenderUnitTests` and `KiteEnvironmentRenderingTests`: exit 0.
+- `KiteRenderUnitTests`: exit 0.
 - D3D12 environment fixture: exit 0.
 
 ### Graph descriptor lifetime â€” commit `a9c2a04`
@@ -32,8 +32,8 @@ was rejected by the D3D12 TAA fixture and removed before commit.
 
 Verified:
 
-- Debug build of `AxleRenderUnitTests` and `AxleEnvironmentRenderingTests`: exit 0.
-- `AxleRenderUnitTests`: exit 0.
+- Debug build of `KiteRenderUnitTests` and `KiteEnvironmentRenderingTests`: exit 0.
+- `KiteRenderUnitTests`: exit 0.
 - D3D12 environment fixture: exit 0.
 
 ### Live adapter lifecycle â€” commit `9626aaf`
@@ -47,8 +47,8 @@ U2 pass relocation.
 
 Verified:
 
-- Debug build of `AxleRenderUnitTests` and `AxleEnvironmentRenderingTests`: exit 0.
-- `AxleRenderUnitTests`: exit 0.
+- Debug build of `KiteRenderUnitTests` and `KiteEnvironmentRenderingTests`: exit 0.
+- `KiteRenderUnitTests`: exit 0.
 - D3D12 environment fixture: exit 0.
 
 ### Runtime evidence â€” current rerun
@@ -60,7 +60,7 @@ PATH including `build/Tests/Debug`, `build/Engine/PluginSDK/Debug`,
 `build/Runtime/Debug` and `build/Editor/Debug`:
 
 ```text
-AxleRuntimeRenderTests.exe dx12
+KiteRuntimeRenderTests.exe dx12
 OPT05 Runtime PASS
 exit=0
 ```
@@ -79,8 +79,8 @@ canonical CPU status boundary without claiming advanced graph field parity.
 
 Verified:
 
-- Debug build of `AxleRenderUnitTests` and `AxleEnvironmentRenderingTests`: exit 0.
-- `AxleRenderUnitTests`: exit 0.
+- Debug build of `KiteRenderUnitTests` and `KiteEnvironmentRenderingTests`: exit 0.
+- `KiteRenderUnitTests`: exit 0.
 - D3D12 environment fixture: exit 0.
 
 ### Live scheduler group dispatch â€” commits `92d149a`, `00ad942` and `115dfb2`
@@ -92,8 +92,8 @@ The renderer invokes `LightingAndShadows`, `OpaqueAndSky`, `ScreenSpace`,
 
 Verified:
 
-- Debug build of `AxleRenderUnitTests` and `AxleEnvironmentRenderingTests`: exit 0.
-- `AxleRenderUnitTests`: exit 0, including named `RecordOne` dispatch coverage.
+- Debug build of `KiteRenderUnitTests` and `KiteEnvironmentRenderingTests`: exit 0.
+- `KiteRenderUnitTests`: exit 0, including named `RecordOne` dispatch coverage.
 - D3D12 environment fixture: exit 0.
 
 ### Complete live pass schedule - commit `7f5deb7`
@@ -220,7 +220,7 @@ the final guard/caller recheck and returned **PASS: no remaining U3 blocker; the
 pending correction gate may close**. It inspected texture compatibility/liveness,
 live custom/built-in finalization, typed graph and shadow callers, temporal slot
 preservation and lifetime/negative fixtures. Codex freshly rebuilt Debug
-`AxleRenderUnitTests` and `AxleMaterialGraphCompilerTests`, then ran the CPU suite
+`KiteRenderUnitTests` and `KiteMaterialGraphCompilerTests`, then ran the CPU suite
 and compiler native D3D12/Vulkan fixtures: all exit 0, both native image maximum
 errors zero. No source/test correction was needed. The reviewer inspected source
 and closeout logs but did not execute these commands. Full source anchors,

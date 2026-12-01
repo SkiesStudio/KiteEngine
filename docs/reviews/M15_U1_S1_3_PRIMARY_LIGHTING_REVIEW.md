@@ -22,24 +22,24 @@ Status: **accepted**. The separate-context review found no P0/P1/P2 findings, an
 
 The existing native shadow fixtures provide the GPU evidence rather than relying only on source-token checks:
 
-- `AxleCascadedShadowRenderingTests` checks receiver darkening, real depth in all four cascades, cutout alpha behavior, flags, resize/failure recovery and camera policy.
-- `AxleLocalShadowRenderingTests` checks spot and point darkening, all six point faces, cube-face seam coverage, cache publication, cutout updates, opt-out and allocation retry.
+- `KiteCascadedShadowRenderingTests` checks receiver darkening, real depth in all four cascades, cutout alpha behavior, flags, resize/failure recovery and camera policy.
+- `KiteLocalShadowRenderingTests` checks spot and point darkening, all six point faces, cube-face seam coverage, cache publication, cutout updates, opt-out and allocation retry.
 
 ## Verification evidence
 
-All commands ran from `D:\WorkSpace\AxleEngine`.
+All commands ran from `D:\WorkSpace\KiteEngine`.
 
 | Gate | Debug | Release | Artifact/readback |
 | --- | --- | --- | --- |
-| `cmake --build build --config <config> --target AxleRenderUnitTests AxleCascadedShadowMapTests AxleCascadedShadowRenderingTests AxleLocalShadowTests AxleLocalShadowRenderingTests --parallel 6` | exit 0 | exit 0 | `build/Tests/<config>/` |
+| `cmake --build build --config <config> --target KiteRenderUnitTests KiteCascadedShadowMapTests KiteCascadedShadowRenderingTests KiteLocalShadowTests KiteLocalShadowRenderingTests --parallel 6` | exit 0 | exit 0 | `build/Tests/<config>/` |
 | `ctest --test-dir build -C <config> -R '^(M15PrimaryLightingReference\|M15BRDFReference\|RenderUnitTests)$' --output-on-failure` | exit 0, 3/3 | exit 0, 3/3 | `build/Testing/Temporary/LastTest.log` |
-| `AxleCascadedShadowMapTests.exe` | exit 0 | exit 0 | CSM splits, ZO coverage, stabilization and invalid-input policy |
-| `AxleLocalShadowTests.exe` | exit 0 | exit 0 | local projection, six faces, culling, indexing and budget |
-| `AxleCascadedShadowRenderingTests.exe dx12` | exit 0, PASS | exit 0, PASS | `build/agent-runs/m15-s13/<config>-dx12-csm.log`; 54 darkened pixels, all cascades depth-written |
-| `AxleCascadedShadowRenderingTests.exe vulkan` | exit 0, PASS | exit 0, PASS | `build/agent-runs/m15-s13/<config>-vulkan-csm.log`; 54 darkened pixels, all cascades depth-written |
-| `AxleLocalShadowRenderingTests.exe dx12` | exit 0, PASS | exit 0, PASS | `build/agent-runs/m15-s13/<config>-dx12-local.log`; spot 196 and point 179 darkened pixels; six faces 484 depth pixels each |
-| `AxleLocalShadowRenderingTests.exe vulkan` | exit 0, PASS | exit 0, PASS | `build/agent-runs/m15-s13/<config>-vulkan-local.log`; spot 196 and point 179 darkened pixels; six faces 484 depth pixels each |
-| `cmake --build build --config <config> --target AxleEditor --parallel 6` | exit 0 | exit 0 | `build/Editor/<config>/AxleEditor.exe` |
+| `KiteCascadedShadowMapTests.exe` | exit 0 | exit 0 | CSM splits, ZO coverage, stabilization and invalid-input policy |
+| `KiteLocalShadowTests.exe` | exit 0 | exit 0 | local projection, six faces, culling, indexing and budget |
+| `KiteCascadedShadowRenderingTests.exe dx12` | exit 0, PASS | exit 0, PASS | `build/agent-runs/m15-s13/<config>-dx12-csm.log`; 54 darkened pixels, all cascades depth-written |
+| `KiteCascadedShadowRenderingTests.exe vulkan` | exit 0, PASS | exit 0, PASS | `build/agent-runs/m15-s13/<config>-vulkan-csm.log`; 54 darkened pixels, all cascades depth-written |
+| `KiteLocalShadowRenderingTests.exe dx12` | exit 0, PASS | exit 0, PASS | `build/agent-runs/m15-s13/<config>-dx12-local.log`; spot 196 and point 179 darkened pixels; six faces 484 depth pixels each |
+| `KiteLocalShadowRenderingTests.exe vulkan` | exit 0, PASS | exit 0, PASS | `build/agent-runs/m15-s13/<config>-vulkan-local.log`; spot 196 and point 179 darkened pixels; six faces 484 depth pixels each |
+| `cmake --build build --config <config> --target KiteEditor --parallel 6` | exit 0 | exit 0 | `build/Editor/<config>/KiteEditor.exe` |
 | `git diff --check` | exit 0 | same source | clean diff |
 
 User-supplied Editor evidence closes the visual gate:

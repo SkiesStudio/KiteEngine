@@ -4,7 +4,7 @@
 > **Document Type:** Technical RFC & Architecture Proposal  
 > **Target Milestones:** Milestone 15 (Fidelity closure), Milestone 16 (Ray Tracing Backend), Milestone 21 (Virtual Geometry & Nanite VisBuffer), Milestone 22+ (Simulation & Rollout)
 >
-> **Audience:** AxleEngine Architects & Agent Review (Codex / Gemini)  
+> **Audience:** KiteEngine Architects & Agent Review (Codex / Gemini)  
 > **Baseline Commit:** Post-M15 U3 batch 4 / Roadmap shift (`fad0df92`)  
 > **Independent review:** [Historical hybrid rendering RFC review](../reviews/M16_M17_HYBRID_RENDERING_RFC_REVIEW.md). The proposal is conditionally feasible; the readiness table is not an implementation acceptance gate.
 
@@ -12,7 +12,7 @@
 
 ## 1. Executive Summary & Objective
 
-This RFC outlines the architectural blueprint, feasibility audit, and required modifications to transition AxleEngine from its current traditional forward raster pipeline into a **Next-Gen Hybrid Rendering Pipeline** combining three state-of-the-art paradigms:
+This RFC outlines the architectural blueprint, feasibility audit, and required modifications to transition KiteEngine from its current traditional forward raster pipeline into a **Next-Gen Hybrid Rendering Pipeline** combining three state-of-the-art paradigms:
 
 1. **Virtual Geometry via Visibility Buffer (Nanite-Style Micro-Polygon Rasterization):** Solves geometry scaling, eliminate quad-overdraw waste, and decouple geometry complexity from material shading.
 2. **Clustered Forward+ Lighting:** Solves light count scalability (hundreds/thousands of analytical lights) while natively preserving single-pass forward transparency (water, glass, VFX particles) without G-Buffer reconstruction hacks.
@@ -58,9 +58,9 @@ flowchart TD
 
 ## 3. Current Engine Readiness Audit
 
-AxleEngine’s foundation is uniquely well-suited for this pipeline because recent architectural milestones (M11–M15) made future-proof choices:
+KiteEngine’s foundation is uniquely well-suited for this pipeline because recent architectural milestones (M11–M15) made future-proof choices:
 
-| Subsystem | Current State in AxleEngine | Readiness for Hybrid Pipeline |
+| Subsystem | Current State in KiteEngine | Readiness for Hybrid Pipeline |
 | :--- | :--- | :--- |
 | **Low-Level RHI** | NVIDIA NRI (DirectX 12 & Vulkan 1.3 Native) | **100% Ready:** NRI exposes `NRIRayTracing.h` (BLAS/TLAS), `NRIMeshShader.h`, and `NRIStreamer.h`. |
 | **Shader Tooling** | Slang Compiler & DXC | **100% Ready:** Supports Mesh Shaders, Compute Shaders, and Ray Tracing stages (`RayGen`, `ClosestHit`, `Miss`) under unified syntax. |

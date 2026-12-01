@@ -82,22 +82,22 @@ mixed legacy/explicit input.
 
 ## Verification
 
-Debug/Release builds of `AxleRenderUnitTests` and
-`AxleEnvironmentRenderingTests` passed. Focused and full CPU suites plus
+Debug/Release builds of `KiteRenderUnitTests` and
+`KiteEnvironmentRenderingTests` passed. Focused and full CPU suites plus
 focused CTest passed with exit 0 in both configurations:
 
 ```powershell
-build/Tests/<Config>/AxleRenderUnitTests.exe --m15-occlusion-contract
-build/Tests/<Config>/AxleRenderUnitTests.exe
+build/Tests/<Config>/KiteRenderUnitTests.exe --m15-occlusion-contract
+build/Tests/<Config>/KiteRenderUnitTests.exe
 ctest --test-dir build -C <Config> -R '^M15OcclusionContract$' --output-on-failure
 ```
 
 The additional Debug compiler/resource/runtime policy checks passed with exit 0:
 
 ```powershell
-build/Tests/Debug/AxleMaterialGraphCompilerTests.exe policy D:/WorkSpace/AxleEngine/Tests/Fixtures/MaterialGraph/M_RustMetal.axleasset D:/WorkSpace/AxleEngine/build/Tests/EnvironmentRendering/Codex-U4AB-GraphCompiler
-build/Tests/Debug/AxleMaterialGraphResourceTests.exe policy D:/WorkSpace/AxleEngine/Tests/Fixtures/MaterialGraph/M_RustMetal.axleasset D:/WorkSpace/AxleEngine/build/Tests/EnvironmentRendering/Codex-U4AB-GraphResource
-build/Tests/Debug/AxleMaterialGraphRuntimeTests.exe policy D:/WorkSpace/AxleEngine/Tests/Fixtures/MaterialGraph/M_RustMetal.axleasset D:/WorkSpace/AxleEngine/build/Tests/EnvironmentRendering/Codex-U4AB-GraphRuntime
+build/Tests/Debug/KiteMaterialGraphCompilerTests.exe policy D:/WorkSpace/KiteEngine/Tests/Fixtures/MaterialGraph/M_RustMetal.kiteasset D:/WorkSpace/KiteEngine/build/Tests/EnvironmentRendering/Codex-U4AB-GraphCompiler
+build/Tests/Debug/KiteMaterialGraphResourceTests.exe policy D:/WorkSpace/KiteEngine/Tests/Fixtures/MaterialGraph/M_RustMetal.kiteasset D:/WorkSpace/KiteEngine/build/Tests/EnvironmentRendering/Codex-U4AB-GraphResource
+build/Tests/Debug/KiteMaterialGraphRuntimeTests.exe policy D:/WorkSpace/KiteEngine/Tests/Fixtures/MaterialGraph/M_RustMetal.kiteasset D:/WorkSpace/KiteEngine/build/Tests/EnvironmentRendering/Codex-U4AB-GraphRuntime
 ```
 
 All four native final gates (D3D12/Vulkan, Debug/Release) **passed, exit 0**, with
@@ -107,7 +107,7 @@ adjacent
 files. Each invocation uses:
 
 ```powershell
-build/Tests/<Config>/AxleEnvironmentRenderingTests.exe <backend> build/Tests/EnvironmentRendering/Codex-U4AB-Final-<Config>-<backend>
+build/Tests/<Config>/KiteEnvironmentRenderingTests.exe <backend> build/Tests/EnvironmentRendering/Codex-U4AB-Final-<Config>-<backend>
 ```
 
 `M15_U4AB_forward.txt` in each native artifact directory records 64 draws: the
@@ -131,8 +131,8 @@ The separate-context correction reviewer found no remaining blocking issue.
 and `git diff --check HEAD` passed. Both Editor rebuilds passed with exit 0:
 
 ```powershell
-cmake --build build --config Debug --target AxleEditor --parallel 8
-cmake --build build --config Release --target AxleEditor --parallel 8
+cmake --build build --config Debug --target KiteEditor --parallel 8
+cmake --build build --config Release --target KiteEditor --parallel 8
 ```
 
 Logs are `Codex-U4AB-Editor-{Debug,Release}-Build.log` in the same artifact

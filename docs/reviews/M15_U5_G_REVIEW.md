@@ -12,7 +12,7 @@
 ## 1. Architecture & Design Summary
 
 1. **Validated Reproducible LTC Tables & Shared CPU/GPU Evaluators (`M15-U5-40`):**
-   - Added [`AreaLightLTCContract`](Engine/Renderer/include/Axle/RenderContracts.hpp) ([`RenderContracts.cpp`](Engine/Renderer/src/RenderContracts.cpp)) and matching HLSL routines in [`PBRCommon.hlsli`](Engine/Resources/Shaders/PBRCommon.hlsli).
+   - Added [`AreaLightLTCContract`](Engine/Renderer/include/Kite/RenderContracts.hpp) ([`RenderContracts.cpp`](Engine/Renderer/src/RenderContracts.cpp)) and matching HLSL routines in [`PBRCommon.hlsli`](Engine/Resources/Shaders/PBRCommon.hlsli).
    - Evaluates a validated 8x8 `(roughness, sqrt(1 - NdotV))` grid (`EvaluateLTC1GridPoint`, `EvaluateLTC2GridPoint`) with bilinear interpolation (`SampleLTC1`, `SampleLTC2`): `LTC1` stores the projective inverse transform `M^-1 = (m00, m02, m20, m22)` matching GGX reflection-lobe half-widths and peak zenith tilt (converging identically to `diag(1, 1)` at `roughness = 1.0`), and `LTC2` stores the split-sum GGX directional albedo (`ggxNorm`, `fresnelTerm`, `sphereFormFactor`).
    - Placing the table evaluators in [`PBRCommon.hlsli`](Engine/Resources/Shaders/PBRCommon.hlsli) adds zero new texture/descriptor slots in `space2`/`space4`, preserving existing `MaterialGraphRuntime`/`MaterialGraphResources` descriptor layouts.
 
@@ -24,10 +24,10 @@
    - Both [`ForwardPBR.hlsl`](Engine/Resources/Shaders/ForwardPBR.hlsl) (`ApplyClearcoat` + subsurface preserved) and [`MaterialSurface.hlsl`](Engine/Resources/Shaders/MaterialSurface.hlsl) invoke `EvaluateLTCAreaLightTerms`.
 
 3. **Area-Light Policy, Data Flow, Serialization & Inspector (`M15-U5-43..44.4`):**
-   - Added `AreaLightShape` (`Rectangle = 0`, `Disk = 1`) and `AreaLightShadowPolicy::UnshadowedAnalyticLTC` in [`LocalShadowSettings.hpp`](Engine/Renderer/include/Axle/LocalShadowSettings.hpp).
-   - Propagated through [`RectLightComponent`](Engine/Scene/include/Axle/Components.hpp), [`RenderRectLight`](Engine/Renderer/include/Axle/RenderWorld.hpp), [`LightingRectFrame`](Engine/Renderer/include/Axle/LightingService.hpp), [`LightingService.cpp`](Engine/Renderer/src/LightingService.cpp), [`SceneExtraction.cpp`](Engine/Scene/src/SceneExtraction.cpp), [`RHISceneRenderer.cpp`](Engine/Scene/src/RHISceneRenderer.cpp) (`ComputeLightingStamp`), [`RHISceneRendererPasses.cpp`](Engine/Scene/src/RHISceneRendererPasses.cpp), and [`RHILight.hpp`](Engine/RHI/include/Axle/RHI/RHILight.hpp) / [`RHILight.cpp`](Engine/RHI/src/RHILight.cpp) (`Shape = Disk` encoded in negative `DirectionAndHeight.w`, keeping `sizeof(RHIGPURectLight) == 64` and `sizeof(RHIMultiLightBufferData) == 2304`).
-   - Added `Shape` YAML persistence (`Shape: Rectangle` / `Disk`, omitted fields default to `Rectangle`) in [`SceneSerializer.cpp`](Engine/Scene/src/SceneSerializer.cpp) and complete `[RectLight]` assembly round-trips in [`AssemblySerializer.hpp`](Engine/Scene/include/Axle/AssemblySerializer.hpp) / [`AssemblySerializer.cpp`](Engine/Scene/src/AssemblySerializer.cpp).
-   - Added `Area Light (LTC)` Inspector controls (`Enabled`, `Shape` combo, `Light Color`, `Intensity`, `Width`, `Height`, `Range`, `Two-Sided`, read-only shadow policy label) in [`EntityInspector.cpp`](Engine/UI/src/EntityInspector.cpp), light creation entries in [`SceneHierarchyPanel.cpp`](Engine/UI/src/SceneHierarchyPanel.cpp), and icon support in [`UIVectorIcons.hpp`](Engine/UI/include/Axle/UIVectorIcons.hpp).
+   - Added `AreaLightShape` (`Rectangle = 0`, `Disk = 1`) and `AreaLightShadowPolicy::UnshadowedAnalyticLTC` in [`LocalShadowSettings.hpp`](Engine/Renderer/include/Kite/LocalShadowSettings.hpp).
+   - Propagated through [`RectLightComponent`](Engine/Scene/include/Kite/Components.hpp), [`RenderRectLight`](Engine/Renderer/include/Kite/RenderWorld.hpp), [`LightingRectFrame`](Engine/Renderer/include/Kite/LightingService.hpp), [`LightingService.cpp`](Engine/Renderer/src/LightingService.cpp), [`SceneExtraction.cpp`](Engine/Scene/src/SceneExtraction.cpp), [`RHISceneRenderer.cpp`](Engine/Scene/src/RHISceneRenderer.cpp) (`ComputeLightingStamp`), [`RHISceneRendererPasses.cpp`](Engine/Scene/src/RHISceneRendererPasses.cpp), and [`RHILight.hpp`](Engine/RHI/include/Kite/RHI/RHILight.hpp) / [`RHILight.cpp`](Engine/RHI/src/RHILight.cpp) (`Shape = Disk` encoded in negative `DirectionAndHeight.w`, keeping `sizeof(RHIGPURectLight) == 64` and `sizeof(RHIMultiLightBufferData) == 2304`).
+   - Added `Shape` YAML persistence (`Shape: Rectangle` / `Disk`, omitted fields default to `Rectangle`) in [`SceneSerializer.cpp`](Engine/Scene/src/SceneSerializer.cpp) and complete `[RectLight]` assembly round-trips in [`AssemblySerializer.hpp`](Engine/Scene/include/Kite/AssemblySerializer.hpp) / [`AssemblySerializer.cpp`](Engine/Scene/src/AssemblySerializer.cpp).
+   - Added `Area Light (LTC)` Inspector controls (`Enabled`, `Shape` combo, `Light Color`, `Intensity`, `Width`, `Height`, `Range`, `Two-Sided`, read-only shadow policy label) in [`EntityInspector.cpp`](Engine/UI/src/EntityInspector.cpp), light creation entries in [`SceneHierarchyPanel.cpp`](Engine/UI/src/SceneHierarchyPanel.cpp), and icon support in [`UIVectorIcons.hpp`](Engine/UI/include/Kite/UIVectorIcons.hpp).
    - No GTAO/Occlusion shaders (`GTAO.hlsl`, `GTAODenoise.hlsl`, `Occlusion.hlsli`) were modified.
 
 ---
@@ -46,8 +46,8 @@
 | `M15-U5-43` | `AreaLightShadowPolicy::UnshadowedAnalyticLTC`, `LightingService.cpp`, `EntityInspector.cpp` | Automated PASS (0 local atlas tiles claimed); interactive Inspector check deferred | **Automated PASS; EDITOR VISUAL: NOT RUN (deferred)** |
 | `M15-U5-44.1` | `LocalShadowSettings.hpp`, `Components.hpp` | `RectLightComponent` defaults, constructors, `RuntimeComponentCodec` | Automated PASS |
 | `M15-U5-44.2` | `SceneExtraction.cpp`, `RenderWorld.hpp`, `LightingService.cpp`, `RHISceneRenderer.cpp`, `RHISceneRendererPasses.cpp`, `RHILight.cpp` | `Test_RenderWorldExtractionUnit.cpp`, `Test_LightingServicesUnit.cpp`, 64B/2304B layout static asserts | Automated PASS |
-| `M15-U5-44.3` | `SceneSerializer.cpp`, `AssemblySerializer.hpp`/`.cpp` | Scene YAML (`Shape: Disk` + legacy default `Rectangle`) and `.axle` `[RectLight]` round-trips | Automated PASS |
-| `M15-U5-44.4` | `EntityInspector.cpp`, `SceneHierarchyPanel.cpp`, `UIVectorIcons.hpp` | Strict empty + U4E `AxleEditor.exe` startup PASS (DX12 & Vulkan, Debug & Release); interactive UI check deferred | **Automated PASS; EDITOR VISUAL: NOT RUN (deferred)** |
+| `M15-U5-44.3` | `SceneSerializer.cpp`, `AssemblySerializer.hpp`/`.cpp` | Scene YAML (`Shape: Disk` + legacy default `Rectangle`) and `.kite` `[RectLight]` round-trips | Automated PASS |
+| `M15-U5-44.4` | `EntityInspector.cpp`, `SceneHierarchyPanel.cpp`, `UIVectorIcons.hpp` | Strict empty + U4E `KiteEditor.exe` startup PASS (DX12 & Vulkan, Debug & Release); interactive UI check deferred | **Automated PASS; EDITOR VISUAL: NOT RUN (deferred)** |
 | `M15-U5-45.1` | `Test_M15_ReflectionCaptureContractUnit.cpp`, `RunM15AreaLightLTCTests` | CPU roughness/Fresnel + DX12/Vulkan peak `1.80074 -> 0.813867 -> 0.0759985`, wing `0.000547 -> 0.00695 -> 0.02808`; visual capture deferred | **Automated PASS; EDITOR VISUAL: NOT RUN (deferred)** |
 | `M15-U5-45.2` | `Test_M15_ReflectionCaptureContractUnit.cpp`, `RunM15AreaLightLTCTests` | CPU tilt (`0 deg: 0.199934 -> 45 deg: 0.171469`) and DX12/Vulkan grazing tilt reduction | Automated PASS |
 | `M15-U5-45.3` | `EvaluateAreaLightNumericalReferenceCPU` (`RenderContracts.cpp`) | 32x32 quadrature vs LTC agreement (`0.199934` vs `0.200018`; `< 0.015` across facing, tilted, and straddling) | Automated PASS |
@@ -57,15 +57,15 @@
 ## 3. Verification Matrix & Evidence
 
 - **Builds (`Debug` & `Release`, exit `0`):**
-  `cmake --build build --config <Config> --target AxleRenderUnitTests AxleEnvironmentRenderingTests AxleEnvironmentBakeTests AxleRHIResourceViewTests AxleEditor AxleMaterialGraphTests AxleMaterialGraphCompilerTests AxleMaterialGraphOpenGLPolicyTests AxleMaterialGraphSlangTests AxleMaterialGraphRuntimeTests AxleMaterialGraphResourceTests --parallel 8`
+  `cmake --build build --config <Config> --target KiteRenderUnitTests KiteEnvironmentRenderingTests KiteEnvironmentBakeTests KiteRHIResourceViewTests KiteEditor KiteMaterialGraphTests KiteMaterialGraphCompilerTests KiteMaterialGraphOpenGLPolicyTests KiteMaterialGraphSlangTests KiteMaterialGraphRuntimeTests KiteMaterialGraphResourceTests --parallel 8`
 - **32-Command Verification Matrix (`32/32` exit `0`, summary at `build/Gemini-U5G-results.json`, individual logs `build/Gemini-U5G-*.log`):**
-  - CPU suites (`Debug` & `Release`): `--m15-hiz-contract`, `--m15-reflection-capture-contract`, `--lighting-services`, full `AxleRenderUnitTests.exe`, `AxleEnvironmentBakeTests.exe`.
+  - CPU suites (`Debug` & `Release`): `--m15-hiz-contract`, `--m15-reflection-capture-contract`, `--lighting-services`, full `KiteRenderUnitTests.exe`, `KiteEnvironmentBakeTests.exe`.
   - CTest (`Debug` & `Release`): `ctest --test-dir build -C <Config> --output-on-failure -R "M15HiZContract|M15ReflectionCaptureContract|M15EnvironmentContract|MaterialGraph"` (`9/9` PASS each).
-  - Native RHI (`Debug` & `Release`, `dx12` & `vulkan`): `AxleRHIResourceViewTests.exe` `storage` & `targets` PASS.
-  - Native Rendering (`Debug` & `Release`, `dx12` & `vulkan`): `AxleEnvironmentRenderingTests.exe` (`build/Tests/EnvironmentRendering/Gemini-U5G-<Config>-<Backend>`) PASS with `0` asserted RHI validation errors.
-  - Strict Editor Startup (`Debug` & `Release`, `dx12` & `vulkan`): `AxleEditor.exe --verify-empty-startup --rhi=<B> --no-fallback` and `--verify-startup --project Tests/Fixtures/M15/U4E/U4E.axleproj --rhi=<B> --no-fallback` PASS.
+  - Native RHI (`Debug` & `Release`, `dx12` & `vulkan`): `KiteRHIResourceViewTests.exe` `storage` & `targets` PASS.
+  - Native Rendering (`Debug` & `Release`, `dx12` & `vulkan`): `KiteEnvironmentRenderingTests.exe` (`build/Tests/EnvironmentRendering/Gemini-U5G-<Config>-<Backend>`) PASS with `0` asserted RHI validation errors.
+  - Strict Editor Startup (`Debug` & `Release`, `dx12` & `vulkan`): `KiteEditor.exe --verify-empty-startup --rhi=<B> --no-fallback` and `--verify-startup --project Tests/Fixtures/M15/U4E/U4E.kiteproj --rhi=<B> --no-fallback` PASS.
 - **Repository Hygiene:**
-  - `python scripts/check_architecture.py`: `Files scanned: 613; CMake files: 25; AXLE_ARCH_CHECK PASS` (exit `0`).
+  - `python scripts/check_architecture.py`: `Files scanned: 613; CMake files: 25; KITE_ARCH_CHECK PASS` (exit `0`).
   - `git diff --check`: exit `0`.
   - `python scripts/agent_exchange.py validate`: PASS after exchange update.
 

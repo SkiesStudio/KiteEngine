@@ -144,7 +144,7 @@ sequenceDiagram
 
 The unified driver resolves legacy defect `ECSJ-05`. Editor single-step executes exactly one fixed tick (60Hz) followed by presentation, identical to standalone Runtime behavior.
 
-Sources: [Engine/Scene/include/Axle/Simulation/SimulationDriver.hpp](../../Engine/Scene/include/Axle/Simulation/SimulationDriver.hpp), [Engine/Scene/include/Axle/Simulation/SimulationClock.hpp](../../Engine/Scene/include/Axle/Simulation/SimulationClock.hpp), [Engine/Scene/include/Axle/Simulation/SimulationInputAdapter.hpp](../../Engine/Scene/include/Axle/Simulation/SimulationInputAdapter.hpp).
+Sources: [Engine/Scene/include/Kite/Simulation/SimulationDriver.hpp](../../Engine/Scene/include/Kite/Simulation/SimulationDriver.hpp), [Engine/Scene/include/Kite/Simulation/SimulationClock.hpp](../../Engine/Scene/include/Kite/Simulation/SimulationClock.hpp), [Engine/Scene/include/Kite/Simulation/SimulationInputAdapter.hpp](../../Engine/Scene/include/Kite/Simulation/SimulationInputAdapter.hpp).
 
 ## 5. Discrete simulation phases
 
@@ -222,14 +222,14 @@ sequenceDiagram
         Reload->>Reload: copy source DLL to timestamped path
         Reload->>DLL: LoadLibrary and sync contexts
         Reload->>DLL: Validate GetScriptABIVersion() == 2
-        Reload->>DLL: Axle_InitializeScripts callback
+        Reload->>DLL: Kite_InitializeScripts callback
         DLL-->>Reload: script metadata registrations
         Reload->>Scene: OnPostScriptReload
         Reload->>Reload: cleanup obsolete shadow copies
     end
 ```
 
-Script compilation runs asynchronously on a worker thread. Shadow copying avoids Windows DLL file locks (`LNK1104`). The runtime validates `AXLE_SCRIPT_ABI_VERSION = 2` before registering script types.
+Script compilation runs asynchronously on a worker thread. Shadow copying avoids Windows DLL file locks (`LNK1104`). The runtime validates `KITE_SCRIPT_ABI_VERSION = 2` before registering script types.
 
 Sources: [Engine/Scene/src/ScriptCompiler.cpp](../../Engine/Scene/src/ScriptCompiler.cpp), [Engine/Scene/src/ScriptHotReloadManager.cpp](../../Engine/Scene/src/ScriptHotReloadManager.cpp), [Editor/src/Scripts/ScriptsModule.cpp](../../Editor/src/Scripts/ScriptsModule.cpp), [Editor/src/EditorLayer.cpp](../../Editor/src/EditorLayer.cpp).
 
@@ -244,7 +244,7 @@ sequenceDiagram
     alt UUID or path already registered
         AM-->>Consumer: cached CPU AssetDocument / descriptor
     else load from disk / package
-        AM->>FS: read .axleasset / raw media
+        AM->>FS: read .kiteasset / raw media
         Note over AM,FS: read embedded native UUID or assign root-relative path
         AM->>AM: register UUID and path
         AM-->>Consumer: CPU AssetDocument
@@ -259,7 +259,7 @@ flowchart LR
     Cooker --> Bake[Optional mesh bake]
     Bake --> Writer[PackageWriter]
     Cooker --> Writer
-    Writer --> Pak[Data.axlepak header + chunks + TOC]
+    Writer --> Pak[Data.kitepak header + chunks + TOC]
     Cooker --> Files[Copy runtime / scripts / project files as configured]
 ```
 

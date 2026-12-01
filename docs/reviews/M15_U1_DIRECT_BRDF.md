@@ -20,8 +20,8 @@ Result: **PASS**.
   - Physical directional illuminance > 100 lx passes through unchanged.
   - `ForwardPBR.hlsl` declares `DIRECT_LUX_TO_RADIANCE` and `LOCAL_INTENSITY_SCALE`, and does not bypass them with literal factors.
 - Verification:
-  - `cmake --build build --config Debug --target AxleRenderUnitTests`: exit 0.
-  - `cmake --build build --config Release --target AxleRenderUnitTests`: exit 0.
+  - `cmake --build build --config Debug --target KiteRenderUnitTests`: exit 0.
+  - `cmake --build build --config Release --target KiteRenderUnitTests`: exit 0.
   - `ctest --test-dir build -C Debug -R '^RenderUnitTests$' --output-on-failure`: exit 0 (1/1 passed).
   - `ctest --test-dir build -C Release -R '^RenderUnitTests$' --output-on-failure`: exit 0 (1/1 passed).
 - Source commit: `ab776a4`.
@@ -45,8 +45,8 @@ Result: **PASS**.
   - Roughness convolution is monotonic across $[0.0, 1.0]$ and bounded by $1.0$.
   - Canonical shader token check for `SUN_DEFAULT_ANGULAR_RADIUS`, `SUN_MAX_ANGULAR_RADIUS`, clamping, fallback, and convolution.
 - Verification:
-  - `cmake --build build --config Debug --target AxleRenderUnitTests`: exit 0.
-  - `cmake --build build --config Release --target AxleRenderUnitTests`: exit 0.
+  - `cmake --build build --config Debug --target KiteRenderUnitTests`: exit 0.
+  - `cmake --build build --config Release --target KiteRenderUnitTests`: exit 0.
   - `ctest --test-dir build -C Debug -R '^RenderUnitTests$' --output-on-failure`: exit 0 (1/1 passed).
   - `ctest --test-dir build -C Release -R '^RenderUnitTests$' --output-on-failure`: exit 0 (1/1 passed).
 - Source commit: `7ff495a`.
@@ -68,8 +68,8 @@ Result: **PASS**.
   - Direct energy partition: $k_D = (1 - k_S)(1 - \text{metallic})$; pure metals have $k_D = 0$ strictly; pure dielectrics conserve $k_D + k_S = 1.0$; total partition never exceeds 1.0.
   - Canonical shader token check across all direct light paths (Sun, Point, Spot).
 - Verification:
-  - `cmake --build build --config Debug --target AxleRenderUnitTests`: exit 0.
-  - `cmake --build build --config Release --target AxleRenderUnitTests`: exit 0.
+  - `cmake --build build --config Debug --target KiteRenderUnitTests`: exit 0.
+  - `cmake --build build --config Release --target KiteRenderUnitTests`: exit 0.
   - `ctest --test-dir build -C Debug -R '^RenderUnitTests$' --output-on-failure`: exit 0 (1/1 passed).
   - `ctest --test-dir build -C Release -R '^RenderUnitTests$' --output-on-failure`: exit 0 (1/1 passed).
 - Source commit: `35905c6`.
@@ -87,15 +87,15 @@ Result: **PARTIAL / NOT RUN for Editor visual gate; automated test PASS**.
   - Auto-exposure contract: `PostProcessService` adapts exposure dynamically to direct scene luminance, clamping strictly to $[\text{AutoExposureMin}, \text{AutoExposureMax}] = [0.1, 10.0]$.
   - `ToneMapping.hlsl` verifies positive exposure fallback `(u_Params.x > 0.0) ? u_Params.x : 1.0` and pre-tonemapping radiance scaling `hdrColor * exposure`.
 - Verification:
-  - `cmake --build build --config Debug --target AxleRenderUnitTests`: exit 0.
-  - `cmake --build build --config Release --target AxleRenderUnitTests`: exit 0.
+  - `cmake --build build --config Debug --target KiteRenderUnitTests`: exit 0.
+  - `cmake --build build --config Release --target KiteRenderUnitTests`: exit 0.
   - `ctest --test-dir build -C Debug -R '^RenderUnitTests$' --output-on-failure`: exit 0 (1/1 passed).
   - `ctest --test-dir build -C Release -R '^RenderUnitTests$' --output-on-failure`: exit 0 (1/1 passed).
-  - `cmake --build build --config Debug --target AxleEditor`: exit 0.
-  - `cmake --build build --config Release --target AxleEditor`: exit 0.
+  - `cmake --build build --config Debug --target KiteEditor`: exit 0.
+  - `cmake --build build --config Release --target KiteEditor`: exit 0.
   - `git diff --check`: exit 0.
 - Source commit: `6615896`.
 
-Editor visual gate remains open: build and launch AxleEditor, open test fixture, sweep exposure, and verify smooth highlight/shadow scaling without black pixels or clamping artifacts.
+Editor visual gate remains open: build and launch KiteEditor, open test fixture, sweep exposure, and verify smooth highlight/shadow scaling without black pixels or clamping artifacts.
 
 Next sequential SubUnit: `S1.2 — GGX visibility and F0 reference (M15-U1-02.1)`.

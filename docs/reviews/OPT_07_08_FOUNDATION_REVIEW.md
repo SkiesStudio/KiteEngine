@@ -27,12 +27,12 @@ tests were not proof that the selected DLL graph could build or run.
 
 | ID | Foundation finding | Final status |
 | --- | --- | --- |
-| F1 / P1 | Terrain manifest lacked the canonical schema/kind/source roots and used unsupported dependency syntax. Real resolution rejected `axle.terrain`. | **FIXED**: canonical schema and explicit plugin/module dependencies; real Terrain-to-Spline resolution/build/load pass. |
-| F2 / P1 | Spline/Terrain CMake built static Engine-dependent libraries, not selected SDK modules. Actual Spline configure failed because Axle::Core was unavailable in the standalone SDK. | **FIXED**: explicit selected SDK branches produce matching native modules; development prototype libraries are excluded from normal builds and are not the DLL graph. |
+| F1 / P1 | Terrain manifest lacked the canonical schema/kind/source roots and used unsupported dependency syntax. Real resolution rejected `kite.terrain`. | **FIXED**: canonical schema and explicit plugin/module dependencies; real Terrain-to-Spline resolution/build/load pass. |
+| F2 / P1 | Spline/Terrain CMake built static Engine-dependent libraries, not selected SDK modules. Actual Spline configure failed because Kite::Core was unavailable in the standalone SDK. | **FIXED**: explicit selected SDK branches produce matching native modules; development prototype libraries are excluded from normal builds and are not the DLL graph. |
 | F3 / P1 | Native Spline/Terrain callbacks attempted to cast diagnostic service addresses to PhysicsScene and used private Engine/vendor objects across the SDK boundary. | **FIXED**: DLL-owned standard C++ authored data, bounded codecs/deep copies, supported lifecycle/debug operations and narrow Runtime exports for Inspectors. No private Engine/Jolt/ImGui state enters these DLLs. |
 | F4 / P2 | Runtime still included, serialized and rebuilt Spline/Terrain directly and linked their libraries unconditionally. | **FIXED**: removed those product bindings; architecture rules now reject direct domain imports/links from Editor/Runtime. Required extension readiness and actual runtime-start result are checked. |
 | F5 / P2 | Vehicle sample used raw type headers/Payload text rather than canonical extension envelopes; text-search tests did not detect that the real codec could not consume it. | **FIXED**: schema/required/reference/hex payload envelopes; real sample deserialize/readiness/copy and codec parsing tests pass. |
-| F6 / P2 | Runtime staged the Editor AxleScripts DLL with UI linkage; a source preprocessor guard alone did not isolate shipping scripts. | **FIXED**: distinct AxleRuntimeScripts target, AXLE_SHIPPING, empty generated baseline, SceneData/Platform links only; actual DLL ABI/build identity/count are tested. |
+| F6 / P2 | Runtime staged the Editor KiteScripts DLL with UI linkage; a source preprocessor guard alone did not isolate shipping scripts. | **FIXED**: distinct KiteRuntimeScripts target, KITE_SHIPPING, empty generated baseline, SceneData/Platform links only; actual DLL ABI/build identity/count are tested. |
 | F7 / P2 | A selected-plugin project with an empty scene could start without selected modules and report success. | **FIXED**: early explicit rejection until selected static composition is delivered; empty selection remains supported. |
 | F8 / P2 | Actual Runtime smoke lost Vietnamese characters in narrow Windows CLI arguments. | **FIXED**: wide entry point, stable UTF-8 argv storage, PathFromUtf8 project parsing and UTF-8 path logs/titles; native Unicode project tests pass. |
 
@@ -68,7 +68,7 @@ Generated logs are in **`build/review-opt0708/`**. These are actual Codex runs,
 separate from Gemini's initial reported results.
 
 - Before repair: real Vehicle SDK build passed; Spline standalone configure failed;
-  Terrain selection failed discovery. `candidate-axle.{vehicle,spline,terrain}.log`
+  Terrain selection failed discovery. `candidate-kite.{vehicle,spline,terrain}.log`
   and their emitted build-log paths retain that evidence.
 - Debug and Release: build actual foundation, existing domain regressions, script
   boundary/lifecycle, Editor, Runtime and restart helper targets: **exit 0**.
@@ -106,10 +106,10 @@ ctest --test-dir build -C Debug -R '^(OptionalPluginFoundationTests|VehiclePlugi
 The explicit native smoke is reproducible with:
 
 ```powershell
-build/Tests/Debug/AxleOptionalPluginFoundationTests.exe "C:/Program Files/CMake/bin/cmake.exe" D:/WorkSpace/AxleEngine/Plugins
+build/Tests/Debug/KiteOptionalPluginFoundationTests.exe "C:/Program Files/CMake/bin/cmake.exe" D:/WorkSpace/KiteEngine/Plugins
 # Use its emitted Project and Fingerprint in the acknowledged native startup test:
-build/Tests/Debug/AxlePluginRestartTests.exe --product build/Editor/Debug/AxleEditor.exe <project> <fingerprint> dx12
-build/Tests/Debug/AxlePluginRestartTests.exe --product build/Editor/Debug/AxleEditor.exe <project> <fingerprint> vulkan
+build/Tests/Debug/KitePluginRestartTests.exe --product build/Editor/Debug/KiteEditor.exe <project> <fingerprint> dx12
+build/Tests/Debug/KitePluginRestartTests.exe --product build/Editor/Debug/KiteEditor.exe <project> <fingerprint> vulkan
 ```
 
 The separate-context reviewer identified F6/F7 and rechecked their repairs plus

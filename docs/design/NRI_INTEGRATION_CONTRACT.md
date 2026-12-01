@@ -38,7 +38,7 @@ its own rationale, migration diff and current regression/native evidence.
 
 NRI is a low-level interface. Its own [local README](../../ThirdParty/NRI/README.md)
 explicitly leaves automatic barriers and general hidden management to higher
-layers; AxleEngine must own resource state, frame lifetime and product policy.
+layers; KiteEngine must own resource state, frame lifetime and product policy.
 The [upstream project](https://github.com/NVIDIA-RTX/NRI) provides the same general
 boundary, but the pinned local headers are authoritative for implemented calls.
 
@@ -46,7 +46,7 @@ boundary, but the pinned local headers are authoritative for implemented calls.
 
 | Source observation | Consequence for the refactor |
 | --- | --- |
-| [RHIDevice.hpp](../../Engine/RHI/include/Axle/RHI/RHIDevice.hpp) defines NRIInterfaces and exposes native device/queue/interface access | Keep native access in the reviewed adapter/host SDK boundary, not every consumer |
+| [RHIDevice.hpp](../../Engine/RHI/include/Kite/RHI/RHIDevice.hpp) defines NRIInterfaces and exposes native device/queue/interface access | Keep native access in the reviewed adapter/host SDK boundary, not every consumer |
 | [RHIDevice.cpp](../../Engine/RHI/src/RHIDevice.cpp) may log a missing graphics queue and still return success from TryInitNRI | Required queue/interface readiness must decide startup success |
 | Helper/Streamer/SwapChain/WrapperVK queries have warning paths | A caller must validate its actual required interfaces, not assume every table works |
 | OpenGL fallback has no native NRI device, while generic initialized state can be true | Separate selected backend, context and native readiness |
@@ -69,7 +69,7 @@ SceneData + CPU asset references
     -> owning-thread render extraction
     -> immutable RenderWorld + ViewRequest
     -> RenderService / passes / resource and frame services
-    -> Axle NRI adapter
+    -> Kite NRI adapter
     -> pinned NRI
     -> D3D12 or Vulkan
 ```
@@ -187,7 +187,7 @@ Ownership: P41-07/13.
 Passes declare reads/writes, subresource ranges, attachment load/store/clear and
 stage/access/layout requirements. Track first use and imported-resource state.
 Do not assume a new image previously had ShaderResource state. NRI does not
-automatically infer all required barriers for AxleEngine.
+automatically infer all required barriers for KiteEngine.
 
 Recording has tentative state. Commit submitted state and completion tokens only
 after QueueSubmit succeeds. Abandoned/failed recording does not mutate committed
@@ -271,7 +271,7 @@ Test UI interaction and pixels in an actual cooked player, not only in the
 Editor's UICanvas ImGui renderer.
 
 **Evidence:** real Runtime text/sprite/clip/blend output plus resize/input; no
-AxleUI/ImGui/editor-plugin target or binary dependency in the shipping graph.
+KiteUI/ImGui/editor-plugin target or binary dependency in the shipping graph.
 
 ## 12. NR-10 - Shader, capability and artifact identity
 

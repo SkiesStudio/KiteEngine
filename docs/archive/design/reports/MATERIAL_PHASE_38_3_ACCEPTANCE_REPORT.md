@@ -15,18 +15,18 @@ material or texture-importer feature parity.
 
 ## Validation
 
-Run from the repository root. AxleTests selects one step per invocation.
+Run from the repository root. KiteTests selects one step per invocation.
 
 ```powershell
-cmake --build build --config Release --target AxleTests AxleMaterialUnitTests --parallel 12
+cmake --build build --config Release --target KiteTests KiteMaterialUnitTests --parallel 12
 ctest --test-dir build -C Release -R '^MaterialUnitTests$' --output-on-failure
 foreach ($step in @(101,104,105,106)) {
-    ./build/Editor/Release/AxleTests.exe "--step$step"
+    ./build/Editor/Release/KiteTests.exe "--step$step"
     if ($LASTEXITCODE -ne 0) { throw "Material step $step failed" }
 }
-$env:AXLE_MATERIAL_TEST_BACKEND = 'vulkan'
-./build/Editor/Release/AxleTests.exe --step106
-Remove-Item Env:AXLE_MATERIAL_TEST_BACKEND
+$env:KITE_MATERIAL_TEST_BACKEND = 'vulkan'
+./build/Editor/Release/KiteTests.exe --step106
+Remove-Item Env:KITE_MATERIAL_TEST_BACKEND
 ```
 
 | Check | Result |

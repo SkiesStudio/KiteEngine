@@ -35,7 +35,7 @@ python scripts/m14_p0_baseline.py --root . --check --report <report-path>
 python scripts/test_m14_p0_baseline.py
 ```
 
-The report contains the manifest SHA-256, fixture IDs, diagnostic channels, source-signature findings, current commit and dirty paths. The user-owned `Samples/Sandbox/assets/scenes/Test.axlescene` change is preserved and is not part of this P0 commit.
+The report contains the manifest SHA-256, fixture IDs, diagnostic channels, source-signature findings, current commit and dirty paths. The user-owned `Samples/Sandbox/assets/scenes/Test.kitescene` change is preserved and is not part of this P0 commit.
 
 ## Verification recorded for this checkpoint
 
@@ -44,7 +44,7 @@ The report contains the manifest SHA-256, fixture IDs, diagnostic channels, sour
 - `cmake -S . -B build`: exit 0; CTest registration regenerated.
 - `ctest --test-dir build -C Debug -R M14P0 --output-on-failure`: exit 0; `M14P0BaselineManifest` and `M14P0BaselineRegressions` passed (2/2).
 - No renderer build or GPU rendering test was run for P0; those remain later-package work and are **NOT RUN** here.
-- At the final P0 check there is no uncommitted scene path; the P0 diff does not modify `Test.axlescene`.
+- At the final P0 check there is no uncommitted scene path; the P0 diff does not modify `Test.kitescene`.
 
 ## Acceptance boundary
 

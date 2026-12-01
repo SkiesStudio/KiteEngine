@@ -61,7 +61,7 @@ Gemini's initial delivery message is not substituted for verification.
 
 | Gate | Debug | Release | Evidence |
 | --- | --- | --- | --- |
-| Build `AxleAllTests AxleEditor AxleRuntime AxleOpt06ReviewProbes` | PASS, exit 0 | PASS, exit 0 | `final-debug-build.log`, `final-debug-product-build.log`, `final-release-build.log` |
+| Build `KiteAllTests KiteEditor KiteRuntime KiteOpt06ReviewProbes` | PASS, exit 0 | PASS, exit 0 | `final-debug-build.log`, `final-debug-product-build.log`, `final-release-build.log` |
 | Full CTest | **59/59 PASS**, exit 0 | **59/59 PASS**, exit 0 | `final-debug-tests.log`, `final-release-tests.log` |
 | Original seven defect probes | **0 defects**, exit 0 | **0 defects**, exit 0 | `contract-final-{debug,release}.log` |
 | External template and native product driver | All 17 checks meet expected exit | All 17 checks meet expected exit | `final-native-{debug,release}.json`, corresponding `native-final-*` logs |
@@ -72,12 +72,12 @@ Gemini's initial delivery message is not substituted for verification.
 Build and routine test commands:
 
 ```powershell
-cmake --build build --config Debug --target AxleAllTests AxleEditor AxleRuntime AxleOpt06ReviewProbes --parallel 6
+cmake --build build --config Debug --target KiteAllTests KiteEditor KiteRuntime KiteOpt06ReviewProbes --parallel 6
 ctest --test-dir build -C Debug --output-on-failure
-cmake --build build --config Release --target AxleAllTests AxleEditor AxleRuntime AxleOpt06ReviewProbes --parallel 6
+cmake --build build --config Release --target KiteAllTests KiteEditor KiteRuntime KiteOpt06ReviewProbes --parallel 6
 ctest --test-dir build -C Release --output-on-failure
-build/Tests/Debug/AxleOpt06ReviewProbes.exe build/Tests/Debug/AxlePluginRuntimeGood.dll build/opt06-completion/contract-final-debug
-build/Tests/Release/AxleOpt06ReviewProbes.exe build/Tests/Release/AxlePluginRuntimeGood.dll build/opt06-completion/contract-final-release
+build/Tests/Debug/KiteOpt06ReviewProbes.exe build/Tests/Debug/KitePluginRuntimeGood.dll build/opt06-completion/contract-final-debug
+build/Tests/Release/KiteOpt06ReviewProbes.exe build/Tests/Release/KitePluginRuntimeGood.dll build/opt06-completion/contract-final-release
 ```
 
 The native driver executes the generated external template through production

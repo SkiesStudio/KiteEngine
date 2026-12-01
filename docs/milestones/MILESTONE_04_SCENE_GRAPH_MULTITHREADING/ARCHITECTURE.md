@@ -2,7 +2,7 @@
 
 ## 1. Target and Mandate
 
-Milestone 04 (Phases 14 through 19) introduces hierarchical spatial structures and asynchronous job scheduling to AxleEngine. Its architectural mandate establishes:
+Milestone 04 (Phases 14 through 19) introduces hierarchical spatial structures and asynchronous job scheduling to KiteEngine. Its architectural mandate establishes:
 1. **Scene Graph & Transform Propagation** (Phase 14): Parent-child transform DAG, dirty-flag caching, and hierarchical coordinate transformations.
 2. **Camera & Frustum Subsystem** (Phase 15): View-projection matrices and frustum plane extraction for culling.
 3. **Interactive Manipulation Gizmos** (Phase 16): Viewport gizmo manipulation in Local and World coordinate frames.
@@ -61,7 +61,7 @@ flowchart TD
 
 ## 3. Asynchronous Job System Architecture
 
-### 3.1 `Axle::ThreadPool` Work-Stealing Model
+### 3.1 `Kite::ThreadPool` Work-Stealing Model
 
 ```mermaid
 flowchart LR

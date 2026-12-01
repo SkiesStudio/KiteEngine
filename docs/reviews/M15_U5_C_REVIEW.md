@@ -10,7 +10,7 @@ Self-verification delivery report for Milestone 15 Unit 5 Batch C (`U5-C`, SubUn
 
 | Requirement | Status | Summary of Implementation & Verification |
 | :--- | :--- | :--- |
-| **M15-U5-16.1 — Allocate mip-capable cubemap** | **PASS (self-verification)** | `RHITextureDesc::CubemapStorage` constructs multi-mip linear HDR `RGBA16_FLOAT` storage+SRV cubemaps (`ArrayLayers = 6`, `IsCubeMap = true`, `MipLevels = ComputePrefilterMipCount(res)` clamped `[1, 5]`). `ReflectionCaptureContract::ValidatePrefilterPolicy` enforces power-of-two `[16, 1024]`, HDR format, valid mip depth, and valid sample budgets. Verified in CPU unit tests, `AxleRHIResourceViewTests` (DX12 & Vulkan, Debug & Release), and `AxleEnvironmentRenderingTests`. |
+| **M15-U5-16.1 — Allocate mip-capable cubemap** | **PASS (self-verification)** | `RHITextureDesc::CubemapStorage` constructs multi-mip linear HDR `RGBA16_FLOAT` storage+SRV cubemaps (`ArrayLayers = 6`, `IsCubeMap = true`, `MipLevels = ComputePrefilterMipCount(res)` clamped `[1, 5]`). `ReflectionCaptureContract::ValidatePrefilterPolicy` enforces power-of-two `[16, 1024]`, HDR format, valid mip depth, and valid sample budgets. Verified in CPU unit tests, `KiteRHIResourceViewTests` (DX12 & Vulkan, Debug & Release), and `KiteEnvironmentRenderingTests`. |
 | **M15-U5-16.2 — Allocate destination UAV/SRV views** | **PASS (self-verification)** | `RHITexture` exposes `GetMipCount()`, `GetMipSRV(mip)` (`TEXTURE_CUBE` per-mip `mipOffset = mip, mipNum = 1`), and `GetMipUAV(mip)` (`STORAGE_TEXTURE_ARRAY` across all 6 faces, `mipOffset = mip, mipNum = 1`), registered under `RHIResourceService::AddAlias` + `DefineViewAccess`, preserved across `RetainGeneration()`, cleaned in `Shutdown()`, and validated with mid-mip `CreateTextureUAV` `ScopedRHIFault` injection rollback on DX12 and Vulkan (`Debug`/`Release`). |
 | **M15-U5-17.1 — Implement roughness prefilter** | **Automated PASS / EDITOR VISUAL: NOT RUN (deferred)** | `Engine/Resources/Shaders/CubemapPrefilter.hlsl` provides `DownsampleCubeCS` (2x2 pure-3D solid-angle cube downsampling of `RawCubemap`) and `PrefilterCubeCS` (mip `0` sharp mirror copy, mips `1..N-1` GGX importance-sampled roughness integration `rough = mip / (mipCount - 1)`, 64 samples, solid-angle source mip LOD, NaN/Inf sanitization). `RHISceneRenderer::PrefilterCapturedCubemap` executes per-mip barriers cleanly (`0` validation errors) and retains last-good generation on mid-prefilter failure (`BeginCommandBuffer` fault injection #7). |
 | **M15-U5-17.2 — Preserve face orientation** | **PASS (self-verification)** | `CubemapPrefilter.hlsl` (`CubeFaceTexelDirection`) and `ReflectionCaptureContract::ComputeCubeTexelDirection` preserve exact `+X, -X, +Y, -Y, +Z, -Z` face orientation across all mips `0..4`, matching `EnvironmentCubeDirection` and `ValidateCubeFaceBasis`. |
@@ -26,14 +26,14 @@ Self-verification delivery report for Milestone 15 Unit 5 Batch C (`U5-C`, SubUn
 ## 2. Modified and Added Files
 
 - **RHI Texture & Per-Mip Views:**
-  - `Engine/RHI/include/Axle/RHI/RHITexture.hpp`
+  - `Engine/RHI/include/Kite/RHI/RHITexture.hpp`
   - `Engine/RHI/src/RHITexture.cpp`
 - **Renderer Prefilter Contract & CPU Reference:**
-  - `Engine/Renderer/include/Axle/RenderContracts.hpp`
+  - `Engine/Renderer/include/Kite/RenderContracts.hpp`
   - `Engine/Renderer/src/RenderContracts.cpp`
 - **Compute Shader & Scene Capture Prefilter Integration:**
   - `Engine/Resources/Shaders/CubemapPrefilter.hlsl`
-  - `Engine/Scene/include/Axle/RHISceneRenderer.hpp`
+  - `Engine/Scene/include/Kite/RHISceneRenderer.hpp`
   - `Engine/Scene/src/RHISceneRenderer.cpp`
 - **Automated Tests & Build Config:**
   - `Tests/CMakeLists.txt`
@@ -66,20 +66,20 @@ All four native GPU test runs (`Debug/Release` x `DX12/Vulkan` on NVIDIA GeForce
 
 | Check | Command | Exit Code | Notes |
 | :--- | :--- | :--- | :--- |
-| **Debug Build** | `cmake --build build --config Debug --target AxleRenderUnitTests AxleRHIResourceViewTests AxleEnvironmentBakeTests AxleEnvironmentRenderingTests AxleEditor` | `0` | Clean compile + link |
-| **Release Build** | `cmake --build build --config Release --target AxleRenderUnitTests AxleRHIResourceViewTests AxleEnvironmentBakeTests AxleEnvironmentRenderingTests AxleEditor` | `0` | Clean compile + link |
-| **Debug Focused CPU Unit** | `.\build\Tests\Debug\AxleRenderUnitTests.exe --m15-reflection-capture-contract` | `0` | U5-B + U5-C contracts PASS |
-| **Debug Full CPU Suite** | `.\build\Tests\Debug\AxleRenderUnitTests.exe` | `0` | All suites PASS |
-| **Debug Bake Suite** | `.\build\Tests\Debug\AxleEnvironmentBakeTests.exe` | `0` | PASS |
+| **Debug Build** | `cmake --build build --config Debug --target KiteRenderUnitTests KiteRHIResourceViewTests KiteEnvironmentBakeTests KiteEnvironmentRenderingTests KiteEditor` | `0` | Clean compile + link |
+| **Release Build** | `cmake --build build --config Release --target KiteRenderUnitTests KiteRHIResourceViewTests KiteEnvironmentBakeTests KiteEnvironmentRenderingTests KiteEditor` | `0` | Clean compile + link |
+| **Debug Focused CPU Unit** | `.\build\Tests\Debug\KiteRenderUnitTests.exe --m15-reflection-capture-contract` | `0` | U5-B + U5-C contracts PASS |
+| **Debug Full CPU Suite** | `.\build\Tests\Debug\KiteRenderUnitTests.exe` | `0` | All suites PASS |
+| **Debug Bake Suite** | `.\build\Tests\Debug\KiteEnvironmentBakeTests.exe` | `0` | PASS |
 | **Debug CTest** | `ctest --test-dir build -C Debug --output-on-failure -R "M15ReflectionCaptureContract\|M15EnvironmentContract"` | `0` | `2/2` PASS |
-| **Release Focused CPU Unit** | `.\build\Tests\Release\AxleRenderUnitTests.exe --m15-reflection-capture-contract` | `0` | U5-B + U5-C contracts PASS |
-| **Release Full CPU Suite** | `.\build\Tests\Release\AxleRenderUnitTests.exe` | `0` | All suites PASS |
-| **Release Bake Suite** | `.\build\Tests\Release\AxleEnvironmentBakeTests.exe` | `0` | PASS |
+| **Release Focused CPU Unit** | `.\build\Tests\Release\KiteRenderUnitTests.exe --m15-reflection-capture-contract` | `0` | U5-B + U5-C contracts PASS |
+| **Release Full CPU Suite** | `.\build\Tests\Release\KiteRenderUnitTests.exe` | `0` | All suites PASS |
+| **Release Bake Suite** | `.\build\Tests\Release\KiteEnvironmentBakeTests.exe` | `0` | PASS |
 | **Release CTest** | `ctest --test-dir build -C Release --output-on-failure -R "M15ReflectionCaptureContract\|M15EnvironmentContract"` | `0` | `2/2` PASS |
-| **Debug RHI Resource View** | `.\build\Tests\Debug\AxleRHIResourceViewTests.exe dx12 targets` & `vulkan targets` | `0` / `0` | `RHIResourceView: PASS`, 0 validation errors |
-| **Release RHI Resource View** | `.\build\Tests\Release\AxleRHIResourceViewTests.exe dx12 targets` & `vulkan targets` | `0` / `0` | `RHIResourceView: PASS`, 0 validation errors |
-| **Debug Native GPU (`dx12` / `vulkan`)** | `.\build\Tests\Debug\AxleEnvironmentRenderingTests.exe {dx12,vulkan} build/Tests/Environment/Debug/{dx12,vulkan}` | `0` / `0` | All U5-B/U5-C checks PASS, 0 validation errors |
-| **Release Native GPU (`dx12` / `vulkan`)** | `.\build\Tests\Release\AxleEnvironmentRenderingTests.exe {dx12,vulkan} build/Tests/Environment/Release/{dx12,vulkan}` | `0` / `0` | All U5-B/U5-C checks PASS, 0 validation errors |
-| **Editor Empty Startup (Vulkan)** | `.\build\Editor\{Debug,Release}\AxleEditor.exe --verify-empty-startup --rhi=vulkan` | `0` / `0` | `5 UI frames`, Vulkan 1.3 active, clean shutdown |
-| **Editor Empty Startup (DX12)** | `.\build\Editor\{Debug,Release}\AxleEditor.exe --verify-empty-startup --rhi=dx12` (with `--no-fallback` vs default) | `1` (`--no-fallback`) / `0` (fallback) | Pre-existing NRI `SwapChainInterface` unavailable on Editor `--rhi=dx12 --no-fallback`; default `--rhi=dx12` falls back to Vulkan 1.3 (`PASS`). SwapChain creation on D3D12 itself is verified directly by `AxleRHIResourceViewTests.exe dx12 targets` (`exit 0`). |
+| **Debug RHI Resource View** | `.\build\Tests\Debug\KiteRHIResourceViewTests.exe dx12 targets` & `vulkan targets` | `0` / `0` | `RHIResourceView: PASS`, 0 validation errors |
+| **Release RHI Resource View** | `.\build\Tests\Release\KiteRHIResourceViewTests.exe dx12 targets` & `vulkan targets` | `0` / `0` | `RHIResourceView: PASS`, 0 validation errors |
+| **Debug Native GPU (`dx12` / `vulkan`)** | `.\build\Tests\Debug\KiteEnvironmentRenderingTests.exe {dx12,vulkan} build/Tests/Environment/Debug/{dx12,vulkan}` | `0` / `0` | All U5-B/U5-C checks PASS, 0 validation errors |
+| **Release Native GPU (`dx12` / `vulkan`)** | `.\build\Tests\Release\KiteEnvironmentRenderingTests.exe {dx12,vulkan} build/Tests/Environment/Release/{dx12,vulkan}` | `0` / `0` | All U5-B/U5-C checks PASS, 0 validation errors |
+| **Editor Empty Startup (Vulkan)** | `.\build\Editor\{Debug,Release}\KiteEditor.exe --verify-empty-startup --rhi=vulkan` | `0` / `0` | `5 UI frames`, Vulkan 1.3 active, clean shutdown |
+| **Editor Empty Startup (DX12)** | `.\build\Editor\{Debug,Release}\KiteEditor.exe --verify-empty-startup --rhi=dx12` (with `--no-fallback` vs default) | `1` (`--no-fallback`) / `0` (fallback) | Pre-existing NRI `SwapChainInterface` unavailable on Editor `--rhi=dx12 --no-fallback`; default `--rhi=dx12` falls back to Vulkan 1.3 (`PASS`). SwapChain creation on D3D12 itself is verified directly by `KiteRHIResourceViewTests.exe dx12 targets` (`exit 0`). |
 | **Architecture & Exchange Checks** | `python scripts/check_architecture.py` & `python scripts/agent_exchange.py validate` & `git diff --check` | `0` / `0` / `0` | `613` files / `25` CMake files, schema valid, clean whitespace |

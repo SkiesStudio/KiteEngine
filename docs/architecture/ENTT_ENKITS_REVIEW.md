@@ -163,7 +163,7 @@ regressions; a counter decremented from inside ExecuteRange is insufficient.
 
 ## 5. ECSJ-04: raw packed iteration includes tombstones
 
-**Sources:** [ParallelECS](../../Engine/Scene/include/Axle/ParallelECS.hpp), lines
+**Sources:** [ParallelECS](../../Engine/Scene/include/Kite/ParallelECS.hpp), lines
 33-60; [EnTT view filtering](../../ThirdParty/entt/src/entt/entity/view.hpp).
 
 The parallel ForEach path reads `view.handle()->data()` up to storage size. It

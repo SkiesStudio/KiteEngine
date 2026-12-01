@@ -62,7 +62,7 @@ All 15 requirements are accounted for below; execution evidence follows. No miss
 ## Final verification
 
 Final Debug and Release twelve-target builds completed with exit 0:
-`AxleRenderUnitTests AxleEnvironmentRenderingTests AxleEnvironmentBakeTests AxleRHIResourceViewTests AxleEditor AxleMaterialGraphTests AxleMaterialGraphCompilerTests AxleMaterialGraphOpenGLPolicyTests AxleMaterialGraphSlangTests AxleMaterialGraphRuntimeTests AxleMaterialGraphResourceTests AxlePluginSessionTests`.
+`KiteRenderUnitTests KiteEnvironmentRenderingTests KiteEnvironmentBakeTests KiteRHIResourceViewTests KiteEditor KiteMaterialGraphTests KiteMaterialGraphCompilerTests KiteMaterialGraphOpenGLPolicyTests KiteMaterialGraphSlangTests KiteMaterialGraphRuntimeTests KiteMaterialGraphResourceTests KitePluginSessionTests`.
 
 Build logs: `build/Codex-U5G-{Debug,Release}-build-final-all.log`.
 The refined unit assertions were subsequently rebuilt in both configurations

@@ -15,7 +15,7 @@ for the current assignment.
 
 ## Approved format choices
 
-- Keep native material authoring in `.axleasset`, using AssetDSL-style blocks.
+- Keep native material authoring in `.kiteasset`, using AssetDSL-style blocks.
 - Keep explicit `inputs` / `outputs` / `Pin` declarations for readability. The
   engine must validate these against supported node definitions; a file cannot
   invent executable pin semantics merely by declaring them.
@@ -48,7 +48,7 @@ five parameters are all wired here to demonstrate their effects, not to impose
 a requirement that every parameter be consumed.
 
 ```text
-# AxleFileIdentity: 1 1234567890123456789
+# KiteFileIdentity: 1 1234567890123456789
 
 Material {
     schemaVersion: 1
@@ -344,7 +344,7 @@ preserving +Y. Connect `SampleTexture2D.rgb` through it to `PBRMasterOutput.Norm
 It does not infer roles from filenames or invert the green channel implicitly.
 
 Raw texture references resolve only against the active asset root or an exact
-mounted package entry. An explicit Texture `.axleasset` reference may provide its
+mounted package entry. An explicit Texture `.kiteasset` reference may provide its
 raw source and mip/resolution policy; no neighboring descriptor is discovered.
 Graph color/sampler fields remain authoritative, with Data/NormalMap descriptors
 requiring Linear. See the [C12-04 delivery](../reviews/OPT_12_C12_04_DELIVERY.md)

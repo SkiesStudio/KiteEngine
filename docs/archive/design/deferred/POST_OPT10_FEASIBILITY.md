@@ -39,12 +39,12 @@ before any of those numbers can be accepted.
 
 | Foundation | Current evidence | Consequence |
 | --- | --- | --- |
-| Immutable render extraction | [`RenderWorld`](../../Engine/Renderer/include/Axle/RenderWorld.hpp) and `ExtractRenderWorld` produce a snapshot without the ECS registry | A render queue and render-thread experiment have a valid data seam |
-| Unified render coordinator | [`RenderService`](../../Engine/Scene/include/Axle/RenderService.hpp) dispatches RHI or OpenGL views | New passes should extend this service rather than create another renderer |
-| Sequential render graph | [`RenderGraph`](../../Engine/Renderer/include/Axle/RenderGraph.hpp) validates pass/resource order and leases imported textures | Pass scheduling is usable; transient allocation and aliasing do not exist yet |
+| Immutable render extraction | [`RenderWorld`](../../Engine/Renderer/include/Kite/RenderWorld.hpp) and `ExtractRenderWorld` produce a snapshot without the ECS registry | A render queue and render-thread experiment have a valid data seam |
+| Unified render coordinator | [`RenderService`](../../Engine/Scene/include/Kite/RenderService.hpp) dispatches RHI or OpenGL views | New passes should extend this service rather than create another renderer |
+| Sequential render graph | [`RenderGraph`](../../Engine/Renderer/include/Kite/RenderGraph.hpp) validates pass/resource order and leases imported textures | Pass scheduling is usable; transient allocation and aliasing do not exist yet |
 | Shader compilation | `RHIShaderCompiler` compiles HLSL to DXIL/SPIR-V and reflects bindings | A first material graph can target the existing compiler; Slang and GLSL are new work |
 | Capability detection | `RHIDevice` reads mesh-shader and ray-tracing capabilities from NRI | Hardware feature probing exists, but renderer-level support is currently disabled for ray tracing and modern cascaded shadows |
-| Asset cooking | [`AssetCooker`](../../Engine/Asset/include/Axle/AssetCooker.hpp) creates deterministic project packages | Offline LOD can be added at the cooker boundary with a versioned derived-artifact schema |
+| Asset cooking | [`AssetCooker`](../../Engine/Asset/include/Kite/AssetCooker.hpp) creates deterministic project packages | Offline LOD can be added at the cooker boundary with a versioned derived-artifact schema |
 | Simulation phases | `SimulationClock`, `SimulationDriver` and phase bridges define fixed controls, physics, post-step and animation phases | Tick LOD can be introduced at a phase boundary without changing the clock model |
 | Physics activation | `PhysicsScene::ActivateBody` and `DeactivateBody` exist | Interest management is possible, but safe gameplay/joint/contact policy is still required |
 | Animation extraction | `Animator::Update` and `RenderWorld::Skins` already carry skinning matrices | URO can begin as controlled update skipping with cached matrices |

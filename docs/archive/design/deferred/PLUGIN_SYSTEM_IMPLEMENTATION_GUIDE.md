@@ -93,7 +93,7 @@ Use an exported C entrypoint for each DLL, with a narrow descriptor exchange.
 Illustrative layout, with omitted service function signatures:
 
 ```cpp
-struct AxlePluginHostV1 {
+struct KitePluginHostV1 {
     uint32_t StructSize;
     uint32_t ApiVersion;
     const char* SdkFingerprint; // UTF-8; host-owned, valid for session lifetime.
@@ -101,18 +101,18 @@ struct AxlePluginHostV1 {
     // Function pointers for diagnostics, services and owner-scoped registration.
 };
 
-struct AxlePluginModuleV1 {
+struct KitePluginModuleV1 {
     uint32_t StructSize;
     uint32_t ApiVersion;
     const char* PluginId;       // Module-owned; valid until unload.
     const char* ModuleName;
     const char* SdkFingerprint;
-    int32_t (*Start)(const AxlePluginHostV1*, void** instance);
+    int32_t (*Start)(const KitePluginHostV1*, void** instance);
     void (*Stop)(void* instance);
 };
 
 // A DLL exports one well-known query symbol. No Engine work in DllMain.
-extern "C" int32_t AxlePlugin_QueryV1(AxlePluginModuleV1* out);
+extern "C" int32_t KitePlugin_QueryV1(KitePluginModuleV1* out);
 ```
 
 The implementation must finish the ABI specification: calling convention, packing,
@@ -179,7 +179,7 @@ after receiving its scene context and the supported SDK. Core consumers do not
 need to include that component type to enumerate registered descriptors.
 
 Persistent component identity is a namespaced schema ID, for example
-`axle.vehicle/chassis-v1`. It is distinct from EnTT runtime type indices and from
+`kite.vehicle/chassis-v1`. It is distinct from EnTT runtime type indices and from
 an entity UUID. Validate aliases before accepting input. Compiler-generated type
 names/hashes are not an authored-format versioning strategy.
 
@@ -344,15 +344,15 @@ same owner/lifecycle contracts as DLLs. Do not generate references for Editor mo
 Project gameplay source declares the plugin Runtime APIs it consumes. Its Editor
 DLL imports the host and required plugin DLLs. Its shipping static module links
 the corresponding static APIs. Generate script registration for both products;
-do not always link `Axle::UI` or `Axle::Vehicle` as the current Editor script target does.
+do not always link `Kite::UI` or `Kite::Vehicle` as the current Editor script target does.
 
-This changes the current Runtime packaging requirement for `AxleScripts.dll`.
+This changes the current Runtime packaging requirement for `KiteScripts.dll`.
 Update AssetCooker, RuntimeBuild, startup and workflow fixtures together at the
 proper gate. Keep the old shipped layout working until that bounded cutover; never
 ship a player that expects a removed DLL or includes an unselected plugin through it.
 
 Mount content with stable plugin-root identities, such as
-`plugin://axle.vehicle/...` (a proposed asset namespace, not a network protocol).
+`plugin://kite.vehicle/...` (a proposed asset namespace, not a network protocol).
 Keep authored asset UUIDs and referenced dependencies; avoid absolute source paths
 inside packages. Selected Editor-only content is excluded. Missing required runtime
 content fails preflight; optional missing assets need documented fallback behavior.
@@ -361,7 +361,7 @@ Export freezes project/configuration, resolved modules, scripts and asset inputs
 Build and cook bind to that snapshot. Verify player hash/registration/receipt and
 packaged plugin requirements before publishing the output directory. A changed
 Desired selection cannot reuse a different player merely because its filename is
-`AxleRuntime.exe`. Existing successful output survives compiler/cook/cancel failures.
+`KiteRuntime.exe`. Existing successful output survives compiler/cook/cancel failures.
 
 ## 12. Greenfield Vehicle implementation notes
 

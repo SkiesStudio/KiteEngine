@@ -33,7 +33,7 @@ Implementer's claims remain in the [original delivery](../archive/design/reports
 
 ### VR-R1 - P1: Assembly Editor save silently discards all legacy Vehicle payloads
 
-**Trigger:** open an old `.axle` prefab through Assembly Editor and save it.
+**Trigger:** open an old `.kite` prefab through Assembly Editor and save it.
 The real UI calls
 [LoadAssemblyData](../../Engine/UI/src/AssemblyEditorPanel.cpp#L125) and then
 [SaveAssemblyData](../../Engine/UI/src/AssemblyEditorPanel.cpp#L141) on the same asset.
@@ -42,14 +42,14 @@ The real UI calls
 supported properties; unsupported authored data must remain intact.
 
 **Observed:** the entity-based `Serialize`/`Deserialize` path retains the holder,
-but [AssemblyNode](../../Engine/Scene/include/Axle/AssemblySerializer.hpp#L18)
+but [AssemblyNode](../../Engine/Scene/include/Kite/AssemblySerializer.hpp#L18)
 has no legacy storage. The [raw-to-node mapping](../../Engine/Scene/src/AssemblySerializer.cpp#L1220)
 drops `raw.LegacyComponents`; the node writer/save path cannot emit it. Save
 returns success and atomically replaces the file with the payloads missing.
 
 **Native reproduction:** `assembly-editor` and `assembly-editor-authored` both
 return **1**. The latter copies the existing
-[SportsCar prefab](../../Tests/Fixtures/Assets/prefabs/SportsCar_Assembly.axle)
+[SportsCar prefab](../../Tests/Fixtures/Assets/prefabs/SportsCar_Assembly.kite)
 into the writable review workspace, loads/saves through these production APIs,
 and reports `authored_editor_kept_legacy=0`. Source assets are not modified.
 The entity-based `assembly-basic` control passes.
@@ -129,7 +129,7 @@ through both scene and assembly paths, including copy and editor save.
 
 ## Separate integration-suite observation
 
-**VR-OBS1:** rebuilt `AxleTests.exe` aborts at
+**VR-OBS1:** rebuilt `KiteTests.exe` aborts at
 [Step 47.1](../../Tests/src/Test_Milestone8_Part1.cpp#L1212):
 `panel.GetPreviewSystem() != nullptr`. Exit code: **3221226505**.
 
@@ -154,20 +154,20 @@ The old build cache was absent; the review configured and rebuilt a fresh tree.
 | Check | Result | Evidence under `build/opt00-review/` |
 | --- | --- | --- |
 | `cmake -S . -B build` | Exit 0 | `configure.log` |
-| `cmake --build build --config Release --target AxleEditor AxleRuntime AxleAllTests --parallel 6` | Exit 0 | `build-release.log` |
+| `cmake --build build --config Release --target KiteEditor KiteRuntime KiteAllTests --parallel 6` | Exit 0 | `build-release.log` |
 | `ctest --test-dir build -C Release --output-on-failure` | Exit 0; **7/7** | `ctest.log`, `regression-results.json` |
-| `build/Tests/Release/AxleTests.exe` | Exit **3221226505**, Step 47.1 assertion | `integration.log` |
+| `build/Tests/Release/KiteTests.exe` | Exit **3221226505**, Step 47.1 assertion | `integration.log` |
 | Opt-in review target configure/build | Both exit 0 | `configure-probe.log`, `build-probe.log` |
-| `python Tests/Review/VehicleRetirement/run_review.py build/opt00-review/bin/Release/AxleVehicleRetirementReview.exe build/opt00-review/probes` | Exit **1**; **4/11 pass**, **7/11 fail** | `probes/results.json` and per-case logs |
+| `python Tests/Review/VehicleRetirement/run_review.py build/opt00-review/bin/Release/KiteVehicleRetirementReview.exe build/opt00-review/probes` | Exit **1**; **4/11 pass**, **7/11 fail** | `probes/results.json` and per-case logs |
 | Editor `--verify-empty-startup --rhi=dx12` | Exit 0; five UI frames | `editor-empty-dx12.log` |
 | Editor `--verify-empty-startup --rhi=vulkan` | Exit 0; five UI frames | `editor-empty-vulkan.log` |
-| Editor `--verify-startup --project <build-local LegacyReview.axleproj> --rhi=dx12` | Exit 0; **16 entities**, five UI frames | `editor-legacy-dx12.log`, `editor-legacy-results.json` |
+| Editor `--verify-startup --project <build-local LegacyReview.kiteproj> --rhi=dx12` | Exit 0; **16 entities**, five UI frames | `editor-legacy-dx12.log`, `editor-legacy-results.json` |
 | `cmake -S . -B build -U CMAKE_PROJECT_INCLUDE` | Exit 0; local probe injection removed | `configure-restore.log` |
 
 The editor smoke runs used `build/Editor/Release` as their working directory and
 logged actual **Direct3D 12 / Vulkan 1.3** backends on **NVIDIA GeForce RTX 3070**.
 Vulkan's underlying NRI log reports Vulkan v1.4 support. The legacy project uses
-a writable copy of the test fixtures and `CarTest.axlescene`, not authored samples.
+a writable copy of the test fixtures and `CarTest.kitescene`, not authored samples.
 
 The production reference scan found no old Vehicle target/include/query/collection
 references in root CMake, Engine, Editor, Runtime or Plugins; `Engine/Vehicle` is

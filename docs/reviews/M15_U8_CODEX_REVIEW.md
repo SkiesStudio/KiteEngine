@@ -35,11 +35,11 @@ Evidence root is `build/agent-runs/codex-m15-u8`. The [replay fixture](../../Tes
 
 | Run | Result and artifact |
 |---|---|
-| `cmake --build build --config <config> --target AxleEnvironmentRenderingTests AxleRenderUnitTests AxleEditor AxleRuntimeRenderTests` | Debug and Release exit 0. See `verify-build-*.log`. |
+| `cmake --build build --config <config> --target KiteEnvironmentRenderingTests KiteRenderUnitTests KiteEditor KiteRuntimeRenderTests` | Debug and Release exit 0. See `verify-build-*.log`. |
 | `ctest --test-dir build -C <config> -R '^(M15U8PostTemporalContract\|M15DDGIContract\|M15FroxelFogContract\|M15OcclusionContract\|M15ReflectionCaptureContract)$' --output-on-failure` | 5/5 each in Debug and Release. See `contract-*.log`. |
-| `AxleEnvironmentRenderingTests.exe <backend> <output> --m15-u8` | Four passes across Debug and Release on D3D12 and Vulkan. Each similarly colored reveal matched the fresh reference with `max_rgb_delta=0`. Adaptation ended at `2.6582`, `2.6484`, and `2.6367` at 30, 60 and 120 Hz. See `u8-*.log`. |
-| `AxleEditor.exe --project=<project> --rhi=<backend> --no-fallback --rhi-validation --capture-plan=<plan>` | Debug D3D12, Release D3D12 and Release Vulkan all exit 0. Every replay renders 179 successful views with zero failed views, zero Console errors and zero nonfinite pixels. Vulkan reports 10 unused vertex input warnings. See `editor-*.log` and the captures in `<config>_<backend>/`. |
-| `AxleRuntimeRenderTests.exe <backend>` | Release product regression passes for D3D12, Vulkan and OpenGL WGL. See `runtime-*.log`. |
+| `KiteEnvironmentRenderingTests.exe <backend> <output> --m15-u8` | Four passes across Debug and Release on D3D12 and Vulkan. Each similarly colored reveal matched the fresh reference with `max_rgb_delta=0`. Adaptation ended at `2.6582`, `2.6484`, and `2.6367` at 30, 60 and 120 Hz. See `u8-*.log`. |
+| `KiteEditor.exe --project=<project> --rhi=<backend> --no-fallback --rhi-validation --capture-plan=<plan>` | Debug D3D12, Release D3D12 and Release Vulkan all exit 0. Every replay renders 179 successful views with zero failed views, zero Console errors and zero nonfinite pixels. Vulkan reports 10 unused vertex input warnings. See `editor-*.log` and the captures in `<config>_<backend>/`. |
+| `KiteRuntimeRenderTests.exe <backend>` | Release product regression passes for D3D12, Vulkan and OpenGL WGL. See `runtime-*.log`. |
 | `python scripts/check_architecture.py` and `git diff --check` | Both pass. The architecture scan covers 625 source files and 25 CMake files. |
 
 The locked-camera ON/OFF captures show a bounded warm halo around the emitter on all three configurations. A continuous camera move from the dark setup to the bright setup preserves exposure history. The early bright-room frame has a mean of about 249/255 in the central crop. After 100 frames the same region measures 195.3 on Release D3D12, 161.7 on Release Vulkan and 143.1 on Debug D3D12. Those captures use the measured elapsed time for each configuration. The native tests hold elapsed time constant for the rate comparison. Capture metrics are in `image-metrics.txt`.

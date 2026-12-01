@@ -83,7 +83,7 @@ Authored module values, enable states, seed, transforms and resources are data.
 ## Save, open and use in a scene
 
 **Open** includes project effect search and an editable path. **Save As** chooses
-the asset destination/name; `.axleasset` and existing `.axle_vfx` effects are
+the asset destination/name; `.kiteasset` and existing `.kite_vfx` effects are
 supported. Suggested new paths use the project's asset directory. Ctrl+S saves,
 Ctrl+Shift+S opens Save As, Ctrl+N creates a new effect, Ctrl+Z / Ctrl+Y undo/redo
 when a text field does not own input.

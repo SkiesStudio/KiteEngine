@@ -103,7 +103,7 @@ node-editor work.
 
 **Authoring format decision (2026-11-10):** the user approved the
 [Material Graph format](OPT_12_MATERIAL_GRAPH_FORMAT.md), including the complete
-example: `.axleasset` blocks with explicit pins, `Connections` inside `Graph`,
+example: `.kiteasset` blocks with explicit pins, `Connections` inside `Graph`,
 parameter `name` as its sole key, and one-line/two-line/multiline parameter
 declarations. The user subsequently released C12-01 directly to Codex for CPU
 document parsing, validation, IR and persistence; see the

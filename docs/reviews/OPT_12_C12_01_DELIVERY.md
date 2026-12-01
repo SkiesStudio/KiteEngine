@@ -15,7 +15,7 @@ GPU material deployment, Slang, MaterialX or graph-editor UI is released.
 
 ## Design and APIs
 
-`Engine/Asset/include/Axle/MaterialGraph.hpp` exposes `MaterialGraph::Create`,
+`Engine/Asset/include/Kite/MaterialGraph.hpp` exposes `MaterialGraph::Create`,
 `Parse`, `Validate`, `Serialize`, `Load` and `Save`. The Asset module still links
 only Core. All fallible output APIs publish a candidate only on success and
 return a first-error diagnostic with a stable code, original-source location,
@@ -131,9 +131,9 @@ All paths below are under `build/agent-runs/` unless stated otherwise.
 
 | Verification | Actual result | Evidence |
 | --- | --- | --- |
-| `cmake --build build --config Debug --target AxleAllTests AxleEditor AxleRuntime --parallel 12` | PASS, exit 0 | `c12_01_final_debug_build.log` |
-| `cmake --build build --config Release --target AxleMaterialGraphTests AxleAssetFormatUnitTests AxleAssetUnitTests AxleMaterialUnitTests AxleAnimationUnitTests AxleVFXUnitTests AxleProjectUnitTests --parallel 8` | PASS, exit 0 | `c12_01_final_release_build.log` |
-| Rebuild `AxleMaterialUnitTests` after current-format fixture correction, Debug/Release | PASS, exit 0 each | `c12_01_final_debug_material_build.log`, `c12_01_final_release_material_build.log` |
+| `cmake --build build --config Debug --target KiteAllTests KiteEditor KiteRuntime --parallel 12` | PASS, exit 0 | `c12_01_final_debug_build.log` |
+| `cmake --build build --config Release --target KiteMaterialGraphTests KiteAssetFormatUnitTests KiteAssetUnitTests KiteMaterialUnitTests KiteAnimationUnitTests KiteVFXUnitTests KiteProjectUnitTests --parallel 8` | PASS, exit 0 | `c12_01_final_release_build.log` |
+| Rebuild `KiteMaterialUnitTests` after current-format fixture correction, Debug/Release | PASS, exit 0 each | `c12_01_final_debug_material_build.log`, `c12_01_final_release_material_build.log` |
 | `ctest --test-dir build -C Debug --output-on-failure` | First run 91/92, exit 8; sole failure was the obsolete YAML fixture described below | `c12_01_final_debug_ctest.log` |
 | `ctest --test-dir build -C Debug --rerun-failed --output-on-failure` after the fixture correction/rebuild | PASS, 1/1, exit 0; all 92 distinct checks now passed across the full run and corrected rerun | `c12_01_verified_debug_rerun.log` |
 | Release focused CTest command below | PASS, 9/9, exit 0 | `c12_01_verified_release_ctest.log` |
@@ -149,7 +149,7 @@ ctest --test-dir build -C Release -R '^(MaterialGraphTests|AssetFormatUnitTests|
 ```
 
 The first material-suite failure came from `TestOldDefaultsOnReload` writing old
-YAML into `.axleasset`, which the new native-format guard deliberately rejects.
+YAML into `.kiteasset`, which the new native-format guard deliberately rejects.
 Under the user's clean-current-format contract, the fixture now uses current
 Material blocks and is named `TestOmittedFieldsResetOnReload`. Every original
 default assertion remains; the test now seeds non-default clearcoat, anisotropy
@@ -165,7 +165,7 @@ approved example, three declaration line styles, syntax/schema rejection,
 pin/reference/cycle validation, defaults/unused preservation, scalar conversions,
 canonical IR, numeric precision/locale, Unicode-path atomic persistence and
 package-only loading, custom-node registration and invalid-definition rejection.
-It links only `Axle::Asset` (and transitively Core).
+It links only `Kite::Asset` (and transitively Core).
 The existing material harness additionally verifies that both flat APIs preserve
 live values and graph bytes on rejection, and uncached graph lookups do not
 publish flat materials.

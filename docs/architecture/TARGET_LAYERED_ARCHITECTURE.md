@@ -51,7 +51,7 @@ Allow products to select engine capabilities without pulling in the editor or ev
 | L4 Integration/toolkits | Application, SceneRuntime, SceneRendering, ScenePhysics, SceneAudio, SceneAnimation, SceneVFX, UIRendering, SceneUI, AssetResources, VehicleRuntime, SplineRuntime | L0–L3 |
 | L5 Composition/authoring | GameFramework, EditorFramework, TerrainRuntime, VehicleIntegration, SplineEditor | L0–L4 |
 | L6 Advanced tooling | TerrainEditor, product-specific authoring | L0–L5 |
-| L7 Products | AxleEditor, AxleRuntime, CookerCLI, test executables | Selected lower modules; Runtime excludes editor modules |
+| L7 Products | KiteEditor, KiteRuntime, CookerCLI, test executables | Selected lower modules; Runtime excludes editor modules |
 
 These layers express a dependency policy, not a requirement for eight runtime abstraction hops. Modules may be combined when independent boundaries have no value, provided the resulting graph remains valid.
 
@@ -81,10 +81,10 @@ flowchart TB
 
 ```mermaid
 flowchart TD
-    Editor[AxleEditor] --> EF[EditorFramework]
+    Editor[KiteEditor] --> EF[EditorFramework]
     Editor --> GF[GameFramework]
     Editor --> TE[TerrainEditor]
-    Runtime[AxleRuntime] --> GF
+    Runtime[KiteRuntime] --> GF
     Runtime --> TR[TerrainRuntime]
     GF --> App[Application]
     GF --> SR[SceneRuntime]
@@ -198,16 +198,16 @@ This sequence is a proposal, not current behavior. Editor and Runtime should sha
 Illustrative configuration only:
 
 ```cmake
-option(AXLE_BUILD_EDITOR "Build editor tools" ON)
-option(AXLE_BUILD_RUNTIME "Build standalone player" ON)
-option(AXLE_BUILD_TESTS "Build tests" ON)
-option(AXLE_ENABLE_VEHICLE "Enable vehicle toolkit" ON)
-option(AXLE_ENABLE_SPLINE "Enable spline toolkit" ON)
-option(AXLE_ENABLE_TERRAIN "Enable terrain toolkit" ON)
+option(KITE_BUILD_EDITOR "Build editor tools" ON)
+option(KITE_BUILD_RUNTIME "Build standalone player" ON)
+option(KITE_BUILD_TESTS "Build tests" ON)
+option(KITE_ENABLE_VEHICLE "Enable vehicle toolkit" ON)
+option(KITE_ENABLE_SPLINE "Enable spline toolkit" ON)
+option(KITE_ENABLE_TERRAIN "Enable terrain toolkit" ON)
 
-target_link_libraries(AxleScenePhysics
-    PUBLIC Axle::SceneData Axle::Physics
-    PRIVATE Axle::Core
+target_link_libraries(KiteScenePhysics
+    PUBLIC Kite::SceneData Kite::Physics
+    PRIVATE Kite::Core
 )
 ```
 

@@ -68,11 +68,11 @@ Final command results:
 
 | Gate | Result |
 | --- | --- |
-| Debug build: `AxleEditor AxleRuntime AxleAllTests --parallel 6` | Exit 0; log `build/c13_02_products_debug.log` |
+| Debug build: `KiteEditor KiteRuntime KiteAllTests --parallel 6` | Exit 0; log `build/c13_02_products_debug.log` |
 | Debug CTest: all registered tests | **112/112**, exit 0; log `build/c13_02_ctest_debug.log` |
 | Final Debug Editor relink after descriptor repair | Exit 0; `build/c13_02_editor_final_debug.log` |
 | Release Editor/Runtime and focused targets; CTest | Exit 0, **24/24**; final native Release GPU test 2/2 exit 0; `build/c13_02_products_release.log`, `build/c13_02_ctest_release.log` |
-| Real OpenGL explicit/fallback source/cache regression | **4/4** command outcomes, exit 0, Debug/Release `AxleImageSourceTests gl` and `fallback`; logs `build/c13_02_opengl_<config>_<mode>.log` |
+| Real OpenGL explicit/fallback source/cache regression | **4/4** command outcomes, exit 0, Debug/Release `KiteImageSourceTests gl` and `fallback`; logs `build/c13_02_opengl_<config>_<mode>.log` |
 | Architecture checker | PASS, 568 source and 25 CMake files |
 | Separate-context source review | PASS; `/root/c13_environment_review_retry`; read-only review, no rerun; parent evidence independently checked against source |
 

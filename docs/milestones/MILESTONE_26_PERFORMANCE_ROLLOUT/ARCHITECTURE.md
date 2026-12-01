@@ -2,7 +2,7 @@
 
 ## 1. Target and Scope
 
-Phase 55 serves as the final qualification, stabilization, and release gating layer of AxleEngine. Its primary objective is to convert verified experimental features (such as M13 Phase 43.3 Async Render Thread, M16 Ray Tracing, M22 Simulation LOD, M23 GPU-driven Geometry/Visibility/Clustered Forward+, and M24 Decals/Octahedral Probes) into stable, production-grade engine defaults without introducing regressions in image quality, fallback behavior, resource lifetimes, or application startup.
+Phase 55 serves as the final qualification, stabilization, and release gating layer of KiteEngine. Its primary objective is to convert verified experimental features (such as M13 Phase 43.3 Async Render Thread, M16 Ray Tracing, M22 Simulation LOD, M23 GPU-driven Geometry/Visibility/Clustered Forward+, and M24 Decals/Octahedral Probes) into stable, production-grade engine defaults without introducing regressions in image quality, fallback behavior, resource lifetimes, or application startup.
 
 Rollout is an authoritative architectural decision layer: features are promoted based on reproducible, empirical measurements across supported hardware tiers, rather than arbitrary assumptions.
 

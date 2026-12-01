@@ -16,14 +16,14 @@ acceptance remains tracked independently in its
 Feature categories were checked against Unity's official
 [Particle System modules](https://docs.unity.com/en-us/engine/6000.0/manual/visual-effects/particle-systems/particle-system-modules)
 and [Visual Effect Graph documentation](https://docs.unity3d.com/Packages/com.unity.visualeffectgraph@17.0/manual/index.html).
-The packages and dependencies below are Axle implementation proposals, not
+The packages and dependencies below are Kite implementation proposals, not
 claims that these features already exist or that Unity's implementation must be
 copied. Phase numbers group VFX work; they do not change the scheduled scope of
 Phase 40 animation work.
 
 ## Current boundary
 
-Axle already has time-based emission/bursts, sampled initial scalar ranges,
+Kite already has time-based emission/bursts, sampled initial scalar ranges,
 scalar lifetime curves, color/alpha gradients, basic shapes and OBJ surface
 sampling, curl noise, authored forces/collision geometry, inherited sub-emitter
 events, texture-grid animation and three billboard orientations. These paths

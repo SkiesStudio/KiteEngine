@@ -1,6 +1,6 @@
 # Milestone 23 — Dense-Scene Geometry & Visibility Scale Scorecard (`C23-12.1`, `C23-17.3`)
 
-- **Harness:** [`Test_M23AcceptanceAndScorecard.cpp`](../../Tests/src/Test_M23AcceptanceAndScorecard.cpp) (`AxleM23AcceptanceAndScorecardTests`), [`Test_M23HybridVisibilityIntegration.cpp`](../../Tests/src/Test_M23HybridVisibilityIntegration.cpp) (`SubtestE`), and `AxleVisBufferBinningTests`
+- **Harness:** [`Test_M23AcceptanceAndScorecard.cpp`](../../Tests/src/Test_M23AcceptanceAndScorecard.cpp) (`KiteM23AcceptanceAndScorecardTests`), [`Test_M23HybridVisibilityIntegration.cpp`](../../Tests/src/Test_M23HybridVisibilityIntegration.cpp) (`SubtestE`), and `KiteVisBufferBinningTests`
 - **Hardware & Environment:** `13th Gen Intel(R) Core(TM) i5-13400` (`JobSystem` `4` threads, `16` HW threads), `NVIDIA GeForce RTX 3070` (`8232 MB` dedicated VRAM; D3D12 Tier 2 Bindless, Mesh Shaders `128/128` threads / `256` verts & prims / `16384 B` payload, `DrawIndirectCount = YES`), Windows
 - **Render Policy & Frame Settings:** `1920x1080`, `MSAA = 1`, `EnableShadows = true`, `EnableGTAO = false`, `EnableSSR = false`, `EnableBloom = true`, `EnableToneMapping = true`, `EnableFXAA = true`, `EnableSkybox = false`, `EnableParticles = false`, `EnableRayTracing = false` (`RT Off + raster fallback`)
 - **M22 Simulation Coupling:** `500` `SimulationPolicyComponent` actors (`OptIn = true`, `AllowThrottle = true`, `AllowDormancy = true` + `SceneScheduler` tasks) active per frame (`M22_p50 = 0.017–0.021 ms` Release across both workloads)
@@ -11,13 +11,13 @@
 
 ---
 
-## 1. Dense-Asset Derived Cook, Package Growth & Cold Load (`AXDC` v3 + `AXPK` v2)
+## 1. Dense-Asset Derived Cook, Package Growth & Cold Load (`KTDC` v3 + `KTPK` v2)
 
 Measured on `ScorecardDense64` (`64x64` displaced grid = `8,192` triangles; `ClusterDAGProfile { MaxVertices = 64, MaxTriangles = 126, TargetClustersPerGroup = 4, SimplifyTargetRatio = 0.5 }`):
 
-| Build / Run | `CookMs` (`ms`) | `LoadMs` (`ms`) | `BaseOnly` (`B`) | `FullDerived` `LODS+MSHL+CDAG` (`B`) | `AXPK v2` Packaged (`B`) | Growth Ratio |
+| Build / Run | `CookMs` (`ms`) | `LoadMs` (`ms`) | `BaseOnly` (`B`) | `FullDerived` `LODS+MSHL+CDAG` (`B`) | `KTPK v2` Packaged (`B`) | Growth Ratio |
 | :--- | ---: | ---: | ---: | ---: | ---: | :--- |
-| **Release CPU** | `67.099` | `10.759` | `233,728` | `946,840` | `465,458` | Derived `4.05x` base; `AXPK v2` `1.99x` base |
+| **Release CPU** | `67.099` | `10.759` | `233,728` | `946,840` | `465,458` | Derived `4.05x` base; `KTPK v2` `1.99x` base |
 | **Release DX12** | `70.145` | `11.732` | `233,728` | `946,840` | `465,458` | `465,458 / 946,840 = 0.492x` packaged compression |
 | **Release Vulkan** | `66.768` | `11.855` | `233,728` | `946,840` | `465,458` | Bit-identical binary sizes across all runs |
 | **Debug DX12** | `408.065` | `68.450` | `233,728` | `946,840` | `465,458` | Deterministic optional-fallback recovery verified |
@@ -107,12 +107,12 @@ Measured on `ScorecardDense64` (`64x64` displaced grid = `8,192` triangles; `Clu
 
 ## 6. Isolated Microbenchmarks, Parity & OpenGL 4.5 Compatibility
 
-- **Main-Path Parity (`AxleM23HybridVisibilityIntegrationTests` `SubtestE` — Post-Edit Release & Debug D3D12 / Vulkan):**
+- **Main-Path Parity (`KiteM23HybridVisibilityIntegrationTests` `SubtestE` — Post-Edit Release & Debug D3D12 / Vulkan):**
   - `camBatches = 2/12` (via per-instance `g_ForwardIndirectMaterials` compat-bucketing), `diffInd = 0`, `dagCands = 12`, `binTiles = 264`, `wave = (292, 222)`, `diffVisIdx = 6.77105e-05`, `diffVisMesh = 6.77105e-05`.
-- **Resolve Material Binning & Wave Fast Path (`AxleVisBufferBinningTests` — Release pre-M15-string restore, same `VisBufferResolve.hlsl`):**
+- **Resolve Material Binning & Wave Fast Path (`KiteVisBufferBinningTests` — Release pre-M15-string restore, same `VisBufferResolve.hlsl`):**
   - **D3D12:** `Generic (Wave OFF) = 3.30198 ms`, `Generic + WaveFastPath = 3.12039 ms` (`-5.5%`), `TiledBinned + WaveFastPath = 3.75311 ms`.
   - **Vulkan:** `Generic (Wave OFF) = 2.62163 ms`, `Generic + WaveFastPath = 3.10356 ms`, `TiledBinned + WaveFastPath = 3.05156 ms`.
-- **OpenGL `4.5` Forward Fallback (`AxleM23AcceptanceAndScorecardTests gl` — Post-Edit Release & Debug):**
+- **OpenGL `4.5` Forward Fallback (`KiteM23AcceptanceAndScorecardTests gl` — Post-Edit Release & Debug):**
   - Submitted with `VisibilityMeshShader`, `EnableClusteredLighting = true`, `EnableBindlessMaterials = true`, `24` point lights (`> 16` legacy limit): authored `SceneRenderSettings` preserved cleanly; rendered `6` draws (`nonBlack = 10046`, `GL_NO_ERROR`).
 
 ---

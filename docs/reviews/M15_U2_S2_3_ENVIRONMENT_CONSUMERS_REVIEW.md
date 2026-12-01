@@ -29,8 +29,8 @@ diagnostic.
 
 Builds completed with exit code 0:
 
-    cmake --build build --config Debug --target AxleEnvironmentRenderingTests AxleEditor --parallel 4
-    cmake --build build --config Release --target AxleEnvironmentRenderingTests AxleEditor --parallel 4
+    cmake --build build --config Debug --target KiteEnvironmentRenderingTests KiteEditor --parallel 4
+    cmake --build build --config Release --target KiteEnvironmentRenderingTests KiteEditor --parallel 4
 
 The native fixture was run in both configurations on all available backends:
 

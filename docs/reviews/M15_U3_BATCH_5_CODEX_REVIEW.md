@@ -75,14 +75,14 @@ The commit reports roughly 2,143 changed lines in `Material.cpp` for a small sem
 
 All commands below completed successfully unless noted otherwise:
 
-1. `cmake --build build --config Debug --target AxleRenderUnitTests --parallel 4`
-2. `build/Tests/Debug/AxleRenderUnitTests.exe --m15-surface-material-contract`
-3. `cmake --build build --config Release --target AxleRenderUnitTests --parallel 4`
-4. `build/Tests/Release/AxleRenderUnitTests.exe --m15-surface-material-contract`
-5. Full Debug and Release `AxleRenderUnitTests.exe` suites
-6. Debug and Release `AxleEnvironmentRenderingTests` builds
+1. `cmake --build build --config Debug --target KiteRenderUnitTests --parallel 4`
+2. `build/Tests/Debug/KiteRenderUnitTests.exe --m15-surface-material-contract`
+3. `cmake --build build --config Release --target KiteRenderUnitTests --parallel 4`
+4. `build/Tests/Release/KiteRenderUnitTests.exe --m15-surface-material-contract`
+5. Full Debug and Release `KiteRenderUnitTests.exe` suites
+6. Debug and Release `KiteEnvironmentRenderingTests` builds
 7. Native environment runs: Debug/Release × DX12/Vulkan; all exit 0
-8. `python scripts/check_architecture.py` → `AXLE_ARCH_CHECK PASS`
+8. `python scripts/check_architecture.py` → `KITE_ARCH_CHECK PASS`
 9. `git diff --check 5174c7fc..739d0228` → exit 0
 10. Built and ran Debug Material Graph compiler/runtime/resource policy targets; all exit 0
 11. `ctest --test-dir build -C Release -R "^RenderUnitTests$" --output-on-failure` → exit 0

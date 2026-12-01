@@ -14,7 +14,7 @@
 
 ## 1. Executive Summary
 
-Phase 40 G1 has been fully implemented and verified with zero physical graphics/window dependencies. The implementation provides robust, transactional, memory-bounded, device-free document authoring models for Skeletal Animation in AxleEngine:
+Phase 40 G1 has been fully implemented and verified with zero physical graphics/window dependencies. The implementation provides robust, transactional, memory-bounded, device-free document authoring models for Skeletal Animation in KiteEngine:
 
 1. **`AnimationEditorDocument`**: Pure CPU document model for `AnimationClipDefinition` authoring, bone track editing, keyframe channel management, event manipulation, and stable selection.
 2. **`AnimatorEditorDocument`**: Pure CPU document model for `AnimatorControllerDefinition` authoring, state machine layout, typed parameter definitions, state transitions, and stable authored ID selection.
@@ -22,7 +22,7 @@ Phase 40 G1 has been fully implemented and verified with zero physical graphics/
 4. **Monotonic Revision Dirty Tracking**: Independent from history stack depth. Save -> edit -> Undo -> branch at same depth guarantees a new, unique revision token. Undo back to the saved revision is clean; Redo away is dirty. Saving preserves all useful history.
 5. **Guarded Lifecycle & Staleness Rejection**: Unsaved modifications guard destructive operations (`New`, `Open`, `Close`, `Reload`). Confirmation responses (`ConfirmDiscardAndProceed`, `SaveAndProceed`, `CancelPendingAction`) detect stale responses against newer edits. Failed saves or corrupt loads strictly preserve the current document, selection, path, history, and dirty state.
 6. **Owner-Relative Relocation Policy**: Preserves owner-relative dependency identity (`SkeletonRef`, `MotionAssetRef`, `ClipRef`, `InlineAnimationClip`) when saving to a new directory via `SaveAs`, while keeping virtual `package://` and bare asset IDs immutable. Package-bound paths are read-only and require physical `SaveAs` targets.
-7. **Comprehensive CPU Test Suite**: 9 permanent test scenarios registered in `AxleAnimationUnitTests` verifying round-trip preservation, document copy isolation, revision branching, no-op rejection, history limits, guarded lifecycle, selection stability under reordering/deletion, and path relocation.
+7. **Comprehensive CPU Test Suite**: 9 permanent test scenarios registered in `KiteAnimationUnitTests` verifying round-trip preservation, document copy isolation, revision branching, no-op rejection, history limits, guarded lifecycle, selection stability under reordering/deletion, and path relocation.
 
 ---
 
@@ -37,15 +37,15 @@ Phase 40 G1 has been fully implemented and verified with zero physical graphics/
 ### Changed & Created Files
 | File | Action | Purpose |
 |---|---|---|
-| `Engine/Animation/include/Axle/AnimationDocumentCommon.hpp` | Created | Common enums, lossless value comparators, path relocation helper, and memory estimators. |
-| `Engine/Animation/include/Axle/AnimationEditorDocument.hpp` | Created | Public API and definition for `AnimationEditorDocument`. |
+| `Engine/Animation/include/Kite/AnimationDocumentCommon.hpp` | Created | Common enums, lossless value comparators, path relocation helper, and memory estimators. |
+| `Engine/Animation/include/Kite/AnimationEditorDocument.hpp` | Created | Public API and definition for `AnimationEditorDocument`. |
 | `Engine/Animation/src/AnimationEditorDocument.cpp` | Created | Implementation of `AnimationEditorDocument` lifecycle, transactions, and editing helpers. |
-| `Engine/Animation/include/Axle/AnimatorEditorDocument.hpp` | Created | Public API and definition for `AnimatorEditorDocument`. |
+| `Engine/Animation/include/Kite/AnimatorEditorDocument.hpp` | Created | Public API and definition for `AnimatorEditorDocument`. |
 | `Engine/Animation/src/AnimatorEditorDocument.cpp` | Created | Implementation of `AnimatorEditorDocument` lifecycle, state machine edits, and selection repairs. |
-| `Engine/Animation/CMakeLists.txt` | Modified | Registered `AnimationEditorDocument.cpp` and `AnimatorEditorDocument.cpp` in `AxleAnimation`. |
+| `Engine/Animation/CMakeLists.txt` | Modified | Registered `AnimationEditorDocument.cpp` and `AnimatorEditorDocument.cpp` in `KiteAnimation`. |
 | `Editor/src/Tests/Test_AnimationDocumentUnit.cpp` | Created | 9 exhaustive CPU unit test scenarios verifying all G1 requirements. |
 | `Editor/src/Tests/AnimationUnitTestMain.cpp` | Modified | Registered and invoked `RunAnimationDocumentUnitTests()`. |
-| `Editor/CMakeLists.txt` | Modified | Added `Test_AnimationDocumentUnit.cpp` to `AxleAnimationUnitTests`. |
+| `Editor/CMakeLists.txt` | Modified | Added `Test_AnimationDocumentUnit.cpp` to `KiteAnimationUnitTests`. |
 | `ROADMAP.md` | Modified | Updated Phase 40 G1 status to `[x]`. |
 
 ---
@@ -115,29 +115,29 @@ RelocateReferencePath(const std::string& ref, const std::string& oldDocPath, con
 ## 4. Test Verification Evidence
 
 ### 4.1 Test Execution Output
-Command: `.\build\Editor\Debug\AxleAnimationUnitTests.exe`
+Command: `.\build\Editor\Debug\KiteAnimationUnitTests.exe`
 Exit Code: `0`
 ```
-[19:52:01.469] [APP] SceneSerializer: Successfully loaded scene from 'C:\Users\nguyenphong\AppData\Local\Temp\axle_animation_binding_300650714615400\scene.axle'
-[19:52:01.487] [APP] SceneSerializer: Successfully loaded scene from 'C:\Users\nguyenphong\AppData\Local\Temp\axle_animation_binding_300650714615400\edited.axle'
-[19:52:01.490] [APP] AssemblySerializer: Successfully exported Assembly 'KeyedTriangle' (1 entities) to 'C:\Users\nguyenphong\AppData\Local\Temp\axle_animation_binding_300650714615400\keyed.axle'
-[19:52:01.500] [APP] AssemblySerializer: Saved Assembly data 'keyed' to 'C:\Users\nguyenphong\AppData\Local\Temp\axle_animation_binding_300650714615400\keyed.axle'
+[19:52:01.469] [APP] SceneSerializer: Successfully loaded scene from 'C:\Users\nguyenphong\AppData\Local\Temp\kite_animation_binding_300650714615400\scene.kite'
+[19:52:01.487] [APP] SceneSerializer: Successfully loaded scene from 'C:\Users\nguyenphong\AppData\Local\Temp\kite_animation_binding_300650714615400\edited.kite'
+[19:52:01.490] [APP] AssemblySerializer: Successfully exported Assembly 'KeyedTriangle' (1 entities) to 'C:\Users\nguyenphong\AppData\Local\Temp\kite_animation_binding_300650714615400\keyed.kite'
+[19:52:01.500] [APP] AssemblySerializer: Saved Assembly data 'keyed' to 'C:\Users\nguyenphong\AppData\Local\Temp\kite_animation_binding_300650714615400\keyed.kite'
 [19:52:01.510] [APP] AssemblySerializer: Instantiated Assembly 'KeyedTriangle' (1 entities) into scene at (0.00, 0.00, 0.00)
 [19:52:01.514] [APP] AssemblySerializer: Instantiated Assembly 'KeyedTriangle' (1 entities) into scene at (0.00, 0.00, 0.00)
-[19:52:01.547] [AXLE] PackageWriter: Finished building 'animation.axpak' (5 entries, 2 KB total)
-[19:52:01.551] [AXLE] Package: Successfully mounted archive 'animation.axpak' (5 assets, 2 KB data)
-[19:52:01.598] [AXLE] FileSystem: Unable to open file for reading: C:/Users/NGUYEN~1/AppData/Local/Temp/AxleAnimationDocTests/Malformed/DoesNotExist.anim
-[19:52:01.616] [AXLE] [SkeletalMeshImporter] Created Procedural Biped: 168 verts, 252 indices, 8 bones, 2 clips
-[19:52:01.658] [AXLE] [SkeletalMeshImporter] Created Procedural Biped: 168 verts, 252 indices, 8 bones, 2 clips
-[19:52:01.673] [AXLE] [SkeletalMeshImporter] Created Procedural Biped: 168 verts, 252 indices, 8 bones, 2 clips
-[19:52:01.677] [APP] SceneSerializer: Successfully loaded scene from 'C:\Users\NGUYEN~1\AppData\Local\Temp\axle_anim_b3_300650927954800\TestScene.axle'
-[19:52:01.691] [AXLE] [SkeletalMeshImporter] Created Procedural Biped: 168 verts, 252 indices, 8 bones, 2 clips
-[19:52:01.696] [APP] SceneSerializer: Successfully loaded scene from 'C:\Users\NGUYEN~1\AppData\Local\Temp\axle_anim_b3_300650927954800\SceneMissing.axle'
-[19:52:01.698] [AXLE] [SkeletalMeshImporter] Created Procedural Biped: 168 verts, 252 indices, 8 bones, 2 clips
-[19:52:01.703] [APP] SceneSerializer: Successfully loaded scene from 'C:\Users\NGUYEN~1\AppData\Local\Temp\axle_anim_b3_300650927954800\TestScene.axle'
-[19:52:01.712] [APP] AssemblySerializer: Successfully exported Assembly 'AnimatedEntity' (1 entities) to 'C:\Users\NGUYEN~1\AppData\Local\Temp\axle_anim_b3_300650927954800\TestAssembly.axle'
-[19:52:01.731] [APP] AssemblySerializer: Saved Assembly data 'TestAssembly' to 'C:\Users\NGUYEN~1\AppData\Local\Temp\axle_anim_b3_300650927954800\TestAssemblyResaved.axle'
-[19:52:01.742] [AXLE] [SkeletalMeshImporter] Created Procedural Biped: 168 verts, 252 indices, 8 bones, 2 clips
+[19:52:01.547] [KITE] PackageWriter: Finished building 'animation.axpak' (5 entries, 2 KB total)
+[19:52:01.551] [KITE] Package: Successfully mounted archive 'animation.axpak' (5 assets, 2 KB data)
+[19:52:01.598] [KITE] FileSystem: Unable to open file for reading: C:/Users/NGUYEN~1/AppData/Local/Temp/KiteAnimationDocTests/Malformed/DoesNotExist.anim
+[19:52:01.616] [KITE] [SkeletalMeshImporter] Created Procedural Biped: 168 verts, 252 indices, 8 bones, 2 clips
+[19:52:01.658] [KITE] [SkeletalMeshImporter] Created Procedural Biped: 168 verts, 252 indices, 8 bones, 2 clips
+[19:52:01.673] [KITE] [SkeletalMeshImporter] Created Procedural Biped: 168 verts, 252 indices, 8 bones, 2 clips
+[19:52:01.677] [APP] SceneSerializer: Successfully loaded scene from 'C:\Users\NGUYEN~1\AppData\Local\Temp\kite_anim_b3_300650927954800\TestScene.kite'
+[19:52:01.691] [KITE] [SkeletalMeshImporter] Created Procedural Biped: 168 verts, 252 indices, 8 bones, 2 clips
+[19:52:01.696] [APP] SceneSerializer: Successfully loaded scene from 'C:\Users\NGUYEN~1\AppData\Local\Temp\kite_anim_b3_300650927954800\SceneMissing.kite'
+[19:52:01.698] [KITE] [SkeletalMeshImporter] Created Procedural Biped: 168 verts, 252 indices, 8 bones, 2 clips
+[19:52:01.703] [APP] SceneSerializer: Successfully loaded scene from 'C:\Users\NGUYEN~1\AppData\Local\Temp\kite_anim_b3_300650927954800\TestScene.kite'
+[19:52:01.712] [APP] AssemblySerializer: Successfully exported Assembly 'AnimatedEntity' (1 entities) to 'C:\Users\NGUYEN~1\AppData\Local\Temp\kite_anim_b3_300650927954800\TestAssembly.kite'
+[19:52:01.731] [APP] AssemblySerializer: Saved Assembly data 'TestAssembly' to 'C:\Users\NGUYEN~1\AppData\Local\Temp\kite_anim_b3_300650927954800\TestAssemblyResaved.kite'
+[19:52:01.742] [KITE] [SkeletalMeshImporter] Created Procedural Biped: 168 verts, 252 indices, 8 bones, 2 clips
 [19:52:01.747] [APP] AssemblySerializer: Instantiated Assembly 'AnimatedEntity' (1 entities) into scene at (0.00, 0.00, 0.00)
 Animation unit tests: device-free CPU evaluation
 --- Running Animation Document Unit Tests (G1) ---
@@ -149,8 +149,8 @@ Animation unit tests PASS
 Command: `ctest --test-dir build -C Debug -R Animation --output-on-failure`
 Exit Code: `0`
 ```
-Internal ctest changing into directory: D:/WorkSpace/AxleEngine/build
-Test project D:/WorkSpace/AxleEngine/build
+Internal ctest changing into directory: D:/WorkSpace/KiteEngine/build
+Test project D:/WorkSpace/KiteEngine/build
     Start 5: AnimationUnitTests
 1/2 Test #5: AnimationUnitTests ...............   Passed    0.33 sec
     Start 6: AnimationHarnessFailure

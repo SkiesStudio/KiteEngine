@@ -49,20 +49,20 @@ orchestration, not independent ownership of every cached RHI object.
 
 ## Verification at this checkpoint
 
-Fresh Debug builds passed for AxleRenderUnitTests,
-AxleEnvironmentRenderingTests, AxleRenderAcceptanceTests,
-AxleCascadedShadowRenderingTests, AxleLocalShadowRenderingTests,
-AxlePreviewRenderTests and AxleRuntimeRenderTests.
+Fresh Debug builds passed for KiteRenderUnitTests,
+KiteEnvironmentRenderingTests, KiteRenderAcceptanceTests,
+KiteCascadedShadowRenderingTests, KiteLocalShadowRenderingTests,
+KitePreviewRenderTests and KiteRuntimeRenderTests.
 
-- `AxleRenderUnitTests.exe`: exit 0. Covers full phase order, Configure/compile/
+- `KiteRenderUnitTests.exe`: exit 0. Covers full phase order, Configure/compile/
   Prepare/Record failure, exception finalization, capture release, disabled and
   fallback policy. Separate-context correction review independently reran it:
   exit 0 (`build/m14-u2-review-cpu.log`).
-- `AxleEnvironmentRenderingTests.exe dx12 build/Tests/Work/M14-u2-final/dx12`:
+- `KiteEnvironmentRenderingTests.exe dx12 build/Tests/Work/M14-u2-final/dx12`:
   exit 0, including exact graph diagnostic order, injected preparation failure,
   no-recording/no-completion rejection and recovery in the same renderer.
 - Same environment fixture on Vulkan and OpenGL: exit 0.
-- `AxleRenderAcceptanceTests.exe` on D3D12 and Vulkan: exit 0.
+- `KiteRenderAcceptanceTests.exe` on D3D12 and Vulkan: exit 0.
 - `python scripts/check_architecture.py`: PASS, 598 files / 25 CMake files.
 - `python scripts/generate_m14_dependency_map.py --output-dir build/Tests/Work/M14-u2-architecture`:
   exit 0, no architecture or product caller violations.
@@ -91,11 +91,11 @@ Fresh Debug builds and direct runs after that prerequisite:
 
 | Executable | Backend | Result |
 |---|---|---|
-| AxleRenderUnitTests | CPU | PASS, exit 0 |
-| AxleCascadedShadowRenderingTests | D3D12 / Vulkan | PASS / PASS, exit 0 |
-| AxleLocalShadowRenderingTests | D3D12 / Vulkan | PASS / PASS, exit 0 |
-| AxleEnvironmentRenderingTests | D3D12 / Vulkan | PASS / PASS, exit 0 |
-| AxleRenderAcceptanceTests | D3D12 / Vulkan | PASS / PASS, exit 0 |
+| KiteRenderUnitTests | CPU | PASS, exit 0 |
+| KiteCascadedShadowRenderingTests | D3D12 / Vulkan | PASS / PASS, exit 0 |
+| KiteLocalShadowRenderingTests | D3D12 / Vulkan | PASS / PASS, exit 0 |
+| KiteEnvironmentRenderingTests | D3D12 / Vulkan | PASS / PASS, exit 0 |
+| KiteRenderAcceptanceTests | D3D12 / Vulkan | PASS / PASS, exit 0 |
 
 Fixtures used `build/Tests/Work/M14-u3-surface/<case>`; logs are
 `build/m14-u3-{cascades,local,environment,acceptance}-{dx12,vulkan}.log`.
@@ -120,13 +120,13 @@ in the moved module and found no other mismatch.
 
 After fresh Debug product builds:
 
-- `AxlePreviewRenderTests.exe dx12 surfaces`: PASS, exit 0.
-- `AxlePreviewRenderTests.exe vulkan surfaces`: PASS, exit 0.
-- `AxlePreviewRenderTests.exe gl surfaces`: PASS, exit 0.
-- `AxlePreviewRenderTests.exe dx12 particles`: PASS, exit 0 after the copy fix.
-- `AxlePreviewRenderTests.exe vulkan particles`: PASS, exit 0 after the copy fix.
-- `AxlePreviewRenderTests.exe dx12 physics`: PASS, exit 0.
-- `AxleRuntimeRenderTests.exe dx12` and `dx12 cooked`: PASS, exit 0, including
+- `KitePreviewRenderTests.exe dx12 surfaces`: PASS, exit 0.
+- `KitePreviewRenderTests.exe vulkan surfaces`: PASS, exit 0.
+- `KitePreviewRenderTests.exe gl surfaces`: PASS, exit 0.
+- `KitePreviewRenderTests.exe dx12 particles`: PASS, exit 0 after the copy fix.
+- `KitePreviewRenderTests.exe vulkan particles`: PASS, exit 0 after the copy fix.
+- `KitePreviewRenderTests.exe dx12 physics`: PASS, exit 0.
+- `KiteRuntimeRenderTests.exe dx12` and `dx12 cooked`: PASS, exit 0, including
   loose/cooked startup scene, simulation/input, eight presented frames and clean shutdown.
 
 Preview logs: `build/m14-u2-preview-<backend>-<mode>.log`.
@@ -138,9 +138,9 @@ DLL directories on PATH; no DLL-launch failure was waived.
 Final Debug/Release CPU gate on the corrected source:
 
 ```text
-cmake --build build --config Release --target AxleRenderUnitTests --parallel 6  => exit 0
-build/Tests/Release/AxleRenderUnitTests.exe                                    => exit 0
-build/Tests/Debug/AxleRenderUnitTests.exe                                      => exit 0
+cmake --build build --config Release --target KiteRenderUnitTests --parallel 6  => exit 0
+build/Tests/Release/KiteRenderUnitTests.exe                                    => exit 0
+build/Tests/Debug/KiteRenderUnitTests.exe                                      => exit 0
 ```
 
 Logs: `build/m14-u2-release-build.log`, `build/m14-u2-release-unit.log` and

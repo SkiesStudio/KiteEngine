@@ -33,17 +33,17 @@ The arbitrary-HLSL fallback leaves the material renderable and publishes `froxel
 The working logs and readbacks are under `build/agent-runs/M15-U6-E/codex`. Configuration and backend directories contain the process logs. The Debug froxel-only reruns are in `Debug/dx12-focus` and `Debug/vulkan-focus`. The completed matrix writes `native-results.txt` per configuration.
 
 ```powershell
-cmake --build build --config <Config> --target AxleEnvironmentRenderingTests AxleRuntimeRenderTests AxleRHIResourceViewTests AxleRHIStateTests AxleRenderServiceTests AxleRenderUnitTests AxleVFXUnitTests AxleSceneDataUnitTests AxleSceneMutationUnitTests AxleEditorCutoverUnitTests AxleRuntimeProductParityUnitTests AxleEditor AxleRuntime -- /m:5 /v:minimal
-build/Tests/<Config>/AxleEnvironmentRenderingTests.exe <backend> <output-directory>
-build/Tests/Debug/AxleEnvironmentRenderingTests.exe <backend> <output-directory> --m15-froxel-fog
-build/Tests/<Config>/AxleRuntimeRenderTests.exe <backend>
-build/Tests/<Config>/AxleRuntimeRenderTests.exe <backend> cooked
-build/Tests/<Config>/AxleRHIStateTests.exe <backend>
-build/Tests/<Config>/AxleRHIResourceViewTests.exe <backend> storage
-build/Tests/<Config>/AxleRHIResourceViewTests.exe <backend> targets
-build/Tests/<Config>/AxleRenderServiceTests.exe <backend>
-build/Tests/<Config>/AxleRenderServiceTests.exe gl
-build/Editor/<Config>/AxleEditor.exe --project=<copied-FroxelSlit.axleproj> --verify-startup --rhi=<backend> --no-fallback --rhi-validation
+cmake --build build --config <Config> --target KiteEnvironmentRenderingTests KiteRuntimeRenderTests KiteRHIResourceViewTests KiteRHIStateTests KiteRenderServiceTests KiteRenderUnitTests KiteVFXUnitTests KiteSceneDataUnitTests KiteSceneMutationUnitTests KiteEditorCutoverUnitTests KiteRuntimeProductParityUnitTests KiteEditor KiteRuntime -- /m:5 /v:minimal
+build/Tests/<Config>/KiteEnvironmentRenderingTests.exe <backend> <output-directory>
+build/Tests/Debug/KiteEnvironmentRenderingTests.exe <backend> <output-directory> --m15-froxel-fog
+build/Tests/<Config>/KiteRuntimeRenderTests.exe <backend>
+build/Tests/<Config>/KiteRuntimeRenderTests.exe <backend> cooked
+build/Tests/<Config>/KiteRHIStateTests.exe <backend>
+build/Tests/<Config>/KiteRHIResourceViewTests.exe <backend> storage
+build/Tests/<Config>/KiteRHIResourceViewTests.exe <backend> targets
+build/Tests/<Config>/KiteRenderServiceTests.exe <backend>
+build/Tests/<Config>/KiteRenderServiceTests.exe gl
+build/Editor/<Config>/KiteEditor.exe --project=<copied-FroxelSlit.kiteproj> --verify-startup --rhi=<backend> --no-fallback --rhi-validation
 ctest --test-dir build -C <Config> --output-on-failure -R "^(SceneMutationUnitTests|SceneDataUnitTests|M15FroxelFogContract|M15HiZContract|M15OcclusionContract|M15ReflectionCaptureContract|RenderHarnessFailure)$"
 ```
 
@@ -68,6 +68,6 @@ The complete 1080p and 1440p scorecards are `M15_U6E_froxel_scorecard.txt` in th
 
 The standalone Debug VFX suite exits 1 on both native backends at the particle instance-growth fault injection in `Tests/src/Test_VFXRendering.cpp:597`. The earlier delivery recorded this same failure on the pre-U6-E baseline. Source comparison confirms the unchanged early return from emitter preparation when instance-buffer allocation fails. The fixture runs with fog disabled. Codex reproduced the current failure and did not rebuild the historical baseline. The preceding descriptor-isolation and submission-order checks pass on both backends. Logs are `Debug/standalone-vfx-D3D12.log` and `Debug/standalone-vfx-Vulkan.log`.
 
-The separate `AxleEnvironmentRenderingTests.exe gl <output-directory>` process exits 1 at WGL context creation with GLFW error 65542 in both configurations. Its skybox and IBL assertions are NOT RUN. The U6-E OpenGL fallback is verified on a real OpenGL 4.5 context by `AxleRenderServiceTests.exe gl` in both configurations and by the Debug Runtime run.
+The separate `KiteEnvironmentRenderingTests.exe gl <output-directory>` process exits 1 at WGL context creation with GLFW error 65542 in both configurations. Its skybox and IBL assertions are NOT RUN. The U6-E OpenGL fallback is verified on a real OpenGL 4.5 context by `KiteRenderServiceTests.exe gl` in both configurations and by the Debug Runtime run.
 
 The scoped review does not close the deferred interactive Editor visual checks or other milestone packages.

@@ -1,4 +1,4 @@
-# AxleEngine Milestones Directory
+# KiteEngine Milestones Directory
 
 This directory organizes all milestone-level plans and technical architecture documents across the entire engine lifecycle:
 
@@ -28,8 +28,8 @@ The root [ROADMAP.md](../../ROADMAP.md) is the master index and single source of
 
 | Previous milestone or requirement family | Current owner |
 | --- | --- |
-| Former M20 Canvas2D (`M20-01..07`, Phase 49) | **M18 Canvas2D** (`M18-01..07`, Phase 47) — clean-slate `.axleasset` (`AssetKind::Canvas`) refactor & Visual Studio immediately after completed M17 (zero dependency on deferred M16 RT, Animation, or VFX) |
-| Former M18 Animation (`M18-01..08`, Phase 47; originally M17 / M19 Phase 48.1) | **M19 Animation** (`M19-01..08`, Phase 48); legacy branch/worktree/commit labels (`feat/m17-cpu`, `AxleEngine-m17`, `M17 Batch 1..5`) retain original identifiers |
+| Former M20 Canvas2D (`M20-01..07`, Phase 49) | **M18 Canvas2D** (`M18-01..07`, Phase 47) — clean-slate `.kiteasset` (`AssetKind::Canvas`) refactor & Visual Studio immediately after completed M17 (zero dependency on deferred M16 RT, Animation, or VFX) |
+| Former M18 Animation (`M18-01..08`, Phase 47; originally M17 / M19 Phase 48.1) | **M19 Animation** (`M19-01..08`, Phase 48); legacy branch/worktree/commit labels (`feat/m17-cpu`, `KiteEngine-m17`, `M17 Batch 1..5`) retain original identifiers |
 | Former M19 VFX (`M19-01..11`, Phase 48; originally M18 / M19 Phase 48.2) | **M20 VFX** (`M20-01..11`, Phase 49) |
 | Former M24-05 Prefab Variants | **M21 Phase 50.0 (`M21-00` / `M21-A0`)** — unified with Editor Scene Undo/Redo and M21 dependency traversal/linting |
 | Former M21 Cooker & Linter (originally M20 / M19 Phase 48.4) | **M21 Prefab Variants, Cooker & Linter** (`M21-00..07`, Phase 50) |

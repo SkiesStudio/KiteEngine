@@ -9,15 +9,15 @@ A final leaf remains **NOT RUN** until the applicable checks are reconciled agai
 | Scope | Feature | Implementation and consumers | Evidence route |
 | --- | --- | --- | --- |
 | U0 | Fixture contracts and comparison | `Tests/Fixtures/M15`, `scripts/compare_images.py`, `RenderDiagnostics` | U0 baseline evidence in PLAN and the historical parity recalculation |
-| U1 | Direct lighting | `LightingService` → `ForwardPBR.hlsl` / `MaterialSurface.hlsl`, native shadow owners | AxleLocalShadowRenderingTests, AxleEnvironmentRenderingTests |
-| U2 | Environment and IBL | `SceneExtraction` → `RHIEnvironment` / `EnvironmentBake` → sky and IBL bindings | AxleEnvironmentBakeTests, AxleEnvironmentRenderingTests |
-| U3 | RHI, render graph and surface contract | `RHIViewTargets`, `RenderGraph`, `ResolvedSurface`, `ViewContext` → `RHISceneRendererPasses` | AxleRenderUnitTests, native RenderGraph and RHI resource-view checks |
-| U4 | GTAO and contact shadows | `GTAOPass` → `GTAO.hlsl` → opaque visibility/lighting resolve | AxleEnvironmentRenderingTests, U4D/U4E Editor replays |
-| U5 | Depth hierarchy, captures, SSR, LTC and planar | `HiZGenerationPass`, `ReflectionService`, capture schedulers, `ScreenSpaceReflectionPass`, `PlanarReflectionPass`, LTC shader path | AxleEnvironmentRenderingTests, roughness and red reflection Editor replays |
-| U6 | Volumetric fog | `FroxelFogPass` → media injection/integration → opaque and transparent composition | AxleEnvironmentRenderingTests, FroxelSlit Editor replay |
-| U7 | Experimental DDGI | `GIService` → `DDGIPass` → `DDGICommon.hlsli`; opt-in grid | AxleEnvironmentRenderingTests, U7_DDGI Editor replay |
-| U8 | Exposure, bloom and TAA | `PostProcessPass` and `ViewContext` → exposure, bloom, history resolve and export | AxleEnvironmentRenderingTests, U8_HDRBloomTAA Editor replay |
-| U9 | Advanced material models | `Material`, `ResolvedSurface`, `MaterialSurface.hlsl`, `SubsurfaceScatteringPass` → Preview/Runtime | AxleEnvironmentRenderingTests, Preview surfaces, U9_Materials Editor replay |
+| U1 | Direct lighting | `LightingService` → `ForwardPBR.hlsl` / `MaterialSurface.hlsl`, native shadow owners | KiteLocalShadowRenderingTests, KiteEnvironmentRenderingTests |
+| U2 | Environment and IBL | `SceneExtraction` → `RHIEnvironment` / `EnvironmentBake` → sky and IBL bindings | KiteEnvironmentBakeTests, KiteEnvironmentRenderingTests |
+| U3 | RHI, render graph and surface contract | `RHIViewTargets`, `RenderGraph`, `ResolvedSurface`, `ViewContext` → `RHISceneRendererPasses` | KiteRenderUnitTests, native RenderGraph and RHI resource-view checks |
+| U4 | GTAO and contact shadows | `GTAOPass` → `GTAO.hlsl` → opaque visibility/lighting resolve | KiteEnvironmentRenderingTests, U4D/U4E Editor replays |
+| U5 | Depth hierarchy, captures, SSR, LTC and planar | `HiZGenerationPass`, `ReflectionService`, capture schedulers, `ScreenSpaceReflectionPass`, `PlanarReflectionPass`, LTC shader path | KiteEnvironmentRenderingTests, roughness and red reflection Editor replays |
+| U6 | Volumetric fog | `FroxelFogPass` → media injection/integration → opaque and transparent composition | KiteEnvironmentRenderingTests, FroxelSlit Editor replay |
+| U7 | Experimental DDGI | `GIService` → `DDGIPass` → `DDGICommon.hlsli`; opt-in grid | KiteEnvironmentRenderingTests, U7_DDGI Editor replay |
+| U8 | Exposure, bloom and TAA | `PostProcessPass` and `ViewContext` → exposure, bloom, history resolve and export | KiteEnvironmentRenderingTests, U8_HDRBloomTAA Editor replay |
+| U9 | Advanced material models | `Material`, `ResolvedSurface`, `MaterialSurface.hlsl`, `SubsurfaceScatteringPass` → Preview/Runtime | KiteEnvironmentRenderingTests, Preview surfaces, U9_Materials Editor replay |
 | U10 | Authoring and rollout | See U10 source routes below | See consolidated U10 review and execution ledger |
 
 ## U10 checkpoints

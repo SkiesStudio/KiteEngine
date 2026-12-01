@@ -191,7 +191,7 @@ These observations are separate from the 13 executed failing expectations:
 
 ## Verification performed
 
-- Release `AxleAnimationUnitTests` build: PASS.
+- Release `KiteAnimationUnitTests` build: PASS.
 - Existing `AnimationUnitTests` and expected `AnimationHarnessFailure`: 2/2 PASS.
 - Release Editor build including Runtime dependency: PASS.
 - Additional production-API CPU probe: **exit 1, 13 regressions reproduced**.

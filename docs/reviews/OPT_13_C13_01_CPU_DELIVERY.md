@@ -6,13 +6,13 @@ Full C13-01 remains in progress; native shadows and acceptance are pending.
 
 ## Result
 
-Added `Engine/Renderer/include/Axle/CascadedShadowMap.hpp` and its implementation,
+Added `Engine/Renderer/include/Kite/CascadedShadowMap.hpp` and its implementation,
 with three/four camera-space cascade splits, fixed-world texel stabilization,
 right-handed ZO light matrices, bounded caster-depth extension, validated bias
 settings and explicit configuration/update failure behavior. No native resource
 allocation or Scene/RHI shader integration was introduced.
 
-The focused executable is registered with CTest and both `AxleAllTests` target
+The focused executable is registered with CTest and both `KiteAllTests` target
 branches. Its checks remain active in Release. Coverage includes perspective
 and positive-near orthographic cameras, lambda 0/0.85/1, three/four cascades,
 32/1024/2048/4096 resolutions, split endpoints, frustum corner containment,
@@ -42,9 +42,9 @@ Codex review, not an invented Gemini response or a native graphics review.
 
 | Command | Result |
 | --- | --- |
-| `cmake --build build --config Debug --target AxleCascadedShadowMapTests --parallel 6` | Exit 0 |
+| `cmake --build build --config Debug --target KiteCascadedShadowMapTests --parallel 6` | Exit 0 |
 | `ctest --test-dir build -C Debug -R CascadedShadowMapTests --output-on-failure` | Exit 0, 1/1 passed |
-| `cmake --build build --config Release --target AxleCascadedShadowMapTests --parallel 6` | Exit 0 |
+| `cmake --build build --config Release --target KiteCascadedShadowMapTests --parallel 6` | Exit 0 |
 | `ctest --test-dir build -C Release -R CascadedShadowMapTests --output-on-failure` | Exit 0, 1/1 passed |
 | `python scripts/check_architecture.py` | Exit 0, PASS; 562 source files / 25 CMake files |
 | `git diff --check` | Exit 0 |

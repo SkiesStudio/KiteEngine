@@ -16,7 +16,7 @@
 | **OS** | `Microsoft Windows 11 Pro` (`10.0.26200` Build `26200`, 64-bit) |
 | **CPU** | `13th Gen Intel(R) Core(TM) i5-13400` |
 | **Backends & Fallback Policy** | `Direct3D 12` & `Vulkan 1.3` with `--no-fallback` (`AllowFallback = false`, strictly physical discrete adapter); `OpenGL 4.5` compatibility fallback verified cleanly |
-| **API Validation Policy** | Validation **ON** (`--validate` / `--rhi-validation`) for `U11-E` lifecycle suites, validated 1,000-frame soak, lifetime stress tests, standalone multi-backend GPU suites, `AxleRuntime` direct launches, and 20 Editor visual captures; validation **OFF** during Release performance benchmarks & unvalidated animated/idle soaks |
+| **API Validation Policy** | Validation **ON** (`--validate` / `--rhi-validation`) for `U11-E` lifecycle suites, validated 1,000-frame soak, lifetime stress tests, standalone multi-backend GPU suites, `KiteRuntime` direct launches, and 20 Editor visual captures; validation **OFF** during Release performance benchmarks & unvalidated animated/idle soaks |
 | **Frozen Engine / Editor / Runtime / Shaders Commit** | `f35fc06a` (`U11-D2`, `git diff --stat f35fc06a -- Engine Editor Runtime` is empty) |
 | **U11 Checkpoint Lineage (`9f0980ca` -> `f35fc06a`)** | `3ffc6541` (`U11-A1`) -> `c0adedd7` (`U11-A2`) -> `040bc18c` (`U11-A3`) -> `0ca073f9` (`U11-A4`) -> `7cc36479` (`U11-B1`) -> `80f15ebe` (`U11-B2`) -> `3e51161d` (`U11-B3`) -> `fb4ef95d` (`U11-B4`) -> `91cc1b62` (`U11-B5`) -> `b67b5886` (`U11-C1`) -> `7a6a537e` (`U11-C2`) -> `42d29c29` (`U11-C3`) -> `3a57d964` (`U11-D1`) -> `f35fc06a` (`U11-D2`); independent M16 doc commits (`604dfbcc`..`5f956e89`) touch only `docs/milestones/MILESTONE_16_RAY_TRACING/` |
 
@@ -24,18 +24,18 @@
 
 | Executable | Config | Size (bytes) | SHA-256 |
 |---|---|---:|---|
-| `build/Editor/Debug/AxleEditor.exe` | Debug | `38,239,232` | `06E838E0CF2DCFE2684065A98F97B786F2F9882C3386AD2D05943B1BFE0A8A70` |
-| `build/Editor/Release/AxleEditor.exe` | Release | `14,536,704` | `061500D8B231B038981095F37455ADA25121D8DADFF48927F3E73CD4A6085B0C` |
-| `build/Runtime/Debug/AxleRuntime.exe` | Debug | `31,668,736` | `260B74AEEAB9AEFFDD0392863332972145FBF16DADB6B7425F68740ECCCA7ECB` |
-| `build/Runtime/Release/AxleRuntime.exe` | Release | `8,175,616` | `4EDD938DF7326B2D54208B0BA12903E29BD7E16829F4C554E51119F27F8DC3D3` |
-| `build/Tests/Debug/AxleM15U10BaselineScorecard.exe` | Debug | `30,542,848` | `CD2184EF86F00BA469A2D4120CD0F0CA559A70379867E9739D4E9364BB98FD57` |
-| `build/Tests/Release/AxleM15U10BaselineScorecard.exe` | Release | `6,852,096` | `265215BC4E8E503C1CE57B6BADB2913F2440CC1E56B1AF917132AAD3D9CE209A` |
-| `build/Tests/Debug/AxleRenderLifetimeStressTests.exe` | Debug | `26,263,552` | `4D6D3D6D7633648BB75963985A038017024404D00EEAF97EBCADB74D7A05873E` |
-| `build/Tests/Release/AxleRenderLifetimeStressTests.exe` | Release | `5,442,560` | `FAE1EEF63A20259A0657D3DE8897EFB0AE669292C57F86DC9CE7AD7A86654A7B` |
-| `build/Tests/Debug/AxleEnvironmentRenderingTests.exe` | Debug | `34,075,648` | `788DD97B7C91B62F3CF2F80137FC62A517AA003EAC8D64D3BE5A0490B3561B2B` |
-| `build/Tests/Release/AxleEnvironmentRenderingTests.exe` | Release | `9,069,056` | `B3323F43133B991DC3EB90665E93F30A80D0F64666580B099927B60848DD4CC7` |
-| `build/Tests/Debug/AxleRenderUnitTests.exe` | Debug | `33,563,136` | `C5FA665D93974A14EC3FF4E166F50E9296C9DFD7A7E1C12AEDB945C7A6389CB7` |
-| `build/Tests/Release/AxleRenderUnitTests.exe` | Release | `8,984,576` | `427A6F841E598535F7AF6749CF9AE8EA77FBE6D8EC91C7B45353ED6FFF9FD801` |
+| `build/Editor/Debug/KiteEditor.exe` | Debug | `38,239,232` | `06E838E0CF2DCFE2684065A98F97B786F2F9882C3386AD2D05943B1BFE0A8A70` |
+| `build/Editor/Release/KiteEditor.exe` | Release | `14,536,704` | `061500D8B231B038981095F37455ADA25121D8DADFF48927F3E73CD4A6085B0C` |
+| `build/Runtime/Debug/KiteRuntime.exe` | Debug | `31,668,736` | `260B74AEEAB9AEFFDD0392863332972145FBF16DADB6B7425F68740ECCCA7ECB` |
+| `build/Runtime/Release/KiteRuntime.exe` | Release | `8,175,616` | `4EDD938DF7326B2D54208B0BA12903E29BD7E16829F4C554E51119F27F8DC3D3` |
+| `build/Tests/Debug/KiteM15U10BaselineScorecard.exe` | Debug | `30,542,848` | `CD2184EF86F00BA469A2D4120CD0F0CA559A70379867E9739D4E9364BB98FD57` |
+| `build/Tests/Release/KiteM15U10BaselineScorecard.exe` | Release | `6,852,096` | `265215BC4E8E503C1CE57B6BADB2913F2440CC1E56B1AF917132AAD3D9CE209A` |
+| `build/Tests/Debug/KiteRenderLifetimeStressTests.exe` | Debug | `26,263,552` | `4D6D3D6D7633648BB75963985A038017024404D00EEAF97EBCADB74D7A05873E` |
+| `build/Tests/Release/KiteRenderLifetimeStressTests.exe` | Release | `5,442,560` | `FAE1EEF63A20259A0657D3DE8897EFB0AE669292C57F86DC9CE7AD7A86654A7B` |
+| `build/Tests/Debug/KiteEnvironmentRenderingTests.exe` | Debug | `34,075,648` | `788DD97B7C91B62F3CF2F80137FC62A517AA003EAC8D64D3BE5A0490B3561B2B` |
+| `build/Tests/Release/KiteEnvironmentRenderingTests.exe` | Release | `9,069,056` | `B3323F43133B991DC3EB90665E93F30A80D0F64666580B099927B60848DD4CC7` |
+| `build/Tests/Debug/KiteRenderUnitTests.exe` | Debug | `33,563,136` | `C5FA665D93974A14EC3FF4E166F50E9296C9DFD7A7E1C12AEDB945C7A6389CB7` |
+| `build/Tests/Release/KiteRenderUnitTests.exe` | Release | `8,984,576` | `427A6F841E598535F7AF6749CF9AE8EA77FBE6D8EC91C7B45353ED6FFF9FD801` |
 
 ---
 
@@ -95,13 +95,13 @@ Continuously animates `HeroCenterpiece` + `SpotLight_0` every frame via `RenderS
 
 ### 3.3 Multi-Frame Overlap, Descriptor Ring & Lifecycle Stress (`--mode=lifecycle --validate`)
 
-- **`AxleM15U10BaselineScorecard --mode=lifecycle --backend={dx12,vulkan} --validate` (Debug & Release, `4/4` PASS):**
+- **`KiteM15U10BaselineScorecard --mode=lifecycle --backend={dx12,vulkan} --validate` (Debug & Release, `4/4` PASS):**
   - `M15-U10-12.1` resize/minimize/restore (`4` cycles x `7` states including `1281x721` odd & `0x0` skip), `M15-U10-12.2` view switch/camera cut/preset switch/Epoch `1 -> 2` device reinit, and **`M15-U11-03.3` (`epoch1` & `epoch2`)** 8-frame multi-view overlap + dynamic/planar capture interleaving + live shader/material hot-reload + odd/0x0 resize -> **`steadyQueueDrains = 0`**, **`GetRHIValidationErrorCount() == 0`**.
-- **`AxleEnvironmentRenderingTests` `{dx12,vulkan}` (`Debug` & `Release`):**
+- **`KiteEnvironmentRenderingTests` `{dx12,vulkan}` (`Debug` & `Release`):**
   - `[U11-C1] Descriptor ring interleaved Main+Preview+Thumbnail 6 cycles PASS (steadyPoolCreations=0)`
   - `[U11-C2] overlappingFrames=6 interleavedViews=19 steadyQueueDrains=0 validTimestamps=1`
   - `[U11-D2] PASS transient intermediates aliased (aliases=5, committed+transient=44011520 vs u10=46804992 [D3D12] / 43779072 vs u10=46572544 [Vulkan], taaFullResCopies=1, noTaaFullResCopies=0, steadyAllocCreates=0)`
-- **`AxleRenderLifetimeStressTests` & `AxleRHIPresentationTests stress` (`Debug` & `Release`, `{dx12,vulkan}`):** all modes (`policy`, `plugin`, `{dx12,vulkan}_{plugin,native,submit,lost,worker,exception,sync}`, `stress`) **PASS** (`exit 0`).
+- **`KiteRenderLifetimeStressTests` & `KiteRHIPresentationTests stress` (`Debug` & `Release`, `{dx12,vulkan}`):** all modes (`policy`, `plugin`, `{dx12,vulkan}_{plugin,native,submit,lost,worker,exception,sync}`, `stress`) **PASS** (`exit 0`).
 
 ---
 
@@ -168,10 +168,10 @@ Every configuration below yielded **`1000/1000` valid GPU timestamp frames** (`1
 ## 5. `EDITOR VISUAL` & Standalone Corroboration (`M15-U11-05.2`)
 
 - **Consolidated Editor Visuals (20 `--no-fallback --rhi-validation` plans across Debug DX12 & Release Vulkan):**
-  - Covered all 8 M15 visual suites (`U4D`, `M15_RoughnessSweep`, `RedReflect`, `U4E`, `U6C`, `U7_DDGI`, `U8_HDRBloomTAA`, `U9_Materials`), `U10D2_Workload` (`High` & `Ultra`), and **`Samples/Sandbox/assets/scenes/M15_Showcase.axlescene`** (`High`), all reporting **`errors=0`, `failedViews=0`, `nonFinite=0`**, visually inspected via captured PNGs.
+  - Covered all 8 M15 visual suites (`U4D`, `M15_RoughnessSweep`, `RedReflect`, `U4E`, `U6C`, `U7_DDGI`, `U8_HDRBloomTAA`, `U9_Materials`), `U10D2_Workload` (`High` & `Ultra`), and **`Samples/Sandbox/assets/scenes/M15_Showcase.kitescene`** (`High`), all reporting **`errors=0`, `failedViews=0`, `nonFinite=0`**, visually inspected via captured PNGs.
   - `U10D2_Workload` `high_viewport.png` (`meanLuma=0.58875` DX12 / `0.58875` Vulkan, `PSNR=68.63 dB`, `SSIM=1.00000`, `maxErr=3.00/255`) and `ultra_viewport.png` (`PSNR=68.59 dB`, `maxErr=2.00/255`) pass strictly.
-  - `M15_Showcase.axlescene` (`m15_showcase_viewport.png` / `m15_showcase_editor.png`): gold `HeroCenterpiece` mirrors sphere grid over planar floor (`meanLuma=0.592005` DX12 / `0.591755` Vulkan, `PSNR=60.03 dB`, `SSIM=0.99998`, `3/1,311,552` edge pixels `>4/255`).
-- **Automated Parity & Suite Verification Summary (`233/233` PASS):** See [M15-U11 Parity & Acceptance Manifest](M15_U11_PARITY_MANIFEST.md) for the complete Debug/Release CTest (`108/108`), standalone GPU/GL/stress, `AxleRuntime.exe` direct, `U10-vs-U11` parity, and `U11` zero-debt static audit record.
+  - `M15_Showcase.kitescene` (`m15_showcase_viewport.png` / `m15_showcase_editor.png`): gold `HeroCenterpiece` mirrors sphere grid over planar floor (`meanLuma=0.592005` DX12 / `0.591755` Vulkan, `PSNR=60.03 dB`, `SSIM=0.99998`, `3/1,311,552` edge pixels `>4/255`).
+- **Automated Parity & Suite Verification Summary (`233/233` PASS):** See [M15-U11 Parity & Acceptance Manifest](M15_U11_PARITY_MANIFEST.md) for the complete Debug/Release CTest (`108/108`), standalone GPU/GL/stress, `KiteRuntime.exe` direct, `U10-vs-U11` parity, and `U11` zero-debt static audit record.
 
 ---
 

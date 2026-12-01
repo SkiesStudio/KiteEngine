@@ -1,4 +1,4 @@
-# AxleEngine: instructions for Gemini
+# KiteEngine: instructions for Gemini
 
 Read [the shared protocol](docs/agents/WORKING_PROTOCOL.md) and
 [the exchange](docs/agents/CODEX_GEMINI_EXCHANGE.json) before each work session.

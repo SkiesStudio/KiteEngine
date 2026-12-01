@@ -34,7 +34,7 @@ flowchart TD
 ```
 
 ### 2.1. Profiling & Debug Overlay (`M25-01`–`M25-03`)
-- **Zero-Allocation Hot Path:** `AXLE_PROFILE_SCOPE` writes fixed-size POD events into thread-local buffers, merged at frame end into a bounded ring buffer (`N` frames).
+- **Zero-Allocation Hot Path:** `KITE_PROFILE_SCOPE` writes fixed-size POD events into thread-local buffers, merged at frame end into a bounded ring buffer (`N` frames).
 - **RHI Timestamps:** Resolved asynchronously with frame-in-flight latency (matching NRI/D3D12/Vulkan fence epochs) so the Profiler never stalls the GPU.
 - **Headless / Shipping Safety:** Profiling macros compile cleanly in `Runtime/` (can be stripped or toggled via build config) with zero `Editor/` linkage in `Engine/`.
 

@@ -7,9 +7,9 @@
   "configure_exit": 0,
   "release_build_exit": 0,
   "release_build_targets": [
-    "AxleEditor",
-    "AxleRuntime",
-    "AxleAllTests"
+    "KiteEditor",
+    "KiteRuntime",
+    "KiteAllTests"
   ],
   "probe_build_exit": 0,
   "probe_cache_injection_removed": true,
@@ -17,7 +17,7 @@
     "command": [
       "rg",
       "-n",
-      "Axle::Vehicle|/bAxleVehicle/b|Engine/Vehicle|m_RuntimeVehicles|GetRuntimeVehicle|GetPrimaryRuntimeVehicle|#include.*Vehicle(?:Audio|Config|VFX)?/.hpp",
+      "Kite::Vehicle|/bKiteVehicle/b|Engine/Vehicle|m_RuntimeVehicles|GetRuntimeVehicle|GetPrimaryRuntimeVehicle|#include.*Vehicle(?:Audio|Config|VFX)?/.hpp",
       "CMakeLists.txt",
       "Engine",
       "Editor",
@@ -29,7 +29,7 @@
     "module_directory_exists": false
   },
   "probe_results": {
-    "binary": "build/opt00-review/bin/Release/AxleVehicleRetirementReview.exe",
+    "binary": "build/opt00-review/bin/Release/KiteVehicleRetirementReview.exe",
     "timeout_seconds": 60,
     "passed": 4,
     "total": 11,
@@ -142,7 +142,7 @@
     {
       "name": "integration",
       "command": [
-        "build/Tests/Release/AxleTests.exe"
+        "build/Tests/Release/KiteTests.exe"
       ],
       "exit_code": 3221226505,
       "elapsed_seconds": 8.52,
@@ -171,10 +171,10 @@
   ],
   "editor_legacy_startup": {
     "command": [
-      "build/Editor/Release/AxleEditor.exe",
+      "build/Editor/Release/KiteEditor.exe",
       "--verify-startup",
       "--project",
-      "build/opt00-review/legacy-project/LegacyReview.axleproj",
+      "build/opt00-review/legacy-project/LegacyReview.kiteproj",
       "--rhi=dx12"
     ],
     "exit_code": 0,
@@ -182,7 +182,7 @@
     "entities": 16,
     "elapsed_seconds": 1.83,
     "log": "build/opt00-review/editor-legacy-dx12.log",
-    "fixture": "Tests/Fixtures/Assets/scenes/CarTest.axlescene (copied to build-local project)"
+    "fixture": "Tests/Fixtures/Assets/scenes/CarTest.kitescene (copied to build-local project)"
   },
   "integration_step47_attribution": {
     "current_vfx_constructor_equals_503715e": true,
@@ -196,7 +196,7 @@
   "limitations": [
     "No manual Editor Play/Pause/Stop or Inspector interaction",
     "No standalone packaged player launch/export",
-    "Full AxleTests run aborted at Step 47; later steps not run in that invocation",
+    "Full KiteTests run aborted at Step 47; later steps not run in that invocation",
     "No historical baseline rebuild or sanitizer run"
   ],
   "log_root": "build/opt00-review"

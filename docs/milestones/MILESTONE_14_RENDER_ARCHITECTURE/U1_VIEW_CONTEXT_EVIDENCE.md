@@ -6,9 +6,9 @@
 
 ## 1. Implementation
 
-The new `Axle::ViewContext` lives in the Renderer layer:
+The new `Kite::ViewContext` lives in the Renderer layer:
 
-- `Engine/Renderer/include/Axle/ViewContext.hpp`
+- `Engine/Renderer/include/Kite/ViewContext.hpp`
 - `Engine/Renderer/src/ViewContext.cpp`
 
 It owns:
@@ -65,7 +65,7 @@ Pass code does not submit a queue, recycle an upload arena or reuse a descriptor
 Command:
 
 ```text
-build/Tests/Debug/AxleRenderUnitTests.exe
+build/Tests/Debug/KiteRenderUnitTests.exe
 ```
 
 Result: **exit code 0**. The new `[ViewContext]` suite passed initial observation, unchanged-view stability, resize, view switch, scene/material/feature generation, camera cut, target-generation, device-epoch and inactive-frame abandon checks. Existing RenderService, RenderWorld, worker, parallel-recording and transient-graph suites also passed.
@@ -75,7 +75,7 @@ Result: **exit code 0**. The new `[ViewContext]` suite passed initial observatio
 Command:
 
 ```text
-build/Tests/Debug/AxleRHIFrameTests.exe dx12
+build/Tests/Debug/KiteRHIFrameTests.exe dx12
 ```
 
 Result: **exit code 0**. Existing RHI frame tests passed completion-gated reuse, failed queue-submit handling, partial slot construction, abandon/rebegin and validation teardown.
@@ -85,7 +85,7 @@ Result: **exit code 0**. Existing RHI frame tests passed completion-gated reuse,
 Command:
 
 ```text
-build/Tests/Debug/AxleEnvironmentRenderingTests.exe dx12 build/Tests/Work/M14-U1-baseline-final
+build/Tests/Debug/KiteEnvironmentRenderingTests.exe dx12 build/Tests/Work/M14-U1-baseline-final
 ```
 
 Result: **exit code 0**. Native ForwardPBR/environment rendering still passed after `RHISceneRenderer` switched to `ViewContext` ownership. The fixture recorded the same 128x128 RGBA8/D32 baseline, 2 draw calls and 1 rendered entity.
@@ -93,8 +93,8 @@ Result: **exit code 0**. Native ForwardPBR/environment rendering still passed af
 ### Build and architecture checks
 
 ```text
-cmake --build build --config Debug --target AxleRenderUnitTests AxleEnvironmentRenderingTests --parallel 4  => exit 0
-cmake --build build --config Debug --target AxleRHIFrameTests --parallel 4                              => exit 0
+cmake --build build --config Debug --target KiteRenderUnitTests KiteEnvironmentRenderingTests --parallel 4  => exit 0
+cmake --build build --config Debug --target KiteRHIFrameTests --parallel 4                              => exit 0
 python scripts/check_architecture.py                                                                         => PASS
 git diff --check                                                                                              => PASS
 ```

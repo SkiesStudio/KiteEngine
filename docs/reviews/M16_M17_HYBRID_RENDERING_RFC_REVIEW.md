@@ -26,7 +26,7 @@ The recommendation is therefore **accept with conditions**:
 
 | Subsystem | Verified current state | Feasibility judgement | Required condition |
 |---|---|---|---|
-| **NVIDIA NRI** | `RHIDevice` probes `desc.tiers.rayTracing`, `desc.features.meshShader` and bindless tiers. The bundled NRI source contains AS build, RT pipeline and `CmdDispatchRays` backends for Vulkan/D3D12. | **Feasible, capability layer only.** Native API primitives exist, but Axle does not yet expose an engine-owned AS/pipeline/SBT lifecycle or ray dispatch path. | Complete M16 RHI wrappers, leases, graph states, shader table and reset/fallback tests. Do not let NRI handles escape into Scene. |
+| **NVIDIA NRI** | `RHIDevice` probes `desc.tiers.rayTracing`, `desc.features.meshShader` and bindless tiers. The bundled NRI source contains AS build, RT pipeline and `CmdDispatchRays` backends for Vulkan/D3D12. | **Feasible, capability layer only.** Native API primitives exist, but Kite does not yet expose an engine-owned AS/pipeline/SBT lifecycle or ray dispatch path. | Complete M16 RHI wrappers, leases, graph states, shader table and reset/fallback tests. Do not let NRI handles escape into Scene. |
 | **Slang/DXC** | DXC is the normal shader compiler. Slang is an optional graph compiler and can pass through DXC; its reflection adapter currently supports a constrained resource model, including individual read-only `Texture2D` bindings. | **Feasible with a toolchain gate.** Mesh/RT syntax is not equivalent to having validated entry points, reflection, descriptor indexing and both backend targets. | Add shader profiles, descriptor-indexing validation, RT/mesh compile fixtures and a last-good fallback. Do not claim universal Slang support for arbitrary bindless graphs. |
 | **RenderGraph** | `RenderGraph.hpp` describes a “sequential, whole-texture graph”; resources are borrowed. It has named dependencies and buffer declarations, but no general topological scheduler or transient aliasing allocator. | **Not ready for the RFC's async/DAG claim.** It can host a first ordered implementation, but parallel compute/RT and AS/SBT lifetime need extensions. | Add explicit resource kinds/states for AS/SBT/indirect/visibility/cluster buffers, dependency validation and only then enable async queues or aliasing. |
 | **RenderPassScheduler** | Scheduler stores `std::vector<std::unique_ptr<IRenderPass>>` and runs passes in registration order. | **Suitable seam, limited scheduling.** Dedicated passes are possible now; automatic parallel ordering is not. | Register explicit pass nodes and dependency names; add topological validation before relying on overlap. |
@@ -35,10 +35,10 @@ The recommendation is therefore **accept with conditions**:
 
 ### 2.1 Current source anchors
 
-- `Engine/Renderer/include/Axle/RenderGraph.hpp`: sequential graph, borrowed resources, explicit named dependencies.
-- `Engine/Renderer/include/Axle/RenderPass.hpp`: ordered scheduler and only a boolean `RayTracing` capability.
-- `Engine/Renderer/include/Axle/RenderWorld.hpp`: immutable snapshot boundary; no GPU-instance/meshlet/proxy fields.
-- `Engine/RHI/include/Axle/RHI/RHICommandBuffer.hpp`: compute and indirect draw wrappers; no `DispatchMesh`/task-mesh abstraction.
+- `Engine/Renderer/include/Kite/RenderGraph.hpp`: sequential graph, borrowed resources, explicit named dependencies.
+- `Engine/Renderer/include/Kite/RenderPass.hpp`: ordered scheduler and only a boolean `RayTracing` capability.
+- `Engine/Renderer/include/Kite/RenderWorld.hpp`: immutable snapshot boundary; no GPU-instance/meshlet/proxy fields.
+- `Engine/RHI/include/Kite/RHI/RHICommandBuffer.hpp`: compute and indirect draw wrappers; no `DispatchMesh`/task-mesh abstraction.
 - `Engine/RHI/src/RHIDevice.cpp`: capability discovery is present, but discovery is not an implementation.
 - `Engine/Scene/src/RHISceneRendererPasses.cpp` and `RHISceneRenderer.cpp`: fixed `ForwardTextureCount` and per-draw descriptor setup.
 - `Engine/RHI/src/RHILight.cpp`: fixed `RHIMultiLightBufferData` and `MAX_POINT_LIGHTS`/`MAX_SPOT_LIGHTS` limits.

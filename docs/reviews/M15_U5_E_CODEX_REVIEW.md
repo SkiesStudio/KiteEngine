@@ -82,15 +82,15 @@ Both final configurations pass all 14 commands each, **28/28 exit 0**:
 
 | Command/check | Debug | Release |
 | --- | --- | --- |
-| `AxleRenderUnitTests.exe --m15-reflection-capture-contract` | 0 | 0 |
-| `AxleRenderUnitTests.exe` (full, including service/math/bounds regressions) | 0 | 0 |
-| `AxleEnvironmentBakeTests.exe` | 0 | 0 |
+| `KiteRenderUnitTests.exe --m15-reflection-capture-contract` | 0 | 0 |
+| `KiteRenderUnitTests.exe` (full, including service/math/bounds regressions) | 0 | 0 |
+| `KiteEnvironmentBakeTests.exe` | 0 | 0 |
 | `ctest --test-dir build -C C -R "M15ReflectionCaptureContract\|M15EnvironmentContract\|MaterialGraph" --output-on-failure` | 0, 8/8 | 0, 8/8 |
-| `AxleRHIResourceViewTests.exe {dx12,vulkan} storage` | 0 each | 0 each |
-| `AxleRHIResourceViewTests.exe {dx12,vulkan} targets` | 0 each | 0 each |
-| `AxleEnvironmentRenderingTests.exe {dx12,vulkan} <artifact-directory>` | 0 each | 0 each |
-| `AxleEditor.exe --verify-empty-startup --rhi={dx12,vulkan} --no-fallback` | 0 each | 0 each |
-| `AxleEditor.exe --verify-startup --project Tests/Fixtures/M15/U4E/U4E.axleproj --rhi={dx12,vulkan} --no-fallback` | 0 each | 0 each |
+| `KiteRHIResourceViewTests.exe {dx12,vulkan} storage` | 0 each | 0 each |
+| `KiteRHIResourceViewTests.exe {dx12,vulkan} targets` | 0 each | 0 each |
+| `KiteEnvironmentRenderingTests.exe {dx12,vulkan} <artifact-directory>` | 0 each | 0 each |
+| `KiteEditor.exe --verify-empty-startup --rhi={dx12,vulkan} --no-fallback` | 0 each | 0 each |
+| `KiteEditor.exe --verify-startup --project Tests/Fixtures/M15/U4E/U4E.kiteproj --rhi={dx12,vulkan} --no-fallback` | 0 each | 0 each |
 
 `C` is `Debug` or `Release`; the matrix below records expanded paths/arguments.
 All native rendering runs retain U4/U5-A/B/C/D regressions and exercise U5-E,
@@ -103,8 +103,8 @@ Exact command arguments, exit codes and log paths are retained in
 `build/Codex-U5E-results.json`. Full build logs:
 `build/Codex-U5E-Debug-build-verified.log` and
 `build/Codex-U5E-Release-build-serialized.log`. Both configurations rebuild
-`AxleRenderUnitTests`, `AxleEnvironmentRenderingTests`, `AxleEnvironmentBakeTests`,
-`AxleRHIResourceViewTests`, `AxleEditor` and the six MaterialGraph test targets.
+`KiteRenderUnitTests`, `KiteEnvironmentRenderingTests`, `KiteEnvironmentBakeTests`,
+`KiteRHIResourceViewTests`, `KiteEditor` and the six MaterialGraph test targets.
 An intermediate overlapping Release build hit an object-file lock; the final
 serialized build exits 0. Its failed log is retained separately.
 

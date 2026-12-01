@@ -37,16 +37,16 @@ The user requested completion of the remaining items of Milestone 15 SubUnit 3 (
 ## Verification Evidence Matrix
 
 1. **Architecture & Standards:**
-   - `python scripts/check_architecture.py`: `AXLE_ARCH_CHECK PASS` (611 files scanned, 25 CMake files).
+   - `python scripts/check_architecture.py`: `KITE_ARCH_CHECK PASS` (611 files scanned, 25 CMake files).
    - `git diff --check`: Exit 0 (clean, no trailing whitespace or format violations).
 2. **CPU Contracts & Unit Tests:**
-   - Debug: `build/Tests/Debug/AxleRenderUnitTests.exe --m15-surface-material-contract` -> PASS (exit 0).
-   - Debug Full Suite: `build/Tests/Debug/AxleRenderUnitTests.exe` -> PASS (exit 0, all tests passed).
-   - Release: `build/Tests/Release/AxleRenderUnitTests.exe --m15-surface-material-contract` -> PASS (exit 0).
-   - Release Full Suite: `build/Tests/Release/AxleRenderUnitTests.exe` -> PASS (exit 0, all tests passed).
+   - Debug: `build/Tests/Debug/KiteRenderUnitTests.exe --m15-surface-material-contract` -> PASS (exit 0).
+   - Debug Full Suite: `build/Tests/Debug/KiteRenderUnitTests.exe` -> PASS (exit 0, all tests passed).
+   - Release: `build/Tests/Release/KiteRenderUnitTests.exe --m15-surface-material-contract` -> PASS (exit 0).
+   - Release Full Suite: `build/Tests/Release/KiteRenderUnitTests.exe` -> PASS (exit 0, all tests passed).
 3. **GPU Native Rendering (D3D12 & Vulkan Parity):**
-   - Release D3D12: `build/Tests/Release/AxleEnvironmentRenderingTests.exe dx12 build/Tests/EnvironmentRendering/U3Final-DX12` -> PASS (exit 0; `diff=(0,0,0)` on both SDR and HDR).
-   - Release Vulkan: `build/Tests/Release/AxleEnvironmentRenderingTests.exe vulkan build/Tests/EnvironmentRendering/U3Final-Vulkan` -> PASS (exit 0; `diff=(0,0,0)` on both SDR and HDR).
+   - Release D3D12: `build/Tests/Release/KiteEnvironmentRenderingTests.exe dx12 build/Tests/EnvironmentRendering/U3Final-DX12` -> PASS (exit 0; `diff=(0,0,0)` on both SDR and HDR).
+   - Release Vulkan: `build/Tests/Release/KiteEnvironmentRenderingTests.exe vulkan build/Tests/EnvironmentRendering/U3Final-Vulkan` -> PASS (exit 0; `diff=(0,0,0)` on both SDR and HDR).
 
 ---
 

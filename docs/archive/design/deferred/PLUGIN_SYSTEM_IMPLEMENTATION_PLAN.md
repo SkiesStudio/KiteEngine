@@ -165,7 +165,7 @@ The diagram groups work for orientation; the table is the exact dependency set.
   with no compatibility selection or migration required.
 - Save explicit choices atomically; derived dependency states belong to resolutions.
   Untitled Apply requires Save As.
-- **Expected files:** `Engine/Project/include/Axle/Project.hpp`, its serializer,
+- **Expected files:** `Engine/Project/include/Kite/Project.hpp`, its serializer,
   plugin selection model, `Tests/src/Test_ProjectStartup.cpp` and focused new tests.
 - **Evidence:** explicit empty, old/malformed/unsupported schema, round trip,
   failed-save rollback, relative project roots and template choices.
@@ -421,7 +421,7 @@ The diagram groups work for orientation; the table is the exact dependency set.
 - Replace configured-Editor-tree build requests with immutable project/product
   requests; validate required plugin data/assets before building.
 - Package from matching receipts into staging with compiled plugin metadata; remove
-  unconditional shipping `AxleScripts.dll` checks. Reject stale artifacts and mixed
+  unconditional shipping `KiteScripts.dll` checks. Reject stale artifacts and mixed
   project/selection/source snapshots; preserve previous successful exports on failure.
 - **Expected files:** `Editor/src/RuntimeBuild.*`, export UI, AssetCooker API/code,
   Runtime packaged startup, content mounts and build-workflow fixtures.
@@ -496,12 +496,12 @@ The following are **future interface examples**, not commands available today.
 PLG-04/11/22 must establish and document the actual names before use:
 
 ```powershell
-cmake -S . -B build-plugin-editor -DAXLE_PRODUCT=Editor -DAXLE_PROJECT_FILE=<absolute-project>
-cmake --build build-plugin-editor --config Debug --target AxleEditor
-cmake --build build-plugin-editor --config Debug --target AxlePluginTests
+cmake -S . -B build-plugin-editor -DKITE_PRODUCT=Editor -DKITE_PROJECT_FILE=<absolute-project>
+cmake --build build-plugin-editor --config Debug --target KiteEditor
+cmake --build build-plugin-editor --config Debug --target KitePluginTests
 ctest --test-dir build-plugin-editor -C Debug -L plugin --output-on-failure
-cmake -S . -B build-plugin-runtime -DAXLE_PRODUCT=Runtime -DAXLE_PROJECT_FILE=<absolute-project>
-cmake --build build-plugin-runtime --config Release --target AxleRuntime
+cmake -S . -B build-plugin-runtime -DKITE_PRODUCT=Runtime -DKITE_PROJECT_FILE=<absolute-project>
+cmake --build build-plugin-runtime --config Release --target KiteRuntime
 ```
 
 Use absolute project paths and pass arguments structurally. Do not execute the

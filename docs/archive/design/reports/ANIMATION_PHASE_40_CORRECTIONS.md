@@ -29,7 +29,7 @@ All nine review finding groups R1-R9 are addressed by the correction rows above.
 The original 13 failing expectations are covered by permanent always-active
 regressions; the ignored scratch review probe is not the acceptance harness.
 
-- Release builds PASS: `AxleEditor`, `AxleRuntime`, `AxleTests`, `AxleAnimationUnitTests`, `AxleMaterialUnitTests`, `AxleVFXUnitTests`, `AxleVFXGPUTests`.
+- Release builds PASS: `KiteEditor`, `KiteRuntime`, `KiteTests`, `KiteAnimationUnitTests`, `KiteMaterialUnitTests`, `KiteVFXUnitTests`, `KiteVFXGPUTests`.
 - CTest: 6/6 PASS, including real DX12/Vulkan VFX regression checks.
 - Legacy animation Steps 36-41: 6/6 PASS. Rendering steps initialize an actual hidden OpenGL context on NVIDIA GeForce RTX 3070.
 - Final logs: `build/animation-fix-final-build.log`, `build/animation-fix-final-ctest.log`, `build/animation-fix-legacy-36.log` through `build/animation-fix-legacy-41.log`.

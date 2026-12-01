@@ -78,10 +78,10 @@ new edges introduced in modules that already have a narrow baseline allowance.
 
 | Mutation | Expected | Actual |
 | --- | --- | --- |
-| Direct `AxleCore -> Axle::UI` in module CMakeLists (control) | Reject, exit 1 | Exit 1 |
+| Direct `KiteCore -> Kite::UI` in module CMakeLists (control) | Reject, exit 1 | Exit 1 |
 | Same edge in `Engine/Core/nested/CMakeLists.txt`, reached by `add_subdirectory(nested)` | Reject | **PASS, exit 0** |
-| `set(NEW_DEP Axle::UI)` then `AxleAsset -> ${NEW_DEP}` | Reject | **PASS, exit 0** |
-| New Core source includes `../../Scene/include/Axle/Scene.hpp` | Reject | **PASS, exit 0** |
+| `set(NEW_DEP Kite::UI)` then `KiteAsset -> ${NEW_DEP}` | Reject | **PASS, exit 0** |
+| New Core source includes `../../Scene/include/Kite/Scene.hpp` | Reject | **PASS, exit 0** |
 
 Each mutation lives in its own review workspace; production source is not changed.
 The relative include resolves to a real header in the fixture.
@@ -163,13 +163,13 @@ production libraries. Review checks did not initialize GPU rendering.
 
 | Command/check | Result | Evidence |
 | --- | --- | --- |
-| `cmake --build build --config Debug --target AxleJobsECSTests --parallel 6` | Exit 0 | `build-jobs-debug.log` |
+| `cmake --build build --config Debug --target KiteJobsECSTests --parallel 6` | Exit 0 | `build-jobs-debug.log` |
 | Same command with `--config Release` | Exit 0; LNK4098 recorded | `build-jobs-release.log` |
 | `ctest --test-dir build -C Debug --output-on-failure` | Exit 0; 11/11 | `ctest-debug.log` |
 | Same CTest command with Release | Exit 0; 11/11 | `ctest-release.log` |
-| `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/AxleJobsECSTests.exe --workspace build/opt01-review/debug --report build/opt01-review/harness-debug.json` | Collector exit 0; 3 PASS, 4 recorded defects, 3 intentional probes | `harness-debug.json`, `debug/*.log` |
+| `python scripts/run_jobs_ecs_harness.py build/Tests/Debug/KiteJobsECSTests.exe --workspace build/opt01-review/debug --report build/opt01-review/harness-debug.json` | Collector exit 0; 3 PASS, 4 recorded defects, 3 intentional probes | `harness-debug.json`, `debug/*.log` |
 | Same runner with Release binary and separate `release` workspace/report | Identical classifications; collector exit 0 | `harness-release.json`, `release/*.log` |
-| `python Tests/Review/ArchitectureBaseline/run_review.py --queued-binary build/opt01-review/queued-control/bin/Release/AxleOPT01QueuedReview.exe` | Exit **1**; seven failed contracts, one passing direct-edge control | `adversarial.log`, `adversarial/review-ayj9v_o6/results.json` |
+| `python Tests/Review/ArchitectureBaseline/run_review.py --queued-binary build/opt01-review/queued-control/bin/Release/KiteOPT01QueuedReview.exe` | Exit **1**; seven failed contracts, one passing direct-edge control | `adversarial.log`, `adversarial/review-ayj9v_o6/results.json` |
 | Queued native control configure/build | Both exit 0 | `configure-queued-control.log`, `build-queued-control.log` |
 | Queued native control execution | Exit **1** on correct queued main-thread callback | `queued-control.log`, `queued-control.json` |
 | Release compiler probe with CMake unavailable | Exit **1**; `compilationSucceeded=0` | `compiler-no-cmake.log`, `compiler-no-cmake.json` |
@@ -186,7 +186,7 @@ acceptance gaps in its checker and harness.
 
 - Only the changed jobs/ECS executable and opt-in review control were rebuilt in
   this review. CTest also ran the existing delivered unchanged suite binaries.
-- Editor/Runtime builds and full `AxleTests.exe`/GPU integration were **not rerun**.
+- Editor/Runtime builds and full `KiteTests.exe`/GPU integration were **not rerun**.
   Gemini reports those results; this review does not relabel them as independent.
 - No native interactive Inspector/Play/Pause/Stop, packaged-player/export,
   sanitizer, performance or concurrent DLL-unload verification was performed.

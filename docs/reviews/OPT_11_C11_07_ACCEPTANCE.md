@@ -67,7 +67,7 @@ NVIDIA Corporation. NRI remains pinned at
 
 | Gate | Debug | Release |
 | --- | --- | --- |
-| `AxleAllTests`, `AxleEditor`, `AxleRuntime` full build | PASS | PASS |
+| `KiteAllTests`, `KiteEditor`, `KiteRuntime` full build | PASS | PASS |
 | Full CTest, scene/plugin/asset/physics/render/RHI/architecture/stress | 91/91 PASS | 91/91 PASS |
 | Serialized real-product runner | 47/47 PASS | 47/47 PASS |
 | Additional native Editor restart candidates | 6/6 PASS | 6/6 PASS |
@@ -168,19 +168,19 @@ native rerun or Gemini approval.
 ## Reproduction and limits
 
 ```powershell
-cmake -S . -B build -DAXLE_ENABLE_OPT11_LIFETIME_NATIVE_TESTS=ON
-cmake --build build --config CONFIG --target AxleAllTests AxleEditor AxleRuntime --parallel 6
+cmake -S . -B build -DKITE_ENABLE_OPT11_LIFETIME_NATIVE_TESTS=ON
+cmake --build build --config CONFIG --target KiteAllTests KiteEditor KiteRuntime --parallel 6
 ctest --test-dir build -C CONFIG --output-on-failure
 python scripts/run_opt11_product_acceptance.py --config CONFIG
 python scripts/run_opt11_product_acceptance.py --config CONFIG --restart-only --output build/c11_07_restart_products/CONFIG
-build/Tests/CONFIG/AxleRenderAcceptanceTests.exe dx12 build/c11_07_measurements/CONFIG/dx12
-build/Tests/CONFIG/AxleRenderAcceptanceTests.exe vulkan build/c11_07_measurements/CONFIG/vulkan
+build/Tests/CONFIG/KiteRenderAcceptanceTests.exe dx12 build/c11_07_measurements/CONFIG/dx12
+build/Tests/CONFIG/KiteRenderAcceptanceTests.exe vulkan build/c11_07_measurements/CONFIG/vulkan
 ```
 
 Use Debug and Release separately. Additional regressions invoke
-`AxleTransientGraphTests.exe` with each backend's `_alias` and
-`_alias_fail_submit`, then `AxleRHIResourceTests`, `AxleRHIStateTests`,
-`AxleRHIRetirementTests`, `AxleRHIFrameTests` with `dx12` and `vulkan`.
+`KiteTransientGraphTests.exe` with each backend's `_alias` and
+`_alias_fail_submit`, then `KiteRHIResourceTests`, `KiteRHIStateTests`,
+`KiteRHIRetirementTests`, `KiteRHIFrameTests` with `dx12` and `vulkan`.
 
 Logs/manifests: `build/c11_07_final_{debug,release}_build.log`,
 `build/c11_07_final_{Debug,Release}_ctest.log`, configuration-specific

@@ -24,7 +24,7 @@ The user authorized sequential implementation of Milestone 15 items `M15-U3-20` 
 ## U3-22 — Explicit unsupported feature masks and fallback diagnostics
 
 **PASS (self-verification).**
-- Defined `UnsupportedSurfaceFeatures` bitmask and diagnostic helper in `Engine/Renderer/include/Axle/ResolvedSurface.hpp` covering `Sheen`, `Subsurface`, `Absorption`, `Refraction`, and `Dispersion`.
+- Defined `UnsupportedSurfaceFeatures` bitmask and diagnostic helper in `Engine/Renderer/include/Kite/ResolvedSurface.hpp` covering `Sheen`, `Subsurface`, `Absorption`, `Refraction`, and `Dispersion`.
 - When custom or graph material pipelines encounter unsupported lobes, `BuildUnsupportedFeaturesDiagnostic` generates a structured diagnostic string `SURFACE_UNSUPPORTED_FEATURES: ... (mask=0x...)` and sets `ResolvedSurface::Fallback = true`.
 - Verified in `Test_M15_SurfaceAndMaterialContractUnit.cpp`: 0 mask produces clean diagnostics; non-zero flags generate correct feature names and bitmasks.
 
@@ -42,15 +42,15 @@ The user authorized sequential implementation of Milestone 15 items `M15-U3-20` 
 ## Verification Evidence Matrix
 
 1. **Architecture & Standards:**
-   - `python scripts/check_architecture.py`: `AXLE_ARCH_CHECK PASS` (611 files, 25 CMake files).
+   - `python scripts/check_architecture.py`: `KITE_ARCH_CHECK PASS` (611 files, 25 CMake files).
    - `git diff --check`: Exit 0 (no trailing whitespace or format issues).
 2. **CPU Contracts & Unit Tests:**
-   - Debug: `build/Tests/Debug/AxleRenderUnitTests.exe --m15-surface-material-contract` (exit 0).
-   - Debug Suite: `build/Tests/Debug/AxleRenderUnitTests.exe` (exit 0).
-   - Release: `build/Tests/Release/AxleRenderUnitTests.exe --m15-surface-material-contract` (exit 0).
-   - Release Suite: `build/Tests/Release/AxleRenderUnitTests.exe` (exit 0).
+   - Debug: `build/Tests/Debug/KiteRenderUnitTests.exe --m15-surface-material-contract` (exit 0).
+   - Debug Suite: `build/Tests/Debug/KiteRenderUnitTests.exe` (exit 0).
+   - Release: `build/Tests/Release/KiteRenderUnitTests.exe --m15-surface-material-contract` (exit 0).
+   - Release Suite: `build/Tests/Release/KiteRenderUnitTests.exe` (exit 0).
 3. **GPU Native Rendering (D3D12 & Vulkan):**
-   - Debug D3D12: `build/Tests/Debug/AxleEnvironmentRenderingTests.exe native-dx12 build/Tests/EnvironmentRendering/Debug-DX12` (exit 0, `diff=(0,0,0)`).
-   - Debug Vulkan: `build/Tests/Debug/AxleEnvironmentRenderingTests.exe native-vulkan build/Tests/EnvironmentRendering/Debug-Vulkan` (exit 0, `diff=(0,0,0)`).
-   - Release D3D12: `build/Tests/Release/AxleEnvironmentRenderingTests.exe native-dx12 build/Tests/EnvironmentRendering/Release-DX12` (exit 0, `diff=(0,0,0)`).
-   - Release Vulkan: `build/Tests/Release/AxleEnvironmentRenderingTests.exe native-vulkan build/Tests/EnvironmentRendering/Release-Vulkan` (exit 0, `diff=(0,0,0)`).
+   - Debug D3D12: `build/Tests/Debug/KiteEnvironmentRenderingTests.exe native-dx12 build/Tests/EnvironmentRendering/Debug-DX12` (exit 0, `diff=(0,0,0)`).
+   - Debug Vulkan: `build/Tests/Debug/KiteEnvironmentRenderingTests.exe native-vulkan build/Tests/EnvironmentRendering/Debug-Vulkan` (exit 0, `diff=(0,0,0)`).
+   - Release D3D12: `build/Tests/Release/KiteEnvironmentRenderingTests.exe native-dx12 build/Tests/EnvironmentRendering/Release-DX12` (exit 0, `diff=(0,0,0)`).
+   - Release Vulkan: `build/Tests/Release/KiteEnvironmentRenderingTests.exe native-vulkan build/Tests/EnvironmentRendering/Release-Vulkan` (exit 0, `diff=(0,0,0)`).

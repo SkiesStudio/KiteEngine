@@ -19,24 +19,24 @@
 | **Frozen Engine / Editor / Runtime / Shaders Commit** | `4abbc663` (`4abbc66382d4bcaed9f52e4cfe81d2c936b5e896`, `git diff --stat 4abbc663 -- Engine Editor Runtime` is empty) |
 | **`U10-D1` Test Fixes / Parity Manifest Commits** | `b10da533` (`Tests/`), `104798df` (`docs/reviews/M15_U10_PARITY_MANIFEST.md` & `PLAN.md`) |
 | **`U10-D2` Test Harness Commit** | `34e216e9` (`34e216e990bba19a9d3428332f50a9f777f2d8cf` — `Tests/`-only: `M15U10BaselineScorecardMain.cpp`, `RenderWorkerStress.cpp`, `Tests/CMakeLists.txt`) |
-| **Fixtures / Scene Specs** | Programmatic reproducible `U10D2_Workload` + exported `build/agent-runs/u10d2/workload/U10D2_Workload.axlescene` & `U10D2.axleproj` |
+| **Fixtures / Scene Specs** | Programmatic reproducible `U10D2_Workload` + exported `build/agent-runs/u10d2/workload/U10D2_Workload.kitescene` & `U10D2.kiteproj` |
 
 ### Executable Hashes (`SHA-256`)
 
 | Executable | Config | SHA-256 |
 |---|---|---|
-| `build/Tests/Release/AxleM15U10BaselineScorecard.exe` | Release | `899EA3E6501FD41117A2C498BB6ECE8DF41D2F8A5C3CAEE35007F76B172E9E04` |
-| `build/Tests/Debug/AxleM15U10BaselineScorecard.exe` | Debug | `BFCF4EFA794544C22BDE73B61CBD1616D1AB82F7B1B2C0781B8FED74C19F5FF0` |
-| `build/Tests/Release/AxleRenderLifetimeStressTests.exe` | Release | `41764B98E728A6BA639ECAE2733377E081BC02B981A4D40DA9E6D91E54B28D38` |
-| `build/Tests/Debug/AxleRenderLifetimeStressTests.exe` | Debug | `DEE62A7081181D34DAEDBF109AC73E8E9564C2E8BA2CF986C9F05570D9C5B6B8` |
-| `build/Editor/Debug/AxleEditor.exe` | Debug (`4abbc663`) | `77096447B0B787EF19F75579D6CB2C7DBB48E6E4433B2B381CC94693` |
-| `build/Editor/Release/AxleEditor.exe` | Release (`4abbc663`) | `7CCBB6F5EE243CD650C0C946001ABD8B499A9A2BE016CF32392A579D9B1A8B64` |
+| `build/Tests/Release/KiteM15U10BaselineScorecard.exe` | Release | `899EA3E6501FD41117A2C498BB6ECE8DF41D2F8A5C3CAEE35007F76B172E9E04` |
+| `build/Tests/Debug/KiteM15U10BaselineScorecard.exe` | Debug | `BFCF4EFA794544C22BDE73B61CBD1616D1AB82F7B1B2C0781B8FED74C19F5FF0` |
+| `build/Tests/Release/KiteRenderLifetimeStressTests.exe` | Release | `41764B98E728A6BA639ECAE2733377E081BC02B981A4D40DA9E6D91E54B28D38` |
+| `build/Tests/Debug/KiteRenderLifetimeStressTests.exe` | Debug | `DEE62A7081181D34DAEDBF109AC73E8E9564C2E8BA2CF986C9F05570D9C5B6B8` |
+| `build/Editor/Debug/KiteEditor.exe` | Debug (`4abbc663`) | `77096447B0B787EF19F75579D6CB2C7DBB48E6E4433B2B381CC94693` |
+| `build/Editor/Release/KiteEditor.exe` | Release (`4abbc663`) | `7CCBB6F5EE243CD650C0C946001ABD8B499A9A2BE016CF32392A579D9B1A8B64` |
 
 ---
 
 ## 2. Reproducible Reference Workload (`M15-U10-14.3`)
 
-Constructed identically across C++ `M15U10BaselineScorecard` and serialized `U10D2_Workload.axlescene`:
+Constructed identically across C++ `M15U10BaselineScorecard` and serialized `U10D2_Workload.kitescene`:
 - **Scene Geometry:** `48` entities (`49` with optional `DDGIProbeGrid` in `UltraDDGI`), `36` mesh instances (`16` PBR metallic/roughness sweep spheres, `4` SSS spheres with `SubsurfaceEnabled=true`, `2` emissive bloom beacons, `12` shadow-casting cube/cylinder pillars, `1` hero centerpiece sphere, `1` large planar reflector floor `builtin://plane` scaled `16x1x16`).
 - **Mesh Counts:** `176,677` vertices, `339,170` triangles; `drawCalls = 219` (`Low`/`Medium`, planar disabled on `Low`, `Planar` enabled `Medium` only if scene triggers or preset enables — note `Low`/`Medium` have `EnablePlanarReflections = false` in `RenderQualityPreset.cpp`, `758` draws in `High`/`Ultra`, `2,534` draws in `UltraDDGI` including DDGI probe geometry capture passes).
 - **Lighting & Environment:**
@@ -62,8 +62,8 @@ Constructed identically across C++ `M15U10BaselineScorecard` and serialized `U10
 
 *Note on `Tests/rendering/RenderWorkerStress.cpp`:* Cold Debug/Validated Vulkan shader & pipeline compilation across 63 pipelines took `15.1–15.9s`, triggering a pre-existing `15s` `Until()` test timeout at line 55. Raising that test wait limit to `45s` inside `RenderWorkerStress.cpp` (preserving Engine/Editor/Runtime freeze at `4abbc663`) eliminated the flaky timeout across every backend and configuration:
 
-- `AxleRenderLifetimeStressTests`: Debug & Release **PASS** across `{dx12, vulkan}` x `{native, submit, lost, worker, exception, sync}` (post-edit runs logged in `build/agent-runs/u10d2/logs/`).
-- `AxleRHIPresentationTests {dx12, vulkan} stress`: Debug & Release **PASS** (`U10-D2` & `U10-D1` verified).
+- `KiteRenderLifetimeStressTests`: Debug & Release **PASS** across `{dx12, vulkan}` x `{native, submit, lost, worker, exception, sync}` (post-edit runs logged in `build/agent-runs/u10d2/logs/`).
+- `KiteRHIPresentationTests {dx12, vulkan} stress`: Debug & Release **PASS** (`U10-D2` & `U10-D1` verified).
 - `python scripts/check_architecture.py`: **PASS** (`Files scanned: 629; CMake files: 25`).
 - `ctest --test-dir build -C Release --output-on-failure`: **107/107 PASS** (`254.74s`, post-edit).
 
@@ -167,7 +167,7 @@ Measurements strictly separate three distinct layers:
 
 ## 5. `EDITOR VISUAL` Corroboration (`M15-U10-15.1`)
 
-Verified via `AxleEditor.exe --rhi={dx12,vulkan} --no-fallback --rhi-validation` on `build/agent-runs/u10d2/workload/U10D2.axleproj` (`U10D2_Workload.axlescene`, camera `(0.0, 4.5, 13.5)`, `telemetry 1`):
+Verified via `KiteEditor.exe --rhi={dx12,vulkan} --no-fallback --rhi-validation` on `build/agent-runs/u10d2/workload/U10D2.kiteproj` (`U10D2_Workload.kitescene`, camera `(0.0, 4.5, 13.5)`, `telemetry 1`):
 - `EditorVisual_Dbg_dx12` (`exit=0`, `61.8s`): `VISUAL_CONSOLE infos=176 warnings=0 errors=0 okViews=47 failedViews=0`; viewport captures `high_viewport.png` (`1472x891`, `nonFinite=0`, `nonBlack=1311552`, `meanLuma=0.588877`) and `ultra_viewport.png` (`meanLuma=0.588744`) + `high_editor.png` (`2560x1369`) visually inspected.
 - `EditorVisual_Rel_vulkan` (`exit=0`, `36.0s`): `VISUAL_CONSOLE infos=176 warnings=10 errors=0 okViews=47 failedViews=0` (`10` startup `vkCreateGraphicsPipelines` unconsumed vertex attribute warnings only); `high_viewport.png` (`nonFinite=0`, `meanLuma=0.58875`) and `ultra_viewport.png` (`meanLuma=0.588744`) + `high_editor.png` visually inspected.
 - **DX12 vs Vulkan Viewport Parity (`scripts/compare_images.py` tolerances: `PSNR >= 40 dB`, `SSIM >= 0.985`, `maxChErr <= 4/255 = 0.015686`):**

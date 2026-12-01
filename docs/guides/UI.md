@@ -19,7 +19,7 @@ UIDocument owns nodes in a unique_ptr arena. Parent/children, root, ID map and b
 
 ## 2. Canvas assets
 
-Use a Canvas-root `.axleasset` descriptor for new UI assets. Legacy `.axleui` paths remain in some loading/fallback code. See the [asset format reference](../reference/ASSET_FORMAT.md) and the maintained [RacingHUD asset](../../Tests/Fixtures/Assets/ui/RacingHUD.axleasset) for syntax.
+Use a Canvas-root `.kiteasset` descriptor for new UI assets. Legacy `.kiteui` paths remain in some loading/fallback code. See the [asset format reference](../reference/ASSET_FORMAT.md) and the maintained [RacingHUD asset](../../Tests/Fixtures/Assets/ui/RacingHUD.kiteasset) for syntax.
 
 ```text
 Canvas {

@@ -23,14 +23,14 @@ The runner exposes `--m15-roughness-sweep-reference` and CTest registers `M15Rou
 
 ## Verification
 
-All commands ran from `D:\WorkSpace\AxleEngine`.
+All commands ran from `D:\WorkSpace\KiteEngine`.
 
 | Check | Debug | Release |
 |---|---:|---:|
-| `cmake --build build --config <config> --target AxleRenderUnitTests --parallel 6` | exit 0 | exit 0 |
+| `cmake --build build --config <config> --target KiteRenderUnitTests --parallel 6` | exit 0 | exit 0 |
 | `ctest --test-dir build -C <config> -R '^M15RoughnessSweepReference$' --output-on-failure` | 1/1 PASS | 1/1 PASS |
 | `ctest --test-dir build -C <config> -R '^(M15RoughnessSweepReference|M15BRDFReference|M15PrimaryLightingReference|RenderUnitTests)$' --output-on-failure` | 4/4 PASS | 4/4 PASS |
-| `AxleRenderUnitTests.exe --m15-roughness-sweep-reference` | exit 0 | exit 0 |
+| `KiteRenderUnitTests.exe --m15-roughness-sweep-reference` | exit 0 | exit 0 |
 
 Reference output is stable in both configurations:
 

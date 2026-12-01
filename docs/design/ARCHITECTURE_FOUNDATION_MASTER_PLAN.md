@@ -80,7 +80,7 @@ Current source still needs these additional boundaries:
 | --- | --- | --- |
 | Stable authored asset identity | [AssetManager](../../Engine/Asset/src/AssetManager.cpp) generates UUID on missing/invalid metadata; [.gitignore](../../.gitignore) ignores metadata | AF-01 |
 | Core bootstrap/upward dependencies | [Core CMake](../../Engine/Core/CMakeLists.txt), [Application](../../Engine/Core/src/Application.cpp) | AF-02, then PLG-05 host linkage |
-| Scene data integrates concrete systems/resources | [Scene](../../Engine/Scene/include/Axle/Scene.hpp), [Components](../../Engine/Scene/include/Axle/Components.hpp), [Scene target](../../Engine/Scene/CMakeLists.txt) | AF-03, EJ mutation/phase semantics, PLG extension implementations |
+| Scene data integrates concrete systems/resources | [Scene](../../Engine/Scene/include/Kite/Scene.hpp), [Components](../../Engine/Scene/include/Kite/Components.hpp), [Scene target](../../Engine/Scene/CMakeLists.txt) | AF-03, EJ mutation/phase semantics, PLG extension implementations |
 | Asset identity/import/cook/GPU coupling | [Asset target](../../Engine/Asset/CMakeLists.txt) | AF-04 and P41-11 GPU resource path |
 | NRI device/resource readiness and submission | [RHIDevice](../../Engine/RHI/src/RHIDevice.cpp), [RHITexture](../../Engine/RHI/src/RHITexture.cpp), [RHICommandBuffer](../../Engine/RHI/src/RHICommandBuffer.cpp) | NRI contract + P41 |
 | Runtime UI needs real submission | [Canvas2D](../../Engine/UI/src/UI2D/Canvas2D.cpp), [Runtime UI caller](../../Runtime/src/RuntimeLayer.cpp) | P41-19 architecture clarification, not a new UI authoring project |
@@ -229,7 +229,7 @@ by canonical project-root-relative paths and have no persistent UUID. Native Eng
 text assets embed one versioned UUID in their own file. There are no generated
 .meta/.uid/.import files and no source-controlled central identity registry.
 
-The current envelope is a first-line comment: "# AxleFileIdentity: 1 <uint64>".
+The current envelope is a first-line comment: "# KiteFileIdentity: 1 <uint64>".
 The body remains owned by its native serializer. Existing valid UUIDs survive
 save, project-root relocation, and native rename/move. Explicitly copying a native
 asset as a new asset allocates a new identity; raw copies retain bytes and use a

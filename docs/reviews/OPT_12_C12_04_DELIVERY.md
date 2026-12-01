@@ -53,7 +53,7 @@ filename role heuristics or borrow a process-global last-good decoded image.
 Content is decoded through production `DecodeImage`, not mock metadata.
 
 A raw path uses graph color space/sampler, full resolution and generated mips. An
-explicit `.axleasset` Texture descriptor supplies a root-relative raw `source`,
+explicit `.kiteasset` Texture descriptor supplies a root-relative raw `source`,
 `generateMips` and `maxResolution`. Descriptor dependencies include both files.
 Duplicate/unknown/malformed fields, nested descriptors, noncanonical source paths,
 unsupported types and prefiltering fail with the authored graph node/path attached.
@@ -145,16 +145,16 @@ Final-source verification (all commands exit 0):
 
 | Command | Result | Log under `build/agent-runs/` |
 | --- | --- | --- |
-| `cmake --build build --config Debug --target AxleAllTests AxleEditor AxleRuntime --parallel 12` | PASS | `c12_04_final_source_debug_build.log` |
+| `cmake --build build --config Debug --target KiteAllTests KiteEditor KiteRuntime --parallel 12` | PASS | `c12_04_final_source_debug_build.log` |
 | `ctest --test-dir build -C Debug --output-on-failure` | **101/101 PASS**, 235.86 seconds | `c12_04_final_debug_ctest.log` |
-| `cmake --build build --config Release --target AxleMaterialGraphResourceTests AxleMaterialGraphRuntimeTests AxleMaterialGraphCompilerTests AxleMaterialGraphTests AxleMaterialUnitTests AxleEditor AxleRuntime --parallel 8` | PASS | `c12_04_final_source_release_build.log` |
+| `cmake --build build --config Release --target KiteMaterialGraphResourceTests KiteMaterialGraphRuntimeTests KiteMaterialGraphCompilerTests KiteMaterialGraphTests KiteMaterialUnitTests KiteEditor KiteRuntime --parallel 8` | PASS | `c12_04_final_source_release_build.log` |
 | `ctest --test-dir build -C Release -R '^MaterialGraph(ResourceTests\|ResourceGPU_.*\|Tests\|CompilerTests\|RuntimeTests\|RuntimeGPU_.*\|GPU_.*)$\|^MaterialUnitTests$' --output-on-failure` | **11/11 PASS** | `c12_04_final_release_ctest.log` |
 | `python scripts/check_architecture.py` | **558 sources / 25 CMake PASS** | Session output and independent review |
 | Whitespace, exchange schema/history, changed-document links | PASS, **142 local links** | Session tool output |
 
 Both final builds follow all R1/R2/R3 source/test corrections, including the
 nonexistent-relative-root edge. No production/test changes followed these builds.
-GPU modes were enabled with `AXLE_ENABLE_MATERIAL_GRAPH_GPU_TESTS=ON` and remain
+GPU modes were enabled with `KITE_ENABLE_MATERIAL_GRAPH_GPU_TESTS=ON` and remain
 opt-in by default. All six compiler/runtime/resource native modes execute physical
 D3D12/Vulkan in each configuration. This includes final corrected command-only
 texture/sampler lifetime probes.

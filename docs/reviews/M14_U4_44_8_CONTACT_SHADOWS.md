@@ -6,7 +6,7 @@ Implemented and verified. The depth-backed fullscreen stage now supports a short
 
 ## Verification
 
-- Debug and Release `AxleEnvironmentRenderingTests` builds: exit 0.
+- Debug and Release `KiteEnvironmentRenderingTests` builds: exit 0.
 - D3D12, Vulkan and OpenGL fixtures in Debug and Release: exit 0 for every backend.
 - Native smoke fixture enables GTAO and contact shadows together, then restores the default path.
 - `python scripts/check_architecture.py`: PASS.
