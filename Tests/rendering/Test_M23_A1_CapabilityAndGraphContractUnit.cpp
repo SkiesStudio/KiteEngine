@@ -73,12 +73,19 @@ bool RunM23A1CapabilityAndGraphContractUnitTests() {
                      fixedCountOnly.GetDecision(BackendFeature::DrawIndirectCount).State == BackendFeatureState::Fallback,
                      "M23-A1: Missing SupportsDrawIndirectCount downgrades only DrawIndirectCount to FixedCount Fallback");
 
-        // Downgrade BindlessTier below Tier 2
+        // BindlessTier >= 1 keeps downgraded BindlessMaterials active while Tier 0 falls back cleanly
         caps.BindlessTier = 1;
+        const auto tier1Bindless = RenderBackendPolicy::FromDevice(caps);
+        RENDER_CHECK(tier1Bindless.Supports(BackendFeature::VisibilityBuffer) &&
+                     tier1Bindless.Supports(BackendFeature::BindlessMaterials),
+                     "M23: BindlessMaterials supports BindlessTier >= 1 without invalidating VisibilityBuffer");
+
+        caps.BindlessTier = 0;
         const auto lowBindless = RenderBackendPolicy::FromDevice(caps);
         RENDER_CHECK(lowBindless.Supports(BackendFeature::VisibilityBuffer) &&
                      !lowBindless.Supports(BackendFeature::BindlessMaterials),
-                     "M23-A1: BindlessMaterials requires BindlessTier >= 2 without invalidating VisibilityBuffer");
+                     "M23: BindlessMaterials requires BindlessTier >= 1 without invalidating VisibilityBuffer");
+        caps.BindlessTier = 2;
 
         // Disable integer visibility format support
         caps.SupportsVisibilityBufferFormats = false;
@@ -148,7 +155,11 @@ bool RunM23A1CapabilityAndGraphContractUnitTests() {
         // Negative: >= 64 DWORD Root Signature
         {
             auto bloated = BuildReferenceM23PipelineLayout(M23PipelineFamily::VisibilityResolveCompute);
-            bloated.RootConstants[0].size = 256u; // 64 DWORDs from root constants alone
+            if (bloated.RootConstants.empty()) {
+                bloated.RootConstants.push_back({ 0u, 256u, nri::StageBits::COMPUTE_SHADER });
+            } else {
+                bloated.RootConstants[0].size = 256u; // 64 DWORDs from root constants alone
+            }
             const auto res = ValidateM23PipelineRootSignature(bloated, M23PipelineFamily::VisibilityResolveCompute);
             RENDER_CHECK(!res.Valid && res.RootDwords >= MaxD3D12RootSignatureDwords,
                          "M23-A1: Reject pipeline exceeding 64-DWORD D3D12 Root Signature budget");

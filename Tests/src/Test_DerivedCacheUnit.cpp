@@ -8,6 +8,7 @@
 #include <Axle/ProjectCooker.hpp>
 #include <Axle/SectionedBinaryContainer.hpp>
 #include <Axle/StaticMeshLOD.hpp>
+#include <Axle/StaticMeshlet.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -159,11 +160,10 @@ namespace {
         SectionedBinaryWriter::SectionInput lods{};
         DC_CHECK(StaticMeshLODBuilder::MakeLODSectionInput(lodBuild.Chain, lods), "Encoded real LODS section");
 
+        const StaticMeshletBuildResult mshlBuild = StaticMeshletBuilder::Build(mesh);
+        DC_CHECK(mshlBuild.Success, "Built real MSHL payload for HeroCube");
         SectionedBinaryWriter::SectionInput mshl{};
-        std::memcpy(mshl.FourCC, "MSHL", 4);
-        mshl.SchemaVersion = AssetSerializer::AXLEBIN_M23_OPTIONAL_SCHEMA_VERSION;
-        mshl.Flags = AXDC_SECTION_OPTIONAL_FALLBACK;
-        mshl.Data = { 0xAA, 0xBB, 0xCC, 0xDD };
+        DC_CHECK(StaticMeshletBuilder::MakeMeshletSectionInput(mshlBuild.Data, mshl), "Encoded real MSHL section");
 
         SectionedBinaryWriter::SectionInput cdagFuture{};
         std::memcpy(cdagFuture.FourCC, "CDAG", 4);

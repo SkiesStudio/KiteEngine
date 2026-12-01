@@ -1,3 +1,4 @@
+#include <Axle/AssetSerializer.hpp>
 #include <Axle/ClusteredLightData.hpp>
 #include <Axle/FileSystem.hpp>
 #include <Axle/GeometryVisibilityPolicy.hpp>
@@ -10,6 +11,9 @@
 #include <Axle/RHISceneRenderer.hpp>
 #include <Axle/RHIObjectPicker.hpp>
 #include <Axle/RenderWorld.hpp>
+#include <Axle/StaticClusterDAG.hpp>
+#include <Axle/UnifiedGeometryArena.hpp>
+#include <Axle/VisBufferBinningData.hpp>
 #include <Axle/VisibilityBufferData.hpp>
 #include <Axle/RHI/RHIBindless.hpp>
 #include <Axle/RHI/RHIBuffer.hpp>
@@ -1138,6 +1142,267 @@ namespace {
         return true;
     }
 
+    bool RunSubtestE_MainPathGPUDrivenParity(RHIType backend, RHISceneRenderer& renderer) {
+        auto& device = RHIDevice::Get();
+
+        // Build a dense 20x20 grid facing +Z for multi-level ClusterDAG baking
+        AxleMeshSource gridSrc{};
+        gridSrc.Name = "SubE_DAGGrid20x20";
+        constexpr uint32_t kSeg = 20u;
+        constexpr uint32_t kVx = kSeg + 1u;
+        gridSrc.Vertices.resize(size_t(kVx) * kVx);
+        gridSrc.Normals.resize(size_t(kVx) * kVx);
+        gridSrc.UVs.resize(size_t(kVx) * kVx);
+        for (uint32_t y = 0u; y < kVx; ++y) {
+            const float ty = static_cast<float>(y) / static_cast<float>(kSeg);
+            const float py = (ty - 0.5f) * 1.4f;
+            for (uint32_t x = 0u; x < kVx; ++x) {
+                const float tx = static_cast<float>(x) / static_cast<float>(kSeg);
+                const float px = (tx - 0.5f) * 1.4f;
+                const float pz = 0.08f * std::sin(tx * 6.28318f) * std::cos(ty * 6.28318f);
+                const size_t idx = size_t(y) * kVx + x;
+                gridSrc.Vertices[idx] = { px, py, pz };
+                gridSrc.Normals[idx] = { 0.0f, 0.0f, 1.0f };
+                gridSrc.UVs[idx] = { tx * 2.0f, ty * 2.0f };
+            }
+        }
+        for (uint32_t y = 0u; y < kSeg; ++y) {
+            for (uint32_t x = 0u; x < kSeg; ++x) {
+                const uint32_t i00 = y * kVx + x;
+                const uint32_t i10 = y * kVx + (x + 1u);
+                const uint32_t i01 = (y + 1u) * kVx + x;
+                const uint32_t i11 = (y + 1u) * kVx + (x + 1u);
+                gridSrc.Indices.push_back(i00);
+                gridSrc.Indices.push_back(i10);
+                gridSrc.Indices.push_back(i11);
+                gridSrc.Indices.push_back(i00);
+                gridSrc.Indices.push_back(i11);
+                gridSrc.Indices.push_back(i01);
+            }
+        }
+
+        StaticClusterDAGProfile dagProfile{};
+        dagProfile.BaseMeshletProfile.MaxVertices = 64u;
+        dagProfile.BaseMeshletProfile.MaxTriangles = 126u;
+        dagProfile.TargetClustersPerGroup = 4u;
+        dagProfile.SimplifyTargetRatio = 0.5f;
+        const StaticClusterDAGBuildResult dagBuild = StaticClusterDAGBuilder::Build(gridSrc, dagProfile);
+        M23_CHECK(dagBuild.Success && !dagBuild.Data.Nodes.empty(),
+                  "SubE StaticClusterDAGBuilder::Build failed: " + dagBuild.ErrorMessage);
+        std::vector<uint8_t> gpuBlob;
+        std::string blobErr;
+        M23_CHECK(StaticClusterDAGBuilder::PackGPUHierarchyBlob(dagBuild.Data, gpuBlob, &blobErr),
+                  "SubE PackGPUHierarchyBlob failed: " + blobErr);
+
+        auto dagMesh = RHIMesh::CreateFromRaw(
+            gridSrc.Vertices, gridSrc.Indices, gridSrc.Normals, gridSrc.UVs, glm::vec4(1.0f), "SubE_DAGGrid");
+        auto cubeMesh = RHIMesh::CreateCube(0.65f);
+        M23_CHECK(dagMesh && dagMesh->IsValid() && cubeMesh && cubeMesh->IsValid(), "SubE meshes invalid");
+        auto dagView = dagMesh->CaptureView();
+        auto cubeView = cubeMesh->CaptureView();
+
+        auto* arena = renderer.GetGeometryArena();
+        M23_CHECK(arena && arena->IsValid(), "SubE geometry arena invalid");
+        AssetGeometryAdmissionRequest admReq{};
+        admReq.AssetKey = 980101ull;
+        admReq.AssetName = "SubE_DAGGrid";
+        admReq.FallbackMeshView = dagView;
+        admReq.OptionalHierarchyData = gpuBlob.data();
+        admReq.OptionalHierarchyBytes = gpuBlob.size();
+        AssetAdmissionReport admReport{};
+        const ArenaGeometryHandle admHandle = arena->AdmitAssetGeneration(admReq, nullptr, &admReport);
+        M23_CHECK(admHandle.Valid && admHandle.HasHierarchy && admReport.HierarchyResident,
+                  "SubE failed admitting CDAG hierarchy into renderer geometry arena: " + admReport.Reason);
+
+        // Two distinct materials (SolidColor + TexturedPBR) to exercise material-family binning & indirect bucketing
+        auto texAlbedo = std::make_shared<RHITexture>();
+        auto texDesc = RHITextureDesc::RenderTarget2D(16u, 16u, RHITextureFormat::RGBA8_UNORM, "SubE_GridTex");
+        texDesc.Usage = RHITextureUsage::ShaderResource;
+        M23_CHECK(texAlbedo->Init(texDesc), "SubE albedo texture init failed");
+        {
+            std::vector<uint8_t> bytes(16u * 16u * 4u, 255u);
+            for (uint32_t i = 0u; i < 16u * 16u; ++i) {
+                const uint32_t x = i % 16u;
+                const uint32_t y = i / 16u;
+                const bool chk = ((x / 4u + y / 4u) % 2u) == 0u;
+                bytes[i * 4u + 0u] = chk ? 55u : 205u;
+                bytes[i * 4u + 1u] = chk ? 165u : 95u;
+                bytes[i * 4u + 2u] = 220u;
+                bytes[i * 4u + 3u] = 255u;
+            }
+            nri::TextureSubresourceUploadDesc sub{ bytes.data(), 1u, 16u * 4u, 16u * 16u * 4u };
+            nri::TextureUploadDesc up{};
+            up.texture = texAlbedo->GetNative();
+            up.subresources = &sub;
+            up.planes = nri::PlaneBits::COLOR;
+            up.after = { nri::AccessBits::SHADER_RESOURCE, nri::Layout::SHADER_RESOURCE, nri::StageBits::FRAGMENT_SHADER };
+            M23_CHECK(device.UploadData(&up, 1, nullptr, 0) == nri::Result::SUCCESS, "SubE texture upload failed");
+        }
+
+        RHIMaterialDesc mdSolid{};
+        mdSolid.ShadingModel = RHIShadingModel::SolidColor;
+        mdSolid.SurfaceType = SurfaceType::Opaque;
+        mdSolid.CullMode = CullMode::Back;
+        mdSolid.BaseColor = { 0.88f, 0.42f, 0.18f, 1.0f };
+        mdSolid.Roughness = 0.42f;
+        auto matSolid = std::make_shared<RHIMaterial>(mdSolid);
+
+        RHIMaterialDesc mdTex{};
+        mdTex.ShadingModel = RHIShadingModel::TexturedPBR;
+        mdTex.SurfaceType = SurfaceType::Opaque;
+        mdTex.CullMode = CullMode::Back;
+        mdTex.BaseColor = { 1.0f, 1.0f, 1.0f, 1.0f };
+        mdTex.Roughness = 0.38f;
+        auto matTex = std::make_shared<RHIMaterial>(mdTex);
+        matTex->SetTexture(RHITextureSlot::Albedo, texAlbedo);
+
+        RenderWorld world{};
+        world.SceneRevision = 1u;
+        world.DirectionalLight = RenderDirectionalLight{};
+        world.DirectionalLight->Direction = glm::normalize(glm::vec3(0.25f, 0.55f, 0.80f));
+        world.DirectionalLight->Intensity = 1.35f;
+        world.DirectionalLight->AmbientIntensity = 0.30f;
+        world.DirectionalLight->CastsShadows = false;
+        world.Skybox.Enabled = false;
+
+        // 12 entities sharing 2 materials across 4x3 grid (plus CDAG panels & occluded rear cubes)
+        uint32_t nextID = 800u;
+        for (uint32_t row = 0u; row < 3u; ++row) {
+            for (uint32_t col = 0u; col < 4u; ++col) {
+                RenderMeshInstance inst{};
+                inst.EntityID = nextID;
+                inst.StableUUID = UUID(static_cast<uint64_t>(nextID));
+                const bool useDag = (row == 1u);
+                const bool useTex = ((row + col) % 2u) == 0u;
+                inst.NativeMesh = useDag ? dagMesh : cubeMesh;
+                inst.NativeView = useDag ? dagView : cubeView;
+                const float x = (static_cast<float>(col) - 1.5f) * 1.35f;
+                const float y = (static_cast<float>(row) - 1.0f) * 1.15f;
+                const float z = -4.2f - 0.15f * static_cast<float>(col);
+                inst.WorldTransform = glm::translate(glm::mat4(1.0f), { x, y, z });
+                inst.PrevWorldTransform = inst.WorldTransform;
+                inst.Material.RHIMaterialAsset = useTex ? matTex : matSolid;
+                inst.Material.AlbedoColor = useTex ? mdTex.BaseColor : mdSolid.BaseColor;
+                inst.CastsShadows = false;
+                world.Meshes.push_back(std::move(inst));
+                ++nextID;
+            }
+        }
+
+        constexpr uint32_t W = 256u;
+        constexpr uint32_t H = 192u;
+        RHITexture colorTex, depthTex;
+        M23_CHECK(colorTex.Init(RHITextureDesc::RenderTarget2D(W, H, RHITextureFormat::RGBA8_UNORM, "SubE_Color")) &&
+                  depthTex.Init(RHITextureDesc::DepthStencil2D(W, H, RHITextureFormat::D32_FLOAT, "SubE_Depth")),
+                  "SubE render targets init failed");
+
+        PerspectiveCamera cam(52.0f, static_cast<float>(W) / static_cast<float>(H), 0.1f, 100.0f);
+        cam.SetPosition({ 0.0f, 0.0f, 1.5f });
+
+        auto makeSettings = [&](GeometryVisibilityMode mode) {
+            SceneRenderSettings s{};
+            s.GeometryRouteMode = mode;
+            s.EnableBindlessMaterials = true;
+            s.EnableClusteredLighting = false;
+            s.EnableShadows = false;
+            s.EnableSkybox = false;
+            s.EnableGTAO = false;
+            s.EnableSSR = false;
+            s.EnablePlanarReflections = false;
+            s.EnableTAA = false;
+            s.EnableParticles = false;
+            s.EnableStudioLightLobes = false;
+            s.EnableToneMapping = false;
+            s.EnableMeshLOD = true;
+            s.EnableLODTemporalDither = false;
+            s.LODBias = 3.0f;
+            return s;
+        };
+
+        // 1. CPUForward reference
+        renderer.RenderWorldView(world, cam, &colorTex, &depthTex, makeSettings(GeometryVisibilityMode::CPUForward));
+        M23_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubE CPUForward baseline failed");
+        const auto cpuImg = ReadbackRGBA8(colorTex);
+
+        // 2. GPUIndirectLOD camera indirect culler in ForwardOpaquePass
+        renderer.RenderWorldView(world, cam, &colorTex, &depthTex, makeSettings(GeometryVisibilityMode::GPUIndirectLOD));
+        M23_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubE GPUIndirectLOD render failed");
+        M23_CHECK(renderer.GetLastEffectiveViewRoute().GeometryRoute == EffectiveGeometryRoute::GPUCulledIndexedIndirectLOD,
+                  "SubE expected effective GPUCulledIndexedIndirectLOD route");
+        const uint32_t camBatches = renderer.GetLastCameraGPUIndirectBatchCount();
+        const uint32_t camCands = renderer.GetLastCameraGPUIndirectCandidateCount();
+        M23_CHECK(camBatches >= 1u && camBatches <= 2u && camCands >= 12u,
+                  "SubE expected 12 candidates compacted into <=2 camera indirect batches, got batches=" +
+                  std::to_string(camBatches) + " cands=" + std::to_string(camCands));
+        const auto gpuIndImg = ReadbackRGBA8(colorTex);
+        const float diffInd = MeanRGBDiff(gpuIndImg, cpuImg);
+        M23_CHECK(diffInd < 0.025f, "SubE GPUIndirectLOD vs CPUForward diff too high: " + std::to_string(diffInd));
+
+        // 3. VisibilityIndexed (2 frames to prime + test Two-Phase History Hi-Z + Current-Max Hi-Z + Binned/Wave resolve)
+        const auto visIdxSettings = makeSettings(GeometryVisibilityMode::VisibilityIndexed);
+        renderer.RenderWorldView(world, cam, &colorTex, &depthTex, visIdxSettings);
+        M23_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubE VisibilityIndexed frame 1 failed");
+        renderer.RenderWorldView(world, cam, &colorTex, &depthTex, visIdxSettings);
+        M23_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubE VisibilityIndexed frame 2 failed");
+        M23_CHECK(renderer.GetLastEffectiveViewRoute().GeometryRoute == EffectiveGeometryRoute::VisibilityIndexedIndirect,
+                  "SubE expected effective VisibilityIndexedIndirect route");
+        const uint32_t dagCands = renderer.GetLastVisibilityDAGCandidateCount();
+        M23_CHECK(dagCands >= 12u && renderer.WasLastVisibilityTwoPhaseHiZUsed() && renderer.WasLastVisibilityBinnedResolveUsed(),
+                  "SubE expected DAG>=12 + TwoPhaseHiZ + BinnedResolve active, got dagCands=" +
+                  std::to_string(dagCands) +
+                  " twoPhase=" + std::to_string(renderer.WasLastVisibilityTwoPhaseHiZUsed() ? 1 : 0) +
+                  " binned=" + std::to_string(renderer.WasLastVisibilityBinnedResolveUsed() ? 1 : 0));
+
+        VisBinTelemetry binTel{};
+        std::array<uint32_t, 4> waveTel{};
+        M23_CHECK(renderer.ReadbackLastVisibilityBinnedTelemetry(binTel) &&
+                  binTel.TotalTiles > 0u && binTel.ActiveForegroundTiles > 0u,
+                  "SubE expected non-empty binned tile telemetry on VisibilityIndexed");
+        M23_CHECK(renderer.ReadbackLastVisibilityWaveTelemetry(waveTel) &&
+                  (waveTel[0] + waveTel[1]) > 0u,
+                  "SubE expected non-zero wave/fallback resolve telemetry on VisibilityIndexed");
+
+        const auto visIdxImg = ReadbackRGBA8(colorTex);
+        const float diffVisIdx = MeanRGBDiff(visIdxImg, cpuImg);
+        M23_CHECK(diffVisIdx < 0.03f,
+                  "SubE VisibilityIndexed vs CPUForward diff too high: " + std::to_string(diffVisIdx));
+
+        // 4. VisibilityMeshShader (VisibilityTaskMesh with indirect list from Two-Phase ClusterCuller)
+        const auto visMeshSettings = makeSettings(GeometryVisibilityMode::VisibilityMeshShader);
+        renderer.RenderWorldView(world, cam, &colorTex, &depthTex, visMeshSettings);
+        M23_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubE VisibilityMeshShader frame 1 failed");
+        renderer.RenderWorldView(world, cam, &colorTex, &depthTex, visMeshSettings);
+        M23_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubE VisibilityMeshShader frame 2 failed");
+        if (device.GetCapabilities().IsMeshShaderSupported && device.GetCapabilities().SupportsMeshShaderInterface) {
+            M23_CHECK(renderer.GetLastEffectiveViewRoute().GeometryRoute == EffectiveGeometryRoute::VisibilityTaskMesh,
+                      "SubE expected effective VisibilityTaskMesh route on mesh-shader-capable GPU");
+        }
+        M23_CHECK(renderer.GetLastVisibilityDAGCandidateCount() >= 12u &&
+                  renderer.WasLastVisibilityTwoPhaseHiZUsed() &&
+                  renderer.WasLastVisibilityBinnedResolveUsed(),
+                  "SubE expected DAG + TwoPhaseHiZ + BinnedResolve on VisibilityMeshShader");
+
+        VisBinTelemetry meshBinTel{};
+        std::array<uint32_t, 4> meshWaveTel{};
+        M23_CHECK(renderer.ReadbackLastVisibilityBinnedTelemetry(meshBinTel) &&
+                  meshBinTel.TotalTiles > 0u && meshBinTel.ActiveForegroundTiles > 0u &&
+                  renderer.ReadbackLastVisibilityWaveTelemetry(meshWaveTel) &&
+                  (meshWaveTel[0] + meshWaveTel[1]) > 0u,
+                  "SubE expected binned + wave telemetry on VisibilityMeshShader");
+
+        const auto visMeshImg = ReadbackRGBA8(colorTex);
+        const float diffVisMesh = MeanRGBDiff(visMeshImg, cpuImg);
+        M23_CHECK(diffVisMesh < 0.03f,
+                  "SubE VisibilityMeshShader vs CPUForward diff too high: " + std::to_string(diffVisMesh));
+
+        std::cout << "  PASS SubtestE Main-Path GPU Parity (" << (backend == RHIType::Vulkan ? "vulkan" : "dx12")
+                  << ": camBatches=" << camBatches << "/12 diffInd=" << diffInd
+                  << " dagCands=" << dagCands << " binTiles=" << binTel.ActiveForegroundTiles
+                  << " wave=(" << waveTel[0] << "," << waveTel[1] << ")"
+                  << " diffVisIdx=" << diffVisIdx << " diffVisMesh=" << diffVisMesh << ")\n";
+        return true;
+    }
+
     bool RunGPUTests(RHIType backend) {
         const std::filesystem::path assetRoot = std::filesystem::path(AXLE_TEST_WORKSPACE_DIR);
         M23_CHECK(std::filesystem::exists(assetRoot / "assets/materials/reference/textures/carbon_weave.tga"),
@@ -1158,6 +1423,7 @@ namespace {
                   RunSubtestA_BindlessMaterialGraphs(backend, renderer, tempDir) &&
                   RunSubtestB_HybridVisBufferAndPicking(renderer) &&
                   RunSubtestC_ReceiverContractsAndLODHistory(renderer) &&
+                  RunSubtestE_MainPathGPUDrivenParity(backend, renderer) &&
                   RunSubtestD_LifecycleIsolationAndDeviceReset(backend, renderer);
         renderer.Shutdown();
 

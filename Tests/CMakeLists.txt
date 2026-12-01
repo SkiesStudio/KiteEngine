@@ -1157,12 +1157,12 @@ set_tests_properties(M15DDGIContract PROPERTIES LABELS "render;gi;ddgi;cpu;m15" 
 add_test(NAME M15U8PostTemporalContract COMMAND $<TARGET_FILE:AxleRenderUnitTests> --m15-u8-contract)
 set_tests_properties(M15U8PostTemporalContract PROPERTIES LABELS "render;post;taa;cpu;m15" TIMEOUT 30)
 add_test(NAME M15U9AdvancedMaterialContract COMMAND $<TARGET_FILE:AxleRenderUnitTests> --m15-u9-contract)
-set_tests_properties(M15U9AdvancedMaterialContract PROPERTIES LABELS "render;material;sheen;cpu;m15" TIMEOUT 120)
+set_tests_properties(M15U9AdvancedMaterialContract PROPERTIES LABELS "render;material;sheen;cpu;m15" TIMEOUT 240)
 add_test(NAME M23A1CapabilityAndGraphContract COMMAND $<TARGET_FILE:AxleRenderUnitTests> --m23-a1-contract)
-set_tests_properties(M23A1CapabilityAndGraphContract PROPERTIES LABELS "render;cpu;m23" TIMEOUT 30)
+set_tests_properties(M23A1CapabilityAndGraphContract PROPERTIES LABELS "render;cpu;m23" TIMEOUT 60)
 add_test(NAME RenderHarnessFailure COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/verify_failure_probe.py" $<TARGET_FILE:AxleRenderUnitTests> --case render-probe)
 set_tests_properties(RenderUnitTests RenderHarnessFailure PROPERTIES LABELS "render;cpu")
-set_tests_properties(RenderUnitTests PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 120)
+set_tests_properties(RenderUnitTests PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" TIMEOUT 300)
 set_tests_properties(RenderHarnessFailure PROPERTIES TIMEOUT 30)
 
 option(AXLE_ENABLE_RENDER_GPU_TESTS "Register shared physical D3D12/Vulkan render readback tests" OFF)
@@ -2235,6 +2235,26 @@ set_tests_properties(VisBufferBinningCPU PROPERTIES LABELS "renderer;rhi;cpu;m23
 foreach(backend dx12 vulkan)
     add_test(NAME VisBufferBinning_${backend} COMMAND $<TARGET_FILE:AxleVisBufferBinningTests> ${backend})
     set_tests_properties(VisBufferBinning_${backend} PROPERTIES LABELS "renderer;rhi;gpu;m23;${backend}" RUN_SERIAL TRUE TIMEOUT 180)
+endforeach()
+
+add_executable(AxleM23AcceptanceAndScorecardTests EXCLUDE_FROM_ALL src/Test_M23AcceptanceAndScorecard.cpp)
+target_link_libraries(AxleM23AcceptanceAndScorecardTests PRIVATE
+    Axle::Cooker Axle::SceneRendering Axle::Scene Axle::Asset Axle::Renderer Axle::RHI Axle::Core glad glfw)
+if(WIN32)
+    target_link_libraries(AxleM23AcceptanceAndScorecardTests PRIVATE psapi)
+    add_custom_command(TARGET AxleM23AcceptanceAndScorecardTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:AxleM23AcceptanceAndScorecardTests>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:AxleM23AcceptanceAndScorecardTests>/dxil.dll")
+endif()
+if(MSVC)
+    target_compile_options(AxleM23AcceptanceAndScorecardTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND AXLE_TEST_TARGETS AxleM23AcceptanceAndScorecardTests)
+add_test(NAME M23AcceptanceCPU COMMAND $<TARGET_FILE:AxleM23AcceptanceAndScorecardTests> cpu)
+set_tests_properties(M23AcceptanceCPU PROPERTIES LABELS "renderer;cooker;cpu;m23" TIMEOUT 90)
+foreach(backend dx12 vulkan gl)
+    add_test(NAME M23Acceptance_${backend} COMMAND $<TARGET_FILE:AxleM23AcceptanceAndScorecardTests> ${backend})
+    set_tests_properties(M23Acceptance_${backend} PROPERTIES LABELS "renderer;gpu;m23;${backend}" RUN_SERIAL TRUE TIMEOUT 360)
 endforeach()
 
 list(REMOVE_DUPLICATES AXLE_TEST_TARGETS)

@@ -470,12 +470,13 @@ static bool Run() {
             "M23-A1 physical device supports R32_UINT and RG32_UINT ColorAttachment + ShaderResource visibility formats");
 
         const auto activePolicy = RenderBackendPolicy::FromDevice(caps);
+        const bool expectedMeshShaders = caps.IsMeshShaderSupported && caps.SupportsMeshShaderInterface;
         RENDER_CHECK(activePolicy.Supports(BackendFeature::VisibilityBuffer) &&
                      activePolicy.Supports(BackendFeature::ClusteredForwardPlus) &&
                      activePolicy.Supports(BackendFeature::IndexedIndirect) &&
-                     !activePolicy.Supports(BackendFeature::MeshShaders) &&
+                     activePolicy.Supports(BackendFeature::MeshShaders) == expectedMeshShaders &&
                      !activePolicy.Supports(BackendFeature::RayTracing),
-            "M23-A1 physical device policy exposes Vis/Clustered/Indirect while gating MeshShaders and RT");
+            "M23 physical device policy exposes Vis/Clustered/Indirect (+ MeshShaders when supported) while gating RT");
 
         // Verify device-created RHIAutoPipelineLayout passes M23 < 64 DWORD and space0..space9 ABI check
         const auto visResolveRef = BuildReferenceM23PipelineLayout(M23PipelineFamily::VisibilityResolveCompute);
@@ -717,10 +718,22 @@ static bool Run() {
             RenderGraph gMesh;
             gMesh.SetBackendPolicy(&activePolicy);
             gMesh.AddPass("VisibilityMesh", {});
+            const bool hasMeshShaders = caps.IsMeshShaderSupported && caps.SupportsMeshShaderInterface;
             RENDER_CHECK(gMesh.RequirePassFeatures("VisibilityMesh", { BackendFeature::MeshShaders }) &&
-                         !gMesh.Compile(true) &&
-                         gMesh.GetError().find("MeshShaders") != std::string::npos,
-                "M23-A1 active device policy rejects MeshShaders pass before M23-H2 interface acquisition");
+                         gMesh.Compile(true) == hasMeshShaders &&
+                         (hasMeshShaders || gMesh.GetError().find("MeshShaders") != std::string::npos),
+                "M23 active device policy admits MeshShaders pass when supported");
+
+            RHIDeviceCapabilities unprobedMeshCaps = caps;
+            unprobedMeshCaps.SupportsMeshShaderInterface = false;
+            const auto unprobedMeshPolicy = RenderBackendPolicy::FromDevice(unprobedMeshCaps);
+            RenderGraph gGatedMesh;
+            gGatedMesh.SetBackendPolicy(&unprobedMeshPolicy);
+            gGatedMesh.AddPass("VisibilityMesh", {});
+            RENDER_CHECK(gGatedMesh.RequirePassFeatures("VisibilityMesh", { BackendFeature::MeshShaders }) &&
+                         !gGatedMesh.Compile(true) &&
+                         gGatedMesh.GetError().find("MeshShaders") != std::string::npos,
+                "M23 device policy without MeshShaderInterface rejects MeshShaders pass");
         }
     }
     return true;
