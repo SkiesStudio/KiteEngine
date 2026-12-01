@@ -152,8 +152,18 @@ namespace Kite {
         uint32_t CompletedFaces = 0;
         uint32_t TotalFaces = 6;
         uint32_t FailureCount = 0;
+        ReflectionProbeStorageMode EffectiveStorageMode = ReflectionProbeStorageMode::Cubemap;
+        uint64_t ResidentBytes = 0;
+        std::string FallbackReason;
         ReflectionInvalidation PendingInvalidation{};
         std::string LastDiagnostic;
+    };
+
+    struct OctahedralPrefilterStats {
+        uint32_t OctahedralProbeCount = 0;
+        uint32_t CubemapFallbackCount = 0;
+        uint64_t TotalOctahedralBytes = 0;
+        uint64_t SavedVsCubemapBytes = 0;
     };
 
     struct DynamicReflectionCaptureCacheStats {

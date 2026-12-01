@@ -50,6 +50,8 @@ cbuffer MaterialConstants : register(b3, space0) {
 };
 
 Texture2D u_AlbedoMap : register(t0, space1);
+Texture2D<uint> u_CurrDecalCorrespondenceHash : register(t0, space2);
+Texture2D<uint> u_PrevDecalCorrespondenceHash : register(t1, space2);
 SamplerState u_Sampler : register(s0, space0);
 
 #include "LODDitherCommon.hlsli"

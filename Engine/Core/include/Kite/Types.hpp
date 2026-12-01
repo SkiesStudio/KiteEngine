@@ -119,4 +119,69 @@ namespace Kite {
         if (str == "Manual" || str == "manual") return PlanarReflectionCaptureMode::Manual;
         return PlanarReflectionCaptureMode::Automatic;
     }
+
+    enum class ReflectionProbeStorageMode : uint8_t {
+        Auto = 0,
+        Cubemap = 1,
+        Octahedral = 2
+    };
+
+    inline const char* ReflectionProbeStorageModeToString(ReflectionProbeStorageMode mode) {
+        switch (mode) {
+            case ReflectionProbeStorageMode::Auto:       return "Auto";
+            case ReflectionProbeStorageMode::Cubemap:    return "Cubemap";
+            case ReflectionProbeStorageMode::Octahedral: return "Octahedral";
+            default:                                     return "Cubemap";
+        }
+    }
+
+    inline ReflectionProbeStorageMode StringToReflectionProbeStorageMode(std::string_view str) {
+        if (str == "Auto" || str == "auto") return ReflectionProbeStorageMode::Auto;
+        if (str == "Octahedral" || str == "octahedral") return ReflectionProbeStorageMode::Octahedral;
+        return ReflectionProbeStorageMode::Cubemap;
+    }
+
+    enum class DecalChannelMask : uint32_t {
+        None      = 0u,
+        BaseColor = 1u << 0,
+        Normal    = 1u << 1,
+        Roughness = 1u << 2,
+        All       = BaseColor | Normal | Roughness
+    };
+
+    inline constexpr DecalChannelMask operator|(DecalChannelMask lhs, DecalChannelMask rhs) {
+        return static_cast<DecalChannelMask>(static_cast<uint32_t>(lhs) | static_cast<uint32_t>(rhs));
+    }
+
+    inline constexpr DecalChannelMask operator&(DecalChannelMask lhs, DecalChannelMask rhs) {
+        return static_cast<DecalChannelMask>(static_cast<uint32_t>(lhs) & static_cast<uint32_t>(rhs));
+    }
+
+    inline constexpr DecalChannelMask operator~(DecalChannelMask mask) {
+        return static_cast<DecalChannelMask>(~static_cast<uint32_t>(mask));
+    }
+
+    inline constexpr bool HasDecalChannel(DecalChannelMask mask, DecalChannelMask channel) {
+        return (static_cast<uint32_t>(mask) & static_cast<uint32_t>(channel)) != 0u;
+    }
+
+    enum class DecalNormalBlendMode : uint8_t {
+        ReorientedNormalMapping = 0,
+        LinearBlend = 1
+    };
+
+    inline const char* DecalNormalBlendModeToString(DecalNormalBlendMode mode) {
+        switch (mode) {
+            case DecalNormalBlendMode::LinearBlend: return "LinearBlend";
+            case DecalNormalBlendMode::ReorientedNormalMapping:
+            default:                                return "ReorientedNormalMapping";
+        }
+    }
+
+    inline DecalNormalBlendMode StringToDecalNormalBlendMode(std::string_view str) {
+        if (str == "LinearBlend" || str == "linear_blend" || str == "Linear") {
+            return DecalNormalBlendMode::LinearBlend;
+        }
+        return DecalNormalBlendMode::ReorientedNormalMapping;
+    }
 }

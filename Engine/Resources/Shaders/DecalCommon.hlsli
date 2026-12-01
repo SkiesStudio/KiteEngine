@@ -1,0 +1,91 @@
+#ifndef KITE_DECAL_COMMON_HLSLI
+#define KITE_DECAL_COMMON_HLSLI
+
+// Byte-locked M24 Scene Rendering decal ABI shared with Engine/Renderer/include/Kite/DecalData.hpp.
+
+#define KITE_MAX_DECALS_PER_VIEW          256u
+#define KITE_MAX_DECALS_PER_TILE          32u
+#define KITE_DECAL_TILE_SIZE_PX           16u
+#define KITE_INVALID_DECAL_MATERIAL_INDEX 0xFFFFFFFFu
+
+#define KITE_DECAL_CHANNEL_NONE       0u
+#define KITE_DECAL_CHANNEL_BASE_COLOR 1u
+#define KITE_DECAL_CHANNEL_NORMAL     2u
+#define KITE_DECAL_CHANNEL_ROUGHNESS  4u
+#define KITE_DECAL_CHANNEL_ALL        7u
+
+#define KITE_DECAL_NORMAL_BLEND_RNM    0u
+#define KITE_DECAL_NORMAL_BLEND_LINEAR 1u
+
+// Byte-locked 160-byte GPU decal volume descriptor.
+struct GPUDecalVolume {
+    float4 WorldToLocalRow0;      // xyz + translation column, transforms WS -> [-0.5, 0.5]^3 local OBB
+    float4 WorldToLocalRow1;
+    float4 WorldToLocalRow2;
+    float4 WorldToLocalRow3;
+    float4 BoundsSphere;          // xyz = world center, w = bounding sphere radius
+    float4 AlbedoTintAndOpacity;  // rgb = linear tint, w = scalar opacity
+    float4 MaterialAndFadeParams; // x = scalar roughness, y = scalar metallic, z = normal strength, w = cos(angleCutoff)
+    uint4  TextureHandlesAndFlags;// x = albedoBindlessIdx, y = normalBindlessIdx, z = roughBindlessIdx, w = packedFlags
+    uint4  MaskAndCorrespondence; // x = ReceiverMask, y = DecalIDHash, z = SortOrderAndSampler, w = EntityID
+    float4 UVScaleOffset;         // xy = uvScale, zw = uvOffset
+};
+
+// Byte-locked 256-byte decal cull/project view constants.
+struct DecalPassConstants {
+    float4x4 InvViewProjection;
+    float4x4 ViewProjection;
+    float4   CameraPosAndFade;      // xyz = camera position, w = distance fade scale
+    float4   ViewportAndTileParams; // x = width, y = height, z = 1/width, w = 1/height
+    uint4    TileGridAndCounts;     // x = tileCountX, y = tileCountY, z = activeDecalCount, w = flags
+    float4   ViewForwardAndBias;    // xyz = camera forward, w = receiver depth bias
+    float4   Reserved0;
+    float4   Reserved1;
+    float4   Reserved2;
+    float4   Reserved3;
+};
+
+#ifdef KITE_DECAL_ENABLE_DBUFFER_READ
+Texture2D<float4> u_DecalDBufferBaseColor        : register(t13, space4); // RGBA16_FLOAT: rgb = color, a = coverage
+Texture2D<float4> u_DecalDBufferNormal           : register(t14, space4); // RGBA16_FLOAT: rgb = encoded/delta normal, a = coverage
+Texture2D<float4> u_DecalDBufferRoughMetalWeight : register(t15, space4); // RGBA8_UNORM: r=roughness, g=metallic, b=normalBlendReplaceWeight, a=rmWeight
+#endif
+
+uint KitePackDecalFlags(uint channelMask, uint normalBlendMode, uint sortOrder) {
+    return (channelMask & 0x7u) |
+           ((normalBlendMode & 0x1u) << 3u) |
+           ((sortOrder & 0xFFFFu) << 16u);
+}
+
+uint KiteDecalChannelMask(GPUDecalVolume d) {
+    return d.TextureHandlesAndFlags.w & 0x7u;
+}
+
+uint KiteDecalNormalBlendMode(GPUDecalVolume d) {
+    return (d.TextureHandlesAndFlags.w >> 3u) & 0x1u;
+}
+
+float3 KiteTransformWorldToDecalLocal(GPUDecalVolume d, float3 worldPos) {
+    float4 wp = float4(worldPos, 1.0);
+    return float3(
+        dot(d.WorldToLocalRow0, wp),
+        dot(d.WorldToLocalRow1, wp),
+        dot(d.WorldToLocalRow2, wp));
+}
+
+float3 KiteReorientDecalNormal(float3 baseNormalWS, float3 decalNormalWS, float weight, float linearReplaceWeight) {
+    float3 baseN = normalize(baseNormalWS);
+    float3 decN = normalize(decalNormalWS);
+    float w = saturate(weight);
+    if (w <= 1e-4) {
+        return baseN;
+    }
+    // Linear replacement vs reoriented normal blending controlled by .b replace weight.
+    float3 linearMixed = normalize(lerp(baseN, decN, w));
+    float3 n1 = baseN + float3(0.0, 0.0, 1.0);
+    float3 n2 = decN * float3(-1.0, -1.0, 1.0);
+    float3 rnmMixed = normalize(lerp(baseN, n1 * dot(n1, n2) / max(n1.z, 1e-4) - n2, w));
+    return normalize(lerp(rnmMixed, linearMixed, saturate(linearReplaceWeight)));
+}
+
+#endif // KITE_DECAL_COMMON_HLSLI

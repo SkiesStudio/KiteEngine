@@ -34,6 +34,50 @@ namespace Kite::Passes {
             Shutdown();
             return false;
         }
+        {
+            RHITextureDesc hashDesc{};
+            hashDesc.Width = 1u;
+            hashDesc.Height = 1u;
+            hashDesc.Format = RHITextureFormat::R32_UINT;
+            hashDesc.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::CopyDest;
+            hashDesc.DebugName = "VelocityFallbackDecalHash";
+            if (!m_FallbackDecalHashTexture.Init(hashDesc)) {
+                Shutdown();
+                return false;
+            }
+            uint32_t zeroHash = 0u;
+            nri::TextureSubresourceUploadDesc sub{};
+            sub.slices = &zeroHash;
+            sub.sliceNum = 1u;
+            sub.rowPitch = sizeof(uint32_t);
+            sub.slicePitch = sizeof(uint32_t);
+            nri::TextureUploadDesc upload{};
+            upload.subresources = &sub;
+            upload.texture = m_FallbackDecalHashTexture.GetNative();
+            upload.planes = nri::PlaneBits::COLOR;
+            upload.after.access = nri::AccessBits::SHADER_RESOURCE;
+            upload.after.layout = nri::Layout::SHADER_RESOURCE;
+            upload.after.stages = nri::StageBits::FRAGMENT_SHADER | nri::StageBits::COMPUTE_SHADER;
+            if (RHIDevice::Get().UploadData(&upload, 1u, nullptr, 0u) != nri::Result::SUCCESS) {
+                Shutdown();
+                return false;
+            }
+            RHIDescriptorPoolDesc poolDesc = RHIDescriptorPoolDesc::Tier2Bindless(8u, 4u);
+            poolDesc.MaxStructuredBuffers = 0u;
+            poolDesc.MaxSamplers = 0u;
+            poolDesc.DebugName = "GeometryVelocitySpace2FallbackPool";
+            if (!m_FallbackVelocitySpace2Pool.Init(poolDesc)) {
+                Shutdown();
+                return false;
+            }
+            m_FallbackVelocitySpace2Set = m_FallbackVelocitySpace2Pool.AllocateDescriptorSet(m_VelocityMeshPipelineLayout, 2u);
+            if (!m_FallbackVelocitySpace2Set ||
+                !m_FallbackVelocitySpace2Pool.UpdateTextureRange(m_FallbackVelocitySpace2Set, 0u, 0u,
+                    { m_FallbackDecalHashTexture.GetSRV(), m_FallbackDecalHashTexture.GetSRV() })) {
+                Shutdown();
+                return false;
+            }
+        }
         RHIMaterialConstants defaultVelMat{};
         defaultVelMat.Reserved[3] = glm::vec4(1.0f, 0.5f, 0.0f, 1.0f);
         if (!m_DefaultVelocityMaterialBuffer.UpdateData(&defaultVelMat, sizeof(defaultVelMat))) {
@@ -58,6 +102,9 @@ namespace Kite::Passes {
         m_VelocityMeshPipelineLayout.Shutdown();
         m_DefaultVelocityMaterialBuffer.Shutdown();
         m_DefaultReactiveMaterialBuffer.Shutdown();
+        m_FallbackVelocitySpace2Set = nullptr;
+        m_FallbackVelocitySpace2Pool.Shutdown();
+        m_FallbackDecalHashTexture.Shutdown();
         m_SurfaceNormalPixelShader = {};
         m_VelocityBgVertexShader = {};
         m_VelocityBgPixelShader = {};
@@ -149,13 +196,23 @@ namespace Kite::Passes {
         skinRange.shaderStages = nri::StageBits::VERTEX_SHADER;
         skinRange.flags = nri::DescriptorRangeBits::NONE;
 
-        nri::DescriptorSetDesc meshSets[2]{};
+        nri::DescriptorRangeDesc decalHashRange{};
+        decalHashRange.baseRegisterIndex = 0;
+        decalHashRange.descriptorNum = 2;
+        decalHashRange.descriptorType = nri::DescriptorType::TEXTURE;
+        decalHashRange.shaderStages = nri::StageBits::FRAGMENT_SHADER;
+        decalHashRange.flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+
+        nri::DescriptorSetDesc meshSets[3]{};
         meshSets[0].registerSpace = 1;
         meshSets[0].ranges = &meshRange;
         meshSets[0].rangeNum = 1;
         meshSets[1].registerSpace = 6;
         meshSets[1].ranges = &skinRange;
         meshSets[1].rangeNum = 1;
+        meshSets[2].registerSpace = 2;
+        meshSets[2].ranges = &decalHashRange;
+        meshSets[2].rangeNum = 1;
 
         nri::PipelineLayoutDesc meshLayoutDesc{};
         meshLayoutDesc.rootRegisterSpace = 0;
@@ -166,7 +223,7 @@ namespace Kite::Passes {
         meshLayoutDesc.rootSamplers = &meshSampler;
         meshLayoutDesc.rootSamplerNum = 1;
         meshLayoutDesc.descriptorSets = meshSets;
-        meshLayoutDesc.descriptorSetNum = 2;
+        meshLayoutDesc.descriptorSetNum = 3;
         meshLayoutDesc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
         return m_VelocityMeshPipelineLayout.Init(meshLayoutDesc);
     }
@@ -722,6 +779,18 @@ namespace Kite::Passes {
             commands.SetRootDescriptor(0, ubo.GetCBV());
             if (i.ForwardDescriptorPool && i.ForwardDescriptorPool->IsValid()) {
                 i.ForwardDescriptorPool->Bind(commands.GetNative());
+                if (i.PreparedVelocitySpace2Set) {
+                    if (!recorder.BindDescriptor(2, i.PreparedVelocitySpace2Set, nri::BindPoint::GRAPHICS)) {
+                        recorder.EndRendering();
+                        return false;
+                    }
+                }
+            } else if (m_FallbackVelocitySpace2Set) {
+                m_FallbackVelocitySpace2Pool.Bind(commands.GetNative());
+                if (!recorder.BindDescriptor(2, m_FallbackVelocitySpace2Set, nri::BindPoint::GRAPHICS)) {
+                    recorder.EndRendering();
+                    return false;
+                }
             }
             nri::Pipeline* boundPipeline = nullptr;
             nri::Descriptor* boundMatCBV = nullptr;
@@ -934,6 +1003,17 @@ namespace Kite::Passes {
         commands.SetRootDescriptor(0, ubo.GetCBV());
         if (i.ForwardDescriptorPool && i.ForwardDescriptorPool->IsValid()) {
             i.ForwardDescriptorPool->Bind(commands.GetNative());
+            if (i.PreparedVelocitySpace2Set &&
+                !recorder.BindDescriptor(2, i.PreparedVelocitySpace2Set, nri::BindPoint::GRAPHICS)) {
+                recorder.EndRendering();
+                return false;
+            }
+        } else if (m_FallbackVelocitySpace2Set) {
+            m_FallbackVelocitySpace2Pool.Bind(commands.GetNative());
+            if (!recorder.BindDescriptor(2, m_FallbackVelocitySpace2Set, nri::BindPoint::GRAPHICS)) {
+                recorder.EndRendering();
+                return false;
+            }
         }
 
         nri::Pipeline* boundPipeline = nullptr;
@@ -1117,6 +1197,27 @@ namespace Kite::Passes {
                     ? RenderPassResult{}
                     : RenderPassResult::Failed("GeometrySurfacePass: SurfaceNormal prepare failed");
             case GeometrySurfaceMode::MotionVectors: {
+                auto& passGraph = *context.Graph;
+                nri::Descriptor* currSRV = (f.CurrDecalCorrespondenceHash && f.CurrDecalCorrespondenceHash->IsValid())
+                    ? f.CurrDecalCorrespondenceHash->GetSRV() : m_FallbackDecalHashTexture.GetSRV();
+                nri::Descriptor* prevSRV = (f.PrevDecalCorrespondenceHash && f.PrevDecalCorrespondenceHash->IsValid())
+                    ? f.PrevDecalCorrespondenceHash->GetSRV() : m_FallbackDecalHashTexture.GetSRV();
+                if (f.ForwardDescriptorPool && f.ForwardDescriptorPool->IsValid()) {
+                    f.PreparedVelocitySpace2Set = f.ForwardDescriptorPool->AllocateDescriptorSet(m_VelocityMeshPipelineLayout, 2u);
+                    if (!f.PreparedVelocitySpace2Set ||
+                        !f.ForwardDescriptorPool->UpdateTextureRange(f.PreparedVelocitySpace2Set, 0u, 0u, { currSRV, prevSRV }) ||
+                        !passGraph.DeclareRead("MotionVectors", f.PreparedVelocitySpace2Set) ||
+                        !passGraph.DeclareRead("MotionVectors", currSRV) ||
+                        !passGraph.DeclareRead("MotionVectors", prevSRV)) {
+                        return RenderPassResult::Failed("GeometrySurfacePass: MotionVectors space2 decal hash prepare failed");
+                    }
+                } else {
+                    f.PreparedVelocitySpace2Set = m_FallbackVelocitySpace2Set;
+                    if ((m_FallbackVelocitySpace2Set && !passGraph.DeclareRead("MotionVectors", m_FallbackVelocitySpace2Set)) ||
+                        (m_FallbackDecalHashTexture.IsValid() && !passGraph.DeclareRead("MotionVectors", m_FallbackDecalHashTexture.GetSRV()))) {
+                        return RenderPassResult::Failed("GeometrySurfacePass: MotionVectors fallback space2 prepare failed");
+                    }
+                }
                 RHIBuffer* passUniform = nullptr;
                 if (!PrepareMotionVectors(*context.Graph, device, *context.View, *f.DrawList, *f.Builder,
                                           f.DefaultDescriptorSet, passUniform,
@@ -1140,6 +1241,24 @@ namespace Kite::Passes {
                     : RenderPassResult::Failed("GeometrySurfacePass: MotionVectors register uniform failed");
             }
             case GeometrySurfaceMode::ReactiveMask: {
+                auto& passGraph = *context.Graph;
+                nri::Descriptor* currSRV = m_FallbackDecalHashTexture.GetSRV();
+                nri::Descriptor* prevSRV = m_FallbackDecalHashTexture.GetSRV();
+                if (f.ForwardDescriptorPool && f.ForwardDescriptorPool->IsValid()) {
+                    f.PreparedVelocitySpace2Set = f.ForwardDescriptorPool->AllocateDescriptorSet(m_VelocityMeshPipelineLayout, 2u);
+                    if (!f.PreparedVelocitySpace2Set ||
+                        !f.ForwardDescriptorPool->UpdateTextureRange(f.PreparedVelocitySpace2Set, 0u, 0u, { currSRV, prevSRV }) ||
+                        !passGraph.DeclareRead("ReactiveMask", f.PreparedVelocitySpace2Set) ||
+                        !passGraph.DeclareRead("ReactiveMask", currSRV)) {
+                        return RenderPassResult::Failed("GeometrySurfacePass: ReactiveMask space2 decal hash prepare failed");
+                    }
+                } else {
+                    f.PreparedVelocitySpace2Set = m_FallbackVelocitySpace2Set;
+                    if ((m_FallbackVelocitySpace2Set && !passGraph.DeclareRead("ReactiveMask", m_FallbackVelocitySpace2Set)) ||
+                        (m_FallbackDecalHashTexture.IsValid() && !passGraph.DeclareRead("ReactiveMask", m_FallbackDecalHashTexture.GetSRV()))) {
+                        return RenderPassResult::Failed("GeometrySurfacePass: ReactiveMask fallback space2 prepare failed");
+                    }
+                }
                 RHIBuffer* passUniform = nullptr;
                 if (!PrepareReactiveMask(*context.Graph, device, *context.View, *f.DrawList, *f.Builder,
                                          f.DefaultDescriptorSet, passUniform,
@@ -1183,7 +1302,8 @@ namespace Kite::Passes {
                       f.SceneDepthDSV, f.DepthFormat, f.Width, f.Height, f.ReverseWinding,
                       f.RenderParticles, f.VFXPass, f.FrameState,
                       f.ViewProjectionZO, f.UnjitteredViewProjectionZO, f.TemporalSelection,
-                      f.ForwardDescriptorPool, f.DefaultDescriptorSet, f.SkinningPaletteSet, f.SkinDrawConstantsCBV, drawRef },
+                      f.ForwardDescriptorPool, f.DefaultDescriptorSet, f.SkinningPaletteSet, f.SkinDrawConstantsCBV,
+                      drawRef, f.PreparedVelocitySpace2Set },
                     recorder);
                 break;
             case GeometrySurfaceMode::ReactiveMask:
@@ -1192,7 +1312,7 @@ namespace Kite::Passes {
                       f.SampleCount, f.Width, f.Height, f.ReverseWinding, f.RenderParticles,
                       f.VFXPass, f.FrameState, f.ViewProjectionZO,
                       f.UnjitteredViewProjectionZO, f.ForwardDescriptorPool, f.DefaultDescriptorSet,
-                      f.SkinningPaletteSet, f.SkinDrawConstantsCBV, drawRef },
+                      f.SkinningPaletteSet, f.SkinDrawConstantsCBV, drawRef, f.PreparedVelocitySpace2Set },
                     recorder);
                 break;
         }

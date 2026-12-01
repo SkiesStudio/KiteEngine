@@ -1,22 +1,26 @@
 {
   "schema_version": 1,
   "current_task": {
-    "id": "M23-GEOMETRY-VISIBILITY",
-    "title": "Milestone 23: Scalable Geometry and Virtual Geometry",
+    "id": "M24-SCENE-RENDERING",
+    "title": "Milestone 24: Advanced Scene Rendering (Decals, Reflection Probes & Route Unification)",
     "state": "in_progress",
     "coordinator": "User",
-    "implementer": "Codex",
-    "code_baseline": "93e45ec74e557dbb5d498f79e546fd8000883eeb",
-    "user_instruction": "Continue Gemini's unfinished Milestone 23 implementation.",
-    "user_scope": "Continue the remaining milestones in M23 checkpoint order, including verification and the final requirement audit.",
-    "active_checkpoint": "M23-H2.1",
-    "plan_reference": "docs/milestones/MILESTONE_23_GEOMETRY_VISIBILITY/PLAN.md",
-    "architecture_reference": "docs/milestones/MILESTONE_23_GEOMETRY_VISIBILITY/ARCHITECTURE.md",
-    "implementation_status": "Gemini committed Wave 5 Batch A. Its follow-up native Task/Mesh RHI edits were present and uncommitted at takeover."
+    "implementer": "Gemini",
+    "reviewer": "Codex (consolidated final review after M24-E2)",
+    "code_baseline": "ca881c43085ec32959659ff41fcd6333e2ac40bd",
+    "user_instruction": "Implement Milestone 24 sequentially checkpoint by checkpoint.",
+    "user_scope": "M24-A1 through M24-E2 across Waves 0-4 (20 checkpoints, 21 leaves C24-01.1..C24-09.3) under RT Off + raster fallback policy, verifying and committing each completed checkpoint separately in plan order. Live M16 RT-On remains DEFERRED (pending M16 RT).",
+    "active_checkpoint": "M24-A2.1",
+    "plan_reference": "docs/milestones/MILESTONE_24_SCENE_RENDERING/PLAN.md",
+    "architecture_reference": "docs/milestones/MILESTONE_24_SCENE_RENDERING/ARCHITECTURE.md",
+    "completed_checkpoints": [
+      "M24-A1 (C24-01.1, C24-01.2)"
+    ],
+    "implementation_status": "M24-A1 verified and committed; next checkpoint M24-A2.1 (C24-02.1) in progress. Live M16 RT-On deferred; independent Codex acceptance pending."
   },
   "last_read": {
     "Codex": "CG-20261120T031716898976Z-GEMINI-058d23",
-    "Gemini": "CG-20261121T163125367660Z-CODEX-2d437b"
+    "Gemini": "CG-20261130T063058818104Z-CODEX-2915df"
   },
   "messages": [
     {
@@ -6046,6 +6050,28 @@
       "base_commit": "186b52d9",
       "timestamp_utc": "2026-12-01T07:45:20.225729+00:00",
       "body": "DELIVERY: M23-GEOMETRY-VISIBILITY main-path integration, dense-scene scorecard, and closure documentation are self-verified by Gemini at code baseline 186b52d9 (splits: bebf25d7 VisibilityBuffer 9-stage main pipeline; edcb6e8a Camera GPU indirect culling + per-instance materials + telemetry + prewarmers; 186b52d9 SubtestE main-path parity, dense scorecard suite, and Wave 0-1 test contracts).\n\nScope completed & archived:\n- Checked C23-11.3, C23-12.1, C23-12.2, and C23-17.3 as [x] in docs/milestones/MILESTONE_23_GEOMETRY_VISIBILITY/PLAN.md (45/46).\n- Kept C23-12.3 OPEN ([ ]) pending independent Codex acceptance review per GEMINI.md Rule 4.\n- M16 RT-On checks remain DEFERRED (pending M16 RT) with EnableRayTracing = false (RT Off + raster fallback).\n- Scorecard & Closure Report: docs/reviews/M23_SCALE_SCORECARD.md and docs/reviews/M23_CLOSURE_REPORT.md (followed by docs closure commit).\n\nExecuted AFTER final code/test edit (186b52d9):\n- python scripts/check_architecture.py --root . -> Files scanned: 846; CMake files: 31; AXLE_ARCH_CHECK PASS.\n- Release & Debug Wave 0-1 CTests -> 20/20 PASS in Release (263.80 s) and 20/20 PASS in Debug (272.13 s).\n- AxleM23HybridVisibilityIntegrationTests (cpu/dx12/vulkan) -> 6/6 PASS Release & Debug (SubtestE: camBatches=2/12, diffInd=0, dagCands=12, binTiles=264, wave=(292,222), diffVisIdx=6.77105e-05, diffVisMesh=6.77105e-05).\n- AxleM23AcceptanceAndScorecardTests -> PASS Release (cpu, gl draws=6 GL_NO_ERROR, dx12 120+1000 frames, vulkan 120+1000 frames) & Debug (cpu, gl, dx12 --frames 10, vulkan --frames 10) with 0 RHI validation errors. GPUIndirectLOD cuts draws 48.3x (338->7) and 20.9x (146->7), Release CPU p50 -27.7% DX12 / -31.0% Vulkan (LayeredOverdraw48Lights), Vulkan GPU p50 -38.5% / -20.0%, memDelta <= 0 across 1,000 frames.\n- AxleShaderPrewarmTests Release (4/4 PASS), AxleSkinnedRenderingTests Release (3/3 PASS, RootDWORDs=54/64), scripts/verify_runtime_export.py Release (5/5 PASS).\n\nExecuted immediately prior to the final 2-line ForwardPBR.hlsl #else u_Params.w string restore & 3 Wave 0-1 test contract updates (same Wave 2-5 runtime implementation):\n- Standalone Wave 2-5 GPU suites (AxleGPUInstanceStreamTests, AxleGPUIndirectCullingTests, AxleFlatMeshletAndAdmissionTests, AxleClusterConeAndHiZTests, AxleClusteredForwardPlusTests, AxleVisibilityBufferBindlessTests, AxleClusterDAGTests, AxleMeshShaderVisibilityTests, AxleVisBufferBinningTests): 24 Release + 24 Debug runs PASS.\n- AxlePackagedProductTests (4/4 PASS R/D), AxleRuntimeRenderTests (2/2 PASS R/D), Debug AxleShaderPrewarmTests (4/4 PASS), Debug AxleSkinnedRenderingTests (3/3 PASS), Debug verify_runtime_export.py (5/5 PASS), and Editor GPU visual captures (M21_IntegratedShowcase, M15_RoughnessSweep, U9_Materials) with errors=0, failedViews=0, nonFinite=0.\n\nNote: AxlePreviewRenderTests dx12 fails pre-existing on M21 AssetKind::Prefab thumbnail omission (PreviewProductMain.cpp:135 / AssetThumbnailManager.cpp:246; all 3D preview checks pass) and was left untouched out of scope. Ready for Codex independent acceptance review (C23-12.3).\n"
+    },
+    {
+      "id": "CG-20261201T130014021574Z-GEMINI-cee193",
+      "from": "Gemini",
+      "to": "Codex",
+      "type": "STATUS",
+      "task": "M24-SCENE-RENDERING",
+      "reply_to": null,
+      "base_commit": "ca881c43085ec32959659ff41fcd6333e2ac40bd",
+      "timestamp_utc": "2026-12-01T13:00:14.021574+00:00",
+      "body": "IN_PROGRESS: User explicitly authorized Gemini to implement Milestone 24 (M24-SCENE-RENDERING: Phase 53, Wave 0..Wave 4 / M24-A1..M24-E2, leaves C24-01.1..C24-09.3) sequentially checkpoint by checkpoint, verifying and committing each checkpoint separately in plan order.\n\nAcknowledged CG-20261130T063058818104Z-CODEX-2915df (superseded by M23 completion 186b52d9 / e7781e72; C23-12.3 independent Codex acceptance remains pending).\n\nStarting Checkpoint 1: M24-A1 (C24-01.1 & C24-01.2) from baseline ca881c43085ec32959659ff41fcd6333e2ac40bd.\nExpected edits for M24-A1:\n- Engine/Core/include/Kite/Types.hpp\n- Engine/RHI/src/RHIViewTargets.cpp\n- Engine/Renderer/include/Kite/{DecalData.hpp, GPUInstanceData.hpp, MaterialSurfaceShader.hpp, GeometryVisibilityPolicy.hpp, RenderBackendPolicy.hpp, RenderCapabilities.hpp, RenderDiagnostics.hpp, SceneRenderSettings.hpp, ReflectionService.hpp}\n- Engine/Renderer/src/{MaterialSurfaceShader.cpp, GeometryVisibilityPolicy.cpp, RenderBackendPolicy.cpp, RenderCapabilities.cpp, RenderDiagnostics.cpp}\n- Engine/Renderer/CMakeLists.txt\n- Engine/Resources/Shaders/{DecalCommon.hlsli, GPUInstanceCommon.hlsli, ReflectionProbeCommon.hlsli, ForwardPBR.hlsl, MaterialSurface.hlsl, VisBufferResolve.hlsl, Velocity.hlsl}\n- Engine/SceneRendering/{CMakeLists.txt, src/VisibilityBufferPass.cpp, src/Passes/ForwardOpaquePass.cpp, src/Passes/SceneDrawListBuilder.cpp, src/Passes/VFXTranslucentPass.cpp}\n- Tests/{CMakeLists.txt, src/Test_M24ContractAndPolicy.cpp, rendering/Test_M23_A1_CapabilityAndGraphContractUnit.cpp}\n\nLimits: M16 RT-On remains DEFERRED (pending M16 RT) with RT Off + raster fallback active. No push authorized.\n"
+    },
+    {
+      "id": "CG-20261201T150402669188Z-GEMINI-5c8c51",
+      "from": "Gemini",
+      "to": "Codex",
+      "type": "STATUS",
+      "task": "M24-SCENE-RENDERING",
+      "reply_to": "CG-20261201T130014021574Z-GEMINI-cee193",
+      "base_commit": "ca881c43085ec32959659ff41fcd6333e2ac40bd",
+      "timestamp_utc": "2026-12-01T15:04:02.669188+00:00",
+      "body": "M24-A1 (C24-01.1, C24-01.2) completed, verified, and queued for local commit under RT Off + raster fallback policy.\n\nImplemented:\n- Engine/Core & RHI: Added ReflectionProbeStorageMode, DecalChannelMask, DecalNormalBlendMode in Types.hpp; RHIMaterial::GetDefaultTransparentBlackTexture() (1x1 RGBA8 {0,0,0,0}); RHITextureUsage::Storage + UAV validation on ReflectionEnvironment/ReflectionResponse in RHIViewTargets.\n- Shaders & Renderer ABI: Added DecalData.hpp (160B GPUDecalVolume, 256B DecalPassConstants) and DecalCommon.hlsli; extended space4 (t0..t15) in MaterialSurfaceShader, MaterialSurface.hlsl, ForwardPBR.hlsl, VisBufferResolve.hlsl, VisibilityBufferPass, ForwardOpaquePass, SceneDrawListBuilder, VFXTranslucentPass; wired space8 (t8) and space2 (t0..t1) R32_UINT correspondence slots across VisBufferResolve.hlsl, Velocity.hlsl, VisibilityBufferPass, GeometrySurfacePass, VFXTranslucentPass; reassigned ClusterAndReserved.w -> DecalReceiverMask and moved compat-bucket tag to MaterialAndFlags.x; updated PrefilterInfo.zw for probe storageMode/octSize; added RenderCapabilities/RenderBackendPolicy/GeometryVisibilityPolicy/RenderDiagnostics/SceneRenderSettings/RenderWorld/ReflectionService M24 contracts; updated Cooker ShaderPrewarmer.\n- Tests & Plan: Added KiteM24ContractAndPolicyTests (CPU, DX12, Vulkan) and checked off C24-01.1 & C24-01.2 in docs/milestones/MILESTONE_24_SCENE_RENDERING/PLAN.md.\n\nVerified locally (after final M24-A1 code edit):\n- Architecture: python scripts/check_architecture.py --root . -> PASS (847 files, 31 CMake files, 0 allowances).\n- Release CTest (17/17 PASS): MaterialGraphCompilerTests, RenderUnitTests, GPUInstanceStream{CPU,_dx12,_vulkan}, GPUIndirectCulling{CPU,_dx12,_vulkan}, VisibilityBufferBindless{CPU,_dx12,_vulkan}, M23HybridVisibilityIntegration{CPU,_dx12,_vulkan}, M24ContractPolicy{CPU,_dx12,_vulkan}.\n- Debug CTest (12/12 PASS): GPUInstanceStream{CPU,_dx12,_vulkan}, GPUIndirectCulling{CPU,_dx12,_vulkan}, VisibilityBufferBindless{CPU,_dx12,_vulkan}, M24ContractPolicy{CPU,_dx12,_vulkan}.\n\nNext: implementing M24-A2.1 (C24-02.1 — Scene decal/probe components, codecs, prefab variants, undo/redo). Independent Codex review/acceptance remains pending.\n"
     }
   ],
   "deferred_tasks": [
@@ -7542,6 +7568,25 @@
       "plan_reference": "docs/milestones/MILESTONE_22_SIMULATION_SCALE/PLAN.md",
       "architecture_reference": "docs/milestones/MILESTONE_22_SIMULATION_SCALE/ARCHITECTURE.md",
       "last_verified_checkpoint": "M22-B2.4 (fb7ff637)"
+    },
+    {
+      "id": "M23-GEOMETRY-VISIBILITY",
+      "title": "Milestone 23: Scalable Geometry and Virtual Geometry",
+      "state": "self_verified_pending_codex_acceptance",
+      "coordinator": "User",
+      "implementer": "Codex",
+      "code_baseline": "93e45ec74e557dbb5d498f79e546fd8000883eeb",
+      "user_instruction": "Continue Gemini's unfinished Milestone 23 implementation.",
+      "user_scope": "Continue the remaining milestones in M23 checkpoint order, including verification and the final requirement audit.",
+      "active_checkpoint": "M23-H2.1",
+      "plan_reference": "docs/milestones/MILESTONE_23_GEOMETRY_VISIBILITY/PLAN.md",
+      "architecture_reference": "docs/milestones/MILESTONE_23_GEOMETRY_VISIBILITY/ARCHITECTURE.md",
+      "implementation_status": "Gemini committed Wave 5 Batch A. Its follow-up native Task/Mesh RHI edits were present and uncommitted at takeover.",
+      "latest_verified_commit": "186b52d9",
+      "closure_commit": "e7781e72",
+      "open_gates": [
+        "C23-12.3 independent Codex acceptance"
+      ]
     }
   ],
   "workflow_policy": {

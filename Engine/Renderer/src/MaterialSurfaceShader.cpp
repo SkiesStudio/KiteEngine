@@ -56,7 +56,10 @@ namespace Kite {
                 "u_ForwardOcclusion", "u_ForwardOcclusionDepth",
                 "u_ReflectionProbeCube0", "u_ReflectionProbeCube1",
                 "u_ReflectionProbeCube2", "u_ReflectionProbeCube3", "u_AreaLightLTC",
-                "u_DDGIIrradiance", "u_DDGIDistance"
+                "u_DDGIIrradiance", "u_DDGIDistance",
+                "u_ReflectionProbeOct0", "u_ReflectionProbeOct1",
+                "u_ReflectionProbeOct2", "u_ReflectionProbeOct3",
+                "u_DecalDBufferBaseColor", "u_DecalDBufferNormal", "u_DecalDBufferRoughMetalWeight"
             };
             return resource.BindPoint < std::size(space4Names) && resource.Name == space4Names[resource.BindPoint];
         }

@@ -28,6 +28,8 @@ namespace Kite {
                 caps.SupportsBindlessMaterials = true;
                 caps.SupportsMeshShaders = false;
                 caps.SupportsClusteredLighting = true;
+                caps.SupportsProjectedDecals = true;
+                caps.SupportsOctahedralProbes = true;
                 caps.SupportsWireframeMode = false;
                 caps.AdvancedFeatureDiagnostic = "Modern scene rendering does not yet execute wireframe or asynchronous compute. Authored data is preserved; these are later rendering packages.";
                 break;
@@ -53,6 +55,8 @@ namespace Kite {
                 caps.SupportsBindlessMaterials = true;
                 caps.SupportsMeshShaders = false;
                 caps.SupportsClusteredLighting = true;
+                caps.SupportsProjectedDecals = true;
+                caps.SupportsOctahedralProbes = true;
                 caps.SupportsWireframeMode = false;
                 caps.AdvancedFeatureDiagnostic = "Modern scene rendering does not yet execute wireframe or asynchronous compute. Authored data is preserved; these are later rendering packages.";
                 break;

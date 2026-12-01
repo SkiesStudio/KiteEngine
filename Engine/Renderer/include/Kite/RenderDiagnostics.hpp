@@ -50,7 +50,19 @@ namespace Kite {
         std::string EffectiveMaterialRoute;
         std::string EffectiveSkinningRoute;
         std::string EffectiveRayTracingMode;
+        std::string EffectiveProbeStorageMode;
+        std::string EffectiveDecalRoute;
+        std::string ProbeStorageSummary;
         std::string Summary;
+    };
+
+    struct RenderDecalDiagnostic {
+        uint32_t ActiveDecalCount = 0;
+        uint32_t OmittedViewDecalCount = 0;
+        uint32_t TileOverflowCount = 0;
+        uint32_t MaxTileOccupancy = 0;
+        std::string EffectiveDecalRoute = "BypassedIdle";
+        std::string ProbeStorageSummary = "Cubemap";
     };
 
     struct RenderFrameDiagnostics {
@@ -67,6 +79,7 @@ namespace Kite {
         std::vector<std::string> Errors;
         RenderSkinningRTDiagnostic SkinningRT{};
         EffectiveRouteReport EffectiveRoute{};
+        RenderDecalDiagnostic DecalTelemetry{};
     };
 
     class RenderDiagnostics {
@@ -90,6 +103,7 @@ namespace Kite {
         void SetTargetGeneration(uint64_t generation) { m_Frame.TargetGeneration = generation; }
         void SetSkinningRTDiagnostic(RenderSkinningRTDiagnostic diag) { m_Frame.SkinningRT = std::move(diag); }
         void SetEffectiveRoute(EffectiveRouteReport route) { m_Frame.EffectiveRoute = std::move(route); }
+        void SetDecalDiagnostic(RenderDecalDiagnostic diag) { m_Frame.DecalTelemetry = std::move(diag); }
 
         const RenderFrameDiagnostics& GetFrame() const { return m_Frame; }
         bool IsPassActive() const { return m_ActivePass != static_cast<size_t>(-1); }

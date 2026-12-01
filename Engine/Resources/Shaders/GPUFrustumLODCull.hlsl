@@ -298,7 +298,7 @@ void EvaluateAndBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV
             ((flags & view.PolicyFlags.x) == view.PolicyFlags.x) &&
             ((flags & view.PolicyFlags.y) == 0u) &&
             (view.OutputParams.w == KITE_GPU_PIPELINE_BUCKET_WILDCARD || bucket == view.OutputParams.w) &&
-            (view.Reserved0.x == 0u || inst.ClusterAndReserved.w == view.Reserved0.x);
+            (view.Reserved0.x == 0u || inst.MaterialAndFlags.x == view.Reserved0.x);
 
         if (passFilter) {
             bool inFrustum = ((modeFlags & KITE_CULL_MODE_ENABLE_FRUSTUM) == 0u) ||

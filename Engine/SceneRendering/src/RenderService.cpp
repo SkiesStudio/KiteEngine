@@ -419,6 +419,9 @@ namespace Kite {
             report.EffectiveMaterialRoute = MaterialBindingRouteName(route.MaterialRoute);
             report.EffectiveSkinningRoute = EffectiveSkinningRouteName(route.SkinningRoute);
             report.EffectiveRayTracingMode = RayTracingModeName(route.RayTracingMode);
+            report.EffectiveProbeStorageMode = ProbeStorageModeName(route.ProbeStorageMode);
+            report.EffectiveDecalRoute = DecalRouteName(route.DecalRoute);
+            report.ProbeStorageSummary = ProbeStorageModeName(route.ProbeStorageMode);
             report.Summary = route.ToSummaryString();
             return report;
         };

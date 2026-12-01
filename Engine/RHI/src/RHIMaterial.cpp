@@ -14,6 +14,7 @@ namespace Kite::RHI {
     static std::shared_ptr<RHITexture> s_DefaultFlatNormal;
     static std::shared_ptr<RHITexture> s_DefaultRoughness;
     static std::shared_ptr<RHITexture> s_DefaultBlack;
+    static std::shared_ptr<RHITexture> s_DefaultTransparentBlack;
     static std::shared_ptr<RHITexture> s_DefaultIrradianceCubemap;
     static std::shared_ptr<RHITexture> s_DefaultPrefilterCubemap;
     static std::shared_ptr<RHITexture> s_DefaultBRDFLUT;
@@ -237,6 +238,13 @@ namespace Kite::RHI {
         return DefaultTexture(s_DefaultBlack, desc, {0, 0, 0, 255});
     }
 
+    std::shared_ptr<RHITexture> RHIMaterial::GetDefaultTransparentBlackTexture() {
+        RHITextureDesc desc; desc.Width = desc.Height = 1;
+        desc.Format = RHITextureFormat::RGBA8_UNORM; desc.Usage = RHITextureUsage::ShaderResource;
+        desc.DebugName = "RHIDefault_TransparentBlack_1x1";
+        return DefaultTexture(s_DefaultTransparentBlack, desc, {0, 0, 0, 0});
+    }
+
     std::shared_ptr<RHITexture> RHIMaterial::GetDefaultIrradianceCubemap() {
         const auto desc = RHITextureDesc::Cubemap(16, 1, RHITextureFormat::RGBA8_UNORM, "RHIDefault_Irradiance_Cubemap");
         return DefaultTexture(s_DefaultIrradianceCubemap, desc, {128, 128, 128, 255});
@@ -295,6 +303,7 @@ namespace Kite::RHI {
         if (s_DefaultFlatNormal) { s_DefaultFlatNormal->Shutdown(); s_DefaultFlatNormal = nullptr; }
         if (s_DefaultRoughness) { s_DefaultRoughness->Shutdown(); s_DefaultRoughness = nullptr; }
         if (s_DefaultBlack) { s_DefaultBlack->Shutdown(); s_DefaultBlack = nullptr; }
+        if (s_DefaultTransparentBlack) { s_DefaultTransparentBlack->Shutdown(); s_DefaultTransparentBlack = nullptr; }
         if (s_DefaultIrradianceCubemap) { s_DefaultIrradianceCubemap->Shutdown(); s_DefaultIrradianceCubemap = nullptr; }
         if (s_DefaultPrefilterCubemap) { s_DefaultPrefilterCubemap->Shutdown(); s_DefaultPrefilterCubemap = nullptr; }
         if (s_DefaultBRDFLUT) { s_DefaultBRDFLUT->Shutdown(); s_DefaultBRDFLUT = nullptr; }

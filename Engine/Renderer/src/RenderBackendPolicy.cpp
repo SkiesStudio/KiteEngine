@@ -23,6 +23,8 @@ namespace Kite {
             case BackendFeature::BindlessMaterials:    return "BindlessMaterials";
             case BackendFeature::MeshShaders:          return "MeshShaders";
             case BackendFeature::ClusteredForwardPlus: return "ClusteredForwardPlus";
+            case BackendFeature::ProjectedDecals:      return "ProjectedDecals";
+            case BackendFeature::OctahedralProbes:     return "OctahedralProbes";
             case BackendFeature::Count:
             default:                                   return "Unknown";
         }
@@ -88,6 +90,10 @@ namespace Kite {
                           : "mesh shaders unavailable on compatibility backend");
         policy.Set(BackendFeature::ClusteredForwardPlus, modern ? BackendFeatureState::Native : BackendFeatureState::Fallback,
                    modern ? "space3 clustered forward+ light grid" : "legacy fixed-array forward light list");
+        policy.Set(BackendFeature::ProjectedDecals, modern ? BackendFeatureState::Native : BackendFeatureState::Fallback,
+                   modern ? "tiled compute projected DBuffer decals" : "base surface fallback without DBuffer");
+        policy.Set(BackendFeature::OctahedralProbes, modern ? BackendFeatureState::Native : BackendFeatureState::Fallback,
+                   modern ? "octahedral reflection probe atlas cache" : "cubemap probe fallback");
 
         policy.m_PassCapabilities.NativeRHI = modern;
         policy.m_PassCapabilities.Compute = modern;
@@ -100,6 +106,8 @@ namespace Kite {
         policy.m_PassCapabilities.BindlessMaterials = modern;
         policy.m_PassCapabilities.MeshShaders = false;
         policy.m_PassCapabilities.ClusteredForwardPlus = modern;
+        policy.m_PassCapabilities.ProjectedDecals = modern;
+        policy.m_PassCapabilities.OctahedralProbes = modern;
         return policy;
     }
 
@@ -142,6 +150,8 @@ namespace Kite {
         const bool bindlessMaterials = modern && descriptors && capabilities.IsBindlessSupported && capabilities.BindlessTier >= 1;
         const bool meshShaders = modern && capabilities.IsMeshShaderSupported && capabilities.SupportsMeshShaderInterface;
         const bool clusteredForwardPlus = modern && compute && descriptors;
+        const bool projectedDecals = modern && compute && storage && descriptors;
+        const bool octahedralProbes = modern && compute && storage && descriptors;
 
         policy.Set(BackendFeature::IndexedIndirect,
                    indexedIndirect ? BackendFeatureState::Native : BackendFeatureState::Fallback,
@@ -172,6 +182,14 @@ namespace Kite {
                    clusteredForwardPlus ? BackendFeatureState::Native : BackendFeatureState::Fallback,
                    clusteredForwardPlus ? "device supports compute clustered light culling (space3)"
                                         : "clustered light compute unavailable; using legacy fixed-array forward lights");
+        policy.Set(BackendFeature::ProjectedDecals,
+                   projectedDecals ? BackendFeatureState::Native : BackendFeatureState::Fallback,
+                   projectedDecals ? "device supports compute tiled DBuffer decal projection"
+                                   : "projected decals unavailable; using base surface fallback");
+        policy.Set(BackendFeature::OctahedralProbes,
+                   octahedralProbes ? BackendFeatureState::Native : BackendFeatureState::Fallback,
+                   octahedralProbes ? "device supports octahedral probe prefiltering and sampling"
+                                    : "octahedral probe storage unavailable; using cubemap probes");
 
         policy.m_PassCapabilities.Compute = compute;
         policy.m_PassCapabilities.StorageTextures = storage;
@@ -183,6 +201,8 @@ namespace Kite {
         policy.m_PassCapabilities.BindlessMaterials = bindlessMaterials;
         policy.m_PassCapabilities.MeshShaders = meshShaders;
         policy.m_PassCapabilities.ClusteredForwardPlus = clusteredForwardPlus;
+        policy.m_PassCapabilities.ProjectedDecals = projectedDecals;
+        policy.m_PassCapabilities.OctahedralProbes = octahedralProbes;
         if (!modern) policy.m_QualityTier = BackendQualityTier::Compatibility;
         else if (compute && storage) policy.m_QualityTier = BackendQualityTier::Standard;
         return policy;
@@ -244,6 +264,12 @@ namespace Kite {
         if (!Supports(BackendFeature::ClusteredForwardPlus)) resolved.EnableClusteredLighting = false;
         if (!Supports(BackendFeature::BindlessMaterials)) resolved.EnableBindlessMaterials = false;
         if (!Supports(BackendFeature::RayTracing)) resolved.EnableRayTracing = false;
+        resolved.MaxDecalsPerView = std::min(resolved.MaxDecalsPerView, 256u);
+        if (!Supports(BackendFeature::ProjectedDecals)) resolved.EnableDecals = false;
+        if (!Supports(BackendFeature::OctahedralProbes) &&
+            resolved.ProbeStorageMode == ReflectionProbeStorageMode::Octahedral) {
+            resolved.ProbeStorageMode = ReflectionProbeStorageMode::Cubemap;
+        }
         const bool canVis = Supports(BackendFeature::VisibilityBuffer) && Supports(BackendFeature::IndexedIndirect) && resolved.MSAASamples == 1u;
         const bool canInd = Supports(BackendFeature::IndexedIndirect);
         if (resolved.GeometryRouteMode == GeometryVisibilityMode::VisibilityMeshShader && !Supports(BackendFeature::MeshShaders)) {
@@ -321,6 +347,13 @@ namespace Kite {
         }
         if (authored.EnableRayTracing && !resolved.EnableRayTracing) {
             reasons.push_back("ray_tracing_deferred:m16_rt_gated_using_raster_fallback");
+        }
+        if (authored.EnableDecals && !resolved.EnableDecals) {
+            reasons.push_back("projected_decals_disabled:compute_or_storage_unavailable");
+        }
+        if (authored.ProbeStorageMode == ReflectionProbeStorageMode::Octahedral &&
+            resolved.ProbeStorageMode != ReflectionProbeStorageMode::Octahedral) {
+            reasons.push_back("octahedral_probes_downgraded:cubemap_fallback");
         }
         if (authored.GeometryRouteMode != resolved.GeometryRouteMode) {
             if (resolved.GeometryRouteMode == GeometryVisibilityMode::VisibilityIndexed) {

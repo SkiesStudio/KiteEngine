@@ -17,8 +17,10 @@ set(native_skinning_common "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/Skinnin
 set(native_lod_dither_common "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/LODDitherCommon.hlsli")
 set(native_clustered_lighting_common "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/ClusteredLightingCommon.hlsli")
 set(gpu_instance_common "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/GPUInstanceCommon.hlsli")
+set(decal_common "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/DecalCommon.hlsli")
 file(READ "${gpu_instance_common}" KITE_GPU_INSTANCE_COMMON)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${native_occlusion}" "${native_froxel_fog}" "${native_reflection_common}" "${native_ddgi_common}" "${native_surface_lighting}" "${native_skinning_common}" "${native_lod_dither_common}" "${native_clustered_lighting_common}" "${gpu_instance_common}")
+file(READ "${decal_common}" KITE_DECAL_COMMON)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${native_occlusion}" "${native_froxel_fog}" "${native_reflection_common}" "${native_ddgi_common}" "${native_surface_lighting}" "${native_skinning_common}" "${native_lod_dither_common}" "${native_clustered_lighting_common}" "${gpu_instance_common}" "${decal_common}")
 file(READ "${native_occlusion}" KITE_NATIVE_OCCLUSION)
 file(READ "${native_froxel_fog}" KITE_NATIVE_FROXEL)
 file(READ "${native_reflection_common}" KITE_NATIVE_REFLECTION)
@@ -33,6 +35,7 @@ file(READ "${native_local_shadow}" KITE_NATIVE_LOCAL_SHADOW)
 file(READ "${native_forward_common}" KITE_NATIVE_FORWARD_COMMON)
 file(READ "${native_procedural_checker}" KITE_NATIVE_PROCEDURAL_CHECKER)
 
+string(REPLACE "#include \"DecalCommon.hlsli\"" "${KITE_DECAL_COMMON}" KITE_NATIVE_FORWARD "${KITE_NATIVE_FORWARD}")
 string(REPLACE "#include \"LODDitherCommon.hlsli\"" "${KITE_NATIVE_LOD_DITHER_COMMON}" KITE_NATIVE_FORWARD "${KITE_NATIVE_FORWARD}")
 string(REPLACE "#include \"ClusteredLightingCommon.hlsli\"" "${KITE_NATIVE_CLUSTERED_LIGHTING_COMMON}" KITE_NATIVE_FORWARD "${KITE_NATIVE_FORWARD}")
 string(REPLACE "#include \"GPUInstanceCommon.hlsli\"" "${KITE_GPU_INSTANCE_COMMON}" KITE_NATIVE_FORWARD "${KITE_NATIVE_FORWARD}")
@@ -129,6 +132,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${vis_buffer_resolve_source}"
     "${vis_buffer_binning_common}"
     "${gpu_instance_common}"
+    "${decal_common}"
     "${native_occlusion}"
     "${native_froxel_fog}"
     "${native_clustered_lighting_common}"
@@ -141,6 +145,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 file(READ "${vis_buffer_resolve_source}" KITE_VIS_BUFFER_RESOLVE_SOURCE)
 string(REPLACE "#include \"VisBufferBinningCommon.hlsli\"" "${KITE_VIS_BUFFER_BINNING_COMMON}" KITE_VIS_BUFFER_RESOLVE_SOURCE "${KITE_VIS_BUFFER_RESOLVE_SOURCE}")
 string(REPLACE "#include \"GPUInstanceCommon.hlsli\"" "${KITE_GPU_INSTANCE_COMMON}" KITE_VIS_BUFFER_RESOLVE_SOURCE "${KITE_VIS_BUFFER_RESOLVE_SOURCE}")
+string(REPLACE "#include \"DecalCommon.hlsli\"" "${KITE_DECAL_COMMON}" KITE_VIS_BUFFER_RESOLVE_SOURCE "${KITE_VIS_BUFFER_RESOLVE_SOURCE}")
 string(REPLACE "#include \"Occlusion.hlsli\"" "${KITE_NATIVE_OCCLUSION}" KITE_VIS_BUFFER_RESOLVE_SOURCE "${KITE_VIS_BUFFER_RESOLVE_SOURCE}")
 string(REPLACE "#include \"FroxelFogCommon.hlsli\"" "${KITE_NATIVE_FROXEL}" KITE_VIS_BUFFER_RESOLVE_SOURCE "${KITE_VIS_BUFFER_RESOLVE_SOURCE}")
 string(REPLACE "#include \"ClusteredLightingCommon.hlsli\"" "${KITE_NATIVE_CLUSTERED_LIGHTING_COMMON}" KITE_VIS_BUFFER_RESOLVE_SOURCE "${KITE_VIS_BUFFER_RESOLVE_SOURCE}")

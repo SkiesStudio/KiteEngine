@@ -8,13 +8,13 @@ namespace Kite {
         constexpr std::array<ShaderRegisterSpaceInfo, ShaderRegisterSpaceCount> kRegisterSpaceTable = {{
             { ShaderRegisterSpace::PerDrawAndView,         "space0", "Per-draw / per-view root constants, CBVs & static samplers", "ObjectConstants, SceneConstants, MaterialConstants, CascadeReceiver, BatchInstanceConstants, s0..s3" },
             { ShaderRegisterSpace::MaterialFixedSlots,     "space1", "Per-material fixed-slot textures/samplers",                  "ForwardPBR & fixed-slot MaterialGraph fallback textures (t0..t15, s0..s15)" },
-            { ShaderRegisterSpace::SharedSceneOrPassLocal, "space2", "Scene shared snapshots & pass-local compute UAV/SRVs",       "IBL/shadow atlases or standalone compute UAV/SRVs (HiZ, GTAO, Bloom, SSR)" },
+            { ShaderRegisterSpace::SharedSceneOrPassLocal, "space2", "Scene shared snapshots & pass-local compute UAV/SRVs",       "IBL/shadow atlases, Velocity Curr/Prev decal hash ping-pong (t0..t1), or pass compute UAV/SRVs" },
             { ShaderRegisterSpace::ClusteredLights,        "space3", "Direct & M23 View-Local Clustered Light Grid",               "ClusteredLightConstants, ClusterOffsetsCounts, ClusterLightIndices, LightBuffer" },
-            { ShaderRegisterSpace::SecondaryGIAndProbes,   "space4", "Secondary Raster GI, Probes, LTC & GTAO",                    "u_ForwardOcclusion, u_ReflectionProbeCube0..3, u_AreaLightLTC, u_DDGI*" },
+            { ShaderRegisterSpace::SecondaryGIAndProbes,   "space4", "Secondary Raster GI, Probes, LTC, GTAO & Decal DBuffer",     "u_ForwardOcclusion, u_ReflectionProbeCube0..3, u_ReflectionProbeOct0..3, u_AreaLightLTC, u_DDGI*, u_DecalDBuffer*" },
             { ShaderRegisterSpace::VolumetricFroxelFog,    "space5", "Volumetric Froxel Fog",                                      "u_FroxelIntegrated, u_FroxelMedia" },
             { ShaderRegisterSpace::HardwareSkinning,       "space6", "M19 Hardware Skinning",                                      "g_SkinBonePalette (StructuredBuffer<float4>)" },
             { ShaderRegisterSpace::VFXVertexPulling,       "space7", "M20 VFX Vertex-Pulling",                                     "g_VFXParticles, g_VFXDrawIndices, g_VFXRibbonNodes, g_VFXEmitterHeaders, g_VFXCustomData" },
-            { ShaderRegisterSpace::GeometryAndVisibility,  "space8", "M23 GPU Geometry & Visibility Domain",                       "GPUInstanceData, UnifiedGeometryArena, ClusterCut buffers, VisBuffer SRV" },
+            { ShaderRegisterSpace::GeometryAndVisibility,  "space8", "M23 GPU Geometry & Visibility Domain",                       "GPUInstanceData, UnifiedGeometryArena, ClusterCut buffers, VisBuffer SRV, u_DecalCorrespondenceHash (t8)" },
             { ShaderRegisterSpace::BindlessMaterials,      "space9", "M23 Global Generation-Safe Bindless Material Domain",        "RHIBindlessRegistry nonuniform Texture2D/TextureCube, SamplerState, material parameter heap" }
         }};
 
@@ -79,6 +79,16 @@ namespace Kite {
                 return SpaceBit(ShaderRegisterSpace::PerDrawAndView) |
                        SpaceBit(ShaderRegisterSpace::SharedSceneOrPassLocal) |
                        SpaceBit(ShaderRegisterSpace::ClusteredLights);
+            case M23PipelineFamily::DecalTileCullCompute:
+                return SpaceBit(ShaderRegisterSpace::PerDrawAndView) |
+                       SpaceBit(ShaderRegisterSpace::SharedSceneOrPassLocal) |
+                       SpaceBit(ShaderRegisterSpace::GeometryAndVisibility);
+            case M23PipelineFamily::DecalProjectCompute:
+                return SpaceBit(ShaderRegisterSpace::PerDrawAndView) |
+                       SpaceBit(ShaderRegisterSpace::SharedSceneOrPassLocal) |
+                       SpaceBit(ShaderRegisterSpace::SecondaryGIAndProbes) |
+                       SpaceBit(ShaderRegisterSpace::GeometryAndVisibility) |
+                       SpaceBit(ShaderRegisterSpace::BindlessMaterials);
             default:
                 return 0u;
         }
@@ -137,7 +147,7 @@ namespace Kite {
                 AddRange(s3, nri::DescriptorType::CONSTANT_BUFFER, 0, 1, nri::StageBits::FRAGMENT_SHADER);
                 AddRange(s3, nri::DescriptorType::STRUCTURED_BUFFER, 1, 4, nri::StageBits::FRAGMENT_SHADER);
                 auto& s4 = AddSet(layout, ShaderRegisterSpace::SecondaryGIAndProbes);
-                AddRange(s4, nri::DescriptorType::TEXTURE, 0, 8, nri::StageBits::FRAGMENT_SHADER);
+                AddRange(s4, nri::DescriptorType::TEXTURE, 0, 16, nri::StageBits::FRAGMENT_SHADER);
                 auto& s5 = AddSet(layout, ShaderRegisterSpace::VolumetricFroxelFog);
                 AddRange(s5, nri::DescriptorType::TEXTURE, 0, 2, nri::StageBits::FRAGMENT_SHADER);
                 auto& s6 = AddSet(layout, ShaderRegisterSpace::HardwareSkinning);
@@ -175,12 +185,13 @@ namespace Kite {
                 auto& s3 = AddSet(layout, ShaderRegisterSpace::ClusteredLights);
                 AddRange(s3, nri::DescriptorType::STRUCTURED_BUFFER, 1, 4, nri::StageBits::COMPUTE_SHADER);
                 auto& s4 = AddSet(layout, ShaderRegisterSpace::SecondaryGIAndProbes);
-                AddRange(s4, nri::DescriptorType::TEXTURE, 0, 9, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s4, nri::DescriptorType::TEXTURE, 0, 16, nri::StageBits::COMPUTE_SHADER);
                 auto& s5 = AddSet(layout, ShaderRegisterSpace::VolumetricFroxelFog);
                 AddRange(s5, nri::DescriptorType::TEXTURE, 0, 2, nri::StageBits::COMPUTE_SHADER);
                 auto& s8 = AddSet(layout, ShaderRegisterSpace::GeometryAndVisibility);
                 AddRange(s8, nri::DescriptorType::TEXTURE, 0, 3, nri::StageBits::COMPUTE_SHADER);
-                AddRange(s8, nri::DescriptorType::STRUCTURED_BUFFER, 3, 3, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s8, nri::DescriptorType::STRUCTURED_BUFFER, 3, 5, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s8, nri::DescriptorType::TEXTURE, 8, 1, nri::StageBits::COMPUTE_SHADER);
                 auto& s9 = AddSet(layout, ShaderRegisterSpace::BindlessMaterials);
                 AddRange(s9, nri::DescriptorType::STRUCTURED_BUFFER, 0, 1, nri::StageBits::COMPUTE_SHADER);
                 AddRange(s9, nri::DescriptorType::TEXTURE, 16, 64, nri::StageBits::COMPUTE_SHADER);
@@ -195,6 +206,29 @@ namespace Kite {
                 AddRange(s3, nri::DescriptorType::CONSTANT_BUFFER, 0, 1, nri::StageBits::COMPUTE_SHADER);
                 AddRange(s3, nri::DescriptorType::STRUCTURED_BUFFER, 0, 1, nri::StageBits::COMPUTE_SHADER);
                 AddRange(s3, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, 0, 3, nri::StageBits::COMPUTE_SHADER);
+                break;
+            }
+            case M23PipelineFamily::DecalTileCullCompute: {
+                layout.ShaderStages = nri::StageBits::COMPUTE_SHADER;
+                layout.RootDescriptors.push_back({ 0u, nri::DescriptorType::CONSTANT_BUFFER, nri::StageBits::COMPUTE_SHADER });
+                auto& s2 = AddSet(layout, ShaderRegisterSpace::SharedSceneOrPassLocal);
+                AddRange(s2, nri::DescriptorType::TEXTURE, 0, 1, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s2, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, 0, 3, nri::StageBits::COMPUTE_SHADER);
+                auto& s8 = AddSet(layout, ShaderRegisterSpace::GeometryAndVisibility);
+                AddRange(s8, nri::DescriptorType::STRUCTURED_BUFFER, 0, 1, nri::StageBits::COMPUTE_SHADER);
+                break;
+            }
+            case M23PipelineFamily::DecalProjectCompute: {
+                layout.ShaderStages = nri::StageBits::COMPUTE_SHADER;
+                layout.RootDescriptors.push_back({ 0u, nri::DescriptorType::CONSTANT_BUFFER, nri::StageBits::COMPUTE_SHADER });
+                auto& s2 = AddSet(layout, ShaderRegisterSpace::SharedSceneOrPassLocal);
+                AddRange(s2, nri::DescriptorType::STORAGE_TEXTURE, 0, 4, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s2, nri::DescriptorType::TEXTURE, 4, 4, nri::StageBits::COMPUTE_SHADER);
+                auto& s8 = AddSet(layout, ShaderRegisterSpace::GeometryAndVisibility);
+                AddRange(s8, nri::DescriptorType::STRUCTURED_BUFFER, 0, 4, nri::StageBits::COMPUTE_SHADER);
+                auto& s9 = AddSet(layout, ShaderRegisterSpace::BindlessMaterials);
+                AddRange(s9, nri::DescriptorType::TEXTURE, 2048, 2048, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s9, nri::DescriptorType::SAMPLER, 2600, 16, nri::StageBits::COMPUTE_SHADER);
                 break;
             }
         }
@@ -253,6 +287,23 @@ namespace Kite {
         }
     }
 
+    const char* ProbeStorageModeName(EffectiveProbeStorageMode mode) {
+        switch (mode) {
+            case EffectiveProbeStorageMode::Cubemap:    return "Cubemap";
+            case EffectiveProbeStorageMode::Octahedral: return "Octahedral";
+            default:                                    return "Unknown";
+        }
+    }
+
+    const char* DecalRouteName(EffectiveDecalRoute route) {
+        switch (route) {
+            case EffectiveDecalRoute::BypassedIdle:        return "BypassedIdle";
+            case EffectiveDecalRoute::NativeDBuffer:       return "NativeDBuffer";
+            case EffectiveDecalRoute::FallbackBaseSurface: return "FallbackBaseSurface";
+            default:                                       return "Unknown";
+        }
+    }
+
     std::string EffectiveViewRouteDecision::ToSummaryString() const {
         std::ostringstream ss;
         ss << "geometry=" << GeometryRouteName(GeometryRoute)
@@ -260,7 +311,9 @@ namespace Kite {
            << ", lighting=" << ClusterLightingRouteName(LightingRoute)
            << ", materials=" << MaterialBindingRouteName(MaterialRoute)
            << ", skinning=" << EffectiveSkinningRouteName(SkinningRoute)
-           << ", rt=" << RayTracingModeName(RayTracingMode);
+           << ", rt=" << RayTracingModeName(RayTracingMode)
+           << ", probes=" << ProbeStorageModeName(ProbeStorageMode)
+           << ", decals=" << DecalRouteName(DecalRoute);
         return ss.str();
     }
 
@@ -392,6 +445,54 @@ namespace Kite {
         } else {
             out.RayTracingMode = RayTracingIntegrationMode::OffRasterFallback;
             out.RayTracingReason = "rt_off_raster_fallback";
+        }
+
+        // 7. Reflection probe storage mode
+        const bool supportsOctahedral = backendPolicy.Supports(BackendFeature::OctahedralProbes);
+        if (authoredSettings.ProbeStorageMode == ReflectionProbeStorageMode::Octahedral) {
+            if (supportsOctahedral) {
+                out.ProbeStorageMode = EffectiveProbeStorageMode::Octahedral;
+                out.ProbeStorageReason = "authored_octahedral_probe_storage";
+            } else {
+                out.ProbeStorageMode = EffectiveProbeStorageMode::Cubemap;
+                out.ProbeStorageReason = "octahedral_unavailable_using_cubemap";
+                out.Diagnostics.push_back("Requested Octahedral probes downgraded to Cubemap: compute or storage unavailable");
+            }
+        } else if (authoredSettings.ProbeStorageMode == ReflectionProbeStorageMode::Cubemap) {
+            out.ProbeStorageMode = EffectiveProbeStorageMode::Cubemap;
+            out.ProbeStorageReason = "authored_cubemap_probe_storage";
+        } else {
+            out.ProbeStorageMode = EffectiveProbeStorageMode::Cubemap;
+            out.ProbeStorageReason = supportsOctahedral
+                ? "auto_probe_storage_baseline_cubemap"
+                : "auto_probe_storage_cubemap_fallback";
+        }
+
+        // 8. Projected decals route (Tier >= 1 bindless required for DBuffer projection)
+        const bool supportsDecals = backendPolicy.Supports(BackendFeature::ProjectedDecals);
+        if (!authoredSettings.EnableDecals) {
+            out.DecalRoute = EffectiveDecalRoute::BypassedIdle;
+            out.DecalRouteReason = "decals_disabled_by_setting";
+        } else if (input.ActiveDecalCount == 0u) {
+            out.DecalRoute = EffectiveDecalRoute::BypassedIdle;
+            out.DecalRouteReason = "zero_active_decals_bypassed";
+        } else if (!isNative || !supportsDecals) {
+            out.DecalRoute = EffectiveDecalRoute::FallbackBaseSurface;
+            out.DecalRouteReason = "decal_backend_unavailable_base_surface";
+            out.Diagnostics.push_back("Projected decals fell back to base surface: compute/storage backend unavailable");
+        } else if (!supportsBindless || input.BindlessTier == 0u) {
+            out.DecalRoute = EffectiveDecalRoute::FallbackBaseSurface;
+            out.DecalRouteReason = "decal_requires_bindless_space9_tier1";
+            out.Diagnostics.push_back("Projected decals fell back to base surface: BindlessTier == 0");
+        } else if (samples > 1u || !input.HasDepth) {
+            out.DecalRoute = EffectiveDecalRoute::FallbackBaseSurface;
+            out.DecalRouteReason = !input.HasDepth
+                ? "decal_dbuffer_requires_depth"
+                : "decal_dbuffer_requires_single_sample";
+            out.Diagnostics.push_back("Projected decals fell back to base surface: " + out.DecalRouteReason);
+        } else {
+            out.DecalRoute = EffectiveDecalRoute::NativeDBuffer;
+            out.DecalRouteReason = "native_compute_tiled_dbuffer_space4";
         }
 
         return out;
@@ -659,6 +760,73 @@ namespace Kite {
             if (route.LightingRoute == EffectiveClusterLightingRoute::ClusteredForwardPlus &&
                 (resolveIdx >= 0 || transIdx >= 0) && clusterIdx < 0) {
                 outError = "ClusteredForwardPlus route requires ClusterLightCulling producer before consumers";
+                return false;
+            }
+            return true;
+        }
+
+        bool ValidateM24PassOrder(const std::vector<M24PassKind>& order,
+                                  const EffectiveViewRouteDecision& route,
+                                  std::string& outError) {
+            outError.clear();
+            auto indexOf = [&](M24PassKind kind) -> int {
+                for (size_t i = 0; i < order.size(); ++i) {
+                    if (order[i] == kind) return static_cast<int>(i);
+                }
+                return -1;
+            };
+            const int preIdx = indexOf(M24PassKind::PreOpaqueReceiverPrep);
+            const int gtaoIdx = indexOf(M24PassKind::GTAO);
+            const int tileCullIdx = indexOf(M24PassKind::DecalTileCull);
+            const int decalProjIdx = indexOf(M24PassKind::DecalProject);
+            const int resolveIdx = indexOf(M24PassKind::VisibilityResolve);
+            const int fwdIdx = indexOf(M24PassKind::ForwardOpaque);
+            const int velIdx = indexOf(M24PassKind::MotionVectors);
+            const int transIdx = indexOf(M24PassKind::TransparentAndRefraction);
+            const int postIdx = indexOf(M24PassKind::PostProcess);
+
+            auto requireBefore = [&](int first, int second, const char* msg) -> bool {
+                if (first >= 0 && second >= 0 && first >= second) {
+                    outError = msg;
+                    return false;
+                }
+                return true;
+            };
+
+            if (route.DecalRoute == EffectiveDecalRoute::NativeDBuffer) {
+                if (preIdx < 0 || tileCullIdx < 0 || decalProjIdx < 0) {
+                    outError = "NativeDBuffer decal route requires PreOpaqueReceiverPrep, DecalTileCull, and DecalProject";
+                    return false;
+                }
+            } else if (tileCullIdx >= 0 || decalProjIdx >= 0) {
+                outError = "DecalTileCull and DecalProject must be bypassed when DecalRoute != NativeDBuffer";
+                return false;
+            }
+
+            if (resolveIdx >= 0 || fwdIdx >= 0 || gtaoIdx >= 0 || tileCullIdx >= 0 || decalProjIdx >= 0) {
+                if (preIdx < 0 && route.VisibilityBufferActive) {
+                    outError = "Visibility route requires PreOpaqueReceiverPrep before resolve or screen-space passes";
+                    return false;
+                }
+            }
+
+            if (!requireBefore(preIdx, gtaoIdx, "PreOpaqueReceiverPrep must precede GTAO") ||
+                !requireBefore(preIdx, tileCullIdx, "PreOpaqueReceiverPrep must precede DecalTileCull") ||
+                !requireBefore(preIdx, decalProjIdx, "PreOpaqueReceiverPrep must precede DecalProject") ||
+                !requireBefore(preIdx, resolveIdx, "PreOpaqueReceiverPrep must precede VisibilityResolve") ||
+                !requireBefore(preIdx, fwdIdx, "PreOpaqueReceiverPrep must precede ForwardOpaque") ||
+                !requireBefore(gtaoIdx, resolveIdx, "GTAO must precede VisibilityResolve") ||
+                !requireBefore(gtaoIdx, fwdIdx, "GTAO must precede ForwardOpaque") ||
+                !requireBefore(tileCullIdx, decalProjIdx, "DecalTileCull must precede DecalProject") ||
+                !requireBefore(decalProjIdx, resolveIdx, "DecalProject must precede VisibilityResolve") ||
+                !requireBefore(decalProjIdx, fwdIdx, "DecalProject must precede ForwardOpaque") ||
+                !requireBefore(decalProjIdx, velIdx, "DecalProject must precede MotionVectors") ||
+                !requireBefore(resolveIdx, velIdx, "VisibilityResolve must precede MotionVectors") ||
+                !requireBefore(fwdIdx, velIdx, "ForwardOpaque must precede MotionVectors") ||
+                !requireBefore(resolveIdx, transIdx, "VisibilityResolve must precede TransparentAndRefraction") ||
+                !requireBefore(fwdIdx, transIdx, "ForwardOpaque must precede TransparentAndRefraction") ||
+                !requireBefore(velIdx, postIdx, "MotionVectors must precede PostProcess") ||
+                !requireBefore(transIdx, postIdx, "TransparentAndRefraction must precede PostProcess")) {
                 return false;
             }
             return true;

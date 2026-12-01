@@ -75,6 +75,7 @@ namespace Kite::Passes {
         nri::DescriptorSet* SkinningPaletteSet = nullptr;
         nri::Descriptor* SkinDrawConstantsCBV = nullptr;
         uint32_t& DrawCallCount;
+        nri::DescriptorSet* PreparedVelocitySpace2Set = nullptr;
     };
 
     struct ReactiveMaskRecordInputs {
@@ -97,6 +98,7 @@ namespace Kite::Passes {
         nri::DescriptorSet* SkinningPaletteSet = nullptr;
         nri::Descriptor* SkinDrawConstantsCBV = nullptr;
         uint32_t& DrawCallCount;
+        nri::DescriptorSet* PreparedVelocitySpace2Set = nullptr;
     };
 
     struct GeometrySurfaceFrameBinding {
@@ -137,6 +139,9 @@ namespace Kite::Passes {
         SceneFrameState* FrameState = nullptr;
         nri::DescriptorSet* SkinningPaletteSet = nullptr;
         nri::Descriptor* SkinDrawConstantsCBV = nullptr;
+        const RHI::RHITexture* CurrDecalCorrespondenceHash = nullptr;
+        const RHI::RHITexture* PrevDecalCorrespondenceHash = nullptr;
+        nri::DescriptorSet* PreparedVelocitySpace2Set = nullptr;
     };
 
     class GeometrySurfacePass final : public IRenderPass {
@@ -296,6 +301,9 @@ namespace Kite::Passes {
         RHI::RHIShaderBytecode m_ReactiveMeshPixelShader;
         RHI::RHIBuffer m_DefaultVelocityMaterialBuffer;
         RHI::RHIBuffer m_DefaultReactiveMaterialBuffer;
+        RHI::RHITexture m_FallbackDecalHashTexture;
+        RHI::RHIDescriptorPool m_FallbackVelocitySpace2Pool;
+        nri::DescriptorSet* m_FallbackVelocitySpace2Set = nullptr;
 
         bool m_Initialized = false;
         std::optional<GeometrySurfaceFrameBinding> m_Frame;

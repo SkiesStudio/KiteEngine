@@ -272,6 +272,7 @@ namespace Kite::Passes {
             nri::DescriptorSet* Space2Set = nullptr;
             nri::DescriptorSet* Space5Set = nullptr;
             nri::DescriptorSet* Space7Set = nullptr;
+            nri::DescriptorSet* VelocitySpace2Set = nullptr;
             std::vector<nri::DescriptorSet*> Space1Sets;
             std::vector<nri::DescriptorSet*> GpuSpace7Sets;
             std::vector<VFXGraphDrawResources> GraphDraws;
@@ -324,6 +325,7 @@ namespace Kite::Passes {
         RHI::RHIBuffer m_DisabledFogCBV;
         RHI::RHIBuffer m_DisabledDDGICBV;
         RHI::RHIBuffer m_DisabledProbeCBV;
+        RHI::RHITexture m_DummyDecalHashTexture;
         RHI::RHISampler m_GraphDefaultSampler;
         RHI::RHISampler m_GraphShadowSampler;
         std::unordered_map<ShaderSamplerPolicy, RHI::RHISampler> m_GraphPolicySamplers;

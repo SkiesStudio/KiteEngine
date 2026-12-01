@@ -25,6 +25,8 @@ namespace Kite {
         BindlessMaterials,
         MeshShaders,
         ClusteredForwardPlus,
+        ProjectedDecals,
+        OctahedralProbes,
         Count
     };
 
@@ -50,6 +52,8 @@ namespace Kite {
         bool BindlessMaterials = false;
         bool MeshShaders = false;
         bool ClusteredForwardPlus = false;
+        bool ProjectedDecals = false;
+        bool OctahedralProbes = false;
     };
 
     // Central backend policy. It converts raw device facts into the feature

@@ -17,7 +17,7 @@ struct ReflectionProbeGPUData {
     float4 AxisX;                 // xyz: orthonormal local +X axis WS
     float4 AxisY;                 // xyz: orthonormal local +Y axis WS
     float4 AxisZ;                 // xyz: orthonormal local +Z axis WS
-    float4 PrefilterInfo;         // x: maxLod (>= 0), y: ready (0/1), zw: reserved
+    float4 PrefilterInfo;         // x: maxLod (>= 0), y: ready (0/1), z: storageMode (1=Cubemap, 2=Octahedral), w: octMip0FullSize
 };
 
 cbuffer ReflectionProbeBuffer : register(KITE_REFLECTION_PROBE_CBUFFER_REGISTER, space0) {

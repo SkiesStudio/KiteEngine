@@ -48,7 +48,9 @@ namespace Kite {
         VisibilityRasterIndexed,
         VisibilityRasterMeshShader,
         VisibilityResolveCompute,
-        ClusterLightCullingCompute
+        ClusterLightCullingCompute,
+        DecalTileCullCompute,
+        DecalProjectCompute
     };
 
     struct RootSignatureValidationResult {
@@ -101,6 +103,17 @@ namespace Kite {
         ActiveM16RT
     };
 
+    enum class EffectiveProbeStorageMode : uint8_t {
+        Cubemap = 0,
+        Octahedral
+    };
+
+    enum class EffectiveDecalRoute : uint8_t {
+        BypassedIdle = 0,
+        NativeDBuffer,
+        FallbackBaseSurface
+    };
+
     enum class MaterialVisibilityEligibility : uint8_t {
         EligibleBuiltInOpaque = 0,
         EligibleSupportedMaterialGraph,
@@ -119,6 +132,8 @@ namespace Kite {
     const char* MaterialBindingRouteName(EffectiveMaterialBindingRoute route);
     const char* EffectiveSkinningRouteName(EffectiveSkinningRoute route);
     const char* RayTracingModeName(RayTracingIntegrationMode mode);
+    const char* ProbeStorageModeName(EffectiveProbeStorageMode mode);
+    const char* DecalRouteName(EffectiveDecalRoute route);
 
     struct ViewRoutePolicyInput {
         RenderViewKind ViewKind = RenderViewKind::Main;
@@ -131,6 +146,8 @@ namespace Kite {
         bool RequestClusteredLighting = false;
         bool RequestBindlessMaterials = false;
         bool RequestRayTracing = false;
+        uint32_t ActiveDecalCount = 0;
+        uint32_t BindlessTier = 1;
     };
 
     struct EffectiveViewRouteDecision {
@@ -140,6 +157,8 @@ namespace Kite {
         EffectiveMaterialBindingRoute MaterialRoute = EffectiveMaterialBindingRoute::FixedSlotSpace1;
         EffectiveSkinningRoute SkinningRoute = EffectiveSkinningRoute::VertexShaderSpace6ForwardSharedDepth;
         RayTracingIntegrationMode RayTracingMode = RayTracingIntegrationMode::OffRasterFallback;
+        EffectiveProbeStorageMode ProbeStorageMode = EffectiveProbeStorageMode::Cubemap;
+        EffectiveDecalRoute DecalRoute = EffectiveDecalRoute::BypassedIdle;
 
         bool VisibilityBufferActive = false;
         bool SharedDepthForwardArbitrationRequired = false;
@@ -151,6 +170,8 @@ namespace Kite {
         std::string MaterialReason;
         std::string SkinningReason;
         std::string RayTracingReason;
+        std::string ProbeStorageReason;
+        std::string DecalRouteReason;
         std::vector<std::string> Diagnostics;
 
         std::string ToSummaryString() const;
@@ -232,6 +253,22 @@ namespace Kite {
         bool ValidateHybridPassOrder(const std::vector<M23PassKind>& order,
                                      const EffectiveViewRouteDecision& route,
                                      std::string& outError);
+
+        enum class M24PassKind : uint8_t {
+            PreOpaqueReceiverPrep = 0,
+            GTAO,
+            DecalTileCull,
+            DecalProject,
+            VisibilityResolve,
+            ForwardOpaque,
+            MotionVectors,
+            TransparentAndRefraction,
+            PostProcess
+        };
+
+        bool ValidateM24PassOrder(const std::vector<M24PassKind>& order,
+                                  const EffectiveViewRouteDecision& route,
+                                  std::string& outError);
     }
 
 } // namespace Kite

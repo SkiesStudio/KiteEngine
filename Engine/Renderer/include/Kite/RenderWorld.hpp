@@ -113,6 +113,7 @@ namespace Kite {
         glm::mat4 PrevWorldTransform{ 1.0f };
         bool HasMotionHistory = false;
         RenderMaterialData Material;
+        uint32_t DecalReceiverMask = 0xFFFFFFFFu;
         bool CastsShadows = true;
         bool Selected = false;
     };
@@ -173,6 +174,7 @@ namespace Kite {
         float CaptureNearPlane = 0.1f;
         float CaptureFarPlane = 100.0f;
         ReflectionProbeCaptureMode CaptureMode = ReflectionProbeCaptureMode::Automatic;
+        ReflectionProbeStorageMode StorageMode = ReflectionProbeStorageMode::Auto;
         UUID StableUUID = 0;
         glm::mat4 WorldTransform{ 1.0f };
         float BlendDistance = 0.0f; // 0 = auto (sphere: Radius, box: length(BoxExtents * 0.5))
@@ -328,6 +330,7 @@ namespace Kite {
         glm::vec3 WorldBoundsMin{ 0.0f };
         glm::vec3 WorldBoundsMax{ 0.0f };
         bool HasValidBounds = false;
+        uint32_t DecalReceiverMask = 0xFFFFFFFFu;
         bool CastsShadows = true;
         bool Selected = false;
         bool Visible = true;

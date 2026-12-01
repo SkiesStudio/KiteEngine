@@ -146,6 +146,7 @@ namespace Kite::Passes {
         m_GraphPolicySamplers.clear();
         m_GraphShadowSampler.Shutdown();
         m_GraphDefaultSampler.Shutdown();
+        m_DummyDecalHashTexture.Shutdown();
         m_DisabledProbeCBV.Shutdown();
         m_DisabledDDGICBV.Shutdown();
         m_DisabledFogCBV.Shutdown();
@@ -340,9 +341,17 @@ namespace Kite::Passes {
         velSampler.desc = RHISamplerDesc::Anisotropic16x().ToNRIDesc();
         velSampler.shaderStages = nri::StageBits::FRAGMENT_SHADER;
 
-        nri::DescriptorSetDesc velSets[2]{};
+        nri::DescriptorRangeDesc velSpace2Range{};
+        velSpace2Range.baseRegisterIndex = 0u;
+        velSpace2Range.descriptorNum = 2u;
+        velSpace2Range.descriptorType = nri::DescriptorType::TEXTURE;
+        velSpace2Range.shaderStages = nri::StageBits::FRAGMENT_SHADER;
+        velSpace2Range.flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+
+        nri::DescriptorSetDesc velSets[3]{};
         velSets[0] = {1u, &space1Range, 1u};
         velSets[1] = {7u, &space7Range, 1u};
+        velSets[2] = {2u, &velSpace2Range, 1u};
 
         nri::PipelineLayoutDesc velLayoutDesc{};
         velLayoutDesc.rootRegisterSpace = 0u;
@@ -353,7 +362,7 @@ namespace Kite::Passes {
         velLayoutDesc.rootSamplers = &velSampler;
         velLayoutDesc.rootSamplerNum = 1u;
         velLayoutDesc.descriptorSets = velSets;
-        velLayoutDesc.descriptorSetNum = 2u;
+        velLayoutDesc.descriptorSetNum = 3u;
         velLayoutDesc.shaderStages = nri::StageBits::VERTEX_SHADER | nri::StageBits::FRAGMENT_SHADER;
         return m_VelocityParticlePipelineLayout.Init(velLayoutDesc);
     }
@@ -388,6 +397,33 @@ namespace Kite::Passes {
         if (!m_DisabledProbeCBV.Init(RHIBufferDesc::Constant(
                 sizeof(disabledProbes), RHIMemoryLocation::HostUpload, "VFX_DisabledProbeCBV"), &disabledProbes)) {
             return false;
+        }
+        {
+            RHITextureDesc hashDesc{};
+            hashDesc.Width = 1u;
+            hashDesc.Height = 1u;
+            hashDesc.Format = RHITextureFormat::R32_UINT;
+            hashDesc.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::CopyDest;
+            hashDesc.DebugName = "VFX_DummyDecalHash";
+            if (!m_DummyDecalHashTexture.Init(hashDesc)) {
+                return false;
+            }
+            uint32_t zeroHash = 0u;
+            nri::TextureSubresourceUploadDesc sub{};
+            sub.slices = &zeroHash;
+            sub.sliceNum = 1u;
+            sub.rowPitch = sizeof(uint32_t);
+            sub.slicePitch = sizeof(uint32_t);
+            nri::TextureUploadDesc upload{};
+            upload.subresources = &sub;
+            upload.texture = m_DummyDecalHashTexture.GetNative();
+            upload.planes = nri::PlaneBits::COLOR;
+            upload.after.access = nri::AccessBits::SHADER_RESOURCE;
+            upload.after.layout = nri::Layout::SHADER_RESOURCE;
+            upload.after.stages = nri::StageBits::FRAGMENT_SHADER;
+            if (RHIDevice::Get().UploadData(&upload, 1u, nullptr, 0u) != nri::Result::SUCCESS) {
+                return false;
+            }
         }
 
         if (!m_GraphDefaultSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::Repeat)) ||
@@ -475,7 +511,10 @@ namespace Kite::Passes {
         slot.Space2Set = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 1u);
         slot.Space5Set = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 2u);
         slot.Space7Set = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 3u);
-        if (!slot.Space2Set || !slot.Space5Set || !slot.Space7Set) {
+        slot.VelocitySpace2Set = slot.DescriptorPool.AllocateDescriptorSet(m_VelocityParticlePipelineLayout, 2u);
+        if (!slot.Space2Set || !slot.Space5Set || !slot.Space7Set || !slot.VelocitySpace2Set ||
+            !slot.DescriptorPool.UpdateTextureRange(slot.VelocitySpace2Set, 0u, 0u,
+                { m_DummyDecalHashTexture.GetSRV(), m_DummyDecalHashTexture.GetSRV() })) {
             return false;
         }
         return RefreshSpace7Set(slot);
@@ -909,6 +948,7 @@ namespace Kite::Passes {
         auto whiteTex = RHIMaterial::GetDefaultWhiteTexture();
         auto flatNormal = RHIMaterial::GetDefaultFlatNormalTexture();
         auto blackTex = RHIMaterial::GetDefaultBlackTexture();
+        auto transparentBlackTex = RHIMaterial::GetDefaultTransparentBlackTexture();
         auto defaultIrr = fs.EnvCoordinator->ActiveIrradiance();
         if (!defaultIrr) defaultIrr = RHIMaterial::GetDefaultIrradianceCubemap();
         auto defaultPref = fs.EnvCoordinator->ActivePrefilter();
@@ -916,7 +956,7 @@ namespace Kite::Passes {
         auto defaultBRDF = fs.EnvCoordinator->ActiveBRDF();
         if (!defaultBRDF) defaultBRDF = RHIMaterial::GetDefaultBRDFLUT();
         auto emptyFog = RHIMaterial::GetDefaultEmptyFroxelVolumeTexture();
-        if (!whiteTex || !flatNormal || !blackTex || !defaultIrr || !defaultPref || !defaultBRDF || !emptyFog) {
+        if (!whiteTex || !flatNormal || !blackTex || !transparentBlackTex || !defaultIrr || !defaultPref || !defaultBRDF || !emptyFog) {
             outError = "VFXTranslucentPass: default textures unavailable";
             return false;
         }
@@ -1539,6 +1579,10 @@ namespace Kite::Passes {
                                     } else if (address.RegisterIndex == 8u) {
                                         desc = (fs.UseDDGI && fs.DDGIDistTex && fs.DDGIDistTex->IsValid())
                                             ? fs.DDGIDistTex->GetSRV() : whiteTex->GetSRV();
+                                    } else if (address.RegisterIndex >= 9u && address.RegisterIndex <= 12u) {
+                                        desc = blackTex->GetSRV();
+                                    } else if (address.RegisterIndex >= 13u && address.RegisterIndex <= 15u) {
+                                        desc = transparentBlackTex->GetSRV();
                                     } else if (address.RegisterIndex >= 2u && address.RegisterIndex < 2u + MaxActiveReflectionProbes) {
                                         const uint32_t probeIdx = address.RegisterIndex - 2u;
                                         const auto& probeTex = probeIdx < probePrefilters.size()
@@ -1905,6 +1949,8 @@ namespace Kite::Passes {
         }
         if (forVelocity && activeSlot.VelocityMatBuffer.IsValid()) {
             if (!graph.DeclareRead(passName, activeSlot.VelocityMatBuffer.GetCBV())) return false;
+            if (activeSlot.VelocitySpace2Set && !graph.DeclareRead(passName, activeSlot.VelocitySpace2Set)) return false;
+            if (m_DummyDecalHashTexture.IsValid() && !graph.DeclareRead(passName, m_DummyDecalHashTexture.GetSRV())) return false;
         }
         if (!forVelocity) {
             if (!graph.DeclareRead(passName, fs.ForwardPass->GetSceneConstantBuffer().GetCBV()) ||
@@ -2158,7 +2204,8 @@ namespace Kite::Passes {
         commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_VelocityParticlePipelineLayout);
         activeSlot.DescriptorPool.Bind(commands.GetNative());
         commands.SetRootDescriptor(0u, velocitySceneCBV);
-        if (!recorder.BindDescriptor(1u, activeSlot.Space7Set, nri::BindPoint::GRAPHICS)) {
+        if (!recorder.BindDescriptor(1u, activeSlot.Space7Set, nri::BindPoint::GRAPHICS) ||
+            !recorder.BindDescriptor(2u, activeSlot.VelocitySpace2Set, nri::BindPoint::GRAPHICS)) {
             return false;
         }
 

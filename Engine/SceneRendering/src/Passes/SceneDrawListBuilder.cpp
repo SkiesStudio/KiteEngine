@@ -1322,6 +1322,8 @@ namespace Kite::Passes {
                                     else if (address.RegisterIndex == 6) descriptor = ctx.AreaLightLTC ? ctx.AreaLightLTC->GetSRV() : nullptr;
                                     else if (address.RegisterIndex == 7) descriptor = ctx.UseDDGI ? ctx.DDGIIrradianceSRV : RHIMaterial::GetDefaultWhiteTexture()->GetSRV();
                                     else if (address.RegisterIndex == 8) descriptor = ctx.UseDDGI ? ctx.DDGIDistanceSRV : RHIMaterial::GetDefaultWhiteTexture()->GetSRV();
+                                    else if (address.RegisterIndex >= 9 && address.RegisterIndex <= 12) descriptor = RHIMaterial::GetDefaultBlackTexture()->GetSRV();
+                                    else if (address.RegisterIndex >= 13 && address.RegisterIndex <= 15) descriptor = RHIMaterial::GetDefaultTransparentBlackTexture()->GetSRV();
                                     else if (address.RegisterIndex >= 2 && address.RegisterIndex < 2u + MaxActiveReflectionProbes) {
                                         const uint32_t probeIdx = address.RegisterIndex - 2u;
                                         const auto& probeTex = probeIdx < ctx.ActiveReflectionProbePrefilters.size()

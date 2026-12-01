@@ -41,7 +41,7 @@ struct GPUInstanceData {
     uint4 ArenaOffsets;             // x=VertexByteOffset, y=IndexByteOffset, z=MeshletByteOffset, w=GeometryLODDescOffset
     uint4 MaterialAndFlags;         // x=MaterialIndex, y=PackedLODSurfaceCull, z=VisibilityFlags, w=PipelineBucketKey
     uint4 PrimaryGeometryAndMatGen; // x=LOD0BaseIndex, y=LOD0IndexCount, z=asuint(LOD0BaseVertex), w=MaterialGeneration
-    uint4 ClusterAndReserved;       // x=MeshletCount, y=ClusterDAGRootOffset, z=ClusterDAGByteSize, w=Reserved1
+    uint4 ClusterAndReserved;       // x=MeshletCount, y=ClusterDAGRootOffset, z=ClusterDAGByteSize, w=DecalReceiverMask
 };
 
 #define KITE_GPU_MESHLET_FLAG_CONE_CULLABLE 1u

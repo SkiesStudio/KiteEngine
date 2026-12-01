@@ -219,8 +219,9 @@ namespace Kite::Passes {
         slot.ForwardOcclusionDescriptorSet = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 1);
         slot.DDGICaptureOcclusionSet = slot.DescriptorPool.AllocateDescriptorSet(m_PipelineLayout, 1);
         auto defaultProbePrefilter = RHIMaterial::GetDefaultPrefilterCubemap();
+        auto transparentBlackTex = RHIMaterial::GetDefaultTransparentBlackTexture();
         if (!slot.ForwardOcclusionDescriptorSet || !slot.DDGICaptureOcclusionSet ||
-            !defaultProbePrefilter ||
+            !defaultProbePrefilter || !transparentBlackTex ||
             !slot.DescriptorPool.UpdateTexture(slot.ForwardOcclusionDescriptorSet, 2, 0, m_AreaLightLTC.GetSRV()) ||
             !slot.DescriptorPool.UpdateTextureRange(slot.ForwardOcclusionDescriptorSet, 0, 0,
                 {whiteTex->GetSRV(), whiteTex->GetSRV()}) ||
@@ -229,6 +230,10 @@ namespace Kite::Passes {
                  defaultProbePrefilter->GetSRV(), defaultProbePrefilter->GetSRV()}) ||
             !slot.DescriptorPool.UpdateTextureRange(slot.ForwardOcclusionDescriptorSet, 3, 0,
                 {whiteTex->GetSRV(), whiteTex->GetSRV()}) ||
+            !slot.DescriptorPool.UpdateTextureRange(slot.ForwardOcclusionDescriptorSet, 4, 0,
+                {blackTex->GetSRV(), blackTex->GetSRV(), blackTex->GetSRV(), blackTex->GetSRV()}) ||
+            !slot.DescriptorPool.UpdateTextureRange(slot.ForwardOcclusionDescriptorSet, 5, 0,
+                {transparentBlackTex->GetSRV(), transparentBlackTex->GetSRV(), transparentBlackTex->GetSRV()}) ||
             !slot.DescriptorPool.UpdateTexture(slot.DDGICaptureOcclusionSet, 2, 0, m_AreaLightLTC.GetSRV()) ||
             !slot.DescriptorPool.UpdateTextureRange(slot.DDGICaptureOcclusionSet, 0, 0,
                 {whiteTex->GetSRV(), whiteTex->GetSRV()}) ||
@@ -236,7 +241,11 @@ namespace Kite::Passes {
                 {defaultProbePrefilter->GetSRV(), defaultProbePrefilter->GetSRV(),
                  defaultProbePrefilter->GetSRV(), defaultProbePrefilter->GetSRV()}) ||
             !slot.DescriptorPool.UpdateTextureRange(slot.DDGICaptureOcclusionSet, 3, 0,
-                {whiteTex->GetSRV(), whiteTex->GetSRV()})) {
+                {whiteTex->GetSRV(), whiteTex->GetSRV()}) ||
+            !slot.DescriptorPool.UpdateTextureRange(slot.DDGICaptureOcclusionSet, 4, 0,
+                {blackTex->GetSRV(), blackTex->GetSRV(), blackTex->GetSRV(), blackTex->GetSRV()}) ||
+            !slot.DescriptorPool.UpdateTextureRange(slot.DDGICaptureOcclusionSet, 5, 0,
+                {transparentBlackTex->GetSRV(), transparentBlackTex->GetSRV(), transparentBlackTex->GetSRV()})) {
             return false;
         }
 
@@ -638,7 +647,7 @@ namespace Kite::Passes {
         samplers[3].desc = RHISamplerDesc::Trilinear(RHIAddressMode::ClampToEdge).ToNRIDesc();
         samplers[3].shaderStages = nri::StageBits::FRAGMENT_SHADER;
 
-        nri::DescriptorRangeDesc occlusionAndProbeRanges[4]{};
+        nri::DescriptorRangeDesc occlusionAndProbeRanges[6]{};
         occlusionAndProbeRanges[0].baseRegisterIndex = 0;
         occlusionAndProbeRanges[0].descriptorNum = 2;
         occlusionAndProbeRanges[0].descriptorType = nri::DescriptorType::TEXTURE;
@@ -656,6 +665,16 @@ namespace Kite::Passes {
         occlusionAndProbeRanges[3].descriptorNum = 2;
         occlusionAndProbeRanges[3].descriptorType = nri::DescriptorType::TEXTURE;
         occlusionAndProbeRanges[3].shaderStages = nri::StageBits::FRAGMENT_SHADER;
+        occlusionAndProbeRanges[4].baseRegisterIndex = 9;
+        occlusionAndProbeRanges[4].descriptorNum = MaxActiveReflectionProbes;
+        occlusionAndProbeRanges[4].descriptorType = nri::DescriptorType::TEXTURE;
+        occlusionAndProbeRanges[4].shaderStages = nri::StageBits::FRAGMENT_SHADER;
+        occlusionAndProbeRanges[4].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
+        occlusionAndProbeRanges[5].baseRegisterIndex = 13;
+        occlusionAndProbeRanges[5].descriptorNum = 3;
+        occlusionAndProbeRanges[5].descriptorType = nri::DescriptorType::TEXTURE;
+        occlusionAndProbeRanges[5].shaderStages = nri::StageBits::FRAGMENT_SHADER;
+        occlusionAndProbeRanges[5].flags = nri::DescriptorRangeBits::PARTIALLY_BOUND;
 
         nri::DescriptorRangeDesc forwardFogRanges[2]{};
         forwardFogRanges[0].baseRegisterIndex = 0;
@@ -694,7 +713,7 @@ namespace Kite::Passes {
         descriptorSets[0].rangeNum = 1;
         descriptorSets[1].registerSpace = 4;
         descriptorSets[1].ranges = occlusionAndProbeRanges;
-        descriptorSets[1].rangeNum = 4;
+        descriptorSets[1].rangeNum = 6;
         descriptorSets[2].registerSpace = 5;
         descriptorSets[2].ranges = forwardFogRanges;
         descriptorSets[2].rangeNum = 2;
@@ -1003,10 +1022,18 @@ namespace Kite::Passes {
 
         auto* neutral = RHIMaterial::GetDefaultWhiteTexture().get();
         auto* defaultPrefilter = RHIMaterial::GetDefaultPrefilterCubemap().get();
-        if (!neutral || !defaultPrefilter) {
+        auto* fallbackBlack = RHIMaterial::GetDefaultBlackTexture().get();
+        auto* fallbackTransparentBlack = RHIMaterial::GetDefaultTransparentBlackTexture().get();
+        if (!neutral || !defaultPrefilter || !fallbackBlack || !fallbackTransparentBlack) {
             return RenderPassResult::Failed("LightingAndShadows: default textures unavailable");
         }
         std::vector<nri::Descriptor*> probeSRVs(MaxActiveReflectionProbes, defaultPrefilter->GetSRV());
+        std::vector<nri::Descriptor*> probeOctSRVs(MaxActiveReflectionProbes, fallbackBlack->GetSRV());
+        std::vector<nri::Descriptor*> dBufferSRVs = {
+            fallbackTransparentBlack->GetSRV(),
+            fallbackTransparentBlack->GetSRV(),
+            fallbackTransparentBlack->GetSRV()
+        };
         const auto& activeProbes = env.GetActiveProbePrefilters();
         for (uint32_t slot = 0; slot < MaxActiveReflectionProbes; ++slot) {
             const auto& probeTex = activeProbes[slot];
@@ -1021,9 +1048,13 @@ namespace Kite::Passes {
             !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.ForwardOcclusionDescriptorSet, 1, 0, probeSRVs) ||
             !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.ForwardOcclusionDescriptorSet, 3, 0,
                 {neutral->GetSRV(), neutral->GetSRV()}) ||
+            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.ForwardOcclusionDescriptorSet, 4, 0, probeOctSRVs) ||
+            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.ForwardOcclusionDescriptorSet, 5, 0, dBufferSRVs) ||
             !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.DDGICaptureOcclusionSet, 1, 0, probeSRVs) ||
             !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.DDGICaptureOcclusionSet, 3, 0,
-                {neutral->GetSRV(), neutral->GetSRV()})) {
+                {neutral->GetSRV(), neutral->GetSRV()}) ||
+            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.DDGICaptureOcclusionSet, 4, 0, probeOctSRVs) ||
+            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.DDGICaptureOcclusionSet, 5, 0, dBufferSRVs)) {
             return RenderPassResult::Failed("LightingAndShadows: occlusion/probe descriptor update failed");
         }
         if (!fs.UseGTAO && (settings.EnableGTAO || settings.EnableContactShadows)) {

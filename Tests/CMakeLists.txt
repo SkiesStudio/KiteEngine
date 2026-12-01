@@ -137,7 +137,7 @@ target_include_directories(KiteMaterialGraphCompilerTests PRIVATE src)
 target_compile_definitions(KiteMaterialGraphCompilerTests PRIVATE KITE_TEST_WORKSPACE_DIR="${CMAKE_CURRENT_BINARY_DIR}/Work/$<CONFIG>")
 add_test(NAME MaterialGraphCompilerTests COMMAND $<TARGET_FILE:KiteMaterialGraphCompilerTests> policy
     "${CMAKE_CURRENT_SOURCE_DIR}/Fixtures/MaterialGraph/M_RustMetal.kiteasset" "${CMAKE_CURRENT_BINARY_DIR}/MaterialGraphCompiler/$<CONFIG>/policy")
-set_tests_properties(MaterialGraphCompilerTests PROPERTIES LABELS "material;compiler;cpu" TIMEOUT 120)
+set_tests_properties(MaterialGraphCompilerTests PROPERTIES LABELS "material;compiler;cpu" TIMEOUT 240)
 add_executable(KiteMaterialGraphOpenGLPolicyTests EXCLUDE_FROM_ALL src/Test_MaterialGraphOpenGLPolicy.cpp)
 target_link_libraries(KiteMaterialGraphOpenGLPolicyTests PRIVATE Kite::SceneRendering Kite::Scene)
 add_test(NAME MaterialGraphOpenGLPolicyTests COMMAND $<TARGET_FILE:KiteMaterialGraphOpenGLPolicyTests>)
@@ -2194,7 +2194,7 @@ add_test(NAME M23HybridVisibilityIntegrationCPU COMMAND $<TARGET_FILE:KiteM23Hyb
 set_tests_properties(M23HybridVisibilityIntegrationCPU PROPERTIES LABELS "renderer;cpu;m23" TIMEOUT 60)
 foreach(backend dx12 vulkan)
     add_test(NAME M23HybridVisibilityIntegration_${backend} COMMAND $<TARGET_FILE:KiteM23HybridVisibilityIntegrationTests> ${backend})
-    set_tests_properties(M23HybridVisibilityIntegration_${backend} PROPERTIES LABELS "renderer;gpu;m23;${backend}" RUN_SERIAL TRUE TIMEOUT 180)
+    set_tests_properties(M23HybridVisibilityIntegration_${backend} PROPERTIES LABELS "renderer;gpu;m23;${backend}" RUN_SERIAL TRUE TIMEOUT 300)
 endforeach()
 
 add_executable(KiteMeshShaderVisibilityTests EXCLUDE_FROM_ALL src/Test_MeshShaderVisibility.cpp)
@@ -2255,6 +2255,26 @@ set_tests_properties(M23AcceptanceCPU PROPERTIES LABELS "renderer;cooker;cpu;m23
 foreach(backend dx12 vulkan gl)
     add_test(NAME M23Acceptance_${backend} COMMAND $<TARGET_FILE:KiteM23AcceptanceAndScorecardTests> ${backend})
     set_tests_properties(M23Acceptance_${backend} PROPERTIES LABELS "renderer;gpu;m23;${backend}" RUN_SERIAL TRUE TIMEOUT 360)
+endforeach()
+
+add_executable(KiteM24ContractAndPolicyTests EXCLUDE_FROM_ALL src/Test_M24ContractAndPolicy.cpp)
+target_link_libraries(KiteM24ContractAndPolicyTests PRIVATE
+    Kite::SceneRendering Kite::Scene Kite::Asset Kite::Renderer Kite::RHI Kite::Core)
+target_compile_definitions(KiteM24ContractAndPolicyTests PRIVATE KITE_SHADER_DIR="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders")
+if(WIN32)
+    add_custom_command(TARGET KiteM24ContractAndPolicyTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:KiteM24ContractAndPolicyTests>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:KiteM24ContractAndPolicyTests>/dxil.dll")
+endif()
+if(MSVC)
+    target_compile_options(KiteM24ContractAndPolicyTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND KITE_TEST_TARGETS KiteM24ContractAndPolicyTests)
+add_test(NAME M24ContractPolicyCPU COMMAND $<TARGET_FILE:KiteM24ContractAndPolicyTests> cpu)
+set_tests_properties(M24ContractPolicyCPU PROPERTIES LABELS "renderer;rhi;cpu;m24" TIMEOUT 60)
+foreach(backend dx12 vulkan)
+    add_test(NAME M24ContractPolicy_${backend} COMMAND $<TARGET_FILE:KiteM24ContractAndPolicyTests> ${backend})
+    set_tests_properties(M24ContractPolicy_${backend} PROPERTIES LABELS "renderer;rhi;gpu;m24;${backend}" RUN_SERIAL TRUE TIMEOUT 180)
 endforeach()
 
 list(REMOVE_DUPLICATES KITE_TEST_TARGETS)

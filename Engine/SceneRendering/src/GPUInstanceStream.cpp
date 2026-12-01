@@ -319,7 +319,7 @@ namespace Kite {
                         geo.HasMeshlets ? geo.MeshletCount : 0u,
                         geo.HierarchyByteSize > 0ull ? static_cast<uint32_t>(geo.HierarchyByteOffset) : 0u,
                         geo.HierarchyByteSize > 0ull ? static_cast<uint32_t>(geo.HierarchyByteSize) : 0u,
-                        0u);
+                        meshInst.DecalReceiverMask);
                     const auto& slices = meshInst.NativeView->GetLODSlices();
                     const uint32_t slice0IdxCount = !slices.empty() ? slices[0].IndexCount : geo.IndexCount;
                     const uint32_t slice0BaseIndex = geo.BaseIndex + (!slices.empty() ? slices[0].IndexOffset : 0u);
@@ -349,9 +349,11 @@ namespace Kite {
                     arenaAdmittedAny = true;
                 } else {
                     data.PrimaryGeometryAndMatGen = glm::uvec4(0u, meshInst.NativeView->GetLODIndexCount(0u), 0u, matGen);
+                    data.ClusterAndReserved.w = meshInst.DecalReceiverMask;
                 }
             } else {
                 data.PrimaryGeometryAndMatGen = glm::uvec4(0u, meshInst.NativeView->GetLODIndexCount(0u), 0u, matGen);
+                data.ClusterAndReserved.w = meshInst.DecalReceiverMask;
             }
 
             worldToInst[meshIdx] = static_cast<uint32_t>(packed.size());
@@ -404,7 +406,7 @@ namespace Kite {
         if (!mapped) return false;
         for (size_t i = 0; i < reservedTagsByInstance.size(); ++i) {
             if (reservedTagsByInstance[i] != 0u) {
-                mapped[i].ClusterAndReserved.w = reservedTagsByInstance[i];
+                mapped[i].MaterialAndFlags.x = reservedTagsByInstance[i];
             }
         }
         slot.Buffer.Unmap();

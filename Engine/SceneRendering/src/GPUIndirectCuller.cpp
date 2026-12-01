@@ -752,7 +752,7 @@ namespace Kite {
                 if ((flags & v.PolicyFlags.x) != v.PolicyFlags.x) continue;
                 if ((flags & v.PolicyFlags.y) != 0u) continue;
                 if (v.OutputParams.w != kGPUPipelineBucketWildcard && bucket != v.OutputParams.w) continue;
-                if (v.Reserved0.x != 0u && inst.ClusterAndReserved.w != v.Reserved0.x) continue;
+                if (v.Reserved0.x != 0u && inst.MaterialAndFlags.x != v.Reserved0.x) continue;
 
                 if ((mode & kGPUCullModeEnableFrustum) != 0u && !CPUFrustumIntersectsBounds(v, inst, mode)) {
                     continue;

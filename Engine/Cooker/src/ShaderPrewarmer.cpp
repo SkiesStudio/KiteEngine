@@ -540,7 +540,7 @@ namespace Kite {
             };
             std::string skinningCommon, vfxPullCommon, surfaceLighting, pbrCommon, procChecker;
             std::string localShadows, occlusion, froxelFog, reflectionCommon, ddgiCommon;
-            std::string lodDitherCommon, clusteredLightingCommon, gpuInstanceCommon, clusterDagCommon, visBinningCommon;
+            std::string lodDitherCommon, clusteredLightingCommon, gpuInstanceCommon, clusterDagCommon, visBinningCommon, decalCommon;
             const bool hasIncludes =
                 readInc("SkinningCommon.hlsli", skinningCommon) &&
                 readInc("VFXVertexPullCommon.hlsli", vfxPullCommon) &&
@@ -556,7 +556,8 @@ namespace Kite {
                 readInc("ClusteredLightingCommon.hlsli", clusteredLightingCommon) &&
                 readInc("GPUInstanceCommon.hlsli", gpuInstanceCommon) &&
                 readInc("ClusterDAGCommon.hlsli", clusterDagCommon) &&
-                readInc("VisBufferBinningCommon.hlsli", visBinningCommon);
+                readInc("VisBufferBinningCommon.hlsli", visBinningCommon) &&
+                readInc("DecalCommon.hlsli", decalCommon);
 
             if (hasIncludes) {
                 const auto canonicalSpecs = BuildCanonicalEngineShaderSpecs();
@@ -611,6 +612,7 @@ namespace Kite {
                     ReplaceAllInPlace(forwardSrc, "#include \"FroxelFogCommon.hlsli\"", froxelFog);
                     ReplaceAllInPlace(forwardSrc, "#include \"ReflectionProbeCommon.hlsli\"", reflectionCommon);
                     ReplaceAllInPlace(forwardSrc, "#include \"DDGICommon.hlsli\"", ddgiCommon);
+                    ReplaceAllInPlace(forwardSrc, "#include \"DecalCommon.hlsli\"", decalCommon);
                     if (!prewarmInlineEntries(forwardSrc, "ForwardPBR.hlsl",
                                               FindCanonicalShaderEntries(canonicalSpecs, "ForwardPBR.hlsl"),
                                               "InlineForwardPBR")) {
@@ -708,6 +710,7 @@ namespace Kite {
                 if (hasVisResolve) {
                     ReplaceAllInPlace(visResolveSrc, "#include \"VisBufferBinningCommon.hlsli\"", visBinningCommon);
                     ReplaceAllInPlace(visResolveSrc, "#include \"GPUInstanceCommon.hlsli\"", gpuInstanceCommon);
+                    ReplaceAllInPlace(visResolveSrc, "#include \"DecalCommon.hlsli\"", decalCommon);
                     ReplaceAllInPlace(visResolveSrc, "#include \"Occlusion.hlsli\"", occlusion);
                     ReplaceAllInPlace(visResolveSrc, "#include \"FroxelFogCommon.hlsli\"", froxelFog);
                     ReplaceAllInPlace(visResolveSrc, "#include \"ClusteredLightingCommon.hlsli\"", clusteredLightingCommon);

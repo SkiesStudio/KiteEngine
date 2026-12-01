@@ -1,5 +1,6 @@
 #pragma once
 #include <Kite/PhysicsDrawSettings.hpp>
+#include <Kite/Types.hpp>
 #include <glm/glm.hpp>
 #include <cstdint>
 
@@ -127,6 +128,11 @@ namespace Kite {
         float LODMaxProjectedPixelError = 2.5f;
         bool EnableShadowLOD = true;
         float ShadowLODMaxTexelError = 1.5f;
+
+        // M24 Scene Rendering: Projected Decals, Octahedral Probes & Unified Routes
+        bool EnableDecals = true;
+        uint32_t MaxDecalsPerView = 256u;
+        ReflectionProbeStorageMode ProbeStorageMode = ReflectionProbeStorageMode::Cubemap;
     };
 
 }

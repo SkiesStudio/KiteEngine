@@ -158,7 +158,8 @@ namespace Kite::Passes {
             gpu.AxisY = glm::vec4(basis.AxisY, 0.0f);
             gpu.AxisZ = glm::vec4(basis.AxisZ, 0.0f);
             const uint32_t mips = std::max(1u, tex->GetMipCount());
-            gpu.PrefilterInfo = glm::vec4(static_cast<float>(mips - 1u), 1.0f, 0.0f, 0.0f);
+            const float storageMode = static_cast<float>(ReflectionProbeStorageMode::Cubemap);
+            gpu.PrefilterInfo = glm::vec4(static_cast<float>(mips - 1u), 1.0f, storageMode, 0.0f);
         }
         return out;
     }

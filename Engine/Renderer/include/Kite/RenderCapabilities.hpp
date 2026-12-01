@@ -33,6 +33,8 @@ namespace Kite {
         bool SupportsBindlessMaterials = false;
         bool SupportsMeshShaders = false;
         bool SupportsClusteredLighting = false;
+        bool SupportsProjectedDecals = false;
+        bool SupportsOctahedralProbes = false;
         bool SupportsWireframeMode = true;
 
         // Diagnostics for unsupported features

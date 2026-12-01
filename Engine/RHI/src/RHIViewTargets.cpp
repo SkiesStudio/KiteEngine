@@ -133,9 +133,16 @@ namespace Kite::RHI {
         if (committedIntermediates && m_Desc.FXAA && !check2D(RHIViewTarget::FXAA, m_Desc.Width, m_Desc.Height, m_Desc.ColorFormat)) return false;
         if (!committedIntermediates && Get(RHIViewTarget::FXAA) != nullptr) return false;
         if (m_Desc.EnableNormal && !check2D(RHIViewTarget::ScreenNormal, m_Desc.Width, m_Desc.Height, m_Desc.NormalFormat)) return false;
-        if (m_Desc.EnableReflectionTerms &&
-            (!check2D(RHIViewTarget::ReflectionEnvironment, m_Desc.Width, m_Desc.Height, RHITextureFormat::RGBA16_FLOAT) ||
-             !check2D(RHIViewTarget::ReflectionResponse, m_Desc.Width, m_Desc.Height, RHITextureFormat::RGBA16_FLOAT))) return false;
+        if (m_Desc.EnableReflectionTerms) {
+            if (!check2D(RHIViewTarget::ReflectionEnvironment, m_Desc.Width, m_Desc.Height, RHITextureFormat::RGBA16_FLOAT) ||
+                !check2D(RHIViewTarget::ReflectionResponse, m_Desc.Width, m_Desc.Height, RHITextureFormat::RGBA16_FLOAT)) {
+                return false;
+            }
+            if (RHIDevice::Get().GetCapabilities().SupportsStorageTextures &&
+                (!Get(RHIViewTarget::ReflectionEnvironment)->GetUAV() || !Get(RHIViewTarget::ReflectionResponse)->GetUAV())) {
+                return false;
+            }
+        }
         if (m_Desc.EnableSubsurface &&
             (m_Desc.Samples != 1 || !m_Desc.EnableNormal ||
              !check2D(RHIViewTarget::SubsurfaceDiffuse, m_Desc.Width, m_Desc.Height, RHITextureFormat::RGBA16_FLOAT) ||
@@ -293,7 +300,11 @@ namespace Kite::RHI {
             auto native = depth ? RHITextureDesc::DepthStencil2D(w, h, format) :
                 RHITextureDesc::RenderTarget2D(w, h, format);
             native.SampleCount = samples;
-            if (!depth && slot == RHIViewTarget::HDR && samples == 1u) {
+            if (!depth &&
+                (slot == RHIViewTarget::HDR ||
+                 slot == RHIViewTarget::ReflectionEnvironment ||
+                 slot == RHIViewTarget::ReflectionResponse) &&
+                samples == 1u) {
                 native.Usage = static_cast<RHITextureUsage>(
                     static_cast<uint32_t>(native.Usage) | static_cast<uint32_t>(RHITextureUsage::Storage));
             }
