@@ -96,6 +96,10 @@ namespace Kite {
         void SetLayerIndex(u8 layerIndex);
         u8 GetLayerIndex() const { return m_Settings.LayerIndex; }
 
+        // Capsule crouch / resize with optional ceiling clearance check
+        bool CanStandUp(float standingHalfHeight = -1.0f, float standingRadius = -1.0f) const;
+        bool SetCapsuleDimensions(float halfHeight, float radius, bool checkHeadroom = true);
+
         // Raw Jolt CharacterVirtual
         JPH::CharacterVirtual* GetJoltCharacter() { return m_Character.GetPtr(); }
         const JPH::CharacterVirtual* GetJoltCharacter() const { return m_Character.GetPtr(); }
@@ -106,6 +110,8 @@ namespace Kite {
     private:
         PhysicsScene& m_Scene;
         CharacterControllerSettings m_Settings;
+        float m_StandingHalfHeight = 0.65f;
+        float m_StandingRadius = 0.35f;
         JPH::Ref<JPH::CharacterVirtual> m_Character;
         bool m_EnabledInSimulation = true;
 

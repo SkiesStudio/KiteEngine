@@ -62,24 +62,23 @@ namespace Kite {
             m_PendingJoltRemovals.push_back(key);
         }
 
-        void PushCharacterContact(JPH::BodyID characterBodyID,
+        void PushCharacterContact(u64 characterKey,
+                                  JPH::BodyID characterInnerBodyID,
                                   u64 characterUserData,
                                   JPH::BodyID otherBodyID,
                                   u64 otherUserData,
                                   const glm::vec3& contactPoint,
                                   const glm::vec3& contactNormal,
                                   bool isTrigger) {
-            if (otherBodyID.IsInvalid()) return;
-            const PairKey key = MakePairKey(characterBodyID, otherBodyID);
-            const bool swapped = (characterBodyID.GetIndexAndSequenceNumber() != key.Low);
+            if (otherBodyID.IsInvalid() || characterKey == 0) return;
+            const CharPairKey key{ characterKey, otherBodyID.GetIndexAndSequenceNumber() };
             PendingRecord rec;
-            rec.Key = key;
-            rec.BodyA = swapped ? otherBodyID : characterBodyID;
-            rec.BodyB = swapped ? characterBodyID : otherBodyID;
-            rec.UserDataA = swapped ? otherUserData : characterUserData;
-            rec.UserDataB = swapped ? characterUserData : otherUserData;
+            rec.BodyA = characterInnerBodyID;
+            rec.BodyB = otherBodyID;
+            rec.UserDataA = characterUserData;
+            rec.UserDataB = otherUserData;
             rec.Point = contactPoint;
-            rec.Normal = swapped ? -contactNormal : contactNormal;
+            rec.Normal = contactNormal;
             rec.Impulse = 0.0f;
             rec.IsTrigger = isTrigger;
 
@@ -93,13 +92,24 @@ namespace Kite {
             m_RemovedBodyRawIDs.push_back(bodyID.GetIndexAndSequenceNumber());
         }
 
+        void NotifyCharacterRemoved(u64 characterKey, JPH::BodyID innerBodyID = JPH::BodyID()) {
+            std::lock_guard<std::mutex> lock(m_Mutex);
+            if (characterKey != 0) {
+                m_RemovedCharKeys.push_back(characterKey);
+            }
+            if (!innerBodyID.IsInvalid()) {
+                m_RemovedBodyRawIDs.push_back(innerBodyID.GetIndexAndSequenceNumber());
+            }
+        }
+
         void DrainAndReconcile(const JPH::PhysicsSystem& system, std::vector<PhysicsContactEvent>& outEvents) {
             outEvents.clear();
 
             std::vector<PendingRecord> joltEvents;
             std::vector<PairKey> joltRemovals;
-            std::unordered_map<PairKey, PendingRecord, PairKeyHash> currentCharPairs;
+            std::unordered_map<CharPairKey, PendingRecord, CharPairKeyHash> currentCharPairs;
             std::unordered_set<uint32_t> removedBodies;
+            std::unordered_set<u64> removedCharKeys;
 
             {
                 std::lock_guard<std::mutex> lock(m_Mutex);
@@ -110,10 +120,20 @@ namespace Kite {
                     removedBodies.insert(raw);
                 }
                 m_RemovedBodyRawIDs.clear();
+                for (u64 charKey : m_RemovedCharKeys) {
+                    removedCharKeys.insert(charKey);
+                }
+                m_RemovedCharKeys.clear();
             }
 
-            // 1. Emit synthetic Exit events first for explicitly removed/disabled/destroyed bodies
-            if (!removedBodies.empty()) {
+            auto isCharPairRemoved = [&](const CharPairKey& k, const PendingRecord& rec) {
+                return removedCharKeys.contains(k.CharacterKey) ||
+                       removedBodies.contains(k.OtherBodyRawID) ||
+                       (!rec.BodyA.IsInvalid() && removedBodies.contains(rec.BodyA.GetIndexAndSequenceNumber()));
+            };
+
+            // 1. Emit synthetic Exit events first for explicitly removed/disabled/destroyed bodies or characters
+            if (!removedBodies.empty() || !removedCharKeys.empty()) {
                 for (auto it = m_ActiveJoltPairs.begin(); it != m_ActiveJoltPairs.end();) {
                     if (removedBodies.contains(it->first.Low) || removedBodies.contains(it->first.High)) {
                         outEvents.push_back(MakeEvent(it->second, PhysicsContactEventType::Exit));
@@ -123,7 +143,7 @@ namespace Kite {
                     }
                 }
                 for (auto it = m_ActiveCharPairs.begin(); it != m_ActiveCharPairs.end();) {
-                    if (removedBodies.contains(it->first.Low) || removedBodies.contains(it->first.High)) {
+                    if (isCharPairRemoved(it->first, it->second)) {
                         outEvents.push_back(MakeEvent(it->second, PhysicsContactEventType::Exit));
                         it = m_ActiveCharPairs.erase(it);
                     } else {
@@ -131,7 +151,7 @@ namespace Kite {
                     }
                 }
                 for (auto it = currentCharPairs.begin(); it != currentCharPairs.end();) {
-                    if (removedBodies.contains(it->first.Low) || removedBodies.contains(it->first.High)) {
+                    if (isCharPairRemoved(it->first, it->second)) {
                         it = currentCharPairs.erase(it);
                     } else {
                         ++it;
@@ -191,6 +211,7 @@ namespace Kite {
             m_PendingJoltRemovals.clear();
             m_CurrentCharPairs.clear();
             m_RemovedBodyRawIDs.clear();
+            m_RemovedCharKeys.clear();
             m_ActiveJoltPairs.clear();
             m_ActiveCharPairs.clear();
         }
@@ -205,6 +226,19 @@ namespace Kite {
         struct PairKeyHash {
             size_t operator()(const PairKey& k) const noexcept {
                 return (static_cast<size_t>(k.Low) << 32) ^ static_cast<size_t>(k.High);
+            }
+        };
+
+        struct CharPairKey {
+            u64 CharacterKey = 0;
+            uint32_t OtherBodyRawID = 0;
+            bool operator==(const CharPairKey& other) const = default;
+        };
+
+        struct CharPairKeyHash {
+            size_t operator()(const CharPairKey& k) const noexcept {
+                return static_cast<size_t>(k.CharacterKey * 11400714819323198485ull) ^
+                       (static_cast<size_t>(k.OtherBodyRawID) << 1);
             }
         };
 
@@ -277,11 +311,12 @@ namespace Kite {
         mutable std::mutex m_Mutex;
         std::vector<PendingRecord> m_PendingJoltEvents;
         std::vector<PairKey> m_PendingJoltRemovals;
-        std::unordered_map<PairKey, PendingRecord, PairKeyHash> m_CurrentCharPairs;
+        std::unordered_map<CharPairKey, PendingRecord, CharPairKeyHash> m_CurrentCharPairs;
         std::vector<uint32_t> m_RemovedBodyRawIDs;
+        std::vector<u64> m_RemovedCharKeys;
 
         std::unordered_map<PairKey, PendingRecord, PairKeyHash> m_ActiveJoltPairs;
-        std::unordered_map<PairKey, PendingRecord, PairKeyHash> m_ActiveCharPairs;
+        std::unordered_map<CharPairKey, PendingRecord, CharPairKeyHash> m_ActiveCharPairs;
     };
 
 }

@@ -1282,6 +1282,189 @@ namespace {
         std::cout << "[PASS] TestCharacterControllerPhysicsAndMovement" << std::endl;
     }
 
+    class ContactRecorderScript final : public Kite::ScriptableEntity {
+    public:
+        std::vector<uint64_t> CollisionEnters;
+        std::vector<uint64_t> CollisionStays;
+        std::vector<uint64_t> CollisionExits;
+        std::vector<uint64_t> TriggerEnters;
+        std::vector<uint64_t> TriggerExits;
+
+        void ClearCounts() {
+            CollisionEnters.clear();
+            CollisionStays.clear();
+            CollisionExits.clear();
+            TriggerEnters.clear();
+            TriggerExits.clear();
+        }
+
+        void OnCollisionEnter(const Kite::CollisionInfo& info) override {
+            if (info.OtherEntity) CollisionEnters.push_back(static_cast<uint64_t>(info.OtherEntity.GetUUID()));
+        }
+        void OnCollisionStay(const Kite::CollisionInfo& info) override {
+            if (info.OtherEntity) CollisionStays.push_back(static_cast<uint64_t>(info.OtherEntity.GetUUID()));
+        }
+        void OnCollisionExit(const Kite::CollisionInfo& info) override {
+            if (info.OtherEntity) CollisionExits.push_back(static_cast<uint64_t>(info.OtherEntity.GetUUID()));
+        }
+        void OnTriggerEnter(Kite::Entity other) override {
+            if (other) TriggerEnters.push_back(static_cast<uint64_t>(other.GetUUID()));
+        }
+        void OnTriggerExit(Kite::Entity other) override {
+            if (other) TriggerExits.push_back(static_cast<uint64_t>(other.GetUUID()));
+        }
+    };
+
+    void TestCharacterResizeHeadroomAnd64BitAttribution() {
+        using namespace Kite;
+        std::cout << "[RUN] TestCharacterResizeHeadroomAnd64BitAttribution..." << std::endl;
+
+        const float dt = 1.0f / 60.0f;
+
+        // 1. Two characters with EnableInnerBody = false and colliding low-16-bit UUIDs
+        //    must attribute Enter/Stay/Exit to their exact distinct Entities without collision.
+        {
+            PhysicsScene physics;
+            auto scene = std::make_shared<Scene>();
+
+            const UUID sharedPadID(0x9000000000000001ULL);
+            const UUID charAId(0x0001000000001234ULL);
+            const UUID charBId(0x0002000000001234ULL); // Same low 16 bits (0x1234)!
+
+            auto pad = scene->CreateEntityWithUUID(sharedPadID, "SharedContactPad");
+            scene->SetLocalTransform(pad, { 0.0f, -0.5f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+            pad.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(10.0f, 0.5f, 10.0f));
+            pad.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Static);
+            {
+                auto& stack = pad.AddComponent<ScriptStackComponent>();
+                auto& slot = stack.AddScript("ContactRecorder");
+                slot.InstantiateScript = []() -> ScriptableEntity* { return new ContactRecorderScript(); };
+                slot.DestroyScript = [](ScriptableEntity* p) { delete p; };
+            }
+
+            auto makeNoInnerHero = [&](UUID id, const char* name, float xPos) {
+                auto e = scene->CreateEntityWithUUID(id, name);
+                scene->SetLocalTransform(e, { xPos, 0.05f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+                auto& ccc = e.AddComponent<CharacterControllerComponent>();
+                ccc.Settings.EnableInnerBody = false;
+                auto& stack = e.AddComponent<ScriptStackComponent>();
+                auto& slot = stack.AddScript("ContactRecorder");
+                slot.InstantiateScript = []() -> ScriptableEntity* { return new ContactRecorderScript(); };
+                slot.DestroyScript = [](ScriptableEntity* p) { delete p; };
+                return e;
+            };
+
+            auto charA = makeNoInnerHero(charAId, "HeroNoInnerA", -2.0f);
+            auto charB = makeNoInnerHero(charBId, "HeroNoInnerB", +2.0f);
+
+            scene->OnRuntimeStart(&physics);
+
+            auto* padRec = dynamic_cast<ContactRecorderScript*>(pad.GetComponent<ScriptStackComponent>().Slots[0].GetInstance());
+            auto* recA = dynamic_cast<ContactRecorderScript*>(charA.GetComponent<ScriptStackComponent>().Slots[0].GetInstance());
+            auto* recB = dynamic_cast<ContactRecorderScript*>(charB.GetComponent<ScriptStackComponent>().Slots[0].GetInstance());
+            PHYS_CHECK(padRec && recA && recB);
+            PHYS_CHECK(charA.GetComponent<CharacterControllerComponent>().RuntimeController->GetInnerBodyID().IsInvalid());
+            PHYS_CHECK(charB.GetComponent<CharacterControllerComponent>().RuntimeController->GetInnerBodyID().IsInvalid());
+
+            for (int i = 0; i < 6; ++i) {
+                scene->ExecuteFixedTick(Timestep(dt), &physics);
+            }
+
+            auto containsUUID = [](const std::vector<uint64_t>& list, UUID target) {
+                return std::find(list.begin(), list.end(), static_cast<uint64_t>(target)) != list.end();
+            };
+
+            // Both distinct characters entered contact with the shared floor pad and received Stay events
+            PHYS_CHECK(containsUUID(recA->CollisionEnters, sharedPadID) && !recA->CollisionStays.empty());
+            PHYS_CHECK(containsUUID(recB->CollisionEnters, sharedPadID) && !recB->CollisionStays.empty());
+            PHYS_CHECK(containsUUID(padRec->CollisionEnters, charAId));
+            PHYS_CHECK(containsUUID(padRec->CollisionEnters, charBId));
+
+            // Disable HeroA only -> HeroA receives Exit, HeroB remains in Stay with zero spurious Exit!
+            recA->ClearCounts();
+            recB->ClearCounts();
+            padRec->ClearCounts();
+            scene->SetEntityEnabled(charA, false);
+            for (int i = 0; i < 3; ++i) {
+                scene->ExecuteFixedTick(Timestep(dt), &physics);
+            }
+            PHYS_CHECK(containsUUID(padRec->CollisionExits, charAId));
+            PHYS_CHECK(!containsUUID(padRec->CollisionExits, charBId));
+            PHYS_CHECK(recB->CollisionExits.empty() && !recB->CollisionStays.empty());
+
+            scene->OnRuntimeStop(&physics);
+            scene->Clear();
+        }
+
+        // 2. Crouch & SetCapsuleDimensions headroom checks (blocked under solid ceiling, ignores trigger, resizes back in open)
+        {
+            PhysicsScene physics;
+            physics.CreatePlane(glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 100.0f, 0.6f, 0.0f);
+
+            // Solid low-ceiling tunnel at x in [3, 7], underside at y = 1.45m (< 2.0m standing height, > 1.2m crouched)
+            BoxBodyProps ceiling;
+            ceiling.Position = { 5.0f, 1.95f, 0.0f };
+            ceiling.HalfExtent = { 2.0f, 0.50f, 2.0f };
+            ceiling.IsDynamic = false;
+            physics.CreateBox(ceiling);
+
+            // Overhead non-solid Trigger in open area at x = 0, underside y = 1.45m (must NOT block CanStandUp)
+            BoxBodyProps triggerOver;
+            triggerOver.Position = { 0.0f, 1.95f, 0.0f };
+            triggerOver.HalfExtent = { 1.0f, 0.50f, 1.0f };
+            triggerOver.IsDynamic = false;
+            triggerOver.IsSensor = true;
+            physics.CreateBox(triggerOver);
+
+            physics.OptimizeBroadPhase();
+
+            CharacterControllerSettings cs;
+            cs.HalfHeight = 0.65f;
+            cs.Radius = 0.35f; // Total standing height = 2.0m
+            CharacterController hero(physics, { 0.0f, 0.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), cs);
+
+            for (int i = 0; i < 5; ++i) {
+                physics.Step(dt);
+                hero.Update(dt);
+            }
+            PHYS_CHECK(hero.IsOnGround());
+            // Standing underneath triggerOver still allows CanStandUp (triggers ignored)
+            PHYS_CHECK(hero.CanStandUp());
+
+            // Crouch down to HalfHeight = 0.25f (total height = 1.2m)
+            PHYS_CHECK(hero.SetCapsuleDimensions(0.25f, 0.35f, true));
+            PHYS_CHECK(Near(hero.GetSettings().HalfHeight, 0.25f, 1e-4f));
+            // Can stand up beneath trigger volume
+            PHYS_CHECK(hero.CanStandUp());
+
+            // Move beneath solid 1.45m ceiling at x = 5.0 -> CanStandUp & SetCapsuleDimensions(0.65, 0.35, true) must fail!
+            hero.SetPosition({ 5.0f, 0.0f, 0.0f });
+            for (int i = 0; i < 4; ++i) {
+                physics.Step(dt);
+                hero.Update(dt);
+            }
+            PHYS_CHECK(!hero.CanStandUp());
+            PHYS_CHECK(!hero.SetCapsuleDimensions(0.65f, 0.35f, true));
+            PHYS_CHECK(Near(hero.GetSettings().HalfHeight, 0.25f, 1e-4f));
+
+            // Walk out into open sky x = -4.0 -> CanStandUp & resize back to standing 0.65m succeeds!
+            hero.SetPosition({ -4.0f, 0.0f, 0.0f });
+            for (int i = 0; i < 4; ++i) {
+                physics.Step(dt);
+                hero.Update(dt);
+            }
+            PHYS_CHECK(hero.CanStandUp());
+            PHYS_CHECK(hero.SetCapsuleDimensions(0.65f, 0.35f, true));
+            PHYS_CHECK(Near(hero.GetSettings().HalfHeight, 0.65f, 1e-4f));
+
+            // Also test changing radius cleanly without error
+            PHYS_CHECK(hero.SetCapsuleDimensions(0.55f, 0.45f, true));
+            PHYS_CHECK(Near(hero.GetSettings().Radius, 0.45f, 1e-4f));
+        }
+
+        std::cout << "[PASS] TestCharacterResizeHeadroomAnd64BitAttribution" << std::endl;
+    }
+
 } // namespace
 
 int main() {
@@ -1298,6 +1481,7 @@ int main() {
     TestTwoWayKinematicSyncAndElevator();
     TestAuthoringParityDampingScaleRotationAndLiveSync();
     TestCharacterControllerPhysicsAndMovement();
+    TestCharacterResizeHeadroomAnd64BitAttribution();
 
     Kite::PhysicsEngine::Shutdown();
     Kite::JobSystem::Shutdown();

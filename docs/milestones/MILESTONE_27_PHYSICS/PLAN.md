@@ -120,7 +120,7 @@ Milestone 27 turns KiteEngine's Physics stack into a **deterministic, header-iso
   - Set `mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -m_Settings.Radius)` and `mEnhancedInternalEdgeRemoval = true` in [`CharacterController.cpp`](../../../Engine/Physics/src/CharacterController.cpp).
   - Restrict `Jump()` to ground/Coyote Time (`0.10s`) / `MaxAirJumps` (`0` default) + Jump Buffer (`0.10s`); preserve horizontal momentum & ground-platform velocity on takeoff; blend airborne input via `AirControl`; expose `AddImpulse(vec3)`.
   - **Acceptance:** Lateral cylinder/wall contact at torso height never reports `OnGround`; `Jump()` mid-air returns/does nothing by default; stepping off a moving kinematic platform preserves horizontal inertia.
-- [ ] **M27-B2.2 (`C27-06`) — `CharacterController` Resize, Thread-Safety & Attribution:**
+- [x] **M27-B2.2 (`C27-06`) — `CharacterController` Resize, Thread-Safety & Attribution:**
   - Implement `SetCapsuleDimensions(halfHeight, radius, checkHeadroom = true)` with upward overlap/cast check (`CanStandUp()`).
   - Switch `CharacterContactListenerImpl::OnContactAdded` to `JPH::BodyLockRead`, pass 64-bit owner UUID cleanly to `PhysicsContactCollector::PushCharacterContact` (eliminating 16-bit synthetic `BodyID` hash collisions), and remove per-tick stack `TempAllocatorMalloc`.
   - **Acceptance:** Two characters with `EnableInnerBody = false` and colliding low-16-bit UUIDs dispatch contact events to their exact distinct Entities without misattribution; standing under a low ceiling keeps crouch height.

@@ -1,28 +1,95 @@
 #include <Kite/CharacterController.hpp>
 #include <Kite/Log.hpp>
+#include <Jolt/Physics/Body/BodyFilter.h>
+#include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 
 namespace Kite {
+
+    namespace {
+        u64 ResolveCharacterOwnerKey(const CharacterController* owner, u64 userData) {
+            return (userData != 0) ? userData : static_cast<u64>(reinterpret_cast<uintptr_t>(owner));
+        }
+
+        JPH::ShapeRefC BuildStandCapsuleShape(float halfHeight, float radius) {
+            const float safeHalfHeight = std::max(0.01f, halfHeight);
+            const float safeRadius = std::max(0.01f, radius);
+            JPH::Ref<JPH::Shape> innerCapsule = new JPH::CapsuleShape(safeHalfHeight, safeRadius);
+            JPH::Ref<JPH::RotatedTranslatedShapeSettings> standShape = new JPH::RotatedTranslatedShapeSettings(
+                JPH::Vec3(0.0f, safeHalfHeight + safeRadius, 0.0f),
+                JPH::Quat::sIdentity(),
+                innerCapsule
+            );
+            JPH::Shape::ShapeResult shapeResult = standShape->Create();
+            if (!shapeResult.IsValid()) {
+                KITE_CORE_ERROR("Failed to create CharacterController capsule shape: {0}", shapeResult.GetError().c_str());
+                return nullptr;
+            }
+            return shapeResult.Get();
+        }
+
+        class HeadroomBodyFilter final : public JPH::BodyFilter {
+        public:
+            explicit HeadroomBodyFilter(JPH::BodyID selfInnerBody)
+                : m_SelfInnerBody(selfInnerBody) {}
+
+            bool ShouldCollide(const JPH::BodyID& inBodyID) const override {
+                return inBodyID != m_SelfInnerBody;
+            }
+
+            bool ShouldCollideLocked(const JPH::Body& inBody) const override {
+                return !inBody.IsSensor() && inBody.GetID() != m_SelfInnerBody;
+            }
+
+        private:
+            JPH::BodyID m_SelfInnerBody;
+        };
+
+        class HeadroomCollideCollector final : public JPH::CollideShapeCollector {
+        public:
+            explicit HeadroomCollideCollector(float maxAllowedPenetration)
+                : m_MaxAllowedPenetration(maxAllowedPenetration) {}
+
+            void AddHit(const JPH::CollideShapeResult& inResult) override {
+                if (inResult.mPenetrationDepth > m_MaxAllowedPenetration) {
+                    Obstructed = true;
+                    ForceEarlyOut();
+                }
+            }
+
+            bool Obstructed = false;
+
+        private:
+            float m_MaxAllowedPenetration = 0.04f;
+        };
+    }
 
     CharacterController::CharacterController(PhysicsScene& scene,
                                              const glm::vec3& position,
                                              const glm::quat& rotation,
                                              const CharacterControllerSettings& settings)
-        : m_Scene(scene), m_Settings(settings), m_EnabledInSimulation(settings.StartEnabled) {
+        : m_Scene(scene),
+          m_Settings(settings),
+          m_StandingHalfHeight(std::max(0.01f, settings.HalfHeight)),
+          m_StandingRadius(std::max(0.01f, settings.Radius)),
+          m_EnabledInSimulation(settings.StartEnabled) {
+        m_Settings.HalfHeight = m_StandingHalfHeight;
+        m_Settings.Radius = m_StandingRadius;
         m_Settings.LayerIndex &= 31u;
         CreateJoltCharacter(position, rotation);
     }
 
     CharacterController::~CharacterController() {
-        if (m_Character && !m_Character->GetInnerBodyID().IsInvalid()) {
-            m_Scene.GetContactCollector().NotifyBodyRemoved(m_Character->GetInnerBodyID());
-        } else if (m_Settings.UserData != 0) {
-            m_Scene.GetContactCollector().NotifyBodyRemoved(
-                BodyID(0x7FFF0000u | static_cast<uint32_t>(m_Settings.UserData & 0xFFFFu)));
-        }
+        const JPH::BodyID innerID = m_Character ? m_Character->GetInnerBodyID() : BodyID();
+        m_Scene.GetContactCollector().NotifyCharacterRemoved(
+            ResolveCharacterOwnerKey(this, m_Settings.UserData),
+            innerID);
         m_Character = nullptr;
         m_ContactListener = nullptr;
     }
@@ -39,15 +106,20 @@ namespace Kite {
         if (!m_Owner || !inCharacter || inBodyID2.IsInvalid()) return;
         if (inBodyID2 == inCharacter->GetInnerBodyID()) return;
 
-        const JPH::Body* otherBody = m_Owner->m_Scene.GetSystem().GetBodyLockInterfaceNoLock().TryGetBody(inBodyID2);
-        const u64 otherUserData = otherBody ? otherBody->GetUserData() : 0;
-        const bool isTrigger = otherBody ? otherBody->IsSensor() : false;
-        const BodyID charBodyID = !inCharacter->GetInnerBodyID().IsInvalid()
-            ? inCharacter->GetInnerBodyID()
-            : BodyID(0x7FFF0000u | static_cast<uint32_t>(m_Owner->m_Settings.UserData & 0xFFFFu));
+        u64 otherUserData = 0;
+        bool isTrigger = false;
+        {
+            JPH::BodyLockRead lock(m_Owner->m_Scene.GetSystem().GetBodyLockInterface(), inBodyID2);
+            if (!lock.Succeeded()) return;
+            const JPH::Body& otherBody = lock.GetBody();
+            otherUserData = otherBody.GetUserData();
+            isTrigger = otherBody.IsSensor();
+        }
 
+        const u64 characterKey = ResolveCharacterOwnerKey(m_Owner, m_Owner->m_Settings.UserData);
         m_Owner->m_Scene.GetContactCollector().PushCharacterContact(
-            charBodyID,
+            characterKey,
+            inCharacter->GetInnerBodyID(),
             m_Owner->m_Settings.UserData,
             inBodyID2,
             otherUserData,
@@ -57,24 +129,15 @@ namespace Kite {
     }
 
     void CharacterController::CreateJoltCharacter(const glm::vec3& position, const glm::quat& rotation) {
-        // Capsule standing upright with base sitting at (0, 0, 0)
-        JPH::Ref<JPH::Shape> innerCapsule = new JPH::CapsuleShape(m_Settings.HalfHeight, m_Settings.Radius);
-        JPH::Ref<JPH::RotatedTranslatedShapeSettings> standShape = new JPH::RotatedTranslatedShapeSettings(
-            JPH::Vec3(0.0f, m_Settings.HalfHeight + m_Settings.Radius, 0.0f),
-            JPH::Quat::sIdentity(),
-            innerCapsule
-        );
-
-        JPH::Shape::ShapeResult shapeResult = standShape->Create();
-        if (!shapeResult.IsValid()) {
-            KITE_CORE_ERROR("Failed to create CharacterController capsule shape: {0}", shapeResult.GetError().c_str());
+        JPH::ShapeRefC standShape = BuildStandCapsuleShape(m_Settings.HalfHeight, m_Settings.Radius);
+        if (!standShape) {
             return;
         }
 
         JPH::CharacterVirtualSettings charSettings;
         charSettings.mMass = m_Settings.Mass;
         charSettings.mMaxStrength = m_Settings.MaxStrength;
-        charSettings.mShape = shapeResult.Get();
+        charSettings.mShape = standShape;
         charSettings.mMaxSlopeAngle = m_Settings.MaxSlopeAngle;
         charSettings.mCharacterPadding = m_Settings.CharacterPadding;
         charSettings.mPenetrationRecoverySpeed = m_Settings.PenetrationRecoverySpeed;
@@ -84,7 +147,7 @@ namespace Kite {
         charSettings.mEnhancedInternalEdgeRemoval = true;
 
         if (m_Settings.EnableInnerBody) {
-            charSettings.mInnerBodyShape = shapeResult.Get();
+            charSettings.mInnerBodyShape = standShape;
             charSettings.mInnerBodyLayer = Layers::Make(true, m_Settings.LayerIndex);
         }
 
@@ -252,8 +315,10 @@ namespace Kite {
         updateSettings.mWalkStairsStepDownExtra = JPH::Vec3::sZero();
 
         JPH::TempAllocator* allocator = m_Scene.GetTempAllocator();
-        JPH::TempAllocatorMalloc fallbackAllocator;
-        JPH::TempAllocator& activeAllocator = allocator ? *allocator : fallbackAllocator;
+        if (!allocator) {
+            KITE_CORE_ERROR("CharacterController::Update skipped: PhysicsScene has no TempAllocator");
+            return;
+        }
 
         auto& physicsSystem = m_Scene.GetSystem();
         const JPH::ObjectLayer moveLayer = Layers::Make(true, m_Settings.LayerIndex);
@@ -266,7 +331,7 @@ namespace Kite {
             physicsSystem.GetDefaultLayerFilter(moveLayer),
             { },
             { },
-            activeAllocator
+            *allocator
         );
     }
 
@@ -372,14 +437,18 @@ namespace Kite {
 
     void CharacterController::SetEnabledInSimulation(bool enabled) {
         m_EnabledInSimulation = enabled;
-        if (!m_Character || m_Character->GetInnerBodyID().IsInvalid()) return;
-        auto& bi = m_Scene.GetBodyInterface();
+        if (!m_Character) return;
         const BodyID innerID = m_Character->GetInnerBodyID();
+        if (!enabled) {
+            m_Scene.GetContactCollector().NotifyCharacterRemoved(
+                ResolveCharacterOwnerKey(this, m_Settings.UserData), innerID);
+        }
+        if (innerID.IsInvalid()) return;
+        auto& bi = m_Scene.GetBodyInterface();
         const bool isAdded = bi.IsAdded(innerID);
         if (enabled && !isAdded) {
             bi.AddBody(innerID, JPH::EActivation::Activate);
         } else if (!enabled && isAdded) {
-            m_Scene.GetContactCollector().NotifyBodyRemoved(innerID);
             bi.RemoveBody(innerID);
         }
     }
@@ -389,6 +458,109 @@ namespace Kite {
         if (!m_Character || m_Character->GetInnerBodyID().IsInvalid()) return;
         m_Scene.GetBodyInterface().SetObjectLayer(
             m_Character->GetInnerBodyID(), Layers::Make(true, m_Settings.LayerIndex));
+    }
+
+    bool CharacterController::CanStandUp(float standingHalfHeight, float standingRadius) const {
+        if (!m_Character) return false;
+        const float targetHalfHeight = std::max(0.01f,
+            (standingHalfHeight > 0.0f && std::isfinite(standingHalfHeight)) ? standingHalfHeight : m_StandingHalfHeight);
+        const float targetRadius = std::max(0.01f,
+            (standingRadius > 0.0f && std::isfinite(standingRadius)) ? standingRadius : m_StandingRadius);
+
+        JPH::ShapeRefC standShape = BuildStandCapsuleShape(targetHalfHeight, targetRadius);
+        if (!standShape) return false;
+
+        const JPH::RVec3 basePos = m_Character->GetPosition();
+        const JPH::Quat rot = m_Character->GetRotation();
+        const JPH::RVec3 comPos = basePos + rot * standShape->GetCenterOfMass();
+        const JPH::RMat44 comTransform = JPH::RMat44::sRotationTranslation(rot, comPos);
+
+        JPH::CollideShapeSettings settings;
+        settings.mMaxSeparationDistance = 0.0f;
+        settings.mBackFaceMode = JPH::EBackFaceMode::IgnoreBackFaces;
+        settings.mActiveEdgeMode = JPH::EActiveEdgeMode::CollideOnlyWithActive;
+
+        const float maxAllowedPen = std::max(0.02f, m_Settings.CharacterPadding * 1.5f + 0.01f);
+        HeadroomCollideCollector collector(maxAllowedPen);
+        HeadroomBodyFilter bodyFilter(m_Character->GetInnerBodyID());
+        const JPH::ObjectLayer moveLayer = Layers::Make(true, m_Settings.LayerIndex);
+        const auto& physicsSystem = m_Scene.GetSystem();
+
+        physicsSystem.GetNarrowPhaseQuery().CollideShape(
+            standShape,
+            JPH::Vec3::sReplicate(1.0f),
+            comTransform,
+            settings,
+            basePos,
+            collector,
+            physicsSystem.GetDefaultBroadPhaseLayerFilter(moveLayer),
+            physicsSystem.GetDefaultLayerFilter(moveLayer),
+            bodyFilter);
+
+        return !collector.Obstructed;
+    }
+
+    bool CharacterController::SetCapsuleDimensions(float halfHeight, float radius, bool checkHeadroom) {
+        if (!m_Character || !std::isfinite(halfHeight) || !std::isfinite(radius)) return false;
+        const float targetHalfHeight = std::max(0.01f, halfHeight);
+        const float targetRadius = std::max(0.01f, radius);
+
+        if (std::abs(targetHalfHeight - m_Settings.HalfHeight) <= 1e-5f &&
+            std::abs(targetRadius - m_Settings.Radius) <= 1e-5f) {
+            return true;
+        }
+
+        const bool expanding = (targetHalfHeight > m_Settings.HalfHeight + 1e-4f) ||
+                               (targetRadius > m_Settings.Radius + 1e-4f);
+        if (checkHeadroom && expanding && !CanStandUp(targetHalfHeight, targetRadius)) {
+            return false;
+        }
+
+        JPH::TempAllocator* allocator = m_Scene.GetTempAllocator();
+        if (!allocator) return false;
+
+        JPH::ShapeRefC newShape = BuildStandCapsuleShape(targetHalfHeight, targetRadius);
+        if (!newShape) return false;
+
+        const auto& physicsSystem = m_Scene.GetSystem();
+        const JPH::ObjectLayer moveLayer = Layers::Make(true, m_Settings.LayerIndex);
+        const float maxPenetration = checkHeadroom
+            ? std::max(0.03f, m_Settings.CharacterPadding * 1.5f + 0.01f)
+            : FLT_MAX;
+
+        if (!m_Character->SetShape(
+                newShape,
+                maxPenetration,
+                physicsSystem.GetDefaultBroadPhaseLayerFilter(moveLayer),
+                physicsSystem.GetDefaultLayerFilter(moveLayer),
+                {},
+                {},
+                *allocator)) {
+            return false;
+        }
+
+        const bool radiusChanged = std::abs(targetRadius - m_Settings.Radius) > 1e-4f;
+        m_Settings.HalfHeight = targetHalfHeight;
+        m_Settings.Radius = targetRadius;
+
+        if (radiusChanged) {
+            const glm::vec3 savedPos = GetPosition();
+            const glm::quat savedRot = GetRotation();
+            const glm::vec3 savedVel = GetLinearVelocity();
+            if (m_Character && !m_Character->GetInnerBodyID().IsInvalid()) {
+                m_Scene.GetContactCollector().NotifyCharacterRemoved(
+                    ResolveCharacterOwnerKey(this, m_Settings.UserData),
+                    m_Character->GetInnerBodyID());
+            }
+            CreateJoltCharacter(savedPos, savedRot);
+            if (m_Character) {
+                m_Character->SetLinearVelocity(ToJolt(savedVel));
+            }
+        } else if (m_Settings.EnableInnerBody) {
+            m_Character->SetInnerBodyShape(newShape);
+        }
+
+        return true;
     }
 
 }
