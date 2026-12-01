@@ -1,7 +1,10 @@
 #pragma once
 #include <Kite/MaterialGraph.hpp>
+#include <glm/glm.hpp>
 #include <functional>
 #include <map>
+#include <string_view>
+#include <unordered_map>
 
 namespace Kite {
     inline constexpr uint32_t kMaxMaterialGraphBindlessTexturesTier2 = 8u;
@@ -93,6 +96,35 @@ namespace Kite {
         std::map<std::string, MaterialHLSLNodeLowering, std::less<>> m_Lowerings;
     };
 
+    struct DecalMaterialExtractedDesc {
+        bool IsGraph = false;
+        std::string SurfaceType = "Opaque";
+        glm::vec4 BaseColor{ 1.0f, 1.0f, 1.0f, 1.0f };
+        glm::vec3 EmissionColor{ 0.0f, 0.0f, 0.0f };
+        float EmissionIntensity = 0.0f;
+        float Roughness = 0.5f;
+        float Metallic = 0.0f;
+        float AO = 1.0f;
+        float NormalStrength = 1.0f;
+        glm::vec2 UVScale{ 1.0f, 1.0f };
+        glm::vec2 UVOffset{ 0.0f, 0.0f };
+        std::string AlbedoTexturePath;
+        std::string NormalTexturePath;
+        std::string RoughnessTexturePath;
+        std::string MetallicTexturePath;
+        std::string AOTexturePath;
+        std::string EmissiveTexturePath;
+        bool PackedORM = false;
+        bool TwoSided = false;
+    };
+
+    struct DecalMaterialEligibility {
+        bool Eligible = false;
+        std::string DiagnosticCode;
+        std::string Reason;
+        DecalMaterialExtractedDesc Extracted;
+    };
+
     class MaterialGraphHLSL {
     public:
         // Revalidates the document; no public mutable IR is trusted as compiler input.
@@ -112,5 +144,17 @@ namespace Kite {
                                   MaterialGraphDiagnostic* error = nullptr,
                                   const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
                                   const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins());
+        static bool ValidateDecalMaterialEligibility(const MaterialGraphDocument& document,
+                                                   DecalMaterialEligibility& outEligibility,
+                                                   MaterialGraphDiagnostic* error = nullptr,
+                                                   const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
+                                                   const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins(),
+                                                   const std::unordered_map<std::string, MaterialValue>* parameterOverrides = nullptr);
+        static bool ValidateDecalMaterialEligibility(std::string_view materialAssetSource,
+                                                   DecalMaterialEligibility& outEligibility,
+                                                   MaterialGraphDiagnostic* error = nullptr,
+                                                   const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
+                                                   const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins(),
+                                                   const std::unordered_map<std::string, MaterialValue>* parameterOverrides = nullptr);
     };
 }

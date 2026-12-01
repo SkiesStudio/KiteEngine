@@ -1,7 +1,12 @@
+#include <Kite/Components.hpp>
+#include <Kite/DecalComponents.hpp>
 #include <Kite/DecalData.hpp>
 #include <Kite/GPUInstanceData.hpp>
 #include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/MaterialGraphProgram.hpp>
 #include <Kite/MaterialSurfaceShader.hpp>
+#include <Kite/PerspectiveCamera.hpp>
 #include <Kite/ReflectionService.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
 #include <Kite/RenderCapabilities.hpp>
@@ -9,8 +14,11 @@
 #include <Kite/RenderTransientGraph.hpp>
 #include <Kite/RenderWorld.hpp>
 #include <Kite/RHISceneRenderer.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneExtraction.hpp>
 #include <Kite/SceneRenderSettings.hpp>
 #include <Kite/Types.hpp>
+#include <Kite/VisibilityBufferData.hpp>
 #include <Kite/VisibilityBufferPass.hpp>
 #include <Kite/RHI/RHIBuffer.hpp>
 #include <Kite/RHI/RHICommandBuffer.hpp>
@@ -413,6 +421,318 @@ namespace {
                       frame.DecalTelemetry.EffectiveDecalRoute == "NativeDBuffer" &&
                       frame.DecalTelemetry.ProbeStorageSummary == "Octahedral(4)",
                       "M24-A1: RenderDiagnostics records ActiveDecalCount, OmittedViewDecalCount, TileOverflowCount, ProbeStorageSummary & EffectiveDecalRoute");
+        }
+
+        // 7. M24-A2.2 Decal material eligibility, GPUBindlessMaterialRecord lowering & SceneExtraction
+        {
+            std::cout << "[M24-A2.2] Running decal material eligibility, record extraction & SceneExtraction tests...\n";
+            auto resolver = [](const std::string& path, uint32_t, uint32_t fallback) -> uint32_t {
+                if (path == "textures/decal_albedo.tga") return 42u;
+                if (path == "textures/decal_nrm.tga") return 43u;
+                if (path == "textures/decal_orm.tga") return 44u;
+                return fallback;
+            };
+
+            // Flat Material (AssetDSL ORM + alpha opacity)
+            const std::string flatMatSrc =
+                "# KiteFileIdentity: 1 7001\n"
+                "Material {\n"
+                "    schemaVersion: 1\n"
+                "    name: \"M_DecalFlat\"\n"
+                "    surfaceType: \"Transparent\"\n"
+                "    textureMode: \"ORM\"\n"
+                "    albedoColor: [ 0.8, 0.4, 0.2, 0.65 ]\n"
+                "    albedoMap: \"textures/decal_albedo.tga\"\n"
+                "    normalMap: \"textures/decal_nrm.tga\"\n"
+                "    ormMap: \"textures/decal_orm.tga\"\n"
+                "    normalStrength: 1.25\n"
+                "    roughness: 0.35\n"
+                "    metallic: 0.1\n"
+                "    uvTiling: [ 2.0, 3.0 ]\n"
+                "    uvOffset: [ 0.1, 0.2 ]\n"
+                "}\n";
+            DecalExtractedMaterialRecord flatRec{};
+            MaterialGraphDiagnostic diag{};
+            M24_CHECK(MaterialGraphProgram::ExtractDecalMaterialRecord(flatMatSrc, flatRec, &diag, resolver),
+                      "M24-A2.2: Flat PBR Material lowers to GPUBindlessMaterialRecord");
+            M24_CHECK(flatRec.Eligibility.Eligible && !flatRec.Eligibility.Extracted.IsGraph &&
+                      flatRec.PackedORM &&
+                      std::abs(flatRec.BindlessRecord.BaseColor.a - 0.65f) < 1e-4f &&
+                      std::abs(flatRec.BindlessRecord.UVAndCoat.x - 2.0f) < 1e-4f &&
+                      std::abs(flatRec.BindlessRecord.UVAndCoat.y - 3.0f) < 1e-4f &&
+                      flatRec.BindlessRecord.TextureIndices0.x == 42u &&
+                      flatRec.BindlessRecord.TextureIndices0.y == 43u &&
+                      flatRec.BindlessRecord.TextureIndices0.z == 44u,
+                      "M24-A2.2: Flat PBR Material preserves opacity, ORM slot, UV transform & bindless indices");
+
+            // Legacy YAML MaterialAsset
+            const std::string legacyYamlSrc =
+                "MaterialAsset:\n"
+                "  SurfaceType: Transparent\n"
+                "  AlbedoColor: [ 0.9 , 0.8 , 0.7 , 0.5 ]\n"
+                "  AlbedoPath: textures/decal_albedo.tga\n"
+                "  UseAlbedoMap: true\n"
+                "  Roughness: 0.6\n";
+            DecalExtractedMaterialRecord legacyRec{};
+            M24_CHECK(MaterialGraphProgram::ExtractDecalMaterialRecord(legacyYamlSrc, legacyRec, &diag, resolver) &&
+                      legacyRec.BindlessRecord.TextureIndices0.x == 42u &&
+                      std::abs(legacyRec.BindlessRecord.BaseColor.a - 0.5f) < 1e-4f,
+                      "M24-A2.2: Legacy MaterialAsset YAML is eligible for decals");
+
+            // Restricted MaterialGraph (Constant + ParameterRef + direct InputUV -> SampleTexture2D + Tint Multiply + UnpackNormal + Opacity)
+            auto buildRestrictedDecalGraph = []() {
+                MaterialGraphDocument g = MaterialGraph::Create("M_DecalGraph");
+                g.Identity = 81001ull;
+                g.SurfaceType = "Transparent";
+                const auto* masterDef = MaterialNodeRegistry::Builtins().Find("PBRMasterOutput");
+                g.Nodes[0].Inputs.clear();
+                for (const auto& pin : masterDef->Signatures.back().Inputs) {
+                    g.Nodes[0].Inputs.push_back({ pin.Name, *pin.Type, pin.Default, {} });
+                }
+                g.Parameters.push_back({ "Tint", { MaterialValueType::Float3, { 0.5f, 0.75f, 1.0f } }, {} });
+                g.Parameters.push_back({ "Opacity", { MaterialValueType::Float, { 0.8f } }, {} });
+
+                auto mk = [](uint64_t id, std::string type, std::vector<MaterialGraphPin> ins,
+                             std::vector<MaterialGraphPin> outs, std::vector<MaterialNodeProperty> props = {},
+                             std::vector<MaterialNodeProperty> attrs = {}) {
+                    MaterialGraphNode n;
+                    n.ID = id; n.Type = std::move(type);
+                    n.Inputs = std::move(ins); n.Outputs = std::move(outs);
+                    n.Properties = std::move(props); n.Attributes = std::move(attrs);
+                    return n;
+                };
+                g.Nodes.push_back(mk(2, "InputUV", {}, {{ "uv", MaterialValueType::Float2, {}, {} }}));
+                g.Nodes.push_back(mk(3, "SampleTexture2D",
+                    {{ "uv", MaterialValueType::Float2, MaterialValue{ MaterialValueType::Float2, { 0.0f, 0.0f } }, {} }},
+                    {{ "rgba", MaterialValueType::Float4, {}, {} },
+                     { "rgb", MaterialValueType::Float3, {}, {} },
+                     { "a", MaterialValueType::Float, {}, {} }},
+                    {{ "texturePath", std::string("textures/decal_albedo.tga"), {} },
+                     { "colorSpace", std::string("sRGB"), {} },
+                     { "sampler", std::string("LinearRepeat"), {} },
+                     { "fallback", std::string("White"), {} }}));
+                g.Nodes.push_back(mk(4, "ParameterRef", {}, {{ "value", MaterialValueType::Float3, {}, {} }}, {},
+                    {{ "parameter", std::string("Tint"), {} }}));
+                g.Nodes.push_back(mk(5, "Multiply",
+                    {{ "a", MaterialValueType::Float3, MaterialValue{ MaterialValueType::Float3, { 1.0f, 1.0f, 1.0f } }, {} },
+                     { "b", MaterialValueType::Float3, MaterialValue{ MaterialValueType::Float3, { 1.0f, 1.0f, 1.0f } }, {} }},
+                    {{ "result", MaterialValueType::Float3, {}, {} }}));
+                g.Nodes.push_back(mk(6, "ParameterRef", {}, {{ "value", MaterialValueType::Float, {}, {} }}, {},
+                    {{ "parameter", std::string("Opacity"), {} }}));
+                g.Nodes.push_back(mk(7, "Multiply",
+                    {{ "a", MaterialValueType::Float, MaterialValue{ MaterialValueType::Float, { 1.0f } }, {} },
+                     { "b", MaterialValueType::Float, MaterialValue{ MaterialValueType::Float, { 1.0f } }, {} }},
+                    {{ "result", MaterialValueType::Float, {}, {} }}));
+                g.Nodes.push_back(mk(8, "SampleTexture2D",
+                    {{ "uv", MaterialValueType::Float2, MaterialValue{ MaterialValueType::Float2, { 0.0f, 0.0f } }, {} }},
+                    {{ "rgba", MaterialValueType::Float4, {}, {} },
+                     { "rgb", MaterialValueType::Float3, {}, {} },
+                     { "a", MaterialValueType::Float, {}, {} }},
+                    {{ "texturePath", std::string("textures/decal_nrm.tga"), {} },
+                     { "colorSpace", std::string("Linear"), {} },
+                     { "sampler", std::string("LinearRepeat"), {} },
+                     { "fallback", std::string("FlatNormal"), {} }}));
+                g.Nodes.push_back(mk(9, "UnpackNormal",
+                    {{ "rgb", MaterialValueType::Float3, MaterialValue{ MaterialValueType::Float3, { 0.5f, 0.5f, 1.0f } }, {} }},
+                    {{ "normal", MaterialValueType::Float3, {}, {} }}));
+
+                g.Connections = {
+                    {{ 2, "uv" }, { 3, "uv" }, {}},
+                    {{ 3, "rgb" }, { 5, "a" }, {}},
+                    {{ 4, "value" }, { 5, "b" }, {}},
+                    {{ 5, "result" }, { 1, "BaseColor" }, {}},
+                    {{ 3, "a" }, { 7, "a" }, {}},
+                    {{ 6, "value" }, { 7, "b" }, {}},
+                    {{ 7, "result" }, { 1, "Opacity" }, {}},
+                    {{ 8, "rgb" }, { 9, "rgb" }, {}},
+                    {{ 9, "normal" }, { 1, "Normal" }, {}}
+                };
+                return g;
+            };
+
+            const MaterialGraphDocument graphDoc = buildRestrictedDecalGraph();
+            DecalExtractedMaterialRecord graphRec{};
+            const std::unordered_map<std::string, MaterialValue> overrides{
+                { "Opacity", MaterialValue{ MaterialValueType::Float, { 0.42f } } }
+            };
+            M24_CHECK(MaterialGraphProgram::ExtractDecalMaterialRecord(
+                          graphDoc, graphRec, &diag, resolver, 0u, 1u, 2u, 3u, &overrides) &&
+                      graphRec.Eligibility.Eligible &&
+                      graphRec.Eligibility.Extracted.IsGraph &&
+                      std::abs(graphRec.BindlessRecord.BaseColor.r - 0.5f) < 1e-4f &&
+                      std::abs(graphRec.BindlessRecord.BaseColor.a - 0.42f) < 1e-4f &&
+                      graphRec.BindlessRecord.TextureIndices0.x == 42u &&
+                      graphRec.BindlessRecord.TextureIndices0.y == 43u,
+                      "M24-A2.2: Restricted MaterialGraph with Tint Multiply + UnpackNormal + Opacity lowers cleanly with overrides");
+
+            // Rejection checks: custom shader, procedural, UV math, refraction, particle, opacity mismatch
+            DecalMaterialEligibility badElig{};
+            M24_CHECK(!MaterialGraphHLSL::ValidateDecalMaterialEligibility(
+                          "Material { useCustomShader: true customShaderPath: \"shaders/Custom.hlsl\" }",
+                          badElig, &diag) &&
+                      badElig.DiagnosticCode == "DECAL_MAT_CUSTOM_SHADER",
+                      "M24-A2.2: Custom shader flat material rejected with DECAL_MAT_CUSTOM_SHADER");
+            M24_CHECK(!MaterialGraphHLSL::ValidateDecalMaterialEligibility(
+                          "Material { surfaceType: \"Transparent\" refractionEnabled: true }",
+                          badElig, &diag) &&
+                      badElig.DiagnosticCode == "DECAL_MAT_REFRACTION_UNSUPPORTED",
+                      "M24-A2.2: Refractive flat material rejected with DECAL_MAT_REFRACTION_UNSUPPORTED");
+
+            // Procedural graph (Fresnel)
+            {
+                auto procDoc = MaterialGraph::Create("ProcFresnel");
+                MaterialGraphNode fr;
+                fr.ID = 20; fr.Type = "Fresnel";
+                fr.Inputs = {{ "normal", MaterialValueType::Float3, MaterialValue{ MaterialValueType::Float3, { 0.0f, 0.0f, 1.0f } }, {} },
+                             { "power", MaterialValueType::Float, MaterialValue{ MaterialValueType::Float, { 3.0f } }, {} }};
+                fr.Outputs = {{ "result", MaterialValueType::Float, {}, {} }};
+                procDoc.Nodes.push_back(fr);
+                procDoc.Connections.push_back({{ 20, "result" }, { 1, "Roughness" }, {}});
+                M24_CHECK(!MaterialGraphHLSL::ValidateDecalMaterialEligibility(procDoc, badElig, &diag) &&
+                          badElig.DiagnosticCode == "DECAL_MAT_PROCEDURAL_NODE",
+                          "M24-A2.2: Procedural Fresnel MaterialGraph rejected with DECAL_MAT_PROCEDURAL_NODE");
+            }
+            // UV-math graph (TilingAndOffset)
+            {
+                auto uvDoc = buildRestrictedDecalGraph();
+                MaterialGraphNode to;
+                to.ID = 30; to.Type = "TilingAndOffset";
+                to.Inputs = {{ "uv", MaterialValueType::Float2, MaterialValue{ MaterialValueType::Float2, { 0.0f, 0.0f } }, {} },
+                             { "tiling", MaterialValueType::Float2, MaterialValue{ MaterialValueType::Float2, { 2.0f, 2.0f } }, {} },
+                             { "offset", MaterialValueType::Float2, MaterialValue{ MaterialValueType::Float2, { 0.0f, 0.0f } }, {} }};
+                to.Outputs = {{ "uv", MaterialValueType::Float2, {}, {} }};
+                uvDoc.Nodes.push_back(to);
+                uvDoc.Connections[0] = {{ 30, "uv" }, { 3, "uv" }, {}};
+                M24_CHECK(!MaterialGraphHLSL::ValidateDecalMaterialEligibility(uvDoc, badElig, &diag) &&
+                          badElig.DiagnosticCode == "DECAL_MAT_UV_MATH_UNSUPPORTED",
+                          "M24-A2.2: UV-math TilingAndOffset MaterialGraph rejected with DECAL_MAT_UV_MATH_UNSUPPORTED");
+            }
+            // Refraction graph (RefractionStrength)
+            {
+                auto refrDoc = buildRestrictedDecalGraph();
+                MaterialGraphNode c;
+                c.ID = 40; c.Type = "Constant";
+                c.Properties = {{ "value", MaterialValue{ MaterialValueType::Float, { 0.35f } }, {} }};
+                c.Outputs = {{ "value", MaterialValueType::Float, {}, {} }};
+                refrDoc.Nodes.push_back(c);
+                refrDoc.Connections.push_back({{ 40, "value" }, { 1, "RefractionStrength" }, {}});
+                M24_CHECK(!MaterialGraphHLSL::ValidateDecalMaterialEligibility(refrDoc, badElig, &diag) &&
+                          badElig.DiagnosticCode == "DECAL_MAT_REFRACTION_UNSUPPORTED",
+                          "M24-A2.2: Refractive MaterialGraph rejected with DECAL_MAT_REFRACTION_UNSUPPORTED");
+            }
+            // Particle graph (ParticleColor)
+            {
+                auto partDoc = MaterialGraph::Create("PartGraph");
+                MaterialGraphNode pc;
+                pc.ID = 50; pc.Type = "ParticleColor";
+                pc.Outputs = {{ "rgba", MaterialValueType::Float4, {}, {} },
+                              { "rgb", MaterialValueType::Float3, {}, {} },
+                              { "a", MaterialValueType::Float, {}, {} }};
+                partDoc.Nodes.push_back(pc);
+                partDoc.Connections.push_back({{ 50, "rgb" }, { 1, "BaseColor" }, {}});
+                M24_CHECK(!MaterialGraphHLSL::ValidateDecalMaterialEligibility(partDoc, badElig, &diag) &&
+                          badElig.DiagnosticCode == "DECAL_MAT_PARTICLE_NODE",
+                          "M24-A2.2: Particle MaterialGraph rejected with DECAL_MAT_PARTICLE_NODE");
+            }
+            // Custom node lacking decal lowering (CustomHLSL registered extension)
+            {
+                MaterialNodeRegistry customReg = MaterialNodeRegistry::Builtins();
+                MaterialNodeDefinition customDef;
+                customDef.Type = "CustomDecalNode";
+                customDef.Role = MaterialNodeRole::Operation;
+                MaterialNodePinDefinition outPin;
+                outPin.Name = "out"; outPin.Type = MaterialValueType::Float3;
+                customDef.Signatures.push_back({ {}, { outPin } });
+                M24_CHECK(customReg.Register(std::move(customDef)), "Register custom test node");
+                auto customDoc = MaterialGraph::Create("CustomNodeGraph");
+                MaterialGraphNode cn;
+                cn.ID = 60; cn.Type = "CustomDecalNode";
+                cn.Outputs = {{ "out", MaterialValueType::Float3, {}, {} }};
+                customDoc.Nodes.push_back(cn);
+                customDoc.Connections.push_back({{ 60, "out" }, { 1, "BaseColor" }, {}});
+                M24_CHECK(!MaterialGraphHLSL::ValidateDecalMaterialEligibility(customDoc, badElig, &diag, customReg) &&
+                          badElig.DiagnosticCode == "DECAL_MAT_CUSTOM_SHADER",
+                          "M24-A2.2: Custom node without decal lowering rejected with DECAL_MAT_CUSTOM_SHADER");
+            }
+
+            // SceneExtraction: frustum culling + ascending (Priority, SortOrder, StableUUID, EntityID) + StorageMode + DecalReceiverMask
+            {
+                Scene scene;
+                PerspectiveCamera cam(60.0f, 16.0f / 9.0f, 0.1f, 50.0f);
+                cam.SetPosition(glm::vec3(0.0f, 0.0f, 0.0f));
+                cam.SetRotation(glm::vec3(0.0f, 0.0f, 0.0f));
+
+                auto addDecal = [&](const char* name, UUID uuid, glm::vec3 pos, int32_t prio, int32_t order,
+                                    bool enabled = true, bool editorOnly = false) {
+                    Entity e = scene.CreateEntityWithUUID(uuid, name);
+                    e.GetComponent<TransformComponent>().Translation = pos;
+                    auto& d = e.AddComponent<DecalVolumeComponent>();
+                    d.Priority = prio;
+                    d.SortOrder = order;
+                    d.Enabled = enabled;
+                    d.EditorOnly = editorOnly;
+                    d.MaterialPath = "materials/M_DecalFlat.kiteasset";
+                    d.BoxExtents = glm::vec3(2.0f, 2.0f, 2.0f);
+                    return e;
+                };
+
+                addDecal("D_HighPrio", UUID(100), glm::vec3(0.0f, 0.0f, -10.0f), 5, 0);
+                addDecal("D_LowTieUUID20", UUID(20), glm::vec3(0.0f, 0.0f, -12.0f), 1, 2);
+                addDecal("D_LowTieUUID10", UUID(10), glm::vec3(0.0f, 0.0f, -14.0f), 1, 2);
+                addDecal("D_Lowest", UUID(300), glm::vec3(0.0f, 0.0f, -8.0f), 1, -3);
+                addDecal("D_BehindCam", UUID(400), glm::vec3(0.0f, 0.0f, 20.0f), 0, 0);
+                addDecal("D_FarOutside", UUID(500), glm::vec3(500.0f, 0.0f, -10.0f), 0, 0);
+                addDecal("D_Disabled", UUID(600), glm::vec3(0.0f, 0.0f, -10.0f), 0, 0, false, false);
+                addDecal("D_EditorOnly", UUID(700), glm::vec3(0.0f, 0.0f, -10.0f), 2, 0, true, true);
+
+                Entity receiverOff = scene.CreateEntity("Mesh_NoDecals");
+                auto& mcOff = receiverOff.AddComponent<MeshInstance3D>();
+                mcOff.AssetPath = "builtin://cube";
+                mcOff.ReceiveDecals = false;
+                mcOff.DecalReceiverMask = 0xFFFFFFFFu;
+
+                Entity receiverMasked = scene.CreateEntity("Mesh_MaskedDecals");
+                auto& mcMask = receiverMasked.AddComponent<MeshInstance3D>();
+                mcMask.AssetPath = "builtin://cube";
+                mcMask.ReceiveDecals = true;
+                mcMask.DecalReceiverMask = 0x5u;
+
+                Entity probeE = scene.CreateEntity("Probe_Octahedral");
+                auto& pc = probeE.AddComponent<ReflectionProbeComponent>();
+                pc.StorageMode = ReflectionProbeStorageMode::Octahedral;
+
+                SceneExtractionOptions gameplayOpts;
+                gameplayOpts.CameraOverride = &cam;
+                gameplayOpts.IsGameplayViewOverride = true;
+                const RenderWorld gpWorld = ExtractRenderWorld(scene, gameplayOpts);
+                M24_CHECK(gpWorld.Decals.size() == 4u,
+                          "M24-A2.2: Gameplay SceneExtraction keeps 4 in-frustum enabled runtime decals and culls behind/outside/disabled/editor-only");
+                M24_CHECK(gpWorld.Decals[0].StableUUID == UUID(300) &&
+                          gpWorld.Decals[1].StableUUID == UUID(10) &&
+                          gpWorld.Decals[2].StableUUID == UUID(20) &&
+                          gpWorld.Decals[3].StableUUID == UUID(100),
+                          "M24-A2.2: Decals sorted in ascending (Priority, SortOrder, StableUUID, EntityID) order");
+                const glm::vec4 roundTripPt = gpWorld.Decals[0].WorldToLocal * (gpWorld.Decals[0].WorldTransform * glm::vec4(0.5f, -0.5f, 0.25f, 1.0f));
+                M24_CHECK(glm::distance(glm::vec3(roundTripPt), glm::vec3(0.5f, -0.5f, 0.25f)) < 1e-4f,
+                          "M24-A2.2: RenderDecalVolume WorldToLocal is exact inverse of BoxExtents-scaled WorldTransform");
+                M24_CHECK(gpWorld.ReflectionProbes.size() == 1u &&
+                          gpWorld.ReflectionProbes[0].StorageMode == ReflectionProbeStorageMode::Octahedral,
+                          "M24-A2.2: Extraction preserves ReflectionProbeComponent::StorageMode");
+                bool foundOff = false, foundMask = false;
+                for (const auto& m : gpWorld.Meshes) {
+                    if (m.EntityID == static_cast<uint32_t>(receiverOff)) { foundOff = (m.DecalReceiverMask == 0u); }
+                    if (m.EntityID == static_cast<uint32_t>(receiverMasked)) { foundMask = (m.DecalReceiverMask == 0x5u); }
+                }
+                M24_CHECK(foundOff && foundMask,
+                          "M24-A2.2: Extraction maps MeshInstance3D ReceiveDecals/DecalReceiverMask cleanly");
+
+                SceneExtractionOptions editorOpts;
+                editorOpts.CameraOverride = &cam;
+                editorOpts.IsGameplayViewOverride = false;
+                const RenderWorld edWorld = ExtractRenderWorld(scene, editorOpts);
+                M24_CHECK(edWorld.Decals.size() == 5u,
+                          "M24-A2.2: Editor view retains EditorOnly decals while culling out-of-frustum/disabled ones");
+            }
         }
 
         std::cout << "PASS M24ContractPolicyCPU\n";

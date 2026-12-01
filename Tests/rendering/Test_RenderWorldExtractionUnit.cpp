@@ -8,7 +8,9 @@
 #include <sstream>
 #include <Kite/Scene.hpp>
 #include <Kite/Components.hpp>
+#include <Kite/DecalComponents.hpp>
 #include <Kite/LightingComponents.hpp>
+#include <Kite/PerspectiveCamera.hpp>
 #include <Kite/VFXComponents.hpp>
 #include <Kite/DataComponents.hpp>
 #include <Kite/SceneLighting.hpp>
@@ -652,6 +654,40 @@ namespace Kite::RenderTests {
         return true;
     }
 
+    static bool Test_M24_A22_DecalAndProbeExtraction() {
+        Scene scene;
+        PerspectiveCamera cam(60.0f, 16.0f / 9.0f, 0.1f, 100.0f);
+        cam.SetPosition(glm::vec3(0.0f, 0.0f, 0.0f));
+        cam.SetRotation(glm::vec3(0.0f, 0.0f, 0.0f));
+
+        Entity d1 = scene.CreateEntityWithUUID(UUID(50), "DecalB");
+        d1.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 0.0f, -8.0f);
+        auto& dc1 = d1.AddComponent<DecalVolumeComponent>();
+        dc1.Priority = 2;
+        dc1.SortOrder = 1;
+        dc1.MaterialPath = "materials/D1.kiteasset";
+
+        Entity d2 = scene.CreateEntityWithUUID(UUID(25), "DecalA");
+        d2.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 0.0f, -6.0f);
+        auto& dc2 = d2.AddComponent<DecalVolumeComponent>();
+        dc2.Priority = 2;
+        dc2.SortOrder = 1;
+        dc2.MaterialPath = "materials/D2.kiteasset";
+
+        Entity culled = scene.CreateEntityWithUUID(UUID(99), "DecalCulled");
+        culled.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 0.0f, 25.0f);
+        auto& dcc = culled.AddComponent<DecalVolumeComponent>();
+        dcc.MaterialPath = "materials/D3.kiteasset";
+
+        SceneExtractionOptions opts;
+        opts.CameraOverride = &cam;
+        const RenderWorld world = ExtractRenderWorld(scene, opts);
+        RENDER_CHECK(world.Decals.size() == 2u, "Frustum culls behind-camera decal while keeping visible ones");
+        RENDER_CHECK(world.Decals[0].StableUUID == UUID(25) && world.Decals[1].StableUUID == UUID(50),
+                     "Equal Priority/SortOrder decals sort deterministically by ascending StableUUID");
+        return true;
+    }
+
 } // namespace Kite::RenderTests
 
 bool RunRenderWorldExtractionUnitTests() {
@@ -666,6 +702,7 @@ bool RunRenderWorldExtractionUnitTests() {
     if (!Kite::RenderTests::Test_RenderWorldImmutabilityAndIsolation()) return false;
     if (!Kite::RenderTests::Test_M19_A21_RHISkinnedMeshContracts()) return false;
     if (!Kite::RenderTests::Test_M19_A22_SkinningABIRingAndShaderContracts()) return false;
+    if (!Kite::RenderTests::Test_M24_A22_DecalAndProbeExtraction()) return false;
     std::cout << "  [RenderWorld] All RenderWorld extraction unit tests passed.\n";
     return true;
 }

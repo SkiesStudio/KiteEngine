@@ -1,8 +1,11 @@
 #pragma once
 #include <Kite/MaterialGraphHLSL.hpp>
+#include <Kite/RHI/RHIBindless.hpp>
 #include <Kite/RHI/RHIShader.hpp>
 #include <Kite/ShaderPropertyReflection.hpp>
 #include <Kite/MaterialBindingPlan.hpp>
+#include <array>
+#include <functional>
 #include <map>
 #include <span>
 
@@ -50,6 +53,22 @@ namespace Kite {
         std::string BindlessLayoutKey;
     };
 
+    struct DecalExtractedMaterialRecord {
+        DecalMaterialEligibility Eligibility;
+        RHI::GPUBindlessMaterialRecord BindlessRecord{};
+        std::array<std::string, 6> TexturePaths{}; // 0=Albedo, 1=Normal, 2=Roughness/ORM, 3=Metallic, 4=AO, 5=Emissive
+        bool HasAlbedoTexture = false;
+        bool HasNormalTexture = false;
+        bool HasRoughnessTexture = false;
+        bool HasMetallicTexture = false;
+        bool HasAOTexture = false;
+        bool HasEmissiveTexture = false;
+        bool PackedORM = false;
+    };
+
+    using DecalBindlessTextureResolver =
+        std::function<uint32_t(const std::string& texturePath, uint32_t slotIndex, uint32_t fallbackIndex)>;
+
     class MaterialGraphProgram {
     public:
         // Compiles both stages with existing DXC. No GPU device is needed. Formats
@@ -84,6 +103,30 @@ namespace Kite {
             const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
             const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins(),
             RHI::RHIType backend = RHI::RHIType::None);
+        static bool ExtractDecalMaterialRecord(
+            const MaterialGraphDocument& document,
+            DecalExtractedMaterialRecord& outRecord,
+            MaterialGraphDiagnostic* error = nullptr,
+            const DecalBindlessTextureResolver& textureResolver = {},
+            uint32_t fallbackWhiteIdx = 0u,
+            uint32_t fallbackFlatNormalIdx = 1u,
+            uint32_t fallbackHalfRoughIdx = 2u,
+            uint32_t fallbackBlackIdx = 3u,
+            const std::unordered_map<std::string, MaterialValue>* parameterOverrides = nullptr,
+            const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
+            const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins());
+        static bool ExtractDecalMaterialRecord(
+            std::string_view materialAssetSource,
+            DecalExtractedMaterialRecord& outRecord,
+            MaterialGraphDiagnostic* error = nullptr,
+            const DecalBindlessTextureResolver& textureResolver = {},
+            uint32_t fallbackWhiteIdx = 0u,
+            uint32_t fallbackFlatNormalIdx = 1u,
+            uint32_t fallbackHalfRoughIdx = 2u,
+            uint32_t fallbackBlackIdx = 3u,
+            const std::unordered_map<std::string, MaterialValue>* parameterOverrides = nullptr,
+            const MaterialNodeRegistry& definitions = MaterialNodeRegistry::Builtins(),
+            const MaterialHLSLRegistry& lowerings = MaterialHLSLRegistry::Builtins());
     private:
         friend class MaterialGraphRuntime;
         friend class MaterialGraphCompileQueue;

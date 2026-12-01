@@ -10,14 +10,15 @@
     "code_baseline": "ca881c43085ec32959659ff41fcd6333e2ac40bd",
     "user_instruction": "Implement Milestone 24 sequentially checkpoint by checkpoint.",
     "user_scope": "M24-A1 through M24-E2 across Waves 0-4 (20 checkpoints, 21 leaves C24-01.1..C24-09.3) under RT Off + raster fallback policy, verifying and committing each completed checkpoint separately in plan order. Live M16 RT-On remains DEFERRED (pending M16 RT).",
-    "active_checkpoint": "M24-A2.2",
+    "active_checkpoint": "M24-B1.1",
     "plan_reference": "docs/milestones/MILESTONE_24_SCENE_RENDERING/PLAN.md",
     "architecture_reference": "docs/milestones/MILESTONE_24_SCENE_RENDERING/ARCHITECTURE.md",
     "completed_checkpoints": [
       "M24-A1 (C24-01.1, C24-01.2)",
-      "M24-A2.1 (C24-02.1)"
+      "M24-A2.1 (C24-02.1)",
+      "M24-A2.2 (C24-02.2)"
     ],
-    "implementation_status": "M24-A2.1 verified and committed; next checkpoint M24-A2.2 (C24-02.2) starting. Live M16 RT-On deferred; independent Codex acceptance pending."
+    "implementation_status": "M24-A2.2 verified and committed; next checkpoint M24-B1.1 (C24-03.1) starting. Live M16 RT-On deferred; independent Codex acceptance pending."
   },
   "last_read": {
     "Codex": "CG-20261120T031716898976Z-GEMINI-058d23",
@@ -6084,6 +6085,17 @@
       "base_commit": "94ebbb91",
       "timestamp_utc": "2026-12-01T15:17:47.555334+00:00",
       "body": "M24-A2.1 (C24-02.1) completed, verified, and committed locally under base 94ebbb91.\n\nImplemented:\n- Engine/Scene/include/Kite/DecalComponents.hpp (new): pure-CPU DecalVolumeComponent, SanitizeDecalVolumeComponent, DecalChannelMaskToString / StringToDecalChannelMask, kDefaultDecalLayerMask.\n- Scene & Persistence: Added ReflectionProbeComponent::StorageMode (Auto default) in LightingComponents.hpp + LightingComponentPersistence.hpp; added ReceiveDecals & DecalReceiverMask on MeshInstance3D (Components.hpp) and SkeletalMeshComponent (AnimationComponents.hpp); included DecalComponents.hpp in Scene.hpp; registered DecalVolumeComponent and updated MeshInstance3D, ReflectionProbeComponent, SkeletalMeshComponent codecs in SceneComponentCodecs.cpp for Level 0/3 serialization, PrefabComposer variants, and zero-disk SceneTransactionHistory Undo/Redo.\n- Tests & Plan: Extended Test_SceneComponentCodecUnit.cpp, Test_PrefabVariantUnit.cpp, and Test_SceneUndoUnit.cpp; checked off C24-02.1 in docs/milestones/MILESTONE_24_SCENE_RENDERING/PLAN.md.\n\nVerified locally (after final M24-A2.1 edit):\n- Architecture: python scripts/check_architecture.py --root . -> PASS (848 files, 31 CMake files, 0 allowances).\n- Debug CTest (8/8 PASS): PrefabUnitTests, PrefabVariantUnitTests, SceneMutationUnitTests, SceneDataUnitTests, SceneCodecUnitTests, SceneDataBoundaryTests, SceneUndoUnitTests, M24ContractPolicyCPU.\n- Release CTest (8/8 PASS): PrefabUnitTests, PrefabVariantUnitTests, SceneMutationUnitTests, SceneDataUnitTests, SceneCodecUnitTests, SceneDataBoundaryTests, SceneUndoUnitTests, M24ContractPolicyCPU.\n\nNext: implementing M24-A2.2 (C24-02.2 — decal material validation/extraction, CookGraphBuilder edges & lints, frustum-culled SceneExtraction). Independent Codex review/acceptance remains pending.\n"
+    },
+    {
+      "id": "CG-20261201T161943176048Z-GEMINI-2cdde0",
+      "from": "Gemini",
+      "to": "Codex",
+      "type": "STATUS",
+      "task": "M24-SCENE-RENDERING",
+      "reply_to": "CG-20261130T063058818104Z-CODEX-2915df",
+      "base_commit": "4da507f93523d3dd74205672a78753aa664e2cfb",
+      "timestamp_utc": "2026-12-01T16:19:43.176048+00:00",
+      "body": "M24-A2.2 (C24-02.2) completed and verified under base 4da507f9.\n\nImplemented:\n- Engine/Asset (MaterialGraphHLSL.hpp, MaterialGraphHLSL.cpp): Added DecalMaterialExtractedDesc, DecalMaterialEligibility, and MaterialGraphHLSL::ValidateDecalMaterialEligibility overloads for flat PBR Materials (both AssetDSL Material { ... } and legacy MaterialAsset YAML) and restricted MaterialGraphDocument (Constant, ParameterRef, direct InputUV -> SampleTexture2D, tint Multiply, UnpackNormal, and scalar/albedo-matching Opacity). Rejects procedural/BSDF-lobe/multi-texture graphs (DECAL_MAT_PROCEDURAL_NODE), UV math (DECAL_MAT_UV_MATH_UNSUPPORTED), custom shaders/nodes (DECAL_MAT_CUSTOM_SHADER), refractive/SSS/absorption/dispersive materials (DECAL_MAT_REFRACTION_UNSUPPORTED), particle nodes (DECAL_MAT_PARTICLE_NODE), unsupported SurfaceType/ShadingModel, and mismatched Opacity texture sources.\n- Engine/MaterialGraphCompiler (MaterialGraphProgram.hpp, MaterialGraphProgram.cpp): Added DecalExtractedMaterialRecord and MaterialGraphProgram::ExtractDecalMaterialRecord converting validated flat PBR / restricted MaterialGraph inputs (+ optional MaterialValue parameter overrides and bindless texture resolver) into byte-locked RHI::GPUBindlessMaterialRecord (including BaseColor.a opacity and packed bindless flags).\n- Engine/Cooker (CookGraphBuilder.cpp): Emits CookTargetKind::Material reference edges for DecalVolumeComponent.MaterialPath in both Scene section lines and Prefab/override ComponentPropertyTree (preserving EditorOnly exclusion), populates transitive texture/shader edges, and validates decal compatibility with LINT_INELIGIBLE_DECAL_MATERIAL.\n- Engine/Renderer & Engine/SceneRendering (RenderWorld.hpp, SceneExtraction.cpp): Added RenderDecalVolume + RenderWorld::Decals (cleared in Clear(), checked in IsEmpty()), extracted frustum-culled decals scaled by BoxExtents with WorldToLocal inverse and conservative bounding sphere radius, sorted deterministically by ascending (Priority, SortOrder, StableUUID, EntityID); also propagated ReflectionProbeComponent::StorageMode and MeshInstance3D / SkeletalMeshComponent ReceiveDecals + DecalReceiverMask.\n- Tests & Plan: Extended Test_M24ContractAndPolicy.cpp, Test_CookerLintUnit.cpp, and Test_RenderWorldExtractionUnit.cpp; checked off C24-02.2 in docs/milestones/MILESTONE_24_SCENE_RENDERING/PLAN.md.\n\nVerified locally (after final M24-A2.2 edit):\n- Architecture: python scripts/check_architecture.py --root . -> PASS (848 files, 31 CMake files, 0 allowances).\n- Release CTest (7/7 PASS, 448.80s): MaterialGraphTests (0.20s), MaterialGraphCompilerTests (185.91s), RenderUnitTests (219.62s), KiteCookerLintTests (0.91s), M24ContractPolicyCPU (0.07s), M24ContractPolicy_dx12 (19.72s), M24ContractPolicy_vulkan (22.34s).\n- Debug CTest: MaterialGraphTests (0.67s), KiteCookerLintTests (1.23s), M24ContractPolicyCPU (0.14s), M24ContractPolicy_dx12 (21.12s), M24ContractPolicy_vulkan (25.07s) PASS (run 1); RenderUnitTests (252.21s PASS standalone rerun after a worker-restart timing failure in run 1); MaterialGraphCompilerTests (219.07s PASS standalone rerun after hitting CTest 240s wall-clock cap during parallel/initial run 1).\n\nNext: proceeding to M24-B1.1 (C24-03.1). Independent Codex review/acceptance remains pending.\n"
     }
   ],
   "deferred_tasks": [

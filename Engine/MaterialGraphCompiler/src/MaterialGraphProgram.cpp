@@ -2,6 +2,7 @@
 #include <Kite/MaterialSurfaceShader.hpp>
 #include <Kite/CustomShaderInterface.hpp>
 #include <Kite/MaterialBindingPlan.hpp>
+#include <Kite/VisibilityBufferData.hpp>
 #include <Kite/RHI/RHISlangCompiler.hpp>
 #include <algorithm>
 #include <charconv>
@@ -383,6 +384,117 @@ namespace {
         if(!MaterialGraph::Validate(candidate,ir,error,definitions))return false;
         document=std::move(candidate);
         for(size_t i=0;i<migrated.size();++i)instances[i]=std::move(migrated[i]);
+        return true;
+    }
+
+    namespace {
+        DecalExtractedMaterialRecord BuildDecalRecordFromEligibility(
+            const DecalMaterialEligibility& eligibility,
+            const DecalBindlessTextureResolver& textureResolver,
+            uint32_t fallbackWhiteIdx,
+            uint32_t fallbackFlatNormalIdx,
+            uint32_t fallbackHalfRoughIdx,
+            uint32_t fallbackBlackIdx) {
+            DecalExtractedMaterialRecord rec{};
+            rec.Eligibility = eligibility;
+            const DecalMaterialExtractedDesc& d = eligibility.Extracted;
+
+            rec.TexturePaths[0] = d.AlbedoTexturePath;
+            rec.TexturePaths[1] = d.NormalTexturePath;
+            rec.TexturePaths[2] = d.RoughnessTexturePath;
+            rec.TexturePaths[3] = d.MetallicTexturePath;
+            rec.TexturePaths[4] = d.AOTexturePath;
+            rec.TexturePaths[5] = d.EmissiveTexturePath;
+            rec.PackedORM = d.PackedORM;
+
+            uint32_t texFlags = d.IsGraph ? kVisMaterialFlagMaterialGraph : kVisMaterialFlagBuiltInOpaque;
+            if (d.TwoSided) {
+                texFlags |= kVisMaterialFlagTwoSided;
+            }
+            if (d.PackedORM && !d.RoughnessTexturePath.empty()) {
+                texFlags |= kVisMaterialFlagPackedORM;
+            }
+
+            auto resolveSlot = [&](uint32_t slot, uint32_t flagBit, uint32_t fallbackIdx, bool& outHasTex) -> uint32_t {
+                const std::string& path = rec.TexturePaths[slot];
+                if (path.empty()) {
+                    outHasTex = false;
+                    return fallbackIdx;
+                }
+                outHasTex = true;
+                texFlags |= flagBit;
+                if (textureResolver) {
+                    return textureResolver(path, slot, fallbackIdx);
+                }
+                return fallbackIdx;
+            };
+
+            const uint32_t albedoIdx = resolveSlot(0u, kVisMaterialFlagHasAlbedoTex, fallbackWhiteIdx, rec.HasAlbedoTexture);
+            const uint32_t normalIdx = resolveSlot(1u, kVisMaterialFlagHasNormalTex, fallbackFlatNormalIdx, rec.HasNormalTexture);
+            const uint32_t roughIdx = resolveSlot(2u, kVisMaterialFlagHasRoughTex, fallbackHalfRoughIdx, rec.HasRoughnessTexture);
+            const uint32_t metalIdx = resolveSlot(3u, kVisMaterialFlagHasMetalTex, fallbackBlackIdx, rec.HasMetallicTexture);
+            const uint32_t aoIdx = resolveSlot(4u, kVisMaterialFlagHasAOTex, fallbackWhiteIdx, rec.HasAOTexture);
+            const uint32_t emissiveIdx = resolveSlot(5u, kVisMaterialFlagHasEmissiveTex, fallbackBlackIdx, rec.HasEmissiveTexture);
+
+            RHI::GPUBindlessMaterialRecord& b = rec.BindlessRecord;
+            b.BaseColor = d.BaseColor;
+            b.SecondaryColor = glm::vec4(d.EmissionColor, d.EmissionIntensity);
+            b.PBRParams = glm::vec4(d.Roughness, d.Metallic, d.AO, d.NormalStrength);
+            b.UVAndCoat = glm::vec4(d.UVScale.x, d.UVScale.y, d.UVOffset.x, d.UVOffset.y);
+            b.ExtraMaterial = glm::vec4(0.0f, 0.0f, 0.0f, -1.0f);
+            b.SheenAndSSS = glm::vec4(0.0f);
+            b.TextureIndices0 = glm::uvec4(albedoIdx, normalIdx, roughIdx, metalIdx);
+            const uint8_t shadingMode = d.PackedORM ? 6u : 5u;
+            b.TextureIndices1AndMeta = glm::uvec4(
+                aoIdx,
+                emissiveIdx,
+                RHI::PackBindlessMaterialMeta(RHI::RHIBindlessRegistry::SamplerAniso16xIndex, shadingMode, static_cast<uint16_t>(texFlags)),
+                1u);
+            return rec;
+        }
+    }
+
+    bool MaterialGraphProgram::ExtractDecalMaterialRecord(
+        const MaterialGraphDocument& document,
+        DecalExtractedMaterialRecord& outRecord,
+        MaterialGraphDiagnostic* error,
+        const DecalBindlessTextureResolver& textureResolver,
+        uint32_t fallbackWhiteIdx,
+        uint32_t fallbackFlatNormalIdx,
+        uint32_t fallbackHalfRoughIdx,
+        uint32_t fallbackBlackIdx,
+        const std::unordered_map<std::string, MaterialValue>* parameterOverrides,
+        const MaterialNodeRegistry& definitions,
+        const MaterialHLSLRegistry& lowerings) {
+        DecalMaterialEligibility eligibility;
+        if (!MaterialGraphHLSL::ValidateDecalMaterialEligibility(document, eligibility, error, definitions, lowerings, parameterOverrides)) {
+            outRecord.Eligibility = std::move(eligibility);
+            return false;
+        }
+        outRecord = BuildDecalRecordFromEligibility(
+            eligibility, textureResolver, fallbackWhiteIdx, fallbackFlatNormalIdx, fallbackHalfRoughIdx, fallbackBlackIdx);
+        return true;
+    }
+
+    bool MaterialGraphProgram::ExtractDecalMaterialRecord(
+        std::string_view materialAssetSource,
+        DecalExtractedMaterialRecord& outRecord,
+        MaterialGraphDiagnostic* error,
+        const DecalBindlessTextureResolver& textureResolver,
+        uint32_t fallbackWhiteIdx,
+        uint32_t fallbackFlatNormalIdx,
+        uint32_t fallbackHalfRoughIdx,
+        uint32_t fallbackBlackIdx,
+        const std::unordered_map<std::string, MaterialValue>* parameterOverrides,
+        const MaterialNodeRegistry& definitions,
+        const MaterialHLSLRegistry& lowerings) {
+        DecalMaterialEligibility eligibility;
+        if (!MaterialGraphHLSL::ValidateDecalMaterialEligibility(materialAssetSource, eligibility, error, definitions, lowerings, parameterOverrides)) {
+            outRecord.Eligibility = std::move(eligibility);
+            return false;
+        }
+        outRecord = BuildDecalRecordFromEligibility(
+            eligibility, textureResolver, fallbackWhiteIdx, fallbackFlatNormalIdx, fallbackHalfRoughIdx, fallbackBlackIdx);
         return true;
     }
 }

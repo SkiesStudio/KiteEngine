@@ -5,6 +5,7 @@
 #include <Kite/Entity.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/Log.hpp>
+#include <Kite/MaterialGraph.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/ProjectCooker.hpp>
 #include <Kite/SceneDataDocument.hpp>
@@ -541,6 +542,158 @@ namespace {
         return true;
     }
 
+    bool TestM24DecalEdgesAndLint() {
+        using namespace Kite;
+        // 1. Positive case: DecalVolumeComponent -> restricted decal MaterialGraph -> transitive texture reachability
+        {
+            ScopedTempDir sandbox("kite_lint_decal_ok");
+            WriteBaseValidProject(sandbox.Root);
+            WriteValidTga(sandbox.Root / "assets" / "textures" / "decal_albedo.tga", 8, 8);
+            WriteValidTga(sandbox.Root / "assets" / "textures" / "excluded_ed.tga", 8, 8);
+
+            MaterialGraphDocument decalMat = MaterialGraph::Create("M_DecalGraphValid");
+            decalMat.Identity = 8801ull;
+            decalMat.SurfaceType = "Transparent";
+            MaterialGraphNode texNode;
+            texNode.ID = 2;
+            texNode.Type = "SampleTexture2D";
+            texNode.Properties = {
+                { "texturePath", std::string("textures/decal_albedo.tga"), {} },
+                { "colorSpace", std::string("sRGB"), {} },
+                { "sampler", std::string("LinearRepeat"), {} },
+                { "fallback", std::string("Error"), {} }
+            };
+            texNode.Inputs = {{ "uv", MaterialValueType::Float2, MaterialValue{ MaterialValueType::Float2, { 0.0f, 0.0f } }, {} }};
+            texNode.Outputs = {
+                { "rgba", MaterialValueType::Float4, {}, {} },
+                { "rgb", MaterialValueType::Float3, {}, {} },
+                { "a", MaterialValueType::Float, {}, {} }
+            };
+            decalMat.Nodes.push_back(texNode);
+            decalMat.Connections.push_back({{ 2, "rgb" }, { 1, "BaseColor" }, {}});
+            std::string graphSrc;
+            MaterialGraphDiagnostic mgDiag;
+            LINT_CHECK(MaterialGraph::Serialize(decalMat, graphSrc, &mgDiag), "Serialize valid decal MaterialGraph");
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "materials" / "M_DecalOK.kiteasset", graphSrc);
+
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "materials" / "M_EdCustom.kiteasset",
+                "# KiteFileIdentity: 1 8802\nMaterial {\n  schemaVersion: 1\n  useCustomShader: true\n  customShaderPath: \"textures/excluded_ed.tga\"\n}\n");
+
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "scenes" / "Start.kitescene",
+                "# KiteFileIdentity: 1 1001\nScene: Start\nEntities:\n"
+                "  - Entity: 10\n    Name: FloorDecal\n    DecalVolumeComponent:\n      MaterialPath: materials/M_DecalOK.kiteasset\n      EditorOnly: false\n"
+                "  - Entity: 11\n    Name: EditorOnlyDecal\n    DecalVolumeComponent:\n      MaterialPath: materials/M_EdCustom.kiteasset\n      EditorOnly: true\n");
+
+            CookSnapshot snap;
+            CookGraph graph;
+            LINT_CHECK(CookGraphBuilder::CaptureSnapshot(sandbox.Root / "Game.kiteproj", snap) &&
+                       CookGraphBuilder::BuildGraph(snap, graph) &&
+                       !graph.HasErrors(),
+                       "Valid DecalVolumeComponent MaterialGraph passes CookGraphBuilder without errors");
+
+            bool hasDecalMatEdge = false;
+            bool hasTransitiveTexEdge = false;
+            bool hasEditorOnlyMatEdge = false;
+            for (const auto& edge : graph.Edges) {
+                if (edge.TargetKind == CookTargetKind::Material &&
+                    edge.TargetPath == "materials/M_DecalOK.kiteasset" &&
+                    edge.SourceFieldOrNode.find("DecalVolumeComponent.MaterialPath") != std::string::npos &&
+                    edge.Requirement == AssetEdgeRequirement::RequiredRuntime) {
+                    hasDecalMatEdge = true;
+                }
+                if (edge.TargetKind == CookTargetKind::Texture &&
+                    edge.TargetPath == "textures/decal_albedo.tga" &&
+                    edge.Requirement == AssetEdgeRequirement::RequiredRuntime) {
+                    hasTransitiveTexEdge = true;
+                }
+                if (edge.TargetKind == CookTargetKind::Material &&
+                    edge.TargetPath == "materials/M_EdCustom.kiteasset" &&
+                    edge.Requirement == AssetEdgeRequirement::EditorOnly) {
+                    hasEditorOnlyMatEdge = true;
+                }
+            }
+            LINT_CHECK(hasDecalMatEdge && hasTransitiveTexEdge && hasEditorOnlyMatEdge,
+                       "CookGraph emits Material edge + transitive texture edge + EditorOnly exclusion cleanly");
+
+            const auto res = RunCookerProcess(
+                { "lint", "--project", PathToUtf8(sandbox.Root / "Game.kiteproj"), "--format", "json" },
+                sandbox.Root);
+            LINT_CHECK(res.Launched && res.ExitCode == 0 && res.StdOut.find("\"status\":\"pass\"") != std::string::npos,
+                       "KiteCooker lint exits 0 on valid decal material graph");
+        }
+
+        // 2. Missing decal material -> LINT_MISSING_REQUIRED
+        {
+            ScopedTempDir sandbox("kite_lint_decal_missing");
+            WriteBaseValidProject(sandbox.Root);
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "scenes" / "Start.kitescene",
+                "# KiteFileIdentity: 1 1001\nScene: Start\nEntities:\n"
+                "  - Entity: 10\n    Name: BrokenDecal\n    DecalVolumeComponent:\n      MaterialPath: materials/M_NoSuchDecal.kiteasset\n");
+            const auto res = RunCookerProcess(
+                { "lint", "--project", PathToUtf8(sandbox.Root / "Game.kiteproj"), "--format", "json" },
+                sandbox.Root);
+            LINT_CHECK(res.Launched && res.ExitCode == 1 &&
+                       res.StdOut.find("LINT_MISSING_REQUIRED") != std::string::npos &&
+                       res.StdOut.find("M_NoSuchDecal.kiteasset") != std::string::npos,
+                       "Missing decal MaterialPath fails lint with LINT_MISSING_REQUIRED");
+        }
+
+        // 3. Ineligible decal MaterialGraph (Fresnel procedural) & Prefab DecalVolumeComponent custom flat material -> LINT_INELIGIBLE_DECAL_MATERIAL
+        {
+            ScopedTempDir sandbox("kite_lint_decal_inelig");
+            WriteBaseValidProject(sandbox.Root);
+
+            MaterialGraphDocument badProc = MaterialGraph::Create("M_DecalBadFresnel");
+            badProc.Identity = 8803ull;
+            MaterialGraphNode fresnel;
+            fresnel.ID = 2; fresnel.Type = "Fresnel";
+            fresnel.Inputs = {{ "normal", MaterialValueType::Float3, MaterialValue{ MaterialValueType::Float3, { 0.0f, 0.0f, 1.0f } }, {} },
+                              { "power", MaterialValueType::Float, MaterialValue{ MaterialValueType::Float, { 2.0f } }, {} }};
+            fresnel.Outputs = {{ "result", MaterialValueType::Float, {}, {} }};
+            badProc.Nodes.push_back(fresnel);
+            badProc.Connections.push_back({{ 2, "result" }, { 1, "Roughness" }, {}});
+            std::string badSrc;
+            LINT_CHECK(MaterialGraph::Serialize(badProc, badSrc), "Serialize procedural Fresnel graph");
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "materials" / "M_DecalBad.kiteasset", badSrc);
+
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "materials" / "M_DecalCustomBad.kiteasset",
+                "# KiteFileIdentity: 1 8804\nMaterial {\n  schemaVersion: 1\n  useCustomShader: true\n  customShaderPath: \"shaders/TestCustom.hlsl\"\n}\n");
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "shaders" / "TestCustom.hlsl", "// custom shader stub\n");
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "prefabs" / "DecalProp.kiteasset",
+                "# KiteFileIdentity: 1 8805\n"
+                "Prefab {\n"
+                "  schemaVersion: 1\n"
+                "  name: \"DecalProp\"\n"
+                "  rootNodeUUID: 1\n"
+                "  Node {\n"
+                "    nodeUUID: 1\n"
+                "    parentUUID: 0\n"
+                "    tag: \"DecalRoot\"\n"
+                "    Component {\n"
+                "      name: \"DecalVolumeComponent\"\n"
+                "      Property { path: \"MaterialPath\" type: \"string\" value: \"materials/M_DecalCustomBad.kiteasset\" }\n"
+                "    }\n"
+                "  }\n"
+                "}\n");
+
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "scenes" / "Start.kitescene",
+                "# KiteFileIdentity: 1 1001\nScene: Start\nEntities:\n"
+                "  - Entity: 10\n    Name: BadDecal\n    DecalVolumeComponent:\n      MaterialPath: materials/M_DecalBad.kiteasset\n"
+                "  - Entity: 11\n    Name: BadPrefabDecal\n    PrefabInstanceComponent:\n      SourceUUID: 8805\n      SourceAssetPath: prefabs/DecalProp.kiteasset\n      InstanceNodeUUID: 1\n      IsRoot: true\n");
+
+            const auto res = RunCookerProcess(
+                { "lint", "--project", PathToUtf8(sandbox.Root / "Game.kiteproj"), "--format", "json" },
+                sandbox.Root);
+            LINT_CHECK(res.Launched && res.ExitCode == 1 &&
+                       res.StdOut.find("LINT_INELIGIBLE_DECAL_MATERIAL") != std::string::npos &&
+                       res.StdOut.find("DECAL_MAT_PROCEDURAL_NODE") != std::string::npos &&
+                       res.StdOut.find("DECAL_MAT_CUSTOM_SHADER") != std::string::npos,
+                       "Ineligible DecalVolumeComponent materials in Scene & Prefab fail lint with LINT_INELIGIBLE_DECAL_MATERIAL");
+        }
+
+        return true;
+    }
+
 } // namespace
 
 int main() {
@@ -550,6 +703,7 @@ int main() {
     ok &= TestPositiveAndDeterminism();
     ok &= TestWarningsAsErrorsAndProfiles();
     ok &= TestFailingCasesAndCliExitCodes();
+    ok &= TestM24DecalEdgesAndLint();
 
     if (!ok) {
         std::cerr << "KiteCookerLintTests FAILED\n";

@@ -218,6 +218,38 @@ namespace Kite {
         PlanarReflectionCaptureMode CaptureMode = PlanarReflectionCaptureMode::Automatic;
     };
 
+    struct RenderDecalVolume {
+        uint32_t EntityID = 0;
+        UUID StableUUID = 0;
+        glm::mat4 WorldTransform{ 1.0f };
+        glm::mat4 WorldToLocal{ 1.0f };
+        glm::vec3 BoundsCenter{ 0.0f };
+        float BoundsRadius = 0.0f;
+        std::string MaterialPath;
+        UUID MaterialHandle = 0;
+        int32_t Priority = 0;
+        int32_t SortOrder = 0;
+        uint32_t LayerMask = 0xFFFFFFFFu;
+        DecalChannelMask ChannelMask = DecalChannelMask::All;
+        DecalNormalBlendMode NormalBlendMode = DecalNormalBlendMode::ReorientedNormalMapping;
+        float FadeDistance = 100.0f;
+        float FadeRange = 10.0f;
+        float AngleFadeStart = 0.05f;
+        float AngleFadeEnd = 0.25f;
+        glm::vec4 TintColor{ 1.0f, 1.0f, 1.0f, 1.0f };
+        float Opacity = 1.0f;
+        float RoughnessOverride = 0.5f;
+        float MetallicOverride = 0.0f;
+        float NormalStrength = 1.0f;
+        glm::vec2 UVScale{ 1.0f, 1.0f };
+        glm::vec2 UVOffset{ 0.0f, 0.0f };
+        bool AffectStaticMeshes = true;
+        bool AffectSkeletalMeshes = true;
+        bool EditorOnly = false;
+        bool Selected = false;
+        float DistanceToCamera = 0.0f;
+    };
+
     struct RenderVolumetricFog {
         bool Enabled = false;
         float Density = 0.02f;
@@ -366,6 +398,7 @@ namespace Kite {
             ReflectionProbes.clear();
             RectLights.clear();
             PlanarReflectors.clear();
+            Decals.clear();
             VolumetricFog.reset();
             DDGIProbeGrid.reset();
             EntityToStableUUID.clear();
@@ -380,7 +413,7 @@ namespace Kite {
             TotalEntities = 0;
         }
 
-        bool IsEmpty() const { return Meshes.empty() && Skins.empty() && VFX.IsEmpty() && DebugLines.empty() && !(Skybox.Authored && Skybox.Enabled) && PointLights.empty() && SpotLights.empty() && !DirectionalLight.has_value() && AdditionalDirectionalLights.empty(); }
+        bool IsEmpty() const { return Meshes.empty() && Skins.empty() && VFX.IsEmpty() && DebugLines.empty() && Decals.empty() && !(Skybox.Authored && Skybox.Enabled) && PointLights.empty() && SpotLights.empty() && !DirectionalLight.has_value() && AdditionalDirectionalLights.empty(); }
         size_t GetMeshCount() const { return Meshes.size(); }
         size_t GetPointLightCount() const { return PointLights.size(); }
         size_t GetSpotLightCount() const { return SpotLights.size(); }
@@ -408,6 +441,7 @@ namespace Kite {
         std::vector<RenderReflectionProbe> ReflectionProbes;
         std::vector<RenderRectLight> RectLights;
         std::vector<RenderPlanarReflector> PlanarReflectors;
+        std::vector<RenderDecalVolume> Decals;
         std::optional<RenderVolumetricFog> VolumetricFog;
         std::optional<RenderDDGIProbeGrid> DDGIProbeGrid;
         RenderSkyboxData Skybox;

@@ -1,11 +1,15 @@
 #include <Kite/MaterialGraphHLSL.hpp>
+#include <Kite/AssetDSL.hpp>
 #include "MaterialGraphInternal.hpp"
+#include <cctype>
+#include <cstdio>
 #include <iomanip>
 #include <limits>
 #include <locale>
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace Kite {
 namespace {
@@ -391,5 +395,713 @@ namespace {
             if (error) *error = {"MG_HLSL_EMIT", failure.what(), {}, 0, {}, "Lowering"};
             return false;
         }
+    }
+
+    namespace {
+        std::string ToLowerAsciiStr(std::string_view sv) {
+            std::string out(sv);
+            for (char& ch : out) {
+                ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            }
+            return out;
+        }
+
+        std::string TrimAsciiStr(std::string_view sv) {
+            while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front()))) sv.remove_prefix(1);
+            while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.back()))) sv.remove_suffix(1);
+            return std::string(sv);
+        }
+
+        std::string StripOptionalQuotes(std::string s) {
+            if (s.size() >= 2 && s.front() == '"' && s.back() == '"') {
+                return s.substr(1, s.size() - 2);
+            }
+            return s;
+        }
+
+        bool IsAllowedDecalSurfaceType(std::string_view raw, std::string& outNormalized) {
+            const std::string lower = ToLowerAsciiStr(TrimAsciiStr(raw));
+            if (lower.empty() || lower == "opaque") { outNormalized = "Opaque"; return true; }
+            if (lower == "cutout" || lower == "alphacutout") { outNormalized = (lower == "alphacutout") ? "AlphaCutout" : "Cutout"; return true; }
+            if (lower == "transparent") { outNormalized = "Transparent"; return true; }
+            outNormalized = std::string(raw);
+            return false;
+        }
+
+        bool TryParseHexColor(std::string_view raw, glm::vec4& outColor, bool defaultAlphaOne) {
+            if (raw.empty() || raw.front() != '#') return false;
+            std::string_view hex = raw.substr(1);
+            if (hex.size() != 6 && hex.size() != 8) return false;
+            auto hexNibble = [](char c, uint32_t& v) -> bool {
+                if (c >= '0' && c <= '9') { v = static_cast<uint32_t>(c - '0'); return true; }
+                if (c >= 'a' && c <= 'f') { v = 10u + static_cast<uint32_t>(c - 'a'); return true; }
+                if (c >= 'A' && c <= 'F') { v = 10u + static_cast<uint32_t>(c - 'A'); return true; }
+                return false;
+            };
+            auto parseByte = [&](size_t idx, float& outF) -> bool {
+                uint32_t hi = 0, lo = 0;
+                if (!hexNibble(hex[idx], hi) || !hexNibble(hex[idx + 1], lo)) return false;
+                outF = static_cast<float>((hi << 4u) | lo) / 255.0f;
+                return true;
+            };
+            glm::vec4 c(0.0f, 0.0f, 0.0f, defaultAlphaOne ? 1.0f : 0.0f);
+            if (!parseByte(0, c.r) || !parseByte(2, c.g) || !parseByte(4, c.b)) return false;
+            if (hex.size() == 8 && !parseByte(6, c.a)) return false;
+            outColor = c;
+            return true;
+        }
+
+        bool TryParseVecFloats(std::string_view raw, std::vector<float>& out) {
+            out.clear();
+            std::string s = TrimAsciiStr(raw);
+            if (s.size() >= 2 && s.front() == '[' && s.back() == ']') {
+                s = s.substr(1, s.size() - 2);
+            }
+            for (char& ch : s) {
+                if (ch == ',') ch = ' ';
+            }
+            std::istringstream iss(s);
+            iss.imbue(std::locale::classic());
+            float v = 0.0f;
+            while (iss >> v) {
+                if (!std::isfinite(v)) return false;
+                out.push_back(v);
+            }
+            return !out.empty() && iss.eof();
+        }
+
+        bool FailDecalEligibility(DecalMaterialEligibility& outElig,
+                                  MaterialGraphDiagnostic* error,
+                                  std::string code,
+                                  std::string reason,
+                                  uint64_t nodeID = 0,
+                                  std::string field = "DecalMaterial") {
+            outElig.Eligible = false;
+            outElig.DiagnosticCode = std::move(code);
+            outElig.Reason = std::move(reason);
+            outElig.Extracted = {};
+            if (error) {
+                error->Code = outElig.DiagnosticCode;
+                error->Message = outElig.Reason;
+                error->NodeID = nodeID;
+                error->Field = std::move(field);
+                error->Stage = "DecalEligibility";
+            }
+            return false;
+        }
+
+        bool IsBuiltinProceduralOrNonDecalNode(std::string_view type) {
+            return type == "Add" || type == "Subtract" || type == "OneMinus" ||
+                   type == "Clamp" || type == "Power" || type == "Lerp" ||
+                   type == "Split" || type == "Combine" ||
+                   type == "BlendNormal" || type == "Fresnel";
+        }
+
+        bool IsDecalUVNode(std::string_view type) {
+            return type == "InputUV" || type == "TilingAndOffset";
+        }
+
+        bool IsDecalParticleNode(std::string_view type) {
+            return IsParticleOnlyGraphNode(type) ||
+                   type == "FlipbookUV" || type == "SoftParticleFade" || type == "CameraDistanceFade";
+        }
+
+        glm::vec4 MaterialValueToVec4(const MaterialValue& v, float defaultW = 1.0f) {
+            if (v.Components.empty()) return glm::vec4(0.0f, 0.0f, 0.0f, defaultW);
+            if (v.Type == MaterialValueType::Float && v.Components.size() >= 1) {
+                return glm::vec4(v.Components[0], v.Components[0], v.Components[0], v.Components[0]);
+            }
+            const float x = v.Components.size() > 0 ? v.Components[0] : 0.0f;
+            const float y = v.Components.size() > 1 ? v.Components[1] : x;
+            const float z = v.Components.size() > 2 ? v.Components[2] : 0.0f;
+            const float w = v.Components.size() > 3 ? v.Components[3] : defaultW;
+            return glm::vec4(x, y, z, w);
+        }
+
+        const std::string* FindNodeStringProp(const MaterialIRNode& node, std::string_view name, bool attr = false) {
+            const auto& list = attr ? node.Attributes : node.Properties;
+            for (const auto& [k, v] : list) {
+                if (k == name) {
+                    return std::get_if<std::string>(&v);
+                }
+            }
+            return nullptr;
+        }
+
+        const MaterialValue* FindNodeNumberProp(const MaterialIRNode& node, std::string_view name) {
+            for (const auto& [k, v] : node.Properties) {
+                if (k == name) {
+                    return std::get_if<MaterialValue>(&v);
+                }
+            }
+            return nullptr;
+        }
+
+        struct DecalPinEval {
+            bool HasTexture = false;
+            std::string TexturePath;
+            std::string TexturePin; // "rgb", "rgba", "a"
+            bool TextureUnpackedNormal = false;
+            bool HasValue = false;
+            glm::vec4 Value{ 1.0f, 1.0f, 1.0f, 1.0f };
+        };
+
+        bool ValidateFlatMaterialForDecal(const std::vector<std::pair<std::string, std::string>>& props,
+                                          DecalMaterialEligibility& outEligibility,
+                                          MaterialGraphDiagnostic* error) {
+            DecalMaterialExtractedDesc desc{};
+            desc.IsGraph = false;
+            std::optional<bool> useAlbedoMap, useNormalMap, useRoughnessMap, useMetallicMap, useAOMap, useEmissiveMap, useORMMap;
+            std::string ormPath;
+            std::string textureMode = "Separate";
+            std::string surfaceType = "Opaque";
+            bool useCustomShader = false;
+            std::string customShaderPath;
+            bool refractionEnabled = false;
+            float refractionStrength = 0.0f;
+            bool subsurfaceEnabled = false;
+            bool absorptionEnabled = false;
+            float dispersion = 0.0f;
+
+            auto parseBoolStr = [](std::string_view v) {
+                const std::string l = ToLowerAsciiStr(TrimAsciiStr(v));
+                return l == "true" || l == "1";
+            };
+            auto parseColorOrVec4 = [](std::string_view v, glm::vec4& dst, bool defaultAlphaOne) {
+                const std::string s = StripOptionalQuotes(TrimAsciiStr(v));
+                if (TryParseHexColor(s, dst, defaultAlphaOne)) return true;
+                std::vector<float> nums;
+                if (!TryParseVecFloats(s, nums) || nums.size() < 3) return false;
+                dst = glm::vec4(nums[0], nums[1], nums[2], nums.size() >= 4 ? nums[3] : (defaultAlphaOne ? 1.0f : 0.0f));
+                return true;
+            };
+            auto parseVec2Val = [](std::string_view v, glm::vec2& dst) {
+                std::vector<float> nums;
+                if (!TryParseVecFloats(v, nums) || nums.size() < 2) return false;
+                dst = glm::vec2(nums[0], nums[1]);
+                return true;
+            };
+            auto parseFloatVal = [](std::string_view v, float& dst) {
+                std::vector<float> nums;
+                if (!TryParseVecFloats(v, nums) || nums.size() != 1) return false;
+                dst = nums[0];
+                return true;
+            };
+
+            for (const auto& [rawKey, rawVal] : props) {
+                const std::string k = ToLowerAsciiStr(TrimAsciiStr(rawKey));
+                const std::string val = StripOptionalQuotes(TrimAsciiStr(rawVal));
+                if (k == "usecustomshader") useCustomShader = parseBoolStr(val);
+                else if (k == "customshader" || k == "customshaderpath" || k == "shaderpath") customShaderPath = val;
+                else if (k == "surfacetype") surfaceType = val;
+                else if (k == "cullmode") desc.TwoSided = (ToLowerAsciiStr(val) == "none");
+                else if (k == "refractionenabled") refractionEnabled = parseBoolStr(val);
+                else if (k == "refractionstrength") parseFloatVal(val, refractionStrength);
+                else if (k == "subsurfaceenabled") subsurfaceEnabled = parseBoolStr(val);
+                else if (k == "absorptionenabled") absorptionEnabled = parseBoolStr(val);
+                else if (k == "dispersion") parseFloatVal(val, dispersion);
+                else if (k == "texturemode") textureMode = val;
+                else if (k == "albedocolor") parseColorOrVec4(val, desc.BaseColor, true);
+                else if (k == "emissioncolor") {
+                    glm::vec4 tmp(0.0f);
+                    if (parseColorOrVec4(val, tmp, false)) desc.EmissionColor = glm::vec3(tmp);
+                } else if (k == "emissionintensity") parseFloatVal(val, desc.EmissionIntensity);
+                else if (k == "roughness") parseFloatVal(val, desc.Roughness);
+                else if (k == "metallic") parseFloatVal(val, desc.Metallic);
+                else if (k == "ao" || k == "occlusionstrength") parseFloatVal(val, desc.AO);
+                else if (k == "normalstrength") parseFloatVal(val, desc.NormalStrength);
+                else if (k == "uvscale" || k == "uvtiling") parseVec2Val(val, desc.UVScale);
+                else if (k == "uvoffset") parseVec2Val(val, desc.UVOffset);
+                else if (k == "albedomap" || k == "albedopath") desc.AlbedoTexturePath = val;
+                else if (k == "normalmap" || k == "normalpath") desc.NormalTexturePath = val;
+                else if (k == "roughnessmap" || k == "roughnesspath") desc.RoughnessTexturePath = val;
+                else if (k == "metallicmap" || k == "metallicpath") desc.MetallicTexturePath = val;
+                else if (k == "aomap" || k == "aopath" || k == "occlusionmap") desc.AOTexturePath = val;
+                else if (k == "emissivemap" || k == "emissivepath") desc.EmissiveTexturePath = val;
+                else if (k == "ormmap" || k == "ormpath") ormPath = val;
+                else if (k == "usealbedomap") useAlbedoMap = parseBoolStr(val);
+                else if (k == "usenormalmap") useNormalMap = parseBoolStr(val);
+                else if (k == "useroughnessmap") useRoughnessMap = parseBoolStr(val);
+                else if (k == "usemetallicmap") useMetallicMap = parseBoolStr(val);
+                else if (k == "useaomap") useAOMap = parseBoolStr(val);
+                else if (k == "useemissivemap") useEmissiveMap = parseBoolStr(val);
+                else if (k == "useormmap") useORMMap = parseBoolStr(val);
+            }
+
+            if (useCustomShader || !customShaderPath.empty()) {
+                return FailDecalEligibility(outEligibility, error, "DECAL_MAT_CUSTOM_SHADER",
+                    "Custom shader materials are not supported on decals (cannot lower custom shader to GPUBindlessMaterialRecord)");
+            }
+            if (refractionEnabled || refractionStrength > 1e-4f || subsurfaceEnabled || absorptionEnabled || dispersion > 1e-4f) {
+                return FailDecalEligibility(outEligibility, error, "DECAL_MAT_REFRACTION_UNSUPPORTED",
+                    "Refractive, subsurface, absorption, and dispersive optical materials are not supported on decals");
+            }
+            if (!IsAllowedDecalSurfaceType(surfaceType, desc.SurfaceType)) {
+                return FailDecalEligibility(outEligibility, error, "DECAL_MAT_SURFACE_TYPE",
+                    "Unsupported decal SurfaceType '" + surfaceType + "' (expected Opaque, Cutout, AlphaCutout, or Transparent)");
+            }
+
+            if (useAlbedoMap.has_value() && !*useAlbedoMap) desc.AlbedoTexturePath.clear();
+            if (useNormalMap.has_value() && !*useNormalMap) desc.NormalTexturePath.clear();
+            if (useRoughnessMap.has_value() && !*useRoughnessMap) desc.RoughnessTexturePath.clear();
+            if (useMetallicMap.has_value() && !*useMetallicMap) desc.MetallicTexturePath.clear();
+            if (useAOMap.has_value() && !*useAOMap) desc.AOTexturePath.clear();
+            if (useEmissiveMap.has_value() && !*useEmissiveMap) desc.EmissiveTexturePath.clear();
+
+            const bool ormMode = (ToLowerAsciiStr(textureMode) == "orm") ||
+                                 (useORMMap.value_or(!ormPath.empty()) && !ormPath.empty());
+            if (ormMode && !ormPath.empty() && useORMMap.value_or(true)) {
+                desc.PackedORM = true;
+                desc.RoughnessTexturePath = ormPath;
+            }
+
+            outEligibility = {};
+            outEligibility.Eligible = true;
+            outEligibility.Extracted = std::move(desc);
+            return true;
+        }
+    }
+
+    bool MaterialGraphHLSL::ValidateDecalMaterialEligibility(const MaterialGraphDocument& document,
+                                                             DecalMaterialEligibility& outEligibility,
+                                                             MaterialGraphDiagnostic* error,
+                                                             const MaterialNodeRegistry& definitions,
+                                                             const MaterialHLSLRegistry& lowerings,
+                                                             const std::unordered_map<std::string, MaterialValue>* parameterOverrides) {
+        if (error) *error = {};
+        outEligibility = {};
+
+        MaterialGraphIR ir;
+        MaterialGraphDiagnostic validateErr;
+        if (!MaterialGraph::Validate(document, ir, &validateErr, definitions)) {
+            return FailDecalEligibility(outEligibility, error, "DECAL_MAT_INVALID",
+                validateErr.Message.empty() ? "Invalid material graph document" : validateErr.Message,
+                validateErr.NodeID, validateErr.Field.empty() ? "Graph" : validateErr.Field);
+        }
+
+        DecalMaterialExtractedDesc desc{};
+        desc.IsGraph = true;
+        desc.TwoSided = (ToLowerAsciiStr(TrimAsciiStr(document.CullMode)) == "none");
+        if (!IsAllowedDecalSurfaceType(document.SurfaceType, desc.SurfaceType)) {
+            return FailDecalEligibility(outEligibility, error, "DECAL_MAT_SURFACE_TYPE",
+                "Unsupported decal SurfaceType '" + document.SurfaceType + "' (expected Opaque, Cutout, AlphaCutout, or Transparent)");
+        }
+        const std::string shadingLower = ToLowerAsciiStr(TrimAsciiStr(document.ShadingModel));
+        if (!shadingLower.empty() && shadingLower != "defaultlit") {
+            return FailDecalEligibility(outEligibility, error, "DECAL_MAT_SHADING_MODEL",
+                "Decal MaterialGraph requires DefaultLit ShadingModel (got '" + document.ShadingModel + "')");
+        }
+
+        std::unordered_map<uint64_t, const MaterialIRNode*> nodeById;
+        nodeById.reserve(ir.Nodes.size());
+        const MaterialIRNode* outputNode = nullptr;
+        for (const auto& node : ir.Nodes) {
+            nodeById.emplace(node.ID, &node);
+            if (node.ID == ir.OutputNode) {
+                outputNode = &node;
+            }
+        }
+        if (!outputNode) {
+            return FailDecalEligibility(outEligibility, error, "DECAL_MAT_INVALID", "MaterialGraph has no PBRMasterOutput node");
+        }
+
+        // Reject unsupported node classes upfront with exact domain-specific diagnostic codes.
+        for (const auto& node : ir.Nodes) {
+            if (IsDecalParticleNode(node.Type)) {
+                return FailDecalEligibility(outEligibility, error, "DECAL_MAT_PARTICLE_NODE",
+                    "Particle node '" + node.Type + "' is not supported on decals", node.ID, node.Type);
+            }
+            const auto* def = definitions.Find(node.Type);
+            const auto* lowering = lowerings.Find(node.Type);
+            if (!def || !lowering || lowering->DefinitionRevision != node.DefinitionRevision) {
+                return FailDecalEligibility(outEligibility, error, "DECAL_MAT_CUSTOM_SHADER",
+                    "Custom or unregistered MaterialGraph node '" + node.Type + "' cannot lower to GPUBindlessMaterialRecord",
+                    node.ID, node.Type);
+            }
+            if (node.Type == "TilingAndOffset") {
+                return FailDecalEligibility(outEligibility, error, "DECAL_MAT_UV_MATH_UNSUPPORTED",
+                    "UV-math node 'TilingAndOffset' is not supported on decals; only direct InputUV / default UV is supported",
+                    node.ID, node.Type);
+            }
+            if (IsBuiltinProceduralOrNonDecalNode(node.Type)) {
+                return FailDecalEligibility(outEligibility, error, "DECAL_MAT_PROCEDURAL_NODE",
+                    "Procedural or multi-op node '" + node.Type + "' cannot lower to GPUBindlessMaterialRecord for decals",
+                    node.ID, node.Type);
+            }
+            if (node.Type != "PBRMasterOutput" && node.Type != "InputUV" &&
+                node.Type != "Constant" && node.Type != "ParameterRef" &&
+                node.Type != "SampleTexture2D" && node.Type != "UnpackNormal" &&
+                node.Type != "Multiply") {
+                return FailDecalEligibility(outEligibility, error, "DECAL_MAT_CUSTOM_SHADER",
+                    "Unsupported MaterialGraph node '" + node.Type + "' for decals", node.ID, node.Type);
+            }
+        }
+
+        std::unordered_map<std::string, MaterialValue> paramValues;
+        for (const auto& p : document.Parameters) {
+            paramValues.emplace(p.Name, p.Default);
+        }
+        if (parameterOverrides) {
+            for (const auto& [name, val] : *parameterOverrides) {
+                if (auto it = paramValues.find(name); it != paramValues.end() && it->second.Type == val.Type) {
+                    it->second = val;
+                }
+            }
+        }
+
+        auto findIRInput = [](const MaterialIRNode& n, std::string_view pinName) -> const MaterialIRInput* {
+            for (const auto& in : n.Inputs) {
+                if (in.Name == pinName) return &in;
+            }
+            return nullptr;
+        };
+
+        auto validateDirectSampleUV = [&](const MaterialIRNode& texNode) -> bool {
+            const MaterialIRInput* uvIn = findIRInput(texNode, "uv");
+            if (!uvIn || !uvIn->Connection.has_value()) {
+                return true;
+            }
+            const auto it = nodeById.find(uvIn->Connection->NodeID);
+            if (it == nodeById.end() || it->second->Type != "InputUV") {
+                return FailDecalEligibility(outEligibility, error, "DECAL_MAT_UV_MATH_UNSUPPORTED",
+                    "SampleTexture2D UV input must be unconnected or directly wired to InputUV on decals",
+                    texNode.ID, "uv");
+            }
+            return true;
+        };
+
+        std::unordered_set<uint64_t> visiting;
+        auto evalEndpoint = [&](auto& self, const MaterialGraphEndpoint& ep, DecalPinEval& outEval) -> bool {
+            const auto nodeIt = nodeById.find(ep.NodeID);
+            if (nodeIt == nodeById.end()) {
+                return FailDecalEligibility(outEligibility, error, "DECAL_MAT_INVALID", "Dangling node reference", ep.NodeID);
+            }
+            const MaterialIRNode& node = *nodeIt->second;
+            if (!visiting.insert(node.ID).second) {
+                return FailDecalEligibility(outEligibility, error, "DECAL_MAT_INVALID", "Cycle detected in graph", node.ID);
+            }
+            struct Guard {
+                std::unordered_set<uint64_t>& Set;
+                uint64_t ID;
+                ~Guard() { Set.erase(ID); }
+            } guard{ visiting, node.ID };
+
+            if (IsDecalUVNode(node.Type)) {
+                return FailDecalEligibility(outEligibility, error, "DECAL_MAT_UV_MATH_UNSUPPORTED",
+                    "UV node '" + node.Type + "' cannot be wired into surface channels on decals",
+                    node.ID, node.Type);
+            }
+            if (node.Type == "Constant") {
+                const MaterialValue* num = FindNodeNumberProp(node, "value");
+                if (!num || !MaterialGraphInternal::ValidValue(*num)) {
+                    return FailDecalEligibility(outEligibility, error, "DECAL_MAT_INVALID", "Invalid Constant value", node.ID);
+                }
+                outEval = {};
+                outEval.HasValue = true;
+                outEval.Value = MaterialValueToVec4(*num, 1.0f);
+                return true;
+            }
+            if (node.Type == "ParameterRef") {
+                const std::string* pname = FindNodeStringProp(node, "parameter", true);
+                const auto pit = pname ? paramValues.find(*pname) : paramValues.end();
+                if (pit == paramValues.end()) {
+                    return FailDecalEligibility(outEligibility, error, "DECAL_MAT_INVALID", "Unknown ParameterRef", node.ID);
+                }
+                outEval = {};
+                outEval.HasValue = true;
+                outEval.Value = MaterialValueToVec4(pit->second, 1.0f);
+                return true;
+            }
+            if (node.Type == "SampleTexture2D") {
+                if (!validateDirectSampleUV(node)) return false;
+                const std::string* texPath = FindNodeStringProp(node, "texturePath", false);
+                if (!texPath || texPath->empty()) {
+                    return FailDecalEligibility(outEligibility, error, "DECAL_MAT_INVALID",
+                        "SampleTexture2D missing texturePath", node.ID, "texturePath");
+                }
+                outEval = {};
+                outEval.HasTexture = true;
+                outEval.TexturePath = *texPath;
+                outEval.TexturePin = ep.Pin;
+                outEval.HasValue = false;
+                outEval.Value = glm::vec4(1.0f);
+                return true;
+            }
+            if (node.Type == "UnpackNormal") {
+                const MaterialIRInput* rgbIn = findIRInput(node, "rgb");
+                if (!rgbIn || !rgbIn->Connection.has_value()) {
+                    return FailDecalEligibility(outEligibility, error, "DECAL_MAT_PROCEDURAL_NODE",
+                        "UnpackNormal on decals must take a direct SampleTexture2D input", node.ID, "rgb");
+                }
+                DecalPinEval sub;
+                if (!self(self, *rgbIn->Connection, sub)) return false;
+                if (!sub.HasTexture || sub.HasValue) {
+                    return FailDecalEligibility(outEligibility, error, "DECAL_MAT_PROCEDURAL_NODE",
+                        "UnpackNormal on decals requires a direct SampleTexture2D without procedural math", node.ID, "rgb");
+                }
+                outEval = sub;
+                outEval.TextureUnpackedNormal = true;
+                return true;
+            }
+            if (node.Type == "Multiply") {
+                auto evalInputPin = [&](const MaterialIRInput* in, DecalPinEval& dst) -> bool {
+                    if (!in) return false;
+                    if (in->Connection.has_value()) {
+                        return self(self, *in->Connection, dst);
+                    }
+                    if (!in->Default.has_value()) return false;
+                    dst = {};
+                    dst.HasValue = true;
+                    dst.Value = MaterialValueToVec4(*in->Default, 1.0f);
+                    return true;
+                };
+                DecalPinEval lhs, rhs;
+                if (!evalInputPin(findIRInput(node, "a"), lhs) || !evalInputPin(findIRInput(node, "b"), rhs)) {
+                    if (outEligibility.DiagnosticCode.empty()) {
+                        FailDecalEligibility(outEligibility, error, "DECAL_MAT_PROCEDURAL_NODE",
+                            "Invalid Multiply inputs on decal material", node.ID, "Multiply");
+                    }
+                    return false;
+                }
+                if (lhs.HasTexture && rhs.HasTexture) {
+                    return FailDecalEligibility(outEligibility, error, "DECAL_MAT_PROCEDURAL_NODE",
+                        "Decals do not support multiplying two SampleTexture2D nodes; only Texture * Tint/Scalar is lowerable to GPUBindlessMaterialRecord",
+                        node.ID, "Multiply");
+                }
+                if (lhs.TextureUnpackedNormal || rhs.TextureUnpackedNormal) {
+                    return FailDecalEligibility(outEligibility, error, "DECAL_MAT_PROCEDURAL_NODE",
+                        "Unpacked normals cannot be scaled via Multiply on decals", node.ID, "Multiply");
+                }
+                outEval = {};
+                if (lhs.HasTexture || rhs.HasTexture) {
+                    const DecalPinEval& texSide = lhs.HasTexture ? lhs : rhs;
+                    const DecalPinEval& valSide = lhs.HasTexture ? rhs : lhs;
+                    outEval = texSide;
+                    outEval.HasValue = true;
+                    outEval.Value = texSide.Value * valSide.Value;
+                } else {
+                    outEval.HasValue = true;
+                    outEval.Value = lhs.Value * rhs.Value;
+                }
+                return true;
+            }
+            return FailDecalEligibility(outEligibility, error, "DECAL_MAT_PROCEDURAL_NODE",
+                "Unsupported node '" + node.Type + "' in decal evaluation", node.ID, node.Type);
+        };
+
+        auto evalSurfacePin = [&](const MaterialIRInput& in, DecalPinEval& outEval) -> bool {
+            if (!in.Connection.has_value()) {
+                outEval = {};
+                outEval.HasValue = true;
+                outEval.Value = in.Default.has_value() ? MaterialValueToVec4(*in.Default, 1.0f) : glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+                return true;
+            }
+            return evalEndpoint(evalEndpoint, *in.Connection, outEval);
+        };
+
+        // Validate optical / refraction / SSS / advanced BSDF master pins first.
+        for (const auto& in : outputNode->Inputs) {
+            if (in.Name == "RefractionStrength" || in.Name == "Thickness" || in.Name == "RefractionTint" ||
+                in.Name == "IOR" || in.Name == "Dispersion" || in.Name == "AbsorptionColor" ||
+                in.Name == "SubsurfaceColor" || in.Name == "SubsurfaceRadius") {
+                bool active = in.Connection.has_value();
+                if (!active && in.Default.has_value()) {
+                    const auto v = MaterialValueToVec4(*in.Default, 0.0f);
+                    if (in.Name == "RefractionStrength" || in.Name == "Dispersion" || in.Name == "SubsurfaceRadius") {
+                        active = (v.x > 1e-4f);
+                    } else if (in.Name == "AbsorptionColor" || in.Name == "SubsurfaceColor") {
+                        active = (glm::length(glm::vec3(v)) > 1e-4f);
+                    }
+                }
+                if (active) {
+                    return FailDecalEligibility(outEligibility, error, "DECAL_MAT_REFRACTION_UNSUPPORTED",
+                        "Refractive / subsurface / absorption / dispersive pin '" + in.Name + "' is not supported on decals",
+                        outputNode->ID, in.Name);
+                }
+            } else if (in.Name == "Clearcoat" || in.Name == "ClearcoatRoughness" ||
+                       in.Name == "Anisotropy" || in.Name == "AnisotropyRotation" ||
+                       in.Name == "SheenColor" || in.Name == "SheenRoughness") {
+                bool active = in.Connection.has_value();
+                if (!active && in.Default.has_value()) {
+                    const auto v = MaterialValueToVec4(*in.Default, 0.0f);
+                    if (in.Name == "Clearcoat") active = (v.x > 1e-4f);
+                    else if (in.Name == "Anisotropy") active = (std::abs(v.x) > 1e-4f);
+                    else if (in.Name == "SheenColor") active = (glm::length(glm::vec3(v)) > 1e-4f);
+                    else if (in.Name == "SheenRoughness") active = (v.x >= 0.0f);
+                }
+                if (active) {
+                    return FailDecalEligibility(outEligibility, error, "DECAL_MAT_PROCEDURAL_NODE",
+                        "Extended BSDF pin '" + in.Name + "' is not supported on decals",
+                        outputNode->ID, in.Name);
+                }
+            }
+        }
+
+        float opacityScalar = 1.0f;
+        std::string opacityTexPath;
+        for (const auto& in : outputNode->Inputs) {
+            if (in.Name == "BaseColor") {
+                DecalPinEval eval;
+                if (!evalSurfacePin(in, eval)) return false;
+                if (eval.TextureUnpackedNormal) {
+                    return FailDecalEligibility(outEligibility, error, "DECAL_MAT_PROCEDURAL_NODE",
+                        "UnpackNormal cannot feed BaseColor on decals", outputNode->ID, "BaseColor");
+                }
+                desc.BaseColor = glm::vec4(glm::vec3(eval.Value), 1.0f);
+                desc.AlbedoTexturePath = eval.TexturePath;
+            } else if (in.Name == "Opacity") {
+                DecalPinEval eval;
+                if (!evalSurfacePin(in, eval)) return false;
+                if (eval.TextureUnpackedNormal) {
+                    return FailDecalEligibility(outEligibility, error, "DECAL_MAT_PROCEDURAL_NODE",
+                        "UnpackNormal cannot feed Opacity on decals", outputNode->ID, "Opacity");
+                }
+                opacityScalar = std::clamp(eval.Value.x, 0.0f, 1.0f);
+                opacityTexPath = eval.TexturePath;
+            } else if (in.Name == "Metallic") {
+                DecalPinEval eval;
+                if (!evalSurfacePin(in, eval)) return false;
+                if (eval.TextureUnpackedNormal) {
+                    return FailDecalEligibility(outEligibility, error, "DECAL_MAT_PROCEDURAL_NODE",
+                        "UnpackNormal cannot feed Metallic on decals", outputNode->ID, "Metallic");
+                }
+                desc.Metallic = std::clamp(eval.Value.x, 0.0f, 1.0f);
+                desc.MetallicTexturePath = eval.TexturePath;
+            } else if (in.Name == "Roughness") {
+                DecalPinEval eval;
+                if (!evalSurfacePin(in, eval)) return false;
+                if (eval.TextureUnpackedNormal) {
+                    return FailDecalEligibility(outEligibility, error, "DECAL_MAT_PROCEDURAL_NODE",
+                        "UnpackNormal cannot feed Roughness on decals", outputNode->ID, "Roughness");
+                }
+                desc.Roughness = std::clamp(eval.Value.x, 0.04f, 1.0f);
+                desc.RoughnessTexturePath = eval.TexturePath;
+            } else if (in.Name == "AO") {
+                DecalPinEval eval;
+                if (!evalSurfacePin(in, eval)) return false;
+                if (eval.TextureUnpackedNormal) {
+                    return FailDecalEligibility(outEligibility, error, "DECAL_MAT_PROCEDURAL_NODE",
+                        "UnpackNormal cannot feed AO on decals", outputNode->ID, "AO");
+                }
+                desc.AO = std::clamp(eval.Value.x, 0.0f, 1.0f);
+                desc.AOTexturePath = eval.TexturePath;
+            } else if (in.Name == "Emission") {
+                DecalPinEval eval;
+                if (!evalSurfacePin(in, eval)) return false;
+                if (eval.TextureUnpackedNormal) {
+                    return FailDecalEligibility(outEligibility, error, "DECAL_MAT_PROCEDURAL_NODE",
+                        "UnpackNormal cannot feed Emission on decals", outputNode->ID, "Emission");
+                }
+                const glm::vec3 em = glm::max(glm::vec3(eval.Value), glm::vec3(0.0f));
+                desc.EmissiveTexturePath = eval.TexturePath;
+                if (!desc.EmissiveTexturePath.empty()) {
+                    const float maxC = std::max({ em.r, em.g, em.b, 1.0f });
+                    desc.EmissionColor = (maxC > 1.0f) ? (em / maxC) : em;
+                    desc.EmissionIntensity = maxC;
+                } else if (glm::length(em) > 1e-5f) {
+                    const float maxC = std::max({ em.r, em.g, em.b });
+                    desc.EmissionColor = (maxC > 1.0f) ? (em / maxC) : em;
+                    desc.EmissionIntensity = (maxC > 1.0f) ? maxC : 1.0f;
+                } else {
+                    desc.EmissionColor = glm::vec3(0.0f);
+                    desc.EmissionIntensity = 0.0f;
+                }
+            } else if (in.Name == "Normal") {
+                if (!in.Connection.has_value()) {
+                    desc.NormalTexturePath.clear();
+                    desc.NormalStrength = 1.0f;
+                } else {
+                    DecalPinEval eval;
+                    if (!evalEndpoint(evalEndpoint, *in.Connection, eval)) return false;
+                    if (!eval.HasTexture || eval.HasValue) {
+                        return FailDecalEligibility(outEligibility, error, "DECAL_MAT_PROCEDURAL_NODE",
+                            "Normal pin on decals must be UnpackNormal(SampleTexture2D) or SampleTexture2D",
+                            outputNode->ID, "Normal");
+                    }
+                    desc.NormalTexturePath = eval.TexturePath;
+                    desc.NormalStrength = 1.0f;
+                }
+            }
+        }
+
+        if (!opacityTexPath.empty()) {
+            if (desc.AlbedoTexturePath.empty()) {
+                desc.AlbedoTexturePath = opacityTexPath;
+            } else if (desc.AlbedoTexturePath != opacityTexPath) {
+                return FailDecalEligibility(outEligibility, error, "DECAL_MAT_UNSUPPORTED_OPACITY_SOURCE",
+                    "Decal Opacity texture '" + opacityTexPath + "' must match BaseColor Albedo texture '" +
+                    desc.AlbedoTexturePath + "' (GPUBindlessMaterialRecord binds one Albedo RGBA texture)",
+                    outputNode->ID, "Opacity");
+            }
+        }
+        desc.BaseColor.a = opacityScalar;
+
+        outEligibility = {};
+        outEligibility.Eligible = true;
+        outEligibility.Extracted = std::move(desc);
+        return true;
+    }
+
+    bool MaterialGraphHLSL::ValidateDecalMaterialEligibility(std::string_view materialAssetSource,
+                                                             DecalMaterialEligibility& outEligibility,
+                                                             MaterialGraphDiagnostic* error,
+                                                             const MaterialNodeRegistry& definitions,
+                                                             const MaterialHLSLRegistry& lowerings,
+                                                             const std::unordered_map<std::string, MaterialValue>* parameterOverrides) {
+        if (error) *error = {};
+        outEligibility = {};
+        if (materialAssetSource.empty()) {
+            return FailDecalEligibility(outEligibility, error, "DECAL_MAT_INVALID", "Material source is empty");
+        }
+
+        AssetDocument doc;
+        std::string parseErr;
+        if (AssetDSL::ParseSource(materialAssetSource, doc, &parseErr) && doc.Root && doc.Kind == AssetKind::Material) {
+            const std::string matType = ToLowerAsciiStr(TrimAsciiStr(doc.Root->GetString("type", "")));
+            if (matType == "graph") {
+                MaterialGraphDocument graphDoc;
+                MaterialGraphDiagnostic mgErr;
+                if (!MaterialGraph::Parse(materialAssetSource, graphDoc, &mgErr, definitions)) {
+                    return FailDecalEligibility(outEligibility, error, "DECAL_MAT_INVALID",
+                        mgErr.Message.empty() ? "Failed to parse MaterialGraph" : mgErr.Message, mgErr.NodeID, mgErr.Field);
+                }
+                return ValidateDecalMaterialEligibility(graphDoc, outEligibility, error, definitions, lowerings, parameterOverrides);
+            }
+
+            std::vector<std::pair<std::string, std::string>> props;
+            auto collectProps = [&](auto& self, const AssetBlock& blk) -> void {
+                for (const auto& p : blk.Properties) {
+                    props.emplace_back(p.Key, p.RawValue);
+                }
+                for (const auto& child : blk.Children) {
+                    if (child) self(self, *child);
+                }
+            };
+            collectProps(collectProps, *doc.Root);
+            return ValidateFlatMaterialForDecal(props, outEligibility, error);
+        }
+
+        // Legacy MaterialAsset: / MaterialComponent: YAML flat material
+        std::istringstream iss{ std::string(materialAssetSource) };
+        std::string line;
+        bool sawHeader = false;
+        std::vector<std::pair<std::string, std::string>> props;
+        while (std::getline(iss, line)) {
+            const std::string trimmed = TrimAsciiStr(line);
+            if (trimmed.empty() || trimmed.front() == '#') continue;
+            if (trimmed == "MaterialAsset:" || trimmed == "MaterialComponent:" || trimmed == "RHIMaterial:") {
+                sawHeader = true;
+                continue;
+            }
+            if (!sawHeader) continue;
+            const size_t colon = trimmed.find(':');
+            if (colon == std::string::npos) continue;
+            props.emplace_back(TrimAsciiStr(trimmed.substr(0, colon)), TrimAsciiStr(trimmed.substr(colon + 1)));
+        }
+        if (!sawHeader) {
+            return FailDecalEligibility(outEligibility, error, "DECAL_MAT_INVALID",
+                "Unrecognized or invalid flat Material asset format");
+        }
+        return ValidateFlatMaterialForDecal(props, outEligibility, error);
     }
 }

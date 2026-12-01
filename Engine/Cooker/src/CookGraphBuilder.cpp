@@ -271,6 +271,16 @@ namespace Kite {
         }
 
         struct GraphBuildState {
+            struct DecalMaterialUsage {
+                std::string SourcePath;
+                std::string FieldOrNode;
+                std::string NormTargetKey;
+            };
+            struct CachedMaterialDecalCheck {
+                bool ParsedValid = false;
+                DecalMaterialEligibility Eligibility;
+            };
+
             const CookSnapshot& Snapshot;
             const CookGraphBuildOptions& Options;
             CookGraph& Graph;
@@ -280,6 +290,8 @@ namespace Kite {
             std::unordered_set<std::string> EditorOnlySeenKeys;
             std::unordered_set<std::string> ReferencedScripts;
             std::deque<std::string> Queue;
+            std::vector<DecalMaterialUsage> DecalMaterialUsages;
+            std::unordered_map<std::string, CachedMaterialDecalCheck> MaterialDecalChecks;
 
             void AddDiagnostic(CookGraphDiagnosticSeverity sev,
                                std::string code,
@@ -566,6 +578,29 @@ namespace Kite {
                             EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + ".CubemapPath", v, CookTargetKind::Texture, req, TextureUsageTag::HDR);
                         }
                     }
+                } else if (sectionName == "DecalVolumeComponent") {
+                    bool decalEditorOnly = false;
+                    std::string matPath;
+                    for (const auto& l : lines) {
+                        std::string k, v;
+                        if (!getKV(l, k, v)) continue;
+                        if (k == "EditorOnly") {
+                            const std::string lower = ToLowerAscii(v);
+                            decalEditorOnly = (lower == "true" || lower == "1");
+                        } else if (k == "MaterialPath" && !v.empty()) {
+                            matPath = v;
+                        }
+                    }
+                    if (!matPath.empty()) {
+                        const AssetEdgeRequirement decalReq = (isEditorOnly || decalEditorOnly)
+                            ? AssetEdgeRequirement::EditorOnly : AssetEdgeRequirement::RequiredRuntime;
+                        const std::string normKey = EmitReferenceEdge(
+                            sourceUUID, sourcePath, sourceDirRel, nodePrefix + ".MaterialPath", matPath,
+                            CookTargetKind::Material, decalReq);
+                        if (decalReq == AssetEdgeRequirement::RequiredRuntime && !normKey.empty()) {
+                            DecalMaterialUsages.push_back({ sourcePath, nodePrefix + ".MaterialPath", normKey });
+                        }
+                    }
                 } else if (sectionName == "AudioSourceComponent") {
                     for (const auto& l : lines) {
                         std::string k, v;
@@ -685,6 +720,20 @@ namespace Kite {
                     EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + ".HDRPath", strProp("HDRPath"), CookTargetKind::Texture, req, TextureUsageTag::HDR);
                 } else if (compName == "ReflectionProbeComponent") {
                     EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + ".CubemapPath", strProp("CubemapPath"), CookTargetKind::Texture, req, TextureUsageTag::HDR);
+                } else if (compName == "DecalVolumeComponent") {
+                    const std::string edLower = ToLowerAscii(strProp("EditorOnly"));
+                    const bool decalEditorOnly = (edLower == "true" || edLower == "1");
+                    const std::string matPath = strProp("MaterialPath");
+                    if (!matPath.empty()) {
+                        const AssetEdgeRequirement decalReq = (isEditorOnly || decalEditorOnly)
+                            ? AssetEdgeRequirement::EditorOnly : AssetEdgeRequirement::RequiredRuntime;
+                        const std::string normKey = EmitReferenceEdge(
+                            sourceUUID, sourcePath, sourceDirRel, nodePrefix + ".MaterialPath", matPath,
+                            CookTargetKind::Material, decalReq);
+                        if (decalReq == AssetEdgeRequirement::RequiredRuntime && !normKey.empty()) {
+                            DecalMaterialUsages.push_back({ sourcePath, nodePrefix + ".MaterialPath", normKey });
+                        }
+                    }
                 } else if (compName == "AudioSourceComponent") {
                     EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + ".AssetPath", strProp("AssetPath"), CookTargetKind::Audio, req);
                 } else if (compName == "SkeletalMeshComponent") {
@@ -1276,7 +1325,16 @@ namespace Kite {
                                           tex.Path, CookTargetKind::Texture, req,
                                           UsageFromMaterialColorSpace(tex.ColorSpace));
                     }
+                    CachedMaterialDecalCheck& check = MaterialDecalChecks[file.NormalizedPath];
+                    check.ParsedValid = true;
+                    MaterialGraphHLSL::ValidateDecalMaterialEligibility(graphDoc, check.Eligibility);
                     return;
+                }
+
+                {
+                    CachedMaterialDecalCheck& check = MaterialDecalChecks[file.NormalizedPath];
+                    check.ParsedValid = true;
+                    MaterialGraphHLSL::ValidateDecalMaterialEligibility(text, check.Eligibility);
                 }
 
                 auto scanMatBlock = [&](auto& self, const AssetBlock& blk) -> void {
@@ -1538,6 +1596,32 @@ namespace Kite {
                             std::string(UsageTagToString(conflictingDirect->Usage)) + " in '" + conflictingDirect->SourcePath +
                             "'); wrap distinct usages in separate TextureDescriptor .kiteasset files",
                             conflictingDirect->ProvenanceChain);
+                    }
+                }
+            }
+
+            void ValidateDecalMaterialUsages() {
+                std::unordered_set<std::string> seen;
+                for (const auto& usage : DecalMaterialUsages) {
+                    const std::string dedupKey = usage.SourcePath + "|" + usage.FieldOrNode + "|" + usage.NormTargetKey;
+                    if (!seen.insert(dedupKey).second) continue;
+
+                    const auto* f = FindSnapshotFile(usage.NormTargetKey);
+                    if (!f) continue; // Missing target already reported by LINT_MISSING_REQUIRED
+
+                    const auto it = MaterialDecalChecks.find(usage.NormTargetKey);
+                    if (it == MaterialDecalChecks.end() || !it->second.ParsedValid) {
+                        continue; // Non-material or broken material already reported by LINT_INVALID_MATERIAL*
+                    }
+                    if (!it->second.Eligibility.Eligible) {
+                        AddDiagnostic(CookGraphDiagnosticSeverity::Error,
+                                      "LINT_INELIGIBLE_DECAL_MATERIAL",
+                                      usage.SourcePath,
+                                      usage.FieldOrNode,
+                                      f->RelativePath,
+                                      "Decal references ineligible material '" + f->RelativePath + "' [" +
+                                          it->second.Eligibility.DiagnosticCode + "]: " + it->second.Eligibility.Reason,
+                                      GetProvenance(ToLowerAscii(usage.SourcePath)));
                     }
                 }
             }
@@ -1845,6 +1929,7 @@ namespace Kite {
         }
 
         state.DetectTextureUsageConflicts();
+        state.ValidateDecalMaterialUsages();
 
         for (const auto& normKey : state.RuntimeVisitedKeys) {
             if (const auto* f = state.FindSnapshotFile(normKey)) {

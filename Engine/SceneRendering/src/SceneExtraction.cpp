@@ -1,10 +1,12 @@
 #include <Kite/SceneExtraction.hpp>
 #include <Kite/SceneVFXSystem.hpp>
 #include <Kite/GLSkeletalMeshAdapter.hpp>
+#include <Kite/LocalShadowMap.hpp>
 #include <Kite/SceneRenderSettings.hpp>
 #include <Kite/RuntimeRenderTargetRegistry.hpp>
 #include <Kite/Scene.hpp>
 #include <Kite/Components.hpp>
+#include <Kite/DecalComponents.hpp>
 #include <Kite/LightingComponents.hpp>
 #include <Kite/CameraComponents.hpp>
 #include <Kite/AnimationComponents.hpp>
@@ -1054,6 +1056,8 @@ namespace Kite {
         };
 
         // 1. Camera extraction
+        bool hasFrustumCullMatrix = false;
+        glm::mat4 cameraFrustumVPZO(1.0f);
         if (options.CameraOverride) {
             world.Camera.Position = options.CameraOverride->GetPosition();
             world.Camera.ViewMatrix = options.CameraOverride->GetViewMatrix();
@@ -1063,6 +1067,8 @@ namespace Kite {
             world.Camera.FarClip = options.CameraOverride->GetFarClip();
             world.Camera.FOV = options.CameraOverride->GetFOV();
             world.Camera.AspectRatio = options.CameraOverride->GetAspectRatio();
+            cameraFrustumVPZO = options.CameraOverride->GetViewProjectionMatrixZO();
+            hasFrustumCullMatrix = true;
         } else {
             // Find highest-priority active scene camera (tie-break Primary, then lowest UUID)
             auto cameraView = registry.view<TransformComponent, CameraComponent>();
@@ -1107,6 +1113,8 @@ namespace Kite {
                 world.Camera.FarClip = extractedCam.GetFarClip();
                 world.Camera.FOV = extractedCam.GetFOV();
                 world.Camera.AspectRatio = extractedCam.GetAspectRatio();
+                cameraFrustumVPZO = extractedCam.GetViewProjectionMatrixZO();
+                hasFrustumCullMatrix = true;
             }
         }
 
@@ -1207,6 +1215,7 @@ namespace Kite {
             rprobe.CaptureNearPlane = probe.CaptureNearPlane;
             rprobe.CaptureFarPlane = probe.CaptureFarPlane;
             rprobe.CaptureMode = probe.CaptureMode;
+            rprobe.StorageMode = probe.StorageMode;
             rprobe.BlendDistance = probe.BlendDistance;
             world.ReflectionProbes.push_back(rprobe);
         }
@@ -1265,6 +1274,72 @@ namespace Kite {
             rpr.CaptureMode = pr.CaptureMode;
             world.PlanarReflectors.push_back(rpr);
         }
+
+        // 4.1c. Decal Volumes extraction (M24-A2.2)
+        for (auto entity : registry.view<TransformComponent, DecalVolumeComponent>()) {
+            if (!IsEntityVisible(registry, entity, isGameplayView)) continue;
+            if (!PassesCullingMask(registry, entity, options.CullingMask)) continue;
+            DecalVolumeComponent decal = registry.get<DecalVolumeComponent>(entity);
+            if (!decal.Enabled) continue;
+            if (isGameplayView && decal.EditorOnly) continue;
+            SanitizeDecalVolumeComponent(decal);
+
+            const glm::mat4 entityWorld = resolvePresentationEntityWorld(entity);
+            const glm::mat4 scaledWorld = entityWorld * glm::scale(glm::mat4(1.0f), decal.BoxExtents);
+            if (std::abs(glm::determinant(scaledWorld)) <= 1e-8f) continue;
+
+            if (hasFrustumCullMatrix &&
+                !FrustumIntersectsBounds(cameraFrustumVPZO, scaledWorld, glm::vec3(-0.5f), glm::vec3(0.5f))) {
+                continue;
+            }
+
+            RenderDecalVolume rdecal;
+            rdecal.EntityID = static_cast<uint32_t>(entity);
+            if (registry.all_of<IDComponent>(entity)) {
+                rdecal.StableUUID = registry.get<IDComponent>(entity).ID;
+                world.EntityToStableUUID[rdecal.EntityID] = rdecal.StableUUID;
+            }
+            rdecal.WorldTransform = scaledWorld;
+            rdecal.WorldToLocal = glm::inverse(scaledWorld);
+            rdecal.BoundsCenter = glm::vec3(scaledWorld[3]);
+            const glm::vec3 halfX = glm::vec3(scaledWorld[0]) * 0.5f;
+            const glm::vec3 halfY = glm::vec3(scaledWorld[1]) * 0.5f;
+            const glm::vec3 halfZ = glm::vec3(scaledWorld[2]) * 0.5f;
+            rdecal.BoundsRadius = glm::length(glm::abs(halfX) + glm::abs(halfY) + glm::abs(halfZ));
+            rdecal.MaterialPath = decal.MaterialPath;
+            rdecal.MaterialHandle = decal.MaterialHandle;
+            rdecal.Priority = decal.Priority;
+            rdecal.SortOrder = decal.SortOrder;
+            rdecal.LayerMask = decal.LayerMask;
+            rdecal.ChannelMask = decal.ChannelMask;
+            rdecal.NormalBlendMode = decal.NormalBlendMode;
+            rdecal.FadeDistance = decal.FadeDistance;
+            rdecal.FadeRange = decal.FadeRange;
+            rdecal.AngleFadeStart = decal.AngleFadeStart;
+            rdecal.AngleFadeEnd = decal.AngleFadeEnd;
+            rdecal.TintColor = decal.TintColor;
+            rdecal.Opacity = decal.Opacity;
+            rdecal.RoughnessOverride = decal.RoughnessOverride;
+            rdecal.MetallicOverride = decal.MetallicOverride;
+            rdecal.NormalStrength = decal.NormalStrength;
+            rdecal.UVScale = decal.UVScale;
+            rdecal.UVOffset = decal.UVOffset;
+            rdecal.AffectStaticMeshes = decal.AffectStaticMeshes;
+            rdecal.AffectSkeletalMeshes = decal.AffectSkeletalMeshes;
+            rdecal.EditorOnly = decal.EditorOnly;
+            rdecal.Selected = options.SelectedEntities &&
+                              (options.SelectedEntities->find(rdecal.EntityID) != options.SelectedEntities->end());
+            rdecal.DistanceToCamera = hasFrustumCullMatrix
+                ? glm::distance(world.Camera.Position, rdecal.BoundsCenter)
+                : glm::length(rdecal.BoundsCenter);
+            world.Decals.push_back(std::move(rdecal));
+        }
+        std::sort(world.Decals.begin(), world.Decals.end(), [](const RenderDecalVolume& a, const RenderDecalVolume& b) {
+            if (a.Priority != b.Priority) return a.Priority < b.Priority;
+            if (a.SortOrder != b.SortOrder) return a.SortOrder < b.SortOrder;
+            if (a.StableUUID != b.StableUUID) return a.StableUUID < b.StableUUID;
+            return a.EntityID < b.EntityID;
+        });
 
         // 4.2. Rect Lights extraction
         auto rectLightView = registry.view<TransformComponent, RectLightComponent>();
@@ -1431,6 +1506,7 @@ namespace Kite {
                 }
             }
 
+            rmi.DecalReceiverMask = mc.ReceiveDecals ? mc.DecalReceiverMask : 0u;
             world.Meshes.push_back(std::move(rmi));
         }
 
@@ -1473,6 +1549,7 @@ namespace Kite {
             skin.SourceSkinnedMesh = mesh.Mesh;
             skin.Color = mesh.Color1;
             skin.CastsShadows = mesh.CastShadows;
+            skin.DecalReceiverMask = mesh.ReceiveDecals ? mesh.DecalReceiverMask : 0u;
             skin.Selected = options.SelectedEntities && (options.SelectedEntities->find(skin.EntityID) != options.SelectedEntities->end());
             skin.Visible = mesh.Visible;
 
