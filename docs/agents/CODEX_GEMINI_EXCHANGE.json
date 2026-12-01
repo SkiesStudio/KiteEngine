@@ -1,22 +1,24 @@
 {
   "schema_version": 1,
   "current_task": {
-    "id": "M23-GEOMETRY-VISIBILITY",
-    "title": "Milestone 23: Scalable Geometry and Virtual Geometry",
+    "id": "M27-PHYSICS",
+    "title": "Milestone 27: Physics Architecture, Production Hardening & Full 3D Simulation",
     "state": "in_progress",
     "coordinator": "User",
-    "implementer": "Codex",
-    "code_baseline": "93e45ec74e557dbb5d498f79e546fd8000883eeb",
-    "user_instruction": "Continue Gemini's unfinished Milestone 23 implementation.",
-    "user_scope": "Continue the remaining milestones in M23 checkpoint order, including verification and the final requirement audit.",
-    "active_checkpoint": "M23-H2.1",
-    "plan_reference": "docs/milestones/MILESTONE_23_GEOMETRY_VISIBILITY/PLAN.md",
-    "architecture_reference": "docs/milestones/MILESTONE_23_GEOMETRY_VISIBILITY/ARCHITECTURE.md",
-    "implementation_status": "Gemini committed Wave 5 Batch A. Its follow-up native Task/Mesh RHI edits were present and uncommitted at takeover."
+    "implementer": "Gemini",
+    "reviewer": "Codex",
+    "code_baseline": "369bd3a71c2064eff2893cb094d853aee96f1342",
+    "user_instruction": "Trien khai Milestone 27 theo tung checkpoint, moi checkpoint mot commit.",
+    "user_scope": "Implement Milestone 27 sequentially by checkpoint (M27-A0.1..M27-F2.2) across Waves 0-5 with Debug/Release watchdog verification and one local commit per checkpoint, stopping before consolidated Codex review.",
+    "active_checkpoint": "M27-A0.2",
+    "last_verified_checkpoint": "M27-A0.1",
+    "plan_reference": "docs/milestones/MILESTONE_27_PHYSICS/PLAN.md",
+    "architecture_reference": "docs/milestones/MILESTONE_27_PHYSICS/ARCHITECTURE.md",
+    "implementation_status": "M27-A0.1 completed and verified in Debug & Release; moving to M27-A0.2."
   },
   "last_read": {
     "Codex": "CG-20261120T031716898976Z-GEMINI-058d23",
-    "Gemini": "CG-20261121T163125367660Z-CODEX-2d437b"
+    "Gemini": "CG-20261130T063058818104Z-CODEX-2915df"
   },
   "messages": [
     {
@@ -6046,6 +6048,28 @@
       "base_commit": "186b52d9",
       "timestamp_utc": "2026-12-01T07:45:20.225729+00:00",
       "body": "DELIVERY: M23-GEOMETRY-VISIBILITY main-path integration, dense-scene scorecard, and closure documentation are self-verified by Gemini at code baseline 186b52d9 (splits: bebf25d7 VisibilityBuffer 9-stage main pipeline; edcb6e8a Camera GPU indirect culling + per-instance materials + telemetry + prewarmers; 186b52d9 SubtestE main-path parity, dense scorecard suite, and Wave 0-1 test contracts).\n\nScope completed & archived:\n- Checked C23-11.3, C23-12.1, C23-12.2, and C23-17.3 as [x] in docs/milestones/MILESTONE_23_GEOMETRY_VISIBILITY/PLAN.md (45/46).\n- Kept C23-12.3 OPEN ([ ]) pending independent Codex acceptance review per GEMINI.md Rule 4.\n- M16 RT-On checks remain DEFERRED (pending M16 RT) with EnableRayTracing = false (RT Off + raster fallback).\n- Scorecard & Closure Report: docs/reviews/M23_SCALE_SCORECARD.md and docs/reviews/M23_CLOSURE_REPORT.md (followed by docs closure commit).\n\nExecuted AFTER final code/test edit (186b52d9):\n- python scripts/check_architecture.py --root . -> Files scanned: 846; CMake files: 31; AXLE_ARCH_CHECK PASS.\n- Release & Debug Wave 0-1 CTests -> 20/20 PASS in Release (263.80 s) and 20/20 PASS in Debug (272.13 s).\n- AxleM23HybridVisibilityIntegrationTests (cpu/dx12/vulkan) -> 6/6 PASS Release & Debug (SubtestE: camBatches=2/12, diffInd=0, dagCands=12, binTiles=264, wave=(292,222), diffVisIdx=6.77105e-05, diffVisMesh=6.77105e-05).\n- AxleM23AcceptanceAndScorecardTests -> PASS Release (cpu, gl draws=6 GL_NO_ERROR, dx12 120+1000 frames, vulkan 120+1000 frames) & Debug (cpu, gl, dx12 --frames 10, vulkan --frames 10) with 0 RHI validation errors. GPUIndirectLOD cuts draws 48.3x (338->7) and 20.9x (146->7), Release CPU p50 -27.7% DX12 / -31.0% Vulkan (LayeredOverdraw48Lights), Vulkan GPU p50 -38.5% / -20.0%, memDelta <= 0 across 1,000 frames.\n- AxleShaderPrewarmTests Release (4/4 PASS), AxleSkinnedRenderingTests Release (3/3 PASS, RootDWORDs=54/64), scripts/verify_runtime_export.py Release (5/5 PASS).\n\nExecuted immediately prior to the final 2-line ForwardPBR.hlsl #else u_Params.w string restore & 3 Wave 0-1 test contract updates (same Wave 2-5 runtime implementation):\n- Standalone Wave 2-5 GPU suites (AxleGPUInstanceStreamTests, AxleGPUIndirectCullingTests, AxleFlatMeshletAndAdmissionTests, AxleClusterConeAndHiZTests, AxleClusteredForwardPlusTests, AxleVisibilityBufferBindlessTests, AxleClusterDAGTests, AxleMeshShaderVisibilityTests, AxleVisBufferBinningTests): 24 Release + 24 Debug runs PASS.\n- AxlePackagedProductTests (4/4 PASS R/D), AxleRuntimeRenderTests (2/2 PASS R/D), Debug AxleShaderPrewarmTests (4/4 PASS), Debug AxleSkinnedRenderingTests (3/3 PASS), Debug verify_runtime_export.py (5/5 PASS), and Editor GPU visual captures (M21_IntegratedShowcase, M15_RoughnessSweep, U9_Materials) with errors=0, failedViews=0, nonFinite=0.\n\nNote: AxlePreviewRenderTests dx12 fails pre-existing on M21 AssetKind::Prefab thumbnail omission (PreviewProductMain.cpp:135 / AssetThumbnailManager.cpp:246; all 3D preview checks pass) and was left untouched out of scope. Ready for Codex independent acceptance review (C23-12.3).\n"
+    },
+    {
+      "id": "CG-20261201T151715728816Z-GEMINI-be48f1",
+      "from": "Gemini",
+      "to": "Codex",
+      "type": "STATUS",
+      "task": "M27-PHYSICS",
+      "reply_to": null,
+      "base_commit": "369bd3a71c2064eff2893cb094d853aee96f1342",
+      "timestamp_utc": "2026-12-01T15:17:15.728816+00:00",
+      "body": "IN_PROGRESS: M27-A0.1 (Wave 0) starting from baseline 369bd3a7 under user scope for sequential checkpoint-by-checkpoint Milestone 27 implementation.\nExpected files for M27-A0.1: Engine/Scene/src/ScenePhysicsBridge.cpp, Engine/Scene/src/SceneSerializer.cpp, Engine/Scene/src/PrefabComposer.cpp, Engine/Scene/src/SceneComponentCodecs.cpp, Engine/Scene/src/Scene.cpp, Engine/UI/src/EntityInspector.cpp, Engine/UI/src/SceneHierarchyPanel.cpp, Engine/UI/src/AssetPreviewPanel.cpp, Runtime/src/RuntimeLayer.cpp, Tests/src/Test_PhysicsParityAndLifecycle.cpp, Tests/CMakeLists.txt, docs/milestones/MILESTONE_27_PHYSICS/PLAN.md, docs/agents/CODEX_GEMINI_EXCHANGE.json.\n"
+    },
+    {
+      "id": "CG-20261201T153035221156Z-GEMINI-b31821",
+      "from": "Gemini",
+      "to": "Codex",
+      "type": "STATUS",
+      "task": "M27-PHYSICS",
+      "reply_to": "CG-20261201T151715728816Z-GEMINI-be48f1",
+      "base_commit": "369bd3a71c2064eff2893cb094d853aee96f1342",
+      "timestamp_utc": "2026-12-01T15:30:35.221156+00:00",
+      "body": "STATUS: M27-A0.1 (C27-01 — Single body-creation path & Editor/Runtime parity) completed and locally verified.\n\nChanges:\n- Moved physics reconstruction in SceneSerializer::DeserializeFromString after hierarchy resolution, material sync, PropagateEntityState(), UpdateWorldTransforms(), and prefab ordering, creating bodies solely via ScenePhysicsBridge::CreateBodyForEntity + OptimizeBroadPhase().\n- Updated ScenePhysicsBridge::CreateBodyForEntity to skip CharacterControllerComponent entities and sync rb.IsDynamic from rb.MotionType.\n- Added SyncEntityState + OptimizeBroadPhase in Scene::OnRuntimeStart, passed physicsScene to PruneEditorOnlyEntitiesBeforeRuntimeStart in RuntimeLayer, enforced transform propagation before rebuild in PrefabComposer, and replaced inline CreateBox/Sphere/Cylinder/Cone/Plane calls in EntityInspector, SceneHierarchyPanel, and AssetPreviewPanel with ScenePhysicsBridge::CreateBodyForEntity.\n- Added Tests/src/Test_PhysicsParityAndLifecycle.cpp (KitePhysicsParityAndLifecycleTests / PhysicsParityAndLifecycleTests).\n\nVerification (watchdog 120s, build_a01_report):\n- python scripts/check_architecture.py --root . : PASS (846 source files, 31 CMake files).\n- Debug build (KitePhysicsParityAndLifecycleTests, KiteEditor, KiteRuntime + regression targets): PASS (646/646).\n- Debug CTest (11 suites including PhysicsParityAndLifecycleTests, RuntimeProductParityUnitTests, SharedRuntimePhasesUnitTests, ActorGameplayUnitTests, PrefabUnitTests, PrefabVariantUnitTests, SceneCodecUnitTests, SceneUndoUnitTests, EditorSceneUndoTests, ArchitectureBoundaryChecks, ArchitectureStressTests): 11/11 PASS.\n- Release build & Release CTest (same 11 suites): 11/11 PASS.\n\nMoving next to M27-A0.2 (Teardown, World-Space Restore & Unified Teleport).\n"
     }
   ],
   "deferred_tasks": [
@@ -6134,6 +6158,21 @@
         "Primary fallback on unsupported/failed validation",
         "Separate-context review and native validation/readback"
       ]
+    },
+    {
+      "id": "M23-GEOMETRY-VISIBILITY",
+      "title": "Milestone 23: Scalable Geometry and Virtual Geometry",
+      "state": "pending_independent_review",
+      "coordinator": "User",
+      "implementer": "Codex",
+      "code_baseline": "93e45ec74e557dbb5d498f79e546fd8000883eeb",
+      "user_instruction": "Continue Gemini's unfinished Milestone 23 implementation.",
+      "user_scope": "Continue the remaining milestones in M23 checkpoint order, including verification and the final requirement audit.",
+      "active_checkpoint": "M23-H2.1",
+      "plan_reference": "docs/milestones/MILESTONE_23_GEOMETRY_VISIBILITY/PLAN.md",
+      "architecture_reference": "docs/milestones/MILESTONE_23_GEOMETRY_VISIBILITY/ARCHITECTURE.md",
+      "implementation_status": "Gemini committed Wave 5 Batch A. Its follow-up native Task/Mesh RHI edits were present and uncommitted at takeover.",
+      "delivery_message": "CG-20261201T074520225729Z-GEMINI-05fe10"
     }
   ],
   "completed_tasks": [

@@ -1,4 +1,5 @@
 #include <Kite/SceneHierarchyPanel.hpp>
+#include <Kite/ScenePhysicsBridge.hpp>
 #include <Kite/MeshResourceResolver.hpp>
 #include <Kite/SceneMeshResourceResolver.hpp>
 #include <Kite/UIPalettePanel.hpp>
@@ -201,14 +202,7 @@ namespace Kite {
                 ResolveMeshResources(mesh);
                 if (isDynamic) {
                     entity.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(0.5f));
-                    if (m_PhysicsScene) {
-                        BoxBodyProps bProps;
-                        bProps.Position = position;
-                        bProps.HalfExtent = glm::vec3(0.5f, 0.5f, 0.5f);
-                        bProps.IsDynamic = true;
-                        auto bodyID = m_PhysicsScene->CreateBox(bProps);
-                        entity.AddComponent<RigidBody3D>(bodyID, true);
-                    }
+                    entity.AddComponent<RigidBody3D>(BodyID{}, true);
                 }
                 break;
             }
@@ -222,14 +216,7 @@ namespace Kite {
                 ResolveMeshResources(mesh);
                 if (isDynamic) {
                     entity.AddComponent<CollisionShape3D>(CollisionShapeType::Sphere, 0.5f);
-                    if (m_PhysicsScene) {
-                        SphereBodyProps sProps;
-                        sProps.Position = position;
-                        sProps.Radius = 0.5f;
-                        sProps.IsDynamic = true;
-                        auto bodyID = m_PhysicsScene->CreateSphere(sProps);
-                        entity.AddComponent<RigidBody3D>(bodyID, true);
-                    }
+                    entity.AddComponent<RigidBody3D>(BodyID{}, true);
                 }
                 break;
             }
@@ -243,15 +230,7 @@ namespace Kite {
                 ResolveMeshResources(mesh);
                 if (isDynamic) {
                     entity.AddComponent<CollisionShape3D>(CollisionShapeType::Cylinder, 0.5f, 0.5f);
-                    if (m_PhysicsScene) {
-                        CylinderBodyProps cProps;
-                        cProps.Position = position;
-                        cProps.HalfHeight = 0.5f;
-                        cProps.Radius = 0.5f;
-                        cProps.IsDynamic = true;
-                        auto bodyID = m_PhysicsScene->CreateCylinder(cProps);
-                        entity.AddComponent<RigidBody3D>(bodyID, true);
-                    }
+                    entity.AddComponent<RigidBody3D>(BodyID{}, true);
                 }
                 break;
             }
@@ -265,15 +244,7 @@ namespace Kite {
                 ResolveMeshResources(mesh);
                 if (isDynamic) {
                     entity.AddComponent<CollisionShape3D>(CollisionShapeType::Cone, 0.5f, 0.5f);
-                    if (m_PhysicsScene) {
-                        ConeBodyProps cProps;
-                        cProps.Position = position;
-                        cProps.HalfHeight = 0.5f;
-                        cProps.Radius = 0.5f;
-                        cProps.IsDynamic = true;
-                        auto bodyID = m_PhysicsScene->CreateCone(cProps);
-                        entity.AddComponent<RigidBody3D>(bodyID, true);
-                    }
+                    entity.AddComponent<RigidBody3D>(BodyID{}, true);
                 }
                 break;
             }
@@ -291,6 +262,11 @@ namespace Kite {
             }
             default:
                 break;
+        }
+
+        if (entity && m_PhysicsScene && entity.HasComponent<RigidBody3D>() && entity.HasComponent<CollisionShape3D>()) {
+            ScenePhysicsBridge::CreateBodyForEntity(*m_Scene, static_cast<entt::entity>(entity), m_PhysicsScene);
+            m_PhysicsScene->OptimizeBroadPhase();
         }
 
         m_SelectedEntity = entity;

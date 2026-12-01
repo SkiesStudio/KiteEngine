@@ -32,6 +32,7 @@
 #include <Kite/Entity.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/SceneHierarchyPanel.hpp>
+#include <Kite/ScenePhysicsBridge.hpp>
 #include <Kite/SceneExtraction.hpp>
 #include <Kite/SceneRenderBridge.hpp>
 #include <Kite/PrimitiveMesh.hpp>
@@ -446,16 +447,11 @@ namespace Kite {
             rootEntity.AddComponent<TransformComponent>(spawnPos, glm::vec3(1.0f));
             auto& rootHierarchy = rootEntity.AddComponent<HierarchyComponent>();
 
-            if (m_PhysicsScene) {
-                BoxBodyProps bProps;
-                bProps.Position = spawnPos;
-                bProps.HalfExtent = m_CurrentPackage.HalfExtent;
-                bProps.IsDynamic = true;
-                bProps.Friction = 0.70f;
-                bProps.Restitution = 0.15f;
-                auto bodyId = m_PhysicsScene->CreateBox(bProps);
-                rootEntity.AddComponent<RigidBody3D>(bodyId, true);
-                rootEntity.AddComponent<CollisionShape3D>(CollisionShapeType::Box, m_CurrentPackage.HalfExtent, 0.70f, 0.15f);
+            rootEntity.AddComponent<CollisionShape3D>(CollisionShapeType::Box, m_CurrentPackage.HalfExtent, 0.70f, 0.15f);
+            rootEntity.AddComponent<RigidBody3D>(BodyID{}, true);
+            if (m_PhysicsScene && m_Scene) {
+                ScenePhysicsBridge::CreateBodyForEntity(*m_Scene, static_cast<entt::entity>(rootEntity), m_PhysicsScene);
+                m_PhysicsScene->OptimizeBroadPhase();
             }
 
             for (size_t i = 0; i < m_CurrentPackage.Parts.size(); ++i) {
@@ -494,14 +490,11 @@ namespace Kite {
                 part.LoadedMesh.SourceData.ColorSecondary
             );
 
-            if (m_PhysicsScene) {
-                BoxBodyProps bProps;
-                bProps.Position = spawnPos;
-                bProps.HalfExtent = part.LoadedMesh.SourceData.HalfExtent;
-                bProps.IsDynamic = true;
-                auto bodyId = m_PhysicsScene->CreateBox(bProps);
-                entity.AddComponent<RigidBody3D>(bodyId, true);
-                entity.AddComponent<CollisionShape3D>(CollisionShapeType::Box, part.LoadedMesh.SourceData.HalfExtent, 0.70f, 0.15f);
+            entity.AddComponent<CollisionShape3D>(CollisionShapeType::Box, part.LoadedMesh.SourceData.HalfExtent, 0.70f, 0.15f);
+            entity.AddComponent<RigidBody3D>(BodyID{}, true);
+            if (m_PhysicsScene && m_Scene) {
+                ScenePhysicsBridge::CreateBodyForEntity(*m_Scene, static_cast<entt::entity>(entity), m_PhysicsScene);
+                m_PhysicsScene->OptimizeBroadPhase();
             }
             KITE_INFO("AssetPreviewPanel: Instantiated single mesh '{0}'", tag);
         }

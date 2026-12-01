@@ -181,8 +181,10 @@ namespace Kite {
         if (!registry.valid(entityID)) return;
 
         if (!registry.all_of<RigidBody3D, CollisionShape3D, TransformComponent>(entityID)) return;
+        if (registry.all_of<CharacterControllerComponent>(entityID)) return;
 
         auto& rb = registry.get<RigidBody3D>(entityID);
+        rb.IsDynamic = (rb.MotionType == BodyMotionType::Dynamic);
         if (!rb.RuntimeBodyID.IsInvalid() && physicsScene->IsBodyAlive(rb.RuntimeBodyID)) return;
         const auto& shape = registry.get<CollisionShape3D>(entityID);
         const auto& tc = registry.get<TransformComponent>(entityID);

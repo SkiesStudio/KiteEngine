@@ -1500,6 +1500,9 @@ namespace Kite {
         const bool rebuildPhysics = (componentName == "TransformComponent" ||
                                      componentName == "RigidBody3D" ||
                                      componentName == "CollisionShape3D");
+        sceneData->PropagateEntityState();
+        sceneData->UpdateWorldTransforms();
+
         ApplyPostComponentBindings(
             targetEntity,
             *sceneData,
@@ -1508,9 +1511,6 @@ namespace Kite {
             context,
             composed.ComposedDocument.SourcePath,
             rebuildPhysics);
-
-        sceneData->PropagateEntityState();
-        sceneData->UpdateWorldTransforms();
 
         auto& rootPic = rootEntity.GetComponent<PrefabInstanceComponent>();
         rootPic.PropertyOverrides.erase(
@@ -1570,6 +1570,8 @@ namespace Kite {
             if (reg->Codec->HasComponent(registry, entHandle)) {
                 reg->Codec->RemoveComponent(registry, entHandle);
             }
+            sceneData->PropagateEntityState();
+            sceneData->UpdateWorldTransforms();
             if (physicsScene && runtimeScene && componentName == "CollisionShape3D" && targetEntity.HasComponent<RigidBody3D>()) {
                 ScenePhysicsBridge::CreateBodyForEntity(*runtimeScene, entHandle, physicsScene);
             }
@@ -1594,6 +1596,8 @@ namespace Kite {
                 if (outError) *outError = "Failed restoring component from base prefab";
                 return false;
             }
+            sceneData->PropagateEntityState();
+            sceneData->UpdateWorldTransforms();
             const bool rebuildPhysics = (componentName == "TransformComponent" ||
                                          componentName == "RigidBody3D" ||
                                          componentName == "CollisionShape3D");
@@ -1606,9 +1610,6 @@ namespace Kite {
                 composed.ComposedDocument.SourcePath,
                 rebuildPhysics);
         }
-
-        sceneData->PropagateEntityState();
-        sceneData->UpdateWorldTransforms();
 
         auto& rootPic = rootEntity.GetComponent<PrefabInstanceComponent>();
         rootPic.ComponentOverrides.erase(
@@ -1764,7 +1765,7 @@ namespace Kite {
                 physicsScene,
                 context,
                 composed.ComposedDocument.SourcePath,
-                physicsScene != nullptr);
+                false);
         }
 
         // Rebuild internal prefab hierarchy while keeping any external scene children on members intact.
@@ -1820,6 +1821,15 @@ namespace Kite {
             for (const entt::entity ex : extraSceneChildren) {
                 hc.Children.push_back(ex);
             }
+        }
+        if (physicsScene && runtimeScene) {
+            for (const PrefabNode* node : baseNodes) {
+                Entity ent = nodeToEntity.at(static_cast<u64>(node->NodeUUID));
+                const entt::entity entHandle = static_cast<entt::entity>(ent);
+                ScenePhysicsBridge::TeardownEntityPhysics(*runtimeScene, entHandle, physicsScene);
+                ScenePhysicsBridge::CreateBodyForEntity(*runtimeScene, entHandle, physicsScene);
+            }
+            physicsScene->OptimizeBroadPhase();
         }
         return true;
     }

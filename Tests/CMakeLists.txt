@@ -2257,6 +2257,20 @@ foreach(backend dx12 vulkan gl)
     set_tests_properties(M23Acceptance_${backend} PROPERTIES LABELS "renderer;gpu;m23;${backend}" RUN_SERIAL TRUE TIMEOUT 360)
 endforeach()
 
+add_executable(KitePhysicsParityAndLifecycleTests EXCLUDE_FROM_ALL src/Test_PhysicsParityAndLifecycle.cpp)
+target_link_libraries(KitePhysicsParityAndLifecycleTests PRIVATE
+    Kite::Core Kite::Project Kite::Asset Kite::SceneData Kite::Scene Kite::Physics)
+if(TARGET Kite::UI)
+    target_link_libraries(KitePhysicsParityAndLifecycleTests PRIVATE Kite::UI)
+    target_compile_definitions(KitePhysicsParityAndLifecycleTests PRIVATE KITE_PHYSICS_TEST_HAS_UI=1)
+endif()
+if(MSVC)
+    target_compile_options(KitePhysicsParityAndLifecycleTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND KITE_TEST_TARGETS KitePhysicsParityAndLifecycleTests)
+add_test(NAME PhysicsParityAndLifecycleTests COMMAND $<TARGET_FILE:KitePhysicsParityAndLifecycleTests>)
+set_tests_properties(PhysicsParityAndLifecycleTests PROPERTIES LABELS "physics;scene;cpu;m27" TIMEOUT 60)
+
 list(REMOVE_DUPLICATES KITE_TEST_TARGETS)
 add_custom_target(KiteAllTests DEPENDS ${KITE_TEST_TARGETS} KiteRHIFoundationTests KiteRHIResourceTests KiteRHIResourceViewTests KiteRHIErrorTests KiteRHIIndirectTests KiteRenderServiceTests KiteRuntimeRenderTests KitePreviewRenderTests KiteArchitectureStressTests)
 

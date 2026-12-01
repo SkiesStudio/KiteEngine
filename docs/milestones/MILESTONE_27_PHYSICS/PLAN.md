@@ -89,7 +89,7 @@ Milestone 27 turns KiteEngine's Physics stack into a **deterministic, header-iso
 ## 3. Granular Phase Checklists (`Phase 56.0`–`56.6`)
 
 ### Phase 56.0 — Single-Source Lifecycle & Allocator Hardening (`Wave 0`)
-- [ ] **M27-A0.1 (`C27-01`) — Single Body-Creation Path & Editor/Runtime Parity:**
+- [x] **M27-A0.1 (`C27-01`) — Single Body-Creation Path & Editor/Runtime Parity:** *(Verified Debug + Release builds & 11/11 CTest including `PhysicsParityAndLifecycleTests` + `KITE_ARCH_CHECK PASS`.)*
   - Move body reconstruction in [`SceneSerializer::Deserialize`](../../../Engine/Scene/src/SceneSerializer.cpp) *after* hierarchy resolution, `PropagateEntityState()`, and `UpdateWorldTransforms()`, calling `ScenePhysicsBridge::CreateBodyForEntity` + `OptimizeBroadPhase()` exclusively.
   - Remove inline `CreateBox/Sphere/...` calls in [`EntityInspector.cpp`](../../../Engine/UI/src/EntityInspector.cpp) and [`SceneHierarchyPanel.cpp`](../../../Engine/UI/src/SceneHierarchyPanel.cpp); call `ScenePhysicsBridge::CreateBodyForEntity`.
   - **Acceptance:** Loading a `.kitescene` containing a Trigger, Layer 5 body, Kinematic body, non-unit `GravityFactor`, Disabled entity, and nested Child `RigidBody3D` yields identical `PhysicsScene` Jolt properties across Editor Play (`Scene::Copy -> OnRuntimeStart`) and Standalone Runtime (`SceneSerializer::Deserialize -> OnRuntimeStart`).

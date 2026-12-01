@@ -1366,7 +1366,7 @@ namespace Kite {
             };
             cb.WriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) {
                 const auto& rb = ctx.Registry.get<RigidBody3D>(ctx.Entity);
-                bool isDynamic = rb.IsDynamic;
+                bool isDynamic = (rb.MotionType == BodyMotionType::Dynamic);
                 if (ctx.IncludeRuntimeQueries) {
                     if (const auto* uctx = GetWriteUserCtx(ctx); uctx && uctx->Physics &&
                         !rb.RuntimeBodyID.IsInvalid() && uctx->Physics->IsBodyValid(rb.RuntimeBodyID)) {

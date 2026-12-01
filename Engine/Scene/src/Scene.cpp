@@ -626,7 +626,11 @@ namespace Kite {
         m_RuntimeActive = true;
         m_RuntimePhysicsScene = physicsScene;
         if (physicsScene) {
-            for (auto entity : m_Registry.view<RigidBody3D>()) ScenePhysicsBridge::CreateBodyForEntity(*this, entity, physicsScene);
+            for (auto entity : m_Registry.view<RigidBody3D>()) {
+                ScenePhysicsBridge::CreateBodyForEntity(*this, entity, physicsScene);
+                ScenePhysicsBridge::SyncEntityState(*this, entity, physicsScene);
+            }
+            physicsScene->OptimizeBroadPhase();
         }
         // Auto-possess valid pawns configured on PlayerControllerComponent
         for (auto entityID : m_Registry.view<PlayerControllerComponent>()) {

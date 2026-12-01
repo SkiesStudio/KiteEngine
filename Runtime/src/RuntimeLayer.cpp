@@ -342,7 +342,7 @@ namespace Kite {
             }
         }
         for (Entity e : toDestroy) {
-            if (e && reg.valid(static_cast<entt::entity>(e))) m_Scene->DestroyEntity(e);
+            if (e && reg.valid(static_cast<entt::entity>(e))) m_Scene->DestroyEntity(e, m_PhysicsScene.get());
         }
         m_Scene->UpdateWorldTransforms();
         for (auto ent : reg.view<EntityStateComponent>()) {

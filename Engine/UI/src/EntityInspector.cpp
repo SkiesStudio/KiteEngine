@@ -1,4 +1,5 @@
 #include <Kite/SceneHierarchyPanel.hpp>
+#include <Kite/ScenePhysicsBridge.hpp>
 #include <Kite/AssetPreviewPanel.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/PhysicsComponents.hpp>
@@ -3961,48 +3962,27 @@ namespace Kite {
             "Physics", "RigidBody3D", "Dynamic or static Jolt physics rigid body for collision & forces",
             entity.HasComponent<RigidBody3D>(), true,
             [&]() {
+                if (!m_Scene) return;
+                auto& tc = entity.GetComponent<TransformComponent>();
+                if (!entity.HasComponent<CollisionShape3D>()) {
+                    CollisionShapeType shape = CollisionShapeType::Box;
+                    glm::vec3 halfExtent = glm::max(tc.Scale * 0.5f, glm::vec3(0.01f));
+                    if (entity.HasComponent<MeshInstance3D>()) {
+                        auto& mc = entity.GetComponent<MeshInstance3D>();
+                        if (mc.VAO == m_SphereMesh || mc.AssetPath == "builtin://sphere") shape = CollisionShapeType::Sphere;
+                        else if (mc.VAO == m_CylinderMesh || mc.AssetPath == "builtin://cylinder") shape = CollisionShapeType::Cylinder;
+                        else if (mc.VAO == m_ConeMesh || mc.AssetPath == "builtin://cone") shape = CollisionShapeType::Cone;
+                        else if (mc.VAO == m_PlaneMesh || mc.AssetPath == "builtin://plane") shape = CollisionShapeType::Plane;
+                    }
+                    entity.AddComponent<CollisionShape3D>(shape, halfExtent);
+                }
+
+                const auto& cs = entity.GetComponent<CollisionShape3D>();
+                const bool isDynamic = (cs.ShapeType != CollisionShapeType::Plane);
+                entity.AddComponent<RigidBody3D>(BodyID{}, isDynamic);
                 if (m_PhysicsScene) {
-                    auto& tc = entity.GetComponent<TransformComponent>();
-                    if (!entity.HasComponent<CollisionShape3D>()) {
-                        CollisionShapeType shape = CollisionShapeType::Box;
-                        glm::vec3 halfExtent = glm::max(tc.Scale * 0.5f, glm::vec3(0.01f));
-                        if (entity.HasComponent<MeshInstance3D>()) {
-                            auto& mc = entity.GetComponent<MeshInstance3D>();
-                            if (mc.VAO == m_SphereMesh || mc.AssetPath == "builtin://sphere") shape = CollisionShapeType::Sphere;
-                            else if (mc.VAO == m_CylinderMesh || mc.AssetPath == "builtin://cylinder") shape = CollisionShapeType::Cylinder;
-                            else if (mc.VAO == m_ConeMesh || mc.AssetPath == "builtin://cone") shape = CollisionShapeType::Cone;
-                            else if (mc.VAO == m_PlaneMesh || mc.AssetPath == "builtin://plane") shape = CollisionShapeType::Plane;
-                        }
-                        entity.AddComponent<CollisionShape3D>(shape, halfExtent);
-                    }
-
-                    auto& cs = entity.GetComponent<CollisionShape3D>();
-                    BodyID bodyID;
-                    glm::vec3 spawnPos = tc.Translation + tc.Rotation * cs.Offset;
-                    bool isDynamic = (cs.ShapeType != CollisionShapeType::Plane);
-                    switch (cs.ShapeType) {
-                        case CollisionShapeType::Sphere:
-                            bodyID = m_PhysicsScene->CreateSphere(spawnPos, cs.Radius, isDynamic, cs.Friction, cs.Restitution);
-                            break;
-                        case CollisionShapeType::Cylinder:
-                            bodyID = m_PhysicsScene->CreateCylinder(spawnPos, cs.HalfHeight, cs.Radius, isDynamic, cs.Friction, cs.Restitution);
-                            break;
-                        case CollisionShapeType::Cone:
-                            bodyID = m_PhysicsScene->CreateCone(spawnPos, cs.HalfHeight, cs.Radius, isDynamic, cs.Friction, cs.Restitution);
-                            break;
-                        case CollisionShapeType::Plane:
-                            bodyID = m_PhysicsScene->CreatePlane(spawnPos, glm::vec3(0, 1, 0), cs.HalfExtent.x, cs.Friction, cs.Restitution);
-                            break;
-                        case CollisionShapeType::Box:
-                        default:
-                            bodyID = m_PhysicsScene->CreateBox(spawnPos, cs.HalfExtent, isDynamic, cs.Friction, cs.Restitution);
-                            break;
-                    }
-
-                    if (!bodyID.IsInvalid()) {
-                        m_PhysicsScene->SetBodyPositionAndRotation(bodyID, spawnPos, tc.Rotation);
-                    }
-                    entity.AddComponent<RigidBody3D>(bodyID, isDynamic);
+                    ScenePhysicsBridge::CreateBodyForEntity(*m_Scene, static_cast<entt::entity>(entity), m_PhysicsScene);
+                    m_PhysicsScene->OptimizeBroadPhase();
                 }
             }
         });
