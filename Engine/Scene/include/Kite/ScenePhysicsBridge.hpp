@@ -14,6 +14,15 @@ namespace Kite {
         uint32_t TotalRegisteredBodies = 0;
     };
 
+    struct ContactDispatchKey {
+        u64 LowUUID = 0;
+        u64 HighUUID = 0;
+        u8 Type = 0;
+        u8 IsTrigger = 0;
+
+        bool operator==(const ContactDispatchKey& other) const = default;
+    };
+
     class ScenePhysicsBridge {
     public:
         static void InitializeBodyIndex(SceneData& scene);

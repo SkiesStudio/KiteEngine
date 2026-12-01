@@ -129,7 +129,7 @@ Milestone 27 turns KiteEngine's Physics stack into a **deterministic, header-iso
   - Maintain `OnTriggerStay` delivery for active sensor pairs even when the dynamic body goes to sleep inside the trigger.
   - Reuse member scratch containers in `PhysicsContactCollector::DrainAndReconcile`.
   - **Acceptance:** A dynamic box resting until sleep inside a trigger continues firing `OnTriggerStay` every tick and fires `OnTriggerExit` immediately when destroyed or disabled.
-- [ ] **M27-B3.2 (`C27-07`) — Contact Filtering Hook, Exact Dedup & ABI-Safe Detail:**
+- [x] **M27-B3.2 (`C27-07`) — Contact Filtering Hook, Exact Dedup & ABI-Safe Detail:**
   - Add `ContactValidateCallback` (`ValidateContact`) to `PhysicsScene` / `PhysicsContactCollector`.
   - Replace 64-bit XOR `dedupHash` in `ScenePhysicsBridge::DispatchContactEvents` with exact struct key `ContactDispatchKey`.
   - Expose non-virtual `ScriptableEntity::GetActiveCollisionDetail()` keeping `KITE_SCRIPT_ABI_VERSION == 5` and `sizeof(CollisionInfo)` unchanged.

@@ -644,9 +644,23 @@ namespace Kite {
             u64 ReceiverUUID = 0;
             glm::vec3 Point{ 0.0f };
             glm::vec3 Normal{ 0.0f, 1.0f, 0.0f };
-            float Impulse = 0.0f;
+            float RelativeImpactSpeed = 0.0f;
+            float NormalImpulse = 0.0f;
+            uint32_t SelfSurfaceTag = 0;
+            uint32_t OtherSurfaceTag = 0;
+            uint32_t SelfSubShapeIndex = 0;
+            uint32_t OtherSubShapeIndex = 0;
             bool IsTrigger = false;
             PhysicsContactEventType Type = PhysicsContactEventType::Enter;
+        };
+
+        struct ContactDispatchKeyHash {
+            size_t operator()(const ContactDispatchKey& k) const noexcept {
+                size_t h = std::hash<u64>{}(k.LowUUID);
+                h ^= std::hash<u64>{}(k.HighUUID) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+                h ^= (static_cast<size_t>(k.Type) << 1) | static_cast<size_t>(k.IsTrigger);
+                return h;
+            }
         };
 
         auto resolveEntity = [&](u64 userData, BodyID bodyID) -> Entity {
@@ -659,7 +673,7 @@ namespace Kite {
 
         std::vector<SortedContact> dispatches;
         dispatches.reserve(rawEvents.size() * 2);
-        std::unordered_set<uint64_t> seenPairEvents;
+        std::unordered_set<ContactDispatchKey, ContactDispatchKeyHash> seenPairEvents;
 
         for (const auto& ev : rawEvents) {
             Entity entA = resolveEntity(ev.UserDataA, ev.BodyA);
@@ -670,19 +684,48 @@ namespace Kite {
 
             const u64 low = std::min(uuidA, uuidB);
             const u64 high = std::max(uuidA, uuidB);
-            const uint64_t dedupHash =
-                (low * 11400714819323198485ull) ^ (high * 14029467366897019727ull) ^
-                (static_cast<uint64_t>(ev.Type) << 1) ^ (ev.IsTrigger ? 1ull : 0ull);
-            if (!seenPairEvents.insert(dedupHash).second) continue;
+            const ContactDispatchKey dispatchKey{
+                low,
+                high,
+                static_cast<u8>(ev.Type),
+                static_cast<u8>(ev.IsTrigger ? 1u : 0u)
+            };
+            if (!seenPairEvents.insert(dispatchKey).second) continue;
 
             if (entA) {
                 dispatches.push_back(SortedContact{
-                    low, high, uuidA, uuidB, ev.ContactPoint, ev.ContactNormal, ev.NormalImpulse, ev.IsTrigger, ev.Type
+                    low,
+                    high,
+                    uuidA,
+                    uuidB,
+                    ev.ContactPoint,
+                    ev.ContactNormal,
+                    ev.RelativeImpactSpeed,
+                    ev.NormalImpulse,
+                    ev.SurfaceTagA,
+                    ev.SurfaceTagB,
+                    ev.SubShapeIndexA,
+                    ev.SubShapeIndexB,
+                    ev.IsTrigger,
+                    ev.Type
                 });
             }
             if (entB) {
                 dispatches.push_back(SortedContact{
-                    low, high, uuidB, uuidA, ev.ContactPoint, -ev.ContactNormal, ev.NormalImpulse, ev.IsTrigger, ev.Type
+                    low,
+                    high,
+                    uuidB,
+                    uuidA,
+                    ev.ContactPoint,
+                    -ev.ContactNormal,
+                    ev.RelativeImpactSpeed,
+                    ev.NormalImpulse,
+                    ev.SurfaceTagB,
+                    ev.SurfaceTagA,
+                    ev.SubShapeIndexB,
+                    ev.SubShapeIndexA,
+                    ev.IsTrigger,
+                    ev.Type
                 });
             }
         }
@@ -697,7 +740,7 @@ namespace Kite {
         SceneData::IterationScope iteration(scene);
         auto& registry = scene.GetRegistry();
         const bool isRuntime = scene.IsRuntimeSimulationActive();
-        const auto* runtimeScene = scene.GetRuntimeScene();
+        auto* runtimeScene = scene.GetRuntimeScene();
 
         for (const auto& d : dispatches) {
             Entity selfEntity = scene.GetEntityByUUID(UUID(d.SenderUUID));
@@ -716,12 +759,38 @@ namespace Kite {
                 for (const auto& s : stack.Slots) slotIDs.push_back(s.SlotID);
             }
 
+            CollisionDetail detail;
+            detail.OtherEntity = otherEntity;
+            detail.ContactPoint = d.Point;
+            detail.Normal = d.Normal;
+            detail.RelativeImpactSpeed = d.RelativeImpactSpeed;
+            detail.NormalImpulse = d.NormalImpulse;
+            detail.SurfaceTagId = d.OtherSurfaceTag;
+            detail.SelfSurfaceTagId = d.SelfSurfaceTag;
+            detail.SubShapeIndex = d.OtherSubShapeIndex;
+            detail.SelfSubShapeIndex = d.SelfSubShapeIndex;
+            detail.IsTrigger = d.IsTrigger;
+
             for (const UUID slotID : slotIDs) {
                 if (!registry.valid(handle) || !registry.all_of<ScriptStackComponent>(handle)) break;
                 auto* slot = registry.get<ScriptStackComponent>(handle).FindSlot(slotID);
                 if (!slot || !slot->Enabled) continue;
                 auto* instance = slot->GetInstance();
                 if (!instance) continue;
+
+                const CollisionDetail* prevDetail = runtimeScene ? runtimeScene->GetActiveCollisionDetail() : nullptr;
+                struct CollisionDetailScope {
+                    Scene* RuntimeScene = nullptr;
+                    const CollisionDetail* Previous = nullptr;
+                    ~CollisionDetailScope() {
+                        if (RuntimeScene) {
+                            RuntimeScene->SetActiveCollisionDetail(Previous);
+                        }
+                    }
+                } detailScope{ runtimeScene, prevDetail };
+                if (runtimeScene) {
+                    runtimeScene->SetActiveCollisionDetail(&detail);
+                }
 
                 if (d.IsTrigger) {
                     switch (d.Type) {
@@ -730,7 +799,7 @@ namespace Kite {
                         case PhysicsContactEventType::Exit:  instance->OnTriggerExit(otherEntity); break;
                     }
                 } else {
-                    CollisionInfo info{ otherEntity, d.Point, d.Normal, d.Impulse };
+                    CollisionInfo info{ otherEntity, d.Point, d.Normal, d.NormalImpulse };
                     switch (d.Type) {
                         case PhysicsContactEventType::Enter: instance->OnCollisionEnter(info); break;
                         case PhysicsContactEventType::Stay:  instance->OnCollisionStay(info); break;

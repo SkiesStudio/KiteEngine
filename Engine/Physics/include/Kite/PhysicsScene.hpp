@@ -242,6 +242,9 @@ namespace Kite {
         const LayerCollisionMatrix& GetLayerCollisionMatrix() const { return m_LayerMatrix; }
 
         void DrainContactEvents(std::vector<PhysicsContactEvent>& outEvents);
+        void SetContactValidateCallback(ContactValidateCallback callback);
+        void ClearContactValidateCallback();
+        JPH::ValidateResult ValidateContact(const PhysicsContactValidateQuery& query) const;
         PhysicsContactCollector& GetContactCollector() { return m_ContactCollector; }
         const PhysicsContactCollector& GetContactCollector() const { return m_ContactCollector; }
         bool IsActive(BodyID bodyID) const;

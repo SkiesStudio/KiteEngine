@@ -5,6 +5,7 @@
 #include <Kite/Timestep.hpp>
 #include <Kite/UI/UIDataContext.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <string_view>
@@ -23,6 +24,20 @@ namespace Kite {
         glm::vec3 ContactPoint{ 0.0f };
         glm::vec3 Normal{ 0.0f, 1.0f, 0.0f };
         float Impulse = 0.0f;
+    };
+
+    // Extended collision/trigger telemetry borrowed during OnCollision* / OnTrigger* callbacks (keeps CollisionInfo & ABI v5 intact).
+    struct CollisionDetail {
+        Entity OtherEntity;
+        glm::vec3 ContactPoint{ 0.0f };
+        glm::vec3 Normal{ 0.0f, 1.0f, 0.0f };
+        float RelativeImpactSpeed = 0.0f;
+        float NormalImpulse = 0.0f;
+        uint32_t SurfaceTagId = 0;
+        uint32_t SelfSurfaceTagId = 0;
+        uint32_t SubShapeIndex = 0;
+        uint32_t SelfSubShapeIndex = 0;
+        bool IsTrigger = false;
     };
 
     // ABI-safe POD handle matching VFXInstanceHandle slot/generation layout without pulling Engine/VFX headers.
@@ -60,6 +75,8 @@ namespace Kite {
 
         // Borrowed for the duration of the current fixed tick.
         const FixedTickContext* GetActiveFixedTickContext() const;
+        // Borrowed only for the duration of an active OnCollision* / OnTrigger* callback (preserves KITE_SCRIPT_ABI_VERSION == 5).
+        const CollisionDetail* GetActiveCollisionDetail() const;
         uint64_t GetLastCommittedTickId() const;
         bool RegisterScheduledTask(const std::string& name, uint32_t intervalTicks,
             uint32_t maxDeferralTicks, std::function<void(uint64_t)> callback);

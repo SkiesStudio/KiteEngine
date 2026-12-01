@@ -1,5 +1,6 @@
 #pragma once
 #include <Kite/Types.hpp>
+#include <Kite/PhysicsLayers.hpp>
 #include <Kite/PhysicsMath.hpp>
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -13,13 +14,46 @@
 #include <Jolt/Physics/Collision/EstimateCollisionResponse.h>
 #include <glm/glm.hpp>
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <mutex>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
 namespace Kite {
+
+    struct PhysicsContactValidateQuery {
+        JPH::BodyID BodyA;
+        JPH::BodyID BodyB;
+        u64 UserDataA = 0;
+        u64 UserDataB = 0;
+        glm::vec3 PositionA{ 0.0f };
+        glm::vec3 PositionB{ 0.0f };
+        glm::vec3 LinearVelocityA{ 0.0f };
+        glm::vec3 LinearVelocityB{ 0.0f };
+        glm::vec3 ContactPointA{ 0.0f };
+        glm::vec3 ContactPointB{ 0.0f };
+        // Direction separating BodyA from BodyB (surface normal on BodyB pushing BodyA out).
+        // Per Jolt contract: MotionType(BodyA) >= MotionType(BodyB) (Dynamic >= Kinematic >= Static).
+        glm::vec3 SeparationNormalForA{ 0.0f, 1.0f, 0.0f };
+        float PenetrationDepth = 0.0f;
+        uint32_t SubShapeIndexA = 0;
+        uint32_t SubShapeIndexB = 0;
+        u8 LayerA = 0;
+        u8 LayerB = 0;
+        bool IsDynamicA = false;
+        bool IsKinematicA = false;
+        bool IsSensorA = false;
+        bool IsDynamicB = false;
+        bool IsKinematicB = false;
+        bool IsSensorB = false;
+    };
+
+    using ContactValidateFn = std::function<JPH::ValidateResult(const PhysicsContactValidateQuery&)>;
+    using ContactValidateCallback = ContactValidateFn;
 
     enum class PhysicsContactEventType : u8 {
         Enter = 0,
@@ -52,6 +86,68 @@ namespace Kite {
      */
     class PhysicsContactCollector final : public JPH::ContactListener {
     public:
+        void SetContactValidateCallback(ContactValidateCallback callback) {
+            std::shared_ptr<const ContactValidateCallback> next;
+            if (callback) {
+                next = std::make_shared<const ContactValidateCallback>(std::move(callback));
+            }
+            {
+                std::lock_guard<std::mutex> lock(m_ValidateMutex);
+                m_ValidateCallback = std::move(next);
+                m_HasValidateCallback.store(static_cast<bool>(m_ValidateCallback), std::memory_order_release);
+            }
+        }
+
+        void ClearContactValidateCallback() {
+            SetContactValidateCallback(nullptr);
+        }
+
+        JPH::ValidateResult ValidateContact(const PhysicsContactValidateQuery& query) const {
+            const auto cb = GetValidateCallbackSnapshot();
+            if (!cb || !(*cb)) {
+                return JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+            }
+            return (*cb)(query);
+        }
+
+        JPH::ValidateResult OnContactValidate(const JPH::Body& inBody1,
+                                              const JPH::Body& inBody2,
+                                              JPH::RVec3Arg inBaseOffset,
+                                              const JPH::CollideShapeResult& inCollisionResult) override {
+            const auto cb = GetValidateCallbackSnapshot();
+            if (!cb || !(*cb)) {
+                return JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+            }
+
+            PhysicsContactValidateQuery query;
+            query.BodyA = inBody1.GetID();
+            query.BodyB = inBody2.GetID();
+            query.UserDataA = inBody1.GetUserData();
+            query.UserDataB = inBody2.GetUserData();
+            query.PositionA = ToGlm(JPH::Vec3(inBody1.GetPosition()));
+            query.PositionB = ToGlm(JPH::Vec3(inBody2.GetPosition()));
+            query.LinearVelocityA = ToGlm(inBody1.GetLinearVelocity());
+            query.LinearVelocityB = ToGlm(inBody2.GetLinearVelocity());
+            query.ContactPointA = ToGlm(JPH::Vec3(inBaseOffset) + inCollisionResult.mContactPointOn1);
+            query.ContactPointB = ToGlm(JPH::Vec3(inBaseOffset) + inCollisionResult.mContactPointOn2);
+            const float penLenSq = inCollisionResult.mPenetrationAxis.LengthSq();
+            query.SeparationNormalForA = (penLenSq > 1e-12f)
+                ? glm::normalize(-ToGlm(inCollisionResult.mPenetrationAxis))
+                : glm::vec3(0.0f, 1.0f, 0.0f);
+            query.PenetrationDepth = inCollisionResult.mPenetrationDepth;
+            query.SubShapeIndexA = inCollisionResult.mSubShapeID1.GetValue();
+            query.SubShapeIndexB = inCollisionResult.mSubShapeID2.GetValue();
+            query.LayerA = Layers::GetGameLayer(inBody1.GetObjectLayer());
+            query.LayerB = Layers::GetGameLayer(inBody2.GetObjectLayer());
+            query.IsDynamicA = inBody1.IsDynamic();
+            query.IsKinematicA = inBody1.IsKinematic();
+            query.IsSensorA = inBody1.IsSensor();
+            query.IsDynamicB = inBody2.IsDynamic();
+            query.IsKinematicB = inBody2.IsKinematic();
+            query.IsSensorB = inBody2.IsSensor();
+            return (*cb)(query);
+        }
+
         void OnContactAdded(const JPH::Body& inBody1,
                             const JPH::Body& inBody2,
                             const JPH::ContactManifold& inManifold,
@@ -404,6 +500,18 @@ namespace Kite {
             std::lock_guard<std::mutex> lock(m_Mutex);
             m_PendingJoltEvents.push_back(rec);
         }
+
+        std::shared_ptr<const ContactValidateCallback> GetValidateCallbackSnapshot() const {
+            if (!m_HasValidateCallback.load(std::memory_order_acquire)) {
+                return nullptr;
+            }
+            std::lock_guard<std::mutex> lock(m_ValidateMutex);
+            return m_ValidateCallback;
+        }
+
+        mutable std::mutex m_ValidateMutex;
+        std::shared_ptr<const ContactValidateCallback> m_ValidateCallback;
+        std::atomic<bool> m_HasValidateCallback{ false };
 
         mutable std::mutex m_Mutex;
         std::vector<PendingRecord> m_PendingJoltEvents;

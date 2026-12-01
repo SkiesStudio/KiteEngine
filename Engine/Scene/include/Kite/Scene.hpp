@@ -34,6 +34,7 @@ namespace Kite {
     struct SimulationScaleSettings;
     struct SimulationSignificanceStats;
     struct PhysicsSyncStats;
+    struct CollisionDetail;
     struct DirectionalLightComponent;
     struct SkyboxComponent;
 
@@ -205,6 +206,7 @@ namespace Kite {
         const FixedTickContext* GetActiveFixedTickContext() const {
             return m_ActiveFixedTick ? &*m_ActiveFixedTick : nullptr;
         }
+        const CollisionDetail* GetActiveCollisionDetail() const { return m_ActiveCollisionDetail; }
         uint64_t GetLastCommittedTickId() const { return m_LastCommittedTickId; }
         uint64_t GetCommittedTickCount() const { return m_CommittedTickCount; }
         // Spatial membership published at scene start and completed fixed ticks.
@@ -294,10 +296,13 @@ namespace Kite {
         entt::sparse_set m_PendingSpatialEntities;
         entt::sparse_set m_TickMovedEntities;
         entt::sparse_set m_DormantEntities;
+        void SetActiveCollisionDetail(const CollisionDetail* detail) { m_ActiveCollisionDetail = detail; }
         AnimationPresentationCameraHint m_PresentationCameraHint{};
         AnimationPresentationQualitySettings m_AnimationPresentationSettings{};
+        const CollisionDetail* m_ActiveCollisionDetail = nullptr;
 
         friend class Entity;
+        friend class ScenePhysicsBridge;
         friend class SimulationDriver;
     };
 

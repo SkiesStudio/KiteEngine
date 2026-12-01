@@ -9,6 +9,7 @@
 #include <Kite/PhysicsLayers.hpp>
 #include <Kite/PhysicsComponents.hpp>
 #include <Kite/ScriptableEntity.hpp>
+#include <Kite/ScriptModule.hpp>
 #include <Kite/ScriptComponents.hpp>
 #include <Kite/AnimationComponents.hpp>
 #include <Kite/Components.hpp>
@@ -1612,6 +1613,260 @@ namespace {
         std::cout << "[PASS] TestContactTelemetryAndSleepingTriggerStayExit" << std::endl;
     }
 
+    class DetailRecorderScript final : public Kite::ScriptableEntity {
+    public:
+        bool SawNonNullDetailOutsideCallback = false;
+        bool SawNullDetailInEnter = false;
+        bool SawTriggerDetail = false;
+        uint32_t EnterCount = 0;
+        uint32_t TriggerEnterCount = 0;
+        float MaxEnterNormalImpulse = 0.0f;
+        float MaxEnterRelSpeed = 0.0f;
+        uint64_t LastEnterOtherUUID = 0;
+        uint32_t LastEnterSubShape = 0;
+
+        void CheckOutside() {
+            if (GetActiveCollisionDetail() != nullptr) {
+                SawNonNullDetailOutsideCallback = true;
+            }
+        }
+
+        void OnFixedUpdate(Kite::Timestep) override { CheckOutside(); }
+        void OnUpdate(Kite::Timestep) override { CheckOutside(); }
+
+        void OnCollisionEnter(const Kite::CollisionInfo& info) override {
+            ++EnterCount;
+            if (info.OtherEntity) {
+                LastEnterOtherUUID = static_cast<uint64_t>(info.OtherEntity.GetUUID());
+            }
+            const Kite::CollisionDetail* detail = GetActiveCollisionDetail();
+            if (!detail) {
+                SawNullDetailInEnter = true;
+                return;
+            }
+            if (!detail->IsTrigger && detail->OtherEntity == info.OtherEntity) {
+                MaxEnterNormalImpulse = std::max(MaxEnterNormalImpulse, detail->NormalImpulse);
+                MaxEnterRelSpeed = std::max(MaxEnterRelSpeed, detail->RelativeImpactSpeed);
+                LastEnterSubShape = detail->SubShapeIndex;
+            }
+        }
+
+        void OnTriggerEnter(Kite::Entity other) override {
+            ++TriggerEnterCount;
+            const Kite::CollisionDetail* detail = GetActiveCollisionDetail();
+            if (!detail) {
+                SawNullDetailInEnter = true;
+                return;
+            }
+            if (detail->IsTrigger && detail->OtherEntity == other) {
+                SawTriggerDetail = true;
+            }
+        }
+    };
+
+    void TestContactFilterOneWayDedupAndABIDetail() {
+        using namespace Kite;
+        std::cout << "[RUN] TestContactFilterOneWayDedupAndABIDetail..." << std::endl;
+
+        // 1. Compile-time ABI v5, CollisionInfo size, and ScriptableEntity layout/vtable parity checks
+        struct CollisionInfoExpectedLayout {
+            Entity OtherEntity;
+            glm::vec3 ContactPoint{ 0.0f };
+            glm::vec3 Normal{ 0.0f, 1.0f, 0.0f };
+            float Impulse = 0.0f;
+        };
+        struct ScriptableEntityExpectedLayout {
+            virtual ~ScriptableEntityExpectedLayout() = default;
+            Entity m_Entity;
+            UUID m_SlotID{ 0 };
+        };
+        static_assert(KITE_SCRIPT_ABI_VERSION == 5,
+            "M27-B3.2 must preserve KITE_SCRIPT_ABI_VERSION == 5");
+        static_assert(sizeof(CollisionInfo) == sizeof(CollisionInfoExpectedLayout),
+            "M27-B3.2 must keep sizeof(CollisionInfo) unchanged for ABI v5");
+        static_assert(sizeof(ScriptableEntity) == sizeof(ScriptableEntityExpectedLayout),
+            "M27-B3.2 must add zero fields/vptrs to ScriptableEntity for ABI v5");
+        static_assert(!std::is_polymorphic_v<CollisionInfo>,
+            "CollisionInfo must remain non-polymorphic for ABI v5");
+
+        const float dt = 1.0f / 60.0f;
+
+        // 2. One-way platform ContactValidateCallback: passes upward movers, blocks downward landing
+        {
+            PhysicsScene physics;
+            auto scene = std::make_shared<Scene>();
+
+            const UUID platformUUID(0x1111000000000001ULL);
+            auto platform = scene->CreateEntityWithUUID(platformUUID, "OneWayPlatform");
+            scene->SetLocalTransform(platform, { 0.0f, 2.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+            platform.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(6.0f, 0.25f, 4.0f));
+            platform.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Static);
+
+            auto attachRecorder = [&](Entity e) {
+                auto& stack = e.AddComponent<ScriptStackComponent>();
+                auto& slot = stack.AddScript("DetailRecorder");
+                slot.InstantiateScript = []() -> ScriptableEntity* { return new DetailRecorderScript(); };
+                slot.DestroyScript = [](ScriptableEntity* p) { delete p; };
+            };
+
+            auto upBall = scene->CreateEntity("UpwardBall");
+            scene->SetLocalTransform(upBall, { -2.0f, 0.5f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+            upBall.AddComponent<CollisionShape3D>(CollisionShapeType::Sphere, glm::vec3(0.4f));
+            upBall.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Dynamic).Mass = 1.0f;
+            attachRecorder(upBall);
+
+            auto downBall = scene->CreateEntity("DownwardBall");
+            scene->SetLocalTransform(downBall, { +2.0f, 3.6f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+            downBall.AddComponent<CollisionShape3D>(CollisionShapeType::Sphere, glm::vec3(0.4f));
+            downBall.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Dynamic).Mass = 1.0f;
+            attachRecorder(downBall);
+
+            auto sensorZone = scene->CreateEntity("DetailSensorZone");
+            scene->SetLocalTransform(sensorZone, { +2.0f, 2.8f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+            auto& tzShape = sensorZone.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(1.2f, 0.6f, 1.2f));
+            tzShape.IsTrigger = true;
+            sensorZone.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Static);
+
+            physics.SetContactValidateCallback([platformUUID](const PhysicsContactValidateQuery& q) -> JPH::ValidateResult {
+                const bool aIsPlatform = (q.UserDataA == static_cast<uint64_t>(platformUUID));
+                const bool bIsPlatform = (q.UserDataB == static_cast<uint64_t>(platformUUID));
+                if (!aIsPlatform && !bIsPlatform) {
+                    return JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+                }
+                const glm::vec3 moverVel = aIsPlatform ? q.LinearVelocityB : q.LinearVelocityA;
+                const glm::vec3 normalToMover = aIsPlatform ? -q.SeparationNormalForA : q.SeparationNormalForA;
+                if (moverVel.y > 0.0f || normalToMover.y < 0.5f) {
+                    return JPH::ValidateResult::RejectAllContactsForThisBodyPair;
+                }
+                return JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+            });
+
+            // Direct ValidateContact helper sanity check
+            PhysicsContactValidateQuery upProbe;
+            upProbe.UserDataA = 42ull;
+            upProbe.UserDataB = static_cast<uint64_t>(platformUUID);
+            upProbe.LinearVelocityA = { 0.0f, 5.0f, 0.0f };
+            upProbe.SeparationNormalForA = { 0.0f, -1.0f, 0.0f };
+            PHYS_CHECK(physics.ValidateContact(upProbe) == JPH::ValidateResult::RejectAllContactsForThisBodyPair);
+
+            PhysicsContactValidateQuery downProbe = upProbe;
+            downProbe.LinearVelocityA = { 0.0f, -4.0f, 0.0f };
+            downProbe.SeparationNormalForA = { 0.0f, +1.0f, 0.0f };
+            PHYS_CHECK(physics.ValidateContact(downProbe) == JPH::ValidateResult::AcceptAllContactsForThisBodyPair);
+
+            scene->OnRuntimeStart(&physics);
+
+            auto* upScript = dynamic_cast<DetailRecorderScript*>(
+                upBall.GetComponent<ScriptStackComponent>().Slots[0].GetInstance());
+            auto* downScript = dynamic_cast<DetailRecorderScript*>(
+                downBall.GetComponent<ScriptStackComponent>().Slots[0].GetInstance());
+            PHYS_CHECK(upScript != nullptr && downScript != nullptr);
+            PHYS_CHECK(upScript->GetActiveCollisionDetail() == nullptr);
+            PHYS_CHECK(downScript->GetActiveCollisionDetail() == nullptr);
+
+            const BodyID upBodyID = upBall.GetComponent<RigidBody3D>().RuntimeBodyID;
+            const BodyID downBodyID = downBall.GetComponent<RigidBody3D>().RuntimeBodyID;
+            physics.SetLinearVelocity(upBodyID, { 0.0f, 14.0f, 0.0f });
+            physics.SetLinearVelocity(downBodyID, { 0.0f, -4.0f, 0.0f });
+
+            // Step 24 ticks (~0.40s): upBall passes cleanly upward past y=3.0 without hitting platform,
+            // while downBall enters DetailSensorZone and lands solidly on top of platform (~y=2.65).
+            for (int i = 0; i < 36; ++i) {
+                scene->ExecuteFixedTick(Timestep(dt), &physics);
+                if (i == 22) {
+                    const float upY = physics.GetBodyPosition(upBodyID).y;
+                    PHYS_CHECK(upY > 3.1f);
+                }
+            }
+
+            PHYS_CHECK(upScript->EnterCount == 0);
+            const float downY = physics.GetBodyPosition(downBodyID).y;
+            PHYS_CHECK(downY > 2.45f && downY < 2.85f);
+
+            PHYS_CHECK(downScript->EnterCount >= 1);
+            PHYS_CHECK(downScript->LastEnterOtherUUID == static_cast<uint64_t>(platformUUID));
+            PHYS_CHECK(!downScript->SawNullDetailInEnter);
+            PHYS_CHECK(!downScript->SawNonNullDetailOutsideCallback);
+            PHYS_CHECK(downScript->MaxEnterNormalImpulse > 0.5f);
+            PHYS_CHECK(downScript->MaxEnterRelSpeed > 1.0f);
+            PHYS_CHECK(downScript->TriggerEnterCount >= 1);
+            PHYS_CHECK(downScript->SawTriggerDetail);
+            PHYS_CHECK(downScript->GetActiveCollisionDetail() == nullptr);
+            PHYS_CHECK(scene->GetActiveCollisionDetail() == nullptr);
+
+            physics.ClearContactValidateCallback();
+            scene->OnRuntimeStop(&physics);
+            scene->Clear();
+        }
+
+        // 3. Exact ContactDispatchKey deduplication: pairs colliding under legacy 64-bit XOR hash both dispatch
+        {
+            auto modInvOdd64 = [](uint64_t a) -> uint64_t {
+                uint64_t x = a;
+                for (int i = 0; i < 6; ++i) x *= 2ull - a * x;
+                return x;
+            };
+            constexpr uint64_t C1 = 11400714819323198485ull;
+            constexpr uint64_t C2 = 14029467366897019727ull;
+            const uint64_t low1 = 101ull;
+            const uint64_t high1 = 202ull;
+            const uint64_t legacyHash = (low1 * C1) ^ (high1 * C2);
+            const uint64_t low2 = 303ull;
+            const uint64_t high2 = (legacyHash ^ (low2 * C1)) * modInvOdd64(C2);
+            PHYS_CHECK(((low1 * C1) ^ (high1 * C2)) == ((low2 * C1) ^ (high2 * C2)));
+            PHYS_CHECK(low1 < high1 && low2 < high2);
+            PHYS_CHECK(high2 != low1 && high2 != high1 && high2 != low2);
+
+            const ContactDispatchKey k1{ low1, high1, static_cast<u8>(PhysicsContactEventType::Enter), 0 };
+            const ContactDispatchKey k2{ low2, high2, static_cast<u8>(PhysicsContactEventType::Enter), 0 };
+            PHYS_CHECK(!(k1 == k2));
+
+            PhysicsScene physics;
+            auto scene = std::make_shared<Scene>();
+
+            auto makeFloorAndDropper = [&](uint64_t floorId, uint64_t dropId, float xOffset) {
+                auto floorEnt = scene->CreateEntityWithUUID(UUID(floorId), "DedupFloor");
+                scene->SetLocalTransform(floorEnt, { xOffset, 0.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+                floorEnt.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(2.0f, 0.5f, 2.0f));
+                floorEnt.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Static);
+                auto& stack = floorEnt.AddComponent<ScriptStackComponent>();
+                auto& slot = stack.AddScript("DetailRecorder");
+                slot.InstantiateScript = []() -> ScriptableEntity* { return new DetailRecorderScript(); };
+                slot.DestroyScript = [](ScriptableEntity* p) { delete p; };
+
+                auto dropEnt = scene->CreateEntityWithUUID(UUID(dropId), "DedupDrop");
+                scene->SetLocalTransform(dropEnt, { xOffset, 1.4f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+                dropEnt.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(0.4f));
+                dropEnt.AddComponent<RigidBody3D>(BodyID{}, BodyMotionType::Dynamic).Mass = 1.0f;
+                return floorEnt;
+            };
+
+            auto floor1 = makeFloorAndDropper(low1, high1, -8.0f);
+            auto floor2 = makeFloorAndDropper(low2, high2, +8.0f);
+
+            scene->OnRuntimeStart(&physics);
+            auto* f1Script = dynamic_cast<DetailRecorderScript*>(
+                floor1.GetComponent<ScriptStackComponent>().Slots[0].GetInstance());
+            auto* f2Script = dynamic_cast<DetailRecorderScript*>(
+                floor2.GetComponent<ScriptStackComponent>().Slots[0].GetInstance());
+            PHYS_CHECK(f1Script != nullptr && f2Script != nullptr);
+
+            for (int i = 0; i < 45; ++i) {
+                scene->ExecuteFixedTick(Timestep(dt), &physics);
+                if (f1Script->EnterCount > 0 && f2Script->EnterCount > 0) break;
+            }
+
+            // Both pairs collide in the same tick; legacy XOR hash dropped one of them
+            PHYS_CHECK(f1Script->EnterCount >= 1 && f1Script->LastEnterOtherUUID == high1);
+            PHYS_CHECK(f2Script->EnterCount >= 1 && f2Script->LastEnterOtherUUID == high2);
+
+            scene->OnRuntimeStop(&physics);
+            scene->Clear();
+        }
+
+        std::cout << "[PASS] TestContactFilterOneWayDedupAndABIDetail" << std::endl;
+    }
+
 } // namespace
 
 int main() {
@@ -1630,6 +1885,7 @@ int main() {
     TestCharacterControllerPhysicsAndMovement();
     TestCharacterResizeHeadroomAnd64BitAttribution();
     TestContactTelemetryAndSleepingTriggerStayExit();
+    TestContactFilterOneWayDedupAndABIDetail();
 
     Kite::PhysicsEngine::Shutdown();
     Kite::JobSystem::Shutdown();

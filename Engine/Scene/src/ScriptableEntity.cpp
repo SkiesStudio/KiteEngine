@@ -16,6 +16,11 @@ namespace Kite {
         return scene ? scene->GetActiveFixedTickContext() : nullptr;
     }
 
+    const CollisionDetail* ScriptableEntity::GetActiveCollisionDetail() const {
+        auto* scene = m_Entity.GetScene();
+        return scene ? scene->GetActiveCollisionDetail() : nullptr;
+    }
+
     uint64_t ScriptableEntity::GetLastCommittedTickId() const {
         auto* scene = m_Entity.GetScene();
         return scene ? scene->GetLastCommittedTickId() : 0;

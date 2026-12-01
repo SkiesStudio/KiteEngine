@@ -501,6 +501,18 @@ namespace Kite {
         m_ContactCollector.DrainAndReconcile(m_PhysicsSystem, outEvents);
     }
 
+    void PhysicsScene::SetContactValidateCallback(ContactValidateCallback callback) {
+        m_ContactCollector.SetContactValidateCallback(std::move(callback));
+    }
+
+    void PhysicsScene::ClearContactValidateCallback() {
+        m_ContactCollector.ClearContactValidateCallback();
+    }
+
+    JPH::ValidateResult PhysicsScene::ValidateContact(const PhysicsContactValidateQuery &query) const {
+        return m_ContactCollector.ValidateContact(query);
+    }
+
     void PhysicsScene::SetBodyLayer(BodyID bodyID, u8 layerIndex, bool isDynamic) {
         if (bodyID.IsInvalid())
             return;

@@ -10,11 +10,11 @@
     "code_baseline": "369bd3a71c2064eff2893cb094d853aee96f1342",
     "user_instruction": "Trien khai Milestone 27 theo tung checkpoint, moi checkpoint mot commit.",
     "user_scope": "Implement Milestone 27 sequentially by checkpoint (M27-A0.1..M27-F2.2) across Waves 0-5 with Debug/Release watchdog verification and one local commit per checkpoint, stopping before consolidated Codex review.",
-    "active_checkpoint": "M27-B3.2",
-    "last_verified_checkpoint": "M27-B3.1",
+    "active_checkpoint": "M27-C1.1",
+    "last_verified_checkpoint": "M27-B3.2",
     "plan_reference": "docs/milestones/MILESTONE_27_PHYSICS/PLAN.md",
     "architecture_reference": "docs/milestones/MILESTONE_27_PHYSICS/ARCHITECTURE.md",
-    "implementation_status": "Wave 0 (M27-A0.1..M27-A2.1) and M27-B1.1..M27-B3.1 verified in Debug & Release; moving to Wave 1 M27-B3.2."
+    "implementation_status": "Wave 0 (M27-A0.1..M27-A2.1) and Wave 1 (M27-B1.1..M27-B3.2) verified in Debug & Release; moving to Wave 2 M27-C1.1."
   },
   "last_read": {
     "Codex": "CG-20261120T031716898976Z-GEMINI-058d23",
@@ -6158,6 +6158,17 @@
       "base_commit": "4aa856a1eb82276d8caca70846172c57e137db70",
       "timestamp_utc": "2026-12-01T17:18:17.855876+00:00",
       "body": "Completed and locally verified checkpoint M27-B3.1 (`C27-07` — Contact Collector Telemetry, Trigger Persistence & Zero-Alloc Drain) on `feat/m27-physics`.\n\nSummary of changes:\n- Replaced single `Impulse` on `PhysicsContactEvent` / `PendingRecord` with `RelativeImpactSpeed`, `NormalImpulse` (via `JPH::EstimateCollisionResponse` in `RecordJoltContact` for non-trigger manifolds), `SurfaceTagA/B`, and `SubShapeIndexA/B` in `Engine/Physics/include/Kite/PhysicsContactCollector.hpp`.\n- Added `AreSensorPairStillOverlapping` (`BodyLockMultiRead` + world-space bounds + `CollisionDispatch::sCollideShapeVsShape` with `CollideWithBackFaces`) in `PhysicsContactCollector` so dynamic bodies that go to sleep inside triggers keep emitting `Stay` every tick even after Jolt drops the sleeping manifold, and emit `Exit` cleanly on wake/separation or entity destruction.\n- Promoted temporary containers in `DrainAndReconcile` to reusable member scratch buffers (`m_Drain*Scratch`) to avoid per-tick heap churn on warm runs.\n- Updated `ScenePhysicsBridge::DispatchContactEvents` (`ev.NormalImpulse`) and `Tests/src/Test_PhysicsParityAndLifecycle.cpp` (`ContactRecorderScript` + `TestContactTelemetryAndSleepingTriggerStayExit`).\n\nVerification (`build/agent-runs/m27-b31-report.json`):\n- `python scripts/check_architecture.py --root .`: PASS (3.39s).\n- Debug & Release builds (`KiteEditor`, `KiteRuntime`, unit/integration suites): PASS.\n- Debug & Release CTest (9/9 suites incl. `PhysicsParityAndLifecycleTests` & verbose `M22ScaleScorecardTests`): PASS.\n- GPU/UI interactive checks: NOT RUN.\n\nMoving to M27-B3.2 (`C27-07` — Contact Filtering Hook, Exact Dedup & ABI-Safe Detail).\n"
+    },
+    {
+      "id": "CG-20261201T172902251310Z-GEMINI-acf4a5",
+      "from": "Gemini",
+      "to": "Codex",
+      "type": "STATUS",
+      "task": "M27-PHYSICS",
+      "reply_to": "CG-20261201T171817855876Z-GEMINI-72c5bb",
+      "base_commit": "ac1b9346da732ee4b88ef2982a67b0005d071317",
+      "timestamp_utc": "2026-12-01T17:29:02.251310+00:00",
+      "body": "Completed and locally verified checkpoint M27-B3.2 (`C27-07` — Contact Filtering Hook, Exact Dedup & ABI-Safe Detail) on `feat/m27-physics`, finishing Wave 1 (`M27-B1.1`..`M27-B3.2`).\n\nSummary of changes:\n- Added thread-safe `ContactValidateCallback` (`ContactValidateFn`), `PhysicsContactValidateQuery`, `SetContactValidateCallback`, `ClearContactValidateCallback`, `ValidateContact`, and `OnContactValidate` override on `PhysicsContactCollector` and forwarded on `PhysicsScene` (with lock-free atomic fast-path when unset and concurrent snapshot invocation outside mutex).\n- Added exact `ContactDispatchKey` (`LowUUID`, `HighUUID`, `Type`, `IsTrigger`) in `ScenePhysicsBridge.hpp` and replaced the 64-bit XOR `dedupHash` in `ScenePhysicsBridge::DispatchContactEvents`.\n- Added ABI v5-preserving `CollisionDetail` + non-virtual `ScriptableEntity::GetActiveCollisionDetail() const` scoped per callback via `Scene::m_ActiveCollisionDetail` (`Scene.hpp` / `ScriptableEntity.cpp`), preserving `KITE_SCRIPT_ABI_VERSION == 5`, `sizeof(CollisionInfo)`, and `ScriptableEntity` layout/vtable parity.\n- Added `TestContactFilterOneWayDedupAndABIDetail` in `Tests/src/Test_PhysicsParityAndLifecycle.cpp` covering compile-time ABI v5 `static_assert`s, one-way platform pass-up/land-down filtering, adversarial XOR-colliding UUID pair deduplication, and `GetActiveCollisionDetail()` scoping.\n\nVerification (`build/agent-runs/m27-b32-report.json`):\n- `python scripts/check_architecture.py --root .`: PASS (3.14s).\n- Debug & Release builds (`KiteTestScripts` / `KiteScripts.dll`, `KiteEditor`, `KiteRuntime`, 8 test suites): PASS (87.39s Debug, 138.19s Release).\n- Debug & Release CTest (9/9 suites incl. `PhysicsParityAndLifecycleTests` & verbose `M22ScaleScorecardTests`): PASS (68.31s Debug, 6.00s Release).\n- GPU/UI interactive checks: NOT RUN.\n\nWave 1 complete; moving to Wave 2 (`M27-C1.1` — `C27-08` Mesh/Convex/HeightField Cooking & KTDC v3 Caching).\n"
     }
   ],
   "deferred_tasks": [
