@@ -1,11 +1,11 @@
-#include <Axle/Path.hpp>
-#include <Axle/Project.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/UUID.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/UUID.hpp>
 
-namespace Axle {
+namespace Kite {
 
     const ProjectCookProfileConfig* ProjectConfig::FindCookProfile(std::string_view name) const {
         for (const auto& profile : CookProfiles) {
@@ -58,7 +58,7 @@ namespace Axle {
         s_ActiveProject = project;
         if (project) {
             FileSystem::SetAssetDirectory(project->GetAssetDirectory());
-            AXLE_INFO("Project: Activated project '{0}' (Asset root: '{1}')", 
+            KITE_INFO("Project: Activated project '{0}' (Asset root: '{1}')", 
                 project->GetConfig().Name, PathToUtf8(project->GetAssetDirectory()));
         }
     }
@@ -74,7 +74,7 @@ namespace Axle {
     }
 
     std::shared_ptr<Project> Project::CreateUntitled() {
-        const auto directory = std::filesystem::temp_directory_path() / "AxleEngine" / "UntitledProjects"
+        const auto directory = std::filesystem::temp_directory_path() / "KiteEngine" / "UntitledProjects"
             / std::to_string(static_cast<uint64_t>(UUID{}));
         auto project = New(directory);
         std::filesystem::create_directories(directory / project->m_Config.AssetDirectory);
@@ -94,7 +94,7 @@ namespace Axle {
 
     bool Project::SaveActive(const std::filesystem::path& path) {
         if (!s_ActiveProject) {
-            AXLE_WARN("Project: Cannot save project - no active project!");
+            KITE_WARN("Project: Cannot save project - no active project!");
             return false;
         }
         const auto target = std::filesystem::absolute(path);
@@ -108,7 +108,7 @@ namespace Axle {
                 .lexically_relative(std::filesystem::weakly_canonical(oldPlugins));
             if ((!relativeDestination.empty() && *relativeDestination.begin() != "..") ||
                 (std::filesystem::exists(newPlugins) && !std::filesystem::is_empty(newPlugins))) {
-                AXLE_WARN("Project: Save As requires an empty plugin destination outside its source tree"); return false;
+                KITE_WARN("Project: Save As requires an empty plugin destination outside its source tree"); return false;
             }
         }
         const auto oldScripts = GetScriptDirectory();
@@ -119,11 +119,11 @@ namespace Axle {
             const auto relativeDestination = std::filesystem::weakly_canonical(newScripts)
                 .lexically_relative(std::filesystem::weakly_canonical(oldScripts));
             if (!relativeDestination.empty() && *relativeDestination.begin() != "..") {
-                AXLE_WARN("Project: Save As cannot copy scripts into their own subtree: {0}", PathToUtf8(newScripts));
+                KITE_WARN("Project: Save As cannot copy scripts into their own subtree: {0}", PathToUtf8(newScripts));
                 return false;
             }
             if (std::filesystem::exists(newScripts) && !std::filesystem::is_empty(newScripts)) {
-                AXLE_WARN("Project: Save As requires an empty destination script directory: {0}", PathToUtf8(newScripts));
+                KITE_WARN("Project: Save As requires an empty destination script directory: {0}", PathToUtf8(newScripts));
                 return false;
             }
         }
@@ -132,29 +132,29 @@ namespace Axle {
             const auto relativeDestination = std::filesystem::weakly_canonical(newAssets)
                 .lexically_relative(std::filesystem::weakly_canonical(oldAssets));
             if (!relativeDestination.empty() && *relativeDestination.begin() != "..") {
-                AXLE_WARN("Project: Save As cannot copy assets into their own subtree: {0}", PathToUtf8(newAssets));
+                KITE_WARN("Project: Save As cannot copy assets into their own subtree: {0}", PathToUtf8(newAssets));
                 return false;
             }
             if (std::filesystem::exists(newAssets) && !std::filesystem::is_empty(newAssets)) {
-                AXLE_WARN("Project: Save As requires an empty destination asset directory: {0}", PathToUtf8(newAssets));
+                KITE_WARN("Project: Save As requires an empty destination asset directory: {0}", PathToUtf8(newAssets));
                 return false;
             }
             std::filesystem::create_directories(newAssets.parent_path(), error);
             std::filesystem::copy(oldAssets, newAssets, std::filesystem::copy_options::recursive, error);
             if (error) {
-                AXLE_ERROR("Project: Failed to preserve assets on Save As: {0}", error.message());
+                KITE_ERROR("Project: Failed to preserve assets on Save As: {0}", error.message());
                 return false;
             }
         }
         if (oldPlugins.lexically_normal() != newPlugins.lexically_normal() && std::filesystem::exists(oldPlugins)) {
             std::filesystem::create_directories(newPlugins.parent_path(), error);
             std::filesystem::copy(oldPlugins, newPlugins, std::filesystem::copy_options::recursive, error);
-            if (error) { AXLE_ERROR("Project: Failed to preserve project plugins on Save As: {0}", error.message()); return false; }
+            if (error) { KITE_ERROR("Project: Failed to preserve project plugins on Save As: {0}", error.message()); return false; }
         }
         if (oldScripts.lexically_normal() != newScripts.lexically_normal() && std::filesystem::exists(oldScripts)) {
             std::filesystem::create_directories(newScripts.parent_path(), error);
             std::filesystem::copy(oldScripts, newScripts, std::filesystem::copy_options::recursive, error);
-            if (error) { AXLE_ERROR("Project: Failed to preserve project scripts on Save As: {0}", error.message()); return false; }
+            if (error) { KITE_ERROR("Project: Failed to preserve project scripts on Save As: {0}", error.message()); return false; }
         }
         ProjectSerializer serializer(s_ActiveProject);
         if (serializer.Serialize(target)) {

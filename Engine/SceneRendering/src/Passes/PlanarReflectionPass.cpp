@@ -1,12 +1,12 @@
 #include "PlanarReflectionPass.hpp"
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/SceneRenderSettings.hpp>
-#include <Axle/RHI/RHITransform.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/SceneRenderSettings.hpp>
+#include <Kite/RHI/RHITransform.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace Axle::Passes {
+namespace Kite::Passes {
     using namespace RHI;
 
     bool PlanarReflectionPass::Init(RHIDevice& device) {
@@ -16,7 +16,7 @@ namespace Axle::Passes {
             return false;
         }
         if (!m_Sampler.Init(RHISamplerDesc::Trilinear(RHIAddressMode::ClampToEdge))) {
-            AXLE_CORE_WARN("PlanarReflectionPass: Failed to initialize Clamp Sampler.");
+            KITE_CORE_WARN("PlanarReflectionPass: Failed to initialize Clamp Sampler.");
             Shutdown();
             return false;
         }
@@ -33,7 +33,7 @@ namespace Axle::Passes {
                 sets.push_back(set);
                 return true;
             })) {
-            AXLE_CORE_WARN("PlanarReflectionPass: Failed to initialize Descriptor Ring.");
+            KITE_CORE_WARN("PlanarReflectionPass: Failed to initialize Descriptor Ring.");
             Shutdown();
             return false;
         }

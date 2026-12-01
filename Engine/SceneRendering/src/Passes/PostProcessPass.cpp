@@ -1,13 +1,13 @@
 #include "PostProcessPass.hpp"
 #include "SceneFrameState.hpp"
-#include <Axle/Log.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
 #include <algorithm>
 #include <cmath>
 #include <string>
 
-namespace Axle::Passes {
+namespace Kite::Passes {
     using namespace RHI;
 
     bool PostProcessPass::Init(const RHIDevice& device) {
@@ -130,7 +130,7 @@ namespace Axle::Passes {
         if (!m_ToneMappingPipelineSDR || !m_ToneMappingPipelineHDR) return false;
 
         if (!m_ToneMappingSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge))) {
-            AXLE_CORE_WARN("PostProcessPass: Failed to initialize ToneMapping Clamp Sampler.");
+            KITE_CORE_WARN("PostProcessPass: Failed to initialize ToneMapping Clamp Sampler.");
             return false;
         }
         RHIDescriptorRingDesc toneRingDesc{};
@@ -144,7 +144,7 @@ namespace Axle::Passes {
                 sets.push_back(set);
                 return true;
             })) {
-            AXLE_CORE_WARN("PostProcessPass: Failed to initialize ToneMapping Descriptor Ring.");
+            KITE_CORE_WARN("PostProcessPass: Failed to initialize ToneMapping Descriptor Ring.");
             return false;
         }
         RHIBufferRingDesc toneCBDesc{};
@@ -207,7 +207,7 @@ namespace Axle::Passes {
         if (!m_FXAAPipelineSDR || !m_FXAAPipelineHDR) return false;
 
         if (!m_FXAASampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge))) {
-            AXLE_CORE_WARN("PostProcessPass: Failed to initialize FXAA Bilinear Clamp Sampler.");
+            KITE_CORE_WARN("PostProcessPass: Failed to initialize FXAA Bilinear Clamp Sampler.");
             return false;
         }
         RHIDescriptorRingDesc fxaaRingDesc{};
@@ -221,7 +221,7 @@ namespace Axle::Passes {
                 sets.push_back(set);
                 return true;
             })) {
-            AXLE_CORE_WARN("PostProcessPass: Failed to initialize FXAA Descriptor Ring.");
+            KITE_CORE_WARN("PostProcessPass: Failed to initialize FXAA Descriptor Ring.");
             return false;
         }
         RHIBufferRingDesc fxaaCBDesc{};
@@ -350,7 +350,7 @@ namespace Axle::Passes {
         }
 
         if (!m_BloomSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge))) {
-            AXLE_CORE_WARN("PostProcessPass: Failed to initialize Bloom Clamp Sampler.");
+            KITE_CORE_WARN("PostProcessPass: Failed to initialize Bloom Clamp Sampler.");
             return false;
         }
         RHIDescriptorRingDesc bloomRingDesc{};
@@ -383,7 +383,7 @@ namespace Axle::Passes {
                 }
                 return true;
             })) {
-            AXLE_CORE_WARN("PostProcessPass: Failed to initialize Bloom Descriptor Ring.");
+            KITE_CORE_WARN("PostProcessPass: Failed to initialize Bloom Descriptor Ring.");
             return false;
         }
         return true;
@@ -540,7 +540,7 @@ namespace Axle::Passes {
 
         if (!m_TAALinearSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge)) ||
             !m_TAAPointSampler.Init(RHISamplerDesc::Point(RHIAddressMode::ClampToEdge))) {
-            AXLE_CORE_WARN("PostProcessPass: Failed to initialize TAA samplers.");
+            KITE_CORE_WARN("PostProcessPass: Failed to initialize TAA samplers.");
             return false;
         }
         return true;
@@ -571,7 +571,7 @@ namespace Axle::Passes {
                     sets.push_back(set);
                     return true;
                 })) {
-                AXLE_CORE_WARN("PostProcessPass: Failed to initialize TAA Descriptor Ring.");
+                KITE_CORE_WARN("PostProcessPass: Failed to initialize TAA Descriptor Ring.");
                 return false;
             }
         }
@@ -1148,7 +1148,7 @@ namespace Axle::Passes {
             };
             auto dispatchBloomDown = [&](std::string_view passName, RHITexture* source, RHITexture* destination, uint32_t level) -> bool {
                 if (!source || !destination || !source->IsValid() || !destination->IsValid()) {
-                    AXLE_CORE_ERROR("Bloom pass {0}: invalid source/destination", passName);
+                    KITE_CORE_ERROR("Bloom pass {0}: invalid source/destination", passName);
                     return false;
                 }
                 if (!beginPass(passName)) return false;
@@ -1157,7 +1157,7 @@ namespace Axle::Passes {
                     destination->GetWidth(), destination->GetHeight(),
                     level == 0u ? 0.0f : 1.0f);
                 if (!passUniform().UpdateData(&bloomConstants, sizeof(RHIBloomConstants))) {
-                    AXLE_CORE_ERROR("Bloom pass {0}: constant update failed", passName);
+                    KITE_CORE_ERROR("Bloom pass {0}: constant update failed", passName);
                     return false;
                 }
                 if (bloomPassIndex >= 11u) return false;
@@ -1165,7 +1165,7 @@ namespace Axle::Passes {
                 auto* storageSet = bloomSets[12u + bloomPassIndex++];
                 if (!bloomPool->UpdateTexture(textureSet, 0, 0, source->GetSRV()) ||
                     !bloomPool->UpdateStorageTexture(storageSet, 0, 0, destination->GetUAV())) {
-                    AXLE_CORE_ERROR("Bloom pass {0}: descriptor update failed", passName);
+                    KITE_CORE_ERROR("Bloom pass {0}: descriptor update failed", passName);
                     return false;
                 }
                 if (m_BloomSampler.IsValid() &&

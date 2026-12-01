@@ -28,33 +28,33 @@ ByteAddressBuffer                      g_GeometryArena         : register(t2, sp
 StructuredBuffer<DrawMeshTasksCommand> g_MeshTaskArg           : register(t3, space8);
 StructuredBuffer<uint>                 g_VisibleClusterIndices : register(t4, space8);
 
-#define AXLE_VIS_MESH_MODE_INDIRECT_LIST 0x80000000u
-#define AXLE_MESH_CLUSTERS_PER_TASK 32u
-#define AXLE_MESH_CHUNK_TRIS        64u
-#define AXLE_MESH_CHUNK_VERTS       192u
+#define KITE_VIS_MESH_MODE_INDIRECT_LIST 0x80000000u
+#define KITE_MESH_CLUSTERS_PER_TASK 32u
+#define KITE_MESH_CHUNK_TRIS        64u
+#define KITE_MESH_CHUNK_VERTS       192u
 
 struct MeshTaskPayload {
     uint BaseSelectedIdx;
     uint ClusterCount;
-    uint ChunkPrefix[AXLE_MESH_CLUSTERS_PER_TASK];
-    uint ChunkTotal[AXLE_MESH_CLUSTERS_PER_TASK];
-    uint OrigClusterIdx[AXLE_MESH_CLUSTERS_PER_TASK];
+    uint ChunkPrefix[KITE_MESH_CLUSTERS_PER_TASK];
+    uint ChunkTotal[KITE_MESH_CLUSTERS_PER_TASK];
+    uint OrigClusterIdx[KITE_MESH_CLUSTERS_PER_TASK];
 };
 
 groupshared MeshTaskPayload s_Payload;
-groupshared uint gs_LaneChunks[AXLE_MESH_CLUSTERS_PER_TASK];
+groupshared uint gs_LaneChunks[KITE_MESH_CLUSTERS_PER_TASK];
 
-[numthreads(AXLE_MESH_CLUSTERS_PER_TASK, 1, 1)]
+[numthreads(KITE_MESH_CLUSTERS_PER_TASK, 1, 1)]
 void TSMain(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
-    bool useIndirectList = (u_VisRasterPush.ModeFlags & AXLE_VIS_MESH_MODE_INDIRECT_LIST) != 0u;
+    bool useIndirectList = (u_VisRasterPush.ModeFlags & KITE_VIS_MESH_MODE_INDIRECT_LIST) != 0u;
     uint baseOffset = (!useIndirectList && u_VisRasterPush.ModeFlags > 0u) ? u_VisRasterPush.DrawRecordIndex : 0u;
     uint totalEnd = (!useIndirectList && u_VisRasterPush.ModeFlags > 0u)
         ? (baseOffset + u_VisRasterPush.ModeFlags)
         : g_MeshTaskArg[0].SelectedClusterCount;
 
-    uint baseCluster = baseOffset + gid.x * AXLE_MESH_CLUSTERS_PER_TASK;
+    uint baseCluster = baseOffset + gid.x * KITE_MESH_CLUSTERS_PER_TASK;
     uint validCount = (totalEnd > baseCluster)
-        ? min(AXLE_MESH_CLUSTERS_PER_TASK, totalEnd - baseCluster)
+        ? min(KITE_MESH_CLUSTERS_PER_TASK, totalEnd - baseCluster)
         : 0u;
 
     uint chunks = 0u;
@@ -63,7 +63,7 @@ void TSMain(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
         origIdx = useIndirectList ? g_VisibleClusterIndices[baseCluster + gtid] : (baseCluster + gtid);
         GPUSelectedCluster sc = g_SelectedClusters[origIdx];
         uint triCount = sc.IndexCount / 3u;
-        chunks = (triCount + (AXLE_MESH_CHUNK_TRIS - 1u)) / AXLE_MESH_CHUNK_TRIS;
+        chunks = (triCount + (KITE_MESH_CHUNK_TRIS - 1u)) / KITE_MESH_CHUNK_TRIS;
     }
     gs_LaneChunks[gtid] = chunks;
     s_Payload.OrigClusterIdx[gtid] = origIdx;
@@ -74,7 +74,7 @@ void TSMain(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
         s_Payload.ClusterCount = validCount;
         uint running = 0u;
         [unroll]
-        for (uint i = 0u; i < AXLE_MESH_CLUSTERS_PER_TASK; ++i) {
+        for (uint i = 0u; i < KITE_MESH_CLUSTERS_PER_TASK; ++i) {
             uint c = (i < validCount) ? gs_LaneChunks[i] : 0u;
             s_Payload.ChunkPrefix[i] = running;
             running += c;
@@ -95,13 +95,13 @@ struct MeshVertexOut {
 groupshared uint gs_LocalClusterSlot;
 
 [outputtopology("triangle")]
-[numthreads(AXLE_MESH_CHUNK_TRIS, 1, 1)]
+[numthreads(KITE_MESH_CHUNK_TRIS, 1, 1)]
 void MSMain(
     in payload MeshTaskPayload p,
     uint gtid : SV_GroupThreadID,
     uint3 gid : SV_GroupID,
-    out vertices MeshVertexOut outVerts[AXLE_MESH_CHUNK_VERTS],
-    out indices uint3 outTris[AXLE_MESH_CHUNK_TRIS])
+    out vertices MeshVertexOut outVerts[KITE_MESH_CHUNK_VERTS],
+    out indices uint3 outTris[KITE_MESH_CHUNK_TRIS])
 {
     if (gtid == 0u) {
         gs_LocalClusterSlot = 0xFFFFFFFFu;
@@ -124,9 +124,9 @@ void MSMain(
         sc = g_SelectedClusters[selectedIdx];
         uint totalTris = sc.IndexCount / 3u;
         uint localChunk = gid.x - p.ChunkPrefix[localSlot];
-        chunkFirstTri = localChunk * AXLE_MESH_CHUNK_TRIS;
+        chunkFirstTri = localChunk * KITE_MESH_CHUNK_TRIS;
         if (chunkFirstTri < totalTris) {
-            chunkTriCount = min(AXLE_MESH_CHUNK_TRIS, totalTris - chunkFirstTri);
+            chunkTriCount = min(KITE_MESH_CHUNK_TRIS, totalTris - chunkFirstTri);
         }
     }
 
@@ -147,7 +147,7 @@ void MSMain(
         int vIdx = baseVert + int(triIdx[k]);
         uint posByte = uint(vIdx) * 64u; // sizeof(RHIVertex3D) == 64; Position at offset 0
         float3 localPos = asfloat(g_GeometryArena.Load3(posByte));
-        float4 worldPos = AxleInstanceTransformPoint(inst, localPos);
+        float4 worldPos = KiteInstanceTransformPoint(inst, localPos);
         MeshVertexOut v;
         v.PositionCS = mul(u_ViewProjection, worldPos);
         v.VisID = uint2(selectedIdx + 1u, globalTri);

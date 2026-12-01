@@ -1,9 +1,9 @@
-#include <Axle/MeshResourceResolver.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/AssetSerializer.hpp>
+#include <Kite/MeshResourceResolver.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/AssetSerializer.hpp>
 
-namespace Axle {
-    uint64_t MeshSourceRevision(const AxleMeshSource& source) {
+namespace Kite {
+    uint64_t MeshSourceRevision(const KiteMeshSource& source) {
         uint64_t revision = 14695981039346656037ull;
         auto append = [&](const void* bytes, size_t count) {
             auto data = static_cast<const uint8_t*>(bytes);

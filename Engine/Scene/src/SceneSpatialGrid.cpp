@@ -1,4 +1,4 @@
-#include <Axle/SceneSpatialGrid.hpp>
+#include <Kite/SceneSpatialGrid.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -6,7 +6,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace Axle {
+namespace Kite {
     namespace {
         bool IsFinite(const glm::vec3& value) {
             return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);

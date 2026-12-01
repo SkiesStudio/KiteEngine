@@ -1,10 +1,10 @@
-#include <Axle/BlendSpace2D.hpp>
+#include <Kite/BlendSpace2D.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         struct Point2D {

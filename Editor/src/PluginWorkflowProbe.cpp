@@ -1,30 +1,30 @@
 #include "EditorLayer.hpp"
-#include <Axle/Application.hpp>
-#include <Axle/ExtensionDocument.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/UI/UIParser.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/Application.hpp>
+#include <Kite/ExtensionDocument.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/UI/UIParser.hpp>
+#include <Kite/Log.hpp>
 #include <sstream>
 #include <chrono>
 #include <stdexcept>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/UIComponents.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/UIComponents.hpp>
 namespace {
 void Require(bool condition, const char* message) { if (!condition) throw std::runtime_error(message); }
-struct FailingStart final : Axle::SceneExtension {
+struct FailingStart final : Kite::SceneExtension {
     bool Failed = false;
-    void Destroy(Axle::Entity) override {}
-    bool CanCopy(Axle::Entity) const override { return true; }
-    bool Copy(Axle::Entity, const Axle::SceneExtension&, Axle::Entity, const std::unordered_map<std::uint64_t,std::uint64_t>&) override { return true; }
-    bool Serialize(Axle::Entity, std::ostream&) const override { return true; }
-    bool Deserialize(Axle::Entity, const std::string&, const std::vector<std::string>&) override { return false; }
+    void Destroy(Kite::Entity) override {}
+    bool CanCopy(Kite::Entity) const override { return true; }
+    bool Copy(Kite::Entity, const Kite::SceneExtension&, Kite::Entity, const std::unordered_map<std::uint64_t,std::uint64_t>&) override { return true; }
+    bool Serialize(Kite::Entity, std::ostream&) const override { return true; }
+    bool Deserialize(Kite::Entity, const std::string&, const std::vector<std::string>&) override { return false; }
     bool Ready(std::vector<std::string>&) const override { return !Failed; }
     void Start() override { Failed = true; }
 };
 }
 void EditorLayer::VerifyPluginWorkflow() {
-    using namespace Axle;
+    using namespace Kite;
     const auto root = Project::GetProjectDirectory();
     Require(std::filesystem::exists(root / "workflow.state"), "Plugin workflow probe requires the generated disposable fixture");
     Require(m_PluginSession && m_PluginSession->MatchesDesired(), "Native template did not activate in the product");
@@ -57,7 +57,7 @@ void EditorLayer::VerifyPluginWorkflow() {
     const auto runtimeBody = m_RuntimeScene->GetEntityByUUID(bodyActor.GetUUID()).GetComponent<RigidBody3D>().RuntimeBodyID;
     m_PhysicsScene->GetBodyInterface().SetMotionType(runtimeBody,JPH::EMotionType::Static,JPH::EActivation::DontActivate);
     Require(SerializeEditorScene() == bodyAuthored, "Dirty capture read the Play physics world");
-    Require(SaveScene(root/"assets/scenes/AuthoredBody.axlescene"), "Could not save the edit scene during Play");
+    Require(SaveScene(root/"assets/scenes/AuthoredBody.kitescene"), "Could not save the edit scene during Play");
     m_ShowPluginsPanel = true;
     m_SceneHierarchyPanel.SetSelectedEntity(m_RuntimeScene->GetEntityByUUID(UUID(100)));
     Require(Application::Get().Run(6), "Native plugin UI/render frames failed");
@@ -80,7 +80,7 @@ void EditorLayer::VerifyPluginWorkflow() {
     Require(!m_DocumentGuard.Check("probe-cancel", "Probe cancellation", [] {}), "Dirty UI did not request a decision");
     m_DocumentGuard.Resolve(DocumentGuard::Choice::Cancel);
     Require(firstCanvas.Document->IsDirty() && SerializeEditorScene() == captured && !std::filesystem::exists(firstPath), "Cancel changed dirty UI data");
-    m_CurrentScenePath = root / "assets/scenes/Guarded.axlescene";
+    m_CurrentScenePath = root / "assets/scenes/Guarded.kitescene";
     std::function<void()> saveAction;
     bool proceeded = false;
     saveAction = [&] { if (m_DocumentGuard.Check("probe-save", "Probe saving new UI documents", saveAction)) proceeded = true; };
@@ -120,13 +120,13 @@ void EditorLayer::VerifyPluginWorkflow() {
     OpenUICanvasDesigner(firstPath);
     const auto shader = oldAssets / "shaders/Relocated.hlsl";
     Require(FileSystem::WriteTextFileAtomically(shader,"// clean shader document\n"), "Could not write shader fixture"); m_HLSLStudioPanel.OpenFile(shader);
-    const auto assembly = oldAssets / "RelocatedPrefab.axleasset";
+    const auto assembly = oldAssets / "RelocatedPrefab.kiteasset";
     Require(PrefabSerializer::Serialize(assembly,m_EditorScene->GetEntityByUUID(UUID(100))), "Could not write Prefab fixture"); m_PrefabStudioPanel.SetPrefab(assembly);
-    const auto effect = oldAssets / "Relocated.axleasset";
+    const auto effect = oldAssets / "Relocated.kiteasset";
     auto& vfxPanel = GetVFXStudioPanel();
     Require(vfxPanel.SaveDocumentAs(PathToUtf8(effect)), "Could not write VFX fixture");
     const auto originalUI = FileSystem::ReadTextFile(firstPath);
-    const auto copiedProject = root / ("ProductSaveAs-"+std::to_string(static_cast<std::uint64_t>(UUID{}))) / "Copied.axleproj";
+    const auto copiedProject = root / ("ProductSaveAs-"+std::to_string(static_cast<std::uint64_t>(UUID{}))) / "Copied.kiteproj";
     Require(Project::SaveActive(copiedProject), "Save As failed to preserve assets and project plugin sources");
     RelocateCleanDocuments(oldAssets,Project::GetAssetDirectory()); m_CurrentProjectPath = copiedProject;
     Require(m_PluginSession->SetProjectFile(copiedProject), "Save As did not update the plugin session");
@@ -138,7 +138,7 @@ void EditorLayer::VerifyPluginWorkflow() {
         m_PrefabStudioPanel.GetCurrentAsset() == newAssets / assembly.lexically_relative(oldAssets) &&
         PathFromUtf8(vfxPanel.GetDocument().GetFilePath()) == newAssets / effect.lexically_relative(oldAssets), "Save As left private documents on the old root");
     movingCanvas.Document->GetRootNode()->ID = "ChangedInCopiedProject"; movingCanvas.Document->SetDirty();
-    Require(SaveScene(newAssets/"scenes/Copied.axlescene"), "Relocated scene/UI could not be saved");
+    Require(SaveScene(newAssets/"scenes/Copied.kitescene"), "Relocated scene/UI could not be saved");
     Require(FileSystem::ReadTextFile(firstPath) == originalUI && FileSystem::ReadTextFile(copiedUI) != originalUI, "Relocated UI wrote back into the original project");
-    AXLE_INFO("Native plugin product workflow: PASS (Inspector/render frames, failed Clone/Start rollback, Play/Stop, read-only capture, Canvas Save/Cancel/Discard, conflict refusal, reopen, Save As with private documents)");
+    KITE_INFO("Native plugin product workflow: PASS (Inspector/render frames, failed Clone/Start rollback, Play/Stop, read-only capture, Canvas Save/Cancel/Discard, conflict refusal, reopen, Save As with private documents)");
 }

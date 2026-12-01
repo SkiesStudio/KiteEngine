@@ -1,6 +1,6 @@
-#include <Axle/DerivedCacheStore.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/DerivedCacheStore.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Path.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -20,7 +20,7 @@
 #include <windows.h>
 #endif
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 
@@ -71,7 +71,7 @@ namespace Axle {
                 return false;
             }
             if (reader.ProductKey() != expectedKey) {
-                if (outError) *outError = "AXDC ProductKey mismatch";
+                if (outError) *outError = "KTDC ProductKey mismatch";
                 return false;
             }
             if (!reader.ValidateAllSections(outError)) {
@@ -92,7 +92,7 @@ namespace Axle {
 
     SHA256Digest DerivedCacheStore::ComputeProductKey(const DerivedProductKeyInput& input) {
         SHA256Hasher hasher;
-        hasher.Update("AXLE_DERIVED_KEY_V1");
+        hasher.Update("KITE_DERIVED_KEY_V1");
         hasher.UpdateU64(input.CanonicalAssetUUID);
         hasher.UpdateLengthFramed(input.NormalizedPath);
         hasher.Update(input.SourceContentHash.Bytes.data(), input.SourceContentHash.Bytes.size());
@@ -106,7 +106,7 @@ namespace Axle {
 
     SHA256Digest DerivedCacheStore::ComputeCookProfileHash(const ProjectCookProfileConfig& profile) {
         SHA256Hasher hasher;
-        hasher.Update("AXLE_COOK_PROFILE_V1");
+        hasher.Update("KITE_COOK_PROFILE_V1");
         hasher.UpdateLengthFramed(profile.Name);
         hasher.UpdateU32(profile.MaxTextureResolution);
         hasher.UpdateLengthFramed(profile.TextureCompressionPolicy);
@@ -120,7 +120,7 @@ namespace Axle {
 
     std::filesystem::path DerivedCacheStore::GetEntryPath(const SHA256Digest& key) const {
         const std::string hex = key.ToHex();
-        return m_CacheRoot / hex.substr(0, 2) / (hex + ".axdc");
+        return m_CacheRoot / hex.substr(0, 2) / (hex + ".ktdc");
     }
 
     bool DerivedCacheStore::TryGet(const SHA256Digest& key,
@@ -145,7 +145,7 @@ namespace Axle {
 
         std::string validationErr;
         if (!ValidateContainerBytes(bytes, key, expectedDomainFourCC, &validationErr)) {
-            AXLE_WARN("DerivedCacheStore: Corrupt or mismatched entry '{0}' ({1}); auto-rebuilding",
+            KITE_WARN("DerivedCacheStore: Corrupt or mismatched entry '{0}' ({1}); auto-rebuilding",
                       PathToUtf8(entryPath), validationErr);
             std::filesystem::remove(entryPath, ec);
             if (outWasCorrupt) *outWasCorrupt = true;
@@ -286,4 +286,4 @@ namespace Axle {
         return snap;
     }
 
-} // namespace Axle
+} // namespace Kite

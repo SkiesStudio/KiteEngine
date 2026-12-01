@@ -1,19 +1,19 @@
-#include <Axle/ScenePhysicsBridge.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneData.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/ScriptableEntity.hpp>
+#include <Kite/ScenePhysicsBridge.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneData.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/ScriptableEntity.hpp>
 #include <algorithm>
 #include <cmath>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
     namespace {
         bool IsFiniteVec3(const glm::vec3& v) {
             return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
@@ -325,7 +325,7 @@ namespace Axle {
         const bool active = IsEntityActive(registry, entityID, isRuntime) && !detachForDormancy;
         const bool inSimulation = physicsScene->IsBodyInSimulation(rb.RuntimeBodyID);
         if (active && !physicsScene->IsBodyAlive(rb.RuntimeBodyID)) {
-            AXLE_CORE_WARN("ScenePhysicsBridge: cannot wake entity {0}; runtime body is no longer alive",
+            KITE_CORE_WARN("ScenePhysicsBridge: cannot wake entity {0}; runtime body is no longer alive",
                            static_cast<u32>(entityID));
             return;
         }
@@ -338,7 +338,7 @@ namespace Axle {
                 }
             }
             if (!worldFinite) {
-                AXLE_CORE_WARN("ScenePhysicsBridge: refusing to attach body for entity {0} with non-finite world matrix",
+                KITE_CORE_WARN("ScenePhysicsBridge: refusing to attach body for entity {0} with non-finite world matrix",
                                static_cast<u32>(entityID));
                 return;
             }
@@ -354,7 +354,7 @@ namespace Axle {
             }
             const glm::vec3 position = glm::vec3(world[3]) + rotation * offset;
             if (!IsFiniteVec3(position) || !IsFiniteQuat(rotation)) {
-                AXLE_CORE_WARN("ScenePhysicsBridge: refusing to attach body for entity {0} with non-finite transform",
+                KITE_CORE_WARN("ScenePhysicsBridge: refusing to attach body for entity {0} with non-finite transform",
                                static_cast<u32>(entityID));
                 return;
             }
@@ -365,14 +365,14 @@ namespace Axle {
             if (IsFiniteVec3(linearVel)) physicsScene->SetLinearVelocity(rb.RuntimeBodyID, linearVel);
             if (IsFiniteVec3(angularVel)) physicsScene->SetAngularVelocity(rb.RuntimeBodyID, angularVel);
             if (!physicsScene->SetBodyInSimulation(rb.RuntimeBodyID, true, rb.MotionType != BodyMotionType::Static)) {
-                AXLE_CORE_WARN("ScenePhysicsBridge: failed to add detached body for entity {0}",
+                KITE_CORE_WARN("ScenePhysicsBridge: failed to add detached body for entity {0}",
                                static_cast<u32>(entityID));
             }
             return;
         }
         const bool changed = physicsScene->SetBodyInSimulation(rb.RuntimeBodyID, active, true);
         if ((active || detachForDormancy) && !changed) {
-            AXLE_CORE_WARN("ScenePhysicsBridge: failed to synchronize body state for entity {0}",
+            KITE_CORE_WARN("ScenePhysicsBridge: failed to synchronize body state for entity {0}",
                            static_cast<u32>(entityID));
         }
     }

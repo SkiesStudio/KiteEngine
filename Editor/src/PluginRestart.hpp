@@ -5,7 +5,7 @@
 #include <memory>
 #include <string>
 #include <vector>
-namespace Axle {
+namespace Kite {
 // Parent owns the candidate process until a healthy child acknowledges startup.
 // A failed, timed out or cancelled candidate never closes the current Editor.
 class PluginRestart final {

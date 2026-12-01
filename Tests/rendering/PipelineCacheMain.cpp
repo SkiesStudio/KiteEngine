@@ -1,12 +1,12 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIDriverPipelineCache.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHIShader.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDriverPipelineCache.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHIShader.hpp>
 
 #include <cstdlib>
 #include <cstring>
@@ -15,8 +15,8 @@
 #include <string>
 #include <vector>
 
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 
 namespace {
 
@@ -74,20 +74,20 @@ namespace {
     };
 
     bool TestCPU() {
-        // 1. Default directory resolves under <LocalAppData>/AxleEngine/PSOCache when unset
+        // 1. Default directory resolves under <LocalAppData>/KiteEngine/PSOCache when unset
         {
-            ScopedEnvVar envGuard("AXLE_PSO_CACHE_DIR");
+            ScopedEnvVar envGuard("KITE_PSO_CACHE_DIR");
             envGuard.Set("");
             const auto defaultDir = RHIDevice::GetDefaultDriverPipelineCacheDirectory();
             const std::string utf8 = PathToUtf8(defaultDir);
             RENDER_CHECK(!defaultDir.empty(), "Default PSO cache directory must be non-empty");
-            RENDER_CHECK(utf8.find("AxleEngine/PSOCache") != std::string::npos,
-                         "Default PSO cache directory ends with AxleEngine/PSOCache");
+            RENDER_CHECK(utf8.find("KiteEngine/PSOCache") != std::string::npos,
+                         "Default PSO cache directory ends with KiteEngine/PSOCache");
 
-            const std::filesystem::path customOverride = PathFromUtf8(AXLE_TEST_WORKSPACE_DIR) / "CustomPSOCacheOverride";
+            const std::filesystem::path customOverride = PathFromUtf8(KITE_TEST_WORKSPACE_DIR) / "CustomPSOCacheOverride";
             envGuard.Set(PathToUtf8(customOverride));
             RENDER_CHECK(RHIDevice::GetDefaultDriverPipelineCacheDirectory() == customOverride,
-                         "AXLE_PSO_CACHE_DIR overrides default PSO cache directory");
+                         "KITE_PSO_CACHE_DIR overrides default PSO cache directory");
         }
 
         // 2. Cache filenames uniquely partition backend, device, and driver version
@@ -99,8 +99,8 @@ namespace {
         const std::string nameVkA = RHIDriverPipelineCache::BuildCacheFilename(vkDescA);
         const std::string nameDxB = RHIDriverPipelineCache::BuildCacheFilename(dxDescB);
         const std::string nameDxC = RHIDriverPipelineCache::BuildCacheFilename(dxDescC);
-        RENDER_CHECK(nameDxA.rfind("pso_dx12_", 0) == 0 && nameDxA.ends_with(".axlepso"), "DX12 cache filename format");
-        RENDER_CHECK(nameVkA.rfind("pso_vulkan_", 0) == 0 && nameVkA.ends_with(".axlepso"), "Vulkan cache filename format");
+        RENDER_CHECK(nameDxA.rfind("pso_dx12_", 0) == 0 && nameDxA.ends_with(".kitepso"), "DX12 cache filename format");
+        RENDER_CHECK(nameVkA.rfind("pso_vulkan_", 0) == 0 && nameVkA.ends_with(".kitepso"), "Vulkan cache filename format");
         RENDER_CHECK(nameDxA != nameVkA && nameDxA != nameDxB && nameDxA != nameDxC,
                      "PSO cache filenames isolate API, driver version, and deviceId");
 
@@ -262,15 +262,15 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
 
     bool TestGPU(RHIType backend) {
         const std::string backendName = (backend == RHIType::Direct3D12) ? "dx12" : "vulkan";
-        const std::filesystem::path workDir = PathFromUtf8(AXLE_TEST_WORKSPACE_DIR) / "PipelineCacheTests" / backendName;
+        const std::filesystem::path workDir = PathFromUtf8(KITE_TEST_WORKSPACE_DIR) / "PipelineCacheTests" / backendName;
         std::error_code ec;
         std::filesystem::remove_all(workDir, ec);
         const std::filesystem::path psoDir = workDir / "PSOCache";
-        const std::filesystem::path pakPath = workDir / "pkg" / "Data.axlepak";
+        const std::filesystem::path pakPath = workDir / "pkg" / "Data.kitepak";
         std::filesystem::create_directories(pakPath.parent_path(), ec);
         RENDER_CHECK(!ec, "Create test package directory");
 
-        // Package dummy asset and mount it to prove PSO cache stays strictly outside Data.axlepak
+        // Package dummy asset and mount it to prove PSO cache stays strictly outside Data.kitepak
         {
             PackageWriter writer;
             RENDER_CHECK(writer.Begin(pakPath), "Begin dummy package write");
@@ -279,7 +279,7 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
                          "Add dummy asset to package");
             RENDER_CHECK(writer.Finish(), "Finish dummy package");
         }
-        RENDER_CHECK(FileSystem::MountPackage(pakPath), "Mount dummy Data.axlepak");
+        RENDER_CHECK(FileSystem::MountPackage(pakPath), "Mount dummy Data.kitepak");
 
         const RHIShaderFormat shaderFormat = (backend == RHIType::Direct3D12) ? RHIShaderFormat::DXIL : RHIShaderFormat::SPIRV;
         TestShaders shaders;
@@ -341,7 +341,7 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
                              sizeof(RHIDriverPipelineCache::Header) + coldStats.SavedPayloadBytes,
                          "PSO cache file length equals header + saved payload");
 
-            // Confirm Data.axlepak contains zero PSO cache entries
+            // Confirm Data.kitepak contains zero PSO cache entries
             Package checkPak;
             RENDER_CHECK(checkPak.Open(pakPath), "Reopen dummy package");
             RENDER_CHECK(checkPak.GetEntryCount() == 1, "Package contains only dummy asset and no PSO cache");
@@ -516,11 +516,11 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
 } // namespace
 
 int main(int argc, char** argv) {
-    Axle::RenderTests::ConfigureFailureReporting();
-    Axle::Log::Init();
+    Kite::RenderTests::ConfigureFailureReporting();
+    Kite::Log::Init();
 
     if (argc < 2) {
-        std::cerr << "Usage: AxlePipelineCacheTests <cpu|dx12|vulkan>\n";
+        std::cerr << "Usage: KitePipelineCacheTests <cpu|dx12|vulkan>\n";
         return 1;
     }
 

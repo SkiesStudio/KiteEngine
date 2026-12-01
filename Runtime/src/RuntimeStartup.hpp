@@ -1,8 +1,8 @@
 #pragma once
-#include <Axle/Project.hpp>
-#include <Axle/RHI/RHISwitcher.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/RHI/RHISwitcher.hpp>
 
-namespace Axle {
+namespace Kite {
     struct RuntimeStartup {
         std::filesystem::path ProjectPath;
         std::shared_ptr<Project> ProjectDefinition;

@@ -1,6 +1,6 @@
-#include <Axle/PlatformUtils.hpp>
-#include <Axle/Application.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/PlatformUtils.hpp>
+#include <Kite/Application.hpp>
+#include <Kite/Path.hpp>
 #include <cstring>
 #include <iterator>
 
@@ -19,7 +19,7 @@
 #pragma comment(lib, "shell32.lib")
 #endif
 
-namespace Axle {
+namespace Kite {
 
 #ifdef _WIN32
     namespace {

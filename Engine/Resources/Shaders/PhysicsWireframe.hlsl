@@ -1,5 +1,5 @@
 // =============================================================================
-// AxleEngine - Modern Cross-API Physics Wireframe & Debug Shader (HLSL 2021)
+// KiteEngine - Modern Cross-API Physics Wireframe & Debug Shader (HLSL 2021)
 // Line-Topology Vertex and Fragment Shader for Jolt Physics Debug Visualization
 // =============================================================================
 

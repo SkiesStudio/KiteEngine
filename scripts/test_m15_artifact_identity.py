@@ -12,7 +12,7 @@ from validate_artifact_identity import validate_manifest
 def manifest_for(root: Path, artifact: Path) -> Path:
     relative = artifact.relative_to(root).as_posix()
     data = {
-        "schema": "axle.m15.artifact-identity",
+        "schema": "kite.m15.artifact-identity",
         "version": 1,
         "source_commit": "a23404f",
         "backend": "dx12",

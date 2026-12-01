@@ -1,12 +1,12 @@
-#include <Axle/SkinningPipeline.hpp>
-#include <Axle/RenderCommand.hpp>
-#include <Axle/Buffer.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/SkinningPipeline.hpp>
+#include <Kite/RenderCommand.hpp>
+#include <Kite/Buffer.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
 #include <algorithm>
 
-namespace Axle {
+namespace Kite {
 
     SkinningPipeline::SkinningPipeline() {
     }
@@ -177,7 +177,7 @@ namespace Axle {
         }
 
         m_ShadowShader = std::make_shared<Shader>(shadowVertSrc, shadowFragSrc);
-        AXLE_CORE_INFO("[SkinningPipeline] Initialized Skeletal Mesh GPU skinning shaders successfully.");
+        KITE_CORE_INFO("[SkinningPipeline] Initialized Skeletal Mesh GPU skinning shaders successfully.");
     }
 
     void SkinningPipeline::UploadBonePalette(Shader& shader, const std::vector<glm::mat4>& boneMatrices) {

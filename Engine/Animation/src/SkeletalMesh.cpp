@@ -1,11 +1,11 @@
-#include <Axle/SkeletalMesh.hpp>
-#include <Axle/SkeletalMeshLOD.hpp>
-#include <Axle/GeometryTangents.hpp>
+#include <Kite/SkeletalMesh.hpp>
+#include <Kite/SkeletalMeshLOD.hpp>
+#include <Kite/GeometryTangents.hpp>
 #include <algorithm>
 #include <cmath>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 
     void SkeletalVertex::AddBoneData(int boneID, float weight) {
         if (weight <= 1e-6f || boneID < 0 || !std::isfinite(weight)) return;

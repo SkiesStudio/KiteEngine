@@ -1,11 +1,11 @@
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
 #include <algorithm>
 #include <limits>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
 
     RHITexture::~RHITexture() {
         Shutdown();
@@ -89,7 +89,7 @@ namespace Axle::RHI {
 
         auto& rhiDevice = RHIDevice::Get();
         if (!rhiDevice.CanCreateResources()) {
-            AXLE_CORE_ERROR("RHITexture::Init failed: RHIDevice is not initialized!");
+            KITE_CORE_ERROR("RHITexture::Init failed: RHIDevice is not initialized!");
             return false;
         }
 
@@ -122,7 +122,7 @@ namespace Axle::RHI {
             (((desc.Usage & RHITextureUsage::ColorAttachment) || (desc.Usage & RHITextureUsage::DepthStencil)) &&
                 (desc.Width > limits.dimensions.attachmentMaxDim || desc.Height > limits.dimensions.attachmentMaxDim ||
                  desc.ArrayLayers > limits.dimensions.attachmentLayerMaxNum))) {
-            AXLE_CORE_ERROR("RHITexture '{}': invalid dimensions, format, samples or usage", desc.DebugName);
+            KITE_CORE_ERROR("RHITexture '{}': invalid dimensions, format, samples or usage", desc.DebugName);
             return rhiDevice.ObserveResult(nri::Result::INVALID_ARGUMENT, "ValidateTextureDesc", desc.DebugName);
         }
         // Pinned NRI attaches sliced-3D metadata to these Vulkan views, which
@@ -142,7 +142,7 @@ namespace Axle::RHI {
         if (desc.SampleCount == 8) required |= nri::FormatSupportBits::MULTISAMPLE_8X;
         if (support == nri::FormatSupportBits::UNSUPPORTED ||
             (static_cast<uint32_t>(support) & static_cast<uint32_t>(required)) != static_cast<uint32_t>(required)) {
-            AXLE_CORE_ERROR("RHITexture '{}': requested format usage is unsupported", desc.DebugName);
+            KITE_CORE_ERROR("RHITexture '{}': requested format usage is unsupported", desc.DebugName);
             return rhiDevice.ObserveResult(nri::Result::UNSUPPORTED, "ValidateTextureFormat", desc.DebugName);
         }
 
@@ -196,7 +196,7 @@ namespace Axle::RHI {
 
             res = ScopedRHIFault::Invoke("CreateTextureSRV", [&] { return core.CreateTextureView(srvView, m_SRV); });
             if (res != nri::Result::SUCCESS || !m_SRV) {
-                AXLE_CORE_ERROR("RHITexture::Init failed to create SRV! Result: {0}", static_cast<int>(res));
+                KITE_CORE_ERROR("RHITexture::Init failed to create SRV! Result: {0}", static_cast<int>(res));
                 Shutdown();
                 return false;
             }
@@ -211,7 +211,7 @@ namespace Axle::RHI {
                     mipSrvView.mipNum = 1;
                     res = ScopedRHIFault::Invoke("CreateTextureSRV", [&] { return core.CreateTextureView(mipSrvView, m_MipSRVs[mip]); });
                     if (res != nri::Result::SUCCESS || !m_MipSRVs[mip]) {
-                        AXLE_CORE_ERROR("RHITexture::Init failed to create per-mip SRV mip {0}! Result: {1}", mip, static_cast<int>(res));
+                        KITE_CORE_ERROR("RHITexture::Init failed to create per-mip SRV mip {0}! Result: {1}", mip, static_cast<int>(res));
                         Shutdown();
                         return false;
                     }
@@ -232,7 +232,7 @@ namespace Axle::RHI {
 
             res = ScopedRHIFault::Invoke("CreateTextureRTV", [&] { return core.CreateTextureView(rtvView, m_RTV); });
             if (res != nri::Result::SUCCESS || !m_RTV) {
-                AXLE_CORE_ERROR("RHITexture::Init failed to create RTV! Result: {0}", static_cast<int>(res));
+                KITE_CORE_ERROR("RHITexture::Init failed to create RTV! Result: {0}", static_cast<int>(res));
                 Shutdown();
                 return false;
             }
@@ -251,7 +251,7 @@ namespace Axle::RHI {
 
             res = ScopedRHIFault::Invoke("CreateTextureDSV", [&] { return core.CreateTextureView(dsvView, m_DSV); });
             if (res != nri::Result::SUCCESS || !m_DSV) {
-                AXLE_CORE_ERROR("RHITexture::Init failed to create DSV! Result: {0}", static_cast<int>(res));
+                KITE_CORE_ERROR("RHITexture::Init failed to create DSV! Result: {0}", static_cast<int>(res));
                 Shutdown();
                 return false;
             }
@@ -272,7 +272,7 @@ namespace Axle::RHI {
 
             res = ScopedRHIFault::Invoke("CreateTextureUAV", [&] { return core.CreateTextureView(uavView, m_UAV); });
             if (res != nri::Result::SUCCESS || !m_UAV) {
-                AXLE_CORE_ERROR("RHITexture::Init failed to create UAV! Result: {0}", static_cast<int>(res));
+                KITE_CORE_ERROR("RHITexture::Init failed to create UAV! Result: {0}", static_cast<int>(res));
                 Shutdown();
                 return false;
             }
@@ -287,7 +287,7 @@ namespace Axle::RHI {
                     mipUavView.sliceNum = static_cast<nri::Dim_t>(std::max(1u, desc.Depth >> mip));
                 res = ScopedRHIFault::Invoke("CreateTextureUAV", [&] { return core.CreateTextureView(mipUavView, m_MipUAVs[mip]); });
                 if (res != nri::Result::SUCCESS || !m_MipUAVs[mip]) {
-                    AXLE_CORE_ERROR("RHITexture::Init failed to create per-mip UAV mip {0}! Result: {1}", mip, static_cast<int>(res));
+                    KITE_CORE_ERROR("RHITexture::Init failed to create per-mip UAV mip {0}! Result: {1}", mip, static_cast<int>(res));
                     Shutdown();
                     return false;
                 }

@@ -1,7 +1,7 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/RHI/RHIParallelRecording.hpp>
+#include <Kite/RHI/RHIParallelRecording.hpp>
 
-namespace Axle::RenderTests {
+namespace Kite::RenderTests {
 
     bool RunRenderParallelRecordingUnitTests() {
         std::cout << "  [ParallelRecording] Running C11-04 probe and CPU fallback tests...\n";

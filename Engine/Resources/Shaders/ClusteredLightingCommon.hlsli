@@ -1,5 +1,5 @@
-#ifndef AXLE_CLUSTERED_LIGHTING_COMMON_INCLUDED
-#define AXLE_CLUSTERED_LIGHTING_COMMON_INCLUDED
+#ifndef KITE_CLUSTERED_LIGHTING_COMMON_INCLUDED
+#define KITE_CLUSTERED_LIGHTING_COMMON_INCLUDED
 
 // Shared view-frustum Clustered Forward+ ABI (space3, t1..t4).
 // Compatible with ForwardPBR.hlsl (b2 space0 MultiLightBuffer),
@@ -33,24 +33,24 @@ struct ClusteredLightRecord {
     uint4  Meta;                  // x = lightType(0..3), y = shadowSlot(0..15 or 0xFFFFFFFF), zw = stableLightKey
 };
 
-#define AXLE_CLUSTER_LIGHT_TYPE_DIRECTIONAL 0u
-#define AXLE_CLUSTER_LIGHT_TYPE_POINT       1u
-#define AXLE_CLUSTER_LIGHT_TYPE_SPOT        2u
-#define AXLE_CLUSTER_LIGHT_TYPE_RECT        3u
-#define AXLE_CLUSTER_MODE_ENABLED           1u
-#define AXLE_CLUSTER_MODE_OVERFLOW_FALLBACK 2u
-#define AXLE_CLUSTER_NO_OVERFLOW            0xFFFFFFFFu
+#define KITE_CLUSTER_LIGHT_TYPE_DIRECTIONAL 0u
+#define KITE_CLUSTER_LIGHT_TYPE_POINT       1u
+#define KITE_CLUSTER_LIGHT_TYPE_SPOT        2u
+#define KITE_CLUSTER_LIGHT_TYPE_RECT        3u
+#define KITE_CLUSTER_MODE_ENABLED           1u
+#define KITE_CLUSTER_MODE_OVERFLOW_FALLBACK 2u
+#define KITE_CLUSTER_NO_OVERFLOW            0xFFFFFFFFu
 
 StructuredBuffer<ClusterLightHeader>   g_ClusterLightHeader  : register(t1, space3);
 StructuredBuffer<uint4>                g_ClusterGrid         : register(t2, space3);
 StructuredBuffer<uint>                 g_ClusterLightIndices : register(t3, space3);
 StructuredBuffer<ClusteredLightRecord> g_ClusteredLights     : register(t4, space3);
 
-bool AxleClusteredLightingEnabled() {
-    return (g_ClusterLightHeader[0].LightAndMode.y & AXLE_CLUSTER_MODE_ENABLED) != 0u;
+bool KiteClusteredLightingEnabled() {
+    return (g_ClusterLightHeader[0].LightAndMode.y & KITE_CLUSTER_MODE_ENABLED) != 0u;
 }
 
-uint AxleComputeClusterIndexFromFragment(float2 pixelXY, float3 worldPos) {
+uint KiteComputeClusterIndexFromFragment(float2 pixelXY, float3 worldPos) {
     ClusterLightHeader hdr = g_ClusterLightHeader[0];
     float4 vp = hdr.ViewCol0 * worldPos.x +
                 hdr.ViewCol1 * worldPos.y +

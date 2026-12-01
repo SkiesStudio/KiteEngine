@@ -5,24 +5,24 @@
 #include "SkyboxAndResolvePass.hpp"
 #include "VFXTranslucentPass.hpp"
 #include "NativeForwardSource.hpp"
-#include <Axle/GIService.hpp>
-#include <Axle/GPUInstanceStream.hpp>
-#include <Axle/LODSelection.hpp>
-#include <Axle/LightingService.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/MaterialTextureCache.hpp>
-#include <Axle/ReflectionService.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIVertexLayout.hpp>
+#include <Kite/GIService.hpp>
+#include <Kite/GPUInstanceStream.hpp>
+#include <Kite/LODSelection.hpp>
+#include <Kite/LightingService.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/MaterialTextureCache.hpp>
+#include <Kite/ReflectionService.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIVertexLayout.hpp>
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 
-namespace Axle::Passes {
-    using namespace Axle::RHI;
+namespace Kite::Passes {
+    using namespace Kite::RHI;
 
     namespace {
         struct alignas(16) ForwardIndirectInstanceMaterial {
@@ -149,7 +149,7 @@ namespace Axle::Passes {
             cullerDesc.FrameSlotCount = 3u;
             cullerDesc.DebugName = "CameraGPUIndirectCuller";
             if (!m_CameraIndirectCuller.Init(cullerDesc)) {
-                AXLE_CORE_WARN("ForwardOpaquePass: CameraGPUIndirectCuller init failed ({}); using CPUForward batching.",
+                KITE_CORE_WARN("ForwardOpaquePass: CameraGPUIndirectCuller init failed ({}); using CPUForward batching.",
                                m_CameraIndirectCuller.GetDiagnostic());
                 m_CameraIndirectCuller.Shutdown();
             }
@@ -553,18 +553,18 @@ namespace Axle::Passes {
             LoadSceneShaderSource("ForwardScene.hlsl", shaderPath, shaderSource, "ForwardOpaquePass");
         }
         if (shaderSource.empty() || shaderSource.find("cbuffer CascadeReceiver") == std::string::npos ||
-            shaderSource.find("AXLE_FORWARD_LOCAL_SHADOWS") == std::string::npos ||
+            shaderSource.find("KITE_FORWARD_LOCAL_SHADOWS") == std::string::npos ||
             shaderSource.find("VSMainSkinned") == std::string::npos ||
             shaderSource.find("VSMainIndirectArena") == std::string::npos ||
-            shaderSource.find("AxleApplyLODDither") == std::string::npos ||
+            shaderSource.find("KiteApplyLODDither") == std::string::npos ||
             shaderSource.find("g_ClusterLightHeader") == std::string::npos) {
             shaderSource = kNativeForwardSource;
             shaderPath = std::filesystem::path("ForwardPBR.hlsl");
         }
 
-        const std::vector<RHIShaderMacro> indirectMacros = { { "AXLE_INDIRECT_ARENA_FORWARD", "1" } };
+        const std::vector<RHIShaderMacro> indirectMacros = { { "KITE_INDIRECT_ARENA_FORWARD", "1" } };
         return CompileSceneShaderEntry(device, shaderSource, shaderPath, "VSMain", RHIShaderStage::Vertex, m_VertexShader, "ForwardOpaquePass VS") &&
-               CompileSceneShaderEntry(device, shaderSource, shaderPath, "VSMainSkinned", RHIShaderStage::Vertex, m_VertexShaderSkinned, "ForwardOpaquePass Skinned VS", { { "AXLE_SKINNED_VERTEX", "1" } }) &&
+               CompileSceneShaderEntry(device, shaderSource, shaderPath, "VSMainSkinned", RHIShaderStage::Vertex, m_VertexShaderSkinned, "ForwardOpaquePass Skinned VS", { { "KITE_SKINNED_VERTEX", "1" } }) &&
                CompileSceneShaderEntry(device, shaderSource, shaderPath, "VSMainIndirectArena", RHIShaderStage::Vertex, m_VertexShaderIndirect, "ForwardOpaquePass Indirect VS", indirectMacros) &&
                CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSMain", RHIShaderStage::Fragment, m_PixelShader, "ForwardOpaquePass PS") &&
                CompileSceneShaderEntry(device, shaderSource, shaderPath, "PSReflectionMain", RHIShaderStage::Fragment, m_ReflectionPixelShader, "ForwardOpaquePass ReflectionPS") &&

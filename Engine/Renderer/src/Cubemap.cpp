@@ -1,18 +1,18 @@
-#include <Axle/Cubemap.hpp>
-#include <Axle/Shader.hpp>
-#include <Axle/PrimitiveMesh.hpp>
-#include <Axle/RenderCommand.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/Cubemap.hpp>
+#include <Kite/Shader.hpp>
+#include <Kite/PrimitiveMesh.hpp>
+#include <Kite/RenderCommand.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/Log.hpp>
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
-#include <Axle/ImageTextureCache.hpp>
+#include <Kite/ImageTextureCache.hpp>
 #include <cstring>
 #include <glm/gtc/matrix_transform.hpp>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         // Pre-computed capture views for 6 cubemap faces

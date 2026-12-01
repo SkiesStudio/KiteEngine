@@ -1,41 +1,41 @@
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AnimationDefinition.hpp>
-#include <Axle/AnimationIK.hpp>
-#include <Axle/AnimationResources.hpp>
-#include <Axle/AnimationRetargeter.hpp>
-#include <Axle/AnimationSceneBinding.hpp>
-#include <Axle/Animator.hpp>
-#include <Axle/ProjectCooker.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/CompiledControllerProgram.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/DataComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/ImageSource.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Material.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/Project.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/RenderWorld.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneAnimationSystem.hpp>
-#include <Axle/SceneCharacterBridge.hpp>
-#include <Axle/SceneEventBus.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/SkeletalMesh.hpp>
-#include <Axle/Skeleton.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationDefinition.hpp>
+#include <Kite/AnimationIK.hpp>
+#include <Kite/AnimationResources.hpp>
+#include <Kite/AnimationRetargeter.hpp>
+#include <Kite/AnimationSceneBinding.hpp>
+#include <Kite/Animator.hpp>
+#include <Kite/ProjectCooker.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/CompiledControllerProgram.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/DataComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/ImageSource.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Material.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneAnimationSystem.hpp>
+#include <Kite/SceneCharacterBridge.hpp>
+#include <Kite/SceneEventBus.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/SkeletalMesh.hpp>
+#include <Kite/Skeleton.hpp>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -65,7 +65,7 @@
 #include <unordered_set>
 #include <vector>
 
-using namespace Axle;
+using namespace Kite;
 
 namespace {
 
@@ -241,15 +241,15 @@ namespace {
         rig.CompatibilitySignature = SkeletonDefinition::ComputeSignature(rig.Bones);
 
         std::string err;
-        C11_CHECK(AnimationAssetCodec::SaveSkeleton((assets / "anim/RefHero_Skeleton.axleasset").generic_string(), rig, &err),
-                  ("Saved RefHero_Skeleton.axleasset: " + err).c_str());
+        C11_CHECK(AnimationAssetCodec::SaveSkeleton((assets / "anim/RefHero_Skeleton.kiteasset").generic_string(), rig, &err),
+                  ("Saved RefHero_Skeleton.kiteasset: " + err).c_str());
 
         // 2-slot 96B .skelgeom v3: slot_body (Red on Spine #2) + slot_gear (Green on HandR #5)
         SkeletalMeshData geo;
         geo.Name = "RefHeroGeo";
         geo.MaterialSlots = {
-            { "slot_body", "Body", "materials/M_RefRed.axleasset" },
-            { "slot_gear", "Gear", "materials/M_RefGreen.axleasset" }
+            { "slot_body", "Body", "materials/M_RefRed.kiteasset" },
+            { "slot_gear", "Gear", "materials/M_RefGreen.kiteasset" }
         };
         AppendXYQuad(geo, -0.50f, +0.20f, +0.95f, +1.45f, 2u, 0u); // Spine quad: center local (-0.15, 1.20)
         AppendXYQuad(geo, +0.35f, +0.95f, +1.15f, +1.65f, 5u, 1u); // HandR quad: center local (+0.65, 1.40)
@@ -262,14 +262,14 @@ namespace {
 
         out.HeroMeshDef.Id = "mesh-c11-hero";
         out.HeroMeshDef.Name = "RefHeroMesh";
-        out.HeroMeshDef.SkeletonRef = "anim/RefHero_Skeleton.axleasset";
+        out.HeroMeshDef.SkeletonRef = "anim/RefHero_Skeleton.kiteasset";
         out.HeroMeshDef.GeometryRef = "anim/RefHero_Geo.skelgeom";
         out.HeroMeshDef.SourceImportPath = "raw/hero.fbx"; // EditorOnly provenance
         out.HeroMeshDef.MaterialSlots = geo.MaterialSlots;
         C11_CHECK(AnimationAssetCodec::SaveSkeletalMesh(
-                      (assets / "anim/RefHero_Mesh.axleasset").generic_string(),
+                      (assets / "anim/RefHero_Mesh.kiteasset").generic_string(),
                       out.HeroMeshDef, &err),
-                  ("Saved RefHero_Mesh.axleasset: " + err).c_str());
+                  ("Saved RefHero_Mesh.kiteasset: " + err).c_str());
 
         auto saveClip = [&](const AnimationClipDefinition& def, const std::string& relPath) -> bool {
             std::string cErr;
@@ -283,7 +283,7 @@ namespace {
             AnimationClipDefinition idle;
             idle.Id = "clip-hero-idle";
             idle.Name = "RefHero_Idle";
-            idle.SkeletonRef = "anim/RefHero_Skeleton.axleasset";
+            idle.SkeletonRef = "anim/RefHero_Skeleton.kiteasset";
             idle.CompatibilitySignature = rig.CompatibilitySignature;
             idle.Duration = 1.60f;
             idle.FrameRate = 30.0f;
@@ -298,7 +298,7 @@ namespace {
             idle.Channels.push_back(std::move(spineCh));
             idle.Curves.push_back({ "c-glow", "WeaponGlow", AnimationInterpolation::Linear,
                                     { { 0.0f, 0.2f }, { 1.60f, 1.0f } } });
-            C11_CHECK(saveClip(idle, "anim/RefHero_Idle.axleasset"), "Saved Idle clip");
+            C11_CHECK(saveClip(idle, "anim/RefHero_Idle.kiteasset"), "Saved Idle clip");
         }
 
         // Walk clip with RootMotion + SyncMarker + FloatCurve
@@ -306,7 +306,7 @@ namespace {
             AnimationClipDefinition walk;
             walk.Id = "clip-hero-walk";
             walk.Name = "RefHero_Walk";
-            walk.SkeletonRef = "anim/RefHero_Skeleton.axleasset";
+            walk.SkeletonRef = "anim/RefHero_Skeleton.kiteasset";
             walk.CompatibilitySignature = rig.CompatibilitySignature;
             walk.Duration = 1.00f;
             walk.FrameRate = 30.0f;
@@ -320,7 +320,7 @@ namespace {
             walk.SyncMarkers = { { "sm-step-l", "LeftPlant", 0.25f }, { "sm-step-r", "RightPlant", 0.75f } };
             walk.Curves.push_back({ "c-walk-glow", "WeaponGlow", AnimationInterpolation::Linear,
                                     { { 0.0f, 0.5f }, { 1.0f, 1.5f } } });
-            C11_CHECK(saveClip(walk, "anim/RefHero_Walk.axleasset"), "Saved Walk clip");
+            C11_CHECK(saveClip(walk, "anim/RefHero_Walk.kiteasset"), "Saved Walk clip");
         }
 
         // Run clip with RootMotion + SyncMarker
@@ -328,7 +328,7 @@ namespace {
             AnimationClipDefinition run;
             run.Id = "clip-hero-run";
             run.Name = "RefHero_Run";
-            run.SkeletonRef = "anim/RefHero_Skeleton.axleasset";
+            run.SkeletonRef = "anim/RefHero_Skeleton.kiteasset";
             run.CompatibilitySignature = rig.CompatibilitySignature;
             run.Duration = 1.00f;
             run.FrameRate = 30.0f;
@@ -340,7 +340,7 @@ namespace {
             rootCh.Positions = { { 0.0f, { 0.0f, 0.0f, 0.0f } }, { 1.0f, { 0.0f, 0.0f, 3.0f } } };
             run.Channels.push_back(std::move(rootCh));
             run.SyncMarkers = { { "sm-run-l", "LeftPlant", 0.20f }, { "sm-run-r", "RightPlant", 0.70f } };
-            C11_CHECK(saveClip(run, "anim/RefHero_Run.axleasset"), "Saved Run clip");
+            C11_CHECK(saveClip(run, "anim/RefHero_Run.kiteasset"), "Saved Run clip");
         }
 
         // StrafeRight clip for 2D BlendSpace
@@ -348,7 +348,7 @@ namespace {
             AnimationClipDefinition strafe;
             strafe.Id = "clip-hero-strafe";
             strafe.Name = "RefHero_Strafe";
-            strafe.SkeletonRef = "anim/RefHero_Skeleton.axleasset";
+            strafe.SkeletonRef = "anim/RefHero_Skeleton.kiteasset";
             strafe.CompatibilitySignature = rig.CompatibilitySignature;
             strafe.Duration = 1.00f;
             strafe.FrameRate = 30.0f;
@@ -359,7 +359,7 @@ namespace {
             rootCh.BoneName = "Root";
             rootCh.Positions = { { 0.0f, { 0.0f, 0.0f, 0.0f } }, { 1.0f, { 1.2f, 0.0f, 0.0f } } };
             strafe.Channels.push_back(std::move(rootCh));
-            C11_CHECK(saveClip(strafe, "anim/RefHero_Strafe.axleasset"), "Saved Strafe clip");
+            C11_CHECK(saveClip(strafe, "anim/RefHero_Strafe.kiteasset"), "Saved Strafe clip");
         }
 
         // UpperAim layer clip: targets Head only so lower-body Spine & FootIK remain undisturbed.
@@ -367,7 +367,7 @@ namespace {
             AnimationClipDefinition aim;
             aim.Id = "clip-hero-aim";
             aim.Name = "RefHero_UpperAim";
-            aim.SkeletonRef = "anim/RefHero_Skeleton.axleasset";
+            aim.SkeletonRef = "anim/RefHero_Skeleton.kiteasset";
             aim.CompatibilitySignature = rig.CompatibilitySignature;
             aim.Duration = 1.00f;
             aim.FrameRate = 30.0f;
@@ -376,7 +376,7 @@ namespace {
             const glm::quat rotHead = glm::angleAxis(glm::radians(30.0f), glm::vec3(0.0f, 1.0f, 0.0f));
             headCh.Rotations = { { 0.0f, rotHead }, { 1.0f, rotHead } };
             aim.Channels.push_back(std::move(headCh));
-            C11_CHECK(saveClip(aim, "anim/RefHero_UpperAim.axleasset"), "Saved UpperAim clip");
+            C11_CHECK(saveClip(aim, "anim/RefHero_UpperAim.kiteasset"), "Saved UpperAim clip");
         }
 
         // Reload one-shot action clip emitting gameplay event "MagInserted" at t=0.10s
@@ -384,7 +384,7 @@ namespace {
             AnimationClipDefinition reload;
             reload.Id = "clip-hero-reload";
             reload.Name = "RefHero_Reload";
-            reload.SkeletonRef = "anim/RefHero_Skeleton.axleasset";
+            reload.SkeletonRef = "anim/RefHero_Skeleton.kiteasset";
             reload.CompatibilitySignature = rig.CompatibilitySignature;
             reload.Duration = 0.60f;
             reload.FrameRate = 30.0f;
@@ -394,7 +394,7 @@ namespace {
             headCh.Rotations = { { 0.0f, tilt }, { 0.60f, glm::quat(1.0f, 0.0f, 0.0f, 0.0f) } };
             reload.Channels.push_back(std::move(headCh));
             reload.Events = { { "ev-mag", "MagInserted", 0.10f, "rifle_mag", 1.0f, 7, "HandR" } };
-            C11_CHECK(saveClip(reload, "anim/RefHero_Reload.axleasset"), "Saved Reload clip");
+            C11_CHECK(saveClip(reload, "anim/RefHero_Reload.kiteasset"), "Saved Reload clip");
         }
 
         // Integrated AnimatorController: Idle + Locomotion1D + Strafe2D + Inertialize + UpperAimLayer + Reload action
@@ -402,7 +402,7 @@ namespace {
             auto& ctrl = out.HeroCtrlDef;
             ctrl.Id = "ctrl-c11-hero";
             ctrl.Name = "RefHeroController";
-            ctrl.SkeletonRef = "anim/RefHero_Skeleton.axleasset";
+            ctrl.SkeletonRef = "anim/RefHero_Skeleton.kiteasset";
             ctrl.CompatibilitySignature = rig.CompatibilitySignature;
             ctrl.EntryStateId = "s-idle";
 
@@ -418,7 +418,7 @@ namespace {
             sIdle.Id = "s-idle";
             sIdle.Name = "Idle";
             sIdle.NodeType = AnimationNodeType::Clip;
-            sIdle.MotionAssetRef = "anim/RefHero_Idle.axleasset";
+            sIdle.MotionAssetRef = "anim/RefHero_Idle.kiteasset";
             sIdle.Loop = false;
 
             StateDefinition sLoco;
@@ -428,8 +428,8 @@ namespace {
             sLoco.BlendParameterX = "MoveSpeed";
             sLoco.Loop = true;
             sLoco.BlendPoints = {
-                { 0.0f, "anim/RefHero_Walk.axleasset", "bp-walk", { 0.0f, 0.0f } },
-                { 1.0f, "anim/RefHero_Run.axleasset",  "bp-run",  { 1.0f, 0.0f } }
+                { 0.0f, "anim/RefHero_Walk.kiteasset", "bp-walk", { 0.0f, 0.0f } },
+                { 1.0f, "anim/RefHero_Run.kiteasset",  "bp-run",  { 1.0f, 0.0f } }
             };
 
             StateDefinition sStrafe;
@@ -440,9 +440,9 @@ namespace {
             sStrafe.BlendParameterY = "StrafeY";
             sStrafe.Loop = true;
             sStrafe.BlendPoints = {
-                { 0.0f, "anim/RefHero_Walk.axleasset",   "bp2-fwd",   { 0.0f, 1.0f } },
-                { 0.0f, "anim/RefHero_Strafe.axleasset", "bp2-right", { 1.0f, 0.0f } },
-                { 0.0f, "anim/RefHero_Run.axleasset",    "bp2-run",   { 0.0f, 2.0f } }
+                { 0.0f, "anim/RefHero_Walk.kiteasset",   "bp2-fwd",   { 0.0f, 1.0f } },
+                { 0.0f, "anim/RefHero_Strafe.kiteasset", "bp2-right", { 1.0f, 0.0f } },
+                { 0.0f, "anim/RefHero_Run.kiteasset",    "bp2-run",   { 0.0f, 2.0f } }
             };
 
             ctrl.States = { sIdle, sLoco, sStrafe };
@@ -479,7 +479,7 @@ namespace {
             aimLayer.DefaultWeight = 1.0f;
             aimLayer.WeightParameter = "UpperAimWeight";
             aimLayer.MaskId = "mask-head";
-            aimLayer.ClipRef = "anim/RefHero_UpperAim.axleasset";
+            aimLayer.ClipRef = "anim/RefHero_UpperAim.kiteasset";
             aimLayer.Loop = true;
             aimLayer.EmitGameplayEvents = false;
             ctrl.Layers = { aimLayer };
@@ -487,7 +487,7 @@ namespace {
             OneShotActionDefinition reloadAction;
             reloadAction.Id = "act-reload";
             reloadAction.Name = "Reload";
-            reloadAction.ClipRef = "anim/RefHero_Reload.axleasset";
+            reloadAction.ClipRef = "anim/RefHero_Reload.kiteasset";
             reloadAction.MaskId = "mask-head";
             reloadAction.Priority = 10;
             reloadAction.FadeInSeconds = 0.04f;
@@ -497,9 +497,9 @@ namespace {
             ctrl.Actions = { reloadAction };
 
             C11_CHECK(AnimationAssetCodec::SaveAnimatorController(
-                          (assets / "anim/RefHero_Controller.axleasset").generic_string(),
+                          (assets / "anim/RefHero_Controller.kiteasset").generic_string(),
                           ctrl, &err),
-                      ("Saved RefHero_Controller.axleasset: " + err).c_str());
+                      ("Saved RefHero_Controller.kiteasset: " + err).c_str());
         }
         return true;
     }
@@ -524,13 +524,13 @@ namespace {
         C11_CHECK(srcSkel.ComputeInverseBindMatrices(), "Computed SrcBot inverse bind matrices");
         srcRig.Bones = srcSkel.GetBones();
         srcRig.CompatibilitySignature = SkeletonDefinition::ComputeSignature(srcRig.Bones);
-        C11_CHECK(AnimationAssetCodec::SaveSkeleton((sourceDir / "SrcBot_Skeleton.axleasset").generic_string(), srcRig, &err),
-                  ("Saved SrcBot_Skeleton.axleasset: " + err).c_str());
+        C11_CHECK(AnimationAssetCodec::SaveSkeleton((sourceDir / "SrcBot_Skeleton.kiteasset").generic_string(), srcRig, &err),
+                  ("Saved SrcBot_Skeleton.kiteasset: " + err).c_str());
 
         auto& srcClip = out.SrcBotClipDef;
         srcClip.Id = "clip-c11-srcbot";
         srcClip.Name = "SrcBot_StrideDown";
-        srcClip.SkeletonRef = (sourceDir / "SrcBot_Skeleton.axleasset").generic_string();
+        srcClip.SkeletonRef = (sourceDir / "SrcBot_Skeleton.kiteasset").generic_string();
         srcClip.CompatibilitySignature = srcRig.CompatibilitySignature;
         srcClip.Duration = 0.80f;
         srcClip.FrameRate = 30.0f;
@@ -556,8 +556,8 @@ namespace {
             srcClip.Curves = { { "c-ret-pulse", "RetargetPulse", AnimationInterpolation::Linear,
                                  { { 0.0f, 0.0f }, { 0.80f, 1.0f } } } };
         }
-        C11_CHECK(AnimationAssetCodec::SaveAnimationClip((sourceDir / "SrcBot_Motion.axleasset").generic_string(), srcClip, &err),
-                  ("Saved SrcBot_Motion.axleasset: " + err).c_str());
+        C11_CHECK(AnimationAssetCodec::SaveAnimationClip((sourceDir / "SrcBot_Motion.kiteasset").generic_string(), srcClip, &err),
+                  ("Saved SrcBot_Motion.kiteasset: " + err).c_str());
 
         // Companion dissimilar target rig in assets/anim/: 4 bones, 1.4x bone length + rotated rest pose + unmapped CompCape!
         auto& compRig = out.CompanionRigDef;
@@ -575,15 +575,15 @@ namespace {
         C11_CHECK(compSkel.ComputeInverseBindMatrices(), "Computed CompanionRig inverse bind matrices");
         compRig.Bones = compSkel.GetBones();
         compRig.CompatibilitySignature = SkeletonDefinition::ComputeSignature(compRig.Bones);
-        C11_CHECK(AnimationAssetCodec::SaveSkeleton((assets / "anim/Companion_Skeleton.axleasset").generic_string(), compRig, &err),
-                  ("Saved Companion_Skeleton.axleasset: " + err).c_str());
+        C11_CHECK(AnimationAssetCodec::SaveSkeleton((assets / "anim/Companion_Skeleton.kiteasset").generic_string(), compRig, &err),
+                  ("Saved Companion_Skeleton.kiteasset: " + err).c_str());
 
         // Companion 2-slot 96B .skelgeom v3: slot_core (Blue) + slot_fin (Yellow) weighted on CompRoot
         SkeletalMeshData geo;
         geo.Name = "CompanionGeo";
         geo.MaterialSlots = {
-            { "slot_core", "Core", "materials/M_CompBlue.axleasset" },
-            { "slot_fin",  "Fin",  "materials/M_CompYellow.axleasset" }
+            { "slot_core", "Core", "materials/M_CompBlue.kiteasset" },
+            { "slot_fin",  "Fin",  "materials/M_CompYellow.kiteasset" }
         };
         AppendXYQuad(geo, -0.55f, -0.05f, -0.45f, +0.45f, 0u, 0u); // Blue left quad
         AppendXYQuad(geo, +0.05f, +0.55f, -0.45f, +0.45f, 0u, 1u); // Yellow right quad
@@ -596,22 +596,22 @@ namespace {
 
         out.CompanionMeshDef.Id = "mesh-c11-companion";
         out.CompanionMeshDef.Name = "CompanionMesh";
-        out.CompanionMeshDef.SkeletonRef = "anim/Companion_Skeleton.axleasset";
+        out.CompanionMeshDef.SkeletonRef = "anim/Companion_Skeleton.kiteasset";
         out.CompanionMeshDef.GeometryRef = "anim/Companion_Geo.skelgeom";
         out.CompanionMeshDef.SourceImportPath = "raw/companion.gltf"; // EditorOnly
         out.CompanionMeshDef.MaterialSlots = geo.MaterialSlots;
         C11_CHECK(AnimationAssetCodec::SaveSkeletalMesh(
-                      (assets / "anim/Companion_Mesh.axleasset").generic_string(),
+                      (assets / "anim/Companion_Mesh.kiteasset").generic_string(),
                       out.CompanionMeshDef, &err),
-                  ("Saved Companion_Mesh.axleasset: " + err).c_str());
+                  ("Saved Companion_Mesh.kiteasset: " + err).c_str());
 
         // EditorOnly RetargetProfile mapping dissimilar names & scaling root motion by 1.4x (TransferProportional)
         auto& prof = out.RetargetProfileDef;
         prof.Id = "prof-bot-to-companion";
         prof.Name = "BotToCompanion";
-        prof.SourceSkeletonRef = "source_retarget/SrcBot_Skeleton.axleasset";
+        prof.SourceSkeletonRef = "source_retarget/SrcBot_Skeleton.kiteasset";
         prof.SourceRigSignature = srcRig.CompatibilitySignature;
-        prof.TargetSkeletonRef = "anim/Companion_Skeleton.axleasset";
+        prof.TargetSkeletonRef = "anim/Companion_Skeleton.kiteasset";
         prof.TargetRigSignature = compRig.CompatibilitySignature;
         prof.SourceRootBoneName = "Hips";
         prof.TargetRootBoneName = "CompRoot";
@@ -622,43 +622,43 @@ namespace {
             { "jm-spine", "Chest", "jb-chest", "CompSpine", "jc-spine", RetargetChainRole::Spine, true }
         };
         C11_CHECK(AnimationAssetCodec::SaveRetargetProfile(
-                      (assets / "retarget/BotToCompanion.axleasset").generic_string(),
+                      (assets / "retarget/BotToCompanion.kiteasset").generic_string(),
                       prof, &err),
-                  ("Saved BotToCompanion.axleasset: " + err).c_str());
+                  ("Saved BotToCompanion.kiteasset: " + err).c_str());
 
-        // Bake retargeted runtime AnimationClip directly into assets/anim/Companion_Retargeted.axleasset
+        // Bake retargeted runtime AnimationClip directly into assets/anim/Companion_Retargeted.kiteasset
         RetargetBakeOptions bakeOpts;
         bakeOpts.OutputClipName = "Companion_Retargeted";
-        bakeOpts.SourceClipRef = "source_retarget/SrcBot_Motion.axleasset";
-        bakeOpts.SourceSkeletonRef = "source_retarget/SrcBot_Skeleton.axleasset";
-        bakeOpts.TargetSkeletonRef = "anim/Companion_Skeleton.axleasset";
-        bakeOpts.RetargetProfileRef = "retarget/BotToCompanion.axleasset";
+        bakeOpts.SourceClipRef = "source_retarget/SrcBot_Motion.kiteasset";
+        bakeOpts.SourceSkeletonRef = "source_retarget/SrcBot_Skeleton.kiteasset";
+        bakeOpts.TargetSkeletonRef = "anim/Companion_Skeleton.kiteasset";
+        bakeOpts.RetargetProfileRef = "retarget/BotToCompanion.kiteasset";
 
         const RetargetBakeResult bakeRes = AnimationRetargeter::BakeAndPublishToFile(
-            (assets / "anim/Companion_Retargeted.axleasset").generic_string(),
+            (assets / "anim/Companion_Retargeted.kiteasset").generic_string(),
             srcClip, srcRig, compRig, prof, bakeOpts);
         C11_CHECK(bakeRes.Success && bakeRes.TargetClip.RetargetProvenance.has_value(),
-                  "Baked dissimilar Companion_Retargeted.axleasset with provenance");
+                  "Baked dissimilar Companion_Retargeted.kiteasset with provenance");
         out.CompanionBakedClipDef = bakeRes.TargetClip;
 
         // Runtime controller pointing strictly at baked runtime clip (zero runtime link to SrcBot or RetargetProfile!)
         auto& cCtrl = out.CompanionCtrlDef;
         cCtrl.Id = "ctrl-c11-companion";
         cCtrl.Name = "CompanionController";
-        cCtrl.SkeletonRef = "anim/Companion_Skeleton.axleasset";
+        cCtrl.SkeletonRef = "anim/Companion_Skeleton.kiteasset";
         cCtrl.CompatibilitySignature = compRig.CompatibilitySignature;
         cCtrl.EntryStateId = "s-retarget";
         StateDefinition sRet;
         sRet.Id = "s-retarget";
         sRet.Name = "RetargetMotion";
         sRet.NodeType = AnimationNodeType::Clip;
-        sRet.MotionAssetRef = "anim/Companion_Retargeted.axleasset";
+        sRet.MotionAssetRef = "anim/Companion_Retargeted.kiteasset";
         sRet.Loop = false;
         cCtrl.States = { sRet };
         C11_CHECK(AnimationAssetCodec::SaveAnimatorController(
-                      (assets / "anim/Companion_Controller.axleasset").generic_string(),
+                      (assets / "anim/Companion_Controller.kiteasset").generic_string(),
                       cCtrl, &err),
-                  ("Saved Companion_Controller.axleasset: " + err).c_str());
+                  ("Saved Companion_Controller.kiteasset: " + err).c_str());
 
         return true;
     }
@@ -670,9 +670,9 @@ namespace {
         out.AuthoringRoot = authoringRoot;
         out.SourceRetargetDir = sourceRetargetDir;
         out.AssetsDir = assets;
-        out.ProjectPath = authoringRoot / "Project.axleproj";
-        out.ScenePath = assets / "scenes/M19Reference.axlescene";
-        out.HeroAssemblyPath = assets / "assemblies/RefHero.axleasset";
+        out.ProjectPath = authoringRoot / "Project.kiteproj";
+        out.ScenePath = assets / "scenes/M19Reference.kitescene";
+        out.HeroAssemblyPath = assets / "assemblies/RefHero.kiteasset";
 
         std::error_code ec;
         std::filesystem::create_directories(assets / "anim", ec);
@@ -692,7 +692,7 @@ namespace {
             auto& cfg = proj->GetConfig();
             cfg.Name = "M19C11ReferenceProject";
             cfg.AssetDirectory = "assets";
-            cfg.StartScene = "scenes/M19Reference.axlescene";
+            cfg.StartScene = "scenes/M19Reference.kitescene";
             cfg.RHIBackend = "Direct3D12";
             cfg.HasAuthoredRenderSettings = true;
             cfg.RenderSettings.EnableShadows = false;
@@ -706,15 +706,15 @@ namespace {
             cfg.RenderSettings.EnableVolumetricFog = false;
             cfg.RenderSettings.EnableDDGI = false;
             cfg.RenderSettings.MSAASamples = 1;
-            C11_CHECK(ProjectSerializer(proj).Serialize(out.ProjectPath), "Serialized Project.axleproj");
+            C11_CHECK(ProjectSerializer(proj).Serialize(out.ProjectPath), "Serialized Project.kiteproj");
         }
 
         // Solid emissive materials
-        C11_CHECK(SaveSolidEmissiveMaterial(assets / "materials/M_RefRed.axleasset",    "M_RefRed",    { 1.0f, 0.0f, 0.0f }) &&
-                  SaveSolidEmissiveMaterial(assets / "materials/M_RefGreen.axleasset",  "M_RefGreen",  { 0.0f, 1.0f, 0.0f }) &&
-                  SaveSolidEmissiveMaterial(assets / "materials/M_RefCyan.axleasset",   "M_RefCyan",   { 0.0f, 1.0f, 1.0f }) &&
-                  SaveSolidEmissiveMaterial(assets / "materials/M_CompBlue.axleasset",  "M_CompBlue",  { 0.0f, 0.0f, 1.0f }) &&
-                  SaveSolidEmissiveMaterial(assets / "materials/M_CompYellow.axleasset","M_CompYellow",{ 1.0f, 1.0f, 0.0f }),
+        C11_CHECK(SaveSolidEmissiveMaterial(assets / "materials/M_RefRed.kiteasset",    "M_RefRed",    { 1.0f, 0.0f, 0.0f }) &&
+                  SaveSolidEmissiveMaterial(assets / "materials/M_RefGreen.kiteasset",  "M_RefGreen",  { 0.0f, 1.0f, 0.0f }) &&
+                  SaveSolidEmissiveMaterial(assets / "materials/M_RefCyan.kiteasset",   "M_RefCyan",   { 0.0f, 1.0f, 1.0f }) &&
+                  SaveSolidEmissiveMaterial(assets / "materials/M_CompBlue.kiteasset",  "M_CompBlue",  { 0.0f, 0.0f, 1.0f }) &&
+                  SaveSolidEmissiveMaterial(assets / "materials/M_CompYellow.kiteasset","M_CompYellow",{ 1.0f, 1.0f, 0.0f }),
                   "Saved all 5 C11 PBR materials");
 
         C11_CHECK(AuthorHeroAssets(assets, out), "Authored RefHero skeleton, mesh, clips, controller");
@@ -730,7 +730,7 @@ namespace {
 
         AssetManager::Sync();
 
-        // Build M19Reference.axlescene
+        // Build M19Reference.kitescene
         {
             Scene scene;
             scene.CreateEntity("DisabledSky").AddComponent<SkyboxComponent>().Enabled = false;
@@ -753,11 +753,11 @@ namespace {
             Entity hero = scene.CreateEntity("RefHero");
             hero.GetComponent<TransformComponent>().Translation = glm::vec3(-2.20f, 0.0f, 0.0f);
             auto& heroSmc = hero.AddComponent<SkeletalMeshComponent>();
-            heroSmc.AssetPath = "anim/RefHero_Mesh.axleasset";
+            heroSmc.AssetPath = "anim/RefHero_Mesh.kiteasset";
             heroSmc.CastShadows = false;
             heroSmc.Visible = true;
             auto& heroAc = hero.AddComponent<AnimatorComponent>();
-            heroAc.ControllerPath = "anim/RefHero_Controller.axleasset";
+            heroAc.ControllerPath = "anim/RefHero_Controller.kiteasset";
             heroAc.Playing = true;
             heroAc.ApplyRootMotion = true;
             heroAc.AllowSceneEventDispatch = true;
@@ -795,7 +795,7 @@ namespace {
             wMesh.Color1 = glm::vec4(0.0f, 1.0f, 1.0f, 1.0f);
             weapon.AddComponent<MeshInstance3D>(wMesh);
             auto& wMat = weapon.AddComponent<MaterialComponent>();
-            wMat.AssetPath = "materials/M_RefCyan.axleasset";
+            wMat.AssetPath = "materials/M_RefCyan.kiteasset";
             wMat.AlbedoColor = glm::vec4(0.0f, 1.0f, 1.0f, 1.0f);
             wMat.EmissionColor = glm::vec3(0.0f, 1.0f, 1.0f);
             wMat.EmissionIntensity = 1.0f;
@@ -804,17 +804,17 @@ namespace {
             Entity comp = scene.CreateEntity("RetargetCompanion");
             comp.GetComponent<TransformComponent>().Translation = glm::vec3(+2.20f, +1.10f, 0.0f);
             auto& compSmc = comp.AddComponent<SkeletalMeshComponent>();
-            compSmc.AssetPath = "anim/Companion_Mesh.axleasset";
+            compSmc.AssetPath = "anim/Companion_Mesh.kiteasset";
             compSmc.CastShadows = false;
             compSmc.Visible = true;
             auto& compAc = comp.AddComponent<AnimatorComponent>();
-            compAc.ControllerPath = "anim/Companion_Controller.axleasset";
+            compAc.ControllerPath = "anim/Companion_Controller.kiteasset";
             compAc.Playing = true;
 
             C11_CHECK(PrefabSerializer::Serialize(out.HeroAssemblyPath, hero),
-                      "Serialized RefHero hierarchy to RefHero.axleasset Prefab");
+                      "Serialized RefHero hierarchy to RefHero.kiteasset Prefab");
             C11_CHECK(SceneSerializer(&scene).Serialize(out.ScenePath),
-                      "Serialized M19Reference.axlescene");
+                      "Serialized M19Reference.kitescene");
         }
         return true;
     }
@@ -865,33 +865,33 @@ namespace {
             }
             return false;
         };
-        C11_CHECK(hasEdge(heroEdges, AnimationDependencyKind::SkeletalMesh, "RefHero_Mesh.axleasset", true) &&
-                  hasEdge(heroEdges, AnimationDependencyKind::AnimatorController, "RefHero_Controller.axleasset", true),
+        C11_CHECK(hasEdge(heroEdges, AnimationDependencyKind::SkeletalMesh, "RefHero_Mesh.kiteasset", true) &&
+                  hasEdge(heroEdges, AnimationDependencyKind::AnimatorController, "RefHero_Controller.kiteasset", true),
                   "Entity enumeration marks SkeletalMesh and AnimatorController RequiredForRuntime=true");
 
         std::vector<AnimationDependencyEdge> meshEdges;
         EnumerateSkeletalMeshDependencies(info.HeroMeshDef, meshEdges);
-        C11_CHECK(hasEdge(meshEdges, AnimationDependencyKind::Skeleton, "RefHero_Skeleton.axleasset", true) &&
+        C11_CHECK(hasEdge(meshEdges, AnimationDependencyKind::Skeleton, "RefHero_Skeleton.kiteasset", true) &&
                   hasEdge(meshEdges, AnimationDependencyKind::SkeletalGeometry, "RefHero_Geo.skelgeom", true) &&
-                  hasEdge(meshEdges, AnimationDependencyKind::Material, "M_RefRed.axleasset", true) &&
+                  hasEdge(meshEdges, AnimationDependencyKind::Material, "M_RefRed.kiteasset", true) &&
                   hasEdge(meshEdges, AnimationDependencyKind::SourceImport, "raw/hero.fbx", false),
                   "SkeletalMesh dependencies separate runtime geometry/materials from EditorOnly SourceImport");
 
         std::vector<AnimationDependencyEdge> ctrlEdges;
         EnumerateAnimatorControllerDependencies(info.HeroCtrlDef, ctrlEdges);
-        C11_CHECK(hasEdge(ctrlEdges, AnimationDependencyKind::AnimationClip, "RefHero_Idle.axleasset", true) &&
-                  hasEdge(ctrlEdges, AnimationDependencyKind::AnimationClip, "RefHero_Walk.axleasset", true) &&
-                  hasEdge(ctrlEdges, AnimationDependencyKind::AnimationClip, "RefHero_Run.axleasset", true) &&
-                  hasEdge(ctrlEdges, AnimationDependencyKind::AnimationClip, "RefHero_Strafe.axleasset", true) &&
-                  hasEdge(ctrlEdges, AnimationDependencyKind::AnimationClip, "RefHero_UpperAim.axleasset", true) &&
-                  hasEdge(ctrlEdges, AnimationDependencyKind::AnimationClip, "RefHero_Reload.axleasset", true),
+        C11_CHECK(hasEdge(ctrlEdges, AnimationDependencyKind::AnimationClip, "RefHero_Idle.kiteasset", true) &&
+                  hasEdge(ctrlEdges, AnimationDependencyKind::AnimationClip, "RefHero_Walk.kiteasset", true) &&
+                  hasEdge(ctrlEdges, AnimationDependencyKind::AnimationClip, "RefHero_Run.kiteasset", true) &&
+                  hasEdge(ctrlEdges, AnimationDependencyKind::AnimationClip, "RefHero_Strafe.kiteasset", true) &&
+                  hasEdge(ctrlEdges, AnimationDependencyKind::AnimationClip, "RefHero_UpperAim.kiteasset", true) &&
+                  hasEdge(ctrlEdges, AnimationDependencyKind::AnimationClip, "RefHero_Reload.kiteasset", true),
                   "AnimatorController dependency manifest includes all states, layers, and one-shot action clips");
 
         std::vector<AnimationDependencyEdge> bakedEdges;
         EnumerateAnimationClipDependencies(info.CompanionBakedClipDef, bakedEdges);
-        C11_CHECK(hasEdge(bakedEdges, AnimationDependencyKind::Skeleton, "Companion_Skeleton.axleasset", true) &&
-                  hasEdge(bakedEdges, AnimationDependencyKind::RetargetProfile, "BotToCompanion.axleasset", false) &&
-                  hasEdge(bakedEdges, AnimationDependencyKind::AnimationClip, "SrcBot_Motion.axleasset", false),
+        C11_CHECK(hasEdge(bakedEdges, AnimationDependencyKind::Skeleton, "Companion_Skeleton.kiteasset", true) &&
+                  hasEdge(bakedEdges, AnimationDependencyKind::RetargetProfile, "BotToCompanion.kiteasset", false) &&
+                  hasEdge(bakedEdges, AnimationDependencyKind::AnimationClip, "SrcBot_Motion.kiteasset", false),
                   "Baked retarget clip keeps EditorOnly source clip/profile edges RequiredForRuntime=false");
 
         std::vector<AnimationDependencyEdge> profEdges;
@@ -1032,51 +1032,51 @@ namespace {
                                               bool expectHeroSkelGeom,
                                               bool expectCompanionRetargetClip = true) {
         Package pkg;
-        C11_CHECK(pkg.Open(pakPath), "Opened cooked Data.axlepak");
+        C11_CHECK(pkg.Open(pakPath), "Opened cooked Data.kitepak");
 
         const char* required[] = {
-            "Project.axleproj",
-            "scenes/M19Reference.axlescene",
-            "anim/RefHero_Skeleton.axleasset",
-            "anim/RefHero_Mesh.axleasset",
-            "anim/RefHero_Controller.axleasset",
-            "anim/RefHero_Idle.axleasset",
-            "anim/RefHero_Walk.axleasset",
-            "anim/RefHero_Run.axleasset",
-            "anim/RefHero_Strafe.axleasset",
-            "anim/RefHero_UpperAim.axleasset",
-            "anim/RefHero_Reload.axleasset",
-            "anim/Companion_Skeleton.axleasset",
-            "anim/Companion_Mesh.axleasset",
+            "Project.kiteproj",
+            "scenes/M19Reference.kitescene",
+            "anim/RefHero_Skeleton.kiteasset",
+            "anim/RefHero_Mesh.kiteasset",
+            "anim/RefHero_Controller.kiteasset",
+            "anim/RefHero_Idle.kiteasset",
+            "anim/RefHero_Walk.kiteasset",
+            "anim/RefHero_Run.kiteasset",
+            "anim/RefHero_Strafe.kiteasset",
+            "anim/RefHero_UpperAim.kiteasset",
+            "anim/RefHero_Reload.kiteasset",
+            "anim/Companion_Skeleton.kiteasset",
+            "anim/Companion_Mesh.kiteasset",
             "anim/Companion_Geo.skelgeom",
-            "anim/Companion_Controller.axleasset",
-            "materials/M_RefRed.axleasset",
-            "materials/M_RefGreen.axleasset",
-            "materials/M_RefCyan.axleasset",
-            "materials/M_CompBlue.axleasset",
-            "materials/M_CompYellow.axleasset"
+            "anim/Companion_Controller.kiteasset",
+            "materials/M_RefRed.kiteasset",
+            "materials/M_RefGreen.kiteasset",
+            "materials/M_RefCyan.kiteasset",
+            "materials/M_CompBlue.kiteasset",
+            "materials/M_CompYellow.kiteasset"
         };
         for (const char* e : required) {
-            C11_CHECK(pkg.HasEntry(e), (std::string("Data.axlepak contains required entry: ") + e).c_str());
+            C11_CHECK(pkg.HasEntry(e), (std::string("Data.kitepak contains required entry: ") + e).c_str());
         }
         C11_CHECK(pkg.HasEntry("anim/RefHero_Geo.skelgeom") == expectHeroSkelGeom,
-                  expectHeroSkelGeom ? "Data.axlepak contains anim/RefHero_Geo.skelgeom"
+                  expectHeroSkelGeom ? "Data.kitepak contains anim/RefHero_Geo.skelgeom"
                                      : "Negative package omits anim/RefHero_Geo.skelgeom");
-        C11_CHECK(pkg.HasEntry("anim/Companion_Retargeted.axleasset") == expectCompanionRetargetClip,
-                  expectCompanionRetargetClip ? "Data.axlepak contains anim/Companion_Retargeted.axleasset"
-                                              : "Negative package omits anim/Companion_Retargeted.axleasset");
+        C11_CHECK(pkg.HasEntry("anim/Companion_Retargeted.kiteasset") == expectCompanionRetargetClip,
+                  expectCompanionRetargetClip ? "Data.kitepak contains anim/Companion_Retargeted.kiteasset"
+                                              : "Negative package omits anim/Companion_Retargeted.kiteasset");
 
         const char* forbidden[] = {
             "raw/hero.fbx",
             "raw/companion.gltf",
             "raw/companion.glb",
             "raw/companion.bin",
-            "retarget/BotToCompanion.axleasset",
-            "source_retarget/SrcBot_Skeleton.axleasset",
-            "source_retarget/SrcBot_Motion.axleasset"
+            "retarget/BotToCompanion.kiteasset",
+            "source_retarget/SrcBot_Skeleton.kiteasset",
+            "source_retarget/SrcBot_Motion.kiteasset"
         };
         for (const char* f : forbidden) {
-            C11_CHECK(!pkg.HasEntry(f), (std::string("Data.axlepak excludes forbidden authoring entry: ") + f).c_str());
+            C11_CHECK(!pkg.HasEntry(f), (std::string("Data.kitepak excludes forbidden authoring entry: ") + f).c_str());
         }
         return true;
     }
@@ -1113,7 +1113,7 @@ namespace {
             looseScene.OnRuntimeStop(nullptr);
         }
 
-        // 2. Delete ALL authoring sources & external retarget sources BEFORE mounting .axlepak!
+        // 2. Delete ALL authoring sources & external retarget sources BEFORE mounting .kitepak!
         std::error_code ec;
         std::filesystem::remove_all(info.SourceRetargetDir, ec);
         std::filesystem::remove_all(info.AuthoringRoot, ec);
@@ -1123,13 +1123,13 @@ namespace {
         FileSystem::UnmountPackage();
         AssetManager::Shutdown();
         AnimationResourceCache::Get().Clear();
-        C11_CHECK(FileSystem::MountPackage(pakPath), "Mounted cooked Data.axlepak");
+        C11_CHECK(FileSystem::MountPackage(pakPath), "Mounted cooked Data.kitepak");
         const auto virtualAssets = detachedDir / "assets";
         FileSystem::SetAssetDirectory(virtualAssets);
         AssetManager::Init(virtualAssets);
 
         Scene pakScene;
-        C11_CHECK(SceneSerializer(&pakScene).Deserialize(virtualAssets / "scenes/M19Reference.axlescene"),
+        C11_CHECK(SceneSerializer(&pakScene).Deserialize(virtualAssets / "scenes/M19Reference.kitescene"),
                   "Deserialized packaged scene without any source files on disk");
         pakScene.OnRuntimeStart(nullptr);
         for (int i = 0; i < 15; ++i) {
@@ -1149,7 +1149,7 @@ namespace {
         C11_CHECK(Near(looseHeroSpine, pakHeroSpine, 1e-4f) &&
                   Near(looseWeapon, pakWeapon, 1e-4f) &&
                   Near(looseCompRoot, pakCompRoot, 1e-4f),
-                  "Source-free mounted .axlepak animation & socket poses match authoring playback bitwise-close");
+                  "Source-free mounted .kitepak animation & socket poses match authoring playback bitwise-close");
 
         pakScene.OnRuntimeStop(nullptr);
         FileSystem::UnmountPackage();
@@ -1167,35 +1167,35 @@ namespace {
         }
         C11_CHECK(!ec, ("Copied authoring assets for negative check: " + ec.message()).c_str());
 
-        // Delete required RefHero_Geo.skelgeom AND Companion_Retargeted.axleasset!
+        // Delete required RefHero_Geo.skelgeom AND Companion_Retargeted.kiteasset!
         C11_CHECK(std::filesystem::remove(brokenAssets / "anim/RefHero_Geo.skelgeom", ec) &&
-                  std::filesystem::remove(brokenAssets / "anim/Companion_Retargeted.axleasset", ec),
-                  "Removed required .skelgeom and baked Companion_Retargeted.axleasset prior to negative cook");
+                  std::filesystem::remove(brokenAssets / "anim/Companion_Retargeted.kiteasset", ec),
+                  "Removed required .skelgeom and baked Companion_Retargeted.kiteasset prior to negative cook");
 
         CookSettings settings;
-        settings.ProjectPath = authoringAssetsDir.parent_path() / "Project.axleproj";
+        settings.ProjectPath = authoringAssetsDir.parent_path() / "Project.kiteproj";
         settings.AssetDirectory = brokenAssets;
         settings.OutputDirectory = brokenExport;
-        settings.PackageName = "Data.axlepak";
+        settings.PackageName = "Data.kitepak";
         settings.BakeMeshesToBinary = false;
         settings.IncludeShaders = false;
         settings.CopyExecutables = false;
         const CookResult res = ProjectCooker::CookProject(settings);
         C11_CHECK(res.Success, "Negative fixture cooked");
         C11_CHECK(VerifyPackagedEntriesAndExclusions(res.PackagePath, false, false),
-                  "Negative .axlepak confirmed missing RefHero_Geo.skelgeom and Companion_Retargeted.axleasset");
+                  "Negative .kitepak confirmed missing RefHero_Geo.skelgeom and Companion_Retargeted.kiteasset");
 
         std::filesystem::remove_all(brokenAssets, ec);
         FileSystem::UnmountPackage();
         AssetManager::Shutdown();
         AnimationResourceCache::Get().Clear();
-        C11_CHECK(FileSystem::MountPackage(res.PackagePath), "Mounted negative Data.axlepak");
+        C11_CHECK(FileSystem::MountPackage(res.PackagePath), "Mounted negative Data.kitepak");
         const auto virtualRoot = brokenExport / "assets";
         FileSystem::SetAssetDirectory(virtualRoot);
         AssetManager::Init(virtualRoot);
 
         Scene brokenScene;
-        C11_CHECK(SceneSerializer(&brokenScene).Deserialize(virtualRoot / "scenes/M19Reference.axlescene"),
+        C11_CHECK(SceneSerializer(&brokenScene).Deserialize(virtualRoot / "scenes/M19Reference.kitescene"),
                   "Deserialized negative scene safely");
         Entity hero = FindEntityByTag(brokenScene, "RefHero");
         Entity comp = FindEntityByTag(brokenScene, "RetargetCompanion");
@@ -1206,7 +1206,7 @@ namespace {
         C11_CHECK(heroSmc.Mesh == nullptr && !heroSmc.BindingDiagnostic.empty(),
                   "Missing RefHero_Geo.skelgeom produces null Mesh and explicit BindingDiagnostic");
         C11_CHECK(compAc.AnimatorInstance == nullptr && !compAc.BindingDiagnostic.empty(),
-                  "Missing Companion_Retargeted.axleasset produces null AnimatorInstance and explicit BindingDiagnostic");
+                  "Missing Companion_Retargeted.kiteasset produces null AnimatorInstance and explicit BindingDiagnostic");
 
         const RenderWorld rw = ExtractRenderWorld(brokenScene);
         C11_CHECK(rw.Skins.size() == 1u, "Only Companion skin draws when RefHero .skelgeom is missing (no hidden inline mesh)");
@@ -1264,7 +1264,7 @@ namespace {
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
             CloseHandle(hLog);
-            std::cerr << "Detached AxleRuntime timed out after " << timeoutMs << "ms\n";
+            std::cerr << "Detached KiteRuntime timed out after " << timeoutMs << "ms\n";
             return false;
         }
 
@@ -1398,16 +1398,16 @@ namespace {
     bool RunMode(const std::string& mode) {
         const auto stamp = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
         const auto tempBase = std::filesystem::temp_directory_path();
-        const auto authoringRoot = tempBase / ("axle_m19_c11_author_" + mode + "_" + stamp);
-        const auto srcRetargetDir = tempBase / ("axle_m19_c11_srcret_" + mode + "_" + stamp);
-        const auto detachedDir = tempBase / ("axle_m19_c11_detached_" + mode + "_" + stamp);
+        const auto authoringRoot = tempBase / ("kite_m19_c11_author_" + mode + "_" + stamp);
+        const auto srcRetargetDir = tempBase / ("kite_m19_c11_srcret_" + mode + "_" + stamp);
+        const auto detachedDir = tempBase / ("kite_m19_c11_detached_" + mode + "_" + stamp);
 
         {
-            const auto repoCanon = std::filesystem::weakly_canonical(AXLE_TEST_SOURCE_DIR);
+            const auto repoCanon = std::filesystem::weakly_canonical(KITE_TEST_SOURCE_DIR);
             const auto tempCanon = std::filesystem::weakly_canonical(tempBase);
             const auto rel = tempCanon.lexically_relative(repoCanon);
             C11_CHECK(rel.empty() || rel.is_absolute() || *rel.begin() == "..",
-                      "Temp root resolves outside AxleEngine checkout");
+                      "Temp root resolves outside KiteEngine checkout");
         }
 
         TempDirCleanup cleanAuthor{ authoringRoot, false };
@@ -1431,10 +1431,10 @@ namespace {
         cookSettings.ProjectPath = info.ProjectPath;
         cookSettings.AssetDirectory = info.AssetsDir;
         cookSettings.OutputDirectory = detachedDir;
-        cookSettings.PackageName = "Data.axlepak";
+        cookSettings.PackageName = "Data.kitepak";
         cookSettings.BakeMeshesToBinary = false;
         cookSettings.IncludeShaders = false;
-        cookSettings.ExecutableDirectory = AXLE_DETACHED_RUNTIME_DIR;
+        cookSettings.ExecutableDirectory = KITE_DETACHED_RUNTIME_DIR;
         cookSettings.CopyExecutables = true;
         cookSettings.RequireScriptsDll = true;
         const CookResult cookRes = ProjectCooker::CookProject(cookSettings);
@@ -1442,27 +1442,27 @@ namespace {
                   ("AssetCooker staged detached C11 package: " + cookRes.ErrorMessage).c_str());
 
         C11_CHECK(VerifyPackagedEntriesAndExclusions(cookRes.PackagePath, true),
-                  "Verified Data.axlepak runtime closure & EditorOnly/raw exclusions");
+                  "Verified Data.kitepak runtime closure & EditorOnly/raw exclusions");
 
         if (mode == "cook") {
             // Run negative checks BEFORE deleting info.AssetsDir
-            const auto negRoot = tempBase / ("axle_m19_c11_neg_" + stamp);
+            const auto negRoot = tempBase / ("kite_m19_c11_neg_" + stamp);
             TempDirCleanup cleanNeg{ negRoot, false };
             C11_CHECK(RunMissingRequiredRuntimeAssetNegativeChecks(info.AssetsDir, negRoot),
                       "Verified missing required .skelgeom / clip explicit diagnostics");
             // Parity test deletes authoringRoot & srcRetargetDir completely after loose sampling
             C11_CHECK(VerifyAuthoringVsMountedPackageParity(info, detachedDir, cookRes.PackagePath),
-                      "Verified source-deleted mounted .axlepak animation parity");
+                      "Verified source-deleted mounted .kitepak animation parity");
             cleanDetached.KeepOnExit = false;
             return true;
         }
 
-        // Delete authoring & retarget sources BEFORE launching detached AxleRuntime.exe
+        // Delete authoring & retarget sources BEFORE launching detached KiteRuntime.exe
         std::error_code ec;
         std::filesystem::remove_all(srcRetargetDir, ec);
         std::filesystem::remove_all(authoringRoot, ec);
         C11_CHECK(!std::filesystem::exists(authoringRoot) && !std::filesystem::exists(srcRetargetDir),
-                  "Removed all authoring & retarget sources before launching AxleRuntime");
+                  "Removed all authoring & retarget sources before launching KiteRuntime");
 
         FileSystem::UnmountPackage();
         AssetManager::Shutdown();
@@ -1470,7 +1470,7 @@ namespace {
 #ifdef _WIN32
         const std::string backendFlag = (mode == "vulkan") ? "vulkan" : "d3d12";
         const std::string expectedBackend = (mode == "vulkan") ? "Vulkan" : "Direct3D 12";
-        const auto runtimeExe = detachedDir / "AxleRuntime.exe";
+        const auto runtimeExe = detachedDir / "KiteRuntime.exe";
 
         {
             uint32_t exitCode = 1;
@@ -1527,7 +1527,7 @@ int main(int argc, char** argv) {
     Log::Init();
     std::string mode = (argc > 1 && argv[1]) ? ToLowerCopy(argv[1]) : "cook";
     if (mode != "cook" && mode != "dx12" && mode != "vulkan") {
-        std::cerr << "Usage: AxleAnimationC11ReferenceTests [cook|dx12|vulkan]\n";
+        std::cerr << "Usage: KiteAnimationC11ReferenceTests [cook|dx12|vulkan]\n";
         return 1;
     }
     if (!RunMode(mode)) {

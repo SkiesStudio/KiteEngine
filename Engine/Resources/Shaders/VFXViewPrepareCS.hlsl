@@ -1,5 +1,5 @@
 // =============================================================================
-// Axle Engine - VFXViewPrepareCS.hlsl
+// Kite Engine - VFXViewPrepareCS.hlsl
 // SM 6.0 Per-View GPU Frustum Cull + Back-to-Front Bitonic Sort (up to 131,072)
 // Zero Push Constants (256B Root Descriptor CBV at b0, space0)
 // =============================================================================

@@ -11,7 +11,7 @@ bool RunTest_Step48_Phase32_Step1_NRICoreAndRHIDeviceLifecycle() {
     // [48.1] Physical GPU Adapter Enumeration
     std::cout << "\n[48.1] Testing Physical GPU Adapter Enumeration..." << std::endl;
     {
-        auto adapters = Axle::RHI::RHIDevice::EnumerateAdapters();
+        auto adapters = Kite::RHI::RHIDevice::EnumerateAdapters();
         std::cout << "  -> Physical GPU Adapters found: " << adapters.size() << std::endl;
         assert(!adapters.empty() && "Expected at least one graphics adapter!");
 
@@ -35,9 +35,9 @@ bool RunTest_Step48_Phase32_Step1_NRICoreAndRHIDeviceLifecycle() {
     // [48.2] RHI Device Lifecycle with Preferred Backend (Direct3D 12)
     std::cout << "\n[48.2] Testing RHI Device Initialization (Direct3D 12)..." << std::endl;
     {
-        auto& rhi = Axle::RHI::RHIDevice::Get();
-        Axle::RHI::RHIDeviceDesc desc;
-        desc.PreferredBackend = Axle::RHI::RHIType::Direct3D12;
+        auto& rhi = Kite::RHI::RHIDevice::Get();
+        Kite::RHI::RHIDeviceDesc desc;
+        desc.PreferredBackend = Kite::RHI::RHIType::Direct3D12;
         desc.EnableValidation = false;
         desc.AllowFallback = true;
 
@@ -46,11 +46,11 @@ bool RunTest_Step48_Phase32_Step1_NRICoreAndRHIDeviceLifecycle() {
         assert(rhi.IsInitialized());
 
         const auto& caps = rhi.GetCapabilities();
-        std::cout << "  -> Active Backend: " << Axle::RHI::RHITypeToString(caps.ActiveBackend) << std::endl;
+        std::cout << "  -> Active Backend: " << Kite::RHI::RHITypeToString(caps.ActiveBackend) << std::endl;
         std::cout << "  -> Active GPU: " << caps.AdapterName << std::endl;
         std::cout << "  -> Dedicated VRAM: " << (caps.DedicatedVideoMemory / (1024 * 1024)) << " MB" << std::endl;
 
-        if (caps.ActiveBackend == Axle::RHI::RHIType::Direct3D12 || caps.ActiveBackend == Axle::RHI::RHIType::Vulkan) {
+        if (caps.ActiveBackend == Kite::RHI::RHIType::Direct3D12 || caps.ActiveBackend == Kite::RHI::RHIType::Vulkan) {
             assert(rhi.GetNRIDevice() != nullptr);
             assert(rhi.GetNRICore().GetDeviceDesc != nullptr);
         }
@@ -60,7 +60,7 @@ bool RunTest_Step48_Phase32_Step1_NRICoreAndRHIDeviceLifecycle() {
     // [48.3] Hardware Capability Query (Ray Tracing, Mesh Shaders, Bindless)
     std::cout << "\n[48.3] Testing Hardware Capability Query..." << std::endl;
     {
-        auto& rhi = Axle::RHI::RHIDevice::Get();
+        auto& rhi = Kite::RHI::RHIDevice::Get();
         const auto& caps = rhi.GetCapabilities();
 
         std::cout << "  -> Hardware Ray Tracing: " << (caps.IsRayTracingSupported ? "YES" : "NO")
@@ -82,14 +82,14 @@ bool RunTest_Step48_Phase32_Step1_NRICoreAndRHIDeviceLifecycle() {
     // [48.4] Native Windowing & Surface Integration
     std::cout << "\n[48.4] Testing Native Windowing & Surface Integration (HWND / GLFW)..." << std::endl;
     {
-        Axle::WindowProps props;
-        props.Title = "Axle RHI Surface Test";
+        Kite::WindowProps props;
+        props.Title = "Kite RHI Surface Test";
         props.Width = 960;
         props.Height = 540;
         props.Maximized = false;
 
-        Axle::Window window(props);
-        Axle::RHI::RHISurface surface;
+        Kite::Window window(props);
+        Kite::RHI::RHISurface surface;
         bool surfaceOk = surface.Init(window);
         assert(surfaceOk);
         assert(surface.IsValid());
@@ -114,19 +114,19 @@ bool RunTest_Step48_Phase32_Step1_NRICoreAndRHIDeviceLifecycle() {
     // [48.5] Dynamic Backend Selection & OpenGL Fallback
     std::cout << "\n[48.5] Testing Dynamic Backend Selection & OpenGL Fallback..." << std::endl;
     {
-        auto& rhi = Axle::RHI::RHIDevice::Get();
+        auto& rhi = Kite::RHI::RHIDevice::Get();
         rhi.Shutdown();
         assert(!rhi.IsInitialized());
 
-        Axle::RHI::RHIDeviceDesc glDesc;
-        glDesc.PreferredBackend = Axle::RHI::RHIType::OpenGL;
+        Kite::RHI::RHIDeviceDesc glDesc;
+        glDesc.PreferredBackend = Kite::RHI::RHIType::OpenGL;
         bool ok = rhi.Init(glDesc);
         assert(ok);
         assert(rhi.IsInitialized());
-        assert(rhi.GetBackend() == Axle::RHI::RHIType::OpenGL);
+        assert(rhi.GetBackend() == Kite::RHI::RHIType::OpenGL);
 
         const auto& glCaps = rhi.GetCapabilities();
-        assert(glCaps.ActiveBackend == Axle::RHI::RHIType::OpenGL);
+        assert(glCaps.ActiveBackend == Kite::RHI::RHIType::OpenGL);
         assert(glCaps.MaxTextureDimension2D >= 16384);
         assert(glCaps.MaxComputeWorkGroupInvocations >= 1024);
 
@@ -134,8 +134,8 @@ bool RunTest_Step48_Phase32_Step1_NRICoreAndRHIDeviceLifecycle() {
         rhi.Shutdown();
         assert(!rhi.IsInitialized());
 
-        Axle::RHI::RHIDeviceDesc defaultDesc;
-        defaultDesc.PreferredBackend = Axle::RHI::RHIType::Direct3D12;
+        Kite::RHI::RHIDeviceDesc defaultDesc;
+        defaultDesc.PreferredBackend = Kite::RHI::RHIType::Direct3D12;
         defaultDesc.AllowFallback = true;
         ok = rhi.Init(defaultDesc);
         assert(ok);
@@ -161,30 +161,30 @@ bool RunTest_Step49_Phase32_Step2_SwapchainAndFramesInFlight() {
     // [49.1] Double vs Triple Buffered Swapchain Creation
     std::cout << "\n[49.1] Testing Double & Triple Buffered Swapchain Initialization..." << std::endl;
     {
-        auto& rhi = Axle::RHI::RHIDevice::Get();
+        auto& rhi = Kite::RHI::RHIDevice::Get();
         if (!rhi.IsInitialized()) {
-            Axle::RHI::RHIDeviceDesc devDesc;
-            devDesc.PreferredBackend = Axle::RHI::RHIType::Direct3D12;
+            Kite::RHI::RHIDeviceDesc devDesc;
+            devDesc.PreferredBackend = Kite::RHI::RHIType::Direct3D12;
             devDesc.AllowFallback = true;
             bool devOk = rhi.Init(devDesc);
             assert(devOk);
         }
 
-        Axle::WindowProps props;
-        props.Title = "Axle RHI Swapchain Test";
+        Kite::WindowProps props;
+        props.Title = "Kite RHI Swapchain Test";
         props.Width = 1280;
         props.Height = 720;
         props.Maximized = false;
 
-        Axle::Window window(props);
-        Axle::RHI::RHISurface surface;
+        Kite::Window window(props);
+        Kite::RHI::RHISurface surface;
         bool surfaceOk = surface.Init(window);
         assert(surfaceOk);
         assert(surface.IsValid());
 
         // Test Double Buffering (2 buffers, 2 frames-in-flight)
-        Axle::RHI::RHISwapChain swapChain;
-        Axle::RHI::RHISwapChainDesc scDesc;
+        Kite::RHI::RHISwapChain swapChain;
+        Kite::RHI::RHISwapChainDesc scDesc;
         scDesc.BufferCount = 2;
         scDesc.FramesInFlight = 2;
         scDesc.VSync = true;
@@ -226,18 +226,18 @@ bool RunTest_Step49_Phase32_Step2_SwapchainAndFramesInFlight() {
     // [49.2] Frames-in-Flight Architecture & Command Allocators
     std::cout << "\n[49.2] Testing Frames-in-Flight Synchronization Engine..." << std::endl;
     {
-        Axle::WindowProps props;
-        props.Title = "Axle RHI Frames-in-Flight Test";
+        Kite::WindowProps props;
+        props.Title = "Kite RHI Frames-in-Flight Test";
         props.Width = 960;
         props.Height = 540;
         props.Maximized = false;
 
-        Axle::Window window(props);
-        Axle::RHI::RHISurface surface;
+        Kite::Window window(props);
+        Kite::RHI::RHISurface surface;
         surface.Init(window);
 
-        Axle::RHI::RHISwapChain swapChain;
-        Axle::RHI::RHISwapChainDesc scDesc;
+        Kite::RHI::RHISwapChain swapChain;
+        Kite::RHI::RHISwapChainDesc scDesc;
         scDesc.BufferCount = 3;
         scDesc.FramesInFlight = 2;
         scDesc.VSync = true;
@@ -258,18 +258,18 @@ bool RunTest_Step49_Phase32_Step2_SwapchainAndFramesInFlight() {
     // [49.3] Simulated Render Loop (60 Frames) & CPU-GPU Synchronization
     std::cout << "\n[49.3] Testing Simulated Multi-Frame Render Loop (60 Frames)..." << std::endl;
     {
-        Axle::WindowProps props;
-        props.Title = "Axle RHI Render Loop Test";
+        Kite::WindowProps props;
+        props.Title = "Kite RHI Render Loop Test";
         props.Width = 1280;
         props.Height = 720;
         props.Maximized = false;
 
-        Axle::Window window(props);
-        Axle::RHI::RHISurface surface;
+        Kite::Window window(props);
+        Kite::RHI::RHISurface surface;
         surface.Init(window);
 
-        Axle::RHI::RHISwapChain swapChain;
-        Axle::RHI::RHISwapChainDesc scDesc;
+        Kite::RHI::RHISwapChain swapChain;
+        Kite::RHI::RHISwapChainDesc scDesc;
         scDesc.BufferCount = 3;
         scDesc.FramesInFlight = 2;
         scDesc.VSync = true;
@@ -298,18 +298,18 @@ bool RunTest_Step49_Phase32_Step2_SwapchainAndFramesInFlight() {
     // [49.4] Dynamic Window Resizing Stress Test
     std::cout << "\n[49.4] Testing Dynamic Window Resizing Stress Test..." << std::endl;
     {
-        Axle::WindowProps props;
-        props.Title = "Axle RHI Resize Test";
+        Kite::WindowProps props;
+        props.Title = "Kite RHI Resize Test";
         props.Width = 1280;
         props.Height = 720;
         props.Maximized = false;
 
-        Axle::Window window(props);
-        Axle::RHI::RHISurface surface;
+        Kite::Window window(props);
+        Kite::RHI::RHISurface surface;
         surface.Init(window);
 
-        Axle::RHI::RHISwapChain swapChain;
-        Axle::RHI::RHISwapChainDesc scDesc;
+        Kite::RHI::RHISwapChain swapChain;
+        Kite::RHI::RHISwapChainDesc scDesc;
         scDesc.BufferCount = 3;
         scDesc.FramesInFlight = 2;
         swapChain.Init(surface, scDesc);
@@ -355,17 +355,17 @@ bool RunTest_Step49_Phase32_Step2_SwapchainAndFramesInFlight() {
     // [49.5] Minimized Window Guard & Recovery
     std::cout << "\n[49.5] Testing Minimized Window Guard & Recovery..." << std::endl;
     {
-        Axle::WindowProps props;
-        props.Title = "Axle RHI Minimize Test";
+        Kite::WindowProps props;
+        props.Title = "Kite RHI Minimize Test";
         props.Width = 1280;
         props.Height = 720;
         props.Maximized = false;
 
-        Axle::Window window(props);
-        Axle::RHI::RHISurface surface;
+        Kite::Window window(props);
+        Kite::RHI::RHISurface surface;
         surface.Init(window);
 
-        Axle::RHI::RHISwapChain swapChain;
+        Kite::RHI::RHISwapChain swapChain;
         swapChain.Init(surface);
 
         // Render 2 normal frames
@@ -410,18 +410,18 @@ bool RunTest_Step49_Phase32_Step2_SwapchainAndFramesInFlight() {
     // [49.6] Dynamic VSync vs Low-Latency Mailbox Presentation Toggle
     std::cout << "\n[49.6] Testing Dynamic VSync & Low-Latency Mailbox Presentation Mode..." << std::endl;
     {
-        Axle::WindowProps props;
-        props.Title = "Axle RHI VSync Test";
+        Kite::WindowProps props;
+        props.Title = "Kite RHI VSync Test";
         props.Width = 960;
         props.Height = 540;
         props.Maximized = false;
 
-        Axle::Window window(props);
-        Axle::RHI::RHISurface surface;
+        Kite::Window window(props);
+        Kite::RHI::RHISurface surface;
         surface.Init(window);
 
-        Axle::RHI::RHISwapChain swapChain;
-        Axle::RHI::RHISwapChainDesc scDesc;
+        Kite::RHI::RHISwapChain swapChain;
+        Kite::RHI::RHISwapChainDesc scDesc;
         scDesc.VSync = true;
         swapChain.Init(surface, scDesc);
         assert(swapChain.IsVSync() == true);
@@ -453,26 +453,26 @@ bool RunTest_Step49_Phase32_Step2_SwapchainAndFramesInFlight() {
     // [49.7] Legacy OpenGL Fallback Swapchain Validation
     std::cout << "\n[49.7] Testing Legacy OpenGL Fallback Swapchain Pipeline..." << std::endl;
     {
-        auto& rhi = Axle::RHI::RHIDevice::Get();
+        auto& rhi = Kite::RHI::RHIDevice::Get();
         rhi.Shutdown();
 
-        Axle::RHI::RHIDeviceDesc glDesc;
-        glDesc.PreferredBackend = Axle::RHI::RHIType::OpenGL;
+        Kite::RHI::RHIDeviceDesc glDesc;
+        glDesc.PreferredBackend = Kite::RHI::RHIType::OpenGL;
         bool glOk = rhi.Init(glDesc);
         assert(glOk);
 
-        Axle::WindowProps props;
-        props.Title = "Axle OpenGL Fallback Swapchain";
+        Kite::WindowProps props;
+        props.Title = "Kite OpenGL Fallback Swapchain";
         props.Width = 800;
         props.Height = 600;
         props.Maximized = false;
 
-        Axle::Window window(props);
-        Axle::RHI::RHISurface surface;
+        Kite::Window window(props);
+        Kite::RHI::RHISurface surface;
         surface.Init(window);
 
-        Axle::RHI::RHISwapChain swapChain;
-        Axle::RHI::RHISwapChainDesc scDesc;
+        Kite::RHI::RHISwapChain swapChain;
+        Kite::RHI::RHISwapChainDesc scDesc;
         scDesc.BufferCount = 2;
         scDesc.FramesInFlight = 2;
         bool initOk = swapChain.Init(surface, scDesc);
@@ -507,7 +507,7 @@ bool RunTest_Step50_Phase32_Step3_CrossAPIShaderCompiler() {
     std::cout << " [STEP 50 TEST] CROSS-API SHADER COMPILER (DXIL & SPIR-V)" << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    auto& compiler = Axle::RHI::RHIShaderCompiler::Get();
+    auto& compiler = Kite::RHI::RHIShaderCompiler::Get();
     std::cout << "[50.1] Initializing RHIShaderCompiler..." << std::endl;
     if (!compiler.Init()) {
         std::cerr << "FAIL: Failed to initialize RHIShaderCompiler!" << std::endl;
@@ -547,11 +547,11 @@ bool RunTest_Step50_Phase32_Step3_CrossAPIShaderCompiler() {
     )";
 
     // Compile to Direct3D 12 DXIL
-    Axle::RHI::RHIShaderCompileDesc vsDescDXIL;
+    Kite::RHI::RHIShaderCompileDesc vsDescDXIL;
     vsDescDXIL.Source = vertexShaderSource;
     vsDescDXIL.EntryPoint = "VSMain";
-    vsDescDXIL.Stage = Axle::RHI::RHIShaderStage::Vertex;
-    vsDescDXIL.Format = Axle::RHI::RHIShaderFormat::DXIL;
+    vsDescDXIL.Stage = Kite::RHI::RHIShaderStage::Vertex;
+    vsDescDXIL.Format = Kite::RHI::RHIShaderFormat::DXIL;
     vsDescDXIL.ShaderModel = "6_0";
     vsDescDXIL.Optimization = true;
 
@@ -568,8 +568,8 @@ bool RunTest_Step50_Phase32_Step3_CrossAPIShaderCompiler() {
     std::cout << "  -> PASS: Vertex Shader compiled to Direct3D 12 DXIL (" << vsResDXIL.Bytecode.GetSize() << " bytes, Magic: 'DXBC')" << std::endl;
 
     // Compile to Vulkan 1.3 SPIR-V
-    Axle::RHI::RHIShaderCompileDesc vsDescSPV = vsDescDXIL;
-    vsDescSPV.Format = Axle::RHI::RHIShaderFormat::SPIRV;
+    Kite::RHI::RHIShaderCompileDesc vsDescSPV = vsDescDXIL;
+    vsDescSPV.Format = Kite::RHI::RHIShaderFormat::SPIRV;
     vsDescSPV.EnableVulkanDXLayout = true;
     vsDescSPV.VulkanTargetEnv = "vulkan1.3";
 
@@ -610,11 +610,11 @@ bool RunTest_Step50_Phase32_Step3_CrossAPIShaderCompiler() {
         }
     )";
 
-    Axle::RHI::RHIShaderCompileDesc psDesc;
+    Kite::RHI::RHIShaderCompileDesc psDesc;
     psDesc.Source = pixelShaderSource;
     psDesc.EntryPoint = "PSMain";
-    psDesc.Stage = Axle::RHI::RHIShaderStage::Fragment;
-    psDesc.Format = Axle::RHI::RHIShaderFormat::DXIL;
+    psDesc.Stage = Kite::RHI::RHIShaderStage::Fragment;
+    psDesc.Format = Kite::RHI::RHIShaderFormat::DXIL;
     psDesc.Macros.push_back({ "USE_COLOR_TINT", "1" });
     psDesc.Macros.push_back({ "TINT_COLOR", "float3(1.0f, 0.8f, 0.4f)" });
 
@@ -634,7 +634,7 @@ bool RunTest_Step50_Phase32_Step3_CrossAPIShaderCompiler() {
     std::cout << "  -> PASS: Pixel Shader DXIL with macros (" << psResDXIL.Bytecode.GetSize() << " bytes) -> NRI ShaderDesc validated." << std::endl;
 
     // Pixel Shader SPIR-V with macros
-    psDesc.Format = Axle::RHI::RHIShaderFormat::SPIRV;
+    psDesc.Format = Kite::RHI::RHIShaderFormat::SPIRV;
     auto psResSPV = compiler.Compile(psDesc);
     if (!psResSPV.Success) {
         std::cerr << "FAIL: Pixel Shader SPIR-V compilation with macros failed: " << psResSPV.ErrorMessage << std::endl;
@@ -663,11 +663,11 @@ bool RunTest_Step50_Phase32_Step3_CrossAPIShaderCompiler() {
         }
     )";
 
-    Axle::RHI::RHIShaderCompileDesc csDesc;
+    Kite::RHI::RHIShaderCompileDesc csDesc;
     csDesc.Source = computeShaderSource;
     csDesc.EntryPoint = "CSMain";
-    csDesc.Stage = Axle::RHI::RHIShaderStage::Compute;
-    csDesc.Format = Axle::RHI::RHIShaderFormat::DXIL;
+    csDesc.Stage = Kite::RHI::RHIShaderStage::Compute;
+    csDesc.Format = Kite::RHI::RHIShaderFormat::DXIL;
 
     auto csResDXIL = compiler.Compile(csDesc);
     if (!csResDXIL.Success) {
@@ -677,7 +677,7 @@ bool RunTest_Step50_Phase32_Step3_CrossAPIShaderCompiler() {
     assert(csResDXIL.Bytecode.IsValid());
     std::cout << "  -> PASS: Compute Shader compiled to Direct3D 12 DXIL (" << csResDXIL.Bytecode.GetSize() << " bytes)" << std::endl;
 
-    csDesc.Format = Axle::RHI::RHIShaderFormat::SPIRV;
+    csDesc.Format = Kite::RHI::RHIShaderFormat::SPIRV;
     auto csResSPV = compiler.Compile(csDesc);
     if (!csResSPV.Success) {
         std::cerr << "FAIL: Compute Shader SPIR-V compilation failed: " << csResSPV.ErrorMessage << std::endl;
@@ -708,11 +708,11 @@ bool RunTest_Step50_Phase32_Step3_CrossAPIShaderCompiler() {
         }
     )";
 
-    Axle::RHI::RHIShaderCompileDesc nriShaderDesc;
+    Kite::RHI::RHIShaderCompileDesc nriShaderDesc;
     nriShaderDesc.Source = nriShaderSource;
     nriShaderDesc.EntryPoint = "VSMain";
-    nriShaderDesc.Stage = Axle::RHI::RHIShaderStage::Vertex;
-    nriShaderDesc.Format = Axle::RHI::RHIShaderFormat::DXIL;
+    nriShaderDesc.Stage = Kite::RHI::RHIShaderStage::Vertex;
+    nriShaderDesc.Format = Kite::RHI::RHIShaderFormat::DXIL;
 
     auto nriResDXIL = compiler.Compile(nriShaderDesc);
     if (!nriResDXIL.Success) {
@@ -722,7 +722,7 @@ bool RunTest_Step50_Phase32_Step3_CrossAPIShaderCompiler() {
     assert(nriResDXIL.Bytecode.IsValid());
     std::cout << "  -> PASS: Shader with #include \"NRI.hlsl\" compiled to DXIL (" << nriResDXIL.Bytecode.GetSize() << " bytes)" << std::endl;
 
-    nriShaderDesc.Format = Axle::RHI::RHIShaderFormat::SPIRV;
+    nriShaderDesc.Format = Kite::RHI::RHIShaderFormat::SPIRV;
     auto nriResSPV = compiler.Compile(nriShaderDesc);
     if (!nriResSPV.Success) {
         std::cerr << "FAIL: Shader with #include \"NRI.hlsl\" SPIR-V compilation failed: " << nriResSPV.ErrorMessage << std::endl;
@@ -742,12 +742,12 @@ bool RunTest_Step50_Phase32_Step3_CrossAPIShaderCompiler() {
     assert(std::filesystem::exists(dxilPath));
     assert(std::filesystem::exists(spvPath));
 
-    auto loadedDXIL = Axle::RHI::RHIShaderBytecode::LoadFromFile(dxilPath, Axle::RHI::RHIShaderFormat::DXIL, Axle::RHI::RHIShaderStage::Vertex, "VSMain");
+    auto loadedDXIL = Kite::RHI::RHIShaderBytecode::LoadFromFile(dxilPath, Kite::RHI::RHIShaderFormat::DXIL, Kite::RHI::RHIShaderStage::Vertex, "VSMain");
     assert(loadedDXIL.IsValid());
     assert(loadedDXIL.GetSize() == vsResDXIL.Bytecode.GetSize());
     assert(std::memcmp(loadedDXIL.GetData(), vsResDXIL.Bytecode.GetData(), loadedDXIL.GetSize()) == 0);
 
-    auto loadedSPV = Axle::RHI::RHIShaderBytecode::LoadFromFile(spvPath, Axle::RHI::RHIShaderFormat::SPIRV, Axle::RHI::RHIShaderStage::Vertex, "VSMain");
+    auto loadedSPV = Kite::RHI::RHIShaderBytecode::LoadFromFile(spvPath, Kite::RHI::RHIShaderFormat::SPIRV, Kite::RHI::RHIShaderStage::Vertex, "VSMain");
     assert(loadedSPV.IsValid());
     assert(loadedSPV.GetSize() == vsResSPV.Bytecode.GetSize());
     assert(std::memcmp(loadedSPV.GetData(), vsResSPV.Bytecode.GetData(), loadedSPV.GetSize()) == 0);
@@ -761,15 +761,15 @@ bool RunTest_Step50_Phase32_Step3_CrossAPIShaderCompiler() {
     assert(autoRes.Success);
     assert(autoRes.Bytecode.IsValid());
     std::cout << "  -> PASS: CompileForActiveBackend succeeded (" << autoRes.Bytecode.GetSize() << " bytes, Format: "
-              << Axle::RHI::RHIShaderCompiler::FormatToString(autoRes.Bytecode.Format) << ")" << std::endl;
+              << Kite::RHI::RHIShaderCompiler::FormatToString(autoRes.Bytecode.Format) << ")" << std::endl;
 
     // [50.8] Compilation Error Diagnostic Capture
     std::cout << "\n[50.8] Testing Compilation Error Diagnostic Capture..." << std::endl;
-    Axle::RHI::RHIShaderCompileDesc badDesc;
+    Kite::RHI::RHIShaderCompileDesc badDesc;
     badDesc.Source = "float4 BadShader() { return UndefinedVariable + 1.0; }";
     badDesc.EntryPoint = "BadShader";
-    badDesc.Stage = Axle::RHI::RHIShaderStage::Fragment;
-    badDesc.Format = Axle::RHI::RHIShaderFormat::DXIL;
+    badDesc.Stage = Kite::RHI::RHIShaderStage::Fragment;
+    badDesc.Format = Kite::RHI::RHIShaderFormat::DXIL;
 
     auto badRes = compiler.Compile(badDesc);
     assert(!badRes.Success);
@@ -924,7 +924,7 @@ bool RunTest_Step50_Phase32_Step3_CrossAPIShaderCompiler() {
     // =========================================================================
     // SUB-ITEM 3: SHADER REFLECTION & AUTOMATED PIPELINE LAYOUT GENERATION
     // =========================================================================
-    using namespace Axle::RHI;
+    using namespace Kite::RHI;
 
     // [50.15] Vertex Shader Reflection: Vertex Inputs, Constant Buffers & Variables
     std::cout << "\n[50.15] Testing Vertex Shader Reflection (Inputs & Constant Buffers)..." << std::endl;
@@ -1195,7 +1195,7 @@ bool RunTest_Step51_Phase32_Step4_PipelineLayoutAndPSOHashCache() {
     std::cout << " [STEP 51 TEST] PIPELINE LAYOUT & 64-BIT PSO HASH CACHE" << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    using namespace Axle::RHI;
+    using namespace Kite::RHI;
 
     // [51.1] 64-bit Fast PSO Hashing Determinism & Collision Resistance
     std::cout << "\n[51.1] Testing 64-bit Fast PSO Hashing & Collision Resistance..." << std::endl;
@@ -1444,7 +1444,7 @@ bool RunTest_Step52_Phase32_Step4_ExplicitBarrierManagement() {
     std::cout << " [STEP 52 TEST] EXPLICIT BARRIER & COMMAND BUFFER STATE " << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    using namespace Axle::RHI;
+    using namespace Kite::RHI;
 
     // [52.1] Resource Layouts, Access Masks, and Pipeline Stages Mapping
     std::cout << "[52.1] Testing Resource Layouts, Access Masks, and Stages Mapping..." << std::endl;
@@ -1655,13 +1655,13 @@ bool RunTest_Step52_Phase32_Step4_ExplicitBarrierManagement() {
     // [52.6] Swapchain BackBuffer Integration & Frame Presentation with Barriers
     std::cout << "\n[52.6] Testing Swapchain BackBuffer Explicit Transition & Presentation..." << std::endl;
     {
-        Axle::WindowProps props;
-        props.Title = "Axle Barrier SwapChain Test";
+        Kite::WindowProps props;
+        props.Title = "Kite Barrier SwapChain Test";
         props.Width = 640;
         props.Height = 480;
         props.Maximized = false;
 
-        Axle::Window window(props);
+        Kite::Window window(props);
         RHISurface surface;
         bool surfInitOk = surface.Init(window);
         assert(surfInitOk);
@@ -1742,7 +1742,7 @@ bool RunTest_Step53_Phase32_Step5_Part1_GPUMemoryAndBuffers() {
     std::cout << " [STEP 53 TEST] GPU MEMORY MANAGEMENT & RHIBUFFER ALLOC " << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    using namespace Axle::RHI;
+    using namespace Kite::RHI;
 
     // [53.1] Buffer Usage Flag Bitwise Operations & Conversion
     std::cout << "[53.1] Testing Buffer Usage Flags & NRI Type Conversions..." << std::endl;
@@ -1933,7 +1933,7 @@ bool RunTest_Step54_Phase32_Step5_Part2_DynamicStagingStreamer() {
     std::cout << " [STEP 54 TEST] DYNAMIC STAGING RING BUFFER (STREAMER)  " << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    using namespace Axle::RHI;
+    using namespace Kite::RHI;
 
     auto& rhiDevice = RHIDevice::Get();
     bool deviceWasInit = rhiDevice.IsInitialized();
@@ -2141,7 +2141,7 @@ bool RunTest_Step55_Phase32_Step5_Part3_ECSStreamingAndIndirectDraw() {
     std::cout << " [STEP 55 TEST] ENTT ECS STREAMING & GPU INDIRECT DRAW  " << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    using namespace Axle::RHI;
+    using namespace Kite::RHI;
 
     // [55.1] GPU Layout & Memory Structure Alignment Verification
     std::cout << "\n[55.1] Testing GPU Instance & Indirect Command Struct Alignments..." << std::endl;
@@ -2248,20 +2248,20 @@ bool RunTest_Step55_Phase32_Step5_Part3_ECSStreamingAndIndirectDraw() {
     // Populate 200 entities with TransformComponent and TagComponent
     for (uint32_t i = 0; i < 200; ++i) {
         auto entity = registry.create();
-        auto& tc = registry.emplace<Axle::TransformComponent>(entity);
+        auto& tc = registry.emplace<Kite::TransformComponent>(entity);
         tc.Translation = glm::vec3(static_cast<float>(i) * 1.5f, 0.0f, static_cast<float>(i % 10) * 2.0f);
         tc.Scale = glm::vec3(1.0f + static_cast<float>(i % 5) * 0.2f);
         tc.WorldMatrix = tc.GetLocalTransform();
 
-        registry.emplace<Axle::TagComponent>(entity, "Entity_" + std::to_string(i));
+        registry.emplace<Kite::TagComponent>(entity, "Entity_" + std::to_string(i));
     }
 
     RHIMeshBatchKey ecsKey = { 36, 0, 0, 999 };
-    RHIECSStreamResult ecsResult = RHIECSStreamer::StreamView<Axle::TransformComponent, Axle::TagComponent>(
+    RHIECSStreamResult ecsResult = RHIECSStreamer::StreamView<Kite::TransformComponent, Kite::TagComponent>(
         streamer,
         registry,
         ecsKey,
-        [](entt::entity ent, const Axle::TransformComponent& tc, const Axle::TagComponent& tag, GPUInstanceData& outData) -> bool {
+        [](entt::entity ent, const Kite::TransformComponent& tc, const Kite::TagComponent& tag, GPUInstanceData& outData) -> bool {
             outData.WorldTransform = tc.WorldMatrix;
             outData.Color = glm::vec4(0.2f, 0.7f, 0.9f, 1.0f);
             outData.EntityID = static_cast<uint32_t>(ent);
@@ -2285,17 +2285,17 @@ bool RunTest_Step55_Phase32_Step5_Part3_ECSStreamingAndIndirectDraw() {
 
     for (uint32_t i = 0; i < 150; ++i) {
         auto entity = registry.create();
-        auto& tc = registry.emplace<Axle::TransformComponent>(entity);
+        auto& tc = registry.emplace<Kite::TransformComponent>(entity);
         tc.Translation = glm::vec3(static_cast<float>(i) * 3.0f, static_cast<float>(i % 3) * 5.0f, 0.0f);
         tc.WorldMatrix = tc.GetLocalTransform();
 
         registry.emplace<RenderMeshTag>(entity, (i % 2 == 0) ? 0ULL : 1ULL);
     }
 
-    RHIECSStreamResult batchedECSResult = RHIECSStreamer::StreamViewBatched<Axle::TransformComponent, RenderMeshTag>(
+    RHIECSStreamResult batchedECSResult = RHIECSStreamer::StreamViewBatched<Kite::TransformComponent, RenderMeshTag>(
         streamer,
         registry,
-        [](entt::entity ent, const Axle::TransformComponent& tc, const RenderMeshTag& rmt, GPUInstanceData& outData, RHIMeshBatchKey& outKey) -> bool {
+        [](entt::entity ent, const Kite::TransformComponent& tc, const RenderMeshTag& rmt, GPUInstanceData& outData, RHIMeshBatchKey& outKey) -> bool {
             outData.WorldTransform = tc.WorldMatrix;
             outData.Color = (rmt.MeshType == 0) ? glm::vec4(1.0f, 0.0f, 0.0f, 1.0f) : glm::vec4(0.0f, 1.0f, 0.0f, 1.0f);
             outData.EntityID = static_cast<uint32_t>(ent);
@@ -2363,36 +2363,36 @@ bool RunTest_Step61_Phase32_Step6_Part1_MultiBackendImGuiCore() {
     std::cout << "========================================================" << std::endl;
 
     // [61.1] Window Graphics Backend & Context Hints
-    std::cout << "\n[61.1] Testing Axle::Window with GraphicsAPI::Direct3D12 (GLFW_NO_API)..." << std::endl;
+    std::cout << "\n[61.1] Testing Kite::Window with GraphicsAPI::Direct3D12 (GLFW_NO_API)..." << std::endl;
     {
-        Axle::WindowProps props;
+        Kite::WindowProps props;
         props.Title = "Step 61 Test Window (D3D12)";
         props.Width = 800;
         props.Height = 600;
         props.Maximized = false;
-        props.GraphicsBackend = Axle::GraphicsAPI::Direct3D12;
+        props.GraphicsBackend = Kite::GraphicsAPI::Direct3D12;
 
-        Axle::Window window(props);
-        assert(window.GetGraphicsBackend() == Axle::GraphicsAPI::Direct3D12);
-        assert(!Axle::Window::HasActiveContext()); // Must NOT create an active OpenGL context!
+        Kite::Window window(props);
+        assert(window.GetGraphicsBackend() == Kite::GraphicsAPI::Direct3D12);
+        assert(!Kite::Window::HasActiveContext()); // Must NOT create an active OpenGL context!
         assert(window.GetWidth() == 800 && window.GetHeight() == 600);
         window.PollEvents();
         window.SwapBuffers(); // Safe no-op on D3D12
-        std::cout << "  -> PASS: Axle::Window created with GLFW_NO_API, zero OpenGL context pollution." << std::endl;
+        std::cout << "  -> PASS: Kite::Window created with GLFW_NO_API, zero OpenGL context pollution." << std::endl;
     }
 
     // [61.2] Initialize RHIDevice with Direct3D 12 Backend
     std::cout << "\n[61.2] Initializing RHIDevice (Direct3D 12) & Querying Native Objects..." << std::endl;
-    auto& rhiDevice = Axle::RHI::RHIDevice::Get();
+    auto& rhiDevice = Kite::RHI::RHIDevice::Get();
     bool deviceWasInit = rhiDevice.IsInitialized();
     if (!deviceWasInit) {
-        Axle::RHI::RHIDeviceDesc desc;
-        desc.PreferredBackend = Axle::RHI::RHIType::Direct3D12;
+        Kite::RHI::RHIDeviceDesc desc;
+        desc.PreferredBackend = Kite::RHI::RHIType::Direct3D12;
         desc.EnableValidation = false;
         assert(rhiDevice.Init(desc));
     }
     assert(rhiDevice.IsInitialized());
-    assert(rhiDevice.GetBackend() == Axle::RHI::RHIType::Direct3D12);
+    assert(rhiDevice.GetBackend() == Kite::RHI::RHIType::Direct3D12);
 
     const auto& core = rhiDevice.GetNRICore();
     auto* nriDev = rhiDevice.GetNRIDevice();
@@ -2406,16 +2406,16 @@ bool RunTest_Step61_Phase32_Step6_Part1_MultiBackendImGuiCore() {
 
     // [61.3] ImGuiLayer Multi-Backend Construction & D3D12 Initialization
     std::cout << "\n[61.3] Testing ImGuiLayer Direct3D 12 Initialization & SRV Descriptor Heap..." << std::endl;
-    Axle::WindowProps winProps;
+    Kite::WindowProps winProps;
     winProps.Title = "ImGui D3D12 Window";
     winProps.Width = 1024;
     winProps.Height = 768;
     winProps.Maximized = false;
-    winProps.GraphicsBackend = Axle::GraphicsAPI::Direct3D12;
-    Axle::Window testWindow(winProps);
+    winProps.GraphicsBackend = Kite::GraphicsAPI::Direct3D12;
+    Kite::Window testWindow(winProps);
 
-    Axle::ImGuiLayer imguiLayer(Axle::ImGuiBackendType::Direct3D12);
-    assert(imguiLayer.GetBackendType() == Axle::ImGuiBackendType::Direct3D12);
+    Kite::ImGuiLayer imguiLayer(Kite::ImGuiBackendType::Direct3D12);
+    assert(imguiLayer.GetBackendType() == Kite::ImGuiBackendType::Direct3D12);
     assert(!imguiLayer.IsInitialized());
 
     imguiLayer.Init(testWindow.GetNativeWindow());
@@ -2479,8 +2479,8 @@ bool RunTest_Step61_Phase32_Step6_Part1_MultiBackendImGuiCore() {
     if (io.DeltaTime <= 0.0f) io.DeltaTime = 1.0f / 60.0f;
 
     ImGui::SetNextWindowSize(ImVec2(400, 300), ImGuiCond_Always);
-    ImGui::Begin("Axle D3D12 Viewport Test");
-    ImGui::Text("Axle Engine Multi-Backend ImGui Layer");
+    ImGui::Begin("Kite D3D12 Viewport Test");
+    ImGui::Text("Kite Engine Multi-Backend ImGui Layer");
     ImGui::Text("Active Backend: Direct3D 12");
     ImGui::Button("Hardware Accelerated UI");
     ImGui::End();
@@ -2495,7 +2495,7 @@ bool RunTest_Step61_Phase32_Step6_Part1_MultiBackendImGuiCore() {
 
     // [61.6] Command Buffer Recording & GPU Render Submission
     std::cout << "\n[61.6] Testing ImGui Command Buffer Recording & Hardware Draw Dispatch..." << std::endl;
-    Axle::RHI::RHICommandBuffer cmdBuffer;
+    Kite::RHI::RHICommandBuffer cmdBuffer;
     assert(cmdBuffer.Init(queue));
     assert(cmdBuffer.Begin());
 
@@ -2533,25 +2533,25 @@ bool RunTest_Step62_Phase32_Step6_Part2_ViewportDescriptorBinding() {
 
     // [62.1] Test RHITexture 2D Color Render Target Allocation
     std::cout << "\n[62.1] Testing RHITexture Color Render Target Allocation (1280x720 RGBA8)..." << std::endl;
-    auto& rhiDevice = Axle::RHI::RHIDevice::Get();
+    auto& rhiDevice = Kite::RHI::RHIDevice::Get();
     bool deviceWasInit = rhiDevice.IsInitialized();
     if (!deviceWasInit) {
-        Axle::RHI::RHIDeviceDesc desc;
-        desc.PreferredBackend = Axle::RHI::RHIType::Direct3D12;
+        Kite::RHI::RHIDeviceDesc desc;
+        desc.PreferredBackend = Kite::RHI::RHIType::Direct3D12;
         desc.EnableValidation = false;
         assert(rhiDevice.Init(desc));
     }
     assert(rhiDevice.IsInitialized());
-    assert(rhiDevice.GetBackend() == Axle::RHI::RHIType::Direct3D12);
+    assert(rhiDevice.GetBackend() == Kite::RHI::RHIType::Direct3D12);
 
     {
-        Axle::RHI::RHITexture colorRT;
-        auto desc = Axle::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Axle::RHI::RHITextureFormat::RGBA8_UNORM, "TestColorRT");
+        Kite::RHI::RHITexture colorRT;
+        auto desc = Kite::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Kite::RHI::RHITextureFormat::RGBA8_UNORM, "TestColorRT");
         assert(colorRT.Init(desc));
         assert(colorRT.IsValid());
         assert(colorRT.GetWidth() == 1280);
         assert(colorRT.GetHeight() == 720);
-        assert(colorRT.GetFormat() == Axle::RHI::RHITextureFormat::RGBA8_UNORM);
+        assert(colorRT.GetFormat() == Kite::RHI::RHITextureFormat::RGBA8_UNORM);
         assert(colorRT.GetSRV() != nullptr);
         assert(colorRT.GetRTV() != nullptr);
         assert(colorRT.GetDSV() == nullptr);
@@ -2564,8 +2564,8 @@ bool RunTest_Step62_Phase32_Step6_Part2_ViewportDescriptorBinding() {
     // [62.2] Test RHITexture Depth Stencil Allocation
     std::cout << "\n[62.2] Testing RHITexture Depth Stencil Allocation (1280x720 D32_FLOAT)..." << std::endl;
     {
-        Axle::RHI::RHITexture depthRT;
-        auto desc = Axle::RHI::RHITextureDesc::DepthStencil2D(1280, 720, Axle::RHI::RHITextureFormat::D32_FLOAT, "TestDepthRT");
+        Kite::RHI::RHITexture depthRT;
+        auto desc = Kite::RHI::RHITextureDesc::DepthStencil2D(1280, 720, Kite::RHI::RHITextureFormat::D32_FLOAT, "TestDepthRT");
         assert(depthRT.Init(desc));
         assert(depthRT.IsValid());
         assert(depthRT.GetWidth() == 1280);
@@ -2577,25 +2577,25 @@ bool RunTest_Step62_Phase32_Step6_Part2_ViewportDescriptorBinding() {
 
     // [62.3] Test RHIViewportDescriptor Initialization with ImGuiLayer
     std::cout << "\n[62.3] Testing RHIViewportDescriptor Initialization & ImGui Registration..." << std::endl;
-    Axle::WindowProps winProps;
+    Kite::WindowProps winProps;
     winProps.Title = "Step 62 Viewport Test Window";
     winProps.Width = 1280;
     winProps.Height = 720;
     winProps.Maximized = false;
-    winProps.GraphicsBackend = Axle::GraphicsAPI::Direct3D12;
-    Axle::Window testWindow(winProps);
+    winProps.GraphicsBackend = Kite::GraphicsAPI::Direct3D12;
+    Kite::Window testWindow(winProps);
 
-    Axle::ImGuiLayer imguiLayer(Axle::ImGuiBackendType::Direct3D12);
+    Kite::ImGuiLayer imguiLayer(Kite::ImGuiBackendType::Direct3D12);
     imguiLayer.Init(testWindow.GetNativeWindow());
     assert(imguiLayer.IsInitialized());
 
-    Axle::RHIViewportDescriptor viewport;
-    Axle::RHIViewportDesc vpDesc;
+    Kite::RHIViewportDescriptor viewport;
+    Kite::RHIViewportDesc vpDesc;
     vpDesc.Width = 1920;
     vpDesc.Height = 1080;
-    vpDesc.ColorFormat = Axle::RHI::RHITextureFormat::RGBA8_UNORM;
+    vpDesc.ColorFormat = Kite::RHI::RHITextureFormat::RGBA8_UNORM;
     vpDesc.EnableDepth = true;
-    vpDesc.DepthFormat = Axle::RHI::RHITextureFormat::D32_FLOAT;
+    vpDesc.DepthFormat = Kite::RHI::RHITextureFormat::D32_FLOAT;
     vpDesc.DebugName = "SceneMainViewport";
 
     assert(viewport.Init(&imguiLayer, vpDesc));
@@ -2653,12 +2653,12 @@ bool RunTest_Step62_Phase32_Step6_Part2_ViewportDescriptorBinding() {
     // [62.6] Test Offscreen Render Pass Recording & ImGui Viewport Sampling
     std::cout << "\n[62.6] Testing Offscreen Clear Pass & ImGui Viewport Draw..." << std::endl;
     auto* queue = rhiDevice.GetGraphicsQueue();
-    Axle::RHI::RHICommandBuffer cmd;
+    Kite::RHI::RHICommandBuffer cmd;
     assert(cmd.Init(queue));
     assert(cmd.Begin());
 
     // 1. Transition offscreen color texture to COLOR_ATTACHMENT
-    cmd.TransitionTexture(viewport.GetColorTexture()->GetNative(), Axle::RHI::RHIResourceLayout::Undefined, Axle::RHI::RHIResourceLayout::ColorAttachment);
+    cmd.TransitionTexture(viewport.GetColorTexture()->GetNative(), Kite::RHI::RHIResourceLayout::Undefined, Kite::RHI::RHIResourceLayout::ColorAttachment);
 
     // 2. Clear offscreen color texture via BeginRendering
     nri::AttachmentDesc colorAttachment = {};
@@ -2675,7 +2675,7 @@ bool RunTest_Step62_Phase32_Step6_Part2_ViewportDescriptorBinding() {
     cmd.EndRendering();
 
     // 3. Transition offscreen color texture to SHADER_RESOURCE for ImGui sampling
-    cmd.TransitionTexture(viewport.GetColorTexture()->GetNative(), Axle::RHI::RHIResourceLayout::ColorAttachment, Axle::RHI::RHIResourceLayout::ShaderResource);
+    cmd.TransitionTexture(viewport.GetColorTexture()->GetNative(), Kite::RHI::RHIResourceLayout::ColorAttachment, Kite::RHI::RHIResourceLayout::ShaderResource);
 
     // 4. Record ImGui frame sampling viewport texture
     imguiLayer.Begin();
@@ -2700,11 +2700,11 @@ bool RunTest_Step62_Phase32_Step6_Part2_ViewportDescriptorBinding() {
     // [62.7] Test External Texture Binding & Clean RAII Lifetimes
     std::cout << "\n[62.7] Testing External RHITexture Binding & Clean Viewport Shutdown..." << std::endl;
     {
-        Axle::RHI::RHITexture externalTex;
-        auto extDesc = Axle::RHI::RHITextureDesc::RenderTarget2D(256, 256, Axle::RHI::RHITextureFormat::RGBA8_UNORM, "ExternalTex");
+        Kite::RHI::RHITexture externalTex;
+        auto extDesc = Kite::RHI::RHITextureDesc::RenderTarget2D(256, 256, Kite::RHI::RHITextureFormat::RGBA8_UNORM, "ExternalTex");
         assert(externalTex.Init(extDesc));
 
-        Axle::RHIViewportDescriptor extViewport;
+        Kite::RHIViewportDescriptor extViewport;
         assert(extViewport.BindExternalTexture(&imguiLayer, &externalTex));
         assert(extViewport.IsValid());
         assert(extViewport.GetWidth() == 256);
@@ -2713,7 +2713,7 @@ bool RunTest_Step62_Phase32_Step6_Part2_ViewportDescriptorBinding() {
         assert(extViewport.GetColorTexture()->GetHandle() == externalTex.GetHandle());
 
         // Move semantics test
-        Axle::RHIViewportDescriptor movedViewport = std::move(extViewport);
+        Kite::RHIViewportDescriptor movedViewport = std::move(extViewport);
         assert(!extViewport.IsValid());
         assert(movedViewport.IsValid());
         assert(movedViewport.GetWidth() == 256);
@@ -2752,42 +2752,42 @@ bool RunTest_Step63_Phase32_Step6_Part3_EngineRHISwitcherAndEditorWiring() {
     // [63.1] Test CLI Argument Parsing
     std::cout << "\n[63.1] Testing CLI Argument Parsing for RHI Switcher..." << std::endl;
     {
-        Axle::RHI::RHIBackendConfig cfg1;
-        assert(Axle::RHI::RHISwitcher::ParseArgument("--rhi=dx12", cfg1));
-        assert(cfg1.PreferredBackend == Axle::RHI::RHIType::Direct3D12);
+        Kite::RHI::RHIBackendConfig cfg1;
+        assert(Kite::RHI::RHISwitcher::ParseArgument("--rhi=dx12", cfg1));
+        assert(cfg1.PreferredBackend == Kite::RHI::RHIType::Direct3D12);
 
-        Axle::RHI::RHIBackendConfig cfg2;
-        assert(Axle::RHI::RHISwitcher::ParseArgument("--rhi=vulkan", cfg2));
-        assert(cfg2.PreferredBackend == Axle::RHI::RHIType::Vulkan);
+        Kite::RHI::RHIBackendConfig cfg2;
+        assert(Kite::RHI::RHISwitcher::ParseArgument("--rhi=vulkan", cfg2));
+        assert(cfg2.PreferredBackend == Kite::RHI::RHIType::Vulkan);
 
-        Axle::RHI::RHIBackendConfig cfg3;
-        assert(Axle::RHI::RHISwitcher::ParseArgument("-rhi=opengl", cfg3));
-        assert(cfg3.PreferredBackend == Axle::RHI::RHIType::OpenGL);
+        Kite::RHI::RHIBackendConfig cfg3;
+        assert(Kite::RHI::RHISwitcher::ParseArgument("-rhi=opengl", cfg3));
+        assert(cfg3.PreferredBackend == Kite::RHI::RHIType::OpenGL);
 
-        Axle::RHI::RHIBackendConfig cfg4;
-        assert(Axle::RHI::RHISwitcher::ParseArgument("--backend=gl", cfg4));
-        assert(cfg4.PreferredBackend == Axle::RHI::RHIType::OpenGL);
+        Kite::RHI::RHIBackendConfig cfg4;
+        assert(Kite::RHI::RHISwitcher::ParseArgument("--backend=gl", cfg4));
+        assert(cfg4.PreferredBackend == Kite::RHI::RHIType::OpenGL);
 
-        Axle::RHI::RHIBackendConfig cfg5;
-        assert(Axle::RHI::RHISwitcher::ParseArgument("--rhi=auto", cfg5));
+        Kite::RHI::RHIBackendConfig cfg5;
+        assert(Kite::RHI::RHISwitcher::ParseArgument("--rhi=auto", cfg5));
         assert(cfg5.AllowFallback == true);
 
-        Axle::RHI::RHIBackendConfig cfg6;
-        assert(Axle::RHI::RHISwitcher::ParseArgument("--no-fallback", cfg6));
+        Kite::RHI::RHIBackendConfig cfg6;
+        assert(Kite::RHI::RHISwitcher::ParseArgument("--no-fallback", cfg6));
         assert(cfg6.AllowFallback == false);
 
-        Axle::RHI::RHIBackendConfig cfg7;
-        assert(Axle::RHI::RHISwitcher::ParseArgument("--gpu-validation", cfg7));
+        Kite::RHI::RHIBackendConfig cfg7;
+        assert(Kite::RHI::RHISwitcher::ParseArgument("--gpu-validation", cfg7));
         assert(cfg7.EnableValidation == true);
 
-        Axle::RHI::RHIBackendConfig cfg8;
-        assert(Axle::RHI::RHISwitcher::ParseArgument("--adapter=1", cfg8));
+        Kite::RHI::RHIBackendConfig cfg8;
+        assert(Kite::RHI::RHISwitcher::ParseArgument("--adapter=1", cfg8));
         assert(cfg8.AdapterIndex == 1);
 
         // Test ParseCommandLine batch
-        const char* mockArgs[] = { "AxleEditor.exe", "--rhi=d3d12", "--no-fallback", "--rhi-validation" };
-        auto batchCfg = Axle::RHI::RHISwitcher::ParseCommandLine(4, const_cast<char**>(mockArgs));
-        assert(batchCfg.PreferredBackend == Axle::RHI::RHIType::Direct3D12);
+        const char* mockArgs[] = { "KiteEditor.exe", "--rhi=d3d12", "--no-fallback", "--rhi-validation" };
+        auto batchCfg = Kite::RHI::RHISwitcher::ParseCommandLine(4, const_cast<char**>(mockArgs));
+        assert(batchCfg.PreferredBackend == Kite::RHI::RHIType::Direct3D12);
         assert(!batchCfg.AllowFallback);
         assert(batchCfg.EnableValidation);
         std::cout << "  -> PASS: All CLI argument variations correctly parsed into RHIBackendConfig." << std::endl;
@@ -2796,72 +2796,72 @@ bool RunTest_Step63_Phase32_Step6_Part3_EngineRHISwitcherAndEditorWiring() {
     // [63.2] Test Bidirectional Backend Enum Mapping & Converters
     std::cout << "\n[63.2] Testing Backend Mapping Converters (RHIType <-> GraphicsAPI <-> ImGui)..." << std::endl;
     {
-        assert(Axle::RHI::RHISwitcher::ToGraphicsAPI(Axle::RHI::RHIType::Direct3D12) == Axle::GraphicsAPI::Direct3D12);
-        assert(Axle::RHI::RHISwitcher::ToGraphicsAPI(Axle::RHI::RHIType::Vulkan) == Axle::GraphicsAPI::Vulkan);
-        assert(Axle::RHI::RHISwitcher::ToGraphicsAPI(Axle::RHI::RHIType::OpenGL) == Axle::GraphicsAPI::OpenGL);
+        assert(Kite::RHI::RHISwitcher::ToGraphicsAPI(Kite::RHI::RHIType::Direct3D12) == Kite::GraphicsAPI::Direct3D12);
+        assert(Kite::RHI::RHISwitcher::ToGraphicsAPI(Kite::RHI::RHIType::Vulkan) == Kite::GraphicsAPI::Vulkan);
+        assert(Kite::RHI::RHISwitcher::ToGraphicsAPI(Kite::RHI::RHIType::OpenGL) == Kite::GraphicsAPI::OpenGL);
 
-        assert(Axle::RHI::RHISwitcher::ToRHIType(Axle::GraphicsAPI::Direct3D12) == Axle::RHI::RHIType::Direct3D12);
-        assert(Axle::RHI::RHISwitcher::ToRHIType(Axle::GraphicsAPI::Vulkan) == Axle::RHI::RHIType::Vulkan);
-        assert(Axle::RHI::RHISwitcher::ToRHIType(Axle::GraphicsAPI::OpenGL) == Axle::RHI::RHIType::OpenGL);
+        assert(Kite::RHI::RHISwitcher::ToRHIType(Kite::GraphicsAPI::Direct3D12) == Kite::RHI::RHIType::Direct3D12);
+        assert(Kite::RHI::RHISwitcher::ToRHIType(Kite::GraphicsAPI::Vulkan) == Kite::RHI::RHIType::Vulkan);
+        assert(Kite::RHI::RHISwitcher::ToRHIType(Kite::GraphicsAPI::OpenGL) == Kite::RHI::RHIType::OpenGL);
 
-        assert(Axle::ToImGuiBackend(Axle::GraphicsAPI::Direct3D12) == Axle::ImGuiBackendType::Direct3D12);
-        assert(Axle::ToImGuiBackend(Axle::GraphicsAPI::Vulkan) == Axle::ImGuiBackendType::Vulkan);
-        assert(Axle::ToImGuiBackend(Axle::GraphicsAPI::OpenGL) == Axle::ImGuiBackendType::OpenGL);
+        assert(Kite::ToImGuiBackend(Kite::GraphicsAPI::Direct3D12) == Kite::ImGuiBackendType::Direct3D12);
+        assert(Kite::ToImGuiBackend(Kite::GraphicsAPI::Vulkan) == Kite::ImGuiBackendType::Vulkan);
+        assert(Kite::ToImGuiBackend(Kite::GraphicsAPI::OpenGL) == Kite::ImGuiBackendType::OpenGL);
         std::cout << "  -> PASS: Bidirectional mapping between RHIType, GraphicsAPI, and ImGuiBackendType verified." << std::endl;
     }
 
     // [63.3] Test RHISwitcher Hardware Backend Resolution (Preferred: Direct3D 12)
     std::cout << "\n[63.3] Testing Hardware Backend Resolution (Direct3D 12 on NVIDIA RTX 3070)..." << std::endl;
     {
-        Axle::RHI::RHIBackendConfig config;
-        config.PreferredBackend = Axle::RHI::RHIType::Direct3D12;
+        Kite::RHI::RHIBackendConfig config;
+        config.PreferredBackend = Kite::RHI::RHIType::Direct3D12;
         config.AllowFallback = true;
         config.EnableValidation = false;
 
-        assert(Axle::RHI::RHISwitcher::ResolveAndInitialize(config));
-        assert(Axle::RHI::RHISwitcher::GetActiveBackend() == Axle::RHI::RHIType::Direct3D12);
-        assert(Axle::RHI::RHISwitcher::GetActiveGraphicsAPI() == Axle::GraphicsAPI::Direct3D12);
+        assert(Kite::RHI::RHISwitcher::ResolveAndInitialize(config));
+        assert(Kite::RHI::RHISwitcher::GetActiveBackend() == Kite::RHI::RHIType::Direct3D12);
+        assert(Kite::RHI::RHISwitcher::GetActiveGraphicsAPI() == Kite::GraphicsAPI::Direct3D12);
         std::cout << "  -> PASS: Direct3D 12 backend successfully initialized on GPU: "
-                  << Axle::RHI::RHIDevice::Get().GetCapabilities().AdapterName << std::endl;
+                  << Kite::RHI::RHIDevice::Get().GetCapabilities().AdapterName << std::endl;
     }
 
     // [63.4] Test Graceful Fallback to OpenGL and Clean Switcher Recovery
     std::cout << "\n[63.4] Testing Graceful Switcher Transition to OpenGL & Back..." << std::endl;
     {
-        Axle::RHI::RHIBackendConfig glConfig;
-        glConfig.PreferredBackend = Axle::RHI::RHIType::OpenGL;
+        Kite::RHI::RHIBackendConfig glConfig;
+        glConfig.PreferredBackend = Kite::RHI::RHIType::OpenGL;
         glConfig.AllowFallback = false;
 
-        assert(Axle::RHI::RHISwitcher::ResolveAndInitialize(glConfig));
-        assert(Axle::RHI::RHISwitcher::GetActiveBackend() == Axle::RHI::RHIType::OpenGL);
-        assert(Axle::RHI::RHISwitcher::GetActiveGraphicsAPI() == Axle::GraphicsAPI::OpenGL);
+        assert(Kite::RHI::RHISwitcher::ResolveAndInitialize(glConfig));
+        assert(Kite::RHI::RHISwitcher::GetActiveBackend() == Kite::RHI::RHIType::OpenGL);
+        assert(Kite::RHI::RHISwitcher::GetActiveGraphicsAPI() == Kite::GraphicsAPI::OpenGL);
         std::cout << "  -> PASS: Cleanly transitioned to OpenGL fallback." << std::endl;
 
         // Switch back to Direct3D 12
-        Axle::RHI::RHIBackendConfig d3d12Config;
-        d3d12Config.PreferredBackend = Axle::RHI::RHIType::Direct3D12;
+        Kite::RHI::RHIBackendConfig d3d12Config;
+        d3d12Config.PreferredBackend = Kite::RHI::RHIType::Direct3D12;
         d3d12Config.AllowFallback = true;
 
-        assert(Axle::RHI::RHISwitcher::ResolveAndInitialize(d3d12Config));
-        assert(Axle::RHI::RHISwitcher::GetActiveBackend() == Axle::RHI::RHIType::Direct3D12);
-        assert(Axle::RHI::RHISwitcher::GetActiveGraphicsAPI() == Axle::GraphicsAPI::Direct3D12);
+        assert(Kite::RHI::RHISwitcher::ResolveAndInitialize(d3d12Config));
+        assert(Kite::RHI::RHISwitcher::GetActiveBackend() == Kite::RHI::RHIType::Direct3D12);
+        assert(Kite::RHI::RHISwitcher::GetActiveGraphicsAPI() == Kite::GraphicsAPI::Direct3D12);
         std::cout << "  -> PASS: Cleanly re-resolved back to Direct3D 12 without state leaks." << std::endl;
     }
 
     // [63.5] Test ApplicationSpecification with Resolved GraphicsAPI Context Isolation
     std::cout << "\n[63.5] Testing Application Window Creation with GraphicsAPI::Direct3D12..." << std::endl;
     {
-        Axle::ApplicationSpecification appSpec;
+        Kite::ApplicationSpecification appSpec;
         appSpec.Name = "Test RHI App";
         appSpec.Width = 800;
         appSpec.Height = 600;
         appSpec.VSync = false;
         appSpec.Maximized = false;
-        appSpec.GraphicsBackend = Axle::GraphicsAPI::Direct3D12;
+        appSpec.GraphicsBackend = Kite::GraphicsAPI::Direct3D12;
 
-        Axle::Application testApp(appSpec);
-        assert(testApp.GetWindow().GetGraphicsBackend() == Axle::GraphicsAPI::Direct3D12);
-        assert(!Axle::Window::HasActiveContext()); // Strict zero OpenGL context pollution!
+        Kite::Application testApp(appSpec);
+        assert(testApp.GetWindow().GetGraphicsBackend() == Kite::GraphicsAPI::Direct3D12);
+        assert(!Kite::Window::HasActiveContext()); // Strict zero OpenGL context pollution!
         assert(testApp.GetWindow().GetWidth() == 800);
         assert(testApp.GetWindow().GetHeight() == 600);
         testApp.GetWindow().PollEvents();
@@ -2871,26 +2871,26 @@ bool RunTest_Step63_Phase32_Step6_Part3_EngineRHISwitcherAndEditorWiring() {
     // [63.6] Test Viewport Descriptor Integration in RHI Mode
     std::cout << "\n[63.6] Testing Viewport Descriptor Registration under D3D12 Window..." << std::endl;
     {
-        if (!Axle::RHI::RHIDevice::Get().IsInitialized()) {
-            Axle::RHI::RHIDeviceDesc devDesc;
-            devDesc.PreferredBackend = Axle::RHI::RHIType::Direct3D12;
+        if (!Kite::RHI::RHIDevice::Get().IsInitialized()) {
+            Kite::RHI::RHIDeviceDesc devDesc;
+            devDesc.PreferredBackend = Kite::RHI::RHIType::Direct3D12;
             devDesc.AllowFallback = true;
-            Axle::RHI::RHIDevice::Get().Init(devDesc);
+            Kite::RHI::RHIDevice::Get().Init(devDesc);
         }
 
-        Axle::WindowProps winProps;
+        Kite::WindowProps winProps;
         winProps.Title = "RHI Viewport Integration Window";
         winProps.Width = 1024;
         winProps.Height = 768;
         winProps.Maximized = false;
-        winProps.GraphicsBackend = Axle::GraphicsAPI::Direct3D12;
-        Axle::Window window(winProps);
+        winProps.GraphicsBackend = Kite::GraphicsAPI::Direct3D12;
+        Kite::Window window(winProps);
 
-        Axle::ImGuiLayer imguiLayer(Axle::ImGuiBackendType::Direct3D12);
+        Kite::ImGuiLayer imguiLayer(Kite::ImGuiBackendType::Direct3D12);
         imguiLayer.Init(window.GetNativeWindow());
         assert(imguiLayer.IsInitialized());
 
-        Axle::RHIViewportDescriptor viewport;
+        Kite::RHIViewportDescriptor viewport;
         assert(viewport.Init(&imguiLayer, 1024, 768));
         assert(viewport.IsValid());
         assert(viewport.GetImTextureID() != 0);
@@ -2912,8 +2912,8 @@ bool RunTest_Step63_Phase32_Step6_Part3_EngineRHISwitcherAndEditorWiring() {
 
     // [63.7] Test Clean Subsystem Teardown
     std::cout << "\n[63.7] Testing Clean Subsystem Shutdown..." << std::endl;
-    Axle::RHI::RHIDevice::Get().Shutdown();
-    assert(!Axle::RHI::RHIDevice::Get().IsInitialized());
+    Kite::RHI::RHIDevice::Get().Shutdown();
+    assert(!Kite::RHI::RHIDevice::Get().IsInitialized());
     std::cout << "  -> PASS: RHIDevice and all switcher state cleanly shut down, zero leaks." << std::endl;
 
     std::cout << "\n>>> STEP 63 PASSED: Phase 32 Step 6 Part 3 Engine RHI Switcher & Editor Wiring 100% verified! <<<\n" << std::endl;
@@ -2930,7 +2930,7 @@ bool RunTest_Step64_Phase32_Step7_HeadlessRHIDeviceInitialization() {
     std::cout << "        (WARP for D3D12, SwiftShader/Mock ICD for Vulkan)" << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    using namespace Axle::RHI;
+    using namespace Kite::RHI;
 
     // [64.1] Software Adapter Discovery & Query
     std::cout << "\n[64.1] Testing Software Adapter Discovery & Classification..." << std::endl;
@@ -3164,9 +3164,9 @@ bool RunTest_Step64_Phase32_Step7_HeadlessRHIDeviceInitialization() {
 // =============================================================================
 bool RunTest_Step65_Phase32_Step7_MultithreadedCommandRecording() {
     std::cout << "\n[STEP 65] Parallel CPU preparation and owner-thread GPU recording\n";
-    using namespace Axle::RHI;
-    if (!Axle::JobSystem::IsInitialized()) Axle::JobSystem::Init();
-    assert(Axle::JobSystem::GetWorkerThreadCount() >= 1);
+    using namespace Kite::RHI;
+    if (!Kite::JobSystem::IsInitialized()) Kite::JobSystem::Init();
+    assert(Kite::JobSystem::GetWorkerThreadCount() >= 1);
     auto& device = RHIDevice::Get();
     assert(device.Shutdown());
     constexpr uint32_t count = 8;
@@ -3202,7 +3202,7 @@ bool RunTest_Step65_Phase32_Step7_MultithreadedCommandRecording() {
         std::vector<Request> requests(count);
         for (uint32_t frame = 0; frame < 11; ++frame) {
             std::atomic<uint32_t> prepared{0};
-            Axle::JobSystem::ParallelFor(count, [&](uint32_t i, uint32_t) {
+            Kite::JobSystem::ParallelFor(count, [&](uint32_t i, uint32_t) {
                 requests[i] = {{static_cast<float>(i * 32), static_cast<float>(frame), 128, 128, 0, 1},
                                {0, 0, 128, 128}, frame};
                 prepared.fetch_add(1, std::memory_order_relaxed);
@@ -3245,7 +3245,7 @@ bool RunTest_Step66_Phase32_Step7_ValidationBarrierStateMachinePSOCacheSwapchain
     std::cout << "  (Barrier Elision, >99% PSO Hit Rate, 10x Resize Stability)" << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    using namespace Axle::RHI;
+    using namespace Kite::RHI;
 
     // [66.1] Pipeline Barrier State Machine & Redundant Barrier Elision (Texture & Buffer)
     std::cout << "\n[66.1] Testing Pipeline Barrier State Machine & Redundant Barrier Elision..." << std::endl;
@@ -3532,19 +3532,19 @@ bool RunTest_Step66_Phase32_Step7_ValidationBarrierStateMachinePSOCacheSwapchain
         bool devOk = rhiDevice.Init(devDesc);
         assert(devOk);
 
-        Axle::WindowProps props;
-        props.Title = "Axle RHI Swapchain Stability Validation";
+        Kite::WindowProps props;
+        props.Title = "Kite RHI Swapchain Stability Validation";
         props.Width = 1280;
         props.Height = 720;
         props.Maximized = false;
 
-        Axle::Window window(props);
-        Axle::RHI::RHISurface surface;
+        Kite::Window window(props);
+        Kite::RHI::RHISurface surface;
         bool surfOk = surface.Init(window);
         assert(surfOk);
 
-        Axle::RHI::RHISwapChain swapChain;
-        Axle::RHI::RHISwapChainDesc scDesc;
+        Kite::RHI::RHISwapChain swapChain;
+        Kite::RHI::RHISwapChainDesc scDesc;
         scDesc.Width = 1280;
         scDesc.Height = 720;
         scDesc.BufferCount = 3;

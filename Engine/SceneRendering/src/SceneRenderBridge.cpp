@@ -1,27 +1,27 @@
-#include <Axle/SceneRenderBridge.hpp>
-#include <Axle/SceneVFXSystem.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/GLSkeletalMeshAdapter.hpp>
-#include <Axle/MeshResourceResolver.hpp>
-#include <Axle/SceneMeshResourceResolver.hpp>
-#include <Axle/SceneData.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/RenderCommand.hpp>
-#include <Axle/VertexArray.hpp>
-#include <Axle/Buffer.hpp>
-#include <Axle/SkinningPipeline.hpp>
-#include <Axle/MaterialCache.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/FileSystem.hpp>
+#include <Kite/SceneRenderBridge.hpp>
+#include <Kite/SceneVFXSystem.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/GLSkeletalMeshAdapter.hpp>
+#include <Kite/MeshResourceResolver.hpp>
+#include <Kite/SceneMeshResourceResolver.hpp>
+#include <Kite/SceneData.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/RenderCommand.hpp>
+#include <Kite/VertexArray.hpp>
+#include <Kite/Buffer.hpp>
+#include <Kite/SkinningPipeline.hpp>
+#include <Kite/MaterialCache.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/FileSystem.hpp>
 #include <algorithm>
 
-namespace Axle {
+namespace Kite {
 
-    std::shared_ptr<VertexArray> CreateVertexArrayFromMeshSource(const AxleMeshSource& source) {
+    std::shared_ptr<VertexArray> CreateVertexArrayFromMeshSource(const KiteMeshSource& source) {
         if (source.Vertices.empty()) return nullptr;
 
         glm::vec3 minBound(1e9f);

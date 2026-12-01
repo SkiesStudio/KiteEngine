@@ -1,9 +1,9 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/RenderContracts.hpp>
+#include <Kite/RenderContracts.hpp>
 #include "RenderContractOracles.hpp"
-#include <Axle/RHI/RHIViewTargets.hpp>
-#include <Axle/SceneRenderSettings.hpp>
-#include <Axle/FileSystem.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
+#include <Kite/SceneRenderSettings.hpp>
+#include <Kite/FileSystem.hpp>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -11,20 +11,20 @@
 #include <iostream>
 #include <limits>
 
-using namespace Axle;
-using namespace Axle::RHI;
-using namespace Axle::OcclusionContract;
+using namespace Kite;
+using namespace Kite::RHI;
+using namespace Kite::OcclusionContract;
 
-#ifndef AXLE_FORWARD_PBR_SHADER_PATH
-#define AXLE_FORWARD_PBR_SHADER_PATH "Engine/Resources/Shaders/ForwardPBR.hlsl"
+#ifndef KITE_FORWARD_PBR_SHADER_PATH
+#define KITE_FORWARD_PBR_SHADER_PATH "Engine/Resources/Shaders/ForwardPBR.hlsl"
 #endif
 
-#ifndef AXLE_MATERIAL_SURFACE_SHADER_PATH
-#define AXLE_MATERIAL_SURFACE_SHADER_PATH "Engine/Resources/Shaders/MaterialSurface.hlsl"
+#ifndef KITE_MATERIAL_SURFACE_SHADER_PATH
+#define KITE_MATERIAL_SURFACE_SHADER_PATH "Engine/Resources/Shaders/MaterialSurface.hlsl"
 #endif
 
-#ifndef AXLE_GTAO_SHADER_PATH
-#define AXLE_GTAO_SHADER_PATH "Engine/Resources/Shaders/GTAO.hlsl"
+#ifndef KITE_GTAO_SHADER_PATH
+#define KITE_GTAO_SHADER_PATH "Engine/Resources/Shaders/GTAO.hlsl"
 #endif
 
 namespace {
@@ -56,7 +56,7 @@ bool RunM15OcclusionContractUnitTests() {
             "M15-U4-01: RHIViewTargetDesc declares valid RGBA16_FLOAT ScreenNormal target");
 
         // U4-02: Bounded composite weights preservation
-        const std::string gtaoSource = ReadShaderSource(AXLE_GTAO_SHADER_PATH);
+        const std::string gtaoSource = ReadShaderSource(KITE_GTAO_SHADER_PATH);
         RENDER_CHECK(!gtaoSource.empty(), "GTAO.hlsl shader source loaded for inspection");
         RENDER_CHECK(gtaoSource.find("ambientWeight = 0.25") != std::string::npos,
             "M15-U4-02.2: GTAO shader bounds ambient weight to 0.25");
@@ -74,7 +74,7 @@ bool RunM15OcclusionContractUnitTests() {
     {
         std::cout << "  [M15Occlusion] Verifying M15-U4-03.1 pre-lighting dataflow contract & ambient-only modulation...\n";
 
-        using namespace Axle::OcclusionContract;
+        using namespace Kite::OcclusionContract;
 
         // Test standard PBR shading components
         ShadingComponents standardPBR;
@@ -132,20 +132,20 @@ bool RunM15OcclusionContractUnitTests() {
             "M15-U4-03.1: pre-lighting contract rejects whole-scene multiplication and preserves direct/emissive light at AO=0");
 
         // Inspect ForwardPBR.hlsl and MaterialSurface.hlsl shader sources (both unified onto SurfaceLightingCommon.hlsli)
-        const std::string fwdRaw = ReadShaderSource(AXLE_FORWARD_PBR_SHADER_PATH);
-        const std::string matRaw = ReadShaderSource(AXLE_MATERIAL_SURFACE_SHADER_PATH);
+        const std::string fwdRaw = ReadShaderSource(KITE_FORWARD_PBR_SHADER_PATH);
+        const std::string matRaw = ReadShaderSource(KITE_MATERIAL_SURFACE_SHADER_PATH);
         std::string fwdSource = fwdRaw;
         std::string matSource = matRaw;
-#ifdef AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH
-        const std::string lightingCommonSource = ReadShaderSource(AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
+#ifdef KITE_SURFACE_LIGHTING_COMMON_SHADER_PATH
+        const std::string lightingCommonSource = ReadShaderSource(KITE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
         if (fwdRaw.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) fwdSource += "\n" + lightingCommonSource;
         if (matRaw.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) matSource += "\n" + lightingCommonSource;
 #endif
         RENDER_CHECK(!fwdRaw.empty() && !matRaw.empty() &&
                      fwdRaw.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos &&
                      matRaw.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos &&
-                     fwdRaw.find("AxleEvaluateSurfaceLighting(") != std::string::npos &&
-                     matRaw.find("AxleEvaluateSurfaceLighting(") != std::string::npos,
+                     fwdRaw.find("KiteEvaluateSurfaceLighting(") != std::string::npos &&
+                     matRaw.find("KiteEvaluateSurfaceLighting(") != std::string::npos,
             "M15-U4-03.1 / M15-U11-01.3: ForwardPBR and MaterialSurface share SurfaceLightingCommon.hlsli lighting kernel");
 
         // Verify shared lighting kernel restricts AO to ambient (separated diffuse multi-bounce and specular occlusion)
@@ -162,8 +162,8 @@ bool RunM15OcclusionContractUnitTests() {
             "M15-U4-03.1: MaterialSurface scales ambient term by surface.AO");
         RENDER_CHECK(matSource.find("float3 color = ambient + Lo + emissive;") != std::string::npos,
             "M15-U4-03.1: MaterialSurface adds direct and emission unscaled by AO");
-        const auto passesSource = ReadShaderSource(AXLE_SCENE_PASSES_SOURCE_PATH);
-        const std::filesystem::path gtaoPassPath = std::filesystem::path(AXLE_SCENE_PASSES_SOURCE_PATH).parent_path() / "Passes" / "GTAOPass.cpp";
+        const auto passesSource = ReadShaderSource(KITE_SCENE_PASSES_SOURCE_PATH);
+        const std::filesystem::path gtaoPassPath = std::filesystem::path(KITE_SCENE_PASSES_SOURCE_PATH).parent_path() / "Passes" / "GTAOPass.cpp";
         const auto gtaoSource = ReadShaderSource(gtaoPassPath.string().c_str());
         const auto prepass = passesSource.find("if (useGTAO)");
         const auto compute = passesSource.find("AddBorrowed(*m_GTAOPass)");
@@ -172,11 +172,11 @@ bool RunM15OcclusionContractUnitTests() {
                      prepass < compute && compute < color &&
                      gtaoSource.find("RecordPreLighting(") != std::string::npos,
             "M15-U4-03.1: production graph runs depth/normal prepass and GTAO compute before forward color");
-        RENDER_CHECK(fwdSource.find("AxleForwardVisibility(input.PositionCS.xyz") != std::string::npos &&
-                     matSource.find("AxleForwardVisibility(input.PositionCS.xyz") != std::string::npos &&
-                     fwdSource.find("AxleDirectionalVisibility(SunShadowVisibility(") != std::string::npos &&
-                     matSource.find("AxleDirectionalVisibility(SunShadowVisibility(") != std::string::npos &&
-                     matSource.find("AxleSunShadowVisibility(") != std::string::npos,
+        RENDER_CHECK(fwdSource.find("KiteForwardVisibility(input.PositionCS.xyz") != std::string::npos &&
+                     matSource.find("KiteForwardVisibility(input.PositionCS.xyz") != std::string::npos &&
+                     fwdSource.find("KiteDirectionalVisibility(SunShadowVisibility(") != std::string::npos &&
+                     matSource.find("KiteDirectionalVisibility(SunShadowVisibility(") != std::string::npos &&
+                     matSource.find("KiteSunShadowVisibility(") != std::string::npos,
             "M15-U4-A/B: built-in and graph forward shaders consume visibility in their separated lighting terms");
     }
 
@@ -186,7 +186,7 @@ bool RunM15OcclusionContractUnitTests() {
     {
         std::cout << "  [M15Occlusion] Verifying M15-U4-03.2 separate indirect target decision & documentation...\n";
 
-        using namespace Axle::OcclusionContract;
+        using namespace Kite::OcclusionContract;
 
         // Architectural decision verification:
         // For forward rendering under the pre-lighting contract, a separate physical indirect render target is NOT required.
@@ -236,7 +236,7 @@ bool RunM15OcclusionContractUnitTests() {
     {
         std::cout << "  [M15Occlusion] Verifying M15-U4-04.1 directional contact shadow application & normal fallback...\n";
 
-        using namespace Axle::OcclusionContract;
+        using namespace Kite::OcclusionContract;
 
         // Multi-light scene setup: Directional Sun, Local lights, Ambient, Emissive
         ShadingComponents sceneLighting{};
@@ -318,12 +318,12 @@ bool RunM15OcclusionContractUnitTests() {
             "M15-U4-04.1: normal direct lighting matches unattenuated reference when contact shadows are disabled");
 
         // Test 4.4: Inspect shader & pass guards for sun presence and contact enable
-        const std::string gtaoPassSource = ReadShaderSource(AXLE_GTAO_PASS_SOURCE_PATH);
+        const std::string gtaoPassSource = ReadShaderSource(KITE_GTAO_PASS_SOURCE_PATH);
         RENDER_CHECK(!gtaoPassSource.empty(), "GTAOPass.cpp source loaded for inspection");
         RENDER_CHECK(gtaoPassSource.find("if (i.World.DirectionalLight && i.Settings.EnableContactShadows)") != std::string::npos,
             "M15-U4-04.1: GTAOPass gates contact shadow execution on both DirectionalLight presence and EnableContactShadows");
 
-        const std::string gtaoShaderSource = ReadShaderSource(AXLE_GTAO_SHADER_PATH);
+        const std::string gtaoShaderSource = ReadShaderSource(KITE_GTAO_SHADER_PATH);
         RENDER_CHECK(gtaoShaderSource.find("if (u_SunDirView.w > 0.5 && u_ContactParams.z > 0.001)") != std::string::npos,
             "M15-U4-04.1: GTAO compute shader activates contact raymarch only when sun is present (u_SunDirView.w > 0.5) and strength > 0");
         RENDER_CHECK(gtaoPassSource.find("constants.Projection = i.ProjectionZO;") != std::string::npos &&
@@ -338,7 +338,7 @@ bool RunM15OcclusionContractUnitTests() {
     {
         std::cout << "  [M15Occlusion] Verifying M15-U4-04.2 avoidance of CSM and local shadow double attenuation...\n";
 
-        using namespace Axle::OcclusionContract;
+        using namespace Kite::OcclusionContract;
 
         // Test 5.1: Fully shadowed by CSM (csm = 0.0) -> contact shadow cannot double-darken
         const float visAtZeroCSM = CombineDirectionalVisibility(0.0f, 0.2f, true, true);
@@ -385,7 +385,7 @@ bool RunM15OcclusionContractUnitTests() {
     {
         std::cout << "  [M15Occlusion] Verifying M15-U4-05.1 half-resolution dimensions & target contracts...\n";
 
-        using namespace Axle::OcclusionContract;
+        using namespace Kite::OcclusionContract;
 
         // Standard resolutions
         const Resolution2D half1080p = ComputeHalfResolution(1920, 1080);
@@ -438,7 +438,7 @@ bool RunM15OcclusionContractUnitTests() {
         }
 
         // Verify RHIViewTargets GTAO texture allocation matches half-resolution contract
-        const std::string rhiTargetsSource = ReadShaderSource(AXLE_RHI_VIEW_TARGETS_SOURCE_PATH);
+        const std::string rhiTargetsSource = ReadShaderSource(KITE_RHI_VIEW_TARGETS_SOURCE_PATH);
         RENDER_CHECK(!rhiTargetsSource.empty(), "RHIViewTargets.cpp loaded for target allocation contract verification");
         RENDER_CHECK(rhiTargetsSource.find("std::max(1u, desc.Width >> 1), std::max(1u, desc.Height >> 1), RHITextureFormat::RGBA16_FLOAT") != std::string::npos,
             "M15-U4-05.1: RHIViewTargets allocates GTAO target at max(1u, desc.Width >> 1) x max(1u, desc.Height >> 1) RHITextureFormat::RGBA16_FLOAT");
@@ -452,7 +452,7 @@ bool RunM15OcclusionContractUnitTests() {
     {
         std::cout << "  [M15Occlusion] Verifying M15-U4-05.2 cross-bilateral filter weights & smooth reconstruction...\n";
 
-        using namespace Axle::OcclusionContract;
+        using namespace Kite::OcclusionContract;
 
         // Test 7.1: Verify 5x5 spatial kernel integrates to exactly 1.0
         float spatialWeightSum = 0.0f;
@@ -525,7 +525,7 @@ bool RunM15OcclusionContractUnitTests() {
     {
         std::cout << "  [M15Occlusion] Verifying M15-U4-05.3 depth-edge protection & edge bleeding rejection...\n";
 
-        using namespace Axle::OcclusionContract;
+        using namespace Kite::OcclusionContract;
 
         // Scene configuration: foreground object at Z = 2.0m, background geometry at Z = 6.0m
         const float centerZ = 2.0f;
@@ -577,7 +577,7 @@ bool RunM15OcclusionContractUnitTests() {
             "M15-U4-05.3: VerifyDepthEdgeProtection passes contract verification");
 
         // Test 8.5: Verify shader implementation of edge protection in GTAO.hlsl
-        const std::string gtaoShader = ReadShaderSource(AXLE_GTAO_SHADER_PATH) + ReadShaderSource(AXLE_OCCLUSION_SHADER_PATH);
+        const std::string gtaoShader = ReadShaderSource(KITE_GTAO_SHADER_PATH) + ReadShaderSource(KITE_OCCLUSION_SHADER_PATH);
         RENDER_CHECK(gtaoShader.find("float depthWeight = exp(-depthDiff / (0.05 * max(abs(centerZ), 0.1) + 1e-4));") != std::string::npos,
             "M15-U4-05.3: GTAO.hlsl implements exponential depth weighting with adaptive view-depth scaling");
         RENDER_CHECK(gtaoShader.find("return weightSum > 1e-4 ? (occlusionSum / weightSum) : float2(1.0, 1.0);") != std::string::npos,
@@ -594,7 +594,7 @@ bool RunM15OcclusionContractUnitTests() {
     {
         std::cout << "  [M15Occlusion] Verifying M15-U4-05.4 odd-resolution safety & boundary protection...\n";
 
-        using namespace Axle::OcclusionContract;
+        using namespace Kite::OcclusionContract;
 
         // Test 9.1: Odd resolution 1919x1079 (e.g. non-standard window or DPI scaling)
         RENDER_CHECK(VerifyOddResolutionSafety(1919, 1079),
@@ -641,7 +641,7 @@ bool RunM15OcclusionContractUnitTests() {
             "M15-U4-05.4: VerifyOddResolutionSafety passes for 801x601");
 
         // Test 9.5: Shader boundary clamping and compute thread guards
-        const std::string gtaoShader = ReadShaderSource(AXLE_GTAO_SHADER_PATH) + ReadShaderSource(AXLE_OCCLUSION_SHADER_PATH);
+        const std::string gtaoShader = ReadShaderSource(KITE_GTAO_SHADER_PATH) + ReadShaderSource(KITE_OCCLUSION_SHADER_PATH);
         RENDER_CHECK(gtaoShader.find("if (pixelPos.x >= (uint)u_ScreenSize.x || pixelPos.y >= (uint)u_ScreenSize.y) return;") != std::string::npos,
             "M15-U4-05.4: GTAO CSMain has thread-group boundary guard preventing out-of-bounds execution on odd dimensions");
         RENDER_CHECK(gtaoShader.find("int2 aoPixel = clamp(occlusionCenter + int2(x, y), int2(0, 0), occlusionMax);") != std::string::npos,
@@ -650,7 +650,7 @@ bool RunM15OcclusionContractUnitTests() {
         // The apply pass reconstructs full-resolution pixels from a half-resolution
         // AO target. Its constants locate full-resolution depth texels; the shader
         // queries AO dimensions separately for the half-resolution footprint.
-        const std::string gtaoPass = ReadShaderSource(AXLE_GTAO_PASS_SOURCE_PATH);
+        const std::string gtaoPass = ReadShaderSource(KITE_GTAO_PASS_SOURCE_PATH);
         RENDER_CHECK(gtaoPass.find("const uint32_t fullWidth = std::max(1u, i.Width);") != std::string::npos &&
                      gtaoPass.find("constants.ScreenSize = glm::vec4(static_cast<float>(fullWidth)") != std::string::npos,
             "M15-U4-05.4: GTAO apply restores full-resolution screen texel spacing after half-resolution compute");
@@ -672,7 +672,7 @@ bool RunM15OcclusionContractUnitTests() {
     {
         std::cout << "  [M15Occlusion] Verifying M15-U4-06.1 through U4-06.5 regression fixtures...\n";
 
-        using namespace Axle::OcclusionContract;
+        using namespace Kite::OcclusionContract;
 
         // Base multi-component test scene
         ShadingComponents scene{};
@@ -907,7 +907,7 @@ bool RunM15OcclusionContractUnitTests() {
     // =========================================================================
     {
         std::cout << "  [M15Occlusion] Verifying M15-U4-GTAO-HALO-FIX contracts...\n";
-        using namespace Axle::OcclusionContract;
+        using namespace Kite::OcclusionContract;
 
         // 12.1: Distance falloff smoothly attenuates distant blockers to 0 at worldRadius
         const float r = 1.6f;
@@ -967,9 +967,9 @@ bool RunM15OcclusionContractUnitTests() {
             "Normal-depth bilateral weight preserves continuous weight along curved sphere surfaces");
 
         // 12.5: Shader and RHI target wiring verification
-        const std::string gtaoSource = ReadShaderSource(AXLE_GTAO_SHADER_PATH);
-        const std::string occSource = ReadShaderSource(AXLE_OCCLUSION_SHADER_PATH);
-        const std::string rhiTargetsSource = ReadShaderSource(AXLE_RHI_VIEW_TARGETS_SOURCE_PATH);
+        const std::string gtaoSource = ReadShaderSource(KITE_GTAO_SHADER_PATH);
+        const std::string occSource = ReadShaderSource(KITE_OCCLUSION_SHADER_PATH);
+        const std::string rhiTargetsSource = ReadShaderSource(KITE_RHI_VIEW_TARGETS_SOURCE_PATH);
         RENDER_CHECK(gtaoSource.find("void CSUpsample(") != std::string::npos &&
                      gtaoSource.find("EvaluateGTAODistanceFalloff(") != std::string::npos &&
                      occSource.find("occlusionSize.x == sceneSize.x && occlusionSize.y == sceneSize.y") != std::string::npos &&

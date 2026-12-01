@@ -1,5 +1,5 @@
 // =============================================================================
-// AxleEngine - High-Performance Screen-Space Anti-Aliasing (FXAA 3.11 Quality)
+// KiteEngine - High-Performance Screen-Space Anti-Aliasing (FXAA 3.11 Quality)
 // Dual-compiled for Direct3D 12 (DXIL 6.0) & Vulkan 1.3 (SPIR-V)
 // =============================================================================
 

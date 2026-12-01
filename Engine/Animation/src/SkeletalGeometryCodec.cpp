@@ -1,15 +1,15 @@
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/SectionedBinaryContainer.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/SectionedBinaryContainer.hpp>
 #include <bit>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
 
-namespace Axle {
+namespace Kite {
 namespace {
-    constexpr uint32_t Magic = 0x424D5341;
+    constexpr uint32_t Magic = 0x424D534B;
     struct Writer {
         std::vector<uint8_t> Bytes;
         void UInt(uint32_t v) { for (int i = 0; i < 4; ++i) Bytes.push_back(uint8_t(v >> (i * 8))); }
@@ -36,7 +36,7 @@ namespace {
         for (const auto& vertex : data.Vertices) { lo = glm::min(lo, vertex.Position); hi = glm::max(hi, vertex.Position); }
     }
 
-    bool DecodeRawASMBv3(std::span<const uint8_t> bytes, SkeletalMeshData& data,
+    bool DecodeRawKSMBv3(std::span<const uint8_t> bytes, SkeletalMeshData& data,
                          std::string* signature, std::string* diagnostic,
                          const std::string& expectedSignature) {
         const auto fail = [&](const char* text) { if (diagnostic) *diagnostic = text; return false; };
@@ -168,7 +168,7 @@ bool AnimationAssetCodec::EncodeGeometryWithLODs(const SkeletalMeshData& data,
     SectionedBinaryWriter::SectionInput baseSection;
     std::memcpy(baseSection.FourCC, "BASE", 4);
     baseSection.SchemaVersion = 3u;
-    baseSection.Flags = AXDC_SECTION_MANDATORY;
+    baseSection.Flags = KTDC_SECTION_MANDATORY;
     baseSection.Data = std::move(baseBytes);
 
     std::vector<SectionedBinaryWriter::SectionInput> sections;
@@ -205,15 +205,15 @@ bool AnimationAssetCodec::EncodeGeometryWithLODs(const SkeletalMeshData& data,
     }
 
     return SectionedBinaryWriter::Serialize(
-        kSkeletalGeometryAXDCDomain, productKey, sections, outBytes, 0u, diagnostic);
+        kSkeletalGeometryKTDCDomain, productKey, sections, outBytes, 0u, diagnostic);
 }
 
 bool AnimationAssetCodec::DecodeGeometry(std::span<const uint8_t> bytes, SkeletalMeshData& data,
                                         std::string* signature, std::string* diagnostic,
                                         const std::string& expectedSignature) {
-    if (bytes.size() >= 4u && std::memcmp(bytes.data(), "AXDC", 4) == 0) {
+    if (bytes.size() >= 4u && std::memcmp(bytes.data(), "KTDC", 4) == 0) {
         SectionedBinaryReader reader;
-        if (!reader.Parse(bytes, kSkeletalGeometryAXDCDomain, diagnostic) ||
+        if (!reader.Parse(bytes, kSkeletalGeometryKTDCDomain, diagnostic) ||
             !reader.ValidateMandatorySections(diagnostic)) {
             return false;
         }
@@ -226,7 +226,7 @@ bool AnimationAssetCodec::DecodeGeometry(std::span<const uint8_t> bytes, Skeleta
 
         SkeletalMeshData candidate;
         std::string rigSig;
-        if (!DecodeRawASMBv3(baseSpan, candidate, &rigSig, diagnostic, expectedSignature)) {
+        if (!DecodeRawKSMBv3(baseSpan, candidate, &rigSig, diagnostic, expectedSignature)) {
             return false;
         }
 
@@ -266,7 +266,7 @@ bool AnimationAssetCodec::DecodeGeometry(std::span<const uint8_t> bytes, Skeleta
         return true;
     }
 
-    return DecodeRawASMBv3(bytes, data, signature, diagnostic, expectedSignature);
+    return DecodeRawKSMBv3(bytes, data, signature, diagnostic, expectedSignature);
 }
 
 bool AnimationAssetCodec::BakeSkeletalMeshGeometry(const std::string& path, const SkeletalMeshData& data,

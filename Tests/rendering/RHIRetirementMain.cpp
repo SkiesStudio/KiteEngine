@@ -1,19 +1,19 @@
 #include "RenderTestCommon.hpp"
 #include "RHIReadback.hpp"
-#include <Axle/RHI/RHIBindless.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIStreamer.hpp>
+#include <Kite/RHI/RHIBindless.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIStreamer.hpp>
 #include <algorithm>
-#include <Axle/Log.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
 #include <array>
 #include <cstring>
 
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 
 static bool Policy() {
     RHIResourceService resources;
@@ -214,7 +214,7 @@ static bool Native(RHIType backend) {
 }
 
 int main(int argc, char** argv) {
-    Axle::RenderTests::ConfigureFailureReporting(); Log::Init();
+    Kite::RenderTests::ConfigureFailureReporting(); Log::Init();
     bool ok = false;
     try {
         const std::string mode = argc > 1 ? argv[1] : "policy";
@@ -222,7 +222,7 @@ int main(int argc, char** argv) {
         if (ok && mode != "policy") ok = Native(mode == "vulkan" ? RHIType::Vulkan : RHIType::Direct3D12);
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; }
     RHIDevice::Get().Shutdown();
-    ok = Axle::RenderTests::Check(GetRHIValidationErrorCount() == 0, "native validation including teardown", __FILE__, __LINE__) && ok;
+    ok = Kite::RenderTests::Check(GetRHIValidationErrorCount() == 0, "native validation including teardown", __FILE__, __LINE__) && ok;
     std::cout << "Retirement: " << (ok ? "PASS" : "FAIL") << '\n';
     return ok ? 0 : 1;
 }

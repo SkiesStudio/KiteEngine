@@ -1,25 +1,25 @@
-#include <Axle/SceneAnimationSystem.hpp>
-#include <Axle/SceneVFXSystem.hpp>
-#include <Axle/SkeletalMeshLOD.hpp>
-#include <Axle/SceneData.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneSignificance.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/CompiledControllerProgram.hpp>
-#include <Axle/AnimationIK.hpp>
+#include <Kite/SceneAnimationSystem.hpp>
+#include <Kite/SceneVFXSystem.hpp>
+#include <Kite/SkeletalMeshLOD.hpp>
+#include <Kite/SceneData.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneSignificance.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/CompiledControllerProgram.hpp>
+#include <Kite/AnimationIK.hpp>
 #include <algorithm>
 #include <cmath>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
-namespace Axle {
+namespace Kite {
 namespace {
 
     bool IsFiniteVec3(const glm::vec3& v) {

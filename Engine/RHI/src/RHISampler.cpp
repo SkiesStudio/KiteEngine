@@ -1,10 +1,10 @@
-#include <Axle/RHI/RHISampler.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
+#include <Kite/RHI/RHISampler.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
 #include <cmath>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
 
     nri::SamplerDesc RHISamplerDesc::ToNRIDesc() const {
         nri::SamplerDesc desc = {};

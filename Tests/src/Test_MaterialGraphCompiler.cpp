@@ -1,21 +1,21 @@
 #include "TestWorkspace.hpp"
 #include "MaterialGraphTestDraw.hpp"
-#include <Axle/MaterialGraphProgram.hpp>
-#include <Axle/MaterialGraphSession.hpp>
-#include <Axle/MaterialSurfaceShader.hpp>
-#include <Axle/CustomMaterialProgram.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/ScriptHotReloadManager.hpp>
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/MaterialCache.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
+#include <Kite/MaterialGraphProgram.hpp>
+#include <Kite/MaterialGraphSession.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
+#include <Kite/CustomMaterialProgram.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/ScriptHotReloadManager.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/MaterialCache.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cstring>
@@ -23,12 +23,12 @@
 #include <iostream>
 #include <limits>
 #include <cmath>
-#include <Axle/LightingComponents.hpp>
+#include <Kite/LightingComponents.hpp>
 
 #define CHECK(value) do { if(!(value)) {std::cerr<<"FAIL "<<__LINE__<<": " #value "\n";return false;} } while(0)
 namespace {
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
     std::string Fixture;
     std::filesystem::path Workspace;
 
@@ -244,8 +244,8 @@ namespace {
                 CompiledMaterialGraphProgram compiled;
                 CHECK(Compile(expanded,format,compiled));
                 CHECK(compiled.Vertex.IsValid()&&compiled.Fragment.IsValid()&&compiled.NormalFragment.IsValid());
-                CHECK(compiled.HLSL.find("AxleSafeNormal")!=std::string::npos);
-                CHECK(compiled.HLSL.find("AxleEvaluateWorldNormalFromTBN")!=std::string::npos);
+                CHECK(compiled.HLSL.find("KiteSafeNormal")!=std::string::npos);
+                CHECK(compiled.HLSL.find("KiteEvaluateWorldNormalFromTBN")!=std::string::npos);
             }
             // Mismatched Constant property type must fail cleanly without corrupting previous program output.
             auto badConst=expanded;
@@ -323,7 +323,7 @@ namespace {
     std::string Reference(const MaterialHLSLSource& source) {
         auto texture=[&](uint64_t id)->const MaterialHLSLTexture& {for(const auto& t:source.Textures)if(t.NodeID==id)return t;throw std::runtime_error("Missing fixture texture");};
         const auto& a=texture(4);const auto& b=texture(5);
-        const std::string function="MaterialSurface AxleEvaluateMaterial(float2 uv) {\n"
+        const std::string function="MaterialSurface KiteEvaluateMaterial(float2 uv) {\n"
             "float2 tiled=uv*"+ParameterSymbol(source,"UV_Tiling")+";\n"
             "float3 metal="+a.TextureSymbol+".Sample("+a.SamplerSymbol+",tiled).rgb;\n"
             "float3 rust="+b.TextureSymbol+".Sample("+b.SamplerSymbol+",tiled).rgb;\n"
@@ -674,7 +674,7 @@ float4 PSMain(Pixel p):SV_Target0 {return float4(u_BaseColor.r,u_Params.x,u_Para
                     std::cerr<<"Native graph reload failed: "<<graphRuntime.Diagnostic().Code<<" "<<graphRuntime.Diagnostic().Message<<"\n";
                     return false;
                 }
-                const auto pixels=Axle::Tests::DrawMaterialGraph(graphRuntime.Ready());
+                const auto pixels=Kite::Tests::DrawMaterialGraph(graphRuntime.Ready());
                 if(pixels.size()!=64*64*4)return false;
                 const size_t px=(32*64+32)*4;
                 if(pixels[px+3]!=255)return false;
@@ -799,7 +799,7 @@ float4 PSMain(Pixel p):SV_Target0 {return float4(u_BaseColor.r,u_Params.x,u_Para
 
 int main(int argc,char** argv) {
     if(argc!=4)return 2;
-    Axle::Tests::InitializeWorkspace();
+    Kite::Tests::InitializeWorkspace();
     Fixture=FileSystem::ReadTextFile(std::filesystem::u8path(argv[2]));
     Workspace=std::filesystem::u8path(argv[3])/std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
     std::filesystem::create_directories(Workspace);

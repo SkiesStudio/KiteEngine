@@ -1,8 +1,8 @@
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHIShaderCache.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHIShaderCache.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Path.hpp>
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -38,7 +38,7 @@
 #include <map>
 #include <cstring>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
 
     static std::wstring ToWide(const std::string& str) {
         if (str.empty()) return std::wstring();
@@ -376,7 +376,7 @@ namespace Axle::RHI {
             out.write(reinterpret_cast<const char*>(Data.data()), Data.size());
             return out.good();
         } catch (const std::exception& e) {
-            AXLE_CORE_ERROR("Failed to save shader bytecode to '{0}': {1}", PathToUtf8(filepath), e.what());
+            KITE_CORE_ERROR("Failed to save shader bytecode to '{0}': {1}", PathToUtf8(filepath), e.what());
             return false;
         }
     }
@@ -444,7 +444,7 @@ namespace Axle::RHI {
         }
 
         m_Initialized = false;
-        AXLE_CORE_INFO("RHIShaderCompiler successfully shut down.");
+        KITE_CORE_INFO("RHIShaderCompiler successfully shut down.");
     }
 
     bool RHIShaderCompiler::LoadDXCLibrary() {
@@ -473,7 +473,7 @@ namespace Axle::RHI {
 
                 hDxc = LoadLibraryW(path.c_str());
                 if (hDxc) {
-                    AXLE_CORE_INFO("RHIShaderCompiler: Loaded DXC library from '{0}'", PathToUtf8(path));
+                    KITE_CORE_INFO("RHIShaderCompiler: Loaded DXC library from '{0}'", PathToUtf8(path));
                     break;
                 }
             }
@@ -484,14 +484,14 @@ namespace Axle::RHI {
         }
 
         if (!hDxc) {
-            AXLE_CORE_ERROR("RHIShaderCompiler: Failed to locate or load dxcompiler.dll!");
+            KITE_CORE_ERROR("RHIShaderCompiler: Failed to locate or load dxcompiler.dll!");
             return false;
         }
 
         m_DxcDll = hDxc;
         auto fnDxcCreateInstance = reinterpret_cast<DxcCreateInstanceProc>(GetProcAddress(hDxc, "DxcCreateInstance"));
         if (!fnDxcCreateInstance) {
-            AXLE_CORE_ERROR("RHIShaderCompiler: Failed to resolve DxcCreateInstance symbol from dxcompiler.dll!");
+            KITE_CORE_ERROR("RHIShaderCompiler: Failed to resolve DxcCreateInstance symbol from dxcompiler.dll!");
             Shutdown();
             return false;
         }
@@ -499,7 +499,7 @@ namespace Axle::RHI {
         IDxcUtils* pUtils = nullptr;
         HRESULT hr = fnDxcCreateInstance(CLSID_DxcUtils, IID_PPV_ARGS(&pUtils));
         if (FAILED(hr) || !pUtils) {
-            AXLE_CORE_ERROR("RHIShaderCompiler: Failed to create IDxcUtils instance (hr = 0x{0:x})!", static_cast<uint32_t>(hr));
+            KITE_CORE_ERROR("RHIShaderCompiler: Failed to create IDxcUtils instance (hr = 0x{0:x})!", static_cast<uint32_t>(hr));
             Shutdown();
             return false;
         }
@@ -508,7 +508,7 @@ namespace Axle::RHI {
         IDxcCompiler3* pCompiler = nullptr;
         hr = fnDxcCreateInstance(CLSID_DxcCompiler, IID_PPV_ARGS(&pCompiler));
         if (FAILED(hr) || !pCompiler) {
-            AXLE_CORE_ERROR("RHIShaderCompiler: Failed to create IDxcCompiler3 instance (hr = 0x{0:x})!", static_cast<uint32_t>(hr));
+            KITE_CORE_ERROR("RHIShaderCompiler: Failed to create IDxcCompiler3 instance (hr = 0x{0:x})!", static_cast<uint32_t>(hr));
             Shutdown();
             return false;
         }
@@ -521,7 +521,7 @@ namespace Axle::RHI {
         }
 
         m_Initialized = true;
-        AXLE_CORE_INFO("RHIShaderCompiler: Successfully initialized (Direct3D 12 DXIL & Vulkan 1.3 SPIR-V toolchain ready)");
+        KITE_CORE_INFO("RHIShaderCompiler: Successfully initialized (Direct3D 12 DXIL & Vulkan 1.3 SPIR-V toolchain ready)");
         return true;
     }
 
@@ -719,7 +719,7 @@ namespace Axle::RHI {
 
                 pBytecodeBlob->Release();
 
-                AXLE_CORE_INFO("RHIShaderCompiler: Compiled {0} shader '{1}' to {2} ({3} bytes)",
+                KITE_CORE_INFO("RHIShaderCompiler: Compiled {0} shader '{1}' to {2} ({3} bytes)",
                     StageToString(desc.Stage), desc.EntryPoint, FormatToString(desc.Format), dataSize);
             }
 
@@ -739,7 +739,7 @@ namespace Axle::RHI {
                 }
             }
         } else {
-            AXLE_CORE_ERROR("RHIShaderCompiler compilation failed for {0} shader '{1}':\n{2}",
+            KITE_CORE_ERROR("RHIShaderCompiler compilation failed for {0} shader '{1}':\n{2}",
                 StageToString(desc.Stage), desc.EntryPoint, result.ErrorMessage);
         }
 
@@ -766,10 +766,10 @@ namespace Axle::RHI {
                 const std::string virtPath = GetPrewarmedVirtualPath(desc);
                 std::string ioErr;
                 if (!FileSystem::WriteBinaryFileAtomically(PathFromUtf8(virtPath), cookedBytes.data(), cookedBytes.size(), &ioErr)) {
-                    AXLE_CORE_WARN("RHIShaderCompiler: Failed to persist prewarmed shader '{}': {}", virtPath, ioErr);
+                    KITE_CORE_WARN("RHIShaderCompiler: Failed to persist prewarmed shader '{}': {}", virtPath, ioErr);
                 }
             } else {
-                AXLE_CORE_WARN("RHIShaderCompiler: Failed to serialize prewarmed shader: {}", serErr);
+                KITE_CORE_WARN("RHIShaderCompiler: Failed to serialize prewarmed shader: {}", serErr);
             }
         }
 
@@ -979,7 +979,7 @@ namespace Axle::RHI {
             dir.pop_back();
         }
         const std::string hex = ComputeContentKey(desc).ToHex();
-        return dir.empty() ? (hex + ".axleshader") : (dir + "/" + hex + ".axleshader");
+        return dir.empty() ? (hex + ".kiteshader") : (dir + "/" + hex + ".kiteshader");
     }
 
     bool RHIShaderCompiler::TryLoadPrewarmed(const RHIShaderCompileDesc& desc, RHIShaderCompileResult& outResult) const {
@@ -1000,7 +1000,7 @@ namespace Axle::RHI {
         RHIShaderReflection reflection;
         std::string error;
         if (!CookedShaderCodec::Deserialize(cookedBytes, meta, bytecode, reflection, &error)) {
-            AXLE_CORE_WARN("RHIShaderCompiler: Corrupt prewarmed shader '{}': {}", virtPath, error);
+            KITE_CORE_WARN("RHIShaderCompiler: Corrupt prewarmed shader '{}': {}", virtPath, error);
             return false;
         }
 
@@ -1008,7 +1008,7 @@ namespace Axle::RHI {
             meta.Format != desc.Format ||
             meta.Stage != desc.Stage ||
             meta.EntryPoint != desc.EntryPoint) {
-            AXLE_CORE_WARN("RHIShaderCompiler: Metadata/key mismatch in prewarmed shader '{}'", virtPath);
+            KITE_CORE_WARN("RHIShaderCompiler: Metadata/key mismatch in prewarmed shader '{}'", virtPath);
             return false;
         }
 
@@ -1245,7 +1245,7 @@ namespace Axle::RHI {
                         auto depTime = std::filesystem::last_write_time(dep, ec);
                         if (!ec && depTime > cacheTime) {
                             depStale = true;
-                            AXLE_CORE_INFO("RHIShaderCompiler: Dependency '{0}' is newer than cache for '{1}'. Triggering recompile.",
+                            KITE_CORE_INFO("RHIShaderCompiler: Dependency '{0}' is newer than cache for '{1}'. Triggering recompile.",
                                 PathToUtf8(dep.filename()), PathToUtf8(filepath.filename()));
                             break;
                         }
@@ -1271,7 +1271,7 @@ namespace Axle::RHI {
                             result.Reflection = Reflect(result.Bytecode);
                         }
 
-                        AXLE_CORE_INFO("RHIShaderCompiler: Cache hit for {0} shader '{1}' ({2} bytes) from '{3}'",
+                        KITE_CORE_INFO("RHIShaderCompiler: Cache hit for {0} shader '{1}' ({2} bytes) from '{3}'",
                             StageToString(desc.Stage), desc.EntryPoint, result.Bytecode.GetSize(), PathToUtf8(cachePath));
                         return result;
                     }
@@ -1280,7 +1280,7 @@ namespace Axle::RHI {
         }
 
         // Cache Miss, Stale, or Forced Recompile
-        AXLE_CORE_INFO("RHIShaderCompiler: Cache miss for {0} shader '{1}'. Compiling from source '{2}'...",
+        KITE_CORE_INFO("RHIShaderCompiler: Cache miss for {0} shader '{1}'. Compiling from source '{2}'...",
             StageToString(desc.Stage), desc.EntryPoint, PathToUtf8(filepath));
 
         result = CompileFromFile(filepath, desc);
@@ -1289,9 +1289,9 @@ namespace Axle::RHI {
 
         if (result.Success) {
             if (result.Bytecode.SaveToFile(cachePath)) {
-                AXLE_CORE_INFO("RHIShaderCompiler: Successfully cached bytecode to '{0}'", PathToUtf8(cachePath));
+                KITE_CORE_INFO("RHIShaderCompiler: Successfully cached bytecode to '{0}'", PathToUtf8(cachePath));
             } else {
-                AXLE_CORE_WARN("RHIShaderCompiler: Failed to write bytecode cache to '{0}'", PathToUtf8(cachePath));
+                KITE_CORE_WARN("RHIShaderCompiler: Failed to write bytecode cache to '{0}'", PathToUtf8(cachePath));
             }
         }
 
@@ -1673,7 +1673,7 @@ namespace Axle::RHI {
         ID3D12ShaderReflection* pShaderReflection = nullptr;
         HRESULT hr = pUtils->CreateReflection(&buffer, IID_ID3D12ShaderReflection_Val, reinterpret_cast<void**>(&pShaderReflection));
         if (FAILED(hr) || !pShaderReflection) {
-            AXLE_CORE_WARN("RHIShaderCompiler::Reflect: CreateReflection failed with HRESULT 0x{0:x}", static_cast<uint32_t>(hr));
+            KITE_CORE_WARN("RHIShaderCompiler::Reflect: CreateReflection failed with HRESULT 0x{0:x}", static_cast<uint32_t>(hr));
             return reflection;
         }
 

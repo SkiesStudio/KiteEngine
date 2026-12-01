@@ -1,5 +1,5 @@
-#include <Axle/StaticMeshLOD.hpp>
-#include <Axle/AssetSerializer.hpp>
+#include <Kite/StaticMeshLOD.hpp>
+#include <Kite/AssetSerializer.hpp>
 
 #include <meshoptimizer.h>
 
@@ -10,7 +10,7 @@
 #include <map>
 #include <tuple>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 
@@ -76,7 +76,7 @@ namespace Axle {
             return true;
         }
 
-        void BuildVertexLocks(const AxleMeshSource& source,
+        void BuildVertexLocks(const KiteMeshSource& source,
                               const std::vector<StaticMeshMaterialRange>& ranges,
                               const std::vector<uint8_t>& callerLocks,
                               bool lockMaterialSeams,
@@ -124,7 +124,7 @@ namespace Axle {
             size_t FloatStride = 0;
         };
 
-        PackedAttributes PackSourceAttributes(const AxleMeshSource& source, const StaticMeshLODProfile& profile) {
+        PackedAttributes PackSourceAttributes(const KiteMeshSource& source, const StaticMeshLODProfile& profile) {
             PackedAttributes packed;
             const size_t vCount = source.Vertices.size();
             const bool hasNormals = (source.Normals.size() == vCount && profile.NormalAttributeWeight > 0.0f);
@@ -172,7 +172,7 @@ namespace Axle {
             return packed;
         }
 
-        size_t RunSimplifyCall(const AxleMeshSource& source,
+        size_t RunSimplifyCall(const KiteMeshSource& source,
                                const uint32_t* srcIndices,
                                size_t srcIndexCount,
                                const PackedAttributes& attrs,
@@ -237,7 +237,7 @@ namespace Axle {
             return resultCount;
         }
 
-        void OptimizeAndCompactLevel(const AxleMeshSource& source,
+        void OptimizeAndCompactLevel(const KiteMeshSource& source,
                                      const std::vector<uint32_t>& rawIndices,
                                      const std::vector<StaticMeshMaterialRange>& rawRanges,
                                      bool optimizeOrder,
@@ -441,7 +441,7 @@ namespace Axle {
         return true;
     }
 
-    StaticMeshLODBuildResult StaticMeshLODBuilder::Build(const AxleMeshSource& source,
+    StaticMeshLODBuildResult StaticMeshLODBuilder::Build(const KiteMeshSource& source,
                                                          const StaticMeshLODProfile& profile,
                                                          const std::vector<StaticMeshMaterialRange>& materialRanges,
                                                          const std::vector<uint8_t>& lockedVertexMask) {
@@ -687,7 +687,7 @@ namespace Axle {
             return bits;
         };
         SHA256Hasher hasher;
-        hasher.Update("AXLE_STATIC_LOD_PROFILE_V1");
+        hasher.Update("KITE_STATIC_LOD_PROFILE_V1");
         hasher.UpdateU32(kStaticMeshLODSchemaVersion);
         hasher.UpdateU32(GetMeshOptimizerVersion());
         hasher.UpdateU32(profile.LevelCount);
@@ -706,7 +706,7 @@ namespace Axle {
     }
 
     StaticMeshLODChain StaticMeshLODBuilder::BuildLOD0FallbackChain(
-        const AxleMeshSource& source,
+        const KiteMeshSource& source,
         const std::vector<StaticMeshMaterialRange>& materialRanges) {
         StaticMeshLODChain chain;
         chain.SchemaVersion = kStaticMeshLODSchemaVersion;
@@ -974,8 +974,8 @@ namespace Axle {
         outSection = {};
         std::memcpy(outSection.FourCC, "LODS", 4);
         outSection.SchemaVersion = kStaticMeshLODSchemaVersion;
-        outSection.Flags = AXDC_SECTION_OPTIONAL_FALLBACK;
+        outSection.Flags = KTDC_SECTION_OPTIONAL_FALLBACK;
         return SerializeLODSection(chain, outSection.Data, outError);
     }
 
-} // namespace Axle
+} // namespace Kite

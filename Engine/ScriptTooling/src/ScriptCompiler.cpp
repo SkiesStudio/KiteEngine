@@ -1,7 +1,7 @@
-#include <Axle/ScriptCompiler.hpp>
-#include <Axle/BuildEnvironment.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/ScriptCompiler.hpp>
+#include <Kite/BuildEnvironment.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Path.hpp>
 #include <algorithm>
 #include <chrono>
 #include <fstream>
@@ -16,7 +16,7 @@
     #include <windows.h>
 #endif
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 
@@ -140,7 +140,7 @@ namespace Axle {
 
     void ScriptCompiler::WaitForCompletion() {
         if (std::this_thread::get_id() != m_OwnerThread) {
-            AXLE_ERROR("Compiler join rejected outside the operation owner thread");
+            KITE_ERROR("Compiler join rejected outside the operation owner thread");
             return;
         }
         if (m_WorkerThread.joinable()) {
@@ -294,13 +294,13 @@ namespace Axle {
 
         std::ostringstream cmake;
         cmake << "cmake_minimum_required(VERSION 3.22)\n";
-        cmake << "project(AxleProjectScripts LANGUAGES CXX)\n";
+        cmake << "project(KiteProjectScripts LANGUAGES CXX)\n";
         cmake << "set(CMAKE_CXX_STANDARD 20)\n";
         cmake << "set(CMAKE_CXX_STANDARD_REQUIRED ON)\n";
         cmake << "set(CMAKE_CXX_EXTENSIONS OFF)\n";
         cmake << "include(" << QuoteCmakeArg(PathToUtf8(sdkConfig.generic_string())) << ")\n";
         cmake << "add_library(" << request.Target << " SHARED\n";
-        cmake << "    \"${AXLE_SCRIPTS_MODULE_SOURCE}\"\n";
+        cmake << "    \"${KITE_SCRIPTS_MODULE_SOURCE}\"\n";
         for (const auto& src : sources) {
             cmake << "    " << QuoteCmakeArg(PathToUtf8(src.generic_string())) << "\n";
         }
@@ -312,10 +312,10 @@ namespace Axle {
         cmake << "target_include_directories(" << request.Target << " PRIVATE\n";
         cmake << "    " << QuoteCmakeArg(PathToUtf8(outGeneratedSourceDir.generic_string())) << "\n";
         cmake << "    " << QuoteCmakeArg(PathToUtf8(request.ProjectScriptsDirectory.generic_string())) << "\n";
-        cmake << "    ${AXLE_SCRIPTS_SDK_INCLUDE_DIRS}\n";
+        cmake << "    ${KITE_SCRIPTS_SDK_INCLUDE_DIRS}\n";
         cmake << ")\n";
-        cmake << "target_compile_definitions(" << request.Target << " PRIVATE ${AXLE_SCRIPTS_SDK_COMPILE_DEFS})\n";
-        cmake << "target_link_libraries(" << request.Target << " PRIVATE ${AXLE_SCRIPTS_SDK_LIBRARIES})\n";
+        cmake << "target_compile_definitions(" << request.Target << " PRIVATE ${KITE_SCRIPTS_SDK_COMPILE_DEFS})\n";
+        cmake << "target_link_libraries(" << request.Target << " PRIVATE ${KITE_SCRIPTS_SDK_LIBRARIES})\n";
         cmake << "if(MSVC)\n";
         cmake << "    target_compile_options(" << request.Target << " PRIVATE /FS)\n";
         cmake << "endif()\n";
@@ -342,7 +342,7 @@ namespace Axle {
     bool ScriptCompiler::CompileAsync(const CompileRequest& request, OnCompleteCallback onComplete) {
         if (std::this_thread::get_id() != m_OwnerThread) return false;
         if (m_Status.load(std::memory_order_acquire) == CompilerStatus::Compiling) {
-            AXLE_WARN("ScriptCompiler: CompileAsync called while a build is already in progress!");
+            KITE_WARN("ScriptCompiler: CompileAsync called while a build is already in progress!");
             return false;
         }
 
@@ -730,12 +730,12 @@ namespace Axle {
         }
 
         if (result.Success) {
-            AXLE_INFO("ScriptCompiler: [OK] Compiled target '{0}' successfully in {1:.2f}s ({2} warnings)",
+            KITE_INFO("ScriptCompiler: [OK] Compiled target '{0}' successfully in {1:.2f}s ({2} warnings)",
                 request.Target, result.DurationSeconds, result.WarningCount);
         } else if (result.Cancelled) {
-            AXLE_WARN("ScriptCompiler: [CANCELLED] Target '{0}' compilation was cancelled", request.Target);
+            KITE_WARN("ScriptCompiler: [CANCELLED] Target '{0}' compilation was cancelled", request.Target);
         } else {
-            AXLE_ERROR("ScriptCompiler: [FAILED] Target '{0}' failed with exit code {1} ({2} errors, {3} warnings)",
+            KITE_ERROR("ScriptCompiler: [FAILED] Target '{0}' failed with exit code {1} ({2} errors, {3} warnings)",
                 request.Target, result.ExitCode, result.ErrorCount, result.WarningCount);
         }
 

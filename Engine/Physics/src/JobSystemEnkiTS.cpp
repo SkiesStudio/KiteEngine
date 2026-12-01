@@ -1,13 +1,13 @@
-#include <Axle/JobSystemEnkiTS.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/JobSystemEnkiTS.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/Log.hpp>
 
 #include <thread>
 #include <chrono>
 #include <algorithm>
 #include <exception>
 
-namespace Axle {
+namespace Kite {
 
     static thread_local uint32_t t_InJobScope = 0;
 
@@ -46,23 +46,23 @@ namespace Axle {
     }
 
     JobSystemEnkiTS::~JobSystemEnkiTS() {
-        if (!Axle::JobSystem::IsMainThread() || t_InJobScope > 0 || Axle::JobSystem::GetActiveTaskDepth() > 0) {
-            AXLE_CORE_ERROR("JobSystemEnkiTS destructor called from non-owner thread or worker task!");
+        if (!Kite::JobSystem::IsMainThread() || t_InJobScope > 0 || Kite::JobSystem::GetActiveTaskDepth() > 0) {
+            KITE_CORE_ERROR("JobSystemEnkiTS destructor called from non-owner thread or worker task!");
             std::terminate(); // Returning would free records that executing jobs still own.
         }
         Shutdown();
     }
 
     void JobSystemEnkiTS::Shutdown() {
-        if (!Axle::JobSystem::IsMainThread() || t_InJobScope > 0 || Axle::JobSystem::GetActiveTaskDepth() > 0) {
-            AXLE_CORE_ERROR("JobSystemEnkiTS::Shutdown() rejected: called from non-owner thread or worker task!");
+        if (!Kite::JobSystem::IsMainThread() || t_InJobScope > 0 || Kite::JobSystem::GetActiveTaskDepth() > 0) {
+            KITE_CORE_ERROR("JobSystemEnkiTS::Shutdown() rejected: called from non-owner thread or worker task!");
             return;
         }
 
         m_IsShutdown.store(true, std::memory_order_release);
 
         while (!WaitForLiveTasks(std::chrono::milliseconds(2000))) {
-            AXLE_CORE_ERROR("JobSystemEnkiTS drain is still waiting for live submissions; retaining their storage");
+            KITE_CORE_ERROR("JobSystemEnkiTS drain is still waiting for live submissions; retaining their storage");
         }
     }
 
@@ -77,20 +77,20 @@ namespace Axle {
         }
         m_Jobs.Init(inMaxJobs, pageSize);
 
-        AXLE_CORE_INFO("JobSystemEnkiTS initialized (MaxJobs: {0}, MaxBarriers: {1}, Concurrency: {2})",
+        KITE_CORE_INFO("JobSystemEnkiTS initialized (MaxJobs: {0}, MaxBarriers: {1}, Concurrency: {2})",
             inMaxJobs, inMaxBarriers, GetMaxConcurrency());
     }
 
     int JobSystemEnkiTS::GetMaxConcurrency() const {
-        if (!Axle::JobSystem::IsInitialized()) {
+        if (!Kite::JobSystem::IsInitialized()) {
             return static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
         }
-        return static_cast<int>(Axle::JobSystem::GetTotalThreadCount());
+        return static_cast<int>(Kite::JobSystem::GetTotalThreadCount());
     }
 
     JPH::JobHandle JobSystemEnkiTS::CreateJob(const char* inName, JPH::ColorArg inColor, const JobFunction& inJobFunction, JPH::uint32 inNumDependencies) {
         if (m_IsShutdown.load(std::memory_order_acquire) && t_InJobScope == 0) {
-            AXLE_CORE_WARN("JobSystemEnkiTS::CreateJob rejected: bridge is shut down!");
+            KITE_CORE_WARN("JobSystemEnkiTS::CreateJob rejected: bridge is shut down!");
             return JPH::JobHandle();
         }
 
@@ -103,8 +103,8 @@ namespace Axle {
         };
 
         auto index = m_Jobs.ConstructObject(inName, inColor, this, wrappedFunction, inNumDependencies);
-        if (index == AvailableJobs::cInvalidObjectIndex && Axle::JobSystem::IsMainThread() &&
-            Axle::JobSystem::GetActiveTaskDepth() == 0 && t_InJobScope == 0) {
+        if (index == AvailableJobs::cInvalidObjectIndex && Kite::JobSystem::IsMainThread() &&
+            Kite::JobSystem::GetActiveTaskDepth() == 0 && t_InJobScope == 0) {
             // Jolt can finish a barrier by executing its jobs itself while their
             // enki wrappers are still queued and retain job-slot references.
             // Drain those physics wrappers before diagnosing genuine capacity
@@ -115,7 +115,7 @@ namespace Axle {
             index = m_Jobs.ConstructObject(inName, inColor, this, wrappedFunction, inNumDependencies);
         }
         if (index == AvailableJobs::cInvalidObjectIndex) {
-            AXLE_CORE_ERROR("JobSystemEnkiTS job capacity exhausted ({0}); submission rejected", m_MaxJobs);
+            KITE_CORE_ERROR("JobSystemEnkiTS job capacity exhausted ({0}); submission rejected", m_MaxJobs);
             return {};
         }
 
@@ -145,9 +145,9 @@ namespace Axle {
 
             // With no dedicated worker, run only this physics job. A scheduler
             // wait here could steal arbitrary Scene/UI work under Jolt locks.
-            const bool synchronous = !Axle::JobSystem::IsInitialized() ||
-                                     Axle::JobSystem::GetDedicatedWorkerThreadCount() == 0;
-            if (synchronous || !Axle::JobSystem::TryAdmitPhysicsTaskSet(record)) {
+            const bool synchronous = !Kite::JobSystem::IsInitialized() ||
+                                     Kite::JobSystem::GetDedicatedWorkerThreadCount() == 0;
+            if (synchronous || !Kite::JobSystem::TryAdmitPhysicsTaskSet(record)) {
                 // If admission fails (e.g. Quiescing/Stopped/Queue full), execute synchronously
                 record->ExecuteSynchronous();
                 ReclaimRecordSynchronous(record);
@@ -241,7 +241,7 @@ namespace Axle {
     }
 
     bool JobSystemEnkiTS::WaitForLiveTasks(std::chrono::milliseconds timeout) {
-        if (!Axle::JobSystem::IsMainThread() || t_InJobScope > 0 || Axle::JobSystem::GetActiveTaskDepth() > 0) return false;
+        if (!Kite::JobSystem::IsMainThread() || t_InJobScope > 0 || Kite::JobSystem::GetActiveTaskDepth() > 0) return false;
         const auto start = std::chrono::steady_clock::now();
         while (GetLiveTaskCount() > 0) {
             if (std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start) > timeout) {
@@ -259,7 +259,7 @@ namespace Axle {
             }
             // The reserved high lane contains only physics wrappers. It cannot
             // steal general work even when every dedicated worker is occupied.
-            if (pending) Axle::JobSystem::WaitPhysicsTask(pending);
+            if (pending) Kite::JobSystem::WaitPhysicsTask(pending);
             else std::this_thread::yield();
         }
         return true;

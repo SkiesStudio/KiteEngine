@@ -1,5 +1,5 @@
 {
-  "schema": "axle.m14.p0.reference-fixtures",
+  "schema": "kite.m14.p0.reference-fixtures",
   "version": 1,
   "description": "Deterministic reference cases for Milestone 14 baseline normalization. These cases define evidence and do not claim that the current renderer passes them.",
   "capture": {

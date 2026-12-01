@@ -1,5 +1,5 @@
 // =============================================================================
-// Axle Engine - AtmosphericSkybox.hlsl
+// Kite Engine - AtmosphericSkybox.hlsl
 // Procedural Rayleigh & Mie Atmospheric Scattering Skybox (HLSL 2021)
 // Direct3D 12 (DXIL) & Vulkan 1.3 (SPIR-V) Unified Shader Codebase
 // =============================================================================

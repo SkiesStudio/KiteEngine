@@ -1,29 +1,29 @@
 #include "RenderTestCommon.hpp"
 #include "RHIReadback.hpp"
-#include <Axle/RenderService.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/AssetThumbnailManager.hpp>
-#include <Axle/UI/Canvas2D.hpp>
-#include <Axle/UI/UIFont.hpp>
-#include <Axle/RHI/RHIPresentationContext.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/ImGuiLayer.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/RenderCommand.hpp>
-#include <Axle/FileSystem.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/AssetThumbnailManager.hpp>
+#include <Kite/UI/Canvas2D.hpp>
+#include <Kite/UI/UIFont.hpp>
+#include <Kite/RHI/RHIPresentationContext.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/ImGuiLayer.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/RenderCommand.hpp>
+#include <Kite/FileSystem.hpp>
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <imgui.h>
 #include <chrono>
-#include <Axle/RHI/RHIFaultInjection.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
-#include <Axle/LightingComponents.hpp>
-using namespace Axle;
-using namespace Axle::RHI;
-using Axle::RenderTests::ReadTexture;
+#include <Kite/LightingComponents.hpp>
+using namespace Kite;
+using namespace Kite::RHI;
+using Kite::RenderTests::ReadTexture;
 
 static bool Service(RHIType backend) {
     auto& device = RHIDevice::Get();
@@ -347,7 +347,7 @@ static std::filesystem::path ThumbnailFixture(const std::string& mode) {
     auto& childTf = childEnt.GetComponent<TransformComponent>();
     childTf.Translation = {1.2f, 0.0f, 0.0f};
     childTf.Scale = glm::vec3(0.35f);
-    const auto path = root / "thumbnail.axleasset";
+    const auto path = root / "thumbnail.kiteasset";
     return PrefabSerializer::Serialize(path, rootEnt) ? path : std::filesystem::path{};
 }
 static bool Thumbnails(RHIType backend) {
@@ -567,7 +567,7 @@ static bool GLCanvas() {
     target->Unbind();target.reset();return glGetError()==GL_NO_ERROR;
 }
 int main(int argc, char** argv) {
-    Axle::RenderTests::ConfigureFailureReporting(); Log::Init(); JobSystem::Init(2);
+    Kite::RenderTests::ConfigureFailureReporting(); Log::Init(); JobSystem::Init(2);
     const auto backend = argc > 1 && std::string(argv[1]) == "vulkan" ? RHIType::Vulkan : RHIType::Direct3D12;
     bool passed = false;
     try { passed = argc > 2 && std::string(argv[2]) == "canvas" ? (std::string(argv[1])=="gl" ? GLCanvas() : NativeCanvas(backend)) :

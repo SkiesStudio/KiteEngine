@@ -1,17 +1,17 @@
 #include "SoldierControlScript.hpp"
 
-#include <Axle/Components.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/Input.hpp>
-#include <Axle/KeyCodes.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/Input.hpp>
+#include <Kite/KeyCodes.hpp>
 
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
 #include <cmath>
 
-void SoldierControlScript::RegisterFields(Axle::ScriptFieldRegistry& reg) {
+void SoldierControlScript::RegisterFields(Kite::ScriptFieldRegistry& reg) {
     reg.AddField("AutoPatrol", &SoldierControlScript::AutoPatrol, "Automatically patrol Idle -> Walk -> Run until WASD/Space input");
     reg.AddField("WalkSpeed", &SoldierControlScript::WalkSpeed, 0.5f, 8.0f, "Walking speed (m/s)");
     reg.AddField("RunSpeed", &SoldierControlScript::RunSpeed, 1.0f, 12.0f, "Sprinting speed (m/s)");
@@ -24,64 +24,64 @@ void SoldierControlScript::OnCreate() {
     m_PatrolTime = 0.0f;
     m_CurrentDesiredDir = glm::vec3(-0.55f, 0.0f, -0.835f);
 
-    if (HasComponent<Axle::CharacterControllerComponent>()) {
-        auto& ccc = GetComponent<Axle::CharacterControllerComponent>();
+    if (HasComponent<Kite::CharacterControllerComponent>()) {
+        auto& ccc = GetComponent<Kite::CharacterControllerComponent>();
         ccc.WalkSpeed = WalkSpeed;
         ccc.RunSpeed = RunSpeed;
         ccc.TurnSmoothing = TurnSpeed;
         ccc.OrientRotationToMovement = false;
     }
-    if (!HasComponent<Axle::PawnControlInputComponent>()) {
-        auto& pawn = GetEntity().AddComponent<Axle::PawnControlInputComponent>();
+    if (!HasComponent<Kite::PawnControlInputComponent>()) {
+        auto& pawn = GetEntity().AddComponent<Kite::PawnControlInputComponent>();
         pawn.ControlEulerDeg = { -16.0f, 35.0f, 0.0f };
     }
 }
 
-void SoldierControlScript::OnFixedUpdate(Axle::Timestep ts) {
+void SoldierControlScript::OnFixedUpdate(Kite::Timestep ts) {
     const float dt = std::max(0.0f, ts.GetSeconds());
-    if (!HasComponent<Axle::CharacterControllerComponent>() || !HasComponent<Axle::TransformComponent>()) {
+    if (!HasComponent<Kite::CharacterControllerComponent>() || !HasComponent<Kite::TransformComponent>()) {
         return;
     }
 
-    auto& ccc = GetComponent<Axle::CharacterControllerComponent>();
-    auto& tc = GetComponent<Axle::TransformComponent>();
+    auto& ccc = GetComponent<Kite::CharacterControllerComponent>();
+    auto& tc = GetComponent<Kite::TransformComponent>();
     ccc.WalkSpeed = WalkSpeed;
     ccc.RunSpeed = RunSpeed;
     ccc.OrientRotationToMovement = false;
 
-    if (!HasComponent<Axle::PawnControlInputComponent>()) {
-        auto& created = GetEntity().AddComponent<Axle::PawnControlInputComponent>();
+    if (!HasComponent<Kite::PawnControlInputComponent>()) {
+        auto& created = GetEntity().AddComponent<Kite::PawnControlInputComponent>();
         created.ControlEulerDeg = { -16.0f, 35.0f, 0.0f };
     }
-    auto& pawn = GetComponent<Axle::PawnControlInputComponent>();
+    auto& pawn = GetComponent<Kite::PawnControlInputComponent>();
 
-    if (Axle::Input::IsKeyJustPressed(Axle::KeyCode::P)) {
+    if (Kite::Input::IsKeyJustPressed(Kite::KeyCode::P)) {
         AutoPatrol = !AutoPatrol;
     }
 
     // Camera orbit via Right Mouse drag or Q/E keys
-    if (Axle::Input::IsMouseButtonPressed(Axle::MouseCode::ButtonRight)) {
-        const auto delta = Axle::Input::GetMouseDelta();
+    if (Kite::Input::IsMouseButtonPressed(Kite::MouseCode::ButtonRight)) {
+        const auto delta = Kite::Input::GetMouseDelta();
         pawn.ControlEulerDeg.y -= delta.first * MouseSensitivity;
         pawn.ControlEulerDeg.x = std::clamp(pawn.ControlEulerDeg.x - delta.second * MouseSensitivity, -55.0f, 20.0f);
     }
-    if (Axle::Input::IsKeyPressed(Axle::KeyCode::Q)) {
+    if (Kite::Input::IsKeyPressed(Kite::KeyCode::Q)) {
         pawn.ControlEulerDeg.y += 90.0f * dt;
     }
-    if (Axle::Input::IsKeyPressed(Axle::KeyCode::E)) {
+    if (Kite::Input::IsKeyPressed(Kite::KeyCode::E)) {
         pawn.ControlEulerDeg.y -= 90.0f * dt;
     }
 
     // Manual movement keys (WASD / Arrow keys + Shift + Space)
     float forwardInput = 0.0f;
     float rightInput = 0.0f;
-    if (Axle::Input::IsKeyPressed(Axle::KeyCode::W) || Axle::Input::IsKeyPressed(Axle::KeyCode::Up)) forwardInput += 1.0f;
-    if (Axle::Input::IsKeyPressed(Axle::KeyCode::S) || Axle::Input::IsKeyPressed(Axle::KeyCode::Down)) forwardInput -= 1.0f;
-    if (Axle::Input::IsKeyPressed(Axle::KeyCode::D) || Axle::Input::IsKeyPressed(Axle::KeyCode::Right)) rightInput += 1.0f;
-    if (Axle::Input::IsKeyPressed(Axle::KeyCode::A) || Axle::Input::IsKeyPressed(Axle::KeyCode::Left)) rightInput -= 1.0f;
+    if (Kite::Input::IsKeyPressed(Kite::KeyCode::W) || Kite::Input::IsKeyPressed(Kite::KeyCode::Up)) forwardInput += 1.0f;
+    if (Kite::Input::IsKeyPressed(Kite::KeyCode::S) || Kite::Input::IsKeyPressed(Kite::KeyCode::Down)) forwardInput -= 1.0f;
+    if (Kite::Input::IsKeyPressed(Kite::KeyCode::D) || Kite::Input::IsKeyPressed(Kite::KeyCode::Right)) rightInput += 1.0f;
+    if (Kite::Input::IsKeyPressed(Kite::KeyCode::A) || Kite::Input::IsKeyPressed(Kite::KeyCode::Left)) rightInput -= 1.0f;
 
-    const bool sprintInput = Axle::Input::IsKeyPressed(Axle::KeyCode::LeftShift) || Axle::Input::IsKeyPressed(Axle::KeyCode::RightShift);
-    const bool jumpPressed = Axle::Input::IsKeyJustPressed(Axle::KeyCode::Space);
+    const bool sprintInput = Kite::Input::IsKeyPressed(Kite::KeyCode::LeftShift) || Kite::Input::IsKeyPressed(Kite::KeyCode::RightShift);
+    const bool jumpPressed = Kite::Input::IsKeyJustPressed(Kite::KeyCode::Space);
     const bool hasManualInput = (std::abs(forwardInput) > 0.01f) || (std::abs(rightInput) > 0.01f) || jumpPressed;
 
     if (hasManualInput) {
@@ -160,5 +160,5 @@ void SoldierControlScript::OnFixedUpdate(Axle::Timestep ts) {
     }
 }
 
-AXLE_REGISTER_SCRIPT(SoldierControlScript)
+KITE_REGISTER_SCRIPT(SoldierControlScript)
 

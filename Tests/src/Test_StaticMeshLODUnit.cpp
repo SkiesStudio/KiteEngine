@@ -1,13 +1,13 @@
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/CryptoHash.hpp>
-#include <Axle/DerivedCacheStore.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/GeometryCooker.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/ProjectCooker.hpp>
-#include <Axle/SectionedBinaryContainer.hpp>
-#include <Axle/StaticMeshLOD.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/CryptoHash.hpp>
+#include <Kite/DerivedCacheStore.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/GeometryCooker.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/ProjectCooker.hpp>
+#include <Kite/SectionedBinaryContainer.hpp>
+#include <Kite/StaticMeshLOD.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -36,9 +36,9 @@ namespace {
         } \
     } while (0)
 
-    Axle::AxleMeshSource MakeUVSphere(uint32_t rings, uint32_t sectors, float radius = 2.0f) {
-        using namespace Axle;
-        AxleMeshSource mesh;
+    Kite::KiteMeshSource MakeUVSphere(uint32_t rings, uint32_t sectors, float radius = 2.0f) {
+        using namespace Kite;
+        KiteMeshSource mesh;
         mesh.Name = "UVSphere";
         constexpr float kPi = 3.14159265358979323846f;
         for (uint32_t r = 0; r <= rings; ++r) {
@@ -73,10 +73,10 @@ namespace {
         return mesh;
     }
 
-    Axle::AxleMeshSource MakeCorrugatedGrid(uint32_t nx, uint32_t nz, float amplitude, bool twoMaterialSeam,
-                                            std::vector<Axle::StaticMeshMaterialRange>& outRanges) {
-        using namespace Axle;
-        AxleMeshSource mesh;
+    Kite::KiteMeshSource MakeCorrugatedGrid(uint32_t nx, uint32_t nz, float amplitude, bool twoMaterialSeam,
+                                            std::vector<Kite::StaticMeshMaterialRange>& outRanges) {
+        using namespace Kite;
+        KiteMeshSource mesh;
         mesh.Name = "CorrugatedGrid";
         outRanges.clear();
 
@@ -141,9 +141,9 @@ namespace {
         return mesh;
     }
 
-    Axle::AxleMeshSource MakeUnitBox12Tris() {
-        using namespace Axle;
-        AxleMeshSource box;
+    Kite::KiteMeshSource MakeUnitBox12Tris() {
+        using namespace Kite;
+        KiteMeshSource box;
         box.Name = "UnitBox";
         const glm::vec3 corners[8] = {
             {-0.5f, -0.5f, -0.5f}, { 0.5f, -0.5f, -0.5f}, { 0.5f,  0.5f, -0.5f}, {-0.5f,  0.5f, -0.5f},
@@ -163,7 +163,7 @@ namespace {
         return box;
     }
 
-    bool LevelsBitExactEqual(const Axle::StaticMeshLODChain& a, const Axle::StaticMeshLODChain& b) {
+    bool LevelsBitExactEqual(const Kite::StaticMeshLODChain& a, const Kite::StaticMeshLODChain& b) {
         if (a.SchemaVersion != b.SchemaVersion ||
             a.MeshOptimizerVersion != b.MeshOptimizerVersion ||
             a.SimplifyScale != b.SimplifyScale ||
@@ -196,12 +196,12 @@ namespace {
     }
 
     bool TestPinAndDenseSphereLODTargets() {
-        using namespace Axle;
+        using namespace Kite;
         LOD_CHECK(GetMeshOptimizerVersion() == 1030u, "Pinned meshoptimizer v1.3 reports MESHOPTIMIZER_VERSION == 1030");
         LOD_CHECK(std::string(GetMeshOptimizerPinTag()) == "v1.3", "Pinned meshoptimizer tag is v1.3");
         LOD_CHECK(GeometryCooker::GetMeshOptimizerVersion() == 1030u, "GeometryCooker exposes pinned meshoptimizer version");
 
-        const AxleMeshSource sphere = MakeUVSphere(32u, 32u, 2.5f); // 2048 tris
+        const KiteMeshSource sphere = MakeUVSphere(32u, 32u, 2.5f); // 2048 tris
         const uint32_t baseTris = static_cast<uint32_t>(sphere.Indices.size() / 3u);
         LOD_CHECK(baseTris == 2048u, "UVSphere fixture has 2048 triangles");
 
@@ -245,11 +245,11 @@ namespace {
     }
 
     bool TestErrorLimitAndTopologyAndMinFloorStopReasons() {
-        using namespace Axle;
+        using namespace Kite;
 
         // 1. Error limit reached on high-frequency corrugated grid with tight error cap
         std::vector<StaticMeshMaterialRange> singleRange;
-        const AxleMeshSource bumpy = MakeCorrugatedGrid(32u, 32u, 0.75f, false, singleRange);
+        const KiteMeshSource bumpy = MakeCorrugatedGrid(32u, 32u, 0.75f, false, singleRange);
         StaticMeshLODProfile tightErrProfile;
         tightErrProfile.MaxRelativeErrors = { 0.0f, 0.002f, 0.003f, 0.004f };
         tightErrProfile.LockOpenBorders = true;
@@ -267,7 +267,7 @@ namespace {
         LOD_CHECK(sawErrorStop, "Tight-error corrugated mesh records ErrorLimitReached stop reason");
 
         // 2. MinTrianglesReached on 12-triangle unit box
-        const AxleMeshSource box = MakeUnitBox12Tris();
+        const KiteMeshSource box = MakeUnitBox12Tris();
         const auto boxRes = StaticMeshLODBuilder::Build(box);
         LOD_CHECK(boxRes.Success && StaticMeshLODBuilder::ValidateChain(boxRes.Chain) &&
                   boxRes.Chain.Levels[1].StopReason == StaticMeshLODStopReason::MinTrianglesReached &&
@@ -289,10 +289,10 @@ namespace {
     }
 
     bool TestMultiMaterialAndAttributeSeamPreservation() {
-        using namespace Axle;
+        using namespace Kite;
 
         std::vector<StaticMeshMaterialRange> twoRanges;
-        const AxleMeshSource twoMatMesh = MakeCorrugatedGrid(32u, 32u, 0.25f, true, twoRanges);
+        const KiteMeshSource twoMatMesh = MakeCorrugatedGrid(32u, 32u, 0.25f, true, twoRanges);
         StaticMeshLODProfile seamProfile;
         seamProfile.MaxRelativeErrors = { 0.0f, 0.05f, 0.12f, 0.25f };
         seamProfile.LockMaterialSeams = true;
@@ -331,11 +331,11 @@ namespace {
     }
 
     bool TestDeterminismAndInputValidation() {
-        using namespace Axle;
+        using namespace Kite;
 
         std::vector<StaticMeshMaterialRange> twoRanges;
-        const AxleMeshSource mesh = MakeCorrugatedGrid(24u, 24u, 0.35f, true, twoRanges);
-        const AxleMeshSource snapshot = mesh;
+        const KiteMeshSource mesh = MakeCorrugatedGrid(24u, 24u, 0.35f, true, twoRanges);
+        const KiteMeshSource snapshot = mesh;
 
         const auto runA = StaticMeshLODBuilder::Build(mesh, {}, twoRanges);
         const auto runB = GeometryCooker::BuildStaticMeshLODs(mesh, { {}, twoRanges, {} });
@@ -346,25 +346,25 @@ namespace {
                   mesh.Normals == snapshot.Normals &&
                   mesh.UVs == snapshot.UVs &&
                   mesh.Indices == snapshot.Indices,
-                  "Source AxleMeshSource is never mutated");
+                  "Source KiteMeshSource is never mutated");
 
         // Invalid input cases
-        AxleMeshSource emptyMesh;
+        KiteMeshSource emptyMesh;
         LOD_CHECK(!StaticMeshLODBuilder::Build(emptyMesh).Success, "Reject empty source mesh");
 
-        AxleMeshSource oobMesh = MakeUnitBox12Tris();
+        KiteMeshSource oobMesh = MakeUnitBox12Tris();
         oobMesh.Indices[0] = 9999u;
         LOD_CHECK(!StaticMeshLODBuilder::Build(oobMesh).Success, "Reject out-of-bounds index");
 
-        AxleMeshSource badCountMesh = MakeUnitBox12Tris();
+        KiteMeshSource badCountMesh = MakeUnitBox12Tris();
         badCountMesh.Indices.pop_back();
         LOD_CHECK(!StaticMeshLODBuilder::Build(badCountMesh).Success, "Reject non-triangle index count");
 
-        AxleMeshSource nanMesh = MakeUnitBox12Tris();
+        KiteMeshSource nanMesh = MakeUnitBox12Tris();
         nanMesh.Vertices[0].x = std::numeric_limits<float>::quiet_NaN();
         LOD_CHECK(!StaticMeshLODBuilder::Build(nanMesh).Success, "Reject NaN vertex position");
 
-        const AxleMeshSource okBox = MakeUnitBox12Tris();
+        const KiteMeshSource okBox = MakeUnitBox12Tris();
         const std::vector<StaticMeshMaterialRange> badRanges = { { 0u, 0u, 12u } }; // incomplete coverage of 36 indices
         LOD_CHECK(!StaticMeshLODBuilder::Build(okBox, {}, badRanges).Success,
                   "Reject incomplete material range partitioning");
@@ -373,10 +373,10 @@ namespace {
     }
 
     bool TestLODSectionCodecAndMalformedInputs() {
-        using namespace Axle;
+        using namespace Kite;
 
         std::vector<StaticMeshMaterialRange> twoRanges;
-        const AxleMeshSource mesh = MakeCorrugatedGrid(24u, 24u, 0.3f, true, twoRanges);
+        const KiteMeshSource mesh = MakeCorrugatedGrid(24u, 24u, 0.3f, true, twoRanges);
         const auto built = StaticMeshLODBuilder::Build(mesh, {}, twoRanges);
         LOD_CHECK(built.Success && built.Chain.Levels.size() == 4u, "Built 4-level corrugated chain for codec");
 
@@ -420,15 +420,15 @@ namespace {
                   "Reject tampered huge VertexCount in LODS payload before allocation");
 
         // Mismatch between BASE and valid LODS (different mesh encoded into LODS section) -> recovers BASE LOD0
-        const AxleMeshSource box = MakeUnitBox12Tris();
+        const KiteMeshSource box = MakeUnitBox12Tris();
         SectionedBinaryWriter::SectionInput mismatchedLods{};
         LOD_CHECK(StaticMeshLODBuilder::MakeLODSectionInput(built.Chain, mismatchedLods), "Make mismatched LODS");
         std::vector<uint8_t> mismatchedBin;
-        LOD_CHECK(AssetSerializer::SerializeAxleBinaryToMemory(box, mismatchedBin, {}, { mismatchedLods }),
+        LOD_CHECK(AssetSerializer::SerializeKiteBinaryToMemory(box, mismatchedBin, {}, { mismatchedLods }),
                   "Serialize box with sphere/grid LODS mismatch");
-        AxleMeshSource recovered;
-        AxleBinaryLoadDiagnostics diag;
-        LOD_CHECK(AssetSerializer::DeserializeAxleBinaryFromMemory(mismatchedBin, recovered, &diag) &&
+        KiteMeshSource recovered;
+        KiteBinaryLoadDiagnostics diag;
+        LOD_CHECK(AssetSerializer::DeserializeKiteBinaryFromMemory(mismatchedBin, recovered, &diag) &&
                   diag.UsedOptionalFallback && !diag.HasDerivedLODs &&
                   recovered.DerivedLODs.Levels.size() == 1u &&
                   recovered.DerivedLODs.Levels[0].Positions == box.Vertices &&
@@ -438,7 +438,7 @@ namespace {
     }
 
     bool TestDerivedCacheProvenanceInvalidation() {
-        using namespace Axle;
+        using namespace Kite;
 
         ProjectCookProfileConfig profA;
         profA.Name = "Dev";
@@ -458,14 +458,14 @@ namespace {
         const SHA256Digest srcHash1 = SHA256Hasher::ComputeString("MeshSourceV1");
         const SHA256Digest srcHash2 = SHA256Hasher::ComputeString("MeshSourceV2");
 
-        const auto kBase = GeometryCooker::ComputeStaticMeshProductKey(101u, "meshes/Hero.axlemesh", srcHash1, profHashA, lodA, true);
-        const auto kRepeat = GeometryCooker::ComputeStaticMeshProductKey(101u, "meshes/Hero.axlemesh", srcHash1, profHashA, lodA, true);
-        const auto kUuid = GeometryCooker::ComputeStaticMeshProductKey(102u, "meshes/Hero.axlemesh", srcHash1, profHashA, lodA, true);
-        const auto kPath = GeometryCooker::ComputeStaticMeshProductKey(101u, "meshes/Villain.axlemesh", srcHash1, profHashA, lodA, true);
-        const auto kContent = GeometryCooker::ComputeStaticMeshProductKey(101u, "meshes/Hero.axlemesh", srcHash2, profHashA, lodA, true);
-        const auto kCookProf = GeometryCooker::ComputeStaticMeshProductKey(101u, "meshes/Hero.axlemesh", srcHash1, profHashB, lodA, true);
-        const auto kLodProf = GeometryCooker::ComputeStaticMeshProductKey(101u, "meshes/Hero.axlemesh", srcHash1, profHashA, lodC, true);
-        const auto kGenOff = GeometryCooker::ComputeStaticMeshProductKey(101u, "meshes/Hero.axlemesh", srcHash1, profHashA, lodA, false);
+        const auto kBase = GeometryCooker::ComputeStaticMeshProductKey(101u, "meshes/Hero.kitemesh", srcHash1, profHashA, lodA, true);
+        const auto kRepeat = GeometryCooker::ComputeStaticMeshProductKey(101u, "meshes/Hero.kitemesh", srcHash1, profHashA, lodA, true);
+        const auto kUuid = GeometryCooker::ComputeStaticMeshProductKey(102u, "meshes/Hero.kitemesh", srcHash1, profHashA, lodA, true);
+        const auto kPath = GeometryCooker::ComputeStaticMeshProductKey(101u, "meshes/Villain.kitemesh", srcHash1, profHashA, lodA, true);
+        const auto kContent = GeometryCooker::ComputeStaticMeshProductKey(101u, "meshes/Hero.kitemesh", srcHash2, profHashA, lodA, true);
+        const auto kCookProf = GeometryCooker::ComputeStaticMeshProductKey(101u, "meshes/Hero.kitemesh", srcHash1, profHashB, lodA, true);
+        const auto kLodProf = GeometryCooker::ComputeStaticMeshProductKey(101u, "meshes/Hero.kitemesh", srcHash1, profHashA, lodC, true);
+        const auto kGenOff = GeometryCooker::ComputeStaticMeshProductKey(101u, "meshes/Hero.kitemesh", srcHash1, profHashA, lodA, false);
 
         LOD_CHECK(kBase == kRepeat, "Identical provenance inputs yield identical ProductKey");
         LOD_CHECK(kBase != kUuid && kBase != kPath && kBase != kContent &&
@@ -474,12 +474,12 @@ namespace {
         return true;
     }
 
-    bool TestLooseVsPackagedAXPKParityAndReadOnly() {
-        using namespace Axle;
+    bool TestLooseVsPackagedKTPKParityAndReadOnly() {
+        using namespace Kite;
 
         const auto prevAssetDir = FileSystem::GetAssetDirectory();
         const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
-        const auto sandbox = std::filesystem::temp_directory_path() / ("axle_m23b12_" + std::to_string(tick));
+        const auto sandbox = std::filesystem::temp_directory_path() / ("kite_m23b12_" + std::to_string(tick));
         std::filesystem::create_directories(sandbox / "assets" / "scenes");
         std::filesystem::create_directories(sandbox / "assets" / "meshes");
 
@@ -494,27 +494,27 @@ namespace {
             }
         } guard{ prevAssetDir, sandbox };
 
-        const auto projPath = sandbox / "Game.axleproj";
+        const auto projPath = sandbox / "Game.kiteproj";
         const auto assets = sandbox / "assets";
         FileSystem::WriteTextFile(projPath,
             "Project:\n"
             "  SchemaVersion: 2\n"
             "  Name: M23B12ParityTest\n"
-            "  StartScene: scenes/Start.axlescene\n"
+            "  StartScene: scenes/Start.kitescene\n"
             "  AssetDirectory: assets\n");
-        FileSystem::WriteTextFile(assets / "scenes" / "Start.axlescene",
-            "# AxleFileIdentity: 1 100\n"
+        FileSystem::WriteTextFile(assets / "scenes" / "Start.kitescene",
+            "# KiteFileIdentity: 1 100\n"
             "Scene: Start\n"
             "Entities:\n"
             "  - Entity: 1\n"
             "    TagComponent:\n"
             "      Tag: Sphere\n"
             "    MeshInstance3D:\n"
-            "      AssetPath: meshes/HeroSphere.axlemesh\n");
+            "      AssetPath: meshes/HeroSphere.kitemesh\n");
 
-        const AxleMeshSource sphere = MakeUVSphere(32u, 32u, 2.5f);
-        const auto meshTextPath = assets / "meshes" / "HeroSphere.axlemesh";
-        LOD_CHECK(AssetSerializer::SaveToAxleText(meshTextPath, sphere), "Saved dense HeroSphere.axlemesh");
+        const KiteMeshSource sphere = MakeUVSphere(32u, 32u, 2.5f);
+        const auto meshTextPath = assets / "meshes" / "HeroSphere.kitemesh";
+        LOD_CHECK(AssetSerializer::SaveToKiteText(meshTextPath, sphere), "Saved dense HeroSphere.kitemesh");
 
         // 1. Editor loose load (cold bake + warm reload)
         FileSystem::UnmountPackage();
@@ -530,7 +530,7 @@ namespace {
         // Remove .cache before ProjectCooker so cold DerivedCache + package read comes from clean cook
         std::filesystem::remove_all(assets / "meshes" / ".cache");
 
-        // 2. Cold and warm ProjectCooker into AXPK v2
+        // 2. Cold and warm ProjectCooker into KTPK v2
         CookSettings cs;
         cs.ProjectPath = projPath;
         cs.AssetDirectory = assets;
@@ -545,37 +545,37 @@ namespace {
 
         const CookResult rCold = ProjectCooker::CookProject(cs);
         LOD_CHECK(rCold.Success && rCold.DerivedCacheMisses == 1 && rCold.DerivedCacheHits == 0,
-                  "ProjectCooker cold cook builds HeroSphere AXDC v3 + LODS once");
+                  "ProjectCooker cold cook builds HeroSphere KTDC v3 + LODS once");
         const CookResult rWarm = ProjectCooker::CookProject(cs);
         LOD_CHECK(rWarm.Success && rWarm.DerivedCacheHits == 1 && rWarm.DerivedCacheMisses == 0,
                   "ProjectCooker warm cook reuses DerivedCache");
 
-        // Hash AXPK before mounting to verify strict read-only contract
+        // Hash KTPK before mounting to verify strict read-only contract
         bool hashOk = false;
         const SHA256Digest pakHashBefore = SHA256Hasher::ComputeFile(rCold.PackagePath, &hashOk);
-        LOD_CHECK(hashOk, "Computed pre-mount AXPK SHA-256");
+        LOD_CHECK(hashOk, "Computed pre-mount KTPK SHA-256");
 
-        // 3. Mount AXPK v2 read-only in strict package mode & load packaged .axlebin
+        // 3. Mount KTPK v2 read-only in strict package mode & load packaged .kitebin
         FileSystem::MountPackage(rCold.PackagePath);
         FileSystem::SetStrictPackageMode(true);
 
-        AxleMeshSource packagedMesh;
-        AxleBinaryLoadDiagnostics pakDiag;
-        LOD_CHECK(AssetSerializer::LoadFromAxleBinary("meshes/.cache/HeroSphere.axlebin", packagedMesh, &pakDiag) &&
+        KiteMeshSource packagedMesh;
+        KiteBinaryLoadDiagnostics pakDiag;
+        LOD_CHECK(AssetSerializer::LoadFromKiteBinary("meshes/.cache/HeroSphere.kitebin", packagedMesh, &pakDiag) &&
                   pakDiag.FormatVersion == 3 && !pakDiag.UsedOptionalFallback &&
                   pakDiag.HasDerivedLODs && pakDiag.DerivedLODCount == 4u,
-                  "Mounted AXPK v2 serves AXDC v3 HeroSphere.axlebin with 4 derived LODs");
+                  "Mounted KTPK v2 serves KTDC v3 HeroSphere.kitebin with 4 derived LODs");
         LOD_CHECK(LevelsBitExactEqual(looseWarm.SourceData.DerivedLODs, packagedMesh.DerivedLODs),
-                  "Editor loose and Runtime AXPK packaged LOD chains are bit-exact identical");
+                  "Editor loose and Runtime KTPK packaged LOD chains are bit-exact identical");
 
-        // Verify LoadMesh under mounted package never writes disk .cache files and leaves AXPK unmodified
+        // Verify LoadMesh under mounted package never writes disk .cache files and leaves KTPK unmodified
         std::filesystem::remove_all(assets / "meshes" / ".cache");
-        const auto pakTextReload = AssetSerializer::LoadMesh("meshes/HeroSphere.axlemesh");
+        const auto pakTextReload = AssetSerializer::LoadMesh("meshes/HeroSphere.kitemesh");
         LOD_CHECK(pakTextReload.Success && !std::filesystem::exists(assets / "meshes" / ".cache"),
-                  "Mounted AXPK mode never creates disk .cache writes during LoadMesh");
+                  "Mounted KTPK mode never creates disk .cache writes during LoadMesh");
         const SHA256Digest pakHashAfter = SHA256Hasher::ComputeFile(rCold.PackagePath, &hashOk);
         LOD_CHECK(hashOk && pakHashBefore == pakHashAfter,
-                  "Mounted AXPK v2 package stays strictly read-only byte-for-byte");
+                  "Mounted KTPK v2 package stays strictly read-only byte-for-byte");
         FileSystem::UnmountPackage();
 
         // 4. Cook with GenerateMeshLODs = false -> emits BASE only; load recovers 1-level LOD0 cleanly
@@ -583,7 +583,7 @@ namespace {
             "Project:\n"
             "  SchemaVersion: 2\n"
             "  Name: M23B12NoLODTest\n"
-            "  StartScene: scenes/Start.axlescene\n"
+            "  StartScene: scenes/Start.kitescene\n"
             "  AssetDirectory: assets\n"
             "  DefaultCookProfile: Development\n"
             "  CookProfiles:\n"
@@ -597,11 +597,11 @@ namespace {
         cs.OutputDirectory = sandbox / "OutNoLOD";
         const CookResult rNoLod = ProjectCooker::CookProject(cs);
         LOD_CHECK(rNoLod.Success && rNoLod.DerivedCacheMisses == 1 && rNoLod.DerivedCacheHits == 0,
-                  "GenerateMeshLODs: false invalidates DerivedCache and rebuilds BASE-only AXDC");
+                  "GenerateMeshLODs: false invalidates DerivedCache and rebuilds BASE-only KTDC");
         FileSystem::MountPackage(rNoLod.PackagePath);
-        AxleMeshSource noLodMesh;
-        AxleBinaryLoadDiagnostics noLodDiag;
-        LOD_CHECK(AssetSerializer::LoadFromAxleBinary("meshes/.cache/HeroSphere.axlebin", noLodMesh, &noLodDiag) &&
+        KiteMeshSource noLodMesh;
+        KiteBinaryLoadDiagnostics noLodDiag;
+        LOD_CHECK(AssetSerializer::LoadFromKiteBinary("meshes/.cache/HeroSphere.kitebin", noLodMesh, &noLodDiag) &&
                   !noLodDiag.UsedOptionalFallback && !noLodDiag.HasDerivedLODs &&
                   noLodDiag.DerivedLODCount == 1u &&
                   noLodMesh.DerivedLODs.Levels.size() == 1u &&
@@ -609,14 +609,14 @@ namespace {
                   noLodMesh.DerivedLODs.Levels[0].Positions == looseWarm.SourceData.Vertices &&
                   noLodMesh.DerivedLODs.Levels[0].Indices == noLodMesh.Indices &&
                   noLodMesh.DerivedLODs.Levels[0].Indices == sphere.Indices,
-                  "BASE-only AXDC v3 without LODS recovers valid LOD0 cleanly");
+                  "BASE-only KTDC v3 without LODS recovers valid LOD0 cleanly");
         return true;
     }
 
 } // namespace
 
 int main() {
-    Axle::Log::Init();
+    Kite::Log::Init();
     bool ok = true;
     ok = TestPinAndDenseSphereLODTargets() && ok;
     ok = TestErrorLimitAndTopologyAndMinFloorStopReasons() && ok;
@@ -624,7 +624,7 @@ int main() {
     ok = TestDeterminismAndInputValidation() && ok;
     ok = TestLODSectionCodecAndMalformedInputs() && ok;
     ok = TestDerivedCacheProvenanceInvalidation() && ok;
-    ok = TestLooseVsPackagedAXPKParityAndReadOnly() && ok;
+    ok = TestLooseVsPackagedKTPKParityAndReadOnly() && ok;
     std::cout << "[StaticMeshLODUnitTests] " << (ok ? "PASS" : "FAIL") << "\n";
     return ok ? 0 : 1;
 }

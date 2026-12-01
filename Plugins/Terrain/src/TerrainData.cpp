@@ -1,12 +1,12 @@
-#include <AxleTerrain/TerrainData.hpp>
-#include <Axle/Log.hpp>
+#include <KiteTerrain/TerrainData.hpp>
+#include <Kite/Log.hpp>
 #include <glm/gtc/constants.hpp>
 #include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <sstream>
 
-namespace Axle::Terrain {
+namespace Kite::Terrain {
 
     TerrainData::TerrainData(u32 resX, u32 resZ, f32 spacingX, f32 spacingZ) {
         Resize(resX, resZ, spacingX, spacingZ);
@@ -235,11 +235,11 @@ namespace Axle::Terrain {
     bool TerrainData::SaveToFile(const std::string& filepath) const {
         std::ofstream out(filepath, std::ios::binary);
         if (!out.is_open()) {
-            AXLE_ERROR("TerrainData: Failed to open '{0}' for writing.", filepath);
+            KITE_ERROR("TerrainData: Failed to open '{0}' for writing.", filepath);
             return false;
         }
 
-        const char magic[12] = "AXLETERRAIN";
+        const char magic[12] = "KITETERRAIN";
         u32 version = 1;
         out.write(magic, 12);
         out.write(reinterpret_cast<const char*>(&version), sizeof(u32));
@@ -260,21 +260,21 @@ namespace Axle::Terrain {
     bool TerrainData::LoadFromFile(const std::string& filepath) {
         std::ifstream in(filepath, std::ios::binary);
         if (!in.is_open()) {
-            AXLE_ERROR("TerrainData: Failed to open '{0}' for reading.", filepath);
+            KITE_ERROR("TerrainData: Failed to open '{0}' for reading.", filepath);
             return false;
         }
 
         char magic[12] = {};
         in.read(magic, 12);
-        if (std::string(magic) != "AXLETERRAIN") {
-            AXLE_ERROR("TerrainData: Invalid magic header in '{0}'.", filepath);
+        if (std::string(magic) != "KITETERRAIN") {
+            KITE_ERROR("TerrainData: Invalid magic header in '{0}'.", filepath);
             return false;
         }
 
         u32 version = 0;
         in.read(reinterpret_cast<char*>(&version), sizeof(u32));
         if (version != 1) {
-            AXLE_ERROR("TerrainData: Unsupported version {0} in '{1}'.", version, filepath);
+            KITE_ERROR("TerrainData: Unsupported version {0} in '{1}'.", version, filepath);
             return false;
         }
 

@@ -1,9 +1,9 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/RenderWorker.hpp>
+#include <Kite/RenderWorker.hpp>
 #include <chrono>
 #include <thread>
 
-namespace Axle::RenderTests {
+namespace Kite::RenderTests {
 
     bool RunRenderWorkerUnitTests() {
         std::cout << "  [RenderWorker] Running worker ownership/lifecycle tests...\n";

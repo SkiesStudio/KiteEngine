@@ -2,23 +2,23 @@
 #include "EnvironmentCoordinator.hpp"
 #include "SceneFrameState.hpp"
 #include "NativeSkySource.hpp"
-#include <Axle/Log.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RHIPhysicsDebugRenderer.hpp>
-#include <Axle/SceneRenderer.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHISampler.hpp>
-#include <Axle/RHI/RHIVertexLayout.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RHIPhysicsDebugRenderer.hpp>
+#include <Kite/SceneRenderer.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHISampler.hpp>
+#include <Kite/RHI/RHIVertexLayout.hpp>
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
-#include <Axle/LightingComponents.hpp>
+#include <Kite/LightingComponents.hpp>
 
-namespace Axle::Passes {
-    using namespace Axle::RHI;
+namespace Kite::Passes {
+    using namespace Kite::RHI;
 
     namespace {
         bool PreparePhysicsDebugBatch(const RenderPassContext& context,

@@ -1,4 +1,4 @@
-#include <Axle/PluginSDK.hpp>
+#include <Kite/PluginSDK.hpp>
 #include "Value.hpp"
 #include <memory>
 #include <string>
@@ -7,7 +7,7 @@
 #include <chrono>
 #include <thread>
 #include <stdexcept>
-#ifdef AXLE_FIXTURE_COMPILE_FAILURE
+#ifdef KITE_FIXTURE_COMPILE_FAILURE
 #error Intentional external plugin compiler failure
 #endif
 namespace {
@@ -20,8 +20,8 @@ bool workOnOwner = false;
 std::thread::id ownerThread;
 bool completionAccess = false;
 int dependencyStops = 0;
-const Axle::SDK::RuntimeServices* services = nullptr;
-const Axle::SDK::SimulationScaleService* simScaleService = nullptr;
+const Kite::SDK::RuntimeServices* services = nullptr;
+const Kite::SDK::SimulationScaleService* simScaleService = nullptr;
 bool oversizeSimScaleRejected = false;
 std::uint64_t owner = 0;
 struct Mover {
@@ -38,47 +38,47 @@ struct Mover {
 };
 struct Context { std::string Name = "owned descriptor context"; Context() { ++contexts; } ~Context() { --contexts; } };
 void DestroyContext(void* pointer) { if (services) services->Log(services->User, owner, "destroy context"); delete static_cast<Context*>(pointer); }
-void* Create(void* context, Axle::SDK::EntityRef, const char* text, std::uint32_t size) {
+void* Create(void* context, Kite::SDK::EntityRef, const char* text, std::uint32_t size) {
     if (!context || static_cast<Context*>(context)->Name.empty()) return nullptr;
     auto value = std::make_unique<Mover>();
     if (size) { std::istringstream input(std::string(text, size)); if (!(input >> value->Speed >> value->Reference >> std::quoted(value->Label))) return nullptr; }
     return value.release();
 }
 void DestroyMover(void* context, void* data) { if (!context || static_cast<Context*>(context)->Name.empty()) std::terminate(); if (services) services->Log(services->User, owner, "destroy value"); delete static_cast<Mover*>(data); }
-bool Serialize(void*, const void* data, Axle::SDK::TextSink sink, void* user) {
+bool Serialize(void*, const void* data, Kite::SDK::TextSink sink, void* user) {
     const auto& value = *static_cast<const Mover*>(data); std::ostringstream text;
     text << std::setprecision(9) << value.Speed << ' ' << value.Reference << ' ' << std::quoted(value.Label);
     const auto bytes = text.str(); return sink(user, bytes.data(), static_cast<std::uint32_t>(bytes.size()));
 }
-void* Clone(void*, const void* data, Axle::SDK::EntityRef, const Axle::SDK::EntityRemap* remap, std::uint32_t count) {
+void* Clone(void*, const void* data, Kite::SDK::EntityRef, const Kite::SDK::EntityRemap* remap, std::uint32_t count) {
     auto value = std::make_unique<Mover>(*static_cast<const Mover*>(data));
     if (value->Label == "fail-clone") return nullptr;
     for (std::uint32_t i = 0; i < count; ++i) if (value->Reference == remap[i].Source) { value->Reference = remap[i].Destination; break; }
     return value.release();
 }
-void Start(void*, void* data, Axle::SDK::EntityRef entity) {
+void Start(void*, void* data, Kite::SDK::EntityRef entity) {
     auto& value = *static_cast<Mover*>(data); ++value.Starts; ++totalStarts; value.ReferenceAtStart = value.Reference;
     float velocity[3]{}; value.PhysicsAtStart = services->GetLinearVelocity(services->User, owner, entity, velocity);
     if (value.Label == "throw-start") throw std::runtime_error("fixture Start failed");
 }
-void Stop(void*, void* data, Axle::SDK::EntityRef entity) {
+void Stop(void*, void* data, Kite::SDK::EntityRef entity) {
     ++static_cast<Mover*>(data)->Stops; ++totalStops;
     const auto* base = static_cast<const FixtureBase*>(services->GetComponent(services->User, owner, entity, "custom.plugin/ZBase"));
     if (base) dependencyStops += base->Started ? 1 : -1000;
 }
-void Update(void*, void* data, Axle::SDK::EntityRef entity, Axle::SDK::Phase phase, float dt) {
+void Update(void*, void* data, Kite::SDK::EntityRef entity, Kite::SDK::Phase phase, float dt) {
     auto& value = *static_cast<Mover*>(data); ++value.Phases[static_cast<int>(phase)];
     if (value.Label == "throw-update") throw std::runtime_error("fixture Update failed");
-    if (phase == Axle::SDK::Phase::Frame) {
-        Axle::SDK::Transform transform{};
+    if (phase == Kite::SDK::Phase::Frame) {
+        Kite::SDK::Transform transform{};
         if (services->GetTransform(services->User, owner, entity, &transform)) { transform.Position[0] += value.Speed * dt; services->SetTransform(services->User, owner, entity, &transform); }
     }
-    if (phase == Axle::SDK::Phase::FixedControls) {
+    if (phase == Kite::SDK::Phase::FixedControls) {
         const auto* base = static_cast<const FixtureBase*>(services->GetComponent(services->User, owner, entity, "custom.plugin/ZBase"));
         value.ObservedBase = base ? base->Value : -1;
         float velocity[]{value.Speed, 0, 0}; services->SetLinearVelocity(services->User, owner, entity, velocity);
     }
-    if (phase == Axle::SDK::Phase::Late) { const float from[]{0, 0, 0}, to[]{value.Speed, 1, 0}, color[]{1, 0, 0, 1}; services->DebugLine(services->User, owner, entity.Scene, from, to, color); }
+    if (phase == Kite::SDK::Phase::Late) { const float from[]{0, 0, 0}, to[]{value.Speed, 1, 0}, color[]{1, 0, 0, 1}; services->DebugLine(services->User, owner, entity.Scene, from, to, color); }
 }
 struct Counter {
     std::string Name = "nontrivial project-owned payload";
@@ -87,21 +87,21 @@ struct Counter {
 };
 void Destroy(void* value) { delete static_cast<Counter*>(value); }
 }
-AXLE_PLUGIN_DESCRIPTOR(AXLE_PLUGIN_ID, AXLE_PLUGIN_MODULE_NAME)
-AXLE_PLUGIN_EXPORT bool ax_plugin_start(const Axle::PluginRuntime::PluginHostApi* host) noexcept {
+KITE_PLUGIN_DESCRIPTOR(KITE_PLUGIN_ID, KITE_PLUGIN_MODULE_NAME)
+KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostApi* host) noexcept {
     try {
-        if (!host || host->struct_size != sizeof(*host) || host->abi_version != Axle::PluginRuntime::kPluginAbiVersion) return false;
+        if (!host || host->struct_size != sizeof(*host) || host->abi_version != Kite::PluginRuntime::kPluginAbiVersion) return false;
         owner = host->owner_id;
         ownerThread = std::this_thread::get_id();
-        services = static_cast<const Axle::SDK::RuntimeServices*>(host->get_service(host->user_data, Axle::SDK::RuntimeService, sizeof(Axle::SDK::RuntimeServices)));
-        simScaleService = static_cast<const Axle::SDK::SimulationScaleService*>(
-            host->get_service(host->user_data, Axle::SDK::SimulationScaleServiceId, sizeof(Axle::SDK::SimulationScaleService)));
+        services = static_cast<const Kite::SDK::RuntimeServices*>(host->get_service(host->user_data, Kite::SDK::RuntimeService, sizeof(Kite::SDK::RuntimeServices)));
+        simScaleService = static_cast<const Kite::SDK::SimulationScaleService*>(
+            host->get_service(host->user_data, Kite::SDK::SimulationScaleServiceId, sizeof(Kite::SDK::SimulationScaleService)));
         oversizeSimScaleRejected =
-            host->get_service(host->user_data, Axle::SDK::SimulationScaleServiceId,
-                              sizeof(Axle::SDK::SimulationScaleService) + 8u) == nullptr;
+            host->get_service(host->user_data, Kite::SDK::SimulationScaleServiceId,
+                              sizeof(Kite::SDK::SimulationScaleService) + 8u) == nullptr;
         if (services) {
             auto context = std::make_unique<Context>();
-            const Axle::SDK::ComponentType mover{sizeof(mover), "custom.plugin/Mover", 1, true, true, context.get(), DestroyContext,
+            const Kite::SDK::ComponentType mover{sizeof(mover), "custom.plugin/Mover", 1, true, true, context.get(), DestroyContext,
                 Create, DestroyMover, Serialize, Clone, Start, Stop, Update};
             if (!services->RegisterComponent(services->User, owner, &mover)) return false;
             context.release();
@@ -111,31 +111,31 @@ AXLE_PLUGIN_EXPORT bool ax_plugin_start(const Axle::PluginRuntime::PluginHostApi
             }
         }
         auto object = std::make_unique<Counter>();
-        const auto id = std::string(AXLE_PLUGIN_ID) + "/counter";
+        const auto id = std::string(KITE_PLUGIN_ID) + "/counter";
         if (!host->register_resource(host->user_data, id.c_str(), object.get(), Destroy)) return false;
         object.release(); return true;
     } catch (...) { return false; }
 }
-AXLE_PLUGIN_EXPORT void ax_plugin_stop() noexcept {}
-AXLE_PLUGIN_EXPORT int ax_fixture_live() noexcept { return live; }
-AXLE_PLUGIN_EXPORT int ax_fixture_value() noexcept { return 7; }
-AXLE_PLUGIN_EXPORT int ax_fixture_shared_value() noexcept { return SharedValue; }
-AXLE_PLUGIN_EXPORT const void* ax_fixture_runtime_table() noexcept { return AxleRuntimeHost_GetV1(); }
-AXLE_PLUGIN_EXPORT int ax_fixture_components() noexcept { return components; }
-AXLE_PLUGIN_EXPORT int ax_fixture_contexts() noexcept { return contexts; }
-AXLE_PLUGIN_EXPORT int ax_fixture_total_starts() noexcept { return totalStarts; }
-AXLE_PLUGIN_EXPORT int ax_fixture_total_stops() noexcept { return totalStops; }
-AXLE_PLUGIN_EXPORT int ax_fixture_dependency_stops() noexcept { return dependencyStops; }
-AXLE_PLUGIN_EXPORT int ax_fixture_observed_base(const void* data) noexcept { return static_cast<const Mover*>(data)->ObservedBase; }
-AXLE_PLUGIN_EXPORT void ax_fixture_startup(std::uint64_t scene, bool fail) noexcept { startupScene = scene; failStartup = fail; }
-AXLE_PLUGIN_EXPORT float* ax_fixture_speed(void* data) noexcept { return &static_cast<Mover*>(data)->Speed; }
-AXLE_PLUGIN_EXPORT std::uint64_t ax_fixture_reference(const void* data) noexcept { return static_cast<const Mover*>(data)->Reference; }
-AXLE_PLUGIN_EXPORT int ax_fixture_starts(const void* data) noexcept { return static_cast<const Mover*>(data)->Starts; }
-AXLE_PLUGIN_EXPORT int ax_fixture_stops(const void* data) noexcept { return static_cast<const Mover*>(data)->Stops; }
-AXLE_PLUGIN_EXPORT std::uint64_t ax_fixture_start_reference(const void* data) noexcept { return static_cast<const Mover*>(data)->ReferenceAtStart; }
-AXLE_PLUGIN_EXPORT bool ax_fixture_start_physics(const void* data) noexcept { return static_cast<const Mover*>(data)->PhysicsAtStart; }
-AXLE_PLUGIN_EXPORT int ax_fixture_phase(const void* data, int phase) noexcept { return phase >= 0 && phase < 5 ? static_cast<const Mover*>(data)->Phases[phase] : -1; }
-AXLE_PLUGIN_EXPORT bool ax_fixture_submit(std::uint64_t scene) noexcept {
+KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {}
+KITE_PLUGIN_EXPORT int kite_fixture_live() noexcept { return live; }
+KITE_PLUGIN_EXPORT int kite_fixture_value() noexcept { return 7; }
+KITE_PLUGIN_EXPORT int kite_fixture_shared_value() noexcept { return SharedValue; }
+KITE_PLUGIN_EXPORT const void* kite_fixture_runtime_table() noexcept { return KiteRuntimeHost_GetV1(); }
+KITE_PLUGIN_EXPORT int kite_fixture_components() noexcept { return components; }
+KITE_PLUGIN_EXPORT int kite_fixture_contexts() noexcept { return contexts; }
+KITE_PLUGIN_EXPORT int kite_fixture_total_starts() noexcept { return totalStarts; }
+KITE_PLUGIN_EXPORT int kite_fixture_total_stops() noexcept { return totalStops; }
+KITE_PLUGIN_EXPORT int kite_fixture_dependency_stops() noexcept { return dependencyStops; }
+KITE_PLUGIN_EXPORT int kite_fixture_observed_base(const void* data) noexcept { return static_cast<const Mover*>(data)->ObservedBase; }
+KITE_PLUGIN_EXPORT void kite_fixture_startup(std::uint64_t scene, bool fail) noexcept { startupScene = scene; failStartup = fail; }
+KITE_PLUGIN_EXPORT float* kite_fixture_speed(void* data) noexcept { return &static_cast<Mover*>(data)->Speed; }
+KITE_PLUGIN_EXPORT std::uint64_t kite_fixture_reference(const void* data) noexcept { return static_cast<const Mover*>(data)->Reference; }
+KITE_PLUGIN_EXPORT int kite_fixture_starts(const void* data) noexcept { return static_cast<const Mover*>(data)->Starts; }
+KITE_PLUGIN_EXPORT int kite_fixture_stops(const void* data) noexcept { return static_cast<const Mover*>(data)->Stops; }
+KITE_PLUGIN_EXPORT std::uint64_t kite_fixture_start_reference(const void* data) noexcept { return static_cast<const Mover*>(data)->ReferenceAtStart; }
+KITE_PLUGIN_EXPORT bool kite_fixture_start_physics(const void* data) noexcept { return static_cast<const Mover*>(data)->PhysicsAtStart; }
+KITE_PLUGIN_EXPORT int kite_fixture_phase(const void* data, int phase) noexcept { return phase >= 0 && phase < 5 ? static_cast<const Mover*>(data)->Phases[phase] : -1; }
+KITE_PLUGIN_EXPORT bool kite_fixture_submit(std::uint64_t scene) noexcept {
     try {
         if (!services) return false;
         auto data = std::make_unique<std::string>("nontrivial job data");
@@ -145,39 +145,39 @@ AXLE_PLUGIN_EXPORT bool ax_fixture_submit(std::uint64_t scene) noexcept {
         data.release(); return true;
     } catch (...) { return false; }
 }
-AXLE_PLUGIN_EXPORT int ax_fixture_completed() noexcept { return completed; }
-AXLE_PLUGIN_EXPORT int ax_fixture_jobs_destroyed() noexcept { return jobsDestroyed; }
-AXLE_PLUGIN_EXPORT bool ax_fixture_submit_mutator(std::uint64_t scene, std::uint64_t entity) noexcept {
+KITE_PLUGIN_EXPORT int kite_fixture_completed() noexcept { return completed; }
+KITE_PLUGIN_EXPORT int kite_fixture_jobs_destroyed() noexcept { return jobsDestroyed; }
+KITE_PLUGIN_EXPORT bool kite_fixture_submit_mutator(std::uint64_t scene, std::uint64_t entity) noexcept {
     try {
-        auto data = std::make_unique<Axle::SDK::EntityRef>(Axle::SDK::EntityRef{scene, entity});
+        auto data = std::make_unique<Kite::SDK::EntityRef>(Kite::SDK::EntityRef{scene, entity});
         if (!services->SubmitJob(services->User, owner, scene, [](void* data) {
-            const auto ref = *static_cast<Axle::SDK::EntityRef*>(data); workOnOwner = std::this_thread::get_id() == ownerThread;
-            Axle::SDK::Transform transform{{999,0,0},{1,0,0,0},{1,1,1}};
+            const auto ref = *static_cast<Kite::SDK::EntityRef*>(data); workOnOwner = std::this_thread::get_id() == ownerThread;
+            Kite::SDK::Transform transform{{999,0,0},{1,0,0,0},{1,1,1}};
             if (services->GetTransform(services->User, owner, ref, &transform)) workAccess |= 1;
             if (services->SetTransform(services->User, owner, ref, &transform)) workAccess |= 2;
             if (services->GetComponent(services->User, owner, ref, "custom.plugin/Mover")) workAccess |= 4;
             float velocity[]{999,0,0}; if (services->SetLinearVelocity(services->User, owner, ref, velocity)) workAccess |= 8;
         }, [](void* data) {
-            const auto ref = *static_cast<Axle::SDK::EntityRef*>(data); Axle::SDK::Transform transform{};
+            const auto ref = *static_cast<Kite::SDK::EntityRef*>(data); Kite::SDK::Transform transform{};
             completionAccess = services->GetTransform(services->User, owner, ref, &transform) && services->SetTransform(services->User, owner, ref, &transform);
-        }, data.get(), [](void* data) { delete static_cast<Axle::SDK::EntityRef*>(data); })) return false;
+        }, data.get(), [](void* data) { delete static_cast<Kite::SDK::EntityRef*>(data); })) return false;
         data.release(); return true;
     } catch (...) { return false; }
 }
-AXLE_PLUGIN_EXPORT int ax_fixture_work_access() noexcept { return workAccess; }
-AXLE_PLUGIN_EXPORT bool ax_fixture_work_on_owner() noexcept { return workOnOwner; }
-AXLE_PLUGIN_EXPORT bool ax_fixture_completion_access() noexcept { return completionAccess; }
-AXLE_PLUGIN_EXPORT bool ax_fixture_sim_scale_available() noexcept {
+KITE_PLUGIN_EXPORT int kite_fixture_work_access() noexcept { return workAccess; }
+KITE_PLUGIN_EXPORT bool kite_fixture_work_on_owner() noexcept { return workOnOwner; }
+KITE_PLUGIN_EXPORT bool kite_fixture_completion_access() noexcept { return completionAccess; }
+KITE_PLUGIN_EXPORT bool kite_fixture_sim_scale_available() noexcept {
     return simScaleService != nullptr &&
-           simScaleService->StructSize == sizeof(Axle::SDK::SimulationScaleService) &&
-           simScaleService->Version == Axle::SDK::Version &&
+           simScaleService->StructSize == sizeof(Kite::SDK::SimulationScaleService) &&
+           simScaleService->Version == Kite::SDK::Version &&
            simScaleService->QueryEntity != nullptr &&
            oversizeSimScaleRejected;
 }
-AXLE_PLUGIN_EXPORT std::uint32_t ax_fixture_query_sim_scale(
+KITE_PLUGIN_EXPORT std::uint32_t kite_fixture_query_sim_scale(
     std::uint64_t scene, std::uint64_t entity,
     std::uint32_t reqSize, std::uint32_t reqVersion,
-    Axle::SDK::SimulationScaleQueryResult* outResult) noexcept {
+    Kite::SDK::SimulationScaleQueryResult* outResult) noexcept {
     if (!simScaleService || !simScaleService->QueryEntity) return 999u;
     if (outResult) {
         *outResult = {};
@@ -186,13 +186,13 @@ AXLE_PLUGIN_EXPORT std::uint32_t ax_fixture_query_sim_scale(
     }
     return static_cast<std::uint32_t>(simScaleService->QueryEntity(simScaleService->User, owner, {scene, entity}, outResult));
 }
-AXLE_PLUGIN_EXPORT std::uint32_t ax_fixture_query_sim_scale_off_thread(std::uint64_t scene, std::uint64_t entity) noexcept {
+KITE_PLUGIN_EXPORT std::uint32_t kite_fixture_query_sim_scale_off_thread(std::uint64_t scene, std::uint64_t entity) noexcept {
     if (!simScaleService || !simScaleService->QueryEntity) return 999u;
     std::uint32_t status = 999u;
     std::thread worker([&]() {
-        Axle::SDK::SimulationScaleQueryResult res{};
+        Kite::SDK::SimulationScaleQueryResult res{};
         res.StructSize = sizeof(res);
-        res.Version = Axle::SDK::Version;
+        res.Version = Kite::SDK::Version;
         status = static_cast<std::uint32_t>(simScaleService->QueryEntity(simScaleService->User, owner, {scene, entity}, &res));
     });
     worker.join();

@@ -1,13 +1,13 @@
 #include "ScreenSpaceReflectionPass.hpp"
 #include "EnvironmentCoordinator.hpp"
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/SceneRenderSettings.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHITransform.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/SceneRenderSettings.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHITransform.hpp>
 #include <algorithm>
 
-namespace Axle::Passes {
+namespace Kite::Passes {
     using namespace RHI;
 
     bool ScreenSpaceReflectionPass::Init(RHIDevice& device) {
@@ -17,7 +17,7 @@ namespace Axle::Passes {
             return false;
         }
         if (!m_Sampler.Init(RHISamplerDesc::Trilinear(RHIAddressMode::ClampToEdge))) {
-            AXLE_CORE_WARN("ScreenSpaceReflectionPass: Failed to initialize Trilinear Clamp Sampler.");
+            KITE_CORE_WARN("ScreenSpaceReflectionPass: Failed to initialize Trilinear Clamp Sampler.");
             Shutdown();
             return false;
         }
@@ -47,7 +47,7 @@ namespace Axle::Passes {
                 return pool.UpdateSampler(sets[0], 3, 0, m_Sampler.GetNative()) &&
                        pool.UpdateSampler(sets[2], 9, 0, m_Sampler.GetNative());
             })) {
-            AXLE_CORE_WARN("ScreenSpaceReflectionPass: Failed to initialize Descriptor Ring.");
+            KITE_CORE_WARN("ScreenSpaceReflectionPass: Failed to initialize Descriptor Ring.");
             Shutdown();
             return false;
         }

@@ -5,11 +5,11 @@ cbuffer LocalShadowReceiver : register(b5,space0) {
     int4 u_LocalShadowViews[8];
     float4 u_LocalShadowAtlas;
 };
-#ifndef AXLE_LOCAL_SHADOW_DEPTH_REGISTER
-#define AXLE_LOCAL_SHADOW_DEPTH_REGISTER t16, space1
+#ifndef KITE_LOCAL_SHADOW_DEPTH_REGISTER
+#define KITE_LOCAL_SHADOW_DEPTH_REGISTER t16, space1
 #endif
-Texture2D<float> u_LocalShadowDepth : register(AXLE_LOCAL_SHADOW_DEPTH_REGISTER);
-#undef AXLE_LOCAL_SHADOW_DEPTH_REGISTER
+Texture2D<float> u_LocalShadowDepth : register(KITE_LOCAL_SHADOW_DEPTH_REGISTER);
+#undef KITE_LOCAL_SHADOW_DEPTH_REGISTER
 float3 LocalReceiverPosition(uint view,float3 world,float3 normal,float3 light) {
     float grazing=1-saturate(dot(normal,light));
     float4 bias=u_LocalShadowBias[view];

@@ -1,9 +1,9 @@
-#include <Axle/CustomShaderInterface.hpp>
+#include <Kite/CustomShaderInterface.hpp>
 #include <sstream>
 #include <algorithm>
 #include <cctype>
 
-namespace Axle {
+namespace Kite {
 
     std::string CustomShaderInterface::NormalizeLegacyBindings(const std::string& source) {
         struct Token { std::string Text; size_t Begin,End; };
@@ -51,7 +51,7 @@ namespace Axle {
     std::string CustomShaderInterface::GetCanonicalTemplate(const std::string& shaderName) {
         std::ostringstream oss;
         oss << "// =============================================================================\n"
-            << "// " << shaderName << ".hlsl - AxleEngine Canonical Custom Material Shader\n"
+            << "// " << shaderName << ".hlsl - KiteEngine Canonical Custom Material Shader\n"
             << "// Direct3D 12 (DXIL) & Vulkan 1.3 (SPIR-V) SM 6.0 Standard\n"
             << "// =============================================================================\n\n"
             << "// All three cbuffers are descriptor-bound in register space 0\n"
@@ -107,7 +107,7 @@ namespace Axle {
     std::string CustomShaderInterface::GetLegacyTemplate(const std::string& shaderName) {
         std::ostringstream oss;
         oss << "// =============================================================================\n"
-            << "// " << shaderName << ".hlsl - AxleEngine Standard PBR Forward Shader (Legacy)\n"
+            << "// " << shaderName << ".hlsl - KiteEngine Standard PBR Forward Shader (Legacy)\n"
             << "// =============================================================================\n\n"
             << "cbuffer ObjectConstants : register(b0, space0) {\n"
             << "    float4x4 u_Model;\n"
@@ -226,4 +226,4 @@ namespace Axle {
         return res;
     }
 
-} // namespace Axle
+} // namespace Kite

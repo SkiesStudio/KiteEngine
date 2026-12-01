@@ -1,8 +1,8 @@
-#include <Axle/RHI/RHISwitcher.hpp>
+#include <Kite/RHI/RHISwitcher.hpp>
 #include <algorithm>
 #include <cctype>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
 
     bool RHISwitcher::ParseArgument(const std::string& arg, RHIBackendConfig& outConfig) {
         std::string lowerArg = arg;
@@ -41,7 +41,7 @@ namespace Axle::RHI {
                 outConfig.AllowFallback = true;
                 return true;
             } else {
-                AXLE_CORE_WARN("Unknown RHI backend '{0}' requested via CLI; defaulting to Direct3D 12 with fallback.", val);
+                KITE_CORE_WARN("Unknown RHI backend '{0}' requested via CLI; defaulting to Direct3D 12 with fallback.", val);
                 outConfig.PreferredBackend = RHIType::Direct3D12;
                 outConfig.AllowFallback = true;
                 return false;
@@ -121,16 +121,16 @@ namespace Axle::RHI {
         desc.AdapterIndex = config.AdapterIndex;
         desc.EnableValidation = config.EnableValidation;
 
-        AXLE_CORE_INFO("RHISwitcher: Resolving graphics backend. Preferred: '{0}' (Fallback enabled: {1})",
+        KITE_CORE_INFO("RHISwitcher: Resolving graphics backend. Preferred: '{0}' (Fallback enabled: {1})",
             RHITypeToString(config.PreferredBackend), config.AllowFallback ? "Yes" : "No");
 
         bool initOk = rhiDevice.Init(desc);
         if (!initOk) {
-            AXLE_CORE_ERROR("RHISwitcher: Failed to initialize any backend matching config!");
+            KITE_CORE_ERROR("RHISwitcher: Failed to initialize any backend matching config!");
             return false;
         }
 
-        AXLE_CORE_INFO("RHISwitcher: Backend successfully resolved and initialized to: '{0}'",
+        KITE_CORE_INFO("RHISwitcher: Backend successfully resolved and initialized to: '{0}'",
             RHITypeToString(rhiDevice.GetBackend()));
         return true;
     }
@@ -142,13 +142,13 @@ namespace Axle::RHI {
     bool RHISwitcher::InitializeProduct(const RHIBackendConfig& config,
         const std::function<bool(GraphicsAPI)>& initializeCandidate) {
         auto preferred = config.PreferredBackend == RHIType::None ? RHIType::Direct3D12 : config.PreferredBackend;
-#if !AXLE_ENABLE_GL_COMPATIBILITY
+#if !KITE_ENABLE_GL_COMPATIBILITY
         if (preferred == RHIType::OpenGL) return false;
 #endif
         std::vector<RHIType> candidates{preferred};
         if (config.AllowFallback && preferred != RHIType::OpenGL) {
             candidates.push_back(preferred == RHIType::Direct3D12 ? RHIType::Vulkan : RHIType::Direct3D12);
-#if AXLE_ENABLE_GL_COMPATIBILITY
+#if KITE_ENABLE_GL_COMPATIBILITY
             candidates.push_back(RHIType::OpenGL);
 #endif
         }

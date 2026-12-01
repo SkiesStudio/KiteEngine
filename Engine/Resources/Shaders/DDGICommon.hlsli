@@ -1,8 +1,8 @@
-#ifndef AXLE_DDGI_COMMON_HLSLI
-#define AXLE_DDGI_COMMON_HLSLI
+#ifndef KITE_DDGI_COMMON_HLSLI
+#define KITE_DDGI_COMMON_HLSLI
 
-#ifndef AXLE_DDGI_CBUFFER_REGISTER
-#define AXLE_DDGI_CBUFFER_REGISTER b0
+#ifndef KITE_DDGI_CBUFFER_REGISTER
+#define KITE_DDGI_CBUFFER_REGISTER b0
 #endif
 
 static const uint DDGI_IRRADIANCE_INTERIOR = 6u;
@@ -14,7 +14,7 @@ static const uint DDGI_DISTANCE_TILE = 16u;
 static const float DDGI_PI = 3.14159265359;
 static const float DDGI_BACKFACE_REJECT_RATIO = 0.275;
 
-cbuffer DDGIConstants : register(AXLE_DDGI_CBUFFER_REGISTER, space0) {
+cbuffer DDGIConstants : register(KITE_DDGI_CBUFFER_REGISTER, space0) {
     float4 u_DDGIScreenSize;      // View width, height, 1/width, 1/height
     float4 u_DDGIAtlasSize;       // IrradW, IrradH, DistW, DistH
     float4 u_DDGIGridDimensions;  // x, y, z, total probeCount
@@ -203,4 +203,4 @@ float4 DDGISampleVolumeIrradiance(Texture2D<float4> irradAtlas, Texture2D<float4
     return float4(irradiance, confidence);
 }
 
-#endif // AXLE_DDGI_COMMON_HLSLI
+#endif // KITE_DDGI_COMMON_HLSLI

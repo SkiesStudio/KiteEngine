@@ -1,18 +1,18 @@
 #pragma once
-#include <Axle/ScriptableEntity.hpp>
-#include <Axle/ScriptRegistry.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/Input.hpp>
-#include <Axle/KeyCodes.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Scene.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/ScriptRegistry.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/Input.hpp>
+#include <Kite/KeyCodes.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Scene.hpp>
 #include <algorithm>
 #include <cmath>
 #include <glm/gtc/quaternion.hpp>
 
-class ThirdPersonController : public Axle::ScriptableEntity {
+class ThirdPersonController : public Kite::ScriptableEntity {
 public:
     // --- Live Inspector Tunable Fields ---
     float WalkSpeed = 3.5f;               // Walking speed in m/s
@@ -38,17 +38,17 @@ private:
 
 public:
     void OnCreate() override {
-        AXLE_INFO("ThirdPersonController: Attached to entity '{0}'", GetEntityName());
+        KITE_INFO("ThirdPersonController: Attached to entity '{0}'", GetEntityName());
         ApplyTuning();
     }
 
-    void OnFixedUpdate(Axle::Timestep ts) override {
+    void OnFixedUpdate(Kite::Timestep ts) override {
         UpdateController(ts);
     }
 
-    void UpdateController(Axle::Timestep ts) {
-        if (!HasComponent<Axle::CharacterControllerComponent>()) return;
-        auto& ccc = GetComponent<Axle::CharacterControllerComponent>();
+    void UpdateController(Kite::Timestep ts) {
+        if (!HasComponent<Kite::CharacterControllerComponent>()) return;
+        auto& ccc = GetComponent<Kite::CharacterControllerComponent>();
 
         float dt = ts.GetSeconds();
         if (m_JumpTimer > 0.0f) {
@@ -73,25 +73,25 @@ public:
                 m_JumpTimer = JumpCooldown;
             }
         } else {
-            if (Axle::Input::IsKeyPressed(Axle::KeyCode::W) || Axle::Input::IsKeyPressed(Axle::KeyCode::Up)) {
+            if (Kite::Input::IsKeyPressed(Kite::KeyCode::W) || Kite::Input::IsKeyPressed(Kite::KeyCode::Up)) {
                 inputZ += 1.0f;
             }
-            if (Axle::Input::IsKeyPressed(Axle::KeyCode::S) || Axle::Input::IsKeyPressed(Axle::KeyCode::Down)) {
+            if (Kite::Input::IsKeyPressed(Kite::KeyCode::S) || Kite::Input::IsKeyPressed(Kite::KeyCode::Down)) {
                 inputZ -= 1.0f;
             }
-            if (Axle::Input::IsKeyPressed(Axle::KeyCode::D) || Axle::Input::IsKeyPressed(Axle::KeyCode::Right)) {
+            if (Kite::Input::IsKeyPressed(Kite::KeyCode::D) || Kite::Input::IsKeyPressed(Kite::KeyCode::Right)) {
                 inputX += 1.0f;
             }
-            if (Axle::Input::IsKeyPressed(Axle::KeyCode::A) || Axle::Input::IsKeyPressed(Axle::KeyCode::Left)) {
+            if (Kite::Input::IsKeyPressed(Kite::KeyCode::A) || Kite::Input::IsKeyPressed(Kite::KeyCode::Left)) {
                 inputX -= 1.0f;
             }
 
             // Sprinting (Left Shift)
-            isSprinting = EnableSprint && (Axle::Input::IsKeyPressed(Axle::KeyCode::LeftShift) ||
-                                           Axle::Input::IsKeyPressed(Axle::KeyCode::RightShift));
+            isSprinting = EnableSprint && (Kite::Input::IsKeyPressed(Kite::KeyCode::LeftShift) ||
+                                           Kite::Input::IsKeyPressed(Kite::KeyCode::RightShift));
 
             // Jump (Space key)
-            if (Axle::Input::IsKeyJustPressed(Axle::KeyCode::Space) && m_JumpTimer <= 0.0f && ccc.IsGrounded) {
+            if (Kite::Input::IsKeyJustPressed(Kite::KeyCode::Space) && m_JumpTimer <= 0.0f && ccc.IsGrounded) {
                 jumpTriggered = true;
                 m_JumpTimer = JumpCooldown;
             }
@@ -112,12 +112,12 @@ public:
             glm::vec3 camRight{ 1.0f, 0.0f, 0.0f };
 
             // Attempt to find camera orientation
-            Axle::Entity camEntity = FindCameraEntity();
-            if (camEntity && camEntity.HasComponent<Axle::TransformComponent>()) {
+            Kite::Entity camEntity = FindCameraEntity();
+            if (camEntity && camEntity.HasComponent<Kite::TransformComponent>()) {
                 glm::mat4 camWorld = camEntity.GetWorldTransform();
                 glm::quat camRot = glm::quat_cast(camWorld);
 
-                // Forward in OpenGL/AxleEngine is -Z
+                // Forward in OpenGL/KiteEngine is -Z
                 camForward = glm::normalize(camRot * glm::vec3(0.0f, 0.0f, -1.0f));
                 camForward.y = 0.0f;
                 if (glm::length(camForward) > 1e-4f) {
@@ -152,8 +152,8 @@ public:
         }
 
         // 5. Forward state to AnimatorComponent if present
-        if (HasComponent<Axle::AnimatorComponent>()) {
-            auto& ac = GetComponent<Axle::AnimatorComponent>();
+        if (HasComponent<Kite::AnimatorComponent>()) {
+            auto& ac = GetComponent<Kite::AnimatorComponent>();
             ac.SetFloat("Speed", ccc.CurrentSpeed);
             ac.SetBool("IsGrounded", ccc.IsGrounded);
             ac.SetFloat("VerticalVelocity", ccc.VerticalVelocity);
@@ -164,12 +164,12 @@ public:
     }
 
     void OnDestroy() override {
-        AXLE_INFO("ThirdPersonController: Detached from entity '{0}'", GetEntityName());
+        KITE_INFO("ThirdPersonController: Detached from entity '{0}'", GetEntityName());
     }
 
     void ApplyTuning() {
-        if (!HasComponent<Axle::CharacterControllerComponent>()) return;
-        auto& ccc = GetComponent<Axle::CharacterControllerComponent>();
+        if (!HasComponent<Kite::CharacterControllerComponent>()) return;
+        auto& ccc = GetComponent<Kite::CharacterControllerComponent>();
         ccc.WalkSpeed = WalkSpeed;
         ccc.RunSpeed = RunSpeed;
         ccc.JumpSpeed = JumpSpeed;
@@ -178,17 +178,17 @@ public:
     }
 
     std::string GetEntityName() const {
-        return HasComponent<Axle::TagComponent>() ? GetComponent<Axle::TagComponent>().Tag : "Character";
+        return HasComponent<Kite::TagComponent>() ? GetComponent<Kite::TagComponent>().Tag : "Character";
     }
 
 private:
-    Axle::Entity FindCameraEntity() {
+    Kite::Entity FindCameraEntity() {
         if (GetEntity() && GetEntity().GetScene()) {
             auto* scene = GetEntity().GetScene();
-            auto view = scene->GetRegistry().view<Axle::TagComponent, Axle::CameraComponent>();
+            auto view = scene->GetRegistry().view<Kite::TagComponent, Kite::CameraComponent>();
             for (auto ent : view) {
-                if (view.get<Axle::TagComponent>(ent).Tag == CameraTag) {
-                    return Axle::Entity{ ent, scene };
+                if (view.get<Kite::TagComponent>(ent).Tag == CameraTag) {
+                    return Kite::Entity{ ent, scene };
                 }
             }
             // Fallback: Primary Camera Entity
@@ -198,15 +198,15 @@ private:
     }
 
 public:
-    AXLE_SCRIPT_FIELDS(ThirdPersonController,
-        AXLE_FIELD(WalkSpeed, 0.5f, 15.0f, "Standard walking speed in m/s"),
-        AXLE_FIELD(RunSpeed, 1.0f, 30.0f, "Sprinting / running speed in m/s"),
-        AXLE_FIELD(JumpSpeed, 1.0f, 20.0f, "Vertical jump impulse speed in m/s"),
-        AXLE_FIELD(TurnSmoothing, 1.0f, 30.0f, "Character smooth yaw turn rate"),
-        AXLE_FIELD(OrientRotationToMovement, "Align character orientation towards move direction"),
-        AXLE_FIELD(EnableSprint, "Enable sprint with Left Shift"),
-        AXLE_FIELD(CameraTag, "Tag of camera entity for camera-relative movement")
+    KITE_SCRIPT_FIELDS(ThirdPersonController,
+        KITE_FIELD(WalkSpeed, 0.5f, 15.0f, "Standard walking speed in m/s"),
+        KITE_FIELD(RunSpeed, 1.0f, 30.0f, "Sprinting / running speed in m/s"),
+        KITE_FIELD(JumpSpeed, 1.0f, 20.0f, "Vertical jump impulse speed in m/s"),
+        KITE_FIELD(TurnSmoothing, 1.0f, 30.0f, "Character smooth yaw turn rate"),
+        KITE_FIELD(OrientRotationToMovement, "Align character orientation towards move direction"),
+        KITE_FIELD(EnableSprint, "Enable sprint with Left Shift"),
+        KITE_FIELD(CameraTag, "Tag of camera entity for camera-relative movement")
     )
 };
 
-AXLE_REGISTER_SCRIPT(ThirdPersonController);
+KITE_REGISTER_SCRIPT(ThirdPersonController);

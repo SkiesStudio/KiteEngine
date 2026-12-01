@@ -1,11 +1,11 @@
 #include "MaterialTestHarness.hpp"
-#include <Axle/MaterialBindingPlan.hpp>
-#include <Axle/CustomShaderInterface.hpp>
+#include <Kite/MaterialBindingPlan.hpp>
+#include <Kite/CustomShaderInterface.hpp>
 #include <cstring>
 #include <vector>
 
-using namespace Axle;
-using namespace Axle::MaterialTests;
+using namespace Kite;
+using namespace Kite::MaterialTests;
 
 namespace {
 

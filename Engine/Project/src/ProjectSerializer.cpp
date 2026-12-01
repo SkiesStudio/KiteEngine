@@ -1,13 +1,13 @@
-#include <Axle/Path.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
 #include <fstream>
 #include <sstream>
 #include <algorithm>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 
     static std::string Trim(const std::string& str) {
         size_t first = str.find_first_not_of(" \t\r\n");
@@ -108,7 +108,7 @@ namespace Axle {
 
         const auto& config = m_Project->GetConfig();
         std::stringstream fout;
-        fout << "# Axle Engine Project Configuration File\n";
+        fout << "# Kite Engine Project Configuration File\n";
         fout << "Project:\n";
         fout << "  SchemaVersion: " << config.SchemaVersion << "\n";
         fout << "  Name: " << config.Name << "\n";
@@ -185,11 +185,11 @@ namespace Axle {
 
         std::string outError;
         if (!FileSystem::WriteTextFileAtomically(filepath, SerializeToString(), &outError)) {
-            AXLE_ERROR("ProjectSerializer: Failed to atomically save project to '{0}': {1}", PathToUtf8(filepath), outError);
+            KITE_ERROR("ProjectSerializer: Failed to atomically save project to '{0}': {1}", PathToUtf8(filepath), outError);
             return false;
         }
 
-        AXLE_INFO("ProjectSerializer: Successfully saved project to '{0}'", PathToUtf8(filepath));
+        KITE_INFO("ProjectSerializer: Successfully saved project to '{0}'", PathToUtf8(filepath));
         return true;
     }
 
@@ -198,7 +198,7 @@ namespace Axle {
 
         std::string content = FileSystem::ReadTextFile(filepath);
         if (content.empty() && !FileSystem::Exists(filepath)) {
-            AXLE_ERROR("ProjectSerializer: Could not read file: '{0}'", PathToUtf8(filepath));
+            KITE_ERROR("ProjectSerializer: Could not read file: '{0}'", PathToUtf8(filepath));
             return false;
         }
 
@@ -263,7 +263,7 @@ namespace Axle {
                 sawCookProfiles = true;
             } else if (trimmed.rfind("SchemaVersion:", 0) == 0) {
                 try { parsedConfig.SchemaVersion = std::stoi(Trim(trimmed.substr(14))); }
-                catch (...) { AXLE_WARN("ProjectSerializer: invalid schema version in '{0}'", PathToUtf8(filepath)); return false; }
+                catch (...) { KITE_WARN("ProjectSerializer: invalid schema version in '{0}'", PathToUtf8(filepath)); return false; }
                 sawSchema = true;
                 section = Section::None;
             } else if (trimmed.rfind("Name:", 0) == 0) {
@@ -287,14 +287,14 @@ namespace Axle {
             } else if (trimmed.rfind("DefaultCookProfile:", 0) == 0) {
                 parsedConfig.DefaultCookProfile = Trim(trimmed.substr(19));
                 if (parsedConfig.DefaultCookProfile.empty()) {
-                    AXLE_WARN("ProjectSerializer: empty DefaultCookProfile in '{0}'", PathToUtf8(filepath));
+                    KITE_WARN("ProjectSerializer: empty DefaultCookProfile in '{0}'", PathToUtf8(filepath));
                     return false;
                 }
                 section = Section::None;
             } else if (section == Section::Plugins && trimmed.rfind("- ", 0) == 0) {
                 const auto id = Trim(trimmed.substr(2));
                 if (id.empty() || std::find(selectedPlugins.begin(), selectedPlugins.end(), id) != selectedPlugins.end()) {
-                    AXLE_WARN("ProjectSerializer: invalid or duplicate plugin selection in '{0}'", PathToUtf8(filepath));
+                    KITE_WARN("ProjectSerializer: invalid or duplicate plugin selection in '{0}'", PathToUtf8(filepath));
                     return false;
                 }
                 selectedPlugins.push_back(id);
@@ -302,11 +302,11 @@ namespace Axle {
                 const auto raw = Trim(trimmed.substr(2));
                 const auto rel = PathFromUtf8(raw).lexically_normal();
                 if (!isValidRelativeAssetSubpath(rel)) {
-                    AXLE_WARN("ProjectSerializer: invalid IncludedScenes entry '{0}' in '{1}'", raw, PathToUtf8(filepath));
+                    KITE_WARN("ProjectSerializer: invalid IncludedScenes entry '{0}' in '{1}'", raw, PathToUtf8(filepath));
                     return false;
                 }
                 if (std::find(parsedConfig.IncludedScenes.begin(), parsedConfig.IncludedScenes.end(), rel) != parsedConfig.IncludedScenes.end()) {
-                    AXLE_WARN("ProjectSerializer: duplicate IncludedScenes entry '{0}' in '{1}'", raw, PathToUtf8(filepath));
+                    KITE_WARN("ProjectSerializer: duplicate IncludedScenes entry '{0}' in '{1}'", raw, PathToUtf8(filepath));
                     return false;
                 }
                 parsedConfig.IncludedScenes.push_back(rel);
@@ -314,11 +314,11 @@ namespace Axle {
                 const auto raw = Trim(trimmed.substr(2));
                 const auto rel = PathFromUtf8(raw).lexically_normal();
                 if (!isValidRelativeAssetSubpath(rel)) {
-                    AXLE_WARN("ProjectSerializer: invalid DynamicAssetRoots entry '{0}' in '{1}'", raw, PathToUtf8(filepath));
+                    KITE_WARN("ProjectSerializer: invalid DynamicAssetRoots entry '{0}' in '{1}'", raw, PathToUtf8(filepath));
                     return false;
                 }
                 if (std::find(parsedConfig.DynamicAssetRoots.begin(), parsedConfig.DynamicAssetRoots.end(), rel) != parsedConfig.DynamicAssetRoots.end()) {
-                    AXLE_WARN("ProjectSerializer: duplicate DynamicAssetRoots entry '{0}' in '{1}'", raw, PathToUtf8(filepath));
+                    KITE_WARN("ProjectSerializer: duplicate DynamicAssetRoots entry '{0}' in '{1}'", raw, PathToUtf8(filepath));
                     return false;
                 }
                 parsedConfig.DynamicAssetRoots.push_back(rel);
@@ -328,7 +328,7 @@ namespace Axle {
                     prof.Name = Trim(trimmed.substr(7));
                     if (prof.Name.empty() ||
                         std::any_of(parsedProfiles.begin(), parsedProfiles.end(), [&](const auto& p) { return p.Name == prof.Name; })) {
-                        AXLE_WARN("ProjectSerializer: invalid or duplicate CookProfile name '{0}' in '{1}'", prof.Name, PathToUtf8(filepath));
+                        KITE_WARN("ProjectSerializer: invalid or duplicate CookProfile name '{0}' in '{1}'", prof.Name, PathToUtf8(filepath));
                         return false;
                     }
                     parsedProfiles.push_back(std::move(prof));
@@ -346,7 +346,7 @@ namespace Axle {
                                     : static_cast<u32>(std::clamp<unsigned long>(parsedRes, 64ul, 16384ul));
                             } else if (key == "TextureCompressionPolicy") {
                                 if (val != "BCn" && val != "Uncompressed") {
-                                    AXLE_WARN("ProjectSerializer: invalid TextureCompressionPolicy '{0}' in '{1}'", val, PathToUtf8(filepath));
+                                    KITE_WARN("ProjectSerializer: invalid TextureCompressionPolicy '{0}' in '{1}'", val, PathToUtf8(filepath));
                                     return false;
                                 }
                                 prof.TextureCompressionPolicy = val;
@@ -363,7 +363,7 @@ namespace Axle {
                                 prof.GenerateMeshlets = parseBool(val);
                             }
                         } catch (...) {
-                            AXLE_WARN("ProjectSerializer: invalid CookProfile property '{0}' in '{1}'", key, PathToUtf8(filepath));
+                            KITE_WARN("ProjectSerializer: invalid CookProfile property '{0}' in '{1}'", key, PathToUtf8(filepath));
                             return false;
                         }
                     }
@@ -470,7 +470,7 @@ namespace Axle {
         }
 
         if (!sawSchema || parsedConfig.SchemaVersion != ProjectConfig::CurrentSchemaVersion) {
-            AXLE_WARN("ProjectSerializer: unsupported or missing project schema in '{0}'", PathToUtf8(filepath));
+            KITE_WARN("ProjectSerializer: unsupported or missing project schema in '{0}'", PathToUtf8(filepath));
             return false;
         }
         if (parsedConfig.ScriptDirectory.empty()) {
@@ -479,20 +479,20 @@ namespace Axle {
             const auto normScript = parsedConfig.ScriptDirectory.lexically_normal();
             if (parsedConfig.ScriptDirectory.is_absolute() ||
                 (!normScript.empty() && *normScript.begin() == "..")) {
-                AXLE_WARN("ProjectSerializer: invalid ScriptDirectory '{0}' in '{1}' (must be relative to project root)",
+                KITE_WARN("ProjectSerializer: invalid ScriptDirectory '{0}' in '{1}' (must be relative to project root)",
                     PathToUtf8(parsedConfig.ScriptDirectory), PathToUtf8(filepath));
                 return false;
             }
         }
         if (sawCookProfiles) {
             if (parsedProfiles.empty()) {
-                AXLE_WARN("ProjectSerializer: CookProfiles section cannot be empty in '{0}'", PathToUtf8(filepath));
+                KITE_WARN("ProjectSerializer: CookProfiles section cannot be empty in '{0}'", PathToUtf8(filepath));
                 return false;
             }
             parsedConfig.CookProfiles = std::move(parsedProfiles);
         }
         if (!parsedConfig.FindCookProfile(parsedConfig.DefaultCookProfile)) {
-            AXLE_WARN("ProjectSerializer: DefaultCookProfile '{0}' not found in CookProfiles in '{1}'",
+            KITE_WARN("ProjectSerializer: DefaultCookProfile '{0}' not found in CookProfiles in '{1}'",
                 parsedConfig.DefaultCookProfile, PathToUtf8(filepath));
             return false;
         }
@@ -506,7 +506,7 @@ namespace Axle {
             m_Project->m_ProjectDirectory = std::filesystem::current_path();
         }
 
-        AXLE_INFO("ProjectSerializer: Successfully loaded project '{0}' from '{1}'",
+        KITE_INFO("ProjectSerializer: Successfully loaded project '{0}' from '{1}'",
             m_Project->GetConfig().Name, PathToUtf8(filepath));
         return true;
     }

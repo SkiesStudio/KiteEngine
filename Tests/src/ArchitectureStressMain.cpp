@@ -1,11 +1,11 @@
-#include <Axle/JobSystem.hpp>
-#include <Axle/JobSystemEnkiTS.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/SceneData.hpp>
-#include <Axle/SceneCommandBuffer.hpp>
-#include <Axle/ParallelECS.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/JobSystemEnkiTS.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/SceneData.hpp>
+#include <Kite/SceneCommandBuffer.hpp>
+#include <Kite/ParallelECS.hpp>
+#include <Kite/Log.hpp>
 #include <atomic>
 #include <algorithm>
 #include <cmath>
@@ -13,7 +13,7 @@
 #include <stdexcept>
 #include <thread>
 
-using namespace Axle;
+using namespace Kite;
 namespace {
 void Require(bool value, const char* message) {
     if (!value) throw std::runtime_error(message);

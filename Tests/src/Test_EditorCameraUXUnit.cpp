@@ -1,20 +1,20 @@
 #include "RHIReadback.hpp"
 #include "RenderTestCommon.hpp"
-#include <Axle/Components.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Input.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/KeyCodes.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/PerspectiveCameraController.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
-#include <Axle/RenderService.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/ViewRequest.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Input.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/KeyCodes.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/PerspectiveCameraController.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/ViewRequest.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <cmath>
@@ -40,10 +40,10 @@ namespace {
     }
 
     bool TestNavigationErgonomicsAndFraming() {
-        Axle::Input::SetViewportHovered(true);
-        Axle::Input::SetGameplayInputBlocked(false);
+        Kite::Input::SetViewportHovered(true);
+        Kite::Input::SetGameplayInputBlocked(false);
 
-        Axle::PerspectiveCameraController ctrl(45.0f, 16.0f / 9.0f, 0.1f, 1000.0f);
+        Kite::PerspectiveCameraController ctrl(45.0f, 16.0f / 9.0f, 0.1f, 1000.0f);
         ctrl.SetPosition({ 0.0f, 2.0f, 10.0f });
         ctrl.SetRotation({ -10.0f, 0.0f, 0.0f });
 
@@ -75,14 +75,14 @@ namespace {
         CHECK(postDollyDist < preDollyDist, "DollyByScroll moves closer toward focus point");
 
         // 4. Child-aware Pilot world->local transform math verification
-        Axle::Scene scene;
+        Kite::Scene scene;
         auto parent = scene.CreateEntity("PlayerRoot");
-        parent.GetComponent<Axle::TransformComponent>().Translation = { 10.0f, 2.0f, -5.0f };
-        parent.GetComponent<Axle::TransformComponent>().Rotation =
+        parent.GetComponent<Kite::TransformComponent>().Translation = { 10.0f, 2.0f, -5.0f };
+        parent.GetComponent<Kite::TransformComponent>().Rotation =
             glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
         auto childCam = scene.CreateEntity("MountedCam");
         childCam.SetParent(parent, false);
-        childCam.AddComponent<Axle::CameraComponent>();
+        childCam.AddComponent<Kite::CameraComponent>();
         scene.UpdateWorldTransforms();
 
         // Desired world pose from viewport controller -> compute local matrix relative to parent
@@ -95,77 +95,77 @@ namespace {
         const glm::quat parentRot = glm::normalize(glm::quat_cast(glm::mat3(parentWorld)));
         const glm::quat expectedLocalRot = glm::normalize(glm::inverse(parentRot) * desiredWorldRot);
 
-        childCam.GetComponent<Axle::TransformComponent>().Translation = expectedLocalPos;
-        childCam.GetComponent<Axle::TransformComponent>().Rotation = expectedLocalRot;
+        childCam.GetComponent<Kite::TransformComponent>().Translation = expectedLocalPos;
+        childCam.GetComponent<Kite::TransformComponent>().Rotation = expectedLocalRot;
         scene.UpdateWorldTransforms();
         const glm::mat4 roundTripWorld = scene.GetWorldTransform(childCam);
         CHECK(NearVec3(glm::vec3(roundTripWorld[3]), desiredWorldPos, 1e-3f),
               "Child-aware parent-local write reconstructs exact world position on transform update");
 
         // 5. Frustum wireframe bounds extract finite non-degenerate corners under Main + ExtraDebugLines
-        auto camComp = childCam.GetComponent<Axle::CameraComponent>();
+        auto camComp = childCam.GetComponent<Kite::CameraComponent>();
         CHECK(Near(camComp.ResolveAspectRatio(16.0f / 9.0f), 16.0f / 9.0f), "Frustum aspect resolves cleanly");
 
         return true;
     }
 
-    bool TestGPUCameraPiPIsolation(Axle::RHI::RHIType backend) {
-        auto& device = Axle::RHI::RHIDevice::Get();
-        Axle::RHI::RHIDeviceDesc init;
+    bool TestGPUCameraPiPIsolation(Kite::RHI::RHIType backend) {
+        auto& device = Kite::RHI::RHIDevice::Get();
+        Kite::RHI::RHIDeviceDesc init;
         init.PreferredBackend = backend;
         init.AllowFallback = false;
         init.Headless = true;
         init.EnableNRIValidation = true;
         init.EnableValidation = true;
-        RENDER_CHECK(Axle::RHI::RHIDevice::IsGraphicsAPIValidationAvailable(backend),
+        RENDER_CHECK(Kite::RHI::RHIDevice::IsGraphicsAPIValidationAvailable(backend),
                      "Graphics API validation must be available");
         RENDER_CHECK(device.Init(init) && device.GetBackend() == backend && !device.IsSoftwareAdapter(),
                      "Headless physical RHI device initialized");
 
-        auto& renderService = Axle::RenderService::Get();
+        auto& renderService = Kite::RenderService::Get();
         RENDER_CHECK(renderService.Init(), "RenderService initialized");
 
-        Axle::Scene scene;
+        Kite::Scene scene;
         auto box = scene.CreateEntity("Prop");
-        box.AddComponent<Axle::MeshInstance3D>().AssetPath = "builtin://cube";
-        auto& boxMat = box.AddComponent<Axle::MaterialComponent>();
+        box.AddComponent<Kite::MeshInstance3D>().AssetPath = "builtin://cube";
+        auto& boxMat = box.AddComponent<Kite::MaterialComponent>();
         boxMat.AlbedoColor = { 0.9f, 0.3f, 0.2f, 1.0f };
 
-        auto mainColor = std::make_shared<Axle::RHI::RHITexture>();
-        auto mainDepth = std::make_shared<Axle::RHI::RHITexture>();
-        auto pipColor = std::make_shared<Axle::RHI::RHITexture>();
-        auto pipDepth = std::make_shared<Axle::RHI::RHITexture>();
+        auto mainColor = std::make_shared<Kite::RHI::RHITexture>();
+        auto mainDepth = std::make_shared<Kite::RHI::RHITexture>();
+        auto pipColor = std::make_shared<Kite::RHI::RHITexture>();
+        auto pipDepth = std::make_shared<Kite::RHI::RHITexture>();
         auto makeRT = [&](uint32_t w, uint32_t h, const char* cName, const char* dName,
-                          std::shared_ptr<Axle::RHI::RHITexture>& outC, std::shared_ptr<Axle::RHI::RHITexture>& outD) {
-            auto cd = Axle::RHI::RHITextureDesc::RenderTarget2D(w, h, Axle::RHI::RHITextureFormat::RGBA8_UNORM, cName);
-            cd.Usage = Axle::RHI::RHITextureUsage::ShaderResource | Axle::RHI::RHITextureUsage::ColorAttachment |
-                Axle::RHI::RHITextureUsage::CopySource | Axle::RHI::RHITextureUsage::CopyDest;
+                          std::shared_ptr<Kite::RHI::RHITexture>& outC, std::shared_ptr<Kite::RHI::RHITexture>& outD) {
+            auto cd = Kite::RHI::RHITextureDesc::RenderTarget2D(w, h, Kite::RHI::RHITextureFormat::RGBA8_UNORM, cName);
+            cd.Usage = Kite::RHI::RHITextureUsage::ShaderResource | Kite::RHI::RHITextureUsage::ColorAttachment |
+                Kite::RHI::RHITextureUsage::CopySource | Kite::RHI::RHITextureUsage::CopyDest;
             RENDER_CHECK(outC->Init(cd), "Color RT initialized");
-            RENDER_CHECK(outD->Init(Axle::RHI::RHITextureDesc::DepthStencil2D(w, h, Axle::RHI::RHITextureFormat::D32_FLOAT, dName)), "Depth RT initialized");
+            RENDER_CHECK(outD->Init(Kite::RHI::RHITextureDesc::DepthStencil2D(w, h, Kite::RHI::RHITextureFormat::D32_FLOAT, dName)), "Depth RT initialized");
             return true;
         };
         if (!makeRT(128, 64, "MainColor", "MainDepth", mainColor, mainDepth)) return false;
         if (!makeRT(96, 64, "PiPColor", "PiPDepth", pipColor, pipDepth)) return false;
 
-        Axle::PerspectiveCamera mainCam(45.0f, 2.0f, 0.1f, 100.0f);
+        Kite::PerspectiveCamera mainCam(45.0f, 2.0f, 0.1f, 100.0f);
         mainCam.SetViewMatrix(glm::lookAt(glm::vec3(0, 1, 5), glm::vec3(0), glm::vec3(0, 1, 0)), {0, 1, 5});
 
-        Axle::ViewRequest mainReq;
-        mainReq.Kind = Axle::RenderViewKind::Main;
+        Kite::ViewRequest mainReq;
+        mainReq.Kind = Kite::RenderViewKind::Main;
         mainReq.Width = 128; mainReq.Height = 64;
         mainReq.ColorTarget = mainColor.get();
         mainReq.DepthTarget = mainDepth.get();
         mainReq.Camera = mainCam;
         mainReq.Settings.EnableSkybox = false;
         mainReq.Settings.EnableShadows = false;
-        mainReq.ExtraDebugLines.push_back(Axle::RenderDebugLine{
+        mainReq.ExtraDebugLines.push_back(Kite::RenderDebugLine{
             nullptr, { -1.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, { 0.24f, 0.64f, 1.0f, 1.0f }
         });
         mainReq.CameraCut = true;
         RENDER_CHECK(renderService.RenderView(scene, mainReq).Success, "Main view with Camera wireframe debug lines renders cleanly");
 
-        Axle::ViewRequest pipReq;
-        pipReq.Kind = Axle::RenderViewKind::CameraPiP;
+        Kite::ViewRequest pipReq;
+        pipReq.Kind = Kite::RenderViewKind::CameraPiP;
         pipReq.ViewInstanceKey = 0x50495001ull;
         pipReq.Width = 96; pipReq.Height = 64;
         pipReq.ColorTarget = pipColor.get();
@@ -178,16 +178,16 @@ namespace {
         mainColor.reset(); mainDepth.reset();
         pipColor.reset(); pipDepth.reset();
         renderService.Shutdown();
-        Axle::RHIMeshRegistry::Get().Shutdown();
+        Kite::RHIMeshRegistry::Get().Shutdown();
         return device.Shutdown();
     }
 
 }
 
 int main(int argc, char** argv) {
-    Axle::RenderTests::ConfigureFailureReporting();
-    Axle::Log::Init();
-    Axle::JobSystem::Init(2);
+    Kite::RenderTests::ConfigureFailureReporting();
+    Kite::Log::Init();
+    Kite::JobSystem::Init(2);
 
     std::string gpuBackend;
     for (int i = 1; i < argc; ++i) {
@@ -201,12 +201,12 @@ int main(int argc, char** argv) {
         ok &= TestNavigationErgonomicsAndFraming();
     } else {
         const auto backend = (gpuBackend == "vulkan")
-            ? Axle::RHI::RHIType::Vulkan
-            : Axle::RHI::RHIType::Direct3D12;
-        ok = TestGPUCameraPiPIsolation(backend) && (Axle::RHI::GetRHIValidationErrorCount() == 0);
+            ? Kite::RHI::RHIType::Vulkan
+            : Kite::RHI::RHIType::Direct3D12;
+        ok = TestGPUCameraPiPIsolation(backend) && (Kite::RHI::GetRHIValidationErrorCount() == 0);
     }
 
-    Axle::JobSystem::Shutdown();
+    Kite::JobSystem::Shutdown();
     std::cout << (ok ? "[PASS] EditorCameraUXTests\n" : "[FAIL] EditorCameraUXTests\n");
     return ok ? 0 : 1;
 }

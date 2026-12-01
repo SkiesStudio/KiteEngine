@@ -1,8 +1,8 @@
-#include <Axle/ParticleCollision.hpp>
+#include <Kite/ParticleCollision.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 
     bool ParticleCollisionSolver::ResolvePlane(const ParticleCollisionPlane& plane,
                                                glm::vec3& pos,

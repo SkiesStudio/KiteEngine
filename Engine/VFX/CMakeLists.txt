@@ -1,4 +1,4 @@
-add_library(AxleVFX STATIC
+add_library(KiteVFX STATIC
     src/ParticlePool.cpp
     src/ParticleEmitter.cpp
     src/ParticleSystem.cpp
@@ -22,17 +22,17 @@ add_library(AxleVFX STATIC
     src/VFXProgramIR.cpp
     src/VFXHlslGenerator.cpp
 )
-add_library(Axle::VFX ALIAS AxleVFX)
+add_library(Kite::VFX ALIAS KiteVFX)
 
-target_include_directories(AxleVFX PUBLIC
+target_include_directories(KiteVFX PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/ThirdParty/glm>
 )
 
-target_link_libraries(AxleVFX
+target_link_libraries(KiteVFX
     PUBLIC
-        Axle::Core
-        Axle::Asset
+        Kite::Core
+        Kite::Asset
 )
 
-axle_target_pch(AxleVFX CORE)
+kite_target_pch(KiteVFX CORE)

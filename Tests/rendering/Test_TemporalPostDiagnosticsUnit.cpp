@@ -1,10 +1,10 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/TemporalService.hpp>
-#include <Axle/PostProcessService.hpp>
-#include <Axle/RenderDiagnostics.hpp>
+#include <Kite/TemporalService.hpp>
+#include <Kite/PostProcessService.hpp>
+#include <Kite/RenderDiagnostics.hpp>
 
 bool RunTemporalPostDiagnosticsUnitTests() {
-    using namespace Axle;
+    using namespace Kite;
     std::cout << "  [TemporalPostDiagnostics] Running ownership and validity tests...\n";
 
     TemporalService temporal;

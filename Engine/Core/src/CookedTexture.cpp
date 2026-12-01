@@ -1,15 +1,15 @@
-#include <Axle/CookedTexture.hpp>
-#include <Axle/CookManifest.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/SectionedBinaryContainer.hpp>
+#include <Kite/CookedTexture.hpp>
+#include <Kite/CookManifest.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/SectionedBinaryContainer.hpp>
 
 #include <algorithm>
 #include <cstring>
 #include <mutex>
 #include <unordered_map>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 
@@ -41,7 +41,7 @@ namespace Axle {
             return false;
         }
 
-        AxleTextureMetaHeaderV1 hdr{};
+        KiteTextureMetaHeaderV1 hdr{};
         hdr.Version = SchemaVersion;
         hdr.Format = static_cast<uint32_t>(fmt);
         hdr.Width = image.Mips[0].Width;
@@ -49,14 +49,14 @@ namespace Axle {
         hdr.MipCount = static_cast<uint32_t>(image.Mips.size());
         hdr.SourceChannels = image.SourceChannels;
         hdr.MaxResolution = image.Options.MaxResolution;
-        if (image.HDR || IsHDRFormat(fmt)) hdr.Flags |= AXLETEX_FLAG_HDR;
-        if (image.Options.SRGB || IsSRGBFormat(fmt)) hdr.Flags |= AXLETEX_FLAG_SRGB;
-        if (image.Options.FlipVertically) hdr.Flags |= AXLETEX_FLAG_FLIP_VERTICALLY;
-        if (image.Options.RenormalizeNormals) hdr.Flags |= AXLETEX_FLAG_RENORMALIZE_NORMALS;
-        if (image.Options.AlphaWeighted) hdr.Flags |= AXLETEX_FLAG_ALPHA_WEIGHTED;
-        if (image.Options.GenerateMips) hdr.Flags |= AXLETEX_FLAG_GENERATE_MIPS;
+        if (image.HDR || IsHDRFormat(fmt)) hdr.Flags |= KITETEX_FLAG_HDR;
+        if (image.Options.SRGB || IsSRGBFormat(fmt)) hdr.Flags |= KITETEX_FLAG_SRGB;
+        if (image.Options.FlipVertically) hdr.Flags |= KITETEX_FLAG_FLIP_VERTICALLY;
+        if (image.Options.RenormalizeNormals) hdr.Flags |= KITETEX_FLAG_RENORMALIZE_NORMALS;
+        if (image.Options.AlphaWeighted) hdr.Flags |= KITETEX_FLAG_ALPHA_WEIGHTED;
+        if (image.Options.GenerateMips) hdr.Flags |= KITETEX_FLAG_GENERATE_MIPS;
 
-        std::vector<AxleTextureMipEntryV1> mipEntries(image.Mips.size());
+        std::vector<KiteTextureMipEntryV1> mipEntries(image.Mips.size());
         uint64_t totalMipsBytes = 0;
         uint32_t expectedW = hdr.Width;
         uint32_t expectedH = hdr.Height;
@@ -84,10 +84,10 @@ namespace Axle {
             expectedH = (std::max)(1u, expectedH / 2u);
         }
 
-        std::vector<uint8_t> metaData(sizeof(AxleTextureMetaHeaderV1) + mipEntries.size() * sizeof(AxleTextureMipEntryV1), 0);
-        std::memcpy(metaData.data(), &hdr, sizeof(AxleTextureMetaHeaderV1));
-        std::memcpy(metaData.data() + sizeof(AxleTextureMetaHeaderV1),
-                    mipEntries.data(), mipEntries.size() * sizeof(AxleTextureMipEntryV1));
+        std::vector<uint8_t> metaData(sizeof(KiteTextureMetaHeaderV1) + mipEntries.size() * sizeof(KiteTextureMipEntryV1), 0);
+        std::memcpy(metaData.data(), &hdr, sizeof(KiteTextureMetaHeaderV1));
+        std::memcpy(metaData.data() + sizeof(KiteTextureMetaHeaderV1),
+                    mipEntries.data(), mipEntries.size() * sizeof(KiteTextureMipEntryV1));
 
         std::vector<uint8_t> mipsData(static_cast<size_t>(totalMipsBytes), 0);
         for (size_t i = 0; i < image.Mips.size(); ++i) {
@@ -101,13 +101,13 @@ namespace Axle {
         SectionedBinaryWriter::SectionInput metaSec;
         std::memcpy(metaSec.FourCC, "META", 4);
         metaSec.SchemaVersion = SchemaVersion;
-        metaSec.Flags = AXDC_SECTION_MANDATORY;
+        metaSec.Flags = KTDC_SECTION_MANDATORY;
         metaSec.Data = std::move(metaData);
 
         SectionedBinaryWriter::SectionInput mipsSec;
         std::memcpy(mipsSec.FourCC, "MIPS", 4);
         mipsSec.SchemaVersion = SchemaVersion;
-        mipsSec.Flags = AXDC_SECTION_MANDATORY;
+        mipsSec.Flags = KTDC_SECTION_MANDATORY;
         mipsSec.Data = std::move(mipsData);
 
         sections.push_back(std::move(metaSec));
@@ -132,13 +132,13 @@ namespace Axle {
             reader.ReadSection("MIPS", SchemaVersion, mipsPayload, outError) != SectionedBinaryReader::SectionReadStatus::Ok) {
             return false;
         }
-        if (metaPayload.size() < sizeof(AxleTextureMetaHeaderV1)) {
+        if (metaPayload.size() < sizeof(KiteTextureMetaHeaderV1)) {
             if (outError) *outError = "Truncated TEX2 META section";
             return false;
         }
 
-        AxleTextureMetaHeaderV1 hdr{};
-        std::memcpy(&hdr, metaPayload.data(), sizeof(AxleTextureMetaHeaderV1));
+        KiteTextureMetaHeaderV1 hdr{};
+        std::memcpy(&hdr, metaPayload.data(), sizeof(KiteTextureMetaHeaderV1));
         if (hdr.Version != SchemaVersion || hdr.Width == 0 || hdr.Height == 0 || hdr.MipCount == 0 || hdr.MipCount > 32) {
             if (outError) *outError = "Invalid TEX2 META header values";
             return false;
@@ -153,7 +153,7 @@ namespace Axle {
             return false;
         }
 
-        const size_t expectedMetaSize = sizeof(AxleTextureMetaHeaderV1) + static_cast<size_t>(hdr.MipCount) * sizeof(AxleTextureMipEntryV1);
+        const size_t expectedMetaSize = sizeof(KiteTextureMetaHeaderV1) + static_cast<size_t>(hdr.MipCount) * sizeof(KiteTextureMipEntryV1);
         if (metaPayload.size() != expectedMetaSize) {
             if (outError) *outError = "TEX2 META section size mismatch for MipCount";
             return false;
@@ -161,13 +161,13 @@ namespace Axle {
 
         auto image = std::make_shared<DecodedImage>();
         image->Format = fmt;
-        image->HDR = (hdr.Flags & AXLETEX_FLAG_HDR) != 0 || IsHDRFormat(fmt);
+        image->HDR = (hdr.Flags & KITETEX_FLAG_HDR) != 0 || IsHDRFormat(fmt);
         image->SourceChannels = hdr.SourceChannels;
-        image->Options.SRGB = (hdr.Flags & AXLETEX_FLAG_SRGB) != 0 || IsSRGBFormat(fmt);
-        image->Options.FlipVertically = (hdr.Flags & AXLETEX_FLAG_FLIP_VERTICALLY) != 0;
-        image->Options.RenormalizeNormals = (hdr.Flags & AXLETEX_FLAG_RENORMALIZE_NORMALS) != 0;
-        image->Options.AlphaWeighted = (hdr.Flags & AXLETEX_FLAG_ALPHA_WEIGHTED) != 0;
-        image->Options.GenerateMips = (hdr.Flags & AXLETEX_FLAG_GENERATE_MIPS) != 0 || hdr.MipCount > 1;
+        image->Options.SRGB = (hdr.Flags & KITETEX_FLAG_SRGB) != 0 || IsSRGBFormat(fmt);
+        image->Options.FlipVertically = (hdr.Flags & KITETEX_FLAG_FLIP_VERTICALLY) != 0;
+        image->Options.RenormalizeNormals = (hdr.Flags & KITETEX_FLAG_RENORMALIZE_NORMALS) != 0;
+        image->Options.AlphaWeighted = (hdr.Flags & KITETEX_FLAG_ALPHA_WEIGHTED) != 0;
+        image->Options.GenerateMips = (hdr.Flags & KITETEX_FLAG_GENERATE_MIPS) != 0 || hdr.MipCount > 1;
         image->Options.ForceFloat = image->HDR;
         image->Options.MaxResolution = hdr.MaxResolution;
         image->Mips.resize(hdr.MipCount);
@@ -175,9 +175,9 @@ namespace Axle {
         uint32_t expectedW = hdr.Width;
         uint32_t expectedH = hdr.Height;
         for (uint32_t i = 0; i < hdr.MipCount; ++i) {
-            AxleTextureMipEntryV1 entry{};
-            std::memcpy(&entry, metaPayload.data() + sizeof(AxleTextureMetaHeaderV1) + static_cast<size_t>(i) * sizeof(AxleTextureMipEntryV1),
-                        sizeof(AxleTextureMipEntryV1));
+            KiteTextureMipEntryV1 entry{};
+            std::memcpy(&entry, metaPayload.data() + sizeof(KiteTextureMetaHeaderV1) + static_cast<size_t>(i) * sizeof(KiteTextureMipEntryV1),
+                        sizeof(KiteTextureMipEntryV1));
             if (entry.Width != expectedW || entry.Height != expectedH) {
                 if (outError) *outError = "Invalid mip dimensions inside TEX2 META";
                 return false;
@@ -295,7 +295,7 @@ namespace Axle {
         }
 
         ImageSourceData data;
-        data.SourceKey = "axletex:" + foundEntry->DerivedPath;
+        data.SourceKey = "kitetex:" + foundEntry->DerivedPath;
         data.ImportKey = foundEntry->UsageTag + "|" + foundEntry->PixelFormat;
         data.Revision = ImageContentRevision(bytes);
         data.Image = decoded;
@@ -324,4 +324,4 @@ namespace Axle {
         return true;
     }
 
-} // namespace Axle
+} // namespace Kite

@@ -1,18 +1,18 @@
-#include <Axle/ClusteredLightData.hpp>
-#include <Axle/ClusterLightCuller.hpp>
-#include <Axle/MaterialGraph.hpp>
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/RenderWorld.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/RHI/RHISkinnedMesh.hpp>
-#include <Axle/RHI/RHITexture.hpp>
+#include <Kite/ClusteredLightData.hpp>
+#include <Kite/ClusterLightCuller.hpp>
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHISkinnedMesh.hpp>
+#include <Kite/RHI/RHITexture.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -38,8 +38,8 @@
     } while (0)
 
 namespace {
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
 
     float HalfToFloat(uint16_t h) {
         const uint32_t sign = static_cast<uint32_t>(h & 0x8000u) << 16u;
@@ -591,7 +591,7 @@ namespace {
             if (input.Name == "Roughness") input.Default->Components = { 0.45f };
             if (input.Name == "Metallic") input.Default->Components = { 0.0f };
         }
-        const std::filesystem::path graphPath = workspace / "clustered_graph_mat.axleasset";
+        const std::filesystem::path graphPath = workspace / "clustered_graph_mat.kiteasset";
         std::filesystem::create_directories(workspace);
         CF_CHECK(MaterialGraph::Save(graphPath, graphDoc), "Failed to save MaterialGraph asset");
 
@@ -886,7 +886,7 @@ namespace {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::cerr << "Usage: AxleClusteredForwardPlusTests <cpu|dx12|vulkan>\n";
+        std::cerr << "Usage: KiteClusteredForwardPlusTests <cpu|dx12|vulkan>\n";
         return 2;
     }
     const std::string mode = argv[1];

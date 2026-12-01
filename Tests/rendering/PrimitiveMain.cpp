@@ -1,32 +1,32 @@
 #include "RenderTestCommon.hpp"
 #include "RHIReadback.hpp"
-#include <Axle/AssetManager.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/SceneHierarchyPanel.hpp>
-#include <Axle/MeshResourceResolver.hpp>
-#include <Axle/SceneMeshResourceResolver.hpp>
-#include <Axle/PrimitiveMesh.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/RHIObjectPicker.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/RHI/RHISwitcher.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
-#include <Axle/RenderCommand.hpp>
-#include <Axle/Framebuffer.hpp>
-#include <Axle/Shader.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/SceneHierarchyPanel.hpp>
+#include <Kite/MeshResourceResolver.hpp>
+#include <Kite/SceneMeshResourceResolver.hpp>
+#include <Kite/PrimitiveMesh.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/RHIObjectPicker.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/RHI/RHISwitcher.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
+#include <Kite/RenderCommand.hpp>
+#include <Kite/Framebuffer.hpp>
+#include <Kite/Shader.hpp>
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <fstream>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/LightingComponents.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/LightingComponents.hpp>
 
-using namespace Axle;
-using namespace Axle::RHI;
-using namespace Axle::RenderTests;
+using namespace Kite;
+using namespace Kite::RHI;
+using namespace Kite::RenderTests;
 
 static bool Policy(const std::filesystem::path& root) {
     RENDER_CHECK(!RHIDevice::Get().IsBackendSelected(), "factory policy starts without a GPU backend");
@@ -57,7 +57,7 @@ static bool Policy(const std::filesystem::path& root) {
             scene->DestroyEntity(dynamic, &physics);
         }
     }
-    const auto path = root / "headless.axle";
+    const auto path = root / "headless.kite";
     RENDER_CHECK(SceneSerializer(scene.get()).Serialize(path), "real headless scene save");
     auto reopened = std::make_shared<Scene>();
     RENDER_CHECK(SceneSerializer(reopened.get()).Deserialize(path), "real headless scene reopen");
@@ -107,7 +107,7 @@ static bool Pixels(const std::filesystem::path& root, bool gl) {
         auto absent = scene->CreateEntity("Cube");
         const auto absentID = absent.GetUUID();
         const auto unresolvedID = unresolved.GetUUID();
-        const auto path = root / ("primitive-" + std::to_string(i) + ".axle");
+        const auto path = root / ("primitive-" + std::to_string(i) + ".kite");
         RENDER_CHECK(SceneSerializer(scene.get()).Serialize(path), "actual primitive scene save");
         auto reopened = std::make_shared<Scene>();
         RENDER_CHECK(SceneSerializer(reopened.get()).Deserialize(path), "actual primitive scene reopen");
@@ -118,7 +118,7 @@ static bool Pixels(const std::filesystem::path& root, bool gl) {
         auto copy = Scene::Copy(reopened);
         auto copied = copy->GetEntityByUUID(id);
         RENDER_CHECK(copied.GetComponent<MeshInstance3D>().AssetPath == BuiltinMeshes[i].URI, "reopened scene copy retains identity");
-        const auto assembly = root / ("primitive-" + std::to_string(i) + "-assembly.axleasset");
+        const auto assembly = root / ("primitive-" + std::to_string(i) + "-assembly.kiteasset");
         RENDER_CHECK(PrefabSerializer::Serialize(assembly, restored), "actual prefab save");
         const auto data = PrefabSerializer::LoadPrefabDocument(assembly);
         const auto* meshAssetProp = data.RootNode.FindProperty("MeshInstance3D", "AssetPath");
@@ -168,7 +168,7 @@ static bool Pixels(const std::filesystem::path& root, bool gl) {
 int main(int argc, char** argv) {
     ConfigureFailureReporting(); Log::Init(); JobSystem::Init(2); PhysicsEngine::Init();
     const std::string mode = argc > 1 ? argv[1] : "policy";
-    const auto root = std::filesystem::path(AXLE_TEST_WORKSPACE_DIR) / "opt04-primitives" / mode;
+    const auto root = std::filesystem::path(KITE_TEST_WORKSPACE_DIR) / "opt04-primitives" / mode;
     std::filesystem::create_directories(root);
     AssetManager::Init(root);
     bool ok = false;
@@ -199,7 +199,7 @@ int main(int argc, char** argv) {
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; ok = false; }
     RHIMeshRegistry::Get().Shutdown(); RHIDevice::Get().Shutdown(); window.reset();
     AssetManager::Shutdown(); PhysicsEngine::Shutdown(); JobSystem::Shutdown();
-    ok = Axle::RenderTests::Check(Axle::RHI::GetRHIValidationErrorCount() == 0,
+    ok = Kite::RenderTests::Check(Kite::RHI::GetRHIValidationErrorCount() == 0,
         "native validation reported no errors, including teardown", __FILE__, __LINE__) && ok;
     std::cout << "Primitives: " << (ok ? "PASS" : "FAIL") << '\n';
     return ok ? 0 : 1;

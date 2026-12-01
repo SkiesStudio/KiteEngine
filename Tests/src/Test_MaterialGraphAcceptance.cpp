@@ -1,36 +1,36 @@
 #include "TestWorkspace.hpp"
 #include "MaterialGraphTestDraw.hpp"
-#include <Axle/MaterialGraph.hpp>
-#include <Axle/MaterialGraphHLSL.hpp>
-#include <Axle/MaterialGraphProgram.hpp>
-#include <Axle/MaterialGraphRuntime.hpp>
-#include <Axle/MaterialGraphSession.hpp>
-#include <Axle/MaterialGraphStudioPanel.hpp>
-#include <Axle/ProjectCooker.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/CustomMaterialProgram.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/Project.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RenderService.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneSerializer.hpp>
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialGraphHLSL.hpp>
+#include <Kite/MaterialGraphProgram.hpp>
+#include <Kite/MaterialGraphRuntime.hpp>
+#include <Kite/MaterialGraphSession.hpp>
+#include <Kite/MaterialGraphStudioPanel.hpp>
+#include <Kite/ProjectCooker.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/CustomMaterialProgram.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneSerializer.hpp>
 #include <imgui.h>
 
 #include <algorithm>
@@ -50,8 +50,8 @@
 #define CHECK(v) do { if (!(v)) { std::cerr << "FAIL " << __LINE__ << ": " #v "\n"; return false; } } while (0)
 
 namespace {
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
 
     struct ImGuiHeadlessContext {
         ImGuiContext* Ctx = nullptr;
@@ -295,7 +295,7 @@ namespace {
             });
         };
 
-        // 1) M_CoatedPaint.axleasset: Clearcoat metallic paint with BlendNormal + Fresnel + Detail Normal
+        // 1) M_CoatedPaint.kiteasset: Clearcoat metallic paint with BlendNormal + Fresnel + Detail Normal
         {
             auto doc = MaterialGraph::Create("M_CoatedPaint");
             doc.Identity = 0xA16E050100000001ULL;
@@ -303,7 +303,7 @@ namespace {
             doc.CullMode = "Back";
             doc.DepthWrite = true;
             doc.Nodes[0].EditorPosition = {620.0f, 120.0f};
-            CHECK(SaveStudioDocWithUUID(panel, std::move(doc), assetsRoot / "materials/M_CoatedPaint.axleasset",
+            CHECK(SaveStudioDocWithUUID(panel, std::move(doc), assetsRoot / "materials/M_CoatedPaint.kiteasset",
                 [&](MaterialGraphSession& s) {
                     if (!s.SetNodeSignature(1, 3)) return false; // Extended (17 pins)
                     const uint64_t baseColorP = addParam(s, "BaseColorTint", {MaterialValueType::Float3, {0.58f, 0.035f, 0.055f}}, {-520.0f, -180.0f});
@@ -364,7 +364,7 @@ namespace {
                 }));
         }
 
-        // 2) M_BrushedMetal.axleasset: Packed ORM + FlowMap + Detail Normal + Split + Clamp + Anisotropy
+        // 2) M_BrushedMetal.kiteasset: Packed ORM + FlowMap + Detail Normal + Split + Clamp + Anisotropy
         {
             auto doc = MaterialGraph::Create("M_BrushedMetal");
             doc.Identity = 0xA16E050100000002ULL;
@@ -372,7 +372,7 @@ namespace {
             doc.CullMode = "Back";
             doc.DepthWrite = true;
             doc.Nodes[0].EditorPosition = {640.0f, 120.0f};
-            CHECK(SaveStudioDocWithUUID(panel, std::move(doc), assetsRoot / "materials/M_BrushedMetal.axleasset",
+            CHECK(SaveStudioDocWithUUID(panel, std::move(doc), assetsRoot / "materials/M_BrushedMetal.kiteasset",
                 [&](MaterialGraphSession& s) {
                     if (!s.SetNodeSignature(1, 3)) return false;
                     const uint64_t tintP = addParam(s, "MetalTint", {MaterialValueType::Float3, {0.84f, 0.87f, 0.91f}}, {-260.0f, -180.0f});
@@ -428,7 +428,7 @@ namespace {
                 }));
         }
 
-        // 3) M_SheenCloth.axleasset: Woven sheen fabric using Combine, OneMinus, Add, Fresnel, DetailNormal
+        // 3) M_SheenCloth.kiteasset: Woven sheen fabric using Combine, OneMinus, Add, Fresnel, DetailNormal
         {
             auto doc = MaterialGraph::Create("M_SheenCloth");
             doc.Identity = 0xA16E050100000003ULL;
@@ -436,7 +436,7 @@ namespace {
             doc.CullMode = "Back";
             doc.DepthWrite = true;
             doc.Nodes[0].EditorPosition = {620.0f, 120.0f};
-            CHECK(SaveStudioDocWithUUID(panel, std::move(doc), assetsRoot / "materials/M_SheenCloth.axleasset",
+            CHECK(SaveStudioDocWithUUID(panel, std::move(doc), assetsRoot / "materials/M_SheenCloth.kiteasset",
                 [&](MaterialGraphSession& s) {
                     if (!s.SetNodeSignature(1, 3)) return false;
                     const uint64_t clothTintP = addParam(s, "ClothTint", {MaterialValueType::Float3, {0.34f, 0.06f, 0.09f}}, {-480.0f, -140.0f});
@@ -486,7 +486,7 @@ namespace {
                 }));
         }
 
-        // 4) M_SubsurfaceWax.axleasset: Subsurface scattering wax/marble with Power, Subtract, Split
+        // 4) M_SubsurfaceWax.kiteasset: Subsurface scattering wax/marble with Power, Subtract, Split
         {
             auto doc = MaterialGraph::Create("M_SubsurfaceWax");
             doc.Identity = 0xA16E050100000004ULL;
@@ -494,7 +494,7 @@ namespace {
             doc.CullMode = "Back";
             doc.DepthWrite = true;
             doc.Nodes[0].EditorPosition = {620.0f, 120.0f};
-            CHECK(SaveStudioDocWithUUID(panel, std::move(doc), assetsRoot / "materials/M_SubsurfaceWax.axleasset",
+            CHECK(SaveStudioDocWithUUID(panel, std::move(doc), assetsRoot / "materials/M_SubsurfaceWax.kiteasset",
                 [&](MaterialGraphSession& s) {
                     if (!s.SetNodeSignature(1, 3)) return false;
                     const uint64_t waxTintP = addParam(s, "WaxTint", {MaterialValueType::Float3, {0.92f, 0.78f, 0.68f}}, {-460.0f, -120.0f});
@@ -537,7 +537,7 @@ namespace {
                 }));
         }
 
-        // 5) M_RefractiveGlass.axleasset: Signature 4 (21 pins), Transparent, IOR/Thickness/Absorption/Dispersion
+        // 5) M_RefractiveGlass.kiteasset: Signature 4 (21 pins), Transparent, IOR/Thickness/Absorption/Dispersion
         {
             auto doc = MaterialGraph::Create("M_RefractiveGlass");
             doc.Identity = 0xA16E050100000005ULL;
@@ -545,7 +545,7 @@ namespace {
             doc.CullMode = "Back";
             doc.DepthWrite = false;
             doc.Nodes[0].EditorPosition = {620.0f, 120.0f};
-            CHECK(SaveStudioDocWithUUID(panel, std::move(doc), assetsRoot / "materials/M_RefractiveGlass.axleasset",
+            CHECK(SaveStudioDocWithUUID(panel, std::move(doc), assetsRoot / "materials/M_RefractiveGlass.kiteasset",
                 [&](MaterialGraphSession& s) {
                     if (!s.SetNodeSignature(1, 4)) return false; // Optical & Refractive (21 pins)
                     const uint64_t tintP = addParam(s, "GlassTint", {MaterialValueType::Float3, {0.86f, 0.96f, 1.0f}}, {-300.0f, -120.0f});
@@ -588,10 +588,10 @@ namespace {
             auto proj = Project::New(projectDir);
             auto& cfg = proj->GetConfig();
             cfg.Name = "MaterialGraphReference";
-            cfg.StartScene = "scenes/MAT_Reference.axlescene";
+            cfg.StartScene = "scenes/MAT_Reference.kitescene";
             cfg.AssetDirectory = "assets";
             cfg.RHIBackend = "Direct3D12";
-            CHECK(ProjectSerializer(proj).Serialize(projectDir / "MaterialGraphStudio.axleproj"));
+            CHECK(ProjectSerializer(proj).Serialize(projectDir / "MaterialGraphStudio.kiteproj"));
         }
 
         auto scene = std::make_shared<Scene>();
@@ -644,23 +644,23 @@ namespace {
             return e;
         };
 
-        addSphere("MAT_CoatedPaint", {-2.6f, 1.05f, 0.0f}, 0xA16E050100000001ULL, "materials/M_CoatedPaint.axleasset");
-        addSphere("MAT_BrushedMetal", {0.0f, 1.05f, 0.0f}, 0xA16E050100000002ULL, "materials/M_BrushedMetal.axleasset");
-        addSphere("MAT_SheenCloth", {2.6f, 1.05f, 0.0f}, 0xA16E050100000003ULL, "materials/M_SheenCloth.axleasset");
-        addSphere("MAT_SubsurfaceWax", {-2.6f, -1.05f, 0.0f}, 0xA16E050100000004ULL, "materials/M_SubsurfaceWax.axleasset");
+        addSphere("MAT_CoatedPaint", {-2.6f, 1.05f, 0.0f}, 0xA16E050100000001ULL, "materials/M_CoatedPaint.kiteasset");
+        addSphere("MAT_BrushedMetal", {0.0f, 1.05f, 0.0f}, 0xA16E050100000002ULL, "materials/M_BrushedMetal.kiteasset");
+        addSphere("MAT_SheenCloth", {2.6f, 1.05f, 0.0f}, 0xA16E050100000003ULL, "materials/M_SheenCloth.kiteasset");
+        addSphere("MAT_SubsurfaceWax", {-2.6f, -1.05f, 0.0f}, 0xA16E050100000004ULL, "materials/M_SubsurfaceWax.kiteasset");
 
         {
             Entity instOverride = addSphere("MAT_CoatedPaint_InstanceOverride", {0.0f, -1.05f, 0.0f},
-                                            0xA16E050100000001ULL, "materials/M_CoatedPaint.axleasset");
+                                            0xA16E050100000001ULL, "materials/M_CoatedPaint.kiteasset");
             auto& im = instOverride.GetComponent<MaterialComponent>();
             im.GraphInstance.Overrides["BaseColorTint"] = MaterialValue{MaterialValueType::Float3, {0.03f, 0.16f, 0.65f}};
             im.GraphInstance.Overrides["RimFlakeColor"] = MaterialValue{MaterialValueType::Float3, {0.22f, 0.78f, 1.0f}};
             im.GraphInstance.Overrides["CoatStrength"] = MaterialValue{MaterialValueType::Float, {0.55f}};
         }
 
-        addSphere("MAT_RefractiveGlass", {2.6f, -1.05f, 0.55f}, 0xA16E050100000005ULL, "materials/M_RefractiveGlass.axleasset");
+        addSphere("MAT_RefractiveGlass", {2.6f, -1.05f, 0.55f}, 0xA16E050100000005ULL, "materials/M_RefractiveGlass.kiteasset");
 
-        CHECK(SceneSerializer(scene.get()).Serialize(assetsRoot / "scenes/MAT_Reference.axlescene"));
+        CHECK(SceneSerializer(scene.get()).Serialize(assetsRoot / "scenes/MAT_Reference.kitescene"));
         return true;
     }
 
@@ -711,15 +711,15 @@ namespace {
         AssetManager::Init(assetsRoot);
 
         static const std::vector<FixtureSpec> specs = {
-            {"CoatedPaint", "materials/M_CoatedPaint.axleasset", 0xA16E050100000001ULL,
+            {"CoatedPaint", "materials/M_CoatedPaint.kiteasset", 0xA16E050100000001ULL,
              {"VSMain", "PSMain", "PSNormalMain", "PSReflectionMain", "PSSSSMain", "PSReflectionSSSMain"}},
-            {"BrushedMetal", "materials/M_BrushedMetal.axleasset", 0xA16E050100000002ULL,
+            {"BrushedMetal", "materials/M_BrushedMetal.kiteasset", 0xA16E050100000002ULL,
              {"VSMain", "PSMain", "PSNormalMain", "PSReflectionMain", "PSSSSMain", "PSReflectionSSSMain"}},
-            {"SheenCloth", "materials/M_SheenCloth.axleasset", 0xA16E050100000003ULL,
+            {"SheenCloth", "materials/M_SheenCloth.kiteasset", 0xA16E050100000003ULL,
              {"VSMain", "PSMain", "PSNormalMain", "PSReflectionMain", "PSSSSMain", "PSReflectionSSSMain"}},
-            {"SubsurfaceWax", "materials/M_SubsurfaceWax.axleasset", 0xA16E050100000004ULL,
+            {"SubsurfaceWax", "materials/M_SubsurfaceWax.kiteasset", 0xA16E050100000004ULL,
              {"VSMain", "PSMain", "PSNormalMain", "PSReflectionMain", "PSSSSMain", "PSReflectionSSSMain"}},
-            {"RefractiveGlass", "materials/M_RefractiveGlass.axleasset", 0xA16E050100000005ULL,
+            {"RefractiveGlass", "materials/M_RefractiveGlass.kiteasset", 0xA16E050100000005ULL,
              {"VSMain", "PSMain", "PSNormalMain", "PSReflectionMain", "PSSSSMain", "PSReflectionSSSMain"}}
         };
 
@@ -806,7 +806,7 @@ namespace {
             mf << manifestJson.str();
         }
 
-        // 2) Load MAT_Reference.axlescene (loose), render and verify instance override differentiation + refraction
+        // 2) Load MAT_Reference.kitescene (loose), render and verify instance override differentiation + refraction
         const uint32_t W = 320, H = 180;
         PerspectiveCamera cam(45.0f, static_cast<float>(W) / static_cast<float>(H), 0.1f, 100.0f);
         cam.SetPosition({0.0f, 0.0f, 6.2f});
@@ -821,7 +821,7 @@ namespace {
 
         auto loadSceneFromCurrentFS = [&](Scene& outScene) {
             SceneSerializer ser(&outScene);
-            if (!ser.Deserialize("scenes/MAT_Reference.axlescene")) return false;
+            if (!ser.Deserialize("scenes/MAT_Reference.kitescene")) return false;
             for (auto e : outScene.GetRegistry().view<MeshInstance3D>()) {
                 auto& mi = outScene.GetRegistry().get<MeshInstance3D>(e);
                 if (mi.AssetPath == "builtin://sphere") mi.RHIMeshAsset = RHIMeshRegistry::Get().GetSphere();
@@ -886,14 +886,14 @@ namespace {
         CHECK(paintSample[0] > paintSample[2] + 20.0);    // red > blue on crimson car paint
         CHECK(overrideSample[2] > overrideSample[0] + 20.0); // blue > red on overridden instance
 
-        // 3) Cook package with AssetCooker, verify dependency closure inside Data.axlepak & cooked parity
+        // 3) Cook package with AssetCooker, verify dependency closure inside Data.kitepak & cooked parity
         const auto cookDir = workspace / ("cook_" + BackendName(backend));
         std::filesystem::remove_all(cookDir);
         CookSettings cookSettings;
-        cookSettings.ProjectPath = workProjDir / "MaterialGraphStudio.axleproj";
+        cookSettings.ProjectPath = workProjDir / "MaterialGraphStudio.kiteproj";
         cookSettings.AssetDirectory = assetsRoot;
         cookSettings.OutputDirectory = cookDir;
-        cookSettings.PackageName = "Data.axlepak";
+        cookSettings.PackageName = "Data.kitepak";
         cookSettings.CopyExecutables = false;
         cookSettings.IncludeShaders = true;
         cookSettings.BakeMeshesToBinary = true;
@@ -903,14 +903,14 @@ namespace {
         {
             Package pkg;
             CHECK(pkg.Open(cookRes.PackagePath));
-            CHECK(pkg.HasEntry("scenes/MAT_Reference.axlescene"));
+            CHECK(pkg.HasEntry("scenes/MAT_Reference.kitescene"));
             for (const auto& depPath : fullDependencyClosure) {
                 CHECK(pkg.HasEntry(depPath));
             }
             pkg.Close();
         }
 
-        // Render mounted Data.axlepak with empty loose asset directory
+        // Render mounted Data.kitepak with empty loose asset directory
         const auto emptyLoose = workspace / ("empty_loose_" + BackendName(backend));
         std::filesystem::create_directories(emptyLoose);
         FileSystem::SetAssetDirectory(emptyLoose);
@@ -952,7 +952,7 @@ namespace {
             return writer.Finish();
         };
 
-        const auto negMissingTexPak = workspace / ("neg_missing_tex_" + BackendName(backend) + ".axlepak");
+        const auto negMissingTexPak = workspace / ("neg_missing_tex_" + BackendName(backend) + ".kitepak");
         CHECK(writeFilteredPackage(negMissingTexPak, "textures/coat_mask.tga"));
         CHECK(FileSystem::MountPackage(negMissingTexPak));
         {
@@ -973,9 +973,9 @@ namespace {
             CHECK(sawMissingTex);
         }
 
-        //    (b) Missing referenced graph asset (materials/M_SheenCloth.axleasset omitted)
-        const auto negMissingGraphPak = workspace / ("neg_missing_graph_" + BackendName(backend) + ".axlepak");
-        CHECK(writeFilteredPackage(negMissingGraphPak, "materials/M_SheenCloth.axleasset"));
+        //    (b) Missing referenced graph asset (materials/M_SheenCloth.kiteasset omitted)
+        const auto negMissingGraphPak = workspace / ("neg_missing_graph_" + BackendName(backend) + ".kitepak");
+        CHECK(writeFilteredPackage(negMissingGraphPak, "materials/M_SheenCloth.kiteasset"));
         CHECK(FileSystem::MountPackage(negMissingGraphPak));
         {
             struct UnmountGuard { ~UnmountGuard() { FileSystem::UnmountPackage(); } } unmount;
@@ -988,7 +988,7 @@ namespace {
             CHECK(negRes.Success && negRes.UsedFallback);
             bool sawMissingGraph = false;
             for (const auto& f : negRes.Fallbacks) {
-                if (f.find("M_SheenCloth.axleasset") != std::string::npos || f.find("does not exist") != std::string::npos) {
+                if (f.find("M_SheenCloth.kiteasset") != std::string::npos || f.find("does not exist") != std::string::npos) {
                     sawMissingGraph = true;
                 }
             }
@@ -1009,10 +1009,10 @@ namespace {
 
 int main(int argc, char** argv) {
     const auto launchCwd = std::filesystem::current_path();
-    Axle::Tests::InitializeWorkspace();
-    Axle::Log::Init();
-    Axle::JobSystem::Init(4);
-    struct StopJobs { ~StopJobs() { Axle::JobSystem::Shutdown(); } } stopJobs;
+    Kite::Tests::InitializeWorkspace();
+    Kite::Log::Init();
+    Kite::JobSystem::Init(4);
+    struct StopJobs { ~StopJobs() { Kite::JobSystem::Shutdown(); } } stopJobs;
 
     auto resolveCliPath = [&](const char* raw) {
         std::filesystem::path p = std::filesystem::u8path(raw);
@@ -1022,7 +1022,7 @@ int main(int argc, char** argv) {
     if (argc >= 2 && std::string_view(argv[1]) == "--write-fixtures") {
         const std::filesystem::path targetDir = (argc >= 3)
             ? resolveCliPath(argv[2])
-            : std::filesystem::path(AXLE_MATERIAL_GRAPH_FIXTURES_DIR);
+            : std::filesystem::path(KITE_MATERIAL_GRAPH_FIXTURES_DIR);
         const bool ok = AuthorStudioFixtures(targetDir);
         std::cout << (ok ? "PASS wrote MaterialGraphStudio fixtures to " : "FAIL writing fixtures to ")
                   << targetDir.string() << "\n";
@@ -1030,7 +1030,7 @@ int main(int argc, char** argv) {
     }
 
     if (argc < 2) {
-        std::cerr << "Usage: AxleMaterialGraphAcceptanceTests <dx12|vulkan|--write-fixtures> [fixtures_dir] [workspace_dir]\n";
+        std::cerr << "Usage: KiteMaterialGraphAcceptanceTests <dx12|vulkan|--write-fixtures> [fixtures_dir] [workspace_dir]\n";
         return 2;
     }
     const std::string mode = argv[1];
@@ -1043,10 +1043,10 @@ int main(int argc, char** argv) {
 
     const std::filesystem::path fixturesDir = (argc >= 3)
         ? resolveCliPath(argv[2])
-        : std::filesystem::path(AXLE_MATERIAL_GRAPH_FIXTURES_DIR);
+        : std::filesystem::path(KITE_MATERIAL_GRAPH_FIXTURES_DIR);
     const std::filesystem::path workspace = (argc >= 4)
         ? resolveCliPath(argv[3])
-        : (std::filesystem::path(AXLE_TEST_WORKSPACE_DIR) / "MaterialGraphAcceptance" /
+        : (std::filesystem::path(KITE_TEST_WORKSPACE_DIR) / "MaterialGraphAcceptance" /
            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::filesystem::create_directories(workspace);
 

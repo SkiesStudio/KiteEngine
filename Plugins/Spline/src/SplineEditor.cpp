@@ -1,7 +1,7 @@
-#include <AxleSpline/SplineEditor.hpp>
-#include <AxleSpline/TrackGenerator.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/Log.hpp>
+#include <KiteSpline/SplineEditor.hpp>
+#include <KiteSpline/TrackGenerator.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/Log.hpp>
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -11,7 +11,7 @@
 #include <algorithm>
 #include <cstdio>
 
-namespace Axle::Spline {
+namespace Kite::Spline {
 
     int SplineEditor::s_SelectedNodeIndex = 0;
 

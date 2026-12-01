@@ -1,6 +1,6 @@
 #include "TestCommon.hpp"
-#include <Axle/LightingComponents.hpp>
-#include <Axle/CameraComponents.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/CameraComponents.hpp>
 
 // =============================================================================
 // TEST STEP 5: Phase 14 / Scene Graph & World Position Stays (Reparent/Unparent)
@@ -10,7 +10,7 @@ bool RunTest_Step5_RelationshipAndTransform() {
     std::cout << " [STEP 5 TEST] SCENE GRAPH, WORLD POS STAYS & CYCLE CHK " << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    auto scene = std::make_shared<Axle::Scene>();
+    auto scene = std::make_shared<Kite::Scene>();
 
     // -----------------------------------------------------------------
     // [5.1] Default Components Integrity
@@ -18,19 +18,19 @@ bool RunTest_Step5_RelationshipAndTransform() {
     std::cout << "[5.1] Verifying Default Components on CreateEntity..." << std::endl;
     auto entity = scene->CreateEntity("DefaultEntity");
 
-    if (!entity.HasComponent<Axle::IDComponent>() || entity.GetUUID() == 0) {
+    if (!entity.HasComponent<Kite::IDComponent>() || entity.GetUUID() == 0) {
         std::cerr << "FAIL: Entity missing valid IDComponent / UUID!" << std::endl;
         return false;
     }
-    if (!entity.HasComponent<Axle::TagComponent>() || entity.GetName() != "DefaultEntity") {
+    if (!entity.HasComponent<Kite::TagComponent>() || entity.GetName() != "DefaultEntity") {
         std::cerr << "FAIL: Entity missing TagComponent or tag mismatch!" << std::endl;
         return false;
     }
-    if (!entity.HasComponent<Axle::TransformComponent>()) {
+    if (!entity.HasComponent<Kite::TransformComponent>()) {
         std::cerr << "FAIL: Entity missing TransformComponent!" << std::endl;
         return false;
     }
-    if (!entity.HasComponent<Axle::HierarchyComponent>() || !entity.HasComponent<Axle::RelationshipComponent>()) {
+    if (!entity.HasComponent<Kite::HierarchyComponent>() || !entity.HasComponent<Kite::RelationshipComponent>()) {
         std::cerr << "FAIL: Entity missing HierarchyComponent or RelationshipComponent alias!" << std::endl;
         return false;
     }
@@ -42,12 +42,12 @@ bool RunTest_Step5_RelationshipAndTransform() {
     // -----------------------------------------------------------------
     std::cout << "[5.2] Verifying World Position Stays on Reparenting..." << std::endl;
     auto parent = scene->CreateEntity("Parent");
-    auto& ptc = parent.GetComponent<Axle::TransformComponent>();
+    auto& ptc = parent.GetComponent<Kite::TransformComponent>();
     ptc.Translation = glm::vec3(10.0f, 20.0f, 30.0f);
     ptc.Rotation = glm::angleAxis(glm::radians(45.0f), glm::vec3(0.0f, 1.0f, 0.0f));
 
     auto child = scene->CreateEntity("Child");
-    auto& ctc = child.GetComponent<Axle::TransformComponent>();
+    auto& ctc = child.GetComponent<Kite::TransformComponent>();
     ctc.Translation = glm::vec3(15.0f, 20.0f, 30.0f);
     scene->UpdateWorldTransforms();
 
@@ -89,11 +89,11 @@ bool RunTest_Step5_RelationshipAndTransform() {
     // Test Acceptance Criteria from Gemini.md: When rotating parent, child orbits parent precisely
     auto orbitParent = scene->CreateEntity("OrbitParent");
     auto orbitChild = scene->CreateEntity("OrbitChild");
-    orbitChild.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(0.0f, 0.0f, 10.0f);
+    orbitChild.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(0.0f, 0.0f, 10.0f);
     orbitChild.SetParent(orbitParent);
 
     // Rotate parent 90 degrees around Y axis
-    orbitParent.GetComponent<Axle::TransformComponent>().Rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+    orbitParent.GetComponent<Kite::TransformComponent>().Rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
     scene->UpdateWorldTransforms();
     glm::vec3 orbitWorld = glm::vec3(orbitChild.GetWorldTransform()[3]);
     std::cout << "  -> Parent rotated 90 deg around Y -> Child World Pos: (" << orbitWorld.x << ", " << orbitWorld.y << ", " << orbitWorld.z << ") (Expected: 10, 0, 0)" << std::endl;
@@ -164,7 +164,7 @@ bool RunTest_Step5_RelationshipAndTransform() {
     // -----------------------------------------------------------------
     std::cout << "[5.6] Verifying Child Physics Body Coordinate Sync..." << std::endl;
     auto physParent = scene->CreateEntity("PhysParent");
-    physParent.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(100.0f, 0.0f, 0.0f);
+    physParent.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(100.0f, 0.0f, 0.0f);
 
     auto physChild = scene->CreateEntity("PhysChild");
     physChild.SetParent(physParent);
@@ -174,7 +174,7 @@ bool RunTest_Step5_RelationshipAndTransform() {
     glm::mat4 invParent = glm::inverse(parentWorld);
     glm::vec3 simulatedJoltWorldPos(115.0f, 0.0f, 0.0f);
     glm::vec3 derivedLocalPos = glm::vec3(invParent * glm::vec4(simulatedJoltWorldPos, 1.0f));
-    physChild.GetComponent<Axle::TransformComponent>().Translation = derivedLocalPos;
+    physChild.GetComponent<Kite::TransformComponent>().Translation = derivedLocalPos;
     scene->UpdateWorldTransforms();
 
     glm::vec3 resolvedWorldPos = glm::vec3(physChild.GetWorldTransform()[3]);
@@ -199,33 +199,33 @@ bool RunTest_Step6_Phase15_ArchetypePresets() {
     std::cout << " [STEP 6 TEST] PHASE 15.1: STANDARD ARCHETYPE PRESETS   " << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    auto scene = std::make_shared<Axle::Scene>();
+    auto scene = std::make_shared<Kite::Scene>();
 
     // -----------------------------------------------------------------
     // [6.1] PointLightComponent and CameraComponent attachment
     // -----------------------------------------------------------------
     std::cout << "[6.1] Verifying PointLight and Camera component attachment..." << std::endl;
     auto pointLight = scene->CreateEntity("Point Light");
-    pointLight.AddComponent<Axle::PointLightComponent>(glm::vec3(1.0f, 0.5f, 0.2f), 2.5f, 15.0f);
+    pointLight.AddComponent<Kite::PointLightComponent>(glm::vec3(1.0f, 0.5f, 0.2f), 2.5f, 15.0f);
 
     auto camera = scene->CreateEntity("Perspective Camera");
-    camera.AddComponent<Axle::CameraComponent>(60.0f, 0.1f, 2000.0f, true);
+    camera.AddComponent<Kite::CameraComponent>(60.0f, 0.1f, 2000.0f, true);
 
-    if (!pointLight.HasComponent<Axle::PointLightComponent>()) {
+    if (!pointLight.HasComponent<Kite::PointLightComponent>()) {
         std::cerr << "FAIL: PointLightComponent missing!" << std::endl;
         return false;
     }
-    const auto& plc = pointLight.GetComponent<Axle::PointLightComponent>();
+    const auto& plc = pointLight.GetComponent<Kite::PointLightComponent>();
     if (plc.Intensity != 2.5f || plc.Radius != 15.0f) {
         std::cerr << "FAIL: PointLightComponent field values mismatch!" << std::endl;
         return false;
     }
 
-    if (!camera.HasComponent<Axle::CameraComponent>()) {
+    if (!camera.HasComponent<Kite::CameraComponent>()) {
         std::cerr << "FAIL: CameraComponent missing!" << std::endl;
         return false;
     }
-    const auto& cam = camera.GetComponent<Axle::CameraComponent>();
+    const auto& cam = camera.GetComponent<Kite::CameraComponent>();
     if (cam.FOV != 60.0f || !cam.Primary) {
         std::cerr << "FAIL: CameraComponent field values mismatch!" << std::endl;
         return false;
@@ -240,7 +240,7 @@ bool RunTest_Step6_Phase15_ArchetypePresets() {
 
     // Test PerspectiveCamera::SetWorldTransform when camera is rotated 180 degrees (behind vehicle)
     {
-        Axle::PerspectiveCamera testCam(45.0f, 16.0f / 9.0f, 0.1f, 1000.0f);
+        Kite::PerspectiveCamera testCam(45.0f, 16.0f / 9.0f, 0.1f, 1000.0f);
         // Camera at (0, 5, -8) looking towards target at (0, 2, 0) -> Yaw = 180 deg, Pitch = -20 deg
         glm::vec3 camPos(0.0f, 5.0f, -8.0f);
         glm::quat camRot = glm::quat(glm::vec3(glm::radians(-20.0f), glm::radians(180.0f), 0.0f));
@@ -285,9 +285,9 @@ bool RunTest_Step6_Phase15_ArchetypePresets() {
     // [6.3] 3D Primitive Creation & Transform Propagation
     // -----------------------------------------------------------------
     std::cout << "[6.3] Verifying 3D Primitives and Transform Propagation..." << std::endl;
-    Axle::SceneHierarchyPanel panel(scene.get(), nullptr);
+    Kite::SceneHierarchyPanel panel(scene.get(), nullptr);
     auto cubeEntity = panel.CreatePrimitive(0, glm::vec3(0.0f, 2.0f, 0.0f));
-    if (!cubeEntity || !cubeEntity.HasComponent<Axle::TransformComponent>()) {
+    if (!cubeEntity || !cubeEntity.HasComponent<Kite::TransformComponent>()) {
         std::cerr << "FAIL: CreatePrimitive(0) failed to create valid entity with transform!" << std::endl;
         return false;
     }
@@ -296,7 +296,7 @@ bool RunTest_Step6_Phase15_ArchetypePresets() {
     cubeEntity.SetParent(rootEntity);
     glm::vec3 initialCubeWorld = glm::vec3(cubeEntity.GetWorldTransform()[3]);
 
-    rootEntity.GetComponent<Axle::TransformComponent>().Translation += glm::vec3(5.0f, 3.0f, -2.0f);
+    rootEntity.GetComponent<Kite::TransformComponent>().Translation += glm::vec3(5.0f, 3.0f, -2.0f);
     scene->UpdateWorldTransforms();
     glm::vec3 movedCubeWorld = glm::vec3(cubeEntity.GetWorldTransform()[3]);
 
@@ -319,7 +319,7 @@ bool RunTest_Step7_Phase15_HierarchicalTreeView() {
     std::cout << " [STEP 7 TEST] PHASE 15.2: HIERARCHICAL TREE VIEW       " << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    auto scene = std::make_shared<Axle::Scene>();
+    auto scene = std::make_shared<Kite::Scene>();
 
     // -----------------------------------------------------------------
     // [7.1] Root vs Child Isolation
@@ -338,11 +338,11 @@ bool RunTest_Step7_Phase15_HierarchicalTreeView() {
 
     // Simulate Top-Level Hierarchy iteration logic
     int rootCount = 0;
-    auto view = scene->GetRegistry().view<Axle::TagComponent>();
+    auto view = scene->GetRegistry().view<Kite::TagComponent>();
     for (auto entityID : view) {
-        Axle::Entity entity{ entityID, scene.get() };
-        if (entity.HasComponent<Axle::HierarchyComponent>()) {
-            auto& hc = entity.GetComponent<Axle::HierarchyComponent>();
+        Kite::Entity entity{ entityID, scene.get() };
+        if (entity.HasComponent<Kite::HierarchyComponent>()) {
+            auto& hc = entity.GetComponent<Kite::HierarchyComponent>();
             if (hc.Parent != entt::null && scene->GetRegistry().valid(hc.Parent)) {
                 continue; // Child node, skip top-level
             }
@@ -393,9 +393,9 @@ bool RunTest_Step7_Phase15_HierarchicalTreeView() {
     // Recalculate root count
     rootCount = 0;
     for (auto entityID : view) {
-        Axle::Entity entity{ entityID, scene.get() };
-        if (entity.HasComponent<Axle::HierarchyComponent>()) {
-            auto& hc = entity.GetComponent<Axle::HierarchyComponent>();
+        Kite::Entity entity{ entityID, scene.get() };
+        if (entity.HasComponent<Kite::HierarchyComponent>()) {
+            auto& hc = entity.GetComponent<Kite::HierarchyComponent>();
             if (hc.Parent != entt::null && scene->GetRegistry().valid(hc.Parent)) {
                 continue;
             }

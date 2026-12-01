@@ -1,8 +1,8 @@
-#include <Axle/BlockText.hpp>
+#include <Kite/BlockText.hpp>
 #include <cctype>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
     std::string BlockText::StripComments(std::string_view source) {
         // Preserve offsets and token boundaries for diagnostics and scalar readers.
         std::string result(source);

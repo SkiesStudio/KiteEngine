@@ -1,32 +1,32 @@
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/ClusterDAGData.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/GeometryCooker.hpp>
-#include <Axle/GeometryVisibilityPolicy.hpp>
-#include <Axle/GPUClusterDAGSelector.hpp>
-#include <Axle/GPUInstanceData.hpp>
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RenderGraph.hpp>
-#include <Axle/RenderWorld.hpp>
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/StaticClusterDAG.hpp>
-#include <Axle/UnifiedGeometryArena.hpp>
-#include <Axle/VisibilityBufferData.hpp>
-#include <Axle/VisibilityBufferPass.hpp>
-#include <Axle/RHI/RHIBindless.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHILight.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHITransform.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/ClusterDAGData.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/GeometryCooker.hpp>
+#include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/GPUClusterDAGSelector.hpp>
+#include <Kite/GPUInstanceData.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RenderGraph.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/StaticClusterDAG.hpp>
+#include <Kite/UnifiedGeometryArena.hpp>
+#include <Kite/VisibilityBufferData.hpp>
+#include <Kite/VisibilityBufferPass.hpp>
+#include <Kite/RHI/RHIBindless.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHILight.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHITransform.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -49,8 +49,8 @@
     } while (0)
 
 namespace {
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
 
     float HalfToFloat(uint16_t h) {
         const uint32_t sign = static_cast<uint32_t>(h & 0x8000u) << 16u;
@@ -194,13 +194,13 @@ namespace {
         return out;
     }
 
-    AxleMeshSource CreateSubdividedGridSource(const std::string& name,
+    KiteMeshSource CreateSubdividedGridSource(const std::string& name,
                                               uint32_t segX,
                                               uint32_t segZ,
                                               float width,
                                               float depth,
                                               float waveHeight) {
-        AxleMeshSource src{};
+        KiteMeshSource src{};
         src.Name = name;
         const uint32_t cols = segX + 1u;
         const uint32_t rows = segZ + 1u;
@@ -278,7 +278,7 @@ namespace {
         return inst;
     }
 
-    std::shared_ptr<RHIMesh> BuildRHIMeshFromSource(const AxleMeshSource& src,
+    std::shared_ptr<RHIMesh> BuildRHIMeshFromSource(const KiteMeshSource& src,
                                                     const StaticMeshLODChain& lodChain,
                                                     const std::string& name) {
         std::vector<RHIRawMeshLODInput> rawLevels;
@@ -357,9 +357,9 @@ namespace {
         {
             auto& compiler = RHIShaderCompiler::Get();
             MESH_CHECK(compiler.Init(), "RHIShaderCompiler::Init failed");
-            FileSystem::SetAssetDirectory(std::filesystem::path(AXLE_TEST_WORKSPACE_DIR));
+            FileSystem::SetAssetDirectory(std::filesystem::path(KITE_TEST_WORKSPACE_DIR));
 
-            const std::filesystem::path shaderPath = std::filesystem::path(AXLE_SHADER_DIR) / "VisBufferMeshShader.hlsl";
+            const std::filesystem::path shaderPath = std::filesystem::path(KITE_SHADER_DIR) / "VisBufferMeshShader.hlsl";
             const std::string src = FileSystem::ReadTextFile(shaderPath);
             MESH_CHECK(!src.empty(), "Failed reading VisBufferMeshShader.hlsl from " + shaderPath.string());
 
@@ -592,7 +592,7 @@ uint PSMain(MOut i) : SV_Target0 { return i.Tag; }
         // Test 2 (C23-10.2): Cluster DAG Cut Parity (Indexed Indirect vs Task/Mesh Indirect)
         // =====================================================================
         {
-            const AxleMeshSource gridSrc = CreateSubdividedGridSource("MeshDAGGrid", 28u, 28u, 10.0f, 10.0f, 0.35f);
+            const KiteMeshSource gridSrc = CreateSubdividedGridSource("MeshDAGGrid", 28u, 28u, 10.0f, 10.0f, 0.35f);
             GeometryCookRequest cookReq{};
             cookReq.ClusterDAGProfile.BaseMeshletProfile.MaxVertices = 64u;
             cookReq.ClusterDAGProfile.BaseMeshletProfile.MaxTriangles = 126u;

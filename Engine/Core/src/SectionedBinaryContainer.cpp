@@ -1,4 +1,4 @@
-#include <Axle/SectionedBinaryContainer.hpp>
+#include <Kite/SectionedBinaryContainer.hpp>
 
 #include <algorithm>
 #include <cstring>
@@ -6,7 +6,7 @@
 #include <system_error>
 #include <utility>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 
@@ -18,13 +18,13 @@ namespace Axle {
             return std::string(fourCC, 4);
         }
 
-        uint32_t ComputeHeaderAndTableCRC(const AXDCHeader& hdr, const std::vector<AXDCSectionEntry>& entries) {
-            AXDCHeader zeroed = hdr;
+        uint32_t ComputeHeaderAndTableCRC(const KTDCHeader& hdr, const std::vector<KTDCSectionEntry>& entries) {
+            KTDCHeader zeroed = hdr;
             zeroed.HeaderCRC32 = 0;
             zeroed.Reserved1 = 0;
-            uint32_t crc = ComputeCRC32(&zeroed, sizeof(AXDCHeader), 0);
+            uint32_t crc = ComputeCRC32(&zeroed, sizeof(KTDCHeader), 0);
             if (!entries.empty()) {
-                crc = ComputeCRC32(entries.data(), entries.size() * sizeof(AXDCSectionEntry), crc);
+                crc = ComputeCRC32(entries.data(), entries.size() * sizeof(KTDCSectionEntry), crc);
             }
             return crc;
         }
@@ -41,29 +41,29 @@ namespace Axle {
         if (outError) outError->clear();
 
         if (!domainFourCC) {
-            if (outError) *outError = "AXDC domain FourCC is null";
+            if (outError) *outError = "KTDC domain FourCC is null";
             return false;
         }
 
         for (size_t i = 0; i < sections.size(); ++i) {
             for (size_t j = i + 1; j < sections.size(); ++j) {
                 if (std::memcmp(sections[i].FourCC, sections[j].FourCC, 4) == 0) {
-                    if (outError) *outError = "Duplicate AXDC section FourCC '" + FourCCString(sections[i].FourCC) + "'";
+                    if (outError) *outError = "Duplicate KTDC section FourCC '" + FourCCString(sections[i].FourCC) + "'";
                     return false;
                 }
             }
         }
 
-        AXDCHeader header{};
+        KTDCHeader header{};
         header.ContainerVersion = 1;
         std::memcpy(header.DomainFourCC, domainFourCC, 4);
         header.Flags = flags;
         header.SectionCount = static_cast<uint32_t>(sections.size());
         header.Reserved0 = 0;
-        header.PayloadOffset64 = sizeof(AXDCHeader) + static_cast<uint64_t>(sections.size()) * sizeof(AXDCSectionEntry);
+        header.PayloadOffset64 = sizeof(KTDCHeader) + static_cast<uint64_t>(sections.size()) * sizeof(KTDCSectionEntry);
         std::memcpy(header.ProductKey, productKey.Bytes.data(), 32);
 
-        std::vector<AXDCSectionEntry> entries(sections.size());
+        std::vector<KTDCSectionEntry> entries(sections.size());
         uint64_t cursor = Align8(header.PayloadOffset64);
         for (size_t i = 0; i < sections.size(); ++i) {
             const auto& src = sections[i];
@@ -84,9 +84,9 @@ namespace Axle {
         header.HeaderCRC32 = ComputeHeaderAndTableCRC(header, entries);
 
         outBytes.resize(static_cast<size_t>(header.TotalSize64), 0);
-        std::memcpy(outBytes.data(), &header, sizeof(AXDCHeader));
+        std::memcpy(outBytes.data(), &header, sizeof(KTDCHeader));
         if (!entries.empty()) {
-            std::memcpy(outBytes.data() + sizeof(AXDCHeader), entries.data(), entries.size() * sizeof(AXDCSectionEntry));
+            std::memcpy(outBytes.data() + sizeof(KTDCHeader), entries.data(), entries.size() * sizeof(KTDCSectionEntry));
         }
         for (size_t i = 0; i < sections.size(); ++i) {
             if (!sections[i].Data.empty()) {
@@ -112,13 +112,13 @@ namespace Axle {
         }
         std::ofstream out(path, std::ios::binary | std::ios::trunc);
         if (!out.is_open()) {
-            if (outError) *outError = "Failed to open AXDC output file";
+            if (outError) *outError = "Failed to open KTDC output file";
             return false;
         }
         out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
         out.flush();
         if (!out.good()) {
-            if (outError) *outError = "Failed writing AXDC output file";
+            if (outError) *outError = "Failed writing KTDC output file";
             return false;
         }
         return true;
@@ -133,53 +133,53 @@ namespace Axle {
         m_Buffer = {};
         if (outError) outError->clear();
 
-        if (bytes.size() < sizeof(AXDCHeader)) {
-            if (outError) *outError = "Buffer smaller than 80-byte AXDCHeader";
+        if (bytes.size() < sizeof(KTDCHeader)) {
+            if (outError) *outError = "Buffer smaller than 80-byte KTDCHeader";
             return false;
         }
 
-        AXDCHeader hdr{};
-        std::memcpy(&hdr, bytes.data(), sizeof(AXDCHeader));
-        if (std::memcmp(hdr.Magic, "AXDC", 4) != 0) {
-            if (outError) *outError = "Invalid AXDC magic";
+        KTDCHeader hdr{};
+        std::memcpy(&hdr, bytes.data(), sizeof(KTDCHeader));
+        if (std::memcmp(hdr.Magic, "KTDC", 4) != 0) {
+            if (outError) *outError = "Invalid KTDC magic";
             return false;
         }
         if (hdr.ContainerVersion != 1) {
-            if (outError) *outError = "Unsupported AXDC container version " + std::to_string(hdr.ContainerVersion);
+            if (outError) *outError = "Unsupported KTDC container version " + std::to_string(hdr.ContainerVersion);
             return false;
         }
         if (expectedDomainFourCC && std::memcmp(hdr.DomainFourCC, expectedDomainFourCC, 4) != 0) {
             if (outError) {
-                *outError = "Unexpected AXDC domain '" + FourCCString(hdr.DomainFourCC) +
+                *outError = "Unexpected KTDC domain '" + FourCCString(hdr.DomainFourCC) +
                             "' (expected '" + FourCCString(expectedDomainFourCC) + "')";
             }
             return false;
         }
         if (hdr.TotalSize64 != static_cast<uint64_t>(bytes.size())) {
-            if (outError) *outError = "AXDC TotalSize64 mismatch against buffer size";
+            if (outError) *outError = "KTDC TotalSize64 mismatch against buffer size";
             return false;
         }
 
-        const uint64_t maxSectionsFit = (static_cast<uint64_t>(bytes.size()) - sizeof(AXDCHeader)) / sizeof(AXDCSectionEntry);
+        const uint64_t maxSectionsFit = (static_cast<uint64_t>(bytes.size()) - sizeof(KTDCHeader)) / sizeof(KTDCSectionEntry);
         if (static_cast<uint64_t>(hdr.SectionCount) > maxSectionsFit) {
-            if (outError) *outError = "AXDC SectionCount exceeds container bounds";
+            if (outError) *outError = "KTDC SectionCount exceeds container bounds";
             return false;
         }
 
-        const uint64_t expectedPayloadOffset = sizeof(AXDCHeader) + static_cast<uint64_t>(hdr.SectionCount) * sizeof(AXDCSectionEntry);
+        const uint64_t expectedPayloadOffset = sizeof(KTDCHeader) + static_cast<uint64_t>(hdr.SectionCount) * sizeof(KTDCSectionEntry);
         if (hdr.PayloadOffset64 != expectedPayloadOffset) {
-            if (outError) *outError = "AXDC PayloadOffset64 mismatch";
+            if (outError) *outError = "KTDC PayloadOffset64 mismatch";
             return false;
         }
 
-        std::vector<AXDCSectionEntry> entries(hdr.SectionCount);
+        std::vector<KTDCSectionEntry> entries(hdr.SectionCount);
         if (hdr.SectionCount > 0) {
-            std::memcpy(entries.data(), bytes.data() + sizeof(AXDCHeader), hdr.SectionCount * sizeof(AXDCSectionEntry));
+            std::memcpy(entries.data(), bytes.data() + sizeof(KTDCHeader), hdr.SectionCount * sizeof(KTDCSectionEntry));
         }
 
         const uint32_t computedHdrCRC = ComputeHeaderAndTableCRC(hdr, entries);
         if (computedHdrCRC != hdr.HeaderCRC32) {
-            if (outError) *outError = "AXDC HeaderCRC32 mismatch";
+            if (outError) *outError = "KTDC HeaderCRC32 mismatch";
             return false;
         }
 
@@ -190,12 +190,12 @@ namespace Axle {
             const auto& e = entries[i];
             if (e.Offset64 < expectedPayloadOffset || e.Offset64 > hdr.TotalSize64 ||
                 e.Size64 > hdr.TotalSize64 - e.Offset64) {
-                if (outError) *outError = "AXDC section '" + FourCCString(e.SectionFourCC) + "' out of bounds";
+                if (outError) *outError = "KTDC section '" + FourCCString(e.SectionFourCC) + "' out of bounds";
                 return false;
             }
             for (size_t j = i + 1; j < entries.size(); ++j) {
                 if (std::memcmp(e.SectionFourCC, entries[j].SectionFourCC, 4) == 0) {
-                    if (outError) *outError = "Duplicate AXDC section '" + FourCCString(e.SectionFourCC) + "'";
+                    if (outError) *outError = "Duplicate KTDC section '" + FourCCString(e.SectionFourCC) + "'";
                     return false;
                 }
             }
@@ -204,7 +204,7 @@ namespace Axle {
         std::sort(ranges.begin(), ranges.end());
         for (size_t i = 1; i < ranges.size(); ++i) {
             if (ranges[i].first < ranges[i - 1].second) {
-                if (outError) *outError = "Overlapping AXDC section ranges";
+                if (outError) *outError = "Overlapping KTDC section ranges";
                 return false;
             }
         }
@@ -218,17 +218,17 @@ namespace Axle {
 
     bool SectionedBinaryReader::ValidateMandatorySections(std::string* outError) const {
         if (!m_Parsed) {
-            if (outError) *outError = "AXDC container not parsed";
+            if (outError) *outError = "KTDC container not parsed";
             return false;
         }
         for (const auto& sec : m_Sections) {
-            if ((sec.SectionFlags & AXDC_SECTION_MANDATORY) == 0) continue;
+            if ((sec.SectionFlags & KTDC_SECTION_MANDATORY) == 0) continue;
             const uint32_t calc = sec.Size64 == 0
                 ? 0u
                 : ComputeCRC32(m_Buffer.data() + sec.Offset64, static_cast<size_t>(sec.Size64));
             if (calc != sec.SectionCRC32) {
                 if (outError) {
-                    *outError = "Mandatory AXDC section '" + FourCCString(sec.SectionFourCC) + "' CRC32 mismatch";
+                    *outError = "Mandatory KTDC section '" + FourCCString(sec.SectionFourCC) + "' CRC32 mismatch";
                 }
                 return false;
             }
@@ -238,7 +238,7 @@ namespace Axle {
 
     bool SectionedBinaryReader::ValidateAllSections(std::string* outError) const {
         if (!m_Parsed) {
-            if (outError) *outError = "AXDC container not parsed";
+            if (outError) *outError = "KTDC container not parsed";
             return false;
         }
         for (const auto& sec : m_Sections) {
@@ -247,7 +247,7 @@ namespace Axle {
                 : ComputeCRC32(m_Buffer.data() + sec.Offset64, static_cast<size_t>(sec.Size64));
             if (calc != sec.SectionCRC32) {
                 if (outError) {
-                    *outError = "AXDC section '" + FourCCString(sec.SectionFourCC) + "' CRC32 mismatch";
+                    *outError = "KTDC section '" + FourCCString(sec.SectionFourCC) + "' CRC32 mismatch";
                 }
                 return false;
             }
@@ -261,7 +261,7 @@ namespace Axle {
         return key;
     }
 
-    const AXDCSectionEntry* SectionedBinaryReader::FindSection(const char fourCC[4]) const {
+    const KTDCSectionEntry* SectionedBinaryReader::FindSection(const char fourCC[4]) const {
         if (!m_Parsed || !fourCC) return nullptr;
         for (const auto& sec : m_Sections) {
             if (std::memcmp(sec.SectionFourCC, fourCC, 4) == 0) {
@@ -280,11 +280,11 @@ namespace Axle {
         if (outDiagnostic) outDiagnostic->clear();
 
         if (!m_Parsed) {
-            if (outDiagnostic) *outDiagnostic = "AXDC container not parsed";
+            if (outDiagnostic) *outDiagnostic = "KTDC container not parsed";
             return SectionReadStatus::OutOfBounds;
         }
 
-        const AXDCSectionEntry* sec = FindSection(fourCC);
+        const KTDCSectionEntry* sec = FindSection(fourCC);
         if (!sec) {
             if (outDiagnostic) *outDiagnostic = "Section '" + FourCCString(fourCC) + "' not found";
             return SectionReadStatus::NotFound;
@@ -315,4 +315,4 @@ namespace Axle {
         return SectionReadStatus::Ok;
     }
 
-} // namespace Axle
+} // namespace Kite

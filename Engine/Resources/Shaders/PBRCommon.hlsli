@@ -1,5 +1,5 @@
-#ifndef AXLE_PBR_COMMON_INCLUDED
-#define AXLE_PBR_COMMON_INCLUDED
+#ifndef KITE_PBR_COMMON_INCLUDED
+#define KITE_PBR_COMMON_INCLUDED
 
 static const float PI = 3.14159265358979323846;
 static const float INV_PI = 0.31830988618379067154;
@@ -63,7 +63,7 @@ float3 ComputeMultiBounceAO(float ao, float3 albedo, float strength) {
 
 // =============================================================================
 // LTC Rectangular & Disk Area Light Contract (M15-U5-40 .. M15-U5-45)
-// Matches Axle::AreaLightLTCContract in Engine/Renderer/src/RenderContracts.cpp.
+// Matches Kite::AreaLightLTCContract in Engine/Renderer/src/RenderContracts.cpp.
 // =============================================================================
 // The upper 64 rows hold the fitted matrices, the lower 64 their amplitudes.
 Texture2D<float4> u_AreaLightLTC : register(t6, space4);

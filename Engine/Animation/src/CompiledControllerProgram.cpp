@@ -1,9 +1,9 @@
-#include <Axle/CompiledControllerProgram.hpp>
+#include <Kite/CompiledControllerProgram.hpp>
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         constexpr double kEps = 1e-6;
@@ -17,7 +17,7 @@ namespace Axle {
 
         float ExtractYawY(const glm::quat& qIn) {
             const glm::quat q = glm::normalize(qIn);
-            // Project local +Z forward vector onto XZ plane (Axle +Y up, +Z forward convention).
+            // Project local +Z forward vector onto XZ plane (Kite +Y up, +Z forward convention).
             const glm::vec3 fwd = q * glm::vec3(0.0f, 0.0f, 1.0f);
             if (std::abs(fwd.x) + std::abs(fwd.z) < 1e-5f) return 0.0f;
             return std::atan2(fwd.x, fwd.z);

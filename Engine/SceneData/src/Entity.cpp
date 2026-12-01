@@ -1,10 +1,10 @@
-#include <Axle/Entity.hpp>
-#include <Axle/DataComponents.hpp>
-#include <Axle/SceneData.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/DataComponents.hpp>
+#include <Kite/SceneData.hpp>
 #include <algorithm>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 
     const std::string& Entity::GetName() const {
         static const std::string s_Empty = "";

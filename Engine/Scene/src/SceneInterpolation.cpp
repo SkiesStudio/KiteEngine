@@ -1,10 +1,10 @@
-#include <Axle/SceneInterpolation.hpp>
+#include <Kite/SceneInterpolation.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
     namespace {
         bool IsFiniteMatrix(const glm::mat4& m) {
             for (int c = 0; c < 4; ++c) {

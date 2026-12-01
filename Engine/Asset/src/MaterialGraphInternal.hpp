@@ -1,5 +1,5 @@
 #pragma once
-#include <Axle/MaterialGraph.hpp>
+#include <Kite/MaterialGraph.hpp>
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
@@ -7,7 +7,7 @@
 #include <locale>
 #include <sstream>
 
-namespace Axle::MaterialGraphInternal {
+namespace Kite::MaterialGraphInternal {
     inline size_t Width(MaterialValueType type) {
         switch (type) {
             case MaterialValueType::Float: return 1;

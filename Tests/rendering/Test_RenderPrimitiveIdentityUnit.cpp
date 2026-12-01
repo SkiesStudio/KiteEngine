@@ -1,11 +1,11 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/RHI/RHICommon.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/BuiltinMesh.hpp>
+#include <Kite/RHI/RHICommon.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/BuiltinMesh.hpp>
 #include <glm/gtc/epsilon.hpp>
 
-namespace Axle::RenderTests {
+namespace Kite::RenderTests {
 
     static bool Test_BuiltinPrimitiveURIsAndUUIDs() {
         // Builtin asset UUID constants
@@ -195,16 +195,16 @@ namespace Axle::RenderTests {
         return true;
     }
 
-} // namespace Axle::RenderTests
+} // namespace Kite::RenderTests
 
 bool RunRenderPrimitiveIdentityUnitTests() {
     std::cout << "  [RenderPrimitives] Running primitive identity & geometry contracts...\n";
-    if (!Axle::RenderTests::Test_BuiltinPrimitiveURIsAndUUIDs()) return false;
-    if (!Axle::RenderTests::Test_ProceduralCubeGeometryContracts()) return false;
-    if (!Axle::RenderTests::Test_HighFidelitySmoothSphereNormalReference()) return false;
-    if (!Axle::RenderTests::Test_ProceduralSphereGeometryContracts()) return false;
-    if (!Axle::RenderTests::Test_ProceduralPlaneGeometryContracts()) return false;
-    if (!Axle::RenderTests::Test_ProceduralCylinderAndConeContracts()) return false;
+    if (!Kite::RenderTests::Test_BuiltinPrimitiveURIsAndUUIDs()) return false;
+    if (!Kite::RenderTests::Test_ProceduralCubeGeometryContracts()) return false;
+    if (!Kite::RenderTests::Test_HighFidelitySmoothSphereNormalReference()) return false;
+    if (!Kite::RenderTests::Test_ProceduralSphereGeometryContracts()) return false;
+    if (!Kite::RenderTests::Test_ProceduralPlaneGeometryContracts()) return false;
+    if (!Kite::RenderTests::Test_ProceduralCylinderAndConeContracts()) return false;
     std::cout << "  [RenderPrimitives] All primitive identity tests passed.\n";
     return true;
 }

@@ -1,14 +1,14 @@
 #include "RuntimeBuild.hpp"
 #include "RuntimeBuildConfig.hpp"
 #include "OwnedProcess.hpp"
-#include <Axle/BuildEnvironment.hpp>
-#include <Axle/ProjectCooker.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Plugin.hpp>
-#include <Axle/PluginArtifact.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/UUID.hpp>
+#include <Kite/BuildEnvironment.hpp>
+#include <Kite/ProjectCooker.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Plugin.hpp>
+#include <Kite/PluginArtifact.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/UUID.hpp>
 #include <algorithm>
 #include <fstream>
 #include <functional>
@@ -23,7 +23,7 @@
 #include <windows.h>
 #endif
 
-namespace Axle {
+namespace Kite {
 struct RuntimeProductSnapshot {
     struct File { std::filesystem::path Original, Destination; std::string Bytes; };
     std::vector<File> Files;
@@ -90,7 +90,7 @@ std::string CppString(const std::string& text) {
 }
 std::string Symbol(const std::string& name) {
     constexpr char hex[] = "0123456789abcdef";
-    std::string result = "axle_static_";
+    std::string result = "kite_static_";
     for (unsigned char c : name) { result += hex[c >> 4]; result += hex[c & 15]; }
     return result;
 }
@@ -99,7 +99,7 @@ std::string Receipt(const RuntimeBuildRequest& request, const std::filesystem::p
     for (const auto& entry : std::filesystem::recursive_directory_iterator(directory)) {
         if (!entry.is_regular_file()) continue;
         const auto relative = entry.path().lexically_relative(directory);
-        if (relative == "AxleRuntime.build.receipt" || entry.path().extension() == ".pdb" || entry.path().extension() == ".map") continue;
+        if (relative == "KiteRuntime.build.receipt" || entry.path().extension() == ".pdb" || entry.path().extension() == ".map") continue;
         std::string error;
         const auto hash = Plugin::HashArtifactFile(entry.path(), error);
         if (hash.empty()) throw std::runtime_error(error);
@@ -141,22 +141,22 @@ void GenerateComposition(const RuntimeProductSnapshot& snapshot, const std::file
     std::ostringstream cpp;
     cpp << "#include \"RuntimeComposition.hpp\"\n#include \"PluginSDKConfig.hpp\"\n#include <stdexcept>\n";
     for (const auto* a : ordered) {
-        cpp << "extern \"C\" const Axle::PluginRuntime::PluginDescriptor* " << Symbol(a->ModuleName) << "_get_descriptor() noexcept;\n"
-            << "extern \"C\" bool " << Symbol(a->ModuleName) << "_start(const Axle::PluginRuntime::PluginHostApi*) noexcept;\n"
+        cpp << "extern \"C\" const Kite::PluginRuntime::PluginDescriptor* " << Symbol(a->ModuleName) << "_get_descriptor() noexcept;\n"
+            << "extern \"C\" bool " << Symbol(a->ModuleName) << "_start(const Kite::PluginRuntime::PluginHostApi*) noexcept;\n"
             << "extern \"C\" void " << Symbol(a->ModuleName) << "_stop() noexcept;\n";
     }
-    cpp << "namespace Axle {\nstd::string CompiledRuntimeSnapshot() { return " << CppString(snapshot.Identity) << "; }\nstd::vector<std::string> CompiledRuntimeSelection() { return {";
+    cpp << "namespace Kite {\nstd::string CompiledRuntimeSnapshot() { return " << CppString(snapshot.Identity) << "; }\nstd::vector<std::string> CompiledRuntimeSelection() { return {";
     for (const auto& id : snapshot.Selection) cpp << CppString(id) << ',';
     cpp << "}; }\nvoid RegisterRuntimeModules(PluginRuntime::RegistrationRegistry& registry, PluginServiceSession& services, std::vector<std::unique_ptr<PluginRuntime::NativePlugin>>& modules) {\n";
     for (const auto* a : ordered) {
         cpp << "{ PluginRuntime::LoadRequest request; request.Expected.PluginId=" << CppString(a->PluginId)
             << "; request.Expected.ModuleName=" << CppString(a->ModuleName) << "; request.Expected.Product=Plugin::ProductKind::Runtime;\n"
-            << "request.Expected.Configuration=AXLE_PLUGIN_BUILD_CONFIGURATION; request.Expected.SdkFingerprint=AXLE_PLUGIN_SDK_FINGERPRINT; request.Expected.ToolchainFingerprint=AXLE_PLUGIN_TOOLCHAIN_FINGERPRINT; services.Attach(request);\n"
+            << "request.Expected.Configuration=KITE_PLUGIN_BUILD_CONFIGURATION; request.Expected.SdkFingerprint=KITE_PLUGIN_SDK_FINGERPRINT; request.Expected.ToolchainFingerprint=KITE_PLUGIN_TOOLCHAIN_FINGERPRINT; services.Attach(request);\n"
             << "auto module=std::make_unique<PluginRuntime::NativePlugin>(); std::string error; if(!module->LoadStatic(request, {&" << Symbol(a->ModuleName) << "_get_descriptor,&" << Symbol(a->ModuleName) << "_start,&" << Symbol(a->ModuleName) << "_stop}, registry, error)) throw std::runtime_error(error); modules.push_back(std::move(module)); }\n";
     }
     cpp << "}\n}\n";
     Write(root / "RuntimeModules.cpp", cpp.str());
-    Write(cmake, "set(AXLE_RUNTIME_COMPOSITION_SOURCE " + Quote(PathToUtf8(root / "RuntimeModules.cpp")) + ")\n" + Read(cmake));
+    Write(cmake, "set(KITE_RUNTIME_COMPOSITION_SOURCE " + Quote(PathToUtf8(root / "RuntimeModules.cpp")) + ")\n" + Read(cmake));
 }
 bool FrozenGenerationMatches(const RuntimeBuildRequest& request, const RuntimeBuildResult& result, std::string& error) {
     const auto& snapshot = *request.Snapshot;
@@ -179,7 +179,7 @@ bool FrozenGenerationMatches(const RuntimeBuildRequest& request, const RuntimeBu
             if (entry.is_symlink() || (entry.is_regular_file() && !resources.contains(entry.path().lexically_normal()))) { error = "Untracked resource entered the cook snapshot"; return false; }
     for (const auto& entry : std::filesystem::recursive_directory_iterator(result.GenerationDirectory / "project/assets"))
         if (entry.is_symlink() || (entry.is_regular_file() && !assets.contains(entry.path().lexically_normal()))) { error = "Untracked content entered the product snapshot"; return false; }
-    if (Read(result.GenerationDirectory / "project/Project.axleproj") != snapshot.PackagedProject) { error = "Frozen project configuration was modified"; return false; }
+    if (Read(result.GenerationDirectory / "project/Project.kiteproj") != snapshot.PackagedProject) { error = "Frozen project configuration was modified"; return false; }
     if (!result.CookOnly && (Read(result.GenerationDirectory / "SelectedPlugins.cmake") != result.GeneratedGraph ||
         Read(result.GenerationDirectory / "RuntimeModules.cpp") != result.GeneratedRegistration)) { error = "Generated product registration changed"; return false; }
     return true;
@@ -187,14 +187,14 @@ bool FrozenGenerationMatches(const RuntimeBuildRequest& request, const RuntimeBu
 }
 RuntimeBuildRequest GetRuntimeBuildRequest() {
     RuntimeBuildRequest r;
-    r.CMake = AXLE_RUNTIME_CMAKE; r.BuildDirectory = AXLE_RUNTIME_BUILD_DIRECTORY;
-    r.Configuration = AXLE_RUNTIME_CONFIGURATION; r.EngineSourceDirectory = AXLE_RUNTIME_SOURCE_DIRECTORY;
-    r.Generator = AXLE_RUNTIME_GENERATOR; r.GeneratorToolset = AXLE_RUNTIME_TOOLSET; r.GeneratorInstance = AXLE_RUNTIME_INSTANCE;
-    r.Compiler = AXLE_RUNTIME_COMPILER; r.CompilerVersion = AXLE_RUNTIME_COMPILER_VERSION; r.WindowsSDK = AXLE_RUNTIME_WINDOWS_SDK;
+    r.CMake = KITE_RUNTIME_CMAKE; r.BuildDirectory = KITE_RUNTIME_BUILD_DIRECTORY;
+    r.Configuration = KITE_RUNTIME_CONFIGURATION; r.EngineSourceDirectory = KITE_RUNTIME_SOURCE_DIRECTORY;
+    r.Generator = KITE_RUNTIME_GENERATOR; r.GeneratorToolset = KITE_RUNTIME_TOOLSET; r.GeneratorInstance = KITE_RUNTIME_INSTANCE;
+    r.Compiler = KITE_RUNTIME_COMPILER; r.CompilerVersion = KITE_RUNTIME_COMPILER_VERSION; r.WindowsSDK = KITE_RUNTIME_WINDOWS_SDK;
     const bool isVisualStudioGenerator = r.Generator.rfind("Visual Studio", 0) == 0;
     if (isVisualStudioGenerator && r.GeneratorToolset.empty() && !r.Compiler.empty()) {
         const auto version = r.Compiler.parent_path().parent_path().parent_path().parent_path().filename();
-        r.GeneratorToolset = std::string(AXLE_RUNTIME_PLATFORM_TOOLSET) + ",version=" + PathToUtf8(version);
+        r.GeneratorToolset = std::string(KITE_RUNTIME_PLATFORM_TOOLSET) + ",version=" + PathToUtf8(version);
     }
     return r;
 }
@@ -232,7 +232,7 @@ bool FreezeRuntimeBuildRequest(RuntimeBuildRequest& request, std::string& error)
         for (const auto* name : {"cmake", "Engine", "Runtime", "ThirdParty"}) AddTree(*snapshot, request.EngineSourceDirectory / name, std::filesystem::path("source") / name, true);
         AddTree(*snapshot, assets, "project/assets", true);
         AddTree(*snapshot, projectRoot / scriptsRel, "project/Scripts", false);
-        snapshot->Files.push_back({request.ProjectPath, "project/Authored.axleproj", Read(request.ProjectPath)});
+        snapshot->Files.push_back({request.ProjectPath, "project/Authored.kiteproj", Read(request.ProjectPath)});
         for (const auto& input : snapshot->Plan.Inputs) {
             const auto owner = std::find_if(resolution.Plugins.begin(), resolution.Plugins.end(), [&](const auto& plugin) { return Within(input.Path, plugin.Root); });
             if (owner == resolution.Plugins.end()) throw std::runtime_error("Plugin input has no owning installation");
@@ -294,8 +294,8 @@ bool ValidateRuntimeBuildDocuments(const RuntimeBuildRequest& request,
         if (!VirtualWithin(file.Destination, "project/assets")) continue;
         auto extension = PathToUtf8(file.Destination.extension());
         std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return std::tolower(c); });
-        if (extension != ".axlescene" && extension != ".axle" && extension != ".axleasset") continue;
-        if (file.Bytes.find("AxlePlugin_") == std::string::npos) continue;
+        if (extension != ".kitescene" && extension != ".kite" && extension != ".kiteasset") continue;
+        if (file.Bytes.find("KitePlugin_") == std::string::npos) continue;
         if (!validator) { error = "Required plugin data needs a composition-aware document preflight"; return false; }
         if (!validator(file.Original, error)) return false;
     }
@@ -326,7 +326,7 @@ RuntimeBuildResult BuildRuntime(const RuntimeBuildRequest& request, const std::a
         if (cacheLock.File == INVALID_HANDLE_VALUE) throw std::runtime_error("Another Runtime build owns the Engine cache");
 #endif
         result.ExecutableDirectory = generation / "bin" / request.Configuration;
-        result.ReceiptPath = result.ExecutableDirectory / "AxleRuntime.build.receipt";
+        result.ReceiptPath = result.ExecutableDirectory / "KiteRuntime.build.receipt";
         for (const auto& file : request.Snapshot->Files) {
             if (cancel) throw std::runtime_error("Runtime build cancelled");
             if (VirtualWithin(file.Destination, "source")) {
@@ -336,16 +336,16 @@ RuntimeBuildResult BuildRuntime(const RuntimeBuildRequest& request, const std::a
                 } else Write(path, file.Bytes);
             } else Write(generation / file.Destination, file.Bytes);
         }
-        Write(generation / "project/Project.axleproj", request.Snapshot->PackagedProject);
+        Write(generation / "project/Project.kiteproj", request.Snapshot->PackagedProject);
         GenerateComposition(*request.Snapshot, generation);
         result.GeneratedGraph = Read(generation / "SelectedPlugins.cmake");
         result.GeneratedRegistration = Read(generation / "RuntimeModules.cpp");
         std::vector<std::wstring> args{L"-S", result.FrozenSourceDirectory.wstring(), L"-B", result.ProductBuildDirectory.wstring(),
-            L"-DAXLE_BUILD_EDITOR=OFF", L"-DAXLE_BUILD_TESTS=OFF", L"-DAXLE_BUILD_RUNTIME=ON",
+            L"-DKITE_BUILD_EDITOR=OFF", L"-DKITE_BUILD_TESTS=OFF", L"-DKITE_BUILD_RUNTIME=ON",
             L"-DCMAKE_SYSTEM_VERSION=" + PathFromUtf8(request.WindowsSDK).wstring(),
-            L"-DAXLE_RUNTIME_PLUGIN_GRAPH=" + (generation / "SelectedPlugins.cmake").wstring(),
-            L"-DAXLE_RUNTIME_OUTPUT_DIRECTORY=" + (generation / "bin").wstring(),
-            L"-DAXLE_RUNTIME_SCRIPTS_ROOT=" + (generation / "project/Scripts").wstring()};
+            L"-DKITE_RUNTIME_PLUGIN_GRAPH=" + (generation / "SelectedPlugins.cmake").wstring(),
+            L"-DKITE_RUNTIME_OUTPUT_DIRECTORY=" + (generation / "bin").wstring(),
+            L"-DKITE_RUNTIME_SCRIPTS_ROOT=" + (generation / "project/Scripts").wstring()};
         const bool isVisualStudioGenerator = request.Generator.empty() || request.Generator.rfind("Visual Studio", 0) == 0;
         const bool needsMSVCEnv = GeneratorRequiresMSVCEnvironment(request.Generator);
         if (!request.Generator.empty()) { args.push_back(L"-G"); args.push_back(PathFromUtf8(request.Generator).wstring()); }
@@ -354,11 +354,11 @@ RuntimeBuildResult BuildRuntime(const RuntimeBuildRequest& request, const std::a
         auto process = RunOwnedProcess(request.CMake, args, generation, result.LogPath, cancel, needsMSVCEnv, request.Compiler);
         result.ExitCode = process.ExitCode;
         if (process.ExitCode != 0 || process.Cancelled) throw std::runtime_error(process.Cancelled ? "Runtime build cancelled" : "Runtime configure failed: " + process.Error);
-        process = RunOwnedProcess(request.CMake, {L"--build", result.ProductBuildDirectory.wstring(), L"--config", PathFromUtf8(request.Configuration).wstring(), L"--target", L"AxleRuntime", L"--parallel", L"12"}, generation, generation / "compile.log", cancel, needsMSVCEnv, request.Compiler);
+        process = RunOwnedProcess(request.CMake, {L"--build", result.ProductBuildDirectory.wstring(), L"--config", PathFromUtf8(request.Configuration).wstring(), L"--target", L"KiteRuntime", L"--parallel", L"12"}, generation, generation / "compile.log", cancel, needsMSVCEnv, request.Compiler);
         result.LogPath = generation / "compile.log"; result.ExitCode = process.ExitCode;
         if (process.ExitCode != 0 || process.Cancelled) throw std::runtime_error(process.Cancelled ? "Runtime build cancelled" : "Runtime build failed: " + process.Error);
-        if (!std::filesystem::is_regular_file(result.ExecutableDirectory / "AxleRuntime.exe")) throw std::runtime_error("Runtime build did not produce its player");
-        process = RunOwnedProcess(result.ExecutableDirectory / "AxleRuntime.exe", {L"--check-content", L"--project=" + (generation / "project/Project.axleproj").wstring()}, result.ExecutableDirectory, generation / "content-preflight.log", cancel);
+        if (!std::filesystem::is_regular_file(result.ExecutableDirectory / "KiteRuntime.exe")) throw std::runtime_error("Runtime build did not produce its player");
+        process = RunOwnedProcess(result.ExecutableDirectory / "KiteRuntime.exe", {L"--check-content", L"--project=" + (generation / "project/Project.kiteproj").wstring()}, result.ExecutableDirectory, generation / "content-preflight.log", cancel);
         result.ExitCode = process.ExitCode;
         if (process.ExitCode != 0 || process.Cancelled) { result.LogPath = generation / "content-preflight.log"; throw std::runtime_error(process.Cancelled ? "Runtime build cancelled" : "Compiled Runtime rejected required content or scripts"); }
         if (!ValidateRuntimeBuildRequest(request, result.Error) || !FrozenGenerationMatches(request, result, result.Error)) return result;
@@ -379,7 +379,7 @@ bool BindRuntimeExport(const RuntimeBuildRequest& request, const RuntimeBuildRes
         for (const auto& root : protectedRoots)
             if (Within(output, root) || Within(root, output)) { error = "Export output overlaps authored product inputs or an owned build cache"; return false; }
         if (!result.CookOnly && Read(result.ReceiptPath) != Receipt(request, result.ExecutableDirectory)) { error = "Runtime receipt or product artifacts are stale"; return false; }
-        settings.ProjectPath = result.GenerationDirectory / "project/Project.axleproj";
+        settings.ProjectPath = result.GenerationDirectory / "project/Project.kiteproj";
         settings.AssetDirectory = result.GenerationDirectory / "project/assets";
         settings.ExecutableDirectory = result.ExecutableDirectory; settings.RequireScriptsDll = false;
         settings.ToolchainInfo = "Generator=" + (request.Generator.empty() ? std::string("default") : request.Generator) +
@@ -407,7 +407,7 @@ bool BindRuntimeCook(const RuntimeBuildRequest& request, CookSettings& settings,
         std::filesystem::create_directories(result.GenerationDirectory / "project/assets");
         for (const auto& file : request.Snapshot->Files)
             if (VirtualWithin(file.Destination, "project/assets") || VirtualWithin(file.Destination, "source/Engine/Resources")) Write(result.GenerationDirectory / file.Destination, file.Bytes);
-        Write(result.GenerationDirectory / "project/Project.axleproj", request.Snapshot->PackagedProject);
+        Write(result.GenerationDirectory / "project/Project.kiteproj", request.Snapshot->PackagedProject);
         settings.CopyExecutables = false;
         return BindRuntimeExport(request, result, settings, error);
     } catch (const std::exception& exception) { error = exception.what(); return false; }

@@ -1,15 +1,15 @@
-#include <Axle/AudioClip.hpp>
-#include <Axle/AudioEngine.hpp>
-#include <Axle/AudioSource.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/MaterialGraph.hpp>
-#include <Axle/MaterialGraphResources.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/ProjectCooker.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/UI/UIFont.hpp>
+#include <Kite/AudioClip.hpp>
+#include <Kite/AudioEngine.hpp>
+#include <Kite/AudioSource.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialGraphResources.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/ProjectCooker.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/UI/UIFont.hpp>
 #include <Passes/PassShaderUtils.hpp>
 
 #include <cmath>
@@ -19,7 +19,7 @@
 #include <string>
 #include <vector>
 
-using namespace Axle;
+using namespace Kite;
 
 namespace {
 
@@ -90,8 +90,8 @@ namespace {
         return wav;
     }
 
-    const char* kValidAxleFontText =
-        "# Axle MSDF Font Asset File\n"
+    const char* kValidKiteFontText =
+        "# Kite MSDF Font Asset File\n"
         "LineHeight: 1.2\n"
         "Ascent: 0.9\n"
         "TextureIndex: 0\n"
@@ -111,22 +111,22 @@ namespace {
         std::filesystem::create_directories(assetDir / "audio", ec);
 
         const std::string looseText = "loose-disk-text-should-be-blocked";
-        const std::string looseIdText = "# AxleFileIdentity: 1 999888777\nName: LooseOnly\n";
+        const std::string looseIdText = "# KiteFileIdentity: 1 999888777\nName: LooseOnly\n";
         const std::string looseShader = "float4 PSMain() : SV_Target0 { return float4(1, 0, 0, 1); }\n";
         const auto looseTex = MakeTestTga2x2(255, 0, 0, 255);
         const auto looseWav = MakeTestSineWavBytes();
 
         STRICT_CHECK(FileSystem::WriteTextFileAtomically(assetDir / "loose_only.txt", looseText), "Write loose txt");
         STRICT_CHECK(FileSystem::WriteBinaryFileAtomically(assetDir / "loose_only.bin", looseTex.data(), looseTex.size()), "Write loose bin");
-        STRICT_CHECK(FileSystem::WriteTextFileAtomically(assetDir / "loose_id.axleasset", looseIdText), "Write loose id");
+        STRICT_CHECK(FileSystem::WriteTextFileAtomically(assetDir / "loose_id.kiteasset", looseIdText), "Write loose id");
         STRICT_CHECK(FileSystem::WriteTextFileAtomically(assetDir / "shaders/LooseOnly.hlsl", looseShader), "Write loose shader");
-        STRICT_CHECK(FileSystem::WriteTextFileAtomically(assetDir / "fonts/LooseFont.axlefont", kValidAxleFontText), "Write loose font");
+        STRICT_CHECK(FileSystem::WriteTextFileAtomically(assetDir / "fonts/LooseFont.kitefont", kValidKiteFontText), "Write loose font");
         STRICT_CHECK(FileSystem::WriteBinaryFileAtomically(assetDir / "textures/loose_only.tga", looseTex.data(), looseTex.size()), "Write loose tga");
         STRICT_CHECK(FileSystem::WriteBinaryFileAtomically(assetDir / "audio/loose_only.wav", looseWav.data(), looseWav.size()), "Write loose wav");
 
-        const std::filesystem::path pakPath = workDir / "StrictOnly.axlepak";
+        const std::filesystem::path pakPath = workDir / "StrictOnly.kitepak";
         const std::string packedText = "packed-only-text-value";
-        const std::string packedIdText = "# AxleFileIdentity: 1 111222333\nName: PackedOnly\n";
+        const std::string packedIdText = "# KiteFileIdentity: 1 111222333\nName: PackedOnly\n";
         const std::string packedShader = "float4 PSMain() : SV_Target0 { return float4(0, 1, 0, 1); }\n";
         const auto packedTex = MakeTestTga2x2(0, 255, 0, 255);
         const auto packedWav = MakeTestSineWavBytes(48000, 300, 523.25f);
@@ -135,9 +135,9 @@ namespace {
             PackageWriter writer;
             STRICT_CHECK(writer.Begin(pakPath), "Begin strict test pak");
             STRICT_CHECK(writer.AddData("packed.txt", packedText.data(), packedText.size()), "Pack packed.txt");
-            STRICT_CHECK(writer.AddData("packed_id.axleasset", packedIdText.data(), packedIdText.size()), "Pack packed_id");
+            STRICT_CHECK(writer.AddData("packed_id.kiteasset", packedIdText.data(), packedIdText.size()), "Pack packed_id");
             STRICT_CHECK(writer.AddData("shaders/PackedShader.hlsl", packedShader.data(), packedShader.size()), "Pack shader");
-            STRICT_CHECK(writer.AddData("fonts/PackedFont.axlefont", kValidAxleFontText, std::strlen(kValidAxleFontText)), "Pack font");
+            STRICT_CHECK(writer.AddData("fonts/PackedFont.kitefont", kValidKiteFontText, std::strlen(kValidKiteFontText)), "Pack font");
             STRICT_CHECK(writer.AddData("textures/packed_tex.tga", packedTex.data(), packedTex.size()), "Pack tga");
             STRICT_CHECK(writer.AddData("audio/packed_tone.wav", packedWav.data(), packedWav.size()), "Pack wav");
             STRICT_CHECK(writer.Finish(), "Finish strict test pak");
@@ -145,7 +145,7 @@ namespace {
 
         const std::filesystem::path prevAssetDir = FileSystem::GetAssetDirectory();
         FileSystem::SetAssetDirectory(assetDir);
-        STRICT_CHECK(FileSystem::MountPackage(pakPath), "Mount StrictOnly.axlepak");
+        STRICT_CHECK(FileSystem::MountPackage(pakPath), "Mount StrictOnly.kitepak");
         FileSystem::SetStrictPackageMode(true);
         STRICT_CHECK(FileSystem::IsStrictPackageMode(), "Strict package mode enabled");
 
@@ -165,10 +165,10 @@ namespace {
 
         uint64_t idVal = 0;
         std::string idErr;
-        STRICT_CHECK(FileSystem::ReadFileIdentity("packed_id.axleasset", idVal, &idErr) && idVal == 111222333ULL,
+        STRICT_CHECK(FileSystem::ReadFileIdentity("packed_id.kiteasset", idVal, &idErr) && idVal == 111222333ULL,
                      "ReadFileIdentity reads packed asset");
         idVal = 0;
-        STRICT_CHECK(!FileSystem::ReadFileIdentity(assetDir / "loose_id.axleasset", idVal, &idErr) && idVal == 0,
+        STRICT_CHECK(!FileSystem::ReadFileIdentity(assetDir / "loose_id.kiteasset", idVal, &idErr) && idVal == 0,
                      "ReadFileIdentity blocks loose file in strict mode");
 
         STRICT_CHECK(!FileSystem::ResolveAssetPath("shaders/PackedShader.hlsl").empty(), "ResolveAssetPath returns packed shader");
@@ -209,11 +209,11 @@ namespace {
         // 2c. UIFont
         {
             UIFont packedFont;
-            STRICT_CHECK(packedFont.LoadFromAxleFont("fonts/PackedFont.axlefont") && packedFont.GetGlyph(65) != nullptr,
-                         "UIFont::LoadFromAxleFont loads packed font in strict mode");
+            STRICT_CHECK(packedFont.LoadFromKiteFont("fonts/PackedFont.kitefont") && packedFont.GetGlyph(65) != nullptr,
+                         "UIFont::LoadFromKiteFont loads packed font in strict mode");
             UIFont looseFont;
-            STRICT_CHECK(!looseFont.LoadFromAxleFont("fonts/LooseFont.axlefont"),
-                         "UIFont::LoadFromAxleFont rejects loose-only font in strict mode");
+            STRICT_CHECK(!looseFont.LoadFromKiteFont("fonts/LooseFont.kitefont"),
+                         "UIFont::LoadFromKiteFont rejects loose-only font in strict mode");
             std::string ttfErr;
             STRICT_CHECK(!looseFont.LoadFromTTF("fonts/MissingRoboto.ttf", &ttfErr),
                          "UIFont::LoadFromTTF rejects missing font in strict mode");
@@ -253,7 +253,7 @@ namespace {
             for (bool stream : { false, true }) {
                 AudioSource packedSource;
                 STRICT_CHECK(packedSource.Load("audio/packed_tone.wav", stream),
-                             "AudioSource loads packed .wav from Data.axlepak via ma_vfs");
+                             "AudioSource loads packed .wav from Data.kitepak via ma_vfs");
                 STRICT_CHECK(packedSource.GetClip() && packedSource.GetClip()->IsLoaded() &&
                                  packedSource.GetClip()->GetSampleRate() == 48000,
                              "AudioClip reports exact packed WAV sample rate");
@@ -269,7 +269,7 @@ namespace {
                 float maxAbs = 0.0f;
                 for (float v : pcm) maxAbs = std::max(maxAbs, std::abs(v));
                 STRICT_CHECK(maxAbs > 0.05f,
-                             "Rendered PCM buffer contains non-silent sine signal from Data.axlepak");
+                             "Rendered PCM buffer contains non-silent sine signal from Data.kitepak");
                 packedSource.Stop();
             }
 
@@ -299,18 +299,18 @@ namespace {
             "SchemaVersion: 2\n"
             "Name: StrictAudioCookTest\n"
             "AssetDirectory: assets\n"
-            "StartScene: scenes/Start.axlescene\n"
+            "StartScene: scenes/Start.kitescene\n"
             "RHIBackend: Direct3D12\n";
         const std::string sceneYaml = "Scene: Start\nEntities:\n";
         const auto wavBytes = MakeTestSineWavBytes(48000, 200, 660.0f);
 
-        STRICT_CHECK(FileSystem::WriteTextFileAtomically(projRoot / "StrictAudio.axleproj", projYaml), "Write test project");
-        STRICT_CHECK(FileSystem::WriteTextFileAtomically(assetsDir / "scenes/Start.axlescene", sceneYaml), "Write start scene");
+        STRICT_CHECK(FileSystem::WriteTextFileAtomically(projRoot / "StrictAudio.kiteproj", projYaml), "Write test project");
+        STRICT_CHECK(FileSystem::WriteTextFileAtomically(assetsDir / "scenes/Start.kitescene", sceneYaml), "Write start scene");
         STRICT_CHECK(FileSystem::WriteBinaryFileAtomically(assetsDir / "audio/cook_tone.wav", wavBytes.data(), wavBytes.size()), "Write cook_tone.wav");
-        STRICT_CHECK(FileSystem::WriteTextFileAtomically(dummyExeDir / "AxleRuntime.exe", "dummy"), "Write dummy AxleRuntime.exe");
+        STRICT_CHECK(FileSystem::WriteTextFileAtomically(dummyExeDir / "KiteRuntime.exe", "dummy"), "Write dummy KiteRuntime.exe");
 
         CookSettings settings;
-        settings.ProjectPath = projRoot / "StrictAudio.axleproj";
+        settings.ProjectPath = projRoot / "StrictAudio.kiteproj";
         settings.AssetDirectory = assetsDir;
         settings.OutputDirectory = exportDir;
         settings.ExecutableDirectory = dummyExeDir;
@@ -328,10 +328,10 @@ namespace {
         STRICT_CHECK(!std::filesystem::exists(exportDir / "assets"),
                      "Cooked export contains NO loose assets/ or assets/audio/ directory");
 
-        // Verify audio plays straight from cooked Data.axlepak under strict mode
+        // Verify audio plays straight from cooked Data.kitepak under strict mode
         const auto prevAsset = FileSystem::GetAssetDirectory();
         FileSystem::SetAssetDirectory(exportDir);
-        STRICT_CHECK(FileSystem::MountPackage(res.PackagePath), "Mount cooked audio Data.axlepak");
+        STRICT_CHECK(FileSystem::MountPackage(res.PackagePath), "Mount cooked audio Data.kitepak");
         FileSystem::SetStrictPackageMode(true);
 
         AudioEngineSpecification spec;
@@ -341,7 +341,7 @@ namespace {
         spec.NoDevice = true;
         STRICT_CHECK(AudioEngine::Init(spec), "Init AudioEngine for cooked pak playback");
         AudioSource src;
-        STRICT_CHECK(src.Load("audio/cook_tone.wav", false), "Play cooked audio/cook_tone.wav from Data.axlepak under strict mode");
+        STRICT_CHECK(src.Load("audio/cook_tone.wav", false), "Play cooked audio/cook_tone.wav from Data.kitepak under strict mode");
         src.Play();
         std::vector<float> pcm(2048u * 2u, 0.0f);
         uint64_t readFrames = 0;
@@ -360,8 +360,8 @@ namespace {
 } // namespace
 
 int main() {
-    Axle::Log::Init();
-    const std::filesystem::path workDir = PathFromUtf8(AXLE_TEST_WORKSPACE_DIR) / "StrictVFSAndAudio";
+    Kite::Log::Init();
+    const std::filesystem::path workDir = PathFromUtf8(KITE_TEST_WORKSPACE_DIR) / "StrictVFSAndAudio";
     std::error_code ec;
     std::filesystem::remove_all(workDir, ec);
     std::filesystem::create_directories(workDir, ec);

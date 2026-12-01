@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 
 
-SCHEMA = "axle.m15.artifact-identity"
+SCHEMA = "kite.m15.artifact-identity"
 COMMIT_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 HASH_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 BACKENDS = {"dx12", "vulkan", "gl"}

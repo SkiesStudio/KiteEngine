@@ -1,9 +1,9 @@
-#include <Axle/VFXRibbonBuilder.hpp>
+#include <Kite/VFXRibbonBuilder.hpp>
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         glm::vec3 SafeNormalize(const glm::vec3& v, const glm::vec3& fallback) {
@@ -275,4 +275,4 @@ namespace Axle {
         }
     }
 
-} // namespace Axle
+} // namespace Kite

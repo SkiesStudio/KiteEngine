@@ -1,10 +1,10 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/PluginRuntime.hpp>
-#include <Axle/RenderSnapshotQueue.hpp>
-#include <Axle/UUID.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
+#include <Kite/PluginRuntime.hpp>
+#include <Kite/RenderSnapshotQueue.hpp>
+#include <Kite/UUID.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
 #include <array>
 #include <atomic>
 #include <cstring>
@@ -15,8 +15,8 @@
 #include <windows.h>
 #endif
 
-using namespace Axle;
-using namespace Axle::PluginRuntime;
+using namespace Kite;
+using namespace Kite::PluginRuntime;
 using namespace std::chrono_literals;
 
 bool RunRenderPluginStress(const std::filesystem::path& library, const std::string& config, RHI::RHIType backend) {
@@ -29,7 +29,7 @@ bool RunRenderPluginStress(const std::filesystem::path& library, const std::stri
         init.EnableNRIValidation = init.EnableValidation = true;
         RENDER_CHECK(RHIDevice::IsGraphicsAPIValidationAvailable(backend) && device.Init(init) && !device.IsSoftwareAdapter(), "physical DLL/GPU lifetime fixture");
     }
-    const auto root = std::filesystem::temp_directory_path() / "AxleEngine" / ("RenderPluginStress-" + std::to_string(static_cast<uint64_t>(Axle::UUID{})));
+    const auto root = std::filesystem::temp_directory_path() / "KiteEngine" / ("RenderPluginStress-" + std::to_string(static_cast<uint64_t>(Kite::UUID{})));
     std::filesystem::create_directories(root);
     struct Cleanup { std::filesystem::path Root; ~Cleanup() { std::error_code ec; std::filesystem::remove_all(Root, ec); } } cleanup{root};
     Plugin::ArtifactIdentity identity;
@@ -46,8 +46,8 @@ bool RunRenderPluginStress(const std::filesystem::path& library, const std::stri
         NativePlugin plugin; RenderSnapshotQueue queue(2);
         RENDER_CHECK(plugin.Load(scopedRequest, registry, error), "real DLL admission and registration");
         const auto native = GetModuleHandleW(request.ModulePath.c_str());
-        const auto work = reinterpret_cast<void(*)(void*, void(*)(void*, unsigned))>(GetProcAddress(native, "ax_fixture_render_work"));
-        const auto observe = reinterpret_cast<void(*)(std::thread::id*)>(GetProcAddress(native, "ax_fixture_observe_stop"));
+        const auto work = reinterpret_cast<void(*)(void*, void(*)(void*, unsigned))>(GetProcAddress(native, "kite_fixture_render_work"));
+        const auto observe = reinterpret_cast<void(*)(std::thread::id*)>(GetProcAddress(native, "kite_fixture_observe_stop"));
         RENDER_CHECK(work && observe, "real plugin render-work and stop symbols");
         observe(stopThread.get());
         RHICommandBuffer commands; RHIBuffer upload, readback;

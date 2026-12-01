@@ -1,37 +1,37 @@
-#include <Axle/Path.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/AssetThumbnailManager.hpp>
-#include <Axle/Application.hpp>
-#include <Axle/ImGuiLayer.hpp>
-#include <Axle/TextureDescriptor.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
-#include <Axle/RenderService.hpp>
-#include <Axle/RenderWorld.hpp>
-#include <Axle/ViewRequest.hpp>
-#include <Axle/Framebuffer.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/AssetThumbnailManager.hpp>
+#include <Kite/Application.hpp>
+#include <Kite/ImGuiLayer.hpp>
+#include <Kite/TextureDescriptor.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/ViewRequest.hpp>
+#include <Kite/Framebuffer.hpp>
 #include <Extensions/NRIHelper.h>
-#include <Axle/ImageSource.hpp>
-#include <Axle/ImageTextureCache.hpp>
-#include <Axle/RenderCommand.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/PrimitiveMesh.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/SceneHierarchyPanel.hpp>
-#include <Axle/SceneRenderBridge.hpp>
-#include <Axle/MaterialGraph.hpp>
-#include <Axle/MaterialGraphSession.hpp>
-#include <Axle/FileSystem.hpp>
+#include <Kite/ImageSource.hpp>
+#include <Kite/ImageTextureCache.hpp>
+#include <Kite/RenderCommand.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/PrimitiveMesh.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/SceneHierarchyPanel.hpp>
+#include <Kite/SceneRenderBridge.hpp>
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialGraphSession.hpp>
+#include <Kite/FileSystem.hpp>
 #include <glad/glad.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <algorithm>
 
-namespace Axle {
+namespace Kite {
 
     AssetThumbnailManager* AssetThumbnailManager::s_Instance = nullptr;
 
@@ -198,7 +198,7 @@ namespace Axle {
         std::filesystem::path imagePath;
         if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".hdr") {
             imagePath = FileSystem::ResolveAssetPath(path);
-        } else if (ext == ".axleasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)) == AssetKind::Texture) {
+        } else if (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)) == AssetKind::Texture) {
             TextureDescriptor desc;
             if (TextureDescriptor::Load(PathToUtf8(path), desc) && !desc.Source.empty()) {
                 imagePath = FileSystem::ResolveAssetPath(desc.Source);
@@ -242,8 +242,8 @@ namespace Axle {
         }
 
         // Check if path is supported 3D format
-        const auto kind=ext==".axleasset"?AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)):AssetKind::Unknown;
-        bool isSupported = ((ext == ".axleasset" && (kind==AssetKind::Material||kind==AssetKind::Mesh)) || ext == ".axlemesh" || ext == ".axle" || ext == ".axlebin" ||
+        const auto kind=ext==".kiteasset"?AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)):AssetKind::Unknown;
+        bool isSupported = ((ext == ".kiteasset" && (kind==AssetKind::Material||kind==AssetKind::Mesh)) || ext == ".kitemesh" || ext == ".kite" || ext == ".kitebin" ||
                             ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx");
         if (!isSupported) {
             return 0;
@@ -298,14 +298,14 @@ namespace Axle {
             }
             outMeta.VertexCount += vertices.size(); outMeta.TriangleCount += indices / 3;
         };
-        if (ext == ".axleasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(path))==AssetKind::Material) {
+        if (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(path))==AssetKind::Material) {
             MaterialComponent material;
             if (!SceneHierarchyPanel::LoadMaterialAsset(path, material)) return false;
             Scene scene; auto sphere = scene.CreateEntity("Material thumbnail");
             sphere.AddComponent<MeshInstance3D>().AssetPath = "builtin://sphere";
             sphere.AddComponent<MaterialComponent>() = material;
             world = ExtractRenderWorld(scene); minimum = glm::vec3(-1); maximum = glm::vec3(1);
-        } else if (ext == ".axleasset" && PrefabSerializer::IsPrefabFile(path)) {
+        } else if (ext == ".kiteasset" && PrefabSerializer::IsPrefabFile(path)) {
             const auto prefab = PrefabSerializer::LoadPrefabDocument(path);
             if (!prefab.IsValid) return false;
             Scene scene;
@@ -330,7 +330,7 @@ namespace Axle {
             for (const auto& part : package.Parts) {
                 if (!part.LoadedMesh.Success) return false;
                 RenderMeshInstance mesh; mesh.MeshURI = (path.parent_path()/part.RelativePath).string();
-                mesh.Source = std::make_shared<AxleMeshSource>(part.LoadedMesh.SourceData);
+                mesh.Source = std::make_shared<KiteMeshSource>(part.LoadedMesh.SourceData);
                 mesh.WorldTransform = glm::translate(glm::mat4(1), part.LocalTranslation) * glm::mat4_cast(part.LocalRotation) * glm::scale(glm::mat4(1), part.LocalScale);
                 mesh.Material.AlbedoColor = mesh.Source->ColorPrimary; mesh.Material.SecondaryColor = mesh.Source->ColorSecondary;
                 mesh.Material.PatternMode = mesh.Source->PatternMode; mesh.Material.TileScale = glm::vec2(mesh.Source->TileScale);

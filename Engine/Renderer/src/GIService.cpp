@@ -1,9 +1,9 @@
-#include <Axle/GIService.hpp>
-#include <Axle/RenderContracts.hpp>
+#include <Kite/GIService.hpp>
+#include <Kite/RenderContracts.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
     GIFrame GIService::Prepare(const RenderWorld& world, const SceneRenderSettings& settings, bool computeSupported, uint64_t sceneRevision) const {
         GIFrame frame;
         frame.SceneRevision = sceneRevision;

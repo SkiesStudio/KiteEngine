@@ -1,11 +1,11 @@
-#include <Axle/VFXHlslGenerator.hpp>
+#include <Kite/VFXHlslGenerator.hpp>
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
 #include <locale>
 #include <sstream>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         const char* HlslTypeName(VFXGraphPinType t) {
@@ -198,7 +198,7 @@ namespace Axle {
         std::ostringstream out;
         out.imbue(std::locale::classic());
         out << "// =============================================================================\n"
-            << "// Axle Engine - Generated VFXGpuCustomGraphCS (" << ir.PrewarmKey << ")\n"
+            << "// Kite Engine - Generated VFXGpuCustomGraphCS (" << ir.PrewarmKey << ")\n"
             << "// Self-contained SM 6.0 Compute Shader for D3D12 DXIL & Vulkan 1.3 SPIR-V\n"
             << "// =============================================================================\n\n"
             << "#define VFX_SALT_SHAPE               1u\n"
@@ -621,4 +621,4 @@ namespace Axle {
         return out;
     }
 
-} // namespace Axle
+} // namespace Kite

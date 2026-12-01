@@ -1,7 +1,7 @@
-#include <Axle/EditorIcons.hpp>
-#include <Axle/EditorTheme.hpp>
-#include <Axle/ImGuiLayer.hpp>
-#include <Axle/UIVectorIcons.hpp>
+#include <Kite/EditorIcons.hpp>
+#include <Kite/EditorTheme.hpp>
+#include <Kite/ImGuiLayer.hpp>
+#include <Kite/UIVectorIcons.hpp>
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -15,7 +15,7 @@
 
 namespace {
 
-    using namespace Axle;
+    using namespace Kite;
 
     ImWchar DecodeFirstUtf8(const char* utf8) {
         if (!utf8) return 0;
@@ -77,12 +77,12 @@ namespace {
         CHECK(style.TabBarOverlineSize >= 1.5f);
 
         // Asset category colors should differentiate primary asset classes
-        const ImVec4 mat = EditorTheme::GetAssetCategoryColor(".axlemat");
+        const ImVec4 mat = EditorTheme::GetAssetCategoryColor(".kitemat");
         const ImVec4 shd = EditorTheme::GetAssetCategoryColor(".hlsl");
         const ImVec4 tex = EditorTheme::GetAssetCategoryColor(".png");
         const ImVec4 msh = EditorTheme::GetAssetCategoryColor(".obj");
         const ImVec4 vfx = EditorTheme::GetAssetCategoryColor("vfx");
-        const ImVec4 scn = EditorTheme::GetAssetCategoryColor(".axlescene");
+        const ImVec4 scn = EditorTheme::GetAssetCategoryColor(".kitescene");
         CHECK(mat.y > mat.x && mat.y > mat.z);
         CHECK(shd.z > shd.x);
         CHECK(tex.x > tex.y && tex.x > tex.z);
@@ -115,15 +115,15 @@ namespace {
 
         // Every bundled Lucide & Codicon icon glyph used across Toolbar, Outliner, Inspector, Console, Browser must resolve cleanly
         const char* requiredIcons[] = {
-            AXLE_ICON_SAVE, AXLE_ICON_PLUS, AXLE_ICON_HAMMER,
-            AXLE_ICON_PLAY, AXLE_ICON_PAUSE, AXLE_ICON_STOP, AXLE_ICON_STEP_FORWARD,
-            AXLE_ICON_SELECT, AXLE_ICON_MOVE, AXLE_ICON_ROTATE, AXLE_ICON_SCALE, AXLE_ICON_RECT_TOOL,
-            AXLE_ICON_GLOBE, AXLE_ICON_BOX, AXLE_ICON_MAGNET, AXLE_ICON_EYE, AXLE_ICON_EYE_OFF,
-            AXLE_ICON_CAMERA, AXLE_ICON_SPARKLES, AXLE_ICON_FOLDER, AXLE_ICON_FOLDER_TREE,
-            AXLE_ICON_FILE_CODE, AXLE_ICON_IMAGE, AXLE_ICON_SEARCH, AXLE_ICON_CLOSE,
-            AXLE_ICON_CHEVRON_DOWN, AXLE_ICON_CHEVRON_RIGHT, AXLE_ICON_UNDO,
-            AXLE_ICON_INFO, AXLE_ICON_WARNING, AXLE_ICON_ERROR, AXLE_ICON_PLUG,
-            AXLE_ICON_CODICON_PROPERTY, AXLE_ICON_CODICON_WARNING, AXLE_ICON_CODICON_ERROR, AXLE_ICON_CODICON_INFO
+            KITE_ICON_SAVE, KITE_ICON_PLUS, KITE_ICON_HAMMER,
+            KITE_ICON_PLAY, KITE_ICON_PAUSE, KITE_ICON_STOP, KITE_ICON_STEP_FORWARD,
+            KITE_ICON_SELECT, KITE_ICON_MOVE, KITE_ICON_ROTATE, KITE_ICON_SCALE, KITE_ICON_RECT_TOOL,
+            KITE_ICON_GLOBE, KITE_ICON_BOX, KITE_ICON_MAGNET, KITE_ICON_EYE, KITE_ICON_EYE_OFF,
+            KITE_ICON_CAMERA, KITE_ICON_SPARKLES, KITE_ICON_FOLDER, KITE_ICON_FOLDER_TREE,
+            KITE_ICON_FILE_CODE, KITE_ICON_IMAGE, KITE_ICON_SEARCH, KITE_ICON_CLOSE,
+            KITE_ICON_CHEVRON_DOWN, KITE_ICON_CHEVRON_RIGHT, KITE_ICON_UNDO,
+            KITE_ICON_INFO, KITE_ICON_WARNING, KITE_ICON_ERROR, KITE_ICON_PLUG,
+            KITE_ICON_CODICON_PROPERTY, KITE_ICON_CODICON_WARNING, KITE_ICON_CODICON_ERROR, KITE_ICON_CODICON_INFO
         };
 
         for (const char* icon : requiredIcons) {
@@ -154,7 +154,7 @@ namespace {
         UIIcons::DrawGizmoSpaceIcon(dl, ImVec2(30.0f, 10.0f), 14.0f, true);
         UIIcons::DrawSnapIcon(dl, ImVec2(50.0f, 10.0f), 14.0f, true);
         UIIcons::DrawEyeIcon(dl, ImVec2(70.0f, 10.0f), 14.0f, true);
-        UIIcons::DrawAssetTypeVectorIcon(dl, ImVec2(90.0f, 10.0f), 16.0f, ".axlemat");
+        UIIcons::DrawAssetTypeVectorIcon(dl, ImVec2(90.0f, 10.0f), 16.0f, ".kitemat");
         UIIcons::DrawLogSeverityIcon(dl, ImVec2(110.0f, 10.0f), 14.0f, 2);
 
         ImGui::EndFrame();
@@ -166,6 +166,6 @@ namespace {
 int main() {
     if (!TestObsidianPaletteAndMetrics()) return 1;
     if (!TestFontAtlasAndBundledIcons()) return 2;
-    std::cout << "AxleEditorThemeTests passed.\n";
+    std::cout << "KiteEditorThemeTests passed.\n";
     return 0;
 }

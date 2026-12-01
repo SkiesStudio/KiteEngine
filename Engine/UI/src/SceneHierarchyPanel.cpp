@@ -1,42 +1,42 @@
-#include <Axle/SceneHierarchyPanel.hpp>
-#include <Axle/MeshResourceResolver.hpp>
-#include <Axle/SceneMeshResourceResolver.hpp>
-#include <Axle/UIPalettePanel.hpp>
-#include <Axle/AssetPreviewPanel.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/AudioComponents.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/UIComponents.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/ScriptableEntity.hpp>
-#include <Axle/ScriptRegistry.hpp>
-#include <Axle/PrimitiveMesh.hpp>
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/SceneRenderBridge.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/PrefabComposer.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Texture2D.hpp>
-#include <Axle/PhysicsMaterial.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/PlatformUtils.hpp>
-#include <Axle/AudioEngine.hpp>
-#include <Axle/AudioSource.hpp>
-#include <Axle/AudioClip.hpp>
-#include <Axle/UIVectorIcons.hpp>
-#include <Axle/EditorTheme.hpp>
-#include <Axle/EditorIcons.hpp>
-#include <Axle/EditorWidgets.hpp>
-#include <Axle/ImGuiLayer.hpp>
-#include <Axle/UI/UINode.hpp>
-#include <Axle/UI/UIDocument.hpp>
+#include <Kite/SceneHierarchyPanel.hpp>
+#include <Kite/MeshResourceResolver.hpp>
+#include <Kite/SceneMeshResourceResolver.hpp>
+#include <Kite/UIPalettePanel.hpp>
+#include <Kite/AssetPreviewPanel.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/AudioComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/UIComponents.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/ScriptRegistry.hpp>
+#include <Kite/PrimitiveMesh.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/SceneRenderBridge.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/PrefabComposer.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Texture2D.hpp>
+#include <Kite/PhysicsMaterial.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/PlatformUtils.hpp>
+#include <Kite/AudioEngine.hpp>
+#include <Kite/AudioSource.hpp>
+#include <Kite/AudioClip.hpp>
+#include <Kite/UIVectorIcons.hpp>
+#include <Kite/EditorTheme.hpp>
+#include <Kite/EditorIcons.hpp>
+#include <Kite/EditorWidgets.hpp>
+#include <Kite/ImGuiLayer.hpp>
+#include <Kite/UI/UINode.hpp>
+#include <Kite/UI/UIDocument.hpp>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <glm/gtc/type_ptr.hpp>
@@ -44,14 +44,14 @@
 #include <cstring>
 #include <filesystem>
 
-#include <Axle/VertexArray.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
+#include <Kite/VertexArray.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
 #include <algorithm>
 #include <cctype>
 #include <fstream>
 #include <GLFW/glfw3.h>
 
-namespace Axle {
+namespace Kite {
 
     static bool ContainsIgnoreCase(const std::string& str, const std::string& query) {
         if (query.empty()) return true;
@@ -465,7 +465,7 @@ namespace Axle {
             ImGui::SetNextWindowSize(ImVec2(280.0f, 400.0f), ImGuiCond_FirstUseEver);
             if (ImGui::Begin("Hierarchy", nullptr)) {
                 // Header Bar: UE5 Outliner Create Dropdown & Search Input
-                if (EditorWidgets::AccentButton(AXLE_ICON_PLUS " Add " AXLE_ICON_CHEVRON_DOWN "##OutlinerAdd",
+                if (EditorWidgets::AccentButton(KITE_ICON_PLUS " Add " KITE_ICON_CHEVRON_DOWN "##OutlinerAdd",
                                                 EditorTheme::AccentBlue, ImVec2(72.0f, 24.0f))) {
                     ImGui::OpenPopup("CreateEntityPopup");
                 }
@@ -534,7 +534,7 @@ namespace Axle {
                         if (draggedEntity) {
                             draggedEntity.Unparent();
                             m_SelectedEntity = draggedEntity;
-                            AXLE_INFO("Unparented Entity '{0}' to Root via Tree Drag & Drop", draggedEntity.GetName());
+                            KITE_INFO("Unparented Entity '{0}' to Root via Tree Drag & Drop", draggedEntity.GetName());
                         }
                     }
 
@@ -543,7 +543,7 @@ namespace Axle {
                         std::filesystem::path p(pathStr);
                         std::string ext = p.extension().string();
                         std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
-                        if (ext == ".axleasset" && PrefabSerializer::IsPrefabFile(p)) {
+                        if (ext == ".kiteasset" && PrefabSerializer::IsPrefabFile(p)) {
                             SceneSerializerContext ctx;
                             ctx.CubeMesh = m_CubeMesh;
                             ctx.SphereMesh = m_SphereMesh;
@@ -554,14 +554,14 @@ namespace Axle {
                             if (spawned) {
                                 m_SelectedEntity = spawned;
                             }
-                        } else if (ext == ".axlemesh" || ext == ".axle" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
+                        } else if (ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
                             {
-                                if (ext != ".axlemesh" && ext != ".axle") {
-                                    std::filesystem::path axlePath = p.parent_path() / (p.stem().string() + ".axlemesh");
-                                    if (!std::filesystem::exists(axlePath)) {
-                                        AssetSerializer::AutoConvertModel(p, axlePath, true);
+                                if (ext != ".kitemesh" && ext != ".kite") {
+                                    std::filesystem::path kitePath = p.parent_path() / (p.stem().string() + ".kitemesh");
+                                    if (!std::filesystem::exists(kitePath)) {
+                                        AssetSerializer::AutoConvertModel(p, kitePath, true);
                                     }
-                                    p = axlePath;
+                                    p = kitePath;
                                 }
 
                             auto pkg = AssetSerializer::LoadPackage(p);
@@ -593,7 +593,7 @@ namespace Axle {
                                         rootHierarchy.Children.push_back((entt::entity)childEntity);
                                     }
                                     m_SelectedEntity = rootEntity;
-                                    AXLE_INFO("Instantiated Model Package '{0}' ({1} submeshes) via Scene Hierarchy drop", 
+                                    KITE_INFO("Instantiated Model Package '{0}' ({1} submeshes) via Scene Hierarchy drop", 
                                         rootTag, pkg.Parts.size());
                                 } else if (!pkg.Parts.empty()) {
                                     const auto& part = pkg.Parts[0];
@@ -610,7 +610,7 @@ namespace Axle {
                                         part.LoadedMesh.SourceData.ColorSecondary
                                     );
                                     m_SelectedEntity = newEnt;
-                                    AXLE_INFO("Instantiated 3D model '{0}' via Scene Hierarchy drop", p.filename().string());
+                                    KITE_INFO("Instantiated 3D model '{0}' via Scene Hierarchy drop", p.filename().string());
                                 }
                             }
                         }
@@ -632,7 +632,7 @@ namespace Axle {
                             if (draggedEntity) {
                                 draggedEntity.Unparent();
                                 m_SelectedEntity = draggedEntity;
-                                AXLE_INFO("Unparented Entity '{0}' to Root via Tree Drag & Drop", draggedEntity.GetName());
+                                KITE_INFO("Unparented Entity '{0}' to Root via Tree Drag & Drop", draggedEntity.GetName());
                             }
                         }
                         ImGui::EndDragDropTarget();
@@ -694,7 +694,7 @@ namespace Axle {
                     ImGui::Spacing();
 
                     float availW = ImGui::GetContentRegionAvail().x;
-                    if (EditorWidgets::AccentButton(AXLE_ICON_PLUS " Create Entity", EditorTheme::AccentBlue, ImVec2(availW, 28.0f))) {
+                    if (EditorWidgets::AccentButton(KITE_ICON_PLUS " Create Entity", EditorTheme::AccentBlue, ImVec2(availW, 28.0f))) {
                         ImGui::OpenPopup("PropsCreateEntityPopup");
                     }
 
@@ -710,7 +710,7 @@ namespace Axle {
                             std::filesystem::path p(pathStr);
                             std::string ext = p.extension().string();
                             std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
-                            if (ext == ".axleasset" && PrefabSerializer::IsPrefabFile(p)) {
+                            if (ext == ".kiteasset" && PrefabSerializer::IsPrefabFile(p)) {
                                 SceneSerializerContext ctx;
                                 ctx.CubeMesh = m_CubeMesh;
                                 ctx.SphereMesh = m_SphereMesh;
@@ -721,14 +721,14 @@ namespace Axle {
                                 if (spawned) {
                                     m_SelectedEntity = spawned;
                                 }
-                            } else if (ext == ".axlemesh" || ext == ".axle" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
+                            } else if (ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
                                 {
-                                    if (ext != ".axlemesh" && ext != ".axle") {
-                                        std::filesystem::path axlePath = p.parent_path() / (p.stem().string() + ".axlemesh");
-                                        if (!std::filesystem::exists(axlePath)) {
-                                            AssetSerializer::AutoConvertModel(p, axlePath, true);
+                                    if (ext != ".kitemesh" && ext != ".kite") {
+                                        std::filesystem::path kitePath = p.parent_path() / (p.stem().string() + ".kitemesh");
+                                        if (!std::filesystem::exists(kitePath)) {
+                                            AssetSerializer::AutoConvertModel(p, kitePath, true);
                                         }
-                                        p = axlePath;
+                                        p = kitePath;
                                     }
 
                                 auto pkg = AssetSerializer::LoadPackage(p);
@@ -760,7 +760,7 @@ namespace Axle {
                                             rootHierarchy.Children.push_back((entt::entity)childEntity);
                                         }
                                         m_SelectedEntity = rootEntity;
-                                        AXLE_INFO("Instantiated Model Package '{0}' ({1} submeshes) via Properties drop", 
+                                        KITE_INFO("Instantiated Model Package '{0}' ({1} submeshes) via Properties drop", 
                                             rootTag, pkg.Parts.size());
                                     } else if (!pkg.Parts.empty()) {
                                         const auto& part = pkg.Parts[0];
@@ -777,7 +777,7 @@ namespace Axle {
                                             part.LoadedMesh.SourceData.ColorSecondary
                                         );
                                         m_SelectedEntity = newEnt;
-                                        AXLE_INFO("Instantiated 3D model '{0}' via Properties drop", p.filename().string());
+                                        KITE_INFO("Instantiated 3D model '{0}' via Properties drop", p.filename().string());
                                     }
                                 }
                             }
@@ -800,7 +800,7 @@ namespace Axle {
                     if (duplicated) {
                         m_SelectedEntity = duplicated;
                         if (m_OnCommitSceneTransaction) m_OnCommitSceneTransaction(false);
-                        AXLE_INFO("Duplicated Entity '{0}' via Ctrl+D", duplicated.GetName());
+                        KITE_INFO("Duplicated Entity '{0}' via Ctrl+D", duplicated.GetName());
                     } else if (m_OnCancelSceneTransaction) {
                         m_OnCancelSceneTransaction();
                     }
@@ -900,7 +900,7 @@ namespace Axle {
                     draggedEntity.SetParent(entity);
                     m_SelectedEntity = draggedEntity;
                     if (m_OnCommitSceneTransaction) m_OnCommitSceneTransaction(false);
-                    AXLE_INFO("Reparented Entity '{0}' under '{1}' via Tree Drag & Drop", draggedEntity.GetName(), entity.GetName());
+                    KITE_INFO("Reparented Entity '{0}' under '{1}' via Tree Drag & Drop", draggedEntity.GetName(), entity.GetName());
                 }
             }
 
@@ -923,8 +923,8 @@ namespace Axle {
                         }
                     }
                     m_SelectedEntity = entity;
-                    AXLE_INFO("Attached Script '{0}' to Entity '{1}' via Tree Drag & Drop", scriptName, tag);
-                } else if (ext == ".axleasset" && AssetDSL::PeekAssetKindFromFile(p.string()) == AssetKind::Material) {
+                    KITE_INFO("Attached Script '{0}' to Entity '{1}' via Tree Drag & Drop", scriptName, tag);
+                } else if (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(p.string()) == AssetKind::Material) {
                     MaterialComponent matComp;
                     if (ApplyMaterialAssetToComponent(p, matComp)) {
                         if (entity.HasComponent<MaterialComponent>()) {
@@ -933,7 +933,7 @@ namespace Axle {
                             entity.AddComponent<MaterialComponent>(matComp);
                         }
                         m_SelectedEntity = entity;
-                        AXLE_INFO("Applied Material '{0}' to Entity '{1}' via Tree Drag & Drop", p.stem().string(), tag);
+                        KITE_INFO("Applied Material '{0}' to Entity '{1}' via Tree Drag & Drop", p.stem().string(), tag);
                     }
                 }
             }
@@ -1050,7 +1050,7 @@ namespace Axle {
                 if (duplicated) {
                     m_SelectedEntity = duplicated;
                     if (m_OnCommitSceneTransaction) m_OnCommitSceneTransaction(false);
-                    AXLE_INFO("Duplicated Entity '{0}' via Context Menu", duplicated.GetName());
+                    KITE_INFO("Duplicated Entity '{0}' via Context Menu", duplicated.GetName());
                 } else if (m_OnCancelSceneTransaction) {
                     m_OnCancelSceneTransaction();
                 }
@@ -1058,10 +1058,10 @@ namespace Axle {
 
             if (ImGui::MenuItem("Save as Prefab...")) {
                 std::string entityTag = entity.HasComponent<TagComponent>() ? entity.GetComponent<TagComponent>().Tag : "Prefab";
-                std::filesystem::path outPath = FileSystem::GetAssetDirectory() / (entityTag + ".axleasset");
+                std::filesystem::path outPath = FileSystem::GetAssetDirectory() / (entityTag + ".kiteasset");
                 int counter = 1;
                 while (std::filesystem::exists(outPath)) {
-                    outPath = FileSystem::GetAssetDirectory() / (entityTag + "_" + std::to_string(counter++) + ".axleasset");
+                    outPath = FileSystem::GetAssetDirectory() / (entityTag + "_" + std::to_string(counter++) + ".kiteasset");
                 }
                 if (PrefabSerializer::Serialize(outPath, entity, m_PhysicsScene)) {
                     AssetManager::GetOrCreateMetadata(outPath);

@@ -1,8 +1,8 @@
-#include <Axle/PhysicsDebugRenderer.hpp>
-#include <Axle/RenderCommand.hpp>
-#include <Axle/Window.hpp>
+#include <Kite/PhysicsDebugRenderer.hpp>
+#include <Kite/RenderCommand.hpp>
+#include <Kite/Window.hpp>
 
-namespace Axle {
+namespace Kite {
 
     PhysicsDebugRenderer::PhysicsDebugRenderer()
         : JPH::DebugRendererSimple() {

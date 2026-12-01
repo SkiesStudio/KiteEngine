@@ -1,4 +1,4 @@
-#include <Axle/Path.hpp>
+#include <Kite/Path.hpp>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -8,34 +8,34 @@
 #endif
 #include <windows.h>
 #endif
-#include <Axle/AssetPreviewPanel.hpp>
-#include <Axle/EditorTheme.hpp>
-#include <Axle/EditorIcons.hpp>
-#include <Axle/RenderService.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/Texture2D.hpp>
+#include <Kite/AssetPreviewPanel.hpp>
+#include <Kite/EditorTheme.hpp>
+#include <Kite/EditorIcons.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/Texture2D.hpp>
 #include <Extensions/NRIHelper.h>
-#include <Axle/ImageSource.hpp>
-#include <Axle/ImageTextureCache.hpp>
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/RenderCommand.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/SceneHierarchyPanel.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/SceneRenderBridge.hpp>
-#include <Axle/PrimitiveMesh.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/ImageSource.hpp>
+#include <Kite/ImageTextureCache.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/RenderCommand.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/SceneHierarchyPanel.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/SceneRenderBridge.hpp>
+#include <Kite/PrimitiveMesh.hpp>
+#include <Kite/Log.hpp>
 #include <imgui.h>
 #include <glad/glad.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -46,7 +46,7 @@
 #include <vector>
 #include <functional>
 
-namespace Axle {
+namespace Kite {
     namespace {
         bool UsesRefractionPreview(const MaterialComponent& material) {
             return RHI::RHIDevice::Get().IsNativeReady() && material.SurfaceType == SurfaceType::Transparent &&
@@ -195,10 +195,10 @@ namespace Axle {
         std::string ext = PathToUtf8(assetPath.extension());
         std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
 
-        const AssetKind dslKind = (ext == ".axleasset") ? AssetDSL::PeekAssetKindFromFile(PathToUtf8(assetPath)) : AssetKind::Unknown;
+        const AssetKind dslKind = (ext == ".kiteasset") ? AssetDSL::PeekAssetKindFromFile(PathToUtf8(assetPath)) : AssetKind::Unknown;
         bool isMaterial = (dslKind == AssetKind::Material);
         bool isPrefab = (dslKind == AssetKind::Prefab);
-        bool is3D = (ext == ".axlemesh" || ext == ".axle" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx" ||
+        bool is3D = (ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx" ||
             isMaterial || isPrefab || (dslKind == AssetKind::Mesh));
         if (!is3D) {
             m_HasAsset = false;
@@ -218,7 +218,7 @@ namespace Axle {
                 m_CurrentPackage.HalfExtent = glm::vec3(0.5f);
                 m_CurrentPackage.Success = true;
 
-                AxlePackagePart previewPart;
+                KitePackagePart previewPart;
                 previewPart.LoadedMesh.Success = true;
                 std::shared_ptr<VertexArray> partVao = nullptr;
 
@@ -402,7 +402,7 @@ namespace Axle {
     }
 
     bool AssetPreviewPanel::IsMaterialPreview() const {
-        return !m_CurrentAssetPath.empty() && m_CurrentAssetPath.extension() == ".axleasset"
+        return !m_CurrentAssetPath.empty() && m_CurrentAssetPath.extension() == ".kiteasset"
             && AssetDSL::PeekAssetKindFromFile(PathToUtf8(m_CurrentAssetPath)) == AssetKind::Material;
     }
 
@@ -433,7 +433,7 @@ namespace Axle {
 
         if (m_IsPrefab) {
             auto spawned = m_Scene->InstantiatePrefab(m_CurrentAssetPath, m_PhysicsScene, glm::vec3(0.0f, 1.0f, 0.0f), m_SerializerContext);
-            AXLE_INFO("AssetPreviewPanel: Instantiated Prefab '{0}'", PathToUtf8(m_CurrentAssetPath.filename()));
+            KITE_INFO("AssetPreviewPanel: Instantiated Prefab '{0}'", PathToUtf8(m_CurrentAssetPath.filename()));
             return;
         }
 
@@ -478,7 +478,7 @@ namespace Axle {
                 childEntity.AddComponent<HierarchyComponent>(static_cast<entt::entity>(rootEntity));
                 rootHierarchy.Children.push_back(static_cast<entt::entity>(childEntity));
             }
-            AXLE_INFO("AssetPreviewPanel: Instantiated package '{0}' ({1} subparts)", rootTag, m_CurrentPackage.Parts.size());
+            KITE_INFO("AssetPreviewPanel: Instantiated package '{0}' ({1} subparts)", rootTag, m_CurrentPackage.Parts.size());
         } else {
             const auto& part = m_CurrentPackage.Parts[0];
             auto vao = !m_PartVAOs.empty() ? m_PartVAOs[0] : nullptr;
@@ -503,7 +503,7 @@ namespace Axle {
                 entity.AddComponent<RigidBody3D>(bodyId, true);
                 entity.AddComponent<CollisionShape3D>(CollisionShapeType::Box, part.LoadedMesh.SourceData.HalfExtent, 0.70f, 0.15f);
             }
-            AXLE_INFO("AssetPreviewPanel: Instantiated single mesh '{0}'", tag);
+            KITE_INFO("AssetPreviewPanel: Instantiated single mesh '{0}'", tag);
         }
     }
 
@@ -531,7 +531,7 @@ namespace Axle {
     void AssetPreviewPanel::LoadCustomPreviewMesh(const std::filesystem::path& meshPath) {
         if (!std::filesystem::exists(meshPath)) return;
         m_CustomMeshPath = meshPath;
-        AxleLoadedPackage pkg = AssetSerializer::LoadPackage(meshPath);
+        KiteLoadedPackage pkg = AssetSerializer::LoadPackage(meshPath);
         if (pkg.Success && !pkg.Parts.empty()) {
             m_CustomMeshVAO = CreateVertexArrayFromMeshSource(pkg.Parts[0].LoadedMesh.SourceData);
             m_TotalVertices = pkg.Parts[0].LoadedMesh.SourceData.Vertices.size();
@@ -826,7 +826,7 @@ namespace Axle {
         m_PreviewEntity = m_PreviewScene->CreateEntity("PreviewObject");
 
         bool isMaterial = (!m_CurrentAssetPath.empty() && 
-                           m_CurrentAssetPath.extension() == ".axleasset" && 
+                           m_CurrentAssetPath.extension() == ".kiteasset" && 
                            AssetDSL::PeekAssetKindFromFile(PathToUtf8(m_CurrentAssetPath)) == AssetKind::Material);
 
         if (isMaterial) {
@@ -912,7 +912,7 @@ namespace Axle {
 
                 }
                 pmc.VAO = i < m_PartVAOs.size() ? m_PartVAOs[i] : nullptr;
-                pmc.Source=std::make_shared<AxleMeshSource>(part.LoadedMesh.SourceData);
+                pmc.Source=std::make_shared<KiteMeshSource>(part.LoadedMesh.SourceData);
                 pmc.Color1 = part.LoadedMesh.SourceData.ColorPrimary;
                 pmc.Color2 = part.LoadedMesh.SourceData.ColorSecondary;
                 pmc.PatternMode = part.LoadedMesh.SourceData.PatternMode;
@@ -979,7 +979,7 @@ namespace Axle {
         SceneRenderSettings settings = BuildEffectivePreviewSettings(isMaterial, false);
         const uint32_t probeSampleCount = (!m_MatchSceneRenderPolicy || !m_HasSceneRenderSettings || isMaterial) ? 1u : settings.MSAASamples;
         const bool wantsSSS = m_PreviewScene &&
-            Axle::SceneRequiresSubsurfacePass(*m_PreviewScene, settings, probeSampleCount);
+            Kite::SceneRequiresSubsurfacePass(*m_PreviewScene, settings, probeSampleCount);
         settings = BuildEffectivePreviewSettings(isMaterial, wantsSSS);
         m_LastEffectiveSettings = settings;
 
@@ -998,8 +998,8 @@ namespace Axle {
                 m_Scene->GetInstanceId(), lifetime ? lifetime->Epoch.load(std::memory_order_relaxed) : 0};
         }
 
-        const auto authoredFog = m_PreviewScene ? Axle::ExtractVolumetricFog(*m_PreviewScene) : std::nullopt;
-        const auto authoredDDGI = m_PreviewScene ? Axle::ExtractDDGIProbeGrid(*m_PreviewScene) : std::nullopt;
+        const auto authoredFog = m_PreviewScene ? Kite::ExtractVolumetricFog(*m_PreviewScene) : std::nullopt;
+        const auto authoredDDGI = m_PreviewScene ? Kite::ExtractDDGIProbeGrid(*m_PreviewScene) : std::nullopt;
         if (RHI::RHIDevice::Get().IsNativeReady() && m_RHIViewport && m_RHIViewport->IsValid()) {
             if (!m_RHIViewport->SetRenderOptions(settings, authoredFog ? &*authoredFog : nullptr,
                                                  authoredDDGI ? &*authoredDDGI : nullptr, wantsSSS)) {
@@ -1029,7 +1029,7 @@ namespace Axle {
             if (!m_RenderDiagnostic.empty()) m_RenderDiagnostic += '\n';
             m_RenderDiagnostic += diagnostic;
         }
-        if (!result.Success) AXLE_CORE_WARN("Asset preview failed: {0}",m_RenderDiagnostic);
+        if (!result.Success) KITE_CORE_WARN("Asset preview failed: {0}",m_RenderDiagnostic);
     }
 
     void AssetPreviewPanel::RenderPreviewViewport() {
@@ -1107,7 +1107,7 @@ namespace Axle {
                 std::filesystem::path droppedPath(pathStr);
                 std::string ext = PathToUtf8(droppedPath.extension());
                 std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
-                if (ext == ".axlemesh" || ext == ".axle" || ext == ".obj" || ext == ".glb" || ext == ".gltf") {
+                if (ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".glb" || ext == ".gltf") {
                     LoadCustomPreviewMesh(droppedPath);
                 }
             }
@@ -1325,7 +1325,7 @@ namespace Axle {
             ImGui::Spacing();
             ImGui::TextColored(ImVec4(0.45f, 0.70f, 0.95f, 1.0f), "  No 3D Asset Selected");
             ImGui::Spacing();
-            ImGui::TextDisabled("  Click any 3D model asset (.axle, .glb, .obj)\n  in the Content Browser to inspect it in 3D.");
+            ImGui::TextDisabled("  Click any 3D model asset (.kite, .glb, .obj)\n  in the Content Browser to inspect it in 3D.");
             ImGui::End();
             return;
         }

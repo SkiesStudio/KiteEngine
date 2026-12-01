@@ -1,28 +1,28 @@
 #pragma once
 
 #include "PassShaderUtils.hpp"
-#include <Axle/DDGIShaderConstants.hpp>
-#include <Axle/RenderGraph.hpp>
-#include <Axle/RenderPass.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHIBufferRing.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIDescriptorRing.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHISampler.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHITransform.hpp>
-#include <Axle/ScenePassConstants.hpp>
+#include <Kite/DDGIShaderConstants.hpp>
+#include <Kite/RenderGraph.hpp>
+#include <Kite/RenderPass.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHIBufferRing.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIDescriptorRing.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHISampler.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHITransform.hpp>
+#include <Kite/ScenePassConstants.hpp>
 #include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
 #include <vector>
 
-namespace Axle {
+namespace Kite {
     class RenderWorld;
     class ViewContext;
     struct DDGIHistoryFrame;
@@ -34,7 +34,7 @@ namespace Axle {
     }
 }
 
-namespace Axle::Passes {
+namespace Kite::Passes {
     struct SceneFrameState;
     struct DDGICaptureDraw {
         const RHI::RHIMeshView* Mesh = nullptr;

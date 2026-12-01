@@ -3,9 +3,9 @@
 #include <string>
 #include <vector>
 #include <filesystem>
-#include <Axle/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
 
-namespace Axle {
+namespace Kite {
 
     // CPU-testable verification helpers for VFX acceptance harness
     bool ParseVFXBackendOption(const char* envVal, RHI::RHIType& outBackend, std::string& outError);
@@ -24,5 +24,5 @@ namespace Axle {
     // Full real GPU integration test entry point (executed when physical GPU is available)
     bool VerifyVFXRendering(const std::filesystem::path& root);
 
-} // namespace Axle
+} // namespace Kite
 

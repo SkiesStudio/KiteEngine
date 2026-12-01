@@ -1,13 +1,13 @@
-#include <Axle/AnimationRetargeter.hpp>
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AnimationPose.hpp>
-#include <Axle/FileSystem.hpp>
+#include <Kite/AnimationRetargeter.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationPose.hpp>
+#include <Kite/FileSystem.hpp>
 #include <algorithm>
 #include <cmath>
 #include <unordered_map>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 namespace {
 
     bool IsFiniteFloat(float v) {

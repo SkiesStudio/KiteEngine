@@ -1,6 +1,6 @@
-#include <Axle/FontRasterizer.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/FontRasterizer.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
 #include "EmbeddedRobotoFont.hpp"
 
 #define STB_RECT_PACK_IMPLEMENTATION
@@ -14,7 +14,7 @@
 #include <filesystem>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 
@@ -375,4 +375,4 @@ namespace Axle {
         return cached;
     }
 
-} // namespace Axle
+} // namespace Kite

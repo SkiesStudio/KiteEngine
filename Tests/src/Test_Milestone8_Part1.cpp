@@ -1,5 +1,5 @@
 #include "TestCommon.hpp"
-#include <Axle/VFXComponents.hpp>
+#include <Kite/VFXComponents.hpp>
 
 // =============================================================================
 // TEST STEP 42: Phase 31 Step 1 - Core VFX Architecture, Particle Emitter Data & Memory Model
@@ -13,7 +13,7 @@ bool RunTest_Step42_Phase31_Step1_CoreVFXArchitectureAndParticlePool() {
     std::cout << "\n[42.1] Testing ParticlePool Pre-allocation & Capacity Guarantees..." << std::endl;
     {
         constexpr uint32_t TEST_CAPACITY = 100;
-        Axle::ParticlePool pool(TEST_CAPACITY);
+        Kite::ParticlePool pool(TEST_CAPACITY);
         assert(pool.GetCapacity() == TEST_CAPACITY);
         assert(pool.GetActiveCount() == 0);
         assert(pool.IsEmpty());
@@ -26,7 +26,7 @@ bool RunTest_Step42_Phase31_Step1_CoreVFXArchitectureAndParticlePool() {
 
         // Spawn to maximum capacity
         for (uint32_t i = 0; i < TEST_CAPACITY; ++i) {
-            Axle::ParticleSpawnData data;
+            Kite::ParticleSpawnData data;
             data.Position = glm::vec3(static_cast<float>(i), 0.0f, 0.0f);
             data.Lifetime = 2.0f;
             data.CustomFlags = i;
@@ -39,9 +39,9 @@ bool RunTest_Step42_Phase31_Step1_CoreVFXArchitectureAndParticlePool() {
         assert(!pool.IsEmpty());
 
         // Attempting to spawn past capacity must return INVALID_INDEX and not reallocate
-        Axle::ParticleSpawnData overflowData;
+        Kite::ParticleSpawnData overflowData;
         uint32_t overflowIdx = pool.Spawn(overflowData);
-        assert(overflowIdx == Axle::ParticlePool::INVALID_INDEX);
+        assert(overflowIdx == Kite::ParticlePool::INVALID_INDEX);
         assert(pool.GetActiveCount() == TEST_CAPACITY);
 
         // Verify pointers remain completely unchanged (zero reallocation)
@@ -56,9 +56,9 @@ bool RunTest_Step42_Phase31_Step1_CoreVFXArchitectureAndParticlePool() {
     std::cout << "\n[42.2] Testing ParticlePool O(1) Swap-and-Pop Lifecycle & Contiguity..." << std::endl;
     {
         constexpr uint32_t TEST_CAPACITY = 50;
-        Axle::ParticlePool pool(TEST_CAPACITY);
+        Kite::ParticlePool pool(TEST_CAPACITY);
         for (uint32_t i = 0; i < 20; ++i) {
-            Axle::ParticleSpawnData data;
+            Kite::ParticleSpawnData data;
             data.Position = glm::vec3(0.0f, static_cast<float>(i), 0.0f);
             data.CustomFlags = 1000 + i;
             pool.Spawn(data);
@@ -86,8 +86,8 @@ bool RunTest_Step42_Phase31_Step1_CoreVFXArchitectureAndParticlePool() {
     std::cout << "\n[42.3] Testing Emitter Geometric Shapes Sampling..." << std::endl;
     {
         // Point Shape
-        Axle::ParticleEmitterShape pointShape;
-        pointShape.Type = Axle::ParticleEmitterShapeType::Point;
+        Kite::ParticleEmitterShape pointShape;
+        pointShape.Type = Kite::ParticleEmitterShapeType::Point;
         pointShape.Direction = glm::vec3(0.0f, 1.0f, 0.0f);
         glm::vec3 offset, dir;
         pointShape.Sample(offset, dir);
@@ -95,8 +95,8 @@ bool RunTest_Step42_Phase31_Step1_CoreVFXArchitectureAndParticlePool() {
         assert(std::abs(dir.y - 1.0f) < 0.0001f);
 
         // Sphere Shape (Radius 2.0f)
-        Axle::ParticleEmitterShape sphereShape;
-        sphereShape.Type = Axle::ParticleEmitterShapeType::Sphere;
+        Kite::ParticleEmitterShape sphereShape;
+        sphereShape.Type = Kite::ParticleEmitterShapeType::Sphere;
         sphereShape.Radius = 2.0f;
         for (int i = 0; i < 50; ++i) {
             sphereShape.Sample(offset, dir);
@@ -105,8 +105,8 @@ bool RunTest_Step42_Phase31_Step1_CoreVFXArchitectureAndParticlePool() {
         }
 
         // Hemisphere Shape (Direction = +Y)
-        Axle::ParticleEmitterShape hemiShape;
-        hemiShape.Type = Axle::ParticleEmitterShapeType::Hemisphere;
+        Kite::ParticleEmitterShape hemiShape;
+        hemiShape.Type = Kite::ParticleEmitterShapeType::Hemisphere;
         hemiShape.Direction = glm::vec3(0.0f, 1.0f, 0.0f);
         hemiShape.Radius = 3.0f;
         for (int i = 0; i < 50; ++i) {
@@ -116,8 +116,8 @@ bool RunTest_Step42_Phase31_Step1_CoreVFXArchitectureAndParticlePool() {
         }
 
         // Box Shape (Extents = (1, 2, 3))
-        Axle::ParticleEmitterShape boxShape;
-        boxShape.Type = Axle::ParticleEmitterShapeType::Box;
+        Kite::ParticleEmitterShape boxShape;
+        boxShape.Type = Kite::ParticleEmitterShapeType::Box;
         boxShape.BoxExtents = glm::vec3(1.0f, 2.0f, 3.0f);
         for (int i = 0; i < 50; ++i) {
             boxShape.Sample(offset, dir);
@@ -127,8 +127,8 @@ bool RunTest_Step42_Phase31_Step1_CoreVFXArchitectureAndParticlePool() {
         }
 
         // Cone Shape (Direction = +Z, Angle = 30 deg)
-        Axle::ParticleEmitterShape coneShape;
-        coneShape.Type = Axle::ParticleEmitterShapeType::Cone;
+        Kite::ParticleEmitterShape coneShape;
+        coneShape.Type = Kite::ParticleEmitterShapeType::Cone;
         coneShape.Direction = glm::vec3(0.0f, 0.0f, 1.0f);
         coneShape.ConeAngle = glm::radians(30.0f);
         coneShape.Radius = 0.5f;
@@ -140,8 +140,8 @@ bool RunTest_Step42_Phase31_Step1_CoreVFXArchitectureAndParticlePool() {
         }
 
         // Line Shape (Length = 4.0f)
-        Axle::ParticleEmitterShape lineShape;
-        lineShape.Type = Axle::ParticleEmitterShapeType::Line;
+        Kite::ParticleEmitterShape lineShape;
+        lineShape.Type = Kite::ParticleEmitterShapeType::Line;
         lineShape.LineLength = 4.0f;
         for (int i = 0; i < 50; ++i) {
             lineShape.Sample(offset, dir);
@@ -155,14 +155,14 @@ bool RunTest_Step42_Phase31_Step1_CoreVFXArchitectureAndParticlePool() {
     // [42.4] Test ParticleSystem Spawning Rates & Bursts
     std::cout << "\n[42.4] Testing ParticleSystem Spawning Rates & Bursts..." << std::endl;
     {
-        Axle::ParticleEmitterConfig cfg;
+        Kite::ParticleEmitterConfig cfg;
         cfg.EmissionRate = 50.0f;
         cfg.BurstCount = 0;
         cfg.BurstInterval = 0.0f;
         cfg.MaxParticles = 1000;
-        cfg.Lifetime = Axle::FloatRange(2.0f, 2.0f);
+        cfg.Lifetime = Kite::FloatRange(2.0f, 2.0f);
 
-        Axle::ParticleSystem sys(cfg);
+        Kite::ParticleSystem sys(cfg);
         assert(sys.GetActiveParticleCount() == 0);
 
         // Update 0.1s -> should spawn exactly 5 particles (50 * 0.1)
@@ -198,17 +198,17 @@ bool RunTest_Step42_Phase31_Step1_CoreVFXArchitectureAndParticlePool() {
     // [42.5] Test Kinematics Integration, Drag & Gravity
     std::cout << "\n[42.5] Testing Kinematics Integration, Drag & Gravity..." << std::endl;
     {
-        Axle::ParticleEmitterConfig cfg;
+        Kite::ParticleEmitterConfig cfg;
         cfg.EmissionRate = 0.0f;
         cfg.MaxParticles = 100;
         cfg.ConstantAcceleration = glm::vec3(5.0f, 0.0f, 0.0f);
         cfg.GravityModifier = 1.0f; // -9.81 on Y
         cfg.Drag = 0.0f;
-        cfg.Lifetime = Axle::FloatRange(5.0f, 5.0f);
-        cfg.InitialSpeed = Axle::FloatRange(0.0f, 0.0f);
-        cfg.Shape.Type = Axle::ParticleEmitterShapeType::Point;
+        cfg.Lifetime = Kite::FloatRange(5.0f, 5.0f);
+        cfg.InitialSpeed = Kite::FloatRange(0.0f, 0.0f);
+        cfg.Shape.Type = Kite::ParticleEmitterShapeType::Point;
 
-        Axle::ParticleSystem sys(cfg);
+        Kite::ParticleSystem sys(cfg);
         sys.EmitBurst(1, glm::vec3(0.0f, 10.0f, 0.0f));
         assert(sys.GetActiveParticleCount() == 1);
 
@@ -244,14 +244,14 @@ bool RunTest_Step42_Phase31_Step1_CoreVFXArchitectureAndParticlePool() {
     // [42.6] Test Dynamic Curves & Texture Flipbook Calculation
     std::cout << "\n[42.6] Testing Dynamic Curves (Size, Color) & Flipbook UV Calculation..." << std::endl;
     {
-        Axle::ParticleEmitterConfig cfg;
+        Kite::ParticleEmitterConfig cfg;
         cfg.EmissionRate = 0.0f;
         cfg.MaxParticles = 10;
-        cfg.Lifetime = Axle::FloatRange(2.0f, 2.0f);
-        cfg.StartSize = Axle::FloatRange(1.0f, 1.0f);
-        cfg.EndSize = Axle::FloatRange(5.0f, 5.0f);
-        cfg.SizeOverLifetime = Axle::FloatCurve(1.0f, 1.0f);
-        cfg.ColorOverLifetime = Axle::ColorGradient(
+        cfg.Lifetime = Kite::FloatRange(2.0f, 2.0f);
+        cfg.StartSize = Kite::FloatRange(1.0f, 1.0f);
+        cfg.EndSize = Kite::FloatRange(5.0f, 5.0f);
+        cfg.SizeOverLifetime = Kite::FloatCurve(1.0f, 1.0f);
+        cfg.ColorOverLifetime = Kite::ColorGradient(
             glm::vec4(1.0f, 0.8f, 0.2f, 1.0f),
             glm::vec4(0.0f, 0.0f, 0.0f, 0.0f)
         );
@@ -260,7 +260,7 @@ bool RunTest_Step42_Phase31_Step1_CoreVFXArchitectureAndParticlePool() {
         cfg.TotalFrames = 4;
         cfg.AnimationCycles = 1.0f;
 
-        Axle::ParticleSystem sys(cfg);
+        Kite::ParticleSystem sys(cfg);
         sys.EmitBurst(1);
         assert(sys.GetActiveParticleCount() == 1);
 
@@ -295,29 +295,29 @@ bool RunTest_Step42_Phase31_Step1_CoreVFXArchitectureAndParticlePool() {
     // [42.7] Test Factory Presets
     std::cout << "\n[42.7] Testing Gameplay Presets (Smoke, Fire, Sparks, Burnout, Dust, Backfire)..." << std::endl;
     {
-        auto smoke = Axle::ParticleEmitterConfig::CreateSmoke();
-        assert(smoke.BlendMode == Axle::ParticleBlendMode::AlphaBlend);
+        auto smoke = Kite::ParticleEmitterConfig::CreateSmoke();
+        assert(smoke.BlendMode == Kite::ParticleBlendMode::AlphaBlend);
         assert(smoke.EmissionRate > 0.0f);
         assert(smoke.GravityModifier < 0.0f); // Buoyancy
 
-        auto fire = Axle::ParticleEmitterConfig::CreateFire();
-        assert(fire.BlendMode == Axle::ParticleBlendMode::Additive);
+        auto fire = Kite::ParticleEmitterConfig::CreateFire();
+        assert(fire.BlendMode == Kite::ParticleBlendMode::Additive);
         assert(fire.EndSize.Max < fire.StartSize.Min); // Shrinks as it burns
 
-        auto sparks = Axle::ParticleEmitterConfig::CreateSparks();
-        assert(sparks.BlendMode == Axle::ParticleBlendMode::Additive);
-        assert(sparks.Orientation == Axle::ParticleOrientation::VelocityAligned);
+        auto sparks = Kite::ParticleEmitterConfig::CreateSparks();
+        assert(sparks.BlendMode == Kite::ParticleBlendMode::Additive);
+        assert(sparks.Orientation == Kite::ParticleOrientation::VelocityAligned);
         assert(sparks.GravityModifier > 0.0f); // Gravity pulls down
 
-        auto burnout = Axle::ParticleEmitterConfig::CreateTireBurnout();
-        assert(burnout.Shape.Type == Axle::ParticleEmitterShapeType::Box);
+        auto burnout = Kite::ParticleEmitterConfig::CreateTireBurnout();
+        assert(burnout.Shape.Type == Kite::ParticleEmitterShapeType::Box);
         assert(burnout.EmissionRate >= 100.0f);
 
-        auto dust = Axle::ParticleEmitterConfig::CreateDustTrail();
-        assert(dust.Shape.Type == Axle::ParticleEmitterShapeType::Sphere);
+        auto dust = Kite::ParticleEmitterConfig::CreateDustTrail();
+        assert(dust.Shape.Type == Kite::ParticleEmitterShapeType::Sphere);
         assert(dust.EndSize.Max > 2.0f);
 
-        auto backfire = Axle::ParticleEmitterConfig::CreateExhaustBackfire();
+        auto backfire = Kite::ParticleEmitterConfig::CreateExhaustBackfire();
         assert(backfire.BurstCount > 0);
         assert(backfire.Lifetime.Max < 0.5f); // Very short lived
         std::cout << "  -> PASS: All 6 gameplay factory presets verified." << std::endl;
@@ -339,7 +339,7 @@ bool RunTest_Step43_Phase31_Step2_GPUInstancingAndBillboardingPipeline() {
 
     // [43.1] Test ParticleRenderer Initialization & Shader Pipeline
     std::cout << "\n[43.1] Testing ParticleRenderer Initialization & Shader Compilation..." << std::endl;
-    Axle::ParticleRenderer renderer;
+    Kite::ParticleRenderer renderer;
     renderer.Init();
     assert(renderer.IsInitialized());
     assert(renderer.GetShader() != nullptr);
@@ -354,34 +354,34 @@ bool RunTest_Step43_Phase31_Step2_GPUInstancingAndBillboardingPipeline() {
     const auto& instanceVBO = renderer.GetVAO()->GetVertexBuffers()[1];
     const auto& layout = instanceVBO->GetLayout();
     assert(layout.GetElements().size() == 8);
-    assert(layout.GetStride() == sizeof(Axle::ParticleInstanceVertex));
+    assert(layout.GetStride() == sizeof(Kite::ParticleInstanceVertex));
     assert(layout.GetStride() == 84);
     std::cout << "  -> PASS: Instance VBO stride verified at exactly 84 bytes per particle (including subframe blending & lighting)." << std::endl;
 
     // [43.3] Test Camera Billboarding Context & Multi-Orientation Dispatch
     std::cout << "\n[43.3] Testing Camera Billboarding Matrices & Multi-Orientation Modes..." << std::endl;
-    Axle::PerspectiveCamera camera(60.0f, 16.0f / 9.0f, 0.1f, 1000.0f);
+    Kite::PerspectiveCamera camera(60.0f, 16.0f / 9.0f, 0.1f, 1000.0f);
     camera.SetPosition(glm::vec3(0.0f, 5.0f, 15.0f));
 
     renderer.Begin(camera);
 
     // Mode 1: Spherical Camera-Facing (Smoke)
-    auto smokeConfig = Axle::ParticleEmitterConfig::CreateSmoke();
-    Axle::ParticleSystem smokeSys(smokeConfig);
+    auto smokeConfig = Kite::ParticleEmitterConfig::CreateSmoke();
+    Kite::ParticleSystem smokeSys(smokeConfig);
     smokeSys.EmitBurst(50, glm::vec3(0.0f, 0.0f, 0.0f));
     renderer.Render(smokeSys);
 
     // Mode 2: Axial-Y Cylindrical (Column)
-    auto columnConfig = Axle::ParticleEmitterConfig::CreateSmoke();
-    columnConfig.Orientation = Axle::ParticleOrientation::AxialY;
-    Axle::ParticleSystem columnSys(columnConfig);
+    auto columnConfig = Kite::ParticleEmitterConfig::CreateSmoke();
+    columnConfig.Orientation = Kite::ParticleOrientation::AxialY;
+    Kite::ParticleSystem columnSys(columnConfig);
     columnSys.EmitBurst(30, glm::vec3(2.0f, 0.0f, 0.0f));
     renderer.Render(columnSys);
 
     // Mode 3: Velocity-Aligned Stretched (Sparks)
-    auto sparksConfig = Axle::ParticleEmitterConfig::CreateSparks();
-    assert(sparksConfig.Orientation == Axle::ParticleOrientation::VelocityAligned);
-    Axle::ParticleSystem sparksSys(sparksConfig);
+    auto sparksConfig = Kite::ParticleEmitterConfig::CreateSparks();
+    assert(sparksConfig.Orientation == Kite::ParticleOrientation::VelocityAligned);
+    Kite::ParticleSystem sparksSys(sparksConfig);
     sparksSys.EmitBurst(100, glm::vec3(-2.0f, 0.0f, 0.0f));
     renderer.Render(sparksSys);
 
@@ -395,15 +395,15 @@ bool RunTest_Step43_Phase31_Step2_GPUInstancingAndBillboardingPipeline() {
     std::cout << "\n[43.4] Testing Multi-Mode Blending States..." << std::endl;
     renderer.Begin(camera);
 
-    auto fireConfig = Axle::ParticleEmitterConfig::CreateFire();
-    assert(fireConfig.BlendMode == Axle::ParticleBlendMode::Additive);
-    Axle::ParticleSystem fireSys(fireConfig);
+    auto fireConfig = Kite::ParticleEmitterConfig::CreateFire();
+    assert(fireConfig.BlendMode == Kite::ParticleBlendMode::Additive);
+    Kite::ParticleSystem fireSys(fireConfig);
     fireSys.EmitBurst(25);
     renderer.Render(fireSys);
 
-    auto dustConfig = Axle::ParticleEmitterConfig::CreateDustTrail();
-    assert(dustConfig.BlendMode == Axle::ParticleBlendMode::AlphaBlend);
-    Axle::ParticleSystem dustSys(dustConfig);
+    auto dustConfig = Kite::ParticleEmitterConfig::CreateDustTrail();
+    assert(dustConfig.BlendMode == Kite::ParticleBlendMode::AlphaBlend);
+    Kite::ParticleSystem dustSys(dustConfig);
     dustSys.EmitBurst(25);
     renderer.Render(dustSys);
 
@@ -414,10 +414,10 @@ bool RunTest_Step43_Phase31_Step2_GPUInstancingAndBillboardingPipeline() {
 
     // [43.5] Test Soft Particles Depth Buffer Integration & Linear Depth Fading
     std::cout << "\n[43.5] Testing Soft Particles Depth Buffer Sampling & Fallback..." << std::endl;
-    Axle::FramebufferSpecification fboSpec;
+    Kite::FramebufferSpecification fboSpec;
     fboSpec.Width = 1280;
     fboSpec.Height = 720;
-    auto sceneFBO = Axle::Framebuffer::Create(fboSpec);
+    auto sceneFBO = Kite::Framebuffer::Create(fboSpec);
     assert(sceneFBO->GetWidth() == 1280);
     assert(sceneFBO->GetHeight() == 720);
 
@@ -429,15 +429,15 @@ bool RunTest_Step43_Phase31_Step2_GPUInstancingAndBillboardingPipeline() {
 
     // [43.6] Bulk Instanced Load Test (10,000 Particles in 1 Draw Call)
     std::cout << "\n[43.6] Testing High-Load Single Draw Call (10,000 Particles)..." << std::endl;
-    Axle::ParticleEmitterConfig bulkConfig;
+    Kite::ParticleEmitterConfig bulkConfig;
     bulkConfig.MaxParticles = 10000;
-    Axle::ParticlePool bulkPool(10000);
+    Kite::ParticlePool bulkPool(10000);
     for (uint32_t i = 0; i < 10000; ++i) {
-        Axle::ParticleSpawnData d;
+        Kite::ParticleSpawnData d;
         d.Position = glm::vec3(
-            Axle::VFXRandom::Float(-50.0f, 50.0f),
-            Axle::VFXRandom::Float(0.0f, 20.0f),
-            Axle::VFXRandom::Float(-50.0f, 50.0f)
+            Kite::VFXRandom::Float(-50.0f, 50.0f),
+            Kite::VFXRandom::Float(0.0f, 20.0f),
+            Kite::VFXRandom::Float(-50.0f, 50.0f)
         );
         d.StartSize = 1.0f;
         d.EndSize = 1.0f;
@@ -476,14 +476,14 @@ bool RunTest_Step44_Phase31_Step3_CurlNoisePhysicsCollisionsAndForceFields() {
     {
         // 1. Scalar Simplex and fBm range checks
         glm::vec3 testP(12.34f, 56.78f, 90.12f);
-        float s = Axle::CurlNoise::Simplex(testP);
+        float s = Kite::CurlNoise::Simplex(testP);
         assert(s >= -1.0f && s <= 1.0f);
 
-        float fbm = Axle::CurlNoise::FBM(testP, 4, 2.0f, 0.5f);
+        float fbm = Kite::CurlNoise::FBM(testP, 4, 2.0f, 0.5f);
         assert(fbm >= -1.0f && fbm <= 1.0f);
 
         // 2. Vector Potential 3-channel decorrelation
-        glm::vec3 psi = Axle::CurlNoise::VectorPotential(testP, 1);
+        glm::vec3 psi = Kite::CurlNoise::VectorPotential(testP, 1);
         assert(psi.x != psi.y && psi.y != psi.z);
 
         // 3. Mathematical Divergence-Free Verification across 3D coordinates
@@ -496,21 +496,21 @@ bool RunTest_Step44_Phase31_Step3_CurlNoisePhysicsCollisionsAndForceFields() {
         };
 
         for (const auto& pt : samplePoints) {
-            float div = Axle::CurlNoise::ComputeDivergence(pt, 0.5f, 2.0f, 1);
+            float div = Kite::CurlNoise::ComputeDivergence(pt, 0.5f, 2.0f, 1);
             // Numerically verify divergence is practically zero (divergence-free fluid flow)
             assert(std::abs(div) < 0.05f);
         }
 
         // 4. Animated Curl Noise
-        Axle::CurlNoiseConfig animCfg;
+        Kite::CurlNoiseConfig animCfg;
         animCfg.Enabled = true;
         animCfg.Frequency = 0.5f;
         animCfg.Strength = 3.0f;
         animCfg.Octaves = 2;
         animCfg.ScrollSpeed = glm::vec3(0.0f, 1.0f, 0.0f);
 
-        glm::vec3 vT0 = Axle::CurlNoise::EvaluateAnimated(glm::vec3(1.0f), 0.0f, animCfg);
-        glm::vec3 vT1 = Axle::CurlNoise::EvaluateAnimated(glm::vec3(1.0f), 1.0f, animCfg);
+        glm::vec3 vT0 = Kite::CurlNoise::EvaluateAnimated(glm::vec3(1.0f), 0.0f, animCfg);
+        glm::vec3 vT1 = Kite::CurlNoise::EvaluateAnimated(glm::vec3(1.0f), 1.0f, animCfg);
         assert(vT0 != vT1); // evolves continuously over time
         std::cout << "  -> PASS: 3D Curl Noise divergence-free fluid turbulence proven (div < 0.05)." << std::endl;
     }
@@ -518,7 +518,7 @@ bool RunTest_Step44_Phase31_Step3_CurlNoisePhysicsCollisionsAndForceFields() {
     // [44.2] Static Ground Plane Collision, Bouncing Restitution & Friction
     std::cout << "\n[44.2] Testing Static Ground Plane Collisions, Restitution & Friction..." << std::endl;
     {
-        Axle::ParticleEmitterConfig config;
+        Kite::ParticleEmitterConfig config;
         config.EmissionRate = 0.0f;
         config.MaxParticles = 100;
         config.GravityModifier = 1.0f; // standard gravity (-9.81 m/s^2)
@@ -530,12 +530,12 @@ bool RunTest_Step44_Phase31_Step3_CurlNoisePhysicsCollisionsAndForceFields() {
         config.Collision.Friction = 0.4f;
         config.Collision.MinBounceSpeed = 0.1f;
         config.Collision.ParticleRadius = 0.05f;
-        config.Collision.Planes.push_back(Axle::ParticleCollisionPlane(glm::vec3(0.0f, 1.0f, 0.0f), 0.0f, 0.6f, 0.4f));
+        config.Collision.Planes.push_back(Kite::ParticleCollisionPlane(glm::vec3(0.0f, 1.0f, 0.0f), 0.0f, 0.6f, 0.4f));
 
-        Axle::ParticleSystem system(config);
+        Kite::ParticleSystem system(config);
         
         // Spawn particle dropping straight down: pos = (0, 1.0, 0), vel = (5.0, -10.0, 0)
-        Axle::ParticleSpawnData spawn;
+        Kite::ParticleSpawnData spawn;
         spawn.Position = glm::vec3(0.0f, 1.0f, 0.0f);
         spawn.Velocity = glm::vec3(5.0f, -10.0f, 0.0f);
         spawn.Lifetime = 5.0f;
@@ -570,24 +570,24 @@ bool RunTest_Step44_Phase31_Step3_CurlNoisePhysicsCollisionsAndForceFields() {
         // 1. Test MinBounceSpeed resting check
         glm::vec3 testPos(0.0f, 0.01f, 0.0f);
         glm::vec3 testVel(0.0f, -0.05f, 0.0f); // very small downward speed below MinBounceSpeed (0.1)
-        Axle::ParticleCollisionPlane plane(glm::vec3(0.0f, 1.0f, 0.0f), 0.0f, 0.5f, 0.2f);
+        Kite::ParticleCollisionPlane plane(glm::vec3(0.0f, 1.0f, 0.0f), 0.0f, 0.5f, 0.2f);
 
-        bool collided = Axle::ParticleCollisionSolver::ResolvePlane(plane, testPos, testVel, 0.05f, 0.5f, 0.2f, 0.1f);
+        bool collided = Kite::ParticleCollisionSolver::ResolvePlane(plane, testPos, testVel, 0.05f, 0.5f, 0.2f, 0.1f);
         assert(collided);
         assert(testPos.y >= 0.05f - 1e-4f);
         assert(testVel.y == 0.0f); // Zero bounce velocity prevents infinite micro-jitter
         std::cout << "  -> PASS: Sub-threshold velocity stopped cleanly at 0 m/s (zero resting jitter)." << std::endl;
 
         // 2. Test KillOnCollision
-        Axle::ParticleEmitterConfig killConfig;
+        Kite::ParticleEmitterConfig killConfig;
         killConfig.EmissionRate = 0.0f;
         killConfig.MaxParticles = 10;
         killConfig.Collision.Enabled = true;
         killConfig.Collision.KillOnCollision = true;
-        killConfig.Collision.Planes.push_back(Axle::ParticleCollisionPlane(glm::vec3(0.0f, 1.0f, 0.0f), 0.0f));
+        killConfig.Collision.Planes.push_back(Kite::ParticleCollisionPlane(glm::vec3(0.0f, 1.0f, 0.0f), 0.0f));
 
-        Axle::ParticleSystem killSys(killConfig);
-        Axle::ParticleSpawnData drop;
+        Kite::ParticleSystem killSys(killConfig);
+        Kite::ParticleSpawnData drop;
         drop.Position = glm::vec3(0.0f, 0.5f, 0.0f);
         drop.Velocity = glm::vec3(0.0f, -10.0f, 0.0f);
         drop.Lifetime = 5.0f;
@@ -603,10 +603,10 @@ bool RunTest_Step44_Phase31_Step3_CurlNoisePhysicsCollisionsAndForceFields() {
     std::cout << "\n[44.4] Testing AABB Box Bounding & Swept Raycast Interception..." << std::endl;
     {
         // 1. Interior containment box [-2, 2]^3
-        Axle::ParticleCollisionBox box(glm::vec3(-2.0f), glm::vec3(2.0f), true, 0.5f, 0.1f);
+        Kite::ParticleCollisionBox box(glm::vec3(-2.0f), glm::vec3(2.0f), true, 0.5f, 0.1f);
         glm::vec3 p(2.5f, 0.0f, 0.0f); // outside +X
         glm::vec3 v(10.0f, 0.0f, 0.0f);
-        bool bCollided = Axle::ParticleCollisionSolver::ResolveBox(box, p, v, 0.1f, 0.5f, 0.1f, 0.05f);
+        bool bCollided = Kite::ParticleCollisionSolver::ResolveBox(box, p, v, 0.1f, 0.5f, 0.1f, 0.05f);
         assert(bCollided);
         assert(p.x <= 1.9f + 1e-4f);
         assert(v.x < 0.0f); // bounced backward into interior
@@ -629,7 +629,7 @@ bool RunTest_Step44_Phase31_Step3_CurlNoisePhysicsCollisionsAndForceFields() {
         glm::vec3 nextP(0.0f, 0.0f, 10.0f); // High-speed particle tunnels 10m in one tick through Z = 5
         glm::vec3 fastV(0.0f, 0.0f, 100.0f);
 
-        bool rayHit = Axle::ParticleCollisionSolver::ResolveRaycast(mockRaycast, prevP, nextP, fastV, 0.05f, 0.7f, 0.0f, 0.1f);
+        bool rayHit = Kite::ParticleCollisionSolver::ResolveRaycast(mockRaycast, prevP, nextP, fastV, 0.05f, 0.7f, 0.0f, 0.1f);
         assert(rayHit);
         assert(nextP.z < 5.0f); // intercepted in front of the wall
         assert(fastV.z < 0.0f); // reflected backwards
@@ -640,25 +640,25 @@ bool RunTest_Step44_Phase31_Step3_CurlNoisePhysicsCollisionsAndForceFields() {
     std::cout << "\n[44.5] Testing Environmental Force Fields (Wind, Buoyancy, Attractor, Vortex)..." << std::endl;
     {
         // 1. Directional Wind
-        auto windField = Axle::ParticleForceField::CreateWind(glm::vec3(1.0f, 0.0f, 0.0f), 10.0f, 0.5f);
+        auto windField = Kite::ParticleForceField::CreateWind(glm::vec3(1.0f, 0.0f, 0.0f), 10.0f, 0.5f);
         glm::vec3 windAccel = windField.Evaluate(glm::vec3(0.0f), glm::vec3(0.0f), 0.0f);
         assert(windAccel.x > 0.0f && windAccel.y == 0.0f && windAccel.z == 0.0f);
         assert(std::abs(windAccel.x - 5.0f) < 1e-4f); // (10 - 0) * 0.5 = 5.0 m/s^2
 
         // 2. Buoyancy
-        auto buoyancyField = Axle::ParticleForceField::CreateBuoyancy(6.0f);
+        auto buoyancyField = Kite::ParticleForceField::CreateBuoyancy(6.0f);
         glm::vec3 buoyAccel = buoyancyField.Evaluate(glm::vec3(0.0f), glm::vec3(0.0f), 0.0f);
         assert(buoyAccel.y == 6.0f);
 
         // 3. Point Attractor
-        auto attractor = Axle::ParticleForceField::CreateAttractor(glm::vec3(0.0f, 10.0f, 0.0f), 20.0f, 20.0f, Axle::ForceFieldFalloff::Linear);
+        auto attractor = Kite::ParticleForceField::CreateAttractor(glm::vec3(0.0f, 10.0f, 0.0f), 20.0f, 20.0f, Kite::ForceFieldFalloff::Linear);
         glm::vec3 attrAccel = attractor.Evaluate(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f), 0.0f);
         assert(attrAccel.y > 0.0f); // pulls upwards toward center (0, 10, 0)
         assert(std::abs(attrAccel.x) < 1e-4f && std::abs(attrAccel.z) < 1e-4f);
 
         // 4. Vortex Field
         // Center = (0, 0, 0), Axis = (0, 1, 0), Radius = 10, AngularSpeed = 15, Suction = 2, Lift = 3
-        auto vortex = Axle::ParticleForceField::CreateVortex(glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 10.0f, 15.0f, 2.0f, 3.0f);
+        auto vortex = Kite::ParticleForceField::CreateVortex(glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 10.0f, 15.0f, 2.0f, 3.0f);
         // Particle on +X axis at (5, 0, 0)
         glm::vec3 vortAccel = vortex.Evaluate(glm::vec3(5.0f, 0.0f, 0.0f), glm::vec3(0.0f), 0.0f);
         // Tangent = (0, 1, 0) x (1, 0, 0) = (0, 0, -1) -> Negative Z
@@ -678,18 +678,18 @@ bool RunTest_Step44_Phase31_Step3_CurlNoisePhysicsCollisionsAndForceFields() {
     std::cout << "\n[44.6] Testing High-Throughput Integrated Simulation (Sparks & Smoke)..." << std::endl;
     {
         // 1. Sparks with ground plane bouncing
-        auto sparksConfig = Axle::ParticleEmitterConfig::CreateSparks();
+        auto sparksConfig = Kite::ParticleEmitterConfig::CreateSparks();
         sparksConfig.MaxParticles = 1000;
         sparksConfig.EmissionRate = 200.0f;
-        Axle::ParticleSystem sparksSys(sparksConfig);
+        Kite::ParticleSystem sparksSys(sparksConfig);
 
         // 2. Smoke with curl noise & buoyancy & wind
-        auto smokeConfig = Axle::ParticleEmitterConfig::CreateSmoke();
+        auto smokeConfig = Kite::ParticleEmitterConfig::CreateSmoke();
         smokeConfig.MaxParticles = 1000;
         smokeConfig.EmissionRate = 200.0f;
         smokeConfig.Wind = glm::vec3(4.0f, 0.0f, 0.0f);
         smokeConfig.WindInfluence = 0.4f;
-        Axle::ParticleSystem smokeSys(smokeConfig);
+        Kite::ParticleSystem smokeSys(smokeConfig);
 
         // Simulate 60 ticks (1 second @ 60 FPS)
         for (int frame = 0; frame < 60; ++frame) {
@@ -738,16 +738,16 @@ bool RunTest_Step45_Phase31_Step4_TextureSheetFlipbooksAndShadingPolish() {
     // [45.1] Flipbook Grid UV Progression & Coordinate Arithmetic (4x4 Grid = 16 Frames)
     std::cout << "\n[45.1] Testing Flipbook Grid UV Progression (4x4 Grid = 16 Frames)..." << std::endl;
     {
-        Axle::ParticleEmitterConfig config;
+        Kite::ParticleEmitterConfig config;
         config.EmissionRate = 0.0f;
         config.MaxParticles = 10;
         config.TextureCols = 4;
         config.TextureRows = 4;
         config.TotalFrames = 16;
         config.AnimationCycles = 1.0f;
-        config.Lifetime = Axle::FloatRange(1.0f, 1.0f);
+        config.Lifetime = Kite::FloatRange(1.0f, 1.0f);
 
-        Axle::ParticleSystem system(config);
+        Kite::ParticleSystem system(config);
         system.EmitBurst(1);
 
         const auto& uvs = system.GetPool().GetUVOffsetScales();
@@ -779,7 +779,7 @@ bool RunTest_Step45_Phase31_Step4_TextureSheetFlipbooksAndShadingPolish() {
     // [45.2] Smooth Sub-Frame Morphing & Interpolation
     std::cout << "\n[45.2] Testing Smooth Sub-Frame Blending & Fractional Frame Weights..." << std::endl;
     {
-        Axle::ParticleEmitterConfig config;
+        Kite::ParticleEmitterConfig config;
         config.EmissionRate = 0.0f;
         config.MaxParticles = 10;
         config.TextureCols = 4;
@@ -788,10 +788,10 @@ bool RunTest_Step45_Phase31_Step4_TextureSheetFlipbooksAndShadingPolish() {
         config.AnimationCycles = 1.0f;
         config.SubFrameBlending = true;
         config.LightingEnabled = true;
-        config.Lifetime = Axle::FloatRange(16.0f, 16.0f);
+        config.Lifetime = Kite::FloatRange(16.0f, 16.0f);
 
-        Axle::ParticleSystem system(config);
-        Axle::ParticleSpawnData spawn;
+        Kite::ParticleSystem system(config);
+        Kite::ParticleSpawnData spawn;
         spawn.Lifetime = 16.0f;
         system.GetPool().Spawn(spawn);
 
@@ -819,19 +819,19 @@ bool RunTest_Step45_Phase31_Step4_TextureSheetFlipbooksAndShadingPolish() {
     // [45.3] Normal-Mapped Volumetric Lighting & Sunlight Scattering
     std::cout << "\n[45.3] Testing Volumetric Lighting Environment & Half-Lambert Wrap..." << std::endl;
     {
-        Axle::ParticleLightEnvironment env;
+        Kite::ParticleLightEnvironment env;
         env.SunDirection = glm::vec3(0.0f, 1.0f, 0.0f);
         env.SunColor = glm::vec3(1.0f, 0.9f, 0.8f);
         env.AmbientColor = glm::vec3(0.2f, 0.2f, 0.2f);
 
-        Axle::ParticlePointLight pl1;
+        Kite::ParticlePointLight pl1;
         pl1.Position = glm::vec3(5.0f, 0.0f, 0.0f);
         pl1.Color = glm::vec3(1.0f, 0.0f, 0.0f);
         pl1.Radius = 10.0f;
         pl1.Intensity = 2.0f;
         env.PointLights.push_back(pl1);
 
-        Axle::ParticlePointLight pl2;
+        Kite::ParticlePointLight pl2;
         pl2.Position = glm::vec3(-5.0f, 0.0f, 0.0f);
         pl2.Color = glm::vec3(0.0f, 0.0f, 1.0f);
         pl2.Radius = 8.0f;
@@ -893,20 +893,20 @@ bool RunTest_Step45_Phase31_Step4_TextureSheetFlipbooksAndShadingPolish() {
     // [45.5] Multi-Pass VFX Renderer Dispatch with Flipbook & Normal Map
     std::cout << "\n[45.5] Testing Full VFX Pipeline Dispatch (Flipbook + Volumetric Lighting)..." << std::endl;
     {
-        Axle::ParticleRenderer renderer;
+        Kite::ParticleRenderer renderer;
         renderer.Init();
         assert(renderer.IsInitialized());
 
-        Axle::PerspectiveCamera camera(60.0f, 16.0f / 9.0f, 0.1f, 1000.0f);
+        Kite::PerspectiveCamera camera(60.0f, 16.0f / 9.0f, 0.1f, 1000.0f);
         camera.SetPosition(glm::vec3(0.0f, 2.0f, 10.0f));
 
-        Axle::ParticleLightEnvironment env;
+        Kite::ParticleLightEnvironment env;
         env.SunDirection = glm::normalize(glm::vec3(1.0f, 2.0f, 1.0f));
         env.SunColor = glm::vec3(1.0f, 0.95f, 0.9f);
         env.AmbientColor = glm::vec3(0.2f, 0.22f, 0.25f);
         renderer.SetLightEnvironment(env);
 
-        Axle::ParticleEmitterConfig smokeFlipbook = Axle::ParticleEmitterConfig::CreateSmoke();
+        Kite::ParticleEmitterConfig smokeFlipbook = Kite::ParticleEmitterConfig::CreateSmoke();
         smokeFlipbook.TextureCols = 4;
         smokeFlipbook.TextureRows = 4;
         smokeFlipbook.TotalFrames = 16;
@@ -914,7 +914,7 @@ bool RunTest_Step45_Phase31_Step4_TextureSheetFlipbooksAndShadingPolish() {
         smokeFlipbook.LightingEnabled = true;
         smokeFlipbook.NearFadeEnabled = true;
 
-        Axle::ParticleSystem smokeSys(smokeFlipbook);
+        Kite::ParticleSystem smokeSys(smokeFlipbook);
         smokeSys.EmitBurst(64);
         assert(smokeSys.GetActiveParticleCount() == 64);
 
@@ -948,14 +948,14 @@ bool RunTest_Step46_Phase31_Step5_ECSIntegrationAndGameplayEventVFXEmitters() {
     // [46.1] VFXComponent ECS Lifecycle & Simulation Space (World vs Local)
     std::cout << "\n[46.1] Testing VFXComponent ECS Lifecycle & Simulation Space..." << std::endl;
     {
-        auto scene = std::make_shared<Axle::Scene>();
-        Axle::Entity emitterEnt = scene->CreateEntity("CampfireSmoke");
-        auto& tc = emitterEnt.GetComponent<Axle::TransformComponent>();
+        auto scene = std::make_shared<Kite::Scene>();
+        Kite::Entity emitterEnt = scene->CreateEntity("CampfireSmoke");
+        auto& tc = emitterEnt.GetComponent<Kite::TransformComponent>();
         tc.Translation = glm::vec3(5.0f, 0.0f, 10.0f);
 
-        Axle::ParticleEmitterConfig smokeCfg = Axle::ParticleEmitterConfig::CreateSmoke();
+        Kite::ParticleEmitterConfig smokeCfg = Kite::ParticleEmitterConfig::CreateSmoke();
         smokeCfg.EmissionRate = 20.0f;
-        auto& vfx = emitterEnt.AddComponent<Axle::VFXComponent>(smokeCfg);
+        auto& vfx = emitterEnt.AddComponent<Kite::VFXComponent>(smokeCfg);
         auto& vfxSys = scene->GetVFXSystem();
         auto handle = vfxSys.EnsureInstance(*scene, static_cast<entt::entity>(emitterEnt));
         auto* inst = vfxSys.GetInstance(handle);
@@ -963,17 +963,17 @@ bool RunTest_Step46_Phase31_Step5_ECSIntegrationAndGameplayEventVFXEmitters() {
         assert(inst != nullptr && !inst->Emitters.empty() && inst->Emitters[0].System != nullptr);
         assert(vfx.Active == true);
         assert(vfx.AutoPlay == true);
-        assert(inst->Emitters[0].Config.SimulationSpace == Axle::ParticleSimulationSpace::World);
+        assert(inst->Emitters[0].Config.SimulationSpace == Kite::ParticleSimulationSpace::World);
 
         // Step simulation in World space
         vfxSys.UpdateSingleInstance(handle, 0.1f, tc.Translation, tc.Rotation);
         assert(vfxSys.GetActiveParticleCount(handle) > 0);
 
         // Test Local simulation space toggle
-        vfx.InlineDefinition.Emitters[0].Config.SimulationSpace = Axle::ParticleSimulationSpace::Local;
+        vfx.InlineDefinition.Emitters[0].Config.SimulationSpace = Kite::ParticleSimulationSpace::Local;
         handle = vfxSys.RebuildInstance(*scene, static_cast<entt::entity>(emitterEnt));
         inst = vfxSys.GetInstance(handle);
-        assert(inst != nullptr && inst->Emitters[0].Config.SimulationSpace == Axle::ParticleSimulationSpace::Local);
+        assert(inst != nullptr && inst->Emitters[0].Config.SimulationSpace == Kite::ParticleSimulationSpace::Local);
 
         // Test burst trigger
         uint32_t countBefore = vfxSys.GetActiveParticleCount(handle);
@@ -1004,16 +1004,16 @@ bool RunTest_Step46_Phase31_Step5_ECSIntegrationAndGameplayEventVFXEmitters() {
     // [46.5] Character Gameplay VFX: Ground Footstep Dust Puffs
     std::cout << "\n[46.5] Testing Character Gameplay VFX: Ground Footstep Dust Puffs..." << std::endl;
     {
-        auto scene = std::make_shared<Axle::Scene>();
-        Axle::Entity player = scene->CreateEntity("RunnerFootstep");
-        auto& cvfxComp = player.AddComponent<Axle::CharacterVFXComponent>();
+        auto scene = std::make_shared<Kite::Scene>();
+        Kite::Entity player = scene->CreateEntity("RunnerFootstep");
+        auto& cvfxComp = player.AddComponent<Kite::CharacterVFXComponent>();
         auto& vfxSys = scene->GetVFXSystem();
         vfxSys.EnsureCharacterInstances(*scene, static_cast<entt::entity>(player));
         assert(cvfxComp.FootstepHandle.IsValid());
 
         auto flushEvents = [&]() {
             for (const auto& ev : cvfxComp.Driver.ConsumePendingEvents()) {
-                const auto target = (ev.Type == Axle::CharacterVFXTriggerEvent::Kind::Footstep)
+                const auto target = (ev.Type == Kite::CharacterVFXTriggerEvent::Kind::Footstep)
                     ? cvfxComp.FootstepHandle
                     : cvfxComp.LandingHandle;
                 vfxSys.EmitBurst(target, ev.BurstCount, ev.WorldPosition, ev.WorldRotation);
@@ -1022,7 +1022,7 @@ bool RunTest_Step46_Phase31_Step5_ECSIntegrationAndGameplayEventVFXEmitters() {
 
         glm::vec3 pos(0.0f);
         glm::quat rot(1.0f, 0.0f, 0.0f, 0.0f);
-        Axle::Timestep ts(0.05f);
+        Kite::Timestep ts(0.05f);
 
         // Stationary character (speed = 0): no dust puffs
         cvfxComp.Driver.Update(ts, pos, rot, glm::vec3(0.0f), true, 0.0f);
@@ -1060,16 +1060,16 @@ bool RunTest_Step46_Phase31_Step5_ECSIntegrationAndGameplayEventVFXEmitters() {
     // [46.6] Character Gameplay VFX: Jump Freefall & Landing Shockwave Dust Ripple
     std::cout << "\n[46.6] Testing Character Gameplay VFX: Freefall & Landing Shockwave..." << std::endl;
     {
-        auto scene = std::make_shared<Axle::Scene>();
-        Axle::Entity player = scene->CreateEntity("RunnerLanding");
-        auto& cvfxComp = player.AddComponent<Axle::CharacterVFXComponent>();
+        auto scene = std::make_shared<Kite::Scene>();
+        Kite::Entity player = scene->CreateEntity("RunnerLanding");
+        auto& cvfxComp = player.AddComponent<Kite::CharacterVFXComponent>();
         auto& vfxSys = scene->GetVFXSystem();
         vfxSys.EnsureCharacterInstances(*scene, static_cast<entt::entity>(player));
         assert(cvfxComp.LandingHandle.IsValid());
 
         auto flushEvents = [&]() {
             for (const auto& ev : cvfxComp.Driver.ConsumePendingEvents()) {
-                const auto target = (ev.Type == Axle::CharacterVFXTriggerEvent::Kind::Footstep)
+                const auto target = (ev.Type == Kite::CharacterVFXTriggerEvent::Kind::Footstep)
                     ? cvfxComp.FootstepHandle
                     : cvfxComp.LandingHandle;
                 vfxSys.EmitBurst(target, ev.BurstCount, ev.WorldPosition, ev.WorldRotation);
@@ -1078,7 +1078,7 @@ bool RunTest_Step46_Phase31_Step5_ECSIntegrationAndGameplayEventVFXEmitters() {
 
         glm::vec3 pos(0.0f, 10.0f, 0.0f);
         glm::quat rot(1.0f, 0.0f, 0.0f, 0.0f);
-        Axle::Timestep ts(0.05f);
+        Kite::Timestep ts(0.05f);
 
         // Freefall: In air (isGrounded = false), vertical velocity Y = -6.8 m/s
         cvfxComp.Driver.Update(ts, pos, rot, glm::vec3(0.0f, -6.8f, 0.0f), false, 0.0f);
@@ -1115,15 +1115,15 @@ bool RunTest_Step46_Phase31_Step5_ECSIntegrationAndGameplayEventVFXEmitters() {
     // [46.7] Scene Serialization & Deserialization Roundtrip (VFX Components)
     std::cout << "\n[46.7] Testing Scene Serialization & Deserialization for VFX Components..." << std::endl;
     {
-        auto srcScene = std::make_shared<Axle::Scene>();
+        auto srcScene = std::make_shared<Kite::Scene>();
 
         // 1. Entity with VFXComponent
-        Axle::Entity emitterEnt = srcScene->CreateEntity("CampfireVFX");
-        Axle::ParticleEmitterConfig fireCfg = Axle::ParticleEmitterConfig::CreateFire();
+        Kite::Entity emitterEnt = srcScene->CreateEntity("CampfireVFX");
+        Kite::ParticleEmitterConfig fireCfg = Kite::ParticleEmitterConfig::CreateFire();
         fireCfg.Name = "CustomFire";
         fireCfg.EmissionRate = 75.0f;
-        fireCfg.SimulationSpace = Axle::ParticleSimulationSpace::World;
-        fireCfg.Shape.Type = Axle::ParticleEmitterShapeType::Cone;
+        fireCfg.SimulationSpace = Kite::ParticleSimulationSpace::World;
+        fireCfg.Shape.Type = Kite::ParticleEmitterShapeType::Cone;
         fireCfg.Shape.ConeAngle = 0.45f;
         fireCfg.CurlNoise.Enabled = true;
         fireCfg.CurlNoise.Strength = 2.5f;
@@ -1131,19 +1131,19 @@ bool RunTest_Step46_Phase31_Step5_ECSIntegrationAndGameplayEventVFXEmitters() {
         fireCfg.Collision.Restitution = 0.65f;
         fireCfg.Collision.Friction = 0.35f;
 
-        emitterEnt.AddComponent<Axle::VFXComponent>(fireCfg);
+        emitterEnt.AddComponent<Kite::VFXComponent>(fireCfg);
 
         // 2. Entity with CharacterVFXComponent
-        Axle::Entity playerEnt = srcScene->CreateEntity("HeroPlayer");
-        Axle::CharacterVFXConfig cVFXCfg;
+        Kite::Entity playerEnt = srcScene->CreateEntity("HeroPlayer");
+        Kite::CharacterVFXConfig cVFXCfg;
         cVFXCfg.StrideLength = 1.55f;
         cVFXCfg.FootstepMinSpeed = 0.9f;
         cVFXCfg.LandingImpactThreshold = 3.2f;
         cVFXCfg.HeavyLandingThreshold = 8.0f;
-        playerEnt.AddComponent<Axle::CharacterVFXComponent>(cVFXCfg);
+        playerEnt.AddComponent<Kite::CharacterVFXComponent>(cVFXCfg);
 
         // Serialize to YAML
-        Axle::SceneSerializer serializer(srcScene.get());
+        Kite::SceneSerializer serializer(srcScene.get());
         std::string yaml = serializer.SerializeToString();
 
         assert(yaml.find("VFXComponent:") != std::string::npos);
@@ -1155,21 +1155,21 @@ bool RunTest_Step46_Phase31_Step5_ECSIntegrationAndGameplayEventVFXEmitters() {
         assert(yaml.find("StrideLength: 1.55") != std::string::npos);
 
         // Deserialize into new scene
-        auto dstScene = std::make_shared<Axle::Scene>();
-        Axle::SceneSerializer deserializer(dstScene.get());
+        auto dstScene = std::make_shared<Kite::Scene>();
+        Kite::SceneSerializer deserializer(dstScene.get());
         bool deserialized = deserializer.DeserializeFromString(yaml);
         assert(deserialized);
 
         // Verify Entity 1: CampfireVFX
-        Axle::Entity dstEmitter = dstScene->GetEntityByUUID(emitterEnt.GetComponent<Axle::IDComponent>().ID);
+        Kite::Entity dstEmitter = dstScene->GetEntityByUUID(emitterEnt.GetComponent<Kite::IDComponent>().ID);
         assert(dstEmitter);
-        assert(dstEmitter.HasComponent<Axle::VFXComponent>());
-        auto& dstVfx = dstEmitter.GetComponent<Axle::VFXComponent>();
+        assert(dstEmitter.HasComponent<Kite::VFXComponent>());
+        auto& dstVfx = dstEmitter.GetComponent<Kite::VFXComponent>();
         assert(!dstVfx.InlineDefinition.Emitters.empty());
         const auto& dstCfg = dstVfx.InlineDefinition.Emitters[0].Config;
         assert(dstCfg.Name == "CustomFire");
         assert(std::abs(dstCfg.EmissionRate - 75.0f) < 0.01f);
-        assert(dstCfg.Shape.Type == Axle::ParticleEmitterShapeType::Cone);
+        assert(dstCfg.Shape.Type == Kite::ParticleEmitterShapeType::Cone);
         assert(std::abs(dstCfg.Shape.ConeAngle - 0.45f) < 0.01f);
         assert(dstCfg.CurlNoise.Enabled == true);
         assert(std::abs(dstCfg.Collision.Restitution - 0.65f) < 0.01f);
@@ -1177,10 +1177,10 @@ bool RunTest_Step46_Phase31_Step5_ECSIntegrationAndGameplayEventVFXEmitters() {
         assert(dstHandle.IsValid());
 
         // Verify Entity 2: HeroPlayer
-        Axle::Entity dstPlayer = dstScene->GetEntityByUUID(playerEnt.GetComponent<Axle::IDComponent>().ID);
+        Kite::Entity dstPlayer = dstScene->GetEntityByUUID(playerEnt.GetComponent<Kite::IDComponent>().ID);
         assert(dstPlayer);
-        assert(dstPlayer.HasComponent<Axle::CharacterVFXComponent>());
-        auto& dstCVFX = dstPlayer.GetComponent<Axle::CharacterVFXComponent>();
+        assert(dstPlayer.HasComponent<Kite::CharacterVFXComponent>());
+        auto& dstCVFX = dstPlayer.GetComponent<Kite::CharacterVFXComponent>();
         assert(std::abs(dstCVFX.Config.StrideLength - 1.55f) < 0.01f);
         assert(std::abs(dstCVFX.Config.HeavyLandingThreshold - 8.0f) < 0.01f);
 
@@ -1192,22 +1192,22 @@ bool RunTest_Step46_Phase31_Step5_ECSIntegrationAndGameplayEventVFXEmitters() {
     // [46.8] Full Scene Renderer Integration (Particle VFX Pass)
     std::cout << "\n[46.8] Testing SceneRenderer Multi-Pass Particle VFX Dispatch..." << std::endl;
     {
-        auto scene = std::make_shared<Axle::Scene>();
-        Axle::Entity ent = scene->CreateEntity("BurstSparks");
-        ent.AddComponent<Axle::VFXComponent>(Axle::ParticleEmitterConfig::CreateSparks());
+        auto scene = std::make_shared<Kite::Scene>();
+        Kite::Entity ent = scene->CreateEntity("BurstSparks");
+        ent.AddComponent<Kite::VFXComponent>(Kite::ParticleEmitterConfig::CreateSparks());
         const auto h = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(ent));
         scene->GetVFXSystem().EmitBurst(h, 80);
         assert(scene->GetVFXSystem().GetActiveParticleCount(h) == 80);
 
-        Axle::SceneRenderer renderer;
-        Axle::PerspectiveCamera camera(60.0f, 16.0f / 9.0f, 0.1f, 1000.0f);
+        Kite::SceneRenderer renderer;
+        Kite::PerspectiveCamera camera(60.0f, 16.0f / 9.0f, 0.1f, 1000.0f);
         camera.SetPosition(glm::vec3(0.0f, 2.0f, 10.0f));
 
         assert(renderer.GetParticleRenderer() != nullptr);
         assert(renderer.GetParticleRenderer()->IsInitialized());
 
-        const auto world = Axle::ExtractRenderWorld(*scene);
-        const auto diag = Axle::GLVFXCompatibilityAdapter::RenderSnapshot(
+        const auto world = Kite::ExtractRenderWorld(*scene);
+        const auto diag = Kite::GLVFXCompatibilityAdapter::RenderSnapshot(
             *renderer.GetParticleRenderer(), world.VFX, camera, {});
         assert(diag.DrawCalls == 1);
         assert(diag.RenderedParticles == 80);
@@ -1233,7 +1233,7 @@ bool RunTest_Step47_Phase31_Step6_VFXEditorPanelAndFinalVFXIntegration() {
     // [47.1] VFXEditorPanel Lifecycle & Defaults
     std::cout << "\n[47.1] Testing VFXEditorPanel Lifecycle & Defaults..." << std::endl;
     {
-        Axle::VFXEditorPanel panel;
+        Kite::VFXEditorPanel panel;
         assert(panel.IsOpen()); // VFX Studio opens as an active workspace tab.
         panel.SetOpen(false);
         assert(!panel.IsOpen());
@@ -1241,7 +1241,7 @@ bool RunTest_Step47_Phase31_Step6_VFXEditorPanelAndFinalVFXIntegration() {
         assert(panel.IsOpen());
 
         assert(panel.GetEmitterStackCount() == 0 && panel.GetPreviewSystem() == nullptr);
-        panel.AddEmitterStack("DefaultEmitter", Axle::ParticleEmitterConfig::CreateNeutral());
+        panel.AddEmitterStack("DefaultEmitter", Kite::ParticleEmitterConfig::CreateNeutral());
         assert(panel.GetPreviewSystem() != nullptr);
         assert(panel.GetPreviewSystem()->GetActiveParticleCount() == 0);
         assert(panel.GetConfig().MaxParticles == 1000);
@@ -1253,13 +1253,13 @@ bool RunTest_Step47_Phase31_Step6_VFXEditorPanelAndFinalVFXIntegration() {
     // [47.2] Preset Switching & Live Curve Tweaking
     std::cout << "\n[47.2] Testing Preset Switching & Live Curve Tweaking..." << std::endl;
     {
-        Axle::VFXEditorPanel panel;
-        panel.AddEmitterStack("DefaultEmitter", Axle::ParticleEmitterConfig::CreateNeutral());
+        Kite::VFXEditorPanel panel;
+        panel.AddEmitterStack("DefaultEmitter", Kite::ParticleEmitterConfig::CreateNeutral());
 
         // Switch to Sparks preset
-        panel.SetEmitterConfig(Axle::ParticleEmitterConfig::CreateSparks());
+        panel.SetEmitterConfig(Kite::ParticleEmitterConfig::CreateSparks());
         assert(panel.GetConfig().Name == "Sparks" || panel.GetConfig().Name == "SparksEmitter");
-        assert(panel.GetConfig().BlendMode == Axle::ParticleBlendMode::Additive);
+        assert(panel.GetConfig().BlendMode == Kite::ParticleBlendMode::Additive);
         assert(panel.GetConfig().Collision.Enabled == true);
 
         // Modify curves: Size range & Color gradient
@@ -1274,9 +1274,9 @@ bool RunTest_Step47_Phase31_Step6_VFXEditorPanelAndFinalVFXIntegration() {
         assert(panel.GetPreviewSystem()->GetConfig().ColorOverLifetime.StartColor.r == 1.0f);
 
         // Switch to Smoke preset
-        panel.SetEmitterConfig(Axle::ParticleEmitterConfig::CreateSmoke());
+        panel.SetEmitterConfig(Kite::ParticleEmitterConfig::CreateSmoke());
         assert(panel.GetConfig().Name == "Smoke" || panel.GetConfig().Name == "SmokeEmitter");
-        assert(panel.GetConfig().BlendMode == Axle::ParticleBlendMode::AlphaBlend);
+        assert(panel.GetConfig().BlendMode == Kite::ParticleBlendMode::AlphaBlend);
         assert(panel.GetConfig().CurlNoise.Enabled == true);
 
         std::cout << "  -> Successfully tweaked size curves and color gradients over lifetime." << std::endl;
@@ -1286,22 +1286,22 @@ bool RunTest_Step47_Phase31_Step6_VFXEditorPanelAndFinalVFXIntegration() {
     // [47.3] Interactive Playback State Machine & Bursts
     std::cout << "\n[47.3] Testing Interactive Playback State Machine & Bursts..." << std::endl;
     {
-        Axle::VFXEditorPanel panel;
+        Kite::VFXEditorPanel panel;
         panel.SetOpen(true);
-        panel.AddEmitterStack("DefaultEmitter", Axle::ParticleEmitterConfig::CreateNeutral());
+        panel.AddEmitterStack("DefaultEmitter", Kite::ParticleEmitterConfig::CreateNeutral());
         panel.PlayPreview();
 
         // Emit instant bursts
         panel.TriggerBurst(75);
         assert(panel.GetPreviewSystem()->GetActiveParticleCount() == 75);
 
-        panel.OnUpdate(Axle::Timestep(0.05f));
+        panel.OnUpdate(Kite::Timestep(0.05f));
         assert(panel.GetPreviewSystem()->GetActiveParticleCount() >= 75);
 
         // Pause
         panel.PausePreview();
         uint32_t countBefore = panel.GetPreviewSystem()->GetActiveParticleCount();
-        panel.OnUpdate(Axle::Timestep(0.05f));
+        panel.OnUpdate(Kite::Timestep(0.05f));
         // While paused, OnUpdate does not simulate particles in panel
         assert(panel.GetPreviewSystem()->GetActiveParticleCount() == countBefore);
 
@@ -1316,15 +1316,15 @@ bool RunTest_Step47_Phase31_Step6_VFXEditorPanelAndFinalVFXIntegration() {
     // [47.4] Isolated Viewport Rendering & GPU Instancing Preview Dispatch
     std::cout << "\n[47.4] Testing Isolated Viewport Rendering & GPU Instancing Preview Dispatch..." << std::endl;
     {
-        Axle::VFXEditorPanel panel;
-        panel.AddEmitterStack("DefaultEmitter", Axle::ParticleEmitterConfig::CreateNeutral());
+        Kite::VFXEditorPanel panel;
+        panel.AddEmitterStack("DefaultEmitter", Kite::ParticleEmitterConfig::CreateNeutral());
         panel.PlayPreview();
         panel.TriggerBurst(120);
 
-        Axle::PerspectiveCamera camera(55.0f, 16.0f / 9.0f, 0.1f, 1000.0f);
+        Kite::PerspectiveCamera camera(55.0f, 16.0f / 9.0f, 0.1f, 1000.0f);
         camera.SetPosition(glm::vec3(0.0f, 2.0f, 5.0f));
 
-        Axle::ParticleRenderer renderer;
+        Kite::ParticleRenderer renderer;
         renderer.Begin(camera, nullptr, 0.1f, 1000.0f);
         renderer.Render(*panel.GetPreviewSystem(), nullptr, 0.5f);
         renderer.End();
@@ -1339,11 +1339,11 @@ bool RunTest_Step47_Phase31_Step6_VFXEditorPanelAndFinalVFXIntegration() {
     // [47.5] Two-Way ECS Scene Synchronization
     std::cout << "\n[47.5] Testing Two-Way ECS Scene Synchronization..." << std::endl;
     {
-        auto scene = std::make_shared<Axle::Scene>();
-        Axle::Entity ent = scene->CreateEntity("CampfireVFX");
-        ent.AddComponent<Axle::VFXComponent>(Axle::ParticleEmitterConfig::CreateFire());
+        auto scene = std::make_shared<Kite::Scene>();
+        Kite::Entity ent = scene->CreateEntity("CampfireVFX");
+        ent.AddComponent<Kite::VFXComponent>(Kite::ParticleEmitterConfig::CreateFire());
 
-        Axle::VFXEditorPanel panel;
+        Kite::VFXEditorPanel panel;
         panel.SetSceneContext(scene.get());
         panel.SetSelectedEntity(ent);
 
@@ -1354,7 +1354,7 @@ bool RunTest_Step47_Phase31_Step6_VFXEditorPanelAndFinalVFXIntegration() {
         panel.GetConfig().GravityModifier = -0.75f;
         assert(panel.ApplyToSelectedEntity());
 
-        auto& targetVfx = ent.GetComponent<Axle::VFXComponent>();
+        auto& targetVfx = ent.GetComponent<Kite::VFXComponent>();
         assert(!targetVfx.InlineDefinition.Emitters.empty());
         assert(std::abs(targetVfx.InlineDefinition.Emitters[0].Config.EmissionRate - 95.0f) < 0.01f);
         assert(std::abs(targetVfx.InlineDefinition.Emitters[0].Config.GravityModifier - (-0.75f)) < 0.01f);
@@ -1366,9 +1366,9 @@ bool RunTest_Step47_Phase31_Step6_VFXEditorPanelAndFinalVFXIntegration() {
     // [47.6] Edit-Mode Live Simulation Loop (Without Play Mode)
     std::cout << "\n[47.6] Testing Edit-Mode Live Simulation Loop..." << std::endl;
     {
-        auto scene = std::make_shared<Axle::Scene>();
-        Axle::Entity ent = scene->CreateEntity("LiveTorch");
-        auto& vfx = ent.AddComponent<Axle::VFXComponent>(Axle::ParticleEmitterConfig::CreateFire());
+        auto scene = std::make_shared<Kite::Scene>();
+        Kite::Entity ent = scene->CreateEntity("LiveTorch");
+        auto& vfx = ent.AddComponent<Kite::VFXComponent>(Kite::ParticleEmitterConfig::CreateFire());
         vfx.AutoPlay = true;
         vfx.Active = true;
         const auto h = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(ent));
@@ -1376,7 +1376,7 @@ bool RunTest_Step47_Phase31_Step6_VFXEditorPanelAndFinalVFXIntegration() {
 
         // Simulate 10 frames in edit mode
         for (int i = 0; i < 10; ++i) {
-            scene->GetVFXSystem().TickEditPreview(*scene, Axle::Timestep(0.016f), nullptr);
+            scene->GetVFXSystem().TickEditPreview(*scene, Kite::Timestep(0.016f), nullptr);
         }
 
         assert(scene->GetVFXSystem().GetActiveParticleCount(h) > 0);
@@ -1384,22 +1384,22 @@ bool RunTest_Step47_Phase31_Step6_VFXEditorPanelAndFinalVFXIntegration() {
         std::cout << "  -> PASS: Edit-mode live particle simulation loop verified." << std::endl;
     }
 
-    // [47.7] Verification of OffRoadTrack.axlescene VFX Integration
+    // [47.7] Verification of OffRoadTrack.kitescene VFX Integration
     std::cout << "\n[47.7] Testing OffRoadTrack Scene VFX Component Integration & Deserialization..." << std::endl;
     {
-        auto scene = std::make_shared<Axle::Scene>();
-        Axle::SceneSerializer serializer(scene.get());
-        bool loaded = serializer.Deserialize("assets/scenes/OffRoadTrack.axlescene");
+        auto scene = std::make_shared<Kite::Scene>();
+        Kite::SceneSerializer serializer(scene.get());
+        bool loaded = serializer.Deserialize("assets/scenes/OffRoadTrack.kitescene");
         assert(loaded);
 
         // Find TrackTorch_VFX entity
         bool foundTorch = false;
-        auto vfxView = scene->GetRegistry().view<Axle::VFXComponent>();
+        auto vfxView = scene->GetRegistry().view<Kite::VFXComponent>();
         for (auto eID : vfxView) {
-            Axle::Entity e{ eID, scene.get() };
+            Kite::Entity e{ eID, scene.get() };
             if (e.GetName() == "TrackTorch_VFX") {
                 foundTorch = true;
-                const auto& vfx = e.GetComponent<Axle::VFXComponent>();
+                const auto& vfx = e.GetComponent<Kite::VFXComponent>();
                 assert(vfx.Active == true);
                 assert(vfx.AutoPlay == true);
                 assert(!vfx.InlineDefinition.Emitters.empty());

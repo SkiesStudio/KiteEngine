@@ -1,11 +1,11 @@
-#include <Axle/MaterialGraphRuntime.hpp>
-#include <Axle/MaterialSurfaceShader.hpp>
-#include <Axle/RHI/RHIBindless.hpp>
+#include <Kite/MaterialGraphRuntime.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
+#include <Kite/RHI/RHIBindless.hpp>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
-namespace Axle {
+namespace Kite {
 namespace {
     bool Fail(MaterialGraphDiagnostic* error, const char* code, std::string message, std::string field = {}, std::string stage = {}) {
         if(error)*error={code,std::move(message),{},0,std::move(field),std::move(stage)};

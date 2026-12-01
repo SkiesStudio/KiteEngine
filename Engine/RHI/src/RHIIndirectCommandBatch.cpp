@@ -1,10 +1,10 @@
-#include <Axle/RHI/RHIIndirectCommandBatch.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIIndirectCommandBatch.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
 
 #include <algorithm>
 #include <limits>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
 
     RHIIndirectCommandBatch::~RHIIndirectCommandBatch() {
         Shutdown();
@@ -217,4 +217,4 @@ namespace Axle::RHI {
                                                   m_CommandStride, countBuf, effectiveCountOffset);
     }
 
-} // namespace Axle::RHI
+} // namespace Kite::RHI

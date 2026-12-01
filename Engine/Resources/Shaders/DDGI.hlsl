@@ -1,11 +1,11 @@
-// AxleEngine Experimental DDGI Compute Kernels (M15 U7)
+// KiteEngine Experimental DDGI Compute Kernels (M15 U7)
 // Compiles to D3D12 DXIL 6.0 and Vulkan 1.3 SPIR-V.
 //
 // CSSeedClear:          Clears/initializes irradiance & distance moment atlases on reset.
 // CSUpdateIrradiance:   Integrates 6x16x16 rasterized probe cube tiles -> 8x8 (6+1 border) octahedral irradiance.
 // CSUpdateDistance:     Integrates radial hit distance Chebyshev moments -> 16x16 (14+1 border) distance moments.
 
-#define AXLE_DDGI_CBUFFER_REGISTER b0
+#define KITE_DDGI_CBUFFER_REGISTER b0
 #include "DDGICommon.hlsli"
 
 Texture2D<float4> u_CaptureColor   : register(t0, space1);

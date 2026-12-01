@@ -19,7 +19,7 @@ ByteAddressBuffer                      g_GeometryArena       : register(t1, spac
 [numthreads(64, 1, 1)]
 void CSClear(uint3 tid : SV_DispatchThreadID) {
     uint idx = tid.x;
-    if (idx < AXLE_CDAG_TELEMETRY_COUNT) {
+    if (idx < KITE_CDAG_TELEMETRY_COUNT) {
         g_OutIndirectCounts[idx] = 0u;
     }
     if (idx == 0u) {
@@ -42,9 +42,9 @@ void CSClear(uint3 tid : SV_DispatchThreadID) {
     }
 }
 
-groupshared uint                gs_ActiveWords[AXLE_CDAG_ACTIVE_WORDS];
-groupshared uint                gs_WordPrefix[AXLE_CDAG_ACTIVE_WORDS];
-groupshared uint                gs_GroupEligibleWords[AXLE_CDAG_GROUP_WORDS];
+groupshared uint                gs_ActiveWords[KITE_CDAG_ACTIVE_WORDS];
+groupshared uint                gs_WordPrefix[KITE_CDAG_ACTIVE_WORDS];
+groupshared uint                gs_GroupEligibleWords[KITE_CDAG_GROUP_WORDS];
 groupshared GPUClusterDAGHeader gs_Header;
 groupshared GPUInstanceData     gs_Inst;
 groupshared DAGInstanceInput    gs_Input;
@@ -88,7 +88,7 @@ uint SelectDiscreteLODLane0(GPUInstanceData inst) {
     if ((gs_Input.Reserved0 & 0x80000000u) != 0u) {
         return min(gs_Input.Reserved0 & 0xFFu, lodCount - 1u);
     }
-    if ((inst.MaterialAndFlags.z & AXLE_GPU_INSTANCE_FLAG_FORCE_LOD0) != 0u || lodCount <= 1u) {
+    if ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_FORCE_LOD0) != 0u || lodCount <= 1u) {
         return 0u;
     }
     if (inst.ArenaOffsets.w + 64u > u_Cut.FlagsAndArena.y) {
@@ -101,7 +101,7 @@ uint SelectDiscreteLODLane0(GPUInstanceData inst) {
     float axisScale = max(inst.LocalBoundsMinAndScale.w, 1e-6);
     uint chosen = 0u;
     for (uint l = 1u; l < lodCount; ++l) {
-        uint4 sl = AxleLoadGeometryLODSlice(g_GeometryArena, inst.ArenaOffsets.w, l);
+        uint4 sl = KiteLoadGeometryLODSlice(g_GeometryArena, inst.ArenaOffsets.w, l);
         if (sl.y == 0u) continue;
         float signedErr = asfloat(sl.w);
         float worldErr = (signedErr >= 0.0)
@@ -118,7 +118,7 @@ uint SelectDiscreteLODLane0(GPUInstanceData inst) {
 }
 
 void ResetActiveToRootsLane0(uint hierOff, uint nodeCount, uint rootCount, uint rootListByteOffset) {
-    for (uint w = 0u; w < AXLE_CDAG_ACTIVE_WORDS; ++w) {
+    for (uint w = 0u; w < KITE_CDAG_ACTIVE_WORDS; ++w) {
         gs_ActiveWords[w] = 0u;
     }
     gs_ActiveCount = 0u;
@@ -151,15 +151,15 @@ void CSSelectCut(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
         gs_BaseVertex = asint(gs_Inst.ArenaOffsets.x >> 6u);
 
         uint globalLocalCap = (u_Cut.Budgets.w > 0u)
-            ? min(u_Cut.Budgets.w, AXLE_CDAG_MAX_GPU_NODES)
-            : AXLE_CDAG_MAX_GPU_NODES;
+            ? min(u_Cut.Budgets.w, KITE_CDAG_MAX_GPU_NODES)
+            : KITE_CDAG_MAX_GPU_NODES;
         gs_LocalCap = (gs_Input.MaxLocalClustersOverride > 0u)
             ? min(gs_Input.MaxLocalClustersOverride, globalLocalCap)
             : globalLocalCap;
 
         uint hierOff = gs_Inst.ClusterAndReserved.y;
         uint hierSize = gs_Inst.ClusterAndReserved.z;
-        bool hasHierFlag = (gs_Inst.MaterialAndFlags.z & AXLE_GPU_INSTANCE_FLAG_HAS_CLUSTER_DAG) != 0u;
+        bool hasHierFlag = (gs_Inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_HAS_CLUSTER_DAG) != 0u;
         bool forceDiscrete = (gs_Input.ForceDiscreteLOD != 0u);
         bool validHier = false;
         GPUClusterDAGHeader hdr;
@@ -182,14 +182,14 @@ void CSSelectCut(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
 
         if (!forceDiscrete && hasHierFlag && hierSize >= 192u &&
             hierOff + hierSize <= u_Cut.FlagsAndArena.y) {
-            hdr = AxleLoadDAGHeader(g_GeometryArena, hierOff);
+            hdr = KiteLoadDAGHeader(g_GeometryArena, hierOff);
             validHier =
-                (hdr.Magic == AXLE_CDAG_MAGIC) &&
-                (hdr.Version == AXLE_CDAG_VERSION) &&
-                (hdr.NodeCount >= 1u && hdr.NodeCount <= AXLE_CDAG_MAX_GPU_NODES) &&
-                (hdr.GroupCount <= AXLE_CDAG_MAX_GPU_GROUPS) &&
+                (hdr.Magic == KITE_CDAG_MAGIC) &&
+                (hdr.Version == KITE_CDAG_VERSION) &&
+                (hdr.NodeCount >= 1u && hdr.NodeCount <= KITE_CDAG_MAX_GPU_NODES) &&
+                (hdr.GroupCount <= KITE_CDAG_MAX_GPU_GROUPS) &&
                 (hdr.RootNodeCount >= 1u && hdr.RootNodeCount <= hdr.NodeCount) &&
-                (hdr.LevelCount >= 1u && hdr.LevelCount <= AXLE_CDAG_MAX_LEVELS) &&
+                (hdr.LevelCount >= 1u && hdr.LevelCount <= KITE_CDAG_MAX_LEVELS) &&
                 (hdr.TotalIndexCount > 0u) &&
                 (hdr.TotalBlobBytes <= hierSize) &&
                 (hdr.IndicesByteOffset + hdr.TotalIndexCount * 4u <= hdr.TotalBlobBytes);
@@ -232,12 +232,12 @@ void CSSelectCut(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
 
             uint gStart = 0u;
             uint gCount = 0u;
-            AxleLoadDAGLevelGroupRange(g_GeometryArena, hierOff, uint(level), gStart, gCount);
+            KiteLoadDAGLevelGroupRange(g_GeometryArena, hierOff, uint(level), gStart, gCount);
 
             for (uint i = gtid; i < gCount; i += 64u) {
                 uint gIdx = gStart + i;
                 if (gIdx >= gs_Header.GroupCount) break;
-                GPUClusterDAGGroup grp = AxleLoadDAGGroup(g_GeometryArena, hierOff, gs_Header.GroupsByteOffset, gIdx);
+                GPUClusterDAGGroup grp = KiteLoadDAGGroup(g_GeometryArena, hierOff, gs_Header.GroupsByteOffset, gIdx);
                 if (grp.ParentCount == 0u || grp.ChildCount == 0u) continue;
 
                 bool allParentsActive = true;
@@ -252,7 +252,7 @@ void CSSelectCut(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
                 }
                 if (!allParentsActive) continue;
 
-                float projErr = AxleComputeDAGProjectedError(grp.BoundsSphere, grp.Error, gs_Inst, u_Cut);
+                float projErr = KiteComputeDAGProjectedError(grp.BoundsSphere, grp.Error, gs_Inst, u_Cut);
                 if (projErr > u_Cut.ProjectionParams.y) {
                     InterlockedOr(gs_GroupEligibleWords[gIdx >> 5u], (1u << (gIdx & 31u)));
                 }
@@ -266,7 +266,7 @@ void CSSelectCut(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
                     if (gIdx >= gs_Header.GroupCount) break;
                     if ((gs_GroupEligibleWords[gIdx >> 5u] & (1u << (gIdx & 31u))) == 0u) continue;
 
-                    GPUClusterDAGGroup grp = AxleLoadDAGGroup(g_GeometryArena, hierOff, gs_Header.GroupsByteOffset, gIdx);
+                    GPUClusterDAGGroup grp = KiteLoadDAGGroup(g_GeometryArena, hierOff, gs_Header.GroupsByteOffset, gIdx);
                     if (gs_StepsUsed >= u_Cut.Budgets.z) {
                         gs_HitTraversalBound = 1u;
                         gs_CoarserCut = 1u;
@@ -353,7 +353,7 @@ void CSSelectCut(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
             InterlockedAdd(g_OutIndirectCounts[2], 1u);
             InterlockedAdd(g_OutIndirectCounts[10], gs_ActiveCount);
             uint running = 0u;
-            for (uint w = 0u; w < AXLE_CDAG_ACTIVE_WORDS; ++w) {
+            for (uint w = 0u; w < KITE_CDAG_ACTIVE_WORDS; ++w) {
                 gs_WordPrefix[w] = running;
                 running += countbits(gs_ActiveWords[w]);
             }
@@ -369,14 +369,14 @@ void CSSelectCut(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
                              asuint(gs_BaseVertex),
                              0u);
             if (gs_Inst.ArenaOffsets.w + 64u <= u_Cut.FlagsAndArena.y) {
-                uint4 loaded = AxleLoadGeometryLODSlice(g_GeometryArena, gs_Inst.ArenaOffsets.w, gs_SelectedDiscreteLOD);
+                uint4 loaded = KiteLoadGeometryLODSlice(g_GeometryArena, gs_Inst.ArenaOffsets.w, gs_SelectedDiscreteLOD);
                 if (loaded.y > 0u) {
                     sl = loaded;
                 }
             }
             uint slot = gs_ReservedBase;
             int bv = asint(sl.z);
-            uint gen = AxlePackDAGGeometryGeneration(gs_Inst.IdentityAndGeneration.w, gs_SelectedDiscreteLOD, AXLE_CDAG_INVALID_INDEX);
+            uint gen = KitePackDAGGeometryGeneration(gs_Inst.IdentityAndGeneration.w, gs_SelectedDiscreteLOD, KITE_CDAG_INVALID_INDEX);
 
             DrawIndexedCommand cmd;
             cmd.indexNum = sl.y;
@@ -389,7 +389,7 @@ void CSSelectCut(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
 
             VisDrawRecord vr;
             vr.InstanceIndex = gs_Input.InstanceIndex;
-            vr.ClusterIndex = AXLE_CDAG_INVALID_INDEX;
+            vr.ClusterIndex = KITE_CDAG_INVALID_INDEX;
             vr.BaseIndex = sl.x;
             vr.BaseVertex = bv;
             vr.MaterialIndex = gs_Input.MaterialIndex;
@@ -400,12 +400,12 @@ void CSSelectCut(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
 
             GPUSelectedCluster sc;
             sc.InstanceIndex = gs_Input.InstanceIndex;
-            sc.ClusterIndex = AXLE_CDAG_INVALID_INDEX;
+            sc.ClusterIndex = KITE_CDAG_INVALID_INDEX;
             sc.FirstIndex = sl.x;
             sc.IndexCount = sl.y;
             sc.BaseVertex = bv;
             sc.MaterialIndex = gs_Input.MaterialIndex;
-            sc.Flags = AXLE_SELECTED_CLUSTER_DISCRETE_FB;
+            sc.Flags = KITE_SELECTED_CLUSTER_DISCRETE_FB;
             sc.GeometryGeneration = gen;
             g_OutSelectedClusters[slot] = sc;
         }
@@ -431,10 +431,10 @@ void CSSelectCut(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
             localOff += 1u;
 
             if (slot < u_Cut.Budgets.y && ni < gs_Header.NodeCount) {
-                GPUClusterDAGNode node = AxleLoadDAGNode(g_GeometryArena, hierOff, gs_Header.NodesByteOffset, ni);
+                GPUClusterDAGNode node = KiteLoadDAGNode(g_GeometryArena, hierOff, gs_Header.NodesByteOffset, ni);
                 uint firstIndex = arenaIndexBase + node.IndexRangeAndMeta.x;
                 uint idxCount = node.IndexRangeAndMeta.y;
-                uint gen = AxlePackDAGGeometryGeneration(gs_Inst.IdentityAndGeneration.w, node.IndexRangeAndMeta.z, ni);
+                uint gen = KitePackDAGGeometryGeneration(gs_Inst.IdentityAndGeneration.w, node.IndexRangeAndMeta.z, ni);
 
                 DrawIndexedCommand cmd;
                 cmd.indexNum = idxCount;
@@ -463,7 +463,7 @@ void CSSelectCut(uint3 gid : SV_GroupID, uint gtid : SV_GroupThreadID) {
                 sc.IndexCount = idxCount;
                 sc.BaseVertex = gs_BaseVertex;
                 sc.MaterialIndex = gs_Input.MaterialIndex;
-                sc.Flags = (gs_CoarserCut != 0u) ? AXLE_SELECTED_CLUSTER_COARSER_CUT : 0u;
+                sc.Flags = (gs_CoarserCut != 0u) ? KITE_SELECTED_CLUSTER_COARSER_CUT : 0u;
                 sc.GeometryGeneration = gen;
                 g_OutSelectedClusters[slot] = sc;
             }

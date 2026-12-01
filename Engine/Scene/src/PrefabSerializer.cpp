@@ -1,22 +1,22 @@
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/PrefabComposer.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/PrefabComposer.hpp>
 #include "SceneCodecUserContext.hpp"
 
-#include <Axle/AnimationSceneBinding.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/MaterialComponentCodec.hpp>
-#include <Axle/MeshResourceResolver.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/ScenePhysicsBridge.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/UI/UIParser.hpp>
-#include <Axle/UIComponents.hpp>
-#include <Axle/VFXComponents.hpp>
+#include <Kite/AnimationSceneBinding.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/MaterialComponentCodec.hpp>
+#include <Kite/MeshResourceResolver.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/ScenePhysicsBridge.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/UI/UIParser.hpp>
+#include <Kite/UIComponents.hpp>
+#include <Kite/VFXComponents.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -26,7 +26,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 
@@ -569,13 +569,13 @@ namespace Axle {
                                      std::string* outError) {
         if (!rootEntity) {
             if (outError) *outError = "PrefabSerializer: rootEntity is invalid";
-            AXLE_ERROR("PrefabSerializer: rootEntity is invalid");
+            KITE_ERROR("PrefabSerializer: rootEntity is invalid");
             return false;
         }
         PrefabDocument doc = CaptureFromEntity(rootEntity, physicsScene, context);
         if (!doc.IsValid) {
             if (outError) *outError = "PrefabSerializer: Failed capturing entity hierarchy";
-            AXLE_ERROR("PrefabSerializer: Failed capturing entity hierarchy");
+            KITE_ERROR("PrefabSerializer: Failed capturing entity hierarchy");
             return false;
         }
         if (doc.Name.empty()) doc.Name = PathToUtf8(filepath.stem());
@@ -677,7 +677,7 @@ namespace Axle {
             if (outError && outError->empty()) *outError = "Failed writing prefab file";
             return false;
         }
-        AXLE_INFO("PrefabSerializer: Saved Prefab '{0}' to '{1}'", data.Name, PathToUtf8(filepath));
+        KITE_INFO("PrefabSerializer: Saved Prefab '{0}' to '{1}'", data.Name, PathToUtf8(filepath));
         return true;
     }
 
@@ -1212,7 +1212,7 @@ namespace Axle {
         }
         rollback.Committed = true;
 
-        AXLE_INFO("PrefabSerializer: Instantiated Prefab '{0}' ({1} entities) into scene at ({2:.2f}, {3:.2f}, {4:.2f})",
+        KITE_INFO("PrefabSerializer: Instantiated Prefab '{0}' ({1} entities) into scene at ({2:.2f}, {3:.2f}, {4:.2f})",
             effectiveDoc->RootNode.Tag, flatNodes.size(), spawnPosition.x, spawnPosition.y, spawnPosition.z);
         return rootEntity;
     }
@@ -1240,4 +1240,4 @@ namespace Axle {
         return Serialize(filepath, root, nullptr, nullptr, outError);
     }
 
-} // namespace Axle
+} // namespace Kite

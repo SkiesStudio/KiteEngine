@@ -1,12 +1,12 @@
-#include <Axle/UI/UIDocument.hpp>
-#include <Axle/UI/UILayoutEngine.hpp>
-#include <Axle/UI/UIParser.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/UI/UIDocument.hpp>
+#include <Kite/UI/UILayoutEngine.hpp>
+#include <Kite/UI/UIParser.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
 #include <algorithm>
 #include <functional>
 
-namespace Axle {
+namespace Kite {
 
     UIDocument::UIDocument() {
         m_DefaultFont = std::make_shared<UIFont>();
@@ -730,4 +730,4 @@ namespace Axle {
         return true;
     }
 
-} // namespace Axle
+} // namespace Kite

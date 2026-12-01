@@ -1,20 +1,20 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/RenderContracts.hpp>
+#include <Kite/RenderContracts.hpp>
 #include "RenderContractOracles.hpp"
-#include <Axle/RenderGraph.hpp>
-#include <Axle/ResolvedSurface.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/ViewContext.hpp>
-#include <Axle/RHI/RHIViewTargets.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHITexture.hpp>
+#include <Kite/RenderGraph.hpp>
+#include <Kite/ResolvedSurface.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/ViewContext.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHITexture.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
@@ -24,39 +24,39 @@
 #include <string>
 #include <vector>
 
-using namespace Axle;
-using namespace Axle::ReflectionCaptureContract;
+using namespace Kite;
+using namespace Kite::ReflectionCaptureContract;
 
-#ifndef AXLE_CUBEMAP_CAPTURE_SHADER_PATH
-#define AXLE_CUBEMAP_CAPTURE_SHADER_PATH "Engine/Resources/Shaders/CubemapCapture.hlsl"
+#ifndef KITE_CUBEMAP_CAPTURE_SHADER_PATH
+#define KITE_CUBEMAP_CAPTURE_SHADER_PATH "Engine/Resources/Shaders/CubemapCapture.hlsl"
 #endif
 
-#ifndef AXLE_CUBEMAP_PREFILTER_SHADER_PATH
-#define AXLE_CUBEMAP_PREFILTER_SHADER_PATH "Engine/Resources/Shaders/CubemapPrefilter.hlsl"
+#ifndef KITE_CUBEMAP_PREFILTER_SHADER_PATH
+#define KITE_CUBEMAP_PREFILTER_SHADER_PATH "Engine/Resources/Shaders/CubemapPrefilter.hlsl"
 #endif
 
-#ifndef AXLE_FORWARD_PBR_SHADER_PATH
-#define AXLE_FORWARD_PBR_SHADER_PATH "Engine/Resources/Shaders/ForwardPBR.hlsl"
+#ifndef KITE_FORWARD_PBR_SHADER_PATH
+#define KITE_FORWARD_PBR_SHADER_PATH "Engine/Resources/Shaders/ForwardPBR.hlsl"
 #endif
 
-#ifndef AXLE_MATERIAL_SURFACE_SHADER_PATH
-#define AXLE_MATERIAL_SURFACE_SHADER_PATH "Engine/Resources/Shaders/MaterialSurface.hlsl"
+#ifndef KITE_MATERIAL_SURFACE_SHADER_PATH
+#define KITE_MATERIAL_SURFACE_SHADER_PATH "Engine/Resources/Shaders/MaterialSurface.hlsl"
 #endif
 
-#ifndef AXLE_SSR_SHADER_PATH
-#define AXLE_SSR_SHADER_PATH "Engine/Resources/Shaders/SSR.hlsl"
+#ifndef KITE_SSR_SHADER_PATH
+#define KITE_SSR_SHADER_PATH "Engine/Resources/Shaders/SSR.hlsl"
 #endif
 
-#ifndef AXLE_RENDER_CONTRACTS_SOURCE_PATH
-#define AXLE_RENDER_CONTRACTS_SOURCE_PATH "Engine/Renderer/src/RenderContracts.cpp"
+#ifndef KITE_RENDER_CONTRACTS_SOURCE_PATH
+#define KITE_RENDER_CONTRACTS_SOURCE_PATH "Engine/Renderer/src/RenderContracts.cpp"
 #endif
 
-#ifndef AXLE_REFLECTION_PROBE_COMMON_SHADER_PATH
-#define AXLE_REFLECTION_PROBE_COMMON_SHADER_PATH "Engine/Resources/Shaders/ReflectionProbeCommon.hlsli"
+#ifndef KITE_REFLECTION_PROBE_COMMON_SHADER_PATH
+#define KITE_REFLECTION_PROBE_COMMON_SHADER_PATH "Engine/Resources/Shaders/ReflectionProbeCommon.hlsli"
 #endif
 
-#ifndef AXLE_PBR_COMMON_SHADER_PATH
-#define AXLE_PBR_COMMON_SHADER_PATH "Engine/Resources/Shaders/PBRCommon.hlsli"
+#ifndef KITE_PBR_COMMON_SHADER_PATH
+#define KITE_PBR_COMMON_SHADER_PATH "Engine/Resources/Shaders/PBRCommon.hlsli"
 #endif
 
 namespace {
@@ -312,7 +312,7 @@ bool RunM15ReflectionCaptureContractUnitTests() {
 
     // 4. M15-U5-12.1 / 12.2: Orientation shader contract & RenderGraph barrier dependency ordering
     {
-        const std::string shader = ReadText(AXLE_CUBEMAP_CAPTURE_SHADER_PATH);
+        const std::string shader = ReadText(KITE_CUBEMAP_CAPTURE_SHADER_PATH);
         RENDER_CHECK(!shader.empty() &&
                      shader.find("OrientFaceCS") != std::string::npos &&
                      shader.find("size - 1u - dstPixel.x") != std::string::npos,
@@ -483,7 +483,7 @@ bool RunM15ReflectionCaptureContractUnitTests() {
                      std::abs(poleRingX.r - poleRingZ.r) <= maxPoleRing * 0.05f,
             "M15-U5-19.1 / 20: CPU 3D cubemap GGX prefilter decreases peak monotonically with isotropic +Y pole response");
 
-        const std::string prefilterShader = ReadText(AXLE_CUBEMAP_PREFILTER_SHADER_PATH);
+        const std::string prefilterShader = ReadText(KITE_CUBEMAP_PREFILTER_SHADER_PATH);
         RENDER_CHECK(!prefilterShader.empty() &&
                      prefilterShader.find("DownsampleCubeCS") != std::string::npos &&
                      prefilterShader.find("PrefilterCubeCS") != std::string::npos &&
@@ -698,7 +698,7 @@ bool RunM15ReflectionCaptureContractUnitTests() {
         RENDER_CHECK(sizeof(RHIReflectionProbeBufferData) == 512u,
             "M15-U5-28: RHIReflectionProbeBufferData maintains 512-byte GPU constant buffer layout");
 
-        const std::string commonShader = ReadText(AXLE_REFLECTION_PROBE_COMMON_SHADER_PATH);
+        const std::string commonShader = ReadText(KITE_REFLECTION_PROBE_COMMON_SHADER_PATH);
         RENDER_CHECK(!commonShader.empty() &&
                      commonShader.find("EvaluateProbeInfluenceHLSL") != std::string::npos &&
                      commonShader.find("ApplyProbeParallaxHLSL") != std::string::npos &&
@@ -708,10 +708,10 @@ bool RunM15ReflectionCaptureContractUnitTests() {
                      commonShader.find("u_ReflectionProbeCube3") != std::string::npos,
             "M15-U5-27.1..29: ReflectionProbeCommon.hlsli provides shared C1 influence, per-probe parallax, and 4-slot blend");
 
-        std::string forwardShader = ReadText(AXLE_FORWARD_PBR_SHADER_PATH);
-        std::string surfaceShader = ReadText(AXLE_MATERIAL_SURFACE_SHADER_PATH);
-#ifdef AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH
-        const std::string lightingCommon = ReadText(AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
+        std::string forwardShader = ReadText(KITE_FORWARD_PBR_SHADER_PATH);
+        std::string surfaceShader = ReadText(KITE_MATERIAL_SURFACE_SHADER_PATH);
+#ifdef KITE_SURFACE_LIGHTING_COMMON_SHADER_PATH
+        const std::string lightingCommon = ReadText(KITE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
         if (forwardShader.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) forwardShader += "\n" + lightingCommon;
         if (surfaceShader.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) surfaceShader += "\n" + lightingCommon;
 #endif
@@ -752,12 +752,12 @@ bool RunM15ReflectionCaptureContractUnitTests() {
                      goldConductorF0.r > goldConductorF0.g && goldConductorF0.g > goldConductorF0.b * 2.0f,
             "M15-U5-36.1 / 36.2: Dielectric baseColor yields achromatic F0=0.04 while conductor preserves tinted F0");
 
-        const std::string commonShader = ReadText(AXLE_REFLECTION_PROBE_COMMON_SHADER_PATH);
-        const std::string ssrShader = ReadText(AXLE_SSR_SHADER_PATH);
-        std::string forwardShader = ReadText(AXLE_FORWARD_PBR_SHADER_PATH);
-        std::string surfaceShader = ReadText(AXLE_MATERIAL_SURFACE_SHADER_PATH);
-#ifdef AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH
-        const std::string lightingCommon = ReadText(AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
+        const std::string commonShader = ReadText(KITE_REFLECTION_PROBE_COMMON_SHADER_PATH);
+        const std::string ssrShader = ReadText(KITE_SSR_SHADER_PATH);
+        std::string forwardShader = ReadText(KITE_FORWARD_PBR_SHADER_PATH);
+        std::string surfaceShader = ReadText(KITE_MATERIAL_SURFACE_SHADER_PATH);
+#ifdef KITE_SURFACE_LIGHTING_COMMON_SHADER_PATH
+        const std::string lightingCommon = ReadText(KITE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
         if (forwardShader.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) forwardShader += "\n" + lightingCommon;
         if (surfaceShader.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) surfaceShader += "\n" + lightingCommon;
 #endif
@@ -968,11 +968,11 @@ bool RunM15ReflectionCaptureContractUnitTests() {
             "M15-U5-43: Area lights default to explicit UnshadowedAnalyticLTC policy");
 
         // Shader contract source verification (M15-U5-40..42)
-        const std::string pbrCommon = ReadText(AXLE_PBR_COMMON_SHADER_PATH);
-        std::string forwardShader = ReadText(AXLE_FORWARD_PBR_SHADER_PATH);
-        std::string surfaceShader = ReadText(AXLE_MATERIAL_SURFACE_SHADER_PATH);
-#ifdef AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH
-        const std::string lightingCommon = ReadText(AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
+        const std::string pbrCommon = ReadText(KITE_PBR_COMMON_SHADER_PATH);
+        std::string forwardShader = ReadText(KITE_FORWARD_PBR_SHADER_PATH);
+        std::string surfaceShader = ReadText(KITE_MATERIAL_SURFACE_SHADER_PATH);
+#ifdef KITE_SURFACE_LIGHTING_COMMON_SHADER_PATH
+        const std::string lightingCommon = ReadText(KITE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
         if (forwardShader.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) forwardShader += "\n" + lightingCommon;
         if (surfaceShader.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) surfaceShader += "\n" + lightingCommon;
 #endif
@@ -1203,11 +1203,11 @@ bool RunM15ReflectionCaptureContractUnitTests() {
             if (in.is_open()) ss << in.rdbuf();
             return ss.str();
         };
-        const std::string planarShader = readText(AXLE_PLANAR_REFLECTION_SHADER_PATH);
-        const std::string planarPassSrc = readText(AXLE_PLANAR_PASS_SOURCE_PATH);
-        const std::string scenePassesSrc = readText(AXLE_SCENE_PASSES_SOURCE_PATH);
-        const std::string renderServiceSrc = readText(AXLE_RENDER_SERVICE_SOURCE_PATH);
-        const std::string renderContractsSrc = readText(AXLE_RENDER_CONTRACTS_SOURCE_PATH);
+        const std::string planarShader = readText(KITE_PLANAR_REFLECTION_SHADER_PATH);
+        const std::string planarPassSrc = readText(KITE_PLANAR_PASS_SOURCE_PATH);
+        const std::string scenePassesSrc = readText(KITE_SCENE_PASSES_SOURCE_PATH);
+        const std::string renderServiceSrc = readText(KITE_RENDER_SERVICE_SOURCE_PATH);
+        const std::string renderContractsSrc = readText(KITE_RENDER_CONTRACTS_SOURCE_PATH);
         RENDER_CHECK(!planarShader.empty() &&
                      planarShader.find("VSMain") != std::string::npos &&
                      planarShader.find("PSMain") != std::string::npos &&

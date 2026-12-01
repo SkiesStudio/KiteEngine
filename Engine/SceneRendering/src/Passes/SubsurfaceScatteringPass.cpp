@@ -1,15 +1,15 @@
 #include "SubsurfaceScatteringPass.hpp"
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RenderWorld.hpp>
-#include <Axle/ScenePassConstants.hpp>
-#include <Axle/SceneRenderSettings.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/RHI/RHISkinnedMesh.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/ScenePassConstants.hpp>
+#include <Kite/SceneRenderSettings.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHISkinnedMesh.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace Axle::Passes {
+namespace Kite::Passes {
     using namespace RHI;
 
     namespace {
@@ -37,7 +37,7 @@ namespace Axle::Passes {
         }
         if (!m_LinearSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge)) ||
             !m_PointSampler.Init(RHISamplerDesc::Point(RHIAddressMode::ClampToEdge))) {
-            AXLE_CORE_WARN("SubsurfaceScatteringPass: Failed to initialize SSS samplers.");
+            KITE_CORE_WARN("SubsurfaceScatteringPass: Failed to initialize SSS samplers.");
             Shutdown();
             return false;
         }
@@ -61,7 +61,7 @@ namespace Axle::Passes {
                        pool.UpdateSampler(sets[1], 6, 0, m_LinearSampler.GetNative()) &&
                        pool.UpdateSampler(sets[1], 7, 0, m_PointSampler.GetNative());
             })) {
-            AXLE_CORE_WARN("SubsurfaceScatteringPass: Failed to initialize Descriptor Ring.");
+            KITE_CORE_WARN("SubsurfaceScatteringPass: Failed to initialize Descriptor Ring.");
             Shutdown();
             return false;
         }

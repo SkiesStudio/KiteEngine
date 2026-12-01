@@ -1,14 +1,14 @@
-#include <Axle/RHI/RHIFrameContext.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHIDescriptorRing.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
+#include <Kite/RHI/RHIFrameContext.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHIDescriptorRing.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
 #include <algorithm>
 #include <cstring>
 #include <limits>
 #include <memory>
 #include <vector>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
     struct RHIFrameContext::Storage {
         struct FrameSlot {
             RHICommandBuffer Commands;

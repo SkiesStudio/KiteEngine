@@ -1,22 +1,22 @@
 #include "RHIReadback.hpp"
 #include "RenderTestCommon.hpp"
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIViewTargets.hpp>
-#include <Axle/MaterialGraph.hpp>
-#include <Axle/MaterialGraphProgram.hpp>
-#include <Axle/Material.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/SceneRenderSettings.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialGraphProgram.hpp>
+#include <Kite/Material.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/SceneRenderSettings.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/packing.hpp>
 #include <algorithm>
@@ -27,8 +27,8 @@
 #include <iostream>
 #include <vector>
 
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 
 namespace {
     bool WriteSolidHDR(const std::filesystem::path& path, const glm::vec3& radiance) {
@@ -1174,7 +1174,7 @@ bool RunM15AdvancedMaterialTests(RHISceneRenderer& /*sharedRenderer*/, const std
             "M15-U9-07.1: graph-only SSS allocates implicit targets and matches the explicit SSS view");
 
         // A cooked product can remove the loose shader after writing its package.
-        const auto packagePath = output / "u9_material_graph.axlepak";
+        const auto packagePath = output / "u9_material_graph.kitepak";
         const std::string packagedShader = "u9_packaged_sss.hlsl";
         PackageWriter writer;
         RENDER_CHECK(writer.Begin(packagePath) &&
@@ -1311,7 +1311,7 @@ bool RunM15AdvancedMaterialTests(RHISceneRenderer& /*sharedRenderer*/, const std
             mc.SubsurfaceRadius = 8.0f;
         }
 
-        const std::filesystem::path sceneFile = output / "u9e_runtime_scene.axle";
+        const std::filesystem::path sceneFile = output / "u9e_runtime_scene.kite";
         if (!SceneSerializer(&saveScene).Serialize(sceneFile)) {
             std::cerr << "[M15U9] FAIL (06.2): SceneSerializer::Serialize failed\n";
             return false;

@@ -1,8 +1,8 @@
 #include "ReflectionCapturePass.hpp"
-#include <Axle/RHI/RHITransform.hpp>
+#include <Kite/RHI/RHITransform.hpp>
 #include <algorithm>
 
-namespace Axle::Passes {
+namespace Kite::Passes {
     using namespace RHI;
 
     bool ReflectionCaptureTargets::IsValid() const {
@@ -307,4 +307,4 @@ namespace Axle::Passes {
         return commands.IsRecording();
     }
 
-} // namespace Axle::Passes
+} // namespace Kite::Passes

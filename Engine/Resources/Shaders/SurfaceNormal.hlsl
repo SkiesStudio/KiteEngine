@@ -1,6 +1,6 @@
 // =============================================================================
 // SurfaceNormal.hlsl - Opaque and Cutout Surface Normal Producer
-// Standardized HLSL 2021 for AxleEngine Multi-Backend (DXIL & SPIR-V)
+// Standardized HLSL 2021 for KiteEngine Multi-Backend (DXIL & SPIR-V)
 // Matches ForwardPBR normal/detail decoding, strength, tangent frame and cutout.
 // =============================================================================
 
@@ -79,7 +79,7 @@ float3 DecodeMaterialNormal(float2 rg, float strength) {
 }
 
 float4 PSMain(PSInput input) : SV_Target0 {
-    AxleApplyLODDither(input.PositionCS.xy, u_MaterialReserved[0]);
+    KiteApplyLODDither(input.PositionCS.xy, u_MaterialReserved[0]);
 
     // 1. Cutout alpha test (SurfaceType == 1): discard fragment if alpha < cutoff
     int surfaceType = (int)(u_SurfaceType + 0.5);

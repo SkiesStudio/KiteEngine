@@ -1,17 +1,17 @@
-#include <Axle/UI/UIInstance.hpp>
-#include <Axle/UI/UILayoutEngine.hpp>
-#include <Axle/UI/UINode.hpp>
-#include <Axle/UI/UIFont.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/ImageTextureCache.hpp>
-#include <Axle/RuntimeRenderTargetRegistry.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/UI/UIInstance.hpp>
+#include <Kite/UI/UILayoutEngine.hpp>
+#include <Kite/UI/UINode.hpp>
+#include <Kite/UI/UIFont.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/ImageTextureCache.hpp>
+#include <Kite/RuntimeRenderTargetRegistry.hpp>
+#include <Kite/Log.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <type_traits>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         std::string TrimViewCopy(std::string_view sv) {
@@ -304,9 +304,9 @@ namespace Axle {
                     m_ResourceDiagnostics.push_back(std::move(diag));
                     if (missingRequired) {
                         m_MissingRequiredResource = true;
-                        AXLE_CORE_ERROR("UIInstance node '{0}' missing required font '{1}': {2}", dst.ID, dst.FontPath, fontDiag);
+                        KITE_CORE_ERROR("UIInstance node '{0}' missing required font '{1}': {2}", dst.ID, dst.FontPath, fontDiag);
                     } else {
-                        AXLE_CORE_WARN("UIInstance node '{0}' missing optional font '{1}' (using default fallback): {2}", dst.ID, dst.FontPath, fontDiag);
+                        KITE_CORE_WARN("UIInstance node '{0}' missing optional font '{1}' (using default fallback): {2}", dst.ID, dst.FontPath, fontDiag);
                     }
                 }
             }
@@ -324,9 +324,9 @@ namespace Axle {
                     m_ResourceDiagnostics.push_back(std::move(diag));
                     if (!dst.ImageOptional) {
                         m_MissingRequiredResource = true;
-                        AXLE_CORE_ERROR("UIInstance node '{0}' {1}", dst.ID, msg);
+                        KITE_CORE_ERROR("UIInstance node '{0}' {1}", dst.ID, msg);
                     } else {
-                        AXLE_CORE_WARN("UIInstance node '{0}' {1} (using solid-tint fallback)", dst.ID, msg);
+                        KITE_CORE_WARN("UIInstance node '{0}' {1} (using solid-tint fallback)", dst.ID, msg);
                     }
                 }
             }
@@ -870,4 +870,4 @@ namespace Axle {
         return true;
     }
 
-} // namespace Axle
+} // namespace Kite

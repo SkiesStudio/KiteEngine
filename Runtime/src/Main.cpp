@@ -1,18 +1,18 @@
-#include <Axle/Application.hpp>
-#include <Axle/ImageSource.hpp>
-#include <Axle/ImageTextureCache.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/RenderCommand.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/RHI/RHISwitcher.hpp>
-#include <Axle/RHI/RHIPresentationContext.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/RenderService.hpp>
-#include <Axle/Project.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/Application.hpp>
+#include <Kite/ImageSource.hpp>
+#include <Kite/ImageTextureCache.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/RenderCommand.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/RHI/RHISwitcher.hpp>
+#include <Kite/RHI/RHIPresentationContext.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/Path.hpp>
 #include "RuntimeLayer.hpp"
 #include "RuntimeStartup.hpp"
 #include "RuntimeRenderContext.hpp"
@@ -67,7 +67,7 @@ static LONG WINAPI VectoredCrashHandler(PEXCEPTION_POINTERS pExceptionPointers) 
         code == EXCEPTION_INT_DIVIDE_BY_ZERO) {
 
         WriteCrashInfo("HARDWARE/SEH CRASH DETECTED VIA VEH", code, pExceptionPointers->ExceptionRecord->ExceptionAddress, pExceptionPointers);
-        AXLE_CRITICAL("RUNTIME CRASH DETECTED! Code: 0x{0:X}, Address: 0x{1:X}", code, (uint64_t)pExceptionPointers->ExceptionRecord->ExceptionAddress);
+        KITE_CRITICAL("RUNTIME CRASH DETECTED! Code: 0x{0:X}, Address: 0x{1:X}", code, (uint64_t)pExceptionPointers->ExceptionRecord->ExceptionAddress);
         fflush(stderr);
     }
     return EXCEPTION_CONTINUE_SEARCH;
@@ -109,9 +109,9 @@ int RuntimeMain(int argc, char** argv) {
 
     try {
         std::string renderPolicyError;
-        if (!Axle::RenderService::Get().ConfigureProductArguments(argc, argv, renderPolicyError))
+        if (!Kite::RenderService::Get().ConfigureProductArguments(argc, argv, renderPolicyError))
             throw std::runtime_error(renderPolicyError);
-        const auto renderPolicy = Axle::RenderService::Get().GetProductRollout();
+        const auto renderPolicy = Kite::RenderService::Get().GetProductRollout();
         fprintf(stdout, "%s\n", renderPolicy.Summary.c_str());
         for (const auto& reason : renderPolicy.Reasons) fprintf(stderr, "Render fallback: %s\n", reason.c_str());
         std::filesystem::path projectPath;
@@ -123,15 +123,15 @@ int RuntimeMain(int argc, char** argv) {
         float fixedStepDt = 0.0f;
         std::filesystem::path captureFramePath;
         std::filesystem::path traceOutPath;
-        auto rhiConfig = Axle::RHI::RHISwitcher::ParseCommandLine(argc, argv);
+        auto rhiConfig = Kite::RHI::RHISwitcher::ParseCommandLine(argc, argv);
         for (int i = 1; i < argc; ++i) {
             const std::string arg = argv[i];
             if (arg == "--verify-simulation") verifySimulation = true;
             else if (arg == "--check-content") checkContent = true;
             else if (arg == "--ui-verify-sequence") verifyUISequence = true;
             else if (arg == "--require-prewarmed-shaders") requirePrewarmedShaders = true;
-            else if (arg.rfind("--capture-frame=", 0) == 0) captureFramePath = Axle::PathFromUtf8(arg.substr(16));
-            else if (arg.rfind("--trace-out=", 0) == 0) traceOutPath = Axle::PathFromUtf8(arg.substr(12));
+            else if (arg.rfind("--capture-frame=", 0) == 0) captureFramePath = Kite::PathFromUtf8(arg.substr(16));
+            else if (arg.rfind("--trace-out=", 0) == 0) traceOutPath = Kite::PathFromUtf8(arg.substr(12));
             else if (arg.rfind("--fixed-step-dt=", 0) == 0) {
                 fixedStepDt = std::stof(arg.substr(16));
                 if (!(fixedStepDt > 0.0f && fixedStepDt <= 0.25f)) {
@@ -143,99 +143,99 @@ int RuntimeMain(int argc, char** argv) {
                 if (consumed != arg.size()-9 || value == 0 || value > 1000000) throw std::invalid_argument("--frames requires an integer from 1 to 1000000");
                 frameLimit = static_cast<uint32_t>(value);
             }
-            else if (arg == "--project" && i + 1 < argc) projectPath = Axle::PathFromUtf8(argv[++i]);
-            else if (arg.rfind("--project=", 0) == 0) projectPath = Axle::PathFromUtf8(arg.substr(10));
-            else if (!arg.empty() && arg[0] != '-') projectPath = Axle::PathFromUtf8(arg);
+            else if (arg == "--project" && i + 1 < argc) projectPath = Kite::PathFromUtf8(argv[++i]);
+            else if (arg.rfind("--project=", 0) == 0) projectPath = Kite::PathFromUtf8(arg.substr(10));
+            else if (!arg.empty() && arg[0] != '-') projectPath = Kite::PathFromUtf8(arg);
         }
 
-        const auto startup = Axle::PrepareRuntimeStartup(projectPath,rhiConfig);
+        const auto startup = Kite::PrepareRuntimeStartup(projectPath,rhiConfig);
         projectPath = startup.ProjectPath; rhiConfig = startup.Backend;
-#if defined(AXLE_SHIPPING)
-        if (Axle::FileSystem::HasMountedPackage()) {
+#if defined(KITE_SHIPPING)
+        if (Kite::FileSystem::HasMountedPackage()) {
             requirePrewarmedShaders = true;
         }
 #endif
         if (requirePrewarmedShaders) {
-            Axle::RHI::RHIShaderCompiler::Get().SetAllowDXCFallback(false);
+            Kite::RHI::RHIShaderCompiler::Get().SetAllowDXCFallback(false);
         }
         if (checkContent) {
             if (!startup.ProjectDefinition) throw std::runtime_error("Content preflight requires a project");
-            Axle::Log::Init(); Axle::JobSystem::Init(4);
-            struct StopJobs { ~StopJobs() { Axle::JobSystem::Shutdown(); } } stopJobs;
-            Axle::Project::SetActive(startup.ProjectDefinition);
-            Axle::InitializeCompiledScripts();
-            Axle::RuntimeComposition composition;
-            Axle::ValidateCompiledRuntimeContent(Axle::Project::GetAssetDirectory());
-            AXLE_INFO("Compiled Runtime content preflight passed");
+            Kite::Log::Init(); Kite::JobSystem::Init(4);
+            struct StopJobs { ~StopJobs() { Kite::JobSystem::Shutdown(); } } stopJobs;
+            Kite::Project::SetActive(startup.ProjectDefinition);
+            Kite::InitializeCompiledScripts();
+            Kite::RuntimeComposition composition;
+            Kite::ValidateCompiledRuntimeContent(Kite::Project::GetAssetDirectory());
+            KITE_INFO("Compiled Runtime content preflight passed");
             return 0;
         }
 
-        class PhysicsApplicationService final : public Axle::IApplicationService {
+        class PhysicsApplicationService final : public Kite::IApplicationService {
         public:
             const char* GetName() const override { return "Physics"; }
             void OnInit() override {
-                if (!Axle::PhysicsEngine::IsInitialized()) {
-                    Axle::PhysicsEngine::Init();
+                if (!Kite::PhysicsEngine::IsInitialized()) {
+                    Kite::PhysicsEngine::Init();
                 }
             }
             void OnShutdown() override {
-                if (Axle::PhysicsEngine::IsInitialized()) {
-                    Axle::PhysicsEngine::Shutdown();
+                if (Kite::PhysicsEngine::IsInitialized()) {
+                    Kite::PhysicsEngine::Shutdown();
                 }
             }
         };
 
-        Axle::ApplicationSpecification spec{
-            .Name = "Axle Game Player",
+        Kite::ApplicationSpecification spec{
+            .Name = "Kite Game Player",
             .Width = 1280,
             .Height = 720,
             .VSync = true,
             .Maximized = true,
             .RendererInitCallback = [](void* proc) {
-                return Axle::RenderCommand::Init(reinterpret_cast<Axle::GLProcAddressFn>(proc));
+                return Kite::RenderCommand::Init(reinterpret_cast<Kite::GLProcAddressFn>(proc));
             },
-            .ViewportResizeCallback = [](Axle::u32 width, Axle::u32 height) {
-                Axle::RenderCommand::SetViewport(0, 0, width, height);
+            .ViewportResizeCallback = [](Kite::u32 width, Kite::u32 height) {
+                Kite::RenderCommand::SetViewport(0, 0, width, height);
             }
         };
 
-        Axle::ImageTextureCache::SetSourceResolver(Axle::LoadImageSource);
-        std::unique_ptr<Axle::Application> app;
-        std::shared_ptr<Axle::RuntimeLayer> layer;
-        Axle::RuntimeRenderContext* nativePresenter=nullptr;
-        if (!Axle::RHI::RHISwitcher::InitializeProduct(rhiConfig, [&](Axle::GraphicsAPI api) {
+        Kite::ImageTextureCache::SetSourceResolver(Kite::LoadImageSource);
+        std::unique_ptr<Kite::Application> app;
+        std::shared_ptr<Kite::RuntimeLayer> layer;
+        Kite::RuntimeRenderContext* nativePresenter=nullptr;
+        if (!Kite::RHI::RHISwitcher::InitializeProduct(rhiConfig, [&](Kite::GraphicsAPI api) {
             try {
                 nativePresenter=nullptr;
                 spec.GraphicsBackend = api;
-                app = std::make_unique<Axle::Application>(spec);
+                app = std::make_unique<Kite::Application>(spec);
                 app->RegisterService(std::make_shared<PhysicsApplicationService>());
-                layer = std::make_shared<Axle::RuntimeLayer>(projectPath,startup.ProjectDefinition);
+                layer = std::make_shared<Kite::RuntimeLayer>(projectPath,startup.ProjectDefinition);
                 if (verifyUISequence) layer->SetVerifyUISequence(true);
                 if (fixedStepDt > 0.0f) layer->SetFixedStepDelta(fixedStepDt);
                 if (!traceOutPath.empty()) layer->SetTraceOutputPath(traceOutPath);
                 if (!captureFramePath.empty()) layer->SetCaptureFramePath(captureFramePath, frameLimit ? frameLimit : 5u);
                 app->PushLayer(layer);
-                if (api != Axle::GraphicsAPI::OpenGL) {
-                    auto presenter=std::make_unique<Axle::RuntimeRenderContext>(app->GetWindow());
+                if (api != Kite::GraphicsAPI::OpenGL) {
+                    auto presenter=std::make_unique<Kite::RuntimeRenderContext>(app->GetWindow());
                     nativePresenter=presenter.get();app->SetRenderContext(std::move(presenter));
                 }
                 return true;
             } catch (const std::exception& error) {
-                AXLE_ERROR("Runtime backend candidate failed: {0}", error.what());
+                KITE_ERROR("Runtime backend candidate failed: {0}", error.what());
                 layer.reset();
                 app.reset();
                 return false;
             }
         })) throw std::runtime_error("No requested backend could initialize the Runtime");
-        AXLE_INFO("Runtime render context: {0}", app->GetWindow().GetGraphicsBackend()==Axle::GraphicsAPI::OpenGL ? "OpenGL window" : "Native sampled presentation");
+        KITE_INFO("Runtime render context: {0}", app->GetWindow().GetGraphicsBackend()==Kite::GraphicsAPI::OpenGL ? "OpenGL window" : "Native sampled presentation");
         if (verifySimulation) layer->VerifySimulationContract();
         else if (!app->Run(frameLimit)) throw std::runtime_error("Runtime rendering or presentation failed");
         if(!verifySimulation&&nativePresenter) {
-            AXLE_INFO("Runtime frames presented: {0}",nativePresenter->GetPresentCount());
+            KITE_INFO("Runtime frames presented: {0}",nativePresenter->GetPresentCount());
             if(frameLimit&&nativePresenter->GetPresentCount()!=frameLimit)throw std::runtime_error("Bounded Runtime loop did not present all frames");
         }
         if (!verifySimulation && !checkContent) {
-            auto& compiler = Axle::RHI::RHIShaderCompiler::Get();
+            auto& compiler = Kite::RHI::RHIShaderCompiler::Get();
             const uint64_t hits = compiler.GetPrewarmHitCount();
             const uint64_t dxc = compiler.GetDXCCompileCount();
             const int initFlag = compiler.IsInitialized() ? 1 : 0;
@@ -255,25 +255,25 @@ int RuntimeMain(int argc, char** argv) {
             throw std::runtime_error("Runtime frame capture did not complete");
         }
     } catch (const std::exception& e) {
-        AXLE_CRITICAL("Unhandled Runtime Exception: {0}", e.what());
+        KITE_CRITICAL("Unhandled Runtime Exception: {0}", e.what());
         fprintf(stderr, "[FATAL] Unhandled Runtime Exception: %s\n", e.what());
-        Axle::RHI::RHIDevice::Get().Shutdown();
+        Kite::RHI::RHIDevice::Get().Shutdown();
         return 1;
     } catch (...) {
-        AXLE_CRITICAL("Unhandled unknown exception caught in Runtime main!");
+        KITE_CRITICAL("Unhandled unknown exception caught in Runtime main!");
         fprintf(stderr, "[FATAL] Unhandled unknown exception caught in Runtime main!\n");
-        Axle::RHI::RHIDevice::Get().Shutdown();
+        Kite::RHI::RHIDevice::Get().Shutdown();
         return 1;
     }
 
-    return Axle::RHI::RHIDevice::Get().Shutdown() ? 0 : 1;
+    return Kite::RHI::RHIDevice::Get().Shutdown() ? 0 : 1;
 }
 
 #ifdef _WIN32
 int wmain(int argc,wchar_t** arguments) {
     std::vector<std::string> storage; storage.reserve(argc);
     std::vector<char*> argv; argv.reserve(argc+1);
-    for(int i=0;i<argc;++i) storage.push_back(Axle::PathToUtf8(arguments[i]));
+    for(int i=0;i<argc;++i) storage.push_back(Kite::PathToUtf8(arguments[i]));
     for(auto& argument:storage) argv.push_back(argument.data());
     argv.push_back(nullptr); return RuntimeMain(argc,argv.data());
 }

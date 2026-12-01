@@ -1,17 +1,17 @@
 #include "RuntimeStartup.hpp"
 #include "RuntimeComposition.hpp"
-#include <Axle/FileSystem.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/Path.hpp>
 #include <stdexcept>
 #include <algorithm>
 
-namespace Axle {
+namespace Kite {
     RuntimeStartup PrepareRuntimeStartup(const std::filesystem::path& requested, RHI::RHIBackendConfig backend) {
         RuntimeStartup startup; startup.ProjectPath = requested; startup.Backend = std::move(backend);
         const auto directory = requested.has_parent_path() ? requested.parent_path() : std::filesystem::current_path();
         if (!FileSystem::HasMountedPackage()) {
-            for (const auto* name : {"Data.axlepak", "Game.axlepak", "assets.axlepak", "Export/Data.axlepak"}) {
+            for (const auto* name : {"Data.kitepak", "Game.kitepak", "assets.kitepak", "Export/Data.kitepak"}) {
                 const auto candidate = directory / name;
                 if (std::filesystem::exists(candidate)) {
                     if (!FileSystem::MountPackage(candidate)) throw std::runtime_error("Runtime asset package cannot be mounted: " + PathToUtf8(candidate));
@@ -31,11 +31,11 @@ namespace Axle {
             FileSystem::SetAssetDirectory(std::filesystem::absolute(directory));
         }
         if (startup.ProjectPath.empty()) {
-            for (const auto* name : {"Sandbox.axleproj", "Project.axleproj"})
+            for (const auto* name : {"Sandbox.kiteproj", "Project.kiteproj"})
                 if (FileSystem::Exists(name)) { startup.ProjectPath = name; break; }
         }
         if (startup.ProjectPath.empty()) {
-#if defined(AXLE_STATIC_RUNTIME)
+#if defined(KITE_STATIC_RUNTIME)
             throw std::runtime_error("Packaged Runtime project is missing");
 #else
             return startup;
@@ -51,7 +51,7 @@ namespace Axle {
         std::sort(compiledSelection.begin(), compiledSelection.end());
         if (requestedSelection != compiledSelection)
             throw std::runtime_error("Runtime project selection does not match the compiled product snapshot");
-#if defined(AXLE_STATIC_RUNTIME)
+#if defined(KITE_STATIC_RUNTIME)
         if (project->GetConfig().RuntimeSnapshot != CompiledRuntimeSnapshot())
             throw std::runtime_error("Packaged project does not match the compiled Runtime snapshot");
 #endif

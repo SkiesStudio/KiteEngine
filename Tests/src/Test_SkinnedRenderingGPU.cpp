@@ -1,54 +1,54 @@
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AnimationDefinition.hpp>
-#include <Axle/Animator.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Framebuffer.hpp>
-#include <Axle/SkeletalGeometryCooker.hpp>
-#include <Axle/GLSkeletalMeshAdapter.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/MaterialGraph.hpp>
-#include <Axle/MaterialGraphProgram.hpp>
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/PrimitiveMesh.hpp>
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/RenderCapabilities.hpp>
-#include <Axle/RenderCommand.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RenderService.hpp>
-#include <Axle/RenderWorld.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
-#include <Axle/RHIObjectPicker.hpp>
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneAnimationSystem.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/SceneRenderer.hpp>
-#include <Axle/ScriptHotReloadManager.hpp>
-#include <Axle/SimulationClock.hpp>
-#include <Axle/SkeletalMesh.hpp>
-#include <Axle/SkeletalMeshLOD.hpp>
-#include <Axle/Skeleton.hpp>
-#include <Axle/SkinningPipeline.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/RHI/RHIBarrier.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHISkinnedMesh.hpp>
-#include <Axle/RHI/RHISkinningPalettePool.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIVertexLayout.hpp>
-#include <Axle/RHI/RHIViewTargets.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationDefinition.hpp>
+#include <Kite/Animator.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Framebuffer.hpp>
+#include <Kite/SkeletalGeometryCooker.hpp>
+#include <Kite/GLSkeletalMeshAdapter.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialGraphProgram.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/PrimitiveMesh.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/RenderCapabilities.hpp>
+#include <Kite/RenderCommand.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
+#include <Kite/RHIObjectPicker.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneAnimationSystem.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/SceneRenderer.hpp>
+#include <Kite/ScriptHotReloadManager.hpp>
+#include <Kite/SimulationClock.hpp>
+#include <Kite/SkeletalMesh.hpp>
+#include <Kite/SkeletalMeshLOD.hpp>
+#include <Kite/Skeleton.hpp>
+#include <Kite/SkinningPipeline.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/RHI/RHIBarrier.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHISkinnedMesh.hpp>
+#include <Kite/RHI/RHISkinningPalettePool.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIVertexLayout.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <glm/glm.hpp>
@@ -75,14 +75,14 @@
     } while (0)
 
 namespace {
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
 
     constexpr uint32_t kRTWidth = 64;
     constexpr uint32_t kRTHeight = 64;
 
     const char* kDiagSkinningShaderSource = R"HLSL(
-#define AXLE_SKIN_CONSTANTS_REGISTER b1
+#define KITE_SKIN_CONSTANTS_REGISTER b1
 #include "SkinningCommon.hlsli"
 
 #if defined(__spirv__)
@@ -121,7 +121,7 @@ PSIn VSMain(VSIn input) {
     float3 skinnedPos;
     float3 skinnedNorm;
     float4 skinnedTan;
-    AxleSkinVertex(u_SkinCurrPaletteOffset,
+    KiteSkinVertex(u_SkinCurrPaletteOffset,
                    input.Position, input.Normal, input.Tangent,
                    input.JointIndices, input.JointWeights,
                    skinnedPos, skinnedNorm, skinnedTan);
@@ -388,7 +388,7 @@ float4 PSMain(PSIn input) : SV_Target0 {
             SKIN_CHECK(false, "RHIShaderCompiler::Init failed");
         }
 
-        const std::string forwardSrc = ReadText(AXLE_FORWARD_PBR_SHADER_PATH);
+        const std::string forwardSrc = ReadText(KITE_FORWARD_PBR_SHADER_PATH);
         SKIN_CHECK(!forwardSrc.empty(), "Loaded ForwardPBR.hlsl source");
 
         for (RHIShaderFormat fmt : { RHIShaderFormat::DXIL, RHIShaderFormat::SPIRV }) {
@@ -396,14 +396,14 @@ float4 PSMain(PSIn input) : SV_Target0 {
 
             RHIShaderCompileDesc vsDesc;
             vsDesc.Source = forwardSrc;
-            vsDesc.SourcePath = AXLE_FORWARD_PBR_SHADER_PATH;
+            vsDesc.SourcePath = KITE_FORWARD_PBR_SHADER_PATH;
             vsDesc.EntryPoint = "VSMainSkinned";
             vsDesc.Stage = RHIShaderStage::Vertex;
             vsDesc.Format = fmt;
             vsDesc.ShaderModel = "6_0";
             vsDesc.HLSLVersion = "2021";
-            vsDesc.Macros = { { "AXLE_SKINNED_VERTEX", "1" } };
-            vsDesc.IncludeDirs = { AXLE_SHADER_DIR };
+            vsDesc.Macros = { { "KITE_SKINNED_VERTEX", "1" } };
+            vsDesc.IncludeDirs = { KITE_SHADER_DIR };
 
             const auto vsRes = compiler.Compile(vsDesc);
             if (!vsRes.Success) {
@@ -514,13 +514,13 @@ float4 PSMain(PSIn input) : SV_Target0 {
 
         RHIShaderCompileDesc diagDesc;
         diagDesc.Source = kDiagSkinningShaderSource;
-        diagDesc.SourcePath = std::string(AXLE_SHADER_DIR) + "/SkinnedDiagTest.hlsl";
+        diagDesc.SourcePath = std::string(KITE_SHADER_DIR) + "/SkinnedDiagTest.hlsl";
         diagDesc.EntryPoint = "VSMain";
         diagDesc.Stage = RHIShaderStage::Vertex;
         diagDesc.Format = shaderFmt;
         diagDesc.ShaderModel = "6_0";
         diagDesc.HLSLVersion = "2021";
-        diagDesc.IncludeDirs = { AXLE_SHADER_DIR };
+        diagDesc.IncludeDirs = { KITE_SHADER_DIR };
 
         const auto diagVS = compiler.Compile(diagDesc);
         if (!diagVS.Success) std::cerr << "Diag VS error: " << diagVS.ErrorMessage << "\n";
@@ -534,17 +534,17 @@ float4 PSMain(PSIn input) : SV_Target0 {
 
         // Also validate compiling & building a real ForwardPBR skinned pipeline with space6 + b9 layout!
         {
-            const std::string forwardSrc = ReadText(AXLE_FORWARD_PBR_SHADER_PATH);
+            const std::string forwardSrc = ReadText(KITE_FORWARD_PBR_SHADER_PATH);
             RHIShaderCompileDesc fwdDesc;
             fwdDesc.Source = forwardSrc;
-            fwdDesc.SourcePath = AXLE_FORWARD_PBR_SHADER_PATH;
+            fwdDesc.SourcePath = KITE_FORWARD_PBR_SHADER_PATH;
             fwdDesc.EntryPoint = "VSMainSkinned";
             fwdDesc.Stage = RHIShaderStage::Vertex;
             fwdDesc.Format = shaderFmt;
             fwdDesc.ShaderModel = "6_0";
             fwdDesc.HLSLVersion = "2021";
-            fwdDesc.Macros = { { "AXLE_SKINNED_VERTEX", "1" } };
-            fwdDesc.IncludeDirs = { AXLE_SHADER_DIR };
+            fwdDesc.Macros = { { "KITE_SKINNED_VERTEX", "1" } };
+            fwdDesc.IncludeDirs = { KITE_SHADER_DIR };
             const auto fwdVS = compiler.Compile(fwdDesc);
             SKIN_CHECK(fwdVS.Success, "ForwardPBR VSMainSkinned compiles cleanly for backend");
 
@@ -1064,7 +1064,7 @@ float4 PSMain(PSIn input) : SV_Target0 {
             {
                 const std::string tag = (backend == RHIType::Vulkan) ? "vk" : "dx12";
                 const std::filesystem::path mgPath = std::filesystem::temp_directory_path() /
-                    ("axle_skinned_mg_" + tag + ".axleasset");
+                    ("kite_skinned_mg_" + tag + ".kiteasset");
                 struct TempFileRemover {
                     std::filesystem::path Path;
                     ~TempFileRemover() {
@@ -1866,7 +1866,7 @@ float4 PSMain(PSIn input) : SV_Target0 {
             {
                 const std::string tagE = (backend == RHIType::Vulkan) ? "vk" : "dx12";
                 const std::filesystem::path cutoutTgaPath = std::filesystem::temp_directory_path() /
-                    ("axle_pick_cutout_" + tagE + ".tga");
+                    ("kite_pick_cutout_" + tagE + ".tga");
                 struct TgaRemover {
                     std::filesystem::path Path;
                     ~TgaRemover() {
@@ -3575,7 +3575,7 @@ float4 PSMain(PSIn input) : SV_Target0 {
 } // namespace
 
 int main(int argc, char** argv) {
-    Axle::Log::Init();
+    Kite::Log::Init();
     std::string mode = (argc > 1 && argv[1]) ? argv[1] : "all";
     for (char& c : mode) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 
@@ -3588,12 +3588,12 @@ int main(int argc, char** argv) {
         return 1;
     }
     if (mode == "dx12" || mode == "d3d12") {
-        if (!RunBackendParityAndStress(Axle::RHI::RHIType::Direct3D12)) return 1;
+        if (!RunBackendParityAndStress(Kite::RHI::RHIType::Direct3D12)) return 1;
         std::cout << "[SkinnedGPU] D3D12 PASS\n";
         return 0;
     }
     if (mode == "vulkan" || mode == "vk") {
-        if (!RunBackendParityAndStress(Axle::RHI::RHIType::Vulkan)) return 1;
+        if (!RunBackendParityAndStress(Kite::RHI::RHIType::Vulkan)) return 1;
         std::cout << "[SkinnedGPU] Vulkan PASS\n";
         return 0;
     }

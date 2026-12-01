@@ -16,12 +16,12 @@
 #include "../../Engine/SceneRendering/src/Passes/ForwardOpaquePass.hpp"
 #include "../../Engine/SceneRendering/src/Passes/TransparentAndRefractionPass.hpp"
 #include "../../Engine/SceneRendering/src/Passes/SkyboxAndResolvePass.hpp"
-#include <Axle/CustomMaterialProgram.hpp>
-#include <Axle/LocalShadowMap.hpp>
-#include <Axle/PerspectiveCamera.hpp>
+#include <Kite/CustomMaterialProgram.hpp>
+#include <Kite/LocalShadowMap.hpp>
+#include <Kite/PerspectiveCamera.hpp>
 #include <filesystem>
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/RenderPass.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/RenderPass.hpp>
 #include <algorithm>
 #include <fstream>
 #include <sstream>
@@ -29,38 +29,38 @@
 #include <type_traits>
 
 namespace {
-    class TracedPass final : public Axle::IRenderPass {
+    class TracedPass final : public Kite::IRenderPass {
     public:
         TracedPass(std::string name, std::vector<std::string>& events, std::shared_ptr<int> owner = {})
             : Name(std::move(name)), Events(events), Owner(std::move(owner)) {}
         const char* GetName() const override { return Name.c_str(); }
-        Axle::RenderPassResult Configure(const Axle::RenderPassContext&) override {
+        Kite::RenderPassResult Configure(const Kite::RenderPassContext&) override {
             Events.push_back(Name + ":configure");
             if (ThrowAt == 0) throw std::runtime_error("configure interrupted");
             return ConfigureResult;
         }
-        void Declare(Axle::RenderGraph& graph) override {
+        void Declare(Kite::RenderGraph& graph) override {
             Events.push_back(Name + ":declare");
             if (ThrowAt == 1) throw std::runtime_error("declare interrupted");
             if (InvalidRead) {
                 const auto undefined = graph.Import("undefined", nullptr);
-                graph.AddPass(Name, {{undefined, Axle::RHI::RHIResourceLayout::ShaderResource}});
+                graph.AddPass(Name, {{undefined, Kite::RHI::RHIResourceLayout::ShaderResource}});
             } else graph.AddPass(Name, {});
         }
-        Axle::RenderPassResult Prepare(const Axle::RenderPassContext&) override {
+        Kite::RenderPassResult Prepare(const Kite::RenderPassContext&) override {
             Events.push_back(Name + ":prepare");
             if (ThrowAt == 2) throw std::runtime_error("prepare interrupted");
             return PrepareResult;
         }
-        Axle::RenderPassResult Record(const Axle::RenderPassContext&) override {
+        Kite::RenderPassResult Record(const Kite::RenderPassContext&) override {
             Events.push_back(Name + ":record");
             if (ThrowAt == 3) throw std::runtime_error("record interrupted");
             return RecordResult;
         }
-        void Finalize(const Axle::RenderPassContext&, const Axle::RenderPassResult& result) override {
+        void Finalize(const Kite::RenderPassContext&, const Kite::RenderPassResult& result) override {
             Events.push_back(Name + ":finalize:" + std::to_string(static_cast<int>(result.Status)));
         }
-        Axle::RenderPassResult ConfigureResult, PrepareResult, RecordResult;
+        Kite::RenderPassResult ConfigureResult, PrepareResult, RecordResult;
         bool InvalidRead = false;
         int ThrowAt = -1;
     private:
@@ -71,7 +71,7 @@ namespace {
 }
 
 bool RunRenderPassUnitTests() {
-    using namespace Axle;
+    using namespace Kite;
     std::cout << "  [RenderPass] Running pass lifecycle and orchestration tests...\n";
     RenderPassScheduler scheduler;
     std::vector<std::string> events;
@@ -199,8 +199,8 @@ bool RunRenderPassUnitTests() {
             group1Scheduler.GetDiagnostic().find("not initialized") != std::string::npos,
             "U11-B1: uninitialized stateful Group-1 passes fail Configure cleanly before graph/record");
 
-#ifdef AXLE_SCENE_RENDERER_HEADER_PATH
-        std::ifstream rendererHeader(AXLE_SCENE_RENDERER_HEADER_PATH);
+#ifdef KITE_SCENE_RENDERER_HEADER_PATH
+        std::ifstream rendererHeader(KITE_SCENE_RENDERER_HEADER_PATH);
         std::stringstream rendererHeaderBuf;
         rendererHeaderBuf << rendererHeader.rdbuf();
         const std::string headerText = rendererHeaderBuf.str();
@@ -250,9 +250,9 @@ bool RunRenderPassUnitTests() {
         RENDER_CHECK(!uninitRes && uninitRes.Status == RenderPassStatus::Failed,
                      "U11-B2: Uninitialized Group-2 pass fails cleanly inside scheduler");
 
-#ifdef AXLE_SCENE_RENDERER_HEADER_PATH
+#ifdef KITE_SCENE_RENDERER_HEADER_PATH
         const std::filesystem::path passesSrcPath =
-            std::filesystem::path(AXLE_SCENE_RENDERER_HEADER_PATH)
+            std::filesystem::path(KITE_SCENE_RENDERER_HEADER_PATH)
                 .parent_path().parent_path().parent_path() / "src" / "RHISceneRendererPasses.cpp";
         std::ifstream passesIn(passesSrcPath);
         RENDER_CHECK(passesIn.is_open(), "U11-B2 locates RHISceneRendererPasses.cpp for static audit");
@@ -301,8 +301,8 @@ bool RunRenderPassUnitTests() {
         RENDER_CHECK(!coreUninit && coreUninit.Status == RenderPassStatus::Failed,
                      "U11-B3: Uninitialized ShadowPass / GeometrySurfacePass fail Configure cleanly");
 
-#ifdef AXLE_SCENE_RENDERER_HEADER_PATH
-        const std::filesystem::path headerPath(AXLE_SCENE_RENDERER_HEADER_PATH);
+#ifdef KITE_SCENE_RENDERER_HEADER_PATH
+        const std::filesystem::path headerPath(KITE_SCENE_RENDERER_HEADER_PATH);
         std::ifstream headerIn(headerPath);
         std::string headerText((std::istreambuf_iterator<char>(headerIn)), std::istreambuf_iterator<char>());
         RENDER_CHECK(

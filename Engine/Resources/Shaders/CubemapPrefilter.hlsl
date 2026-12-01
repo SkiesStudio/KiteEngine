@@ -1,5 +1,5 @@
 // =============================================================================
-// AxleEngine Dynamic Reflection Cubemap Prefilter Pass (M15-U5-C)
+// KiteEngine Dynamic Reflection Cubemap Prefilter Pass (M15-U5-C)
 // Operates strictly in 3D cubemap texel -> direction space (zero equirectangular
 // projection) so cube face orientation, seams, and +-Y poles remain continuous.
 // Dual-compiled for Direct3D 12 (DXIL 6.0) & Vulkan 1.3 (SPIR-V).

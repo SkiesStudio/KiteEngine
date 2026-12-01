@@ -1,8 +1,8 @@
-#include <Axle/VFXInstancePool.hpp>
+#include <Kite/VFXInstancePool.hpp>
 #include <algorithm>
 #include <limits>
 
-namespace Axle {
+namespace Kite {
 
     void VFXInstancePool::Clear() {
         m_Slots.clear();
@@ -205,4 +205,4 @@ namespace Axle {
             : 0u;
     }
 
-} // namespace Axle
+} // namespace Kite

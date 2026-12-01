@@ -1,20 +1,20 @@
 #include "VFXTestHarness.hpp"
-#include <Axle/ParticleSystem.hpp>
-#include <Axle/VFXEditorPanel.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/SceneVFXSystem.hpp>
+#include <Kite/ParticleSystem.hpp>
+#include <Kite/VFXEditorPanel.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/SceneVFXSystem.hpp>
 
 namespace {
     bool TestBaselineSystemIsolation() {
-        Axle::ParticleEmitterConfig cfg;
+        Kite::ParticleEmitterConfig cfg;
         cfg.MaxParticles = 100;
         cfg.EmissionRate = 50.0f;
 
-        Axle::ParticleSystem systemA(cfg);
-        Axle::ParticleSystem systemB(cfg);
+        Kite::ParticleSystem systemA(cfg);
+        Kite::ParticleSystem systemB(cfg);
 
         systemA.SetEmitting(true);
         systemA.Update(0.1f);
@@ -25,14 +25,14 @@ namespace {
     }
 
     bool TestSelectionIdempotenceAndPreservation() {
-        auto scene = std::make_shared<Axle::Scene>();
+        auto scene = std::make_shared<Kite::Scene>();
         auto entity = scene->CreateEntity("CampfireEffect");
-        auto& vfx = entity.AddComponent<Axle::VFXComponent>();
+        auto& vfx = entity.AddComponent<Kite::VFXComponent>();
         vfx.InlineDefinition.SchemaVersion = 3;
         vfx.InlineDefinition.Name = "CampfireEffect";
         vfx.InlineDefinition.Emitters.clear();
 
-        Axle::EmitterDefinition flameEd;
+        Kite::EmitterDefinition flameEd;
         flameEd.Id = "flame";
         flameEd.Name = "Flame";
         flameEd.Config.Name = "Flame";
@@ -40,7 +40,7 @@ namespace {
         flameEd.Config.EmissionRate = 30.0f;
         vfx.InlineDefinition.Emitters.push_back(flameEd);
 
-        Axle::EmitterDefinition sparksEd;
+        Kite::EmitterDefinition sparksEd;
         sparksEd.Id = "sparks";
         sparksEd.Name = "Sparks";
         sparksEd.Config.Name = "Sparks";
@@ -48,7 +48,7 @@ namespace {
         sparksEd.Config.EmissionRate = 15.0f;
         vfx.InlineDefinition.Emitters.push_back(sparksEd);
 
-        Axle::VFXEditorPanel panel;
+        Kite::VFXEditorPanel panel;
         panel.SetSceneContext(scene.get());
         panel.SetSelectedEntity(entity);
 
@@ -80,15 +80,15 @@ namespace {
 
     bool TestPreviewRuntimeIsolation() {
         // 1. VFXRuntimeEmitterStack copy/re-init independence
-        Axle::ParticleEmitterConfig cfg;
+        Kite::ParticleEmitterConfig cfg;
         cfg.MaxParticles = 100;
         cfg.EmissionRate = 50.0f;
-        Axle::VFXRuntimeEmitterStack stack1;
+        Kite::VFXRuntimeEmitterStack stack1;
         stack1.Id = "test-stack";
         stack1.Name = "TestStack";
         stack1.Config = cfg;
         stack1.Initialize();
-        Axle::VFXRuntimeEmitterStack stack2 = stack1;
+        Kite::VFXRuntimeEmitterStack stack2 = stack1;
         stack2.System.reset();
         stack2.Initialize();
         VFX_TEST_CHECK(stack1.System != nullptr, "Stack1 system must exist");
@@ -96,15 +96,15 @@ namespace {
         VFX_TEST_CHECK(stack1.System != stack2.System, "Re-initialized stack copy owns distinct ParticleSystem");
 
         // 2. Scene::Copy runtime isolation
-        auto sceneA = std::make_shared<Axle::Scene>();
+        auto sceneA = std::make_shared<Kite::Scene>();
         auto entA = sceneA->CreateEntity("VFXEntityA");
-        entA.AddComponent<Axle::VFXComponent>(cfg);
+        entA.AddComponent<Kite::VFXComponent>(cfg);
         const auto handleA = sceneA->GetVFXSystem().EnsureInstance(*sceneA, static_cast<entt::entity>(entA));
 
-        auto sceneB = Axle::Scene::Copy(sceneA);
-        auto viewB = sceneB->GetRegistry().view<Axle::VFXComponent>();
+        auto sceneB = Kite::Scene::Copy(sceneA);
+        auto viewB = sceneB->GetRegistry().view<Kite::VFXComponent>();
         VFX_TEST_CHECK(!viewB.empty(), "Copied scene preserves VFXComponent");
-        const auto& compB = viewB.get<Axle::VFXComponent>(*viewB.begin());
+        const auto& compB = viewB.get<Kite::VFXComponent>(*viewB.begin());
         VFX_TEST_CHECK(!compB.RuntimeHandle.IsValid(), "Copied VFXComponent clears transient runtime handle");
         const auto handleB = sceneB->GetVFXSystem().EnsureInstance(*sceneB, *viewB.begin());
         const auto* instA = sceneA->GetVFXSystem().GetInstance(handleA);
@@ -113,12 +113,12 @@ namespace {
                        "Copied scene owns distinct ParticleSystem pool");
 
         // 3. VFXEditorPanel preview system independence from scene entity
-        auto scene = std::make_shared<Axle::Scene>();
+        auto scene = std::make_shared<Kite::Scene>();
         auto entity = scene->CreateEntity("VFXEntity");
-        entity.AddComponent<Axle::VFXComponent>(cfg);
+        entity.AddComponent<Kite::VFXComponent>(cfg);
         const auto sceneHandle = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(entity));
         const auto* sceneInst = scene->GetVFXSystem().GetInstance(sceneHandle);
-        Axle::VFXEditorPanel panel;
+        Kite::VFXEditorPanel panel;
         panel.SetSceneContext(scene.get());
         panel.SetSelectedEntity(entity);
 
@@ -136,21 +136,21 @@ namespace {
     }
 
     bool TestStackEditPreservationOnApply() {
-        auto scene = std::make_shared<Axle::Scene>();
+        auto scene = std::make_shared<Kite::Scene>();
         auto entity = scene->CreateEntity("CampfireVFX");
-        auto& vfx = entity.AddComponent<Axle::VFXComponent>();
+        auto& vfx = entity.AddComponent<Kite::VFXComponent>();
         vfx.InlineDefinition.SchemaVersion = 3;
         vfx.InlineDefinition.Name = "CampfireVFX";
         vfx.InlineDefinition.Emitters.clear();
 
-        Axle::EmitterDefinition baseFlame;
+        Kite::EmitterDefinition baseFlame;
         baseFlame.Id = "base-flame";
         baseFlame.Name = "BaseFlame";
         baseFlame.Config.Name = "BaseFlame";
         baseFlame.Config.EmissionRate = 25.0f;
         vfx.InlineDefinition.Emitters.push_back(baseFlame);
 
-        Axle::EmitterDefinition smokePlume;
+        Kite::EmitterDefinition smokePlume;
         smokePlume.Id = "smoke-plume";
         smokePlume.Name = "SmokePlume";
         smokePlume.Config.Name = "SmokePlume";
@@ -158,7 +158,7 @@ namespace {
         vfx.InlineDefinition.Emitters.push_back(smokePlume);
         scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(entity));
 
-        Axle::VFXEditorPanel panel;
+        Kite::VFXEditorPanel panel;
         panel.SetSceneContext(scene.get());
         panel.SetSelectedEntity(entity);
 
@@ -184,21 +184,21 @@ namespace {
     }
 
     bool TestPlayPreservesAuthoredDisabledState() {
-        auto scene = std::make_shared<Axle::Scene>();
+        auto scene = std::make_shared<Kite::Scene>();
         auto ent = scene->CreateEntity("DisabledChildTest");
-        auto& vfx = ent.AddComponent<Axle::VFXComponent>();
+        auto& vfx = ent.AddComponent<Kite::VFXComponent>();
         vfx.InlineDefinition.SchemaVersion = 3;
         vfx.InlineDefinition.Name = "DisabledChildTest";
         vfx.InlineDefinition.Emitters.clear();
 
-        Axle::EmitterDefinition flame;
+        Kite::EmitterDefinition flame;
         flame.Id = "flame";
         flame.Name = "Flame";
         flame.Enabled = true;
         flame.Config.Name = "Flame";
         vfx.InlineDefinition.Emitters.push_back(flame);
 
-        Axle::EmitterDefinition embers;
+        Kite::EmitterDefinition embers;
         embers.Id = "embers";
         embers.Name = "Embers";
         embers.Enabled = false; // Authored as disabled!
@@ -229,12 +229,12 @@ namespace {
 }
 
 static bool TestPanelDocumentIntegration() {
-    Axle::VFXEditorPanel panel;
+    Kite::VFXEditorPanel panel;
     VFX_TEST_CHECK(panel.GetEmitterStackCount() == 0 && panel.GetPreviewSystem() == nullptr, "Panel starts empty");
     panel.AddEmitterStack("First");
     auto first = panel.GetDocument().GetDefinition().Emitters[0].Id;
     auto firstConfig = panel.GetConfig();
-    Axle::ParticleEmitterConfig second;
+    Kite::ParticleEmitterConfig second;
     second.Name = "Secondary";
     second.EmissionRate = 12;
     panel.AddEmitterStack("Secondary", second);
@@ -246,8 +246,8 @@ static bool TestPanelDocumentIntegration() {
                    "Delete selected emitter does not overwrite survivor");
     VFX_TEST_CHECK(panel.GetDocument().GetDefinition().Emitters[0].Id == first,
                    "Surviving ID remains stable");
-    Axle::VFXTests::ScopedTempDir temp;
-    auto path = (temp.Path / "panel.axleasset").string();
+    Kite::VFXTests::ScopedTempDir temp;
+    auto path = (temp.Path / "panel.kiteasset").string();
     VFX_TEST_CHECK(panel.SaveDocumentAs(path), "Panel save");
     VFX_TEST_CHECK(!panel.GetDocument().IsDirty(), "Save marks document clean");
     auto before = panel.GetDocument().GetDefinition();
@@ -259,9 +259,9 @@ static bool TestPanelDocumentIntegration() {
     VFX_TEST_CHECK(panel.SaveDocument() && panel.OpenDocument(path), "Panel save/reopen");
     VFX_TEST_CHECK(panel.GetDocument().GetDefinition() == before,
                    "Panel open/save round trip preserves identity");
-    auto scene = std::make_shared<Axle::Scene>();
+    auto scene = std::make_shared<Kite::Scene>();
     auto sceneEntity = scene->CreateEntity("Other effect");
-    sceneEntity.AddComponent<Axle::VFXComponent>();
+    sceneEntity.AddComponent<Kite::VFXComponent>();
     panel.SetSceneContext(scene.get());
     panel.SetSelectedEntity(sceneEntity);
     VFX_TEST_CHECK(panel.GetDocument().GetDefinition() == before,
@@ -273,7 +273,7 @@ static bool TestPanelDocumentIntegration() {
 }
 
 static bool TestPausedSeekAndLoopBoundary() {
-    Axle::VFXEditorPanel direct, seek;
+    Kite::VFXEditorPanel direct, seek;
     direct.AddEmitterStack("Fixture");
     auto cfg = direct.GetConfig();
     cfg.Duration = 1.0f;
@@ -299,7 +299,7 @@ static bool TestPausedSeekAndLoopBoundary() {
 }
 
 static bool TestSceneAndPanelSeekParityAndCallbackSuppression() {
-    Axle::ParticleEffectDefinition def = Axle::CreateDefaultParticleEffect("SeekParity");
+    Kite::ParticleEffectDefinition def = Kite::CreateDefaultParticleEffect("SeekParity");
     def.Seed = 77u;
     def.Emitters[0].Name = "Main";
     def.Emitters[0].Config.Modules.SubEmitters = true;
@@ -308,33 +308,33 @@ static bool TestSceneAndPanelSeekParityAndCallbackSuppression() {
     def.Emitters[0].Config.Looping = true;
     def.Emitters[0].Config.PrewarmTime = 0.25f;
     def.Emitters[0].Config.SubEmitters.push_back(
-        {Axle::SubEmitterTrigger::Birth, "Child", 1, 1.0f, true, false, 0.5f});
+        {Kite::SubEmitterTrigger::Birth, "Child", 1, 1.0f, true, false, 0.5f});
 
-    Axle::EmitterDefinition childDef;
+    Kite::EmitterDefinition childDef;
     childDef.Id = "Child";
     childDef.Name = "Child";
     childDef.TriggerOnly = true;
-    childDef.Config = Axle::ParticleEmitterConfig::CreateNeutral();
+    childDef.Config = Kite::ParticleEmitterConfig::CreateNeutral();
     childDef.Config.Name = "Child";
     childDef.Config.EmissionRate = 0.0f;
     def.Emitters.push_back(childDef);
 
     // 1. VFXEditorPanel Seek
-    Axle::VFXEditorPanel panel;
+    Kite::VFXEditorPanel panel;
     panel.GetDocument().LoadDefinition(def);
     panel.SyncStacksFromDocument();
     panel.PausePreview();
     panel.ResetPreview();
     uint32_t panelCallbacks = 0;
     panel.GetPreviewSystem()->SetSubEmitterCallback(
-        [&](Axle::SubEmitterTrigger, const std::string&, const glm::vec3&, const glm::vec3&, const glm::vec4&,
+        [&](Kite::SubEmitterTrigger, const std::string&, const glm::vec3&, const glm::vec3&, const glm::vec4&,
             uint32_t) { ++panelCallbacks; });
     panel.SeekTo(1.0f);
 
     // 2. SceneVFXSystem Seek parity
-    auto scene = std::make_shared<Axle::Scene>();
+    auto scene = std::make_shared<Kite::Scene>();
     auto entity = scene->CreateEntity("ParityFX");
-    auto& comp = entity.AddComponent<Axle::VFXComponent>();
+    auto& comp = entity.AddComponent<Kite::VFXComponent>();
     comp.InlineDefinition = def;
     comp.SeedOverride = 77u;
     auto handle = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(entity));
@@ -342,7 +342,7 @@ static bool TestSceneAndPanelSeekParityAndCallbackSuppression() {
     VFX_TEST_CHECK(inst != nullptr, "SceneVFXSystem allocated SeekParity instance");
     uint32_t sceneCallbacks = 0;
     inst->Emitters[0].System->SetSubEmitterCallback(
-        [&](Axle::SubEmitterTrigger, const std::string&, const glm::vec3&, const glm::vec3&, const glm::vec4&,
+        [&](Kite::SubEmitterTrigger, const std::string&, const glm::vec3&, const glm::vec3&, const glm::vec4&,
             uint32_t) { ++sceneCallbacks; });
     scene->GetVFXSystem().Seek(handle, 1.0f);
 
@@ -373,11 +373,11 @@ static bool TestSceneAndPanelSeekParityAndCallbackSuppression() {
 
     // Draining / Pause / Restart state checks
     scene->GetVFXSystem().StopEmitting(handle);
-    VFX_TEST_CHECK(scene->GetVFXSystem().GetPlaybackState(handle) == Axle::VFXPlaybackState::Draining &&
+    VFX_TEST_CHECK(scene->GetVFXSystem().GetPlaybackState(handle) == Kite::VFXPlaybackState::Draining &&
                        !inst->Emitters[0].System->IsEmitting(),
                    "SceneVFXSystem StopEmitting enters Draining state");
     scene->GetVFXSystem().StopAndClear(handle);
-    VFX_TEST_CHECK(scene->GetVFXSystem().GetPlaybackState(handle) == Axle::VFXPlaybackState::Stopped &&
+    VFX_TEST_CHECK(scene->GetVFXSystem().GetPlaybackState(handle) == Kite::VFXPlaybackState::Stopped &&
                        scene->GetVFXSystem().GetActiveParticleCount(handle) == 0,
                    "SceneVFXSystem StopAndClear clears all particles");
     return true;

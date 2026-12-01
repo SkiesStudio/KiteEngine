@@ -1,28 +1,28 @@
 #include "ScopedAssetTestRoot.hpp"
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/MaterialTextureCache.hpp>
-#include <Axle/MaterialCache.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/SceneHierarchyPanel.hpp>
-#include <Axle/TextureDescriptor.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/MaterialTextureCache.hpp>
+#include <Kite/MaterialCache.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/SceneHierarchyPanel.hpp>
+#include <Kite/TextureDescriptor.hpp>
 #include <fstream>
 #include <iostream>
 #include <cstring>
 #include <numeric>
 #include <chrono>
-#include <Axle/CustomShaderInterface.hpp>
+#include <Kite/CustomShaderInterface.hpp>
 #include "Test_MaterialAcceptance.hpp"
-#include <Axle/LightingComponents.hpp>
+#include <Kite/LightingComponents.hpp>
 
 bool VerifyMaterialMeshImport(const std::filesystem::path& root);
 
 bool VerifyMaterialRendering(const std::filesystem::path& root) {
-    Axle::Tests::ScopedAssetTestRoot ownedAssets(root);
-    using namespace Axle;
-    using namespace Axle::RHI;
+    Kite::Tests::ScopedAssetTestRoot ownedAssets(root);
+    using namespace Kite;
+    using namespace Kite::RHI;
     auto check = [](bool result, const char* message) {
         if (!result) std::cerr << "[106 GPU] FAIL: " << message << std::endl;
         return result;
@@ -47,7 +47,7 @@ bool VerifyMaterialRendering(const std::filesystem::path& root) {
 
     std::string backendError;
 
-    const char* envBackend = std::getenv("AXLE_MATERIAL_TEST_BACKEND");
+    const char* envBackend = std::getenv("KITE_MATERIAL_TEST_BACKEND");
 
     if (!ParseMaterialBackendOption(envBackend, backend, backendError)) {
 
@@ -98,7 +98,7 @@ bool VerifyMaterialRendering(const std::filesystem::path& root) {
     TextureDescriptor descriptor;
     descriptor.Source = red;
     descriptor.Type = "Color";
-    auto descriptorPath = root / "role.AXLEASSET";
+    auto descriptorPath = root / "role.KITEASSET";
     if (!check(TextureDescriptor::Save(descriptorPath.string(),descriptor), "Texture descriptor fixture")) return false;
     auto normalDescriptor = textureCache.Get(descriptorPath.string(),false);
     if (!check(normalDescriptor && normalDescriptor->GetFormat()==RHITextureFormat::RGBA8_UNORM, "Normal and data roles remain linear even with a color descriptor")) return false;
@@ -339,7 +339,7 @@ bool VerifyMaterialRendering(const std::filesystem::path& root) {
     auto withEnvironment = render();
     if (!check(!withEnvironment.empty() && withEnvironment!=noDirectSpecular, "Environment reflection flag affects actual shading")) return false;
     auto primitiveMesh=left.GetComponent<MeshInstance3D>().RHIMeshAsset;
-    auto importedMesh=RHIMeshRegistry::Get().GetOrCreateMesh((root/"uv_seams.axleasset").string());
+    auto importedMesh=RHIMeshRegistry::Get().GetOrCreateMesh((root/"uv_seams.kiteasset").string());
     left.GetComponent<MeshInstance3D>().RHIMeshAsset=importedMesh;
     lm.EnableSpecularHighlights=true; lm.EnableEnvironmentReflections=false;
     lm.UseAnisotropyFlowMap=true; lm.AnisotropyFlowPath=(root/"flow_x.tga").string();
@@ -347,8 +347,8 @@ bool VerifyMaterialRendering(const std::filesystem::path& root) {
     lm.AnisotropyFlowPath=(root/"flow_y.tga").string();
     auto importedFlowY=render();
     if (!check(!importedFlowX.empty() && importedFlowX!=importedFlowY,"Imported UV seams and tangent frames support anisotropy flow direction")) return false;
-    AxleMeshSource importedSource;
-    if (!check(AssetSerializer::LoadFromAxleText(root/"uv_seams.axleasset",importedSource),"Imported material geometry")) return false;
+    KiteMeshSource importedSource;
+    if (!check(AssetSerializer::LoadFromKiteText(root/"uv_seams.kiteasset",importedSource),"Imported material geometry")) return false;
     left.GetComponent<MeshInstance3D>().RHIMeshAsset=RHIMesh::CreateFromRaw(importedSource.Vertices,importedSource.Indices,importedSource.Normals,importedSource.UVs,importedSource.ColorPrimary);
     auto authoredFlow=render();
     if (!check(authoredFlow==importedFlowY,"Imported GPU geometry matches authored UVs and normals")) return false;
@@ -365,7 +365,7 @@ bool VerifyMaterialRendering(const std::filesystem::path& root) {
     MaterialComponent sharedSource;
     sharedSource.AlbedoColor = glm::vec4(1,0,0,1);
     sharedSource.EnableSpecularHighlights = sharedSource.EnableEnvironmentReflections = false;
-    auto sharedPath = root / "shared.axleasset";
+    auto sharedPath = root / "shared.kiteasset";
     if (!check(SceneHierarchyPanel::SaveMaterialAsset(sharedPath,sharedSource), "Shared asset save")) return false;
     auto shared = MaterialCache::GetMaterial(sharedPath);
     auto sharedRHI = MaterialCache::GetRHIMaterial(sharedPath);

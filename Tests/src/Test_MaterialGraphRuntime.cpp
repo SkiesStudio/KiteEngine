@@ -1,17 +1,17 @@
 #include "TestWorkspace.hpp"
 #include "MaterialGraphTestDraw.hpp"
-#include <Axle/MaterialGraphRuntime.hpp>
-#include <Axle/MaterialSurfaceShader.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/SceneRenderSettings.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
+#include <Kite/MaterialGraphRuntime.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/SceneRenderSettings.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -21,8 +21,8 @@
 
 #define CHECK(v) do {if(!(v)){std::cerr<<"FAIL "<<__LINE__<<": " #v "\n";return false;}}while(0)
 namespace {
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 std::string Fixture;
 std::filesystem::path Workspace;
 
@@ -213,7 +213,7 @@ bool CPU() {
 // Draw returned compiler bytecodes directly using the shared MaterialGraph fixture.
 std::vector<uint8_t> Draw(std::shared_ptr<const MaterialGraphReadyGeneration> generation,
                           const MaterialGraphInstance& instance={},std::function<void()> beforeSubmit={}) {
-    return Axle::Tests::DrawMaterialGraph(std::move(generation),instance,std::move(beforeSubmit));
+    return Kite::Tests::DrawMaterialGraph(std::move(generation),instance,std::move(beforeSubmit));
 }
 bool Pixel(const std::vector<uint8_t>& pixels,std::array<int,3> expected) {
     if(pixels.size()!=64*64*4)return false;
@@ -350,7 +350,7 @@ bool Native(RHIType backend) {
         }
         // Default emission: bright blue
         AddParameter(sceneGraphDoc, "Glow", {MaterialValueType::Float3, {0.05f, 0.10f, 0.85f}}, 2, "Emission");
-        const auto sceneGraphPath = Workspace / (backend == RHIType::Vulkan ? "scene_shared_vk.axleasset" : "scene_shared_dx.axleasset");
+        const auto sceneGraphPath = Workspace / (backend == RHIType::Vulkan ? "scene_shared_vk.kiteasset" : "scene_shared_dx.kiteasset");
         CHECK(MaterialGraph::Save(sceneGraphPath, sceneGraphDoc));
 
         RHISceneRenderer renderer;
@@ -463,7 +463,7 @@ bool Native(RHIType backend) {
 }
 int main(int argc,char** argv) {
     if(argc!=4)return 2;
-    Axle::Tests::InitializeWorkspace();Fixture=FileSystem::ReadTextFile(std::filesystem::u8path(argv[2]));
+    Kite::Tests::InitializeWorkspace();Fixture=FileSystem::ReadTextFile(std::filesystem::u8path(argv[2]));
     Workspace=std::filesystem::u8path(argv[3]);std::filesystem::create_directories(Workspace);
     try {
         const std::string mode=argv[1];

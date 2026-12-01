@@ -1,4 +1,4 @@
-#include <Axle/PluginRuntime.hpp>
+#include <Kite/PluginRuntime.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -19,7 +19,7 @@
 #include <dlfcn.h>
 #endif
 
-namespace Axle::PluginRuntime {
+namespace Kite::PluginRuntime {
 
 struct RegistryEntry {
     RegistrationRegistry::Owner owner = 0;
@@ -296,9 +296,9 @@ bool NativePlugin::LoadImpl(const LoadRequest& request, const StaticModule* comp
         code->Registry.reset();
         return false;
     };
-    auto query = compiled ? compiled->Descriptor : reinterpret_cast<GetDescriptorFn>(FindSymbol(code->Handle, "ax_plugin_get_descriptor"));
-    auto start = compiled ? compiled->Start : reinterpret_cast<StartFn>(FindSymbol(code->Handle, "ax_plugin_start"));
-    code->Stop = compiled ? compiled->Stop : reinterpret_cast<StopFn>(FindSymbol(code->Handle, "ax_plugin_stop"));
+    auto query = compiled ? compiled->Descriptor : reinterpret_cast<GetDescriptorFn>(FindSymbol(code->Handle, "kite_plugin_get_descriptor"));
+    auto start = compiled ? compiled->Start : reinterpret_cast<StartFn>(FindSymbol(code->Handle, "kite_plugin_start"));
+    code->Stop = compiled ? compiled->Stop : reinterpret_cast<StopFn>(FindSymbol(code->Handle, "kite_plugin_stop"));
     if (!query || !start || !code->Stop) return fail("required plugin entrypoint is missing");
     const PluginDescriptor* descriptor = nullptr;
     try { descriptor = query(); } catch (...) { return fail("plugin descriptor callback threw"); }
@@ -398,4 +398,4 @@ void NativePlugin::CollectRetiredModules() noexcept {
     }
 }
 
-} // namespace Axle::PluginRuntime
+} // namespace Kite::PluginRuntime

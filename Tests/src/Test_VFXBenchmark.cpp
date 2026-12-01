@@ -1,43 +1,43 @@
 #include "TestWorkspace.hpp"
 
-#include <Axle/AssetManager.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/DataComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/ParticleEffectDefinition.hpp>
-#include <Axle/ParticleEmitter.hpp>
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RenderWorld.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneEventBus.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/SceneVFXSystem.hpp>
-#include <Axle/VFXAssetCodec.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/VFXGraph.hpp>
-#include <Axle/VFXHlslGenerator.hpp>
-#include <Axle/VFXInstancePool.hpp>
-#include <Axle/VFXProgramIR.hpp>
-#include <Axle/VFXRenderTypes.hpp>
-#include <Axle/VFXResourceCache.hpp>
-#include <Axle/VFXScalability.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/DataComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/ParticleEffectDefinition.hpp>
+#include <Kite/ParticleEmitter.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneEventBus.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/SceneVFXSystem.hpp>
+#include <Kite/VFXAssetCodec.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/VFXGraph.hpp>
+#include <Kite/VFXHlslGenerator.hpp>
+#include <Kite/VFXInstancePool.hpp>
+#include <Kite/VFXProgramIR.hpp>
+#include <Kite/VFXRenderTypes.hpp>
+#include <Kite/VFXResourceCache.hpp>
+#include <Kite/VFXScalability.hpp>
 
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIVertexLayout.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIVertexLayout.hpp>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -166,8 +166,8 @@ void operator delete[](void* ptr, std::size_t, std::align_val_t) noexcept { Free
 void operator delete(void* ptr, std::align_val_t, const std::nothrow_t&) noexcept { FreeAligned(ptr); }
 void operator delete[](void* ptr, std::align_val_t, const std::nothrow_t&) noexcept { FreeAligned(ptr); }
 
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 
 namespace {
 
@@ -263,7 +263,7 @@ namespace {
     std::shared_ptr<const VFXAssetRecord> BuildPooledBillboardRecord() {
         auto rec = std::make_shared<VFXAssetRecord>();
         rec->AssetUUID = UUID(0xD1200001ull);
-        rec->CanonicalPath = "vfx/D12_PooledBillboard.axleasset";
+        rec->CanonicalPath = "vfx/D12_PooledBillboard.kiteasset";
         rec->Generation = 1u;
 
         ParticleEffectDefinition def = CreateDefaultParticleEffect("D12_PooledSmall");
@@ -346,7 +346,7 @@ namespace {
         {
             ParticleEffectDefinition handoffDef = CreateDefaultParticleEffect("D12_HandoffM21");
             handoffDef.Emitters[0].Resources.TexturePath = "textures/fire.tga";
-            handoffDef.Emitters[0].Resources.MaterialPath = "materials/M_Fire.axleasset";
+            handoffDef.Emitters[0].Resources.MaterialPath = "materials/M_Fire.kiteasset";
             handoffDef.Emitters[0].VisualGraph = VFXEmitterGraph::CreateDefaultStackEquivalent();
             VFXGraphNode nConst;
             nConst.NodeId = "c_acc";
@@ -1221,7 +1221,7 @@ int main(int argc, char** argv) {
     std::cout << std::unitbuf;
     std::cerr << std::unitbuf;
     Log::Init();
-    Axle::Tests::InitializeWorkspace();
+    Kite::Tests::InitializeWorkspace();
     JobGuard jobGuard(4u);
 
     const std::string mode = (argc > 1 && argv[1]) ? ToLowerCopy(argv[1]) : "cpu";
@@ -1250,6 +1250,6 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    std::cerr << "Usage: AxleVFXBenchmarkTests [cpu|dx12|vulkan]\n";
+    std::cerr << "Usage: KiteVFXBenchmarkTests [cpu|dx12|vulkan]\n";
     return 1;
 }

@@ -1,11 +1,11 @@
 #include "MaterialTestHarness.hpp"
-#include <Axle/CustomMaterialProgram.hpp>
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/FileSystem.hpp>
+#include <Kite/CustomMaterialProgram.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/FileSystem.hpp>
 #include <fstream>
 
-using namespace Axle;
-using namespace Axle::MaterialTests;
+using namespace Kite;
+using namespace Kite::MaterialTests;
 
 namespace {
 
@@ -136,8 +136,8 @@ namespace {
         keyBase.ColorFormat = nri::Format::RGBA8_UNORM;
         keyBase.DepthFormat = nri::Format::D32_SFLOAT;
         keyBase.SampleCount = 1;
-        keyBase.SurfaceType = Axle::SurfaceType::Opaque;
-        keyBase.CullMode = Axle::CullMode::Back;
+        keyBase.SurfaceType = Kite::SurfaceType::Opaque;
+        keyBase.CullMode = Kite::CullMode::Back;
         keyBase.DepthWrite = true;
 
         RHISceneRenderer::CustomPipelineKey keyIdentical = keyBase;
@@ -166,18 +166,18 @@ namespace {
 
         // Surface type difference (Opaque vs Transparent vs Additive)
         RHISceneRenderer::CustomPipelineKey keyTrans = keyBase;
-        keyTrans.SurfaceType = Axle::SurfaceType::Transparent;
+        keyTrans.SurfaceType = Kite::SurfaceType::Transparent;
         keyTrans.DepthWrite = false;
         MAT_TEST_CHECK(keyBase != keyTrans, "Opaque vs Transparent must yield distinct keys");
 
         RHISceneRenderer::CustomPipelineKey keyAdd = keyBase;
-        keyAdd.SurfaceType = Axle::SurfaceType::Additive;
+        keyAdd.SurfaceType = Kite::SurfaceType::Additive;
         keyAdd.DepthWrite = false;
         MAT_TEST_CHECK(keyTrans != keyAdd, "Transparent vs Additive must yield distinct keys");
 
         // Cull mode difference
         RHISceneRenderer::CustomPipelineKey keyCullNone = keyBase;
-        keyCullNone.CullMode = Axle::CullMode::None;
+        keyCullNone.CullMode = Kite::CullMode::None;
         MAT_TEST_CHECK(keyBase != keyCullNone, "Cull mode differences must yield distinct keys");
 
         return true;

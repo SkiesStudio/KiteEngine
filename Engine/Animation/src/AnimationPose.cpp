@@ -1,9 +1,9 @@
-#include <Axle/AnimationPose.hpp>
+#include <Kite/AnimationPose.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 
     bool Bone::GetBindTransform(BoneTransform& out) const {
         for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r)

@@ -1,17 +1,17 @@
-#include <Axle/AssetManager.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/UIComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/UICanvasDesignerPanel.hpp>
-#include <Axle/UIPalettePanel.hpp>
-#include <Axle/RectTransformGizmo.hpp>
-#include <Axle/UI/UIParser.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/UIComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/UICanvasDesignerPanel.hpp>
+#include <Kite/UIPalettePanel.hpp>
+#include <Kite/RectTransformGizmo.hpp>
+#include <Kite/UI/UIParser.hpp>
 
 #include <imgui.h>
 #include <chrono>
@@ -74,8 +74,8 @@ namespace {
 
     bool TestHeadlessImGuiStudioFramePresetsAndAssetPickers() {
         const auto ws = MakeTempWorkspace("designer_ui_pickers");
-        Axle::FileSystem::SetAssetDirectory(ws / "assets");
-        Axle::AssetManager::Init(ws / "assets");
+        Kite::FileSystem::SetAssetDirectory(ws / "assets");
+        Kite::AssetManager::Init(ws / "assets");
 
         // Write dummy font and image assets so picker discovery returns real workspace paths
         {
@@ -85,13 +85,13 @@ namespace {
             t << "PNG_DUMMY";
         }
 
-        const auto fonts = Axle::UICanvasDesignerPanel::DiscoverAssetFiles(std::vector<std::string_view>{ ".ttf", ".otf" });
-        const auto imgs = Axle::UICanvasDesignerPanel::DiscoverAssetFiles(std::vector<std::string_view>{ ".png", ".jpg" });
+        const auto fonts = Kite::UICanvasDesignerPanel::DiscoverAssetFiles(std::vector<std::string_view>{ ".ttf", ".otf" });
+        const auto imgs = Kite::UICanvasDesignerPanel::DiscoverAssetFiles(std::vector<std::string_view>{ ".png", ".jpg" });
         CHECK(fonts.size() == 1 && fonts[0] == "fonts/TestFont.ttf", "Font asset picker discovers fonts/*.ttf");
         CHECK(imgs.size() == 1 && imgs[0] == "textures/HudIcon.png", "Image asset picker discovers textures/*.png");
 
         HeadlessImGuiScope imgui;
-        Axle::UICanvasDesignerPanel panel;
+        Kite::UICanvasDesignerPanel panel;
         panel.SetOpen(true);
 
         const std::string sampleSrc = R"(
@@ -130,7 +130,7 @@ namespace {
         }
 
         // Verify isolated preview Action Log does not leak to external scene context
-        Axle::UIDataContext sceneContext;
+        Kite::UIDataContext sceneContext;
         bool externalTriggered = false;
         sceneContext.RegisterAction("HUD.Play", [&]() { externalTriggered = true; });
         panel.TriggerPreviewActionForTesting("HUD.Play");
@@ -139,35 +139,35 @@ namespace {
         CHECK(!externalTriggered, "Studio preview action must stay isolated from live scene context");
 
         panel.ShutdownPreview();
-        Axle::AssetManager::Shutdown();
+        Kite::AssetManager::Shutdown();
         std::filesystem::remove_all(ws);
         return true;
     }
 
     bool TestPaletteAllPrimitivesHierarchyOpsAndGizmoDragCoalescing() {
         HeadlessImGuiScope imgui;
-        Axle::UICanvasDesignerPanel panel;
+        Kite::UICanvasDesignerPanel panel;
         panel.SetOpen(true);
 
-        const Axle::UINodeUID rootUID = panel.Document().RootUID;
-        CHECK(rootUID != Axle::kInvalidNodeUID, "Studio initializes valid root");
+        const Kite::UINodeUID rootUID = panel.Document().RootUID;
+        CHECK(rootUID != Kite::kInvalidNodeUID, "Studio initializes valid root");
 
         // All 10 primitives supported by UIPalettePanel
-        const auto& stock = Axle::UIPalettePanel::GetStockWidgets();
+        const auto& stock = Kite::UIPalettePanel::GetStockWidgets();
         CHECK(stock.size() == 10, "All 10 UI primitives listed in UIPalettePanel");
 
-        Axle::UINodeUID containerUID = Axle::kInvalidNodeUID;
+        Kite::UINodeUID containerUID = Kite::kInvalidNodeUID;
         for (const auto& desc : stock) {
-            if (desc.Type == Axle::UIWidgetType::Canvas) continue;
-            const Axle::UINodeUID spawned = Axle::UIPalettePanel::SpawnWidgetInSession(
+            if (desc.Type == Kite::UIWidgetType::Canvas) continue;
+            const Kite::UINodeUID spawned = Kite::UIPalettePanel::SpawnWidgetInSession(
                 panel.GetSession(), desc.Type, rootUID, { 240.0f, 160.0f }, { 0.0f, 0.0f, 1920.0f, 1080.0f });
-            CHECK(spawned != Axle::kInvalidNodeUID, "Spawn stock widget in Studio session: " + desc.Name);
-            if (desc.Type == Axle::UIWidgetType::Column) containerUID = spawned;
+            CHECK(spawned != Kite::kInvalidNodeUID, "Spawn stock widget in Studio session: " + desc.Name);
+            if (desc.Type == Kite::UIWidgetType::Column) containerUID = spawned;
         }
-        CHECK(containerUID != Axle::kInvalidNodeUID, "Column primitive spawned");
+        CHECK(containerUID != Kite::kInvalidNodeUID, "Column primitive spawned");
 
-        const Axle::UINodeUID textUID = panel.CreateNode(Axle::UINodeType::Text, containerUID, "status_lbl");
-        CHECK(textUID != Axle::kInvalidNodeUID && panel.PrimarySelectedUID() == textUID,
+        const Kite::UINodeUID textUID = panel.CreateNode(Kite::UINodeType::Text, containerUID, "status_lbl");
+        CHECK(textUID != Kite::kInvalidNodeUID && panel.PrimarySelectedUID() == textUID,
               "CreateNode updates selection in Studio");
 
         // Duplicate + Reparent + Reorder + Delete
@@ -180,10 +180,10 @@ namespace {
         CHECK(panel.DeleteSelectedNodes(), "DeleteSelectedNodes removes selected child");
 
         // Coalesced headless gizmo drag via ImGui frame sequence
-        const Axle::UINodeUID dragPanelUID = panel.CreateNode(Axle::UINodeType::Panel, rootUID, "drag_box");
-        CHECK(dragPanelUID != Axle::kInvalidNodeUID, "Create drag target panel");
+        const Kite::UINodeUID dragPanelUID = panel.CreateNode(Kite::UINodeType::Panel, rootUID, "drag_box");
+        CHECK(dragPanelUID != Kite::kInvalidNodeUID, "Create drag target panel");
         {
-            Axle::RectTransform rt = panel.GetSession().FindNode(dragPanelUID)->Transform;
+            Kite::RectTransform rt = panel.GetSession().FindNode(dragPanelUID)->Transform;
             rt.AnchorMin = { 0.0f, 0.0f };
             rt.AnchorMax = { 0.0f, 0.0f };
             rt.Pivot = { 0.0f, 0.0f };
@@ -192,9 +192,9 @@ namespace {
             CHECK(panel.GetSession().SetNodeTransform(dragPanelUID, rt), "Position drag_box cleanly");
         }
         const size_t undoBeforeDrag = panel.GetSession().History().UndoCount();
-        const Axle::UICanvasMapping mapping = Axle::UICanvasMapping::Build({
+        const Kite::UICanvasMapping mapping = Kite::UICanvasMapping::Build({
             .ReferenceResolution = { 1920.0f, 1080.0f },
-            .ScaleMode = Axle::UICanvasScaleMode::ScaleWithScreenSize,
+            .ScaleMode = Kite::UICanvasScaleMode::ScaleWithScreenSize,
             .ViewportOrigin = { 0.0f, 0.0f },
             .ViewportSize = { 1920.0f, 1080.0f },
             .DPIScale = 1.0f
@@ -202,7 +202,7 @@ namespace {
         panel.GetPreviewInstance()->SetDefinition(panel.DocumentPtr());
         panel.GetPreviewInstance()->UpdateLayout(mapping, true);
         const auto startPos = mapping.LogicalToViewport({ 250.0f, 190.0f });
-        const Axle::UIRect parentRect{ 0.0f, 0.0f, 1920.0f, 1080.0f };
+        const Kite::UIRect parentRect{ 0.0f, 0.0f, 1920.0f, 1080.0f };
 
         ImGuiIO& io = ImGui::GetIO();
         // Frame 1: hover + mouse down at center of drag_box
@@ -256,24 +256,24 @@ namespace {
 
     bool TestLargeDynamicSourceSaveToSceneSyncAndFailureHandling() {
         const auto ws = MakeTempWorkspace("designer_sync_and_64k");
-        Axle::FileSystem::SetAssetDirectory(ws / "assets");
-        Axle::AssetManager::Init(ws / "assets");
+        Kite::FileSystem::SetAssetDirectory(ws / "assets");
+        Kite::AssetManager::Init(ws / "assets");
 
-        const auto canvasPath = ws / "assets" / "ui" / "BigHud.axleasset";
-        Axle::UICanvasDesignerPanel panel;
+        const auto canvasPath = ws / "assets" / "ui" / "BigHud.kiteasset";
+        Kite::UICanvasDesignerPanel panel;
 
         // Wire Save-to-Scene callback to verify Scene UICanvasComponent stays synced
-        auto scene = std::make_shared<Axle::Scene>();
-        Axle::Entity hudEnt = scene->CreateEntity("HUD");
-        auto& comp = hudEnt.AddComponent<Axle::UICanvasComponent>("ui/BigHud.axleasset");
+        auto scene = std::make_shared<Kite::Scene>();
+        Kite::Entity hudEnt = scene->CreateEntity("HUD");
+        auto& comp = hudEnt.AddComponent<Kite::UICanvasComponent>("ui/BigHud.kiteasset");
 
         int saveSyncCount = 0;
         panel.SetOnSavedCallback([&](const std::filesystem::path& savedPath,
-                                     const std::shared_ptr<const Axle::UIDocumentDef>& def) {
+                                     const std::shared_ptr<const Kite::UIDocumentDef>& def) {
             ++saveSyncCount;
             comp.Definition = def;
-            comp.Instance = std::make_shared<Axle::UIInstance>(def);
-            if (def->FileIdentityUUID != 0) comp.AssetHandle = Axle::UUID(def->FileIdentityUUID);
+            comp.Instance = std::make_shared<Kite::UIInstance>(def);
+            if (def->FileIdentityUUID != 0) comp.AssetHandle = Kite::UUID(def->FileIdentityUUID);
             (void)savedPath;
         });
 
@@ -297,7 +297,7 @@ namespace {
               "Scene UICanvasComponent synced cleanly with saved AF-01 UUID and 851 nodes");
 
         // Invalid candidate retains last-valid preview and refuses Save
-        const std::string savedBytes = Axle::FileSystem::ReadTextFile(canvasPath);
+        const std::string savedBytes = Kite::FileSystem::ReadTextFile(canvasPath);
         CHECK(!panel.SetSourceForTesting("Canvas {\n  UnknownInvalidNode {}\n}"),
               "Broken source rejected");
         CHECK(!panel.GetDiagnostics().empty() && panel.GetDiagnostics()[0].Line == 2,
@@ -305,7 +305,7 @@ namespace {
         CHECK(panel.GetPreviewInstance() && panel.GetPreviewInstance()->GetNodeCount() == 851,
               "Last-valid preview retained across source syntax errors");
         CHECK(!panel.SaveDocument(), "Save refused while source has validation errors");
-        CHECK(Axle::FileSystem::ReadTextFile(canvasPath) == savedBytes,
+        CHECK(Kite::FileSystem::ReadTextFile(canvasPath) == savedBytes,
               "Committed file untouched after refused save");
 
         // Discard restores clean state cleanly
@@ -314,7 +314,7 @@ namespace {
               "DiscardChanges clears broken candidate edits and diagnostics");
 
         // Failed Save due to external file lock preserves dirty & prior bytes
-        CHECK(panel.CreateNode(Axle::UINodeType::Text, panel.Document().RootUID, "dirty_txt") != Axle::kInvalidNodeUID,
+        CHECK(panel.CreateNode(Kite::UINodeType::Text, panel.Document().RootUID, "dirty_txt") != Kite::kInvalidNodeUID,
               "Create dirty edit");
         CHECK(panel.IsDirty(), "Dirty after CreateNode");
 #ifdef _WIN32
@@ -324,7 +324,7 @@ namespace {
         const bool lockedSaveOk = panel.SaveDocument();
         CloseHandle(lock);
         CHECK(!lockedSaveOk && panel.IsDirty(), "Failed Save keeps Studio dirty");
-        CHECK(Axle::FileSystem::ReadTextFile(canvasPath) == savedBytes,
+        CHECK(Kite::FileSystem::ReadTextFile(canvasPath) == savedBytes,
               "Failed Save preserves prior committed bytes");
 #endif
 
@@ -333,28 +333,28 @@ namespace {
               "Second Save-to-Scene sync updates live Scene instance");
 
         panel.ShutdownPreview();
-        Axle::AssetManager::Shutdown();
+        Kite::AssetManager::Shutdown();
         std::filesystem::remove_all(ws);
         return true;
     }
 
     bool TestMultiTabCanvasWorkspaceViewIsolation() {
         const auto ws = MakeTempWorkspace("designer_multi_tab_ws");
-        Axle::FileSystem::SetAssetDirectory(ws / "assets");
-        Axle::AssetManager::Init(ws / "assets");
+        Kite::FileSystem::SetAssetDirectory(ws / "assets");
+        Kite::AssetManager::Init(ws / "assets");
 
-        const auto pathA = ws / "assets" / "ui" / "HudTabA.axleasset";
-        const auto pathB = ws / "assets" / "ui" / "HudTabB.axleasset";
-        CHECK(Axle::FileSystem::WriteIdentifiedTextFile(pathA,
+        const auto pathA = ws / "assets" / "ui" / "HudTabA.kiteasset";
+        const auto pathB = ws / "assets" / "ui" / "HudTabB.kiteasset";
+        CHECK(Kite::FileSystem::WriteIdentifiedTextFile(pathA,
             "Canvas {\n  id: \"root_a\"\n  Panel { id: \"pan_a\" sizeDelta: [200, 100] }\n}\n"),
-            "Write HudTabA.axleasset");
-        CHECK(Axle::FileSystem::WriteIdentifiedTextFile(pathB,
+            "Write HudTabA.kiteasset");
+        CHECK(Kite::FileSystem::WriteIdentifiedTextFile(pathB,
             "Canvas {\n  id: \"root_b\"\n  Text { id: \"lbl_b\" text: \"TabB\" fontSize: 20 }\n}\n"),
-            "Write HudTabB.axleasset");
+            "Write HudTabB.kiteasset");
 
         HeadlessImGuiScope imgui;
-        Axle::UICanvasDesignerPanel tabA;
-        Axle::UICanvasDesignerPanel tabB;
+        Kite::UICanvasDesignerPanel tabA;
+        Kite::UICanvasDesignerPanel tabB;
         tabA.OpenDocument(pathA);
         tabB.OpenDocument(pathB);
 
@@ -363,7 +363,7 @@ namespace {
         CHECK(!tabA.IsDirty() && !tabB.IsDirty(), "Clean after open");
 
         // Mutate only tabB and adjust independent presets
-        CHECK(tabB.CreateNode(Axle::UINodeType::Button, tabB.Document().RootUID, "btn_b") != Axle::kInvalidNodeUID,
+        CHECK(tabB.CreateNode(Kite::UINodeType::Button, tabB.Document().RootUID, "btn_b") != Kite::kInvalidNodeUID,
               "Edit only tabB");
         CHECK(!tabA.IsDirty() && tabB.IsDirty(), "Dirty state isolated per Canvas Studio tab");
         tabA.SetResolutionPreset(0);
@@ -388,7 +388,7 @@ namespace {
 
         tabA.ShutdownPreview();
         tabB.ShutdownPreview();
-        Axle::AssetManager::Shutdown();
+        Kite::AssetManager::Shutdown();
         std::filesystem::remove_all(ws);
         return true;
     }
@@ -396,9 +396,9 @@ namespace {
 } // namespace
 
 int main() {
-    Axle::Log::Init();
-    Axle::JobSystem::Init(2);
-    Axle::PhysicsEngine::Init();
+    Kite::Log::Init();
+    Kite::JobSystem::Init(2);
+    Kite::PhysicsEngine::Init();
 
     bool ok = true;
     ok = ok && TestHeadlessImGuiStudioFramePresetsAndAssetPickers();
@@ -406,9 +406,9 @@ int main() {
     ok = ok && TestLargeDynamicSourceSaveToSceneSyncAndFailureHandling();
     ok = ok && TestMultiTabCanvasWorkspaceViewIsolation();
 
-    Axle::PhysicsEngine::Shutdown();
-    Axle::JobSystem::Shutdown();
+    Kite::PhysicsEngine::Shutdown();
+    Kite::JobSystem::Shutdown();
 
-    std::cout << "AxleCanvasDesignerUnitTests: " << (ok ? "PASS" : "FAIL") << "\n";
+    std::cout << "KiteCanvasDesignerUnitTests: " << (ok ? "PASS" : "FAIL") << "\n";
     return ok ? 0 : 1;
 }

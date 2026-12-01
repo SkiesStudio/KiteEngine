@@ -1,8 +1,8 @@
 #pragma once
-#include <Axle/PluginServices.hpp>
-#include <Axle/Entity.hpp>
+#include <Kite/PluginServices.hpp>
+#include <Kite/Entity.hpp>
 #include <memory>
-namespace Axle {
+namespace Kite {
 class PluginEditorServices final {
 public:
     struct State;

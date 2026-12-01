@@ -1,0 +1,8 @@
+# Kite Engine Project Configuration File
+Project:
+  SchemaVersion: 2
+  Name: M15_RoughnessSweep
+  StartScene: ../../../Tests/Fixtures/M15/M15_RoughnessSweep.kitescene
+  AssetDirectory: ../../../Samples/Sandbox/assets
+  RHIBackend: Direct3D12
+  Plugins:

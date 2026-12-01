@@ -1,24 +1,24 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/Log.hpp>
-#include <Axle/ImageSource.hpp>
-#include <Axle/ImageTextureCache.hpp>
-#include <Axle/MaterialTextureCache.hpp>
-#include <Axle/TextureDescriptor.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/RenderCommand.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/ImageSource.hpp>
+#include <Kite/ImageTextureCache.hpp>
+#include <Kite/MaterialTextureCache.hpp>
+#include <Kite/TextureDescriptor.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/RenderCommand.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <fstream>
 #include <chrono>
 #include <cstring>
 
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 
 struct Fixture {
     std::filesystem::path Previous = FileSystem::GetAssetDirectory(), Root;
@@ -42,7 +42,7 @@ struct Fixture {
     bool Descriptor(const char* type = "Color") {
         TextureDescriptor desc; desc.Name = "Image source fixture"; desc.Source = "non-default media/swatch.tga";
         desc.Type = type; desc.MaxResolution = 8;
-        return TextureDescriptor::Save((Root / "texture.axleasset").string(), desc);
+        return TextureDescriptor::Save((Root / "texture.kiteasset").string(), desc);
     }
     bool HDR() {
         const std::string header = "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 2\n";
@@ -59,7 +59,7 @@ static bool CPU(Fixture& fixture) {
     RENDER_CHECK(hdr.Image && hdr.Image->HDR && hdrRed == 2.0f, "context-free HDR decoding preserves values above one");
     ImageDecodeOptions options; options.SRGB = options.GenerateMips = true;
     const auto raw = LoadImageSource("non-default media/swatch.tga", options);
-    const auto descriptor = LoadImageSource("texture.axleasset", options);
+    const auto descriptor = LoadImageSource("texture.kiteasset", options);
     RENDER_CHECK(raw.Image && descriptor.Image && raw.Image->Mips.size() == 4 && descriptor.Image->Mips.front().Pixels == raw.Image->Mips.front().Pixels,
         "context-free raw/descriptor RGBA interpretation and mip generation");
     RENDER_CHECK(LoadImageSource("non-default media/swatch.tga", options).Image == raw.Image, "duplicate requests share decoded CPU storage");
@@ -67,10 +67,10 @@ static bool CPU(Fixture& fixture) {
     const auto flip = LoadImageSource("non-default media/swatch.tga", flipped);
     RENDER_CHECK(flip.Image && flip.Image->Mips.front().Pixels[2] == 255 && raw.Image->Mips.front().Pixels[0] == 255, "orientation belongs to the interpretation key");
     RENDER_CHECK(fixture.Descriptor("Data"), "change authored texture role");
-    const auto linear = LoadImageSource("texture.axleasset", options);
+    const auto linear = LoadImageSource("texture.kiteasset", options);
     RENDER_CHECK(linear.Image && !linear.Image->Options.SRGB && descriptor.Image->Options.SRGB, "role changes select linear/sRGB CPU interpretation");
-    RENDER_CHECK(FileSystem::WriteTextFile(fixture.Root / "texture.axleasset", "invalid descriptor"), "bad descriptor fixture");
-    auto broken = LoadImageSource("texture.axleasset", options);
+    RENDER_CHECK(FileSystem::WriteTextFile(fixture.Root / "texture.kiteasset", "invalid descriptor"), "bad descriptor fixture");
+    auto broken = LoadImageSource("texture.kiteasset", options);
     RENDER_CHECK(broken.UsedLastGood && broken.Image == linear.Image && !broken.Error.empty(), "bad descriptor reload preserves last good CPU data");
     RENDER_CHECK(fixture.Descriptor(), "restore descriptor");
     const auto time = std::filesystem::last_write_time(fixture.Root / "non-default media/swatch.tga");
@@ -85,8 +85,8 @@ static bool CPU(Fixture& fixture) {
     RENDER_CHECK(LoadImageSource("non-default media/swatch.tga", options).UsedLastGood &&
         LoadImageSource("non-default media/renamed.tga", options).SourceKey != raw.SourceKey, "rename/delete retain old references and give new paths distinct source identity");
     auto bytes = fixture.TGA(); PackageWriter package;
-    RENDER_CHECK(package.Begin(fixture.Root / "images.axpk") && package.AddData("packed/swatch.tga", bytes.data(), bytes.size()) && package.Finish() &&
-        FileSystem::MountPackage(fixture.Root / "images.axpk"), "mount owned VFS image fixture");
+    RENDER_CHECK(package.Begin(fixture.Root / "images.ktpk") && package.AddData("packed/swatch.tga", bytes.data(), bytes.size()) && package.Finish() &&
+        FileSystem::MountPackage(fixture.Root / "images.ktpk"), "mount owned VFS image fixture");
     const auto packed = LoadImageSource("packed/swatch.tga", options);
     RENDER_CHECK(packed.Image && packed.Image->Mips.front().Pixels == raw.Image->Mips.front().Pixels && packed.SourceKey != raw.SourceKey, "mounted source namespace uses the same decoder");
     FileSystem::UnmountPackage();
@@ -129,7 +129,7 @@ static bool Native(Fixture& fixture, RHIType backend) {
     auto hdr = ImageTextureCache::GetNative(hdrSource);
     RENDER_CHECK(hdr && hdr->GetFormat() == RHITextureFormat::RGBA32_FLOAT && ReadMip(*hdr, 0, 16) == hdrSource.Image->Mips.front().Pixels,
         "actual native HDR storage preserves decoded float bytes");
-    RENDER_CHECK(one.Get("texture.axleasset", true) == two.Get("texture.axleasset", true), "independent renderer consumers share GPU cache storage");
+    RENDER_CHECK(one.Get("texture.kiteasset", true) == two.Get("texture.kiteasset", true), "independent renderer consumers share GPU cache storage");
     const auto oldHandle = original->GetHandle();
     RENDER_CHECK(fixture.Write(true), "replace source while old native references remain");
     auto replacement = LoadImageSource("non-default media/swatch.tga", options);
@@ -144,7 +144,7 @@ static bool Native(Fixture& fixture, RHIType backend) {
     RENDER_CHECK(fresh && fresh != original && ReadMip(*fresh, 0) == replacement.Image->Mips.front().Pixels &&
         ReadMip(*original, 0) == source.Image->Mips.front().Pixels, "successful reload publishes new pixels without changing retained original pixels");
     RENDER_CHECK(fixture.Descriptor("Data"), "change descriptor role before native lookup");
-    auto role = ImageTextureCache::GetNative(LoadImageSource("texture.axleasset", options));
+    auto role = ImageTextureCache::GetNative(LoadImageSource("texture.kiteasset", options));
     RENDER_CHECK(role && role->GetFormat() == RHITextureFormat::RGBA8_UNORM && role != fresh, "role/color interpretation cannot alias a different GPU view format");
     RENDER_CHECK(device.Shutdown() && !original->IsValid() && !fresh->IsValid() && device.Init(desc), "cache closes before native device and opens another epoch");
     auto next = ImageTextureCache::GetNative(replacement);
@@ -172,7 +172,7 @@ static bool GL(Fixture& fixture, bool fallback) {
         const auto generation = Window::GetContextGeneration();
         if (context) RENDER_CHECK(generation != oldContext && !old->IsLoaded() && !old->GetRendererID(), "closed GL generation cannot publish reused numeric names");
         ImageDecodeOptions options; options.SRGB = options.GenerateMips = true;
-        auto source = LoadImageSource("texture.axleasset", options);
+        auto source = LoadImageSource("texture.kiteasset", options);
         auto image = ImageTextureCache::GetGL(source);
         RENDER_CHECK(image && image == ImageTextureCache::GetGL(source), "shared GL source interpretation");
         RENDER_CHECK(image->GetPath() == source.SourcePath.generic_string() && !image->GetPath().empty(), "cached file textures retain their resolved source path");
@@ -194,7 +194,7 @@ static bool GL(Fixture& fixture, bool fallback) {
     return device.Shutdown();
 }
 int main(int argc, char** argv) {
-    Axle::RenderTests::ConfigureFailureReporting(); Log::Init(); bool ok = false;
+    Kite::RenderTests::ConfigureFailureReporting(); Log::Init(); bool ok = false;
     try {
         const std::string mode = argc > 1 ? argv[1] : "policy";
         const auto output = argc > 2 ? std::filesystem::path(argv[2]) : std::filesystem::path("build/Tests/Work/opt04-images") / std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
@@ -202,6 +202,6 @@ int main(int argc, char** argv) {
         if (ok && mode != "policy") ok = mode == "gl" || mode == "fallback" ? GL(fixture, mode == "fallback") : Native(fixture, mode == "vulkan" ? RHIType::Vulkan : RHIType::Direct3D12);
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; }
     RHIDevice::Get().Shutdown();
-    ok = Axle::RenderTests::Check(GetRHIValidationErrorCount() == 0, "native validation including teardown", __FILE__, __LINE__) && ok;
+    ok = Kite::RenderTests::Check(GetRHIValidationErrorCount() == 0, "native validation including teardown", __FILE__, __LINE__) && ok;
     std::cout << "Image source/cache: " << (ok ? "PASS" : "FAIL") << '\n'; return ok ? 0 : 1;
 }

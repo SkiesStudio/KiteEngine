@@ -1,6 +1,6 @@
-#include <Axle/RenderCapabilities.hpp>
+#include <Kite/RenderCapabilities.hpp>
 
-namespace Axle {
+namespace Kite {
 
     RendererCapabilities QueryRendererCapabilities(RendererBackendType backend) {
         RendererCapabilities caps;

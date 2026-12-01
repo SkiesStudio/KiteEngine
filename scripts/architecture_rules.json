@@ -11,8 +11,8 @@
         "Scripts"
       ],
       "forbidden_spellings": [
-        "Axle/RHISceneRenderer.hpp",
-        "Axle/SceneRenderer.hpp"
+        "Kite/RHISceneRenderer.hpp",
+        "Kite/SceneRenderer.hpp"
       ],
       "reason": "product and script callers must use RenderService rather than concrete backend renderer headers"
     }
@@ -45,7 +45,7 @@
     "Vehicle": "Plugins/Vehicle",
     "PhysicsDebug": "Engine/PhysicsDebug",
     "Cooker": "Engine/Cooker",
-    "AxleCooker": "Tools/AxleCooker",
+    "KiteCooker": "Tools/KiteCooker",
     "MaterialGraphCompiler": "Engine/MaterialGraphCompiler",
     "SceneRendering": "Engine/SceneRendering"
   },
@@ -89,7 +89,7 @@
       "Scripts",
       "Runtime",
       "Cooker",
-      "AxleCooker"
+      "KiteCooker"
     ],
     "Level4_Scene_Rendering": [
       "SceneRendering"
@@ -99,244 +99,244 @@
     "Core": [
       "spdlog::spdlog",
       "enkiTS",
-      "AxleLZ4"
+      "KiteLZ4"
     ],
     "Platform": [
-      "Axle::Core",
+      "Kite::Core",
       "glfw",
       "comdlg32",
       "gdi32"
     ],
     "RHI": [
-      "Axle::Core",
-      "Axle::Platform",
+      "Kite::Core",
+      "Kite::Platform",
       "NRI",
       "Slang::Compiler",
       "delayimp"
     ],
     "Renderer": [
-      "Axle::Core",
-      "Axle::Platform",
-      "Axle::RHI",
+      "Kite::Core",
+      "Kite::Platform",
+      "Kite::RHI",
       "glad",
-      "AxleBCnDecode"
+      "KiteBCnDecode"
     ],
     "Audio": [
-      "Axle::Core"
+      "Kite::Core"
     ],
     "Asset": [
-      "Axle::Core",
-      "AxleMeshOptimizer"
+      "Kite::Core",
+      "KiteMeshOptimizer"
     ],
     "Physics": [
-      "Axle::Core",
+      "Kite::Core",
       "Jolt"
     ],
     "Animation": [
-      "Axle::Core",
-      "Axle::Asset",
-      "AxleMeshOptimizer"
+      "Kite::Core",
+      "Kite::Asset",
+      "KiteMeshOptimizer"
     ],
     "VFX": [
-      "Axle::Core",
-      "Axle::Asset"
+      "Kite::Core",
+      "Kite::Asset"
     ],
     "Project": [
-      "Axle::Core"
+      "Kite::Core"
     ],
     "UI2D": [
-      "Axle::Core",
-      "Axle::Platform",
-      "Axle::Renderer",
-      "Axle::RHI"
+      "Kite::Core",
+      "Kite::Platform",
+      "Kite::Renderer",
+      "Kite::RHI"
     ],
     "Scene": [
-      "Axle::SceneData",
-      "Axle::Core",
-      "Axle::RHI",
-      "Axle::Renderer",
-      "Axle::Animation",
-      "Axle::Physics",
-      "Axle::Asset",
-      "Axle::Audio",
-      "Axle::VFX",
-      "Axle::UI2D",
-      "Axle::MaterialGraphCompiler"
+      "Kite::SceneData",
+      "Kite::Core",
+      "Kite::RHI",
+      "Kite::Renderer",
+      "Kite::Animation",
+      "Kite::Physics",
+      "Kite::Asset",
+      "Kite::Audio",
+      "Kite::VFX",
+      "Kite::UI2D",
+      "Kite::MaterialGraphCompiler"
     ],
     "Spline": [
-      "Axle::Core",
-      "Axle::Renderer",
-      "Axle::Physics",
-      "Axle::Scene",
-      "AxleSDK::Runtime",
-      "AxleSDK::Editor",
+      "Kite::Core",
+      "Kite::Renderer",
+      "Kite::Physics",
+      "Kite::Scene",
+      "KiteSDK::Runtime",
+      "KiteSDK::Editor",
       "SplineRuntime"
     ],
     "Terrain": [
-      "Axle::Core",
-      "Axle::Renderer",
-      "Axle::Physics",
-      "Axle::Scene",
-      "Axle::Spline",
-      "Axle::SplineRuntime",
-      "AxleSplineRuntime",
-      "AxleSplineEditor",
-      "AxleTerrainRuntime",
-      "Axle::TerrainRuntime",
-      "AxleSDK::Runtime",
-      "AxleSDK::Editor",
+      "Kite::Core",
+      "Kite::Renderer",
+      "Kite::Physics",
+      "Kite::Scene",
+      "Kite::Spline",
+      "Kite::SplineRuntime",
+      "KiteSplineRuntime",
+      "KiteSplineEditor",
+      "KiteTerrainRuntime",
+      "Kite::TerrainRuntime",
+      "KiteSDK::Runtime",
+      "KiteSDK::Editor",
       "SplineRuntime",
       "SplineEditor",
       "TerrainRuntime"
     ],
     "UI": [
-      "Axle::UI2D",
-      "Axle::Core",
-      "Axle::Platform",
-      "Axle::Renderer",
-      "Axle::Asset",
-      "Axle::Animation",
-      "Axle::Physics",
-      "Axle::Scene",
-      "Axle::Audio",
-      "Axle::VFX",
-      "Axle::RHI",
+      "Kite::UI2D",
+      "Kite::Core",
+      "Kite::Platform",
+      "Kite::Renderer",
+      "Kite::Asset",
+      "Kite::Animation",
+      "Kite::Physics",
+      "Kite::Scene",
+      "Kite::Audio",
+      "Kite::VFX",
+      "Kite::RHI",
       "glfw",
       "glad",
       "d3d12",
       "dxgi",
       "d3dcompiler",
       "Vulkan::Vulkan",
-      "Axle::SceneRendering"
+      "Kite::SceneRendering"
     ],
     "Runtime": [
-      "Axle::Core",
-      "Axle::Platform",
-      "Axle::Renderer",
-      "Axle::Audio",
-      "Axle::Asset",
-      "Axle::Physics",
-      "Axle::Scene",
-      "Axle::Project",
-      "Axle::UI2D",
-      "Axle::Animation",
-      "Axle::VFX",
-      "Axle::RHI",
-      "Axle::RuntimePlayer",
-      "Axle::SceneData",
-      "Axle::PluginServices",
-      "Axle::SceneRendering"
+      "Kite::Core",
+      "Kite::Platform",
+      "Kite::Renderer",
+      "Kite::Audio",
+      "Kite::Asset",
+      "Kite::Physics",
+      "Kite::Scene",
+      "Kite::Project",
+      "Kite::UI2D",
+      "Kite::Animation",
+      "Kite::VFX",
+      "Kite::RHI",
+      "Kite::RuntimePlayer",
+      "Kite::SceneData",
+      "Kite::PluginServices",
+      "Kite::SceneRendering"
     ],
     "Editor": [
-      "Axle::Core",
-      "Axle::Platform",
-      "Axle::RHI",
-      "Axle::Renderer",
-      "Axle::Audio",
-      "Axle::Asset",
-      "Axle::UI",
-      "Axle::Physics",
-      "Axle::Scene",
-      "Axle::Project",
-      "Axle::Animation",
-      "Axle::VFX",
-      "Axle::Plugin",
-      "Axle::PluginRuntime",
-      "Axle::PluginServices",
-      "Axle::EditorHost",
-      "Axle::ScriptTooling",
-      "Axle::Cooker",
-      "Axle::SceneRendering"
+      "Kite::Core",
+      "Kite::Platform",
+      "Kite::RHI",
+      "Kite::Renderer",
+      "Kite::Audio",
+      "Kite::Asset",
+      "Kite::UI",
+      "Kite::Physics",
+      "Kite::Scene",
+      "Kite::Project",
+      "Kite::Animation",
+      "Kite::VFX",
+      "Kite::Plugin",
+      "Kite::PluginRuntime",
+      "Kite::PluginServices",
+      "Kite::EditorHost",
+      "Kite::ScriptTooling",
+      "Kite::Cooker",
+      "Kite::SceneRendering"
     ],
     "ScriptTooling": [
-      "Axle::Core"
+      "Kite::Core"
     ],
     "SceneData": [
-      "Axle::Core"
+      "Kite::Core"
     ],
     "Plugin": [
-      "Axle::Core"
+      "Kite::Core"
     ],
     "PluginRuntime": [
-      "Axle::Plugin",
-      "Axle::PluginSDK",
+      "Kite::Plugin",
+      "Kite::PluginSDK",
       "dl"
     ],
     "PluginSDK": [
-      "Axle::PluginSDK",
-      "Axle::RuntimeHost"
+      "Kite::PluginSDK",
+      "Kite::RuntimeHost"
     ],
     "PluginServices": [
-      "Axle::PluginRuntime",
-      "Axle::RuntimeHost",
-      "Axle::Scene",
-      "Axle::Project"
+      "Kite::PluginRuntime",
+      "Kite::RuntimeHost",
+      "Kite::Scene",
+      "Kite::Project"
     ],
     "Vehicle": [
-      "AxleSDK::Runtime",
-      "AxleSDK::Editor",
+      "KiteSDK::Runtime",
+      "KiteSDK::Editor",
       "VehicleRuntime"
     ],
     "PhysicsDebug": [
-      "Axle::Physics",
-      "Axle::Renderer",
-      "Axle::RHI"
+      "Kite::Physics",
+      "Kite::Renderer",
+      "Kite::RHI"
     ],
     "Scripts": [
-      "Axle::Core",
-      "Axle::Platform",
-      "Axle::Renderer",
-      "Axle::Scene",
-      "Axle::SceneData",
-      "Axle::Physics",
-      "Axle::Audio",
-      "Axle::UI2D",
-      "Axle::Asset"
+      "Kite::Core",
+      "Kite::Platform",
+      "Kite::Renderer",
+      "Kite::Scene",
+      "Kite::SceneData",
+      "Kite::Physics",
+      "Kite::Audio",
+      "Kite::UI2D",
+      "Kite::Asset"
     ],
     "Cooker": [
-      "Axle::Core",
-      "Axle::Platform",
-      "Axle::RHI",
-      "Axle::Renderer",
-      "Axle::Asset",
-      "Axle::Project",
-      "Axle::SceneData",
-      "Axle::Animation",
-      "Axle::VFX",
-      "Axle::UI2D",
-      "Axle::Plugin",
-      "Axle::PluginRuntime",
-      "Axle::PluginServices",
-      "AxleBCnEncode",
-      "Axle::MaterialGraphCompiler",
-      "AxleMeshOptimizer"
+      "Kite::Core",
+      "Kite::Platform",
+      "Kite::RHI",
+      "Kite::Renderer",
+      "Kite::Asset",
+      "Kite::Project",
+      "Kite::SceneData",
+      "Kite::Animation",
+      "Kite::VFX",
+      "Kite::UI2D",
+      "Kite::Plugin",
+      "Kite::PluginRuntime",
+      "Kite::PluginServices",
+      "KiteBCnEncode",
+      "Kite::MaterialGraphCompiler",
+      "KiteMeshOptimizer"
     ],
-    "AxleCooker": [
-      "Axle::Cooker",
-      "Axle::Core",
-      "Axle::Project",
-      "Axle::Asset"
+    "KiteCooker": [
+      "Kite::Cooker",
+      "Kite::Core",
+      "Kite::Project",
+      "Kite::Asset"
     ],
     "MaterialGraphCompiler": [
-      "Axle::Core",
-      "Axle::Asset",
-      "Axle::Renderer",
-      "Axle::RHI"
+      "Kite::Core",
+      "Kite::Asset",
+      "Kite::Renderer",
+      "Kite::RHI"
     ],
     "SceneRendering": [
-      "Axle::Scene",
-      "Axle::MaterialGraphCompiler",
-      "Axle::SceneData",
-      "Axle::Core",
-      "Axle::RHI",
-      "Axle::Renderer",
-      "Axle::Animation",
-      "Axle::Physics",
-      "Axle::PhysicsDebug",
-      "Axle::Asset",
-      "Axle::Audio",
-      "Axle::VFX",
-      "Axle::UI2D"
+      "Kite::Scene",
+      "Kite::MaterialGraphCompiler",
+      "Kite::SceneData",
+      "Kite::Core",
+      "Kite::RHI",
+      "Kite::Renderer",
+      "Kite::Animation",
+      "Kite::Physics",
+      "Kite::PhysicsDebug",
+      "Kite::Asset",
+      "Kite::Audio",
+      "Kite::VFX",
+      "Kite::UI2D"
     ]
   },
   "forbidden_include_rules": [
@@ -367,7 +367,7 @@
         "PhysicsDebug",
         "Vehicle",
         "Cooker",
-        "AxleCooker",
+        "KiteCooker",
         "SceneRendering",
         "MaterialGraphCompiler"
       ],
@@ -390,7 +390,7 @@
         "PhysicsDebug",
         "Vehicle",
         "Cooker",
-        "AxleCooker",
+        "KiteCooker",
         "SceneRendering",
         "MaterialGraphCompiler"
       ],
@@ -414,7 +414,7 @@
         "PhysicsDebug",
         "Vehicle",
         "Cooker",
-        "AxleCooker",
+        "KiteCooker",
         "SceneRendering",
         "MaterialGraphCompiler"
       ],
@@ -439,7 +439,7 @@
         "PhysicsDebug",
         "Vehicle",
         "Cooker",
-        "AxleCooker",
+        "KiteCooker",
         "SceneRendering",
         "MaterialGraphCompiler"
       ],
@@ -464,7 +464,7 @@
         "PhysicsDebug",
         "Vehicle",
         "Cooker",
-        "AxleCooker",
+        "KiteCooker",
         "SceneRendering",
         "MaterialGraphCompiler"
       ],
@@ -479,7 +479,7 @@
         "PluginServices",
         "ScriptTooling",
         "Cooker",
-        "AxleCooker",
+        "KiteCooker",
         "SceneRendering",
         "PhysicsDebug"
       ],
@@ -492,7 +492,7 @@
         "Editor",
         "Runtime",
         "Cooker",
-        "AxleCooker",
+        "KiteCooker",
         "SceneRendering"
       ],
       "description": "Spline plugin must not depend on Editor UI or host applications."
@@ -504,7 +504,7 @@
         "Editor",
         "Runtime",
         "Cooker",
-        "AxleCooker",
+        "KiteCooker",
         "SceneRendering"
       ],
       "description": "Terrain plugin must not depend on Editor UI or host applications."
@@ -519,7 +519,7 @@
         "Vehicle",
         "ScriptTooling",
         "Cooker",
-        "AxleCooker"
+        "KiteCooker"
       ],
       "description": "Standalone player Runtime must never depend on Dear ImGui Editor tooling UI or Editor composition."
     },
@@ -549,7 +549,7 @@
         "PhysicsDebug",
         "Vehicle",
         "Cooker",
-        "AxleCooker",
+        "KiteCooker",
         "SceneRendering",
         "MaterialGraphCompiler"
       ],
@@ -581,7 +581,7 @@
         "PhysicsDebug",
         "Vehicle",
         "Cooker",
-        "AxleCooker",
+        "KiteCooker",
         "SceneRendering",
         "MaterialGraphCompiler"
       ],
@@ -611,7 +611,7 @@
         "PhysicsDebug",
         "Vehicle",
         "Cooker",
-        "AxleCooker",
+        "KiteCooker",
         "SceneRendering",
         "MaterialGraphCompiler"
       ],
@@ -644,7 +644,7 @@
         "PhysicsDebug",
         "Vehicle",
         "Cooker",
-        "AxleCooker",
+        "KiteCooker",
         "SceneRendering",
         "MaterialGraphCompiler"
       ],
@@ -657,7 +657,7 @@
         "Editor",
         "Runtime",
         "Cooker",
-        "AxleCooker",
+        "KiteCooker",
         "SceneRendering"
       ],
       "description": "Vehicle native modules do not import application or Editor implementations."
@@ -668,7 +668,7 @@
         "Spline",
         "Terrain",
         "Vehicle",
-        "AxleCooker"
+        "KiteCooker"
       ],
       "description": "Editor accesses optional domain state only through SDK-scoped native registrations."
     },
@@ -684,7 +684,7 @@
         "Terrain",
         "PluginServices",
         "Cooker",
-        "AxleCooker",
+        "KiteCooker",
         "SceneRendering",
         "MaterialGraphCompiler"
       ],
@@ -706,7 +706,7 @@
         "Runtime",
         "PluginServices",
         "Cooker",
-        "AxleCooker",
+        "KiteCooker",
         "SceneRendering",
         "MaterialGraphCompiler"
       ],
@@ -729,7 +729,7 @@
         "Runtime",
         "PluginServices",
         "Cooker",
-        "AxleCooker",
+        "KiteCooker",
         "SceneRendering",
         "MaterialGraphCompiler"
       ],
@@ -747,7 +747,7 @@
         "Terrain",
         "PluginServices",
         "Cooker",
-        "AxleCooker",
+        "KiteCooker",
         "SceneRendering",
         "MaterialGraphCompiler"
       ],
@@ -768,7 +768,7 @@
         "Terrain",
         "PluginServices",
         "Cooker",
-        "AxleCooker",
+        "KiteCooker",
         "SceneRendering",
         "MaterialGraphCompiler"
       ],
@@ -782,7 +782,7 @@
         "Runtime",
         "ScriptTooling",
         "Cooker",
-        "AxleCooker",
+        "KiteCooker",
         "SceneRendering",
         "PhysicsDebug"
       ],
@@ -800,7 +800,7 @@
         "RHI",
         "Physics",
         "Cooker",
-        "AxleCooker",
+        "KiteCooker",
         "SceneRendering",
         "MaterialGraphCompiler"
       ],
@@ -815,7 +815,7 @@
         "Runtime",
         "Scripts",
         "Cooker",
-        "AxleCooker",
+        "KiteCooker",
         "SceneRendering",
         "MaterialGraphCompiler"
       ],
@@ -836,7 +836,7 @@
         "Terrain",
         "PluginServices",
         "Cooker",
-        "AxleCooker",
+        "KiteCooker",
         "SceneRendering",
         "MaterialGraphCompiler"
       ],
@@ -859,7 +859,7 @@
       "description": "Cooker library is headless Editor/CI tooling and must never depend on UI, Editor, Runtime, Scripts, or optional domain plugins."
     },
     {
-      "from": "AxleCooker",
+      "from": "KiteCooker",
       "forbidden_to": [
         "UI",
         "Editor",
@@ -875,7 +875,7 @@
         "Scene",
         "SceneRendering"
       ],
-      "description": "AxleCooker CLI executable must remain pure CPU/CLI without UI, Editor, Runtime, GPU, or Physics dependencies."
+      "description": "KiteCooker CLI executable must remain pure CPU/CLI without UI, Editor, Runtime, GPU, or Physics dependencies."
     },
     {
       "from": "MaterialGraphCompiler",
@@ -901,7 +901,7 @@
         "Terrain",
         "Vehicle",
         "Cooker",
-        "AxleCooker"
+        "KiteCooker"
       ],
       "description": "MaterialGraphCompiler must remain pure-CPU/DXC lowering/reflection without Scene, SceneRendering, Physics, or host applications."
     },
@@ -918,7 +918,7 @@
         "Terrain",
         "Vehicle",
         "Cooker",
-        "AxleCooker"
+        "KiteCooker"
       ],
       "description": "SceneRendering sits below UI and application hosts and never imports domain plugins or Cooker."
     },
@@ -933,14 +933,14 @@
         "Scripts",
         "ScriptTooling",
         "Cooker",
-        "AxleCooker"
+        "KiteCooker"
       ],
       "description": "PluginServices depends on Scene simulation without SceneRendering or PhysicsDebug."
     }
   ],
   "baseline_allowances": [],
   "path_module_overrides": {
-    "Engine/UI/include/Axle/UI": "UI2D",
+    "Engine/UI/include/Kite/UI": "UI2D",
     "Editor/src/Scripts": "Scripts"
   },
   "forbidden_vendor_includes": {
@@ -1051,7 +1051,7 @@
       "glad/",
       "GLFW/"
     ],
-    "AxleCooker": [
+    "KiteCooker": [
       "imgui.h",
       "ImGuizmo.h",
       "glad/",
@@ -1083,13 +1083,13 @@
     {
       "modules": [
         "Cooker",
-        "AxleCooker",
+        "KiteCooker",
         "MaterialGraphCompiler"
       ],
       "patterns": [
         "RHIDevice::Init"
       ],
-      "reason": "Cooker and AxleCooker CLI must remain strictly headless with zero GPU device initialization."
+      "reason": "Cooker and KiteCooker CLI must remain strictly headless with zero GPU device initialization."
     }
   ]
 }

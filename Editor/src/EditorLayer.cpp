@@ -1,57 +1,57 @@
-#include <Axle/RenderService.hpp>
-#include <Axle/SceneViewDispatcher.hpp>
-#include <Axle/RenderBackendPolicy.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/SceneViewDispatcher.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
 #include <cmath>
 #include <chrono>
-#include <Axle/TextureDescriptor.hpp>
+#include <Kite/TextureDescriptor.hpp>
 #include "EditorLayer.hpp"
 #include "RuntimeBuildConfig.hpp"
-#include <Axle/ProjectRenderSettingsSync.hpp>
-#include <Axle/Application.hpp>
-#include <Axle/Input.hpp>
-#include <Axle/RenderCommand.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/AudioComponents.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/UIComponents.hpp>
-#include <Axle/ScriptableEntity.hpp>
-#include <Axle/ScriptRegistry.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/MaterialCache.hpp>
-#include <Axle/MaterialGraphSession.hpp>
-#include <Axle/SceneRenderBridge.hpp>
-#include <Axle/SceneVFXSystem.hpp>
-#include <Axle/VFXAssetCodec.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/ProjectCooker.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AnimationResources.hpp>
-#include <Axle/PlatformUtils.hpp>
-#include <Axle/Project.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/AudioEngine.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHIObjectPicker.hpp>
-#include <Axle/RHI/RHISwitcher.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/SceneUISystem.hpp>
-#include <Axle/RectTransformGizmo.hpp>
-#include <Axle/UI/UIDocument.hpp>
-#include <Axle/UIVectorIcons.hpp>
-#include <Axle/EditorTheme.hpp>
-#include <Axle/EditorIcons.hpp>
-#include <Axle/EditorWidgets.hpp>
+#include <Kite/ProjectRenderSettingsSync.hpp>
+#include <Kite/Application.hpp>
+#include <Kite/Input.hpp>
+#include <Kite/RenderCommand.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/AudioComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/UIComponents.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/ScriptRegistry.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/MaterialCache.hpp>
+#include <Kite/MaterialGraphSession.hpp>
+#include <Kite/SceneRenderBridge.hpp>
+#include <Kite/SceneVFXSystem.hpp>
+#include <Kite/VFXAssetCodec.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/ProjectCooker.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationResources.hpp>
+#include <Kite/PlatformUtils.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/AudioEngine.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHIObjectPicker.hpp>
+#include <Kite/RHI/RHISwitcher.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/SceneUISystem.hpp>
+#include <Kite/RectTransformGizmo.hpp>
+#include <Kite/UI/UIDocument.hpp>
+#include <Kite/UIVectorIcons.hpp>
+#include <Kite/EditorTheme.hpp>
+#include <Kite/EditorIcons.hpp>
+#include <Kite/EditorWidgets.hpp>
 #include <filesystem>
 
 #ifdef _WIN32
@@ -74,18 +74,18 @@ EditorLayer::EditorLayer(const std::filesystem::path& startupProject)
 }
 
 void EditorLayer::OnAttach() {
-    AXLE_INFO("EditorLayer attached - Initializing Axle Editor Environment");
+    KITE_INFO("EditorLayer attached - Initializing Kite Editor Environment");
 
     // Initialize Audio Subsystem
-    Axle::AudioEngine::Init();
+    Kite::AudioEngine::Init();
 
-    auto& window = Axle::Application::Get().GetWindow();
-    Axle::ScriptHotReloadManager::Get().SyncInputContext(static_cast<GLFWwindow*>(window.GetNativeWindow()));
+    auto& window = Kite::Application::Get().GetWindow();
+    Kite::ScriptHotReloadManager::Get().SyncInputContext(static_cast<GLFWwindow*>(window.GetNativeWindow()));
 
     // 1. Perspective Camera
-    m_CameraController = std::make_unique<Axle::PerspectiveCameraController>(
+    m_CameraController = std::make_unique<Kite::PerspectiveCameraController>(
         45.0f,
-        static_cast<Axle::f32>(window.GetWidth()) / static_cast<Axle::f32>(window.GetHeight()),
+        static_cast<Kite::f32>(window.GetWidth()) / static_cast<Kite::f32>(window.GetHeight()),
         0.1f,
         1000.0f
     );
@@ -93,19 +93,19 @@ void EditorLayer::OnAttach() {
     m_CameraController->SetRotation(glm::vec3(-12.0f, 0.0f, 0.0f));
 
     // 2. Jolt Physics Scene
-    m_PhysicsScene = std::make_unique<Axle::PhysicsScene>();
+    m_PhysicsScene = std::make_unique<Kite::PhysicsScene>();
 
     // 3. Decoupled Multi-Pass Scene Renderer (Phase 21)
-    if (!Axle::RenderService::Get().Init()) throw std::runtime_error("Editor render service initialization failed");
+    if (!Kite::RenderService::Get().Init()) throw std::runtime_error("Editor render service initialization failed");
 
 
     // 4. Primitive Mesh Data (for legacy OpenGL SceneRenderer)
-    if (window.GetGraphicsBackend() == Axle::GraphicsAPI::OpenGL) {
-        m_CubeMesh = Axle::PrimitiveMesh::CreateCube();
-        m_SphereMesh = Axle::PrimitiveMesh::CreateSphere(64, 128);
-        m_CylinderMesh = Axle::PrimitiveMesh::CreateCylinder(32);
-        m_ConeMesh = Axle::PrimitiveMesh::CreateCone(32);
-        m_PlaneMesh = Axle::PrimitiveMesh::CreatePlane();
+    if (window.GetGraphicsBackend() == Kite::GraphicsAPI::OpenGL) {
+        m_CubeMesh = Kite::PrimitiveMesh::CreateCube();
+        m_SphereMesh = Kite::PrimitiveMesh::CreateSphere(64, 128);
+        m_CylinderMesh = Kite::PrimitiveMesh::CreateCylinder(32);
+        m_ConeMesh = Kite::PrimitiveMesh::CreateCone(32);
+        m_PlaneMesh = Kite::PrimitiveMesh::CreatePlane();
 
 
     }
@@ -113,21 +113,21 @@ void EditorLayer::OnAttach() {
     m_ViewportWidth = window.GetWidth();
     m_ViewportHeight = window.GetHeight();
 
-    if (window.GetGraphicsBackend() == Axle::GraphicsAPI::OpenGL) {
-        Axle::FramebufferSpecification fbSpec;
+    if (window.GetGraphicsBackend() == Kite::GraphicsAPI::OpenGL) {
+        Kite::FramebufferSpecification fbSpec;
         fbSpec.Width = m_ViewportWidth;
         fbSpec.Height = m_ViewportHeight;
-        m_Framebuffer = Axle::Framebuffer::Create(fbSpec);
+        m_Framebuffer = Kite::Framebuffer::Create(fbSpec);
     } else {
-        auto* uiContext = dynamic_cast<Axle::ImGuiLayer*>(Axle::Application::Get().GetUIContext());
+        auto* uiContext = dynamic_cast<Kite::ImGuiLayer*>(Kite::Application::Get().GetUIContext());
         if (uiContext) {
-            m_RHIViewport = std::make_unique<Axle::RHIViewportDescriptor>();
-            Axle::RHIViewportDesc vpDesc;
+            m_RHIViewport = std::make_unique<Kite::RHIViewportDescriptor>();
+            Kite::RHIViewportDesc vpDesc;
             vpDesc.Width = m_ViewportWidth;
             vpDesc.Height = m_ViewportHeight;
-            vpDesc.ColorFormat = Axle::RHI::RHITextureFormat::RGBA16_FLOAT;
+            vpDesc.ColorFormat = Kite::RHI::RHITextureFormat::RGBA16_FLOAT;
             vpDesc.EnableDepth = true;
-            vpDesc.DepthFormat = Axle::RHI::RHITextureFormat::D32_FLOAT;
+            vpDesc.DepthFormat = Kite::RHI::RHITextureFormat::D32_FLOAT;
             vpDesc.DebugName = "EditorMainViewport";
             if (!m_RHIViewport->Init(uiContext, vpDesc)) throw std::runtime_error("Editor viewport initialization failed");
 
@@ -135,26 +135,26 @@ void EditorLayer::OnAttach() {
             ClearRHIViewport();
         }
     }
-    Axle::RenderService::Get().SetViewportSize(m_ViewportWidth, m_ViewportHeight);
+    Kite::RenderService::Get().SetViewportSize(m_ViewportWidth, m_ViewportHeight);
 
     // Physics debug rendering is owned by the shared view service.
 
     // 7. ECS Scene Initialization (Phase 18.2: Safe Scene State Simulation)
-    m_EditorScene = std::make_shared<Axle::Scene>();
+    m_EditorScene = std::make_shared<Kite::Scene>();
     m_Scene = m_EditorScene;
 
     // Connect Editor Panels
     m_SceneHierarchyPanel.SetContext(m_Scene.get(), m_PhysicsScene.get());
-    if (auto proj = Axle::Project::GetActive()) {
+    if (auto proj = Kite::Project::GetActive()) {
         m_SceneHierarchyPanel.SetLayerNames(proj->GetConfig().LayerNames);
     }
     m_UIPalettePanel.SetContext(m_Scene.get());
     m_SceneHierarchyPanel.SetMeshes(m_CubeMesh, m_SphereMesh, m_CylinderMesh, m_ConeMesh, m_PlaneMesh);
     m_SceneHierarchyPanel.SetAssetPreviewPanel(&m_AssetPreviewPanel);
-    Axle::AssetManager::Init(Axle::FileSystem::GetAssetDirectory());
-    m_ContentBrowserPanel.SetRootPath(Axle::FileSystem::GetAssetDirectory());
+    Kite::AssetManager::Init(Kite::FileSystem::GetAssetDirectory());
+    m_ContentBrowserPanel.SetRootPath(Kite::FileSystem::GetAssetDirectory());
     m_AssetPreviewPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), m_CubeMesh, &m_SerializerContext);
-    auto* imguiLayer = dynamic_cast<Axle::ImGuiLayer*>(Axle::Application::Get().GetUIContext());
+    auto* imguiLayer = dynamic_cast<Kite::ImGuiLayer*>(Kite::Application::Get().GetUIContext());
     m_ImGuiLayer = imguiLayer;
     m_AssetPreviewPanel.InitRHI(imguiLayer);
     m_PrefabStudioPanel.InitRHI(imguiLayer);
@@ -172,15 +172,15 @@ void EditorLayer::OnAttach() {
     m_SceneHierarchyPanel.SetOpenUICanvasDesignerCallback([this](const std::filesystem::path& path) {
         OpenUICanvasDesigner(path);
     });
-    m_SceneHierarchyPanel.SetOpenVFXEditorCallback([this](Axle::Entity entity) {
+    m_SceneHierarchyPanel.SetOpenVFXEditorCallback([this](Kite::Entity entity) {
         OpenVFXEntity(entity);
     });
     m_SceneHierarchyPanel.SetOpenVFXAssetCallback([this](const std::filesystem::path& path) {
         OpenVFXDocument(path);
     });
     m_SceneHierarchyPanel.SetCameraPilotCallbacks(
-        [this](Axle::Entity entity) { return IsPilotingEntity(entity); },
-        [this](Axle::Entity entity) {
+        [this](Kite::Entity entity) { return IsPilotingEntity(entity); },
+        [this](Kite::Entity entity) {
             if (IsPilotingEntity(entity)) StopPilotingCamera();
             else StartPilotingCamera(entity);
         });
@@ -209,11 +209,11 @@ void EditorLayer::OnAttach() {
     m_SerializerContext.CylinderMesh = m_CylinderMesh;
     m_SerializerContext.ConeMesh = m_ConeMesh;
     m_SerializerContext.PlaneMesh = m_PlaneMesh;
-    m_SerializerContext.ScriptBinder = [](Axle::Entity entity, const std::string& scriptName) {
-        if (!entity.HasComponent<Axle::ScriptStackComponent>()) {
-            entity.AddComponent<Axle::ScriptStackComponent>(scriptName);
+    m_SerializerContext.ScriptBinder = [](Kite::Entity entity, const std::string& scriptName) {
+        if (!entity.HasComponent<Kite::ScriptStackComponent>()) {
+            entity.AddComponent<Kite::ScriptStackComponent>(scriptName);
         } else {
-            auto& stack = entity.GetComponent<Axle::ScriptStackComponent>();
+            auto& stack = entity.GetComponent<Kite::ScriptStackComponent>();
             if (auto* slot = stack.FindScript(scriptName)) {
                 slot->Bind(scriptName, false);
             } else {
@@ -262,77 +262,77 @@ void EditorLayer::OnAttach() {
         m_SceneHierarchyPanel.SetSelectedAsset(path);
     });
 
-    // Flow 3: Package Entity from Scene Hierarchy to Content Browser as Prefab (.axleasset)
+    // Flow 3: Package Entity from Scene Hierarchy to Content Browser as Prefab (.kiteasset)
     m_ContentBrowserPanel.SetPackageEntityCallback([this](uint32_t entityID, const std::filesystem::path& targetDir) {
         if (!m_Scene || !m_Scene->GetRegistry().valid((entt::entity)entityID)) return;
-        Axle::Entity ent((entt::entity)entityID, m_Scene.get());
+        Kite::Entity ent((entt::entity)entityID, m_Scene.get());
         std::string baseName = ent.GetName().empty() ? "Entity_Prefab" : ent.GetName();
-        std::filesystem::path targetPath = targetDir / (baseName + ".axleasset");
+        std::filesystem::path targetPath = targetDir / (baseName + ".kiteasset");
         int counter = 1;
         while (std::filesystem::exists(targetPath)) {
-            targetPath = targetDir / (baseName + "_" + std::to_string(counter++) + ".axleasset");
+            targetPath = targetDir / (baseName + "_" + std::to_string(counter++) + ".kiteasset");
         }
-        if (Axle::PrefabSerializer::Serialize(targetPath, ent, m_PhysicsScene.get(), &m_SerializerContext)) {
-            Axle::AssetManager::GetOrCreateMetadata(targetPath);
-            m_ContentBrowserPanel.SetStatusNotification("Packaged Prefab: " + Axle::PathToUtf8(targetPath.filename()));
-            AXLE_INFO("Packaged Entity '{0}' into Prefab '{1}'", ent.GetName(), Axle::PathToUtf8(targetPath));
+        if (Kite::PrefabSerializer::Serialize(targetPath, ent, m_PhysicsScene.get(), &m_SerializerContext)) {
+            Kite::AssetManager::GetOrCreateMetadata(targetPath);
+            m_ContentBrowserPanel.SetStatusNotification("Packaged Prefab: " + Kite::PathToUtf8(targetPath.filename()));
+            KITE_INFO("Packaged Entity '{0}' into Prefab '{1}'", ent.GetName(), Kite::PathToUtf8(targetPath));
         }
     });
 
     m_SceneHierarchyPanel.SetSpawnAssetCallback([this](const std::filesystem::path& path) {
-        std::string ext = Axle::PathToUtf8(path.extension());
+        std::string ext = Kite::PathToUtf8(path.extension());
         std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-        if (ext == ".axleasset" && Axle::PrefabSerializer::IsPrefabFile(path)) {
+        if (ext == ".kiteasset" && Kite::PrefabSerializer::IsPrefabFile(path)) {
             auto ent = m_Scene->InstantiatePrefab(path, m_PhysicsScene.get(), glm::vec3(0.0f, 0.0f, 0.0f), &m_SerializerContext);
             if (ent) {
                 m_SceneHierarchyPanel.SetSelectedEntity(ent);
             }
-        } else if (ext == ".axlemesh" || ext == ".axle" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
-            std::filesystem::path axlePath = path;
-            if (ext != ".axlemesh" && ext != ".axle") {
-                axlePath = path.parent_path() / (Axle::PathToUtf8(path.stem()) + ".axlemesh");
-                if (!std::filesystem::exists(axlePath)) {
-                    Axle::AssetSerializer::AutoConvertModel(path, axlePath, true);
+        } else if (ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
+            std::filesystem::path kitePath = path;
+            if (ext != ".kitemesh" && ext != ".kite") {
+                kitePath = path.parent_path() / (Kite::PathToUtf8(path.stem()) + ".kitemesh");
+                if (!std::filesystem::exists(kitePath)) {
+                    Kite::AssetSerializer::AutoConvertModel(path, kitePath, true);
                 }
             }
-            auto pkg = Axle::AssetSerializer::LoadPackage(axlePath);
+            auto pkg = Kite::AssetSerializer::LoadPackage(kitePath);
             if (pkg.Success) {
                 glm::vec3 spawnPos(0.0f, 0.0f, 0.0f);
                 if (pkg.IsPackage) {
-                    std::string rootTag = pkg.Name.empty() ? Axle::PathToUtf8(axlePath.stem()) : pkg.Name;
+                    std::string rootTag = pkg.Name.empty() ? Kite::PathToUtf8(kitePath.stem()) : pkg.Name;
                     auto rootEntity = m_Scene->CreateEntity(rootTag);
-                    rootEntity.AddComponent<Axle::TransformComponent>(spawnPos, glm::vec3(1.0f));
-                    auto& rootHierarchy = rootEntity.AddComponent<Axle::HierarchyComponent>();
+                    rootEntity.AddComponent<Kite::TransformComponent>(spawnPos, glm::vec3(1.0f));
+                    auto& rootHierarchy = rootEntity.AddComponent<Kite::HierarchyComponent>();
 
                     for (const auto& part : pkg.Parts) {
                         auto childEntity = m_Scene->CreateEntity(part.Name);
-                        auto& ct = childEntity.AddComponent<Axle::TransformComponent>(part.LocalTranslation, part.LocalScale);
+                        auto& ct = childEntity.AddComponent<Kite::TransformComponent>(part.LocalTranslation, part.LocalScale);
                         ct.Rotation = part.LocalRotation;
 
-                        auto partFullPath = axlePath.parent_path() / part.RelativePath;
-                        auto partVao = Axle::CreateVertexArrayFromMeshSource(part.LoadedMesh.SourceData);
-                        childEntity.AddComponent<Axle::MeshInstance3D>(
+                        auto partFullPath = kitePath.parent_path() / part.RelativePath;
+                        auto partVao = Kite::CreateVertexArrayFromMeshSource(part.LoadedMesh.SourceData);
+                        childEntity.AddComponent<Kite::MeshInstance3D>(
                             partVao ? partVao : m_CubeMesh,
-                            Axle::PathToUtf8(partFullPath),
+                            Kite::PathToUtf8(partFullPath),
                             part.LoadedMesh.SourceData.PatternMode,
                             part.LoadedMesh.SourceData.TileScale,
                             part.LoadedMesh.SourceData.ColorPrimary,
                             part.LoadedMesh.SourceData.ColorSecondary
                         );
 
-                        childEntity.AddComponent<Axle::HierarchyComponent>((entt::entity)rootEntity);
+                        childEntity.AddComponent<Kite::HierarchyComponent>((entt::entity)rootEntity);
                         rootHierarchy.Children.push_back((entt::entity)childEntity);
                     }
                     m_SceneHierarchyPanel.SetSelectedEntity(rootEntity);
                 } else if (!pkg.Parts.empty()) {
                     const auto& part = pkg.Parts[0];
-                    std::string entityTag = pkg.Name.empty() ? Axle::PathToUtf8(axlePath.stem()) : pkg.Name;
+                    std::string entityTag = pkg.Name.empty() ? Kite::PathToUtf8(kitePath.stem()) : pkg.Name;
                     auto newEnt = m_Scene->CreateEntity(entityTag);
-                    newEnt.AddComponent<Axle::TransformComponent>(spawnPos, glm::vec3(1.0f));
-                    auto partVao = Axle::CreateVertexArrayFromMeshSource(part.LoadedMesh.SourceData);
-                    newEnt.AddComponent<Axle::MeshInstance3D>(
+                    newEnt.AddComponent<Kite::TransformComponent>(spawnPos, glm::vec3(1.0f));
+                    auto partVao = Kite::CreateVertexArrayFromMeshSource(part.LoadedMesh.SourceData);
+                    newEnt.AddComponent<Kite::MeshInstance3D>(
                         partVao ? partVao : m_CubeMesh,
-                        Axle::PathToUtf8(axlePath),
+                        Kite::PathToUtf8(kitePath),
                         part.LoadedMesh.SourceData.PatternMode,
                         part.LoadedMesh.SourceData.TileScale,
                         part.LoadedMesh.SourceData.ColorPrimary,
@@ -353,7 +353,7 @@ void EditorLayer::OnAttach() {
     m_SceneHierarchyPanel.SetOpenMaterialGraphCallback([this](const std::filesystem::path& path) {
         OpenMaterialGraphDocument(path);
     });
-    m_SceneHierarchyPanel.SetOpenFlatMaterialInStudioCallback([this](const std::filesystem::path& path, const Axle::MaterialComponent* component) {
+    m_SceneHierarchyPanel.SetOpenFlatMaterialInStudioCallback([this](const std::filesystem::path& path, const Kite::MaterialComponent* component) {
         OpenFlatMaterialInStudioTab(path, component);
     });
     m_SceneHierarchyPanel.SetOpenAnimationStudioCallback([this](const std::filesystem::path& path) {
@@ -361,15 +361,15 @@ void EditorLayer::OnAttach() {
     });
 
     // Register Plugin Component Drawers (Dispatched via PluginSession / EditorServices)
-    m_SceneHierarchyPanel.SetCustomComponentDrawer([this](Axle::Entity entity) {
+    m_SceneHierarchyPanel.SetCustomComponentDrawer([this](Kite::Entity entity) {
         if (m_PluginSession && !WorkFrozen()) m_PluginSession->EditorServices().DrawComponents(entity);
     });
 
-    m_SceneHierarchyPanel.SetCustomAddComponentDrawer([this](Axle::Entity entity) {
+    m_SceneHierarchyPanel.SetCustomAddComponentDrawer([this](Kite::Entity entity) {
         if (m_PluginSession && !WorkFrozen()) m_PluginSession->EditorServices().DrawAddComponents(entity);
     });
     m_SceneHierarchyPanel.SetSceneTransactionCallbacks(
-        [this](const std::string& label, const std::string& coalesceKey, Axle::Entity targetEntity) {
+        [this](const std::string& label, const std::string& coalesceKey, Kite::Entity targetEntity) {
             if (m_SceneState != SceneState::Edit || !m_Scene || WorkFrozen()) return;
             if (targetEntity) {
                 m_SceneHistory.BeginEntityTransaction(*m_Scene, targetEntity, label, coalesceKey, m_PhysicsScene.get(), &m_SerializerContext);
@@ -397,7 +397,7 @@ void EditorLayer::OnAttach() {
             [this] { m_PluginsPanel.ApplyDraft(m_SceneState != SceneState::Edit); });
         error = m_DocumentGuard.Error(); return ready;
     });
-    m_PluginsPanel.SetEnginePluginRoot(Axle::GetPluginSessionEnvironment().EnginePlugins);
+    m_PluginsPanel.SetEnginePluginRoot(Kite::GetPluginSessionEnvironment().EnginePlugins);
     m_PluginsPanel.SetBuildCallback([this] { BuildSelectedPlugins(); });
     m_PluginsPanel.SetCancelBuildCallback([this] { if (m_PluginSession) m_PluginSession->CancelBuild(); });
     m_PluginsPanel.SetRefreshCallback([this] { RefreshPluginPanel(); });
@@ -406,7 +406,7 @@ void EditorLayer::OnAttach() {
         const char* backendFlags[] = { "dx12", "vulkan", "opengl" };
         RestartEditorWithBackend(backendFlags[m_SelectedRHIBackendIndex]);
     });
-    m_PluginsPanel.SetActiveProject(Axle::Project::GetActive(), m_CurrentProjectPath);
+    m_PluginsPanel.SetActiveProject(Kite::Project::GetActive(), m_CurrentProjectPath);
 
     if (!m_CurrentProjectPath.empty()) OpenProject(m_CurrentProjectPath);
     else {
@@ -415,40 +415,40 @@ void EditorLayer::OnAttach() {
         ApplyProjectRenderSettingsToEditor();
     }
 
-    m_PluginSession = std::make_unique<Axle::PluginProjectSession>(Axle::GetPluginSessionEnvironment());
+    m_PluginSession = std::make_unique<Kite::PluginProjectSession>(Kite::GetPluginSessionEnvironment());
     std::string pluginError;
     if (!m_PluginSession->Bind(pluginError)) throw std::runtime_error(pluginError);
-    m_PluginSession->Open(Axle::Project::GetActive(), m_CurrentProjectPath, m_PluginsPanel.IsSafeMode(), m_ExpectedPluginSnapshot);
+    m_PluginSession->Open(Kite::Project::GetActive(), m_CurrentProjectPath, m_PluginsPanel.IsSafeMode(), m_ExpectedPluginSnapshot);
     m_PluginsPanel.SetCatalog(m_PluginSession->Catalog());
     m_PluginsPanel.SetActiveIds(m_PluginSession->ActiveIds());
     m_PluginsPanel.SetExternalError(m_PluginSession->Error());
-    m_PluginsPanel.SetNeedsRestart(m_PluginSession->GetStatus() != Axle::PluginProjectSession::Status::Active);
+    m_PluginsPanel.SetNeedsRestart(m_PluginSession->GetStatus() != Kite::PluginProjectSession::Status::Active);
     m_PluginsPanel.SetSafeMode(m_PluginSession->IsSafeMode());
     if (m_PluginSession->IsSafeMode()) m_ShowPluginsPanel = true;
     m_PrefabStudioPanel.SetComponentDrawers(
-        [this](Axle::Entity entity) { return !WorkFrozen() && m_PluginSession->EditorServices().DrawComponents(entity); },
-        [this](Axle::Entity entity) { return !WorkFrozen() && m_PluginSession->EditorServices().DrawAddComponents(entity); });
+        [this](Kite::Entity entity) { return !WorkFrozen() && m_PluginSession->EditorServices().DrawComponents(entity); },
+        [this](Kite::Entity entity) { return !WorkFrozen() && m_PluginSession->EditorServices().DrawAddComponents(entity); });
     m_SceneSavedData = SerializeEditorScene();
     m_Attaching = false;
-    Axle::Application::Get().GetWindow().SetWindowCloseCallback([this](const Axle::WindowCloseEvent&) {
-        Axle::Application::Get().GetWindow().CancelCloseRequest(); RequestClose();
+    Kite::Application::Get().GetWindow().SetWindowCloseCallback([this](const Kite::WindowCloseEvent&) {
+        Kite::Application::Get().GetWindow().CancelCloseRequest(); RequestClose();
     });
 
     UpdateWindowTitle();
 
-    AXLE_INFO("Axle Editor initialized successfully");
+    KITE_INFO("Kite Editor initialized successfully");
 }
 
 bool EditorLayer::IsCursorLocked() const {
-    return Axle::Input::GetCursorMode() == Axle::CursorMode::Locked;
+    return Kite::Input::GetCursorMode() == Kite::CursorMode::Locked;
 }
 
 void EditorLayer::UnlockCursor() {
-    if (Axle::Input::GetCursorMode() == Axle::CursorMode::Locked || m_CursorCaptured) {
-        Axle::Input::SetCursorMode(Axle::CursorMode::Normal);
-        Axle::Input::ResetMouseDeltaSuppression();
+    if (Kite::Input::GetCursorMode() == Kite::CursorMode::Locked || m_CursorCaptured) {
+        Kite::Input::SetCursorMode(Kite::CursorMode::Normal);
+        Kite::Input::ResetMouseDeltaSuppression();
         if (m_CursorCaptured) {
-            Axle::Application::Get().GetWindow().SetCursorPosition(m_PreCaptureMousePos.x, m_PreCaptureMousePos.y);
+            Kite::Application::Get().GetWindow().SetCursorPosition(m_PreCaptureMousePos.x, m_PreCaptureMousePos.y);
             m_CursorCaptured = false;
         }
         ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
@@ -457,21 +457,21 @@ void EditorLayer::UnlockCursor() {
 
 void EditorLayer::OnDetach() {
     m_Closing = true;
-    Axle::Application::Get().GetWindow().SetWindowCloseCallback({});
+    Kite::Application::Get().GetWindow().SetWindowCloseCallback({});
     m_PluginRestart.Cancel();
     if (m_PluginSession) m_PluginSession->Quiesce();
     m_CompileOwner.Invalidate();
-    Axle::ScriptCompiler::Get().Cancel();
-    Axle::ScriptCompiler::Get().WaitForCompletion();
+    Kite::ScriptCompiler::Get().Cancel();
+    Kite::ScriptCompiler::Get().WaitForCompletion();
     if (m_RuntimeBuildCancel) m_RuntimeBuildCancel->store(true);
     if (m_ExportCookCancel) m_ExportCookCancel->store(true);
     if (m_RuntimeBuildFuture.valid()) m_RuntimeBuildFuture.wait();
     if (m_ExportCookFuture.valid()) m_ExportCookFuture.wait();
-    Axle::JobSystem::WaitForAll();
-    AXLE_INFO("EditorLayer::OnDetach -> [1/14] UnlockCursor");
+    Kite::JobSystem::WaitForAll();
+    KITE_INFO("EditorLayer::OnDetach -> [1/14] UnlockCursor");
     UnlockCursor();
 
-    AXLE_INFO("EditorLayer::OnDetach -> [2/14] Stop Simulation if active");
+    KITE_INFO("EditorLayer::OnDetach -> [2/14] Stop Simulation if active");
     if (m_SceneState != SceneState::Edit) {
         OnSceneStop();
     }
@@ -480,7 +480,7 @@ void EditorLayer::OnDetach() {
         m_RuntimeScene.reset();
     }
 
-    AXLE_INFO("EditorLayer::OnDetach -> [3/14] Detach and clear panel contexts");
+    KITE_INFO("EditorLayer::OnDetach -> [3/14] Detach and clear panel contexts");
     m_SceneHierarchyPanel.SetSelectedEntity({});
     m_SceneHierarchyPanel.ClearSelectedAsset();
     if (m_SceneState == SceneState::Edit && m_GizmoTransactionActive && m_Scene) {
@@ -503,7 +503,7 @@ void EditorLayer::OnDetach() {
     ShutdownWorkspaceTabs();
     m_ImGuiLayer = nullptr;
 
-    AXLE_INFO("EditorLayer::OnDetach -> [4/14] Clear and reset scenes");
+    KITE_INFO("EditorLayer::OnDetach -> [4/14] Clear and reset scenes");
     if (m_Scene) {
         m_Scene->Clear();
         m_Scene.reset();
@@ -513,21 +513,21 @@ void EditorLayer::OnDetach() {
         m_EditorScene.reset();
     }
 
-    AXLE_INFO("EditorLayer::OnDetach -> [5/14] ScriptHotReloadManager::Shutdown");
-    Axle::ScriptHotReloadManager::Get().Shutdown();
+    KITE_INFO("EditorLayer::OnDetach -> [5/14] ScriptHotReloadManager::Shutdown");
+    Kite::ScriptHotReloadManager::Get().Shutdown();
 
-    AXLE_INFO("EditorLayer::OnDetach -> [6/14] AssetManager::Shutdown");
-    Axle::AssetManager::Shutdown();
+    KITE_INFO("EditorLayer::OnDetach -> [6/14] AssetManager::Shutdown");
+    Kite::AssetManager::Shutdown();
 
-    AXLE_INFO("EditorLayer::OnDetach -> [7/14] AudioEngine::Shutdown");
-    Axle::AudioEngine::Shutdown();
+    KITE_INFO("EditorLayer::OnDetach -> [7/14] AudioEngine::Shutdown");
+    Kite::AudioEngine::Shutdown();
 
-    AXLE_INFO("EditorLayer::OnDetach -> [9/14] Wait GPU idle");
-    if (Axle::RHI::RHIDevice::Get().IsNativeReady()) {
-        Axle::RHI::RHIDevice::Get().WaitIdle();
+    KITE_INFO("EditorLayer::OnDetach -> [9/14] Wait GPU idle");
+    if (Kite::RHI::RHIDevice::Get().IsNativeReady()) {
+        Kite::RHI::RHIDevice::Get().WaitIdle();
     }
 
-    AXLE_INFO("EditorLayer::OnDetach -> [10/14] Shutdown Renderers & Viewport");
+    KITE_INFO("EditorLayer::OnDetach -> [10/14] Shutdown Renderers & Viewport");
     if (m_CameraPiPRHIViewport) {
         m_CameraPiPRHIViewport->Shutdown();
         m_CameraPiPRHIViewport.reset();
@@ -537,14 +537,14 @@ void EditorLayer::OnDetach() {
         m_RHIViewport->Shutdown();
         m_RHIViewport.reset();
     }
-    Axle::RenderService::Get().Shutdown();
+    Kite::RenderService::Get().Shutdown();
     m_Framebuffer.reset();
     if (m_PluginSession) { m_PluginSession->Shutdown(); m_PluginSession.reset(); }
 
-    AXLE_INFO("EditorLayer::OnDetach -> [11/14] Shutdown PhysicsScene");
+    KITE_INFO("EditorLayer::OnDetach -> [11/14] Shutdown PhysicsScene");
     m_PhysicsScene.reset();
 
-    AXLE_INFO("EditorLayer::OnDetach -> [12/14] Reset camera and primitive meshes");
+    KITE_INFO("EditorLayer::OnDetach -> [12/14] Reset camera and primitive meshes");
     m_CameraController.reset();
     m_CubeMesh.reset();
     m_SphereMesh.reset();
@@ -552,14 +552,14 @@ void EditorLayer::OnDetach() {
     m_ConeMesh.reset();
     m_PlaneMesh.reset();
 
-    AXLE_INFO("EditorLayer::OnDetach -> [13/14] Complete!");
+    KITE_INFO("EditorLayer::OnDetach -> [13/14] Complete!");
 }
 
-void EditorLayer::OnWindowResize(Axle::u32 width, Axle::u32 height) {
+void EditorLayer::OnWindowResize(Kite::u32 width, Kite::u32 height) {
     if (m_CameraController) {
         m_CameraController->OnResize(width, height);
     }
-    Axle::RenderService::Get().SetViewportSize(width, height);
+    Kite::RenderService::Get().SetViewportSize(width, height);
 }
 
 void EditorLayer::OnFileDrop(const std::vector<std::string>& filepaths) {
@@ -571,7 +571,7 @@ void EditorLayer::OnFileDrop(const std::vector<std::string>& filepaths) {
     if (m_ContentBrowserPanel.IsWindowHovered()) {
         destFolder = m_ContentBrowserPanel.GetCurrentPath();
     } else {
-        destFolder = Axle::FileSystem::ResolveAssetPath("models");
+        destFolder = Kite::FileSystem::ResolveAssetPath("models");
     }
 
     std::error_code ec;
@@ -583,23 +583,23 @@ void EditorLayer::OnFileDrop(const std::vector<std::string>& filepaths) {
         std::filesystem::path srcPath(filepathStr);
         if (!std::filesystem::exists(srcPath, ec)) continue;
 
-        std::string ext = Axle::PathToUtf8(srcPath.extension());
+        std::string ext = Kite::PathToUtf8(srcPath.extension());
         std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
-        std::string stem = Axle::PathToUtf8(srcPath.stem());
+        std::string stem = Kite::PathToUtf8(srcPath.stem());
 
-        if (ext == ".axlescene" || ext == ".scene") {
+        if (ext == ".kitescene" || ext == ".scene") {
             OpenScene(srcPath);
         } else if (ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
             // Queue 3D asset for conversion confirmation modal
             m_PendingImportQueue.push_back(srcPath);
-        } else if (ext == ".axlemesh" || ext == ".axle") {
-            std::filesystem::path destAxlePath = destFolder / srcPath.filename();
-            if (srcPath != destAxlePath) {
-                std::filesystem::copy_file(srcPath, destAxlePath, std::filesystem::copy_options::overwrite_existing, ec);
+        } else if (ext == ".kitemesh" || ext == ".kite") {
+            std::filesystem::path destKitePath = destFolder / srcPath.filename();
+            if (srcPath != destKitePath) {
+                std::filesystem::copy_file(srcPath, destKitePath, std::filesystem::copy_options::overwrite_existing, ec);
             }
-            auto loaded = Axle::AssetSerializer::LoadMesh(destAxlePath);
-            AXLE_INFO("Asset Pipeline: Ingested .axle asset '{0}' (Cache: {1})",
-                Axle::PathToUtf8(destAxlePath.filename()), loaded.LoadedFromCache ? "HIT" : "MISS");
+            auto loaded = Kite::AssetSerializer::LoadMesh(destKitePath);
+            KITE_INFO("Asset Pipeline: Ingested .kite asset '{0}' (Cache: {1})",
+                Kite::PathToUtf8(destKitePath.filename()), loaded.LoadedFromCache ? "HIT" : "MISS");
 
             if (m_ViewportHovered && loaded.Success) {
                 glm::mat4 invVP = glm::inverse(m_CameraController->GetCamera().GetViewProjectionMatrix());
@@ -615,7 +615,7 @@ void EditorLayer::OnFileDrop(const std::vector<std::string>& filepaths) {
                 glm::vec3 rayDir = glm::normalize(glm::vec3(farW - nearW));
 
                 glm::vec3 spawnPos(0.0f, 0.0f, 0.0f);
-                Axle::RayCastHit hit;
+                Kite::RayCastHit hit;
                 if (m_PhysicsScene && m_PhysicsScene->CastRay(rayOrigin, rayDir, 500.0f, hit)) {
                     spawnPos = hit.Position;
                 } else {
@@ -633,10 +633,10 @@ void EditorLayer::OnFileDrop(const std::vector<std::string>& filepaths) {
                 }
 
                 auto entity = m_Scene->CreateEntity(stem);
-                entity.AddComponent<Axle::TransformComponent>(spawnPos, glm::vec3(1.0f));
-                auto vao = Axle::CreateVertexArrayFromMeshSource(loaded.SourceData);
-                entity.AddComponent<Axle::MeshInstance3D>(
-                    vao, Axle::PathToUtf8(destAxlePath),
+                entity.AddComponent<Kite::TransformComponent>(spawnPos, glm::vec3(1.0f));
+                auto vao = Kite::CreateVertexArrayFromMeshSource(loaded.SourceData);
+                entity.AddComponent<Kite::MeshInstance3D>(
+                    vao, Kite::PathToUtf8(destKitePath),
                     loaded.SourceData.PatternMode, loaded.SourceData.TileScale,
                     loaded.SourceData.ColorPrimary, loaded.SourceData.ColorSecondary
                 );
@@ -648,7 +648,7 @@ void EditorLayer::OnFileDrop(const std::vector<std::string>& filepaths) {
             if (m_ContentBrowserPanel.IsWindowHovered()) {
                 texDestFolder = m_ContentBrowserPanel.GetCurrentPath();
             } else {
-                texDestFolder = Axle::FileSystem::ResolveAssetPath("textures");
+                texDestFolder = Kite::FileSystem::ResolveAssetPath("textures");
             }
             if (!std::filesystem::exists(texDestFolder, ec)) {
                 std::filesystem::create_directories(texDestFolder, ec);
@@ -657,14 +657,14 @@ void EditorLayer::OnFileDrop(const std::vector<std::string>& filepaths) {
             if (srcPath != destImgPath) {
                 std::filesystem::copy_file(srcPath, destImgPath, std::filesystem::copy_options::overwrite_existing, ec);
             }
-            AXLE_INFO("Asset Pipeline: Ingested texture '{0}' into '{1}' (Zero-companion raw media)",
-                Axle::PathToUtf8(destImgPath.filename()), Axle::PathToUtf8(texDestFolder));
+            KITE_INFO("Asset Pipeline: Ingested texture '{0}' into '{1}' (Zero-companion raw media)",
+                Kite::PathToUtf8(destImgPath.filename()), Kite::PathToUtf8(texDestFolder));
         } else if (ext == ".wav" || ext == ".mp3" || ext == ".ogg" || ext == ".flac") {
             std::filesystem::path audioDestFolder;
             if (m_ContentBrowserPanel.IsWindowHovered()) {
                 audioDestFolder = m_ContentBrowserPanel.GetCurrentPath();
             } else {
-                audioDestFolder = Axle::FileSystem::ResolveAssetPath("audio");
+                audioDestFolder = Kite::FileSystem::ResolveAssetPath("audio");
             }
             if (!std::filesystem::exists(audioDestFolder, ec)) {
                 std::filesystem::create_directories(audioDestFolder, ec);
@@ -673,14 +673,14 @@ void EditorLayer::OnFileDrop(const std::vector<std::string>& filepaths) {
             if (srcPath != destAudioPath) {
                 std::filesystem::copy_file(srcPath, destAudioPath, std::filesystem::copy_options::overwrite_existing, ec);
             }
-            AXLE_INFO("Asset Pipeline: Ingested audio '{0}' into '{1}' (Zero-companion raw media)",
-                Axle::PathToUtf8(destAudioPath.filename()), Axle::PathToUtf8(audioDestFolder));
+            KITE_INFO("Asset Pipeline: Ingested audio '{0}' into '{1}' (Zero-companion raw media)",
+                Kite::PathToUtf8(destAudioPath.filename()), Kite::PathToUtf8(audioDestFolder));
         } else if (ext == ".mp4" || ext == ".mkv" || ext == ".avi" || ext == ".webm") {
             std::filesystem::path videoDestFolder;
             if (m_ContentBrowserPanel.IsWindowHovered()) {
                 videoDestFolder = m_ContentBrowserPanel.GetCurrentPath();
             } else {
-                videoDestFolder = Axle::FileSystem::ResolveAssetPath("video");
+                videoDestFolder = Kite::FileSystem::ResolveAssetPath("video");
             }
             if (!std::filesystem::exists(videoDestFolder, ec)) {
                 std::filesystem::create_directories(videoDestFolder, ec);
@@ -689,15 +689,15 @@ void EditorLayer::OnFileDrop(const std::vector<std::string>& filepaths) {
             if (srcPath != destVideoPath) {
                 std::filesystem::copy_file(srcPath, destVideoPath, std::filesystem::copy_options::overwrite_existing, ec);
             }
-            AXLE_INFO("Asset Pipeline: Ingested video '{0}' into '{1}' (Zero-companion raw media)",
-                Axle::PathToUtf8(destVideoPath.filename()), Axle::PathToUtf8(videoDestFolder));
+            KITE_INFO("Asset Pipeline: Ingested video '{0}' into '{1}' (Zero-companion raw media)",
+                Kite::PathToUtf8(destVideoPath.filename()), Kite::PathToUtf8(videoDestFolder));
         } else {
             // General asset file copy (textures, shaders, scenes, documents)
             std::filesystem::path destPath = destFolder / srcPath.filename();
             if (srcPath != destPath) {
                 std::filesystem::copy_file(srcPath, destPath, std::filesystem::copy_options::overwrite_existing, ec);
-                AXLE_INFO("Asset Pipeline: Ingested file '{0}' into '{1}'",
-                    Axle::PathToUtf8(srcPath.filename()), Axle::PathToUtf8(destFolder));
+                KITE_INFO("Asset Pipeline: Ingested file '{0}' into '{1}'",
+                    Kite::PathToUtf8(srcPath.filename()), Kite::PathToUtf8(destFolder));
             }
         }
     }
@@ -747,46 +747,46 @@ void EditorLayer::OnScenePlay() {
         m_ShowPluginsPanel = true; return;
     }
     // Stage the entire world before publishing Play or replacing edit physics.
-    std::unique_ptr<Axle::PhysicsScene> candidatePhysics;
-    std::shared_ptr<Axle::Scene> candidate;
+    std::unique_ptr<Kite::PhysicsScene> candidatePhysics;
+    std::shared_ptr<Kite::Scene> candidate;
     try {
-        candidatePhysics = std::make_unique<Axle::PhysicsScene>();
-        if (auto proj = Axle::Project::GetActive()) {
+        candidatePhysics = std::make_unique<Kite::PhysicsScene>();
+        if (auto proj = Kite::Project::GetActive()) {
             const auto& cfg = proj->GetConfig();
-            Axle::LayerCollisionMatrix matrix;
+            Kite::LayerCollisionMatrix matrix;
             matrix.Rows = cfg.LayerCollisionMatrix;
             candidatePhysics->SetLayerCollisionMatrix(matrix);
             if (!cfg.InputActions.empty() || !cfg.InputAxes.empty()) {
-                auto& actionMap = Axle::Input::GetActionMap();
+                auto& actionMap = Kite::Input::GetActionMap();
                 actionMap.Clear();
                 for (const auto& a : cfg.InputActions) {
-                    Axle::InputActionDefinition def;
+                    Kite::InputActionDefinition def;
                     def.Name = a.Name;
                     for (const auto& b : a.Bindings) {
-                        def.Bindings.push_back(Axle::InputActionBinding{ static_cast<Axle::InputBindingDevice>(b.Device), b.Code });
+                        def.Bindings.push_back(Kite::InputActionBinding{ static_cast<Kite::InputBindingDevice>(b.Device), b.Code });
                     }
                     actionMap.RegisterAction(std::move(def));
                 }
                 for (const auto& ax : cfg.InputAxes) {
-                    Axle::InputAxisDefinition def;
+                    Kite::InputAxisDefinition def;
                     def.Name = ax.Name;
                     def.Deadzone = ax.Deadzone;
                     for (const auto& b : ax.Bindings) {
-                        def.Bindings.push_back(Axle::InputAxisBinding{
-                            static_cast<Axle::InputBindingDevice>(b.Device),
+                        def.Bindings.push_back(Kite::InputAxisBinding{
+                            static_cast<Kite::InputBindingDevice>(b.Device),
                             b.PositiveCode, b.NegativeCode, { b.ScaleX, b.ScaleY }, b.Scale
                         });
                     }
                     actionMap.RegisterAxis(std::move(def));
                 }
             } else {
-                Axle::Input::GetActionMap().LoadDefaultBindings();
+                Kite::Input::GetActionMap().LoadDefaultBindings();
             }
         }
-        candidate = Axle::Scene::Copy(m_EditorScene);
+        candidate = Kite::Scene::Copy(m_EditorScene);
         if (!candidate) { m_PluginsPanel.SetExternalError("Could not clone scene plugin data for Play"); m_ShowPluginsPanel = true; return; }
-        Axle::ScriptHotReloadManager::Get().SyncInputContext(static_cast<GLFWwindow*>(Axle::Application::Get().GetWindow().GetNativeWindow()));
-        candidate->SetRuntimeControl(Axle::SceneRuntimeControl{
+        Kite::ScriptHotReloadManager::Get().SyncInputContext(static_cast<GLFWwindow*>(Kite::Application::Get().GetWindow().GetNativeWindow()));
+        candidate->SetRuntimeControl(Kite::SceneRuntimeControl{
             [this](bool paused) {
                 if (paused) {
                     OnScenePause();
@@ -814,7 +814,7 @@ void EditorLayer::OnScenePlay() {
 
     // Update panel contexts to point to the active runtime scene
     m_SceneHierarchyPanel.SetContext(m_Scene.get(), m_PhysicsScene.get());
-    if (auto proj = Axle::Project::GetActive()) {
+    if (auto proj = Kite::Project::GetActive()) {
         m_SceneHierarchyPanel.SetLayerNames(proj->GetConfig().LayerNames);
     }
     m_UIPalettePanel.SetContext(m_Scene.get());
@@ -825,23 +825,23 @@ void EditorLayer::OnScenePlay() {
     m_SimulationDriver.SetSpeed(m_SimulationSpeed);
     m_SimulationDriver.Resume();
     m_UseEditorCameraInPlay = false;
-    AXLE_INFO("Simulation started (Play Mode). Ephemeral Runtime Scene cloned from pristine Editor Scene.");
+    KITE_INFO("Simulation started (Play Mode). Ephemeral Runtime Scene cloned from pristine Editor Scene.");
 }
 
 void EditorLayer::CompileAndHotReloadAssets(bool forceRebakeAll) {
     if (WorkFrozen()) return;
-    auto assetDir = Axle::FileSystem::GetAssetDirectory();
-    auto result = Axle::AssetSerializer::CompileAssetDirectory(assetDir, forceRebakeAll);
+    auto assetDir = Kite::FileSystem::GetAssetDirectory();
+    auto result = Kite::AssetSerializer::CompileAssetDirectory(assetDir, forceRebakeAll);
 
     // Hot-reload all active entities in the Scene with MeshInstance3D
     size_t entitiesUpdated = 0;
-    auto view = m_Scene->GetRegistry().view<Axle::MeshInstance3D>();
+    auto view = m_Scene->GetRegistry().view<Kite::MeshInstance3D>();
     for (auto entity : view) {
-        auto& mc = view.get<Axle::MeshInstance3D>(entity);
+        auto& mc = view.get<Kite::MeshInstance3D>(entity);
         if (!mc.AssetPath.empty() && std::filesystem::exists(mc.AssetPath)) {
-            auto loaded = Axle::AssetSerializer::LoadMesh(mc.AssetPath);
+            auto loaded = Kite::AssetSerializer::LoadMesh(mc.AssetPath);
             if (loaded.Success) {
-                mc.VAO = Axle::CreateVertexArrayFromMeshSource(loaded.SourceData);
+                mc.VAO = Kite::CreateVertexArrayFromMeshSource(loaded.SourceData);
                 mc.PatternMode = loaded.SourceData.PatternMode;
                 mc.TileScale = loaded.SourceData.TileScale;
                 mc.Color1 = loaded.SourceData.ColorPrimary;
@@ -863,84 +863,84 @@ void EditorLayer::CompileAndHotReloadAssets(bool forceRebakeAll) {
                                    std::to_string(entitiesUpdated) + " scene meshes reloaded)";
     m_ContentBrowserPanel.SetStatusNotification(m_CompileNotificationMessage);
 
-    AXLE_INFO("Asset Compiler: Finished! Recompiled {0} assets ({1} up-to-date). Hot-reloaded {2} active scene entities.",
+    KITE_INFO("Asset Compiler: Finished! Recompiled {0} assets ({1} up-to-date). Hot-reloaded {2} active scene entities.",
         result.RecompiledCount, result.UpToDateCount, entitiesUpdated);
 }
 
 void EditorLayer::SyncProjectScriptEnvironment() {
     m_CompileOwner.Invalidate();
-    Axle::ScriptCompiler::Get().Cancel();
-    Axle::ScriptCompiler::Get().WaitForCompletion();
+    Kite::ScriptCompiler::Get().Cancel();
+    Kite::ScriptCompiler::Get().WaitForCompletion();
     m_CompileOwner.Reset();
 
-    if (auto activeProject = Axle::Project::GetActive()) {
-        const auto scriptsDir = Axle::Project::GetScriptDirectory();
-        const auto intermediateDir = Axle::Project::GetScriptIntermediateDirectory();
+    if (auto activeProject = Kite::Project::GetActive()) {
+        const auto scriptsDir = Kite::Project::GetScriptDirectory();
+        const auto intermediateDir = Kite::Project::GetScriptIntermediateDirectory();
         m_ContentBrowserPanel.SetScriptsDirectory(scriptsDir);
 
         const std::filesystem::path targetDll =
-            intermediateDir / "bin" / AXLE_RUNTIME_CONFIGURATION / "AxleScripts.dll";
-        Axle::ScriptHotReloadManager::Get().SwitchProjectModule(targetDll);
+            intermediateDir / "bin" / KITE_RUNTIME_CONFIGURATION / "KiteScripts.dll";
+        Kite::ScriptHotReloadManager::Get().SwitchProjectModule(targetDll);
     } else {
         m_ContentBrowserPanel.SetScriptsDirectory({});
-        Axle::ScriptHotReloadManager::Get().SwitchProjectModule({});
+        Kite::ScriptHotReloadManager::Get().SwitchProjectModule({});
     }
 
-    if (auto* nativeWindow = Axle::Application::Get().GetWindow().GetNativeWindow()) {
-        Axle::ScriptHotReloadManager::Get().SyncInputContext(static_cast<GLFWwindow*>(nativeWindow));
+    if (auto* nativeWindow = Kite::Application::Get().GetWindow().GetNativeWindow()) {
+        Kite::ScriptHotReloadManager::Get().SyncInputContext(static_cast<GLFWwindow*>(nativeWindow));
     }
 }
 
 void EditorLayer::TriggerScriptCompilationAndReload() {
     if (WorkFrozen()) return;
-    auto& compiler = Axle::ScriptCompiler::Get();
+    auto& compiler = Kite::ScriptCompiler::Get();
     if (compiler.IsCompiling()) {
         return;
     }
 
-    const auto runtimeReq = Axle::GetRuntimeBuildRequest();
-    const auto scriptsDir = Axle::Project::GetScriptDirectory();
+    const auto runtimeReq = Kite::GetRuntimeBuildRequest();
+    const auto scriptsDir = Kite::Project::GetScriptDirectory();
     std::error_code ec;
     std::filesystem::create_directories(scriptsDir, ec);
 
-    std::filesystem::path intermediateDir = Axle::Project::GetScriptIntermediateDirectory();
+    std::filesystem::path intermediateDir = Kite::Project::GetScriptIntermediateDirectory();
     if (intermediateDir.empty()) {
         intermediateDir = scriptsDir.parent_path() / "Intermediate" / "Scripts";
     }
 
-    Axle::CompileRequest request = compiler.CreateRequest(m_CompileOwner.GetToken());
+    Kite::CompileRequest request = compiler.CreateRequest(m_CompileOwner.GetToken());
     request.ProjectScriptsDirectory = scriptsDir;
     request.IntermediateBuildDirectory = intermediateDir;
     request.EngineSourceDirectory = runtimeReq.EngineSourceDirectory;
-    request.EngineBuildDirectory = Axle::PathFromUtf8(AXLE_RUNTIME_BUILD_DIRECTORY);
+    request.EngineBuildDirectory = Kite::PathFromUtf8(KITE_RUNTIME_BUILD_DIRECTORY);
     request.CMakeExecutable = runtimeReq.CMake;
     request.Generator = runtimeReq.Generator;
     request.GeneratorToolset = runtimeReq.GeneratorToolset;
     request.GeneratorInstance = runtimeReq.GeneratorInstance;
     request.WindowsSDK = runtimeReq.WindowsSDK;
-    request.BuildConfig = AXLE_RUNTIME_CONFIGURATION;
-    request.Target = "AxleScripts";
+    request.BuildConfig = KITE_RUNTIME_CONFIGURATION;
+    request.Target = "KiteScripts";
 
     m_ScriptCompileStatusText = "Compiling...";
     m_ScriptCompileStatusColor = ImVec4(0.95f, 0.75f, 0.15f, 1.0f);
-    AXLE_INFO("Editor: Starting background script compilation from '{0}' into '{1}' ({2})...",
-        Axle::PathToUtf8(scriptsDir), Axle::PathToUtf8(intermediateDir), request.BuildConfig);
+    KITE_INFO("Editor: Starting background script compilation from '{0}' into '{1}' ({2})...",
+        Kite::PathToUtf8(scriptsDir), Kite::PathToUtf8(intermediateDir), request.BuildConfig);
 
-    compiler.CompileAsync(request, [this](const Axle::CompilationResult& result) {
+    compiler.CompileAsync(request, [this](const Kite::CompilationResult& result) {
         if (WorkFrozen()) return;
         if (result.Success) {
-            Axle::HotReloadResult reloadResult;
+            Kite::HotReloadResult reloadResult;
             if (!result.OutputDllPath.empty() &&
-                Axle::ScriptHotReloadManager::Get().GetSourceDllPath() != result.OutputDllPath) {
-                if (Axle::ScriptHotReloadManager::Get().SwitchProjectModule(result.OutputDllPath)) {
+                Kite::ScriptHotReloadManager::Get().GetSourceDllPath() != result.OutputDllPath) {
+                if (Kite::ScriptHotReloadManager::Get().SwitchProjectModule(result.OutputDllPath)) {
                     reloadResult.Success = true;
-                    reloadResult.ScriptCount = Axle::ScriptHotReloadManager::Get().GetLoadedScriptCount();
+                    reloadResult.ScriptCount = Kite::ScriptHotReloadManager::Get().GetLoadedScriptCount();
                 } else {
                     reloadResult.Success = false;
                     reloadResult.Message = "Failed to switch project script module after compile";
                 }
             } else {
-                reloadResult = Axle::ScriptHotReloadManager::Get().Reload(m_Scene, m_SceneState == SceneState::Play);
+                reloadResult = Kite::ScriptHotReloadManager::Get().Reload(m_Scene, m_SceneState == SceneState::Play);
             }
             if (reloadResult.Success) {
                 char buf[64];
@@ -949,20 +949,20 @@ void EditorLayer::TriggerScriptCompilationAndReload() {
                 m_ScriptCompileStatusColor = ImVec4(0.20f, 0.75f, 0.35f, 1.0f);
                 m_CompileNotificationTimer = 4.0f;
                 m_CompileNotificationMessage = m_ScriptCompileStatusText;
-                AXLE_INFO("Editor: C++ Scripts recompiled and hot-reloaded successfully in {0:.2f}s ({1} script(s) active).",
+                KITE_INFO("Editor: C++ Scripts recompiled and hot-reloaded successfully in {0:.2f}s ({1} script(s) active).",
                     result.DurationSeconds, reloadResult.ScriptCount);
             } else {
                 if (reloadResult.RequiresSimulationStop && m_SceneState == SceneState::Play) OnScenePause();
                 m_ScriptCompileStatusText = "[!] Reload Failed";
                 m_ScriptCompileStatusColor = ImVec4(0.95f, 0.35f, 0.20f, 1.0f);
-                AXLE_ERROR("Editor: Script reload failed: {0}", reloadResult.Message);
+                KITE_ERROR("Editor: Script reload failed: {0}", reloadResult.Message);
             }
         } else {
             char buf[64];
             snprintf(buf, sizeof(buf), "[X] Failed (%d errors)", result.ErrorCount);
             m_ScriptCompileStatusText = buf;
             m_ScriptCompileStatusColor = ImVec4(0.95f, 0.20f, 0.20f, 1.0f);
-            AXLE_ERROR("Editor: Script compilation failed with {0} errors, {1} warnings.",
+            KITE_ERROR("Editor: Script compilation failed with {0} errors, {1} warnings.",
                 result.ErrorCount, result.WarningCount);
         }
         m_ScriptCompileStatusTimer = 5.0f;
@@ -970,37 +970,37 @@ void EditorLayer::TriggerScriptCompilationAndReload() {
 }
 
 void EditorLayer::OpenInVisualStudio() {
-    std::filesystem::path slnPath = std::filesystem::current_path() / "build" / "AxleEngine.sln";
+    std::filesystem::path slnPath = std::filesystem::current_path() / "build" / "KiteEngine.sln";
     if (!std::filesystem::exists(slnPath)) {
-        slnPath = std::filesystem::current_path() / "AxleEngine.sln";
+        slnPath = std::filesystem::current_path() / "KiteEngine.sln";
     }
 #ifdef _WIN32
     if (std::filesystem::exists(slnPath)) {
-        ShellExecuteA(NULL, "open", Axle::PathToUtf8(slnPath).c_str(), NULL, NULL, SW_SHOWNORMAL);
-        AXLE_INFO("Editor: Opened Visual Studio solution '{0}'", Axle::PathToUtf8(slnPath));
+        ShellExecuteA(NULL, "open", Kite::PathToUtf8(slnPath).c_str(), NULL, NULL, SW_SHOWNORMAL);
+        KITE_INFO("Editor: Opened Visual Studio solution '{0}'", Kite::PathToUtf8(slnPath));
     } else {
         ShellExecuteA(NULL, "open", std::filesystem::current_path().string().c_str(), NULL, NULL, SW_SHOWNORMAL);
-        AXLE_INFO("Editor: Opened project folder '{0}'", std::filesystem::current_path().string());
+        KITE_INFO("Editor: Opened project folder '{0}'", std::filesystem::current_path().string());
     }
 #endif
 }
 
 void EditorLayer::OpenScriptsDirectory() {
-    std::filesystem::path scriptsDir = Axle::Project::GetScriptDirectory();
+    std::filesystem::path scriptsDir = Kite::Project::GetScriptDirectory();
     if (!std::filesystem::exists(scriptsDir)) {
         std::filesystem::create_directories(scriptsDir);
     }
 #ifdef _WIN32
-    ShellExecuteA(NULL, "open", Axle::PathToUtf8(scriptsDir).c_str(), NULL, NULL, SW_SHOWNORMAL);
-    AXLE_INFO("Editor: Opened scripts directory '{0}'", Axle::PathToUtf8(scriptsDir));
+    ShellExecuteA(NULL, "open", Kite::PathToUtf8(scriptsDir).c_str(), NULL, NULL, SW_SHOWNORMAL);
+    KITE_INFO("Editor: Opened scripts directory '{0}'", Kite::PathToUtf8(scriptsDir));
 #endif
 }
 
 void EditorLayer::NewScene() {
     if (!CheckDocuments("new-scene", "Save or discard edits before creating a scene.", [this] { NewScene(); })) return;
     m_CompileOwner.Invalidate();
-    Axle::ScriptCompiler::Get().Cancel();
-    Axle::ScriptCompiler::Get().WaitForCompletion();
+    Kite::ScriptCompiler::Get().Cancel();
+    Kite::ScriptCompiler::Get().WaitForCompletion();
     m_CompileOwner.Reset();
     StopPilotingCamera();
     if (m_SceneState != SceneState::Edit) {
@@ -1011,11 +1011,11 @@ void EditorLayer::NewScene() {
     m_SimulationDriver.Reset();
 
     m_Scene->Clear();
-    m_PhysicsScene = std::make_unique<Axle::PhysicsScene>();
+    m_PhysicsScene = std::make_unique<Kite::PhysicsScene>();
     m_CurrentScenePath.clear();
 
     m_SceneHierarchyPanel.SetContext(m_Scene.get(), m_PhysicsScene.get());
-    if (auto proj = Axle::Project::GetActive()) {
+    if (auto proj = Kite::Project::GetActive()) {
         m_SceneHierarchyPanel.SetLayerNames(proj->GetConfig().LayerNames);
     }
     m_UIPalettePanel.SetContext(m_Scene.get());
@@ -1028,7 +1028,7 @@ void EditorLayer::NewScene() {
     m_SceneHistory.MarkSaved();
     m_CompileNotificationTimer = 3.5f;
     UpdateWindowTitle();
-    AXLE_INFO("Editor: Created new empty scene");
+    KITE_INFO("Editor: Created new empty scene");
 }
 
 
@@ -1037,21 +1037,21 @@ void EditorLayer::OpenScene(const std::filesystem::path& filepath) {
     if (!CheckDocuments("open-scene", "Save or discard edits before opening a scene.", [this, filepath] { OpenScene(filepath); })) return;
     std::filesystem::path targetPath = filepath;
     if (targetPath.empty()) {
-        auto scenesDir = Axle::FileSystem::ResolveAssetPath("scenes");
+        auto scenesDir = Kite::FileSystem::ResolveAssetPath("scenes");
         if (!std::filesystem::exists(scenesDir)) {
             std::filesystem::create_directories(scenesDir);
         }
-        std::string defaultPathStr = Axle::PathToUtf8(scenesDir);
+        std::string defaultPathStr = Kite::PathToUtf8(scenesDir);
 
-        std::string selected = Axle::FileDialogs::OpenFile("Axle Scene (*.axlescene)\0*.axlescene\0All Files (*.*)\0*.*\0", defaultPathStr.c_str());
+        std::string selected = Kite::FileDialogs::OpenFile("Kite Scene (*.kitescene)\0*.kitescene\0All Files (*.*)\0*.*\0", defaultPathStr.c_str());
         if (selected.empty()) {
             return;
         }
-        targetPath = Axle::PathFromUtf8(selected);
+        targetPath = Kite::PathFromUtf8(selected);
     }
 
     if (!std::filesystem::exists(targetPath)) {
-        AXLE_WARN("Editor: Scene file does not exist: '{0}'", Axle::PathToUtf8(targetPath));
+        KITE_WARN("Editor: Scene file does not exist: '{0}'", Kite::PathToUtf8(targetPath));
         return;
     }
 
@@ -1061,22 +1061,22 @@ void EditorLayer::OpenScene(const std::filesystem::path& filepath) {
     }
 
     m_CompileOwner.Invalidate();
-    Axle::ScriptCompiler::Get().Cancel();
-    Axle::ScriptCompiler::Get().WaitForCompletion();
+    Kite::ScriptCompiler::Get().Cancel();
+    Kite::ScriptCompiler::Get().WaitForCompletion();
     m_CompileOwner.Reset();
     m_InitialDynamicStates.clear();
     m_SimulationDriver.Reset();
 
     // 3. Create a fresh PhysicsScene; rendering remains owned by the view service
     m_Scene->Clear();
-    m_PhysicsScene = std::make_unique<Axle::PhysicsScene>();
-    if (auto proj = Axle::Project::GetActive()) {
-        Axle::LayerCollisionMatrix matrix;
+    m_PhysicsScene = std::make_unique<Kite::PhysicsScene>();
+    if (auto proj = Kite::Project::GetActive()) {
+        Kite::LayerCollisionMatrix matrix;
         matrix.Rows = proj->GetConfig().LayerCollisionMatrix;
         m_PhysicsScene->SetLayerCollisionMatrix(matrix);
     }
 
-    Axle::SceneSerializer serializer(m_Scene.get(), m_PhysicsScene.get());
+    Kite::SceneSerializer serializer(m_Scene.get(), m_PhysicsScene.get());
     serializer.SetContext(m_SerializerContext);
 
     if (serializer.Deserialize(targetPath)) {
@@ -1086,10 +1086,10 @@ void EditorLayer::OpenScene(const std::filesystem::path& filepath) {
         m_SceneHistory.MarkSaved();
 
         // Cache initial dynamic states for ResetSimulation()
-        auto rbView = m_Scene->GetRegistry().view<Axle::RigidBody3D, Axle::TransformComponent>();
+        auto rbView = m_Scene->GetRegistry().view<Kite::RigidBody3D, Kite::TransformComponent>();
         for (auto entityID : rbView) {
-            const auto& rb = rbView.get<Axle::RigidBody3D>(entityID);
-            const auto& tc = rbView.get<Axle::TransformComponent>(entityID);
+            const auto& rb = rbView.get<Kite::RigidBody3D>(entityID);
+            const auto& tc = rbView.get<Kite::TransformComponent>(entityID);
             if (rb.IsDynamic && !rb.RuntimeBodyID.IsInvalid()) {
                 m_InitialDynamicStates[rb.RuntimeBodyID.GetIndexAndSequenceNumber()] = { tc.Translation, tc.Rotation };
             }
@@ -1097,7 +1097,7 @@ void EditorLayer::OpenScene(const std::filesystem::path& filepath) {
 
 
         m_SceneHierarchyPanel.SetContext(m_Scene.get(), m_PhysicsScene.get());
-    if (auto proj = Axle::Project::GetActive()) {
+    if (auto proj = Kite::Project::GetActive()) {
         m_SceneHierarchyPanel.SetLayerNames(proj->GetConfig().LayerNames);
     }
         m_UIPalettePanel.SetContext(m_Scene.get());
@@ -1105,10 +1105,10 @@ void EditorLayer::OpenScene(const std::filesystem::path& filepath) {
         m_PrefabStudioPanel.SetSceneContext(m_Scene.get(), m_PhysicsScene.get(), &m_SerializerContext);
         PropagateSceneContextToWorkspaceTabs();
 
-        m_CompileNotificationMessage = "Loaded scene: " + Axle::PathToUtf8(targetPath.filename());
+        m_CompileNotificationMessage = "Loaded scene: " + Kite::PathToUtf8(targetPath.filename());
         m_CompileNotificationTimer = 3.5f;
         UpdateWindowTitle();
-        AXLE_INFO("Editor: Successfully loaded scene from '{0}'", Axle::PathToUtf8(targetPath));
+        KITE_INFO("Editor: Successfully loaded scene from '{0}'", Kite::PathToUtf8(targetPath));
     }
 }
 
@@ -1122,40 +1122,40 @@ bool EditorLayer::SaveScene(const std::filesystem::path& filepath) {
     auto targetPath = filepath.empty() ? m_CurrentScenePath : filepath;
 
     std::string conflict;
-    if (!Axle::DocumentGuard::ValidateSaveTargets(CollectDocuments(), conflict)) {
+    if (!Kite::DocumentGuard::ValidateSaveTargets(CollectDocuments(), conflict)) {
         m_PluginsPanel.SetExternalError(conflict); return false;
     }
 
     // Always serialize pristine EditorScene even if simulation is active (Phase 18.2)
-    Axle::SceneSerializer serializer(m_EditorScene ? m_EditorScene.get() : m_Scene.get(), EditorPhysics());
+    Kite::SceneSerializer serializer(m_EditorScene ? m_EditorScene.get() : m_Scene.get(), EditorPhysics());
     serializer.SetContext(m_SerializerContext);
 
     if (serializer.Serialize(targetPath)) {
         m_CurrentScenePath = targetPath;
         m_SceneSavedData = SerializeEditorScene();
         m_SceneHistory.MarkSaved();
-        m_CompileNotificationMessage = "Saved scene: " + Axle::PathToUtf8(targetPath.filename());
+        m_CompileNotificationMessage = "Saved scene: " + Kite::PathToUtf8(targetPath.filename());
         m_CompileNotificationTimer = 3.5f;
         UpdateWindowTitle();
-        AXLE_INFO("Editor: Successfully saved scene to '{0}'", Axle::PathToUtf8(targetPath));
+        KITE_INFO("Editor: Successfully saved scene to '{0}'", Kite::PathToUtf8(targetPath));
         return true;
     }
-    } catch (const std::exception& error) { AXLE_ERROR("Could not save scene: {0}", error.what()); }
+    } catch (const std::exception& error) { KITE_ERROR("Could not save scene: {0}", error.what()); }
     return false;
 }
 
 bool EditorLayer::SaveSceneAs() {
-    auto scenesDir = Axle::FileSystem::ResolveAssetPath("scenes");
+    auto scenesDir = Kite::FileSystem::ResolveAssetPath("scenes");
     if (!std::filesystem::exists(scenesDir)) {
         std::filesystem::create_directories(scenesDir);
     }
-    std::string defaultPathStr = Axle::PathToUtf8(scenesDir);
+    std::string defaultPathStr = Kite::PathToUtf8(scenesDir);
 
-    std::string filepath = Axle::FileDialogs::SaveFile("Axle Scene (*.axlescene)\0*.axlescene\0All Files (*.*)\0*.*\0", defaultPathStr.c_str(), "axlescene");
+    std::string filepath = Kite::FileDialogs::SaveFile("Kite Scene (*.kitescene)\0*.kitescene\0All Files (*.*)\0*.*\0", defaultPathStr.c_str(), "kitescene");
     if (!filepath.empty()) {
-        auto target = Axle::PathFromUtf8(filepath);
-        if (target.extension() != ".axlescene") {
-            target += ".axlescene";
+        auto target = Kite::PathFromUtf8(filepath);
+        if (target.extension() != ".kitescene") {
+            target += ".kitescene";
         }
         return SaveScene(target);
     }
@@ -1166,17 +1166,17 @@ void EditorLayer::NewProject() {
     if (m_SceneState != SceneState::Edit) { m_PluginsPanel.SetExternalError("Stop simulation before changing projects"); m_ShowPluginsPanel = true; return; }
     if (!CheckDocuments("new-project", "Save or discard edits before creating a project.", [this] { NewProject(); })) return;
     m_CompileOwner.Invalidate();
-    Axle::ScriptCompiler::Get().Cancel();
-    Axle::ScriptCompiler::Get().WaitForCompletion();
+    Kite::ScriptCompiler::Get().Cancel();
+    Kite::ScriptCompiler::Get().WaitForCompletion();
     m_CompileOwner.Reset();
 
     auto defaultDir = std::filesystem::current_path();
-    std::string filepath = Axle::FileDialogs::SaveFile("Axle Project (*.axleproj)\0*.axleproj\0All Files (*.*)\0*.*\0", Axle::PathToUtf8(defaultDir).c_str(), "axleproj");
+    std::string filepath = Kite::FileDialogs::SaveFile("Kite Project (*.kiteproj)\0*.kiteproj\0All Files (*.*)\0*.*\0", Kite::PathToUtf8(defaultDir).c_str(), "kiteproj");
     if (filepath.empty()) return;
 
-    auto target = Axle::PathFromUtf8(filepath);
-    if (target.extension() != ".axleproj") {
-        target += ".axleproj";
+    auto target = Kite::PathFromUtf8(filepath);
+    if (target.extension() != ".kiteproj") {
+        target += ".kiteproj";
     }
 
     auto projectDir = target.parent_path();
@@ -1186,22 +1186,22 @@ void EditorLayer::NewProject() {
     std::filesystem::create_directories(assetDir / "textures");
     std::filesystem::create_directories(assetDir / "shaders");
 
-    auto project = Axle::Project::New(projectDir);
-    project->GetConfig().Name = Axle::PathToUtf8(target.stem());
+    auto project = Kite::Project::New(projectDir);
+    project->GetConfig().Name = Kite::PathToUtf8(target.stem());
     project->GetConfig().AssetDirectory = "assets";
     project->GetConfig().ScriptDirectory = "Scripts";
     project->GetConfig().StartScene.clear();
     std::filesystem::create_directories(projectDir / project->GetConfig().ScriptDirectory);
 
     if (!m_Attaching) {
-        Axle::ProjectSerializer serializer(project);
+        Kite::ProjectSerializer serializer(project);
         if (serializer.Serialize(target)) LaunchProjectRestart(target, "dx12");
         return;
     }
-    const auto previousProject = Axle::Project::GetActive();
-    Axle::Project::SetActive(project);
-    if (!Axle::Project::SaveActive(target)) {
-        Axle::Project::SetActive(previousProject);
+    const auto previousProject = Kite::Project::GetActive();
+    Kite::Project::SetActive(project);
+    if (!Kite::Project::SaveActive(target)) {
+        Kite::Project::SetActive(previousProject);
         return;
     }
     m_CurrentProjectPath = target;
@@ -1210,14 +1210,14 @@ void EditorLayer::NewProject() {
     // Create new scene in project's scenes directory
     NewScene();
 
-    Axle::AssetManager::SetAssetDirectory(Axle::Project::GetAssetDirectory());
-    m_ContentBrowserPanel.SetRootPath(Axle::Project::GetAssetDirectory());
+    Kite::AssetManager::SetAssetDirectory(Kite::Project::GetAssetDirectory());
+    m_ContentBrowserPanel.SetRootPath(Kite::Project::GetAssetDirectory());
     m_PluginsPanel.SetActiveProject(project, m_CurrentProjectPath);
     ApplyProjectRenderSettingsToEditor();
     m_CompileNotificationMessage = "Created project: " + project->GetConfig().Name;
     m_CompileNotificationTimer = 4.0f;
     UpdateWindowTitle();
-    AXLE_INFO("Editor: Created and activated new project '{0}' at '{1}'", project->GetConfig().Name, Axle::PathToUtf8(target));
+    KITE_INFO("Editor: Created and activated new project '{0}' at '{1}'", project->GetConfig().Name, Kite::PathToUtf8(target));
 }
 
 void EditorLayer::OpenProject(const std::filesystem::path& filepath) {
@@ -1226,29 +1226,29 @@ void EditorLayer::OpenProject(const std::filesystem::path& filepath) {
     std::filesystem::path target = filepath;
     if (target.empty()) {
         auto currentDir = m_CurrentProjectPath.empty() ? std::filesystem::current_path() : m_CurrentProjectPath.parent_path();
-        std::string selected = Axle::FileDialogs::OpenFile("Axle Project (*.axleproj)\0*.axleproj\0All Files (*.*)\0*.*\0", Axle::PathToUtf8(currentDir).c_str());
+        std::string selected = Kite::FileDialogs::OpenFile("Kite Project (*.kiteproj)\0*.kiteproj\0All Files (*.*)\0*.*\0", Kite::PathToUtf8(currentDir).c_str());
         if (selected.empty()) return;
-        target = Axle::PathFromUtf8(selected);
+        target = Kite::PathFromUtf8(selected);
     }
 
     if (!std::filesystem::exists(target)) {
-        AXLE_WARN("Editor: Project file does not exist: '{0}'", Axle::PathToUtf8(target));
+        KITE_WARN("Editor: Project file does not exist: '{0}'", Kite::PathToUtf8(target));
         return;
     }
 
     if (!m_Attaching) {
-        auto project = std::make_shared<Axle::Project>(); Axle::ProjectSerializer serializer(project);
+        auto project = std::make_shared<Kite::Project>(); Kite::ProjectSerializer serializer(project);
         if (!serializer.Deserialize(target)) return;
         auto backend = project->GetConfig().RHIBackend;
         LaunchProjectRestart(target, backend == "Vulkan" ? "vulkan" : backend == "OpenGL" ? "opengl" : "dx12");
         return;
     }
 
-    auto project = Axle::Project::Load(target);
+    auto project = Kite::Project::Load(target);
     if (project) {
         m_CurrentProjectPath = target;
-        Axle::AssetManager::SetAssetDirectory(Axle::Project::GetAssetDirectory());
-        m_ContentBrowserPanel.SetRootPath(Axle::Project::GetAssetDirectory());
+        Kite::AssetManager::SetAssetDirectory(Kite::Project::GetAssetDirectory());
+        m_ContentBrowserPanel.SetRootPath(Kite::Project::GetAssetDirectory());
         SyncProjectScriptEnvironment();
         m_PluginsPanel.SetActiveProject(project, m_CurrentProjectPath);
         ApplyProjectRenderSettingsToEditor();
@@ -1256,7 +1256,7 @@ void EditorLayer::OpenProject(const std::filesystem::path& filepath) {
         // Load project's StartScene if specified
         const auto& startSceneRel = project->GetConfig().StartScene;
         if (!startSceneRel.empty()) {
-            auto startScenePath = Axle::Project::GetAssetDirectory() / startSceneRel;
+            auto startScenePath = Kite::Project::GetAssetDirectory() / startSceneRel;
             if (std::filesystem::exists(startScenePath)) {
                 OpenScene(startScenePath);
             } else {
@@ -1269,9 +1269,9 @@ void EditorLayer::OpenProject(const std::filesystem::path& filepath) {
         m_CompileNotificationMessage = "Loaded project: " + project->GetConfig().Name;
         m_CompileNotificationTimer = 4.0f;
         UpdateWindowTitle();
-        AXLE_INFO("Editor: Successfully opened project '{0}'", Axle::PathToUtf8(target));
+        KITE_INFO("Editor: Successfully opened project '{0}'", Kite::PathToUtf8(target));
     } else {
-        AXLE_ERROR("Editor: Failed to load project from '{0}'", Axle::PathToUtf8(target));
+        KITE_ERROR("Editor: Failed to load project from '{0}'", Kite::PathToUtf8(target));
     }
 }
 
@@ -1281,10 +1281,10 @@ void EditorLayer::SaveProject() {
         SaveProjectAs();
         return;
     }
-    if (Axle::Project::SaveActive(m_CurrentProjectPath)) {
+    if (Kite::Project::SaveActive(m_CurrentProjectPath)) {
         m_CompileNotificationMessage = "Saved project configuration";
         m_CompileNotificationTimer = 3.5f;
-        AXLE_INFO("Editor: Saved project to '{0}'", Axle::PathToUtf8(m_CurrentProjectPath));
+        KITE_INFO("Editor: Saved project to '{0}'", Kite::PathToUtf8(m_CurrentProjectPath));
     }
 }
 
@@ -1292,33 +1292,33 @@ void EditorLayer::SaveProjectAs() {
     if (m_SceneState != SceneState::Edit) { m_PluginsPanel.SetExternalError("Stop simulation before relocating the project"); m_ShowPluginsPanel = true; return; }
     if (!CheckDocuments("save-project-as", "Save or discard document edits before saving the project to a new location.", [this] { SaveProjectAs(); })) return;
     auto currentDir = m_CurrentProjectPath.empty() ? std::filesystem::current_path() : m_CurrentProjectPath.parent_path();
-    std::string filepath = Axle::FileDialogs::SaveFile("Axle Project (*.axleproj)\0*.axleproj\0All Files (*.*)\0*.*\0", Axle::PathToUtf8(currentDir).c_str(), "axleproj");
+    std::string filepath = Kite::FileDialogs::SaveFile("Kite Project (*.kiteproj)\0*.kiteproj\0All Files (*.*)\0*.*\0", Kite::PathToUtf8(currentDir).c_str(), "kiteproj");
     if (!filepath.empty()) {
-        auto target = Axle::PathFromUtf8(filepath);
-        if (target.extension() != ".axleproj") {
-            target += ".axleproj";
+        auto target = Kite::PathFromUtf8(filepath);
+        if (target.extension() != ".kiteproj") {
+            target += ".kiteproj";
         }
-        const auto project = Axle::Project::GetActive();
+        const auto project = Kite::Project::GetActive();
         if (!project) return;
         const auto previousName = project->GetConfig().Name;
-        const auto previousAssets = Axle::Project::GetAssetDirectory();
-        project->GetConfig().Name = Axle::PathToUtf8(target.stem());
-        if (!Axle::Project::SaveActive(target)) {
+        const auto previousAssets = Kite::Project::GetAssetDirectory();
+        project->GetConfig().Name = Kite::PathToUtf8(target.stem());
+        if (!Kite::Project::SaveActive(target)) {
             project->GetConfig().Name = previousName;
             return;
         }
         m_CurrentProjectPath = target;
         m_PluginsPanel.SetProjectPath(target);
-        RelocateCleanDocuments(previousAssets, Axle::Project::GetAssetDirectory());
+        RelocateCleanDocuments(previousAssets, Kite::Project::GetAssetDirectory());
         if (m_PluginSession) { m_PluginSession->SetProjectFile(target); RefreshPluginPanel(false); }
         if (!m_CurrentScenePath.empty()) {
             const auto relativeScene = m_CurrentScenePath.lexically_relative(previousAssets);
             if (!relativeScene.empty() && *relativeScene.begin() != "..") {
-                m_CurrentScenePath = Axle::Project::GetAssetDirectory() / relativeScene;
+                m_CurrentScenePath = Kite::Project::GetAssetDirectory() / relativeScene;
             }
         }
-        Axle::AssetManager::SetAssetDirectory(Axle::Project::GetAssetDirectory());
-        m_ContentBrowserPanel.SetRootPath(Axle::Project::GetAssetDirectory());
+        Kite::AssetManager::SetAssetDirectory(Kite::Project::GetAssetDirectory());
+        m_ContentBrowserPanel.SetRootPath(Kite::Project::GetAssetDirectory());
         SyncProjectScriptEnvironment();
         m_CompileNotificationMessage = "Saved project: " + project->GetConfig().Name;
         m_CompileNotificationTimer = 3.5f;
@@ -1328,14 +1328,14 @@ void EditorLayer::SaveProjectAs() {
 
 void EditorLayer::UpdateWindowTitle() {
     std::string projName = "No Project";
-    if (auto active = Axle::Project::GetActive()) {
+    if (auto active = Kite::Project::GetActive()) {
         projName = active->GetConfig().Name;
     }
-    std::string sceneName = m_CurrentScenePath.empty() ? "Untitled" : Axle::PathToUtf8(m_CurrentScenePath.filename());
+    std::string sceneName = m_CurrentScenePath.empty() ? "Untitled" : Kite::PathToUtf8(m_CurrentScenePath.filename());
     if (m_SceneHistory.IsDirty()) {
         sceneName += "*";
     }
-    Axle::Application::Get().GetWindow().SetTitle("Axle Engine - " + projName + " - [" + sceneName + "]");
+    Kite::Application::Get().GetWindow().SetTitle("Kite Engine - " + projName + " - [" + sceneName + "]");
 }
 
 bool EditorLayer::UndoSceneEdit() {
@@ -1345,15 +1345,15 @@ bool EditorLayer::UndoSceneEdit() {
         m_GizmoTransactionActive = false;
         m_PilotTransactionActive = false;
     }
-    Axle::UUID selectedUUID{ 0 };
-    if (const auto sel = m_SceneHierarchyPanel.GetSelectedEntity(); sel && sel.HasComponent<Axle::IDComponent>()) {
+    Kite::UUID selectedUUID{ 0 };
+    if (const auto sel = m_SceneHierarchyPanel.GetSelectedEntity(); sel && sel.HasComponent<Kite::IDComponent>()) {
         selectedUUID = sel.GetUUID();
     }
     if (!m_SceneHistory.Undo(*m_Scene, m_PhysicsScene.get(), &m_SerializerContext)) {
         return false;
     }
     m_SceneHierarchyPanel.SetSelectedEntity(
-        static_cast<Axle::u64>(selectedUUID) != 0 ? m_Scene->GetEntityByUUID(selectedUUID) : Axle::Entity{});
+        static_cast<Kite::u64>(selectedUUID) != 0 ? m_Scene->GetEntityByUUID(selectedUUID) : Kite::Entity{});
     UpdateWindowTitle();
     return true;
 }
@@ -1365,15 +1365,15 @@ bool EditorLayer::RedoSceneEdit() {
         m_GizmoTransactionActive = false;
         m_PilotTransactionActive = false;
     }
-    Axle::UUID selectedUUID{ 0 };
-    if (const auto sel = m_SceneHierarchyPanel.GetSelectedEntity(); sel && sel.HasComponent<Axle::IDComponent>()) {
+    Kite::UUID selectedUUID{ 0 };
+    if (const auto sel = m_SceneHierarchyPanel.GetSelectedEntity(); sel && sel.HasComponent<Kite::IDComponent>()) {
         selectedUUID = sel.GetUUID();
     }
     if (!m_SceneHistory.Redo(*m_Scene, m_PhysicsScene.get(), &m_SerializerContext)) {
         return false;
     }
     m_SceneHierarchyPanel.SetSelectedEntity(
-        static_cast<Axle::u64>(selectedUUID) != 0 ? m_Scene->GetEntityByUUID(selectedUUID) : Axle::Entity{});
+        static_cast<Kite::u64>(selectedUUID) != 0 ? m_Scene->GetEntityByUUID(selectedUUID) : Kite::Entity{});
     UpdateWindowTitle();
     return true;
 }
@@ -1382,14 +1382,14 @@ void EditorLayer::OnScenePause() {
     m_SceneState = SceneState::Pause;
     m_SimulationDriver.Pause();
     UnlockCursor();
-    AXLE_INFO("Simulation paused. Viewport Free-Fly inspection enabled.");
+    KITE_INFO("Simulation paused. Viewport Free-Fly inspection enabled.");
 }
 
 void EditorLayer::OnSceneStop() {
     if (m_SceneState == SceneState::Edit) return;
 
     UnlockCursor();
-    Axle::Input::SetGameplayInputBlocked(false);
+    Kite::Input::SetGameplayInputBlocked(false);
     m_PendingStopFromScript = false;
     m_PlayUIConsumedMouse = false;
     m_PrevPlayMouseDown = false;
@@ -1418,7 +1418,7 @@ void EditorLayer::OnSceneStop() {
 
     // Restore panel contexts to pristine EditorScene
     m_SceneHierarchyPanel.SetContext(m_Scene.get(), m_PhysicsScene.get());
-    if (auto proj = Axle::Project::GetActive()) {
+    if (auto proj = Kite::Project::GetActive()) {
         m_SceneHierarchyPanel.SetLayerNames(proj->GetConfig().LayerNames);
     }
     m_UIPalettePanel.SetContext(m_Scene.get());
@@ -1428,7 +1428,7 @@ void EditorLayer::OnSceneStop() {
     m_GizmoTransactionActive = false;
     m_PilotTransactionActive = false;
     m_SceneHistory.SetRecordingSuspended(false);
-    AXLE_INFO("Simulation stopped (Edit Mode). Restored pristine Editor Scene with zero physics drift.");
+    KITE_INFO("Simulation stopped (Edit Mode). Restored pristine Editor Scene with zero physics drift.");
 }
 
 void EditorLayer::Set2DViewMode(bool enabled) {
@@ -1436,7 +1436,7 @@ void EditorLayer::Set2DViewMode(bool enabled) {
     m_CameraController->Set2DMode(enabled);
 
     // Synchronize 2D UI grid snapping settings onto instanced viewport & studio gizmos
-    auto syncGizmoSnap = [&](Axle::RectTransformGizmo& gizmo) {
+    auto syncGizmoSnap = [&](Kite::RectTransformGizmo& gizmo) {
         auto& gizmoSettings = gizmo.GetSettings();
         gizmoSettings.SnapToGrid = m_UI2DSnapEnabled;
         gizmoSettings.SnapIsPercentage = m_UI2DSnapIsPercentage;
@@ -1451,9 +1451,9 @@ void EditorLayer::Set2DViewMode(bool enabled) {
     }
 
     if (enabled) {
-        AXLE_INFO("[Editor] Viewport 2D UI Edit Mode enabled (orthogonal projection locked facing canvas plane)");
+        KITE_INFO("[Editor] Viewport 2D UI Edit Mode enabled (orthogonal projection locked facing canvas plane)");
     } else {
-        AXLE_INFO("[Editor] Viewport 3D Edit Mode restored");
+        KITE_INFO("[Editor] Viewport 3D Edit Mode restored");
     }
 }
 
@@ -1462,12 +1462,12 @@ bool EditorLayer::Is2DViewMode() const {
 }
 
 void EditorLayer::ResetSimulation() {
-    AXLE_INFO("Resetting physics simulation state");
+    KITE_INFO("Resetting physics simulation state");
     m_SimulationDriver.Reset();
 
     // Reset all registered dynamic bodies (pyramid crates, cones, tires, demo shapes) to initial poses
     for (const auto& [bodyIDRaw, state] : m_InitialDynamicStates) {
-        Axle::BodyID bodyID(bodyIDRaw);
+        Kite::BodyID bodyID(bodyIDRaw);
         if (!bodyID.IsInvalid() && m_PhysicsScene && m_PhysicsScene->IsBodyValid(bodyID)) {
             m_PhysicsScene->SetBodyPositionAndRotation(bodyID, state.Position, state.Rotation, true);
             m_PhysicsScene->SetLinearVelocity(bodyID, glm::vec3(0.0f));
@@ -1477,13 +1477,13 @@ void EditorLayer::ResetSimulation() {
 
 }
 
-void EditorLayer::OnUpdate(Axle::Timestep ts) {
+void EditorLayer::OnUpdate(Kite::Timestep ts) {
     PollExportWorkers();
     if (m_PluginSession) {
         const bool wasBuilding = m_PluginSession->IsBuilding(); m_PluginSession->Pump();
         if (wasBuilding && !m_PluginSession->IsBuilding()) {
             m_PluginsPanel.SetExternalError(m_PluginSession->Error());
-            m_PluginsPanel.SetNeedsRestart(m_PluginSession->GetStatus() == Axle::PluginProjectSession::Status::NeedsRestart || m_PluginSession->IsSafeMode());
+            m_PluginsPanel.SetNeedsRestart(m_PluginSession->GetStatus() == Kite::PluginProjectSession::Status::NeedsRestart || m_PluginSession->IsSafeMode());
             const auto path = m_PluginSession->LastBuild().LogPath;
             m_PluginsPanel.SetBuildLog(path, [path] { ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL); });
         }
@@ -1494,11 +1494,11 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         m_PluginsPanel.SetBusy(m_PluginSession->IsBuilding() || IsExportActive() || m_PluginRestart.IsWaiting(),
             m_PluginSession->IsBuilding() ? stage : m_PluginRestart.IsWaiting() ? "Waiting for new Editor startup..." :
             m_RuntimeBuildFuture.valid() ? "Building Runtime..." : m_ExportCookFuture.valid() ? "Cooking & Packaging..." :
-            status == Axle::PluginProjectSession::Status::NeedsRestart ? "Plugin build is ready. Restart to activate it." :
-            status == Axle::PluginProjectSession::Status::NeedsBuild ? "Build selected plugins before restarting." :
-            status == Axle::PluginProjectSession::Status::Recovery ? "Native plugins are disabled for recovery." :
+            status == Kite::PluginProjectSession::Status::NeedsRestart ? "Plugin build is ready. Restart to activate it." :
+            status == Kite::PluginProjectSession::Status::NeedsBuild ? "Build selected plugins before restarting." :
+            status == Kite::PluginProjectSession::Status::Recovery ? "Native plugins are disabled for recovery." :
             m_PluginSession->LastBuild().Cancelled ? "Plugin build cancelled. The active session was kept." :
-            status == Axle::PluginProjectSession::Status::Active ? "Active plugins are up to date." : "");
+            status == Kite::PluginProjectSession::Status::Active ? "Active plugins are up to date." : "");
     }
     std::string restartError;
     const auto restart = m_PluginRestart.Poll(restartError, [this](std::string& error) {
@@ -1507,8 +1507,8 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         }
         return true;
     });
-    if (restart == Axle::PluginRestart::Result::Failed) m_PluginsPanel.SetExternalError(restartError);
-    if (restart == Axle::PluginRestart::Result::Committed) { m_Closing = true; Axle::Application::Get().Close(); return; }
+    if (restart == Kite::PluginRestart::Result::Failed) m_PluginsPanel.SetExternalError(restartError);
+    if (restart == Kite::PluginRestart::Result::Committed) { m_Closing = true; Kite::Application::Get().Close(); return; }
     if (m_CloseAfterWork && !IsExportActive() && (!m_PluginSession || !m_PluginSession->IsBuilding())) {
         m_CloseAfterWork = false; RequestClose();
     }
@@ -1518,22 +1518,22 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         OnSceneStop();
     }
     if (m_PluginSession) m_PluginSession->ResumeJobs();
-    Axle::ScriptCompiler::Get().PollCompletion();
+    Kite::ScriptCompiler::Get().PollCompletion();
     m_LastDeltaTime = ts.GetSeconds();
 
     // 0. Update Audio Subsystem
-    Axle::AudioEngine::Update();
+    Kite::AudioEngine::Update();
 
-    const bool isHoldingRMB = Axle::Input::IsMouseButtonPressed(Axle::MouseCode::ButtonRight);
-    const bool isHoldingLMB = Axle::Input::IsMouseButtonPressed(Axle::MouseCode::ButtonLeft);
-    const bool isCtrlDown = Axle::Input::IsKeyPressed(Axle::KeyCode::LeftControl) || Axle::Input::IsKeyPressed(Axle::KeyCode::RightControl);
-    const bool isShiftDown = Axle::Input::IsKeyPressed(Axle::KeyCode::LeftShift) || Axle::Input::IsKeyPressed(Axle::KeyCode::RightShift);
+    const bool isHoldingRMB = Kite::Input::IsMouseButtonPressed(Kite::MouseCode::ButtonRight);
+    const bool isHoldingLMB = Kite::Input::IsMouseButtonPressed(Kite::MouseCode::ButtonLeft);
+    const bool isCtrlDown = Kite::Input::IsKeyPressed(Kite::KeyCode::LeftControl) || Kite::Input::IsKeyPressed(Kite::KeyCode::RightControl);
+    const bool isShiftDown = Kite::Input::IsKeyPressed(Kite::KeyCode::LeftShift) || Kite::Input::IsKeyPressed(Kite::KeyCode::RightShift);
 
     // Editor Camera RMB Fly Navigation (Active in Edit Mode / Eject Free-Fly Mode)
     if (m_SceneState != SceneState::Play || m_UseEditorCameraInPlay) {
         if (m_ViewportHovered && isHoldingRMB && !m_CursorCaptured) {
-            m_PreCaptureMousePos = glm::vec2(Axle::Input::GetMouseX(), Axle::Input::GetMouseY());
-            Axle::Input::SetCursorMode(Axle::CursorMode::Locked);
+            m_PreCaptureMousePos = glm::vec2(Kite::Input::GetMouseX(), Kite::Input::GetMouseY());
+            Kite::Input::SetCursorMode(Kite::CursorMode::Locked);
             m_CursorCaptured = true;
         } else if (!isHoldingRMB && m_CursorCaptured) {
             UnlockCursor();
@@ -1541,9 +1541,9 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
     }
 
     // Safety: Emergency Escape or Shift+F1 Unlock (Unreal Engine PIE standard)
-    const bool isShiftDownEscape = Axle::Input::IsKeyPressed(Axle::KeyCode::LeftShift) || Axle::Input::IsKeyPressed(Axle::KeyCode::RightShift);
-    const bool isF1Down = Axle::Input::IsKeyPressed(Axle::KeyCode::F1);
-    const bool isEscapeDown = Axle::Input::IsKeyPressed(Axle::KeyCode::Escape);
+    const bool isShiftDownEscape = Kite::Input::IsKeyPressed(Kite::KeyCode::LeftShift) || Kite::Input::IsKeyPressed(Kite::KeyCode::RightShift);
+    const bool isF1Down = Kite::Input::IsKeyPressed(Kite::KeyCode::F1);
+    const bool isEscapeDown = Kite::Input::IsKeyPressed(Kite::KeyCode::Escape);
     bool escapeConsumed = false;
     if ((isEscapeDown || (isShiftDownEscape && isF1Down)) && IsCursorLocked()) {
         UnlockCursor();
@@ -1561,7 +1561,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
     }
 
     // Hotkey Controls (debounced)
-    if (Axle::Input::IsKeyPressed(Axle::KeyCode::F5)) {
+    if (Kite::Input::IsKeyPressed(Kite::KeyCode::F5)) {
         if (!m_F5KeyWasPressed) {
             if (m_SceneState != SceneState::Play) {
                 OnScenePlay();
@@ -1572,7 +1572,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         m_F5KeyWasPressed = false;
     }
 
-    if (Axle::Input::IsKeyPressed(Axle::KeyCode::F6)) {
+    if (Kite::Input::IsKeyPressed(Kite::KeyCode::F6)) {
         if (!m_F6KeyWasPressed) {
             if (m_SceneState == SceneState::Play) {
                 OnScenePause();
@@ -1585,7 +1585,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         m_F6KeyWasPressed = false;
     }
 
-    const bool isF7Down = Axle::Input::IsKeyPressed(Axle::KeyCode::F7);
+    const bool isF7Down = Kite::Input::IsKeyPressed(Kite::KeyCode::F7);
     if (isF7Down || (isEscapeDown && !escapeConsumed)) {
         if ((isF7Down && !m_F7KeyWasPressed) || (isEscapeDown && !m_EscKeyWasPressed)) {
             if (m_SceneState != SceneState::Edit) {
@@ -1602,7 +1602,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         m_EscKeyWasPressed = false;
     }
 
-    if (!isCtrlDown && Axle::Input::IsKeyPressed(Axle::KeyCode::O)) {
+    if (!isCtrlDown && Kite::Input::IsKeyPressed(Kite::KeyCode::O)) {
         if (!m_OKeyWasPressed) {
             if (m_SceneState == SceneState::Pause) {
                 m_StepSingleFrame = true;
@@ -1620,7 +1620,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         m_ScriptCompileStatusTimer -= ts.GetSeconds();
     }
 
-    if (Axle::Input::IsKeyPressed(Axle::KeyCode::F9)) {
+    if (Kite::Input::IsKeyPressed(Kite::KeyCode::F9)) {
         if (!m_F9KeyWasPressed) {
             TriggerScriptCompilationAndReload();
             m_F9KeyWasPressed = true;
@@ -1632,7 +1632,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
     // File Shortcut Hotkeys (Ctrl+S, Ctrl+Shift+S, Ctrl+O, Ctrl+N, Ctrl+B)
     const bool materialWorkspaceActive = IsStudioWorkspaceActive();
     if (isCtrlDown && !ImGui::GetIO().WantTextInput) {
-        if (Axle::Input::IsKeyPressed(Axle::KeyCode::B)) {
+        if (Kite::Input::IsKeyPressed(Kite::KeyCode::B)) {
             if (!m_BKeyWasPressed) {
                 TriggerScriptCompilationAndReload();
                 m_BKeyWasPressed = true;
@@ -1642,7 +1642,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         }
 
         if (!materialWorkspaceActive) {
-            if (Axle::Input::IsKeyPressed(Axle::KeyCode::S)) {
+            if (Kite::Input::IsKeyPressed(Kite::KeyCode::S)) {
                 if (!m_SKeyWasPressed) {
                     if (isShiftDown) {
                         SaveSceneAs();
@@ -1655,7 +1655,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
                 m_SKeyWasPressed = false;
             }
 
-            if (Axle::Input::IsKeyPressed(Axle::KeyCode::N)) {
+            if (Kite::Input::IsKeyPressed(Kite::KeyCode::N)) {
                 if (!m_NKeyWasPressed) {
                     NewScene();
                     m_NKeyWasPressed = true;
@@ -1664,7 +1664,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
                 m_NKeyWasPressed = false;
             }
 
-            if (Axle::Input::IsKeyPressed(Axle::KeyCode::O)) {
+            if (Kite::Input::IsKeyPressed(Kite::KeyCode::O)) {
                 if (!m_CtrlOKeyWasPressed) {
                     if (isShiftDown) {
                         OpenProject();
@@ -1678,7 +1678,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
             }
 
             if (m_SceneState == SceneState::Edit && !WorkFrozen()) {
-                if (Axle::Input::IsKeyPressed(Axle::KeyCode::Z)) {
+                if (Kite::Input::IsKeyPressed(Kite::KeyCode::Z)) {
                     if (!m_ZKeyWasPressed) {
                         if (isShiftDown) {
                             RedoSceneEdit();
@@ -1691,7 +1691,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
                     m_ZKeyWasPressed = false;
                 }
 
-                if (Axle::Input::IsKeyPressed(Axle::KeyCode::Y)) {
+                if (Kite::Input::IsKeyPressed(Kite::KeyCode::Y)) {
                     if (!m_YKeyWasPressed) {
                         RedoSceneEdit();
                         m_YKeyWasPressed = true;
@@ -1715,7 +1715,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         m_YKeyWasPressed = false;
     }
 
-    if (Axle::Input::IsKeyPressed(Axle::KeyCode::R)) {
+    if (Kite::Input::IsKeyPressed(Kite::KeyCode::R)) {
         if (!m_RKeyWasPressed) {
             if (isCtrlDown || m_SceneState == SceneState::Play) {
                 ResetSimulation();
@@ -1730,18 +1730,18 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
 
     // Gizmo Hotkeys (Q: Select, W: Move, E: Rotate, F: Frame Selected) when in Scene workspace
     if (!materialWorkspaceActive && !isHoldingRMB && !ImGui::GetIO().WantTextInput && m_SceneState != SceneState::Play) {
-        if (Axle::Input::IsKeyPressed(Axle::KeyCode::Q)) {
+        if (Kite::Input::IsKeyPressed(Kite::KeyCode::Q)) {
             m_GizmoType = -1;
-        } else if (Axle::Input::IsKeyPressed(Axle::KeyCode::W)) {
+        } else if (Kite::Input::IsKeyPressed(Kite::KeyCode::W)) {
             m_GizmoType = ImGuizmo::OPERATION::TRANSLATE;
-        } else if (Axle::Input::IsKeyPressed(Axle::KeyCode::E)) {
+        } else if (Kite::Input::IsKeyPressed(Kite::KeyCode::E)) {
             m_GizmoType = ImGuizmo::OPERATION::ROTATE;
         }
     }
 
     if (!materialWorkspaceActive && (m_ViewportHovered || m_ViewportFocused) &&
         !ImGui::GetIO().WantTextInput && !ImGuizmo::IsUsing() && m_SceneState != SceneState::Play &&
-        !isCtrlDown && Axle::Input::IsKeyPressed(Axle::KeyCode::F)) {
+        !isCtrlDown && Kite::Input::IsKeyPressed(Kite::KeyCode::F)) {
         if (!m_FKeyWasPressed) {
             if (m_Scene && m_CameraController) {
                 if (auto selected = m_SceneHierarchyPanel.GetSelectedEntity(); selected && !IsPilotingEntity(selected)) {
@@ -1758,7 +1758,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         m_FKeyWasPressed = false;
     }
 
-    if (Axle::Input::IsKeyPressed(Axle::KeyCode::F2)) {
+    if (Kite::Input::IsKeyPressed(Kite::KeyCode::F2)) {
         if (!m_F2KeyWasPressed) {
             m_UseEditorCameraInPlay = !m_UseEditorCameraInPlay;
             if (m_UseEditorCameraInPlay) {
@@ -1770,18 +1770,18 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         m_F2KeyWasPressed = false;
     }
 
-    if (Axle::Input::IsKeyPressed(Axle::KeyCode::F1) && !isShiftDownEscape) {
+    if (Kite::Input::IsKeyPressed(Kite::KeyCode::F1) && !isShiftDownEscape) {
         if (!m_F1KeyWasPressed) {
             m_ShowPhysicsDebug = !m_ShowPhysicsDebug;
             m_F1KeyWasPressed = true;
         }
-    } else if (!Axle::Input::IsKeyPressed(Axle::KeyCode::F1)) {
+    } else if (!Kite::Input::IsKeyPressed(Kite::KeyCode::F1)) {
         m_F1KeyWasPressed = false;
     }
 
-    if (Axle::Input::IsKeyPressed(Axle::KeyCode::F11)) {
+    if (Kite::Input::IsKeyPressed(Kite::KeyCode::F11)) {
         if (!m_F11KeyWasPressed) {
-            auto& window = Axle::Application::Get().GetWindow();
+            auto& window = Kite::Application::Get().GetWindow();
             if (window.IsMaximized()) {
                 window.Restore();
             } else {
@@ -1860,10 +1860,10 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
     // ----------------------------------------------------
     // Multi-Pass Scene Rendering (OpenGL vs Direct3D 12 / Vulkan)
     // ----------------------------------------------------
-    Axle::SceneRenderSettings renderSettings;
-    const auto authoredFog = Axle::ExtractVolumetricFog(*m_Scene);
-    const auto authoredDDGI = Axle::ExtractDDGIProbeGrid(*m_Scene);
-    Axle::RenderSettingsSync::ApplyToSceneSettings(
+    Kite::SceneRenderSettings renderSettings;
+    const auto authoredFog = Kite::ExtractVolumetricFog(*m_Scene);
+    const auto authoredDDGI = Kite::ExtractDDGIProbeGrid(*m_Scene);
+    Kite::RenderSettingsSync::ApplyToSceneSettings(
         BuildEditorProjectRenderSettings(),
         renderSettings,
         m_ViewportFogOverride,
@@ -1881,14 +1881,14 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
     PropagateRenderSettingsToWorkspaceTabs(renderSettings);
 
     if (!materialWorkspaceActive || m_SceneState == SceneState::Play) {
-    Axle::PerspectiveCamera pilotOverrideCamera;
+    Kite::PerspectiveCamera pilotOverrideCamera;
     bool usingPilotOverride = false;
     if (m_SceneState == SceneState::Edit && IsPilotingCamera() && m_Scene &&
         m_Scene->GetRegistry().valid(m_PilotedCameraEntity) &&
-        m_Scene->GetRegistry().all_of<Axle::TransformComponent>(m_PilotedCameraEntity)) {
+        m_Scene->GetRegistry().all_of<Kite::TransformComponent>(m_PilotedCameraEntity)) {
         const auto& camCtrl = m_CameraController->GetCamera();
-        if (m_Scene->GetRegistry().all_of<Axle::CameraComponent>(m_PilotedCameraEntity)) {
-            const auto& pilotComp = m_Scene->GetRegistry().get<Axle::CameraComponent>(m_PilotedCameraEntity);
+        if (m_Scene->GetRegistry().all_of<Kite::CameraComponent>(m_PilotedCameraEntity)) {
+            const auto& pilotComp = m_Scene->GetRegistry().get<Kite::CameraComponent>(m_PilotedCameraEntity);
             pilotComp.ApplyToCamera(pilotOverrideCamera, viewportAspect);
         } else {
             pilotOverrideCamera = camCtrl;
@@ -1898,7 +1898,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         usingPilotOverride = true;
     }
 
-    Axle::ViewDispatchParams dispatch;
+    Kite::ViewDispatchParams dispatch;
     dispatch.Width = m_ViewportWidth;
     dispatch.Height = m_ViewportHeight;
     dispatch.BaseSettings = renderSettings;
@@ -1911,7 +1911,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         : (usingEditorCamera ? &m_CameraController->GetCamera() : nullptr);
     dispatch.ForceMainCameraCut = m_PendingViewCameraCut || (usingEditorCamera != m_LastViewUsedOverride);
     if (m_Scene && dispatch.MainCameraOverride) {
-        Axle::AnimationPresentationCameraHint camHint;
+        Kite::AnimationPresentationCameraHint camHint;
         camHint.Position = dispatch.MainCameraOverride->GetPosition();
         camHint.Forward = glm::normalize(dispatch.MainCameraOverride->GetOrientation() * glm::vec3(0.0f, 0.0f, -1.0f));
         camHint.VerticalFovDegrees = dispatch.MainCameraOverride->GetFOV();
@@ -1919,13 +1919,13 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
         m_Scene->SetAnimationPresentationCameraHint(camHint);
     }
 
-    std::vector<Axle::RenderDebugLine> extraDebugLines;
+    std::vector<Kite::RenderDebugLine> extraDebugLines;
     if (m_SceneState != SceneState::Play && m_Scene) {
         AppendCameraAndRigGizmos(extraDebugLines, viewportAspect);
         if (auto selected = m_SceneHierarchyPanel.GetSelectedEntity();
             selected && m_Scene->GetRegistry().valid((entt::entity)selected) &&
-            selected.HasComponent<Axle::ReflectionProbeComponent>()) {
-            const auto& rpc = selected.GetComponent<Axle::ReflectionProbeComponent>();
+            selected.HasComponent<Kite::ReflectionProbeComponent>()) {
+            const auto& rpc = selected.GetComponent<Kite::ReflectionProbeComponent>();
             const glm::mat4 worldMat = m_Scene->GetWorldTransform((entt::entity)selected);
             auto safeAxis = [](const glm::vec3& col, const glm::vec3& fb) {
                 const float len = glm::length(col);
@@ -1939,7 +1939,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
             const glm::vec4 blendCol(0.95f, 0.72f, 0.25f, 0.75f);
             const glm::vec4 crossCol(1.0f, 0.95f, 0.4f, 1.0f);
             auto emitLine = [&](const glm::vec3& a, const glm::vec3& b, const glm::vec4& c) {
-                extraDebugLines.push_back(Axle::RenderDebugLine{nullptr, a, b, c});
+                extraDebugLines.push_back(Kite::RenderDebugLine{nullptr, a, b, c});
             };
             emitLine(center - ax * 0.25f, center + ax * 0.25f, crossCol);
             emitLine(center - ay * 0.25f, center + ay * 0.25f, crossCol);
@@ -1971,7 +1971,7 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
                     emitLine(center + ay * c0 + az * s0, center + ay * c1 + az * s1, col);
                 }
             };
-            if (rpc.Shape == Axle::ProbeShape::Sphere) {
+            if (rpc.Shape == Kite::ProbeShape::Sphere) {
                 const float r = std::max(std::abs(rpc.Radius), 0.05f);
                 emitSphere(r, coreCol);
                 if (rpc.BlendDistance > 0.01f) emitSphere(r + rpc.BlendDistance, blendCol);
@@ -1987,11 +1987,11 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
     }
     if (m_RHIViewport && m_RHIViewport->IsValid()) {
         const bool wantsSSS = m_Scene &&
-            Axle::SceneRequiresSubsurfacePass(*m_Scene, renderSettings, renderSettings.MSAASamples);
+            Kite::SceneRequiresSubsurfacePass(*m_Scene, renderSettings, renderSettings.MSAASamples);
         if (!m_RHIViewport->SetRenderOptions(renderSettings, authoredFog ? &*authoredFog : nullptr,
                                              authoredDDGI ? &*authoredDDGI : nullptr, wantsSSS)) {
             ++m_FailedViewCount;
-            AXLE_ERROR("Editor view failed: viewport target configuration failed");
+            KITE_ERROR("Editor view failed: viewport target configuration failed");
             return;
         }
         dispatch.MainColorTarget = m_RHIViewport->GetColorTexture();
@@ -2000,11 +2000,11 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
     } else {
         dispatch.MainGLTargetFBO = m_Framebuffer;
     }
-    const auto result = Axle::SceneViewDispatcher::SubmitViews(*m_Scene, dispatch);
+    const auto result = Kite::SceneViewDispatcher::SubmitViews(*m_Scene, dispatch);
     m_LastMainViewFallbacks = result.Fallbacks;
     if (!result.Success) {
         ++m_FailedViewCount;
-        AXLE_ERROR("Editor view failed: {0}", result.ErrorMessage);
+        KITE_ERROR("Editor view failed: {0}", result.ErrorMessage);
     } else {
         ++m_SuccessfulViewCount;
         m_LastViewUsedOverride = usingEditorCamera;
@@ -2030,13 +2030,13 @@ void EditorLayer::OnUpdate(Axle::Timestep ts) {
 
 }
 
-void EditorLayer::RenderSceneCanvasUI(const glm::vec2& targetSize, Axle::RHI::RHITexture* rhiTarget,
-                                      const std::shared_ptr<Axle::Framebuffer>& glTarget) {
+void EditorLayer::RenderSceneCanvasUI(const glm::vec2& targetSize, Kite::RHI::RHITexture* rhiTarget,
+                                      const std::shared_ptr<Kite::Framebuffer>& glTarget) {
     if (!m_Scene || targetSize.x <= 0.0f || targetSize.y <= 0.0f) return;
 
     bool isCanvasEntitySelected = false;
     auto selEnt = m_SceneHierarchyPanel.GetSelectedEntity();
-    if (selEnt && selEnt.HasComponent<Axle::UICanvasComponent>()) {
+    if (selEnt && selEnt.HasComponent<Kite::UICanvasComponent>()) {
         isCanvasEntitySelected = true;
     }
 
@@ -2047,18 +2047,18 @@ void EditorLayer::RenderSceneCanvasUI(const glm::vec2& targetSize, Axle::RHI::RH
     if (!shouldRenderCanvasUI) return;
 
     const bool isRuntime = (m_SceneState == SceneState::Play || m_SceneState == SceneState::Pause);
-    if (!Axle::SceneUISystem::EvaluateAndRender(*m_Scene, m_EditorCanvas, targetSize, 1.0f, isRuntime, !WorkFrozen() && !isRuntime)) {
+    if (!Kite::SceneUISystem::EvaluateAndRender(*m_Scene, m_EditorCanvas, targetSize, 1.0f, isRuntime, !WorkFrozen() && !isRuntime)) {
         return;
     }
 
     if (rhiTarget) {
         if (!m_EditorCanvas.Submit(rhiTarget, false)) {
-            AXLE_ERROR("Editor GPU Canvas2D submission failed");
+            KITE_ERROR("Editor GPU Canvas2D submission failed");
         }
     } else if (glTarget) {
         glTarget->Bind();
         if (!m_EditorCanvas.Submit(nullptr, false)) {
-            AXLE_ERROR("Editor OpenGL Canvas2D submission failed");
+            KITE_ERROR("Editor OpenGL Canvas2D submission failed");
         }
         glTarget->Unbind();
     }
@@ -2066,12 +2066,12 @@ void EditorLayer::RenderSceneCanvasUI(const glm::vec2& targetSize, Axle::RHI::RH
 
 bool EditorLayer::IsViewportFogEnabled() const {
     if (m_ViewportFogOverride.has_value()) return *m_ViewportFogOverride;
-    return m_EnableSceneFog && m_Scene && Axle::ExtractVolumetricFog(*m_Scene).has_value();
+    return m_EnableSceneFog && m_Scene && Kite::ExtractVolumetricFog(*m_Scene).has_value();
 }
 
 bool EditorLayer::IsViewportDDGIEnabled() const {
     if (m_ViewportDDGIOverride.has_value()) return *m_ViewportDDGIOverride;
-    return m_EnableSceneDDGI && m_Scene && Axle::ExtractDDGIProbeGrid(*m_Scene).has_value();
+    return m_EnableSceneDDGI && m_Scene && Kite::ExtractDDGIProbeGrid(*m_Scene).has_value();
 }
 
 void EditorLayer::RenderToolbar(float yPos) {
@@ -2091,20 +2091,20 @@ void EditorLayer::RenderToolbar(float yPos) {
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 5.0f));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, Axle::EditorTheme::BgElevated);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, Kite::EditorTheme::BgElevated);
 
     if (ImGui::Begin("##FixedTopToolbar", nullptr, toolbarFlags)) {
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const ImVec2 winMin = ImGui::GetWindowPos();
         const ImVec2 winMax(winMin.x + ImGui::GetWindowWidth(), winMin.y + toolbarHeight);
         dl->AddLine(ImVec2(winMin.x, winMax.y - 1.0f), ImVec2(winMax.x, winMax.y - 1.0f),
-                    Axle::EditorTheme::ToU32(Axle::EditorTheme::BorderSubtle));
+                    Kite::EditorTheme::ToU32(Kite::EditorTheme::BorderSubtle));
 
         const float btnH = 26.0f;
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
 
         // --- 1. LEFT CLUSTER: File / Create / Compile ---
-        if (ImGui::Button(AXLE_ICON_SAVE " Save", ImVec2(66.0f, btnH))) {
+        if (ImGui::Button(KITE_ICON_SAVE " Save", ImVec2(66.0f, btnH))) {
             SaveScene();
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
@@ -2112,7 +2112,7 @@ void EditorLayer::RenderToolbar(float yPos) {
         }
 
         ImGui::SameLine(0.0f, 5.0f);
-        if (ImGui::Button(AXLE_ICON_PLUS " Add " AXLE_ICON_CHEVRON_DOWN "##ToolbarAddBtn", ImVec2(72.0f, btnH))) {
+        if (ImGui::Button(KITE_ICON_PLUS " Add " KITE_ICON_CHEVRON_DOWN "##ToolbarAddBtn", ImVec2(72.0f, btnH))) {
             ImGui::OpenPopup("ToolbarAddEntityPopup");
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
@@ -2124,14 +2124,14 @@ void EditorLayer::RenderToolbar(float yPos) {
         }
 
         ImGui::SameLine(0.0f, 5.0f);
-        auto& scriptCompiler = Axle::ScriptCompiler::Get();
+        auto& scriptCompiler = Kite::ScriptCompiler::Get();
         const bool isCompilingScripts = scriptCompiler.IsCompiling();
         if (isCompilingScripts) {
             const float time = static_cast<float>(ImGui::GetTime());
             const float pulse = 0.70f + 0.30f * sinf(time * 6.0f);
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f * pulse, 0.58f * pulse, 0.12f, 1.0f));
             const int dotCount = (static_cast<int>(time * 3.0f)) % 4;
-            const std::string compText = std::string(AXLE_ICON_HAMMER " Compiling") + std::string(dotCount, '.');
+            const std::string compText = std::string(KITE_ICON_HAMMER " Compiling") + std::string(dotCount, '.');
             ImGui::Button(compText.c_str(), ImVec2(106.0f, btnH));
             ImGui::PopStyleColor();
         } else if (m_ScriptCompileStatusTimer > 0.0f) {
@@ -2141,7 +2141,7 @@ void EditorLayer::RenderToolbar(float yPos) {
             }
             ImGui::PopStyleColor();
         } else {
-            if (Axle::EditorWidgets::AccentButton(AXLE_ICON_HAMMER " Compile", Axle::EditorTheme::CompileCyan, ImVec2(86.0f, btnH))) {
+            if (Kite::EditorWidgets::AccentButton(KITE_ICON_HAMMER " Compile", Kite::EditorTheme::CompileCyan, ImVec2(86.0f, btnH))) {
                 TriggerScriptCompilationAndReload();
             }
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
@@ -2178,26 +2178,26 @@ void EditorLayer::RenderToolbar(float yPos) {
             const bool hovered = ImGui::IsItemHovered();
             const bool held = ImGui::IsItemActive();
 
-            ImVec4 bgVec = Axle::EditorTheme::BgInput;
+            ImVec4 bgVec = Kite::EditorTheme::BgInput;
             if (!enabled) {
-                bgVec = Axle::EditorTheme::BgPanel;
+                bgVec = Kite::EditorTheme::BgPanel;
             } else if (active) {
-                bgVec = held ? Axle::EditorTheme::WithAlpha(accentTint, 0.85f)
-                             : (hovered ? Axle::EditorTheme::WithAlpha(accentTint, 0.95f) : Axle::EditorTheme::WithAlpha(accentTint, 0.80f));
+                bgVec = held ? Kite::EditorTheme::WithAlpha(accentTint, 0.85f)
+                             : (hovered ? Kite::EditorTheme::WithAlpha(accentTint, 0.95f) : Kite::EditorTheme::WithAlpha(accentTint, 0.80f));
             } else if (hovered) {
-                bgVec = Axle::EditorTheme::BgHover;
+                bgVec = Kite::EditorTheme::BgHover;
             }
 
             ImDrawList* tdl = ImGui::GetWindowDrawList();
             const float r = (cornerFlags != 0) ? 5.0f : 0.0f;
-            tdl->AddRectFilled(pMin, pMax, Axle::EditorTheme::ToU32(bgVec), r, roundFlags);
-            tdl->AddRect(pMin, pMax, Axle::EditorTheme::ToU32(active ? accentTint : Axle::EditorTheme::BorderStrong),
+            tdl->AddRectFilled(pMin, pMax, Kite::EditorTheme::ToU32(bgVec), r, roundFlags);
+            tdl->AddRect(pMin, pMax, Kite::EditorTheme::ToU32(active ? accentTint : Kite::EditorTheme::BorderStrong),
                          r, roundFlags, 1.0f);
 
             const ImVec2 center((pMin.x + pMax.x) * 0.5f, (pMin.y + pMax.y) * 0.5f);
             ImU32 iconCol = !enabled
-                ? Axle::EditorTheme::ToU32(Axle::EditorTheme::TextMuted, 0.55f)
-                : (active ? IM_COL32(255, 255, 255, 255) : Axle::EditorTheme::ToU32(accentTint));
+                ? Kite::EditorTheme::ToU32(Kite::EditorTheme::TextMuted, 0.55f)
+                : (active ? IM_COL32(255, 255, 255, 255) : Kite::EditorTheme::ToU32(accentTint));
             if (drawIcon) {
                 drawIcon(tdl, center, 15.0f, iconCol);
             }
@@ -2212,9 +2212,9 @@ void EditorLayer::RenderToolbar(float yPos) {
         if (DrawTransportBtn("##PlayStop",
                              playing ? "Stop Simulation (F5 / F7)" : "Play Simulation (F5)",
                              playing, true,
-                             playing ? Axle::EditorTheme::StopRed : Axle::EditorTheme::PlayGreen,
+                             playing ? Kite::EditorTheme::StopRed : Kite::EditorTheme::PlayGreen,
                              ImVec2(40.0f, btnH), 1,
-                             playing ? Axle::UIIcons::DrawStopIcon : Axle::UIIcons::DrawPlayIcon)) {
+                             playing ? Kite::UIIcons::DrawStopIcon : Kite::UIIcons::DrawPlayIcon)) {
             if (playing) OnSceneStop();
             else OnScenePlay();
         }
@@ -2222,9 +2222,9 @@ void EditorLayer::RenderToolbar(float yPos) {
         if (DrawTransportBtn("##PauseResume",
                              paused ? "Resume Simulation (F6)" : "Pause Simulation (F6)",
                              paused, playing || paused,
-                             Axle::EditorTheme::PauseAmber,
+                             Kite::EditorTheme::PauseAmber,
                              ImVec2(37.0f, btnH), 0,
-                             Axle::UIIcons::DrawPauseIcon)) {
+                             Kite::UIIcons::DrawPauseIcon)) {
             if (paused) OnScenePlay();
             else OnScenePause();
         }
@@ -2232,9 +2232,9 @@ void EditorLayer::RenderToolbar(float yPos) {
         if (DrawTransportBtn("##StepFrame",
                              "Step 1 Frame (O) - pause the simulation first",
                              false, paused,
-                             Axle::EditorTheme::AccentBlue,
+                             Kite::EditorTheme::AccentBlue,
                              ImVec2(37.0f, btnH), 2,
-                             Axle::UIIcons::DrawStepIcon)) {
+                             Kite::UIIcons::DrawStepIcon)) {
             m_StepSingleFrame = true;
         }
         ImGui::PopStyleVar();
@@ -2257,14 +2257,14 @@ void EditorLayer::RenderToolbar(float yPos) {
             ImGui::SameLine(0.0f, 8.0f);
         }
 
-        if (ImGui::Button(AXLE_ICON_PLUG " Plugins", ImVec2(pluginsW, btnH))) {
+        if (ImGui::Button(KITE_ICON_PLUG " Plugins", ImVec2(pluginsW, btnH))) {
             m_ShowPluginsPanel = true;
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
             ImGui::SetTooltip("Open Engine & Project Plugins Manager");
         }
         ImGui::SameLine(0.0f, 6.0f);
-        if (ImGui::Button(AXLE_ICON_SETTINGS " Settings", ImVec2(settingsW, btnH))) {
+        if (ImGui::Button(KITE_ICON_SETTINGS " Settings", ImVec2(settingsW, btnH))) {
             m_ShowProjectSettingsModal = true;
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
@@ -2303,44 +2303,44 @@ void EditorLayer::RenderViewportHeaderBar() {
     ImGui::BeginGroup();
     {
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2.0f, 0.0f));
-        if (Axle::EditorWidgets::HudIconButton("##HudToolSelect", nullptr, m_GizmoType == -1 && !is2DMode,
-                "Select Tool (Q)", Axle::UIIcons::DrawToolSelectIcon, ImVec2(25.0f, rowH))) {
+        if (Kite::EditorWidgets::HudIconButton("##HudToolSelect", nullptr, m_GizmoType == -1 && !is2DMode,
+                "Select Tool (Q)", Kite::UIIcons::DrawToolSelectIcon, ImVec2(25.0f, rowH))) {
             m_GizmoType = -1;
         }
         ImGui::SameLine();
-        if (Axle::EditorWidgets::HudIconButton("##HudToolMove", nullptr, m_GizmoType == ImGuizmo::OPERATION::TRANSLATE,
-                "Move Tool (W)", Axle::UIIcons::DrawToolMoveIcon, ImVec2(25.0f, rowH))) {
+        if (Kite::EditorWidgets::HudIconButton("##HudToolMove", nullptr, m_GizmoType == ImGuizmo::OPERATION::TRANSLATE,
+                "Move Tool (W)", Kite::UIIcons::DrawToolMoveIcon, ImVec2(25.0f, rowH))) {
             m_GizmoType = ImGuizmo::OPERATION::TRANSLATE;
         }
         ImGui::SameLine();
-        if (Axle::EditorWidgets::HudIconButton("##HudToolRotate", nullptr, m_GizmoType == ImGuizmo::OPERATION::ROTATE,
-                "Rotate Tool (E)", Axle::UIIcons::DrawToolRotateIcon, ImVec2(25.0f, rowH))) {
+        if (Kite::EditorWidgets::HudIconButton("##HudToolRotate", nullptr, m_GizmoType == ImGuizmo::OPERATION::ROTATE,
+                "Rotate Tool (E)", Kite::UIIcons::DrawToolRotateIcon, ImVec2(25.0f, rowH))) {
             m_GizmoType = ImGuizmo::OPERATION::ROTATE;
         }
         ImGui::SameLine();
-        if (Axle::EditorWidgets::HudIconButton("##HudToolScale", nullptr, m_GizmoType == ImGuizmo::OPERATION::SCALE,
-                "Scale Tool (R)", Axle::UIIcons::DrawToolScaleIcon, ImVec2(25.0f, rowH))) {
+        if (Kite::EditorWidgets::HudIconButton("##HudToolScale", nullptr, m_GizmoType == ImGuizmo::OPERATION::SCALE,
+                "Scale Tool (R)", Kite::UIIcons::DrawToolScaleIcon, ImVec2(25.0f, rowH))) {
             m_GizmoType = ImGuizmo::OPERATION::SCALE;
         }
         ImGui::SameLine();
-        if (Axle::EditorWidgets::HudIconButton("##HudToolRect", nullptr, is2DMode,
-                "Rect Tool / 2D UI Edit Mode (T)", Axle::UIIcons::DrawToolRectIcon, ImVec2(25.0f, rowH))) {
+        if (Kite::EditorWidgets::HudIconButton("##HudToolRect", nullptr, is2DMode,
+                "Rect Tool / 2D UI Edit Mode (T)", Kite::UIIcons::DrawToolRectIcon, ImVec2(25.0f, rowH))) {
             Set2DViewMode(!is2DMode);
         }
 
         ImGui::SameLine(0.0f, 4.0f);
-        Axle::EditorWidgets::ToolbarSeparator(16.0f);
+        Kite::EditorWidgets::ToolbarSeparator(16.0f);
         ImGui::SameLine(0.0f, 4.0f);
 
         // Local / World Orientation Toggle
-        const char* spaceIconLabel = m_GizmoModeLocal ? AXLE_ICON_BOX " Local" : AXLE_ICON_GLOBE " World";
-        if (Axle::EditorWidgets::HudIconButton("##HudGizmoSpace", spaceIconLabel, m_GizmoModeLocal,
+        const char* spaceIconLabel = m_GizmoModeLocal ? KITE_ICON_BOX " Local" : KITE_ICON_GLOBE " World";
+        if (Kite::EditorWidgets::HudIconButton("##HudGizmoSpace", spaceIconLabel, m_GizmoModeLocal,
                 "Toggle Gizmo Coordinate Space: World vs Local", {}, ImVec2(66.0f, rowH))) {
             m_GizmoModeLocal = !m_GizmoModeLocal;
         }
 
         ImGui::SameLine(0.0f, 3.0f);
-        if (Axle::EditorWidgets::HudIconButton("##HudSnapToggle", AXLE_ICON_MAGNET " Snap", m_SnapEnabled,
+        if (Kite::EditorWidgets::HudIconButton("##HudSnapToggle", KITE_ICON_MAGNET " Snap", m_SnapEnabled,
                 "Toggle Transform Grid Snapping", {}, ImVec2(58.0f, rowH))) {
             m_SnapEnabled = !m_SnapEnabled;
         }
@@ -2374,28 +2374,28 @@ void EditorLayer::RenderViewportHeaderBar() {
     ImGui::BeginGroup();
     {
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2.0f, 0.0f));
-        if (Axle::EditorWidgets::HudIconButton("##Hud2DMode", "2D", is2DMode,
+        if (Kite::EditorWidgets::HudIconButton("##Hud2DMode", "2D", is2DMode,
                 "Toggle Viewport 2D UI Edit Mode", {}, ImVec2(28.0f, rowH))) {
             Set2DViewMode(!is2DMode);
         }
         ImGui::SameLine();
-        if (Axle::EditorWidgets::HudIconButton("##HudUIOverlay", "UI", m_ShowUIOverlay,
+        if (Kite::EditorWidgets::HudIconButton("##HudUIOverlay", "UI", m_ShowUIOverlay,
                 "Toggle UI Canvas Live Overlay Preview", {}, ImVec2(28.0f, rowH))) {
             m_ShowUIOverlay = !m_ShowUIOverlay;
         }
         ImGui::SameLine();
-        if (Axle::EditorWidgets::HudIconButton("##HudWireDebug", "Wire", m_ShowPhysicsDebug,
+        if (Kite::EditorWidgets::HudIconButton("##HudWireDebug", "Wire", m_ShowPhysicsDebug,
                 "Toggle Wireframe Physics Debug [F1]", {}, ImVec2(40.0f, rowH))) {
             m_ShowPhysicsDebug = !m_ShowPhysicsDebug;
         }
 
         ImGui::SameLine(0.0f, 4.0f);
-        Axle::EditorWidgets::ToolbarSeparator(16.0f);
+        Kite::EditorWidgets::ToolbarSeparator(16.0f);
         ImGui::SameLine(0.0f, 4.0f);
 
         const bool gameCamActive = (m_SceneState == SceneState::Play && !m_UseEditorCameraInPlay);
-        const char* camLabel = gameCamActive ? (AXLE_ICON_VIDEO " Game") : (AXLE_ICON_CAMERA " Fly");
-        if (Axle::EditorWidgets::HudIconButton("##HudCamSwitch", camLabel, gameCamActive,
+        const char* camLabel = gameCamActive ? (KITE_ICON_VIDEO " Game") : (KITE_ICON_CAMERA " Fly");
+        if (Kite::EditorWidgets::HudIconButton("##HudCamSwitch", camLabel, gameCamActive,
                 "Switch between Free-Fly and Gameplay Camera [C / F2]", {}, ImVec2(62.0f, rowH))) {
             m_UseEditorCameraInPlay = !m_UseEditorCameraInPlay;
             if (m_UseEditorCameraInPlay) {
@@ -2417,8 +2417,8 @@ void EditorLayer::RenderViewportHeaderBar() {
 
         ImGui::SameLine(0.0f, 4.0f);
         const bool fxOpen = ImGui::IsPopupOpen("RenderFXPopup");
-        if (Axle::EditorWidgets::HudIconButton("##HudRenderFXBtn",
-                AXLE_ICON_SPARKLES " Render FX " AXLE_ICON_CHEVRON_DOWN,
+        if (Kite::EditorWidgets::HudIconButton("##HudRenderFXBtn",
+                KITE_ICON_SPARKLES " Render FX " KITE_ICON_CHEVRON_DOWN,
                 fxOpen || m_PinRenderFXPopup,
                 "Configure Viewport Post-Processing & Lighting FX", {}, ImVec2(106.0f, rowH)) ||
             (m_PinRenderFXPopup && !fxOpen)) {
@@ -2436,8 +2436,8 @@ void EditorLayer::RenderViewportHeaderBar() {
     m_ViewportHudPilotRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
     if (!wrapped && m_SceneState == SceneState::Edit && IsPilotingCamera() && m_Scene &&
         m_Scene->GetRegistry().valid(m_PilotedCameraEntity)) {
-        Axle::Entity piloted{ m_PilotedCameraEntity, m_Scene.get() };
-        const std::string banner = std::string(AXLE_ICON_VIDEO " Piloting: ") + piloted.GetName();
+        Kite::Entity piloted{ m_PilotedCameraEntity, m_Scene.get() };
+        const std::string banner = std::string(KITE_ICON_VIDEO " Piloting: ") + piloted.GetName();
         const float textW = ImGui::CalcTextSize(banner.c_str()).x;
         const float pillW = textW + 64.0f;
         const float pillX = std::max(lMax.x + 8.0f, std::min(rMin.x - pillW - 8.0f, barStart.x + (availW - pillW) * 0.5f));
@@ -2448,7 +2448,7 @@ void EditorLayer::RenderViewportHeaderBar() {
                 ImGui::AlignTextToFramePadding();
                 ImGui::TextColored(ImVec4(0.45f, 0.80f, 1.0f, 1.0f), "%s", banner.c_str());
                 ImGui::SameLine(0.0f, 6.0f);
-                if (Axle::EditorWidgets::HudIconButton("##HudPilotEject", "Eject", true,
+                if (Kite::EditorWidgets::HudIconButton("##HudPilotEject", "Eject", true,
                         "Stop piloting this camera and keep current pose", {}, ImVec2(48.0f, rowH))) {
                     StopPilotingCamera();
                 }
@@ -2463,9 +2463,9 @@ void EditorLayer::RenderViewportHeaderBar() {
     const float barBottomY = std::max(lMax.y, rMax.y) + padY;
     barSplitter.SetCurrentChannel(dl, 0);
     dl->AddRectFilled(barStart, ImVec2(barStart.x + availW, barBottomY),
-                      Axle::EditorTheme::ToU32(Axle::EditorTheme::BgElevated));
+                      Kite::EditorTheme::ToU32(Kite::EditorTheme::BgElevated));
     dl->AddLine(ImVec2(barStart.x, barBottomY - 1.0f), ImVec2(barStart.x + availW, barBottomY - 1.0f),
-                Axle::EditorTheme::ToU32(Axle::EditorTheme::SeparatorLine), 1.0f);
+                Kite::EditorTheme::ToU32(Kite::EditorTheme::SeparatorLine), 1.0f);
     barSplitter.Merge(dl);
 
     // Advance cursor cleanly below the header bar so Viewport Image starts right beneath it
@@ -2500,10 +2500,10 @@ void EditorLayer::RenderFXPopup() {
         presetSelected = true;
     }
     fxTooltip("Select Low/Medium/High/Ultra render tier; individual overrides switch preset to Custom.");
-    const auto fxPolicy = Axle::RHI::RHIDevice::Get().IsNativeReady()
-        ? Axle::RenderBackendPolicy::FromDevice(Axle::RHI::RHIDevice::Get().GetCapabilities())
-        : Axle::RenderBackendPolicy::FromBackend(Axle::RendererBackendType::OpenGL_Compatibility);
-    const auto fxBudget = Axle::ComputeRenderQualityBudgetReport(m_ViewportWidth, m_ViewportHeight, m_LastRenderSettings, &fxPolicy);
+    const auto fxPolicy = Kite::RHI::RHIDevice::Get().IsNativeReady()
+        ? Kite::RenderBackendPolicy::FromDevice(Kite::RHI::RHIDevice::Get().GetCapabilities())
+        : Kite::RenderBackendPolicy::FromBackend(Kite::RendererBackendType::OpenGL_Compatibility);
+    const auto fxBudget = Kite::ComputeRenderQualityBudgetReport(m_ViewportWidth, m_ViewportHeight, m_LastRenderSettings, &fxPolicy);
     ImGui::TextDisabled("Budget: %s", fxBudget.Summary.c_str());
     ImGui::Separator();
     ImGui::TextDisabled("Viewport Post-Processing & Lighting (Project-Synced)");
@@ -2518,7 +2518,7 @@ void EditorLayer::RenderFXPopup() {
     fxTooltip("Mirrored planar reflections with oblique clipping and SSR/Probe/Sky fallback (requires MSAA 1x).");
     if (m_EnablePlanarReflections) {
         if (ImGui::SliderFloat("Planar Scale##FXPlanarScale", &m_PlanarReflectionResolutionScale,
-            Axle::RHI::RHIViewTargets::MinPlanarResolutionScale, Axle::RHI::RHIViewTargets::MaxPlanarResolutionScale, "%.2f")) {
+            Kite::RHI::RHIViewTargets::MinPlanarResolutionScale, Kite::RHI::RHIViewTargets::MaxPlanarResolutionScale, "%.2f")) {
             fxChanged = true;
         }
         fxTooltip("Offscreen planar mirror resolution scale [0.25..1.0].");
@@ -2608,9 +2608,9 @@ void EditorLayer::RenderFXPopup() {
     fxTooltip("Hardware multi-sample anti-aliasing [1x..8x]; values > 1x bypass single-sample screen passes.");
     ImGui::Separator();
     if (ImGui::SliderInt("Hi-Z Debug Level (-1=Off)", &m_HiZVisualizationLevel, -1,
-        static_cast<int>(Axle::RHI::RHIViewTargets::MaxHiZLevels) - 1)) {
+        static_cast<int>(Kite::RHI::RHIViewTargets::MaxHiZLevels) - 1)) {
         m_HiZVisualizationLevel = std::clamp(m_HiZVisualizationLevel, -1,
-            static_cast<int>(Axle::RHI::RHIViewTargets::MaxHiZLevels) - 1);
+            static_cast<int>(Kite::RHI::RHIViewTargets::MaxHiZLevels) - 1);
     }
     fxTooltip("Inspect conservative min-depth Hi-Z mip level in the viewport (-1 disables debug view).");
     if (ImGui::Button("Reset Render FX Defaults")) {
@@ -2620,19 +2620,19 @@ void EditorLayer::RenderFXPopup() {
     fxTooltip("Restore standardized Editor/Runtime Render FX defaults and sync to active ProjectConfig.");
     if (fxChanged) {
         if (!presetSelected) {
-            Axle::SceneRenderSettings candidate{};
-            Axle::RenderSettingsSync::ApplyToSceneSettings(
+            Kite::SceneRenderSettings candidate{};
+            Kite::RenderSettingsSync::ApplyToSceneSettings(
                 BuildEditorProjectRenderSettings(), candidate,
                 m_ViewportFogOverride, true,
                 m_ViewportDDGIOverride, IsViewportDDGIEnabled(), std::nullopt);
-            m_QualityPreset = static_cast<int>(Axle::DetectRenderQualityPreset(candidate));
+            m_QualityPreset = static_cast<int>(Kite::DetectRenderQualityPreset(candidate));
         }
         SyncEditorRenderSettingsToProject();
     }
     {
-        const auto policy = Axle::RHI::RHIDevice::Get().IsNativeReady()
-            ? Axle::RenderBackendPolicy::FromDevice(Axle::RHI::RHIDevice::Get().GetCapabilities())
-            : Axle::RenderBackendPolicy::FromBackend(Axle::RendererBackendType::OpenGL_Compatibility);
+        const auto policy = Kite::RHI::RHIDevice::Get().IsNativeReady()
+            ? Kite::RenderBackendPolicy::FromDevice(Kite::RHI::RHIDevice::Get().GetCapabilities())
+            : Kite::RenderBackendPolicy::FromBackend(Kite::RendererBackendType::OpenGL_Compatibility);
         auto fallbacks = policy.CollectFallbacks(m_LastRenderSettings);
         for (const auto& extra : m_LastMainViewFallbacks) {
             if (std::find(fallbacks.begin(), fallbacks.end(), extra) == fallbacks.end()) {
@@ -2641,7 +2641,7 @@ void EditorLayer::RenderFXPopup() {
         }
         if (!fallbacks.empty()) {
             ImGui::Separator();
-            ImGui::TextColored(Axle::EditorTheme::WarningAmber, "Capability / Fallback Diagnostics:");
+            ImGui::TextColored(Kite::EditorTheme::WarningAmber, "Capability / Fallback Diagnostics:");
             for (const auto& reason : fallbacks) {
                 ImGui::TextDisabled("  - %s", reason.c_str());
             }
@@ -2735,12 +2735,12 @@ void EditorLayer::OnImGuiRender() {
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Build")) {
-            bool canCompile = !Axle::ScriptCompiler::Get().IsCompiling();
+            bool canCompile = !Kite::ScriptCompiler::Get().IsCompiling();
             if (ImGui::MenuItem("Compile Scripts", "F9 / Ctrl+B", false, canCompile)) {
                 TriggerScriptCompilationAndReload();
             }
             ImGui::Separator();
-            if (ImGui::MenuItem("Export Standalone Game (Package .axlepak)...", "Ctrl+Shift+E")) {
+            if (ImGui::MenuItem("Export Standalone Game (Package .kitepak)...", "Ctrl+Shift+E")) {
                 m_ShowExportGameModal = true;
             }
             ImGui::Separator();
@@ -2758,7 +2758,7 @@ void EditorLayer::OnImGuiRender() {
                     m_SceneHistory.BeginTransaction(*m_Scene, "Create Entity", {}, m_PhysicsScene.get(), &m_SerializerContext);
                 }
                 auto entity = m_Scene->CreateEntity("Empty Entity");
-                entity.AddComponent<Axle::TransformComponent>();
+                entity.AddComponent<Kite::TransformComponent>();
                 m_SceneHierarchyPanel.SetSelectedEntity(entity);
                 if (m_SceneState == SceneState::Edit && m_Scene) {
                     if (m_SceneHistory.CommitTransaction(*m_Scene, m_PhysicsScene.get(), &m_SerializerContext, false)) {
@@ -2940,12 +2940,12 @@ void EditorLayer::OnImGuiRender() {
                 ImGui::EndMenu();
             }
             ImGui::Separator();
-            bool isMaximized = Axle::Application::Get().GetWindow().IsMaximized();
+            bool isMaximized = Kite::Application::Get().GetWindow().IsMaximized();
             if (ImGui::MenuItem(isMaximized ? "Restore Window" : "Maximize Window", "F11")) {
                 if (isMaximized) {
-                    Axle::Application::Get().GetWindow().Restore();
+                    Kite::Application::Get().GetWindow().Restore();
                 } else {
-                    Axle::Application::Get().GetWindow().Maximize();
+                    Kite::Application::Get().GetWindow().Maximize();
                 }
             }
             if (ImGui::MenuItem("Reset Default Layout")) {
@@ -2967,31 +2967,31 @@ void EditorLayer::OnImGuiRender() {
 
         // Right-aligned Project & Graphics API pill inside Menu Bar
         const char* rhiShort = "OpenGL 4.5";
-        ImVec4 rhiBadgeCol = Axle::EditorTheme::CatShader;
+        ImVec4 rhiBadgeCol = Kite::EditorTheme::CatShader;
         if (m_RHIViewport && m_RHIViewport->IsValid()) {
-            if (Axle::RHI::RHIDevice::Get().IsNativeReady() && Axle::RHI::RHIDevice::Get().GetBackend() == Axle::RHI::RHIType::Vulkan) {
+            if (Kite::RHI::RHIDevice::Get().IsNativeReady() && Kite::RHI::RHIDevice::Get().GetBackend() == Kite::RHI::RHIType::Vulkan) {
                 rhiShort = "Vulkan 1.3";
-                rhiBadgeCol = Axle::EditorTheme::CatMaterial;
+                rhiBadgeCol = Kite::EditorTheme::CatMaterial;
             } else {
                 rhiShort = "Direct3D 12";
-                rhiBadgeCol = Axle::EditorTheme::AccentBlue;
+                rhiBadgeCol = Kite::EditorTheme::AccentBlue;
             }
         }
-        std::string projName = m_CurrentProjectPath.empty() ? "Sandbox" : Axle::PathToUtf8(m_CurrentProjectPath.stem());
+        std::string projName = m_CurrentProjectPath.empty() ? "Sandbox" : Kite::PathToUtf8(m_CurrentProjectPath.stem());
         const float badgeEstimate = ImGui::CalcTextSize(projName.c_str()).x + ImGui::CalcTextSize(rhiShort).x + 42.0f;
         const float menuRightEdge = ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - 10.0f;
         if (ImGui::GetCursorScreenPos().x + badgeEstimate < menuRightEdge) {
             ImGui::SameLine();
             ImGui::SetCursorPosX(ImGui::GetWindowWidth() - badgeEstimate - 10.0f);
-            ImGui::TextColored(Axle::EditorTheme::TextMuted, "%s", projName.c_str());
+            ImGui::TextColored(Kite::EditorTheme::TextMuted, "%s", projName.c_str());
             ImGui::SameLine(0.0f, 6.0f);
-            Axle::EditorWidgets::CategoryBadge(rhiShort, rhiBadgeCol, false);
+            Kite::EditorWidgets::CategoryBadge(rhiShort, rhiBadgeCol, false);
         }
 
         ImGui::EndMainMenuBar();
     }
 
-    m_EditorPreferences.Draw(Axle::Application::Get().GetWindow());
+    m_EditorPreferences.Draw(Kite::Application::Get().GetWindow());
 
     // 2. Render UE5-style Extensible Workspace Tab Bar ([Scene] | [Studio Tabs...] [+])
     constexpr float kWorkspaceTabBarHeight = 30.0f;
@@ -3044,10 +3044,10 @@ void EditorLayer::OnImGuiRender() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
 
-    ImGui::Begin("AxleEngineDockSpace", nullptr, dockspaceWindowFlags);
+    ImGui::Begin("KiteEngineDockSpace", nullptr, dockspaceWindowFlags);
     ImGui::PopStyleVar(3);
 
-    ImGuiID dockspaceID = ImGui::GetID("AxleMainDockspace");
+    ImGuiID dockspaceID = ImGui::GetID("KiteMainDockspace");
     ImGuiDockNodeFlags dockspaceNodeFlags = ImGuiDockNodeFlags_NoWindowMenuButton;
     if (materialWorkspaceActive) {
         dockspaceNodeFlags |= ImGuiDockNodeFlags_KeepAliveOnly;
@@ -3079,12 +3079,12 @@ void EditorLayer::OnImGuiRender() {
 
         ImGui::DockBuilderFinish(dockspaceID);
     }
-    ImGui::End(); // End AxleEngineDockSpace
+    ImGui::End(); // End KiteEngineDockSpace
 
     if (materialWorkspaceActive) {
         m_ViewportHovered = false;
         m_ViewportFocused = false;
-        Axle::Input::SetViewportHovered(false);
+        Kite::Input::SetViewportHovered(false);
 
         RenderActiveWorkspaceTab(*activeStudioTab, dockspacePos, dockspaceSize);
     } else {
@@ -3097,10 +3097,10 @@ void EditorLayer::OnImGuiRender() {
 
     ImVec2 viewportSize = ImGui::GetContentRegionAvail();
     if (viewportSize.x > 0.0f && viewportSize.y > 0.0f &&
-        (m_ViewportWidth != static_cast<Axle::u32>(viewportSize.x) ||
-         m_ViewportHeight != static_cast<Axle::u32>(viewportSize.y))) {
-        m_ViewportWidth = static_cast<Axle::u32>(viewportSize.x);
-        m_ViewportHeight = static_cast<Axle::u32>(viewportSize.y);
+        (m_ViewportWidth != static_cast<Kite::u32>(viewportSize.x) ||
+         m_ViewportHeight != static_cast<Kite::u32>(viewportSize.y))) {
+        m_ViewportWidth = static_cast<Kite::u32>(viewportSize.x);
+        m_ViewportHeight = static_cast<Kite::u32>(viewportSize.y);
         if (m_Framebuffer) {
             m_Framebuffer->Resize(m_ViewportWidth, m_ViewportHeight);
         }
@@ -3109,7 +3109,7 @@ void EditorLayer::OnImGuiRender() {
             ClearRHIViewport();
         }
         m_CameraController->OnResize(m_ViewportWidth, m_ViewportHeight);
-        Axle::RenderService::Get().SetViewportSize(m_ViewportWidth, m_ViewportHeight);
+        Kite::RenderService::Get().SetViewportSize(m_ViewportWidth, m_ViewportHeight);
     }
 
     if (m_RHIViewport && m_RHIViewport->IsValid()) {
@@ -3146,7 +3146,7 @@ void EditorLayer::OnImGuiRender() {
 
     m_ViewportFocused = ImGui::IsWindowFocused();
     m_ViewportHovered = ImGui::IsWindowHovered() && !overViewportHud;
-    Axle::Input::SetViewportHovered(m_ViewportHovered);
+    Kite::Input::SetViewportHovered(m_ViewportHovered);
 
     // Viewport Mouse-Wheel (2D Ortho Zoom, 3D RMB+Wheel Fly Speed, or 3D Dolly)
     if (m_ViewportHovered && m_CameraController) {
@@ -3155,7 +3155,7 @@ void EditorLayer::OnImGuiRender() {
             if (m_CameraController->Is2DMode()) {
                 const float zoomFactor = (wheel > 0.0f) ? 0.88f : 1.14f;
                 m_CameraController->SetOrthographicSize(std::clamp(m_CameraController->GetOrthographicSize() * zoomFactor, 1.0f, 2000.0f));
-            } else if (Axle::Input::IsMouseButtonPressed(Axle::MouseCode::ButtonRight)) {
+            } else if (Kite::Input::IsMouseButtonPressed(Kite::MouseCode::ButtonRight)) {
                 m_CameraController->AdjustMoveSpeedByScroll(wheel);
             } else {
                 m_CameraController->DollyByScroll(wheel);
@@ -3170,12 +3170,12 @@ void EditorLayer::OnImGuiRender() {
         if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
             const char* pathStr = static_cast<const char*>(payload->Data);
             std::filesystem::path assetPath(pathStr);
-            std::string ext = Axle::PathToUtf8(assetPath.extension());
+            std::string ext = Kite::PathToUtf8(assetPath.extension());
             std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
 
-            if (ext == ".axlescene" || ext == ".scene") {
+            if (ext == ".kitescene" || ext == ".scene") {
                 OpenScene(assetPath);
-            } else if (ext == ".axleasset" && Axle::PrefabSerializer::IsPrefabFile(assetPath)) {
+            } else if (ext == ".kiteasset" && Kite::PrefabSerializer::IsPrefabFile(assetPath)) {
                 glm::vec3 spawnPos(0.0f, 0.0f, 0.0f);
                 ImVec2 mousePos = ImGui::GetMousePos();
                 float mouseX = mousePos.x - viewportMin.x;
@@ -3197,7 +3197,7 @@ void EditorLayer::OnImGuiRender() {
                     glm::vec3 rayOrigin = glm::vec3(nearW);
                     glm::vec3 rayDir = glm::normalize(glm::vec3(farW - nearW));
 
-                    Axle::RayCastHit hit;
+                    Kite::RayCastHit hit;
                     if (m_PhysicsScene && m_PhysicsScene->CastRay(rayOrigin, rayDir, 500.0f, hit)) {
                         spawnPos = hit.Position;
                     } else {
@@ -3218,19 +3218,19 @@ void EditorLayer::OnImGuiRender() {
                 auto spawned = m_Scene->InstantiatePrefab(assetPath, m_PhysicsScene.get(), spawnPos, &m_SerializerContext);
                 if (spawned) {
                     m_SceneHierarchyPanel.SetSelectedEntity(spawned);
-                    AXLE_INFO("Instantiated Prefab '{0}' into Viewport at ({1:.2f}, {2:.2f}, {3:.2f})",
-                        Axle::PathToUtf8(assetPath.stem()), spawnPos.x, spawnPos.y, spawnPos.z);
+                    KITE_INFO("Instantiated Prefab '{0}' into Viewport at ({1:.2f}, {2:.2f}, {3:.2f})",
+                        Kite::PathToUtf8(assetPath.stem()), spawnPos.x, spawnPos.y, spawnPos.z);
                 }
-            } else if (ext == ".axlemesh" || ext == ".axle" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
-                if (ext != ".axlemesh" && ext != ".axle") {
-                    std::filesystem::path axlePath = assetPath.parent_path() / (Axle::PathToUtf8(assetPath.stem()) + ".axlemesh");
-                    if (!std::filesystem::exists(axlePath)) {
-                        Axle::AssetSerializer::AutoConvertModel(assetPath, axlePath, true);
+            } else if (ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
+                if (ext != ".kitemesh" && ext != ".kite") {
+                    std::filesystem::path kitePath = assetPath.parent_path() / (Kite::PathToUtf8(assetPath.stem()) + ".kitemesh");
+                    if (!std::filesystem::exists(kitePath)) {
+                        Kite::AssetSerializer::AutoConvertModel(assetPath, kitePath, true);
                     }
-                    assetPath = axlePath;
+                    assetPath = kitePath;
                 }
 
-                auto pkg = Axle::AssetSerializer::LoadPackage(assetPath);
+                auto pkg = Kite::AssetSerializer::LoadPackage(assetPath);
                 if (pkg.Success) {
                     glm::vec3 spawnPos(0.0f, 0.0f, 0.0f);
                     ImVec2 mousePos = ImGui::GetMousePos();
@@ -3253,7 +3253,7 @@ void EditorLayer::OnImGuiRender() {
                         glm::vec3 rayOrigin = glm::vec3(nearW);
                         glm::vec3 rayDir = glm::normalize(glm::vec3(farW - nearW));
 
-                        Axle::RayCastHit hit;
+                        Kite::RayCastHit hit;
                         if (m_PhysicsScene && m_PhysicsScene->CastRay(rayOrigin, rayDir, 500.0f, hit)) {
                             spawnPos = hit.Position;
                         } else {
@@ -3272,44 +3272,44 @@ void EditorLayer::OnImGuiRender() {
                     }
 
                     if (pkg.IsPackage) {
-                        std::string rootTag = pkg.Name.empty() ? Axle::PathToUtf8(assetPath.stem()) : pkg.Name;
+                        std::string rootTag = pkg.Name.empty() ? Kite::PathToUtf8(assetPath.stem()) : pkg.Name;
                         auto rootEntity = m_Scene->CreateEntity(rootTag);
-                        rootEntity.AddComponent<Axle::TransformComponent>(spawnPos, glm::vec3(1.0f));
-                        auto& rootHierarchy = rootEntity.AddComponent<Axle::HierarchyComponent>();
+                        rootEntity.AddComponent<Kite::TransformComponent>(spawnPos, glm::vec3(1.0f));
+                        auto& rootHierarchy = rootEntity.AddComponent<Kite::HierarchyComponent>();
 
                         for (const auto& part : pkg.Parts) {
                             auto childEntity = m_Scene->CreateEntity(part.Name);
-                            auto& ct = childEntity.AddComponent<Axle::TransformComponent>(part.LocalTranslation, part.LocalScale);
+                            auto& ct = childEntity.AddComponent<Kite::TransformComponent>(part.LocalTranslation, part.LocalScale);
                             ct.Rotation = part.LocalRotation;
 
                             auto partFullPath = assetPath.parent_path() / part.RelativePath;
-                            auto partVao = Axle::CreateVertexArrayFromMeshSource(part.LoadedMesh.SourceData);
-                            childEntity.AddComponent<Axle::MeshInstance3D>(
+                            auto partVao = Kite::CreateVertexArrayFromMeshSource(part.LoadedMesh.SourceData);
+                            childEntity.AddComponent<Kite::MeshInstance3D>(
                                 partVao ? partVao : m_CubeMesh,
-                                Axle::PathToUtf8(partFullPath),
+                                Kite::PathToUtf8(partFullPath),
                                 part.LoadedMesh.SourceData.PatternMode,
                                 part.LoadedMesh.SourceData.TileScale,
                                 part.LoadedMesh.SourceData.ColorPrimary,
                                 part.LoadedMesh.SourceData.ColorSecondary
                             );
 
-                            childEntity.AddComponent<Axle::HierarchyComponent>((entt::entity)rootEntity);
+                            childEntity.AddComponent<Kite::HierarchyComponent>((entt::entity)rootEntity);
                             rootHierarchy.Children.push_back((entt::entity)childEntity);
                         }
 
                         m_SceneHierarchyPanel.SetSelectedEntity(rootEntity);
-                        AXLE_INFO("Instantiated Model Package '{0}' ({1} submeshes) into Viewport at ({2:.2f}, {3:.2f}, {4:.2f})",
+                        KITE_INFO("Instantiated Model Package '{0}' ({1} submeshes) into Viewport at ({2:.2f}, {3:.2f}, {4:.2f})",
                             rootTag, pkg.Parts.size(), spawnPos.x, spawnPos.y, spawnPos.z);
                     } else if (!pkg.Parts.empty()) {
                         const auto& part = pkg.Parts[0];
-                        std::string entityTag = pkg.Name.empty() ? Axle::PathToUtf8(assetPath.stem()) : pkg.Name;
+                        std::string entityTag = pkg.Name.empty() ? Kite::PathToUtf8(assetPath.stem()) : pkg.Name;
                         auto entity = m_Scene->CreateEntity(entityTag);
-                        entity.AddComponent<Axle::TransformComponent>(spawnPos, glm::vec3(1.0f));
+                        entity.AddComponent<Kite::TransformComponent>(spawnPos, glm::vec3(1.0f));
 
-                        auto partVao = Axle::CreateVertexArrayFromMeshSource(part.LoadedMesh.SourceData);
-                        entity.AddComponent<Axle::MeshInstance3D>(
+                        auto partVao = Kite::CreateVertexArrayFromMeshSource(part.LoadedMesh.SourceData);
+                        entity.AddComponent<Kite::MeshInstance3D>(
                             partVao ? partVao : m_CubeMesh,
-                            Axle::PathToUtf8(assetPath),
+                            Kite::PathToUtf8(assetPath),
                             part.LoadedMesh.SourceData.PatternMode,
                             part.LoadedMesh.SourceData.TileScale,
                             part.LoadedMesh.SourceData.ColorPrimary,
@@ -3317,18 +3317,18 @@ void EditorLayer::OnImGuiRender() {
                         );
 
                         m_SceneHierarchyPanel.SetSelectedEntity(entity);
-                        AXLE_INFO("Instantiated 3D model '{0}' into Viewport at ({1:.2f}, {2:.2f}, {3:.2f})",
+                        KITE_INFO("Instantiated 3D model '{0}' into Viewport at ({1:.2f}, {2:.2f}, {3:.2f})",
                             entityTag, spawnPos.x, spawnPos.y, spawnPos.z);
                     }
                 }
-            } else if (ext == ".axleasset" ||
+            } else if (ext == ".kiteasset" ||
                        ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".hdr") {
                 // Determine target entity under cursor via Physics Raycast or Mesh OBB
                 ImVec2 mousePos = ImGui::GetMousePos();
                 float mouseX = mousePos.x - viewportMin.x;
                 float mouseY = mousePos.y - viewportMin.y;
 
-                Axle::Entity hitEntity;
+                Kite::Entity hitEntity;
                 if (mouseX >= 0.0f && mouseX < viewportBounds.x && mouseY >= 0.0f && mouseY < viewportBounds.y) {
                     float ndcX = (2.0f * (mouseX / viewportBounds.x)) - 1.0f;
                     float ndcY = 1.0f - (2.0f * (mouseY / viewportBounds.y));
@@ -3342,16 +3342,16 @@ void EditorLayer::OnImGuiRender() {
                     glm::vec3 rayOrigin = glm::vec3(nearW);
                     glm::vec3 rayDir = glm::normalize(glm::vec3(farW - nearW));
 
-                    Axle::RayCastHit hit;
+                    Kite::RayCastHit hit;
                     if (m_PhysicsScene && m_PhysicsScene->CastRay(rayOrigin, rayDir, 500.0f, hit)) {
                         hitEntity = m_Scene->FindEntityByBodyID(hit.HitBodyID);
                     }
 
                     if (!hitEntity) {
                         float closestDist = 100000.0f;
-                        auto meshView = m_Scene->GetRegistry().view<Axle::TransformComponent, Axle::MeshInstance3D>();
+                        auto meshView = m_Scene->GetRegistry().view<Kite::TransformComponent, Kite::MeshInstance3D>();
                         for (auto entityID : meshView) {
-                            Axle::Entity candidate(entityID, m_Scene.get());
+                            Kite::Entity candidate(entityID, m_Scene.get());
                             glm::mat4 worldTransform = candidate.GetWorldTransform();
                             glm::mat4 invTransform = glm::inverse(worldTransform);
                             glm::vec3 localOrigin = glm::vec3(invTransform * glm::vec4(rayOrigin, 1.0f));
@@ -3390,15 +3390,15 @@ void EditorLayer::OnImGuiRender() {
 
                 if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".hdr") {
                     isTexture = true;
-                    auto desc = Axle::TextureDescriptor::CreateFromImageFile(assetPath, Axle::FileSystem::GetAssetDirectory());
+                    auto desc = Kite::TextureDescriptor::CreateFromImageFile(assetPath, Kite::FileSystem::GetAssetDirectory());
                     textureSourcePath = desc.Source;
                     textureType = desc.Type;
-                } else if (ext == ".axleasset") {
-                    Axle::AssetKind kind = Axle::AssetDSL::PeekAssetKindFromFile(Axle::PathToUtf8(assetPath));
-                    if (kind == Axle::AssetKind::Texture) {
+                } else if (ext == ".kiteasset") {
+                    Kite::AssetKind kind = Kite::AssetDSL::PeekAssetKindFromFile(Kite::PathToUtf8(assetPath));
+                    if (kind == Kite::AssetKind::Texture) {
                         isTexture = true;
-                        Axle::TextureDescriptor desc;
-                        if (Axle::TextureDescriptor::Load(Axle::PathToUtf8(assetPath), desc)) {
+                        Kite::TextureDescriptor desc;
+                        if (Kite::TextureDescriptor::Load(Kite::PathToUtf8(assetPath), desc)) {
                             textureSourcePath = desc.Source;
                             textureType = desc.Type;
                         }
@@ -3407,10 +3407,10 @@ void EditorLayer::OnImGuiRender() {
 
                 if (isTexture) {
                     if (hitEntity) {
-                        if (!hitEntity.HasComponent<Axle::MaterialComponent>()) {
-                            hitEntity.AddComponent<Axle::MaterialComponent>();
+                        if (!hitEntity.HasComponent<Kite::MaterialComponent>()) {
+                            hitEntity.AddComponent<Kite::MaterialComponent>();
                         }
-                        auto& mc = hitEntity.GetComponent<Axle::MaterialComponent>();
+                        auto& mc = hitEntity.GetComponent<Kite::MaterialComponent>();
                         if (textureType == "NormalMap") {
                             mc.NormalPath = textureSourcePath;
                             mc.UseNormalMap = true;
@@ -3428,46 +3428,46 @@ void EditorLayer::OnImGuiRender() {
                             if (mc.RHIMaterialAsset) { mc.RHIMaterialAsset->GetDesc().AlbedoPath = textureSourcePath; }
                         }
                         m_SceneHierarchyPanel.SetSelectedEntity(hitEntity);
-                        AXLE_INFO("Applied Texture '{0}' ({1}) onto Entity '{2}'",
-                            Axle::PathToUtf8(assetPath.filename()), textureType, hitEntity.GetName());
+                        KITE_INFO("Applied Texture '{0}' ({1}) onto Entity '{2}'",
+                            Kite::PathToUtf8(assetPath.filename()), textureType, hitEntity.GetName());
                     } else {
                         m_SceneHierarchyPanel.SetSelectedAsset(assetPath);
                     }
                 } else {
                     // Material assignment (Flat vs Graph discrimination — never invoke Material::Load on Graph)
-                    if (Axle::MaterialGraphSession::InspectMaterialAssetFile(assetPath) == Axle::MaterialAssetFormat::Graph) {
+                    if (Kite::MaterialGraphSession::InspectMaterialAssetFile(assetPath) == Kite::MaterialAssetFormat::Graph) {
                         if (hitEntity) {
-                            if (!hitEntity.HasComponent<Axle::MaterialComponent>()) {
-                                hitEntity.AddComponent<Axle::MaterialComponent>();
+                            if (!hitEntity.HasComponent<Kite::MaterialComponent>()) {
+                                hitEntity.AddComponent<Kite::MaterialComponent>();
                             }
-                            auto& mc = hitEntity.GetComponent<Axle::MaterialComponent>();
-                            if (Axle::SceneHierarchyPanel::ApplyMaterialAssetToComponent(assetPath, mc)) {
+                            auto& mc = hitEntity.GetComponent<Kite::MaterialComponent>();
+                            if (Kite::SceneHierarchyPanel::ApplyMaterialAssetToComponent(assetPath, mc)) {
                                 m_SceneHierarchyPanel.SetSelectedEntity(hitEntity);
-                                AXLE_INFO("Applied Material Graph '{0}' onto Entity '{1}' (Handle: {2})",
-                                    Axle::PathToUtf8(assetPath.stem()), hitEntity.GetName(), (uint64_t)mc.MaterialHandle);
+                                KITE_INFO("Applied Material Graph '{0}' onto Entity '{1}' (Handle: {2})",
+                                    Kite::PathToUtf8(assetPath.stem()), hitEntity.GetName(), (uint64_t)mc.MaterialHandle);
                             }
                         } else {
                             m_SceneHierarchyPanel.SetSelectedAsset(assetPath);
                         }
                     } else {
-                        Axle::UUID matUUID = Axle::AssetManager::GetAssetUUID(assetPath);
-                        auto matAsset = Axle::MaterialCache::GetMaterial(assetPath);
+                        Kite::UUID matUUID = Kite::AssetManager::GetAssetUUID(assetPath);
+                        auto matAsset = Kite::MaterialCache::GetMaterial(assetPath);
                         if (hitEntity) {
-                            if (!hitEntity.HasComponent<Axle::MaterialComponent>()) {
-                                hitEntity.AddComponent<Axle::MaterialComponent>();
+                            if (!hitEntity.HasComponent<Kite::MaterialComponent>()) {
+                                hitEntity.AddComponent<Kite::MaterialComponent>();
                             }
-                            auto& mc = hitEntity.GetComponent<Axle::MaterialComponent>();
-                            mc.AssetPath = Axle::PathToUtf8(assetPath);
+                            auto& mc = hitEntity.GetComponent<Kite::MaterialComponent>();
+                            mc.AssetPath = Kite::PathToUtf8(assetPath);
                             if (matAsset) {
                                 mc.SetAsset(matUUID, matAsset);
                             }
-                            auto rhiMat = std::make_shared<Axle::RHI::RHIMaterial>();
+                            auto rhiMat = std::make_shared<Kite::RHI::RHIMaterial>();
                             if (rhiMat->Load(assetPath)) {
                                 mc.RHIMaterialAsset = rhiMat;
                             }
                             m_SceneHierarchyPanel.SetSelectedEntity(hitEntity);
-                            AXLE_INFO("Applied Material Asset '{0}' onto Entity '{1}' (Handle: {2})",
-                                Axle::PathToUtf8(assetPath.stem()), hitEntity.GetName(), (uint64_t)matUUID);
+                            KITE_INFO("Applied Material Asset '{0}' onto Entity '{1}' (Handle: {2})",
+                                Kite::PathToUtf8(assetPath.stem()), hitEntity.GetName(), (uint64_t)matUUID);
                         } else {
                             m_SceneHierarchyPanel.SetSelectedAsset(assetPath);
                         }
@@ -3475,13 +3475,13 @@ void EditorLayer::OnImGuiRender() {
                 }
             } else if (ext == ".hpp" || ext == ".cpp") {
                 // Drop Script into Viewport onto an Entity under the cursor
-                std::string scriptName = Axle::ScriptRegistry::ResolveScriptNameFromSourceFile(assetPath);
-                if (Axle::ScriptRegistry::Has(scriptName)) {
+                std::string scriptName = Kite::ScriptRegistry::ResolveScriptNameFromSourceFile(assetPath);
+                if (Kite::ScriptRegistry::Has(scriptName)) {
                     ImVec2 mousePos = ImGui::GetMousePos();
                     float mouseX = mousePos.x - viewportMin.x;
                     float mouseY = mousePos.y - viewportMin.y;
 
-                    Axle::Entity hitEntity;
+                    Kite::Entity hitEntity;
                     if (mouseX >= 0.0f && mouseX < viewportBounds.x && mouseY >= 0.0f && mouseY < viewportBounds.y) {
                         float ndcX = (2.0f * (mouseX / viewportBounds.x)) - 1.0f;
                         float ndcY = 1.0f - (2.0f * (mouseY / viewportBounds.y));
@@ -3495,7 +3495,7 @@ void EditorLayer::OnImGuiRender() {
                         glm::vec3 rayOrigin = glm::vec3(nearW);
                         glm::vec3 rayDir = glm::normalize(glm::vec3(farW - nearW));
 
-                        Axle::RayCastHit hit;
+                        Kite::RayCastHit hit;
                         if (m_PhysicsScene && m_PhysicsScene->CastRay(rayOrigin, rayDir, 500.0f, hit)) {
                             hitEntity = m_Scene->FindEntityByBodyID(hit.HitBodyID);
                         }
@@ -3506,12 +3506,12 @@ void EditorLayer::OnImGuiRender() {
                     }
 
                     if (hitEntity) {
-                        if (!hitEntity.HasComponent<Axle::ScriptStackComponent>()) {
-                            hitEntity.AddComponent<Axle::ScriptStackComponent>();
+                        if (!hitEntity.HasComponent<Kite::ScriptStackComponent>()) {
+                            hitEntity.AddComponent<Kite::ScriptStackComponent>();
                         }
-                        if (Axle::ScriptRegistry::BindByName(hitEntity, scriptName)) {
+                        if (Kite::ScriptRegistry::BindByName(hitEntity, scriptName)) {
                             m_SceneHierarchyPanel.SetSelectedEntity(hitEntity);
-                            AXLE_INFO("Attached Script '{0}' onto Entity '{1}'", scriptName, hitEntity.GetName());
+                            KITE_INFO("Attached Script '{0}' onto Entity '{1}'", scriptName, hitEntity.GetName());
                         }
                     }
                 }
@@ -3519,14 +3519,14 @@ void EditorLayer::OnImGuiRender() {
         }
 
         // Drop Stock UI Widget into Viewport Canvas -> open/route into Studio Session (M18-B1)
-        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(Axle::UIPalettePanel::DRAG_DROP_PAYLOAD_ID)) {
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(Kite::UIPalettePanel::DRAG_DROP_PAYLOAD_ID)) {
             const char* widgetTypeName = static_cast<const char*>(payload->Data);
             if (widgetTypeName && m_Scene) {
-                Axle::Entity canvasEntity = Axle::UIPalettePanel::GetOrCreateCanvasEntity(m_Scene.get());
-                if (canvasEntity && canvasEntity.HasComponent<Axle::UICanvasComponent>()) {
-                    auto& canvasComp = canvasEntity.GetComponent<Axle::UICanvasComponent>();
+                Kite::Entity canvasEntity = Kite::UIPalettePanel::GetOrCreateCanvasEntity(m_Scene.get());
+                if (canvasEntity && canvasEntity.HasComponent<Kite::UICanvasComponent>()) {
+                    auto& canvasComp = canvasEntity.GetComponent<Kite::UICanvasComponent>();
                     glm::vec2 refRes(1920.0f, 1080.0f);
-                    Axle::UICanvasScaleMode scaleMode = Axle::UICanvasScaleMode::ScaleWithScreenSize;
+                    Kite::UICanvasScaleMode scaleMode = Kite::UICanvasScaleMode::ScaleWithScreenSize;
                     float matchWH = 0.5f;
                     if (canvasComp.Definition) {
                         if (const auto* rootDef = canvasComp.Definition->FindNode(canvasComp.Definition->RootUID)) {
@@ -3535,12 +3535,12 @@ void EditorLayer::OnImGuiRender() {
                             matchWH = rootDef->MatchWidthOrHeight;
                         }
                     } else if (canvasComp.Document && canvasComp.Document->GetRootNode()) {
-                        if (const auto* rootCanvas = dynamic_cast<const Axle::UICanvasNode*>(canvasComp.Document->GetRootNode())) {
+                        if (const auto* rootCanvas = dynamic_cast<const Kite::UICanvasNode*>(canvasComp.Document->GetRootNode())) {
                             refRes = rootCanvas->ReferenceResolution;
                         }
                     }
 
-                    const Axle::UICanvasMapping sceneMap = Axle::UICanvasMapping::Build({
+                    const Kite::UICanvasMapping sceneMap = Kite::UICanvasMapping::Build({
                         .ReferenceResolution = refRes,
                         .ScaleMode = scaleMode,
                         .MatchWidthOrHeight = matchWH,
@@ -3552,7 +3552,7 @@ void EditorLayer::OnImGuiRender() {
                     const glm::vec2 canvasPos = sceneMap.ViewportToLogical({ mousePos.x, mousePos.y });
 
                     if (!canvasComp.AssetPath.empty()) {
-                        const auto resolvedPath = Axle::FileSystem::ResolveAssetPath(Axle::PathFromUtf8(canvasComp.AssetPath));
+                        const auto resolvedPath = Kite::FileSystem::ResolveAssetPath(Kite::PathFromUtf8(canvasComp.AssetPath));
                         if (std::filesystem::exists(resolvedPath)) {
                             OpenUICanvasDesigner(resolvedPath);
                         } else {
@@ -3564,19 +3564,19 @@ void EditorLayer::OnImGuiRender() {
 
                     auto& canvasPanel = GetCanvasDesignerPanel();
                     auto& studioSession = canvasPanel.GetSession();
-                    const Axle::UINodeUID rootUID = studioSession.Document().RootUID;
-                    const Axle::UINodeUID spawnedUID = Axle::UIPalettePanel::SpawnWidgetByNameInSession(
+                    const Kite::UINodeUID rootUID = studioSession.Document().RootUID;
+                    const Kite::UINodeUID spawnedUID = Kite::UIPalettePanel::SpawnWidgetByNameInSession(
                         studioSession,
                         widgetTypeName,
                         rootUID,
                         canvasPos,
                         { 0.0f, 0.0f, sceneMap.LogicalSize.x, sceneMap.LogicalSize.y }
                     );
-                    if (spawnedUID != Axle::kInvalidNodeUID) {
+                    if (spawnedUID != Kite::kInvalidNodeUID) {
                         canvasPanel.SelectNode(spawnedUID);
                         canvasPanel.SetOpen(true);
                         m_SceneHierarchyPanel.SetSelectedEntity(canvasEntity);
-                        AXLE_INFO("Routed UI Widget '{0}' into Canvas Studio Tab at ({1:.1f}, {2:.1f})",
+                        KITE_INFO("Routed UI Widget '{0}' into Canvas Studio Tab at ({1:.1f}, {2:.1f})",
                             widgetTypeName, canvasPos.x, canvasPos.y);
                     }
                 }
@@ -3590,7 +3590,7 @@ void EditorLayer::OnImGuiRender() {
     ImGuizmo::SetRect(viewportMin.x, viewportMin.y, viewportBounds.x, viewportBounds.y);
 
     const glm::mat4& cameraView = m_CameraController->GetCamera().GetViewMatrix();
-    bool isOpenGL = (Axle::Application::Get().GetWindow().GetGraphicsBackend() == Axle::GraphicsAPI::OpenGL);
+    bool isOpenGL = (Kite::Application::Get().GetWindow().GetGraphicsBackend() == Kite::GraphicsAPI::OpenGL);
     const glm::mat4& cameraProj = isOpenGL
                                 ? m_CameraController->GetCamera().GetProjectionMatrix()
                                 : m_CameraController->GetCamera().GetProjectionMatrixZO();
@@ -3601,8 +3601,8 @@ void EditorLayer::OnImGuiRender() {
         if (IsPilotingEntity(selectedEntity)) {
             selectedEntity = {};
         }
-        if (selectedEntity && selectedEntity.HasComponent<Axle::TransformComponent>() && m_GizmoType != -1) {
-            auto& tc = selectedEntity.GetComponent<Axle::TransformComponent>();
+        if (selectedEntity && selectedEntity.HasComponent<Kite::TransformComponent>() && m_GizmoType != -1) {
+            auto& tc = selectedEntity.GetComponent<Kite::TransformComponent>();
             glm::mat4 worldTransform = m_Scene->GetWorldTransform(selectedEntity);
             glm::mat4 transform = worldTransform;
 
@@ -3627,7 +3627,7 @@ void EditorLayer::OnImGuiRender() {
                     *m_Scene,
                     selectedEntity,
                     "Transform Gizmo",
-                    std::to_string(static_cast<Axle::u64>(selectedEntity.GetUUID())) + "|TransformComponent|Gizmo",
+                    std::to_string(static_cast<Kite::u64>(selectedEntity.GetUUID())) + "|TransformComponent|Gizmo",
                     m_PhysicsScene.get(),
                     &m_SerializerContext);
                 m_GizmoTransactionActive = true;
@@ -3647,17 +3647,17 @@ void EditorLayer::OnImGuiRender() {
                         *m_Scene,
                         selectedEntity,
                         "Transform Gizmo",
-                        std::to_string(static_cast<Axle::u64>(selectedEntity.GetUUID())) + "|TransformComponent|Gizmo",
+                        std::to_string(static_cast<Kite::u64>(selectedEntity.GetUUID())) + "|TransformComponent|Gizmo",
                         m_PhysicsScene.get(),
                         &m_SerializerContext);
                     m_GizmoTransactionActive = true;
                 }
-                if (selectedEntity.HasComponent<Axle::HierarchyComponent>() &&
-                    selectedEntity.GetComponent<Axle::HierarchyComponent>().InheritTransform &&
-                    selectedEntity.GetComponent<Axle::HierarchyComponent>().Parent != entt::null &&
-                    m_Scene->GetRegistry().valid(selectedEntity.GetComponent<Axle::HierarchyComponent>().Parent)) {
+                if (selectedEntity.HasComponent<Kite::HierarchyComponent>() &&
+                    selectedEntity.GetComponent<Kite::HierarchyComponent>().InheritTransform &&
+                    selectedEntity.GetComponent<Kite::HierarchyComponent>().Parent != entt::null &&
+                    m_Scene->GetRegistry().valid(selectedEntity.GetComponent<Kite::HierarchyComponent>().Parent)) {
 
-                    entt::entity parentID = selectedEntity.GetComponent<Axle::HierarchyComponent>().Parent;
+                    entt::entity parentID = selectedEntity.GetComponent<Kite::HierarchyComponent>().Parent;
                     glm::mat4 parentWorld = m_Scene->GetWorldTransform(parentID);
                     glm::mat4 localMat = glm::inverse(parentWorld) * transform;
 
@@ -3677,8 +3677,8 @@ void EditorLayer::OnImGuiRender() {
                 selectedEntity.RecomputeWorldTransform();
 
                 // Real-time synchronization with Jolt Physics bodies
-                if (selectedEntity.HasComponent<Axle::RigidBody3D>() && m_PhysicsScene) {
-                    auto& rb = selectedEntity.GetComponent<Axle::RigidBody3D>();
+                if (selectedEntity.HasComponent<Kite::RigidBody3D>() && m_PhysicsScene) {
+                    auto& rb = selectedEntity.GetComponent<Kite::RigidBody3D>();
                     if (!rb.RuntimeBodyID.IsInvalid() && m_PhysicsScene->IsBodyValid(rb.RuntimeBodyID)) {
                         bool isDynamic = (m_PhysicsScene->GetBodyInterface().GetMotionType(rb.RuntimeBodyID) == JPH::EMotionType::Dynamic);
                         m_PhysicsScene->SetBodyPositionAndRotation(rb.RuntimeBodyID, tc.Translation, tc.Rotation, isDynamic);
@@ -3748,8 +3748,8 @@ void EditorLayer::OnImGuiRender() {
                 }
             };
 
-            if (selectedEntity.HasComponent<Axle::AudioSourceComponent>()) {
-                const auto& asc = selectedEntity.GetComponent<Axle::AudioSourceComponent>();
+            if (selectedEntity.HasComponent<Kite::AudioSourceComponent>()) {
+                const auto& asc = selectedEntity.GetComponent<Kite::AudioSourceComponent>();
                 if (asc.Spatialized) {
                     glm::mat4 worldMat = m_Scene->GetWorldTransform(selectedEntity);
                     glm::vec3 center = glm::vec3(worldMat[3]);
@@ -3804,9 +3804,9 @@ void EditorLayer::OnImGuiRender() {
 
 
             // 4. Passive 2D Canvas Bounds Outline in Scene Viewport (M18-B1)
-            if (selectedEntity.HasComponent<Axle::UICanvasComponent>()) {
-                const auto& uic = selectedEntity.GetComponent<Axle::UICanvasComponent>();
-                Axle::UICanvasMappingDesc mapDesc;
+            if (selectedEntity.HasComponent<Kite::UICanvasComponent>()) {
+                const auto& uic = selectedEntity.GetComponent<Kite::UICanvasComponent>();
+                Kite::UICanvasMappingDesc mapDesc;
                 if (uic.Definition) {
                     if (const auto* rootDef = uic.Definition->FindNode(uic.Definition->RootUID)) {
                         mapDesc.ReferenceResolution = rootDef->ReferenceResolution;
@@ -3814,35 +3814,35 @@ void EditorLayer::OnImGuiRender() {
                         mapDesc.MatchWidthOrHeight = rootDef->MatchWidthOrHeight;
                     }
                 } else if (uic.Document && uic.Document->GetRootNode()) {
-                    if (const auto* rootCanvas = dynamic_cast<const Axle::UICanvasNode*>(uic.Document->GetRootNode())) {
+                    if (const auto* rootCanvas = dynamic_cast<const Kite::UICanvasNode*>(uic.Document->GetRootNode())) {
                         mapDesc.ReferenceResolution = rootCanvas->ReferenceResolution;
                     }
                 }
                 mapDesc.ViewportOrigin = { viewportMin.x, viewportMin.y };
                 mapDesc.ViewportSize = { viewportBounds.x, viewportBounds.y };
                 mapDesc.DPIScale = 1.0f;
-                m_Viewport2DGizmo.DrawCanvasBoundsOutline(Axle::UICanvasMapping::Build(mapDesc));
+                m_Viewport2DGizmo.DrawCanvasBoundsOutline(Kite::UICanvasMapping::Build(mapDesc));
             }
         }
     }
 
     // 5. Viewport Mouse Picking (Click on 3D meshes to select entity; suppressed during Alt+LMB Orbit)
-    const bool altOrbitHeld = Axle::Input::IsKeyPressed(Axle::KeyCode::LeftAlt) || Axle::Input::IsKeyPressed(Axle::KeyCode::RightAlt);
+    const bool altOrbitHeld = Kite::Input::IsKeyPressed(Kite::KeyCode::LeftAlt) || Kite::Input::IsKeyPressed(Kite::KeyCode::RightAlt);
     if (m_ViewportHovered && !m_PlayUIConsumedMouse && !altOrbitHeld && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         bool over2DGizmo = m_Viewport2DGizmo.IsOver() || m_Viewport2DGizmo.IsUsing();
-        AXLE_INFO("[PICK] Left click detected in Viewport. Hovered=true, IsOverGizmo={}, IsUsingGizmo={}, Over2DGizmo={}, RMBPressed={}",
-            ImGuizmo::IsOver(), ImGuizmo::IsUsing(), over2DGizmo, Axle::Input::IsMouseButtonPressed(Axle::MouseCode::ButtonRight));
-        if (!ImGuizmo::IsOver() && !ImGuizmo::IsUsing() && !over2DGizmo && !Axle::Input::IsMouseButtonPressed(Axle::MouseCode::ButtonRight)) {
+        KITE_INFO("[PICK] Left click detected in Viewport. Hovered=true, IsOverGizmo={}, IsUsingGizmo={}, Over2DGizmo={}, RMBPressed={}",
+            ImGuizmo::IsOver(), ImGuizmo::IsUsing(), over2DGizmo, Kite::Input::IsMouseButtonPressed(Kite::MouseCode::ButtonRight));
+        if (!ImGuizmo::IsOver() && !ImGuizmo::IsUsing() && !over2DGizmo && !Kite::Input::IsMouseButtonPressed(Kite::MouseCode::ButtonRight)) {
             ImVec2 mousePos = ImGui::GetMousePos();
             float mouseX = mousePos.x - viewportMin.x;
             float mouseY = mousePos.y - viewportMin.y;
 
             if (mouseX >= 0.0f && mouseX < viewportBounds.x && mouseY >= 0.0f && mouseY < viewportBounds.y) {
                 bool handledByGPU = false;
-                if (Axle::RenderService::Get().CanPickEntity()) {
+                if (Kite::RenderService::Get().CanPickEntity()) {
                     uint32_t px = static_cast<uint32_t>(glm::clamp(mouseX, 0.0f, viewportBounds.x - 1.0f));
                     uint32_t py = static_cast<uint32_t>(glm::clamp(mouseY, 0.0f, viewportBounds.y - 1.0f));
-                    uint32_t pickedID = Axle::RenderService::Get().PickEntity(
+                    uint32_t pickedID = Kite::RenderService::Get().PickEntity(
                         m_Scene,
                         m_CameraController->GetCamera(),
                         static_cast<uint32_t>(viewportBounds.x),
@@ -3850,13 +3850,13 @@ void EditorLayer::OnImGuiRender() {
                         px, py
                     );
 
-                    if (pickedID != Axle::RHIObjectPicker::InvalidEntityID && m_Scene && m_Scene->GetRegistry().valid(static_cast<entt::entity>(pickedID))) {
-                        Axle::Entity pickedEntity(static_cast<entt::entity>(pickedID), m_Scene.get());
-                        std::string tag = pickedEntity.HasComponent<Axle::TagComponent>() ? pickedEntity.GetComponent<Axle::TagComponent>().Tag : "Unnamed";
-                        AXLE_INFO("[GPU PICK] Selected Entity ID: {}, Tag: '{}' at pixel ({}, {})", pickedID, tag, px, py);
+                    if (pickedID != Kite::RHIObjectPicker::InvalidEntityID && m_Scene && m_Scene->GetRegistry().valid(static_cast<entt::entity>(pickedID))) {
+                        Kite::Entity pickedEntity(static_cast<entt::entity>(pickedID), m_Scene.get());
+                        std::string tag = pickedEntity.HasComponent<Kite::TagComponent>() ? pickedEntity.GetComponent<Kite::TagComponent>().Tag : "Unnamed";
+                        KITE_INFO("[GPU PICK] Selected Entity ID: {}, Tag: '{}' at pixel ({}, {})", pickedID, tag, px, py);
                         m_SceneHierarchyPanel.SetSelectedEntity(pickedEntity);
                     } else {
-                        AXLE_INFO("[GPU PICK] Clicked empty space at pixel ({}, {}), clearing selection", px, py);
+                        KITE_INFO("[GPU PICK] Clicked empty space at pixel ({}, {}), clearing selection", px, py);
                         m_SceneHierarchyPanel.SetSelectedEntity({});
                     }
                     handledByGPU = true;
@@ -3885,27 +3885,27 @@ void EditorLayer::OnImGuiRender() {
                                        std::isfinite(rayDir.x) && std::isfinite(rayDir.y) && std::isfinite(rayDir.z);
 
                     if (isFiniteRay) {
-                        AXLE_INFO("[PICK] Raycast: origin=({:.2f}, {:.2f}, {:.2f}), dir=({:.2f}, {:.2f}, {:.2f})",
+                        KITE_INFO("[PICK] Raycast: origin=({:.2f}, {:.2f}, {:.2f}), dir=({:.2f}, {:.2f}, {:.2f})",
                             rayOrigin.x, rayOrigin.y, rayOrigin.z, rayDir.x, rayDir.y, rayDir.z);
 
-                        Axle::Entity selectedHitEntity{};
+                        Kite::Entity selectedHitEntity{};
                         float closestDist = 100000.0f;
 
                         // 1. Check Jolt Physics raycast first
-                        Axle::RayCastHit hit;
+                        Kite::RayCastHit hit;
                         if (m_PhysicsScene && m_PhysicsScene->CastRay(rayOrigin, rayDir, 1000.0f, hit)) {
-                            Axle::Entity hitEntity = m_Scene->FindEntityByBodyID(hit.HitBodyID);
+                            Kite::Entity hitEntity = m_Scene->FindEntityByBodyID(hit.HitBodyID);
                             if (hitEntity) {
                                 selectedHitEntity = hitEntity;
                                 closestDist = hit.Distance;
-                                AXLE_INFO("[PICK] Physics Raycast HIT body ID: {}", hit.HitBodyID.GetIndexAndSequenceNumber());
+                                KITE_INFO("[PICK] Physics Raycast HIT body ID: {}", hit.HitBodyID.GetIndexAndSequenceNumber());
                             }
                         }
 
                         // 2. Ray-OBB intersection test for MeshInstance3D entities (including pure visual primitives without physics)
-                        auto meshView = m_Scene->GetRegistry().view<Axle::TransformComponent, Axle::MeshInstance3D>();
+                        auto meshView = m_Scene->GetRegistry().view<Kite::TransformComponent, Kite::MeshInstance3D>();
                         for (auto entityID : meshView) {
-                            Axle::Entity candidate(entityID, m_Scene.get());
+                            Kite::Entity candidate(entityID, m_Scene.get());
                             if (candidate == selectedHitEntity) continue;
 
                             glm::mat4 worldTransform = candidate.GetWorldTransform();
@@ -3921,7 +3921,7 @@ void EditorLayer::OnImGuiRender() {
                             glm::vec3 boxMax(0.5f);
 
                             // Give Plane mesh a small thickness in Y so it's easy to click
-                            if (candidate.GetComponent<Axle::MeshInstance3D>().VAO == m_PlaneMesh) {
+                            if (candidate.GetComponent<Kite::MeshInstance3D>().VAO == m_PlaneMesh) {
                                 boxMin.y = -0.05f;
                                 boxMax.y = 0.05f;
                             }
@@ -3947,15 +3947,15 @@ void EditorLayer::OnImGuiRender() {
                         }
 
                         if (selectedHitEntity) {
-                            std::string tag = selectedHitEntity.HasComponent<Axle::TagComponent>() ? selectedHitEntity.GetComponent<Axle::TagComponent>().Tag : "Unnamed";
-                            AXLE_INFO("[PICK] Selected Entity ID: {}, Tag: '{}' (dist={:.2f}m)", (uint32_t)selectedHitEntity, tag, closestDist);
+                            std::string tag = selectedHitEntity.HasComponent<Kite::TagComponent>() ? selectedHitEntity.GetComponent<Kite::TagComponent>().Tag : "Unnamed";
+                            KITE_INFO("[PICK] Selected Entity ID: {}, Tag: '{}' (dist={:.2f}m)", (uint32_t)selectedHitEntity, tag, closestDist);
                             m_SceneHierarchyPanel.SetSelectedEntity(selectedHitEntity);
                         } else {
-                            AXLE_INFO("[PICK] Raycast MISSED (empty space), clearing selection");
+                            KITE_INFO("[PICK] Raycast MISSED (empty space), clearing selection");
                             m_SceneHierarchyPanel.SetSelectedEntity({});
                         }
                     } else {
-                        AXLE_WARN("[PICK] Non-finite ray origin/dir calculated, skipping CastRay");
+                        KITE_WARN("[PICK] Non-finite ray origin/dir calculated, skipping CastRay");
                     }
                 }
                 }
@@ -3986,7 +3986,7 @@ void EditorLayer::OnImGuiRender() {
         }
 
         const bool allowKeyboardNav = m_ViewportFocused && !ImGui::GetIO().WantTextInput;
-        Axle::SceneUIPointerState uiInput;
+        Kite::SceneUIPointerState uiInput;
         uiInput.ViewportPos = insideViewport
             ? glm::vec2(mouseX * (targetSize.x / std::max(1.0f, viewportBounds.x)),
                         mouseY * (targetSize.y / std::max(1.0f, viewportBounds.y)))
@@ -4002,20 +4002,20 @@ void EditorLayer::OnImGuiRender() {
         uiInput.NavRight = allowKeyboardNav && ImGui::IsKeyPressed(ImGuiKey_RightArrow, false);
         uiInput.NavActivate = allowKeyboardNav && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_Space, false));
 
-        const auto uiResult = Axle::SceneUISystem::ProcessInputAndQueueActions(
+        const auto uiResult = Kite::SceneUISystem::ProcessInputAndQueueActions(
             *m_Scene, uiInput, targetSize, 1.0f, m_PendingPlayUIActions, true, false);
         m_PlayUIConsumedMouse = insideViewport && uiResult.ConsumedPointer;
-        Axle::SceneUISystem::DrainUIActions(*m_Scene, m_PendingPlayUIActions);
+        Kite::SceneUISystem::DrainUIActions(*m_Scene, m_PendingPlayUIActions);
 
         const bool blockGameplay = !m_ViewportFocused || ImGui::GetIO().WantTextInput || m_PlayUIConsumedMouse || uiResult.HandledKeyboardNav;
-        Axle::Input::SetGameplayInputBlocked(blockGameplay);
+        Kite::Input::SetGameplayInputBlocked(blockGameplay);
         if (!m_ViewportFocused && !m_UseEditorCameraInPlay && IsCursorLocked()) {
             UnlockCursor();
         }
     } else {
         m_PendingPlayUIActions.clear();
         m_PrevPlayMouseDown = false;
-        Axle::Input::SetGameplayInputBlocked(false);
+        Kite::Input::SetGameplayInputBlocked(false);
     }
 
     // Collapsible Camera PiP Preview Inset
@@ -4067,7 +4067,7 @@ void EditorLayer::OnImGuiRender() {
 
     // 11. Performance & Telemetry Panel
     if (!materialWorkspaceActive && m_ShowTelemetry) {
-        Axle::TelemetryData telemetry{
+        Kite::TelemetryData telemetry{
             .DeltaTime = m_LastDeltaTime,
             .FPS = m_LastDeltaTime > 0.0f ? 1.0f / m_LastDeltaTime : 0.0f,
             .CameraPosition = m_CameraController->GetCamera().GetPosition(),
@@ -4085,7 +4085,7 @@ void EditorLayer::OnImGuiRender() {
             .DrawBoundingBoxes = m_PhysicsDrawSettings.DrawBoundingBoxes,
             .DrawVelocity = m_PhysicsDrawSettings.DrawVelocity,
             .DrawCenterOfMass = m_PhysicsDrawSettings.DrawCenterOfMass,
-            .DebugLineCount = Axle::RenderService::Get().GetPhysicsDebugLineCount(),
+            .DebugLineCount = Kite::RenderService::Get().GetPhysicsDebugLineCount(),
             .IsChaseCamera = (m_SceneState == SceneState::Play && !m_UseEditorCameraInPlay)
         };
 
@@ -4156,35 +4156,35 @@ void EditorLayer::RenderStatusBar() {
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 3.0f));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, Axle::EditorTheme::BgVoid);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, Kite::EditorTheme::BgVoid);
 
     if (ImGui::Begin("##UnityStatusBar", nullptr, statusFlags)) {
         ImDrawList* dl = ImGui::GetWindowDrawList();
         dl->AddLine(statusBarPos, ImVec2(statusBarPos.x + statusBarSize.x, statusBarPos.y),
-                    Axle::EditorTheme::ToU32(Axle::EditorTheme::BorderSubtle));
+                    Kite::EditorTheme::ToU32(Kite::EditorTheme::BorderSubtle));
 
         if (m_CompileNotificationTimer > 0.0f) {
-            ImGui::TextColored(Axle::EditorTheme::PlayGreen, AXLE_ICON_CIRCLE_CHECK " %s", m_CompileNotificationMessage.c_str());
+            ImGui::TextColored(Kite::EditorTheme::PlayGreen, KITE_ICON_CIRCLE_CHECK " %s", m_CompileNotificationMessage.c_str());
         } else if (m_SceneState == SceneState::Play) {
-            ImGui::TextColored(Axle::EditorTheme::PlayGreen, AXLE_ICON_PLAY " Play Mode Active  ·  WASD/Arrows move, Space brake, C switch camera");
+            ImGui::TextColored(Kite::EditorTheme::PlayGreen, KITE_ICON_PLAY " Play Mode Active  ·  WASD/Arrows move, Space brake, C switch camera");
         } else if (m_SceneState == SceneState::Pause) {
-            ImGui::TextColored(Axle::EditorTheme::PauseAmber, AXLE_ICON_PAUSE " Simulation Paused  ·  Hold RMB+WASD or drag gizmos");
+            ImGui::TextColored(Kite::EditorTheme::PauseAmber, KITE_ICON_PAUSE " Simulation Paused  ·  Hold RMB+WASD or drag gizmos");
         } else {
-            ImGui::TextColored(Axle::EditorTheme::TextSecondary, AXLE_ICON_CIRCLE_CHECK " Ready");
+            ImGui::TextColored(Kite::EditorTheme::TextSecondary, KITE_ICON_CIRCLE_CHECK " Ready");
         }
 
         const float fps = m_LastDeltaTime > 0.0f ? 1.0f / m_LastDeltaTime : 0.0f;
         const float ms = m_LastDeltaTime * 1000.0f;
         const char* rhiName = "OpenGL 4.5";
         if (m_RHIViewport && m_RHIViewport->IsValid()) {
-            if (Axle::RHI::RHIDevice::Get().IsNativeReady() && Axle::RHI::RHIDevice::Get().GetBackend() == Axle::RHI::RHIType::Vulkan) {
+            if (Kite::RHI::RHIDevice::Get().IsNativeReady() && Kite::RHI::RHIDevice::Get().GetBackend() == Kite::RHI::RHIType::Vulkan) {
                 rhiName = "Vulkan 1.3";
             } else {
                 rhiName = "Direct3D 12";
             }
         }
 
-        const std::string sceneName = m_CurrentScenePath.empty() ? "Untitled Scene" : Axle::PathToUtf8(m_CurrentScenePath.filename());
+        const std::string sceneName = m_CurrentScenePath.empty() ? "Untitled Scene" : Kite::PathToUtf8(m_CurrentScenePath.filename());
         const std::string rightText = std::string(rhiName) + "  |  " + std::to_string(static_cast<int>(fps)) + " FPS (" +
                                       std::to_string(static_cast<int>(ms)) + " ms)  |  " + sceneName;
 
@@ -4192,7 +4192,7 @@ void EditorLayer::RenderStatusBar() {
         const float rightX = statusBarSize.x - textWidth - 14.0f;
         if (rightX > ImGui::GetCursorPosX()) {
             ImGui::SameLine(rightX);
-            ImGui::TextColored(Axle::EditorTheme::TextMuted, "%s", rightText.c_str());
+            ImGui::TextColored(Kite::EditorTheme::TextMuted, "%s", rightText.c_str());
         }
     }
     ImGui::End();
@@ -4213,15 +4213,15 @@ void EditorLayer::SetupNextImportModal() {
     if (m_ContentBrowserPanel.IsWindowHovered()) {
         m_ImportModalData.TargetFolder = m_ContentBrowserPanel.GetCurrentPath();
     } else {
-        m_ImportModalData.TargetFolder = Axle::FileSystem::ResolveAssetPath("models");
+        m_ImportModalData.TargetFolder = Kite::FileSystem::ResolveAssetPath("models");
     }
 
-    std::string stem = Axle::PathToUtf8(m_ImportModalData.SourcePath.stem());
-    std::string ext = Axle::PathToUtf8(m_ImportModalData.SourcePath.extension());
+    std::string stem = Kite::PathToUtf8(m_ImportModalData.SourcePath.stem());
+    std::string ext = Kite::PathToUtf8(m_ImportModalData.SourcePath.extension());
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 
     if (ext == ".fbx" || ext == ".gltf" || ext == ".glb") {
-        m_ImportModalData.Probe = Axle::SkeletalMeshImporter::ProbeSource(m_ImportModalData.SourcePath);
+        m_ImportModalData.Probe = Kite::SkeletalMeshImporter::ProbeSource(m_ImportModalData.SourcePath);
     } else {
         m_ImportModalData.Probe = {};
     }
@@ -4234,18 +4234,18 @@ void EditorLayer::SetupNextImportModal() {
         std::strncpy(m_ImportModalData.OutputFileName, stem.c_str(), sizeof(m_ImportModalData.OutputFileName) - 1);
     } else {
         m_ImportModalData.ImportKind = 0; // Static 3D Mesh
-        std::string outName = stem + ".axle";
+        std::string outName = stem + ".kite";
         strncpy_s(m_ImportModalData.OutputFileName, sizeof(m_ImportModalData.OutputFileName), outName.c_str(), _TRUNCATE);
     }
 
-    // Collect existing Skeleton .axleasset files for optional meshless motion attachment
-    const auto assetRoot = Axle::FileSystem::GetAssetDirectory();
+    // Collect existing Skeleton .kiteasset files for optional meshless motion attachment
+    const auto assetRoot = Kite::FileSystem::GetAssetDirectory();
     std::error_code ec;
     if (!assetRoot.empty() && std::filesystem::exists(assetRoot, ec)) {
         for (const auto& entry : std::filesystem::recursive_directory_iterator(assetRoot, std::filesystem::directory_options::skip_permission_denied, ec)) {
             if (ec || !entry.is_regular_file(ec)) continue;
-            if (entry.path().extension() == ".axleasset" &&
-                Axle::AssetDSL::PeekAssetKindFromFile(Axle::PathToUtf8(entry.path())) == Axle::AssetKind::Skeleton) {
+            if (entry.path().extension() == ".kiteasset" &&
+                Kite::AssetDSL::PeekAssetKindFromFile(Kite::PathToUtf8(entry.path())) == Kite::AssetKind::Skeleton) {
                 m_ImportModalData.AvailableSkeletons.push_back(entry.path());
             }
         }
@@ -4281,7 +4281,7 @@ void EditorLayer::RenderImportModal() {
         m_ShowImportModal = modalOpen;
 
         // Detect model extension and format badge
-        std::string ext = Axle::PathToUtf8(m_ImportModalData.SourcePath.extension());
+        std::string ext = Kite::PathToUtf8(m_ImportModalData.SourcePath.extension());
         std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
 
         const char* formatName = "3D Asset";
@@ -4307,7 +4307,7 @@ void EditorLayer::RenderImportModal() {
         ImGui::Spacing();
 
         if (m_ImportModalData.Probe.Valid) {
-            ImGui::TextColored(Axle::EditorTheme::CatAnimation,
+            ImGui::TextColored(Kite::EditorTheme::CatAnimation,
                 "Detected: %u joints, %u submeshes, %u animation clips%s",
                 m_ImportModalData.Probe.BoneCount,
                 m_ImportModalData.Probe.SubmeshCount,
@@ -4325,13 +4325,13 @@ void EditorLayer::RenderImportModal() {
             ImGui::TableNextColumn();
             ImGui::TextDisabled("Source File:");
             ImGui::TableNextColumn();
-            ImGui::TextUnformatted(Axle::PathToUtf8(m_ImportModalData.SourcePath.filename()).c_str());
+            ImGui::TextUnformatted(Kite::PathToUtf8(m_ImportModalData.SourcePath.filename()).c_str());
 
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             ImGui::TextDisabled("Source Path:");
             ImGui::TableNextColumn();
-            ImGui::TextWrapped("%s", Axle::PathToUtf8(m_ImportModalData.SourcePath).c_str());
+            ImGui::TextWrapped("%s", Kite::PathToUtf8(m_ImportModalData.SourcePath).c_str());
 
             std::error_code ec;
             auto sz = std::filesystem::file_size(m_ImportModalData.SourcePath, ec);
@@ -4353,7 +4353,7 @@ void EditorLayer::RenderImportModal() {
             ImGui::TableNextColumn();
             ImGui::TextDisabled("Target Folder:");
             ImGui::TableNextColumn();
-            ImGui::TextWrapped("%s", Axle::PathToUtf8(m_ImportModalData.TargetFolder).c_str());
+            ImGui::TextWrapped("%s", Kite::PathToUtf8(m_ImportModalData.TargetFolder).c_str());
 
             ImGui::EndTable();
         }
@@ -4364,14 +4364,14 @@ void EditorLayer::RenderImportModal() {
 
         if (ext == ".fbx" || ext == ".gltf" || ext == ".glb") {
             ImGui::TextUnformatted("Import Pipeline:");
-            if (ImGui::RadioButton("Static 3D Mesh (.axle)", m_ImportModalData.ImportKind == 0)) {
+            if (ImGui::RadioButton("Static 3D Mesh (.kite)", m_ImportModalData.ImportKind == 0)) {
                 m_ImportModalData.ImportKind = 0;
             }
             ImGui::SameLine();
-            if (ImGui::RadioButton("Skinned Character (.axleasset + .skelgeom)", m_ImportModalData.ImportKind == 1)) {
+            if (ImGui::RadioButton("Skinned Character (.kiteasset + .skelgeom)", m_ImportModalData.ImportKind == 1)) {
                 m_ImportModalData.ImportKind = 1;
             }
-            if (ImGui::RadioButton("Meshless Motion (.axleasset Clips)", m_ImportModalData.ImportKind == 2)) {
+            if (ImGui::RadioButton("Meshless Motion (.kiteasset Clips)", m_ImportModalData.ImportKind == 2)) {
                 m_ImportModalData.ImportKind = 2;
             }
             ImGui::Spacing();
@@ -4380,14 +4380,14 @@ void EditorLayer::RenderImportModal() {
         }
 
         if (m_ImportModalData.ImportKind == 0) {
-            ImGui::TextUnformatted("Output Asset Name (.axle):");
+            ImGui::TextUnformatted("Output Asset Name (.kite):");
             ImGui::SetNextItemWidth(-1.0f);
             ImGui::InputText("##OutputFileName", m_ImportModalData.OutputFileName, sizeof(m_ImportModalData.OutputFileName));
 
             ImGui::Spacing();
             ImGui::Checkbox("Split into Separate Parts / Hierarchy", &m_ImportModalData.SplitSubmeshes);
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("When enabled, decomposes distinct submesh parts (doors, wheels, body) into separate .axle files organized in a dedicated folder.");
+                ImGui::SetTooltip("When enabled, decomposes distinct submesh parts (doors, wheels, body) into separate .kite files organized in a dedicated folder.");
             }
 
             ImGui::Spacing();
@@ -4440,11 +4440,11 @@ void EditorLayer::RenderImportModal() {
             ImGui::TextUnformatted("Base Character Name:");
             ImGui::SetNextItemWidth(-1.0f);
             ImGui::InputText("##OutputFileName", m_ImportModalData.OutputFileName, sizeof(m_ImportModalData.OutputFileName));
-            ImGui::Checkbox("Import Animation Clips (.axleasset)", &m_ImportModalData.ImportClips);
-            ImGui::Checkbox("Create Starter Animator Controller (.axleasset)", &m_ImportModalData.CreateStarterController);
+            ImGui::Checkbox("Import Animation Clips (.kiteasset)", &m_ImportModalData.ImportClips);
+            ImGui::Checkbox("Create Starter Animator Controller (.kiteasset)", &m_ImportModalData.CreateStarterController);
             ImGui::Checkbox("Open Imported Character in Animation Studio", &m_ImportModalData.OpenInAnimationStudio);
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.45f, 0.75f, 1.0f, 1.0f));
-            ImGui::TextWrapped("Publishes canonical AF-01 Skeleton, SkeletalMesh, .skelgeom v3 (96-byte vertices + per-joint AABBs), and AnimationClip .axleasset products.");
+            ImGui::TextWrapped("Publishes canonical AF-01 Skeleton, SkeletalMesh, .skelgeom v3 (96-byte vertices + per-joint AABBs), and AnimationClip .kiteasset products.");
             ImGui::PopStyleColor();
         } else {
             ImGui::TextUnformatted("Base Motion Name:");
@@ -4455,12 +4455,12 @@ void EditorLayer::RenderImportModal() {
             if (m_ImportModalData.AttachToExistingSkeleton) {
                 std::string curSkel = m_ImportModalData.TargetSkeletonPath.empty()
                     ? "<Select Target Skeleton>"
-                    : Axle::PathToUtf8(m_ImportModalData.TargetSkeletonPath.filename());
+                    : Kite::PathToUtf8(m_ImportModalData.TargetSkeletonPath.filename());
                 ImGui::SetNextItemWidth(-1.0f);
                 if (ImGui::BeginCombo("Target Skeleton##ModalSkel", curSkel.c_str())) {
                     for (const auto& candidate : m_ImportModalData.AvailableSkeletons) {
                         const bool sel = (candidate == m_ImportModalData.TargetSkeletonPath);
-                        const std::string lbl = Axle::PathToUtf8(candidate.filename());
+                        const std::string lbl = Kite::PathToUtf8(candidate.filename());
                         if (ImGui::Selectable(lbl.c_str(), sel)) {
                             m_ImportModalData.TargetSkeletonPath = candidate;
                         }
@@ -4469,8 +4469,8 @@ void EditorLayer::RenderImportModal() {
                 }
                 if (ImGui::BeginDragDropTarget()) {
                     if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
-                        const std::filesystem::path dropped = Axle::PathFromUtf8(static_cast<const char*>(payload->Data));
-                        if (Axle::AssetDSL::PeekAssetKindFromFile(Axle::PathToUtf8(dropped)) == Axle::AssetKind::Skeleton) {
+                        const std::filesystem::path dropped = Kite::PathFromUtf8(static_cast<const char*>(payload->Data));
+                        if (Kite::AssetDSL::PeekAssetKindFromFile(Kite::PathToUtf8(dropped)) == Kite::AssetKind::Skeleton) {
                             m_ImportModalData.TargetSkeletonPath = dropped;
                         }
                     }
@@ -4479,7 +4479,7 @@ void EditorLayer::RenderImportModal() {
             }
             ImGui::Checkbox("Open Imported Motion in Animation Studio", &m_ImportModalData.OpenInAnimationStudio);
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.45f, 0.75f, 1.0f, 1.0f));
-            ImGui::TextWrapped("Publishes meshless AnimationClip .axleasset takes (or a standalone source Skeleton + AnimationClips for offline Retargeting).");
+            ImGui::TextWrapped("Publishes meshless AnimationClip .kiteasset takes (or a standalone source Skeleton + AnimationClips for offline Retargeting).");
             ImGui::PopStyleColor();
         }
 
@@ -4505,14 +4505,14 @@ void EditorLayer::RenderImportModal() {
             if (m_ImportModalData.ImportKind == 0) {
                 std::string outNameStr = m_ImportModalData.OutputFileName;
                 if (outNameStr.empty()) {
-                    outNameStr = Axle::PathToUtf8(m_ImportModalData.SourcePath.stem()) + ".axle";
+                    outNameStr = Kite::PathToUtf8(m_ImportModalData.SourcePath.stem()) + ".kite";
                 }
-                if (outNameStr.length() < 5 || outNameStr.substr(outNameStr.length() - 5) != ".axle") {
-                    outNameStr += ".axle";
+                if (outNameStr.length() < 5 || outNameStr.substr(outNameStr.length() - 5) != ".kite") {
+                    outNameStr += ".kite";
                 }
-                std::filesystem::path destAxlePath = m_ImportModalData.TargetFolder / outNameStr;
-                success = Axle::AssetSerializer::AutoConvertModel(
-                    m_ImportModalData.SourcePath, destAxlePath,
+                std::filesystem::path destKitePath = m_ImportModalData.TargetFolder / outNameStr;
+                success = Kite::AssetSerializer::AutoConvertModel(
+                    m_ImportModalData.SourcePath, destKitePath,
                     m_ImportModalData.SplitSubmeshes,
                     m_ImportModalData.PatternMode,
                     m_ImportModalData.TileScale,
@@ -4521,31 +4521,31 @@ void EditorLayer::RenderImportModal() {
                 );
                 if (!success) errDiag = "Static model conversion failed! Check console logs.";
             } else if (m_ImportModalData.ImportKind == 1) {
-                Axle::CharacterImportOptions opts;
+                Kite::CharacterImportOptions opts;
                 opts.BaseName = m_ImportModalData.OutputFileName;
                 opts.ImportClips = m_ImportModalData.ImportClips;
                 opts.CreateStarterController = m_ImportModalData.CreateStarterController;
-                Axle::CharacterImportResult res;
-                success = Axle::SkeletalMeshImporter::ImportCharacterToAssets(
+                Kite::CharacterImportResult res;
+                success = Kite::SkeletalMeshImporter::ImportCharacterToAssets(
                     m_ImportModalData.SourcePath, m_ImportModalData.TargetFolder, opts, res, &errDiag);
                 if (success) {
                     studioOpenPath = !res.MeshPath.empty() ? res.MeshPath : res.SkeletonPath;
-                    AXLE_INFO("Animation Import: Published skinned character '{0}' ({1} joints, {2} clips)",
-                        Axle::PathToUtf8(res.MeshPath.filename()), res.BoneCount, res.ClipCount);
+                    KITE_INFO("Animation Import: Published skinned character '{0}' ({1} joints, {2} clips)",
+                        Kite::PathToUtf8(res.MeshPath.filename()), res.BoneCount, res.ClipCount);
                 }
             } else {
-                Axle::MotionImportOptions opts;
+                Kite::MotionImportOptions opts;
                 opts.BaseName = m_ImportModalData.OutputFileName;
                 if (m_ImportModalData.AttachToExistingSkeleton) {
                     opts.TargetSkeletonPath = m_ImportModalData.TargetSkeletonPath;
                 }
-                Axle::MotionImportResult res;
-                success = Axle::SkeletalMeshImporter::ImportMotionToAssets(
+                Kite::MotionImportResult res;
+                success = Kite::SkeletalMeshImporter::ImportMotionToAssets(
                     m_ImportModalData.SourcePath, m_ImportModalData.TargetFolder, opts, res, &errDiag);
                 if (success) {
                     studioOpenPath = !res.ClipPaths.empty() ? res.ClipPaths.front() : res.SkeletonPath;
-                    AXLE_INFO("Animation Import: Published {0} meshless clip(s) from '{1}'",
-                        res.ClipCount, Axle::PathToUtf8(m_ImportModalData.SourcePath.filename()));
+                    KITE_INFO("Animation Import: Published {0} meshless clip(s) from '{1}'",
+                        res.ClipCount, Kite::PathToUtf8(m_ImportModalData.SourcePath.filename()));
                 }
             }
 
@@ -4563,8 +4563,8 @@ void EditorLayer::RenderImportModal() {
                 }
             } else {
                 m_ImportModalData.ErrorMessage = errDiag.empty() ? "Conversion failed! Check console logs." : errDiag;
-                AXLE_ERROR("Asset Pipeline: Failed to import '{0}': {1}",
-                    Axle::PathToUtf8(m_ImportModalData.SourcePath), m_ImportModalData.ErrorMessage);
+                KITE_ERROR("Asset Pipeline: Failed to import '{0}': {1}",
+                    Kite::PathToUtf8(m_ImportModalData.SourcePath), m_ImportModalData.ErrorMessage);
             }
         }
         ImGui::PopStyleColor(3);
@@ -4586,34 +4586,34 @@ void EditorLayer::RenderImportModal() {
     }
 }
 
-void EditorLayer::ApplyExportCookResult(const Axle::CookResult& res) {
+void EditorLayer::ApplyExportCookResult(const Kite::CookResult& res) {
     m_ExportStatusSuccess = res.Success;
     if (res.Cancelled) {
         m_ExportLastOutputDir.clear();
         m_ExportStatusMessage = "Export cancelled. Any previous valid export was kept intact.";
-        AXLE_WARN("Export Game: {0}", m_ExportStatusMessage);
+        KITE_WARN("Export Game: {0}", m_ExportStatusMessage);
     } else if (res.Success) {
-        m_ExportLastOutputDir = Axle::PathToUtf8(res.PackagePath.parent_path());
+        m_ExportLastOutputDir = Kite::PathToUtf8(res.PackagePath.parent_path());
         std::string extraBundle;
         if (res.RuntimeCopied && res.ScriptsCopied) {
-            extraBundle = " + AxleRuntime.exe & AxleScripts.dll";
+            extraBundle = " + KiteRuntime.exe & KiteScripts.dll";
         } else if (res.RuntimeCopied) {
-            extraBundle = " + AxleRuntime.exe";
+            extraBundle = " + KiteRuntime.exe";
         }
-        m_ExportStatusMessage = "Succeeded! Created " + Axle::PathToUtf8(res.PackagePath.filename()) + " (" +
+        m_ExportStatusMessage = "Succeeded! Created " + Kite::PathToUtf8(res.PackagePath.filename()) + " (" +
             std::to_string(res.TotalAssetsCooked) + " assets, " +
             std::to_string(res.PackageSizeBytes / 1024) + " KB)" + extraBundle +
-            "\nReceipt: " + Axle::PathToUtf8(res.ReceiptPath.filename()) +
+            "\nReceipt: " + Kite::PathToUtf8(res.ReceiptPath.filename()) +
             "\nOutput Folder: " + m_ExportLastOutputDir;
-        AXLE_INFO("Export Game: {0}", m_ExportStatusMessage);
+        KITE_INFO("Export Game: {0}", m_ExportStatusMessage);
     } else {
         m_ExportLastOutputDir.clear();
         m_ExportStatusMessage = "Failed: " + res.ErrorMessage;
-        AXLE_ERROR("Export Game: {0}", m_ExportStatusMessage);
+        KITE_ERROR("Export Game: {0}", m_ExportStatusMessage);
     }
 }
 
-void EditorLayer::FinishExportGame(const Axle::CookSettings& settings) {
+void EditorLayer::FinishExportGame(const Kite::CookSettings& settings) {
     m_ExportStatusSuccess = false;
     m_ExportLastOutputDir.clear();
     m_ExportCookCancel = std::make_shared<std::atomic_bool>(false);
@@ -4627,7 +4627,7 @@ void EditorLayer::FinishExportGame(const Axle::CookSettings& settings) {
         m_ExportCookFuture = std::async(std::launch::async,
             [workerSettings = settings, cancel = m_ExportCookCancel, progress = m_ExportProgress]() mutable {
                 workerSettings.CancelFlag = cancel.get();
-                return Axle::ProjectCooker::CookProject(workerSettings,
+                return Kite::ProjectCooker::CookProject(workerSettings,
                     [progress](const std::string& asset, float p) {
                         std::lock_guard<std::mutex> lock(progress->Mutex);
                         progress->Progress = std::clamp(p, 0.0f, 1.0f);
@@ -4648,12 +4648,12 @@ void EditorLayer::PollExportWorkers() {
         try {
             const auto result = m_RuntimeBuildFuture.get();
             m_RuntimeBuildCancel.reset();
-            if (result.Success && result.Request && Axle::BindRuntimeExport(*result.Request, result, m_PendingExportSettings, m_ExportStatusMessage)) {
+            if (result.Success && result.Request && Kite::BindRuntimeExport(*result.Request, result, m_PendingExportSettings, m_ExportStatusMessage)) {
                 FinishExportGame(m_PendingExportSettings);
             } else {
                 m_ExportStatusSuccess = false;
                 if (!result.Error.empty()) m_ExportStatusMessage = result.Error;
-                if (!result.LogPath.empty()) m_ExportStatusMessage += "\nBuild log: " + Axle::PathToUtf8(result.LogPath);
+                if (!result.LogPath.empty()) m_ExportStatusMessage += "\nBuild log: " + Kite::PathToUtf8(result.LogPath);
             }
         } catch (const std::exception& error) {
             m_RuntimeBuildCancel.reset();
@@ -4689,7 +4689,7 @@ void EditorLayer::RenderExportGameModal() {
 
     bool modalOpen = m_ShowExportGameModal;
     if (ImGui::BeginPopupModal("Export Standalone Game##Modal", buildBusy ? nullptr : &modalOpen, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextColored(ImVec4(0.2f, 0.8f, 1.0f, 1.0f), "Package Active Project into Standalone Distribution (.axlepak)");
+        ImGui::TextColored(ImVec4(0.2f, 0.8f, 1.0f, 1.0f), "Package Active Project into Standalone Distribution (.kitepak)");
         ImGui::TextDisabled("Builds the standalone player on demand, then cooks and bundles the game.");
         ImGui::Separator();
         ImGui::Spacing();
@@ -4700,7 +4700,7 @@ void EditorLayer::RenderExportGameModal() {
         ImGui::InputText("##ExportDir", m_ExportDirectoryBuffer, sizeof(m_ExportDirectoryBuffer));
         ImGui::SameLine();
         if (ImGui::Button("Browse...", ImVec2(80.0f, 0.0f))) {
-            std::string folder = Axle::FileDialogs::OpenFolder(m_ExportDirectoryBuffer);
+            std::string folder = Kite::FileDialogs::OpenFolder(m_ExportDirectoryBuffer);
             if (!folder.empty()) {
                 strncpy_s(m_ExportDirectoryBuffer, sizeof(m_ExportDirectoryBuffer), folder.c_str(), _TRUNCATE);
             }
@@ -4709,7 +4709,7 @@ void EditorLayer::RenderExportGameModal() {
         ImGui::Spacing();
         const char* cookProfiles[] = { "Development", "Shipping" };
         ImGui::Combo("Cook Profile", &m_ExportProfileIndex, cookProfiles, 2);
-        ImGui::Checkbox("Pre-compile text meshes into binary .axlebin", &m_ExportBakeMeshes);
+        ImGui::Checkbox("Pre-compile text meshes into binary .kitebin", &m_ExportBakeMeshes);
         ImGui::Checkbox("Bundle Engine Shaders (PBR & Atmospheric Skybox)", &m_ExportIncludeShaders);
         ImGui::Checkbox("Build and bundle standalone player", &m_ExportCopyExecutables);
         ImGui::EndDisabled();
@@ -4738,7 +4738,7 @@ void EditorLayer::RenderExportGameModal() {
                     ImGui::Spacing();
                     if (ImGui::BeginChild("##ExportLintDiagnostics", ImVec2(0.0f, 130.0f), true)) {
                         for (const auto& d : m_LastExportLintReport.Diagnostics) {
-                            const char* sev = (d.Severity == Axle::CookGraphDiagnosticSeverity::Error) ? "[ERR]" : "[WARN]";
+                            const char* sev = (d.Severity == Kite::CookGraphDiagnosticSeverity::Error) ? "[ERR]" : "[WARN]";
                             ImGui::TextWrapped("%s [%s] %s: %s", sev, d.Code.c_str(), d.SourcePath.c_str(), d.Message.c_str());
                             if (!d.ProvenanceChain.empty()) {
                                 std::string chain = "  via: ";
@@ -4798,17 +4798,17 @@ void EditorLayer::RenderExportGameModal() {
 
 void EditorLayer::ClearRHIViewport() {
     if (!m_RHIViewport || !m_RHIViewport->IsValid()) return;
-    auto& rhiDevice = Axle::RHI::RHIDevice::Get();
+    auto& rhiDevice = Kite::RHI::RHIDevice::Get();
     if (!rhiDevice.IsNativeReady()) return;
 
     auto* queue = rhiDevice.GetGraphicsQueue();
     if (!queue) return;
 
-    Axle::RHI::RHICommandBuffer cmd;
+    Kite::RHI::RHICommandBuffer cmd;
     if (cmd.Init(queue) && cmd.Begin()) {
         cmd.TransitionTexture(m_RHIViewport->GetColorTexture()->GetNative(),
-                              Axle::RHI::RHIResourceLayout::Undefined,
-                              Axle::RHI::RHIResourceLayout::ColorAttachment);
+                              Kite::RHI::RHIResourceLayout::Undefined,
+                              Kite::RHI::RHIResourceLayout::ColorAttachment);
 
         nri::AttachmentDesc colorAttachment = {};
         colorAttachment.descriptor = m_RHIViewport->GetColorTexture()->GetRTV();
@@ -4824,8 +4824,8 @@ void EditorLayer::ClearRHIViewport() {
         cmd.EndRendering();
 
         cmd.TransitionTexture(m_RHIViewport->GetColorTexture()->GetNative(),
-                              Axle::RHI::RHIResourceLayout::ColorAttachment,
-                              Axle::RHI::RHIResourceLayout::ShaderResource);
+                              Kite::RHI::RHIResourceLayout::ColorAttachment,
+                              Kite::RHI::RHIResourceLayout::ShaderResource);
 
         cmd.End();
         cmd.Submit(queue);
@@ -4834,8 +4834,8 @@ void EditorLayer::ClearRHIViewport() {
     }
 }
 
-Axle::ProjectRenderSettings EditorLayer::BuildEditorProjectRenderSettings() const {
-    Axle::ProjectRenderSettings ps;
+Kite::ProjectRenderSettings EditorLayer::BuildEditorProjectRenderSettings() const {
+    Kite::ProjectRenderSettings ps;
     ps.EnableShadows = m_EnableShadows;
     ps.EnableSkybox = m_EnableSkybox;
     ps.EnableGTAO = m_EnableGTAO;
@@ -4874,16 +4874,16 @@ Axle::ProjectRenderSettings EditorLayer::BuildEditorProjectRenderSettings() cons
     ps.ReflectionCaptureMaxProbesPerFrame = m_ReflectionCaptureMaxProbesPerFrame;
     ps.ReflectionCaptureMaxFacesPerFrame = m_ReflectionCaptureMaxFacesPerFrame;
     ps.ReflectionCaptureCacheBudgetBytes = static_cast<uint64_t>(std::clamp(m_ReflectionCaptureCacheBudgetMB, 8, 512)) * 1024ull * 1024ull;
-    Axle::RenderSettingsSync::ClampProjectRenderSettings(ps);
+    Kite::RenderSettingsSync::ClampProjectRenderSettings(ps);
     return ps;
 }
 
 void EditorLayer::ApplyProjectRenderSettingsToEditor() {
-    const auto activeProj = Axle::Project::GetActive();
-    Axle::ProjectRenderSettings ps = activeProj
+    const auto activeProj = Kite::Project::GetActive();
+    Kite::ProjectRenderSettings ps = activeProj
         ? activeProj->GetConfig().RenderSettings
-        : Axle::ProjectRenderSettings{};
-    Axle::RenderSettingsSync::ClampProjectRenderSettings(ps);
+        : Kite::ProjectRenderSettings{};
+    Kite::RenderSettingsSync::ClampProjectRenderSettings(ps);
 
     m_EnableShadows = ps.EnableShadows;
     m_EnableSkybox = ps.EnableSkybox;
@@ -4932,14 +4932,14 @@ void EditorLayer::ApplyProjectRenderSettingsToEditor() {
 
 void EditorLayer::SyncEditorRenderSettingsToProject() {
     const auto settings = BuildEditorProjectRenderSettings();
-    if (auto activeProj = Axle::Project::GetActive()) {
+    if (auto activeProj = Kite::Project::GetActive()) {
         activeProj->GetConfig().RenderSettings = settings;
         activeProj->GetConfig().HasAuthoredRenderSettings = true;
     }
-    Axle::SceneRenderSettings previewPolicy;
-    const auto authoredFog = m_Scene ? Axle::ExtractVolumetricFog(*m_Scene) : std::nullopt;
-    const auto authoredDDGI = m_Scene ? Axle::ExtractDDGIProbeGrid(*m_Scene) : std::nullopt;
-    Axle::RenderSettingsSync::ApplyToSceneSettings(
+    Kite::SceneRenderSettings previewPolicy;
+    const auto authoredFog = m_Scene ? Kite::ExtractVolumetricFog(*m_Scene) : std::nullopt;
+    const auto authoredDDGI = m_Scene ? Kite::ExtractDDGIProbeGrid(*m_Scene) : std::nullopt;
+    Kite::RenderSettingsSync::ApplyToSceneSettings(
         settings, previewPolicy, m_ViewportFogOverride, authoredFog.has_value(),
         m_ViewportDDGIOverride, authoredDDGI.has_value(), std::nullopt);
     m_AssetPreviewPanel.SetSceneRenderSettings(previewPolicy);
@@ -4947,7 +4947,7 @@ void EditorLayer::SyncEditorRenderSettingsToProject() {
 }
 
 void EditorLayer::ResetRenderFXDefaults() {
-    Axle::ProjectRenderSettings defaults{};
+    Kite::ProjectRenderSettings defaults{};
     m_EnableShadows = defaults.EnableShadows;
     m_EnableSkybox = defaults.EnableSkybox;
     m_EnableGTAO = defaults.EnableGTAO;
@@ -4993,7 +4993,7 @@ void EditorLayer::ResetRenderFXDefaults() {
 void EditorLayer::RenderProjectSettingsModal() {
     if (m_ShowProjectSettingsModal) {
         ImGui::OpenPopup("Project Settings##Modal");
-        auto proj = Axle::Project::GetActive();
+        auto proj = Kite::Project::GetActive();
         if (proj) {
             const std::string& currentRHI = proj->GetConfig().RHIBackend;
             if (currentRHI == "Vulkan" || currentRHI == "vulkan" || currentRHI == "vk") {
@@ -5017,7 +5017,7 @@ void EditorLayer::RenderProjectSettingsModal() {
         ImGui::Separator();
         ImGui::Spacing();
 
-        auto proj = Axle::Project::GetActive();
+        auto proj = Kite::Project::GetActive();
         if (proj) {
             auto& config = proj->GetConfig();
             char nameBuf[128];
@@ -5026,14 +5026,14 @@ void EditorLayer::RenderProjectSettingsModal() {
                 config.Name = nameBuf;
             }
 
-            std::string startSceneStr = Axle::PathToUtf8(config.StartScene);
+            std::string startSceneStr = Kite::PathToUtf8(config.StartScene);
             char sceneBuf[260];
             strncpy_s(sceneBuf, sizeof(sceneBuf), startSceneStr.c_str(), _TRUNCATE);
             if (ImGui::InputText("Start Scene", sceneBuf, sizeof(sceneBuf))) {
                 config.StartScene = sceneBuf;
             }
 
-            std::string assetDirStr = Axle::PathToUtf8(config.AssetDirectory);
+            std::string assetDirStr = Kite::PathToUtf8(config.AssetDirectory);
             char assetBuf[260];
             strncpy_s(assetBuf, sizeof(assetBuf), assetDirStr.c_str(), _TRUNCATE);
             if (ImGui::InputText("Asset Directory", assetBuf, sizeof(assetBuf))) {
@@ -5053,17 +5053,17 @@ void EditorLayer::RenderProjectSettingsModal() {
             ImGui::TextColored(ImVec4(0.95f, 0.8f, 0.2f, 1.0f), "Hardware Graphics RHI Subsystem");
 
             // Current Active Backend Info
-            auto activeBackend = Axle::RHI::RHISwitcher::GetActiveBackend();
-            std::string activeName = (activeBackend != Axle::RHI::RHIType::None)
-                ? Axle::RHI::RHITypeToString(activeBackend)
+            auto activeBackend = Kite::RHI::RHISwitcher::GetActiveBackend();
+            std::string activeName = (activeBackend != Kite::RHI::RHIType::None)
+                ? Kite::RHI::RHITypeToString(activeBackend)
                 : "OpenGL 4.5 Core (Legacy)";
             ImGui::BulletText("Active Running Backend: %s", activeName.c_str());
-            const auto rollout = Axle::RenderService::Get().GetProductRollout();
+            const auto rollout = Kite::RenderService::Get().GetProductRollout();
             ImGui::BulletText("Product render owner: Synchronous | Native recording: Serial | Scene allocation: Persistent");
             for (const auto& reason : rollout.Reasons) ImGui::TextWrapped("%s", reason.c_str());
 
-            if (Axle::RHI::RHIDevice::Get().IsNativeReady()) {
-                const auto& caps = Axle::RHI::RHIDevice::Get().GetCapabilities();
+            if (Kite::RHI::RHIDevice::Get().IsNativeReady()) {
+                const auto& caps = Kite::RHI::RHIDevice::Get().GetCapabilities();
                 uint32_t vramMB = static_cast<uint32_t>(caps.DedicatedVideoMemory / (1024 * 1024));
                 ImGui::BulletText("Active GPU Device: %s (Dedicated VRAM: %u MB)", caps.AdapterName.c_str(), vramMB);
                 ImGui::BulletText("Hardware Ray Tracing: %s | Mesh Shaders: %s | Bindless Tier: %u",
@@ -5075,7 +5075,7 @@ void EditorLayer::RenderProjectSettingsModal() {
             ImGui::Spacing();
             const char* backendItems[] = {
                 "Direct3D 12 (D3D12) [Native Windows / Ray Tracing / Mesh Shaders]",
-#if defined(AXLE_HAS_VULKAN)
+#if defined(KITE_HAS_VULKAN)
                 "Vulkan 1.3 (VK) [Modern Cross-Platform / High Efficiency]",
 #else
                 "Vulkan 1.3 (VK) [Headless RHI / Editor UI requires Vulkan SDK]",
@@ -5094,7 +5094,7 @@ void EditorLayer::RenderProjectSettingsModal() {
             const char* backendFlags[] = { "dx12", "vulkan", "opengl" };
             config.RHIBackend = backendKeys[m_SelectedRHIBackendIndex];
 
-#if !defined(AXLE_HAS_VULKAN)
+#if !defined(KITE_HAS_VULKAN)
             if (m_SelectedRHIBackendIndex == 1) {
                 ImGui::Spacing();
                 ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.5f, 0.4f, 1.0f));
@@ -5113,7 +5113,7 @@ void EditorLayer::RenderProjectSettingsModal() {
             ImGui::Spacing();
             ImGui::Separator();
             if (ImGui::CollapsingHeader("Render Pipeline Defaults (Editor & Runtime Parity)", ImGuiTreeNodeFlags_DefaultOpen)) {
-                ImGui::TextDisabled("Saved into .axleproj and applied identically by both Editor Viewport and Runtime Player.");
+                ImGui::TextDisabled("Saved into .kiteproj and applied identically by both Editor Viewport and Runtime Player.");
                 bool changed = false;
 
                 static constexpr const char* kQualityPresetItems[] = { "Low", "Medium", "High", "Ultra", "Custom" };
@@ -5124,10 +5124,10 @@ void EditorLayer::RenderProjectSettingsModal() {
                     ApplyRenderFXOverride(fx);
                     changed = true;
                 }
-                const auto projPolicy = Axle::RHI::RHIDevice::Get().IsNativeReady()
-                    ? Axle::RenderBackendPolicy::FromDevice(Axle::RHI::RHIDevice::Get().GetCapabilities())
-                    : Axle::RenderBackendPolicy::FromBackend(Axle::RendererBackendType::OpenGL_Compatibility);
-                const auto projBudget = Axle::ComputeRenderQualityBudgetReport(m_ViewportWidth, m_ViewportHeight, m_LastRenderSettings, &projPolicy);
+                const auto projPolicy = Kite::RHI::RHIDevice::Get().IsNativeReady()
+                    ? Kite::RenderBackendPolicy::FromDevice(Kite::RHI::RHIDevice::Get().GetCapabilities())
+                    : Kite::RenderBackendPolicy::FromBackend(Kite::RendererBackendType::OpenGL_Compatibility);
+                const auto projBudget = Kite::ComputeRenderQualityBudgetReport(m_ViewportWidth, m_ViewportHeight, m_LastRenderSettings, &projPolicy);
                 ImGui::TextDisabled("Tier Budget: %s", projBudget.Summary.c_str());
 
                 ImGui::TextColored(ImVec4(0.65f, 0.85f, 1.0f, 1.0f), "Environment & Lighting");
@@ -5175,7 +5175,7 @@ void EditorLayer::RenderProjectSettingsModal() {
                 ImGui::SameLine();
                 changed |= ImGui::Checkbox("Planar Reflections##ProjPlanar", &m_EnablePlanarReflections);
                 changed |= ImGui::SliderFloat("Planar Resolution Scale##ProjPlanarScale", &m_PlanarReflectionResolutionScale,
-                    Axle::RHI::RHIViewTargets::MinPlanarResolutionScale, Axle::RHI::RHIViewTargets::MaxPlanarResolutionScale, "%.2f");
+                    Kite::RHI::RHIViewTargets::MinPlanarResolutionScale, Kite::RHI::RHIViewTargets::MaxPlanarResolutionScale, "%.2f");
                 changed |= ImGui::SliderFloat("Planar Strength##ProjPlanarStrength", &m_PlanarReflectionStrength, 0.0f, 2.0f, "%.2f");
                 changed |= ImGui::SliderFloat("Planar Max Roughness##ProjPlanarRough", &m_PlanarReflectionMaxRoughness, 0.02f, 1.0f, "%.2f");
                 changed |= ImGui::SliderInt("Probe Max Probes / Frame##ProjProbeCount", &m_ReflectionCaptureMaxProbesPerFrame, 1, 8);
@@ -5233,7 +5233,7 @@ void EditorLayer::RestartEditorWithBackend(const std::string& backendArg) {
 
 void EditorLayer::OpenUICanvasDesigner(const std::filesystem::path& path) {
     if (!path.empty()) {
-        const auto resolved = path.is_absolute() ? path : Axle::FileSystem::ResolveAssetPath(path);
+        const auto resolved = path.is_absolute() ? path : Kite::FileSystem::ResolveAssetPath(path);
         if (auto* existing = FindWorkspaceTabByPath(WorkspaceTabKind::CanvasStudio, resolved)) {
             m_ActiveWorkspaceTabID = existing->TabID;
             m_LastActiveStudioTabID = existing->TabID;
@@ -5251,38 +5251,38 @@ void EditorLayer::OpenUICanvasDesigner(const std::filesystem::path& path) {
 
 // Opt-in native acceptance probe: exercises this product's real update and controls.
 void EditorLayer::VerifySimulationContract() {
-    struct Probe final : Axle::ScriptableEntity {
+    struct Probe final : Kite::ScriptableEntity {
         int Frames = 0, Ticks = 0, Late = 0, Held = 0;
-        void OnUpdate(Axle::Timestep) override { ++Frames; }
-        void OnFixedUpdate(Axle::Timestep) override {
+        void OnUpdate(Kite::Timestep) override { ++Frames; }
+        void OnFixedUpdate(Kite::Timestep) override {
             ++Ticks;
-            const bool held = Axle::Input::IsKeyPressed(Axle::KeyCode::W);
+            const bool held = Kite::Input::IsKeyPressed(Kite::KeyCode::W);
             Held += held;
-            auto& body = GetComponent<Axle::RigidBody3D>();
+            auto& body = GetComponent<Kite::RigidBody3D>();
             GetEntity().GetScene()->GetPhysicsScene()->SetLinearVelocity(body.RuntimeBodyID, glm::vec3(held ? 2.0f : 0.0f, 0, 0));
         }
-        void OnLateUpdate(Axle::Timestep) override { ++Late; }
+        void OnLateUpdate(Kite::Timestep) override { ++Late; }
     };
     const auto require = [](bool condition) { if (!condition) throw std::runtime_error("Product simulation contract failed"); };
-    const auto* previousInput = Axle::Input::GetInputContext();
-    Axle::InputContext hardware = *previousInput;
+    const auto* previousInput = Kite::Input::GetInputContext();
+    Kite::InputContext hardware = *previousInput;
     struct RestoreInput {
-        const Axle::InputContext* Previous;
-        ~RestoreInput() { Axle::Input::SetInputContext(Previous); Axle::ScriptHotReloadManager::Get().SyncInputContext(); }
+        const Kite::InputContext* Previous;
+        ~RestoreInput() { Kite::Input::SetInputContext(Previous); Kite::ScriptHotReloadManager::Get().SyncInputContext(); }
     } restoreInput{previousInput};
-    hardware.IsKeyPressedFn = [](Axle::KeyCode key) { return key == Axle::KeyCode::W; };
-    hardware.IsMouseButtonPressedFn = [](Axle::MouseCode) { return false; };
-    Axle::Input::SetInputContext(&hardware);
+    hardware.IsKeyPressedFn = [](Kite::KeyCode key) { return key == Kite::KeyCode::W; };
+    hardware.IsMouseButtonPressedFn = [](Kite::MouseCode) { return false; };
+    Kite::Input::SetInputContext(&hardware);
     NewScene();
     auto actor = m_EditorScene->CreateEntity("SimulationAcceptance");
-    actor.GetComponent<Axle::TransformComponent>().Translation.y = 20.0f;
-    actor.AddComponent<Axle::CollisionShape3D>();
-    actor.AddComponent<Axle::RigidBody3D>().GravityFactor = 0.0f;
-    actor.AddComponent<Axle::ScriptStackComponent>().AddScript<Probe>();
+    actor.GetComponent<Kite::TransformComponent>().Translation.y = 20.0f;
+    actor.AddComponent<Kite::CollisionShape3D>();
+    actor.AddComponent<Kite::RigidBody3D>().GravityFactor = 0.0f;
+    actor.AddComponent<Kite::ScriptStackComponent>().AddScript<Probe>();
     for (int rate : {30, 60, 144}) {
         OnScenePlay();
         auto runtimeActor = m_Scene->GetEntityByUUID(actor.GetUUID());
-        auto* instance = runtimeActor.GetComponent<Axle::ScriptStackComponent>().GetScript<Probe>();
+        auto* instance = runtimeActor.GetComponent<Kite::ScriptStackComponent>().GetScript<Probe>();
         require(instance != nullptr);
         for (int frame = 0; frame < rate; ++frame) OnUpdate(1.0f / rate);
         const float x = runtimeActor.GetWorldTransform()[3].x;
@@ -5294,27 +5294,27 @@ void EditorLayer::VerifySimulationContract() {
         OnUpdate(0.0f);
         require(instance->Ticks == 61 && m_SceneState == SceneState::Pause);
         OnScenePlay(); // Resume must keep the same world and script instance.
-        require(m_Scene->GetEntityByUUID(actor.GetUUID()).GetComponent<Axle::ScriptStackComponent>().GetScript<Probe>() == instance);
+        require(m_Scene->GetEntityByUUID(actor.GetUUID()).GetComponent<Kite::ScriptStackComponent>().GetScript<Probe>() == instance);
         m_SimulationSpeed = 0.0f;
         const auto framesBeforeZero = instance->Frames;
         OnUpdate(1.0f);
         require(instance->Ticks == 61 && instance->Frames == framesBeforeZero);
         m_SimulationSpeed = 1.0f;
-        AXLE_INFO("PRODUCT_SIM_PASS Editor rate={0} ticks=60 held=60 x={1}", rate, x);
+        KITE_INFO("PRODUCT_SIM_PASS Editor rate={0} ticks=60 held=60 x={1}", rate, x);
         OnSceneStop();
-        require(actor.GetComponent<Axle::TransformComponent>().Translation.x == 0.0f);
+        require(actor.GetComponent<Kite::TransformComponent>().Translation.x == 0.0f);
         require(m_PhysicsScene->GetNumBodies() == 0);
     }
     NewScene();
-    Axle::Input::SetInputContext(previousInput);
+    Kite::Input::SetInputContext(previousInput);
 }
 
 void EditorLayer::ApplyRenderFXOverride(const RenderFXOverride& state) {
     if (state.QualityPreset.has_value()) {
-        const auto preset = static_cast<Axle::RenderQualityPreset>(std::clamp(*state.QualityPreset, 0, 4));
-        if (preset != Axle::RenderQualityPreset::Custom) {
-            Axle::SceneRenderSettings s = m_LastRenderSettings;
-            Axle::ApplyRenderQualityPreset(s, preset, m_ViewportDDGIOverride.value_or(false));
+        const auto preset = static_cast<Kite::RenderQualityPreset>(std::clamp(*state.QualityPreset, 0, 4));
+        if (preset != Kite::RenderQualityPreset::Custom) {
+            Kite::SceneRenderSettings s = m_LastRenderSettings;
+            Kite::ApplyRenderQualityPreset(s, preset, m_ViewportDDGIOverride.value_or(false));
             m_QualityPreset = static_cast<int>(preset);
             m_EnableShadows = s.EnableShadows;
             m_EnableSkybox = s.EnableSkybox;
@@ -5377,7 +5377,7 @@ void EditorLayer::ApplyRenderFXOverride(const RenderFXOverride& state) {
     if (state.FXAA.has_value()) m_EnableFXAA = *state.FXAA;
     if (state.PlanarScale.has_value()) {
         m_PlanarReflectionResolutionScale = std::isfinite(*state.PlanarScale)
-            ? std::clamp(*state.PlanarScale, Axle::RHI::RHIViewTargets::MinPlanarResolutionScale, Axle::RHI::RHIViewTargets::MaxPlanarResolutionScale)
+            ? std::clamp(*state.PlanarScale, Kite::RHI::RHIViewTargets::MinPlanarResolutionScale, Kite::RHI::RHIViewTargets::MaxPlanarResolutionScale)
             : 0.5f;
     }
     if (state.ProbeMaxProbes.has_value()) m_ReflectionCaptureMaxProbesPerFrame = std::clamp(*state.ProbeMaxProbes, 1, 8);
@@ -5407,9 +5407,9 @@ void EditorLayer::SnapEditorCameraToGameplayView() {
         return;
     }
     auto camEntity = m_Scene->GetPrimaryCameraEntity();
-    if (camEntity && camEntity.HasComponent<Axle::TransformComponent>()) {
+    if (camEntity && camEntity.HasComponent<Kite::TransformComponent>()) {
         const glm::mat4 worldMat = m_Scene->GetWorldTransform((entt::entity)camEntity);
-        Axle::PerspectiveCamera tmp;
+        Kite::PerspectiveCamera tmp;
         tmp.SetWorldTransform(worldMat);
         m_CameraController->SetPosition(tmp.GetPosition());
         m_CameraController->SetRotation(tmp.GetRotation());
@@ -5430,20 +5430,20 @@ bool EditorLayer::IsPilotingCamera() const {
            m_Scene->GetRegistry().valid(m_PilotedCameraEntity);
 }
 
-bool EditorLayer::IsPilotingEntity(Axle::Entity entity) const {
+bool EditorLayer::IsPilotingEntity(Kite::Entity entity) const {
     return entity && IsPilotingCamera() && static_cast<entt::entity>(entity) == m_PilotedCameraEntity;
 }
 
-void EditorLayer::StartPilotingCamera(Axle::Entity entity) {
+void EditorLayer::StartPilotingCamera(Kite::Entity entity) {
     if (m_SceneState != SceneState::Edit || !m_Scene || !m_CameraController || !entity ||
-        !entity.HasComponent<Axle::TransformComponent>()) {
+        !entity.HasComponent<Kite::TransformComponent>()) {
         return;
     }
     if (m_CameraController->Is2DMode()) {
         Set2DViewMode(false);
     }
     const glm::mat4 worldMat = m_Scene->GetWorldTransform(static_cast<entt::entity>(entity));
-    Axle::PerspectiveCamera tmp;
+    Kite::PerspectiveCamera tmp;
     tmp.SetWorldTransform(worldMat);
     m_CameraController->SetPosition(tmp.GetPosition());
     m_CameraController->SetRotation(tmp.GetRotation());
@@ -5451,7 +5451,7 @@ void EditorLayer::StartPilotingCamera(Axle::Entity entity) {
         *m_Scene,
         entity,
         "Pilot Camera",
-        std::to_string(static_cast<Axle::u64>(entity.GetUUID())) + "|TransformComponent|PilotCamera",
+        std::to_string(static_cast<Kite::u64>(entity.GetUUID())) + "|TransformComponent|PilotCamera",
         m_PhysicsScene.get(),
         &m_SerializerContext);
     m_PilotTransactionActive = true;
@@ -5475,7 +5475,7 @@ void EditorLayer::StopPilotingCamera() {
 void EditorLayer::SyncPilotedCameraFromController() {
     if (!IsPilotingCamera() || !m_CameraController) return;
     auto& reg = m_Scene->GetRegistry();
-    if (!reg.valid(m_PilotedCameraEntity) || !reg.all_of<Axle::TransformComponent>(m_PilotedCameraEntity)) {
+    if (!reg.valid(m_PilotedCameraEntity) || !reg.all_of<Kite::TransformComponent>(m_PilotedCameraEntity)) {
         m_PilotedCameraEntity = entt::null;
         return;
     }
@@ -5484,12 +5484,12 @@ void EditorLayer::SyncPilotedCameraFromController() {
     const glm::vec3 worldPos = cam.GetPosition();
     const glm::quat worldRot = cam.GetOrientation();
 
-    auto& tc = reg.get<Axle::TransformComponent>(m_PilotedCameraEntity);
+    auto& tc = reg.get<Kite::TransformComponent>(m_PilotedCameraEntity);
     glm::vec3 localPos = worldPos;
     glm::quat localRot = worldRot;
 
-    if (reg.all_of<Axle::HierarchyComponent>(m_PilotedCameraEntity)) {
-        const auto& hc = reg.get<Axle::HierarchyComponent>(m_PilotedCameraEntity);
+    if (reg.all_of<Kite::HierarchyComponent>(m_PilotedCameraEntity)) {
+        const auto& hc = reg.get<Kite::HierarchyComponent>(m_PilotedCameraEntity);
         if (hc.InheritTransform && hc.Parent != entt::null && reg.valid(hc.Parent)) {
             const glm::mat4 parentWorld = m_Scene->GetWorldTransform(hc.Parent);
             const glm::mat4 invParent = glm::inverse(parentWorld);
@@ -5512,7 +5512,7 @@ void EditorLayer::SyncPilotedCameraFromController() {
     m_Scene->UpdateWorldTransforms();
 }
 
-bool EditorLayer::ComputeEntitySelectionBounds(Axle::Entity entity, glm::vec3& outCenter, float& outRadius) const {
+bool EditorLayer::ComputeEntitySelectionBounds(Kite::Entity entity, glm::vec3& outCenter, float& outRadius) const {
     if (!m_Scene || !entity || !m_Scene->GetRegistry().valid(static_cast<entt::entity>(entity))) return false;
     auto& reg = m_Scene->GetRegistry();
 
@@ -5522,9 +5522,9 @@ bool EditorLayer::ComputeEntitySelectionBounds(Axle::Entity entity, glm::vec3& o
 
     std::function<void(entt::entity, int)> visit = [&](entt::entity e, int depth) {
         if (depth > 32 || e == entt::null || !reg.valid(e)) return;
-        if (reg.all_of<Axle::TransformComponent>(e)) {
+        if (reg.all_of<Kite::TransformComponent>(e)) {
             const glm::mat4 worldMat = m_Scene->GetWorldTransform(e);
-            const float halfSize = reg.all_of<Axle::MeshInstance3D>(e) ? 0.5f : 0.75f;
+            const float halfSize = reg.all_of<Kite::MeshInstance3D>(e) ? 0.5f : 0.75f;
             for (int corner = 0; corner < 8; ++corner) {
                 const glm::vec3 localPt(
                     (corner & 1) ? halfSize : -halfSize,
@@ -5536,8 +5536,8 @@ bool EditorLayer::ComputeEntitySelectionBounds(Axle::Entity entity, glm::vec3& o
                 any = true;
             }
         }
-        if (reg.all_of<Axle::HierarchyComponent>(e)) {
-            for (entt::entity child : reg.get<Axle::HierarchyComponent>(e).Children) {
+        if (reg.all_of<Kite::HierarchyComponent>(e)) {
+            for (entt::entity child : reg.get<Kite::HierarchyComponent>(e).Children) {
                 visit(child, depth + 1);
             }
         }
@@ -5550,7 +5550,7 @@ bool EditorLayer::ComputeEntitySelectionBounds(Axle::Entity entity, glm::vec3& o
     return true;
 }
 
-void EditorLayer::AppendCameraAndRigGizmos(std::vector<Axle::RenderDebugLine>& outLines, float viewportAspect) const {
+void EditorLayer::AppendCameraAndRigGizmos(std::vector<Kite::RenderDebugLine>& outLines, float viewportAspect) const {
     if (!m_Scene) return;
     auto& reg = m_Scene->GetRegistry();
     const auto selected = m_SceneHierarchyPanel.GetSelectedEntity();
@@ -5561,15 +5561,15 @@ void EditorLayer::AppendCameraAndRigGizmos(std::vector<Axle::RenderDebugLine>& o
         return (std::isfinite(len) && len > 1e-5f) ? (col / len) : fb;
     };
     auto emitLine = [&](const glm::vec3& a, const glm::vec3& b, const glm::vec4& col) {
-        outLines.push_back(Axle::RenderDebugLine{nullptr, a, b, col});
+        outLines.push_back(Kite::RenderDebugLine{nullptr, a, b, col});
     };
 
-    auto camView = reg.view<Axle::TransformComponent, Axle::CameraComponent>();
+    auto camView = reg.view<Kite::TransformComponent, Kite::CameraComponent>();
     for (auto ent : camView) {
         if (ent == m_PilotedCameraEntity) continue;
-        if (!Axle::IsEntityVisible(reg, ent, false)) continue;
+        if (!Kite::IsEntityVisible(reg, ent, false)) continue;
 
-        const auto& cam = camView.get<Axle::CameraComponent>(ent);
+        const auto& cam = camView.get<Kite::CameraComponent>(ent);
         const glm::mat4 worldMat = m_Scene->GetWorldTransform(ent);
         const glm::vec3 pos = glm::vec3(worldMat[3]);
         const glm::vec3 right = safeAxis(glm::vec3(worldMat[0]), {1, 0, 0});
@@ -5618,7 +5618,7 @@ void EditorLayer::AppendCameraAndRigGizmos(std::vector<Axle::RenderDebugLine>& o
         const float nDist = std::clamp(cam.NearClip, 0.15f, 5.0f);
         const float fDist = isSelected ? std::clamp(cam.FarClip, nDist + 0.5f, 18.0f) : std::clamp(cam.FarClip, nDist + 0.5f, 4.0f);
         float nh = 0.0f, nw = 0.0f, fh = 0.0f, fw = 0.0f;
-        if (cam.Projection == Axle::CameraProjectionType::Orthographic) {
+        if (cam.Projection == Kite::CameraProjectionType::Orthographic) {
             nh = fh = cam.OrthoSize * 0.5f;
             nw = fw = nh * aspect;
         } else {
@@ -5654,8 +5654,8 @@ void EditorLayer::AppendCameraAndRigGizmos(std::vector<Axle::RenderDebugLine>& o
 
     // Selected SpringArm probe boom visualization
     if (selectedHandle != entt::null && reg.valid(selectedHandle) &&
-        reg.all_of<Axle::TransformComponent, Axle::SpringArmComponent>(selectedHandle)) {
-        const auto& arm = reg.get<Axle::SpringArmComponent>(selectedHandle);
+        reg.all_of<Kite::TransformComponent, Kite::SpringArmComponent>(selectedHandle)) {
+        const auto& arm = reg.get<Kite::SpringArmComponent>(selectedHandle);
         const glm::mat4 worldMat = m_Scene->GetWorldTransform(selectedHandle);
         const glm::vec3 ax = safeAxis(glm::vec3(worldMat[0]), {1, 0, 0});
         const glm::vec3 ay = safeAxis(glm::vec3(worldMat[1]), {0, 1, 0});
@@ -5671,9 +5671,9 @@ void EditorLayer::AppendCameraAndRigGizmos(std::vector<Axle::RenderDebugLine>& o
     }
 }
 
-void EditorLayer::RenderSelectedCameraPiP(const Axle::SceneRenderSettings& baseSettings,
-                                          const Axle::RenderVolumetricFog* authoredFog,
-                                          const Axle::RenderDDGIProbeGrid* authoredDDGI,
+void EditorLayer::RenderSelectedCameraPiP(const Kite::SceneRenderSettings& baseSettings,
+                                          const Kite::RenderVolumetricFog* authoredFog,
+                                          const Kite::RenderDDGIProbeGrid* authoredDDGI,
                                           float deltaTime) {
     m_CameraPiPRenderedThisFrame = false;
     m_CameraPiPEntity = {};
@@ -5682,15 +5682,15 @@ void EditorLayer::RenderSelectedCameraPiP(const Axle::SceneRenderSettings& baseS
     if (m_SceneState != SceneState::Edit || !m_Scene) return;
     auto selected = m_SceneHierarchyPanel.GetSelectedEntity();
     if (!selected || !m_Scene->GetRegistry().valid(static_cast<entt::entity>(selected)) ||
-        !selected.HasComponent<Axle::CameraComponent>() ||
-        !selected.HasComponent<Axle::TransformComponent>() ||
+        !selected.HasComponent<Kite::CameraComponent>() ||
+        !selected.HasComponent<Kite::TransformComponent>() ||
         IsPilotingEntity(selected)) {
         return;
     }
 
     m_CameraPiPEntity = selected;
     m_CameraPiPLabel = selected.GetName();
-    const auto& camComp = selected.GetComponent<Axle::CameraComponent>();
+    const auto& camComp = selected.GetComponent<Kite::CameraComponent>();
     m_CameraPiPAspect = camComp.ResolveAspectRatio(16.0f / 9.0f);
     if (m_CameraPiPCollapsed) return;
 
@@ -5698,7 +5698,7 @@ void EditorLayer::RenderSelectedCameraPiP(const Axle::SceneRenderSettings& baseS
     const uint32_t pipH = static_cast<uint32_t>(std::clamp(std::lround(static_cast<double>(pipW) / std::max(0.25f, m_CameraPiPAspect)), 120l, 320l));
     const float pipAspect = static_cast<float>(pipW) / static_cast<float>(pipH);
 
-    Axle::SceneRenderSettings pipSettings = baseSettings;
+    Kite::SceneRenderSettings pipSettings = baseSettings;
     pipSettings.EnableTAA = false;
     pipSettings.EnableAutoExposure = false;
     pipSettings.EnableSSR = false;
@@ -5706,8 +5706,8 @@ void EditorLayer::RenderSelectedCameraPiP(const Axle::SceneRenderSettings& baseS
     pipSettings.ShowPhysicsDebug = false;
     camComp.ApplyPostProcessOverrides(pipSettings);
 
-    Axle::ViewRequest req;
-    req.Kind = Axle::RenderViewKind::CameraPiP;
+    Kite::ViewRequest req;
+    req.Kind = Kite::RenderViewKind::CameraPiP;
     req.ViewInstanceKey = 0x50495043414D0001ull ^ static_cast<uint64_t>(selected.GetUUID());
     req.Width = pipW;
     req.Height = pipH;
@@ -5724,16 +5724,16 @@ void EditorLayer::RenderSelectedCameraPiP(const Axle::SceneRenderSettings& baseS
     req.Name = "CameraPiP:" + m_CameraPiPLabel;
 
     if (m_RHIViewport && m_RHIViewport->IsValid()) {
-        auto* imguiLayer = dynamic_cast<Axle::ImGuiLayer*>(Axle::Application::Get().GetUIContext());
+        auto* imguiLayer = dynamic_cast<Kite::ImGuiLayer*>(Kite::Application::Get().GetUIContext());
         if (!imguiLayer) return;
         if (!m_CameraPiPRHIViewport) {
-            m_CameraPiPRHIViewport = std::make_unique<Axle::RHIViewportDescriptor>();
-            Axle::RHIViewportDesc desc;
+            m_CameraPiPRHIViewport = std::make_unique<Kite::RHIViewportDescriptor>();
+            Kite::RHIViewportDesc desc;
             desc.Width = pipW;
             desc.Height = pipH;
-            desc.ColorFormat = Axle::RHI::RHITextureFormat::RGBA16_FLOAT;
+            desc.ColorFormat = Kite::RHI::RHITextureFormat::RGBA16_FLOAT;
             desc.EnableDepth = true;
-            desc.DepthFormat = Axle::RHI::RHITextureFormat::D32_FLOAT;
+            desc.DepthFormat = Kite::RHI::RHITextureFormat::D32_FLOAT;
             desc.DebugName = "EditorCameraPiP";
             if (!m_CameraPiPRHIViewport->Init(imguiLayer, desc)) {
                 m_CameraPiPRHIViewport.reset();
@@ -5742,7 +5742,7 @@ void EditorLayer::RenderSelectedCameraPiP(const Axle::SceneRenderSettings& baseS
         } else if (m_CameraPiPRHIViewport->GetWidth() != pipW || m_CameraPiPRHIViewport->GetHeight() != pipH) {
             m_CameraPiPRHIViewport->Resize(pipW, pipH);
         }
-        const bool wantsSSS = Axle::SceneRequiresSubsurfacePass(*m_Scene, pipSettings, 1u);
+        const bool wantsSSS = Kite::SceneRequiresSubsurfacePass(*m_Scene, pipSettings, 1u);
         if (!m_CameraPiPRHIViewport->SetRenderOptions(pipSettings, authoredFog, authoredDDGI, wantsSSS)) {
             return;
         }
@@ -5753,15 +5753,15 @@ void EditorLayer::RenderSelectedCameraPiP(const Axle::SceneRenderSettings& baseS
         if (!m_CameraPiPFramebuffer ||
             m_CameraPiPFramebuffer->GetWidth() != pipW ||
             m_CameraPiPFramebuffer->GetHeight() != pipH) {
-            Axle::FramebufferSpecification fbSpec;
+            Kite::FramebufferSpecification fbSpec;
             fbSpec.Width = pipW;
             fbSpec.Height = pipH;
-            m_CameraPiPFramebuffer = Axle::Framebuffer::Create(fbSpec);
+            m_CameraPiPFramebuffer = Kite::Framebuffer::Create(fbSpec);
         }
         req.GLTargetFBO = m_CameraPiPFramebuffer;
     }
 
-    const auto res = Axle::RenderService::Get().RenderView(*m_Scene, req);
+    const auto res = Kite::RenderService::Get().RenderView(*m_Scene, req);
     m_CameraPiPRenderedThisFrame = res.Success;
 }
 
@@ -5788,7 +5788,7 @@ void EditorLayer::RenderCameraPiPOverlay(const ImVec2& viewportMin, const ImVec2
     ImGui::PushClipRect(viewportMin, viewportMax, true);
     ImGui::SetCursorScreenPos(cardMin);
     ImDrawListSplitter splitter;
-    Axle::EditorWidgets::BeginFloatingHudPill(splitter, ImVec2(4.0f, 4.0f));
+    Kite::EditorWidgets::BeginFloatingHudPill(splitter, ImVec2(4.0f, 4.0f));
     {
         ImGui::BeginGroup();
         const float pilotBtnW = 46.0f;
@@ -5796,7 +5796,7 @@ void EditorLayer::RenderCameraPiPOverlay(const ImVec2& viewportMin, const ImVec2
         const float labelW = std::max(40.0f, previewW - pilotBtnW - collapseBtnW - 12.0f);
         ImGui::PushClipRect(cardMin, ImVec2(cardMin.x + labelW + 8.0f, cardMin.y + headerH), true);
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted((std::string(AXLE_ICON_VIDEO " ") + m_CameraPiPLabel).c_str());
+        ImGui::TextUnformatted((std::string(KITE_ICON_VIDEO " ") + m_CameraPiPLabel).c_str());
         ImGui::PopClipRect();
 
         ImGui::SameLine(0.0f, 4.0f);
@@ -5823,17 +5823,17 @@ void EditorLayer::RenderCameraPiPOverlay(const ImVec2& viewportMin, const ImVec2
         }
         ImGui::EndGroup();
     }
-    Axle::EditorWidgets::EndFloatingHudPill(splitter, ImVec2(4.0f, 4.0f), 6.0f);
+    Kite::EditorWidgets::EndFloatingHudPill(splitter, ImVec2(4.0f, 4.0f), 6.0f);
     ImGui::PopClipRect();
 }
 
 bool EditorLayer::SelectEntityByName(const std::string& name) {
     if (!m_Scene) return false;
-    auto view = m_Scene->GetRegistry().view<Axle::TagComponent>();
+    auto view = m_Scene->GetRegistry().view<Kite::TagComponent>();
     for (auto entityID : view) {
-        const auto& tag = view.get<Axle::TagComponent>(entityID).Tag;
+        const auto& tag = view.get<Kite::TagComponent>(entityID).Tag;
         if (tag == name) {
-            m_SceneHierarchyPanel.SetSelectedEntity(Axle::Entity{entityID, m_Scene.get()});
+            m_SceneHierarchyPanel.SetSelectedEntity(Kite::Entity{entityID, m_Scene.get()});
             return true;
         }
     }
@@ -5841,14 +5841,14 @@ bool EditorLayer::SelectEntityByName(const std::string& name) {
 }
 
 bool EditorLayer::SelectAssetByPath(const std::filesystem::path& path) {
-    auto resolved = path.is_absolute() ? path : Axle::FileSystem::ResolveAssetPath(path);
+    auto resolved = path.is_absolute() ? path : Kite::FileSystem::ResolveAssetPath(path);
     if (!std::filesystem::exists(resolved)) return false;
     m_AssetPreviewPanel.SetAsset(resolved);
     m_SceneHierarchyPanel.SetSelectedAsset(resolved);
     return true;
 }
 
-void EditorLayer::SetPreviewMesh(Axle::PreviewMeshType type) {
+void EditorLayer::SetPreviewMesh(Kite::PreviewMeshType type) {
     m_AssetPreviewPanel.SetPreviewMeshType(type);
 }
 
@@ -5857,7 +5857,7 @@ void EditorLayer::SetPreviewSun(float azimuthDeg, float elevationDeg) {
     m_AssetPreviewPanel.SetSunElevation(elevationDeg);
 }
 
-void EditorLayer::SetPreviewEnvironmentMode(Axle::PreviewEnvironmentMode mode) {
+void EditorLayer::SetPreviewEnvironmentMode(Kite::PreviewEnvironmentMode mode) {
     m_AssetPreviewPanel.SetEnvironmentMode(mode);
 }
 
@@ -5876,17 +5876,17 @@ namespace {
     WorkspaceTabVisualTraits GetWorkspaceTabTraits(EditorLayer::WorkspaceTabKind kind) {
         switch (kind) {
             case EditorLayer::WorkspaceTabKind::Scene:
-                return {"Scene", AXLE_ICON_GLOBE, Axle::EditorTheme::CatScene, "scene"};
+                return {"Scene", KITE_ICON_GLOBE, Kite::EditorTheme::CatScene, "scene"};
             case EditorLayer::WorkspaceTabKind::MaterialGraph:
-                return {"Material Graph", AXLE_ICON_PALETTE, Axle::EditorTheme::CatMaterial, "material-graph"};
+                return {"Material Graph", KITE_ICON_PALETTE, Kite::EditorTheme::CatMaterial, "material-graph"};
             case EditorLayer::WorkspaceTabKind::CanvasStudio:
-                return {"UI Canvas", AXLE_ICON_LAYOUT_GRID, Axle::EditorTheme::CatUI, "canvas-studio"};
+                return {"UI Canvas", KITE_ICON_LAYOUT_GRID, Kite::EditorTheme::CatUI, "canvas-studio"};
             case EditorLayer::WorkspaceTabKind::VFX:
-                return {"VFX", AXLE_ICON_SPARKLES, Axle::EditorTheme::CatVFX, "vfx-studio"};
+                return {"VFX", KITE_ICON_SPARKLES, Kite::EditorTheme::CatVFX, "vfx-studio"};
             case EditorLayer::WorkspaceTabKind::Animation:
-                return {"Animation", AXLE_ICON_FILM, Axle::EditorTheme::CatAnimation, "animation-studio"};
+                return {"Animation", KITE_ICON_FILM, Kite::EditorTheme::CatAnimation, "animation-studio"};
         }
-        return {"Studio", AXLE_ICON_LAYERS, Axle::EditorTheme::AccentBlue, "studio"};
+        return {"Studio", KITE_ICON_LAYERS, Kite::EditorTheme::AccentBlue, "studio"};
     }
 }
 
@@ -5932,13 +5932,13 @@ EditorLayer::WorkspaceTab* EditorLayer::FindWorkspaceTabByPath(WorkspaceTabKind 
 }
 
 EditorLayer::WorkspaceTab* EditorLayer::FindCompatibleAnimationTab(const std::filesystem::path& path) {
-    const std::string pathStr = Axle::PathToUtf8(path);
-    const auto kind = Axle::AssetDSL::PeekAssetKindFromFile(pathStr);
+    const std::string pathStr = Kite::PathToUtf8(path);
+    const auto kind = Kite::AssetDSL::PeekAssetKindFromFile(pathStr);
     std::string skelRef;
     std::string rigSig;
-    if (kind == Axle::AssetKind::Skeleton) {
-        Axle::SkeletonDefinition def;
-        if (Axle::AnimationAssetCodec::LoadSkeleton(pathStr, def)) {
+    if (kind == Kite::AssetKind::Skeleton) {
+        Kite::SkeletonDefinition def;
+        if (Kite::AnimationAssetCodec::LoadSkeleton(pathStr, def)) {
             for (auto& tab : m_WorkspaceTabs) {
                 if (tab.Kind == WorkspaceTabKind::Animation && tab.AnimationPanel &&
                     tab.AnimationPanel->MatchesRigContext(path, def.CompatibilitySignature)) {
@@ -5947,33 +5947,33 @@ EditorLayer::WorkspaceTab* EditorLayer::FindCompatibleAnimationTab(const std::fi
             }
         }
         return nullptr;
-    } else if (kind == Axle::AssetKind::SkeletalMesh) {
-        Axle::SkeletalMeshDefinition def;
-        if (Axle::AnimationAssetCodec::LoadSkeletalMesh(pathStr, def)) skelRef = def.SkeletonRef;
-    } else if (kind == Axle::AssetKind::AnimationClip) {
-        Axle::AnimationClipDefinition def;
-        if (Axle::AnimationAssetCodec::LoadAnimationClip(pathStr, def)) {
+    } else if (kind == Kite::AssetKind::SkeletalMesh) {
+        Kite::SkeletalMeshDefinition def;
+        if (Kite::AnimationAssetCodec::LoadSkeletalMesh(pathStr, def)) skelRef = def.SkeletonRef;
+    } else if (kind == Kite::AssetKind::AnimationClip) {
+        Kite::AnimationClipDefinition def;
+        if (Kite::AnimationAssetCodec::LoadAnimationClip(pathStr, def)) {
             skelRef = def.SkeletonRef;
             rigSig = def.CompatibilitySignature;
         }
-    } else if (kind == Axle::AssetKind::AnimatorController) {
-        Axle::AnimatorControllerDefinition def;
-        if (Axle::AnimationAssetCodec::LoadAnimatorController(pathStr, def)) {
+    } else if (kind == Kite::AssetKind::AnimatorController) {
+        Kite::AnimatorControllerDefinition def;
+        if (Kite::AnimationAssetCodec::LoadAnimatorController(pathStr, def)) {
             skelRef = def.SkeletonRef;
             rigSig = def.CompatibilitySignature;
         }
-    } else if (kind == Axle::AssetKind::AnimationRetargetProfile) {
-        Axle::AnimationRetargetProfileDefinition def;
-        if (Axle::AnimationAssetCodec::LoadRetargetProfile(pathStr, def)) {
+    } else if (kind == Kite::AssetKind::AnimationRetargetProfile) {
+        Kite::AnimationRetargetProfileDefinition def;
+        if (Kite::AnimationAssetCodec::LoadRetargetProfile(pathStr, def)) {
             skelRef = def.TargetSkeletonRef;
             rigSig = def.TargetRigSignature;
         }
     }
     if (skelRef.empty() && rigSig.empty()) return nullptr;
-    const std::string resolvedSkel = skelRef.empty() ? std::string{} : Axle::ResolveAnimationReference(skelRef, pathStr);
+    const std::string resolvedSkel = skelRef.empty() ? std::string{} : Kite::ResolveAnimationReference(skelRef, pathStr);
     const std::filesystem::path skelPath = resolvedSkel.empty()
-        ? (skelRef.empty() ? std::filesystem::path{} : Axle::FileSystem::ResolveAssetPath(Axle::PathFromUtf8(skelRef)))
-        : Axle::PathFromUtf8(resolvedSkel);
+        ? (skelRef.empty() ? std::filesystem::path{} : Kite::FileSystem::ResolveAssetPath(Kite::PathFromUtf8(skelRef)))
+        : Kite::PathFromUtf8(resolvedSkel);
     for (auto& tab : m_WorkspaceTabs) {
         if (tab.Kind == WorkspaceTabKind::Animation && tab.AnimationPanel &&
             tab.AnimationPanel->MatchesRigContext(skelPath, rigSig)) {
@@ -5987,7 +5987,7 @@ EditorLayer::WorkspaceTab& EditorLayer::CreateMaterialGraphTab(bool activate) {
     WorkspaceTab tab;
     tab.TabID = m_NextWorkspaceTabID++;
     tab.Kind = WorkspaceTabKind::MaterialGraph;
-    tab.MaterialPanel = std::make_unique<Axle::MaterialGraphStudioPanel>();
+    tab.MaterialPanel = std::make_unique<Kite::MaterialGraphStudioPanel>();
     if (m_ImGuiLayer) {
         tab.MaterialPanel->InitRHI(m_ImGuiLayer);
     }
@@ -6028,12 +6028,12 @@ EditorLayer::WorkspaceTab& EditorLayer::CreateCanvasStudioTab(bool activate) {
     WorkspaceTab tab;
     tab.TabID = m_NextWorkspaceTabID++;
     tab.Kind = WorkspaceTabKind::CanvasStudio;
-    tab.CanvasPanel = std::make_unique<Axle::UICanvasDesignerPanel>();
+    tab.CanvasPanel = std::make_unique<Kite::UICanvasDesignerPanel>();
     if (m_ImGuiLayer) {
         tab.CanvasPanel->SetImGuiLayer(m_ImGuiLayer);
     }
     tab.CanvasPanel->SetOnSavedCallback([this](const std::filesystem::path& savedPath,
-                                               const std::shared_ptr<const Axle::UIDocumentDef>& def) {
+                                               const std::shared_ptr<const Kite::UIDocumentDef>& def) {
         SyncSavedCanvasToEditorScene(savedPath, def);
         m_ContentBrowserPanel.RefreshThumbnails();
     });
@@ -6071,7 +6071,7 @@ EditorLayer::WorkspaceTab& EditorLayer::CreateAnimationStudioTab(bool activate) 
     WorkspaceTab tab;
     tab.TabID = m_NextWorkspaceTabID++;
     tab.Kind = WorkspaceTabKind::Animation;
-    tab.AnimationPanel = std::make_unique<Axle::AnimationStudioPanel>();
+    tab.AnimationPanel = std::make_unique<Kite::AnimationStudioPanel>();
     if (m_ImGuiLayer) {
         tab.AnimationPanel->InitRHI(m_ImGuiLayer);
     }
@@ -6110,7 +6110,7 @@ EditorLayer::WorkspaceTab& EditorLayer::CreateVFXStudioTab(bool activate) {
     WorkspaceTab tab;
     tab.TabID = m_NextWorkspaceTabID++;
     tab.Kind = WorkspaceTabKind::VFX;
-    tab.VFXPanel = std::make_unique<Axle::VFXStudioPanel>();
+    tab.VFXPanel = std::make_unique<Kite::VFXStudioPanel>();
     if (m_ImGuiLayer) {
         tab.VFXPanel->InitRHI(m_ImGuiLayer);
     }
@@ -6121,14 +6121,14 @@ EditorLayer::WorkspaceTab& EditorLayer::CreateVFXStudioTab(bool activate) {
         m_ContentBrowserPanel.RefreshThumbnails();
         if (m_Scene && !savedPath.empty()) {
             std::string relPath;
-            const std::string pathArg = Axle::FileSystem::MakeAssetReference(savedPath, relPath)
-                ? relPath : Axle::PathToUtf8(savedPath);
-            Axle::ParticleEffectDefinition reloadedDef;
+            const std::string pathArg = Kite::FileSystem::MakeAssetReference(savedPath, relPath)
+                ? relPath : Kite::PathToUtf8(savedPath);
+            Kite::ParticleEffectDefinition reloadedDef;
             uint64_t identityUUID = 0;
-            if (Axle::VFXAssetCodec::LoadFromFile(Axle::PathToUtf8(savedPath), reloadedDef, &identityUUID, nullptr, false)) {
+            if (Kite::VFXAssetCodec::LoadFromFile(Kite::PathToUtf8(savedPath), reloadedDef, &identityUUID, nullptr, false)) {
                 m_Scene->GetVFXSystem().ReloadAsset(
                     *m_Scene,
-                    identityUUID != 0 ? Axle::UUID(identityUUID) : Axle::UUID(0),
+                    identityUUID != 0 ? Kite::UUID(identityUUID) : Kite::UUID(0),
                     pathArg,
                     nullptr);
             }
@@ -6159,13 +6159,13 @@ EditorLayer::WorkspaceTab& EditorLayer::AcquireTargetVFXStudioTab() {
     return CreateVFXStudioTab(true);
 }
 
-void EditorLayer::OpenVFXEntity(Axle::Entity entity) {
-    if (!entity || !entity.HasComponent<Axle::VFXComponent>()) {
+void EditorLayer::OpenVFXEntity(Kite::Entity entity) {
+    if (!entity || !entity.HasComponent<Kite::VFXComponent>()) {
         return;
     }
-    const auto& vfx = entity.GetComponent<Axle::VFXComponent>();
-    if (vfx.BindingMode == Axle::VFXBindingMode::Reference && !vfx.AssetPath.empty()) {
-        const auto resolved = Axle::FileSystem::ResolveAssetPath(Axle::PathFromUtf8(vfx.AssetPath));
+    const auto& vfx = entity.GetComponent<Kite::VFXComponent>();
+    if (vfx.BindingMode == Kite::VFXBindingMode::Reference && !vfx.AssetPath.empty()) {
+        const auto resolved = Kite::FileSystem::ResolveAssetPath(Kite::PathFromUtf8(vfx.AssetPath));
         if (auto* existing = FindWorkspaceTabByPath(WorkspaceTabKind::VFX, resolved); existing && existing->VFXPanel) {
             m_ActiveWorkspaceTabID = existing->TabID;
             m_LastActiveStudioTabID = existing->TabID;
@@ -6176,7 +6176,7 @@ void EditorLayer::OpenVFXEntity(Axle::Entity entity) {
         }
         WorkspaceTab& targetTab = AcquireTargetVFXStudioTab();
         if (targetTab.VFXPanel) {
-            targetTab.VFXPanel->OpenDocument(Axle::PathToUtf8(resolved));
+            targetTab.VFXPanel->OpenDocument(Kite::PathToUtf8(resolved));
             targetTab.VFXPanel->SetSelectedEntity(entity);
         }
         return;
@@ -6212,27 +6212,27 @@ void EditorLayer::ActivateOrCreateWorkspaceTab(WorkspaceTabKind kind) {
     }
 }
 
-void EditorLayer::OpenFlatMaterialInStudioTab(const std::filesystem::path& path, const Axle::MaterialComponent* component) {
-    Axle::MaterialComponent resolvedMat;
+void EditorLayer::OpenFlatMaterialInStudioTab(const std::filesystem::path& path, const Kite::MaterialComponent* component) {
+    Kite::MaterialComponent resolvedMat;
     if (component) {
         resolvedMat = *component;
     } else if (!path.empty()) {
-        Axle::SceneHierarchyPanel::LoadMaterialAsset(path, resolvedMat);
+        Kite::SceneHierarchyPanel::LoadMaterialAsset(path, resolvedMat);
     }
 
-    const std::string baseName = !path.empty() ? Axle::PathToUtf8(path.stem()) : "EntityMaterial";
+    const std::string baseName = !path.empty() ? Kite::PathToUtf8(path.stem()) : "EntityMaterial";
     const std::string graphName = baseName + "_Graph";
 
-    auto cullStr = [](Axle::CullMode cm) -> std::string {
+    auto cullStr = [](Kite::CullMode cm) -> std::string {
         switch (cm) {
-            case Axle::CullMode::Front: return "Front";
-            case Axle::CullMode::None:  return "None";
-            case Axle::CullMode::Back:
+            case Kite::CullMode::Front: return "Front";
+            case Kite::CullMode::None:  return "None";
+            case Kite::CullMode::Back:
             default:                    return "Back";
         }
     };
 
-    Axle::MaterialGraphSession seeder;
+    Kite::MaterialGraphSession seeder;
     seeder.NewDocument(graphName);
     seeder.SetDocumentSettings({
         graphName,
@@ -6254,20 +6254,20 @@ void EditorLayer::OpenFlatMaterialInStudioTab(const std::filesystem::path& path,
         seeder.ConnectPins({texID, "rgb"}, {1, "BaseColor"});
     } else {
         const uint64_t albedoID = seeder.AddNode("Constant", {kNodeX, nextY});
-        seeder.SetNodeProperty(albedoID, "value", Axle::MaterialValue{
-            Axle::MaterialValueType::Float3,
+        seeder.SetNodeProperty(albedoID, "value", Kite::MaterialValue{
+            Kite::MaterialValueType::Float3,
             {resolvedMat.AlbedoColor.r, resolvedMat.AlbedoColor.g, resolvedMat.AlbedoColor.b}});
         seeder.ConnectPins({albedoID, "value"}, {1, "BaseColor"});
     }
     nextY += kStepY;
 
     const uint64_t metallicID = seeder.AddNode("Constant", {kNodeX, nextY});
-    seeder.SetNodeProperty(metallicID, "value", Axle::MaterialValue{Axle::MaterialValueType::Float, {resolvedMat.Metallic}});
+    seeder.SetNodeProperty(metallicID, "value", Kite::MaterialValue{Kite::MaterialValueType::Float, {resolvedMat.Metallic}});
     seeder.ConnectPins({metallicID, "value"}, {1, "Metallic"});
     nextY += kStepY;
 
     const uint64_t roughnessID = seeder.AddNode("Constant", {kNodeX, nextY});
-    seeder.SetNodeProperty(roughnessID, "value", Axle::MaterialValue{Axle::MaterialValueType::Float, {resolvedMat.Roughness}});
+    seeder.SetNodeProperty(roughnessID, "value", Kite::MaterialValue{Kite::MaterialValueType::Float, {resolvedMat.Roughness}});
     seeder.ConnectPins({roughnessID, "value"}, {1, "Roughness"});
     nextY += kStepY;
 
@@ -6282,7 +6282,7 @@ void EditorLayer::OpenFlatMaterialInStudioTab(const std::filesystem::path& path,
 
     if (resolvedMat.AOStrength < 0.999f) {
         const uint64_t aoID = seeder.AddNode("Constant", {kNodeX, nextY});
-        seeder.SetNodeProperty(aoID, "value", Axle::MaterialValue{Axle::MaterialValueType::Float, {resolvedMat.AOStrength}});
+        seeder.SetNodeProperty(aoID, "value", Kite::MaterialValue{Kite::MaterialValueType::Float, {resolvedMat.AOStrength}});
         seeder.ConnectPins({aoID, "value"}, {1, "AO"});
         nextY += kStepY;
     }
@@ -6290,8 +6290,8 @@ void EditorLayer::OpenFlatMaterialInStudioTab(const std::filesystem::path& path,
     if (resolvedMat.EmissionIntensity > 0.001f &&
         (resolvedMat.EmissionColor.r > 0.001f || resolvedMat.EmissionColor.g > 0.001f || resolvedMat.EmissionColor.b > 0.001f)) {
         const uint64_t emissiveID = seeder.AddNode("Constant", {kNodeX, nextY});
-        seeder.SetNodeProperty(emissiveID, "value", Axle::MaterialValue{
-            Axle::MaterialValueType::Float3,
+        seeder.SetNodeProperty(emissiveID, "value", Kite::MaterialValue{
+            Kite::MaterialValueType::Float3,
             {resolvedMat.EmissionColor.r * resolvedMat.EmissionIntensity,
              resolvedMat.EmissionColor.g * resolvedMat.EmissionIntensity,
              resolvedMat.EmissionColor.b * resolvedMat.EmissionIntensity}});
@@ -6382,7 +6382,7 @@ std::string EditorLayer::GetWorkspaceTabTitle(const WorkspaceTab& tab) const {
         case WorkspaceTabKind::MaterialGraph: {
             if (!tab.MaterialPanel) return "Material Graph";
             if (const auto path = tab.MaterialPanel->GetCurrentPath(); path.has_value() && !path->empty()) {
-                return Axle::PathToUtf8(path->stem());
+                return Kite::PathToUtf8(path->stem());
             }
             const auto& docName = tab.MaterialPanel->Session().Document().Name;
             return docName.empty() ? "Untitled Material" : docName;
@@ -6390,7 +6390,7 @@ std::string EditorLayer::GetWorkspaceTabTitle(const WorkspaceTab& tab) const {
         case WorkspaceTabKind::CanvasStudio: {
             if (!tab.CanvasPanel) return "UI Canvas";
             if (!tab.CanvasPanel->GetCurrentPath().empty()) {
-                return Axle::PathToUtf8(tab.CanvasPanel->GetCurrentPath().stem());
+                return Kite::PathToUtf8(tab.CanvasPanel->GetCurrentPath().stem());
             }
             const auto& doc = tab.CanvasPanel->Document();
             if (const auto* root = doc.FindNode(doc.RootUID); root && !root->ID.empty()) {
@@ -6429,9 +6429,9 @@ bool EditorLayer::SaveWorkspaceTab(WorkspaceTab& tab, std::string& err) {
         case WorkspaceTabKind::MaterialGraph: {
             if (!tab.MaterialPanel) return true;
             if (tab.MaterialPanel->GetCurrentPath()) return tab.MaterialPanel->SaveDocument(&err);
-            const auto root = Axle::PathToUtf8(Axle::FileSystem::GetAssetDirectory());
-            auto savePath = Axle::FileDialogs::SaveFile("Material Graph (*.axleasset)\0*.axleasset\0", root.c_str(), "axleasset");
-            return !savePath.empty() && tab.MaterialPanel->SaveDocumentAs(Axle::PathFromUtf8(savePath), &err);
+            const auto root = Kite::PathToUtf8(Kite::FileSystem::GetAssetDirectory());
+            auto savePath = Kite::FileDialogs::SaveFile("Material Graph (*.kiteasset)\0*.kiteasset\0", root.c_str(), "kiteasset");
+            return !savePath.empty() && tab.MaterialPanel->SaveDocumentAs(Kite::PathFromUtf8(savePath), &err);
         }
         case WorkspaceTabKind::CanvasStudio: {
             if (!tab.CanvasPanel) return true;
@@ -6440,10 +6440,10 @@ bool EditorLayer::SaveWorkspaceTab(WorkspaceTab& tab, std::string& err) {
                 err = tab.CanvasPanel->GetStatusMessage().empty() ? "Failed saving UI Canvas document" : tab.CanvasPanel->GetStatusMessage();
                 return false;
             }
-            const auto root = Axle::PathToUtf8(Axle::FileSystem::GetAssetDirectory());
-            auto savePath = Axle::FileDialogs::SaveFile("UI Canvas (*.axleasset)\0*.axleasset\0", root.c_str(), "axleasset");
+            const auto root = Kite::PathToUtf8(Kite::FileSystem::GetAssetDirectory());
+            auto savePath = Kite::FileDialogs::SaveFile("UI Canvas (*.kiteasset)\0*.kiteasset\0", root.c_str(), "kiteasset");
             if (savePath.empty()) return false;
-            if (tab.CanvasPanel->SaveDocumentAs(Axle::PathFromUtf8(savePath))) return true;
+            if (tab.CanvasPanel->SaveDocumentAs(Kite::PathFromUtf8(savePath))) return true;
             err = tab.CanvasPanel->GetStatusMessage().empty() ? "Failed saving UI Canvas document" : tab.CanvasPanel->GetStatusMessage();
             return false;
         }
@@ -6456,8 +6456,8 @@ bool EditorLayer::SaveWorkspaceTab(WorkspaceTab& tab, std::string& err) {
             if (tab.VFXPanel->GetCurrentPath().has_value()) {
                 return tab.VFXPanel->SaveDocument(&err);
             }
-            const auto root = Axle::PathToUtf8(Axle::FileSystem::GetAssetDirectory());
-            auto savePath = Axle::FileDialogs::SaveFile("VFX Effect (*.axleasset)\0*.axleasset\0", root.c_str(), "axleasset");
+            const auto root = Kite::PathToUtf8(Kite::FileSystem::GetAssetDirectory());
+            auto savePath = Kite::FileDialogs::SaveFile("VFX Effect (*.kiteasset)\0*.kiteasset\0", root.c_str(), "kiteasset");
             return !savePath.empty() && tab.VFXPanel->SaveDocumentAs(savePath, &err);
         }
         case WorkspaceTabKind::Scene:
@@ -6569,7 +6569,7 @@ void EditorLayer::PropagateSceneContextToWorkspaceTabs() {
     }
 }
 
-void EditorLayer::PropagateRenderSettingsToWorkspaceTabs(const Axle::SceneRenderSettings& settings) {
+void EditorLayer::PropagateRenderSettingsToWorkspaceTabs(const Kite::SceneRenderSettings& settings) {
     for (auto& tab : m_WorkspaceTabs) {
         if (tab.Kind == WorkspaceTabKind::MaterialGraph && tab.MaterialPanel) {
             tab.MaterialPanel->SetSceneRenderSettings(settings);
@@ -6601,7 +6601,7 @@ void EditorLayer::ShutdownWorkspaceTabs() {
     m_LastActiveStudioTabID = 0;
 }
 
-Axle::MaterialGraphStudioPanel& EditorLayer::GetMaterialGraphStudioPanel() {
+Kite::MaterialGraphStudioPanel& EditorLayer::GetMaterialGraphStudioPanel() {
     if (auto* active = FindWorkspaceTab(m_ActiveWorkspaceTabID);
         active && active->Kind == WorkspaceTabKind::MaterialGraph && active->MaterialPanel) {
         return *active->MaterialPanel;
@@ -6612,7 +6612,7 @@ Axle::MaterialGraphStudioPanel& EditorLayer::GetMaterialGraphStudioPanel() {
     return *CreateMaterialGraphTab(false).MaterialPanel;
 }
 
-Axle::UICanvasDesignerPanel& EditorLayer::GetCanvasDesignerPanel() {
+Kite::UICanvasDesignerPanel& EditorLayer::GetCanvasDesignerPanel() {
     if (auto* active = FindWorkspaceTab(m_ActiveWorkspaceTabID);
         active && active->Kind == WorkspaceTabKind::CanvasStudio && active->CanvasPanel) {
         return *active->CanvasPanel;
@@ -6623,7 +6623,7 @@ Axle::UICanvasDesignerPanel& EditorLayer::GetCanvasDesignerPanel() {
     return *CreateCanvasStudioTab(false).CanvasPanel;
 }
 
-Axle::AnimationStudioPanel& EditorLayer::GetAnimationStudioPanel() {
+Kite::AnimationStudioPanel& EditorLayer::GetAnimationStudioPanel() {
     if (auto* active = FindWorkspaceTab(m_ActiveWorkspaceTabID);
         active && active->Kind == WorkspaceTabKind::Animation && active->AnimationPanel) {
         return *active->AnimationPanel;
@@ -6634,7 +6634,7 @@ Axle::AnimationStudioPanel& EditorLayer::GetAnimationStudioPanel() {
     return *CreateAnimationStudioTab(false).AnimationPanel;
 }
 
-Axle::VFXStudioPanel& EditorLayer::GetVFXStudioPanel() {
+Kite::VFXStudioPanel& EditorLayer::GetVFXStudioPanel() {
     if (auto* active = FindWorkspaceTab(m_ActiveWorkspaceTabID);
         active && active->Kind == WorkspaceTabKind::VFX && active->VFXPanel) {
         return *active->VFXPanel;
@@ -6661,9 +6661,9 @@ void EditorLayer::RenderWorkspaceTabBar(float yPos, float height) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 0.0f));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, Axle::EditorTheme::BgVoid);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, Kite::EditorTheme::BgVoid);
 
-    ImGui::Begin("##AxleWorkspaceTabBar", nullptr, tabBarFlags);
+    ImGui::Begin("##KiteWorkspaceTabBar", nullptr, tabBarFlags);
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(3);
 
@@ -6673,7 +6673,7 @@ void EditorLayer::RenderWorkspaceTabBar(float yPos, float height) {
     draw->AddLine(
         ImVec2(winPos.x, winPos.y + winSize.y - 1.0f),
         ImVec2(winPos.x + winSize.x, winPos.y + winSize.y - 1.0f),
-        Axle::EditorTheme::ToU32(Axle::EditorTheme::BorderSubtle));
+        Kite::EditorTheme::ToU32(Kite::EditorTheme::BorderSubtle));
 
     const float tabH = height - 4.0f;
     const float tabY = winPos.y + 3.0f;
@@ -6727,37 +6727,37 @@ void EditorLayer::RenderWorkspaceTabBar(float yPos, float height) {
 
         const bool anyHovered = bodyHovered || closeHovered;
         const ImVec4 bgCol = active
-            ? Axle::EditorTheme::BgElevated
-            : (anyHovered ? Axle::EditorTheme::BgHover : Axle::EditorTheme::BgPanel);
-        const ImVec4 borderCol = active ? Axle::EditorTheme::BorderStrong : Axle::EditorTheme::BorderSubtle;
+            ? Kite::EditorTheme::BgElevated
+            : (anyHovered ? Kite::EditorTheme::BgHover : Kite::EditorTheme::BgPanel);
+        const ImVec4 borderCol = active ? Kite::EditorTheme::BorderStrong : Kite::EditorTheme::BorderSubtle;
 
-        draw->AddRectFilled(tabMin, tabMax, Axle::EditorTheme::ToU32(bgCol), 4.0f, ImDrawFlags_RoundCornersTop);
-        draw->AddRect(tabMin, tabMax, Axle::EditorTheme::ToU32(borderCol), 4.0f, ImDrawFlags_RoundCornersTop);
+        draw->AddRectFilled(tabMin, tabMax, Kite::EditorTheme::ToU32(bgCol), 4.0f, ImDrawFlags_RoundCornersTop);
+        draw->AddRect(tabMin, tabMax, Kite::EditorTheme::ToU32(borderCol), 4.0f, ImDrawFlags_RoundCornersTop);
 
         if (active) {
             draw->AddRectFilled(
                 ImVec2(tabMin.x + 1.0f, tabMin.y),
                 ImVec2(tabMax.x - 1.0f, tabMin.y + 2.5f),
-                Axle::EditorTheme::ToU32(accentCol),
+                Kite::EditorTheme::ToU32(accentCol),
                 3.0f, ImDrawFlags_RoundCornersTop);
             draw->AddLine(
                 ImVec2(tabMin.x + 1.0f, tabMax.y),
                 ImVec2(tabMax.x - 1.0f, tabMax.y),
-                Axle::EditorTheme::ToU32(Axle::EditorTheme::BgElevated), 2.0f);
+                Kite::EditorTheme::ToU32(Kite::EditorTheme::BgElevated), 2.0f);
         }
 
         float cursorX = tabMin.x + 10.0f;
         const float textY = tabMin.y + textOffsetY;
-        const ImVec4 iconColor = active ? accentCol : Axle::EditorTheme::WithAlpha(accentCol, 0.72f);
-        draw->AddText(ImVec2(cursorX, textY), Axle::EditorTheme::ToU32(iconColor), icon);
+        const ImVec4 iconColor = active ? accentCol : Kite::EditorTheme::WithAlpha(accentCol, 0.72f);
+        draw->AddText(ImVec2(cursorX, textY), Kite::EditorTheme::ToU32(iconColor), icon);
         cursorX += iconW + 6.0f;
 
-        const ImVec4 labelColor = active ? Axle::EditorTheme::TextPrimary : Axle::EditorTheme::TextSecondary;
-        draw->AddText(ImVec2(cursorX, textY), Axle::EditorTheme::ToU32(labelColor), displayTitle.c_str());
+        const ImVec4 labelColor = active ? Kite::EditorTheme::TextPrimary : Kite::EditorTheme::TextSecondary;
+        draw->AddText(ImVec2(cursorX, textY), Kite::EditorTheme::ToU32(labelColor), displayTitle.c_str());
         cursorX += textW;
 
         if (dirty) {
-            draw->AddText(ImVec2(cursorX + 2.0f, textY), Axle::EditorTheme::ToU32(Axle::EditorTheme::WarningAmber), "*");
+            draw->AddText(ImVec2(cursorX + 2.0f, textY), Kite::EditorTheme::ToU32(Kite::EditorTheme::WarningAmber), "*");
         }
 
         if (closable) {
@@ -6767,16 +6767,16 @@ void EditorLayer::RenderWorkspaceTabBar(float yPos, float height) {
             const ImVec2 btnMax(btnMin.x + btnSize, btnMin.y + btnSize);
             if (closeHovered) {
                 draw->AddRectFilled(btnMin, btnMax,
-                    Axle::EditorTheme::ToU32(Axle::EditorTheme::WithAlpha(Axle::EditorTheme::StopRed, 0.35f)), 3.0f);
+                    Kite::EditorTheme::ToU32(Kite::EditorTheme::WithAlpha(Kite::EditorTheme::StopRed, 0.35f)), 3.0f);
             }
-            const ImVec2 xSz = ImGui::CalcTextSize(AXLE_ICON_CLOSE);
+            const ImVec2 xSz = ImGui::CalcTextSize(KITE_ICON_CLOSE);
             const ImVec4 xCol = closeHovered
-                ? Axle::EditorTheme::TextPrimary
-                : (active ? Axle::EditorTheme::TextSecondary : Axle::EditorTheme::TextMuted);
+                ? Kite::EditorTheme::TextPrimary
+                : (active ? Kite::EditorTheme::TextSecondary : Kite::EditorTheme::TextMuted);
             draw->AddText(
                 ImVec2(btnMin.x + (btnSize - xSz.x) * 0.5f, btnMin.y + (btnSize - xSz.y) * 0.5f),
-                Axle::EditorTheme::ToU32(xCol),
-                AXLE_ICON_CLOSE);
+                Kite::EditorTheme::ToU32(xCol),
+                KITE_ICON_CLOSE);
         }
 
         ImGui::PopID();
@@ -6804,7 +6804,7 @@ void EditorLayer::RenderWorkspaceTabBar(float yPos, float height) {
         const std::string title = GetWorkspaceTabTitle(tab);
         const auto pathOpt = GetWorkspaceTabPath(tab);
         const std::string tooltip = (pathOpt.has_value() && !pathOpt->empty())
-            ? (std::string(traits.DomainLabel) + ": " + Axle::PathToUtf8(*pathOpt))
+            ? (std::string(traits.DomainLabel) + ": " + Kite::PathToUtf8(*pathOpt))
             : (std::string(traits.DomainLabel) + " (Unsaved)");
         const std::string tabId = "ws_tab_" + std::to_string(tab.TabID);
 
@@ -6826,10 +6826,10 @@ void EditorLayer::RenderWorkspaceTabBar(float yPos, float height) {
     // "+" button to open a new Studio tab (left-click: Material Graph; right-click: domain selector)
     ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x + 2.0f, tabY + 1.0f));
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Axle::EditorTheme::BgHover);
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, Axle::EditorTheme::BgActive);
-    ImGui::PushStyleColor(ImGuiCol_Text, Axle::EditorTheme::TextSecondary);
-    if (ImGui::Button(AXLE_ICON_PLUS "##NewStudioWorkspaceTab", ImVec2(24.0f, tabH - 2.0f))) {
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Kite::EditorTheme::BgHover);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, Kite::EditorTheme::BgActive);
+    ImGui::PushStyleColor(ImGuiCol_Text, Kite::EditorTheme::TextSecondary);
+    if (ImGui::Button(KITE_ICON_PLUS "##NewStudioWorkspaceTab", ImVec2(24.0f, tabH - 2.0f))) {
         CreateMaterialGraphTab(true);
     }
     ImGui::PopStyleColor(4);
@@ -6837,16 +6837,16 @@ void EditorLayer::RenderWorkspaceTabBar(float yPos, float height) {
         ImGui::SetTooltip("New Material Graph tab\nRight-click for Studio tab types (Material / UI Canvas / VFX / Animation)");
     }
     if (ImGui::BeginPopupContextItem("##WorkspaceNewTabDomains")) {
-        if (ImGui::MenuItem(AXLE_ICON_PALETTE "  New Material Graph Tab")) {
+        if (ImGui::MenuItem(KITE_ICON_PALETTE "  New Material Graph Tab")) {
             CreateMaterialGraphTab(true);
         }
-        if (ImGui::MenuItem(AXLE_ICON_LAYOUT_GRID "  New UI Canvas Tab")) {
+        if (ImGui::MenuItem(KITE_ICON_LAYOUT_GRID "  New UI Canvas Tab")) {
             CreateCanvasStudioTab(true);
         }
-        if (ImGui::MenuItem(AXLE_ICON_FILM "  New Animation Studio Tab")) {
+        if (ImGui::MenuItem(KITE_ICON_FILM "  New Animation Studio Tab")) {
             CreateAnimationStudioTab(true);
         }
-        if (ImGui::MenuItem(AXLE_ICON_SPARKLES "  New VFX Studio Tab")) {
+        if (ImGui::MenuItem(KITE_ICON_SPARKLES "  New VFX Studio Tab")) {
             CreateVFXStudioTab(true);
         }
         ImGui::EndPopup();
@@ -6856,14 +6856,14 @@ void EditorLayer::RenderWorkspaceTabBar(float yPos, float height) {
         const auto* activeTab = FindWorkspaceTab(m_ActiveWorkspaceTabID);
         const ImVec4 badgeCol = activeTab
             ? GetWorkspaceTabTraits(activeTab->Kind).AccentColor
-            : Axle::EditorTheme::CatMaterial;
+            : Kite::EditorTheme::CatMaterial;
         const std::string badgeText = std::to_string(m_WorkspaceTabs.size()) +
             (m_WorkspaceTabs.size() == 1 ? " Studio Tab" : " Studio Tabs");
         const float badgeW = ImGui::CalcTextSize(badgeText.c_str()).x + 14.0f;
         if (ImGui::GetCursorScreenPos().x + badgeW < winPos.x + winSize.x - 10.0f) {
             ImGui::SameLine();
             ImGui::SetCursorScreenPos(ImVec2(winPos.x + winSize.x - badgeW - 8.0f, tabY + 3.0f));
-            Axle::EditorWidgets::CategoryBadge(badgeText.c_str(), badgeCol, false);
+            Kite::EditorWidgets::CategoryBadge(badgeText.c_str(), badgeCol, false);
         }
     }
 
@@ -6875,20 +6875,20 @@ void EditorLayer::RenderWorkspaceTabBar(float yPos, float height) {
 }
 
 void EditorLayer::SyncSavedCanvasToEditorScene(const std::filesystem::path& savedPath,
-                                               const std::shared_ptr<const Axle::UIDocumentDef>& def) {
+                                               const std::shared_ptr<const Kite::UIDocumentDef>& def) {
     if (!m_EditorScene || !def) return;
     std::error_code ec;
     const auto canonicalSaved = std::filesystem::weakly_canonical(savedPath, ec);
     const std::string normalizedSaved = (ec ? savedPath : canonicalSaved).lexically_normal().generic_string();
 
-    auto view = m_EditorScene->GetRegistry().view<Axle::UICanvasComponent>();
+    auto view = m_EditorScene->GetRegistry().view<Kite::UICanvasComponent>();
     for (auto entityId : view) {
-        auto& comp = view.get<Axle::UICanvasComponent>(entityId);
+        auto& comp = view.get<Kite::UICanvasComponent>(entityId);
         bool matches = false;
         if (def->FileIdentityUUID != 0 && static_cast<uint64_t>(comp.AssetHandle) == def->FileIdentityUUID) {
             matches = true;
         } else if (!comp.AssetPath.empty()) {
-            const auto resolved = Axle::FileSystem::ResolveAssetPath(Axle::PathFromUtf8(comp.AssetPath));
+            const auto resolved = Kite::FileSystem::ResolveAssetPath(Kite::PathFromUtf8(comp.AssetPath));
             std::error_code rec;
             const auto canonComp = std::filesystem::weakly_canonical(resolved, rec);
             const std::string normalizedComp = (rec ? resolved : canonComp).lexically_normal().generic_string();
@@ -6899,14 +6899,14 @@ void EditorLayer::SyncSavedCanvasToEditorScene(const std::filesystem::path& save
         if (!matches) continue;
 
         comp.Definition = def;
-        comp.Instance = std::make_shared<Axle::UIInstance>(def);
-        comp.Document = Axle::UIDocument::FromDefinition(def);
+        comp.Instance = std::make_shared<Kite::UIInstance>(def);
+        comp.Document = Kite::UIDocument::FromDefinition(def);
         if (comp.Document) {
-            comp.Document->SetFilePath(Axle::PathToUtf8(savedPath));
+            comp.Document->SetFilePath(Kite::PathToUtf8(savedPath));
             comp.Document->SetDirty(false);
         }
         if (def->FileIdentityUUID != 0) {
-            comp.AssetHandle = Axle::UUID(def->FileIdentityUUID);
+            comp.AssetHandle = Kite::UUID(def->FileIdentityUUID);
         }
     }
 }

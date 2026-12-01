@@ -1,6 +1,6 @@
-#include <Axle/TemporalService.hpp>
+#include <Kite/TemporalService.hpp>
 
-namespace Axle {
+namespace Kite {
 
     void TemporalService::Reset(uint32_t) {
         m_ReadSlot = 0;

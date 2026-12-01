@@ -1,15 +1,15 @@
 #include "AnimationTestHarness.hpp"
-#include <Axle/AnimationResources.hpp>
-#include <Axle/AnimationAssetCodec.hpp>
+#include <Kite/AnimationResources.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
 #include <chrono>
 #include <filesystem>
-#include <Axle/AnimationComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
 
 namespace {
 struct CtrlScratchDir {
     const std::filesystem::path Root = std::filesystem::weakly_canonical(std::filesystem::temp_directory_path());
     const std::filesystem::path Path = Root /
-        ("axle_anim_ctrl_corr_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        ("kite_anim_ctrl_corr_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     CtrlScratchDir() { std::filesystem::create_directories(Path); }
     ~CtrlScratchDir() {
         std::error_code ec;
@@ -19,19 +19,19 @@ struct CtrlScratchDir {
 }
 
 bool RunAnimationControllerCorrectionTests() {
-    using namespace Axle;
+    using namespace Kite;
     CtrlScratchDir scratch;
     auto rig = std::make_shared<Skeleton>("Rig"); Bone bone; bone.Name = "Root"; rig->AddBone(bone);
     auto machine = std::make_shared<AnimationStateMachine>("Controller");
     std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> inMemoryClips;
     SkeletonDefinition skelDef; skelDef.Id = "rig-id"; skelDef.Name = "Rig"; skelDef.Bones = rig->GetBones();
     skelDef.CompatibilitySignature = SkeletonDefinition::ComputeSignature(skelDef.Bones);
-    ANIMATION_CHECK(AnimationAssetCodec::SaveSkeleton((scratch.Path / "rig.axleasset").string(), skelDef), "Save native rig");
+    ANIMATION_CHECK(AnimationAssetCodec::SaveSkeleton((scratch.Path / "rig.kiteasset").string(), skelDef), "Save native rig");
 
     for (int i = 0; i < 2; ++i) {
         AnimationState state; state.Id = i ? "walk-id" : "idle-id"; state.Name = i ? "Walk" : "Idle";
         state.GraphPosition = glm::vec2(i*30, 15);
-        state.MotionAssetRef = i ? "walk.axleasset" : "idle.axleasset";
+        state.MotionAssetRef = i ? "walk.kiteasset" : "idle.kiteasset";
         state.Clip = std::make_shared<AnimationClip>(state.Name, 1);
         AnimationChannel channel; channel.BoneName = "Root";
         channel.Positions = {{0, glm::vec3(i*5,0,0)}, {1, glm::vec3(i*5+2,0,0)}};
@@ -49,14 +49,14 @@ bool RunAnimationControllerCorrectionTests() {
     machine->SetEntryState("Idle");
     Animator original(rig); original.SetStateMachine(machine);
     auto definition = AnimationAssetCodec::ExtractDefinitionFromStateMachine(*machine, rig.get());
-    definition.SkeletonRef = "rig.axleasset";
+    definition.SkeletonRef = "rig.kiteasset";
     ANIMATION_CHECK(definition.Validate() && definition.States.size() == 2 && definition.Transitions[0].AllConditions.size() == 1, "Extraction retains clip refs and typed rules");
     ANIMATION_CHECK(AnimationAssetCodec::ExtractDefinitionFromStateMachine(*machine, rig.get()).Id == definition.Id, "Repeated extraction keeps controller identity");
-    const std::string ctrlPath = (scratch.Path / "controller.axleasset").string();
+    const std::string ctrlPath = (scratch.Path / "controller.kiteasset").string();
     ANIMATION_CHECK(AnimationAssetCodec::SaveAnimatorController(ctrlPath, definition), "Native controller saves cleanly");
     std::string diagnostic;
     auto loaded = LoadAnimationAnimator(ctrlPath, nullptr, "", &diagnostic);
-    ANIMATION_CHECK(loaded && loaded->GetSkeleton(), "Native .axleasset controller resolves rig and keyed clips");
+    ANIMATION_CHECK(loaded && loaded->GetSkeleton(), "Native .kiteasset controller resolves rig and keyed clips");
     original.Update(0.25f); loaded->Update(0.25f);
     ANIMATION_CHECK(AnimationTests::Near(original.GetCurrentPose().Transforms[0].Translation.x, loaded->GetCurrentPose().Transforms[0].Translation.x), "Reopened keyed pose matches before save");
     ANIMATION_CHECK(loaded->GetCurrentStateName() == "Idle", "Reopened rules do not become unconditional");
@@ -70,7 +70,7 @@ bool RunAnimationControllerCorrectionTests() {
     ANIMATION_CHECK(entry && entry->GetCurrentStateName() == "Walk", "Compiler honors non-first authored entry");
     entry->SetCurrentState("Idle"); entry->Reset();
     ANIMATION_CHECK(entry->GetCurrentStateName() == "Walk", "Compiled Reset honors non-first entry");
-    changed.States[0].MotionAssetRef = "missing/no-fallback.axleasset";
+    changed.States[0].MotionAssetRef = "missing/no-fallback.kiteasset";
     ANIMATION_CHECK(!AnimationAssetCodec::CompileStateMachineFromDefinition(changed, rig, "", &diagnostic) && !diagnostic.empty(), "Missing motion fails with diagnostics rather than bind-pose success");
     changed = definition; changed.CompatibilitySignature = "wrong-rig";
     ANIMATION_CHECK(!AnimationAssetCodec::CompileStateMachineFromDefinition(changed, rig, "", &diagnostic, &inMemoryClips), "Incompatible controller rig rejected");

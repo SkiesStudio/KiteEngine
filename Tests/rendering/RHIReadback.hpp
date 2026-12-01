@@ -1,12 +1,12 @@
 #pragma once
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
 #include <vector>
 #include <cstring>
 
-namespace Axle::RenderTests {
-using namespace Axle::RHI;
+namespace Kite::RenderTests {
+using namespace Kite::RHI;
 inline std::vector<uint8_t> ReadTexture(RHITexture& texture) {
     auto& device = RHIDevice::Get();
     const auto& core = device.GetNRICore();

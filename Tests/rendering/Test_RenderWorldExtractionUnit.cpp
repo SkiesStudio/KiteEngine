@@ -1,24 +1,24 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/RenderWorld.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RHI/RHISkinnedMesh.hpp>
-#include <Axle/RHI/RHISkinningPalettePool.hpp>
-#include <Axle/SceneExtraction.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RHI/RHISkinnedMesh.hpp>
+#include <Kite/RHI/RHISkinningPalettePool.hpp>
+#include <Kite/SceneExtraction.hpp>
 #include <fstream>
 #include <sstream>
-#include <Axle/Scene.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/DataComponents.hpp>
-#include <Axle/SceneLighting.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/ComponentCodec.hpp>
-#include <Axle/FileSystem.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/DataComponents.hpp>
+#include <Kite/SceneLighting.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/ComponentCodec.hpp>
+#include <Kite/FileSystem.hpp>
 #include <chrono>
 
-namespace Axle::RenderTests {
+namespace Kite::RenderTests {
 
     static bool Test_RenderWorldEmptyScene() {
         Scene scene;
@@ -237,7 +237,7 @@ namespace Axle::RenderTests {
             "M15-U5-44.3: Omitted RectLight Shape defaults to Rectangle");
 
         const auto assemblyPath=std::filesystem::temp_directory_path()/
-            ("axle-local-light-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".axleasset");
+            ("kite-local-light-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".kiteasset");
         struct Cleanup {std::filesystem::path Path;~Cleanup(){std::error_code error;std::filesystem::remove(Path,error);}}cleanup{assemblyPath};
         // Exercise both entity export/import and Assembly Editor data save/load.
         auto verifyShadows=[](const LocalShadowSettings& a,const LocalShadowSettings& b){return
@@ -509,7 +509,7 @@ namespace Axle::RenderTests {
     }
 
     static bool Test_M19_A21_RHISkinnedMeshContracts() {
-        using namespace Axle::RHI;
+        using namespace Kite::RHI;
         static_assert(sizeof(RHISkinnedVertex3D) == 96, "RHISkinnedVertex3D must remain 96 bytes");
         static_assert(sizeof(RenderPackedBoneMatrix3x4) == 48, "RenderPackedBoneMatrix3x4 must remain 48 bytes");
 
@@ -563,7 +563,7 @@ namespace Axle::RenderTests {
     }
 
     static bool Test_M19_A22_SkinningABIRingAndShaderContracts() {
-        using namespace Axle::RHI;
+        using namespace Kite::RHI;
 
         const RHIVertexInputDesc skinnedLayout = VertexLayoutContract::GetCanonicalSkinnedVertexInputDesc();
         RENDER_CHECK(skinnedLayout.Streams.size() == 1 &&
@@ -639,12 +639,12 @@ namespace Axle::RenderTests {
             ss << f.rdbuf();
             return ss.str();
         };
-        const std::string skinCommon = readText(AXLE_SKINNING_COMMON_SHADER_PATH);
-        const std::string fwdPBR = readText(AXLE_FORWARD_PBR_SHADER_PATH);
+        const std::string skinCommon = readText(KITE_SKINNING_COMMON_SHADER_PATH);
+        const std::string fwdPBR = readText(KITE_FORWARD_PBR_SHADER_PATH);
         RENDER_CHECK(skinCommon.find("register(t0, space6)") != std::string::npos &&
                      skinCommon.find("cbuffer SkinnedDrawConstants") != std::string::npos,
                      "SkinningCommon.hlsli declares space6 palette buffer and SkinnedDrawConstants");
-        RENDER_CHECK(fwdPBR.find("AXLE_SKINNED_VERTEX") != std::string::npos &&
+        RENDER_CHECK(fwdPBR.find("KITE_SKINNED_VERTEX") != std::string::npos &&
                      fwdPBR.find("VSMainSkinned") != std::string::npos &&
                      fwdPBR.find("BLENDINDICES0") != std::string::npos &&
                      fwdPBR.find("BLENDWEIGHT0") != std::string::npos,
@@ -652,20 +652,20 @@ namespace Axle::RenderTests {
         return true;
     }
 
-} // namespace Axle::RenderTests
+} // namespace Kite::RenderTests
 
 bool RunRenderWorldExtractionUnitTests() {
     std::cout << "  [RenderWorld] Running RenderWorld extraction unit tests...\n";
-    if (!Axle::RenderTests::Test_OwnedSnapshotValues()) return false;
-    if (!Axle::RenderTests::Test_U11_A3_ExtractionReusesImmutableMaterialSnapshots()) return false;
-    if (!Axle::RenderTests::Test_RenderWorldEmptyScene()) return false;
-    if (!Axle::RenderTests::Test_RenderWorldMeshAndMaterialExtraction()) return false;
-    if (!Axle::RenderTests::Test_RenderWorldNestedTransforms()) return false;
-    if (!Axle::RenderTests::Test_RenderWorldLightsAndSkyboxExtraction()) return false;
-    if (!Axle::RenderTests::Test_SkyBackgroundDoesNotImplyLighting()) return false;
-    if (!Axle::RenderTests::Test_RenderWorldImmutabilityAndIsolation()) return false;
-    if (!Axle::RenderTests::Test_M19_A21_RHISkinnedMeshContracts()) return false;
-    if (!Axle::RenderTests::Test_M19_A22_SkinningABIRingAndShaderContracts()) return false;
+    if (!Kite::RenderTests::Test_OwnedSnapshotValues()) return false;
+    if (!Kite::RenderTests::Test_U11_A3_ExtractionReusesImmutableMaterialSnapshots()) return false;
+    if (!Kite::RenderTests::Test_RenderWorldEmptyScene()) return false;
+    if (!Kite::RenderTests::Test_RenderWorldMeshAndMaterialExtraction()) return false;
+    if (!Kite::RenderTests::Test_RenderWorldNestedTransforms()) return false;
+    if (!Kite::RenderTests::Test_RenderWorldLightsAndSkyboxExtraction()) return false;
+    if (!Kite::RenderTests::Test_SkyBackgroundDoesNotImplyLighting()) return false;
+    if (!Kite::RenderTests::Test_RenderWorldImmutabilityAndIsolation()) return false;
+    if (!Kite::RenderTests::Test_M19_A21_RHISkinnedMeshContracts()) return false;
+    if (!Kite::RenderTests::Test_M19_A22_SkinningABIRingAndShaderContracts()) return false;
     std::cout << "  [RenderWorld] All RenderWorld extraction unit tests passed.\n";
     return true;
 }

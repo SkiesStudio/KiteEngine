@@ -1,32 +1,32 @@
 #include "EditorLayer.hpp"
 #include "PluginSDKConfig.hpp"
 #include "EditorStartupConfig.hpp"
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AnimationResources.hpp>
-#include <Axle/Application.hpp>
-#include <Axle/AssetLinter.hpp>
-#include <Axle/ProjectCooker.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/VFXAssetCodec.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/PlatformUtils.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/SceneDataDocument.hpp>
-#include <Axle/UI/UIDocument.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/ScriptCompiler.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationResources.hpp>
+#include <Kite/Application.hpp>
+#include <Kite/AssetLinter.hpp>
+#include <Kite/ProjectCooker.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/VFXAssetCodec.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/PlatformUtils.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/SceneDataDocument.hpp>
+#include <Kite/UI/UIDocument.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/ScriptCompiler.hpp>
 #include <set>
 #include <windows.h>
-#include <Axle/UIComponents.hpp>
+#include <Kite/UIComponents.hpp>
 
-Axle::PluginSessionEnvironment Axle::GetPluginSessionEnvironment() {
-    return {AXLE_ENGINE_PLUGIN_ROOT, AXLE_PLUGIN_SDK_DIRECTORY, GetRuntimeBuildRequest().CMake,
-        AXLE_PLUGIN_BUILD_CONFIGURATION, AXLE_PLUGIN_SDK_FINGERPRINT, AXLE_PLUGIN_TOOLCHAIN_FINGERPRINT,
-        AXLE_PLUGIN_CMAKE_GENERATOR, AXLE_PLUGIN_CMAKE_TOOLSET, AXLE_PLUGIN_CMAKE_INSTANCE};
+Kite::PluginSessionEnvironment Kite::GetPluginSessionEnvironment() {
+    return {KITE_ENGINE_PLUGIN_ROOT, KITE_PLUGIN_SDK_DIRECTORY, GetRuntimeBuildRequest().CMake,
+        KITE_PLUGIN_BUILD_CONFIGURATION, KITE_PLUGIN_SDK_FINGERPRINT, KITE_PLUGIN_TOOLCHAIN_FINGERPRINT,
+        KITE_PLUGIN_CMAKE_GENERATOR, KITE_PLUGIN_CMAKE_TOOLSET, KITE_PLUGIN_CMAKE_INSTANCE};
 }
 
-bool Axle::InspectEditorAssetDependencies(const std::filesystem::path& path,
+bool Kite::InspectEditorAssetDependencies(const std::filesystem::path& path,
                                           AssetDependencyClosure& outClosure,
                                           std::string& outError) {
     if (AssetDSL::PeekAssetKindFromFile(path) != AssetKind::ParticleEmitter) {
@@ -64,20 +64,20 @@ bool EditorLayer::CheckDocuments(std::string action, std::string title, std::fun
     if (m_Closing || m_PluginRestart.IsWaiting() || IsExportActive() ||
         (m_PluginSession && m_PluginSession->IsBuilding())) return false;
     // Invalidate mutation-capable completion work before capturing documents.
-    m_CompileOwner.Invalidate(); Axle::ScriptCompiler::Get().Cancel(); Axle::ScriptCompiler::Get().WaitForCompletion(); m_CompileOwner.Reset();
+    m_CompileOwner.Invalidate(); Kite::ScriptCompiler::Get().Cancel(); Kite::ScriptCompiler::Get().WaitForCompletion(); m_CompileOwner.Reset();
     if (m_PluginSession) m_PluginSession->Quiesce();
     return m_DocumentGuard.Check(std::move(action), std::move(title), std::move(continuation), std::move(document));
 }
 std::string EditorLayer::SerializeEditorScene() const {
     if (!m_EditorScene) return {};
-    Axle::SceneSerializer serializer(m_EditorScene.get(), EditorPhysics());
+    Kite::SceneSerializer serializer(m_EditorScene.get(), EditorPhysics());
     serializer.SetContext(m_SerializerContext);
     auto text = serializer.SerializeToString();
     if (text.empty()) throw std::runtime_error("Could not capture the scene document; plugin serialization failed");
     return text;
 }
-std::vector<Axle::GuardedDocument> EditorLayer::CollectDocuments() {
-    using namespace Axle;
+std::vector<Kite::GuardedDocument> EditorLayer::CollectDocuments() {
+    using namespace Kite;
     std::vector<GuardedDocument> documents;
     documents.push_back({"prefab", "Prefab", m_PrefabStudioPanel.GetCurrentAsset(),
         [this] { return m_PrefabStudioPanel.IsDirty(); },
@@ -109,21 +109,21 @@ std::vector<Axle::GuardedDocument> EditorLayer::CollectDocuments() {
                         auto* t = FindWorkspaceTab(tabID);
                         if (!t || !t->AnimationPanel) return true;
                         if (t->AnimationPanel->ClipDocument().GetFilePath().empty() &&
-                            saveFn == &Axle::AnimationStudioPanel::SaveClipDocument) {
+                            saveFn == &Kite::AnimationStudioPanel::SaveClipDocument) {
                             const auto root = PathToUtf8(FileSystem::GetAssetDirectory());
-                            auto savePath = FileDialogs::SaveFile("Animation Clip (*.axleasset)\0*.axleasset\0", root.c_str(), "axleasset");
+                            auto savePath = FileDialogs::SaveFile("Animation Clip (*.kiteasset)\0*.kiteasset\0", root.c_str(), "kiteasset");
                             return !savePath.empty() && (t->AnimationPanel.get()->*saveAsFn)(PathFromUtf8(savePath), &err);
                         }
                         if (t->AnimationPanel->ControllerDocument().GetFilePath().empty() &&
-                            saveFn == &Axle::AnimationStudioPanel::SaveControllerDocument) {
+                            saveFn == &Kite::AnimationStudioPanel::SaveControllerDocument) {
                             const auto root = PathToUtf8(FileSystem::GetAssetDirectory());
-                            auto savePath = FileDialogs::SaveFile("Animator Controller (*.axleasset)\0*.axleasset\0", root.c_str(), "axleasset");
+                            auto savePath = FileDialogs::SaveFile("Animator Controller (*.kiteasset)\0*.kiteasset\0", root.c_str(), "kiteasset");
                             return !savePath.empty() && (t->AnimationPanel.get()->*saveAsFn)(PathFromUtf8(savePath), &err);
                         }
                         if (t->AnimationPanel->RetargetDocument().GetFilePath().empty() &&
-                            saveFn == &Axle::AnimationStudioPanel::SaveRetargetDocument) {
+                            saveFn == &Kite::AnimationStudioPanel::SaveRetargetDocument) {
                             const auto root = PathToUtf8(FileSystem::GetAssetDirectory());
-                            auto savePath = FileDialogs::SaveFile("Retarget Profile (*.axleasset)\0*.axleasset\0", root.c_str(), "axleasset");
+                            auto savePath = FileDialogs::SaveFile("Retarget Profile (*.kiteasset)\0*.kiteasset\0", root.c_str(), "kiteasset");
                             return !savePath.empty() && (t->AnimationPanel.get()->*saveAsFn)(PathFromUtf8(savePath), &err);
                         }
                         return (t->AnimationPanel.get()->*saveFn)(&err);
@@ -134,20 +134,20 @@ std::vector<Axle::GuardedDocument> EditorLayer::CollectDocuments() {
                     }});
             };
             addAnimSubDoc("clip", "Clip", tab.AnimationPanel->ClipDocument().GetFilePath(),
-                &Axle::AnimationStudioPanel::IsClipDirty,
-                &Axle::AnimationStudioPanel::SaveClipDocument,
-                &Axle::AnimationStudioPanel::SaveClipDocumentAs,
-                &Axle::AnimationStudioPanel::DiscardClipChanges);
+                &Kite::AnimationStudioPanel::IsClipDirty,
+                &Kite::AnimationStudioPanel::SaveClipDocument,
+                &Kite::AnimationStudioPanel::SaveClipDocumentAs,
+                &Kite::AnimationStudioPanel::DiscardClipChanges);
             addAnimSubDoc("controller", "Controller", tab.AnimationPanel->ControllerDocument().GetFilePath(),
-                &Axle::AnimationStudioPanel::IsControllerDirty,
-                &Axle::AnimationStudioPanel::SaveControllerDocument,
-                &Axle::AnimationStudioPanel::SaveControllerDocumentAs,
-                &Axle::AnimationStudioPanel::DiscardControllerChanges);
+                &Kite::AnimationStudioPanel::IsControllerDirty,
+                &Kite::AnimationStudioPanel::SaveControllerDocument,
+                &Kite::AnimationStudioPanel::SaveControllerDocumentAs,
+                &Kite::AnimationStudioPanel::DiscardControllerChanges);
             addAnimSubDoc("retarget", "Retarget", tab.AnimationPanel->RetargetDocument().GetFilePath(),
-                &Axle::AnimationStudioPanel::IsRetargetDirty,
-                &Axle::AnimationStudioPanel::SaveRetargetDocument,
-                &Axle::AnimationStudioPanel::SaveRetargetDocumentAs,
-                &Axle::AnimationStudioPanel::DiscardRetargetChanges);
+                &Kite::AnimationStudioPanel::IsRetargetDirty,
+                &Kite::AnimationStudioPanel::SaveRetargetDocument,
+                &Kite::AnimationStudioPanel::SaveRetargetDocumentAs,
+                &Kite::AnimationStudioPanel::DiscardRetargetChanges);
             continue;
         }
         std::string keyPrefix = "material-graph";
@@ -204,7 +204,7 @@ std::vector<Axle::GuardedDocument> EditorLayer::CollectDocuments() {
         [this](std::string& error) {
             if (!m_EditorScene) return true;
             m_SceneHierarchyPanel.SetSelectedEntity({});
-            Axle::SceneSerializer serializer(m_EditorScene.get(), EditorPhysics());
+            Kite::SceneSerializer serializer(m_EditorScene.get(), EditorPhysics());
             serializer.SetContext(m_SerializerContext);
             if (!serializer.DeserializeFromString(m_SceneSavedData)) { error = "Could not restore the saved scene"; return false; }
             m_SceneSavedData = SerializeEditorScene();
@@ -222,16 +222,16 @@ void EditorLayer::RenderDocumentDecision() {
         for (const auto& document : m_DocumentGuard.Documents()) if (document.IsDirty()) ImGui::BulletText("%s", document.Label.c_str());
         if (!m_DocumentGuard.Error().empty()) ImGui::TextWrapped("%s", m_DocumentGuard.Error().c_str());
         if (ImGui::Button("Save all")) {
-            m_DocumentGuard.Resolve(Axle::DocumentGuard::Choice::Save);
+            m_DocumentGuard.Resolve(Kite::DocumentGuard::Choice::Save);
             if (!m_DocumentGuard.IsPending()) ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
         if (ImGui::Button("Discard edits")) {
-            m_DocumentGuard.Resolve(Axle::DocumentGuard::Choice::Discard);
+            m_DocumentGuard.Resolve(Kite::DocumentGuard::Choice::Discard);
             if (!m_DocumentGuard.IsPending()) ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancel")) { m_DocumentGuard.Resolve(Axle::DocumentGuard::Choice::Cancel); ImGui::CloseCurrentPopup(); }
+        if (ImGui::Button("Cancel")) { m_DocumentGuard.Resolve(Kite::DocumentGuard::Choice::Cancel); ImGui::CloseCurrentPopup(); }
         ImGui::EndPopup();
     }
 }
@@ -249,7 +249,7 @@ void EditorLayer::BuildSelectedPlugins() {
     if (!m_PluginSession->BeginBuild()) m_PluginsPanel.SetExternalError(m_PluginSession->Error());
 }
 void EditorLayer::StartExportGame() {
-    using namespace Axle;
+    using namespace Kite;
     if (m_SceneState != SceneState::Edit || IsExportActive() ||
         !CheckDocuments("export-game", "Save or discard document edits before exporting.", [this] { StartExportGame(); })) return;
     if (m_CurrentProjectPath.empty()) { m_ExportStatusMessage = "Save Project As before exporting"; return; }
@@ -300,7 +300,7 @@ void EditorLayer::OpenShaderDocument(const std::filesystem::path& path) {
     m_HLSLStudioPanel.OpenFile(path); m_ShowHLSLStudio = true; m_HLSLStudioPanel.SetOpen(true); m_HLSLStudioPanel.Focus();
 }
 void EditorLayer::OpenVFXDocument(const std::filesystem::path& path) {
-    const auto resolved = path.is_absolute() ? path : Axle::FileSystem::ResolveAssetPath(path);
+    const auto resolved = path.is_absolute() ? path : Kite::FileSystem::ResolveAssetPath(path);
     if (auto* existing = FindWorkspaceTabByPath(WorkspaceTabKind::VFX, resolved); existing && existing->VFXPanel) {
         m_ActiveWorkspaceTabID = existing->TabID;
         m_LastActiveStudioTabID = existing->TabID;
@@ -310,11 +310,11 @@ void EditorLayer::OpenVFXDocument(const std::filesystem::path& path) {
     }
     WorkspaceTab& targetTab = AcquireTargetVFXStudioTab();
     if (targetTab.VFXPanel) {
-        targetTab.VFXPanel->OpenDocument(Axle::PathToUtf8(resolved));
+        targetTab.VFXPanel->OpenDocument(Kite::PathToUtf8(resolved));
     }
 }
 bool EditorLayer::OpenVFXAssetForCapture(const std::filesystem::path& path) {
-    const auto resolved = path.is_absolute() ? path : Axle::FileSystem::ResolveAssetPath(path);
+    const auto resolved = path.is_absolute() ? path : Kite::FileSystem::ResolveAssetPath(path);
     if (!std::filesystem::exists(resolved)) return false;
     if (auto* existing = FindWorkspaceTabByPath(WorkspaceTabKind::VFX, resolved); existing && existing->VFXPanel) {
         m_ActiveWorkspaceTabID = existing->TabID;
@@ -324,7 +324,7 @@ bool EditorLayer::OpenVFXAssetForCapture(const std::filesystem::path& path) {
         return true;
     }
     WorkspaceTab& targetTab = AcquireTargetVFXStudioTab();
-    return targetTab.VFXPanel && targetTab.VFXPanel->OpenDocument(Axle::PathToUtf8(resolved));
+    return targetTab.VFXPanel && targetTab.VFXPanel->OpenDocument(Kite::PathToUtf8(resolved));
 }
 bool EditorLayer::OpenMaterialGraphResolved(const std::filesystem::path& resolved) {
     if (auto* existing = FindWorkspaceTabByPath(WorkspaceTabKind::MaterialGraph, resolved)) {
@@ -337,29 +337,29 @@ bool EditorLayer::OpenMaterialGraphResolved(const std::filesystem::path& resolve
     return targetTab.MaterialPanel->OpenDocument(resolved);
 }
 void EditorLayer::OpenMaterialGraphDocument(const std::filesystem::path& path) {
-    const auto resolved = path.is_absolute() ? path : Axle::FileSystem::ResolveAssetPath(path);
+    const auto resolved = path.is_absolute() ? path : Kite::FileSystem::ResolveAssetPath(path);
     (void)OpenMaterialGraphResolved(resolved);
 }
 void EditorLayer::OpenAnimationDocument(const std::filesystem::path& path) {
-    const auto resolved = path.is_absolute() ? path : Axle::FileSystem::ResolveAssetPath(path);
+    const auto resolved = path.is_absolute() ? path : Kite::FileSystem::ResolveAssetPath(path);
     if (auto* exact = FindWorkspaceTabByPath(WorkspaceTabKind::Animation, resolved); exact && exact->AnimationPanel) {
         m_ActiveWorkspaceTabID = exact->TabID;
         m_LastActiveStudioTabID = exact->TabID;
         exact->AnimationPanel->OpenAsset(resolved);
         return;
     }
-    const auto assetKind = Axle::AssetDSL::PeekAssetKindFromFile(Axle::PathToUtf8(resolved));
+    const auto assetKind = Kite::AssetDSL::PeekAssetKindFromFile(Kite::PathToUtf8(resolved));
     if (auto* compat = FindCompatibleAnimationTab(resolved); compat && compat->AnimationPanel) {
         const uint64_t tabID = compat->TabID;
         std::string subKey;
         std::string subLabel;
-        if (assetKind == Axle::AssetKind::AnimationClip && compat->AnimationPanel->IsClipDirty()) {
+        if (assetKind == Kite::AssetKind::AnimationClip && compat->AnimationPanel->IsClipDirty()) {
             subKey = "clip";
             subLabel = "Animation Clip";
-        } else if (assetKind == Axle::AssetKind::AnimatorController && compat->AnimationPanel->IsControllerDirty()) {
+        } else if (assetKind == Kite::AssetKind::AnimatorController && compat->AnimationPanel->IsControllerDirty()) {
             subKey = "controller";
             subLabel = "Animator Controller";
-        } else if (assetKind == Axle::AssetKind::AnimationRetargetProfile && compat->AnimationPanel->IsRetargetDirty()) {
+        } else if (assetKind == Kite::AssetKind::AnimationRetargetProfile && compat->AnimationPanel->IsRetargetDirty()) {
             subKey = "retarget";
             subLabel = "Retarget Profile";
         }
@@ -383,12 +383,12 @@ void EditorLayer::OpenAnimationDocument(const std::filesystem::path& path) {
     }
 }
 bool EditorLayer::OpenMaterialGraphAssetForCapture(const std::filesystem::path& path) {
-    const auto resolved = path.is_absolute() ? path : Axle::FileSystem::ResolveAssetPath(path);
+    const auto resolved = path.is_absolute() ? path : Kite::FileSystem::ResolveAssetPath(path);
     if (!std::filesystem::exists(resolved)) return false;
     return OpenMaterialGraphResolved(resolved);
 }
 bool EditorLayer::OpenAnimationAssetForCapture(const std::filesystem::path& path) {
-    const auto resolved = path.is_absolute() ? path : Axle::FileSystem::ResolveAssetPath(path);
+    const auto resolved = path.is_absolute() ? path : Kite::FileSystem::ResolveAssetPath(path);
     if (!std::filesystem::exists(resolved)) return false;
     OpenAnimationDocument(resolved);
     return true;
@@ -403,7 +403,7 @@ void EditorLayer::RequestClose() {
         return;
     }
     if (!CheckDocuments("close-editor", "Save or discard edits before closing the Editor.", [this] { RequestClose(); })) return;
-    m_Closing = true; Axle::Application::Get().Close();
+    m_Closing = true; Kite::Application::Get().Close();
 }
 void EditorLayer::RelocateCleanDocuments(const std::filesystem::path& oldAssets, const std::filesystem::path& newAssets) {
     if (oldAssets == newAssets) return;
@@ -412,9 +412,9 @@ void EditorLayer::RelocateCleanDocuments(const std::filesystem::path& oldAssets,
         const auto relative = std::filesystem::weakly_canonical(path).lexically_relative(std::filesystem::weakly_canonical(oldAssets));
         return relative.empty() || relative.is_absolute() || *relative.begin() == ".." ? path : newAssets / relative;
     };
-    if (m_EditorScene) for (auto id : m_EditorScene->GetRegistry().view<Axle::UICanvasComponent>()) {
-        auto document = m_EditorScene->GetRegistry().get<Axle::UICanvasComponent>(id).Document;
-        if (document) document->SetFilePath(Axle::PathToUtf8(rebase(Axle::PathFromUtf8(document->GetFilePath()))));
+    if (m_EditorScene) for (auto id : m_EditorScene->GetRegistry().view<Kite::UICanvasComponent>()) {
+        auto document = m_EditorScene->GetRegistry().get<Kite::UICanvasComponent>(id).Document;
+        if (document) document->SetFilePath(Kite::PathToUtf8(rebase(Kite::PathFromUtf8(document->GetFilePath()))));
     }
     m_HLSLStudioPanel.RelocateCleanDocument(rebase(m_HLSLStudioPanel.GetCurrentFilePath()));
     m_PrefabStudioPanel.RelocateCleanDocument(rebase(m_PrefabStudioPanel.GetCurrentAsset()));
@@ -427,7 +427,7 @@ void EditorLayer::RelocateCleanDocuments(const std::filesystem::path& oldAssets,
     }
 }
 void EditorLayer::LaunchProjectRestart(const std::filesystem::path& path, const std::string& backend) {
-    using namespace Axle;
+    using namespace Kite;
     if (m_SceneState != SceneState::Edit) { m_PluginsPanel.SetExternalError("Stop simulation before restarting the Editor"); return; }
     if (!CheckDocuments("restart-editor", "Save or discard edits before restarting the Editor.", [this, path, backend] { LaunchProjectRestart(path, backend); })) return;
     try {

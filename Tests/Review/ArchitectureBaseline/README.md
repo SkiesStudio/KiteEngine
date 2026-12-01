@@ -10,10 +10,10 @@ Rebuild the changed native executable, then run the independent negative control
 
 ```powershell
 cmake -S . -B build
-cmake --build build --config Debug --target AxleJobsECSTests --parallel 6
-python Tests/Review/ArchitectureBaseline/run_review.py --binary build/Tests/Debug/AxleJobsECSTests.exe
-cmake --build build --config Release --target AxleJobsECSTests --parallel 6
-python Tests/Review/ArchitectureBaseline/run_review.py --binary build/Tests/Release/AxleJobsECSTests.exe
+cmake --build build --config Debug --target KiteJobsECSTests --parallel 6
+python Tests/Review/ArchitectureBaseline/run_review.py --binary build/Tests/Debug/KiteJobsECSTests.exe
+cmake --build build --config Release --target KiteJobsECSTests --parallel 6
+python Tests/Review/ArchitectureBaseline/run_review.py --binary build/Tests/Release/KiteJobsECSTests.exe
 python scripts/test_baseline_tools.py
 ```
 
@@ -24,8 +24,8 @@ as acceptance controls. The production external-thread/compiler/Jolt/EnTT faults
 remain separate, explicitly identified baseline observations:
 
 ```powershell
-python scripts/run_jobs_ecs_harness.py build/Tests/Debug/AxleJobsECSTests.exe --workspace build/opt01-fix/debug --report build/opt01-fix/harness-debug.json
-python scripts/run_jobs_ecs_harness.py build/Tests/Release/AxleJobsECSTests.exe --workspace build/opt01-fix/release --report build/opt01-fix/harness-release.json
+python scripts/run_jobs_ecs_harness.py build/Tests/Debug/KiteJobsECSTests.exe --workspace build/opt01-fix/debug --report build/opt01-fix/harness-debug.json
+python scripts/run_jobs_ecs_harness.py build/Tests/Release/KiteJobsECSTests.exe --workspace build/opt01-fix/release --report build/opt01-fix/harness-release.json
 ctest --test-dir build -C Debug --output-on-failure
 ctest --test-dir build -C Release --output-on-failure
 ```

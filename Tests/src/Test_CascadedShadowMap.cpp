@@ -1,4 +1,4 @@
-#include <Axle/CascadedShadowMap.hpp>
+#include <Kite/CascadedShadowMap.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <cmath>
 #include <iostream>
@@ -6,7 +6,7 @@
 
 #define CHECK(expression) do { if (!(expression)) { std::cerr << "FAIL " << __LINE__ << ": " #expression "\n"; return false; } } while (0)
 namespace {
-    using namespace Axle;
+    using namespace Kite;
     bool MatrixNear(const glm::mat4& a, const glm::mat4& b, float tolerance = 1e-6f) {
         for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r)
             if (!std::isfinite(a[c][r]) || std::abs(a[c][r] - b[c][r]) > tolerance) return false;

@@ -1,9 +1,9 @@
 # @PLUGIN_NAME@
 
-Generated project plugin. It imports only the matched Axle plugin SDK hosts.
+Generated project plugin. It imports only the matched Kite plugin SDK hosts.
 No Engine source list or Engine CMake change is needed.
 
-1. Open the owning `.axleproj` in Editor and open **Plugins**.
+1. Open the owning `.kiteproj` in Editor and open **Plugins**.
 2. Refresh, select **@PLUGIN_NAME@**, Apply, then **Build selected plugins**.
 3. Restart to activate the verified generation. The current Editor stays open if
    compilation or candidate startup fails.

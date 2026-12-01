@@ -1,15 +1,15 @@
-#include <Axle/SceneData.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/DataComponents.hpp>
-#include <Axle/ParallelECS.hpp>
-#include <Axle/SceneCommandBuffer.hpp>
+#include <Kite/SceneData.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/DataComponents.hpp>
+#include <Kite/ParallelECS.hpp>
+#include <Kite/SceneCommandBuffer.hpp>
 #define GLM_ENABLE_EXPERIMENTAL
 #include <glm/gtx/matrix_decompose.hpp>
 #include <algorithm>
 #include <map>
-#include <Axle/Log.hpp>
+#include <Kite/Log.hpp>
 
-namespace Axle {
+namespace Kite {
     namespace {
         struct TransformPropagationState {
             entt::sparse_set Dirty;
@@ -742,7 +742,7 @@ namespace Axle {
 
     bool SceneData::CanMutate() const {
         if (std::this_thread::get_id() == m_OwnerThread && JobSystem::GetActiveTaskDepth() == 0 && m_IterationDepth == 0) return true;
-        AXLE_CORE_ERROR("Scene mutation rejected outside an owner-thread boundary; record a scene command instead");
+        KITE_CORE_ERROR("Scene mutation rejected outside an owner-thread boundary; record a scene command instead");
         return false;
     }
 

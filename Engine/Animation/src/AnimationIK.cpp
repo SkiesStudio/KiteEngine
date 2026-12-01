@@ -1,9 +1,9 @@
-#include <Axle/AnimationIK.hpp>
+#include <Kite/AnimationIK.hpp>
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         bool IsFiniteVec3(const glm::vec3& v) {

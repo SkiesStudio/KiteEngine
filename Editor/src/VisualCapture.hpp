@@ -4,7 +4,7 @@
 
 class EditorLayer;
 
-namespace Axle {
+namespace Kite {
     class Layer;
     std::shared_ptr<Layer> CreateEditorVisualCaptureLayer(
         std::shared_ptr<EditorLayer> editor,

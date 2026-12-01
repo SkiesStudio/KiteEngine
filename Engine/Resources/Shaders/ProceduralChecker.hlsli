@@ -1,5 +1,5 @@
-#ifndef AXLE_PROCEDURAL_CHECKER_INCLUDED
-#define AXLE_PROCEDURAL_CHECKER_INCLUDED
+#ifndef KITE_PROCEDURAL_CHECKER_INCLUDED
+#define KITE_PROCEDURAL_CHECKER_INCLUDED
 
 float CheckerStripeAverage(float coordinate, float width) {
     // The triangle wave is the integral of alternating +1 and -1 stripes.

@@ -1,15 +1,15 @@
 #include "PluginSession.hpp"
 #include "PluginSDKConfig.hpp"
-#include <Axle/Scene.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/ExtensionDocument.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/ExtensionDocument.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Path.hpp>
 #include <imgui.h>
 #include <fstream>
 #include <sstream>
@@ -17,16 +17,16 @@
 #define CHECK(v) do { if (!(v)) { std::cerr << "FAIL " << __LINE__ << ": " << #v << '\n'; return 1; } } while(false)
 #include <iostream>
 int wmain(int argc, wchar_t** argv) {
-    using namespace Axle;
+    using namespace Kite;
     CHECK(argc==3 || argc==4); Log::Init();
-    const auto root=std::filesystem::temp_directory_path()/"AxleEngine"/(L"Optional \u0111\u1ed3 "+std::to_wstring(static_cast<std::uint64_t>(Axle::UUID{})));
+    const auto root=std::filesystem::temp_directory_path()/"KiteEngine"/(L"Optional \u0111\u1ed3 "+std::to_wstring(static_cast<std::uint64_t>(Kite::UUID{})));
     std::filesystem::create_directories(root/"assets/scenes");
-    auto project=Project::New(root); const auto file=root/L"Optional \u0111\u1ed3.axleproj";
-    project->GetConfig().SelectedPlugins=argc==4?std::vector<std::string>{PathToUtf8(argv[3])}:std::vector<std::string>{"axle.vehicle","axle.terrain"};
-    project->GetConfig().StartScene="scenes/Foundation.axlescene";
+    auto project=Project::New(root); const auto file=root/L"Optional \u0111\u1ed3.kiteproj";
+    project->GetConfig().SelectedPlugins=argc==4?std::vector<std::string>{PathToUtf8(argv[3])}:std::vector<std::string>{"kite.vehicle","kite.terrain"};
+    project->GetConfig().StartScene="scenes/Foundation.kitescene";
     Project::SetActive(project); CHECK(ProjectSerializer(project).Serialize(file));
-    PluginSessionEnvironment environment{argv[2],AXLE_PLUGIN_SDK_DIRECTORY,argv[1],AXLE_PLUGIN_BUILD_CONFIGURATION,
-        AXLE_PLUGIN_SDK_FINGERPRINT,AXLE_PLUGIN_TOOLCHAIN_FINGERPRINT,AXLE_PLUGIN_CMAKE_GENERATOR,AXLE_PLUGIN_CMAKE_TOOLSET,AXLE_PLUGIN_CMAKE_INSTANCE};
+    PluginSessionEnvironment environment{argv[2],KITE_PLUGIN_SDK_DIRECTORY,argv[1],KITE_PLUGIN_BUILD_CONFIGURATION,
+        KITE_PLUGIN_SDK_FINGERPRINT,KITE_PLUGIN_TOOLCHAIN_FINGERPRINT,KITE_PLUGIN_CMAKE_GENERATOR,KITE_PLUGIN_CMAKE_TOOLSET,KITE_PLUGIN_CMAKE_INSTANCE};
     auto catalog=Plugin::Discover({{argv[2]},{}});
     PluginBuildRequest request; request.Plan=Plugin::CreateBuildPlan(Plugin::Resolve(catalog,project->GetConfig().SelectedPlugins,Plugin::ProductKind::Editor),
         Plugin::ProductKind::Editor,environment.Configuration,environment.SdkFingerprint,environment.ToolchainFingerprint);
@@ -44,52 +44,52 @@ int wmain(int argc, wchar_t** argv) {
     std::string error;
     auto edit=std::make_shared<Scene>();
     const auto add=[&](std::uint64_t id,const char* type,bool refs) {
-        auto entity=edit->CreateEntityWithUUID(Axle::UUID(id),type);
+        auto entity=edit->CreateEntityWithUUID(Kite::UUID(id),type);
         std::ostringstream text; WriteExtensionDocument(text,{type,1,true,refs,""});
         std::istringstream input(text.str()); std::string header,line; std::getline(input,header); std::vector<std::string> lines;
         while(std::getline(input,line)) lines.push_back(line);
         edit->StorePassiveSection(entity,header.substr(4,header.size()-5),lines); return entity;
     };
-    auto chassis=add(100,"axle.vehicle/VehicleChassis",true);
-    add(101,"axle.vehicle/VehicleWheel",true); add(200,"axle.spline/Spline",false); add(300,"axle.terrain/Terrain",false);
+    auto chassis=add(100,"kite.vehicle/VehicleChassis",true);
+    add(101,"kite.vehicle/VehicleWheel",true); add(200,"kite.spline/Spline",false); add(300,"kite.terrain/Terrain",false);
     std::vector<std::string> errors; CHECK(!edit->ExtensionsReady(errors));
     PluginProjectSession session(environment); CHECK(session.Bind(error));
     if(!session.Open(project,file)) { std::cerr<<session.Error()<<'\n'; return 1; }
-    CHECK(session.ActiveIds()==std::vector<std::string>({"axle.spline","axle.terrain","axle.vehicle"}));
+    CHECK(session.ActiveIds()==std::vector<std::string>({"kite.spline","kite.terrain","kite.vehicle"}));
     CHECK(edit->ExtensionsReady(errors));
     const auto generation=session.LastBuild().GenerationDirectory;
     for(const auto& module:request.Plan.Artifacts) CHECK(GetModuleHandleW((generation/(module.ModuleName+".dll")).c_str()));
     auto unknown=std::make_shared<Scene>(); auto bad=unknown->CreateEntity("Wrong schema");
-    std::ostringstream envelope; WriteExtensionDocument(envelope,{"axle.terrain/Terrain",999,true,false,"bad"});
+    std::ostringstream envelope; WriteExtensionDocument(envelope,{"kite.terrain/Terrain",999,true,false,"bad"});
     std::istringstream badInput(envelope.str()); std::string header,line; std::getline(badInput,header); std::vector<std::string> lines;
     while(std::getline(badInput,line)) lines.push_back(line);
     unknown->StorePassiveSection(bad,header.substr(4,header.size()-5),lines); CHECK(!unknown->ExtensionsReady(errors));
     unknown.reset();
     for(const auto& [type,payload]:std::vector<std::pair<std::string,std::string>>{
-        {"axle.spline/Spline","spline-native-v1 8 1 999999999"},
-        {"axle.terrain/Terrain","terrain-native-v1 999999999 999999999 1 0 0.8 0"}}) {
-        const auto path=root/"assets/scenes/Invalid.axlescene";
+        {"kite.spline/Spline","spline-native-v1 8 1 999999999"},
+        {"kite.terrain/Terrain","terrain-native-v1 999999999 999999999 1 0 0.8 0"}}) {
+        const auto path=root/"assets/scenes/Invalid.kitescene";
         { std::ofstream out(path); out<<"Scene: Invalid\nEntities:\n  - Entity: 99\n    TagComponent:\n      Tag: Invalid\n"; WriteExtensionDocument(out,{type,1,true,false,payload}); }
         auto malformed=std::make_shared<Scene>(); CHECK(SceneSerializer(malformed.get()).Deserialize(path));
         CHECK(!malformed->ExtensionsReady(errors));
     }
     SceneSerializer serializer(edit.get()); const auto authored=serializer.SerializeToString(); CHECK(!authored.empty());
-    CHECK(serializer.Serialize(root/"assets/scenes/Foundation.axlescene"));
-    CHECK(PrefabSerializer::Serialize(root/"assets/Vehicle.axleasset",chassis));
-    auto reopened=std::make_shared<Scene>(); CHECK(SceneSerializer(reopened.get()).Deserialize(root/"assets/scenes/Foundation.axlescene"));
+    CHECK(serializer.Serialize(root/"assets/scenes/Foundation.kitescene"));
+    CHECK(PrefabSerializer::Serialize(root/"assets/Vehicle.kiteasset",chassis));
+    auto reopened=std::make_shared<Scene>(); CHECK(SceneSerializer(reopened.get()).Deserialize(root/"assets/scenes/Foundation.kitescene"));
     CHECK(reopened->ExtensionsReady(errors));
     // EnTT enumeration may reverse after load; compare each authored entity.
     for(auto id:{100ull,101ull,200ull,300ull}) {
-        auto a=edit->GetEntityByUUID(Axle::UUID(id)), b=reopened->GetEntityByUUID(Axle::UUID(id)); CHECK(a&&b);
+        auto a=edit->GetEntityByUUID(Kite::UUID(id)), b=reopened->GetEntityByUUID(Kite::UUID(id)); CHECK(a&&b);
         std::ostringstream left,right; CHECK(edit->SerializeExtensions(a,left)&&reopened->SerializeExtensions(b,right)); CHECK(left.str()==right.str());
         CHECK(a.GetComponent<TagComponent>().Tag==b.GetComponent<TagComponent>().Tag);
         CHECK(a.GetComponent<TransformComponent>().Translation==b.GetComponent<TransformComponent>().Translation);
     }
     auto sample=std::make_shared<Scene>();
-    CHECK(SceneSerializer(sample.get()).Deserialize(std::filesystem::path(argv[2])/"Vehicle/Content/Scenes/SampleVehicle.axlescene"));
+    CHECK(SceneSerializer(sample.get()).Deserialize(std::filesystem::path(argv[2])/"Vehicle/Content/Scenes/SampleVehicle.kitescene"));
     CHECK(sample->ExtensionsReady(errors)); CHECK(Scene::Copy(sample)); sample.reset();
     ImGui::NewFrame(); ImGui::SetNextWindowSize({760,550}); ImGui::Begin("Native optional Inspectors");
-    for(auto id:{100ull,101ull,200ull,300ull}) session.EditorServices().DrawComponents(edit->GetEntityByUUID(Axle::UUID(id)));
+    for(auto id:{100ull,101ull,200ull,300ull}) session.EditorServices().DrawComponents(edit->GetEntityByUUID(Kite::UUID(id)));
     ImGui::End(); ImGui::Render(); CHECK(ImGui::GetDrawData()->TotalVtxCount>100);
     for(int cycle=0;cycle<3;++cycle) {
         auto play=Scene::Copy(edit); CHECK(play); play->OnRuntimeStart(); CHECK(play->IsRuntimeActive());

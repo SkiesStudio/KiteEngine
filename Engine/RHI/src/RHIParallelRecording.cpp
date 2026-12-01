@@ -1,10 +1,10 @@
-#include <Axle/RHI/RHIParallelRecording.hpp>
+#include <Kite/RHI/RHIParallelRecording.hpp>
 
 #include <algorithm>
 #include <functional>
 #include <unordered_map>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
 
     RHIParallelRecordingProbeResult ProbeParallelRecording(const RHIDeviceCapabilities& capabilities) {
         RHIParallelRecordingProbeResult result;

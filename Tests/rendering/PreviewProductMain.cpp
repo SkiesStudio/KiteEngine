@@ -1,26 +1,26 @@
 #include "RenderTestCommon.hpp"
 #include "RHIReadback.hpp"
-#include <Axle/AssetPreviewPanel.hpp>
-#include <Axle/PrefabStudioPanel.hpp>
-#include <Axle/VFXEditorPanel.hpp>
-#include <Axle/SceneVFXSystem.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/VFXRenderTypes.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
-#include <Axle/AssetThumbnailManager.hpp>
-#include <Axle/ImGuiLayer.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/RenderCommand.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/ImageTextureCache.hpp>
-#include <Axle/ImageSource.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/BuiltinSceneShader.hpp>
-#include <Axle/MaterialCache.hpp>
-#include <Axle/AssetManager.hpp>
+#include <Kite/AssetPreviewPanel.hpp>
+#include <Kite/PrefabStudioPanel.hpp>
+#include <Kite/VFXEditorPanel.hpp>
+#include <Kite/SceneVFXSystem.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/VFXRenderTypes.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
+#include <Kite/AssetThumbnailManager.hpp>
+#include <Kite/ImGuiLayer.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/RenderCommand.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/ImageTextureCache.hpp>
+#include <Kite/ImageSource.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/BuiltinSceneShader.hpp>
+#include <Kite/MaterialCache.hpp>
+#include <Kite/AssetManager.hpp>
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <imgui.h>
@@ -28,8 +28,8 @@
 #include <chrono>
 #include <cstdlib>
 #include <stdexcept>
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 static void Require(bool value,const char* message){if(!value)throw std::runtime_error(message);}
 static size_t Red(const std::vector<uint8_t>& pixels){size_t count=0;for(size_t i=0;i+3<pixels.size();i+=4)if(pixels[i]>pixels[i+1]+30&&pixels[i]>pixels[i+2]+30)++count;return count;}
 static std::vector<uint8_t> ReadGL(const std::shared_ptr<Framebuffer>& target) {
@@ -79,7 +79,7 @@ static bool Run(const std::string& mode) {
         childTf.Translation = {1.0f, 0.4f, 0.0f};
         childTf.Scale = glm::vec3(0.35f);
         childEnt.AddComponent<MaterialComponent>() = rootMat;
-        auto path = root / "hierarchy.axleasset";
+        auto path = root / "hierarchy.kiteasset";
         Require(PrefabSerializer::Serialize(path, rootEnt), "authored prefab fixture");
         Scene main;auto marker=main.CreateEntity("Untouched main");const auto markerID=marker.GetUUID();
         auto assembly=std::make_unique<PrefabStudioPanel>();assembly->SetSceneContext(&main,nullptr,nullptr);assembly->InitRHI(&ui);assembly->SetPrefab(path);
@@ -87,7 +87,7 @@ static bool Run(const std::string& mode) {
         for(int frame=0;frame<3;++frame) {
             ui.Begin();const float width=frame==1?397.0f:320.0f;
             assembly->RenderPreviewViewport(width,240);
-            auto assemblyPixels=native?Axle::RenderTests::ReadTexture(*assembly->GetRHIViewport()->GetColorTexture()):ReadGL(assembly->GetGLFramebuffer());
+            auto assemblyPixels=native?Kite::RenderTests::ReadTexture(*assembly->GetRHIViewport()->GetColorTexture()):ReadGL(assembly->GetGLFramebuffer());
             Require(Red(assemblyPixels)>100,"actual Assembly Editor native/GL material pixels");
             uint64_t image=native?assembly->GetRHIViewport()->GetImTextureID():assembly->GetGLFramebuffer()->GetColorAttachmentRendererID();
             Require(image!=0,"registered Assembly image lease");
@@ -102,7 +102,7 @@ static bool Run(const std::string& mode) {
             bool open=true;ImGui::SetNextWindowSize({940,600},ImGuiCond_Always);assembly->OnImGuiRender(&open);
             ImGui::SetNextWindowPos({0,0},ImGuiCond_Always);ImGui::SetNextWindowSize({480,360},ImGuiCond_Always);ImGui::Begin("Asset test",nullptr,ImGuiWindowFlags_NoSavedSettings);
             asset->RenderPreviewViewport();ImGui::End();
-            auto assetPixels=native?Axle::RenderTests::ReadTexture(*asset->GetRHIViewport()->GetColorTexture()):ReadGL(asset->GetGLFramebuffer());
+            auto assetPixels=native?Kite::RenderTests::ReadTexture(*asset->GetRHIViewport()->GetColorTexture()):ReadGL(asset->GetGLFramebuffer());
             Require(Red(assetPixels)>100,"actual Asset Preview assembly material pixels");
             auto world=ExtractRenderWorld(*asset->GetPreviewScene());Require(world.Meshes.size()==2,"Asset Preview retains authored mesh count");
             Require(world.Meshes[0].Material.RHIMaterialAsset&&world.Meshes[1].Material.RHIMaterialAsset,"Asset Preview retains assembly materials");
@@ -116,30 +116,30 @@ static bool Run(const std::string& mode) {
         }
         // A model package contains two actual imported parts, not builtin cube
         // substitutions. Its file identity survives private view recreation.
-        AxleMeshSource imported;imported.Name="Imported octahedron";imported.Vertices={{0,1,0},{1,0,0},{0,0,1},{-1,0,0},{0,0,-1},{0,-1,0}};
+        KiteMeshSource imported;imported.Name="Imported octahedron";imported.Vertices={{0,1,0},{1,0,0},{0,0,1},{-1,0,0},{0,0,-1},{0,-1,0}};
         imported.Indices={0,2,1,0,3,2,0,4,3,0,1,4,5,1,2,5,2,3,5,3,4,5,4,1};
         imported.BoundingSize={2,2,2};imported.HalfExtent={1,1,1};imported.ColorPrimary=imported.ColorSecondary={1,0,0,1};
-        auto meshPath=root/"part.axlemesh";Require(AssetSerializer::SaveToAxleText(meshPath,imported),"imported source fixture");
-        std::vector<AxlePackagePart> parts(2);parts[0].Name="Left";parts[1].Name="Right";
-        for(size_t i=0;i<parts.size();++i){parts[i].RelativePath="part.axlemesh";parts[i].LocalTranslation={i?1.2f:-1.2f,0,0};}
-        auto packagePath=root/"model.axle";Require(AssetSerializer::SavePackageManifest(packagePath,"Imported model",parts,{4.4f,2,2},{2.2f,1,1}),"imported multi-part package");
+        auto meshPath=root/"part.kitemesh";Require(AssetSerializer::SaveToKiteText(meshPath,imported),"imported source fixture");
+        std::vector<KitePackagePart> parts(2);parts[0].Name="Left";parts[1].Name="Right";
+        for(size_t i=0;i<parts.size();++i){parts[i].RelativePath="part.kitemesh";parts[i].LocalTranslation={i?1.2f:-1.2f,0,0};}
+        auto packagePath=root/"model.kite";Require(AssetSerializer::SavePackageManifest(packagePath,"Imported model",parts,{4.4f,2,2},{2.2f,1,1}),"imported multi-part package");
         auto importedPreview=std::make_unique<AssetPreviewPanel>();importedPreview->InitRHI(&ui);importedPreview->SetAsset(packagePath);Require(importedPreview->HasAsset(),"model package is not misclassified as an Assembly");
         ui.Begin();ImGui::SetNextWindowSize({480,360},ImGuiCond_Always);ImGui::Begin("Imported preview");importedPreview->RenderPreviewViewport();ImGui::End();
         auto importedWorld=ExtractRenderWorld(*importedPreview->GetPreviewScene());Require(importedWorld.Meshes.size()==2&&importedWorld.Meshes[0].Source&&importedWorld.Meshes[1].Source&&
             importedWorld.Meshes[0].Source->Vertices.size()==6,"all imported geometry retained as immutable CPU source");
-        auto importedPixels=native?Axle::RenderTests::ReadTexture(*importedPreview->GetRHIViewport()->GetColorTexture()):ReadGL(importedPreview->GetGLFramebuffer());Require(Red(importedPixels)>80,"actual imported multi-part preview silhouette");
+        auto importedPixels=native?Kite::RenderTests::ReadTexture(*importedPreview->GetRHIViewport()->GetColorTexture()):ReadGL(importedPreview->GetGLFramebuffer());Require(Red(importedPixels)>80,"actual imported multi-part preview silhouette");
         importedPreview.reset();Finish(ui,native);
         // Raw images and deferred 3D work both respect the configured bounds.
         AssetThumbnailManager manager;manager.SetImGuiLayer(&ui);
-        for(int i=0;i<270;++i){auto pending=root/("pending"+std::to_string(i)+".axleasset");std::filesystem::copy_file(path,pending);manager.GetOrCreateThumbnail(pending);}
+        for(int i=0;i<270;++i){auto pending=root/("pending"+std::to_string(i)+".kiteasset");std::filesystem::copy_file(path,pending);manager.GetOrCreateThumbnail(pending);}
         Require(manager.GetPendingCount()==256,"thumbnail pending work is bounded");manager.OnUpdate();Require(manager.GetCachedCount()==6&&manager.GetPendingCount()==250,"thumbnail frame work is bounded to six jobs");manager.Clear();
         for(int i=0;i<260;++i){auto image=root/("raw"+std::to_string(i)+".tga");std::ofstream file(image,std::ios::binary);char header[18]{};header[2]=2;header[12]=header[14]=1;header[16]=32;file.write(header,18);const char color[4]={0,0,char(255),char(255)};file.write(color,4);file.close();Require(manager.GetOrCreateThumbnail(image)!=0,"raw thumbnail fixture");}
         Require(manager.GetCachedCount()<=256,"raw thumbnail memory is bounded too");manager.Clear();
         manager.GetOrCreateThumbnail(packagePath);manager.OnUpdate();Require(manager.GetOrCreateThumbnail(packagePath)!=0,"imported model thumbnail");
         const auto meshStamp=std::filesystem::last_write_time(meshPath);imported.Vertices[0].y=2;
-        Require(AssetSerializer::SaveToAxleText(meshPath,imported),"nested mesh edit");std::filesystem::last_write_time(meshPath,meshStamp+std::chrono::seconds(2));
+        Require(AssetSerializer::SaveToKiteText(meshPath,imported),"nested mesh edit");std::filesystem::last_write_time(meshPath,meshStamp+std::chrono::seconds(2));
         Require(manager.GetOrCreateThumbnail(packagePath)==0,"nested source revision invalidates unchanged package thumbnail");manager.OnUpdate();Require(manager.GetOrCreateThumbnail(packagePath)!=0,"nested source rerenders");manager.Clear();
-        auto materialPath=root/"material.axleasset";Material material("Revision fixture");material.SetAlbedoColor({1,0,0,1});Require(material.Save(materialPath),"material thumbnail fixture");
+        auto materialPath=root/"material.kiteasset";Material material("Revision fixture");material.SetAlbedoColor({1,0,0,1});Require(material.Save(materialPath),"material thumbnail fixture");
         auto stamp=std::filesystem::last_write_time(materialPath);manager.GetOrCreateThumbnail(materialPath);manager.OnUpdate();auto first=manager.GetOrCreateThumbnail(materialPath);Require(first,"material thumbnail");
         material.SetAlbedoColor({0,1,0,1});Require(material.Save(materialPath),"material edit");std::filesystem::last_write_time(materialPath,stamp+std::chrono::seconds(2));
         Require(manager.GetOrCreateThumbnail(materialPath)==0,"source edit invalidates thumbnail");manager.OnUpdate();Require(manager.GetOrCreateThumbnail(materialPath)!=0,"edited thumbnail renders again");
@@ -158,7 +158,7 @@ static bool Physics(const std::string& mode) {
         RenderService service;RenderWorld empty;ViewRequest view;view.Width=view.Height=128;view.Settings.EnableSkybox=view.Settings.EnableShadows=false;view.Settings.ClearColor={0,0,0,1};view.Settings.ShowPhysicsDebug=true;
         view.Camera=PerspectiveCamera(45,1,0.1f,100);view.Camera.SetViewMatrix(glm::lookAt(glm::vec3(0,0,3),glm::vec3(0),glm::vec3(0,1,0)),{0,0,3});
         if(!native)view.GLTargetFBO=Framebuffer::Create({128,128,1,false});
-        auto render=[&](PhysicsScene* active,float alpha){view.PhysicsScene=active;view.Settings.PhysicsAlphaMultiplier=alpha;Require(service.RenderView(empty,view).Success,"physics-only view through service");return native?Axle::RenderTests::ReadTexture(*service.GetDefaultMainColorTarget()):ReadGL(view.GLTargetFBO);};
+        auto render=[&](PhysicsScene* active,float alpha){view.PhysicsScene=active;view.Settings.PhysicsAlphaMultiplier=alpha;Require(service.RenderView(empty,view).Success,"physics-only view through service");return native?Kite::RenderTests::ReadTexture(*service.GetDefaultMainColorTarget()):ReadGL(view.GLTargetFBO);};
         auto blank=render(nullptr,1),edited=render(&edit,1),played=render(&play,1),paused=render(&play,1),faded=render(&play,0),stopped=render(&edit,1),closed=render(nullptr,1);
         Require(edited!=blank&&played!=blank&&edited!=played,"active edit/play PhysicsScene changes actual debug line pixels without GL meshes");
         Require(paused==played&&stopped==edited&&closed==blank&&faded==blank,"physics pause/stop/scene close and alpha isolation");
@@ -196,7 +196,7 @@ static bool Surfaces(const std::string& mode) {
         ViewRequest view;view.Width=view.Height=128;view.Settings.EnableSkybox=view.Settings.EnableShadows=false;view.Settings.ClearColor={0,0,0,1};
         view.Camera=PerspectiveCamera(45,1,0.1f,100);view.Camera.SetViewMatrix(glm::lookAt(glm::vec3(0,0,3),glm::vec3(0),glm::vec3(0,1,0)),{0,0,3});
         if(!native)view.GLTargetFBO=Framebuffer::Create({128,128,1,false});
-        auto render=[&](){Require(service.RenderView(scene,view).Success,"surface view through production service");return native?Axle::RenderTests::ReadTexture(*service.GetDefaultMainColorTarget()):ReadGL(view.GLTargetFBO);};
+        auto render=[&](){Require(service.RenderView(scene,view).Success,"surface view through production service");return native?Kite::RenderTests::ReadTexture(*service.GetDefaultMainColorTarget()):ReadGL(view.GLTargetFBO);};
         auto alpha=render();const size_t center=(64*128+64)*4;
         Require(alpha[center]>40&&alpha[center+2]>40,"transparent surface blends front red and opaque blue");
         material.SurfaceType=SurfaceType::Additive;auto additive=render();Require(additive[center]>=alpha[center]&&additive[center+2]>=alpha[center+2],"additive surface preserves destination light");
@@ -254,7 +254,7 @@ static bool Surfaces(const std::string& mode) {
         }
         if(native){view.Settings.EnableToneMapping=true;view.Settings.EnableFXAA=true;view.Settings.MSAASamples=4;Require(darkCenter(render()),"native post processing does not invent illumination");}
         view.Settings.ClearColor={0,0,0,1};view.Settings.EnableSkybox=false;view.Settings.EnableToneMapping=true;view.Settings.EnableFXAA=false;view.Settings.MSAASamples=1;
-        const auto* captureDirectory=std::getenv("AXLE_COLOR_CAPTURE_DIR");
+        const auto* captureDirectory=std::getenv("KITE_COLOR_CAPTURE_DIR");
         auto chartRoot=captureDirectory?std::filesystem::path(captureDirectory):std::filesystem::absolute("build/agent-runs/scene-lighting/captures");std::filesystem::create_directories(chartRoot);
         std::ofstream chart(chartRoot/(mode+".csv"));
         auto sample=[&](const std::string& name){auto image=render();double rgb[3]{};for(unsigned y=60;y<69;++y)for(unsigned x=60;x<69;++x)for(int c=0;c<3;++c)rgb[c]+=image[(y*128+x)*4+c]/81.0;
@@ -272,7 +272,7 @@ static bool Surfaces(const std::string& mode) {
         sample("removed_lights");
         ViewRequest emptyView=view;emptyView.Settings=SceneRenderSettings{};emptyView.Settings.EnableToneMapping=native;
         Scene emptyScene;Require(service.RenderView(emptyScene,emptyView).Success,"empty scene renders successfully");
-        const auto emptyPixels=native?Axle::RenderTests::ReadTexture(*service.GetDefaultMainColorTarget()):ReadGL(view.GLTargetFBO);
+        const auto emptyPixels=native?Kite::RenderTests::ReadTexture(*service.GetDefaultMainColorTarget()):ReadGL(view.GLTargetFBO);
         for(size_t i=0;i<emptyPixels.size();i+=4)Require(emptyPixels[i]==0&&emptyPixels[i+1]==0&&emptyPixels[i+2]==0,"default empty scene background is black on every backend");
 
 
@@ -299,7 +299,7 @@ static bool Particles(const std::string& mode) {
         for(int i=0;i<2;++i){std::ofstream file(root/(i?"green.tga":"red.tga"),std::ios::binary);char header[18]{};header[2]=2;header[12]=header[14]=1;header[16]=32;file.write(header,18);const char color[4]={0,char(i?255:0),char(i?0:255),char(255)};file.write(color,4);}
         struct AssetRootScope { std::filesystem::path Previous=FileSystem::GetAssetDirectory(),Assets=AssetManager::GetAssetDirectory(); ~AssetRootScope(){MaterialCache::ClearAll();if(Assets.empty())AssetManager::Shutdown();else AssetManager::Init(Assets);FileSystem::SetAssetDirectory(Previous);} } assetRoot;
         FileSystem::SetAssetDirectory(root);ImageTextureCache::SetSourceResolver(LoadImageSource);
-        auto materialPath=root/"green.axleasset";Material green("Green particle");green.SetAlbedoPath((root/"green.tga").generic_string());green.SetUseAlbedoMap(true);green.SetSurfaceType(SurfaceType::Cutout);Require(green.Save(materialPath),"textured particle material fixture");AssetManager::Init(root);
+        auto materialPath=root/"green.kiteasset";Material green("Green particle");green.SetAlbedoPath((root/"green.tga").generic_string());green.SetUseAlbedoMap(true);green.SetSurfaceType(SurfaceType::Cutout);Require(green.Save(materialPath),"textured particle material fixture");AssetManager::Init(root);
         Scene scene;auto entity=scene.CreateEntity("Local emitters");auto& emitter=entity.AddComponent<VFXComponent>();
         ParticleEffectDefinition effectDef;effectDef.SchemaVersion=3;effectDef.Name="Local emitters";
         for(int i=0;i<2;++i){auto config=ParticleEmitterConfig::CreateNeutral();config.EmissionRate=0;config.MaxParticles=4;config.SimulationSpace=ParticleSimulationSpace::Local;config.StartSize=config.EndSize={0.8f,0.8f};config.InitialSpeed={0,0};config.StartColor=glm::vec4(1);config.SoftnessDistance=0;
@@ -317,7 +317,7 @@ static bool Particles(const std::string& mode) {
         Require(world.VFX.Batches.size()==2&&world.VFX.Batches[1].MaterialResolved&&world.VFX.Batches[1].Material.UseTexture,"owned effective particle material metadata");
         auto& service=RenderService::Get();ViewRequest view;view.Width=view.Height=128;view.Settings.EnableSkybox=view.Settings.EnableShadows=false;view.Settings.ClearColor={0,0,0,1};
         view.Camera=PerspectiveCamera(45,1,0.1f,100);view.Camera.SetViewMatrix(glm::lookAt(glm::vec3(0,0,3),glm::vec3(0),glm::vec3(0,1,0)),{0,0,3});if(!native)view.GLTargetFBO=Framebuffer::Create({128,128,1,false});
-        auto render=[&](){Require(service.RenderView(scene,view).Success,"particle production service");return native?Axle::RenderTests::ReadTexture(*service.GetDefaultMainColorTarget()):ReadGL(view.GLTargetFBO);};
+        auto render=[&](){Require(service.RenderView(scene,view).Success,"particle production service");return native?Kite::RenderTests::ReadTexture(*service.GetDefaultMainColorTarget()):ReadGL(view.GLTargetFBO);};
         auto greenCount=[](const auto& pixels){size_t n=0;for(size_t i=0;i+3<pixels.size();i+=4)if(pixels[i+1]>pixels[i]+30&&pixels[i+1]>pixels[i+2]+30)++n;return n;};
         auto pixels=render();Require(Red(pixels)>100&&greenCount(pixels)>100,"local multi-emitter texture and referenced material pixels");
         if (native) for (const auto prefix : {"VFX_Particles_", "VFX_DrawCBV_"}) {
@@ -360,7 +360,7 @@ static bool Particles(const std::string& mode) {
         auto panel=std::make_unique<VFXEditorPanel>();panel->InitRHI(&ui);panel->SetSceneContext(&scene);panel->OpenEntityEffect(entity);panel->PausePreview();
         for(size_t i=0;i<2;++i){panel->SelectEmitterStack(i);panel->TriggerBurst(1);}panel->FramePreview();
         ui.Begin();ImGui::SetNextWindowSize({940,600},ImGuiCond_Always);bool open=true;panel->OnImGuiRender(&open);
-        auto preview=native?Axle::RenderTests::ReadTexture(*panel->GetRHIViewport()->GetColorTexture()):ReadGL(panel->GetGLFramebuffer());
+        auto preview=native?Kite::RenderTests::ReadTexture(*panel->GetRHIViewport()->GetColorTexture()):ReadGL(panel->GetGLFramebuffer());
         Require(Red(preview)>30&&greenCount(preview)>30,"actual VFX Editor private preview resolves all emitter resources");
         Require(inst->Emitters[0].System->GetActiveParticleCount()==1&&inst->Emitters[1].System->GetActiveParticleCount()==1,"private preview never simulates source scene emitters");panel.reset();Finish(ui,native);service.Shutdown();RenderService::Get().Shutdown();
     }
@@ -394,12 +394,12 @@ static bool Policy(const std::string& mode) {
         ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
         ImageTextureCache::SetSourceResolver(LoadImageSource);
 
-        auto matPath = root / "PolicyAlbedo.axleasset";
+        auto matPath = root / "PolicyAlbedo.kiteasset";
         Material mat("PolicyAlbedo");
         mat.SetAlbedoColor({0.75f, 0.72f, 0.70f, 1.0f});
         mat.SetRoughness(0.35f);
         mat.SetMetallic(0.1f);
-        Require(mat.Save(matPath), "save PolicyAlbedo.axleasset");
+        Require(mat.Save(matPath), "save PolicyAlbedo.kiteasset");
 
         Scene authored;
         auto sun = authored.CreateEntity("WarmSun");
@@ -427,7 +427,7 @@ static bool Policy(const std::string& mode) {
             ImGui::Begin("PreviewPolicy", nullptr, ImGuiWindowFlags_NoSavedSettings);
             preview->RenderPreviewViewport();
             ImGui::End();
-            auto pixels = native ? Axle::RenderTests::ReadTexture(*preview->GetRHIViewport()->GetColorTexture()) : ReadGL(preview->GetGLFramebuffer());
+            auto pixels = native ? Kite::RenderTests::ReadTexture(*preview->GetRHIViewport()->GetColorTexture()) : ReadGL(preview->GetGLFramebuffer());
             Finish(ui, native);
             return pixels;
         };
@@ -487,7 +487,7 @@ static bool Policy(const std::string& mode) {
 }
 
 int main(int argc,char** argv) {
-    Axle::RenderTests::ConfigureFailureReporting();Log::Init();JobSystem::Init(2);bool passed=false;
+    Kite::RenderTests::ConfigureFailureReporting();Log::Init();JobSystem::Init(2);bool passed=false;
     char name[]="preview", worker[]="--render-thread=worker", alias[]="--render-transient-aliasing=on";
     char* policyArgs[]{name,worker,alias};std::string policyError;
     if(!RenderService::Get().ConfigureProductArguments(3,policyArgs,policyError)) {std::cerr<<policyError<<'\n';JobSystem::Shutdown();return 1;}

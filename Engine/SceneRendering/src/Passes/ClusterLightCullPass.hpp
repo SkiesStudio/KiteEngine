@@ -1,13 +1,13 @@
 #pragma once
 
 #include "PassShaderUtils.hpp"
-#include <Axle/ClusterLightCuller.hpp>
-#include <Axle/RenderGraph.hpp>
-#include <Axle/RenderPass.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
+#include <Kite/ClusterLightCuller.hpp>
+#include <Kite/RenderGraph.hpp>
+#include <Kite/RenderPass.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
 #include <optional>
 
-namespace Axle::Passes {
+namespace Kite::Passes {
 
     struct ClusterLightCullFrameBinding {
         bool Enabled = false;
@@ -80,4 +80,4 @@ namespace Axle::Passes {
         PassRecorder m_Recorder;
     };
 
-} // namespace Axle::Passes
+} // namespace Kite::Passes

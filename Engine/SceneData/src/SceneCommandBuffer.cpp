@@ -1,9 +1,9 @@
-#include <Axle/SceneCommandBuffer.hpp>
-#include <Axle/SceneData.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/DataComponents.hpp>
+#include <Kite/SceneCommandBuffer.hpp>
+#include <Kite/SceneData.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/DataComponents.hpp>
 
-namespace Axle {
+namespace Kite {
 
     SceneCommandBuffer::SceneCommandBuffer(SceneCommandBuffer&& other) noexcept {
         std::lock_guard<std::mutex> lock(other.m_Mutex);

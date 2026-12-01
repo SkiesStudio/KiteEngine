@@ -1,16 +1,16 @@
-#include <Axle/ScriptHotReloadManager.hpp>
-#include <Axle/ScriptRegistry.hpp>
-#include <Axle/ScriptModule.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/Input.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/ScriptHotReloadManager.hpp>
+#include <Kite/ScriptRegistry.hpp>
+#include <Kite/ScriptModule.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/Input.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Path.hpp>
 #include <chrono>
 #include <system_error>
 #include <algorithm>
 #include <unordered_set>
-#include <Axle/JobSystem.hpp>
+#include <Kite/JobSystem.hpp>
 
 #ifdef _WIN32
     #ifndef NOMINMAX
@@ -19,7 +19,7 @@
     #include <windows.h>
 #endif
 
-namespace Axle {
+namespace Kite {
 
     ScriptHotReloadManager& ScriptHotReloadManager::Get() {
         static ScriptHotReloadManager s_Instance;
@@ -44,7 +44,7 @@ namespace Axle {
             if (!requestedPath.empty()) {
                 searchCandidates.push_back(exeDir / requestedPath.filename());
             }
-            searchCandidates.push_back(exeDir / "AxleScripts.dll");
+            searchCandidates.push_back(exeDir / "KiteScripts.dll");
         }
 #endif
 
@@ -53,17 +53,17 @@ namespace Axle {
         }
 
 #ifdef _DEBUG
-        searchCandidates.push_back("build/Editor/Debug/AxleScripts.dll");
-        searchCandidates.push_back("../Editor/Debug/AxleScripts.dll");
-        searchCandidates.push_back("build/Editor/Release/AxleScripts.dll");
-        searchCandidates.push_back("../Editor/Release/AxleScripts.dll");
+        searchCandidates.push_back("build/Editor/Debug/KiteScripts.dll");
+        searchCandidates.push_back("../Editor/Debug/KiteScripts.dll");
+        searchCandidates.push_back("build/Editor/Release/KiteScripts.dll");
+        searchCandidates.push_back("../Editor/Release/KiteScripts.dll");
 #else
-        searchCandidates.push_back("build/Editor/Release/AxleScripts.dll");
-        searchCandidates.push_back("../Editor/Release/AxleScripts.dll");
-        searchCandidates.push_back("build/Editor/Debug/AxleScripts.dll");
-        searchCandidates.push_back("../Editor/Debug/AxleScripts.dll");
+        searchCandidates.push_back("build/Editor/Release/KiteScripts.dll");
+        searchCandidates.push_back("../Editor/Release/KiteScripts.dll");
+        searchCandidates.push_back("build/Editor/Debug/KiteScripts.dll");
+        searchCandidates.push_back("../Editor/Debug/KiteScripts.dll");
 #endif
-        searchCandidates.push_back("AxleScripts.dll");
+        searchCandidates.push_back("KiteScripts.dll");
 
         for (const auto& candidate : searchCandidates) {
             if (std::filesystem::exists(candidate)) {
@@ -71,17 +71,17 @@ namespace Axle {
             }
         }
 
-        return requestedPath.empty() ? std::filesystem::path("AxleScripts.dll") : requestedPath;
+        return requestedPath.empty() ? std::filesystem::path("KiteScripts.dll") : requestedPath;
     }
 
     bool ScriptHotReloadManager::Initialize(const std::filesystem::path& sourceDllPath) {
         if (!JobSystem::IsMainThread() || JobSystem::GetActiveTaskDepth() > 0 || m_Reloading) {
-            AXLE_ERROR("Script module initialization rejected outside an idle owner-thread boundary");
+            KITE_ERROR("Script module initialization rejected outside an idle owner-thread boundary");
             return false;
         }
         m_StrictProjectMode = false;
         m_SourceDllPath = ResolveSourceDllPath(sourceDllPath);
-        AXLE_INFO("ScriptHotReloadManager: Resolved source DLL: '{0}'", PathToUtf8(m_SourceDllPath));
+        KITE_INFO("ScriptHotReloadManager: Resolved source DLL: '{0}'", PathToUtf8(m_SourceDllPath));
 
         // Pre-clean old temporary runtime shadow copies from prior crashed/aborted sessions
         if (m_SourceDllPath.has_parent_path() && std::filesystem::exists(m_SourceDllPath.parent_path())) {
@@ -89,7 +89,7 @@ namespace Axle {
             for (const auto& entry : std::filesystem::directory_iterator(m_SourceDllPath.parent_path(), ec)) {
                 if (entry.is_regular_file()) {
                     std::string filename = PathToUtf8(entry.path().filename());
-                    if (filename.rfind("AxleScripts_Runtime_", 0) == 0) {
+                    if (filename.rfind("KiteScripts_Runtime_", 0) == 0) {
                         std::filesystem::remove(entry.path(), ec);
                     }
                 }
@@ -97,7 +97,7 @@ namespace Axle {
         }
 
         if (!std::filesystem::exists(m_SourceDllPath)) {
-            AXLE_WARN("ScriptHotReloadManager: Source DLL '{0}' does not exist on disk yet. Ready for first build.", PathToUtf8(m_SourceDllPath));
+            KITE_WARN("ScriptHotReloadManager: Source DLL '{0}' does not exist on disk yet. Ready for first build.", PathToUtf8(m_SourceDllPath));
             return false;
         }
 
@@ -107,7 +107,7 @@ namespace Axle {
 
     bool ScriptHotReloadManager::SwitchProjectModule(const std::filesystem::path& projectDllPath) {
         if (!JobSystem::IsMainThread() || JobSystem::GetActiveTaskDepth() > 0 || m_Reloading) {
-            AXLE_ERROR("Project script module switch rejected outside an idle owner-thread boundary");
+            KITE_ERROR("Project script module switch rejected outside an idle owner-thread boundary");
             return false;
         }
 
@@ -123,7 +123,7 @@ namespace Axle {
             for (const auto& entry : std::filesystem::directory_iterator(m_SourceDllPath.parent_path(), ec)) {
                 if (entry.is_regular_file()) {
                     std::string filename = PathToUtf8(entry.path().filename());
-                    if (filename.rfind("AxleScripts_Runtime_", 0) == 0) {
+                    if (filename.rfind("KiteScripts_Runtime_", 0) == 0) {
                         std::filesystem::remove(entry.path(), ec);
                     }
                 }
@@ -131,7 +131,7 @@ namespace Axle {
         }
 
         if (m_SourceDllPath.empty() || !std::filesystem::exists(m_SourceDllPath)) {
-            AXLE_INFO("ScriptHotReloadManager: Switched project to clean uncompiled state (target: '{0}')",
+            KITE_INFO("ScriptHotReloadManager: Switched project to clean uncompiled state (target: '{0}')",
                 m_SourceDllPath.empty() ? "<none>" : PathToUtf8(m_SourceDllPath));
             return true;
         }
@@ -172,13 +172,13 @@ namespace Axle {
         if (m_SourceDllPath.empty() || !std::filesystem::exists(m_SourceDllPath)) {
             result.Success = false;
             result.Message = "Source DLL not found: " + PathToUtf8(m_SourceDllPath);
-            AXLE_ERROR("ScriptHotReloadManager: {0}", result.Message);
+            KITE_ERROR("ScriptHotReloadManager: {0}", result.Message);
             return result;
         }
 
         // Phase 1: Staging - Create candidate shadow copy and validate handshake before touching active module
         auto ms = std::chrono::steady_clock::now().time_since_epoch().count();
-        std::string candidateFilename = "AxleScripts_Runtime_" + std::to_string(ms) + ".dll";
+        std::string candidateFilename = "KiteScripts_Runtime_" + std::to_string(ms) + ".dll";
         std::filesystem::path candidatePath = m_SourceDllPath.parent_path() / candidateFilename;
 
         std::error_code ec;
@@ -186,7 +186,7 @@ namespace Axle {
         if (ec) {
             result.Success = false;
             result.Message = "Failed to create candidate shadow copy: " + ec.message();
-            AXLE_ERROR("ScriptHotReloadManager: {0}", result.Message);
+            KITE_ERROR("ScriptHotReloadManager: {0}", result.Message);
             return result;
         }
 
@@ -207,7 +207,7 @@ namespace Axle {
             std::filesystem::remove(candidatePath, ec);
             result.Success = false;
             result.Message = "LoadLibrary failed for candidate module with error code: " + std::to_string(err);
-            AXLE_ERROR("ScriptHotReloadManager: {0}", result.Message);
+            KITE_ERROR("ScriptHotReloadManager: {0}", result.Message);
             return result;
         }
 
@@ -216,44 +216,44 @@ namespace Axle {
         using InitFn = void(*)(ScriptRegisterCallback);
         using GetABIVersionFn = uint32_t(*)();
 
-        auto fnGetABI = (GetABIVersionFn)GetProcAddress(hCandidate, "Axle_GetScriptABIVersion");
+        auto fnGetABI = (GetABIVersionFn)GetProcAddress(hCandidate, "Kite_GetScriptABIVersion");
         if (!fnGetABI) {
             FreeLibrary(hCandidate);
             std::filesystem::remove(candidatePath, ec);
             result.Success = false;
-            result.Message = "Candidate AxleScripts module missing required export 'Axle_GetScriptABIVersion' (incompatible legacy ABI)!";
-            AXLE_ERROR("ScriptHotReloadManager: {0}", result.Message);
+            result.Message = "Candidate KiteScripts module missing required export 'Kite_GetScriptABIVersion' (incompatible legacy ABI)!";
+            KITE_ERROR("ScriptHotReloadManager: {0}", result.Message);
             return result;
         }
 
         uint32_t candidateABI = fnGetABI();
-        if (candidateABI != AXLE_SCRIPT_ABI_VERSION) {
+        if (candidateABI != KITE_SCRIPT_ABI_VERSION) {
             FreeLibrary(hCandidate);
             std::filesystem::remove(candidatePath, ec);
             result.Success = false;
-            result.Message = "Candidate AxleScripts module ABI mismatch: expected version " +
-                             std::to_string(AXLE_SCRIPT_ABI_VERSION) + ", got " + std::to_string(candidateABI);
-            AXLE_ERROR("ScriptHotReloadManager: {0}", result.Message);
+            result.Message = "Candidate KiteScripts module ABI mismatch: expected version " +
+                             std::to_string(KITE_SCRIPT_ABI_VERSION) + ", got " + std::to_string(candidateABI);
+            KITE_ERROR("ScriptHotReloadManager: {0}", result.Message);
             return result;
         }
         using BuildIdentityFn = uint64_t(*)();
-        auto fnBuildIdentity = reinterpret_cast<BuildIdentityFn>(GetProcAddress(hCandidate, "Axle_GetScriptBuildIdentity"));
-        if (!fnBuildIdentity || fnBuildIdentity() != AXLE_SCRIPT_BUILD_ID) {
+        auto fnBuildIdentity = reinterpret_cast<BuildIdentityFn>(GetProcAddress(hCandidate, "Kite_GetScriptBuildIdentity"));
+        if (!fnBuildIdentity || fnBuildIdentity() != KITE_SCRIPT_BUILD_ID) {
             FreeLibrary(hCandidate);
             std::filesystem::remove(candidatePath, ec);
             result.Message = "Candidate script compiler/configuration identity does not match the host.";
             return result;
         }
 
-        auto fnGetCount = (GetCountFn)GetProcAddress(hCandidate, "Axle_GetScriptCount");
-        auto fnInit = (InitFn)GetProcAddress(hCandidate, "Axle_InitializeScripts");
+        auto fnGetCount = (GetCountFn)GetProcAddress(hCandidate, "Kite_GetScriptCount");
+        auto fnInit = (InitFn)GetProcAddress(hCandidate, "Kite_InitializeScripts");
 
         if (!fnInit || !fnGetCount) {
             FreeLibrary(hCandidate);
             std::filesystem::remove(candidatePath, ec);
             result.Success = false;
-            result.Message = "Candidate AxleScripts module missing required export 'Axle_InitializeScripts'!";
-            AXLE_ERROR("ScriptHotReloadManager: {0}", result.Message);
+            result.Message = "Candidate KiteScripts module missing required export 'Kite_InitializeScripts'!";
+            KITE_ERROR("ScriptHotReloadManager: {0}", result.Message);
             return result;
         }
 
@@ -297,7 +297,7 @@ namespace Axle {
 
         // Phase 3: Unload previous runtime DLL
         if (m_ModuleHandle) {
-            auto fnShutdown = (void(*)())GetProcAddress((HMODULE)m_ModuleHandle, "Axle_ShutdownScripts");
+            auto fnShutdown = (void(*)())GetProcAddress((HMODULE)m_ModuleHandle, "Kite_ShutdownScripts");
             if (fnShutdown) {
                 fnShutdown();
             }
@@ -305,7 +305,7 @@ namespace Axle {
             FreeLibrary((HMODULE)m_ModuleHandle);
             m_OldRuntimeDlls.push_back(m_CurrentRuntimeDllPath);
             m_ModuleHandle = nullptr;
-            AXLE_INFO("ScriptHotReloadManager: Unloaded previous runtime DLL '{0}'", PathToUtf8(m_CurrentRuntimeDllPath.filename()));
+            KITE_INFO("ScriptHotReloadManager: Unloaded previous runtime DLL '{0}'", PathToUtf8(m_CurrentRuntimeDllPath.filename()));
         }
 
         // Phase 4: Commit candidate module and update generation
@@ -333,7 +333,7 @@ namespace Axle {
             for (auto* scene : scenes) scene->StopAfterScriptReloadFailure();
             result.RequiresSimulationStop = true;
             result.Message = "Script binding failed after module commit; simulation stopped, module retained: " + std::string(error.what());
-            AXLE_ERROR("ScriptHotReloadManager: {0}", result.Message);
+            KITE_ERROR("ScriptHotReloadManager: {0}", result.Message);
             return result;
         }
 
@@ -346,7 +346,7 @@ namespace Axle {
         result.DurationSeconds = duration.count();
         result.Message = "Hot reload completed successfully in " + std::to_string(result.DurationSeconds) + "s";
 
-        AXLE_INFO("ScriptHotReloadManager: [OK] Reloaded {0} script(s) from '{1}' in {2:.3f}s (generation {3})",
+        KITE_INFO("ScriptHotReloadManager: [OK] Reloaded {0} script(s) from '{1}' in {2:.3f}s (generation {3})",
             result.ScriptCount, PathToUtf8(m_CurrentRuntimeDllPath.filename()), result.DurationSeconds, m_ModuleGeneration.load());
 
         return result;
@@ -356,7 +356,7 @@ namespace Axle {
 #ifdef _WIN32
         if (!m_ModuleHandle) return 0;
         using GetCountFn = uint32_t(*)();
-        auto fnGetCount = (GetCountFn)GetProcAddress((HMODULE)m_ModuleHandle, "Axle_GetScriptCount");
+        auto fnGetCount = (GetCountFn)GetProcAddress((HMODULE)m_ModuleHandle, "Kite_GetScriptCount");
         return fnGetCount ? fnGetCount() : 0;
 #else
         return 0;
@@ -377,7 +377,7 @@ namespace Axle {
         if (!ctxToSend) return;
 
         using SetInputFn = void(*)(void*);
-        auto fnSetInput = (SetInputFn)GetProcAddress((HMODULE)m_ModuleHandle, "Axle_SetInputContext");
+        auto fnSetInput = (SetInputFn)GetProcAddress((HMODULE)m_ModuleHandle, "Kite_SetInputContext");
         if (fnSetInput) {
             fnSetInput(ctxToSend);
         }
@@ -407,7 +407,7 @@ namespace Axle {
 
     void ScriptHotReloadManager::Shutdown() {
         if (!JobSystem::IsMainThread() || JobSystem::GetActiveTaskDepth() > 0 || m_Reloading) {
-            AXLE_ERROR("Script module shutdown rejected outside an idle owner-thread boundary");
+            KITE_ERROR("Script module shutdown rejected outside an idle owner-thread boundary");
             return;
         }
         if (!m_ModuleHandle) return;
@@ -416,7 +416,7 @@ namespace Axle {
         m_ModuleGeneration.fetch_add(1, std::memory_order_release);
 #ifdef _WIN32
         if (m_ModuleHandle) {
-            auto fnShutdown = (void(*)())GetProcAddress((HMODULE)m_ModuleHandle, "Axle_ShutdownScripts");
+            auto fnShutdown = (void(*)())GetProcAddress((HMODULE)m_ModuleHandle, "Kite_ShutdownScripts");
             if (fnShutdown) {
                 fnShutdown();
             }

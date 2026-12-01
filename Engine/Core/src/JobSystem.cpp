@@ -1,5 +1,5 @@
-#include <Axle/JobSystem.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Log.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -8,7 +8,7 @@
 #include <vector>
 #include <condition_variable>
 
-namespace Axle {
+namespace Kite {
 
     struct JobSystemData {
         enki::TaskScheduler Scheduler;
@@ -193,12 +193,12 @@ namespace Axle {
         if (s_OwnerThreadId == std::thread::id()) {
             s_OwnerThreadId = callerId;
         } else if (callerId != s_OwnerThreadId) {
-            AXLE_CORE_ERROR("JobSystem::Init() rejected: called from non-owner thread!");
+            KITE_CORE_ERROR("JobSystem::Init() rejected: called from non-owner thread!");
             return;
         }
 
         if (s_Data && s_Data->State.load(std::memory_order_acquire) != JobSystemState::Stopped) {
-            AXLE_CORE_WARN("JobSystem::Init() called while already initialized (state: {0})!",
+            KITE_CORE_WARN("JobSystem::Init() called while already initialized (state: {0})!",
                 static_cast<int>(s_Data->State.load()));
             return;
         }
@@ -218,18 +218,18 @@ namespace Axle {
         s_Data = data;
         s_Epoch.fetch_add(1, std::memory_order_relaxed);
 
-        AXLE_CORE_INFO("JobSystem initialized (epoch {0}) with {1} total scheduler threads ({2} dedicated worker threads, hardware concurrency: {3})",
+        KITE_CORE_INFO("JobSystem initialized (epoch {0}) with {1} total scheduler threads ({2} dedicated worker threads, hardware concurrency: {3})",
             s_Epoch.load(), totalThreads, dedicatedWorkers, hwThreads);
     }
 
     void JobSystem::Shutdown() {
         if (!IsMainThread()) {
-            AXLE_CORE_ERROR("JobSystem::Shutdown() rejected: called from non-owner thread!");
+            KITE_CORE_ERROR("JobSystem::Shutdown() rejected: called from non-owner thread!");
             return;
         }
 
         if (GetActiveTaskDepth() > 0) {
-            AXLE_CORE_ERROR("JobSystem::Shutdown() rejected: cannot shut down from within an active task scope!");
+            KITE_CORE_ERROR("JobSystem::Shutdown() rejected: cannot shut down from within an active task scope!");
             return;
         }
 
@@ -243,7 +243,7 @@ namespace Axle {
             return;
         }
 
-        AXLE_CORE_INFO("JobSystem shutting down (epoch {0})...", s_Epoch.load());
+        KITE_CORE_INFO("JobSystem shutting down (epoch {0})...", s_Epoch.load());
 
         // 1. Quiescing: reject new application work under admission lock
         {
@@ -277,7 +277,7 @@ namespace Axle {
             }
         }
 
-        AXLE_CORE_INFO("JobSystem shutdown complete.");
+        KITE_CORE_INFO("JobSystem shutdown complete.");
     }
 
     bool JobSystem::IsInitialized() {
@@ -384,7 +384,7 @@ namespace Axle {
 
         auto data = GetJobSystemData();
         if (!data) {
-            AXLE_CORE_WARN("JobSystem::Dispatch rejected: JobSystem stopped!");
+            KITE_CORE_WARN("JobSystem::Dispatch rejected: JobSystem stopped!");
             return JobHandle();
         }
 
@@ -401,7 +401,7 @@ namespace Axle {
             bool admit = (state == JobSystemState::Running) ||
                          ((state == JobSystemState::Quiescing || state == JobSystemState::Draining) && isChild);
             if (!admit) {
-                AXLE_CORE_WARN("JobSystem::Dispatch rejected: scheduler is not accepting new work!");
+                KITE_CORE_WARN("JobSystem::Dispatch rejected: scheduler is not accepting new work!");
                 return JobHandle();
             }
 
@@ -426,7 +426,7 @@ namespace Axle {
     void JobSystem::Dispatch(enki::ITaskSet* taskSet) {
         if (!taskSet) return;
         if (!TryAdmitTaskSet(taskSet)) {
-            AXLE_CORE_WARN("JobSystem::Dispatch(ITaskSet*) rejected!");
+            KITE_CORE_WARN("JobSystem::Dispatch(ITaskSet*) rejected!");
         }
     }
 
@@ -457,7 +457,7 @@ namespace Axle {
 
         auto data = GetJobSystemData();
         if (!data || data->State.load(std::memory_order_acquire) == JobSystemState::Stopped) {
-            AXLE_CORE_WARN("JobSystem::PostToMainThread rejected: JobSystem stopped!");
+            KITE_CORE_WARN("JobSystem::PostToMainThread rejected: JobSystem stopped!");
             return PostResult::RejectedStopped;
         }
 
@@ -467,7 +467,7 @@ namespace Axle {
         }
 
         if (data->MainThreadQueue.size() >= JobSystemData::MaxMainThreadQueueCapacity) {
-            AXLE_CORE_ERROR("JobSystem::PostToMainThread rejected: queue capacity exhausted!");
+            KITE_CORE_ERROR("JobSystem::PostToMainThread rejected: queue capacity exhausted!");
             return PostResult::RejectedQueueFull;
         }
 
@@ -582,7 +582,7 @@ namespace Axle {
     }
 
     void JobSystem::ReportInvalidContext(const char* operation) {
-        AXLE_CORE_ERROR("JobSystem::{0} called from invalid execution context! ThreadIndex: {1}, IsMainThread: {2}",
+        KITE_CORE_ERROR("JobSystem::{0} called from invalid execution context! ThreadIndex: {1}, IsMainThread: {2}",
             operation,
             GetCurrentThreadIndex(),
             IsMainThread());

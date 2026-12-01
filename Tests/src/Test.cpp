@@ -1,12 +1,12 @@
 #include "TestWorkspace.hpp"
 #include "TestCommon.hpp"
-#include <Axle/RHIMeshRegistry.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
 
 // =============================================================================
 // MAIN ENTRY POINT FOR TEST SUITE
 // =============================================================================
 int main(int argc, char** argv) {
-    Axle::Tests::InitializeWorkspace();
+    Kite::Tests::InitializeWorkspace();
 #ifdef _WIN32
     _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
     _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
@@ -95,7 +95,7 @@ int main(int argc, char** argv) {
         else if (arg == "82" || arg == "step82" || arg == "--step82" || arg == "--object-id" || arg == "--picking" || arg == "--gpu-picking") targetStep = 82;
         else if (arg == "83" || arg == "step83" || arg == "--step83" || arg == "--click-picking" || arg == "--viewport-picking") targetStep = 83;
         else if (arg == "84" || arg == "step84" || arg == "--step84" || arg == "--triple-backend" || arg == "--parity" || arg == "--rhi-parity") targetStep = 84;
-        else if (arg == "85" || arg == "step85" || arg == "--step85" || arg == "--axleui2d" || arg == "--ui-types" || arg == "--decoupled-ui") targetStep = 85;
+        else if (arg == "85" || arg == "step85" || arg == "--step85" || arg == "--kiteui2d" || arg == "--ui-types" || arg == "--decoupled-ui") targetStep = 85;
         else if (arg == "86" || arg == "step86" || arg == "--step86" || arg == "--canvas2d" || arg == "--batch" || arg == "--sdf-shader") targetStep = 86;
         else if (arg == "87" || arg == "step87" || arg == "--step87" || arg == "--msdf" || arg == "--font" || arg == "--text-layout") targetStep = 87;
         else if (arg == "88" || arg == "step88" || arg == "--step88" || arg == "--dom-tree" || arg == "--layout-2pass" || arg == "--uinode") targetStep = 88;
@@ -109,7 +109,7 @@ int main(int argc, char** argv) {
         else if (arg == "96" || arg == "step96" || arg == "--step96" || arg == "--uisync" || arg == "--doc-sync") targetStep = 96;
         else if (arg == "97" || arg == "step97" || arg == "--step97" || arg == "--mvvm" || arg == "--datasource") targetStep = 97;
         else if (arg == "98" || arg == "step98" || arg == "--step98" || arg == "--vulkan-parity" || arg == "--vulkan") targetStep = 98;
-        else if (arg == "99" || arg == "step99" || arg == "--step99" || arg == "--assetdsl" || arg == "--axleasset") targetStep = 99;
+        else if (arg == "99" || arg == "step99" || arg == "--step99" || arg == "--assetdsl" || arg == "--kiteasset") targetStep = 99;
         else if (arg == "100" || arg == "step100" || arg == "--step100" || arg == "--rawmedia" || arg == "--optin-desc") targetStep = 100;
         else if (arg == "101" || arg == "step101" || arg == "--step101" || arg == "--material-studio" || arg == "--phase38") targetStep = 101;
         else if (arg == "102" || arg == "step102" || arg == "--step102" || arg == "--vfx-studio" || arg == "--shuriken" || arg == "--phase39") targetStep = 102;
@@ -122,7 +122,7 @@ int main(int argc, char** argv) {
     }
 
     std::cout << "\n========================================================" << std::endl;
-    std::cout << "        AXLE ENGINE - CORE & SCRIPTING TEST SUITE       " << std::endl;
+    std::cout << "        KITE ENGINE - CORE & SCRIPTING TEST SUITE       " << std::endl;
     if (targetStep == 0) {
         std::cout << "              RUNNING ALL 68 STEPS                      " << std::endl;
     } else {
@@ -187,7 +187,7 @@ int main(int argc, char** argv) {
         if (!RunTest_Step18_Phase18_SafeSceneStateSimulation()) allPassed = false;
     }
     if (targetStep == 0 || targetStep == 19) {
-        if (!RunTest_Step19_Phase18_DecoupledAxleScriptsModule()) allPassed = false;
+        if (!RunTest_Step19_Phase18_DecoupledKiteScriptsModule()) allPassed = false;
     }
     if (targetStep == 0 || targetStep == 20) {
         if (!RunTest_Step20_Phase18_AntiLockShadowCopyAndStatePreservation()) allPassed = false;
@@ -370,7 +370,7 @@ int main(int argc, char** argv) {
         if (!RunTest_Step84_TripleBackendSwitchingAndVisualParity()) allPassed = false;
     }
     if (targetStep == 0 || targetStep == 85) {
-        if (!RunTest_Step85_Phase34_Step1_Part1_DecoupledAxleUI2DLibraryAndUITypes()) allPassed = false;
+        if (!RunTest_Step85_Phase34_Step1_Part1_DecoupledKiteUI2DLibraryAndUITypes()) allPassed = false;
     }
     if (targetStep == 0 || targetStep == 86) {
         if (!RunTest_Step86_Phase34_Step1_Part2_Canvas2DBatchingAndSDFPipeline()) allPassed = false;
@@ -434,14 +434,14 @@ int main(int argc, char** argv) {
         if (!RunTest_Step105_Phase38_2_DynamicReflectionAndAutomotiveShading()) allPassed = false;
     }
 
-    if (Axle::JobSystem::IsInitialized()) {
-        Axle::JobSystem::Shutdown();
+    if (Kite::JobSystem::IsInitialized()) {
+        Kite::JobSystem::Shutdown();
     }
-    Axle::ScriptHotReloadManager::Get().Shutdown();
-    Axle::RHIMeshRegistry::Get().Shutdown();
-    Axle::RHI::RHIMaterial::ReleaseDefaultTextures();
-    if (Axle::RHI::RHIDevice::Get().IsInitialized()) {
-        Axle::RHI::RHIDevice::Get().Shutdown();
+    Kite::ScriptHotReloadManager::Get().Shutdown();
+    Kite::RHIMeshRegistry::Get().Shutdown();
+    Kite::RHI::RHIMaterial::ReleaseDefaultTextures();
+    if (Kite::RHI::RHIDevice::Get().IsInitialized()) {
+        Kite::RHI::RHIDevice::Get().Shutdown();
     }
 
     std::cout << "========================================================" << std::endl;

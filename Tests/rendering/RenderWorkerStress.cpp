@@ -1,5 +1,5 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/RenderWorker.hpp>
+#include <Kite/RenderWorker.hpp>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -21,7 +21,7 @@ void* operator new(std::size_t size) {
 void operator delete(void* p) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
-using namespace Axle;
+using namespace Kite;
 using namespace std::chrono_literals;
 namespace {
     template<class F> bool Until(F&& ready) {

@@ -1,13 +1,13 @@
-#ifndef AXLE_REFLECTION_PROBE_COMMON_HLSLI
-#define AXLE_REFLECTION_PROBE_COMMON_HLSLI
+#ifndef KITE_REFLECTION_PROBE_COMMON_HLSLI
+#define KITE_REFLECTION_PROBE_COMMON_HLSLI
 
 // Shared multi-probe influence, per-probe parallax correction, and
 // energy-conserving reflection blend contract (M15-U5-E).
-// Expects AXLE_REFLECTION_PROBE_CBUFFER_REGISTER and
+// Expects KITE_REFLECTION_PROBE_CBUFFER_REGISTER and
 // u_ReflectionProbeCube0..3 (TextureCube) to be declared before inclusion.
 
-#ifndef AXLE_REFLECTION_PROBE_CBUFFER_REGISTER
-#define AXLE_REFLECTION_PROBE_CBUFFER_REGISTER b6
+#ifndef KITE_REFLECTION_PROBE_CBUFFER_REGISTER
+#define KITE_REFLECTION_PROBE_CBUFFER_REGISTER b6
 #endif
 
 struct ReflectionProbeGPUData {
@@ -20,7 +20,7 @@ struct ReflectionProbeGPUData {
     float4 PrefilterInfo;         // x: maxLod (>= 0), y: ready (0/1), zw: reserved
 };
 
-cbuffer ReflectionProbeBuffer : register(AXLE_REFLECTION_PROBE_CBUFFER_REGISTER, space0) {
+cbuffer ReflectionProbeBuffer : register(KITE_REFLECTION_PROBE_CBUFFER_REGISTER, space0) {
     uint4 u_ReflectionHeader;                 // x: activeProbeCount (0..4), y: hasSkyIBL, z: diffuseOnly, w: ssrActive
     float4 u_ReflectionParams;                // x: ssrStrength, y: envIntensity, z: skyRotationRad, w: reserved
     float4 u_ReflectionSkyAmbient;            // rgb: analytical sky fallback color, w: reserved

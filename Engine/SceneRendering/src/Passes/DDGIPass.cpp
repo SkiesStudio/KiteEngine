@@ -1,18 +1,18 @@
 #include "DDGIPass.hpp"
 #include "SceneFrameState.hpp"
-#include <Axle/GIService.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RenderWorld.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/RHI/RHISkinnedMesh.hpp>
-#include <Axle/RHI/RHIViewTargets.hpp>
-#include <Axle/ViewContext.hpp>
+#include <Kite/GIService.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHISkinnedMesh.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
+#include <Kite/ViewContext.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 
-namespace Axle::Passes {
+namespace Kite::Passes {
     using namespace RHI;
     static_assert(sizeof(DDGICaptureDraw{}.PushConstants) == sizeof(RHIObjectPushConstants),
         "DDGICaptureDraw push constant staging must match 128-byte RHIObjectPushConstants");
@@ -24,7 +24,7 @@ namespace Axle::Passes {
             return false;
         }
         if (!m_Sampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge))) {
-            AXLE_CORE_WARN("DDGIPass: Failed to initialize Linear Clamp Sampler.");
+            KITE_CORE_WARN("DDGIPass: Failed to initialize Linear Clamp Sampler.");
             Shutdown();
             return false;
         }

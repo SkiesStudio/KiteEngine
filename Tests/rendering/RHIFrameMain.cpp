@@ -1,14 +1,14 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/Log.hpp>
-#include <Axle/RHI/RHIFrameContext.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHIStreamer.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/RHI/RHIFrameContext.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHIStreamer.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
 #include <array>
 #include <cstring>
 
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 
 static bool Native(RHIType backend) {
     auto& device = RHIDevice::Get();
@@ -122,10 +122,10 @@ static bool Native(RHIType backend) {
     return device.Shutdown();
 }
 int main(int argc, char** argv) {
-    Axle::RenderTests::ConfigureFailureReporting(); Log::Init(); bool ok = false;
+    Kite::RenderTests::ConfigureFailureReporting(); Log::Init(); bool ok = false;
     try { ok = Native(argc > 1 && std::string(argv[1]) == "vulkan" ? RHIType::Vulkan : RHIType::Direct3D12); }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; }
     RHIDevice::Get().Shutdown();
-    ok = Axle::RenderTests::Check(GetRHIValidationErrorCount() == 0, "native validation including teardown", __FILE__, __LINE__) && ok;
+    ok = Kite::RenderTests::Check(GetRHIValidationErrorCount() == 0, "native validation including teardown", __FILE__, __LINE__) && ok;
     std::cout << "Frame contexts: " << (ok ? "PASS" : "FAIL") << '\n'; return ok ? 0 : 1;
 }

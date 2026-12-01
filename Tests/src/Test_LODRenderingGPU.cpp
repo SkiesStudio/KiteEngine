@@ -1,25 +1,25 @@
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/RHIObjectPicker.hpp>
-#include <Axle/LODSelection.hpp>
-#include <Axle/LocalShadowMap.hpp>
-#include <Axle/MaterialTextureCache.hpp>
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RenderWorld.hpp>
-#include <Axle/SceneRenderSettings.hpp>
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/ScriptHotReloadManager.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/RHI/RHISkinnedMesh.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIViewTargets.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/RHIObjectPicker.hpp>
+#include <Kite/LODSelection.hpp>
+#include <Kite/LocalShadowMap.hpp>
+#include <Kite/MaterialTextureCache.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/SceneRenderSettings.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/ScriptHotReloadManager.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHISkinnedMesh.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -42,8 +42,8 @@
     } while (0)
 
 namespace {
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
 
     constexpr uint32_t kWidth = 128u;
     constexpr uint32_t kHeight = 128u;
@@ -914,8 +914,8 @@ namespace {
 } // namespace
 
 int main(int argc, char** argv) {
-    const Axle::RHI::RHIType backend = ParseBackendArg(argc, argv);
-    const char* name = (backend == Axle::RHI::RHIType::Vulkan) ? "Vulkan" : "D3D12";
+    const Kite::RHI::RHIType backend = ParseBackendArg(argc, argv);
+    const char* name = (backend == Kite::RHI::RHIType::Vulkan) ? "Vulkan" : "D3D12";
     std::cout << "Running Test_LODRenderingGPU on " << name << "...\n";
     if (!RunBatch2Tests(backend)) {
         std::cerr << "Test_LODRenderingGPU FAILED on " << name << ".\n";

@@ -1,7 +1,7 @@
 #include "PluginSession.hpp"
-#include <Axle/PluginArtifact.hpp>
-#include <Axle/UUID.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/PluginArtifact.hpp>
+#include <Kite/UUID.hpp>
+#include <Kite/Log.hpp>
 #include <algorithm>
 #include <functional>
 #include <map>
@@ -10,7 +10,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-namespace Axle {
+namespace Kite {
 namespace {
 bool HasAbandoned(const std::filesystem::path& directory, bool clear) {
     std::error_code error;

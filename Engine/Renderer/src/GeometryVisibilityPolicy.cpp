@@ -1,9 +1,9 @@
-#include <Axle/GeometryVisibilityPolicy.hpp>
+#include <Kite/GeometryVisibilityPolicy.hpp>
 #include <algorithm>
 #include <array>
 #include <sstream>
 
-namespace Axle {
+namespace Kite {
     namespace {
         constexpr std::array<ShaderRegisterSpaceInfo, ShaderRegisterSpaceCount> kRegisterSpaceTable = {{
             { ShaderRegisterSpace::PerDrawAndView,         "space0", "Per-draw / per-view root constants, CBVs & static samplers", "ObjectConstants, SceneConstants, MaterialConstants, CascadeReceiver, BatchInstanceConstants, s0..s3" },
@@ -665,4 +665,4 @@ namespace Axle {
         }
     } // namespace M23GraphContract
 
-} // namespace Axle
+} // namespace Kite

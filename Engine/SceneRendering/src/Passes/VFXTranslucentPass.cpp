@@ -6,25 +6,25 @@
 #include "SceneFrameState.hpp"
 #include "VFXSimulationPass.hpp"
 #include "VFXViewPreparePass.hpp"
-#include <Axle/CustomMaterialProgram.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/MaterialBindingPlan.hpp>
-#include <Axle/MaterialGraphRuntime.hpp>
-#include <Axle/MaterialSurfaceShader.hpp>
-#include <Axle/MaterialTextureCache.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/VFXRenderPlanner.hpp>
-#include <Axle/ViewContext.hpp>
-#include <Axle/ViewRequest.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIVertexLayout.hpp>
+#include <Kite/CustomMaterialProgram.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/MaterialBindingPlan.hpp>
+#include <Kite/MaterialGraphRuntime.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
+#include <Kite/MaterialTextureCache.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/VFXRenderPlanner.hpp>
+#include <Kite/ViewContext.hpp>
+#include <Kite/ViewRequest.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIVertexLayout.hpp>
 #include <algorithm>
 #include <array>
 #include <cstring>
 
-namespace Axle::Passes {
-    using namespace Axle::RHI;
+namespace Kite::Passes {
+    using namespace Kite::RHI;
 
     namespace {
         uint32_t NextPow2(uint32_t v, uint32_t minCap) {
@@ -209,7 +209,7 @@ namespace Axle::Passes {
         if (!LoadSceneShaderSource("Velocity.hlsl", velPath, velSource, "VFXTranslucentPass::Velocity") ||
             !CompileSceneShaderEntry(device, velSource, velPath, "VSMeshParticle", RHIShaderStage::Vertex,
                                      m_VelocityMeshVertexShader, "VFXTranslucentPass Velocity Mesh VS",
-                                     {{"AXLE_PARTICLE_MESH_VERTEX", "1"}}) ||
+                                     {{"KITE_PARTICLE_MESH_VERTEX", "1"}}) ||
             !CompileSceneShaderEntry(device, velSource, velPath, "PSMesh", RHIShaderStage::Fragment,
                                      m_VelocityMeshPixelShader, "VFXTranslucentPass Velocity Mesh PS")) {
             return false;
@@ -245,7 +245,7 @@ namespace Axle::Passes {
             m_ReflectionAudit.HasSpace7EmitterHeaders;
         if (!m_ReflectionAudit.Valid) {
             m_ReflectionAudit.Error = "VFXTranslucentPass: space7 reflection or root signature audit failed";
-            AXLE_CORE_ERROR("{0}", m_ReflectionAudit.Error);
+            KITE_CORE_ERROR("{0}", m_ReflectionAudit.Error);
             return false;
         }
         return true;
@@ -2605,4 +2605,4 @@ namespace Axle::Passes {
         m_Binding.reset();
     }
 
-} // namespace Axle::Passes
+} // namespace Kite::Passes

@@ -1,15 +1,15 @@
 #pragma once
 
 #include "PassShaderUtils.hpp"
-#include <Axle/RenderGraph.hpp>
-#include <Axle/RenderPass.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHITexture.hpp>
+#include <Kite/RenderGraph.hpp>
+#include <Kite/RenderPass.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHITexture.hpp>
 #include <cstdint>
 #include <optional>
 
-namespace Axle::Passes {
+namespace Kite::Passes {
     struct SceneFrameState;
     class ForwardOpaquePass;
     class SceneDrawListBuilder;

@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <cstdlib>
 
-namespace Axle::PluginTests {
+namespace Kite::PluginTests {
 
     inline bool Check(bool condition, const char* description, const char* file, int line) {
         if (!condition) {
@@ -21,11 +21,11 @@ namespace Axle::PluginTests {
         return std::abs(a - b) <= epsilon;
     }
 
-} // namespace Axle::PluginTests
+} // namespace Kite::PluginTests
 
 #define PLUGIN_CHECK(condition, desc) \
     do { \
-        if (!Axle::PluginTests::Check((condition), (desc), __FILE__, __LINE__)) { \
+        if (!Kite::PluginTests::Check((condition), (desc), __FILE__, __LINE__)) { \
             return false; \
         } \
     } while (0)

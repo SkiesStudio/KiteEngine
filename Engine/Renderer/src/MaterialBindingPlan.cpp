@@ -1,10 +1,10 @@
-#include <Axle/MaterialBindingPlan.hpp>
+#include <Kite/MaterialBindingPlan.hpp>
 #include <cstring>
 #include <algorithm>
 #include <cctype>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
     std::optional<RHI::RHISamplerDesc> MaterialSamplerDescription(ShaderSamplerPolicy policy) {
         using namespace RHI;
         switch(policy) {
@@ -630,4 +630,4 @@ namespace Axle {
         return result;
     }
 
-} // namespace Axle
+} // namespace Kite

@@ -1,22 +1,22 @@
 #pragma once
 
 #include "PassShaderUtils.hpp"
-#include <Axle/MaterialTextureCache.hpp>
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/RHICascadedShadows.hpp>
-#include <Axle/RHILocalShadows.hpp>
-#include <Axle/RenderGraph.hpp>
-#include <Axle/RenderPass.hpp>
-#include <Axle/RenderWorld.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/SceneRenderSettings.hpp>
+#include <Kite/MaterialTextureCache.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/RHICascadedShadows.hpp>
+#include <Kite/RHILocalShadows.hpp>
+#include <Kite/RenderGraph.hpp>
+#include <Kite/RenderPass.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/SceneRenderSettings.hpp>
 #include <cstdint>
 #include <optional>
 #include <string>
 
-namespace Axle::Passes {
+namespace Kite::Passes {
     struct ShadowResources {
         RenderGraph::Resource CascadeAtlas{};
         RenderGraph::Resource LocalShadowAtlas{};

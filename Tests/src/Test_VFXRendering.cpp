@@ -1,33 +1,33 @@
 #include "ScopedAssetTestRoot.hpp"
 #include "Test_VFXAcceptance.hpp"
 #include "Test_AssetInspectorLifetimeGPU.hpp"
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/VFXRenderTypes.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/ParticleEffectDefinition.hpp>
-#include <Axle/ParticleEffectSerializer.hpp>
-#include <Axle/VFXAssetCodec.hpp>
-#include <Axle/ParticleSystem.hpp>
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RenderQualityPreset.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/SceneVFXSystem.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/RHIObjectPicker.hpp>
-#include <Axle/RHI/RHIViewTargets.hpp>
-#include <Axle/Entity.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/VFXRenderTypes.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/ParticleEffectDefinition.hpp>
+#include <Kite/ParticleEffectSerializer.hpp>
+#include <Kite/VFXAssetCodec.hpp>
+#include <Kite/ParticleSystem.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RenderQualityPreset.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/SceneVFXSystem.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/RHIObjectPicker.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
+#include <Kite/Entity.hpp>
 #include <glm/gtc/packing.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/VFXCompileQueue.hpp>
-#include <Axle/MaterialCache.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/ImGuiLayer.hpp>
-#include <Axle/VFXEditorPanel.hpp>
-#include <Axle/MaterialGraph.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/VFXCompileQueue.hpp>
+#include <Kite/MaterialCache.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/ImGuiLayer.hpp>
+#include <Kite/VFXEditorPanel.hpp>
+#include <Kite/MaterialGraph.hpp>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <cstring>
@@ -39,7 +39,7 @@
 #include <numeric>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         // Reject allocation after the real native vertex wrapper exists.
@@ -90,7 +90,7 @@ namespace Axle {
 
     bool ParseVFXBackendOption(const char* envVal, RHI::RHIType& outBackend, std::string& outError) {
         if (!envVal || envVal[0] == '\0') {
-            outError = "AXLE_VFX_TEST_BACKEND environment variable not set. Please set to 'D3D12' or 'Vulkan'.";
+            outError = "KITE_VFX_TEST_BACKEND environment variable not set. Please set to 'D3D12' or 'Vulkan'.";
             return false;
         }
 
@@ -105,7 +105,7 @@ namespace Axle {
             return true;
         }
 
-        outError = "Unsupported AXLE_VFX_TEST_BACKEND value '" + std::string(envVal) + "'. Expected 'D3D12' or 'Vulkan'.";
+        outError = "Unsupported KITE_VFX_TEST_BACKEND value '" + std::string(envVal) + "'. Expected 'D3D12' or 'Vulkan'.";
         return false;
     }
 
@@ -172,9 +172,9 @@ namespace Axle {
     }
 
     bool VerifyVFXRendering(const std::filesystem::path& root) {
-        using namespace Axle::RHI;
+        using namespace Kite::RHI;
 
-        const char* backendEnv = std::getenv("AXLE_VFX_TEST_BACKEND");
+        const char* backendEnv = std::getenv("KITE_VFX_TEST_BACKEND");
         RHIType targetBackend = RHIType::Direct3D12;
         std::string error;
         if (!ParseVFXBackendOption(backendEnv, targetBackend, error)) {
@@ -231,7 +231,7 @@ namespace Axle {
                 return false;
         }
         std::filesystem::path captures;
-        const char *captureEnv = std::getenv("AXLE_VFX_CAPTURE_DIR");
+        const char *captureEnv = std::getenv("KITE_VFX_CAPTURE_DIR");
         const auto output = captureEnv ? std::filesystem::path(captureEnv)
                                        : root / "build" / "vfx-captures" /
                                              (targetBackend == RHIType::Vulkan ? "vulkan" : "d3d12");
@@ -239,7 +239,7 @@ namespace Axle {
             std::cerr << error << std::endl;
             return false;
         }
-        Axle::Tests::ScopedAssetTestRoot ownedAssets(captures);
+        Kite::Tests::ScopedAssetTestRoot ownedAssets(captures);
         auto writeTexture = [&](const char *name, std::array<uint8_t, 4> rgba) {
             auto path = captures / name;
             std::ofstream file(path, std::ios::binary);
@@ -526,7 +526,7 @@ namespace Axle {
         Material material("Particle cutout");
         material.SetSurfaceType(SurfaceType::Cutout);
         material.SetAlphaCutoff(0.5f);
-        auto materialPath = (captures / "cutout.axleasset").string();
+        auto materialPath = (captures / "cutout.kiteasset").string();
         if (!material.Save(materialPath))
             return false;
         left.Resources.MaterialPath = materialPath;
@@ -679,7 +679,7 @@ namespace Axle {
         renderDepth = &depth;
         // Each authored reference is loaded, simulated, saved and reopened through production adapters.
         for (const char *name : {"Campfire_v2", "CollisionSparks", "VehicleBackfire"}) {
-            auto source = root / "Tests" / "Fixtures" / "Assets" / "VFX" / (std::string(name) + ".axleasset");
+            auto source = root / "Tests" / "Fixtures" / "Assets" / "VFX" / (std::string(name) + ".kiteasset");
             ParticleEffectDefinition loadedDef;
             if (!VFXAssetCodec::LoadFromFile(source.string(), loadedDef))
                 return false;
@@ -691,7 +691,7 @@ namespace Axle {
             if (!check(sum(before, 0, 128, 0) + sum(before, 0, 128, 1) + sum(before, 0, 128, 2) > 100,
                        "Authored reference renders visible particles"))
                 return false;
-            auto saved = (captures / (std::string(name) + ".axleasset")).string();
+            auto saved = (captures / (std::string(name) + ".kiteasset")).string();
             ParticleEffectDefinition reopenedDef;
             if (!VFXAssetCodec::SaveToFile(saved, loadedDef) || !VFXAssetCodec::LoadFromFile(saved, reopenedDef))
                 return false;
@@ -765,7 +765,7 @@ namespace Axle {
 
             // 1. Parity graph: BaseColor = SampleTexture2D(mg_white, FlipbookUV.uv0).rgb * ParticleColor.rgb,
             //    Opacity = SampleTexture2D.a * ParticleColor.a (exact match to VFXParticleUber Flat path!)
-            const auto parityGraphPath = captures / "mg_vfx_parity.axleasset";
+            const auto parityGraphPath = captures / "mg_vfx_parity.kiteasset";
             {
                 auto doc = MaterialGraph::Create("MG_VFX_Parity");
                 doc.Identity = 81000011ULL;
@@ -904,7 +904,7 @@ namespace Axle {
             mgInst->Emitters[0].Config.ShadingModel = ParticleShadingModel::Unlit;
 
             // 2. Live GPU proof of ParticleAge, ParticleVelocity, ParticleCustomData, SoftParticleFade & CameraDistanceFade
-            const auto channelsGraphPath = captures / "mg_vfx_channels.axleasset";
+            const auto channelsGraphPath = captures / "mg_vfx_channels.kiteasset";
             {
                 auto doc = MaterialGraph::Create("MG_VFX_Channels");
                 doc.Identity = 81000022ULL;
@@ -982,7 +982,7 @@ namespace Axle {
             mgScene->DestroyEntity(mgOcc);
 
             // ParticleRandom varies deterministically with ParticleUID
-            const auto randomGraphPath = captures / "mg_vfx_random.axleasset";
+            const auto randomGraphPath = captures / "mg_vfx_random.kiteasset";
             {
                 auto doc = MaterialGraph::Create("MG_VFX_Random");
                 doc.Identity = 81000033ULL;
@@ -1036,9 +1036,9 @@ namespace Axle {
             camera2.SetViewMatrix(glm::lookAt(glm::vec3(1.0f, 0.2f, 4.0f), glm::vec3(0), glm::vec3(0, 1, 0)), glm::vec3(1.0f, 0.2f, 4.0f));
             renderer.RenderScene(mgScene, camera2, renderTarget, renderDepth, settings);
 
-            const auto badGraphPath = captures / "mg_vfx_broken.axleasset";
+            const auto badGraphPath = captures / "mg_vfx_broken.kiteasset";
             FileSystem::WriteTextFileAtomically(badGraphPath,
-                "# AxleFileIdentity: 1 9123456\nMaterial {\n    schemaVersion: 1\n    type: \"Graph\"\n    invalid syntax\n");
+                "# KiteFileIdentity: 1 9123456\nMaterial {\n    schemaVersion: 1\n    type: \"Graph\"\n    invalid syntax\n");
             mgInst->Emitters[0].Config.BlendMode = ParticleBlendMode::AlphaBlend;
             mgInst->Emitters[0].Config.SortLayer = 0;
             mgInst->Emitters[0].Resources.MaterialPath = badGraphPath.string();
@@ -1340,7 +1340,7 @@ namespace Axle {
                 ParticleEffectDefinition meshDef;
                 meshDef.SchemaVersion = 3;
                 meshDef.Name = "M20MeshParticle";
-                const auto opaqueMeshMatPath = (captures / "m20_mesh_opaque.axleasset").string();
+                const auto opaqueMeshMatPath = (captures / "m20_mesh_opaque.kiteasset").string();
                 {
                     Material mMat("M20MeshOpaque");
                     mMat.SetSurfaceType(SurfaceType::Cutout);
@@ -1418,7 +1418,7 @@ namespace Axle {
                 meshScene->DestroyEntity(floorEnt);
                 camera.SetViewMatrix(glm::lookAt(glm::vec3(0.0f, 0.0f, 4.0f), glm::vec3(0.0f), glm::vec3(0, 1, 0)),
                                      glm::vec3(0.0f, 0.0f, 4.0f));
-                const auto opaqueMeshGraphPath = captures / "mg_vfx_opaque_mesh.axleasset";
+                const auto opaqueMeshGraphPath = captures / "mg_vfx_opaque_mesh.kiteasset";
                 {
                     auto doc = MaterialGraph::Create("MG_VFX_OpaqueMesh");
                     doc.Identity = 81000044ULL;
@@ -2600,4 +2600,4 @@ namespace Axle {
         return check(GetRHIValidationErrorCount() == 0, "M20-C2.2 DeviceEpoch recovery completes with 0 NRI errors");
     }
 
-} // namespace Axle
+} // namespace Kite

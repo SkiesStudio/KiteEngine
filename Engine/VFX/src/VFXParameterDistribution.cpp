@@ -1,9 +1,9 @@
-#include <Axle/VFXParameterDistribution.hpp>
+#include <Kite/VFXParameterDistribution.hpp>
 #include <algorithm>
 #include <bit>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 
     float SrgbToLinearChannel(float c) noexcept {
         c = std::clamp(c, 0.0f, 1.0f);
@@ -484,4 +484,4 @@ namespace Axle {
         return h;
     }
 
-} // namespace Axle
+} // namespace Kite

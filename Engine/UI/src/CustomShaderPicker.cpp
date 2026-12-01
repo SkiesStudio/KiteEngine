@@ -1,11 +1,11 @@
-#include <Axle/CustomShaderPicker.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/HLSLStudioPanel.hpp>
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/ShaderPropertyReflection.hpp>
-#include <Axle/ShaderDragDropDecoder.hpp>
+#include <Kite/CustomShaderPicker.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/HLSLStudioPanel.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/ShaderPropertyReflection.hpp>
+#include <Kite/ShaderDragDropDecoder.hpp>
 #include <imgui.h>
 #include <algorithm>
 #include <cctype>
@@ -13,7 +13,7 @@
 #include <cstdio>
 #include <fstream>
 
-namespace Axle {
+namespace Kite {
     namespace {
         std::string Lower(std::string value) {
             std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) { return (char)std::tolower(c); });

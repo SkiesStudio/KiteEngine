@@ -1,26 +1,26 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/RenderContracts.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/RenderContracts.hpp>
 #include "RenderContractOracles.hpp"
-#include <Axle/RenderGraph.hpp>
-#include <Axle/RHI/RHIViewTargets.hpp>
-#include <Axle/SceneRenderSettings.hpp>
-#include <Axle/ViewContext.hpp>
+#include <Kite/RenderGraph.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
+#include <Kite/SceneRenderSettings.hpp>
+#include <Kite/ViewContext.hpp>
 #include <fstream>
 #include <limits>
 #include <sstream>
 #include <string>
 #include <vector>
 
-using namespace Axle;
-using namespace Axle::HiZContract;
+using namespace Kite;
+using namespace Kite::HiZContract;
 
-#ifndef AXLE_HIZ_SHADER_PATH
-#define AXLE_HIZ_SHADER_PATH "Engine/Resources/Shaders/HiZ.hlsl"
+#ifndef KITE_HIZ_SHADER_PATH
+#define KITE_HIZ_SHADER_PATH "Engine/Resources/Shaders/HiZ.hlsl"
 #endif
 
-#ifndef AXLE_RHI_VIEW_TARGETS_SOURCE_PATH
-#define AXLE_RHI_VIEW_TARGETS_SOURCE_PATH "Engine/RHI/src/RHIViewTargets.cpp"
+#ifndef KITE_RHI_VIEW_TARGETS_SOURCE_PATH
+#define KITE_RHI_VIEW_TARGETS_SOURCE_PATH "Engine/RHI/src/RHIViewTargets.cpp"
 #endif
 
 namespace {
@@ -141,7 +141,7 @@ bool RunM15HiZContractUnitTests() {
 
     // 4. M15-U5-07.1 & U5-07.2: Visualization shader contract, ViewContext policy hash & RenderGraph barrier chain
     {
-        const std::string hizShader = ReadText(AXLE_HIZ_SHADER_PATH);
+        const std::string hizShader = ReadText(KITE_HIZ_SHADER_PATH);
         RENDER_CHECK(!hizShader.empty() &&
             hizShader.find("includeExtraX") != std::string::npos &&
             hizShader.find("includeExtraY") != std::string::npos &&
@@ -149,7 +149,7 @@ bool RunM15HiZContractUnitTests() {
             hizShader.find("VisualizePSMain") != std::string::npos,
             "M15-U5-06.2 / U5-07.1: HiZ.hlsl implements conservative odd-edge reduction and per-level visualization");
 
-        const std::string viewTargetsCpp = ReadText(AXLE_RHI_VIEW_TARGETS_SOURCE_PATH);
+        const std::string viewTargetsCpp = ReadText(KITE_RHI_VIEW_TARGETS_SOURCE_PATH);
         RENDER_CHECK(!viewTargetsCpp.empty() &&
             viewTargetsCpp.find("ComputeUsefulHiZLevelCount") != std::string::npos &&
             viewTargetsCpp.find("ComputeAllocatedHiZLevelCount") != std::string::npos,

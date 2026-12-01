@@ -1,12 +1,12 @@
-#include <Axle/VFXMaterialBinding.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/MaterialCache.hpp>
-#include <Axle/MaterialGraph.hpp>
-#include <Axle/MaterialGraphSession.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/VFXMaterialBinding.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/MaterialCache.hpp>
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialGraphSession.hpp>
+#include <Kite/Path.hpp>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         bool DetectGraphMaterialText(const std::string& text) {
@@ -243,4 +243,4 @@ namespace Axle {
         return settings;
     }
 
-} // namespace Axle
+} // namespace Kite

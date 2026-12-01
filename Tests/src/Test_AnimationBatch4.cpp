@@ -1,35 +1,35 @@
 #include "AnimationTestHarness.hpp"
 
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AnimationDefinition.hpp>
-#include <Axle/AnimationIK.hpp>
-#include <Axle/Animator.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/CharacterController.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/GLSkeletalMeshAdapter.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/PhysicsLayers.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/RenderCapabilities.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/VFXRenderTypes.hpp>
-#include <Axle/RenderWorld.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/SceneAnimationSystem.hpp>
-#include <Axle/SceneCharacterBridge.hpp>
-#include <Axle/SceneVFXSystem.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/SimulationDriver.hpp>
-#include <Axle/ScriptModule.hpp>
-#include <Axle/ScriptableEntity.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationDefinition.hpp>
+#include <Kite/AnimationIK.hpp>
+#include <Kite/Animator.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/CharacterController.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/GLSkeletalMeshAdapter.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/PhysicsLayers.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/RenderCapabilities.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/VFXRenderTypes.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/SceneAnimationSystem.hpp>
+#include <Kite/SceneCharacterBridge.hpp>
+#include <Kite/SceneVFXSystem.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/SimulationDriver.hpp>
+#include <Kite/ScriptModule.hpp>
+#include <Kite/ScriptableEntity.hpp>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -55,22 +55,22 @@ namespace {
     struct JobSystemTestGuard {
         bool DidInit = false;
         JobSystemTestGuard() {
-            if (!Axle::JobSystem::IsInitialized()) {
-                Axle::JobSystem::Init(2);
+            if (!Kite::JobSystem::IsInitialized()) {
+                Kite::JobSystem::Init(2);
                 DidInit = true;
             }
         }
         ~JobSystemTestGuard() {
             if (DidInit) {
-                Axle::JobSystem::Shutdown();
+                Kite::JobSystem::Shutdown();
             }
         }
     };
 
-    std::shared_ptr<const Axle::AnimationClip> BuildBatch4Clip(
-        const Axle::AnimationClipDefinition& def,
-        const Axle::Skeleton* rig) {
-        auto clip = std::make_shared<Axle::AnimationClip>(def.Name, def.Duration, def.FrameRate);
+    std::shared_ptr<const Kite::AnimationClip> BuildBatch4Clip(
+        const Kite::AnimationClipDefinition& def,
+        const Kite::Skeleton* rig) {
+        auto clip = std::make_shared<Kite::AnimationClip>(def.Name, def.Duration, def.FrameRate);
         clip->SetEvents(def.Events);
         clip->SetSyncMarkers(def.SyncMarkers);
         clip->SetRootMotion(def.RootMotion);
@@ -79,10 +79,10 @@ namespace {
         return clip;
     }
 
-    std::shared_ptr<Axle::Skeleton> BuildBatch4BipedRig() {
-        auto skel = std::make_shared<Axle::Skeleton>("Batch4Rig");
+    std::shared_ptr<Kite::Skeleton> BuildBatch4BipedRig() {
+        auto skel = std::make_shared<Kite::Skeleton>("Batch4Rig");
         auto addBone = [&](const char* name, int parent, const glm::vec3& pos) {
-            Axle::Bone b;
+            Kite::Bone b;
             b.Name = name;
             b.ParentID = parent;
             b.HasExplicitBindTRS = true;
@@ -105,17 +105,17 @@ namespace {
         return skel;
     }
 
-    class EventReadingScript final : public Axle::ScriptableEntity {
+    class EventReadingScript final : public Kite::ScriptableEntity {
     public:
         int ObservedEventCount = 0;
         std::string LastEventName;
         uint64_t LastTickSeen = 0;
 
-        void OnFixedUpdate(Axle::Timestep /*ts*/) override {
+        void OnFixedUpdate(Kite::Timestep /*ts*/) override {
             // ABI v4 check happens inside actual Scene pipeline via AnimationEventBufferComponent
         }
 
-        void OnLateUpdate(Axle::Timestep /*ts*/) override {
+        void OnLateUpdate(Kite::Timestep /*ts*/) override {
             if (HasAnimationEvents()) {
                 const auto* buf = GetAnimationEvents();
                 if (buf && !buf->Events.empty()) {
@@ -128,7 +128,7 @@ namespace {
     };
 
     bool TestPhysicsQueryFiltersAndSelfIgnore() {
-        using namespace Axle;
+        using namespace Kite;
         PhysicsScene ps;
 
         // Static floor with top Y = 0 (layer 0)
@@ -203,7 +203,7 @@ namespace {
     }
 
     bool TestSceneFootIKWithJoltStepAndMissingPhysicsFallback() {
-        using namespace Axle;
+        using namespace Kite;
         auto rig = BuildBatch4BipedRig();
 
         AnimationClipDefinition idleDef;
@@ -291,8 +291,8 @@ namespace {
     }
 
     bool TestBoneSocketPersistenceRemappingCyclesAndEmitterSync() {
-        using namespace Axle;
-        Batch4TempDir tmp("axle_b4_sock");
+        using namespace Kite;
+        Batch4TempDir tmp("kite_b4_sock");
         auto rig = BuildBatch4BipedRig();
 
         AnimationClipDefinition handMoveDef;
@@ -391,12 +391,12 @@ namespace {
                         "SceneSerializer preserved BoneSocketComponent target, bone, and attachment offset");
 
         // Verify PrefabSerializer round-trip + UUID remap
-        const std::filesystem::path asmPath = tmp.Path / "SocketHero.axleasset";
+        const std::filesystem::path asmPath = tmp.Path / "SocketHero.kiteasset";
         ANIMATION_CHECK(PrefabSerializer::Serialize(asmPath, hero), "PrefabSerializer serialized Hero + Socket Sword");
         auto asmData = PrefabSerializer::LoadPrefabDocument(asmPath);
         ANIMATION_CHECK(asmData.IsValid && !asmData.RootNode.Children.empty() && asmData.RootNode.Children[0].HasComponent("BoneSocketComponent"),
                         "LoadPrefabDocument parsed BoneSocketComponent on child");
-        const std::filesystem::path asmResaved = tmp.Path / "SocketHeroResaved.axleasset";
+        const std::filesystem::path asmResaved = tmp.Path / "SocketHeroResaved.kiteasset";
         ANIMATION_CHECK(PrefabSerializer::SavePrefabDocument(asmResaved, asmData), "SavePrefabDocument wrote BoneSocketComponent");
 
         auto scene3 = std::make_shared<Scene>();
@@ -441,7 +441,7 @@ namespace {
     }
 
     bool TestCharacterVFXMigratedToAnimationPhaseWithTrueFixedDt() {
-        using namespace Axle;
+        using namespace Kite;
         auto scene = std::make_shared<Scene>();
         auto actor = scene->CreateEntity("VFXRunner");
 
@@ -485,7 +485,7 @@ namespace {
     }
 
     bool TestRootMotionPipelineArbitrationWallCollisionAndPurge() {
-        using namespace Axle;
+        using namespace Kite;
         auto rig = BuildBatch4BipedRig();
 
         AnimationClipDefinition walkRM;
@@ -608,9 +608,9 @@ namespace {
     }
 
     bool TestAnimationEventBufferSceneBusPreviewAndScriptABI() {
-        using namespace Axle;
-        static_assert(AXLE_SCRIPT_ABI_VERSION == 5, "M17 Batch 4 must preserve AXLE_SCRIPT_ABI_VERSION == 5");
-        ANIMATION_CHECK(AXLE_SCRIPT_ABI_VERSION == 5, "AXLE_SCRIPT_ABI_VERSION remains 5");
+        using namespace Kite;
+        static_assert(KITE_SCRIPT_ABI_VERSION == 5, "M17 Batch 4 must preserve KITE_SCRIPT_ABI_VERSION == 5");
+        ANIMATION_CHECK(KITE_SCRIPT_ABI_VERSION == 5, "KITE_SCRIPT_ABI_VERSION remains 5");
 
         auto rig = BuildBatch4BipedRig();
         AnimationClipDefinition evClip;
@@ -680,16 +680,16 @@ namespace {
 
 } // namespace
 
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/PrefabSerializer.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/PrefabSerializer.hpp>
 #include <cstring>
 #include <filesystem>
 
 namespace {
 
-    std::shared_ptr<const Axle::SkeletalMesh> BuildMinimalBatch4SkinnedMesh(
-        const std::shared_ptr<const Axle::Skeleton>& rig) {
-        using namespace Axle;
+    std::shared_ptr<const Kite::SkeletalMesh> BuildMinimalBatch4SkinnedMesh(
+        const std::shared_ptr<const Kite::Skeleton>& rig) {
+        using namespace Kite;
         const int footLIdx = rig ? rig->FindBoneIndex("FootL") : -1;
         SkeletalMeshData data;
         data.Name = "Batch4MinimalHero";
@@ -707,7 +707,7 @@ namespace {
         data.Vertices = { v0, v1, v2 };
         data.Indices = { 0, 1, 2 };
         data.Submeshes = { { 0, 3, 0 } };
-        data.MaterialSlots = { { "slot_body", "Body", "assets/mat_body.axlemat" } };
+        data.MaterialSlots = { { "slot_body", "Body", "assets/mat_body.kitemat" } };
         data.ComputeTangents();
         data.ComputeJointInfluenceBounds();
         std::string diag;
@@ -715,7 +715,7 @@ namespace {
     }
 
     bool TestParallelAnimationEvaluationAndDeterministicEventOrder() {
-        using namespace Axle;
+        using namespace Kite;
         auto rig = BuildBatch4BipedRig();
 
         AnimationClipDefinition clipDef;
@@ -824,7 +824,7 @@ namespace {
     }
 
     bool TestPrePhysicsTargetPoseOptInGateAndNoDoubleStep() {
-        using namespace Axle;
+        using namespace Kite;
         auto rig = BuildBatch4BipedRig();
 
         AnimationClipDefinition clipDef;
@@ -889,7 +889,7 @@ namespace {
     }
 
     bool TestSimulationClockPresentationLerpAndZeroClockMutation() {
-        using namespace Axle;
+        using namespace Kite;
         auto rig = BuildBatch4BipedRig();
         auto skelMesh = BuildMinimalBatch4SkinnedMesh(rig);
         ANIMATION_CHECK(skelMesh != nullptr, "Built minimal skinned mesh for presentation test");
@@ -1007,7 +1007,7 @@ namespace {
     }
 
     bool TestPresentationTeleportDiscontinuitySnap() {
-        using namespace Axle;
+        using namespace Kite;
         auto rig = BuildBatch4BipedRig();
         auto skelMesh = BuildMinimalBatch4SkinnedMesh(rig);
 
@@ -1061,7 +1061,7 @@ namespace {
     }
 
     bool TestAnimatorComponentHelpersAndRequiresPrePhysicsPoseSerialization() {
-        using namespace Axle;
+        using namespace Kite;
         auto rig = BuildBatch4BipedRig();
 
         AnimationClipDefinition idleDef;
@@ -1165,7 +1165,7 @@ namespace {
                         dFalse.GetComponent<AnimatorComponent>().RequiresPrePhysicsPose == false,
                         "RequiresPrePhysicsPose round-trips accurately through SceneSerializer");
 
-        const auto tempAssembly = std::filesystem::temp_directory_path() / "axle_m19_a14_prefab_test.axleasset";
+        const auto tempAssembly = std::filesystem::temp_directory_path() / "kite_m19_a14_prefab_test.kiteasset";
         std::error_code ec;
         std::filesystem::remove(tempAssembly, ec);
         ANIMATION_CHECK(PrefabSerializer::Serialize(tempAssembly, eTrue),
@@ -1180,7 +1180,7 @@ namespace {
     }
 
     bool TestM19A21SkinnedExtractionPalettesOverridesAndDeformedBounds() {
-        using namespace Axle;
+        using namespace Kite;
         auto rig = BuildBatch4BipedRig();
         const int footLIdx = rig->FindBoneIndex("FootL");
         const int handRIdx = rig->FindBoneIndex("HandR");
@@ -1216,8 +1216,8 @@ namespace {
             { 3, 3, 1 }
         };
         meshData.MaterialSlots = {
-            { "slot_body", "Body", "assets/mat_body_default.axlemat" },
-            { "slot_head", "Head", "assets/mat_head_default.axlemat" }
+            { "slot_body", "Body", "assets/mat_body_default.kitemat" },
+            { "slot_head", "Head", "assets/mat_head_default.kitemat" }
         };
         meshData.ComputeTangents();
         meshData.ComputeJointInfluenceBounds();
@@ -1256,8 +1256,8 @@ namespace {
         auto scene = std::make_shared<Scene>();
         auto hero = scene->CreateEntity("A21Hero");
         hero.GetComponent<TransformComponent>().Translation = glm::vec3(1.0f, 0.0f, 0.0f);
-        auto& smc = hero.AddComponent<SkeletalMeshComponent>(skelMesh, "assets/hero.axleskmesh");
-        smc.MaterialOverrides["slot_head"] = "assets/mat_head_override.axlemat";
+        auto& smc = hero.AddComponent<SkeletalMeshComponent>(skelMesh, "assets/hero.kiteskmesh");
+        smc.MaterialOverrides["slot_head"] = "assets/mat_head_override.kitemat";
         auto& ac = hero.AddComponent<AnimatorComponent>(animator);
 
         scene->OnRuntimeStart(nullptr);
@@ -1273,14 +1273,14 @@ namespace {
         const auto& skin = world.Skins[0];
         ANIMATION_CHECK(skin.EntityID == static_cast<uint32_t>(hero) &&
                         skin.StableUUID == hero.GetUUID() &&
-                        skin.MeshURI == "assets/hero.axleskmesh" &&
+                        skin.MeshURI == "assets/hero.kiteskmesh" &&
                         skin.SourceSkinnedMesh.get() == skelMesh.get(),
                         "RenderSkinInstance identity and opaque SourceSkinnedMesh populated");
         ANIMATION_CHECK(skin.RoutePolicy == SkinningRoutePolicy::ComputePreDeformedVB,
                         "SkinningRouteOverride propagates to RenderSkinInstance::RoutePolicy");
         ANIMATION_CHECK(skin.SubmeshMaterials.size() == 2 &&
-                        skin.SubmeshMaterials[0].MaterialPath == "assets/mat_body_default.axlemat" &&
-                        skin.SubmeshMaterials[1].MaterialPath == "assets/mat_head_override.axlemat",
+                        skin.SubmeshMaterials[0].MaterialPath == "assets/mat_body_default.kitemat" &&
+                        skin.SubmeshMaterials[1].MaterialPath == "assets/mat_head_override.kitemat",
                         "SubmeshMaterials resolves DefaultMaterialRef and SlotId MaterialOverrides accurately");
         ANIMATION_CHECK(skin.HasMotionHistory &&
                         skin.CurrPalette.size() == rig->GetBoneCount() &&
@@ -1320,7 +1320,7 @@ namespace {
     }
 
     bool TestM19A33CaptureFilteringRTAndOpenGLCompatibility() {
-        using namespace Axle;
+        using namespace Kite;
         // 1) FilterCaptureWorld for reflection probes & planar reflectors on Skins
         RenderWorld srcWorld;
         srcWorld.ViewSceneRevision = 777ull;
@@ -1458,19 +1458,19 @@ namespace {
         return true;
     }
 
-    class SocketSlashVFXScript final : public Axle::ScriptableEntity {
+    class SocketSlashVFXScript final : public Kite::ScriptableEntity {
     public:
-        Axle::ScriptVFXHandle SpawnedHandle{};
+        Kite::ScriptVFXHandle SpawnedHandle{};
         int MarkerFireCount = 0;
         bool FloatSetOk = false;
 
         void OnCreate() override {
-            SubscribeEvent("SlashImpact", [this](const Axle::SceneEvent& ev) {
+            SubscribeEvent("SlashImpact", [this](const Kite::SceneEvent& ev) {
                 if (ev.SenderUUID != GetEntity().GetUUID()) return;
                 ++MarkerFireCount;
                 const auto children = GetChildren();
                 if (children.empty()) return;
-                const Axle::Entity socketTarget = children[0];
+                const Kite::Entity socketTarget = children[0];
                 SpawnedHandle = SpawnVFXAtSocket(socketTarget, "", true);
                 if (IsVFXHandleValid(SpawnedHandle)) {
                     const glm::vec3 socketPos = glm::vec3(socketTarget.GetWorldTransform()[3]);
@@ -1484,7 +1484,7 @@ namespace {
     };
 
     bool TestM19MarkerSocketSpawnLerpAndScriptVFXAPI() {
-        using namespace Axle;
+        using namespace Kite;
         auto rig = BuildBatch4BipedRig();
 
         AnimationClipDefinition clipDef;
@@ -1571,7 +1571,7 @@ namespace {
                         "A fixed-dt change cuts socket presentation interpolation");
 
         // Entity/slot teardown and runtime stop invalidate ScriptVFXHandle safely with zero UAF or leaked listeners
-        const Axle::ScriptVFXHandle staleHandle = script->SpawnedHandle;
+        const Kite::ScriptVFXHandle staleHandle = script->SpawnedHandle;
         scene->GetVFXSystem().TeardownEntity(*scene, scene->GetVFXSystem().GetInstance(vfxHandle)->OwnerEntity);
         ANIMATION_CHECK(!script->IsVFXHandleValid(staleHandle),
                         "Entity VFX teardown invalidates ScriptVFXHandle cleanly while script stays alive");
@@ -1586,7 +1586,7 @@ namespace {
     }
 
     bool TestM22D12AnimationUROAndSharedCache() {
-        using namespace Axle;
+        using namespace Kite;
         auto rig = BuildBatch4BipedRig();
 
         AnimationClipDefinition clipDef;
@@ -1837,7 +1837,7 @@ namespace {
     }
 
     bool TestM22D13AncestorClosedBoneLODAndFullPaletteFallback() {
-        using namespace Axle;
+        using namespace Kite;
         auto rig = BuildBatch4BipedRig();
         // Rig indices: 0 Root, 1 Pelvis, 2 ThighL, 3 CalfL, 4 FootL, 5 ThighR, 6 CalfR, 7 FootR, 8 HandR
         const int rootIdx = rig->FindBoneIndex("Root");
@@ -2065,7 +2065,7 @@ namespace {
     }
 
     bool TestM22E22CameraPresentationLODAndAnimatorCodecRoundTrip() {
-        using namespace Axle;
+        using namespace Kite;
         auto rig = std::make_shared<Skeleton>("CamLODRig64");
         for (int b = 0; b < 64; ++b) {
             Bone bone;

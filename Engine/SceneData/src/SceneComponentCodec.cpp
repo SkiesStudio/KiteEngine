@@ -1,7 +1,7 @@
-#include <Axle/SceneComponentCodec.hpp>
-#include <Axle/ComponentCodec.hpp>
-#include <Axle/DataComponents.hpp>
-#include <Axle/SceneData.hpp>
+#include <Kite/SceneComponentCodec.hpp>
+#include <Kite/ComponentCodec.hpp>
+#include <Kite/DataComponents.hpp>
+#include <Kite/SceneData.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -10,7 +10,7 @@
 #include <sstream>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 
@@ -801,4 +801,4 @@ namespace Axle {
         return true;
     }
 
-} // namespace Axle
+} // namespace Kite

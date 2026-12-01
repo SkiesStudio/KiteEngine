@@ -1,4 +1,4 @@
-#include <Axle/SkeletalMeshLOD.hpp>
+#include <Kite/SkeletalMeshLOD.hpp>
 
 #include <meshoptimizer.h>
 
@@ -11,7 +11,7 @@
 #include <type_traits>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 
@@ -1138,7 +1138,7 @@ namespace Axle {
             return bits;
         };
         SHA256Hasher hasher;
-        hasher.Update("AXLE_SKELETAL_LOD_PROFILE_V1");
+        hasher.Update("KITE_SKELETAL_LOD_PROFILE_V1");
         hasher.UpdateU32(kSkeletalMeshLODSchemaVersion);
         hasher.UpdateU32(GetMeshOptimizerVersion());
         hasher.UpdateU32(profile.LevelCount);
@@ -1368,8 +1368,8 @@ namespace Axle {
         outSection = {};
         std::memcpy(outSection.FourCC, "LODS", 4);
         outSection.SchemaVersion = kSkeletalMeshLODSchemaVersion;
-        outSection.Flags = AXDC_SECTION_OPTIONAL_FALLBACK;
+        outSection.Flags = KTDC_SECTION_OPTIONAL_FALLBACK;
         return SerializeLODSection(chain, outSection.Data, outError);
     }
 
-} // namespace Axle
+} // namespace Kite

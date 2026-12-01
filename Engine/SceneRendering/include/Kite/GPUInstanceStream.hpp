@@ -1,0 +1,116 @@
+#pragma once
+
+#include <Kite/GPUInstanceData.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/UnifiedGeometryArena.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace Kite {
+
+    class ViewContext;
+
+    struct GPUInstanceStreamDesc {
+        uint32_t InitialInstanceCapacity = 256u;
+        uint32_t MinSlots                = 3u;
+        uint32_t MaxSlots                = 8u;
+        bool     AllowWaitOnExhaustion   = false;
+        std::string DebugName            = "GPUInstanceStream";
+    };
+
+    struct GPUInstanceStreamSlice {
+        uint32_t SlotIndex       = UINT32_MAX;
+        uint64_t SliceGeneration = 0ull;
+        uint32_t InstanceCount   = 0u;
+        const RHI::RHIBuffer* Buffer = nullptr;
+        RHI::RHIResourceLease BufferLease;
+        std::vector<uint32_t> WorldMeshToInstanceIndex;
+        std::vector<ArenaGeometryHandle> WorldMeshArenaHandles;
+        bool     Valid           = false;
+        std::string Diagnostic;
+    };
+
+    struct GPUInstanceStreamStats {
+        uint32_t SlotCount               = 0u;
+        uint32_t InFlightSliceCount      = 0u;
+        uint32_t RecordingSliceCount     = 0u;
+        uint64_t ReclaimedSliceCount     = 0ull;
+        uint64_t AbandonedSliceCount     = 0ull;
+        uint64_t ExhaustionCount         = 0ull;
+        uint32_t DeviceResetCount        = 0u;
+        uint64_t TotalRetainedGenerations = 0ull;
+        std::string LastDiagnostic;
+    };
+
+    /**
+     * @brief Completion-owned frame ring packing immutable RenderWorld instance descriptors into `space8`.
+     * Retains referenced RHIMeshView, RHIMaterial, and UnifiedGeometryArena generations until GPU completion.
+     */
+    class GPUInstanceStream {
+    public:
+        GPUInstanceStream() = default;
+        ~GPUInstanceStream();
+
+        GPUInstanceStream(const GPUInstanceStream&) = delete;
+        GPUInstanceStream& operator=(const GPUInstanceStream&) = delete;
+
+        bool Init(const GPUInstanceStreamDesc& desc = {});
+        void Shutdown();
+
+        bool IsValid() const { return m_Initialized && !m_Slots.empty(); }
+        uint64_t GetDeviceEpoch() const { return m_DeviceEpoch; }
+
+        void ReclaimCompletedSlices();
+
+        GPUInstanceStreamSlice BeginUploadSlice(const RenderWorld& world,
+                                                UnifiedGeometryArena* arena = nullptr,
+                                                const ViewContext* viewCtx = nullptr,
+                                                RHI::RHICommandBuffer* uploadCmd = nullptr);
+
+        bool PatchReservedTags(const GPUInstanceStreamSlice& slice,
+                               std::span<const uint32_t> reservedTagsByInstance);
+
+        void CommitSlice(const GPUInstanceStreamSlice& slice, RHI::RHICompletionToken token);
+        void AbandonSlice(const GPUInstanceStreamSlice& slice, std::string_view reason = "");
+
+        GPUInstanceStreamStats GetStats() const;
+
+    private:
+        struct Slot {
+            RHI::RHIBuffer Buffer;
+            RHI::RHICompletionToken InFlightToken{};
+            uint64_t SliceGeneration = 0ull;
+            uint32_t InstanceCapacity = 0u;
+            uint32_t InstanceCount = 0u;
+            bool Recording = false;
+            std::vector<std::shared_ptr<const RHI::RHIMeshView>> RetainedMeshViews;
+            std::vector<std::shared_ptr<const RHI::RHIMaterial>> RetainedMaterials;
+            std::vector<RHI::RHIResourceLease> RetainedArenaLeases;
+        };
+
+        bool EnsureDeviceEpoch();
+        bool InitSlotBuffer(Slot& slot, uint32_t instanceCapacity, size_t slotIdx);
+        void ReleaseSlotRetentions(Slot& slot);
+
+        GPUInstanceStreamDesc m_Desc{};
+        std::vector<Slot> m_Slots;
+        uint64_t m_DeviceEpoch = 0ull;
+        uint64_t m_NextSliceGeneration = 1ull;
+        uint64_t m_ReclaimedSliceCount = 0ull;
+        uint64_t m_AbandonedSliceCount = 0ull;
+        uint64_t m_ExhaustionCount = 0ull;
+        uint32_t m_DeviceResetCount = 0u;
+        bool m_Initialized = false;
+        std::string m_LastDiagnostic;
+    };
+
+} // namespace Kite

@@ -1,11 +1,11 @@
-#include <Axle/RHI/RHIStreamer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
+#include <Kite/RHI/RHIStreamer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
 #include <cstring>
 #include <algorithm>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
 
     RHIStreamer::~RHIStreamer() {
         Shutdown();
@@ -57,7 +57,7 @@ namespace Axle::RHI {
     bool RHIStreamer::Build(RHIDevice& device, const RHIStreamerDesc& desc) {
 
         if (!device.CanCreateResources() || desc.ConstantBufferSize > UINT32_MAX) {
-            AXLE_CORE_ERROR("RHIStreamer::Init failed: RHIDevice is not initialized!");
+            KITE_CORE_ERROR("RHIStreamer::Init failed: RHIDevice is not initialized!");
             return false;
         }
 
@@ -65,7 +65,7 @@ namespace Axle::RHI {
         const auto& streamerInterface = device.GetNRIStreamer();
 
         if (!nativeDevice || !streamerInterface.CreateStreamer) {
-            AXLE_CORE_ERROR("RHIStreamer::Init failed: nri::StreamerInterface not available on active backend!");
+            KITE_CORE_ERROR("RHIStreamer::Init failed: nri::StreamerInterface not available on active backend!");
             return false;
         }
 
@@ -81,7 +81,7 @@ namespace Axle::RHI {
 
         nri::Result res = streamerInterface.CreateStreamer(*nativeDevice, streamerDesc, m_Streamer);
         if (res != nri::Result::SUCCESS || !m_Streamer) {
-            AXLE_CORE_ERROR("RHIStreamer::Init: CreateStreamer failed with code {0}!", static_cast<uint32_t>(res));
+            KITE_CORE_ERROR("RHIStreamer::Init: CreateStreamer failed with code {0}!", static_cast<uint32_t>(res));
             m_Streamer = nullptr;
             return false;
         }
@@ -93,7 +93,7 @@ namespace Axle::RHI {
             [destroy, streamer] { destroy(streamer); });
         if (!m_Lease.IsLive()) return false;
 
-        AXLE_CORE_INFO("RHIStreamer successfully initialized (ConstantRing: {0} MB, FramesInFlight: {1}).",
+        KITE_CORE_INFO("RHIStreamer successfully initialized (ConstantRing: {0} MB, FramesInFlight: {1}).",
             desc.ConstantBufferSize / (1024 * 1024), desc.QueuedFrameNum);
         return true;
     }

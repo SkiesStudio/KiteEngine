@@ -61,7 +61,7 @@ struct VSOutput {
 VSOutput BuildVisOutput(float3 localPos, uint drawRecordIndex) {
     VisDrawRecord rec = g_VisDrawRecords[drawRecordIndex];
     GPUInstanceData inst = g_Instances[rec.InstanceIndex];
-    float4 worldPos = AxleInstanceTransformPoint(inst, localPos);
+    float4 worldPos = KiteInstanceTransformPoint(inst, localPos);
     VSOutput o;
     o.PositionCS = mul(u_ViewProjection, worldPos);
     o.DrawRecordIndex = drawRecordIndex;

@@ -1,12 +1,12 @@
 #pragma once
-#include <Axle/MaterialGraphRuntime.hpp>
-#include <Axle/MaterialSurfaceShader.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
+#include <Kite/MaterialGraphRuntime.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
 #include <algorithm>
 #include <cstring>
 
-namespace Axle::Tests {
+namespace Kite::Tests {
 using namespace RHI;
 // Returned-bytecode fixture shared across MaterialGraph GPU tests, populating
 // authored descriptors via MaterialGraphRuntime and binding neutral engine inputs.

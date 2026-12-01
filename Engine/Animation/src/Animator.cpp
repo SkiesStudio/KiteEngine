@@ -1,6 +1,6 @@
-#include <Axle/Animator.hpp>
+#include <Kite/Animator.hpp>
 
-namespace Axle {
+namespace Kite {
 
     Animator::Animator(std::shared_ptr<const Skeleton> skeleton)
         : m_Skeleton(std::move(skeleton)) {

@@ -1,4 +1,4 @@
-#include <Axle/MaterialGraphHLSL.hpp>
+#include <Kite/MaterialGraphHLSL.hpp>
 #include "MaterialGraphInternal.hpp"
 #include <iomanip>
 #include <limits>
@@ -7,7 +7,7 @@
 #include <sstream>
 #include <stdexcept>
 
-namespace Axle {
+namespace Kite {
 namespace {
     [[noreturn]] void Fail(std::string code, std::string message, uint64_t node = 0, std::string field = {}) {
         throw MaterialGraphDiagnostic{std::move(code), std::move(message), {}, node, std::move(field)};
@@ -96,7 +96,7 @@ namespace {
             }
         }
         if (emitBindlessSpace9) {
-            declarations << "#ifndef AXLE_MATERIAL_GRAPH_BINDLESS_SPACE9\n#define AXLE_MATERIAL_GRAPH_BINDLESS_SPACE9 1\n#endif\n";
+            declarations << "#ifndef KITE_MATERIAL_GRAPH_BINDLESS_SPACE9\n#define KITE_MATERIAL_GRAPH_BINDLESS_SPACE9 1\n#endif\n";
             if (hasAnyTextureNode) {
                 declarations << "cbuffer MaterialBindlessIndices : register(b3, space0) {\n"
                              << "    uint4 mg_BindlessTex0;\n"
@@ -109,7 +109,7 @@ namespace {
             }
         }
         std::ostringstream function;
-        function << "#ifndef AXLE_MATERIAL_GRAPH_SURFACE\n#define AXLE_MATERIAL_GRAPH_SURFACE 1\n#endif\nMaterialSurface AxleEvaluateMaterial(float2 graphUV) {\n";
+        function << "#ifndef KITE_MATERIAL_GRAPH_SURFACE\n#define KITE_MATERIAL_GRAPH_SURFACE 1\n#endif\nMaterialSurface KiteEvaluateMaterial(float2 graphUV) {\n";
         std::map<std::pair<uint64_t, std::string>, std::string> outputs;
         std::ostringstream revisionKey;
         bool surfaceEmitted = false;
@@ -294,7 +294,7 @@ namespace {
         if (!surfaceEmitted) Fail("MG_HLSL_SURFACE", "No surface was lowered");
         function << "    return surface;\n}\n";
         if (source.UsesRefraction) {
-            function << "#ifndef AXLE_GRAPH_ALLOW_REFRACTION\n#define AXLE_GRAPH_ALLOW_REFRACTION 1\n#endif\n";
+            function << "#ifndef KITE_GRAPH_ALLOW_REFRACTION\n#define KITE_GRAPH_ALLOW_REFRACTION 1\n#endif\n";
         }
         function << "#line 1 \"mg_surface_template\"\n";
         source.Declarations = declarations.str(); source.SurfaceFunction = function.str();

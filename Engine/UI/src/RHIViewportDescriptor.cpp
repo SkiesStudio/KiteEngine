@@ -1,12 +1,12 @@
-#include <Axle/RHIViewportDescriptor.hpp>
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
+#include <Kite/RHIViewportDescriptor.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
 #include <algorithm>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         void ApplyViewTargetDesc(RHIViewportDesc& desc, const RHI::RHIViewTargetDesc& targets) {
@@ -100,7 +100,7 @@ namespace Axle {
     bool RHIViewportDescriptor::BindExternalTexture(ImGuiLayer* imguiLayer, RHI::RHITexture* texture) {
         RHIViewportDescriptor candidate;
         if (!imguiLayer || !texture || !texture->IsValid()) {
-            AXLE_CORE_ERROR("RHIViewportDescriptor::BindExternalTexture failed: Invalid arguments!");
+            KITE_CORE_ERROR("RHIViewportDescriptor::BindExternalTexture failed: Invalid arguments!");
             return false;
         }
 

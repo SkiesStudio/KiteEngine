@@ -1,13 +1,13 @@
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHIStreamer.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHIStreamer.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
 #if defined(_WIN32)
 #include <d3d12.h>
 #endif
 
-namespace Axle::RHI {
+namespace Kite::RHI {
 
     RHICommandBuffer::~RHICommandBuffer() {
         Shutdown();
@@ -125,7 +125,7 @@ namespace Axle::RHI {
         m_NeedsRecreation = true;
         if (!m_IsRecording) {
             rhiDevice.GetResources().EndRecording(m_CommandBuffer, false);
-            AXLE_CORE_ERROR("RHICommandBuffer::Begin failed with code {0}!", static_cast<uint32_t>(res));
+            KITE_CORE_ERROR("RHICommandBuffer::Begin failed with code {0}!", static_cast<uint32_t>(res));
         }
         return m_IsRecording && (!descriptorPool || RetainNative(descriptorPool));
     }
@@ -146,7 +146,7 @@ namespace Axle::RHI {
         m_IsExecutable = rhiDevice.GetResources().EndRecording(m_CommandBuffer, res == nri::Result::SUCCESS);
         m_NeedsRecreation = !m_IsExecutable;
         if (res != nri::Result::SUCCESS) {
-            AXLE_CORE_ERROR("RHICommandBuffer::End failed with code {0}!", static_cast<uint32_t>(res));
+            KITE_CORE_ERROR("RHICommandBuffer::End failed with code {0}!", static_cast<uint32_t>(res));
             return false;
         }
         return m_IsExecutable;

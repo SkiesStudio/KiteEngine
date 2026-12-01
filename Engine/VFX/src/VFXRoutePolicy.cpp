@@ -1,7 +1,7 @@
-#include <Axle/VFXRoutePolicy.hpp>
+#include <Kite/VFXRoutePolicy.hpp>
 #include <algorithm>
 
-namespace Axle::VFXRoutePolicy {
+namespace Kite::VFXRoutePolicy {
 
     namespace {
         bool CheckUnsupportedGpuReason(const EmitterDefinition& emitter,
@@ -143,4 +143,4 @@ namespace Axle::VFXRoutePolicy {
         return std::clamp(requestedMaxParticles, 1u, hardCap);
     }
 
-} // namespace Axle::VFXRoutePolicy
+} // namespace Kite::VFXRoutePolicy

@@ -1,13 +1,13 @@
-#include <Axle/ImageSource.hpp>
-#include <Axle/CookedTexture.hpp>
-#include <Axle/TextureDescriptor.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/ImageSource.hpp>
+#include <Kite/CookedTexture.hpp>
+#include <Kite/TextureDescriptor.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
 #include <algorithm>
 #include <mutex>
 #include <unordered_map>
 
-namespace Axle {
+namespace Kite {
     namespace {
         ImageUsageHint UsageHintFromDescriptorType(std::string_view type) {
             if (type == "NormalMap") return ImageUsageHint::NormalMap;
@@ -21,10 +21,10 @@ namespace Axle {
         auto source = FileSystem::ResolveAssetPath(path);
         auto extension = source.extension().string();
         std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (extension == ".axletex") {
+        if (extension == ".kitetex") {
             const auto bytes = FileSystem::ReadBinaryFile(source);
             ImageSourceData direct{};
-            direct.SourceKey = "axletex:" + source.lexically_normal().generic_string();
+            direct.SourceKey = "kitetex:" + source.lexically_normal().generic_string();
             direct.RequestKey = direct.SourceKey;
             direct.SourcePath = source;
             direct.Revision = ImageContentRevision(bytes);
@@ -33,11 +33,11 @@ namespace Axle {
             if (!bytes.empty() && CookedTextureCodec::Deserialize(bytes, img, &err) && img) {
                 direct.Image = std::move(img);
             } else {
-                direct.Error = err.empty() ? "Failed decoding .axletex image" : err;
+                direct.Error = err.empty() ? "Failed decoding .kitetex image" : err;
             }
             return direct;
         }
-        if (extension != ".axleasset") {
+        if (extension != ".kiteasset") {
             ImageSourceData cooked;
             if (TryLoadCookedTexture(path, options, cooked)) {
                 return cooked;

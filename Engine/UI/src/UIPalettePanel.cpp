@@ -1,14 +1,14 @@
-#include <Axle/UIPalettePanel.hpp>
-#include <Axle/EditorTheme.hpp>
-#include <Axle/EditorIcons.hpp>
-#include <Axle/EditorWidgets.hpp>
-#include <Axle/UI/UINode.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/UIComponents.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/UIPalettePanel.hpp>
+#include <Kite/EditorTheme.hpp>
+#include <Kite/EditorIcons.hpp>
+#include <Kite/EditorWidgets.hpp>
+#include <Kite/UI/UINode.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/UIComponents.hpp>
+#include <Kite/Log.hpp>
 #include <algorithm>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         UINodeType WidgetTypeToNodeType(UIWidgetType type) {
@@ -125,25 +125,25 @@ namespace Axle {
 
     const std::vector<UIWidgetDescriptor>& UIPalettePanel::GetStockWidgets() {
         static const std::vector<UIWidgetDescriptor> s_Widgets = {
-            { UIWidgetType::Canvas, "Canvas", AXLE_ICON_LAYOUT_GRID, "Containers",
+            { UIWidgetType::Canvas, "Canvas", KITE_ICON_LAYOUT_GRID, "Containers",
               "Root rendering surface and responsive coordinate space for UI elements", glm::vec2(1920.0f, 1080.0f), EditorTheme::AccentBlue },
-            { UIWidgetType::Panel, "Panel", AXLE_ICON_BOX, "Containers",
+            { UIWidgetType::Panel, "Panel", KITE_ICON_BOX, "Containers",
               "Card container with fill color, border outline, and corner radius", glm::vec2(300.0f, 200.0f), EditorTheme::CatPrefab },
-            { UIWidgetType::Row, "Row", AXLE_ICON_CODICON_TREE, "Containers",
+            { UIWidgetType::Row, "Row", KITE_ICON_CODICON_TREE, "Containers",
               "Horizontal stack layout container arranging children sequentially", glm::vec2(320.0f, 64.0f), EditorTheme::CatPrefab },
-            { UIWidgetType::Column, "Column", AXLE_ICON_CODICON_TREE, "Containers",
+            { UIWidgetType::Column, "Column", KITE_ICON_CODICON_TREE, "Containers",
               "Vertical stack layout container arranging children sequentially", glm::vec2(240.0f, 240.0f), EditorTheme::CatPrefab },
-            { UIWidgetType::ScrollView, "ScrollView", AXLE_ICON_LAYOUT_GRID, "Containers",
+            { UIWidgetType::ScrollView, "ScrollView", KITE_ICON_LAYOUT_GRID, "Containers",
               "Clipped scrollable viewport container with clamped vertical/horizontal scrolling", glm::vec2(320.0f, 240.0f), EditorTheme::CatUI },
-            { UIWidgetType::Text, "Text", AXLE_ICON_TYPE, "Basic",
+            { UIWidgetType::Text, "Text", KITE_ICON_TYPE, "Basic",
               "UTF-8 TrueType text element with per-node font selection", glm::vec2(200.0f, 40.0f), EditorTheme::CatAnimation },
-            { UIWidgetType::Image, "Image", AXLE_ICON_IMAGE, "Basic",
+            { UIWidgetType::Image, "Image", KITE_ICON_IMAGE, "Basic",
               "Image/sprite widget supporting packaged textures and rt:// targets", glm::vec2(128.0f, 128.0f), EditorTheme::CatUI },
-            { UIWidgetType::Button, "Button", AXLE_ICON_POINTER_CLICK, "Controls",
+            { UIWidgetType::Button, "Button", KITE_ICON_POINTER_CLICK, "Controls",
               "Interactive push button with state colors, focus navigation, and click actions", glm::vec2(180.0f, 48.0f), EditorTheme::CatMaterial },
-            { UIWidgetType::ProgressBar, "ProgressBar", AXLE_ICON_SLIDERS, "Gauges",
+            { UIWidgetType::ProgressBar, "ProgressBar", KITE_ICON_SLIDERS, "Gauges",
               "Progress bar with bindable normalized fill value and rounded corners", glm::vec2(260.0f, 26.0f), EditorTheme::CatScene },
-            { UIWidgetType::RadialGauge, "RadialGauge", AXLE_ICON_GAUGE, "Gauges",
+            { UIWidgetType::RadialGauge, "RadialGauge", KITE_ICON_GAUGE, "Gauges",
               "Circular arc sweep meter with optional tick marks and threshold coloring", glm::vec2(180.0f, 180.0f), EditorTheme::CatMesh }
         };
         return s_Widgets;
@@ -165,7 +165,7 @@ namespace Axle {
         root->ID = "Canvas";
         uic.Definition = std::make_shared<const UIDocumentDef>(uic.Document->ToDefinition());
         uic.Instance = std::make_shared<UIInstance>(uic.Definition);
-        AXLE_INFO("[UI Palette] Auto-created new Entity 'UICanvas' with root UICanvasNode");
+        KITE_INFO("[UI Palette] Auto-created new Entity 'UICanvas' with root UICanvasNode");
         return canvasEntity;
     }
 
@@ -269,7 +269,7 @@ namespace Axle {
     ) {
         UIWidgetType type = UIWidgetType::Panel;
         if (!ParseWidgetTypeByName(typeName, type)) {
-            AXLE_WARN("[UI Palette] Unknown widget type name '{0}'", typeName);
+            KITE_WARN("[UI Palette] Unknown widget type name '{0}'", typeName);
             return kInvalidNodeUID;
         }
         return SpawnWidgetInSession(session, type, parentUID, canvasPos, parentRect);
@@ -451,7 +451,7 @@ namespace Axle {
     ) {
         UIWidgetType type = UIWidgetType::Panel;
         if (!ParseWidgetTypeByName(typeName, type)) {
-            AXLE_WARN("[UI Palette] Unknown widget type name '{0}'", typeName);
+            KITE_WARN("[UI Palette] Unknown widget type name '{0}'", typeName);
             return nullptr;
         }
         return SpawnWidget(doc, type, parent, canvasPos);
@@ -544,4 +544,4 @@ namespace Axle {
         ImGui::End();
     }
 
-} // namespace Axle
+} // namespace Kite

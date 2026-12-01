@@ -1,17 +1,17 @@
 #include "PluginsPanel.hpp"
 
-#include <Axle/EditorTheme.hpp>
-#include <Axle/EditorIcons.hpp>
-#include <Axle/EditorWidgets.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/EditorTheme.hpp>
+#include <Kite/EditorIcons.hpp>
+#include <Kite/EditorWidgets.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/Path.hpp>
 #include <imgui.h>
 
 #include <algorithm>
 #include <cctype>
 
-namespace Axle {
+namespace Kite {
 
 namespace {
 
@@ -350,7 +350,7 @@ void PluginsPanel::OnImGuiRender(bool* pOpen, bool isSimulationActive) {
 
     if (!isNarrow) ImGui::SameLine();
     ImGui::BeginDisabled(m_Busy);
-    if (ImGui::Button(AXLE_ICON_REFRESH " Refresh")) {
+    if (ImGui::Button(KITE_ICON_REFRESH " Refresh")) {
         if (m_OnRefresh) m_OnRefresh(); else RefreshPreservingDraft();
     }
     ImGui::EndDisabled();
@@ -537,4 +537,4 @@ void PluginsPanel::OnImGuiRender(bool* pOpen, bool isSimulationActive) {
     ImGui::End();
 }
 
-} // namespace Axle
+} // namespace Kite

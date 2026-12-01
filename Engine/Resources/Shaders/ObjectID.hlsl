@@ -1,6 +1,6 @@
 // =============================================================================
 // ObjectID.hlsl - GPU Object ID Picking Shader (HLSL 2021)
-// Standardized single-source cross-API shader for AxleEngine
+// Standardized single-source cross-API shader for KiteEngine
 // Compiles to Direct3D 12 DXIL and Vulkan 1.3 SPIR-V via RHIShaderCompiler
 // Renders Entity ID (uint) to R32_UINT offscreen render target
 // =============================================================================
@@ -48,8 +48,8 @@ SamplerState u_Sampler : register(s0, space0);
 
 #include "LODDitherCommon.hlsli"
 
-#ifdef AXLE_SKINNED_VERTEX
-#define AXLE_SKIN_CONSTANTS_REGISTER b1
+#ifdef KITE_SKINNED_VERTEX
+#define KITE_SKIN_CONSTANTS_REGISTER b1
 #include "SkinningCommon.hlsli"
 
 struct SkinnedVSInput {
@@ -89,18 +89,18 @@ VSOutput VSMain(VSInput input) {
     return output;
 }
 
-#ifdef AXLE_SKINNED_VERTEX
+#ifdef KITE_SKINNED_VERTEX
 VSOutput VSMainSkinned(SkinnedVSInput input) {
     VSOutput output;
-    float3 skinnedPos = AxleSkinPosition(u_SkinCurrPaletteOffset, input.Position, input.JointIndices, input.JointWeights);
+    float3 skinnedPos = KiteSkinPosition(u_SkinCurrPaletteOffset, input.Position, input.JointIndices, input.JointWeights);
     output.Position = mul(u_ModelViewProjection, float4(skinnedPos, 1.0f));
     output.TexCoord = input.TexCoord;
     return output;
 }
 #endif
 
-#ifdef AXLE_PARTICLE_MESH_VERTEX
-#define AXLE_VFX_DRAW_CONSTANTS_REGISTER b11
+#ifdef KITE_PARTICLE_MESH_VERTEX
+#define KITE_VFX_DRAW_CONSTANTS_REGISTER b11
 #include "VFXVertexPullCommon.hlsli"
 
 VSOutput VSMainParticleMesh(VSInput input, uint instanceID : SV_InstanceID) {
@@ -126,7 +126,7 @@ VSOutput VSMainParticleMesh(VSInput input, uint instanceID : SV_InstanceID) {
 // Pixel Shader: Apply alpha-cutout discard when enabled, then emit picking slot
 // -----------------------------------------------------------------------------
 uint PSMain(VSOutput input) : SV_Target0 {
-    AxleApplyLODDither(input.Position.xy, u_Reserved);
+    KiteApplyLODDither(input.Position.xy, u_Reserved);
     if ((u_Flags & 1u) != 0u) {
         float2 uv = ((u_Flags & 4u) != 0u)
             ? (input.TexCoord * u_UVScaleOffset.xy + u_UVScaleOffset.zw)

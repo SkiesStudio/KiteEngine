@@ -1,13 +1,13 @@
 #pragma once
 // Checked native operations for the ImGui renderer bridge. Window presentation
 // belongs to RHIPresentationContext and the pinned NRI swapchain.
-#if defined(AXLE_HAS_VULKAN)
-#include <Axle/RHI/RHIFaultInjection.hpp>
+#if defined(KITE_HAS_VULKAN)
+#include <Kite/RHI/RHIFaultInjection.hpp>
 #include <algorithm>
 #include <limits>
 #include <vector>
 
-namespace Axle {
+namespace Kite {
     template<class T> static T WindowVKProc(const char* name) {
         auto& rhi = RHI::RHIDevice::Get();
         const auto& vk = rhi.GetNRIWrapperVK();

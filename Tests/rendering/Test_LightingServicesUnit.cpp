@@ -1,27 +1,27 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/LightingService.hpp>
-#include <Axle/ReflectionService.hpp>
-#include <Axle/GIService.hpp>
-#include <Axle/PostProcessService.hpp>
-#include <Axle/RHI/RHILight.hpp>
+#include <Kite/LightingService.hpp>
+#include <Kite/ReflectionService.hpp>
+#include <Kite/GIService.hpp>
+#include <Kite/PostProcessService.hpp>
+#include <Kite/RHI/RHILight.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <cmath>
 #include <fstream>
 #include <iterator>
 #include <limits>
 #include <string>
-#include <Axle/LightingComponents.hpp>
+#include <Kite/LightingComponents.hpp>
 
 bool RunLightingServiceUnitTests() {
-    using namespace Axle;
+    using namespace Kite;
     std::cout << "  [LightingServices] Running lighting/reflection/GI boundary tests...\n";
     RenderWorld world;
     world.DirectionalLight = RenderDirectionalLight{};
     world.PointLights.push_back(RenderPointLight{});
     world.SpotLights.push_back(RenderSpotLight{});
     world.RectLights.push_back(RenderRectLight{});
-    world.ReflectionProbes.push_back(RenderReflectionProbe{1, {4,0,0}, {1,1,1}, {}, 5.0f, 1.0f, 0, true, "near_probe.axleasset"});
-    world.ReflectionProbes.push_back(RenderReflectionProbe{2, {20,0,0}, {1,1,1}, {}, 5.0f, 1.0f, 0, true, "far_probe.axleasset"});
+    world.ReflectionProbes.push_back(RenderReflectionProbe{1, {4,0,0}, {1,1,1}, {}, 5.0f, 1.0f, 0, true, "near_probe.kiteasset"});
+    world.ReflectionProbes.push_back(RenderReflectionProbe{2, {20,0,0}, {1,1,1}, {}, 5.0f, 1.0f, 0, true, "far_probe.kiteasset"});
     SceneRenderSettings settings;
 
     LightingService lighting;
@@ -75,7 +75,7 @@ bool RunLightingServiceUnitTests() {
     ReflectionService reflection;
     auto authored = reflection.Prepare(world, {3,0,0}, true, 7);
     RENDER_CHECK(authored.State == ReflectionState::AuthoredPending && authored.SelectedProbeEntityID == 1 &&
-                 authored.CubemapPath == "near_probe.axleasset" &&
+                 authored.CubemapPath == "near_probe.kiteasset" &&
                  !authored.PrefilterReady && !authored.ProbeGeneration && authored.ParallaxCorrected,
         "authored selection remains pending until a native generation is published");
     const RHI::RHIResourceHandle prefilter{2, 33, 4};
@@ -96,15 +96,15 @@ bool RunLightingServiceUnitTests() {
         "reflection service exposes SSR fallback when no local probe exists");
     RenderWorld emptyNearest;
     emptyNearest.ReflectionProbes.push_back(RenderReflectionProbe{3, {1,0,0}, {1,1,1}, {}, 5.0f, 1.0f, 0, true, ""});
-    emptyNearest.ReflectionProbes.push_back(RenderReflectionProbe{4, {8,0,0}, {20,20,20}, {}, 5.0f, 1.0f, 0, true, "far_authored.axleasset"});
+    emptyNearest.ReflectionProbes.push_back(RenderReflectionProbe{4, {8,0,0}, {20,20,20}, {}, 5.0f, 1.0f, 0, true, "far_authored.kiteasset"});
     const auto authoredPastEmpty = reflection.Prepare(emptyNearest, {0,0,0}, true, 8);
     RENDER_CHECK(authoredPastEmpty.State == ReflectionState::AuthoredPending && authoredPastEmpty.SelectedProbeEntityID == 4,
         "reflection service ignores unauthored probes when selecting an authored generation");
-    emptyNearest.ReflectionProbes[0].CubemapPath="near_outside.axleasset";
+    emptyNearest.ReflectionProbes[0].CubemapPath="near_outside.kiteasset";
     emptyNearest.ReflectionProbes[0].Position={2,0,0};
     emptyNearest.ReflectionProbes[0].EntityID=emptyNearest.ReflectionProbes[1].EntityID=0;
     const auto influenced=reflection.Prepare(emptyNearest, {}, false, 8);
-    RENDER_CHECK(influenced.SelectedProbe && influenced.SelectedProbe->CubemapPath=="far_authored.axleasset",
+    RENDER_CHECK(influenced.SelectedProbe && influenced.SelectedProbe->CubemapPath=="far_authored.kiteasset",
         "influence selects the exact authored snapshot even with duplicate/default entity IDs");
     emptyNearest.ReflectionProbes.pop_back();
     const auto outside=reflection.Prepare(emptyNearest, {}, false, 8);
@@ -279,14 +279,14 @@ bool RunLightingServiceUnitTests() {
         const auto boxHalfTail = ReflectionService::EvaluateProbeInfluence(boxProbe, {3.0f, 0.0f, 0.0f});
         const auto boxEdgeOut = ReflectionService::EvaluateProbeInfluence(boxProbe, {4.0f, 0.0f, 0.0f});
         const auto boxNaN = ReflectionService::EvaluateProbeInfluence(boxProbe, {std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f});
-        RENDER_CHECK(boxCenter.InsideCore && Axle::RenderTests::Near(boxCenter.Coverage, 1.0f, 1e-5f) &&
-                     Axle::RenderTests::Near(boxCenter.BlendWeight, 1.0f, 1e-5f) &&
+        RENDER_CHECK(boxCenter.InsideCore && Kite::RenderTests::Near(boxCenter.Coverage, 1.0f, 1e-5f) &&
+                     Kite::RenderTests::Near(boxCenter.BlendWeight, 1.0f, 1e-5f) &&
                      boxMid.InsideCore && boxMid.BlendWeight < boxCenter.BlendWeight && boxMid.BlendWeight > boxFace.BlendWeight &&
-                     boxFace.InsideCore && Axle::RenderTests::Near(boxFace.Coverage, 1.0f, 1e-5f) &&
-                     Axle::RenderTests::Near(boxFace.BlendWeight, 0.05f, 1e-5f) &&
-                     !boxHalfTail.InsideCore && Axle::RenderTests::Near(boxHalfTail.Coverage, 0.5f, 1e-4f) &&
-                     Axle::RenderTests::Near(boxEdgeOut.Coverage, 0.0f, 1e-5f) &&
-                     Axle::RenderTests::Near(boxEdgeOut.BlendWeight, 0.0f, 1e-5f) &&
+                     boxFace.InsideCore && Kite::RenderTests::Near(boxFace.Coverage, 1.0f, 1e-5f) &&
+                     Kite::RenderTests::Near(boxFace.BlendWeight, 0.05f, 1e-5f) &&
+                     !boxHalfTail.InsideCore && Kite::RenderTests::Near(boxHalfTail.Coverage, 0.5f, 1e-4f) &&
+                     Kite::RenderTests::Near(boxEdgeOut.Coverage, 0.0f, 1e-5f) &&
+                     Kite::RenderTests::Near(boxEdgeOut.BlendWeight, 0.0f, 1e-5f) &&
                      boxNaN.Coverage == 0.0f && boxNaN.BlendWeight == 0.0f,
             "M15-U5-27.1: box influence evaluates C1 interior/boundary/falloff weights and rejects non-finite coordinates");
 
@@ -299,7 +299,7 @@ bool RunLightingServiceUnitTests() {
         const glm::vec3 alongRotZ = glm::normalize(glm::vec3(1.0f, 0.0f, 1.0f)) * 2.5f;
         const auto rotInfX = ReflectionService::EvaluateProbeInfluence(rotBox, alongRotX);
         const auto rotInfZ = ReflectionService::EvaluateProbeInfluence(rotBox, alongRotZ);
-        RENDER_CHECK(rotInfX.InsideCore && Axle::RenderTests::Near(rotInfX.Coverage, 1.0f, 1e-4f) &&
+        RENDER_CHECK(rotInfX.InsideCore && Kite::RenderTests::Near(rotInfX.Coverage, 1.0f, 1e-4f) &&
                      !rotInfZ.InsideCore && rotInfZ.Coverage == 0.0f,
             "M15-U5-27.1: rotated box probe evaluates OBB extents along WorldTransform axes");
 
@@ -316,11 +316,11 @@ bool RunLightingServiceUnitTests() {
         const auto sphBoundary = ReflectionService::EvaluateProbeInfluence(sphereProbe, {3.0f, 0.0f, 0.0f});
         const auto sphMidTail = ReflectionService::EvaluateProbeInfluence(sphereProbe, {4.5f, 0.0f, 0.0f});
         const auto sphOutside = ReflectionService::EvaluateProbeInfluence(sphereProbe, {6.0f, 0.0f, 0.0f});
-        RENDER_CHECK(sphCenter.InsideCore && Axle::RenderTests::Near(sphCenter.Coverage, 1.0f, 1e-5f) &&
-                     sphDiagInside.InsideCore && Axle::RenderTests::Near(sphDiagInside.InnerRatio, 0.5f, 1e-4f) &&
-                     sphBoundary.InsideCore && Axle::RenderTests::Near(sphBoundary.BlendWeight, 0.05f, 1e-5f) &&
-                     !sphMidTail.InsideCore && Axle::RenderTests::Near(sphMidTail.Coverage, 0.5f, 1e-4f) &&
-                     Axle::RenderTests::Near(sphOutside.Coverage, 0.0f, 1e-5f),
+        RENDER_CHECK(sphCenter.InsideCore && Kite::RenderTests::Near(sphCenter.Coverage, 1.0f, 1e-5f) &&
+                     sphDiagInside.InsideCore && Kite::RenderTests::Near(sphDiagInside.InnerRatio, 0.5f, 1e-4f) &&
+                     sphBoundary.InsideCore && Kite::RenderTests::Near(sphBoundary.BlendWeight, 0.05f, 1e-5f) &&
+                     !sphMidTail.InsideCore && Kite::RenderTests::Near(sphMidTail.Coverage, 0.5f, 1e-4f) &&
+                     Kite::RenderTests::Near(sphOutside.Coverage, 0.0f, 1e-5f),
             "M15-U5-27.2: sphere influence preserves isotropic radial smooth falloff");
 
         // M15-U5-28 & 29 & 30.1..30.3 & 31.1..31.4: Multi-probe overlap, parallax before blend, SSR+sky energy policy, missing/stale
@@ -332,12 +332,12 @@ bool RunLightingServiceUnitTests() {
         leftProbe.BlendDistance = 2.0f;
         leftProbe.Intensity = 1.0f;
         leftProbe.ParallaxCorrected = true;
-        leftProbe.CubemapPath = "left_probe.axleasset";
+        leftProbe.CubemapPath = "left_probe.kiteasset";
 
         RenderReflectionProbe rightProbe = leftProbe;
         rightProbe.EntityID = 9102;
         rightProbe.Position = {2.0f, 0.0f, 0.0f};
-        rightProbe.CubemapPath = "right_probe.axleasset";
+        rightProbe.CubemapPath = "right_probe.kiteasset";
 
         ReflectionProbeCandidate leftCand;
         leftCand.Probe = leftProbe; leftCand.Ready = true;
@@ -358,7 +358,7 @@ bool RunLightingServiceUnitTests() {
             const float x = -6.0f + 0.2f * static_cast<float>(step);
             const auto blend = ReflectionService::EvaluateEnvironmentBlend(
                 overlapCands, {x, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, 0.0f, 0.0f, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, sampleColor);
-            RENDER_CHECK(Axle::RenderTests::Near(blend.SSRWeight + blend.ProbeWeight + blend.SkyWeight, 1.0f, 1e-5f),
+            RENDER_CHECK(Kite::RenderTests::Near(blend.SSRWeight + blend.ProbeWeight + blend.SkyWeight, 1.0f, 1e-5f),
                 "M15-U5-30.3: convex blend weights always sum identically to 1.0");
             const float gFraction = (blend.ProbeColor.r + blend.ProbeColor.g) > 1e-5f
                 ? blend.ProbeColor.g / (blend.ProbeColor.r + blend.ProbeColor.g) : 0.0f;
@@ -370,10 +370,10 @@ bool RunLightingServiceUnitTests() {
         }
         const auto midpointBlend = ReflectionService::EvaluateEnvironmentBlend(
             overlapCands, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, 0.0f, 0.0f, {0, 0, 0}, {0, 0, 1}, sampleColor);
-        RENDER_CHECK(Axle::RenderTests::Near(midpointBlend.ProbeColor.r, 0.5f, 1e-4f) &&
-                     Axle::RenderTests::Near(midpointBlend.ProbeColor.g, 0.5f, 1e-4f) &&
-                     Axle::RenderTests::Near(midpointBlend.TotalProbeCoverage, 1.0f, 1e-5f) &&
-                     Axle::RenderTests::Near(midpointBlend.SkyWeight, 0.0f, 1e-5f),
+        RENDER_CHECK(Kite::RenderTests::Near(midpointBlend.ProbeColor.r, 0.5f, 1e-4f) &&
+                     Kite::RenderTests::Near(midpointBlend.ProbeColor.g, 0.5f, 1e-4f) &&
+                     Kite::RenderTests::Near(midpointBlend.TotalProbeCoverage, 1.0f, 1e-5f) &&
+                     Kite::RenderTests::Near(midpointBlend.SkyWeight, 0.0f, 1e-5f),
             "M15-U5-28: symmetric overlap midpoint yields exact 50/50 probe blend and zero sky leak inside core");
 
         // M15-U5-29: Parallax correction is applied independently per probe BEFORE blending
@@ -382,13 +382,13 @@ bool RunLightingServiceUnitTests() {
             overlapCands, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, 0.0f, 0.0f, {0, 0, 0}, {0, 0, 1}, sampleColor);
         RENDER_CHECK(!recordedDirsA.empty() && !recordedDirsB.empty() &&
                      recordedDirsA[0].x > 0.4f && recordedDirsB[0].x < -0.4f &&
-                     Axle::RenderTests::Near(glm::length(recordedDirsA[0]), 1.0f, 1e-4f) &&
-                     Axle::RenderTests::Near(glm::length(recordedDirsB[0]), 1.0f, 1e-4f),
+                     Kite::RenderTests::Near(glm::length(recordedDirsA[0]), 1.0f, 1e-4f) &&
+                     Kite::RenderTests::Near(glm::length(recordedDirsB[0]), 1.0f, 1e-4f),
             "M15-U5-29: left probe and right probe receive distinct normalized per-probe parallax directions before blending");
 
         // Sphere parallax check too
         const glm::vec3 sphParallax = ReflectionService::ApplyProbeParallax(sphereProbe, {1.5f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f});
-        RENDER_CHECK(sphParallax.x > 0.4f && sphParallax.z > 0.7f && Axle::RenderTests::Near(glm::length(sphParallax), 1.0f, 1e-4f),
+        RENDER_CHECK(sphParallax.x > 0.4f && sphParallax.z > 0.7f && Kite::RenderTests::Near(glm::length(sphParallax), 1.0f, 1e-4f),
             "M15-U5-29: sphere probe applies forward sphere-intersection parallax correction");
 
         // M15-U5-30.1 / 30.2 / 30.3: Energy conservation across SSR confidence + probe boundary + sky fallback
@@ -398,10 +398,10 @@ bool RunLightingServiceUnitTests() {
                 const auto energyBlend = ReflectionService::EvaluateEnvironmentBlend(
                     overlapCands, {posX, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f},
                     ssrConf, 1.0f, glm::vec3(1.0f), glm::vec3(1.0f), unitSampler);
-                RENDER_CHECK(Axle::RenderTests::Near(energyBlend.BlendedColor.r, 1.0f, 1e-5f) &&
-                             Axle::RenderTests::Near(energyBlend.BlendedColor.g, 1.0f, 1e-5f) &&
-                             Axle::RenderTests::Near(energyBlend.BlendedColor.b, 1.0f, 1e-5f) &&
-                             Axle::RenderTests::Near(energyBlend.SSRWeight + energyBlend.ProbeWeight + energyBlend.SkyWeight, 1.0f, 1e-5f),
+                RENDER_CHECK(Kite::RenderTests::Near(energyBlend.BlendedColor.r, 1.0f, 1e-5f) &&
+                             Kite::RenderTests::Near(energyBlend.BlendedColor.g, 1.0f, 1e-5f) &&
+                             Kite::RenderTests::Near(energyBlend.BlendedColor.b, 1.0f, 1e-5f) &&
+                             Kite::RenderTests::Near(energyBlend.SSRWeight + energyBlend.ProbeWeight + energyBlend.SkyWeight, 1.0f, 1e-5f),
                     "M15-U5-30.1/30.2/30.3: unified energy policy preserves exact unit radiance across SSR, probes, and sky");
             }
         }
@@ -429,8 +429,8 @@ bool RunLightingServiceUnitTests() {
                      resolvedMissing.MissingProbeCount == 1u &&
                      resolvedMissing.PrefilterReady &&
                      resolvedMissing.SelectedProbeEntityID == 9102 &&
-                     Axle::RenderTests::Near(resolvedMissing.ActiveProbes[0].NormalizedWeight, 0.0f, 1e-6f) &&
-                     Axle::RenderTests::Near(resolvedMissing.ActiveProbes[1].NormalizedWeight, 1.0f, 1e-6f),
+                     Kite::RenderTests::Near(resolvedMissing.ActiveProbes[0].NormalizedWeight, 0.0f, 1e-6f) &&
+                     Kite::RenderTests::Near(resolvedMissing.ActiveProbes[1].NormalizedWeight, 1.0f, 1e-6f),
             "M15-U5-31.3: missing probe is omitted and remaining valid probe renormalizes cleanly to 1.0");
 
         ReflectionPublication stalePub;
@@ -462,7 +462,7 @@ bool RunLightingServiceUnitTests() {
         float cappedSum = 0.0f;
         for (const auto& c : cappedView.ActiveProbes) cappedSum += c.NormalizedWeight;
         RENDER_CHECK(cappedView.ActiveProbes.size() == MaxActiveReflectionProbes &&
-                     Axle::RenderTests::Near(cappedSum, 1.0f, 1e-5f),
+                     Kite::RenderTests::Near(cappedSum, 1.0f, 1e-5f),
             "M15-U5-28: active probe candidates are bounded to MaxActiveReflectionProbes=4 with normalized weights");
     }
 
@@ -479,8 +479,8 @@ bool RunLightingServiceUnitTests() {
     RENDER_CHECK(experimental.Status == GIFrameStatus::Experimental && experimental.UpdateScheduled &&
                  experimental.ProbeCount == 16u * 8u * 16u &&
                  experimental.MaxProbesPerFrame == 8u &&
-                 Axle::RenderTests::Near(experimental.UpdateFraction, 0.25f, 1e-6f) &&
-                 Axle::RenderTests::Near(experimental.Hysteresis, 0.90f, 1e-6f) &&
+                 Kite::RenderTests::Near(experimental.UpdateFraction, 0.25f, 1e-6f) &&
+                 Kite::RenderTests::Near(experimental.Hysteresis, 0.90f, 1e-6f) &&
                  !experimental.IrradianceAvailable && !experimental.VisibilityAvailable &&
                  !experimental.SamplingEnabled && experimental.Fallback==GIFallback::IBL,
         "GI service exposes experimental update boundary without pretending feedback is ready");
@@ -514,12 +514,12 @@ bool RunLightingServiceUnitTests() {
     RENDER_CHECK(artistUnits.Sun.Illuminance==50000.0f,
         "artist directional intensity scales to Lux against 100,000 lx direct sunlight");
     RENDER_CHECK(artistUnits.PointLights[0].Directional &&
-                 Axle::RenderTests::Near(artistUnits.PointLights[0].Intensity, 100000.0f*FrozenDirectLuxToRadiance, 1e-5f),
+                 Kite::RenderTests::Near(artistUnits.PointLights[0].Intensity, 100000.0f*FrozenDirectLuxToRadiance, 1e-5f),
         "additional directionals are pre-scaled once on the CPU by the frozen Lux-to-radiance factor");
     RENDER_CHECK(artistUnits.PointLights[1].Intensity==2000.0f && artistUnits.SpotLights[0].Intensity==1000.0f,
         "artist point/spot intensities use the frozen 1000/500 local scales");
     units.DirectionalLight->Intensity=1.2f;
-    RENDER_CHECK(Axle::RenderTests::Near(lighting.BuildFrame(units, settings).Sun.Illuminance,120000.0f,0.02f),
+    RENDER_CHECK(Kite::RenderTests::Near(lighting.BuildFrame(units, settings).Sun.Illuminance,120000.0f,0.02f),
         "directional artist multiplier 1.2 maps continuously to 120,000 lux");
     units.DirectionalLight->Intensity=100.0f;
     units.PointLights[0].Intensity=10.0f;
@@ -541,11 +541,11 @@ bool RunLightingServiceUnitTests() {
                  invalidUnits.SpotLights[0].Intensity==0.0f,
         "invalid and negative authored intensities fall back to dark finite lights");
 
-    std::ifstream forwardShader(AXLE_FORWARD_PBR_SHADER_PATH);
+    std::ifstream forwardShader(KITE_FORWARD_PBR_SHADER_PATH);
     std::string forwardSource{std::istreambuf_iterator<char>(forwardShader), std::istreambuf_iterator<char>()};
-#ifdef AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH
+#ifdef KITE_SURFACE_LIGHTING_COMMON_SHADER_PATH
     if (forwardSource.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) {
-        std::ifstream lightingCommonShader(AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
+        std::ifstream lightingCommonShader(KITE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
         forwardSource.append(std::istreambuf_iterator<char>(lightingCommonShader), std::istreambuf_iterator<char>());
     }
 #endif
@@ -586,9 +586,9 @@ bool RunLightingServiceUnitTests() {
         float rSq = roughness * roughness + sunRadius * sunRadius;
         return std::sqrt(std::clamp(rSq, 0.0f, 1.0f));
     };
-    RENDER_CHECK(Axle::RenderTests::Near(convolveRoughness(0.0f, PhysicalSolarAngularRadius), PhysicalSolarAngularRadius, 1e-6f),
+    RENDER_CHECK(Kite::RenderTests::Near(convolveRoughness(0.0f, PhysicalSolarAngularRadius), PhysicalSolarAngularRadius, 1e-6f),
         "zero roughness convolved with physical sun yields finite solar angular radius");
-    RENDER_CHECK(Axle::RenderTests::Near(convolveRoughness(0.5f, 0.0f), 0.5f, 1e-6f),
+    RENDER_CHECK(Kite::RenderTests::Near(convolveRoughness(0.5f, 0.0f), 0.5f, 1e-6f),
         "zero solar radius collapses to unmodified roughness");
     float prevConvolved = 0.0f;
     for (int i = 0; i <= 10; ++i) {
@@ -634,7 +634,7 @@ bool RunLightingServiceUnitTests() {
     };
     for (float r : {0.05f, 0.15f, 0.35f, 0.6f, 0.85f, 1.0f}) {
         float integral = integrateGGX(r);
-        RENDER_CHECK(Axle::RenderTests::Near(integral, 1.0f, 0.002f),
+        RENDER_CHECK(Kite::RenderTests::Near(integral, 1.0f, 0.002f),
             "GGX NDF integrates to 1.0 over hemisphere for roughness");
     }
 
@@ -647,7 +647,7 @@ bool RunLightingServiceUnitTests() {
             float theta = (i + 0.5f) * dTheta;
             diffSum += InvPi * std::cos(theta) * std::sin(theta) * 2.0 * Pi * dTheta;
         }
-        RENDER_CHECK(Axle::RenderTests::Near(static_cast<float>(diffSum), 1.0f, 1e-4f),
+        RENDER_CHECK(Kite::RenderTests::Near(static_cast<float>(diffSum), 1.0f, 1e-4f),
             "Lambertian diffuse BRDF integrates to 1.0 for unit albedo");
     }
 
@@ -661,7 +661,7 @@ bool RunLightingServiceUnitTests() {
                     RENDER_CHECK(kD == 0.0f, "metal has strictly zero diffuse component");
                 }
                 if (metallic == 0.0f) {
-                    RENDER_CHECK(Axle::RenderTests::Near(kD + kS, 1.0f, 1e-6f),
+                    RENDER_CHECK(Kite::RenderTests::Near(kD + kS, 1.0f, 1e-6f),
                         "pure dielectric conserves 100% direct energy before absorption");
                 }
                 RENDER_CHECK(kD + kS <= 1.0f + 1e-6f, "total partition kD + kS never exceeds 1.0");
@@ -685,19 +685,19 @@ bool RunLightingServiceUnitTests() {
     // Lo = 100000 * DIRECT_LUX_TO_RADIANCE / PI ~= 1.1140846
     constexpr float ReferenceSunlightLux = 100000.0f;
     constexpr float DirectSceneRadiance = (ReferenceSunlightLux * FrozenDirectLuxToRadiance) * InvPi;
-    RENDER_CHECK(Axle::RenderTests::Near(DirectSceneRadiance, 1.1140846f, 1e-5f),
+    RENDER_CHECK(Kite::RenderTests::Near(DirectSceneRadiance, 1.1140846f, 1e-5f),
         "reference direct sunlight on white Lambertian surface yields ~1.114 scene radiance");
 
     auto applyExposure = [](float radiance, float exposure) {
         float effectiveExp = (exposure > 0.0f && std::isfinite(exposure)) ? exposure : 1.0f;
         return radiance * effectiveExp;
     };
-    RENDER_CHECK(Axle::RenderTests::Near(applyExposure(DirectSceneRadiance, 1.0f), DirectSceneRadiance, 1e-6f),
+    RENDER_CHECK(Kite::RenderTests::Near(applyExposure(DirectSceneRadiance, 1.0f), DirectSceneRadiance, 1e-6f),
         "standard exposure 1.0 preserves scene radiance 1:1");
-    RENDER_CHECK(Axle::RenderTests::Near(applyExposure(DirectSceneRadiance, 2.0f), DirectSceneRadiance * 2.0f, 1e-6f),
+    RENDER_CHECK(Kite::RenderTests::Near(applyExposure(DirectSceneRadiance, 2.0f), DirectSceneRadiance * 2.0f, 1e-6f),
         "exposure doubles scene radiance linearly");
-    RENDER_CHECK(Axle::RenderTests::Near(applyExposure(DirectSceneRadiance, -1.0f), DirectSceneRadiance, 1e-6f) &&
-                 Axle::RenderTests::Near(applyExposure(DirectSceneRadiance, 0.0f), DirectSceneRadiance, 1e-6f),
+    RENDER_CHECK(Kite::RenderTests::Near(applyExposure(DirectSceneRadiance, -1.0f), DirectSceneRadiance, 1e-6f) &&
+                 Kite::RenderTests::Near(applyExposure(DirectSceneRadiance, 0.0f), DirectSceneRadiance, 1e-6f),
         "non-positive exposure falls back to 1.0 safely without invalid black/negative output");
 
     // 2. PostProcessService auto-exposure interaction with direct lighting scene luminance
@@ -711,16 +711,16 @@ bool RunLightingServiceUnitTests() {
 
     // Extreme bright direct scene (e.g. direct sun facing specular):
     float brightExposure = postProcess.UpdateExposure(1000.0f, 10.0f);
-    RENDER_CHECK(Axle::RenderTests::Near(brightExposure, postSettings.AutoExposureMin, 1e-4f),
+    RENDER_CHECK(Kite::RenderTests::Near(brightExposure, postSettings.AutoExposureMin, 1e-4f),
         "extreme bright direct scene luminance clamps exposure to AutoExposureMin (0.1)");
 
     // Extreme dark direct scene:
     float darkExposure = postProcess.UpdateExposure(0.0001f, 10.0f);
-    RENDER_CHECK(Axle::RenderTests::Near(darkExposure, postSettings.AutoExposureMax, 1e-4f),
+    RENDER_CHECK(Kite::RenderTests::Near(darkExposure, postSettings.AutoExposureMax, 1e-4f),
         "extreme dark scene luminance clamps exposure to AutoExposureMax (10.0)");
 
     // Canonical ToneMapping shader source inspection
-    std::ifstream toneShader(AXLE_TONEMAPPING_SHADER_PATH);
+    std::ifstream toneShader(KITE_TONEMAPPING_SHADER_PATH);
     const std::string toneSource{std::istreambuf_iterator<char>(toneShader), std::istreambuf_iterator<char>()};
     RENDER_CHECK(!toneSource.empty(), "ToneMapping.hlsl is readable for the exposure contract");
     RENDER_CHECK(toneSource.find("float exposure = (u_Params.x > 0.0) ? u_Params.x : 1.0;")!=std::string::npos,
@@ -770,8 +770,8 @@ bool RunLightingServiceUnitTests() {
                      sizeof(RHI::RHIGPURectLight) == 64u &&
                      sizeof(RHI::RHIMultiLightBufferData) == 2304u &&
                      multiBuffer.GetData().ReservedHeader[1].x == 1.0f &&
-                     Axle::RenderTests::Near(multiBuffer.GetData().RectLights[0].PositionAndWidth.w, 2.5f) &&
-                     Axle::RenderTests::Near(multiBuffer.GetData().RectLights[0].DirectionAndHeight.w, -1.5f) &&
+                     Kite::RenderTests::Near(multiBuffer.GetData().RectLights[0].PositionAndWidth.w, 2.5f) &&
+                     Kite::RenderTests::Near(multiBuffer.GetData().RectLights[0].DirectionAndHeight.w, -1.5f) &&
                      multiBuffer.GetData().RectLights[0].ColorAndIntensity.w == 12.0f,
             "M15-U5-44.2: RHIMultiLightBuffer encodes Disk shape in negative DirectionAndHeight.w within 64B/2304B layout");
     }

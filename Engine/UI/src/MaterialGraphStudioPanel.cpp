@@ -1,25 +1,25 @@
-#include <Axle/MaterialGraphStudioPanel.hpp>
-#include <Axle/EditorIcons.hpp>
-#include <Axle/EditorTheme.hpp>
-#include <Axle/EditorWidgets.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/MaterialGraphHLSL.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/PlatformUtils.hpp>
-#include <Axle/PrimitiveMesh.hpp>
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/SceneRenderBridge.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
+#include <Kite/MaterialGraphStudioPanel.hpp>
+#include <Kite/EditorIcons.hpp>
+#include <Kite/EditorTheme.hpp>
+#include <Kite/EditorWidgets.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/MaterialGraphHLSL.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/PlatformUtils.hpp>
+#include <Kite/PrimitiveMesh.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/SceneRenderBridge.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <algorithm>
@@ -28,7 +28,7 @@
 #include <cstdio>
 #include <cstring>
 
-namespace Axle {
+namespace Kite {
 namespace {
 
     const char* ValueTypeLabel(MaterialValueType type) {
@@ -966,7 +966,7 @@ namespace {
     uint64_t MaterialGraphStudioPanel::HandleDropPayload(std::string_view payloadType,
                                                          std::string_view payloadData,
                                                          std::array<float, 2> graphPos) {
-        if (payloadType == "AXLE_MAT_PARAM") {
+        if (payloadType == "KITE_MAT_PARAM") {
             const std::string paramName(payloadData);
             if (!m_Session.FindParameter(paramName)) {
                 m_StatusBanner = "Unknown dropped parameter '" + paramName + "'";
@@ -976,7 +976,7 @@ namespace {
             NodeCanvasCreateEntry entry{"ParameterRef", "Param: " + paramName, "Parameters", {}, paramName};
             return CreateNodeFromEntry(entry, graphPos, std::nullopt);
         }
-        if (payloadType == "AXLE_NODE_TYPE") {
+        if (payloadType == "KITE_NODE_TYPE") {
             NodeCanvasCreateEntry entry{std::string(payloadData), std::string(payloadData), {}, {}, std::nullopt};
             return CreateNodeFromEntry(entry, graphPos, std::nullopt);
         }
@@ -1138,39 +1138,39 @@ namespace {
             return;
         }
         const auto root = PathToUtf8(FileSystem::GetAssetDirectory());
-        std::string chosen = FileDialogs::SaveFile("Material Graph (*.axleasset)\0*.axleasset\0", root.c_str(), "axleasset");
+        std::string chosen = FileDialogs::SaveFile("Material Graph (*.kiteasset)\0*.kiteasset\0", root.c_str(), "kiteasset");
         if (!chosen.empty()) {
             SaveDocumentAs(PathFromUtf8(chosen));
         } else {
             CopyBufferSafe(m_SavePathBuf, sizeof(m_SavePathBuf),
-                           PathToUtf8(FileSystem::GetAssetDirectory() / (m_Session.Document().Name + ".axleasset")));
+                           PathToUtf8(FileSystem::GetAssetDirectory() / (m_Session.Document().Name + ".kiteasset")));
             m_OpenSaveAsPopup = true;
         }
     }
 
     void MaterialGraphStudioPanel::RenderToolbar() {
-        if (ImGui::Button(AXLE_ICON_SAVE " Save")) {
+        if (ImGui::Button(KITE_ICON_SAVE " Save")) {
             TriggerSaveOrSaveAs();
         }
         ImGui::SameLine();
-        if (ImGui::Button(AXLE_ICON_SAVE_ALL " Save As")) {
+        if (ImGui::Button(KITE_ICON_SAVE_ALL " Save As")) {
             const auto root = PathToUtf8(FileSystem::GetAssetDirectory());
-            std::string chosen = FileDialogs::SaveFile("Material Graph (*.axleasset)\0*.axleasset\0", root.c_str(), "axleasset");
+            std::string chosen = FileDialogs::SaveFile("Material Graph (*.kiteasset)\0*.kiteasset\0", root.c_str(), "kiteasset");
             if (!chosen.empty()) {
                 SaveDocumentAs(PathFromUtf8(chosen));
             } else {
                 CopyBufferSafe(m_SavePathBuf, sizeof(m_SavePathBuf),
-                               m_Session.FilePath() ? PathToUtf8(*m_Session.FilePath()) : "NewMaterialGraph.axleasset");
+                               m_Session.FilePath() ? PathToUtf8(*m_Session.FilePath()) : "NewMaterialGraph.kiteasset");
                 m_OpenSaveAsPopup = true;
             }
         }
         ImGui::SameLine();
-        if (EditorWidgets::AccentButton(AXLE_ICON_CHECK " Apply", EditorTheme::PlayGreen)) {
+        if (EditorWidgets::AccentButton(KITE_ICON_CHECK " Apply", EditorTheme::PlayGreen)) {
             Apply(EffectiveTarget().Format);
         }
         ImGui::SameLine();
         ImGui::BeginDisabled(!m_Session.CanUndo());
-        if (ImGui::Button(AXLE_ICON_UNDO " Undo")) {
+        if (ImGui::Button(KITE_ICON_UNDO " Undo")) {
             if (m_Session.Undo()) {
                 m_Canvas.SetSelection(m_Session.SelectedNodeIDs());
                 RebuildCatalog();
@@ -1179,7 +1179,7 @@ namespace {
         ImGui::EndDisabled();
         ImGui::SameLine();
         ImGui::BeginDisabled(!m_Session.CanRedo());
-        if (ImGui::Button(AXLE_ICON_REDO " Redo")) {
+        if (ImGui::Button(KITE_ICON_REDO " Redo")) {
             if (m_Session.Redo()) {
                 m_Canvas.SetSelection(m_Session.SelectedNodeIDs());
                 RebuildCatalog();
@@ -1187,7 +1187,7 @@ namespace {
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
-        if (ImGui::Button(AXLE_ICON_MAXIMIZE " Frame All")) {
+        if (ImGui::Button(KITE_ICON_MAXIMIZE " Frame All")) {
             m_Canvas.FrameAll(BuildCanvasModel());
         }
         ImGui::SameLine();
@@ -1302,7 +1302,7 @@ namespace {
                     const std::string label = param.Name + " (" + ValueTypeLabel(param.Default.Type) + ")";
                     ImGui::Selectable(label.c_str(), false);
                     if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
-                        ImGui::SetDragDropPayload("AXLE_MAT_PARAM", param.Name.c_str(), param.Name.size() + 1);
+                        ImGui::SetDragDropPayload("KITE_MAT_PARAM", param.Name.c_str(), param.Name.size() + 1);
                         ImGui::Text("Parameter: %s", param.Name.c_str());
                         ImGui::EndDragDropSource();
                     }
@@ -1368,7 +1368,7 @@ namespace {
                                         std::nullopt);
                 }
                 if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
-                    ImGui::SetDragDropPayload("AXLE_NODE_TYPE", entry.TypeID.c_str(), entry.TypeID.size() + 1);
+                    ImGui::SetDragDropPayload("KITE_NODE_TYPE", entry.TypeID.c_str(), entry.TypeID.size() + 1);
                     ImGui::Text("Add %s", entry.DisplayName.c_str());
                     ImGui::EndDragDropSource();
                 }
@@ -1686,7 +1686,7 @@ namespace {
         if (meshPath.empty() || !std::filesystem::exists(meshPath)) {
             return false;
         }
-        AxleLoadedPackage pkg = AssetSerializer::LoadPackage(meshPath);
+        KiteLoadedPackage pkg = AssetSerializer::LoadPackage(meshPath);
         if (!pkg.Success || pkg.Parts.empty()) {
             return false;
         }
@@ -2310,8 +2310,8 @@ namespace {
                 }
             } else {
                 const auto settings = BuildEffectivePreviewSettings(false);
-                const auto authoredFog = m_PreviewScene ? Axle::ExtractVolumetricFog(*m_PreviewScene) : std::nullopt;
-                const auto authoredDDGI = m_PreviewScene ? Axle::ExtractDDGIProbeGrid(*m_PreviewScene) : std::nullopt;
+                const auto authoredFog = m_PreviewScene ? Kite::ExtractVolumetricFog(*m_PreviewScene) : std::nullopt;
+                const auto authoredDDGI = m_PreviewScene ? Kite::ExtractDDGIProbeGrid(*m_PreviewScene) : std::nullopt;
                 ConfigureHeadlessPreviewTargets(
                     m_HeadlessPreviewTargets, m_PreviewWidth, m_PreviewHeight, settings, false,
                     authoredFog ? &*authoredFog : nullptr, authoredDDGI ? &*authoredDDGI : nullptr);
@@ -2363,12 +2363,12 @@ namespace {
         const bool wantsSSS = graphWantsSSS ||
             (m_MatchSceneRenderPolicy && m_HasSceneRenderSettings && !settings.EnableSubsurfaceScattering
                 ? false
-                : Axle::SceneRequiresSubsurfacePass(*m_PreviewScene, settings, probeSamples));
+                : Kite::SceneRequiresSubsurfacePass(*m_PreviewScene, settings, probeSamples));
         settings = BuildEffectivePreviewSettings(wantsSSS);
         m_LastEffectivePreviewSettings = settings;
 
-        const auto authoredFog = Axle::ExtractVolumetricFog(*m_PreviewScene);
-        const auto authoredDDGI = Axle::ExtractDDGIProbeGrid(*m_PreviewScene);
+        const auto authoredFog = Kite::ExtractVolumetricFog(*m_PreviewScene);
+        const auto authoredDDGI = Kite::ExtractDDGIProbeGrid(*m_PreviewScene);
 
         EnsurePreviewResources(m_PreviewWidth, m_PreviewHeight);
 
@@ -2471,7 +2471,7 @@ namespace {
                     const auto nextMesh = static_cast<PreviewMeshType>(meshIdx);
                     if (nextMesh == PreviewMeshType::Custom && m_CustomMeshPath.empty()) {
                         const auto root = PathToUtf8(FileSystem::GetAssetDirectory());
-                        const std::string picked = FileDialogs::OpenFile("3D Mesh (*.axlemesh;*.obj;*.glb;*.gltf)\0*.axlemesh;*.obj;*.glb;*.gltf\0", root.c_str());
+                        const std::string picked = FileDialogs::OpenFile("3D Mesh (*.kitemesh;*.obj;*.glb;*.gltf)\0*.kitemesh;*.obj;*.glb;*.gltf\0", root.c_str());
                         if (!picked.empty()) {
                             LoadCustomPreviewMesh(PathFromUtf8(picked));
                         }
@@ -2482,7 +2482,7 @@ namespace {
                 ImGui::SameLine();
                 if (ImGui::Button("...##MGPvMeshPick", ImVec2(24.0f, 0.0f))) {
                     const auto root = PathToUtf8(FileSystem::GetAssetDirectory());
-                    const std::string picked = FileDialogs::OpenFile("3D Mesh (*.axlemesh;*.obj;*.glb;*.gltf)\0*.axlemesh;*.obj;*.glb;*.gltf\0", root.c_str());
+                    const std::string picked = FileDialogs::OpenFile("3D Mesh (*.kitemesh;*.obj;*.glb;*.gltf)\0*.kitemesh;*.obj;*.glb;*.gltf\0", root.c_str());
                     if (!picked.empty()) {
                         LoadCustomPreviewMesh(PathFromUtf8(picked));
                     }

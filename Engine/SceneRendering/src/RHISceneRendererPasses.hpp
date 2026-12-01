@@ -1,8 +1,8 @@
 #pragma once
 
-#include <Axle/RHISceneRenderer.hpp>
+#include <Kite/RHISceneRenderer.hpp>
 
-namespace Axle {
+namespace Kite {
     // Borrowed inputs for synchronous pass execution. No pass callback may
     // outlive this call; GPU dependencies are retained by the command journal.
     struct RHISceneRenderer::FramePassInputs {

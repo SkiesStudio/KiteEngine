@@ -1,14 +1,14 @@
-#include <Axle/Skybox.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/PrimitiveMesh.hpp>
-#include <Axle/RenderCommand.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/Skybox.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/PrimitiveMesh.hpp>
+#include <Kite/RenderCommand.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <filesystem>
 
-namespace Axle {
+namespace Kite {
 
     Skybox::Skybox(const SkyboxSpecification& spec)
         : m_Spec(spec)
@@ -145,7 +145,7 @@ namespace Axle {
             LoadHDR(m_Spec.HDRPath);
         }
 
-        AXLE_CORE_INFO("Skybox: Atmospheric & HDR Cubemap IBL pipelines initialized successfully");
+        KITE_CORE_INFO("Skybox: Atmospheric & HDR Cubemap IBL pipelines initialized successfully");
     }
 
     void Skybox::LoadHDR(const std::string& filepath) {
@@ -161,7 +161,7 @@ namespace Axle {
 
         auto resolved = FileSystem::ResolveAssetPath(filepath);
         if (!FileSystem::Exists(resolved)) {
-            AXLE_CORE_WARN("Skybox: HDR environment file '{0}' not found, falling back to procedural sky.", filepath);
+            KITE_CORE_WARN("Skybox: HDR environment file '{0}' not found, falling back to procedural sky.", filepath);
             m_Spec.Mode = SkyboxMode::ProceduralAtmospheric;
             return;
         }
@@ -172,7 +172,7 @@ namespace Axle {
         m_PrefilterMap = ibl.PrefilterMap;
         m_BRDFLUT = ibl.BRDFLUT;
         m_Spec.Mode = SkyboxMode::HDRCubemap;
-        AXLE_CORE_INFO("Skybox: Successfully loaded HDR environment map '{0}' and convolved IBL probes.", filepath);
+        KITE_CORE_INFO("Skybox: Successfully loaded HDR environment map '{0}' and convolved IBL probes.", filepath);
     }
 
     void Skybox::Render(const glm::mat4& viewMatrix, const glm::mat4& projectionMatrix) {

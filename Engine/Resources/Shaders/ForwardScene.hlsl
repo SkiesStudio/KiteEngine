@@ -1,6 +1,6 @@
 // =========================================================================
 // ForwardScene.hlsl - Unified D3D12 & Vulkan Viewport Forward Scene Shader
-// AxleEngine Multi-Backend 3D Viewport Scene Renderer
+// KiteEngine Multi-Backend 3D Viewport Scene Renderer
 // =========================================================================
 
 #include "ProceduralChecker.hlsli"

@@ -1,15 +1,15 @@
-add_library(AxlePluginRuntime STATIC
+add_library(KitePluginRuntime STATIC
     src/PluginRuntime.cpp
 )
-add_library(Axle::PluginRuntime ALIAS AxlePluginRuntime)
-target_include_directories(AxlePluginRuntime PUBLIC
+add_library(Kite::PluginRuntime ALIAS KitePluginRuntime)
+target_include_directories(KitePluginRuntime PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 )
-target_link_libraries(AxlePluginRuntime PUBLIC Axle::Plugin Axle::PluginSDK)
+target_link_libraries(KitePluginRuntime PUBLIC Kite::Plugin Kite::PluginSDK)
 if(UNIX AND NOT APPLE)
-    target_link_libraries(AxlePluginRuntime PRIVATE dl)
+    target_link_libraries(KitePluginRuntime PRIVATE dl)
 endif()
 if(MSVC)
-    target_compile_options(AxlePluginRuntime PRIVATE /W4 /FS)
+    target_compile_options(KitePluginRuntime PRIVATE /W4 /FS)
 endif()
 

@@ -1,27 +1,27 @@
 #include "RenderTestCommon.hpp"
 #include "RHIReadback.hpp"
-#include <Axle/Log.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/ImGuiLayer.hpp>
-#include <Axle/RHIViewportDescriptor.hpp>
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/RHIObjectPicker.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/ResolvedSurface.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
-#include <Axle/RHI/RHITransientResources.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/ImGuiLayer.hpp>
+#include <Kite/RHIViewportDescriptor.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/RHIObjectPicker.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/ResolvedSurface.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
+#include <Kite/RHI/RHITransientResources.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <imgui.h>
 #include <algorithm>
-#include <Axle/LightingComponents.hpp>
+#include <Kite/LightingComponents.hpp>
 
-using namespace Axle;
-using namespace Axle::RHI;
-using Axle::RenderTests::ReadTexture;
+using namespace Kite;
+using namespace Kite::RHI;
+using Kite::RenderTests::ReadTexture;
 
 static std::vector<uint8_t> ReadPinnedImage(nri::Texture* image) {
     auto& device = RHIDevice::Get(); const auto& core = device.GetNRICore();
@@ -802,7 +802,7 @@ static bool FroxelEpoch(const RHIDeviceDesc& desc) {
 }
 
 int main(int argc, char** argv) {
-    Axle::RenderTests::ConfigureFailureReporting();
+    Kite::RenderTests::ConfigureFailureReporting();
     Log::Init();
     JobSystem::Init(2);
     RHIDeviceDesc desc;
@@ -821,7 +821,7 @@ int main(int argc, char** argv) {
     RHIMeshRegistry::Get().Shutdown();
     device.Shutdown();
     JobSystem::Shutdown();
-    ok = Axle::RenderTests::Check(Axle::RHI::GetRHIValidationErrorCount() == 0,
+    ok = Kite::RenderTests::Check(Kite::RHI::GetRHIValidationErrorCount() == 0,
         "native validation reported no errors, including teardown", __FILE__, __LINE__) && ok;
     std::cout << "RHIResourceView: " << (ok ? "PASS" : "FAIL") << '\n';
     return ok ? 0 : 1;

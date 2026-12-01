@@ -1,13 +1,13 @@
-#include <Axle/UI/UIFont.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/UI/UIFont.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
 
 #include <algorithm>
 #include <fstream>
 #include <mutex>
 #include <sstream>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 
@@ -201,9 +201,9 @@ namespace Axle {
         return glm::vec2(maxWidth, totalHeight);
     }
 
-    bool UIFont::SaveToAxleFont(const std::string& filepath) const {
+    bool UIFont::SaveToKiteFont(const std::string& filepath) const {
         std::ostringstream out;
-        out << "# Axle MSDF Font Asset File\n";
+        out << "# Kite MSDF Font Asset File\n";
         out << "LineHeight: " << m_LineHeight << "\n";
         out << "Ascent: " << m_Ascent << "\n";
         out << "TextureIndex: " << m_BindlessTextureIndex << "\n";
@@ -219,7 +219,7 @@ namespace Axle {
         return FileSystem::WriteTextFile(PathFromUtf8(filepath), out.str());
     }
 
-    bool UIFont::LoadFromAxleFont(const std::string& filepath) {
+    bool UIFont::LoadFromKiteFont(const std::string& filepath) {
         const auto resolved = FileSystem::ResolveAssetPath(PathFromUtf8(filepath));
         std::string content;
         if (!resolved.empty() && FileSystem::Exists(resolved)) {
@@ -274,7 +274,7 @@ namespace Axle {
         if (inGlyph && currentCodepoint > 0) {
             m_Glyphs[currentCodepoint] = currentGlyph;
         }
-        m_SourceKey = "axlefont:" + filepath;
+        m_SourceKey = "kitefont:" + filepath;
         return !m_Glyphs.empty();
     }
 
@@ -347,4 +347,4 @@ namespace Axle {
         state.DefaultFont.reset();
     }
 
-} // namespace Axle
+} // namespace Kite

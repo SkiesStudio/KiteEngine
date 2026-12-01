@@ -1,8 +1,8 @@
-#include <Axle/ReflectionService.hpp>
+#include <Kite/ReflectionService.hpp>
 #include <algorithm>
 #include <cmath>
 #include <limits>
-namespace Axle {
+namespace Kite {
     namespace {
         bool IsFiniteVec3(const glm::vec3& v) {
             return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);

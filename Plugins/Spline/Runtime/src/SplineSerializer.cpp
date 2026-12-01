@@ -1,13 +1,13 @@
-#include <AxleSpline/SplineSerializer.hpp>
-#include <AxleSpline/SplineComponent.hpp>
-#include <AxleSpline/TrackGenerator.hpp>
-#include <Axle/Log.hpp>
+#include <KiteSpline/SplineSerializer.hpp>
+#include <KiteSpline/SplineComponent.hpp>
+#include <KiteSpline/TrackGenerator.hpp>
+#include <Kite/Log.hpp>
 #include <algorithm>
 #include <cstdio>
 #include <sstream>
 #include <string>
 
-namespace Axle::Spline {
+namespace Kite::Spline {
 
     namespace {
         static std::string Trim(const std::string& str) {

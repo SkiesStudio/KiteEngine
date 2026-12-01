@@ -1,10 +1,10 @@
-#include "AxleVehicle/VehicleComponents.hpp"
-#include "AxleVehicle/VehicleCodecs.hpp"
+#include "KiteVehicle/VehicleComponents.hpp"
+#include "KiteVehicle/VehicleCodecs.hpp"
 
 #include <sstream>
 #include <iomanip>
 
-namespace AxleVehicle {
+namespace KiteVehicle {
 
 bool SerializeChassis(const VehicleChassisComponent& comp, std::string& out) {
     if (!comp.Validate()) return false;
@@ -113,4 +113,4 @@ bool DeserializeWheel(std::string_view text, VehicleWheelComponent& comp) {
     return true;
 }
 
-} // namespace AxleVehicle
+} // namespace KiteVehicle

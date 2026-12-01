@@ -1,8 +1,8 @@
-#include <Axle/VFXCompileQueue.hpp>
+#include <Kite/VFXCompileQueue.hpp>
 #include <atomic>
 #include <chrono>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         std::atomic<uint64_t> s_NextReadyGenerationId{1ull};
@@ -492,4 +492,4 @@ namespace Axle {
         return (it != m_Entries.end()) ? it->second.LatestDiagnostics : kEmpty;
     }
 
-} // namespace Axle
+} // namespace Kite

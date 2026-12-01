@@ -1,12 +1,12 @@
 #pragma once
-#include <Axle/AnimationClip.hpp>
-#include <Axle/Skeleton.hpp>
+#include <Kite/AnimationClip.hpp>
+#include <Kite/Skeleton.hpp>
 #include <memory>
 #include <string>
 #include <unordered_set>
 #include <vector>
 
-namespace Axle::Detail {
+namespace Kite::Detail {
 
     inline bool IsAncestorNameInSkeleton(const Skeleton& rig, int boneIndex, const std::string& candidateAncestorName) {
         int current = (boneIndex >= 0 && boneIndex < static_cast<int>(rig.GetBoneCount()))

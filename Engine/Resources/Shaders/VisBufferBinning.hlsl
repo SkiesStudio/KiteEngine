@@ -42,7 +42,7 @@ StructuredBuffer<GPUBindlessMaterialRecord> g_BindlessMaterials : register(t0, s
 [numthreads(64, 1, 1)]
 void CSBinClear(uint3 tid : SV_DispatchThreadID) {
     uint idx = tid.x;
-    if (idx < AXLE_VIS_BIN_TOTAL_SLOTS) {
+    if (idx < KITE_VIS_BIN_TOTAL_SLOTS) {
         VisBinDispatchArg z;
         z.DispatchX = 0u;
         z.DispatchY = 1u;
@@ -63,7 +63,7 @@ groupshared uint gs_FgCount;
 groupshared uint gs_InvalidCount;
 groupshared uint gs_FamilyMask;
 
-[numthreads(AXLE_VIS_BIN_TILE_SIZE, AXLE_VIS_BIN_TILE_SIZE, 1)]
+[numthreads(KITE_VIS_BIN_TILE_SIZE, KITE_VIS_BIN_TILE_SIZE, 1)]
 void CSBinClassify(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
     if (gid.x >= u_Bin.TileCountX || gid.y >= u_Bin.TileCountY) {
         return;
@@ -75,7 +75,7 @@ void CSBinClassify(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
     }
     GroupMemoryBarrierWithGroupSync();
 
-    uint2 px = gid.xy * AXLE_VIS_BIN_TILE_SIZE + gtid.xy;
+    uint2 px = gid.xy * KITE_VIS_BIN_TILE_SIZE + gtid.xy;
     bool inBounds = (px.x < u_Bin.Width && px.y < u_Bin.Height);
     bool isEmptyPixel = false;
 
@@ -90,7 +90,7 @@ void CSBinClassify(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
             } else {
                 VisDrawRecord rec = g_VisDrawRecords[drawIdx];
                 GPUBindlessMaterialRecord mat = g_BindlessMaterials[rec.MaterialIndex];
-                uint fam = AxleClassifyVisMaterialFamily(rec.MaterialFlags, mat.TextureIndices1AndMeta.z);
+                uint fam = KiteClassifyVisMaterialFamily(rec.MaterialFlags, mat.TextureIndices1AndMeta.z);
                 InterlockedAdd(gs_FgCount, 1u);
                 InterlockedOr(gs_FamilyMask, (1u << fam));
             }
@@ -103,9 +103,9 @@ void CSBinClassify(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
     if (fgCount == 0u && invCount == 0u) {
         // Pure empty tile: emit clear pixel writes here and omit tile from resolve bins
         if (inBounds && isEmptyPixel) {
-            bool writeScratchMask = (u_Bin.Flags & AXLE_VIS_BIN_CLASSIFY_SCRATCH_ALPHA) != 0u;
-            bool depthOwnerCheck = (u_Bin.Flags & AXLE_VIS_BIN_CLASSIFY_DEPTH_CHECK) != 0u;
-            bool writeReceivers = (u_Bin.Flags & AXLE_VIS_BIN_CLASSIFY_WRITE_EMPTY) != 0u;
+            bool writeScratchMask = (u_Bin.Flags & KITE_VIS_BIN_CLASSIFY_SCRATCH_ALPHA) != 0u;
+            bool depthOwnerCheck = (u_Bin.Flags & KITE_VIS_BIN_CLASSIFY_DEPTH_CHECK) != 0u;
+            bool writeReceivers = (u_Bin.Flags & KITE_VIS_BIN_CLASSIFY_WRITE_EMPTY) != 0u;
             if (writeScratchMask) {
                 out_HDRColor[px] = float4(0.0, 0.0, 0.0, 0.0);
             } else if (!depthOwnerCheck) {
@@ -133,9 +133,9 @@ void CSBinClassify(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
     uint mask = gs_FamilyMask;
     uint lo = firstbitlow(mask);
     uint hi = firstbithigh(mask);
-    bool singleFamily = (mask != 0u) && (lo == hi) && (lo < AXLE_VIS_BIN_FAMILY_COUNT) && (invCount == 0u);
+    bool singleFamily = (mask != 0u) && (lo == hi) && (lo < KITE_VIS_BIN_FAMILY_COUNT) && (invCount == 0u);
 
-    uint targetSlot = AXLE_VIS_BIN_GENERIC_SLOT;
+    uint targetSlot = KITE_VIS_BIN_GENERIC_SLOT;
     bool isHomogeneous = false;
     bool overflowedSpecialized = false;
 
@@ -156,12 +156,12 @@ void CSBinClassify(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
 
     // Mixed tile, Generic family (MaterialGraph / unfamiliar), or specialized bin cap overflow -> Generic slot 4
     uint genSlot = 0u;
-    InterlockedAdd(g_OutBinArgs[AXLE_VIS_BIN_GENERIC_SLOT].DispatchX, 1u, genSlot);
+    InterlockedAdd(g_OutBinArgs[KITE_VIS_BIN_GENERIC_SLOT].DispatchX, 1u, genSlot);
     if (genSlot < u_Bin.TotalTileCapacity) {
         uint packedTile = (gid.x & 0xFFFFu) | ((gid.y & 0xFFFFu) << 16u);
-        g_OutTileLists[AXLE_VIS_BIN_GENERIC_SLOT * u_Bin.TotalTileCapacity + genSlot] = packedTile;
+        g_OutTileLists[KITE_VIS_BIN_GENERIC_SLOT * u_Bin.TotalTileCapacity + genSlot] = packedTile;
     } else {
-        InterlockedOr(g_OutBinTelemetry[15], AXLE_VIS_BIN_TELEM_FLAG_OVERFLOW);
+        InterlockedOr(g_OutBinTelemetry[15], KITE_VIS_BIN_TELEM_FLAG_OVERFLOW);
     }
 
     if (overflowedSpecialized || genSlot >= u_Bin.TotalTileCapacity) {
@@ -169,20 +169,20 @@ void CSBinClassify(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
     } else {
         InterlockedAdd(g_OutBinTelemetry[5], 1u); // MixedFallbackTileCount
     }
-    InterlockedAdd(g_OutBinTelemetry[8u + AXLE_VIS_BIN_GENERIC_SLOT], 1u);
+    InterlockedAdd(g_OutBinTelemetry[8u + KITE_VIS_BIN_GENERIC_SLOT], 1u);
 }
 
 [numthreads(1, 1, 1)]
 void CSBinFinalize() {
     uint totalTiles = u_Bin.TileCountX * u_Bin.TileCountY;
     uint flags = g_OutBinTelemetry[15];
-    bool capExceeded = (totalTiles > u_Bin.TotalTileCapacity) || ((flags & AXLE_VIS_BIN_TELEM_FLAG_OVERFLOW) != 0u);
-    if (!capExceeded && g_OutBinArgs[AXLE_VIS_BIN_GENERIC_SLOT].DispatchX > u_Bin.TotalTileCapacity) {
+    bool capExceeded = (totalTiles > u_Bin.TotalTileCapacity) || ((flags & KITE_VIS_BIN_TELEM_FLAG_OVERFLOW) != 0u);
+    if (!capExceeded && g_OutBinArgs[KITE_VIS_BIN_GENERIC_SLOT].DispatchX > u_Bin.TotalTileCapacity) {
         capExceeded = true;
     }
 
     [unroll]
-    for (uint s = 0u; s < AXLE_VIS_BIN_FAMILY_COUNT; ++s) {
+    for (uint s = 0u; s < KITE_VIS_BIN_FAMILY_COUNT; ++s) {
         uint c = min(g_OutBinArgs[s].DispatchX, min(u_Bin.SpecializedBinCap, u_Bin.TotalTileCapacity));
         g_OutBinArgs[s].DispatchX = capExceeded ? 0u : c;
         g_OutBinArgs[s].DispatchY = 1u;
@@ -190,17 +190,17 @@ void CSBinFinalize() {
     }
 
     if (capExceeded) {
-        g_OutBinArgs[AXLE_VIS_BIN_GENERIC_SLOT].DispatchX = max(1u, u_Bin.TileCountX);
-        g_OutBinArgs[AXLE_VIS_BIN_GENERIC_SLOT].DispatchY = max(1u, u_Bin.TileCountY);
-        g_OutBinArgs[AXLE_VIS_BIN_GENERIC_SLOT].DispatchZ = 1u;
-        g_OutBinTelemetry[15] = flags | AXLE_VIS_BIN_TELEM_FLAG_OVERFLOW | AXLE_VIS_BIN_TELEM_FLAG_GLOBAL_FALLBACK;
+        g_OutBinArgs[KITE_VIS_BIN_GENERIC_SLOT].DispatchX = max(1u, u_Bin.TileCountX);
+        g_OutBinArgs[KITE_VIS_BIN_GENERIC_SLOT].DispatchY = max(1u, u_Bin.TileCountY);
+        g_OutBinArgs[KITE_VIS_BIN_GENERIC_SLOT].DispatchZ = 1u;
+        g_OutBinTelemetry[15] = flags | KITE_VIS_BIN_TELEM_FLAG_OVERFLOW | KITE_VIS_BIN_TELEM_FLAG_GLOBAL_FALLBACK;
         if (g_OutBinTelemetry[6] == 0u) {
             g_OutBinTelemetry[6] = totalTiles;
         }
     } else {
-        uint gc = min(g_OutBinArgs[AXLE_VIS_BIN_GENERIC_SLOT].DispatchX, u_Bin.TotalTileCapacity);
-        g_OutBinArgs[AXLE_VIS_BIN_GENERIC_SLOT].DispatchX = gc;
-        g_OutBinArgs[AXLE_VIS_BIN_GENERIC_SLOT].DispatchY = 1u;
-        g_OutBinArgs[AXLE_VIS_BIN_GENERIC_SLOT].DispatchZ = 1u;
+        uint gc = min(g_OutBinArgs[KITE_VIS_BIN_GENERIC_SLOT].DispatchX, u_Bin.TotalTileCapacity);
+        g_OutBinArgs[KITE_VIS_BIN_GENERIC_SLOT].DispatchX = gc;
+        g_OutBinArgs[KITE_VIS_BIN_GENERIC_SLOT].DispatchY = 1u;
+        g_OutBinArgs[KITE_VIS_BIN_GENERIC_SLOT].DispatchZ = 1u;
     }
 }

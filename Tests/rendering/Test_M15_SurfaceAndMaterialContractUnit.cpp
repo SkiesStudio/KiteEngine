@@ -1,18 +1,18 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/Material.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/ResolvedSurface.hpp>
-#include <Axle/ShaderSurface.hpp>
-#include <Axle/RenderWorld.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/MaterialBindingPlan.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/ViewContext.hpp>
-#include <Axle/TemporalService.hpp>
-#include <Axle/PostProcessService.hpp>
-#include <Axle/RenderDiagnostics.hpp>
-#include <Axle/RHI/RHIViewTargets.hpp>
+#include <Kite/Material.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/ResolvedSurface.hpp>
+#include <Kite/ShaderSurface.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/MaterialBindingPlan.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/ViewContext.hpp>
+#include <Kite/TemporalService.hpp>
+#include <Kite/PostProcessService.hpp>
+#include <Kite/RenderDiagnostics.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -21,12 +21,12 @@
 #include <fstream>
 #include <sstream>
 
-#ifndef AXLE_SURFACE_NORMAL_SHADER_PATH
-#define AXLE_SURFACE_NORMAL_SHADER_PATH "Engine/Resources/Shaders/SurfaceNormal.hlsl"
+#ifndef KITE_SURFACE_NORMAL_SHADER_PATH
+#define KITE_SURFACE_NORMAL_SHADER_PATH "Engine/Resources/Shaders/SurfaceNormal.hlsl"
 #endif
 
-#ifndef AXLE_MATERIAL_SURFACE_SHADER_PATH
-#define AXLE_MATERIAL_SURFACE_SHADER_PATH "Engine/Resources/Shaders/MaterialSurface.hlsl"
+#ifndef KITE_MATERIAL_SURFACE_SHADER_PATH
+#define KITE_MATERIAL_SURFACE_SHADER_PATH "Engine/Resources/Shaders/MaterialSurface.hlsl"
 #endif
 
 namespace {
@@ -67,7 +67,7 @@ namespace {
 }
 
 bool RunM15SurfaceAndMaterialContractUnitTests() {
-    using namespace Axle;
+    using namespace Kite;
     std::cout << "  [M15SurfaceMaterial] Running M15-U3-14 through U3-19 contract tests...\n";
 
     // =========================================================================
@@ -159,7 +159,7 @@ bool RunM15SurfaceAndMaterialContractUnitTests() {
     // =========================================================================
     {
         // Shader inspection of SurfaceNormal.hlsl for alpha cutout and validity
-        std::ifstream file(AXLE_SURFACE_NORMAL_SHADER_PATH);
+        std::ifstream file(KITE_SURFACE_NORMAL_SHADER_PATH);
         if (!file.is_open()) {
             file.open("Engine/Resources/Shaders/SurfaceNormal.hlsl");
         }
@@ -184,7 +184,7 @@ bool RunM15SurfaceAndMaterialContractUnitTests() {
     // M15-U3-17.1 through 17.6: Material Unification & Parity
     // =========================================================================
     {
-        std::ifstream file(AXLE_MATERIAL_SURFACE_SHADER_PATH);
+        std::ifstream file(KITE_MATERIAL_SURFACE_SHADER_PATH);
         if (!file.is_open()) {
             file.open("Engine/Resources/Shaders/MaterialSurface.hlsl");
         }
@@ -192,9 +192,9 @@ bool RunM15SurfaceAndMaterialContractUnitTests() {
         std::stringstream ss;
         ss << file.rdbuf();
         std::string source = ss.str();
-#ifdef AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH
+#ifdef KITE_SURFACE_LIGHTING_COMMON_SHADER_PATH
         if (source.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) {
-            std::ifstream commonFile(AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
+            std::ifstream commonFile(KITE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
             if (commonFile.is_open()) {
                 std::stringstream ssCommon; ssCommon << commonFile.rdbuf();
                 source += "\n" + ssCommon.str();
@@ -214,9 +214,9 @@ bool RunM15SurfaceAndMaterialContractUnitTests() {
             "M15-U3-17.1: MaterialSurface.hlsl unifies Lambertian diffuse normalization");
         RENDER_CHECK(source.find("FresnelSchlickRoughness") != std::string::npos,
             "M15-U3-17.6: MaterialSurface.hlsl unifies ambient specular reflection response");
-        RENDER_CHECK(source.find("AxleEvaluateWorldNormal") != std::string::npos &&
+        RENDER_CHECK(source.find("KiteEvaluateWorldNormal") != std::string::npos &&
                     source.find("PSNormalMain") != std::string::npos &&
-                    source.find("AxleEvaluateMaterial(input.TexCoord)") != std::string::npos,
+                    source.find("KiteEvaluateMaterial(input.TexCoord)") != std::string::npos,
             "M15-U3-16: Material Graph normal output shares graph evaluation and TBN construction");
     }
 
@@ -318,11 +318,11 @@ bool RunM15SurfaceAndMaterialContractUnitTests() {
             "M15-U3-19.3: Extraction populates GPU MaterialConstants Dispersion parameter");
 
         // 19.4: Save / Reopen Round-Trip on disk
-        std::filesystem::path tempAxlePath = std::filesystem::temp_directory_path() / "test_m15_save_reopen.axleasset";
-        RENDER_CHECK(asset->Save(tempAxlePath), "Material successfully saved to temp axleasset file");
+        std::filesystem::path tempKitePath = std::filesystem::temp_directory_path() / "test_m15_save_reopen.kiteasset";
+        RENDER_CHECK(asset->Save(tempKitePath), "Material successfully saved to temp kiteasset file");
 
         auto loadedAsset = std::make_shared<Material>("Reloaded");
-        RENDER_CHECK(loadedAsset->Load(tempAxlePath, false), "Material successfully reloaded from temp axleasset file");
+        RENDER_CHECK(loadedAsset->Load(tempKitePath, false), "Material successfully reloaded from temp kiteasset file");
 
         RENDER_CHECK(loadedAsset->GetSheenEnabled() == asset->GetSheenEnabled(), "Save/Reopen: SheenEnabled preserved");
         RENDER_CHECK(glm::length(loadedAsset->GetSheenColor() - asset->GetSheenColor()) < 1e-4f, "Save/Reopen: SheenColor preserved");
@@ -344,7 +344,7 @@ bool RunM15SurfaceAndMaterialContractUnitTests() {
 
         // Clean up temporary files
         std::error_code ec;
-        std::filesystem::remove(tempAxlePath, ec);
+        std::filesystem::remove(tempKitePath, ec);
         std::filesystem::remove(tempFlatPath, ec);
     }
 
@@ -554,20 +554,20 @@ bool RunM15SurfaceAndMaterialContractUnitTests() {
         std::cout << "  [M15SurfaceMaterial] Running M15-U3-23 parity comparisons (lights, shadows, IBL, output policy)...\n";
 
         // Read and compare shader source files
-        std::ifstream matFile(AXLE_MATERIAL_SURFACE_SHADER_PATH);
+        std::ifstream matFile(KITE_MATERIAL_SURFACE_SHADER_PATH);
         if (!matFile.is_open()) matFile.open("Engine/Resources/Shaders/MaterialSurface.hlsl");
         RENDER_CHECK(matFile.is_open(), "MaterialSurface.hlsl is accessible");
         std::stringstream ssMat; ssMat << matFile.rdbuf();
         std::string matSource = ssMat.str();
 
-        std::ifstream fwdFile(AXLE_FORWARD_PBR_SHADER_PATH);
+        std::ifstream fwdFile(KITE_FORWARD_PBR_SHADER_PATH);
         if (!fwdFile.is_open()) fwdFile.open("Engine/Resources/Shaders/ForwardPBR.hlsl");
         RENDER_CHECK(fwdFile.is_open(), "ForwardPBR.hlsl is accessible");
         std::stringstream ssFwd; ssFwd << fwdFile.rdbuf();
         std::string fwdSource = ssFwd.str();
-#ifdef AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH
+#ifdef KITE_SURFACE_LIGHTING_COMMON_SHADER_PATH
         {
-            std::ifstream commonFile(AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
+            std::ifstream commonFile(KITE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
             if (commonFile.is_open()) {
                 std::stringstream ssCommon; ssCommon << commonFile.rdbuf();
                 const std::string commonSrc = ssCommon.str();
@@ -595,7 +595,7 @@ bool RunM15SurfaceAndMaterialContractUnitTests() {
         RENDER_CHECK(fwdSource.find("CascadeReceiver") != std::string::npos && fwdSource.find("SunShadowVisibility") != std::string::npos,
             "M15-U3-23.2: ForwardPBR evaluates cascaded directional shadow receivers");
         RENDER_CHECK(matSource.find("CascadeReceiver") != std::string::npos &&
-                     matSource.find("AxleSunShadowVisibility") != std::string::npos,
+                     matSource.find("KiteSunShadowVisibility") != std::string::npos,
             "M15-U3-23.2: MaterialSurface consumes the shared cascaded shadow receiver contract");
 
         // 23.3: Compare IBL

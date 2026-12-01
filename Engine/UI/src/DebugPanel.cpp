@@ -1,9 +1,9 @@
-#include <Axle/DebugPanel.hpp>
-#include <Axle/EditorTheme.hpp>
-#include <Axle/EditorIcons.hpp>
+#include <Kite/DebugPanel.hpp>
+#include <Kite/EditorTheme.hpp>
+#include <Kite/EditorIcons.hpp>
 #include <imgui.h>
 
-namespace Axle {
+namespace Kite {
 
     void DebugPanel::OnImGuiRender(TelemetryData& telemetry, bool* p_open) {
         if (p_open && !*p_open) return;
@@ -17,7 +17,7 @@ namespace Axle {
         }
 
         // 1. Performance Profiler
-        ImGui::TextColored(EditorTheme::CompileCyan, AXLE_ICON_GAUGE " Performance Metrics");
+        ImGui::TextColored(EditorTheme::CompileCyan, KITE_ICON_GAUGE " Performance Metrics");
         ImGui::Separator();
         
         ImVec4 fpsColor = telemetry.FPS >= 55.0f ? EditorTheme::PlayGreen
@@ -27,7 +27,7 @@ namespace Axle {
         ImGui::Text("Frame Time: %.2f ms", telemetry.DeltaTime * 1000.0f);
 
         ImGui::Spacing();
-        ImGui::TextColored(EditorTheme::AccentBlueHover, AXLE_ICON_CAMERA " Camera Transform");
+        ImGui::TextColored(EditorTheme::AccentBlueHover, KITE_ICON_CAMERA " Camera Transform");
         ImGui::Separator();
         ImGui::Text("Pos: (%.2f, %.2f, %.2f)", 
                     telemetry.CameraPosition.x, telemetry.CameraPosition.y, telemetry.CameraPosition.z);

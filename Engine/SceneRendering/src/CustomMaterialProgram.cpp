@@ -1,17 +1,17 @@
-#include <Axle/CustomMaterialProgram.hpp>
-#include <Axle/MaterialGraphRuntime.hpp>
-#include <Axle/MaterialGraphSession.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/MaterialSurfaceShader.hpp>
-#include <Axle/ResolvedSurface.hpp>
-#include <Axle/RHI/RHIBindless.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/CustomMaterialProgram.hpp>
+#include <Kite/MaterialGraphRuntime.hpp>
+#include <Kite/MaterialGraphSession.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
+#include <Kite/ResolvedSurface.hpp>
+#include <Kite/RHI/RHIBindless.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
 #include <sstream>
 #include <algorithm>
 #include <regex>
 
-namespace Axle {
+namespace Kite {
     nri::Pipeline* CreateCustomMaterialPipeline(const CustomReadyGeneration& generation,
         nri::Format colorFormat, nri::Format depthFormat, uint8_t sampleCount,
         SurfaceType surfaceType, CullMode cullMode, bool depthWrite, bool normalPass, bool reflectionTerms,
@@ -39,9 +39,9 @@ namespace Axle {
             reflectionTerms ? generation.ReflectionPSBytecode : generation.PSBytecode) };
 
         gfxDesc.Rasterizer.FillMode = nri::FillMode::SOLID;
-        if (cullMode == Axle::CullMode::Back) {
+        if (cullMode == Kite::CullMode::Back) {
             gfxDesc.Rasterizer.CullMode = nri::CullMode::BACK;
-        } else if (cullMode == Axle::CullMode::Front) {
+        } else if (cullMode == Kite::CullMode::Front) {
             gfxDesc.Rasterizer.CullMode = nri::CullMode::FRONT;
         } else {
             gfxDesc.Rasterizer.CullMode = nri::CullMode::NONE;
@@ -53,9 +53,9 @@ namespace Axle {
         gfxDesc.DepthStencil.DepthCompareOp = normalPass && !depthWrite ? nri::CompareOp::EQUAL : nri::CompareOp::LESS;
         gfxDesc.DepthStencil.DepthStencilFormat = depthFormat;
 
-        if (surfaceType == Axle::SurfaceType::Transparent) {
+        if (surfaceType == Kite::SurfaceType::Transparent) {
             gfxDesc.ColorAttachments = { RHIBlendAttachmentDesc::AlphaBlend() };
-        } else if (surfaceType == Axle::SurfaceType::Additive) {
+        } else if (surfaceType == Kite::SurfaceType::Additive) {
             gfxDesc.ColorAttachments = { RHIBlendAttachmentDesc::Additive() };
         } else {
             gfxDesc.ColorAttachments = { RHIBlendAttachmentDesc::Opaque() };
@@ -851,7 +851,7 @@ namespace Axle {
             return result;
         }
         auto builtPlan = std::get<MaterialBindingPlan>(planResult);
-        static const std::regex evalMaterialRegex(R"(MaterialSurface\s+AxleEvaluateMaterial\s*\()");
+        static const std::regex evalMaterialRegex(R"(MaterialSurface\s+KiteEvaluateMaterial\s*\()");
         const bool isMaterialSurfaceContract = hasNormalPass && hasReflectionTerms &&
             std::regex_search(annotatedSource + "\n" + vsDesc.Source, evalMaterialRegex);
         if (isMaterialSurfaceContract) {
@@ -907,4 +907,4 @@ namespace Axle {
         return result;
     }
 
-} // namespace Axle
+} // namespace Kite

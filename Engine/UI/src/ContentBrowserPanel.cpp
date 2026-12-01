@@ -1,31 +1,31 @@
-#include <Axle/Path.hpp>
-#include <Axle/TextureDescriptor.hpp>
-#include <Axle/ParticleEffectSerializer.hpp>
-#include <Axle/UI/UIParser.hpp>
-#include <Axle/ContentBrowserPanel.hpp>
-#include <Axle/Application.hpp>
-#include <Axle/ImGuiLayer.hpp>
-#include <Axle/AssetThumbnailManager.hpp>
-#include <Axle/AssetPreviewPanel.hpp>
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/AssetTypes.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/PrefabComposer.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/SceneHierarchyPanel.hpp>
-#include <Axle/PhysicsMaterial.hpp>
-#include <Axle/TerrainAsset.hpp>
-#include <Axle/HLSLStudioPanel.hpp>
-#include <Axle/MaterialGraphSession.hpp>
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AnimationDefinition.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/EditorTheme.hpp>
-#include <Axle/EditorIcons.hpp>
-#include <Axle/EditorWidgets.hpp>
-#include <Axle/UIVectorIcons.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/TextureDescriptor.hpp>
+#include <Kite/ParticleEffectSerializer.hpp>
+#include <Kite/UI/UIParser.hpp>
+#include <Kite/ContentBrowserPanel.hpp>
+#include <Kite/Application.hpp>
+#include <Kite/ImGuiLayer.hpp>
+#include <Kite/AssetThumbnailManager.hpp>
+#include <Kite/AssetPreviewPanel.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/AssetTypes.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/PrefabComposer.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/SceneHierarchyPanel.hpp>
+#include <Kite/PhysicsMaterial.hpp>
+#include <Kite/TerrainAsset.hpp>
+#include <Kite/HLSLStudioPanel.hpp>
+#include <Kite/MaterialGraphSession.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationDefinition.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/EditorTheme.hpp>
+#include <Kite/EditorIcons.hpp>
+#include <Kite/EditorWidgets.hpp>
+#include <Kite/UIVectorIcons.hpp>
+#include <Kite/Log.hpp>
 #include <imgui.h>
 #include <algorithm>
 #include <vector>
@@ -35,11 +35,11 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <shellapi.h>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/UIComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/UIComponents.hpp>
 #endif
 
-namespace Axle {
+namespace Kite {
 
     static bool CaseInsensitiveFind(const std::string& str, const std::string& query) {
         if (query.empty()) return true;
@@ -82,7 +82,7 @@ namespace Axle {
         auto ext = PathToUtf8(entry.path().extension());
         std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
 
-        if (ext == ".axlemesh" || ext == ".axle") {
+        if (ext == ".kitemesh" || ext == ".kite") {
             return { CBAssetKind::Model3D, "3D Mesh", "MSH", IM_COL32(65, 195, 255, 255) };
         }
         if (ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
@@ -94,11 +94,11 @@ namespace Axle {
         if (ext == ".hlsl" || ext == ".vert" || ext == ".frag" || ext == ".glsl" || ext == ".comp") {
             return { CBAssetKind::Shader, "Shader", "SHD", IM_COL32(205, 105, 255, 255) };
         }
-        if (ext == ".axlescene" || ext == ".scene") {
-            return { CBAssetKind::Scene, "Axle Scene", "SCN", IM_COL32(255, 85, 95, 255) };
+        if (ext == ".kitescene" || ext == ".scene") {
+            return { CBAssetKind::Scene, "Kite Scene", "SCN", IM_COL32(255, 85, 95, 255) };
         }
-        if (ext == ".axleproj") {
-            return { CBAssetKind::Project, "Axle Project", "PRJ", IM_COL32(0, 210, 180, 255) };
+        if (ext == ".kiteproj") {
+            return { CBAssetKind::Project, "Kite Project", "PRJ", IM_COL32(0, 210, 180, 255) };
         }
         if (ext == ".physmat") {
             return { CBAssetKind::PhysicsMaterial, "Physics Material", "PHY", IM_COL32(255, 165, 50, 255) };
@@ -109,40 +109,40 @@ namespace Axle {
         if (ext == ".wav" || ext == ".mp3" || ext == ".ogg" || ext == ".flac") {
             return { CBAssetKind::Audio, "Audio Clip", "AUD", IM_COL32(255, 95, 160, 255) };
         }
-        if (ext == ".axleasset") {
+        if (ext == ".kiteasset") {
             auto dslKind = AssetDSL::PeekAssetKindFromFile(PathToUtf8(entry.path()));
             switch (dslKind) {
-                case Axle::AssetKind::Material:
+                case Kite::AssetKind::Material:
                     if (MaterialGraphSession::InspectMaterialAssetFile(entry.path()) == MaterialAssetFormat::Graph) {
                         return { CBAssetKind::Material, "Material Graph", "MGRF", IM_COL32(56, 200, 175, 255) };
                     }
                     return { CBAssetKind::Material, "Material Asset", "MAT", IM_COL32(255, 135, 45, 255) };
-                case Axle::AssetKind::Texture:
+                case Kite::AssetKind::Texture:
                     return { CBAssetKind::Texture, "Texture Asset", "TEX", IM_COL32(46, 204, 113, 255) };
-                case Axle::AssetKind::Canvas:
+                case Kite::AssetKind::Canvas:
                     return { CBAssetKind::Document, "UI Canvas", "UI", IM_COL32(56, 189, 248, 255) };
-                case Axle::AssetKind::ParticleEmitter:
+                case Kite::AssetKind::ParticleEmitter:
                     return { CBAssetKind::Other, "Particle VFX", "VFX", IM_COL32(255, 75, 75, 255) };
-                case Axle::AssetKind::Mesh:
+                case Kite::AssetKind::Mesh:
                     return { CBAssetKind::Model3D, "3D Mesh", "MSH", IM_COL32(65, 195, 255, 255) };
-                case Axle::AssetKind::Terrain:
+                case Kite::AssetKind::Terrain:
                     return { CBAssetKind::Other, "Terrain", "TRN", IM_COL32(34, 197, 94, 255) };
-                case Axle::AssetKind::PhysicsMaterial:
+                case Kite::AssetKind::PhysicsMaterial:
                     return { CBAssetKind::PhysicsMaterial, "Physics Material", "PHY", IM_COL32(255, 165, 50, 255) };
-                case Axle::AssetKind::Skeleton:
+                case Kite::AssetKind::Skeleton:
                     return { CBAssetKind::Other, "Skeleton", "SKEL", IM_COL32(217, 164, 56, 255) };
-                case Axle::AssetKind::SkeletalMesh:
+                case Kite::AssetKind::SkeletalMesh:
                     return { CBAssetKind::Model3D, "Skeletal Mesh", "SKM", IM_COL32(217, 164, 56, 255) };
-                case Axle::AssetKind::AnimationClip:
+                case Kite::AssetKind::AnimationClip:
                     return { CBAssetKind::Other, "Animation Clip", "CLIP", IM_COL32(217, 164, 56, 255) };
-                case Axle::AssetKind::AnimatorController:
+                case Kite::AssetKind::AnimatorController:
                     return { CBAssetKind::Other, "Animator Controller", "CTRL", IM_COL32(217, 164, 56, 255) };
-                case Axle::AssetKind::AnimationRetargetProfile:
+                case Kite::AssetKind::AnimationRetargetProfile:
                     return { CBAssetKind::Other, "Retarget Profile", "RETG", IM_COL32(217, 164, 56, 255) };
-                case Axle::AssetKind::Prefab:
+                case Kite::AssetKind::Prefab:
                     return { CBAssetKind::Assembly, "Prefab Asset", "PFB", IM_COL32(82, 148, 226, 255) };
                 default:
-                    return { CBAssetKind::Other, "Axle Asset", "AST", IM_COL32(180, 180, 180, 255) };
+                    return { CBAssetKind::Other, "Kite Asset", "AST", IM_COL32(180, 180, 180, 255) };
             }
         }
         if (ext == ".md" || ext == ".txt" || ext == ".json" || ext == ".yaml") {
@@ -532,14 +532,14 @@ namespace Axle {
     }
 
     std::filesystem::path ContentBrowserPanel::CreateNewScene(const std::filesystem::path& parentDir, const std::string& baseName) {
-        std::filesystem::path newPath = parentDir / (baseName + ".axlescene");
+        std::filesystem::path newPath = parentDir / (baseName + ".kitescene");
         int counter = 1;
         while (std::filesystem::exists(newPath)) {
-            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".axlescene");
+            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".kitescene");
         }
         std::ofstream fout(newPath);
         if (fout.is_open()) {
-            fout << "# Axle Scene Definition File\n";
+            fout << "# Kite Scene Definition File\n";
             fout << "Scene: " << PathToUtf8(newPath.stem()) << "\n";
             fout << "Entities:\n";
             fout.close();
@@ -549,10 +549,10 @@ namespace Axle {
     }
 
     std::filesystem::path ContentBrowserPanel::CreateNewMaterial(const std::filesystem::path& parentDir, const std::string& baseName) {
-        std::filesystem::path newPath = parentDir / (baseName + ".axleasset");
+        std::filesystem::path newPath = parentDir / (baseName + ".kiteasset");
         int counter = 1;
         while (std::filesystem::exists(newPath)) {
-            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".axleasset");
+            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".kiteasset");
         }
         Material mat(PathToUtf8(newPath.stem()));
         if (mat.Save(newPath)) {
@@ -562,17 +562,17 @@ namespace Axle {
     }
 
     std::filesystem::path ContentBrowserPanel::CreateNewMaterialGraph(const std::filesystem::path& parentDir, const std::string& baseName) {
-        std::filesystem::path newPath = parentDir / (baseName + ".axleasset");
+        std::filesystem::path newPath = parentDir / (baseName + ".kiteasset");
         int counter = 1;
         for (;;) {
             std::error_code error;
             const bool exists = std::filesystem::exists(newPath, error);
             if (error) {
-                AXLE_CORE_ERROR("Cannot create Material Graph asset '{}': {}", PathToUtf8(newPath), error.message());
+                KITE_CORE_ERROR("Cannot create Material Graph asset '{}': {}", PathToUtf8(newPath), error.message());
                 return {};
             }
             if (!exists) break;
-            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".axleasset");
+            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".kiteasset");
         }
         MaterialGraphSession session;
         session.NewDocument(PathToUtf8(newPath.stem()));
@@ -581,19 +581,19 @@ namespace Axle {
             AssetManager::GetOrCreateMetadata(newPath);
             return newPath;
         }
-        AXLE_CORE_ERROR("Create Material Graph asset '{}': {}", PathToUtf8(newPath), diag.Message);
+        KITE_CORE_ERROR("Create Material Graph asset '{}': {}", PathToUtf8(newPath), diag.Message);
         return {};
     }
 
     bool ContentBrowserPanel::OpenAssetPath(const std::filesystem::path& path) {
         std::string ext = PathToUtf8(path.extension());
         std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-        if ((ext == ".axlescene" || ext == ".scene") && m_OnOpenSceneCallback) {
+        if ((ext == ".kitescene" || ext == ".scene") && m_OnOpenSceneCallback) {
             m_OnOpenSceneCallback(path);
             SetStatusNotification("Loaded scene: " + PathToUtf8(path.filename()));
             return true;
         }
-        if (ext == ".axleproj" && m_OnOpenProjectCallback) {
+        if (ext == ".kiteproj" && m_OnOpenProjectCallback) {
             m_OnOpenProjectCallback(path);
             SetStatusNotification("Loaded project: " + PathToUtf8(path.filename()));
             return true;
@@ -603,7 +603,7 @@ namespace Axle {
             SetStatusNotification("Opened HLSL Shader Studio: " + PathToUtf8(path.filename()));
             return true;
         }
-        if (ext == ".axleasset") {
+        if (ext == ".kiteasset") {
             const AssetKind kind = AssetDSL::PeekAssetKindFromFile(PathToUtf8(path));
             if (kind == AssetKind::Canvas && m_OnOpenUICanvasCallback) {
                 m_OnOpenUICanvasCallback(path);
@@ -646,10 +646,10 @@ namespace Axle {
     }
 
     std::filesystem::path ContentBrowserPanel::CreateNewTexture(const std::filesystem::path& parentDir, const std::string& baseName) {
-        std::filesystem::path newPath = parentDir / (baseName + ".axleasset");
+        std::filesystem::path newPath = parentDir / (baseName + ".kiteasset");
         int counter = 1;
         while (std::filesystem::exists(newPath)) {
-            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".axleasset");
+            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".kiteasset");
         }
         TextureDescriptor desc;
         desc.Name = PathToUtf8(newPath.stem());
@@ -665,17 +665,17 @@ namespace Axle {
     }
 
     std::filesystem::path ContentBrowserPanel::CreateNewVFXAsset(const std::filesystem::path& parentDir, const std::string& baseName) {
-        std::filesystem::path newPath = parentDir / (baseName + ".axleasset");
+        std::filesystem::path newPath = parentDir / (baseName + ".kiteasset");
         int counter = 1;
         for (;;) {
             std::error_code error;
             const bool exists = std::filesystem::exists(newPath, error);
             if (error) {
-                AXLE_CORE_ERROR("Cannot create VFX asset '{}': {}", PathToUtf8(newPath), error.message());
+                KITE_CORE_ERROR("Cannot create VFX asset '{}': {}", PathToUtf8(newPath), error.message());
                 return {};
             }
             if (!exists) break;
-            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".axleasset");
+            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".kiteasset");
         }
         ParticleEffectDefinition effectDef;
         effectDef.Name = PathToUtf8(newPath.stem());
@@ -685,15 +685,15 @@ namespace Axle {
             return newPath;
         }
         for (const auto& diagnostic : diags)
-            AXLE_CORE_ERROR("Create VFX asset '{}': {}", PathToUtf8(newPath), diagnostic.Message);
+            KITE_CORE_ERROR("Create VFX asset '{}': {}", PathToUtf8(newPath), diagnostic.Message);
         return {};
     }
 
     std::filesystem::path ContentBrowserPanel::CreateNewCanvas(const std::filesystem::path& parentDir, const std::string& baseName) {
-        std::filesystem::path newPath = parentDir / (baseName + ".axleasset");
+        std::filesystem::path newPath = parentDir / (baseName + ".kiteasset");
         int counter = 1;
         while (std::filesystem::exists(newPath)) {
-            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".axleasset");
+            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".kiteasset");
         }
         UIDocument doc;
         auto* root = doc.CreateNode<UICanvasNode>(nullptr);
@@ -707,12 +707,12 @@ namespace Axle {
     }
 
     std::filesystem::path ContentBrowserPanel::CreateNewMesh(const std::filesystem::path& parentDir, const std::string& baseName) {
-        std::filesystem::path newPath = parentDir / (baseName + ".axleasset");
+        std::filesystem::path newPath = parentDir / (baseName + ".kiteasset");
         int counter = 1;
         while (std::filesystem::exists(newPath)) {
-            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".axleasset");
+            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".kiteasset");
         }
-        AxleMeshSource mesh;
+        KiteMeshSource mesh;
         mesh.Name = PathToUtf8(newPath.stem());
         mesh.BoundingSize = glm::vec3(1.0f);
         mesh.HalfExtent = glm::vec3(0.5f);
@@ -729,18 +729,18 @@ namespace Axle {
             4, 5, 1, 1, 0, 4
         };
 
-        if (AssetSerializer::SaveToAxleText(newPath, mesh)) {
+        if (AssetSerializer::SaveToKiteText(newPath, mesh)) {
             AssetManager::GetOrCreateMetadata(newPath);
         }
         return newPath;
     }
 
     std::filesystem::path ContentBrowserPanel::CreateNewAnimationClip(const std::filesystem::path& parentDir, const std::string& baseName) {
-        std::filesystem::path newPath = parentDir / (baseName + ".axleasset");
+        std::filesystem::path newPath = parentDir / (baseName + ".kiteasset");
         int counter = 1;
         std::error_code ec;
         while (std::filesystem::exists(newPath, ec)) {
-            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".axleasset");
+            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".kiteasset");
         }
         AnimationClipDefinition def;
         def.SchemaVersion = 1;
@@ -757,11 +757,11 @@ namespace Axle {
     }
 
     std::filesystem::path ContentBrowserPanel::CreateNewAnimatorController(const std::filesystem::path& parentDir, const std::string& baseName) {
-        std::filesystem::path newPath = parentDir / (baseName + ".axleasset");
+        std::filesystem::path newPath = parentDir / (baseName + ".kiteasset");
         int counter = 1;
         std::error_code ec;
         while (std::filesystem::exists(newPath, ec)) {
-            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".axleasset");
+            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".kiteasset");
         }
         AnimatorControllerDefinition def;
         def.SchemaVersion = 1;
@@ -776,18 +776,18 @@ namespace Axle {
     }
 
     std::filesystem::path ContentBrowserPanel::CreateNewRetargetProfile(const std::filesystem::path& parentDir, const std::string& baseName) {
-        std::filesystem::path newPath = parentDir / (baseName + ".axleasset");
+        std::filesystem::path newPath = parentDir / (baseName + ".kiteasset");
         int counter = 1;
         std::error_code ec;
         while (std::filesystem::exists(newPath, ec)) {
-            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".axleasset");
+            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".kiteasset");
         }
         AnimationRetargetProfileDefinition def;
         def.SchemaVersion = 1;
         def.Id = GenerateAnimationId();
         def.Name = PathToUtf8(newPath.stem());
-        def.SourceSkeletonRef = "Source.axleasset";
-        def.TargetSkeletonRef = "Target.axleasset";
+        def.SourceSkeletonRef = "Source.kiteasset";
+        def.TargetSkeletonRef = "Target.kiteasset";
         def.JointMappings.push_back({ GenerateAnimationId(), "Root", "", "Root", "", RetargetChainRole::Root, false });
         if (AnimationAssetCodec::SaveRetargetProfile(PathToUtf8(newPath), def)) {
             AssetManager::GetOrCreateMetadata(newPath);
@@ -810,31 +810,31 @@ namespace Axle {
         std::ofstream fout(newPath);
         if (fout.is_open()) {
             fout << "#pragma once\n";
-            fout << "#include <Axle/ScriptableEntity.hpp>\n";
-            fout << "#include <Axle/ScriptRegistry.hpp>\n";
-            fout << "#include <Axle/Components.hpp>\n";
-            fout << "#include <Axle/Input.hpp>\n";
-            fout << "#include <Axle/KeyCodes.hpp>\n\n";
-            fout << "class " << className << " : public Axle::ScriptableEntity {\n";
+            fout << "#include <Kite/ScriptableEntity.hpp>\n";
+            fout << "#include <Kite/ScriptRegistry.hpp>\n";
+            fout << "#include <Kite/Components.hpp>\n";
+            fout << "#include <Kite/Input.hpp>\n";
+            fout << "#include <Kite/KeyCodes.hpp>\n\n";
+            fout << "class " << className << " : public Kite::ScriptableEntity {\n";
             fout << "public:\n";
             fout << "    float Speed = 10.0f;\n";
             fout << "    bool Enabled = true;\n\n";
             fout << "    void OnCreate() override {\n";
             fout << "        // Called once on play mode start\n";
             fout << "    }\n\n";
-            fout << "    void OnUpdate(Axle::Timestep ts) override {\n";
+            fout << "    void OnUpdate(Kite::Timestep ts) override {\n";
             fout << "        (void)ts;\n";
             fout << "        // Update per-frame logic\n";
             fout << "    }\n\n";
             fout << "    void OnDestroy() override {\n";
             fout << "        // Called on cleanup\n";
             fout << "    }\n\n";
-            fout << "    AXLE_SCRIPT_FIELDS(" << className << ",\n";
-            fout << "        AXLE_FIELD(Speed, 0.0f, 100.0f, \"Movement speed\"),\n";
-            fout << "        AXLE_FIELD(Enabled, \"Enable script execution\")\n";
+            fout << "    KITE_SCRIPT_FIELDS(" << className << ",\n";
+            fout << "        KITE_FIELD(Speed, 0.0f, 100.0f, \"Movement speed\"),\n";
+            fout << "        KITE_FIELD(Enabled, \"Enable script execution\")\n";
             fout << "    )\n";
             fout << "};\n\n";
-            fout << "AXLE_REGISTER_SCRIPT(" << className << ");\n";
+            fout << "KITE_REGISTER_SCRIPT(" << className << ");\n";
             fout.close();
         }
         return newPath;
@@ -857,19 +857,19 @@ namespace Axle {
         std::ofstream hppOut(hppPath);
         if (hppOut.is_open()) {
             hppOut << "#pragma once\n";
-            hppOut << "#include <Axle/ScriptableEntity.hpp>\n";
-            hppOut << "#include <Axle/ScriptRegistry.hpp>\n";
-            hppOut << "#include <Axle/Components.hpp>\n\n";
-            hppOut << "class " << className << " : public Axle::ScriptableEntity {\n";
+            hppOut << "#include <Kite/ScriptableEntity.hpp>\n";
+            hppOut << "#include <Kite/ScriptRegistry.hpp>\n";
+            hppOut << "#include <Kite/Components.hpp>\n\n";
+            hppOut << "class " << className << " : public Kite::ScriptableEntity {\n";
             hppOut << "public:\n";
             hppOut << "    float Speed = 10.0f;\n";
             hppOut << "    bool Enabled = true;\n\n";
             hppOut << "    void OnCreate() override;\n";
-            hppOut << "    void OnUpdate(Axle::Timestep ts) override;\n";
+            hppOut << "    void OnUpdate(Kite::Timestep ts) override;\n";
             hppOut << "    void OnDestroy() override;\n\n";
-            hppOut << "    AXLE_SCRIPT_FIELDS(" << className << ",\n";
-            hppOut << "        AXLE_FIELD(Speed, 0.0f, 100.0f, \"Movement speed\"),\n";
-            hppOut << "        AXLE_FIELD(Enabled, \"Enable script execution\")\n";
+            hppOut << "    KITE_SCRIPT_FIELDS(" << className << ",\n";
+            hppOut << "        KITE_FIELD(Speed, 0.0f, 100.0f, \"Movement speed\"),\n";
+            hppOut << "        KITE_FIELD(Enabled, \"Enable script execution\")\n";
             hppOut << "    )\n";
             hppOut << "};\n";
             hppOut.close();
@@ -879,16 +879,16 @@ namespace Axle {
         std::ofstream cppOut(cppPath);
         if (cppOut.is_open()) {
             cppOut << "#include \"" << className << ".hpp\"\n";
-            cppOut << "#include <Axle/Log.hpp>\n\n";
-            cppOut << "AXLE_REGISTER_SCRIPT(" << className << ");\n\n";
+            cppOut << "#include <Kite/Log.hpp>\n\n";
+            cppOut << "KITE_REGISTER_SCRIPT(" << className << ");\n\n";
             cppOut << "void " << className << "::OnCreate() {\n";
-            cppOut << "    AXLE_INFO(\"" << className << "::OnCreate() called\");\n";
+            cppOut << "    KITE_INFO(\"" << className << "::OnCreate() called\");\n";
             cppOut << "}\n\n";
-            cppOut << "void " << className << "::OnUpdate(Axle::Timestep ts) {\n";
+            cppOut << "void " << className << "::OnUpdate(Kite::Timestep ts) {\n";
             cppOut << "    (void)ts;\n";
             cppOut << "}\n\n";
             cppOut << "void " << className << "::OnDestroy() {\n";
-            cppOut << "    AXLE_INFO(\"" << className << "::OnDestroy() called\");\n";
+            cppOut << "    KITE_INFO(\"" << className << "::OnDestroy() called\");\n";
             cppOut << "}\n";
             cppOut.close();
         }
@@ -897,10 +897,10 @@ namespace Axle {
     }
 
     std::filesystem::path ContentBrowserPanel::CreateNewPhysicsMaterial(const std::filesystem::path& parentDir, const std::string& baseName) {
-        std::filesystem::path newPath = parentDir / (baseName + ".axleasset");
+        std::filesystem::path newPath = parentDir / (baseName + ".kiteasset");
         int counter = 1;
         while (std::filesystem::exists(newPath)) {
-            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".axleasset");
+            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".kiteasset");
         }
         PhysicsMaterial defaultPhysMat;
         defaultPhysMat.Name = PathToUtf8(newPath.stem());
@@ -914,10 +914,10 @@ namespace Axle {
     }
 
     std::filesystem::path ContentBrowserPanel::CreateNewTerrain(const std::filesystem::path& parentDir, const std::string& baseName) {
-        std::filesystem::path newPath = parentDir / (baseName + ".axleasset");
+        std::filesystem::path newPath = parentDir / (baseName + ".kiteasset");
         int counter = 1;
         while (std::filesystem::exists(newPath)) {
-            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".axleasset");
+            newPath = parentDir / (baseName + "_" + std::to_string(counter++) + ".kiteasset");
         }
         TerrainAsset defaultTerrain;
         defaultTerrain.Name = PathToUtf8(newPath.stem());
@@ -1071,14 +1071,14 @@ namespace Axle {
     void ContentBrowserPanel::RenderTopBar() {
         // Folder Tree Drawer Toggle
         if (EditorWidgets::HudIconButton("##CBTreeToggle",
-                m_ShowFolderTree ? AXLE_ICON_PANEL_LEFT_CLOSE : AXLE_ICON_PANEL_LEFT_OPEN,
+                m_ShowFolderTree ? KITE_ICON_PANEL_LEFT_CLOSE : KITE_ICON_PANEL_LEFT_OPEN,
                 m_ShowFolderTree, "Toggle Folder Tree Sidebar", {}, ImVec2(28.0f, 24.0f))) {
             m_ShowFolderTree = !m_ShowFolderTree;
         }
         ImGui::SameLine(0.0f, 6.0f);
 
         // UE5 "+ Add" Asset Button
-        if (EditorWidgets::AccentButton(AXLE_ICON_PLUS " Add " AXLE_ICON_CHEVRON_DOWN "##CBAddBtn",
+        if (EditorWidgets::AccentButton(KITE_ICON_PLUS " Add " KITE_ICON_CHEVRON_DOWN "##CBAddBtn",
                                         EditorTheme::AccentBlue, ImVec2(72.0f, 24.0f))) {
             ImGui::OpenPopup("ProjectCreatePopup");
         }
@@ -1105,34 +1105,34 @@ namespace Axle {
             if (ImGui::MenuItem("Scene")) {
                 CreateNewScene(m_CurrentDirectory);
             }
-            if (ImGui::MenuItem("Material Asset (.axleasset)")) {
+            if (ImGui::MenuItem("Material Asset (.kiteasset)")) {
                 CreateNewMaterial(m_CurrentDirectory);
             }
-            if (ImGui::MenuItem("Material Graph (.axleasset)")) {
+            if (ImGui::MenuItem("Material Graph (.kiteasset)")) {
                 auto path = CreateNewMaterialGraph(m_CurrentDirectory);
                 SetStatusNotification(path.empty() ? "Could not create Material Graph. See Console."
                                                   : "Created Material Graph: " + PathToUtf8(path.filename()));
                 if (!path.empty()) RefreshThumbnails();
             }
-            if (ImGui::MenuItem("Texture Asset (.axleasset)")) {
+            if (ImGui::MenuItem("Texture Asset (.kiteasset)")) {
                 CreateNewTexture(m_CurrentDirectory);
             }
-            if (ImGui::MenuItem("VFX Asset (.axleasset)")) {
+            if (ImGui::MenuItem("VFX Asset (.kiteasset)")) {
                 auto path = CreateNewVFXAsset(m_CurrentDirectory);
                 SetStatusNotification(path.empty() ? "Could not create VFX asset. See Console."
                                                   : "Created VFX Asset: " + PathToUtf8(path.filename()));
                 if (!path.empty()) RefreshThumbnails();
             }
-            if (ImGui::MenuItem("UI Canvas Asset (.axleasset)")) {
+            if (ImGui::MenuItem("UI Canvas Asset (.kiteasset)")) {
                 CreateNewCanvas(m_CurrentDirectory);
             }
-            if (ImGui::MenuItem("3D Mesh Asset (.axleasset)")) {
+            if (ImGui::MenuItem("3D Mesh Asset (.kiteasset)")) {
                 CreateNewMesh(m_CurrentDirectory);
             }
-            if (ImGui::MenuItem("Physics Material Asset (.axleasset)")) {
+            if (ImGui::MenuItem("Physics Material Asset (.kiteasset)")) {
                 CreateNewPhysicsMaterial(m_CurrentDirectory);
             }
-            if (ImGui::MenuItem("Terrain Asset (.axleasset)")) {
+            if (ImGui::MenuItem("Terrain Asset (.kiteasset)")) {
                 CreateNewTerrain(m_CurrentDirectory);
             }
             if (ImGui::BeginMenu("Advanced")) {
@@ -1145,11 +1145,11 @@ namespace Axle {
                 }
                 ImGui::EndMenu();
             }
-            if (ImGui::MenuItem("Prefab Asset (.axleasset)")) {
-                std::filesystem::path newPrefabPath = m_CurrentDirectory / "New_Prefab.axleasset";
+            if (ImGui::MenuItem("Prefab Asset (.kiteasset)")) {
+                std::filesystem::path newPrefabPath = m_CurrentDirectory / "New_Prefab.kiteasset";
                 int counter = 1;
                 while (std::filesystem::exists(newPrefabPath)) {
-                    newPrefabPath = m_CurrentDirectory / ("New_Prefab_" + std::to_string(counter++) + ".axleasset");
+                    newPrefabPath = m_CurrentDirectory / ("New_Prefab_" + std::to_string(counter++) + ".kiteasset");
                 }
                 if (PrefabSerializer::CreateEmptyPrefab(newPrefabPath, PathToUtf8(newPrefabPath.stem()))) {
                     AssetManager::GetOrCreateMetadata(newPrefabPath);
@@ -1169,7 +1169,7 @@ namespace Axle {
         if (!canGoBack) {
             ImGui::BeginDisabled(true);
         }
-        if (ImGui::Button(AXLE_ICON_ARROW_LEFT " Back", ImVec2(64.0f, 24.0f))) {
+        if (ImGui::Button(KITE_ICON_ARROW_LEFT " Back", ImVec2(64.0f, 24.0f))) {
             m_CurrentDirectory = m_CurrentDirectory.parent_path();
             m_SelectedEntry.clear();
         }
@@ -1178,7 +1178,7 @@ namespace Axle {
         }
 
         ImGui::SameLine(0.0f, 4.0f);
-        if (ImGui::Button(AXLE_ICON_REFRESH "##CBRefresh", ImVec2(28.0f, 24.0f))) {
+        if (ImGui::Button(KITE_ICON_REFRESH "##CBRefresh", ImVec2(28.0f, 24.0f))) {
             RefreshThumbnails();
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
@@ -1194,20 +1194,20 @@ namespace Axle {
         EditorWidgets::ToolbarSeparator(16.0f);
 
         ImGui::SameLine(0.0f, 6.0f);
-        if (ImGui::Button(AXLE_ICON_FOLDER_OPEN " Explore", ImVec2(76.0f, 24.0f))) {
+        if (ImGui::Button(KITE_ICON_FOLDER_OPEN " Explore", ImVec2(76.0f, 24.0f))) {
 #ifdef _WIN32
             ShellExecuteW(nullptr, L"open", m_CurrentDirectory.c_str(), nullptr, nullptr, SW_SHOWDEFAULT);
 #endif
         }
 
         ImGui::SameLine(0.0f, 6.0f);
-        if (EditorWidgets::AccentButton(AXLE_ICON_HAMMER " Compile (F9)", EditorTheme::CatVFX, ImVec2(118.0f, 24.0f))) {
+        if (EditorWidgets::AccentButton(KITE_ICON_HAMMER " Compile (F9)", EditorTheme::CatVFX, ImVec2(118.0f, 24.0f))) {
             if (m_OnCompileAssetsCallback) {
                 m_OnCompileAssetsCallback();
             }
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
-            ImGui::SetTooltip("Compile modified .axle models into GPU binary cache (.axlebin) and hot-reload active scene entities (F9)");
+            ImGui::SetTooltip("Compile modified .kite models into GPU binary cache (.kitebin) and hot-reload active scene entities (F9)");
         }
     }
 
@@ -1218,7 +1218,7 @@ namespace Axle {
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, EditorTheme::AccentBlueSoft);
 
         // Root "Assets" Chip
-        if (ImGui::Button(AXLE_ICON_HOME " Assets")) {
+        if (ImGui::Button(KITE_ICON_HOME " Assets")) {
             m_CurrentDirectory = m_RootDirectory;
             m_SelectedEntry.clear();
         }
@@ -1231,7 +1231,7 @@ namespace Axle {
             for (const auto& part : relative) {
                 accum /= part;
                 ImGui::SameLine(0.0f, 4.0f);
-                ImGui::TextColored(EditorTheme::TextMuted, AXLE_ICON_CHEVRON_RIGHT);
+                ImGui::TextColored(EditorTheme::TextMuted, KITE_ICON_CHEVRON_RIGHT);
                 ImGui::SameLine(0.0f, 4.0f);
                 if (ImGui::Button(PathToUtf8(part).c_str())) {
                     m_CurrentDirectory = accum;
@@ -1263,7 +1263,7 @@ namespace Axle {
             ImGui::SameLine();
             ImGui::TextColored(EditorTheme::TextMuted, "|");
             ImGui::SameLine();
-            ImGui::TextColored(EditorTheme::PlayGreen, AXLE_ICON_CIRCLE_CHECK " %s", m_StatusNotificationMessage.c_str());
+            ImGui::TextColored(EditorTheme::PlayGreen, KITE_ICON_CIRCLE_CHECK " %s", m_StatusNotificationMessage.c_str());
         }
 
         // Single clean Thumbnail Zoom Slider on the right
@@ -1272,7 +1272,7 @@ namespace Axle {
         float rightX = ImGui::GetWindowWidth() - totalRightW - 14.0f;
         if (rightX > ImGui::GetCursorPosX()) {
             ImGui::SameLine(rightX);
-            ImGui::TextColored(EditorTheme::TextMuted, AXLE_ICON_ZOOM_OUT);
+            ImGui::TextColored(EditorTheme::TextMuted, KITE_ICON_ZOOM_OUT);
             ImGui::SameLine(0.0f, 4.0f);
             ImGui::SetNextItemWidth(sliderWidth);
             ImGui::SliderFloat("##ThumbnailSize", &m_ThumbnailSize, 52.0f, 148.0f, "%.0f px");
@@ -1280,7 +1280,7 @@ namespace Axle {
                 ImGui::SetTooltip("Adjust Asset Card Size (52px - 148px)");
             }
             ImGui::SameLine(0.0f, 4.0f);
-            ImGui::TextColored(EditorTheme::TextMuted, AXLE_ICON_ZOOM_IN);
+            ImGui::TextColored(EditorTheme::TextMuted, KITE_ICON_ZOOM_IN);
         }
     }
 
@@ -1398,7 +1398,7 @@ namespace Axle {
                         } else if (!OpenAssetPath(path)) {
                             std::string dblExt = PathToUtf8(path.extension());
                             std::transform(dblExt.begin(), dblExt.end(), dblExt.begin(), ::tolower);
-                            if (dblExt == ".axleasset" &&
+                            if (dblExt == ".kiteasset" &&
                                 AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)) == AssetKind::Material &&
                                 m_OnOpenFlatMaterialInStudioCallback) {
                                 m_OnOpenFlatMaterialInStudioCallback(path);
@@ -1416,8 +1416,8 @@ namespace Axle {
                         if (m_AssetPreviewPanel && !isDir) {
                             std::string ext = PathToUtf8(path.extension());
                             std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-                            if (ext == ".axle" || ext == ".axlemesh" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx" ||
-                                (ext == ".axleasset" && PrefabSerializer::IsPrefabFile(path))) {
+                            if (ext == ".kite" || ext == ".kitemesh" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx" ||
+                                (ext == ".kiteasset" && PrefabSerializer::IsPrefabFile(path))) {
                                 m_AssetPreviewPanel->SetAsset(path);
                             }
                         }
@@ -1440,7 +1440,7 @@ namespace Axle {
                             }
                         }
 
-                        if (ext == ".axlescene" || ext == ".scene") {
+                        if (ext == ".kitescene" || ext == ".scene") {
                             if (ImGui::MenuItem("Open Scene in Viewport")) {
                                 if (m_OnOpenSceneCallback) {
                                     m_OnOpenSceneCallback(path);
@@ -1448,7 +1448,7 @@ namespace Axle {
                                 }
                             }
                             ImGui::Separator();
-                        } else if (ext == ".axleproj") {
+                        } else if (ext == ".kiteproj") {
                             if (ImGui::MenuItem("Open Project")) {
                                 if (m_OnOpenProjectCallback) {
                                     m_OnOpenProjectCallback(path);
@@ -1456,7 +1456,7 @@ namespace Axle {
                                 }
                             }
                             ImGui::Separator();
-                        } else if (ext == ".axleasset") {
+                        } else if (ext == ".kiteasset") {
                             const auto assetKind = AssetDSL::PeekAssetKindFromFile(PathToUtf8(path));
                             if (assetKind == AssetKind::Canvas) {
                                 if (ImGui::MenuItem("Open in UI Canvas Designer")) {
@@ -1475,13 +1475,13 @@ namespace Axle {
                             } else if (assetKind == AssetKind::Material) {
                                 const auto matFormat = MaterialGraphSession::InspectMaterialAssetFile(path);
                                 if (matFormat == MaterialAssetFormat::Graph) {
-                                    if (ImGui::MenuItem(AXLE_ICON_PALETTE "  Open in Material Studio Tab")) {
+                                    if (ImGui::MenuItem(KITE_ICON_PALETTE "  Open in Material Studio Tab")) {
                                         if (m_OnOpenMaterialGraphCallback) {
                                             m_OnOpenMaterialGraphCallback(path);
                                         }
                                     }
                                 } else {
-                                    if (ImGui::MenuItem(AXLE_ICON_PALETTE "  Open in Material Studio Tab (Convert to Graph)")) {
+                                    if (ImGui::MenuItem(KITE_ICON_PALETTE "  Open in Material Studio Tab (Convert to Graph)")) {
                                         if (m_OnOpenFlatMaterialInStudioCallback) {
                                             m_OnOpenFlatMaterialInStudioCallback(path);
                                         }
@@ -1495,10 +1495,10 @@ namespace Axle {
                                     }
                                 }
                                 if (ImGui::MenuItem("Create Prefab Variant")) {
-                                    std::filesystem::path varPath = path.parent_path() / (PathToUtf8(path.stem()) + "_Variant.axleasset");
+                                    std::filesystem::path varPath = path.parent_path() / (PathToUtf8(path.stem()) + "_Variant.kiteasset");
                                     int counter = 1;
                                     while (FileSystem::Exists(varPath)) {
-                                        varPath = path.parent_path() / (PathToUtf8(path.stem()) + "_Variant_" + std::to_string(counter++) + ".axleasset");
+                                        varPath = path.parent_path() / (PathToUtf8(path.stem()) + "_Variant_" + std::to_string(counter++) + ".kiteasset");
                                     }
                                     PrefabDocument variantDoc = PrefabComposer::CreateVariantDocument(path, PathToUtf8(varPath.stem()));
                                     if (variantDoc.IsValid && PrefabSerializer::SavePrefabDocument(varPath, variantDoc)) {
@@ -1524,7 +1524,7 @@ namespace Axle {
                                        assetKind == AssetKind::AnimationClip ||
                                        assetKind == AssetKind::AnimatorController ||
                                        assetKind == AssetKind::AnimationRetargetProfile) {
-                                if (ImGui::MenuItem(AXLE_ICON_FILM "  Open in Animation Studio")) {
+                                if (ImGui::MenuItem(KITE_ICON_FILM "  Open in Animation Studio")) {
                                     if (m_OnOpenAnimationStudioCallback) {
                                         m_OnOpenAnimationStudioCallback(path);
                                     }
@@ -1533,15 +1533,15 @@ namespace Axle {
                             }
                         }
 
-                        if (ext == ".axlemesh" || ext == ".axlebin") {
+                        if (ext == ".kitemesh" || ext == ".kitebin") {
                             if (ImGui::MenuItem("Convert to Wavefront OBJ (.obj)")) {
                                 auto outObj = path.parent_path() / (PathToUtf8(path.stem()) + ".obj");
-                                if (AssetSerializer::ConvertAxleToOBJ(path, outObj)) {
+                                if (AssetSerializer::ConvertKiteToOBJ(path, outObj)) {
                                     SetStatusNotification("Exported to " + PathToUtf8(outObj.filename()));
                                 }
                             }
 
-                            if (ext == ".axle") {
+                            if (ext == ".kite") {
                                 std::ifstream manifestCheck(path);
                                 std::string manifestLine;
                                 bool isPackage = false;
@@ -1553,7 +1553,7 @@ namespace Axle {
                                 }
                                 if (isPackage) {
                                     if (ImGui::MenuItem("Export Subparts to Separate .obj Files")) {
-                                        if (AssetSerializer::ConvertAxlePackagePartsToOBJ(path)) {
+                                        if (AssetSerializer::ConvertKitePackagePartsToOBJ(path)) {
                                             SetStatusNotification("Exported subparts to " + PathToUtf8(path.stem()) + "_obj_parts/");
                                         }
                                     }
@@ -1566,21 +1566,21 @@ namespace Axle {
                                     m_OnImportModelCallback(path);
                                 }
                             }
-                            if (ImGui::MenuItem("Convert to Axle Mesh (.axle)")) {
-                                auto outAxle = path.parent_path() / (PathToUtf8(path.stem()) + ".axle");
-                                if (AssetSerializer::AutoConvertModel(path, outAxle)) {
-                                    SetStatusNotification("Converted to " + PathToUtf8(outAxle.filename()));
+                            if (ImGui::MenuItem("Convert to Kite Mesh (.kite)")) {
+                                auto outKite = path.parent_path() / (PathToUtf8(path.stem()) + ".kite");
+                                if (AssetSerializer::AutoConvertModel(path, outKite)) {
+                                    SetStatusNotification("Converted to " + PathToUtf8(outKite.filename()));
                                 }
                             }
                             ImGui::Separator();
                         }
 
                         if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".hdr") {
-                            std::filesystem::path descPath = path.parent_path() / (PathToUtf8(path.stem()) + ".axleasset");
+                            std::filesystem::path descPath = path.parent_path() / (PathToUtf8(path.stem()) + ".kiteasset");
                             std::error_code ec;
                             bool hasDesc = std::filesystem::exists(descPath, ec);
                             if (!hasDesc) {
-                                if (ImGui::MenuItem("Create Texture Descriptor (.axleasset)")) {
+                                if (ImGui::MenuItem("Create Texture Descriptor (.kiteasset)")) {
                                     auto desc = TextureDescriptor::CreateFromImageFile(path, FileSystem::GetAssetDirectory());
                                     if (TextureDescriptor::Save(PathToUtf8(descPath), desc)) {
                                         AssetManager::GetOrCreateMetadata(descPath);
@@ -1591,7 +1591,7 @@ namespace Axle {
                                     }
                                 }
                             } else {
-                                if (ImGui::MenuItem("Edit Texture Descriptor (.axleasset)")) {
+                                if (ImGui::MenuItem("Edit Texture Descriptor (.kiteasset)")) {
                                     if (m_OnSelectAssetCallback) {
                                         m_OnSelectAssetCallback(descPath);
                                     }
@@ -1828,7 +1828,7 @@ namespace Axle {
                 ImGui::EndTable();
             }
 
-            // Drag & Drop Target: Accept SCENE_HIERARCHY_ENTITY to package as Prefab Assembly (.axle)
+            // Drag & Drop Target: Accept SCENE_HIERARCHY_ENTITY to package as Prefab Assembly (.kite)
             if (ImGui::BeginDragDropTarget()) {
                 if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("SCENE_HIERARCHY_ENTITY")) {
                     uint32_t droppedId = *static_cast<const uint32_t*>(payload->Data);
@@ -1857,12 +1857,12 @@ namespace Axle {
                         RefreshThumbnails();
                     }
                     ImGui::Separator();
-                    if (ImGui::MenuItem("Scene (.axlescene)")) {
+                    if (ImGui::MenuItem("Scene (.kitescene)")) {
                         auto p = CreateNewScene(m_CurrentDirectory);
                         SetStatusNotification("Created Scene: " + PathToUtf8(p.filename()));
                         RefreshThumbnails();
                     }
-                    if (ImGui::MenuItem("Material Asset (.axleasset)")) {
+                    if (ImGui::MenuItem("Material Asset (.kiteasset)")) {
                         auto p = CreateNewMaterial(m_CurrentDirectory);
                         SetStatusNotification("Created Material Asset: " + PathToUtf8(p.filename()));
                         if (m_OnSelectAssetCallback) {
@@ -1870,7 +1870,7 @@ namespace Axle {
                         }
                         RefreshThumbnails();
                     }
-                    if (ImGui::MenuItem("Material Graph (.axleasset)")) {
+                    if (ImGui::MenuItem("Material Graph (.kiteasset)")) {
                         auto p = CreateNewMaterialGraph(m_CurrentDirectory);
                         SetStatusNotification(p.empty() ? "Could not create Material Graph. See Console."
                                                         : "Created Material Graph: " + PathToUtf8(p.filename()));
@@ -1881,7 +1881,7 @@ namespace Axle {
                             RefreshThumbnails();
                         }
                     }
-                    if (ImGui::MenuItem("Texture Asset (.axleasset)")) {
+                    if (ImGui::MenuItem("Texture Asset (.kiteasset)")) {
                         auto p = CreateNewTexture(m_CurrentDirectory);
                         SetStatusNotification("Created Texture Asset: " + PathToUtf8(p.filename()));
                         if (m_OnSelectAssetCallback) {
@@ -1889,7 +1889,7 @@ namespace Axle {
                         }
                         RefreshThumbnails();
                     }
-                    if (ImGui::MenuItem("VFX Asset (.axleasset)")) {
+                    if (ImGui::MenuItem("VFX Asset (.kiteasset)")) {
                         auto p = CreateNewVFXAsset(m_CurrentDirectory);
                         SetStatusNotification(p.empty() ? "Could not create VFX asset. See Console."
                                                         : "Created VFX Asset: " + PathToUtf8(p.filename()));
@@ -1898,7 +1898,7 @@ namespace Axle {
                             RefreshThumbnails();
                         }
                     }
-                    if (ImGui::MenuItem("UI Canvas Asset (.axleasset)")) {
+                    if (ImGui::MenuItem("UI Canvas Asset (.kiteasset)")) {
                         auto p = CreateNewCanvas(m_CurrentDirectory);
                         SetStatusNotification("Created UI Canvas Asset: " + PathToUtf8(p.filename()));
                         if (m_OnSelectAssetCallback) {
@@ -1906,7 +1906,7 @@ namespace Axle {
                         }
                         RefreshThumbnails();
                     }
-                    if (ImGui::MenuItem("3D Mesh Asset (.axleasset)")) {
+                    if (ImGui::MenuItem("3D Mesh Asset (.kiteasset)")) {
                         auto p = CreateNewMesh(m_CurrentDirectory);
                         SetStatusNotification("Created 3D Mesh Asset: " + PathToUtf8(p.filename()));
                         if (m_OnSelectAssetCallback) {
@@ -1915,7 +1915,7 @@ namespace Axle {
                         RefreshThumbnails();
                     }
                     if (ImGui::BeginMenu("Animation")) {
-                        if (ImGui::MenuItem("Animation Clip (.axleasset)")) {
+                        if (ImGui::MenuItem("Animation Clip (.kiteasset)")) {
                             auto p = CreateNewAnimationClip(m_CurrentDirectory);
                             if (!p.empty()) {
                                 SetStatusNotification("Created Animation Clip: " + PathToUtf8(p.filename()));
@@ -1923,7 +1923,7 @@ namespace Axle {
                                 RefreshThumbnails();
                             }
                         }
-                        if (ImGui::MenuItem("Animator Controller (.axleasset)")) {
+                        if (ImGui::MenuItem("Animator Controller (.kiteasset)")) {
                             auto p = CreateNewAnimatorController(m_CurrentDirectory);
                             if (!p.empty()) {
                                 SetStatusNotification("Created Animator Controller: " + PathToUtf8(p.filename()));
@@ -1931,7 +1931,7 @@ namespace Axle {
                                 RefreshThumbnails();
                             }
                         }
-                        if (ImGui::MenuItem("Retarget Profile (.axleasset)")) {
+                        if (ImGui::MenuItem("Retarget Profile (.kiteasset)")) {
                             auto p = CreateNewRetargetProfile(m_CurrentDirectory);
                             if (!p.empty()) {
                                 SetStatusNotification("Created Retarget Profile: " + PathToUtf8(p.filename()));
@@ -1953,12 +1953,12 @@ namespace Axle {
                         SetStatusNotification("Created C++ Class: " + PathToUtf8(hppP.stem()) + " (.hpp & .cpp)");
                         RefreshThumbnails();
                     }
-                    if (ImGui::MenuItem("Physics Material Asset (.axleasset)")) {
+                    if (ImGui::MenuItem("Physics Material Asset (.kiteasset)")) {
                         auto p = CreateNewPhysicsMaterial(m_CurrentDirectory);
                         SetStatusNotification("Created Physics Material: " + PathToUtf8(p.filename()));
                         RefreshThumbnails();
                     }
-                    if (ImGui::MenuItem("Terrain Asset (.axleasset)")) {
+                    if (ImGui::MenuItem("Terrain Asset (.kiteasset)")) {
                         auto p = CreateNewTerrain(m_CurrentDirectory);
                         SetStatusNotification("Created Terrain Asset: " + PathToUtf8(p.filename()));
                         RefreshThumbnails();
@@ -1974,11 +1974,11 @@ namespace Axle {
                         }
                         ImGui::EndMenu();
                     }
-                    if (ImGui::MenuItem("Prefab Asset (.axleasset)")) {
-                        std::filesystem::path newPrefabPath = m_CurrentDirectory / "New_Prefab.axleasset";
+                    if (ImGui::MenuItem("Prefab Asset (.kiteasset)")) {
+                        std::filesystem::path newPrefabPath = m_CurrentDirectory / "New_Prefab.kiteasset";
                         int counter = 1;
                         while (std::filesystem::exists(newPrefabPath)) {
-                            newPrefabPath = m_CurrentDirectory / ("New_Prefab_" + std::to_string(counter++) + ".axleasset");
+                            newPrefabPath = m_CurrentDirectory / ("New_Prefab_" + std::to_string(counter++) + ".kiteasset");
                         }
                         if (PrefabSerializer::CreateEmptyPrefab(newPrefabPath, PathToUtf8(newPrefabPath.stem()))) {
                             AssetManager::GetOrCreateMetadata(newPrefabPath);

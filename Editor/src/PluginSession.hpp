@@ -2,13 +2,13 @@
 #include "PluginBuild.hpp"
 #include "PluginRestartSnapshot.hpp"
 #include "PluginEditorServices.hpp"
-#include <Axle/Project.hpp>
+#include <Kite/Project.hpp>
 #include <future>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
-namespace Axle {
+namespace Kite {
 struct PluginSessionEnvironment {
     std::filesystem::path EnginePlugins;
     std::filesystem::path SdkDirectory;

@@ -1,14 +1,14 @@
-#include <Axle/MaterialGraphSession.hpp>
-#include <Axle/BlockText.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/UUID.hpp>
+#include <Kite/MaterialGraphSession.hpp>
+#include <Kite/BlockText.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/UUID.hpp>
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <set>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 namespace {
 
     bool Fail(MaterialGraphDiagnostic* error,
@@ -156,7 +156,7 @@ namespace {
     }
 
     std::string StripOptionalFileIdentity(std::string_view source) {
-        if (source.rfind("# AxleFileIdentity:", 0) == 0) {
+        if (source.rfind("# KiteFileIdentity:", 0) == 0) {
             const auto nl = source.find('\n');
             if (nl == std::string_view::npos) return {};
             return std::string(source.substr(nl + 1));

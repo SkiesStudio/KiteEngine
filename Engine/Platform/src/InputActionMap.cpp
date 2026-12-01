@@ -1,9 +1,9 @@
-#include <Axle/InputActionMap.hpp>
-#include <Axle/Input.hpp>
+#include <Kite/InputActionMap.hpp>
+#include <Kite/Input.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 
     void InputActionMap::Clear() {
         m_Actions.clear();

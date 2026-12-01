@@ -3,9 +3,9 @@
 #include <string>
 #include <vector>
 #include <filesystem>
-#include <Axle/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
 
-namespace Axle {
+namespace Kite {
     class Scene;
 
     // CPU-testable acceptance helpers

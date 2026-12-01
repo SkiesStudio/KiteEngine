@@ -1,20 +1,20 @@
-#include <Axle/JobSystem.hpp>
-#include <Axle/BuildEnvironment.hpp>
-#include <Axle/ScriptCompiler.hpp>
-#include <Axle/ScriptHotReloadManager.hpp>
-#include <Axle/ScriptRegistry.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/JobSystemEnkiTS.hpp>
-#include <Axle/ParallelECS.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/BuildEnvironment.hpp>
+#include <Kite/ScriptCompiler.hpp>
+#include <Kite/ScriptHotReloadManager.hpp>
+#include <Kite/ScriptRegistry.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/JobSystemEnkiTS.hpp>
+#include <Kite/ParallelECS.hpp>
+#include <Kite/Log.hpp>
 
 #include <iostream>
 #include <fstream>
@@ -32,7 +32,7 @@ namespace {
 // ECSJ-01: Script Compiler Async Completion Thread Probe
 // ============================================================================
 int RunCompilerThreadProbe(const std::filesystem::path& workspace) {
-    Axle::JobSystem::Init(2);
+    Kite::JobSystem::Init(2);
     const auto fixtureDir = workspace / "compiler_probe";
     std::filesystem::create_directories(fixtureDir);
 
@@ -48,21 +48,21 @@ int RunCompilerThreadProbe(const std::filesystem::path& workspace) {
 
     // Configure fixture once
     const std::filesystem::path fixtureBuildDir = fixtureDir / "build";
-#ifdef AXLE_TEST_CMAKE_GENERATOR
-    const std::string generator = AXLE_TEST_CMAKE_GENERATOR;
+#ifdef KITE_TEST_CMAKE_GENERATOR
+    const std::string generator = KITE_TEST_CMAKE_GENERATOR;
 #else
     const std::string generator = "Ninja Multi-Config";
 #endif
-    const std::string cachedGenerator = Axle::ReadCMakeCacheGenerator(fixtureBuildDir);
+    const std::string cachedGenerator = Kite::ReadCMakeCacheGenerator(fixtureBuildDir);
     if (!cachedGenerator.empty() && !generator.empty() && cachedGenerator != generator) {
         std::error_code ec;
         std::filesystem::remove_all(fixtureBuildDir, ec);
     }
-    if (Axle::GeneratorRequiresMSVCEnvironment(generator)) {
+    if (Kite::GeneratorRequiresMSVCEnvironment(generator)) {
         std::string envError;
-        if (!Axle::EnsureMSVCEnvironmentInCurrentProcess({}, &envError)) {
+        if (!Kite::EnsureMSVCEnvironmentInCurrentProcess({}, &envError)) {
             std::cerr << "ERROR: " << envError << '\n';
-            Axle::JobSystem::Shutdown();
+            Kite::JobSystem::Shutdown();
             return 2;
         }
     }
@@ -72,11 +72,11 @@ int RunCompilerThreadProbe(const std::filesystem::path& workspace) {
     }
     if (std::system(configureCmd.c_str()) != 0) {
         std::cerr << "ERROR: Compiler fixture configure failed\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 2;
     }
 
-    auto& compiler = Axle::ScriptCompiler::Get();
+    auto& compiler = Kite::ScriptCompiler::Get();
     compiler.SetWorkspaceDirectory(fixtureDir);
     compiler.SetTarget("CompilerProbeTarget");
 #ifdef NDEBUG
@@ -90,7 +90,7 @@ int RunCompilerThreadProbe(const std::filesystem::path& workspace) {
     std::atomic<bool> callbackOnMain{false};
     std::atomic<bool> compilationSucceeded{false};
 
-    const bool started = compiler.CompileAsync([&](const Axle::CompilationResult& res) {
+    const bool started = compiler.CompileAsync([&](const Kite::CompilationResult& res) {
         callbackRan = true;
         compilationSucceeded = res.Success;
         callbackOnMain = (std::this_thread::get_id() == mainThreadId);
@@ -105,18 +105,18 @@ int RunCompilerThreadProbe(const std::filesystem::path& workspace) {
 
     if (!started || !callbackRan.load() || !compilationSucceeded.load()) {
         std::cerr << "ERROR: Successful compiler fixture prerequisite did not complete\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 2;
     }
 
     // Architectural assertion: completion callback must run on the owner / main thread
     if (!callbackOnMain.load()) {
         std::cerr << "DEFECT REPRODUCED [ECSJ-01]: ScriptCompiler callback executed on background worker thread\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
 
-    Axle::JobSystem::Shutdown();
+    Kite::JobSystem::Shutdown();
     std::cout << "RESULT ecsj-01-compiler-thread PASS" << std::endl;
     return 0;
 }
@@ -125,7 +125,7 @@ int RunCompilerThreadProbe(const std::filesystem::path& workspace) {
 // ECSJ-02: External Thread Identity and Main-Thread Delivery Probe
 // ============================================================================
 int RunThreadIdentityProbe(bool registeredProducer = false) {
-    Axle::JobSystem::Init(2);
+    Kite::JobSystem::Init(2);
     const std::thread::id mainThreadId = std::this_thread::get_id();
     std::atomic<uint32_t> rawEnki{0};
     std::atomic<uint32_t> wrapperIndex{0};
@@ -134,18 +134,18 @@ int RunThreadIdentityProbe(bool registeredProducer = false) {
     std::atomic<uint32_t> callbackCount{0};
 
     auto produce = [&] {
-        auto* sched = Axle::JobSystem::GetScheduler();
-        rawEnki = sched ? sched->GetThreadNum() : Axle::InvalidThreadIndex;
-        wrapperIndex = Axle::JobSystem::GetCurrentThreadIndex();
-        incorrectlyMain = Axle::JobSystem::IsMainThread();
-        Axle::JobSystem::DispatchToMainThread([&] {
+        auto* sched = Kite::JobSystem::GetScheduler();
+        rawEnki = sched ? sched->GetThreadNum() : Kite::InvalidThreadIndex;
+        wrapperIndex = Kite::JobSystem::GetCurrentThreadIndex();
+        incorrectlyMain = Kite::JobSystem::IsMainThread();
+        Kite::JobSystem::DispatchToMainThread([&] {
             callbackOnMain = (std::this_thread::get_id() == mainThreadId);
             callbackCount.fetch_add(1);
         });
     };
     if (registeredProducer) {
         // This already-correct production path proves the probe accepts queued delivery.
-        auto task = Axle::JobSystem::Dispatch(produce);
+        auto task = Kite::JobSystem::Dispatch(produce);
         while (!task.IsComplete()) std::this_thread::yield();
         task.Wait();
     } else {
@@ -154,11 +154,11 @@ int RunThreadIdentityProbe(bool registeredProducer = false) {
     }
 
     const auto callbacksBeforePump = callbackCount.load();
-    Axle::JobSystem::RunPinnedTasks();
-    Axle::JobSystem::PumpMainThreadCompletions();
+    Kite::JobSystem::RunPinnedTasks();
+    Kite::JobSystem::PumpMainThreadCompletions();
     const auto callbacksAfterPump = callbackCount.load();
     const bool deliveredOnMain = callbackOnMain.load();
-    Axle::JobSystem::Shutdown();
+    Kite::JobSystem::Shutdown();
 
     std::cout << "raw_index=" << rawEnki.load() << " wrapper_index=" << wrapperIndex.load()
               << " incorrectlyMain=" << incorrectlyMain.load()
@@ -177,12 +177,12 @@ int RunThreadIdentityProbe(bool registeredProducer = false) {
 // ECSJ-03: Single-Thread Jolt Bridge Destruction Hang & Passing Control
 // ============================================================================
 int RunBridgeProbe(bool useControlDrain) {
-    Axle::JobSystem::Init(1);
-    Axle::PhysicsEngine::Init();
+    Kite::JobSystem::Init(1);
+    Kite::PhysicsEngine::Init();
 
     std::atomic<bool> ran{false};
     {
-        auto bridge = std::make_unique<Axle::JobSystemEnkiTS>(16, 8);
+        auto bridge = std::make_unique<Kite::JobSystemEnkiTS>(16, 8);
         auto barrier = bridge->CreateBarrier();
         auto job = bridge->CreateJob("ProbeJob", JPH::Color::sWhite, [&] {
             ran = true;
@@ -198,20 +198,20 @@ int RunBridgeProbe(bool useControlDrain) {
 
         if (useControlDrain) {
             std::cout << "Control: calling JobSystem::WaitForAll() before bridge destruction" << std::endl;
-            Axle::JobSystem::WaitForAll();
+            Kite::JobSystem::WaitForAll();
         }
 
         std::cout << "Destroying bridge" << std::endl;
         if (!useControlDrain && ran.load())
-            std::cout << "AXLE_TEST_READY ecsj-03-bridge-hang" << std::endl;
+            std::cout << "KITE_TEST_READY ecsj-03-bridge-hang" << std::endl;
         bridge.reset();
         if (!useControlDrain)
-            std::cout << "AXLE_TEST_COMPLETED ecsj-03-bridge-hang" << std::endl;
+            std::cout << "KITE_TEST_COMPLETED ecsj-03-bridge-hang" << std::endl;
         std::cout << "Bridge destruction returned" << std::endl;
     }
 
-    Axle::PhysicsEngine::Shutdown();
-    Axle::JobSystem::Shutdown();
+    Kite::PhysicsEngine::Shutdown();
+    Kite::JobSystem::Shutdown();
 
     if (!ran.load()) {
         std::cerr << "ERROR: Jolt job did not execute\n";
@@ -226,74 +226,74 @@ int RunBridgeProbe(bool useControlDrain) {
 // ============================================================================
 int RunEJ01LifecycleAdmissionProbe() {
     // 1. Stopped state check
-    if (Axle::JobSystem::IsInitialized() ||
-        Axle::JobSystem::GetState() != Axle::JobSystemState::Stopped ||
-        Axle::JobSystem::GetTotalThreadCount() != 0 ||
-        Axle::JobSystem::GetDedicatedWorkerThreadCount() != 0 ||
-        Axle::JobSystem::GetCurrentThreadIndex() != Axle::InvalidThreadIndex) {
+    if (Kite::JobSystem::IsInitialized() ||
+        Kite::JobSystem::GetState() != Kite::JobSystemState::Stopped ||
+        Kite::JobSystem::GetTotalThreadCount() != 0 ||
+        Kite::JobSystem::GetDedicatedWorkerThreadCount() != 0 ||
+        Kite::JobSystem::GetCurrentThreadIndex() != Kite::InvalidThreadIndex) {
         std::cerr << "FAIL [EJ-01]: Stopped state invariants violated\n";
         return 1;
     }
 
     // 2. Establish owner on main thread with Init(2)
-    Axle::JobSystem::Init(2);
-    if (!Axle::JobSystem::IsInitialized() ||
-        !Axle::JobSystem::IsMainThread() ||
-        Axle::JobSystem::GetState() != Axle::JobSystemState::Running ||
-        Axle::JobSystem::GetTotalThreadCount() != 2 ||
-        Axle::JobSystem::GetDedicatedWorkerThreadCount() != 1 ||
-        Axle::JobSystem::GetCurrentThreadIndex() != 0 ||
-        !Axle::JobSystem::IsValidSchedulerContext()) {
+    Kite::JobSystem::Init(2);
+    if (!Kite::JobSystem::IsInitialized() ||
+        !Kite::JobSystem::IsMainThread() ||
+        Kite::JobSystem::GetState() != Kite::JobSystemState::Running ||
+        Kite::JobSystem::GetTotalThreadCount() != 2 ||
+        Kite::JobSystem::GetDedicatedWorkerThreadCount() != 1 ||
+        Kite::JobSystem::GetCurrentThreadIndex() != 0 ||
+        !Kite::JobSystem::IsValidSchedulerContext()) {
         std::cerr << "FAIL [EJ-01]: Main thread initialization invariants violated\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
-    const Axle::u32 epoch1 = Axle::JobSystem::GetEpoch();
+    const Kite::u32 epoch1 = Kite::JobSystem::GetEpoch();
 
     // 3. Verify external thread identity and rejection of scheduler operations
     std::atomic<bool> externalOk{true};
     std::atomic<bool> externalLambdaRan{false};
     std::thread externalThread([&] {
-        if (Axle::JobSystem::IsMainThread()) externalOk = false;
-        if (Axle::JobSystem::GetCurrentThreadIndex() != Axle::InvalidThreadIndex) externalOk = false;
-        if (Axle::JobSystem::IsValidSchedulerContext()) externalOk = false;
+        if (Kite::JobSystem::IsMainThread()) externalOk = false;
+        if (Kite::JobSystem::GetCurrentThreadIndex() != Kite::InvalidThreadIndex) externalOk = false;
+        if (Kite::JobSystem::IsValidSchedulerContext()) externalOk = false;
 
         // External Init / Shutdown calls must be rejected
-        Axle::JobSystem::Init(4);
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Init(4);
+        Kite::JobSystem::Shutdown();
 
         // External Dispatch must return invalid handle and NOT run lambda inline
-        auto handle = Axle::JobSystem::Dispatch([&] {
+        auto handle = Kite::JobSystem::Dispatch([&] {
             externalLambdaRan = true;
         });
         if (handle.IsValid()) externalOk = false;
 
         // External ParallelFor must not execute or crash
-        Axle::JobSystem::ParallelFor(10, [&](Axle::u32) {
+        Kite::JobSystem::ParallelFor(10, [&](Kite::u32) {
             externalLambdaRan = true;
         });
 
         // External Wait / WaitForAll / RunPinnedTasks must not crash or hang
-        Axle::JobSystem::Wait(nullptr);
-        Axle::JobSystem::WaitForAll();
-        Axle::JobSystem::RunPinnedTasks();
+        Kite::JobSystem::Wait(nullptr);
+        Kite::JobSystem::WaitForAll();
+        Kite::JobSystem::RunPinnedTasks();
     });
     externalThread.join();
 
     if (!externalOk.load() || externalLambdaRan.load()) {
         std::cerr << "FAIL [EJ-01]: External thread checks or rejection failed\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
 
     // 4. Verify worker thread context from within an admitted task
     std::atomic<bool> workerOk{false};
     std::atomic<bool> taskRan{false};
-    auto workerTask = Axle::JobSystem::Dispatch([&] {
-        const Axle::u32 idx = Axle::JobSystem::GetCurrentThreadIndex();
-        const bool main = Axle::JobSystem::IsMainThread();
-        const bool validContext = Axle::JobSystem::IsValidSchedulerContext();
-        if (!main && validContext && idx != Axle::InvalidThreadIndex && idx < 2) {
+    auto workerTask = Kite::JobSystem::Dispatch([&] {
+        const Kite::u32 idx = Kite::JobSystem::GetCurrentThreadIndex();
+        const bool main = Kite::JobSystem::IsMainThread();
+        const bool validContext = Kite::JobSystem::IsValidSchedulerContext();
+        if (!main && validContext && idx != Kite::InvalidThreadIndex && idx < 2) {
             workerOk = true;
         }
         taskRan = true;
@@ -305,37 +305,37 @@ int RunEJ01LifecycleAdmissionProbe() {
     workerTask.Wait();
     if (!workerOk.load()) {
         std::cerr << "FAIL [EJ-01]: Worker thread context verification failed\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
 
     // 5. Shutdown and verify stopped state retains owner identity
-    Axle::JobSystem::Shutdown();
-    if (Axle::JobSystem::IsInitialized() ||
-        !Axle::JobSystem::IsMainThread() ||
-        Axle::JobSystem::GetState() != Axle::JobSystemState::Stopped ||
-        Axle::JobSystem::GetTotalThreadCount() != 0 ||
-        Axle::JobSystem::GetDedicatedWorkerThreadCount() != 0 ||
-        Axle::JobSystem::GetCurrentThreadIndex() != Axle::InvalidThreadIndex) {
+    Kite::JobSystem::Shutdown();
+    if (Kite::JobSystem::IsInitialized() ||
+        !Kite::JobSystem::IsMainThread() ||
+        Kite::JobSystem::GetState() != Kite::JobSystemState::Stopped ||
+        Kite::JobSystem::GetTotalThreadCount() != 0 ||
+        Kite::JobSystem::GetDedicatedWorkerThreadCount() != 0 ||
+        Kite::JobSystem::GetCurrentThreadIndex() != Kite::InvalidThreadIndex) {
         std::cerr << "FAIL [EJ-01]: Stopped state after shutdown violated\n";
         return 1;
     }
 
     // 6. Reinitialization with Init(1) -> 1 total thread, 0 dedicated workers, new epoch
-    Axle::JobSystem::Init(1);
-    const Axle::u32 epoch2 = Axle::JobSystem::GetEpoch();
-    if (!Axle::JobSystem::IsInitialized() ||
+    Kite::JobSystem::Init(1);
+    const Kite::u32 epoch2 = Kite::JobSystem::GetEpoch();
+    if (!Kite::JobSystem::IsInitialized() ||
         epoch2 <= epoch1 ||
-        Axle::JobSystem::GetTotalThreadCount() != 1 ||
-        Axle::JobSystem::GetDedicatedWorkerThreadCount() != 0) {
+        Kite::JobSystem::GetTotalThreadCount() != 1 ||
+        Kite::JobSystem::GetDedicatedWorkerThreadCount() != 0) {
         std::cerr << "FAIL [EJ-01]: Reinitialization with Init(1) failed\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
-    Axle::JobSystem::Shutdown();
+    Kite::JobSystem::Shutdown();
 
     // 7. Barrier-coordinated admission vs shutdown
-    Axle::JobSystem::Init(2);
+    Kite::JobSystem::Init(2);
 
     std::atomic<bool> taskAStarted{false};
     std::atomic<bool> taskARelease{false};
@@ -343,14 +343,14 @@ int RunEJ01LifecycleAdmissionProbe() {
     std::atomic<bool> childCRan{false};
     std::atomic<bool> rejectedTaskRan{false};
 
-    auto taskA = Axle::JobSystem::Dispatch([&] {
+    auto taskA = Kite::JobSystem::Dispatch([&] {
         taskAStarted.store(true, std::memory_order_release);
         while (!taskARelease.load(std::memory_order_acquire)) {
             std::this_thread::yield();
         }
 
         // Inside task A, dispatch child task C (admitted permit)
-        auto childHandle = Axle::JobSystem::Dispatch([&] {
+        auto childHandle = Kite::JobSystem::Dispatch([&] {
             childCRan.store(true, std::memory_order_release);
         });
         if (childHandle.IsValid()) {
@@ -368,7 +368,7 @@ int RunEJ01LifecycleAdmissionProbe() {
         taskARelease.store(true, std::memory_order_release);
     });
 
-    Axle::JobSystem::Shutdown();
+    Kite::JobSystem::Shutdown();
     releaser.join();
 
     if (!taskAFinished.load() || !childCRan.load()) {
@@ -377,7 +377,7 @@ int RunEJ01LifecycleAdmissionProbe() {
     }
 
     // After shutdown, dispatch must reject new work
-    auto postShutdownHandle = Axle::JobSystem::Dispatch([&] {
+    auto postShutdownHandle = Kite::JobSystem::Dispatch([&] {
         rejectedTaskRan = true;
     });
     if (postShutdownHandle.IsValid() || rejectedTaskRan.load()) {
@@ -386,13 +386,13 @@ int RunEJ01LifecycleAdmissionProbe() {
     }
 
     // Safe reinitialization
-    Axle::JobSystem::Init(2);
-    if (!Axle::JobSystem::IsInitialized() || Axle::JobSystem::GetEpoch() <= epoch2) {
+    Kite::JobSystem::Init(2);
+    if (!Kite::JobSystem::IsInitialized() || Kite::JobSystem::GetEpoch() <= epoch2) {
         std::cerr << "FAIL [EJ-01]: Safe reinitialization after draining failed\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
-    Axle::JobSystem::Shutdown();
+    Kite::JobSystem::Shutdown();
 
     std::cout << "RESULT ej01-lifecycle-admission PASS" << std::endl;
     return 0;
@@ -405,20 +405,20 @@ int RunEJ01ReviewFixProbe() {
     std::cout << "[EJ01-Fix] Running review fixes verification probe..." << std::endl;
 
     // --- Subtest 1: EJ01-R1 External Direct Access Rejection ---
-    Axle::JobSystem::Init(2);
+    Kite::JobSystem::Init(2);
     std::atomic<bool> externalDirectAccessRejected{false};
     std::atomic<bool> externalDispatchRejected{false};
     std::atomic<bool> externalTryAdmitRejected{false};
 
     std::thread externalTester([&] {
         // 1. External thread calling GetScheduler() must return nullptr and be diagnosed
-        enki::TaskScheduler* sched = Axle::JobSystem::GetScheduler();
+        enki::TaskScheduler* sched = Kite::JobSystem::GetScheduler();
         if (sched == nullptr) {
             externalDirectAccessRejected.store(true);
         }
 
         // 2. External thread calling Dispatch directly must be rejected
-        auto handle = Axle::JobSystem::Dispatch([] {});
+        auto handle = Kite::JobSystem::Dispatch([] {});
         if (!handle.IsValid()) {
             externalDispatchRejected.store(true);
         }
@@ -428,7 +428,7 @@ int RunEJ01ReviewFixProbe() {
             DummyTask() : enki::ITaskSet(1) {}
             void ExecuteRange(enki::TaskSetPartition, uint32_t) override {}
         } dummy;
-        if (!Axle::JobSystem::TryAdmitTaskSet(&dummy)) {
+        if (!Kite::JobSystem::TryAdmitTaskSet(&dummy)) {
             externalTryAdmitRejected.store(true);
         }
     });
@@ -436,7 +436,7 @@ int RunEJ01ReviewFixProbe() {
 
     if (!externalDirectAccessRejected.load() || !externalDispatchRejected.load() || !externalTryAdmitRejected.load()) {
         std::cerr << "[EJ01-Fix] FAILED: External thread direct access / dispatch was not cleanly rejected!\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
 
@@ -445,11 +445,11 @@ int RunEJ01ReviewFixProbe() {
     std::thread forgeryTester([&] {
         // Attempting to instantiate Detail::TaskExecutionScope from an external thread
         {
-            Axle::Detail::TaskExecutionScope scope;
+            Kite::Detail::TaskExecutionScope scope;
             // GetActiveTaskDepth() must remain 0 because constructor rejected invalid context
-            if (Axle::JobSystem::GetActiveTaskDepth() == 0 && !Axle::JobSystem::IsValidSchedulerContext()) {
+            if (Kite::JobSystem::GetActiveTaskDepth() == 0 && !Kite::JobSystem::IsValidSchedulerContext()) {
                 // And dispatch still rejected
-                auto h = Axle::JobSystem::Dispatch([] {});
+                auto h = Kite::JobSystem::Dispatch([] {});
                 if (!h.IsValid()) {
                     forgeryRejected.store(true);
                 }
@@ -460,7 +460,7 @@ int RunEJ01ReviewFixProbe() {
 
     if (!forgeryRejected.load()) {
         std::cerr << "[EJ01-Fix] FAILED: External permit forgery was not rejected!\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
 
@@ -471,7 +471,7 @@ int RunEJ01ReviewFixProbe() {
     std::atomic<bool> rootRejectedInQuiescing{false};
 
     // Dispatch a root task that holds worker until main thread initiates shutdown
-    auto parentJob = Axle::JobSystem::Dispatch([&] {
+    auto parentJob = Kite::JobSystem::Dispatch([&] {
         parentStarted.store(true);
         while (!releaseParent.load()) {
             std::this_thread::yield();
@@ -479,7 +479,7 @@ int RunEJ01ReviewFixProbe() {
 
         // At this point, main thread is blocked inside Shutdown() (Quiescing / Draining)
         // As an already-admitted task executing on a worker, child dispatch MUST succeed:
-        auto childJob = Axle::JobSystem::Dispatch([&] {
+        auto childJob = Kite::JobSystem::Dispatch([&] {
             childAdmittedInQuiescing.store(true);
         });
         if (childJob.IsValid()) {
@@ -496,7 +496,7 @@ int RunEJ01ReviewFixProbe() {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
 
         // External or unadmitted work while quiescing/draining must be rejected
-        auto rejectedRoot = Axle::JobSystem::Dispatch([] {});
+        auto rejectedRoot = Kite::JobSystem::Dispatch([] {});
         if (!rejectedRoot.IsValid()) {
             rootRejectedInQuiescing.store(true);
         }
@@ -506,7 +506,7 @@ int RunEJ01ReviewFixProbe() {
     });
 
     // Main thread executes Shutdown() cleanly
-    Axle::JobSystem::Shutdown();
+    Kite::JobSystem::Shutdown();
     backgroundTester.join();
 
     if (!childAdmittedInQuiescing.load() || !rootRejectedInQuiescing.load()) {
@@ -517,7 +517,7 @@ int RunEJ01ReviewFixProbe() {
 
     // --- Subtest 4: EJ01-R2 Shutdown Race with External Producers ---
     // Reinitialize JobSystem to test aggressive concurrent producer racing with Shutdown()
-    Axle::JobSystem::Init(4);
+    Kite::JobSystem::Init(4);
 
     constexpr int kProducerCount = 8;
     std::atomic<bool> runProducers{true};
@@ -529,10 +529,10 @@ int RunEJ01ReviewFixProbe() {
     for (int i = 0; i < kProducerCount; ++i) {
         producers.emplace_back([&] {
             while (runProducers.load(std::memory_order_relaxed)) {
-                auto res = Axle::JobSystem::PostToMainThread([] {});
-                if (res == Axle::PostResult::Success) {
+                auto res = Kite::JobSystem::PostToMainThread([] {});
+                if (res == Kite::PostResult::Success) {
                     successfulPosts.fetch_add(1, std::memory_order_relaxed);
-                } else if (res == Axle::PostResult::RejectedStopped) {
+                } else if (res == Kite::PostResult::RejectedStopped) {
                     rejectedPosts.fetch_add(1, std::memory_order_relaxed);
                 }
                 std::this_thread::sleep_for(std::chrono::microseconds(100));
@@ -544,7 +544,7 @@ int RunEJ01ReviewFixProbe() {
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
 
     // Shutdown concurrently while producers are actively posting
-    Axle::JobSystem::Shutdown();
+    Kite::JobSystem::Shutdown();
 
     // Signal producers to finish and join
     runProducers.store(false, std::memory_order_release);
@@ -553,8 +553,8 @@ int RunEJ01ReviewFixProbe() {
     }
 
     // Any subsequent post after shutdown must return RejectedStopped
-    auto postAfterShutdown = Axle::JobSystem::PostToMainThread([] {});
-    if (postAfterShutdown != Axle::PostResult::RejectedStopped) {
+    auto postAfterShutdown = Kite::JobSystem::PostToMainThread([] {});
+    if (postAfterShutdown != Kite::PostResult::RejectedStopped) {
         std::cerr << "[EJ01-Fix] FAILED: PostToMainThread after shutdown returned unexpected code\n";
         return 1;
     }
@@ -569,31 +569,31 @@ int RunEJ01ReviewFixProbe() {
 // EJ-02: Always-Deferred Main-Thread Executor and Owner Tokens
 // ============================================================================
 int RunEJ02DeferredExecutorProbe() {
-    Axle::JobSystem::Init(2);
+    Kite::JobSystem::Init(2);
     const std::thread::id mainThreadId = std::this_thread::get_id();
 
     // 1. Posting from main thread is ALWAYS deferred (never executes inline)
     std::atomic<bool> mainPostRan{false};
-    Axle::JobSystem::PostToMainThread([&] {
+    Kite::JobSystem::PostToMainThread([&] {
         mainPostRan = true;
     });
     if (mainPostRan.load()) {
         std::cerr << "FAIL [EJ-02]: PostToMainThread executed inline on main thread\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
-    Axle::u32 pumped = Axle::JobSystem::PumpMainThreadCompletions();
+    Kite::u32 pumped = Kite::JobSystem::PumpMainThreadCompletions();
     if (!mainPostRan.load() || pumped != 1) {
         std::cerr << "FAIL [EJ-02]: PumpMainThreadCompletions failed to execute deferred task\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
 
     // 2. Cross-thread posting and safe FIFO execution on main thread
     std::atomic<bool> workerPostRan{false};
     std::atomic<bool> workerPostOnMain{false};
-    auto workerTask = Axle::JobSystem::Dispatch([&] {
-        Axle::JobSystem::PostToMainThread([&] {
+    auto workerTask = Kite::JobSystem::Dispatch([&] {
+        Kite::JobSystem::PostToMainThread([&] {
             workerPostRan = true;
             workerPostOnMain = (std::this_thread::get_id() == mainThreadId);
         });
@@ -601,37 +601,37 @@ int RunEJ02DeferredExecutorProbe() {
     workerTask.Wait();
     if (workerPostRan.load()) {
         std::cerr << "FAIL [EJ-02]: Worker post executed prematurely before pump\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
-    pumped = Axle::JobSystem::PumpMainThreadCompletions();
+    pumped = Kite::JobSystem::PumpMainThreadCompletions();
     if (!workerPostRan.load() || !workerPostOnMain.load() || pumped != 1) {
         std::cerr << "FAIL [EJ-02]: Worker post failed to execute on main thread via pump\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
 
     // 3. Nested posts run in later batches (non-recursive bounded pump)
     std::atomic<bool> nested1Ran{false};
     std::atomic<bool> nested2Ran{false};
-    Axle::JobSystem::PostToMainThread([&] {
+    Kite::JobSystem::PostToMainThread([&] {
         nested1Ran = true;
-        Axle::JobSystem::PostToMainThread([&] {
+        Kite::JobSystem::PostToMainThread([&] {
             nested2Ran = true;
         });
     });
     // First pump: nested1 runs, nested2 must NOT run yet
-    pumped = Axle::JobSystem::PumpMainThreadCompletions();
+    pumped = Kite::JobSystem::PumpMainThreadCompletions();
     if (!nested1Ran.load() || nested2Ran.load() || pumped != 1) {
         std::cerr << "FAIL [EJ-02]: Nested post executed in same pump batch\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
     // Second pump: nested2 runs
-    pumped = Axle::JobSystem::PumpMainThreadCompletions();
+    pumped = Kite::JobSystem::PumpMainThreadCompletions();
     if (!nested2Ran.load() || pumped != 1) {
         std::cerr << "FAIL [EJ-02]: Nested post failed to execute in subsequent pump batch\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
 
@@ -641,15 +641,15 @@ int RunEJ02DeferredExecutorProbe() {
     std::atomic<bool> destroyedOwnerRan{false};
     std::atomic<bool> generationBumpedRan{false};
 
-    Axle::OperationOwner ownerA;
-    Axle::JobSystem::PostToMainThread(ownerA.GetToken(), [&] {
+    Kite::OperationOwner ownerA;
+    Kite::JobSystem::PostToMainThread(ownerA.GetToken(), [&] {
         validTokenRan = true;
     });
 
     // Invalidate ownerA: pending post must be discarded
     ownerA.Invalidate();
 
-    Axle::JobSystem::PostToMainThread(ownerA.GetToken(), [&] {
+    Kite::JobSystem::PostToMainThread(ownerA.GetToken(), [&] {
         invalidTokenRan = true;
     });
 
@@ -657,87 +657,87 @@ int RunEJ02DeferredExecutorProbe() {
     ownerA.Reset();
     auto oldToken = ownerA.GetToken();
     ownerA.Invalidate();
-    Axle::JobSystem::PostToMainThread(oldToken, [&] {
+    Kite::JobSystem::PostToMainThread(oldToken, [&] {
         generationBumpedRan = true;
     });
 
     // Destroyed owner
     {
-        Axle::OperationOwner localOwner;
-        Axle::JobSystem::PostToMainThread(localOwner.GetToken(), [&] {
+        Kite::OperationOwner localOwner;
+        Kite::JobSystem::PostToMainThread(localOwner.GetToken(), [&] {
             destroyedOwnerRan = true;
         });
     }
 
-    pumped = Axle::JobSystem::PumpMainThreadCompletions();
+    pumped = Kite::JobSystem::PumpMainThreadCompletions();
     if (validTokenRan.load() || invalidTokenRan.load() || generationBumpedRan.load() || destroyedOwnerRan.load()) {
         std::cerr << "FAIL [EJ-02]: Invalidated / destroyed owner token callback was executed\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
 
     // 5. Epoch invalidation: completions posted before shutdown do not run in new epoch
     std::atomic<bool> oldEpochRan{false};
-    Axle::JobSystem::PostToMainThread([&] {
+    Kite::JobSystem::PostToMainThread([&] {
         oldEpochRan = true;
     });
-    Axle::JobSystem::Shutdown();
+    Kite::JobSystem::Shutdown();
 
-    Axle::JobSystem::Init(2);
-    pumped = Axle::JobSystem::PumpMainThreadCompletions();
+    Kite::JobSystem::Init(2);
+    pumped = Kite::JobSystem::PumpMainThreadCompletions();
     if (oldEpochRan.load() || pumped != 0) {
         std::cerr << "FAIL [EJ-02]: Callback from previous scheduler epoch executed in new epoch\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
 
     // 6. Bounded FIFO order preservation
     std::vector<int> executionOrder;
     for (int i = 0; i < 10; ++i) {
-        Axle::JobSystem::PostToMainThread([&executionOrder, i] {
+        Kite::JobSystem::PostToMainThread([&executionOrder, i] {
             executionOrder.push_back(i);
         });
     }
     // Pump first 4 items
-    pumped = Axle::JobSystem::PumpMainThreadCompletions(4);
+    pumped = Kite::JobSystem::PumpMainThreadCompletions(4);
     if (pumped != 4 || executionOrder.size() != 4) {
         std::cerr << "FAIL [EJ-02]: Bounded pump batch size mismatch\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
     // Pump remaining 6 items
-    pumped = Axle::JobSystem::PumpMainThreadCompletions(10);
+    pumped = Kite::JobSystem::PumpMainThreadCompletions(10);
     if (pumped != 6 || executionOrder.size() != 10) {
         std::cerr << "FAIL [EJ-02]: Bounded pump remainder size mismatch\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
     for (int i = 0; i < 10; ++i) {
         if (executionOrder[i] != i) {
             std::cerr << "FAIL [EJ-02]: FIFO execution order violated at index " << i << "\n";
-            Axle::JobSystem::Shutdown();
+            Kite::JobSystem::Shutdown();
             return 1;
         }
     }
 
     // 7. DispatchToMainThread unified compatibility
     std::atomic<bool> compatRan{false};
-    Axle::JobSystem::DispatchToMainThread([&] {
+    Kite::JobSystem::DispatchToMainThread([&] {
         compatRan = true;
     });
     if (compatRan.load()) {
         std::cerr << "FAIL [EJ-02]: DispatchToMainThread ran inline instead of being deferred\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
-    pumped = Axle::JobSystem::PumpMainThreadCompletions();
+    pumped = Kite::JobSystem::PumpMainThreadCompletions();
     if (!compatRan.load() || pumped != 1) {
         std::cerr << "FAIL [EJ-02]: DispatchToMainThread failed to execute via pump\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
 
-    Axle::JobSystem::Shutdown();
+    Kite::JobSystem::Shutdown();
     std::cout << "RESULT ej02-deferred-executor PASS" << std::endl;
     return 0;
 }
@@ -746,7 +746,7 @@ int RunEJ02DeferredExecutorProbe() {
 // EJ-03: Compiler Request/Result Handoff & Safe Owner Detach
 // ============================================================================
 int RunEJ03CompilerHandoffProbe(const std::filesystem::path& workspace) {
-    Axle::JobSystem::Init(2);
+    Kite::JobSystem::Init(2);
     const std::thread::id mainThreadId = std::this_thread::get_id();
 
     const auto fixtureDir = workspace / "ej03_compiler_probe";
@@ -765,21 +765,21 @@ int RunEJ03CompilerHandoffProbe(const std::filesystem::path& workspace) {
         << "message(\"EJ03_CHILD_READY\")\nexecute_process(COMMAND \"${CMAKE_COMMAND}\" -E sleep 30)\n";
 
     const std::filesystem::path fixtureBuildDir = fixtureDir / "build";
-#ifdef AXLE_TEST_CMAKE_GENERATOR
-    const std::string generator = AXLE_TEST_CMAKE_GENERATOR;
+#ifdef KITE_TEST_CMAKE_GENERATOR
+    const std::string generator = KITE_TEST_CMAKE_GENERATOR;
 #else
     const std::string generator = "Ninja Multi-Config";
 #endif
-    const std::string cachedGenerator = Axle::ReadCMakeCacheGenerator(fixtureBuildDir);
+    const std::string cachedGenerator = Kite::ReadCMakeCacheGenerator(fixtureBuildDir);
     if (!cachedGenerator.empty() && !generator.empty() && cachedGenerator != generator) {
         std::error_code ec;
         std::filesystem::remove_all(fixtureBuildDir, ec);
     }
-    if (Axle::GeneratorRequiresMSVCEnvironment(generator)) {
+    if (Kite::GeneratorRequiresMSVCEnvironment(generator)) {
         std::string envError;
-        if (!Axle::EnsureMSVCEnvironmentInCurrentProcess({}, &envError)) {
+        if (!Kite::EnsureMSVCEnvironmentInCurrentProcess({}, &envError)) {
             std::cerr << "FAIL [EJ-03]: " << envError << '\n';
-            Axle::JobSystem::Shutdown();
+            Kite::JobSystem::Shutdown();
             return 2;
         }
     }
@@ -789,11 +789,11 @@ int RunEJ03CompilerHandoffProbe(const std::filesystem::path& workspace) {
     }
     if (std::system(configureCmd.c_str()) != 0) {
         std::cerr << "FAIL [EJ-03]: Compiler fixture configure failed\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 2;
     }
 
-    auto& compiler = Axle::ScriptCompiler::Get();
+    auto& compiler = Kite::ScriptCompiler::Get();
     compiler.SetWorkspaceDirectory(fixtureDir);
     compiler.SetTarget("EJ03ValidTarget");
 #ifdef NDEBUG
@@ -811,21 +811,21 @@ int RunEJ03CompilerHandoffProbe(const std::filesystem::path& workspace) {
     std::atomic<bool> immutableSuccess{false};
     std::atomic<bool> immutableOnMain{false};
 
-    bool started = compiler.CompileAsync(request, [&](const Axle::CompilationResult& res) {
+    bool started = compiler.CompileAsync(request, [&](const Kite::CompilationResult& res) {
         immutableCallbackRan = true;
         immutableSuccess = res.Success;
         immutableOnMain = (std::this_thread::get_id() == mainThreadId);
     });
     if (!started) {
         std::cerr << "FAIL [EJ-03]: CompileAsync failed to start with valid request\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
 
     compiler.WaitForCompletion();
     if (!immutableCallbackRan.load() || !immutableSuccess.load() || !immutableOnMain.load()) {
         std::cerr << "FAIL [EJ-03]: Request immutability violated or completion failed on main thread\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
 
@@ -838,15 +838,15 @@ int RunEJ03CompilerHandoffProbe(const std::filesystem::path& workspace) {
 #endif
 
     // 2. Owner Token Invalidation: Invalidation during in-flight compilation safely discards completion
-    Axle::OperationOwner ownerA;
+    Kite::OperationOwner ownerA;
     std::atomic<bool> invalidatedCallbackRan{false};
 
-    started = compiler.CompileAsync(ownerA.GetToken(), [&](const Axle::CompilationResult&) {
+    started = compiler.CompileAsync(ownerA.GetToken(), [&](const Kite::CompilationResult&) {
         invalidatedCallbackRan = true;
     });
     if (!started) {
         std::cerr << "FAIL [EJ-03]: CompileAsync failed to start for owner invalidation test\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
 
@@ -856,7 +856,7 @@ int RunEJ03CompilerHandoffProbe(const std::filesystem::path& workspace) {
 
     if (invalidatedCallbackRan.load()) {
         std::cerr << "FAIL [EJ-03]: Invalidated owner received completion callback\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
 
@@ -864,13 +864,13 @@ int RunEJ03CompilerHandoffProbe(const std::filesystem::path& workspace) {
     std::atomic<bool> cancelledCallbackRan{false};
     std::atomic<bool> wasCancelled{false};
 
-    started = compiler.CompileAsync([&](const Axle::CompilationResult& res) {
+    started = compiler.CompileAsync([&](const Kite::CompilationResult& res) {
         cancelledCallbackRan = true;
         wasCancelled = res.Cancelled;
     });
     if (!started) {
         std::cerr << "FAIL [EJ-03]: CompileAsync failed to start for cancellation test\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
 
@@ -879,18 +879,18 @@ int RunEJ03CompilerHandoffProbe(const std::filesystem::path& workspace) {
 
     if (compiler.IsCompiling()) {
         std::cerr << "FAIL [EJ-03]: Compiler still running after Cancel() and WaitForCompletion()\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
 
-    Axle::JobSystem::Shutdown();
+    Kite::JobSystem::Shutdown();
     // A full executor must preserve the result for exactly-once owner polling.
-    Axle::JobSystem::Init(2);
-    while (Axle::JobSystem::PostToMainThread([] {}) == Axle::PostResult::Success) {}
+    Kite::JobSystem::Init(2);
+    while (Kite::JobSystem::PostToMainThread([] {}) == Kite::PostResult::Success) {}
     int delivered = 0;
-    compiler.CompileAsync([&](const Axle::CompilationResult&) { ++delivered; });
+    compiler.CompileAsync([&](const Kite::CompilationResult&) { ++delivered; });
     compiler.WaitForCompletion();
-    Axle::JobSystem::PumpMainThreadCompletions(0);
+    Kite::JobSystem::PumpMainThreadCompletions(0);
     if (delivered != 1) return 1;
 
     // Cancel after a real descendant has published readiness, not before spawn.
@@ -905,11 +905,11 @@ int RunEJ03CompilerHandoffProbe(const std::filesystem::path& workspace) {
     compiler.WaitForCompletion();
     if (!childReady || !compiler.GetLastResult().Cancelled || std::chrono::steady_clock::now() - cancelStart > std::chrono::seconds(5)) return 1;
 
-    Axle::JobSystem::Shutdown();
+    Kite::JobSystem::Shutdown();
     compiler.SetTarget("EJ03ValidTarget");
-    Axle::OperationOwner offlineOwner;
+    Kite::OperationOwner offlineOwner;
     bool staleOfflineCallback = false;
-    compiler.CompileAsync(offlineOwner.GetToken(), [&](const Axle::CompilationResult&) { staleOfflineCallback = true; });
+    compiler.CompileAsync(offlineOwner.GetToken(), [&](const Kite::CompilationResult&) { staleOfflineCallback = true; });
     offlineOwner.Invalidate();
     compiler.WaitForCompletion();
     if (staleOfflineCallback) return 1;
@@ -921,33 +921,33 @@ int RunEJ03CompilerHandoffProbe(const std::filesystem::path& workspace) {
 // EJ-04: Reload Commit, Staging Rollback and Scene/DLL Teardown
 // ============================================================================
 int RunEJ04ReloadCommitProbe(const std::filesystem::path& workspace) {
-    Axle::JobSystem::Init(2);
+    Kite::JobSystem::Init(2);
 
-    auto& manager = Axle::ScriptHotReloadManager::Get();
+    auto& manager = Kite::ScriptHotReloadManager::Get();
     if (!manager.Initialize()) {
         std::cerr << "FAIL [EJ-04]: ScriptHotReloadManager failed initial module load\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
 
     if (!manager.IsLoaded()) {
         std::cerr << "FAIL [EJ-04]: ScriptHotReloadManager module not loaded after Initialize\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
 
     const uint64_t initialGen = manager.GetModuleGeneration();
-    auto testScene = std::make_shared<Axle::Scene>();
+    auto testScene = std::make_shared<Kite::Scene>();
     manager.SetActiveScene(testScene);
 
     auto ent = testScene->CreateEntity("ReloadTestBeacon");
-    ent.AddComponent<Axle::ScriptStackComponent>();
+    ent.AddComponent<Kite::ScriptStackComponent>();
 
     // 1. Successful reload and module generation advancement
     auto reloadRes = manager.Reload(testScene, false);
     if (!reloadRes.Success || manager.GetModuleGeneration() <= initialGen) {
         std::cerr << "FAIL [EJ-04]: Reload failed or module generation did not increment\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
 
@@ -957,22 +957,22 @@ int RunEJ04ReloadCommitProbe(const std::filesystem::path& workspace) {
 
     if (manager.IsLoaded()) {
         std::cerr << "FAIL [EJ-04]: Manager still reports loaded after Shutdown()\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
 
     if (manager.GetModuleGeneration() <= genBeforeShutdown) {
         std::cerr << "FAIL [EJ-04]: Shutdown did not increment module generation lease\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
 
     // Verify entity instance is nullptr and dynamic scripts are cleared
-    auto& stack = ent.GetComponent<Axle::ScriptStackComponent>();
+    auto& stack = ent.GetComponent<Kite::ScriptStackComponent>();
     for (const auto& slot : stack.Slots) {
         if (slot.GetInstance() != nullptr) {
             std::cerr << "FAIL [EJ-04]: Scene script instance was not destroyed before DLL unload\n";
-            Axle::JobSystem::Shutdown();
+            Kite::JobSystem::Shutdown();
             return 1;
         }
     }
@@ -980,14 +980,14 @@ int RunEJ04ReloadCommitProbe(const std::filesystem::path& workspace) {
     // 3. Re-initialization recovery
     if (!manager.Initialize()) {
         std::cerr << "FAIL [EJ-04]: Manager failed re-initialization after shutdown\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
 
     manager.Shutdown();
     manager.SetActiveScene(nullptr);
 
-    Axle::JobSystem::Shutdown();
+    Kite::JobSystem::Shutdown();
     std::cout << "RESULT ej04-reload-commit PASS" << std::endl;
     return 0;
 }
@@ -998,17 +998,17 @@ int RunEJ04ReloadCommitProbe(const std::filesystem::path& workspace) {
 int RunEJ05PhysicsLifetimeProbe() {
     std::cout << "[EJ05] Running stable physics submission lifetime probe..." << std::endl;
 
-    if (!Axle::JobSystem::IsInitialized()) {
-        Axle::JobSystem::Init(4);
+    if (!Kite::JobSystem::IsInitialized()) {
+        Kite::JobSystem::Init(4);
     }
-    if (!Axle::PhysicsEngine::IsInitialized()) {
-        Axle::PhysicsEngine::Init();
+    if (!Kite::PhysicsEngine::IsInitialized()) {
+        Kite::PhysicsEngine::Init();
     }
 
     // 1. Constrained Jolt pool rapid reuse (BRIDGE-02)
     // Bridge configured with small pool (4 jobs, 2 barriers) to force aggressive slot reuse
     {
-        auto bridge = std::make_unique<Axle::JobSystemEnkiTS>(4, 2);
+        auto bridge = std::make_unique<Kite::JobSystemEnkiTS>(4, 2);
         constexpr int kTotalJobs = 256;
         std::atomic<int> completedCount{0};
 
@@ -1048,7 +1048,7 @@ int RunEJ05PhysicsLifetimeProbe() {
 
     // 2. Concurrent execution and reclamation under load (BRIDGE-05)
     {
-        auto bridge = std::make_unique<Axle::JobSystemEnkiTS>(128, 16);
+        auto bridge = std::make_unique<Kite::JobSystemEnkiTS>(128, 16);
         constexpr int kTotalJobs = 100;
         std::atomic<int> concurrentJobsRun{0};
 
@@ -1089,9 +1089,9 @@ int RunEJ05PhysicsLifetimeProbe() {
     // 3. Queue-full / synchronous execution fallback (BRIDGE-03)
     {
         // Test with stopped JobSystem: TryAdmitTaskSet will reject admission
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
 
-        auto bridge = std::make_unique<Axle::JobSystemEnkiTS>(8, 4);
+        auto bridge = std::make_unique<Kite::JobSystemEnkiTS>(8, 4);
         std::atomic<bool> fallbackRan{false};
 
         auto barrier = bridge->CreateBarrier();
@@ -1117,7 +1117,7 @@ int RunEJ05PhysicsLifetimeProbe() {
         std::cout << "[EJ05] Subtest 3 PASS: Synchronous execution fallback verified\n";
 
         // Reinitialize JobSystem for subsequent tests
-        Axle::JobSystem::Init(2);
+        Kite::JobSystem::Init(2);
     }
 
     std::cout << "RESULT ej05-physics-lifetime PASS" << std::endl;
@@ -1132,18 +1132,18 @@ int RunEJ06PhysicsWaitsProbe() {
 
     // 1. Single-Thread Forward Progress & Destruction (Resolves ECSJ-03)
     {
-        if (Axle::JobSystem::IsInitialized()) {
-            Axle::JobSystem::Shutdown();
+        if (Kite::JobSystem::IsInitialized()) {
+            Kite::JobSystem::Shutdown();
         }
-        Axle::JobSystem::Init(1);
-        if (!Axle::PhysicsEngine::IsInitialized()) {
-            Axle::PhysicsEngine::Init();
+        Kite::JobSystem::Init(1);
+        if (!Kite::PhysicsEngine::IsInitialized()) {
+            Kite::PhysicsEngine::Init();
         }
 
         std::atomic<bool> jobARan{false};
         std::atomic<bool> jobBRan{false};
         {
-            auto bridge = std::make_unique<Axle::JobSystemEnkiTS>(16, 4);
+            auto bridge = std::make_unique<Kite::JobSystemEnkiTS>(16, 4);
             auto barrier = bridge->CreateBarrier();
 
             // Job B depends on Job A
@@ -1176,13 +1176,13 @@ int RunEJ06PhysicsWaitsProbe() {
             bridge.reset();
         }
         std::cout << "[EJ06] Subtest 1 PASS: 1-thread forward progress and direct destruction\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
     }
 
     // 2. Non-Owner / In-Job Disposal Rejection
     {
-        Axle::JobSystem::Init(4);
-        auto bridge = std::make_unique<Axle::JobSystemEnkiTS>(16, 4);
+        Kite::JobSystem::Init(4);
+        auto bridge = std::make_unique<Kite::JobSystemEnkiTS>(16, 4);
 
         // Attempt shutdown from background non-owner thread
         std::atomic<bool> bgShutdownAttempted{false};
@@ -1236,10 +1236,10 @@ int RunEJ06PhysicsWaitsProbe() {
 
     // 3. Constrained Scheduler Forward Progress Under Chaining
     {
-        Axle::JobSystem::Shutdown();
-        Axle::JobSystem::Init(2);
+        Kite::JobSystem::Shutdown();
+        Kite::JobSystem::Init(2);
 
-        auto bridge = std::make_unique<Axle::JobSystemEnkiTS>(32, 8);
+        auto bridge = std::make_unique<Kite::JobSystemEnkiTS>(32, 8);
         constexpr int kChainLength = 10;
         std::atomic<int> chainProgress{0};
 
@@ -1292,14 +1292,14 @@ int RunEJ07HandlesShutdownProbe() {
 
     // 1. Owning Asynchronous Handles Retain Scheduler State Across Shutdown
     {
-        if (Axle::JobSystem::IsInitialized()) {
-            Axle::JobSystem::Shutdown();
+        if (Kite::JobSystem::IsInitialized()) {
+            Kite::JobSystem::Shutdown();
         }
-        Axle::JobSystem::Init(4);
-        const Axle::u32 epoch1 = Axle::JobSystem::GetEpoch();
+        Kite::JobSystem::Init(4);
+        const Kite::u32 epoch1 = Kite::JobSystem::GetEpoch();
 
         std::atomic<bool> task1Done{false};
-        auto handle1 = Axle::JobSystem::Dispatch([&] {
+        auto handle1 = Kite::JobSystem::Dispatch([&] {
             std::this_thread::sleep_for(std::chrono::milliseconds(30));
             task1Done.store(true);
         });
@@ -1311,19 +1311,19 @@ int RunEJ07HandlesShutdownProbe() {
 
         // Ensure all scheduler worker threads are occupied so handleCancel is queued
         std::atomic<bool> blocker2Done{false};
-        auto blocker2 = Axle::JobSystem::Dispatch([&] {
+        auto blocker2 = Kite::JobSystem::Dispatch([&] {
             std::this_thread::sleep_for(std::chrono::milliseconds(30));
             blocker2Done.store(true);
         });
         std::atomic<bool> blocker3Done{false};
-        auto blocker3 = Axle::JobSystem::Dispatch([&] {
+        auto blocker3 = Kite::JobSystem::Dispatch([&] {
             std::this_thread::sleep_for(std::chrono::milliseconds(30));
             blocker3Done.store(true);
         });
 
         // Test Cancellation
         std::atomic<bool> cancelledTaskRan{false};
-        auto handleCancel = Axle::JobSystem::Dispatch([&] {
+        auto handleCancel = Kite::JobSystem::Dispatch([&] {
             cancelledTaskRan.store(true);
         });
         bool didCancel = handleCancel.Cancel();
@@ -1341,7 +1341,7 @@ int RunEJ07HandlesShutdownProbe() {
 
         // Test Detach
         std::atomic<bool> detachTaskDone{false};
-        auto handleDetach = Axle::JobSystem::Dispatch([&] {
+        auto handleDetach = Kite::JobSystem::Dispatch([&] {
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
             detachTaskDone.store(true);
         });
@@ -1352,9 +1352,9 @@ int RunEJ07HandlesShutdownProbe() {
         }
 
         // Call Shutdown() while handle1 is still outstanding and held
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
 
-        if (Axle::JobSystem::IsInitialized()) {
+        if (Kite::JobSystem::IsInitialized()) {
             std::cerr << "[EJ07] FAILED: JobSystem still reported initialized after Shutdown\n";
             return 1;
         }
@@ -1385,14 +1385,14 @@ int RunEJ07HandlesShutdownProbe() {
     // 2. Repeated Startup/Shutdown Cycles & Reentrancy / Non-Owner Rejection
     {
         for (int cycle = 0; cycle < 3; ++cycle) {
-            Axle::JobSystem::Init(2);
+            Kite::JobSystem::Init(2);
 
-            Axle::OperationOwner owner;
+            Kite::OperationOwner owner;
             std::atomic<int> completedTasks{0};
 
             for (int j = 0; j < 8; ++j) {
-                Axle::JobSystem::Dispatch([&, j] {
-                    Axle::JobSystem::PostToMainThread(owner.GetToken(), [&, j] {
+                Kite::JobSystem::Dispatch([&, j] {
+                    Kite::JobSystem::PostToMainThread(owner.GetToken(), [&, j] {
                         completedTasks.fetch_add(1, std::memory_order_relaxed);
                     });
                 });
@@ -1400,38 +1400,38 @@ int RunEJ07HandlesShutdownProbe() {
 
             // Wait a moment for workers to post completions
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
-            Axle::JobSystem::RunPinnedTasks();
+            Kite::JobSystem::RunPinnedTasks();
 
             // Attempt shutdown from background non-owner thread (MUST FAIL)
             std::atomic<bool> nonOwnerRan{false};
             std::thread bgThread([&] {
-                Axle::JobSystem::Shutdown();
+                Kite::JobSystem::Shutdown();
                 nonOwnerRan.store(true);
             });
             bgThread.join();
 
-            if (!nonOwnerRan.load() || !Axle::JobSystem::IsInitialized()) {
+            if (!nonOwnerRan.load() || !Kite::JobSystem::IsInitialized()) {
                 std::cerr << "[EJ07] FAILED: Non-owner thread shutdown succeeded or hung in cycle " << cycle << "\n";
                 return 1;
             }
 
             // Attempt shutdown from inside an admitted task callback (MUST FAIL)
             std::atomic<bool> inTaskShutdownAttempted{false};
-            auto inTaskHandle = Axle::JobSystem::Dispatch([&] {
-                Axle::JobSystem::Shutdown();
+            auto inTaskHandle = Kite::JobSystem::Dispatch([&] {
+                Kite::JobSystem::Shutdown();
                 inTaskShutdownAttempted.store(true);
             });
             inTaskHandle.Wait();
 
-            if (!inTaskShutdownAttempted.load() || !Axle::JobSystem::IsInitialized()) {
+            if (!inTaskShutdownAttempted.load() || !Kite::JobSystem::IsInitialized()) {
                 std::cerr << "[EJ07] FAILED: In-task shutdown succeeded or hung in cycle " << cycle << "\n";
                 return 1;
             }
 
             // Proper owner shutdown
-            Axle::JobSystem::Shutdown();
+            Kite::JobSystem::Shutdown();
 
-            if (Axle::JobSystem::IsInitialized()) {
+            if (Kite::JobSystem::IsInitialized()) {
                 std::cerr << "[EJ07] FAILED: JobSystem not stopped after cycle " << cycle << "\n";
                 return 1;
             }
@@ -1441,26 +1441,26 @@ int RunEJ07HandlesShutdownProbe() {
 
     // 3. Full Teardown Sequencing Order (PhysicsScene -> Deferred Drainage -> JobSystem)
     {
-        Axle::JobSystem::Init(4);
-        if (!Axle::PhysicsEngine::IsInitialized()) {
-            Axle::PhysicsEngine::Init();
+        Kite::JobSystem::Init(4);
+        if (!Kite::PhysicsEngine::IsInitialized()) {
+            Kite::PhysicsEngine::Init();
         }
 
-        Axle::OperationOwner sceneOwner;
+        Kite::OperationOwner sceneOwner;
         std::atomic<int> sceneCompletionsRan{0};
 
         {
-            auto physicsScene = std::make_unique<Axle::PhysicsScene>();
-            Axle::BoxBodyProps boxProps;
+            auto physicsScene = std::make_unique<Kite::PhysicsScene>();
+            Kite::BoxBodyProps boxProps;
             boxProps.Position = glm::vec3(0.0f, 5.0f, 0.0f);
             boxProps.HalfExtent = glm::vec3(0.5f);
             physicsScene->CreateBox(boxProps);
 
             // Step simulation to run Jolt jobs through JobSystemEnkiTS
-            physicsScene->Step(Axle::Timestep(0.016f));
+            physicsScene->Step(Kite::Timestep(0.016f));
 
             // Queue deferred completions
-            Axle::JobSystem::PostToMainThread(sceneOwner.GetToken(), [&] {
+            Kite::JobSystem::PostToMainThread(sceneOwner.GetToken(), [&] {
                 sceneCompletionsRan.fetch_add(1);
             });
 
@@ -1470,7 +1470,7 @@ int RunEJ07HandlesShutdownProbe() {
 
         // Invalidate scene owner and pump completions: ensures no callback runs on destroyed scene
         sceneOwner.Invalidate();
-        Axle::u32 pumped = Axle::JobSystem::PumpMainThreadCompletions();
+        Kite::u32 pumped = Kite::JobSystem::PumpMainThreadCompletions();
         (void)pumped;
         if (sceneCompletionsRan.load() > 0) {
             std::cerr << "[EJ07] FAILED: Completion ran after owner invalidation!\n";
@@ -1478,10 +1478,10 @@ int RunEJ07HandlesShutdownProbe() {
         }
 
         // Shut down physics engine and job system in order
-        Axle::PhysicsEngine::Shutdown();
-        Axle::JobSystem::Shutdown();
+        Kite::PhysicsEngine::Shutdown();
+        Kite::JobSystem::Shutdown();
 
-        if (Axle::JobSystem::IsInitialized() || Axle::PhysicsEngine::IsInitialized()) {
+        if (Kite::JobSystem::IsInitialized() || Kite::PhysicsEngine::IsInitialized()) {
             std::cerr << "[EJ07] FAILED: Subsystems still report initialized after final teardown!\n";
             return 1;
         }
@@ -1506,7 +1506,7 @@ struct ExtraComponent {
 };
 
 int RunEnTTTombstoneProbe() {
-    Axle::JobSystem::Init(4);
+    Kite::JobSystem::Init(4);
     entt::registry registry;
 
     const auto e1 = registry.create();
@@ -1527,7 +1527,7 @@ int RunEnTTTombstoneProbe() {
     std::atomic<size_t> invalidCallbacks{0};
 
     // Force parallel branch with minBatchSize=1
-    Axle::ParallelECS::ForEach<StableTombstoneComponent>(registry, [&](entt::entity e) {
+    Kite::ParallelECS::ForEach<StableTombstoneComponent>(registry, [&](entt::entity e) {
         parallelCount.fetch_add(1);
         if (!registry.valid(e) || !registry.all_of<StableTombstoneComponent>(e) || e == entt::tombstone) {
             invalidCallbacks.fetch_add(1);
@@ -1537,7 +1537,7 @@ int RunEnTTTombstoneProbe() {
     // Architectural assertion: Parallel iteration must match sequential view and skip tombstones
     if (sequentialCount != parallelCount.load() || invalidCallbacks.load() != 0) {
         std::cerr << "DEFECT REPRODUCED [ECSJ-04]: ParallelECS::ForEach raw packed iteration visited tombstones\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
 
@@ -1569,7 +1569,7 @@ int RunEnTTTombstoneProbe() {
     std::unordered_set<entt::entity> parallelMulti;
     std::atomic<size_t> multiInvalid{0};
 
-    Axle::ParallelECS::ForEach<StableTombstoneComponent, ExtraComponent>(registry,
+    Kite::ParallelECS::ForEach<StableTombstoneComponent, ExtraComponent>(registry,
         [&](entt::entity ent, StableTombstoneComponent& stc, ExtraComponent& ec, uint32_t threadIndex) {
             (void)threadIndex;
             if (!registry.valid(ent) || ent == entt::tombstone) {
@@ -1587,7 +1587,7 @@ int RunEnTTTombstoneProbe() {
     if (multiInvalid.load() != 0 || expectedMulti != parallelMulti) {
         std::cerr << "DEFECT [ECSJ-04]: ParallelECS::ForEach multi-component mismatch or invalid callbacks. Expected: "
                   << expectedMulti.size() << ", got: " << parallelMulti.size() << ", invalid: " << multiInvalid.load() << "\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
 
@@ -1607,7 +1607,7 @@ int RunEnTTTombstoneProbe() {
     std::mutex seenEntitiesMutex;
     std::unordered_set<entt::entity> seenInForEachEntity;
 
-    Axle::ParallelECS::ForEachEntity<StableTombstoneComponent>(registry, duplicateQueryList,
+    Kite::ParallelECS::ForEachEntity<StableTombstoneComponent>(registry, duplicateQueryList,
         [&](entt::entity ent, StableTombstoneComponent& comp, uint32_t threadIndex) {
             (void)comp;
             (void)threadIndex;
@@ -1625,11 +1625,11 @@ int RunEnTTTombstoneProbe() {
 
     if (forEachEntityInvalid.load() != 0) {
         std::cerr << "DEFECT [ECSJ-04]: ParallelECS::ForEachEntity visited duplicate or invalid entities\n";
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 1;
     }
 
-    Axle::JobSystem::Shutdown();
+    Kite::JobSystem::Shutdown();
 
     std::cout << "sequential=" << sequentialCount
               << " parallel=" << parallelCount.load()
@@ -1641,9 +1641,9 @@ int RunEnTTTombstoneProbe() {
     return 0;
 }
 
-Axle::Entity FindEntity(Axle::Scene& scene, const std::string& tag) {
-    for (auto handle : scene.GetRegistry().view<Axle::TagComponent>()) {
-        if (scene.GetRegistry().get<Axle::TagComponent>(handle).Tag == tag) {
+Kite::Entity FindEntity(Kite::Scene& scene, const std::string& tag) {
+    for (auto handle : scene.GetRegistry().view<Kite::TagComponent>()) {
+        if (scene.GetRegistry().get<Kite::TagComponent>(handle).Tag == tag) {
             return {handle, &scene};
         }
     }
@@ -1654,29 +1654,29 @@ Axle::Entity FindEntity(Axle::Scene& scene, const std::string& tag) {
 // Current-Format Scene/Assembly & Ordinary Physics Lifecycle Probe
 // ============================================================================
 int RunCurrentFormatLifecycleProbe(const std::filesystem::path& workspace) {
-    Axle::JobSystem::Init(4);
-    Axle::PhysicsEngine::Init();
+    Kite::JobSystem::Init(4);
+    Kite::PhysicsEngine::Init();
 
-    const auto source = std::make_shared<Axle::Scene>();
+    const auto source = std::make_shared<Kite::Scene>();
     auto ball = source->CreateEntity("OrdinaryBody");
-    ball.GetComponent<Axle::TransformComponent>().Translation = {0.0f, 10.0f, 0.0f};
-    auto& rb = ball.AddComponent<Axle::RigidBody3D>();
-    rb.MotionType = Axle::BodyMotionType::Dynamic;
+    ball.GetComponent<Kite::TransformComponent>().Translation = {0.0f, 10.0f, 0.0f};
+    auto& rb = ball.AddComponent<Kite::RigidBody3D>();
+    rb.MotionType = Kite::BodyMotionType::Dynamic;
     rb.IsDynamic = true;
-    ball.AddComponent<Axle::CollisionShape3D>();
+    ball.AddComponent<Kite::CollisionShape3D>();
 
     // 1. Scene copy
-    auto copy = Axle::Scene::Copy(source);
+    auto copy = Kite::Scene::Copy(source);
     if (!copy || !FindEntity(*copy, "OrdinaryBody")) {
         std::cerr << "FAIL: Scene::Copy failed\n";
         return 1;
     }
 
     // 2. Scene serialization round trip
-    Axle::Scene target;
-    Axle::PhysicsScene targetPhysics;
-    Axle::SceneSerializer writer(source.get());
-    Axle::SceneSerializer reader(&target, &targetPhysics);
+    Kite::Scene target;
+    Kite::PhysicsScene targetPhysics;
+    Kite::SceneSerializer writer(source.get());
+    Kite::SceneSerializer reader(&target, &targetPhysics);
     const std::string serialized = writer.SerializeToString();
     if (!reader.DeserializeFromString(serialized)) {
         std::cerr << "FAIL: SceneSerializer round-trip failed\n";
@@ -1702,21 +1702,21 @@ int RunCurrentFormatLifecycleProbe(const std::filesystem::path& workspace) {
     }
 
     // 4. Prefab save and load
-    const auto asmPath = workspace / "OrdinaryBody.axleasset";
-    if (!Axle::PrefabSerializer::Serialize(asmPath, targetBody)) {
+    const auto asmPath = workspace / "OrdinaryBody.kiteasset";
+    if (!Kite::PrefabSerializer::Serialize(asmPath, targetBody)) {
         std::cerr << "FAIL: PrefabSerializer::Serialize failed\n";
         return 1;
     }
-    Axle::Scene asmScene;
-    Axle::PhysicsScene asmPhysics;
-    auto asmSpawned = Axle::PrefabSerializer::Deserialize(asmPath, &asmScene, &asmPhysics);
-    if (!asmSpawned || !asmSpawned.HasComponent<Axle::RigidBody3D>() || asmPhysics.GetNumBodies() != 1) {
+    Kite::Scene asmScene;
+    Kite::PhysicsScene asmPhysics;
+    auto asmSpawned = Kite::PrefabSerializer::Deserialize(asmPath, &asmScene, &asmPhysics);
+    if (!asmSpawned || !asmSpawned.HasComponent<Kite::RigidBody3D>() || asmPhysics.GetNumBodies() != 1) {
         std::cerr << "FAIL: PrefabSerializer::Deserialize failed or body not created\n";
         return 1;
     }
 
     // 5. Ordinary physics Play/Stop lifecycle
-    const auto bodyID = targetBody.GetComponent<Axle::RigidBody3D>().RuntimeBodyID;
+    const auto bodyID = targetBody.GetComponent<Kite::RigidBody3D>().RuntimeBodyID;
     const float beforeY = targetPhysics.GetBodyPosition(bodyID).y;
 
     target.OnRuntimeStart(&targetPhysics);
@@ -1726,7 +1726,7 @@ int RunCurrentFormatLifecycleProbe(const std::filesystem::path& workspace) {
     }
     const float afterY = targetPhysics.GetBodyPosition(bodyID).y;
     target.OnRuntimeStop(&targetPhysics);
-    Axle::JobSystem::WaitForAll();
+    Kite::JobSystem::WaitForAll();
 
     std::cout << "ordinary_before=" << beforeY
               << " ordinary_after=" << afterY
@@ -1737,8 +1737,8 @@ int RunCurrentFormatLifecycleProbe(const std::filesystem::path& workspace) {
         return 1;
     }
 
-    Axle::PhysicsEngine::Shutdown();
-    Axle::JobSystem::Shutdown();
+    Kite::PhysicsEngine::Shutdown();
+    Kite::JobSystem::Shutdown();
 
     std::cout << "RESULT current-format-lifecycle PASS" << std::endl;
     return 0;
@@ -1754,7 +1754,7 @@ int RunDeliberateFailure() {
 
 int RunWatchdogHang() {
     std::cout << "Executing watchdog hang probe: spinning indefinitely" << std::endl;
-    std::cout << "AXLE_TEST_READY watchdog-hang" << std::endl;
+    std::cout << "KITE_TEST_READY watchdog-hang" << std::endl;
     while (true) {
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
     }
@@ -1764,10 +1764,10 @@ int RunWatchdogHang() {
 } // namespace
 
 int main(int argc, char** argv) {
-    Axle::Log::Init();
+    Kite::Log::Init();
 
     if (argc < 2) {
-        std::cout << "Usage: AxleJobsECSTests <scenario> [workspace]\n"
+        std::cout << "Usage: KiteJobsECSTests <scenario> [workspace]\n"
                   << "Scenarios:\n"
                   << "  ecsj-01-compiler-thread\n"
                   << "  ecsj-02-thread-identity\n"
@@ -1796,10 +1796,10 @@ int main(int argc, char** argv) {
         : std::filesystem::current_path() / "JobsECSTestWorkspace";
 
     auto finish = [&](int result) {
-        const char* event = result == 0 ? "AXLE_TEST_PASS" :
-                            result == 1 ? "AXLE_TEST_DEFECT" : "AXLE_TEST_ERROR";
+        const char* event = result == 0 ? "KITE_TEST_PASS" :
+                            result == 1 ? "KITE_TEST_DEFECT" : "KITE_TEST_ERROR";
         if (scenario == "deliberate-failure" && result == 1)
-            event = "AXLE_TEST_EXPECTED_FAILURE";
+            event = "KITE_TEST_EXPECTED_FAILURE";
         std::cout << event << " " << scenario << std::endl;
         return result;
     };

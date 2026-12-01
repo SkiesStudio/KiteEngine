@@ -1,9 +1,9 @@
-#include "Axle/EditorTheme.hpp"
+#include "Kite/EditorTheme.hpp"
 
 #include <algorithm>
 #include <cctype>
 
-namespace Axle::EditorTheme {
+namespace Kite::EditorTheme {
 
     namespace {
         std::string ToLowerCopy(const std::string& value) {
@@ -159,27 +159,27 @@ namespace Axle::EditorTheme {
 
         if (k.find("folder") != std::string::npos || k == "dir" || k == "directory")
             return CatFolder;
-        if (k.find("material") != std::string::npos || k == ".axlemat" || k == "mat")
+        if (k.find("material") != std::string::npos || k == ".kitemat" || k == "mat")
             return CatMaterial;
-        if (k.find("shader") != std::string::npos || k == ".hlsl" || k == ".axleshader")
+        if (k.find("shader") != std::string::npos || k == ".hlsl" || k == ".kiteshader")
             return CatShader;
         if (k.find("texture") != std::string::npos || k.find("image") != std::string::npos ||
             k == ".png" || k == ".jpg" || k == ".jpeg" || k == ".tga" || k == ".dds" || k == ".hdr" || k == ".exr")
             return CatTexture;
         if (k.find("mesh") != std::string::npos || k.find("model") != std::string::npos ||
-            k == ".obj" || k == ".fbx" || k == ".gltf" || k == ".glb" || k == ".axlemesh")
+            k == ".obj" || k == ".fbx" || k == ".gltf" || k == ".glb" || k == ".kitemesh")
             return CatMesh;
-        if (k.find("scene") != std::string::npos || k == ".axlescene" || k == ".scene")
+        if (k.find("scene") != std::string::npos || k == ".kitescene" || k == ".scene")
             return CatScene;
         if (k.find("audio") != std::string::npos || k.find("sound") != std::string::npos ||
             k == ".wav" || k == ".ogg" || k == ".mp3")
             return CatAudio;
-        if (k.find("anim") != std::string::npos || k == ".axleanim")
+        if (k.find("anim") != std::string::npos || k == ".kiteanim")
             return CatAnimation;
         if (k.find("vfx") != std::string::npos || k.find("particle") != std::string::npos)
             return CatVFX;
         if (k.find("prefab") != std::string::npos || k.find("assembly") != std::string::npos ||
-            k == ".axleprefab" || k == ".axleasm")
+            k == ".kiteprefab" || k == ".kiteasm")
             return CatPrefab;
         if (k.find("ui") != std::string::npos || k.find("canvas") != std::string::npos)
             return CatUI;
@@ -190,4 +190,4 @@ namespace Axle::EditorTheme {
         return CatDefault;
     }
 
-} // namespace Axle::EditorTheme
+} // namespace Kite::EditorTheme

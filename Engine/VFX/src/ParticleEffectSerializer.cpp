@@ -1,7 +1,7 @@
-#include <Axle/ParticleEffectSerializer.hpp>
-#include <Axle/VFXAssetCodec.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/AssetDSL.hpp>
+#include <Kite/ParticleEffectSerializer.hpp>
+#include <Kite/VFXAssetCodec.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/AssetDSL.hpp>
 #include "ParticleAssetFileIO.hpp"
 #include <fstream>
 #include <sstream>
@@ -10,7 +10,7 @@
 #include <cmath>
 #include <algorithm>
 
-namespace Axle {
+namespace Kite {
 
     static std::string ShapeTypeToString(ParticleEmitterShapeType shape) {
         switch (shape) {
@@ -1091,4 +1091,4 @@ namespace Axle {
         return VFXAssetCodec::LoadFromFile(filePath, outEffect, nullptr, outDiagnostics, false);
     }
 
-} // namespace Axle
+} // namespace Kite

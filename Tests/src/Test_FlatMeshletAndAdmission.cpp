@@ -1,35 +1,35 @@
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/CryptoHash.hpp>
-#include <Axle/DerivedCacheStore.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/GPUIndirectCuller.hpp>
-#include <Axle/GPUInstanceData.hpp>
-#include <Axle/GPUInstanceStream.hpp>
-#include <Axle/GeometryCooker.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/ProjectCooker.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RenderWorld.hpp>
-#include <Axle/SceneMeshResourceResolver.hpp>
-#include <Axle/ScriptHotReloadManager.hpp>
-#include <Axle/SectionedBinaryContainer.hpp>
-#include <Axle/StaticMeshLOD.hpp>
-#include <Axle/StaticMeshlet.hpp>
-#include <Axle/UnifiedGeometryArena.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIVertexLayout.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/CryptoHash.hpp>
+#include <Kite/DerivedCacheStore.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/GPUIndirectCuller.hpp>
+#include <Kite/GPUInstanceData.hpp>
+#include <Kite/GPUInstanceStream.hpp>
+#include <Kite/GeometryCooker.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/ProjectCooker.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/SceneMeshResourceResolver.hpp>
+#include <Kite/ScriptHotReloadManager.hpp>
+#include <Kite/SectionedBinaryContainer.hpp>
+#include <Kite/StaticMeshLOD.hpp>
+#include <Kite/StaticMeshlet.hpp>
+#include <Kite/UnifiedGeometryArena.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIVertexLayout.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -58,11 +58,11 @@
     } while (0)
 
 namespace {
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
 
-    AxleMeshSource MakeUVSphereSource(uint32_t rings, uint32_t sectors, float radius, const char* name) {
-        AxleMeshSource mesh;
+    KiteMeshSource MakeUVSphereSource(uint32_t rings, uint32_t sectors, float radius, const char* name) {
+        KiteMeshSource mesh;
         mesh.Name = name;
         constexpr float kPi = 3.14159265358979323846f;
         for (uint32_t r = 0u; r <= rings; ++r) {
@@ -95,10 +95,10 @@ namespace {
         return mesh;
     }
 
-    AxleMeshSource MakeTwoMaterialGridSource(uint32_t nx,
+    KiteMeshSource MakeTwoMaterialGridSource(uint32_t nx,
                                                uint32_t nz,
                                                std::vector<StaticMeshMaterialRange>& outRanges) {
-        AxleMeshSource mesh;
+        KiteMeshSource mesh;
         mesh.Name = "TwoMaterialGrid";
         outRanges.clear();
         const uint32_t halfX = nx / 2u;
@@ -136,8 +136,8 @@ namespace {
         return mesh;
     }
 
-    AxleMeshSource MakeUnitBoxSource() {
-        AxleMeshSource box;
+    KiteMeshSource MakeUnitBoxSource() {
+        KiteMeshSource box;
         box.Name = "UnitBox";
         const glm::vec3 corners[8] = {
             {-0.5f, -0.5f, -0.5f}, { 0.5f, -0.5f, -0.5f}, { 0.5f,  0.5f, -0.5f}, {-0.5f,  0.5f, -0.5f},
@@ -164,7 +164,7 @@ namespace {
     // -------------------------------------------------------------------------
 
     bool TestMeshletConstructionLimitsAndCorrespondence() {
-        const AxleMeshSource sphere = MakeUVSphereSource(32u, 32u, 2.0f, "DenseSphere");
+        const KiteMeshSource sphere = MakeUVSphereSource(32u, 32u, 2.0f, "DenseSphere");
         GeometryCookRequest sphereReq;
         const StaticMeshletBuildResult res1 = GeometryCooker::BuildStaticMeshlets(sphere, sphereReq);
         const StaticMeshletBuildResult res2 = GeometryCooker::BuildStaticMeshlets(sphere, sphereReq);
@@ -192,7 +192,7 @@ namespace {
         MSHL_CHECK(expanded.size() == sphere.Indices.size(), "Expanded meshlet indices match source triangle count");
 
         std::vector<StaticMeshMaterialRange> matRanges;
-        const AxleMeshSource grid = MakeTwoMaterialGridSource(24u, 24u, matRanges);
+        const KiteMeshSource grid = MakeTwoMaterialGridSource(24u, 24u, matRanges);
         GeometryCookRequest gridReq;
         gridReq.MaterialRanges = matRanges;
         gridReq.LockedVertexMask.assign(grid.Vertices.size(), 0u);
@@ -212,7 +212,7 @@ namespace {
         MSHL_CHECK(sawSlot0 && sawSlot2 && sawBorder && sawSeam,
                    "Multi-material meshlets preserve material slots, open borders, and seam locks");
 
-        const AxleMeshSource box = MakeUnitBoxSource();
+        const KiteMeshSource box = MakeUnitBoxSource();
         const StaticMeshletBuildResult boxRes = GeometryCooker::BuildStaticMeshlets(box);
         MSHL_CHECK(boxRes.Success && boxRes.Data.Meshlets.size() == 1u, "12-tri unit box fits in single meshlet");
         MSHL_CHECK((boxRes.Data.Meshlets[0].Flags & kStaticMeshletFlagConeCullable) == 0u,
@@ -221,7 +221,7 @@ namespace {
     }
 
     bool TestMSHLCodecTamperingAndFallback() {
-        const AxleMeshSource sphere = MakeUVSphereSource(24u, 24u, 1.5f, "CodecSphere");
+        const KiteMeshSource sphere = MakeUVSphereSource(24u, 24u, 1.5f, "CodecSphere");
         const StaticMeshletBuildResult mBuild = StaticMeshletBuilder::Build(sphere);
         MSHL_CHECK(mBuild.Success, "Build CodecSphere meshlets");
 
@@ -271,27 +271,27 @@ namespace {
             MSHL_CHECK(!StaticMeshletBuilder::Validate(badOff, &sphere, &err), "Reject malformed vertex range offset");
         }
         {
-            const AxleMeshSource box = MakeUnitBoxSource();
+            const KiteMeshSource box = MakeUnitBoxSource();
             MSHL_CHECK(!StaticMeshletBuilder::Validate(mBuild.Data, &box, &err), "Reject BASE/MSHL geometry mismatch");
         }
 
-        // Corrupt MSHL inside full AXDC v3 -> safe fallback to discrete LODs without failing load
+        // Corrupt MSHL inside full KTDC v3 -> safe fallback to discrete LODs without failing load
         SectionedBinaryWriter::SectionInput corruptMshl{};
         std::memcpy(corruptMshl.FourCC, "MSHL", 4);
         corruptMshl.SchemaVersion = kStaticMeshletSchemaVersion;
-        corruptMshl.Flags = AXDC_SECTION_OPTIONAL_FALLBACK;
+        corruptMshl.Flags = KTDC_SECTION_OPTIONAL_FALLBACK;
         corruptMshl.Data = mshlBytes;
         corruptMshl.Data[0] = 'B';
 
         std::vector<uint8_t> binBytes;
         StaticMeshLODChain builtLods;
-        MSHL_CHECK(AssetSerializer::SerializeAxleBinaryWithDerived(
+        MSHL_CHECK(AssetSerializer::SerializeKiteBinaryWithDerived(
                        sphere, binBytes, {}, {}, true, {}, false, { corruptMshl }, &builtLods, nullptr),
-                   "Serialize AXDC v3 with valid LODS and corrupt MSHL");
+                   "Serialize KTDC v3 with valid LODS and corrupt MSHL");
 
-        AxleMeshSource loaded;
-        AxleBinaryLoadDiagnostics diag;
-        MSHL_CHECK(AssetSerializer::DeserializeAxleBinaryFromMemory(binBytes, loaded, &diag),
+        KiteMeshSource loaded;
+        KiteBinaryLoadDiagnostics diag;
+        MSHL_CHECK(AssetSerializer::DeserializeKiteBinaryFromMemory(binBytes, loaded, &diag),
                    "Load succeeds cleanly when optional MSHL is corrupt");
         MSHL_CHECK(diag.UsedOptionalFallback && diag.HasDerivedLODs && diag.DerivedLODCount == 4u &&
                    !diag.HasDerivedMeshlets && diag.MeshletFallbackToDiscreteLOD &&
@@ -303,7 +303,7 @@ namespace {
     bool TestDerivedCacheAndLooseVsCookedParity() {
         const auto prevAssetDir = FileSystem::GetAssetDirectory();
         const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
-        const auto sandbox = std::filesystem::temp_directory_path() / ("axle_m23e1_" + std::to_string(tick));
+        const auto sandbox = std::filesystem::temp_directory_path() / ("kite_m23e1_" + std::to_string(tick));
         std::filesystem::create_directories(sandbox / "assets" / "scenes");
         std::filesystem::create_directories(sandbox / "assets" / "meshes");
 
@@ -332,34 +332,34 @@ namespace {
         const SHA256Digest src1 = SHA256Hasher::ComputeString("Src1");
         const SHA256Digest src2 = SHA256Hasher::ComputeString("Src2");
         const StaticMeshLODProfile lp{};
-        const auto k1 = GeometryCooker::ComputeStaticMeshProductKey(77u, "m.axle", src1, phA, lp, true, mpA, true);
-        const auto k2 = GeometryCooker::ComputeStaticMeshProductKey(77u, "m.axle", src1, phA, lp, true, mpB, true);
-        const auto k3 = GeometryCooker::ComputeStaticMeshProductKey(77u, "m.axle", src2, phA, lp, true, mpA, true);
-        const auto k4 = GeometryCooker::ComputeStaticMeshProductKey(77u, "m.axle", src1, phNo, lp, true, mpA, false);
+        const auto k1 = GeometryCooker::ComputeStaticMeshProductKey(77u, "m.kite", src1, phA, lp, true, mpA, true);
+        const auto k2 = GeometryCooker::ComputeStaticMeshProductKey(77u, "m.kite", src1, phA, lp, true, mpB, true);
+        const auto k3 = GeometryCooker::ComputeStaticMeshProductKey(77u, "m.kite", src2, phA, lp, true, mpA, true);
+        const auto k4 = GeometryCooker::ComputeStaticMeshProductKey(77u, "m.kite", src1, phNo, lp, true, mpA, false);
         MSHL_CHECK(k1 != k2 && k1 != k3 && k1 != k4,
                    "ProductKey invalidates on MeshletProfile, source geometry, or GenerateMeshlets change");
 
-        const auto projPath = sandbox / "Game.axleproj";
+        const auto projPath = sandbox / "Game.kiteproj";
         const auto assets = sandbox / "assets";
         FileSystem::WriteTextFile(projPath,
             "Project:\n"
             "  SchemaVersion: 2\n"
             "  Name: M23E1Parity\n"
-            "  StartScene: scenes/Start.axlescene\n"
+            "  StartScene: scenes/Start.kitescene\n"
             "  AssetDirectory: assets\n");
-        FileSystem::WriteTextFile(assets / "scenes" / "Start.axlescene",
-            "# AxleFileIdentity: 1 100\n"
+        FileSystem::WriteTextFile(assets / "scenes" / "Start.kitescene",
+            "# KiteFileIdentity: 1 100\n"
             "Scene: Start\n"
             "Entities:\n"
             "  - Entity: 1\n"
             "    TagComponent:\n"
             "      Tag: Sphere\n"
             "    MeshInstance3D:\n"
-            "      AssetPath: meshes/PropSphere.axlemesh\n");
+            "      AssetPath: meshes/PropSphere.kitemesh\n");
 
-        const AxleMeshSource sphere = MakeUVSphereSource(24u, 24u, 2.0f, "PropSphere");
-        const auto textPath = assets / "meshes" / "PropSphere.axlemesh";
-        MSHL_CHECK(AssetSerializer::SaveToAxleText(textPath, sphere), "Save PropSphere.axlemesh");
+        const KiteMeshSource sphere = MakeUVSphereSource(24u, 24u, 2.0f, "PropSphere");
+        const auto textPath = assets / "meshes" / "PropSphere.kitemesh";
+        MSHL_CHECK(AssetSerializer::SaveToKiteText(textPath, sphere), "Save PropSphere.kitemesh");
 
         FileSystem::UnmountPackage();
         FileSystem::SetAssetDirectory(assets);
@@ -384,23 +384,23 @@ namespace {
         cs.EnableDerivedCache = true;
         cs.VerifyStagedRuntimeContent = false;
         const CookResult rCook = ProjectCooker::CookProject(cs);
-        MSHL_CHECK(rCook.Success, "ProjectCooker cooks AXDC v3 + LODS + MSHL");
+        MSHL_CHECK(rCook.Success, "ProjectCooker cooks KTDC v3 + LODS + MSHL");
 
         bool hashOk = false;
         const SHA256Digest pakBefore = SHA256Hasher::ComputeFile(rCook.PackagePath, &hashOk);
-        MSHL_CHECK(hashOk, "Hash AXPK before mount");
+        MSHL_CHECK(hashOk, "Hash KTPK before mount");
 
         FileSystem::MountPackage(rCook.PackagePath);
         FileSystem::SetStrictPackageMode(true);
-        AxleMeshSource packaged;
-        AxleBinaryLoadDiagnostics pakDiag;
-        MSHL_CHECK(AssetSerializer::LoadFromAxleBinary("meshes/.cache/PropSphere.axlebin", packaged, &pakDiag) &&
+        KiteMeshSource packaged;
+        KiteBinaryLoadDiagnostics pakDiag;
+        MSHL_CHECK(AssetSerializer::LoadFromKiteBinary("meshes/.cache/PropSphere.kitebin", packaged, &pakDiag) &&
                    pakDiag.HasDerivedLODs && pakDiag.HasDerivedMeshlets &&
                    !pakDiag.MeshletFallbackToDiscreteLOD &&
                    packaged.DerivedMeshlets == looseWarm.SourceData.DerivedMeshlets,
-                   "Cooked AXPK v2 PropSphere MSHL is bit-exact identical to loose path");
+                   "Cooked KTPK v2 PropSphere MSHL is bit-exact identical to loose path");
         const SHA256Digest pakAfter = SHA256Hasher::ComputeFile(rCook.PackagePath, &hashOk);
-        MSHL_CHECK(hashOk && pakBefore == pakAfter, "Mounted AXPK stays read-only");
+        MSHL_CHECK(hashOk && pakBefore == pakAfter, "Mounted KTPK stays read-only");
         FileSystem::UnmountPackage();
 
         // GenerateMeshlets: false -> loads BASE + LODS without MSHL cleanly
@@ -408,7 +408,7 @@ namespace {
             "Project:\n"
             "  SchemaVersion: 2\n"
             "  Name: M23E1NoMshl\n"
-            "  StartScene: scenes/Start.axlescene\n"
+            "  StartScene: scenes/Start.kitescene\n"
             "  AssetDirectory: assets\n"
             "  DefaultCookProfile: Development\n"
             "  CookProfiles:\n"
@@ -425,9 +425,9 @@ namespace {
         MSHL_CHECK(rNoMshl.Success && rNoMshl.DerivedCacheMisses == 1 && rNoMshl.DerivedCacheHits == 0,
                    "GenerateMeshlets: false invalidates DerivedCache cleanly");
         FileSystem::MountPackage(rNoMshl.PackagePath);
-        AxleMeshSource noMshl;
-        AxleBinaryLoadDiagnostics noDiag;
-        MSHL_CHECK(AssetSerializer::LoadFromAxleBinary("meshes/.cache/PropSphere.axlebin", noMshl, &noDiag) &&
+        KiteMeshSource noMshl;
+        KiteBinaryLoadDiagnostics noDiag;
+        MSHL_CHECK(AssetSerializer::LoadFromKiteBinary("meshes/.cache/PropSphere.kitebin", noMshl, &noDiag) &&
                    !noDiag.UsedOptionalFallback && noDiag.HasDerivedLODs && !noDiag.HasDerivedMeshlets &&
                    noDiag.MeshletFallbackToDiscreteLOD && noMshl.DerivedMeshlets.Empty(),
                    "Absent MSHL routes cleanly to discrete LOD without corrupt fallback");
@@ -437,7 +437,7 @@ namespace {
     bool RunCPUTests() {
         MSHL_CHECK(TestMeshletConstructionLimitsAndCorrespondence(), "C23-06.1 flat meshlet build & correspondence");
         MSHL_CHECK(TestMSHLCodecTamperingAndFallback(), "C23-06.2 MSHL codec & corrupt fallback");
-        MSHL_CHECK(TestDerivedCacheAndLooseVsCookedParity(), "C23-06.2 DerivedCache invalidation & AXPK parity");
+        MSHL_CHECK(TestDerivedCacheAndLooseVsCookedParity(), "C23-06.2 DerivedCache invalidation & KTPK parity");
         std::cout << "[FlatMeshletAndAdmission] CPU PASS\n";
         return true;
     }
@@ -447,7 +447,7 @@ namespace {
     // -------------------------------------------------------------------------
 
     std::string LoadShaderText(const char* filename) {
-        const std::filesystem::path full = std::filesystem::path(AXLE_SHADER_DIR) / filename;
+        const std::filesystem::path full = std::filesystem::path(KITE_SHADER_DIR) / filename;
         std::ifstream ifs(full);
         if (!ifs) return {};
         std::ostringstream ss;
@@ -511,7 +511,7 @@ namespace {
     }
 
     struct CookedMeshFixture {
-        AxleMeshSource Source;
+        KiteMeshSource Source;
         std::shared_ptr<RHIMesh> Mesh;
         std::shared_ptr<const RHIMeshView> View;
     };
@@ -520,10 +520,10 @@ namespace {
         out.Source = MakeUVSphereSource(rings, sectors, radius, name);
         out.Source.ColorPrimary = color;
         std::vector<uint8_t> bin;
-        if (!AssetSerializer::SerializeAxleBinaryWithDerived(out.Source, bin)) return false;
-        AxleMeshSource loaded;
-        AxleBinaryLoadDiagnostics diag;
-        if (!AssetSerializer::DeserializeAxleBinaryFromMemory(bin, loaded, &diag)) return false;
+        if (!AssetSerializer::SerializeKiteBinaryWithDerived(out.Source, bin)) return false;
+        KiteMeshSource loaded;
+        KiteBinaryLoadDiagnostics diag;
+        if (!AssetSerializer::DeserializeKiteBinaryFromMemory(bin, loaded, &diag)) return false;
         if (!diag.HasDerivedLODs || !diag.HasDerivedMeshlets) return false;
         out.Source = std::move(loaded);
         out.Mesh = CreateRHIMeshFromSource(out.Source, name);
@@ -579,7 +579,7 @@ namespace {
 
         // 1. Admit dense generation -> fallback succeeds, meshlets rejected with explicit budget reason
         AssetAdmissionReport repDense{};
-        const ArenaGeometryHandle hDense = AdmitAxleMeshSourceToArena(arena, 1001ull, dense.Source, dense.View, {}, nullptr, &repDense);
+        const ArenaGeometryHandle hDense = AdmitKiteMeshSourceToArena(arena, 1001ull, dense.Source, dense.View, {}, nullptr, &repDense);
         MSHL_CHECK(hDense.Valid && !hDense.HasMeshlets &&
                    repDense.AcceptedNewGeneration && repDense.FallbackResident && !repDense.MeshletsResident &&
                    repDense.Status == GeometryAdmissionStatus::FallbackOnlyMeshletBudgetExceeded,
@@ -599,9 +599,9 @@ namespace {
         const RHIShaderFormat fmt = (backend == RHIType::Vulkan) ? RHIShaderFormat::SPIRV : RHIShaderFormat::DXIL;
         RHIShaderCompileDesc vsd{}, psd{};
         vsd.Source = drawSrc; vsd.EntryPoint = "VSMain"; vsd.Stage = RHIShaderStage::Vertex;
-        vsd.Format = fmt; vsd.ShaderModel = "6_0"; vsd.HLSLVersion = "2021"; vsd.IncludeDirs = { AXLE_SHADER_DIR };
+        vsd.Format = fmt; vsd.ShaderModel = "6_0"; vsd.HLSLVersion = "2021"; vsd.IncludeDirs = { KITE_SHADER_DIR };
         psd.Source = drawSrc; psd.EntryPoint = "PSMain"; psd.Stage = RHIShaderStage::Fragment;
-        psd.Format = fmt; psd.ShaderModel = "6_0"; psd.HLSLVersion = "2021"; psd.IncludeDirs = { AXLE_SHADER_DIR };
+        psd.Format = fmt; psd.ShaderModel = "6_0"; psd.HLSLVersion = "2021"; psd.IncludeDirs = { KITE_SHADER_DIR };
         const auto vsRes = compiler.Compile(vsd);
         const auto psRes = compiler.Compile(psd);
         MSHL_CHECK(vsRes.Success && psRes.Success, "Compile GPUArenaIndirectDraw");
@@ -825,7 +825,7 @@ namespace {
                    "Completed asset retirement reclaims all blocks to 0");
 
         AssetAdmissionReport repCompact{};
-        const ArenaGeometryHandle hCompact = AdmitAxleMeshSourceToArena(arena, 1001ull, compact.Source, compact.View, {}, nullptr, &repCompact);
+        const ArenaGeometryHandle hCompact = AdmitKiteMeshSourceToArena(arena, 1001ull, compact.Source, compact.View, {}, nullptr, &repCompact);
         MSHL_CHECK(hCompact.Valid && hCompact.HasMeshlets &&
                    hCompact.MeshletCount == static_cast<uint32_t>(compact.Source.DerivedMeshlets.Meshlets.size()) &&
                    repCompact.AcceptedNewGeneration && repCompact.FallbackResident && repCompact.MeshletsResident &&
@@ -975,7 +975,7 @@ namespace {
         MSHL_CHECK(arena.Init(desc), "Init staging-constrained arena");
 
         AssetAdmissionReport stRep{};
-        const ArenaGeometryHandle h1 = AdmitAxleMeshSourceToArena(arena, 2001ull, f1.Source, f1.View, {}, nullptr, &stRep);
+        const ArenaGeometryHandle h1 = AdmitKiteMeshSourceToArena(arena, 2001ull, f1.Source, f1.View, {}, nullptr, &stRep);
         MSHL_CHECK(h1.Valid && !h1.HasMeshlets &&
                    stRep.FallbackResident && !stRep.MeshletsResident &&
                    stRep.Status == GeometryAdmissionStatus::FallbackOnlyStagingBudgetExceeded &&
@@ -986,7 +986,7 @@ namespace {
         // Raise staging budget -> now meshlets admit cleanly on hot-reload / re-admission
         arena.SetMemoryBudgets(8ull * 1024ull * 1024ull, 4ull * 1024ull * 1024ull, 0ull);
         AssetAdmissionReport okRep{};
-        const ArenaGeometryHandle h1Full = AdmitAxleMeshSourceToArena(arena, 2001ull, f1.Source, f1.View, {}, nullptr, &okRep);
+        const ArenaGeometryHandle h1Full = AdmitKiteMeshSourceToArena(arena, 2001ull, f1.Source, f1.View, {}, nullptr, &okRep);
         MSHL_CHECK(h1Full.Valid && h1Full.HasMeshlets &&
                    okRep.Status == GeometryAdmissionStatus::AdmittedFallbackAndMeshlets,
                    "Raising StagingBudgetBytes unlocks optional meshlet admission");
@@ -998,7 +998,7 @@ namespace {
         MSHL_CHECK(dummyCmd.End() && dummyCmd.Submit(), "Submit dummy command buffer");
         const RHICompletionToken tok = device.GetLastSubmittedToken();
 
-        const ArenaGeometryHandle h2 = AdmitAxleMeshSourceToArena(arena, 2001ull, f2.Source, f2.View, tok, nullptr, &okRep);
+        const ArenaGeometryHandle h2 = AdmitKiteMeshSourceToArena(arena, 2001ull, f2.Source, f2.View, tok, nullptr, &okRep);
         MSHL_CHECK(h2.Valid && h2.HasMeshlets && h2.GeometryGeneration != h1Full.GeometryGeneration,
                    "Hot-reload admits new asset generation cleanly");
         MSHL_CHECK(device.WaitIdle(), "WaitIdle after overlapping hot-reload");

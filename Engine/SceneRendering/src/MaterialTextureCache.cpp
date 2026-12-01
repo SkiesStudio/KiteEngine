@@ -1,12 +1,12 @@
-#include <Axle/MaterialTextureCache.hpp>
-#include <Axle/RuntimeRenderTargetRegistry.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/ImageSource.hpp>
-#include <Axle/ImageTextureCache.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/MaterialTextureCache.hpp>
+#include <Kite/RuntimeRenderTargetRegistry.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/ImageSource.hpp>
+#include <Kite/ImageTextureCache.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
 
-namespace Axle {
+namespace Kite {
     std::shared_ptr<RHI::RHITexture> MaterialTextureCache::Get(const std::string& path, bool color, std::string* diagnostic) {
         if (diagnostic) diagnostic->clear();
         if (path.empty()) return {};
@@ -14,7 +14,7 @@ namespace Axle {
             const std::string targetId = RuntimeRenderTargetRegistry::NormalizeTargetId(path);
             if (!m_ActiveTargetId.empty() && targetId == m_ActiveTargetId) {
                 if (m_WarnedSelfSampleTargets.insert(targetId).second) {
-                    AXLE_CORE_WARN("MaterialTextureCache: blocked self-sampling cycle for runtime render target 'rt://{0}'", targetId);
+                    KITE_CORE_WARN("MaterialTextureCache: blocked self-sampling cycle for runtime render target 'rt://{0}'", targetId);
                 }
                 if (diagnostic) {
                     *diagnostic = "RUNTIME_TARGET_CYCLE_GUARD: rt://" + targetId + " cannot be sampled while rendering into itself";

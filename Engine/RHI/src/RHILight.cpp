@@ -1,9 +1,9 @@
-#include <Axle/RHI/RHILight.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/RHI/RHILight.hpp>
+#include <Kite/Log.hpp>
 
 #include <cstring>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
 
     RHIMultiLightBuffer::~RHIMultiLightBuffer() {
         Shutdown();
@@ -12,7 +12,7 @@ namespace Axle::RHI {
     bool RHIMultiLightBuffer::Init(RHIDevice& device) {
         if (m_Initialized) return true;
         if (!device.CanCreateResources()) {
-            AXLE_CORE_ERROR("RHIMultiLightBuffer::Init failed: RHIDevice is not initialized!");
+            KITE_CORE_ERROR("RHIMultiLightBuffer::Init failed: RHIDevice is not initialized!");
             return false;
         }
 
@@ -21,13 +21,13 @@ namespace Axle::RHI {
         // Allocate constant buffer in HostUpload memory (aligned to 256 bytes)
         RHIBufferDesc desc = RHIBufferDesc::Constant(sizeof(RHIMultiLightBufferData), RHIMemoryLocation::HostUpload, "MultiLightConstantBuffer");
         if (!m_Buffer.Init(desc)) {
-            AXLE_CORE_ERROR("RHIMultiLightBuffer: Failed to initialize multi-light constant buffer!");
+            KITE_CORE_ERROR("RHIMultiLightBuffer: Failed to initialize multi-light constant buffer!");
             return false;
         }
 
         ResetToDefaultSun();
         m_Initialized = true;
-        AXLE_CORE_INFO("RHIMultiLightBuffer: Initialized Forward+ Multi-Light GPU Buffer (Capacity: 1 Sun, {0} Points, {1} Spots, Size: {2} bytes).",
+        KITE_CORE_INFO("RHIMultiLightBuffer: Initialized Forward+ Multi-Light GPU Buffer (Capacity: 1 Sun, {0} Points, {1} Spots, Size: {2} bytes).",
                        MAX_POINT_LIGHTS, MAX_SPOT_LIGHTS, sizeof(RHIMultiLightBufferData));
         return true;
     }

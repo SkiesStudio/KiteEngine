@@ -1,6 +1,6 @@
-#include <Axle/ParticleEffectDefinition.hpp>
-#include <Axle/ParticleEffectSerializer.hpp>
-#include <Axle/VFXBlackboard.hpp>
+#include <Kite/ParticleEffectDefinition.hpp>
+#include <Kite/ParticleEffectSerializer.hpp>
+#include <Kite/VFXBlackboard.hpp>
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -9,7 +9,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         inline void HashBytes(uint64_t& h, const void* data, size_t size) {
@@ -524,4 +524,4 @@ namespace Axle {
         return def;
     }
 
-} // namespace Axle
+} // namespace Kite

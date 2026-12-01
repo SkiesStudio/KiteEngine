@@ -1,15 +1,15 @@
 #include "RenderTestCommon.hpp"
 #include "RHIReadback.hpp"
-#include <Axle/Log.hpp>
-#include <Axle/RHI/RHIResource.hpp>
-#include <Axle/RHI/RHISampler.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIStreamer.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/RHI/RHIResource.hpp>
+#include <Kite/RHI/RHISampler.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIStreamer.hpp>
 #include <thread>
 
-using namespace Axle;
-using namespace Axle::RHI;
-using namespace Axle::RenderTests;
+using namespace Kite;
+using namespace Kite::RHI;
+using namespace Kite::RenderTests;
 
 static bool Policy() {
     RHIResourceService resources;
@@ -113,7 +113,7 @@ int main(int argc, char** argv) {
         if (ok && mode != "policy") ok = Native(mode == "vulkan" ? RHIType::Vulkan : RHIType::Direct3D12);
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; }
     RHIDevice::Get().Shutdown();
-    ok = Axle::RenderTests::Check(Axle::RHI::GetRHIValidationErrorCount() == 0,
+    ok = Kite::RenderTests::Check(Kite::RHI::GetRHIValidationErrorCount() == 0,
         "native validation reported no errors, including teardown", __FILE__, __LINE__) && ok;
     std::cout << "ResourceIdentity: " << (ok ? "PASS" : "FAIL") << '\n';
     return ok ? 0 : 1;

@@ -71,16 +71,16 @@ def module_resolver(root, config):
 
 def target_modules(root, config, parsed):
     module_for = module_resolver(root, config)
-    mapping = {f"Axle{name}": name for name in config["module_roots"]}
-    mapping.update({f"Axle::{name}": name for name in config["module_roots"]})
+    mapping = {f"Kite{name}": name for name in config["module_roots"]}
+    mapping.update({f"Kite::{name}": name for name in config["module_roots"]})
     for name in config["module_roots"]:
-        if name.startswith("Axle"):
+        if name.startswith("Kite"):
             mapping[name] = name
-    mapping["AxleScripts"] = "Scripts"
-    mapping.update({"AxleSDK::Runtime": "PluginSDK", "AxleSDK::Editor": "PluginSDK"})
+    mapping["KiteScripts"] = "Scripts"
+    mapping.update({"KiteSDK::Runtime": "PluginSDK", "KiteSDK::Editor": "PluginSDK"})
     for path, entries in parsed.items():
         for name, args, _ in entries:
-            if name in {"add_library", "add_executable", "axle_add_plugin_module"} and args and "$" not in args[0]:
+            if name in {"add_library", "add_executable", "kite_add_plugin_module"} and args and "$" not in args[0]:
                 module = module_for(path)
                 if module:
                     mapping.setdefault(args[0], module)
@@ -153,7 +153,7 @@ def scan_cmake(root, config):
                 continue
             # This is the sole external product graph entry. Runtime build
             # receipts freeze it and the configured closure checker audits it.
-            if path.relative_to(root).as_posix() == "Runtime/CMakeLists.txt" and name == "include" and args == ["${AXLE_RUNTIME_PLUGIN_GRAPH}"]:
+            if path.relative_to(root).as_posix() == "Runtime/CMakeLists.txt" and name == "include" and args == ["${KITE_RUNTIME_PLUGIN_GRAPH}"]:
                 continue
             try:
                 token = args[0].replace("${CMAKE_SOURCE_DIR}", root.as_posix()).replace(
@@ -193,21 +193,21 @@ def scan_cmake(root, config):
                     scope.pop()
             dependency_property = name in {"set_property", "set_target_properties"} and any(
                 a in {"LINK_LIBRARIES", "INTERFACE_LINK_LIBRARIES"} for a in args)
-            if name == "axle_add_plugin_module":
+            if name == "kite_add_plugin_module":
                 if scope or len(args)<3 or args[0] not in mapping or args[1] not in {"runtime", "editor"}:
                     errors.append(dict(kind="CoverageError",file=rel,line=line,details="unresolved native module declaration"))
                 else:
                     for host in (["Runtime", "Editor"] if args[1]=="editor" else ["Runtime"]):
                         edges.append(dict(kind="CMakeLink",file=rel,line=line,from_module=mapping[args[0]],from_target=args[0],
-                                          to=f"AxleSDK::{host}",to_module="PluginSDK"))
+                                          to=f"KiteSDK::{host}",to_module="PluginSDK"))
                 continue
             if name != "target_link_libraries" and not dependency_property:
                 continue
-            # Generic static SDK constructors, mirroring axle_add_plugin_module.
+            # Generic static SDK constructors, mirroring kite_add_plugin_module.
             # Accept only these exact host edges; arbitrary additions still fail.
             if rel == "Runtime/StaticModules.cmake" and name == "target_link_libraries" and args in [
-                ["${target}", "PRIVATE", "Axle::PluginSDK", "Axle::RuntimeHost"],
-                ["${product}", "PRIVATE", "${AXLE_SELECTED_PLUGIN_MODULES}"],
+                ["${target}", "PRIVATE", "Kite::PluginSDK", "Kite::RuntimeHost"],
+                ["${product}", "PRIVATE", "${KITE_SELECTED_PLUGIN_MODULES}"],
             ]:
                 continue
             try:
@@ -291,7 +291,7 @@ def scan_includes(root, config, reference_root):
                 owners = headers.get(spelling, set())
                 if len(owners) == 1:
                     target = next(iter(owners))
-                elif len(owners) > 1 or spelling.startswith(("Axle/", "AxleSpline/", "AxleTerrain/")):
+                elif len(owners) > 1 or spelling.startswith(("Kite/", "KiteSpline/", "KiteTerrain/")):
                     errors.append(dict(kind="CoverageError", file=rel, line=line, details=f"unresolved/ambiguous project include: {spelling}"))
             if target and target != module:
                 edges.append(dict(kind="SourceInclude", file=rel, line=line, from_module=module, to=spelling, to_module=target))
@@ -350,7 +350,7 @@ def main():
         config = json.loads(args.config.read_text(encoding="utf-8"))
         report = inspect(root, config, REPO, args.closed_package)
     except (OSError, ValueError, KeyError) as error:
-        print(f"AXLE_ARCH_CHECK ERROR\n{error}", file=sys.stderr)
+        print(f"KITE_ARCH_CHECK ERROR\n{error}", file=sys.stderr)
         return 2
     if args.report:
         args.report.parent.mkdir(parents=True, exist_ok=True)
@@ -360,12 +360,12 @@ def main():
         print(f"{violation['kind']} {violation['file']}:{violation['line']}: {violation['details']}")
     # Coverage errors are infrastructure failures, not valid forbidden-edge proofs.
     if any(v["kind"] == "CoverageError" for v in report["violations"]):
-        print("AXLE_ARCH_CHECK ERROR")
+        print("KITE_ARCH_CHECK ERROR")
         return 2
     if report["violations"]:
-        print("AXLE_ARCH_CHECK VIOLATIONS")
+        print("KITE_ARCH_CHECK VIOLATIONS")
         return 0 if args.expect_violation else 1
-    print("AXLE_ARCH_CHECK PASS")
+    print("KITE_ARCH_CHECK PASS")
     return 1 if args.expect_violation else 0
 
 

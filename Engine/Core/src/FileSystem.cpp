@@ -1,10 +1,10 @@
-#include <Axle/Path.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/UUID.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/UUID.hpp>
 #include <algorithm>
 #include <string_view>
-#include <Axle/Package.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/Log.hpp>
 #include <fstream>
 #include <sstream>
 #include <atomic>
@@ -22,7 +22,7 @@
 #include <windows.h>
 #endif
 
-namespace Axle {
+namespace Kite {
 
     static std::filesystem::path s_AssetDirectory;
     static std::unique_ptr<Package> s_MountedPackage = nullptr;
@@ -197,7 +197,7 @@ namespace Axle {
             }
         }
         if (IsStrictPackageMode()) {
-            AXLE_CORE_WARN("FileSystem (strict package mode): Asset missing from package: {0}", PathToUtf8(filepath));
+            KITE_CORE_WARN("FileSystem (strict package mode): Asset missing from package: {0}", PathToUtf8(filepath));
             return "";
         }
 
@@ -213,7 +213,7 @@ namespace Axle {
                     return buffer.str();
                 }
             }
-            AXLE_CORE_WARN("FileSystem: Unable to open file for reading: {0}", PathToUtf8(filepath));
+            KITE_CORE_WARN("FileSystem: Unable to open file for reading: {0}", PathToUtf8(filepath));
             return "";
         }
 
@@ -231,7 +231,7 @@ namespace Axle {
             }
         }
         if (IsStrictPackageMode()) {
-            AXLE_CORE_WARN("FileSystem (strict package mode): Binary asset missing from package: {0}", PathToUtf8(filepath));
+            KITE_CORE_WARN("FileSystem (strict package mode): Binary asset missing from package: {0}", PathToUtf8(filepath));
             return {};
         }
 
@@ -250,7 +250,7 @@ namespace Axle {
                     }
                 }
             }
-            AXLE_CORE_WARN("FileSystem: Unable to open binary file for reading: {0}", PathToUtf8(filepath));
+            KITE_CORE_WARN("FileSystem: Unable to open binary file for reading: {0}", PathToUtf8(filepath));
             return {};
         }
 
@@ -259,7 +259,7 @@ namespace Axle {
 
         std::vector<uint8_t> buffer(static_cast<size_t>(size));
         if (!file.read(reinterpret_cast<char*>(buffer.data()), size)) {
-            AXLE_CORE_WARN("FileSystem: Failed reading binary content from: {0}", PathToUtf8(filepath));
+            KITE_CORE_WARN("FileSystem: Failed reading binary content from: {0}", PathToUtf8(filepath));
             return {};
         }
 
@@ -394,7 +394,7 @@ namespace Axle {
         if (error) error->clear();
         std::string first(text.substr(0, text.find('\n')));
         if (!first.empty() && first.back() == '\r') first.pop_back();
-        constexpr std::string_view prefix = "# AxleFileIdentity: ";
+        constexpr std::string_view prefix = "# KiteFileIdentity: ";
         if (first.rfind(prefix, 0) != 0) {
             if (error) *error = "Asset has no embedded identity";
             return false;
@@ -417,7 +417,7 @@ namespace Axle {
     bool FileSystem::WriteIdentifiedTextFile(const std::filesystem::path& path, const std::string& text,
                                               std::string* error, uint64_t requestedID) {
         if (error) error->clear();
-        constexpr std::string_view prefix = "# AxleFileIdentity:";
+        constexpr std::string_view prefix = "# KiteFileIdentity:";
         auto decode = [&](const std::string& line, uint64_t& id) {
             return ParseFileIdentity(line, id, nullptr);
         };
@@ -448,7 +448,7 @@ namespace Axle {
         uint64_t id = requestedID ? requestedID : existing ? existing : incoming;
         if (!id) id = static_cast<uint64_t>(UUID());
         if (!id) { if(error)*error="Cannot allocate document UUID"; return false; }
-        return WriteTextFileAtomically(path, "# AxleFileIdentity: 1 " + std::to_string(id) + "\n" + body, error);
+        return WriteTextFileAtomically(path, "# KiteFileIdentity: 1 " + std::to_string(id) + "\n" + body, error);
     }
 
 

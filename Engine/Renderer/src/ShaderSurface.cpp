@@ -1,8 +1,8 @@
-#include <Axle/ShaderSurface.hpp>
+#include <Kite/ShaderSurface.hpp>
 #include <cmath>
 #include <type_traits>
 
-namespace Axle {
+namespace Kite {
 namespace {
     uint32_t Unsupported(const ResolvedSurface& surface, SurfaceEvaluation evaluation,
                          uint32_t supportedMask, std::string& unsupportedNames) {

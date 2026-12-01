@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "kite.vehicle",
+  "name": "Vehicle",
+  "version": "1.0.0",
+  "description": "Owned vehicle components, SDK Inspectors and lifecycle. Jolt driving and audio/VFX adapters remain separate prototypes.",
+  "engineApiVersion": 1,
+  "platforms": ["windows-x64"],
+  "dependencies": [],
+  "modules": [
+    {"name": "VehicleRuntime", "kind": "runtime", "sourceRoot": "Runtime"},
+    {"name": "VehicleEditor", "kind": "editor", "sourceRoot": "Editor", "dependencies": ["VehicleRuntime"]}
+  ]
+}

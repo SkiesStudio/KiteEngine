@@ -1,9 +1,9 @@
-#include <Axle/RenderTransientFrame.hpp>
+#include <Kite/RenderTransientFrame.hpp>
 #include <algorithm>
 #include <cstring>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
     using Graph = RenderTransientGraph;
     namespace {
         constexpr size_t MaxCachedPlanEntries = 16;

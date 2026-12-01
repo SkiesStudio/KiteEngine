@@ -1,6 +1,6 @@
-#include <Axle/SimulationInput.hpp>
+#include <Kite/SimulationInput.hpp>
 
-namespace Axle {
+namespace Kite {
 
     SimulationInputAdapter::SimulationInputAdapter() {
         m_TickInputContext.IsKeyJustPressedFn = [](KeyCode key) { return s_ActiveAdapter && s_ActiveAdapter->GetCurrentSnapshot().IsKeyJustPressed(key); };

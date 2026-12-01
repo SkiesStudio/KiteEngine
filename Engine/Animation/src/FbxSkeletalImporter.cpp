@@ -1,7 +1,7 @@
-#include <Axle/SkeletalMeshImporter.hpp>
+#include <Kite/SkeletalMeshImporter.hpp>
 #include "SkeletalImporterCommon.hpp"
-#include <Axle/FbxCurveBaker.hpp>
-#include <Axle/GeometryTangents.hpp>
+#include <Kite/FbxCurveBaker.hpp>
+#include <Kite/GeometryTangents.hpp>
 #include <ufbx.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -11,7 +11,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 namespace {
 glm::mat4 Matrix(const ufbx_matrix& u) {
     glm::mat4 result(1);

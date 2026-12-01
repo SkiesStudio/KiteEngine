@@ -1,10 +1,10 @@
-#include <Axle/MaterialGraphCompileQueue.hpp>
+#include <Kite/MaterialGraphCompileQueue.hpp>
 #include <algorithm>
 #include <iomanip>
 #include <locale>
 #include <sstream>
 
-namespace Axle {
+namespace Kite {
 namespace {
 
     void AppendLengthField(std::ostringstream& out, std::string_view value) {
@@ -295,4 +295,4 @@ namespace {
         return true;
     }
 
-} // namespace Axle
+} // namespace Kite

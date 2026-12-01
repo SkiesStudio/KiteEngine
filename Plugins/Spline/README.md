@@ -1,8 +1,8 @@
 # Spline plugin foundation
 
-Select `axle.spline` in Plugins, Apply, Build and Restart. The standalone SDK
+Select `kite.spline` in Plugins, Apply, Build and Restart. The standalone SDK
 builds SplineRuntime and SplineEditor DLLs with no Engine/vendor implementation
-linkage. Add `axle.spline/Spline` to an entity through the native Inspector.
+linkage. Add `kite.spline/Spline` to an entity through the native Inspector.
 
 The native payload owns points and settings in NativeSpline, with a bounded
 versioned codec, deep clone, Start/Stop and transformed line contributions during

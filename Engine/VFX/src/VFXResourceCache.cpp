@@ -1,13 +1,13 @@
-#include <Axle/VFXResourceCache.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/VFXAssetCodec.hpp>
+#include <Kite/VFXResourceCache.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/VFXAssetCodec.hpp>
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         std::string NormalizePathKeyString(const std::string& p) {
@@ -207,4 +207,4 @@ namespace Axle {
         m_UuidToKey.clear();
     }
 
-} // namespace Axle
+} // namespace Kite

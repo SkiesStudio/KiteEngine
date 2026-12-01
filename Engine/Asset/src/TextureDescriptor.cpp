@@ -1,11 +1,11 @@
-#include <Axle/TextureDescriptor.hpp>
-#include <Axle/FileSystem.hpp>
+#include <Kite/TextureDescriptor.hpp>
+#include <Kite/FileSystem.hpp>
 #include <fstream>
 #include <sstream>
 #include <algorithm>
 #include <cctype>
 
-namespace Axle {
+namespace Kite {
 
     std::string TextureDescriptor::Serialize(const TextureDescriptor& desc) {
         AssetDocument doc;
@@ -62,7 +62,7 @@ namespace Axle {
 
         if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".hdr") {
             // Check if an opt-in companion descriptor exists
-            std::filesystem::path companion = p.parent_path() / (p.stem().string() + ".axleasset");
+            std::filesystem::path companion = p.parent_path() / (p.stem().string() + ".kiteasset");
             std::filesystem::path resolvedCompanion = FileSystem::ResolveAssetPath(companion);
             if ((!resolvedCompanion.empty() && FileSystem::Exists(resolvedCompanion)) || FileSystem::Exists(companion)) {
                 std::filesystem::path companionPath = (!resolvedCompanion.empty() && FileSystem::Exists(resolvedCompanion)) ? resolvedCompanion : companion;
@@ -148,4 +148,4 @@ namespace Axle {
         return desc;
     }
 
-} // namespace Axle
+} // namespace Kite

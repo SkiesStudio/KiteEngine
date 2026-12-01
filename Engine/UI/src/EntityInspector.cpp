@@ -1,55 +1,55 @@
-#include <Axle/SceneHierarchyPanel.hpp>
-#include <Axle/AssetPreviewPanel.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/AudioComponents.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/UIComponents.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/ScriptableEntity.hpp>
-#include <Axle/ScriptRegistry.hpp>
-#include <Axle/PrimitiveMesh.hpp>
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AnimationSceneBinding.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/CompiledControllerProgram.hpp>
-#include <Axle/PrefabComposer.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Texture2D.hpp>
-#include <Axle/PhysicsMaterial.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/MaterialCache.hpp>
-#include <Axle/MaterialGraph.hpp>
-#include <Axle/MaterialGraphSession.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/SceneRenderBridge.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/RenderService.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/PlatformUtils.hpp>
-#include <Axle/AudioEngine.hpp>
-#include <Axle/AudioSource.hpp>
-#include <Axle/AudioClip.hpp>
-#include <Axle/ParticleEmitter.hpp>
-#include <Axle/ParticleSystem.hpp>
-#include <Axle/CharacterVFX.hpp>
-#include <Axle/SceneVFXSystem.hpp>
-#include <Axle/VFXAssetCodec.hpp>
-#include <Axle/UI/UIParser.hpp>
-#include <Axle/UIVectorIcons.hpp>
-#include <Axle/EditorTheme.hpp>
-#include <Axle/EditorIcons.hpp>
-#include <Axle/EditorWidgets.hpp>
-#include <Axle/ImGuiLayer.hpp>
-#include <Axle/ShaderPropertyReflection.hpp>
+#include <Kite/SceneHierarchyPanel.hpp>
+#include <Kite/AssetPreviewPanel.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/AudioComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/UIComponents.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/ScriptRegistry.hpp>
+#include <Kite/PrimitiveMesh.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationSceneBinding.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/CompiledControllerProgram.hpp>
+#include <Kite/PrefabComposer.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Texture2D.hpp>
+#include <Kite/PhysicsMaterial.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/MaterialCache.hpp>
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialGraphSession.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/SceneRenderBridge.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/PlatformUtils.hpp>
+#include <Kite/AudioEngine.hpp>
+#include <Kite/AudioSource.hpp>
+#include <Kite/AudioClip.hpp>
+#include <Kite/ParticleEmitter.hpp>
+#include <Kite/ParticleSystem.hpp>
+#include <Kite/CharacterVFX.hpp>
+#include <Kite/SceneVFXSystem.hpp>
+#include <Kite/VFXAssetCodec.hpp>
+#include <Kite/UI/UIParser.hpp>
+#include <Kite/UIVectorIcons.hpp>
+#include <Kite/EditorTheme.hpp>
+#include <Kite/EditorIcons.hpp>
+#include <Kite/EditorWidgets.hpp>
+#include <Kite/ImGuiLayer.hpp>
+#include <Kite/ShaderPropertyReflection.hpp>
 #include <fstream>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -61,7 +61,7 @@
 #include <cctype>
 #include <functional>
 
-namespace Axle {
+namespace Kite {
 
     static bool ContainsIgnoreCase(const std::string& str, const std::string& query) {
         if (query.empty()) return true;
@@ -82,7 +82,7 @@ namespace Axle {
         std::unordered_set<std::string> seen;
         try {
             for (const auto& entry : std::filesystem::recursive_directory_iterator(assetRoot)) {
-                if (!entry.is_regular_file() || entry.path().extension() != ".axleasset") continue;
+                if (!entry.is_regular_file() || entry.path().extension() != ".kiteasset") continue;
                 if (AssetDSL::PeekAssetKindFromFile(PathToUtf8(entry.path())) != AssetKind::Canvas) continue;
                 std::string rel;
                 if (!FileSystem::MakeAssetReference(entry.path(), rel)) {
@@ -326,14 +326,14 @@ namespace Axle {
                 if (hc.Parent != entt::null && m_Scene->GetRegistry().valid(hc.Parent)) {
                     Entity parentEntity{ hc.Parent, m_Scene };
                     std::string parentTag = parentEntity.HasComponent<TagComponent>() ? parentEntity.GetComponent<TagComponent>().Tag : "Parent";
-                    ImGui::TextColored(EditorTheme::InfoBlue, AXLE_ICON_ARROW_UP " Parent: %s", parentTag.c_str());
+                    ImGui::TextColored(EditorTheme::InfoBlue, KITE_ICON_ARROW_UP " Parent: %s", parentTag.c_str());
                     ImGui::SameLine();
                     ImGui::Checkbox("Inherit Transform", &hc.InheritTransform);
                     ImGui::SameLine();
                     ImGui::Checkbox("Inherit Scale", &hc.InheritScale);
                 }
                 if (!hc.Children.empty()) {
-                    ImGui::TextColored(EditorTheme::PlayGreen, AXLE_ICON_CHEVRON_DOWN " Children: %zu attached", hc.Children.size());
+                    ImGui::TextColored(EditorTheme::PlayGreen, KITE_ICON_CHEVRON_DOWN " Children: %zu attached", hc.Children.size());
                 }
             }
             ImGui::Spacing();
@@ -588,9 +588,9 @@ namespace Axle {
                     std::filesystem::path p(pathStr);
                     std::string ext = p.extension().string();
                     std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
-                    if (ext == ".axlemesh" || ext == ".axle" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
+                    if (ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
                         mc.AssetPath = p.string();
-                        if (ext == ".axlemesh" || ext == ".axle") {
+                        if (ext == ".kitemesh" || ext == ".kite") {
                             auto loaded = AssetSerializer::LoadMesh(p);
                             if (loaded.Success) {
                                 mc.VAO = CreateVertexArrayFromMeshSource(loaded.SourceData);
@@ -600,24 +600,24 @@ namespace Axle {
                                 mc.Color2 = loaded.SourceData.ColorSecondary;
                             }
                         } else if (ext == ".obj") {
-                            std::filesystem::path axlePath = p.parent_path() / (p.stem().string() + ".axlemesh");
-                            if (!std::filesystem::exists(axlePath)) {
-                                AssetSerializer::ConvertOBJToAxle(p, axlePath);
+                            std::filesystem::path kitePath = p.parent_path() / (p.stem().string() + ".kitemesh");
+                            if (!std::filesystem::exists(kitePath)) {
+                                AssetSerializer::ConvertOBJToKite(p, kitePath);
                             }
-                            auto loaded = AssetSerializer::LoadMesh(axlePath);
+                            auto loaded = AssetSerializer::LoadMesh(kitePath);
                             if (loaded.Success) {
                                 mc.VAO = CreateVertexArrayFromMeshSource(loaded.SourceData);
                                 mc.PatternMode = loaded.SourceData.PatternMode;
                                 mc.TileScale = loaded.SourceData.TileScale;
                                 mc.Color1 = loaded.SourceData.ColorPrimary;
                                 mc.Color2 = loaded.SourceData.ColorSecondary;
-                                mc.AssetPath = axlePath.string();
+                                mc.AssetPath = kitePath.string();
                             } else {
                                 auto loadedVao = PrimitiveMesh::LoadOBJ(p.string());
                                 if (loadedVao) mc.VAO = loadedVao;
                             }
                         }
-                        AXLE_INFO("Assigned 3D model '{0}' to Entity '{1}'", p.filename().string(), entity.GetComponent<TagComponent>().Tag);
+                        KITE_INFO("Assigned 3D model '{0}' to Entity '{1}'", p.filename().string(), entity.GetComponent<TagComponent>().Tag);
                     }
                 }
                 ImGui::EndDragDropTarget();
@@ -696,14 +696,14 @@ namespace Axle {
                     std::filesystem::path p(pathStr);
                     std::string ext = p.extension().string();
                     std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
-                    if (ext == ".axle" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
+                    if (ext == ".kite" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx") {
                         int patternMode = 1;
                         float tileScale = 8.0f;
                         glm::vec4 color1(0.85f, 0.88f, 0.92f, 1.0f);
                         glm::vec4 color2(0.65f, 0.70f, 0.76f, 1.0f);
                         std::shared_ptr<VertexArray> loadedVao;
 
-                        if (ext == ".axlemesh" || ext == ".axle") {
+                        if (ext == ".kitemesh" || ext == ".kite") {
                             auto loaded = AssetSerializer::LoadMesh(p);
                             if (loaded.Success) {
                                 loadedVao = CreateVertexArrayFromMeshSource(loaded.SourceData);
@@ -713,18 +713,18 @@ namespace Axle {
                                 color2 = loaded.SourceData.ColorSecondary;
                             }
                         } else if (ext == ".obj") {
-                            std::filesystem::path axlePath = p.parent_path() / (p.stem().string() + ".axlemesh");
-                            if (!std::filesystem::exists(axlePath)) {
-                                AssetSerializer::ConvertOBJToAxle(p, axlePath);
+                            std::filesystem::path kitePath = p.parent_path() / (p.stem().string() + ".kitemesh");
+                            if (!std::filesystem::exists(kitePath)) {
+                                AssetSerializer::ConvertOBJToKite(p, kitePath);
                             }
-                            auto loaded = AssetSerializer::LoadMesh(axlePath);
+                            auto loaded = AssetSerializer::LoadMesh(kitePath);
                             if (loaded.Success) {
                                 loadedVao = CreateVertexArrayFromMeshSource(loaded.SourceData);
                                 patternMode = loaded.SourceData.PatternMode;
                                 tileScale = loaded.SourceData.TileScale;
                                 color1 = loaded.SourceData.ColorPrimary;
                                 color2 = loaded.SourceData.ColorSecondary;
-                                p = axlePath;
+                                p = kitePath;
                             } else {
                                 loadedVao = PrimitiveMesh::LoadOBJ(p.string());
                             }
@@ -735,7 +735,7 @@ namespace Axle {
                             loadedVao, p.string(), patternMode, tileScale,
                             color1, color2
                         );
-                        AXLE_INFO("Added MeshInstance3D with 3D model '{0}' to Entity '{1}'", p.filename().string(), entity.GetComponent<TagComponent>().Tag);
+                        KITE_INFO("Added MeshInstance3D with 3D model '{0}' to Entity '{1}'", p.filename().string(), entity.GetComponent<TagComponent>().Tag);
                     }
                 }
                 ImGui::EndDragDropTarget();
@@ -782,7 +782,7 @@ namespace Axle {
                 ImGui::Button("None (Local Instance)", ImVec2(ImGui::GetContentRegionAvail().x - 65.0f, 24.0f));
                 ImGui::PopStyleColor();
                 if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("Local Material: values are stored directly on this entity.\nDrag an .axleasset Material or Material Graph here to bind a shared asset.");
+                    ImGui::SetTooltip("Local Material: values are stored directly on this entity.\nDrag an .kiteasset Material or Material Graph here to bind a shared asset.");
                 }
             }
 
@@ -792,7 +792,7 @@ namespace Axle {
                     std::filesystem::path droppedPath = PathFromUtf8(pathStr ? pathStr : "");
                     std::string ext = PathToUtf8(droppedPath.extension());
                     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                    if (ext == ".axleasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(droppedPath)) == AssetKind::Material) {
+                    if (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(droppedPath)) == AssetKind::Material) {
                         ApplyMaterialAssetToComponent(droppedPath, mat);
                     }
                 }
@@ -1012,9 +1012,9 @@ namespace Axle {
                                       (mat.Roughness < 0.40f) ? "Satin / Gloss" :
                                       (mat.Roughness < 0.70f) ? "Semi-Rough" : "Rough / Diffuse";
 
-            const char* surfBadge = (mat.SurfaceType == Axle::SurfaceType::Opaque) ? "Opaque" :
-                                    (mat.SurfaceType == Axle::SurfaceType::Cutout) ? "Cutout" :
-                                    (mat.SurfaceType == Axle::SurfaceType::Transparent) ? "Transparent" : "Additive";
+            const char* surfBadge = (mat.SurfaceType == Kite::SurfaceType::Opaque) ? "Opaque" :
+                                    (mat.SurfaceType == Kite::SurfaceType::Cutout) ? "Cutout" :
+                                    (mat.SurfaceType == Kite::SurfaceType::Transparent) ? "Transparent" : "Additive";
 
             ImGui::TextColored(typeColor, "[%s]", typeBadge);
             ImGui::SameLine();
@@ -2019,7 +2019,7 @@ namespace Axle {
         DrawComponent<CameraComponent>("Camera", entity, [&](CameraComponent& cam) {
             if (m_TogglePilotCameraCallback) {
                 const bool isPiloting = m_IsPilotingCameraCallback && m_IsPilotingCameraCallback(entity);
-                const char* pilotLabel = isPiloting ? (AXLE_ICON_EYE " Eject Camera Pilot") : (AXLE_ICON_VIDEO " Pilot Selected Camera");
+                const char* pilotLabel = isPiloting ? (KITE_ICON_EYE " Eject Camera Pilot") : (KITE_ICON_VIDEO " Pilot Selected Camera");
                 if (isPiloting) {
                     if (EditorWidgets::AccentButton(pilotLabel, EditorTheme::AccentBlue, ImVec2(-1.0f, 24.0f))) {
                         m_TogglePilotCameraCallback(entity);
@@ -2515,7 +2515,7 @@ namespace Axle {
                                 std::string scriptName = ScriptRegistry::ResolveScriptNameFromSourceFile(p);
                                 slot.Bind(scriptName, false);
                                 NotifyScriptSlotMutated();
-                                AXLE_INFO("Bound Script '{0}' to Entity via Inspector drop", scriptName);
+                                KITE_INFO("Bound Script '{0}' to Entity via Inspector drop", scriptName);
                             }
                         }
                         ImGui::EndDragDropTarget();
@@ -3170,14 +3170,14 @@ namespace Axle {
             }
         }, /*canRemove=*/ true);
 
-        // UICanvasComponent (UI Canvas, Searchable .axleasset Picker & Scoped MVVM Binding)
+        // UICanvasComponent (UI Canvas, Searchable .kiteasset Picker & Scoped MVVM Binding)
         DrawComponent<UICanvasComponent>("UI Canvas Component", entity, [&](UICanvasComponent& uic) {
             // 1. Searchable Asset Path Picker
-            std::string previewText = uic.AssetPath.empty() ? "[ None (Select Canvas .axleasset) ]" : uic.AssetPath;
+            std::string previewText = uic.AssetPath.empty() ? "[ None (Select Canvas .kiteasset) ]" : uic.AssetPath;
             if (ImGui::BeginCombo("Asset Path", previewText.c_str())) {
                 static char filterBuf[64] = "";
                 ImGui::SetNextItemWidth(-1.0f);
-                ImGui::InputTextWithHint("##FilterCanvasAsset", "Search Canvas .axleasset...", filterBuf, sizeof(filterBuf));
+                ImGui::InputTextWithHint("##FilterCanvasAsset", "Search Canvas .kiteasset...", filterBuf, sizeof(filterBuf));
                 ImGui::Separator();
 
                 if (ImGui::Selectable("[ None / Clear ]", uic.AssetPath.empty())) {
@@ -3216,12 +3216,12 @@ namespace Axle {
                 ImGui::EndCombo();
             }
 
-            // Drag-drop Canvas .axleasset item into AssetPath
+            // Drag-drop Canvas .kiteasset item into AssetPath
             if (ImGui::BeginDragDropTarget()) {
                 if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
                     const char* pathStr = static_cast<const char*>(payload->Data);
                     std::filesystem::path p = PathFromUtf8(pathStr);
-                    if (p.extension() == ".axleasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(p)) == AssetKind::Canvas) {
+                    if (p.extension() == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(p)) == AssetKind::Canvas) {
                         std::string rel;
                         uic.AssetPath = FileSystem::MakeAssetReference(p, rel) ? rel : PathToUtf8(p);
                         if (!uic.Document) {
@@ -3318,7 +3318,7 @@ namespace Axle {
             }
 
             if (m_OnOpenUICanvasDesignerCallback && !uic.AssetPath.empty()) {
-                if (EditorWidgets::AccentButton(AXLE_ICON_PALETTE " Open in Canvas Designer",
+                if (EditorWidgets::AccentButton(KITE_ICON_PALETTE " Open in Canvas Designer",
                                                 EditorTheme::CatUI, ImVec2(ImGui::GetContentRegionAvail().x, 26.0f))) {
                     m_OnOpenUICanvasDesignerCallback(uic.AssetPath);
                 }
@@ -3342,10 +3342,10 @@ namespace Axle {
                 }
 
                 ImGui::Spacing();
-                if (ImGui::Button("Save Canvas .axleasset")) {
+                if (ImGui::Button("Save Canvas .kiteasset")) {
                     std::string savePath = uic.AssetPath;
                     if (savePath.empty()) {
-                        savePath = "ui/" + entity.GetName() + ".axleasset";
+                        savePath = "ui/" + entity.GetName() + ".kiteasset";
                         uic.AssetPath = savePath;
                     }
                     std::filesystem::path fullPath = FileSystem::ResolveAssetPath(PathFromUtf8(savePath));
@@ -3361,7 +3361,7 @@ namespace Axle {
                         if (id == 0) id = static_cast<uint64_t>(AssetManager::GetAssetUUID(fullPath));
                         uic.AssetHandle = UUID(id);
                     }
-                    AXLE_INFO("Saved UI Canvas asset '{0}'", PathToUtf8(fullPath));
+                    KITE_INFO("Saved UI Canvas asset '{0}'", PathToUtf8(fullPath));
                 }
 
                 ImGui::SameLine();
@@ -3372,7 +3372,7 @@ namespace Axle {
                         uic.Definition = def;
                         uic.Instance = std::make_shared<UIInstance>(def);
                         uic.Instance->SetDefaultFont(uic.Document->GetDefaultFont());
-                        AXLE_INFO("Reloaded UI Canvas asset '{0}'", PathToUtf8(fullPath));
+                        KITE_INFO("Reloaded UI Canvas asset '{0}'", PathToUtf8(fullPath));
                     }
                 }
             } else {
@@ -3812,7 +3812,7 @@ namespace Axle {
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + offsetX);
         }
 
-        if (EditorWidgets::AccentButton(AXLE_ICON_PLUS " Add Component", EditorTheme::AccentBlue, ImVec2(btnWidth, 28.0f))) {
+        if (EditorWidgets::AccentButton(KITE_ICON_PLUS " Add Component", EditorTheme::AccentBlue, ImVec2(btnWidth, 28.0f))) {
             ImGui::OpenPopup("AddComponentPopup");
             m_ComponentSearchFilter[0] = '\0';
         }
@@ -4055,7 +4055,7 @@ namespace Axle {
             [&]() { entity.AddComponent<AudioListenerComponent>(true); }
         });
         items.push_back({
-            "Audio/VFX", "VFXComponent", "Versioned visual effect binding (.axleasset v3 Reference or Inline)",
+            "Audio/VFX", "VFXComponent", "Versioned visual effect binding (.kiteasset v3 Reference or Inline)",
             entity.HasComponent<VFXComponent>(), true,
             [&]() {
                 auto& vfx = entity.AddComponent<VFXComponent>(ParticleEmitterConfig::CreateFire());
@@ -4096,7 +4096,7 @@ namespace Axle {
 
         // --- USER INTERFACE CATEGORY ---
         items.push_back({
-            "User Interface", "UICanvasComponent", "Hardware-accelerated 2D UI canvas with responsive layout & .axleasset bindings",
+            "User Interface", "UICanvasComponent", "Hardware-accelerated 2D UI canvas with responsive layout & .kiteasset bindings",
             entity.HasComponent<UICanvasComponent>(), true,
             [&]() {
                 auto& uic = entity.AddComponent<UICanvasComponent>();

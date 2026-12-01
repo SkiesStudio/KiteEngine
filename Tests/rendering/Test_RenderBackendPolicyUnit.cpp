@@ -1,11 +1,11 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/RHI/RHICommon.hpp>
-#include <Axle/RHI/RHISwitcher.hpp>
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RenderQualityPreset.hpp>
+#include <Kite/RHI/RHICommon.hpp>
+#include <Kite/RHI/RHISwitcher.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RenderQualityPreset.hpp>
 
-namespace Axle::RenderTests {
+namespace Kite::RenderTests {
 
     static bool Test_ParseArgumentCLI() {
         RHI::RHIBackendConfig cfg;
@@ -73,7 +73,7 @@ namespace Axle::RenderTests {
 
     static bool Test_ParseCommandLine() {
         // Test simulated multi-argument invocation
-        const char* argv1[] = { "AxleEditor.exe", "--rhi=vulkan", "--no-fallback", "--rhi-validation", "--adapter=1" };
+        const char* argv1[] = { "KiteEditor.exe", "--rhi=vulkan", "--no-fallback", "--rhi-validation", "--adapter=1" };
         int argc1 = sizeof(argv1) / sizeof(argv1[0]);
 
         auto cfg1 = RHI::RHISwitcher::ParseCommandLine(argc1, const_cast<char**>(argv1));
@@ -82,7 +82,7 @@ namespace Axle::RenderTests {
         RENDER_CHECK(cfg1.EnableValidation == true, "validation on");
         RENDER_CHECK(cfg1.AdapterIndex == 1, "adapter 1");
 
-        const char* argv2[] = { "AxleRuntime.exe", "--rhi=opengl", "--strict-rhi" };
+        const char* argv2[] = { "KiteRuntime.exe", "--rhi=opengl", "--strict-rhi" };
         int argc2 = sizeof(argv2) / sizeof(argv2[0]);
 
         auto cfg2 = RHI::RHISwitcher::ParseCommandLine(argc2, const_cast<char**>(argv2));
@@ -242,14 +242,14 @@ namespace Axle::RenderTests {
         return true;
     }
 
-} // namespace Axle::RenderTests
+} // namespace Kite::RenderTests
 
 bool RunRenderBackendPolicyUnitTests() {
     std::cout << "  [RenderPolicy] Running backend policy unit tests...\n";
-    if (!Axle::RenderTests::Test_ParseArgumentCLI()) return false;
-    if (!Axle::RenderTests::Test_ParseCommandLine()) return false;
-    if (!Axle::RenderTests::Test_DeviceDescPolicyContracts()) return false;
-    if (!Axle::RenderTests::Test_RenderBackendFeaturePolicy()) return false;
+    if (!Kite::RenderTests::Test_ParseArgumentCLI()) return false;
+    if (!Kite::RenderTests::Test_ParseCommandLine()) return false;
+    if (!Kite::RenderTests::Test_DeviceDescPolicyContracts()) return false;
+    if (!Kite::RenderTests::Test_RenderBackendFeaturePolicy()) return false;
     std::cout << "  [RenderPolicy] All backend policy unit tests passed.\n";
     return true;
 }

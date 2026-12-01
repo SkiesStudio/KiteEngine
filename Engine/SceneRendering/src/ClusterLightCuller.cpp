@@ -1,14 +1,14 @@
-#include <Axle/ClusterLightCuller.hpp>
-#include <Axle/GeometryVisibilityPolicy.hpp>
-#include <Axle/RHI/RHIBarrier.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIShader.hpp>
+#include <Kite/ClusterLightCuller.hpp>
+#include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/RHI/RHIBarrier.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIShader.hpp>
 #include "ClusterLightCullSource.hpp"
 
 #include <algorithm>
 #include <cstring>
 
-namespace Axle {
+namespace Kite {
 
     bool ClusterLightCuller::Init(const ClusterLightCullerDesc& desc) {
         Shutdown();
@@ -446,4 +446,4 @@ namespace Axle {
         return (m_ActiveSlot < m_SlotScratch.size()) ? &m_SlotScratch[m_ActiveSlot].TelemetryBuffer : nullptr;
     }
 
-} // namespace Axle
+} // namespace Kite

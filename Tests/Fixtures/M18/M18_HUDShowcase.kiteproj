@@ -1,0 +1,13 @@
+Project:
+  SchemaVersion: 2
+  Name: M18_HUDShowcase
+  StartScene: scenes/HudShowcase.kitescene
+  AssetDirectory: assets
+  RHIBackend: Vulkan
+  RenderSettings:
+    Shadows: true
+    Skybox: true
+    Bloom: true
+    ToneMapping: true
+    ToneMappingMode: 1
+    Exposure: 1.0

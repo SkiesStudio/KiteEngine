@@ -1,7 +1,7 @@
-#include "AxleVehicle/VehicleComponents.hpp"
-#include "AxleVehicle/VehicleCodecs.hpp"
-#include <Axle/Plugin.hpp>
-#include <Axle/PluginSDK.hpp>
+#include "KiteVehicle/VehicleComponents.hpp"
+#include "KiteVehicle/VehicleCodecs.hpp"
+#include <Kite/Plugin.hpp>
+#include <Kite/PluginSDK.hpp>
 
 #include <iostream>
 #include <cassert>
@@ -15,7 +15,7 @@
     } \
 } while (false)
 
-using namespace AxleVehicle;
+using namespace KiteVehicle;
 
 int main(int argc, char** argv) {
     std::cout << "[Test_VehiclePluginData] Starting PLG-14 vehicle data and codec checks..." << std::endl;
@@ -174,7 +174,7 @@ int main(int argc, char** argv) {
         origChassis.Config.WheelEntities[2] = 102;
         origChassis.Config.WheelEntities[3] = 103;
 
-        Axle::SDK::EntityRemap remaps[5] = {
+        Kite::SDK::EntityRemap remaps[5] = {
             { 99, 990 },
             { 100, 200 },
             { 101, 201 },
@@ -223,33 +223,33 @@ int main(int argc, char** argv) {
     // 7. Verify Plugin Manifest Discovery
     if (argc >= 2) {
         std::filesystem::path repoRoot = argv[1];
-        Axle::Plugin::DiscoveryOptions options;
+        Kite::Plugin::DiscoveryOptions options;
         options.Roots = { repoRoot / "Plugins" };
-        auto catalog = Axle::Plugin::Discover(options);
+        auto catalog = Kite::Plugin::Discover(options);
         
         bool foundVehicle = false;
         for (const auto& plugin : catalog.Plugins) {
-            if (plugin.Id == "axle.vehicle") {
+            if (plugin.Id == "kite.vehicle") {
                 foundVehicle = true;
                 CHECK(plugin.Name == "Vehicle");
                 CHECK(plugin.Version == "1.0.0");
                 CHECK(plugin.Modules.size() == 2);
                 CHECK(plugin.Modules[0].Name == "VehicleRuntime");
-                CHECK(plugin.Modules[0].Kind == Axle::Plugin::ModuleKind::Runtime);
+                CHECK(plugin.Modules[0].Kind == Kite::Plugin::ModuleKind::Runtime);
                 CHECK(plugin.Modules[1].Name == "VehicleEditor");
-                CHECK(plugin.Modules[1].Kind == Axle::Plugin::ModuleKind::Editor);
+                CHECK(plugin.Modules[1].Kind == Kite::Plugin::ModuleKind::Editor);
                 break;
             }
         }
         CHECK(foundVehicle);
 
         // 8. Verify Resolution and Build Plan Generation
-        auto resolution = Axle::Plugin::Resolve(catalog, { "axle.vehicle" }, Axle::Plugin::ProductKind::Editor);
+        auto resolution = Kite::Plugin::Resolve(catalog, { "kite.vehicle" }, Kite::Plugin::ProductKind::Editor);
         CHECK(resolution.IsValid());
         CHECK(resolution.Plugins.size() == 1);
-        CHECK(resolution.Plugins[0].Id == "axle.vehicle");
+        CHECK(resolution.Plugins[0].Id == "kite.vehicle");
 
-        auto plan = Axle::Plugin::CreateBuildPlan(resolution, Axle::Plugin::ProductKind::Editor, "Debug", "fake-sdk", "fake-toolchain");
+        auto plan = Kite::Plugin::CreateBuildPlan(resolution, Kite::Plugin::ProductKind::Editor, "Debug", "fake-sdk", "fake-toolchain");
         CHECK(plan.IsValid());
         CHECK(plan.Artifacts.size() == 2);
         bool hasRuntime = false, hasEditor = false;

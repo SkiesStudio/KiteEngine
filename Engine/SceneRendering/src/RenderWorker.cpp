@@ -1,11 +1,11 @@
-#include <Axle/RenderWorker.hpp>
+#include <Kite/RenderWorker.hpp>
 
-#include <Axle/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
 #include <stdexcept>
 #include <chrono>
 #include "RenderWorkerCapture.hpp"
 
-namespace Axle {
+namespace Kite {
     namespace {
         uint64_t WorkerNowNs() {
             return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(

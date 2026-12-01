@@ -1,20 +1,20 @@
 #include "TestWorkspace.hpp"
 #include "MaterialGraphTestDraw.hpp"
-#include <Axle/MaterialGraphStudioPanel.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RenderService.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHISlangCompiler.hpp>
+#include <Kite/MaterialGraphStudioPanel.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHISlangCompiler.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <imgui.h>
@@ -30,8 +30,8 @@
 
 namespace {
 
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
 
     struct ImGuiHeadlessContext {
         ImGuiContext* Previous = nullptr;
@@ -278,7 +278,7 @@ namespace {
         ScopedGpuRuntimeShutdown runtimeGuard;
 
         constexpr uint32_t W = 128, H = 128;
-        const auto assetPath = workspace / "materials" / "M_StudioParity.axleasset";
+        const auto assetPath = workspace / "materials" / "M_StudioParity.kiteasset";
         std::filesystem::create_directories(assetPath.parent_path());
 
         auto greenDoc = MaterialGraph::Create("StudioParityMat");
@@ -572,8 +572,8 @@ namespace {
         ScopedGpuRuntimeShutdown runtimeGuard;
 
         constexpr uint32_t W = 128, H = 128;
-        const auto coatPath = workspace / "materials" / "M_CoatPaintD1.axleasset";
-        const auto metalPath = workspace / "materials" / "M_BrushedMetalD1.axleasset";
+        const auto coatPath = workspace / "materials" / "M_CoatPaintD1.kiteasset";
+        const auto metalPath = workspace / "materials" / "M_BrushedMetalD1.kiteasset";
         const auto ormPath = workspace / "textures" / "brushed_orm_d1.tga";
         const auto flowPath = workspace / "textures" / "brushed_flow_d1.tga";
         std::filesystem::create_directories(coatPath.parent_path());
@@ -798,8 +798,8 @@ namespace {
         ScopedGpuRuntimeShutdown runtimeGuard;
 
         constexpr uint32_t W = 128, H = 128;
-        const auto sheenPath = workspace / "materials" / "M_VelvetSheenD2.axleasset";
-        const auto sssPath = workspace / "materials" / "M_SubsurfaceD2.axleasset";
+        const auto sheenPath = workspace / "materials" / "M_VelvetSheenD2.kiteasset";
+        const auto sssPath = workspace / "materials" / "M_SubsurfaceD2.kiteasset";
         std::filesystem::create_directories(sheenPath.parent_path());
 
         std::string relSheenPath, relSSSPath;
@@ -1111,9 +1111,9 @@ namespace {
         ScopedGpuRuntimeShutdown runtimeGuard;
 
         constexpr uint32_t W = 128, H = 128;
-        const auto glassPath = workspace / "materials" / "M_GlassD3.axleasset";
-        const auto cutoutPath = workspace / "materials" / "M_CutoutD3.axleasset";
-        const auto addPath = workspace / "materials" / "M_AdditiveD3.axleasset";
+        const auto glassPath = workspace / "materials" / "M_GlassD3.kiteasset";
+        const auto cutoutPath = workspace / "materials" / "M_CutoutD3.kiteasset";
+        const auto addPath = workspace / "materials" / "M_AdditiveD3.kiteasset";
         const auto stripeTexPath = workspace / "textures" / "d3_backdrop_stripes.tga";
         std::filesystem::create_directories(glassPath.parent_path());
         std::filesystem::create_directories(stripeTexPath.parent_path());
@@ -1438,10 +1438,10 @@ namespace {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::cerr << "Usage: AxleMaterialGraphStudioGPUTests <dx12|vulkan> [all|mat-c1|mat-c2|mat-d1|mat-d2|mat-d3]\n";
+        std::cerr << "Usage: KiteMaterialGraphStudioGPUTests <dx12|vulkan> [all|mat-c1|mat-c2|mat-d1|mat-d2|mat-d3]\n";
         return 2;
     }
-    Axle::Tests::InitializeWorkspace();
+    Kite::Tests::InitializeWorkspace();
     const std::string backendArg = argv[1];
     const std::string mode = (argc >= 3) ? argv[2] : "all";
     RHIType backend = RHIType::Direct3D12;
@@ -1452,9 +1452,9 @@ int main(int argc, char** argv) {
     }
 
     const auto workspace = std::filesystem::temp_directory_path() /
-        ("axle_mg_studio_gpu_" + backendArg + "_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        ("kite_mg_studio_gpu_" + backendArg + "_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::filesystem::create_directories(workspace);
-    Axle::FileSystem::SetAssetDirectory(workspace);
+    Kite::FileSystem::SetAssetDirectory(workspace);
 
     bool ok = true;
     try {

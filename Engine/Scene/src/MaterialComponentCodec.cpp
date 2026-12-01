@@ -1,16 +1,16 @@
-#include <Axle/MaterialComponentCodec.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/MaterialCache.hpp>
-#include <Axle/MaterialGraphSession.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/ShaderPropertyPersistence.hpp>
+#include <Kite/MaterialComponentCodec.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/MaterialCache.hpp>
+#include <Kite/MaterialGraphSession.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/ShaderPropertyPersistence.hpp>
 #include <cmath>
 #include <iomanip>
 #include <limits>
 #include <sstream>
 #include <cstdio>
-namespace Axle {
+namespace Kite {
     static std::string Trim(const std::string& value) {
         const auto first=value.find_first_not_of(" \t\r\n");
         if(first==std::string::npos)return {};

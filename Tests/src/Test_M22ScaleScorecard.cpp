@@ -1,26 +1,26 @@
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/DataComponents.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/SceneAnimationSystem.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/ScenePhysicsBridge.hpp>
-#include <Axle/SceneScriptBridge.hpp>
-#include <Axle/SceneSignificance.hpp>
-#include <Axle/SceneScheduler.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/ScriptableEntity.hpp>
-#include <Axle/SimulationDriver.hpp>
-#include <Axle/ScriptHotReloadManager.hpp>
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AnimationDefinition.hpp>
-#include <Axle/PrefabSerializer.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/DataComponents.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/SceneAnimationSystem.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/ScenePhysicsBridge.hpp>
+#include <Kite/SceneScriptBridge.hpp>
+#include <Kite/SceneSignificance.hpp>
+#include <Kite/SceneScheduler.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/SimulationDriver.hpp>
+#include <Kite/ScriptHotReloadManager.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationDefinition.hpp>
+#include <Kite/PrefabSerializer.hpp>
 
 #include <algorithm>
 #include <array>
@@ -51,7 +51,7 @@
     } while (false)
 
 namespace {
-    using namespace Axle;
+    using namespace Kite;
 
     std::atomic<bool> g_TrackWindowAllocs{false};
     std::atomic<uint64_t> g_WindowAllocCount{0};
@@ -938,9 +938,9 @@ namespace {
                             scene.GetLastCommittedTickId() == 9,
                             "FixedDt discontinuity increments clock epoch while keeping monotonic ticks");
 
-            const auto tmpDir = std::filesystem::temp_directory_path() / "axle_m22_scorecard_roundtrip";
+            const auto tmpDir = std::filesystem::temp_directory_path() / "kite_m22_scorecard_roundtrip";
             std::filesystem::create_directories(tmpDir);
-            const auto prefabPath = tmpDir / "ScorecardActor.axleasset";
+            const auto prefabPath = tmpDir / "ScorecardActor.kiteasset";
             SCORECARD_CHECK(PrefabSerializer::Serialize(prefabPath, obs), "Serialized SimulationPolicyComponent prefab");
             auto reloaded = PrefabSerializer::Deserialize(prefabPath, &scene);
             SCORECARD_CHECK(reloaded && reloaded.HasComponent<SimulationPolicyComponent>() &&
@@ -1162,15 +1162,15 @@ namespace {
 } // namespace
 
 int main() {
-    Axle::Log::Init();
-    Axle::JobSystem::Init(4);
-    Axle::PhysicsEngine::Init();
+    Kite::Log::Init();
+    Kite::JobSystem::Init(4);
+    Kite::PhysicsEngine::Init();
 
     struct ShutdownGuard {
         ~ShutdownGuard() {
-            Axle::ScriptHotReloadManager::Get().Shutdown();
-            Axle::PhysicsEngine::Shutdown();
-            Axle::JobSystem::Shutdown();
+            Kite::ScriptHotReloadManager::Get().Shutdown();
+            Kite::PhysicsEngine::Shutdown();
+            Kite::JobSystem::Shutdown();
         }
     } guard;
 
@@ -1181,10 +1181,10 @@ int main() {
         "Release";
 #endif
     std::cout << "=====================================================================\n"
-              << "  AxleEngine M22 Dense-Scene Scale Scorecard & Determinism Matrix\n"
+              << "  KiteEngine M22 Dense-Scene Scale Scorecard & Determinism Matrix\n"
               << "  Config=" << cfgName << " FixedDt=" << kFixedDt << "s Seed=0x"
               << std::hex << kBenchmarkSeed << std::dec
-              << " WorkerThreads=" << Axle::JobSystem::GetTotalThreadCount()
+              << " WorkerThreads=" << Kite::JobSystem::GetTotalThreadCount()
               << " HWThreads=" << std::thread::hardware_concurrency() << "\n"
               << "=====================================================================\n";
 

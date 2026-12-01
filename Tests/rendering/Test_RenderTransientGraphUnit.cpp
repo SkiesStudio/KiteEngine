@@ -1,9 +1,9 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/RenderTransientGraph.hpp>
+#include <Kite/RenderTransientGraph.hpp>
 #include <algorithm>
 #include <random>
 
-namespace Axle::RenderTests {
+namespace Kite::RenderTests {
     namespace {
         using Graph = RenderTransientGraph;
         using Usage = Graph::Usage;

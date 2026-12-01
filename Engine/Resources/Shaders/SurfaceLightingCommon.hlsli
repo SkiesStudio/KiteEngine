@@ -1,5 +1,5 @@
-#ifndef AXLE_SURFACE_LIGHTING_COMMON_INCLUDED
-#define AXLE_SURFACE_LIGHTING_COMMON_INCLUDED
+#ifndef KITE_SURFACE_LIGHTING_COMMON_INCLUDED
+#define KITE_SURFACE_LIGHTING_COMMON_INCLUDED
 
 // Canonical shared forward PBR surface lighting kernel for both built-in materials
 // (ForwardPBR.hlsl) and authored Material Graph shaders (MaterialSurface.hlsl).
@@ -7,8 +7,8 @@
 // ReflectionProbeCommon.hlsli, DDGICommon.hlsli, MultiLightBuffer, CascadeReceiver,
 // Scene constants, environment/shadow maps, and samplers to be declared prior to inclusion.
 
-#ifndef AXLE_FOG_SAMPLER
-#define AXLE_FOG_SAMPLER u_EnvironmentSampler
+#ifndef KITE_FOG_SAMPLER
+#define KITE_FOG_SAMPLER u_EnvironmentSampler
 #endif
 
 // Clamp utilities compatible across DXC HLSL and Slang
@@ -106,26 +106,26 @@ ForwardSurfaceEval MakeForwardSurfaceEval(
     return result;
 }
 
-float3 AxleSafeNormal(float3 value, float3 fallback) {
+float3 KiteSafeNormal(float3 value, float3 fallback) {
     return dot(value, value) > 1e-12 ? normalize(value) : fallback;
 }
 
-void AxleComputeOrthonormalTBN(
+void KiteComputeOrthonormalTBN(
     float3 worldNormal,
     float4 worldTangent,
     out float3 geometricNormal,
     out float3 tangent,
     out float3 bitangent) {
-    geometricNormal = AxleSafeNormal(worldNormal, float3(0, 1, 0));
+    geometricNormal = KiteSafeNormal(worldNormal, float3(0, 1, 0));
     float3 fallbackTangent = abs(geometricNormal.z) < 0.99
         ? cross(float3(0, 0, 1), geometricNormal)
         : cross(float3(0, 1, 0), geometricNormal);
-    tangent = AxleSafeNormal(worldTangent.xyz - geometricNormal * dot(worldTangent.xyz, geometricNormal),
+    tangent = KiteSafeNormal(worldTangent.xyz - geometricNormal * dot(worldTangent.xyz, geometricNormal),
                              normalize(fallbackTangent));
     bitangent = normalize(cross(geometricNormal, tangent)) * (worldTangent.w < 0.0 ? -1.0 : 1.0);
 }
 
-void AxleRotateAnisotropicBasis(
+void KiteRotateAnisotropicBasis(
     inout float3 tangent,
     inout float3 bitangent,
     float rotationTurns) {
@@ -136,7 +136,7 @@ void AxleRotateAnisotropicBasis(
     tangent = rotatedT;
 }
 
-void AxleBuildShadingBasis(float3 shadedNormal, float4 worldTangent, out float3 tangent, out float3 bitangent) {
+void KiteBuildShadingBasis(float3 shadedNormal, float4 worldTangent, out float3 tangent, out float3 bitangent) {
     float3 t = worldTangent.xyz - shadedNormal * dot(shadedNormal, worldTangent.xyz);
     if (dot(t, t) < 1e-8) {
         t = cross(abs(shadedNormal.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0), shadedNormal);
@@ -145,10 +145,10 @@ void AxleBuildShadingBasis(float3 shadedNormal, float4 worldTangent, out float3 
     bitangent = normalize(cross(shadedNormal, tangent)) * (worldTangent.w < 0.0 ? -1.0 : 1.0);
 }
 
-float3 AxleEvaluateWorldNormalFromTBN(float3 worldNormal, float4 worldTangent, float3 surfaceNormalTS) {
+float3 KiteEvaluateWorldNormalFromTBN(float3 worldNormal, float4 worldTangent, float3 surfaceNormalTS) {
     float3 geometricNormal, tangent, bitangent;
-    AxleComputeOrthonormalTBN(worldNormal, worldTangent, geometricNormal, tangent, bitangent);
-    return AxleSafeNormal(
+    KiteComputeOrthonormalTBN(worldNormal, worldTangent, geometricNormal, tangent, bitangent);
+    return KiteSafeNormal(
         tangent * surfaceNormalTS.x + bitangent * surfaceNormalTS.y + geometricNormal * surfaceNormalTS.z,
         geometricNormal);
 }
@@ -195,14 +195,14 @@ float SunShadowVisibility(float3 world, float3 normal, float3 sun, float depth) 
     return value;
 }
 
-float AxleComputeViewDepthFromClip(float3 worldPos) {
+float KiteComputeViewDepthFromClip(float3 worldPos) {
     float4 cameraClip = mul(u_ViewProjection, float4(worldPos, 1.0));
     float4 unproject = float4(-u_Projection[3][3], u_Projection[2][3], u_Projection[3][2], -u_Projection[2][2]);
-    return -AxleOcclusionViewDepth(cameraClip.z / max(cameraClip.w, 1e-6), unproject);
+    return -KiteOcclusionViewDepth(cameraClip.z / max(cameraClip.w, 1e-6), unproject);
 }
 
-float AxleSunShadowVisibility(float3 world, float3 normal, float3 sun) {
-    return SunShadowVisibility(world, normal, sun, AxleComputeViewDepthFromClip(world));
+float KiteSunShadowVisibility(float3 world, float3 normal, float3 sun) {
+    return SunShadowVisibility(world, normal, sun, KiteComputeViewDepthFromClip(world));
 }
 
 float2 AnisotropicAxes(float roughness, float anisotropy) {
@@ -291,7 +291,7 @@ void ApplyClearcoatSplit(
     specLighting = specLighting * atten + coat * coatBRDF * nl;
 }
 
-struct AxleSurfaceLightingInput {
+struct KiteSurfaceLightingInput {
     float3 WorldPos;
     float4 PositionCS;
     float3 Normal;
@@ -312,7 +312,7 @@ struct AxleSurfaceLightingInput {
     bool LegacyLuxThreshold;
 };
 
-struct AxleLocalLightEvalContext {
+struct KiteLocalLightEvalContext {
     float3 WorldPos;
     float3 N;
     float3 V;
@@ -335,8 +335,8 @@ struct AxleLocalLightEvalContext {
     float  SSSGain;
 };
 
-void AxleAccumulatePointOrDir(
-    AxleLocalLightEvalContext ctx,
+void KiteAccumulatePointOrDir(
+    KiteLocalLightEvalContext ctx,
     float4 posAndRadius,
     float4 colorAndIntensity,
     float  falloffExp,
@@ -380,7 +380,7 @@ void AxleAccumulatePointOrDir(
         diffLo += EvaluateDirectSubsurfaceDiffuse(ctx.N, ctx.V, L, ctx.Metallic, ctx.SSSTint, ctx.SSSGain) * radiance;
     if (NdotL <= 0.0 && NdotL_Diff <= 0.0) return;
 
-    float3 H = AxleSafeNormal(ctx.V + L, ctx.N);
+    float3 H = KiteSafeNormal(ctx.V + L, ctx.N);
     float  NDF = MaterialDistribution(ctx.N, H, ctx.Tangent, ctx.Bitangent, ctx.Roughness, ctx.Anisotropy);
     float  G   = MaterialGeometry(ctx.N, ctx.V, L, ctx.Tangent, ctx.Bitangent, ctx.Roughness, ctx.Anisotropy);
     float3 F   = FresnelSchlick(max(dot(H, ctx.V), 0.0), ctx.F0);
@@ -401,8 +401,8 @@ void AxleAccumulatePointOrDir(
     specLo += pointSpec * radiance;
 }
 
-void AxleAccumulateSpotLight(
-    AxleLocalLightEvalContext ctx,
+void KiteAccumulateSpotLight(
+    KiteLocalLightEvalContext ctx,
     float4 posAndRange,
     float4 dirAndIntensity,
     float4 colorAndInner,
@@ -443,7 +443,7 @@ void AxleAccumulateSpotLight(
         diffLo += EvaluateDirectSubsurfaceDiffuse(ctx.N, ctx.V, L, ctx.Metallic, ctx.SSSTint, ctx.SSSGain) * radiance;
     if (NdotL <= 0.0) return;
 
-    float3 H = AxleSafeNormal(ctx.V + L, ctx.N);
+    float3 H = KiteSafeNormal(ctx.V + L, ctx.N);
     float  NDF = MaterialDistribution(ctx.N, H, ctx.Tangent, ctx.Bitangent, ctx.Roughness, ctx.Anisotropy);
     float  G   = MaterialGeometry(ctx.N, ctx.V, L, ctx.Tangent, ctx.Bitangent, ctx.Roughness, ctx.Anisotropy);
     float3 F   = FresnelSchlick(max(dot(H, ctx.V), 0.0), ctx.F0);
@@ -464,8 +464,8 @@ void AxleAccumulateSpotLight(
     specLo += spotSpec * radiance;
 }
 
-void AxleAccumulateRectLight(
-    AxleLocalLightEvalContext ctx,
+void KiteAccumulateRectLight(
+    KiteLocalLightEvalContext ctx,
     RectLightData rLight,
     inout float3 diffLo,
     inout float3 specLo) {
@@ -523,40 +523,40 @@ void AxleAccumulateRectLight(
     }
 }
 
-#ifdef AXLE_CLUSTERED_LIGHTING_COMMON_INCLUDED
-void AxleAccumulateClusteredRecord(
-    AxleLocalLightEvalContext ctx,
+#ifdef KITE_CLUSTERED_LIGHTING_COMMON_INCLUDED
+void KiteAccumulateClusteredRecord(
+    KiteLocalLightEvalContext ctx,
     ClusteredLightRecord rec,
     inout float3 diffLo,
     inout float3 specLo) {
     uint lType = rec.Meta.x;
     uint shadowSlot = rec.Meta.y;
-    if (lType == AXLE_CLUSTER_LIGHT_TYPE_DIRECTIONAL) {
-        AxleAccumulatePointOrDir(
+    if (lType == KITE_CLUSTER_LIGHT_TYPE_DIRECTIONAL) {
+        KiteAccumulatePointOrDir(
             ctx,
             float4(rec.DirectionAndIntensity.xyz, 0.0),
             float4(rec.ColorAndParam0.rgb, rec.DirectionAndIntensity.w),
             1.0, 0.0025, true, 0xFFFFFFFFu, diffLo, specLo);
-    } else if (lType == AXLE_CLUSTER_LIGHT_TYPE_POINT) {
-        AxleAccumulatePointOrDir(
+    } else if (lType == KITE_CLUSTER_LIGHT_TYPE_POINT) {
+        KiteAccumulatePointOrDir(
             ctx,
             rec.PositionAndRange,
             float4(rec.ColorAndParam0.rgb, rec.DirectionAndIntensity.w),
             rec.ColorAndParam0.w, rec.AuxAndParam1.w, false, shadowSlot, diffLo, specLo);
-    } else if (lType == AXLE_CLUSTER_LIGHT_TYPE_SPOT) {
-        AxleAccumulateSpotLight(
+    } else if (lType == KITE_CLUSTER_LIGHT_TYPE_SPOT) {
+        KiteAccumulateSpotLight(
             ctx,
             rec.PositionAndRange,
             rec.DirectionAndIntensity,
             float4(rec.ColorAndParam0.rgb, rec.ColorAndParam0.w),
             rec.AuxAndParam1.w, shadowSlot, diffLo, specLo);
-    } else if (lType == AXLE_CLUSTER_LIGHT_TYPE_RECT) {
+    } else if (lType == KITE_CLUSTER_LIGHT_TYPE_RECT) {
         RectLightData rLight;
         rLight.PositionAndWidth = float4(rec.PositionAndRange.xyz, rec.ColorAndParam0.w);
         rLight.DirectionAndHeight = float4(rec.DirectionAndIntensity.xyz, rec.AuxAndParam1.w);
         rLight.UpAndRange = float4(rec.AuxAndParam1.xyz, rec.PositionAndRange.w);
         rLight.ColorAndIntensity = float4(rec.ColorAndParam0.rgb, rec.DirectionAndIntensity.w);
-        AxleAccumulateRectLight(ctx, rLight, diffLo, specLo);
+        KiteAccumulateRectLight(ctx, rLight, diffLo, specLo);
     }
 }
 #endif
@@ -565,7 +565,7 @@ void AxleAccumulateClusteredRecord(
 // Direct sun/point/spot/LTC-area + Anisotropy + Clearcoat + Charlie Sheen +
 // Separable SSS + GGX energy compensation + Multi-bounce AO + IBL/Multi-Probe/DDGI +
 // Froxel fog + Legacy SDR ACES Filmic/Gamma fallback.
-ForwardSurfaceEval AxleEvaluateSurfaceLighting(MaterialSurface surface, AxleSurfaceLightingInput input) {
+ForwardSurfaceEval KiteEvaluateSurfaceLighting(MaterialSurface surface, KiteSurfaceLightingInput input) {
     float4 albedo = float4(max(surface.BaseColor, float3(0.0, 0.0, 0.0)), input.Alpha);
     float metallic = saturate(surface.Metallic);
     float roughness = clamp(surface.Roughness, 0.04, 1.0);
@@ -599,7 +599,7 @@ ForwardSurfaceEval AxleEvaluateSurfaceLighting(MaterialSurface surface, AxleSurf
 
     // Direct Radiance Accumulation (split into diffuse + crisp specular for SSS)
     float2 screenVisibility = input.IsOpaqueSurface
-        ? AxleForwardVisibility(input.PositionCS.xyz, u_Projection, u_LightReserved[1].yz)
+        ? KiteForwardVisibility(input.PositionCS.xyz, u_Projection, u_LightReserved[1].yz)
         : float2(1.0, 1.0);
     float ao = saturate(surface.AO) * screenVisibility.x;
     float3 diffLo = float3(0.0, 0.0, 0.0);
@@ -617,7 +617,7 @@ ForwardSurfaceEval AxleEvaluateSurfaceLighting(MaterialSurface surface, AxleSurf
     float3 sunColor = hasMultiLightSun ? u_SunLight.ColorAndAmbient.rgb : u_SunColor.rgb;
     float shadowDepth = input.ShadowDepth;
     float3 sunRadiance = max(sunColor, float3(0.0, 0.0, 0.0)) * sunIntensity *
-        AxleDirectionalVisibility(SunShadowVisibility(input.WorldPos, N, sunDir, shadowDepth), screenVisibility.y);
+        KiteDirectionalVisibility(SunShadowVisibility(input.WorldPos, N, sunDir, shadowDepth), screenVisibility.y);
 
     float NdotL_Sun = max(dot(N, sunDir), 0.0);
     float sunWrap = 0.0;
@@ -626,7 +626,7 @@ ForwardSurfaceEval AxleEvaluateSurfaceLighting(MaterialSurface surface, AxleSurf
     if (hasSSS)
         diffLo += EvaluateDirectSubsurfaceDiffuse(N, V, sunDir, metallic, sssTint, sssGain) * sunRadiance;
     if (NdotL_Sun > 0.0 || NdotL_Sun_Diff > 0.0) {
-        float3 H = AxleSafeNormal(V + sunDir, N);
+        float3 H = KiteSafeNormal(V + sunDir, N);
         float sunAngularRadius = hasMultiLightSun ? clamp(u_SunLight.ShadowParams.z, 0.0, SUN_MAX_ANGULAR_RADIUS) : SUN_DEFAULT_ANGULAR_RADIUS;
         float sunConvolvedRoughness = sqrt(saturate(roughness * roughness + sunAngularRadius * sunAngularRadius));
         float  NDF = MaterialDistribution(N, H, tangent, bitangent, sunConvolvedRoughness, anisotropy);
@@ -650,7 +650,7 @@ ForwardSurfaceEval AxleEvaluateSurfaceLighting(MaterialSurface surface, AxleSurf
     }
 
     // 7/8/8b. Local Lights (Clustered Forward+ space3 when active; legacy fixed arrays otherwise)
-    AxleLocalLightEvalContext localCtx;
+    KiteLocalLightEvalContext localCtx;
     localCtx.WorldPos = input.WorldPos;
     localCtx.N = N;
     localCtx.V = V;
@@ -672,21 +672,21 @@ ForwardSurfaceEval AxleEvaluateSurfaceLighting(MaterialSurface surface, AxleSurf
     localCtx.SSSTint = sssTint;
     localCtx.SSSGain = sssGain;
 
-#ifdef AXLE_CLUSTERED_LIGHTING_COMMON_INCLUDED
-    if (AxleClusteredLightingEnabled()) {
+#ifdef KITE_CLUSTERED_LIGHTING_COMMON_INCLUDED
+    if (KiteClusteredLightingEnabled()) {
         ClusterLightHeader clHdr = g_ClusterLightHeader[0];
-        uint clusterIdx = AxleComputeClusterIndexFromFragment(input.PositionCS.xy, input.WorldPos);
+        uint clusterIdx = KiteComputeClusterIndexFromFragment(input.PositionCS.xy, input.WorldPos);
         uint4 clCell = g_ClusterGrid[clusterIdx];
         uint listCount = clCell.y;
         [loop] for (uint ci = 0u; ci < listCount; ++ci) {
             uint lightIdx = g_ClusterLightIndices[clCell.x + ci];
-            AxleAccumulateClusteredRecord(localCtx, g_ClusteredLights[lightIdx], diffLo, specLo);
+            KiteAccumulateClusteredRecord(localCtx, g_ClusteredLights[lightIdx], diffLo, specLo);
         }
-        if (clCell.z != AXLE_CLUSTER_NO_OVERFLOW &&
-            (clHdr.LightAndMode.y & AXLE_CLUSTER_MODE_OVERFLOW_FALLBACK) != 0u) {
+        if (clCell.z != KITE_CLUSTER_NO_OVERFLOW &&
+            (clHdr.LightAndMode.y & KITE_CLUSTER_MODE_OVERFLOW_FALLBACK) != 0u) {
             uint tailEnd = min(clHdr.LightAndMode.x, clHdr.CapacityParams.z);
             [loop] for (uint fi = clCell.z; fi < tailEnd; ++fi) {
-                AxleAccumulateClusteredRecord(localCtx, g_ClusteredLights[fi], diffLo, specLo);
+                KiteAccumulateClusteredRecord(localCtx, g_ClusteredLights[fi], diffLo, specLo);
             }
         }
     } else
@@ -729,7 +729,7 @@ ForwardSurfaceEval AxleEvaluateSurfaceLighting(MaterialSurface surface, AxleSurf
                 diffLo += EvaluateDirectSubsurfaceDiffuse(N, V, L, metallic, sssTint, sssGain) * radiance;
             if (NdotL <= 0.0 && NdotL_Diff <= 0.0) continue;
 
-            float3 H = AxleSafeNormal(V + L, N);
+            float3 H = KiteSafeNormal(V + L, N);
             float  NDF = MaterialDistribution(N, H, tangent, bitangent, roughness, anisotropy);
             float  G   = MaterialGeometry(N, V, L, tangent, bitangent, roughness, anisotropy);
             float3 F   = FresnelSchlick(max(dot(H, V), 0.0), F0);
@@ -788,7 +788,7 @@ ForwardSurfaceEval AxleEvaluateSurfaceLighting(MaterialSurface surface, AxleSurf
                 diffLo += EvaluateDirectSubsurfaceDiffuse(N, V, L, metallic, sssTint, sssGain) * radiance;
             if (NdotL <= 0.0) continue;
 
-            float3 H = AxleSafeNormal(V + L, N);
+            float3 H = KiteSafeNormal(V + L, N);
             float  NDF = MaterialDistribution(N, H, tangent, bitangent, roughness, anisotropy);
             float  G   = MaterialGeometry(N, V, L, tangent, bitangent, roughness, anisotropy);
             float3 F   = FresnelSchlick(max(dot(H, V), 0.0), F0);
@@ -959,7 +959,7 @@ ForwardSurfaceEval AxleEvaluateSurfaceLighting(MaterialSurface surface, AxleSurf
 
     if (input.ApplyForwardFog && !input.HasRefractionBackdrop && u_FogParams.x > 0.0) {
         float2 fogUV = input.PositionCS.xy * u_FogScreenSize.zw;
-        float4 fogSample = EvaluateFroxelFogSample(u_FroxelIntegrated, u_FroxelMedia, AXLE_FOG_SAMPLER,
+        float4 fogSample = EvaluateFroxelFogSample(u_FroxelIntegrated, u_FroxelMedia, KITE_FOG_SAMPLER,
             fogUV, input.FogViewDepth, u_FogInvView, u_FogInvProjection,
             u_FogParams, u_FogGridParams, u_FogDepthParams);
         bool suppressAdd = input.IsAdditive || (u_FogParams.w > 0.5);
@@ -992,8 +992,8 @@ ForwardSurfaceEval AxleEvaluateSurfaceLighting(MaterialSurface surface, AxleSurf
         crispSpecEmissive);
 }
 
-#ifdef AXLE_HAS_REFRACTION_RESOURCES
-float3 AxleRefractedBackground(float3 background, float2 uv, float viewDepth, float4 frontFog) {
+#ifdef KITE_HAS_REFRACTION_RESOURCES
+float3 KiteRefractedBackground(float3 background, float2 uv, float viewDepth, float4 frontFog) {
     if (u_FogParams.x <= 0.0) return background;
     float4 sampledFront = EvaluateFroxelFogSample(u_FroxelIntegrated, u_FroxelMedia, u_ScreenSampler,
         uv, viewDepth, u_FogInvView, u_FogInvProjection, u_FogParams, u_FogGridParams, u_FogDepthParams);
@@ -1001,7 +1001,7 @@ float3 AxleRefractedBackground(float3 background, float2 uv, float viewDepth, fl
     return max(background - sampledFront.rgb, 0.0) * (frontFog.a / sampledFront.a);
 }
 
-float AxleNearestRefractedDepth(float2 uv) {
+float KiteNearestRefractedDepth(float2 uv) {
     uint2 size;
     u_OpaqueSceneDepth.GetDimensions(size.x, size.y);
     float2 footprint = uv * float2(size) - 0.5;
@@ -1017,26 +1017,26 @@ float AxleNearestRefractedDepth(float2 uv) {
     return min(top, bottom);
 }
 
-float2 AxleRefractionFilterStep(float2 gradient, float2 screenSize) {
+float2 KiteRefractionFilterStep(float2 gradient, float2 screenSize) {
     float lengthInTexels = length(gradient * screenSize);
     return gradient * (0.25 * clamp(lengthInTexels, 2.5, 6.0) / max(lengthInTexels, 1e-4));
 }
 
-struct AxleRefractionFootprint {
+struct KiteRefractionFootprint {
     float2 Center;
     float2 StepX;
     float2 StepY;
 };
 
-AxleRefractionFootprint AxleMakeRefractionFootprint(float2 uv, float2 screenSize) {
-    AxleRefractionFootprint footprint;
+KiteRefractionFootprint KiteMakeRefractionFootprint(float2 uv, float2 screenSize) {
+    KiteRefractionFootprint footprint;
     footprint.Center = uv;
-    footprint.StepX = AxleRefractionFilterStep(ddx_fine(uv), screenSize);
-    footprint.StepY = AxleRefractionFilterStep(ddy_fine(uv), screenSize);
+    footprint.StepX = KiteRefractionFilterStep(ddx_fine(uv), screenSize);
+    footprint.StepY = KiteRefractionFilterStep(ddy_fine(uv), screenSize);
     return footprint;
 }
 
-struct AxleRefractionSampling {
+struct KiteRefractionSampling {
     float2 HalfPixel;
     float ForegroundDepth;
     float ViewDepth;
@@ -1044,14 +1044,14 @@ struct AxleRefractionSampling {
     bool Filter;
 };
 
-float4 AxleReadRefractionTap(float2 uv, AxleRefractionSampling sampling) {
+float4 KiteReadRefractionTap(float2 uv, KiteRefractionSampling sampling) {
     float4 tap = u_OpaqueSceneColor.SampleLevel(u_ScreenSampler, uv, 0.0);
-    tap.rgb = AxleRefractedBackground(tap.rgb, uv, sampling.ViewDepth, sampling.FrontFog);
+    tap.rgb = KiteRefractedBackground(tap.rgb, uv, sampling.ViewDepth, sampling.FrontFog);
     return tap;
 }
 
-float4 AxleFilterRefractedRay(AxleRefractionFootprint footprint, AxleRefractionSampling sampling) {
-    float4 center = AxleReadRefractionTap(footprint.Center, sampling);
+float4 KiteFilterRefractedRay(KiteRefractionFootprint footprint, KiteRefractionSampling sampling) {
+    float4 center = KiteReadRefractionTap(footprint.Center, sampling);
     if (!sampling.Filter || center.a <= 0.001) return center;
     float3 color = center.rgb;
     float weight = 1.0;
@@ -1059,8 +1059,8 @@ float4 AxleFilterRefractedRay(AxleRefractionFootprint footprint, AxleRefractionS
         [unroll] for (int x = -1; x <= 1; x += 2) {
             float2 uv = clamp(footprint.Center + x * footprint.StepX + y * footprint.StepY,
                               sampling.HalfPixel, 1.0 - sampling.HalfPixel);
-            if (AxleNearestRefractedDepth(uv) >= sampling.ForegroundDepth) {
-                float4 tap = AxleReadRefractionTap(uv, sampling);
+            if (KiteNearestRefractedDepth(uv) >= sampling.ForegroundDepth) {
+                float4 tap = KiteReadRefractionTap(uv, sampling);
                 if (tap.a > 0.001) {
                     color += tap.rgb;
                     weight += 1.0;
@@ -1071,7 +1071,7 @@ float4 AxleFilterRefractedRay(AxleRefractionFootprint footprint, AxleRefractionS
     return float4(color / weight, center.a);
 }
 
-ForwardSurfaceEval AxleEvaluateScreenRefraction(
+ForwardSurfaceEval KiteEvaluateScreenRefraction(
     ForwardSurfaceEval eval,
     float4 positionCS,
     float3 worldPos,
@@ -1098,27 +1098,27 @@ ForwardSurfaceEval AxleEvaluateScreenRefraction(
     float2 halfPixel = 0.5 / screenSize;
     float3 cauchyIOR = EvaluateCauchyIORs(ior, dispersion);
 
-    AxleRefractionSampling sampling;
+    KiteRefractionSampling sampling;
     sampling.HalfPixel = halfPixel;
     sampling.ForegroundDepth = positionCS.z - 1e-5;
     sampling.ViewDepth = viewDepth;
     sampling.FrontFog = fogSample;
     sampling.Filter = thickness > 0.0 && refractStrength > 0.0 && cauchyIOR.y > 1.001;
     float2 uvG = ProjectSnellRefractedUV(V, N, cauchyIOR.y, thickness, refractStrength, worldPos, u_ViewProjection, startClip, screenUV, halfPixel);
-    AxleRefractionFootprint greenRay = AxleMakeRefractionFootprint(uvG, screenSize);
-    float4 background = AxleNearestRefractedDepth(uvG) < sampling.ForegroundDepth
-        ? AxleReadRefractionTap(screenUV, sampling) : AxleFilterRefractedRay(greenRay, sampling);
+    KiteRefractionFootprint greenRay = KiteMakeRefractionFootprint(uvG, screenSize);
+    float4 background = KiteNearestRefractedDepth(uvG) < sampling.ForegroundDepth
+        ? KiteReadRefractionTap(screenUV, sampling) : KiteFilterRefractedRay(greenRay, sampling);
     background.rgb = max(background.rgb, 0.0);
     float3 transmitted = background.rgb;
     if (dispersion > 0.001 && cauchyIOR.y > 1.001) {
         float2 uvR = ProjectSnellRefractedUV(V, N, cauchyIOR.x, thickness, refractStrength, worldPos, u_ViewProjection, startClip, screenUV, halfPixel);
         float2 uvB = ProjectSnellRefractedUV(V, N, cauchyIOR.z, thickness, refractStrength, worldPos, u_ViewProjection, startClip, screenUV, halfPixel);
-        AxleRefractionFootprint redRay = AxleMakeRefractionFootprint(uvR, screenSize);
-        AxleRefractionFootprint blueRay = AxleMakeRefractionFootprint(uvB, screenSize);
-        if (AxleNearestRefractedDepth(uvR) >= sampling.ForegroundDepth)
-            transmitted.r = AxleFilterRefractedRay(redRay, sampling).r;
-        if (AxleNearestRefractedDepth(uvB) >= sampling.ForegroundDepth)
-            transmitted.b = AxleFilterRefractedRay(blueRay, sampling).b;
+        KiteRefractionFootprint redRay = KiteMakeRefractionFootprint(uvR, screenSize);
+        KiteRefractionFootprint blueRay = KiteMakeRefractionFootprint(uvB, screenSize);
+        if (KiteNearestRefractedDepth(uvR) >= sampling.ForegroundDepth)
+            transmitted.r = KiteFilterRefractedRay(redRay, sampling).r;
+        if (KiteNearestRefractedDepth(uvB) >= sampling.ForegroundDepth)
+            transmitted.b = KiteFilterRefractedRay(blueRay, sampling).b;
     }
 
     if (background.a > 0.001) {
@@ -1142,6 +1142,6 @@ ForwardSurfaceEval AxleEvaluateScreenRefraction(
     }
     return eval;
 }
-#endif // AXLE_HAS_REFRACTION_RESOURCES
+#endif // KITE_HAS_REFRACTION_RESOURCES
 
-#endif // AXLE_SURFACE_LIGHTING_COMMON_INCLUDED
+#endif // KITE_SURFACE_LIGHTING_COMMON_INCLUDED

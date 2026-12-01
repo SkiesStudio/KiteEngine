@@ -1,8 +1,8 @@
-#include <Axle/VFXTransportController.hpp>
+#include <Kite/VFXTransportController.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 
     void VFXTransportController::SetPlaybackSpeed(float speed) {
         if (std::isfinite(speed) && speed >= 0.0f) {
@@ -166,4 +166,4 @@ namespace Axle {
         }
     }
 
-} // namespace Axle
+} // namespace Kite

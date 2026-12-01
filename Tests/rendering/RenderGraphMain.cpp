@@ -1,21 +1,21 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/GeometryVisibilityPolicy.hpp>
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/RenderGraph.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIIndirectCommandBatch.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIFrameContext.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
+#include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/RenderGraph.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIIndirectCommandBatch.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIFrameContext.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
 #include <algorithm>
 #include <array>
 #include <cstring>
 
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 
 static bool Run() {
     auto& device = RHIDevice::Get();

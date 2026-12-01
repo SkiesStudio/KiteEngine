@@ -1,15 +1,15 @@
 #include "VFXSimulationPass.hpp"
-#include <Axle/Log.hpp>
-#include <Axle/RenderWorld.hpp>
-#include <Axle/VFXCompileQueue.hpp>
-#include <Axle/RHI/RHIBarrier.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/VFXCompileQueue.hpp>
+#include <Kite/RHI/RHIBarrier.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
 #include <algorithm>
 #include <array>
 #include <cstring>
 
-namespace Axle::Passes {
-    using namespace Axle::RHI;
+namespace Kite::Passes {
+    using namespace Kite::RHI;
 
     namespace {
         constexpr uint32_t kFrameSlotCount = 3u;
@@ -851,4 +851,4 @@ namespace Axle::Passes {
         return true;
     }
 
-} // namespace Axle::Passes
+} // namespace Kite::Passes

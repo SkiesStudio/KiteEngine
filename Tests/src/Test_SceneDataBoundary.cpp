@@ -1,32 +1,32 @@
-#include <Axle/SceneData.hpp>
-#include <Axle/SceneDataDocument.hpp>
-#include <Axle/DataComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/SceneCommandBuffer.hpp>
-#include <Axle/ParallelECS.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/SceneData.hpp>
+#include <Kite/SceneDataDocument.hpp>
+#include <Kite/DataComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/SceneCommandBuffer.hpp>
+#include <Kite/ParallelECS.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Log.hpp>
 #include <iostream>
 #include <thread>
 
 struct EmptyTag {};
 int main() {
-    Axle::Log::Init();
-    Axle::JobSystem::Init(2);
+    Kite::Log::Init();
+    Kite::JobSystem::Init(2);
     int failures = 0;
     const auto check = [&](bool value) { if (!value) ++failures; };
-    auto scene = std::make_shared<Axle::SceneData>();
+    auto scene = std::make_shared<Kite::SceneData>();
     const std::string document = "Scene: Test\nEntities:\n  - Entity: 10\n    TransformComponent:\n      Translation: [ 1 , 2 , 3 ]\n    PhysicsPlugin:\n      Nested:\n        Value: 42\n        - Entity: 123\n";
-    check(Axle::SceneDataDocument::Deserialize(document, *scene));
-    auto entity = scene->GetEntityByUUID(Axle::UUID(10));
+    check(Kite::SceneDataDocument::Deserialize(document, *scene));
+    auto entity = scene->GetEntityByUUID(Kite::UUID(10));
     check(entity.GetWorldTransform()[3].x == 1.0f);
     check(entity.GetScene() == nullptr);
-    check(Axle::SceneDataDocument::Serialize(*scene).find("        Value: 42") != std::string::npos);
-    check(scene->GetRegistry().view<Axle::IDComponent>().size() == 1);
-    check(Axle::SceneDataDocument::Serialize(*scene).find("        - Entity: 123") != std::string::npos);
-    auto copy = Axle::SceneData::Copy(scene);
-    check(copy->GetPassiveSections(copy->GetEntityByUUID(Axle::UUID(10)))->size() == 1);
-    Axle::SceneCommandBuffer oldCommands;
+    check(Kite::SceneDataDocument::Serialize(*scene).find("        Value: 42") != std::string::npos);
+    check(scene->GetRegistry().view<Kite::IDComponent>().size() == 1);
+    check(Kite::SceneDataDocument::Serialize(*scene).find("        - Entity: 123") != std::string::npos);
+    auto copy = Kite::SceneData::Copy(scene);
+    check(copy->GetPassiveSections(copy->GetEntityByUUID(Kite::UUID(10)))->size() == 1);
+    Kite::SceneCommandBuffer oldCommands;
     oldCommands.DestroyEntity(entity);
     scene->Clear();
     auto replacement = scene->CreateEntity("Replacement");
@@ -44,18 +44,18 @@ int main() {
     auto child = scene->CreateEntity("Child");
     child.SetParent(root, false);
     auto otherRoot = scene->CreateEntity("Other");
-    otherRoot.GetComponent<Axle::HierarchyComponent>().Children = {child, child};
+    otherRoot.GetComponent<Kite::HierarchyComponent>().Children = {child, child};
     scene->UpdateWorldTransformsParallel(1);
-    check(otherRoot.GetComponent<Axle::HierarchyComponent>().Children.empty());
+    check(otherRoot.GetComponent<Kite::HierarchyComponent>().Children.empty());
     root.AddComponent<EmptyTag>();
     child.AddComponent<EmptyTag>();
     std::atomic<int> count = 0;
-    Axle::ParallelECS::ForEach<EmptyTag, const Axle::TransformComponent>(scene->GetRegistry(), [&](entt::entity, const Axle::TransformComponent&) { ++count; }, 1);
+    Kite::ParallelECS::ForEach<EmptyTag, const Kite::TransformComponent>(scene->GetRegistry(), [&](entt::entity, const Kite::TransformComponent&) { ++count; }, 1);
     check(count == 2);
     auto previous = root;
     for (int depth = 0; depth < 200; ++depth) {
         auto next = scene->CreateEntity();
-        next.GetComponent<Axle::TransformComponent>().Translation.x = 1.0f;
+        next.GetComponent<Kite::TransformComponent>().Translation.x = 1.0f;
         next.SetParent(previous, false);
         previous = next;
     }
@@ -63,19 +63,19 @@ int main() {
     check(previous.GetWorldTransform()[3].x == 200.0f);
     // Targeted recompute reaches deep ancestors without evaluating unrelated
     // trees on every authored reparent (large scene construction stays cheap).
-    otherRoot.GetComponent<Axle::TransformComponent>().WorldMatrix[3].x = 123.0f;
-    root.GetComponent<Axle::TransformComponent>().Translation.x = 5.0f;
+    otherRoot.GetComponent<Kite::TransformComponent>().WorldMatrix[3].x = 123.0f;
+    root.GetComponent<Kite::TransformComponent>().Translation.x = 5.0f;
     check(previous.RecomputeWorldTransform()[3].x == 205.0f);
     check(otherRoot.GetWorldTransform()[3].x == 123.0f);
     scene->UpdateWorldTransforms();
     check(previous.GetWorldTransform()[3].x == 205.0f);
     check(otherRoot.GetWorldTransform()[3].x == 0.0f);
-    Axle::Entity expired;
-    { Axle::SceneData temporary; expired = temporary.CreateEntity(); }
+    Kite::Entity expired;
+    { Kite::SceneData temporary; expired = temporary.CreateEntity(); }
     check(!expired);
     scene.reset();
     copy.reset();
-    Axle::JobSystem::Shutdown();
+    Kite::JobSystem::Shutdown();
     std::cout << "SCENE_DATA_BOUNDARY failures=" << failures << '\n';
     return failures ? 1 : 0;
 }

@@ -2,26 +2,26 @@
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
-#include <Axle/Scene.hpp>
-#include <Axle/ScenePhase.hpp>
-#include <Axle/SceneScriptBridge.hpp>
-#include <Axle/SceneCharacterBridge.hpp>
-#include <Axle/ScenePhysicsBridge.hpp>
-#include <Axle/SceneSpatialGrid.hpp>
-#include <Axle/SceneSignificance.hpp>
-#include <Axle/SceneScheduler.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/SimulationDriver.hpp>
-#include <Axle/ScriptableEntity.hpp>
-#include <Axle/ScriptRegistry.hpp>
-#include <Axle/ScriptModule.hpp>
-#include <Axle/ScriptHotReloadManager.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/JobSystem.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/ScenePhase.hpp>
+#include <Kite/SceneScriptBridge.hpp>
+#include <Kite/SceneCharacterBridge.hpp>
+#include <Kite/ScenePhysicsBridge.hpp>
+#include <Kite/SceneSpatialGrid.hpp>
+#include <Kite/SceneSignificance.hpp>
+#include <Kite/SceneScheduler.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/SimulationDriver.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/ScriptRegistry.hpp>
+#include <Kite/ScriptModule.hpp>
+#include <Kite/ScriptHotReloadManager.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/JobSystem.hpp>
 #include <iostream>
 #include <fstream>
 #include <cassert>
@@ -44,7 +44,7 @@ namespace {
     // =========================================================================
     // Mock Script for Phase Tracking and Invocation Counting
     // =========================================================================
-    class PhaseCountingScript : public Axle::ScriptableEntity {
+    class PhaseCountingScript : public Kite::ScriptableEntity {
     public:
         inline static int s_CreateCount = 0;
         inline static int s_UpdateCount = 0;
@@ -64,15 +64,15 @@ namespace {
             ++s_CreateCount;
         }
 
-        void OnUpdate(Axle::Timestep /*ts*/) override {
+        void OnUpdate(Kite::Timestep /*ts*/) override {
             ++s_UpdateCount;
         }
 
-        void OnFixedUpdate(Axle::Timestep /*ts*/) override {
+        void OnFixedUpdate(Kite::Timestep /*ts*/) override {
             ++s_FixedUpdateCount;
         }
 
-        void OnLateUpdate(Axle::Timestep /*ts*/) override {
+        void OnLateUpdate(Kite::Timestep /*ts*/) override {
             ++s_LateUpdateCount;
         }
 
@@ -81,7 +81,7 @@ namespace {
         }
     };
 
-    class ScheduledProbeScript : public Axle::ScriptableEntity {
+    class ScheduledProbeScript : public Kite::ScriptableEntity {
     public:
         std::vector<uint64_t> ElapsedTicks;
         bool Registered = false;
@@ -93,7 +93,7 @@ namespace {
         }
     };
 
-    class DormancyLifecycleScript : public Axle::ScriptableEntity {
+    class DormancyLifecycleScript : public Kite::ScriptableEntity {
     public:
         int EnableCount = 0;
         int DisableCount = 0;
@@ -107,35 +107,35 @@ namespace {
         }
         void OnEnable() override { ++EnableCount; }
         void OnDisable() override { ++DisableCount; }
-        void OnFixedUpdate(Axle::Timestep) override { ++FixedCount; }
+        void OnFixedUpdate(Kite::Timestep) override { ++FixedCount; }
     };
 
-    class ContactRecordingScript : public Axle::ScriptableEntity {
+    class ContactRecordingScript : public Kite::ScriptableEntity {
     public:
         int CollisionEnterCount = 0;
         int CollisionExitCount = 0;
         int TriggerEnterCount = 0;
         int TriggerExitCount = 0;
 
-        void OnCollisionEnter(const Axle::CollisionInfo&) override { ++CollisionEnterCount; }
-        void OnCollisionExit(const Axle::CollisionInfo&) override { ++CollisionExitCount; }
-        void OnTriggerEnter(Axle::Entity) override { ++TriggerEnterCount; }
-        void OnTriggerExit(Axle::Entity) override { ++TriggerExitCount; }
+        void OnCollisionEnter(const Kite::CollisionInfo&) override { ++CollisionEnterCount; }
+        void OnCollisionExit(const Kite::CollisionInfo&) override { ++CollisionExitCount; }
+        void OnTriggerEnter(Kite::Entity) override { ++TriggerEnterCount; }
+        void OnTriggerExit(Kite::Entity) override { ++TriggerExitCount; }
     };
 
     // =========================================================================
     // Mock Physics-Driving Script (Controls in OnFixedUpdate)
     // =========================================================================
-    class PhysicsDriverScript : public Axle::ScriptableEntity {
+    class PhysicsDriverScript : public Kite::ScriptableEntity {
     public:
         glm::vec3 DesiredVelocity{ 10.0f, 0.0f, 0.0f };
         bool FixedUpdateRan = false;
 
-        void OnFixedUpdate(Axle::Timestep /*ts*/) override {
+        void OnFixedUpdate(Kite::Timestep /*ts*/) override {
             FixedUpdateRan = true;
-            if (HasComponent<Axle::RigidBody3D>()) {
-                auto& rb = GetComponent<Axle::RigidBody3D>();
-                auto* scene = dynamic_cast<Axle::Scene*>(GetEntity().GetScene());
+            if (HasComponent<Kite::RigidBody3D>()) {
+                auto& rb = GetComponent<Kite::RigidBody3D>();
+                auto* scene = dynamic_cast<Kite::Scene*>(GetEntity().GetScene());
                 if (scene && scene->GetPhysicsScene() && !rb.RuntimeBodyID.IsInvalid()) {
                     scene->GetPhysicsScene()->SetLinearVelocity(rb.RuntimeBodyID, DesiredVelocity);
                 }
@@ -146,13 +146,13 @@ namespace {
     // =========================================================================
     // Mock Late-Presentation Script (Pose readback in OnLateUpdate)
     // =========================================================================
-    class PoseObserverScript : public Axle::ScriptableEntity {
+    class PoseObserverScript : public Kite::ScriptableEntity {
     public:
-        Axle::Entity TargetEntity;
+        Kite::Entity TargetEntity;
         glm::vec3 ObservedPosition{ 0.0f };
         bool LateUpdateRan = false;
 
-        void OnLateUpdate(Axle::Timestep /*ts*/) override {
+        void OnLateUpdate(Kite::Timestep /*ts*/) override {
             LateUpdateRan = true;
             if (TargetEntity) {
                 glm::mat4 worldMat = TargetEntity.GetWorldTransform();
@@ -168,59 +168,59 @@ namespace {
         std::cout << "[RUN] TestPhaseTraceOrder..." << std::endl;
 
         // Verify string representation of all simulation phases
-        assert(Axle::SimulationPhaseToString(Axle::SimulationPhase::FrameScripts) == "FrameScripts");
-        assert(Axle::SimulationPhaseToString(Axle::SimulationPhase::FixedControls) == "FixedControls");
-        assert(Axle::SimulationPhaseToString(Axle::SimulationPhase::Physics) == "Physics");
-        assert(Axle::SimulationPhaseToString(Axle::SimulationPhase::PostStepSync) == "PostStepSync");
-        assert(Axle::SimulationPhaseToString(Axle::SimulationPhase::AnimationVFX) == "AnimationVFX");
-        assert(Axle::SimulationPhaseToString(Axle::SimulationPhase::LatePresentation) == "LatePresentation");
-        assert(Axle::SimulationPhaseToString(Axle::SimulationPhase::None) == "None");
+        assert(Kite::SimulationPhaseToString(Kite::SimulationPhase::FrameScripts) == "FrameScripts");
+        assert(Kite::SimulationPhaseToString(Kite::SimulationPhase::FixedControls) == "FixedControls");
+        assert(Kite::SimulationPhaseToString(Kite::SimulationPhase::Physics) == "Physics");
+        assert(Kite::SimulationPhaseToString(Kite::SimulationPhase::PostStepSync) == "PostStepSync");
+        assert(Kite::SimulationPhaseToString(Kite::SimulationPhase::AnimationVFX) == "AnimationVFX");
+        assert(Kite::SimulationPhaseToString(Kite::SimulationPhase::LatePresentation) == "LatePresentation");
+        assert(Kite::SimulationPhaseToString(Kite::SimulationPhase::None) == "None");
 
-        auto scene = std::make_shared<Axle::Scene>();
-        auto physicsScene = std::make_unique<Axle::PhysicsScene>();
+        auto scene = std::make_shared<Kite::Scene>();
+        auto physicsScene = std::make_unique<Kite::PhysicsScene>();
 
         scene->EnablePhaseTracing(true);
         assert(scene->IsPhaseTracingEnabled());
         assert(scene->GetPhaseTrace().empty());
 
         // 1. Execute a single fixed tick
-        scene->ExecuteFixedTick(Axle::Timestep(1.0f / 60.0f), physicsScene.get());
+        scene->ExecuteFixedTick(Kite::Timestep(1.0f / 60.0f), physicsScene.get());
         const auto& fixedTrace = scene->GetPhaseTrace();
         assert(fixedTrace.size() == 4);
-        assert(fixedTrace[0] == Axle::SimulationPhase::FixedControls);
-        assert(fixedTrace[1] == Axle::SimulationPhase::Physics);
-        assert(fixedTrace[2] == Axle::SimulationPhase::PostStepSync);
-        assert(fixedTrace[3] == Axle::SimulationPhase::AnimationVFX);
+        assert(fixedTrace[0] == Kite::SimulationPhase::FixedControls);
+        assert(fixedTrace[1] == Kite::SimulationPhase::Physics);
+        assert(fixedTrace[2] == Kite::SimulationPhase::PostStepSync);
+        assert(fixedTrace[3] == Kite::SimulationPhase::AnimationVFX);
 
         // 2. Execute a full unified simulation frame (StepSimulation)
         scene->ClearPhaseTrace();
         assert(scene->GetPhaseTrace().empty());
-        scene->StepSimulation(Axle::Timestep(1.0f / 60.0f), physicsScene.get());
+        scene->StepSimulation(Kite::Timestep(1.0f / 60.0f), physicsScene.get());
         const auto& fullTrace = scene->GetPhaseTrace();
         assert(fullTrace.size() == 6);
-        assert(fullTrace[0] == Axle::SimulationPhase::FrameScripts);
-        assert(fullTrace[1] == Axle::SimulationPhase::FixedControls);
-        assert(fullTrace[2] == Axle::SimulationPhase::Physics);
-        assert(fullTrace[3] == Axle::SimulationPhase::PostStepSync);
-        assert(fullTrace[4] == Axle::SimulationPhase::AnimationVFX);
-        assert(fullTrace[5] == Axle::SimulationPhase::LatePresentation);
+        assert(fullTrace[0] == Kite::SimulationPhase::FrameScripts);
+        assert(fullTrace[1] == Kite::SimulationPhase::FixedControls);
+        assert(fullTrace[2] == Kite::SimulationPhase::Physics);
+        assert(fullTrace[3] == Kite::SimulationPhase::PostStepSync);
+        assert(fullTrace[4] == Kite::SimulationPhase::AnimationVFX);
+        assert(fullTrace[5] == Kite::SimulationPhase::LatePresentation);
 
         scene->ClearPhaseTrace();
-        scene->OnUpdateRuntime(Axle::Timestep(1.0f / 60.0f), physicsScene.get());
-        const std::vector<Axle::SimulationPhase> externalPhysicsTrace{
-            Axle::SimulationPhase::FrameScripts, Axle::SimulationPhase::FixedControls,
-            Axle::SimulationPhase::PostStepSync, Axle::SimulationPhase::AnimationVFX,
-            Axle::SimulationPhase::LatePresentation
+        scene->OnUpdateRuntime(Kite::Timestep(1.0f / 60.0f), physicsScene.get());
+        const std::vector<Kite::SimulationPhase> externalPhysicsTrace{
+            Kite::SimulationPhase::FrameScripts, Kite::SimulationPhase::FixedControls,
+            Kite::SimulationPhase::PostStepSync, Kite::SimulationPhase::AnimationVFX,
+            Kite::SimulationPhase::LatePresentation
         };
         assert(scene->GetPhaseTrace() == externalPhysicsTrace);
 
         // 3. Test independent phase isolation
         scene->ClearPhaseTrace();
-        scene->ExecuteFrameScriptPhase(Axle::Timestep(0.016f));
-        assert(scene->GetPhaseTrace().size() == 1 && scene->GetPhaseTrace()[0] == Axle::SimulationPhase::FrameScripts);
+        scene->ExecuteFrameScriptPhase(Kite::Timestep(0.016f));
+        assert(scene->GetPhaseTrace().size() == 1 && scene->GetPhaseTrace()[0] == Kite::SimulationPhase::FrameScripts);
 
-        scene->ExecuteLatePresentationPhase(Axle::Timestep(0.016f), physicsScene.get());
-        assert(scene->GetPhaseTrace().size() == 2 && scene->GetPhaseTrace()[1] == Axle::SimulationPhase::LatePresentation);
+        scene->ExecuteLatePresentationPhase(Kite::Timestep(0.016f), physicsScene.get());
+        assert(scene->GetPhaseTrace().size() == 2 && scene->GetPhaseTrace()[1] == Kite::SimulationPhase::LatePresentation);
 
         std::cout << "[PASS] TestPhaseTraceOrder" << std::endl;
     }
@@ -228,28 +228,28 @@ namespace {
     // =========================================================================
     // Test 2: Callback Invocation Counts Across Disjoint Phases
     // =========================================================================
-    struct FixedTickProbe : Axle::ScriptableEntity {
-        std::vector<Axle::FixedTickContext> Ticks;
+    struct FixedTickProbe : Kite::ScriptableEntity {
+        std::vector<Kite::FixedTickContext> Ticks;
         std::vector<uint64_t> PreviouslyCommitted;
 
-        void OnFixedUpdate(Axle::Timestep dt) override {
+        void OnFixedUpdate(Kite::Timestep dt) override {
             const auto* tick = GetActiveFixedTickContext();
             assert(tick && tick->FixedDt.GetSeconds() == dt.GetSeconds());
             Ticks.push_back(*tick);
             PreviouslyCommitted.push_back(GetLastCommittedTickId());
         }
 
-        void OnUpdate(Axle::Timestep) override { assert(!GetActiveFixedTickContext()); }
-        void OnLateUpdate(Axle::Timestep) override { assert(!GetActiveFixedTickContext()); }
+        void OnUpdate(Kite::Timestep) override { assert(!GetActiveFixedTickContext()); }
+        void OnLateUpdate(Kite::Timestep) override { assert(!GetActiveFixedTickContext()); }
     };
 
     void TestFixedTickIdentity() {
         std::cout << "[RUN] TestFixedTickIdentity..." << std::endl;
         constexpr float dt = 1.0f / 60.0f;
-        Axle::Scene scene;
-        Axle::SimulationDriver driver(dt);
+        Kite::Scene scene;
+        Kite::SimulationDriver driver(dt);
         auto entity = scene.CreateEntity("Tick observer");
-        auto& slot = entity.AddComponent<Axle::ScriptStackComponent>().AddScript<FixedTickProbe>();
+        auto& slot = entity.AddComponent<Kite::ScriptStackComponent>().AddScript<FixedTickProbe>();
         scene.OnRuntimeStart();
         auto* probe = static_cast<FixedTickProbe*>(slot.GetInstance());
         assert(probe);
@@ -305,9 +305,9 @@ namespace {
 
         PhaseCountingScript::ResetCounts();
 
-        auto scene = std::make_shared<Axle::Scene>();
+        auto scene = std::make_shared<Kite::Scene>();
         auto entity = scene->CreateEntity("CountingEntity");
-        auto& stack = entity.AddComponent<Axle::ScriptStackComponent>();
+        auto& stack = entity.AddComponent<Kite::ScriptStackComponent>();
         stack.AddScript<PhaseCountingScript>("PhaseCountingScript");
 
         // Runtime start invokes OnCreate
@@ -318,41 +318,41 @@ namespace {
         assert(PhaseCountingScript::s_LateUpdateCount == 0);
 
         // Execute 5 fixed ticks: OnFixedUpdate must be called exactly 5 times
-        const auto orderRebuilds = Axle::SceneScriptBridge::GetSlotOrderRebuildCount(*scene);
+        const auto orderRebuilds = Kite::SceneScriptBridge::GetSlotOrderRebuildCount(*scene);
         for (int i = 0; i < 5; ++i) {
-            scene->ExecuteFixedControlsPhase(Axle::Timestep(1.0f / 60.0f));
+            scene->ExecuteFixedControlsPhase(Kite::Timestep(1.0f / 60.0f));
         }
         assert(PhaseCountingScript::s_FixedUpdateCount == 5);
         assert(PhaseCountingScript::s_UpdateCount == 0);
         assert(PhaseCountingScript::s_LateUpdateCount == 0);
 
         // Execute 2 frame script phases: OnUpdate must be called exactly 2 times
-        scene->ExecuteFrameScriptPhase(Axle::Timestep(0.016f));
-        scene->ExecuteFrameScriptPhase(Axle::Timestep(0.016f));
+        scene->ExecuteFrameScriptPhase(Kite::Timestep(0.016f));
+        scene->ExecuteFrameScriptPhase(Kite::Timestep(0.016f));
         assert(PhaseCountingScript::s_UpdateCount == 2);
         assert(PhaseCountingScript::s_FixedUpdateCount == 5);
         assert(PhaseCountingScript::s_LateUpdateCount == 0);
 
         // Execute 3 late presentation phases: OnLateUpdate must be called exactly 3 times
-        scene->ExecuteLatePresentationPhase(Axle::Timestep(0.016f));
-        scene->ExecuteLatePresentationPhase(Axle::Timestep(0.016f));
-        scene->ExecuteLatePresentationPhase(Axle::Timestep(0.016f));
+        scene->ExecuteLatePresentationPhase(Kite::Timestep(0.016f));
+        scene->ExecuteLatePresentationPhase(Kite::Timestep(0.016f));
+        scene->ExecuteLatePresentationPhase(Kite::Timestep(0.016f));
         assert(PhaseCountingScript::s_LateUpdateCount == 3);
         assert(PhaseCountingScript::s_UpdateCount == 2);
         assert(PhaseCountingScript::s_FixedUpdateCount == 5);
-        assert(Axle::SceneScriptBridge::GetSlotOrderRebuildCount(*scene) == orderRebuilds);
+        assert(Kite::SceneScriptBridge::GetSlotOrderRebuildCount(*scene) == orderRebuilds);
 
         auto& inserted = stack.AddScript<PhaseCountingScript>("InsertedScript", -1);
         const auto insertedID = inserted.SlotID;
-        scene->ExecuteFixedControlsPhase(Axle::Timestep(1.0f / 60.0f));
+        scene->ExecuteFixedControlsPhase(Kite::Timestep(1.0f / 60.0f));
         assert(PhaseCountingScript::s_CreateCount == 2);
         assert(PhaseCountingScript::s_FixedUpdateCount == 7);
-        assert(Axle::SceneScriptBridge::GetSlotOrderRebuildCount(*scene) == orderRebuilds + 1);
+        assert(Kite::SceneScriptBridge::GetSlotOrderRebuildCount(*scene) == orderRebuilds + 1);
 
         stack.FindSlot(insertedID)->Enabled = false;
-        scene->ExecuteFixedControlsPhase(Axle::Timestep(1.0f / 60.0f));
+        scene->ExecuteFixedControlsPhase(Kite::Timestep(1.0f / 60.0f));
         assert(PhaseCountingScript::s_FixedUpdateCount == 8);
-        assert(Axle::SceneScriptBridge::GetSlotOrderRebuildCount(*scene) == orderRebuilds + 1);
+        assert(Kite::SceneScriptBridge::GetSlotOrderRebuildCount(*scene) == orderRebuilds + 1);
 
         // Runtime stop invokes OnDestroy
         scene->OnRuntimeStop();
@@ -367,34 +367,34 @@ namespace {
     void TestSameTickControlsAndPostStepPoses() {
         std::cout << "[RUN] TestSameTickControlsAndPostStepPoses..." << std::endl;
 
-        auto scene = std::make_shared<Axle::Scene>();
-        auto physicsScene = std::make_unique<Axle::PhysicsScene>();
+        auto scene = std::make_shared<Kite::Scene>();
+        auto physicsScene = std::make_unique<Kite::PhysicsScene>();
 
         // Create a dynamic physics entity
         auto actor = scene->CreateEntity("DynamicActor");
-        auto& tc = actor.GetComponent<Axle::TransformComponent>();
+        auto& tc = actor.GetComponent<Kite::TransformComponent>();
         tc.Translation = glm::vec3(0.0f, 5.0f, 0.0f);
 
-        auto& cs = actor.AddComponent<Axle::CollisionShape3D>();
-        cs.ShapeType = Axle::CollisionShapeType::Sphere;
+        auto& cs = actor.AddComponent<Kite::CollisionShape3D>();
+        cs.ShapeType = Kite::CollisionShapeType::Sphere;
         cs.Radius = 0.5f;
 
-        auto& rb = actor.AddComponent<Axle::RigidBody3D>();
-        rb.MotionType = Axle::BodyMotionType::Dynamic;
+        auto& rb = actor.AddComponent<Kite::RigidBody3D>();
+        rb.MotionType = Kite::BodyMotionType::Dynamic;
         rb.Mass = 10.0f;
         rb.GravityFactor = 0.0f; // Disable gravity to isolate velocity test
 
-        auto& driverStack = actor.AddComponent<Axle::ScriptStackComponent>();
+        auto& driverStack = actor.AddComponent<Kite::ScriptStackComponent>();
         auto& driverSlot = driverStack.AddScript<PhysicsDriverScript>("PhysicsDriverScript");
 
         // Create an observer entity (representing camera or telemetry tracker)
         auto observer = scene->CreateEntity("Observer");
-        auto& obsStack = observer.AddComponent<Axle::ScriptStackComponent>();
+        auto& obsStack = observer.AddComponent<Kite::ScriptStackComponent>();
         auto& obsSlot = obsStack.AddScript<PoseObserverScript>("PoseObserverScript");
 
         // Start runtime to instantiate physics bodies and script instances
         scene->OnRuntimeStart(physicsScene.get());
-        Axle::ScenePhysicsBridge::CreateBodyForEntity(*scene, (entt::entity)actor, physicsScene.get());
+        Kite::ScenePhysicsBridge::CreateBodyForEntity(*scene, (entt::entity)actor, physicsScene.get());
 
         auto* driverInstance = dynamic_cast<PhysicsDriverScript*>(driverSlot.GetInstance());
         auto* observerInstance = dynamic_cast<PoseObserverScript*>(obsSlot.GetInstance());
@@ -404,10 +404,10 @@ namespace {
 
         // Execute one fixed tick (FixedControls -> Physics -> PostStepSync -> AnimationVFX)
         const float fixedDt = 1.0f / 60.0f;
-        scene->ExecuteFixedTick(Axle::Timestep(fixedDt), physicsScene.get());
+        scene->ExecuteFixedTick(Kite::Timestep(fixedDt), physicsScene.get());
 
         // Then execute LatePresentation phase
-        scene->ExecuteLatePresentationPhase(Axle::Timestep(fixedDt), physicsScene.get());
+        scene->ExecuteLatePresentationPhase(Kite::Timestep(fixedDt), physicsScene.get());
 
         assert(driverInstance->FixedUpdateRan);
         assert(observerInstance->LateUpdateRan);
@@ -416,9 +416,9 @@ namespace {
         // In Physics: Jolt integrated position by 10 * (1/60) = 0.1666 m along +X
         // In PostStepSync: SynchronizeTransforms updated actor's TransformComponent
         // In LatePresentation: observer read actor's world transform
-        assert(actor.GetComponent<Axle::TransformComponent>().Translation.x > 0.10f);
+        assert(actor.GetComponent<Kite::TransformComponent>().Translation.x > 0.10f);
         assert(observerInstance->ObservedPosition.x > 0.10f);
-        assert(std::abs(observerInstance->ObservedPosition.x - actor.GetComponent<Axle::TransformComponent>().Translation.x) < 0.001f);
+        assert(std::abs(observerInstance->ObservedPosition.x - actor.GetComponent<Kite::TransformComponent>().Translation.x) < 0.001f);
 
         scene->OnRuntimeStop(physicsScene.get());
         std::cout << "[PASS] TestSameTickControlsAndPostStepPoses" << std::endl;
@@ -431,11 +431,11 @@ namespace {
         std::cout << "[RUN] TestScriptABIVersionValidationAndRejection..." << std::endl;
 
         // Verify current engine script ABI version
-        assert(Axle::AXLE_SCRIPT_ABI_VERSION == 5);
+        assert(Kite::KITE_SCRIPT_ABI_VERSION == 5);
 
-        // Verify ScriptHotReloadManager rejects candidate modules lacking Axle_GetScriptABIVersion
+        // Verify ScriptHotReloadManager rejects candidate modules lacking Kite_GetScriptABIVersion
         // We test this via a temporary invalid DLL stub or candidate module check
-        auto& manager = Axle::ScriptHotReloadManager::Get();
+        auto& manager = Kite::ScriptHotReloadManager::Get();
 
         // 1. Verify that non-existent DLL path is handled safely without crash
         auto resMissing = manager.Reload(nullptr, false);
@@ -464,51 +464,51 @@ namespace {
     void TestCharacterBridgePhaseIsolation() {
         std::cout << "[RUN] TestCharacterBridgePhaseIsolation..." << std::endl;
 
-        auto scene = std::make_shared<Axle::Scene>();
-        auto physicsScene = std::make_unique<Axle::PhysicsScene>();
+        auto scene = std::make_shared<Kite::Scene>();
+        auto physicsScene = std::make_unique<Kite::PhysicsScene>();
 
         auto character = scene->CreateEntity("Hero");
-        auto& tc = character.GetComponent<Axle::TransformComponent>();
+        auto& tc = character.GetComponent<Kite::TransformComponent>();
         tc.Translation = glm::vec3(0.0f, 2.0f, 0.0f);
 
-        auto& ccc = character.AddComponent<Axle::CharacterControllerComponent>();
+        auto& ccc = character.AddComponent<Kite::CharacterControllerComponent>();
         ccc.WalkSpeed = 4.0f;
         ccc.RunSpeed = 8.0f;
         ccc.MoveDirection = glm::vec3(1.0f, 0.0f, 0.0f);
         ccc.IsRunning = true;
 
-        auto& ac = character.AddComponent<Axle::AnimatorComponent>();
+        auto& ac = character.AddComponent<Kite::AnimatorComponent>();
 
         // 1. Runtime Start initializes character controller
-        Axle::SceneCharacterBridge::OnRuntimeStart(*scene, physicsScene.get());
+        Kite::SceneCharacterBridge::OnRuntimeStart(*scene, physicsScene.get());
         assert(ccc.RuntimeController != nullptr);
 
         // 2. Pre-physics Fixed Update moves kinematic character controller
         const float dt = 1.0f / 60.0f;
-        Axle::SceneCharacterBridge::OnFixedUpdate(*scene, Axle::Timestep(dt), physicsScene.get());
+        Kite::SceneCharacterBridge::OnFixedUpdate(*scene, Kite::Timestep(dt), physicsScene.get());
 
         // 3. Post-physics sync updates AnimatorComponent speed
-        Axle::SceneCharacterBridge::OnPostStepSync(*scene, physicsScene.get());
+        Kite::SceneCharacterBridge::OnPostStepSync(*scene, physicsScene.get());
         assert(ac.Speed >= 0.0f);
 
         // 4. UpdateAnimationAndVFX advances animator time
-        Axle::SceneCharacterBridge::UpdateAnimationAndVFX(*scene, Axle::Timestep(dt), physicsScene.get());
+        Kite::SceneCharacterBridge::UpdateAnimationAndVFX(*scene, Kite::Timestep(dt), physicsScene.get());
 
         // 5. Runtime Stop tears down controller cleanly
-        Axle::SceneCharacterBridge::OnRuntimeStop(*scene);
+        Kite::SceneCharacterBridge::OnRuntimeStop(*scene);
         assert(ccc.RuntimeController == nullptr);
 
         std::cout << "[PASS] TestCharacterBridgePhaseIsolation" << std::endl;
     }
 
     void TestSpatialGridAgainstBruteForce() {
-        using namespace Axle;
+        using namespace Kite;
         std::cout << "[RUN] TestSpatialGridAgainstBruteForce..." << std::endl;
         constexpr float dt = 1.0f / 60.0f;
         auto scene = std::make_shared<Scene>();
         std::vector<Entity> entities;
         for (int i = 0; i < 257; ++i) {
-            auto entity = scene->CreateEntityWithUUID(Axle::UUID(2000 - i));
+            auto entity = scene->CreateEntityWithUUID(Kite::UUID(2000 - i));
             scene->SetLocalTransform(entity, glm::vec3((i * 61) % 1024 - 512,
                 (i * 7) % 197 - 96, (i * 79) % 512 - 256), glm::quat(1, 0, 0, 0), glm::vec3(1));
             entities.push_back(entity);
@@ -528,7 +528,7 @@ namespace {
             std::sort(expected.begin(), expected.end());
             assert(matches.size() == expected.size());
             for (size_t i = 0; i < matches.size(); ++i) {
-                assert(matches[i].StableID == Axle::UUID(expected[i]));
+                assert(matches[i].StableID == Kite::UUID(expected[i]));
                 assert(target.GetRegistry().valid(matches[i].Handle));
                 assert(matches[i].Position == glm::vec3(target.GetWorldTransform(matches[i].Handle)[3]));
             }
@@ -556,7 +556,7 @@ namespace {
         checkRadius(*scene, glm::vec3(0), 1000.0f);
         checkRadius(*copy, glm::vec3(0), 1000.0f);
 
-        auto spawned = scene->CreateEntityWithUUID(Axle::UUID(9000));
+        auto spawned = scene->CreateEntityWithUUID(Kite::UUID(9000));
         scene->SetLocalTransform(spawned, glm::vec3(-64), glm::quat(1, 0, 0, 0), glm::vec3(1));
         scene->ExecuteFixedTick(dt);
         checkRadius(*scene, glm::vec3(-64), 0.0f);
@@ -564,17 +564,17 @@ namespace {
         assert(scene->GetSpatialGrid().GetEntityCount() == 0);
 
         SceneSpatialGrid grid;
-        grid.Upsert({static_cast<entt::entity>(1), Axle::UUID(11), {-101, 0, 0}, {{-204, -1, -1}, {2, 1, 1}}});
-        grid.Upsert({static_cast<entt::entity>(2), Axle::UUID(12), {-15, 0, 0}, {{-16, -1, -1}, {-14, 1, 1}}});
-        grid.Upsert({static_cast<entt::entity>(3), Axle::UUID(13), {100, 0, 0}, {{95, -1, -1}, {105, 1, 1}}});
+        grid.Upsert({static_cast<entt::entity>(1), Kite::UUID(11), {-101, 0, 0}, {{-204, -1, -1}, {2, 1, 1}}});
+        grid.Upsert({static_cast<entt::entity>(2), Kite::UUID(12), {-15, 0, 0}, {{-16, -1, -1}, {-14, 1, 1}}});
+        grid.Upsert({static_cast<entt::entity>(3), Kite::UUID(13), {100, 0, 0}, {{95, -1, -1}, {105, 1, 1}}});
         std::array planes{glm::vec4(1, 0, 0, 0)};
         std::vector<SpatialEntity> matches;
         grid.QueryFrustum({glm::vec3(-64), glm::vec3(64)}, planes, matches);
-        assert(matches.size() == 1 && matches.front().StableID == Axle::UUID(11));
+        assert(matches.size() == 1 && matches.front().StableID == Kite::UUID(11));
 
         // Segment query catches entities swept past between endpoints and shrinks max extent on removal.
         grid.QuerySegmentRadius({-20.0f, 0.0f, 0.0f}, {120.0f, 0.0f, 0.0f}, 5.0f, matches);
-        assert(matches.size() == 2 && matches[0].StableID == Axle::UUID(12) && matches[1].StableID == Axle::UUID(13));
+        assert(matches.size() == 2 && matches[0].StableID == Kite::UUID(12) && matches[1].StableID == Kite::UUID(13));
         assert(grid.GetMaximumExtent().x >= 103.0f);
         grid.Remove(static_cast<entt::entity>(1));
         assert(grid.GetMaximumExtent().x <= 5.01f);
@@ -584,7 +584,7 @@ namespace {
     }
 
     void TestGameplaySignificanceTiers() {
-        using namespace Axle;
+        using namespace Kite;
         std::cout << "[RUN] TestGameplaySignificanceTiers..." << std::endl;
         Scene scene;
         auto pawn = scene.CreateEntity("GameplayPawn");
@@ -673,7 +673,7 @@ namespace {
     }
 
     void TestDeterministicScheduledTasks() {
-        using namespace Axle;
+        using namespace Kite;
         std::cout << "[RUN] TestDeterministicScheduledTasks..." << std::endl;
         Scene scene;
         auto pawn = scene.CreateEntity("SchedPawn");
@@ -722,14 +722,14 @@ namespace {
             s.GetScheduler().SetWorkBudgetPerTick(2);
             std::vector<std::string> trace;
             for (int i = 0; i < 4; ++i) {
-                auto e = s.CreateEntityWithUUID(Axle::UUID(95000 + i));
+                auto e = s.CreateEntityWithUUID(Kite::UUID(95000 + i));
                 const std::string tag = "E" + std::to_string(i);
-                s.GetScheduler().Register({e.GetUUID(), Axle::UUID(96000 + i), tag}, 1, 2, 3 - i,
+                s.GetScheduler().Register({e.GetUUID(), Kite::UUID(96000 + i), tag}, 1, 2, 3 - i,
                     [&, tag, i](uint64_t elapsed) {
                         trace.push_back(tag + ":" + std::to_string(elapsed));
                         if (i == 3 && trace.size() == 1) {
-                            s.GetScheduler().Cancel({Axle::UUID(95002), Axle::UUID(96002), "E2"});
-                            s.GetScheduler().Register({Axle::UUID(95000), Axle::UUID(96099), "LateAdded"},
+                            s.GetScheduler().Cancel({Kite::UUID(95002), Kite::UUID(96002), "E2"});
+                            s.GetScheduler().Register({Kite::UUID(95000), Kite::UUID(96099), "LateAdded"},
                                 1, 0, -10, [&](uint64_t) { trace.push_back("LateAdded"); });
                         }
                     });
@@ -759,16 +759,16 @@ namespace {
     };
 
     PilotRun RunPilot(size_t totalEntities, bool allNearControl = false) {
-        using namespace Axle;
+        using namespace Kite;
         Scene scene;
-        auto observer = scene.CreateEntityWithUUID(Axle::UUID(700000));
+        auto observer = scene.CreateEntityWithUUID(Kite::UUID(700000));
         auto& controller = observer.AddComponent<PlayerControllerComponent>();
-        auto pawn = scene.CreateEntityWithUUID(Axle::UUID(700001));
+        auto pawn = scene.CreateEntityWithUUID(Kite::UUID(700001));
         controller.PossessedPawnUUID = pawn.GetUUID();
 
         constexpr size_t kActive = 8;
         for (size_t i = 0; i < totalEntities; ++i) {
-            auto entity = scene.CreateEntityWithUUID(Axle::UUID(710000 + i));
+            auto entity = scene.CreateEntityWithUUID(Kite::UUID(710000 + i));
             auto& policy = entity.AddComponent<SimulationPolicyComponent>();
             policy.OptIn = true;
             policy.AllowDormancy = true;
@@ -780,8 +780,8 @@ namespace {
         scene.OnRuntimeStart();
         uint64_t pilotHash = 14695981039346656037ull;
         for (size_t i = 0; i < totalEntities; ++i) {
-            const Axle::UUID entityUUID(710000 + i);
-            scene.GetScheduler().Register({entityUUID, Axle::UUID(720000 + i), "pilot"}, 2, 2, 0,
+            const Kite::UUID entityUUID(710000 + i);
+            scene.GetScheduler().Register({entityUUID, Kite::UUID(720000 + i), "pilot"}, 2, 2, 0,
                 [&, entityUUID](uint64_t elapsed) {
                     const auto value = static_cast<uint64_t>(entityUUID) ^ elapsed;
                     pilotHash ^= value;
@@ -836,7 +836,7 @@ namespace {
     }
 
     void TestDormantWakeProtocol() {
-        using namespace Axle;
+        using namespace Kite;
         std::cout << "[RUN] TestDormantWakeProtocol..." << std::endl;
         Scene scene;
         auto pawn = scene.CreateEntity("WakeObserver");
@@ -868,7 +868,7 @@ namespace {
         scene.OnRuntimeStart();
         auto* lifecycle = static_cast<DormancyLifecycleScript*>(slot.GetInstance());
         assert(lifecycle && lifecycle->EnableCount == 1 && lifecycle->DisableCount == 0);
-        scene.GetScheduler().Register({disabledDormant.GetUUID(), Axle::UUID(880002), "disabled-wake"}, 1, 0, 0,
+        scene.GetScheduler().Register({disabledDormant.GetUUID(), Kite::UUID(880002), "disabled-wake"}, 1, 0, 0,
             [&](uint64_t) { ++disabledScheduledCalls; });
 
         scene.ExecuteFixedTick(1.0f / 60.0f);
@@ -901,7 +901,7 @@ namespace {
     }
 
     void TestPhysicsBodyLifetimeAndSleepPublication() {
-        using namespace Axle;
+        using namespace Kite;
         std::cout << "[RUN] TestPhysicsBodyLifetimeAndSleepPublication..." << std::endl;
         PhysicsScene physics;
         const auto body = physics.CreateBox({glm::vec3(0), glm::vec3(0.5f), glm::quat(1, 0, 0, 0),
@@ -974,7 +974,7 @@ namespace {
     }
 
     void TestDormantPhysicsDetachmentImpulsesAndMassWake() {
-        using namespace Axle;
+        using namespace Kite;
         std::cout << "[RUN] TestDormantPhysicsDetachmentImpulsesAndMassWake..." << std::endl;
 
         // 1. Contact synthetic Exit on dormancy detach + re-Enter on wake, plus impulse-before-step wake.
@@ -1142,7 +1142,7 @@ namespace {
     }
 
     void TestSparsePresentationInterpolation() {
-        using namespace Axle;
+        using namespace Kite;
         std::cout << "[RUN] TestSparsePresentationInterpolation..." << std::endl;
 
         Scene scene;
@@ -1291,43 +1291,43 @@ namespace {
     void TestZeroSteadyStateScriptScanAndDormantWake() {
         std::cout << "[RUN] TestZeroSteadyStateScriptScanAndDormantWake..." << std::endl;
 
-        Axle::Scene scene;
-        auto obs = scene.CreateEntityWithUUID(Axle::UUID(910001ull), "Observer");
+        Kite::Scene scene;
+        auto obs = scene.CreateEntityWithUUID(Kite::UUID(910001ull), "Observer");
         scene.SetLocalTransform(obs, {0.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1.0f));
-        auto& obsPol = obs.AddComponent<Axle::SimulationPolicyComponent>();
+        auto& obsPol = obs.AddComponent<Kite::SimulationPolicyComponent>();
         obsPol.OptIn = true;
         obsPol.InterestPoint = true;
         obsPol.PinnedFullRate = true;
 
         PhaseCountingScript::ResetCounts();
-        std::vector<Axle::Entity> dormantScripts;
+        std::vector<Kite::Entity> dormantScripts;
         for (size_t i = 0; i < 500; ++i) {
-            auto e = scene.CreateEntityWithUUID(Axle::UUID(920000ull + i), "DormantScript");
+            auto e = scene.CreateEntityWithUUID(Kite::UUID(920000ull + i), "DormantScript");
             scene.SetLocalTransform(e, {450.0f + float(i % 20), 0.0f, float(i / 20)}, glm::quat(1, 0, 0, 0), glm::vec3(1.0f));
-            auto& pol = e.AddComponent<Axle::SimulationPolicyComponent>();
+            auto& pol = e.AddComponent<Kite::SimulationPolicyComponent>();
             pol.OptIn = true;
             pol.AllowDormancy = true;
-            e.AddComponent<Axle::ScriptStackComponent>().AddScript<PhaseCountingScript>();
+            e.AddComponent<Kite::ScriptStackComponent>().AddScript<PhaseCountingScript>();
             dormantScripts.push_back(e);
         }
 
         for (size_t i = 0; i < 4; ++i) {
-            auto e = scene.CreateEntityWithUUID(Axle::UUID(930000ull + i), "NearScript");
+            auto e = scene.CreateEntityWithUUID(Kite::UUID(930000ull + i), "NearScript");
             scene.SetLocalTransform(e, {2.0f + float(i), 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1.0f));
-            auto& pol = e.AddComponent<Axle::SimulationPolicyComponent>();
+            auto& pol = e.AddComponent<Kite::SimulationPolicyComponent>();
             pol.OptIn = true;
-            e.AddComponent<Axle::ScriptStackComponent>().AddScript<PhaseCountingScript>();
+            e.AddComponent<Kite::ScriptStackComponent>().AddScript<PhaseCountingScript>();
         }
 
-        const Axle::Timestep dt(1.0f / 60.0f);
+        const Kite::Timestep dt(1.0f / 60.0f);
         scene.OnRuntimeStart();
         for (int t = 0; t < 5; ++t) {
             scene.ExecuteFixedTick(dt);
         }
         assert(scene.IsSimulationDormant(static_cast<entt::entity>(dormantScripts.front())));
 
-        const Axle::u64 scansAfterWarmup = Axle::SceneScriptBridge::GetFullSlotScanCount(scene);
-        const Axle::u64 rebuildsAfterWarmup = Axle::SceneScriptBridge::GetSlotOrderRebuildCount(scene);
+        const Kite::u64 scansAfterWarmup = Kite::SceneScriptBridge::GetFullSlotScanCount(scene);
+        const Kite::u64 rebuildsAfterWarmup = Kite::SceneScriptBridge::GetSlotOrderRebuildCount(scene);
         const int fixedBefore = PhaseCountingScript::s_FixedUpdateCount;
         const int updateBefore = PhaseCountingScript::s_UpdateCount;
         const int lateBefore = PhaseCountingScript::s_LateUpdateCount;
@@ -1338,8 +1338,8 @@ namespace {
             scene.ExecuteLatePresentationPhase(dt);
         }
 
-        assert(Axle::SceneScriptBridge::GetFullSlotScanCount(scene) == scansAfterWarmup);
-        assert(Axle::SceneScriptBridge::GetSlotOrderRebuildCount(scene) == rebuildsAfterWarmup);
+        assert(Kite::SceneScriptBridge::GetFullSlotScanCount(scene) == scansAfterWarmup);
+        assert(Kite::SceneScriptBridge::GetSlotOrderRebuildCount(scene) == rebuildsAfterWarmup);
         assert(PhaseCountingScript::s_FixedUpdateCount - fixedBefore == 20 * 4);
         assert(PhaseCountingScript::s_UpdateCount - updateBefore == 20 * 4);
         assert(PhaseCountingScript::s_LateUpdateCount - lateBefore == 20 * 4);
@@ -1348,14 +1348,14 @@ namespace {
         scene.SetLocalTransform(dormantScripts[0], {5.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1.0f));
         scene.ExecuteFixedTick(dt);
         assert(!scene.IsSimulationDormant(static_cast<entt::entity>(dormantScripts[0])));
-        assert(Axle::SceneScriptBridge::GetFullSlotScanCount(scene) == scansAfterWarmup);
+        assert(Kite::SceneScriptBridge::GetFullSlotScanCount(scene) == scansAfterWarmup);
         assert(PhaseCountingScript::s_FixedUpdateCount - fixedBefore == 20 * 4 + 5);
 
         scene.OnRuntimeStop();
         std::cout << "[PASS] TestZeroSteadyStateScriptScanAndDormantWake" << std::endl;
     }
 
-    struct TeleportTestScript final : public Axle::ScriptableEntity {
+    struct TeleportTestScript final : public Kite::ScriptableEntity {
         void MoveSmooth(const glm::vec3& pos) {
             GetEntity().GetSceneData()->SetLocalTransform(GetEntity(), pos, glm::quat(1, 0, 0, 0), glm::vec3(1.0f));
         }
@@ -1367,22 +1367,22 @@ namespace {
     void TestCameraLightInterpolationAndScriptTeleport() {
         std::cout << "[RUN] TestCameraLightInterpolationAndScriptTeleport..." << std::endl;
 
-        Axle::Scene scene;
-        auto rig = scene.CreateEntityWithUUID(Axle::UUID(940001ull), "MovingRig");
+        Kite::Scene scene;
+        auto rig = scene.CreateEntityWithUUID(Kite::UUID(940001ull), "MovingRig");
         scene.SetLocalTransform(rig, {0.0f, 0.0f, 0.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1.0f));
-        auto& pol = rig.AddComponent<Axle::SimulationPolicyComponent>();
+        auto& pol = rig.AddComponent<Kite::SimulationPolicyComponent>();
         pol.OptIn = true;
-        rig.AddComponent<Axle::ScriptStackComponent>().AddScript<TeleportTestScript>("TeleportTestScript");
-        auto& ptLight = rig.AddComponent<Axle::PointLightComponent>();
+        rig.AddComponent<Kite::ScriptStackComponent>().AddScript<TeleportTestScript>("TeleportTestScript");
+        auto& ptLight = rig.AddComponent<Kite::PointLightComponent>();
         ptLight.Color = {1.0f, 1.0f, 1.0f};
-        auto& spotLight = rig.AddComponent<Axle::SpotLightComponent>();
+        auto& spotLight = rig.AddComponent<Kite::SpotLightComponent>();
         spotLight.Enabled = true;
-        auto& cam = rig.AddComponent<Axle::CameraComponent>();
+        auto& cam = rig.AddComponent<Kite::CameraComponent>();
         cam.Primary = true;
 
-        const Axle::Timestep dt(1.0f / 60.0f);
+        const Kite::Timestep dt(1.0f / 60.0f);
         scene.OnRuntimeStart();
-        auto* script = rig.GetComponent<Axle::ScriptStackComponent>().PrimarySlot()->GetInstance();
+        auto* script = rig.GetComponent<Kite::ScriptStackComponent>().PrimarySlot()->GetInstance();
         auto* tpScript = dynamic_cast<TeleportTestScript*>(script);
         assert(tpScript != nullptr);
 
@@ -1391,10 +1391,10 @@ namespace {
         tpScript->MoveSmooth({20.0f, 0.0f, 0.0f});
         scene.ExecuteFixedTick(dt);
 
-        Axle::SceneExtractionOptions opts;
+        Kite::SceneExtractionOptions opts;
         opts.UpdateTransforms = false;
         opts.PresentationAlphaOverride = 0.5f;
-        const auto rw = Axle::ExtractRenderWorld(scene, opts);
+        const auto rw = Kite::ExtractRenderWorld(scene, opts);
         assert(std::abs(rw.Camera.Position.x - 15.0f) < 1e-3f);
         assert(rw.PointLights.size() == 1 && std::abs(rw.PointLights[0].Position.x - 15.0f) < 1e-3f);
         assert(rw.SpotLights.size() == 1 && std::abs(rw.SpotLights[0].Position.x - 15.0f) < 1e-3f);
@@ -1402,7 +1402,7 @@ namespace {
         // Teleport via ScriptableEntity::TeleportLocal snaps immediately without blending across jump.
         tpScript->DoTeleport({100.0f, 0.0f, 0.0f});
         scene.ExecuteFixedTick(dt);
-        const auto rwSnap = Axle::ExtractRenderWorld(scene, opts);
+        const auto rwSnap = Kite::ExtractRenderWorld(scene, opts);
         assert(std::abs(rwSnap.Camera.Position.x - 100.0f) < 1e-3f);
         assert(std::abs(rwSnap.PointLights[0].Position.x - 100.0f) < 1e-3f);
         assert(std::abs(rwSnap.SpotLights[0].Position.x - 100.0f) < 1e-3f);
@@ -1417,23 +1417,23 @@ namespace {
         constexpr size_t scriptCount = 32;
         constexpr size_t entityCount = 512;
         constexpr size_t sampleCount = 120;
-        Axle::PhysicsScene physics;
-        Axle::Scene scene;
+        Kite::PhysicsScene physics;
+        Kite::Scene scene;
         for (size_t i = 0; i < entityCount; ++i) {
-            auto actor = scene.CreateEntityWithUUID(Axle::UUID(1000 + i));
-            actor.GetComponent<Axle::TransformComponent>().Translation =
+            auto actor = scene.CreateEntityWithUUID(Kite::UUID(1000 + i));
+            actor.GetComponent<Kite::TransformComponent>().Translation =
                 {4.0f * float(i % 32), 0.0f, 4.0f * float(i / 32)};
             if (i < bodyCount) {
-                actor.AddComponent<Axle::CollisionShape3D>();
-                actor.AddComponent<Axle::RigidBody3D>().GravityFactor = 0.0f;
+                actor.AddComponent<Kite::CollisionShape3D>();
+                actor.AddComponent<Kite::RigidBody3D>().GravityFactor = 0.0f;
             }
             if (i < scriptCount) {
-                actor.AddComponent<Axle::ScriptStackComponent>().AddScript<PhaseCountingScript>();
+                actor.AddComponent<Kite::ScriptStackComponent>().AddScript<PhaseCountingScript>();
             }
         }
         scene.OnRuntimeStart(&physics);
-        for (auto entity : scene.GetRegistry().view<Axle::RigidBody3D>()) {
-            physics.SetLinearVelocity(scene.GetRegistry().get<Axle::RigidBody3D>(entity).RuntimeBodyID,
+        for (auto entity : scene.GetRegistry().view<Kite::RigidBody3D>()) {
+            physics.SetLinearVelocity(scene.GetRegistry().get<Kite::RigidBody3D>(entity).RuntimeBodyID,
                 glm::vec3(0.1f, 0.0f, 0.0f));
         }
         for (size_t i = 0; i < 16; ++i) scene.StepSimulation(dt, &physics);
@@ -1455,7 +1455,7 @@ namespace {
         for (size_t i = 0; i < durations.size(); ++i) {
             auto& samples = durations[i];
             std::sort(samples.begin(), samples.end());
-            std::cout << Axle::SimulationPhaseToString(static_cast<Axle::SimulationPhase>(i + 1))
+            std::cout << Kite::SimulationPhaseToString(static_cast<Kite::SimulationPhase>(i + 1))
                 << " p50_ns=" << samples[sampleCount / 2 - 1]
                 << " p95_ns=" << samples[sampleCount * 95 / 100 - 1]
                 << " p99_ns=" << samples[(sampleCount * 99 + 99) / 100 - 1] << '\n';
@@ -1472,14 +1472,14 @@ int main(int argc, char** argv) {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
     std::cout << "=========================================" << std::endl;
-    std::cout << "  Axle Shared Runtime Phases Unit Tests  " << std::endl;
+    std::cout << "  Kite Shared Runtime Phases Unit Tests  " << std::endl;
     std::cout << "=========================================" << std::endl;
 
-    Axle::JobSystem::Init(2);
+    Kite::JobSystem::Init(2);
 
     if (argc == 2 && std::string_view(argv[1]) == "--m22-baseline") {
         CaptureSimulationPhaseBaseline();
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         return 0;
     }
 
@@ -1500,8 +1500,8 @@ int main(int argc, char** argv) {
     TestScriptABIVersionValidationAndRejection();
     TestCharacterBridgePhaseIsolation();
 
-    Axle::ScriptHotReloadManager::Get().Shutdown();
-    Axle::JobSystem::Shutdown();
+    Kite::ScriptHotReloadManager::Get().Shutdown();
+    Kite::JobSystem::Shutdown();
 
     std::cout << "=========================================" << std::endl;
     std::cout << "  ALL RUNTIME PHASE TESTS PASSED (100%)  " << std::endl;

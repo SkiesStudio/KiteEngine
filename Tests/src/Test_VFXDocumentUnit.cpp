@@ -8,13 +8,13 @@
 #include <windows.h>
 #endif
 #include "VFXTestHarness.hpp"
-#include <Axle/VFXEditorDocument.hpp>
+#include <Kite/VFXEditorDocument.hpp>
 #include <filesystem>
 #include <fstream>
 
 namespace {
     bool TestBaselineDocumentContract() {
-        Axle::VFXEditorDocument doc;
+        Kite::VFXEditorDocument doc;
         VFX_TEST_CHECK(!doc.GetDefinition().Name.empty(), "Document initialized with default effect name");
         VFX_TEST_CHECK(doc.GetDefinition().Emitters.empty() && doc.GetSelectedEmitter() == nullptr, "New document is empty without a hidden emitter");
         VFX_TEST_CHECK(!doc.IsDirty(), "New document is clean");
@@ -22,9 +22,9 @@ namespace {
     }
 
     bool TestDocumentAddDuplicateRemoveEmitter() {
-        Axle::VFXEditorDocument doc;
-        doc.LoadDefinition(Axle::CreateDefaultParticleEffect("Fixture"));
-        std::vector<Axle::VFXDiagnostic> diags;
+        Kite::VFXEditorDocument doc;
+        doc.LoadDefinition(Kite::CreateDefaultParticleEffect("Fixture"));
+        std::vector<Kite::VFXDiagnostic> diags;
 
         std::string e2Id = doc.AddEmitter("Sparks");
         VFX_TEST_CHECK(!e2Id.empty(), "Added emitter has valid ID");
@@ -52,11 +52,11 @@ namespace {
     }
 
     bool TestDocumentDirtyAndSaveState() {
-        Axle::VFXEditorDocument doc;
-        std::vector<Axle::VFXDiagnostic> diags;
+        Kite::VFXEditorDocument doc;
+        std::vector<Kite::VFXDiagnostic> diags;
 
-        Axle::VFXTests::ScopedTempDir tempDir;
-        std::string tempPath = (tempDir.Path / "test_vfx_doc_dirty.axleasset").string();
+        Kite::VFXTests::ScopedTempDir tempDir;
+        std::string tempPath = (tempDir.Path / "test_vfx_doc_dirty.kiteasset").string();
 
         // 1. Initial state is clean
         VFX_TEST_CHECK(!doc.IsDirty(), "Initial document is clean");
@@ -89,9 +89,9 @@ namespace {
     }
 
     bool TestDocumentFailedSavePreservesState() {
-        Axle::VFXEditorDocument doc;
-        doc.LoadDefinition(Axle::CreateDefaultParticleEffect("Fixture"));
-        std::vector<Axle::VFXDiagnostic> diags;
+        Kite::VFXEditorDocument doc;
+        doc.LoadDefinition(Kite::CreateDefaultParticleEffect("Fixture"));
+        std::vector<Kite::VFXDiagnostic> diags;
 
         doc.AddEmitter("Debris");
         VFX_TEST_CHECK(doc.IsDirty(), "Document is dirty");
@@ -106,8 +106,8 @@ namespace {
     }
 
     bool TestDocumentReorderAndRename() {
-        Axle::VFXEditorDocument doc;
-        doc.LoadDefinition(Axle::CreateDefaultParticleEffect("Fixture"));
+        Kite::VFXEditorDocument doc;
+        doc.LoadDefinition(Kite::CreateDefaultParticleEffect("Fixture"));
         std::string e1 = doc.GetDefinition().Emitters[0].Id;
         std::string e2 = doc.AddEmitter("Second");
         std::string e3 = doc.AddEmitter("Third");
@@ -135,7 +135,7 @@ namespace {
 }
 
 static bool TestHistoryRestoresValuesAndBranchIdentity() {
-    Axle::VFXEditorDocument doc;
+    Kite::VFXEditorDocument doc;
     auto original = doc.GetDefinition();
     auto originalSelection = doc.GetSelectedEmitterId();
     auto added = doc.AddEmitter("Second");
@@ -144,9 +144,9 @@ static bool TestHistoryRestoresValuesAndBranchIdentity() {
     VFX_TEST_CHECK(doc.GetSelectedEmitterId() == originalSelection, "Undo restores previous selection");
     VFX_TEST_CHECK(doc.Redo() && doc.GetDefinition() == edited, "Redo restores added emitter, not the undo snapshot");
     VFX_TEST_CHECK(doc.GetSelectedEmitterId() == added, "Redo restores edited selection");
-    Axle::VFXTests::ScopedTempDir temp;
-    std::vector<Axle::VFXDiagnostic> diagnostics;
-    VFX_TEST_CHECK(doc.SaveAs((temp.Path / "saved.axleasset").string(), diagnostics), "Save history state");
+    Kite::VFXTests::ScopedTempDir temp;
+    std::vector<Kite::VFXDiagnostic> diagnostics;
+    VFX_TEST_CHECK(doc.SaveAs((temp.Path / "saved.kiteasset").string(), diagnostics), "Save history state");
     VFX_TEST_CHECK(doc.Undo(), "Undo saved edit");
     doc.AddEmitter("Different branch");
     VFX_TEST_CHECK(doc.IsDirty(), "New branch at same history depth is dirty");
@@ -169,10 +169,10 @@ static bool TestHistoryRestoresValuesAndBranchIdentity() {
 
 static bool TestFailedReplacementPreservesSavedAsset() {
 #ifdef _WIN32
-    Axle::VFXTests::ScopedTempDir temporary;
-    const auto path = temporary.Path / "locked.axleasset";
-    Axle::VFXEditorDocument document;
-    std::vector<Axle::VFXDiagnostic> diagnostics;
+    Kite::VFXTests::ScopedTempDir temporary;
+    const auto path = temporary.Path / "locked.kiteasset";
+    Kite::VFXEditorDocument document;
+    std::vector<Kite::VFXDiagnostic> diagnostics;
     VFX_TEST_CHECK(document.SaveAs(path.string(), diagnostics), "Initial atomic save");
     auto read = [&]() {
         std::ifstream file(path, std::ios::binary);

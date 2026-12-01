@@ -1,7 +1,7 @@
 # ==============================================================================
-# AxleUI2D Static Library (Decoupled In-Game UI Subsystem)
+# KiteUI2D Static Library (Decoupled In-Game UI Subsystem)
 # ==============================================================================
-add_library(AxleUI2D STATIC
+add_library(KiteUI2D STATIC
     src/UI2D/UITypes.cpp
     src/UI2D/UICanvasMapping.cpp
     src/UI2D/RectTransform.cpp
@@ -15,28 +15,28 @@ add_library(AxleUI2D STATIC
     src/UI2D/UIDocument.cpp
     src/UI2D/UIParser.cpp
 )
-add_library(Axle::UI2D ALIAS AxleUI2D)
-target_include_directories(AxleUI2D PUBLIC
+add_library(Kite::UI2D ALIAS KiteUI2D)
+target_include_directories(KiteUI2D PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/ThirdParty/glm>
 )
 
-target_link_libraries(AxleUI2D
+target_link_libraries(KiteUI2D
     PUBLIC
-        Axle::Core
-        Axle::Platform
-        Axle::Renderer
-        Axle::RHI
+        Kite::Core
+        Kite::Platform
+        Kite::Renderer
+        Kite::RHI
 )
-axle_target_pch(AxleUI2D CORE)
+kite_target_pch(KiteUI2D CORE)
 
 # ==============================================================================
-# AxleUI Static Library (Editor Tooling UI via Dear ImGui)
+# KiteUI Static Library (Editor Tooling UI via Dear ImGui)
 # ==============================================================================
-if(NOT AXLE_BUILD_EDITOR)
+if(NOT KITE_BUILD_EDITOR)
     return()
 endif()
-add_library(AxleUI STATIC
+add_library(KiteUI STATIC
     src/ImGuiLayer.cpp
     src/EditorTheme.cpp
     src/EditorWidgets.cpp
@@ -70,9 +70,9 @@ add_library(AxleUI STATIC
     ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/backends/imgui_impl_opengl3.cpp
     ${CMAKE_SOURCE_DIR}/ThirdParty/ImGuizmo/src/ImGuizmo.cpp
 )
-add_library(Axle::UI ALIAS AxleUI)
+add_library(Kite::UI ALIAS KiteUI)
 
-target_include_directories(AxleUI PUBLIC
+target_include_directories(KiteUI PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/ThirdParty/imgui>
     $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/ThirdParty/imgui/backends>
@@ -80,49 +80,49 @@ target_include_directories(AxleUI PUBLIC
     $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/ThirdParty/glm>
 )
 
-target_link_libraries(AxleUI
+target_link_libraries(KiteUI
     PUBLIC
-        Axle::UI2D
-        Axle::Core
-        Axle::Platform
-        Axle::Renderer
-        Axle::Asset
-        Axle::Animation
-        Axle::Physics
-        Axle::Scene
-        Axle::SceneRendering
-        Axle::Audio
-        Axle::VFX
-        Axle::RHI
+        Kite::UI2D
+        Kite::Core
+        Kite::Platform
+        Kite::Renderer
+        Kite::Asset
+        Kite::Animation
+        Kite::Physics
+        Kite::Scene
+        Kite::SceneRendering
+        Kite::Audio
+        Kite::VFX
+        Kite::RHI
     PRIVATE
         glfw
         glad
 )
 
 if (MSVC)
-    target_compile_options(AxleUI PRIVATE /bigobj /FS)
+    target_compile_options(KiteUI PRIVATE /bigobj /FS)
 endif()
 
 if (WIN32)
-    target_sources(AxleUI PRIVATE
+    target_sources(KiteUI PRIVATE
         ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/backends/imgui_impl_dx12.cpp
     )
-    target_link_libraries(AxleUI PRIVATE
+    target_link_libraries(KiteUI PRIVATE
         d3d12
         dxgi
         d3dcompiler
     )
-    target_compile_definitions(AxleUI PUBLIC AXLE_HAS_D3D12=1)
+    target_compile_definitions(KiteUI PUBLIC KITE_HAS_D3D12=1)
 endif()
 
 find_package(Vulkan QUIET)
 if (Vulkan_FOUND)
-    target_sources(AxleUI PRIVATE
+    target_sources(KiteUI PRIVATE
         ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/backends/imgui_impl_vulkan.cpp
     )
-    target_link_libraries(AxleUI PRIVATE Vulkan::Vulkan)
-    target_include_directories(AxleUI PUBLIC ${Vulkan_INCLUDE_DIRS})
-    target_compile_definitions(AxleUI PUBLIC AXLE_HAS_VULKAN=1)
+    target_link_libraries(KiteUI PRIVATE Vulkan::Vulkan)
+    target_include_directories(KiteUI PUBLIC ${Vulkan_INCLUDE_DIRS})
+    target_compile_definitions(KiteUI PUBLIC KITE_HAS_VULKAN=1)
 elseif (FETCHCONTENT_SOURCE_DIR_VULKAN_HEADERS OR vulkan_headers_SOURCE_DIR OR EXISTS "${CMAKE_BINARY_DIR}/_deps/vulkan_headers-src/include")
     if (FETCHCONTENT_SOURCE_DIR_VULKAN_HEADERS)
         set(VK_HEADERS_DIR "${FETCHCONTENT_SOURCE_DIR_VULKAN_HEADERS}/include")
@@ -131,17 +131,17 @@ elseif (FETCHCONTENT_SOURCE_DIR_VULKAN_HEADERS OR vulkan_headers_SOURCE_DIR OR E
     else()
         set(VK_HEADERS_DIR "${CMAKE_BINARY_DIR}/_deps/vulkan_headers-src/include")
     endif()
-    target_include_directories(AxleUI PUBLIC ${VK_HEADERS_DIR})
-    target_sources(AxleUI PRIVATE
+    target_include_directories(KiteUI PUBLIC ${VK_HEADERS_DIR})
+    target_sources(KiteUI PRIVATE
         ${CMAKE_SOURCE_DIR}/ThirdParty/imgui/backends/imgui_impl_vulkan.cpp
     )
-    target_compile_definitions(AxleUI PUBLIC 
-        AXLE_HAS_VULKAN=1 
+    target_compile_definitions(KiteUI PUBLIC 
+        KITE_HAS_VULKAN=1 
         IMGUI_IMPL_VULKAN_NO_PROTOTYPES=1
         VK_NO_PROTOTYPES=1
     )
     if (WIN32)
-        target_compile_definitions(AxleUI PUBLIC VK_USE_PLATFORM_WIN32_KHR=1)
+        target_compile_definitions(KiteUI PUBLIC VK_USE_PLATFORM_WIN32_KHR=1)
     endif()
 endif()
 
@@ -158,4 +158,4 @@ set_source_files_properties(
     ${CMAKE_SOURCE_DIR}/ThirdParty/ImGuizmo/src/ImGuizmo.cpp
     PROPERTIES SKIP_PRECOMPILE_HEADERS ON
 )
-axle_target_pch(AxleUI SCENE)
+kite_target_pch(KiteUI SCENE)

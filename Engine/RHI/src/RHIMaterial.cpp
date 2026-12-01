@@ -1,14 +1,14 @@
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/BlockText.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/BlockText.hpp>
 #include <fstream>
 #include <sstream>
 #include <cstdio>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
 
     static std::shared_ptr<RHITexture> s_DefaultWhite;
     static std::shared_ptr<RHITexture> s_DefaultFlatNormal;
@@ -55,7 +55,7 @@ namespace Axle::RHI {
         const auto& helper = device.GetNRIHelper();
         if (!device.GetGraphicsQueue() || !helper.UploadData || device.UploadData(&upload, 1, nullptr, 0) != nri::Result::SUCCESS)
         {
-            AXLE_CORE_ERROR("Could not initialize material fallback texture {0}", desc.DebugName);
+            KITE_CORE_ERROR("Could not initialize material fallback texture {0}", desc.DebugName);
             return false;
         }
         return true;
@@ -152,7 +152,7 @@ namespace Axle::RHI {
         pushConsts.ColorSecondary = glm::vec4(m_Desc.EmissiveColor, m_Desc.EmissiveIntensity);
         float shadingModelVal = static_cast<float>(m_Desc.ShadingModel);
         float surfaceTypeVal = static_cast<float>(m_Desc.SurfaceType);
-        if (m_Desc.TextureMode == Axle::TextureMode::PackedORM) {
+        if (m_Desc.TextureMode == Kite::TextureMode::PackedORM) {
             shadingModelVal = static_cast<float>(RHIShadingModel::PackedORMTexturedPBR);
         }
         pushConsts.Params = glm::vec4(m_Desc.UVScale.x,
@@ -191,7 +191,7 @@ namespace Axle::RHI {
             if ((m_Desc.TextureEnableMask & (1u << i)) && (!GetTexturePath(static_cast<RHITextureSlot>(i)).empty() || HasTexture(static_cast<RHITextureSlot>(i))))
                 data.Flags.x |= 1u << i;
         }
-        if (m_Desc.TextureMode == Axle::TextureMode::PackedORM) {
+        if (m_Desc.TextureMode == Kite::TextureMode::PackedORM) {
             data.Flags.x &= ~(1u << 2);
             if (m_Desc.UseORMMap && !m_Desc.ORMPath.empty()) data.Flags.x |= 1u << 2;
         }
@@ -283,7 +283,7 @@ namespace Axle::RHI {
         auto& device = RHIDevice::Get();
         const auto& helper = device.GetNRIHelper();
         if (!device.GetGraphicsQueue() || !helper.UploadData || device.UploadData(&upload, 1, nullptr, 0) != nri::Result::SUCCESS) {
-            AXLE_CORE_ERROR("Could not initialize default empty 3D froxel volume texture");
+            KITE_CORE_ERROR("Could not initialize default empty 3D froxel volume texture");
             return {};
         }
         s_DefaultEmptyFroxelVolume = std::move(candidate);
@@ -428,7 +428,7 @@ namespace Axle::RHI {
         std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c){return std::tolower(c);});
         if (FileSystem::Exists(filepath)) {
             const auto previous = FileSystem::ReadTextFile(filepath);
-            if ((extension == ".axleasset" || extension.empty() || previous.find("Material {") != std::string::npos || previous.find("Material{") != std::string::npos) &&
+            if ((extension == ".kiteasset" || extension.empty() || previous.find("Material {") != std::string::npos || previous.find("Material{") != std::string::npos) &&
                 !BlockText::IsUnversionedFlatDocument(previous, "Material")) return false;
         }
         std::ostringstream fout;
@@ -440,7 +440,7 @@ namespace Axle::RHI {
         };
         std::string ext = filepath.extension().string();
         std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
-        if (ext == ".axleasset" || ext.empty()) {
+        if (ext == ".kiteasset" || ext.empty()) {
             fout << "Material {\n";
             fout << "    name: \"" << m_Desc.Name << "\"\n";
             fout << "    shader: \"ForwardPBR\"\n\n";
@@ -553,16 +553,16 @@ namespace Axle::RHI {
     }
 
     bool RHIMaterial::Load(const std::filesystem::path& filepath) {
-        std::string content = Axle::FileSystem::ReadTextFile(filepath);
+        std::string content = Kite::FileSystem::ReadTextFile(filepath);
         if (content.empty()) {
-            AXLE_CORE_ERROR("RHIMaterial::Load: Could not read material '{0}'", filepath.string());
+            KITE_CORE_ERROR("RHIMaterial::Load: Could not read material '{0}'", filepath.string());
             return false;
         }
         std::string extension = filepath.extension().string();
         std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c){return std::tolower(c);});
-        if ((extension == ".axleasset" || extension.empty() || content.find("Material {") != std::string::npos || content.find("Material{") != std::string::npos) &&
+        if ((extension == ".kiteasset" || extension.empty() || content.find("Material {") != std::string::npos || content.find("Material{") != std::string::npos) &&
             !BlockText::IsUnversionedFlatDocument(content, "Material")) {
-            AXLE_CORE_ERROR("RHIMaterial::Load: Unsupported structured, versioned or malformed material '{0}'", filepath.string());
+            KITE_CORE_ERROR("RHIMaterial::Load: Unsupported structured, versioned or malformed material '{0}'", filepath.string());
             return false;
         }
         // A reload replaces the asset, including omitted properties from older files.
@@ -800,7 +800,7 @@ namespace Axle::RHI {
                     try { m_Desc.EmissiveIntensity = std::stof(Trim(trimmed.substr(18))); } catch (...) {}
                 }
             }
-            if (m_Desc.TextureMode == Axle::TextureMode::PackedORM) m_Desc.ShadingModel = RHIShadingModel::PackedORMTexturedPBR;
+            if (m_Desc.TextureMode == Kite::TextureMode::PackedORM) m_Desc.ShadingModel = RHIShadingModel::PackedORMTexturedPBR;
             else {
                 for (uint32_t i=0;i<static_cast<uint32_t>(RHITextureSlot::Count);++i)
                     if ((m_Desc.TextureEnableMask & (1u<<i)) && !GetTexturePath(static_cast<RHITextureSlot>(i)).empty()) m_Desc.ShadingModel = RHIShadingModel::TexturedPBR;

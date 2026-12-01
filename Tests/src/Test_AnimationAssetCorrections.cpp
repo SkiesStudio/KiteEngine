@@ -1,11 +1,11 @@
 #include "AnimationTestHarness.hpp"
-#include <Axle/AnimationAssetCodec.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <limits>
-#include <Axle/AnimationComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
 
 static bool TestLosslessBindAndInvalidOutputs() {
-    using namespace Axle;
+    using namespace Kite;
     SkeletonDefinition definition; definition.Id = "rig"; definition.Name = "Rig";
     Bone bone; bone.Name = "Root";
     bone.LocalTransform = glm::translate(glm::mat4(1), {0, 2, 0});
@@ -54,7 +54,7 @@ static bool TestLosslessBindAndInvalidOutputs() {
 }
 
 static bool TestGeometryValidation() {
-    using namespace Axle;
+    using namespace Kite;
     SkeletalMeshData data; data.Name = "Triangle";
     data.Vertices.resize(3); data.Vertices[1].Position.x = 1; data.Vertices[2].Position.y = 1;
     for (auto& vertex : data.Vertices) { vertex.JointIndices[0] = 0u; vertex.JointWeights[0] = 1.0f; }
@@ -80,7 +80,7 @@ static bool TestGeometryValidation() {
 }
 
 static bool TestExactFloatAssetRoundTrip() {
-    using namespace Axle;
+    using namespace Kite;
     const float adjacent = std::nextafter(0.5f,1.0f);
     AnimationClipDefinition definition; definition.Id="precise-clip"; definition.Name="Precise"; definition.Duration=1;
     AnimationChannel channel; channel.BoneName="Root"; channel.PositionsInterpolation=AnimationInterpolation::StepNext;

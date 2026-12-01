@@ -1,8 +1,8 @@
 #include "TestCommon.hpp"
-#include <Axle/BuildEnvironment.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/LightingComponents.hpp>
+#include <Kite/BuildEnvironment.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/LightingComponents.hpp>
 
 // =============================================================================
 // TEST STEP 14: Phase 17.1 Asset UUID & .meta Companion File Pipeline
@@ -10,20 +10,20 @@
 bool RunTest_Step14_Phase17_AssetUUIDAndMetaPipeline() {
     const auto root=std::filesystem::absolute("sandbox_embedded_asset_identity");
     std::filesystem::create_directories(root);
-    Axle::AssetManager::Init(root);
-    auto native=root/"material.axleasset";
-    Axle::Material material("Authored");
+    Kite::AssetManager::Init(root);
+    auto native=root/"material.kiteasset";
+    Kite::Material material("Authored");
     if(!material.Save(native)) return false;
-    auto identity=Axle::AssetManager::GetOrCreateMetadata(native);
-    if(identity.Handle==0 || identity.Type!=Axle::AssetType::Material) return false;
+    auto identity=Kite::AssetManager::GetOrCreateMetadata(native);
+    if(identity.Handle==0 || identity.Type!=Kite::AssetType::Material) return false;
     auto raw=root/"raw.png";
-    if(!Axle::FileSystem::WriteBinaryFileAtomically(raw,"raw test bytes",14)) return false;
-    auto pathMetadata=Axle::AssetManager::GetOrCreateMetadata(raw);
-    if(pathMetadata.Handle!=0 || pathMetadata.Type!=Axle::AssetType::Texture) return false;
-    Axle::AssetManager::Shutdown(); Axle::AssetManager::Init(root);
-    if(Axle::AssetManager::GetAssetUUID(native)!=identity.Handle || Axle::AssetManager::GetAssetUUID(raw)!=0) return false;
-    if(std::filesystem::exists(native.string()+".meta") || std::filesystem::exists(root/"AssetRegistry.axleregistry")) return false;
-    Axle::AssetManager::Shutdown();
+    if(!Kite::FileSystem::WriteBinaryFileAtomically(raw,"raw test bytes",14)) return false;
+    auto pathMetadata=Kite::AssetManager::GetOrCreateMetadata(raw);
+    if(pathMetadata.Handle!=0 || pathMetadata.Type!=Kite::AssetType::Texture) return false;
+    Kite::AssetManager::Shutdown(); Kite::AssetManager::Init(root);
+    if(Kite::AssetManager::GetAssetUUID(native)!=identity.Handle || Kite::AssetManager::GetAssetUUID(raw)!=0) return false;
+    if(std::filesystem::exists(native.string()+".meta") || std::filesystem::exists(root/"AssetRegistry.kiteregistry")) return false;
+    Kite::AssetManager::Shutdown();
     std::cout<<"PASS: native embedded UUID and raw path identities survive reopen without sidecars.\n";
     return true;
 }
@@ -31,26 +31,26 @@ bool RunTest_Step14_Phase17_AssetUUIDAndMetaPipeline() {
 bool RunTest_Step15_Phase17_RightClickAssetCreation() {
     auto root=std::filesystem::absolute("sandbox_native_creation");
     std::filesystem::create_directories(root);
-    Axle::AssetManager::Init(root);
-    auto firstFolder=Axle::ContentBrowserPanel::CreateNewFolder(root);
-    auto secondFolder=Axle::ContentBrowserPanel::CreateNewFolder(root);
+    Kite::AssetManager::Init(root);
+    auto firstFolder=Kite::ContentBrowserPanel::CreateNewFolder(root);
+    auto secondFolder=Kite::ContentBrowserPanel::CreateNewFolder(root);
     if(firstFolder==secondFolder || !std::filesystem::is_directory(secondFolder)) return false;
-    auto scene=Axle::ContentBrowserPanel::CreateNewScene(root);
-    auto scene2=Axle::ContentBrowserPanel::CreateNewScene(root);
-    auto material=Axle::ContentBrowserPanel::CreateNewMaterial(root);
-    auto physics=Axle::ContentBrowserPanel::CreateNewPhysicsMaterial(root);
+    auto scene=Kite::ContentBrowserPanel::CreateNewScene(root);
+    auto scene2=Kite::ContentBrowserPanel::CreateNewScene(root);
+    auto material=Kite::ContentBrowserPanel::CreateNewMaterial(root);
+    auto physics=Kite::ContentBrowserPanel::CreateNewPhysicsMaterial(root);
     for(const auto& path:{scene,scene2,material,physics}) {
         uint64_t id=0;
-        if(!std::filesystem::is_regular_file(path) || !Axle::FileSystem::ReadFileIdentity(path,id) || id==0) return false;
+        if(!std::filesystem::is_regular_file(path) || !Kite::FileSystem::ReadFileIdentity(path,id) || id==0) return false;
     }
-    if(Axle::AssetManager::GetAssetUUID(scene)==Axle::AssetManager::GetAssetUUID(scene2)) return false;
-    auto script=Axle::ContentBrowserPanel::CreateNewScript(root);
-    const auto text=Axle::FileSystem::ReadTextFile(script);
-    if(text.find("AXLE_SCRIPT_FIELDS")==std::string::npos || text.find("AXLE_REGISTER_SCRIPT")==std::string::npos) return false;
-    if(Axle::AssetManager::GetAssetUUID(script)!=0) return false;
+    if(Kite::AssetManager::GetAssetUUID(scene)==Kite::AssetManager::GetAssetUUID(scene2)) return false;
+    auto script=Kite::ContentBrowserPanel::CreateNewScript(root);
+    const auto text=Kite::FileSystem::ReadTextFile(script);
+    if(text.find("KITE_SCRIPT_FIELDS")==std::string::npos || text.find("KITE_REGISTER_SCRIPT")==std::string::npos) return false;
+    if(Kite::AssetManager::GetAssetUUID(script)!=0) return false;
     for(const auto& entry:std::filesystem::recursive_directory_iterator(root))
-        if(entry.path().extension()==".meta" || entry.path().extension()==".axleregistry") return false;
-    Axle::AssetManager::Shutdown();
+        if(entry.path().extension()==".meta" || entry.path().extension()==".kiteregistry") return false;
+    Kite::AssetManager::Shutdown();
     std::cout<<"PASS: content creation/deduplication uses embedded native IDs and raw script paths.\n";
     return true;
 }
@@ -65,14 +65,14 @@ bool RunTest_Step16_Phase17_DedicatedMaterialInspector() {
     std::filesystem::remove_all(testDir, ec);
     std::filesystem::create_directories(testDir, ec);
 
-    Axle::AssetManager::Init(testDir);
+    Kite::AssetManager::Init(testDir);
 
-    // 1. Dual Format (.amat & .axlemat) Persistence & Serialization Roundtrip
-    std::cout << "\n[16.1] Testing Dual-Format (.amat & .axlemat) Persistence..." << std::endl;
+    // 1. Dual Format (.amat & .kitemat) Persistence & Serialization Roundtrip
+    std::cout << "\n[16.1] Testing Dual-Format (.amat & .kitemat) Persistence..." << std::endl;
     std::filesystem::path amatPath = testDir / "RacingPaint.amat";
-    std::filesystem::path axlematPath = testDir / "GoldMetal.axlemat";
+    std::filesystem::path kitematPath = testDir / "GoldMetal.kitemat";
 
-    Axle::MaterialComponent mat1;
+    Kite::MaterialComponent mat1;
     mat1.AlbedoColor = glm::vec4(0.88f, 0.12f, 0.15f, 0.95f);
     mat1.AlbedoPath = "textures/paint_base.png";
     mat1.UseAlbedoMap = true;
@@ -89,13 +89,13 @@ bool RunTest_Step16_Phase17_DedicatedMaterialInspector() {
     mat1.EmissionIntensity = 3.5f;
     mat1.UVScale = glm::vec2(2.5f, 2.5f);
 
-    if (!Axle::SceneHierarchyPanel::SaveMaterialAsset(amatPath, mat1)) {
+    if (!Kite::SceneHierarchyPanel::SaveMaterialAsset(amatPath, mat1)) {
         std::cerr << "FAIL: Failed to save .amat material file!" << std::endl;
         return false;
     }
 
-    Axle::MaterialComponent loadedAmat;
-    if (!Axle::SceneHierarchyPanel::LoadMaterialAsset(amatPath, loadedAmat)) {
+    Kite::MaterialComponent loadedAmat;
+    if (!Kite::SceneHierarchyPanel::LoadMaterialAsset(amatPath, loadedAmat)) {
         std::cerr << "FAIL: Failed to load .amat material file!" << std::endl;
         return false;
     }
@@ -115,30 +115,30 @@ bool RunTest_Step16_Phase17_DedicatedMaterialInspector() {
     }
     std::cout << "  -> PASS: .amat file format saved and loaded with 100% parameter fidelity." << std::endl;
 
-    // Save and load .axlemat
-    Axle::MaterialComponent mat2;
+    // Save and load .kitemat
+    Kite::MaterialComponent mat2;
     mat2.SetPresetGold();
     mat2.UVScale = glm::vec2(4.0f, 4.0f);
-    if (!Axle::SceneHierarchyPanel::SaveMaterialAsset(axlematPath, mat2)) {
-        std::cerr << "FAIL: Failed to save .axlemat material file!" << std::endl;
+    if (!Kite::SceneHierarchyPanel::SaveMaterialAsset(kitematPath, mat2)) {
+        std::cerr << "FAIL: Failed to save .kitemat material file!" << std::endl;
         return false;
     }
-    Axle::MaterialComponent loadedAxlemat;
-    if (!Axle::SceneHierarchyPanel::LoadMaterialAsset(axlematPath, loadedAxlemat)) {
-        std::cerr << "FAIL: Failed to load .axlemat material file!" << std::endl;
+    Kite::MaterialComponent loadedKitemat;
+    if (!Kite::SceneHierarchyPanel::LoadMaterialAsset(kitematPath, loadedKitemat)) {
+        std::cerr << "FAIL: Failed to load .kitemat material file!" << std::endl;
         return false;
     }
-    if (std::abs(loadedAxlemat.Metallic - 1.0f) > 1e-3f ||
-        std::abs(loadedAxlemat.Roughness - 0.18f) > 1e-3f ||
-        std::abs(loadedAxlemat.UVScale.x - 4.0f) > 1e-3f) {
-        std::cerr << "FAIL: Loaded .axlemat Gold preset parameter mismatch!" << std::endl;
+    if (std::abs(loadedKitemat.Metallic - 1.0f) > 1e-3f ||
+        std::abs(loadedKitemat.Roughness - 0.18f) > 1e-3f ||
+        std::abs(loadedKitemat.UVScale.x - 4.0f) > 1e-3f) {
+        std::cerr << "FAIL: Loaded .kitemat Gold preset parameter mismatch!" << std::endl;
         return false;
     }
-    std::cout << "  -> PASS: .axlemat file format verified with Gold preset." << std::endl;
+    std::cout << "  -> PASS: .kitemat file format verified with Gold preset." << std::endl;
 
     // 2. Testing Material Presets
     std::cout << "\n[16.2] Testing Material Presets Library..." << std::endl;
-    Axle::MaterialComponent presetMat;
+    Kite::MaterialComponent presetMat;
     presetMat.SetPresetChrome();
     if (presetMat.Metallic != 1.0f || presetMat.Roughness != 0.04f) {
         std::cerr << "FAIL: Chrome preset properties incorrect!" << std::endl;
@@ -163,12 +163,12 @@ bool RunTest_Step16_Phase17_DedicatedMaterialInspector() {
 
     // 3. Testing Applying Material to Entity
     std::cout << "\n[16.3] Testing Application to Scene Entity..." << std::endl;
-    auto testScene = std::make_shared<Axle::Scene>();
+    auto testScene = std::make_shared<Kite::Scene>();
     auto ent = testScene->CreateEntity("CyberCar");
-    ent.AddComponent<Axle::TransformComponent>();
+    ent.AddComponent<Kite::TransformComponent>();
     
     // Apply material asset to entity
-    auto& comp = ent.AddComponent<Axle::MaterialComponent>(loadedAmat);
+    auto& comp = ent.AddComponent<Kite::MaterialComponent>(loadedAmat);
     if (comp.AlbedoPath != "textures/paint_base.png" ||
         std::abs(comp.Roughness - 0.18f) > 1e-3f ||
         std::abs(comp.Metallic - 0.90f) > 1e-3f) {
@@ -177,23 +177,23 @@ bool RunTest_Step16_Phase17_DedicatedMaterialInspector() {
     }
     std::cout << "  -> PASS: Applied material asset directly to Entity 'CyberCar'." << std::endl;
 
-    // 4. Testing .meta file Companion Generation for .amat and .axlemat
-    std::cout << "\n[16.4] Testing .meta file companion for .amat and .axlemat..." << std::endl;
-    auto metaAmat = Axle::AssetManager::GetOrCreateMetadata(amatPath);
-    auto metaAxlemat = Axle::AssetManager::GetOrCreateMetadata(axlematPath);
+    // 4. Testing .meta file Companion Generation for .amat and .kitemat
+    std::cout << "\n[16.4] Testing .meta file companion for .amat and .kitemat..." << std::endl;
+    auto metaAmat = Kite::AssetManager::GetOrCreateMetadata(amatPath);
+    auto metaKitemat = Kite::AssetManager::GetOrCreateMetadata(kitematPath);
 
-    if (metaAmat.Type != Axle::AssetType::Material || metaAxlemat.Type != Axle::AssetType::Material) {
+    if (metaAmat.Type != Kite::AssetType::Material || metaKitemat.Type != Kite::AssetType::Material) {
         std::cerr << "FAIL: Material asset files not categorized as AssetType::Material!" << std::endl;
         return false;
     }
-    if (metaAmat.Handle == 0 || metaAxlemat.Handle == 0) {
+    if (metaAmat.Handle == 0 || metaKitemat.Handle == 0) {
         std::cerr << "FAIL: Material asset files received invalid UUID!" << std::endl;
         return false;
     }
-    std::cout << "  -> PASS: Both .amat and .axlemat recognized as AssetType::Material with valid UUIDs." << std::endl;
+    std::cout << "  -> PASS: Both .amat and .kitemat recognized as AssetType::Material with valid UUIDs." << std::endl;
 
     // Cleanup
-    Axle::AssetManager::Shutdown();
+    Kite::AssetManager::Shutdown();
     std::filesystem::remove_all(testDir, ec);
 
     std::cout << ">>> STEP 16 PASSED: Phase 17.3 Dedicated Material Inspector verified! <<<\n" << std::endl;
@@ -213,11 +213,11 @@ bool RunTest_Step17_Phase18_DragDropPipelinesAndClassCreation() {
     std::filesystem::remove_all(testDir, ec);
     std::filesystem::create_directories(testDir, ec);
 
-    Axle::AssetManager::Init(testDir);
+    Kite::AssetManager::Init(testDir);
 
     // 1. C++ Class Generation (.hpp + .cpp)
     std::cout << "\n[17.1] Testing C++ Class (.hpp + .cpp) Generation..." << std::endl;
-    auto [hppPath, cppPath] = Axle::ContentBrowserPanel::CreateNewClass(testDir, "VehicleController");
+    auto [hppPath, cppPath] = Kite::ContentBrowserPanel::CreateNewClass(testDir, "VehicleController");
 
     if (!std::filesystem::exists(hppPath) || !std::filesystem::exists(cppPath)) {
         std::cerr << "FAIL: CreateNewClass did not generate both .hpp and .cpp files!" << std::endl;
@@ -227,10 +227,10 @@ bool RunTest_Step17_Phase18_DragDropPipelinesAndClassCreation() {
     // Verify .hpp contents
     std::ifstream hppFile(hppPath);
     std::string hppContent((std::istreambuf_iterator<char>(hppFile)), std::istreambuf_iterator<char>());
-    if (hppContent.find("class VehicleController : public Axle::ScriptableEntity") == std::string::npos ||
-        hppContent.find("AXLE_SCRIPT_FIELDS(VehicleController") == std::string::npos ||
+    if (hppContent.find("class VehicleController : public Kite::ScriptableEntity") == std::string::npos ||
+        hppContent.find("KITE_SCRIPT_FIELDS(VehicleController") == std::string::npos ||
         hppContent.find("void OnCreate() override;") == std::string::npos ||
-        hppContent.find("void OnUpdate(Axle::Timestep ts) override;") == std::string::npos) {
+        hppContent.find("void OnUpdate(Kite::Timestep ts) override;") == std::string::npos) {
         std::cerr << "FAIL: Generated VehicleController.hpp missing critical class declarations or macros!" << std::endl;
         return false;
     }
@@ -240,7 +240,7 @@ bool RunTest_Step17_Phase18_DragDropPipelinesAndClassCreation() {
     std::ifstream cppFile(cppPath);
     std::string cppContent((std::istreambuf_iterator<char>(cppFile)), std::istreambuf_iterator<char>());
     if (cppContent.find("#include \"VehicleController.hpp\"") == std::string::npos ||
-        cppContent.find("AXLE_REGISTER_SCRIPT(VehicleController);") == std::string::npos ||
+        cppContent.find("KITE_REGISTER_SCRIPT(VehicleController);") == std::string::npos ||
         cppContent.find("void VehicleController::OnCreate()") == std::string::npos ||
         cppContent.find("void VehicleController::OnUpdate(") == std::string::npos) {
         std::cerr << "FAIL: Generated VehicleController.cpp missing includes, registration, or implementations!" << std::endl;
@@ -249,16 +249,16 @@ bool RunTest_Step17_Phase18_DragDropPipelinesAndClassCreation() {
     std::cout << "  -> PASS: VehicleController.cpp generated with includes, script registration & function bodies." << std::endl;
 
     // Verify companion .meta generation
-    auto hppMeta = Axle::AssetManager::GetOrCreateMetadata(hppPath);
-    auto cppMeta = Axle::AssetManager::GetOrCreateMetadata(cppPath);
-    if (hppMeta.Type != Axle::AssetType::Script || cppMeta.Type != Axle::AssetType::Script) {
+    auto hppMeta = Kite::AssetManager::GetOrCreateMetadata(hppPath);
+    auto cppMeta = Kite::AssetManager::GetOrCreateMetadata(cppPath);
+    if (hppMeta.Type != Kite::AssetType::Script || cppMeta.Type != Kite::AssetType::Script) {
         std::cerr << "FAIL: .hpp or .cpp files not categorized as AssetType::Script in AssetManager!" << std::endl;
         return false;
     }
     std::cout << "  -> PASS: Both .hpp and .cpp are path-addressed Script resources without sidecars." << std::endl;
 
     // Test name deduplication
-    auto [hppPath2, cppPath2] = Axle::ContentBrowserPanel::CreateNewClass(testDir, "VehicleController");
+    auto [hppPath2, cppPath2] = Kite::ContentBrowserPanel::CreateNewClass(testDir, "VehicleController");
     if (hppPath2.filename() != "VehicleController_1.hpp" || cppPath2.filename() != "VehicleController_1.cpp") {
         std::cerr << "FAIL: Class name deduplication failed!" << std::endl;
         return false;
@@ -267,30 +267,30 @@ bool RunTest_Step17_Phase18_DragDropPipelinesAndClassCreation() {
 
     // 2. Flow 3: Prefab Assembly Packaging from Entity Hierarchy
     std::cout << "\n[17.2] Testing Prefab Assembly Packaging (Hierarchy -> Content Browser)..." << std::endl;
-    auto sourceScene = std::make_shared<Axle::Scene>();
+    auto sourceScene = std::make_shared<Kite::Scene>();
     auto rootCar = sourceScene->CreateEntity("CyberTruck");
-    rootCar.AddComponent<Axle::TransformComponent>(glm::vec3(0.0f, 2.0f, 0.0f));
+    rootCar.AddComponent<Kite::TransformComponent>(glm::vec3(0.0f, 2.0f, 0.0f));
 
     auto wheelFL = sourceScene->CreateEntity("Wheel_FL");
-    wheelFL.AddComponent<Axle::TransformComponent>(glm::vec3(-1.0f, -0.5f, 1.5f));
+    wheelFL.AddComponent<Kite::TransformComponent>(glm::vec3(-1.0f, -0.5f, 1.5f));
     wheelFL.SetParent(rootCar);
 
     auto wheelFR = sourceScene->CreateEntity("Wheel_FR");
-    wheelFR.AddComponent<Axle::TransformComponent>(glm::vec3(1.0f, -0.5f, 1.5f));
+    wheelFR.AddComponent<Kite::TransformComponent>(glm::vec3(1.0f, -0.5f, 1.5f));
     wheelFR.SetParent(rootCar);
 
     auto cabin = sourceScene->CreateEntity("Cabin");
-    cabin.AddComponent<Axle::TransformComponent>(glm::vec3(0.0f, 0.8f, 0.0f));
+    cabin.AddComponent<Kite::TransformComponent>(glm::vec3(0.0f, 0.8f, 0.0f));
     cabin.SetParent(rootCar);
 
-    std::filesystem::path prefabPath = testDir / "CyberTruck_Prefab.axleasset";
-    if (!Axle::PrefabSerializer::Serialize(prefabPath, rootCar)) {
+    std::filesystem::path prefabPath = testDir / "CyberTruck_Prefab.kiteasset";
+    if (!Kite::PrefabSerializer::Serialize(prefabPath, rootCar)) {
         std::cerr << "FAIL: Failed to serialize entity hierarchy into Prefab file!" << std::endl;
         return false;
     }
 
-    auto prefabMeta = Axle::AssetManager::GetOrCreateMetadata(prefabPath);
-    if (prefabMeta.Type != Axle::AssetType::Prefab) {
+    auto prefabMeta = Kite::AssetManager::GetOrCreateMetadata(prefabPath);
+    if (prefabMeta.Type != Kite::AssetType::Prefab) {
         std::cerr << "FAIL: Prefab not recognized as AssetType::Prefab!" << std::endl;
         return false;
     }
@@ -298,14 +298,14 @@ bool RunTest_Step17_Phase18_DragDropPipelinesAndClassCreation() {
 
     // 3. Spawning / Deserializing the packaged Prefab
     std::cout << "\n[17.3] Testing Spawning Packaged Prefab into Fresh Scene..." << std::endl;
-    auto targetScene = std::make_shared<Axle::Scene>();
-    auto spawnedCar = Axle::PrefabSerializer::Deserialize(prefabPath, targetScene.get(), nullptr, glm::vec3(10.0f, 0.0f, -5.0f));
+    auto targetScene = std::make_shared<Kite::Scene>();
+    auto spawnedCar = Kite::PrefabSerializer::Deserialize(prefabPath, targetScene.get(), nullptr, glm::vec3(10.0f, 0.0f, -5.0f));
 
-    if (!spawnedCar || !spawnedCar.HasComponent<Axle::HierarchyComponent>()) {
+    if (!spawnedCar || !spawnedCar.HasComponent<Kite::HierarchyComponent>()) {
         std::cerr << "FAIL: Deserialized Prefab missing or lacks HierarchyComponent!" << std::endl;
         return false;
     }
-    const auto& spawnedHierarchy = spawnedCar.GetComponent<Axle::HierarchyComponent>();
+    const auto& spawnedHierarchy = spawnedCar.GetComponent<Kite::HierarchyComponent>();
     if (spawnedHierarchy.Children.size() != 3) {
         std::cerr << "FAIL: Deserialized Prefab expected 3 children, got: " << spawnedHierarchy.Children.size() << std::endl;
         return false;
@@ -315,31 +315,31 @@ bool RunTest_Step17_Phase18_DragDropPipelinesAndClassCreation() {
     // 4. Flow 1 & 2: Material & Script Drag & Drop Target Application
     std::cout << "\n[17.4] Testing Material & Script Drag-Drop Target Binding..." << std::endl;
     auto targetEntity = targetScene->CreateEntity("TargetMeshObject");
-    targetEntity.AddComponent<Axle::TransformComponent>();
+    targetEntity.AddComponent<Kite::TransformComponent>();
 
     // Test Material apply
-    Axle::MaterialComponent sampleMat;
+    Kite::MaterialComponent sampleMat;
     sampleMat.SetPresetChrome();
     std::filesystem::path testMatPath = testDir / "ChromeTest.amat";
-    Axle::SceneHierarchyPanel::SaveMaterialAsset(testMatPath, sampleMat);
+    Kite::SceneHierarchyPanel::SaveMaterialAsset(testMatPath, sampleMat);
 
-    Axle::MaterialComponent loadedDropMat;
-    if (Axle::SceneHierarchyPanel::LoadMaterialAsset(testMatPath, loadedDropMat)) {
-        targetEntity.AddComponent<Axle::MaterialComponent>(loadedDropMat);
+    Kite::MaterialComponent loadedDropMat;
+    if (Kite::SceneHierarchyPanel::LoadMaterialAsset(testMatPath, loadedDropMat)) {
+        targetEntity.AddComponent<Kite::MaterialComponent>(loadedDropMat);
     }
-    if (!targetEntity.HasComponent<Axle::MaterialComponent>() ||
-        targetEntity.GetComponent<Axle::MaterialComponent>().Metallic != 1.0f) {
+    if (!targetEntity.HasComponent<Kite::MaterialComponent>() ||
+        targetEntity.GetComponent<Kite::MaterialComponent>().Metallic != 1.0f) {
         std::cerr << "FAIL: Material asset drop did not apply Chrome preset!" << std::endl;
         return false;
     }
     std::cout << "  -> PASS: Material asset dropped and applied to Entity successfully." << std::endl;
 
     // Test Script live binding
-    if (Axle::ScriptRegistry::Has("ReflectionDemoScript")) {
-        if (!targetEntity.HasComponent<Axle::ScriptStackComponent>()) {
-            targetEntity.AddComponent<Axle::ScriptStackComponent>();
+    if (Kite::ScriptRegistry::Has("ReflectionDemoScript")) {
+        if (!targetEntity.HasComponent<Kite::ScriptStackComponent>()) {
+            targetEntity.AddComponent<Kite::ScriptStackComponent>();
         }
-        bool bound = Axle::ScriptRegistry::BindByName(targetEntity, "ReflectionDemoScript");
+        bool bound = Kite::ScriptRegistry::BindByName(targetEntity, "ReflectionDemoScript");
         if (!bound) {
             std::cerr << "FAIL: Failed to bind registered script by name!" << std::endl;
             return false;
@@ -348,7 +348,7 @@ bool RunTest_Step17_Phase18_DragDropPipelinesAndClassCreation() {
     }
 
     // Cleanup
-    Axle::AssetManager::Shutdown();
+    Kite::AssetManager::Shutdown();
     std::filesystem::remove_all(testDir, ec);
 
     std::cout << ">>> STEP 17 PASSED: Phase 18.1 Drag & Drop Pipelines & C++ Class Creation verified! <<<\n" << std::endl;
@@ -363,43 +363,43 @@ bool RunTest_Step18_Phase18_SafeSceneStateSimulation() {
     std::cout << " [STEP 18 TEST] PHASE 18.2 SAFE SCENE STATE SIMULATION" << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    std::unique_ptr<Axle::PhysicsScene> physicsScene = std::make_unique<Axle::PhysicsScene>();
-    std::shared_ptr<Axle::Scene> editorScene = std::make_shared<Axle::Scene>();
+    std::unique_ptr<Kite::PhysicsScene> physicsScene = std::make_unique<Kite::PhysicsScene>();
+    std::shared_ptr<Kite::Scene> editorScene = std::make_shared<Kite::Scene>();
 
     std::cout << "\n[18.1] Populating Pristine Editor Scene..." << std::endl;
     
     // 1. Parent Entity with Transform, Mesh, Material, RigidBody, CollisionShape
-    Axle::Entity parentEntity = editorScene->CreateEntity("CarChassis");
-    Axle::UUID parentUUID = parentEntity.GetUUID();
-    auto& parentTc = parentEntity.GetComponent<Axle::TransformComponent>();
+    Kite::Entity parentEntity = editorScene->CreateEntity("CarChassis");
+    Kite::UUID parentUUID = parentEntity.GetUUID();
+    auto& parentTc = parentEntity.GetComponent<Kite::TransformComponent>();
     parentTc.Translation = glm::vec3(0.0f, 1.0f, 0.0f);
     parentTc.Rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
     
-    Axle::MaterialComponent goldMat;
+    Kite::MaterialComponent goldMat;
     goldMat.AlbedoColor = glm::vec4(1.0f, 0.78f, 0.34f, 1.0f);
     goldMat.Roughness = 0.2f;
     goldMat.Metallic = 1.0f;
-    parentEntity.AddComponent<Axle::MaterialComponent>(goldMat);
+    parentEntity.AddComponent<Kite::MaterialComponent>(goldMat);
 
-    Axle::BoxBodyProps bProps;
+    Kite::BoxBodyProps bProps;
     bProps.Position = parentTc.Translation;
     bProps.HalfExtent = glm::vec3(1.0f, 0.5f, 2.0f);
     bProps.IsDynamic = true;
-    Axle::BodyID parentBodyID = physicsScene->CreateBox(bProps);
-    parentEntity.AddComponent<Axle::CollisionShape3D>(Axle::CollisionShapeType::Box, bProps.HalfExtent);
-    parentEntity.AddComponent<Axle::RigidBody3D>(parentBodyID, true);
+    Kite::BodyID parentBodyID = physicsScene->CreateBox(bProps);
+    parentEntity.AddComponent<Kite::CollisionShape3D>(Kite::CollisionShapeType::Box, bProps.HalfExtent);
+    parentEntity.AddComponent<Kite::RigidBody3D>(parentBodyID, true);
 
     // 2. Child Entity parented to CarChassis with local offset
-    Axle::Entity childEntity = editorScene->CreateEntity("Spoiler");
-    Axle::UUID childUUID = childEntity.GetUUID();
-    auto& childTc = childEntity.GetComponent<Axle::TransformComponent>();
+    Kite::Entity childEntity = editorScene->CreateEntity("Spoiler");
+    Kite::UUID childUUID = childEntity.GetUUID();
+    auto& childTc = childEntity.GetComponent<Kite::TransformComponent>();
     childTc.Translation = glm::vec3(0.0f, 1.2f, -1.8f);
     childEntity.SetParent(parentEntity);
 
     // 3. Scripted Entity referencing CarChassis via UUID
-    Axle::Entity scriptEntity = editorScene->CreateEntity("GameManager");
-    Axle::UUID scriptUUID = scriptEntity.GetUUID();
-    auto& stack = scriptEntity.AddComponent<Axle::ScriptStackComponent>("ReflectionDemoScript");
+    Kite::Entity scriptEntity = editorScene->CreateEntity("GameManager");
+    Kite::UUID scriptUUID = scriptEntity.GetUUID();
+    auto& stack = scriptEntity.AddComponent<Kite::ScriptStackComponent>("ReflectionDemoScript");
     auto& slot = *stack.PrimarySlot();
     slot.FloatFields["m_MoveSpeed"] = 55.0f;
     slot.IntFields["m_AmmoCount"] = 999;
@@ -408,43 +408,43 @@ bool RunTest_Step18_Phase18_SafeSceneStateSimulation() {
     slot.EntityFields["TargetEntity"] = parentUUID;
 
     // 4. Directional Light & Skybox
-    Axle::Entity sunEntity = editorScene->CreateEntity("Sun");
-    sunEntity.AddComponent<Axle::DirectionalLightComponent>(glm::vec3(1.0f), 2.5f);
-    Axle::Entity skyEntity = editorScene->CreateEntity("Sky");
-    skyEntity.AddComponent<Axle::SkyboxComponent>();
+    Kite::Entity sunEntity = editorScene->CreateEntity("Sun");
+    sunEntity.AddComponent<Kite::DirectionalLightComponent>(glm::vec3(1.0f), 2.5f);
+    Kite::Entity skyEntity = editorScene->CreateEntity("Sky");
+    skyEntity.AddComponent<Kite::SkyboxComponent>();
 
     editorScene->UpdateWorldTransforms();
 
-    assert(parentEntity.GetComponent<Axle::HierarchyComponent>().Children.size() == 1);
-    assert(childEntity.GetComponent<Axle::HierarchyComponent>().Parent == (entt::entity)parentEntity);
+    assert(parentEntity.GetComponent<Kite::HierarchyComponent>().Children.size() == 1);
+    assert(childEntity.GetComponent<Kite::HierarchyComponent>().Parent == (entt::entity)parentEntity);
     std::cout << "  -> PASS: Pristine EditorScene initialized with 4 entities and hierarchy." << std::endl;
 
     std::cout << "\n[18.2] Testing Scene::Copy Deep-Cloning & UUID Preservation..." << std::endl;
-    std::shared_ptr<Axle::Scene> runtimeScene = Axle::Scene::Copy(editorScene);
+    std::shared_ptr<Kite::Scene> runtimeScene = Kite::Scene::Copy(editorScene);
     assert(runtimeScene != nullptr);
 
     // Verify all UUIDs preserved
-    Axle::Entity rtParent = runtimeScene->GetEntityByUUID(parentUUID);
-    Axle::Entity rtChild = runtimeScene->GetEntityByUUID(childUUID);
-    Axle::Entity rtScript = runtimeScene->GetEntityByUUID(scriptUUID);
+    Kite::Entity rtParent = runtimeScene->GetEntityByUUID(parentUUID);
+    Kite::Entity rtChild = runtimeScene->GetEntityByUUID(childUUID);
+    Kite::Entity rtScript = runtimeScene->GetEntityByUUID(scriptUUID);
     assert(rtParent && rtChild && rtScript);
     assert(rtParent.GetName() == "CarChassis");
     assert(rtChild.GetName() == "Spoiler");
     assert(rtScript.GetName() == "GameManager");
 
     // Verify hierarchy remapped
-    assert(rtChild.GetComponent<Axle::HierarchyComponent>().Parent == (entt::entity)rtParent);
-    assert(rtParent.GetComponent<Axle::HierarchyComponent>().Children.size() == 1);
-    assert(rtParent.GetComponent<Axle::HierarchyComponent>().Children[0] == (entt::entity)rtChild);
+    assert(rtChild.GetComponent<Kite::HierarchyComponent>().Parent == (entt::entity)rtParent);
+    assert(rtParent.GetComponent<Kite::HierarchyComponent>().Children.size() == 1);
+    assert(rtParent.GetComponent<Kite::HierarchyComponent>().Children[0] == (entt::entity)rtChild);
 
     // Verify Script Field values and UUID entity reference preserved
-    auto& rtStack = rtScript.GetComponent<Axle::ScriptStackComponent>();
+    auto& rtStack = rtScript.GetComponent<Kite::ScriptStackComponent>();
     auto& rtSlot = *rtStack.PrimarySlot();
     assert(rtSlot.FloatFields["m_MoveSpeed"] == 55.0f);
     assert(rtSlot.IntFields["m_AmmoCount"] == 999);
     assert(rtSlot.BoolFields["m_IsInvulnerable"] == true);
     assert(rtSlot.EntityFields["TargetEntity"] == parentUUID);
-    Axle::Entity rtTarget = runtimeScene->GetEntityByUUID(rtSlot.EntityFields["TargetEntity"]);
+    Kite::Entity rtTarget = runtimeScene->GetEntityByUUID(rtSlot.EntityFields["TargetEntity"]);
     assert(rtTarget && rtTarget == rtParent);
     std::cout << "  -> PASS: Scene::Copy successfully cloned scene, preserved UUIDs & remapped hierarchy." << std::endl;
 
@@ -452,7 +452,7 @@ bool RunTest_Step18_Phase18_SafeSceneStateSimulation() {
     runtimeScene->OnRuntimeStart();
 
     // Drastically alter the runtime transforms as if simulated by physics
-    auto& rtParentTc = rtParent.GetComponent<Axle::TransformComponent>();
+    auto& rtParentTc = rtParent.GetComponent<Kite::TransformComponent>();
     rtParentTc.Translation = glm::vec3(1234.5f, -678.9f, 999.0f);
     rtParentTc.Rotation = glm::quat(glm::vec3(1.2f, 0.8f, -0.5f));
     
@@ -461,11 +461,11 @@ bool RunTest_Step18_Phase18_SafeSceneStateSimulation() {
     physicsScene->SetLinearVelocity(parentBodyID, glm::vec3(50.0f, -20.0f, 15.0f));
 
     // Spawn an ephemeral bullet/projectile entity in runtime
-    Axle::Entity bullet = runtimeScene->CreateEntity("RuntimeBullet");
-    bullet.AddComponent<Axle::TransformComponent>(glm::vec3(50.0f));
+    Kite::Entity bullet = runtimeScene->CreateEntity("RuntimeBullet");
+    bullet.AddComponent<Kite::TransformComponent>(glm::vec3(50.0f));
 
     runtimeScene->OnUpdateRuntime(0.016f);
-    assert(rtParent.GetComponent<Axle::TransformComponent>().Translation.x == 1234.5f);
+    assert(rtParent.GetComponent<Kite::TransformComponent>().Translation.x == 1234.5f);
     std::cout << "  -> PASS: Runtime simulation drift introduced (Chassis moved to (1234.5, -678.9, 999.0))." << std::endl;
 
     std::cout << "\n[18.4] Testing Stop Mode Discard & Zero Physics Drift Restoration..." << std::endl;
@@ -477,7 +477,7 @@ bool RunTest_Step18_Phase18_SafeSceneStateSimulation() {
     editorScene->RestorePhysicsBodies(physicsScene.get());
 
     // Verify EditorScene transforms are 100% UNTOUCHED!
-    const auto& pristineParentTc = parentEntity.GetComponent<Axle::TransformComponent>();
+    const auto& pristineParentTc = parentEntity.GetComponent<Kite::TransformComponent>();
     assert(pristineParentTc.Translation == glm::vec3(0.0f, 1.0f, 0.0f));
     assert(pristineParentTc.Rotation == glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
 
@@ -488,14 +488,14 @@ bool RunTest_Step18_Phase18_SafeSceneStateSimulation() {
     assert(glm::length(restoredVel) < 0.001f);
 
     // Verify hierarchy in editorScene is intact
-    assert(childEntity.GetComponent<Axle::HierarchyComponent>().Parent == (entt::entity)parentEntity);
-    assert(parentEntity.GetComponent<Axle::HierarchyComponent>().Children.size() == 1);
+    assert(childEntity.GetComponent<Kite::HierarchyComponent>().Parent == (entt::entity)parentEntity);
+    assert(parentEntity.GetComponent<Kite::HierarchyComponent>().Children.size() == 1);
 
     // Verify ephemeral bullet was destroyed with runtimeScene and never leaked into editorScene
     bool bulletFound = false;
-    auto tagView = editorScene->GetRegistry().view<Axle::TagComponent>();
+    auto tagView = editorScene->GetRegistry().view<Kite::TagComponent>();
     for (auto e : tagView) {
-        if (tagView.get<Axle::TagComponent>(e).Tag == "RuntimeBullet") {
+        if (tagView.get<Kite::TagComponent>(e).Tag == "RuntimeBullet") {
             bulletFound = true;
             break;
         }
@@ -511,64 +511,64 @@ bool RunTest_Step18_Phase18_SafeSceneStateSimulation() {
 }
 
 // =============================================================================
-// STEP 19: PHASE 18.3 DECOUPLED AXLESCRIPTS.DLL SHARED MODULE & EXPORT API
+// STEP 19: PHASE 18.3 DECOUPLED KITESCRIPTS.DLL SHARED MODULE & EXPORT API
 // =============================================================================
-bool RunTest_Step19_Phase18_DecoupledAxleScriptsModule() {
+bool RunTest_Step19_Phase18_DecoupledKiteScriptsModule() {
     std::cout << "\n========================================================" << std::endl;
-    std::cout << " [STEP 19 TEST] PHASE 18.3 DECOUPLED AXLESCRIPTS.DLL MODULE" << std::endl;
+    std::cout << " [STEP 19 TEST] PHASE 18.3 DECOUPLED KITESCRIPTS.DLL MODULE" << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    std::cout << "\n[19.1] Locating AxleScripts.dll binary..." << std::endl;
+    std::cout << "\n[19.1] Locating KiteScripts.dll binary..." << std::endl;
     char exePath[MAX_PATH];
     GetModuleFileNameA(NULL, exePath, MAX_PATH);
-    std::filesystem::path dllPath = std::filesystem::path(exePath).parent_path() / "AxleScripts.dll";
+    std::filesystem::path dllPath = std::filesystem::path(exePath).parent_path() / "KiteScripts.dll";
     if (!std::filesystem::exists(dllPath)) {
-        dllPath = "build/Tests/Debug/AxleScripts.dll";
+        dllPath = "build/Tests/Debug/KiteScripts.dll";
     }
     if (!std::filesystem::exists(dllPath)) {
-        dllPath = "build/Tests/Release/AxleScripts.dll";
+        dllPath = "build/Tests/Release/KiteScripts.dll";
     }
     if (!std::filesystem::exists(dllPath)) {
-        dllPath = "AxleScripts.dll";
+        dllPath = "KiteScripts.dll";
     }
 
     std::cout << "  -> DLL Path: " << dllPath.string() << std::endl;
     assert(std::filesystem::exists(dllPath));
-    std::cout << "  -> PASS: AxleScripts.dll exists on disk." << std::endl;
+    std::cout << "  -> PASS: KiteScripts.dll exists on disk." << std::endl;
 
-    std::cout << "\n[19.2] Dynamically loading AxleScripts.dll..." << std::endl;
+    std::cout << "\n[19.2] Dynamically loading KiteScripts.dll..." << std::endl;
     HMODULE hModule = LoadLibraryA(dllPath.string().c_str());
     assert(hModule != nullptr);
-    std::cout << "  -> PASS: Successfully loaded AxleScripts.dll into process memory." << std::endl;
+    std::cout << "  -> PASS: Successfully loaded KiteScripts.dll into process memory." << std::endl;
 
     std::cout << "\n[19.3] Querying exported C-API entry points..." << std::endl;
     using GetCountFn = uint32_t(*)();
-    using InitFn = void(*)(Axle::ScriptRegisterCallback);
+    using InitFn = void(*)(Kite::ScriptRegisterCallback);
     using ShutdownFn = void(*)();
 
-    GetCountFn fnGetCount = (GetCountFn)GetProcAddress(hModule, "Axle_GetScriptCount");
-    InitFn fnInit = (InitFn)GetProcAddress(hModule, "Axle_InitializeScripts");
-    ShutdownFn fnShutdown = (ShutdownFn)GetProcAddress(hModule, "Axle_ShutdownScripts");
+    GetCountFn fnGetCount = (GetCountFn)GetProcAddress(hModule, "Kite_GetScriptCount");
+    InitFn fnInit = (InitFn)GetProcAddress(hModule, "Kite_InitializeScripts");
+    ShutdownFn fnShutdown = (ShutdownFn)GetProcAddress(hModule, "Kite_ShutdownScripts");
 
     assert(fnGetCount != nullptr);
     assert(fnInit != nullptr);
     assert(fnShutdown != nullptr);
-    std::cout << "  -> PASS: Exported symbols 'Axle_GetScriptCount', 'Axle_InitializeScripts', 'Axle_ShutdownScripts' found." << std::endl;
+    std::cout << "  -> PASS: Exported symbols 'Kite_GetScriptCount', 'Kite_InitializeScripts', 'Kite_ShutdownScripts' found." << std::endl;
 
     std::cout << "\n[19.4] Testing Script Discovery & Dynamic Registration..." << std::endl;
     uint32_t scriptCount = fnGetCount();
-    std::cout << "  -> Discovered " << scriptCount << " script(s) in AxleScripts.dll." << std::endl;
+    std::cout << "  -> Discovered " << scriptCount << " script(s) in KiteScripts.dll." << std::endl;
     assert(scriptCount >= 1);
 
-    // Call Axle_InitializeScripts and register into Axle::ScriptRegistry
-    fnInit([](const char* name, const Axle::ScriptMetadata* meta) {
+    // Call Kite_InitializeScripts and register into Kite::ScriptRegistry
+    fnInit([](const char* name, const Kite::ScriptMetadata* meta) {
         std::cout << "    * Dynamic Registration: '" << name << "' with " << meta->Fields.size() << " reflected field(s)." << std::endl;
-        Axle::ScriptRegistry::RegisterMetadata(name, *meta, true);
+        Kite::ScriptRegistry::RegisterMetadata(name, *meta, true);
     });
 
-    assert(Axle::ScriptRegistry::Has("RotatorScript"));
-    assert(Axle::ScriptRegistry::IsDynamicScript("RotatorScript"));
-    const auto* rotatorMeta = Axle::ScriptRegistry::GetMetadata("RotatorScript");
+    assert(Kite::ScriptRegistry::Has("RotatorScript"));
+    assert(Kite::ScriptRegistry::IsDynamicScript("RotatorScript"));
+    const auto* rotatorMeta = Kite::ScriptRegistry::GetMetadata("RotatorScript");
     assert(rotatorMeta != nullptr);
     assert(rotatorMeta->Fields.size() == 3);
     assert(rotatorMeta->Fields[0].Name == "RotationSpeed");
@@ -577,9 +577,9 @@ bool RunTest_Step19_Phase18_DecoupledAxleScriptsModule() {
     std::cout << "  -> PASS: 'RotatorScript' registered dynamically with all 3 reflected fields." << std::endl;
 
     std::cout << "\n[19.5] Testing Dynamic Script Instantiation & Field Synchronization..." << std::endl;
-    std::shared_ptr<Axle::Scene> testScene = std::make_shared<Axle::Scene>();
-    Axle::Entity testEntity = testScene->CreateEntity("RotatingBeacon");
-    auto& stack = testEntity.AddComponent<Axle::ScriptStackComponent>("RotatorScript");
+    std::shared_ptr<Kite::Scene> testScene = std::make_shared<Kite::Scene>();
+    Kite::Entity testEntity = testScene->CreateEntity("RotatingBeacon");
+    auto& stack = testEntity.AddComponent<Kite::ScriptStackComponent>("RotatorScript");
     auto& slot = *stack.PrimarySlot();
     slot.FloatFields["RotationSpeed"] = 180.0f;
     slot.Vec3Fields["Axis"] = glm::vec3(0.0f, 0.0f, 1.0f);
@@ -597,16 +597,16 @@ bool RunTest_Step19_Phase18_DecoupledAxleScriptsModule() {
     std::cout << "  -> PASS: Instantiated dynamic script via Scene, verified field sync, execution and destruction." << std::endl;
 
     std::cout << "\n[19.6] Testing Dynamic Script Unloading & Registry Cleanup..." << std::endl;
-    Axle::ScriptRegistry::ClearDynamicScripts();
-    assert(!Axle::ScriptRegistry::Has("RotatorScript"));
-    assert(!Axle::ScriptRegistry::IsDynamicScript("RotatorScript"));
+    Kite::ScriptRegistry::ClearDynamicScripts();
+    assert(!Kite::ScriptRegistry::Has("RotatorScript"));
+    assert(!Kite::ScriptRegistry::IsDynamicScript("RotatorScript"));
     std::cout << "  -> PASS: Dynamic scripts cleared from ScriptRegistry without affecting static scripts." << std::endl;
 
     fnShutdown();
     FreeLibrary(hModule);
-    std::cout << "  -> PASS: AxleScripts.dll cleanly shut down and unloaded from memory." << std::endl;
+    std::cout << "  -> PASS: KiteScripts.dll cleanly shut down and unloaded from memory." << std::endl;
 
-    std::cout << ">>> STEP 19 PASSED: Phase 18.3 Decoupled AxleScripts.dll Module verified! <<<\n" << std::endl;
+    std::cout << ">>> STEP 19 PASSED: Phase 18.3 Decoupled KiteScripts.dll Module verified! <<<\n" << std::endl;
     return true;
 }
 
@@ -621,14 +621,14 @@ bool RunTest_Step20_Phase18_AntiLockShadowCopyAndStatePreservation() {
     std::cout << "\n[20.1] Initializing ScriptHotReloadManager..." << std::endl;
     char exePath[MAX_PATH];
     GetModuleFileNameA(NULL, exePath, MAX_PATH);
-    std::filesystem::path dllPath = std::filesystem::path(exePath).parent_path() / "AxleScripts.dll";
+    std::filesystem::path dllPath = std::filesystem::path(exePath).parent_path() / "KiteScripts.dll";
     if (!std::filesystem::exists(dllPath)) {
-        dllPath = "build/Tests/Debug/AxleScripts.dll";
+        dllPath = "build/Tests/Debug/KiteScripts.dll";
     }
     if (!std::filesystem::exists(dllPath)) {
-        dllPath = "build/Tests/Release/AxleScripts.dll";
+        dllPath = "build/Tests/Release/KiteScripts.dll";
     }
-    auto& reloadManager = Axle::ScriptHotReloadManager::Get();
+    auto& reloadManager = Kite::ScriptHotReloadManager::Get();
     bool initOk = reloadManager.Initialize(dllPath.string());
     assert(initOk);
     assert(reloadManager.IsLoaded());
@@ -647,14 +647,14 @@ bool RunTest_Step20_Phase18_AntiLockShadowCopyAndStatePreservation() {
     bool canOpenSourceForWrite = lockTest.is_open();
     if (lockTest.is_open()) lockTest.close();
     assert(canOpenSourceForWrite);
-    std::cout << "  -> PASS: Source AxleScripts.dll has ZERO locks (verified writable for MSBuild/Linker)!" << std::endl;
+    std::cout << "  -> PASS: Source KiteScripts.dll has ZERO locks (verified writable for MSBuild/Linker)!" << std::endl;
 
     std::cout << "\n[20.3] Setting up Scene with Multiple Dynamic Script Entities..." << std::endl;
-    auto scene = std::make_shared<Axle::Scene>();
+    auto scene = std::make_shared<Kite::Scene>();
     
     // Entity 1: BeaconAlpha
     auto beaconAlpha = scene->CreateEntity("BeaconAlpha");
-    auto& stackAlpha = beaconAlpha.AddComponent<Axle::ScriptStackComponent>("RotatorScript");
+    auto& stackAlpha = beaconAlpha.AddComponent<Kite::ScriptStackComponent>("RotatorScript");
     auto& slotAlpha = *stackAlpha.PrimarySlot();
     slotAlpha.FloatFields["RotationSpeed"] = 45.0f;
     slotAlpha.Vec3Fields["Axis"] = glm::vec3(1.0f, 0.0f, 0.0f);
@@ -662,7 +662,7 @@ bool RunTest_Step20_Phase18_AntiLockShadowCopyAndStatePreservation() {
 
     // Entity 2: BeaconBeta
     auto beaconBeta = scene->CreateEntity("BeaconBeta");
-    auto& stackBeta = beaconBeta.AddComponent<Axle::ScriptStackComponent>("RotatorScript", 0, false);
+    auto& stackBeta = beaconBeta.AddComponent<Kite::ScriptStackComponent>("RotatorScript", 0, false);
     auto& slotBeta = *stackBeta.PrimarySlot();
     slotBeta.FloatFields["RotationSpeed"] = -120.0f;
     slotBeta.Vec3Fields["Axis"] = glm::vec3(0.0f, 1.0f, 0.0f);
@@ -717,31 +717,31 @@ bool RunTest_Step21_Phase18_AsyncBackgroundScriptCompiler() {
 
     std::cout << "\n[21.1] Testing MSVC Diagnostic Output Parsing..." << std::endl;
     // Test Error Line
-    std::string errLine = "D:\\WorkSpace\\AxleEngine\\Editor\\assets\\scripts\\RotatorScript.hpp(25,10): error C2065: 'speedMultiplier': undeclared identifier";
-    auto diagErr = Axle::ScriptCompiler::ParseDiagnosticLine(errLine);
-    assert(diagErr.Level == Axle::CompilerDiagnostic::Severity::Error);
+    std::string errLine = "D:\\WorkSpace\\KiteEngine\\Editor\\assets\\scripts\\RotatorScript.hpp(25,10): error C2065: 'speedMultiplier': undeclared identifier";
+    auto diagErr = Kite::ScriptCompiler::ParseDiagnosticLine(errLine);
+    assert(diagErr.Level == Kite::CompilerDiagnostic::Severity::Error);
     assert(diagErr.Line == 25);
     assert(diagErr.Column == 10);
     assert(diagErr.Code == "C2065");
     std::cout << "  -> PASS: Parsed C++ compiler error: " << diagErr.Code << " at line " << diagErr.Line << std::endl;
 
     // Test Warning Line
-    std::string warnLine = "D:\\WorkSpace\\AxleEngine\\Editor\\src\\Scripts\\ScriptsModule.cpp(42): warning C4101: 'unusedVar': unreferenced local variable";
-    auto diagWarn = Axle::ScriptCompiler::ParseDiagnosticLine(warnLine);
-    assert(diagWarn.Level == Axle::CompilerDiagnostic::Severity::Warning);
+    std::string warnLine = "D:\\WorkSpace\\KiteEngine\\Editor\\src\\Scripts\\ScriptsModule.cpp(42): warning C4101: 'unusedVar': unreferenced local variable";
+    auto diagWarn = Kite::ScriptCompiler::ParseDiagnosticLine(warnLine);
+    assert(diagWarn.Level == Kite::CompilerDiagnostic::Severity::Warning);
     assert(diagWarn.Line == 42);
     assert(diagWarn.Code == "C4101");
     std::cout << "  -> PASS: Parsed C++ compiler warning: " << diagWarn.Code << " at line " << diagWarn.Line << std::endl;
 
     // Test Linker Error Line
-    std::string linkLine = "LINK : fatal error LNK1104: cannot open file 'AxleScripts.dll'";
-    auto diagLink = Axle::ScriptCompiler::ParseDiagnosticLine(linkLine);
-    assert(diagLink.Level == Axle::CompilerDiagnostic::Severity::Error);
+    std::string linkLine = "LINK : fatal error LNK1104: cannot open file 'KiteScripts.dll'";
+    auto diagLink = Kite::ScriptCompiler::ParseDiagnosticLine(linkLine);
+    assert(diagLink.Level == Kite::CompilerDiagnostic::Severity::Error);
     assert(diagLink.Code == "LNK1104");
     std::cout << "  -> PASS: Parsed linker error: " << diagLink.Code << std::endl;
 
     std::cout << "\n[21.2] Testing Asynchronous Background Compilation (Non-Blocking UI)..." << std::endl;
-    auto& compiler = Axle::ScriptCompiler::Get();
+    auto& compiler = Kite::ScriptCompiler::Get();
     // The compiler contract uses workspace/build. Use a real disposable DLL
     // project rather than assuming the user's Engine build tree is named build.
     const auto fixture = std::filesystem::absolute("async_native_compiler_fixture");
@@ -749,25 +749,25 @@ bool RunTest_Step21_Phase18_AsyncBackgroundScriptCompiler() {
     {
         std::ofstream cmake(fixture / "CMakeLists.txt");
         cmake << "cmake_minimum_required(VERSION 3.22)\nproject(AsyncNativeCompiler LANGUAGES CXX)\n"
-                 "add_library(AxleTestScripts SHARED probe.cpp)\n";
+                 "add_library(KiteTestScripts SHARED probe.cpp)\n";
         std::ofstream source(fixture / "probe.cpp");
-        source << "extern \"C\" __declspec(dllexport) int AxleAsyncCompilerProbe() { return 42; }\n";
+        source << "extern \"C\" __declspec(dllexport) int KiteAsyncCompilerProbe() { return 42; }\n";
         assert(cmake && source);
     }
     const auto fixtureBuild = fixture / "build";
-#ifdef AXLE_TEST_CMAKE_GENERATOR
-    const std::string generator = AXLE_TEST_CMAKE_GENERATOR;
+#ifdef KITE_TEST_CMAKE_GENERATOR
+    const std::string generator = KITE_TEST_CMAKE_GENERATOR;
 #else
     const std::string generator = "Ninja Multi-Config";
 #endif
-    const std::string cachedGenerator = Axle::ReadCMakeCacheGenerator(fixtureBuild);
+    const std::string cachedGenerator = Kite::ReadCMakeCacheGenerator(fixtureBuild);
     if (!cachedGenerator.empty() && !generator.empty() && cachedGenerator != generator) {
         std::error_code ec;
         std::filesystem::remove_all(fixtureBuild, ec);
     }
-    if (Axle::GeneratorRequiresMSVCEnvironment(generator)) {
+    if (Kite::GeneratorRequiresMSVCEnvironment(generator)) {
         std::string envError;
-        assert(Axle::EnsureMSVCEnvironmentInCurrentProcess({}, &envError) && !generator.empty());
+        assert(Kite::EnsureMSVCEnvironmentInCurrentProcess({}, &envError) && !generator.empty());
     }
     std::string configure = "cmake -S \"" + fixture.string() + "\" -B \"" + fixtureBuild.string() + "\"";
     if (!generator.empty()) {
@@ -778,7 +778,7 @@ bool RunTest_Step21_Phase18_AsyncBackgroundScriptCompiler() {
     const auto previousConfig = compiler.GetBuildConfig();
     const auto previousTarget = compiler.GetTarget();
     struct RestoreCompilerConfig {
-        Axle::ScriptCompiler& Compiler;
+        Kite::ScriptCompiler& Compiler;
         std::filesystem::path Workspace;
         std::string Config, Target;
         ~RestoreCompilerConfig() {
@@ -794,12 +794,12 @@ bool RunTest_Step21_Phase18_AsyncBackgroundScriptCompiler() {
 #endif
     compiler.SetWorkspaceDirectory(fixture);
     compiler.SetBuildConfig(config);
-    compiler.SetTarget("AxleTestScripts");
+    compiler.SetTarget("KiteTestScripts");
 
     std::atomic<bool> callbackFired{ false };
-    Axle::CompilationResult asyncResult;
+    Kite::CompilationResult asyncResult;
 
-    bool started = compiler.CompileAsync([&](const Axle::CompilationResult& res) {
+    bool started = compiler.CompileAsync([&](const Kite::CompilationResult& res) {
         asyncResult = res;
         callbackFired = true;
     });
@@ -816,7 +816,7 @@ bool RunTest_Step21_Phase18_AsyncBackgroundScriptCompiler() {
     assert(callbackFired.load());
     assert(asyncResult.Success);
     assert(asyncResult.ExitCode == 0);
-    assert(std::filesystem::is_regular_file(fixture / "build" / config / "AxleTestScripts.dll"));
+    assert(std::filesystem::is_regular_file(fixture / "build" / config / "KiteTestScripts.dll"));
     assert(asyncResult.DurationSeconds > 0.0);
     std::cout << "  -> PASS: Compilation completed in background in " << asyncResult.DurationSeconds << "s." << std::endl;
     std::cout << "  -> PASS: Editor UI simulated " << simulatedUiFrames << " frames without freezing!" << std::endl;

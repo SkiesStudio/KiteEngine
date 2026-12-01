@@ -1,6 +1,6 @@
-#include <Axle/VFXGraph.hpp>
+#include <Kite/VFXGraph.hpp>
 
-namespace Axle {
+namespace Kite {
 
     bool VFXEmitterGraph::HasCustomExpressions() const {
         if (!Enabled || Links.empty()) {
@@ -334,4 +334,4 @@ namespace Axle {
         return VFXGraphNodeKind::Constant;
     }
 
-} // namespace Axle
+} // namespace Kite

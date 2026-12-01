@@ -1,16 +1,16 @@
-#include <Axle/RHIMeshRegistry.hpp>
-#include <Axle/SceneMeshResourceResolver.hpp>
-#include <Axle/BuiltinMesh.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
+#include <Kite/SceneMeshResourceResolver.hpp>
+#include <Kite/BuiltinMesh.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
 
 #include <filesystem>
 
-namespace Axle {
+namespace Kite {
 
-    using namespace Axle::RHI;
+    using namespace Kite::RHI;
 
     RHIMeshRegistry& RHIMeshRegistry::Get() {
         static RHIMeshRegistry s_Instance;
@@ -157,22 +157,22 @@ namespace Axle {
         std::filesystem::path targetPath(assetPath);
         if (!FileSystem::Exists(targetPath)) {
             // Try resolving via FileSystem
-            targetPath = Axle::FileSystem::ResolveAssetPath(assetPath);
+            targetPath = Kite::FileSystem::ResolveAssetPath(assetPath);
         }
         if (!FileSystem::Exists(targetPath)) {
             // Try prefixing models/
-            targetPath = Axle::FileSystem::ResolveAssetPath("models/" + assetPath);
+            targetPath = Kite::FileSystem::ResolveAssetPath("models/" + assetPath);
         }
 
         if (FileSystem::Exists(targetPath)) {
-            auto loaded = Axle::AssetSerializer::LoadMesh(targetPath);
+            auto loaded = Kite::AssetSerializer::LoadMesh(targetPath);
             if (loaded.Success && !loaded.SourceData.Vertices.empty()) {
                 const auto& source = loaded.SourceData;
                 auto mesh = CreateRHIMeshFromSource(source, targetPath.filename().string());
                 if (mesh && mesh->IsValid()) {
                     m_MeshCache[assetPath] = mesh;
                     m_FileRevisions[assetPath] = revision;
-                    AXLE_CORE_INFO("RHIMeshRegistry: Cached GPU mesh '{0}' ({1} verts, {2} idx, {3} LODs)",
+                    KITE_CORE_INFO("RHIMeshRegistry: Cached GPU mesh '{0}' ({1} verts, {2} idx, {3} LODs)",
                         assetPath, mesh->GetVertexCount(), mesh->GetIndexCount(), mesh->GetLODCount());
                     return mesh;
                 }
@@ -196,7 +196,7 @@ namespace Axle {
         auto mesh = RHIMesh::CreateTerrainHeightfield(width, height, heightmap, glm::vec3(gridSpacing, heightScale, gridSpacing));
         if (mesh && mesh->IsValid()) {
             m_MeshCache[key] = mesh;
-            AXLE_CORE_INFO("RHIMeshRegistry: Generated terrain heightfield '{0}' ({1} verts, {2} idx)",
+            KITE_CORE_INFO("RHIMeshRegistry: Generated terrain heightfield '{0}' ({1} verts, {2} idx)",
                 key, mesh->GetVertexCount(), mesh->GetIndexCount());
             return mesh;
         }

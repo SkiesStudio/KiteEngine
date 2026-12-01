@@ -1,8 +1,8 @@
-#include <Axle/AnimatorEditorDocument.hpp>
-#include <Axle/AnimationAssetCodec.hpp>
+#include <Kite/AnimatorEditorDocument.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
 #include <algorithm>
 
-namespace Axle {
+namespace Kite {
 
     AnimatorControllerDefinition AnimatorEditorDocument::CreateNeutralController(const std::string& name) {
         AnimatorControllerDefinition def;

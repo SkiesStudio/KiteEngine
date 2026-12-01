@@ -1,29 +1,29 @@
-#include <Axle/PluginSDK.hpp>
-#include "AxleVehicle/VehicleComponents.hpp"
+#include <Kite/PluginSDK.hpp>
+#include "KiteVehicle/VehicleComponents.hpp"
 #include <string>
 #include <cmath>
 
 #if defined(_WIN32)
-#define AXLE_MODULE_IMPORT extern "C" __declspec(dllimport)
+#define KITE_MODULE_IMPORT extern "C" __declspec(dllimport)
 #else
-#define AXLE_MODULE_IMPORT extern "C"
+#define KITE_MODULE_IMPORT extern "C"
 #endif
 
-AXLE_MODULE_IMPORT AxleVehicle::ChassisConfig* axle_vehicle_chassis_config(void*) noexcept;
-AXLE_MODULE_IMPORT AxleVehicle::ChassisRuntimeState* axle_vehicle_chassis_runtime(void*) noexcept;
-AXLE_MODULE_IMPORT AxleVehicle::WheelConfig* axle_vehicle_wheel_config(void*) noexcept;
-AXLE_MODULE_IMPORT AxleVehicle::WheelRuntimeState* axle_vehicle_wheel_runtime(void*) noexcept;
+KITE_MODULE_IMPORT KiteVehicle::ChassisConfig* kite_vehicle_chassis_config(void*) noexcept;
+KITE_MODULE_IMPORT KiteVehicle::ChassisRuntimeState* kite_vehicle_chassis_runtime(void*) noexcept;
+KITE_MODULE_IMPORT KiteVehicle::WheelConfig* kite_vehicle_wheel_config(void*) noexcept;
+KITE_MODULE_IMPORT KiteVehicle::WheelRuntimeState* kite_vehicle_wheel_runtime(void*) noexcept;
 
 namespace {
 
-const Axle::SDK::EditorServices* s_Editor = nullptr;
+const Kite::SDK::EditorServices* s_Editor = nullptr;
 
-void DrawChassisInspector(void*, Axle::SDK::EntityRef, void* value) {
+void DrawChassisInspector(void*, Kite::SDK::EntityRef, void* value) {
     if (!s_Editor || !value) return;
 
     s_Editor->Text(s_Editor->User, "=== Vehicle Chassis Configuration ===");
-    auto* config = axle_vehicle_chassis_config(value);
-    auto* runtime = axle_vehicle_chassis_runtime(value);
+    auto* config = kite_vehicle_chassis_config(value);
+    auto* runtime = kite_vehicle_chassis_runtime(value);
 
     if (config) {
         s_Editor->DragFloat(s_Editor->User, "Half Width (m)", &config->HalfExtents[0], 0.05f);
@@ -66,12 +66,12 @@ void DrawChassisInspector(void*, Axle::SDK::EntityRef, void* value) {
     }
 }
 
-void DrawWheelInspector(void*, Axle::SDK::EntityRef, void* value) {
+void DrawWheelInspector(void*, Kite::SDK::EntityRef, void* value) {
     if (!s_Editor || !value) return;
 
     s_Editor->Text(s_Editor->User, "=== Vehicle Wheel Configuration ===");
-    auto* config = axle_vehicle_wheel_config(value);
-    auto* runtime = axle_vehicle_wheel_runtime(value);
+    auto* config = kite_vehicle_wheel_config(value);
+    auto* runtime = kite_vehicle_wheel_runtime(value);
 
     if (config) {
         static const char* s_WheelNames[4] = { "0 (Front Left)", "1 (Front Right)", "2 (Rear Left)", "3 (Rear Right)" };
@@ -115,27 +115,27 @@ void DrawWheelInspector(void*, Axle::SDK::EntityRef, void* value) {
 
 } // namespace
 
-#if defined(AXLE_PLUGIN_DESCRIPTOR) && defined(AXLE_PLUGIN_ID) && defined(AXLE_PLUGIN_MODULE_NAME)
-AXLE_PLUGIN_DESCRIPTOR(AXLE_PLUGIN_ID, AXLE_PLUGIN_MODULE_NAME)
+#if defined(KITE_PLUGIN_DESCRIPTOR) && defined(KITE_PLUGIN_ID) && defined(KITE_PLUGIN_MODULE_NAME)
+KITE_PLUGIN_DESCRIPTOR(KITE_PLUGIN_ID, KITE_PLUGIN_MODULE_NAME)
 #endif
 
-AXLE_PLUGIN_EXPORT bool ax_plugin_start(const Axle::PluginRuntime::PluginHostApi* host) noexcept {
+KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostApi* host) noexcept {
     if (!host) return false;
-    s_Editor = static_cast<const Axle::SDK::EditorServices*>(
-        host->get_service(host->user_data, Axle::SDK::EditorService, sizeof(Axle::SDK::EditorServices)));
-    if (!s_Editor || s_Editor != AxleEditorHost_GetV1()) {
+    s_Editor = static_cast<const Kite::SDK::EditorServices*>(
+        host->get_service(host->user_data, Kite::SDK::EditorService, sizeof(Kite::SDK::EditorServices)));
+    if (!s_Editor || s_Editor != KiteEditorHost_GetV1()) {
         return false;
     }
 
-    if (!s_Editor->RegisterInspector(s_Editor->User, host->owner_id, AxleVehicle::kChassisTypeId, DrawChassisInspector, nullptr)) {
+    if (!s_Editor->RegisterInspector(s_Editor->User, host->owner_id, KiteVehicle::kChassisTypeId, DrawChassisInspector, nullptr)) {
         return false;
     }
-    if (!s_Editor->RegisterInspector(s_Editor->User, host->owner_id, AxleVehicle::kWheelTypeId, DrawWheelInspector, nullptr)) {
+    if (!s_Editor->RegisterInspector(s_Editor->User, host->owner_id, KiteVehicle::kWheelTypeId, DrawWheelInspector, nullptr)) {
         return false;
     }
     return true;
 }
 
-AXLE_PLUGIN_EXPORT void ax_plugin_stop() noexcept {
+KITE_PLUGIN_EXPORT void kite_plugin_stop() noexcept {
     s_Editor = nullptr;
 }

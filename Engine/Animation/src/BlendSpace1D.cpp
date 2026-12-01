@@ -1,8 +1,8 @@
-#include <Axle/BlendSpace1D.hpp>
+#include <Kite/BlendSpace1D.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 
     void BlendSpace1D::AddPoint(float value, const std::shared_ptr<AnimationClip>& clip) {
         if (!clip) return;

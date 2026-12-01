@@ -1,17 +1,17 @@
-add_library(AxlePhysics STATIC
+add_library(KitePhysics STATIC
     src/PhysicsEngine.cpp
     src/PhysicsScene.cpp
     src/JobSystemEnkiTS.cpp
     src/CharacterController.cpp
 )
-add_library(Axle::Physics ALIAS AxlePhysics)
+add_library(Kite::Physics ALIAS KitePhysics)
 
-target_include_directories(AxlePhysics PUBLIC
+target_include_directories(KitePhysics PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 )
 
-target_link_libraries(AxlePhysics
+target_link_libraries(KitePhysics
     PUBLIC
-        Axle::Core
+        Kite::Core
         Jolt
 )

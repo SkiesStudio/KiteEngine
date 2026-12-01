@@ -1,9 +1,9 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/RenderService.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/Log.hpp>
 #include <filesystem>
 
-using namespace Axle;
+using namespace Kite;
 static bool Policy() {
     RenderFeatureRequests request;
     const auto normal = EvaluateRenderProductRollout(request);

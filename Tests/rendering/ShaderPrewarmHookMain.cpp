@@ -2,22 +2,22 @@
 #include "Passes/FroxelFogPass.hpp"
 #include "Passes/SkyboxAndResolvePass.hpp"
 #include "Passes/VFXTranslucentPass.hpp"
-#include <Axle/CustomMaterialProgram.hpp>
-#include <Axle/CustomShaderInterface.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/MaterialGraph.hpp>
-#include <Axle/MaterialGraphProgram.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/RHIShadowDepthAtlas.hpp>
-#include <Axle/RHIObjectPicker.hpp>
-#include <Axle/VFXCompileQueue.hpp>
-#include <Axle/VFXGraph.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHIShaderCache.hpp>
+#include <Kite/CustomMaterialProgram.hpp>
+#include <Kite/CustomShaderInterface.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialGraphProgram.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/RHIShadowDepthAtlas.hpp>
+#include <Kite/RHIObjectPicker.hpp>
+#include <Kite/VFXCompileQueue.hpp>
+#include <Kite/VFXGraph.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHIShaderCache.hpp>
 
 #include <cstring>
 #include <filesystem>
@@ -27,8 +27,8 @@
 #include <unordered_map>
 #include <vector>
 
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 
 namespace {
 
@@ -117,7 +117,7 @@ namespace {
         RENDER_CHECK(CookedShaderCodec::DeserializeReflection(reflBytes, dstRefl, &err) && dstRefl == srcRefl,
                      "Deserialize RHIShaderReflection preserves exact equality");
 
-        // 2. .axleshader AXDC container round-trip + CRC tamper rejection
+        // 2. .kiteshader KTDC container round-trip + CRC tamper rejection
         CookedShaderMetadata meta;
         meta.Format = RHIShaderFormat::SPIRV;
         meta.Stage = RHIShaderStage::Compute;
@@ -125,7 +125,7 @@ namespace {
         meta.GenerateDebugInfo = false;
         meta.EnableVulkanDXLayout = true;
         meta.BytecodeSize = 16;
-        meta.ContentKey = SHA256Hasher::ComputeString("axleshader-unit-test");
+        meta.ContentKey = SHA256Hasher::ComputeString("kiteshader-unit-test");
         meta.EntryPoint = "CSMain";
         meta.ShaderModel = "6_0";
         meta.HLSLVersion = "2021";
@@ -135,34 +135,34 @@ namespace {
 
         std::vector<uint8_t> containerBytes;
         RENDER_CHECK(CookedShaderCodec::Serialize(meta, dummyBytecode, srcRefl, containerBytes, &err),
-                     "Serialize .axleshader AXDC container");
-        RENDER_CHECK(containerBytes.size() >= 80 && std::memcmp(containerBytes.data(), "AXDC", 4) == 0,
-                     ".axleshader begins with AXDC header");
+                     "Serialize .kiteshader KTDC container");
+        RENDER_CHECK(containerBytes.size() >= 80 && std::memcmp(containerBytes.data(), "KTDC", 4) == 0,
+                     ".kiteshader begins with KTDC header");
 
         CookedShaderMetadata parsedMeta;
         RHIShaderBytecode parsedBytecode;
         RHIShaderReflection parsedRefl;
         RENDER_CHECK(CookedShaderCodec::Deserialize(containerBytes, parsedMeta, parsedBytecode, parsedRefl, &err),
-                     "Deserialize valid .axleshader AXDC container");
+                     "Deserialize valid .kiteshader KTDC container");
         RENDER_CHECK(parsedBytecode.Data == dummyBytecode && parsedRefl == srcRefl &&
                      parsedMeta.ContentKey == meta.ContentKey,
-                     ".axleshader round-trip preserves bytecode, reflection, and content key");
+                     ".kiteshader round-trip preserves bytecode, reflection, and content key");
 
         {
             std::vector<uint8_t> tamperedPayload = containerBytes;
             const size_t metaStart = 80u + 3u * 40u;
             tamperedPayload[metaStart] ^= 0xFFu;
             RENDER_CHECK(!CookedShaderCodec::Deserialize(tamperedPayload, parsedMeta, parsedBytecode, parsedRefl, &err),
-                         "Corrupted .axleshader section payload fails AXDC CRC validation cleanly");
+                         "Corrupted .kiteshader section payload fails KTDC CRC validation cleanly");
 
             std::vector<uint8_t> tamperedHeader = containerBytes;
             tamperedHeader[8] ^= 0xFFu;
             RENDER_CHECK(!CookedShaderCodec::Deserialize(tamperedHeader, parsedMeta, parsedBytecode, parsedRefl, &err),
-                         "Corrupted .axleshader header fails AXDC HeaderCRC32 validation cleanly");
+                         "Corrupted .kiteshader header fails KTDC HeaderCRC32 validation cleanly");
         }
 
         // 3. Content-key determinism, macro order invariance, line-ending normalization, include hash sensitivity
-        const std::filesystem::path tempRoot = std::filesystem::temp_directory_path() / "axle_shdr_cpu_test";
+        const std::filesystem::path tempRoot = std::filesystem::temp_directory_path() / "kite_shdr_cpu_test";
         std::filesystem::remove_all(tempRoot);
         std::filesystem::create_directories(tempRoot / "shaders");
         const auto incPath = tempRoot / "shaders" / "TestPrewarmCommon.hlsli";
@@ -211,13 +211,13 @@ namespace {
     }
 
     bool TestBackendPrewarmHook(RHIType backend) {
-        const std::filesystem::path shaderDir = AXLE_SHADER_DIR;
+        const std::filesystem::path shaderDir = KITE_SHADER_DIR;
         const std::filesystem::path resourcesDir = shaderDir.parent_path();
         FileSystem::SetAssetDirectory(resourcesDir);
 
         const std::filesystem::path tempRoot =
             std::filesystem::temp_directory_path() /
-            (backend == RHIType::Vulkan ? "axle_shdr_hook_vk" : "axle_shdr_hook_dx12");
+            (backend == RHIType::Vulkan ? "kite_shdr_hook_vk" : "kite_shdr_hook_dx12");
         std::filesystem::remove_all(tempRoot);
         std::filesystem::create_directories(tempRoot / "prewarm");
         std::filesystem::create_directories(tempRoot / "custom");
@@ -303,7 +303,7 @@ float4 PSMain(VSOut input) : SV_TARGET {
         poolDesc.MaxStorageTextures = 32;
 
         // =========================================================================
-        // Phase 1: Warm .axleshader cache via DXC across all 8 runtime callers
+        // Phase 1: Warm .kiteshader cache via DXC across all 8 runtime callers
         // =========================================================================
         CompiledMaterialGraphProgram warmMg;
         {
@@ -403,7 +403,7 @@ float4 PSMain(VSOut input) : SV_TARGET {
             compiler.SetWritePrewarmOnCompile(false);
         }
 
-        // Release any runtime pipelines so Phase 2 tests pure re-creation from .axleshader only
+        // Release any runtime pipelines so Phase 2 tests pure re-creation from .kiteshader only
         RHIPipelineCache::Get().Clear();
         compiler.Shutdown();
         compiler.SetAllowDXCFallback(false);
@@ -411,7 +411,7 @@ float4 PSMain(VSOut input) : SV_TARGET {
         RENDER_CHECK(!compiler.IsInitialized(), "DXC is completely shut down before Phase 2");
 
         // =========================================================================
-        // Phase 2: All 8 callers MUST initialize cleanly from .axleshader with DXC OFF
+        // Phase 2: All 8 callers MUST initialize cleanly from .kiteshader with DXC OFF
         // =========================================================================
 
         // Caller 1: MaterialGraphProgram (in-memory generated HLSL)
@@ -427,7 +427,7 @@ float4 PSMain(VSOut input) : SV_TARGET {
             RENDER_CHECK(coldMg.Vertex.Data == warmMg.Vertex.Data &&
                          coldMg.Fragment.Data == warmMg.Fragment.Data &&
                          coldMg.Reflection == warmMg.Reflection,
-                         "Phase 2 MaterialGraphProgram exact bytecode & reflection match from .axleshader");
+                         "Phase 2 MaterialGraphProgram exact bytecode & reflection match from .kiteshader");
         }
 
         // Caller 2: CustomMaterialProgram / CustomProgramCache (also test file modification miss!)
@@ -457,21 +457,21 @@ float4 PSMain(VSOut input) : SV_TARGET {
             std::vector<VFXCompileResult> results;
             RENDER_CHECK(vfxQueue.PollCompleted(results) && results.size() == 1u &&
                          results[0].Success && results[0].SpawnCS.IsValid() && results[0].UpdateAndCompactCS.IsValid(),
-                         "Phase 2 VFXCompileQueue served custom compute shaders from .axleshader without DXC");
+                         "Phase 2 VFXCompileQueue served custom compute shaders from .kiteshader without DXC");
         }
 
         // Caller 4: VFXTranslucentPass (file HLSL + stored REFL audit)
         {
             Passes::VFXTranslucentPass vfxPass;
             RENDER_CHECK(vfxPass.Init(device) && vfxPass.IsInitialized() && vfxPass.GetReflectionAudit().Valid,
-                         "Phase 2 VFXTranslucentPass initialized & audited reflection from .axleshader");
+                         "Phase 2 VFXTranslucentPass initialized & audited reflection from .kiteshader");
             vfxPass.Shutdown();
         }
 
         // Caller 5: RHIShadowDepthAtlas (embedded inline HLSL)
         {
             RHIShadowDepthAtlas shadowAtlas;
-            RENDER_CHECK(shadowAtlas.Init(), "Phase 2 RHIShadowDepthAtlas initialized from .axleshader");
+            RENDER_CHECK(shadowAtlas.Init(), "Phase 2 RHIShadowDepthAtlas initialized from .kiteshader");
             shadowAtlas.Shutdown();
         }
 
@@ -479,7 +479,7 @@ float4 PSMain(VSOut input) : SV_TARGET {
         {
             Passes::FroxelFogPass fogPass;
             RENDER_CHECK(fogPass.Init(device) && fogPass.IsInitialized(),
-                         "Phase 2 FroxelFogPass initialized from .axleshader");
+                         "Phase 2 FroxelFogPass initialized from .kiteshader");
             fogPass.Shutdown();
         }
 
@@ -489,7 +489,7 @@ float4 PSMain(VSOut input) : SV_TARGET {
             RENDER_CHECK(pool.Init(poolDesc), "Phase 2 Skybox descriptor pool");
             Passes::SkyboxAndResolvePass skyboxPass;
             RENDER_CHECK(skyboxPass.Init(device, pool) && skyboxPass.IsInitialized(),
-                         "Phase 2 SkyboxAndResolvePass initialized from .axleshader");
+                         "Phase 2 SkyboxAndResolvePass initialized from .kiteshader");
             skyboxPass.Shutdown();
             pool.Shutdown();
         }
@@ -498,7 +498,7 @@ float4 PSMain(VSOut input) : SV_TARGET {
         {
             RHIObjectPicker picker;
             RENDER_CHECK(picker.Init(device) && picker.IsInitialized(),
-                         "Phase 2 RHIObjectPicker initialized from .axleshader");
+                         "Phase 2 RHIObjectPicker initialized from .kiteshader");
             picker.Shutdown();
         }
 
@@ -514,7 +514,7 @@ float4 PSMain(VSOut input) : SV_TARGET {
             incDesc.IncludeDirs = { PathToUtf8(tempRoot / "custom") };
             const auto hitRes = compiler.Compile(incDesc);
             RENDER_CHECK(hitRes.Success && hitRes.IsCacheHit,
-                         "Phase 2 inline HLSL + #include hit .axleshader without DXC");
+                         "Phase 2 inline HLSL + #include hit .kiteshader without DXC");
 
             RHIShaderCompileDesc fileDesc{};
             fileDesc.EntryPoint = "VSMain";
@@ -522,7 +522,7 @@ float4 PSMain(VSOut input) : SV_TARGET {
             fileDesc.Format = fmt;
             const auto fileHit = compiler.LoadOrCompileFromFile(shaderDir / "ObjectID.hlsl", fileDesc);
             RENDER_CHECK(fileHit.Success && fileHit.IsCacheHit && fileHit.Bytecode.IsValid(),
-                         "Phase 2 LoadOrCompileFromFile hit .axleshader without DXC");
+                         "Phase 2 LoadOrCompileFromFile hit .kiteshader without DXC");
 
             // Stale macro key misses cleanly without initializing DXC
             RHIShaderCompileDesc staleDesc = incDesc;
@@ -535,7 +535,7 @@ float4 PSMain(VSOut input) : SV_TARGET {
 
         RENDER_CHECK(!compiler.IsInitialized(), "DXC stayed completely uninitialized throughout Phase 2");
         RENDER_CHECK(compiler.GetDXCCompileCount() == 0, "Zero DXC compilations triggered in Phase 2");
-        RENDER_CHECK(compiler.GetPrewarmHitCount() >= 30, "All callers hit prewarmed .axleshader cache cleanly");
+        RENDER_CHECK(compiler.GetPrewarmHitCount() >= 30, "All callers hit prewarmed .kiteshader cache cleanly");
 
         std::cout << "ShaderPrewarmHook[" << (backend == RHIType::Vulkan ? "vulkan" : "dx12")
                   << "] hits=" << compiler.GetPrewarmHitCount()
@@ -546,11 +546,11 @@ float4 PSMain(VSOut input) : SV_TARGET {
 } // namespace
 
 int main(int argc, char** argv) {
-    Axle::RenderTests::ConfigureFailureReporting();
-    Axle::Log::Init();
+    Kite::RenderTests::ConfigureFailureReporting();
+    Kite::Log::Init();
 
     if (argc < 2) {
-        std::cerr << "Usage: AxleShaderPrewarmHookTests <cpu|dx12|vulkan>\n";
+        std::cerr << "Usage: KiteShaderPrewarmHookTests <cpu|dx12|vulkan>\n";
         return 2;
     }
 

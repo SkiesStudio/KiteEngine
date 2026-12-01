@@ -1,6 +1,6 @@
-#include <Axle/ScriptModule.hpp>
-#include <Axle/Input.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/ScriptModule.hpp>
+#include <Kite/Input.hpp>
+#include <Kite/Log.hpp>
 
 #if __has_include("AutoScripts.inc")
     #include "AutoScripts.inc"
@@ -10,46 +10,46 @@ struct GLFWwindow;
 
 extern "C" {
 
-    AXLE_SCRIPT_API void Axle_SetInputContext(void* context) {
+    KITE_SCRIPT_API void Kite_SetInputContext(void* context) {
         if (context) {
-            const auto* inputCtx = static_cast<const Axle::InputContext*>(context);
+            const auto* inputCtx = static_cast<const Kite::InputContext*>(context);
             if (inputCtx->IsKeyPressedFn != nullptr) {
-                Axle::Input::SetInputContext(inputCtx);
+                Kite::Input::SetInputContext(inputCtx);
             } else {
-                Axle::Input::SetContext(static_cast<GLFWwindow*>(context));
+                Kite::Input::SetContext(static_cast<GLFWwindow*>(context));
             }
         }
     }
 
-    AXLE_SCRIPT_API void Axle_InitializeScripts(Axle::ScriptRegisterCallback registerCallback) {
+    KITE_SCRIPT_API void Kite_InitializeScripts(Kite::ScriptRegisterCallback registerCallback) {
         if (!registerCallback) {
-            AXLE_ERROR("Axle_InitializeScripts called with null registerCallback!");
+            KITE_ERROR("Kite_InitializeScripts called with null registerCallback!");
             return;
         }
 
-        const auto& scripts = Axle::ScriptModuleRegistry::GetRegisteredScripts();
-        AXLE_INFO("AxleScripts.dll: Initializing and exporting {0} script(s)", scripts.size());
+        const auto& scripts = Kite::ScriptModuleRegistry::GetRegisteredScripts();
+        KITE_INFO("KiteScripts.dll: Initializing and exporting {0} script(s)", scripts.size());
 
         for (const auto& [name, meta] : scripts) {
             registerCallback(name.c_str(), &meta);
-            AXLE_TRACE("  -> Exported Script: {0}", name);
+            KITE_TRACE("  -> Exported Script: {0}", name);
         }
     }
 
-    AXLE_SCRIPT_API void Axle_ShutdownScripts() {
-        AXLE_INFO("AxleScripts.dll: Shutting down script module");
+    KITE_SCRIPT_API void Kite_ShutdownScripts() {
+        KITE_INFO("KiteScripts.dll: Shutting down script module");
     }
 
-    AXLE_SCRIPT_API uint32_t Axle_GetScriptCount() {
-        return static_cast<uint32_t>(Axle::ScriptModuleRegistry::GetRegisteredScripts().size());
+    KITE_SCRIPT_API uint32_t Kite_GetScriptCount() {
+        return static_cast<uint32_t>(Kite::ScriptModuleRegistry::GetRegisteredScripts().size());
     }
 
-    AXLE_SCRIPT_API uint32_t Axle_GetScriptABIVersion() {
-        return Axle::AXLE_SCRIPT_ABI_VERSION;
+    KITE_SCRIPT_API uint32_t Kite_GetScriptABIVersion() {
+        return Kite::KITE_SCRIPT_ABI_VERSION;
     }
 
-    AXLE_SCRIPT_API uint64_t Axle_GetScriptBuildIdentity() {
-        return Axle::AXLE_SCRIPT_BUILD_ID;
+    KITE_SCRIPT_API uint64_t Kite_GetScriptBuildIdentity() {
+        return Kite::KITE_SCRIPT_BUILD_ID;
     }
 
 }

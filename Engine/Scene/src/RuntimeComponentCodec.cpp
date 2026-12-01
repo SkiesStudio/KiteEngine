@@ -1,7 +1,7 @@
-#include <Axle/ComponentCodec.hpp>
+#include <Kite/ComponentCodec.hpp>
 #include "SceneCodecUserContext.hpp"
 
-namespace Axle {
+namespace Kite {
 
     void RegisterRuntimeComponentCodecs() {
         static bool registered = false;

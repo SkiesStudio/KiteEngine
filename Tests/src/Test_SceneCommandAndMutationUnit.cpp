@@ -1,13 +1,13 @@
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/SceneCommandBuffer.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/ScriptableEntity.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/SceneCommandBuffer.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/ScriptableEntity.hpp>
 
 #include <iostream>
 #include <cassert>
@@ -26,7 +26,7 @@
 
 namespace {
 
-    class MockTestScript : public Axle::ScriptableEntity {
+    class MockTestScript : public Kite::ScriptableEntity {
     public:
         static inline std::atomic<int> s_DestroyCalls{0};
         static inline std::atomic<int> s_CreateCalls{0};
@@ -42,14 +42,14 @@ namespace {
 
     bool TestParentChildRecursiveDestroy() {
         std::cout << "--- TestParentChildRecursiveDestroy ---" << std::endl;
-        Axle::Scene scene;
+        Kite::Scene scene;
 
-        Axle::Entity root = scene.CreateEntity("Root");
-        Axle::Entity child1 = scene.CreateEntity("Child1");
-        Axle::Entity child2 = scene.CreateEntity("Child2");
-        Axle::Entity child3 = scene.CreateEntity("Child3");
-        Axle::Entity grandchild1 = scene.CreateEntity("Grandchild1");
-        Axle::Entity grandchild2 = scene.CreateEntity("Grandchild2");
+        Kite::Entity root = scene.CreateEntity("Root");
+        Kite::Entity child1 = scene.CreateEntity("Child1");
+        Kite::Entity child2 = scene.CreateEntity("Child2");
+        Kite::Entity child3 = scene.CreateEntity("Child3");
+        Kite::Entity grandchild1 = scene.CreateEntity("Grandchild1");
+        Kite::Entity grandchild2 = scene.CreateEntity("Grandchild2");
 
         child1.SetParent(root);
         child2.SetParent(root);
@@ -77,7 +77,7 @@ namespace {
         TEST_ASSERT(!scene.GetRegistry().valid(c3ID), "Child3 must be destroyed");
         TEST_ASSERT(!scene.GetRegistry().valid(gc1ID), "Grandchild1 must be destroyed");
         TEST_ASSERT(!scene.GetRegistry().valid(gc2ID), "Grandchild2 must be destroyed");
-        TEST_ASSERT(scene.GetRegistry().view<Axle::IDComponent>().empty(), "Registry must be empty");
+        TEST_ASSERT(scene.GetRegistry().view<Kite::IDComponent>().empty(), "Registry must be empty");
 
         std::cout << "PASS: TestParentChildRecursiveDestroy" << std::endl;
         return true;
@@ -85,11 +85,11 @@ namespace {
 
     bool TestChildUnparentingAndDestruction() {
         std::cout << "--- TestChildUnparentingAndDestruction ---" << std::endl;
-        Axle::Scene scene;
+        Kite::Scene scene;
 
-        Axle::Entity parent = scene.CreateEntity("Parent");
-        Axle::Entity childA = scene.CreateEntity("ChildA");
-        Axle::Entity childB = scene.CreateEntity("ChildB");
+        Kite::Entity parent = scene.CreateEntity("Parent");
+        Kite::Entity childA = scene.CreateEntity("ChildA");
+        Kite::Entity childB = scene.CreateEntity("ChildB");
 
         childA.SetParent(parent);
         childB.SetParent(parent);
@@ -115,27 +115,27 @@ namespace {
 
     bool TestScriptAndPhysicsTeardownOnDestroy() {
         std::cout << "--- TestScriptAndPhysicsTeardownOnDestroy ---" << std::endl;
-        Axle::PhysicsEngine::Init();
+        Kite::PhysicsEngine::Init();
 
-        auto physicsScene = std::make_unique<Axle::PhysicsScene>();
+        auto physicsScene = std::make_unique<Kite::PhysicsScene>();
 
-        Axle::Scene scene;
-        Axle::Entity entity = scene.CreateEntity("PhysicsAndScriptEntity");
+        Kite::Scene scene;
+        Kite::Entity entity = scene.CreateEntity("PhysicsAndScriptEntity");
 
         // Attach script
         MockTestScript::s_DestroyCalls = 0;
         MockTestScript::s_CreateCalls = 0;
-        entity.AddComponent<Axle::ScriptStackComponent>().AddScript<MockTestScript>();
+        entity.AddComponent<Kite::ScriptStackComponent>().AddScript<MockTestScript>();
         scene.OnRuntimeStart(physicsScene.get());
         TEST_ASSERT(MockTestScript::s_CreateCalls.load() == 1, "Script OnCreate must be called");
 
         // Attach physics body
-        auto& rb = entity.AddComponent<Axle::RigidBody3D>();
+        auto& rb = entity.AddComponent<Kite::RigidBody3D>();
         rb.IsDynamic = true;
         rb.Mass = 10.0f;
 
-        auto& shape = entity.AddComponent<Axle::CollisionShape3D>();
-        shape.ShapeType = Axle::CollisionShapeType::Box;
+        auto& shape = entity.AddComponent<Kite::CollisionShape3D>();
+        shape.ShapeType = Kite::CollisionShapeType::Box;
         shape.HalfExtent = glm::vec3(0.5f);
 
         scene.OnCommandsApplied();
@@ -144,7 +144,7 @@ namespace {
         TEST_ASSERT(physicsScene->IsBodyValid(rb.RuntimeBodyID), "Body must be valid in physicsScene");
         TEST_ASSERT(scene.FindEntityByBodyID(rb.RuntimeBodyID) == entity, "The new body must resolve to its owner");
 
-        Axle::BodyID savedBodyID = rb.RuntimeBodyID;
+        Kite::BodyID savedBodyID = rb.RuntimeBodyID;
 
         // Destroy entity through scene with physicsScene
         scene.DestroyEntity(entity, physicsScene.get());
@@ -156,14 +156,14 @@ namespace {
 
         auto external = scene.CreateEntity("Externally created body");
         const auto externalID = physicsScene->CreateBox(glm::vec3(0.0f), glm::vec3(0.5f), false);
-        external.AddComponent<Axle::RigidBody3D>(externalID, false);
+        external.AddComponent<Kite::RigidBody3D>(externalID, false);
         TEST_ASSERT(scene.FindEntityByBodyID(externalID) == external, "An attached external body must be indexed");
-        external.RemoveComponent<Axle::RigidBody3D>();
+        external.RemoveComponent<Kite::RigidBody3D>();
         TEST_ASSERT(!scene.FindEntityByBodyID(externalID), "Removing the body component must erase its index");
 
         physicsScene.reset();
-        Axle::PhysicsEngine::Shutdown();
-        Axle::JobSystem::Shutdown();
+        Kite::PhysicsEngine::Shutdown();
+        Kite::JobSystem::Shutdown();
 
         std::cout << "PASS: TestScriptAndPhysicsTeardownOnDestroy" << std::endl;
         return true;
@@ -171,17 +171,17 @@ namespace {
 
     bool TestCommandBufferDestroyThenEditConflict() {
         std::cout << "--- TestCommandBufferDestroyThenEditConflict ---" << std::endl;
-        Axle::Scene scene;
-        Axle::Entity entity = scene.CreateEntity("ConflictTarget");
+        Kite::Scene scene;
+        Kite::Entity entity = scene.CreateEntity("ConflictTarget");
         entt::entity handle = entity;
 
-        Axle::SceneCommandBuffer cmdBuffer;
+        Kite::SceneCommandBuffer cmdBuffer;
 
         // Command 1: Destroy entity
         cmdBuffer.DestroyEntity(entity);
 
         // Command 2: Attempt to edit the same entity (should be rejected by conflict rule)
-        cmdBuffer.EmplaceOrReplace<Axle::TagComponent>(entity, "MutatedAfterDestroy");
+        cmdBuffer.EmplaceOrReplace<Kite::TagComponent>(entity, "MutatedAfterDestroy");
 
         TEST_ASSERT(cmdBuffer.GetPendingCount() == 2, "Command buffer should have 2 pending commands");
 
@@ -198,20 +198,20 @@ namespace {
 
     bool TestWrongSceneCollisionRejection() {
         std::cout << "--- TestWrongSceneCollisionRejection ---" << std::endl;
-        Axle::Scene sceneA;
-        Axle::Scene sceneB;
+        Kite::Scene sceneA;
+        Kite::Scene sceneB;
 
-        Axle::Entity entityA = sceneA.CreateEntity("EntityA");
-        Axle::Entity entityB = sceneB.CreateEntity("EntityB");
+        Kite::Entity entityA = sceneA.CreateEntity("EntityA");
+        Kite::Entity entityB = sceneB.CreateEntity("EntityB");
 
         // 1. Direct reparent across scenes must be rejected
         entityA.SetParent(entityB);
         TEST_ASSERT(!entityA.GetParent(), "Cross-scene SetParent must be rejected");
 
         // 2. Command buffer executing on Scene A with target Entity B from Scene B must be rejected
-        Axle::SceneCommandBuffer cmdBufferA;
+        Kite::SceneCommandBuffer cmdBufferA;
         cmdBufferA.DestroyEntity(entityB);
-        cmdBufferA.EmplaceOrReplace<Axle::TagComponent>(entityB, "WrongSceneTag");
+        cmdBufferA.EmplaceOrReplace<Kite::TagComponent>(entityB, "WrongSceneTag");
         cmdBufferA.SetParent(entityA, entityB);
 
         cmdBufferA.Execute(sceneA);
@@ -229,20 +229,20 @@ namespace {
 
     bool TestMultiThreadedRecordingAndPostJoinCommit() {
         std::cout << "--- TestMultiThreadedRecordingAndPostJoinCommit ---" << std::endl;
-        Axle::JobSystem::Init(4);
+        Kite::JobSystem::Init(4);
 
-        Axle::Scene scene;
-        Axle::SceneCommandBuffer cmdBuffer;
+        Kite::Scene scene;
+        Kite::SceneCommandBuffer cmdBuffer;
 
         constexpr uint32_t taskCount = 32;
         constexpr uint32_t entitiesPerTask = 20;
 
         // Record commands across multiple worker threads
-        Axle::JobSystem::ParallelFor(taskCount, [&](uint32_t taskIdx) {
+        Kite::JobSystem::ParallelFor(taskCount, [&](uint32_t taskIdx) {
             for (uint32_t i = 0; i < entitiesPerTask; ++i) {
                 std::string name = "WorkerEntity_" + std::to_string(taskIdx) + "_" + std::to_string(i);
-                cmdBuffer.CreateEntity(name, [](Axle::Entity e) {
-                    e.AddComponent<Axle::TagComponent>("Initialized");
+                cmdBuffer.CreateEntity(name, [](Kite::Entity e) {
+                    e.AddComponent<Kite::TagComponent>("Initialized");
                 });
             }
         });
@@ -251,7 +251,7 @@ namespace {
         cmdBuffer.Execute(scene);
 
         size_t createdCount = 0;
-        for (auto e : scene.GetRegistry().view<Axle::IDComponent>()) {
+        for (auto e : scene.GetRegistry().view<Kite::IDComponent>()) {
             (void)e;
             createdCount++;
         }
@@ -260,17 +260,17 @@ namespace {
         TEST_ASSERT(cmdBuffer.GetLastExecutedCount() == taskCount * entitiesPerTask, "All commands must execute");
         TEST_ASSERT(cmdBuffer.GetLastRejectedCount() == 0, "Zero commands should be rejected");
 
-        Axle::JobSystem::Shutdown();
+        Kite::JobSystem::Shutdown();
         std::cout << "PASS: TestMultiThreadedRecordingAndPostJoinCommit" << std::endl;
         return true;
     }
 
     bool TestCommandBufferMerge() {
         std::cout << "--- TestCommandBufferMerge ---" << std::endl;
-        Axle::Scene scene;
+        Kite::Scene scene;
 
-        Axle::SceneCommandBuffer bufferA;
-        Axle::SceneCommandBuffer bufferB;
+        Kite::SceneCommandBuffer bufferA;
+        Kite::SceneCommandBuffer bufferB;
 
         for (int i = 0; i < 5; ++i) {
             bufferA.CreateEntity("EntityA_" + std::to_string(i));
@@ -293,7 +293,7 @@ namespace {
         TEST_ASSERT(bufferA.GetLastExecutedCount() == 12, "All 12 merged commands must execute");
 
         size_t total = 0;
-        for (auto e : scene.GetRegistry().view<Axle::IDComponent>()) {
+        for (auto e : scene.GetRegistry().view<Kite::IDComponent>()) {
             (void)e;
             total++;
         }
@@ -320,17 +320,17 @@ namespace {
 
     bool TestTransformEvaluationSerialVsParallel() {
         std::cout << "--- TestTransformEvaluationSerialVsParallel ---" << std::endl;
-        if (!Axle::JobSystem::IsInitialized()) {
-            Axle::JobSystem::Init();
+        if (!Kite::JobSystem::IsInitialized()) {
+            Kite::JobSystem::Init();
         }
 
-        Axle::Scene scene;
-        std::vector<Axle::Entity> entities;
+        Kite::Scene scene;
+        std::vector<Kite::Entity> entities;
 
         // Build a forest of 120 entities across 20 distinct trees
         for (int t = 0; t < 20; ++t) {
             auto root = scene.CreateEntity("Root_" + std::to_string(t));
-            auto& rtc = root.GetComponent<Axle::TransformComponent>();
+            auto& rtc = root.GetComponent<Kite::TransformComponent>();
             rtc.Translation = glm::vec3(t * 10.0f, static_cast<float>(t % 3), static_cast<float>(t % 5));
             rtc.Rotation = glm::angleAxis(glm::radians(static_cast<float>(t * 15)), glm::vec3(0.0f, 1.0f, 0.0f));
             rtc.Scale = glm::vec3(1.0f + 0.1f * t);
@@ -338,7 +338,7 @@ namespace {
 
             for (int c = 0; c < 3; ++c) {
                 auto child = scene.CreateEntity("Child_" + std::to_string(t) + "_" + std::to_string(c));
-                auto& ctc = child.GetComponent<Axle::TransformComponent>();
+                auto& ctc = child.GetComponent<Kite::TransformComponent>();
                 ctc.Translation = glm::vec3(c * 2.0f, 1.0f, 0.5f);
                 ctc.Rotation = glm::angleAxis(glm::radians(static_cast<float>(c * 30)), glm::vec3(1.0f, 0.0f, 0.0f));
                 ctc.Scale = glm::vec3(0.8f);
@@ -347,7 +347,7 @@ namespace {
 
                 for (int gc = 0; gc < 2; ++gc) {
                     auto grandChild = scene.CreateEntity("GC_" + std::to_string(t) + "_" + std::to_string(c) + "_" + std::to_string(gc));
-                    auto& gctc = grandChild.GetComponent<Axle::TransformComponent>();
+                    auto& gctc = grandChild.GetComponent<Kite::TransformComponent>();
                     gctc.Translation = glm::vec3(0.0f, gc * 1.5f, -1.0f);
                     grandChild.SetParent(child, false);
                     entities.push_back(grandChild);
@@ -365,7 +365,7 @@ namespace {
 
         // 2. Clear world matrices to verify parallel re-evaluates them from scratch
         for (auto& e : entities) {
-            e.GetComponent<Axle::TransformComponent>().WorldMatrix = glm::mat4(0.0f);
+            e.GetComponent<Kite::TransformComponent>().WorldMatrix = glm::mat4(0.0f);
         }
 
         // 3. Compute parallel transforms using small batch size to exercise JobSystem
@@ -383,21 +383,21 @@ namespace {
 
     bool TestTransformScaleInheritance() {
         std::cout << "--- TestTransformScaleInheritance ---" << std::endl;
-        Axle::Scene scene;
+        Kite::Scene scene;
 
         auto parent = scene.CreateEntity("ScaleParent");
-        auto& ptc = parent.GetComponent<Axle::TransformComponent>();
+        auto& ptc = parent.GetComponent<Kite::TransformComponent>();
         ptc.Translation = glm::vec3(10.0f, 5.0f, 0.0f);
         ptc.Scale = glm::vec3(2.0f, 3.0f, 4.0f);
 
         auto childInherit = scene.CreateEntity("ChildInheritScale");
-        childInherit.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(1.0f, 1.0f, 1.0f);
-        childInherit.GetComponent<Axle::HierarchyComponent>().InheritScale = true;
+        childInherit.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(1.0f, 1.0f, 1.0f);
+        childInherit.GetComponent<Kite::HierarchyComponent>().InheritScale = true;
         childInherit.SetParent(parent, false);
 
         auto childNoInherit = scene.CreateEntity("ChildNoInheritScale");
-        childNoInherit.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(1.0f, 1.0f, 1.0f);
-        childNoInherit.GetComponent<Axle::HierarchyComponent>().InheritScale = false;
+        childNoInherit.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(1.0f, 1.0f, 1.0f);
+        childNoInherit.GetComponent<Kite::HierarchyComponent>().InheritScale = false;
         childNoInherit.SetParent(parent, false);
 
         scene.UpdateWorldTransforms();
@@ -424,30 +424,30 @@ namespace {
 
     bool TestTransformCycleDetectionAndRepair() {
         std::cout << "--- TestTransformCycleDetectionAndRepair ---" << std::endl;
-        Axle::Scene scene;
+        Kite::Scene scene;
 
         auto a = scene.CreateEntity("EntityA");
         auto b = scene.CreateEntity("EntityB");
 
         // Manually introduce a 2-node cycle in HierarchyComponent
-        a.GetComponent<Axle::HierarchyComponent>().Parent = b;
-        b.GetComponent<Axle::HierarchyComponent>().Parent = a;
-        a.GetComponent<Axle::HierarchyComponent>().Children.push_back(b);
-        b.GetComponent<Axle::HierarchyComponent>().Children.push_back(a);
+        a.GetComponent<Kite::HierarchyComponent>().Parent = b;
+        b.GetComponent<Kite::HierarchyComponent>().Parent = a;
+        a.GetComponent<Kite::HierarchyComponent>().Children.push_back(b);
+        b.GetComponent<Kite::HierarchyComponent>().Children.push_back(a);
 
         // UpdateWorldTransforms must detect cycle, repair it without hanging or crashing
         scene.UpdateWorldTransforms();
 
         // At least one must be promoted to root (Parent == entt::null)
-        auto& ahc = a.GetComponent<Axle::HierarchyComponent>();
-        auto& bhc = b.GetComponent<Axle::HierarchyComponent>();
+        auto& ahc = a.GetComponent<Kite::HierarchyComponent>();
+        auto& bhc = b.GetComponent<Kite::HierarchyComponent>();
         TEST_ASSERT(ahc.Parent == entt::null || bhc.Parent == entt::null, "Cycle must be broken with at least one root");
 
         // Self-parenting test
         auto c = scene.CreateEntity("EntityC");
-        c.GetComponent<Axle::HierarchyComponent>().Parent = c;
+        c.GetComponent<Kite::HierarchyComponent>().Parent = c;
         scene.UpdateWorldTransforms();
-        TEST_ASSERT(c.GetComponent<Axle::HierarchyComponent>().Parent == entt::null, "Self-parenting must be repaired to null");
+        TEST_ASSERT(c.GetComponent<Kite::HierarchyComponent>().Parent == entt::null, "Self-parenting must be repaired to null");
 
         std::cout << "PASS: TestTransformCycleDetectionAndRepair" << std::endl;
         return true;
@@ -455,7 +455,7 @@ namespace {
 
     bool TestTransformRevisionProgression() {
         std::cout << "--- TestTransformRevisionProgression ---" << std::endl;
-        Axle::Scene scene;
+        Kite::Scene scene;
 
         uint64_t rev0 = scene.GetTransformRevision();
         TEST_ASSERT(rev0 > 0, "Initial revision must be non-zero");
@@ -479,13 +479,13 @@ namespace {
 
     bool TestTransformReadOnlyQueryConcurrency() {
         std::cout << "--- TestTransformReadOnlyQueryConcurrency ---" << std::endl;
-        Axle::Scene scene;
+        Kite::Scene scene;
 
         auto parent = scene.CreateEntity("Parent");
-        parent.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(10.0f, 20.0f, 30.0f);
+        parent.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(10.0f, 20.0f, 30.0f);
 
         auto child = scene.CreateEntity("Child");
-        child.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(1.0f, 2.0f, 3.0f);
+        child.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(1.0f, 2.0f, 3.0f);
         child.SetParent(parent, false);
 
         scene.UpdateWorldTransforms();
@@ -525,7 +525,7 @@ namespace {
 
 int main() {
     std::cout << "========================================" << std::endl;
-    std::cout << "AxleSceneMutationUnitTests (EJ-09 / EJ-10)" << std::endl;
+    std::cout << "KiteSceneMutationUnitTests (EJ-09 / EJ-10)" << std::endl;
     std::cout << "========================================" << std::endl;
 
     if (!TestParentChildRecursiveDestroy()) return 1;

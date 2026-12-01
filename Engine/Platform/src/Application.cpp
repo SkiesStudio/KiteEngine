@@ -1,11 +1,11 @@
-#include <Axle/Application.hpp>
-#include <Axle/Input.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/JobSystem.hpp>
+#include <Kite/Application.hpp>
+#include <Kite/Input.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/JobSystem.hpp>
 #include <GLFW/glfw3.h>
 #include <stdexcept>
 
-namespace Axle {
+namespace Kite {
 
     Application* Application::s_Instance = nullptr;
 
@@ -61,7 +61,7 @@ namespace Axle {
                 }
             });
 
-            AXLE_CORE_INFO("Application '{0}' initialized successfully ({1}x{2})", spec.Name, spec.Width, spec.Height);
+            KITE_CORE_INFO("Application '{0}' initialized successfully ({1}x{2})", spec.Name, spec.Width, spec.Height);
         } catch (...) {
             if (m_Specification.RendererShutdownCallback) m_Specification.RendererShutdownCallback();
             m_Window.reset();
@@ -74,23 +74,23 @@ namespace Axle {
     Application::~Application() {
         // Admitted jobs may still use layer-owned scene, GPU or physics resources.
         JobSystem::WaitForAll();
-        AXLE_CORE_INFO("Application::~Application -> [1/6] Clear LayerStack");
+        KITE_CORE_INFO("Application::~Application -> [1/6] Clear LayerStack");
         m_LayerStack.Clear();
 
-        AXLE_CORE_INFO("Application::~Application -> [2/6] Drain deferred completions");
+        KITE_CORE_INFO("Application::~Application -> [2/6] Drain deferred completions");
         JobSystem::PumpMainThreadCompletions();
 
-        AXLE_CORE_INFO("Application::~Application -> [3/6] Shutdown UIContext");
+        KITE_CORE_INFO("Application::~Application -> [3/6] Shutdown UIContext");
         if (m_RenderContext) { m_RenderContext->Shutdown(); m_RenderContext.reset(); }
         if (m_UIContext) {
             m_UIContext->Shutdown();
             m_UIContext.reset();
         }
 
-        AXLE_CORE_INFO("Application::~Application -> [4/6] Shutdown Services in reverse registration order");
+        KITE_CORE_INFO("Application::~Application -> [4/6] Shutdown Services in reverse registration order");
         for (auto it = m_Services.rbegin(); it != m_Services.rend(); ++it) {
             if (*it) {
-                AXLE_CORE_INFO("Application::~Application -> Shutdown service '{0}'", (*it)->GetName());
+                KITE_CORE_INFO("Application::~Application -> Shutdown service '{0}'", (*it)->GetName());
                 (*it)->OnShutdown();
             }
         }
@@ -100,10 +100,10 @@ namespace Axle {
             m_Specification.RendererShutdownCallback();
         }
 
-        AXLE_CORE_INFO("Application::~Application -> [5/6] Shutdown JobSystem");
+        KITE_CORE_INFO("Application::~Application -> [5/6] Shutdown JobSystem");
         JobSystem::Shutdown();
 
-        AXLE_CORE_INFO("Application::~Application -> [6/6] Complete ('{0}' shut down)", m_Specification.Name);
+        KITE_CORE_INFO("Application::~Application -> [6/6] Complete ('{0}' shut down)", m_Specification.Name);
         s_Instance = nullptr;
     }
 

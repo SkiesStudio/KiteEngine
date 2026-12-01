@@ -7,8 +7,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_DIR = ROOT / "Tests" / "Fixtures" / "M15"
-PROJECT = FIXTURE_DIR / "M15_RoughnessSweep.axleproj"
-SCENE = FIXTURE_DIR / "M15_RoughnessSweep.axlescene"
+PROJECT = FIXTURE_DIR / "M15_RoughnessSweep.kiteproj"
+SCENE = FIXTURE_DIR / "M15_RoughnessSweep.kitescene"
 EXPECTED = {
     "roughness_004": "0.04",
     "roughness_012": "0.12",

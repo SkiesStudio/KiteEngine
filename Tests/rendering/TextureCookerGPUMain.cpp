@@ -1,27 +1,27 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/CookManifest.hpp>
-#include <Axle/CookedTexture.hpp>
-#include <Axle/DecodedImage.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/ImageSource.hpp>
-#include <Axle/ImageTextureCache.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/MaterialGraph.hpp>
-#include <Axle/MaterialGraphHLSL.hpp>
-#include <Axle/MaterialGraphResources.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/ProjectCooker.hpp>
-#include <Axle/RenderCommand.hpp>
-#include <Axle/RHIEnvironment.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHISampler.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHITexture.hpp>
+#include <Kite/CookManifest.hpp>
+#include <Kite/CookedTexture.hpp>
+#include <Kite/DecodedImage.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/ImageSource.hpp>
+#include <Kite/ImageTextureCache.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialGraphHLSL.hpp>
+#include <Kite/MaterialGraphResources.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/ProjectCooker.hpp>
+#include <Kite/RenderCommand.hpp>
+#include <Kite/RHIEnvironment.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHISampler.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHITexture.hpp>
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 
@@ -33,8 +33,8 @@
 #include <sstream>
 #include <vector>
 
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 
 namespace {
 
@@ -93,7 +93,7 @@ namespace {
     }
 
     bool PrepareCookedFixture(CookedFixture& out) {
-        using namespace Axle::RenderTests;
+        using namespace Kite::RenderTests;
         out.Root = std::filesystem::absolute(std::filesystem::path("TempTest") / "TexCookerGPU");
         std::error_code ec;
         std::filesystem::remove_all(out.Root, ec);
@@ -103,12 +103,12 @@ namespace {
         std::filesystem::create_directories(out.Assets / "textures");
         std::filesystem::create_directories(out.Assets / "env");
 
-        const auto projPath = out.Root / "GPUTex.axleproj";
+        const auto projPath = out.Root / "GPUTex.kiteproj";
         FileSystem::WriteTextFile(projPath,
             "Project:\n"
             "  SchemaVersion: 2\n"
             "  Name: GPUTex\n"
-            "  StartScene: scenes/Start.axlescene\n"
+            "  StartScene: scenes/Start.kitescene\n"
             "  AssetDirectory: assets\n");
 
         const uint8_t nxU8 = static_cast<uint8_t>(std::lround((0.6f * 0.5f + 0.5f) * 255.0f));
@@ -122,23 +122,23 @@ namespace {
         RENDER_CHECK(FileSystem::WriteBinaryFileAtomically(out.Assets / "textures" / "linear.tga", lin.data(), lin.size()), "Write linear.tga");
         RENDER_CHECK(FileSystem::WriteBinaryFileAtomically(out.Assets / "env" / "sky.hdr", hdr.data(), hdr.size()), "Write sky.hdr");
 
-        FileSystem::WriteTextFile(out.Assets / "textures" / "dual_srgb.axleasset",
-            "# AxleFileIdentity: 1 7001\nTexture {\n  name: \"dual_srgb\"\n  source: \"textures/linear.tga\"\n  type: \"Color\"\n}\n");
-        FileSystem::WriteTextFile(out.Assets / "textures" / "dual_lin.axleasset",
-            "# AxleFileIdentity: 1 7002\nTexture {\n  name: \"dual_lin\"\n  source: \"textures/linear.tga\"\n  type: \"Data\"\n}\n");
-        FileSystem::WriteTextFile(out.Assets / "env" / "sky.axleasset",
-            "# AxleFileIdentity: 1 7003\nTexture {\n  name: \"sky\"\n  source: \"env/sky.hdr\"\n  type: \"CubemapHDR\"\n}\n");
+        FileSystem::WriteTextFile(out.Assets / "textures" / "dual_srgb.kiteasset",
+            "# KiteFileIdentity: 1 7001\nTexture {\n  name: \"dual_srgb\"\n  source: \"textures/linear.tga\"\n  type: \"Color\"\n}\n");
+        FileSystem::WriteTextFile(out.Assets / "textures" / "dual_lin.kiteasset",
+            "# KiteFileIdentity: 1 7002\nTexture {\n  name: \"dual_lin\"\n  source: \"textures/linear.tga\"\n  type: \"Data\"\n}\n");
+        FileSystem::WriteTextFile(out.Assets / "env" / "sky.kiteasset",
+            "# KiteFileIdentity: 1 7003\nTexture {\n  name: \"sky\"\n  source: \"env/sky.hdr\"\n  type: \"CubemapHDR\"\n}\n");
 
-        FileSystem::WriteTextFile(out.Assets / "materials" / "Mat.axleasset",
-            "# AxleFileIdentity: 1 7100\nMaterial {\n  schemaVersion: 1\n"
+        FileSystem::WriteTextFile(out.Assets / "materials" / "Mat.kiteasset",
+            "# KiteFileIdentity: 1 7100\nMaterial {\n  schemaVersion: 1\n"
             "  albedoMap: \"textures/albedo.tga\"\n"
             "  normalMap: \"textures/normal.tga\"\n"
             "  roughnessMap: \"textures/linear.tga\"\n"
             "}\n");
-        FileSystem::WriteTextFile(out.Assets / "scenes" / "Start.axlescene",
-            "# AxleFileIdentity: 1 7200\nScene: Start\nEntities:\n"
-            "  - Entity: 1\n    MaterialComponent:\n      AssetPath: materials/Mat.axleasset\n"
-            "  - Entity: 2\n    SkyboxComponent:\n      HDRPath: env/sky.axleasset\n");
+        FileSystem::WriteTextFile(out.Assets / "scenes" / "Start.kitescene",
+            "# KiteFileIdentity: 1 7200\nScene: Start\nEntities:\n"
+            "  - Entity: 1\n    MaterialComponent:\n      AssetPath: materials/Mat.kiteasset\n"
+            "  - Entity: 2\n    SkyboxComponent:\n      HDRPath: env/sky.kiteasset\n");
 
         CookSettings settings;
         settings.ProjectPath = projPath;
@@ -154,23 +154,23 @@ namespace {
         RENDER_CHECK(res.Success && res.TexturesCooked >= 4, "Cook fixture project succeeds");
         out.PakPath = res.PackagePath;
 
-        // Wipe loose assets from disk so ONLY Data.axlepak can serve them
+        // Wipe loose assets from disk so ONLY Data.kitepak can serve them
         std::filesystem::remove_all(out.Assets, ec);
         FileSystem::SetAssetDirectory(out.Assets);
-        RENDER_CHECK(FileSystem::MountPackage(out.PakPath), "Mount stripped Data.axlepak");
+        RENDER_CHECK(FileSystem::MountPackage(out.PakPath), "Mount stripped Data.kitepak");
         return true;
     }
 
     bool VerifyMaterialGraphAndRHIEnvironmentResolution() {
-        using namespace Axle::RenderTests;
+        using namespace Kite::RenderTests;
 
-        // Verify MaterialGraphResources resolves cooked .axletex without raw disk assets
+        // Verify MaterialGraphResources resolves cooked .kitetex without raw disk assets
         MaterialGraphDocument doc = MaterialGraph::Create("CookedTexMatGraph");
         MaterialGraphNode tex;
         tex.ID = 2;
         tex.Type = "SampleTexture2D";
         tex.Properties = {
-            { "texturePath", std::string("textures/dual_lin.axleasset"), {} },
+            { "texturePath", std::string("textures/dual_lin.kiteasset"), {} },
             { "colorSpace", std::string("Linear"), {} },
             { "sampler", std::string("LinearClamp"), {} },
             { "fallback", std::string("Error"), {} }
@@ -188,25 +188,25 @@ namespace {
                      mgResources.Images.size() == 1 &&
                      mgResources.Images[0].Source.Image &&
                      mgResources.Images[0].Source.Image->EffectiveFormat() == CookedPixelFormat::BC7_UNORM,
-                     "MaterialGraphResources resolves BC7_UNORM .axletex from stripped Data.axlepak");
+                     "MaterialGraphResources resolves BC7_UNORM .kitetex from stripped Data.kitepak");
         return true;
     }
 
     bool TestNative(RHIType backend) {
-        using namespace Axle::RenderTests;
+        using namespace Kite::RenderTests;
         CookedFixture fixture;
-        RENDER_CHECK(PrepareCookedFixture(fixture), "Prepare stripped cooked Data.axlepak");
-        RENDER_CHECK(VerifyMaterialGraphAndRHIEnvironmentResolution(), "MaterialGraphResources cooked .axletex resolution");
+        RENDER_CHECK(PrepareCookedFixture(fixture), "Prepare stripped cooked Data.kitepak");
+        RENDER_CHECK(VerifyMaterialGraphAndRHIEnvironmentResolution(), "MaterialGraphResources cooked .kitetex resolution");
 
         const auto albSrc = LoadImageSource("textures/albedo.tga", { .FlipVertically = true, .SRGB = true, .GenerateMips = true });
         const auto normSrc = LoadImageSource("textures/normal.tga", { .FlipVertically = true, .SRGB = false, .GenerateMips = true, .RenormalizeNormals = true });
-        const auto linSrc = LoadImageSource("textures/dual_lin.axleasset", { .FlipVertically = true, .SRGB = false, .GenerateMips = true });
-        const auto hdrSrc = LoadImageSource("env/sky.axleasset", { .FlipVertically = false, .SRGB = false, .GenerateMips = true, .ForceFloat = true });
+        const auto linSrc = LoadImageSource("textures/dual_lin.kiteasset", { .FlipVertically = true, .SRGB = false, .GenerateMips = true });
+        const auto hdrSrc = LoadImageSource("env/sky.kiteasset", { .FlipVertically = false, .SRGB = false, .GenerateMips = true, .ForceFloat = true });
 
         RENDER_CHECK(albSrc.Image && albSrc.Image->EffectiveFormat() == CookedPixelFormat::BC7_SRGB, "albedo.tga -> BC7_SRGB");
         RENDER_CHECK(normSrc.Image && normSrc.Image->EffectiveFormat() == CookedPixelFormat::BC5_UNORM, "normal.tga -> BC5_UNORM");
-        RENDER_CHECK(linSrc.Image && linSrc.Image->EffectiveFormat() == CookedPixelFormat::BC7_UNORM, "dual_lin.axleasset -> BC7_UNORM");
-        RENDER_CHECK(hdrSrc.Image && hdrSrc.Image->EffectiveFormat() == CookedPixelFormat::RGBA16_FLOAT, "sky.axleasset -> RGBA16_FLOAT");
+        RENDER_CHECK(linSrc.Image && linSrc.Image->EffectiveFormat() == CookedPixelFormat::BC7_UNORM, "dual_lin.kiteasset -> BC7_UNORM");
+        RENDER_CHECK(hdrSrc.Image && hdrSrc.Image->EffectiveFormat() == CookedPixelFormat::RGBA16_FLOAT, "sky.kiteasset -> RGBA16_FLOAT");
 
         auto& device = RHIDevice::Get();
         RHIDeviceDesc init;
@@ -228,14 +228,14 @@ namespace {
         } guard;
 
         {
-            // RHIEnvironment resolves & uploads cooked HDR .axletex from stripped pak cleanly
+            // RHIEnvironment resolves & uploads cooked HDR .kitetex from stripped pak cleanly
             RHIEnvironment env;
             RenderSkyboxData sky{};
             sky.Authored = true;
             sky.Enabled = true;
             sky.EnvironmentLighting = true;
             sky.Type = 1;
-            sky.HDRPath = "env/sky.axleasset";
+            sky.HDRPath = "env/sky.kiteasset";
             sky.Intensity = 1.0f;
             sky.Exposure = 1.0f;
             EnvironmentBakeSettings bakeSet{};
@@ -251,13 +251,13 @@ namespace {
                 std::cerr << "  RHIEnvironment diagnostic: " << env.Diagnostic() << "\n";
             }
             RENDER_CHECK(envPrep && env.Ready() != nullptr && env.Ready()->IsValid() && env.Ready()->Radiance != nullptr,
-                         "RHIEnvironment bakes & uploads cooked RGBA16_FLOAT .axletex from stripped pak");
+                         "RHIEnvironment bakes & uploads cooked RGBA16_FLOAT .kitetex from stripped pak");
 
             auto tAlb = ImageTextureCache::GetNative(albSrc);
             auto tNorm = ImageTextureCache::GetNative(normSrc);
             auto tLin = ImageTextureCache::GetNative(linSrc);
             auto tHdr = ImageTextureCache::GetNative(hdrSrc);
-            RENDER_CHECK(tAlb && tNorm && tLin && tHdr, "All cooked .axletex uploaded to GPU");
+            RENDER_CHECK(tAlb && tNorm && tLin && tHdr, "All cooked .kitetex uploaded to GPU");
 
             const char* hlsl = R"(
 Texture2D<float4> tAlb  : register(t0, space1);
@@ -377,14 +377,14 @@ void CSMain() {
     }
 
     bool TestOpenGL() {
-        using namespace Axle::RenderTests;
+        using namespace Kite::RenderTests;
         CookedFixture fixture;
-        RENDER_CHECK(PrepareCookedFixture(fixture), "Prepare stripped cooked Data.axlepak for GL");
+        RENDER_CHECK(PrepareCookedFixture(fixture), "Prepare stripped cooked Data.kitepak for GL");
 
         const auto albSrc = LoadImageSource("textures/albedo.tga", { .FlipVertically = true, .SRGB = true, .GenerateMips = true });
         const auto normSrc = LoadImageSource("textures/normal.tga", { .FlipVertically = true, .SRGB = false, .GenerateMips = true, .RenormalizeNormals = true });
-        const auto linSrc = LoadImageSource("textures/dual_lin.axleasset", { .FlipVertically = true, .SRGB = false, .GenerateMips = true });
-        const auto hdrSrc = LoadImageSource("env/sky.axleasset", { .FlipVertically = false, .SRGB = false, .GenerateMips = true, .ForceFloat = true });
+        const auto linSrc = LoadImageSource("textures/dual_lin.kiteasset", { .FlipVertically = true, .SRGB = false, .GenerateMips = true });
+        const auto hdrSrc = LoadImageSource("env/sky.kiteasset", { .FlipVertically = false, .SRGB = false, .GenerateMips = true, .ForceFloat = true });
 
         WindowProps props;
         props.Title = "M21-B2.2 GL Cooked Texture Parity";
@@ -445,7 +445,7 @@ void main() {
             const auto tNorm = ImageTextureCache::GetGL(normSrc);
             const auto tLin = ImageTextureCache::GetGL(linSrc);
             const auto tHdr = ImageTextureCache::GetGL(hdrSrc);
-            RENDER_CHECK(tAlb && tNorm && tLin && tHdr, "GL uploaded all cooked .axletex");
+            RENDER_CHECK(tAlb && tNorm && tLin && tHdr, "GL uploaded all cooked .kitetex");
             RENDER_CHECK(Near(sampleTex(tNorm, 0), glm::vec4(0.6f, -0.2f, expZ, 1.0f), 0.03f), "GL BC5 normal RG->XYZ parity");
             RENDER_CHECK(Near(sampleTex(tLin, 1), glm::vec4(64.0f / 255.0f, 192.0f / 255.0f, 128.0f / 255.0f, 220.0f / 255.0f), 0.03f), "GL BC7_UNORM parity");
             RENDER_CHECK(Near(sampleTex(tHdr, 1), glm::vec4(2.5f, 0.5f, 4.0f, 1.0f), 0.05f), "GL RGBA16_FLOAT HDR parity");
@@ -461,11 +461,11 @@ void main() {
 } // namespace
 
 int main(int argc, char** argv) {
-    Axle::RenderTests::ConfigureFailureReporting();
-    Axle::Log::Init();
+    Kite::RenderTests::ConfigureFailureReporting();
+    Kite::Log::Init();
 
     if (argc < 2) {
-        std::cerr << "Usage: AxleTextureGPUTests <dx12|vulkan|opengl>\n";
+        std::cerr << "Usage: KiteTextureGPUTests <dx12|vulkan|opengl>\n";
         return 2;
     }
     const std::string mode = argv[1];
@@ -475,6 +475,6 @@ int main(int argc, char** argv) {
     else if (mode == "opengl") ok = TestOpenGL();
     else return 2;
 
-    std::cout << "AxleTextureGPU[" << mode << "] " << (ok ? "PASS" : "FAIL") << "\n";
+    std::cout << "KiteTextureGPU[" << mode << "] " << (ok ? "PASS" : "FAIL") << "\n";
     return ok ? 0 : 1;
 }

@@ -1,10 +1,10 @@
 #include "MaterialTestHarness.hpp"
-#include <Axle/Material.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
+#include <Kite/Material.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
 
-using namespace Axle;
-using namespace Axle::MaterialTests;
+using namespace Kite;
+using namespace Kite::MaterialTests;
 
 namespace {
 

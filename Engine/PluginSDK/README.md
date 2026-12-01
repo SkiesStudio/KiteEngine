@@ -1,9 +1,9 @@
 # Matched native plugin SDK
 
-`AxlePluginSDKPackage` produces a configuration-specific relocatable directory
+`KitePluginSDKPackage` produces a configuration-specific relocatable directory
 under `build/PluginSDK/<configuration>`. Copy the directory as one unit. It
 contains supported headers, shared-host import libraries/DLLs and
-`AxlePluginSDK.cmake`; plugins import those hosts without private Engine, EnTT,
+`KitePluginSDK.cmake`; plugins import those hosts without private Engine, EnTT,
 Jolt, enkiTS or ImGui implementations. No blanket symbol exports are used.
 
 The reviewed implementation direction replaces the proposed direct vendor/C++

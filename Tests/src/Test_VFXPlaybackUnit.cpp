@@ -1,19 +1,19 @@
 #include "VFXTestHarness.hpp"
-#include <Axle/ParticleSystem.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneVFXSystem.hpp>
+#include <Kite/ParticleSystem.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneVFXSystem.hpp>
 
 namespace {
     bool TestBaselinePlayback() {
-        Axle::ParticleEmitterConfig cfg;
+        Kite::ParticleEmitterConfig cfg;
         cfg.MaxParticles = 100;
         cfg.EmissionRate = 20.0f;
         cfg.Duration = 2.0f;
         cfg.Looping = false;
 
-        Axle::ParticleSystem system(cfg);
+        Kite::ParticleSystem system(cfg);
         system.SetEmitting(true);
         system.Update(0.5f);
         VFX_TEST_CHECK(system.GetActiveParticleCount() > 0, "Playback active particles");
@@ -21,14 +21,14 @@ namespace {
     }
 
     bool TestDurationAndNonLoopingDrain() {
-        Axle::ParticleEmitterConfig cfg;
+        Kite::ParticleEmitterConfig cfg;
         cfg.MaxParticles = 500;
         cfg.EmissionRate = 50.0f;
         cfg.Duration = 1.0f;
         cfg.Looping = false;
         cfg.Lifetime = { 2.0f, 2.0f }; // Long particle lifetime relative to duration
 
-        Axle::ParticleSystem system(cfg);
+        Kite::ParticleSystem system(cfg);
         system.SetEmitting(true);
 
         // Within duration: emitting
@@ -55,7 +55,7 @@ namespace {
     }
 
     bool TestLoopRollover() {
-        Axle::ParticleEmitterConfig cfg;
+        Kite::ParticleEmitterConfig cfg;
         cfg.MaxParticles = 500;
         cfg.EmissionRate = 0.0f;
         cfg.Duration = 1.0f;
@@ -63,9 +63,9 @@ namespace {
         cfg.Lifetime = { 3.0f, 3.0f }; // particles live for 3s (across multiple loops)
 
         // Burst at t=0 of 10 particles
-        cfg.Bursts.push_back(Axle::ParticleBurst(0.0f, 10, 10, 1, 0.0f));
+        cfg.Bursts.push_back(Kite::ParticleBurst(0.0f, 10, 10, 1, 0.0f));
 
-        Axle::ParticleSystem system(cfg);
+        Kite::ParticleSystem system(cfg);
         system.SetEmitting(true);
 
         // First step: fires t=0 burst
@@ -84,7 +84,7 @@ namespace {
     }
 
     bool TestBoundedBurstCatchup() {
-        Axle::ParticleEmitterConfig cfg;
+        Kite::ParticleEmitterConfig cfg;
         cfg.MaxParticles = 1000;
         cfg.EmissionRate = 0.0f;
         cfg.Duration = 10.0f;
@@ -92,9 +92,9 @@ namespace {
         cfg.Lifetime = { 10.0f, 10.0f };
 
         // Extremely fast interval with infinite cycles: interval 0.001s
-        cfg.Bursts.push_back(Axle::ParticleBurst(0.0f, 1, 1, 0, 0.001f));
+        cfg.Bursts.push_back(Kite::ParticleBurst(0.0f, 1, 1, 0, 0.001f));
 
-        Axle::ParticleSystem system(cfg);
+        Kite::ParticleSystem system(cfg);
         system.SetEmitting(true);
 
         // Huge time jump of 5 seconds: must be bounded by MAX_BURST_EVENTS_PER_TICK (64)
@@ -105,15 +105,15 @@ namespace {
     }
 
     bool TestDeterministicSeededSpawning() {
-        Axle::ParticleEmitterConfig cfg;
+        Kite::ParticleEmitterConfig cfg;
         cfg.MaxParticles = 100;
         cfg.EmissionRate = 20.0f;
         cfg.Duration = 5.0f;
         cfg.Looping = true;
-        cfg.Shape.Type = Axle::ParticleEmitterShapeType::Sphere;
+        cfg.Shape.Type = Kite::ParticleEmitterShapeType::Sphere;
         cfg.Shape.Radius = 2.0f;
 
-        Axle::ParticleSystem system(cfg);
+        Kite::ParticleSystem system(cfg);
         system.SetSeed(4242);
         system.SetEmitting(true);
 
@@ -144,18 +144,18 @@ namespace {
     }
 
     bool TestRNGIsolationAcrossInstances() {
-        Axle::ParticleEmitterConfig cfg;
+        Kite::ParticleEmitterConfig cfg;
         cfg.MaxParticles = 100;
         cfg.EmissionRate = 20.0f;
-        cfg.Shape.Type = Axle::ParticleEmitterShapeType::Box;
+        cfg.Shape.Type = Kite::ParticleEmitterShapeType::Box;
 
-        Axle::ParticleSystem sysA(cfg);
+        Kite::ParticleSystem sysA(cfg);
         sysA.SetSeed(100);
 
-        Axle::ParticleSystem sysB(cfg);
+        Kite::ParticleSystem sysB(cfg);
         sysB.SetSeed(200);
 
-        Axle::ParticleSystem sysA_isolated(cfg);
+        Kite::ParticleSystem sysA_isolated(cfg);
         sysA_isolated.SetSeed(100);
 
         // Interleaved execution of A and B
@@ -174,25 +174,25 @@ namespace {
         VFX_TEST_CHECK(sysA.GetPool().GetVelocities()[0] == sysA_isolated.GetPool().GetVelocities()[0], "Interleaved execution preserves velocities");
 
         // Verify distinct seeds generate distinct streams
-        VFX_TEST_CHECK(Axle::HashEmitterSeed(100, "Flame") != Axle::HashEmitterSeed(100, "Smoke"), "HashEmitterSeed generates distinct seeds for distinct emitters");
+        VFX_TEST_CHECK(Kite::HashEmitterSeed(100, "Flame") != Kite::HashEmitterSeed(100, "Smoke"), "HashEmitterSeed generates distinct seeds for distinct emitters");
         VFX_TEST_CHECK(sysA.GetPool().GetPositions()[0] != sysB.GetPool().GetPositions()[0], "Different seeds yield different random streams");
 
         return true;
     }
 
     bool TestSeekMatchesStepSimulation() {
-        Axle::ParticleEmitterConfig cfg;
+        Kite::ParticleEmitterConfig cfg;
         cfg.MaxParticles = 500;
         cfg.EmissionRate = 30.0f;
         cfg.Duration = 5.0f;
         cfg.Looping = true;
-        cfg.Bursts.push_back(Axle::ParticleBurst(0.2f, 15, 15, 1, 0.0f));
+        cfg.Bursts.push_back(Kite::ParticleBurst(0.2f, 15, 15, 1, 0.0f));
 
         const float stepDt = 1.0f / 60.0f;
         const int totalSteps = 60;
 
         // Normal straight playback
-        Axle::ParticleSystem normalSys(cfg);
+        Kite::ParticleSystem normalSys(cfg);
         normalSys.SetSeed(777);
         normalSys.SetEmitting(true);
         for (int i = 0; i < totalSteps; ++i) {
@@ -200,7 +200,7 @@ namespace {
         }
 
         // Seeking playback: run partially, then reset and advance to the same target tick
-        Axle::ParticleSystem seekSys(cfg);
+        Kite::ParticleSystem seekSys(cfg);
         seekSys.SetSeed(777);
         seekSys.SetEmitting(true);
         for (int i = 0; i < 25; ++i) {
@@ -229,10 +229,10 @@ namespace {
 }
 
 static bool TestConfigSyncDoesNotRearmBursts() {
-    Axle::ParticleEmitterConfig cfg; cfg.EmissionRate=0; cfg.Looping=false;
+    Kite::ParticleEmitterConfig cfg; cfg.EmissionRate=0; cfg.Looping=false;
     cfg.Lifetime = {10, 10};
     cfg.Bursts.emplace_back(0.0f, 2u, 2u, 1u, 0.0f, 1.0f);
-    Axle::ParticleSystem system(cfg);
+    Kite::ParticleSystem system(cfg);
     system.Update(0.01f);
     VFX_TEST_CHECK(system.GetActiveParticleCount()==2, "Initial burst");
     for(int i=0;i<20;++i) { system.SetConfig(cfg); system.Update(0.01f); }
@@ -243,13 +243,13 @@ static bool TestConfigSyncDoesNotRearmBursts() {
 }
 
 static bool TestSeveralLoopWindowsInOneUpdate() {
-    Axle::ParticleEmitterConfig config;
+    Kite::ParticleEmitterConfig config;
     config.Duration = 0.1f;
     config.Looping = true;
     config.EmissionRate = 0;
     config.Lifetime = {10, 10};
     config.Bursts.emplace_back(0.05f, 1u, 1u, 1u, 0.0f, 1.0f);
-    Axle::ParticleSystem system(config);
+    Kite::ParticleSystem system(config);
     system.Update(0.36f);
     VFX_TEST_CHECK(system.GetActiveParticleCount() == 4, "All crossed emitter loops schedule their bursts");
     system.Reset();
@@ -259,12 +259,12 @@ static bool TestSeveralLoopWindowsInOneUpdate() {
 }
 
 static bool TestAuthoredAutoplayAndManualStart() {
-    Axle::ParticleEmitterConfig config;
+    Kite::ParticleEmitterConfig config;
     config.PlayOnAwake = false;
     config.EmissionRate = 100;
     config.Duration = 0.1f;
     config.Looping = false;
-    Axle::ParticleSystem standalone(config);
+    Kite::ParticleSystem standalone(config);
     standalone.Update(0.01f);
     VFX_TEST_CHECK(standalone.GetActiveParticleCount() == 0, "PlayOnAwake disables automatic emission");
     standalone.Update(1.0f);
@@ -272,9 +272,9 @@ static bool TestAuthoredAutoplayAndManualStart() {
     standalone.Update(0.01f);
     VFX_TEST_CHECK(standalone.GetActiveParticleCount() > 0,
                    "Manual start retains a complete non-looping emission window");
-    Axle::Scene scene;
+    Kite::Scene scene;
     auto entity = scene.CreateEntity("PlaybackEntity");
-    auto& component = entity.AddComponent<Axle::VFXComponent>(config);
+    auto& component = entity.AddComponent<Kite::VFXComponent>(config);
     component.AutoPlay = false;
     const auto handle = scene.GetVFXSystem().EnsureInstance(scene, static_cast<entt::entity>(entity));
     auto* inst = scene.GetVFXSystem().GetInstance(handle);

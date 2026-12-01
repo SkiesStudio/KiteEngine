@@ -24,7 +24,7 @@ struct VSOutput {
 
 VSOutput VSMain(VSInput input) {
     GPUInstanceData inst = g_Instances[input.InstanceIndex];
-    float4 worldPos = AxleInstanceTransformPoint(inst, input.Position);
+    float4 worldPos = KiteInstanceTransformPoint(inst, input.Position);
 
     float3 nrmWorld = normalize(
         inst.WorldCol0.xyz * input.Normal.x +

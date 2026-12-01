@@ -1,31 +1,31 @@
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/CurlNoise.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/ParticleCollision.hpp>
-#include <Axle/ParticleEffectDefinition.hpp>
-#include <Axle/ParticleEffectSerializer.hpp>
-#include <Axle/ParticleEmitter.hpp>
-#include <Axle/ParticleForceField.hpp>
-#include <Axle/ParticleMeshSampler.hpp>
-#include <Axle/ParticlePool.hpp>
-#include <Axle/ParticleSystem.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/VFXAssetCodec.hpp>
-#include <Axle/VFXBlackboard.hpp>
-#include <Axle/VFXEditorDocument.hpp>
-#include <Axle/VFXGraph.hpp>
-#include <Axle/VFXHashPRNG.hpp>
-#include <Axle/VFXHlslGenerator.hpp>
-#include <Axle/VFXInstancePool.hpp>
-#include <Axle/VFXParameterDistribution.hpp>
-#include <Axle/VFXProgramIR.hpp>
-#include <Axle/VFXResourceCache.hpp>
-#include <Axle/VFXRibbonBuilder.hpp>
-#include <Axle/VFXRoutePolicy.hpp>
-#include <Axle/VFXScalability.hpp>
-#include <Axle/VFXStudioDocument.hpp>
-#include <Axle/VFXTransportController.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/CurlNoise.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/ParticleCollision.hpp>
+#include <Kite/ParticleEffectDefinition.hpp>
+#include <Kite/ParticleEffectSerializer.hpp>
+#include <Kite/ParticleEmitter.hpp>
+#include <Kite/ParticleForceField.hpp>
+#include <Kite/ParticleMeshSampler.hpp>
+#include <Kite/ParticlePool.hpp>
+#include <Kite/ParticleSystem.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/VFXAssetCodec.hpp>
+#include <Kite/VFXBlackboard.hpp>
+#include <Kite/VFXEditorDocument.hpp>
+#include <Kite/VFXGraph.hpp>
+#include <Kite/VFXHashPRNG.hpp>
+#include <Kite/VFXHlslGenerator.hpp>
+#include <Kite/VFXInstancePool.hpp>
+#include <Kite/VFXParameterDistribution.hpp>
+#include <Kite/VFXProgramIR.hpp>
+#include <Kite/VFXResourceCache.hpp>
+#include <Kite/VFXRibbonBuilder.hpp>
+#include <Kite/VFXRoutePolicy.hpp>
+#include <Kite/VFXScalability.hpp>
+#include <Kite/VFXStudioDocument.hpp>
+#include <Kite/VFXTransportController.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
@@ -39,7 +39,7 @@
 #define VFX_CORE_CHECK(cond, msg)                                                                  \
     do {                                                                                           \
         if (!(cond)) {                                                                             \
-            std::cerr << "AxleVFXCoreTests FAIL: " << (msg) << " (" << #cond << ")\n";             \
+            std::cerr << "KiteVFXCoreTests FAIL: " << (msg) << " (" << #cond << ")\n";             \
             return false;                                                                          \
         }                                                                                          \
     } while (false)
@@ -47,8 +47,8 @@
 namespace {
 
     bool TestParticlePoolLifecycle() {
-        Axle::ParticlePool pool(4);
-        Axle::ParticleSpawnData s;
+        Kite::ParticlePool pool(4);
+        Kite::ParticleSpawnData s;
         s.Lifetime = 2.0f;
         s.StartSize = 1.0f;
         s.EndSize = 2.0f;
@@ -58,7 +58,7 @@ namespace {
             VFX_CORE_CHECK(pool.Spawn(s) == i, "Spawn returns dense index");
         }
         VFX_CORE_CHECK(pool.IsFull(), "Pool reports full at capacity");
-        VFX_CORE_CHECK(pool.Spawn(s) == Axle::ParticlePool::INVALID_INDEX, "Overflow spawn returns INVALID_INDEX");
+        VFX_CORE_CHECK(pool.Spawn(s) == Kite::ParticlePool::INVALID_INDEX, "Overflow spawn returns INVALID_INDEX");
 
         pool.Kill(1);
         VFX_CORE_CHECK(pool.GetActiveCount() == 3, "Kill decrements active count");
@@ -70,14 +70,14 @@ namespace {
     }
 
     bool TestParticleSystemDeterminismAndSpace() {
-        Axle::ParticleEmitterConfig cfg = Axle::ParticleEmitterConfig::CreateNeutral();
+        Kite::ParticleEmitterConfig cfg = Kite::ParticleEmitterConfig::CreateNeutral();
         cfg.EmissionRate = 30.0f;
         cfg.Lifetime = {1.5f, 2.5f};
         cfg.InitialSpeed = {1.0f, 3.0f};
-        cfg.SimulationSpace = Axle::ParticleSimulationSpace::World;
+        cfg.SimulationSpace = Kite::ParticleSimulationSpace::World;
 
-        Axle::ParticleSystem sysA(cfg);
-        Axle::ParticleSystem sysB(cfg);
+        Kite::ParticleSystem sysA(cfg);
+        Kite::ParticleSystem sysB(cfg);
         sysA.SetSeed(424242u);
         sysB.SetSeed(424242u);
 
@@ -101,38 +101,38 @@ namespace {
     }
 
     bool TestDefinitionAndSerializerRoundTrip() {
-        Axle::ParticleEffectDefinition def = Axle::CreateDefaultParticleEffect("PureCpuCoreEffect");
+        Kite::ParticleEffectDefinition def = Kite::CreateDefaultParticleEffect("PureCpuCoreEffect");
         std::vector<std::string> errors;
-        VFX_CORE_CHECK(Axle::ValidateParticleEffectDefinition(def, errors), "Default effect definition validates");
-        VFX_CORE_CHECK(Axle::ValidateSubEmitterGraph(def, errors), "Default sub-emitter graph validates");
+        VFX_CORE_CHECK(Kite::ValidateParticleEffectDefinition(def, errors), "Default effect definition validates");
+        VFX_CORE_CHECK(Kite::ValidateSubEmitterGraph(def, errors), "Default sub-emitter graph validates");
 
-        const std::string text = Axle::ParticleEffectSerializer::Serialize(def);
+        const std::string text = Kite::ParticleEffectSerializer::Serialize(def);
         VFX_CORE_CHECK(!text.empty(), "Serialized effect text is non-empty");
 
-        Axle::ParticleEffectDefinition loaded;
-        std::vector<Axle::VFXDiagnostic> diags;
-        VFX_CORE_CHECK(Axle::ParticleEffectSerializer::Deserialize(text, loaded, &diags),
+        Kite::ParticleEffectDefinition loaded;
+        std::vector<Kite::VFXDiagnostic> diags;
+        VFX_CORE_CHECK(Kite::ParticleEffectSerializer::Deserialize(text, loaded, &diags),
                        "Effect deserializes cleanly");
         VFX_CORE_CHECK(loaded == def, "Serialized and deserialized definitions match");
         return true;
     }
 
     bool TestCollisionForceCurlAndMeshSampler() {
-        Axle::ParticleCollisionPlane plane(glm::vec3(0.0f, 1.0f, 0.0f), 0.0f, 0.5f, 0.0f, false);
+        Kite::ParticleCollisionPlane plane(glm::vec3(0.0f, 1.0f, 0.0f), 0.0f, 0.5f, 0.0f, false);
         glm::vec3 pos(0.0f, 0.02f, 0.0f);
         glm::vec3 vel(0.0f, -4.0f, 0.0f);
-        VFX_CORE_CHECK(Axle::ParticleCollisionSolver::ResolvePlane(plane, pos, vel, 0.05f, 0.5f, 0.0f, 0.1f),
+        VFX_CORE_CHECK(Kite::ParticleCollisionSolver::ResolvePlane(plane, pos, vel, 0.05f, 0.5f, 0.0f, 0.1f),
                        "Plane collision resolves penetration");
         VFX_CORE_CHECK(pos.y >= 0.05f - 1e-4f && vel.y > 0.0f, "Plane collision bounces velocity upward");
 
-        const auto attractor = Axle::ParticleForceField::CreateAttractor(glm::vec3(0.0f), 10.0f, 20.0f);
+        const auto attractor = Kite::ParticleForceField::CreateAttractor(glm::vec3(0.0f), 10.0f, 20.0f);
         const glm::vec3 accel = attractor.Evaluate(glm::vec3(5.0f, 0.0f, 0.0f), glm::vec3(0.0f), 0.0f);
         VFX_CORE_CHECK(accel.x < 0.0f, "Attractor pulls particle toward origin");
 
-        const float div = Axle::CurlNoise::ComputeDivergence(glm::vec3(1.25f, -0.75f, 2.5f), 1.0f, 1.0f, 2);
+        const float div = Kite::CurlNoise::ComputeDivergence(glm::vec3(1.25f, -0.75f, 2.5f), 1.0f, 1.0f, 2);
         VFX_CORE_CHECK(std::isfinite(div) && std::abs(div) < 1e-2f, "CurlNoise divergence stays near zero");
 
-        Axle::ParticleMeshSampler sampler;
+        Kite::ParticleMeshSampler sampler;
         const std::vector<glm::vec3> verts = {{0.0f, 0.0f, 0.0f}, {2.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 2.0f}};
         const std::vector<uint32_t> indices = {0, 1, 2};
         VFX_CORE_CHECK(sampler.Build(verts, indices), "MeshSampler builds valid triangle CDF");
@@ -145,7 +145,7 @@ namespace {
     }
 
     bool TestVFXEditorDocumentTransactions() {
-        Axle::VFXEditorDocument doc;
+        Kite::VFXEditorDocument doc;
         doc.NewEffect("DocTx");
         VFX_CORE_CHECK(!doc.IsDirty(), "New document starts clean");
         const auto emitterId = doc.AddEmitter("SparkLayer");
@@ -168,7 +168,7 @@ namespace {
             std::filesystem::create_directories(Root, ec);
         }
         ~ScopedTempWorkspace() {
-            Axle::FileSystem::UnmountPackage();
+            Kite::FileSystem::UnmountPackage();
             std::error_code ec;
             std::filesystem::remove_all(Root, ec);
         }
@@ -191,7 +191,7 @@ namespace {
             out.insert(out.end(), s.begin(), s.end());
         };
 
-        pushU32(0x424D5341u); // Magic
+        pushU32(0x424D534Bu); // Magic
         pushU32(3u);          // Version 3
         pushStr("test-sig");
         pushStr("UnitTriSkel");
@@ -214,67 +214,67 @@ namespace {
         return out;
     }
 
-    Axle::ParticleEffectDefinition MakeRichV3Effect() {
-        Axle::ParticleEffectDefinition def = Axle::CreateDefaultParticleEffect("V3SchemaRich");
+    Kite::ParticleEffectDefinition MakeRichV3Effect() {
+        Kite::ParticleEffectDefinition def = Kite::CreateDefaultParticleEffect("V3SchemaRich");
         def.SchemaVersion = 3;
         def.Seed = 7331;
-        def.AuthoringMode = Axle::VFXAuthoringMode::VisualGraph;
-        def.BoundsPolicy = Axle::VFXBoundsPolicy::AutoFitInStudio;
+        def.AuthoringMode = Kite::VFXAuthoringMode::VisualGraph;
+        def.BoundsPolicy = Kite::VFXBoundsPolicy::AutoFitInStudio;
         def.BoundsMin = {-3.5f, -1.0f, -3.5f};
         def.BoundsMax = {3.5f, 6.0f, 3.5f};
         def.WarmStartSeconds = 1.25f;
         def.Looping = false;
         def.Duration = 7.5f;
-        def.SignificancePolicy = Axle::VFXSignificancePolicy::AuthoritativeGameplay;
+        def.SignificancePolicy = Kite::VFXSignificancePolicy::AuthoritativeGameplay;
         def.QualityScaling = {0.25f, 0.55f, 1.0f, 1.4f};
 
-        Axle::VFXExposedParameter rateParam;
+        Kite::VFXExposedParameter rateParam;
         rateParam.ParamId = "intensity";
         rateParam.DisplayName = "Intensity";
-        rateParam.Type = Axle::VFXValueType::Float;
-        rateParam.DefaultValue = Axle::VFXTypedValue::FromFloat(1.5f);
+        rateParam.Type = Kite::VFXValueType::Float;
+        rateParam.DefaultValue = Kite::VFXTypedValue::FromFloat(1.5f);
         rateParam.HasRange = true;
         rateParam.MinRange = 0.0f;
         rateParam.MaxRange = 4.0f;
         rateParam.Tooltip = "Global emission multiplier";
         def.ExposedParameters.push_back(rateParam);
 
-        Axle::VFXExposedParameter colorParam;
+        Kite::VFXExposedParameter colorParam;
         colorParam.ParamId = "tint";
         colorParam.DisplayName = "Tint";
-        colorParam.Type = Axle::VFXValueType::Color;
-        colorParam.DefaultValue = Axle::VFXTypedValue::FromColor({0.9f, 0.4f, 0.1f, 1.0f});
+        colorParam.Type = Kite::VFXValueType::Color;
+        colorParam.DefaultValue = Kite::VFXTypedValue::FromColor({0.9f, 0.4f, 0.1f, 1.0f});
         def.ExposedParameters.push_back(colorParam);
 
         def.Emitters[0].Id = "primary";
         def.Emitters[0].Name = "Primary";
-        def.Emitters[0].RequestedRoute = Axle::VFXExecutionRoute::GPU;
-        def.Emitters[0].OutputKind = Axle::VFXOutputKind::Mesh;
+        def.Emitters[0].RequestedRoute = Kite::VFXExecutionRoute::GPU;
+        def.Emitters[0].OutputKind = Kite::VFXOutputKind::Mesh;
         def.Emitters[0].SortLayer = 2;
         def.Emitters[0].SortOrder = 10;
-        def.Emitters[0].MeshRef = "test_vfx_pak/mesh/particle.axlemesh";
-        def.Emitters[0].ShapeMeshRef = "test_vfx_pak/mesh/shape.axlebin";
-        def.Emitters[0].ChildEffectRef = "test_vfx_pak/vfx/child.axleasset";
+        def.Emitters[0].MeshRef = "test_vfx_pak/mesh/particle.kitemesh";
+        def.Emitters[0].ShapeMeshRef = "test_vfx_pak/mesh/shape.kitebin";
+        def.Emitters[0].ChildEffectRef = "test_vfx_pak/vfx/child.kiteasset";
         def.Emitters[0].MaterialAssetUUID = 9876543210ULL;
         def.Emitters[0].Resources.UseTexture = true;
         def.Emitters[0].Resources.TexturePath = "test_vfx_pak/tex/diffuse.png";
         def.Emitters[0].Resources.UseNormalMap = true;
         def.Emitters[0].Resources.NormalMapPath = "test_vfx_pak/tex/normal.png";
-        def.Emitters[0].Resources.MaterialPath = "test_vfx_pak/mat/fire.axleasset";
+        def.Emitters[0].Resources.MaterialPath = "test_vfx_pak/mat/fire.kiteasset";
 
-        Axle::EmitterDefinition secondary;
+        Kite::EmitterDefinition secondary;
         secondary.Id = "sparks";
         secondary.Name = "Sparks";
         secondary.TriggerOnly = true;
-        secondary.RequestedRoute = Axle::VFXExecutionRoute::CPU;
-        secondary.OutputKind = Axle::VFXOutputKind::Ribbon;
-        secondary.Config = Axle::ParticleEmitterConfig::CreateSparks();
+        secondary.RequestedRoute = Kite::VFXExecutionRoute::CPU;
+        secondary.OutputKind = Kite::VFXOutputKind::Ribbon;
+        secondary.Config = Kite::ParticleEmitterConfig::CreateSparks();
         def.Emitters.push_back(secondary);
 
-        Axle::VFXEventLink link;
+        Kite::VFXEventLink link;
         link.ChannelId = "link_collision";
         link.SourceEmitterId = "primary";
-        link.Trigger = Axle::SubEmitterTrigger::Collision;
+        link.Trigger = Kite::SubEmitterTrigger::Collision;
         link.TargetEmitterId = "sparks";
         link.SpawnCount = 4;
         link.InheritPosition = true;
@@ -291,10 +291,10 @@ namespace {
 
     bool TestV3SchemaRoundTripAndSemanticHash() {
         const auto def = MakeRichV3Effect();
-        const std::string text = Axle::VFXAssetCodec::Serialize(def);
-        Axle::ParticleEffectDefinition loaded;
-        std::vector<Axle::VFXDiagnostic> diags;
-        VFX_CORE_CHECK(Axle::VFXAssetCodec::Deserialize(text, loaded, &diags), "v3 rich DSL deserializes");
+        const std::string text = Kite::VFXAssetCodec::Serialize(def);
+        Kite::ParticleEffectDefinition loaded;
+        std::vector<Kite::VFXDiagnostic> diags;
+        VFX_CORE_CHECK(Kite::VFXAssetCodec::Deserialize(text, loaded, &diags), "v3 rich DSL deserializes");
         VFX_CORE_CHECK(loaded == def, "v3 rich round-trip preserves all fields");
         VFX_CORE_CHECK(loaded.ComputeSemanticHash() == def.ComputeSemanticHash(), "Semantic hash matches after round-trip");
 
@@ -311,98 +311,98 @@ namespace {
                        "Simulation change must alter ComputeSemanticHash");
 
         auto cyclic = def;
-        Axle::VFXEventLink backEdge;
+        Kite::VFXEventLink backEdge;
         backEdge.ChannelId = "cycle_back";
         backEdge.SourceEmitterId = "sparks";
-        backEdge.Trigger = Axle::SubEmitterTrigger::Death;
+        backEdge.Trigger = Kite::SubEmitterTrigger::Death;
         backEdge.TargetEmitterId = "primary";
         cyclic.EventLinks.push_back(backEdge);
         std::vector<std::string> errors;
-        VFX_CORE_CHECK(!Axle::ValidateParticleEffectDefinition(cyclic, errors),
+        VFX_CORE_CHECK(!Kite::ValidateParticleEffectDefinition(cyclic, errors),
                        "Cyclic EventLinks must fail validation");
         return true;
     }
 
     bool TestAF01IdentityAndDocumentSaveSaveAs() {
-        ScopedTempWorkspace ws("axle_vfx_core_m20_a12_id");
-        const auto filePath = ws.Root / "rich.axleasset";
-        const auto copyPath = ws.Root / "rich_copy.axleasset";
+        ScopedTempWorkspace ws("kite_vfx_core_m20_a12_id");
+        const auto filePath = ws.Root / "rich.kiteasset";
+        const auto copyPath = ws.Root / "rich_copy.kiteasset";
         const auto def = MakeRichV3Effect();
 
         uint64_t uuid1 = 0, uuid2 = 0, uuid3 = 0;
-        VFX_CORE_CHECK(Axle::VFXAssetCodec::SaveToFile(filePath.string(), def, &uuid1), "Initial v3 save succeeds");
+        VFX_CORE_CHECK(Kite::VFXAssetCodec::SaveToFile(filePath.string(), def, &uuid1), "Initial v3 save succeeds");
         VFX_CORE_CHECK(uuid1 != 0 && (uuid1 < 0xBA5E0001ULL || uuid1 > 0xBA5E0005ULL), "UUID is valid and non-reserved");
 
-        VFX_CORE_CHECK(Axle::VFXAssetCodec::SaveToFile(filePath.string(), def, &uuid2, nullptr, false),
+        VFX_CORE_CHECK(Kite::VFXAssetCodec::SaveToFile(filePath.string(), def, &uuid2, nullptr, false),
                        "Overwrite save preserves AF-01 UUID");
         VFX_CORE_CHECK(uuid2 == uuid1, "Save preserves identical UUID");
 
-        const auto saveAsCodecPath = ws.Root / "rich_saveas_codec.axleasset";
-        VFX_CORE_CHECK(!Axle::VFXAssetCodec::SaveToFile(filePath.string(), def, &uuid3, nullptr, true),
+        const auto saveAsCodecPath = ws.Root / "rich_saveas_codec.kiteasset";
+        VFX_CORE_CHECK(!Kite::VFXAssetCodec::SaveToFile(filePath.string(), def, &uuid3, nullptr, true),
                        "AF-01 forbids replacing existing file UUID in-place");
-        VFX_CORE_CHECK(Axle::VFXAssetCodec::SaveToFile(saveAsCodecPath.string(), def, &uuid3, nullptr, true),
+        VFX_CORE_CHECK(Kite::VFXAssetCodec::SaveToFile(saveAsCodecPath.string(), def, &uuid3, nullptr, true),
                        "Save As to new path with forceNewUUID succeeds");
         VFX_CORE_CHECK(uuid3 != 0 && uuid3 != uuid1, "forceNewUUID mints fresh UUID");
 
-        Axle::VFXEditorDocument doc;
-        std::vector<Axle::VFXDiagnostic> diags;
+        Kite::VFXEditorDocument doc;
+        std::vector<Kite::VFXDiagnostic> diags;
         VFX_CORE_CHECK(doc.OpenEffect(filePath.string(), diags), "VFXEditorDocument opens v3 file");
         doc.SetEffectName("V3SchemaRichEdited");
         VFX_CORE_CHECK(doc.Save(diags), "VFXEditorDocument::Save succeeds");
         uint64_t afterDocSave = 0;
-        VFX_CORE_CHECK(Axle::FileSystem::ReadFileIdentity(filePath, afterDocSave) && afterDocSave == uuid1,
+        VFX_CORE_CHECK(Kite::FileSystem::ReadFileIdentity(filePath, afterDocSave) && afterDocSave == uuid1,
                        "VFXEditorDocument::Save preserves AF-01 UUID");
 
         VFX_CORE_CHECK(doc.SaveAs(copyPath.string(), diags), "VFXEditorDocument::SaveAs succeeds");
         uint64_t afterDocSaveAs = 0;
-        VFX_CORE_CHECK(Axle::FileSystem::ReadFileIdentity(copyPath, afterDocSaveAs) &&
+        VFX_CORE_CHECK(Kite::FileSystem::ReadFileIdentity(copyPath, afterDocSaveAs) &&
                            afterDocSaveAs != 0 && afterDocSaveAs != uuid1,
                        "VFXEditorDocument::SaveAs mints new AF-01 UUID");
 
-        const std::string rawNoId = Axle::VFXAssetCodec::Serialize(def);
+        const std::string rawNoId = Kite::VFXAssetCodec::Serialize(def);
         auto writeRaw = [](const std::filesystem::path& p, const std::string& body) {
             std::ofstream out(p, std::ios::binary | std::ios::trunc);
             out.write(body.data(), static_cast<std::streamsize>(body.size()));
         };
-        const auto noIdFile = ws.Root / "no_id.axleasset";
+        const auto noIdFile = ws.Root / "no_id.kiteasset";
         writeRaw(noIdFile, rawNoId);
-        Axle::ParticleEffectDefinition tmp;
-        VFX_CORE_CHECK(!Axle::VFXAssetCodec::LoadFromFile(noIdFile.string(), tmp, nullptr, nullptr, true),
+        Kite::ParticleEffectDefinition tmp;
+        VFX_CORE_CHECK(!Kite::VFXAssetCodec::LoadFromFile(noIdFile.string(), tmp, nullptr, nullptr, true),
                        "LoadFromFile(requireIdentity=true) rejects file without AF-01 header");
 
-        const auto badIdFile = ws.Root / "bad_id.axleasset";
-        writeRaw(badIdFile, "# AxleFileIdentity: 1 invalid_uuid\n" + rawNoId);
-        VFX_CORE_CHECK(!Axle::VFXAssetCodec::LoadFromFile(badIdFile.string(), tmp, nullptr, nullptr, true),
+        const auto badIdFile = ws.Root / "bad_id.kiteasset";
+        writeRaw(badIdFile, "# KiteFileIdentity: 1 invalid_uuid\n" + rawNoId);
+        VFX_CORE_CHECK(!Kite::VFXAssetCodec::LoadFromFile(badIdFile.string(), tmp, nullptr, nullptr, true),
                        "LoadFromFile rejects malformed AF-01 identity");
 
-        const auto reservedIdFile = ws.Root / "reserved_id.axleasset";
-        writeRaw(reservedIdFile, "# AxleFileIdentity: 1 3126722561\n" + rawNoId);
-        VFX_CORE_CHECK(!Axle::VFXAssetCodec::LoadFromFile(reservedIdFile.string(), tmp, nullptr, nullptr, true),
+        const auto reservedIdFile = ws.Root / "reserved_id.kiteasset";
+        writeRaw(reservedIdFile, "# KiteFileIdentity: 1 3126722561\n" + rawNoId);
+        VFX_CORE_CHECK(!Kite::VFXAssetCodec::LoadFromFile(reservedIdFile.string(), tmp, nullptr, nullptr, true),
                        "LoadFromFile rejects reserved builtin identity");
         return true;
     }
 
     bool TestVFSAndPackageDependencyClosure() {
-        ScopedTempWorkspace ws("axle_vfx_core_m20_a12_pak");
-        const auto looseEffectPath = ws.Root / "effect.axleasset";
-        const auto looseAxleBinPath = ws.Root / "shape.axlebin";
-        const auto pakPath = ws.Root / "vfx_bundle.axlepak";
+        ScopedTempWorkspace ws("kite_vfx_core_m20_a12_pak");
+        const auto looseEffectPath = ws.Root / "effect.kiteasset";
+        const auto looseKiteBinPath = ws.Root / "shape.kitebin";
+        const auto pakPath = ws.Root / "vfx_bundle.kitepak";
 
         const auto def = MakeRichV3Effect();
         uint64_t looseUUID = 0;
-        VFX_CORE_CHECK(Axle::VFXAssetCodec::SaveToFile(looseEffectPath.string(), def, &looseUUID), "Save loose effect");
+        VFX_CORE_CHECK(Kite::VFXAssetCodec::SaveToFile(looseEffectPath.string(), def, &looseUUID), "Save loose effect");
 
-        Axle::AxleMeshSource meshSrc;
+        Kite::KiteMeshSource meshSrc;
         meshSrc.Name = "TriangleEmitter";
         meshSrc.Vertices = {{0.0f, 0.0f, 0.0f}, {2.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 2.0f}};
         meshSrc.Normals = {{0.0f, 1.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 1.0f, 0.0f}};
         meshSrc.UVs = {{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}};
         meshSrc.Indices = {0, 1, 2};
-        VFX_CORE_CHECK(Axle::AssetSerializer::SaveToAxleBinary(looseAxleBinPath, meshSrc), "Save loose .axlebin");
+        VFX_CORE_CHECK(Kite::AssetSerializer::SaveToKiteBinary(looseKiteBinPath, meshSrc), "Save loose .kitebin");
 
-        Axle::ParticleMeshSampler looseSampler;
-        VFX_CORE_CHECK(looseSampler.LoadFromVFS(looseAxleBinPath.string()) && looseSampler.IsValid(),
-                       "ParticleMeshSampler loads loose .axlebin");
+        Kite::ParticleMeshSampler looseSampler;
+        VFX_CORE_CHECK(looseSampler.LoadFromVFS(looseKiteBinPath.string()) && looseSampler.IsValid(),
+                       "ParticleMeshSampler loads loose .kitebin");
         VFX_CORE_CHECK(!looseSampler.LoadFromVFS("nonexistent/legacy.obj"),
                        "ParticleMeshSampler rejects .obj meshes");
 
@@ -416,63 +416,63 @@ namespace {
         const auto skelBytes = BuildMinimalSkelGeomV3Bytes();
 
         {
-            Axle::PackageWriter writer;
-            VFX_CORE_CHECK(writer.Begin(pakPath), "Begin .axlepak");
-            VFX_CORE_CHECK(writer.AddFile("test_vfx_pak/vfx/packed.axleasset", looseEffectPath, Axle::UUID(looseUUID), 0),
-                           "Pack .axleasset");
-            VFX_CORE_CHECK(writer.AddFile("test_vfx_pak/mesh/shape.axlebin", looseAxleBinPath, Axle::UUID(0), 0),
-                           "Pack .axlebin");
-            VFX_CORE_CHECK(writer.AddData("test_vfx_pak/mat/fire.axleasset", matDsl.data(), matDsl.size(), Axle::UUID(0), 0),
+            Kite::PackageWriter writer;
+            VFX_CORE_CHECK(writer.Begin(pakPath), "Begin .kitepak");
+            VFX_CORE_CHECK(writer.AddFile("test_vfx_pak/vfx/packed.kiteasset", looseEffectPath, Kite::UUID(looseUUID), 0),
+                           "Pack .kiteasset");
+            VFX_CORE_CHECK(writer.AddFile("test_vfx_pak/mesh/shape.kitebin", looseKiteBinPath, Kite::UUID(0), 0),
+                           "Pack .kitebin");
+            VFX_CORE_CHECK(writer.AddData("test_vfx_pak/mat/fire.kiteasset", matDsl.data(), matDsl.size(), Kite::UUID(0), 0),
                            "Pack material DSL");
-            VFX_CORE_CHECK(writer.AddData("test_vfx_pak/mesh/skel.skelgeom", skelBytes.data(), skelBytes.size(), Axle::UUID(0), 0),
+            VFX_CORE_CHECK(writer.AddData("test_vfx_pak/mesh/skel.skelgeom", skelBytes.data(), skelBytes.size(), Kite::UUID(0), 0),
                            "Pack .skelgeom v3");
-            VFX_CORE_CHECK(writer.Finish(), "Finish .axlepak");
+            VFX_CORE_CHECK(writer.Finish(), "Finish .kitepak");
         }
 
-        VFX_CORE_CHECK(Axle::FileSystem::MountPackage(pakPath), "Mount .axlepak");
+        VFX_CORE_CHECK(Kite::FileSystem::MountPackage(pakPath), "Mount .kitepak");
 
-        Axle::ParticleEffectDefinition pakLoaded;
+        Kite::ParticleEffectDefinition pakLoaded;
         uint64_t pakUUID = 0;
-        std::vector<Axle::VFXDiagnostic> diags;
-        VFX_CORE_CHECK(Axle::VFXAssetCodec::LoadFromFile("test_vfx_pak/vfx/packed.axleasset", pakLoaded, &pakUUID, &diags, true),
-                       "Load v3 effect from mounted .axlepak");
+        std::vector<Kite::VFXDiagnostic> diags;
+        VFX_CORE_CHECK(Kite::VFXAssetCodec::LoadFromFile("test_vfx_pak/vfx/packed.kiteasset", pakLoaded, &pakUUID, &diags, true),
+                       "Load v3 effect from mounted .kitepak");
         VFX_CORE_CHECK(pakUUID == looseUUID && pakLoaded == def,
-                       "Mounted .axlepak load matches loose disk load identically");
+                       "Mounted .kitepak load matches loose disk load identically");
 
-        const auto deps = Axle::VFXAssetCodec::EnumerateVFXDependencies(pakLoaded);
-        auto hasDep = [&](Axle::VFXDependencyKind k, Axle::VFXDependencyRole r, const char* path) {
-            return std::any_of(deps.begin(), deps.end(), [&](const Axle::VFXAssetDependency& d) {
+        const auto deps = Kite::VFXAssetCodec::EnumerateVFXDependencies(pakLoaded);
+        auto hasDep = [&](Kite::VFXDependencyKind k, Kite::VFXDependencyRole r, const char* path) {
+            return std::any_of(deps.begin(), deps.end(), [&](const Kite::VFXAssetDependency& d) {
                 return d.Kind == k && d.Role == r && d.Path == path;
             });
         };
-        VFX_CORE_CHECK(hasDep(Axle::VFXDependencyKind::Texture, Axle::VFXDependencyRole::RequiredForRuntime, "test_vfx_pak/tex/diffuse.png"), "Dep includes diffuse");
-        VFX_CORE_CHECK(hasDep(Axle::VFXDependencyKind::NormalMap, Axle::VFXDependencyRole::RequiredForRuntime, "test_vfx_pak/tex/normal.png"), "Dep includes normal");
-        VFX_CORE_CHECK(hasDep(Axle::VFXDependencyKind::Material, Axle::VFXDependencyRole::RequiredForRuntime, "test_vfx_pak/mat/fire.axleasset"), "Dep includes material");
-        VFX_CORE_CHECK(hasDep(Axle::VFXDependencyKind::Texture, Axle::VFXDependencyRole::RequiredForRuntime, "test_vfx_pak/tex/mat_albedo.png"), "Dep includes material albedo");
-        VFX_CORE_CHECK(hasDep(Axle::VFXDependencyKind::Texture, Axle::VFXDependencyRole::RequiredForRuntime, "test_vfx_pak/tex/graph_noise.png"), "Dep includes MaterialGraph texture");
-        VFX_CORE_CHECK(hasDep(Axle::VFXDependencyKind::MeshSurfaceGeometry, Axle::VFXDependencyRole::RequiredForRuntime, "test_vfx_pak/mesh/shape.axlebin"), "Dep includes shape mesh");
-        VFX_CORE_CHECK(hasDep(Axle::VFXDependencyKind::RenderedMesh, Axle::VFXDependencyRole::RequiredForRuntime, "test_vfx_pak/mesh/particle.axlemesh"), "Dep includes rendered mesh");
-        VFX_CORE_CHECK(hasDep(Axle::VFXDependencyKind::ChildEffect, Axle::VFXDependencyRole::RequiredForRuntime, "test_vfx_pak/vfx/child.axleasset"), "Dep includes child effect");
-        VFX_CORE_CHECK(hasDep(Axle::VFXDependencyKind::EditorReference, Axle::VFXDependencyRole::EditorOnly, "test_vfx_pak/ref/guide.png"), "Dep separates EditorOnly reference");
+        VFX_CORE_CHECK(hasDep(Kite::VFXDependencyKind::Texture, Kite::VFXDependencyRole::RequiredForRuntime, "test_vfx_pak/tex/diffuse.png"), "Dep includes diffuse");
+        VFX_CORE_CHECK(hasDep(Kite::VFXDependencyKind::NormalMap, Kite::VFXDependencyRole::RequiredForRuntime, "test_vfx_pak/tex/normal.png"), "Dep includes normal");
+        VFX_CORE_CHECK(hasDep(Kite::VFXDependencyKind::Material, Kite::VFXDependencyRole::RequiredForRuntime, "test_vfx_pak/mat/fire.kiteasset"), "Dep includes material");
+        VFX_CORE_CHECK(hasDep(Kite::VFXDependencyKind::Texture, Kite::VFXDependencyRole::RequiredForRuntime, "test_vfx_pak/tex/mat_albedo.png"), "Dep includes material albedo");
+        VFX_CORE_CHECK(hasDep(Kite::VFXDependencyKind::Texture, Kite::VFXDependencyRole::RequiredForRuntime, "test_vfx_pak/tex/graph_noise.png"), "Dep includes MaterialGraph texture");
+        VFX_CORE_CHECK(hasDep(Kite::VFXDependencyKind::MeshSurfaceGeometry, Kite::VFXDependencyRole::RequiredForRuntime, "test_vfx_pak/mesh/shape.kitebin"), "Dep includes shape mesh");
+        VFX_CORE_CHECK(hasDep(Kite::VFXDependencyKind::RenderedMesh, Kite::VFXDependencyRole::RequiredForRuntime, "test_vfx_pak/mesh/particle.kitemesh"), "Dep includes rendered mesh");
+        VFX_CORE_CHECK(hasDep(Kite::VFXDependencyKind::ChildEffect, Kite::VFXDependencyRole::RequiredForRuntime, "test_vfx_pak/vfx/child.kiteasset"), "Dep includes child effect");
+        VFX_CORE_CHECK(hasDep(Kite::VFXDependencyKind::EditorReference, Kite::VFXDependencyRole::EditorOnly, "test_vfx_pak/ref/guide.png"), "Dep separates EditorOnly reference");
 
-        Axle::ParticleMeshSampler pakBinSampler;
-        VFX_CORE_CHECK(pakBinSampler.LoadFromVFS("test_vfx_pak/mesh/shape.axlebin") && pakBinSampler.IsValid(),
-                       "ParticleMeshSampler loads .axlebin from .axlepak");
-        Axle::ParticleMeshSampler pakSkelSampler;
+        Kite::ParticleMeshSampler pakBinSampler;
+        VFX_CORE_CHECK(pakBinSampler.LoadFromVFS("test_vfx_pak/mesh/shape.kitebin") && pakBinSampler.IsValid(),
+                       "ParticleMeshSampler loads .kitebin from .kitepak");
+        Kite::ParticleMeshSampler pakSkelSampler;
         VFX_CORE_CHECK(pakSkelSampler.LoadFromVFS("test_vfx_pak/mesh/skel.skelgeom") && pakSkelSampler.IsValid(),
-                       "ParticleMeshSampler loads .skelgeom v3 from .axlepak");
+                       "ParticleMeshSampler loads .skelgeom v3 from .kitepak");
 
         std::mt19937 rng(42u);
         glm::vec3 sp{}, sn{};
         VFX_CORE_CHECK(pakBinSampler.Sample(sp, sn, rng) && std::abs(glm::length(sn) - 1.0f) < 1e-3f,
-                       "Sampled .axlebin triangle yields valid normal");
+                       "Sampled .kitebin triangle yields valid normal");
         VFX_CORE_CHECK(pakSkelSampler.Sample(sp, sn, rng) && std::abs(glm::length(sn) - 1.0f) < 1e-3f,
                        "Sampled .skelgeom v3 triangle yields valid normal");
         return true;
     }
 
     bool TestVFXResourceCacheAndStudioDocument() {
-        const auto root = std::filesystem::temp_directory_path() / "axle_vfx_core_cache_test";
+        const auto root = std::filesystem::temp_directory_path() / "kite_vfx_core_cache_test";
         std::error_code ec;
         std::filesystem::remove_all(root, ec);
         std::filesystem::create_directories(root, ec);
@@ -484,11 +484,11 @@ namespace {
             }
         } cleanup{root};
 
-        const auto assetPath = (root / "cache_test.axleasset").string();
-        const auto copyPath = (root / "cache_test_copy.axleasset").string();
+        const auto assetPath = (root / "cache_test.kiteasset").string();
+        const auto copyPath = (root / "cache_test_copy.kiteasset").string();
 
         // 1. VFXStudioDocument: author, undo/redo, Save, MakeUnique, SaveAs
-        Axle::VFXStudioDocument studioDoc;
+        Kite::VFXStudioDocument studioDoc;
         studioDoc.NewEffect("CacheDoc");
         const auto emId = studioDoc.AddEmitter("Spark");
         VFX_CORE_CHECK(!emId.empty(), "VFXStudioDocument adds emitter");
@@ -499,7 +499,7 @@ namespace {
         VFX_CORE_CHECK(studioDoc.Undo() && studioDoc.GetDefinition().Emitters[0].Config.EmissionRate != 64.0f, "StudioDoc Undo reverts rate");
         VFX_CORE_CHECK(studioDoc.Redo() && studioDoc.GetDefinition().Emitters[0].Config.EmissionRate == 64.0f, "StudioDoc Redo restores rate");
 
-        std::vector<Axle::VFXDiagnostic> diags;
+        std::vector<Kite::VFXDiagnostic> diags;
         VFX_CORE_CHECK(studioDoc.SaveAs(assetPath, diags), "StudioDoc SaveAs writes asset");
         const uint64_t uuid1 = studioDoc.GetIdentityUUID();
         VFX_CORE_CHECK(uuid1 != 0, "StudioDoc SaveAs assigns AF-01 UUID");
@@ -516,9 +516,9 @@ namespace {
                        "MakeUnique + SaveAs allocates a new AF-01 UUID");
 
         // 2. VFXResourceCache: flyweight sharing + Reload generation bump + retain previous on invalid reload
-        Axle::VFXResourceCache cache;
-        auto recA = cache.Acquire(Axle::UUID(uuid1), assetPath, &diags);
-        auto recB = cache.Acquire(Axle::UUID(uuid1), assetPath, &diags);
+        Kite::VFXResourceCache cache;
+        auto recA = cache.Acquire(Kite::UUID(uuid1), assetPath, &diags);
+        auto recB = cache.Acquire(Kite::UUID(uuid1), assetPath, &diags);
         VFX_CORE_CHECK(recA != nullptr && recA.get() == recB.get(),
                        "Two Acquire calls return identical flyweight VFXAssetRecord pointer");
         VFX_CORE_CHECK(recA->Generation == 1 && cache.GetCacheHits() >= 1,
@@ -530,9 +530,9 @@ namespace {
         auto v2 = recA->Definition;
         v2.Emitters[0].Config.EmissionRate = 128.0f;
         uint64_t savedUuid2 = 0;
-        VFX_CORE_CHECK(Axle::VFXAssetCodec::SaveToFile(assetPath, v2, &savedUuid2) && savedUuid2 == uuid1, "Overwrite v2 asset on disk");
+        VFX_CORE_CHECK(Kite::VFXAssetCodec::SaveToFile(assetPath, v2, &savedUuid2) && savedUuid2 == uuid1, "Overwrite v2 asset on disk");
         diags.clear();
-        auto rec2 = cache.Reload(Axle::UUID(uuid1), assetPath, &diags);
+        auto rec2 = cache.Reload(Kite::UUID(uuid1), assetPath, &diags);
         VFX_CORE_CHECK(rec2 != nullptr && rec2->Generation == 2 && rec2->Definition.Emitters[0].Config.EmissionRate == 128.0f,
                        "Valid Reload bumps Generation to 2");
 
@@ -542,14 +542,14 @@ namespace {
             badOut << "NotAValidVFXDocument\n{{{corrupt_syntax\n";
         }
         diags.clear();
-        auto recFallback = cache.Reload(Axle::UUID(uuid1), assetPath, &diags);
+        auto recFallback = cache.Reload(Kite::UUID(uuid1), assetPath, &diags);
         VFX_CORE_CHECK(recFallback != nullptr && recFallback.get() == rec2.get() && recFallback->Generation == 2,
                        "Invalid Reload retains previous valid Generation 2 flyweight");
         VFX_CORE_CHECK(cache.GetLoadFailures() >= 1 && !diags.empty(),
                        "Invalid Reload records failure and emits diagnostics");
 
         // Missing uncached asset -> returns nullptr with zero hidden fallback
-        auto missing = cache.Acquire(Axle::UUID(0), (root / "does_not_exist.axleasset").string(), &diags);
+        auto missing = cache.Acquire(Kite::UUID(0), (root / "does_not_exist.kiteasset").string(), &diags);
         VFX_CORE_CHECK(missing == nullptr, "Uncached missing asset returns nullptr (zero fallback)");
         return true;
     }
@@ -558,9 +558,9 @@ namespace {
         // 1. Bit-exact stability & statistical uniformity across 10,000 samples
         double sum = 0.0;
         for (uint32_t i = 1; i <= 10000; ++i) {
-            const float u = Axle::VFXHashPRNG::Float01(777u, 123u, i, Axle::VFXParamSalt::InitialSpeed, 0u);
+            const float u = Kite::VFXHashPRNG::Float01(777u, 123u, i, Kite::VFXParamSalt::InitialSpeed, 0u);
             VFX_CORE_CHECK(u >= 0.0f && u < 1.0f, "VFXHashPRNG Float01 stays in [0, 1)");
-            const float uRepeat = Axle::VFXHashPRNG::Float01(777u, 123u, i, Axle::VFXParamSalt::InitialSpeed, 0u);
+            const float uRepeat = Kite::VFXHashPRNG::Float01(777u, 123u, i, Kite::VFXParamSalt::InitialSpeed, 0u);
             VFX_CORE_CHECK(u == uRepeat, "VFXHashPRNG Float01 is bit-exact deterministic");
             sum += static_cast<double>(u);
         }
@@ -568,9 +568,9 @@ namespace {
         VFX_CORE_CHECK(std::abs(mean - 0.5) < 0.02, "VFXHashPRNG mean is near 0.5");
 
         // 2. Persistent ParticleUID & RandomFractions survival across ParticlePool swap-delete
-        Axle::ParticlePool pool(4);
+        Kite::ParticlePool pool(4);
         for (uint32_t i = 1; i <= 4; ++i) {
-            Axle::ParticleSpawnData s;
+            Kite::ParticleSpawnData s;
             s.Lifetime = 10.0f;
             s.ParticleUID = i * 10u;
             s.RandomFractions = glm::vec4(static_cast<float>(i) * 0.1f, 0.2f, 0.3f, 0.4f);
@@ -584,8 +584,8 @@ namespace {
                        "Swap-delete preserves surviving RandomFractions");
 
         // 3. Unrelated module invariance (mutating StartRotation & disabling Rotation leaves Position/Velocity/Lifetime/StartSize bit-identical)
-        Axle::ParticleEmitterConfig cfgA = Axle::ParticleEmitterConfig::CreateNeutral();
-        cfgA.Shape.Type = Axle::ParticleEmitterShapeType::Cone;
+        Kite::ParticleEmitterConfig cfgA = Kite::ParticleEmitterConfig::CreateNeutral();
+        cfgA.Shape.Type = Kite::ParticleEmitterShapeType::Cone;
         cfgA.Shape.Radius = 0.5f;
         cfgA.EmissionRate = 0.0f;
         cfgA.StartRotation = {0.0f, 3.14f};
@@ -594,17 +594,17 @@ namespace {
         cfgA.Lifetime = {0.5f, 3.0f};
         cfgA.StartSize = {0.2f, 1.4f};
 
-        Axle::ParticleEmitterConfig cfgB = cfgA;
+        Kite::ParticleEmitterConfig cfgB = cfgA;
         cfgB.Modules.Rotation = false;
         cfgB.StartRotation = {1.0f, 1.0f};
         cfgB.AngularVelocity = {0.0f, 0.0f};
         cfgB.CurlNoise.Enabled = true;
         cfgB.CurlNoise.Strength = 5.0f;
 
-        Axle::ParticleSystem sysA(cfgA);
-        Axle::ParticleSystem sysB(cfgB);
-        sysA.SetDeterministicIdentity(999u, Axle::VFXHashPRNG::HashString32("emitter-main"));
-        sysB.SetDeterministicIdentity(999u, Axle::VFXHashPRNG::HashString32("emitter-main"));
+        Kite::ParticleSystem sysA(cfgA);
+        Kite::ParticleSystem sysB(cfgB);
+        sysA.SetDeterministicIdentity(999u, Kite::VFXHashPRNG::HashString32("emitter-main"));
+        sysB.SetDeterministicIdentity(999u, Kite::VFXHashPRNG::HashString32("emitter-main"));
         sysA.EmitBurst(16);
         sysB.EmitBurst(16);
 
@@ -618,17 +618,17 @@ namespace {
         }
 
         // 4. Emitter reorder invariance ([A, B] vs [B, A] initialized with HashString32(Id))
-        Axle::ParticleEmitterConfig cfgSecond = cfgA;
+        Kite::ParticleEmitterConfig cfgSecond = cfgA;
         cfgSecond.Name = "Second";
         cfgSecond.StartSize = {2.0f, 4.0f};
-        Axle::ParticleSystem firstOrderA(cfgA);
-        Axle::ParticleSystem firstOrderB(cfgSecond);
-        Axle::ParticleSystem swappedOrderB(cfgSecond);
-        Axle::ParticleSystem swappedOrderA(cfgA);
-        firstOrderA.SetDeterministicIdentity(555u, Axle::VFXHashPRNG::HashString32("id-A"));
-        firstOrderB.SetDeterministicIdentity(555u, Axle::VFXHashPRNG::HashString32("id-B"));
-        swappedOrderB.SetDeterministicIdentity(555u, Axle::VFXHashPRNG::HashString32("id-B"));
-        swappedOrderA.SetDeterministicIdentity(555u, Axle::VFXHashPRNG::HashString32("id-A"));
+        Kite::ParticleSystem firstOrderA(cfgA);
+        Kite::ParticleSystem firstOrderB(cfgSecond);
+        Kite::ParticleSystem swappedOrderB(cfgSecond);
+        Kite::ParticleSystem swappedOrderA(cfgA);
+        firstOrderA.SetDeterministicIdentity(555u, Kite::VFXHashPRNG::HashString32("id-A"));
+        firstOrderB.SetDeterministicIdentity(555u, Kite::VFXHashPRNG::HashString32("id-B"));
+        swappedOrderB.SetDeterministicIdentity(555u, Kite::VFXHashPRNG::HashString32("id-B"));
+        swappedOrderA.SetDeterministicIdentity(555u, Kite::VFXHashPRNG::HashString32("id-A"));
         firstOrderA.EmitBurst(10);
         firstOrderB.EmitBurst(10);
         swappedOrderB.EmitBurst(10);
@@ -643,42 +643,42 @@ namespace {
 
     bool TestDistributionsLinearGradientAndLutPacking() {
         // 1. Step, Linear, CubicHermite curves & invalid domain validation
-        Axle::VFXScalarCurve stepCurve;
+        Kite::VFXScalarCurve stepCurve;
         stepCurve.Keys = {
-            {0.0f, 1.0f, 0.0f, 0.0f, Axle::VFXCurveInterpolation::Step},
-            {0.5f, 3.0f, 0.0f, 0.0f, Axle::VFXCurveInterpolation::Step},
-            {1.0f, 5.0f, 0.0f, 0.0f, Axle::VFXCurveInterpolation::Step}
+            {0.0f, 1.0f, 0.0f, 0.0f, Kite::VFXCurveInterpolation::Step},
+            {0.5f, 3.0f, 0.0f, 0.0f, Kite::VFXCurveInterpolation::Step},
+            {1.0f, 5.0f, 0.0f, 0.0f, Kite::VFXCurveInterpolation::Step}
         };
         VFX_CORE_CHECK(stepCurve.Evaluate(0.25f) == 1.0f && stepCurve.Evaluate(0.75f) == 3.0f, "Step curve evaluates flat holds");
 
-        Axle::VFXScalarCurve hermite;
+        Kite::VFXScalarCurve hermite;
         hermite.Keys = {
-            {0.0f, 0.0f, 0.0f, 0.0f, Axle::VFXCurveInterpolation::CubicHermite},
-            {1.0f, 2.0f, 0.0f, 0.0f, Axle::VFXCurveInterpolation::CubicHermite}
+            {0.0f, 0.0f, 0.0f, 0.0f, Kite::VFXCurveInterpolation::CubicHermite},
+            {1.0f, 2.0f, 0.0f, 0.0f, Kite::VFXCurveInterpolation::CubicHermite}
         };
         VFX_CORE_CHECK(std::abs(hermite.Evaluate(0.5f) - 1.0f) < 1e-4f, "Zero-tangent Hermite midpoint is 1.0");
 
-        Axle::VFXScalarCurve badCurve;
-        badCurve.Keys = {{0.8f, 1.0f, 0.0f, 0.0f, Axle::VFXCurveInterpolation::Linear},
-                         {0.2f, std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f, Axle::VFXCurveInterpolation::Linear}};
+        Kite::VFXScalarCurve badCurve;
+        badCurve.Keys = {{0.8f, 1.0f, 0.0f, 0.0f, Kite::VFXCurveInterpolation::Linear},
+                         {0.2f, std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f, Kite::VFXCurveInterpolation::Linear}};
         std::vector<std::string> errs;
         VFX_CORE_CHECK(!badCurve.Validate(errs, "Bad") && !errs.empty(), "Curve Validate catches out-of-order keys and NaN");
 
         // 2. RandomBetweenTwoCurves & particle birth fraction
-        auto dist = Axle::VFXFloatDistribution::MakeRandomBetweenTwoCurves(
-            Axle::VFXScalarCurve::FromLinear(1.0f, 2.0f),
-            Axle::VFXScalarCurve::FromLinear(3.0f, 6.0f));
+        auto dist = Kite::VFXFloatDistribution::MakeRandomBetweenTwoCurves(
+            Kite::VFXScalarCurve::FromLinear(1.0f, 2.0f),
+            Kite::VFXScalarCurve::FromLinear(3.0f, 6.0f));
         VFX_CORE_CHECK(std::abs(dist.Evaluate(0.5f, 0.5f) - 3.0f) < 1e-4f, "Dual curve interpolates at t=0.5, frac=0.5");
 
         // 3. Linear-space ColorAlphaGradient (0 -> 1 midpoint in linear space is 0.5, NOT 0.5^2.2)
-        Axle::ColorGradient legacyGrad(glm::vec4(0.0f, 0.0f, 0.0f, 1.0f), glm::vec4(1.0f, 1.0f, 1.0f, 0.0f));
-        auto linGrad = Axle::VFXColorAlphaGradient::FromColorGradient(legacyGrad, true);
+        Kite::ColorGradient legacyGrad(glm::vec4(0.0f, 0.0f, 0.0f, 1.0f), glm::vec4(1.0f, 1.0f, 1.0f, 0.0f));
+        auto linGrad = Kite::VFXColorAlphaGradient::FromColorGradient(legacyGrad, true);
         const glm::vec4 midLin = linGrad.EvaluateLinear(0.5f);
         VFX_CORE_CHECK(std::abs(midLin.r - 0.5f) < 1e-4f && std::abs(midLin.a - 0.5f) < 1e-4f,
                        "VFXColorAlphaGradient interpolates in scene-linear RGB space");
 
         // 4. 1D RGBA16F LUT packing & readback accuracy
-        Axle::VFXLutAtlas atlas(128);
+        Kite::VFXLutAtlas atlas(128);
         const uint32_t dualRow = atlas.AddDualCurveRow(dist, nullptr);
         const uint32_t gradRow = atlas.AddLinearGradientRow(linGrad);
         const glm::vec4 sampledDual = atlas.SampleRow(dualRow, 0.5f);
@@ -691,15 +691,15 @@ namespace {
                        "LUT byte layout matches width * rows * 4 halfs");
 
         // 5. Disabled distribution settings persist across v3 VFXAssetCodec round-trip
-        auto effect = Axle::CreateDefaultParticleEffect("DistRoundTrip");
+        auto effect = Kite::CreateDefaultParticleEffect("DistRoundTrip");
         auto& cfg = effect.Emitters[0].Config;
         cfg.UseSizeDistribution = false;
         cfg.SizeDistribution = dist;
         cfg.UseLinearColorGradient = false;
         cfg.LinearColorGradient = linGrad;
-        const std::string dsl = Axle::VFXAssetCodec::Serialize(effect);
-        Axle::ParticleEffectDefinition restored;
-        VFX_CORE_CHECK(Axle::VFXAssetCodec::Deserialize(dsl, restored), "Deserialize effect with disabled distributions");
+        const std::string dsl = Kite::VFXAssetCodec::Serialize(effect);
+        Kite::ParticleEffectDefinition restored;
+        VFX_CORE_CHECK(Kite::VFXAssetCodec::Deserialize(dsl, restored), "Deserialize effect with disabled distributions");
         VFX_CORE_CHECK(!restored.Emitters[0].Config.UseSizeDistribution &&
                        restored.Emitters[0].Config.SizeDistribution == dist &&
                        restored.Emitters[0].Config.LinearColorGradient == linGrad,
@@ -708,21 +708,21 @@ namespace {
     }
 
     bool TestBlackboardValidationAndAtomicRename() {
-        Axle::VFXEditorDocument doc;
+        Kite::VFXEditorDocument doc;
         doc.NewEffect("BlackboardDoc");
         const auto emitterId = doc.AddEmitter("Main");
 
-        Axle::VFXExposedParameter rateParam;
+        Kite::VFXExposedParameter rateParam;
         rateParam.ParamId = "intensity";
         rateParam.DisplayName = "Intensity";
-        rateParam.Type = Axle::VFXValueType::Float;
-        rateParam.DefaultValue = Axle::VFXTypedValue::FromFloat(20.0f);
+        rateParam.Type = Kite::VFXValueType::Float;
+        rateParam.DefaultValue = Kite::VFXTypedValue::FromFloat(20.0f);
         rateParam.HasRange = true;
         rateParam.MinRange = 0.0f;
         rateParam.MaxRange = 200.0f;
         VFX_CORE_CHECK(doc.AddExposedParameter(rateParam), "Add Float parameter");
 
-        VFX_CORE_CHECK(doc.AddParameterBinding({"intensity", emitterId, Axle::VFXBindableTarget::EmissionRate}),
+        VFX_CORE_CHECK(doc.AddParameterBinding({"intensity", emitterId, Kite::VFXBindableTarget::EmissionRate}),
                        "Bind Intensity -> EmissionRate");
         VFX_CORE_CHECK(doc.RenameExposedParameter("intensity", "fire_rate"),
                        "RenameExposedParameter atomically renames parameter + bindings");
@@ -736,19 +736,19 @@ namespace {
                        doc.GetDefinition().ParameterBindings[0].ParamId == "fire_rate",
                        "Single Redo re-applies both");
 
-        const std::string dsl = Axle::VFXAssetCodec::Serialize(doc.GetDefinition());
-        Axle::ParticleEffectDefinition loaded;
-        VFX_CORE_CHECK(Axle::VFXAssetCodec::Deserialize(dsl, loaded) && loaded == doc.GetDefinition(),
+        const std::string dsl = Kite::VFXAssetCodec::Serialize(doc.GetDefinition());
+        Kite::ParticleEffectDefinition loaded;
+        VFX_CORE_CHECK(Kite::VFXAssetCodec::Deserialize(dsl, loaded) && loaded == doc.GetDefinition(),
                        "ExposedParameters + ParameterBindings round-trip via VFXAssetCodec");
 
-        Axle::VFXParameterOverrides overrides = {
-            {"fire_rate", Axle::VFXTypedValue::FromFloat(999.0f)},
-            {"removed_param", Axle::VFXTypedValue::FromFloat(1.0f)}
+        Kite::VFXParameterOverrides overrides = {
+            {"fire_rate", Kite::VFXTypedValue::FromFloat(999.0f)},
+            {"removed_param", Kite::VFXTypedValue::FromFloat(1.0f)}
         };
-        Axle::VFXResolvedBlackboard resolved;
-        std::vector<Axle::VFXDiagnostic> diags;
-        Axle::VFXBlackboard::Resolve(loaded, overrides, resolved, &diags);
-        Axle::VFXTypedValue val;
+        Kite::VFXResolvedBlackboard resolved;
+        std::vector<Kite::VFXDiagnostic> diags;
+        Kite::VFXBlackboard::Resolve(loaded, overrides, resolved, &diags);
+        Kite::VFXTypedValue val;
         VFX_CORE_CHECK(resolved.GetValue("fire_rate", val) && val.VecVal.x == 200.0f,
                        "Resolve clamps ranged Float override to MaxRange");
         VFX_CORE_CHECK(diags.size() == 1 && diags[0].Code == "OVERRIDE_PARAM_REMOVED",
@@ -759,16 +759,16 @@ namespace {
     bool TestMotionContinuityAndKinematicModules() {
         // 1. RateOverDistance + TeleportThreshold + NotifyTeleportCut + StartDelay
         {
-            Axle::ParticleEmitterConfig cfg = Axle::ParticleEmitterConfig::CreateNeutral();
+            Kite::ParticleEmitterConfig cfg = Kite::ParticleEmitterConfig::CreateNeutral();
             cfg.MaxParticles = 512;
             cfg.EmissionRate = 0.0f;
             cfg.RateOverDistance = 10.0f;
             cfg.TeleportThreshold = 5.0f;
             cfg.InitialSpeed = {0.0f, 0.0f};
             cfg.Lifetime = {2.0f, 2.0f};
-            cfg.Shape.Type = Axle::ParticleEmitterShapeType::Point;
+            cfg.Shape.Type = Kite::ParticleEmitterShapeType::Point;
 
-            Axle::ParticleSystem sys(cfg);
+            Kite::ParticleSystem sys(cfg);
             sys.SetEmitting(true);
             for (int i = 0; i < 5; ++i) {
                 sys.Update(1.0f / 60.0f, glm::vec3(0.0f));
@@ -801,18 +801,18 @@ namespace {
 
         // 2. StartDelay + Prewarm (with external callback suppression)
         {
-            Axle::ParticleEmitterConfig cfg = Axle::ParticleEmitterConfig::CreateNeutral();
+            Kite::ParticleEmitterConfig cfg = Kite::ParticleEmitterConfig::CreateNeutral();
             cfg.Modules.SubEmitters = true;
             cfg.MaxParticles = 512;
             cfg.EmissionRate = 60.0f;
             cfg.StartDelay = 0.25f;
             cfg.PrewarmTime = 1.0f;
             cfg.Lifetime = {2.0f, 2.0f};
-            cfg.SubEmitters.push_back({Axle::SubEmitterTrigger::Birth, "Child", 1, 1.0f, true, false, 1.0f});
+            cfg.SubEmitters.push_back({Kite::SubEmitterTrigger::Birth, "Child", 1, 1.0f, true, false, 1.0f});
 
-            Axle::ParticleSystem sys(cfg);
+            Kite::ParticleSystem sys(cfg);
             uint32_t externalCalls = 0;
-            sys.SetSubEmitterCallback([&](Axle::SubEmitterTrigger, const std::string&, const glm::vec3&,
+            sys.SetSubEmitterCallback([&](Kite::SubEmitterTrigger, const std::string&, const glm::vec3&,
                                           const glm::vec3&, const glm::vec4&, uint32_t) { ++externalCalls; });
             sys.SetEmitting(true);
             for (int i = 0; i < 10; ++i) sys.Update(0.02f); // 0.20s < 0.25s StartDelay
@@ -831,22 +831,22 @@ namespace {
 
         // 3. Per-axis Local/World VelocityOverLifetime, ForceOverLifetime & OrbitalVelocity
         {
-            Axle::ParticleEmitterConfig localVelCfg = Axle::ParticleEmitterConfig::CreateNeutral();
-            localVelCfg.SimulationSpace = Axle::ParticleSimulationSpace::World;
+            Kite::ParticleEmitterConfig localVelCfg = Kite::ParticleEmitterConfig::CreateNeutral();
+            localVelCfg.SimulationSpace = Kite::ParticleSimulationSpace::World;
             localVelCfg.EmissionRate = 0.0f;
             localVelCfg.InitialSpeed = {0.0f, 0.0f};
             localVelCfg.Drag = 0.0f;
             localVelCfg.Lifetime = {5.0f, 5.0f};
-            localVelCfg.Shape.Type = Axle::ParticleEmitterShapeType::Point;
+            localVelCfg.Shape.Type = Kite::ParticleEmitterShapeType::Point;
             localVelCfg.UseVelocityOverLifetime = true;
             localVelCfg.VelocityOverLifetimeLocalSpace = true;
-            localVelCfg.VelocityOverLifetimeZ = Axle::VFXScalarCurve::FromConstant(10.0f);
+            localVelCfg.VelocityOverLifetimeZ = Kite::VFXScalarCurve::FromConstant(10.0f);
             localVelCfg.UseForceOverLifetime = true;
             localVelCfg.ForceOverLifetimeLocalSpace = false;
-            localVelCfg.ForceOverLifetimeX = Axle::VFXScalarCurve::FromConstant(4.0f);
+            localVelCfg.ForceOverLifetimeX = Kite::VFXScalarCurve::FromConstant(4.0f);
 
             const glm::quat rot90Y = glm::angleAxis(glm::half_pi<float>(), glm::vec3(0.0f, 1.0f, 0.0f));
-            Axle::ParticleSystem sys(localVelCfg);
+            Kite::ParticleSystem sys(localVelCfg);
             sys.EmitBurst(1, glm::vec3(0.0f), rot90Y);
             sys.Update(0.5f, glm::vec3(0.0f), rot90Y);
             const glm::vec3 p = sys.GetPool().GetPositions()[0];
@@ -854,18 +854,18 @@ namespace {
             VFX_CORE_CHECK(p.x > 5.4f && std::abs(p.z) < 0.01f,
                            "Local VelocityOverLifetime rotates with emitter while World ForceOverLifetime stays world-aligned");
 
-            Axle::ParticleEmitterConfig orbCfg = Axle::ParticleEmitterConfig::CreateNeutral();
-            orbCfg.SimulationSpace = Axle::ParticleSimulationSpace::Local;
+            Kite::ParticleEmitterConfig orbCfg = Kite::ParticleEmitterConfig::CreateNeutral();
+            orbCfg.SimulationSpace = Kite::ParticleSimulationSpace::Local;
             orbCfg.EmissionRate = 0.0f;
             orbCfg.InitialSpeed = {0.0f, 0.0f};
             orbCfg.Drag = 0.0f;
             orbCfg.Lifetime = {5.0f, 5.0f};
-            orbCfg.Shape.Type = Axle::ParticleEmitterShapeType::Point;
+            orbCfg.Shape.Type = Kite::ParticleEmitterShapeType::Point;
             orbCfg.OrbitalVelocityEnabled = true;
             orbCfg.OrbitalVelocity = glm::vec3(0.0f, 3.0f, 0.0f);
             orbCfg.OrbitalCenterOffset = glm::vec3(-1.0f, 0.0f, 0.0f);
             orbCfg.OrbitalRadialVelocity = 1.0f;
-            Axle::ParticleSystem orbSys(orbCfg);
+            Kite::ParticleSystem orbSys(orbCfg);
             orbSys.EmitBurst(1);
             orbSys.Update(0.1f);
             const glm::vec3 op = orbSys.GetPool().GetPositions()[0];
@@ -875,7 +875,7 @@ namespace {
 
         // 4. Separate EmitterVelocityInheritance vs SubEmitterConfig::VelocityInheritance + Codec round-trip
         {
-            Axle::ParticleEmitterConfig parentCfg = Axle::ParticleEmitterConfig::CreateNeutral();
+            Kite::ParticleEmitterConfig parentCfg = Kite::ParticleEmitterConfig::CreateNeutral();
             parentCfg.Modules.SubEmitters = true;
             parentCfg.EmissionRate = 0.0f;
             parentCfg.InitialSpeed = {0.0f, 0.0f};
@@ -884,19 +884,19 @@ namespace {
             parentCfg.RateOverDistance = 1.0f;
             parentCfg.TeleportThreshold = 100.0f;
             parentCfg.EmitterVelocityInheritance = 0.5f;
-            parentCfg.Shape.Type = Axle::ParticleEmitterShapeType::Point;
-            parentCfg.SubEmitters.push_back({Axle::SubEmitterTrigger::Birth, "Child", 1, 1.0f, true, true, 0.25f});
+            parentCfg.Shape.Type = Kite::ParticleEmitterShapeType::Point;
+            parentCfg.SubEmitters.push_back({Kite::SubEmitterTrigger::Birth, "Child", 1, 1.0f, true, true, 0.25f});
 
-            Axle::ParticleEmitterConfig childCfg = Axle::ParticleEmitterConfig::CreateNeutral();
+            Kite::ParticleEmitterConfig childCfg = Kite::ParticleEmitterConfig::CreateNeutral();
             childCfg.Name = "Child";
             childCfg.EmissionRate = 0.0f;
             childCfg.InitialSpeed = {0.0f, 0.0f};
             childCfg.Drag = 0.0f;
             childCfg.Lifetime = {2.0f, 2.0f};
-            childCfg.Shape.Type = Axle::ParticleEmitterShapeType::Point;
+            childCfg.Shape.Type = Kite::ParticleEmitterShapeType::Point;
 
-            auto childSys = std::make_shared<Axle::ParticleSystem>(childCfg);
-            Axle::ParticleSystem parentSys(parentCfg);
+            auto childSys = std::make_shared<Kite::ParticleSystem>(childCfg);
+            Kite::ParticleSystem parentSys(parentCfg);
             parentSys.AddChildSystem("Child", childSys);
             parentSys.SetEmitting(true);
             parentSys.Update(0.1f, glm::vec3(0.0f));
@@ -909,59 +909,59 @@ namespace {
                            "SubEmitterConfig::VelocityInheritance (0.25 * 10 = 2.5) applied independently");
 
             // Round-trip & validation check
-            Axle::ParticleEffectDefinition def = Axle::CreateDefaultParticleEffect("MotionSchema");
+            Kite::ParticleEffectDefinition def = Kite::CreateDefaultParticleEffect("MotionSchema");
             parentCfg.UseVelocityOverLifetime = true;
-            parentCfg.VelocityOverLifetimeX = Axle::VFXScalarCurve::FromLinear(0.0f, 5.0f);
+            parentCfg.VelocityOverLifetimeX = Kite::VFXScalarCurve::FromLinear(0.0f, 5.0f);
             parentCfg.UseForceOverLifetime = true;
-            parentCfg.ForceOverLifetimeY = Axle::VFXScalarCurve::FromConstant(-2.0f);
+            parentCfg.ForceOverLifetimeY = Kite::VFXScalarCurve::FromConstant(-2.0f);
             parentCfg.OrbitalVelocityEnabled = true;
             parentCfg.OrbitalVelocity = {0.0f, 1.5f, 0.0f};
             parentCfg.StartDelay = 0.1f;
             parentCfg.PrewarmTime = 0.5f;
             def.Emitters[0].Config = parentCfg;
-            Axle::EmitterDefinition childDef;
+            Kite::EmitterDefinition childDef;
             childDef.Id = "Child";
             childDef.Name = "Child";
             childDef.TriggerOnly = true;
             childDef.Config = childCfg;
             def.Emitters.push_back(std::move(childDef));
-            const std::string dsl = Axle::VFXAssetCodec::Serialize(def);
-            Axle::ParticleEffectDefinition reloaded;
-            VFX_CORE_CHECK(Axle::VFXAssetCodec::Deserialize(dsl, reloaded) && reloaded == def,
+            const std::string dsl = Kite::VFXAssetCodec::Serialize(def);
+            Kite::ParticleEffectDefinition reloaded;
+            VFX_CORE_CHECK(Kite::VFXAssetCodec::Deserialize(dsl, reloaded) && reloaded == def,
                            "M20-03.1 continuity & kinematic fields round-trip cleanly");
 
             reloaded.Emitters[0].Config.PrewarmTime = 12.0f;
             std::vector<std::string> errors;
-            VFX_CORE_CHECK(!Axle::ValidateParticleEffectDefinition(reloaded, errors) && !errors.empty(),
+            VFX_CORE_CHECK(!Kite::ValidateParticleEffectDefinition(reloaded, errors) && !errors.empty(),
                            "PrewarmTime > 10s fails validation cleanly");
         }
         return true;
     }
 
     bool TestSharedTransportAndDeterministicSeek() {
-        Axle::ParticleEmitterConfig cfg = Axle::ParticleEmitterConfig::CreateNeutral();
+        Kite::ParticleEmitterConfig cfg = Kite::ParticleEmitterConfig::CreateNeutral();
         cfg.Modules.SubEmitters = true;
         cfg.EmissionRate = 30.0f;
         cfg.Duration = 4.0f;
         cfg.Looping = true;
         cfg.PrewarmTime = 0.25f;
-        cfg.SubEmitters.push_back({Axle::SubEmitterTrigger::Birth, "Sparks", 1, 1.0f, true, false, 1.0f});
+        cfg.SubEmitters.push_back({Kite::SubEmitterTrigger::Birth, "Sparks", 1, 1.0f, true, false, 1.0f});
 
-        Axle::ParticleEmitterConfig childCfg = Axle::ParticleEmitterConfig::CreateNeutral();
+        Kite::ParticleEmitterConfig childCfg = Kite::ParticleEmitterConfig::CreateNeutral();
         childCfg.Name = "Sparks";
         childCfg.EmissionRate = 0.0f;
 
-        auto setupHarness = [&](Axle::ParticleSystem& sys, std::shared_ptr<Axle::ParticleSystem>& child,
+        auto setupHarness = [&](Kite::ParticleSystem& sys, std::shared_ptr<Kite::ParticleSystem>& child,
                                 uint32_t& externalCalls) {
-            child = std::make_shared<Axle::ParticleSystem>(childCfg);
+            child = std::make_shared<Kite::ParticleSystem>(childCfg);
             child->SetDeterministicIdentity(42u, 200u);
             sys.SetConfig(cfg);
             sys.SetSeed(42u);
             sys.SetDeterministicIdentity(42u, 100u);
             sys.AddChildSystem("Sparks", child);
-            sys.SetSubEmitterCallback([&](Axle::SubEmitterTrigger, const std::string&, const glm::vec3&,
+            sys.SetSubEmitterCallback([&](Kite::SubEmitterTrigger, const std::string&, const glm::vec3&,
                                           const glm::vec3&, const glm::vec4&, uint32_t) { ++externalCalls; });
-            Axle::VFXTransportHooks hooks;
+            Kite::VFXTransportHooks hooks;
             hooks.StepFixed = [&sys](float dt, bool suppressExternalCallbacks) {
                 sys.SetSuppressExternalCallbacks(suppressExternalCallbacks);
                 sys.Update(dt);
@@ -974,10 +974,10 @@ namespace {
         };
 
         uint32_t liveCallbacks = 0;
-        std::shared_ptr<Axle::ParticleSystem> liveChild;
-        Axle::ParticleSystem liveSys;
+        std::shared_ptr<Kite::ParticleSystem> liveChild;
+        Kite::ParticleSystem liveSys;
         auto liveHooks = setupHarness(liveSys, liveChild, liveCallbacks);
-        Axle::VFXTransportController liveTransport({1.0 / 60.0, 60u, 120u, 60.0f});
+        Kite::VFXTransportController liveTransport({1.0 / 60.0, 60u, 120u, 60.0f});
         liveTransport.Restart(liveHooks);
         VFX_CORE_CHECK(liveCallbacks == 0 && liveSys.GetActiveParticleCount() > 0,
                        "Restart runs Prewarm without firing external callbacks");
@@ -987,10 +987,10 @@ namespace {
         VFX_CORE_CHECK(liveCallbacks > 0, "Live stepping fires external callbacks");
 
         uint32_t seekCallbacks = 0;
-        std::shared_ptr<Axle::ParticleSystem> seekChild;
-        Axle::ParticleSystem seekSys;
+        std::shared_ptr<Kite::ParticleSystem> seekChild;
+        Kite::ParticleSystem seekSys;
         auto seekHooks = setupHarness(seekSys, seekChild, seekCallbacks);
-        Axle::VFXTransportController seekTransport({1.0 / 60.0, 60u, 120u, 60.0f});
+        Kite::VFXTransportController seekTransport({1.0 / 60.0, 60u, 120u, 60.0f});
         seekTransport.Restart(seekHooks);
         seekTransport.Seek(1.0f, seekHooks);
         VFX_CORE_CHECK(!seekTransport.IsSeekPending() && seekTransport.GetCurrentTick() == 60 && seekCallbacks == 0,
@@ -1023,15 +1023,15 @@ namespace {
 
         // StopEmitting drains existing particles without emitting new ones; StopAndClear clears pool
         seekTransport.StopEmitting(seekHooks);
-        VFX_CORE_CHECK(seekTransport.GetState() == Axle::VFXPlaybackState::Draining && !seekSys.IsEmitting(),
+        VFX_CORE_CHECK(seekTransport.GetState() == Kite::VFXPlaybackState::Draining && !seekSys.IsEmitting(),
                        "StopEmitting transitions to Draining with emission disabled");
         seekTransport.Pause();
-        VFX_CORE_CHECK(seekTransport.GetState() == Axle::VFXPlaybackState::Paused, "Pause state reflected");
+        VFX_CORE_CHECK(seekTransport.GetState() == Kite::VFXPlaybackState::Paused, "Pause state reflected");
         seekTransport.Resume(seekHooks);
-        VFX_CORE_CHECK(seekTransport.GetState() == Axle::VFXPlaybackState::Playing && seekSys.IsEmitting(),
+        VFX_CORE_CHECK(seekTransport.GetState() == Kite::VFXPlaybackState::Playing && seekSys.IsEmitting(),
                        "Resume restores Playing & emission");
         seekTransport.StopAndClear(seekHooks);
-        VFX_CORE_CHECK(seekTransport.GetState() == Axle::VFXPlaybackState::Stopped &&
+        VFX_CORE_CHECK(seekTransport.GetState() == Kite::VFXPlaybackState::Stopped &&
                            seekSys.GetActiveParticleCount() == 0 && seekChild->GetActiveParticleCount() == 0,
                        "StopAndClear clears pools and resets tick to 0");
         return true;
@@ -1040,22 +1040,22 @@ namespace {
     bool TestBoundedCollisionPrimitivesAndEventOrder() {
         // 1. Authored CollisionSphere exterior bounce + interior containment + PrimitivesInLocalSpace + WorldNormal
         {
-            Axle::ParticleEmitterConfig worldCfg = Axle::ParticleEmitterConfig::CreateNeutral();
+            Kite::ParticleEmitterConfig worldCfg = Kite::ParticleEmitterConfig::CreateNeutral();
             worldCfg.Modules.SubEmitters = true;
             worldCfg.EmissionRate = 0.0f;
             worldCfg.Drag = 0.0f;
             worldCfg.Lifetime = {5.0f, 5.0f};
             worldCfg.Collision.Enabled = true;
-            worldCfg.Collision.CollisionMode = Axle::ParticleCollisionMode::PlanesAndBoxes;
+            worldCfg.Collision.CollisionMode = Kite::ParticleCollisionMode::PlanesAndBoxes;
             worldCfg.Collision.PrimitivesInLocalSpace = false;
             worldCfg.Collision.ParticleRadius = 0.1f;
             worldCfg.Collision.Restitution = 1.0f;
             worldCfg.Collision.Friction = 0.0f;
             worldCfg.Collision.Spheres.emplace_back(glm::vec3(0.0f, 0.0f, 0.0f), 1.0f, false, 1.0f, 0.0f, false);
-            worldCfg.SubEmitters.emplace_back(Axle::SubEmitterTrigger::Collision, "Sparks", 1u, 1.0f);
+            worldCfg.SubEmitters.emplace_back(Kite::SubEmitterTrigger::Collision, "Sparks", 1u, 1.0f);
 
-            Axle::ParticleSystem worldSys(worldCfg);
-            Axle::ParticleSpawnData p;
+            Kite::ParticleSystem worldSys(worldCfg);
+            Kite::ParticleSpawnData p;
             p.Position = glm::vec3(0.0f, 0.9f, 0.0f);
             p.Velocity = glm::vec3(0.0f, -5.0f, 0.0f);
             p.Lifetime = 5.0f;
@@ -1069,14 +1069,14 @@ namespace {
                            "Collision event carries surface WorldNormal and persistent SourceParticleUID");
 
             // Local-space containment sphere with shifted emitter origin (10, 0, 0)
-            Axle::ParticleEmitterConfig localCfg = worldCfg;
-            localCfg.SimulationSpace = Axle::ParticleSimulationSpace::World;
+            Kite::ParticleEmitterConfig localCfg = worldCfg;
+            localCfg.SimulationSpace = Kite::ParticleSimulationSpace::World;
             localCfg.Collision.PrimitivesInLocalSpace = true;
             localCfg.Collision.Spheres.clear();
             localCfg.Collision.Spheres.emplace_back(glm::vec3(0.0f), 2.0f, true, 1.0f, 0.0f, false);
 
-            Axle::ParticleSystem localSys(localCfg);
-            Axle::ParticleSpawnData lp;
+            Kite::ParticleSystem localSys(localCfg);
+            Kite::ParticleSpawnData lp;
             lp.Position = glm::vec3(11.95f, 0.0f, 0.0f);
             lp.Velocity = glm::vec3(5.0f, 0.0f, 0.0f);
             lp.Lifetime = 5.0f;
@@ -1089,12 +1089,12 @@ namespace {
 
         // 2. Per-emitter & scene-wide MaxQueriesPerTick + DroppedCollisionQueries + DroppedEvents
         {
-            Axle::ParticleEmitterConfig qCfg = Axle::ParticleEmitterConfig::CreateNeutral();
+            Kite::ParticleEmitterConfig qCfg = Kite::ParticleEmitterConfig::CreateNeutral();
             qCfg.Modules.SubEmitters = true;
             qCfg.EmissionRate = 0.0f;
             qCfg.Lifetime = {5.0f, 5.0f};
             qCfg.Collision.Enabled = true;
-            qCfg.Collision.CollisionMode = Axle::ParticleCollisionMode::ScenePhysics;
+            qCfg.Collision.CollisionMode = Kite::ParticleCollisionMode::ScenePhysics;
             qCfg.Collision.MaxQueriesPerTick = 3;
             qCfg.Collision.WorldRaycast = [](const glm::vec3& origin, const glm::vec3& dir, float, glm::vec3& hitPt,
                                              glm::vec3& hitNrm) -> bool {
@@ -1102,12 +1102,12 @@ namespace {
                 hitNrm = glm::vec3(0.0f, 1.0f, 0.0f);
                 return true;
             };
-            qCfg.SubEmitters.emplace_back(Axle::SubEmitterTrigger::Collision, "Sparks", 1u, 1.0f);
+            qCfg.SubEmitters.emplace_back(Kite::SubEmitterTrigger::Collision, "Sparks", 1u, 1.0f);
 
-            Axle::ParticleSystem qSys(qCfg);
+            Kite::ParticleSystem qSys(qCfg);
             qSys.SetMaxQueuedEvents(2);
             for (int k = 0; k < 5; ++k) {
-                Axle::ParticleSpawnData sp;
+                Kite::ParticleSpawnData sp;
                 sp.ParticleUID = static_cast<uint32_t>(k + 1);
                 sp.Position = glm::vec3(static_cast<float>(k), 0.1f, 0.0f);
                 sp.Velocity = glm::vec3(0.0f, -2.0f, 0.0f);
@@ -1126,10 +1126,10 @@ namespace {
 
         // 3. CollisionSphere & 64-layer settings serialization + negative radius validation rejection
         {
-            Axle::ParticleEffectDefinition def = Axle::CreateDefaultParticleEffect("CollisionSchema");
+            Kite::ParticleEffectDefinition def = Kite::CreateDefaultParticleEffect("CollisionSchema");
             auto& col = def.Emitters[0].Config.Collision;
             col.Enabled = true;
-            col.CollisionMode = Axle::ParticleCollisionMode::PlanesAndBoxes;
+            col.CollisionMode = Kite::ParticleCollisionMode::PlanesAndBoxes;
             col.PrimitivesInLocalSpace = true;
             col.CollisionLayerMask = (1ull << 0) | (1ull << 3);
             col.IgnoreTriggers = false;
@@ -1138,14 +1138,14 @@ namespace {
             col.MaxQueriesPerTick = 64;
             col.Spheres.emplace_back(glm::vec3(1.0f, 2.0f, -1.0f), 1.75f, true, 0.4f, 0.25f, true);
 
-            const std::string dsl = Axle::VFXAssetCodec::Serialize(def);
-            Axle::ParticleEffectDefinition reloaded;
-            VFX_CORE_CHECK(Axle::VFXAssetCodec::Deserialize(dsl, reloaded) && reloaded == def,
+            const std::string dsl = Kite::VFXAssetCodec::Serialize(def);
+            Kite::ParticleEffectDefinition reloaded;
+            VFX_CORE_CHECK(Kite::VFXAssetCodec::Deserialize(dsl, reloaded) && reloaded == def,
                            "M20-04.1 CollisionSphere & query budget schema round-trips losslessly");
 
             reloaded.Emitters[0].Config.Collision.Spheres[0].Radius = -0.5f;
             std::vector<std::string> errors;
-            VFX_CORE_CHECK(!Axle::ValidateParticleEffectDefinition(reloaded, errors) && !errors.empty(),
+            VFX_CORE_CHECK(!Kite::ValidateParticleEffectDefinition(reloaded, errors) && !errors.empty(),
                            "Negative CollisionSphere radius fails validation cleanly");
         }
         return true;
@@ -1154,10 +1154,10 @@ namespace {
     bool TestRibbonsFlipbookClampAnd3DTransforms() {
         // 1. VFXRibbonBuilder: continuity keyed by (ParticleUID, InstanceGeneration, ContinuityEpoch)
         //    across pool slot reuse, miter clamping, bounds, Stretch/Wrap UVs, death fade & teleport breaks.
-        Axle::ParticleEmitterConfig ribCfg = Axle::ParticleEmitterConfig::CreateNeutral();
+        Kite::ParticleEmitterConfig ribCfg = Kite::ParticleEmitterConfig::CreateNeutral();
         ribCfg.TextureCols = 3;
         ribCfg.TextureRows = 2;
-        ribCfg.FlipbookLoopMode = Axle::ParticleFlipbookLoopMode::Clamp;
+        ribCfg.FlipbookLoopMode = Kite::ParticleFlipbookLoopMode::Clamp;
         ribCfg.SubFrameBlending = true;
         ribCfg.Enable3DOrientation = true;
         ribCfg.StartScale3D = {1.2f, 2.5f, 0.75f};
@@ -1169,13 +1169,13 @@ namespace {
         ribCfg.Ribbon.MaxNodesPerTrail = 32u;
         ribCfg.Ribbon.MaxMiterRatio = 1.5f;
         ribCfg.Ribbon.MaxLifetime = 0.5f;
-        ribCfg.Ribbon.UVMode = Axle::VFXRibbonUVMode::Stretch;
-        ribCfg.Ribbon.Alignment = Axle::VFXRibbonAlignment::Axial;
+        ribCfg.Ribbon.UVMode = Kite::VFXRibbonUVMode::Stretch;
+        ribCfg.Ribbon.Alignment = Kite::VFXRibbonAlignment::Axial;
 
-        Axle::ParticlePool pool(4);
-        Axle::VFXRibbonBuilder builder;
+        Kite::ParticlePool pool(4);
+        Kite::VFXRibbonBuilder builder;
 
-        Axle::ParticleSpawnData p1;
+        Kite::ParticleSpawnData p1;
         p1.ParticleUID = 1001u;
         p1.Position = {0.0f, 0.0f, 0.0f};
         p1.Lifetime = 2.0f;
@@ -1202,13 +1202,13 @@ namespace {
         for (const auto& node : outStretch.Nodes) {
             VFX_CORE_CHECK(node.HalfWidth <= 0.3f * ribCfg.Ribbon.MaxMiterRatio + 1e-4f,
                            "Acute miter expansion obeys MaxMiterRatio clamp");
-            VFX_CORE_CHECK((node.SegmentFlags & Axle::VFXRibbonSegmentFlag_AxialAlign) != 0u,
+            VFX_CORE_CHECK((node.SegmentFlags & Kite::VFXRibbonSegmentFlag_AxialAlign) != 0u,
                            "Axial ribbon sets AxialAlign flag");
         }
 
         // Reuse pool slot 0 with a NEW ParticleUID at a far position — must NOT stitch to UID 1001
         pool.Kill(slotA);
-        Axle::ParticleSpawnData p2;
+        Kite::ParticleSpawnData p2;
         p2.ParticleUID = 2002u;
         p2.Position = {10.0f, 0.0f, 0.0f};
         p2.Lifetime = 2.0f;
@@ -1254,7 +1254,7 @@ namespace {
 
         // Wrap UVMode + Reset clears all trails
         auto wrapCfg = ribCfg;
-        wrapCfg.Ribbon.UVMode = Axle::VFXRibbonUVMode::Wrap;
+        wrapCfg.Ribbon.UVMode = Kite::VFXRibbonUVMode::Wrap;
         wrapCfg.Ribbon.UVTileLength = 0.5f;
         pool.Spawn(p2);
         builder.Update(pool, wrapCfg, 1u, 0.05f);
@@ -1266,7 +1266,7 @@ namespace {
         VFX_CORE_CHECK(builder.GetActiveTrailCount() == 0u, "Reset clears all active ribbon trails");
 
         // 2. Flipbook Clamp vs Wrap + !SubFrameBlending + 3D transforms in ParticleSystem
-        Axle::ParticleEmitterConfig flipCfg = Axle::ParticleEmitterConfig::CreateNeutral();
+        Kite::ParticleEmitterConfig flipCfg = Kite::ParticleEmitterConfig::CreateNeutral();
         flipCfg.EmissionRate = 0.0f;
         flipCfg.Lifetime = {1.0f, 1.0f};
         flipCfg.Modules.TextureSheet = true;
@@ -1274,13 +1274,13 @@ namespace {
         flipCfg.TextureRows = 2;
         flipCfg.TotalFrames = 6;
         flipCfg.AnimationCycles = 2.0f;
-        flipCfg.FlipbookLoopMode = Axle::ParticleFlipbookLoopMode::Clamp;
+        flipCfg.FlipbookLoopMode = Kite::ParticleFlipbookLoopMode::Clamp;
         flipCfg.SubFrameBlending = true;
         flipCfg.Enable3DOrientation = true;
         flipCfg.StartScale3D = {1.5f, 0.5f, 2.0f};
         flipCfg.AngularVelocity3D = {0.0f, 1.5f, 0.0f};
         {
-            Axle::ParticleSystem sys(flipCfg);
+            Kite::ParticleSystem sys(flipCfg);
             sys.EmitBurst(1);
             VFX_CORE_CHECK(sys.GetPool().GetActiveCount() == 1u, "EmitBurst spawns 1 particle");
             sys.Update(0.9f); // t=0.9 * AnimationCycles=2.0 -> 1.8 (> 1.0): Clamp holds final frame 5 (col=2,row=1)
@@ -1297,9 +1297,9 @@ namespace {
                            "3D scale & unit quaternion orientation integrate cleanly");
         }
         {
-            flipCfg.FlipbookLoopMode = Axle::ParticleFlipbookLoopMode::Wrap;
+            flipCfg.FlipbookLoopMode = Kite::ParticleFlipbookLoopMode::Wrap;
             flipCfg.SubFrameBlending = false;
-            Axle::ParticleSystem sys(flipCfg);
+            Kite::ParticleSystem sys(flipCfg);
             sys.EmitBurst(1);
             sys.Update(0.75f);
             const auto uv0 = sys.GetPool().GetUVOffsetScales()[0];
@@ -1312,17 +1312,17 @@ namespace {
 
         // 3. VFXAssetCodec round-trip + validation for Ribbon/FlipbookLoopMode/CastShadows/3D transforms
         {
-            Axle::ParticleEffectDefinition def = Axle::CreateDefaultParticleEffect("M20B23Schema");
-            def.Emitters[0].OutputKind = Axle::VFXOutputKind::Ribbon;
+            Kite::ParticleEffectDefinition def = Kite::CreateDefaultParticleEffect("M20B23Schema");
+            def.Emitters[0].OutputKind = Kite::VFXOutputKind::Ribbon;
             def.Emitters[0].Config = ribCfg;
-            const std::string text = Axle::VFXAssetCodec::Serialize(def);
-            Axle::ParticleEffectDefinition reloaded;
-            VFX_CORE_CHECK(Axle::VFXAssetCodec::Deserialize(text, reloaded) && reloaded == def,
+            const std::string text = Kite::VFXAssetCodec::Serialize(def);
+            Kite::ParticleEffectDefinition reloaded;
+            VFX_CORE_CHECK(Kite::VFXAssetCodec::Deserialize(text, reloaded) && reloaded == def,
                            "M20-B2.3 Ribbon, FlipbookLoopMode, CastShadows and 3D transforms round-trip cleanly");
 
             reloaded.Emitters[0].Config.Ribbon.MaxMiterRatio = 0.5f;
             std::vector<std::string> errors;
-            VFX_CORE_CHECK(!Axle::ValidateParticleEffectDefinition(reloaded, errors) && !errors.empty(),
+            VFX_CORE_CHECK(!Kite::ValidateParticleEffectDefinition(reloaded, errors) && !errors.empty(),
                            "Ribbon MaxMiterRatio < 1.0 fails validation");
         }
         return true;
@@ -1331,13 +1331,13 @@ namespace {
     bool TestScalabilityBoundsSignificanceAndPool() {
         // 1. Conservative local/world bounds + padding + invalid rejection
         {
-            VFX_CORE_CHECK(!Axle::VFXBounds::ValidateLocalBounds({2.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}),
+            VFX_CORE_CHECK(!Kite::VFXBounds::ValidateLocalBounds({2.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}),
                            "Inverted local bounds fail validation");
             const float qnan = std::numeric_limits<float>::quiet_NaN();
-            VFX_CORE_CHECK(!Axle::VFXBounds::ValidateLocalBounds({qnan, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}),
+            VFX_CORE_CHECK(!Kite::VFXBounds::ValidateLocalBounds({qnan, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}),
                            "NaN local bounds fail validation");
 
-            Axle::ParticleEffectDefinition def = Axle::CreateDefaultParticleEffect("BoundsTest");
+            Kite::ParticleEffectDefinition def = Kite::CreateDefaultParticleEffect("BoundsTest");
             def.BoundsMin = {-1.0f, -1.0f, -1.0f};
             def.BoundsMax = {1.0f, 1.0f, 1.0f};
             def.Emitters[0].Config.StartSize = {2.0f, 4.0f};
@@ -1345,14 +1345,14 @@ namespace {
             def.Emitters[0].Config.StartScale3D = {1.0f, 2.0f, 1.0f};
             def.Emitters[0].LocalTransform.Translation = {1.0f, 0.0f, 0.0f};
 
-            const auto localB = Axle::VFXBounds::ComputeConservativeLocalBounds(def);
+            const auto localB = Kite::VFXBounds::ComputeConservativeLocalBounds(def);
             VFX_CORE_CHECK(localB.Valid &&
                                localB.Min.x <= -7.0f + 1e-4f &&
                                localB.Max.x >= 8.0f - 1e-4f &&
                                localB.Max.y >= 7.0f - 1e-4f,
                            "Conservative local bounds pad for max size/3D scale and emitter offset");
 
-            const auto worldB = Axle::VFXBounds::TransformAABBToWorld(
+            const auto worldB = Kite::VFXBounds::TransformAABBToWorld(
                 {-1.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f},
                 {10.0f, 5.0f, -3.0f},
                 glm::angleAxis(glm::half_pi<float>(), glm::vec3(0.0f, 0.0f, 1.0f)),
@@ -1370,56 +1370,56 @@ namespace {
             const glm::mat4 view = glm::lookAtRH(glm::vec3(0.0f, 0.0f, 0.0f),
                                                  glm::vec3(0.0f, 0.0f, -1.0f),
                                                  glm::vec3(0.0f, 1.0f, 0.0f));
-            Axle::VFXSignificanceObserver obs{};
+            Kite::VFXSignificanceObserver obs{};
             obs.Valid = true;
             obs.CameraPosition = {0.0f, 0.0f, 0.0f};
-            obs.Frustum = Axle::VFXFrustumPlanes::FromViewProjection(proj * view, true);
+            obs.Frustum = Kite::VFXFrustumPlanes::FromViewProjection(proj * view, true);
             obs.HasFrustum = true;
 
-            Axle::VFXSignificanceThresholds th{};
+            Kite::VFXSignificanceThresholds th{};
             th.MediumDistance = 20.0f;
             th.LowDistance = 50.0f;
             th.MaxDistance = 100.0f;
-            Axle::VFXQualityScaling qs{};
+            Kite::VFXQualityScaling qs{};
 
-            const auto dHigh = Axle::VFXScalability::EvaluateSignificance(
-                Axle::VFXSignificancePolicy::Cosmetic, Axle::VFXOffscreenPolicy::PauseAndHold,
-                qs, Axle::VFXQualityLevel::High, th, obs, {-1.0f, -1.0f, -11.0f}, {1.0f, 1.0f, -9.0f}, 0.0f, 10u);
-            VFX_CORE_CHECK(dHigh.Tier == Axle::VFXSignificanceTier::High && dHigh.TickDivisor == 1u &&
+            const auto dHigh = Kite::VFXScalability::EvaluateSignificance(
+                Kite::VFXSignificancePolicy::Cosmetic, Kite::VFXOffscreenPolicy::PauseAndHold,
+                qs, Kite::VFXQualityLevel::High, th, obs, {-1.0f, -1.0f, -11.0f}, {1.0f, 1.0f, -9.0f}, 0.0f, 10u);
+            VFX_CORE_CHECK(dHigh.Tier == Kite::VFXSignificanceTier::High && dHigh.TickDivisor == 1u &&
                                std::abs(dHigh.EffectiveSpawnScale - 1.0f) < 1e-4f &&
                                dHigh.ShouldRender && dHigh.ShouldSimulate && dHigh.ShouldEmit,
                            "Near in-frustum cosmetic effect selects High tier");
 
-            const auto dMedLowQual = Axle::VFXScalability::EvaluateSignificance(
-                Axle::VFXSignificancePolicy::Cosmetic, Axle::VFXOffscreenPolicy::PauseAndHold,
-                qs, Axle::VFXQualityLevel::Low, th, obs, {-1.0f, -1.0f, -32.0f}, {1.0f, 1.0f, -30.0f}, 0.0f, 10u);
-            VFX_CORE_CHECK(dMedLowQual.Tier == Axle::VFXSignificanceTier::Medium && dMedLowQual.TickDivisor == 2u &&
+            const auto dMedLowQual = Kite::VFXScalability::EvaluateSignificance(
+                Kite::VFXSignificancePolicy::Cosmetic, Kite::VFXOffscreenPolicy::PauseAndHold,
+                qs, Kite::VFXQualityLevel::Low, th, obs, {-1.0f, -1.0f, -32.0f}, {1.0f, 1.0f, -30.0f}, 0.0f, 10u);
+            VFX_CORE_CHECK(dMedLowQual.Tier == Kite::VFXSignificanceTier::Medium && dMedLowQual.TickDivisor == 2u &&
                                std::abs(dMedLowQual.EffectiveSpawnScale - (0.75f * 0.35f)) < 1e-4f,
                            "Medium-distance cosmetic effect applies Medium TickDivisor=2 and QualityScaling");
 
-            const auto dFarDist = Axle::VFXScalability::EvaluateSignificance(
-                Axle::VFXSignificancePolicy::Cosmetic, Axle::VFXOffscreenPolicy::PauseAndHold,
-                qs, Axle::VFXQualityLevel::Ultra, th, obs, {-1.0f, -1.0f, -115.0f}, {1.0f, 1.0f, -112.0f}, 0.0f, 10u);
-            VFX_CORE_CHECK(dFarDist.Tier == Axle::VFXSignificanceTier::CulledOffscreen && dFarDist.DistanceCulled &&
+            const auto dFarDist = Kite::VFXScalability::EvaluateSignificance(
+                Kite::VFXSignificancePolicy::Cosmetic, Kite::VFXOffscreenPolicy::PauseAndHold,
+                qs, Kite::VFXQualityLevel::Ultra, th, obs, {-1.0f, -1.0f, -115.0f}, {1.0f, 1.0f, -112.0f}, 0.0f, 10u);
+            VFX_CORE_CHECK(dFarDist.Tier == Kite::VFXSignificanceTier::CulledOffscreen && dFarDist.DistanceCulled &&
                                !dFarDist.ShouldRender && !dFarDist.ShouldSimulate && !dFarDist.ShouldEmit,
                            "Cosmetic beyond MaxDistance switches to CulledOffscreen (PauseAndHold skips tick)");
 
-            const auto dDrainOffscreen = Axle::VFXScalability::EvaluateSignificance(
-                Axle::VFXSignificancePolicy::Cosmetic, Axle::VFXOffscreenPolicy::SleepAfterDrain,
-                qs, Axle::VFXQualityLevel::High, th, obs, {200.0f, -1.0f, -10.0f}, {202.0f, 1.0f, -8.0f}, 0.0f, 5u);
-            VFX_CORE_CHECK(dDrainOffscreen.Tier == Axle::VFXSignificanceTier::CulledOffscreen &&
+            const auto dDrainOffscreen = Kite::VFXScalability::EvaluateSignificance(
+                Kite::VFXSignificancePolicy::Cosmetic, Kite::VFXOffscreenPolicy::SleepAfterDrain,
+                qs, Kite::VFXQualityLevel::High, th, obs, {200.0f, -1.0f, -10.0f}, {202.0f, 1.0f, -8.0f}, 0.0f, 5u);
+            VFX_CORE_CHECK(dDrainOffscreen.Tier == Kite::VFXSignificanceTier::CulledOffscreen &&
                                dDrainOffscreen.FrustumCulled && !dDrainOffscreen.ShouldRender &&
                                !dDrainOffscreen.ShouldEmit && dDrainOffscreen.ShouldSimulate,
                            "Offscreen SleepAfterDrain continues simulating active particles with emission disabled");
 
-            const auto dDrainDone = Axle::VFXScalability::EvaluateSignificance(
-                Axle::VFXSignificancePolicy::Cosmetic, Axle::VFXOffscreenPolicy::SleepAfterDrain,
-                qs, Axle::VFXQualityLevel::High, th, obs, {200.0f, -1.0f, -10.0f}, {202.0f, 1.0f, -8.0f}, 0.0f, 0u);
+            const auto dDrainDone = Kite::VFXScalability::EvaluateSignificance(
+                Kite::VFXSignificancePolicy::Cosmetic, Kite::VFXOffscreenPolicy::SleepAfterDrain,
+                qs, Kite::VFXQualityLevel::High, th, obs, {200.0f, -1.0f, -10.0f}, {202.0f, 1.0f, -8.0f}, 0.0f, 0u);
             VFX_CORE_CHECK(!dDrainDone.ShouldSimulate, "Offscreen SleepAfterDrain sleeps once alive count reaches 0");
 
-            const auto dAuth = Axle::VFXScalability::EvaluateSignificance(
-                Axle::VFXSignificancePolicy::AuthoritativeGameplay, Axle::VFXOffscreenPolicy::PauseAndHold,
-                qs, Axle::VFXQualityLevel::Low, th, obs, {300.0f, -1.0f, 50.0f}, {302.0f, 1.0f, 52.0f}, 10.0f, 0u);
+            const auto dAuth = Kite::VFXScalability::EvaluateSignificance(
+                Kite::VFXSignificancePolicy::AuthoritativeGameplay, Kite::VFXOffscreenPolicy::PauseAndHold,
+                qs, Kite::VFXQualityLevel::Low, th, obs, {300.0f, -1.0f, 50.0f}, {302.0f, 1.0f, 52.0f}, 10.0f, 0u);
             VFX_CORE_CHECK(dAuth.ShouldSimulate && dAuth.ShouldEmit && dAuth.TickDivisor == 1u &&
                                std::abs(dAuth.EffectiveSpawnScale - 1.0f) < 1e-4f && !dAuth.ShouldRender,
                            "AuthoritativeGameplay remains 100% full-rate simulation offscreen & on Low quality");
@@ -1427,11 +1427,11 @@ namespace {
 
         // 3. VFXInstancePool recycling, generation invalidation, priority/distance eviction & drop counters
         {
-            Axle::VFXInstancePool pool;
+            Kite::VFXInstancePool pool;
             pool.SetMaxActiveInstances(2u);
             pool.SetMaxIdlePerAsset(4u);
 
-            Axle::VFXInstanceHandle hLowFar{}, hMedMid{}, hHighRejected{}, hEvicted{};
+            Kite::VFXInstanceHandle hLowFar{}, hMedMid{}, hHighRejected{}, hEvicted{};
             bool reused = false;
             const glm::vec3 camPos{0.0f, 0.0f, 0.0f};
             VFX_CORE_CHECK(pool.Acquire(100u, 1, {0.0f, 0.0f, 50.0f}, camPos, true, hLowFar, reused, &hEvicted),
@@ -1448,7 +1448,7 @@ namespace {
                            "Lower-priority saturated request drops cleanly without evicting active slots");
 
             // Incoming higher priority (5 > 1) evicts worst (hLowFar) and invalidates its stale handle
-            Axle::VFXInstanceHandle hUrgent{};
+            Kite::VFXInstanceHandle hUrgent{};
             VFX_CORE_CHECK(pool.Acquire(100u, 5, {0.0f, 0.0f, 80.0f}, camPos, true, hUrgent, reused, &hEvicted),
                            "Higher-priority request admits by evicting lowest-priority instance");
             VFX_CORE_CHECK(hEvicted == hLowFar && !pool.IsAlive(hLowFar) && pool.IsAlive(hUrgent) &&
@@ -1458,7 +1458,7 @@ namespace {
             // Explicit release invalidates handle and subsequent acquire recycles the released slot cleanly
             VFX_CORE_CHECK(pool.Release(hMedMid) && !pool.IsAlive(hMedMid) && !pool.Release(hMedMid),
                            "Release invalidates handle immediately and rejects double release");
-            Axle::VFXInstanceHandle hRecycled{};
+            Kite::VFXInstanceHandle hRecycled{};
             VFX_CORE_CHECK(pool.Acquire(100u, 2, {0.0f, 0.0f, 2.0f}, camPos, true, hRecycled, reused) &&
                                reused && hRecycled.Slot == hMedMid.Slot && hRecycled.Generation != hMedMid.Generation &&
                                !pool.IsAlive(hMedMid) && pool.GetRecycleCount() >= 1u,
@@ -1467,10 +1467,10 @@ namespace {
 
         // 4. ParticleSystem scene spawn budget + emission scale + Pool memory accounting
         {
-            Axle::ParticleEmitterConfig cfg = Axle::ParticleEmitterConfig::CreateNeutral();
+            Kite::ParticleEmitterConfig cfg = Kite::ParticleEmitterConfig::CreateNeutral();
             cfg.MaxParticles = 100u;
             cfg.EmissionRate = 100.0f;
-            Axle::ParticleSystem sys(cfg);
+            Kite::ParticleSystem sys(cfg);
             uint32_t sceneSpawnRemaining = 5u;
             uint64_t sceneDroppedSpawns = 0u;
             sys.SetSceneSpawnBudget(&sceneSpawnRemaining, &sceneDroppedSpawns);
@@ -1492,70 +1492,70 @@ namespace {
     }
 
     bool TestVFXRoutePolicyAndCapacity() {
-        Axle::ParticleEffectDefinition effect = Axle::CreateDefaultParticleEffect("RoutePolicyEffect");
-        Axle::EmitterDefinition gpuEmitter = effect.Emitters[0];
+        Kite::ParticleEffectDefinition effect = Kite::CreateDefaultParticleEffect("RoutePolicyEffect");
+        Kite::EmitterDefinition gpuEmitter = effect.Emitters[0];
         gpuEmitter.Id = "GpuSparks";
         gpuEmitter.Name = "GpuSparks";
-        gpuEmitter.RequestedRoute = Axle::VFXExecutionRoute::GPU;
-        gpuEmitter.OutputKind = Axle::VFXOutputKind::Billboard;
+        gpuEmitter.RequestedRoute = Kite::VFXExecutionRoute::GPU;
+        gpuEmitter.OutputKind = Kite::VFXOutputKind::Billboard;
         gpuEmitter.Config.MaxParticles = 128000u;
 
-        const auto gpuRes = Axle::VFXRoutePolicy::ResolveEmitter(gpuEmitter, &effect);
-        VFX_CORE_CHECK(gpuRes.ResolvedRoute == Axle::VFXExecutionRoute::GPU &&
+        const auto gpuRes = Kite::VFXRoutePolicy::ResolveEmitter(gpuEmitter, &effect);
+        VFX_CORE_CHECK(gpuRes.ResolvedRoute == Kite::VFXExecutionRoute::GPU &&
                            !gpuRes.FallbackUsed && !gpuRes.CpuSimulationRequired,
                        "Supported Billboard GPU emitter resolves to GPU without fallback");
 
-        Axle::EmitterDefinition autoEmitter = gpuEmitter;
-        autoEmitter.RequestedRoute = Axle::VFXExecutionRoute::Auto;
-        VFX_CORE_CHECK(Axle::VFXRoutePolicy::ResolveEmitter(autoEmitter, &effect).ResolvedRoute == Axle::VFXExecutionRoute::GPU,
+        Kite::EmitterDefinition autoEmitter = gpuEmitter;
+        autoEmitter.RequestedRoute = Kite::VFXExecutionRoute::Auto;
+        VFX_CORE_CHECK(Kite::VFXRoutePolicy::ResolveEmitter(autoEmitter, &effect).ResolvedRoute == Kite::VFXExecutionRoute::GPU,
                        "Auto route picks GPU when supported and context allows GPU");
 
-        Axle::VFXRouteContext thresholdCtx{};
+        Kite::VFXRouteContext thresholdCtx{};
         thresholdCtx.AutoGpuMinMaxParticles = 200000u;
-        VFX_CORE_CHECK(Axle::VFXRoutePolicy::ResolveEmitter(autoEmitter, &effect, thresholdCtx).ResolvedRoute == Axle::VFXExecutionRoute::CPU,
+        VFX_CORE_CHECK(Kite::VFXRoutePolicy::ResolveEmitter(autoEmitter, &effect, thresholdCtx).ResolvedRoute == Kite::VFXExecutionRoute::CPU,
                        "Auto route honors AutoGpuMinMaxParticles threshold cleanly");
 
-        Axle::EmitterDefinition ribbonGpu = gpuEmitter;
-        ribbonGpu.RequestedRoute = Axle::VFXExecutionRoute::GPU;
-        ribbonGpu.OutputKind = Axle::VFXOutputKind::Ribbon;
-        const auto ribbonRes = Axle::VFXRoutePolicy::ResolveEmitter(ribbonGpu, &effect);
-        VFX_CORE_CHECK(ribbonRes.ResolvedRoute == Axle::VFXExecutionRoute::CPU &&
+        Kite::EmitterDefinition ribbonGpu = gpuEmitter;
+        ribbonGpu.RequestedRoute = Kite::VFXExecutionRoute::GPU;
+        ribbonGpu.OutputKind = Kite::VFXOutputKind::Ribbon;
+        const auto ribbonRes = Kite::VFXRoutePolicy::ResolveEmitter(ribbonGpu, &effect);
+        VFX_CORE_CHECK(ribbonRes.ResolvedRoute == Kite::VFXExecutionRoute::CPU &&
                            ribbonRes.FallbackUsed &&
                            !ribbonRes.DiagnosticReason.empty() &&
                            ribbonRes.DiagnosticCode == "VFX_ROUTE_RIBBON_CPU_ONLY",
                        "Unsupported Ribbon GPU request falls back to CPU with explicit diagnostic");
 
-        Axle::EmitterDefinition physGpu = gpuEmitter;
-        physGpu.RequestedRoute = Axle::VFXExecutionRoute::GPU;
+        Kite::EmitterDefinition physGpu = gpuEmitter;
+        physGpu.RequestedRoute = Kite::VFXExecutionRoute::GPU;
         physGpu.Config.Collision.Enabled = true;
-        physGpu.Config.Collision.CollisionMode = Axle::ParticleCollisionMode::ScenePhysics;
-        const auto physRes = Axle::VFXRoutePolicy::ResolveEmitter(physGpu, &effect);
-        VFX_CORE_CHECK(physRes.ResolvedRoute == Axle::VFXExecutionRoute::CPU &&
+        physGpu.Config.Collision.CollisionMode = Kite::ParticleCollisionMode::ScenePhysics;
+        const auto physRes = Kite::VFXRoutePolicy::ResolveEmitter(physGpu, &effect);
+        VFX_CORE_CHECK(physRes.ResolvedRoute == Kite::VFXExecutionRoute::CPU &&
                            physRes.FallbackUsed &&
                            physRes.DiagnosticCode == "VFX_ROUTE_SCENE_PHYSICS_CPU_ONLY",
                        "Unsupported ScenePhysics GPU request falls back to CPU with explicit diagnostic");
 
-        Axle::EmitterDefinition parentEventSrc = gpuEmitter;
+        Kite::EmitterDefinition parentEventSrc = gpuEmitter;
         parentEventSrc.Id = "ParentCollisionSource";
-        parentEventSrc.RequestedRoute = Axle::VFXExecutionRoute::GPU;
+        parentEventSrc.RequestedRoute = Kite::VFXExecutionRoute::GPU;
         parentEventSrc.Config.Modules.SubEmitters = true;
         parentEventSrc.Config.SubEmitters.push_back(
-            Axle::SubEmitterConfig(Axle::SubEmitterTrigger::Collision, "GpuChildBurst", 4u));
-        const auto evRes = Axle::VFXRoutePolicy::ResolveEmitter(parentEventSrc, &effect);
-        VFX_CORE_CHECK(evRes.ResolvedRoute == Axle::VFXExecutionRoute::CPU &&
+            Kite::SubEmitterConfig(Kite::SubEmitterTrigger::Collision, "GpuChildBurst", 4u));
+        const auto evRes = Kite::VFXRoutePolicy::ResolveEmitter(parentEventSrc, &effect);
+        VFX_CORE_CHECK(evRes.ResolvedRoute == Kite::VFXExecutionRoute::CPU &&
                            evRes.FallbackUsed &&
                            evRes.DiagnosticCode == "VFX_ROUTE_SUBEMITTER_SOURCE_CPU_ONLY",
                        "SubEmitter source emitter falls back to CPU with explicit diagnostic");
 
-        VFX_CORE_CHECK(Axle::VFXRoutePolicy::ComputeGpuPoolCapacity(0u, 524288u) == 1u &&
-                           Axle::VFXRoutePolicy::ComputeGpuPoolCapacity(524288u, 524288u) == 524288u &&
-                           Axle::VFXRoutePolicy::ComputeGpuPoolCapacity(1000000u, 524288u) == 524288u,
+        VFX_CORE_CHECK(Kite::VFXRoutePolicy::ComputeGpuPoolCapacity(0u, 524288u) == 1u &&
+                           Kite::VFXRoutePolicy::ComputeGpuPoolCapacity(524288u, 524288u) == 524288u &&
+                           Kite::VFXRoutePolicy::ComputeGpuPoolCapacity(1000000u, 524288u) == 524288u,
                        "ComputeGpuPoolCapacity bounds requested counts cleanly within [1, cap]");
         return true;
     }
 
     bool TestVFXProgramIRAndHlslGenerator() {
-        using namespace Axle;
+        using namespace Kite;
 
         // 1. Default Stack-equivalent graph lowers cleanly with zero custom shader ops
         ParticleEffectDefinition fx = CreateDefaultParticleEffect("M20C31_ProgramIR");
@@ -1791,6 +1791,6 @@ int main() {
     if (!TestScalabilityBoundsSignificanceAndPool()) return 1;
     if (!TestVFXRoutePolicyAndCapacity()) return 1;
     if (!TestVFXProgramIRAndHlslGenerator()) return 1;
-    std::cout << "AxleVFXCoreTests: all pure-CPU VFX foundation tests passed.\n";
+    std::cout << "KiteVFXCoreTests: all pure-CPU VFX foundation tests passed.\n";
     return 0;
 }

@@ -1,10 +1,10 @@
-#include <Axle/RHI/RHIViewTargets.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
     namespace {
         std::atomic<uint64_t> s_NextViewGeneration{1};
         constexpr std::array<RHIViewTarget, 4> kFroxelSlots = {

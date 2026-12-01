@@ -1,6 +1,6 @@
-#include <Axle/SkeletalMeshImporter.hpp>
+#include <Kite/SkeletalMeshImporter.hpp>
 #include "SkeletalImporterCommon.hpp"
-#include <Axle/GeometryTangents.hpp>
+#include <Kite/GeometryTangents.hpp>
 #include <cgltf.h>
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
@@ -9,7 +9,7 @@
 #include <unordered_set>
 #include <set>
 
-namespace Axle {
+namespace Kite {
 namespace {
 
 bool BuildGltfSkeletonFromSkin(const std::string& rigName,

@@ -1,24 +1,24 @@
-#include <Axle/PluginServices.hpp>
+#include <Kite/PluginServices.hpp>
 #include "PluginSDKConfig.hpp"
-#include <Axle/Scene.hpp>
-#include <Axle/SceneSignificance.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/ExtensionDocument.hpp>
-#include <Axle/SceneDataDocument.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Project.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneSignificance.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/ExtensionDocument.hpp>
+#include <Kite/SceneDataDocument.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Log.hpp>
 #include <algorithm>
 #include <cmath>
 #include <map>
 #include <sstream>
 #include <tuple>
 
-namespace Axle {
+namespace Kite {
 bool ValidatePluginAssetDocument(const std::filesystem::path& path, std::string& error) {
     try {
         std::vector<std::string> errors;
@@ -38,7 +38,7 @@ bool ValidatePluginAssetDocument(const std::filesystem::path& path, std::string&
 }
 namespace {
 using Registry = PluginRuntime::RegistrationRegistry;
-constexpr const char* ExtensionKey = "axle.native.plugins";
+constexpr const char* ExtensionKey = "kite.native.plugins";
 template<class F> bool Checked(F&& operation) noexcept { try { return operation(); } catch (...) { return false; } }
 struct CallbackScope { int& Depth; explicit CallbackScope(int& depth) : Depth(depth) { ++Depth; } ~CallbackScope() { --Depth; } };
 struct NativeType {
@@ -110,7 +110,7 @@ struct PluginServiceSession::State : std::enable_shared_from_this<State> {
         context->Code = Registry::LeaseFor(Registrations, owner); if (!context->Code) return {};
         struct Token { std::weak_ptr<State> Session; std::uint64_t Owner; };
         auto token = std::make_unique<Token>(Token{weak_from_this(), owner});
-        const auto id = "axle.native.owner/" + std::to_string(owner);
+        const auto id = "kite.native.owner/" + std::to_string(owner);
         Owners.emplace(owner, context);
         bool registered = false;
         try { registered = Registry::RegisterFor(Registrations, owner, id.c_str(), token.get(), [](void* value) {
@@ -381,7 +381,7 @@ bool RegisterType(PluginServiceSession::State& state, std::uint64_t owner, const
     auto token = std::make_unique<Token>(Token{state.weak_from_this(), type});
     state.Types.emplace(id, type);
     bool registered = false;
-    try { registered = Registry::RegisterFor(state.Registrations, owner, ("axle.native.type/" + id).c_str(), token.get(), [](void* value) {
+    try { registered = Registry::RegisterFor(state.Registrations, owner, ("kite.native.type/" + id).c_str(), token.get(), [](void* value) {
         std::unique_ptr<Token> token(static_cast<Token*>(value)); token->Type->Active = false;
         if (auto state = token->State.lock()) { const auto found = state->Types.find(token->Type->Id); if (found != state->Types.end() && found->second == token->Type) state->Types.erase(found); }
     }); } catch (...) { state.Types.erase(id); throw; }
@@ -396,7 +396,7 @@ bool PluginServiceSession::Bind(std::string& error) {
     error.clear();
     if (m_State->Alive || m_State->Thread != std::this_thread::get_id()) { error = "Native services require one owner-thread session"; return false; }
     SDK::RuntimeServices api{};
-    api.StructSize = sizeof(api); api.Version = SDK::Version; api.SdkFingerprint = AXLE_PLUGIN_SDK_FINGERPRINT; api.User = m_State.get();
+    api.StructSize = sizeof(api); api.Version = SDK::Version; api.SdkFingerprint = KITE_PLUGIN_SDK_FINGERPRINT; api.User = m_State.get();
     api.Address = [](void* user, std::uint64_t owner, SDK::ServiceAddress service, std::uint64_t sceneId) -> const void* {
         auto* state = Access(user, owner); if (!state) return nullptr;
         auto* scene = SceneData::FindInstance(sceneId);
@@ -479,11 +479,11 @@ bool PluginServiceSession::Bind(std::string& error) {
             lines.push_back(std::move(line)); return true;
         });
     };
-    api.Log = [](void* user, std::uint64_t owner, const char* text) { Checked([&] { if (Access(user, owner) && text) AXLE_INFO("[Plugin {0}] {1}", owner, text); return true; }); };
+    api.Log = [](void* user, std::uint64_t owner, const char* text) { Checked([&] { if (Access(user, owner) && text) KITE_INFO("[Plugin {0}] {1}", owner, text); return true; }); };
     m_State->SimScaleService = {};
     m_State->SimScaleService.StructSize = sizeof(SDK::SimulationScaleService);
     m_State->SimScaleService.Version = SDK::Version;
-    m_State->SimScaleService.SdkFingerprint = AXLE_PLUGIN_SDK_FINGERPRINT;
+    m_State->SimScaleService.SdkFingerprint = KITE_PLUGIN_SDK_FINGERPRINT;
     m_State->SimScaleService.User = m_State.get();
     m_State->SimScaleService.QueryEntity = [](void* user, std::uint64_t owner, SDK::EntityRef ref, SDK::SimulationScaleQueryResult* out) -> SDK::SimulationScaleStatus {
         if (!out) return SDK::SimulationScaleStatus::InvalidArgument;
@@ -562,13 +562,13 @@ bool PluginServiceSession::Bind(std::string& error) {
         out->Status = SDK::SimulationScaleStatus::Ok;
         return SDK::SimulationScaleStatus::Ok;
     };
-    if (!AxleRuntimeHost_BindV1(&api)) { error = "Could not bind the canonical Runtime host"; return false; }
+    if (!KiteRuntimeHost_BindV1(&api)) { error = "Could not bind the canonical Runtime host"; return false; }
     m_State->Alive = true;
     if (!SceneExtensionRegistry::Register(ExtensionKey, [state = m_State](SceneData& scene) {
         std::erase_if(state->Scenes, [](const auto& scene) { return scene.expired(); });
         auto extension = std::make_shared<PluginScene>(scene, state); state->Scenes.push_back(extension); return extension;
     })) {
-        m_State->Alive = false; AxleRuntimeHost_UnbindV1(m_State.get()); error = "Could not attach native services to existing scenes"; return false;
+        m_State->Alive = false; KiteRuntimeHost_UnbindV1(m_State.get()); error = "Could not attach native services to existing scenes"; return false;
     }
     return true;
 }
@@ -580,7 +580,7 @@ void PluginServiceSession::Attach(PluginRuntime::LoadRequest& request) const {
     };
     request.GetService = [](void* user, std::uint64_t owner, std::uint32_t service, std::uint32_t size) -> const void* {
         auto* state = Access(user, owner); if (!state) return nullptr;
-        if (service == SDK::RuntimeService && size <= sizeof(SDK::RuntimeServices)) return AxleRuntimeHost_GetV1();
+        if (service == SDK::RuntimeService && size <= sizeof(SDK::RuntimeServices)) return KiteRuntimeHost_GetV1();
         if (service == SDK::EditorService && state->EditorServices && size <= sizeof(SDK::EditorServices)) return state->EditorServices;
         if (service == SDK::SimulationScaleServiceId && size <= sizeof(SDK::SimulationScaleService)) return &state->SimScaleService;
         return nullptr;
@@ -628,10 +628,10 @@ void PluginServiceSession::Stop() {
     SceneExtensionRegistry::Unregister(ExtensionKey);
     while (!m_State->Owners.empty()) m_State->StopOwner(m_State->Owners.begin()->first);
     for (auto& [id, type] : m_State->Types) type->Active = false;
-    AxleRuntimeHost_UnbindV1(m_State.get());
+    KiteRuntimeHost_UnbindV1(m_State.get());
     PluginRuntime::NativePlugin::CollectRetiredModules();
 }
-const SDK::RuntimeServices& PluginServiceSession::Services() const { return *AxleRuntimeHost_GetV1(); }
+const SDK::RuntimeServices& PluginServiceSession::Services() const { return *KiteRuntimeHost_GetV1(); }
 void PluginServiceSession::SetEditorServices(const SDK::EditorServices* services, std::shared_ptr<void> lifetime) {
     if (m_State->Thread != std::this_thread::get_id()) return;
     m_State->EditorServices = services; m_State->EditorLifetime = std::move(lifetime);

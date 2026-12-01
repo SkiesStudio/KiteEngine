@@ -1,25 +1,25 @@
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/LightingComponents.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/LightingComponents.hpp>
 #include "TestCommon.hpp"
 
 // =============================================================================
 // STEP 22: PHASE 19.2 CORE JOBSYSTEM ENGINE & PARALLEL PROCESSING
 // =============================================================================
 bool RunTest_Step22_Phase19_CoreJobSystemEngine() {
-    using namespace Axle;
+    using namespace Kite;
     std::cout << "\n========================================================" << std::endl;
     std::cout << " [STEP 22 TEST] PHASE 19.2 CORE JOBSYSTEM ENGINE        " << std::endl;
     std::cout << "========================================================" << std::endl;
 
     std::cout << "\n[22.1] Initializing JobSystem & Verifying Hardware Concurrency..." << std::endl;
-    Axle::JobSystem::Init();
-    assert(Axle::JobSystem::IsInitialized());
+    Kite::JobSystem::Init();
+    assert(Kite::JobSystem::IsInitialized());
     
-    uint32_t workerThreads = Axle::JobSystem::GetWorkerThreadCount();
+    uint32_t workerThreads = Kite::JobSystem::GetWorkerThreadCount();
     std::cout << "  -> Active Worker Threads: " << workerThreads << std::endl;
     assert(workerThreads >= 1);
-    assert(Axle::JobSystem::IsMainThread());
-    assert(Axle::JobSystem::GetCurrentThreadIndex() == 0);
+    assert(Kite::JobSystem::IsMainThread());
+    assert(Kite::JobSystem::GetCurrentThreadIndex() == 0);
     std::cout << "  -> PASS: JobSystem initialized. Main thread is thread 0." << std::endl;
 
     std::cout << "\n[22.2] Testing Fine-Grained Parallel Loop (ParallelFor with 250,000 items)..." << std::endl;
@@ -27,7 +27,7 @@ bool RunTest_Step22_Phase19_CoreJobSystemEngine() {
     std::vector<uint64_t> testArray(elementCount, 0);
     std::atomic<uint32_t> processedCount{ 0 };
 
-    Axle::JobSystem::ParallelFor(elementCount, [&](uint32_t index, uint32_t threadNum) {
+    Kite::JobSystem::ParallelFor(elementCount, [&](uint32_t index, uint32_t threadNum) {
         (void)threadNum;
         testArray[index] = (static_cast<uint64_t>(index) * 3) + 7;
         processedCount.fetch_add(1, std::memory_order_relaxed);
@@ -44,7 +44,7 @@ bool RunTest_Step22_Phase19_CoreJobSystemEngine() {
     const uint32_t rangeCount = 50000;
     std::vector<float> floatArray(rangeCount, 0.0f);
 
-    Axle::JobSystem::ParallelForRange(rangeCount, [&](uint32_t start, uint32_t end) {
+    Kite::JobSystem::ParallelForRange(rangeCount, [&](uint32_t start, uint32_t end) {
         for (uint32_t i = start; i < end; ++i) {
             floatArray[i] = static_cast<float>(i) * 0.5f;
         }
@@ -60,7 +60,7 @@ bool RunTest_Step22_Phase19_CoreJobSystemEngine() {
     std::atomic<bool> asyncTaskDone{ false };
     std::atomic<uint32_t> asyncAccumulator{ 0 };
 
-    auto handle = Axle::JobSystem::Dispatch([&]() {
+    auto handle = Kite::JobSystem::Dispatch([&]() {
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
         asyncAccumulator.fetch_add(12345);
         asyncTaskDone.store(true);
@@ -77,11 +77,11 @@ bool RunTest_Step22_Phase19_CoreJobSystemEngine() {
     std::atomic<bool> mainThreadTaskExecuted{ false };
     std::atomic<uint32_t> mainThreadWorkerId{ 999 };
 
-    auto workerHandle = Axle::JobSystem::Dispatch([&]() {
+    auto workerHandle = Kite::JobSystem::Dispatch([&]() {
         // Dispatched on worker thread, enqueue lambda to main thread
-        Axle::JobSystem::DispatchToMainThread([&]() {
-            assert(Axle::JobSystem::IsMainThread());
-            mainThreadWorkerId.store(Axle::JobSystem::GetCurrentThreadIndex());
+        Kite::JobSystem::DispatchToMainThread([&]() {
+            assert(Kite::JobSystem::IsMainThread());
+            mainThreadWorkerId.store(Kite::JobSystem::GetCurrentThreadIndex());
             mainThreadTaskExecuted.store(true);
         });
     });
@@ -90,33 +90,33 @@ bool RunTest_Step22_Phase19_CoreJobSystemEngine() {
 
     // Waiting and pinned work must not reenter Scene/UI completion callbacks.
     assert(!mainThreadTaskExecuted.load());
-    Axle::JobSystem::RunPinnedTasks();
+    Kite::JobSystem::RunPinnedTasks();
     assert(!mainThreadTaskExecuted.load());
-    Axle::JobSystem::PumpMainThreadCompletions();
+    Kite::JobSystem::PumpMainThreadCompletions();
     assert(mainThreadTaskExecuted.load());
     assert(mainThreadWorkerId.load() == 0);
     std::cout << "  -> PASS: Cross-thread callback safely executed on main thread (Thread 0)!" << std::endl;
 
     std::cout << "\n[22.6] Testing JobSystem Shutdown and Re-initialization..." << std::endl;
-    Axle::JobSystem::Shutdown();
-    assert(!Axle::JobSystem::IsInitialized());
+    Kite::JobSystem::Shutdown();
+    assert(!Kite::JobSystem::IsInitialized());
     std::cout << "  -> PASS: Shutdown completed cleanly." << std::endl;
 
-    Axle::JobSystem::Init(2);
-    assert(Axle::JobSystem::IsInitialized());
-    assert(Axle::JobSystem::GetWorkerThreadCount() == 2);
+    Kite::JobSystem::Init(2);
+    assert(Kite::JobSystem::IsInitialized());
+    assert(Kite::JobSystem::GetWorkerThreadCount() == 2);
     std::atomic<int> testCount{ 0 };
-    Axle::JobSystem::ParallelFor(100, [&](uint32_t i) {
+    Kite::JobSystem::ParallelFor(100, [&](uint32_t i) {
         (void)i;
         testCount.fetch_add(1);
     });
     assert(testCount.load() == 100);
-    Axle::JobSystem::Shutdown();
-    assert(!Axle::JobSystem::IsInitialized());
+    Kite::JobSystem::Shutdown();
+    assert(!Kite::JobSystem::IsInitialized());
     std::cout << "  -> PASS: Re-initialization and custom thread pool size verified!" << std::endl;
 
     // Restore default JobSystem for subsequent test steps
-    Axle::JobSystem::Init();
+    Kite::JobSystem::Init();
 
     std::cout << ">>> STEP 22 PASSED: Phase 19.2 Core JobSystem Engine verified! <<<\n" << std::endl;
     return true;
@@ -130,16 +130,16 @@ bool RunTest_Step22_Phase19_CoreJobSystemEngine() {
 #endif
 
 bool RunTest_Step23_Phase19_JoltPhysicsBridgeEnkiTS() {
-    using namespace Axle;
+    using namespace Kite;
     std::cout << "\n========================================================" << std::endl;
     std::cout << " [STEP 23 TEST] PHASE 19.3 JOLT PHYSICS BRIDGE (JobSystemEnkiTS)" << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    if (!Axle::JobSystem::IsInitialized()) {
-        Axle::JobSystem::Init();
+    if (!Kite::JobSystem::IsInitialized()) {
+        Kite::JobSystem::Init();
     }
-    if (!Axle::PhysicsEngine::IsInitialized()) {
-        Axle::PhysicsEngine::Init();
+    if (!Kite::PhysicsEngine::IsInitialized()) {
+        Kite::PhysicsEngine::Init();
     }
 
     std::cout << "\n[23.1] Initializing JobSystemEnkiTS & Verifying Concurrency..." << std::endl;
@@ -150,8 +150,8 @@ bool RunTest_Step23_Phase19_JoltPhysicsBridgeEnkiTS() {
     int concurrency = enkiJobSystem->GetMaxConcurrency();
     std::cout << "  -> JobSystemEnkiTS Concurrency: " << concurrency << std::endl;
     assert(concurrency >= 1);
-    assert(concurrency == static_cast<int>(Axle::JobSystem::GetWorkerThreadCount()));
-    std::cout << "  -> PASS: JobSystemEnkiTS concurrency matches Axle::JobSystem worker threads." << std::endl;
+    assert(concurrency == static_cast<int>(Kite::JobSystem::GetWorkerThreadCount()));
+    std::cout << "  -> PASS: JobSystemEnkiTS concurrency matches Kite::JobSystem worker threads." << std::endl;
 
     std::cout << "\n[23.2] Testing Direct Job Execution & Barrier Synchronization..." << std::endl;
     {
@@ -274,7 +274,7 @@ bool RunTest_Step24_Phase19_ParallelECSProcessing() {
     std::cout << " [STEP 24 TEST] PHASE 19.4: PARALLEL ECS PROCESSING     " << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    using namespace Axle;
+    using namespace Kite;
 
     if (!JobSystem::IsInitialized()) {
         JobSystem::Init();
@@ -523,58 +523,58 @@ bool RunTest_Step25_Phase20_ComponentPerWheelVehicle() {
     std::cout << "[RETIRED] Legacy Vehicle Architecture completely retired. Engine is 100% clean." << std::endl;
     std::cout << "[25.1] Testing vehicle-free SceneSerializer roundtrip..." << std::endl;
 
-    std::filesystem::path testScenePath = "temp_clean_vehicle_free_test.axlescene";
+    std::filesystem::path testScenePath = "temp_clean_vehicle_free_test.kitescene";
 
     // 1. Scene roundtrip test
     {
-        auto srcScene = std::make_shared<Axle::Scene>();
+        auto srcScene = std::make_shared<Kite::Scene>();
         auto propEnt = srcScene->CreateEntity("StaticProp");
-        auto& tc = propEnt.GetComponent<Axle::TransformComponent>();
+        auto& tc = propEnt.GetComponent<Kite::TransformComponent>();
         tc.Translation = glm::vec3(1.0f, 2.0f, 3.0f);
-        propEnt.AddComponent<Axle::PointLightComponent>();
+        propEnt.AddComponent<Kite::PointLightComponent>();
 
-        Axle::SceneSerializer serializer(srcScene.get());
+        Kite::SceneSerializer serializer(srcScene.get());
         bool saved = serializer.Serialize(testScenePath);
         assert(saved);
     }
 
     {
-        auto dstScene = std::make_shared<Axle::Scene>();
-        auto physics = std::make_unique<Axle::PhysicsScene>();
-        Axle::SceneSerializer deserializer(dstScene.get(), physics.get());
+        auto dstScene = std::make_shared<Kite::Scene>();
+        auto physics = std::make_unique<Kite::PhysicsScene>();
+        Kite::SceneSerializer deserializer(dstScene.get(), physics.get());
         bool loaded = deserializer.Deserialize(testScenePath);
         assert(loaded);
 
-        Axle::Entity foundProp;
-        for (auto e : dstScene->GetRegistry().view<Axle::TagComponent>()) {
-            std::string tag = dstScene->GetRegistry().get<Axle::TagComponent>(e).Tag;
-            if (tag == "StaticProp") foundProp = Axle::Entity{ e, dstScene.get() };
+        Kite::Entity foundProp;
+        for (auto e : dstScene->GetRegistry().view<Kite::TagComponent>()) {
+            std::string tag = dstScene->GetRegistry().get<Kite::TagComponent>(e).Tag;
+            if (tag == "StaticProp") foundProp = Kite::Entity{ e, dstScene.get() };
         }
 
         assert(foundProp);
-        assert(foundProp.HasComponent<Axle::PointLightComponent>());
+        assert(foundProp.HasComponent<Kite::PointLightComponent>());
         std::filesystem::remove(testScenePath);
     }
     std::cout << "  -> PASS: Clean SceneSerializer roundtrip verified." << std::endl;
 
     // 2. Prefab roundtrip test
     std::cout << "[25.2] Testing vehicle-free PrefabSerializer roundtrip..." << std::endl;
-    std::filesystem::path testAsmPath = "temp_clean_vehicle_free_test.axleasset";
+    std::filesystem::path testAsmPath = "temp_clean_vehicle_free_test.kiteasset";
     {
-        auto asmScene = std::make_shared<Axle::Scene>();
+        auto asmScene = std::make_shared<Kite::Scene>();
         auto rootProp = asmScene->CreateEntity("RootPropAssembly");
-        rootProp.AddComponent<Axle::MeshInstance3D>();
+        rootProp.AddComponent<Kite::MeshInstance3D>();
 
-        bool saved = Axle::PrefabSerializer::Serialize(testAsmPath, rootProp);
+        bool saved = Kite::PrefabSerializer::Serialize(testAsmPath, rootProp);
         assert(saved);
     }
 
     {
-        auto testScene = std::make_shared<Axle::Scene>();
-        auto physics = std::make_unique<Axle::PhysicsScene>();
-        Axle::Entity spawned = Axle::PrefabSerializer::Deserialize(testAsmPath, testScene.get(), physics.get());
+        auto testScene = std::make_shared<Kite::Scene>();
+        auto physics = std::make_unique<Kite::PhysicsScene>();
+        Kite::Entity spawned = Kite::PrefabSerializer::Deserialize(testAsmPath, testScene.get(), physics.get());
         assert(spawned);
-        assert(spawned.HasComponent<Axle::MeshInstance3D>());
+        assert(spawned.HasComponent<Kite::MeshInstance3D>());
 
         std::filesystem::remove(testAsmPath);
     }
@@ -583,11 +583,11 @@ bool RunTest_Step25_Phase20_ComponentPerWheelVehicle() {
     // 3. Vehicle-free scene runtime lifecycle
     std::cout << "[25.3] Testing vehicle-free scene runtime lifecycle..." << std::endl;
     {
-        auto scene = std::make_shared<Axle::Scene>();
-        auto physics = std::make_unique<Axle::PhysicsScene>();
+        auto scene = std::make_shared<Kite::Scene>();
+        auto physics = std::make_unique<Kite::PhysicsScene>();
         auto ground = scene->CreateEntity("Ground");
-        ground.AddComponent<Axle::CollisionShape3D>(Axle::CollisionShapeType::Box, glm::vec3(50.0f, 1.0f, 50.0f));
-        ground.AddComponent<Axle::RigidBody3D>(physics->CreateBox(glm::vec3(0.0f, -1.0f, 0.0f), glm::vec3(50.0f, 1.0f, 50.0f), false), false);
+        ground.AddComponent<Kite::CollisionShape3D>(Kite::CollisionShapeType::Box, glm::vec3(50.0f, 1.0f, 50.0f));
+        ground.AddComponent<Kite::RigidBody3D>(physics->CreateBox(glm::vec3(0.0f, -1.0f, 0.0f), glm::vec3(50.0f, 1.0f, 50.0f), false), false);
 
         scene->OnRuntimeStart(physics.get());
         for (int i = 0; i < 10; ++i) {
@@ -610,28 +610,28 @@ bool RunTest_Step26_CarTestSceneSimulate() {
     std::cout << " [STEP 26 TEST] DIAGNOSTIC CARTEST SCENE SIMULATION     " << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    std::filesystem::path scenePath = "assets/scenes/CarTest.axlescene";
+    std::filesystem::path scenePath = "assets/scenes/CarTest.kitescene";
     if (!std::filesystem::exists(scenePath)) {
-        scenePath = "assets/scenes/CarTest.axlescene";
+        scenePath = "assets/scenes/CarTest.kitescene";
     }
     std::cout << "[26.1] Checking scene file: " << scenePath << std::endl;
     if (!std::filesystem::exists(scenePath)) {
-        std::cerr << "FAIL: CarTest.axlescene does not exist!" << std::endl;
+        std::cerr << "FAIL: CarTest.kitescene does not exist!" << std::endl;
         return false;
     }
 
-    // Initialize ScriptHotReloadManager to load AxleScripts.dll
-    std::filesystem::path dllPath = "AxleScripts.dll";
-    if (!std::filesystem::exists(dllPath)) dllPath = "AxleScripts.dll";
-    bool initOK = Axle::ScriptHotReloadManager::Get().Initialize(dllPath);
+    // Initialize ScriptHotReloadManager to load KiteScripts.dll
+    std::filesystem::path dllPath = "KiteScripts.dll";
+    if (!std::filesystem::exists(dllPath)) dllPath = "KiteScripts.dll";
+    bool initOK = Kite::ScriptHotReloadManager::Get().Initialize(dllPath);
     std::cout << "[26.0] ScriptHotReloadManager::Initialize result: " << initOK << std::endl;
-    const auto* meta = Axle::ScriptRegistry::GetMetadata("RotatorScript");
+    const auto* meta = Kite::ScriptRegistry::GetMetadata("RotatorScript");
     std::cout << "[26.0] ScriptRegistry::GetMetadata('RotatorScript'): " << (meta ? "FOUND" : "NULL") << std::endl;
 
-    auto scene = std::make_shared<Axle::Scene>();
-    auto physicsScene = std::make_unique<Axle::PhysicsScene>();
+    auto scene = std::make_shared<Kite::Scene>();
+    auto physicsScene = std::make_unique<Kite::PhysicsScene>();
 
-    Axle::SceneSerializer serializer(scene.get(), physicsScene.get());
+    Kite::SceneSerializer serializer(scene.get(), physicsScene.get());
     bool loaded = serializer.Deserialize(scenePath);
     if (!loaded) {
         std::cerr << "FAIL: Could not deserialize " << scenePath << std::endl;
@@ -641,25 +641,25 @@ bool RunTest_Step26_CarTestSceneSimulate() {
               << physicsScene->GetNumBodies() << std::endl;
 
     // Check Ground entity
-    Axle::Entity ground;
-    Axle::Entity car;
-    auto tagView = scene->GetRegistry().view<Axle::TagComponent>();
+    Kite::Entity ground;
+    Kite::Entity car;
+    auto tagView = scene->GetRegistry().view<Kite::TagComponent>();
     for (auto e : tagView) {
-        if (tagView.get<Axle::TagComponent>(e).Tag == "Ground") ground = Axle::Entity{ e, scene.get() };
-        if (tagView.get<Axle::TagComponent>(e).Tag == "Car") car = Axle::Entity{ e, scene.get() };
+        if (tagView.get<Kite::TagComponent>(e).Tag == "Ground") ground = Kite::Entity{ e, scene.get() };
+        if (tagView.get<Kite::TagComponent>(e).Tag == "Car") car = Kite::Entity{ e, scene.get() };
     }
 
     if (ground) {
-        auto& tc = ground.GetComponent<Axle::TransformComponent>();
+        auto& tc = ground.GetComponent<Kite::TransformComponent>();
         std::cout << "  -> Ground Translation: [" << tc.Translation.x << ", " << tc.Translation.y << ", " << tc.Translation.z << "]" << std::endl;
-        if (ground.HasComponent<Axle::CollisionShape3D>()) {
-            auto& cs = ground.GetComponent<Axle::CollisionShape3D>();
+        if (ground.HasComponent<Kite::CollisionShape3D>()) {
+            auto& cs = ground.GetComponent<Kite::CollisionShape3D>();
             std::cout << "  -> Ground ShapeType: " << (int)cs.ShapeType << ", HalfExtent: [" 
                       << cs.HalfExtent.x << ", " << cs.HalfExtent.y << ", " << cs.HalfExtent.z << "]"
                       << ", Offset: [" << cs.Offset.x << ", " << cs.Offset.y << ", " << cs.Offset.z << "]" << std::endl;
         }
-        if (ground.HasComponent<Axle::RigidBody3D>()) {
-            auto& rb = ground.GetComponent<Axle::RigidBody3D>();
+        if (ground.HasComponent<Kite::RigidBody3D>()) {
+            auto& rb = ground.GetComponent<Kite::RigidBody3D>();
             std::cout << "  -> Ground BodyID: " << rb.RuntimeBodyID.GetIndexAndSequenceNumber() 
                       << ", IsValid: " << physicsScene->IsBodyValid(rb.RuntimeBodyID) << std::endl;
             if (physicsScene->IsBodyValid(rb.RuntimeBodyID)) {
@@ -674,11 +674,11 @@ bool RunTest_Step26_CarTestSceneSimulate() {
         std::cerr << "FAIL: Entity 'Car' not found!" << std::endl;
         return false;
     }
-    auto& carTC = car.GetComponent<Axle::TransformComponent>();
+    auto& carTC = car.GetComponent<Kite::TransformComponent>();
     std::cout << "  -> Car Initial Translation: [" << carTC.Translation.x << ", " << carTC.Translation.y << ", " << carTC.Translation.z << "]" << std::endl;
 
     // Verify Car entity exists and has valid transform
-    assert(car.HasComponent<Axle::TransformComponent>());
+    assert(car.HasComponent<Kite::TransformComponent>());
     std::cout << "  -> PASS: Car entity loaded cleanly without legacy vehicle dependency." << std::endl;
 
     // Start Runtime Simulation (Vehicle-Retired Mode)

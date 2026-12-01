@@ -1,14 +1,14 @@
-#include <AxleTerrain/TerrainSerializer.hpp>
-#include <AxleTerrain/TerrainComponent.hpp>
-#include <AxleTerrain/TerrainMesh.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
+#include <KiteTerrain/TerrainSerializer.hpp>
+#include <KiteTerrain/TerrainComponent.hpp>
+#include <KiteTerrain/TerrainMesh.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
 #include <algorithm>
 #include <filesystem>
 #include <sstream>
 #include <string>
 
-namespace Axle::Terrain {
+namespace Kite::Terrain {
 
     namespace {
         static std::string Trim(const std::string& str) {
@@ -102,7 +102,7 @@ namespace Axle::Terrain {
             if (FileSystem::Exists(resolved)) {
                 if (tc.Data.LoadFromFile(resolved.string())) {
                     loadedFromFile = true;
-                    AXLE_INFO("TerrainSerializer: Loaded terrain data from '{0}' ({1}x{2})", resolved.string(), tc.Data.GetResolutionX(), tc.Data.GetResolutionZ());
+                    KITE_INFO("TerrainSerializer: Loaded terrain data from '{0}' ({1}x{2})", resolved.string(), tc.Data.GetResolutionX(), tc.Data.GetResolutionZ());
                 }
             }
         }
@@ -207,4 +207,4 @@ namespace Axle::Terrain {
         return true;
     }
 
-} // namespace Axle::Terrain
+} // namespace Kite::Terrain

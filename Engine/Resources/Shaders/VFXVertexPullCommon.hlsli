@@ -1,9 +1,9 @@
-#ifndef AXLE_VFX_VERTEX_PULL_COMMON_HLSLI
-#define AXLE_VFX_VERTEX_PULL_COMMON_HLSLI
+#ifndef KITE_VFX_VERTEX_PULL_COMMON_HLSLI
+#define KITE_VFX_VERTEX_PULL_COMMON_HLSLI
 
 // =============================================================================
-// Axle Engine - VFXVertexPullCommon.hlsli
-// SM 6.0 space7 Binary Draw ABI (Matches Engine/Renderer/include/Axle/VFXRenderTypes.hpp)
+// Kite Engine - VFXVertexPullCommon.hlsli
+// SM 6.0 space7 Binary Draw ABI (Matches Engine/Renderer/include/Kite/VFXRenderTypes.hpp)
 // =============================================================================
 
 struct VFXRenderParticle {
@@ -30,11 +30,11 @@ struct VFXEmitterHeader {
     uint4    ModeFlags;          // x=Orientation, y=SimSpace, z=BlendMode, w=ShadingModel
 };
 
-#ifndef AXLE_VFX_DRAW_CONSTANTS_REGISTER
-#define AXLE_VFX_DRAW_CONSTANTS_REGISTER b0
+#ifndef KITE_VFX_DRAW_CONSTANTS_REGISTER
+#define KITE_VFX_DRAW_CONSTANTS_REGISTER b0
 #endif
 
-cbuffer VFXDrawConstantsBuffer : register(AXLE_VFX_DRAW_CONSTANTS_REGISTER, space0) {
+cbuffer VFXDrawConstantsBuffer : register(KITE_VFX_DRAW_CONSTANTS_REGISTER, space0) {
     uint   u_VFXEmitterHeaderIdx;
     uint   u_VFXBaseParticleOffset;
     uint   u_VFXBaseIndexOffset;
@@ -180,4 +180,4 @@ float4 VFXHashRandom4(uint uid) {
         float(h3 & 0x00FFFFFFu) / 16777215.0);
 }
 
-#endif // AXLE_VFX_VERTEX_PULL_COMMON_HLSLI
+#endif // KITE_VFX_VERTEX_PULL_COMMON_HLSLI

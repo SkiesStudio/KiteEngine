@@ -1,14 +1,14 @@
-#include <Axle/MaterialGraphProgram.hpp>
-#include <Axle/MaterialGraphRuntime.hpp>
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
+#include <Kite/MaterialGraphProgram.hpp>
+#include <Kite/MaterialGraphRuntime.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
 #include <iostream>
 
 #define CHECK(value) do { if (!(value)) { std::cerr << "FAIL " << __LINE__ << ": " #value "\n"; return 1; } } while (false)
 
 int main() {
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
 
     const auto document = MaterialGraph::Create("OpenGL policy");
     MaterialGraphDiagnostic error;

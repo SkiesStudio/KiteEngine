@@ -1,10 +1,10 @@
-#include <Axle/GLSkeletalMeshAdapter.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/SkeletalMesh.hpp>
-#include <Axle/SkeletalMeshLOD.hpp>
-#include <Axle/SkinningPipeline.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/RHI/RHIVertexLayout.hpp>
+#include <Kite/GLSkeletalMeshAdapter.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/SkeletalMesh.hpp>
+#include <Kite/SkeletalMeshLOD.hpp>
+#include <Kite/SkinningPipeline.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/RHI/RHIVertexLayout.hpp>
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -12,7 +12,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace Axle {
+namespace Kite {
 
     // Compile-time guarantee that CPU animation vertices match the GPU RHI 96-byte layout byte-for-byte.
     static_assert(sizeof(SkeletalVertex) == sizeof(RHI::RHISkinnedVertex3D),
@@ -135,7 +135,7 @@ namespace Axle {
             }
         }
         if (clampedAny) {
-            AXLE_CORE_WARN("{}", compat.Diagnostic.empty()
+            KITE_CORE_WARN("{}", compat.Diagnostic.empty()
                 ? "GL_SKINNING_BONE_LIMIT_CLAMPED: clamped joint indices >= 128 in OpenGL VAO adapter."
                 : compat.Diagnostic);
         }

@@ -1,18 +1,18 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/Log.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHISwapChain.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/RHI/RHISampler.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIStreamer.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHISwapChain.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/RHI/RHISampler.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIStreamer.hpp>
 #include <chrono>
 
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 
 static bool Policy() {
     auto& device = RHIDevice::Get();
@@ -186,7 +186,7 @@ static bool Windowed(RHIType backend) {
 }
 
 int main(int argc, char** argv) {
-    Axle::RenderTests::ConfigureFailureReporting();
+    Kite::RenderTests::ConfigureFailureReporting();
     Log::Init();
     bool ok = Policy();
     const std::string mode = argc > 1 ? argv[1] : "policy";
@@ -195,7 +195,7 @@ int main(int argc, char** argv) {
         ok = mode.find("window") != std::string::npos ? Windowed(backend) : Native(backend);
     }
     RHIDevice::Get().Shutdown();
-    ok = Axle::RenderTests::Check(Axle::RHI::GetRHIValidationErrorCount() == 0,
+    ok = Kite::RenderTests::Check(Kite::RHI::GetRHIValidationErrorCount() == 0,
         "native validation reported no errors, including teardown", __FILE__, __LINE__) && ok;
     std::cout << "RHIError: " << (ok ? "PASS" : "FAIL") << '\n';
     return ok ? 0 : 1;

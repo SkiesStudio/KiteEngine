@@ -1,9 +1,9 @@
 #include "TestWorkspace.hpp"
 #include "MaterialGraphTestDraw.hpp"
-#include <Axle/FileSystem.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/RHI/RHISlangCompiler.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/RHI/RHISlangCompiler.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -18,8 +18,8 @@
 
 #define CHECK(v) do{if(!(v)){std::cerr<<"FAIL "<<__LINE__<<": " #v "\n";return false;}}while(0)
 namespace {
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 MaterialGraphDocument Fixture;
 std::filesystem::path Workspace;
 bool Compile(const MaterialGraphDocument& document,RHIShaderFormat format,MaterialGraphCompilerBackend backend,
@@ -29,7 +29,7 @@ bool Compile(const MaterialGraphDocument& document,RHIShaderFormat format,Materi
     std::cerr<<error.Code<<" node"<<error.NodeID<<": "<<error.Message<<"\n";return false;
 }
 bool Selection() {
-    CHECK(RHISlangCompiler::IsEnabled()==bool(AXLE_EXPECT_SLANG));
+    CHECK(RHISlangCompiler::IsEnabled()==bool(KITE_EXPECT_SLANG));
 #ifdef _WIN32
     CHECK(!GetModuleHandleW(L"slang-compiler.dll"));
 #endif
@@ -45,7 +45,7 @@ bool Selection() {
     const auto failed=unavailable.Compile(description);CHECK(!failed.Success&&!failed.Bytecode.IsValid()&&!failed.ErrorMessage.empty());
     MaterialGraphDiagnostic error;auto previous=dxc;previous.HLSL="previous";
     const bool slang=MaterialGraphProgram::Compile(doc,RHIShaderFormat::DXIL,previous,&error,MaterialNodeRegistry::Builtins(),MaterialHLSLRegistry::Builtins(),MaterialGraphCompilerBackend::Slang);
-    if(AXLE_EXPECT_SLANG) {CHECK(slang&&previous.Compiler==MaterialGraphCompilerBackend::Slang&&previous.ShaderKey!=dxc.ShaderKey);}
+    if(KITE_EXPECT_SLANG) {CHECK(slang&&previous.Compiler==MaterialGraphCompilerBackend::Slang&&previous.ShaderKey!=dxc.ShaderKey);}
     else {CHECK(!slang&&error.Code=="MG_COMPILER_UNAVAILABLE"&&previous.HLSL=="previous"&&previous.Vertex.Data==dxc.Vertex.Data);}
     previous.HLSL="previous";
     CHECK(!MaterialGraphProgram::Compile(doc,RHIShaderFormat::DXIL,previous,&error,MaterialNodeRegistry::Builtins(),MaterialHLSLRegistry::Builtins(),static_cast<MaterialGraphCompilerBackend>(255)));
@@ -151,8 +151,8 @@ bool Native(RHIType backend) {
     engine.CameraPosition={0.2f,0.1f,4,1};engine.SunDirection={0.2f,0.3f,1,1};engine.SunColor={1,0.8f,0.6f,1};
     std::ofstream measurements(Workspace/"native_measurements.csv");measurements<<"case,max_error,mean_error,energy\n";
     auto compare=[&](const char* name,const MaterialGraphInstance& instance=MaterialGraphInstance{}) {
-        const auto expected=Axle::Tests::DrawMaterialGraph(dxc.Ready(),instance,{},&engine);
-        const auto actual=Axle::Tests::DrawMaterialGraph(slang.Ready(),instance,{},&engine);
+        const auto expected=Kite::Tests::DrawMaterialGraph(dxc.Ready(),instance,{},&engine);
+        const auto actual=Kite::Tests::DrawMaterialGraph(slang.Ready(),instance,{},&engine);
         if(expected.size()!=64*64*4 || actual.size()!=expected.size())return false;
         unsigned maximum=0;uint64_t total=0,energy=0;
         for(size_t i=0;i<actual.size();++i)if(i%4!=3){const auto delta=unsigned(std::abs(int(actual[i])-int(expected[i])));maximum=std::max(maximum,delta);total+=delta;energy+=expected[i];}
@@ -180,7 +180,7 @@ bool Native(RHIType backend) {
 }
 }
 int main(int argc,char** argv) {
-    if(argc!=4)return 2;Axle::Tests::InitializeWorkspace();MaterialGraphDiagnostic error;
+    if(argc!=4)return 2;Kite::Tests::InitializeWorkspace();MaterialGraphDiagnostic error;
     if(!MaterialGraph::Load(std::filesystem::u8path(argv[2]),Fixture,&error))return 3;
     const std::string mode=argv[1];Workspace=std::filesystem::absolute(std::filesystem::u8path(argv[3])/mode);std::filesystem::create_directories(Workspace);
     try {const bool result=mode=="selection"?Selection():mode=="policy"?Policy():mode=="dx12"?Native(RHIType::Direct3D12):mode=="vulkan"?Native(RHIType::Vulkan):false;

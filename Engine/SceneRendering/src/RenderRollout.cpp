@@ -1,7 +1,7 @@
-#include <Axle/RenderRollout.hpp>
+#include <Kite/RenderRollout.hpp>
 #include <string_view>
 
-namespace Axle {
+namespace Kite {
     bool ParseRenderFeatureArguments(int argc, char* const* argv, RenderFeatureRequests& output, std::string& error) {
         auto candidate = output;
         if (argc < 0 || (argc && !argv)) { error = "Invalid render argument array"; return false; }

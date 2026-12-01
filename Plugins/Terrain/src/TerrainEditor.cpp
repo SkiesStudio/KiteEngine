@@ -1,17 +1,17 @@
-#include <AxleTerrain/TerrainEditor.hpp>
-#include <AxleTerrain/TerrainMesh.hpp>
-#include <AxleTerrain/TerrainCollider.hpp>
-#include <AxleTerrain/TerrainSplineCarver.hpp>
-#include <AxleSpline/SplineComponent.hpp>
-#include <AxleSpline/TrackGenerator.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/Log.hpp>
+#include <KiteTerrain/TerrainEditor.hpp>
+#include <KiteTerrain/TerrainMesh.hpp>
+#include <KiteTerrain/TerrainCollider.hpp>
+#include <KiteTerrain/TerrainSplineCarver.hpp>
+#include <KiteSpline/SplineComponent.hpp>
+#include <KiteSpline/TrackGenerator.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/Log.hpp>
 
 #include <imgui.h>
 #include <algorithm>
 #include <filesystem>
 
-namespace Axle::Terrain {
+namespace Kite::Terrain {
 
     void TerrainEditor::RebuildTerrain(TerrainComponent& tc, PhysicsScene* physicsScene, Entity entity) {
         if (tc.UseChunkedLOD) {
@@ -133,11 +133,11 @@ namespace Axle::Terrain {
             ImGui::TextDisabled("Spline Track Integration:");
 
             if (scene) {
-                auto splineView = scene->GetRegistry().view<Axle::Spline::SplineComponent>();
+                auto splineView = scene->GetRegistry().view<Kite::Spline::SplineComponent>();
                 if (splineView.begin() != splineView.end()) {
                     if (ImGui::Button("🛣️ Carve Road Under Spline Tracks")) {
                         for (auto splineEntity : splineView) {
-                            auto& sc = splineView.get<Axle::Spline::SplineComponent>(splineEntity);
+                            auto& sc = splineView.get<Kite::Spline::SplineComponent>(splineEntity);
                             TerrainSplineCarver::CarveSplineRoad(data, sc.Curve);
                         }
                         needsRebuild = true;
@@ -145,10 +145,10 @@ namespace Axle::Terrain {
                     ImGui::SameLine();
                     if (ImGui::Button("📍 Snap Spline Tracks to Ground")) {
                         for (auto splineEntity : splineView) {
-                            auto& sc = splineView.get<Axle::Spline::SplineComponent>(splineEntity);
+                            auto& sc = splineView.get<Kite::Spline::SplineComponent>(splineEntity);
                             TerrainSplineCarver::SnapSplineToTerrain(sc, data);
-                            auto mesh = Axle::Spline::TrackGenerator::GenerateTrackMesh(sc.Curve, sc);
-                            sc.TrackVAO = Axle::Spline::TrackGenerator::BuildVAO(mesh);
+                            auto mesh = Kite::Spline::TrackGenerator::GenerateTrackMesh(sc.Curve, sc);
+                            sc.TrackVAO = Kite::Spline::TrackGenerator::BuildVAO(mesh);
                             if (scene->GetRegistry().any_of<MeshInstance3D>(splineEntity)) {
                                 scene->GetRegistry().get<MeshInstance3D>(splineEntity).VAO = sc.TrackVAO;
                             }
@@ -178,18 +178,18 @@ namespace Axle::Terrain {
                 needsRebuild = true;
             }
 
-            static char terrainFilePath[128] = "assets/terrain/SandboxTerrain.axleterrain";
+            static char terrainFilePath[128] = "assets/terrain/SandboxTerrain.kiteterrain";
             ImGui::InputText("File Path", terrainFilePath, IM_ARRAYSIZE(terrainFilePath));
             if (ImGui::Button("💾 Save Terrain")) {
                 std::filesystem::create_directories(std::filesystem::path(terrainFilePath).parent_path());
                 if (data.SaveToFile(terrainFilePath)) {
-                    AXLE_INFO("Terrain successfully saved to: {0}", terrainFilePath);
+                    KITE_INFO("Terrain successfully saved to: {0}", terrainFilePath);
                 }
             }
             ImGui::SameLine();
             if (ImGui::Button("📂 Load Terrain")) {
                 if (data.LoadFromFile(terrainFilePath)) {
-                    AXLE_INFO("Terrain successfully loaded from: {0}", terrainFilePath);
+                    KITE_INFO("Terrain successfully loaded from: {0}", terrainFilePath);
                     needsRebuild = true;
                 }
             }

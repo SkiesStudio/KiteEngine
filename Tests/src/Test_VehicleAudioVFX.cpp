@@ -1,6 +1,6 @@
-#include "AxleVehicle/VehicleComponents.hpp"
-#include "AxleVehicle/VehicleAudioAdapter.hpp"
-#include "AxleVehicle/VehicleVFXAdapter.hpp"
+#include "KiteVehicle/VehicleComponents.hpp"
+#include "KiteVehicle/VehicleAudioAdapter.hpp"
+#include "KiteVehicle/VehicleVFXAdapter.hpp"
 
 #include <iostream>
 #include <cassert>
@@ -13,7 +13,7 @@
     } \
 } while (false)
 
-using namespace AxleVehicle;
+using namespace KiteVehicle;
 
 int main(int argc, char** argv) {
     std::cout << "[Test_VehicleAudioVFX] Starting PLG-18 vehicle audio and VFX integration verification..." << std::endl;

@@ -1,14 +1,14 @@
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/CryptoHash.hpp>
-#include <Axle/DerivedCacheStore.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/ProjectCooker.hpp>
-#include <Axle/SectionedBinaryContainer.hpp>
-#include <Axle/StaticMeshLOD.hpp>
-#include <Axle/StaticMeshlet.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/CryptoHash.hpp>
+#include <Kite/DerivedCacheStore.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/ProjectCooker.hpp>
+#include <Kite/SectionedBinaryContainer.hpp>
+#include <Kite/StaticMeshLOD.hpp>
+#include <Kite/StaticMeshlet.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -39,22 +39,22 @@ namespace {
         std::filesystem::path Root;
 
         explicit ScopedTempDir(const std::string& tag)
-            : PrevAssetDir(Axle::FileSystem::GetAssetDirectory()) {
+            : PrevAssetDir(Kite::FileSystem::GetAssetDirectory()) {
             const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
             Root = std::filesystem::temp_directory_path() / (tag + "_" + std::to_string(tick));
             std::filesystem::create_directories(Root);
         }
 
         ~ScopedTempDir() {
-            Axle::FileSystem::UnmountPackage();
-            Axle::FileSystem::SetAssetDirectory(PrevAssetDir);
+            Kite::FileSystem::UnmountPackage();
+            Kite::FileSystem::SetAssetDirectory(PrevAssetDir);
             std::error_code ec;
             std::filesystem::remove_all(Root, ec);
         }
     };
 
-    Axle::AxleMeshSource MakeSampleMesh(const std::string& name, float offsetX) {
-        Axle::AxleMeshSource mesh;
+    Kite::KiteMeshSource MakeSampleMesh(const std::string& name, float offsetX) {
+        Kite::KiteMeshSource mesh;
         mesh.Name = name;
         mesh.Vertices = {
             { 0.0f + offsetX, 0.0f, 0.0f },
@@ -77,16 +77,16 @@ namespace {
         return mesh;
     }
 
-    bool TestAXDCLayoutAndHashes() {
-        using namespace Axle;
+    bool TestKTDCLayoutAndHashes() {
+        using namespace Kite;
 
-        static_assert(sizeof(AXDCHeader) == 80, "AXDCHeader must be 80 bytes");
-        static_assert(sizeof(AXDCSectionEntry) == 40, "AXDCSectionEntry must be 40 bytes");
-        static_assert(offsetof(AXDCHeader, PayloadOffset64) == 24, "PayloadOffset64 8-byte aligned");
-        static_assert(offsetof(AXDCHeader, TotalSize64) == 32, "TotalSize64 8-byte aligned");
-        static_assert(offsetof(AXDCHeader, ProductKey) == 40, "ProductKey offset 40");
-        static_assert(offsetof(AXDCSectionEntry, Offset64) == 16, "Offset64 8-byte aligned");
-        static_assert(offsetof(AXDCSectionEntry, Size64) == 24, "Size64 8-byte aligned");
+        static_assert(sizeof(KTDCHeader) == 80, "KTDCHeader must be 80 bytes");
+        static_assert(sizeof(KTDCSectionEntry) == 40, "KTDCSectionEntry must be 40 bytes");
+        static_assert(offsetof(KTDCHeader, PayloadOffset64) == 24, "PayloadOffset64 8-byte aligned");
+        static_assert(offsetof(KTDCHeader, TotalSize64) == 32, "TotalSize64 8-byte aligned");
+        static_assert(offsetof(KTDCHeader, ProductKey) == 40, "ProductKey offset 40");
+        static_assert(offsetof(KTDCSectionEntry, Offset64) == 16, "Offset64 8-byte aligned");
+        static_assert(offsetof(KTDCSectionEntry, Size64) == 24, "Size64 8-byte aligned");
 
         // NIST SHA-256 vectors & IEEE CRC32 check
         DC_CHECK(SHA256Hasher::ComputeString("").ToHex() ==
@@ -114,12 +114,12 @@ namespace {
         std::vector<uint8_t> bytes;
         std::string err;
         DC_CHECK(!SectionedBinaryWriter::Serialize("MESH", key, { dupA, dupA }, bytes, 0, &err),
-                 "Duplicate AXDC section FourCC rejected");
+                 "Duplicate KTDC section FourCC rejected");
 
         // Serialize + Parse + Tamper rejection
         SectionedBinaryWriter::SectionInput optSec{};
         std::memcpy(optSec.FourCC, "META", 4);
-        optSec.Flags = AXDC_SECTION_OPTIONAL_FALLBACK;
+        optSec.Flags = KTDC_SECTION_OPTIONAL_FALLBACK;
         optSec.SchemaVersion = 2;
         optSec.Data = { 9, 8, 7 };
 
@@ -138,7 +138,7 @@ namespace {
         // Tamper header CRC
         auto tamperedHdr = bytes;
         tamperedHdr[12] ^= 0xFF;
-        DC_CHECK(!reader.Parse(tamperedHdr, "TEX2", &err), "Tampered AXDC header rejected");
+        DC_CHECK(!reader.Parse(tamperedHdr, "TEX2", &err), "Tampered KTDC header rejected");
 
         // Tamper mandatory section payload
         auto tamperedSec = bytes;
@@ -149,10 +149,10 @@ namespace {
         return true;
     }
 
-    bool TestAxleBinV3AndM23OptionalFallback() {
-        using namespace Axle;
+    bool TestKiteBinV3AndM23OptionalFallback() {
+        using namespace Kite;
 
-        const AxleMeshSource mesh = MakeSampleMesh("HeroCube", 2.5f);
+        const KiteMeshSource mesh = MakeSampleMesh("HeroCube", 2.5f);
         const SHA256Digest key = SHA256Hasher::ComputeString("HeroCubeKey");
 
         const StaticMeshLODBuildResult lodBuild = StaticMeshLODBuilder::Build(mesh);
@@ -168,35 +168,35 @@ namespace {
         SectionedBinaryWriter::SectionInput cdagFuture{};
         std::memcpy(cdagFuture.FourCC, "CDAG", 4);
         cdagFuture.SchemaVersion = 99; // future incompatible M23 schema
-        cdagFuture.Flags = AXDC_SECTION_OPTIONAL_FALLBACK;
+        cdagFuture.Flags = KTDC_SECTION_OPTIONAL_FALLBACK;
         cdagFuture.Data = { 0x01, 0x02, 0x03 };
 
         // 1. Clean M23-ready v3 container with real LODS payload
         std::vector<uint8_t> cleanBytes;
-        DC_CHECK(AssetSerializer::SerializeAxleBinaryToMemory(mesh, cleanBytes, key, { lods, mshl }),
-                 "Serialize AXDC v3 with optional M23 sections");
+        DC_CHECK(AssetSerializer::SerializeKiteBinaryToMemory(mesh, cleanBytes, key, { lods, mshl }),
+                 "Serialize KTDC v3 with optional M23 sections");
 
-        AxleMeshSource decoded;
-        AxleBinaryLoadDiagnostics diag;
-        DC_CHECK(AssetSerializer::DeserializeAxleBinaryFromMemory(cleanBytes, decoded, &diag) &&
+        KiteMeshSource decoded;
+        KiteBinaryLoadDiagnostics diag;
+        DC_CHECK(AssetSerializer::DeserializeKiteBinaryFromMemory(cleanBytes, decoded, &diag) &&
                  diag.FormatVersion == 3 && !diag.UsedOptionalFallback && diag.Warnings.empty() &&
                  diag.HasDerivedLODs && diag.DerivedLODCount == 4u && decoded.DerivedLODs.Levels.size() == 4u,
-                 "Clean AXDC v3 deserializes real LODS section with zero fallback warnings");
+                 "Clean KTDC v3 deserializes real LODS section with zero fallback warnings");
         DC_CHECK(decoded.Name == mesh.Name && decoded.Vertices == mesh.Vertices &&
                  decoded.Normals == mesh.Normals && decoded.UVs == mesh.UVs && decoded.Indices == mesh.Indices,
                  "Decoded BASE LOD0 geometry matches authored mesh");
 
         // 1b. Corrupt LODS CRC32 -> falls back cleanly to BASE LOD0
         SectionedBinaryReader reader;
-        DC_CHECK(reader.Parse(cleanBytes, "MESH"), "Parse AXDC MESH");
+        DC_CHECK(reader.Parse(cleanBytes, "MESH"), "Parse KTDC MESH");
         const auto* lodsEntry = reader.FindSection("LODS");
         DC_CHECK(lodsEntry != nullptr, "LODS section present");
         auto corruptLodsBytes = cleanBytes;
         corruptLodsBytes[static_cast<size_t>(lodsEntry->Offset64)] ^= 0xFF;
 
-        AxleBinaryLoadDiagnostics corruptLodsDiag;
-        AxleMeshSource fallbackFromCorruptLods;
-        DC_CHECK(AssetSerializer::DeserializeAxleBinaryFromMemory(corruptLodsBytes, fallbackFromCorruptLods, &corruptLodsDiag) &&
+        KiteBinaryLoadDiagnostics corruptLodsDiag;
+        KiteMeshSource fallbackFromCorruptLods;
+        DC_CHECK(AssetSerializer::DeserializeKiteBinaryFromMemory(corruptLodsBytes, fallbackFromCorruptLods, &corruptLodsDiag) &&
                  corruptLodsDiag.UsedOptionalFallback && !corruptLodsDiag.HasDerivedLODs &&
                  corruptLodsDiag.DerivedLODCount == 1u &&
                  fallbackFromCorruptLods.DerivedLODs.Levels.size() == 1u &&
@@ -207,15 +207,15 @@ namespace {
         // 1c. Valid-CRC malformed LODS inner payload -> falls back cleanly to BASE LOD0
         SectionedBinaryWriter::SectionInput badLodsInner{};
         std::memcpy(badLodsInner.FourCC, "LODS", 4);
-        badLodsInner.SchemaVersion = AssetSerializer::AXLEBIN_M23_OPTIONAL_SCHEMA_VERSION;
-        badLodsInner.Flags = AXDC_SECTION_OPTIONAL_FALLBACK;
+        badLodsInner.SchemaVersion = AssetSerializer::KITEBIN_M23_OPTIONAL_SCHEMA_VERSION;
+        badLodsInner.Flags = KTDC_SECTION_OPTIONAL_FALLBACK;
         badLodsInner.Data = { 0x10, 0x20, 0x30, 0x40, 0x50 };
         std::vector<uint8_t> malformedLodsBytes;
-        DC_CHECK(AssetSerializer::SerializeAxleBinaryToMemory(mesh, malformedLodsBytes, key, { badLodsInner }),
-                 "Serialize AXDC v3 with valid-CRC malformed LODS payload");
-        AxleBinaryLoadDiagnostics badInnerDiag;
-        AxleMeshSource fallbackFromMalformed;
-        DC_CHECK(AssetSerializer::DeserializeAxleBinaryFromMemory(malformedLodsBytes, fallbackFromMalformed, &badInnerDiag) &&
+        DC_CHECK(AssetSerializer::SerializeKiteBinaryToMemory(mesh, malformedLodsBytes, key, { badLodsInner }),
+                 "Serialize KTDC v3 with valid-CRC malformed LODS payload");
+        KiteBinaryLoadDiagnostics badInnerDiag;
+        KiteMeshSource fallbackFromMalformed;
+        DC_CHECK(AssetSerializer::DeserializeKiteBinaryFromMemory(malformedLodsBytes, fallbackFromMalformed, &badInnerDiag) &&
                  badInnerDiag.UsedOptionalFallback && !badInnerDiag.HasDerivedLODs &&
                  fallbackFromMalformed.DerivedLODs.Levels.size() == 1u &&
                  fallbackFromMalformed.DerivedLODs.Levels[0].Positions == mesh.Vertices,
@@ -227,20 +227,20 @@ namespace {
         auto corruptOptBytes = cleanBytes;
         corruptOptBytes[static_cast<size_t>(mshlEntry->Offset64)] ^= 0xFF;
 
-        AxleBinaryLoadDiagnostics corruptOptDiag;
-        AxleMeshSource fallbackFromCorrupt;
-        DC_CHECK(AssetSerializer::DeserializeAxleBinaryFromMemory(corruptOptBytes, fallbackFromCorrupt, &corruptOptDiag) &&
+        KiteBinaryLoadDiagnostics corruptOptDiag;
+        KiteMeshSource fallbackFromCorrupt;
+        DC_CHECK(AssetSerializer::DeserializeKiteBinaryFromMemory(corruptOptBytes, fallbackFromCorrupt, &corruptOptDiag) &&
                  corruptOptDiag.UsedOptionalFallback && !corruptOptDiag.Warnings.empty() &&
                  fallbackFromCorrupt.Vertices == mesh.Vertices && fallbackFromCorrupt.Indices == mesh.Indices,
                  "Corrupt optional MSHL falls back safely to BASE LOD0 with diagnostic");
 
         // 3. Incompatible optional CDAG version -> falls back to BASE LOD0 cleanly with diagnostic warning
         std::vector<uint8_t> versionMismatchBytes;
-        DC_CHECK(AssetSerializer::SerializeAxleBinaryToMemory(mesh, versionMismatchBytes, key, { cdagFuture }),
-                 "Serialize AXDC v3 with future optional CDAG version");
-        AxleBinaryLoadDiagnostics mismatchDiag;
-        AxleMeshSource fallbackFromMismatch;
-        DC_CHECK(AssetSerializer::DeserializeAxleBinaryFromMemory(versionMismatchBytes, fallbackFromMismatch, &mismatchDiag) &&
+        DC_CHECK(AssetSerializer::SerializeKiteBinaryToMemory(mesh, versionMismatchBytes, key, { cdagFuture }),
+                 "Serialize KTDC v3 with future optional CDAG version");
+        KiteBinaryLoadDiagnostics mismatchDiag;
+        KiteMeshSource fallbackFromMismatch;
+        DC_CHECK(AssetSerializer::DeserializeKiteBinaryFromMemory(versionMismatchBytes, fallbackFromMismatch, &mismatchDiag) &&
                  mismatchDiag.UsedOptionalFallback && !mismatchDiag.Warnings.empty() &&
                  fallbackFromMismatch.Vertices == mesh.Vertices &&
                  fallbackFromMismatch.DerivedLODs.Levels.size() == 1u,
@@ -251,17 +251,17 @@ namespace {
         DC_CHECK(baseEntry != nullptr, "BASE section present");
         auto corruptBaseBytes = cleanBytes;
         corruptBaseBytes[static_cast<size_t>(baseEntry->Offset64)] ^= 0xFF;
-        AxleMeshSource badMesh;
-        DC_CHECK(!AssetSerializer::DeserializeAxleBinaryFromMemory(corruptBaseBytes, badMesh),
+        KiteMeshSource badMesh;
+        DC_CHECK(!AssetSerializer::DeserializeKiteBinaryFromMemory(corruptBaseBytes, badMesh),
                  "Corrupt mandatory BASE section rejected");
 
         return true;
     }
 
     bool TestDerivedCacheStoreDirectAndConcurrent() {
-        using namespace Axle;
+        using namespace Kite;
 
-        ScopedTempDir sandbox("axle_dcache_direct");
+        ScopedTempDir sandbox("kite_dcache_direct");
         const auto cacheRoot = sandbox.Root / "Intermediate" / "DerivedCache";
         DerivedCacheStore store(cacheRoot);
 
@@ -284,7 +284,7 @@ namespace {
             SectionedBinaryWriter::SectionInput sec{};
             std::memcpy(sec.FourCC, "BASE", 4);
             sec.SchemaVersion = 1;
-            sec.Flags = AXDC_SECTION_MANDATORY;
+            sec.Flags = KTDC_SECTION_MANDATORY;
             sec.Data = body;
             std::vector<uint8_t> bytes;
             SectionedBinaryWriter::Serialize("MESH", key, { sec }, bytes);
@@ -333,12 +333,12 @@ namespace {
         }, outBytes, &fromCache) && fromCache && buildCountB.load() == 1,
                  "Untouched keyB still reuses cache");
 
-        // Corrupt cached .axdc file on disk -> auto-heals without failing
+        // Corrupt cached .ktdc file on disk -> auto-heals without failing
         const auto pathB = store.GetEntryPath(keyB);
-        DC_CHECK(std::filesystem::is_regular_file(pathB), "Sharded .axdc file exists");
+        DC_CHECK(std::filesystem::is_regular_file(pathB), "Sharded .ktdc file exists");
         {
             std::ofstream corrupt(pathB, std::ios::binary | std::ios::trunc);
-            corrupt << "GARBAGE_CORRUPT_AXDC";
+            corrupt << "GARBAGE_CORRUPT_KTDC";
         }
         DC_CHECK(store.GetOrBuild(keyB, "MESH", [&](std::vector<uint8_t>& out, std::string&) {
             ++buildCountB;
@@ -383,17 +383,17 @@ namespace {
         DC_CHECK(failures.load() == 0, "8-thread concurrent DerivedCacheStore writes/reads succeed with 0 tears");
 
         for (const auto& entry : std::filesystem::recursive_directory_iterator(cacheRoot)) {
-            DC_CHECK(entry.path().extension() == ".axdc" || entry.is_directory(),
+            DC_CHECK(entry.path().extension() == ".ktdc" || entry.is_directory(),
                      "Zero leftover .tmp files in DerivedCache after concurrent completion");
         }
         return true;
     }
 
     bool TestProjectCookerParityAndSelectiveReuse() {
-        using namespace Axle;
+        using namespace Kite;
 
-        ScopedTempDir sandbox("axle_dcache_cook");
-        const auto projPath = sandbox.Root / "Game.axleproj";
+        ScopedTempDir sandbox("kite_dcache_cook");
+        const auto projPath = sandbox.Root / "Game.kiteproj";
         const auto assets = sandbox.Root / "assets";
         std::filesystem::create_directories(assets / "scenes");
         std::filesystem::create_directories(assets / "meshes");
@@ -402,35 +402,35 @@ namespace {
             "Project:\n"
             "  SchemaVersion: 2\n"
             "  Name: DerivedCacheCookTest\n"
-            "  StartScene: scenes/Start.axlescene\n"
+            "  StartScene: scenes/Start.kitescene\n"
             "  AssetDirectory: assets\n");
-        FileSystem::WriteTextFile(assets / "scenes" / "Start.axlescene",
-            "# AxleFileIdentity: 1 100\n"
+        FileSystem::WriteTextFile(assets / "scenes" / "Start.kitescene",
+            "# KiteFileIdentity: 1 100\n"
             "Scene: Start\n"
             "Entities:\n"
             "  - Entity: 1\n"
             "    TagComponent:\n"
             "      Tag: A\n"
             "    MeshInstance3D:\n"
-            "      AssetPath: meshes/CubeA.axlemesh\n"
+            "      AssetPath: meshes/CubeA.kitemesh\n"
             "  - Entity: 2\n"
             "    TagComponent:\n"
             "      Tag: B\n"
             "    MeshInstance3D:\n"
-            "      AssetPath: meshes/CubeB.axlemesh\n");
+            "      AssetPath: meshes/CubeB.kitemesh\n");
 
         const auto meshA = MakeSampleMesh("CubeA", 0.0f);
         const auto meshB = MakeSampleMesh("CubeB", 5.0f);
-        DC_CHECK(AssetSerializer::SaveToAxleText(assets / "meshes" / "CubeA.axlemesh", meshA), "Write CubeA.axlemesh");
-        DC_CHECK(AssetSerializer::SaveToAxleText(assets / "meshes" / "CubeB.axlemesh", meshB), "Write CubeB.axlemesh");
+        DC_CHECK(AssetSerializer::SaveToKiteText(assets / "meshes" / "CubeA.kitemesh", meshA), "Write CubeA.kitemesh");
+        DC_CHECK(AssetSerializer::SaveToKiteText(assets / "meshes" / "CubeB.kitemesh", meshB), "Write CubeB.kitemesh");
 
         auto readPakMeshBytes = [](const std::filesystem::path& pak,
                                    std::vector<uint8_t>& outA,
                                    std::vector<uint8_t>& outB) -> bool {
             Package p;
             if (!p.Open(pak)) return false;
-            outA = p.ReadEntry("meshes/.cache/CubeA.axlebin");
-            outB = p.ReadEntry("meshes/.cache/CubeB.axlebin");
+            outA = p.ReadEntry("meshes/.cache/CubeA.kitebin");
+            outB = p.ReadEntry("meshes/.cache/CubeB.kitebin");
             p.Close();
             return !outA.empty() && !outB.empty();
         };
@@ -447,17 +447,17 @@ namespace {
         const CookResult rClean = ProjectCooker::CookProject(noCacheSettings);
         DC_CHECK(rClean.Success, "Clean no-cache cook succeeds: " + rClean.ErrorMessage);
         std::vector<uint8_t> cleanA, cleanB;
-        DC_CHECK(readPakMeshBytes(rClean.PackagePath, cleanA, cleanB), "Read clean .axlebin entries");
+        DC_CHECK(readPakMeshBytes(rClean.PackagePath, cleanA, cleanB), "Read clean .kitebin entries");
 
-        // Verify mounted VFS LoadFromAxleBinary decodes AXDC v3 from Data.axlepak cleanly
+        // Verify mounted VFS LoadFromKiteBinary decodes KTDC v3 from Data.kitepak cleanly
         {
             FileSystem::SetAssetDirectory(assets);
             FileSystem::MountPackage(rClean.PackagePath);
-            AxleMeshSource vfsMeshA;
-            AxleBinaryLoadDiagnostics vfsDiag;
-            DC_CHECK(AssetSerializer::LoadFromAxleBinary("meshes/.cache/CubeA.axlebin", vfsMeshA, &vfsDiag) &&
+            KiteMeshSource vfsMeshA;
+            KiteBinaryLoadDiagnostics vfsDiag;
+            DC_CHECK(AssetSerializer::LoadFromKiteBinary("meshes/.cache/CubeA.kitebin", vfsMeshA, &vfsDiag) &&
                      vfsDiag.FormatVersion == 3 && vfsMeshA.Vertices == meshA.Vertices && vfsMeshA.Normals == meshA.Normals,
-                     "Mounted Data.axlepak serves AXDC v3 .axlebin cleanly");
+                     "Mounted Data.kitepak serves KTDC v3 .kitebin cleanly");
             FileSystem::UnmountPackage();
         }
 
@@ -470,7 +470,7 @@ namespace {
                  "Cold DerivedCache cook records 2 misses, 0 hits");
         std::vector<uint8_t> coldA, coldB;
         DC_CHECK(readPakMeshBytes(rCold.PackagePath, coldA, coldB) && coldA == cleanA && coldB == cleanB,
-                 "Cold cached .axlebin entries match clean cook byte-for-byte");
+                 "Cold cached .kitebin entries match clean cook byte-for-byte");
 
         // 3. Warm DerivedCache cook -> 2 hits, byte-identical output
         const CookResult rWarm = ProjectCooker::CookProject(cacheSettings);
@@ -478,32 +478,32 @@ namespace {
                  "Warm DerivedCache cook records 2 hits, 0 misses");
         std::vector<uint8_t> warmA, warmB;
         DC_CHECK(readPakMeshBytes(rWarm.PackagePath, warmA, warmB) && warmA == cleanA && warmB == cleanB,
-                 "Warm cached .axlebin entries match clean cook byte-for-byte");
+                 "Warm cached .kitebin entries match clean cook byte-for-byte");
 
         // 4. Modify CubeA only -> 1 hit (CubeB) + 1 miss (CubeA)
         std::vector<std::filesystem::path> preEditCacheFiles;
         for (const auto& e : std::filesystem::recursive_directory_iterator(sandbox.Root / "Intermediate" / "DerivedCache")) {
-            if (e.is_regular_file() && e.path().extension() == ".axdc") {
+            if (e.is_regular_file() && e.path().extension() == ".ktdc") {
                 preEditCacheFiles.push_back(e.path());
             }
         }
         const auto meshA2 = MakeSampleMesh("CubeA_Modified", 12.0f);
-        DC_CHECK(AssetSerializer::SaveToAxleText(assets / "meshes" / "CubeA.axlemesh", meshA2), "Update CubeA.axlemesh");
+        DC_CHECK(AssetSerializer::SaveToKiteText(assets / "meshes" / "CubeA.kitemesh", meshA2), "Update CubeA.kitemesh");
         const CookResult rIncr = ProjectCooker::CookProject(cacheSettings);
         DC_CHECK(rIncr.Success && rIncr.DerivedCacheHits == 1 && rIncr.DerivedCacheMisses == 1,
                  "Editing only CubeA reuses CubeB cache hit and rebuilds CubeA");
 
-        // 5. Corrupt the newly written active CubeA_Modified .axdc file on disk -> self-heals during next cook!
+        // 5. Corrupt the newly written active CubeA_Modified .ktdc file on disk -> self-heals during next cook!
         std::filesystem::path activeCacheFile;
         for (const auto& e : std::filesystem::recursive_directory_iterator(sandbox.Root / "Intermediate" / "DerivedCache")) {
-            if (e.is_regular_file() && e.path().extension() == ".axdc") {
+            if (e.is_regular_file() && e.path().extension() == ".ktdc") {
                 if (std::find(preEditCacheFiles.begin(), preEditCacheFiles.end(), e.path()) == preEditCacheFiles.end()) {
                     activeCacheFile = e.path();
                     break;
                 }
             }
         }
-        DC_CHECK(!activeCacheFile.empty(), "Found active CubeA_Modified .axdc file to corrupt");
+        DC_CHECK(!activeCacheFile.empty(), "Found active CubeA_Modified .ktdc file to corrupt");
         {
             std::ofstream bad(activeCacheFile, std::ios::binary | std::ios::trunc);
             bad << "CORRUPT_CACHE";
@@ -518,11 +518,11 @@ namespace {
 } // namespace
 
 int main() {
-    Axle::Log::Init();
+    Kite::Log::Init();
 
     bool ok = true;
-    ok &= TestAXDCLayoutAndHashes();
-    ok &= TestAxleBinV3AndM23OptionalFallback();
+    ok &= TestKTDCLayoutAndHashes();
+    ok &= TestKiteBinV3AndM23OptionalFallback();
     ok &= TestDerivedCacheStoreDirectAndConcurrent();
     ok &= TestProjectCookerParityAndSelectiveReuse();
 

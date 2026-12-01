@@ -1,14 +1,14 @@
 #include "OcclusionTestSupport.hpp"
 #include "RHIReadback.hpp"
-#include <Axle/MaterialSurfaceShader.hpp>
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIViewTargets.hpp>
-#include <Axle/SceneRenderSettings.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
+#include <Kite/SceneRenderSettings.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/packing.hpp>
 #include <algorithm>
@@ -20,8 +20,8 @@
 #include <iostream>
 #include <vector>
 
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 
 namespace {
     bool ReadTextureRGBA16F(RHITexture& tex, std::vector<glm::vec4>& outPixels) {
@@ -463,7 +463,7 @@ bool RunM15DDGITests(RHISceneRenderer& renderer, const std::filesystem::path& ou
         glm::vec3(-0.3f, 2.0f, 3.0f));
 
     auto readCenterRGB = [&]() -> glm::ivec3 {
-        const auto px = Axle::RenderTests::ReadTexture(color);
+        const auto px = Kite::RenderTests::ReadTexture(color);
         if (px.size() != static_cast<size_t>(width) * height * 4u) {
             return glm::ivec3(-1);
         }
@@ -538,7 +538,7 @@ bool RunM15DDGITests(RHISceneRenderer& renderer, const std::filesystem::path& ou
     std::filesystem::create_directories(outDir, mkdirEc);
 
     auto readColorPixelAt = [&](RHITexture& rt, uint32_t rtW, uint32_t rtH, uint32_t px, uint32_t py) -> glm::ivec3 {
-        const auto pixels = Axle::RenderTests::ReadTexture(rt);
+        const auto pixels = Kite::RenderTests::ReadTexture(rt);
         if (pixels.size() != static_cast<size_t>(rtW) * rtH * 4u) {
             return glm::ivec3(-1);
         }
@@ -569,7 +569,7 @@ bool RunM15DDGITests(RHISceneRenderer& renderer, const std::filesystem::path& ou
         {
             std::ofstream shaderFile(customShaderPath);
             shaderFile << AssembleMaterialSurfaceShader("",
-                "MaterialSurface AxleEvaluateMaterial(float2 uv) { MaterialSurface s = (MaterialSurface)0; "
+                "MaterialSurface KiteEvaluateMaterial(float2 uv) { MaterialSurface s = (MaterialSurface)0; "
                 "s.BaseColor = float3(0.9, 0.9, 0.9); s.Metallic = 0.0; s.Roughness = 0.85; "
                 "s.Normal = float3(0.0, 0.0, 1.0); s.AO = 1.0; s.IOR = 1.5; s.ClearcoatRoughness = 0.04; return s; }");
             RENDER_CHECK(shaderFile.good(), "M15-U7-08.1: write custom MaterialSurface DDGI shader");

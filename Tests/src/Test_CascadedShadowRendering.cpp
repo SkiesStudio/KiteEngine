@@ -1,12 +1,12 @@
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/RenderService.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/ScriptHotReloadManager.hpp>
-#include <Axle/FileSystem.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/ScriptHotReloadManager.hpp>
+#include <Kite/FileSystem.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <filesystem>
 #include <fstream>
@@ -18,7 +18,7 @@
 
 #define CHECK(x) do {if(!(x)){std::cerr<<"FAIL "<<__LINE__<<": " #x "\n";return false;}}while(0)
 namespace {
-using namespace Axle;using namespace Axle::RHI;
+using namespace Kite;using namespace Kite::RHI;
 std::filesystem::path Output;
 bool PPM(const char* name,const std::vector<uint8_t>& image,uint32_t width) {
     std::ofstream file(Output/name,std::ios::binary);file<<"P6\n"<<width<<" "<<width<<"\n255\n";
@@ -235,7 +235,7 @@ bool Native(RHIType backend) {
 int main(int argc,char** argv) {
     if(argc!=3)return 2;
     Output=std::filesystem::absolute(argv[2]);std::filesystem::create_directories(Output);
-    try {bool ok=Native(std::string(argv[1])=="vulkan"?Axle::RHI::RHIType::Vulkan:Axle::RHI::RHIType::Direct3D12);
-        return ok&&Axle::RHI::GetRHIValidationErrorCount()==0?0:1;
+    try {bool ok=Native(std::string(argv[1])=="vulkan"?Kite::RHI::RHIType::Vulkan:Kite::RHI::RHIType::Direct3D12);
+        return ok&&Kite::RHI::GetRHIValidationErrorCount()==0?0:1;
     }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
 }

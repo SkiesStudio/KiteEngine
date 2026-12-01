@@ -1,19 +1,19 @@
 # Native plugin loader
 
-The loader consumes the canonical artifact identity from Axle::Plugin and the
-versioned ABI from Axle::PluginSDK. It does not discover plugins or run CMake.
+The loader consumes the canonical artifact identity from Kite::Plugin and the
+versioned ABI from Kite::PluginSDK. It does not discover plugins or run CMake.
 Shipping Runtime DLL loading is explicitly rejected; selected static Runtime
 composition belongs to its separate product package.
 
 Before loading, it validates every receipt field and the actual x64 DLL bytes.
 A Windows read handle denies writes/replacement from before hashing through the
 last code lease. The descriptor separately validates plugin/module identity,
-ABI, SDK, toolchain and actual configuration before `ax_plugin_start`.
+ABI, SDK, toolchain and actual configuration before `kite_plugin_start`.
 Each load receives an owner token. Registrations made during startup are
 rolled back when startup fails and are destroyed before the module is unloaded.
 Logical Stop revokes services and rolls registrations back first. Components,
 callbacks and jobs retain code leases; the durable host table remains valid but
-rejects calls after revocation. The final lease invokes `ax_plugin_stop` and
+rejects calls after revocation. The final lease invokes `kite_plugin_stop` and
 FreeLibrary on the loading thread. Worker Stop and final releases enter an
 intrusive retirement queue; sessions must call `CollectRetiredModules` on their
 owner thread each frame and before service shutdown. Registry construction and

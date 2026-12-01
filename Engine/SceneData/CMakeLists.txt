@@ -1,4 +1,4 @@
-add_library(AxleSceneData STATIC
+add_library(KiteSceneData STATIC
     src/SceneData.cpp
     src/SceneExtension.cpp
     src/ExtensionDocument.cpp
@@ -8,9 +8,9 @@ add_library(AxleSceneData STATIC
     src/SceneCommandBuffer.cpp
     src/SceneDataDocument.cpp
 )
-add_library(Axle::SceneData ALIAS AxleSceneData)
-target_include_directories(AxleSceneData PUBLIC
+add_library(Kite::SceneData ALIAS KiteSceneData)
+target_include_directories(KiteSceneData PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/ThirdParty/entt/src>
 )
-target_link_libraries(AxleSceneData PUBLIC Axle::Core)
+target_link_libraries(KiteSceneData PUBLIC Kite::Core)

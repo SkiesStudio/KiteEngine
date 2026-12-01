@@ -1,8 +1,8 @@
-#include <Axle/UI/UICanvasMapping.hpp>
+#include <Kite/UI/UICanvasMapping.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         bool IsFinitePositive(float v) noexcept {
@@ -178,4 +178,4 @@ namespace Axle {
         return contentRect.Contains(physicalPoint);
     }
 
-} // namespace Axle
+} // namespace Kite

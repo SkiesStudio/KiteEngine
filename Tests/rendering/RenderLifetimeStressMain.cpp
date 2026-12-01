@@ -1,7 +1,7 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/RenderSnapshotQueue.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
+#include <Kite/RenderSnapshotQueue.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
 #include <atomic>
 #include <algorithm>
 #include <barrier>
@@ -9,7 +9,7 @@
 #include <thread>
 #include <vector>
 
-using namespace Axle;
+using namespace Kite;
 extern thread_local bool FailRenderOwnerAllocation;
 bool RunRenderTeardownAllocationStress();
 

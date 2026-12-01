@@ -1,6 +1,6 @@
 // =============================================================================
 // ToneMapping.hlsl - Unified D3D12 (DXIL) & Vulkan 1.3 (SPIR-V) Post-Processing Pass
-// Standardized HLSL 2021 Codebase for AxleEngine Film-Grade Tone Mapping & Exposure
+// Standardized HLSL 2021 Codebase for KiteEngine Film-Grade Tone Mapping & Exposure
 // =============================================================================
 
 // -----------------------------------------------------------------------------

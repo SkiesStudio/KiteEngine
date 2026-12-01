@@ -1,20 +1,20 @@
 #include "TestWorkspace.hpp"
 #include "MaterialGraphTestDraw.hpp"
-#include <Axle/TextureDescriptor.hpp>
-#include <Axle/MaterialSurfaceShader.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
+#include <Kite/TextureDescriptor.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
 #include <cmath>
 #include <fstream>
 #include <iostream>
 
 #define CHECK(v) do{if(!(v)){std::cerr<<"FAIL "<<__LINE__<<": " #v "\n";return false;}}while(0)
 namespace {
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 std::filesystem::path Workspace,Assets;
 MaterialGraphNode TextureTemplate;
 
@@ -85,14 +85,14 @@ bool CPU() {
     CHECK(resources.Images[0].Source.Image->Mips.size()==2&&resources.Images[0].Source.Image->Mips[1].Pixels[0]==85);
     // An unrelated neighboring descriptor never overrides a raw path's interpretation.
     TextureDescriptor descriptor;descriptor.Source="textures/gray.tga";descriptor.Type="Data";descriptor.GenerateMips=false;descriptor.MaxResolution=1;
-    CHECK(FileSystem::WriteTextFileAtomically(Assets/"textures/gray.axleasset",TextureDescriptor::Serialize(descriptor)));
+    CHECK(FileSystem::WriteTextFileAtomically(Assets/"textures/gray.kiteasset",TextureDescriptor::Serialize(descriptor)));
     CHECK(Resolve(Graph(),resources,&error)&&resources.Images[0].Source.Image->Options.SRGB&&resources.Images[0].Source.Image->Mips.size()==2);
-    auto explicitDescriptor=Graph("textures/gray.axleasset","Linear","PointClamp");
+    auto explicitDescriptor=Graph("textures/gray.kiteasset","Linear","PointClamp");
     CHECK(Resolve(explicitDescriptor,resources,&error));
     CHECK(resources.Dependencies.size()==2&&resources.Images[0].Source.Image->Mips[0].Width==1&&resources.Images[0].Source.Image->Mips.size()==1);
     Property(explicitDescriptor.Nodes[1],"colorSpace","sRGB");
     const auto savedKey=resources.Key;CHECK(!Resolve(explicitDescriptor,resources,&error)&&error.Code=="MG_TEXTURE_COLORSPACE"&&resources.Key==savedKey);
-    CHECK(error.NodeID==2&&error.Source.Line==41&&error.Message.find("gray.axleasset")!=std::string::npos);
+    CHECK(error.NodeID==2&&error.Source.Line==41&&error.Message.find("gray.kiteasset")!=std::string::npos);
     // Strict descriptor structure, nested/escaping references and unsupported types.
     const std::vector<std::string> invalidDescriptors{
         "Texture { source: \"textures/gray.tga\", generateMips: maybe }",
@@ -100,12 +100,12 @@ bool CPU() {
         "Texture { source: \"textures/gray.tga\", maxResolution: -1 }",
         "Texture { source: \"textures/gray.tga\", exposure: 2 }",
         "Texture { source: \"../gray.tga\" }",
-        "Texture { source: \"textures/gray.axleasset\" }",
+        "Texture { source: \"textures/gray.kiteasset\" }",
         "Texture { source: \"textures/gray.tga\", type: \"CubemapHDR\" }",
         "Texture { source: \"textures/gray.tga\", unknown: 1 }"};
     for(const auto& text:invalidDescriptors) {
-        CHECK(FileSystem::WriteTextFileAtomically(Assets/"bad.axleasset",text));
-        auto invalid=Graph("bad.axleasset","Linear");Property(invalid.Nodes[1],"fallback","White");
+        CHECK(FileSystem::WriteTextFileAtomically(Assets/"bad.kiteasset",text));
+        auto invalid=Graph("bad.kiteasset","Linear");Property(invalid.Nodes[1],"fallback","White");
         CHECK(!Resolve(invalid,resources,&error)&&resources.Key==savedKey);
     }
     const auto sameTime=std::filesystem::last_write_time(Assets/"textures/gray.tga");
@@ -156,10 +156,10 @@ bool CPU() {
     // Package bytes are authoritative and descriptor dependencies remain root-relative.
     PackageWriter writer;const auto packed=TGA(2,1,Gray(230));
     const std::string packedDescriptor="Texture { source: \"textures/gray.tga\", type: \"Data\" }";
-    CHECK(writer.Begin(Workspace/"textures.axlepak")&&writer.AddData("textures/gray.tga",packed.data(),packed.size())&&
+    CHECK(writer.Begin(Workspace/"textures.kitepak")&&writer.AddData("textures/gray.tga",packed.data(),packed.size())&&
         writer.AddData("shaders/gray.tga",packed.data(),packed.size())&&
-        writer.AddData("packed.axleasset",packedDescriptor.data(),packedDescriptor.size())&&writer.Finish());
-    CHECK(FileSystem::MountPackage(Workspace/"textures.axlepak"));CHECK(Resolve(Graph("packed.axleasset","Linear"),resources,&error));
+        writer.AddData("packed.kiteasset",packedDescriptor.data(),packedDescriptor.size())&&writer.Finish());
+    CHECK(FileSystem::MountPackage(Workspace/"textures.kitepak"));CHECK(Resolve(Graph("packed.kiteasset","Linear"),resources,&error));
     CHECK(resources.Dependencies.size()==2&&resources.Images[0].Source.Image->Mips[0].Pixels[0]==230);
     std::filesystem::remove(Assets/"assets/textures/gray.tga");
     for(const std::string prefix:{"assets/","Resources/","Engine/Resources/","Editor/assets/","Sandbox/assets/"}) {
@@ -199,18 +199,18 @@ bool Native(RHIType backend) {
     const auto format=backend==RHIType::Vulkan?RHIShaderFormat::SPIRV:RHIShaderFormat::DXIL;
     auto doc=Graph();MaterialGraphTarget target;target.Format=format;target.Native=true;MaterialGraphRuntime runtime(doc.Identity,target);
     CHECK(Image("textures/gray.tga",Gray(128)));CHECK(Reload(runtime,doc));
-    const auto srgb=Axle::Tests::DrawMaterialGraph(runtime.Ready());CHECK(Pixel(srgb,{55,55,55}));
+    const auto srgb=Kite::Tests::DrawMaterialGraph(runtime.Ready());CHECK(Pixel(srgb,{55,55,55}));
     auto original=runtime.Ready();auto* pipeline=MaterialGraphRuntime::GetPipeline(*original);
     const auto oldTime=std::filesystem::last_write_time(Assets/"textures/gray.tga");
     CHECK(Image("textures/gray.tga",Gray(200)));std::filesystem::last_write_time(Assets/"textures/gray.tga",oldTime);
     CHECK(Reload(runtime,doc)&&runtime.Stats().ShaderCompiles==1&&runtime.Ready()->ID!=original->ID);
     CHECK(MaterialGraphRuntime::GetPipeline(*runtime.Ready())==pipeline&&runtime.Ready()->Textures[0].Texture!=original->Textures[0].Texture);
-    CHECK(Pixel(Axle::Tests::DrawMaterialGraph(runtime.Ready()),{147,147,147})&&Pixel(Axle::Tests::DrawMaterialGraph(original),{55,55,55}));
+    CHECK(Pixel(Kite::Tests::DrawMaterialGraph(runtime.Ready()),{147,147,147})&&Pixel(Kite::Tests::DrawMaterialGraph(original),{55,55,55}));
     const auto good=runtime.Ready();CHECK(std::filesystem::remove(Assets/"textures/gray.tga"));
     CHECK(!runtime.Reload(doc)&&runtime.Diagnostic().Code=="MG_TEXTURE_MISSING"&&runtime.Ready()==good);
-    CHECK(Pixel(Axle::Tests::DrawMaterialGraph(runtime.Ready()),{147,147,147}));
+    CHECK(Pixel(Kite::Tests::DrawMaterialGraph(runtime.Ready()),{147,147,147}));
     Property(doc.Nodes[1],"fallback","Magenta");CHECK(Reload(runtime,doc)&&runtime.Ready()->Resources.Warnings.size()==1);
-    CHECK(runtime.Stats().ShaderCompiles==1&&Pixel(Axle::Tests::DrawMaterialGraph(runtime.Ready()),{255,0,255}));
+    CHECK(runtime.Stats().ShaderCompiles==1&&Pixel(Kite::Tests::DrawMaterialGraph(runtime.Ready()),{255,0,255}));
     CHECK(Image("textures/gray.tga",Gray(128)));CHECK(Reload(runtime,doc)&&runtime.Ready()->Resources.Warnings.empty());
     // Same image, two simultaneous interpretations and sampler bindings.
     auto mix=doc;Property(mix.Nodes[1],"colorSpace","Linear");
@@ -221,57 +221,57 @@ bool Native(RHIType backend) {
     mix.Connections={{{2,"rgb"},{3,"a"},{}},{{4,"rgb"},{3,"b"},{}},{{3,"result"},{1,"Emission"},{}}};
     CHECK(Reload(runtime,mix)&&runtime.Ready()->Textures.size()==2&&runtime.Ready()->Samplers.size()==2);
     CHECK(runtime.Ready()->Textures[0].Texture!=runtime.Ready()->Textures[1].Texture);
-    CHECK(Pixel(Axle::Tests::DrawMaterialGraph(runtime.Ready()),{92,92,92}));
+    CHECK(Pixel(Kite::Tests::DrawMaterialGraph(runtime.Ready()),{92,92,92}));
     Property(mix.Nodes[2],"colorSpace","Linear");CHECK(Reload(runtime,mix));
     CHECK(runtime.Ready()->Textures[0].Texture==runtime.Ready()->Textures[1].Texture);
-    CHECK(Pixel(Axle::Tests::DrawMaterialGraph(runtime.Ready()),{128,128,128}));
+    CHECK(Pixel(Kite::Tests::DrawMaterialGraph(runtime.Ready()),{128,128,128}));
     // Explicit descriptor source/mip edits and VFS remounts refresh only resources.
     TextureDescriptor descriptor;descriptor.Type="Data";descriptor.Source="textures/gray.tga";descriptor.GenerateMips=false;descriptor.MaxResolution=0;
-    CHECK(FileSystem::WriteTextFileAtomically(Assets/"native.axleasset",TextureDescriptor::Serialize(descriptor)));
-    auto described=Graph("native.axleasset","Linear");described.Identity=doc.Identity;CHECK(Reload(runtime,described));
+    CHECK(FileSystem::WriteTextFileAtomically(Assets/"native.kiteasset",TextureDescriptor::Serialize(descriptor)));
+    auto described=Graph("native.kiteasset","Linear");described.Identity=doc.Identity;CHECK(Reload(runtime,described));
     const auto compiles=runtime.Stats().ShaderCompiles;const auto resourceKey=runtime.Ready()->Resources.Key;
     CHECK(Image("textures/new.tga",Gray(42)));descriptor.Source="textures/new.tga";
-    CHECK(FileSystem::WriteTextFileAtomically(Assets/"native.axleasset",TextureDescriptor::Serialize(descriptor)));
+    CHECK(FileSystem::WriteTextFileAtomically(Assets/"native.kiteasset",TextureDescriptor::Serialize(descriptor)));
     CHECK(Reload(runtime,described)&&runtime.Stats().ShaderCompiles==compiles&&runtime.Ready()->Resources.Key!=resourceKey);
-    CHECK(runtime.Ready()->Resources.Dependencies.size()==2&&Pixel(Axle::Tests::DrawMaterialGraph(runtime.Ready()),{42,42,42}));
+    CHECK(runtime.Ready()->Resources.Dependencies.size()==2&&Pixel(Kite::Tests::DrawMaterialGraph(runtime.Ready()),{42,42,42}));
     PackageWriter package;const auto packed=TGA(2,1,Gray(230));
     const auto descriptorText=TextureDescriptor::Serialize(descriptor);
-    CHECK(package.Begin(Workspace/"native.axlepak")&&package.AddData("native.axleasset",descriptorText.data(),descriptorText.size())&&
+    CHECK(package.Begin(Workspace/"native.kitepak")&&package.AddData("native.kiteasset",descriptorText.data(),descriptorText.size())&&
         package.AddData("textures/new.tga",packed.data(),packed.size())&&package.Finish());
-    CHECK(FileSystem::MountPackage(Workspace/"native.axlepak"));CHECK(Reload(runtime,described)&&runtime.Stats().ShaderCompiles==compiles);
-    CHECK(Pixel(Axle::Tests::DrawMaterialGraph(runtime.Ready()),{230,230,230}));FileSystem::UnmountPackage();
-    CHECK(Reload(runtime,described)&&Pixel(Axle::Tests::DrawMaterialGraph(runtime.Ready()),{42,42,42}));
-    Property(doc.Nodes[1],"colorSpace","Linear");CHECK(Reload(runtime,doc)&&Pixel(Axle::Tests::DrawMaterialGraph(runtime.Ready()),{128,128,128}));
+    CHECK(FileSystem::MountPackage(Workspace/"native.kitepak"));CHECK(Reload(runtime,described)&&runtime.Stats().ShaderCompiles==compiles);
+    CHECK(Pixel(Kite::Tests::DrawMaterialGraph(runtime.Ready()),{230,230,230}));FileSystem::UnmountPackage();
+    CHECK(Reload(runtime,described)&&Pixel(Kite::Tests::DrawMaterialGraph(runtime.Ready()),{42,42,42}));
+    Property(doc.Nodes[1],"colorSpace","Linear");CHECK(Reload(runtime,doc)&&Pixel(Kite::Tests::DrawMaterialGraph(runtime.Ready()),{128,128,128}));
     CHECK(Image("textures/edge.tga",{0,0,0,0,255,255,255,255}));
     Property(doc.Nodes[1],"texturePath","textures/edge.tga");
     for(const std::string sampler:{"LinearRepeat","LinearClamp","PointRepeat","PointClamp"}) {
         Property(doc.Nodes[1],"sampler",sampler);doc.Nodes[1].Inputs[0].Default->Components={1.25f,0.5f};
         CHECK(Reload(runtime,doc));const int value=sampler.ends_with("Repeat")?0:255;
-        CHECK(Pixel(Axle::Tests::DrawMaterialGraph(runtime.Ready()),{value,value,value}));
+        CHECK(Pixel(Kite::Tests::DrawMaterialGraph(runtime.Ready()),{value,value,value}));
         doc.Nodes[1].Inputs[0].Default->Components={0.5f,0.5f};CHECK(Reload(runtime,doc));
-        const int midpoint=sampler.starts_with("Linear")?128:255;CHECK(Pixel(Axle::Tests::DrawMaterialGraph(runtime.Ready()),{midpoint,midpoint,midpoint}));
+        const int midpoint=sampler.starts_with("Linear")?128:255;CHECK(Pixel(Kite::Tests::DrawMaterialGraph(runtime.Ready()),{midpoint,midpoint,midpoint}));
     }
     CHECK(Image("orientation.tga",{255,0,0,255,0,255,0,255,0,0,255,255,255,255,255,255},2,2));
     Property(doc.Nodes[1],"texturePath","orientation.tga");doc.Nodes[1].Inputs[0].Default->Components={0.25f,0.25f};
-    CHECK(Reload(runtime,doc)&&Pixel(Axle::Tests::DrawMaterialGraph(runtime.Ready()),{0,0,255}));
+    CHECK(Reload(runtime,doc)&&Pixel(Kite::Tests::DrawMaterialGraph(runtime.Ready()),{0,0,255}));
     // Real minification chooses the generated mip; sRGB RGB averages in linear light.
     CHECK(Image("textures/edge.tga",{0,0,0,0,128,128,128,255}));
     Property(doc.Nodes[1],"texturePath","textures/edge.tga");Property(doc.Nodes[1],"sampler","LinearRepeat");Property(doc.Nodes[1],"colorSpace","sRGB");
     MaterialGraphNode uv;uv.ID=5;uv.Type="InputUV";uv.Outputs={{"uv",MaterialValueType::Float2,{},{}}};doc.Nodes.push_back(uv);
     doc.Connections.push_back({{5,"uv"},{2,"uv"},{}});CHECK(Reload(runtime,doc));
-    CHECK(Pixel(Axle::Tests::DrawMaterialGraph(runtime.Ready(),{}, {},nullptr,true),{27,27,27}));
+    CHECK(Pixel(Kite::Tests::DrawMaterialGraph(runtime.Ready(),{}, {},nullptr,true),{27,27,27}));
     doc.Connections[0].From.Pin="a";CHECK(Reload(runtime,doc));
-    CHECK(Pixel(Axle::Tests::DrawMaterialGraph(runtime.Ready(),{}, {},nullptr,true),{128,128,128}));
+    CHECK(Pixel(Kite::Tests::DrawMaterialGraph(runtime.Ready(),{}, {},nullptr,true),{128,128,128}));
     // Explicit normal decoding, including a declared flat-normal fallback.
     auto normal=Normal(Graph("missing-normal.tga","Linear","PointClamp"));normal.Identity=doc.Identity;
     Property(normal.Nodes[1],"fallback","FlatNormal");CHECK(Reload(runtime,normal));
-    CHECK(Pixel(Axle::Tests::DrawMaterialGraph(runtime.Ready()),{1,1,255}));
+    CHECK(Pixel(Kite::Tests::DrawMaterialGraph(runtime.Ready()),{1,1,255}));
     CHECK(Image("normal.tga",{128,128,255,255},1));
     auto surface=Normal(Graph("normal.tga","Linear","PointClamp"),true);surface.Identity=doc.Identity;
     CHECK(Reload(runtime,surface));EngineMaterialValues light;light.CameraPosition={0,0,4,1};light.SunDirection={0,0,1,1};light.SunColor={1,1,1,1};
-    const auto flat=Axle::Tests::DrawMaterialGraph(runtime.Ready(),{}, {},&light);CHECK(!flat.empty());
+    const auto flat=Kite::Tests::DrawMaterialGraph(runtime.Ready(),{}, {},&light);CHECK(!flat.empty());
     CHECK(Image("normal.tga",{255,128,128,255},1));CHECK(Reload(runtime,surface));
-    const auto tilted=Axle::Tests::DrawMaterialGraph(runtime.Ready(),{}, {},&light);CHECK(!tilted.empty()&&tilted!=flat);
+    const auto tilted=Kite::Tests::DrawMaterialGraph(runtime.Ready(),{}, {},&light);CHECK(!tilted.empty()&&tilted!=flat);
     CHECK(tilted[(32*64+32)*4]<flat[(32*64+32)*4]);
     // GPU publication errors are never hidden by an authored image fallback.
     auto upload=Graph("textures/gray.tga","Linear","LinearClamp");upload.Identity=doc.Identity;
@@ -279,11 +279,11 @@ bool Native(RHIType backend) {
     bool uploadFault=false;
     {ScopedRHIFault fault([&](std::string_view operation)->std::optional<nri::Result>{if(operation=="UploadData"){uploadFault=true;return nri::Result::FAILURE;}return {};});
         CHECK(!runtime.Reload(upload)&&runtime.Ready()==beforeUpload&&runtime.Diagnostic().Code=="MG_TEXTURE_GPU");}
-    CHECK(uploadFault&&Pixel(Axle::Tests::DrawMaterialGraph(runtime.Ready()),{128,128,128}));CHECK(Reload(runtime,upload));
+    CHECK(uploadFault&&Pixel(Kite::Tests::DrawMaterialGraph(runtime.Ready()),{128,128,128}));CHECK(Reload(runtime,upload));
     const auto beforeSampler=runtime.Ready();Property(upload.Nodes[1],"sampler","PointRepeat");bool samplerFault=false;
     {ScopedRHIFault fault([&](std::string_view operation)->std::optional<nri::Result>{if(operation=="CreateSampler"){samplerFault=true;return nri::Result::FAILURE;}return {};});
         CHECK(!runtime.Reload(upload)&&runtime.Ready()==beforeSampler&&runtime.Diagnostic().Code=="MG_SAMPLER_GPU"&&runtime.Diagnostic().NodeID==2);}
-    CHECK(samplerFault&&Pixel(Axle::Tests::DrawMaterialGraph(runtime.Ready()),{80,80,80}));CHECK(Reload(runtime,upload));
+    CHECK(samplerFault&&Pixel(Kite::Tests::DrawMaterialGraph(runtime.Ready()),{80,80,80}));CHECK(Reload(runtime,upload));
     // Isolate both wrappers from every earlier snapshot before testing command-only
     // ownership. Same-path texture reuse would otherwise hide a lifetime regression.
     auto isolated=upload;Property(isolated.Nodes[1],"texturePath","isolated.tga");CHECK(Image("isolated.tga",Gray(96)));
@@ -292,7 +292,7 @@ bool Native(RHIType backend) {
     std::weak_ptr<const RHITexture> weakTexture=recorded->Textures[0].Texture;
     std::weak_ptr<const RHISampler> weakSampler=recorded->Samplers[0].Sampler;
     bool wrappersExpired=false;
-    const auto retained=Axle::Tests::DrawMaterialGraph(recorded,{},[&]{
+    const auto retained=Kite::Tests::DrawMaterialGraph(recorded,{},[&]{
         runtime.Clear();recorded.reset();RHIPipelineCache::Get().Clear();
         wrappersExpired=weak.expired()&&weakTexture.expired()&&weakSampler.expired();
     });
@@ -304,7 +304,7 @@ bool Native(RHIType backend) {
 }
 int main(int argc,char** argv) {
     if(argc!=4)return 2;
-    Axle::Tests::InitializeWorkspace();MaterialGraphDocument fixture;MaterialGraphDiagnostic error;
+    Kite::Tests::InitializeWorkspace();MaterialGraphDocument fixture;MaterialGraphDiagnostic error;
     if(!MaterialGraph::Load(std::filesystem::u8path(argv[2]),fixture,&error))return 3;
     for(const auto& node:fixture.Nodes)if(node.Type=="SampleTexture2D"){TextureTemplate=node;break;}
     const std::string mode=argv[1];Workspace=std::filesystem::absolute(std::filesystem::u8path(argv[3])/mode);Assets=Workspace/"assets";

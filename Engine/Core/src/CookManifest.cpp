@@ -1,7 +1,7 @@
-#include <Axle/CookManifest.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/CookManifest.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/Path.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -9,7 +9,7 @@
 #include <mutex>
 #include <sstream>
 
-namespace Axle {
+namespace Kite {
 
     std::string CookManifest::NormalizeRef(std::string_view ref) {
         std::string out(ref);
@@ -99,7 +99,7 @@ namespace Axle {
 
     void CookManifest::Serialize(std::string& outText) const {
         std::ostringstream oss;
-        oss << "AXLE_COOK_MANIFEST 1\n";
+        oss << "KITE_COOK_MANIFEST 1\n";
         for (const auto& [k, entry] : m_Textures) {
             oss << entry.AuthoredRef << '\t'
                 << entry.UsageTag << '\t'
@@ -126,7 +126,7 @@ namespace Axle {
             if (line.empty()) continue;
 
             if (!sawHeader) {
-                if (line != "AXLE_COOK_MANIFEST 1") {
+                if (line != "KITE_COOK_MANIFEST 1") {
                     if (outError) *outError = "Invalid CookManifest header";
                     return false;
                 }
@@ -218,4 +218,4 @@ namespace Axle {
         return cachedManifest;
     }
 
-} // namespace Axle
+} // namespace Kite

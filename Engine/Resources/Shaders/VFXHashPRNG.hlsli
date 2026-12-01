@@ -1,5 +1,5 @@
-#ifndef AXLE_VFX_HASH_PRNG_HLSLI
-#define AXLE_VFX_HASH_PRNG_HLSLI
+#ifndef KITE_VFX_HASH_PRNG_HLSLI
+#define KITE_VFX_HASH_PRNG_HLSLI
 
 #define VFX_SALT_SHAPE               1u
 #define VFX_SALT_INITIAL_SPEED       2u
@@ -71,4 +71,4 @@ float3 VFXRandInUnitSphere(uint instanceSeed, uint emitterSalt, uint particleUID
     return dir * rad;
 }
 
-#endif // AXLE_VFX_HASH_PRNG_HLSLI
+#endif // KITE_VFX_HASH_PRNG_HLSLI

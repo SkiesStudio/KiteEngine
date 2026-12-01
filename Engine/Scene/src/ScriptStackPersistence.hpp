@@ -1,7 +1,7 @@
 #pragma once
-#include <Axle/Components.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/ScriptRegistry.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/ScriptRegistry.hpp>
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-namespace Axle {
+namespace Kite {
 
     struct ScriptStackParserState {
         enum class FieldMap {
@@ -237,4 +237,4 @@ namespace Axle {
         }
     }
 
-} // namespace Axle
+} // namespace Kite

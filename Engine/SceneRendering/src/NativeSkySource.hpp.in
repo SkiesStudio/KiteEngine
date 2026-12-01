@@ -1,2 +1,2 @@
 #pragma once
-inline constexpr char kNativeSkySource[]=R"AXLESKY(@AXLE_NATIVE_SKY@)AXLESKY";
+inline constexpr char kNativeSkySource[]=R"KITESKY(@KITE_NATIVE_SKY@)KITESKY";

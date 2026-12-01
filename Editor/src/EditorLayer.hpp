@@ -1,50 +1,50 @@
 #pragma once
 #include "EditorPreferences.hpp"
-#include <Axle/Layer.hpp>
-#include <Axle/PerspectiveCameraController.hpp>
-#include <Axle/Shader.hpp>
-#include <Axle/Buffer.hpp>
-#include <Axle/VertexArray.hpp>
-#include <Axle/Framebuffer.hpp>
-#include <Axle/ShadowMap.hpp>
-#include <Axle/Skybox.hpp>
-#include <Axle/DebugPanel.hpp>
-#include <Axle/SceneHierarchyPanel.hpp>
-#include <Axle/ConsolePanel.hpp>
-#include <Axle/ContentBrowserPanel.hpp>
-#include <Axle/AssetPreviewPanel.hpp>
-#include <Axle/PrefabStudioPanel.hpp>
-#include <Axle/SceneTransactionHistory.hpp>
-#include <Axle/VFXStudioPanel.hpp>
-#include <Axle/UIPalettePanel.hpp>
-#include <Axle/UICanvasDesignerPanel.hpp>
-#include <Axle/HLSLStudioPanel.hpp>
-#include <Axle/MaterialGraphStudioPanel.hpp>
-#include <Axle/AnimationStudioPanel.hpp>
-#include <Axle/SkeletalMeshImporter.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/PhysicsDebugRenderer.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/RenderService.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/PrimitiveMesh.hpp>
-#include <Axle/Texture2D.hpp>
-#include <Axle/ScriptCompiler.hpp>
-#include <Axle/ScriptHotReloadManager.hpp>
-#include <Axle/RHIViewportDescriptor.hpp>
-#include <Axle/RHI/RHIBarrier.hpp>
-#include <Axle/SimulationDriver.hpp>
-#include <Axle/UI/Canvas2D.hpp>
-#include <Axle/SceneUISystem.hpp>
+#include <Kite/Layer.hpp>
+#include <Kite/PerspectiveCameraController.hpp>
+#include <Kite/Shader.hpp>
+#include <Kite/Buffer.hpp>
+#include <Kite/VertexArray.hpp>
+#include <Kite/Framebuffer.hpp>
+#include <Kite/ShadowMap.hpp>
+#include <Kite/Skybox.hpp>
+#include <Kite/DebugPanel.hpp>
+#include <Kite/SceneHierarchyPanel.hpp>
+#include <Kite/ConsolePanel.hpp>
+#include <Kite/ContentBrowserPanel.hpp>
+#include <Kite/AssetPreviewPanel.hpp>
+#include <Kite/PrefabStudioPanel.hpp>
+#include <Kite/SceneTransactionHistory.hpp>
+#include <Kite/VFXStudioPanel.hpp>
+#include <Kite/UIPalettePanel.hpp>
+#include <Kite/UICanvasDesignerPanel.hpp>
+#include <Kite/HLSLStudioPanel.hpp>
+#include <Kite/MaterialGraphStudioPanel.hpp>
+#include <Kite/AnimationStudioPanel.hpp>
+#include <Kite/SkeletalMeshImporter.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/PhysicsDebugRenderer.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/PrimitiveMesh.hpp>
+#include <Kite/Texture2D.hpp>
+#include <Kite/ScriptCompiler.hpp>
+#include <Kite/ScriptHotReloadManager.hpp>
+#include <Kite/RHIViewportDescriptor.hpp>
+#include <Kite/RHI/RHIBarrier.hpp>
+#include <Kite/SimulationDriver.hpp>
+#include <Kite/UI/Canvas2D.hpp>
+#include <Kite/SceneUISystem.hpp>
 #include <imgui.h>
 #include <ImGuizmo.h>
 #include <memory>
 #include <future>
 #include <atomic>
 #include <mutex>
-#include <Axle/AssetLinter.hpp>
-#include <Axle/ProjectCooker.hpp>
+#include <Kite/AssetLinter.hpp>
+#include <Kite/ProjectCooker.hpp>
 #include "RuntimeBuild.hpp"
 #include "PluginsPanel.hpp"
 #include "PluginSession.hpp"
@@ -55,13 +55,13 @@
 #include <filesystem>
 #include <optional>
 
-namespace Axle {
+namespace Kite {
     bool InspectEditorAssetDependencies(const std::filesystem::path& path,
                                         AssetDependencyClosure& outClosure,
                                         std::string& outError);
 }
 
-class EditorLayer : public Axle::Layer {
+class EditorLayer : public Kite::Layer {
 public:
     enum class SceneState {
         Edit = 0,
@@ -73,15 +73,15 @@ public:
     ~EditorLayer() override = default;
 
     size_t GetSceneEntityCount() const {
-        return m_Scene ? m_Scene->GetRegistry().view<Axle::TagComponent>().size() : 0;
+        return m_Scene ? m_Scene->GetRegistry().view<Kite::TagComponent>().size() : 0;
     }
     uint64_t GetSuccessfulViewCount() const { return m_SuccessfulViewCount; }
     uint64_t GetFailedViewCount() const { return m_FailedViewCount; }
     void OnAttach() override;
     void OnDetach() override;
-    void OnUpdate(Axle::Timestep ts) override;
+    void OnUpdate(Kite::Timestep ts) override;
     void OnImGuiRender() override;
-    void OnWindowResize(Axle::u32 width, Axle::u32 height) override;
+    void OnWindowResize(Kite::u32 width, Kite::u32 height) override;
     void OnFileDrop(const std::vector<std::string>& filepaths) override;
 
     void OnScenePlay();
@@ -89,8 +89,8 @@ public:
     void OnSceneStop();
     void VerifySimulationContract();
     void VerifyPluginWorkflow();
-    Axle::SimulationDriver& GetSimulationDriver() { return m_SimulationDriver; }
-    const Axle::SimulationDriver& GetSimulationDriver() const { return m_SimulationDriver; }
+    Kite::SimulationDriver& GetSimulationDriver() { return m_SimulationDriver; }
+    const Kite::SimulationDriver& GetSimulationDriver() const { return m_SimulationDriver; }
     void CompileAndHotReloadAssets(bool forceRebakeAll = false);
 
     void TriggerScriptCompilationAndReload();
@@ -109,7 +109,7 @@ public:
     void UpdateWindowTitle();
     const std::filesystem::path& GetCurrentScenePath() const { return m_CurrentScenePath; }
     const std::filesystem::path& GetCurrentProjectPath() const { return m_CurrentProjectPath; }
-    Axle::RHIViewportDescriptor* GetRHIViewport() const { return m_RHIViewport.get(); }
+    Kite::RHIViewportDescriptor* GetRHIViewport() const { return m_RHIViewport.get(); }
 
     struct RenderFXOverride {
         std::optional<int> QualityPreset;
@@ -126,9 +126,9 @@ public:
     void SetGameCameraEjected(bool eject);
     bool SelectEntityByName(const std::string& name);
     bool SelectAssetByPath(const std::filesystem::path& path);
-    void SetPreviewMesh(Axle::PreviewMeshType type);
+    void SetPreviewMesh(Kite::PreviewMeshType type);
     void SetPreviewSun(float azimuthDeg, float elevationDeg);
-    void SetPreviewEnvironmentMode(Axle::PreviewEnvironmentMode mode);
+    void SetPreviewEnvironmentMode(Kite::PreviewEnvironmentMode mode);
     void SetPreviewMatchScenePolicy(bool enabled);
     void RequestFocusWindow(const std::string& title) { m_PendingFocusWindow = title; }
     void RequestInspectorScroll(float fraction) { m_PendingInspectorScroll = fraction; }
@@ -152,25 +152,25 @@ private:
     void ClearRHIViewport();
     void SyncProjectScriptEnvironment();
     bool IsCursorLocked() const;
-    void RenderSceneCanvasUI(const glm::vec2& targetSize, Axle::RHI::RHITexture* rhiTarget, const std::shared_ptr<Axle::Framebuffer>& glTarget);
-    void StartPilotingCamera(Axle::Entity entity);
+    void RenderSceneCanvasUI(const glm::vec2& targetSize, Kite::RHI::RHITexture* rhiTarget, const std::shared_ptr<Kite::Framebuffer>& glTarget);
+    void StartPilotingCamera(Kite::Entity entity);
     void StopPilotingCamera();
     bool IsPilotingCamera() const;
-    bool IsPilotingEntity(Axle::Entity entity) const;
+    bool IsPilotingEntity(Kite::Entity entity) const;
     void SyncPilotedCameraFromController();
-    void AppendCameraAndRigGizmos(std::vector<Axle::RenderDebugLine>& outLines, float viewportAspect) const;
-    void RenderSelectedCameraPiP(const Axle::SceneRenderSettings& baseSettings,
-                                 const Axle::RenderVolumetricFog* authoredFog,
-                                 const Axle::RenderDDGIProbeGrid* authoredDDGI,
+    void AppendCameraAndRigGizmos(std::vector<Kite::RenderDebugLine>& outLines, float viewportAspect) const;
+    void RenderSelectedCameraPiP(const Kite::SceneRenderSettings& baseSettings,
+                                 const Kite::RenderVolumetricFog* authoredFog,
+                                 const Kite::RenderDDGIProbeGrid* authoredDDGI,
                                  float deltaTime);
     void RenderCameraPiPOverlay(const ImVec2& viewportMin, const ImVec2& viewportMax);
-    bool ComputeEntitySelectionBounds(Axle::Entity entity, glm::vec3& outCenter, float& outRadius) const;
+    bool ComputeEntitySelectionBounds(Kite::Entity entity, glm::vec3& outCenter, float& outRadius) const;
 
 private:
-    std::unique_ptr<Axle::PerspectiveCameraController> m_CameraController;
-    std::unique_ptr<Axle::PhysicsScene> m_PhysicsScene;
-    std::unique_ptr<Axle::PhysicsScene> m_EditorPhysicsScene;
-    Axle::PhysicsDrawSettings m_PhysicsDrawSettings;
+    std::unique_ptr<Kite::PerspectiveCameraController> m_CameraController;
+    std::unique_ptr<Kite::PhysicsScene> m_PhysicsScene;
+    std::unique_ptr<Kite::PhysicsScene> m_EditorPhysicsScene;
+    Kite::PhysicsDrawSettings m_PhysicsDrawSettings;
     bool m_ShowPhysicsDebug = false;
     ImVec4 m_ViewportHudLeftRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
     ImVec4 m_ViewportHudRightRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -192,12 +192,12 @@ private:
     bool m_EnableContactShadows = true;
     std::optional<bool> m_ViewportFogOverride;
     bool m_EnableSceneFog = true;
-    int m_QualityPreset = static_cast<int>(Axle::RenderQualityPreset::Custom);
+    int m_QualityPreset = static_cast<int>(Kite::RenderQualityPreset::Custom);
     int m_GTAOSliceCount = 8;
     int m_GTAOStepCount = 7;
     int m_ContactShadowSteps = 16;
     int m_SSRMaxSteps = 64;
-    int m_FogQuality = static_cast<int>(Axle::FroxelFogQuality::High);
+    int m_FogQuality = static_cast<int>(Kite::FroxelFogQuality::High);
     float m_FogTemporalWeight = 0.8f;
     bool m_EnableToneMapping = true;
     int m_ToneMappingMode = 0;
@@ -217,7 +217,7 @@ private:
     int m_MSAASamples = 1;
     int m_HiZVisualizationLevel = -1;
     bool m_PinRenderFXPopup = false;
-    Axle::SceneRenderSettings m_LastRenderSettings;
+    Kite::SceneRenderSettings m_LastRenderSettings;
     std::vector<std::string> m_LastMainViewFallbacks;
     std::string m_PendingFocusWindow;
     std::optional<float> m_PendingInspectorScroll;
@@ -230,15 +230,15 @@ private:
     float m_ScriptCompileStatusTimer = 0.0f;
     std::string m_ScriptCompileStatusText;
     ImVec4 m_ScriptCompileStatusColor = ImVec4(0.35f, 0.95f, 0.55f, 1.0f);
-    Axle::OperationOwner m_CompileOwner;
+    Kite::OperationOwner m_CompileOwner;
     std::filesystem::path m_CurrentScenePath;
     std::filesystem::path m_CurrentProjectPath;
 
     // Viewport & Offscreen Framebuffer (OpenGL) / RHI Viewport Descriptor (D3D12/Vulkan)
-    std::shared_ptr<Axle::Framebuffer> m_Framebuffer;
-    std::unique_ptr<Axle::RHIViewportDescriptor> m_RHIViewport;
-    Axle::u32 m_ViewportWidth = 1280;
-    Axle::u32 m_ViewportHeight = 720;
+    std::shared_ptr<Kite::Framebuffer> m_Framebuffer;
+    std::unique_ptr<Kite::RHIViewportDescriptor> m_RHIViewport;
+    Kite::u32 m_ViewportWidth = 1280;
+    Kite::u32 m_ViewportHeight = 720;
     bool m_ViewportFocused = false;
     bool m_ViewportHovered = false;
     uint64_t m_SuccessfulViewCount = 0;
@@ -249,8 +249,8 @@ private:
     // Simulation Execution Control
     SceneState m_SceneState = SceneState::Edit;
     bool m_StepSingleFrame = false;
-    Axle::f32 m_SimulationSpeed = 1.0f;
-    Axle::SimulationDriver m_SimulationDriver;
+    Kite::f32 m_SimulationSpeed = 1.0f;
+    Kite::SimulationDriver m_SimulationDriver;
     bool m_F5KeyWasPressed = false;
     bool m_F6KeyWasPressed = false;
     bool m_F7KeyWasPressed = false;
@@ -280,12 +280,12 @@ private:
     entt::entity m_PilotedCameraEntity = entt::null;
     bool m_CameraPiPCollapsed = false;
     bool m_CameraPiPRenderedThisFrame = false;
-    Axle::Entity m_CameraPiPEntity{};
+    Kite::Entity m_CameraPiPEntity{};
     std::string m_CameraPiPLabel;
     float m_CameraPiPAspect = 16.0f / 9.0f;
     ImVec4 m_CameraPiPRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
-    std::unique_ptr<Axle::RHIViewportDescriptor> m_CameraPiPRHIViewport;
-    std::shared_ptr<Axle::Framebuffer> m_CameraPiPFramebuffer;
+    std::unique_ptr<Kite::RHIViewportDescriptor> m_CameraPiPRHIViewport;
+    std::shared_ptr<Kite::Framebuffer> m_CameraPiPFramebuffer;
 
     // Viewport 2D UI Edit Mode & Grid Snapping (Phase 34 Step 7.3)
     bool m_UI2DSnapEnabled = false;
@@ -293,37 +293,37 @@ private:
     float m_UI2DSnapPixel = 10.0f;
     float m_UI2DSnapPercent = 5.0f;
     bool m_ShowUIOverlay = true; // Live Canvas UI overlay preview in Viewport (Edit & Play modes)
-    Axle::Canvas2D m_EditorCanvas;
-    std::vector<Axle::PendingSceneUIAction> m_PendingPlayUIActions;
+    Kite::Canvas2D m_EditorCanvas;
+    std::vector<Kite::PendingSceneUIAction> m_PendingPlayUIActions;
     bool m_PrevPlayMouseDown = false;
     bool m_PlayUIConsumedMouse = false;
     bool m_PendingStopFromScript = false;
 
     // Scene & Entities (Phase 18.2: Safe Scene State Simulation)
-    std::shared_ptr<Axle::Scene> m_Scene;        // Active Scene pointer
-    std::shared_ptr<Axle::Scene> m_EditorScene;  // Pristine Edit Mode Scene
-    std::shared_ptr<Axle::Scene> m_RuntimeScene; // Ephemeral Simulation Scene
+    std::shared_ptr<Kite::Scene> m_Scene;        // Active Scene pointer
+    std::shared_ptr<Kite::Scene> m_EditorScene;  // Pristine Edit Mode Scene
+    std::shared_ptr<Kite::Scene> m_RuntimeScene; // Ephemeral Simulation Scene
 
     // Primitive Meshes & Shaders
-    std::shared_ptr<Axle::VertexArray> m_CubeMesh;
-    std::shared_ptr<Axle::VertexArray> m_SphereMesh;
-    std::shared_ptr<Axle::VertexArray> m_CylinderMesh;
-    std::shared_ptr<Axle::VertexArray> m_ConeMesh;
-    std::shared_ptr<Axle::VertexArray> m_PlaneMesh;
-    Axle::SceneSerializerContext m_SerializerContext;
+    std::shared_ptr<Kite::VertexArray> m_CubeMesh;
+    std::shared_ptr<Kite::VertexArray> m_SphereMesh;
+    std::shared_ptr<Kite::VertexArray> m_CylinderMesh;
+    std::shared_ptr<Kite::VertexArray> m_ConeMesh;
+    std::shared_ptr<Kite::VertexArray> m_PlaneMesh;
+    Kite::SceneSerializerContext m_SerializerContext;
 
     // Editor Panels
-    Axle::SceneHierarchyPanel m_SceneHierarchyPanel;
-    Axle::ConsolePanel m_ConsolePanel;
-    Axle::ContentBrowserPanel m_ContentBrowserPanel;
-    Axle::AssetPreviewPanel m_AssetPreviewPanel;
-    Axle::PrefabStudioPanel m_PrefabStudioPanel;
-    Axle::DebugPanel m_DebugPanel;
-    Axle::UIPalettePanel m_UIPalettePanel;
-    Axle::RectTransformGizmo m_Viewport2DGizmo;
-    Axle::HLSLStudioPanel m_HLSLStudioPanel;
+    Kite::SceneHierarchyPanel m_SceneHierarchyPanel;
+    Kite::ConsolePanel m_ConsolePanel;
+    Kite::ContentBrowserPanel m_ContentBrowserPanel;
+    Kite::AssetPreviewPanel m_AssetPreviewPanel;
+    Kite::PrefabStudioPanel m_PrefabStudioPanel;
+    Kite::DebugPanel m_DebugPanel;
+    Kite::UIPalettePanel m_UIPalettePanel;
+    Kite::RectTransformGizmo m_Viewport2DGizmo;
+    Kite::HLSLStudioPanel m_HLSLStudioPanel;
 
-    void SyncSavedCanvasToEditorScene(const std::filesystem::path& savedPath, const std::shared_ptr<const Axle::UIDocumentDef>& def);
+    void SyncSavedCanvasToEditorScene(const std::filesystem::path& savedPath, const std::shared_ptr<const Kite::UIDocumentDef>& def);
 public:
     enum class WorkspaceTabKind : uint8_t {
         Scene = 0,
@@ -336,17 +336,17 @@ private:
     struct WorkspaceTab {
         uint64_t TabID = 0;
         WorkspaceTabKind Kind = WorkspaceTabKind::MaterialGraph;
-        std::unique_ptr<Axle::MaterialGraphStudioPanel> MaterialPanel;
-        std::unique_ptr<Axle::UICanvasDesignerPanel> CanvasPanel;
-        std::unique_ptr<Axle::AnimationStudioPanel> AnimationPanel;
-        std::unique_ptr<Axle::VFXStudioPanel> VFXPanel;
+        std::unique_ptr<Kite::MaterialGraphStudioPanel> MaterialPanel;
+        std::unique_ptr<Kite::UICanvasDesignerPanel> CanvasPanel;
+        std::unique_ptr<Kite::AnimationStudioPanel> AnimationPanel;
+        std::unique_ptr<Kite::VFXStudioPanel> VFXPanel;
     };
     std::vector<WorkspaceTab> m_WorkspaceTabs;
     uint64_t m_NextWorkspaceTabID = 1;
     uint64_t m_ActiveWorkspaceTabID = 0; // 0 = Scene Level Workspace
     uint64_t m_LastActiveStudioTabID = 0;
-    Axle::ImGuiLayer* m_ImGuiLayer = nullptr;
-    Axle::PluginsPanel m_PluginsPanel;
+    Kite::ImGuiLayer* m_ImGuiLayer = nullptr;
+    Kite::PluginsPanel m_PluginsPanel;
 
     // Panel Visibility Flags
     bool m_ShowSceneHierarchy = true;
@@ -362,25 +362,25 @@ private:
 
 public:
     void OpenUICanvasDesigner(const std::filesystem::path& path);
-    Axle::UICanvasDesignerPanel& GetCanvasDesignerPanel();
-    const std::shared_ptr<Axle::Scene>& GetActiveScene() const { return m_Scene; }
+    Kite::UICanvasDesignerPanel& GetCanvasDesignerPanel();
+    const std::shared_ptr<Kite::Scene>& GetActiveScene() const { return m_Scene; }
     bool UndoSceneEdit();
     bool RedoSceneEdit();
-    Axle::SceneTransactionHistory& GetSceneTransactionHistory() { return m_SceneHistory; }
+    Kite::SceneTransactionHistory& GetSceneTransactionHistory() { return m_SceneHistory; }
     void OpenPluginsPanel() { m_ShowPluginsPanel = true; }
-    Axle::PluginsPanel& GetPluginsPanel() { return m_PluginsPanel; }
-    const Axle::PluginProjectSession* GetPluginSession() const { return m_PluginSession.get(); }
-    void SetExpectedPluginSnapshot(Axle::PluginRestartSnapshot snapshot) { m_ExpectedPluginSnapshot = std::move(snapshot); }
+    Kite::PluginsPanel& GetPluginsPanel() { return m_PluginsPanel; }
+    const Kite::PluginProjectSession* GetPluginSession() const { return m_PluginSession.get(); }
+    void SetExpectedPluginSnapshot(Kite::PluginRestartSnapshot snapshot) { m_ExpectedPluginSnapshot = std::move(snapshot); }
     bool OpenMaterialGraphAssetForCapture(const std::filesystem::path& path);
     bool OpenAnimationAssetForCapture(const std::filesystem::path& path);
     bool OpenVFXAssetForCapture(const std::filesystem::path& path);
     void SetSceneWorkspaceActiveForCapture() { m_ActiveWorkspaceTabID = 0; }
-    Axle::MaterialGraphStudioPanel& GetMaterialGraphStudioPanel();
-    Axle::AnimationStudioPanel& GetAnimationStudioPanel();
-    Axle::VFXStudioPanel& GetVFXStudioPanel();
+    Kite::MaterialGraphStudioPanel& GetMaterialGraphStudioPanel();
+    Kite::AnimationStudioPanel& GetAnimationStudioPanel();
+    Kite::VFXStudioPanel& GetVFXStudioPanel();
 private:
     bool CheckDocuments(std::string action, std::string title, std::function<void()> continuation, std::string document = {});
-    std::vector<Axle::GuardedDocument> CollectDocuments();
+    std::vector<Kite::GuardedDocument> CollectDocuments();
     std::string SerializeEditorScene() const;
     void RenderDocumentDecision();
     void RefreshPluginPanel(bool preserveDraft = true);
@@ -394,7 +394,7 @@ private:
     void OpenVFXDocument(const std::filesystem::path& path);
     void OpenMaterialGraphDocument(const std::filesystem::path& path);
     bool OpenMaterialGraphResolved(const std::filesystem::path& resolvedPath);
-    void OpenFlatMaterialInStudioTab(const std::filesystem::path& path, const Axle::MaterialComponent* component = nullptr);
+    void OpenFlatMaterialInStudioTab(const std::filesystem::path& path, const Kite::MaterialComponent* component = nullptr);
     void OpenAnimationDocument(const std::filesystem::path& path);
 
     WorkspaceTab* FindWorkspaceTab(uint64_t tabID);
@@ -411,7 +411,7 @@ private:
     WorkspaceTab& AcquireTargetAnimationStudioTab();
     WorkspaceTab& CreateVFXStudioTab(bool activate = true);
     WorkspaceTab& AcquireTargetVFXStudioTab();
-    void OpenVFXEntity(Axle::Entity entity);
+    void OpenVFXEntity(Kite::Entity entity);
     void ActivateOrCreateWorkspaceTab(WorkspaceTabKind kind);
     void CloseWorkspaceTab(uint64_t tabID);
     void RequestCloseWorkspaceTab(uint64_t tabID);
@@ -425,15 +425,15 @@ private:
     void RenderActiveWorkspaceTab(WorkspaceTab& tab, const ImVec2& pos, const ImVec2& size);
     void TickBackgroundWorkspaceTab(WorkspaceTab& tab);
     void PropagateSceneContextToWorkspaceTabs();
-    void PropagateRenderSettingsToWorkspaceTabs(const Axle::SceneRenderSettings& settings);
+    void PropagateRenderSettingsToWorkspaceTabs(const Kite::SceneRenderSettings& settings);
     void ShutdownWorkspaceTabs();
     bool WorkFrozen() const;
-    Axle::PhysicsScene* EditorPhysics() const { return m_SceneState == SceneState::Edit ? m_PhysicsScene.get() : m_EditorPhysicsScene.get(); }
-    std::unique_ptr<Axle::PluginProjectSession> m_PluginSession;
-    std::optional<Axle::PluginRestartSnapshot> m_ExpectedPluginSnapshot;
-    Axle::PluginRestart m_PluginRestart;
-    Axle::DocumentGuard m_DocumentGuard;
-    Axle::SceneTransactionHistory m_SceneHistory;
+    Kite::PhysicsScene* EditorPhysics() const { return m_SceneState == SceneState::Edit ? m_PhysicsScene.get() : m_EditorPhysicsScene.get(); }
+    std::unique_ptr<Kite::PluginProjectSession> m_PluginSession;
+    std::optional<Kite::PluginRestartSnapshot> m_ExpectedPluginSnapshot;
+    Kite::PluginRestart m_PluginRestart;
+    Kite::DocumentGuard m_DocumentGuard;
+    Kite::SceneTransactionHistory m_SceneHistory;
     bool m_GizmoTransactionActive = false;
     bool m_PilotTransactionActive = false;
     bool m_ZKeyWasPressed = false;
@@ -442,14 +442,14 @@ private:
     bool m_Attaching = true, m_Closing = false;
     bool m_CloseAfterWork = false;
 
-    Axle::f32 m_LastDeltaTime = 0.0f;
+    Kite::f32 m_LastDeltaTime = 0.0f;
 
     // Dynamic Simulation State Cache
     struct InitialBodyState {
         glm::vec3 Position{ 0.0f };
         glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
     };
-    std::unordered_map<Axle::u32, InitialBodyState> m_InitialDynamicStates;
+    std::unordered_map<Kite::u32, InitialBodyState> m_InitialDynamicStates;
 
     // 3D Model Asset Ingestion & Conversion Modal
     struct ModelImportModalData {
@@ -462,7 +462,7 @@ private:
         glm::vec4 ColorPrimary{ 0.85f, 0.88f, 0.92f, 1.0f };
         glm::vec4 ColorSecondary{ 0.65f, 0.70f, 0.76f, 1.0f };
         int ImportKind = 0; // 0 = Static 3D Mesh, 1 = Skinned Character, 2 = Meshless Motion
-        Axle::SkeletalSourceProbe Probe{};
+        Kite::SkeletalSourceProbe Probe{};
         bool ImportClips = true;
         bool CreateStarterController = true;
         bool AttachToExistingSkeleton = false;
@@ -490,7 +490,7 @@ private:
     std::string m_ExportStatusMessage;
     bool m_ExportStatusSuccess = false;
     std::string m_ExportLastOutputDir;
-    Axle::AssetLintReport m_LastExportLintReport;
+    Kite::AssetLintReport m_LastExportLintReport;
 
     struct ExportProgressState {
         std::mutex Mutex;
@@ -500,17 +500,17 @@ private:
 
     bool IsExportActive() const { return m_RuntimeBuildFuture.valid() || m_ExportCookFuture.valid(); }
     void RenderExportGameModal();
-    void FinishExportGame(const Axle::CookSettings& settings);
+    void FinishExportGame(const Kite::CookSettings& settings);
     void PollExportWorkers();
-    void ApplyExportCookResult(const Axle::CookResult& res);
-    std::future<Axle::RuntimeBuildResult> m_RuntimeBuildFuture;
+    void ApplyExportCookResult(const Kite::CookResult& res);
+    std::future<Kite::RuntimeBuildResult> m_RuntimeBuildFuture;
     std::shared_ptr<std::atomic_bool> m_RuntimeBuildCancel;
-    std::future<Axle::CookResult> m_ExportCookFuture;
+    std::future<Kite::CookResult> m_ExportCookFuture;
     std::shared_ptr<std::atomic_bool> m_ExportCookCancel;
     std::shared_ptr<ExportProgressState> m_ExportProgress;
-    Axle::CookSettings m_PendingExportSettings;
+    Kite::CookSettings m_PendingExportSettings;
 
-    Axle::EditorPreferences m_EditorPreferences;
+    Kite::EditorPreferences m_EditorPreferences;
 
     // Project Settings & Graphics RHI Switching (Phase 33 Step 6)
     bool m_ShowProjectSettingsModal = false;
@@ -519,7 +519,7 @@ private:
 
     void RenderProjectSettingsModal();
     void RestartEditorWithBackend(const std::string& backendArg);
-    Axle::ProjectRenderSettings BuildEditorProjectRenderSettings() const;
+    Kite::ProjectRenderSettings BuildEditorProjectRenderSettings() const;
     void ApplyProjectRenderSettingsToEditor();
     void SyncEditorRenderSettingsToProject();
     void ResetRenderFXDefaults();

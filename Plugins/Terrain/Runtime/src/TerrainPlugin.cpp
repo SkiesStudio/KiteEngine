@@ -1,7 +1,7 @@
-#include <AxleTerrain/TerrainPlugin.hpp>
-#include <Axle/Log.hpp>
+#include <KiteTerrain/TerrainPlugin.hpp>
+#include <Kite/Log.hpp>
 
-namespace Axle::Terrain {
+namespace Kite::Terrain {
 
     void TerrainPlugin::Init() {
         if (s_Initialized) {
@@ -9,7 +9,7 @@ namespace Axle::Terrain {
         }
 
         s_Initialized = true;
-        AXLE_INFO("[Plugin: AxleTerrain v{0}] Initialized successfully. (Off-Road Terrain & Sculpting System Plugin)", GetVersion());
+        KITE_INFO("[Plugin: KiteTerrain v{0}] Initialized successfully. (Off-Road Terrain & Sculpting System Plugin)", GetVersion());
     }
 
     void TerrainPlugin::Shutdown() {
@@ -18,7 +18,7 @@ namespace Axle::Terrain {
         }
 
         s_Initialized = false;
-        AXLE_INFO("[Plugin: AxleTerrain] Shutdown complete.");
+        KITE_INFO("[Plugin: KiteTerrain] Shutdown complete.");
     }
 
 }

@@ -1,12 +1,12 @@
-#include <AxleSpline/TrackGenerator.hpp>
-#include <Axle/Buffer.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/PhysicsLayers.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
+#include <KiteSpline/TrackGenerator.hpp>
+#include <Kite/Buffer.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/PhysicsLayers.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
 
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
@@ -15,7 +15,7 @@
 #include <cmath>
 #include <algorithm>
 
-namespace Axle::Spline {
+namespace Kite::Spline {
 
     struct ProfilePoint {
         float U;
@@ -210,7 +210,7 @@ namespace Axle::Spline {
             JPH::BodyID bodyID = scene.GetBodyInterface().CreateAndAddBody(bodySettings, JPH::EActivation::DontActivate);
             return bodyID;
         } else {
-            AXLE_ERROR("TrackGenerator: Failed to create JPH::MeshShape: {0}", shapeResult.GetError().c_str());
+            KITE_ERROR("TrackGenerator: Failed to create JPH::MeshShape: {0}", shapeResult.GetError().c_str());
             return BodyID();
         }
     }

@@ -1,7 +1,7 @@
-#include <Axle/UI/UIParser.hpp>
-#include <Axle/BlockText.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/UI/UIParser.hpp>
+#include <Kite/BlockText.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -9,7 +9,7 @@
 #include <sstream>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         std::string_view TrimView(std::string_view s) {
@@ -885,7 +885,7 @@ namespace Axle {
 
     bool UIParser::ParseDefinition(std::string_view source, UIDocumentDef& outDocument, UIValidationDiagnostic* outError) {
         outDocument = UIDocumentDef{};
-        if (source.rfind("# AxleFileIdentity:", 0) == 0) {
+        if (source.rfind("# KiteFileIdentity:", 0) == 0) {
             std::string idErr;
             if (!FileSystem::ParseFileIdentity(source, outDocument.FileIdentityUUID, &idErr)) {
                 return FailAt(outError, idErr, TextSourceLocation{ 0, 1, 1 });
@@ -922,15 +922,15 @@ namespace Axle {
         }
 
         std::filesystem::path resolved = filepath;
-        if (resolved.extension() != ".axleasset") {
-            return FailAt(outError, "Canvas asset files must use the '.axleasset' extension", TextSourceLocation{});
+        if (resolved.extension() != ".kiteasset") {
+            return FailAt(outError, "Canvas asset files must use the '.kiteasset' extension", TextSourceLocation{});
         }
 
         std::string source = FileSystem::ReadTextFile(resolved);
         if (source.empty()) {
             const auto candidate = FileSystem::ResolveAssetPath(filepath);
-            if (!candidate.empty() && candidate.extension() != ".axleasset") {
-                return FailAt(outError, "Canvas asset files must use the '.axleasset' extension", TextSourceLocation{});
+            if (!candidate.empty() && candidate.extension() != ".kiteasset") {
+                return FailAt(outError, "Canvas asset files must use the '.kiteasset' extension", TextSourceLocation{});
             }
             if (FileSystem::Exists(candidate)) {
                 source = FileSystem::ReadTextFile(candidate);
@@ -959,8 +959,8 @@ namespace Axle {
         if (filepath.empty()) {
             return FailAt(outError, "Target file path cannot be empty", TextSourceLocation{});
         }
-        if (filepath.extension() != ".axleasset") {
-            return FailAt(outError, "Canvas asset files must use the '.axleasset' extension", TextSourceLocation{});
+        if (filepath.extension() != ".kiteasset") {
+            return FailAt(outError, "Canvas asset files must use the '.kiteasset' extension", TextSourceLocation{});
         }
         if (!document.Validate(outError)) {
             return false;
@@ -1019,4 +1019,4 @@ namespace Axle {
         return true;
     }
 
-} // namespace Axle
+} // namespace Kite

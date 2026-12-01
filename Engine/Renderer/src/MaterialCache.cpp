@@ -1,11 +1,11 @@
-#include <Axle/MaterialCache.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/MaterialCache.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
 #include <mutex>
 #include <unordered_map>
 #include <algorithm>
 
-namespace Axle {
+namespace Kite {
 
     static std::recursive_mutex s_CacheMutex;
     static MaterialCache::UUIDPathResolver s_UUIDPathResolver;
@@ -119,7 +119,7 @@ namespace Axle {
         const auto key = std::to_string(FileSystem::GetSourceGeneration()) + ":" + NormalizePathKey(resolved);
         const auto prior = s_TextureCacheByPath.find(key);
         UUID identity = 0;
-        if (path.extension() == ".axleasset" && s_PathUUIDResolver) {
+        if (path.extension() == ".kiteasset" && s_PathUUIDResolver) {
             identity = s_PathUUIDResolver(path);
             if (identity == 0) { s_TextureCacheByPath.erase(key); return nullptr; }
         }
@@ -191,7 +191,7 @@ namespace Axle {
 
         auto resolved = ResolvePath(path);
         if (!FileSystem::Exists(resolved)) {
-            AXLE_WARN("MaterialCache::GetMaterial: file not found: {0}", resolved.string());
+            KITE_WARN("MaterialCache::GetMaterial: file not found: {0}", resolved.string());
             return nullptr;
         }
 
@@ -334,7 +334,7 @@ namespace Axle {
 
         auto resolved = ResolvePath(path);
         if (!FileSystem::Exists(resolved)) {
-            AXLE_WARN("MaterialCache::GetRHIMaterial: file not found: {0}", resolved.string());
+            KITE_WARN("MaterialCache::GetRHIMaterial: file not found: {0}", resolved.string());
             return nullptr;
         }
 

@@ -1,21 +1,21 @@
-#include <Axle/SceneVFXSystem.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/CharacterController.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/VFXHashPRNG.hpp>
-#include <Axle/VFXProgramIR.hpp>
-#include <Axle/VFXRoutePolicy.hpp>
+#include <Kite/SceneVFXSystem.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/CharacterController.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/VFXHashPRNG.hpp>
+#include <Kite/VFXProgramIR.hpp>
+#include <Kite/VFXRoutePolicy.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <tuple>
 
-namespace Axle {
+namespace Kite {
 
     static constexpr uint32_t kTransientSlotMask = 0x80000000u;
 
@@ -2084,4 +2084,4 @@ namespace Axle {
         return inst->ResolvedBlackboard.GetValue(paramId, outValue);
     }
 
-} // namespace Axle
+} // namespace Kite

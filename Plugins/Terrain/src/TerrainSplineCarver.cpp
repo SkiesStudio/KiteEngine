@@ -1,13 +1,13 @@
-#include <AxleTerrain/TerrainSplineCarver.hpp>
-#include <AxleSpline/TrackGenerator.hpp>
+#include <KiteTerrain/TerrainSplineCarver.hpp>
+#include <KiteSpline/TrackGenerator.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace Axle::Terrain {
+namespace Kite::Terrain {
 
     bool TerrainSplineCarver::CarveSplineRoad(
         TerrainData& terrain,
-        const Axle::Spline::Curve3D& curve,
+        const Kite::Spline::Curve3D& curve,
         const CarveSettings& settings
     ) {
         f32 totalLength = curve.GetTotalLength();
@@ -86,7 +86,7 @@ namespace Axle::Terrain {
     }
 
     bool TerrainSplineCarver::SnapSplineToTerrain(
-        Axle::Spline::SplineComponent& splineComp,
+        Kite::Spline::SplineComponent& splineComp,
         const TerrainData& terrain,
         f32 heightOffset
     ) {

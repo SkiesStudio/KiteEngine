@@ -1,6 +1,6 @@
-#include <Axle/ViewContext.hpp>
+#include <Kite/ViewContext.hpp>
 
-namespace Axle {
+namespace Kite {
 
     uint64_t HashViewFeaturePolicy(const SceneRenderSettings& settings) {
         uint64_t hash = 1469598103934665603ull;

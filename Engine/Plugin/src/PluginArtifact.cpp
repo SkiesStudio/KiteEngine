@@ -1,12 +1,12 @@
-#include <Axle/PluginArtifact.hpp>
-#include <Axle/FileSystem.hpp>
+#include <Kite/PluginArtifact.hpp>
+#include <Kite/FileSystem.hpp>
 #include <array>
 #include <fstream>
 #include <iomanip>
 #include <set>
 #include <sstream>
 
-namespace Axle::Plugin {
+namespace Kite::Plugin {
 namespace {
 bool ValidField(const std::string& value) {
     return !value.empty() && value.find_first_of("\r\n\0", 0, 3) == std::string::npos;
@@ -137,4 +137,4 @@ bool ValidateArtifact(const ArtifactIdentity& expected, const std::filesystem::p
     return true;
 }
 
-} // namespace Axle::Plugin
+} // namespace Kite::Plugin

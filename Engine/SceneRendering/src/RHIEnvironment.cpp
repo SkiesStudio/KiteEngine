@@ -1,10 +1,10 @@
-#include <Axle/RHIEnvironment.hpp>
-#include <Axle/CookedTexture.hpp>
-#include <Axle/ImageSource.hpp>
-#include <Axle/TextureDescriptor.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
+#include <Kite/RHIEnvironment.hpp>
+#include <Kite/CookedTexture.hpp>
+#include <Kite/ImageSource.hpp>
+#include <Kite/TextureDescriptor.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cctype>
@@ -12,7 +12,7 @@
 #include <iomanip>
 #include <sstream>
 
-namespace Axle {
+namespace Kite {
 using namespace RHI;
 namespace {
 constexpr size_t kEnvironmentGenerationCacheLimit=4;
@@ -117,7 +117,7 @@ bool RHIEnvironment::Prepare(const RenderSkyboxData& sky) {
     auto sourcePath=path;
     ImageDecodeOptions options;options.GenerateMips=true;options.MaxResolution=2048;options.FlipVertically=false;options.ForceFloat=true;options.UsageHint=ImageUsageHint::HDR;
     auto extension=PathToUtf8(path.extension());std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char c){return char(std::tolower(c));});
-    if(extension==".axleasset") {
+    if(extension==".kiteasset") {
         TextureDescriptor descriptor;
         if(!TextureDescriptor::Deserialize(FileSystem::ReadTextFile(path),descriptor)||descriptor.Type!="CubemapHDR"||descriptor.Source.empty()||
            !std::isfinite(descriptor.Exposure)||descriptor.Exposure<0||double(descriptor.Exposure)*sky.Intensity*sky.Exposure>1e12)
@@ -128,9 +128,9 @@ bool RHIEnvironment::Prepare(const RenderSkyboxData& sky) {
         options.GenerateMips=descriptor.GenerateMips;
         if(descriptor.MaxResolution)options.MaxResolution=std::min(options.MaxResolution,descriptor.MaxResolution);
     }
-    // Resolve cooked .axletex / ImageSource here (preserving descriptor last-good isolation).
+    // Resolve cooked .kitetex / ImageSource here (preserving descriptor last-good isolation).
     ImageSourceData source;
-    if(extension!=".axleasset" || !TryLoadCookedTexture(path,options,source)) {
+    if(extension!=".kiteasset" || !TryLoadCookedTexture(path,options,source)) {
         source=LoadImageSource(sourcePath,options);
     }
     if(!source.Image)return Fallback(request,"ENV_SOURCE: "+source.Error);

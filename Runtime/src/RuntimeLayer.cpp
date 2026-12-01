@@ -1,26 +1,26 @@
-#include <Axle/AssetManager.hpp>
+#include <Kite/AssetManager.hpp>
 #include "RuntimeLayer.hpp"
-#include <Axle/ProjectRenderSettingsSync.hpp>
-#include <Axle/Application.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/SceneViewDispatcher.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/PrimitiveMesh.hpp>
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/ScriptableEntity.hpp>
-#include <Axle/ScriptRegistry.hpp>
-#include <Axle/SceneVFXSystem.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/ProjectRenderSettingsSync.hpp>
+#include <Kite/Application.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/SceneViewDispatcher.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/PrimitiveMesh.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/ScriptRegistry.hpp>
+#include <Kite/SceneVFXSystem.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/Path.hpp>
 #include <stdexcept>
-#include <Axle/RenderCommand.hpp>
-#include <Axle/AudioEngine.hpp>
-#include <Axle/ApplicationUI.hpp>
+#include <Kite/RenderCommand.hpp>
+#include <Kite/AudioEngine.hpp>
+#include <Kite/ApplicationUI.hpp>
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <cmath>
@@ -110,14 +110,14 @@ namespace {
     }
 } // namespace
 
-namespace Axle {
+namespace Kite {
 
     RuntimeLayer::RuntimeLayer(const std::filesystem::path& projectPath, std::shared_ptr<Project> preparedProject)
         : Layer("RuntimeLayer"), m_ProjectPath(projectPath), m_PreparedProject(std::move(preparedProject)), m_Camera(45.0f, 16.0f / 9.0f, 0.1f, 1000.0f) {
     }
 
     void RuntimeLayer::OnAttach() {
-        AXLE_INFO("RuntimeLayer attached - Initializing Axle Standalone Game Player (Zero-ImGui Shipping Runtime)");
+        KITE_INFO("RuntimeLayer attached - Initializing Kite Standalone Game Player (Zero-ImGui Shipping Runtime)");
 
         // Initialize Audio Subsystem
         AudioEngine::Init();
@@ -128,8 +128,8 @@ namespace Axle {
 
         // 1. Sync GLFW input context and initialize gameplay scripts module
         ScriptHotReloadManager::Get().SyncInputContext(static_cast<GLFWwindow*>(window.GetNativeWindow()));
-#if !defined(AXLE_STATIC_RUNTIME)
-        ScriptHotReloadManager::Get().Initialize("AxleScripts.dll");
+#if !defined(KITE_STATIC_RUNTIME)
+        ScriptHotReloadManager::Get().Initialize("KiteScripts.dll");
 #endif
         InitializeCompiledScripts();
         m_Composition = std::make_unique<RuntimeComposition>();
@@ -157,12 +157,12 @@ namespace Axle {
         // Step A: Locate project configuration
         std::filesystem::path projPath = m_ProjectPath;
         if (projPath.empty()) {
-            if (FileSystem::Exists("Sandbox.axleproj")) {
-                projPath = "Sandbox.axleproj";
-            } else if (FileSystem::Exists("Project.axleproj")) {
-                projPath = "Project.axleproj";
+            if (FileSystem::Exists("Sandbox.kiteproj")) {
+                projPath = "Sandbox.kiteproj";
+            } else if (FileSystem::Exists("Project.kiteproj")) {
+                projPath = "Project.kiteproj";
             } else {
-                auto resolved = FileSystem::ResolveAssetPath("Sandbox.axleproj");
+                auto resolved = FileSystem::ResolveAssetPath("Sandbox.kiteproj");
                 if (FileSystem::Exists(resolved)) projPath = resolved;
             }
         }
@@ -172,7 +172,7 @@ namespace Axle {
         else if (!projPath.empty() && FileSystem::Exists(projPath)) {
             project = Project::Load(projPath);
             if (project) {
-                AXLE_INFO("Runtime: Loaded project from '{0}'", PathToUtf8(projPath));
+                KITE_INFO("Runtime: Loaded project from '{0}'", PathToUtf8(projPath));
             }
         }
 
@@ -212,16 +212,16 @@ namespace Axle {
             if (serializer.Deserialize(startScenePath)) {
                 sceneLoaded = true;
 
-                Application::Get().GetWindow().SetTitle("Axle Game - " + PathToUtf8(startScenePath.filename().stem()));
-                AXLE_INFO("Runtime: Successfully loaded startup scene '{0}'", PathToUtf8(startScenePath));
+                Application::Get().GetWindow().SetTitle("Kite Game - " + PathToUtf8(startScenePath.filename().stem()));
+                KITE_INFO("Runtime: Successfully loaded startup scene '{0}'", PathToUtf8(startScenePath));
             }
         }
 
         if (!sceneLoaded && !startScenePath.empty())
             throw std::runtime_error("Configured Runtime startup scene could not be loaded: " + PathToUtf8(startScenePath));
         if (!sceneLoaded) {
-            AXLE_INFO("Runtime: No authored startup scene loaded; keeping an empty scene.");
-            Application::Get().GetWindow().SetTitle("Axle Game - Standalone Player");
+            KITE_INFO("Runtime: No authored startup scene loaded; keeping an empty scene.");
+            Application::Get().GetWindow().SetTitle("Kite Game - Standalone Player");
         }
 
         // Strip EditorOnly subtrees before runtime systems & physics start (mirrors cooked pak stripping).
@@ -288,7 +288,7 @@ namespace Axle {
                     m_Scene->GetUIDataContext().SetString("Hud.Status", "ACTION_PRIMARY");
                     m_Scene->GetUIDataContext().SetInt("Hud.ActionCount", static_cast<int32_t>(m_VerifyUIActionCount));
                 }
-                AXLE_INFO("RUNTIME_UI_ACTION_EXECUTED action=RuntimeVerify.Primary count={0}", m_VerifyUIActionCount);
+                KITE_INFO("RUNTIME_UI_ACTION_EXECUTED action=RuntimeVerify.Primary count={0}", m_VerifyUIActionCount);
             });
             uiCtx.RegisterAction("RuntimeVerify.Secondary", [this]() {
                 ++m_VerifyUIActionCount;
@@ -296,13 +296,13 @@ namespace Axle {
                     m_Scene->GetUIDataContext().SetString("Hud.Status", "ACTION_SECONDARY");
                     m_Scene->GetUIDataContext().SetInt("Hud.ActionCount", static_cast<int32_t>(m_VerifyUIActionCount));
                 }
-                AXLE_INFO("RUNTIME_UI_ACTION_EXECUTED action=RuntimeVerify.Secondary count={0}", m_VerifyUIActionCount);
+                KITE_INFO("RUNTIME_UI_ACTION_EXECUTED action=RuntimeVerify.Secondary count={0}", m_VerifyUIActionCount);
             });
         }
         if (!m_TraceOutputPath.empty()) {
             RecordInitialSceneTrace();
         }
-        AXLE_INFO("Runtime: Simulation lifecycle started successfully.");
+        KITE_INFO("Runtime: Simulation lifecycle started successfully.");
     }
 
     void RuntimeLayer::PruneEditorOnlyEntitiesBeforeRuntimeStart() {
@@ -350,7 +350,7 @@ namespace Axle {
                 ++m_RuntimeEditorOnlyCount;
             }
         }
-        AXLE_INFO("Runtime: Pruned {0} EditorOnly subtree entity(ies) before startup (remaining={1})",
+        KITE_INFO("Runtime: Pruned {0} EditorOnly subtree entity(ies) before startup (remaining={1})",
                   toDestroy.size(), m_RuntimeEditorOnlyCount);
     }
 
@@ -626,7 +626,7 @@ namespace Axle {
             m_KeyboardActionsTriggered = SceneUISystem::DrainUIActions(*m_Scene, m_PendingUIActions);
             m_UISequenceVerified = (m_PointerActionsTriggered > 0 && m_KeyboardActionsTriggered > 0);
             if (m_UISequenceVerified) {
-                AXLE_INFO("[RUNTIME_UI_VERIFY] PASS pointer_actions={0} keyboard_actions={1}",
+                KITE_INFO("[RUNTIME_UI_VERIFY] PASS pointer_actions={0} keyboard_actions={1}",
                           m_PointerActionsTriggered, m_KeyboardActionsTriggered);
             }
         }
@@ -648,7 +648,7 @@ namespace Axle {
                 m_CaptureRequested = true;
                 rc->RequestNextFrameCapture([this](uint32_t w, uint32_t h, const std::vector<uint8_t>& rgba8) {
                     m_CaptureCompleted = WriteRuntimePngRGBA8(m_CaptureFramePath, w, h, rgba8);
-                    AXLE_INFO("RUNTIME_FRAME_CAPTURED path={0} size={1}x{2} ok={3}",
+                    KITE_INFO("RUNTIME_FRAME_CAPTURED path={0} size={1}x{2} ok={3}",
                               PathToUtf8(m_CaptureFramePath), w, h, m_CaptureCompleted);
                 });
             } else if (m_WindowWidth > 0 && m_WindowHeight > 0) {
@@ -667,7 +667,7 @@ namespace Axle {
                     }
                     m_CaptureCompleted = WriteRuntimePngRGBA8(m_CaptureFramePath, m_WindowWidth, m_WindowHeight, flipped);
                 }
-                AXLE_INFO("RUNTIME_FRAME_CAPTURED_GL path={0} size={1}x{2} ok={3}",
+                KITE_INFO("RUNTIME_FRAME_CAPTURED_GL path={0} size={1}x{2} ok={3}",
                           PathToUtf8(m_CaptureFramePath), m_WindowWidth, m_WindowHeight, m_CaptureCompleted);
             }
         }
@@ -684,7 +684,7 @@ namespace Axle {
 
     void RuntimeLayer::OnDetach() {
         JobSystem::WaitForAll();
-        AXLE_INFO("RuntimeLayer detached - Shutting down Game Player");
+        KITE_INFO("RuntimeLayer detached - Shutting down Game Player");
         FlushTraceFile();
         Input::SetCursorMode(CursorMode::Normal);
         m_SimulationDriver.Reset();
@@ -703,30 +703,30 @@ namespace Axle {
 
 }
 
-namespace Axle {
+namespace Kite {
 void RuntimeLayer::VerifySimulationContract() {
-    struct Probe final : Axle::ScriptableEntity {
+    struct Probe final : Kite::ScriptableEntity {
         int Frames = 0, Ticks = 0, Late = 0, Held = 0;
-        void OnUpdate(Axle::Timestep) override { ++Frames; }
-        void OnFixedUpdate(Axle::Timestep) override {
+        void OnUpdate(Kite::Timestep) override { ++Frames; }
+        void OnFixedUpdate(Kite::Timestep) override {
             ++Ticks;
-            const bool held = Axle::Input::IsKeyPressed(Axle::KeyCode::W);
+            const bool held = Kite::Input::IsKeyPressed(Kite::KeyCode::W);
             Held += held;
-            auto& body = GetComponent<Axle::RigidBody3D>();
+            auto& body = GetComponent<Kite::RigidBody3D>();
             GetEntity().GetScene()->GetPhysicsScene()->SetLinearVelocity(body.RuntimeBodyID, glm::vec3(held ? 2.0f : 0.0f, 0, 0));
         }
-        void OnLateUpdate(Axle::Timestep) override { ++Late; }
+        void OnLateUpdate(Kite::Timestep) override { ++Late; }
     };
     const auto require = [](bool condition) { if (!condition) throw std::runtime_error("Product simulation contract failed"); };
-    const auto* previousInput = Axle::Input::GetInputContext();
-    Axle::InputContext hardware = *previousInput;
+    const auto* previousInput = Kite::Input::GetInputContext();
+    Kite::InputContext hardware = *previousInput;
     struct RestoreInput {
-        const Axle::InputContext* Previous;
-        ~RestoreInput() { Axle::Input::SetInputContext(Previous); Axle::ScriptHotReloadManager::Get().SyncInputContext(); }
+        const Kite::InputContext* Previous;
+        ~RestoreInput() { Kite::Input::SetInputContext(Previous); Kite::ScriptHotReloadManager::Get().SyncInputContext(); }
     } restoreInput{previousInput};
-    hardware.IsKeyPressedFn = [](Axle::KeyCode key) { return key == Axle::KeyCode::W; };
-    hardware.IsMouseButtonPressedFn = [](Axle::MouseCode) { return false; };
-    Axle::Input::SetInputContext(&hardware);
+    hardware.IsKeyPressedFn = [](Kite::KeyCode key) { return key == Kite::KeyCode::W; };
+    hardware.IsMouseButtonPressedFn = [](Kite::MouseCode) { return false; };
+    Kite::Input::SetInputContext(&hardware);
     for (int rate : {30, 60, 144}) {
         m_Scene->OnRuntimeStop(m_PhysicsScene.get());
         m_Scene->Clear();
@@ -759,9 +759,9 @@ void RuntimeLayer::VerifySimulationContract() {
         OnUpdate(1.0f);
         require(instance->Ticks == 61 && instance->Frames == framesBeforeZero);
         m_SimulationDriver.SetSpeed(1.0f);
-        AXLE_INFO("PRODUCT_SIM_PASS Runtime rate={0} ticks=60 held=60 x={1}", rate, x);
+        KITE_INFO("PRODUCT_SIM_PASS Runtime rate={0} ticks=60 held=60 x={1}", rate, x);
     }
     m_Scene->Clear();
-    Axle::Input::SetInputContext(previousInput);
+    Kite::Input::SetInputContext(previousInput);
 }
 }

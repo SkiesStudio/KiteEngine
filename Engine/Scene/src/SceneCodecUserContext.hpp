@@ -2,7 +2,7 @@
 
 #include <string>
 
-namespace Axle {
+namespace Kite {
 
     struct BuiltinMeshResources;
     class PhysicsScene;
@@ -16,4 +16,4 @@ namespace Axle {
 
     void RegisterSceneComponentCodecs();
 
-} // namespace Axle
+} // namespace Kite

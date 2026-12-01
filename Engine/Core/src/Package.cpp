@@ -1,7 +1,7 @@
-#include <Axle/Package.hpp>
-#include <Axle/CryptoHash.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/CryptoHash.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Path.hpp>
 
 #include <lz4.h>
 #include <lz4hc.h>
@@ -29,7 +29,7 @@
 #include <unistd.h>
 #endif
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         bool SafeAddU64(uint64_t a, uint64_t b, uint64_t& out) {
@@ -224,7 +224,7 @@ namespace Axle {
     } // namespace
 
     uint32_t PackageWriter::CalculateCRC32(const void* data, size_t size) {
-        return Axle::ComputeCRC32(data, size);
+        return Kite::ComputeCRC32(data, size);
     }
 
     std::string Package::NormalizePath(const std::string& path) {
@@ -261,20 +261,20 @@ namespace Axle {
     }
 
     bool Package::ValidateHeaderBounds(const PackageHeader& header, uint64_t fileSizeBytes, std::string* outError) {
-        if (std::memcmp(header.Magic, "AXPK", 4) != 0) {
-            SetErr(outError, "Invalid package magic header (expected 'AXPK')");
+        if (std::memcmp(header.Magic, "KTPK", 4) != 0) {
+            SetErr(outError, "Invalid package magic header (expected 'KTPK')");
             return false;
         }
         if (header.Version != PackageLimits::kFormatVersion) {
-            SetErr(outError, "Unsupported AXPK version " + std::to_string(header.Version) + " (expected v2)");
+            SetErr(outError, "Unsupported KTPK version " + std::to_string(header.Version) + " (expected v2)");
             return false;
         }
         if (header.Flags != 0 || header.Reserved != 0) {
-            SetErr(outError, "Unsupported AXPK header flags or reserved bits");
+            SetErr(outError, "Unsupported KTPK header flags or reserved bits");
             return false;
         }
         if (fileSizeBytes < sizeof(PackageHeader)) {
-            SetErr(outError, "Package file smaller than AXPK v2 header");
+            SetErr(outError, "Package file smaller than KTPK v2 header");
             return false;
         }
         if (header.EntryCount > PackageLimits::kMaxEntryCount) {
@@ -282,7 +282,7 @@ namespace Axle {
             return false;
         }
         if (header.DataOffset < sizeof(PackageHeader) || header.DataOffset > fileSizeBytes) {
-            SetErr(outError, "Invalid DataOffset in AXPK v2 header");
+            SetErr(outError, "Invalid DataOffset in KTPK v2 header");
             return false;
         }
         uint64_t dataEnd = 0;
@@ -387,7 +387,7 @@ namespace Axle {
         HANDLE osHandle = OpenNativeReadHandle(filepath, fileSize, outError);
         if (osHandle == INVALID_HANDLE_VALUE) {
             if (outError && !outError->empty()) {
-                AXLE_CORE_ERROR("Package: {0}", *outError);
+                KITE_CORE_ERROR("Package: {0}", *outError);
             }
             return false;
         }
@@ -397,7 +397,7 @@ namespace Axle {
         if (fd < 0) {
             const std::string msg = "Failed to open package file '" + PathToUtf8(filepath) + "'";
             SetErr(outError, msg);
-            AXLE_CORE_ERROR("Package: {0}", msg);
+            KITE_CORE_ERROR("Package: {0}", msg);
             return false;
         }
         struct stat st{};
@@ -405,7 +405,7 @@ namespace Axle {
             close(fd);
             const std::string msg = "Failed to stat package file '" + PathToUtf8(filepath) + "'";
             SetErr(outError, msg);
-            AXLE_CORE_ERROR("Package: {0}", msg);
+            KITE_CORE_ERROR("Package: {0}", msg);
             return false;
         }
         fileSize = static_cast<uint64_t>(st.st_size);
@@ -414,19 +414,19 @@ namespace Axle {
 
         auto failOpen = [&](const std::string& msg) {
             SetErr(outError, msg);
-            AXLE_CORE_ERROR("Package: '{0}': {1}", PathToUtf8(filepath), msg);
+            KITE_CORE_ERROR("Package: '{0}': {1}", PathToUtf8(filepath), msg);
             Close();
             return false;
         };
 
         if (fileSize < sizeof(PackageHeader)) {
-            return failOpen("File smaller than AXPK v2 header");
+            return failOpen("File smaller than KTPK v2 header");
         }
 
         PackageHeader header{};
         std::string readErr;
         if (!ReadAtOffset(0, &header, sizeof(PackageHeader), &readErr)) {
-            return failOpen(readErr.empty() ? "Failed reading AXPK v2 header" : readErr);
+            return failOpen(readErr.empty() ? "Failed reading KTPK v2 header" : readErr);
         }
 
         std::string boundsErr;
@@ -507,7 +507,7 @@ namespace Axle {
         m_FilePath = filepath;
         m_IsOpen = true;
 
-        AXLE_CORE_INFO("Package: Mounted AXPK v2 archive '{0}' ({1} entries, {2} KB data)",
+        KITE_CORE_INFO("Package: Mounted KTPK v2 archive '{0}' ({1} entries, {2} KB data)",
             PathToUtf8(filepath.filename()), m_EntriesByPath.size(), m_Header.TotalDataSize / 1024);
 
         return true;
@@ -574,7 +574,7 @@ namespace Axle {
         std::string boundsErr;
         if (!ValidateEntryBounds(m_Header, entry, m_FileSize, &boundsErr)) {
             SetErr(outError, boundsErr);
-            AXLE_CORE_ERROR("Package: {0}", boundsErr);
+            KITE_CORE_ERROR("Package: {0}", boundsErr);
             return false;
         }
 
@@ -582,7 +582,7 @@ namespace Axle {
             if (entry.Checksum != 0) {
                 const std::string msg = "Empty entry must have zero CRC32 for '" + entry.VirtualPath + "'";
                 SetErr(outError, msg);
-                AXLE_CORE_ERROR("Package: {0}", msg);
+                KITE_CORE_ERROR("Package: {0}", msg);
                 return false;
             }
             return true;
@@ -592,7 +592,7 @@ namespace Axle {
         std::string ioErr;
         if (!ReadAtOffset(entry.Offset, storedBytes.data(), storedBytes.size(), &ioErr)) {
             SetErr(outError, ioErr);
-            AXLE_CORE_ERROR("Package: Failed reading '{0}': {1}", entry.VirtualPath, ioErr);
+            KITE_CORE_ERROR("Package: Failed reading '{0}': {1}", entry.VirtualPath, ioErr);
             return false;
         }
 
@@ -609,13 +609,13 @@ namespace Axle {
                 outBytes.clear();
                 const std::string msg = "LZ4 decompression failed or size mismatch for '" + entry.VirtualPath + "'";
                 SetErr(outError, msg);
-                AXLE_CORE_ERROR("Package: {0}", msg);
+                KITE_CORE_ERROR("Package: {0}", msg);
                 return false;
             }
         } else {
             const std::string msg = "Unsupported compression codec for '" + entry.VirtualPath + "'";
             SetErr(outError, msg);
-            AXLE_CORE_ERROR("Package: {0}", msg);
+            KITE_CORE_ERROR("Package: {0}", msg);
             return false;
         }
 
@@ -624,7 +624,7 @@ namespace Axle {
             outBytes.clear();
             const std::string msg = "Entry CRC32 mismatch for '" + entry.VirtualPath + "' (expected 0x" + std::to_string(entry.Checksum) + ", got 0x" + std::to_string(calcCrc) + ")";
             SetErr(outError, msg);
-            AXLE_CORE_ERROR("Package: {0}", msg);
+            KITE_CORE_ERROR("Package: {0}", msg);
             return false;
         }
 
@@ -765,13 +765,13 @@ namespace Axle {
         if (norm.empty() || norm.size() > PackageLimits::kMaxVirtualPathBytes) {
             m_LastError = "Invalid empty or oversized virtual path: '" + virtualPath + "'";
             m_HasError = true;
-            AXLE_CORE_ERROR("PackageWriter: {0}", m_LastError);
+            KITE_CORE_ERROR("PackageWriter: {0}", m_LastError);
             return false;
         }
         if (!m_SeenPaths.insert(norm).second) {
             m_LastError = "Duplicate normalized virtual path: '" + norm + "'";
             m_HasError = true;
-            AXLE_CORE_ERROR("PackageWriter: {0}", m_LastError);
+            KITE_CORE_ERROR("PackageWriter: {0}", m_LastError);
             return false;
         }
 
@@ -779,7 +779,7 @@ namespace Axle {
         if (!std::filesystem::is_regular_file(sourceDiskPath, ec) || ec) {
             m_LastError = "Source disk path does not exist or is not a regular file: '" + PathToUtf8(sourceDiskPath) + "'";
             m_HasError = true;
-            AXLE_CORE_WARN("PackageWriter: {0}", m_LastError);
+            KITE_CORE_WARN("PackageWriter: {0}", m_LastError);
             return false;
         }
 
@@ -800,7 +800,7 @@ namespace Axle {
         if (size > PackageLimits::kMaxEntryUncompressedBytes || (size > 0 && !data)) {
             m_LastError = "Invalid data buffer or oversized entry for '" + virtualPath + "'";
             m_HasError = true;
-            AXLE_CORE_ERROR("PackageWriter: {0}", m_LastError);
+            KITE_CORE_ERROR("PackageWriter: {0}", m_LastError);
             return false;
         }
 
@@ -808,13 +808,13 @@ namespace Axle {
         if (norm.empty() || norm.size() > PackageLimits::kMaxVirtualPathBytes) {
             m_LastError = "Invalid empty or oversized virtual path: '" + virtualPath + "'";
             m_HasError = true;
-            AXLE_CORE_ERROR("PackageWriter: {0}", m_LastError);
+            KITE_CORE_ERROR("PackageWriter: {0}", m_LastError);
             return false;
         }
         if (!m_SeenPaths.insert(norm).second) {
             m_LastError = "Duplicate normalized virtual path: '" + norm + "'";
             m_HasError = true;
-            AXLE_CORE_ERROR("PackageWriter: {0}", m_LastError);
+            KITE_CORE_ERROR("PackageWriter: {0}", m_LastError);
             return false;
         }
 
@@ -840,12 +840,12 @@ namespace Axle {
         m_IsWriting = false;
 
         if (m_HasError) {
-            AXLE_CORE_ERROR("PackageWriter: Aborting Finish() due to prior error: {0}", m_LastError);
+            KITE_CORE_ERROR("PackageWriter: Aborting Finish() due to prior error: {0}", m_LastError);
             return false;
         }
         if (m_PendingEntries.size() > PackageLimits::kMaxEntryCount) {
             m_LastError = "Entry count exceeds PackageLimits::kMaxEntryCount";
-            AXLE_CORE_ERROR("PackageWriter: {0}", m_LastError);
+            KITE_CORE_ERROR("PackageWriter: {0}", m_LastError);
             return false;
         }
 
@@ -876,7 +876,7 @@ namespace Axle {
             nullptr);
         if (outHandle == INVALID_HANDLE_VALUE) {
             m_LastError = "Could not create temporary package file '" + PathToUtf8(tempPath) + "' (Win32 error " + std::to_string(::GetLastError()) + ")";
-            AXLE_CORE_ERROR("PackageWriter: {0}", m_LastError);
+            KITE_CORE_ERROR("PackageWriter: {0}", m_LastError);
             return false;
         }
         auto closeOutHandle = [&]() {
@@ -892,7 +892,7 @@ namespace Axle {
         int outFd = open(tempPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (outFd < 0) {
             m_LastError = "Could not create temporary package file '" + PathToUtf8(tempPath) + "'";
-            AXLE_CORE_ERROR("PackageWriter: {0}", m_LastError);
+            KITE_CORE_ERROR("PackageWriter: {0}", m_LastError);
             return false;
         }
         auto closeOutHandle = [&]() {
@@ -907,7 +907,7 @@ namespace Axle {
 #endif
 
         PackageHeader header{};
-        std::memcpy(header.Magic, "AXPK", 4);
+        std::memcpy(header.Magic, "KTPK", 4);
         header.Version = PackageLimits::kFormatVersion;
         header.Flags = 0;
         header.EntryCount = static_cast<uint32_t>(m_PendingEntries.size());
@@ -916,7 +916,7 @@ namespace Axle {
         if (!writeOut(&header, sizeof(PackageHeader))) {
             closeOutHandle();
             cleanupTemp();
-            AXLE_CORE_ERROR("PackageWriter: {0}", m_LastError);
+            KITE_CORE_ERROR("PackageWriter: {0}", m_LastError);
             return false;
         }
 
@@ -935,7 +935,7 @@ namespace Axle {
                     closeOutHandle();
                     cleanupTemp();
                     m_LastError = "Failed stating or entry exceeds limit: '" + PathToUtf8(pending.SourceFilePath) + "'";
-                    AXLE_CORE_ERROR("PackageWriter: {0}", m_LastError);
+                    KITE_CORE_ERROR("PackageWriter: {0}", m_LastError);
                     return false;
                 }
                 scratchDisk.resize(static_cast<size_t>(fileSize));
@@ -946,7 +946,7 @@ namespace Axle {
                         closeOutHandle();
                         cleanupTemp();
                         m_LastError = "Failed reading disk input '" + PathToUtf8(pending.SourceFilePath) + "'";
-                        AXLE_CORE_ERROR("PackageWriter: {0}", m_LastError);
+                        KITE_CORE_ERROR("PackageWriter: {0}", m_LastError);
                         return false;
                     }
                 }
@@ -997,7 +997,7 @@ namespace Axle {
                 if (!writeOut(writePtr, writeSize)) {
                     closeOutHandle();
                     cleanupTemp();
-                    AXLE_CORE_ERROR("PackageWriter: {0}", m_LastError);
+                    KITE_CORE_ERROR("PackageWriter: {0}", m_LastError);
                     return false;
                 }
                 currentDataOffset += writeSize;
@@ -1029,7 +1029,7 @@ namespace Axle {
             closeOutHandle();
             cleanupTemp();
             m_LastError = "Serialized TOC exceeds PackageLimits::kMaxTOCBytes";
-            AXLE_CORE_ERROR("PackageWriter: {0}", m_LastError);
+            KITE_CORE_ERROR("PackageWriter: {0}", m_LastError);
             return false;
         }
 
@@ -1040,7 +1040,7 @@ namespace Axle {
             if (!writeOut(tocBuf.data(), tocBuf.size())) {
                 closeOutHandle();
                 cleanupTemp();
-                AXLE_CORE_ERROR("PackageWriter: {0}", m_LastError);
+                KITE_CORE_ERROR("PackageWriter: {0}", m_LastError);
                 return false;
             }
         }
@@ -1053,7 +1053,7 @@ namespace Axle {
             !FlushFileBuffers(outHandle)) {
             closeOutHandle();
             cleanupTemp();
-            AXLE_CORE_ERROR("PackageWriter: Failed finalizing header: {0}", m_LastError);
+            KITE_CORE_ERROR("PackageWriter: Failed finalizing header: {0}", m_LastError);
             return false;
         }
         closeOutHandle();
@@ -1062,7 +1062,7 @@ namespace Axle {
             const DWORD moveErr = ::GetLastError();
             cleanupTemp();
             m_LastError = "Failed to atomically replace output archive (Win32 error " + std::to_string(moveErr) + ")";
-            AXLE_CORE_ERROR("PackageWriter: {0}", m_LastError);
+            KITE_CORE_ERROR("PackageWriter: {0}", m_LastError);
             return false;
         }
 #else
@@ -1071,7 +1071,7 @@ namespace Axle {
             fsync(outFd) != 0) {
             closeOutHandle();
             cleanupTemp();
-            AXLE_CORE_ERROR("PackageWriter: Failed finalizing header: {0}", m_LastError);
+            KITE_CORE_ERROR("PackageWriter: Failed finalizing header: {0}", m_LastError);
             return false;
         }
         closeOutHandle();
@@ -1081,12 +1081,12 @@ namespace Axle {
         if (ec) {
             cleanupTemp();
             m_LastError = "Failed to atomically replace output archive: " + ec.message();
-            AXLE_CORE_ERROR("PackageWriter: {0}", m_LastError);
+            KITE_CORE_ERROR("PackageWriter: {0}", m_LastError);
             return false;
         }
 #endif
 
-        AXLE_CORE_INFO("PackageWriter: Finished AXPK v2 archive '{0}' ({1} entries, {2} KB total)",
+        KITE_CORE_INFO("PackageWriter: Finished KTPK v2 archive '{0}' ({1} entries, {2} KB total)",
             PathToUtf8(m_OutputPath.filename()), header.EntryCount, (header.TotalDataSize + header.TableOfContentsSize) / 1024);
 
         return true;

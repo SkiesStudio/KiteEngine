@@ -1,10 +1,10 @@
 #pragma once
-#include <Axle/DataComponents.hpp>
-#include <Axle/Entity.hpp>
+#include <Kite/DataComponents.hpp>
+#include <Kite/Entity.hpp>
 #include <ostream>
 #include <string>
 
-namespace Axle {
+namespace Kite {
 
     inline std::string TrimActorStateLine(const std::string& str) {
         const size_t first = str.find_first_not_of(" \t\r\n");

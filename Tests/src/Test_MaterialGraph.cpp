@@ -1,8 +1,8 @@
-#include <Axle/MaterialGraph.hpp>
-#include <Axle/MaterialGraphHLSL.hpp>
-#include <Axle/MaterialGraphSession.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Package.hpp>
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialGraphHLSL.hpp>
+#include <Kite/MaterialGraphSession.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Package.hpp>
 #include <algorithm>
 #include <chrono>
 #include <functional>
@@ -18,7 +18,7 @@
 #define CHECK(value) do { if (!(value)) { std::cerr << "FAIL " << __LINE__ << ": " #value "\n"; return false; } } while (0)
 
 namespace {
-    using namespace Axle;
+    using namespace Kite;
     std::string Fixture;
     std::filesystem::path Workspace;
 
@@ -196,8 +196,8 @@ namespace {
         CHECK(ParseError(Replace(Fixture, "default: 0.65", "default: NaN"), "MG_NUMBER"));
         CHECK(ParseError(Replace(Fixture, "default: [2.0, 2.0]", "default: [2.0]"), "MG_VALUE"));
         CHECK(ParseError(Replace(Fixture, "from: \"1.uv\"", "from: \"1.uv.extra\""), "MG_ENDPOINT"));
-        CHECK(ParseError(Replace(Fixture, "# AxleFileIdentity: 1", "# AxleFileIdentity: 99"), "MG_IDENTITY"));
-        CHECK(ParseError(Replace(Fixture, "# AxleFileIdentity: 1", "# AxleFileIdentity: -4294967295"), "MG_IDENTITY"));
+        CHECK(ParseError(Replace(Fixture, "# KiteFileIdentity: 1", "# KiteFileIdentity: 99"), "MG_IDENTITY"));
+        CHECK(ParseError(Replace(Fixture, "# KiteFileIdentity: 1", "# KiteFileIdentity: -4294967295"), "MG_IDENTITY"));
         CHECK(ParseError(Replace(Fixture, "1234567890123456789", "0"), "MG_IDENTITY"));
         CHECK(ParseError(Replace(Fixture, "1234567890123456789", "18446744073709551616"), "MG_IDENTITY"));
         CHECK(ParseError(Fixture.substr(Fixture.find('\n')+1), "MG_IDENTITY"));
@@ -354,7 +354,7 @@ namespace {
         CHECK(roundtrip.Nodes.back().Attributes.size()==1 && roundtrip.Nodes.back().Properties.size()==2);
         CHECK(MaterialGraph::Validate(roundtrip,ir,&error,registry) && ir.SemanticKey==originalKey);
         CHECK(!MaterialGraph::Parse(text,roundtrip,&error) && error.Code=="MG_NODE");
-        const auto path=Workspace/"CustomGraph.axleasset";
+        const auto path=Workspace/"CustomGraph.kiteasset";
         CHECK(MaterialGraph::Save(path,doc,&error,registry)); CHECK(MaterialGraph::Load(path,roundtrip,&error,registry));
 
         // Every path receives the explicit registry; unknown nodes cannot bypass validation.
@@ -440,7 +440,7 @@ namespace {
     }
 
     bool PersistenceAndRollback() {
-        const auto path=Workspace/std::filesystem::path(L"Material_ki\u1ec3m_tra.axleasset");
+        const auto path=Workspace/std::filesystem::path(L"Material_ki\u1ec3m_tra.kiteasset");
         auto doc=Sample(); MaterialGraphDiagnostic error;
         CHECK(MaterialGraph::Save(path,doc,&error));
         uint64_t identity=0; CHECK(FileSystem::ReadFileIdentity(path,identity) && identity==doc.Identity);
@@ -452,12 +452,12 @@ namespace {
         CHECK(!MaterialGraph::Save(path,invalid,&error)); CHECK(FileSystem::ReadBinaryFile(path)==bytes);
         MaterialGraphDocument loaded; CHECK(MaterialGraph::Load(path,loaded)); CHECK(Serialized(loaded)==Serialized(doc));
         const auto live=Serialized(loaded);
-        CHECK(!MaterialGraph::Load(Workspace/"missing.axleasset",loaded,&error)); CHECK(error.Code=="MG_IO"); CHECK(Serialized(loaded)==live);
-        auto badPath=Workspace/"bad.axleasset";
-        CHECK(FileSystem::WriteTextFileAtomically(badPath,"# AxleFileIdentity: 99 123\nMaterial {}\n"));
+        CHECK(!MaterialGraph::Load(Workspace/"missing.kiteasset",loaded,&error)); CHECK(error.Code=="MG_IO"); CHECK(Serialized(loaded)==live);
+        auto badPath=Workspace/"bad.kiteasset";
+        CHECK(FileSystem::WriteTextFileAtomically(badPath,"# KiteFileIdentity: 99 123\nMaterial {}\n"));
         CHECK(!MaterialGraph::Load(badPath,loaded,&error)); CHECK(error.Code=="MG_IDENTITY" && Serialized(loaded)==live);
         CHECK(!MaterialGraph::Save(badPath,doc,&error)); CHECK(FileSystem::ReadTextFile(badPath).find("99 123")!=std::string::npos);
-        auto directory=Workspace/"directory.axleasset"; std::filesystem::create_directories(directory);
+        auto directory=Workspace/"directory.kiteasset"; std::filesystem::create_directories(directory);
         CHECK(!MaterialGraph::Save(directory,doc,&error)); CHECK(std::filesystem::is_directory(directory));
 #ifdef _WIN32
         HANDLE lock=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
@@ -467,20 +467,20 @@ namespace {
 #endif
         for (const auto& entry:std::filesystem::directory_iterator(Workspace)) {
             const auto extension=entry.path().extension();
-            CHECK(extension!=".meta" && extension!=".uid" && extension!=".import" && extension!=".axleregistry");
+            CHECK(extension!=".meta" && extension!=".uid" && extension!=".import" && extension!=".kiteregistry");
         }
         return true;
     }
 
     bool PackagedLoad() {
         auto doc=Sample(); auto text=Serialized(doc);
-        const auto package=Workspace/"Graph.axlepak";
+        const auto package=Workspace/"Graph.kitepak";
         PackageWriter writer; CHECK(writer.Begin(package));
-        CHECK(writer.AddData("materials/Graph.axleasset",text.data(),text.size(),Axle::UUID(doc.Identity)));
+        CHECK(writer.AddData("materials/Graph.kiteasset",text.data(),text.size(),Kite::UUID(doc.Identity)));
         CHECK(writer.Finish());
         FileSystem::SetAssetDirectory(Workspace/"absent-assets"); CHECK(FileSystem::MountPackage(package));
         struct Unmount { ~Unmount(){FileSystem::UnmountPackage();} } unmount;
-        MaterialGraphDocument loaded; CHECK(MaterialGraph::Load("materials/Graph.axleasset",loaded));
+        MaterialGraphDocument loaded; CHECK(MaterialGraph::Load("materials/Graph.kiteasset",loaded));
         CHECK(loaded.Identity==doc.Identity && Key(loaded)==Key(doc));
         return true;
     }
@@ -545,7 +545,7 @@ namespace {
             CHECK(!MaterialGraph::Validate(bad, ir, &err) && err.Code == "MG_PROPERTY");
 
             std::string badText =
-                "# AxleFileIdentity: 1 9988776655\n"
+                "# KiteFileIdentity: 1 9988776655\n"
                 "Material {\n"
                 "    schemaVersion: 1\n"
                 "    name: \"BadConstScalar\"\n"
@@ -753,8 +753,8 @@ namespace {
         CHECK(session.SetPinDefault(addID, "b", MaterialValue{MaterialValueType::Float, {0.25f}}));
         CHECK(!session.CanRedo());
 
-        // First SaveAs preserves freshly allocated document Identity and writes atomic # AxleFileIdentity.
-        const auto fileA = Workspace / "SessionGraphA.axleasset";
+        // First SaveAs preserves freshly allocated document Identity and writes atomic # KiteFileIdentity.
+        const auto fileA = Workspace / "SessionGraphA.kiteasset";
         const uint64_t identityA = session.Document().Identity;
         CHECK(session.SaveAs(fileA, &diag));
         CHECK(!session.IsDirty() && session.CanSave());
@@ -764,7 +764,7 @@ namespace {
         CHECK(MaterialGraphSession::InspectMaterialAssetFile(fileA) == MaterialAssetFormat::Graph);
 
         // Flat Material asset inspection without calling Renderer/Material::Load.
-        const auto flatFile = Workspace / "FlatMat.axleasset";
+        const auto flatFile = Workspace / "FlatMat.kiteasset";
         CHECK(FileSystem::WriteTextFileAtomically(flatFile, "Material {\n    name: \"Flat\"\n    roughness: 0.5\n}\n"));
         CHECK(MaterialGraphSession::InspectMaterialAssetFile(flatFile) == MaterialAssetFormat::Flat);
         CHECK(MaterialGraphSession::InspectMaterialAssetSource("Mesh {\n}\n") == MaterialAssetFormat::Unknown);
@@ -783,7 +783,7 @@ namespace {
         // Atomic Save failure on locked / directory target preserves file and dirty flag.
         CHECK(session.RenameParameter("Tint", "AlbedoTint"));
         CHECK(session.IsDirty());
-        const auto dirTarget = Workspace / "LockedDir.axleasset";
+        const auto dirTarget = Workspace / "LockedDir.kiteasset";
         std::filesystem::create_directories(dirTarget);
         CHECK(!session.SaveAs(dirTarget, &diag) && diag.Code == "MG_IO");
         CHECK(session.IsDirty() && session.FilePath() == fileA);
@@ -798,8 +798,8 @@ namespace {
 #endif
         CHECK(session.Save(&diag) && !session.IsDirty());
 
-        // SaveAs to a new file path rotates # AxleFileIdentity UUID and keeps undo/save consistent.
-        const auto fileB = Workspace / "SessionGraphB.axleasset";
+        // SaveAs to a new file path rotates # KiteFileIdentity UUID and keeps undo/save consistent.
+        const auto fileB = Workspace / "SessionGraphB.kiteasset";
         CHECK(session.SaveAs(fileB, &diag));
         const uint64_t identityB = session.Document().Identity;
         CHECK(identityB != 0 && identityB != identityA);
@@ -991,10 +991,10 @@ namespace {
 
 int main(int argc,char** argv) {
     if(argc!=3) {std::cerr<<"Expected fixture and writable build workspace\n";return 2;}
-    Fixture=Axle::FileSystem::ReadTextFile(std::filesystem::u8path(argv[1]));
+    Fixture=Kite::FileSystem::ReadTextFile(std::filesystem::u8path(argv[1]));
     Workspace=std::filesystem::u8path(argv[2])/std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
     std::filesystem::create_directories(Workspace);
-    Axle::FileSystem::SetAssetDirectory(Workspace);
+    Kite::FileSystem::SetAssetDirectory(Workspace);
     const std::vector<std::pair<const char*,std::function<bool()>>> cases={
         {"approved example",ApprovedExample},{"line wrapping and escapes",LineWrappingAndEscapes},
         {"AssetDSL consumers",DSLRegression},{"syntax failure rollback",SyntaxFailures},{"schema rejection",SchemaFailures},

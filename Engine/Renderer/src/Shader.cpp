@@ -1,10 +1,10 @@
-#include <Axle/Shader.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/Shader.hpp>
+#include <Kite/Log.hpp>
 #include <glad/glad.h>
 #include <glm/gtc/type_ptr.hpp>
 #include <vector>
 
-namespace Axle {
+namespace Kite {
 
     Shader::Shader(const std::string& vertexSrc, const std::string& fragmentSrc) {
         if (!glad_glCreateShader || !glad_glCreateProgram) return;
@@ -32,7 +32,7 @@ namespace Axle {
             std::vector<GLchar> infoLog(maxLength);
             glGetProgramInfoLog(m_RendererID, maxLength, &maxLength, infoLog.data());
 
-            AXLE_CORE_ERROR("[Shader Link Error]: {0}", infoLog.data());
+            KITE_CORE_ERROR("[Shader Link Error]: {0}", infoLog.data());
 
             glDeleteProgram(m_RendererID);
             m_RendererID = 0;
@@ -135,7 +135,7 @@ namespace Axle {
 
         const i32 location = glGetUniformLocation(m_RendererID, name.c_str());
         if (location == -1) {
-            AXLE_CORE_WARN("[Shader Warning] Uniform '{0}' does not exist or was stripped out!", name);
+            KITE_CORE_WARN("[Shader Warning] Uniform '{0}' does not exist or was stripped out!", name);
         }
 
         m_UniformLocationCache[name] = location;
@@ -158,7 +158,7 @@ namespace Axle {
             glGetShaderInfoLog(id, maxLength, &maxLength, infoLog.data());
 
             const std::string stageName = (type == GL_VERTEX_SHADER) ? "Vertex" : "Fragment";
-            AXLE_CORE_ERROR("[Shader Compile Error ({0})]: {1}", stageName, infoLog.data());
+            KITE_CORE_ERROR("[Shader Compile Error ({0})]: {1}", stageName, infoLog.data());
 
             glDeleteShader(id);
             return 0;

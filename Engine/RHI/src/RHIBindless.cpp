@@ -1,11 +1,11 @@
-#include <Axle/RHI/RHIBindless.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/RHI/RHIBindless.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/Log.hpp>
 
 #include <algorithm>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
 
     RHIBindlessRegistry& RHIBindlessRegistry::Get() {
         static RHIBindlessRegistry s_Instance;
@@ -97,7 +97,7 @@ namespace Axle::RHI {
 
         auto& rhiDevice = RHIDevice::Get();
         if (!rhiDevice.CanCreateResources()) {
-            AXLE_CORE_ERROR("RHIBindlessRegistry::Init failed: RHIDevice is not initialized!");
+            KITE_CORE_ERROR("RHIBindlessRegistry::Init failed: RHIDevice is not initialized!");
             return false;
         }
 
@@ -125,7 +125,7 @@ namespace Axle::RHI {
             !m_LinearRepeatSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::Repeat)) ||
             !m_PointClampSampler.Init(RHISamplerDesc::Point(RHIAddressMode::ClampToEdge)) ||
             !m_PointRepeatSampler.Init(RHISamplerDesc::Point(RHIAddressMode::Repeat))) {
-            AXLE_CORE_ERROR("RHIBindlessRegistry: Failed to create space9 samplers!");
+            KITE_CORE_ERROR("RHIBindlessRegistry: Failed to create space9 samplers!");
             return fail();
         }
 
@@ -155,7 +155,7 @@ namespace Axle::RHI {
         layoutDesc.shaderStages = nri::StageBits::COMPUTE_SHADER | nri::StageBits::FRAGMENT_SHADER;
 
         if (!m_Layout.Init(layoutDesc)) {
-            AXLE_CORE_ERROR("RHIBindlessRegistry: Failed to initialize space9 pipeline layout!");
+            KITE_CORE_ERROR("RHIBindlessRegistry: Failed to initialize space9 pipeline layout!");
             return fail();
         }
 
@@ -166,14 +166,14 @@ namespace Axle::RHI {
         poolDesc.MaxSamplers = std::max(64u, m_Budget.MaxSamplers + 16u);
         poolDesc.DebugName = "DescriptorPool_Space9Bindless";
         if (!m_Pool.Init(poolDesc)) {
-            AXLE_CORE_ERROR("RHIBindlessRegistry: Failed to initialize descriptor pool!");
+            KITE_CORE_ERROR("RHIBindlessRegistry: Failed to initialize descriptor pool!");
             return fail();
         }
 
         // 4. Allocate Master space9 Descriptor Set
         m_DescriptorSet = m_Pool.AllocateDescriptorSet(m_Layout, 0u);
         if (!m_DescriptorSet) {
-            AXLE_CORE_ERROR("RHIBindlessRegistry: Failed to allocate master bindless descriptor set!");
+            KITE_CORE_ERROR("RHIBindlessRegistry: Failed to allocate master bindless descriptor set!");
             return fail();
         }
 
@@ -198,7 +198,7 @@ namespace Axle::RHI {
                 RHIMemoryLocation::HostUpload,
                 "BindlessMaterialHeap"),
                 initMats.data())) {
-            AXLE_CORE_ERROR("RHIBindlessRegistry: Failed to create material heap buffer!");
+            KITE_CORE_ERROR("RHIBindlessRegistry: Failed to create material heap buffer!");
             return fail();
         }
         if (!m_Pool.UpdateStructuredBuffer(m_DescriptorSet, 2u, 0u, m_MaterialHeapBuffer.GetSRV())) {
@@ -260,7 +260,7 @@ namespace Axle::RHI {
         m_MaterialHeapDirty = false;
         m_Initialized = true;
         ++m_InitGeneration;
-        AXLE_CORE_INFO("RHIBindlessRegistry: Initialized space9 typed bindless tables (2D: {0}, Cube: {1}, Samplers: {2}, Materials: {3})",
+        KITE_CORE_INFO("RHIBindlessRegistry: Initialized space9 typed bindless tables (2D: {0}, Cube: {1}, Samplers: {2}, Materials: {3})",
                        m_Budget.MaxTextures2D, m_Budget.MaxTexturesCube, m_Budget.MaxSamplers, m_Budget.MaxMaterials);
         return true;
     }
@@ -324,7 +324,7 @@ namespace Axle::RHI {
 
         if (m_Tex2DFreeList.empty()) {
             ++m_Diagnostics.CapacityExhaustions;
-            AXLE_CORE_WARN("RHIBindlessRegistry: 2D texture capacity full ({0}), falling back to slot 0", m_Capacity);
+            KITE_CORE_WARN("RHIBindlessRegistry: 2D texture capacity full ({0}), falling back to slot 0", m_Capacity);
             return { FallbackWhiteIndex, 1u, BindlessResourceDomain::Texture2D };
         }
 
@@ -735,4 +735,4 @@ namespace Axle::RHI {
         RHIDescriptorPool::BindDescriptorSet(cmdBuffer, setIndex, m_DescriptorSet, nri::BindPoint::COMPUTE);
     }
 
-} // namespace Axle::RHI
+} // namespace Kite::RHI

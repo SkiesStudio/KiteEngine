@@ -3,11 +3,11 @@
 #include "SceneDrawListBuilder.hpp"
 #include "SceneFrameState.hpp"
 #include "ShadowPass.hpp"
-#include <Axle/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
 #include <algorithm>
 
-namespace Axle::Passes {
-    using namespace Axle::RHI;
+namespace Kite::Passes {
+    using namespace Kite::RHI;
 
     RenderPassResult TransparentAndRefractionPass::Configure(const RenderPassContext& context) {
         if (!m_Frame.has_value() || !m_Frame->Enabled) {

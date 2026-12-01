@@ -1,5 +1,5 @@
 // =============================================================================
-// Axle Engine - VFXGpuUberCS.hlsl
+// Kite Engine - VFXGpuUberCS.hlsl
 // SM 6.0 Bounded GPU Compute Simulation Shader (D3D12 DXIL & Vulkan SPIR-V)
 // Zero Push Constants (256B Root Descriptor CBV at b0, space0)
 // Guarantees AliveCount + FreeCount == PoolCapacity at every step.

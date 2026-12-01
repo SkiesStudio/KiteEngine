@@ -1,23 +1,23 @@
 #include "PluginSession.hpp"
 #include "PluginSDKConfig.hpp"
 #include "OwnedProcess.hpp"
-#include <Axle/Scene.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/UIComponents.hpp>
-#include <Axle/ExtensionDocument.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/ProjectCooker.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/UI/UIParser.hpp>
-#include <Axle/PrefabStudioPanel.hpp>
-#include <Axle/SceneExtraction.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/UIComponents.hpp>
+#include <Kite/ExtensionDocument.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/ProjectCooker.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/UI/UIParser.hpp>
+#include <Kite/PrefabStudioPanel.hpp>
+#include <Kite/SceneExtraction.hpp>
 #include <imgui.h>
 #include <chrono>
 #include <fstream>
@@ -27,23 +27,23 @@
 #define CHECK(value) do { if (!(value)) { std::cerr << "FAIL " << __LINE__ << ": " << #value << '\n'; return 1; } } while (false)
 int Run(int argc, wchar_t** argv) {
     CHECK(argc == 4);
-    using namespace Axle;
+    using namespace Kite;
     Log::Init(); JobSystem::Init(2); PhysicsEngine::Init(); ImGui::CreateContext();
     auto& io = ImGui::GetIO(); io.IniFilename = nullptr; io.DisplaySize = {800,600}; io.DeltaTime = 1.0f/60;
     unsigned char* pixels; int width, height; io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
     struct CleanupEngine { ~CleanupEngine() { ImGui::DestroyContext(); PhysicsEngine::Shutdown(); JobSystem::Shutdown(); } } cleanupEngine;
-    const auto root = std::filesystem::temp_directory_path() / "AxleEngine" / (L"Session \u0111\u01b0\u1eddng " + std::to_wstring(static_cast<std::uint64_t>(UUID{})));
+    const auto root = std::filesystem::temp_directory_path() / "KiteEngine" / (L"Session \u0111\u01b0\u1eddng " + std::to_wstring(static_cast<std::uint64_t>(UUID{})));
     std::filesystem::create_directories(root / "assets/scenes");
     std::cout << "Session fixture: " << Plugin::PathUtf8(root) << '\n';
     auto project = Project::New(root); project->GetConfig().SelectedPlugins = {"studio.mover"}; Project::SetActive(project);
-    const auto projectPath = root / L"Sandbox \u0111\u1ed3.axleproj";
+    const auto projectPath = root / L"Sandbox \u0111\u1ed3.kiteproj";
     CHECK(ProjectSerializer(project).Serialize(projectPath));
     std::atomic_bool cancel{false};
     auto generated = RunOwnedProcess(argv[2], {argv[3], projectPath.wstring(), L"--id", L"studio.mover", L"--module", L"StudioMover", L"--name", L"Studio Mover"}, root, root / "generator.log", cancel);
     CHECK(generated.ExitCode == 0);
     CHECK(RunOwnedProcess(argv[2], {argv[3], projectPath.wstring(), L"--id", L"studio.mover", L"--module", L"StudioMover", L"--name", L"Studio Mover"}, root, root / "overwrite.log", cancel).ExitCode != 0);
-    PluginSessionEnvironment environment{{}, AXLE_PLUGIN_SDK_DIRECTORY, argv[1], AXLE_PLUGIN_BUILD_CONFIGURATION,
-        AXLE_PLUGIN_SDK_FINGERPRINT, AXLE_PLUGIN_TOOLCHAIN_FINGERPRINT, AXLE_PLUGIN_CMAKE_GENERATOR, AXLE_PLUGIN_CMAKE_TOOLSET, AXLE_PLUGIN_CMAKE_INSTANCE};
+    PluginSessionEnvironment environment{{}, KITE_PLUGIN_SDK_DIRECTORY, argv[1], KITE_PLUGIN_BUILD_CONFIGURATION,
+        KITE_PLUGIN_SDK_FINGERPRINT, KITE_PLUGIN_TOOLCHAIN_FINGERPRINT, KITE_PLUGIN_CMAKE_GENERATOR, KITE_PLUGIN_CMAKE_TOOLSET, KITE_PLUGIN_CMAKE_INSTANCE};
     auto finishBuild = [](PluginProjectSession& session) {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(90);
         while (session.IsBuilding() && std::chrono::steady_clock::now() < deadline) { session.Pump(); std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
@@ -94,21 +94,21 @@ int Run(int argc, wchar_t** argv) {
         CHECK(session.ActiveIds() == std::vector<std::string>{"studio.mover"} && session.MatchesDesired());
         fingerprint = session.ActiveFingerprint(); CHECK(scene->ExtensionsReady(errors));
         CHECK(scene->DuplicateEntity(entity));
-        SceneSerializer serializer(scene.get()); CHECK(serializer.Serialize(root / "assets/scenes/Mover.axlescene"));
-        CHECK(ValidatePluginAssetDocument(root / "assets/scenes/Mover.axlescene", error));
+        SceneSerializer serializer(scene.get()); CHECK(serializer.Serialize(root / "assets/scenes/Mover.kitescene"));
+        CHECK(ValidatePluginAssetDocument(root / "assets/scenes/Mover.kitescene", error));
         auto ui = scene->CreateEntityWithUUID(UUID(500), "Unicode UI"); auto& canvas = ui.AddComponent<UICanvasComponent>();
-        canvas.AssetPath = "ui/" + PathToUtf8(std::filesystem::path(L"\u0110\u1ed3.axleasset"));
+        canvas.AssetPath = "ui/" + PathToUtf8(std::filesystem::path(L"\u0110\u1ed3.kiteasset"));
         canvas.Document = std::make_shared<UIDocument>();
         CHECK(UIParser::ParseSource("Canvas { Text { text: \"first\" } }", *canvas.Document, &error)); canvas.Document->SetDirty();
         const auto uiPath = SceneSerializer::CanvasDocumentPath(ui);
         const auto capture = serializer.SerializeToString();
         CHECK(!capture.empty() && canvas.Document->IsDirty() && !std::filesystem::exists(uiPath));
-        CHECK(serializer.Serialize(root / "assets/scenes/UnicodeUI.axlescene") && !canvas.Document->IsDirty());
+        CHECK(serializer.Serialize(root / "assets/scenes/UnicodeUI.kitescene") && !canvas.Document->IsDirty());
         const auto savedUI = FileSystem::ReadTextFile(uiPath); canvas.Document->SetDirty();
         CHECK(!serializer.SerializeToString().empty() && canvas.Document->IsDirty() && FileSystem::ReadTextFile(uiPath) == savedUI);
         canvas.Document->SetDirty(false);
         auto uiReloaded = std::make_shared<Scene>();
-        CHECK(SceneSerializer(uiReloaded.get()).Deserialize(root / "assets/scenes/UnicodeUI.axlescene"));
+        CHECK(SceneSerializer(uiReloaded.get()).Deserialize(root / "assets/scenes/UnicodeUI.kitescene"));
         CHECK(uiReloaded->GetEntityByUUID(UUID(500)).GetComponent<UICanvasComponent>().Document);
         // A clean alias preceding two dirty writers cannot hide their conflict.
         auto secondUI = scene->CreateEntityWithUUID(UUID(501), "Other canvas"); auto thirdUI = scene->CreateEntityWithUUID(UUID(502), "Third canvas");
@@ -117,7 +117,7 @@ int Run(int argc, wchar_t** argv) {
         secondCanvas.Document = std::make_shared<UIDocument>(); thirdCanvas.Document = std::make_shared<UIDocument>();
         CHECK(secondCanvas.Document->LoadFromFile(PathToUtf8(uiPath)) && thirdCanvas.Document->LoadFromFile(PathToUtf8(uiPath)));
         secondCanvas.Document->SetDirty(); canvas.Document->SetDirty(); // Registry view visits newest (clean third) first.
-        CHECK(!serializer.Serialize(root / "assets/scenes/Conflict.axlescene") && FileSystem::ReadTextFile(uiPath) == savedUI);
+        CHECK(!serializer.Serialize(root / "assets/scenes/Conflict.kitescene") && FileSystem::ReadTextFile(uiPath) == savedUI);
         scene->DestroyEntity(secondUI); scene->DestroyEntity(thirdUI); canvas.Document->SetDirty(false);
         {
             PrefabDocument data; data.IsValid = true; data.Name = "Wide and deep native data"; data.RootNode.NodeUUID = 10000;
@@ -143,7 +143,7 @@ int Run(int argc, wchar_t** argv) {
             reflTree.Properties["MaxRoughness"] = PropertyValue::FromFloat(0.25f);
             reflTree.Properties["EdgeFadeDistance"] = PropertyValue::FromFloat(0.20f);
             data.RootNode.SetComponentTree(std::move(reflTree));
-            const auto file = root / "assets/Wide.axleasset"; CHECK(PrefabSerializer::SavePrefabDocument(file,data));
+            const auto file = root / "assets/Wide.kiteasset"; CHECK(PrefabSerializer::SavePrefabDocument(file,data));
             PrefabStudioPanel panel; panel.SetPrefab(file); CHECK(panel.GetPrefabDocument().IsValid);
             const auto preview = panel.GetPreviewScene(); CHECK(preview && preview->GetEntityByUUID(UUID(20000)) && preview->GetEntityByUUID(UUID(10200)));
             auto previewLamp = preview->GetEntityByUUID(UUID(10000));
@@ -184,7 +184,7 @@ int Run(int argc, wchar_t** argv) {
         cook.ValidatePluginDocument = ValidatePluginAssetDocument;
         CHECK(ProjectCooker::CookProject(cook).Success);
         auto reopened = std::make_shared<Scene>(); SceneSerializer reload(reopened.get());
-        CHECK(reload.Deserialize(root / "assets/scenes/Mover.axlescene")); CHECK(reopened->ExtensionsReady(errors));
+        CHECK(reload.Deserialize(root / "assets/scenes/Mover.kitescene")); CHECK(reopened->ExtensionsReady(errors));
         auto play = Scene::Copy(reopened); CHECK(play);
         play->OnRuntimeStart(); play->ExecuteFrameScriptPhase(0.5f);
         CHECK(play->GetEntityByUUID(UUID(100)).GetComponent<TransformComponent>().Translation.x == 1.75f);
@@ -200,7 +200,7 @@ int Run(int argc, wchar_t** argv) {
         CHECK(session.MatchesDesired() && session.GetStatus() == PluginProjectSession::Status::Active);
         session.Quiesce(); play.reset(); reopened.reset(); scene->Clear(); scene.reset(); session.Shutdown();
     }
-    CHECK(!ValidatePluginAssetDocument(root / "assets/scenes/Mover.axlescene", error));
+    CHECK(!ValidatePluginAssetDocument(root / "assets/scenes/Mover.kitescene", error));
     project->GetConfig().SelectedPlugins = {"studio.mover"};
     const auto markers = root / "Intermediate/Plugins/Sessions";
     std::filesystem::create_directories(markers); std::ofstream(markers / "abandoned.pending") << "failed session";
@@ -222,7 +222,7 @@ int Run(int argc, wchar_t** argv) {
     CHECK(std::filesystem::remove(markers)); std::filesystem::create_directories(markers);
     {
         PluginProjectSession session(environment); CHECK(session.Bind(error)); CHECK(session.Open(project,projectPath));
-        const auto copyPath = root / "Relocated/Relocated.axleproj";
+        const auto copyPath = root / "Relocated/Relocated.kiteproj";
         CHECK(Project::SaveActive(copyPath)); CHECK(std::filesystem::exists(copyPath.parent_path()/"Plugins/StudioMover/Runtime/Mover.cpp"));
         CHECK(session.SetProjectFile(copyPath)); CHECK(session.ProjectPath() == copyPath);
         CHECK(session.HasNativeModules() && session.ActiveFingerprint() == fingerprint && !session.MatchesDesired());
@@ -230,7 +230,7 @@ int Run(int argc, wchar_t** argv) {
         CHECK(!std::filesystem::is_empty(copyPath.parent_path()/"Intermediate/Plugins/Sessions"));
         session.Shutdown(); CHECK(std::filesystem::is_empty(copyPath.parent_path()/"Intermediate/Plugins/Sessions"));
     }
-    project->GetConfig().StartScene = "scenes/Mover.axlescene";
+    project->GetConfig().StartScene = "scenes/Mover.kitescene";
     CHECK(ProjectSerializer(project).Serialize(projectPath));
     std::ofstream(root / "workflow.state") << fingerprint << '\n';
     std::cout << "Generated external SDK plugin and Editor session build, activation, persistence, copy, simulation, frozen Active/Desired and recovery: PASS\n";
@@ -240,13 +240,13 @@ int Run(int argc, wchar_t** argv) {
 int wmain(int argc, wchar_t** argv) {
     try {
         if (argc == 4 && std::wstring(argv[1]) == L"--build-project") {
-            using namespace Axle; Log::Init(); auto project = Project::Load(argv[3]); CHECK(project);
+            using namespace Kite; Log::Init(); auto project = Project::Load(argv[3]); CHECK(project);
             const auto root = project->GetProjectDirectoryPath(); CHECK(std::filesystem::exists(root/"workflow.state"));
-            PluginBuildRequest request; request.CMake = argv[2]; request.ProjectDirectory = root; request.SdkDirectory = AXLE_PLUGIN_SDK_DIRECTORY;
-            request.Generator = AXLE_PLUGIN_CMAKE_GENERATOR; request.GeneratorToolset = AXLE_PLUGIN_CMAKE_TOOLSET; request.GeneratorInstance = AXLE_PLUGIN_CMAKE_INSTANCE;
+            PluginBuildRequest request; request.CMake = argv[2]; request.ProjectDirectory = root; request.SdkDirectory = KITE_PLUGIN_SDK_DIRECTORY;
+            request.Generator = KITE_PLUGIN_CMAKE_GENERATOR; request.GeneratorToolset = KITE_PLUGIN_CMAKE_TOOLSET; request.GeneratorInstance = KITE_PLUGIN_CMAKE_INSTANCE;
             const auto catalog = Plugin::Discover({{root/"Plugins"},{root/"Plugins"}});
             request.Plan = Plugin::CreateBuildPlan(Plugin::Resolve(catalog,project->GetConfig().SelectedPlugins,Plugin::ProductKind::Editor),
-                Plugin::ProductKind::Editor,AXLE_PLUGIN_BUILD_CONFIGURATION,AXLE_PLUGIN_SDK_FINGERPRINT,AXLE_PLUGIN_TOOLCHAIN_FINGERPRINT);
+                Plugin::ProductKind::Editor,KITE_PLUGIN_BUILD_CONFIGURATION,KITE_PLUGIN_SDK_FINGERPRINT,KITE_PLUGIN_TOOLCHAIN_FINGERPRINT);
             std::atomic_bool cancel{false}; const auto result = BuildPlugins(request,cancel);
             if (!result.Success) { std::cerr << result.Error << '\n'; return 1; }
             std::ofstream(root/"workflow.state") << request.Plan.Fingerprint << '\n'; return 0;

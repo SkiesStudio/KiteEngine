@@ -1,24 +1,24 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/DecodedImage.hpp>
-#include <Axle/EnvironmentBake.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/ImageTextureCache.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/MaterialGraph.hpp>
-#include <Axle/MaterialGraphHLSL.hpp>
-#include <Axle/RenderCommand.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHISampler.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHIStreamer.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <axle_bcn_decode.hpp>
+#include <Kite/DecodedImage.hpp>
+#include <Kite/EnvironmentBake.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/ImageTextureCache.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialGraphHLSL.hpp>
+#include <Kite/RenderCommand.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHISampler.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHIStreamer.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <kite_bcn_decode.hpp>
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 
@@ -32,8 +32,8 @@
 #include <string>
 #include <vector>
 
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 
 namespace {
 
@@ -174,7 +174,7 @@ namespace {
     }
 
     bool TestCPU() {
-        using namespace Axle::RenderTests;
+        using namespace Kite::RenderTests;
 
         // 1. Pitch & slice helpers
         RENDER_CHECK(ComputeRowPitchBytes(CookedPixelFormat::BC1_UNORM, 16) == 32, "BC1 16px row pitch = 32");
@@ -218,7 +218,7 @@ namespace {
             RENDER_CHECK(Near(len, 1.0f, 0.02f) && mz > 0.95f, "RenormalizeNormals yields unit-length normal mip");
         }
 
-        // 4. AxleBCnDecode accuracy across BC1, BC3, BC4, BC5 (B == 0), BC7
+        // 4. KiteBCnDecode accuracy across BC1, BC3, BC4, BC5 (B == 0), BC7
         {
             const auto bc1 = MakeSolidBC1Block(200, 100, 50);
             std::vector<uint8_t> rgba;
@@ -312,7 +312,7 @@ namespace {
                          lowered.SurfaceFunction.find("sqrt(saturate(1.0 - dot(") != std::string::npos,
                          "MaterialGraph UnpackNormal lowers to RG -> XYZ Z reconstruction");
 
-            const std::filesystem::path shaderDir = AXLE_SHADER_DIR;
+            const std::filesystem::path shaderDir = KITE_SHADER_DIR;
             const std::string checkerFrag = FileSystem::ReadTextFile(shaderDir / "Checkerboard.frag");
             const std::string vfxUber = FileSystem::ReadTextFile(shaderDir / "VFXParticleUber.hlsl");
             RENDER_CHECK(checkerFrag.find("texture(u_NormalMap, texcoord).rg") != std::string::npos &&
@@ -327,7 +327,7 @@ namespace {
     }
 
     bool TestNativeBackend(RHIType backend) {
-        using namespace Axle::RenderTests;
+        using namespace Kite::RenderTests;
         auto& device = RHIDevice::Get();
         RHIDeviceDesc init;
         init.PreferredBackend = backend;
@@ -555,7 +555,7 @@ void CSMain() {
     }
 
     bool TestOpenGL() {
-        using namespace Axle::RenderTests;
+        using namespace Kite::RenderTests;
         WindowProps props;
         props.Title = "M21-B2.1 GL BCn Upload & Decode Parity";
         props.Width = 64;
@@ -581,7 +581,7 @@ void CSMain() {
         const auto hdrSrc = WrapImageSource("gl_rgba16f",
             MakeSolidRGBA16FImage(8, 8, 2.5f, 0.5f, 4.0f, 1.0f, true));
 
-        // 1. Hardware compressed upload path (when driver supports extensions) + software AxleBCnDecode fallback path
+        // 1. Hardware compressed upload path (when driver supports extensions) + software KiteBCnDecode fallback path
         for (bool forceSW : { false, true }) {
             ImageTextureCache::SetForceGLSoftwareBCnDecode(forceSW);
             auto t1 = ImageTextureCache::GetGL(bc1Src);
@@ -691,11 +691,11 @@ void main() {
 } // namespace
 
 int main(int argc, char** argv) {
-    Axle::RenderTests::ConfigureFailureReporting();
-    Axle::Log::Init();
+    Kite::RenderTests::ConfigureFailureReporting();
+    Kite::Log::Init();
 
     if (argc < 2) {
-        std::cerr << "Usage: AxleBCnRuntimeUploadTests <cpu|dx12|vulkan|opengl>\n";
+        std::cerr << "Usage: KiteBCnRuntimeUploadTests <cpu|dx12|vulkan|opengl>\n";
         return 2;
     }
 

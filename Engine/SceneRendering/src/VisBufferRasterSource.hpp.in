@@ -1,7 +1,7 @@
 #pragma once
 
-namespace Axle {
-    inline constexpr const char* kVisBufferRasterSource = R"AXLE_VIS_RAS(
-@AXLE_VIS_BUFFER_RASTER_SOURCE@
-)AXLE_VIS_RAS";
+namespace Kite {
+    inline constexpr const char* kVisBufferRasterSource = R"KITE_VIS_RAS(
+@KITE_VIS_BUFFER_RASTER_SOURCE@
+)KITE_VIS_RAS";
 }

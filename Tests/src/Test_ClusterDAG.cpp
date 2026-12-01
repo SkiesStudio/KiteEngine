@@ -1,28 +1,28 @@
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/ClusterDAGData.hpp>
-#include <Axle/GeometryCooker.hpp>
-#include <Axle/GeometryVisibilityPolicy.hpp>
-#include <Axle/GPUClusterDAGSelector.hpp>
-#include <Axle/GPUInstanceData.hpp>
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/RenderGraph.hpp>
-#include <Axle/SectionedBinaryContainer.hpp>
-#include <Axle/StaticClusterDAG.hpp>
-#include <Axle/UnifiedGeometryArena.hpp>
-#include <Axle/VisibilityBufferData.hpp>
-#include <Axle/VisibilityBufferPass.hpp>
-#include <Axle/RHI/RHIBindless.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHILight.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHITransform.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/ClusterDAGData.hpp>
+#include <Kite/GeometryCooker.hpp>
+#include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/GPUClusterDAGSelector.hpp>
+#include <Kite/GPUInstanceData.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/RenderGraph.hpp>
+#include <Kite/SectionedBinaryContainer.hpp>
+#include <Kite/StaticClusterDAG.hpp>
+#include <Kite/UnifiedGeometryArena.hpp>
+#include <Kite/VisibilityBufferData.hpp>
+#include <Kite/VisibilityBufferPass.hpp>
+#include <Kite/RHI/RHIBindless.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHILight.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHITransform.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -49,8 +49,8 @@
     } while (0)
 
 namespace {
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
 
     struct UndirectedEdge {
         uint32_t A = 0u;
@@ -78,7 +78,7 @@ namespace {
         return edges;
     }
 
-    AxleMeshSource CreateSubdividedGridSource(const std::string& name,
+    KiteMeshSource CreateSubdividedGridSource(const std::string& name,
                                               uint32_t segX,
                                               uint32_t segZ,
                                               float width,
@@ -86,7 +86,7 @@ namespace {
                                               float waveAmp,
                                               uint32_t splitZForMaterial = 0u,
                                               std::vector<StaticMeshMaterialRange>* outRanges = nullptr) {
-        AxleMeshSource mesh;
+        KiteMeshSource mesh;
         mesh.Name = name;
         const uint32_t vx = segX + 1u;
         const uint32_t vz = segZ + 1u;
@@ -258,7 +258,7 @@ namespace {
         static_assert(sizeof(DAGCutTelemetry) == 64);
 
         // 1. C23-07.1 Deterministic multi-level Cluster DAG cook on subdivided grid
-        const AxleMeshSource gridMesh = CreateSubdividedGridSource("DAG_Grid_28x28", 28u, 28u, 10.0f, 10.0f, 0.35f);
+        const KiteMeshSource gridMesh = CreateSubdividedGridSource("DAG_Grid_28x28", 28u, 28u, 10.0f, 10.0f, 0.35f);
         StaticClusterDAGProfile dagProfile{};
         dagProfile.BaseMeshletProfile.MaxVertices = 64u;
         dagProfile.BaseMeshletProfile.MaxTriangles = 126u;
@@ -319,7 +319,7 @@ namespace {
         // 2. Multi-material + open border + caller lock preservation
         {
             std::vector<StaticMeshMaterialRange> ranges;
-            const AxleMeshSource twoMatMesh = CreateSubdividedGridSource(
+            const KiteMeshSource twoMatMesh = CreateSubdividedGridSource(
                 "DAG_TwoMat_24x24", 24u, 24u, 8.0f, 8.0f, 0.25f, 12u, &ranges);
             std::vector<uint8_t> callerLocks(twoMatMesh.Vertices.size(), 0u);
             callerLocks[twoMatMesh.Indices[0]] = 1u;
@@ -398,7 +398,7 @@ namespace {
             }
         }
 
-        // 4. AXDC v3 CDAG serialization, Cooker invalidation & corrupt fallback
+        // 4. KTDC v3 CDAG serialization, Cooker invalidation & corrupt fallback
         {
             GeometryCookRequest cookReq{};
             cookReq.ClusterDAGProfile = dagProfile;
@@ -408,33 +408,33 @@ namespace {
             profileHash.Bytes.fill(0x5Bu);
 
             const SHA256Digest key1 = GeometryCooker::ComputeStaticMeshProductKey(
-                1001ull, "meshes/dag_grid.axle", contentHash, profileHash, cookReq.LODProfile, true, cookReq.MeshletProfile, true, dagProfile, true);
+                1001ull, "meshes/dag_grid.kite", contentHash, profileHash, cookReq.LODProfile, true, cookReq.MeshletProfile, true, dagProfile, true);
             GeometryCookRequest diffReq = cookReq;
             diffReq.ClusterDAGProfile.SimplifyTargetRatio = 0.7f;
             const SHA256Digest key2 = GeometryCooker::ComputeStaticMeshProductKey(
-                1001ull, "meshes/dag_grid.axle", contentHash, profileHash, diffReq.LODProfile, true, diffReq.MeshletProfile, true, diffReq.ClusterDAGProfile, true);
+                1001ull, "meshes/dag_grid.kite", contentHash, profileHash, diffReq.LODProfile, true, diffReq.MeshletProfile, true, diffReq.ClusterDAGProfile, true);
             DAG_CHECK(key1 != key2, "ClusterDAGProfile change did not invalidate GeometryCooker product key");
 
-            std::vector<uint8_t> axdcBytes;
+            std::vector<uint8_t> ktdcBytes;
             std::string cookErr;
             StaticMeshLODChain cookedLODs;
             StaticMeshletData cookedMeshlets;
             StaticClusterDAGData cookedDAG;
             DAG_CHECK(GeometryCooker::CookStaticMeshBinary(
-                          gridMesh, key1, cookReq, true, axdcBytes, cookErr, &cookedLODs, true, &cookedMeshlets, true, &cookedDAG),
+                          gridMesh, key1, cookReq, true, ktdcBytes, cookErr, &cookedLODs, true, &cookedMeshlets, true, &cookedDAG),
                       "CookStaticMeshBinary with CDAG failed: " + cookErr);
 
-            AxleMeshSource decodedMesh;
-            AxleBinaryLoadDiagnostics diag;
-            DAG_CHECK(AssetSerializer::DeserializeAxleBinaryFromMemory(axdcBytes, decodedMesh, &diag),
-                      "DeserializeAxleBinaryFromMemory failed on cooked CDAG asset");
+            KiteMeshSource decodedMesh;
+            KiteBinaryLoadDiagnostics diag;
+            DAG_CHECK(AssetSerializer::DeserializeKiteBinaryFromMemory(ktdcBytes, decodedMesh, &diag),
+                      "DeserializeKiteBinaryFromMemory failed on cooked CDAG asset");
             DAG_CHECK(diag.HasDerivedClusterDAG && !diag.ClusterDAGFallbackToDiscreteLOD,
                       "Expected valid HasDerivedClusterDAG on roundtrip");
             DAG_CHECK(decodedMesh.DerivedClusterDAG == cookedDAG, "Decoded DerivedClusterDAG differs from cooked DAG");
 
             // Inject corrupt CDAG payload -> BASE + LODS still load via fallback
             SectionedBinaryReader reader;
-            DAG_CHECK(reader.Parse(axdcBytes, "MESH"), "Failed parsing AXDC sections");
+            DAG_CHECK(reader.Parse(ktdcBytes, "MESH"), "Failed parsing KTDC sections");
             std::vector<SectionedBinaryWriter::SectionInput> mutated;
             for (const auto& sec : reader.Sections()) {
                 SectionedBinaryWriter::SectionInput si{};
@@ -452,9 +452,9 @@ namespace {
             }
             std::vector<uint8_t> corruptBytes;
             DAG_CHECK(SectionedBinaryWriter::Serialize("MESH", key1, mutated, corruptBytes), "Failed re-serializing corrupt CDAG");
-            AxleMeshSource fallbackMesh;
-            AxleBinaryLoadDiagnostics fbDiag;
-            DAG_CHECK(AssetSerializer::DeserializeAxleBinaryFromMemory(corruptBytes, fallbackMesh, &fbDiag),
+            KiteMeshSource fallbackMesh;
+            KiteBinaryLoadDiagnostics fbDiag;
+            DAG_CHECK(AssetSerializer::DeserializeKiteBinaryFromMemory(corruptBytes, fallbackMesh, &fbDiag),
                       "BASE mesh failed loading when optional CDAG section was corrupt");
             DAG_CHECK(fbDiag.UsedOptionalFallback && !fbDiag.HasDerivedClusterDAG &&
                       fbDiag.ClusterDAGFallbackToDiscreteLOD && !fbDiag.ClusterDAGFallbackReason.empty(),
@@ -512,7 +512,7 @@ namespace {
         return inst;
     }
 
-    std::shared_ptr<RHIMesh> BuildRHIMeshFromSource(const AxleMeshSource& src, const StaticMeshLODChain& lods, const char* name) {
+    std::shared_ptr<RHIMesh> BuildRHIMeshFromSource(const KiteMeshSource& src, const StaticMeshLODChain& lods, const char* name) {
         std::vector<RHIRawMeshLODInput> rawLevels;
         if (!lods.Levels.empty()) {
             for (const auto& lv : lods.Levels) {
@@ -560,7 +560,7 @@ namespace {
         const uint32_t initialErrCount = GetRHIValidationErrorCount();
 
         // Cook grid asset once (LODs + Meshlets + ClusterDAG + GPU blob)
-        const AxleMeshSource gridSrc = CreateSubdividedGridSource("DAG_GPU_Grid", 28u, 28u, 10.0f, 10.0f, 0.35f);
+        const KiteMeshSource gridSrc = CreateSubdividedGridSource("DAG_GPU_Grid", 28u, 28u, 10.0f, 10.0f, 0.35f);
         GeometryCookRequest cookReq{};
         cookReq.ClusterDAGProfile.BaseMeshletProfile.MaxVertices = 64u;
         cookReq.ClusterDAGProfile.BaseMeshletProfile.MaxTriangles = 126u;

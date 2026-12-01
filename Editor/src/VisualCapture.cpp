@@ -1,18 +1,18 @@
 #include "VisualCapture.hpp"
 #include "EditorLayer.hpp"
-#include <Axle/Application.hpp>
-#include <Axle/ApplicationUI.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Layer.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/SceneUISystem.hpp>
-#include <Axle/ScriptCompiler.hpp>
-#include <Axle/ScriptHotReloadManager.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHITexture.hpp>
+#include <Kite/Application.hpp>
+#include <Kite/ApplicationUI.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Layer.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/SceneUISystem.hpp>
+#include <Kite/ScriptCompiler.hpp>
+#include <Kite/ScriptHotReloadManager.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHITexture.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -27,7 +27,7 @@
 #include <string>
 #include <vector>
 
-namespace Axle {
+namespace Kite {
 namespace {
 
 std::string Trim(const std::string& text) {
@@ -288,7 +288,7 @@ public:
                         return;
                     }
                     *status = CaptureStatus::Saved;
-                    AXLE_INFO("VISUAL_CAPTURE_EDITOR path={0} size={1}x{2}", outPath.string(), w, h);
+                    KITE_INFO("VISUAL_CAPTURE_EDITOR path={0} size={1}x{2}", outPath.string(), w, h);
                 });
                 m_WaitFrames = 1;
                 return;
@@ -303,7 +303,7 @@ public:
                     throw std::runtime_error("VisualCapture: CaptureTextureRGBA8 failed for " + outPath.string());
                 if (!WritePngRGBA8(outPath, w, h, rgba8))
                     throw std::runtime_error("VisualCapture: failed writing Viewport PNG to " + outPath.string());
-                AXLE_INFO("VISUAL_CAPTURE_VIEWPORT path={0} {1}", outPath.string(), stats);
+                KITE_INFO("VISUAL_CAPTURE_VIEWPORT path={0} {1}", outPath.string(), stats);
                 continue;
             }
             if (cmd.Op == "designer_capture_preview") {
@@ -316,7 +316,7 @@ public:
                     throw std::runtime_error("VisualCapture: CaptureTextureRGBA8 failed for designer preview " + outPath.string());
                 if (!WritePngRGBA8(outPath, w, h, rgba8))
                     throw std::runtime_error("VisualCapture: failed writing Designer preview PNG to " + outPath.string());
-                AXLE_INFO("VISUAL_CAPTURE_DESIGNER_PREVIEW path={0} {1}", outPath.string(), stats);
+                KITE_INFO("VISUAL_CAPTURE_DESIGNER_PREVIEW path={0} {1}", outPath.string(), stats);
                 continue;
             }
             if (cmd.Op == "vfx_capture_preview") {
@@ -329,7 +329,7 @@ public:
                     throw std::runtime_error("VisualCapture: CaptureTextureRGBA8 failed for VFX preview " + PathToUtf8(outPath));
                 if (!WritePngRGBA8(outPath, w, h, rgba8))
                     throw std::runtime_error("VisualCapture: failed writing VFX preview PNG to " + PathToUtf8(outPath));
-                AXLE_INFO("VISUAL_CAPTURE_VFX_PREVIEW path={0} {1}", PathToUtf8(outPath), stats);
+                KITE_INFO("VISUAL_CAPTURE_VFX_PREVIEW path={0} {1}", PathToUtf8(outPath), stats);
                 continue;
             }
             if (cmd.Op == "ui_click_node") {
@@ -370,7 +370,7 @@ public:
                 releaseState.MouseJustReleased = true;
                 const auto res = SceneUISystem::ProcessInputAndQueueActions(*scene, releaseState, vpSize, 1.0f, queue, true, false);
                 const size_t drained = SceneUISystem::DrainUIActions(*scene, queue);
-                AXLE_INFO("VISUAL_CAPTURE_UI_CLICK node={0} consumed={1} drained={2}", cmd.Args, res.ConsumedPointer, drained);
+                KITE_INFO("VISUAL_CAPTURE_UI_CLICK node={0} consumed={1} drained={2}", cmd.Args, res.ConsumedPointer, drained);
                 if (!res.ConsumedPointer || drained == 0)
                     throw std::runtime_error("VisualCapture: ui_click_node did not trigger action on " + cmd.Args);
                 m_WaitFrames = 2;
@@ -393,7 +393,7 @@ public:
                 else throw std::runtime_error("VisualCapture: unknown ui_nav arg: " + cmd.Args);
                 const auto res = SceneUISystem::ProcessInputAndQueueActions(*scene, navState, vpSize, 1.0f, queue, true, false);
                 const size_t drained = SceneUISystem::DrainUIActions(*scene, queue);
-                AXLE_INFO("VISUAL_CAPTURE_UI_NAV dir={0} handled={1} drained={2}", cmd.Args, res.HandledKeyboardNav, drained);
+                KITE_INFO("VISUAL_CAPTURE_UI_NAV dir={0} handled={1} drained={2}", cmd.Args, res.HandledKeyboardNav, drained);
                 if (!res.HandledKeyboardNav)
                     throw std::runtime_error("VisualCapture: ui_nav did not handle " + cmd.Args);
                 m_WaitFrames = 2;
@@ -404,7 +404,7 @@ public:
                 m_Editor->GetConsoleCounts(infos, warns, errs);
                 const auto failedViews = m_Editor->GetFailedViewCount();
                 const auto okViews = m_Editor->GetSuccessfulViewCount();
-                AXLE_INFO("VISUAL_CONSOLE infos={0} warnings={1} errors={2} okViews={3} failedViews={4}",
+                KITE_INFO("VISUAL_CONSOLE infos={0} warnings={1} errors={2} okViews={3} failedViews={4}",
                           infos, warns, errs, okViews, failedViews);
                 if (errs != 0 || failedViews != 0 || okViews == 0)
                     throw std::runtime_error("VisualCapture: console errors or failed views detected");
@@ -657,7 +657,7 @@ private:
                 m_Editor->OpenUICanvasDesigner(p);
                 auto& panel = m_Editor->GetCanvasDesignerPanel();
                 panel.SetOpen(true);
-                AXLE_INFO("VISUAL_CAPTURE_OPEN_DESIGNER path={0} isOpen={1}", PathToUtf8(p), panel.IsOpen());
+                KITE_INFO("VISUAL_CAPTURE_OPEN_DESIGNER path={0} isOpen={1}", PathToUtf8(p), panel.IsOpen());
                 m_WaitFrames = 2;
                 return;
             } else if (cmd.Op == "designer_preset") {
@@ -745,4 +745,4 @@ std::shared_ptr<Layer> CreateEditorVisualCaptureLayer(
     return std::make_shared<VisualCaptureLayer>(std::move(editor), planPath, completed);
 }
 
-} // namespace Axle
+} // namespace Kite

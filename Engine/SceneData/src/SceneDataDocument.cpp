@@ -1,14 +1,14 @@
-#include <Axle/SceneDataDocument.hpp>
-#include <Axle/SceneData.hpp>
-#include <Axle/ComponentCodec.hpp>
-#include <Axle/DataComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/SceneComponentCodec.hpp>
+#include <Kite/SceneDataDocument.hpp>
+#include <Kite/SceneData.hpp>
+#include <Kite/ComponentCodec.hpp>
+#include <Kite/DataComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/SceneComponentCodec.hpp>
 #include <sstream>
 #include <iomanip>
 #include <stdexcept>
 
-namespace Axle {
+namespace Kite {
 namespace {
     bool IsLevel0StructuralSection(std::string_view section) {
         return section == "TagComponent" ||
@@ -110,7 +110,7 @@ namespace {
 
     std::string SceneDataDocument::Serialize(const SceneData& scene) {
         std::ostringstream out;
-        out << std::setprecision(9) << "# Axle Scene Definition File\nScene: Untitled\nEntities:\n";
+        out << std::setprecision(9) << "# Kite Scene Definition File\nScene: Untitled\nEntities:\n";
         const auto& registry = scene.GetRegistry();
         auto& codecs = ComponentCodecRegistry::Get();
         const auto tagCodec = codecs.FindCodec("TagComponent");

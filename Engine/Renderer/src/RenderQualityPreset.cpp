@@ -1,12 +1,12 @@
-#include <Axle/RenderQualityPreset.hpp>
-#include <Axle/RenderContracts.hpp>
+#include <Kite/RenderQualityPreset.hpp>
+#include <Kite/RenderContracts.hpp>
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 
-namespace Axle {
+namespace Kite {
     namespace {
         constexpr std::array<RenderQualityTierBudget, 5> kQualityTierBudgets = {{
             // M15-U10-05.1: Low - reduced AO/SSR/fog/post, no DDGI/RT, bounded probe updates
@@ -372,4 +372,4 @@ namespace Axle {
         return report;
     }
 
-} // namespace Axle
+} // namespace Kite

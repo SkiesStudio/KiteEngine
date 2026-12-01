@@ -1,8 +1,8 @@
-#include <Axle/RHI/RHIBufferRing.hpp>
+#include <Kite/RHI/RHIBufferRing.hpp>
 #include <algorithm>
 #include <limits>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
 
     bool RHIBufferRing::Init(const RHIBufferRingDesc& desc, const void* initialData) {
         Shutdown();

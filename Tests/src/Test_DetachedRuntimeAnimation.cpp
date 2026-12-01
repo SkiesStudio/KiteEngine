@@ -1,26 +1,26 @@
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AnimationDefinition.hpp>
-#include <Axle/ProjectCooker.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/ImageSource.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Material.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/Project.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/SkeletalMesh.hpp>
-#include <Axle/Skeleton.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationDefinition.hpp>
+#include <Kite/ProjectCooker.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/ImageSource.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Material.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/SkeletalMesh.hpp>
+#include <Kite/Skeleton.hpp>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -47,7 +47,7 @@
 #include <string>
 #include <vector>
 
-using namespace Axle;
+using namespace Kite;
 
 namespace {
 
@@ -136,7 +136,7 @@ namespace {
     bool AuthorTwoActorAnimationProject(const std::filesystem::path& authoringRoot, AuthoredFixtureInfo& outInfo) {
         const auto assets = authoringRoot / "assets";
         outInfo.AssetsDir = assets;
-        outInfo.ProjectPath = authoringRoot / "Project.axleproj";
+        outInfo.ProjectPath = authoringRoot / "Project.kiteproj";
 
         std::error_code ec;
         std::filesystem::create_directories(assets / "anim", ec);
@@ -155,7 +155,7 @@ namespace {
             auto& cfg = proj->GetConfig();
             cfg.Name = "M19A41DetachedSmoke";
             cfg.AssetDirectory = "assets";
-            cfg.StartScene = "scenes/TwoActorSmoke.axlescene";
+            cfg.StartScene = "scenes/TwoActorSmoke.kitescene";
             cfg.RHIBackend = "Direct3D12";
             cfg.HasAuthoredRenderSettings = true;
             cfg.RenderSettings.EnableShadows = false;
@@ -170,15 +170,15 @@ namespace {
             cfg.RenderSettings.EnableDDGI = false;
             cfg.RenderSettings.MSAASamples = 1;
             ProjectSerializer projSer(proj);
-            DETACH_CHECK(projSer.Serialize(outInfo.ProjectPath), "Serialized authoring Project.axleproj");
+            DETACH_CHECK(projSer.Serialize(outInfo.ProjectPath), "Serialized authoring Project.kiteproj");
         }
 
         // 2. Shared PBR materials (2 defaults + 2 per-SlotId overrides)
-        DETACH_CHECK(SaveSolidEmissiveMaterial(assets / "materials/M_Red.axleasset", "M_Red", { 1.0f, 0.0f, 0.0f }) &&
-                     SaveSolidEmissiveMaterial(assets / "materials/M_Green.axleasset", "M_Green", { 0.0f, 1.0f, 0.0f }) &&
-                     SaveSolidEmissiveMaterial(assets / "materials/M_Blue.axleasset", "M_Blue", { 0.0f, 0.0f, 1.0f }) &&
-                     SaveSolidEmissiveMaterial(assets / "materials/M_Yellow.axleasset", "M_Yellow", { 1.0f, 1.0f, 0.0f }),
-                     "Saved all 4 .axleasset PBR materials");
+        DETACH_CHECK(SaveSolidEmissiveMaterial(assets / "materials/M_Red.kiteasset", "M_Red", { 1.0f, 0.0f, 0.0f }) &&
+                     SaveSolidEmissiveMaterial(assets / "materials/M_Green.kiteasset", "M_Green", { 0.0f, 1.0f, 0.0f }) &&
+                     SaveSolidEmissiveMaterial(assets / "materials/M_Blue.kiteasset", "M_Blue", { 0.0f, 0.0f, 1.0f }) &&
+                     SaveSolidEmissiveMaterial(assets / "materials/M_Yellow.kiteasset", "M_Yellow", { 1.0f, 1.0f, 0.0f }),
+                     "Saved all 4 .kiteasset PBR materials");
 
         // 3. Shared 3-bone topological skeleton
         {
@@ -215,17 +215,17 @@ namespace {
             rig.CompatibilitySignature = SkeletonDefinition::ComputeSignature(rig.Bones);
 
             std::string err;
-            DETACH_CHECK(AnimationAssetCodec::SaveSkeleton((assets / "anim/SharedRig.axleasset").generic_string(), rig, &err),
-                         ("Saved SharedRig.axleasset: " + err).c_str());
+            DETACH_CHECK(AnimationAssetCodec::SaveSkeleton((assets / "anim/SharedRig.kiteasset").generic_string(), rig, &err),
+                         ("Saved SharedRig.kiteasset: " + err).c_str());
         }
 
-        // 4. Shared 2-submesh 96-byte .skelgeom v3 + SkeletalMesh .axleasset
+        // 4. Shared 2-submesh 96-byte .skelgeom v3 + SkeletalMesh .kiteasset
         {
             SkeletalMeshData geo;
             geo.Name = "SharedCharacterGeo";
             geo.MaterialSlots = {
-                { "slot_body", "Body", "materials/M_Red.axleasset" },
-                { "slot_accent", "Accent", "materials/M_Green.axleasset" }
+                { "slot_body", "Body", "materials/M_Red.kiteasset" },
+                { "slot_accent", "Accent", "materials/M_Green.kiteasset" }
             };
 
             auto appendQuad = [&](float minX, float maxX, uint32_t jointIdx, uint32_t slotIdx) {
@@ -269,12 +269,12 @@ namespace {
             auto& mesh = outInfo.MeshDef;
             mesh.Id = "mesh-detached-smoke";
             mesh.Name = "SharedCharacter";
-            mesh.SkeletonRef = "anim/SharedRig.axleasset";
+            mesh.SkeletonRef = "anim/SharedRig.kiteasset";
             mesh.GeometryRef = "anim/SharedCharacter.skelgeom";
-            mesh.SourceImportPath = "raw/character.fbx"; // EditorOnly provenance; raw FBX omitted from .axlepak!
+            mesh.SourceImportPath = "raw/character.fbx"; // EditorOnly provenance; raw FBX omitted from .kitepak!
             mesh.MaterialSlots = geo.MaterialSlots;
-            DETACH_CHECK(AnimationAssetCodec::SaveSkeletalMesh((assets / "anim/SharedCharacter.axleasset").generic_string(), mesh, &err),
-                         ("Saved SharedCharacter.axleasset: " + err).c_str());
+            DETACH_CHECK(AnimationAssetCodec::SaveSkeletalMesh((assets / "anim/SharedCharacter.kiteasset").generic_string(), mesh, &err),
+                         ("Saved SharedCharacter.kiteasset: " + err).c_str());
         }
 
         // 5. Two AnimationClips holding initial pose through t=0.26s (safe past frame-1 0.25s cap) and sliding by t=0.31s
@@ -282,7 +282,7 @@ namespace {
                                   const std::filesystem::path& path, AnimationClipDefinition& outClip) -> bool {
             outClip.Id = id;
             outClip.Name = name;
-            outClip.SkeletonRef = "anim/SharedRig.axleasset";
+            outClip.SkeletonRef = "anim/SharedRig.kiteasset";
             outClip.CompatibilitySignature = outInfo.RigDef.CompatibilitySignature;
             outClip.Duration = 0.40f;
             outClip.FrameRate = 30.0f;
@@ -311,15 +311,15 @@ namespace {
             return true;
         };
 
-        if (!buildSlideClip("clip-up", "SlideUp", -1.4f, +1.4f, assets / "anim/Clip_SlideUp.axleasset", outInfo.ClipUpDef)) return false;
-        if (!buildSlideClip("clip-down", "SlideDown", +1.4f, -1.4f, assets / "anim/Clip_SlideDown.axleasset", outInfo.ClipDownDef)) return false;
+        if (!buildSlideClip("clip-up", "SlideUp", -1.4f, +1.4f, assets / "anim/Clip_SlideUp.kiteasset", outInfo.ClipUpDef)) return false;
+        if (!buildSlideClip("clip-down", "SlideDown", +1.4f, -1.4f, assets / "anim/Clip_SlideDown.kiteasset", outInfo.ClipDownDef)) return false;
 
         // 6. Shared AnimatorController with Bool "InvertMotion" routing two actors to opposite states
         {
             auto& ctrl = outInfo.CtrlDef;
             ctrl.Id = "ctrl-detached-smoke";
             ctrl.Name = "SharedController";
-            ctrl.SkeletonRef = "anim/SharedRig.axleasset";
+            ctrl.SkeletonRef = "anim/SharedRig.kiteasset";
             ctrl.CompatibilitySignature = outInfo.RigDef.CompatibilitySignature;
             ctrl.EntryStateId = "s-up";
 
@@ -334,14 +334,14 @@ namespace {
             sUp.Id = "s-up";
             sUp.Name = "Up";
             sUp.NodeType = AnimationNodeType::Clip;
-            sUp.MotionAssetRef = "anim/Clip_SlideUp.axleasset";
+            sUp.MotionAssetRef = "anim/Clip_SlideUp.kiteasset";
             sUp.Loop = false;
 
             StateDefinition sDown;
             sDown.Id = "s-down";
             sDown.Name = "Down";
             sDown.NodeType = AnimationNodeType::Clip;
-            sDown.MotionAssetRef = "anim/Clip_SlideDown.axleasset";
+            sDown.MotionAssetRef = "anim/Clip_SlideDown.kiteasset";
             sDown.Loop = false;
 
             ctrl.States = { sUp, sDown };
@@ -357,11 +357,11 @@ namespace {
             ctrl.Transitions = { tr };
 
             std::string err;
-            DETACH_CHECK(AnimationAssetCodec::SaveAnimatorController((assets / "anim/SharedController.axleasset").generic_string(), ctrl, &err),
-                         ("Saved SharedController.axleasset: " + err).c_str());
+            DETACH_CHECK(AnimationAssetCodec::SaveAnimatorController((assets / "anim/SharedController.kiteasset").generic_string(), ctrl, &err),
+                         ("Saved SharedController.kiteasset: " + err).c_str());
         }
 
-        // 7. Forbidden authoring artifacts that MUST NEVER enter Data.axlepak
+        // 7. Forbidden authoring artifacts that MUST NEVER enter Data.kitepak
         DETACH_CHECK(WriteStubFile(assets / "raw/character.fbx", "; Kaydara FBX dummy\n") &&
                      WriteStubFile(assets / "raw/motion.gltf", "{\"asset\":{\"version\":\"2.0\"}}\n") &&
                      WriteStubFile(assets / "raw/motion.glb", "glTFstub") &&
@@ -371,9 +371,9 @@ namespace {
             auto& retarget = outInfo.RetargetDef;
             retarget.Id = "prof-excluded";
             retarget.Name = "HeroToGolem";
-            retarget.SourceSkeletonRef = "anim/SharedRig.axleasset";
+            retarget.SourceSkeletonRef = "anim/SharedRig.kiteasset";
             retarget.SourceRigSignature = outInfo.RigDef.CompatibilitySignature;
-            retarget.TargetSkeletonRef = "anim/SharedRig.axleasset";
+            retarget.TargetSkeletonRef = "anim/SharedRig.kiteasset";
             retarget.TargetRigSignature = outInfo.RigDef.CompatibilitySignature;
             retarget.SourceRootBoneName = "Root";
             retarget.TargetRootBoneName = "Root";
@@ -383,13 +383,13 @@ namespace {
                 { "m2", "Sub1Bone", "j-sub1", "Sub1Bone", "j-sub1", RetargetChainRole::Head, true }
             };
             std::string err;
-            DETACH_CHECK(AnimationAssetCodec::SaveRetargetProfile((assets / "retarget/HeroToGolem.axleasset").generic_string(), retarget, &err),
+            DETACH_CHECK(AnimationAssetCodec::SaveRetargetProfile((assets / "retarget/HeroToGolem.kiteasset").generic_string(), retarget, &err),
                          ("Saved EditorOnly AnimationRetargetProfile: " + err).c_str());
         }
 
         AssetManager::Sync();
 
-        // 8. Authored scene TwoActorSmoke.axlescene (two actors sharing mesh, rig, and controller)
+        // 8. Authored scene TwoActorSmoke.kitescene (two actors sharing mesh, rig, and controller)
         {
             Scene scene;
             Entity sky = scene.CreateEntity("DisabledSky");
@@ -406,29 +406,29 @@ namespace {
             Entity heroLeft = scene.CreateEntity("HeroLeft");
             heroLeft.GetComponent<TransformComponent>().Translation = glm::vec3(-2.0f, 0.0f, 0.0f);
             auto& smcL = heroLeft.AddComponent<SkeletalMeshComponent>();
-            smcL.AssetPath = "anim/SharedCharacter.axleasset";
+            smcL.AssetPath = "anim/SharedCharacter.kiteasset";
             smcL.CastShadows = false;
             smcL.Visible = true;
             auto& acL = heroLeft.AddComponent<AnimatorComponent>();
-            acL.ControllerPath = "anim/SharedController.axleasset";
+            acL.ControllerPath = "anim/SharedController.kiteasset";
             acL.Playing = true;
             acL.BoolOverrides["InvertMotion"] = false;
 
             Entity heroRight = scene.CreateEntity("HeroRight");
             heroRight.GetComponent<TransformComponent>().Translation = glm::vec3(+2.0f, 0.0f, 0.0f);
             auto& smcR = heroRight.AddComponent<SkeletalMeshComponent>();
-            smcR.AssetPath = "anim/SharedCharacter.axleasset";
-            smcR.MaterialOverrides["slot_body"] = "materials/M_Blue.axleasset";
-            smcR.MaterialOverrides["slot_accent"] = "materials/M_Yellow.axleasset";
+            smcR.AssetPath = "anim/SharedCharacter.kiteasset";
+            smcR.MaterialOverrides["slot_body"] = "materials/M_Blue.kiteasset";
+            smcR.MaterialOverrides["slot_accent"] = "materials/M_Yellow.kiteasset";
             smcR.CastShadows = false;
             smcR.Visible = true;
             auto& acR = heroRight.AddComponent<AnimatorComponent>();
-            acR.ControllerPath = "anim/SharedController.axleasset";
+            acR.ControllerPath = "anim/SharedController.kiteasset";
             acR.Playing = true;
             acR.BoolOverrides["InvertMotion"] = true;
 
-            DETACH_CHECK(SceneSerializer(&scene).Serialize(assets / "scenes/TwoActorSmoke.axlescene"),
-                         "Serialized TwoActorSmoke.axlescene");
+            DETACH_CHECK(SceneSerializer(&scene).Serialize(assets / "scenes/TwoActorSmoke.kitescene"),
+                         "Serialized TwoActorSmoke.kitescene");
         }
 
         return true;
@@ -436,25 +436,25 @@ namespace {
 
     bool VerifyPackagedEntriesAndExclusions(const std::filesystem::path& pakPath, bool expectSkelGeomPresent) {
         Package pkg;
-        DETACH_CHECK(pkg.Open(pakPath), "Opened cooked Data.axlepak");
+        DETACH_CHECK(pkg.Open(pakPath), "Opened cooked Data.kitepak");
         const char* requiredAssets[] = {
-            "Project.axleproj",
-            "scenes/TwoActorSmoke.axlescene",
-            "anim/SharedRig.axleasset",
-            "anim/SharedCharacter.axleasset",
-            "anim/Clip_SlideUp.axleasset",
-            "anim/Clip_SlideDown.axleasset",
-            "anim/SharedController.axleasset",
-            "materials/M_Red.axleasset",
-            "materials/M_Green.axleasset",
-            "materials/M_Blue.axleasset",
-            "materials/M_Yellow.axleasset"
+            "Project.kiteproj",
+            "scenes/TwoActorSmoke.kitescene",
+            "anim/SharedRig.kiteasset",
+            "anim/SharedCharacter.kiteasset",
+            "anim/Clip_SlideUp.kiteasset",
+            "anim/Clip_SlideDown.kiteasset",
+            "anim/SharedController.kiteasset",
+            "materials/M_Red.kiteasset",
+            "materials/M_Green.kiteasset",
+            "materials/M_Blue.kiteasset",
+            "materials/M_Yellow.kiteasset"
         };
         for (const char* entry : requiredAssets) {
-            DETACH_CHECK(pkg.HasEntry(entry), (std::string("Data.axlepak contains required entry: ") + entry).c_str());
+            DETACH_CHECK(pkg.HasEntry(entry), (std::string("Data.kitepak contains required entry: ") + entry).c_str());
         }
         DETACH_CHECK(pkg.HasEntry("anim/SharedCharacter.skelgeom") == expectSkelGeomPresent,
-                     expectSkelGeomPresent ? "Data.axlepak contains anim/SharedCharacter.skelgeom"
+                     expectSkelGeomPresent ? "Data.kitepak contains anim/SharedCharacter.skelgeom"
                                            : "Negative package omits anim/SharedCharacter.skelgeom");
 
         const char* forbiddenAssets[] = {
@@ -462,10 +462,10 @@ namespace {
             "raw/motion.gltf",
             "raw/motion.glb",
             "raw/motion.bin",
-            "retarget/HeroToGolem.axleasset"
+            "retarget/HeroToGolem.kiteasset"
         };
         for (const char* forbidden : forbiddenAssets) {
-            DETACH_CHECK(!pkg.HasEntry(forbidden), (std::string("Data.axlepak excludes forbidden entry: ") + forbidden).c_str());
+            DETACH_CHECK(!pkg.HasEntry(forbidden), (std::string("Data.kitepak excludes forbidden entry: ") + forbidden).c_str());
         }
         return true;
     }
@@ -484,30 +484,30 @@ namespace {
                      "Deleted SharedCharacter.skelgeom prior to negative cook");
 
         CookSettings settings;
-        settings.ProjectPath = authoringAssetsDir.parent_path() / "Project.axleproj";
+        settings.ProjectPath = authoringAssetsDir.parent_path() / "Project.kiteproj";
         settings.AssetDirectory = brokenAssets;
         settings.OutputDirectory = brokenExport;
-        settings.PackageName = "Data.axlepak";
+        settings.PackageName = "Data.kitepak";
         settings.BakeMeshesToBinary = false;
         settings.IncludeShaders = false;
         settings.CopyExecutables = false;
         const CookResult res = ProjectCooker::CookProject(settings);
         DETACH_CHECK(res.Success, "Negative fixture cooked without .skelgeom");
         DETACH_CHECK(VerifyPackagedEntriesAndExclusions(res.PackagePath, false),
-                     "Negative .axlepak confirmed missing .skelgeom and raw exclusions");
+                     "Negative .kitepak confirmed missing .skelgeom and raw exclusions");
 
         // Remove all disk sources before mounting negative package
         std::filesystem::remove_all(brokenAssets, ec);
         FileSystem::UnmountPackage();
         AssetManager::Shutdown();
-        DETACH_CHECK(FileSystem::MountPackage(res.PackagePath), "Mounted negative Data.axlepak");
+        DETACH_CHECK(FileSystem::MountPackage(res.PackagePath), "Mounted negative Data.kitepak");
         const auto virtualRoot = brokenExport / "assets";
         FileSystem::SetAssetDirectory(virtualRoot);
         AssetManager::Init(virtualRoot);
 
         Scene brokenScene;
         SceneSerializer ser(&brokenScene);
-        DETACH_CHECK(ser.Deserialize(virtualRoot / "scenes/TwoActorSmoke.axlescene"),
+        DETACH_CHECK(ser.Deserialize(virtualRoot / "scenes/TwoActorSmoke.kitescene"),
                      "Deserialized scene schema with missing .skelgeom");
         auto view = brokenScene.GetRegistry().view<SkeletalMeshComponent>();
         DETACH_CHECK(view.size() == 2u, "Found two skeletal mesh entities for missing-asset check");
@@ -573,7 +573,7 @@ namespace {
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
             CloseHandle(hLog);
-            std::cerr << "Detached AxleRuntime timed out after " << timeoutMs << "ms\n";
+            std::cerr << "Detached KiteRuntime timed out after " << timeoutMs << "ms\n";
             return false;
         }
 
@@ -694,16 +694,16 @@ namespace {
     bool RunMode(const std::string& mode) {
         const auto stamp = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
         const auto tempBase = std::filesystem::temp_directory_path();
-        const auto authoringRoot = tempBase / ("axle_m19_a41_author_" + mode + "_" + stamp);
-        const auto detachedDir = tempBase / ("axle_m19_a41_detached_" + mode + "_" + stamp);
+        const auto authoringRoot = tempBase / ("kite_m19_a41_author_" + mode + "_" + stamp);
+        const auto detachedDir = tempBase / ("kite_m19_a41_detached_" + mode + "_" + stamp);
 
         // Ensure detached test directory sits strictly outside source checkout
         {
-            const auto repoCanon = std::filesystem::weakly_canonical(AXLE_TEST_SOURCE_DIR);
+            const auto repoCanon = std::filesystem::weakly_canonical(KITE_TEST_SOURCE_DIR);
             const auto detachedCanon = std::filesystem::weakly_canonical(tempBase);
             const auto rel = detachedCanon.lexically_relative(repoCanon);
             DETACH_CHECK(rel.empty() || rel.is_absolute() || *rel.begin() == "..",
-                         "Detached test root resolves outside AxleEngine checkout");
+                         "Detached test root resolves outside KiteEngine checkout");
         }
 
         TempDirCleanup cleanAuthor{ authoringRoot, false };
@@ -719,33 +719,33 @@ namespace {
         cookSettings.ProjectPath = authored.ProjectPath;
         cookSettings.AssetDirectory = authored.AssetsDir;
         cookSettings.OutputDirectory = detachedDir;
-        cookSettings.PackageName = "Data.axlepak";
+        cookSettings.PackageName = "Data.kitepak";
         cookSettings.BakeMeshesToBinary = false;
         cookSettings.IncludeShaders = false;
-        cookSettings.ExecutableDirectory = AXLE_DETACHED_RUNTIME_DIR;
+        cookSettings.ExecutableDirectory = KITE_DETACHED_RUNTIME_DIR;
         cookSettings.CopyExecutables = true;
         cookSettings.RequireScriptsDll = true;
         const CookResult cookRes = ProjectCooker::CookProject(cookSettings);
         DETACH_CHECK(cookRes.Success && cookRes.RuntimeCopied && cookRes.ScriptsCopied,
                      ("AssetCooker produced detached package & executables: " + cookRes.ErrorMessage).c_str());
 
-        DETACH_CHECK(std::filesystem::exists(detachedDir / "AxleRuntime.exe") &&
-                     std::filesystem::exists(detachedDir / "AxleScripts.dll") &&
-                     std::filesystem::exists(detachedDir / "AxleRuntimeHost.dll") &&
+        DETACH_CHECK(std::filesystem::exists(detachedDir / "KiteRuntime.exe") &&
+                     std::filesystem::exists(detachedDir / "KiteScripts.dll") &&
+                     std::filesystem::exists(detachedDir / "KiteRuntimeHost.dll") &&
                      std::filesystem::exists(detachedDir / "dxcompiler.dll") &&
                      std::filesystem::exists(detachedDir / "dxil.dll") &&
                      std::filesystem::is_directory(detachedDir / "Resources/Shaders") &&
-                     std::filesystem::exists(detachedDir / "Data.axlepak"),
-                     "Detached export staged AxleRuntime.exe, DLLs, DXC, Resources/Shaders, and Data.axlepak");
-        DETACH_CHECK(!std::filesystem::exists(detachedDir / "Project.axleproj") &&
+                     std::filesystem::exists(detachedDir / "Data.kitepak"),
+                     "Detached export staged KiteRuntime.exe, DLLs, DXC, Resources/Shaders, and Data.kitepak");
+        DETACH_CHECK(!std::filesystem::exists(detachedDir / "Project.kiteproj") &&
                      !std::filesystem::exists(detachedDir / "assets"),
-                     "Detached export contains zero loose Project.axleproj or assets/");
+                     "Detached export contains zero loose Project.kiteproj or assets/");
 
         DETACH_CHECK(VerifyPackagedEntriesAndExclusions(cookRes.PackagePath, true),
-                     "Verified Data.axlepak runtime closure and excluded raw DCC / RetargetProfile");
+                     "Verified Data.kitepak runtime closure and excluded raw DCC / RetargetProfile");
 
         if (mode == "cook") {
-            const auto negRoot = tempBase / ("axle_m19_a41_neg_" + stamp);
+            const auto negRoot = tempBase / ("kite_m19_a41_neg_" + stamp);
             TempDirCleanup cleanNeg{ negRoot, false };
             DETACH_CHECK(RunMissingRequiredRuntimeAssetNegativeCheck(authored.AssetsDir, negRoot),
                          "Verified missing required .skelgeom fails explicitly without hidden inline fallback");
@@ -755,10 +755,10 @@ namespace {
             return true;
         }
 
-        // Delete authoring tree completely BEFORE launching detached AxleRuntime.exe
+        // Delete authoring tree completely BEFORE launching detached KiteRuntime.exe
         std::error_code ec;
         std::filesystem::remove_all(authoringRoot, ec);
-        DETACH_CHECK(!std::filesystem::exists(authoringRoot), "Removed entire authoring tree before launching AxleRuntime");
+        DETACH_CHECK(!std::filesystem::exists(authoringRoot), "Removed entire authoring tree before launching KiteRuntime");
 
         // Also unmount any in-process package before child runs
         FileSystem::UnmountPackage();
@@ -767,14 +767,14 @@ namespace {
 #ifdef _WIN32
         const std::string backendFlag = (mode == "vulkan") ? "vulkan" : "d3d12";
         const std::string expectedBackend = (mode == "vulkan") ? "Vulkan" : "Direct3D 12";
-        const auto runtimeExe = detachedDir / "AxleRuntime.exe";
+        const auto runtimeExe = detachedDir / "KiteRuntime.exe";
 
         // 1. Strict content preflight check outside checkout
         {
             uint32_t exitCode = 1;
             std::string log;
             DETACH_CHECK(RunDetachedExecutable(runtimeExe, detachedDir, "--check-content", detachedDir / "preflight.log", 60000u, exitCode, log),
-                         "Executed detached AxleRuntime --check-content");
+                         "Executed detached KiteRuntime --check-content");
             DETACH_CHECK(exitCode == 0u && log.find("Compiled Runtime content preflight passed") != std::string::npos,
                          ("Detached --check-content exited 0 and passed (code=" + std::to_string(exitCode) + ")").c_str());
         }
@@ -785,7 +785,7 @@ namespace {
             std::string log;
             const std::string args = "--backend=" + backendFlag + " --no-fallback --rhi-validation --frames=1 --capture-frame=frame_early.png";
             DETACH_CHECK(RunDetachedExecutable(runtimeExe, detachedDir, args, detachedDir / "early.log", 90000u, exitCode, log),
-                         "Executed detached AxleRuntime early capture");
+                         "Executed detached KiteRuntime early capture");
             DETACH_CHECK(exitCode == 0u &&
                          log.find("Runtime frames presented: 1") != std::string::npos &&
                          log.find("RUNTIME_FRAME_CAPTURED") != std::string::npos &&
@@ -803,7 +803,7 @@ namespace {
             std::string log;
             const std::string args = "--backend=" + backendFlag + " --no-fallback --rhi-validation --frames=90 --capture-frame=frame_late.png";
             DETACH_CHECK(RunDetachedExecutable(runtimeExe, detachedDir, args, detachedDir / "late.log", 90000u, exitCode, log),
-                         "Executed detached AxleRuntime late animated capture");
+                         "Executed detached KiteRuntime late animated capture");
             DETACH_CHECK(exitCode == 0u &&
                          log.find("Runtime frames presented: 90") != std::string::npos &&
                          log.find("RUNTIME_FRAME_CAPTURED") != std::string::npos &&
@@ -829,7 +829,7 @@ int main(int argc, char** argv) {
     Log::Init();
     std::string mode = (argc > 1 && argv[1]) ? ToLowerCopy(argv[1]) : "cook";
     if (mode != "cook" && mode != "dx12" && mode != "vulkan") {
-        std::cerr << "Usage: AxleDetachedRuntimeAnimationTests [cook|dx12|vulkan]\n";
+        std::cerr << "Usage: KiteDetachedRuntimeAnimationTests [cook|dx12|vulkan]\n";
         return 1;
     }
     if (!RunMode(mode)) {

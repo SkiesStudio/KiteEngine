@@ -1,10 +1,10 @@
-#include <Axle/ImageTextureCache.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/ImageTextureCache.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/Log.hpp>
 #include <glad/glad.h>
-#if AXLE_ENABLE_GL_COMPATIBILITY
-#include <axle_bcn_decode.hpp>
+#if KITE_ENABLE_GL_COMPATIBILITY
+#include <kite_bcn_decode.hpp>
 #endif
 #include <algorithm>
 #include <atomic>
@@ -25,7 +25,7 @@
 #define GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT 0x8C4F
 #endif
 
-namespace Axle {
+namespace Kite {
     namespace {
         struct Entry {
             uint64_t Epoch = 0, Revision = 0, Used = 0;
@@ -132,7 +132,7 @@ namespace Axle {
                     return false;
             }
         }
-#if AXLE_ENABLE_GL_COMPATIBILITY
+#if KITE_ENABLE_GL_COMPATIBILITY
         bool ToBCnDecodeFormat(CookedPixelFormat fmt, BCn::DecodeFormat& outFmt) {
             switch (fmt) {
                 case CookedPixelFormat::BC1_UNORM:
@@ -289,7 +289,7 @@ namespace Axle {
             const auto error = glGetError();
             if (error != GL_NO_ERROR) {
                 glDeleteTextures(1, &texId);
-                AXLE_CORE_ERROR("Compressed GL texture upload encountered GL error {0}", error);
+                KITE_CORE_ERROR("Compressed GL texture upload encountered GL error {0}", error);
                 return fallback();
             }
             texture = std::make_shared<Texture2D>(texId, spec.Width, spec.Height);
@@ -298,14 +298,14 @@ namespace Axle {
             texture->m_IsLoaded = true;
             texture->m_FilePath = source.SourcePath.generic_string();
         } else if (isCompressed) {
-#if AXLE_ENABLE_GL_COMPATIBILITY
+#if KITE_ENABLE_GL_COMPATIBILITY
             BCn::DecodeFormat decFmt{};
             if (!ToBCnDecodeFormat(fmt, decFmt)) return fallback();
             std::vector<std::vector<uint8_t>> decodedMips(image.Mips.size());
             for (size_t i = 0; i < image.Mips.size(); ++i) {
                 const auto& mip = image.Mips[i];
                 if (!BCn::DecodeSurfaceToRGBA8(decFmt, mip.Width, mip.Height, mip.Pixels.data(), mip.Pixels.size(), decodedMips[i])) {
-                    AXLE_CORE_ERROR("Software BCn decode failed for GL fallback on '{0}' mip {1}", source.SourceKey, i);
+                    KITE_CORE_ERROR("Software BCn decode failed for GL fallback on '{0}' mip {1}", source.SourceKey, i);
                     return fallback();
                 }
             }
@@ -330,7 +330,7 @@ namespace Axle {
                     : (spec.MinFilter == TextureFilter::Linear ? GL_LINEAR : GL_NEAREST));
             glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous));
             const auto error = glGetError();
-            if (error != GL_NO_ERROR) { AXLE_CORE_ERROR("Decoded BCn GL upload encountered GL error {0}", error); return fallback(); }
+            if (error != GL_NO_ERROR) { KITE_CORE_ERROR("Decoded BCn GL upload encountered GL error {0}", error); return fallback(); }
 #else
             return fallback();
 #endif
@@ -354,7 +354,7 @@ namespace Axle {
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, image.Mips.size() > 1 ? (spec.MinFilter == TextureFilter::Linear ? GL_LINEAR_MIPMAP_LINEAR : GL_NEAREST_MIPMAP_NEAREST) : (spec.MinFilter == TextureFilter::Linear ? GL_LINEAR : GL_NEAREST));
             glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous));
             const auto error = glGetError();
-            if (error != GL_NO_ERROR) { AXLE_CORE_ERROR("Image GPU upload encountered GL error {0}", error); return fallback(); }
+            if (error != GL_NO_ERROR) { KITE_CORE_ERROR("Image GPU upload encountered GL error {0}", error); return fallback(); }
         }
 
         entry.GL = std::move(texture); entry.Revision = source.Revision; entry.Epoch = epoch;

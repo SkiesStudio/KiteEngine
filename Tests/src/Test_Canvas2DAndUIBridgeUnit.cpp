@@ -1,19 +1,19 @@
-#include <Axle/Log.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/UIComponents.hpp>
-#include <Axle/ScriptableEntity.hpp>
-#include <Axle/ScriptRegistry.hpp>
-#include <Axle/UI/Canvas2D.hpp>
-#include <Axle/UI/UIDataContext.hpp>
-#include <Axle/UI/UIDocument.hpp>
-#include <Axle/UI/UINode.hpp>
-#include <Axle/UI/UIParser.hpp>
-#include <Axle/UICanvasDesignerPanel.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/UIComponents.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/ScriptRegistry.hpp>
+#include <Kite/UI/Canvas2D.hpp>
+#include <Kite/UI/UIDataContext.hpp>
+#include <Kite/UI/UIDocument.hpp>
+#include <Kite/UI/UINode.hpp>
+#include <Kite/UI/UIParser.hpp>
+#include <Kite/UICanvasDesignerPanel.hpp>
 
 #include <algorithm>
 #include <cassert>
@@ -34,9 +34,9 @@
 namespace {
 
     bool TestOwnerScopedUIDataContextActions() {
-        Axle::UIDataContext ctx;
-        Axle::UUID ownerA(101);
-        Axle::UUID ownerB(202);
+        Kite::UIDataContext ctx;
+        Kite::UUID ownerA(101);
+        Kite::UUID ownerB(202);
         int aCalls = 0;
         int bCalls = 0;
         int unownedCalls = 0;
@@ -50,7 +50,7 @@ namespace {
         ctx.RegisterAction("B.Action", [&]() { ++bCalls; }, ownerB);
 
         // Unregistering UUID(0) must never erase host/unowned actions
-        CHECK(ctx.UnregisterActionsByOwner(Axle::UUID(0)) == 0, "Zero UUID must not remove unowned actions");
+        CHECK(ctx.UnregisterActionsByOwner(Kite::UUID(0)) == 0, "Zero UUID must not remove unowned actions");
 
         // Trigger re-entrant ownerA action
         CHECK(ctx.TriggerAction("A.SelfRemove"), "Owner A action must trigger");
@@ -68,12 +68,12 @@ namespace {
         return true;
     }
 
-    class BridgeTestScript final : public Axle::ScriptableEntity {
+    class BridgeTestScript final : public Kite::ScriptableEntity {
     public:
         int ActionHits = 0;
         void OnCreate() override {
             SetUI("Player.Score", 42);
-            SetUI("Player.Name", std::string("Axle"));
+            SetUI("Player.Name", std::string("Kite"));
             RegisterUIAction("UI.ScoreUp", [this]() {
                 ++ActionHits;
                 SetUI("Player.Score", 100);
@@ -84,28 +84,28 @@ namespace {
     };
 
     bool TestScriptUIBridgeAndLifecycleCleanup() {
-        auto scene = std::make_shared<Axle::Scene>();
+        auto scene = std::make_shared<Kite::Scene>();
         bool paused = false;
         bool quitRequested = false;
 
-        scene->SetRuntimeControl(Axle::SceneRuntimeControl{
+        scene->SetRuntimeControl(Kite::SceneRuntimeControl{
             [&](bool p) { paused = p; },
             [&]() { return paused; },
             [&]() { quitRequested = true; }
         });
 
-        Axle::ScriptRegistry::Register<BridgeTestScript>("BridgeTestScript");
+        Kite::ScriptRegistry::Register<BridgeTestScript>("BridgeTestScript");
         auto entity1 = scene->CreateEntity("BridgeEntity1");
-        entity1.AddComponent<Axle::ScriptStackComponent>("BridgeTestScript");
+        entity1.AddComponent<Kite::ScriptStackComponent>("BridgeTestScript");
         auto entity2 = scene->CreateEntity("BridgeEntity2");
-        entity2.AddComponent<Axle::ScriptStackComponent>("BridgeTestScript");
+        entity2.AddComponent<Kite::ScriptStackComponent>("BridgeTestScript");
 
         scene->OnRuntimeStart();
 
         const auto* scoreVal = scene->GetUIDataContext().Get("Player.Score");
         CHECK(scoreVal != nullptr && std::get<int32_t>(*scoreVal) == 42, "Script SetUI published int");
         const auto* nameVal = scene->GetUIDataContext().Get("Player.Name");
-        CHECK(nameVal != nullptr && std::get<std::string>(*nameVal) == "Axle", "Script SetUI published string");
+        CHECK(nameVal != nullptr && std::get<std::string>(*nameVal) == "Kite", "Script SetUI published string");
 
         // Trigger actions and runtime control
         CHECK(scene->GetUIDataContext().TriggerAction("UI.ScoreUp"), "UI.ScoreUp triggered");
@@ -115,8 +115,8 @@ namespace {
         CHECK(scene->GetUIDataContext().TriggerAction("UI.Quit") && quitRequested, "RequestQuit routed via SceneRuntimeControl");
 
         // Verify DestroyEntity removes entity2's owned actions (register distinct action on entity2)
-        auto* inst1 = entity1.GetComponent<Axle::ScriptStackComponent>().GetScript<BridgeTestScript>();
-        auto* inst2 = entity2.GetComponent<Axle::ScriptStackComponent>().GetScript<BridgeTestScript>();
+        auto* inst1 = entity1.GetComponent<Kite::ScriptStackComponent>().GetScript<BridgeTestScript>();
+        auto* inst2 = entity2.GetComponent<Kite::ScriptStackComponent>().GetScript<BridgeTestScript>();
         CHECK(inst1 != nullptr && inst2 != nullptr, "Both script instances created");
         bool ent2Hit = false;
         inst2->RegisterUIAction("UI.Entity2Only", [&]() { ent2Hit = true; });
@@ -135,21 +135,21 @@ namespace {
 
         scene->Clear();
         CHECK(!scene->IsPaused(), "Scene::Clear clears SceneRuntimeControl");
-        Axle::ScriptRegistry::UnregisterMetadata("BridgeTestScript");
+        Kite::ScriptRegistry::UnregisterMetadata("BridgeTestScript");
         return true;
     }
 
     bool TestUIDocumentProcessInputAncestorVisibility() {
-        Axle::UIDocument doc;
-        auto* canvas = doc.CreateNode<Axle::UICanvasNode>(nullptr);
+        Kite::UIDocument doc;
+        auto* canvas = doc.CreateNode<Kite::UICanvasNode>(nullptr);
         canvas->ReferenceResolution = { 1280.0f, 720.0f };
 
-        auto* parentPanel = doc.CreateNode<Axle::UIRectangleNode>(canvas);
+        auto* parentPanel = doc.CreateNode<Kite::UIRectangleNode>(canvas);
         parentPanel->Transform.AnchoredPosition = { 100.0f, 100.0f };
         parentPanel->Transform.SizeDelta = { 300.0f, 200.0f };
         parentPanel->Visible = false;
 
-        auto* childBtn = doc.CreateNode<Axle::UIButtonNode>(parentPanel);
+        auto* childBtn = doc.CreateNode<Kite::UIButtonNode>(parentPanel);
         childBtn->ID = "ChildBtn";
         childBtn->Transform.AnchoredPosition = { 120.0f, 120.0f };
         childBtn->Transform.SizeDelta = { 160.0f, 48.0f };
@@ -167,7 +167,7 @@ namespace {
         doc.UpdateLayout({ 1280.0f, 720.0f }, true);
 
         int clicks = 0;
-        Axle::UIDataContext ctx;
+        Kite::UIDataContext ctx;
         ctx.RegisterAction("Btn.Click", [&]() { ++clicks; });
 
         // Hidden ancestor must prevent hover, press, click, and focus navigation
@@ -184,7 +184,7 @@ namespace {
     }
 
     bool TestGenericRadialGaugeAndParserRoundTrip() {
-        Axle::UIRadialGaugeNode defaults;
+        Kite::UIRadialGaugeNode defaults;
         CHECK(!defaults.ShowTicks, "RadialGauge ShowTicks must default OFF");
         CHECK(std::abs(defaults.ThresholdValue - 1.0f) < 1e-5f, "RadialGauge ThresholdValue must default to 1.0f");
 
@@ -206,10 +206,10 @@ Canvas {
     }
 }
 )";
-        Axle::UIDocument doc;
+        Kite::UIDocument doc;
         std::string err;
-        CHECK(Axle::UIParser::ParseSource(src, doc, &err), "Parse generic RadialGauge");
-        auto* gauge = dynamic_cast<Axle::UIRadialGaugeNode*>(doc.FindNodeByID("generic_gauge"));
+        CHECK(Kite::UIParser::ParseSource(src, doc, &err), "Parse generic RadialGauge");
+        auto* gauge = dynamic_cast<Kite::UIRadialGaugeNode*>(doc.FindNodeByID("generic_gauge"));
         CHECK(gauge != nullptr, "Find parsed RadialGauge");
         CHECK(gauge->ShowTicks && gauge->TickCount == 12, "Parsed opt-in ShowTicks and TickCount");
         CHECK(std::abs(gauge->ThresholdValue - 0.8f) < 1e-4f, "Parsed ThresholdValue");
@@ -222,7 +222,7 @@ Canvas {
         doc.UpdateLayout({ 1920.0f, 1080.0f });
 
         // With ShowTicks = true (12 divisions -> 13 tick quads + 1 arc quad = 14 quads)
-        Axle::Canvas2D canvas;
+        Kite::Canvas2D canvas;
         canvas.Init();
         canvas.BeginCanvas({ 1920.0f, 1080.0f });
         doc.Render(canvas);
@@ -239,7 +239,7 @@ Canvas {
     }
 
     bool TestCanvasDesignerAutoDetectedBindings() {
-        Axle::UICanvasDesignerPanel panel;
+        Kite::UICanvasDesignerPanel panel;
         CHECK(panel.GetDetectedBindingKeys().empty(), "Empty designer starts with zero mock keys");
         CHECK(!panel.GetPreviewDataContext().Has("Vehicle.SpeedKmh"), "Legacy Vehicle mocks must not exist");
         CHECK(!panel.GetPreviewDataContext().Has("Engine.FPS"), "Unreferenced Engine.FPS must not be injected");
@@ -277,9 +277,9 @@ Canvas {
 } // namespace
 
 int main() {
-    Axle::Log::Init();
-    Axle::JobSystem::Init(2);
-    Axle::PhysicsEngine::Init();
+    Kite::Log::Init();
+    Kite::JobSystem::Init(2);
+    Kite::PhysicsEngine::Init();
 
     bool ok = true;
     ok = ok && TestOwnerScopedUIDataContextActions();
@@ -288,9 +288,9 @@ int main() {
     ok = ok && TestGenericRadialGaugeAndParserRoundTrip();
     ok = ok && TestCanvasDesignerAutoDetectedBindings();
 
-    Axle::PhysicsEngine::Shutdown();
-    Axle::JobSystem::Shutdown();
+    Kite::PhysicsEngine::Shutdown();
+    Kite::JobSystem::Shutdown();
 
-    std::cout << "AxleCanvas2DAndUIBridgeTests: " << (ok ? "PASS" : "FAIL") << "\n";
+    std::cout << "KiteCanvas2DAndUIBridgeTests: " << (ok ? "PASS" : "FAIL") << "\n";
     return ok ? 0 : 1;
 }

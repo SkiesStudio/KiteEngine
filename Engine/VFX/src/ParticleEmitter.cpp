@@ -1,10 +1,10 @@
-#include <Axle/ParticleEmitter.hpp>
-#include <Axle/ParticleModules.hpp>
-#include <Axle/ParticleMeshSampler.hpp>
-#include <Axle/VFXHashPRNG.hpp>
+#include <Kite/ParticleEmitter.hpp>
+#include <Kite/ParticleModules.hpp>
+#include <Kite/ParticleMeshSampler.hpp>
+#include <Kite/VFXHashPRNG.hpp>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 
     static std::mt19937 s_RNG(1337);
 

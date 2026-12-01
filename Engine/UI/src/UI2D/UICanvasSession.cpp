@@ -1,11 +1,11 @@
-#include <Axle/UI/UICanvasSession.hpp>
-#include <Axle/UI/UIParser.hpp>
-#include <Axle/UUID.hpp>
+#include <Kite/UI/UICanvasSession.hpp>
+#include <Kite/UI/UIParser.hpp>
+#include <Kite/UUID.hpp>
 #include <algorithm>
 #include <unordered_map>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         void SetError(UIValidationDiagnostic* out, std::string msg, UINodeUID uid = kInvalidNodeUID) {
@@ -611,4 +611,4 @@ namespace Axle {
         return ValidateAndCommit(std::move(candidate), "Remove Binding", error);
     }
 
-} // namespace Axle
+} // namespace Kite

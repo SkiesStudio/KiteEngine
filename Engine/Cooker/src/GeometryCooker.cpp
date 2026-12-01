@@ -1,17 +1,17 @@
-#include <Axle/GeometryCooker.hpp>
-#include <Axle/SkeletalGeometryCooker.hpp>
-#include <Axle/DerivedCacheStore.hpp>
+#include <Kite/GeometryCooker.hpp>
+#include <Kite/SkeletalGeometryCooker.hpp>
+#include <Kite/DerivedCacheStore.hpp>
 
 #include <algorithm>
 
-namespace Axle {
+namespace Kite {
 
     uint32_t GeometryCooker::GetMeshOptimizerVersion() {
-        return ::Axle::GetMeshOptimizerVersion();
+        return ::Kite::GetMeshOptimizerVersion();
     }
 
     const char* GeometryCooker::GetMeshOptimizerPinTag() {
-        return ::Axle::GetMeshOptimizerPinTag();
+        return ::Kite::GetMeshOptimizerPinTag();
     }
 
     StaticMeshLODProfile GeometryCooker::MakeLODProfileForCookProfile(const ProjectCookProfileConfig& profile) {
@@ -31,7 +31,7 @@ namespace Axle {
                                                              const StaticClusterDAGProfile& clusterDAGProfile,
                                                              bool generateClusterDAG) {
         SHA256Hasher depsHasher;
-        depsHasher.Update("AXLE_STATIC_GEOM_DEPS_V3");
+        depsHasher.Update("KITE_STATIC_GEOM_DEPS_V3");
         depsHasher.Update(StaticMeshLODBuilder::ComputeProfileHash(lodProfile).Bytes.data(), 32u);
         depsHasher.Update(StaticMeshletBuilder::ComputeProfileHash(meshletProfile).Bytes.data(), 32u);
         depsHasher.Update(StaticClusterDAGBuilder::ComputeProfileHash(clusterDAGProfile).Bytes.data(), 32u);
@@ -43,22 +43,22 @@ namespace Axle {
         keyInput.SourceContentHash = sourceContentHash;
         keyInput.TransitiveDepsHash = depsHasher.Finalize();
         keyInput.CookProfileHash = cookProfileHash;
-        if (generateLODs && generateMeshlets && generateClusterDAG) keyInput.ProducerTag = "MeshAxleBin_LODS_MSHL_CDAG";
-        else if (generateLODs && generateMeshlets) keyInput.ProducerTag = "MeshAxleBin_LODS_MSHL";
-        else if (generateLODs && generateClusterDAG) keyInput.ProducerTag = "MeshAxleBin_LODS_CDAG";
-        else if (generateLODs) keyInput.ProducerTag = "MeshAxleBin_LODS";
-        else if (generateMeshlets && generateClusterDAG) keyInput.ProducerTag = "MeshAxleBin_MSHL_CDAG";
-        else if (generateMeshlets) keyInput.ProducerTag = "MeshAxleBin_MSHL";
-        else if (generateClusterDAG) keyInput.ProducerTag = "MeshAxleBin_CDAG";
-        else keyInput.ProducerTag = "MeshAxleBin_BASE";
+        if (generateLODs && generateMeshlets && generateClusterDAG) keyInput.ProducerTag = "MeshKiteBin_LODS_MSHL_CDAG";
+        else if (generateLODs && generateMeshlets) keyInput.ProducerTag = "MeshKiteBin_LODS_MSHL";
+        else if (generateLODs && generateClusterDAG) keyInput.ProducerTag = "MeshKiteBin_LODS_CDAG";
+        else if (generateLODs) keyInput.ProducerTag = "MeshKiteBin_LODS";
+        else if (generateMeshlets && generateClusterDAG) keyInput.ProducerTag = "MeshKiteBin_MSHL_CDAG";
+        else if (generateMeshlets) keyInput.ProducerTag = "MeshKiteBin_MSHL";
+        else if (generateClusterDAG) keyInput.ProducerTag = "MeshKiteBin_CDAG";
+        else keyInput.ProducerTag = "MeshKiteBin_BASE";
         keyInput.ProducerSchemaVersion =
-            (AssetSerializer::AXLEBIN_BASE_SCHEMA_VERSION << 16u) |
-            AssetSerializer::AXLEBIN_M23_OPTIONAL_SCHEMA_VERSION;
+            (AssetSerializer::KITEBIN_BASE_SCHEMA_VERSION << 16u) |
+            AssetSerializer::KITEBIN_M23_OPTIONAL_SCHEMA_VERSION;
         keyInput.ProducerToolVersion = GetMeshOptimizerVersion();
         return DerivedCacheStore::ComputeProductKey(keyInput);
     }
 
-    GeometryCookResult GeometryCooker::BuildStaticMeshLODs(const AxleMeshSource& source,
+    GeometryCookResult GeometryCooker::BuildStaticMeshLODs(const KiteMeshSource& source,
                                                            const GeometryCookRequest& request) {
         GeometryCookResult result;
         StaticMeshLODBuildResult build = StaticMeshLODBuilder::Build(
@@ -71,19 +71,19 @@ namespace Axle {
         return result;
     }
 
-    StaticMeshletBuildResult GeometryCooker::BuildStaticMeshlets(const AxleMeshSource& source,
+    StaticMeshletBuildResult GeometryCooker::BuildStaticMeshlets(const KiteMeshSource& source,
                                                                  const GeometryCookRequest& request) {
         return StaticMeshletBuilder::Build(
             source, request.MeshletProfile, request.MaterialRanges, request.LockedVertexMask);
     }
 
-    StaticClusterDAGBuildResult GeometryCooker::BuildStaticClusterDAG(const AxleMeshSource& source,
+    StaticClusterDAGBuildResult GeometryCooker::BuildStaticClusterDAG(const KiteMeshSource& source,
                                                                       const GeometryCookRequest& request) {
         return StaticClusterDAGBuilder::Build(
             source, request.ClusterDAGProfile, request.MaterialRanges, request.LockedVertexMask);
     }
 
-    bool GeometryCooker::CookStaticMeshBinary(const AxleMeshSource& source,
+    bool GeometryCooker::CookStaticMeshBinary(const KiteMeshSource& source,
                                               const SHA256Digest& productKey,
                                               const GeometryCookRequest& request,
                                               bool generateLODs,
@@ -94,22 +94,22 @@ namespace Axle {
                                               StaticMeshletData* outMeshlets,
                                               bool generateClusterDAG,
                                               StaticClusterDAGData* outClusterDAG) {
-        if (!AssetSerializer::SerializeAxleBinaryWithDerived(
+        if (!AssetSerializer::SerializeKiteBinaryWithDerived(
                 source, outBytes, productKey, request.LODProfile, generateLODs,
                 request.MeshletProfile, generateMeshlets, {}, outChain, outMeshlets,
                 request.ClusterDAGProfile, generateClusterDAG, outClusterDAG)) {
-            outError = "Failed serializing AXDC v3 static mesh binary for '" + source.Name + "'";
+            outError = "Failed serializing KTDC v3 static mesh binary for '" + source.Name + "'";
             return false;
         }
         return true;
     }
 
     uint32_t SkeletalGeometryCooker::GetMeshOptimizerVersion() {
-        return ::Axle::SkeletalMeshLODBuilder::GetMeshOptimizerVersion();
+        return ::Kite::SkeletalMeshLODBuilder::GetMeshOptimizerVersion();
     }
 
     const char* SkeletalGeometryCooker::GetMeshOptimizerPinTag() {
-        return ::Axle::SkeletalMeshLODBuilder::GetMeshOptimizerPinTag();
+        return ::Kite::SkeletalMeshLODBuilder::GetMeshOptimizerPinTag();
     }
 
     SkeletalMeshLODProfile SkeletalGeometryCooker::MakeSkeletalLODProfileForCookProfile(const ProjectCookProfileConfig& profile,
@@ -128,7 +128,7 @@ namespace Axle {
                                                                const SkeletalMeshLODProfile& lodProfile,
                                                                bool generateLODs) {
         SHA256Hasher depsHasher;
-        depsHasher.Update("AXLE_SKELGEOM_DEPS_V1");
+        depsHasher.Update("KITE_SKELGEOM_DEPS_V1");
         depsHasher.Update(skeletonContentHash.Bytes.data(), 32u);
         depsHasher.Update(SkeletalMeshLODBuilder::ComputeProfileHash(lodProfile).Bytes.data(), 32u);
 
@@ -169,11 +169,11 @@ namespace Axle {
                 source, skeletonSignature, productKey, request.LODProfile,
                 generateLODs, outBytes, &outError, outChain)) {
             if (outError.empty()) {
-                outError = "Failed serializing AXDC v3 skeletal mesh binary for '" + source.Name + "'";
+                outError = "Failed serializing KTDC v3 skeletal mesh binary for '" + source.Name + "'";
             }
             return false;
         }
         return true;
     }
 
-} // namespace Axle
+} // namespace Kite

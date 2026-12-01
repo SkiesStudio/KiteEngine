@@ -1,9 +1,9 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/RenderContracts.hpp>
+#include <Kite/RenderContracts.hpp>
 #include "RenderContractOracles.hpp"
-#include <Axle/PostProcessService.hpp>
-#include <Axle/ViewContext.hpp>
-#include <Axle/ViewRequest.hpp>
+#include <Kite/PostProcessService.hpp>
+#include <Kite/ViewContext.hpp>
+#include <Kite/ViewRequest.hpp>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -22,7 +22,7 @@ namespace {
 }
 
 bool RunM15PostTemporalContractUnitTests() {
-    using namespace Axle;
+    using namespace Kite;
     std::cout << "[M15U8Contract] Running Milestone 15 Unit 8 Batch A (Exposure & Post Pipeline Contracts) Tests...\n";
 
     // 1. M15-U8-01.1 / 01.2 / 05.1: Log-luminance histogram quantization & mixed-tile global reduction
@@ -185,11 +185,11 @@ bool RunM15PostTemporalContractUnitTests() {
 
     // 5. Canonical shader, pass-order & real DeltaTime source wiring checks
     {
-        const std::string aeShader = LoadTextFile(AXLE_AUTO_EXPOSURE_SHADER_PATH);
-        const std::string postPass = LoadTextFile(AXLE_POST_PROCESS_PASS_SOURCE_PATH);
-        const std::string toneShader = LoadTextFile(AXLE_TONEMAPPING_SHADER_PATH);
-        const std::string editorSrc = LoadTextFile(AXLE_EDITOR_LAYER_SOURCE_PATH);
-        const std::string runtimeSrc = LoadTextFile(AXLE_RUNTIME_LAYER_SOURCE_PATH);
+        const std::string aeShader = LoadTextFile(KITE_AUTO_EXPOSURE_SHADER_PATH);
+        const std::string postPass = LoadTextFile(KITE_POST_PROCESS_PASS_SOURCE_PATH);
+        const std::string toneShader = LoadTextFile(KITE_TONEMAPPING_SHADER_PATH);
+        const std::string editorSrc = LoadTextFile(KITE_EDITOR_LAYER_SOURCE_PATH);
+        const std::string runtimeSrc = LoadTextFile(KITE_RUNTIME_LAYER_SOURCE_PATH);
         RENDER_CHECK(!aeShader.empty() &&
                      aeShader.find("CSClearHistogram") != std::string::npos &&
                      aeShader.find("CSBuildHistogram") != std::string::npos &&
@@ -234,8 +234,8 @@ bool RunM15PostTemporalContractUnitTests() {
                          glm::vec3(1.0f, 0.5f, 0.25f), 0.75f),
             "Bloom thresholds once at Down0, sums octaves additively without overwrite, and scales tint/intensity linearly once");
 
-        const std::string bloomShader = LoadTextFile(AXLE_BLOOM_SHADER_PATH);
-        const std::string postPass = LoadTextFile(AXLE_POST_PROCESS_PASS_SOURCE_PATH);
+        const std::string bloomShader = LoadTextFile(KITE_BLOOM_SHADER_PATH);
+        const std::string postPass = LoadTextFile(KITE_POST_PROCESS_PASS_SOURCE_PATH);
         RENDER_CHECK(!bloomShader.empty() &&
                      bloomShader.find("u_SourceSize.zw") != std::string::npos &&
                      bloomShader.find("PSUpsample") != std::string::npos &&
@@ -344,7 +344,7 @@ bool RunM15PostTemporalContractUnitTests() {
         RENDER_CHECK(!ctx.Temporal().IsHistoryValid() && ctx.GetCachedTemporalObjectCount() == 0u,
             "SceneRevision change invalidates TAA history and object transform cache");
 
-        const std::string velShader = LoadTextFile(AXLE_VELOCITY_SHADER_PATH);
+        const std::string velShader = LoadTextFile(KITE_VELOCITY_SHADER_PATH);
         RENDER_CHECK(!velShader.empty() &&
                      velShader.find("u_CurrJitteredVP") != std::string::npos &&
                      velShader.find("u_CurrUnjitteredVP") != std::string::npos &&
@@ -380,7 +380,7 @@ bool RunM15PostTemporalContractUnitTests() {
                      TAAContract::VerifyNoSilentFXAAOnTAA(),
             "TAAContract verifies 3x3 closest-depth velocity dilation, disocclusion/OOB rejection, and FXAA mutual exclusion");
 
-        const std::string taaShader = LoadTextFile(AXLE_TAA_SHADER_PATH);
+        const std::string taaShader = LoadTextFile(KITE_TAA_SHADER_PATH);
         RENDER_CHECK(!taaShader.empty() &&
                      taaShader.find("u_VelocityTexture") != std::string::npos &&
                      taaShader.find("closestDepth") != std::string::npos &&
@@ -392,7 +392,7 @@ bool RunM15PostTemporalContractUnitTests() {
                      taaShader.find("u_PreviousSurfaceDepth") != std::string::npos,
             "TAA.hlsl implements closest-3x3 depth dilation, RG16F velocity sampling, Catmull-Rom, YCoCg variance clip and disocclusion gate");
 
-        const std::string passSource = LoadTextFile(AXLE_POST_PROCESS_PASS_SOURCE_PATH);
+        const std::string passSource = LoadTextFile(KITE_POST_PROCESS_PASS_SOURCE_PATH);
         RENDER_CHECK(!passSource.empty() &&
                      passSource.find("r.TAAVelocity") != std::string::npos &&
                      passSource.find("r.TAAReactive") != std::string::npos &&
@@ -410,8 +410,8 @@ bool RunM15PostTemporalContractUnitTests() {
                      TAAContract::VerifyUnjitteredOverlayPolicy(),
             "TAAContract verifies transparent/reactive history weight damping and unjittered UI/overlay policy");
 
-        const std::string velShader = LoadTextFile(AXLE_VELOCITY_SHADER_PATH);
-        const std::string taaShader = LoadTextFile(AXLE_TAA_SHADER_PATH);
+        const std::string velShader = LoadTextFile(KITE_VELOCITY_SHADER_PATH);
+        const std::string taaShader = LoadTextFile(KITE_TAA_SHADER_PATH);
         RENDER_CHECK(!velShader.empty() && velShader.find("PSReactive") != std::string::npos &&
                      !taaShader.empty() &&
                      taaShader.find("u_ReactiveMask") != std::string::npos &&

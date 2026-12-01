@@ -2,7 +2,7 @@
 
 #include <string>
 
-namespace Axle {
+namespace Kite {
     class ImGuiLayer;
 
     // Standalone permanent hardware regression for AssetThumbnailManager &
@@ -10,4 +10,4 @@ namespace Axle {
     bool VerifyAssetInspectorTextureLifetimeD3D12(const std::string& redTexturePath,
                                                   const std::string& greenTexturePath,
                                                   ImGuiLayer* existingUi = nullptr);
-} // namespace Axle
+} // namespace Kite

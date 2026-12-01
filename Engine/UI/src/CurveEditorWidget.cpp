@@ -1,4 +1,4 @@
-#include <Axle/CurveEditorWidget.hpp>
+#include <Kite/CurveEditorWidget.hpp>
 #include <imgui.h>
 #include <algorithm>
 #include <vector>
@@ -6,7 +6,7 @@
 #include <string>
 #include <unordered_map>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         struct CurveWidgetState {

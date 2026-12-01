@@ -1,9 +1,9 @@
-#include <Axle/RHIShadowDepthAtlas.hpp>
-#include <Axle/ResolvedSurface.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/VFXRenderTypes.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/RHIShadowDepthAtlas.hpp>
+#include <Kite/ResolvedSurface.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/VFXRenderTypes.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/Log.hpp>
 #include "CascadeDepthSource.hpp"
 #include <algorithm>
 #include <array>
@@ -11,7 +11,7 @@
 #include <cstring>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 using namespace RHI;
     bool RHIShadowDepthAtlas::Init() {
         auto& device=RHIDevice::Get();
@@ -38,21 +38,21 @@ using namespace RHI;
         desc.EntryPoint="VSMain"; desc.Stage=RHIShaderStage::Vertex;
         const auto vs=compiler.Compile(desc);
         desc.EntryPoint="VSMainSkinned"; desc.Stage=RHIShaderStage::Vertex;
-        desc.Macros={{"AXLE_SKINNED_VERTEX","1"}};
+        desc.Macros={{"KITE_SKINNED_VERTEX","1"}};
         const auto vsSkinned=compiler.Compile(desc);
         desc.EntryPoint="VSMainParticleMesh"; desc.Stage=RHIShaderStage::Vertex;
-        desc.Macros={{"AXLE_PARTICLE_MESH_VERTEX","1"}};
+        desc.Macros={{"KITE_PARTICLE_MESH_VERTEX","1"}};
         const auto vsParticleMesh=compiler.Compile(desc);
         desc.Macros.clear();
         desc.EntryPoint="PSMain"; desc.Stage=RHIShaderStage::Fragment;
         const auto ps=compiler.Compile(desc);
         desc.EntryPoint="VSMainIndirectArena"; desc.Stage=RHIShaderStage::Vertex;
-        desc.Macros={{"AXLE_INDIRECT_ARENA_SHADOW","1"}};
+        desc.Macros={{"KITE_INDIRECT_ARENA_SHADOW","1"}};
         const auto vsIndirect=compiler.Compile(desc);
         desc.EntryPoint="PSMainIndirectArena"; desc.Stage=RHIShaderStage::Fragment;
         const auto psIndirect=compiler.Compile(desc);
         if (!vs.Success || !vsSkinned.Success || !vsParticleMesh.Success || !ps.Success || !vsIndirect.Success || !psIndirect.Success) {
-            AXLE_CORE_ERROR("Cascade depth shader: {0} {1} {2} {3} {4} {5}",
+            KITE_CORE_ERROR("Cascade depth shader: {0} {1} {2} {3} {4} {5}",
                             vs.ErrorMessage,vsSkinned.ErrorMessage,vsParticleMesh.ErrorMessage,ps.ErrorMessage,
                             vsIndirect.ErrorMessage,psIndirect.ErrorMessage);
             return false;

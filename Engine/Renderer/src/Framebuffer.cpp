@@ -1,8 +1,8 @@
-#include <Axle/Framebuffer.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/Framebuffer.hpp>
+#include <Kite/Log.hpp>
 #include <glad/glad.h>
 
-namespace Axle {
+namespace Kite {
 
     class OpenGLFramebuffer : public Framebuffer {
     public:
@@ -62,7 +62,7 @@ namespace Axle {
             glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, m_DepthAttachment, 0);
 
             if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-                AXLE_CORE_ERROR("OpenGL Framebuffer is incomplete! Status: 0x{0:x}", glCheckFramebufferStatus(GL_FRAMEBUFFER));
+                KITE_CORE_ERROR("OpenGL Framebuffer is incomplete! Status: 0x{0:x}", glCheckFramebufferStatus(GL_FRAMEBUFFER));
             }
 
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -83,7 +83,7 @@ namespace Axle {
 
         void Resize(u32 width, u32 height) override {
             if (width == 0 || height == 0 || width > 8192 || height > 8192) {
-                AXLE_CORE_WARN("Attempted to resize Framebuffer to invalid dimensions ({0}, {1})", width, height);
+                KITE_CORE_WARN("Attempted to resize Framebuffer to invalid dimensions ({0}, {1})", width, height);
                 return;
             }
             if (m_Specification.Width == width && m_Specification.Height == height) {

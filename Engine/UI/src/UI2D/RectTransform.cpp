@@ -1,8 +1,8 @@
-#include <Axle/UI/RectTransform.hpp>
+#include <Kite/UI/RectTransform.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 
     UIRect RectTransform::ComputeRect(const UIRect& parentRect) const {
         glm::vec2 parentPos(parentRect.X, parentRect.Y);
@@ -147,4 +147,4 @@ namespace Axle {
         outCorners[3] = transformPoint(p3);
     }
 
-} // namespace Axle
+} // namespace Kite

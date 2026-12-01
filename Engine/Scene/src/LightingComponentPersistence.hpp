@@ -1,7 +1,7 @@
 #pragma once
 #include "LocalShadowPersistence.hpp"
-#include <Axle/Components.hpp>
-#include <Axle/LightingComponents.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/LightingComponents.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -9,7 +9,7 @@
 #include <ostream>
 #include <string>
 
-namespace Axle {
+namespace Kite {
 
     inline std::string TrimLightingPersistenceText(const std::string& str) {
         size_t first = str.find_first_not_of(" \t\r\n");

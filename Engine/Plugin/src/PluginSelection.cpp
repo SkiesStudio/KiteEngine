@@ -1,9 +1,9 @@
-#include <Axle/PluginSelection.hpp>
+#include <Kite/PluginSelection.hpp>
 
 #include <algorithm>
 #include <string_view>
 
-namespace Axle::Plugin {
+namespace Kite::Plugin {
 namespace {
 
 void Normalize(std::vector<std::string>& ids) {
@@ -127,4 +127,4 @@ std::string SelectionModel::DependencyReason(std::string_view id) const {
     return {};
 }
 
-} // namespace Axle::Plugin
+} // namespace Kite::Plugin

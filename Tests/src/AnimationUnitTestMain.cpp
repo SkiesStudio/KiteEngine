@@ -1,63 +1,63 @@
 #include "TestWorkspace.hpp"
 #include "AnimationTestHarness.hpp"
-#include <Axle/Skeleton.hpp>
-#include <Axle/AnimationClip.hpp>
-#include <Axle/SkeletalMesh.hpp>
-#include <Axle/SkeletalMeshImporter.hpp>
-#include <Axle/AnimationStateMachine.hpp>
-#include <Axle/Animator.hpp>
-#include <Axle/AnimationDefinition.hpp>
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AssetTypes.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/PrefabSerializer.hpp>
+#include <Kite/Skeleton.hpp>
+#include <Kite/AnimationClip.hpp>
+#include <Kite/SkeletalMesh.hpp>
+#include <Kite/SkeletalMeshImporter.hpp>
+#include <Kite/AnimationStateMachine.hpp>
+#include <Kite/Animator.hpp>
+#include <Kite/AnimationDefinition.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AssetTypes.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/PrefabSerializer.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <string_view>
 #include <limits>
 #include <filesystem>
 
 static bool TestBaselineSampling() {
-    Axle::Skeleton skeleton("Fixture");
-    Axle::Bone root;
+    Kite::Skeleton skeleton("Fixture");
+    Kite::Bone root;
     root.Name = "Root";
     skeleton.AddBone(root);
-    Axle::Bone child;
+    Kite::Bone child;
     child.Name = "Child"; child.ParentID = 0;
     child.LocalTransform = glm::translate(glm::mat4(1), glm::vec3(0, 2, 0));
     skeleton.AddBone(child);
     skeleton.ComputeInverseBindMatrices();
-    Axle::AnimationClip clip("Translation", 1);
-    Axle::AnimationChannel channel;
+    Kite::AnimationClip clip("Translation", 1);
+    Kite::AnimationChannel channel;
     channel.BoneName = "Root";
     channel.Positions = {{0, glm::vec3(0)}, {1, glm::vec3(2, 0, 0)}};
     clip.AddChannel(channel);
-    Axle::AnimationPose pose;
+    Kite::AnimationPose pose;
     clip.SamplePose(0.5f, skeleton, pose, false);
     std::vector<glm::mat4> globals, palette;
     pose.ComputeGlobalMatrices(skeleton, globals);
     pose.ComputeSkinningMatrices(skeleton, palette);
-    ANIMATION_CHECK(Axle::AnimationTests::Near(globals[1], glm::translate(glm::mat4(1), {1, 2, 0})), "Hierarchical translated pose");
-    ANIMATION_CHECK(Axle::AnimationTests::Near(palette[1], glm::translate(glm::mat4(1), {1, 0, 0})), "Bind-relative skin palette");
+    ANIMATION_CHECK(Kite::AnimationTests::Near(globals[1], glm::translate(glm::mat4(1), {1, 2, 0})), "Hierarchical translated pose");
+    ANIMATION_CHECK(Kite::AnimationTests::Near(palette[1], glm::translate(glm::mat4(1), {1, 0, 0})), "Bind-relative skin palette");
     return true;
 }
 
 static bool TestChildBeforeParentTopologicalOrder() {
-    Axle::Skeleton skeleton("ChildBeforeParent");
+    Kite::Skeleton skeleton("ChildBeforeParent");
     // Bone 0 is child of Bone 1
-    Axle::Bone child;
+    Kite::Bone child;
     child.Name = "Child";
     child.ParentID = 1;
     child.LocalTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 5.0f, 0.0f));
     skeleton.AddBone(child);
 
     // Bone 1 is parent (root)
-    Axle::Bone parent;
+    Kite::Bone parent;
     parent.Name = "Parent";
     parent.ParentID = -1;
     parent.LocalTransform = glm::translate(glm::mat4(1.0f), glm::vec3(10.0f, 0.0f, 0.0f));
@@ -71,32 +71,32 @@ static bool TestChildBeforeParentTopologicalOrder() {
     ANIMATION_CHECK(skeleton.ComputeInverseBindMatrices(), "ComputeInverseBindMatrices succeeds");
     std::vector<glm::mat4> globals;
     ANIMATION_CHECK(skeleton.ComputeBindPoseGlobalTransforms(globals), "ComputeBindPoseGlobalTransforms succeeds");
-    ANIMATION_CHECK(Axle::AnimationTests::Near(globals[1], glm::translate(glm::mat4(1.0f), glm::vec3(10.0f, 0.0f, 0.0f))), "Parent global transform");
-    ANIMATION_CHECK(Axle::AnimationTests::Near(globals[0], glm::translate(glm::mat4(1.0f), glm::vec3(10.0f, 5.0f, 0.0f))), "Child global transform with child-before-parent index");
+    ANIMATION_CHECK(Kite::AnimationTests::Near(globals[1], glm::translate(glm::mat4(1.0f), glm::vec3(10.0f, 0.0f, 0.0f))), "Parent global transform");
+    ANIMATION_CHECK(Kite::AnimationTests::Near(globals[0], glm::translate(glm::mat4(1.0f), glm::vec3(10.0f, 5.0f, 0.0f))), "Child global transform with child-before-parent index");
     return true;
 }
 
 static bool TestMultiRootSkeleton() {
-    Axle::Skeleton skeleton("MultiRoot");
-    Axle::Bone rootA;
+    Kite::Skeleton skeleton("MultiRoot");
+    Kite::Bone rootA;
     rootA.Name = "RootA";
     rootA.ParentID = -1;
     rootA.LocalTransform = glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 0.0f, 0.0f));
     skeleton.AddBone(rootA);
 
-    Axle::Bone childA;
+    Kite::Bone childA;
     childA.Name = "ChildA";
     childA.ParentID = 0;
     childA.LocalTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 2.0f, 0.0f));
     skeleton.AddBone(childA);
 
-    Axle::Bone rootB;
+    Kite::Bone rootB;
     rootB.Name = "RootB";
     rootB.ParentID = -1;
     rootB.LocalTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 3.0f));
     skeleton.AddBone(rootB);
 
-    Axle::Bone childB;
+    Kite::Bone childB;
     childB.Name = "ChildB";
     childB.ParentID = 2;
     childB.LocalTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 4.0f, 0.0f));
@@ -106,21 +106,21 @@ static bool TestMultiRootSkeleton() {
     ANIMATION_CHECK(skeleton.ComputeInverseBindMatrices(), "ComputeInverseBindMatrices for multi-root");
     std::vector<glm::mat4> globals;
     ANIMATION_CHECK(skeleton.ComputeBindPoseGlobalTransforms(globals), "Compute globals for multi-root");
-    ANIMATION_CHECK(Axle::AnimationTests::Near(globals[0], glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 0.0f, 0.0f))), "RootA global");
-    ANIMATION_CHECK(Axle::AnimationTests::Near(globals[1], glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 2.0f, 0.0f))), "ChildA global");
-    ANIMATION_CHECK(Axle::AnimationTests::Near(globals[2], glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 3.0f))), "RootB global");
-    ANIMATION_CHECK(Axle::AnimationTests::Near(globals[3], glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 4.0f, 3.0f))), "ChildB global");
+    ANIMATION_CHECK(Kite::AnimationTests::Near(globals[0], glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 0.0f, 0.0f))), "RootA global");
+    ANIMATION_CHECK(Kite::AnimationTests::Near(globals[1], glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 2.0f, 0.0f))), "ChildA global");
+    ANIMATION_CHECK(Kite::AnimationTests::Near(globals[2], glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 3.0f))), "RootB global");
+    ANIMATION_CHECK(Kite::AnimationTests::Near(globals[3], glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 4.0f, 3.0f))), "ChildB global");
     return true;
 }
 
 static bool TestSkeletonCycleDetection() {
-    Axle::Skeleton skeleton("Cyclic");
-    Axle::Bone boneA;
+    Kite::Skeleton skeleton("Cyclic");
+    Kite::Bone boneA;
     boneA.Name = "BoneA";
     boneA.ParentID = 1;
     skeleton.AddBone(boneA);
 
-    Axle::Bone boneB;
+    Kite::Bone boneB;
     boneB.Name = "BoneB";
     boneB.ParentID = 0;
     skeleton.AddBone(boneB);
@@ -134,13 +134,13 @@ static bool TestSkeletonCycleDetection() {
 }
 
 static bool TestRotationOnlyTrackPreservesBindPose() {
-    Axle::Skeleton skeleton("PartialTrack");
-    Axle::Bone root;
+    Kite::Skeleton skeleton("PartialTrack");
+    Kite::Bone root;
     root.Name = "Root";
     root.ParentID = -1;
     skeleton.AddBone(root);
 
-    Axle::Bone child;
+    Kite::Bone child;
     child.Name = "Child";
     child.ParentID = 0;
     child.LocalTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 2.0f, 0.0f))
@@ -148,8 +148,8 @@ static bool TestRotationOnlyTrackPreservesBindPose() {
     skeleton.AddBone(child);
     skeleton.ComputeInverseBindMatrices();
 
-    Axle::AnimationClip clip("RotationOnly", 1.0f);
-    Axle::AnimationChannel channel;
+    Kite::AnimationClip clip("RotationOnly", 1.0f);
+    Kite::AnimationChannel channel;
     channel.BoneName = "Child";
     // Channel contains only rotation keyframes! No translation or scale keys.
     channel.Rotations = {
@@ -158,11 +158,11 @@ static bool TestRotationOnlyTrackPreservesBindPose() {
     };
     clip.AddChannel(channel);
 
-    Axle::AnimationPose pose;
+    Kite::AnimationPose pose;
     ANIMATION_CHECK(clip.SamplePose(0.5f, skeleton, pose, false), "SamplePose succeeds");
-    ANIMATION_CHECK(Axle::AnimationTests::Near(pose.Transforms[1].Translation, glm::vec3(0.0f, 2.0f, 0.0f)),
+    ANIMATION_CHECK(Kite::AnimationTests::Near(pose.Transforms[1].Translation, glm::vec3(0.0f, 2.0f, 0.0f)),
                     "Rotation-only channel preserves bind translation (0, 2, 0)");
-    ANIMATION_CHECK(Axle::AnimationTests::Near(pose.Transforms[1].Scale, glm::vec3(1.5f, 1.5f, 1.5f)),
+    ANIMATION_CHECK(Kite::AnimationTests::Near(pose.Transforms[1].Scale, glm::vec3(1.5f, 1.5f, 1.5f)),
                     "Rotation-only channel preserves bind scale (1.5, 1.5, 1.5)");
     return true;
 }
@@ -170,14 +170,14 @@ static bool TestRotationOnlyTrackPreservesBindPose() {
 static bool TestAntipodalQuaternionInterpolation() {
     glm::quat qA = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
     glm::quat qB = -qA; // Antipodal: represents identical orientation
-    Axle::BoneTransform bA(glm::vec3(0.0f), qA, glm::vec3(1.0f));
-    Axle::BoneTransform bB(glm::vec3(0.0f), qB, glm::vec3(1.0f));
-    Axle::BoneTransform blended = Axle::BoneTransform::Blend(bA, bB, 0.5f);
-    ANIMATION_CHECK(Axle::AnimationTests::Near(std::abs(blended.Rotation.w), 1.0f),
+    Kite::BoneTransform bA(glm::vec3(0.0f), qA, glm::vec3(1.0f));
+    Kite::BoneTransform bB(glm::vec3(0.0f), qB, glm::vec3(1.0f));
+    Kite::BoneTransform blended = Kite::BoneTransform::Blend(bA, bB, 0.5f);
+    ANIMATION_CHECK(Kite::AnimationTests::Near(std::abs(blended.Rotation.w), 1.0f),
                     "Antipodal quaternions slerp smoothly without flipping");
-    ANIMATION_CHECK(Axle::AnimationTests::Near(blended.Rotation.x, 0.0f), "Antipodal x is 0");
-    ANIMATION_CHECK(Axle::AnimationTests::Near(blended.Rotation.y, 0.0f), "Antipodal y is 0");
-    ANIMATION_CHECK(Axle::AnimationTests::Near(blended.Rotation.z, 0.0f), "Antipodal z is 0");
+    ANIMATION_CHECK(Kite::AnimationTests::Near(blended.Rotation.x, 0.0f), "Antipodal x is 0");
+    ANIMATION_CHECK(Kite::AnimationTests::Near(blended.Rotation.y, 0.0f), "Antipodal y is 0");
+    ANIMATION_CHECK(Kite::AnimationTests::Near(blended.Rotation.z, 0.0f), "Antipodal z is 0");
     return true;
 }
 
@@ -185,60 +185,60 @@ static bool TestSignedScaleDecomposition() {
     glm::mat4 mOriginal = glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 2.0f, 3.0f))
                         * glm::rotate(glm::mat4(1.0f), glm::radians(30.0f), glm::vec3(0.0f, 1.0f, 0.0f))
                         * glm::scale(glm::mat4(1.0f), glm::vec3(-1.0f, 2.0f, 3.0f)); // negative scale reflection
-    Axle::BoneTransform bt;
-    bool ok = Axle::BoneTransform::TryFromMatrix(mOriginal, bt);
+    Kite::BoneTransform bt;
+    bool ok = Kite::BoneTransform::TryFromMatrix(mOriginal, bt);
     ANIMATION_CHECK(ok, "Signed scale reflection matrix successfully decomposed");
     ANIMATION_CHECK(bt.Scale.x < 0.0f, "Signed scale preserves negative scale / reflection");
     glm::mat4 mRecomposed = bt.ToMatrix();
-    ANIMATION_CHECK(Axle::AnimationTests::Near(mOriginal, mRecomposed), "Signed scale matrix recomposition matches original");
+    ANIMATION_CHECK(Kite::AnimationTests::Near(mOriginal, mRecomposed), "Signed scale matrix recomposition matches original");
 
     // Sheared matrix rejection
     glm::mat4 mSheared = glm::mat4(1.0f);
     mSheared[0][1] = 0.8f;
-    Axle::BoneTransform btSheared;
-    ANIMATION_CHECK(!Axle::BoneTransform::TryFromMatrix(mSheared, btSheared), "Sheared matrix correctly rejected");
+    Kite::BoneTransform btSheared;
+    ANIMATION_CHECK(!Kite::BoneTransform::TryFromMatrix(mSheared, btSheared), "Sheared matrix correctly rejected");
     return true;
 }
 
 static bool TestPoseValidationAndBlendMismatchedRejection() {
-    Axle::AnimationPose poseA(2);
-    Axle::AnimationPose poseB(3);
-    Axle::AnimationPose outPose;
-    ANIMATION_CHECK(!Axle::AnimationPose::Blend(poseA, poseB, 0.5f, outPose),
+    Kite::AnimationPose poseA(2);
+    Kite::AnimationPose poseB(3);
+    Kite::AnimationPose outPose;
+    ANIMATION_CHECK(!Kite::AnimationPose::Blend(poseA, poseB, 0.5f, outPose),
                     "Mismatched pose sizes rejected in Blend");
     return true;
 }
 
 static bool TestCPUSkeletalMeshConstructionWithoutGLContext() {
-    Axle::SkeletalMeshData data;
+    Kite::SkeletalMeshData data;
     data.Name = "CPUMesh";
-    Axle::SkeletalVertex v0;
+    Kite::SkeletalVertex v0;
     v0.Position = {0.0f, 0.0f, 0.0f};
     v0.Normal = {0.0f, 1.0f, 0.0f};
-    Axle::SkeletalVertex v1;
+    Kite::SkeletalVertex v1;
     v1.Position = {1.0f, 0.0f, 0.0f};
     v1.Normal = {0.0f, 1.0f, 0.0f};
-    Axle::SkeletalVertex v2;
+    Kite::SkeletalVertex v2;
     v2.Position = {0.0f, 1.0f, 0.0f};
     v2.Normal = {0.0f, 1.0f, 0.0f};
     data.Vertices = {v0, v1, v2};
     data.Indices = {0, 1, 2};
 
-    auto mesh = Axle::SkeletalMesh::Create(data);
+    auto mesh = Kite::SkeletalMesh::Create(data);
     ANIMATION_CHECK(mesh, "Validated CPU mesh publishes");
     ANIMATION_CHECK(mesh->GetVertexCount() == 3, "SkeletalMesh vertex count correct on CPU");
     ANIMATION_CHECK(mesh->GetIndexCount() == 3, "SkeletalMesh index count correct on CPU");
-    ANIMATION_CHECK(sizeof(Axle::SkeletalVertex) == 96, "SkeletalVertex matches 96-byte CPU/RHI layout");
+    ANIMATION_CHECK(sizeof(Kite::SkeletalVertex) == 96, "SkeletalVertex matches 96-byte CPU/RHI layout");
     ANIMATION_CHECK(mesh->GetVertices()[0].Tangent == glm::vec4(1.0f, 0.0f, 0.0f, 1.0f), "Default tangent preserved on pure CPU SkeletalMesh");
     return true;
 }
 
 static bool TestVertexInfluencePruningAndMerging() {
-    Axle::SkeletalVertex v;
+    Kite::SkeletalVertex v;
     v.AddBoneData(0, 0.2f);
     v.AddBoneData(0, 0.3f);
     ANIMATION_CHECK(v.JointIndices[0] == 0u, "Bone ID 0 stored");
-    ANIMATION_CHECK(Axle::AnimationTests::Near(v.JointWeights[0], 0.5f), "Repeated bone influences merged");
+    ANIMATION_CHECK(Kite::AnimationTests::Near(v.JointWeights[0], 0.5f), "Repeated bone influences merged");
 
     v.AddBoneData(1, 0.1f);
     v.AddBoneData(2, 0.4f);
@@ -248,20 +248,20 @@ static bool TestVertexInfluencePruningAndMerging() {
 
     v.NormalizeWeights(0);
     float sum = v.JointWeights.x + v.JointWeights.y + v.JointWeights.z + v.JointWeights.w;
-    ANIMATION_CHECK(Axle::AnimationTests::Near(sum, 1.0f), "Weights strictly normalized to 1.0");
+    ANIMATION_CHECK(Kite::AnimationTests::Near(sum, 1.0f), "Weights strictly normalized to 1.0");
 
-    Axle::SkeletalVertex unweighted;
+    Kite::SkeletalVertex unweighted;
     unweighted.NormalizeWeights(2);
     ANIMATION_CHECK(unweighted.JointIndices == glm::uvec4(2u, 0u, 0u, 0u), "Unweighted vertex falls back to root bone with canonical zero lanes");
-    ANIMATION_CHECK(Axle::AnimationTests::Near(unweighted.JointWeights[0], 1.0f), "Unweighted vertex gets weight 1.0");
+    ANIMATION_CHECK(Kite::AnimationTests::Near(unweighted.JointWeights[0], 1.0f), "Unweighted vertex gets weight 1.0");
     return true;
 }
 
 static bool TestProceduralBipedImportAndCPUNormalization() {
-    Axle::SkeletalMeshData meshData;
-    std::shared_ptr<Axle::Skeleton> skeleton;
-    std::vector<std::shared_ptr<Axle::AnimationClip>> clips;
-    bool ok = Axle::SkeletalMeshImporter::CreateProceduralBiped(meshData, skeleton, clips);
+    Kite::SkeletalMeshData meshData;
+    std::shared_ptr<Kite::Skeleton> skeleton;
+    std::vector<std::shared_ptr<Kite::AnimationClip>> clips;
+    bool ok = Kite::SkeletalMeshImporter::CreateProceduralBiped(meshData, skeleton, clips);
     ANIMATION_CHECK(ok, "CreateProceduralBiped succeeds on CPU");
     ANIMATION_CHECK(skeleton != nullptr && skeleton->IsValid(), "Procedural biped skeleton valid");
     ANIMATION_CHECK(!meshData.Vertices.empty(), "Procedural biped mesh has vertices");
@@ -270,53 +270,53 @@ static bool TestProceduralBipedImportAndCPUNormalization() {
 
     for (const auto& v : meshData.Vertices) {
         float sum = v.JointWeights.x + v.JointWeights.y + v.JointWeights.z + v.JointWeights.w;
-        ANIMATION_CHECK(Axle::AnimationTests::Near(sum, 1.0f), "All imported vertices have normalized influences");
+        ANIMATION_CHECK(Kite::AnimationTests::Near(sum, 1.0f), "All imported vertices have normalized influences");
     }
     return true;
 }
 
 static bool TestAnimatorInstanceIsolationAndReset() {
-    auto skeleton = std::make_shared<Axle::Skeleton>("Rig");
-    Axle::Bone root;
+    auto skeleton = std::make_shared<Kite::Skeleton>("Rig");
+    Kite::Bone root;
     root.Name = "Root";
     root.ParentID = -1;
     skeleton->AddBone(root);
     skeleton->ComputeInverseBindMatrices();
 
-    auto clipIdle = std::make_shared<Axle::AnimationClip>("Idle", 1.0f);
-    auto clipWalk = std::make_shared<Axle::AnimationClip>("Walk", 1.0f);
+    auto clipIdle = std::make_shared<Kite::AnimationClip>("Idle", 1.0f);
+    auto clipWalk = std::make_shared<Kite::AnimationClip>("Walk", 1.0f);
 
-    auto sm = std::make_shared<Axle::AnimationStateMachine>("Locomotion");
+    auto sm = std::make_shared<Kite::AnimationStateMachine>("Locomotion");
 
-    Axle::AnimationState stateIdle;
+    Kite::AnimationState stateIdle;
     stateIdle.Name = "Idle";
-    stateIdle.Type = Axle::AnimationNodeType::Clip;
+    stateIdle.Type = Kite::AnimationNodeType::Clip;
     stateIdle.Clip = clipIdle;
     stateIdle.Loop = true;
     sm->AddState(stateIdle);
 
-    Axle::AnimationState stateWalk;
+    Kite::AnimationState stateWalk;
     stateWalk.Name = "Walk";
-    stateWalk.Type = Axle::AnimationNodeType::Clip;
+    stateWalk.Type = Kite::AnimationNodeType::Clip;
     stateWalk.Clip = clipWalk;
     stateWalk.Loop = true;
     sm->AddState(stateWalk);
 
-    Axle::AnimationTransition tIdleToWalk;
+    Kite::AnimationTransition tIdleToWalk;
     tIdleToWalk.FromState = "Idle";
     tIdleToWalk.ToState = "Walk";
     tIdleToWalk.Duration = 0.2f;
-    tIdleToWalk.Rules.push_back({"Speed", Axle::TransitionConditionOperator::Greater, 0.5f});
+    tIdleToWalk.Rules.push_back({"Speed", Kite::TransitionConditionOperator::Greater, 0.5f});
     sm->AddTransition(tIdleToWalk);
 
-    Axle::AnimationTransition tWalkToIdle;
+    Kite::AnimationTransition tWalkToIdle;
     tWalkToIdle.FromState = "Walk";
     tWalkToIdle.ToState = "Idle";
     tWalkToIdle.Duration = 0.2f;
-    tWalkToIdle.Rules.push_back({"Stop", Axle::TransitionConditionOperator::Triggered});
+    tWalkToIdle.Rules.push_back({"Stop", Kite::TransitionConditionOperator::Triggered});
     sm->AddTransition(tWalkToIdle);
 
-    auto anim1 = std::make_shared<Axle::Animator>(skeleton);
+    auto anim1 = std::make_shared<Kite::Animator>(skeleton);
     anim1->SetStateMachine(sm);
     anim1->Update(0.0f);
 
@@ -344,8 +344,8 @@ static bool TestAnimatorInstanceIsolationAndReset() {
     anim2->SetBool("Grounded", true);
     anim2->SetTrigger("Stop");
 
-    ANIMATION_CHECK(Axle::AnimationTests::Near(anim1->GetFloat("Speed"), 1.0f), "Anim1 Speed unchanged by Anim2 modification");
-    ANIMATION_CHECK(Axle::AnimationTests::Near(anim2->GetFloat("Speed"), 0.0f), "Anim2 Speed is 0.0");
+    ANIMATION_CHECK(Kite::AnimationTests::Near(anim1->GetFloat("Speed"), 1.0f), "Anim1 Speed unchanged by Anim2 modification");
+    ANIMATION_CHECK(Kite::AnimationTests::Near(anim2->GetFloat("Speed"), 0.0f), "Anim2 Speed is 0.0");
     ANIMATION_CHECK(anim1->GetInt("Stance") == 0, "Anim1 Stance unchanged by Anim2 modification");
     ANIMATION_CHECK(anim2->GetInt("Stance") == 42, "Anim2 Stance is 42");
     ANIMATION_CHECK(!anim1->GetBool("Grounded"), "Anim1 Grounded unchanged by Anim2 modification");
@@ -373,32 +373,32 @@ static bool TestAnimatorInstanceIsolationAndReset() {
 
 static bool TestAssetDSLAnimationKindsAndTypes() {
     // AssetKind round-trips
-    ANIMATION_CHECK(Axle::AssetDSL::StringToAssetKind("Skeleton") == Axle::AssetKind::Skeleton, "StringToAssetKind Skeleton");
-    ANIMATION_CHECK(Axle::AssetDSL::StringToAssetKind("SkeletalMesh") == Axle::AssetKind::SkeletalMesh, "StringToAssetKind SkeletalMesh");
-    ANIMATION_CHECK(Axle::AssetDSL::StringToAssetKind("AnimationClip") == Axle::AssetKind::AnimationClip, "StringToAssetKind AnimationClip");
-    ANIMATION_CHECK(Axle::AssetDSL::StringToAssetKind("AnimatorController") == Axle::AssetKind::AnimatorController, "StringToAssetKind AnimatorController");
+    ANIMATION_CHECK(Kite::AssetDSL::StringToAssetKind("Skeleton") == Kite::AssetKind::Skeleton, "StringToAssetKind Skeleton");
+    ANIMATION_CHECK(Kite::AssetDSL::StringToAssetKind("SkeletalMesh") == Kite::AssetKind::SkeletalMesh, "StringToAssetKind SkeletalMesh");
+    ANIMATION_CHECK(Kite::AssetDSL::StringToAssetKind("AnimationClip") == Kite::AssetKind::AnimationClip, "StringToAssetKind AnimationClip");
+    ANIMATION_CHECK(Kite::AssetDSL::StringToAssetKind("AnimatorController") == Kite::AssetKind::AnimatorController, "StringToAssetKind AnimatorController");
 
-    ANIMATION_CHECK(Axle::AssetDSL::AssetKindToString(Axle::AssetKind::Skeleton) == "Skeleton", "AssetKindToString Skeleton");
-    ANIMATION_CHECK(Axle::AssetDSL::AssetKindToString(Axle::AssetKind::SkeletalMesh) == "SkeletalMesh", "AssetKindToString SkeletalMesh");
-    ANIMATION_CHECK(Axle::AssetDSL::AssetKindToString(Axle::AssetKind::AnimationClip) == "AnimationClip", "AssetKindToString AnimationClip");
-    ANIMATION_CHECK(Axle::AssetDSL::AssetKindToString(Axle::AssetKind::AnimatorController) == "AnimatorController", "AssetKindToString AnimatorController");
+    ANIMATION_CHECK(Kite::AssetDSL::AssetKindToString(Kite::AssetKind::Skeleton) == "Skeleton", "AssetKindToString Skeleton");
+    ANIMATION_CHECK(Kite::AssetDSL::AssetKindToString(Kite::AssetKind::SkeletalMesh) == "SkeletalMesh", "AssetKindToString SkeletalMesh");
+    ANIMATION_CHECK(Kite::AssetDSL::AssetKindToString(Kite::AssetKind::AnimationClip) == "AnimationClip", "AssetKindToString AnimationClip");
+    ANIMATION_CHECK(Kite::AssetDSL::AssetKindToString(Kite::AssetKind::AnimatorController) == "AnimatorController", "AssetKindToString AnimatorController");
 
     // AssetType round-trips
-    ANIMATION_CHECK(Axle::AssetTypeFromString("Skeleton") == Axle::AssetType::Skeleton, "AssetTypeFromString Skeleton");
-    ANIMATION_CHECK(Axle::AssetTypeFromString("SkeletalMesh") == Axle::AssetType::SkeletalMesh, "AssetTypeFromString SkeletalMesh");
-    ANIMATION_CHECK(Axle::AssetTypeFromString("AnimationClip") == Axle::AssetType::AnimationClip, "AssetTypeFromString AnimationClip");
-    ANIMATION_CHECK(Axle::AssetTypeFromString("AnimatorController") == Axle::AssetType::AnimatorController, "AssetTypeFromString AnimatorController");
+    ANIMATION_CHECK(Kite::AssetTypeFromString("Skeleton") == Kite::AssetType::Skeleton, "AssetTypeFromString Skeleton");
+    ANIMATION_CHECK(Kite::AssetTypeFromString("SkeletalMesh") == Kite::AssetType::SkeletalMesh, "AssetTypeFromString SkeletalMesh");
+    ANIMATION_CHECK(Kite::AssetTypeFromString("AnimationClip") == Kite::AssetType::AnimationClip, "AssetTypeFromString AnimationClip");
+    ANIMATION_CHECK(Kite::AssetTypeFromString("AnimatorController") == Kite::AssetType::AnimatorController, "AssetTypeFromString AnimatorController");
 
-    ANIMATION_CHECK(std::string(Axle::AssetTypeToString(Axle::AssetType::Skeleton)) == "Skeleton", "AssetTypeToString Skeleton");
-    ANIMATION_CHECK(std::string(Axle::AssetTypeToString(Axle::AssetType::SkeletalMesh)) == "SkeletalMesh", "AssetTypeToString SkeletalMesh");
-    ANIMATION_CHECK(std::string(Axle::AssetTypeToString(Axle::AssetType::AnimationClip)) == "AnimationClip", "AssetTypeToString AnimationClip");
-    ANIMATION_CHECK(std::string(Axle::AssetTypeToString(Axle::AssetType::AnimatorController)) == "AnimatorController", "AssetTypeToString AnimatorController");
+    ANIMATION_CHECK(std::string(Kite::AssetTypeToString(Kite::AssetType::Skeleton)) == "Skeleton", "AssetTypeToString Skeleton");
+    ANIMATION_CHECK(std::string(Kite::AssetTypeToString(Kite::AssetType::SkeletalMesh)) == "SkeletalMesh", "AssetTypeToString SkeletalMesh");
+    ANIMATION_CHECK(std::string(Kite::AssetTypeToString(Kite::AssetType::AnimationClip)) == "AnimationClip", "AssetTypeToString AnimationClip");
+    ANIMATION_CHECK(std::string(Kite::AssetTypeToString(Kite::AssetType::AnimatorController)) == "AnimatorController", "AssetTypeToString AnimatorController");
 
-    // Legacy animation extensions are rejected in favor of strict native .axleasset
+    // Legacy animation extensions are rejected in favor of strict native .kiteasset
     for (const char* legacy : { "hero.skeleton", "hero.skelmesh", "hero.skeletalmesh",
                                 "walk.animclip", "walk.clip", "hero.animcontroller",
                                 "hero.controller", "hero.retarget", "hero.retargetprofile" }) {
-        ANIMATION_CHECK(Axle::GetAssetTypeFromPath(legacy) == Axle::AssetType::None, "Legacy animation extension rejected");
+        ANIMATION_CHECK(Kite::GetAssetTypeFromPath(legacy) == Kite::AssetType::None, "Legacy animation extension rejected");
     }
 
     return true;
@@ -406,50 +406,50 @@ static bool TestAssetDSLAnimationKindsAndTypes() {
 
 static bool TestAnimationDefinitionsAndValidation() {
     // 1. Valid Controller
-    Axle::AnimatorControllerDefinition controller;
+    Kite::AnimatorControllerDefinition controller;
     controller.Id = "ctrl_locomotion";
     controller.Name = "LocomotionController";
-    controller.SkeletonRef = "Assets/Characters/Biped.axleasset";
+    controller.SkeletonRef = "Assets/Characters/Biped.kiteasset";
 
-    Axle::ParameterDefinition pSpeed;
+    Kite::ParameterDefinition pSpeed;
     pSpeed.Id = "param_speed";
     pSpeed.Name = "Speed";
-    pSpeed.Type = Axle::AnimatorParameterType::Float;
+    pSpeed.Type = Kite::AnimatorParameterType::Float;
     pSpeed.Default = 0.0f;
     controller.Parameters.push_back(pSpeed);
 
-    Axle::ParameterDefinition pGrounded;
+    Kite::ParameterDefinition pGrounded;
     pGrounded.Id = "param_grounded";
     pGrounded.Name = "IsGrounded";
-    pGrounded.Type = Axle::AnimatorParameterType::Bool;
+    pGrounded.Type = Kite::AnimatorParameterType::Bool;
     pGrounded.Default = true;
     controller.Parameters.push_back(pGrounded);
 
-    Axle::StateDefinition sIdle;
+    Kite::StateDefinition sIdle;
     sIdle.Id = "state_idle";
     sIdle.Name = "Idle";
-    sIdle.NodeType = Axle::AnimationNodeType::Clip;
-    sIdle.MotionAssetRef = "Assets/Anims/Idle.axleasset";
+    sIdle.NodeType = Kite::AnimationNodeType::Clip;
+    sIdle.MotionAssetRef = "Assets/Anims/Idle.kiteasset";
     controller.States.push_back(sIdle);
 
-    Axle::StateDefinition sWalk;
+    Kite::StateDefinition sWalk;
     sWalk.Id = "state_walk";
     sWalk.Name = "Walk";
-    sWalk.NodeType = Axle::AnimationNodeType::Clip;
-    sWalk.MotionAssetRef = "Assets/Anims/Walk.axleasset";
+    sWalk.NodeType = Kite::AnimationNodeType::Clip;
+    sWalk.MotionAssetRef = "Assets/Anims/Walk.kiteasset";
     controller.States.push_back(sWalk);
 
     controller.EntryStateId = "state_idle";
 
-    Axle::TransitionDefinition t1;
+    Kite::TransitionDefinition t1;
     t1.Id = "trans_idle_to_walk";
     t1.FromState = "state_idle";
     t1.ToState = "state_walk";
     t1.CrossfadeSeconds = 0.25f;
 
-    Axle::ConditionDefinition c1;
+    Kite::ConditionDefinition c1;
     c1.Parameter = "param_speed";
-    c1.Operator = Axle::ConditionOperator::Greater;
+    c1.Operator = Kite::ConditionOperator::Greater;
     c1.Operand = 0.1f;
     t1.AllConditions.push_back(c1);
     controller.Transitions.push_back(t1);
@@ -459,7 +459,7 @@ static bool TestAnimationDefinitionsAndValidation() {
     ANIMATION_CHECK(errors.empty(), "No errors on valid controller");
 
     // 2. Similar names remain distinct
-    Axle::StateDefinition sWalkSprint;
+    Kite::StateDefinition sWalkSprint;
     sWalkSprint.Id = "state_walk_sprint";
     sWalkSprint.Name = "Walk_Sprint"; // Similar prefix to "Walk", but distinct
     controller.States.push_back(sWalkSprint);
@@ -468,10 +468,10 @@ static bool TestAnimationDefinitionsAndValidation() {
 
     // 3. Duplicate parameter ID rejected
     auto badController = controller;
-    Axle::ParameterDefinition pDupId;
+    Kite::ParameterDefinition pDupId;
     pDupId.Id = "param_speed"; // duplicate
     pDupId.Name = "Speed2";
-    pDupId.Type = Axle::AnimatorParameterType::Float;
+    pDupId.Type = Kite::AnimatorParameterType::Float;
     pDupId.Default = 1.0f;
     badController.Parameters.push_back(pDupId);
     errors.clear();
@@ -479,7 +479,7 @@ static bool TestAnimationDefinitionsAndValidation() {
 
     // 4. Duplicate state Name rejected
     badController = controller;
-    Axle::StateDefinition sDupName;
+    Kite::StateDefinition sDupName;
     sDupName.Id = "state_another_walk";
     sDupName.Name = "Walk"; // duplicate name
     badController.States.push_back(sDupName);
@@ -519,18 +519,18 @@ static bool TestAnimationDefinitionsAndValidation() {
     // 10. Operator incompatible with parameter type (Bool with Greater operator)
     badController = controller;
     badController.Transitions[0].AllConditions[0].Parameter = "param_grounded";
-    badController.Transitions[0].AllConditions[0].Operator = Axle::ConditionOperator::Greater;
+    badController.Transitions[0].AllConditions[0].Operator = Kite::ConditionOperator::Greater;
     errors.clear();
     ANIMATION_CHECK(!badController.Validate(&errors), "Incompatible operator for Bool parameter rejected");
 
     // 11. Clip Definition validation
-    Axle::AnimationClipDefinition clip;
+    Kite::AnimationClipDefinition clip;
     clip.Id = "clip_run";
     clip.Name = "Run";
     clip.Duration = 1.2f;
     clip.FrameRate = 30.0f;
 
-    Axle::AnimationEventDefinition ev;
+    Kite::AnimationEventDefinition ev;
     ev.Id = "ev_footstep";
     ev.Name = "Footstep";
     ev.Time = 0.3f;
@@ -549,22 +549,22 @@ static bool TestAnimationDefinitionsAndValidation() {
     ANIMATION_CHECK(!clip.Validate(&errors), "Event time exceeding clip duration rejected");
 
     // 12. Skeleton Definition and signature
-    Axle::SkeletonDefinition skelDef;
+    Kite::SkeletonDefinition skelDef;
     skelDef.Id = "skel_hero";
     skelDef.Name = "HeroSkeleton";
-    Axle::Bone bRoot;
+    Kite::Bone bRoot;
     bRoot.Name = "Root";
     bRoot.ParentID = -1;
     skelDef.Bones.push_back(bRoot);
-    Axle::Bone bSpine;
+    Kite::Bone bSpine;
     bSpine.Name = "Spine";
     bSpine.ParentID = 0;
     skelDef.Bones.push_back(bSpine);
 
     errors.clear();
     ANIMATION_CHECK(skelDef.Validate(&errors), "Valid SkeletonDefinition passes");
-    std::string sig1 = Axle::SkeletonDefinition::ComputeSignature(skelDef.Bones);
-    std::string sig2 = Axle::SkeletonDefinition::ComputeSignature(skelDef.Bones);
+    std::string sig1 = Kite::SkeletonDefinition::ComputeSignature(skelDef.Bones);
+    std::string sig2 = Kite::SkeletonDefinition::ComputeSignature(skelDef.Bones);
     ANIMATION_CHECK(!sig1.empty() && sig1 == sig2, "Skeleton signature is deterministic");
 
     return true;
@@ -575,28 +575,28 @@ static bool TestAnimationCodecRoundTripAndAtomicSave() {
     std::error_code ec;
     std::filesystem::create_directories(testDir, ec);
 
-    std::string skelFile = (testDir / "test_skel.axleasset").string();
-    std::string ctrlFile = (testDir / "test_ctrl.axleasset").string();
-    std::string clipFile = (testDir / "test_clip.axleasset").string();
+    std::string skelFile = (testDir / "test_skel.kiteasset").string();
+    std::string ctrlFile = (testDir / "test_ctrl.kiteasset").string();
+    std::string clipFile = (testDir / "test_clip.kiteasset").string();
 
     // 1. Skeleton Round Trip
-    Axle::SkeletonDefinition skelDef;
+    Kite::SkeletonDefinition skelDef;
     skelDef.Id = "skel_001";
     skelDef.Name = "TestRig";
-    Axle::Bone r;
+    Kite::Bone r;
     r.Name = "Root";
     r.ParentID = -1;
     skelDef.Bones.push_back(r);
-    Axle::Bone c;
+    Kite::Bone c;
     c.Name = "Spine";
     c.ParentID = 0;
     c.LocalTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0, 1, 0));
     skelDef.Bones.push_back(c);
 
     std::string err;
-    ANIMATION_CHECK(Axle::AnimationAssetCodec::SaveSkeleton(skelFile, skelDef, &err), "SaveSkeleton succeeds");
-    Axle::SkeletonDefinition loadedSkel;
-    ANIMATION_CHECK(Axle::AnimationAssetCodec::LoadSkeleton(skelFile, loadedSkel, &err), "LoadSkeleton succeeds");
+    ANIMATION_CHECK(Kite::AnimationAssetCodec::SaveSkeleton(skelFile, skelDef, &err), "SaveSkeleton succeeds");
+    Kite::SkeletonDefinition loadedSkel;
+    ANIMATION_CHECK(Kite::AnimationAssetCodec::LoadSkeleton(skelFile, loadedSkel, &err), "LoadSkeleton succeeds");
     ANIMATION_CHECK(loadedSkel.Id == skelDef.Id, "Skeleton ID matches");
     ANIMATION_CHECK(loadedSkel.Name == skelDef.Name, "Skeleton Name matches");
     ANIMATION_CHECK(loadedSkel.Bones.size() == 2, "Loaded skeleton has 2 bones");
@@ -605,55 +605,55 @@ static bool TestAnimationCodecRoundTripAndAtomicSave() {
     ANIMATION_CHECK(loadedSkel.Bones[1].ParentID == 0, "Bone 1 ParentID matches");
 
     // 2. AnimatorController Round Trip
-    Axle::AnimatorControllerDefinition ctrlDef;
+    Kite::AnimatorControllerDefinition ctrlDef;
     ctrlDef.Id = "ctrl_001";
     ctrlDef.Name = "PlayerLocomotion";
-    ctrlDef.SkeletonRef = "test_skel.axleasset";
+    ctrlDef.SkeletonRef = "test_skel.kiteasset";
     ctrlDef.EntryStateId = "st_idle";
 
-    Axle::ParameterDefinition pFloat;
+    Kite::ParameterDefinition pFloat;
     pFloat.Id = "p_spd";
     pFloat.Name = "Speed";
-    pFloat.Type = Axle::AnimatorParameterType::Float;
+    pFloat.Type = Kite::AnimatorParameterType::Float;
     pFloat.Default = 1.5f;
     ctrlDef.Parameters.push_back(pFloat);
 
-    Axle::ParameterDefinition pInt;
+    Kite::ParameterDefinition pInt;
     pInt.Id = "p_mode";
     pInt.Name = "Mode";
-    pInt.Type = Axle::AnimatorParameterType::Int;
+    pInt.Type = Kite::AnimatorParameterType::Int;
     pInt.Default = 3;
     ctrlDef.Parameters.push_back(pInt);
 
-    Axle::StateDefinition stIdle;
+    Kite::StateDefinition stIdle;
     stIdle.Id = "st_idle";
     stIdle.Name = "Idle";
-    stIdle.NodeType = Axle::AnimationNodeType::Clip;
-    stIdle.MotionAssetRef = "idle.axleasset";
+    stIdle.NodeType = Kite::AnimationNodeType::Clip;
+    stIdle.MotionAssetRef = "idle.kiteasset";
     ctrlDef.States.push_back(stIdle);
 
-    Axle::StateDefinition stWalk;
+    Kite::StateDefinition stWalk;
     stWalk.Id = "st_walk";
     stWalk.Name = "Walk";
-    stWalk.NodeType = Axle::AnimationNodeType::Clip;
-    stWalk.MotionAssetRef = "walk.axleasset";
+    stWalk.NodeType = Kite::AnimationNodeType::Clip;
+    stWalk.MotionAssetRef = "walk.kiteasset";
     ctrlDef.States.push_back(stWalk);
 
-    Axle::TransitionDefinition tr;
+    Kite::TransitionDefinition tr;
     tr.Id = "tr_001";
     tr.FromState = "st_idle";
     tr.ToState = "st_walk";
     tr.CrossfadeSeconds = 0.3f;
-    Axle::ConditionDefinition c1;
+    Kite::ConditionDefinition c1;
     c1.Parameter = "p_spd";
-    c1.Operator = Axle::ConditionOperator::Greater;
+    c1.Operator = Kite::ConditionOperator::Greater;
     c1.Operand = 0.5f;
     tr.AllConditions.push_back(c1);
     ctrlDef.Transitions.push_back(tr);
 
-    ANIMATION_CHECK(Axle::AnimationAssetCodec::SaveAnimatorController(ctrlFile, ctrlDef, &err), "SaveAnimatorController succeeds");
-    Axle::AnimatorControllerDefinition loadedCtrl;
-    ANIMATION_CHECK(Axle::AnimationAssetCodec::LoadAnimatorController(ctrlFile, loadedCtrl, &err), "LoadAnimatorController succeeds");
+    ANIMATION_CHECK(Kite::AnimationAssetCodec::SaveAnimatorController(ctrlFile, ctrlDef, &err), "SaveAnimatorController succeeds");
+    Kite::AnimatorControllerDefinition loadedCtrl;
+    ANIMATION_CHECK(Kite::AnimationAssetCodec::LoadAnimatorController(ctrlFile, loadedCtrl, &err), "LoadAnimatorController succeeds");
     ANIMATION_CHECK(loadedCtrl.Id == ctrlDef.Id, "Controller Id matches");
     ANIMATION_CHECK(loadedCtrl.Name == ctrlDef.Name, "Controller Name matches");
     ANIMATION_CHECK(loadedCtrl.EntryStateId == "st_idle", "Controller EntryState matches");
@@ -664,26 +664,26 @@ static bool TestAnimationCodecRoundTripAndAtomicSave() {
     ANIMATION_CHECK(loadedCtrl.Transitions[0].AllConditions.size() == 1, "Loaded transition condition count matches");
 
     // 3. AnimationClip Round Trip
-    Axle::AnimationClipDefinition clipDef;
+    Kite::AnimationClipDefinition clipDef;
     clipDef.Id = "clip_001";
     clipDef.Name = "WalkForward";
     clipDef.Duration = 1.0f;
     clipDef.FrameRate = 60.0f;
-    Axle::AnimationChannel ch;
+    Kite::AnimationChannel ch;
     ch.BoneName = "Spine";
-    Axle::Keyframe<glm::vec3> pk0{0.0f, glm::vec3(0.0f)};
-    Axle::Keyframe<glm::vec3> pk1{1.0f, glm::vec3(0.0f, 2.0f, 0.0f)};
+    Kite::Keyframe<glm::vec3> pk0{0.0f, glm::vec3(0.0f)};
+    Kite::Keyframe<glm::vec3> pk1{1.0f, glm::vec3(0.0f, 2.0f, 0.0f)};
     ch.Positions = {pk0, pk1};
     clipDef.Channels.push_back(ch);
-    Axle::AnimationEventDefinition ev;
+    Kite::AnimationEventDefinition ev;
     ev.Id = "ev_step";
     ev.Name = "StepSound";
     ev.Time = 0.5f;
     clipDef.Events.push_back(ev);
 
-    ANIMATION_CHECK(Axle::AnimationAssetCodec::SaveAnimationClip(clipFile, clipDef, &err), "SaveAnimationClip succeeds");
-    Axle::AnimationClipDefinition loadedClip;
-    ANIMATION_CHECK(Axle::AnimationAssetCodec::LoadAnimationClip(clipFile, loadedClip, &err), "LoadAnimationClip succeeds");
+    ANIMATION_CHECK(Kite::AnimationAssetCodec::SaveAnimationClip(clipFile, clipDef, &err), "SaveAnimationClip succeeds");
+    Kite::AnimationClipDefinition loadedClip;
+    ANIMATION_CHECK(Kite::AnimationAssetCodec::LoadAnimationClip(clipFile, loadedClip, &err), "LoadAnimationClip succeeds");
     ANIMATION_CHECK(loadedClip.Id == clipDef.Id, "Clip Id matches");
     ANIMATION_CHECK(loadedClip.Duration == 1.0f, "Clip duration matches");
     ANIMATION_CHECK(loadedClip.Channels.size() == 1, "Clip channel count matches");
@@ -693,12 +693,12 @@ static bool TestAnimationCodecRoundTripAndAtomicSave() {
     // 4. Atomic Save Failure Preserves Old File
     std::string canaryFile = (testDir / "canary.txt").string();
     std::string originalGoodContent = "GOOD_ORIGINAL_PAYLOAD";
-    ANIMATION_CHECK(Axle::AnimationAssetCodec::WriteTextFileAtomically(canaryFile, originalGoodContent), "Write initial canary file");
+    ANIMATION_CHECK(Kite::AnimationAssetCodec::WriteTextFileAtomically(canaryFile, originalGoodContent), "Write initial canary file");
 
     // Attempt to write atomically with empty path -> failure
-    bool failedSave = Axle::AnimationAssetCodec::WriteTextFileAtomically("", "CORRUPT_PAYLOAD", &err);
+    bool failedSave = Kite::AnimationAssetCodec::WriteTextFileAtomically("", "CORRUPT_PAYLOAD", &err);
     ANIMATION_CHECK(!failedSave, "Write with empty filepath correctly fails");
-    ANIMATION_CHECK(Axle::FileSystem::ReadTextFile(canaryFile) == originalGoodContent, "Canary file preserved unchanged on failure");
+    ANIMATION_CHECK(Kite::FileSystem::ReadTextFile(canaryFile) == originalGoodContent, "Canary file preserved unchanged on failure");
 
     // Clean up temporary files
     std::filesystem::remove_all(testDir, ec);
@@ -712,22 +712,22 @@ static bool TestCookedGeometryBakeAndTruncatedBinaryRejection() {
 
     std::string binFile = (testDir / "mesh.bin").string();
 
-    Axle::SkeletalMeshData meshData;
+    Kite::SkeletalMeshData meshData;
     meshData.Name = "TestMesh";
-    Axle::SkeletalVertex v0;
+    Kite::SkeletalVertex v0;
     v0.Position = {0.0f, 0.0f, 0.0f};
     v0.Normal = {0.0f, 1.0f, 0.0f};
     v0.AddBoneData(0, 0.7f);
     v0.AddBoneData(1, 0.3f);
     v0.NormalizeWeights(0);
 
-    Axle::SkeletalVertex v1;
+    Kite::SkeletalVertex v1;
     v1.Position = {1.0f, 0.0f, 0.0f};
     v1.Normal = {0.0f, 1.0f, 0.0f};
     v1.AddBoneData(0, 1.0f);
     v1.NormalizeWeights(0);
 
-    Axle::SkeletalVertex v2;
+    Kite::SkeletalVertex v2;
     v2.Position = {0.0f, 1.0f, 0.0f};
     v2.Normal = {0.0f, 1.0f, 0.0f};
     v2.AddBoneData(1, 1.0f);
@@ -738,32 +738,32 @@ static bool TestCookedGeometryBakeAndTruncatedBinaryRejection() {
 
     std::string err;
     std::string signature = "SIG_SKELETON_XYZ_123";
-    ANIMATION_CHECK(Axle::AnimationAssetCodec::BakeSkeletalMeshGeometry(binFile, meshData, signature, &err), "BakeSkeletalMeshGeometry succeeds");
+    ANIMATION_CHECK(Kite::AnimationAssetCodec::BakeSkeletalMeshGeometry(binFile, meshData, signature, &err), "BakeSkeletalMeshGeometry succeeds");
 
-    Axle::SkeletalMeshData loadedData;
+    Kite::SkeletalMeshData loadedData;
     std::string loadedSig;
-    ANIMATION_CHECK(Axle::AnimationAssetCodec::LoadSkeletalMeshGeometry(binFile, loadedData, &loadedSig, &err), "LoadSkeletalMeshGeometry succeeds");
+    ANIMATION_CHECK(Kite::AnimationAssetCodec::LoadSkeletalMeshGeometry(binFile, loadedData, &loadedSig, &err), "LoadSkeletalMeshGeometry succeeds");
     ANIMATION_CHECK(loadedSig == signature, "Baked geometry signature matches");
     ANIMATION_CHECK(loadedData.Vertices.size() == 3, "Loaded geometry has 3 vertices");
     ANIMATION_CHECK(loadedData.Indices.size() == 3, "Loaded geometry has 3 indices");
-    ANIMATION_CHECK(Axle::AnimationTests::Near(loadedData.Vertices[0].JointWeights[0], 0.7f), "Bone weight 0 preserved");
-    ANIMATION_CHECK(Axle::AnimationTests::Near(loadedData.Vertices[0].JointWeights[1], 0.3f), "Bone weight 1 preserved");
+    ANIMATION_CHECK(Kite::AnimationTests::Near(loadedData.Vertices[0].JointWeights[0], 0.7f), "Bone weight 0 preserved");
+    ANIMATION_CHECK(Kite::AnimationTests::Near(loadedData.Vertices[0].JointWeights[1], 0.3f), "Bone weight 1 preserved");
 
     // Test truncated binary rejection
     std::string truncFile = (testDir / "truncated.bin").string();
-    std::vector<uint8_t> validBytes = Axle::FileSystem::ReadBinaryFile(binFile);
+    std::vector<uint8_t> validBytes = Kite::FileSystem::ReadBinaryFile(binFile);
     ANIMATION_CHECK(!validBytes.empty(), "Valid bytes read back");
 
     // Truncate to 10 bytes (smaller than header)
     std::vector<uint8_t> smallBytes(validBytes.begin(), validBytes.begin() + 10);
-    Axle::AnimationAssetCodec::WriteBinaryFileAtomically(truncFile, smallBytes.data(), smallBytes.size());
-    Axle::SkeletalMeshData badData;
-    ANIMATION_CHECK(!Axle::AnimationAssetCodec::LoadSkeletalMeshGeometry(truncFile, badData, nullptr, &err), "Truncated header rejected");
+    Kite::AnimationAssetCodec::WriteBinaryFileAtomically(truncFile, smallBytes.data(), smallBytes.size());
+    Kite::SkeletalMeshData badData;
+    ANIMATION_CHECK(!Kite::AnimationAssetCodec::LoadSkeletalMeshGeometry(truncFile, badData, nullptr, &err), "Truncated header rejected");
 
     // Truncate halfway through vertex payload
     std::vector<uint8_t> partialBytes(validBytes.begin(), validBytes.begin() + validBytes.size() - 20);
-    Axle::AnimationAssetCodec::WriteBinaryFileAtomically(truncFile, partialBytes.data(), partialBytes.size());
-    ANIMATION_CHECK(!Axle::AnimationAssetCodec::LoadSkeletalMeshGeometry(truncFile, badData, nullptr, &err), "Truncated vertex payload rejected");
+    Kite::AnimationAssetCodec::WriteBinaryFileAtomically(truncFile, partialBytes.data(), partialBytes.size());
+    ANIMATION_CHECK(!Kite::AnimationAssetCodec::LoadSkeletalMeshGeometry(truncFile, badData, nullptr, &err), "Truncated vertex payload rejected");
 
     // Clean up
     std::filesystem::remove_all(testDir, ec);
@@ -771,7 +771,7 @@ static bool TestCookedGeometryBakeAndTruncatedBinaryRejection() {
 }
 
 static bool TestTypedAnimatorParametersAndPureConditionEvaluator() {
-    Axle::AnimationStateMachine sm("TestSM");
+    Kite::AnimationStateMachine sm("TestSM");
 
     // 1. Trigger Peek without consumption vs CheckAndConsumeTrigger
     sm.SetTrigger("Jump");
@@ -782,84 +782,84 @@ static bool TestTypedAnimatorParametersAndPureConditionEvaluator() {
     ANIMATION_CHECK(!sm.CheckAndConsumeTrigger("Jump"), "Second CheckAndConsumeTrigger returns false");
 
     // 2. Stable-ID rename preserving condition evaluation
-    Axle::ParameterDefinition pSpeed;
+    Kite::ParameterDefinition pSpeed;
     pSpeed.Id = "param_speed_id";
     pSpeed.Name = "Speed";
-    pSpeed.Type = Axle::AnimatorParameterType::Float;
+    pSpeed.Type = Kite::AnimatorParameterType::Float;
     pSpeed.Default = 0.0f;
     sm.DeclareParameter(pSpeed);
 
     sm.SetFloat("Speed", 3.5f);
-    ANIMATION_CHECK(Axle::AnimationTests::Near(sm.GetFloat("param_speed_id"), 3.5f), "SetFloat by Name updates stable ID");
-    ANIMATION_CHECK(Axle::AnimationTests::Near(sm.GetFloat("Speed"), 3.5f), "GetFloat by Name returns 3.5");
+    ANIMATION_CHECK(Kite::AnimationTests::Near(sm.GetFloat("param_speed_id"), 3.5f), "SetFloat by Name updates stable ID");
+    ANIMATION_CHECK(Kite::AnimationTests::Near(sm.GetFloat("Speed"), 3.5f), "GetFloat by Name returns 3.5");
 
     // Rename parameter from "Speed" to "ForwardSpeed"
     ANIMATION_CHECK(sm.RenameParameter("Speed", "ForwardSpeed"), "RenameParameter succeeds");
-    ANIMATION_CHECK(Axle::AnimationTests::Near(sm.GetFloat("ForwardSpeed"), 3.5f), "GetFloat by new name returns 3.5");
+    ANIMATION_CHECK(Kite::AnimationTests::Near(sm.GetFloat("ForwardSpeed"), 3.5f), "GetFloat by new name returns 3.5");
 
     // Setting by new name updates both
     sm.SetFloat("ForwardSpeed", 5.0f);
-    ANIMATION_CHECK(Axle::AnimationTests::Near(sm.GetFloat("param_speed_id"), 5.0f), "Stable ID updated via new parameter name");
+    ANIMATION_CHECK(Kite::AnimationTests::Near(sm.GetFloat("param_speed_id"), 5.0f), "Stable ID updated via new parameter name");
 
     // Condition bound to stable ID evaluates correctly regardless of rename!
-    Axle::ConditionDefinition condSpeed;
+    Kite::ConditionDefinition condSpeed;
     condSpeed.Parameter = "param_speed_id";
-    condSpeed.Operator = Axle::ConditionOperator::Greater;
+    condSpeed.Operator = Kite::ConditionOperator::Greater;
     condSpeed.Operand = 4.0f;
-    ANIMATION_CHECK(Axle::AnimationStateMachine::EvaluateCondition(condSpeed, sm), "Condition bound to stable ID evaluates true after rename");
+    ANIMATION_CHECK(Kite::AnimationStateMachine::EvaluateCondition(condSpeed, sm), "Condition bound to stable ID evaluates true after rename");
 
     // 3. Type mismatch validation
-    ANIMATION_CHECK(sm.ValidateParameterType("param_speed_id", Axle::AnimatorParameterType::Float), "Type validation Float matches");
-    ANIMATION_CHECK(!sm.ValidateParameterType("param_speed_id", Axle::AnimatorParameterType::Int), "Type validation Int rejected for Float param");
-    ANIMATION_CHECK(!sm.ValidateParameterType("param_speed_id", Axle::AnimatorParameterType::Bool), "Type validation Bool rejected for Float param");
+    ANIMATION_CHECK(sm.ValidateParameterType("param_speed_id", Kite::AnimatorParameterType::Float), "Type validation Float matches");
+    ANIMATION_CHECK(!sm.ValidateParameterType("param_speed_id", Kite::AnimatorParameterType::Int), "Type validation Int rejected for Float param");
+    ANIMATION_CHECK(!sm.ValidateParameterType("param_speed_id", Kite::AnimatorParameterType::Bool), "Type validation Bool rejected for Float param");
 
     // 4. Pure condition evaluation across types
-    Axle::ParameterDefinition pStance;
+    Kite::ParameterDefinition pStance;
     pStance.Id = "param_stance_id";
     pStance.Name = "Stance";
-    pStance.Type = Axle::AnimatorParameterType::Int;
+    pStance.Type = Kite::AnimatorParameterType::Int;
     pStance.Default = 1;
     sm.DeclareParameter(pStance);
     sm.SetInt("Stance", 2);
 
-    Axle::ConditionDefinition condIntEq;
+    Kite::ConditionDefinition condIntEq;
     condIntEq.Parameter = "param_stance_id";
-    condIntEq.Operator = Axle::ConditionOperator::Equal;
+    condIntEq.Operator = Kite::ConditionOperator::Equal;
     condIntEq.Operand = 2;
-    ANIMATION_CHECK(Axle::AnimationStateMachine::EvaluateCondition(condIntEq, sm), "Int Equal condition evaluates true");
+    ANIMATION_CHECK(Kite::AnimationStateMachine::EvaluateCondition(condIntEq, sm), "Int Equal condition evaluates true");
 
-    Axle::ConditionDefinition condIntNeq;
+    Kite::ConditionDefinition condIntNeq;
     condIntNeq.Parameter = "param_stance_id";
-    condIntNeq.Operator = Axle::ConditionOperator::NotEqual;
+    condIntNeq.Operator = Kite::ConditionOperator::NotEqual;
     condIntNeq.Operand = 1;
-    ANIMATION_CHECK(Axle::AnimationStateMachine::EvaluateCondition(condIntNeq, sm), "Int NotEqual condition evaluates true");
+    ANIMATION_CHECK(Kite::AnimationStateMachine::EvaluateCondition(condIntNeq, sm), "Int NotEqual condition evaluates true");
 
-    Axle::ParameterDefinition pGrounded;
+    Kite::ParameterDefinition pGrounded;
     pGrounded.Id = "param_grounded_id";
     pGrounded.Name = "IsGrounded";
-    pGrounded.Type = Axle::AnimatorParameterType::Bool;
+    pGrounded.Type = Kite::AnimatorParameterType::Bool;
     pGrounded.Default = true;
     sm.DeclareParameter(pGrounded);
 
-    Axle::ConditionDefinition condBool;
+    Kite::ConditionDefinition condBool;
     condBool.Parameter = "param_grounded_id";
-    condBool.Operator = Axle::ConditionOperator::IsTrue;
-    ANIMATION_CHECK(Axle::AnimationStateMachine::EvaluateCondition(condBool, sm), "Bool IsTrue condition evaluates true");
+    condBool.Operator = Kite::ConditionOperator::IsTrue;
+    ANIMATION_CHECK(Kite::AnimationStateMachine::EvaluateCondition(condBool, sm), "Bool IsTrue condition evaluates true");
     sm.SetBool("IsGrounded", false);
-    ANIMATION_CHECK(!Axle::AnimationStateMachine::EvaluateCondition(condBool, sm), "Bool IsTrue condition evaluates false when grounded false");
+    ANIMATION_CHECK(!Kite::AnimationStateMachine::EvaluateCondition(condBool, sm), "Bool IsTrue condition evaluates false when grounded false");
 
     // Trigger condition evaluation
-    Axle::ConditionDefinition condTrig;
+    Kite::ConditionDefinition condTrig;
     condTrig.Parameter = "Attack";
-    condTrig.Operator = Axle::ConditionOperator::Triggered;
-    ANIMATION_CHECK(!Axle::AnimationStateMachine::EvaluateCondition(condTrig, sm), "Trigger condition false when not set");
+    condTrig.Operator = Kite::ConditionOperator::Triggered;
+    ANIMATION_CHECK(!Kite::AnimationStateMachine::EvaluateCondition(condTrig, sm), "Trigger condition false when not set");
     sm.SetTrigger("Attack");
-    ANIMATION_CHECK(Axle::AnimationStateMachine::EvaluateCondition(condTrig, sm), "Trigger condition true when set (pure evaluate peeks)");
+    ANIMATION_CHECK(Kite::AnimationStateMachine::EvaluateCondition(condTrig, sm), "Trigger condition true when set (pure evaluate peeks)");
     ANIMATION_CHECK(sm.PeekTrigger("Attack"), "Trigger still set after pure evaluateCondition (not consumed)");
 
     // 5. Legacy Speed/IsGrounded compatibility
     sm.SetFloat("Speed", 2.2f);
-    ANIMATION_CHECK(Axle::AnimationTests::Near(sm.GetFloat("Speed"), 2.2f), "Legacy Speed get/set compatible");
+    ANIMATION_CHECK(Kite::AnimationTests::Near(sm.GetFloat("Speed"), 2.2f), "Legacy Speed get/set compatible");
     sm.SetBool("IsGrounded", true);
     ANIMATION_CHECK(sm.GetBool("IsGrounded"), "Legacy IsGrounded get/set compatible");
 
@@ -867,54 +867,54 @@ static bool TestTypedAnimatorParametersAndPureConditionEvaluator() {
 }
 
 static bool TestDeterministicTransitionsAndCrossfades() {
-    auto skeleton = std::make_shared<Axle::Skeleton>("Rig");
-    Axle::Bone root;
+    auto skeleton = std::make_shared<Kite::Skeleton>("Rig");
+    Kite::Bone root;
     root.Name = "Root";
     root.ParentID = -1;
     skeleton->AddBone(root);
     skeleton->ComputeInverseBindMatrices();
 
-    auto clip1s = std::make_shared<Axle::AnimationClip>("Clip1s", 1.0f);
-    auto clip2s = std::make_shared<Axle::AnimationClip>("Clip2s", 2.0f);
+    auto clip1s = std::make_shared<Kite::AnimationClip>("Clip1s", 1.0f);
+    auto clip2s = std::make_shared<Kite::AnimationClip>("Clip2s", 2.0f);
 
     // 1. Priority Selection and Atomic Trigger Consumption
-    Axle::AnimationStateMachine sm("PrioritySM");
+    Kite::AnimationStateMachine sm("PrioritySM");
 
-    Axle::AnimationState stateA;
+    Kite::AnimationState stateA;
     stateA.Name = "StateA";
-    stateA.Type = Axle::AnimationNodeType::Clip;
+    stateA.Type = Kite::AnimationNodeType::Clip;
     stateA.Clip = clip1s;
     sm.AddState(stateA);
 
-    Axle::AnimationState stateLow;
+    Kite::AnimationState stateLow;
     stateLow.Name = "StateLow";
-    stateLow.Type = Axle::AnimationNodeType::Clip;
+    stateLow.Type = Kite::AnimationNodeType::Clip;
     stateLow.Clip = clip1s;
     sm.AddState(stateLow);
 
-    Axle::AnimationState stateHigh;
+    Kite::AnimationState stateHigh;
     stateHigh.Name = "StateHigh";
-    stateHigh.Type = Axle::AnimationNodeType::Clip;
+    stateHigh.Type = Kite::AnimationNodeType::Clip;
     stateHigh.Clip = clip1s;
     sm.AddState(stateHigh);
 
     // Transition Low: Priority = 0, requires Trigger "Action"
-    Axle::AnimationTransition tLow;
+    Kite::AnimationTransition tLow;
     tLow.FromState = "StateA";
     tLow.ToState = "StateLow";
     tLow.Priority = 0;
     tLow.Duration = 0.1f;
-    tLow.Rules.push_back({"Action", Axle::TransitionConditionOperator::Triggered});
+    tLow.Rules.push_back({"Action", Kite::TransitionConditionOperator::Triggered});
     sm.AddTransition(tLow);
 
     // Transition High: Priority = 10, requires "Check" > 5.0f AND Trigger "Action"
-    Axle::AnimationTransition tHigh;
+    Kite::AnimationTransition tHigh;
     tHigh.FromState = "StateA";
     tHigh.ToState = "StateHigh";
     tHigh.Priority = 10;
     tHigh.Duration = 0.1f;
-    tHigh.Rules.push_back({"Check", Axle::TransitionConditionOperator::Greater, 5.0f});
-    tHigh.Rules.push_back({"Action", Axle::TransitionConditionOperator::Triggered});
+    tHigh.Rules.push_back({"Check", Kite::TransitionConditionOperator::Greater, 5.0f});
+    tHigh.Rules.push_back({"Action", Kite::TransitionConditionOperator::Triggered});
     sm.AddTransition(tHigh);
 
     // Case 1A: Check = 2.0f (tHigh condition fails). Action trigger set.
@@ -939,25 +939,25 @@ static bool TestDeterministicTransitionsAndCrossfades() {
     ANIMATION_CHECK(sm.GetCurrentStateName() == "StateHigh", "Deterministic priority: StateHigh (Priority 10) won over StateLow (Priority 0)");
 
     // 2. Zero-duration transition and residual dt carry-over
-    Axle::AnimationStateMachine smZero("ZeroDurationSM");
-    Axle::AnimationState zA;
+    Kite::AnimationStateMachine smZero("ZeroDurationSM");
+    Kite::AnimationState zA;
     zA.Name = "ZA";
-    zA.Type = Axle::AnimationNodeType::Clip;
+    zA.Type = Kite::AnimationNodeType::Clip;
     zA.Clip = clip1s;
     smZero.AddState(zA);
 
-    Axle::AnimationState zB;
+    Kite::AnimationState zB;
     zB.Name = "ZB";
-    zB.Type = Axle::AnimationNodeType::Clip;
+    zB.Type = Kite::AnimationNodeType::Clip;
     zB.Clip = clip2s;
     zB.SpeedMultiplier = 1.0f;
     smZero.AddState(zB);
 
-    Axle::AnimationTransition tZero;
+    Kite::AnimationTransition tZero;
     tZero.FromState = "ZA";
     tZero.ToState = "ZB";
     tZero.Duration = 0.0f; // Zero duration!
-    tZero.Rules.push_back({"Go", Axle::TransitionConditionOperator::Triggered});
+    tZero.Rules.push_back({"Go", Kite::TransitionConditionOperator::Triggered});
     smZero.AddTransition(tZero);
 
     smZero.SetTrigger("Go");
@@ -967,21 +967,21 @@ static bool TestDeterministicTransitionsAndCrossfades() {
     ANIMATION_CHECK(!smZero.IsTransitioning(), "Not transitioning after zero-duration switch");
 
     // 3. Exit-time boundary crossing
-    Axle::AnimationStateMachine smExit("ExitSM");
-    Axle::AnimationState eA;
+    Kite::AnimationStateMachine smExit("ExitSM");
+    Kite::AnimationState eA;
     eA.Name = "EA";
-    eA.Type = Axle::AnimationNodeType::Clip;
+    eA.Type = Kite::AnimationNodeType::Clip;
     eA.Clip = clip1s; // 1 second duration
     eA.Loop = false;
     smExit.AddState(eA);
 
-    Axle::AnimationState eB;
+    Kite::AnimationState eB;
     eB.Name = "EB";
-    eB.Type = Axle::AnimationNodeType::Clip;
+    eB.Type = Kite::AnimationNodeType::Clip;
     eB.Clip = clip1s;
     smExit.AddState(eB);
 
-    Axle::AnimationTransition tExit;
+    Kite::AnimationTransition tExit;
     tExit.FromState = "EA";
     tExit.ToState = "EB";
     tExit.HasExitTime = true;
@@ -1023,98 +1023,98 @@ static bool TestDeterministicTransitionsAndCrossfades() {
 }
 
 static bool TestSceneAndAssemblyAnimationRoundTrip() {
-    auto tempDir = std::filesystem::temp_directory_path() / ("axle_anim_b3_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    auto tempDir = std::filesystem::temp_directory_path() / ("kite_anim_b3_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::filesystem::create_directories(tempDir);
 
     // 1. Setup authored Skeleton and Controller
-    Axle::SkeletalMeshData bipedData;
-    std::shared_ptr<Axle::Skeleton> skeleton;
-    std::vector<std::shared_ptr<Axle::AnimationClip>> bipedClips;
-    ANIMATION_CHECK(Axle::SkeletalMeshImporter::CreateProceduralBiped(bipedData, skeleton, bipedClips), "B3 fixture uses the referenced rig");
+    Kite::SkeletalMeshData bipedData;
+    std::shared_ptr<Kite::Skeleton> skeleton;
+    std::vector<std::shared_ptr<Kite::AnimationClip>> bipedClips;
+    ANIMATION_CHECK(Kite::SkeletalMeshImporter::CreateProceduralBiped(bipedData, skeleton, bipedClips), "B3 fixture uses the referenced rig");
 
-    auto sm = std::make_shared<Axle::AnimationStateMachine>("LocomotionSM");
-    Axle::ParameterDefinition speedParam;
+    auto sm = std::make_shared<Kite::AnimationStateMachine>("LocomotionSM");
+    Kite::ParameterDefinition speedParam;
     speedParam.Id = "Param_Speed";
     speedParam.Name = "Speed";
-    speedParam.Type = Axle::AnimatorParameterType::Float;
+    speedParam.Type = Kite::AnimatorParameterType::Float;
     speedParam.Default = 0.0f;
     sm->DeclareParameter(speedParam);
 
-    Axle::ParameterDefinition jumpParam;
+    Kite::ParameterDefinition jumpParam;
     jumpParam.Id = "Param_Jump";
     jumpParam.Name = "JumpCount";
-    jumpParam.Type = Axle::AnimatorParameterType::Int;
+    jumpParam.Type = Kite::AnimatorParameterType::Int;
     jumpParam.Default = 0;
     sm->DeclareParameter(jumpParam);
 
-    Axle::ParameterDefinition groundedParam;
+    Kite::ParameterDefinition groundedParam;
     groundedParam.Id = "Param_Grounded";
     groundedParam.Name = "IsGrounded";
-    groundedParam.Type = Axle::AnimatorParameterType::Bool;
+    groundedParam.Type = Kite::AnimatorParameterType::Bool;
     groundedParam.Default = true;
     sm->DeclareParameter(groundedParam);
 
-    auto clip1 = std::make_shared<Axle::AnimationClip>("ClipIdle", 1.0f);
-    auto clip2 = std::make_shared<Axle::AnimationClip>("ClipWalk", 1.0f);
+    auto clip1 = std::make_shared<Kite::AnimationClip>("ClipIdle", 1.0f);
+    auto clip2 = std::make_shared<Kite::AnimationClip>("ClipWalk", 1.0f);
 
-    Axle::AnimationState stIdle;
+    Kite::AnimationState stIdle;
     stIdle.Name = "Idle";
     stIdle.Clip = clip1;
     sm->AddState(stIdle);
 
-    Axle::AnimationState stWalk;
+    Kite::AnimationState stWalk;
     stWalk.Name = "Walk";
     stWalk.Clip = clip2;
     sm->AddState(stWalk);
 
-    Axle::AnimationTransition trans;
+    Kite::AnimationTransition trans;
     trans.FromState = "Idle";
     trans.ToState = "Walk";
     trans.Duration = 0.2f;
-    trans.Rules.push_back({"Speed", Axle::TransitionConditionOperator::Greater, 0.5f});
+    trans.Rules.push_back({"Speed", Kite::TransitionConditionOperator::Greater, 0.5f});
     sm->AddTransition(trans);
 
-    auto animator = std::make_shared<Axle::Animator>(skeleton);
+    auto animator = std::make_shared<Kite::Animator>(skeleton);
     animator->SetStateMachine(sm);
 
-    // 2. Native .axleasset graph saved into tempDir + Scene round-trip test
-    Axle::SkeletonDefinition skelDef;
+    // 2. Native .kiteasset graph saved into tempDir + Scene round-trip test
+    Kite::SkeletonDefinition skelDef;
     skelDef.Id = "rt_skel"; skelDef.Name = skeleton->GetName(); skelDef.Bones = skeleton->GetBones();
-    skelDef.CompatibilitySignature = Axle::SkeletonDefinition::ComputeSignature(skelDef.Bones);
+    skelDef.CompatibilitySignature = Kite::SkeletonDefinition::ComputeSignature(skelDef.Bones);
 
-    Axle::SkeletalMeshDefinition meshDef;
+    Kite::SkeletalMeshDefinition meshDef;
     meshDef.Id = "rt_mesh"; meshDef.Name = "UnitMesh";
-    meshDef.SkeletonRef = "unit_skel.axleasset"; meshDef.GeometryRef = "unit_geom.skelgeom";
+    meshDef.SkeletonRef = "unit_skel.kiteasset"; meshDef.GeometryRef = "unit_geom.skelgeom";
     meshDef.MaterialSlots = bipedData.MaterialSlots;
 
-    Axle::AnimationClipDefinition idleClipDef;
+    Kite::AnimationClipDefinition idleClipDef;
     idleClipDef.Id = "clip_idle"; idleClipDef.Name = "Idle"; idleClipDef.Duration = 1.0f;
     idleClipDef.CompatibilitySignature = skelDef.CompatibilitySignature;
-    Axle::AnimationChannel idleCh; idleCh.BoneName = skeleton->GetBone(0)->Name;
+    Kite::AnimationChannel idleCh; idleCh.BoneName = skeleton->GetBone(0)->Name;
     idleCh.Positions = { {0.0f, glm::vec3(0.0f)}, {1.0f, glm::vec3(2.0f, 0.0f, 0.0f)} };
     idleClipDef.Channels = { idleCh };
 
-    auto ctrlDef = Axle::AnimationAssetCodec::ExtractDefinitionFromStateMachine(*sm, skeleton.get());
-    ctrlDef.SkeletonRef = "unit_skel.axleasset";
-    ctrlDef.States[0].MotionAssetRef = "unit_idle.axleasset";
-    ctrlDef.States[1].MotionAssetRef = "unit_idle.axleasset";
+    auto ctrlDef = Kite::AnimationAssetCodec::ExtractDefinitionFromStateMachine(*sm, skeleton.get());
+    ctrlDef.SkeletonRef = "unit_skel.kiteasset";
+    ctrlDef.States[0].MotionAssetRef = "unit_idle.kiteasset";
+    ctrlDef.States[1].MotionAssetRef = "unit_idle.kiteasset";
 
-    ANIMATION_CHECK(Axle::AnimationAssetCodec::SaveSkeleton((tempDir / "unit_skel.axleasset").string(), skelDef) &&
-                    Axle::AnimationAssetCodec::BakeSkeletalMeshGeometry((tempDir / "unit_geom.skelgeom").string(), bipedData, skelDef.CompatibilitySignature) &&
-                    Axle::AnimationAssetCodec::SaveSkeletalMesh((tempDir / "unit_mesh.axleasset").string(), meshDef) &&
-                    Axle::AnimationAssetCodec::SaveAnimationClip((tempDir / "unit_idle.axleasset").string(), idleClipDef) &&
-                    Axle::AnimationAssetCodec::SaveAnimatorController((tempDir / "unit_ctrl.axleasset").string(), ctrlDef),
+    ANIMATION_CHECK(Kite::AnimationAssetCodec::SaveSkeleton((tempDir / "unit_skel.kiteasset").string(), skelDef) &&
+                    Kite::AnimationAssetCodec::BakeSkeletalMeshGeometry((tempDir / "unit_geom.skelgeom").string(), bipedData, skelDef.CompatibilitySignature) &&
+                    Kite::AnimationAssetCodec::SaveSkeletalMesh((tempDir / "unit_mesh.kiteasset").string(), meshDef) &&
+                    Kite::AnimationAssetCodec::SaveAnimationClip((tempDir / "unit_idle.kiteasset").string(), idleClipDef) &&
+                    Kite::AnimationAssetCodec::SaveAnimatorController((tempDir / "unit_ctrl.kiteasset").string(), ctrlDef),
                     "Save native animation assets into tempDir");
 
-    auto sceneA = std::make_shared<Axle::Scene>();
+    auto sceneA = std::make_shared<Kite::Scene>();
     auto entityA = sceneA->CreateEntity("AnimatedEntity");
-    auto& smcA = entityA.AddComponent<Axle::SkeletalMeshComponent>();
-    smcA.AssetPath = "unit_mesh.axleasset";
+    auto& smcA = entityA.AddComponent<Kite::SkeletalMeshComponent>();
+    smcA.AssetPath = "unit_mesh.kiteasset";
     smcA.PatternMode = 2;
     smcA.TileScale = 3.5f;
 
-    auto& acA = entityA.AddComponent<Axle::AnimatorComponent>();
-    acA.ControllerPath = "unit_ctrl.axleasset";
+    auto& acA = entityA.AddComponent<Kite::AnimatorComponent>();
+    acA.ControllerPath = "unit_ctrl.kiteasset";
     acA.AnimatorInstance = animator;
     acA.Playing = true;
     acA.PlaybackSpeed = 1.25f;
@@ -1122,33 +1122,33 @@ static bool TestSceneAndAssemblyAnimationRoundTrip() {
     acA.SetInt("JumpCount", 7);
     acA.SetBool("IsGrounded", false);
 
-    std::filesystem::path scenePath = tempDir / "TestScene.axle";
-    Axle::SceneSerializer serializer(sceneA.get());
+    std::filesystem::path scenePath = tempDir / "TestScene.kite";
+    Kite::SceneSerializer serializer(sceneA.get());
     bool savedScene = serializer.Serialize(scenePath);
     ANIMATION_CHECK(savedScene, "Scene serialized successfully with skeletal components");
 
     // Deserialize scene into fresh Scene instance
-    auto sceneB = std::make_shared<Axle::Scene>();
-    Axle::SceneSerializer deserializer(sceneB.get());
+    auto sceneB = std::make_shared<Kite::Scene>();
+    Kite::SceneSerializer deserializer(sceneB.get());
     bool loadedScene = deserializer.Deserialize(scenePath);
     ANIMATION_CHECK(loadedScene, "Scene deserialized successfully");
 
     // Verify deserialized components
-    auto viewB = sceneB->GetRegistry().view<Axle::SkeletalMeshComponent, Axle::AnimatorComponent>();
+    auto viewB = sceneB->GetRegistry().view<Kite::SkeletalMeshComponent, Kite::AnimatorComponent>();
     size_t countB = 0;
     for (auto ent : viewB) {
         countB++;
-        auto& smcB = viewB.get<Axle::SkeletalMeshComponent>(ent);
-        auto& acB = viewB.get<Axle::AnimatorComponent>(ent);
+        auto& smcB = viewB.get<Kite::SkeletalMeshComponent>(ent);
+        auto& acB = viewB.get<Kite::AnimatorComponent>(ent);
 
-        ANIMATION_CHECK(smcB.AssetPath == "unit_mesh.axleasset", "SkeletalMesh AssetPath preserved");
-        ANIMATION_CHECK(smcB.Mesh != nullptr, "SkeletalMesh resolved from native .axleasset");
+        ANIMATION_CHECK(smcB.AssetPath == "unit_mesh.kiteasset", "SkeletalMesh AssetPath preserved");
+        ANIMATION_CHECK(smcB.Mesh != nullptr, "SkeletalMesh resolved from native .kiteasset");
         ANIMATION_CHECK(smcB.PatternMode == 2, "SkeletalMesh PatternMode preserved");
         ANIMATION_CHECK(std::abs(smcB.TileScale - 3.5f) < 1e-4f, "SkeletalMesh TileScale preserved");
 
         ANIMATION_CHECK(acB.Playing == true, "Animator Playing state preserved");
         ANIMATION_CHECK(std::abs(acB.PlaybackSpeed - 1.25f) < 1e-4f, "Animator PlaybackSpeed preserved");
-        ANIMATION_CHECK(acB.AnimatorInstance != nullptr, "AnimatorInstance reconstructed from native .axleasset controller");
+        ANIMATION_CHECK(acB.AnimatorInstance != nullptr, "AnimatorInstance reconstructed from native .kiteasset controller");
         ANIMATION_CHECK(acB.GetFloat("Speed") == 2.5f, "Float parameter override restored");
         ANIMATION_CHECK(acB.GetInt("JumpCount") == 7, "Int parameter override restored");
         ANIMATION_CHECK(acB.GetBool("IsGrounded") == false, "Bool parameter override restored");
@@ -1156,45 +1156,45 @@ static bool TestSceneAndAssemblyAnimationRoundTrip() {
     ANIMATION_CHECK(countB == 1, "Exactly one animated entity in deserialized scene");
 
     // 3. Missing external controller leaves explicit diagnostic and preserves overrides cleanly (no inline hex fallback)
-    auto sceneC = std::make_shared<Axle::Scene>();
+    auto sceneC = std::make_shared<Kite::Scene>();
     auto entityC = sceneC->CreateEntity("MissingFileEntity");
-    auto& smcC = entityC.AddComponent<Axle::SkeletalMeshComponent>();
-    smcC.AssetPath = "unit_mesh.axleasset";
-    auto& acC = entityC.AddComponent<Axle::AnimatorComponent>();
-    acC.ControllerPath = "nonexistent/missing_controller.axleasset";
+    auto& smcC = entityC.AddComponent<Kite::SkeletalMeshComponent>();
+    smcC.AssetPath = "unit_mesh.kiteasset";
+    auto& acC = entityC.AddComponent<Kite::AnimatorComponent>();
+    acC.ControllerPath = "nonexistent/missing_controller.kiteasset";
     acC.SetFloat("Speed", 4.0f);
 
-    std::filesystem::path sceneMissingPath = tempDir / "SceneMissing.axle";
-    Axle::SceneSerializer serC(sceneC.get());
+    std::filesystem::path sceneMissingPath = tempDir / "SceneMissing.kite";
+    Kite::SceneSerializer serC(sceneC.get());
     serC.Serialize(sceneMissingPath);
 
-    auto sceneD = std::make_shared<Axle::Scene>();
-    Axle::SceneSerializer deserD(sceneD.get());
+    auto sceneD = std::make_shared<Kite::Scene>();
+    Kite::SceneSerializer deserD(sceneD.get());
     bool loadedMissing = deserD.Deserialize(sceneMissingPath);
     ANIMATION_CHECK(loadedMissing, "Scene deserialized cleanly when external controller is missing");
-    auto viewD = sceneD->GetRegistry().view<Axle::AnimatorComponent>();
+    auto viewD = sceneD->GetRegistry().view<Kite::AnimatorComponent>();
     for (auto ent : viewD) {
-        auto& acD = viewD.get<Axle::AnimatorComponent>(ent);
+        auto& acD = viewD.get<Kite::AnimatorComponent>(ent);
         ANIMATION_CHECK(acD.AnimatorInstance == nullptr && !acD.BindingDiagnostic.empty(),
                         "Missing external controller sets BindingDiagnostic instead of silent hex recovery");
         ANIMATION_CHECK(acD.GetFloat("Speed") == 4.0f, "Parameter override preserved with missing external file");
     }
 
     // 4. Two scene instances deserialize independent runtime states
-    auto sceneDouble = std::make_shared<Axle::Scene>();
-    Axle::SceneSerializer deserDouble(sceneDouble.get());
+    auto sceneDouble = std::make_shared<Kite::Scene>();
+    Kite::SceneSerializer deserDouble(sceneDouble.get());
     deserDouble.Deserialize(scenePath);
 
-    auto viewOrig = sceneDouble->GetRegistry().view<Axle::AnimatorComponent>();
-    Axle::Entity firstEntity;
+    auto viewOrig = sceneDouble->GetRegistry().view<Kite::AnimatorComponent>();
+    Kite::Entity firstEntity;
     for (auto ent : viewOrig) {
         firstEntity = { ent, sceneDouble.get() };
         break;
     }
-    Axle::Entity secondEntity = sceneDouble->DuplicateEntity(firstEntity);
+    Kite::Entity secondEntity = sceneDouble->DuplicateEntity(firstEntity);
 
-    auto& ac1 = firstEntity.GetComponent<Axle::AnimatorComponent>();
-    auto& ac2 = secondEntity.GetComponent<Axle::AnimatorComponent>();
+    auto& ac1 = firstEntity.GetComponent<Kite::AnimatorComponent>();
+    auto& ac2 = secondEntity.GetComponent<Kite::AnimatorComponent>();
 
     ANIMATION_CHECK(ac1.AnimatorInstance != ac2.AnimatorInstance, "Distinct AnimatorInstance pointers across instances");
     ANIMATION_CHECK(ac1.AnimatorInstance->GetStateMachine() != ac2.AnimatorInstance->GetStateMachine(), "Distinct state machine instances");
@@ -1207,11 +1207,11 @@ static bool TestSceneAndAssemblyAnimationRoundTrip() {
     ANIMATION_CHECK(ac2.GetFloat("Speed") == 2.5f, "Instance 2 parameter completely isolated from instance 1");
 
     // 5. Prefab serialization, LoadPrefabDocument, and SavePrefabDocument round trip
-    std::filesystem::path asmPath = tempDir / "TestAssembly.axleasset";
-    bool savedAsm = Axle::PrefabSerializer::Serialize(asmPath, firstEntity);
+    std::filesystem::path asmPath = tempDir / "TestAssembly.kiteasset";
+    bool savedAsm = Kite::PrefabSerializer::Serialize(asmPath, firstEntity);
     ANIMATION_CHECK(savedAsm, "PrefabSerializer serialized entity with skeletal components");
 
-    Axle::PrefabDocument asmData = Axle::PrefabSerializer::LoadPrefabDocument(asmPath);
+    Kite::PrefabDocument asmData = Kite::PrefabSerializer::LoadPrefabDocument(asmPath);
     ANIMATION_CHECK(asmData.IsValid, "LoadPrefabDocument loaded valid prefab data");
     ANIMATION_CHECK(asmData.RootNode.HasComponent("SkeletalMeshComponent"), "PrefabNode contains SkeletalMeshComponent");
     ANIMATION_CHECK(asmData.RootNode.HasComponent("AnimatorComponent"), "PrefabNode contains AnimatorComponent");
@@ -1220,17 +1220,17 @@ static bool TestSceneAndAssemblyAnimationRoundTrip() {
     ANIMATION_CHECK(speedProp && speedProp->AsFloat() == 99.0f, "PrefabNode preserved Animator parameter override");
 
     // Save prefab data back out
-    std::filesystem::path asmSavedPath = tempDir / "TestAssemblyResaved.axleasset";
-    bool resavedAsm = Axle::PrefabSerializer::SavePrefabDocument(asmSavedPath, asmData);
+    std::filesystem::path asmSavedPath = tempDir / "TestAssemblyResaved.kiteasset";
+    bool resavedAsm = Kite::PrefabSerializer::SavePrefabDocument(asmSavedPath, asmData);
     ANIMATION_CHECK(resavedAsm, "SavePrefabDocument wrote prefab data cleanly");
 
     // Deserialize resaved prefab into target scene
-    auto sceneAsm = std::make_shared<Axle::Scene>();
-    Axle::Entity spawnedAsm = Axle::PrefabSerializer::Deserialize(asmSavedPath, sceneAsm.get());
+    auto sceneAsm = std::make_shared<Kite::Scene>();
+    Kite::Entity spawnedAsm = Kite::PrefabSerializer::Deserialize(asmSavedPath, sceneAsm.get());
     ANIMATION_CHECK((bool)spawnedAsm, "Spawned entity from prefab is valid");
-    ANIMATION_CHECK(spawnedAsm.HasComponent<Axle::SkeletalMeshComponent>(), "Spawned prefab entity has SkeletalMeshComponent");
-    ANIMATION_CHECK(spawnedAsm.HasComponent<Axle::AnimatorComponent>(), "Spawned prefab entity has AnimatorComponent");
-    auto& acSpawned = spawnedAsm.GetComponent<Axle::AnimatorComponent>();
+    ANIMATION_CHECK(spawnedAsm.HasComponent<Kite::SkeletalMeshComponent>(), "Spawned prefab entity has SkeletalMeshComponent");
+    ANIMATION_CHECK(spawnedAsm.HasComponent<Kite::AnimatorComponent>(), "Spawned prefab entity has AnimatorComponent");
+    auto& acSpawned = spawnedAsm.GetComponent<Kite::AnimatorComponent>();
     ANIMATION_CHECK(acSpawned.AnimatorInstance != nullptr, "Spawned prefab entity has active AnimatorInstance");
 
     // Clean up temporary files
@@ -1248,9 +1248,9 @@ bool RunAnimationBatch4Tests();
 bool RunAnimationBatch5Tests();
 
 int main(int argc, char** argv) {
-    Axle::Tests::InitializeWorkspace();
+    Kite::Tests::InitializeWorkspace();
     if (argc == 2 && std::string_view(argv[1]) == "--self-test-failure")
-        return Axle::AnimationTests::Check(false, "Intentional harness failure", __FILE__, __LINE__) ? 0 : 1;
+        return Kite::AnimationTests::Check(false, "Intentional harness failure", __FILE__, __LINE__) ? 0 : 1;
     std::cout << "Animation unit tests: device-free CPU evaluation\n";
     if (!RunAnimationCorrectionTests()) return 1;
     if (!RunAnimationDocumentUnitTests()) return 1;

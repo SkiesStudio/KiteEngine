@@ -1,7 +1,7 @@
-#include <Axle/Log.hpp>
+#include <Kite/Log.hpp>
 #include <spdlog/sinks/stdout_color_sinks.h>
 
-namespace Axle {
+namespace Kite {
 
     std::shared_ptr<spdlog::logger> Log::s_CoreLogger;
     std::shared_ptr<spdlog::logger> Log::s_ClientLogger;
@@ -13,7 +13,7 @@ namespace Axle {
         spdlog::set_pattern("%^[%T.%e] [%n] %v%$");
 
         if (!s_CoreLogger) {
-            s_CoreLogger = spdlog::stdout_color_mt("AXLE");
+            s_CoreLogger = spdlog::stdout_color_mt("KITE");
             s_CoreLogger->set_level(spdlog::level::trace);
         }
 

@@ -1,10 +1,10 @@
-#include <Axle/RectTransformGizmo.hpp>
-#include <Axle/UI/UILayoutEngine.hpp>
+#include <Kite/RectTransformGizmo.hpp>
+#include <Kite/UI/UILayoutEngine.hpp>
 #include <algorithm>
 #include <cmath>
 #include <string>
 
-namespace Axle {
+namespace Kite {
 
     static inline ImVec2 ToIm(const glm::vec2& v) { return ImVec2(v.x, v.y); }
     static inline glm::vec2 ToGlm(const ImVec2& v) { return glm::vec2(v.x, v.y); }
@@ -447,4 +447,4 @@ namespace Axle {
         return glm::vec2(inc, inc);
     }
 
-} // namespace Axle
+} // namespace Kite

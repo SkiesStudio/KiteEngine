@@ -1,13 +1,13 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/GeometryVisibilityPolicy.hpp>
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/RenderCapabilities.hpp>
-#include <Axle/RenderGraph.hpp>
-#include <Axle/RenderPass.hpp>
+#include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/RenderCapabilities.hpp>
+#include <Kite/RenderGraph.hpp>
+#include <Kite/RenderPass.hpp>
 #include <array>
 #include <iostream>
 
-using namespace Axle;
+using namespace Kite;
 
 bool RunM23A1CapabilityAndGraphContractUnitTests() {
     std::cout << "[M23-A1] Running capability, space0..space9 ABI, view route, and RenderGraph contract tests...\n";

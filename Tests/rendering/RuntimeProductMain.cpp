@@ -3,28 +3,28 @@
 #include "RuntimeLayer.hpp"
 #include "RuntimeStartup.hpp"
 #include "RuntimeRenderContext.hpp"
-#include <Axle/Application.hpp>
-#include <Axle/SceneVFXSystem.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/UIComponents.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/ImageSource.hpp>
-#include <Axle/ImageTextureCache.hpp>
-#include <Axle/RenderCommand.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
+#include <Kite/Application.hpp>
+#include <Kite/SceneVFXSystem.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/UIComponents.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/ImageSource.hpp>
+#include <Kite/ImageTextureCache.hpp>
+#include <Kite/RenderCommand.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <fstream>
 #include <chrono>
 #include <stdexcept>
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 
 static void Require(bool value,const char* message) { if (!value) throw std::runtime_error(message); }
 static void Write(const std::filesystem::path& path,const std::string& text) {
@@ -34,8 +34,8 @@ static std::filesystem::path Fixture(const std::string& mode,bool cooked) {
     auto root = std::filesystem::absolute("build/agent-runs/OPT-05/runtime-fixtures") /
         (mode+(cooked?"-cooked-":"-loose-")+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::filesystem::create_directories(root/"Resources");
-    std::filesystem::copy(std::filesystem::path(AXLE_RUNTIME_TEST_RESOURCES)/"Shaders",root/"Resources/Shaders",std::filesystem::copy_options::recursive);
-    std::filesystem::copy_file(AXLE_RUNTIME_TEST_SCRIPTS,root/"AxleScripts.dll");
+    std::filesystem::copy(std::filesystem::path(KITE_RUNTIME_TEST_RESOURCES)/"Shaders",root/"Resources/Shaders",std::filesystem::copy_options::recursive);
+    std::filesystem::copy_file(KITE_RUNTIME_TEST_SCRIPTS,root/"KiteScripts.dll");
     Scene scene;
     auto mesh=scene.CreateEntity("Fixture geometry"); mesh.AddComponent<MeshInstance3D>().AssetPath="builtin://cube";
     auto& material=mesh.AddComponent<MaterialComponent>();material.AlbedoColor={1,0,0,1};material.EmissionColor={1,0,0};material.EmissionIntensity=1;
@@ -65,7 +65,7 @@ static std::filesystem::path Fixture(const std::string& mode,bool cooked) {
     config.StartColor={0,1,0,1};config.StartSize=config.EndSize={0.45f,0.45f};
     auto& particles=scene.CreateEntity("Authored effect").AddComponent<VFXComponent>(config);
     particles.InlineDefinition.Name="Authored effect";particles.InlineDefinition.Emitters[0].Name="Authored emitter";
-    scene.CreateEntity("Authored HUD").AddComponent<UICanvasComponent>().AssetPath="hud.axleasset";
+    scene.CreateEntity("Authored HUD").AddComponent<UICanvasComponent>().AssetPath="hud.kiteasset";
     SceneSerializer serializer(&scene);
     const auto sceneText=serializer.SerializeToString();
     UIDocument document;
@@ -75,17 +75,17 @@ static std::filesystem::path Fixture(const std::string& mode,bool cooked) {
     auto* text=document.CreateNode<UITextNode>(canvas);text->Transform.AnchoredPosition={8,56};text->Text="AX";text->FontSize=32;
     auto* button=document.CreateNode<UIButtonNode>(canvas);button->ID="click";button->Transform.AnchoredPosition={200,180};button->Transform.SizeDelta={80,32};button->OnClickAction="Probe.Click";
     std::string tga(18,'\0');tga[2]=2;tga[12]=1;tga[14]=1;tga[16]=32;tga[17]=0x28;tga.append("\xff\0\0\xff",4);
-    const std::string project="Project:\n  SchemaVersion: 2\n  Name: Runtime fixture\n  StartScene: start.axlescene\n  AssetDirectory: assets\n  RHIBackend: Vulkan\n  Plugins:\n";
+    const std::string project="Project:\n  SchemaVersion: 2\n  Name: Runtime fixture\n  StartScene: start.kitescene\n  AssetDirectory: assets\n  RHIBackend: Vulkan\n  Plugins:\n";
     if (cooked) {
-        PackageWriter package;Require(package.Begin(root/"Data.axlepak"),"package begin");
-        for (const auto& entry : std::vector<std::pair<std::string,std::string>>{{"Project.axleproj",project},{"start.axlescene",sceneText},{"hud.axleasset",document.Serialize()},{"hud.tga",tga}})
+        PackageWriter package;Require(package.Begin(root/"Data.kitepak"),"package begin");
+        for (const auto& entry : std::vector<std::pair<std::string,std::string>>{{"Project.kiteproj",project},{"start.kitescene",sceneText},{"hud.kiteasset",document.Serialize()},{"hud.tga",tga}})
             Require(package.AddData(entry.first,entry.second.data(),entry.second.size()),"package entry");
         Require(package.Finish(),"package finish");
-        Require(!std::filesystem::exists(root/"Project.axleproj")&&!std::filesystem::exists(root/"assets"),"cooked fixture has no loose authored payload");
+        Require(!std::filesystem::exists(root/"Project.kiteproj")&&!std::filesystem::exists(root/"assets"),"cooked fixture has no loose authored payload");
     } else {
         std::filesystem::create_directories(root/"assets");
-        Write(root/"Project.axleproj",project);Write(root/"assets/start.axlescene",sceneText);
-        Write(root/"assets/hud.axleasset",document.Serialize());Write(root/"assets/hud.tga",tga);
+        Write(root/"Project.kiteproj",project);Write(root/"assets/start.kitescene",sceneText);
+        Write(root/"assets/hud.kiteasset",document.Serialize());Write(root/"assets/hud.tga",tga);
     }
     return root;
 }
@@ -137,7 +137,7 @@ public:
         auto& window=Application::Get().GetWindow();auto width=window.GetWidth(),height=window.GetHeight();
         Require(width==(Frames<3?320u:160u)&&height==(Frames<3?240u:120u),"real window resize reached the player");
         std::vector<uint8_t> pixels;
-        if(Native) {auto* color=RenderService::Get().GetDefaultMainColorTarget();Require(color&&color->GetWidth()==width&&color->GetHeight()==height,"Runtime target follows resize");pixels=Axle::RenderTests::ReadTexture(*color);}
+        if(Native) {auto* color=RenderService::Get().GetDefaultMainColorTarget();Require(color&&color->GetWidth()==width&&color->GetHeight()==height,"Runtime target follows resize");pixels=Kite::RenderTests::ReadTexture(*color);}
         else {
             pixels.resize(width*height*4);glReadBuffer(GL_BACK);glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
             Require(glGetError()==GL_NO_ERROR,"GL Runtime readback");
@@ -201,14 +201,14 @@ public:
 class FailedPresent final : public ApplicationRenderContext {
 public: bool Present(const Window&) override{return false;}void Shutdown() override{}
 };
-#include <Axle/Project.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/ProjectRenderSettingsSync.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/Material.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/MaterialCache.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/ProjectRenderSettingsSync.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/Material.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/MaterialCache.hpp>
 
 static bool RunM15Parity(const std::string& mode) {
     char name[]="runtime", worker[]="--render-thread=worker", alias[]="--render-transient-aliasing=on";
@@ -228,13 +228,13 @@ static bool RunM15Parity(const std::string& mode) {
     FileSystem::SetAssetDirectory(assets);
     AssetManager::Init(assets);
 
-    const auto projPath = root / "U10B2Parity.axleproj";
+    const auto projPath = root / "U10B2Parity.kiteproj";
     {
         auto project = Project::New(root);
         Require(bool(project), "Project::New U10B2Parity");
         auto& cfg = project->GetConfig();
         cfg.Name = "U10B2Parity";
-        cfg.StartScene = "scenes/Parity.axlescene";
+        cfg.StartScene = "scenes/Parity.kitescene";
         cfg.AssetDirectory = "assets";
         cfg.RHIBackend = backendName;
         cfg.HasAuthoredRenderSettings = true;
@@ -248,10 +248,10 @@ static bool RunM15Parity(const std::string& mode) {
         cfg.RenderSettings.Exposure = 0.75f;
         cfg.RenderSettings.MSAASamples = 1;
         ProjectSerializer projSerializer(project);
-        Require(projSerializer.Serialize(projPath), "Save U10B2Parity.axleproj");
+        Require(projSerializer.Serialize(projPath), "Save U10B2Parity.kiteproj");
     }
 
-    const auto matPath = assets / "materials" / "M_Parity.axleasset";
+    const auto matPath = assets / "materials" / "M_Parity.kiteasset";
     {
         Material mat("M_Parity");
         mat.SetAlbedoColor({0.85f, 0.16f, 0.16f, 1.0f});
@@ -260,11 +260,11 @@ static bool RunM15Parity(const std::string& mode) {
         mat.SetClearcoatStrength(0.85f);
         mat.SetSheenEnabled(true);
         mat.SetSheenColor({0.95f, 0.75f, 0.25f});
-        Require(mat.Save(matPath), "Save M_Parity.axleasset");
+        Require(mat.Save(matPath), "Save M_Parity.kiteasset");
     }
     AssetManager::Sync();
 
-    const auto asmPath = assets / "assemblies" / "Rig.axleasset";
+    const auto asmPath = assets / "assemblies" / "Rig.kiteasset";
     {
         Scene authorScene;
         auto sun = authorScene.CreateEntity("ParitySun");
@@ -286,7 +286,7 @@ static bool RunM15Parity(const std::string& mode) {
         sphere.AddComponent<MeshInstance3D>().AssetPath = "builtin://sphere";
         auto& mc = sphere.AddComponent<MaterialComponent>();
         mc.MaterialHandle = AssetManager::GetAssetUUID(matPath);
-        mc.AssetPath = "materials/M_Parity.axleasset";
+        mc.AssetPath = "materials/M_Parity.kiteasset";
         mc.MaterialAsset = MaterialCache::GetMaterial(matPath);
         mc.SyncFromAsset();
 
@@ -294,7 +294,7 @@ static bool RunM15Parity(const std::string& mode) {
         cam.GetComponent<TransformComponent>().Translation = {0.0f, 0.0f, 3.2f};
         cam.AddComponent<CameraComponent>().Primary = true;
 
-        Require(SceneSerializer(&authorScene).Serialize(assets / "scenes" / "Parity.axlescene"), "Save Parity.axlescene");
+        Require(SceneSerializer(&authorScene).Serialize(assets / "scenes" / "Parity.kitescene"), "Save Parity.kitescene");
     }
 
     std::vector<uint8_t> editorReopenedPixels, runtimePixels;
@@ -306,7 +306,7 @@ static bool RunM15Parity(const std::string& mode) {
 
     // 1. Reopen saved project + scene in Editor extraction path (07.2)
     auto reopenedProj = Project::Load(projPath);
-    Require(bool(reopenedProj), "Reload saved .axleproj");
+    Require(bool(reopenedProj), "Reload saved .kiteproj");
     const auto& reopenedCfg = reopenedProj->GetConfig();
     Require(reopenedCfg.RenderSettings.ToneMappingMode == 1 && std::abs(reopenedCfg.RenderSettings.Exposure - 0.75f) < 1e-4f,
         "M15-U10-07.2: saved ProjectRenderSettings persist after reload");
@@ -319,7 +319,7 @@ static bool RunM15Parity(const std::string& mode) {
     }
     {
         Scene reopenedScene;
-        Require(SceneSerializer(&reopenedScene).Deserialize(assets / "scenes" / "Parity.axlescene"), "Reload saved .axlescene");
+        Require(SceneSerializer(&reopenedScene).Deserialize(assets / "scenes" / "Parity.kitescene"), "Reload saved .kitescene");
         auto viewEnt = reopenedScene.GetPrimaryCameraEntity();
         Require(bool(viewEnt), "Reloaded scene preserves Primary Camera");
         PerspectiveCamera cam(45.0f, 1.0f, 0.1f, 200.0f);
@@ -337,7 +337,7 @@ static bool RunM15Parity(const std::string& mode) {
         std::shared_ptr<Framebuffer> fbo;
         if (!native) { fbo = Framebuffer::Create({256, 256, 1, false}); req.GLTargetFBO = fbo; }
         auto readFrame = [&](const std::shared_ptr<Framebuffer>& srcFbo) {
-            if (native) return Axle::RenderTests::ReadTexture(*svc.GetDefaultMainColorTarget());
+            if (native) return Kite::RenderTests::ReadTexture(*svc.GetDefaultMainColorTarget());
             std::vector<uint8_t> out(256u * 256u * 4u);
             srcFbo->Bind();
             glReadPixels(0, 0, 256, 256, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
@@ -349,7 +349,7 @@ static bool RunM15Parity(const std::string& mode) {
 
         // 2. Render Runtime equivalent using Project::Load + RuntimeSettings Sync path (07.3)
         auto runtimeProj = Project::Load(projPath);
-        Require(bool(runtimeProj), "Runtime load .axleproj");
+        Require(bool(runtimeProj), "Runtime load .kiteproj");
         const auto& runtimeCfg = runtimeProj->GetConfig();
         Scene runtimeScene;
         Require(SceneSerializer(&runtimeScene).Deserialize(assets / runtimeCfg.StartScene), "Runtime load StartScene");
@@ -392,11 +392,11 @@ static bool Run(const std::string& mode,bool cooked) {
         !RenderService::Get().GetProductRollout().TransientAliasing,"actual Runtime consumers retain explicit safe product fallback");
     const auto root=Fixture(mode,cooked);std::cout<<"OPT05_RUNTIME_FIXTURE="<<root.generic_string()<<'\n';
     const auto priorDirectory=std::filesystem::current_path();std::filesystem::current_path(root);
-    auto inherited=PrepareRuntimeStartup(root/"Project.axleproj",{});
+    auto inherited=PrepareRuntimeStartup(root/"Project.kiteproj",{});
     Require(inherited.ProjectDefinition&&inherited.Backend.PreferredBackend==RHIType::Vulkan,"project backend resolved before GPU construction, including absolute cooked project path");
     RHIBackendConfig request;request.RawArgument=mode;request.AllowFallback=mode=="fallback";request.EnableValidation=true;
     request.PreferredBackend=mode=="vulkan"?RHIType::Vulkan:mode=="gl"?RHIType::OpenGL:RHIType::Direct3D12;
-    auto startup=PrepareRuntimeStartup(root/"Project.axleproj",request);
+    auto startup=PrepareRuntimeStartup(root/"Project.kiteproj",request);
     Require(startup.Backend.PreferredBackend==request.PreferredBackend,"CLI rendering backend overrides project");
     std::unique_ptr<ScopedRHIFault> fallback;
     if(mode=="fallback")fallback=std::make_unique<ScopedRHIFault>([](std::string_view operation)->std::optional<nri::Result>{if(operation=="CreateDevice")return nri::Result::UNSUPPORTED;return {};});
@@ -436,7 +436,7 @@ static bool Run(const std::string& mode,bool cooked) {
     return true;
 }
 int main(int argc,char** argv) {
-    Axle::RenderTests::ConfigureFailureReporting();Log::Init();JobSystem::Init(2);
+    Kite::RenderTests::ConfigureFailureReporting();Log::Init();JobSystem::Init(2);
     bool passed=false;
     try {passed=(argc>2&&std::string(argv[2])=="m15parity")?RunM15Parity(argv[1]):Run(argc>1?argv[1]:"dx12",argc>2&&std::string(argv[2])=="cooked");}
     catch(const std::exception& error){std::cerr<<"OPT05 Runtime FAIL: "<<error.what()<<'\n';}

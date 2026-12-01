@@ -1,12 +1,12 @@
-#include <Axle/AssetLinter.hpp>
-#include <Axle/CryptoHash.hpp>
-#include <Axle/DerivedCacheStore.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/ProjectCooker.hpp>
+#include <Kite/AssetLinter.hpp>
+#include <Kite/CryptoHash.hpp>
+#include <Kite/DerivedCacheStore.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/ProjectCooker.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -45,23 +45,23 @@ namespace {
         std::filesystem::path Root;
 
         explicit ScopedTempDir(const std::string& tag)
-            : PrevAssetDir(Axle::FileSystem::GetAssetDirectory()) {
+            : PrevAssetDir(Kite::FileSystem::GetAssetDirectory()) {
             const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
             Root = std::filesystem::temp_directory_path() / (tag + "_" + std::to_string(tick));
             std::filesystem::create_directories(Root);
         }
 
         ~ScopedTempDir() {
-            Axle::FileSystem::UnmountPackage();
-            Axle::FileSystem::SetAssetDirectory(PrevAssetDir);
+            Kite::FileSystem::UnmountPackage();
+            Kite::FileSystem::SetAssetDirectory(PrevAssetDir);
             std::error_code ec;
             std::filesystem::remove_all(Root, ec);
         }
     };
 
     struct JobGuard {
-        explicit JobGuard(uint32_t threads = 2u) { Axle::JobSystem::Init(threads); }
-        ~JobGuard() { Axle::JobSystem::Shutdown(); }
+        explicit JobGuard(uint32_t threads = 2u) { Kite::JobSystem::Init(threads); }
+        ~JobGuard() { Kite::JobSystem::Shutdown(); }
     };
 
     struct ProcessResult {
@@ -114,7 +114,7 @@ namespace {
         std::wstring cmdLine = QuoteArgW(exe.wstring());
         for (const auto& a : args) {
             cmdLine += L" ";
-            cmdLine += QuoteArgW(Axle::PathFromUtf8(a).wstring());
+            cmdLine += QuoteArgW(Kite::PathFromUtf8(a).wstring());
         }
 
         PROCESS_INFORMATION pi{};
@@ -180,7 +180,7 @@ namespace {
             bytes[18 + i * 4 + 2] = r;
             bytes[18 + i * 4 + 3] = a;
         }
-        return Axle::FileSystem::WriteBinaryFileAtomically(path, bytes.data(), bytes.size());
+        return Kite::FileSystem::WriteBinaryFileAtomically(path, bytes.data(), bytes.size());
     }
 
     bool CopyDirectoryRecursiveClean(const std::filesystem::path& src, const std::filesystem::path& dst) {
@@ -207,7 +207,7 @@ namespace {
     void WriteBaseValidProject(const std::filesystem::path& root,
                                uint32_t shipMaxTex = 64,
                                bool shipRejectOversized = true) {
-        using namespace Axle;
+        using namespace Kite;
         const auto assets = root / "assets";
         std::filesystem::create_directories(assets / "scenes");
         std::filesystem::create_directories(assets / "prefabs");
@@ -217,12 +217,12 @@ namespace {
         std::filesystem::create_directories(assets / "ui");
         std::filesystem::create_directories(assets / "fonts");
 
-        FileSystem::WriteTextFile(root / "Game.axleproj",
+        FileSystem::WriteTextFile(root / "Game.kiteproj",
             "Project:\n"
             "  SchemaVersion: 2\n"
             "  Name: FaultDetGame\n"
             "  AssetDirectory: assets\n"
-            "  StartScene: scenes/Start.axlescene\n"
+            "  StartScene: scenes/Start.kitescene\n"
             "  RHIBackend: Direct3D12\n"
             "  DefaultCookProfile: Shipping\n"
             "  CookProfiles:\n"
@@ -239,7 +239,7 @@ namespace {
 
         WriteValidTga(assets / "textures" / "albedo.tga", 16, 16);
 
-        FileSystem::WriteTextFile(assets / "meshes" / "tri.axlemesh",
+        FileSystem::WriteTextFile(assets / "meshes" / "tri.kitemesh",
             "Mesh {\n"
             "  name: \"SampleTri\"\n"
             "  vertices: [[0,0,0], [1,0,0], [0,1,0]]\n"
@@ -248,16 +248,16 @@ namespace {
             "  indices: [0, 1, 2]\n"
             "}\n");
 
-        FileSystem::WriteTextFile(assets / "materials" / "M_Prop.axleasset",
-            "# AxleFileIdentity: 1 3001\n"
+        FileSystem::WriteTextFile(assets / "materials" / "M_Prop.kiteasset",
+            "# KiteFileIdentity: 1 3001\n"
             "Material {\n"
             "  schemaVersion: 1\n"
             "  name: \"M_Prop\"\n"
             "  albedoMap: \"textures/albedo.tga\"\n"
             "}\n");
 
-        FileSystem::WriteTextFile(assets / "prefabs" / "BaseProp.axleasset",
-            "# AxleFileIdentity: 1 6001\n"
+        FileSystem::WriteTextFile(assets / "prefabs" / "BaseProp.kiteasset",
+            "# KiteFileIdentity: 1 6001\n"
             "Prefab {\n"
             "  schemaVersion: 1\n"
             "  name: \"BaseProp\"\n"
@@ -268,17 +268,17 @@ namespace {
             "    tag: \"PropRoot\"\n"
             "    Component {\n"
             "      type: \"MaterialComponent\"\n"
-            "      Property { path: \"AssetPath\" kind: \"string\" value: \"materials/M_Prop.axleasset\" }\n"
+            "      Property { path: \"AssetPath\" kind: \"string\" value: \"materials/M_Prop.kiteasset\" }\n"
             "    }\n"
             "    Component {\n"
             "      type: \"MeshInstance3D\"\n"
-            "      Property { path: \"AssetPath\" kind: \"string\" value: \"meshes/tri.axlemesh\" }\n"
+            "      Property { path: \"AssetPath\" kind: \"string\" value: \"meshes/tri.kitemesh\" }\n"
             "    }\n"
             "  }\n"
             "}\n");
 
-        FileSystem::WriteTextFile(assets / "scenes" / "Start.axlescene",
-            "# AxleFileIdentity: 1 1001\n"
+        FileSystem::WriteTextFile(assets / "scenes" / "Start.kitescene",
+            "# KiteFileIdentity: 1 1001\n"
             "Scene: Start\n"
             "Entities:\n"
             "  - Entity: 100\n"
@@ -290,91 +290,91 @@ namespace {
             "      Scale: [1, 1, 1]\n"
             "    PrefabInstanceComponent:\n"
             "      SourceUUID: 6001\n"
-            "      SourceAssetPath: prefabs/BaseProp.axleasset\n"
+            "      SourceAssetPath: prefabs/BaseProp.kiteasset\n"
             "      InstanceNodeUUID: 1\n"
             "      IsRoot: true\n");
     }
 
     // 1. Broken & cyclic prefab variants
     bool TestBrokenAndCyclicPrefabVariants() {
-        using namespace Axle;
-        const std::filesystem::path cooker = AXLE_COOKER_EXE;
+        using namespace Kite;
+        const std::filesystem::path cooker = KITE_COOKER_EXE;
 
         // 1A. Cyclic prefab variants A -> B -> A
         {
-            ScopedTempDir sandbox("axle_fd_prefab_cycle");
+            ScopedTempDir sandbox("kite_fd_prefab_cycle");
             WriteBaseValidProject(sandbox.Root);
             const auto assets = sandbox.Root / "assets";
-            FileSystem::WriteTextFile(assets / "prefabs" / "A.axleasset",
-                "# AxleFileIdentity: 1 7001\nPrefab {\n  schemaVersion: 1\n  name: \"A\"\n  basePrefabRef: \"prefabs/B.axleasset\"\n}\n");
-            FileSystem::WriteTextFile(assets / "prefabs" / "B.axleasset",
-                "# AxleFileIdentity: 1 7002\nPrefab {\n  schemaVersion: 1\n  name: \"B\"\n  basePrefabRef: \"prefabs/A.axleasset\"\n}\n");
-            FileSystem::WriteTextFile(assets / "scenes" / "Start.axlescene",
-                "# AxleFileIdentity: 1 1001\nScene: Start\nEntities:\n  - Entity: 10\n    PrefabInstanceComponent:\n      SourceUUID: 7001\n      SourceAssetPath: prefabs/A.axleasset\n      InstanceNodeUUID: 1\n      IsRoot: true\n");
+            FileSystem::WriteTextFile(assets / "prefabs" / "A.kiteasset",
+                "# KiteFileIdentity: 1 7001\nPrefab {\n  schemaVersion: 1\n  name: \"A\"\n  basePrefabRef: \"prefabs/B.kiteasset\"\n}\n");
+            FileSystem::WriteTextFile(assets / "prefabs" / "B.kiteasset",
+                "# KiteFileIdentity: 1 7002\nPrefab {\n  schemaVersion: 1\n  name: \"B\"\n  basePrefabRef: \"prefabs/A.kiteasset\"\n}\n");
+            FileSystem::WriteTextFile(assets / "scenes" / "Start.kitescene",
+                "# KiteFileIdentity: 1 1001\nScene: Start\nEntities:\n  - Entity: 10\n    PrefabInstanceComponent:\n      SourceUUID: 7001\n      SourceAssetPath: prefabs/A.kiteasset\n      InstanceNodeUUID: 1\n      IsRoot: true\n");
 
-            const auto lintRes = RunProcess(cooker, { "lint", "--project", PathToUtf8(sandbox.Root / "Game.axleproj"), "--format", "json" }, sandbox.Root);
+            const auto lintRes = RunProcess(cooker, { "lint", "--project", PathToUtf8(sandbox.Root / "Game.kiteproj"), "--format", "json" }, sandbox.Root);
             FD_CHECK(lintRes.Launched && lintRes.ExitCode == 1 && lintRes.StdOut.find("LINT_PREFAB_CYCLE") != std::string::npos,
                      "Cyclic prefab variant triggers LINT_PREFAB_CYCLE and exit 1");
 
             const auto outDir = sandbox.Root / "Export";
-            const auto packRes = RunProcess(cooker, { "pack", "--project", PathToUtf8(sandbox.Root / "Game.axleproj"), "--output", PathToUtf8(outDir), "--no-verify-runtime" }, sandbox.Root);
+            const auto packRes = RunProcess(cooker, { "pack", "--project", PathToUtf8(sandbox.Root / "Game.kiteproj"), "--output", PathToUtf8(outDir), "--no-verify-runtime" }, sandbox.Root);
             FD_CHECK(packRes.Launched && packRes.ExitCode == 1 && !std::filesystem::exists(outDir),
-                     "Cyclic prefab variant blocks AxleCooker pack cleanly with exit 1");
+                     "Cyclic prefab variant blocks KiteCooker pack cleanly with exit 1");
         }
 
         // 1B. Broken prefab variant referencing missing base prefab
         {
-            ScopedTempDir sandbox("axle_fd_prefab_broken");
+            ScopedTempDir sandbox("kite_fd_prefab_broken");
             WriteBaseValidProject(sandbox.Root);
             const auto assets = sandbox.Root / "assets";
-            FileSystem::WriteTextFile(assets / "prefabs" / "Variant.axleasset",
-                "# AxleFileIdentity: 1 7003\nPrefab {\n  schemaVersion: 1\n  name: \"Variant\"\n  basePrefabRef: \"prefabs/MissingBase.axleasset\"\n}\n");
-            FileSystem::WriteTextFile(assets / "scenes" / "Start.axlescene",
-                "# AxleFileIdentity: 1 1001\nScene: Start\nEntities:\n  - Entity: 10\n    PrefabInstanceComponent:\n      SourceUUID: 7003\n      SourceAssetPath: prefabs/Variant.axleasset\n      InstanceNodeUUID: 1\n      IsRoot: true\n");
+            FileSystem::WriteTextFile(assets / "prefabs" / "Variant.kiteasset",
+                "# KiteFileIdentity: 1 7003\nPrefab {\n  schemaVersion: 1\n  name: \"Variant\"\n  basePrefabRef: \"prefabs/MissingBase.kiteasset\"\n}\n");
+            FileSystem::WriteTextFile(assets / "scenes" / "Start.kitescene",
+                "# KiteFileIdentity: 1 1001\nScene: Start\nEntities:\n  - Entity: 10\n    PrefabInstanceComponent:\n      SourceUUID: 7003\n      SourceAssetPath: prefabs/Variant.kiteasset\n      InstanceNodeUUID: 1\n      IsRoot: true\n");
 
-            const auto lintRes = RunProcess(cooker, { "lint", "--project", PathToUtf8(sandbox.Root / "Game.axleproj"), "--format", "json" }, sandbox.Root);
+            const auto lintRes = RunProcess(cooker, { "lint", "--project", PathToUtf8(sandbox.Root / "Game.kiteproj"), "--format", "json" }, sandbox.Root);
             FD_CHECK(lintRes.Launched && lintRes.ExitCode == 1 && lintRes.StdOut.find("LINT_MISSING_REQUIRED") != std::string::npos,
                      "Broken prefab variant triggers LINT_MISSING_REQUIRED and exit 1");
 
             const auto outDir = sandbox.Root / "Export";
-            const auto packRes = RunProcess(cooker, { "pack", "--project", PathToUtf8(sandbox.Root / "Game.axleproj"), "--output", PathToUtf8(outDir), "--no-verify-runtime" }, sandbox.Root);
+            const auto packRes = RunProcess(cooker, { "pack", "--project", PathToUtf8(sandbox.Root / "Game.kiteproj"), "--output", PathToUtf8(outDir), "--no-verify-runtime" }, sandbox.Root);
             FD_CHECK(packRes.Launched && packRes.ExitCode == 1 && !std::filesystem::exists(outDir),
-                     "Broken prefab variant blocks AxleCooker pack cleanly with exit 1");
+                     "Broken prefab variant blocks KiteCooker pack cleanly with exit 1");
         }
         return true;
     }
 
     // 2. Missing required vs optional fallback references
     bool TestMissingRequiredVsOptionalRefs() {
-        using namespace Axle;
-        const std::filesystem::path cooker = AXLE_COOKER_EXE;
+        using namespace Kite;
+        const std::filesystem::path cooker = KITE_COOKER_EXE;
 
         // 2A. Missing required canvas texture
         {
-            ScopedTempDir sandbox("axle_fd_req_ref");
+            ScopedTempDir sandbox("kite_fd_req_ref");
             WriteBaseValidProject(sandbox.Root);
             const auto assets = sandbox.Root / "assets";
-            FileSystem::WriteTextFile(assets / "ui" / "HUD.axleasset",
-                "# AxleFileIdentity: 1 8001\nCanvas {\n  id: \"hud\"\n  Image {\n    id: \"req_img\"\n    texture: \"textures/missing_req.png\"\n  }\n}\n");
-            FileSystem::WriteTextFile(assets / "scenes" / "Start.axlescene",
-                "# AxleFileIdentity: 1 1001\nScene: Start\nEntities:\n  - Entity: 10\n    UICanvasComponent:\n      AssetPath: ui/HUD.axleasset\n");
+            FileSystem::WriteTextFile(assets / "ui" / "HUD.kiteasset",
+                "# KiteFileIdentity: 1 8001\nCanvas {\n  id: \"hud\"\n  Image {\n    id: \"req_img\"\n    texture: \"textures/missing_req.png\"\n  }\n}\n");
+            FileSystem::WriteTextFile(assets / "scenes" / "Start.kitescene",
+                "# KiteFileIdentity: 1 1001\nScene: Start\nEntities:\n  - Entity: 10\n    UICanvasComponent:\n      AssetPath: ui/HUD.kiteasset\n");
 
-            const auto lintRes = RunProcess(cooker, { "lint", "--project", PathToUtf8(sandbox.Root / "Game.axleproj"), "--format", "json" }, sandbox.Root);
+            const auto lintRes = RunProcess(cooker, { "lint", "--project", PathToUtf8(sandbox.Root / "Game.kiteproj"), "--format", "json" }, sandbox.Root);
             FD_CHECK(lintRes.Launched && lintRes.ExitCode == 1 && lintRes.StdOut.find("LINT_MISSING_REQUIRED") != std::string::npos,
                      "Missing required Canvas ref fails lint with exit 1");
         }
 
         // 2B. Missing optional fallback ref warns (exit 0), --warnings-as-errors fails (exit 1)
         {
-            ScopedTempDir sandbox("axle_fd_opt_ref");
+            ScopedTempDir sandbox("kite_fd_opt_ref");
             WriteBaseValidProject(sandbox.Root);
             const auto assets = sandbox.Root / "assets";
-            FileSystem::WriteTextFile(assets / "ui" / "HUD.axleasset",
-                "# AxleFileIdentity: 1 8001\nCanvas {\n  id: \"hud\"\n  Image {\n    id: \"opt_img\"\n    texture: \"textures/missing_opt.png\"\n    optional: true\n  }\n}\n");
-            FileSystem::WriteTextFile(assets / "scenes" / "Start.axlescene",
-                "# AxleFileIdentity: 1 1001\nScene: Start\nEntities:\n  - Entity: 10\n    UICanvasComponent:\n      AssetPath: ui/HUD.axleasset\n");
+            FileSystem::WriteTextFile(assets / "ui" / "HUD.kiteasset",
+                "# KiteFileIdentity: 1 8001\nCanvas {\n  id: \"hud\"\n  Image {\n    id: \"opt_img\"\n    texture: \"textures/missing_opt.png\"\n    optional: true\n  }\n}\n");
+            FileSystem::WriteTextFile(assets / "scenes" / "Start.kitescene",
+                "# KiteFileIdentity: 1 1001\nScene: Start\nEntities:\n  - Entity: 10\n    UICanvasComponent:\n      AssetPath: ui/HUD.kiteasset\n");
 
-            const auto warnRes = RunProcess(cooker, { "lint", "--project", PathToUtf8(sandbox.Root / "Game.axleproj"), "--format", "json" }, sandbox.Root);
+            const auto warnRes = RunProcess(cooker, { "lint", "--project", PathToUtf8(sandbox.Root / "Game.kiteproj"), "--format", "json" }, sandbox.Root);
             FD_CHECK(warnRes.Launched && warnRes.ExitCode == 0 &&
                      warnRes.StdOut.find("\"status\":\"pass\"") != std::string::npos &&
                      warnRes.StdOut.find("\"errorCount\":0") != std::string::npos &&
@@ -382,7 +382,7 @@ namespace {
                      warnRes.StdOut.find("LINT_MISSING_OPTIONAL_REF") != std::string::npos,
                      "Missing optional fallback ref emits warning cleanly with exit 0");
 
-            const auto strictRes = RunProcess(cooker, { "lint", "--project", PathToUtf8(sandbox.Root / "Game.axleproj"), "--warnings-as-errors", "--format", "json" }, sandbox.Root);
+            const auto strictRes = RunProcess(cooker, { "lint", "--project", PathToUtf8(sandbox.Root / "Game.kiteproj"), "--warnings-as-errors", "--format", "json" }, sandbox.Root);
             FD_CHECK(strictRes.Launched && strictRes.ExitCode == 1 &&
                      strictRes.StdOut.find("\"status\":\"fail\"") != std::string::npos,
                      "Missing optional fallback ref fails under --warnings-as-errors (exit 1)");
@@ -392,13 +392,13 @@ namespace {
 
     // 3. Conflicting raw texture color spaces
     bool TestConflictingTextureColorSpaces() {
-        using namespace Axle;
-        const std::filesystem::path cooker = AXLE_COOKER_EXE;
-        ScopedTempDir sandbox("axle_fd_tex_conflict");
+        using namespace Kite;
+        const std::filesystem::path cooker = KITE_COOKER_EXE;
+        ScopedTempDir sandbox("kite_fd_tex_conflict");
         WriteBaseValidProject(sandbox.Root);
 
-        FileSystem::WriteTextFile(sandbox.Root / "assets" / "materials" / "M_Prop.axleasset",
-            "# AxleFileIdentity: 1 3001\n"
+        FileSystem::WriteTextFile(sandbox.Root / "assets" / "materials" / "M_Prop.kiteasset",
+            "# KiteFileIdentity: 1 3001\n"
             "Material {\n"
             "  schemaVersion: 1\n"
             "  name: \"M_Prop\"\n"
@@ -406,60 +406,60 @@ namespace {
             "  normalMap: \"textures/albedo.tga\"\n"
             "}\n");
 
-        const auto lintRes = RunProcess(cooker, { "lint", "--project", PathToUtf8(sandbox.Root / "Game.axleproj"), "--format", "json" }, sandbox.Root);
+        const auto lintRes = RunProcess(cooker, { "lint", "--project", PathToUtf8(sandbox.Root / "Game.kiteproj"), "--format", "json" }, sandbox.Root);
         FD_CHECK(lintRes.Launched && lintRes.ExitCode == 1 && lintRes.StdOut.find("LINT_CONFLICTING_TEXTURE_USAGE") != std::string::npos,
                  "Conflicting raw texture color spaces fail lint with LINT_CONFLICTING_TEXTURE_USAGE");
 
         const auto outDir = sandbox.Root / "Export";
-        const auto packRes = RunProcess(cooker, { "pack", "--project", PathToUtf8(sandbox.Root / "Game.axleproj"), "--output", PathToUtf8(outDir), "--no-verify-runtime" }, sandbox.Root);
+        const auto packRes = RunProcess(cooker, { "pack", "--project", PathToUtf8(sandbox.Root / "Game.kiteproj"), "--output", PathToUtf8(outDir), "--no-verify-runtime" }, sandbox.Root);
         FD_CHECK(packRes.Launched && packRes.ExitCode == 1 && !std::filesystem::exists(outDir),
-                 "Conflicting raw texture color spaces block AxleCooker pack");
+                 "Conflicting raw texture color spaces block KiteCooker pack");
         return true;
     }
 
     // 4. Oversized & corrupt textures per Shipping profile
     bool TestOversizedAndCorruptTextures() {
-        using namespace Axle;
-        const std::filesystem::path cooker = AXLE_COOKER_EXE;
+        using namespace Kite;
+        const std::filesystem::path cooker = KITE_COOKER_EXE;
 
         // 4A. Oversized (128x128 > Shipping MaxTextureResolution 64 with RejectOversizedTextures=true)
         {
-            ScopedTempDir sandbox("axle_fd_oversized_tex");
+            ScopedTempDir sandbox("kite_fd_oversized_tex");
             WriteBaseValidProject(sandbox.Root, 64, true);
             FD_CHECK(WriteValidTga(sandbox.Root / "assets" / "textures" / "albedo.tga", 128, 128), "Wrote 128x128 TGA");
 
-            const auto lintRes = RunProcess(cooker, { "lint", "--project", PathToUtf8(sandbox.Root / "Game.axleproj"), "--profile", "Shipping", "--format", "json" }, sandbox.Root);
+            const auto lintRes = RunProcess(cooker, { "lint", "--project", PathToUtf8(sandbox.Root / "Game.kiteproj"), "--profile", "Shipping", "--format", "json" }, sandbox.Root);
             FD_CHECK(lintRes.Launched && lintRes.ExitCode == 1 && lintRes.StdOut.find("LINT_INVALID_PROFILE_TEXTURE") != std::string::npos,
                      "Shipping profile rejects oversized 128x128 texture with LINT_INVALID_PROFILE_TEXTURE");
 
             const auto outDir = sandbox.Root / "Export";
-            const auto packRes = RunProcess(cooker, { "pack", "--project", PathToUtf8(sandbox.Root / "Game.axleproj"), "--profile", "Shipping", "--output", PathToUtf8(outDir), "--no-verify-runtime" }, sandbox.Root);
+            const auto packRes = RunProcess(cooker, { "pack", "--project", PathToUtf8(sandbox.Root / "Game.kiteproj"), "--profile", "Shipping", "--output", PathToUtf8(outDir), "--no-verify-runtime" }, sandbox.Root);
             FD_CHECK(packRes.Launched && packRes.ExitCode == 1 && !std::filesystem::exists(outDir),
-                     "Shipping profile blocks AxleCooker pack on oversized texture");
+                     "Shipping profile blocks KiteCooker pack on oversized texture");
         }
 
         // 4B. Corrupt image bytes
         {
-            ScopedTempDir sandbox("axle_fd_corrupt_tex");
+            ScopedTempDir sandbox("kite_fd_corrupt_tex");
             WriteBaseValidProject(sandbox.Root, 64, true);
             FileSystem::WriteTextFile(sandbox.Root / "assets" / "textures" / "albedo.tga", "NOT_A_VALID_IMAGE_HEADER_BYTES");
 
-            const auto lintRes = RunProcess(cooker, { "lint", "--project", PathToUtf8(sandbox.Root / "Game.axleproj"), "--profile", "Shipping", "--format", "json" }, sandbox.Root);
+            const auto lintRes = RunProcess(cooker, { "lint", "--project", PathToUtf8(sandbox.Root / "Game.kiteproj"), "--profile", "Shipping", "--format", "json" }, sandbox.Root);
             FD_CHECK(lintRes.Launched && lintRes.ExitCode == 1 && lintRes.StdOut.find("LINT_INVALID_PROFILE_TEXTURE") != std::string::npos,
                      "Corrupt texture header fails lint cleanly with exit 1");
 
             const auto outDir = sandbox.Root / "Export";
-            const auto packRes = RunProcess(cooker, { "pack", "--project", PathToUtf8(sandbox.Root / "Game.axleproj"), "--profile", "Shipping", "--output", PathToUtf8(outDir), "--no-verify-runtime" }, sandbox.Root);
+            const auto packRes = RunProcess(cooker, { "pack", "--project", PathToUtf8(sandbox.Root / "Game.kiteproj"), "--profile", "Shipping", "--output", PathToUtf8(outDir), "--no-verify-runtime" }, sandbox.Root);
             FD_CHECK(packRes.Launched && packRes.ExitCode == 1 && !std::filesystem::exists(outDir),
-                     "Corrupt texture header blocks AxleCooker pack cleanly with exit 1");
+                     "Corrupt texture header blocks KiteCooker pack cleanly with exit 1");
         }
         return true;
     }
 
     // 5. Corrupt DerivedCacheStore auto-recovery
     bool TestCorruptDerivedCacheAutoRecovery() {
-        using namespace Axle;
-        ScopedTempDir sandbox("axle_fd_cache_recover");
+        using namespace Kite;
+        ScopedTempDir sandbox("kite_fd_cache_recover");
         WriteBaseValidProject(sandbox.Root);
         FileSystem::SetAssetDirectory(sandbox.Root / "assets");
 
@@ -468,7 +468,7 @@ namespace {
         const auto exp2 = sandbox.Root / "Export2";
 
         CookSettings cook;
-        cook.ProjectPath = sandbox.Root / "Game.axleproj";
+        cook.ProjectPath = sandbox.Root / "Game.kiteproj";
         cook.AssetDirectory = sandbox.Root / "assets";
         cook.OutputDirectory = exp1;
         cook.Profile = CookProfile::Shipping;
@@ -501,25 +501,25 @@ namespace {
         FD_CHECK(r2.Success && r2.VerifiedPackageIntegrity,
                  ("Re-cook recovered automatically from corrupt DerivedCache: " + r2.ErrorMessage).c_str());
         FD_CHECK(r2.PackageSHA256 == r1.PackageSHA256,
-                 "Recovered Data.axlepak SHA-256 is bit-identical to initial clean cook");
+                 "Recovered Data.kitepak SHA-256 is bit-identical to initial clean cook");
 
         Package pkg;
         FD_CHECK(pkg.Open(r2.PackagePath) && pkg.VerifyIntegrity(),
-                 "Recovered Data.axlepak passes full Package::VerifyIntegrity");
+                 "Recovered Data.kitepak passes full Package::VerifyIntegrity");
         pkg.Close();
         return true;
     }
 
-    // 6. Truncated & tampered Data.axlepak hard rejection
+    // 6. Truncated & tampered Data.kitepak hard rejection
     bool TestTruncatedAndTamperedPakRejection() {
-        using namespace Axle;
-        ScopedTempDir sandbox("axle_fd_bad_pak");
+        using namespace Kite;
+        ScopedTempDir sandbox("kite_fd_bad_pak");
         WriteBaseValidProject(sandbox.Root);
         FileSystem::SetAssetDirectory(sandbox.Root / "assets");
 
         const auto goodDir = sandbox.Root / "GoodExport";
         CookSettings cook;
-        cook.ProjectPath = sandbox.Root / "Game.axleproj";
+        cook.ProjectPath = sandbox.Root / "Game.kiteproj";
         cook.AssetDirectory = sandbox.Root / "assets";
         cook.OutputDirectory = goodDir;
         cook.Profile = CookProfile::Shipping;
@@ -528,8 +528,8 @@ namespace {
         cook.StripRawCookedTextures = true;
         cook.IncludeShaders = false;
         cook.PrewarmShaders = false;
-        cook.ShaderDirectory = AXLE_SHADER_DIR;
-        cook.ExecutableDirectory = AXLE_RUNTIME_DIR;
+        cook.ShaderDirectory = KITE_SHADER_DIR;
+        cook.ExecutableDirectory = KITE_RUNTIME_DIR;
         cook.CopyExecutables = true;
         cook.RequireScriptsDll = false;
         cook.EnableDerivedCache = false;
@@ -537,47 +537,47 @@ namespace {
 
         const CookResult res = ProjectCooker::CookProject(cook);
         FD_CHECK(res.Success && res.VerifiedPackageIntegrity && res.VerifiedRuntimeContent,
-                 ("Baseline package + AxleRuntime export succeeded: " + res.ErrorMessage).c_str());
+                 ("Baseline package + KiteRuntime export succeeded: " + res.ErrorMessage).c_str());
 
         uint64_t scenePayloadOffset = 0;
         {
             Package pkg;
-            FD_CHECK(pkg.Open(goodDir / "Data.axlepak") && pkg.VerifyIntegrity(), "Good Data.axlepak verifies");
-            const PackageEntry* sceneEntry = pkg.GetEntry("scenes/Start.axlescene");
-            FD_CHECK(sceneEntry != nullptr && sceneEntry->CompressedSize > 8u, "Found scenes/Start.axlescene entry in package");
+            FD_CHECK(pkg.Open(goodDir / "Data.kitepak") && pkg.VerifyIntegrity(), "Good Data.kitepak verifies");
+            const PackageEntry* sceneEntry = pkg.GetEntry("scenes/Start.kitescene");
+            FD_CHECK(sceneEntry != nullptr && sceneEntry->CompressedSize > 8u, "Found scenes/Start.kitescene entry in package");
             scenePayloadOffset = sceneEntry->Offset + 4u;
             pkg.Close();
         }
 
-        const auto goodPreflight = RunProcess(goodDir / "AxleRuntime.exe", { "--check-content" }, goodDir);
+        const auto goodPreflight = RunProcess(goodDir / "KiteRuntime.exe", { "--check-content" }, goodDir);
         FD_CHECK(goodPreflight.Launched && goodPreflight.ExitCode == 0,
-                 "Valid Data.axlepak passes detached AxleRuntime --check-content");
+                 "Valid Data.kitepak passes detached KiteRuntime --check-content");
 
-        // 6A. Truncate Data.axlepak
+        // 6A. Truncate Data.kitepak
         const auto truncDir = sandbox.Root / "TruncExport";
         FD_CHECK(CopyDirectoryRecursiveClean(goodDir, truncDir), "Copied GoodExport -> TruncExport");
         {
-            const auto pakPath = truncDir / "Data.axlepak";
+            const auto pakPath = truncDir / "Data.kitepak";
             const uint64_t origSize = std::filesystem::file_size(pakPath);
             FD_CHECK(origSize > 128u, "Package size sufficient for truncation");
             std::filesystem::resize_file(pakPath, origSize - 64u);
 
             Package badPkg;
             const bool opened = badPkg.Open(pakPath);
-            FD_CHECK(!opened || !badPkg.VerifyIntegrity(), "Truncated Data.axlepak rejected by Package::Open/VerifyIntegrity");
+            FD_CHECK(!opened || !badPkg.VerifyIntegrity(), "Truncated Data.kitepak rejected by Package::Open/VerifyIntegrity");
             badPkg.Close();
         }
-        const auto truncPreflight = RunProcess(truncDir / "AxleRuntime.exe", { "--check-content" }, truncDir);
+        const auto truncPreflight = RunProcess(truncDir / "KiteRuntime.exe", { "--check-content" }, truncDir);
         FD_CHECK(truncPreflight.Launched && truncPreflight.ExitCode != 0,
-                 "Truncated Data.axlepak causes detached AxleRuntime --check-content failure");
+                 "Truncated Data.kitepak causes detached KiteRuntime --check-content failure");
 
-        // 6B. Tamper payload byte inside Data.axlepak
+        // 6B. Tamper payload byte inside Data.kitepak
         const auto tamperDir = sandbox.Root / "TamperExport";
         FD_CHECK(CopyDirectoryRecursiveClean(goodDir, tamperDir), "Copied GoodExport -> TamperExport");
         {
-            const auto pakPath = tamperDir / "Data.axlepak";
+            const auto pakPath = tamperDir / "Data.kitepak";
             std::fstream fs(pakPath, std::ios::binary | std::ios::in | std::ios::out);
-            FD_CHECK(fs.is_open(), "Opened TamperExport/Data.axlepak for single-byte corruption");
+            FD_CHECK(fs.is_open(), "Opened TamperExport/Data.kitepak for single-byte corruption");
             fs.seekg(static_cast<std::streamoff>(scenePayloadOffset));
             char b = 0;
             fs.read(&b, 1);
@@ -590,25 +590,25 @@ namespace {
 
             Package badPkg;
             const bool opened = badPkg.Open(pakPath);
-            FD_CHECK(!opened || !badPkg.VerifyIntegrity(), "Single-byte tampered Data.axlepak rejected by VerifyIntegrity");
+            FD_CHECK(!opened || !badPkg.VerifyIntegrity(), "Single-byte tampered Data.kitepak rejected by VerifyIntegrity");
             badPkg.Close();
         }
-        const auto tamperPreflight = RunProcess(tamperDir / "AxleRuntime.exe", { "--check-content" }, tamperDir);
+        const auto tamperPreflight = RunProcess(tamperDir / "KiteRuntime.exe", { "--check-content" }, tamperDir);
         FD_CHECK(tamperPreflight.Launched && tamperPreflight.ExitCode != 0,
-                 "Single-byte tampered Data.axlepak causes detached AxleRuntime --check-content failure");
+                 "Single-byte tampered Data.kitepak causes detached KiteRuntime --check-content failure");
         return true;
     }
 
     // 7. Mid-publish failure preservation
     bool TestMidPublishFailurePreservation() {
-        using namespace Axle;
-        ScopedTempDir sandbox("axle_fd_midpublish");
+        using namespace Kite;
+        ScopedTempDir sandbox("kite_fd_midpublish");
         WriteBaseValidProject(sandbox.Root);
         FileSystem::SetAssetDirectory(sandbox.Root / "assets");
 
         const auto exportDir = sandbox.Root / "Export";
         CookSettings cook;
-        cook.ProjectPath = sandbox.Root / "Game.axleproj";
+        cook.ProjectPath = sandbox.Root / "Game.kiteproj";
         cook.AssetDirectory = sandbox.Root / "assets";
         cook.OutputDirectory = exportDir;
         cook.Profile = CookProfile::Shipping;
@@ -625,7 +625,7 @@ namespace {
         FD_CHECK(r1.Success && std::filesystem::exists(r1.PackagePath) && std::filesystem::exists(r1.ReceiptPath),
                  ("Initial Export succeeded: " + r1.ErrorMessage).c_str());
 
-        const std::string pakShaV1 = SHA256Hasher::ComputeFile(exportDir / "Data.axlepak").ToHex();
+        const std::string pakShaV1 = SHA256Hasher::ComputeFile(exportDir / "Data.kitepak").ToHex();
         const std::string receiptShaV1 = SHA256Hasher::ComputeFile(exportDir / "ExportReceipt.json").ToHex();
 
         auto checkNoTempSiblings = [&]() {
@@ -639,18 +639,18 @@ namespace {
         };
 
         // 7A. Lint preflight failure keeps prior export untouched
-        FileSystem::WriteTextFile(sandbox.Root / "assets" / "materials" / "M_Prop.axleasset",
-            "# AxleFileIdentity: 1 3001\nMaterial {\n  schemaVersion: 1\n  name: \"M_Prop\"\n  albedoMap: \"textures/missing_v2.tga\"\n}\n");
+        FileSystem::WriteTextFile(sandbox.Root / "assets" / "materials" / "M_Prop.kiteasset",
+            "# KiteFileIdentity: 1 3001\nMaterial {\n  schemaVersion: 1\n  name: \"M_Prop\"\n  albedoMap: \"textures/missing_v2.tga\"\n}\n");
         const CookResult rFailLint = ProjectCooker::CookProject(cook);
         FD_CHECK(!rFailLint.Success, "Lint failure aborts re-export cleanly");
-        FD_CHECK(SHA256Hasher::ComputeFile(exportDir / "Data.axlepak").ToHex() == pakShaV1 &&
+        FD_CHECK(SHA256Hasher::ComputeFile(exportDir / "Data.kitepak").ToHex() == pakShaV1 &&
                  SHA256Hasher::ComputeFile(exportDir / "ExportReceipt.json").ToHex() == receiptShaV1 &&
                  checkNoTempSiblings(),
                  "Prior valid export and receipt remain intact after preflight failure");
 
         // 7B. Mid-staging cancellation preserves prior export and cleans staging dirs
-        FileSystem::WriteTextFile(sandbox.Root / "assets" / "materials" / "M_Prop.axleasset",
-            "# AxleFileIdentity: 1 3001\nMaterial {\n  schemaVersion: 1\n  name: \"M_Prop\"\n  albedoMap: \"textures/albedo.tga\"\n}\n");
+        FileSystem::WriteTextFile(sandbox.Root / "assets" / "materials" / "M_Prop.kiteasset",
+            "# KiteFileIdentity: 1 3001\nMaterial {\n  schemaVersion: 1\n  name: \"M_Prop\"\n  albedoMap: \"textures/albedo.tga\"\n}\n");
         std::atomic_bool cancel{ false };
         cook.CancelFlag = &cancel;
         bool triggeredCancel = false;
@@ -662,24 +662,24 @@ namespace {
         });
         FD_CHECK(triggeredCancel && !rCancel.Success && rCancel.Cancelled,
                  "Worker cancellation triggered mid-cook during staging");
-        FD_CHECK(SHA256Hasher::ComputeFile(exportDir / "Data.axlepak").ToHex() == pakShaV1 &&
+        FD_CHECK(SHA256Hasher::ComputeFile(exportDir / "Data.kitepak").ToHex() == pakShaV1 &&
                  SHA256Hasher::ComputeFile(exportDir / "ExportReceipt.json").ToHex() == receiptShaV1 &&
                  checkNoTempSiblings(),
                  "Prior valid export and receipt remain intact with zero leftover staging/previous directories");
         return true;
     }
 
-    // 8. Two independent clean cooks -> bit-identical Data.axlepak SHA-256
+    // 8. Two independent clean cooks -> bit-identical Data.kitepak SHA-256
     bool TestCleanRecookBitwiseDeterminism() {
-        using namespace Axle;
+        using namespace Kite;
         const std::filesystem::path fixtureSrc =
-            std::filesystem::path(AXLE_TEST_SOURCE_DIR) / "Tests/Fixtures/M21/IntegratedShowcase";
+            std::filesystem::path(KITE_TEST_SOURCE_DIR) / "Tests/Fixtures/M21/IntegratedShowcase";
         FD_CHECK(std::filesystem::is_directory(fixtureSrc), "M21 IntegratedShowcase fixture directory exists");
 
         // 8A. IntegratedShowcase Shipping cook (meshes + BCn textures + CookManifest + shaders) across two clean trees
         {
-            ScopedTempDir sandboxA("axle_fd_det_a");
-            ScopedTempDir sandboxB("axle_fd_det_b");
+            ScopedTempDir sandboxA("kite_fd_det_a");
+            ScopedTempDir sandboxB("kite_fd_det_b");
             FD_CHECK(CopyDirectoryRecursiveClean(fixtureSrc, sandboxA.Root / "proj"), "Copied fixture to cleanA");
             FD_CHECK(CopyDirectoryRecursiveClean(fixtureSrc, sandboxB.Root / "proj"), "Copied fixture to cleanB");
 
@@ -687,7 +687,7 @@ namespace {
                 FileSystem::UnmountPackage();
                 FileSystem::SetAssetDirectory(root / "proj/assets");
                 CookSettings cook;
-                cook.ProjectPath = root / "proj/M21_IntegratedShowcase.axleproj";
+                cook.ProjectPath = root / "proj/M21_IntegratedShowcase.kiteproj";
                 cook.AssetDirectory = root / "proj/assets";
                 cook.OutputDirectory = root / "Export";
                 cook.Profile = CookProfile::Shipping;
@@ -697,7 +697,7 @@ namespace {
                 cook.StripRawCookedTextures = true;
                 cook.IncludeShaders = true;
                 cook.PrewarmShaders = false;
-                cook.ShaderDirectory = AXLE_SHADER_DIR;
+                cook.ShaderDirectory = KITE_SHADER_DIR;
                 cook.CopyExecutables = false;
                 cook.EnableDerivedCache = true;
                 cook.DerivedCacheDirectory = root / "Intermediate/DerivedCache";
@@ -717,13 +717,13 @@ namespace {
                       << " shaA=" << fileShaA << "\n";
             FD_CHECK(!fileShaA.empty() && rA.PackageSHA256 == rB.PackageSHA256 && fileShaA == fileShaB &&
                      rA.PackageSizeBytes == rB.PackageSizeBytes && rA.PackageEntryCount == rB.PackageEntryCount,
-                     "Two independent clean IntegratedShowcase cooks produced bit-identical Data.axlepak SHA-256");
+                     "Two independent clean IntegratedShowcase cooks produced bit-identical Data.kitepak SHA-256");
         }
 
         // 8B. Prewarmed DXIL shader determinism across two completely clean sandboxes (no shared DerivedCache)
         {
-            ScopedTempDir sandboxA("axle_fd_shdr_det_a");
-            ScopedTempDir sandboxB("axle_fd_shdr_det_b");
+            ScopedTempDir sandboxA("kite_fd_shdr_det_a");
+            ScopedTempDir sandboxB("kite_fd_shdr_det_b");
             WriteBaseValidProject(sandboxA.Root / "proj");
             WriteBaseValidProject(sandboxB.Root / "proj");
 
@@ -731,7 +731,7 @@ namespace {
                 FileSystem::UnmountPackage();
                 FileSystem::SetAssetDirectory(root / "proj/assets");
                 CookSettings cook;
-                cook.ProjectPath = root / "proj/Game.axleproj";
+                cook.ProjectPath = root / "proj/Game.kiteproj";
                 cook.AssetDirectory = root / "proj/assets";
                 cook.OutputDirectory = root / "Export";
                 cook.Profile = CookProfile::Shipping;
@@ -741,7 +741,7 @@ namespace {
                 cook.StripRawCookedTextures = true;
                 cook.IncludeShaders = true;
                 cook.PrewarmShaders = true;
-                cook.ShaderDirectory = AXLE_SHADER_DIR;
+                cook.ShaderDirectory = KITE_SHADER_DIR;
                 cook.CopyExecutables = false;
                 cook.EnableDerivedCache = true;
                 cook.DerivedCacheDirectory = root / "Intermediate/DerivedCache";
@@ -761,7 +761,7 @@ namespace {
             FD_CHECK(rA.PackageSHA256 == rB.PackageSHA256 && fileShaA == fileShaB &&
                      rA.PackageSizeBytes == rB.PackageSizeBytes &&
                      rA.ShadersPrewarmed == rB.ShadersPrewarmed,
-                     "Two independent clean cooks with DX12 shader prewarming produced bit-identical Data.axlepak SHA-256");
+                     "Two independent clean cooks with DX12 shader prewarming produced bit-identical Data.kitepak SHA-256");
         }
         return true;
     }
@@ -769,7 +769,7 @@ namespace {
 } // namespace
 
 int main() {
-    Axle::Log::Init();
+    Kite::Log::Init();
     JobGuard jobGuard(2u);
 
     bool ok = true;

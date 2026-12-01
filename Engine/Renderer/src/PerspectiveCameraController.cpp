@@ -1,10 +1,10 @@
-#include <Axle/PerspectiveCameraController.hpp>
-#include <Axle/Input.hpp>
+#include <Kite/PerspectiveCameraController.hpp>
+#include <Kite/Input.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         glm::vec3 ComputeForward(const glm::vec3& rotationDeg) {

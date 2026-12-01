@@ -3,7 +3,7 @@
 #include <filesystem>
 #include <string>
 #include <vector>
-namespace Axle {
+namespace Kite {
 struct OwnedProcessResult { int ExitCode = -1; bool Cancelled = false; std::string Error; };
 OwnedProcessResult RunOwnedProcess(const std::filesystem::path& executable,
     const std::vector<std::wstring>& arguments, const std::filesystem::path& workingDirectory,

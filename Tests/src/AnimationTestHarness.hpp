@@ -3,7 +3,7 @@
 #include <iostream>
 #include <glm/glm.hpp>
 
-namespace Axle::AnimationTests {
+namespace Kite::AnimationTests {
     inline bool Check(bool condition, const char* message, const char* file, int line) {
         if (!condition) std::cerr << file << ':' << line << " [FAIL] " << message << '\n';
         return condition;
@@ -21,4 +21,4 @@ namespace Axle::AnimationTests {
     }
 }
 #define ANIMATION_CHECK(condition, message) \
-    do { if (!Axle::AnimationTests::Check(bool(condition), message, __FILE__, __LINE__)) return false; } while (false)
+    do { if (!Kite::AnimationTests::Check(bool(condition), message, __FILE__, __LINE__)) return false; } while (false)

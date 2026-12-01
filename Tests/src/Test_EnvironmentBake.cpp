@@ -1,11 +1,11 @@
-#include <Axle/EnvironmentBake.hpp>
+#include <Kite/EnvironmentBake.hpp>
 #include <glm/gtc/constants.hpp>
 #include <cmath>
 #include <cstring>
 #include <iostream>
 #include <limits>
 #define CHECK(x) do{if(!(x)){std::cerr<<"FAIL "<<__LINE__<<": " #x "\n";return false;}}while(0)
-using namespace Axle;
+using namespace Kite;
 namespace {
 DecodedImage Source(bool directional=false) {
     DecodedImage result;result.HDR=true;result.Mips.push_back({64,32,{}});auto& mip=result.Mips[0];mip.Pixels.resize(64*32*16);

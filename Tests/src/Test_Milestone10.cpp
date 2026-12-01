@@ -1,12 +1,12 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <Axle/ShaderPropertyReflection.hpp>
-#include <Axle/AssetPreviewPanel.hpp>
-#include <Axle/CustomShaderPicker.hpp>
-#include <Axle/VFXComponents.hpp>
+#include <Kite/ShaderPropertyReflection.hpp>
+#include <Kite/AssetPreviewPanel.hpp>
+#include <Kite/CustomShaderPicker.hpp>
+#include <Kite/VFXComponents.hpp>
 #include <chrono>
-#if defined(AXLE_HAS_VULKAN)
+#if defined(KITE_HAS_VULKAN)
 #if !defined(VK_NO_PROTOTYPES)
 #define VK_NO_PROTOTYPES 1
 #endif
@@ -21,24 +21,24 @@
 #endif
 #include "TestCommon.hpp"
 #include "Test_MaterialAcceptance.hpp"
-#include <Axle/AssetDSL.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/PrimitiveMesh.hpp>
-#include <Axle/HLSLStudioPanel.hpp>
-#include <Axle/Material.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/VFXAssetCodec.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/PrimitiveMesh.hpp>
+#include <Kite/HLSLStudioPanel.hpp>
+#include <Kite/Material.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/VFXAssetCodec.hpp>
 
 // =============================================================================
 // STEP 101: PHASE 38 - UNITY-STYLE MATERIAL STUDIO & RHI FORWARD PIPELINE
 // =============================================================================
 bool RunTest_Step101_Phase38_MaterialSchemaInspectorAndHLSLStudio() {
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
 
     std::cout << "\n========================================================" << std::endl;
     std::cout << " [STEP 101 TEST] PHASE 38: UNITY MATERIAL STUDIO & HLSL " << std::endl;
@@ -58,7 +58,7 @@ bool RunTest_Step101_Phase38_MaterialSchemaInspectorAndHLSLStudio() {
         assert(static_cast<int>(CullMode::Front) == 1);
         assert(static_cast<int>(CullMode::None) == 2);
 
-        // Axle::Material default constructor
+        // Kite::Material default constructor
         Material mat;
         assert(mat.GetSurfaceType() == SurfaceType::Opaque);
         assert(mat.GetCullMode() == CullMode::Back);
@@ -194,8 +194,8 @@ bool RunTest_Step101_Phase38_MaterialSchemaInspectorAndHLSLStudio() {
         assert(FloatEq(parsedScale.x, 2.0f) && FloatEq(parsedScale.y, 2.0f));
         assert(FloatEq(parsedOffset.x, 0.1f) && FloatEq(parsedOffset.y, 0.2f));
 
-        // Test Material .axleasset disk roundtrip
-        std::filesystem::path tempMatPath = "test_step101_foliage.axleasset";
+        // Test Material .kiteasset disk roundtrip
+        std::filesystem::path tempMatPath = "test_step101_foliage.kiteasset";
         {
             Material mat("Foliage_Leaves");
             mat.SetSurfaceType(SurfaceType::Cutout);
@@ -330,7 +330,7 @@ bool RunTest_Step101_Phase38_MaterialSchemaInspectorAndHLSLStudio() {
 
             sceneRenderer.Shutdown();
             RHIMeshRegistry::Get().Shutdown();
-            Axle::RHI::RHIMaterial::ReleaseDefaultTextures();
+            Kite::RHI::RHIMaterial::ReleaseDefaultTextures();
             std::cout << "  -> PASS: Distinct PSOs generated and cached across blend and rasterizer configurations." << std::endl;
         } else {
             std::cout << "  -> SKIPPED: Headless RHI device not supported on this host, skipping PSO validation." << std::endl;
@@ -369,7 +369,7 @@ bool RunTest_Step101_Phase38_MaterialSchemaInspectorAndHLSLStudio() {
 }
 
 
-namespace Axle {
+namespace Kite {
     bool VerifyVFXRendering(const std::filesystem::path& root);
 }
 
@@ -377,7 +377,7 @@ namespace Axle {
 // STEP 102: PHASE 39 - VISUAL PARTICLE & VFX STUDIO (UNITY SHURIKEN + CURVES)
 // =============================================================================
 bool RunTest_Step102_Phase39_VisualParticleAndVFXStudio() {
-    using namespace Axle;
+    using namespace Kite;
 
     std::cout << "\n========================================================" << std::endl;
     std::cout << " [STEP 102 TEST] PHASE 39: VISUAL PARTICLE & VFX STUDIO " << std::endl;
@@ -617,8 +617,8 @@ bool RunTest_Step102_Phase39_VisualParticleAndVFXStudio() {
     }
     std::cout << "  -> PASS: Sub-emitter triggers on Collision and Death dispatched correctly." << std::endl;
 
-    // [102.6] Multi-Emitter Stack Architecture & .axleasset DSL Roundtrip
-    std::cout << "\n[102.6] Testing Multi-Emitter Stacks & .axleasset DSL Roundtrip..." << std::endl;
+    // [102.6] Multi-Emitter Stack Architecture & .kiteasset DSL Roundtrip
+    std::cout << "\n[102.6] Testing Multi-Emitter Stacks & .kiteasset DSL Roundtrip..." << std::endl;
     {
         Scene multiScene;
         auto multiEnt = multiScene.CreateEntity("MultiStack");
@@ -723,21 +723,21 @@ bool RunTest_Step102_Phase39_VisualParticleAndVFXStudio() {
         assert(std::abs(loadedCfg.SpeedOverLifetime.Evaluate(0.5f) - sourceCfg.SpeedOverLifetime.Evaluate(0.5f)) < 0.01f);
         assert(std::abs(loadedCfg.AlphaOverLifetime.Evaluate(0.5f) - sourceCfg.AlphaOverLifetime.Evaluate(0.5f)) < 0.01f);
     }
-    std::cout << "  -> PASS: Multi-emitter stacks and .axleasset roundtrip serialization verified." << std::endl;
+    std::cout << "  -> PASS: Multi-emitter stacks and .kiteasset roundtrip serialization verified." << std::endl;
 
     // [102.7] Real Offscreen RHI GPU Integration & Acceptance Check
     std::cout << "\n[102.7] Evaluating Real Offscreen RHI Multi-Emitter GPU Integration..." << std::endl;
     {
-        const char* backend = std::getenv("AXLE_VFX_TEST_BACKEND");
+        const char* backend = std::getenv("KITE_VFX_TEST_BACKEND");
         if (backend && backend[0] != '\0') {
-            if (!Axle::VerifyVFXRendering("."))
+            if (!Kite::VerifyVFXRendering("."))
                 return false;
         } else {
-            std::cout << "  -> Physical DX12/Vulkan GPU execution: NOT RUN in headless environment (set AXLE_VFX_TEST_BACKEND on hardware target)." << std::endl;
+            std::cout << "  -> Physical DX12/Vulkan GPU execution: NOT RUN in headless environment (set KITE_VFX_TEST_BACKEND on hardware target)." << std::endl;
         }
     }
 
-    std::cout << "\n>>> STEP 102 PASSED: Historical Shuriken VFX baseline verified (see AxleVFXUnitTests and physical acceptance for full Phase 39 status) <<<\n" << std::endl;
+    std::cout << "\n>>> STEP 102 PASSED: Historical Shuriken VFX baseline verified (see KiteVFXUnitTests and physical acceptance for full Phase 39 status) <<<\n" << std::endl;
     return true;
 }
 
@@ -745,8 +745,8 @@ bool RunTest_Step102_Phase39_VisualParticleAndVFXStudio() {
 // STEP 104: PHASE 38.1 - UNITY & GODOT MATERIAL STUDIO PARITY & HLSL COMPILER
 // =============================================================================
 bool RunTest_Step104_Phase38_1_MaterialStudioParityAndHLSLCompiler() {
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
 
     std::cout << "\n========================================================" << std::endl;
     std::cout << " [STEP 104 TEST] PHASE 38.1: MATERIAL STUDIO PARITY & HLSL" << std::endl;
@@ -800,7 +800,7 @@ bool RunTest_Step104_Phase38_1_MaterialStudioParityAndHLSLCompiler() {
     // [104.2] Advanced Surface Options Serialization & Material DSL Roundtrip
     std::cout << "\n[104.2] Testing Advanced Surface Options AST Serialization & Legacy Compatibility..." << std::endl;
     {
-        std::filesystem::path testMatPath = "test_step104_advanced_options.axleasset";
+        std::filesystem::path testMatPath = "test_step104_advanced_options.kiteasset";
         {
             Material mat("CarbonFiber_SpecularOff");
             mat.SetSurfaceType(SurfaceType::Opaque);
@@ -884,12 +884,12 @@ bool RunTest_Step104_Phase38_1_MaterialStudioParityAndHLSLCompiler() {
     {
         namespace fs = std::filesystem;
         fs::path tempBase = fs::temp_directory_path();
-        fs::path root = tempBase / ("AxleShaderPicker_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        fs::path root = tempBase / ("KiteShaderPicker_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         struct Cleanup {
             fs::path Root, Base;
             ~Cleanup() {
                 // Only remove this test's uniquely named directory under the temp root.
-                if (Root.parent_path() == Base && Root.filename().string().rfind("AxleShaderPicker_", 0) == 0) {
+                if (Root.parent_path() == Base && Root.filename().string().rfind("KiteShaderPicker_", 0) == 0) {
                     std::error_code ec;
                     fs::remove_all(Root, ec);
                 }
@@ -1017,8 +1017,8 @@ bool RunTest_Step104_Phase38_1_MaterialStudioParityAndHLSLCompiler() {
 
 
 bool RunTest_Step105_Phase38_2_DynamicReflectionAndAutomotiveShading() {
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
     std::cout << "\n========================================================" << std::endl;
     std::cout << " [STEP 105 TEST] PHASE 38.2: DYNAMIC REFLECTION & AUTOMOTIVE SHADING" << std::endl;
     std::cout << " (ShaderPropertyParser, Packed ORM, Clearcoat, Anisotropy, Jump)" << std::endl;
@@ -1067,7 +1067,7 @@ bool RunTest_Step105_Phase38_2_DynamicReflectionAndAutomotiveShading() {
         assert(properties[3].Type == ShaderPropertyType::Int);
 
         // Test Material Custom Properties serialization
-        std::filesystem::path testMatPath = "test_step105_custom_props.axleasset";
+        std::filesystem::path testMatPath = "test_step105_custom_props.kiteasset";
         {
             Material mat("DynamicShaderMaterial");
             mat.SetCustomFloat("FlakeIntensity", 1.85f);
@@ -1099,7 +1099,7 @@ bool RunTest_Step105_Phase38_2_DynamicReflectionAndAutomotiveShading() {
         assert(mat.GetTextureMode() == TextureMode::PackedORM);
         assert(mat.GetORMPath() == "textures/car_orm.png");
 
-        std::filesystem::path ormMatPath = "test_step105_orm.axleasset";
+        std::filesystem::path ormMatPath = "test_step105_orm.kiteasset";
         assert(mat.Save(ormMatPath));
 
         auto loadedORM = Material::LoadFromFile(ormMatPath);
@@ -1121,7 +1121,7 @@ bool RunTest_Step105_Phase38_2_DynamicReflectionAndAutomotiveShading() {
 
         // Test RHIMaterial Push Constants Shading Model propagation
         RHI::RHIMaterial rhiMat("TestRHI_ORM");
-        rhiMat.SetTextureMode(Axle::TextureMode::PackedORM);
+        rhiMat.SetTextureMode(Kite::TextureMode::PackedORM);
         rhiMat.SetORMPath("textures/car_orm.png");
         RHI::RHIObjectPushConstants pc{};
         rhiMat.ApplyToPushConstants(pc);
@@ -1144,7 +1144,7 @@ bool RunTest_Step105_Phase38_2_DynamicReflectionAndAutomotiveShading() {
         assert(carMat.GetAnisotropyStrength() == 0.75f);
         assert(carMat.GetAnisotropyRotation() == 0.25f);
 
-        std::filesystem::path carMatPath = "test_step105_automotive.axleasset";
+        std::filesystem::path carMatPath = "test_step105_automotive.kiteasset";
         assert(carMat.Save(carMatPath));
 
         auto loadedCar = Material::LoadFromFile(carMatPath);
@@ -1212,13 +1212,13 @@ bool RunTest_Step105_Phase38_2_DynamicReflectionAndAutomotiveShading() {
 bool VerifyMaterialRendering(const std::filesystem::path& root);
 
 bool RunTest_Step106_MaterialPipeline() {
-    using namespace Axle;
+    using namespace Kite;
     auto check = [](bool ok, const char* message) {
         if (!ok) std::cerr << "[106] FAIL: " << message << std::endl;
         return ok;
     };
     auto root = std::filesystem::temp_directory_path() /
-        ("AxleMaterial106_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        ("KiteMaterial106_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::filesystem::create_directories(root);
     struct Cleanup {
         std::filesystem::path Root;
@@ -1282,7 +1282,7 @@ bool RunTest_Step106_MaterialPipeline() {
     source.CustomProperties[0].Desc.MinValue=-1.0f;
     source.CustomProperties[0].Desc.MaxValue=2.0f;
 
-    auto assetPath = root / "body.axleasset";
+    auto assetPath = root / "body.kiteasset";
     if (!check(SceneHierarchyPanel::SaveMaterialAsset(assetPath, source), "Inspector save")) return false;
     MaterialComponent loaded;
     if (!check(SceneHierarchyPanel::LoadMaterialAsset(assetPath, loaded), "Inspector load")) return false;
@@ -1339,11 +1339,11 @@ bool RunTest_Step106_MaterialPipeline() {
     if (!check(direct.RefractionEnabled && direct.RefractionIOR==source.RefractionIOR && direct.RefractionTint==source.RefractionTint && direct.DetailUVScale==source.DetailUVScale,"Direct RHI extension persistence")) return false;
     if (!check(direct.TextureMode == source.TextureMode && direct.ORMPath == source.ORMPath && direct.ClearcoatStrength == source.ClearcoatStrength && direct.AnisotropyStrength == source.AnisotropyStrength && !direct.EnableSpecularHighlights && direct.RenderQueue == source.RenderQueue, "Direct RHI schema matches inspector assets")) return false;
     if (!check(directMaterial.BuildConstants().Surface.y == source.AOStrength && !(direct.TextureEnableMask & (1u<<2)) && directMaterial.GetShadingModel() == RHI::RHIShadingModel::PackedORMTexturedPBR, "RHI map flags and shader model")) return false;
-    auto directPath = root / "direct.axleasset";
+    auto directPath = root / "direct.kiteasset";
     if (!check(directMaterial.Save(directPath), "Direct RHI material save")) return false;
     RHI::RHIMaterial restoredDirect;
     if (!check(restoredDirect.Load(directPath) && restoredDirect.GetDesc().ORMPath == direct.ORMPath && restoredDirect.GetDesc().TextureEnableMask == direct.TextureEnableMask && restoredDirect.GetDesc().BaseColor == direct.BaseColor, "RHI material round trip")) return false;
-    auto oldAsset = root / "legacy_defaults.axleasset";
+    auto oldAsset = root / "legacy_defaults.kiteasset";
     { std::ofstream stream(oldAsset); stream << "Material {\n    albedoColor: \"#FFFFFF\"\n}\n"; }
     if (!check(restoredDirect.Load(oldAsset) && restoredDirect.GetDesc().TextureMode == TextureMode::SeparateMaps && restoredDirect.GetDesc().ClearcoatStrength == 0.0f && restoredDirect.GetDesc().EnableSpecularHighlights, "RHI reload resets omitted legacy properties")) return false;
     auto legacyMaterial = loaded.MaterialAsset;
@@ -1367,9 +1367,9 @@ bool RunTest_Step106_MaterialPipeline() {
         }
     }
     if (!VerifyMaterialRendering(root)) return false;
-    if (!Axle::RunMaterialAcceptanceTests(std::filesystem::path(AXLE_TEST_SOURCE_DIR))) return false;
+    if (!Kite::RunMaterialAcceptanceTests(std::filesystem::path(KITE_TEST_SOURCE_DIR))) return false;
     auto textures=MaterialInspectorControls::FindTextures(root);
-    if (!check(std::any_of(textures.begin(),textures.end(),[](const auto& p){return p.filename()=="red.tga";}) && std::any_of(textures.begin(),textures.end(),[](const auto& p){return p.filename()=="role.AXLEASSET";}) && std::none_of(textures.begin(),textures.end(),[](const auto& p){return p.filename()=="body.axleasset";}), "Texture picker discovers images/descriptors and excludes materials")) return false;
+    if (!check(std::any_of(textures.begin(),textures.end(),[](const auto& p){return p.filename()=="red.tga";}) && std::any_of(textures.begin(),textures.end(),[](const auto& p){return p.filename()=="role.KITEASSET";}) && std::none_of(textures.begin(),textures.end(),[](const auto& p){return p.filename()=="body.kiteasset";}), "Texture picker discovers images/descriptors and excludes materials")) return false;
 
     std::cout << "[106] PASS: Material inspector and inline scene save/reload, maps, HDR colors, alpha, coat, anisotropy, flags, and custom values." << std::endl;
     return true;

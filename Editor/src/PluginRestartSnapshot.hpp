@@ -3,7 +3,7 @@
 #include <map>
 #include <string>
 #include <vector>
-namespace Axle {
+namespace Kite {
 struct PluginRestartSnapshot {
     std::filesystem::path Generation;
     std::string ReceiptSet;

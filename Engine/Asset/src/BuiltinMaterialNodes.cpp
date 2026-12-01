@@ -1,8 +1,8 @@
-#include <Axle/MaterialGraph.hpp>
+#include <Kite/MaterialGraph.hpp>
 #include "MaterialGraphInternal.hpp"
 #include <stdexcept>
 
-namespace Axle {
+namespace Kite {
 namespace {
     using Type = MaterialValueType;
     MaterialNodePinDefinition Input(std::string name, Type type, float value) {

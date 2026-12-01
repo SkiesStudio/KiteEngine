@@ -1,8 +1,8 @@
-#ifndef AXLE_FROXEL_FOG_COMMON_HLSLI
-#define AXLE_FROXEL_FOG_COMMON_HLSLI
+#ifndef KITE_FROXEL_FOG_COMMON_HLSLI
+#define KITE_FROXEL_FOG_COMMON_HLSLI
 
-#ifdef AXLE_FROXEL_CONSTANTS_REGISTER
-cbuffer VolumetricFogConstants : register(AXLE_FROXEL_CONSTANTS_REGISTER, space0) {
+#ifdef KITE_FROXEL_CONSTANTS_REGISTER
+cbuffer VolumetricFogConstants : register(KITE_FROXEL_CONSTANTS_REGISTER, space0) {
     float4x4 u_FogInvView;
     float4x4 u_FogInvProjection;
     float4   u_FogScreenSize;

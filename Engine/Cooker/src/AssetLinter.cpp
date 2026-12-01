@@ -1,9 +1,9 @@
-#include <Axle/AssetLinter.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/DecodedImage.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/TextureDescriptor.hpp>
+#include <Kite/AssetLinter.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/DecodedImage.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/TextureDescriptor.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -12,7 +12,7 @@
 #include <system_error>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 
@@ -122,7 +122,7 @@ namespace Axle {
 
     std::string AssetLintReport::FormatText() const {
         std::ostringstream out;
-        out << "AxleCooker lint " << (Passed() ? "PASS" : "FAIL")
+        out << "KiteCooker lint " << (Passed() ? "PASS" : "FAIL")
             << " [" << (ProfileName.empty() ? "Default" : ProfileName) << "]: "
             << ErrorCount << " errors, " << WarningCount << " warnings ("
             << ReachableAssetCount << " reachable, "
@@ -311,7 +311,7 @@ namespace Axle {
                 const std::vector<std::string> fallbackProv = { file.RelativePath };
                 const std::vector<std::string>& prov = FindProvenance(graph, normKey, fallbackProv);
 
-                if (extLower == ".axleasset" && AssetDSL::PeekAssetKindFromFile(file.AbsolutePath) == AssetKind::Texture) {
+                if (extLower == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(file.AbsolutePath) == AssetKind::Texture) {
                     const std::string text = FileSystem::ReadTextFile(file.AbsolutePath);
                     TextureDescriptor desc;
                     if (!TextureDescriptor::Deserialize(text, desc)) {
@@ -560,4 +560,4 @@ namespace Axle {
         return false;
     }
 
-} // namespace Axle
+} // namespace Kite

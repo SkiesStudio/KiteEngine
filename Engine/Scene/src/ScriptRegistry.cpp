@@ -1,15 +1,15 @@
-#include <Axle/ScriptRegistry.hpp>
-#include <Axle/ScriptableEntity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/ScriptRegistry.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Path.hpp>
 #include <algorithm>
 #include <fstream>
 #include <regex>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 
     static std::unordered_map<std::string, ScriptMetadata>& GetRegistryMap() {
         static std::unordered_map<std::string, ScriptMetadata> s_Registry;
@@ -189,8 +189,8 @@ namespace Axle {
         std::vector<std::string> macroMatches;
         std::vector<std::string> classMatches;
 
-        static const std::regex macroRegex(R"(\bAXLE_REGISTER_SCRIPT\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\))");
-        static const std::regex classRegex(R"(\b(?:class|struct)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:final\s*)?:\s*(?:public\s+)?(?:(?:::)?Axle::)?ScriptableEntity\b)");
+        static const std::regex macroRegex(R"(\bKITE_REGISTER_SCRIPT\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\))");
+        static const std::regex classRegex(R"(\b(?:class|struct)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:final\s*)?:\s*(?:public\s+)?(?:(?:::)?Kite::)?ScriptableEntity\b)");
 
         for (const auto& candidate : CollectSiblingScriptFiles(sourcePath)) {
             std::error_code ec;

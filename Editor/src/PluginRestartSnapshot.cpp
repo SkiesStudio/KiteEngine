@@ -1,5 +1,5 @@
 #include "PluginRestartSnapshot.hpp"
-#include <Axle/PluginArtifact.hpp>
+#include <Kite/PluginArtifact.hpp>
 #include <algorithm>
 #include <iomanip>
 #include <sstream>
@@ -9,7 +9,7 @@
 #endif
 #include <windows.h>
 #endif
-namespace Axle {
+namespace Kite {
 bool CapturePluginRestartSnapshot(const std::filesystem::path& generation, std::vector<std::string> modules,
     PluginRestartSnapshot& snapshot, std::string& error) {
     snapshot = {}; error.clear();

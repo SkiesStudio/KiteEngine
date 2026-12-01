@@ -58,7 +58,7 @@ def main() -> int:
             text = log.read_text(encoding="utf-8", errors="replace")
             exit_ok = result.returncode == expected
             entry.update(exit_code=result.returncode, status="PASS" if exit_ok and all(m in text for m in markers) else "FAIL")
-            if expected != 0 and "Initializing Axle RHI" in text:
+            if expected != 0 and "Initializing Kite RHI" in text:
                 entry["status"] = "FAIL"
                 entry["error"] = "Strict/malformed policy reached native initialization"
             if "[NRI Error]" in text or "[GL API Error]" in text:
@@ -79,8 +79,8 @@ def main() -> int:
         return text, entry["status"] == "PASS"
 
     test = lambda name: build / "Tests" / args.config / (name + ".exe")
-    editor = build / "Editor" / args.config / "AxleEditor.exe"
-    runtime = build / "Runtime" / args.config / "AxleRuntime.exe"
+    editor = build / "Editor" / args.config / "KiteEditor.exe"
+    runtime = build / "Runtime" / args.config / "KiteRuntime.exe"
     if args.restart_only:
         session_log = Path(args.session_log) if args.session_log else build / f"c11_07_final_{args.config}_LastTest.log"
         text = session_log.read_text(encoding="utf-8")
@@ -88,7 +88,7 @@ def main() -> int:
         if len(paths) != 1:
             parser.error("Expected one completed PluginSession fixture in the full CTest log")
         fixture = Path(paths[0].strip())
-        projects = list(fixture.glob("*.axleproj"))
+        projects = list(fixture.glob("*.kiteproj"))
         if len(projects) != 1:
             parser.error("Expected one generated project in the SDK fixture")
         fingerprint = (fixture / "workflow.state").read_text(encoding="utf-8").strip()
@@ -97,7 +97,7 @@ def main() -> int:
         with preserve_restart_diagnostics((root / "crash.log", editor.parent / "crash.log"), output):
             for backend in ("dx12", "vulkan"):
                 for mode in ("product", "product-fault", "product-rejected"):
-                    run(f"editor_restart_{backend}_{mode}", [test("AxlePluginRestartTests"), f"--{mode}", editor,
+                    run(f"editor_restart_{backend}_{mode}", [test("KitePluginRestartTests"), f"--{mode}", editor,
                         projects[0], fingerprint if mode != "product-rejected" else "changed-plan", backend],
                         markers=("PASS",), timeout=65)
         failures = [c for c in cases if c["status"] != "PASS"]
@@ -114,26 +114,26 @@ def main() -> int:
                              ("simulation", "PRODUCT_SIM_PASS Editor rate=144")):
             run(f"editor_{backend}_{mode}", [editor, "--empty-project", f"--verify-{mode}"] + flags,
                 markers=("RENDER_PRODUCT_POLICY mode=synchronous", "fallback=explicit", marker), cwd=editor.parent)
-        run(f"service_{backend}", [test("AxleRenderServiceTests"), backend], markers=("OPT05 RenderService PASS",))
-        run(f"canvas_{backend}", [test("AxleRenderServiceTests"), backend, "canvas"], markers=("OPT05 RenderService PASS",))
+        run(f"service_{backend}", [test("KiteRenderServiceTests"), backend], markers=("OPT05 RenderService PASS",))
+        run(f"canvas_{backend}", [test("KiteRenderServiceTests"), backend, "canvas"], markers=("OPT05 RenderService PASS",))
         if backend != "gl":
-            run(f"thumbnail_{backend}", [test("AxleRenderServiceTests"), backend, "consumers"], markers=("OPT05 RenderService PASS",))
+            run(f"thumbnail_{backend}", [test("KiteRenderServiceTests"), backend, "consumers"], markers=("OPT05 RenderService PASS",))
         for suffix in ("default", "physics", "particles", "surfaces"):
-            command = [test("AxlePreviewRenderTests"), backend] + ([] if suffix == "default" else [suffix])
+            command = [test("KitePreviewRenderTests"), backend] + ([] if suffix == "default" else [suffix])
             run(f"preview_{backend}_{suffix}", command, markers=("OPT05 preview PASS",))
         for packaging in ("loose", "cooked"):
-            command = [test("AxleRuntimeRenderTests"), backend] + (["cooked"] if packaging == "cooked" else [])
+            command = [test("KiteRuntimeRenderTests"), backend] + (["cooked"] if packaging == "cooked" else [])
             text, passed = run(f"runtime_fixture_{backend}_{packaging}", command, markers=("OPT05 Runtime PASS",))
             prefix = "OPT05_RUNTIME_FIXTURE="
             lines = [line[len(prefix):].strip() for line in text.splitlines() if line.startswith(prefix)]
             if passed and len(lines) == 1:
                 fixture = Path(lines[0])
-                run(f"runtime_exe_{backend}_{packaging}", [runtime, f"--project={fixture / 'Project.axleproj'}", "--frames=8"] + flags,
+                run(f"runtime_exe_{backend}_{packaging}", [runtime, f"--project={fixture / 'Project.kiteproj'}", "--frames=8"] + flags,
                     markers=("RENDER_PRODUCT_POLICY mode=synchronous", "fallback=explicit"), cwd=fixture)
             else:
                 cases.append({"name": f"runtime_exe_{backend}_{packaging}", "status": "NOT RUN", "error": "Runtime fixture prerequisite failed"})
                 persist()
-    run("runtime_backend_fallback", [test("AxleRuntimeRenderTests"), "fallback"], markers=("OPT05 Runtime PASS",))
+    run("runtime_backend_fallback", [test("KiteRuntimeRenderTests"), "fallback"], markers=("OPT05 Runtime PASS",))
     failures = [c for c in cases if c["status"] != "PASS"]
     print(f"{len(cases) - len(failures)}/{len(cases)} PASS; results: {output / 'results.json'}")
     return 1 if failures else 0

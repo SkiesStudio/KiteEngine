@@ -1,10 +1,10 @@
-#include <Axle/SceneData.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/ExtensionDocument.hpp>
+#include <Kite/SceneData.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/ExtensionDocument.hpp>
 #include <algorithm>
 #include <map>
 
-namespace Axle {
+namespace Kite {
 namespace Detail {
     // Accessed exclusively from the scene owner thread, like the ECS itself.
     std::vector<SceneData*>& LiveScenes() { static auto* scenes = new std::vector<SceneData*>; return *scenes; }

@@ -1,17 +1,17 @@
-#include <Axle/CookManifest.hpp>
-#include <Axle/CookedTexture.hpp>
-#include <Axle/DecodedImage.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/ImageSource.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/ProjectCooker.hpp>
-#include <Axle/SectionedBinaryContainer.hpp>
-#include <Axle/TextureCooker.hpp>
-#include <Axle/TextureDescriptor.hpp>
-#include <Axle/UUID.hpp>
-#include <axle_bcn_decode.hpp>
+#include <Kite/CookManifest.hpp>
+#include <Kite/CookedTexture.hpp>
+#include <Kite/DecodedImage.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/ImageSource.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/ProjectCooker.hpp>
+#include <Kite/SectionedBinaryContainer.hpp>
+#include <Kite/TextureCooker.hpp>
+#include <Kite/TextureDescriptor.hpp>
+#include <Kite/UUID.hpp>
+#include <kite_bcn_decode.hpp>
 
 #include <cmath>
 #include <cstring>
@@ -23,7 +23,7 @@
 #define TC_CHECK(cond, msg) do { if (!(cond)) { std::cerr << "[FAIL " << __LINE__ << "] " << (msg) << "\n"; return false; } } while (0)
 
 namespace {
-    using namespace Axle;
+    using namespace Kite;
 
     struct ScopedTempDir {
         std::filesystem::path Root;
@@ -143,7 +143,7 @@ namespace {
 
             std::shared_ptr<DecodedImage> img;
             std::string err;
-            TC_CHECK(CookedTextureCodec::Deserialize(res.AxleTexBytes, img, &err) && img && img->Mips.size() == 4,
+            TC_CHECK(CookedTextureCodec::Deserialize(res.KiteTexBytes, img, &err) && img && img->Mips.size() == 4,
                      "Cooked BC7_SRGB deserializes cleanly");
             std::vector<uint8_t> mip1RGBA;
             TC_CHECK(BCn::DecodeSurfaceToRGBA8(BCn::DecodeFormat::BC7, img->Mips[1].Width, img->Mips[1].Height,
@@ -175,7 +175,7 @@ namespace {
             TC_CHECK(res.Success && res.PixelFormat == CookedPixelFormat::BC5_UNORM, "NormalMap cooked to BC5_UNORM");
 
             std::shared_ptr<DecodedImage> img;
-            TC_CHECK(CookedTextureCodec::Deserialize(res.AxleTexBytes, img) && img->Mips.size() == 4,
+            TC_CHECK(CookedTextureCodec::Deserialize(res.KiteTexBytes, img) && img->Mips.size() == 4,
                      "NormalMap BC5 deserializes cleanly");
             std::vector<uint8_t> mip1RGBA;
             TC_CHECK(BCn::DecodeSurfaceToRGBA8(BCn::DecodeFormat::BC5, 4, 4, img->Mips[1].Pixels.data(), img->Mips[1].Pixels.size(), mip1RGBA),
@@ -214,19 +214,19 @@ namespace {
             auto outHdr = TextureCooker::CookImageBytes(MakeRadianceHDR(16, 8, 3.0f, 1.5f, 0.25f), rHdr);
             TC_CHECK(outHdr.Success && outHdr.PixelFormat == CookedPixelFormat::RGBA16_FLOAT, "HDR -> RGBA16_FLOAT");
 
-            // Corrupt .axletex CRC must fail deserialization
-            auto badTex = outHdr.AxleTexBytes;
+            // Corrupt .kitetex CRC must fail deserialization
+            auto badTex = outHdr.KiteTexBytes;
             badTex.back() ^= 0x55;
             std::shared_ptr<DecodedImage> badImg;
             std::string badErr;
-            TC_CHECK(!CookedTextureCodec::Deserialize(badTex, badImg, &badErr), "Corrupt .axletex section CRC rejected");
+            TC_CHECK(!CookedTextureCodec::Deserialize(badTex, badImg, &badErr), "Corrupt .kitetex section CRC rejected");
         }
         return true;
     }
 
     bool TestDualUsageManifestAndIncrementalProjectCooker() {
-        ScopedTempDir sandbox("axle_texcooker");
-        const auto projPath = sandbox.Root / "TexTest.axleproj";
+        ScopedTempDir sandbox("kite_texcooker");
+        const auto projPath = sandbox.Root / "TexTest.kiteproj";
         const auto assets = sandbox.Root / "assets";
         std::filesystem::create_directories(assets / "scenes");
         std::filesystem::create_directories(assets / "materials");
@@ -236,7 +236,7 @@ namespace {
             "Project:\n"
             "  SchemaVersion: 2\n"
             "  Name: TexTest\n"
-            "  StartScene: scenes/Start.axlescene\n"
+            "  StartScene: scenes/Start.kitescene\n"
             "  AssetDirectory: assets\n"
             "  DefaultCookProfile: Shipping\n"
             "  CookProfiles:\n"
@@ -246,20 +246,20 @@ namespace {
             "      CompressionLevel: 9\n"
             "      RejectOversizedTextures: false\n");
 
-        FileSystem::WriteTextFile(assets / "scenes" / "Start.axlescene",
-            "# AxleFileIdentity: 1 1001\n"
+        FileSystem::WriteTextFile(assets / "scenes" / "Start.kitescene",
+            "# KiteFileIdentity: 1 1001\n"
             "Scene: Start\n"
             "Entities:\n"
             "  - Entity: 10\n"
             "    TagComponent:\n"
             "      Tag: Quad\n"
             "    MaterialComponent:\n"
-            "      AssetPath: materials/ColorMat.axleasset\n"
+            "      AssetPath: materials/ColorMat.kiteasset\n"
             "  - Entity: 11\n"
             "    TagComponent:\n"
             "      Tag: Quad2\n"
             "    MaterialComponent:\n"
-            "      AssetPath: materials/DataMat.axleasset\n");
+            "      AssetPath: materials/DataMat.kiteasset\n");
 
         // Same raw image used via TWO explicit TextureDescriptors (Color vs Data) AND a dedicated normal map
         const auto sharedTga = MakeRGBA_TGA(8, 8, std::vector<uint8_t>(8 * 8 * 4, 160));
@@ -267,15 +267,15 @@ namespace {
         const auto normTga = MakeRGBA_TGA(8, 8, std::vector<uint8_t>(8 * 8 * 4, 128));
         TC_CHECK(FileSystem::WriteBinaryFileAtomically(assets / "textures" / "normal.tga", normTga.data(), normTga.size()), "Write normal.tga");
 
-        FileSystem::WriteTextFile(assets / "textures" / "shared_color.axleasset",
-            "# AxleFileIdentity: 1 2001\nTexture {\n  name: \"shared_color\"\n  source: \"textures/shared.tga\"\n  type: \"Color\"\n}\n");
-        FileSystem::WriteTextFile(assets / "textures" / "shared_data.axleasset",
-            "# AxleFileIdentity: 1 2002\nTexture {\n  name: \"shared_data\"\n  source: \"textures/shared.tga\"\n  type: \"Data\"\n}\n");
+        FileSystem::WriteTextFile(assets / "textures" / "shared_color.kiteasset",
+            "# KiteFileIdentity: 1 2001\nTexture {\n  name: \"shared_color\"\n  source: \"textures/shared.tga\"\n  type: \"Color\"\n}\n");
+        FileSystem::WriteTextFile(assets / "textures" / "shared_data.kiteasset",
+            "# KiteFileIdentity: 1 2002\nTexture {\n  name: \"shared_data\"\n  source: \"textures/shared.tga\"\n  type: \"Data\"\n}\n");
 
-        FileSystem::WriteTextFile(assets / "materials" / "ColorMat.axleasset",
-            "# AxleFileIdentity: 1 3001\nMaterial {\n  schemaVersion: 1\n  albedoMap: \"textures/shared_color.axleasset\"\n  normalMap: \"textures/normal.tga\"\n}\n");
-        FileSystem::WriteTextFile(assets / "materials" / "DataMat.axleasset",
-            "# AxleFileIdentity: 1 3002\nMaterial {\n  schemaVersion: 1\n  roughnessMap: \"textures/shared_data.axleasset\"\n}\n");
+        FileSystem::WriteTextFile(assets / "materials" / "ColorMat.kiteasset",
+            "# KiteFileIdentity: 1 3001\nMaterial {\n  schemaVersion: 1\n  albedoMap: \"textures/shared_color.kiteasset\"\n  normalMap: \"textures/normal.tga\"\n}\n");
+        FileSystem::WriteTextFile(assets / "materials" / "DataMat.kiteasset",
+            "# KiteFileIdentity: 1 3002\nMaterial {\n  schemaVersion: 1\n  roughnessMap: \"textures/shared_data.kiteasset\"\n}\n");
 
         CookSettings settings;
         settings.ProjectPath = projPath;
@@ -291,23 +291,23 @@ namespace {
 
         const CookResult r1 = ProjectCooker::CookProject(settings);
         TC_CHECK(r1.Success && r1.TexturesCooked >= 3 && r1.DerivedCacheMisses >= 3 && r1.DerivedCacheHits == 0,
-                 "Cold texture cook produces derived .axletex entries with misses: " + r1.ErrorMessage);
+                 "Cold texture cook produces derived .kitetex entries with misses: " + r1.ErrorMessage);
 
         const CookResult r2 = ProjectCooker::CookProject(settings);
         TC_CHECK(r2.Success && r2.DerivedCacheHits >= 3 && r2.DerivedCacheMisses == 0,
-                 "Warm incremental cook reuses all cooked .axletex from DerivedCacheStore");
+                 "Warm incremental cook reuses all cooked .kitetex from DerivedCacheStore");
 
         // Verify CookManifest isolation + stripped raw textures
         Package pkg;
-        TC_CHECK(pkg.Open(r2.PackagePath), "Open cooked Data.axlepak");
+        TC_CHECK(pkg.Open(r2.PackagePath), "Open cooked Data.kitepak");
         TC_CHECK(!pkg.HasEntry("textures/shared.tga") && !pkg.HasEntry("textures/normal.tga"),
-                 "StripRawCookedTextures omits raw .tga files from Data.axlepak");
-        TC_CHECK(pkg.HasEntry(CookManifest::CanonicalPackagePath), "Data.axlepak contains CookManifest");
+                 "StripRawCookedTextures omits raw .tga files from Data.kitepak");
+        TC_CHECK(pkg.HasEntry(CookManifest::CanonicalPackagePath), "Data.kitepak contains CookManifest");
         const std::string manifestTxt = pkg.ReadEntryAsText(CookManifest::CanonicalPackagePath);
         CookManifest manifest;
         TC_CHECK(CookManifest::Deserialize(manifestTxt, manifest), "Deserialize CookManifest");
-        const auto* eColor = manifest.FindTexture("textures/shared_color.axleasset", "Color_sRGB");
-        const auto* eData = manifest.FindTexture("textures/shared_data.axleasset", "Data_Linear");
+        const auto* eColor = manifest.FindTexture("textures/shared_color.kiteasset", "Color_sRGB");
+        const auto* eData = manifest.FindTexture("textures/shared_data.kiteasset", "Data_Linear");
         const auto* eNorm = manifest.FindTexture("textures/normal.tga", "NormalMap");
         TC_CHECK(eColor && eData && eNorm, "Manifest contains Color_sRGB, Data_Linear, and NormalMap entries");
         TC_CHECK(eColor->DerivedPath != eData->DerivedPath &&
@@ -317,12 +317,12 @@ namespace {
                  "Same raw image under different usages cooks to isolated formats and derived paths");
         pkg.Close();
 
-        // Remove source assets and confirm LoadImageSource resolves exclusively from mounted Data.axlepak
+        // Remove source assets and confirm LoadImageSource resolves exclusively from mounted Data.kitepak
         std::filesystem::remove_all(assets);
         FileSystem::SetAssetDirectory(assets);
-        TC_CHECK(FileSystem::MountPackage(r2.PackagePath), "Mount cooked Data.axlepak");
-        const auto loadedColor = LoadImageSource("textures/shared_color.axleasset", { .FlipVertically = true, .SRGB = true, .GenerateMips = true });
-        const auto loadedData = LoadImageSource("textures/shared_data.axleasset", { .FlipVertically = true, .SRGB = false, .GenerateMips = true });
+        TC_CHECK(FileSystem::MountPackage(r2.PackagePath), "Mount cooked Data.kitepak");
+        const auto loadedColor = LoadImageSource("textures/shared_color.kiteasset", { .FlipVertically = true, .SRGB = true, .GenerateMips = true });
+        const auto loadedData = LoadImageSource("textures/shared_data.kiteasset", { .FlipVertically = true, .SRGB = false, .GenerateMips = true });
         const auto loadedNorm = LoadImageSource("textures/normal.tga", { .FlipVertically = true, .SRGB = false, .GenerateMips = true, .RenormalizeNormals = true });
         TC_CHECK(loadedColor.Image && loadedColor.Image->Format == CookedPixelFormat::BC7_SRGB,
                  "LoadImageSource resolves BC7_SRGB from CookManifest without disk assets");
@@ -337,7 +337,7 @@ namespace {
 } // namespace
 
 int main() {
-    Axle::Log::Init();
+    Kite::Log::Init();
 
     bool ok = true;
     ok &= TestFormatSelectionAndCodecs();

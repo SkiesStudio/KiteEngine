@@ -1,35 +1,35 @@
 #include "TestWorkspace.hpp"
 #include "DocumentGuard.hpp"
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AnimationClip.hpp>
-#include <Axle/AnimationDefinition.hpp>
-#include <Axle/AnimationResources.hpp>
-#include <Axle/AnimationRetargeter.hpp>
-#include <Axle/AnimationSceneBinding.hpp>
-#include <Axle/AnimationStudioPanel.hpp>
-#include <Axle/Animator.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/ProjectCooker.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/DataComponents.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/Project.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/RetargetEditorDocument.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
-#include <Axle/RenderService.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHIShader.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationClip.hpp>
+#include <Kite/AnimationDefinition.hpp>
+#include <Kite/AnimationResources.hpp>
+#include <Kite/AnimationRetargeter.hpp>
+#include <Kite/AnimationSceneBinding.hpp>
+#include <Kite/AnimationStudioPanel.hpp>
+#include <Kite/Animator.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/ProjectCooker.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/DataComponents.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/RetargetEditorDocument.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHIShader.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <imgui.h>
@@ -54,8 +54,8 @@
 
 namespace {
 
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
 
     struct ScratchProjectEnv {
         std::filesystem::path OldAssetRoot;
@@ -66,7 +66,7 @@ namespace {
             OldAssetRoot = FileSystem::GetAssetDirectory();
             const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
             Root = std::filesystem::weakly_canonical(std::filesystem::temp_directory_path()) /
-                   ("axle_m19_b22_" + tag + "_" + std::to_string(tick));
+                   ("kite_m19_b22_" + tag + "_" + std::to_string(tick));
             Assets = Root / "assets";
             std::filesystem::create_directories(Assets);
             FileSystem::UnmountPackage();
@@ -174,7 +174,7 @@ namespace {
         outSkelDef.Name = baseName + "_Skel";
         outSkelDef.Bones = bones;
         outSkelDef.CompatibilitySignature = SkeletonDefinition::ComputeSignature(outSkelDef.Bones);
-        outSkelPath = dir / (baseName + "_Skeleton.axleasset");
+        outSkelPath = dir / (baseName + "_Skeleton.kiteasset");
         if (!AnimationAssetCodec::SaveSkeleton(PathToUtf8(outSkelPath), outSkelDef)) return false;
 
         auto skel = BuildAnimationSkeleton(outSkelDef);
@@ -226,7 +226,7 @@ namespace {
             meshDef.GeometryRef = PathToUtf8(geomPath);
         }
         meshDef.MaterialSlots = meshData.MaterialSlots;
-        outMeshPath = dir / (baseName + "_Mesh.axleasset");
+        outMeshPath = dir / (baseName + "_Mesh.kiteasset");
         return AnimationAssetCodec::SaveSkeletalMesh(PathToUtf8(outMeshPath), meshDef);
     }
 
@@ -348,7 +348,7 @@ namespace {
         out.SrcClipDef.RootMotion.ExtractTranslationZ = true;
         out.SrcClipDef.RootMotion.ExtractYaw = true;
 
-        out.SrcClipPath = baseDir / "source" / "SrcHeroWalk.axleasset";
+        out.SrcClipPath = baseDir / "source" / "SrcHeroWalk.kiteasset";
         std::string err;
         if (!AnimationAssetCodec::SaveAnimationClip(PathToUtf8(out.SrcClipPath), out.SrcClipDef, &err)) return false;
         if (!FileSystem::MakeAssetReference(out.SrcClipPath, out.SrcClipRef)) out.SrcClipRef = PathToUtf8(out.SrcClipPath);
@@ -419,7 +419,7 @@ namespace {
             opts.SourceClipRef = fx.SrcClipRef;
             opts.SourceSkeletonRef = fx.SrcSkelRef;
             opts.TargetSkeletonRef = fx.TgtSkelRef;
-            opts.RetargetProfileRef = "retarget/BotToPaladin.axleasset";
+            opts.RetargetProfileRef = "retarget/BotToPaladin.kiteasset";
             const auto bake = AnimationRetargeter::BakeClip(fx.SrcClipDef, fx.SrcSkelDef, fx.TgtSkelDef, prof, opts);
             B22_CHECK(bake.Success && bake.Errors.empty());
             const auto& outClip = bake.TargetClip;
@@ -510,16 +510,16 @@ namespace {
             std::filesystem::create_directories(env.Assets / "anim");
             std::filesystem::create_directories(env.Assets / "scenes");
 
-            const std::filesystem::path profPath = env.Assets / "retarget" / "BotToPaladin.axleasset";
+            const std::filesystem::path profPath = env.Assets / "retarget" / "BotToPaladin.kiteasset";
             B22_CHECK(AnimationAssetCodec::SaveRetargetProfile(PathToUtf8(profPath), prof));
 
-            const std::filesystem::path bakedPath = env.Assets / "anim" / "TgtPaladinWalk.axleasset";
+            const std::filesystem::path bakedPath = env.Assets / "anim" / "TgtPaladinWalk.kiteasset";
             RetargetBakeOptions cookOpts;
             cookOpts.OutputClipName = "TgtPaladinWalk";
             cookOpts.SourceClipRef = fx.SrcClipRef;
             cookOpts.SourceSkeletonRef = fx.SrcSkelRef;
             cookOpts.TargetSkeletonRef = fx.TgtSkelRef;
-            cookOpts.RetargetProfileRef = "retarget/BotToPaladin.axleasset";
+            cookOpts.RetargetProfileRef = "retarget/BotToPaladin.kiteasset";
             B22_CHECK(AnimationRetargeter::BakeAndPublishToFile(PathToUtf8(bakedPath), fx.SrcClipDef, fx.SrcSkelDef, fx.TgtSkelDef, prof, cookOpts).Success);
 
             auto scene = std::make_shared<Scene>();
@@ -528,22 +528,22 @@ namespace {
             B22_CHECK(FileSystem::MakeAssetReference(fx.TgtMeshPath, skm.AssetPath));
             skm.SkeletonPath = fx.TgtSkelRef;
             SceneSerializer ser(scene.get());
-            B22_CHECK(ser.Serialize(env.Assets / "scenes" / "CookCheck.axlescene"));
+            B22_CHECK(ser.Serialize(env.Assets / "scenes" / "CookCheck.kitescene"));
 
             auto proj = Project::New(env.Root);
             B22_CHECK(bool(proj));
             proj->GetConfig().Name = "B22CookCheck";
             proj->GetConfig().AssetDirectory = "assets";
-            proj->GetConfig().StartScene = "scenes/CookCheck.axlescene";
+            proj->GetConfig().StartScene = "scenes/CookCheck.kitescene";
             ProjectSerializer pser(proj);
-            const std::filesystem::path projPath = env.Root / "Project.axleproj";
+            const std::filesystem::path projPath = env.Root / "Project.kiteproj";
             B22_CHECK(pser.Serialize(projPath));
 
             CookSettings cookSettings;
             cookSettings.ProjectPath = projPath;
             cookSettings.AssetDirectory = env.Assets;
             cookSettings.OutputDirectory = env.Root / "export";
-            cookSettings.PackageName = "Data.axlepak";
+            cookSettings.PackageName = "Data.kitepak";
             cookSettings.BakeMeshesToBinary = false;
             cookSettings.IncludeShaders = false;
             cookSettings.CopyExecutables = false;
@@ -552,8 +552,8 @@ namespace {
 
             Package pkg;
             B22_CHECK(pkg.Open(cookRes.PackagePath));
-            B22_CHECK(pkg.HasEntry("anim/TgtPaladinWalk.axleasset"));
-            B22_CHECK(!pkg.HasEntry("retarget/BotToPaladin.axleasset"));
+            B22_CHECK(pkg.HasEntry("anim/TgtPaladinWalk.kiteasset"));
+            B22_CHECK(!pkg.HasEntry("retarget/BotToPaladin.kiteasset"));
         }
 
         std::cout << "[AnimationStudioB22] TestRetargetValidationBasisAndCookerExclusion PASS\n";
@@ -570,8 +570,8 @@ namespace {
 
         ImGuiHeadlessContext ui;
         std::string err;
-        const std::filesystem::path profilePath = env.Assets / "retarget" / "StudioProfile.axleasset";
-        const std::filesystem::path bakedPath = env.Assets / "target" / "BakedPaladinWalk.axleasset";
+        const std::filesystem::path profilePath = env.Assets / "retarget" / "StudioProfile.kiteasset";
+        const std::filesystem::path bakedPath = env.Assets / "target" / "BakedPaladinWalk.kiteasset";
         std::filesystem::create_directories(profilePath.parent_path());
 
         {
@@ -676,7 +676,7 @@ namespace {
         const RetargetBakeResult bake1 = panel2.BakeRetargetTargetClip(bakedPath, "PaladinWalk", &err);
         B22_CHECK(bake1.Success);
         const std::string ident1 = ReadIdentityLine(bakedPath);
-        B22_CHECK(ident1.rfind("# AxleFileIdentity:", 0) == 0);
+        B22_CHECK(ident1.rfind("# KiteFileIdentity:", 0) == 0);
         const std::string clipId1 = bake1.TargetClip.Id;
         B22_CHECK(bake1.TargetClip.RetargetProvenance.has_value() && bake1.TargetClip.RetargetProvenance->Revision == 1);
 
@@ -732,8 +732,8 @@ namespace {
         DissimilarRigPairFixture fx;
         B22_CHECK(BuildDissimilarPairFixture(env.Assets, fx));
 
-        const std::filesystem::path profPath = env.Assets / "retarget" / "ProdRetarget.axleasset";
-        const std::filesystem::path bakedPath = env.Assets / "target" / "PaladinBaked.axleasset";
+        const std::filesystem::path profPath = env.Assets / "retarget" / "ProdRetarget.kiteasset";
+        const std::filesystem::path bakedPath = env.Assets / "target" / "PaladinBaked.kiteasset";
         std::filesystem::create_directories(profPath.parent_path());
 
         std::string err;
@@ -784,7 +784,7 @@ namespace {
         st.MotionAssetRef = bakedRef;
         ctrl.States.push_back(st);
         ctrl.EntryStateId = st.Id;
-        const std::filesystem::path ctrlPath = env.Assets / "target" / "PaladinCtrl.axleasset";
+        const std::filesystem::path ctrlPath = env.Assets / "target" / "PaladinCtrl.kiteasset";
         B22_CHECK(AnimationAssetCodec::SaveAnimatorController(PathToUtf8(ctrlPath), ctrl, &err));
         std::string ctrlRef, meshRef;
         if (!FileSystem::MakeAssetReference(ctrlPath, ctrlRef)) ctrlRef = PathToUtf8(ctrlPath);
@@ -798,7 +798,7 @@ namespace {
         B22_CHECK(ResolveAnimationBinding(&skm, &ac));
         B22_CHECK(ac.AnimatorInstance != nullptr);
 
-        const std::filesystem::path asmPath = env.Assets / "target" / "PaladinPrefab.axleasset";
+        const std::filesystem::path asmPath = env.Assets / "target" / "PaladinPrefab.kiteasset";
         B22_CHECK(PrefabSerializer::Serialize(asmPath, paladin));
 
         SceneSerializer ser(scene.get());
@@ -878,7 +878,7 @@ namespace {
         {
             DissimilarRigPairFixture fx;
             B22_CHECK(BuildDissimilarPairFixture(env.Assets, fx));
-            const std::filesystem::path bakedPath = env.Assets / "target" / "GpuRetargetClip.axleasset";
+            const std::filesystem::path bakedPath = env.Assets / "target" / "GpuRetargetClip.kiteasset";
             std::string err;
 
             ImGuiHeadlessContext ui;
@@ -951,7 +951,7 @@ int main(int argc, char** argv) {
         } else if (mode == "vulkan") {
             ok = RunGpuTests(RHIType::Vulkan, "vulkan");
         } else {
-            std::cerr << "Usage: AxleAnimationStudioB22Tests <cpu|dx12|vulkan>\n";
+            std::cerr << "Usage: KiteAnimationStudioB22Tests <cpu|dx12|vulkan>\n";
             JobSystem::Shutdown();
             return 2;
         }

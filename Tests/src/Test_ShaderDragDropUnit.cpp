@@ -1,11 +1,11 @@
 #include "MaterialTestHarness.hpp"
 #include "Test_MaterialAcceptance.hpp"
-#include <Axle/ShaderDragDropDecoder.hpp>
-#include <Axle/ShaderPropertyReflection.hpp>
+#include <Kite/ShaderDragDropDecoder.hpp>
+#include <Kite/ShaderPropertyReflection.hpp>
 #include <cstring>
 
-using namespace Axle;
-using namespace Axle::MaterialTests;
+using namespace Kite;
+using namespace Kite::MaterialTests;
 
 namespace {
 
@@ -71,9 +71,9 @@ namespace {
         MAT_TEST_CHECK(!r6.Success, "Non-shader .png extension must fail");
         MAT_TEST_CHECK(r6.Error.find(".png") != std::string::npos, "Error should report rejected extension");
 
-        const char p7[] = "assets/materials/RedCar.axlemat";
+        const char p7[] = "assets/materials/RedCar.kitemat";
         auto r7 = DecodeShaderPayload(p7, sizeof(p7));
-        MAT_TEST_CHECK(!r7.Success, "Non-shader .axlemat extension must fail");
+        MAT_TEST_CHECK(!r7.Success, "Non-shader .kitemat extension must fail");
 
         // No extension
         const char p8[] = "assets/shaders/MyShaderFile";
@@ -356,7 +356,7 @@ namespace {
         MAT_TEST_CHECK(!ValidateMaterialCaptureDirectory("", outDir, err), "Empty capture dir must fail");
 
         // Forbidden write into project assets or engine source
-        const auto repo=std::filesystem::path(AXLE_TEST_SOURCE_DIR);
+        const auto repo=std::filesystem::path(KITE_TEST_SOURCE_DIR);
         MAT_TEST_CHECK(!ValidateMaterialCaptureDirectory((repo/"Tests/Fixtures/Assets/captures").string(), outDir, err), "Writing into assets must be rejected");
         MAT_TEST_CHECK(!ValidateMaterialCaptureDirectory((repo/"Engine/captures").string(), outDir, err), "Writing into Engine source must be rejected");
         MAT_TEST_CHECK(!ValidateMaterialCaptureDirectory((repo/"build/../eNgInE/captures").string(), outDir, err), "Traversal and Windows path case cannot bypass protected directories");
@@ -366,7 +366,7 @@ namespace {
         MAT_TEST_CHECK(hdr.BytesPerPixel==8 && hdr.RowPitch==8192 && hdr.SlicePitch==5242880,"HDR readback allocates eight bytes per pixel");
 
         // Valid temp capture directory
-        ScopedTempDir tempCap("axle_test_cap");
+        ScopedTempDir tempCap("kite_test_cap");
         MAT_TEST_CHECK(ValidateMaterialCaptureDirectory(tempCap.Path.string(), outDir, err), "Valid temp capture dir must succeed");
 
         // 3. Timing report formatting

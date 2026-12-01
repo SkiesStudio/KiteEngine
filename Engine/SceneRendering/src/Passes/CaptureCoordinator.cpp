@@ -6,15 +6,15 @@
 #include "ReflectionCapturePass.hpp"
 #include "SceneDrawListBuilder.hpp"
 #include "SkyboxAndResolvePass.hpp"
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHISkinnedMesh.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHISkinnedMesh.hpp>
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -23,8 +23,8 @@
 #include <sstream>
 #include <unordered_set>
 
-namespace Axle::Passes {
-    using namespace Axle::RHI;
+namespace Kite::Passes {
+    using namespace Kite::RHI;
 
     struct CaptureCoordinator::PendingCaptureJob {
         std::string ProbeKey;

@@ -1,14 +1,14 @@
 #include "AnimationTestHarness.hpp"
-#include <Axle/SkeletalMeshImporter.hpp>
-#include <Axle/FbxCurveBaker.hpp>
+#include <Kite/SkeletalMeshImporter.hpp>
+#include <Kite/FbxCurveBaker.hpp>
 #include <ufbx.h>
-#include <Axle/AnimationAssetCodec.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
 #include <filesystem>
-#include <Axle/AnimationComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
 
 bool RunAnimationImporterCorrectionTests() {
-    using namespace Axle;
-    const auto fixtures = std::filesystem::path(AXLE_ANIMATION_SOURCE_DIR) / "Tests/Fixtures/Animation";
+    using namespace Kite;
+    const auto fixtures = std::filesystem::path(KITE_ANIMATION_SOURCE_DIR) / "Tests/Fixtures/Animation";
     SkeletalMeshData mesh; std::shared_ptr<Skeleton> rig;
     std::vector<std::shared_ptr<AnimationClip>> clips; std::string error;
     for (const auto* name : {"Step", "Cubic", "Helper", "Signed"}) {

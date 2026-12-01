@@ -1,7 +1,7 @@
-#include <Axle/RHIECSStreamer.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/RHIECSStreamer.hpp>
+#include <Kite/Log.hpp>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
 
     RHIECSStreamResult RHIECSStreamer::StreamInstanceData(
         RHIStreamer& streamer,
@@ -20,7 +20,7 @@ namespace Axle::RHI {
         );
 
         if (!instBuf.IsValid()) {
-            AXLE_CORE_ERROR("RHIECSStreamer::StreamInstanceData failed to stream instance data!");
+            KITE_CORE_ERROR("RHIECSStreamer::StreamInstanceData failed to stream instance data!");
             return {};
         }
 
@@ -40,7 +40,7 @@ namespace Axle::RHI {
         );
 
         if (!indBuf.IsValid()) {
-            AXLE_CORE_ERROR("RHIECSStreamer::StreamInstanceData failed to stream indirect draw command!");
+            KITE_CORE_ERROR("RHIECSStreamer::StreamInstanceData failed to stream indirect draw command!");
             return {};
         }
 

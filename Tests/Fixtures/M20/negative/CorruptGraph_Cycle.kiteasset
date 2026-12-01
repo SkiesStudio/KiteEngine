@@ -1,0 +1,550 @@
+# KiteFileIdentity: 1 3136373252353622339
+ParticleEmitter {
+    schemaVersion: 3
+    name: "CorruptGraph_Cycle"
+    seed: 1
+    authoringMode: "VisualGraph"
+    boundsPolicy: "AuthoredConservative"
+    boundsMin: [-2, -2, -2]
+    boundsMax: [2, 2, 2]
+    warmStartSeconds: 0
+    looping: true
+    duration: 5
+    significancePolicy: "Cosmetic"
+
+    QualityScaling {
+        lowMultiplier: 0.35
+        mediumMultiplier: 0.65
+        highMultiplier: 1
+        ultraMultiplier: 1.25
+    }
+
+    Emitter {
+        id: "neg_cycle"
+        name: "NegCycle"
+        enabled: true
+        triggerOnly: false
+        requestedRoute: "CPU"
+        outputKind: "Billboard"
+        sortLayer: 0
+        sortOrder: 0
+        translation: [0, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        useTexture: false
+        useNormalMap: false
+
+        Config {
+            name: "DefaultEmitter"
+            moduleEmission: true
+            moduleShape: true
+            moduleSize: true
+            moduleSpeed: true
+            moduleColor: true
+            moduleAlpha: true
+            moduleRotation: true
+            moduleForces: true
+            moduleTextureSheet: true
+            moduleSubEmitters: true
+            maxParticles: 5000
+            emissionRate: 50
+            rateOverDistance: 0
+            teleportThreshold: 10
+            startDelay: 0
+            prewarmTime: 0
+            emitterVelocityInheritance: 0
+            duration: 5
+            looping: true
+            playOnAwake: true
+            burstCount: 0
+            burstInterval: 0
+            materialAsset: "0"
+            lifetime: [1, 2]
+            speed: [2, 5]
+            drag: 0.1
+            shape: "Point"
+            coneAngle: 0.523599
+            radius: 1
+            surfaceOnly: false
+            boxExtents: [1, 1, 1]
+            lineLength: 1
+            meshRef: ""
+            direction: [0, 1, 0]
+            startSize: [0.2, 0.4]
+            endSize: [0.8, 1.2]
+            startRotation: [0, 6.28319]
+            angularVelocity: [-1.5, 1.5]
+            sizeCurveBezier: [1, 0.666667, 0.333333, 0]
+            sizeCurveType: 0
+            speedCurveBezier: [1, 1, 1, 1]
+            speedCurveType: 0
+            alphaCurveBezier: [1, 1, 1, 1]
+            alphaCurveType: 0
+            SizeCurveP01: [0, 1, 0.333333, 0.666667]
+            SizeCurveP23: [0.666667, 0.333333, 1, 0]
+            SpeedCurveP01: [0, 1, 0.333333, 1]
+            SpeedCurveP23: [0.666667, 1, 1, 1]
+            AlphaCurveP01: [0, 1, 0.333333, 1]
+            AlphaCurveP23: [0.666667, 1, 1, 1]
+            particleStartColor: [1, 1, 1, 1]
+            startColor: [1, 1, 1, 1]
+            endColor: [1, 1, 1, 0]
+            textureRows: 1
+            textureCols: 1
+            totalFrames: 1
+            animationCycles: 1
+            subFrameBlending: false
+            flipbookLoopMode: "Wrap"
+            castShadows: false
+            enable3DOrientation: false
+            blendMode: "AlphaBlend"
+            simulationSpace: "World"
+            orientation: "CameraFacing"
+            velocityStretch: 0.25
+            lightingEnabled: false
+            shadingModel: "VolumetricWrap"
+            wrapLighting: 0.4
+            scatteringFactor: 0.25
+            normalMapStrength: 1
+            nearFadeEnabled: true
+            nearFadeStart: 0.2
+            nearFadeEnd: 1
+            farFadeEnabled: false
+            farFadeStart: 100
+            farFadeEnd: 200
+            softnessDistance: 0.5
+            curlNoiseEnabled: false
+            curlNoiseFrequency: 0.5
+            curlNoiseStrength: 1
+            curlNoiseOctaves: 1
+            curlNoiseLacunarity: 2
+            curlNoisePersistence: 0.5
+            curlNoiseScroll: [0, 0, 0]
+            wind: [0, 0, 0]
+            windInfluence: 0.5
+            buoyancy: 0
+            useVelocityOverLifetime: false
+            velocityOverLifetimeLocalSpace: true
+            useForceOverLifetime: false
+            forceOverLifetimeLocalSpace: false
+            orbitalVelocityEnabled: false
+            orbitalVelocity: [0, 0, 0]
+            orbitalCenterOffset: [0, 0, 0]
+            orbitalRadialVelocity: 0
+            collisionEnabled: false
+            collisionMode: 1
+            collisionRestitution: 0.5
+            collisionFriction: 0.2
+            killOnCollision: false
+            minBounceSpeed: 0.1
+            particleRadius: 0.05
+            floorHeight: 0
+            floorKill: false
+            primitivesInLocalSpace: false
+            collisionLayerMask: "18446744073709551615"
+            ignoreTriggers: true
+            ignoreOwnerBody: true
+            useSphereCast: false
+            maxQueriesPerTick: 256
+            useSizeDistribution: false
+            useSpeedDistribution: false
+            useAlphaDistribution: false
+            useLinearColorGradient: false
+
+            Ribbon {
+                width: 0.25
+                minVertexDistance: 0.05
+                maxLifetime: 1
+                maxNodesPerTrail: 64
+                maxMiterRatio: 2
+                uvTileLength: 1
+                uvMode: "Stretch"
+                alignment: "CameraFacing"
+                axialAxis: [0, 1, 0]
+                taperTailWidth: true
+                fadeTailAlpha: true
+            }
+
+            ColorKey {
+                time: 0
+                color: [1, 1, 1]
+            }
+
+            ColorKey {
+                time: 1
+                color: [1, 1, 1]
+            }
+
+            AlphaKey {
+                time: 0
+                alpha: 1
+            }
+
+            AlphaKey {
+                time: 1
+                alpha: 0
+            }
+
+            ScalarDistribution {
+                slot: "size"
+                mode: 0
+                constantValue: 1
+                minValue: 1
+                maxValue: 1
+
+                MinKey {
+                    time: 0
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MinKey {
+                    time: 1
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MaxKey {
+                    time: 0
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MaxKey {
+                    time: 1
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            ScalarDistribution {
+                slot: "speed"
+                mode: 0
+                constantValue: 1
+                minValue: 1
+                maxValue: 1
+
+                MinKey {
+                    time: 0
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MinKey {
+                    time: 1
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MaxKey {
+                    time: 0
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MaxKey {
+                    time: 1
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            ScalarDistribution {
+                slot: "alpha"
+                mode: 0
+                constantValue: 1
+                minValue: 1
+                maxValue: 1
+
+                MinKey {
+                    time: 0
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MinKey {
+                    time: 1
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MaxKey {
+                    time: 0
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                MaxKey {
+                    time: 1
+                    value: 1
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            AxisCurve {
+                slot: "velX"
+
+                CurveKey {
+                    time: 0
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                CurveKey {
+                    time: 1
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            AxisCurve {
+                slot: "velY"
+
+                CurveKey {
+                    time: 0
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                CurveKey {
+                    time: 1
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            AxisCurve {
+                slot: "velZ"
+
+                CurveKey {
+                    time: 0
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                CurveKey {
+                    time: 1
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            AxisCurve {
+                slot: "forceX"
+
+                CurveKey {
+                    time: 0
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                CurveKey {
+                    time: 1
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            AxisCurve {
+                slot: "forceY"
+
+                CurveKey {
+                    time: 0
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                CurveKey {
+                    time: 1
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            AxisCurve {
+                slot: "forceZ"
+
+                CurveKey {
+                    time: 0
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+
+                CurveKey {
+                    time: 1
+                    value: 0
+                    inTangent: 0
+                    outTangent: 0
+                    interp: 1
+                }
+            }
+
+            LinearColorGradient {
+                ColorStop {
+                    time: 0
+                    linearRGB: [1, 1, 1]
+                }
+
+                ColorStop {
+                    time: 1
+                    linearRGB: [1, 1, 1]
+                }
+
+                AlphaStop {
+                    time: 0
+                    alpha: 1
+                }
+
+                AlphaStop {
+                    time: 1
+                    alpha: 0
+                }
+            }
+        }
+
+        VisualGraph {
+            enabled: true
+
+            GraphNode {
+                id: "ctx_spawn"
+                kind: "SpawnContext"
+                stage: "Spawn"
+                label: "Spawn"
+                pos: [40, 80]
+                valueType: 2
+                constBool: false
+                constInt: 0
+                constVec: [0, 0, 0, 0]
+            }
+
+            GraphNode {
+                id: "ctx_init"
+                kind: "InitializeContext"
+                stage: "Initialize"
+                label: "Initialize"
+                pos: [320, 80]
+                valueType: 2
+                constBool: false
+                constInt: 0
+                constVec: [0, 0, 0, 0]
+            }
+
+            GraphNode {
+                id: "ctx_update"
+                kind: "UpdateContext"
+                stage: "Update"
+                label: "Update"
+                pos: [600, 80]
+                valueType: 2
+                constBool: false
+                constInt: 0
+                constVec: [0, 0, 0, 0]
+            }
+
+            GraphNode {
+                id: "ctx_output"
+                kind: "OutputContext"
+                stage: "Output"
+                label: "Output"
+                pos: [880, 80]
+                valueType: 2
+                constBool: false
+                constInt: 0
+                constVec: [0, 0, 0, 0]
+            }
+
+            GraphNode {
+                id: "cyc_a"
+                kind: "Add"
+                stage: "Update"
+                pos: [0, 0]
+                valueType: 2
+                constBool: false
+                constInt: 0
+                constVec: [0, 0, 0, 0]
+            }
+
+            GraphNode {
+                id: "missing_p"
+                kind: "ExposedParam"
+                stage: "Update"
+                paramId: "MissingBlackboardParam"
+                pos: [0, 0]
+                valueType: 2
+                constBool: false
+                constInt: 0
+                constVec: [0, 0, 0, 0]
+            }
+
+            GraphLink {
+                id: "l_cyc1"
+                fromNode: "cyc_a"
+                fromPin: "out"
+                toNode: "cyc_a"
+                toPin: "a"
+            }
+
+            GraphLink {
+                id: "l_miss"
+                fromNode: "missing_p"
+                fromPin: "value"
+                toNode: "cyc_a"
+                toPin: "b"
+            }
+
+            GraphLink {
+                id: "l_sink"
+                fromNode: "cyc_a"
+                fromPin: "out"
+                toNode: "ctx_update"
+                toPin: "sizeScale"
+            }
+        }
+    }
+}

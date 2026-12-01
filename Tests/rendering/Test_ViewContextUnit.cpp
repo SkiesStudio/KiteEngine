@@ -1,19 +1,19 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/ViewContext.hpp>
+#include <Kite/ViewContext.hpp>
 #include <memory>
 
 bool RunViewContextUnitTests() {
-    using Axle::ViewContext;
-    using Axle::ViewContextInput;
-    using Axle::ViewResetReason;
-    using Axle::RenderViewKind;
+    using Kite::ViewContext;
+    using Kite::ViewContextInput;
+    using Kite::ViewResetReason;
+    using Kite::RenderViewKind;
 
-    Axle::SceneRenderSettings fogSettings;
-    const auto initialPolicy = Axle::HashViewFeaturePolicy(fogSettings);
+    Kite::SceneRenderSettings fogSettings;
+    const auto initialPolicy = Kite::HashViewFeaturePolicy(fogSettings);
     fogSettings.LocalShadowDistance += 10.0f;
-    const auto localPolicy = Axle::HashViewFeaturePolicy(fogSettings);
+    const auto localPolicy = Kite::HashViewFeaturePolicy(fogSettings);
     --fogSettings.ShadowCascadeCount;
-    RENDER_CHECK(initialPolicy != localPolicy && localPolicy != Axle::HashViewFeaturePolicy(fogSettings),
+    RENDER_CHECK(initialPolicy != localPolicy && localPolicy != Kite::HashViewFeaturePolicy(fogSettings),
         "Shadow selection and cascade policy changes invalidate view history");
 
     std::cout << "  [ViewContext] Running view identity, reset and frame ownership tests...\n";
@@ -26,7 +26,7 @@ bool RunViewContextUnitTests() {
     input.SceneRevision = 10;
     input.MaterialGeneration = 3;
     input.FeatureGeneration = 5;
-    input.Targets = std::make_shared<Axle::RHI::RHIViewTargets>();
+    input.Targets = std::make_shared<Kite::RHI::RHIViewTargets>();
 
     auto reasons = context.Observe(input, 7);
     RENDER_CHECK((reasons & ViewResetReason::Initial) != ViewResetReason::None,
@@ -93,7 +93,7 @@ bool RunViewContextUnitTests() {
         "late material invalidation retains already-imported graph slot identities");
     RENDER_CHECK(context.GetInput().MaterialGeneration == 99 && context.Diagnostics().GetFrame().MaterialGeneration == 99,
         "effective material generation is published to view input and diagnostics");
-    RENDER_CHECK(context.PostProcess().IsConfigured() && context.PostProcess().GetPolicy().Output == Axle::PostProcessOutput::HDR &&
+    RENDER_CHECK(context.PostProcess().IsConfigured() && context.PostProcess().GetPolicy().Output == Kite::PostProcessOutput::HDR &&
         context.PostProcess().GetPolicy().ToneMapping && context.PostProcess().GetAdaptedExposure() == 2,
         "material reset preserves active output policy while restarting exposure");
     context.Temporal().Commit(glm::mat4(1), true);
@@ -102,7 +102,7 @@ bool RunViewContextUnitTests() {
     const auto priorTargets=context.GetTargets();
     RENDER_CHECK(!context.ObserveTargets(priorTargets) && context.Temporal().IsHistoryValid(),
         "adopting the same target identity preserves committed history");
-    const auto replacement=std::make_shared<Axle::RHI::RHIViewTargets>();
+    const auto replacement=std::make_shared<Kite::RHI::RHIViewTargets>();
     RENDER_CHECK(context.ObserveTargets(replacement) && context.GetTargets()==replacement &&
         !context.Temporal().IsHistoryValid() && context.Temporal().GetReadSlot()==0 && context.Temporal().GetWriteSlot()==1,
         "late target adoption resets temporal contents and slots before graph imports");

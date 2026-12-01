@@ -1,21 +1,21 @@
 #include "AnimationTestHarness.hpp"
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AnimationClip.hpp>
-#include <Axle/AnimationDefinition.hpp>
-#include <Axle/AnimationDocumentCommon.hpp>
-#include <Axle/AnimationIK.hpp>
-#include <Axle/AnimationResources.hpp>
-#include <Axle/AnimationRetargeter.hpp>
-#include <Axle/RetargetEditorDocument.hpp>
-#include <Axle/AnimationStateMachine.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/BlendSpace1D.hpp>
-#include <Axle/BlendSpace2D.hpp>
-#include <Axle/CompiledControllerProgram.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/GeometryTangents.hpp>
-#include <Axle/SkeletalMesh.hpp>
-#include <Axle/SkeletalMeshImporter.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationClip.hpp>
+#include <Kite/AnimationDefinition.hpp>
+#include <Kite/AnimationDocumentCommon.hpp>
+#include <Kite/AnimationIK.hpp>
+#include <Kite/AnimationResources.hpp>
+#include <Kite/AnimationRetargeter.hpp>
+#include <Kite/RetargetEditorDocument.hpp>
+#include <Kite/AnimationStateMachine.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/BlendSpace1D.hpp>
+#include <Kite/BlendSpace2D.hpp>
+#include <Kite/CompiledControllerProgram.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/GeometryTangents.hpp>
+#include <Kite/SkeletalMesh.hpp>
+#include <Kite/SkeletalMeshImporter.hpp>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -31,10 +31,10 @@ namespace {
     std::atomic<bool> g_TrackSteadyAllocs{ false };
     std::atomic<size_t> g_SteadyAllocCount{ 0 };
 
-    std::shared_ptr<const Axle::AnimationClip> BuildCoreTestClip(
-        const Axle::AnimationClipDefinition& def,
-        const Axle::Skeleton* rig) {
-        auto clip = std::make_shared<Axle::AnimationClip>(def.Name, def.Duration, def.FrameRate);
+    std::shared_ptr<const Kite::AnimationClip> BuildCoreTestClip(
+        const Kite::AnimationClipDefinition& def,
+        const Kite::Skeleton* rig) {
+        auto clip = std::make_shared<Kite::AnimationClip>(def.Name, def.Duration, def.FrameRate);
         clip->SetEvents(def.Events);
         clip->SetSyncMarkers(def.SyncMarkers);
         clip->SetRootMotion(def.RootMotion);
@@ -102,7 +102,7 @@ namespace {
     }
 
     bool TestVertexLayoutAndCanonicalWeights() {
-        using namespace Axle;
+        using namespace Kite;
         static_assert(sizeof(SkeletalVertex) == 96, "SkeletalVertex must be 96 bytes");
         static_assert(offsetof(SkeletalVertex, Position) == 0);
         static_assert(offsetof(SkeletalVertex, Normal) == 12);
@@ -145,7 +145,7 @@ namespace {
     }
 
     bool TestTangentCalculationAndHandedness() {
-        using namespace Axle;
+        using namespace Kite;
         // Right-handed UV triangle -> +1 handedness
         SkeletalMeshData positive;
         positive.Name = "PosTri";
@@ -186,7 +186,7 @@ namespace {
         ANIMATION_CHECK(sawTint, "Procedural biped preserves per-part color tint");
 
         // Reflected FBX and glTF fixtures preserve valid tangents on pure CPU
-        const auto fixtures = std::filesystem::path(AXLE_ANIMATION_SOURCE_DIR) / "Tests/Fixtures/Animation";
+        const auto fixtures = std::filesystem::path(KITE_ANIMATION_SOURCE_DIR) / "Tests/Fixtures/Animation";
         std::string err;
         SkeletalMeshData fbxMesh;
         std::shared_ptr<Skeleton> fbxRig;
@@ -210,7 +210,7 @@ namespace {
     }
 
     bool TestGeometryCodecV3AndMaterialSlots() {
-        using namespace Axle;
+        using namespace Kite;
         SkeletalMeshData data;
         data.Name = "CodecV3";
         data.Vertices.resize(3);
@@ -228,7 +228,7 @@ namespace {
         data.Vertices[2].Normal = { 0.0f, 0.0f, 1.0f };
         data.Vertices[2].JointWeights = { 1.0f, 0.0f, 0.0f, 0.0f };
         data.Indices = { 0u, 1u, 2u };
-        data.MaterialSlots = { { "slot_body", "BodyMat", "materials/body.axlemat" } };
+        data.MaterialSlots = { { "slot_body", "BodyMat", "materials/body.kitemat" } };
         data.Submeshes = { { 0u, 3u, 0u } };
 
         std::vector<uint8_t> bytes;
@@ -254,8 +254,8 @@ namespace {
                             "Legacy geometry version rejected");
         }
 
-        // Native .axleasset + .skelgeom v3 round-trip, JointBounds, AnimationResourceCache, and legacy rejections
-        ScratchDir scratch("axle_anim_core_slots");
+        // Native .kiteasset + .skelgeom v3 round-trip, JointBounds, AnimationResourceCache, and legacy rejections
+        ScratchDir scratch("kite_anim_core_slots");
         AnimationResourceCache::Get().Clear();
         SkeletonDefinition skelDef;
         skelDef.Id = "skel-id";
@@ -274,11 +274,11 @@ namespace {
         SkeletalMeshDefinition meshDef;
         meshDef.Id = "mesh-id";
         meshDef.Name = "Hero";
-        meshDef.SkeletonRef = "hero_skel.axleasset";
+        meshDef.SkeletonRef = "hero_skel.kiteasset";
         meshDef.GeometryRef = "hero.skelgeom";
         meshDef.MaterialSlots = {
-            { "slot_armor", "Armor", "materials/armor.axlemat" },
-            { "slot_cloth", "Cloth", "materials/cloth.axlemat" }
+            { "slot_armor", "Armor", "materials/armor.kitemat" },
+            { "slot_cloth", "Cloth", "materials/cloth.kitemat" }
         };
 
         AssetDocument encodedDoc, reparsedDoc;
@@ -294,7 +294,7 @@ namespace {
         badDef.MaterialSlots[1].Id = "slot_armor";
         ANIMATION_CHECK(!badDef.Validate(), "Duplicate MaterialSlot Id fails validation");
 
-        // Save .skelgeom v3 with per-joint influence bounds + native .axleasset skeleton & mesh
+        // Save .skelgeom v3 with per-joint influence bounds + native .kiteasset skeleton & mesh
         meshDef.MaterialSlots = data.MaterialSlots;
         auto bakedRig = BuildAnimationSkeleton(skelDef, &err);
         ANIMATION_CHECK(bakedRig != nullptr, "Build skeleton for joint bounds bake");
@@ -302,18 +302,18 @@ namespace {
         data.ComputeJointInfluenceBounds();
         ANIMATION_CHECK(data.JointBounds.size() == 2 && data.JointBounds[0].Valid && data.JointBounds[1].Valid,
                         "Per-joint local influence bounds computed for active joints");
-        const std::string skelPath = (scratch.Path / "hero_skel.axleasset").string();
+        const std::string skelPath = (scratch.Path / "hero_skel.kiteasset").string();
         const std::string geomPath = (scratch.Path / "hero.skelgeom").string();
-        const std::string meshPath = (scratch.Path / "hero_mesh.axleasset").string();
-        ANIMATION_CHECK(AnimationAssetCodec::SaveSkeleton(skelPath, skelDef, &err), "Save native skeleton .axleasset");
+        const std::string meshPath = (scratch.Path / "hero_mesh.kiteasset").string();
+        ANIMATION_CHECK(AnimationAssetCodec::SaveSkeleton(skelPath, skelDef, &err), "Save native skeleton .kiteasset");
         ANIMATION_CHECK(AnimationAssetCodec::BakeSkeletalMeshGeometry(geomPath, data,
                                                                       skelDef.CompatibilitySignature, &err), "Bake v3 geometry with JointBounds");
-        ANIMATION_CHECK(AnimationAssetCodec::SaveSkeletalMesh(meshPath, meshDef, &err), "Save native skeletal mesh .axleasset");
+        ANIMATION_CHECK(AnimationAssetCodec::SaveSkeletalMesh(meshPath, meshDef, &err), "Save native skeletal mesh .kiteasset");
 
         auto runtimeMesh = LoadAnimationMesh(meshPath, "", &err);
         ANIMATION_CHECK(runtimeMesh != nullptr && runtimeMesh->GetMaterialSlots().size() == 1 &&
-                        runtimeMesh->GetMaterialSlots()[0].DefaultMaterialRef == "materials/body.axlemat",
-                        "LoadAnimationMesh resolves native .axleasset + .skelgeom v3");
+                        runtimeMesh->GetMaterialSlots()[0].DefaultMaterialRef == "materials/body.kitemat",
+                        "LoadAnimationMesh resolves native .kiteasset + .skelgeom v3");
         ANIMATION_CHECK(runtimeMesh->GetJointBounds().size() == 2 &&
                         runtimeMesh->GetJointBounds()[0].Valid &&
                         runtimeMesh->GetJointBounds()[1].Valid &&
@@ -336,8 +336,8 @@ namespace {
         AnimationChannel clipCh; clipCh.BoneName = "Spine";
         clipCh.Positions = { {0.0f, glm::vec3(0,1,0)}, {1.0f, glm::vec3(0,2,0)} };
         clipResDef.Channels = { clipCh };
-        const std::string clipResPath = (scratch.Path / "hero_clip.axleasset").string();
-        ANIMATION_CHECK(AnimationAssetCodec::SaveAnimationClip(clipResPath, clipResDef, &err), "Save native clip .axleasset");
+        const std::string clipResPath = (scratch.Path / "hero_clip.kiteasset").string();
+        ANIMATION_CHECK(AnimationAssetCodec::SaveAnimationClip(clipResPath, clipResDef, &err), "Save native clip .kiteasset");
         auto cachedClipA = LoadAnimationClipResource(clipResPath, cachedRig, "", &err);
         auto cachedClipB = LoadAnimationClipResource(clipResPath, cachedRig, "", &err);
         ANIMATION_CHECK(cachedClipA && cachedClipA.get() == cachedClipB.get(),
@@ -345,11 +345,11 @@ namespace {
 
         // File overwrite invalidates cached SkeletalMesh
         meshDef.MaterialSlots[0].Name = "UpdatedBodyMat";
-        ANIMATION_CHECK(AnimationAssetCodec::SaveSkeletalMesh(meshPath, meshDef, &err), "Overwrite skeletal mesh .axleasset");
+        ANIMATION_CHECK(AnimationAssetCodec::SaveSkeletalMesh(meshPath, meshDef, &err), "Overwrite skeletal mesh .kiteasset");
         auto updatedMesh = LoadAnimationMesh(meshPath, "", &err);
         ANIMATION_CHECK(updatedMesh && updatedMesh.get() != runtimeMesh.get() &&
                         updatedMesh->GetMaterialSlots()[0].Name == "UpdatedBodyMat",
-                        "AnimationResourceCache invalidates when .axleasset changes on disk");
+                        "AnimationResourceCache invalidates when .kiteasset changes on disk");
 
         // Negative checks: reject legacy extensions, procedural://biped, and raw DCC paths
         for (const char* legacyMesh : { "hero.skelmesh", "hero.skeletalmesh", "procedural://biped", "hero.gltf" }) {
@@ -375,7 +375,7 @@ namespace {
     }
 
     bool TestClipSyncMarkersRootMotionAndKeySampling() {
-        using namespace Axle;
+        using namespace Kite;
         Skeleton rig("LocomotionRig");
         Bone root; root.Name = "Root"; root.ParentID = -1;
         Bone hips; hips.Name = "Hips"; hips.ParentID = 0;
@@ -425,10 +425,10 @@ namespace {
         walkState.Id = "state-walk";
         walkState.Name = "Walk";
         walkState.NodeType = AnimationNodeType::Clip;
-        walkState.MotionAssetRef = "walk.axleasset";
+        walkState.MotionAssetRef = "walk.kiteasset";
         ctrlDef.States = { walkState };
         std::unordered_map<std::string, std::shared_ptr<const AnimationClip>> clips{
-            { "walk.axleasset", BuildCoreTestClip(clipDef, &rig) }
+            { "walk.kiteasset", BuildCoreTestClip(clipDef, &rig) }
         };
 
         auto sharedRig = std::make_shared<const Skeleton>(rig);
@@ -444,7 +444,7 @@ namespace {
 
         const auto extracted = AnimationAssetCodec::ExtractDefinitionFromStateMachine(*compiled, &rig, &err);
         ANIMATION_CHECK(extracted.States.size() == 1 &&
-                        extracted.States[0].MotionAssetRef == "walk.axleasset" &&
+                        extracted.States[0].MotionAssetRef == "walk.kiteasset" &&
                         extracted.CompatibilitySignature == clipDef.CompatibilitySignature,
                         "Extracted controller retains MotionAssetRef and CompatibilitySignature");
 
@@ -477,8 +477,8 @@ namespace {
     }
 
     bool TestMeshlessFbxAndGltfImportAndDependencies() {
-        using namespace Axle;
-        ScratchDir scratch("axle_anim_meshless");
+        using namespace Kite;
+        ScratchDir scratch("kite_anim_meshless");
 
         // 1. Pure meshless, skinless ASCII FBX 7.4 (Helper -> Bone, animated X: 2 -> 6 over 1s).
         const auto meshlessFbxPath = scratch.Path / "MeshlessMotion.fbx";
@@ -616,11 +616,11 @@ namespace {
         // 3. Enumerate typed dependency edges cleanly separated between Runtime and Authoring provenance.
         SkeletalMeshDefinition meshDef;
         meshDef.Id = "m1"; meshDef.Name = "HeroMesh";
-        meshDef.SkeletonRef = "Hero_Rig.axleasset";
-        meshDef.GeometryRef = "Hero_Mesh.axlebin";
+        meshDef.SkeletonRef = "Hero_Rig.kiteasset";
+        meshDef.GeometryRef = "Hero_Mesh.kitebin";
         meshDef.SourceImportPath = "raw/Hero.fbx";
         meshDef.MaterialSlots = {
-            { "slot_body", "Body", "Materials/Body.axleasset" },
+            { "slot_body", "Body", "Materials/Body.kiteasset" },
             { "slot_weapon", "Weapon", "" }
         };
         std::vector<AnimationDependencyEdge> edges;
@@ -632,19 +632,19 @@ namespace {
         ANIMATION_CHECK(edges[3].TargetKind == AnimationDependencyKind::SourceImport && !edges[3].RequiredForRuntime, "Source import provenance marked authoring-only");
 
         AnimatorControllerDefinition ctrlDef;
-        ctrlDef.Id = "c1"; ctrlDef.Name = "HeroCtrl"; ctrlDef.SkeletonRef = "Hero_Rig.axleasset";
-        StateDefinition sClip{ "s1", "Idle", AnimationNodeType::Clip, "Animations/Idle.axleasset" };
+        ctrlDef.Id = "c1"; ctrlDef.Name = "HeroCtrl"; ctrlDef.SkeletonRef = "Hero_Rig.kiteasset";
+        StateDefinition sClip{ "s1", "Idle", AnimationNodeType::Clip, "Animations/Idle.kiteasset" };
         StateDefinition sInline{ "s2", "Inline", AnimationNodeType::Clip, "inline:pose" };
         ctrlDef.States = { sClip, sInline };
         EnumerateAnimatorControllerDependencies(ctrlDef, edges);
-        ANIMATION_CHECK(edges.size() == 2 && edges[1].TargetReference == "Animations/Idle.axleasset" &&
+        ANIMATION_CHECK(edges.size() == 2 && edges[1].TargetReference == "Animations/Idle.kiteasset" &&
                         edges[1].TargetKind == AnimationDependencyKind::AnimationClip,
                         "Controller dependency enumeration resolves external clips and skips inline: refs");
         return true;
     }
 
-    static std::shared_ptr<Axle::Skeleton> BuildBatch3TestRig() {
-        using namespace Axle;
+    static std::shared_ptr<Kite::Skeleton> BuildBatch3TestRig() {
+        using namespace Kite;
         auto rig = std::make_shared<Skeleton>("Batch3Rig");
         Bone root;
         root.ID = 0; root.Name = "Root"; root.ParentID = -1;
@@ -680,14 +680,14 @@ namespace {
         return rig;
     }
 
-    static std::shared_ptr<Axle::AnimationClip> MakeLinearBoneClip(
+    static std::shared_ptr<Kite::AnimationClip> MakeLinearBoneClip(
         const char* name, float duration, const char* boneName,
         glm::vec3 startPos, glm::vec3 endPos,
         glm::quat startRot = glm::quat(1, 0, 0, 0),
         glm::quat endRot = glm::quat(1, 0, 0, 0),
         glm::vec3 startScale = glm::vec3(1.0f),
         glm::vec3 endScale = glm::vec3(1.0f)) {
-        using namespace Axle;
+        using namespace Kite;
         auto clip = std::make_shared<AnimationClip>(name, duration, 30.0f);
         AnimationChannel ch;
         ch.BoneName = boneName;
@@ -699,7 +699,7 @@ namespace {
     }
 
     bool TestBlendSpace2DTriangulationAndSyncMarkers() {
-        using namespace Axle;
+        using namespace Kite;
         auto rig = BuildBatch3TestRig();
 
         // Duplicate rejection & non-finite rejection.
@@ -781,7 +781,7 @@ namespace {
     }
 
     bool TestCompiledProgramAnyStateConditionGroupsAndLayers() {
-        using namespace Axle;
+        using namespace Kite;
         auto rig = BuildBatch3TestRig();
 
         AnimationClipDefinition idleDef;
@@ -978,7 +978,7 @@ namespace {
     }
 
     bool TestFlyweightSharingLayoutHashAndZeroAllocSteadyState() {
-        using namespace Axle;
+        using namespace Kite;
         auto rig = BuildBatch3TestRig();
 
         AnimationClipDefinition c1, c2;
@@ -1016,8 +1016,8 @@ namespace {
 
         AnimationResourceCache::Get().Clear();
         std::string diag;
-        auto sm1 = AnimationAssetCodec::CompileStateMachineFromDefinition(def, rig, "virtual/flyctrl.axleasset", &diag, &clips);
-        auto sm2 = AnimationAssetCodec::CompileStateMachineFromDefinition(defLayoutEdited, rig, "virtual/flyctrl.axleasset", &diag, &clips);
+        auto sm1 = AnimationAssetCodec::CompileStateMachineFromDefinition(def, rig, "virtual/flyctrl.kiteasset", &diag, &clips);
+        auto sm2 = AnimationAssetCodec::CompileStateMachineFromDefinition(defLayoutEdited, rig, "virtual/flyctrl.kiteasset", &diag, &clips);
         ANIMATION_CHECK(sm1 && sm2 && sm1->GetCompiledProgram() != nullptr &&
                         sm1->GetCompiledProgram().get() == sm2->GetCompiledProgram().get(),
                         "AnimationResourceCache shares immutable CompiledControllerProgram across layout-only edits");
@@ -1043,7 +1043,7 @@ namespace {
     }
 
     bool TestGameplayEventTraversalArbitrationAndOverflow() {
-        using namespace Axle;
+        using namespace Kite;
         auto rig = BuildBatch3TestRig();
 
         AnimationClipDefinition evClip;
@@ -1118,7 +1118,7 @@ namespace {
     }
 
     bool TestTwoBoneFootIKAndBoundedPelvisSolver() {
-        using namespace Axle;
+        using namespace Kite;
 
         auto makeBipedSkeleton = []() {
             auto skel = std::make_shared<Skeleton>("FootIKBiped");
@@ -1297,7 +1297,7 @@ namespace {
     }
 
     bool TestOfflineCrossRigRetargetingMathAndValidation() {
-        using namespace Axle;
+        using namespace Kite;
 
         auto makeBone = [](int id, const char* name, int parent, const glm::vec3& pos, const glm::quat& rot) {
             Bone b;
@@ -1344,9 +1344,9 @@ namespace {
         AnimationRetargetProfileDefinition profile;
         profile.Id = "prof-b5";
         profile.Name = "SrcToTarget";
-        profile.SourceSkeletonRef = "Source.axleasset";
+        profile.SourceSkeletonRef = "Source.kiteasset";
         profile.SourceRigSignature = srcRig.CompatibilitySignature;
-        profile.TargetSkeletonRef = "Target.axleasset";
+        profile.TargetSkeletonRef = "Target.kiteasset";
         profile.TargetRigSignature = tgtRig.CompatibilitySignature;
         profile.SourceRootBoneName = "Root";
         profile.TargetRootBoneName = "TgtRoot";
@@ -1366,7 +1366,7 @@ namespace {
         // Source Clip: SrcArmL bends +45 deg around Z, Root travels +2m along Source +Z, Event & SyncMarker
         AnimationClipDefinition srcClip;
         srcClip.Id = "clip-src"; srcClip.Name = "Slash"; srcClip.Duration = 1.0f; srcClip.FrameRate = 30.0f;
-        srcClip.SkeletonRef = "Source.axleasset";
+        srcClip.SkeletonRef = "Source.kiteasset";
         srcClip.CompatibilitySignature = srcRig.CompatibilitySignature;
         srcClip.RootMotion.Mode = RootMotionMode::RootBone;
         srcClip.RootMotion.ExtractTranslationZ = true;
@@ -1389,10 +1389,10 @@ namespace {
 
         RetargetBakeOptions bakeOpts;
         bakeOpts.OutputClipName = "TargetSlash";
-        bakeOpts.SourceClipRef = "Slash.axleasset";
-        bakeOpts.SourceSkeletonRef = "Source.axleasset";
-        bakeOpts.TargetSkeletonRef = "Target.axleasset";
-        bakeOpts.RetargetProfileRef = "Profile.axleasset";
+        bakeOpts.SourceClipRef = "Slash.kiteasset";
+        bakeOpts.SourceSkeletonRef = "Source.kiteasset";
+        bakeOpts.TargetSkeletonRef = "Target.kiteasset";
+        bakeOpts.RetargetProfileRef = "Profile.kiteasset";
 
         const RetargetBakeResult res = AnimationRetargeter::BakeClip(srcClip, srcRig, tgtRig, profile, bakeOpts);
         ANIMATION_CHECK(res.Success && res.Errors.empty(), "Offline retarget bake succeeds across differing rigs and basis");
@@ -1532,7 +1532,7 @@ namespace {
     }
 
     bool TestJoint1024LimitTopologicalAndPoseMatrices() {
-        using namespace Axle;
+        using namespace Kite;
 
         auto makeChainDef = [](size_t jointCount) {
             SkeletonDefinition def;
@@ -1671,7 +1671,7 @@ namespace {
     }
 
     bool TestKeyCursorAndFloatCurveValidation() {
-        using namespace Axle;
+        using namespace Kite;
 
         // Cursor vs Stateless parity across all 4 interpolation modes + backward seeks + wraps
         AnimationChannel ch;
@@ -1777,7 +1777,7 @@ namespace {
 
         AnimationRetargetProfileDefinition prof;
         prof.Id = "prof-1"; prof.Name = "Prof";
-        prof.SourceSkeletonRef = "s.axleasset"; prof.TargetSkeletonRef = "t.axleasset";
+        prof.SourceSkeletonRef = "s.kiteasset"; prof.TargetSkeletonRef = "t.kiteasset";
         prof.SourceRigSignature = rigDef.CompatibilitySignature; prof.TargetRigSignature = rigDef.CompatibilitySignature;
         prof.SourceRootBoneName = "Root"; prof.TargetRootBoneName = "Root";
         prof.JointMappings = { { "m0", "Root", "", "Root", "", RetargetChainRole::Root, true } };
@@ -1788,7 +1788,7 @@ namespace {
     }
 
     bool TestPoseGraphVMInertializationCurvesAndSnapshots() {
-        using namespace Axle;
+        using namespace Kite;
 
         // 1. Register reuse (RequiredPoseRegisters < VirtualRegisterCount), Zero-Weight & MaxLOD pruning
         {
@@ -1908,7 +1908,7 @@ namespace {
                 { "inline:actB", BuildCoreTestClip(actBDef, rig.get()) }
             };
 
-            auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "virtual/inert.axleasset", nullptr, &clips);
+            auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "virtual/inert.kiteasset", nullptr, &clips);
             ANIMATION_CHECK(sm != nullptr, "Inertialize controller compiles cleanly");
             Animator anim(rig);
             anim.SetStateMachine(sm);
@@ -2011,7 +2011,7 @@ namespace {
                     { "inline:2", BuildCoreTestClip(c2, rig.get()) },
                     { "inline:add", BuildCoreTestClip(cAdd, rig.get()) }
                 };
-                auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "virtual/vm-perf.axleasset", nullptr, &clips);
+                auto sm = AnimationAssetCodec::CompileStateMachineFromDefinition(ctrl, rig, "virtual/vm-perf.kiteasset", nullptr, &clips);
                 ANIMATION_CHECK(sm != nullptr, "Perf rig controller compiled");
 
                 Animator anim(rig);
@@ -2071,6 +2071,6 @@ int main() {
     if (!TestJoint1024LimitTopologicalAndPoseMatrices()) return 1;
     if (!TestKeyCursorAndFloatCurveValidation()) return 1;
     if (!TestPoseGraphVMInertializationCurvesAndSnapshots()) return 1;
-    std::cout << "AxleAnimationCoreTests: all pure-CPU animation foundation tests passed.\n";
+    std::cout << "KiteAnimationCoreTests: all pure-CPU animation foundation tests passed.\n";
     return 0;
 }

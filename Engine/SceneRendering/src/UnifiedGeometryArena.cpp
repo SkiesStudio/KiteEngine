@@ -1,11 +1,11 @@
-#include <Axle/UnifiedGeometryArena.hpp>
-#include <Axle/GeometryVisibilityPolicy.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/UnifiedGeometryArena.hpp>
+#include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/Log.hpp>
 
 #include <algorithm>
 #include <cstring>
 
-namespace Axle {
+namespace Kite {
     namespace {
         uint32_t FloatAsUIntBits(float value) {
             uint32_t bits = 0u;
@@ -1206,4 +1206,4 @@ namespace Axle {
         return stats;
     }
 
-} // namespace Axle
+} // namespace Kite

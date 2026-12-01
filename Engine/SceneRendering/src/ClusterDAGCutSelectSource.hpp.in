@@ -1,5 +1,5 @@
 #pragma once
 
-namespace Axle {
-    inline constexpr const char* kClusterDAGCutSelectSource = R"AXLE_CDAG_SEL(@AXLE_CLUSTER_DAG_CUT_SELECT@)AXLE_CDAG_SEL";
-} // namespace Axle
+namespace Kite {
+    inline constexpr const char* kClusterDAGCutSelectSource = R"KITE_CDAG_SEL(@KITE_CLUSTER_DAG_CUT_SELECT@)KITE_CDAG_SEL";
+} // namespace Kite

@@ -1,12 +1,12 @@
-#include <Axle/RHI/RHITransientResources.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHITransientResources.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
 #include <array>
 #include <cstring>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
     namespace {
         struct ProbeOutput {
             std::vector<uint8_t> Pixels;

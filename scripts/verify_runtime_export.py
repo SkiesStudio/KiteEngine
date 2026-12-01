@@ -15,8 +15,8 @@ import shutil
 from create_project_plugin import create
 
 ROOT = Path(__file__).resolve().parents[1]
-CASES = {"empty": [], "vehicle": ["axle.vehicle"], "spline": ["axle.spline"],
-         "terrain": ["axle.terrain"], "project": ["axle.vehicle", "project.mover"]}
+CASES = {"empty": [], "vehicle": ["kite.vehicle"], "spline": ["kite.spline"],
+         "terrain": ["kite.terrain"], "project": ["kite.vehicle", "project.mover"]}
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
@@ -66,15 +66,15 @@ def main():
     dumpbin = sorted(Path(os.environ["ProgramFiles"]).glob("Microsoft Visual Studio/2022/*/VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe"))[-1]
     for case in args.cases:
         # External Unicode project exercises absolute paths and ships outside the checkout.
-        project = Path(tempfile.gettempdir()) / "AxleEngine" / ("OPT09 đồ " + case + " " + uuid.uuid4().hex[:8])
+        project = Path(tempfile.gettempdir()) / "KiteEngine" / ("OPT09 đồ " + case + " " + uuid.uuid4().hex[:8])
         assets = project / "assets"; assets.mkdir(parents=True)
         scene = "Scene: ExportFixture\nEntities:\n  - Entity: 42\n    TagComponent:\n      Tag: Authored export content\n    TransformComponent:\n      Translation: [0, 0, 0]\n      Rotation: [1, 0, 0, 0]\n      Scale: [1, 1, 1]\n"
-        if "axle.vehicle" in CASES[case]:
-            scene = (ROOT / "Plugins/Vehicle/Content/Scenes/SampleVehicle.axlescene").read_text(encoding="utf-8")
+        if "kite.vehicle" in CASES[case]:
+            scene = (ROOT / "Plugins/Vehicle/Content/Scenes/SampleVehicle.kitescene").read_text(encoding="utf-8")
         if "project.mover" in CASES[case]:
             key = "project.mover/Mover".encode().hex()
             payload = '2 "Export mover"'.encode().hex()
-            scene += f"  - Entity: 42\n    TagComponent:\n      Tag: Export mover\n    AxlePlugin_{key}:\n      Schema: 1\n      Required: true\n      EntityReferences: false\n      Payload: {payload}\n"
+            scene += f"  - Entity: 42\n    TagComponent:\n      Tag: Export mover\n    KitePlugin_{key}:\n      Schema: 1\n      Required: true\n      EntityReferences: false\n      Payload: {payload}\n"
             scene += (
                 "    ScriptStackComponent:\n"
                 "      - Slot: 1001\n"
@@ -88,26 +88,26 @@ def main():
             )
             (project / "Scripts").mkdir()
             (project / "Scripts/StaticExportScript.hpp").write_text(
-                '#pragma once\n#include <Axle/ScriptableEntity.hpp>\n#include <Axle/ScriptRegistry.hpp>\n#include <Axle/Log.hpp>\n'
-                'class StaticExportScript : public Axle::ScriptableEntity { public: void OnCreate() override { AXLE_INFO("Static export script created"); } };\n'
-                'AXLE_REGISTER_SCRIPT(StaticExportScript)\n',
+                '#pragma once\n#include <Kite/ScriptableEntity.hpp>\n#include <Kite/ScriptRegistry.hpp>\n#include <Kite/Log.hpp>\n'
+                'class StaticExportScript : public Kite::ScriptableEntity { public: void OnCreate() override { KITE_INFO("Static export script created"); } };\n'
+                'KITE_REGISTER_SCRIPT(StaticExportScript)\n',
                 encoding="utf-8",
             )
             (project / "Scripts/StaticCppExportScript.hpp").write_text(
-                '#pragma once\n#include <Axle/ScriptableEntity.hpp>\n'
-                'class StaticCppExportScript : public Axle::ScriptableEntity { public: void OnCreate() override; };\n',
+                '#pragma once\n#include <Kite/ScriptableEntity.hpp>\n'
+                'class StaticCppExportScript : public Kite::ScriptableEntity { public: void OnCreate() override; };\n',
                 encoding="utf-8",
             )
             (project / "Scripts/StaticCppExportScript.cpp").write_text(
-                '#include "StaticCppExportScript.hpp"\n#include <Axle/ScriptRegistry.hpp>\n#include <Axle/Log.hpp>\n'
-                'void StaticCppExportScript::OnCreate() { AXLE_INFO("Static cpp export script created"); }\n'
-                'AXLE_REGISTER_SCRIPT(StaticCppExportScript)\n',
+                '#include "StaticCppExportScript.hpp"\n#include <Kite/ScriptRegistry.hpp>\n#include <Kite/Log.hpp>\n'
+                'void StaticCppExportScript::OnCreate() { KITE_INFO("Static cpp export script created"); }\n'
+                'KITE_REGISTER_SCRIPT(StaticCppExportScript)\n',
                 encoding="utf-8",
             )
-        (assets / "Start.axlescene").write_text(scene, encoding="utf-8")
+        (assets / "Start.kitescene").write_text(scene, encoding="utf-8")
         selected = "".join("    - " + p + "\n" for p in CASES[case])
-        config = project / "Project.axleproj"
-        config.write_text("Project:\n  SchemaVersion: 2\n  Name: ExportFixture\n  StartScene: Start.axlescene\n  AssetDirectory: assets\n  Plugins:\n" + selected, encoding="utf-8")
+        config = project / "Project.kiteproj"
+        config.write_text("Project:\n  SchemaVersion: 2\n  Name: ExportFixture\n  StartScene: Start.kitescene\n  AssetDirectory: assets\n  Plugins:\n" + selected, encoding="utf-8")
         if "project.mover" in CASES[case]:
             create(config, "project.mover", "Mover", "Project mover")
         exported = project / "Export"
@@ -116,20 +116,20 @@ def main():
             command.append("--runtime-configuration=" + args.configuration)
         export_log = run(case + "-export", command, ROOT)
         product_build = Path(re.search(r"Runtime product build: (.+?); generation:", export_log)[1])
-        player = exported / "AxleRuntime.exe"
-        assert player.is_file() and (exported / "Data.axlepak").is_file()
-        assert (exported / "AxleExport.receipt").is_file()
+        player = exported / "KiteRuntime.exe"
+        assert player.is_file() and (exported / "Data.kitepak").is_file()
+        assert (exported / "KiteExport.receipt").is_file()
         export_receipt_path = exported / "ExportReceipt.json"
         assert export_receipt_path.is_file(), (case, "Missing ExportReceipt.json")
         export_receipt = json.loads(export_receipt_path.read_text(encoding="utf-8"))
         assert export_receipt["schemaVersion"] == 1
-        assert export_receipt["packageName"] == "Data.axlepak"
+        assert export_receipt["packageName"] == "Data.kitepak"
         assert export_receipt["verifiedPackageIntegrity"] is True
         assert export_receipt["verifiedRuntimeContent"] is True
         assert export_receipt["packageEntryCount"] > 0
         assert export_receipt["runtimeSnapshot"]
         assert export_receipt["toolchain"]
-        assert export_receipt["packageSHA256"] == hashlib.sha256((exported / "Data.axlepak").read_bytes()).hexdigest()
+        assert export_receipt["packageSHA256"] == hashlib.sha256((exported / "Data.kitepak").read_bytes()).hexdigest()
         assert export_receipt["runtimeExeSHA256"] == hashlib.sha256(player.read_bytes()).hexdigest()
         for out_item in export_receipt["outputs"]:
             out_file = exported / out_item["path"]
@@ -137,19 +137,19 @@ def main():
             out_bytes = out_file.read_bytes()
             assert len(out_bytes) == out_item["sizeBytes"], (case, out_item["path"])
             assert hashlib.sha256(out_bytes).hexdigest() == out_item["sha256"], (case, out_item["path"])
-        receipt = (exported / "AxleRuntime.build.receipt").read_text(encoding="utf-8")
+        receipt = (exported / "KiteRuntime.build.receipt").read_text(encoding="utf-8")
         configuration = re.search(r"^configuration=(.+)$", receipt, re.M)[1]
         if args.configuration:
             assert configuration == args.configuration
         selected_modules = {"empty": [], "vehicle": ["VehicleRuntime"], "spline": ["SplineRuntime"],
                             "terrain": ["SplineRuntime", "TerrainRuntime"], "project": ["VehicleRuntime", "Mover_Runtime"]}[case]
-        if (product_build / "AxleEngine.sln").is_file():
-            solution = (product_build / "AxleEngine.sln").read_text(encoding="utf-8-sig")
-            assert not re.search(r'"(?:AxleUI|AxleEditor|AxleEditorHost|AxleScriptTooling|AxleScripts|AxleCookerLib|AxleCooker|AxleBCnEncode|AxleSplineRuntime|AxleTerrainRuntime|\w+Editor)"', solution)
+        if (product_build / "KiteEngine.sln").is_file():
+            solution = (product_build / "KiteEngine.sln").read_text(encoding="utf-8-sig")
+            assert not re.search(r'"(?:KiteUI|KiteEditor|KiteEditorHost|KiteScriptTooling|KiteScripts|KiteCookerLib|KiteCooker|KiteBCnEncode|KiteSplineRuntime|KiteTerrainRuntime|\w+Editor)"', solution)
             for name in ("VehicleRuntime", "SplineRuntime", "TerrainRuntime", "Mover_Runtime"):
                 assert ('"' + name + '"' in solution) == (name in selected_modules), (case, name)
-            runtime_project = (product_build / "Runtime/AxleRuntime.vcxproj").read_text(encoding="utf-8-sig")
-            assert not re.search(r"AxleUI\.lib|AxleEditor|imgui|AxleScripts\.dll|AxleCookerLib\.lib|AxleCooker|AxleBCnEncode", runtime_project, re.I)
+            runtime_project = (product_build / "Runtime/KiteRuntime.vcxproj").read_text(encoding="utf-8-sig")
+            assert not re.search(r"KiteUI\.lib|KiteEditor|imgui|KiteScripts\.dll|KiteCookerLib\.lib|KiteCooker|KiteBCnEncode", runtime_project, re.I)
         else:
             ninja_config_file = product_build / f"build-{configuration}.ninja"
             ninja_impl_file = product_build / "CMakeFiles" / f"impl-{configuration}.ninja"
@@ -160,29 +160,29 @@ def main():
                 + ninja_impl_file.read_text(encoding="utf-8", errors="replace")
             )
             defined_targets = set(re.findall(r"^build ([^\s:]+): phony ", ninja_text, re.M))
-            for forbidden in ("AxleUI", "AxleEditor", "AxleEditorHost", "AxleScriptTooling", "AxleScripts", "AxleCookerLib", "AxleCooker", "AxleBCnEncode", "AxleSplineRuntime", "AxleTerrainRuntime"):
+            for forbidden in ("KiteUI", "KiteEditor", "KiteEditorHost", "KiteScriptTooling", "KiteScripts", "KiteCookerLib", "KiteCooker", "KiteBCnEncode", "KiteSplineRuntime", "KiteTerrainRuntime"):
                 assert forbidden not in defined_targets, (case, forbidden)
             assert not any(t.endswith("Editor") for t in defined_targets), (case, sorted(t for t in defined_targets if t.endswith("Editor")))
             for name in ("VehicleRuntime", "SplineRuntime", "TerrainRuntime", "Mover_Runtime"):
                 assert (name in defined_targets) == (name in selected_modules), (case, name)
             runtime_rule = re.search(
-                rf"^build [^\r\n]*?AxleRuntime\.exe:\s*CXX_EXECUTABLE_LINKER__AxleRuntime_{re.escape(configuration)}\b[\s\S]*?(?=\nbuild |\Z)",
+                rf"^build [^\r\n]*?KiteRuntime\.exe:\s*CXX_EXECUTABLE_LINKER__KiteRuntime_{re.escape(configuration)}\b[\s\S]*?(?=\nbuild |\Z)",
                 ninja_text,
                 re.M,
             )
             assert runtime_rule, (case, configuration)
-            assert not re.search(r"AxleUI\.lib|AxleEditor|imgui|AxleScripts\.dll|AxleCookerLib\.lib|AxleCooker|AxleBCnEncode", runtime_rule.group(0), re.I)
-        linkmap = product_build / "Runtime" / configuration / "AxleRuntime.map"
+            assert not re.search(r"KiteUI\.lib|KiteEditor|imgui|KiteScripts\.dll|KiteCookerLib\.lib|KiteCooker|KiteBCnEncode", runtime_rule.group(0), re.I)
+        linkmap = product_build / "Runtime" / configuration / "KiteRuntime.map"
         symbols = linkmap.read_text(encoding="utf-8", errors="replace")
         for module in ("VehicleRuntime", "SplineRuntime", "TerrainRuntime", "Mover_Runtime"):
-            symbol = "axle_static_" + module.encode().hex() + "_start"
+            symbol = "kite_static_" + module.encode().hex() + "_start"
             assert (symbol in symbols) == (module in selected_modules), (case, module)
         shutil.copy2(linkmap, output / (case + "-link.map"))
-        assert not list(exported.glob("Axle*Host.dll")) and not (exported / "AxleScripts.dll").exists()
+        assert not list(exported.glob("Kite*Host.dll")) and not (exported / "KiteScripts.dll").exists()
         text = run(case + "-packaged-preflight", [player, "--check-content"], exported, timeout=60)
         assert "Compiled Runtime content preflight passed" in text
         imported = run(case + "-imports", [dumpbin, "/dependents", player], exported)
-        assert not re.search(r"Axle\w*\.dll|Mover_\w+\.dll|Vehicle\w+\.dll|Spline\w+\.dll|Terrain\w+\.dll|imgui", imported, re.I)
+        assert not re.search(r"Kite\w*\.dll|Mover_\w+\.dll|Vehicle\w+\.dll|Spline\w+\.dll|Terrain\w+\.dll|imgui", imported, re.I)
         # Detached cwd and package lookup prove the source checkout is not an asset fallback.
         for backend in ("dx12", "vulkan"):
             text = run(case + "-" + backend, [player, "--rhi=" + backend, "--no-fallback", "--frames=5"], exported, timeout=120)
@@ -191,7 +191,7 @@ def main():
                 assert "Static export script created" in text
                 assert "Static cpp export script created" in text
         # Missing package/project must fail before GPU startup.
-        pak = exported / "Data.axlepak"; hidden = exported / "Data.axlepak.hidden"
+        pak = exported / "Data.kitepak"; hidden = exported / "Data.kitepak.hidden"
         pak.rename(hidden)
         try:
             text = run(case + "-missing-package", [player, "--rhi=dx12", "--frames=5"], exported, expected=1, timeout=60)

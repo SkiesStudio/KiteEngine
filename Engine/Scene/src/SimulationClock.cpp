@@ -1,7 +1,7 @@
-#include <Axle/SimulationClock.hpp>
+#include <Kite/SimulationClock.hpp>
 #include <limits>
 
-namespace Axle {
+namespace Kite {
 
     SimulationClock::SimulationClock(float fixedTimestep, float maxAccumulator) {
         SetFixedTimestep(fixedTimestep);

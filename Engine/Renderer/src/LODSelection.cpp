@@ -1,11 +1,11 @@
-#include <Axle/LODSelection.hpp>
-#include <Axle/LocalShadowMap.hpp>
+#include <Kite/LODSelection.hpp>
+#include <Kite/LocalShadowMap.hpp>
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
     namespace {
         uint64_t MixHash(uint64_t h, const void* data, size_t size) {
             const auto* bytes = static_cast<const uint8_t*>(data);
@@ -494,4 +494,4 @@ namespace Axle {
         return f - std::floor(f);
     }
 
-} // namespace Axle
+} // namespace Kite

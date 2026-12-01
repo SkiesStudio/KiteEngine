@@ -28,8 +28,8 @@
       "cacheVariables": {
         "CMAKE_C_COMPILER": "cl.exe",
         "CMAKE_CXX_COMPILER": "cl.exe",
-        "AXLE_ENABLE_PCH": "ON",
-        "AXLE_ENABLE_SCCACHE": "ON"
+        "KITE_ENABLE_PCH": "ON",
+        "KITE_ENABLE_SCCACHE": "ON"
       }
     },
     {
@@ -38,8 +38,8 @@
       "displayName": "Ninja Multi-Config (PCH, no sccache)",
       "description": "Ninja Multi-Config configure using precompiled headers without sccache",
       "cacheVariables": {
-        "AXLE_ENABLE_PCH": "ON",
-        "AXLE_ENABLE_SCCACHE": "OFF"
+        "KITE_ENABLE_PCH": "ON",
+        "KITE_ENABLE_SCCACHE": "OFF"
       }
     }
   ],

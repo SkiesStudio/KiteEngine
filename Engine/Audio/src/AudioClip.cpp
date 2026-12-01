@@ -1,8 +1,8 @@
-#include <Axle/AudioClip.hpp>
-#include <Axle/AudioEngine.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/AudioClip.hpp>
+#include <Kite/AudioEngine.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Path.hpp>
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -10,7 +10,7 @@
 #include <miniaudio.h>
 #include <filesystem>
 
-namespace Axle {
+namespace Kite {
 
     static AudioFormat DetectFormat(const std::filesystem::path& path) {
         std::string ext = PathToUtf8(path.extension());
@@ -31,7 +31,7 @@ namespace Axle {
         m_Format = DetectFormat(relPath);
 
         if (loadPath.empty() || !FileSystem::Exists(loadPath)) {
-            AXLE_CORE_WARN("AudioClip: File not found in VFS/filesystem at '{0}'", filepath);
+            KITE_CORE_WARN("AudioClip: File not found in VFS/filesystem at '{0}'", filepath);
             m_IsLoaded = false;
             return;
         }
@@ -53,13 +53,13 @@ namespace Axle {
                 ma_decoder_uninit(&decoder);
                 m_IsLoaded = true;
 
-                AXLE_CORE_INFO("AudioClip: Loaded '{0}' via VFS ({1}ch, {2}Hz, {3:.2f}s, Stream: {4})",
+                KITE_CORE_INFO("AudioClip: Loaded '{0}' via VFS ({1}ch, {2}Hz, {3:.2f}s, Stream: {4})",
                     m_Name, m_Channels, m_SampleRate, m_LengthSeconds, m_StreamFromDisk ? "Yes" : "No");
                 return;
             }
         }
 
-        AXLE_CORE_WARN("AudioClip: Failed to open or decode audio file '{0}'", filepath);
+        KITE_CORE_WARN("AudioClip: Failed to open or decode audio file '{0}'", filepath);
         m_IsLoaded = false;
     }
 

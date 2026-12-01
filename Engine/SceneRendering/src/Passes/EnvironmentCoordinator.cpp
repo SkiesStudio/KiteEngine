@@ -1,15 +1,15 @@
 #include "EnvironmentCoordinator.hpp"
 #include "CaptureCoordinator.hpp"
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
-namespace Axle::Passes {
-    using namespace Axle::RHI;
+namespace Kite::Passes {
+    using namespace Kite::RHI;
 
     bool EnvironmentCoordinator::Init() {
         Shutdown();

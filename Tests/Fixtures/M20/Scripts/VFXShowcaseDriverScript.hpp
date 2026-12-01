@@ -1,9 +1,9 @@
 #pragma once
 
-#include <Axle/ScriptableEntity.hpp>
-#include <Axle/ScriptRegistry.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/ScriptRegistry.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Log.hpp>
 
 #include <glm/glm.hpp>
 #include <cmath>
@@ -11,15 +11,15 @@
 #include <string>
 
 // M20-D1.1 canonical C++ gameplay driver script.
-// Deliberately avoids Engine/VFX headers (AXLE_SCRIPT_ABI_VERSION == 5, Scripts links 0 Axle::VFX).
-class VFXShowcaseDriverScript : public Axle::ScriptableEntity {
+// Deliberately avoids Engine/VFX headers (KITE_SCRIPT_ABI_VERSION == 5, Scripts links 0 Kite::VFX).
+class VFXShowcaseDriverScript : public Kite::ScriptableEntity {
 public:
     float OrbitRadius = 2.0f;
     float OrbitSpeed = 2.5f;
     int32_t CollisionCallbackCount = 0;
     int32_t ImpactBurstsTriggered = 0;
 
-    static void RegisterFields(Axle::ScriptFieldRegistry& reg) {
+    static void RegisterFields(Kite::ScriptFieldRegistry& reg) {
         reg.AddField("VFXDriver.OrbitRadius", &VFXShowcaseDriverScript::OrbitRadius);
         reg.AddField("VFXDriver.OrbitSpeed", &VFXShowcaseDriverScript::OrbitSpeed);
         reg.AddField("VFXDriver.CollisionCallbackCount", &VFXShowcaseDriverScript::CollisionCallbackCount);
@@ -29,9 +29,9 @@ public:
     void OnCreate() override {
         m_Elapsed = 0.0f;
         m_DidTeleportCut = false;
-        m_SubscriptionId = SubscribeEvent("OnVFXCollision", [this](const Axle::SceneEvent&) {
+        m_SubscriptionId = SubscribeEvent("OnVFXCollision", [this](const Kite::SceneEvent&) {
             ++CollisionCallbackCount;
-            AXLE_INFO("M20_SHOWCASE_ON_VFX_COLLISION count={0}", CollisionCallbackCount);
+            KITE_INFO("M20_SHOWCASE_ON_VFX_COLLISION count={0}", CollisionCallbackCount);
         });
         m_SelfHandle = GetEntityVFXHandle();
         if (IsVFXHandleValid(m_SelfHandle)) {
@@ -47,7 +47,7 @@ public:
         }
     }
 
-    void OnUpdate(Axle::Timestep ts) override {
+    void OnUpdate(Kite::Timestep ts) override {
         m_Elapsed += ts.GetSeconds();
         if (!IsVFXHandleValid(m_SelfHandle)) {
             m_SelfHandle = GetEntityVFXHandle();
@@ -57,8 +57,8 @@ public:
             if (animEvents) {
                 for (const auto& ev : animEvents->Events) {
                     if (ev.EventName == "VFXImpact" && ImpactBurstsTriggered < 4) {
-                        const glm::vec3 pos = GetEntity().GetComponent<Axle::TransformComponent>().Translation;
-                        SpawnVFXAtWorld("vfx/SocketImpactDebris.axleasset", pos, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true);
+                        const glm::vec3 pos = GetEntity().GetComponent<Kite::TransformComponent>().Translation;
+                        SpawnVFXAtWorld("vfx/SocketImpactDebris.kiteasset", pos, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true);
                         ++ImpactBurstsTriggered;
                     }
                 }
@@ -66,11 +66,11 @@ public:
         }
         if (!m_DidTeleportCut && m_Elapsed >= 1.0f && IsVFXHandleValid(m_SelfHandle)) {
             NotifyVFXTeleportCut(m_SelfHandle);
-            auto& xf = GetEntity().GetComponent<Axle::TransformComponent>();
+            auto& xf = GetEntity().GetComponent<Kite::TransformComponent>();
             xf.Translation.x += 25.0f;
             m_DidTeleportCut = true;
         } else if (IsVFXHandleValid(m_SelfHandle)) {
-            auto& xf = GetEntity().GetComponent<Axle::TransformComponent>();
+            auto& xf = GetEntity().GetComponent<Kite::TransformComponent>();
             const float angle = m_Elapsed * OrbitSpeed;
             xf.Translation.x = 1.5f + std::cos(angle) * OrbitRadius;
             xf.Translation.z = std::sin(angle) * OrbitRadius;
@@ -80,8 +80,8 @@ public:
 private:
     float m_Elapsed = 0.0f;
     bool m_DidTeleportCut = false;
-    Axle::u64 m_SubscriptionId = 0;
-    Axle::ScriptVFXHandle m_SelfHandle{};
+    Kite::u64 m_SubscriptionId = 0;
+    Kite::ScriptVFXHandle m_SelfHandle{};
 };
 
-AXLE_REGISTER_SCRIPT(VFXShowcaseDriverScript)
+KITE_REGISTER_SCRIPT(VFXShowcaseDriverScript)

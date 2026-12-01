@@ -2,26 +2,26 @@
 
 #include "PassShaderUtils.hpp"
 #include "VFXSimulationPass.hpp"
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/RenderGraph.hpp>
-#include <Axle/RenderPass.hpp>
-#include <Axle/VFXRenderTypes.hpp>
-#include <Axle/VFXScalability.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHIShader.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/RenderGraph.hpp>
+#include <Kite/RenderPass.hpp>
+#include <Kite/VFXRenderTypes.hpp>
+#include <Kite/VFXScalability.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHIShader.hpp>
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
 
-namespace Axle {
+namespace Kite {
     class RenderWorld;
 }
 
-namespace Axle::Passes {
+namespace Kite::Passes {
 
     class VFXViewPreparePass final : public IRenderPass {
     public:
@@ -148,4 +148,4 @@ namespace Axle::Passes {
         FrameInputs m_PendingInputs{};
     };
 
-} // namespace Axle::Passes
+} // namespace Kite::Passes

@@ -1,10 +1,10 @@
-#include <Axle/UI/Canvas2D.hpp>
-#include <Axle/UI/UICanvasMapping.hpp>
-#include <Axle/UI/UIDocument.hpp>
-#include <Axle/UI/UIDocumentDef.hpp>
-#include <Axle/UI/UIInstance.hpp>
-#include <Axle/UI/UILayoutEngine.hpp>
-#include <Axle/UI/UIParser.hpp>
+#include <Kite/UI/Canvas2D.hpp>
+#include <Kite/UI/UICanvasMapping.hpp>
+#include <Kite/UI/UIDocument.hpp>
+#include <Kite/UI/UIDocumentDef.hpp>
+#include <Kite/UI/UIInstance.hpp>
+#include <Kite/UI/UILayoutEngine.hpp>
+#include <Kite/UI/UIParser.hpp>
 
 #include <cmath>
 #include <iostream>
@@ -32,7 +32,7 @@ namespace {
     }
 
     bool TestCanvasMappingModesAspectsAndDPI() {
-        using namespace Axle;
+        using namespace Kite;
 
         // 1. ScaleWithScreenSize across 16:9, 21:9 ultrawide, and narrow viewports with edge-hugging HUD anchors
         const char* hudSrc = R"(
@@ -200,7 +200,7 @@ namespace {
     }
 
     bool TestOverConstrainedNestedFlowAndScrollView() {
-        using namespace Axle;
+        using namespace Kite;
 
         // Tests Min/MaxSize over-constrained clamping, Padding, child Margin, nested Row/Column (no double-arrange),
         // and ScrollView ScrollContentSize + ScrollOffset clamping.
@@ -338,7 +338,7 @@ namespace {
     }
 
     bool TestRotatedOBBClipHierarchyAndZOrder() {
-        using namespace Axle;
+        using namespace Kite;
 
         // Verify:
         // 1) Axis-aligned ClipChildren intersects nested clip rects and rejects points outside clip even inside rotated OBB

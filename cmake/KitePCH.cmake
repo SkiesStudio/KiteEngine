@@ -1,0 +1,21 @@
+set(KITE_USE_PCH ${KITE_ENABLE_PCH})
+if(KITE_USE_PCH AND KITE_ENABLE_SCCACHE AND MSVC)
+    message(STATUS "KiteEngine: disabling KITE_USE_PCH when KITE_ENABLE_SCCACHE=ON on MSVC (sccache skips /Yc /Fp PCH units)")
+    set(KITE_USE_PCH OFF)
+endif()
+
+function(kite_target_pch target_name layer)
+    if(NOT KITE_USE_PCH OR NOT TARGET "${target_name}")
+        return()
+    endif()
+
+    if(layer STREQUAL "CORE")
+        set(_pch_header "${CMAKE_SOURCE_DIR}/Engine/Core/include/Kite/KiteCorePCH.hpp")
+    elseif(layer STREQUAL "SCENE")
+        set(_pch_header "${CMAKE_SOURCE_DIR}/Engine/Scene/include/Kite/KiteScenePCH.hpp")
+    else()
+        message(FATAL_ERROR "Unknown kite_target_pch layer '${layer}' for target '${target_name}'")
+    endif()
+
+    target_precompile_headers("${target_name}" PRIVATE "${_pch_header}")
+endfunction()

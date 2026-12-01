@@ -1,20 +1,20 @@
-#ifndef AXLE_CLUSTER_DAG_COMMON_HLSLI
-#define AXLE_CLUSTER_DAG_COMMON_HLSLI
+#ifndef KITE_CLUSTER_DAG_COMMON_HLSLI
+#define KITE_CLUSTER_DAG_COMMON_HLSLI
 
-// Byte-locked HLSL mirror of Engine/Renderer/include/Axle/ClusterDAGData.hpp and VisibilityBufferData.hpp
+// Byte-locked HLSL mirror of Engine/Renderer/include/Kite/ClusterDAGData.hpp and VisibilityBufferData.hpp
 
-#define AXLE_CDAG_MAGIC                    0x47414443u
-#define AXLE_CDAG_VERSION                  1u
-#define AXLE_CDAG_INVALID_INDEX            0xFFFFFFFFu
-#define AXLE_CDAG_MAX_GPU_NODES            4096u
-#define AXLE_CDAG_MAX_GPU_GROUPS           2048u
-#define AXLE_CDAG_MAX_LEVELS               16u
-#define AXLE_CDAG_ACTIVE_WORDS             128u // 4096 / 32
-#define AXLE_CDAG_GROUP_WORDS              64u  // 2048 / 32
-#define AXLE_CDAG_TELEMETRY_COUNT          16u
+#define KITE_CDAG_MAGIC                    0x47414443u
+#define KITE_CDAG_VERSION                  1u
+#define KITE_CDAG_INVALID_INDEX            0xFFFFFFFFu
+#define KITE_CDAG_MAX_GPU_NODES            4096u
+#define KITE_CDAG_MAX_GPU_GROUPS           2048u
+#define KITE_CDAG_MAX_LEVELS               16u
+#define KITE_CDAG_ACTIVE_WORDS             128u // 4096 / 32
+#define KITE_CDAG_GROUP_WORDS              64u  // 2048 / 32
+#define KITE_CDAG_TELEMETRY_COUNT          16u
 
-#define AXLE_SELECTED_CLUSTER_DISCRETE_FB  1u
-#define AXLE_SELECTED_CLUSTER_COARSER_CUT  2u
+#define KITE_SELECTED_CLUSTER_DISCRETE_FB  1u
+#define KITE_SELECTED_CLUSTER_COARSER_CUT  2u
 
 struct GPUClusterDAGHeader {
     uint Magic;
@@ -114,7 +114,7 @@ struct DrawIndexedCommand {
     uint baseInstance;
 };
 
-GPUClusterDAGHeader AxleLoadDAGHeader(ByteAddressBuffer arena, uint hierOff) {
+GPUClusterDAGHeader KiteLoadDAGHeader(ByteAddressBuffer arena, uint hierOff) {
     uint4 u0 = arena.Load4(hierOff + 0u);
     uint4 u1 = arena.Load4(hierOff + 16u);
     uint4 u2 = arena.Load4(hierOff + 32u);
@@ -127,12 +127,12 @@ GPUClusterDAGHeader AxleLoadDAGHeader(ByteAddressBuffer arena, uint hierOff) {
     return h;
 }
 
-void AxleLoadDAGLevelGroupRange(ByteAddressBuffer arena, uint hierOff, uint level, out uint outOffset, out uint outCount) {
+void KiteLoadDAGLevelGroupRange(ByteAddressBuffer arena, uint hierOff, uint level, out uint outOffset, out uint outCount) {
     outOffset = arena.Load(hierOff + 64u + level * 4u);
     outCount  = arena.Load(hierOff + 64u + 64u + level * 4u);
 }
 
-GPUClusterDAGGroup AxleLoadDAGGroup(ByteAddressBuffer arena, uint hierOff, uint groupsOff, uint groupIdx) {
+GPUClusterDAGGroup KiteLoadDAGGroup(ByteAddressBuffer arena, uint hierOff, uint groupsOff, uint groupIdx) {
     uint baseByte = hierOff + groupsOff + groupIdx * 48u;
     float4 b0 = asfloat(arena.Load4(baseByte + 0u));
     uint4  b1 = arena.Load4(baseByte + 16u);
@@ -150,7 +150,7 @@ GPUClusterDAGGroup AxleLoadDAGGroup(ByteAddressBuffer arena, uint hierOff, uint 
     return g;
 }
 
-GPUClusterDAGNode AxleLoadDAGNode(ByteAddressBuffer arena, uint hierOff, uint nodesOff, uint nodeIdx) {
+GPUClusterDAGNode KiteLoadDAGNode(ByteAddressBuffer arena, uint hierOff, uint nodesOff, uint nodeIdx) {
     uint baseByte = hierOff + nodesOff + nodeIdx * 96u;
     GPUClusterDAGNode n;
     n.SelfSphere        = asfloat(arena.Load4(baseByte + 0u));
@@ -162,7 +162,7 @@ GPUClusterDAGNode AxleLoadDAGNode(ByteAddressBuffer arena, uint hierOff, uint no
     return n;
 }
 
-uint AxlePackDAGGeometryGeneration(uint instanceGeomGen, uint level, uint nodeOrLodIndex) {
+uint KitePackDAGGeometryGeneration(uint instanceGeomGen, uint level, uint nodeOrLodIndex) {
     uint h = instanceGeomGen * 0x9E3779B1u;
     h ^= (level + 1u) * 0x85EBCA77u;
     h ^= (nodeOrLodIndex + 1u) * 0xC2B2AE3Du;
@@ -172,7 +172,7 @@ uint AxlePackDAGGeometryGeneration(uint instanceGeomGen, uint level, uint nodeOr
     return (h == 0u) ? 1u : h;
 }
 
-float AxleComputeDAGProjectedError(float4 localSphere, float localError, GPUInstanceData inst, DAGCutConstants cut) {
+float KiteComputeDAGProjectedError(float4 localSphere, float localError, GPUInstanceData inst, DAGCutConstants cut) {
     float3 worldCenter =
         inst.WorldCol0.xyz * localSphere.x +
         inst.WorldCol1.xyz * localSphere.y +
@@ -189,4 +189,4 @@ float AxleComputeDAGProjectedError(float4 localSphere, float localError, GPUInst
         : (worldError * projScalePixels);
 }
 
-#endif // AXLE_CLUSTER_DAG_COMMON_HLSLI
+#endif // KITE_CLUSTER_DAG_COMMON_HLSLI

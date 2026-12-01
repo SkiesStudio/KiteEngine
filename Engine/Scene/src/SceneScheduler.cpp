@@ -1,13 +1,13 @@
-#include <Axle/SceneScheduler.hpp>
+#include <Kite/SceneScheduler.hpp>
 
-#include <Axle/Scene.hpp>
-#include <Axle/SceneSignificance.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/DataComponents.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneSignificance.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/DataComponents.hpp>
 #include <algorithm>
 #include <tuple>
 
-namespace Axle {
+namespace Kite {
     SceneScheduler::SceneScheduler(SceneData& scene) : m_Scene(scene) {}
     SceneScheduler::~SceneScheduler() = default;
 

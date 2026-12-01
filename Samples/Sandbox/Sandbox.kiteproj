@@ -1,0 +1,8 @@
+# Kite Engine Project Configuration File
+Project:
+  SchemaVersion: 2
+  Name: Sandbox
+  StartScene: scenes/Test.kitescene
+  AssetDirectory: assets
+  RHIBackend: Direct3D12
+  Plugins:

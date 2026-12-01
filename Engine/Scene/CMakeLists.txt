@@ -1,4 +1,4 @@
-add_library(AxleScene STATIC
+add_library(KiteScene STATIC
     src/Scene.cpp
     src/ScriptableEntity.cpp
     src/RuntimeEntity.cpp
@@ -31,30 +31,30 @@ add_library(AxleScene STATIC
     src/SceneScheduler.cpp
     src/SceneInterpolation.cpp
 )
-add_library(Axle::Scene ALIAS AxleScene)
+add_library(Kite::Scene ALIAS KiteScene)
 
-target_include_directories(AxleScene PUBLIC
+target_include_directories(KiteScene PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/ThirdParty/entt/src>
 )
 
-target_link_libraries(AxleScene
+target_link_libraries(KiteScene
     PUBLIC
-        Axle::SceneData
-        Axle::Core
-        Axle::RHI
-        Axle::Renderer
-        Axle::MaterialGraphCompiler
-        Axle::Animation
-        Axle::Physics
-        Axle::Asset
-        Axle::Audio
-        Axle::VFX
-        Axle::UI2D
+        Kite::SceneData
+        Kite::Core
+        Kite::RHI
+        Kite::Renderer
+        Kite::MaterialGraphCompiler
+        Kite::Animation
+        Kite::Physics
+        Kite::Asset
+        Kite::Audio
+        Kite::VFX
+        Kite::UI2D
 )
 
 if (MSVC)
-    target_compile_options(AxleScene PRIVATE /FS /bigobj)
+    target_compile_options(KiteScene PRIVATE /FS /bigobj)
 endif()
 
-axle_target_pch(AxleScene SCENE)
+kite_target_pch(KiteScene SCENE)

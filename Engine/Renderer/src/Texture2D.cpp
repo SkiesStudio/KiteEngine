@@ -1,14 +1,14 @@
-#include <Axle/Texture2D.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/Texture2D.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/Log.hpp>
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
-#include <Axle/DecodedImage.hpp>
-#include <Axle/ImageTextureCache.hpp>
+#include <Kite/DecodedImage.hpp>
+#include <Kite/ImageTextureCache.hpp>
 #include <filesystem>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         GLenum ImageFormatToGLInternal(ImageFormat format, bool sRGB) {

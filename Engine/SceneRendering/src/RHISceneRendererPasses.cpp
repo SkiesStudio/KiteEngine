@@ -22,22 +22,22 @@
 #include "Passes/VFXSimulationPass.hpp"
 #include "Passes/VFXViewPreparePass.hpp"
 #include "Passes/VFXTranslucentPass.hpp"
-#include <Axle/GeometryVisibilityPolicy.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/MaterialGraphRuntime.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RHIPhysicsDebugRenderer.hpp>
-#include <Axle/RHI/RHIBindless.hpp>
-#include <Axle/UnifiedGeometryArena.hpp>
-#include <Axle/GPUInstanceStream.hpp>
-#include <Axle/SceneLighting.hpp>
+#include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/MaterialGraphRuntime.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RHIPhysicsDebugRenderer.hpp>
+#include <Kite/RHI/RHIBindless.hpp>
+#include <Kite/UnifiedGeometryArena.hpp>
+#include <Kite/GPUInstanceStream.hpp>
+#include <Kite/SceneLighting.hpp>
 #include <algorithm>
 #include <bit>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
     using namespace RHI;
     static_assert(MaxLightingPointLights == MAX_POINT_LIGHTS && MaxLightingSpotLights == MAX_SPOT_LIGHTS);
     static_assert(MaxLightingRectLights == sizeof(RHIMultiLightBufferData{}.RectLights) / sizeof(RHIGPURectLight));
@@ -100,13 +100,13 @@ namespace Axle {
 
         ViewContext& viewCtx = ActiveViewContext();
         if (!viewCtx.IsFrameActive()) {
-            AXLE_CORE_ERROR("Cannot record view passes without an active ViewContext frame");
+            KITE_CORE_ERROR("Cannot record view passes without an active ViewContext frame");
             return false;
         }
         const auto& view = viewCtx.GetInput();
         const auto viewTargets = viewCtx.GetTargets();
         if (!viewTargets || !viewTargets->IsValid()) {
-            AXLE_CORE_ERROR("Cannot record view passes without valid ViewContext targets");
+            KITE_CORE_ERROR("Cannot record view passes without valid ViewContext targets");
             return false;
         }
         const auto& camera = view.Camera;
@@ -713,7 +713,7 @@ namespace Axle {
                 TGraph::Plan transientPlan;
                 std::string transientCompileError;
                 if (!tgraph.Compile(transientPlan, TGraph::Options{true}, &transientCompileError)) {
-                    AXLE_CORE_ERROR("Transient frame graph compile failed: {0}", transientCompileError);
+                    KITE_CORE_ERROR("Transient frame graph compile failed: {0}", transientCompileError);
                     return false;
                 }
                 uint64_t sig = 0x5511d200ull;
@@ -731,7 +731,7 @@ namespace Axle {
                         m_TransientCache, viewTargets->GetDesc(), viewTargets->GetGeneration(),
                         transientPlan, RenderTransientFrame::AllocationMode::AliasingIfValidated, sig) ||
                     !m_TransientScope.KeepAliveAll(Commands())) {
-                    AXLE_CORE_ERROR("Transient frame graph preparation failed: {0}", m_TransientScope.GetError());
+                    KITE_CORE_ERROR("Transient frame graph preparation failed: {0}", m_TransientScope.GetError());
                     return false;
                 }
                 activeTransientScope = &m_TransientScope;
@@ -1831,7 +1831,7 @@ namespace Axle {
             if (useToneMap || useBloom || useFXAA || useTAA) passOrder.push_back(M23Pass::PostProcess);
             std::string orderErr;
             if (!M23GraphContract::ValidateHybridPassOrder(passOrder, m_LastEffectiveViewRoute, orderErr)) {
-                AXLE_CORE_ERROR("M23 hybrid pass order contract failed: {0}", orderErr);
+                KITE_CORE_ERROR("M23 hybrid pass order contract failed: {0}", orderErr);
                 return false;
             }
         }
@@ -1843,7 +1843,7 @@ namespace Axle {
                 viewCtx.Diagnostics().EndPass(DiagnosticStatus::Failed);
             }
             viewCtx.Diagnostics().AddError(m_PassScheduler.GetDiagnostic());
-            AXLE_CORE_ERROR("View pass failed: {0}", m_PassScheduler.GetDiagnostic());
+            KITE_CORE_ERROR("View pass failed: {0}", m_PassScheduler.GetDiagnostic());
             return false;
         }
         if (viewCtx.Diagnostics().IsPassActive()) {
@@ -1880,7 +1880,7 @@ namespace Axle {
                 if (m_LastLoggedSkinningRTEpoch != currentEpoch || m_LastLoggedSkinningRTRevision != currentRev) {
                     m_LastLoggedSkinningRTEpoch = currentEpoch;
                     m_LastLoggedSkinningRTRevision = currentRev;
-                    AXLE_CORE_INFO("Skinned RT/DDGI policy (epoch={}, rev={}): omitted={} (VS={}), ddgi='{}'",
+                    KITE_CORE_INFO("Skinned RT/DDGI policy (epoch={}, rev={}): omitted={} (VS={}), ddgi='{}'",
                                    currentEpoch, currentRev,
                                    skinRTDiag.DeferredRTOmittedCount,
                                    skinRTDiag.VertexShaderSkinnedCount,
@@ -1891,7 +1891,7 @@ namespace Axle {
         fs.ObserveMaterialGenerationOnce();
         graph.EndRecording();
         if (!viewCtx.EndFrameAndSubmit()) {
-            AXLE_CORE_ERROR("View command finalization or submit failed");
+            KITE_CORE_ERROR("View command finalization or submit failed");
             return false;
         }
         const auto frameCompletion = viewCtx.GetCompletion();

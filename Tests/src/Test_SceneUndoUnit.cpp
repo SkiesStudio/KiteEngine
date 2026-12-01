@@ -1,22 +1,22 @@
-#include <Axle/AssetManager.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/DataComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/PrefabComposer.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneComponentCodec.hpp>
-#include <Axle/ScenePhysicsBridge.hpp>
-#include <Axle/SceneTransactionHistory.hpp>
-#include <Axle/UIComponents.hpp>
-#include <Axle/UI/UIDocument.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/DataComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/PrefabComposer.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneComponentCodec.hpp>
+#include <Kite/ScenePhysicsBridge.hpp>
+#include <Kite/SceneTransactionHistory.hpp>
+#include <Kite/UIComponents.hpp>
+#include <Kite/UI/UIDocument.hpp>
 
 #include <chrono>
 #include <cmath>
@@ -44,8 +44,8 @@ namespace {
             std::filesystem::create_directories(Path);
         }
         ~ScopedTempDir() {
-            Axle::AssetManager::Shutdown();
-            Axle::FileSystem::SetAssetDirectory({});
+            Kite::AssetManager::Shutdown();
+            Kite::FileSystem::SetAssetDirectory({});
             std::error_code ec;
             std::filesystem::remove_all(Path, ec);
         }
@@ -57,21 +57,21 @@ namespace {
 
     // 1. Zero-Disk-I/O capture/undo/redo with unsaved dirty UICanvasComponent
     bool TestZeroDiskIOOnCanvasCaptureAndUndo() {
-        using namespace Axle;
-        ScopedTempDir temp("axle_su_zerodisk");
+        using namespace Kite;
+        ScopedTempDir temp("kite_su_zerodisk");
         const auto assets = temp.Path / "assets";
         std::filesystem::create_directories(assets / "ui");
         FileSystem::SetAssetDirectory(assets);
         AssetManager::Init(assets);
 
-        const auto mustNotWritePath = assets / "ui" / "MustNotWrite.axleasset";
+        const auto mustNotWritePath = assets / "ui" / "MustNotWrite.kiteasset";
 
         Scene scene;
         SceneTransactionHistory history;
 
         Entity canvasEnt = scene.CreateEntity("HUDCanvas");
         auto& uic = canvasEnt.AddComponent<UICanvasComponent>();
-        uic.AssetPath = "ui/MustNotWrite.axleasset";
+        uic.AssetPath = "ui/MustNotWrite.kiteasset";
         uic.Document = std::make_shared<UIDocument>();
         uic.Document->SetFilePath(mustNotWritePath.string());
         auto* root = uic.Document->CreateNode<UICanvasNode>(nullptr);
@@ -101,7 +101,7 @@ namespace {
 
     // 2. Create, Delete, Reparent preserving exact EntityUUIDs and SiblingIndex order
     bool TestHierarchySiblingOrderAndExactUUIDs() {
-        using namespace Axle;
+        using namespace Kite;
         Scene scene;
         SceneTransactionHistory history;
 
@@ -147,7 +147,7 @@ namespace {
 
     // 3. Jolt EditorPhysics synchronization on Transform Undo/Redo & RigidBody removal/restore
     bool TestJoltEditorPhysicsSync() {
-        using namespace Axle;
+        using namespace Kite;
         Scene scene;
         auto physics = std::make_unique<PhysicsScene>();
         SceneTransactionHistory history;
@@ -202,14 +202,14 @@ namespace {
 
     // 4. Coalescing, WorkingRevision vs SavedRevision dirty tracking, Prefab Override/Revert/Unpack Undo
     bool TestCoalescingDirtyRevisionAndPrefabOpsUndo() {
-        using namespace Axle;
-        ScopedTempDir temp("axle_su_prefab");
+        using namespace Kite;
+        ScopedTempDir temp("kite_su_prefab");
         const auto assets = temp.Path / "assets";
         std::filesystem::create_directories(assets / "prefabs");
         FileSystem::SetAssetDirectory(assets);
         AssetManager::Init(assets);
 
-        const auto prefabPath = assets / "prefabs" / "LightProp.axleasset";
+        const auto prefabPath = assets / "prefabs" / "LightProp.kiteasset";
         {
             Scene src;
             Entity r = src.CreateEntity("PropRoot");
@@ -263,7 +263,7 @@ namespace {
 
     // 5. Play/Stop Suspension & 128-tx / 64-MiB Budget Eviction
     bool TestSuspensionAndBudgetCaps() {
-        using namespace Axle;
+        using namespace Kite;
         Scene scene;
         Entity e = scene.CreateEntity("Actor");
 
@@ -301,9 +301,9 @@ namespace {
 } // namespace
 
 int main() {
-    Axle::Log::Init();
-    Axle::JobSystem::Init();
-    Axle::PhysicsEngine::Init();
+    Kite::Log::Init();
+    Kite::JobSystem::Init();
+    Kite::PhysicsEngine::Init();
 
     bool ok = true;
     ok &= TestZeroDiskIOOnCanvasCaptureAndUndo();
@@ -312,8 +312,8 @@ int main() {
     ok &= TestCoalescingDirtyRevisionAndPrefabOpsUndo();
     ok &= TestSuspensionAndBudgetCaps();
 
-    Axle::PhysicsEngine::Shutdown();
-    Axle::JobSystem::Shutdown();
+    Kite::PhysicsEngine::Shutdown();
+    Kite::JobSystem::Shutdown();
 
     if (!ok) {
         std::cerr << "SceneUndoUnitTests FAILED\n";

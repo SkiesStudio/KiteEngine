@@ -1,10 +1,10 @@
-#include <Axle/ShaderPropertyReflection.hpp>
-#include <Axle/MaterialBindingPlan.hpp>
+#include <Kite/ShaderPropertyReflection.hpp>
+#include <Kite/MaterialBindingPlan.hpp>
 #include <algorithm>
 #include <sstream>
 #include <regex>
 
-namespace Axle {
+namespace Kite {
     bool ParseShaderSamplerPolicy(std::string_view name, ShaderSamplerPolicy& policy) {
         if(name=="LinearRepeat")policy=ShaderSamplerPolicy::LinearRepeat;
         else if(name=="LinearClamp")policy=ShaderSamplerPolicy::LinearClamp;
@@ -270,5 +270,5 @@ namespace Axle {
         return result;
     }
 
-} // namespace Axle
+} // namespace Kite
 

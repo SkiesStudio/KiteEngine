@@ -1,11 +1,11 @@
-#include <Axle/RuntimeRenderTargetRegistry.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/Window.hpp>
+#include <Kite/RuntimeRenderTargetRegistry.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/Window.hpp>
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <cctype>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         std::string TrimAscii(std::string_view sv) {

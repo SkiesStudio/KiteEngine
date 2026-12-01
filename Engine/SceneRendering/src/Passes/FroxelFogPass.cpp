@@ -1,15 +1,15 @@
 #include "FroxelFogPass.hpp"
 #include "ForwardOpaquePass.hpp"
 #include "SceneFrameState.hpp"
-#include <Axle/RenderContracts.hpp>
-#include <Axle/ScenePassConstants.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHIViewTargets.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/ScenePassConstants.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
 #include <cmath>
 #include <utility>
 #include <vector>
 
-namespace Axle::Passes {
+namespace Kite::Passes {
     using namespace RHI;
 
     bool FroxelFogPass::Init(const RHIDevice& device) {
@@ -17,7 +17,7 @@ namespace Axle::Passes {
         {
             ScopedRHIOperation operation("FogShadowSampler");
             if (!m_FogShadowSampler.Init(RHISamplerDesc::ShadowPCF())) {
-                AXLE_CORE_WARN("FroxelFogPass: Failed to initialize Shadow PCF Sampler; froxel fog shadow injection disabled.");
+                KITE_CORE_WARN("FroxelFogPass: Failed to initialize Shadow PCF Sampler; froxel fog shadow injection disabled.");
             }
         }
         if (!CompileShaders(device) || !CreatePipelineLayouts() || !CreatePipelines()) {
@@ -25,7 +25,7 @@ namespace Axle::Passes {
             return false;
         }
         if (!m_FogSampler.Init(RHISamplerDesc::Bilinear(RHIAddressMode::ClampToEdge))) {
-            AXLE_CORE_WARN("FroxelFogPass: Failed to initialize Linear Clamp Sampler.");
+            KITE_CORE_WARN("FroxelFogPass: Failed to initialize Linear Clamp Sampler.");
             Shutdown();
             return false;
         }
@@ -77,11 +77,11 @@ namespace Axle::Passes {
             desc.Format = format;
             desc.Optimization = true;
             if (fogShadowsDisabled) {
-                desc.Macros.push_back({"AXLE_FOG_SHADOWS_DISABLED", "1"});
+                desc.Macros.push_back({"KITE_FOG_SHADOWS_DISABLED", "1"});
             }
             const auto res = compiler.Compile(desc);
             if (!res.Success) {
-                AXLE_CORE_ERROR("FroxelFogPass: Failed to compile VolumetricFog {0}: {1}", entryPoint, res.ErrorMessage);
+                KITE_CORE_ERROR("FroxelFogPass: Failed to compile VolumetricFog {0}: {1}", entryPoint, res.ErrorMessage);
                 return false;
             }
             outBytecode = res.Bytecode;

@@ -1,7 +1,7 @@
 #pragma once
 
-#include <Axle/Components.hpp>
-#include <Axle/CameraComponents.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/CameraComponents.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cctype>
@@ -10,7 +10,7 @@
 #include <string>
 #include <string_view>
 
-namespace Axle::detail {
+namespace Kite::detail {
 
     inline std::string_view TrimCameraYaml(std::string_view s) {
         while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);

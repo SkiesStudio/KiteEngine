@@ -1,13 +1,13 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/ResolvedSurface.hpp>
-#include <Axle/MaterialSurfaceShader.hpp>
-#include <Axle/ShaderSurface.hpp>
-#include <Axle/RenderWorld.hpp>
+#include <Kite/ResolvedSurface.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
+#include <Kite/ShaderSurface.hpp>
+#include <Kite/RenderWorld.hpp>
 #include <cstring>
 #include <limits>
 
 bool RunResolvedSurfaceUnitTests() {
-    using namespace Axle;
+    using namespace Kite;
     std::cout << "  [ResolvedSurface] Running canonical material contract tests...\n";
 
     RHI::RHIMaterialDesc desc;
@@ -97,7 +97,7 @@ bool RunResolvedSurfaceUnitTests() {
     edited = textured; edited.EnableEnvironmentReflections = false;
     RENDER_CHECK(generation(edited) != texturedGeneration, "reflection policy invalidates canonical identity");
 
-    const auto assembled = AssembleMaterialSurfaceShader("", "MaterialSurface AxleEvaluateMaterial(float2 uv) { MaterialSurface s; return s; }");
+    const auto assembled = AssembleMaterialSurfaceShader("", "MaterialSurface KiteEvaluateMaterial(float2 uv) { MaterialSurface s; return s; }");
     RENDER_CHECK(assembled.find("Clearcoat") != std::string::npos && assembled.find("FeatureFlags") != std::string::npos,
         "Material Graph template exposes the canonical advanced surface fields");
 

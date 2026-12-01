@@ -1,31 +1,31 @@
-#include <Axle/GPUInstanceData.hpp>
-#include <Axle/GPUInstanceStream.hpp>
-#include <Axle/GeometryVisibilityPolicy.hpp>
-#include <Axle/UnifiedGeometryArena.hpp>
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/MeshResourceResolver.hpp>
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/SkeletalMesh.hpp>
-#include <Axle/Skeleton.hpp>
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/ScriptHotReloadManager.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIVertexLayout.hpp>
+#include <Kite/GPUInstanceData.hpp>
+#include <Kite/GPUInstanceStream.hpp>
+#include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/UnifiedGeometryArena.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/MeshResourceResolver.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/SkeletalMesh.hpp>
+#include <Kite/Skeleton.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/ScriptHotReloadManager.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIVertexLayout.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -49,8 +49,8 @@
     } while (0)
 
 namespace {
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
 
     const char* kComputeReadbackHLSL = R"HLSL(
 #include "GPUInstanceCommon.hlsli"
@@ -81,9 +81,9 @@ RWStructuredBuffer<uint4> g_Output            : register(u0, space2);
 [numthreads(1, 1, 1)]
 void CSMain(uint3 tid : SV_DispatchThreadID) {
     GPUInstanceData inst = g_Instances[u_InstanceIndex];
-    uint4 slice = AxleLoadGeometryLODSlice(g_GeometryArena, inst.ArenaOffsets.w, u_LODIndex);
-    float4 worldCenter = AxleInstanceTransformPoint(inst, float3(0.0, 0.0, 0.0));
-    float4 prevCenter  = AxleInstanceTransformPrevPoint(inst, float3(0.0, 0.0, 0.0));
+    uint4 slice = KiteLoadGeometryLODSlice(g_GeometryArena, inst.ArenaOffsets.w, u_LODIndex);
+    float4 worldCenter = KiteInstanceTransformPoint(inst, float3(0.0, 0.0, 0.0));
+    float4 prevCenter  = KiteInstanceTransformPrevPoint(inst, float3(0.0, 0.0, 0.0));
 
     // Read first vertex position from vertex byte offset + slice BaseVertex (stride 64 bytes)
     uint vertByteAddr = inst.ArenaOffsets.x;
@@ -238,7 +238,7 @@ float4 PSMain(VSOutput input) : SV_Target0 {
 
             const glm::quat identityRot(1.0f, 0.0f, 0.0f, 0.0f);
 
-            auto srcMesh = std::make_shared<AxleMeshSource>();
+            auto srcMesh = std::make_shared<KiteMeshSource>();
             srcMesh->Name = "ReloadableBox";
             srcMesh->Vertices = { { -0.5f, -0.5f, 0.0f }, { 0.5f, -0.5f, 0.0f }, { 0.0f, 0.5f, 0.0f } };
             srcMesh->Normals = { { 0, 0, 1 }, { 0, 0, 1 }, { 0, 0, 1 } };
@@ -292,7 +292,7 @@ float4 PSMain(VSOutput input) : SV_Target0 {
             scene->SetLocalTransform(spawned, { -3.0f, 2.0f, -5.0f }, identityRot, glm::vec3(1.0f));
             spawned.AddComponent<MeshInstance3D>().AssetPath = "builtin://sphere";
 
-            auto reloadedSrc = std::make_shared<AxleMeshSource>(*srcMesh);
+            auto reloadedSrc = std::make_shared<KiteMeshSource>(*srcMesh);
             reloadedSrc->Vertices[2].y = 1.25f;
             parentMover.GetComponent<MeshInstance3D>().Source = reloadedSrc;
             IST_CHECK(MeshSourceRevision(*reloadedSrc) != rev0, "Asset reload changes MeshSourceRevision");
@@ -437,7 +437,7 @@ float4 PSMain(VSOutput input) : SV_Target0 {
             csDesc.Format = fmt;
             csDesc.ShaderModel = "6_0";
             csDesc.HLSLVersion = "2021";
-            csDesc.IncludeDirs = { AXLE_SHADER_DIR };
+            csDesc.IncludeDirs = { KITE_SHADER_DIR };
             const auto csRes = compiler.Compile(csDesc);
             if (!csRes.Success) {
                 std::cerr << "Compute compile error: " << csRes.ErrorMessage << "\n";
@@ -773,10 +773,10 @@ int main(int argc, char** argv) {
         return RunCPUTests() ? 0 : 1;
     }
     if (mode == "vulkan" || mode == "vk") {
-        return RunGPUTests(Axle::RHI::RHIType::Vulkan) ? 0 : 1;
+        return RunGPUTests(Kite::RHI::RHIType::Vulkan) ? 0 : 1;
     }
     if (mode == "dx12" || mode == "d3d12") {
-        return RunGPUTests(Axle::RHI::RHIType::Direct3D12) ? 0 : 1;
+        return RunGPUTests(Kite::RHI::RHIType::Direct3D12) ? 0 : 1;
     }
     std::cerr << "Unknown mode: " << mode << " (expected cpu | dx12 | vulkan)\n";
     return 1;

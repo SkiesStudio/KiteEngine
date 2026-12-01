@@ -1,6 +1,6 @@
-#include <Axle/ParticlePool.hpp>
+#include <Kite/ParticlePool.hpp>
 
-namespace Axle {
+namespace Kite {
 
     ParticlePool::ParticlePool(uint32_t capacity) {
         Allocate(capacity);

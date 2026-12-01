@@ -1,130 +1,130 @@
-if(AXLE_BUILD_EDITOR AND AXLE_RUNTIME_PLUGIN_GRAPH)
-    message(FATAL_ERROR "Selected shipping composition requires AXLE_BUILD_EDITOR=OFF")
+if(KITE_BUILD_EDITOR AND KITE_RUNTIME_PLUGIN_GRAPH)
+    message(FATAL_ERROR "Selected shipping composition requires KITE_BUILD_EDITOR=OFF")
 endif()
 set(composition "${CMAKE_CURRENT_BINARY_DIR}/generated/RuntimeModules.cpp")
-if(AXLE_RUNTIME_PLUGIN_GRAPH)
+if(KITE_RUNTIME_PLUGIN_GRAPH)
     include("${CMAKE_CURRENT_LIST_DIR}/StaticModules.cmake")
-    include("${AXLE_RUNTIME_PLUGIN_GRAPH}")
-    set(composition "${AXLE_RUNTIME_COMPOSITION_SOURCE}")
+    include("${KITE_RUNTIME_PLUGIN_GRAPH}")
+    set(composition "${KITE_RUNTIME_COMPOSITION_SOURCE}")
 else()
     file(GENERATE OUTPUT "${composition}" CONTENT
-        "#include \"RuntimeComposition.hpp\"\nnamespace Axle {\nstd::string CompiledRuntimeSnapshot() { return {}; }\nstd::vector<std::string> CompiledRuntimeSelection() { return {}; }\nvoid RegisterRuntimeModules(PluginRuntime::RegistrationRegistry&, PluginServiceSession&, std::vector<std::unique_ptr<PluginRuntime::NativePlugin>>&) {}\n}\n")
+        "#include \"RuntimeComposition.hpp\"\nnamespace Kite {\nstd::string CompiledRuntimeSnapshot() { return {}; }\nstd::vector<std::string> CompiledRuntimeSelection() { return {}; }\nvoid RegisterRuntimeModules(PluginRuntime::RegistrationRegistry&, PluginServiceSession&, std::vector<std::unique_ptr<PluginRuntime::NativePlugin>>&) {}\n}\n")
 endif()
-add_library(AxleRuntimePlayer STATIC
+add_library(KiteRuntimePlayer STATIC
     src/RuntimeLayer.cpp
     src/RuntimeStartup.cpp
     src/RuntimeRenderContext.cpp
     src/RuntimeComposition.cpp
     "${composition}"
 )
-add_library(Axle::RuntimePlayer ALIAS AxleRuntimePlayer)
+add_library(Kite::RuntimePlayer ALIAS KiteRuntimePlayer)
 
-add_executable(AxleRuntime EXCLUDE_FROM_ALL src/Main.cpp)
-if(AXLE_RUNTIME_OUTPUT_DIRECTORY)
-    set_target_properties(AxleRuntime PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${AXLE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>")
+add_executable(KiteRuntime EXCLUDE_FROM_ALL src/Main.cpp)
+if(KITE_RUNTIME_OUTPUT_DIRECTORY)
+    set_target_properties(KiteRuntime PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${KITE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>")
 endif()
-target_link_libraries(AxleRuntime PRIVATE Axle::RuntimePlayer)
+target_link_libraries(KiteRuntime PRIVATE Kite::RuntimePlayer)
 
-target_include_directories(AxleRuntimePlayer PUBLIC
+target_include_directories(KiteRuntimePlayer PUBLIC
     src
 )
-target_include_directories(AxleRuntimePlayer PRIVATE "${CMAKE_BINARY_DIR}/PluginSDK/$<CONFIG>")
+target_include_directories(KiteRuntimePlayer PRIVATE "${CMAKE_BINARY_DIR}/PluginSDK/$<CONFIG>")
 
-target_link_libraries(AxleRuntimePlayer PUBLIC
-    Axle::Core
-    Axle::RHI
-    Axle::Platform
-    Axle::Renderer
-    Axle::Audio
-    Axle::Asset
-    Axle::Physics
-    Axle::Scene
-    Axle::SceneRendering
-    Axle::Project
-    Axle::UI2D
-    Axle::Animation
-    Axle::VFX
-    Axle::PluginServices
+target_link_libraries(KiteRuntimePlayer PUBLIC
+    Kite::Core
+    Kite::RHI
+    Kite::Platform
+    Kite::Renderer
+    Kite::Audio
+    Kite::Asset
+    Kite::Physics
+    Kite::Scene
+    Kite::SceneRendering
+    Kite::Project
+    Kite::UI2D
+    Kite::Animation
+    Kite::VFX
+    Kite::PluginServices
 )
-if(AXLE_RUNTIME_PLUGIN_GRAPH)
-    axle_link_selected_runtime(AxleRuntimePlayer)
+if(KITE_RUNTIME_PLUGIN_GRAPH)
+    kite_link_selected_runtime(KiteRuntimePlayer)
 endif()
 
-if(NOT AXLE_BUILD_EDITOR)
-    set(scriptRegistration "#include <Axle/ScriptRegistry.hpp>\n")
+if(NOT KITE_BUILD_EDITOR)
+    set(scriptRegistration "#include <Kite/ScriptRegistry.hpp>\n")
     set(scriptForceDecls "")
     set(scriptForceCalls "")
     set(projectScripts)
-    if(AXLE_RUNTIME_SCRIPTS_ROOT)
-        target_include_directories(AxleRuntimePlayer PRIVATE "${AXLE_RUNTIME_SCRIPTS_ROOT}")
-        target_include_directories(AxleRuntime PRIVATE "${AXLE_RUNTIME_SCRIPTS_ROOT}")
+    if(KITE_RUNTIME_SCRIPTS_ROOT)
+        target_include_directories(KiteRuntimePlayer PRIVATE "${KITE_RUNTIME_SCRIPTS_ROOT}")
+        target_include_directories(KiteRuntime PRIVATE "${KITE_RUNTIME_SCRIPTS_ROOT}")
         file(GLOB_RECURSE projectScripts CONFIGURE_DEPENDS
-            "${AXLE_RUNTIME_SCRIPTS_ROOT}/*.hpp"
-            "${AXLE_RUNTIME_SCRIPTS_ROOT}/*.h"
-            "${AXLE_RUNTIME_SCRIPTS_ROOT}/*.cpp")
+            "${KITE_RUNTIME_SCRIPTS_ROOT}/*.hpp"
+            "${KITE_RUNTIME_SCRIPTS_ROOT}/*.h"
+            "${KITE_RUNTIME_SCRIPTS_ROOT}/*.cpp")
         list(SORT projectScripts)
     endif()
     foreach(script IN LISTS projectScripts)
         file(READ "${script}" scriptText)
         string(REGEX REPLACE "//[^\n]*" "" scriptText "${scriptText}")
-        string(REGEX MATCHALL "AXLE_REGISTER_SCRIPT\\([A-Za-z_][A-Za-z0-9_]*\\)" scriptMacros "${scriptText}")
+        string(REGEX MATCHALL "KITE_REGISTER_SCRIPT\\([A-Za-z_][A-Za-z0-9_]*\\)" scriptMacros "${scriptText}")
         foreach(macro IN LISTS scriptMacros)
-            if(macro MATCHES "AXLE_REGISTER_SCRIPT\\(([A-Za-z_][A-Za-z0-9_]*)\\)")
+            if(macro MATCHES "KITE_REGISTER_SCRIPT\\(([A-Za-z_][A-Za-z0-9_]*)\\)")
                 set(scriptClass "${CMAKE_MATCH_1}")
-                string(APPEND scriptForceDecls "namespace Axle::CompiledScripts { extern void (* const ForceRegister_${scriptClass})(); }\n")
-                string(APPEND scriptForceCalls "        if (::Axle::CompiledScripts::ForceRegister_${scriptClass}) { ::Axle::CompiledScripts::ForceRegister_${scriptClass}(); }\n")
+                string(APPEND scriptForceDecls "namespace Kite::CompiledScripts { extern void (* const ForceRegister_${scriptClass})(); }\n")
+                string(APPEND scriptForceCalls "        if (::Kite::CompiledScripts::ForceRegister_${scriptClass}) { ::Kite::CompiledScripts::ForceRegister_${scriptClass}(); }\n")
             endif()
         endforeach()
         if(script MATCHES "\\.(hpp|h)$")
             string(APPEND scriptRegistration "#include \"${script}\"\n")
         else()
-            target_sources(AxleRuntimePlayer PRIVATE "${script}")
+            target_sources(KiteRuntimePlayer PRIVATE "${script}")
         endif()
     endforeach()
-    string(APPEND scriptRegistration "${scriptForceDecls}namespace Axle {\n    void InitializeCompiledScripts() {\n${scriptForceCalls}    }\n}\n")
+    string(APPEND scriptRegistration "${scriptForceDecls}namespace Kite {\n    void InitializeCompiledScripts() {\n${scriptForceCalls}    }\n}\n")
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/RuntimeScripts.cpp" CONTENT "${scriptRegistration}")
-    target_sources(AxleRuntimePlayer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/RuntimeScripts.cpp")
-    target_compile_definitions(AxleRuntimePlayer PUBLIC AXLE_SHIPPING)
+    target_sources(KiteRuntimePlayer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/RuntimeScripts.cpp")
+    target_compile_definitions(KiteRuntimePlayer PUBLIC KITE_SHIPPING)
     if(MSVC)
-        target_link_options(AxleRuntime PRIVATE "/MAP:${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/AxleRuntime.map")
+        target_link_options(KiteRuntime PRIVATE "/MAP:${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/KiteRuntime.map")
     endif()
     return()
 endif()
-file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/RuntimeScripts.cpp" CONTENT "namespace Axle { void InitializeCompiledScripts() {} }\n")
-target_sources(AxleRuntimePlayer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/RuntimeScripts.cpp")
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/RuntimeScripts.cpp" CONTENT "namespace Kite { void InitializeCompiledScripts() {} }\n")
+target_sources(KiteRuntimePlayer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/RuntimeScripts.cpp")
 
-add_library(AxleRuntimeScripts SHARED EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/Editor/src/Scripts/ScriptsModule.cpp")
-set_target_properties(AxleRuntimeScripts PROPERTIES OUTPUT_NAME AxleScripts
+add_library(KiteRuntimeScripts SHARED EXCLUDE_FROM_ALL "${CMAKE_SOURCE_DIR}/Editor/src/Scripts/ScriptsModule.cpp")
+set_target_properties(KiteRuntimeScripts PROPERTIES OUTPUT_NAME KiteScripts
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>")
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/AutoScripts.inc"
     CONTENT "// Empty shipping baseline; project scripts are compiled by their declared build.\n")
-target_include_directories(AxleRuntimeScripts PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
-target_compile_definitions(AxleRuntimeScripts PRIVATE AXLE_SCRIPTS_DLL AXLE_SCRIPT_BUILD_DLL AXLE_SHIPPING)
-target_link_libraries(AxleRuntimeScripts PRIVATE
-    Axle::Core
-    Axle::Platform
-    Axle::Renderer
-    Axle::Scene
-    Axle::Physics
-    Axle::UI2D
+target_include_directories(KiteRuntimeScripts PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_compile_definitions(KiteRuntimeScripts PRIVATE KITE_SCRIPTS_DLL KITE_SCRIPT_BUILD_DLL KITE_SHIPPING)
+target_link_libraries(KiteRuntimeScripts PRIVATE
+    Kite::Core
+    Kite::Platform
+    Kite::Renderer
+    Kite::Scene
+    Kite::Physics
+    Kite::UI2D
 )
-add_dependencies(AxleRuntime AxleRuntimeScripts)
+add_dependencies(KiteRuntime KiteRuntimeScripts)
 
 # Stage engine resources and scripts only; project assets are supplied by export
-add_custom_command(TARGET AxleRuntime POST_BUILD
+add_custom_command(TARGET KiteRuntime POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    $<TARGET_FILE:AxleRuntimeScripts>
-    $<TARGET_FILE_DIR:AxleRuntime>/$<TARGET_FILE_NAME:AxleRuntimeScripts>
+    $<TARGET_FILE:KiteRuntimeScripts>
+    $<TARGET_FILE_DIR:KiteRuntime>/$<TARGET_FILE_NAME:KiteRuntimeScripts>
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    $<TARGET_FILE:AxleRuntimeHost> $<TARGET_FILE_DIR:AxleRuntime>
+    $<TARGET_FILE:KiteRuntimeHost> $<TARGET_FILE_DIR:KiteRuntime>
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
     "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll"
-    "$<TARGET_FILE_DIR:AxleRuntime>/dxcompiler.dll"
+    "$<TARGET_FILE_DIR:KiteRuntime>/dxcompiler.dll"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
     "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll"
-    "$<TARGET_FILE_DIR:AxleRuntime>/dxil.dll"
+    "$<TARGET_FILE_DIR:KiteRuntime>/dxil.dll"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
     ${CMAKE_SOURCE_DIR}/Engine/Resources
-    $<TARGET_FILE_DIR:AxleRuntime>/Resources
+    $<TARGET_FILE_DIR:KiteRuntime>/Resources
     VERBATIM
 )

@@ -1,7 +1,7 @@
-#include <Axle/ExtensionDocument.hpp>
+#include <Kite/ExtensionDocument.hpp>
 #include <charconv>
 #include <map>
-namespace Axle {
+namespace Kite {
 namespace {
 std::string Hex(const std::string& bytes) {
     constexpr char digits[] = "0123456789abcdef";
@@ -25,7 +25,7 @@ std::string Trim(const std::string& text) {
     return first == std::string::npos ? "" : text.substr(first, text.find_last_not_of(" \t\r\n") - first + 1);
 }
 }
-bool IsExtensionDocument(const std::string& section) { return section.starts_with("AxlePlugin_"); }
+bool IsExtensionDocument(const std::string& section) { return section.starts_with("KitePlugin_"); }
 bool ParseExtensionDocument(const std::string& section, const std::vector<std::string>& lines, ExtensionDocument& document) {
     if (!IsExtensionDocument(section)) return false;
     ExtensionDocument parsed;
@@ -48,7 +48,7 @@ bool ParseExtensionDocument(const std::string& section, const std::vector<std::s
     document = std::move(parsed); return true;
 }
 void WriteExtensionDocument(std::ostream& output, const ExtensionDocument& document) {
-    output << "    AxlePlugin_" << Hex(document.TypeId) << ":\n      Schema: " << document.Schema
+    output << "    KitePlugin_" << Hex(document.TypeId) << ":\n      Schema: " << document.Schema
         << "\n      Required: " << (document.Required ? "true" : "false")
         << "\n      EntityReferences: " << (document.EntityReferences ? "true" : "false")
         << "\n      Payload: " << Hex(document.Payload) << '\n';

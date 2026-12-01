@@ -1,7 +1,7 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/CascadedShadowMap.hpp>
-#include <Axle/LightingService.hpp>
-#include <Axle/LocalShadowMap.hpp>
+#include <Kite/CascadedShadowMap.hpp>
+#include <Kite/LightingService.hpp>
+#include <Kite/LocalShadowMap.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <cmath>
 #include <fstream>
@@ -19,7 +19,7 @@ bool FiniteMatrix(const glm::mat4& matrix) {
 }
 
 bool RunM15PrimaryLightingReferenceUnitTests() {
-    using namespace Axle;
+    using namespace Kite;
     std::cout << "  [M15PrimaryLightingReference] Running units and shadow contracts...\n";
 
     RenderWorld world;
@@ -111,15 +111,15 @@ bool RunM15PrimaryLightingReferenceUnitTests() {
                  localFrame.Diagnostic.find("LOCAL_SHADOW_SETTINGS") != std::string::npos,
         "invalid local shadow resolution disables point/spot shadows with a diagnostic");
 
-    std::ifstream forward(AXLE_FORWARD_PBR_SHADER_PATH);
+    std::ifstream forward(KITE_FORWARD_PBR_SHADER_PATH);
     std::string forwardSource{std::istreambuf_iterator<char>(forward), std::istreambuf_iterator<char>()};
-#ifdef AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH
+#ifdef KITE_SURFACE_LIGHTING_COMMON_SHADER_PATH
     if (forwardSource.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) {
-        std::ifstream lightingCommon(AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
+        std::ifstream lightingCommon(KITE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
         forwardSource.append(std::istreambuf_iterator<char>(lightingCommon), std::istreambuf_iterator<char>());
     }
 #endif
-    std::ifstream localShader(AXLE_LOCAL_SHADOW_SHADER_PATH);
+    std::ifstream localShader(KITE_LOCAL_SHADOW_SHADER_PATH);
     const std::string localSource{std::istreambuf_iterator<char>(localShader), std::istreambuf_iterator<char>()};
     RENDER_CHECK(forwardSource.find("SunShadowVisibility(input.WorldPos, N, sunDir, shadowDepth)") != std::string::npos &&
                  forwardSource.find("PointShadowVisibility(p,pLight.PositionAndRadius.xyz,input.WorldPos,N,L)") != std::string::npos &&

@@ -1,39 +1,39 @@
-#include <Axle/SceneHierarchyPanel.hpp>
-#include <Axle/AssetPreviewPanel.hpp>
-#include <Axle/PrefabComposer.hpp>
-#include <Axle/AssetThumbnailManager.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/VFXAssetCodec.hpp>
-#include <Axle/ParticleEffectDefinition.hpp>
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AnimationDefinition.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Texture2D.hpp>
-#include <Axle/PhysicsMaterial.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/MaterialCache.hpp>
-#include <Axle/MaterialGraph.hpp>
-#include <Axle/MaterialGraphSession.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/AudioEngine.hpp>
-#include <Axle/AudioSource.hpp>
-#include <Axle/AudioClip.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/Application.hpp>
-#include <Axle/ShaderPropertyReflection.hpp>
-#include <Axle/ImGuiLayer.hpp>
-#include <Axle/EditorTheme.hpp>
-#include <Axle/EditorIcons.hpp>
-#include <Axle/EditorWidgets.hpp>
-#include <Axle/UIVectorIcons.hpp>
-#include <Axle/ImageSource.hpp>
-#include <Axle/ImageTextureCache.hpp>
+#include <Kite/SceneHierarchyPanel.hpp>
+#include <Kite/AssetPreviewPanel.hpp>
+#include <Kite/PrefabComposer.hpp>
+#include <Kite/AssetThumbnailManager.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/VFXAssetCodec.hpp>
+#include <Kite/ParticleEffectDefinition.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationDefinition.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Texture2D.hpp>
+#include <Kite/PhysicsMaterial.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/MaterialCache.hpp>
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialGraphSession.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/AudioEngine.hpp>
+#include <Kite/AudioSource.hpp>
+#include <Kite/AudioClip.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/Application.hpp>
+#include <Kite/ShaderPropertyReflection.hpp>
+#include <Kite/ImGuiLayer.hpp>
+#include <Kite/EditorTheme.hpp>
+#include <Kite/EditorIcons.hpp>
+#include <Kite/EditorWidgets.hpp>
+#include <Kite/UIVectorIcons.hpp>
+#include <Kite/ImageSource.hpp>
+#include <Kite/ImageTextureCache.hpp>
 #include <Extensions/NRIHelper.h>
 #include <imgui.h>
 #include <glm/gtc/type_ptr.hpp>
@@ -44,7 +44,7 @@
 #include <algorithm>
 #include <cctype>
 
-namespace Axle {
+namespace Kite {
 
     void SceneHierarchyPanel::SetImGuiLayer(ImGuiLayer* layer) {
         m_ImGuiLayer = layer;
@@ -120,7 +120,7 @@ namespace Axle {
             sizeStr = buf;
         }
 
-        const AssetKind dslKind = (ext == ".axleasset") ? AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)) : AssetKind::Unknown;
+        const AssetKind dslKind = (ext == ".kiteasset") ? AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)) : AssetKind::Unknown;
         bool isPrefab = (dslKind == AssetKind::Prefab);
         bool isMaterial = (dslKind == AssetKind::Material);
         bool isMaterialGraph = isMaterial && (MaterialGraphSession::InspectMaterialAssetFile(path) == MaterialAssetFormat::Graph);
@@ -128,7 +128,7 @@ namespace Axle {
                                  dslKind == AssetKind::AnimationClip || dslKind == AssetKind::AnimatorController ||
                                  dslKind == AssetKind::AnimationRetargetProfile);
         bool isVFXAsset = (dslKind == AssetKind::ParticleEmitter);
-        bool isMesh = (ext == ".axlemesh" || ext == ".axle" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx");
+        bool isMesh = (ext == ".kitemesh" || ext == ".kite" || ext == ".obj" || ext == ".gltf" || ext == ".glb" || ext == ".fbx");
         bool isTexture = (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".hdr");
 
         // Top Asset Header Card (UE5 Category Icon + Bold Name + Category Badge + File Info)
@@ -136,7 +136,7 @@ namespace Axle {
             ? EditorTheme::CatAnimation
             : (isVFXAsset ? EditorTheme::CatVFX
                           : (isPrefab ? EditorTheme::CatPrefab
-                                      : EditorTheme::GetAssetCategoryColor(isMaterial ? ".axlemat" : (isMesh ? ".axlemesh" : ext))));
+                                      : EditorTheme::GetAssetCategoryColor(isMaterial ? ".kitemat" : (isMesh ? ".kitemesh" : ext))));
         const char* badgeLabel = "ASSET";
         if (isPrefab) badgeLabel = "PREFAB";
         else if (isVFXAsset) badgeLabel = "VFX EFFECT";
@@ -149,7 +149,7 @@ namespace Axle {
         else if (dslKind == AssetKind::AnimationRetargetProfile) badgeLabel = "RETARGET";
         else if (isMesh) badgeLabel = "3D MESH";
         else if (isTexture) badgeLabel = "TEXTURE";
-        else if (ext == ".axlescene" || ext == ".scene") badgeLabel = "SCENE";
+        else if (ext == ".kitescene" || ext == ".scene") badgeLabel = "SCENE";
         else if (ext == ".physmat" || dslKind == AssetKind::PhysicsMaterial) badgeLabel = "PHYSMAT";
 
         ImGui::PushStyleColor(ImGuiCol_ChildBg, EditorTheme::BgElevated);
@@ -159,7 +159,7 @@ namespace Axle {
             const ImVec2 iconPos = ImGui::GetCursorScreenPos();
             ImGui::Dummy(ImVec2(22.0f, 22.0f));
             UIIcons::DrawAssetTypeVectorIcon(ImGui::GetWindowDrawList(), iconPos, 20.0f,
-                isMaterial ? ".axlemat" : (isMesh ? ".axlemesh" : ext));
+                isMaterial ? ".kitemat" : (isMesh ? ".kitemesh" : ext));
 
             ImGui::SameLine(0.0f, 8.0f);
             ImFont* bold = ImGuiLayer::GetBoldFont();
@@ -334,7 +334,7 @@ namespace Axle {
             }
             if (m_OnOpenVFXAssetCallback) {
                 ImGui::Spacing();
-                if (EditorWidgets::AccentButton(AXLE_ICON_SPARKLES "  Open in VFX Studio", EditorTheme::CatVFX,
+                if (EditorWidgets::AccentButton(KITE_ICON_SPARKLES "  Open in VFX Studio", EditorTheme::CatVFX,
                                                 ImVec2(ImGui::GetContentRegionAvail().x, 28.0f))) {
                     m_OnOpenVFXAssetCallback(path);
                 }
@@ -408,7 +408,7 @@ namespace Axle {
             }
             if (m_OnOpenAnimationStudioCallback) {
                 ImGui::Spacing();
-                if (EditorWidgets::AccentButton(AXLE_ICON_FILM "  Open in Animation Studio", EditorTheme::CatAnimation,
+                if (EditorWidgets::AccentButton(KITE_ICON_FILM "  Open in Animation Studio", EditorTheme::CatAnimation,
                                                 ImVec2(ImGui::GetContentRegionAvail().x, 28.0f))) {
                     m_OnOpenAnimationStudioCallback(path);
                 }
@@ -541,10 +541,10 @@ namespace Axle {
                 }
             }
             if (ImGui::Button("Create Prefab Variant", ImVec2(availW, 26.0f))) {
-                std::filesystem::path varPath = path.parent_path() / (PathToUtf8(path.stem()) + "_Variant.axleasset");
+                std::filesystem::path varPath = path.parent_path() / (PathToUtf8(path.stem()) + "_Variant.kiteasset");
                 int counter = 1;
                 while (FileSystem::Exists(varPath)) {
-                    varPath = path.parent_path() / (PathToUtf8(path.stem()) + "_Variant_" + std::to_string(counter++) + ".axleasset");
+                    varPath = path.parent_path() / (PathToUtf8(path.stem()) + "_Variant_" + std::to_string(counter++) + ".kiteasset");
                 }
                 PrefabDocument variantDoc = PrefabComposer::CreateVariantDocument(path, PathToUtf8(varPath.stem()));
                 if (variantDoc.IsValid && PrefabSerializer::SavePrefabDocument(varPath, variantDoc)) {
@@ -798,7 +798,7 @@ namespace Axle {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.56f, 0.48f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.68f, 0.58f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.11f, 0.44f, 0.38f, 1.0f));
-            if (ImGui::Button(AXLE_ICON_PALETTE "  Open in Material Studio Tab", ImVec2(availW, 28.0f))) {
+            if (ImGui::Button(KITE_ICON_PALETTE "  Open in Material Studio Tab", ImVec2(availW, 28.0f))) {
                 if (m_OnOpenMaterialGraphCallback) {
                     m_OnOpenMaterialGraphCallback(path);
                 }
@@ -913,7 +913,7 @@ namespace Axle {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.56f, 0.48f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.68f, 0.58f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.11f, 0.44f, 0.38f, 1.0f));
-            if (ImGui::Button(AXLE_ICON_PALETTE "  Open in Material Studio Tab (Convert to Graph)", ImVec2(availW, 26.0f))) {
+            if (ImGui::Button(KITE_ICON_PALETTE "  Open in Material Studio Tab (Convert to Graph)", ImVec2(availW, 26.0f))) {
                 m_OnOpenFlatMaterialInStudioCallback(path, &m_ActiveMaterialAsset);
             }
             ImGui::PopStyleColor(3);

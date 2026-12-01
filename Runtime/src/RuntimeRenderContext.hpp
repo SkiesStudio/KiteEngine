@@ -1,8 +1,8 @@
 #pragma once
-#include <Axle/ApplicationUI.hpp>
-#include <Axle/RHI/RHIPresentationContext.hpp>
+#include <Kite/ApplicationUI.hpp>
+#include <Kite/RHI/RHIPresentationContext.hpp>
 
-namespace Axle {
+namespace Kite {
     class RuntimeRenderContext final : public ApplicationRenderContext {
     public:
         explicit RuntimeRenderContext(const Window& window);

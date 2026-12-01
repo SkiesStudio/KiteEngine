@@ -1,8 +1,8 @@
-#include <Axle/VFXBlackboard.hpp>
+#include <Kite/VFXBlackboard.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         bool IsFiniteTypedValue(const VFXTypedValue& val) {
@@ -224,4 +224,4 @@ namespace Axle {
         }
     }
 
-} // namespace Axle
+} // namespace Kite

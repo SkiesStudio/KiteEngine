@@ -12,12 +12,12 @@ bool RunMaterialProgramCacheUnitTests();
 bool RunShaderDragDropUnitTests();
 
 int main(int argc, char** argv) {
-    Axle::Tests::InitializeWorkspace();
+    Kite::Tests::InitializeWorkspace();
     (void)argc;
     (void)argv;
 
     std::cout << "\n========================================================\n"
-              << "       AxleEngine Material System CPU Unit Tests         \n"
+              << "       KiteEngine Material System CPU Unit Tests         \n"
               << "========================================================\n"
               << " [MODE] Headless / CPU-only (Zero GPU/Context allocations)\n"
               << "--------------------------------------------------------\n";

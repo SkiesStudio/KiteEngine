@@ -1,4 +1,4 @@
-add_library(AxleAsset STATIC
+add_library(KiteAsset STATIC
     src/AssetSerializer.cpp
     src/AssetMetadataSerializer.cpp
     src/AssetManager.cpp
@@ -18,20 +18,20 @@ add_library(AxleAsset STATIC
     src/StaticClusterDAGBuilder.cpp
     ${CMAKE_SOURCE_DIR}/ThirdParty/ufbx/ufbx.c
 )
-add_library(Axle::Asset ALIAS AxleAsset)
+add_library(Kite::Asset ALIAS KiteAsset)
 
-target_include_directories(AxleAsset PUBLIC
+target_include_directories(KiteAsset PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/ThirdParty/cgltf>
     $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/ThirdParty/ufbx>
 )
 
-target_link_libraries(AxleAsset
+target_link_libraries(KiteAsset
     PUBLIC
-        Axle::Core
+        Kite::Core
     PRIVATE
-        AxleMeshOptimizer
+        KiteMeshOptimizer
 )
 
 set_source_files_properties(${CMAKE_SOURCE_DIR}/ThirdParty/ufbx/ufbx.c PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
-axle_target_pch(AxleAsset CORE)
+kite_target_pch(KiteAsset CORE)

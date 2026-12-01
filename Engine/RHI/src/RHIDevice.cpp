@@ -1,10 +1,10 @@
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Path.hpp>
 
 #include <cstring>
 #include <algorithm>
@@ -19,7 +19,7 @@
 #undef ERROR // WinGDI macro collides with nri::Message::ERROR.
 #endif
 
-namespace Axle::RHI {
+namespace Kite::RHI {
     static std::atomic<uint64_t> s_ValidationErrors{0};
     uint64_t GetRHIValidationErrorCount() noexcept { return s_ValidationErrors.load(); }
 
@@ -27,11 +27,11 @@ namespace Axle::RHI {
         (void)userArg;
         if (messageType == nri::Message::ERROR) {
             s_ValidationErrors.fetch_add(1);
-            AXLE_CORE_ERROR("[NRI Error] ({0}:{1}) {2}", file ? file : "", line, message ? message : "");
+            KITE_CORE_ERROR("[NRI Error] ({0}:{1}) {2}", file ? file : "", line, message ? message : "");
         } else if (messageType == nri::Message::WARNING) {
-            AXLE_CORE_WARN("[NRI Warning] ({0}:{1}) {2}", file ? file : "", line, message ? message : "");
+            KITE_CORE_WARN("[NRI Warning] ({0}:{1}) {2}", file ? file : "", line, message ? message : "");
         } else {
-            AXLE_CORE_TRACE("[NRI Info] {0}", message ? message : "");
+            KITE_CORE_TRACE("[NRI Info] {0}", message ? message : "");
         }
     }
 
@@ -148,7 +148,7 @@ namespace Axle::RHI {
 
     bool RHIDevice::Init(const RHIDeviceDesc& desc) {
         if (m_Initialized) {
-            AXLE_CORE_WARN("RHIDevice is already initialized. Shutting down previous instance before re-initialization.");
+            KITE_CORE_WARN("RHIDevice is already initialized. Shutting down previous instance before re-initialization.");
             if (!Shutdown()) return false;
         }
 
@@ -157,13 +157,13 @@ namespace Axle::RHI {
         m_Desc = desc;
         m_Adapters = EnumerateAdapters();
 
-        AXLE_CORE_INFO("==================================================");
-        AXLE_CORE_INFO(" Initializing Axle RHI Subsystem (NVIDIA NRI)");
-        AXLE_CORE_INFO("==================================================");
-        AXLE_CORE_INFO("Enumerated {0} physical GPU adapter(s):", m_Adapters.size());
+        KITE_CORE_INFO("==================================================");
+        KITE_CORE_INFO(" Initializing Kite RHI Subsystem (NVIDIA NRI)");
+        KITE_CORE_INFO("==================================================");
+        KITE_CORE_INFO("Enumerated {0} physical GPU adapter(s):", m_Adapters.size());
         for (size_t i = 0; i < m_Adapters.size(); ++i) {
             const auto& a = m_Adapters[i];
-            AXLE_CORE_INFO("  [{0}] {1} (VRAM: {2} MB, Discrete: {3}, Software: {4}, D3D12: {5}, Vulkan: {6})",
+            KITE_CORE_INFO("  [{0}] {1} (VRAM: {2} MB, Discrete: {3}, Software: {4}, D3D12: {5}, Vulkan: {6})",
                 i, a.Name, a.DedicatedVideoMemory / (1024 * 1024),
                 a.IsDiscreteGPU ? "Yes" : "No",
                 a.IsSoftware ? "Yes" : "No",
@@ -203,9 +203,9 @@ namespace Axle::RHI {
                     }
                 }
                 if (selectedAdapter) {
-                    AXLE_CORE_INFO("PreferSoftware active: selected software adapter [{0}]", selectedAdapter->name);
+                    KITE_CORE_INFO("PreferSoftware active: selected software adapter [{0}]", selectedAdapter->name);
                 } else {
-                    AXLE_CORE_WARN("PreferSoftware requested, but no software adapter available. Using default adapter.");
+                    KITE_CORE_WARN("PreferSoftware requested, but no software adapter available. Using default adapter.");
                 }
             }
             if (!selectedAdapter) {
@@ -246,17 +246,17 @@ namespace Axle::RHI {
                 break;
             }
 
-            AXLE_CORE_INFO("Attempting to initialize RHI backend: {0}...", RHITypeToString(backend));
+            KITE_CORE_INFO("Attempting to initialize RHI backend: {0}...", RHITypeToString(backend));
             if (TryInitNRI(backend, desc, selectedAdapter)) {
                 success = true;
                 break;
             } else {
-                AXLE_CORE_WARN("Failed to initialize backend {0}. Trying next fallback...", RHITypeToString(backend));
+                KITE_CORE_WARN("Failed to initialize backend {0}. Trying next fallback...", RHITypeToString(backend));
             }
         }
 
         if (!success) {
-            AXLE_CORE_CRITICAL("Failed to initialize any RHI graphics backend!");
+            KITE_CORE_CRITICAL("Failed to initialize any RHI graphics backend!");
             return false;
         }
 
@@ -275,7 +275,7 @@ namespace Axle::RHI {
 
     bool RHIDevice::TryInitNRI(RHIType backend, const RHIDeviceDesc& desc, const nri::AdapterDesc* adapterDesc) {
         if (desc.EnableValidation && !IsGraphicsAPIValidationAvailable(backend)) {
-            AXLE_CORE_ERROR("Backend {0}: requested graphics API validation is unavailable", RHITypeToString(backend));
+            KITE_CORE_ERROR("Backend {0}: requested graphics API validation is unavailable", RHITypeToString(backend));
             return false;
         }
         nri::DeviceCreationDesc creationDesc = {};
@@ -317,7 +317,7 @@ namespace Axle::RHI {
             return false;
         }
         auto reject = [&](const char* operation) {
-            AXLE_CORE_ERROR("Backend {0}: required {1} unavailable", RHITypeToString(backend), operation);
+            KITE_CORE_ERROR("Backend {0}: required {1} unavailable", RHITypeToString(backend), operation);
             nri::nriDestroyDevice(device);
             return false;
         };
@@ -414,10 +414,10 @@ namespace Axle::RHI {
         m_Capabilities.MaxComputeWorkGroupInvocations = 1024;
         m_Capabilities.MaxComputeSharedMemorySize = 32768;
 
-        AXLE_CORE_WARN("==================================================");
-        AXLE_CORE_WARN(" RHI Active Backend: OpenGL 4.5 (Legacy Fallback)");
-        AXLE_CORE_WARN(" Modern features (Ray Tracing, Mesh Shaders) are unavailable.");
-        AXLE_CORE_WARN("==================================================");
+        KITE_CORE_WARN("==================================================");
+        KITE_CORE_WARN(" RHI Active Backend: OpenGL 4.5 (Legacy Fallback)");
+        KITE_CORE_WARN(" Modern features (Ray Tracing, Mesh Shaders) are unavailable.");
+        KITE_CORE_WARN("==================================================");
     }
 
     void RHIDevice::PopulateCapabilities() {
@@ -514,44 +514,44 @@ namespace Axle::RHI {
         m_Capabilities.SupportsPipelineCache = modernBackend && desc.features.pipelineCache;
         m_Capabilities.SupportsPipelineCacheControl = modernBackend && desc.features.pipelineCacheControl;
 
-        AXLE_CORE_INFO("==================================================");
-        AXLE_CORE_INFO(" RHI Active Backend: {0}", RHITypeToString(m_Capabilities.ActiveBackend));
-        AXLE_CORE_INFO("  Active GPU: {0}", m_Capabilities.AdapterName);
-        AXLE_CORE_INFO("  Dedicated VRAM: {0} MB", m_Capabilities.DedicatedVideoMemory / (1024 * 1024));
-        AXLE_CORE_INFO("  Hardware Ray Tracing: {0} (Tier {1})",
+        KITE_CORE_INFO("==================================================");
+        KITE_CORE_INFO(" RHI Active Backend: {0}", RHITypeToString(m_Capabilities.ActiveBackend));
+        KITE_CORE_INFO("  Active GPU: {0}", m_Capabilities.AdapterName);
+        KITE_CORE_INFO("  Dedicated VRAM: {0} MB", m_Capabilities.DedicatedVideoMemory / (1024 * 1024));
+        KITE_CORE_INFO("  Hardware Ray Tracing: {0} (Tier {1})",
             m_Capabilities.IsRayTracingSupported ? "YES" : "NO", m_Capabilities.RayTracingTier);
-        AXLE_CORE_INFO("  Hardware Mesh Shaders: {0}",
+        KITE_CORE_INFO("  Hardware Mesh Shaders: {0}",
             m_Capabilities.IsMeshShaderSupported ? "YES" : "NO");
-        AXLE_CORE_INFO("  Bindless Resources: {0} (Tier {1})",
+        KITE_CORE_INFO("  Bindless Resources: {0} (Tier {1})",
             m_Capabilities.IsBindlessSupported ? "YES" : "NO", m_Capabilities.BindlessTier);
-        AXLE_CORE_INFO("  Conservative Rasterization: {0} (Tier {1})",
+        KITE_CORE_INFO("  Conservative Rasterization: {0} (Tier {1})",
             m_Capabilities.IsConservativeRasterSupported ? "YES" : "NO", m_Capabilities.ConservativeRasterTier);
-        AXLE_CORE_INFO("  Enhanced Resource Barriers: {0}",
+        KITE_CORE_INFO("  Enhanced Resource Barriers: {0}",
             m_Capabilities.IsEnhancedBarriersSupported ? "YES" : "NO");
-        AXLE_CORE_INFO("  Render Worker Ownership: {0}",
+        KITE_CORE_INFO("  Render Worker Ownership: {0}",
             m_Capabilities.SupportsRenderWorkerOwnership ? "AVAILABLE" : "UNSUPPORTED");
-        AXLE_CORE_INFO("  Parallel Command Recording: {0}",
+        KITE_CORE_INFO("  Parallel Command Recording: {0}",
             m_Capabilities.SupportsParallelCommandRecording ? "AVAILABLE" : "PROBE REQUIRED");
-        AXLE_CORE_INFO("  Placed Resource Primitives: {0}; Transient Aliasing: {1}",
+        KITE_CORE_INFO("  Placed Resource Primitives: {0}; Transient Aliasing: {1}",
             m_Capabilities.HasPlacedResourcePrimitives ? "AVAILABLE" : "UNSUPPORTED",
             m_Capabilities.SupportsTransientResourceAliasing ? "AVAILABLE" : "PROBE REQUIRED");
-        AXLE_CORE_INFO("  Max Texture 2D: {0}x{0}", m_Capabilities.MaxTextureDimension2D);
-        AXLE_CORE_INFO("  Max Compute Group Invocations: {0}", m_Capabilities.MaxComputeWorkGroupInvocations);
-        AXLE_CORE_INFO("  Max Compute Shared Memory: {0} KB", m_Capabilities.MaxComputeSharedMemorySize / 1024);
-        AXLE_CORE_INFO("  DrawIndirectCount: {0}; MaxDrawIndirectCount: {1}",
+        KITE_CORE_INFO("  Max Texture 2D: {0}x{0}", m_Capabilities.MaxTextureDimension2D);
+        KITE_CORE_INFO("  Max Compute Group Invocations: {0}", m_Capabilities.MaxComputeWorkGroupInvocations);
+        KITE_CORE_INFO("  Max Compute Shared Memory: {0} KB", m_Capabilities.MaxComputeSharedMemorySize / 1024);
+        KITE_CORE_INFO("  DrawIndirectCount: {0}; MaxDrawIndirectCount: {1}",
             m_Capabilities.SupportsDrawIndirectCount ? "YES" : "NO", m_Capabilities.MaxDrawIndirectCount);
-        AXLE_CORE_INFO("  Visibility Buffer Formats (R32_UINT/RG32_UINT): {0}; Mesh Shader Interface: {1}",
+        KITE_CORE_INFO("  Visibility Buffer Formats (R32_UINT/RG32_UINT): {0}; Mesh Shader Interface: {1}",
             m_Capabilities.SupportsVisibilityBufferFormats ? "YES" : "NO",
             m_Capabilities.SupportsMeshShaderInterface ? "AVAILABLE" : "UNAVAILABLE (fallback to IndexedIndirect)");
         if (m_Capabilities.SupportsMeshShaderInterface) {
-            AXLE_CORE_INFO("  Mesh Shader Limits: TaskThreads={0}, MeshThreads={1}, OutVerts={2}, OutPrims={3}, Payload={4} B",
+            KITE_CORE_INFO("  Mesh Shader Limits: TaskThreads={0}, MeshThreads={1}, OutVerts={2}, OutPrims={3}, Payload={4} B",
                 m_Capabilities.MaxTaskWorkGroupInvocations,
                 m_Capabilities.MaxMeshWorkGroupInvocations,
                 m_Capabilities.MaxMeshOutputVertices,
                 m_Capabilities.MaxMeshOutputPrimitives,
                 m_Capabilities.MaxTaskPayloadSize);
         }
-        AXLE_CORE_INFO("==================================================");
+        KITE_CORE_INFO("==================================================");
     }
 
     void ReportRHIFailure(nri::Result result, std::string_view operation, std::string_view resource) {
@@ -795,12 +795,12 @@ namespace Axle::RHI {
         if (!m_Initialized) return true;
         if (!m_Resources.IsOwnerThread()) return false;
 
-        AXLE_CORE_INFO("Shutting down RHI Device ({0})...", RHITypeToString(m_Capabilities.ActiveBackend));
+        KITE_CORE_INFO("Shutting down RHI Device ({0})...", RHITypeToString(m_Capabilities.ActiveBackend));
 
         if (GetState() != RHIDeviceState::Lost && !WaitIdle()) {
             SetState(GetState() == RHIDeviceState::Lost ? RHIDeviceState::Lost : RHIDeviceState::Stopping);
             if (GetState() != RHIDeviceState::Lost) {
-                AXLE_CORE_ERROR("RHI shutdown retained native owners: queue completion is unresolved");
+                KITE_CORE_ERROR("RHI shutdown retained native owners: queue completion is unresolved");
                 return false;
             }
         }
@@ -844,7 +844,7 @@ namespace Axle::RHI {
         m_ContextReady = false;
         SetState(RHIDeviceState::Uninitialized);
 
-        AXLE_CORE_INFO("RHI Device successfully shut down.");
+        KITE_CORE_INFO("RHI Device successfully shut down.");
         return true;
     }
 

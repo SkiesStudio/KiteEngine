@@ -2,27 +2,27 @@
 
 #include "EnvironmentCoordinator.hpp"
 #include "PassShaderUtils.hpp"
-#include <Axle/GPUIndirectCuller.hpp>
-#include <Axle/RenderGraph.hpp>
-#include <Axle/RenderPass.hpp>
-#include <Axle/ScenePassConstants.hpp>
-#include <Axle/SceneRenderSettings.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIDescriptorRing.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHILight.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHISampler.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHITexture.hpp>
+#include <Kite/GPUIndirectCuller.hpp>
+#include <Kite/RenderGraph.hpp>
+#include <Kite/RenderPass.hpp>
+#include <Kite/ScenePassConstants.hpp>
+#include <Kite/SceneRenderSettings.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIDescriptorRing.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHILight.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHISampler.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHITexture.hpp>
 #include <cstdint>
 #include <deque>
 #include <optional>
 #include <vector>
 
-namespace Axle {
+namespace Kite {
     class LightingService;
     class ReflectionService;
     class MaterialTextureCache;
@@ -31,7 +31,7 @@ namespace Axle {
     struct ReflectionPublication;
 }
 
-namespace Axle::Passes {
+namespace Kite::Passes {
     struct SceneFrameState;
     class ShadowPass;
     class SceneDrawListBuilder;
@@ -167,8 +167,8 @@ namespace Axle::Passes {
         nri::Pipeline* GetOrCreatePipeline(nri::Format colorFormat,
                                            nri::Format depthFormat = nri::Format::D32_SFLOAT,
                                            uint8_t sampleCount = 1,
-                                           Axle::SurfaceType surfaceType = Axle::SurfaceType::Opaque,
-                                           Axle::CullMode cullMode = Axle::CullMode::None,
+                                           Kite::SurfaceType surfaceType = Kite::SurfaceType::Opaque,
+                                           Kite::CullMode cullMode = Kite::CullMode::None,
                                            bool depthWrite = true,
                                            bool reflectionTerms = false,
                                            bool reverseWinding = false,
@@ -268,8 +268,8 @@ namespace Axle::Passes {
         nri::Pipeline* CreateGraphicsPipelineInternal(nri::Format colorFormat,
                                                       nri::Format depthFormat,
                                                       uint8_t sampleCount,
-                                                      Axle::SurfaceType surfaceType,
-                                                      Axle::CullMode cullMode,
+                                                      Kite::SurfaceType surfaceType,
+                                                      Kite::CullMode cullMode,
                                                       bool depthWrite,
                                                       bool reflectionTerms,
                                                       bool reverseWinding,

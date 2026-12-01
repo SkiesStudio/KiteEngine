@@ -1,10 +1,10 @@
-#include <Axle/GLVFXCompatibilityAdapter.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/VFXRenderPlanner.hpp>
+#include <Kite/GLVFXCompatibilityAdapter.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/VFXRenderPlanner.hpp>
 #include <cmath>
 #include <vector>
 
-namespace Axle {
+namespace Kite {
 
     GLVFXRenderDiagnostics GLVFXCompatibilityAdapter::RenderSnapshot(
         ParticleRenderer& glRenderer,
@@ -108,4 +108,4 @@ namespace Axle {
         return diag;
     }
 
-} // namespace Axle
+} // namespace Kite

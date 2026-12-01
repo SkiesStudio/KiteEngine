@@ -1,24 +1,24 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/RHI/RHICommon.hpp>
-#include <Axle/RHI/RHISwitcher.hpp>
-#include <Axle/RHI/RHIVertexLayout.hpp>
-#include <Axle/RHI/RHIBarrier.hpp>
-#include <Axle/RHI/RHISampler.hpp>
-#include <Axle/RenderContracts.hpp>
+#include <Kite/RHI/RHICommon.hpp>
+#include <Kite/RHI/RHISwitcher.hpp>
+#include <Kite/RHI/RHIVertexLayout.hpp>
+#include <Kite/RHI/RHIBarrier.hpp>
+#include <Kite/RHI/RHISampler.hpp>
+#include <Kite/RenderContracts.hpp>
 #include "RenderContractOracles.hpp"
-#include <Axle/ProjectRenderSettingsSync.hpp>
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/RenderQualityPreset.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/RenderGraph.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/Material.hpp>
+#include <Kite/ProjectRenderSettingsSync.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/RenderQualityPreset.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/RenderGraph.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/Material.hpp>
 #include <algorithm>
 #include <fstream>
 #include <sstream>
 
-namespace Axle::RenderTests {
+namespace Kite::RenderTests {
 
     static bool Test_RHITypeAndStringConversions() {
         // String to RHIType
@@ -501,10 +501,10 @@ namespace Axle::RenderTests {
             "U11-D2: BuildViewTargetDesc safely keeps UseTransientIntermediates disabled without initialized placed-capable RHI device");
 
         // Source-wiring check guaranteeing zero divergence between the 3 builders
-#ifdef AXLE_RENDER_SERVICE_SOURCE_PATH
-        const std::string rsSrc = LoadContractSource(AXLE_RENDER_SERVICE_SOURCE_PATH);
-        const std::string srSrc = LoadContractSource(AXLE_SCENE_RENDERER_SOURCE_PATH);
-        const std::string vpSrc = LoadContractSource(AXLE_RHI_VIEWPORT_DESCRIPTOR_SOURCE_PATH);
+#ifdef KITE_RENDER_SERVICE_SOURCE_PATH
+        const std::string rsSrc = LoadContractSource(KITE_RENDER_SERVICE_SOURCE_PATH);
+        const std::string srSrc = LoadContractSource(KITE_SCENE_RENDERER_SOURCE_PATH);
+        const std::string vpSrc = LoadContractSource(KITE_RHI_VIEWPORT_DESCRIPTOR_SOURCE_PATH);
         RENDER_CHECK(!rsSrc.empty() && !srSrc.empty() && !vpSrc.empty() &&
                      rsSrc.find("ViewTargetContract::BuildViewTargetDesc") != std::string::npos &&
                      srSrc.find("ViewTargetContract::BuildViewTargetDesc") != std::string::npos &&
@@ -598,11 +598,11 @@ namespace Axle::RenderTests {
         RENDER_CHECK(Near(comp.NormalStrength, 1.0f, 1e-5f) && Near(comp.RefractionIOR, 1.5f, 1e-5f),
             "M15-U10-01.3: MaterialComponent::ResetToDefault restores standardized defaults");
 
-#ifdef AXLE_MATERIAL_INSPECTOR_CONTROLS_SOURCE_PATH
-        const std::string matUiSrc = LoadContractSource(AXLE_MATERIAL_INSPECTOR_CONTROLS_SOURCE_PATH);
-        const std::string shaderPickerSrc = LoadContractSource(AXLE_CUSTOM_SHADER_PICKER_SOURCE_PATH);
-        const std::string inspectorSrc = LoadContractSource(AXLE_ENTITY_INSPECTOR_SOURCE_PATH);
-        const std::string editorSrc = LoadContractSource(AXLE_EDITOR_LAYER_SOURCE_PATH);
+#ifdef KITE_MATERIAL_INSPECTOR_CONTROLS_SOURCE_PATH
+        const std::string matUiSrc = LoadContractSource(KITE_MATERIAL_INSPECTOR_CONTROLS_SOURCE_PATH);
+        const std::string shaderPickerSrc = LoadContractSource(KITE_CUSTOM_SHADER_PICKER_SOURCE_PATH);
+        const std::string inspectorSrc = LoadContractSource(KITE_ENTITY_INSPECTOR_SOURCE_PATH);
+        const std::string editorSrc = LoadContractSource(KITE_EDITOR_LAYER_SOURCE_PATH);
         RENDER_CHECK(!matUiSrc.empty() && !shaderPickerSrc.empty() && !inspectorSrc.empty() && !editorSrc.empty() &&
                      matUiSrc.find("Presets & Defaults") != std::string::npos &&
                      matUiSrc.find("Reset Default") != std::string::npos &&
@@ -686,13 +686,13 @@ namespace Axle::RenderTests {
                      roundTrip.FogOverride == 1 && roundTrip.DDGIOverride == 0,
             "M15-U10-03.1..03.3: SyncFromSceneSettings roundtrips back to project storage cleanly");
 
-#ifdef AXLE_ENTITY_INSPECTOR_SOURCE_PATH
-        const std::string inspectorSrc = LoadContractSource(AXLE_ENTITY_INSPECTOR_SOURCE_PATH);
-        const std::string editorSrc = LoadContractSource(AXLE_EDITOR_LAYER_SOURCE_PATH);
-        const std::string runtimeSrc = LoadContractSource(AXLE_RUNTIME_LAYER_SOURCE_PATH);
-        const std::string serviceSrc = LoadContractSource(AXLE_RENDER_SERVICE_SOURCE_PATH);
-#ifdef AXLE_SCENE_HIERARCHY_PANEL_SOURCE_PATH
-        const std::string hierarchySrc = LoadContractSource(AXLE_SCENE_HIERARCHY_PANEL_SOURCE_PATH);
+#ifdef KITE_ENTITY_INSPECTOR_SOURCE_PATH
+        const std::string inspectorSrc = LoadContractSource(KITE_ENTITY_INSPECTOR_SOURCE_PATH);
+        const std::string editorSrc = LoadContractSource(KITE_EDITOR_LAYER_SOURCE_PATH);
+        const std::string runtimeSrc = LoadContractSource(KITE_RUNTIME_LAYER_SOURCE_PATH);
+        const std::string serviceSrc = LoadContractSource(KITE_RENDER_SERVICE_SOURCE_PATH);
+#ifdef KITE_SCENE_HIERARCHY_PANEL_SOURCE_PATH
+        const std::string hierarchySrc = LoadContractSource(KITE_SCENE_HIERARCHY_PANEL_SOURCE_PATH);
 #else
         const std::string hierarchySrc = "Reflection Probe";
 #endif
@@ -831,21 +831,21 @@ namespace Axle::RenderTests {
         return true;
     }
 
-} // namespace Axle::RenderTests
+} // namespace Kite::RenderTests
 
 bool RunRenderContractsUnitTests() {
     std::cout << "  [RenderContracts] Running RHI contracts unit tests...\n";
-    if (!Axle::RenderTests::Test_RHITypeAndStringConversions()) return false;
-    if (!Axle::RenderTests::Test_RHIVertexLayoutContracts()) return false;
-    if (!Axle::RenderTests::Test_MikkTSpaceTangentsGeneration()) return false;
-    if (!Axle::RenderTests::Test_RHIBarrierContracts()) return false;
-    if (!Axle::RenderTests::Test_RHISamplerContracts()) return false;
-    if (!Axle::RenderTests::Test_RenderContractsSpecifications()) return false;
-    if (!Axle::RenderTests::Test_SequentialRenderGraph()) return false;
-    if (!Axle::RenderTests::Test_ViewTargetContractUnification()) return false;
-    if (!Axle::RenderTests::Test_AuthoringBoundsDefaultsAndUIContracts()) return false;
-    if (!Axle::RenderTests::Test_U10_B1_ProbeUIAndSettingsParityContracts()) return false;
-    if (!Axle::RenderTests::Test_U10_C_QualityPresetsAndBudgets()) return false;
+    if (!Kite::RenderTests::Test_RHITypeAndStringConversions()) return false;
+    if (!Kite::RenderTests::Test_RHIVertexLayoutContracts()) return false;
+    if (!Kite::RenderTests::Test_MikkTSpaceTangentsGeneration()) return false;
+    if (!Kite::RenderTests::Test_RHIBarrierContracts()) return false;
+    if (!Kite::RenderTests::Test_RHISamplerContracts()) return false;
+    if (!Kite::RenderTests::Test_RenderContractsSpecifications()) return false;
+    if (!Kite::RenderTests::Test_SequentialRenderGraph()) return false;
+    if (!Kite::RenderTests::Test_ViewTargetContractUnification()) return false;
+    if (!Kite::RenderTests::Test_AuthoringBoundsDefaultsAndUIContracts()) return false;
+    if (!Kite::RenderTests::Test_U10_B1_ProbeUIAndSettingsParityContracts()) return false;
+    if (!Kite::RenderTests::Test_U10_C_QualityPresetsAndBudgets()) return false;
     std::cout << "  [RenderContracts] All contracts unit tests passed.\n";
     return true;
 }

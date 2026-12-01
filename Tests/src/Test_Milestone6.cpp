@@ -1,41 +1,41 @@
 #include "TestCommon.hpp"
-#include <Axle/LightingComponents.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/AudioComponents.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/AudioComponents.hpp>
 
 // =============================================================================
-// STEP 27: Phase 23 - Asset Packaging (.axlepak) & Virtual File System (VFS)
+// STEP 27: Phase 23 - Asset Packaging (.kitepak) & Virtual File System (VFS)
 // =============================================================================
 bool RunTest_Step27_Phase23_PackageAndVFS() {
     std::cout << "\n========================================================" << std::endl;
     std::cout << " [STEP 27 TEST] PHASE 23: PACKAGE & VFS PIPELINE       " << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    std::filesystem::path testPakPath = "TestPackage.axlepak";
+    std::filesystem::path testPakPath = "TestPackage.kitepak";
     if (std::filesystem::exists(testPakPath)) {
         std::filesystem::remove(testPakPath);
     }
 
     std::cout << "[27.1] Creating package archive via PackageWriter..." << std::endl;
     {
-        Axle::PackageWriter writer;
+        Kite::PackageWriter writer;
         if (!writer.Begin(testPakPath)) {
             std::cerr << "FAIL: PackageWriter::Begin failed for " << testPakPath << std::endl;
             return false;
         }
 
         // 1. Add text entry
-        std::string sampleText = "Hello from Axle Virtual File System!\nThis is a packed text asset.";
-        Axle::UUID textUUID(123456789ULL);
-        writer.AddData("assets/scenes/Sample.txt", sampleText.data(), sampleText.size(), textUUID, (uint16_t)Axle::AssetType::Scene);
+        std::string sampleText = "Hello from Kite Virtual File System!\nThis is a packed text asset.";
+        Kite::UUID textUUID(123456789ULL);
+        writer.AddData("assets/scenes/Sample.txt", sampleText.data(), sampleText.size(), textUUID, (uint16_t)Kite::AssetType::Scene);
 
         // 2. Add binary entry
         std::vector<uint8_t> sampleBinary(1024);
         for (size_t i = 0; i < sampleBinary.size(); ++i) {
             sampleBinary[i] = static_cast<uint8_t>(i % 256);
         }
-        Axle::UUID binUUID(987654321ULL);
-        writer.AddData("assets/models/BinaryData.bin", sampleBinary.data(), sampleBinary.size(), binUUID, (uint16_t)Axle::AssetType::Mesh);
+        Kite::UUID binUUID(987654321ULL);
+        writer.AddData("assets/models/BinaryData.bin", sampleBinary.data(), sampleBinary.size(), binUUID, (uint16_t)Kite::AssetType::Mesh);
 
         // 3. Write archive
         if (!writer.Finish()) {
@@ -47,9 +47,9 @@ bool RunTest_Step27_Phase23_PackageAndVFS() {
 
     std::cout << "[27.2] Loading and validating package archive..." << std::endl;
     {
-        auto package = std::make_shared<Axle::Package>();
+        auto package = std::make_shared<Kite::Package>();
         if (!package->Open(testPakPath)) {
-            std::cerr << "FAIL: Axle::Package::Open failed!" << std::endl;
+            std::cerr << "FAIL: Kite::Package::Open failed!" << std::endl;
             return false;
         }
         if (package->GetEntryCount() != 2) {
@@ -64,7 +64,7 @@ bool RunTest_Step27_Phase23_PackageAndVFS() {
         }
 
         // Verify UUID lookup
-        Axle::UUID textUUID(123456789ULL);
+        Kite::UUID textUUID(123456789ULL);
         if (!package->HasEntry(textUUID)) {
             std::cerr << "FAIL: UUID lookup failed for textUUID!" << std::endl;
             return false;
@@ -72,7 +72,7 @@ bool RunTest_Step27_Phase23_PackageAndVFS() {
 
         // Verify content and CRC32
         std::string extractedText = package->ReadEntryAsText("scenes/Sample.txt");
-        if (extractedText.find("Hello from Axle Virtual File System!") == std::string::npos) {
+        if (extractedText.find("Hello from Kite Virtual File System!") == std::string::npos) {
             std::cerr << "FAIL: ReadEntryAsText content mismatch!" << std::endl;
             return false;
         }
@@ -94,38 +94,38 @@ bool RunTest_Step27_Phase23_PackageAndVFS() {
     std::cout << "[27.3] Testing VFS transparent fallback via FileSystem..." << std::endl;
     {
         // Mount
-        if (!Axle::FileSystem::MountPackage(testPakPath)) {
+        if (!Kite::FileSystem::MountPackage(testPakPath)) {
             std::cerr << "FAIL: FileSystem::MountPackage failed!" << std::endl;
             return false;
         }
-        if (!Axle::FileSystem::HasMountedPackage()) {
+        if (!Kite::FileSystem::HasMountedPackage()) {
             std::cerr << "FAIL: HasMountedPackage() returned false!" << std::endl;
             return false;
         }
 
         // Check Exists() on VFS
-        if (!Axle::FileSystem::Exists("scenes/Sample.txt")) {
+        if (!Kite::FileSystem::Exists("scenes/Sample.txt")) {
             std::cerr << "FAIL: FileSystem::Exists failed for mounted virtual path!" << std::endl;
             return false;
         }
 
         // Check ReadTextFile() from VFS
-        std::string vfsText = Axle::FileSystem::ReadTextFile("scenes/Sample.txt");
-        if (vfsText.find("Hello from Axle Virtual File System!") == std::string::npos) {
+        std::string vfsText = Kite::FileSystem::ReadTextFile("scenes/Sample.txt");
+        if (vfsText.find("Hello from Kite Virtual File System!") == std::string::npos) {
             std::cerr << "FAIL: FileSystem::ReadTextFile failed to extract from VFS!" << std::endl;
             return false;
         }
 
         // Check ReadBinaryFile() from VFS
-        std::vector<uint8_t> vfsBin = Axle::FileSystem::ReadBinaryFile("models/BinaryData.bin");
+        std::vector<uint8_t> vfsBin = Kite::FileSystem::ReadBinaryFile("models/BinaryData.bin");
         if (vfsBin.size() != 1024 || vfsBin[50] != static_cast<uint8_t>(50 % 256)) {
             std::cerr << "FAIL: FileSystem::ReadBinaryFile failed to extract from VFS!" << std::endl;
             return false;
         }
 
         // Unmount
-        Axle::FileSystem::UnmountPackage();
-        if (Axle::FileSystem::HasMountedPackage()) {
+        Kite::FileSystem::UnmountPackage();
+        if (Kite::FileSystem::HasMountedPackage()) {
             std::cerr << "FAIL: UnmountPackage failed to clear mounted package!" << std::endl;
             return false;
         }
@@ -152,15 +152,15 @@ bool RunTest_Step28_Phase24_MaterialAndFlyweight() {
     std::filesystem::remove_all(testDir, ec);
     std::filesystem::create_directories(testDir, ec);
 
-    Axle::AssetManager::Init(testDir);
+    Kite::AssetManager::Init(testDir);
 
     // -------------------------------------------------------------------------
-    // [28.1] Core Axle::Material Class, Presets & Standalone Serialization
+    // [28.1] Core Kite::Material Class, Presets & Standalone Serialization
     // -------------------------------------------------------------------------
-    std::cout << "\n[28.1] Testing Axle::Material presets, properties & file I/O..." << std::endl;
+    std::cout << "\n[28.1] Testing Kite::Material presets, properties & file I/O..." << std::endl;
     auto matPath = testDir / "TestCarPaint.amat";
     {
-        auto mat = std::make_shared<Axle::Material>("TestCarPaint");
+        auto mat = std::make_shared<Kite::Material>("TestCarPaint");
         mat->SetPresetCarPaintBlue();
         if (std::abs(mat->GetRoughness() - 0.22f) > 1e-3f ||
             std::abs(mat->GetMetallic() - 0.75f) > 1e-3f) {
@@ -182,7 +182,7 @@ bool RunTest_Step28_Phase24_MaterialAndFlyweight() {
         }
 
         // Load into fresh instance
-        Axle::Material loadedMat;
+        Kite::Material loadedMat;
         if (!loadedMat.Load(matPath)) {
             std::cerr << "FAIL: Failed to load Material from " << matPath << std::endl;
             return false;
@@ -198,7 +198,7 @@ bool RunTest_Step28_Phase24_MaterialAndFlyweight() {
             return false;
         }
 
-        std::cout << "  -> PASS: Axle::Material preset, custom properties, and Save/Load verified." << std::endl;
+        std::cout << "  -> PASS: Kite::Material preset, custom properties, and Save/Load verified." << std::endl;
     }
 
     // -------------------------------------------------------------------------
@@ -207,22 +207,22 @@ bool RunTest_Step28_Phase24_MaterialAndFlyweight() {
     std::cout << "\n[28.2] Testing Centralized MaterialCache and In-Place Live Reload..." << std::endl;
     {
         // Register asset metadata
-        auto meta = Axle::AssetManager::GetOrCreateMetadata(matPath);
-        if (meta.Handle == 0 || meta.Type != Axle::AssetType::Material) {
+        auto meta = Kite::AssetManager::GetOrCreateMetadata(matPath);
+        if (meta.Handle == 0 || meta.Type != Kite::AssetType::Material) {
             std::cerr << "FAIL: Failed to register Material metadata!" << std::endl;
             return false;
         }
 
         // Cache hit test: GetMaterial by path
-        auto matA = Axle::MaterialCache::GetMaterial(matPath);
-        auto matB = Axle::MaterialCache::GetMaterial(matPath);
+        auto matA = Kite::MaterialCache::GetMaterial(matPath);
+        auto matB = Kite::MaterialCache::GetMaterial(matPath);
         if (!matA || !matB || matA.get() != matB.get()) {
             std::cerr << "FAIL: MaterialCache failed to return identical pointer for same path!" << std::endl;
             return false;
         }
 
         // Cache hit test: GetMaterial by UUID
-        auto matByUUID = Axle::MaterialCache::GetMaterial(meta.Handle);
+        auto matByUUID = Kite::MaterialCache::GetMaterial(meta.Handle);
         if (matByUUID.get() != matA.get()) {
             std::cerr << "FAIL: MaterialCache by UUID returned different pointer!" << std::endl;
             return false;
@@ -231,7 +231,7 @@ bool RunTest_Step28_Phase24_MaterialAndFlyweight() {
         // Test in-place live reload:
         // Modify file on disk directly
         {
-            Axle::Material diskModifier;
+            Kite::Material diskModifier;
             diskModifier.Load(matPath);
             diskModifier.SetRoughness(0.05f); // Super glossy
             diskModifier.SetMetallic(0.99f);
@@ -239,7 +239,7 @@ bool RunTest_Step28_Phase24_MaterialAndFlyweight() {
         }
 
         // Trigger ReloadMaterial
-        Axle::MaterialCache::ReloadMaterial(meta.Handle);
+        Kite::MaterialCache::ReloadMaterial(meta.Handle);
 
         // In-place verification: pointer matA MUST NOT have changed, but its internal properties MUST be 0.05f!
         if (std::abs(matA->GetRoughness() - 0.05f) > 1e-3f ||
@@ -256,15 +256,15 @@ bool RunTest_Step28_Phase24_MaterialAndFlyweight() {
     // -------------------------------------------------------------------------
     std::cout << "\n[28.3] Testing Flyweight MaterialComponent binding & MakeUnique..." << std::endl;
     {
-        auto scene = std::make_shared<Axle::Scene>();
+        auto scene = std::make_shared<Kite::Scene>();
         auto e1 = scene->CreateEntity("CarBody");
         auto e2 = scene->CreateEntity("CarDoor");
 
-        auto& mc1 = e1.AddComponent<Axle::MaterialComponent>();
-        auto& mc2 = e2.AddComponent<Axle::MaterialComponent>();
+        auto& mc1 = e1.AddComponent<Kite::MaterialComponent>();
+        auto& mc2 = e2.AddComponent<Kite::MaterialComponent>();
 
-        auto sharedMat = Axle::MaterialCache::GetMaterial(matPath);
-        Axle::UUID matUUID = Axle::AssetManager::GetAssetUUID(matPath);
+        auto sharedMat = Kite::MaterialCache::GetMaterial(matPath);
+        Kite::UUID matUUID = Kite::AssetManager::GetAssetUUID(matPath);
 
         // Bind shared flyweight asset to both entities
         mc1.SetAsset(matUUID, sharedMat);
@@ -317,38 +317,38 @@ bool RunTest_Step28_Phase24_MaterialAndFlyweight() {
     // -------------------------------------------------------------------------
     std::cout << "\n[28.4] Testing Scene & Assembly serialization with Flyweight Material handles..." << std::endl;
     {
-        auto scene = std::make_shared<Axle::Scene>();
+        auto scene = std::make_shared<Kite::Scene>();
         auto ent = scene->CreateEntity("VehicleWheel");
-        ent.AddComponent<Axle::TransformComponent>(glm::vec3(1.0f, 2.0f, 3.0f));
-        auto& mc = ent.AddComponent<Axle::MaterialComponent>();
+        ent.AddComponent<Kite::TransformComponent>(glm::vec3(1.0f, 2.0f, 3.0f));
+        auto& mc = ent.AddComponent<Kite::MaterialComponent>();
 
-        auto sharedMat = Axle::MaterialCache::GetMaterial(matPath);
-        Axle::UUID matUUID = Axle::AssetManager::GetAssetUUID(matPath);
+        auto sharedMat = Kite::MaterialCache::GetMaterial(matPath);
+        Kite::UUID matUUID = Kite::AssetManager::GetAssetUUID(matPath);
         mc.SetAsset(matUUID, sharedMat);
 
-        auto scenePath = testDir / "TestMaterialScene.axle";
-        Axle::SceneSerializer serializer(scene.get());
+        auto scenePath = testDir / "TestMaterialScene.kite";
+        Kite::SceneSerializer serializer(scene.get());
         if (!serializer.Serialize(scenePath.string())) {
             std::cerr << "FAIL: Scene serialization failed!" << std::endl;
             return false;
         }
 
         // Deserialize into fresh scene
-        auto loadedScene = std::make_shared<Axle::Scene>();
-        Axle::SceneSerializer deserializer(loadedScene.get());
+        auto loadedScene = std::make_shared<Kite::Scene>();
+        Kite::SceneSerializer deserializer(loadedScene.get());
         if (!deserializer.Deserialize(scenePath.string())) {
             std::cerr << "FAIL: Scene deserialization failed!" << std::endl;
             return false;
         }
 
         // Find entity
-        auto view = loadedScene->GetRegistry().view<Axle::TagComponent, Axle::MaterialComponent>();
+        auto view = loadedScene->GetRegistry().view<Kite::TagComponent, Kite::MaterialComponent>();
         bool found = false;
         for (auto e : view) {
-            auto& tag = view.get<Axle::TagComponent>(e);
+            auto& tag = view.get<Kite::TagComponent>(e);
             if (tag.Tag == "VehicleWheel") {
                 found = true;
-                auto& loadedMC = view.get<Axle::MaterialComponent>(e);
+                auto& loadedMC = view.get<Kite::MaterialComponent>(e);
                 if (!loadedMC.HasAsset()) {
                     std::cerr << "FAIL: Deserialized entity does not have bound asset!" << std::endl;
                     return false;
@@ -371,20 +371,20 @@ bool RunTest_Step28_Phase24_MaterialAndFlyweight() {
         }
 
         // Also test Prefab serialization
-        auto assemblyPath = testDir / "WheelAssembly.axleasset";
-        if (!Axle::PrefabSerializer::Serialize(assemblyPath, ent)) {
+        auto assemblyPath = testDir / "WheelAssembly.kiteasset";
+        if (!Kite::PrefabSerializer::Serialize(assemblyPath, ent)) {
             std::cerr << "FAIL: PrefabSerializer::Serialize failed!" << std::endl;
             return false;
         }
 
-        auto assScene = std::make_shared<Axle::Scene>();
-        auto spawned = Axle::PrefabSerializer::Deserialize(assemblyPath, assScene.get());
-        if (!spawned || !spawned.HasComponent<Axle::MaterialComponent>()) {
+        auto assScene = std::make_shared<Kite::Scene>();
+        auto spawned = Kite::PrefabSerializer::Deserialize(assemblyPath, assScene.get());
+        if (!spawned || !spawned.HasComponent<Kite::MaterialComponent>()) {
             std::cerr << "FAIL: Deserialize assembly failed or missing MaterialComponent!" << std::endl;
             return false;
         }
 
-        auto& spawnedMC = spawned.GetComponent<Axle::MaterialComponent>();
+        auto& spawnedMC = spawned.GetComponent<Kite::MaterialComponent>();
         if (!spawnedMC.HasAsset() || spawnedMC.MaterialHandle != matUUID) {
             std::cerr << "FAIL: Assembly spawned entity MaterialHandle not restored!" << std::endl;
             return false;
@@ -394,7 +394,7 @@ bool RunTest_Step28_Phase24_MaterialAndFlyweight() {
     }
 
     // Cleanup
-    Axle::AssetManager::Shutdown();
+    Kite::AssetManager::Shutdown();
     std::filesystem::remove_all(testDir, ec);
 
     std::cout << ">>> STEP 28 PASSED: Phase 24 Material & Flyweight Architecture verified! <<<\n" << std::endl;
@@ -414,13 +414,13 @@ bool RunTest_Step29_Phase25_SoftShadowsAndDynamicShadowMap() {
     // -----------------------------------------------------------------
     std::cout << "[29.1] Verifying ShadowMap Ortho Extent and Light Matrix Math..." << std::endl;
     {
-        Axle::ShadowMapSpecification spec;
+        Kite::ShadowMapSpecification spec;
         spec.Width = 2048;
         spec.Height = 2048;
         spec.OrthoSize = 25.0f;
         spec.NearPlane = 0.1f;
         spec.FarPlane = 150.0f;
-        Axle::ShadowMap shadowMap(spec);
+        Kite::ShadowMap shadowMap(spec);
         if (shadowMap.GetWidth() != 2048 || shadowMap.GetHeight() != 2048) {
             std::cerr << "FAIL: ShadowMap resolution mismatch!" << std::endl;
             return false;
@@ -472,7 +472,7 @@ bool RunTest_Step29_Phase25_SoftShadowsAndDynamicShadowMap() {
     // -----------------------------------------------------------------
     std::cout << "[29.2] Verifying DirectionalLightComponent soft shadow properties..." << std::endl;
     {
-        Axle::DirectionalLightComponent dlc;
+        Kite::DirectionalLightComponent dlc;
         if (std::abs(dlc.ShadowOrthoSize - 25.0f) > 1e-4f) {
             std::cerr << "FAIL: DirectionalLightComponent default ShadowOrthoSize should be 25.0f!" << std::endl;
             return false;
@@ -501,21 +501,21 @@ bool RunTest_Step29_Phase25_SoftShadowsAndDynamicShadowMap() {
     std::filesystem::create_directories(testDir, ec);
 
     {
-        auto saveScene = std::make_shared<Axle::Scene>();
+        auto saveScene = std::make_shared<Kite::Scene>();
         auto lightEnt = saveScene->CreateEntity("SunLight");
-        auto& dlc = lightEnt.AddComponent<Axle::DirectionalLightComponent>();
+        auto& dlc = lightEnt.AddComponent<Kite::DirectionalLightComponent>();
         dlc.CastShadows = true;
         dlc.ShadowOrthoSize = 18.5f;
         dlc.ShadowBias = 0.0028f;
         dlc.ShadowFilterRadius = 3.5f;
         dlc.ShadowQuality = 2; // Ultra 4096
 
-        auto sceneFile = testDir / "ShadowScene.axle";
-        Axle::SceneSerializer serializer(saveScene.get());
+        auto sceneFile = testDir / "ShadowScene.kite";
+        Kite::SceneSerializer serializer(saveScene.get());
         serializer.Serialize(sceneFile.string());
 
-        auto loadScene = std::make_shared<Axle::Scene>();
-        Axle::SceneSerializer deserializer(loadScene.get());
+        auto loadScene = std::make_shared<Kite::Scene>();
+        Kite::SceneSerializer deserializer(loadScene.get());
         bool deserialized = deserializer.Deserialize(sceneFile.string());
         if (!deserialized) {
             std::cerr << "FAIL: Failed to deserialize shadow scene!" << std::endl;
@@ -523,7 +523,7 @@ bool RunTest_Step29_Phase25_SoftShadowsAndDynamicShadowMap() {
             return false;
         }
 
-        Axle::DirectionalLightComponent loadedDLC;
+        Kite::DirectionalLightComponent loadedDLC;
         bool hasSun = loadScene->GetPrimaryDirectionalLight(loadedDLC);
         if (!hasSun) {
             std::cerr << "FAIL: Deserialized scene has no primary directional light!" << std::endl;
@@ -561,7 +561,7 @@ bool RunTest_Step29_Phase25_SoftShadowsAndDynamicShadowMap() {
             return false;
         }
 
-        std::cout << "  -> PASS: Soft shadow fields correctly saved and loaded in .axle scene format." << std::endl;
+        std::cout << "  -> PASS: Soft shadow fields correctly saved and loaded in .kite scene format." << std::endl;
     }
 
     std::filesystem::remove_all(testDir, ec);
@@ -590,7 +590,7 @@ bool RunTest_Step30_Phase26_HDRCubemapAndIBL() {
         hdrGradient[(4 * 16 + 8) * 3 + 1] = 22.0f;
         hdrGradient[(4 * 16 + 8) * 3 + 2] = 18.0f;
 
-        auto cubemap = Axle::Cubemap::CreateFromEquirectangularHDR(hdrGradient.data(), 16, 8, 32);
+        auto cubemap = Kite::Cubemap::CreateFromEquirectangularHDR(hdrGradient.data(), 16, 8, 32);
         if (!cubemap) {
             std::cerr << "FAIL: CreateFromEquirectangularHDR returned null!" << std::endl;
             return false;
@@ -607,13 +607,13 @@ bool RunTest_Step30_Phase26_HDRCubemapAndIBL() {
         }
 
         // Test static pre-baked fallbacks
-        auto blackCube = Axle::Cubemap::GetBlackCubemap();
+        auto blackCube = Kite::Cubemap::GetBlackCubemap();
         if (!blackCube || blackCube->GetWidth() != 1 || blackCube->GetHeight() != 1) {
             std::cerr << "FAIL: GetBlackCubemap invalid!" << std::endl;
             return false;
         }
 
-        auto brdfLUT = Axle::Cubemap::GetGlobalBRDFLUT();
+        auto brdfLUT = Kite::Cubemap::GetGlobalBRDFLUT();
         if (!brdfLUT || brdfLUT->GetWidth() != 256 || brdfLUT->GetHeight() != 256) {
             std::cerr << "FAIL: GetGlobalBRDFLUT invalid!" << std::endl;
             return false;
@@ -627,16 +627,16 @@ bool RunTest_Step30_Phase26_HDRCubemapAndIBL() {
     // -----------------------------------------------------------------
     std::cout << "[30.2] Verifying Skybox mode transitions and IBL state..." << std::endl;
     {
-        Axle::Skybox skybox;
-        if (skybox.GetMode() != Axle::SkyboxMode::ProceduralAtmospheric) {
+        Kite::Skybox skybox;
+        if (skybox.GetMode() != Kite::SkyboxMode::ProceduralAtmospheric) {
             std::cerr << "FAIL: Default Skybox mode should be ProceduralAtmospheric!" << std::endl;
             return false;
         }
 
-        skybox.SetMode(Axle::SkyboxMode::HDRCubemap);
+        skybox.SetMode(Kite::SkyboxMode::HDRCubemap);
         skybox.SetHDRIntensity(2.75f);
 
-        if (skybox.GetMode() != Axle::SkyboxMode::HDRCubemap) {
+        if (skybox.GetMode() != Kite::SkyboxMode::HDRCubemap) {
             std::cerr << "FAIL: SetMode(HDRCubemap) failed!" << std::endl;
             return false;
         }
@@ -658,21 +658,21 @@ bool RunTest_Step30_Phase26_HDRCubemapAndIBL() {
     std::filesystem::create_directories(testDir, ec);
 
     {
-        auto saveScene = std::make_shared<Axle::Scene>();
+        auto saveScene = std::make_shared<Kite::Scene>();
         auto skyEnt = saveScene->CreateEntity("StudioSkybox");
-        auto& sbc = skyEnt.AddComponent<Axle::SkyboxComponent>();
+        auto& sbc = skyEnt.AddComponent<Kite::SkyboxComponent>();
         sbc.Enabled = true;
-        sbc.Type = Axle::SkyboxType::HDRCubemap;
+        sbc.Type = Kite::SkyboxType::HDRCubemap;
         sbc.HDRPath = "Assets/Textures/Environment/IndustrialSunset.hdr";
         sbc.Intensity = 1.65f;
         sbc.Exposure = 1.35f;
 
-        auto sceneFile = testDir / "IBLScene.axle";
-        Axle::SceneSerializer serializer(saveScene.get());
+        auto sceneFile = testDir / "IBLScene.kite";
+        Kite::SceneSerializer serializer(saveScene.get());
         serializer.Serialize(sceneFile.string());
 
-        auto loadScene = std::make_shared<Axle::Scene>();
-        Axle::SceneSerializer deserializer(loadScene.get());
+        auto loadScene = std::make_shared<Kite::Scene>();
+        Kite::SceneSerializer deserializer(loadScene.get());
         bool deserialized = deserializer.Deserialize(sceneFile.string());
         if (!deserialized) {
             std::cerr << "FAIL: Failed to deserialize IBL scene!" << std::endl;
@@ -680,7 +680,7 @@ bool RunTest_Step30_Phase26_HDRCubemapAndIBL() {
             return false;
         }
 
-        Axle::SkyboxComponent loadedSBC;
+        Kite::SkyboxComponent loadedSBC;
         bool hasSky = loadScene->GetPrimarySkybox(loadedSBC);
         if (!hasSky) {
             std::cerr << "FAIL: Deserialized scene missing primary SkyboxComponent!" << std::endl;
@@ -688,7 +688,7 @@ bool RunTest_Step30_Phase26_HDRCubemapAndIBL() {
             return false;
         }
 
-        if (loadedSBC.Type != Axle::SkyboxType::HDRCubemap) {
+        if (loadedSBC.Type != Kite::SkyboxType::HDRCubemap) {
             std::cerr << "FAIL: Deserialized SkyboxType mismatch!" << std::endl;
             std::filesystem::remove_all(testDir, ec);
             return false;
@@ -735,52 +735,52 @@ bool RunTest_Step31_Phase27_CoreAudioSubsystem() {
 
     // 1. AudioEngine Lifecycle & Safe Headless Verification
     std::cout << "[31.1] Verifying AudioEngine lifecycle and master volume..." << std::endl;
-    Axle::AudioEngineSpecification audioSpec;
+    Kite::AudioEngineSpecification audioSpec;
     audioSpec.SampleRate = 48000;
     audioSpec.Channels = 2;
     audioSpec.MasterVolume = 1.0f;
     audioSpec.HeadlessSafe = true;
 
-    bool initSuccess = Axle::AudioEngine::Init(audioSpec);
-    if (!initSuccess || !Axle::AudioEngine::IsInitialized()) {
+    bool initSuccess = Kite::AudioEngine::Init(audioSpec);
+    if (!initSuccess || !Kite::AudioEngine::IsInitialized()) {
         std::cerr << "FAIL: AudioEngine failed to initialize!" << std::endl;
         std::filesystem::remove_all(testDir, ec);
         return false;
     }
 
-    Axle::AudioEngine::SetMasterVolume(0.75f);
-    if (std::abs(Axle::AudioEngine::GetMasterVolume() - 0.75f) > 1e-3f) {
-        std::cerr << "FAIL: MasterVolume setting failed! Got: " << Axle::AudioEngine::GetMasterVolume() << std::endl;
+    Kite::AudioEngine::SetMasterVolume(0.75f);
+    if (std::abs(Kite::AudioEngine::GetMasterVolume() - 0.75f) > 1e-3f) {
+        std::cerr << "FAIL: MasterVolume setting failed! Got: " << Kite::AudioEngine::GetMasterVolume() << std::endl;
         std::filesystem::remove_all(testDir, ec);
         return false;
     }
 
     // Clamp tests
-    Axle::AudioEngine::SetMasterVolume(1.8f);
-    if (std::abs(Axle::AudioEngine::GetMasterVolume() - 1.0f) > 1e-3f) {
+    Kite::AudioEngine::SetMasterVolume(1.8f);
+    if (std::abs(Kite::AudioEngine::GetMasterVolume() - 1.0f) > 1e-3f) {
         std::cerr << "FAIL: MasterVolume upper clamp failed!" << std::endl;
         std::filesystem::remove_all(testDir, ec);
         return false;
     }
-    Axle::AudioEngine::SetMasterVolume(-0.5f);
-    if (std::abs(Axle::AudioEngine::GetMasterVolume() - 0.0f) > 1e-3f) {
+    Kite::AudioEngine::SetMasterVolume(-0.5f);
+    if (std::abs(Kite::AudioEngine::GetMasterVolume() - 0.0f) > 1e-3f) {
         std::cerr << "FAIL: MasterVolume lower clamp failed!" << std::endl;
         std::filesystem::remove_all(testDir, ec);
         return false;
     }
-    Axle::AudioEngine::SetMasterVolume(1.0f);
+    Kite::AudioEngine::SetMasterVolume(1.0f);
     std::cout << "  -> PASS: AudioEngine initialized cleanly with master volume control." << std::endl;
 
     // 2. AudioListener 3D Orientation, Position & Velocity
     std::cout << "[31.2] Verifying AudioListener 3D spatial properties..." << std::endl;
-    Axle::AudioListener::SetPosition({ 12.0f, 3.5f, -8.0f });
-    Axle::AudioListener::SetOrientation({ 0.0f, 0.0f, -1.0f }, { 0.0f, 1.0f, 0.0f });
-    Axle::AudioListener::SetVelocity({ 0.0f, 0.0f, 25.0f });
+    Kite::AudioListener::SetPosition({ 12.0f, 3.5f, -8.0f });
+    Kite::AudioListener::SetOrientation({ 0.0f, 0.0f, -1.0f }, { 0.0f, 1.0f, 0.0f });
+    Kite::AudioListener::SetVelocity({ 0.0f, 0.0f, 25.0f });
 
-    if (glm::distance(Axle::AudioListener::GetPosition(), glm::vec3(12.0f, 3.5f, -8.0f)) > 1e-3f ||
-        glm::distance(Axle::AudioListener::GetForward(), glm::vec3(0.0f, 0.0f, -1.0f)) > 1e-3f ||
-        glm::distance(Axle::AudioListener::GetUp(), glm::vec3(0.0f, 1.0f, 0.0f)) > 1e-3f ||
-        glm::distance(Axle::AudioListener::GetVelocity(), glm::vec3(0.0f, 0.0f, 25.0f)) > 1e-3f) {
+    if (glm::distance(Kite::AudioListener::GetPosition(), glm::vec3(12.0f, 3.5f, -8.0f)) > 1e-3f ||
+        glm::distance(Kite::AudioListener::GetForward(), glm::vec3(0.0f, 0.0f, -1.0f)) > 1e-3f ||
+        glm::distance(Kite::AudioListener::GetUp(), glm::vec3(0.0f, 1.0f, 0.0f)) > 1e-3f ||
+        glm::distance(Kite::AudioListener::GetVelocity(), glm::vec3(0.0f, 0.0f, 25.0f)) > 1e-3f) {
         std::cerr << "FAIL: AudioListener property mismatch!" << std::endl;
         std::filesystem::remove_all(testDir, ec);
         return false;
@@ -789,7 +789,7 @@ bool RunTest_Step31_Phase27_CoreAudioSubsystem() {
 
     // 3. AudioSource 3D Spatial Properties & Attenuation Models
     std::cout << "[31.3] Verifying AudioSource 3D spatial configuration..." << std::endl;
-    auto source = std::make_shared<Axle::AudioSource>();
+    auto source = std::make_shared<Kite::AudioSource>();
     source->SetVolume(0.85f);
     source->SetPitch(1.25f);
     source->SetLooping(true);
@@ -797,7 +797,7 @@ bool RunTest_Step31_Phase27_CoreAudioSubsystem() {
     source->SetPosition({ 5.0f, 0.5f, 2.0f });
     source->SetVelocity({ 10.0f, 0.0f, 0.0f });
     source->SetDirection({ 0.0f, 0.0f, -1.0f });
-    source->SetAttenuationModel(Axle::AttenuationModel::Linear);
+    source->SetAttenuationModel(Kite::AttenuationModel::Linear);
     source->SetMinDistance(2.0f);
     source->SetMaxDistance(120.0f);
     source->SetRollOff(1.8f);
@@ -809,7 +809,7 @@ bool RunTest_Step31_Phase27_CoreAudioSubsystem() {
         !source->IsLooping() || !source->IsSpatial() ||
         glm::distance(source->GetPosition(), glm::vec3(5.0f, 0.5f, 2.0f)) > 1e-3f ||
         glm::distance(source->GetVelocity(), glm::vec3(10.0f, 0.0f, 0.0f)) > 1e-3f ||
-        source->GetAttenuationModel() != Axle::AttenuationModel::Linear ||
+        source->GetAttenuationModel() != Kite::AttenuationModel::Linear ||
         std::abs(source->GetMinDistance() - 2.0f) > 1e-3f ||
         std::abs(source->GetMaxDistance() - 120.0f) > 1e-3f ||
         std::abs(source->GetRollOff() - 1.8f) > 1e-3f ||
@@ -873,7 +873,7 @@ bool RunTest_Step31_Phase27_CoreAudioSubsystem() {
         fout.close();
     }
 
-    auto clip = Axle::AudioClip::Create(wavPath.string(), false);
+    auto clip = Kite::AudioClip::Create(wavPath.string(), false);
     if (!clip || !clip->IsLoaded()) {
         std::cerr << "FAIL: AudioClip failed to load synthetic WAV file!" << std::endl;
         std::filesystem::remove_all(testDir, ec);
@@ -881,7 +881,7 @@ bool RunTest_Step31_Phase27_CoreAudioSubsystem() {
     }
 
     if (clip->GetChannels() != 1 || clip->GetSampleRate() != 44100 ||
-        clip->GetFormat() != Axle::AudioFormat::WAV ||
+        clip->GetFormat() != Kite::AudioFormat::WAV ||
         std::abs(clip->GetLengthSeconds() - 0.5f) > 0.05f) {
         std::cerr << "FAIL: AudioClip metadata mismatch! Channels: " << clip->GetChannels()
                   << ", SampleRate: " << clip->GetSampleRate()
@@ -907,9 +907,9 @@ bool RunTest_Step31_Phase27_CoreAudioSubsystem() {
 
     // 5. One-Shot Audio
     std::cout << "[31.5] Verifying One-Shot playback..." << std::endl;
-    Axle::AudioEngine::PlayOneShot(wavPath.string(), 0.9f, 1.1f);
-    Axle::AudioEngine::PlayOneShot3D(wavPath.string(), glm::vec3(0.0f, 1.0f, 0.0f), 0.8f, 1.0f);
-    Axle::AudioEngine::Update();
+    Kite::AudioEngine::PlayOneShot(wavPath.string(), 0.9f, 1.1f);
+    Kite::AudioEngine::PlayOneShot3D(wavPath.string(), glm::vec3(0.0f, 1.0f, 0.0f), 0.8f, 1.0f);
+    Kite::AudioEngine::Update();
 
     source->Unload();
     source.reset();
@@ -918,21 +918,21 @@ bool RunTest_Step31_Phase27_CoreAudioSubsystem() {
 
     // 6. ECS Audio Components & Scene Runtime Lifecycle
     std::cout << "[31.6] Verifying ECS AudioListenerComponent & AudioSourceComponent runtime synchronization..." << std::endl;
-    auto testScene = std::make_shared<Axle::Scene>();
+    auto testScene = std::make_shared<Kite::Scene>();
 
     // Create camera entity with AudioListenerComponent
     auto camEntity = testScene->CreateEntity("CameraListener");
-    camEntity.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(12.0f, 3.0f, -8.0f);
-    camEntity.AddComponent<Axle::CameraComponent>(60.0f, 0.1f, 1000.0f, true);
-    camEntity.AddComponent<Axle::AudioListenerComponent>(true);
+    camEntity.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(12.0f, 3.0f, -8.0f);
+    camEntity.AddComponent<Kite::CameraComponent>(60.0f, 0.1f, 1000.0f, true);
+    camEntity.AddComponent<Kite::AudioListenerComponent>(true);
 
     // Create sound entity with AudioSourceComponent
     auto soundEntity = testScene->CreateEntity("VehicleEngineSound");
-    soundEntity.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(4.0f, 1.0f, 2.0f);
-    auto& asc = soundEntity.AddComponent<Axle::AudioSourceComponent>(wavPath.string(), true, true, 0.75f);
+    soundEntity.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(4.0f, 1.0f, 2.0f);
+    auto& asc = soundEntity.AddComponent<Kite::AudioSourceComponent>(wavPath.string(), true, true, 0.75f);
     asc.Pitch = 1.2f;
     asc.Spatialized = true;
-    asc.Attenuation = Axle::AttenuationModel::Exponential;
+    asc.Attenuation = Kite::AttenuationModel::Exponential;
     asc.MinDistance = 2.0f;
     asc.MaxDistance = 60.0f;
     asc.RollOff = 1.5f;
@@ -951,8 +951,8 @@ bool RunTest_Step31_Phase27_CoreAudioSubsystem() {
     std::cout << "  -> PASS: AudioSourceComponent PlayOnAwake initiated playback on runtime start." << std::endl;
 
     // Tick runtime simulation -> syncs listener and source 3D transform
-    testScene->OnUpdateRuntime(Axle::Timestep(0.016f));
-    glm::vec3 listenerPos = Axle::AudioListener::GetPosition();
+    testScene->OnUpdateRuntime(Kite::Timestep(0.016f));
+    glm::vec3 listenerPos = Kite::AudioListener::GetPosition();
     if (glm::distance(listenerPos, glm::vec3(12.0f, 3.0f, -8.0f)) > 0.01f) {
         std::cerr << "FAIL: AudioListener position was not synchronized with camera transform! Expected: (12, 3, -8), Got: ("
                   << listenerPos.x << ", " << listenerPos.y << ", " << listenerPos.z << ")" << std::endl;
@@ -979,18 +979,18 @@ bool RunTest_Step31_Phase27_CoreAudioSubsystem() {
     }
     std::cout << "  -> PASS: OnRuntimeStop cleanly terminated audio playback." << std::endl;
 
-    // 7. Scene Serialization Roundtrip (.axlescene)
+    // 7. Scene Serialization Roundtrip (.kitescene)
     std::cout << "[31.7] Verifying SceneSerializer roundtrip for Audio components..." << std::endl;
-    std::filesystem::path scenePath = testDir / "AudioTestScene.axle";
-    Axle::SceneSerializer serializer(testScene.get());
+    std::filesystem::path scenePath = testDir / "AudioTestScene.kite";
+    Kite::SceneSerializer serializer(testScene.get());
     if (!serializer.Serialize(scenePath)) {
         std::cerr << "FAIL: SceneSerializer failed to save scene with audio components!" << std::endl;
         std::filesystem::remove_all(testDir, ec);
         return false;
     }
 
-    auto loadedScene = std::make_shared<Axle::Scene>();
-    Axle::SceneSerializer deserializer(loadedScene.get());
+    auto loadedScene = std::make_shared<Kite::Scene>();
+    Kite::SceneSerializer deserializer(loadedScene.get());
     if (!deserializer.Deserialize(scenePath)) {
         std::cerr << "FAIL: SceneSerializer failed to load scene with audio components!" << std::endl;
         std::filesystem::remove_all(testDir, ec);
@@ -1000,27 +1000,27 @@ bool RunTest_Step31_Phase27_CoreAudioSubsystem() {
     // Verify deserialized components
     bool foundListener = false;
     bool foundSource = false;
-    auto regView = loadedScene->GetRegistry().view<Axle::TagComponent>();
+    auto regView = loadedScene->GetRegistry().view<Kite::TagComponent>();
     for (auto entID : regView) {
-        Axle::Entity e{ entID, loadedScene.get() };
-        if (e.HasComponent<Axle::AudioListenerComponent>()) {
+        Kite::Entity e{ entID, loadedScene.get() };
+        if (e.HasComponent<Kite::AudioListenerComponent>()) {
             foundListener = true;
-            if (!e.GetComponent<Axle::AudioListenerComponent>().Active) {
+            if (!e.GetComponent<Kite::AudioListenerComponent>().Active) {
                 std::cerr << "FAIL: Deserialized AudioListenerComponent Active state mismatch!" << std::endl;
                 std::filesystem::remove_all(testDir, ec);
                 return false;
             }
         }
-        if (e.HasComponent<Axle::AudioSourceComponent>()) {
+        if (e.HasComponent<Kite::AudioSourceComponent>()) {
             foundSource = true;
-            const auto& loadedAsc = e.GetComponent<Axle::AudioSourceComponent>();
+            const auto& loadedAsc = e.GetComponent<Kite::AudioSourceComponent>();
             if (loadedAsc.AssetPath != wavPath.string() ||
                 std::abs(loadedAsc.Volume - 0.75f) > 0.01f ||
                 std::abs(loadedAsc.Pitch - 1.2f) > 0.01f ||
                 !loadedAsc.Loop ||
                 !loadedAsc.PlayOnAwake ||
                 !loadedAsc.Spatialized ||
-                loadedAsc.Attenuation != Axle::AttenuationModel::Exponential ||
+                loadedAsc.Attenuation != Kite::AttenuationModel::Exponential ||
                 std::abs(loadedAsc.MinDistance - 2.0f) > 0.01f ||
                 std::abs(loadedAsc.MaxDistance - 60.0f) > 0.01f ||
                 std::abs(loadedAsc.RollOff - 1.5f) > 0.01f ||
@@ -1042,26 +1042,26 @@ bool RunTest_Step31_Phase27_CoreAudioSubsystem() {
     }
     std::cout << "  -> PASS: Audio components serialized and deserialized with 100% precision." << std::endl;
 
-    // 8. Prefab Serialization Roundtrip (.axleasset)
+    // 8. Prefab Serialization Roundtrip (.kiteasset)
     std::cout << "[31.8] Verifying PrefabSerializer roundtrip for AudioSource prefabs..." << std::endl;
-    std::filesystem::path asmPath = testDir / "AudioSpeakerAssembly.axleasset";
-    if (!Axle::PrefabSerializer::Serialize(asmPath, soundEntity, nullptr)) {
+    std::filesystem::path asmPath = testDir / "AudioSpeakerAssembly.kiteasset";
+    if (!Kite::PrefabSerializer::Serialize(asmPath, soundEntity, nullptr)) {
         std::cerr << "FAIL: PrefabSerializer failed to export audio prefab!" << std::endl;
         std::filesystem::remove_all(testDir, ec);
         return false;
     }
 
-    auto asmScene = std::make_shared<Axle::Scene>();
-    Axle::Entity instantiatedEntity = Axle::PrefabSerializer::Deserialize(asmPath, asmScene.get(), nullptr);
-    if (!instantiatedEntity || !instantiatedEntity.HasComponent<Axle::AudioSourceComponent>()) {
+    auto asmScene = std::make_shared<Kite::Scene>();
+    Kite::Entity instantiatedEntity = Kite::PrefabSerializer::Deserialize(asmPath, asmScene.get(), nullptr);
+    if (!instantiatedEntity || !instantiatedEntity.HasComponent<Kite::AudioSourceComponent>()) {
         std::cerr << "FAIL: PrefabSerializer failed to instantiate entity with AudioSourceComponent!" << std::endl;
         std::filesystem::remove_all(testDir, ec);
         return false;
     }
-    const auto& asmAsc = instantiatedEntity.GetComponent<Axle::AudioSourceComponent>();
+    const auto& asmAsc = instantiatedEntity.GetComponent<Kite::AudioSourceComponent>();
     if (asmAsc.AssetPath != wavPath.string() ||
         std::abs(asmAsc.Volume - 0.75f) > 0.01f ||
-        asmAsc.Attenuation != Axle::AttenuationModel::Exponential) {
+        asmAsc.Attenuation != Kite::AttenuationModel::Exponential) {
         std::cerr << "FAIL: Instantiated assembly AudioSourceComponent parameters corrupted!" << std::endl;
         std::filesystem::remove_all(testDir, ec);
         return false;
@@ -1075,34 +1075,34 @@ bool RunTest_Step31_Phase27_CoreAudioSubsystem() {
     // 10. General AudioSourceComponent Serialization Roundtrip
     std::cout << "[31.10] Verifying AudioSourceComponent roundtrip in SceneSerializer and PrefabSerializer..." << std::endl;
     {
-        auto audioScene = std::make_shared<Axle::Scene>();
+        auto audioScene = std::make_shared<Kite::Scene>();
         auto soundEntity = audioScene->CreateEntity("SpatialAudioSource");
-        soundEntity.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(10.0f, 1.0f, 20.0f);
-        auto& asc = soundEntity.AddComponent<Axle::AudioSourceComponent>();
+        soundEntity.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(10.0f, 1.0f, 20.0f);
+        auto& asc = soundEntity.AddComponent<Kite::AudioSourceComponent>();
         asc.AssetPath = wavPath.string();
         asc.Volume = 0.85f;
         asc.Pitch = 1.2f;
         asc.Spatialized = true;
 
-        // Test Scene Serialization Roundtrip (.axlescene)
-        std::filesystem::path audioScenePath = testDir / "AudioScene.axlescene";
-        Axle::SceneSerializer sceneSerializer(audioScene.get());
+        // Test Scene Serialization Roundtrip (.kitescene)
+        std::filesystem::path audioScenePath = testDir / "AudioScene.kitescene";
+        Kite::SceneSerializer sceneSerializer(audioScene.get());
         sceneSerializer.Serialize(audioScenePath);
 
-        auto loadedAudioScene = std::make_shared<Axle::Scene>();
-        Axle::SceneSerializer loadedSerializer(loadedAudioScene.get());
+        auto loadedAudioScene = std::make_shared<Kite::Scene>();
+        Kite::SceneSerializer loadedSerializer(loadedAudioScene.get());
         if (!loadedSerializer.Deserialize(audioScenePath)) {
-            std::cerr << "FAIL: Failed to deserialize AudioScene.axlescene!" << std::endl;
+            std::cerr << "FAIL: Failed to deserialize AudioScene.kitescene!" << std::endl;
             std::filesystem::remove_all(testDir, ec);
             return false;
         }
 
         bool foundAudioSource = false;
-        auto tagView = loadedAudioScene->GetRegistry().view<Axle::TagComponent>();
+        auto tagView = loadedAudioScene->GetRegistry().view<Kite::TagComponent>();
         for (auto entID : tagView) {
-            Axle::Entity e{ entID, loadedAudioScene.get() };
-            if (e.HasComponent<Axle::AudioSourceComponent>()) {
-                const auto& loadedAsc = e.GetComponent<Axle::AudioSourceComponent>();
+            Kite::Entity e{ entID, loadedAudioScene.get() };
+            if (e.HasComponent<Kite::AudioSourceComponent>()) {
+                const auto& loadedAsc = e.GetComponent<Kite::AudioSourceComponent>();
                 if (loadedAsc.AssetPath == wavPath.string()) {
                     foundAudioSource = true;
                     break;
@@ -1119,8 +1119,8 @@ bool RunTest_Step31_Phase27_CoreAudioSubsystem() {
 
     // 11. Subsystem Shutdown
     std::cout << "[31.11] Verifying AudioEngine shutdown..." << std::endl;
-    Axle::AudioEngine::Shutdown();
-    if (Axle::AudioEngine::IsInitialized()) {
+    Kite::AudioEngine::Shutdown();
+    if (Kite::AudioEngine::IsInitialized()) {
         std::cerr << "FAIL: AudioEngine still reports initialized after Shutdown()!" << std::endl;
         std::filesystem::remove_all(testDir, ec);
         return false;

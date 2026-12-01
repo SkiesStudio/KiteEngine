@@ -1,13 +1,13 @@
-#include <Axle/MaterialGraphProgram.hpp>
-#include <Axle/MaterialSurfaceShader.hpp>
-#include <Axle/CustomShaderInterface.hpp>
-#include <Axle/MaterialBindingPlan.hpp>
-#include <Axle/RHI/RHISlangCompiler.hpp>
+#include <Kite/MaterialGraphProgram.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
+#include <Kite/CustomShaderInterface.hpp>
+#include <Kite/MaterialBindingPlan.hpp>
+#include <Kite/RHI/RHISlangCompiler.hpp>
 #include <algorithm>
 #include <charconv>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 namespace {
     MaterialGraphDiagnostic CompileError(const MaterialGraphDocument& document, std::string message, const char* code, std::string stage = {}) {
         MaterialGraphDiagnostic error{code, std::move(message), document.Source, 0, {}, std::move(stage)};
@@ -105,21 +105,21 @@ namespace {
         };
         outDescs.reserve(13);
         outDescs.push_back(makeDesc("VSMain", RHI::RHIShaderStage::Vertex));
-        outDescs.push_back(makeDesc("VSMainSkinned", RHI::RHIShaderStage::Vertex, {{"AXLE_SKINNED_VERTEX", "1"}}));
+        outDescs.push_back(makeDesc("VSMainSkinned", RHI::RHIShaderStage::Vertex, {{"KITE_SKINNED_VERTEX", "1"}}));
         outDescs.push_back(makeDesc("PSMain", RHI::RHIShaderStage::Fragment));
         outDescs.push_back(makeDesc("PSNormalMain", RHI::RHIShaderStage::Fragment));
         outDescs.push_back(makeDesc("PSReflectionMain", RHI::RHIShaderStage::Fragment));
         outDescs.push_back(makeDesc("PSSSSMain", RHI::RHIShaderStage::Fragment));
         outDescs.push_back(makeDesc("PSReflectionSSSMain", RHI::RHIShaderStage::Fragment));
         outDescs.push_back(makeDesc("VSMainParticleBillboard", RHI::RHIShaderStage::Vertex,
-            {{"AXLE_PARTICLE_VERTEX", "1"}, {"AXLE_PARTICLE_BILLBOARD_VERTEX", "1"}}));
+            {{"KITE_PARTICLE_VERTEX", "1"}, {"KITE_PARTICLE_BILLBOARD_VERTEX", "1"}}));
         outDescs.push_back(makeDesc("VSMainParticleRibbon", RHI::RHIShaderStage::Vertex,
-            {{"AXLE_PARTICLE_VERTEX", "1"}, {"AXLE_PARTICLE_RIBBON_VERTEX", "1"}}));
+            {{"KITE_PARTICLE_VERTEX", "1"}, {"KITE_PARTICLE_RIBBON_VERTEX", "1"}}));
         outDescs.push_back(makeDesc("VSMainParticleMesh", RHI::RHIShaderStage::Vertex,
-            {{"AXLE_PARTICLE_VERTEX", "1"}, {"AXLE_PARTICLE_MESH_VERTEX", "1"}}));
-        outDescs.push_back(makeDesc("PSMainParticle", RHI::RHIShaderStage::Fragment, {{"AXLE_PARTICLE_VERTEX", "1"}}));
-        outDescs.push_back(makeDesc("PSParticleReactiveMain", RHI::RHIShaderStage::Fragment, {{"AXLE_PARTICLE_VERTEX", "1"}}));
-        outDescs.push_back(makeDesc("PSParticleNormalMain", RHI::RHIShaderStage::Fragment, {{"AXLE_PARTICLE_VERTEX", "1"}}));
+            {{"KITE_PARTICLE_VERTEX", "1"}, {"KITE_PARTICLE_MESH_VERTEX", "1"}}));
+        outDescs.push_back(makeDesc("PSMainParticle", RHI::RHIShaderStage::Fragment, {{"KITE_PARTICLE_VERTEX", "1"}}));
+        outDescs.push_back(makeDesc("PSParticleReactiveMain", RHI::RHIShaderStage::Fragment, {{"KITE_PARTICLE_VERTEX", "1"}}));
+        outDescs.push_back(makeDesc("PSParticleNormalMain", RHI::RHIShaderStage::Fragment, {{"KITE_PARTICLE_VERTEX", "1"}}));
         return true;
     }
 
@@ -213,7 +213,7 @@ namespace {
         auto vertex=compile();
         if(!vertex.Success || !vertex.Bytecode.IsValid()) return fail("Vertex compilation failed: "+vertex.ErrorMessage,slang?"MG_SLANG_VERTEX":"MG_DXC_VERTEX","ShaderCompile:Vertex");
         description.EntryPoint="VSMainSkinned";
-        description.Macros={{"AXLE_SKINNED_VERTEX","1"}};
+        description.Macros={{"KITE_SKINNED_VERTEX","1"}};
         auto skinnedVertex=compile();
         description.Macros.clear();
         if(!skinnedVertex.Success || !skinnedVertex.Bytecode.IsValid()) return fail("Skinned vertex compilation failed: "+skinnedVertex.ErrorMessage,slang?"MG_SLANG_VERTEX":"MG_DXC_VERTEX","ShaderCompile:VertexSkinned");
@@ -235,20 +235,20 @@ namespace {
         if(!reflectionSSSFrag.Success || !reflectionSSSFrag.Bytecode.IsValid()) return fail("Reflection SSS fragment compilation failed: "+reflectionSSSFrag.ErrorMessage,slang?"MG_SLANG_REFLECTION_SSS":"MG_DXC_REFLECTION_SSS","ShaderCompile:ReflectionSSS");
         description.Stage=RHI::RHIShaderStage::Vertex;
         description.EntryPoint="VSMainParticleBillboard";
-        description.Macros={{"AXLE_PARTICLE_VERTEX","1"},{"AXLE_PARTICLE_BILLBOARD_VERTEX","1"}};
+        description.Macros={{"KITE_PARTICLE_VERTEX","1"},{"KITE_PARTICLE_BILLBOARD_VERTEX","1"}};
         auto particleBillboardVS=compile();
         if(!particleBillboardVS.Success || !particleBillboardVS.Bytecode.IsValid()) return fail("Particle billboard vertex compilation failed: "+particleBillboardVS.ErrorMessage,slang?"MG_SLANG_VERTEX":"MG_DXC_VERTEX","ShaderCompile:VertexParticleBillboard");
         description.EntryPoint="VSMainParticleRibbon";
-        description.Macros={{"AXLE_PARTICLE_VERTEX","1"},{"AXLE_PARTICLE_RIBBON_VERTEX","1"}};
+        description.Macros={{"KITE_PARTICLE_VERTEX","1"},{"KITE_PARTICLE_RIBBON_VERTEX","1"}};
         auto particleRibbonVS=compile();
         if(!particleRibbonVS.Success || !particleRibbonVS.Bytecode.IsValid()) return fail("Particle ribbon vertex compilation failed: "+particleRibbonVS.ErrorMessage,slang?"MG_SLANG_VERTEX":"MG_DXC_VERTEX","ShaderCompile:VertexParticleRibbon");
         description.EntryPoint="VSMainParticleMesh";
-        description.Macros={{"AXLE_PARTICLE_VERTEX","1"},{"AXLE_PARTICLE_MESH_VERTEX","1"}};
+        description.Macros={{"KITE_PARTICLE_VERTEX","1"},{"KITE_PARTICLE_MESH_VERTEX","1"}};
         auto particleMeshVS=compile();
         if(!particleMeshVS.Success || !particleMeshVS.Bytecode.IsValid()) return fail("Particle mesh vertex compilation failed: "+particleMeshVS.ErrorMessage,slang?"MG_SLANG_VERTEX":"MG_DXC_VERTEX","ShaderCompile:VertexParticleMesh");
         description.Stage=RHI::RHIShaderStage::Fragment;
         description.EntryPoint="PSMainParticle";
-        description.Macros={{"AXLE_PARTICLE_VERTEX","1"}};
+        description.Macros={{"KITE_PARTICLE_VERTEX","1"}};
         auto particleFrag=compile();
         if(!particleFrag.Success || !particleFrag.Bytecode.IsValid()) return fail("Particle fragment compilation failed: "+particleFrag.ErrorMessage,slang?"MG_SLANG_FRAGMENT":"MG_DXC_FRAGMENT","ShaderCompile:ParticleFragment");
         description.EntryPoint="PSParticleReactiveMain";

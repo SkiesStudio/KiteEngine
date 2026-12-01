@@ -1,12 +1,12 @@
-#include <Axle/AudioListener.hpp>
-#include <Axle/AudioEngine.hpp>
+#include <Kite/AudioListener.hpp>
+#include <Kite/AudioEngine.hpp>
 
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <miniaudio.h>
 
-namespace Axle {
+namespace Kite {
 
     glm::vec3 AudioListener::s_Position = glm::vec3(0.0f);
     glm::vec3 AudioListener::s_Forward  = glm::vec3(0.0f, 0.0f, -1.0f);

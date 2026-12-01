@@ -1,4 +1,4 @@
-add_library(AxleAnimation STATIC
+add_library(KiteAnimation STATIC
     src/Skeleton.cpp
     src/AnimationClip.cpp
     src/AnimationPose.cpp
@@ -24,24 +24,24 @@ add_library(AxleAnimation STATIC
     src/AnimationEditorDocument.cpp
     src/AnimatorEditorDocument.cpp
 )
-add_library(Axle::Animation ALIAS AxleAnimation)
+add_library(Kite::Animation ALIAS KiteAnimation)
 
-target_include_directories(AxleAnimation PUBLIC
+target_include_directories(KiteAnimation PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/ThirdParty/glm>
 )
 
-target_include_directories(AxleAnimation PRIVATE
+target_include_directories(KiteAnimation PRIVATE
     ${CMAKE_SOURCE_DIR}/ThirdParty/cgltf
     ${CMAKE_SOURCE_DIR}/ThirdParty/ufbx
 )
 
-target_link_libraries(AxleAnimation
+target_link_libraries(KiteAnimation
     PUBLIC
-        Axle::Core
-        Axle::Asset
+        Kite::Core
+        Kite::Asset
     PRIVATE
-        AxleMeshOptimizer
+        KiteMeshOptimizer
 )
 
-axle_target_pch(AxleAnimation CORE)
+kite_target_pch(KiteAnimation CORE)

@@ -1,4 +1,4 @@
-#include <Axle/FbxCurveBaker.hpp>
+#include <Kite/FbxCurveBaker.hpp>
 #include <ufbx.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -11,7 +11,7 @@
 #include <map>
 #include <limits>
 
-namespace Axle {
+namespace Kite {
 
 namespace {
 
@@ -569,4 +569,4 @@ std::shared_ptr<AnimationClip> FbxCurveBaker::BakeAnimStack(
     return clip;
 }
 
-} // namespace Axle
+} // namespace Kite

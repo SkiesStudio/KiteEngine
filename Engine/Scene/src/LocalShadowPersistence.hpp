@@ -1,10 +1,10 @@
 #pragma once
-#include <Axle/LocalShadowSettings.hpp>
+#include <Kite/LocalShadowSettings.hpp>
 #include <ostream>
 #include <string>
 #include <exception>
 
-namespace Axle {
+namespace Kite {
     inline void WriteLocalShadows(std::ostream& out,const LocalShadowSettings& s) {
         out << "      CastShadows: " << (s.CastShadows?"true":"false") << "\n";
         out << "      ShadowBias: " << s.Bias << "\n";

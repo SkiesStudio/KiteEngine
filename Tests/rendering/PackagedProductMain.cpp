@@ -1,32 +1,32 @@
 #include "RenderTestCommon.hpp"
 
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/AssetLinter.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/CookManifest.hpp>
-#include <Axle/CryptoHash.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/ImageSource.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Material.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/PrefabComposer.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/PrimitiveMesh.hpp>
-#include <Axle/Project.hpp>
-#include <Axle/ProjectCooker.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/SectionedBinaryContainer.hpp>
-#include <Axle/Skeleton.hpp>
-#include <Axle/UIComponents.hpp>
-#include <Axle/VFXAssetCodec.hpp>
-#include <Axle/VFXComponents.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/AssetLinter.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/CookManifest.hpp>
+#include <Kite/CryptoHash.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/ImageSource.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Material.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/PrefabComposer.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/PrimitiveMesh.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/ProjectCooker.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/SectionedBinaryContainer.hpp>
+#include <Kite/Skeleton.hpp>
+#include <Kite/UIComponents.hpp>
+#include <Kite/VFXAssetCodec.hpp>
+#include <Kite/VFXComponents.hpp>
 
 #include <algorithm>
 #include <array>
@@ -52,7 +52,7 @@
 
 namespace {
 
-    using namespace Axle;
+    using namespace Kite;
 
     struct TempDirCleanup {
         std::filesystem::path Path;
@@ -227,8 +227,8 @@ namespace {
         RENDER_CHECK(!ec, "Create fixture root");
         const std::filesystem::path fixtureRoot = std::filesystem::weakly_canonical(std::filesystem::absolute(fixtureRootInput, ec), ec);
         const auto assets = fixtureRoot / "assets";
-        const auto projPath = fixtureRoot / "M21_IntegratedShowcase.axleproj";
-        const std::filesystem::path sourceRoot = AXLE_TEST_SOURCE_DIR;
+        const auto projPath = fixtureRoot / "M21_IntegratedShowcase.kiteproj";
+        const std::filesystem::path sourceRoot = KITE_TEST_SOURCE_DIR;
 
         for (const char* sub : { "scenes", "prefabs", "materials", "textures", "meshes", "anim", "vfx", "ui", "fonts", "raw" }) {
             std::filesystem::create_directories(assets / sub, ec);
@@ -246,7 +246,7 @@ namespace {
             cfg.SchemaVersion = 2;
             cfg.Name = "M21_IntegratedShowcase";
             cfg.AssetDirectory = "assets";
-            cfg.StartScene = "scenes/IntegratedShowcase.axlescene";
+            cfg.StartScene = "scenes/IntegratedShowcase.kitescene";
             cfg.RHIBackend = "Direct3D12";
             cfg.DefaultCookProfile = "Shipping";
 
@@ -279,7 +279,7 @@ namespace {
             cfg.RenderSettings.MSAASamples = 1;
 
             ProjectSerializer ser(proj);
-            RENDER_CHECK(ser.Serialize(projPath), "Serialized M21_IntegratedShowcase.axleproj v2");
+            RENDER_CHECK(ser.Serialize(projPath), "Serialized M21_IntegratedShowcase.kiteproj v2");
         }
 
         // 2. Textures & HUD font
@@ -300,9 +300,9 @@ namespace {
                                    std::filesystem::copy_options::overwrite_existing, ec);
         RENDER_CHECK(!ec, "Copied HudBadge.png from M18 fixture");
 
-        // 3. Static mesh (.axlemesh) for AXDC v3 BASE (.axlebin) M23 handoff
+        // 3. Static mesh (.kitemesh) for KTDC v3 BASE (.kitebin) M23 handoff
         {
-            AxleMeshSource cube;
+            KiteMeshSource cube;
             cube.Name = "BeaconPillar";
             cube.PatternMode = 3;
             cube.ColorPrimary = glm::vec4(0.16f, 0.92f, 0.38f, 1.0f);
@@ -329,35 +329,35 @@ namespace {
                 }
                 cube.Indices.insert(cube.Indices.end(), { base, base + 1, base + 2, base, base + 2, base + 3 });
             }
-            RENDER_CHECK(AssetSerializer::SaveToAxleText(assets / "meshes/beacon_pillar.axlemesh", cube),
-                         "Saved meshes/beacon_pillar.axlemesh");
+            RENDER_CHECK(AssetSerializer::SaveToKiteText(assets / "meshes/beacon_pillar.kitemesh", cube),
+                         "Saved meshes/beacon_pillar.kitemesh");
         }
 
         // 4. Materials
-        RENDER_CHECK(SaveSolidMaterial(assets / "materials/M_Beacon.axleasset", "M_Beacon",
+        RENDER_CHECK(SaveSolidMaterial(assets / "materials/M_Beacon.kiteasset", "M_Beacon",
                                        { 0.16f, 0.92f, 0.38f }, { 0.12f, 0.78f, 0.28f }, "textures/beacon_albedo.png") &&
-                     SaveSolidMaterial(assets / "materials/M_EditorPrefabGuide.axleasset", "M_EditorPrefabGuide",
+                     SaveSolidMaterial(assets / "materials/M_EditorPrefabGuide.kiteasset", "M_EditorPrefabGuide",
                                        { 1.0f, 0.7f, 0.0f }, { 0.8f, 0.5f, 0.0f }, "textures/editor_only_prefab_guide.png") &&
-                     SaveSolidMaterial(assets / "materials/M_EditorSceneGuide.axleasset", "M_EditorSceneGuide",
+                     SaveSolidMaterial(assets / "materials/M_EditorSceneGuide.kiteasset", "M_EditorSceneGuide",
                                        { 1.0f, 0.45f, 0.0f }, { 0.8f, 0.3f, 0.0f }, "textures/editor_only_scene_guide.png") &&
-                     SaveSolidMaterial(assets / "materials/M_HeroBody.axleasset", "M_HeroBody",
+                     SaveSolidMaterial(assets / "materials/M_HeroBody.kiteasset", "M_HeroBody",
                                        { 1.0f, 0.90f, 0.10f }, { 1.0f, 0.88f, 0.08f }) &&
-                     SaveSolidMaterial(assets / "materials/M_HeroAccent.axleasset", "M_HeroAccent",
+                     SaveSolidMaterial(assets / "materials/M_HeroAccent.kiteasset", "M_HeroAccent",
                                        { 1.0f, 0.15f, 0.85f }, { 0.95f, 0.12f, 0.82f }),
                      "Saved all M21 IntegratedShowcase materials");
 
         // 5. 3-level Nested Prefab Variants with EditorOnly subtree
         {
-            const Axle::UUID baseUuid{ 210001001ULL };
-            const Axle::UUID nestedUuid{ 210002001ULL };
-            const Axle::UUID variantUuid{ 210003001ULL };
+            const Kite::UUID baseUuid{ 210001001ULL };
+            const Kite::UUID nestedUuid{ 210002001ULL };
+            const Kite::UUID variantUuid{ 210003001ULL };
 
             PrefabDocument baseDoc;
             baseDoc.Name = "BaseProp";
             baseDoc.AssetUUID = baseUuid;
-            baseDoc.SourcePath = assets / "prefabs/BaseProp.axleasset";
+            baseDoc.SourcePath = assets / "prefabs/BaseProp.kiteasset";
             baseDoc.IsValid = true;
-            baseDoc.RootNode.NodeUUID = Axle::UUID{ 210001100ULL };
+            baseDoc.RootNode.NodeUUID = Kite::UUID{ 210001100ULL };
             baseDoc.RootNode.Tag = "BasePropRoot";
 
             auto populateNodeCore = [](PrefabNode& node, const glm::vec3& pos, const glm::vec3& scale) {
@@ -376,23 +376,23 @@ namespace {
             };
 
             PrefabNode beaconChild;
-            beaconChild.NodeUUID = Axle::UUID{ 210001101ULL };
+            beaconChild.NodeUUID = Kite::UUID{ 210001101ULL };
             beaconChild.ParentUUID = baseDoc.RootNode.NodeUUID;
             beaconChild.Tag = "BeaconMesh";
             populateNodeCore(beaconChild, glm::vec3(0.0f, 0.35f, 0.0f), glm::vec3(0.85f, 1.35f, 0.85f));
             ComponentPropertyTree meshTree;
             meshTree.ComponentName = "MeshInstance3D";
-            meshTree.Properties["AssetPath"] = PropertyValue::FromString("meshes/beacon_pillar.axlemesh");
+            meshTree.Properties["AssetPath"] = PropertyValue::FromString("meshes/beacon_pillar.kitemesh");
             meshTree.Properties["PatternMode"] = PropertyValue::FromInt(3);
             meshTree.Properties["Color1"] = PropertyValue::FromVec4(glm::vec4(0.18f, 0.92f, 0.40f, 1.0f));
             beaconChild.SetComponentTree(meshTree);
             ComponentPropertyTree matTree;
             matTree.ComponentName = "MaterialComponent";
-            matTree.Properties["AssetPath"] = PropertyValue::FromString("materials/M_Beacon.axleasset");
+            matTree.Properties["AssetPath"] = PropertyValue::FromString("materials/M_Beacon.kiteasset");
             beaconChild.SetComponentTree(matTree);
 
             PrefabNode editorGizmo;
-            editorGizmo.NodeUUID = Axle::UUID{ 210001102ULL };
+            editorGizmo.NodeUUID = Kite::UUID{ 210001102ULL };
             editorGizmo.ParentUUID = baseDoc.RootNode.NodeUUID;
             editorGizmo.Tag = "PrefabEditorGizmo";
             populateNodeCore(editorGizmo, glm::vec3(0.0f, 2.0f, 0.0f), glm::vec3(1.0f));
@@ -409,30 +409,30 @@ namespace {
             editorGizmo.SetComponentTree(edMesh);
             ComponentPropertyTree edMat;
             edMat.ComponentName = "MaterialComponent";
-            edMat.Properties["AssetPath"] = PropertyValue::FromString("materials/M_EditorPrefabGuide.axleasset");
+            edMat.Properties["AssetPath"] = PropertyValue::FromString("materials/M_EditorPrefabGuide.kiteasset");
             editorGizmo.SetComponentTree(edMat);
 
             baseDoc.RootNode.Children = { beaconChild, editorGizmo };
             RENDER_CHECK(PrefabSerializer::SavePrefabDocument(baseDoc.SourcePath, baseDoc),
-                         "Saved prefabs/BaseProp.axleasset");
+                         "Saved prefabs/BaseProp.kiteasset");
 
             PrefabDocument nestedDoc;
             nestedDoc.Name = "NestedAnchor";
             nestedDoc.AssetUUID = nestedUuid;
-            nestedDoc.SourcePath = assets / "prefabs/NestedAnchor.axleasset";
+            nestedDoc.SourcePath = assets / "prefabs/NestedAnchor.kiteasset";
             nestedDoc.IsValid = true;
-            nestedDoc.RootNode.NodeUUID = Axle::UUID{ 210002100ULL };
+            nestedDoc.RootNode.NodeUUID = Kite::UUID{ 210002100ULL };
             nestedDoc.RootNode.Tag = "NestedAnchorRoot";
 
             PrefabNode mountedBase;
-            mountedBase.NodeUUID = Axle::UUID{ 210002101ULL };
+            mountedBase.NodeUUID = Kite::UUID{ 210002101ULL };
             mountedBase.ParentUUID = nestedDoc.RootNode.NodeUUID;
             mountedBase.Tag = "MountedBase";
             mountedBase.NestedPrefabUUID = baseUuid;
-            mountedBase.NestedPrefabRef = "prefabs/BaseProp.axleasset";
+            mountedBase.NestedPrefabRef = "prefabs/BaseProp.kiteasset";
 
             PrefabNode pedestal;
-            pedestal.NodeUUID = Axle::UUID{ 210002102ULL };
+            pedestal.NodeUUID = Kite::UUID{ 210002102ULL };
             pedestal.ParentUUID = nestedDoc.RootNode.NodeUUID;
             pedestal.Tag = "Pedestal";
             populateNodeCore(pedestal, glm::vec3(0.0f, -0.55f, 0.0f), glm::vec3(0.90f, 0.35f, 0.90f));
@@ -442,24 +442,24 @@ namespace {
             pedestal.SetComponentTree(pedMesh);
             ComponentPropertyTree pedMat;
             pedMat.ComponentName = "MaterialComponent";
-            pedMat.Properties["AssetPath"] = PropertyValue::FromString("materials/M_Beacon.axleasset");
+            pedMat.Properties["AssetPath"] = PropertyValue::FromString("materials/M_Beacon.kiteasset");
             pedestal.SetComponentTree(pedMat);
 
             nestedDoc.RootNode.Children = { mountedBase, pedestal };
             RENDER_CHECK(PrefabSerializer::SavePrefabDocument(nestedDoc.SourcePath, nestedDoc),
-                         "Saved prefabs/NestedAnchor.axleasset");
+                         "Saved prefabs/NestedAnchor.kiteasset");
 
             PrefabDocument variantDoc = PrefabComposer::CreateVariantDocument(nestedDoc.SourcePath, "VariantShowcase");
             variantDoc.AssetUUID = variantUuid;
-            variantDoc.SourcePath = assets / "prefabs/VariantShowcase.axleasset";
-            variantDoc.BasePrefabRef = "prefabs/NestedAnchor.axleasset";
+            variantDoc.SourcePath = assets / "prefabs/VariantShowcase.kiteasset";
+            variantDoc.BasePrefabRef = "prefabs/NestedAnchor.kiteasset";
             variantDoc.BasePrefabUUID = nestedUuid;
             variantDoc.PropertyOverrides.push_back({
-                Axle::UUID{ 210002102ULL }, "TransformComponent", "Scale",
+                Kite::UUID{ 210002102ULL }, "TransformComponent", "Scale",
                 PropertyValue::FromVec3(glm::vec3(1.30f, 0.45f, 1.30f)), false
             });
             RENDER_CHECK(PrefabSerializer::SavePrefabDocument(variantDoc.SourcePath, variantDoc),
-                         "Saved prefabs/VariantShowcase.axleasset");
+                         "Saved prefabs/VariantShowcase.kiteasset");
         }
 
         // 6. M19 Skinned Character + AnimatorController + excluded raw FBX / RetargetProfile
@@ -476,14 +476,14 @@ namespace {
             RENDER_CHECK(runtimeRig.ComputeInverseBindMatrices(), "Computed inverse bind matrices");
             rigDef.Bones = runtimeRig.GetBones();
             rigDef.CompatibilitySignature = SkeletonDefinition::ComputeSignature(rigDef.Bones);
-            RENDER_CHECK(AnimationAssetCodec::SaveSkeleton((assets / "anim/SharedRig.axleasset").generic_string(), rigDef),
-                         "Saved anim/SharedRig.axleasset");
+            RENDER_CHECK(AnimationAssetCodec::SaveSkeleton((assets / "anim/SharedRig.kiteasset").generic_string(), rigDef),
+                         "Saved anim/SharedRig.kiteasset");
 
             SkeletalMeshData geo;
             geo.Name = "HeroCharacterGeo";
             geo.MaterialSlots = {
-                { "slot_body", "Body", "materials/M_HeroBody.axleasset" },
-                { "slot_accent", "Accent", "materials/M_HeroAccent.axleasset" }
+                { "slot_body", "Body", "materials/M_HeroBody.kiteasset" },
+                { "slot_accent", "Accent", "materials/M_HeroAccent.kiteasset" }
             };
             auto appendQuad = [&](float minX, float maxX, uint32_t jointIdx, uint32_t slotIdx) {
                 const uint32_t baseVert = static_cast<uint32_t>(geo.Vertices.size());
@@ -520,17 +520,17 @@ namespace {
             SkeletalMeshDefinition meshDef;
             meshDef.Id = "m21-hero-mesh";
             meshDef.Name = "HeroCharacter";
-            meshDef.SkeletonRef = "anim/SharedRig.axleasset";
+            meshDef.SkeletonRef = "anim/SharedRig.kiteasset";
             meshDef.GeometryRef = "anim/HeroCharacter.skelgeom";
             meshDef.SourceImportPath = "raw/hero_source.fbx";
             meshDef.MaterialSlots = geo.MaterialSlots;
-            RENDER_CHECK(AnimationAssetCodec::SaveSkeletalMesh((assets / "anim/HeroCharacter.axleasset").generic_string(), meshDef),
-                         "Saved anim/HeroCharacter.axleasset");
+            RENDER_CHECK(AnimationAssetCodec::SaveSkeletalMesh((assets / "anim/HeroCharacter.kiteasset").generic_string(), meshDef),
+                         "Saved anim/HeroCharacter.kiteasset");
 
             AnimationClipDefinition walkClip;
             walkClip.Id = "clip-hero-walk";
             walkClip.Name = "HeroWalk";
-            walkClip.SkeletonRef = "anim/SharedRig.axleasset";
+            walkClip.SkeletonRef = "anim/SharedRig.kiteasset";
             walkClip.CompatibilitySignature = rigDef.CompatibilitySignature;
             walkClip.Duration = 0.25f;
             walkClip.FrameRate = 60.0f;
@@ -543,35 +543,35 @@ namespace {
                 };
                 walkClip.Channels.push_back(std::move(ch));
             }
-            RENDER_CHECK(AnimationAssetCodec::SaveAnimationClip((assets / "anim/HeroWalk.axleasset").generic_string(), walkClip),
-                         "Saved anim/HeroWalk.axleasset");
+            RENDER_CHECK(AnimationAssetCodec::SaveAnimationClip((assets / "anim/HeroWalk.kiteasset").generic_string(), walkClip),
+                         "Saved anim/HeroWalk.kiteasset");
 
             AnimatorControllerDefinition ctrl;
             ctrl.Id = "ctrl-hero-integrated";
             ctrl.Name = "HeroController";
-            ctrl.SkeletonRef = "anim/SharedRig.axleasset";
+            ctrl.SkeletonRef = "anim/SharedRig.kiteasset";
             ctrl.CompatibilitySignature = rigDef.CompatibilitySignature;
             ctrl.EntryStateId = "s-walk";
             StateDefinition sWalk;
             sWalk.Id = "s-walk";
             sWalk.Name = "Walk";
             sWalk.NodeType = AnimationNodeType::Clip;
-            sWalk.MotionAssetRef = "anim/HeroWalk.axleasset";
+            sWalk.MotionAssetRef = "anim/HeroWalk.kiteasset";
             sWalk.Loop = true;
             ctrl.States = { sWalk };
-            RENDER_CHECK(AnimationAssetCodec::SaveAnimatorController((assets / "anim/HeroController.axleasset").generic_string(), ctrl),
-                         "Saved anim/HeroController.axleasset");
+            RENDER_CHECK(AnimationAssetCodec::SaveAnimatorController((assets / "anim/HeroController.kiteasset").generic_string(), ctrl),
+                         "Saved anim/HeroController.kiteasset");
 
-            const std::string rawStub = "; raw FBX stub excluded from Data.axlepak\n";
+            const std::string rawStub = "; raw FBX stub excluded from Data.kitepak\n";
             RENDER_CHECK(FileSystem::WriteBinaryFileAtomically(assets / "raw/hero_source.fbx", rawStub.data(), rawStub.size()),
                          "Wrote excluded raw/hero_source.fbx");
 
             AnimationRetargetProfileDefinition retarget;
             retarget.Id = "prof-hero-retarget";
             retarget.Name = "HeroRetarget";
-            retarget.SourceSkeletonRef = "anim/SharedRig.axleasset";
+            retarget.SourceSkeletonRef = "anim/SharedRig.kiteasset";
             retarget.SourceRigSignature = rigDef.CompatibilitySignature;
-            retarget.TargetSkeletonRef = "anim/SharedRig.axleasset";
+            retarget.TargetSkeletonRef = "anim/SharedRig.kiteasset";
             retarget.TargetRigSignature = rigDef.CompatibilitySignature;
             retarget.SourceRootBoneName = "Root";
             retarget.TargetRootBoneName = "Root";
@@ -582,8 +582,8 @@ namespace {
             };
             std::string retargetErr;
             RENDER_CHECK(AnimationAssetCodec::SaveRetargetProfile(
-                             (assets / "anim/HeroRetarget.axleasset").generic_string(), retarget, &retargetErr),
-                         ("Saved excluded anim/HeroRetarget.axleasset: " + retargetErr).c_str());
+                             (assets / "anim/HeroRetarget.kiteasset").generic_string(), retarget, &retargetErr),
+                         ("Saved excluded anim/HeroRetarget.kiteasset: " + retargetErr).c_str());
         }
 
         // 7. M20 Multi-Emitter Deterministic CPU VFX + EditorOnly ref
@@ -629,14 +629,14 @@ namespace {
                 makeEmitter("em_cyan", "CyanStream", glm::vec3(+0.45f, 0.0f, 0.0f), glm::vec4(0.05f, 0.85f, 1.0f, 1.0f))
             };
             std::vector<VFXDiagnostic> diags;
-            RENDER_CHECK(VFXAssetCodec::SaveToFile(PathToUtf8(assets / "vfx/MultiShowcaseVFX.axleasset"), effect, &vfxUuid, &diags, true) &&
+            RENDER_CHECK(VFXAssetCodec::SaveToFile(PathToUtf8(assets / "vfx/MultiShowcaseVFX.kiteasset"), effect, &vfxUuid, &diags, true) &&
                          vfxUuid != 0,
-                         "Saved vfx/MultiShowcaseVFX.axleasset");
+                         "Saved vfx/MultiShowcaseVFX.kiteasset");
         }
 
-        // 8. M18 Canvas HUD (.axleasset)
+        // 8. M18 Canvas HUD (.kiteasset)
         {
-            const std::string hudText = R"(# AxleFileIdentity: 1 2101818181818181
+            const std::string hudText = R"(# KiteFileIdentity: 1 2101818181818181
 Canvas {
     id: "integrated_hud_root"
     referenceResolution: [1280, 720]
@@ -752,8 +752,8 @@ Canvas {
     }
 }
 )";
-            RENDER_CHECK(FileSystem::WriteTextFileAtomically(assets / "ui/IntegratedHUD.axleasset", hudText),
-                         "Saved ui/IntegratedHUD.axleasset");
+            RENDER_CHECK(FileSystem::WriteTextFileAtomically(assets / "ui/IntegratedHUD.kiteasset", hudText),
+                         "Saved ui/IntegratedHUD.kiteasset");
         }
 
         AssetManager::Sync();
@@ -761,10 +761,10 @@ Canvas {
         // 9. Scene combining Nested Prefab Variant, M18 HUD, M19 Skinned Character, M20 Multi-VFX & EditorOnly subtree
         {
             Scene scene;
-            Entity sky = scene.CreateEntityWithUUID(Axle::UUID{ 2100001001ULL }, "DisabledSky");
+            Entity sky = scene.CreateEntityWithUUID(Kite::UUID{ 2100001001ULL }, "DisabledSky");
             sky.AddComponent<SkyboxComponent>().Enabled = false;
 
-            Entity cam = scene.CreateEntityWithUUID(Axle::UUID{ 2100001002ULL }, "MainCamera");
+            Entity cam = scene.CreateEntityWithUUID(Kite::UUID{ 2100001002ULL }, "MainCamera");
             cam.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 0.2f, 7.5f);
             auto& cc = cam.AddComponent<CameraComponent>();
             cc.Primary = true;
@@ -772,21 +772,21 @@ Canvas {
             cc.NearClip = 0.1f;
             cc.FarClip = 100.0f;
 
-            Entity light = scene.CreateEntityWithUUID(Axle::UUID{ 2100001003ULL }, "KeyLight");
+            Entity light = scene.CreateEntityWithUUID(Kite::UUID{ 2100001003ULL }, "KeyLight");
             auto& dl = light.AddComponent<DirectionalLightComponent>();
             dl.CastShadows = false;
             dl.Intensity = 1.5f;
             dl.AmbientIntensity = 0.35f;
 
             Entity variantRoot = PrefabComposer::InstantiatePrefab(
-                assets / "prefabs/VariantShowcase.axleasset",
+                assets / "prefabs/VariantShowcase.kiteasset",
                 &scene,
                 nullptr,
                 glm::vec3(0.0f, -0.1f, 0.0f),
                 nullptr,
                 nullptr);
             RENDER_CHECK(bool(variantRoot), "Instantiated 3-level nested prefab variant in scene");
-            RENDER_CHECK(variantRoot.GetComponent<PrefabInstanceComponent>().SourceAssetPath == "prefabs/VariantShowcase.axleasset",
+            RENDER_CHECK(variantRoot.GetComponent<PrefabInstanceComponent>().SourceAssetPath == "prefabs/VariantShowcase.kiteasset",
                          "PrefabInstanceComponent recorded canonical relative SourceAssetPath");
 
             // Exercise scene-level override + revert-to-base before saving final scene
@@ -805,47 +805,47 @@ Canvas {
                          "Reverted Pedestal rotation override back to Variant default");
             pedestalEnt.GetComponent<TransformComponent>().Translation.y = -0.75f;
 
-            Entity hero = scene.CreateEntityWithUUID(Axle::UUID{ 2100001004ULL }, "HeroActor");
+            Entity hero = scene.CreateEntityWithUUID(Kite::UUID{ 2100001004ULL }, "HeroActor");
             hero.GetComponent<TransformComponent>().Translation = glm::vec3(-2.4f, 0.0f, 0.0f);
             auto& skel = hero.AddComponent<SkeletalMeshComponent>();
-            skel.AssetPath = "anim/HeroCharacter.axleasset";
-            skel.SkeletonPath = "anim/SharedRig.axleasset";
+            skel.AssetPath = "anim/HeroCharacter.kiteasset";
+            skel.SkeletonPath = "anim/SharedRig.kiteasset";
             auto& anim = hero.AddComponent<AnimatorComponent>();
-            anim.ControllerPath = "anim/HeroController.axleasset";
+            anim.ControllerPath = "anim/HeroController.kiteasset";
             anim.Playing = true;
             anim.PlaybackSpeed = 1.0f;
 
-            Entity vfxEnt = scene.CreateEntityWithUUID(Axle::UUID{ 2100001005ULL }, "VFXShowcaseActor");
+            Entity vfxEnt = scene.CreateEntityWithUUID(Kite::UUID{ 2100001005ULL }, "VFXShowcaseActor");
             vfxEnt.GetComponent<TransformComponent>().Translation = glm::vec3(+2.35f, 0.0f, 0.0f);
             auto& vfx = vfxEnt.AddComponent<VFXComponent>();
             vfx.BindingMode = VFXBindingMode::Reference;
-            vfx.EffectAsset = Axle::UUID(vfxUuid);
-            vfx.AssetPath = "vfx/MultiShowcaseVFX.axleasset";
+            vfx.EffectAsset = Kite::UUID(vfxUuid);
+            vfx.AssetPath = "vfx/MultiShowcaseVFX.kiteasset";
             vfx.AutoPlay = true;
             vfx.Visible = true;
             vfx.SeedOverride = 1337u;
             vfx.InlineDefinition = {};
 
-            Entity hud = scene.CreateEntityWithUUID(Axle::UUID{ 2100001006ULL }, "IntegratedHUD");
+            Entity hud = scene.CreateEntityWithUUID(Kite::UUID{ 2100001006ULL }, "IntegratedHUD");
             auto& ui = hud.AddComponent<UICanvasComponent>();
-            ui.AssetHandle = Axle::UUID{ 2101818181818181ULL };
-            ui.AssetPath = "ui/IntegratedHUD.axleasset";
+            ui.AssetHandle = Kite::UUID{ 2101818181818181ULL };
+            ui.AssetPath = "ui/IntegratedHUD.kiteasset";
             ui.SortOrder = 0;
             ui.Visible = true;
 
-            Entity sceneEdRoot = scene.CreateEntityWithUUID(Axle::UUID{ 2100001007ULL }, "SceneEditorOnlyRoot");
+            Entity sceneEdRoot = scene.CreateEntityWithUUID(Kite::UUID{ 2100001007ULL }, "SceneEditorOnlyRoot");
             sceneEdRoot.SetEditorOnly(true);
             sceneEdRoot.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 3.0f, 0.0f);
             sceneEdRoot.AddComponent<MeshInstance3D>().AssetPath = "builtin://cube";
-            sceneEdRoot.AddComponent<MaterialComponent>().AssetPath = "materials/M_EditorSceneGuide.axleasset";
+            sceneEdRoot.AddComponent<MaterialComponent>().AssetPath = "materials/M_EditorSceneGuide.kiteasset";
 
-            Entity sceneEdChild = scene.CreateEntityWithUUID(Axle::UUID{ 2100001008ULL }, "SceneEditorOnlySharedChild");
+            Entity sceneEdChild = scene.CreateEntityWithUUID(Kite::UUID{ 2100001008ULL }, "SceneEditorOnlySharedChild");
             sceneEdChild.SetParent(sceneEdRoot, false);
             sceneEdChild.AddComponent<MeshInstance3D>().AssetPath = "builtin://cube";
-            sceneEdChild.AddComponent<MaterialComponent>().AssetPath = "materials/M_Beacon.axleasset";
+            sceneEdChild.AddComponent<MaterialComponent>().AssetPath = "materials/M_Beacon.kiteasset";
 
-            RENDER_CHECK(SceneSerializer(&scene).Serialize(assets / "scenes/IntegratedShowcase.axlescene"),
-                         "Serialized scenes/IntegratedShowcase.axlescene");
+            RENDER_CHECK(SceneSerializer(&scene).Serialize(assets / "scenes/IntegratedShowcase.kitescene"),
+                         "Serialized scenes/IntegratedShowcase.kitescene");
         }
 
         return true;
@@ -853,12 +853,12 @@ Canvas {
 
     bool VerifyCPUAndHandoff() {
         const auto stamp = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
-        const auto sandboxRoot = std::filesystem::temp_directory_path() / ("axle_m21_c21_cpu_" + stamp);
+        const auto sandboxRoot = std::filesystem::temp_directory_path() / ("kite_m21_c21_cpu_" + stamp);
         TempDirCleanup cleanup{ sandboxRoot, false };
         AssetStateGuard assetGuard;
         JobGuard jobGuard;
 
-        const auto srcFixture = std::filesystem::path(AXLE_TEST_SOURCE_DIR) / "Tests/Fixtures/M21/IntegratedShowcase";
+        const auto srcFixture = std::filesystem::path(KITE_TEST_SOURCE_DIR) / "Tests/Fixtures/M21/IntegratedShowcase";
         const auto workProj = sandboxRoot / "authoring";
         const auto exportDir = sandboxRoot / "Export";
         const auto handoffDir = sandboxRoot / "M23_HandoffBundle";
@@ -869,15 +869,15 @@ Canvas {
             RENDER_CHECK(AuthorIntegratedFixture(workProj), "Generated M21 IntegratedShowcase fixture");
         }
 
-        const auto projFile = workProj / "M21_IntegratedShowcase.axleproj";
+        const auto projFile = workProj / "M21_IntegratedShowcase.kiteproj";
         const auto assetsDir = workProj / "assets";
         FileSystem::SetAssetDirectory(assetsDir);
         AssetManager::Init(assetsDir);
 
         // 1. Verify Nested Prefab Variant base-update propagation + revert via PrefabComposer
         {
-            const auto variantPath = assetsDir / "prefabs/VariantShowcase.axleasset";
-            const auto basePath = assetsDir / "prefabs/BaseProp.axleasset";
+            const auto variantPath = assetsDir / "prefabs/VariantShowcase.kiteasset";
+            const auto basePath = assetsDir / "prefabs/BaseProp.kiteasset";
             PrefabDocument baseDoc = PrefabSerializer::LoadPrefabDocument(basePath);
             RENDER_CHECK(baseDoc.IsValid && !baseDoc.RootNode.Children.empty(), "Loaded BaseProp for propagation test");
             if (auto* xf = baseDoc.RootNode.Children[0].FindComponent("TransformComponent")) {
@@ -923,7 +923,7 @@ Canvas {
         cook.ProjectPath = projFile;
         cook.AssetDirectory = assetsDir;
         cook.OutputDirectory = exportDir;
-        cook.PackageName = "Data.axlepak";
+        cook.PackageName = "Data.kitepak";
         cook.Profile = CookProfile::Shipping;
         cook.TargetBackends = "dx12,vulkan";
         cook.BakeMeshesToBinary = true;
@@ -931,8 +931,8 @@ Canvas {
         cook.StripRawCookedTextures = true;
         cook.IncludeShaders = true;
         cook.PrewarmShaders = true;
-        cook.ShaderDirectory = AXLE_SHADER_DIR;
-        cook.ExecutableDirectory = AXLE_RUNTIME_DIR;
+        cook.ShaderDirectory = KITE_SHADER_DIR;
+        cook.ExecutableDirectory = KITE_RUNTIME_DIR;
         cook.CopyExecutables = true;
         cook.RequireScriptsDll = false;
         cook.RunAssetLintPreflight = true;
@@ -941,19 +941,19 @@ Canvas {
         RENDER_CHECK(cookRes.Success && cookRes.VerifiedPackageIntegrity && cookRes.VerifiedRuntimeContent,
                      ("ProjectCooker Shipping export succeeded: " + cookRes.ErrorMessage).c_str());
 
-        // 4. Inspect Data.axlepak for EditorOnly stripping, shared retention, AXDC v3 BASE & CookManifest
+        // 4. Inspect Data.kitepak for EditorOnly stripping, shared retention, KTDC v3 BASE & CookManifest
         Package pkg;
-        RENDER_CHECK(pkg.Open(cookRes.PackagePath), "Open cooked Data.axlepak");
+        RENDER_CHECK(pkg.Open(cookRes.PackagePath), "Open cooked Data.kitepak");
         RENDER_CHECK(pkg.VerifyIntegrity(), "Package::VerifyIntegrity passed");
 
-        const std::string cookedScene = pkg.ReadEntryAsText("scenes/IntegratedShowcase.axlescene");
-        RENDER_CHECK(!cookedScene.empty(), "Read cooked IntegratedShowcase.axlescene");
+        const std::string cookedScene = pkg.ReadEntryAsText("scenes/IntegratedShowcase.kitescene");
+        RENDER_CHECK(!cookedScene.empty(), "Read cooked IntegratedShowcase.kitescene");
         RENDER_CHECK(cookedScene.find("SceneEditorOnlyRoot") == std::string::npos &&
                      cookedScene.find("SceneEditorOnlySharedChild") == std::string::npos &&
                      cookedScene.find("EditorOnly: true") == std::string::npos,
                      "Cooked scene stripped all EditorOnly subtrees completely");
 
-        const std::string cookedBasePrefab = pkg.ReadEntryAsText("prefabs/BaseProp.axleasset");
+        const std::string cookedBasePrefab = pkg.ReadEntryAsText("prefabs/BaseProp.kiteasset");
         RENDER_CHECK(!cookedBasePrefab.empty() &&
                      cookedBasePrefab.find("PrefabEditorGizmo") == std::string::npos &&
                      cookedBasePrefab.find("EditorOnly: true") == std::string::npos,
@@ -963,23 +963,23 @@ Canvas {
                      !pkg.HasEntry("textures/editor_only_scene_guide.png") &&
                      !pkg.HasEntry("textures/vfx_editor_guide.png") &&
                      !pkg.HasEntry("raw/hero_source.fbx") &&
-                     !pkg.HasEntry("anim/HeroRetarget.axleasset"),
-                     "Excluded EditorOnly textures, raw FBX, and RetargetProfile absent from Data.axlepak");
+                     !pkg.HasEntry("anim/HeroRetarget.kiteasset"),
+                     "Excluded EditorOnly textures, raw FBX, and RetargetProfile absent from Data.kitepak");
 
         RENDER_CHECK(pkg.HasEntry("fonts/HudRoboto.ttf") &&
                      pkg.HasEntry("anim/HeroCharacter.skelgeom") &&
-                     pkg.HasEntry("vfx/MultiShowcaseVFX.axleasset") &&
+                     pkg.HasEntry("vfx/MultiShowcaseVFX.kiteasset") &&
                      pkg.HasEntry(CookManifest::CanonicalPackagePath) &&
-                     pkg.HasEntry("meshes/.cache/beacon_pillar.axlebin"),
-                     "All required runtime assets, CookManifest, and baked .axlebin present in Data.axlepak");
+                     pkg.HasEntry("meshes/.cache/beacon_pillar.kitebin"),
+                     "All required runtime assets, CookManifest, and baked .kitebin present in Data.kitepak");
 
-        const std::vector<uint8_t> binBytes = pkg.ReadEntry("meshes/.cache/beacon_pillar.axlebin");
-        AxleMeshSource decodedMesh;
-        AxleBinaryLoadDiagnostics binDiag;
-        RENDER_CHECK(AssetSerializer::DeserializeAxleBinaryFromMemory(binBytes, decodedMesh, &binDiag) &&
-                     binDiag.FormatVersion == AssetSerializer::AXLEBIN_BASE_SCHEMA_VERSION &&
+        const std::vector<uint8_t> binBytes = pkg.ReadEntry("meshes/.cache/beacon_pillar.kitebin");
+        KiteMeshSource decodedMesh;
+        KiteBinaryLoadDiagnostics binDiag;
+        RENDER_CHECK(AssetSerializer::DeserializeKiteBinaryFromMemory(binBytes, decodedMesh, &binDiag) &&
+                     binDiag.FormatVersion == AssetSerializer::KITEBIN_BASE_SCHEMA_VERSION &&
                      !decodedMesh.Vertices.empty(),
-                     "Cooked .axlebin AXDC v3 BASE decodes cleanly for M23 handoff");
+                     "Cooked .kitebin KTDC v3 BASE decodes cleanly for M23 handoff");
 
         const std::string manifestText = ToLowerCopy(pkg.ReadEntryAsText(CookManifest::CanonicalPackagePath));
         RENDER_CHECK(manifestText.find("textures/beacon_albedo.png") != std::string::npos &&
@@ -998,7 +998,7 @@ Canvas {
                     << "  \"packageSHA256\": \"" << pakSha << "\",\n"
                     << "  \"receiptSHA256\": \"" << receiptSha << "\",\n"
                     << "  \"linterJsonSHA256\": \"" << lintSha << "\",\n"
-                    << "  \"axlebinBaseVerified\": true,\n"
+                    << "  \"kitebinBaseVerified\": true,\n"
                     << "  \"editorOnlyEntityCount\": 0,\n"
                     << "  \"editorOnlyAssetCount\": 0\n"
                     << "}\n";
@@ -1227,12 +1227,12 @@ Canvas {
     bool RunBackendParity(const std::string& mode) {
 #ifdef _WIN32
         const auto stamp = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
-        const auto sandboxRoot = std::filesystem::temp_directory_path() / ("axle_m21_c21_" + mode + "_" + stamp);
+        const auto sandboxRoot = std::filesystem::temp_directory_path() / ("kite_m21_c21_" + mode + "_" + stamp);
         TempDirCleanup cleanup{ sandboxRoot, false };
         AssetStateGuard assetGuard;
         JobGuard jobGuard;
 
-        const auto srcFixture = std::filesystem::path(AXLE_TEST_SOURCE_DIR) / "Tests/Fixtures/M21/IntegratedShowcase";
+        const auto srcFixture = std::filesystem::path(KITE_TEST_SOURCE_DIR) / "Tests/Fixtures/M21/IntegratedShowcase";
         const auto authoringRoot = sandboxRoot / "authoring";
         const auto exportDir = sandboxRoot / "Export";
         if (std::filesystem::is_directory(srcFixture)) {
@@ -1241,7 +1241,7 @@ Canvas {
             RENDER_CHECK(AuthorIntegratedFixture(authoringRoot), "Generated M21 IntegratedShowcase fixture");
         }
 
-        const auto projPath = authoringRoot / "M21_IntegratedShowcase.axleproj";
+        const auto projPath = authoringRoot / "M21_IntegratedShowcase.kiteproj";
         const auto assetsDir = authoringRoot / "assets";
         FileSystem::SetAssetDirectory(assetsDir);
         AssetManager::Init(assetsDir);
@@ -1250,7 +1250,7 @@ Canvas {
         cook.ProjectPath = projPath;
         cook.AssetDirectory = assetsDir;
         cook.OutputDirectory = exportDir;
-        cook.PackageName = "Data.axlepak";
+        cook.PackageName = "Data.kitepak";
         cook.Profile = CookProfile::Shipping;
         cook.TargetBackends = mode;
         cook.BakeMeshesToBinary = true;
@@ -1258,8 +1258,8 @@ Canvas {
         cook.StripRawCookedTextures = true;
         cook.IncludeShaders = true;
         cook.PrewarmShaders = true;
-        cook.ShaderDirectory = AXLE_SHADER_DIR;
-        cook.ExecutableDirectory = AXLE_RUNTIME_DIR;
+        cook.ShaderDirectory = KITE_SHADER_DIR;
+        cook.ExecutableDirectory = KITE_RUNTIME_DIR;
         cook.CopyExecutables = true;
         cook.RequireScriptsDll = false;
         cook.RunAssetLintPreflight = true;
@@ -1276,8 +1276,8 @@ Canvas {
 
         const std::string rhiArg = (mode == "vulkan") ? "vulkan" : (mode == "opengl" ? "opengl" : "dx12");
         const std::string expectedBackend = (mode == "vulkan") ? "Vulkan" : (mode == "opengl" ? "OpenGL" : "Direct3D 12");
-        const std::filesystem::path looseRuntimeExe = std::filesystem::path(AXLE_RUNTIME_DIR) / "AxleRuntime.exe";
-        const std::filesystem::path pakRuntimeExe = exportDir / "AxleRuntime.exe";
+        const std::filesystem::path looseRuntimeExe = std::filesystem::path(KITE_RUNTIME_DIR) / "KiteRuntime.exe";
+        const std::filesystem::path pakRuntimeExe = exportDir / "KiteRuntime.exe";
         const std::filesystem::path loosePng = sandboxRoot / "loose_frame.png";
         const std::filesystem::path looseTrace = sandboxRoot / "loose_trace.txt";
         const std::filesystem::path pakPng = exportDir / "pak_frame.png";
@@ -1296,8 +1296,8 @@ Canvas {
                 + " --capture-frame=\"" + PathToUtf8(loosePng) + "\""
                 + " --trace-out=\"" + PathToUtf8(looseTrace) + "\"";
             if (mode != "opengl") args += " --rhi-validation";
-            RENDER_CHECK(RunDetachedExecutable(looseRuntimeExe, std::filesystem::path(AXLE_TEST_SOURCE_DIR), args, sandboxRoot / "loose.log", 120000u, exitCode, log),
-                         "Executed loose AxleRuntime run");
+            RENDER_CHECK(RunDetachedExecutable(looseRuntimeExe, std::filesystem::path(KITE_TEST_SOURCE_DIR), args, sandboxRoot / "loose.log", 120000u, exitCode, log),
+                         "Executed loose KiteRuntime run");
             RENDER_CHECK(exitCode == 0u && log.find("[NRI Error]") == std::string::npos &&
                          log.find("RHI Active Backend: " + expectedBackend) != std::string::npos &&
                          log.find("[RUNTIME_UI_VERIFY] PASS") != std::string::npos,
@@ -1319,7 +1319,7 @@ Canvas {
                 + " --trace-out=\"" + PathToUtf8(pakTrace) + "\"";
             if (mode != "opengl") args += " --rhi-validation --require-prewarmed-shaders";
             RENDER_CHECK(RunDetachedExecutable(pakRuntimeExe, exportDir, args, sandboxRoot / "pak.log", 120000u, exitCode, log),
-                         "Executed detached packaged AxleRuntime run");
+                         "Executed detached packaged KiteRuntime run");
             RENDER_CHECK(exitCode == 0u && log.find("[NRI Error]") == std::string::npos &&
                          log.find("RHI Active Backend: " + expectedBackend) != std::string::npos &&
                          log.find("[RUNTIME_UI_VERIFY] PASS") != std::string::npos,
@@ -1328,7 +1328,7 @@ Canvas {
                 RENDER_CHECK(log.find("Runtime frames presented: 18") != std::string::npos &&
                              log.find("dxc=0 initialized=0") != std::string::npos &&
                              log.find("Runtime shader cache stats: hits=0 ") == std::string::npos,
-                             "Native packaged Shipping run used 100% prewarmed .axleshader cache with zero DXC");
+                             "Native packaged Shipping run used 100% prewarmed .kiteshader cache with zero DXC");
             }
         }
 
@@ -1358,11 +1358,11 @@ Canvas {
 } // namespace
 
 int main(int argc, char** argv) {
-    Axle::RenderTests::ConfigureFailureReporting();
-    Axle::Log::Init();
+    Kite::RenderTests::ConfigureFailureReporting();
+    Kite::Log::Init();
 
     if (argc < 2) {
-        std::cerr << "Usage: AxlePackagedProductTests <cook|dx12|vulkan|opengl|generate-fixture <dir>>\n";
+        std::cerr << "Usage: KitePackagedProductTests <cook|dx12|vulkan|opengl|generate-fixture <dir>>\n";
         return 2;
     }
 
@@ -1370,7 +1370,7 @@ int main(int argc, char** argv) {
     if (mode == "generate-fixture") {
         const std::filesystem::path dir = (argc >= 3 && argv[2])
             ? std::filesystem::path(argv[2])
-            : (std::filesystem::path(AXLE_TEST_SOURCE_DIR) / "Tests/Fixtures/M21/IntegratedShowcase");
+            : (std::filesystem::path(KITE_TEST_SOURCE_DIR) / "Tests/Fixtures/M21/IntegratedShowcase");
         AssetStateGuard assetGuard;
         JobGuard jobGuard;
         if (!AuthorIntegratedFixture(dir)) {

@@ -1,15 +1,15 @@
-#include <Axle/UI/Canvas2D.hpp>
-#include <Axle/UI/UIFont.hpp>
-#include <Axle/FontRasterizer.hpp>
-#include <Axle/CanvasRenderer.hpp>
-#include <Axle/ImageTextureCache.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/RuntimeRenderTargetRegistry.hpp>
+#include <Kite/UI/Canvas2D.hpp>
+#include <Kite/UI/UIFont.hpp>
+#include <Kite/FontRasterizer.hpp>
+#include <Kite/CanvasRenderer.hpp>
+#include <Kite/ImageTextureCache.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/RuntimeRenderTargetRegistry.hpp>
 #include <glm/gtc/constants.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 
     Canvas2D::Canvas2D() {
         m_Vertices.reserve(MaxVertices);
@@ -333,4 +333,4 @@ namespace Axle {
         m_Stats.IndexCount += 6;
     }
 
-} // namespace Axle
+} // namespace Kite

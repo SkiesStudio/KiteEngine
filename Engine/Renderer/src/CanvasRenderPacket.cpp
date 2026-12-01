@@ -1,8 +1,8 @@
-#include <Axle/CanvasRenderPacket.hpp>
+#include <Kite/CanvasRenderPacket.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 
@@ -93,4 +93,4 @@ namespace Axle {
         return packet;
     }
 
-} // namespace Axle
+} // namespace Kite

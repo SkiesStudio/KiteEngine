@@ -1,8 +1,8 @@
-#include "AxleVehicle/VehicleComponents.hpp"
-#include "AxleVehicle/VehiclePhysics.hpp"
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/PhysicsLayers.hpp>
-#include <Axle/Timestep.hpp>
+#include "KiteVehicle/VehicleComponents.hpp"
+#include "KiteVehicle/VehiclePhysics.hpp"
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/PhysicsLayers.hpp>
+#include <Kite/Timestep.hpp>
 
 #include <iostream>
 #include <cassert>
@@ -16,14 +16,14 @@
     } \
 } while (false)
 
-using namespace AxleVehicle;
+using namespace KiteVehicle;
 
 int main(int argc, char** argv) {
     std::cout << "[Test_VehiclePhysics] Starting PLG-15 Jolt vehicle physics verification..." << std::endl;
 
     // 1. Setup Headless Physics World with ground plane
-    Axle::PhysicsScene scene;
-    const Axle::BodyID groundID = scene.CreatePlane(
+    Kite::PhysicsScene scene;
+    const Kite::BodyID groundID = scene.CreatePlane(
         glm::vec3(0.0f, 0.0f, 0.0f),
         glm::vec3(0.0f, 1.0f, 0.0f),
         250.0f
@@ -81,7 +81,7 @@ int main(int argc, char** argv) {
     // 3. Verify Ground Settlement
     std::cout << "  - Testing gravity settlement and ground contact..." << std::endl;
     for (int step = 0; step < 60; ++step) {
-        scene.Step(Axle::Timestep(1.0f / 60.0f));
+        scene.Step(Kite::Timestep(1.0f / 60.0f));
     }
     vehicle.Synchronize(chassisState, wheelStates);
 
@@ -97,7 +97,7 @@ int main(int argc, char** argv) {
     std::cout << "  - Testing vehicle acceleration..." << std::endl;
     vehicle.SetDriverInput(1.0f, 0.0f, 0.0f, false);
     for (int step = 0; step < 90; ++step) {
-        scene.Step(Axle::Timestep(1.0f / 60.0f));
+        scene.Step(Kite::Timestep(1.0f / 60.0f));
     }
     vehicle.Synchronize(chassisState, wheelStates);
 
@@ -112,7 +112,7 @@ int main(int argc, char** argv) {
     std::cout << "  - Testing vehicle steering..." << std::endl;
     vehicle.SetDriverInput(0.5f, 0.8f, 0.0f, false);
     for (int step = 0; step < 60; ++step) {
-        scene.Step(Axle::Timestep(1.0f / 60.0f));
+        scene.Step(Kite::Timestep(1.0f / 60.0f));
     }
     vehicle.Synchronize(chassisState, wheelStates);
 
@@ -124,7 +124,7 @@ int main(int argc, char** argv) {
     std::cout << "  - Testing service braking..." << std::endl;
     vehicle.SetDriverInput(0.0f, 0.0f, 1.0f, false);
     for (int step = 0; step < 120; ++step) {
-        scene.Step(Axle::Timestep(1.0f / 60.0f));
+        scene.Step(Kite::Timestep(1.0f / 60.0f));
     }
     vehicle.Synchronize(chassisState, wheelStates);
 
@@ -135,12 +135,12 @@ int main(int argc, char** argv) {
     // Accelerate again briefly
     vehicle.SetDriverInput(1.0f, 0.0f, 0.0f, false);
     for (int step = 0; step < 30; ++step) {
-        scene.Step(Axle::Timestep(1.0f / 60.0f));
+        scene.Step(Kite::Timestep(1.0f / 60.0f));
     }
     // Apply handbrake
     vehicle.SetDriverInput(0.0f, 0.0f, 0.0f, true);
     for (int step = 0; step < 60; ++step) {
-        scene.Step(Axle::Timestep(1.0f / 60.0f));
+        scene.Step(Kite::Timestep(1.0f / 60.0f));
     }
     vehicle.Synchronize(chassisState, wheelStates);
 
@@ -215,7 +215,7 @@ int main(int argc, char** argv) {
         CHECK(scene.GetNumBodies() == baselineBodies + 1);
 
         // Step again
-        scene.Step(Axle::Timestep(1.0f / 60.0f));
+        scene.Step(Kite::Timestep(1.0f / 60.0f));
         vehicle.Synchronize(chassisState, wheelStates);
 
         // Move semantics test

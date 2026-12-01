@@ -1,5 +1,5 @@
-#include <Axle/RHI/RHISlangCompiler.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/RHI/RHISlangCompiler.hpp>
+#include <Kite/Path.hpp>
 #include "SlangBuildConfig.hpp"
 #include <algorithm>
 #include <cstring>
@@ -7,7 +7,7 @@
 #include <mutex>
 #include <set>
 #include <stdexcept>
-#if AXLE_ENABLE_SLANG
+#if KITE_ENABLE_SLANG
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -21,26 +21,26 @@
 #include <d3d12shader.h>
 #endif
 
-namespace Axle::RHI {
+namespace Kite::RHI {
 struct RHISlangCompiler::Impl {
     std::mutex Mutex;
     std::filesystem::path Library;
     std::string Error, Tag;
-#if AXLE_ENABLE_SLANG
+#if KITE_ENABLE_SLANG
     HMODULE Module = nullptr;
     Slang::ComPtr<slang::IGlobalSession> Global;
     ~Impl() {Global.setNull();if(Module)FreeLibrary(Module);}
 #endif
     bool IsAvailableLocked(std::string* error) {
         if(error)error->clear();
-#if AXLE_ENABLE_SLANG
+#if KITE_ENABLE_SLANG
         if(Global)return true;
         auto fail=[&](std::string message){Error=std::move(message);if(error)*error=Error;return false;};
         std::error_code ec;
         if(!std::filesystem::is_regular_file(Library,ec))return fail("Optional Slang compiler DLL is missing: "+PathToUtf8(Library));
-        const auto configured=PathFromUtf8(AXLE_SLANG_LIBRARY);
+        const auto configured=PathFromUtf8(KITE_SLANG_LIBRARY);
         if(!std::filesystem::equivalent(Library,configured,ec) || ec)
-            return fail("The Slang evaluation adapter requires its configured SDK; configure AXLE_SLANG_SDK_ROOT to change it");
+            return fail("The Slang evaluation adapter requires its configured SDK; configure KITE_SLANG_SDK_ROOT to change it");
         if(const auto existing=GetModuleHandleW(L"slang-compiler.dll");existing && !Module) {
             wchar_t path[32768]{};
             if(!GetModuleFileNameW(existing,path,32768) || !std::filesystem::equivalent(std::filesystem::path(path),configured,ec) || ec)
@@ -53,22 +53,22 @@ struct RHISlangCompiler::Impl {
         if(!create)return fail("Slang SDK does not export the required compilation API");
         SlangGlobalSessionDesc description{};
         if(SLANG_FAILED(create(&description,Global.writeRef())))return fail("Slang global session initialization failed");
-        Global->setDownstreamCompilerPath(SLANG_PASS_THROUGH_DXC,AXLE_SLANG_DXC_DIRECTORY);
+        Global->setDownstreamCompilerPath(SLANG_PASS_THROUGH_DXC,KITE_SLANG_DXC_DIRECTORY);
         Tag=Global->getBuildTagString();
         if(Tag!=SLANG_TAG_VERSION) {Global.setNull();return fail("Slang SDK headers and compiler DLL build tags differ");}
         Error.clear();return true;
 #else
-        if(error)*error="Optional Slang backend was not built (AXLE_ENABLE_SLANG=OFF)";
+        if(error)*error="Optional Slang backend was not built (KITE_ENABLE_SLANG=OFF)";
         return false;
 #endif
     }
 };
 RHISlangCompiler::RHISlangCompiler(std::filesystem::path library):m_Impl(std::make_unique<Impl>()) {
-    m_Impl->Library=library.empty()?PathFromUtf8(AXLE_SLANG_LIBRARY):std::move(library);
+    m_Impl->Library=library.empty()?PathFromUtf8(KITE_SLANG_LIBRARY):std::move(library);
 }
 RHISlangCompiler::~RHISlangCompiler()=default;
 RHISlangCompiler& RHISlangCompiler::Get(){static RHISlangCompiler compiler;return compiler;}
-bool RHISlangCompiler::IsEnabled(){return AXLE_ENABLE_SLANG!=0;}
+bool RHISlangCompiler::IsEnabled(){return KITE_ENABLE_SLANG!=0;}
 bool RHISlangCompiler::IsAvailable(std::string* error) {
     std::scoped_lock lock(m_Impl->Mutex);
     return m_Impl->IsAvailableLocked(error);
@@ -79,7 +79,7 @@ std::string RHISlangCompiler::Identity() {
     return "SlangGraph:1:"+m_Impl->Tag+":"+PathToUtf8(m_Impl->Library)+":SM6_0:column:dx-layout:s128:SPV1_3";
 }
 
-#if AXLE_ENABLE_SLANG
+#if KITE_ENABLE_SLANG
 namespace {
     std::string Diagnostics(slang::IBlob* blob) {return blob?std::string(static_cast<const char*>(blob->getBufferPointer()),blob->getBufferSize()):std::string{};}
     uint32_t Size(size_t size) {if(size>UINT32_MAX)throw std::runtime_error("Unsupported/unresolved Slang reflection extent");return static_cast<uint32_t>(size);}
@@ -350,7 +350,7 @@ RHIShaderCompileResult RHISlangCompiler::Compile(const RHIShaderCompileDesc& des
     }
     std::scoped_lock lock(m_Impl->Mutex);
     if(!m_Impl->IsAvailableLocked(&result.ErrorMessage))return result;
-#if AXLE_ENABLE_SLANG
+#if KITE_ENABLE_SLANG
     try {
         std::vector<const char*> arguments{"-target",description.Format==RHIShaderFormat::SPIRV?"spirv":"dxil","-profile","sm_6_0",
             "-matrix-layout-column-major",description.Optimization?"-O3":"-O0"};
@@ -374,7 +374,7 @@ RHIShaderCompileResult RHISlangCompiler::Compile(const RHIShaderCompileDesc& des
         Slang::ComPtr<slang::IBlob> diagnostics;
         std::string warnings;
         auto retainWarnings=[&]{const auto message=Diagnostics(diagnostics);if(!message.empty())warnings+=message;};
-        auto* module=session->loadModuleFromSourceString("axle_graph",description.SourcePath.c_str(),description.Source.c_str(),diagnostics.writeRef());
+        auto* module=session->loadModuleFromSourceString("kite_graph",description.SourcePath.c_str(),description.Source.c_str(),diagnostics.writeRef());
         if(!module)throw std::runtime_error(Diagnostics(diagnostics));
         retainWarnings();
         Slang::ComPtr<slang::IEntryPoint> entry;

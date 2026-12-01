@@ -1,19 +1,19 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/Components.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/DDGIShaderConstants.hpp>
-#include <Axle/GIService.hpp>
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/MaterialSurfaceShader.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RenderWorld.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIViewTargets.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/SceneRenderSettings.hpp>
-#include <Axle/SceneSerializer.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/DDGIShaderConstants.hpp>
+#include <Kite/GIService.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/SceneRenderSettings.hpp>
+#include <Kite/SceneSerializer.hpp>
 #include <cmath>
 #include <fstream>
 #include <limits>
@@ -22,66 +22,66 @@
 #include <string>
 #include <vector>
 
-using namespace Axle;
+using namespace Kite;
 
-#ifndef AXLE_DDGI_POLICY_DOC_PATH
-#define AXLE_DDGI_POLICY_DOC_PATH "docs/milestones/MILESTONE_15_LIGHTING_MATERIALS/DDGI_ACQUISITION_POLICY.md"
+#ifndef KITE_DDGI_POLICY_DOC_PATH
+#define KITE_DDGI_POLICY_DOC_PATH "docs/milestones/MILESTONE_15_LIGHTING_MATERIALS/DDGI_ACQUISITION_POLICY.md"
 #endif
 
-#ifndef AXLE_RHI_VIEW_TARGETS_SOURCE_PATH
-#define AXLE_RHI_VIEW_TARGETS_SOURCE_PATH "Engine/RHI/src/RHIViewTargets.cpp"
+#ifndef KITE_RHI_VIEW_TARGETS_SOURCE_PATH
+#define KITE_RHI_VIEW_TARGETS_SOURCE_PATH "Engine/RHI/src/RHIViewTargets.cpp"
 #endif
 
-#ifndef AXLE_RHI_VIEWPORT_DESCRIPTOR_SOURCE_PATH
-#define AXLE_RHI_VIEWPORT_DESCRIPTOR_SOURCE_PATH "Engine/UI/src/RHIViewportDescriptor.cpp"
+#ifndef KITE_RHI_VIEWPORT_DESCRIPTOR_SOURCE_PATH
+#define KITE_RHI_VIEWPORT_DESCRIPTOR_SOURCE_PATH "Engine/UI/src/RHIViewportDescriptor.cpp"
 #endif
 
-#ifndef AXLE_SCENE_RENDERER_SOURCE_PATH
-#define AXLE_SCENE_RENDERER_SOURCE_PATH "Engine/SceneRendering/src/RHISceneRenderer.cpp"
+#ifndef KITE_SCENE_RENDERER_SOURCE_PATH
+#define KITE_SCENE_RENDERER_SOURCE_PATH "Engine/SceneRendering/src/RHISceneRenderer.cpp"
 #endif
 
-#ifndef AXLE_RENDER_SERVICE_SOURCE_PATH
-#define AXLE_RENDER_SERVICE_SOURCE_PATH "Engine/SceneRendering/src/RenderService.cpp"
+#ifndef KITE_RENDER_SERVICE_SOURCE_PATH
+#define KITE_RENDER_SERVICE_SOURCE_PATH "Engine/SceneRendering/src/RenderService.cpp"
 #endif
 
-#ifndef AXLE_RENDER_CONTRACTS_SOURCE_PATH
-#define AXLE_RENDER_CONTRACTS_SOURCE_PATH "Engine/Renderer/src/RenderContracts.cpp"
+#ifndef KITE_RENDER_CONTRACTS_SOURCE_PATH
+#define KITE_RENDER_CONTRACTS_SOURCE_PATH "Engine/Renderer/src/RenderContracts.cpp"
 #endif
 
-#ifndef AXLE_ENTITY_INSPECTOR_SOURCE_PATH
-#define AXLE_ENTITY_INSPECTOR_SOURCE_PATH "Engine/UI/src/EntityInspector.cpp"
+#ifndef KITE_ENTITY_INSPECTOR_SOURCE_PATH
+#define KITE_ENTITY_INSPECTOR_SOURCE_PATH "Engine/UI/src/EntityInspector.cpp"
 #endif
 
-#ifndef AXLE_EDITOR_LAYER_SOURCE_PATH
-#define AXLE_EDITOR_LAYER_SOURCE_PATH "Editor/src/EditorLayer.cpp"
+#ifndef KITE_EDITOR_LAYER_SOURCE_PATH
+#define KITE_EDITOR_LAYER_SOURCE_PATH "Editor/src/EditorLayer.cpp"
 #endif
 
-#ifndef AXLE_EDITOR_LAYER_HEADER_PATH
-#define AXLE_EDITOR_LAYER_HEADER_PATH "Editor/src/EditorLayer.hpp"
+#ifndef KITE_EDITOR_LAYER_HEADER_PATH
+#define KITE_EDITOR_LAYER_HEADER_PATH "Editor/src/EditorLayer.hpp"
 #endif
 
-#ifndef AXLE_DDGI_SHADER_PATH
-#define AXLE_DDGI_SHADER_PATH "Engine/Resources/Shaders/DDGI.hlsl"
+#ifndef KITE_DDGI_SHADER_PATH
+#define KITE_DDGI_SHADER_PATH "Engine/Resources/Shaders/DDGI.hlsl"
 #endif
 
-#ifndef AXLE_DDGI_COMMON_SHADER_PATH
-#define AXLE_DDGI_COMMON_SHADER_PATH "Engine/Resources/Shaders/DDGICommon.hlsli"
+#ifndef KITE_DDGI_COMMON_SHADER_PATH
+#define KITE_DDGI_COMMON_SHADER_PATH "Engine/Resources/Shaders/DDGICommon.hlsli"
 #endif
 
-#ifndef AXLE_DDGI_PASS_SOURCE_PATH
-#define AXLE_DDGI_PASS_SOURCE_PATH "Engine/SceneRendering/src/Passes/DDGIPass.cpp"
+#ifndef KITE_DDGI_PASS_SOURCE_PATH
+#define KITE_DDGI_PASS_SOURCE_PATH "Engine/SceneRendering/src/Passes/DDGIPass.cpp"
 #endif
 
-#ifndef AXLE_FORWARD_PBR_SHADER_PATH
-#define AXLE_FORWARD_PBR_SHADER_PATH "Engine/Resources/Shaders/ForwardPBR.hlsl"
+#ifndef KITE_FORWARD_PBR_SHADER_PATH
+#define KITE_FORWARD_PBR_SHADER_PATH "Engine/Resources/Shaders/ForwardPBR.hlsl"
 #endif
 
-#ifndef AXLE_MATERIAL_SURFACE_SHADER_PATH
-#define AXLE_MATERIAL_SURFACE_SHADER_PATH "Engine/Resources/Shaders/MaterialSurface.hlsl"
+#ifndef KITE_MATERIAL_SURFACE_SHADER_PATH
+#define KITE_MATERIAL_SURFACE_SHADER_PATH "Engine/Resources/Shaders/MaterialSurface.hlsl"
 #endif
 
-#ifndef AXLE_SCENE_PASSES_SOURCE_PATH
-#define AXLE_SCENE_PASSES_SOURCE_PATH "Engine/SceneRendering/src/RHISceneRendererPasses.cpp"
+#ifndef KITE_SCENE_PASSES_SOURCE_PATH
+#define KITE_SCENE_PASSES_SOURCE_PATH "Engine/SceneRendering/src/RHISceneRendererPasses.cpp"
 #endif
 
 namespace {
@@ -99,7 +99,7 @@ bool RunM15DDGIContractUnitTests() {
 
     // 1. M15-U7-01.1: Formal acquisition policy, shader constant alignment & coordinate bijections
     {
-        const std::string policyDoc = ReadText(AXLE_DDGI_POLICY_DOC_PATH);
+        const std::string policyDoc = ReadText(KITE_DDGI_POLICY_DOC_PATH);
         RENDER_CHECK(!policyDoc.empty() &&
                      policyDoc.find("Amortized Multi-Face Tile-Atlas Raster Probe Capture") != std::string::npos &&
                      policyDoc.find("BLAS/TLAS") != std::string::npos &&
@@ -136,9 +136,9 @@ bool RunM15DDGIContractUnitTests() {
             seen.insert(roundTrip);
             const glm::vec3 worldPos = DDGIContract::ProbeIndexToWorldPos(i, grid);
             const glm::vec3 expectedPos = grid.GridOrigin + glm::vec3(coord) * grid.GridSpacing;
-            RENDER_CHECK(Axle::RenderTests::Near(worldPos.x, expectedPos.x, 1e-6f) &&
-                         Axle::RenderTests::Near(worldPos.y, expectedPos.y, 1e-6f) &&
-                         Axle::RenderTests::Near(worldPos.z, expectedPos.z, 1e-6f),
+            RENDER_CHECK(Kite::RenderTests::Near(worldPos.x, expectedPos.x, 1e-6f) &&
+                         Kite::RenderTests::Near(worldPos.y, expectedPos.y, 1e-6f) &&
+                         Kite::RenderTests::Near(worldPos.z, expectedPos.z, 1e-6f),
                 "M15-U7-02: probe world position matches grid origin + coord * spacing");
         }
         RENDER_CHECK(seen.size() == total, "M15-U7-02: probe coordinate bijection covers all probes uniquely");
@@ -259,14 +259,14 @@ bool RunM15DDGIContractUnitTests() {
         RENDER_CHECK(extracted.has_value() &&
                      extracted->Enabled &&
                      extracted->GridDimensions == glm::ivec3(6, 4, 8) &&
-                     Axle::RenderTests::Near(extracted->GridOrigin.x, -1.0f, 1e-5f) &&
-                     Axle::RenderTests::Near(extracted->GridOrigin.y, 2.5f, 1e-5f) &&
-                     Axle::RenderTests::Near(extracted->GridOrigin.z, 0.0f, 1e-5f) &&
-                     Axle::RenderTests::Near(extracted->UpdateFraction, 0.5f, 1e-5f) &&
+                     Kite::RenderTests::Near(extracted->GridOrigin.x, -1.0f, 1e-5f) &&
+                     Kite::RenderTests::Near(extracted->GridOrigin.y, 2.5f, 1e-5f) &&
+                     Kite::RenderTests::Near(extracted->GridOrigin.z, 0.0f, 1e-5f) &&
+                     Kite::RenderTests::Near(extracted->UpdateFraction, 0.5f, 1e-5f) &&
                      extracted->MaxProbesPerFrame == 12 &&
-                     Axle::RenderTests::Near(extracted->Hysteresis, 0.85f, 1e-5f) &&
-                     Axle::RenderTests::Near(extracted->ViewBias, 0.22f, 1e-5f) &&
-                     Axle::RenderTests::Near(extracted->NormalBias, 0.11f, 1e-5f),
+                     Kite::RenderTests::Near(extracted->Hysteresis, 0.85f, 1e-5f) &&
+                     Kite::RenderTests::Near(extracted->ViewBias, 0.22f, 1e-5f) &&
+                     Kite::RenderTests::Near(extracted->NormalBias, 0.11f, 1e-5f),
             "M15-U7-02: ExtractDDGIProbeGrid composes entity world translation and preserves new DDGI parameters");
 
         comp.Enabled = false;
@@ -283,11 +283,11 @@ bool RunM15DDGIContractUnitTests() {
         const auto restoredGrid = ExtractDDGIProbeGrid(restored);
         RENDER_CHECK(restoredGrid.has_value() &&
                      restoredGrid->GridDimensions == comp.GridDimensions &&
-                     Axle::RenderTests::Near(restoredGrid->UpdateFraction, comp.UpdateFraction, 1e-4f) &&
+                     Kite::RenderTests::Near(restoredGrid->UpdateFraction, comp.UpdateFraction, 1e-4f) &&
                      restoredGrid->MaxProbesPerFrame == comp.MaxProbesPerFrame &&
-                     Axle::RenderTests::Near(restoredGrid->Hysteresis, comp.Hysteresis, 1e-4f) &&
-                     Axle::RenderTests::Near(restoredGrid->ViewBias, comp.ViewBias, 1e-4f) &&
-                     Axle::RenderTests::Near(restoredGrid->NormalBias, comp.NormalBias, 1e-4f),
+                     Kite::RenderTests::Near(restoredGrid->Hysteresis, comp.Hysteresis, 1e-4f) &&
+                     Kite::RenderTests::Near(restoredGrid->ViewBias, comp.ViewBias, 1e-4f) &&
+                     Kite::RenderTests::Near(restoredGrid->NormalBias, comp.NormalBias, 1e-4f),
             "M15-U7-02: SceneSerializer round-trips all DDGIProbeGridComponent fields");
     }
 
@@ -342,14 +342,14 @@ bool RunM15DDGIContractUnitTests() {
             "M15-U7-07.3: backend without compute support forces EnableDDGI off with fallback diagnostic");
 
         // Verify source wiring consistency across all owners and Editor/Inspector UI
-        const std::string viewTargetsSrc = ReadText(AXLE_RHI_VIEW_TARGETS_SOURCE_PATH);
-        const std::string renderContractsSrc = ReadText(AXLE_RENDER_CONTRACTS_SOURCE_PATH);
-        const std::string viewportDescSrc = ReadText(AXLE_RHI_VIEWPORT_DESCRIPTOR_SOURCE_PATH);
-        const std::string sceneRendererSrc = ReadText(AXLE_SCENE_RENDERER_SOURCE_PATH);
-        const std::string renderServiceSrc = ReadText(AXLE_RENDER_SERVICE_SOURCE_PATH);
-        const std::string inspectorSrc = ReadText(AXLE_ENTITY_INSPECTOR_SOURCE_PATH);
-        const std::string editorHeaderSrc = ReadText(AXLE_EDITOR_LAYER_HEADER_PATH);
-        const std::string editorSrc = ReadText(AXLE_EDITOR_LAYER_SOURCE_PATH);
+        const std::string viewTargetsSrc = ReadText(KITE_RHI_VIEW_TARGETS_SOURCE_PATH);
+        const std::string renderContractsSrc = ReadText(KITE_RENDER_CONTRACTS_SOURCE_PATH);
+        const std::string viewportDescSrc = ReadText(KITE_RHI_VIEWPORT_DESCRIPTOR_SOURCE_PATH);
+        const std::string sceneRendererSrc = ReadText(KITE_SCENE_RENDERER_SOURCE_PATH);
+        const std::string renderServiceSrc = ReadText(KITE_RENDER_SERVICE_SOURCE_PATH);
+        const std::string inspectorSrc = ReadText(KITE_ENTITY_INSPECTOR_SOURCE_PATH);
+        const std::string editorHeaderSrc = ReadText(KITE_EDITOR_LAYER_HEADER_PATH);
+        const std::string editorSrc = ReadText(KITE_EDITOR_LAYER_SOURCE_PATH);
 
         RENDER_CHECK(viewTargetsSrc.find("ViewTarget_DDGI_Distance") != std::string::npos &&
                      renderContractsSrc.find("DDGIContract::ResolveViewTargetOptions") != std::string::npos &&
@@ -362,12 +362,12 @@ bool RunM15DDGIContractUnitTests() {
             "M15-U7-02 / 07.3 / U10-03.5: ViewTargets, ViewTargetContract, Viewport, RenderService, RHISceneRenderer, Inspector, and Editor UI agree on DDGI contracts");
 
         // U7-B: Verify legacy camera-screen-copy hack is gone and real capture/octahedral/Chebyshev compute kernels exist
-        const std::string ddgiShader = ReadText(AXLE_DDGI_SHADER_PATH);
-        const std::string ddgiCommon = ReadText(AXLE_DDGI_COMMON_SHADER_PATH);
-        const std::string ddgiPassSrc = ReadText(AXLE_DDGI_PASS_SOURCE_PATH);
-        std::string forwardSrc = ReadText(AXLE_FORWARD_PBR_SHADER_PATH);
-#ifdef AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH
-        const std::string surfaceLightingCommon = ReadText(AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
+        const std::string ddgiShader = ReadText(KITE_DDGI_SHADER_PATH);
+        const std::string ddgiCommon = ReadText(KITE_DDGI_COMMON_SHADER_PATH);
+        const std::string ddgiPassSrc = ReadText(KITE_DDGI_PASS_SOURCE_PATH);
+        std::string forwardSrc = ReadText(KITE_FORWARD_PBR_SHADER_PATH);
+#ifdef KITE_SURFACE_LIGHTING_COMMON_SHADER_PATH
+        const std::string surfaceLightingCommon = ReadText(KITE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
         if (forwardSrc.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) {
             forwardSrc += "\n" + surfaceLightingCommon;
         }
@@ -385,23 +385,23 @@ bool RunM15DDGIContractUnitTests() {
             "M15-U7-03..05: DDGI retires camera u_Scene copy in favor of world-space DDGICapture + octahedral irradiance & Chebyshev distance kernels");
 
         // U7-C: Verify ForwardPBR, MaterialSurface, MaterialSurfaceShader, DDGIPass, and RHISceneRendererPasses diffuse GI wiring
-        std::string materialSurfaceSrc = ReadText(AXLE_MATERIAL_SURFACE_SHADER_PATH);
-#ifdef AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH
+        std::string materialSurfaceSrc = ReadText(KITE_MATERIAL_SURFACE_SHADER_PATH);
+#ifdef KITE_SURFACE_LIGHTING_COMMON_SHADER_PATH
         if (materialSurfaceSrc.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) {
             materialSurfaceSrc += "\n" + surfaceLightingCommon;
         }
 #endif
-        const std::string scenePassesSrc = ReadText(AXLE_SCENE_PASSES_SOURCE_PATH);
-        const std::filesystem::path passesDir = std::filesystem::path(AXLE_SCENE_PASSES_SOURCE_PATH).parent_path() / "Passes";
+        const std::string scenePassesSrc = ReadText(KITE_SCENE_PASSES_SOURCE_PATH);
+        const std::filesystem::path passesDir = std::filesystem::path(KITE_SCENE_PASSES_SOURCE_PATH).parent_path() / "Passes";
         const std::string forwardPassSrc = ReadText((passesDir / "ForwardOpaquePass.cpp").string().c_str());
         const std::string frameStateSrc = ReadText((passesDir / "SceneFrameState.cpp").string().c_str());
-        const std::string assembled = AssembleMaterialSurfaceShader("", "MaterialSurface AxleEvaluateMaterial(float2 uv) { MaterialSurface s = (MaterialSurface)0; return s; }");
+        const std::string assembled = AssembleMaterialSurfaceShader("", "MaterialSurface KiteEvaluateMaterial(float2 uv) { MaterialSurface s = (MaterialSurface)0; return s; }");
         RENDER_CHECK(!materialSurfaceSrc.empty() && !scenePassesSrc.empty() &&
-                     forwardSrc.find("AXLE_DDGI_CBUFFER_REGISTER b8") != std::string::npos &&
+                     forwardSrc.find("KITE_DDGI_CBUFFER_REGISTER b8") != std::string::npos &&
                      forwardSrc.find("u_DDGIIrradiance") != std::string::npos &&
                      forwardSrc.find("u_DDGIDistance") != std::string::npos &&
                      forwardSrc.find("DDGISampleVolumeIrradiance") != std::string::npos &&
-                     materialSurfaceSrc.find("AXLE_DDGI_CBUFFER_REGISTER b8") != std::string::npos &&
+                     materialSurfaceSrc.find("KITE_DDGI_CBUFFER_REGISTER b8") != std::string::npos &&
                      materialSurfaceSrc.find("DDGISampleVolumeIrradiance") != std::string::npos &&
                      assembled.find("#include \"DDGICommon.hlsli\"") == std::string::npos &&
                      assembled.find("DDGISampleVolumeIrradiance") != std::string::npos &&

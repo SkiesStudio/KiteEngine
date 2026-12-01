@@ -1,8 +1,8 @@
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
 #include <fstream>
 #include <sstream>
 #include <iomanip>
@@ -14,7 +14,7 @@
 #include <cgltf.h>
 #include <ufbx.h>
 
-namespace Axle {
+namespace Kite {
 
     static std::string Trim(const std::string& str) {
         size_t first = str.find_first_not_of(" \t\r\n");
@@ -37,18 +37,18 @@ namespace Axle {
         return trimmed.empty() ? "Submesh" : trimmed;
     }
 
-    std::filesystem::path AssetSerializer::GetCachePathFor(const std::filesystem::path& axleTextPath) {
-        auto parentDir = axleTextPath.parent_path();
+    std::filesystem::path AssetSerializer::GetCachePathFor(const std::filesystem::path& kiteTextPath) {
+        auto parentDir = kiteTextPath.parent_path();
         auto cacheDir = parentDir / ".cache";
         std::error_code ec;
         if (!FileSystem::HasMountedPackage() && !std::filesystem::exists(cacheDir, ec)) {
             std::filesystem::create_directories(cacheDir, ec);
         }
-        return cacheDir / (axleTextPath.stem().string() + ".axlebin");
+        return cacheDir / (kiteTextPath.stem().string() + ".kitebin");
     }
 
-    bool AssetSerializer::SaveToAxleText(const std::filesystem::path& path, const AxleMeshSource& mesh) {
-        if (path.extension() == ".axleasset") {
+    bool AssetSerializer::SaveToKiteText(const std::filesystem::path& path, const KiteMeshSource& mesh) {
+        if (path.extension() == ".kiteasset") {
             std::ostringstream file;
             file << "Mesh {\n";
             file << "    name: \"" << (mesh.Name.empty() ? path.stem().string() : mesh.Name) << "\"\n";
@@ -94,13 +94,13 @@ namespace Axle {
 
             // Automatically bake to binary cache
             std::filesystem::path cachePath = GetCachePathFor(path);
-            SaveToAxleBinary(cachePath, mesh);
+            SaveToKiteBinary(cachePath, mesh);
             return true;
         }
 
         std::ostringstream file;
 
-        file << "# Axle Engine 3D Mesh Asset\n";
+        file << "# Kite Engine 3D Mesh Asset\n";
         file << "# AI-Friendly & Human-Readable Structured Text Format\n";
         file << "AssetType: Mesh\n";
         file << "Version: 1\n";
@@ -150,32 +150,32 @@ namespace Axle {
                  << mesh.Indices[i + 2] << "]\n";
         }
 
-        AXLE_INFO("AssetSerializer: Saved .axle text asset '{0}' ({1} vertices, {2} triangles)",
+        KITE_INFO("AssetSerializer: Saved .kite text asset '{0}' ({1} vertices, {2} triangles)",
             path.filename().string(), mesh.Vertices.size(), mesh.Indices.size() / 3);
 
         return FileSystem::WriteIdentifiedTextFile(path, file.str());
     }
 
-    bool AssetSerializer::LoadFromAxleText(const std::filesystem::path& path, AxleMeshSource& outMesh) {
+    bool AssetSerializer::LoadFromKiteText(const std::filesystem::path& path, KiteMeshSource& outMesh) {
         std::filesystem::path actualPath = path;
         if (!FileSystem::Exists(actualPath)) {
-            if (actualPath.extension() == ".axlemesh" || actualPath.extension() == ".axle") {
-                actualPath.replace_extension(".axleasset");
+            if (actualPath.extension() == ".kitemesh" || actualPath.extension() == ".kite") {
+                actualPath.replace_extension(".kiteasset");
             }
         }
 
         std::string content = FileSystem::ReadTextFile(actualPath);
         if (content.empty()) {
-            AXLE_ERROR("AssetSerializer: Failed to read mesh text file: '{0}'", path.string());
+            KITE_ERROR("AssetSerializer: Failed to read mesh text file: '{0}'", path.string());
             return false;
         }
 
-        // Check for pure unified .axleasset Mesh block
+        // Check for pure unified .kiteasset Mesh block
         if (content.find("Mesh {") != std::string::npos || AssetDSL::PeekAssetKind(content) == AssetKind::Mesh) {
             AssetDocument doc;
             std::string err;
             if (AssetDSL::ParseSource(content, doc, &err) && doc.IsValid() && doc.Root) {
-                outMesh = AxleMeshSource{};
+                outMesh = KiteMeshSource{};
                 outMesh.Name = doc.Root->GetString("name", actualPath.stem().string());
                 if (doc.Root->HasProperty("bounds")) {
                     outMesh.BoundingSize = doc.Root->GetVec3("bounds");
@@ -227,7 +227,7 @@ namespace Axle {
 
 
         std::istringstream file(content);
-        outMesh = AxleMeshSource{};
+        outMesh = KiteMeshSource{};
         outMesh.Name = path.stem().string();
 
         enum class Section { None, Material, Bounds, Vertices, Normals, UVs, Triangles };
@@ -319,7 +319,7 @@ namespace Axle {
         }
 
         if (outMesh.Vertices.empty() || outMesh.Indices.empty()) {
-            AXLE_WARN("AssetSerializer: .axle file '{0}' contains no vertices/indices", path.string());
+            KITE_WARN("AssetSerializer: .kite file '{0}' contains no vertices/indices", path.string());
             return false;
         }
 
@@ -335,14 +335,14 @@ namespace Axle {
             outMesh.HalfExtent = glm::max(outMesh.BoundingSize * 0.5f, glm::vec3(0.05f));
         }
 
-        AXLE_INFO("AssetSerializer: Parsed .axle text '{0}' ({1} vertices, {2} triangles)",
+        KITE_INFO("AssetSerializer: Parsed .kite text '{0}' ({1} vertices, {2} triangles)",
             path.filename().string(), outMesh.Vertices.size(), outMesh.Indices.size() / 3);
 
         return true;
     }
 
-    bool AssetSerializer::SerializeAxleBinaryToMemory(
-        const AxleMeshSource& mesh,
+    bool AssetSerializer::SerializeKiteBinaryToMemory(
+        const KiteMeshSource& mesh,
         std::vector<uint8_t>& outBytes,
         const SHA256Digest& productKey,
         const std::vector<SectionedBinaryWriter::SectionInput>& extraOptionalSections) {
@@ -395,27 +395,27 @@ namespace Axle {
         sections.reserve(1 + extraOptionalSections.size());
         SectionedBinaryWriter::SectionInput baseSec{};
         std::memcpy(baseSec.FourCC, "BASE", 4);
-        baseSec.SchemaVersion = AXLEBIN_BASE_SCHEMA_VERSION;
-        baseSec.Flags = AXDC_SECTION_MANDATORY;
+        baseSec.SchemaVersion = KITEBIN_BASE_SCHEMA_VERSION;
+        baseSec.Flags = KTDC_SECTION_MANDATORY;
         baseSec.Data = std::move(basePayload);
         sections.push_back(std::move(baseSec));
 
         for (const auto& extra : extraOptionalSections) {
             SectionedBinaryWriter::SectionInput copy = extra;
-            copy.Flags |= AXDC_SECTION_OPTIONAL_FALLBACK;
+            copy.Flags |= KTDC_SECTION_OPTIONAL_FALLBACK;
             sections.push_back(std::move(copy));
         }
 
         std::string err;
         if (!SectionedBinaryWriter::Serialize("MESH", productKey, sections, outBytes, 0, &err)) {
-            AXLE_ERROR("AssetSerializer: Failed serializing AXDC .axlebin v3: {0}", err);
+            KITE_ERROR("AssetSerializer: Failed serializing KTDC .kitebin v3: {0}", err);
             return false;
         }
         return true;
     }
 
-    bool AssetSerializer::SerializeAxleBinaryWithDerived(
-        const AxleMeshSource& mesh,
+    bool AssetSerializer::SerializeKiteBinaryWithDerived(
+        const KiteMeshSource& mesh,
         std::vector<uint8_t>& outBytes,
         const SHA256Digest& productKey,
         const StaticMeshLODProfile& lodProfile,
@@ -460,10 +460,10 @@ namespace Axle {
                         *outBuiltChain = std::move(build.Chain);
                     }
                 } else {
-                    AXLE_WARN("AssetSerializer: Failed encoding LODS section for '{0}': {1}", mesh.Name, secErr);
+                    KITE_WARN("AssetSerializer: Failed encoding LODS section for '{0}': {1}", mesh.Name, secErr);
                 }
             } else if (!build.ErrorMessage.empty()) {
-                AXLE_WARN("AssetSerializer: LOD generation skipped for '{0}': {1}", mesh.Name, build.ErrorMessage);
+                KITE_WARN("AssetSerializer: LOD generation skipped for '{0}': {1}", mesh.Name, build.ErrorMessage);
             }
         }
 
@@ -478,10 +478,10 @@ namespace Axle {
                         *outBuiltMeshlets = std::move(mBuild.Data);
                     }
                 } else {
-                    AXLE_WARN("AssetSerializer: Failed encoding MSHL section for '{0}': {1}", mesh.Name, secErr);
+                    KITE_WARN("AssetSerializer: Failed encoding MSHL section for '{0}': {1}", mesh.Name, secErr);
                 }
             } else if (!mBuild.ErrorMessage.empty()) {
-                AXLE_WARN("AssetSerializer: Meshlet generation skipped for '{0}': {1}", mesh.Name, mBuild.ErrorMessage);
+                KITE_WARN("AssetSerializer: Meshlet generation skipped for '{0}': {1}", mesh.Name, mBuild.ErrorMessage);
             }
         }
 
@@ -496,34 +496,34 @@ namespace Axle {
                         *outBuiltClusterDAG = std::move(dagBuild.Data);
                     }
                 } else {
-                    AXLE_WARN("AssetSerializer: Failed encoding CDAG section for '{0}': {1}", mesh.Name, secErr);
+                    KITE_WARN("AssetSerializer: Failed encoding CDAG section for '{0}': {1}", mesh.Name, secErr);
                 }
             } else if (!dagBuild.ErrorMessage.empty()) {
-                AXLE_WARN("AssetSerializer: ClusterDAG generation skipped for '{0}': {1}", mesh.Name, dagBuild.ErrorMessage);
+                KITE_WARN("AssetSerializer: ClusterDAG generation skipped for '{0}': {1}", mesh.Name, dagBuild.ErrorMessage);
             }
         }
 
-        return SerializeAxleBinaryToMemory(mesh, outBytes, productKey, combined);
+        return SerializeKiteBinaryToMemory(mesh, outBytes, productKey, combined);
     }
 
-    bool AssetSerializer::SerializeAxleBinaryWithLODs(
-        const AxleMeshSource& mesh,
+    bool AssetSerializer::SerializeKiteBinaryWithLODs(
+        const KiteMeshSource& mesh,
         std::vector<uint8_t>& outBytes,
         const SHA256Digest& productKey,
         const StaticMeshLODProfile& lodProfile,
         bool generateLODs,
         const std::vector<SectionedBinaryWriter::SectionInput>& extraOptionalSections,
         StaticMeshLODChain* outBuiltChain) {
-        return SerializeAxleBinaryWithDerived(
+        return SerializeKiteBinaryWithDerived(
             mesh, outBytes, productKey, lodProfile, generateLODs, {}, false,
             extraOptionalSections, outBuiltChain, nullptr);
     }
 
-    bool AssetSerializer::DeserializeAxleBinaryFromMemory(
+    bool AssetSerializer::DeserializeKiteBinaryFromMemory(
         std::span<const uint8_t> bytes,
-        AxleMeshSource& outMesh,
-        AxleBinaryLoadDiagnostics* outDiagnostics) {
-        outMesh = AxleMeshSource{};
+        KiteMeshSource& outMesh,
+        KiteBinaryLoadDiagnostics* outDiagnostics) {
+        outMesh = KiteMeshSource{};
         if (outDiagnostics) *outDiagnostics = {};
 
         SectionedBinaryReader reader;
@@ -537,7 +537,7 @@ namespace Axle {
 
         std::span<const uint8_t> basePayload;
         std::string baseDiag;
-        if (reader.ReadSection("BASE", AXLEBIN_BASE_SCHEMA_VERSION, basePayload, &baseDiag) !=
+        if (reader.ReadSection("BASE", KITEBIN_BASE_SCHEMA_VERSION, basePayload, &baseDiag) !=
             SectionedBinaryReader::SectionReadStatus::Ok) {
             return false;
         }
@@ -628,12 +628,12 @@ namespace Axle {
         std::string cdagFallbackReason;
         for (const auto& sec : reader.Sections()) {
             if (std::memcmp(sec.SectionFourCC, "BASE", 4) == 0) continue;
-            if ((sec.SectionFlags & AXDC_SECTION_OPTIONAL_FALLBACK) == 0) continue;
+            if ((sec.SectionFlags & KTDC_SECTION_OPTIONAL_FALLBACK) == 0) continue;
 
             std::span<const uint8_t> optPayload;
             std::string optDiag;
             const auto st = reader.ReadSection(
-                sec.SectionFourCC, AXLEBIN_M23_OPTIONAL_SCHEMA_VERSION, optPayload, &optDiag);
+                sec.SectionFourCC, KITEBIN_M23_OPTIONAL_SCHEMA_VERSION, optPayload, &optDiag);
             if (std::memcmp(sec.SectionFourCC, "LODS", 4) == 0) {
                 if (st == SectionedBinaryReader::SectionReadStatus::Ok) {
                     StaticMeshLODChain decodedChain;
@@ -686,9 +686,9 @@ namespace Axle {
                 continue;
             }
 
-            const std::string msg = "Optional AXDC section '" +
+            const std::string msg = "Optional KTDC section '" +
                 std::string(sec.SectionFourCC, 4) + "' fallback to discrete LOD (" + optDiag + ")";
-            AXLE_WARN("AssetSerializer: {0}", msg);
+            KITE_WARN("AssetSerializer: {0}", msg);
             if (outDiagnostics) {
                 outDiagnostics->UsedOptionalFallback = true;
                 outDiagnostics->Warnings.push_back(msg);
@@ -700,7 +700,7 @@ namespace Axle {
         }
 
         if (outDiagnostics) {
-            outDiagnostics->FormatVersion = AXLEBIN_BASE_SCHEMA_VERSION;
+            outDiagnostics->FormatVersion = KITEBIN_BASE_SCHEMA_VERSION;
             outDiagnostics->HasDerivedLODs = lodDecodedOk;
             outDiagnostics->DerivedLODCount = static_cast<uint32_t>(outMesh.DerivedLODs.Levels.size());
             outDiagnostics->HasDerivedMeshlets = mshlDecodedOk;
@@ -725,9 +725,9 @@ namespace Axle {
         return true;
     }
 
-    bool AssetSerializer::SaveToAxleBinary(const std::filesystem::path& binaryPath, const AxleMeshSource& mesh) {
+    bool AssetSerializer::SaveToKiteBinary(const std::filesystem::path& binaryPath, const KiteMeshSource& mesh) {
         std::vector<uint8_t> bytes;
-        if (!SerializeAxleBinaryWithDerived(mesh, bytes)) {
+        if (!SerializeKiteBinaryWithDerived(mesh, bytes)) {
             return false;
         }
         if (!binaryPath.parent_path().empty()) {
@@ -736,42 +736,42 @@ namespace Axle {
         }
         std::ofstream file(binaryPath, std::ios::binary | std::ios::trunc);
         if (!file.is_open()) {
-            AXLE_ERROR("AssetSerializer: Failed to create binary cache '{0}'", binaryPath.string());
+            KITE_ERROR("AssetSerializer: Failed to create binary cache '{0}'", binaryPath.string());
             return false;
         }
         file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
         file.flush();
         if (!file.good()) {
-            AXLE_ERROR("AssetSerializer: Failed writing binary cache '{0}'", binaryPath.string());
+            KITE_ERROR("AssetSerializer: Failed writing binary cache '{0}'", binaryPath.string());
             return false;
         }
-        AXLE_INFO("AssetSerializer: Baked AXDC v3 binary cache '{0}' ({1} bytes)",
+        KITE_INFO("AssetSerializer: Baked KTDC v3 binary cache '{0}' ({1} bytes)",
             binaryPath.filename().string(), bytes.size());
         return true;
     }
 
-    bool AssetSerializer::LoadFromAxleBinary(const std::filesystem::path& binaryPath,
-                                             AxleMeshSource& outMesh,
-                                             AxleBinaryLoadDiagnostics* outDiagnostics) {
+    bool AssetSerializer::LoadFromKiteBinary(const std::filesystem::path& binaryPath,
+                                             KiteMeshSource& outMesh,
+                                             KiteBinaryLoadDiagnostics* outDiagnostics) {
         auto buffer = FileSystem::ReadBinaryFile(binaryPath);
         if (buffer.empty()) return false;
-        return DeserializeAxleBinaryFromMemory(buffer, outMesh, outDiagnostics);
+        return DeserializeKiteBinaryFromMemory(buffer, outMesh, outDiagnostics);
     }
 
-    AxleLoadedMesh AssetSerializer::LoadMesh(const std::filesystem::path& axleTextPath) {
-        AxleLoadedMesh result;
+    KiteLoadedMesh AssetSerializer::LoadMesh(const std::filesystem::path& kiteTextPath) {
+        KiteLoadedMesh result;
 
-        if (!FileSystem::Exists(axleTextPath)) {
-            AXLE_ERROR("AssetSerializer: Asset path does not exist: '{0}'", axleTextPath.string());
+        if (!FileSystem::Exists(kiteTextPath)) {
+            KITE_ERROR("AssetSerializer: Asset path does not exist: '{0}'", kiteTextPath.string());
             return result;
         }
 
-        std::filesystem::path cachePath = GetCachePathFor(axleTextPath);
+        std::filesystem::path cachePath = GetCachePathFor(kiteTextPath);
         bool needRebake = true;
 
         if (FileSystem::Exists(cachePath)) {
             std::error_code ec;
-            auto textWriteTime = std::filesystem::last_write_time(axleTextPath, ec);
+            auto textWriteTime = std::filesystem::last_write_time(kiteTextPath, ec);
             auto cacheWriteTime = std::filesystem::last_write_time(cachePath, ec);
             if (!ec && cacheWriteTime >= textWriteTime) {
                 needRebake = false;
@@ -781,9 +781,9 @@ namespace Axle {
             }
         }
 
-        AxleMeshSource source;
+        KiteMeshSource source;
         if (!needRebake) {
-            if (LoadFromAxleBinary(cachePath, source)) {
+            if (LoadFromKiteBinary(cachePath, source)) {
                 result.LoadedFromCache = true;
             } else {
                 needRebake = true;
@@ -791,13 +791,13 @@ namespace Axle {
         }
 
         if (needRebake) {
-            if (!LoadFromAxleText(axleTextPath, source)) {
+            if (!LoadFromKiteText(kiteTextPath, source)) {
                 return result;
             }
             if (!FileSystem::HasMountedPackage()) {
-                if (SaveToAxleBinary(cachePath, source)) {
-                    AxleMeshSource verified;
-                    if (LoadFromAxleBinary(cachePath, verified)) {
+                if (SaveToKiteBinary(cachePath, source)) {
+                    KiteMeshSource verified;
+                    if (LoadFromKiteBinary(cachePath, verified)) {
                         source = std::move(verified);
                     }
                 }
@@ -811,8 +811,8 @@ namespace Axle {
         result.SourceData = std::move(source);
         result.Success = true;
 
-        AXLE_INFO("AssetSerializer: Ready '{0}' via {1} ({2} vertices, {3} indices)",
-            result.SourceData.Name, result.LoadedFromCache ? "BINARY CACHE (.axlebin)" : "TEXT RE-BAKE (.axle)",
+        KITE_INFO("AssetSerializer: Ready '{0}' via {1} ({2} vertices, {3} indices)",
+            result.SourceData.Name, result.LoadedFromCache ? "BINARY CACHE (.kitebin)" : "TEXT RE-BAKE (.kite)",
             result.SourceData.Vertices.size(), result.SourceData.Indices.size());
 
         return result;
@@ -820,12 +820,12 @@ namespace Axle {
 
     bool AssetSerializer::SavePackageManifest(const std::filesystem::path& manifestPath,
                                               const std::string& packageName,
-                                              const std::vector<AxlePackagePart>& parts,
+                                              const std::vector<KitePackagePart>& parts,
                                               const glm::vec3& boundingSize,
                                               const glm::vec3& halfExtent) {
         std::ostringstream file;
 
-        file << "# Axle Engine 3D Model Package\n";
+        file << "# Kite Engine 3D Model Package\n";
         file << "# AI-Friendly & Human-Readable Structured Text Format\n";
         file << "AssetType: ModelPackage\n";
         file << "Version: 1\n";
@@ -854,22 +854,22 @@ namespace Axle {
         }
 
         if (!FileSystem::WriteIdentifiedTextFile(manifestPath,file.str())) return false;
-        AXLE_INFO("AssetSerializer: Saved multi-part package manifest '{0}' ({1} sub-parts)",
+        KITE_INFO("AssetSerializer: Saved multi-part package manifest '{0}' ({1} sub-parts)",
             manifestPath.filename().string(), parts.size());
         return true;
     }
 
-    AxleLoadedPackage AssetSerializer::LoadPackage(const std::filesystem::path& axlePath) {
-        AxleLoadedPackage pkg;
-        std::ifstream file(axlePath);
+    KiteLoadedPackage AssetSerializer::LoadPackage(const std::filesystem::path& kitePath) {
+        KiteLoadedPackage pkg;
+        std::ifstream file(kitePath);
         if (!file.is_open()) {
-            AXLE_ERROR("AssetSerializer: Failed to open package file '{0}'", axlePath.string());
+            KITE_ERROR("AssetSerializer: Failed to open package file '{0}'", kitePath.string());
             return pkg;
         }
 
         std::string line;
         bool isPackage = false;
-        std::string pkgName = axlePath.stem().string();
+        std::string pkgName = kitePath.stem().string();
         glm::vec3 boundingSize{ 1.0f };
         glm::vec3 halfExtent{ 0.5f };
 
@@ -886,7 +886,7 @@ namespace Axle {
         }
 
         if (!isPackage) {
-            auto singleMesh = LoadMesh(axlePath);
+            auto singleMesh = LoadMesh(kitePath);
             if (singleMesh.Success) {
                 pkg.Name = singleMesh.SourceData.Name;
                 pkg.BoundingSize = singleMesh.SourceData.BoundingSize;
@@ -894,9 +894,9 @@ namespace Axle {
                 pkg.IsPackage = false;
                 pkg.Success = true;
 
-                AxlePackagePart part;
+                KitePackagePart part;
                 part.Name = pkg.Name;
-                part.RelativePath = axlePath.filename().string();
+                part.RelativePath = kitePath.filename().string();
                 part.LoadedMesh = singleMesh;
                 pkg.Parts.push_back(part);
             }
@@ -909,15 +909,15 @@ namespace Axle {
         enum class Section { None, Bounds, Parts };
         Section currentSection = Section::None;
 
-        AxlePackagePart currentPart;
+        KitePackagePart currentPart;
         bool hasCurrentPart = false;
 
         auto finalizeCurrentPart = [&]() {
             if (hasCurrentPart && !currentPart.RelativePath.empty()) {
-                auto partFullPath = axlePath.parent_path() / currentPart.RelativePath;
+                auto partFullPath = kitePath.parent_path() / currentPart.RelativePath;
                 currentPart.LoadedMesh = LoadMesh(partFullPath);
                 pkg.Parts.push_back(currentPart);
-                currentPart = AxlePackagePart{};
+                currentPart = KitePackagePart{};
                 hasCurrentPart = false;
             }
         };
@@ -1000,7 +1000,7 @@ namespace Axle {
         return pkg;
     }
 
-    bool AssetSerializer::ExportMeshToAxle(const std::filesystem::path& axleTextPath,
+    bool AssetSerializer::ExportMeshToKite(const std::filesystem::path& kiteTextPath,
                                            const std::string& name,
                                            const std::vector<glm::vec3>& vertices,
                                            const std::vector<u32>& indices,
@@ -1021,7 +1021,7 @@ namespace Axle {
         }
 
         glm::vec3 center = (minB + maxB) * 0.5f;
-        AxleMeshSource source;
+        KiteMeshSource source;
         source.Name = name;
         source.PatternMode = patternMode;
         source.TileScale = tileScale;
@@ -1038,20 +1038,20 @@ namespace Axle {
         if (normals.size()==vertices.size()) source.Normals=normals;
         if (uvs.size()==vertices.size()) source.UVs=uvs;
 
-        // Save text .axle
-        if (!SaveToAxleText(axleTextPath, source)) {
+        // Save text .kite
+        if (!SaveToKiteText(kiteTextPath, source)) {
             return false;
         }
 
-        // Bake binary cache .axlebin
-        auto cachePath = GetCachePathFor(axleTextPath);
-        SaveToAxleBinary(cachePath, source);
+        // Bake binary cache .kitebin
+        auto cachePath = GetCachePathFor(kiteTextPath);
+        SaveToKiteBinary(cachePath, source);
 
         return true;
     }
 
-    bool AssetSerializer::ConvertOBJToAxle(const std::filesystem::path& objPath,
-                                           const std::filesystem::path& outAxlePath,
+    bool AssetSerializer::ConvertOBJToKite(const std::filesystem::path& objPath,
+                                           const std::filesystem::path& outKitePath,
                                            bool splitSubmeshes,
                                            int patternMode,
                                            float tileScale,
@@ -1059,7 +1059,7 @@ namespace Axle {
                                            const glm::vec4& color2) {
         std::ifstream file(objPath);
         if (!file.is_open()) {
-            AXLE_ERROR("AssetSerializer: Failed to open OBJ file '{0}'", objPath.string());
+            KITE_ERROR("AssetSerializer: Failed to open OBJ file '{0}'", objPath.string());
             return false;
         }
 
@@ -1146,12 +1146,12 @@ namespace Axle {
         }
 
         if (temp_positions.empty() || validGroups.empty()) {
-            AXLE_WARN("AssetSerializer: OBJ file '{0}' contains no valid geometry", objPath.string());
+            KITE_WARN("AssetSerializer: OBJ file '{0}' contains no valid geometry", objPath.string());
             return false;
         }
 
         if (splitSubmeshes && validGroups.size() > 1) {
-            std::vector<AxleSubmeshSource> submeshes;
+            std::vector<KiteSubmeshSource> submeshes;
             std::unordered_map<std::string, int> nameCounts;
             glm::vec3 overallMin( 1e9f);
             glm::vec3 overallMax(-1e9f);
@@ -1190,7 +1190,7 @@ namespace Axle {
 
                 glm::vec3 partCenter = (partMin + partMax) * 0.5f;
 
-                AxleSubmeshSource sub;
+                KiteSubmeshSource sub;
                 sub.Name = partName;
                 sub.LocalTranslation = partCenter;
                 sub.BoundingSize = partMax - partMin;
@@ -1216,27 +1216,27 @@ namespace Axle {
             }
 
             if (submeshes.size() > 1) {
-                auto partsFolder = outAxlePath.parent_path() / outAxlePath.stem();
+                auto partsFolder = outKitePath.parent_path() / outKitePath.stem();
                 std::error_code ec;
                 std::filesystem::create_directories(partsFolder, ec);
 
-                std::vector<AxlePackagePart> packageParts;
+                std::vector<KitePackagePart> packageParts;
                 packageParts.reserve(submeshes.size());
 
                 for (const auto& sub : submeshes) {
-                    auto partAxlePath = partsFolder / (sub.Name + ".axle");
-                    ExportMeshToAxle(partAxlePath, sub.Name, sub.Vertices, sub.Indices, sub.PatternMode, sub.TileScale, sub.ColorPrimary, sub.ColorSecondary,sub.Normals,sub.UVs);
+                    auto partKitePath = partsFolder / (sub.Name + ".kite");
+                    ExportMeshToKite(partKitePath, sub.Name, sub.Vertices, sub.Indices, sub.PatternMode, sub.TileScale, sub.ColorPrimary, sub.ColorSecondary,sub.Normals,sub.UVs);
 
-                    AxlePackagePart p;
+                    KitePackagePart p;
                     p.Name = sub.Name;
-                    p.RelativePath = (outAxlePath.stem() / (sub.Name + ".axle")).generic_string();
+                    p.RelativePath = (outKitePath.stem() / (sub.Name + ".kite")).generic_string();
                     p.LocalTranslation = sub.LocalTranslation;
                     packageParts.push_back(p);
                 }
 
                 glm::vec3 totalSize = overallMax - overallMin;
                 glm::vec3 totalHalf = glm::max(totalSize * 0.5f, glm::vec3(0.05f));
-                return SavePackageManifest(outAxlePath, outAxlePath.stem().string(), packageParts, totalSize, totalHalf);
+                return SavePackageManifest(outKitePath, outKitePath.stem().string(), packageParts, totalSize, totalHalf);
             }
         }
 
@@ -1246,11 +1246,11 @@ namespace Axle {
         }
 
         std::string modelName = objPath.stem().string();
-        return ExportMeshToAxle(outAxlePath, modelName, temp_positions, allIndices, patternMode, tileScale, color1, color2,normals,uvs);
+        return ExportMeshToKite(outKitePath, modelName, temp_positions, allIndices, patternMode, tileScale, color1, color2,normals,uvs);
     }
 
-    bool AssetSerializer::ConvertGLTFToAxle(const std::filesystem::path& gltfPath,
-                                            const std::filesystem::path& outAxlePath,
+    bool AssetSerializer::ConvertGLTFToKite(const std::filesystem::path& gltfPath,
+                                            const std::filesystem::path& outKitePath,
                                             bool splitSubmeshes,
                                             int patternMode,
                                             float tileScale,
@@ -1260,13 +1260,13 @@ namespace Axle {
         cgltf_data* data = nullptr;
         cgltf_result result = cgltf_parse_file(&options, gltfPath.string().c_str(), &data);
         if (result != cgltf_result_success) {
-            AXLE_ERROR("AssetSerializer: Failed to parse glTF file '{0}'", gltfPath.string());
+            KITE_ERROR("AssetSerializer: Failed to parse glTF file '{0}'", gltfPath.string());
             return false;
         }
 
         result = cgltf_load_buffers(&options, data, gltfPath.string().c_str());
         if (result != cgltf_result_success) {
-            AXLE_ERROR("AssetSerializer: Failed to load glTF buffers for '{0}'", gltfPath.string());
+            KITE_ERROR("AssetSerializer: Failed to load glTF buffers for '{0}'", gltfPath.string());
             cgltf_free(data);
             return false;
         }
@@ -1427,7 +1427,7 @@ namespace Axle {
         cgltf_free(data);
 
         if (rawParts.empty()) {
-            AXLE_WARN("AssetSerializer: glTF file '{0}' contains no triangle geometry", gltfPath.string());
+            KITE_WARN("AssetSerializer: glTF file '{0}' contains no triangle geometry", gltfPath.string());
             return false;
         }
 
@@ -1435,7 +1435,7 @@ namespace Axle {
             std::unordered_map<std::string, int> nameCounts;
             glm::vec3 overallMin( 1e9f);
             glm::vec3 overallMax(-1e9f);
-            std::vector<AxleSubmeshSource> submeshes;
+            std::vector<KiteSubmeshSource> submeshes;
 
             for (auto& raw : rawParts) {
                 if (nameCounts[raw.Name]++ > 0) {
@@ -1453,7 +1453,7 @@ namespace Axle {
 
                 glm::vec3 partCenter = (partMin + partMax) * 0.5f;
 
-                AxleSubmeshSource sub;
+                KiteSubmeshSource sub;
                 sub.Name = raw.Name;
                 sub.LocalTranslation = partCenter;
                 sub.BoundingSize = partMax - partMin;
@@ -1472,27 +1472,27 @@ namespace Axle {
             }
 
             if (submeshes.size() > 1) {
-                auto partsFolder = outAxlePath.parent_path() / outAxlePath.stem();
+                auto partsFolder = outKitePath.parent_path() / outKitePath.stem();
                 std::error_code ec;
                 std::filesystem::create_directories(partsFolder, ec);
 
-                std::vector<AxlePackagePart> packageParts;
+                std::vector<KitePackagePart> packageParts;
                 packageParts.reserve(submeshes.size());
 
                 for (const auto& sub : submeshes) {
-                    auto partAxlePath = partsFolder / (sub.Name + ".axle");
-                    ExportMeshToAxle(partAxlePath, sub.Name, sub.Vertices, sub.Indices, sub.PatternMode, sub.TileScale, sub.ColorPrimary, sub.ColorSecondary,sub.Normals,sub.UVs);
+                    auto partKitePath = partsFolder / (sub.Name + ".kite");
+                    ExportMeshToKite(partKitePath, sub.Name, sub.Vertices, sub.Indices, sub.PatternMode, sub.TileScale, sub.ColorPrimary, sub.ColorSecondary,sub.Normals,sub.UVs);
 
-                    AxlePackagePart p;
+                    KitePackagePart p;
                     p.Name = sub.Name;
-                    p.RelativePath = (outAxlePath.stem() / (sub.Name + ".axle")).generic_string();
+                    p.RelativePath = (outKitePath.stem() / (sub.Name + ".kite")).generic_string();
                     p.LocalTranslation = sub.LocalTranslation;
                     packageParts.push_back(p);
                 }
 
                 glm::vec3 totalSize = overallMax - overallMin;
                 glm::vec3 totalHalf = glm::max(totalSize * 0.5f, glm::vec3(0.05f));
-                return SavePackageManifest(outAxlePath, outAxlePath.stem().string(), packageParts, totalSize, totalHalf);
+                return SavePackageManifest(outKitePath, outKitePath.stem().string(), packageParts, totalSize, totalHalf);
             }
         }
 
@@ -1514,11 +1514,11 @@ namespace Axle {
         if (!completeNormals) allNormals.clear();
         if (!completeUVs) allUVs.clear();
         std::string modelName = gltfPath.stem().string();
-        return ExportMeshToAxle(outAxlePath, modelName, allVertices, allIndices, patternMode, tileScale, color1, color2,allNormals,allUVs);
+        return ExportMeshToKite(outKitePath, modelName, allVertices, allIndices, patternMode, tileScale, color1, color2,allNormals,allUVs);
     }
 
-    bool AssetSerializer::ConvertFBXToAxle(const std::filesystem::path& fbxPath,
-                                           const std::filesystem::path& outAxlePath,
+    bool AssetSerializer::ConvertFBXToKite(const std::filesystem::path& fbxPath,
+                                           const std::filesystem::path& outKitePath,
                                            bool splitSubmeshes,
                                            int patternMode,
                                            float tileScale,
@@ -1530,7 +1530,7 @@ namespace Axle {
         ufbx_error error;
         ufbx_scene* scene = ufbx_load_file(fbxPath.string().c_str(), &opts, &error);
         if (!scene) {
-            AXLE_ERROR("AssetSerializer: Failed to load FBX '{0}': {1}", fbxPath.string(), error.description.data);
+            KITE_ERROR("AssetSerializer: Failed to load FBX '{0}': {1}", fbxPath.string(), error.description.data);
             return false;
         }
 
@@ -1625,7 +1625,7 @@ namespace Axle {
         ufbx_free_scene(scene);
 
         if (rawParts.empty()) {
-            AXLE_WARN("AssetSerializer: FBX file '{0}' contains no triangle geometry", fbxPath.string());
+            KITE_WARN("AssetSerializer: FBX file '{0}' contains no triangle geometry", fbxPath.string());
             return false;
         }
 
@@ -1633,7 +1633,7 @@ namespace Axle {
             std::unordered_map<std::string, int> nameCounts;
             glm::vec3 overallMin( 1e9f);
             glm::vec3 overallMax(-1e9f);
-            std::vector<AxleSubmeshSource> submeshes;
+            std::vector<KiteSubmeshSource> submeshes;
 
             for (auto& raw : rawParts) {
                 if (nameCounts[raw.Name]++ > 0) {
@@ -1651,7 +1651,7 @@ namespace Axle {
 
                 glm::vec3 partCenter = (partMin + partMax) * 0.5f;
 
-                AxleSubmeshSource sub;
+                KiteSubmeshSource sub;
                 sub.Name = raw.Name;
                 sub.LocalTranslation = partCenter;
                 sub.BoundingSize = partMax - partMin;
@@ -1670,27 +1670,27 @@ namespace Axle {
             }
 
             if (submeshes.size() > 1) {
-                auto partsFolder = outAxlePath.parent_path() / outAxlePath.stem();
+                auto partsFolder = outKitePath.parent_path() / outKitePath.stem();
                 std::error_code ec;
                 std::filesystem::create_directories(partsFolder, ec);
 
-                std::vector<AxlePackagePart> packageParts;
+                std::vector<KitePackagePart> packageParts;
                 packageParts.reserve(submeshes.size());
 
                 for (const auto& sub : submeshes) {
-                    auto partAxlePath = partsFolder / (sub.Name + ".axle");
-                    ExportMeshToAxle(partAxlePath, sub.Name, sub.Vertices, sub.Indices, sub.PatternMode, sub.TileScale, sub.ColorPrimary, sub.ColorSecondary,sub.Normals,sub.UVs);
+                    auto partKitePath = partsFolder / (sub.Name + ".kite");
+                    ExportMeshToKite(partKitePath, sub.Name, sub.Vertices, sub.Indices, sub.PatternMode, sub.TileScale, sub.ColorPrimary, sub.ColorSecondary,sub.Normals,sub.UVs);
 
-                    AxlePackagePart p;
+                    KitePackagePart p;
                     p.Name = sub.Name;
-                    p.RelativePath = (outAxlePath.stem() / (sub.Name + ".axle")).generic_string();
+                    p.RelativePath = (outKitePath.stem() / (sub.Name + ".kite")).generic_string();
                     p.LocalTranslation = sub.LocalTranslation;
                     packageParts.push_back(p);
                 }
 
                 glm::vec3 totalSize = overallMax - overallMin;
                 glm::vec3 totalHalf = glm::max(totalSize * 0.5f, glm::vec3(0.05f));
-                return SavePackageManifest(outAxlePath, outAxlePath.stem().string(), packageParts, totalSize, totalHalf);
+                return SavePackageManifest(outKitePath, outKitePath.stem().string(), packageParts, totalSize, totalHalf);
             }
         }
 
@@ -1712,11 +1712,11 @@ namespace Axle {
         if (!completeNormals) allNormals.clear();
         if (!completeUVs) allUVs.clear();
         std::string modelName = fbxPath.stem().string();
-        return ExportMeshToAxle(outAxlePath, modelName, allVertices, allIndices, patternMode, tileScale, color1, color2,allNormals,allUVs);
+        return ExportMeshToKite(outKitePath, modelName, allVertices, allIndices, patternMode, tileScale, color1, color2,allNormals,allUVs);
     }
 
     bool AssetSerializer::AutoConvertModel(const std::filesystem::path& modelPath,
-                                           const std::filesystem::path& outAxlePath,
+                                           const std::filesystem::path& outKitePath,
                                            bool splitSubmeshes,
                                            int patternMode,
                                            float tileScale,
@@ -1726,23 +1726,23 @@ namespace Axle {
         std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
 
         if (ext == ".obj") {
-            return ConvertOBJToAxle(modelPath, outAxlePath, splitSubmeshes, patternMode, tileScale, color1, color2);
+            return ConvertOBJToKite(modelPath, outKitePath, splitSubmeshes, patternMode, tileScale, color1, color2);
         }
         if (ext == ".gltf" || ext == ".glb") {
-            return ConvertGLTFToAxle(modelPath, outAxlePath, splitSubmeshes, patternMode, tileScale, color1, color2);
+            return ConvertGLTFToKite(modelPath, outKitePath, splitSubmeshes, patternMode, tileScale, color1, color2);
         }
         if (ext == ".fbx") {
-            return ConvertFBXToAxle(modelPath, outAxlePath, splitSubmeshes, patternMode, tileScale, color1, color2);
+            return ConvertFBXToKite(modelPath, outKitePath, splitSubmeshes, patternMode, tileScale, color1, color2);
         }
 
-        AXLE_ERROR("AssetSerializer: Unsupported model format '{0}'", ext);
+        KITE_ERROR("AssetSerializer: Unsupported model format '{0}'", ext);
         return false;
     }
 
     AssetSerializer::AssetCompileResult AssetSerializer::CompileAssetDirectory(const std::filesystem::path& assetDirectory, bool forceRebakeAll) {
         AssetCompileResult result;
         if (!std::filesystem::exists(assetDirectory)) {
-            AXLE_WARN("AssetSerializer: Asset directory '{0}' does not exist", PathToUtf8(assetDirectory));
+            KITE_WARN("AssetSerializer: Asset directory '{0}' does not exist", PathToUtf8(assetDirectory));
             return result;
         }
 
@@ -1755,7 +1755,7 @@ namespace Axle {
             auto ext = path.extension().string();
             std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
 
-            if (ext == ".axle") {
+            if (ext == ".kite") {
                 // Check if package manifest
                 std::ifstream testFile(path);
                 const std::string header((std::istreambuf_iterator<char>(testFile)), {});
@@ -1785,9 +1785,9 @@ namespace Axle {
                     }
 
                     if (needRebake) {
-                        AxleMeshSource source;
-                        if (LoadFromAxleText(path, source)) {
-                            if (SaveToAxleBinary(cachePath, source)) {
+                        KiteMeshSource source;
+                        if (LoadFromKiteText(path, source)) {
+                            if (SaveToKiteBinary(cachePath, source)) {
                                 result.RecompiledCount++;
                             } else {
                                 result.FailedCount++;
@@ -1802,32 +1802,32 @@ namespace Axle {
             }
         }
 
-        AXLE_INFO("AssetSerializer: Compilation scan completed for '{0}' (Recompiled: {1}, Up-to-date: {2}, Failed: {3})",
+        KITE_INFO("AssetSerializer: Compilation scan completed for '{0}' (Recompiled: {1}, Up-to-date: {2}, Failed: {3})",
             PathToUtf8(assetDirectory), result.RecompiledCount, result.UpToDateCount, result.FailedCount);
 
         return result;
     }
 
-    bool AssetSerializer::ConvertAxleToOBJ(const std::filesystem::path& axlePath,
+    bool AssetSerializer::ConvertKiteToOBJ(const std::filesystem::path& kitePath,
                                            const std::filesystem::path& outObjPath) {
-        if (!std::filesystem::exists(axlePath)) {
-            AXLE_ERROR("AssetSerializer: Cannot export to OBJ, file does not exist: '{0}'", axlePath.string());
+        if (!std::filesystem::exists(kitePath)) {
+            KITE_ERROR("AssetSerializer: Cannot export to OBJ, file does not exist: '{0}'", kitePath.string());
             return false;
         }
 
         std::filesystem::path targetObjPath = outObjPath.empty()
-            ? (axlePath.parent_path() / (axlePath.stem().string() + ".obj"))
+            ? (kitePath.parent_path() / (kitePath.stem().string() + ".obj"))
             : outObjPath;
         std::filesystem::path targetMtlPath = targetObjPath.parent_path() / (targetObjPath.stem().string() + ".mtl");
 
-        std::string ext = axlePath.extension().string();
+        std::string ext = kitePath.extension().string();
         std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
 
-        AxleLoadedPackage pkg;
-        if (ext == ".axlebin") {
-            AxleMeshSource source;
-            if (!LoadFromAxleBinary(axlePath, source)) {
-                AXLE_ERROR("AssetSerializer: Failed to read binary cache '{0}'", axlePath.string());
+        KiteLoadedPackage pkg;
+        if (ext == ".kitebin") {
+            KiteMeshSource source;
+            if (!LoadFromKiteBinary(kitePath, source)) {
+                KITE_ERROR("AssetSerializer: Failed to read binary cache '{0}'", kitePath.string());
                 return false;
             }
             pkg.Name = source.Name;
@@ -1836,16 +1836,16 @@ namespace Axle {
             pkg.IsPackage = false;
             pkg.Success = true;
 
-            AxlePackagePart part;
+            KitePackagePart part;
             part.Name = source.Name;
-            part.RelativePath = axlePath.filename().string();
+            part.RelativePath = kitePath.filename().string();
             part.LoadedMesh.SourceData = source;
             part.LoadedMesh.Success = true;
             pkg.Parts.push_back(part);
         } else {
-            pkg = LoadPackage(axlePath);
+            pkg = LoadPackage(kitePath);
             if (!pkg.Success || pkg.Parts.empty()) {
-                AXLE_ERROR("AssetSerializer: Failed to load .axle package or mesh '{0}'", axlePath.string());
+                KITE_ERROR("AssetSerializer: Failed to load .kite package or mesh '{0}'", kitePath.string());
                 return false;
             }
         }
@@ -1853,8 +1853,8 @@ namespace Axle {
         // Export Wavefront Material Library (.mtl)
         std::ofstream mtlFile(targetMtlPath);
         if (mtlFile.is_open()) {
-            mtlFile << "# Wavefront MTL Material Library generated by AxleEngine\n";
-            mtlFile << "# Source: " << axlePath.filename().string() << "\n\n";
+            mtlFile << "# Wavefront MTL Material Library generated by KiteEngine\n";
+            mtlFile << "# Source: " << kitePath.filename().string() << "\n\n";
             mtlFile << std::fixed << std::setprecision(4);
 
             for (size_t pIdx = 0; pIdx < pkg.Parts.size(); ++pIdx) {
@@ -1877,13 +1877,13 @@ namespace Axle {
         // Export Wavefront OBJ (.obj)
         std::ofstream objFile(targetObjPath);
         if (!objFile.is_open()) {
-            AXLE_ERROR("AssetSerializer: Failed to create OBJ file: '{0}'", targetObjPath.string());
+            KITE_ERROR("AssetSerializer: Failed to create OBJ file: '{0}'", targetObjPath.string());
             return false;
         }
 
-        objFile << "# Wavefront OBJ exported by AxleEngine\n";
+        objFile << "# Wavefront OBJ exported by KiteEngine\n";
         objFile << "# Model: " << pkg.Name << "\n";
-        objFile << "# Source: " << axlePath.filename().string() << "\n";
+        objFile << "# Source: " << kitePath.filename().string() << "\n";
         objFile << "mtllib " << targetMtlPath.filename().string() << "\n\n";
         objFile << std::fixed << std::setprecision(6);
 
@@ -1967,13 +1967,13 @@ namespace Axle {
 
         objFile.close();
 
-        AXLE_INFO("AssetSerializer: Exported '{0}' to Wavefront OBJ '{1}' ({2} parts, {3} vertices, {4} faces)",
-            axlePath.filename().string(), targetObjPath.filename().string(), pkg.Parts.size(), totalExportedVerts, totalExportedFaces);
+        KITE_INFO("AssetSerializer: Exported '{0}' to Wavefront OBJ '{1}' ({2} parts, {3} vertices, {4} faces)",
+            kitePath.filename().string(), targetObjPath.filename().string(), pkg.Parts.size(), totalExportedVerts, totalExportedFaces);
 
         return totalExportedVerts > 0;
     }
 
-    bool AssetSerializer::ConvertAxlePackagePartsToOBJ(const std::filesystem::path& manifestPath,
+    bool AssetSerializer::ConvertKitePackagePartsToOBJ(const std::filesystem::path& manifestPath,
                                                        const std::filesystem::path& outDir) {
         if (!std::filesystem::exists(manifestPath)) return false;
         auto pkg = LoadPackage(manifestPath);
@@ -1997,7 +1997,7 @@ namespace Axle {
 
             std::ofstream mtl(outPartMtl);
             if (mtl.is_open()) {
-                mtl << "# Wavefront MTL Material Library generated by AxleEngine\n";
+                mtl << "# Wavefront MTL Material Library generated by KiteEngine\n";
                 mtl << std::fixed << std::setprecision(4);
                 mtl << "newmtl Material_" << safeName << "\n";
                 mtl << "Ns 32.0000\n";
@@ -2011,7 +2011,7 @@ namespace Axle {
 
             std::ofstream obj(outPartObj);
             if (obj.is_open()) {
-                obj << "# Wavefront OBJ exported by AxleEngine\n";
+                obj << "# Wavefront OBJ exported by KiteEngine\n";
                 obj << "mtllib " << outPartMtl.filename().string() << "\n\n";
                 obj << "o " << safeName << "\n";
                 obj << "g " << safeName << "\n";
@@ -2056,7 +2056,7 @@ namespace Axle {
             }
         }
 
-        AXLE_INFO("AssetSerializer: Exported {0} separate subparts to directory '{1}'", exportedCount, targetDir.string());
+        KITE_INFO("AssetSerializer: Exported {0} separate subparts to directory '{1}'", exportedCount, targetDir.string());
         return exportedCount > 0;
     }
 

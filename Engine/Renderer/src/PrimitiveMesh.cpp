@@ -1,6 +1,6 @@
-#include <Axle/PrimitiveMesh.hpp>
-#include <Axle/Buffer.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/PrimitiveMesh.hpp>
+#include <Kite/Buffer.hpp>
+#include <Kite/Log.hpp>
 #include <cmath>
 #include <vector>
 #include <fstream>
@@ -10,7 +10,7 @@
 #include <glm/glm.hpp>
 #include <glad/glad.h>
 
-namespace Axle {
+namespace Kite {
     bool PrimitiveMesh::HasContext() {
         return glad_glGetString && glGetString(GL_VERSION) != nullptr;
     }
@@ -426,7 +426,7 @@ namespace Axle {
 
         std::ifstream file(filepath);
         if (!file.is_open()) {
-            AXLE_ERROR("PrimitiveMesh: Failed to open OBJ file '{0}'", filepath);
+            KITE_ERROR("PrimitiveMesh: Failed to open OBJ file '{0}'", filepath);
             return result;
         }
 
@@ -482,7 +482,7 @@ namespace Axle {
         }
 
         if (temp_positions.empty() || indices.empty()) {
-            AXLE_WARN("PrimitiveMesh: OBJ file '{0}' contains no valid geometry", filepath);
+            KITE_WARN("PrimitiveMesh: OBJ file '{0}' contains no valid geometry", filepath);
             return result;
         }
 
@@ -532,7 +532,7 @@ namespace Axle {
 
         result.VAO = va;
 
-        AXLE_INFO("PrimitiveMesh: Loaded OBJ '{0}' ({1} vertices, {2} triangles)", 
+        KITE_INFO("PrimitiveMesh: Loaded OBJ '{0}' ({1} vertices, {2} triangles)", 
             filepath, temp_positions.size(), indices.size() / 3);
 
         return result;

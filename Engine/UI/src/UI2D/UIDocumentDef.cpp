@@ -1,10 +1,10 @@
-#include <Axle/UI/UIDocumentDef.hpp>
+#include <Kite/UI/UIDocumentDef.hpp>
 #include <algorithm>
 #include <cmath>
 #include <sstream>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         bool IsFiniteFloat(float v) { return std::isfinite(v); }
@@ -334,4 +334,4 @@ namespace Axle {
         return deps;
     }
 
-} // namespace Axle
+} // namespace Kite

@@ -1,7 +1,7 @@
-#include <Axle/Buffer.hpp>
+#include <Kite/Buffer.hpp>
 #include <glad/glad.h>
 
-namespace Axle {
+namespace Kite {
 
     // ---------------- VertexBuffer ----------------
 

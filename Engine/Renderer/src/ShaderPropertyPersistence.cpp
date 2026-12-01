@@ -1,10 +1,10 @@
-#include <Axle/ShaderPropertyPersistence.hpp>
+#include <Kite/ShaderPropertyPersistence.hpp>
 #include <algorithm>
 #include <cstdio>
 #include <iomanip>
 #include <limits>
 
-namespace Axle {
+namespace Kite {
     namespace {
         std::string Trim(std::string_view text) {
             auto first=text.find_first_not_of(" \t\r\n");

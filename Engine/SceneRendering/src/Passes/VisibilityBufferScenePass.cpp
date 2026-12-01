@@ -2,18 +2,18 @@
 #include "EnvironmentCoordinator.hpp"
 #include "ForwardOpaquePass.hpp"
 #include "ShadowPass.hpp"
-#include <Axle/ClusterLightCuller.hpp>
-#include <Axle/LODSelection.hpp>
-#include <Axle/VisBufferInlineShaders.hpp>
-#include <Axle/ViewContext.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
+#include <Kite/ClusterLightCuller.hpp>
+#include <Kite/LODSelection.hpp>
+#include <Kite/VisBufferInlineShaders.hpp>
+#include <Kite/ViewContext.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
 
 #include <algorithm>
 #include <cmath>
 
-namespace Axle::Passes {
-    using namespace Axle::RHI;
+namespace Kite::Passes {
+    using namespace Kite::RHI;
 
     namespace {
         uint32_t BucketIndexForCullMode(CullMode cull) {
@@ -1500,4 +1500,4 @@ namespace Axle::Passes {
         m_PreparedEligibleCount = 0u;
     }
 
-} // namespace Axle::Passes
+} // namespace Kite::Passes

@@ -6,9 +6,9 @@ foreach(stage VERTEX FRAGMENT)
     endif()
     set(source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/Checkerboard.${ext}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
-    file(READ "${source}" AXLE_SCENE_${stage})
+    file(READ "${source}" KITE_SCENE_${stage})
     # MSVC caps one string token; concatenate canonical source one line per token.
-    string(REPLACE "\n" "\n)AXLESCENE\"\nR\"AXLESCENE(" AXLE_SCENE_${stage} "${AXLE_SCENE_${stage}}")
+    string(REPLACE "\n" "\n)KITESCENE\"\nR\"KITESCENE(" KITE_SCENE_${stage} "${KITE_SCENE_${stage}}")
 endforeach()
 configure_file(src/SceneShaderSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/SceneShaderSource.hpp" @ONLY)
 
@@ -22,37 +22,37 @@ foreach(stage HLSL VERTEX FRAGMENT)
     endif()
     set(source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/Canvas2D.${ext}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
-    file(READ "${source}" AXLE_CANVAS_${stage})
+    file(READ "${source}" KITE_CANVAS_${stage})
 endforeach()
 configure_file(src/CanvasShaderSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/CanvasShaderSource.hpp" @ONLY)
 
 set(material_occlusion_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/Occlusion.hlsli")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${material_occlusion_source}")
-file(READ "${material_occlusion_source}" AXLE_MATERIAL_OCCLUSION)
+file(READ "${material_occlusion_source}" KITE_MATERIAL_OCCLUSION)
 set(material_reflection_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/ReflectionProbeCommon.hlsli")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${material_reflection_source}")
-file(READ "${material_reflection_source}" AXLE_MATERIAL_REFLECTION)
+file(READ "${material_reflection_source}" KITE_MATERIAL_REFLECTION)
 set(material_froxel_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/FroxelFogCommon.hlsli")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${material_froxel_source}")
-file(READ "${material_froxel_source}" AXLE_MATERIAL_FROXEL)
+file(READ "${material_froxel_source}" KITE_MATERIAL_FROXEL)
 set(material_ddgi_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/DDGICommon.hlsli")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${material_ddgi_source}")
-file(READ "${material_ddgi_source}" AXLE_MATERIAL_DDGI)
+file(READ "${material_ddgi_source}" KITE_MATERIAL_DDGI)
 set(material_local_shadow_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/LocalShadows.hlsli")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${material_local_shadow_source}")
-file(READ "${material_local_shadow_source}" AXLE_MATERIAL_LOCAL_SHADOW)
+file(READ "${material_local_shadow_source}" KITE_MATERIAL_LOCAL_SHADOW)
 set(material_surface_lighting_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/SurfaceLightingCommon.hlsli")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${material_surface_lighting_source}")
-file(READ "${material_surface_lighting_source}" AXLE_MATERIAL_SURFACE_LIGHTING)
+file(READ "${material_surface_lighting_source}" KITE_MATERIAL_SURFACE_LIGHTING)
 set(material_skinning_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/SkinningCommon.hlsli")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${material_skinning_source}")
-file(READ "${material_skinning_source}" AXLE_MATERIAL_SKINNING_COMMON)
+file(READ "${material_skinning_source}" KITE_MATERIAL_SKINNING_COMMON)
 set(material_vfx_vertex_pull_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/VFXVertexPullCommon.hlsli")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${material_vfx_vertex_pull_source}")
-file(READ "${material_vfx_vertex_pull_source}" AXLE_MATERIAL_VFX_VERTEX_PULL)
+file(READ "${material_vfx_vertex_pull_source}" KITE_MATERIAL_VFX_VERTEX_PULL)
 set(material_clustered_lighting_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/ClusteredLightingCommon.hlsli")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${material_clustered_lighting_source}")
-file(READ "${material_clustered_lighting_source}" AXLE_MATERIAL_CLUSTERED_LIGHTING)
+file(READ "${material_clustered_lighting_source}" KITE_MATERIAL_CLUSTERED_LIGHTING)
 foreach(part COMMON TEMPLATE)
     if(part STREQUAL "COMMON")
         set(source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/PBRCommon.hlsli")
@@ -60,21 +60,21 @@ foreach(part COMMON TEMPLATE)
         set(source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/MaterialSurface.hlsl")
     endif()
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
-    file(READ "${source}" AXLE_MATERIAL_${part})
-    string(REPLACE "#include \"SkinningCommon.hlsli\"" "${AXLE_MATERIAL_SKINNING_COMMON}" AXLE_MATERIAL_${part} "${AXLE_MATERIAL_${part}}")
-    string(REPLACE "#include \"VFXVertexPullCommon.hlsli\"" "${AXLE_MATERIAL_VFX_VERTEX_PULL}" AXLE_MATERIAL_${part} "${AXLE_MATERIAL_${part}}")
-    string(REPLACE "#include \"ClusteredLightingCommon.hlsli\"" "${AXLE_MATERIAL_CLUSTERED_LIGHTING}" AXLE_MATERIAL_${part} "${AXLE_MATERIAL_${part}}")
-    string(REPLACE "#include \"SurfaceLightingCommon.hlsli\"" "${AXLE_MATERIAL_SURFACE_LIGHTING}" AXLE_MATERIAL_${part} "${AXLE_MATERIAL_${part}}")
-    string(REPLACE "#include \"Occlusion.hlsli\"" "${AXLE_MATERIAL_OCCLUSION}" AXLE_MATERIAL_${part} "${AXLE_MATERIAL_${part}}")
-    string(REPLACE "#include \"FroxelFogCommon.hlsli\"" "${AXLE_MATERIAL_FROXEL}" AXLE_MATERIAL_${part} "${AXLE_MATERIAL_${part}}")
-    string(REPLACE "#include \"ReflectionProbeCommon.hlsli\"" "${AXLE_MATERIAL_REFLECTION}" AXLE_MATERIAL_${part} "${AXLE_MATERIAL_${part}}")
-    string(REPLACE "#include \"DDGICommon.hlsli\"" "${AXLE_MATERIAL_DDGI}" AXLE_MATERIAL_${part} "${AXLE_MATERIAL_${part}}")
-    string(REPLACE "#include \"LocalShadows.hlsli\"" "${AXLE_MATERIAL_LOCAL_SHADOW}" AXLE_MATERIAL_${part} "${AXLE_MATERIAL_${part}}")
-    string(REPLACE "\n" "\n)AXLEMATERIAL\"\nR\"AXLEMATERIAL(" AXLE_MATERIAL_${part} "${AXLE_MATERIAL_${part}}")
+    file(READ "${source}" KITE_MATERIAL_${part})
+    string(REPLACE "#include \"SkinningCommon.hlsli\"" "${KITE_MATERIAL_SKINNING_COMMON}" KITE_MATERIAL_${part} "${KITE_MATERIAL_${part}}")
+    string(REPLACE "#include \"VFXVertexPullCommon.hlsli\"" "${KITE_MATERIAL_VFX_VERTEX_PULL}" KITE_MATERIAL_${part} "${KITE_MATERIAL_${part}}")
+    string(REPLACE "#include \"ClusteredLightingCommon.hlsli\"" "${KITE_MATERIAL_CLUSTERED_LIGHTING}" KITE_MATERIAL_${part} "${KITE_MATERIAL_${part}}")
+    string(REPLACE "#include \"SurfaceLightingCommon.hlsli\"" "${KITE_MATERIAL_SURFACE_LIGHTING}" KITE_MATERIAL_${part} "${KITE_MATERIAL_${part}}")
+    string(REPLACE "#include \"Occlusion.hlsli\"" "${KITE_MATERIAL_OCCLUSION}" KITE_MATERIAL_${part} "${KITE_MATERIAL_${part}}")
+    string(REPLACE "#include \"FroxelFogCommon.hlsli\"" "${KITE_MATERIAL_FROXEL}" KITE_MATERIAL_${part} "${KITE_MATERIAL_${part}}")
+    string(REPLACE "#include \"ReflectionProbeCommon.hlsli\"" "${KITE_MATERIAL_REFLECTION}" KITE_MATERIAL_${part} "${KITE_MATERIAL_${part}}")
+    string(REPLACE "#include \"DDGICommon.hlsli\"" "${KITE_MATERIAL_DDGI}" KITE_MATERIAL_${part} "${KITE_MATERIAL_${part}}")
+    string(REPLACE "#include \"LocalShadows.hlsli\"" "${KITE_MATERIAL_LOCAL_SHADOW}" KITE_MATERIAL_${part} "${KITE_MATERIAL_${part}}")
+    string(REPLACE "\n" "\n)KITEMATERIAL\"\nR\"KITEMATERIAL(" KITE_MATERIAL_${part} "${KITE_MATERIAL_${part}}")
 endforeach()
 configure_file(src/MaterialSurfaceSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/MaterialSurfaceSource.hpp" @ONLY)
 
-add_library(AxleRenderer STATIC
+add_library(KiteRenderer STATIC
     src/RenderCommand.cpp
     src/Shader.cpp
     src/BuiltinSceneShader.cpp
@@ -125,28 +125,28 @@ add_library(AxleRenderer STATIC
     src/ViewContext.cpp
     src/RuntimeRenderTargetRegistry.cpp
 )
-add_library(Axle::Renderer ALIAS AxleRenderer)
+add_library(Kite::Renderer ALIAS KiteRenderer)
 
-target_include_directories(AxleRenderer PUBLIC
+target_include_directories(KiteRenderer PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/ThirdParty/stb>
     $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/ThirdParty/entt/src>
 )
 
-target_link_libraries(AxleRenderer
+target_link_libraries(KiteRenderer
     PUBLIC
-        Axle::Core
-        Axle::Platform
-        Axle::RHI
+        Kite::Core
+        Kite::Platform
+        Kite::RHI
     PRIVATE
         glad
 )
 
-target_include_directories(AxleRenderer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
-if(AXLE_ENABLE_GL_COMPATIBILITY)
-    target_link_libraries(AxleRenderer PRIVATE AxleBCnDecode)
-    target_compile_definitions(AxleRenderer PRIVATE AXLE_ENABLE_GL_COMPATIBILITY=1)
+target_include_directories(KiteRenderer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+if(KITE_ENABLE_GL_COMPATIBILITY)
+    target_link_libraries(KiteRenderer PRIVATE KiteBCnDecode)
+    target_compile_definitions(KiteRenderer PRIVATE KITE_ENABLE_GL_COMPATIBILITY=1)
 else()
-    target_compile_definitions(AxleRenderer PRIVATE AXLE_ENABLE_GL_COMPATIBILITY=0)
+    target_compile_definitions(KiteRenderer PRIVATE KITE_ENABLE_GL_COMPATIBILITY=0)
 endif()
-axle_target_pch(AxleRenderer CORE)
+kite_target_pch(KiteRenderer CORE)

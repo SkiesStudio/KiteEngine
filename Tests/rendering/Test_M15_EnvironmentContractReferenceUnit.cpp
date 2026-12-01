@@ -1,10 +1,10 @@
 #include "RenderTestCommon.hpp"
 
-#include <Axle/Components.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/EnvironmentBake.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneExtraction.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/EnvironmentBake.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneExtraction.hpp>
 #include <glm/gtc/constants.hpp>
 
 #include <algorithm>
@@ -14,7 +14,7 @@
 #include <string>
 
 namespace {
-using namespace Axle;
+using namespace Kite;
 
 EnvironmentBakeSettings SmallBake() {
     EnvironmentBakeSettings settings;

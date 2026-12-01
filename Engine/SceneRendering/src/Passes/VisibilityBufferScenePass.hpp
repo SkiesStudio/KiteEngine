@@ -3,19 +3,19 @@
 #include "PassShaderUtils.hpp"
 #include "SceneDrawListBuilder.hpp"
 #include "SceneFrameState.hpp"
-#include <Axle/GeometryVisibilityPolicy.hpp>
-#include <Axle/GPUClusterCuller.hpp>
-#include <Axle/GPUClusterDAGSelector.hpp>
-#include <Axle/RenderGraph.hpp>
-#include <Axle/RenderPass.hpp>
-#include <Axle/VisibilityBufferData.hpp>
-#include <Axle/VisibilityBufferPass.hpp>
-#include <Axle/RHI/RHIBindless.hpp>
-#include <Axle/RHI/RHIDescriptorRing.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHISampler.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHITexture.hpp>
+#include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/GPUClusterCuller.hpp>
+#include <Kite/GPUClusterDAGSelector.hpp>
+#include <Kite/RenderGraph.hpp>
+#include <Kite/RenderPass.hpp>
+#include <Kite/VisibilityBufferData.hpp>
+#include <Kite/VisibilityBufferPass.hpp>
+#include <Kite/RHI/RHIBindless.hpp>
+#include <Kite/RHI/RHIDescriptorRing.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHISampler.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHITexture.hpp>
 
 #include <array>
 #include <cstdint>
@@ -24,7 +24,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace Axle::Passes {
+namespace Kite::Passes {
 
     struct ViewVisibilityResources {
         RHI::RHITexture VisBuffer;
@@ -320,4 +320,4 @@ namespace Axle::Passes {
         CompositeStagePass m_CompositeStage;
     };
 
-} // namespace Axle::Passes
+} // namespace Kite::Passes

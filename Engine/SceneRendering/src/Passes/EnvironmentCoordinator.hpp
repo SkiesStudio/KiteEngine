@@ -1,13 +1,13 @@
 #pragma once
 
-#include <Axle/ReflectionService.hpp>
-#include <Axle/RenderWorld.hpp>
-#include <Axle/RHIEnvironment.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHIBufferRing.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/ScenePassConstants.hpp>
-#include <Axle/RHI/RHITexture.hpp>
+#include <Kite/ReflectionService.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/RHIEnvironment.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHIBufferRing.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/ScenePassConstants.hpp>
+#include <Kite/RHI/RHITexture.hpp>
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -15,7 +15,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace Axle::Passes {
+namespace Kite::Passes {
     class CaptureCoordinator;
 
     class EnvironmentCoordinator {

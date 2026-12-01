@@ -1,18 +1,18 @@
-#include <Axle/GeometryVisibilityPolicy.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/RenderGraph.hpp>
-#include <Axle/RHI/RHIBarrier.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
-#include <Axle/RHI/RHIIndirectCommandBatch.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHITexture.hpp>
+#include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/RenderGraph.hpp>
+#include <Kite/RHI/RHIBarrier.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
+#include <Kite/RHI/RHIIndirectCommandBatch.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHITexture.hpp>
 
 #include <NRI.h>
 
@@ -26,8 +26,8 @@
 #include <string>
 #include <vector>
 
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 
 namespace {
 
@@ -1860,7 +1860,7 @@ int main(int argc, char** argv) {
         } else if (arg == "dx12" || arg == "d3d12") {
             backend = RHIType::Direct3D12;
         } else {
-            std::cerr << "Usage: AxleRHIIndirectTests [dx12|vulkan]\n";
+            std::cerr << "Usage: KiteRHIIndirectTests [dx12|vulkan]\n";
             return 2;
         }
     }

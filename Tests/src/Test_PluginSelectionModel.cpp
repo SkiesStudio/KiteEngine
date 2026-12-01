@@ -1,4 +1,4 @@
-#include <Axle/PluginSelection.hpp>
+#include <Kite/PluginSelection.hpp>
 
 #include <iostream>
 
@@ -8,9 +8,9 @@ bool Check(bool condition, const char* message) {
     return condition;
 }
 
-Axle::Plugin::Manifest MakeManifest(std::string id, std::string name,
+Kite::Plugin::Manifest MakeManifest(std::string id, std::string name,
                                 std::vector<std::string> dependencies = {}) {
-    Axle::Plugin::Manifest result;
+    Kite::Plugin::Manifest result;
     result.Id = std::move(id);
     result.Name = std::move(name);
     result.Version = "1.0.0";
@@ -20,7 +20,7 @@ Axle::Plugin::Manifest MakeManifest(std::string id, std::string name,
 }
 
 int main() {
-    using namespace Axle::Plugin;
+    using namespace Kite::Plugin;
     Catalog catalog;
     catalog.Plugins.push_back(MakeManifest("test.base", "Base"));
     catalog.Plugins.push_back(MakeManifest("test.game", "Game", {"test.base"}));

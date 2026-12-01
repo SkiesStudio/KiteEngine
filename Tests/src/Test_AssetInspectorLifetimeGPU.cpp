@@ -1,12 +1,12 @@
 #include "Test_AssetInspectorLifetimeGPU.hpp"
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/ImGuiLayer.hpp>
-#include <Axle/AssetThumbnailManager.hpp>
-#include <Axle/SceneHierarchyPanel.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/ImGuiLayer.hpp>
+#include <Kite/AssetThumbnailManager.hpp>
+#include <Kite/SceneHierarchyPanel.hpp>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <cstring>
@@ -14,12 +14,12 @@
 #include <memory>
 #include <vector>
 
-namespace Axle {
+namespace Kite {
 
     bool VerifyAssetInspectorTextureLifetimeD3D12(const std::string& redTexturePath,
                                                   const std::string& greenTexturePath,
                                                   ImGuiLayer* existingUi) {
-        using namespace Axle::RHI;
+        using namespace Kite::RHI;
 
         auto& device = RHIDevice::Get();
         if (!device.IsInitialized() || device.GetBackend() != RHIType::Direct3D12) {
@@ -183,4 +183,4 @@ namespace Axle {
         return true;
     }
 
-} // namespace Axle
+} // namespace Kite

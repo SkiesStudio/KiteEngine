@@ -1,23 +1,23 @@
 #include "RenderTestCommon.hpp"
 #include "RHIReadback.hpp"
-#include <Axle/Log.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/RHI/RHISampler.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHISampler.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
 #include <array>
 #include <cstring>
 #include <limits>
 #include <type_traits>
 
-static_assert(std::is_const_v<std::remove_reference_t<decltype(std::declval<Axle::RHI::RHIMesh&>().GetVertexBuffer())>>);
-static_assert(std::is_const_v<std::remove_reference_t<decltype(std::declval<Axle::RHI::RHIMesh&>().GetIndexBuffer())>>);
+static_assert(std::is_const_v<std::remove_reference_t<decltype(std::declval<Kite::RHI::RHIMesh&>().GetVertexBuffer())>>);
+static_assert(std::is_const_v<std::remove_reference_t<decltype(std::declval<Kite::RHI::RHIMesh&>().GetIndexBuffer())>>);
 
-using namespace Axle;
-using namespace Axle::RHI;
-using Axle::RenderTests::ReadTexture;
+using namespace Kite;
+using namespace Kite::RHI;
+using Kite::RenderTests::ReadTexture;
 
 static bool Policy() {
     RENDER_CHECK(RHIBufferDesc::Constant(UINT64_MAX).Size == 0, "constant alignment overflow rejects");
@@ -312,7 +312,7 @@ int main(int argc, char** argv) {
         if (ok) ok = Textures() && Buffers() && MemoryOwnership() && HelpersAndMeshes() && PipelineFailures();
         device.Shutdown();
     }
-    ok = Axle::RenderTests::Check(Axle::RHI::GetRHIValidationErrorCount() == 0,
+    ok = Kite::RenderTests::Check(Kite::RHI::GetRHIValidationErrorCount() == 0,
         "native validation reported no errors, including teardown", __FILE__, __LINE__) && ok;
     std::cout << "RHIResource: " << (ok ? "PASS" : "FAIL") << '\n';
     return ok ? 0 : 1;

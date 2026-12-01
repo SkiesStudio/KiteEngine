@@ -1,23 +1,23 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHISwitcher.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/RenderCommand.hpp>
-#include <Axle/PrimitiveMesh.hpp>
-#include <Axle/Shader.hpp>
-#include <Axle/Framebuffer.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/ImGuiLayer.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHISwitcher.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/RenderCommand.hpp>
+#include <Kite/PrimitiveMesh.hpp>
+#include <Kite/Shader.hpp>
+#include <Kite/Framebuffer.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/ImGuiLayer.hpp>
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <array>
 #include <stdexcept>
 
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 
 static bool NativeReadiness(RHIType backend) {
     auto& device = RHIDevice::Get();
@@ -171,7 +171,7 @@ int main(int argc, char** argv) {
         } else ok = NativeReadiness(mode == "vulkan" ? RHIType::Vulkan : RHIType::Direct3D12);
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; }
     RHIDevice::Get().Shutdown();
-    ok = Axle::RenderTests::Check(Axle::RHI::GetRHIValidationErrorCount() == 0,
+    ok = Kite::RenderTests::Check(Kite::RHI::GetRHIValidationErrorCount() == 0,
         "native validation reported no errors, including teardown", __FILE__, __LINE__) && ok;
     std::cout << "RHIFoundation: " << (ok ? "PASS" : "FAIL") << '\n';
     return ok ? 0 : 1;

@@ -1,39 +1,39 @@
 # Included only by a shipping build, after the generic host targets exist.
-function(axle_add_plugin_module target kind)
-    if(NOT target IN_LIST AXLE_SELECTED_PLUGIN_MODULES)
+function(kite_add_plugin_module target kind)
+    if(NOT target IN_LIST KITE_SELECTED_PLUGIN_MODULES)
         return()
     endif()
-    if(NOT kind STREQUAL "runtime" OR NOT AXLE_PLUGIN_${target}_KIND STREQUAL "runtime")
+    if(NOT kind STREQUAL "runtime" OR NOT KITE_PLUGIN_${target}_KIND STREQUAL "runtime")
         message(FATAL_ERROR "Shipping modules must be Runtime modules: ${target}")
     endif()
     add_library(${target} STATIC ${ARGN})
-    set_property(TARGET ${target} PROPERTY AXLE_SDK_MODULE TRUE)
+    set_property(TARGET ${target} PROPERTY KITE_SDK_MODULE TRUE)
     target_compile_features(${target} PRIVATE cxx_std_20)
     string(HEX "${target}" entryIdentity)
     target_compile_definitions(${target} PRIVATE
-        AXLE_PLUGIN_ID="${AXLE_PLUGIN_${target}_ID}"
-        AXLE_PLUGIN_MODULE_NAME="${target}"
-        AXLE_PLUGIN_BUILD_CONFIGURATION="$<CONFIG>"
-        AXLE_PLUGIN_SDK_FINGERPRINT="${AXLE_PLUGIN_SDK_HASH}-$<CONFIG>"
-        AXLE_PLUGIN_TOOLCHAIN_FINGERPRINT="${AXLE_PLUGIN_TOOLCHAIN_ID}-$<CONFIG>"
-        ax_plugin_get_descriptor=axle_static_${entryIdentity}_get_descriptor
-        ax_plugin_start=axle_static_${entryIdentity}_start
-        ax_plugin_stop=axle_static_${entryIdentity}_stop)
-    target_link_libraries(${target} PRIVATE Axle::PluginSDK Axle::RuntimeHost)
+        KITE_PLUGIN_ID="${KITE_PLUGIN_${target}_ID}"
+        KITE_PLUGIN_MODULE_NAME="${target}"
+        KITE_PLUGIN_BUILD_CONFIGURATION="$<CONFIG>"
+        KITE_PLUGIN_SDK_FINGERPRINT="${KITE_PLUGIN_SDK_HASH}-$<CONFIG>"
+        KITE_PLUGIN_TOOLCHAIN_FINGERPRINT="${KITE_PLUGIN_TOOLCHAIN_ID}-$<CONFIG>"
+        kite_plugin_get_descriptor=kite_static_${entryIdentity}_get_descriptor
+        kite_plugin_start=kite_static_${entryIdentity}_start
+        kite_plugin_stop=kite_static_${entryIdentity}_stop)
+    target_link_libraries(${target} PRIVATE Kite::PluginSDK Kite::RuntimeHost)
     if(MSVC)
         target_compile_options(${target} PRIVATE /EHsc /GR /utf-8)
     endif()
 endfunction()
-function(axle_link_selected_runtime product)
-    target_link_libraries(${product} PRIVATE ${AXLE_SELECTED_PLUGIN_MODULES})
+function(kite_link_selected_runtime product)
+    target_link_libraries(${product} PRIVATE ${KITE_SELECTED_PLUGIN_MODULES})
 endfunction()
-function(axle_validate_plugin_module target)
-    get_target_property(managed ${target} AXLE_SDK_MODULE)
+function(kite_validate_plugin_module target)
+    get_target_property(managed ${target} KITE_SDK_MODULE)
     if(NOT managed)
-        message(FATAL_ERROR "Selected module must use axle_add_plugin_module: ${target}")
+        message(FATAL_ERROR "Selected module must use kite_add_plugin_module: ${target}")
     endif()
     get_target_property(base ${target} SOURCE_DIR)
-    set(allowedRoots ${AXLE_FROZEN_PLUGIN_ROOTS} "${CMAKE_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/Engine/PluginSDK/include")
+    set(allowedRoots ${KITE_FROZEN_PLUGIN_ROOTS} "${CMAKE_BINARY_DIR}" "${CMAKE_SOURCE_DIR}/Engine/PluginSDK/include")
     foreach(property SOURCES INCLUDE_DIRECTORIES INTERFACE_INCLUDE_DIRECTORIES)
         get_target_property(inputs ${target} ${property})
         if(NOT inputs)
@@ -58,7 +58,7 @@ function(axle_validate_plugin_module target)
             endif()
         endforeach()
     endforeach()
-    set(allowedLinks ${AXLE_SELECTED_PLUGIN_MODULES} Axle::PluginSDK Axle::RuntimeHost)
+    set(allowedLinks ${KITE_SELECTED_PLUGIN_MODULES} Kite::PluginSDK Kite::RuntimeHost)
     foreach(property LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
         get_target_property(links ${target} ${property})
         if(NOT links)

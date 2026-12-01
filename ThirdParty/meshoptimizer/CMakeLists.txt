@@ -1,4 +1,4 @@
-add_library(AxleMeshOptimizer STATIC
+add_library(KiteMeshOptimizer STATIC
     src/allocator.cpp
     src/clusterizer.cpp
     src/indexanalyzer.cpp
@@ -21,9 +21,9 @@ add_library(AxleMeshOptimizer STATIC
     src/vertexfilter.cpp
     src/vfetchoptimizer.cpp
 )
-target_include_directories(AxleMeshOptimizer PUBLIC
+target_include_directories(KiteMeshOptimizer PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
 )
 if(MSVC)
-    target_compile_options(AxleMeshOptimizer PRIVATE /W0 /FS)
+    target_compile_options(KiteMeshOptimizer PRIVATE /W0 /FS)
 endif()

@@ -1,7 +1,7 @@
-#include <Axle/UI/UITypes.hpp>
+#include <Kite/UI/UITypes.hpp>
 #include <algorithm>
 
-namespace Axle {
+namespace Kite {
 
     const char* UIAnchorToString(UIAnchor anchor) {
         switch (anchor) {
@@ -104,4 +104,4 @@ namespace Axle {
         return false;
     }
 
-} // namespace Axle
+} // namespace Kite

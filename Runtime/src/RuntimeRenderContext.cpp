@@ -1,9 +1,9 @@
 #include "RuntimeRenderContext.hpp"
-#include <Axle/RenderService.hpp>
-#include <Axle/Window.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/Window.hpp>
 #include <stdexcept>
 
-namespace Axle {
+namespace Kite {
     RuntimeRenderContext::RuntimeRenderContext(const Window& window) {
         RHI::RHISwapChainDesc desc; desc.VSync = window.IsVSync(); desc.FramesInFlight = 3;
         if (!m_Presenter.Init(window.GetNativeWindow(), desc)) throw std::runtime_error("Runtime presentation initialization failed");

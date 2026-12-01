@@ -1,31 +1,31 @@
 #include "RenderTestCommon.hpp"
 #include "RHIReadback.hpp"
 
-#include <Axle/Components.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RenderQualityPreset.hpp>
-#include <Axle/RenderService.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIPresentationContext.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIViewTargets.hpp>
-#include <Axle/MaterialSurfaceShader.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RenderQualityPreset.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIPresentationContext.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -47,8 +47,8 @@
 #include <string_view>
 #include <vector>
 
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 
 namespace {
 
@@ -571,7 +571,7 @@ namespace {
         const glm::vec3 camPos{0.0f, 4.5f, 13.5f};
         spec.Camera.SetViewMatrix(glm::lookAt(camPos, glm::vec3{0.0f, 1.2f, 0.0f}, glm::vec3{0.0f, 1.0f, 0.0f}), camPos);
 
-        // Add primary Scene Camera entity too so serialized .axlescene opens with identical camera
+        // Add primary Scene Camera entity too so serialized .kitescene opens with identical camera
         {
             auto e = scene.CreateEntity("MainCamera");
             auto& tc = e.GetComponent<TransformComponent>();
@@ -979,7 +979,7 @@ cbuffer MaterialParameters : register(b2, space0) {
 };
 )";
                 const std::string fn = std::string(R"(
-MaterialSurface AxleEvaluateMaterial(float2 uv) {
+MaterialSurface KiteEvaluateMaterial(float2 uv) {
     // U11-C3 shader rev )") + std::to_string(version) + " " + extraPad + R"(
     MaterialSurface surface = (MaterialSurface)0;
     surface.BaseColor = float3()" + rLit + ", " + gLit + ", " + bLit + R"() * saturate(U11C3Pulse);
@@ -1987,7 +1987,7 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    Axle::RenderTests::ConfigureFailureReporting();
+    Kite::RenderTests::ConfigureFailureReporting();
     Log::Init();
     JobSystem::Init(4);
 
@@ -1996,7 +1996,7 @@ int main(int argc, char** argv) {
     if (opt.Mode == "export-scene") {
         auto spec = BuildWorkloadScene(false, 16.0f / 9.0f);
         const std::filesystem::path outPath = opt.SceneOut.empty()
-            ? std::filesystem::path("build/agent-runs/u10d2/workload/U10D2_Workload.axlescene")
+            ? std::filesystem::path("build/agent-runs/u10d2/workload/U10D2_Workload.kitescene")
             : std::filesystem::path(opt.SceneOut);
         SceneSerializer serializer(spec.ScenePtr.get(), nullptr);
         const bool ok = EnsureOutputDirectory(outPath) && serializer.Serialize(outPath);

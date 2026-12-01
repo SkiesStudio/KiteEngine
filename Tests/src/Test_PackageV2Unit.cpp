@@ -1,8 +1,8 @@
-#include <Axle/CryptoHash.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/CryptoHash.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/Path.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -25,7 +25,7 @@
 #include <winioctl.h>
 #endif
 
-using namespace Axle;
+using namespace Kite;
 
 namespace {
 
@@ -50,7 +50,7 @@ namespace {
 
     std::vector<uint8_t> MakeCompressibleData(size_t size, uint32_t seed) {
         std::vector<uint8_t> out(size);
-        const char* pattern = "AxleEngine_AXPK_v2_Compressible_Block_Header_";
+        const char* pattern = "KiteEngine_KTPK_v2_Compressible_Block_Header_";
         const size_t patLen = std::strlen(pattern);
         for (size_t i = 0; i < size; ++i) {
             out[i] = (i % 64 < patLen) ? static_cast<uint8_t>(pattern[i % 64]) : static_cast<uint8_t>('A' + ((i + seed) % 4));
@@ -120,7 +120,7 @@ namespace {
 
     bool TestHeaderAndLZ4Policy(const std::filesystem::path& workDir) {
         static_assert(sizeof(PackageHeader) == 56);
-        const std::filesystem::path pakPath = workDir / "lz4_policy.axlepak";
+        const std::filesystem::path pakPath = workDir / "lz4_policy.kitepak";
 
         const auto compPayload = MakeCompressibleData(16384, 1);
         const auto rawPayload = MakeIncompressibleData(4096, 77);
@@ -137,8 +137,8 @@ namespace {
 
         Package pkg;
         std::string err;
-        PKG_CHECK(pkg.Open(pakPath, &err), "Open AXPK v2 archive");
-        PKG_CHECK(pkg.GetHeader().Version == 2, "Archive header reports AXPK v2");
+        PKG_CHECK(pkg.Open(pakPath, &err), "Open KTPK v2 archive");
+        PKG_CHECK(pkg.GetHeader().Version == 2, "Archive header reports KTPK v2");
         PKG_CHECK(pkg.GetEntryCount() == 4, "Archive contains 4 entries");
         PKG_CHECK(pkg.VerifyIntegrity(&err), "VerifyIntegrity succeeds on clean v2 archive");
 
@@ -168,7 +168,7 @@ namespace {
     }
 
     bool TestConcurrentPread(const std::filesystem::path& workDir) {
-        const std::filesystem::path pakPath = workDir / "concurrent_pread.axlepak";
+        const std::filesystem::path pakPath = workDir / "concurrent_pread.kitepak";
         constexpr size_t kEntryNum = 64;
         std::vector<std::string> keys;
         std::vector<std::vector<uint8_t>> payloads;
@@ -262,8 +262,8 @@ namespace {
                   "Reject unknown compression codec");
 
 #ifdef _WIN32
-        // 2. Real Win32 NTFS sparse > 4 GiB AXPK v2 read test
-        const std::filesystem::path sparsePath = workDir / "sparse_over_4gb.axlepak";
+        // 2. Real Win32 NTFS sparse > 4 GiB KTPK v2 read test
+        const std::filesystem::path sparsePath = workDir / "sparse_over_4gb.kitepak";
         std::filesystem::remove(sparsePath);
         HANDLE hFile = CreateFileW(sparsePath.c_str(), GENERIC_WRITE | GENERIC_READ, 0, nullptr,
                                    CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -288,7 +288,7 @@ namespace {
 
         const uint64_t tocOffset = highOffset + highPayload.size();
         PackageHeader hdr{};
-        std::memcpy(hdr.Magic, "AXPK", 4);
+        std::memcpy(hdr.Magic, "KTPK", 4);
         hdr.Version = 2;
         hdr.EntryCount = 1;
         hdr.DataOffset = sizeof(PackageHeader);
@@ -299,7 +299,7 @@ namespace {
 
         DWORD written = 0;
         PKG_CHECK(WriteFile(hFile, &hdr, sizeof(hdr), &written, nullptr) && written == sizeof(hdr),
-                  "Write sparse AXPK v2 header");
+                  "Write sparse KTPK v2 header");
 
         LARGE_INTEGER seekPos{};
         seekPos.QuadPart = static_cast<LONGLONG>(highOffset);
@@ -313,7 +313,7 @@ namespace {
         CloseHandle(hFile);
 
         Package sparsePkg;
-        PKG_CHECK(sparsePkg.Open(sparsePath, &err), "Open sparse > 4 GiB AXPK v2 archive");
+        PKG_CHECK(sparsePkg.Open(sparsePath, &err), "Open sparse > 4 GiB KTPK v2 archive");
         PKG_CHECK(sparsePkg.VerifyIntegrity(&err), "VerifyIntegrity on sparse > 4 GiB archive");
         std::vector<uint8_t> readBack;
         PKG_CHECK(sparsePkg.TryReadEntry("high/above_4gb.txt", readBack, &err) && readBack == highPayload,
@@ -325,7 +325,7 @@ namespace {
     }
 
     bool TestCorruptionTruncationAndBombs(const std::filesystem::path& workDir) {
-        const std::filesystem::path basePak = workDir / "fault_base.axlepak";
+        const std::filesystem::path basePak = workDir / "fault_base.kitepak";
         const auto compData = MakeCompressibleData(8192, 9);
         const auto rawData = MakeIncompressibleData(512, 19);
         {
@@ -345,17 +345,17 @@ namespace {
             std::memcpy(&hdr, v1.data(), sizeof(hdr));
             hdr.Version = 1;
             std::memcpy(v1.data(), &hdr, sizeof(hdr));
-            const auto p = workDir / "bad_v1.axlepak";
+            const auto p = workDir / "bad_v1.kitepak";
             WriteBinaryRaw(p, v1);
             Package pkg;
             std::string err;
-            PKG_CHECK(!pkg.Open(p, &err), "Reject legacy AXPK v1 header");
+            PKG_CHECK(!pkg.Open(p, &err), "Reject legacy KTPK v1 header");
         }
 
         // 2. Truncated archive rejection
         {
             std::vector<uint8_t> trunc(cleanBytes.begin(), cleanBytes.end() - 10);
-            const auto p = workDir / "truncated.axlepak";
+            const auto p = workDir / "truncated.kitepak";
             WriteBinaryRaw(p, trunc);
             Package pkg;
             std::string err;
@@ -366,7 +366,7 @@ namespace {
         {
             std::vector<uint8_t> badToc = cleanBytes;
             badToc[badToc.size() - 5] ^= 0x55;
-            const auto p = workDir / "tampered_toc.axlepak";
+            const auto p = workDir / "tampered_toc.kitepak";
             WriteBinaryRaw(p, badToc);
             Package pkg;
             std::string err;
@@ -386,7 +386,7 @@ namespace {
 
             std::vector<uint8_t> badComp = cleanBytes;
             badComp[static_cast<size_t>(compOff)] ^= 0xFF;
-            const auto pComp = workDir / "tampered_comp.axlepak";
+            const auto pComp = workDir / "tampered_comp.kitepak";
             WriteBinaryRaw(pComp, badComp);
             Package pkgComp;
             std::string err;
@@ -401,7 +401,7 @@ namespace {
 
             std::vector<uint8_t> badRaw = cleanBytes;
             badRaw[static_cast<size_t>(rawOff)] ^= 0xFF;
-            const auto pRaw = workDir / "tampered_raw.axlepak";
+            const auto pRaw = workDir / "tampered_raw.kitepak";
             WriteBinaryRaw(pRaw, badRaw);
             Package pkgRaw;
             PKG_CHECK(pkgRaw.Open(pRaw, &err), "Open pak with tampered raw payload");
@@ -413,7 +413,7 @@ namespace {
 
         // 5. Crafted LZ4 bomb & duplicate normalized TOC key (valid TOCCRC32)
         {
-            const std::filesystem::path cleanOne = workDir / "bomb_src.axlepak";
+            const std::filesystem::path cleanOne = workDir / "bomb_src.kitepak";
             {
                 PackageWriter w;
                 PKG_CHECK(w.Begin(cleanOne), "Begin bomb base");
@@ -439,7 +439,7 @@ namespace {
                 hdr.TableOfContentsSize = toc.size();
                 hdr.TOCCRC32 = PackageWriter::CalculateCRC32(toc.data(), toc.size());
                 std::memcpy(crafted.data(), &hdr, sizeof(hdr));
-                const auto p = workDir / "bomb_oversize.axlepak";
+                const auto p = workDir / "bomb_oversize.kitepak";
                 WriteBinaryRaw(p, crafted);
                 Package pkg;
                 std::string err;
@@ -458,7 +458,7 @@ namespace {
                 hdr.TableOfContentsSize = toc.size();
                 hdr.TOCCRC32 = PackageWriter::CalculateCRC32(toc.data(), toc.size());
                 std::memcpy(crafted.data(), &hdr, sizeof(hdr));
-                const auto p = workDir / "bomb_inflated.axlepak";
+                const auto p = workDir / "bomb_inflated.kitepak";
                 WriteBinaryRaw(p, crafted);
                 Package pkg;
                 std::string err;
@@ -482,7 +482,7 @@ namespace {
                 hdr.TableOfContentsSize = toc.size();
                 hdr.TOCCRC32 = PackageWriter::CalculateCRC32(toc.data(), toc.size());
                 std::memcpy(crafted.data(), &hdr, sizeof(hdr));
-                const auto p = workDir / "dup_toc.axlepak";
+                const auto p = workDir / "dup_toc.kitepak";
                 WriteBinaryRaw(p, crafted);
                 Package pkg;
                 std::string err;
@@ -496,7 +496,7 @@ namespace {
     bool TestDuplicateWriterKeyAndDeterminism(const std::filesystem::path& workDir) {
         // 1. Writer duplicate normalized key rejection
         {
-            const auto pDup = workDir / "dup_writer.axlepak";
+            const auto pDup = workDir / "dup_writer.kitepak";
             PackageWriter writer;
             PKG_CHECK(writer.Begin(pDup), "Begin dup writer");
             PKG_CHECK(writer.AddData("assets/textures/dup.png", "abc", 3), "First key succeeds");
@@ -520,8 +520,8 @@ namespace {
             });
         }
 
-        const auto pakA = workDir / "determinism_a.axlepak";
-        const auto pakB = workDir / "determinism_b.axlepak";
+        const auto pakA = workDir / "determinism_a.kitepak";
+        const auto pakB = workDir / "determinism_b.kitepak";
 
         {
             PackageWriter wA;
@@ -543,7 +543,7 @@ namespace {
         bool okA = false, okB = false;
         const SHA256Digest digA = SHA256Hasher::ComputeFile(pakA, &okA);
         const SHA256Digest digB = SHA256Hasher::ComputeFile(pakB, &okB);
-        PKG_CHECK(okA && okB && digA == digB, "Reversed-order builds produce bit-identical AXPK v2 SHA-256");
+        PKG_CHECK(okA && okB && digA == digB, "Reversed-order builds produce bit-identical KTPK v2 SHA-256");
 
         Package checkA;
         PKG_CHECK(checkA.Open(pakA), "Open deterministic archive");
@@ -555,8 +555,8 @@ namespace {
 } // namespace
 
 int main() {
-    Axle::Log::Init();
-    const std::filesystem::path workDir = PathFromUtf8(AXLE_TEST_WORKSPACE_DIR) / "PackageV2Unit";
+    Kite::Log::Init();
+    const std::filesystem::path workDir = PathFromUtf8(KITE_TEST_WORKSPACE_DIR) / "PackageV2Unit";
     std::error_code ec;
     std::filesystem::remove_all(workDir, ec);
     std::filesystem::create_directories(workDir, ec);

@@ -1,10 +1,10 @@
-#include <Axle/UI/UINode.hpp>
+#include <Kite/UI/UINode.hpp>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 
-namespace Axle {
+namespace Kite {
 
     bool UINode::TryParseHexColor(std::string_view hexStr, glm::vec4& outColor) {
         if (hexStr.empty()) return false;
@@ -416,4 +416,4 @@ namespace Axle {
         canvas.DrawRect(ComputedRect, currentStyle);
     }
 
-} // namespace Axle
+} // namespace Kite

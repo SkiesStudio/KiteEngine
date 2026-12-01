@@ -1,26 +1,26 @@
-#include <Axle/GPUIndirectCuller.hpp>
-#include <Axle/GPUInstanceData.hpp>
-#include <Axle/GPUInstanceStream.hpp>
-#include <Axle/LODSelection.hpp>
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RenderWorld.hpp>
-#include <Axle/SceneRenderSettings.hpp>
-#include <Axle/UnifiedGeometryArena.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/ScriptHotReloadManager.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIViewTargets.hpp>
+#include <Kite/GPUIndirectCuller.hpp>
+#include <Kite/GPUInstanceData.hpp>
+#include <Kite/GPUInstanceStream.hpp>
+#include <Kite/LODSelection.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/SceneRenderSettings.hpp>
+#include <Kite/UnifiedGeometryArena.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/ScriptHotReloadManager.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -47,11 +47,11 @@
     } while (0)
 
 namespace {
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
 
     std::string LoadShaderText(const char* filename) {
-        const std::filesystem::path full = std::filesystem::path(AXLE_SHADER_DIR) / filename;
+        const std::filesystem::path full = std::filesystem::path(KITE_SHADER_DIR) / filename;
         std::ifstream ifs(full);
         if (!ifs) return {};
         std::ostringstream ss;
@@ -422,9 +422,9 @@ namespace {
         const RHIShaderFormat fmt = (backend == RHIType::Vulkan) ? RHIShaderFormat::SPIRV : RHIShaderFormat::DXIL;
         RHIShaderCompileDesc vsd{}, psd{};
         vsd.Source = shaderSrc; vsd.EntryPoint = "VSMain"; vsd.Stage = RHIShaderStage::Vertex;
-        vsd.Format = fmt; vsd.ShaderModel = "6_0"; vsd.HLSLVersion = "2021"; vsd.IncludeDirs = { AXLE_SHADER_DIR };
+        vsd.Format = fmt; vsd.ShaderModel = "6_0"; vsd.HLSLVersion = "2021"; vsd.IncludeDirs = { KITE_SHADER_DIR };
         psd.Source = shaderSrc; psd.EntryPoint = "PSMain"; psd.Stage = RHIShaderStage::Fragment;
-        psd.Format = fmt; psd.ShaderModel = "6_0"; psd.HLSLVersion = "2021"; psd.IncludeDirs = { AXLE_SHADER_DIR };
+        psd.Format = fmt; psd.ShaderModel = "6_0"; psd.HLSLVersion = "2021"; psd.IncludeDirs = { KITE_SHADER_DIR };
         const auto vsRes = compiler.Compile(vsd);
         const auto psRes = compiler.Compile(psd);
         IND_CULL_CHECK(vsRes.Success && psRes.Success, "Compile GPUArenaIndirectDraw shaders");
@@ -826,8 +826,8 @@ namespace {
 int main(int argc, char** argv) {
     const std::string mode = (argc > 1 && argv[1]) ? argv[1] : "cpu";
     if (mode == "cpu") return RunCPUTests() ? 0 : 1;
-    if (mode == "vulkan" || mode == "vk") return RunGPUTests(Axle::RHI::RHIType::Vulkan) ? 0 : 1;
-    if (mode == "dx12" || mode == "d3d12") return RunGPUTests(Axle::RHI::RHIType::Direct3D12) ? 0 : 1;
+    if (mode == "vulkan" || mode == "vk") return RunGPUTests(Kite::RHI::RHIType::Vulkan) ? 0 : 1;
+    if (mode == "dx12" || mode == "d3d12") return RunGPUTests(Kite::RHI::RHIType::Direct3D12) ? 0 : 1;
     std::cerr << "Unknown mode: " << mode << " (expected cpu | dx12 | vulkan)\n";
     return 1;
 }

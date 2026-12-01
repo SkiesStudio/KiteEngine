@@ -1,18 +1,18 @@
-#include <Axle/AnimationSceneBinding.hpp>
-#include <Axle/AnimationResources.hpp>
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/AnimationSceneBinding.hpp>
+#include <Kite/AnimationResources.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <ostream>
 #include <type_traits>
 
-namespace Axle {
+namespace Kite {
 namespace {
 std::string TrimLine(const std::string& str) {
     const size_t first = str.find_first_not_of(" \t\r\n");
@@ -222,11 +222,11 @@ bool MakeUniqueAnimatorController(SkeletalMeshComponent* mesh,
     const std::filesystem::path dir = sourcePath.parent_path();
     const std::string stem = PathToUtf8(sourcePath.stem());
 
-    std::filesystem::path uniquePath = dir / (stem + "_Unique.axleasset");
+    std::filesystem::path uniquePath = dir / (stem + "_Unique.kiteasset");
     int suffix = 1;
     std::error_code ec;
     while (std::filesystem::exists(uniquePath, ec)) {
-        uniquePath = dir / (stem + "_Unique_" + std::to_string(suffix++) + ".axleasset");
+        uniquePath = dir / (stem + "_Unique_" + std::to_string(suffix++) + ".kiteasset");
     }
 
     def.Id = GenerateAnimationId();

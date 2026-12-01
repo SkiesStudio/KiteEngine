@@ -1,12 +1,12 @@
-#include <Axle/EnvironmentBake.hpp>
-#include <Axle/JobSystem.hpp>
+#include <Kite/EnvironmentBake.hpp>
+#include <Kite/JobSystem.hpp>
 #include <glm/gtc/constants.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
 
-namespace Axle {
+namespace Kite {
 namespace {
 constexpr double Pi=glm::pi<double>();
 bool Fail(std::string* error,const char* message) {if(error)*error=message;return false;}

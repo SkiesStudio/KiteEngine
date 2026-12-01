@@ -1,12 +1,12 @@
-#include <AxleSpline/SplineComponent.hpp>
-#include <AxleSpline/Curve3D.hpp>
-#include <AxleSpline/TrackGenerator.hpp>
-#include <AxleSpline/SplineSerializer.hpp>
-#include <AxleSpline/SplinePluginRuntime.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
+#include <KiteSpline/SplineComponent.hpp>
+#include <KiteSpline/Curve3D.hpp>
+#include <KiteSpline/TrackGenerator.hpp>
+#include <KiteSpline/SplineSerializer.hpp>
+#include <KiteSpline/SplinePluginRuntime.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
 
 #include <iostream>
 #include <fstream>
@@ -30,7 +30,7 @@ namespace {
 std::filesystem::path FindRepoRoot(const std::filesystem::path& start) {
     auto current = std::filesystem::absolute(start);
     while (!current.empty()) {
-        if (std::filesystem::exists(current / "Plugins/Spline/Spline.axleplugin")) {
+        if (std::filesystem::exists(current / "Plugins/Spline/Spline.kiteplugin")) {
             return current;
         }
         if (current == current.parent_path()) break;
@@ -44,21 +44,21 @@ std::filesystem::path FindRepoRoot(const std::filesystem::path& start) {
 // -----------------------------------------------------------------------------
 bool Test_SplineManifest(const std::filesystem::path& repoRoot) {
     std::cout << "\n[TEST 1] Spline Manifest Validation..." << std::endl;
-    const auto manifestPath = repoRoot / "Plugins/Spline/Spline.axleplugin";
-    TEST_CHECK(std::filesystem::exists(manifestPath), "Spline.axleplugin must exist");
+    const auto manifestPath = repoRoot / "Plugins/Spline/Spline.kiteplugin";
+    TEST_CHECK(std::filesystem::exists(manifestPath), "Spline.kiteplugin must exist");
 
     std::ifstream file(manifestPath);
-    TEST_CHECK(file.is_open(), "Spline.axleplugin must be readable");
+    TEST_CHECK(file.is_open(), "Spline.kiteplugin must be readable");
     std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
 
-    TEST_CHECK(content.find("\"id\": \"axle.spline\"") != std::string::npos, "Plugin ID must be axle.spline");
+    TEST_CHECK(content.find("\"id\": \"kite.spline\"") != std::string::npos, "Plugin ID must be kite.spline");
     TEST_CHECK(content.find("\"name\": \"Spline\"") != std::string::npos, "Plugin name must be Spline");
     TEST_CHECK(content.find("\"version\": \"1.0.0\"") != std::string::npos, "Plugin version must be 1.0.0");
     TEST_CHECK(content.find("\"SplineRuntime\"") != std::string::npos, "Must declare SplineRuntime module");
     TEST_CHECK(content.find("\"SplineEditor\"") != std::string::npos, "Must declare SplineEditor module");
     TEST_CHECK(content.find("\"dependencies\": [\"SplineRuntime\"]") != std::string::npos, "Editor module must depend on SplineRuntime");
 
-    std::cout << "  -> PASS: Spline manifest conforms to Axle plugin specification." << std::endl;
+    std::cout << "  -> PASS: Spline manifest conforms to Kite plugin specification." << std::endl;
     return true;
 }
 
@@ -69,7 +69,7 @@ bool Test_Curve3DMath() {
     std::cout << "\n[TEST 2] Curve3D Mathematics & RMF Orthonormality..." << std::endl;
 
     // Catmull-Rom closed loop
-    Axle::Spline::Curve3D catmull(Axle::Spline::SplineType::CatmullRom, true);
+    Kite::Spline::Curve3D catmull(Kite::Spline::SplineType::CatmullRom, true);
     catmull.AddNode({ glm::vec3(-50.0f, 0.0f, -50.0f), 0.0f, 1.0f });
     catmull.AddNode({ glm::vec3(50.0f, 0.0f, -50.0f), 15.0f, 1.0f });
     catmull.AddNode({ glm::vec3(50.0f, 0.0f, 50.0f), 15.0f, 1.0f });
@@ -104,7 +104,7 @@ bool Test_Curve3DMath() {
     }
 
     // Cubic Bezier verification
-    Axle::Spline::Curve3D bezier(Axle::Spline::SplineType::CubicBezier, false);
+    Kite::Spline::Curve3D bezier(Kite::Spline::SplineType::CubicBezier, false);
     bezier.AddNode({ glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(-5.0f, 0.0f, 0.0f), glm::vec3(5.0f, 0.0f, 0.0f) });
     bezier.AddNode({ glm::vec3(20.0f, 10.0f, 0.0f), glm::vec3(-5.0f, 0.0f, 0.0f), glm::vec3(5.0f, 0.0f, 0.0f) });
     bezier.RebuildCache();
@@ -122,7 +122,7 @@ bool Test_Curve3DMath() {
 bool Test_TrackGeometry() {
     std::cout << "\n[TEST 3] Track Geometry & Mesh Generation..." << std::endl;
 
-    Axle::Spline::SplineComponent sc(Axle::Spline::SplineType::CatmullRom, true);
+    Kite::Spline::SplineComponent sc(Kite::Spline::SplineType::CatmullRom, true);
     sc.TrackWidth = 10.0f;
     sc.StepDistance = 2.0f;
     sc.GenerateCurbs = true;
@@ -134,7 +134,7 @@ bool Test_TrackGeometry() {
     sc.Curve.AddNode({ glm::vec3(-40.0f, 0.0f, 40.0f), 0.0f, 1.0f });
     sc.Curve.RebuildCache();
 
-    auto mesh = Axle::Spline::TrackGenerator::GenerateTrackMesh(sc.Curve, sc);
+    auto mesh = Kite::Spline::TrackGenerator::GenerateTrackMesh(sc.Curve, sc);
     TEST_CHECK(!mesh.IsEmpty(), "Generated mesh must not be empty");
     TEST_CHECK(mesh.GetVertexCount() > 100, "Vertex count must be significant");
     TEST_CHECK(mesh.GetTriangleCount() > 100, "Triangle count must be significant");
@@ -142,8 +142,8 @@ bool Test_TrackGeometry() {
     TEST_CHECK(mesh.Indices.size() % 3 == 0, "Indices must be a multiple of 3");
 
     // Empty curve test
-    Axle::Spline::Curve3D emptyCurve;
-    auto emptyMesh = Axle::Spline::TrackGenerator::GenerateTrackMesh(emptyCurve, sc);
+    Kite::Spline::Curve3D emptyCurve;
+    auto emptyMesh = Kite::Spline::TrackGenerator::GenerateTrackMesh(emptyCurve, sc);
     TEST_CHECK(emptyMesh.IsEmpty(), "Empty curve must produce empty mesh data");
 
     std::cout << "  -> PASS: Track mesh generation with curbs and guardrails verified ("
@@ -157,35 +157,35 @@ bool Test_TrackGeometry() {
 bool Test_PhysicsColliderLifecycle() {
     std::cout << "\n[TEST 4] Jolt Physics Collider Lifecycle..." << std::endl;
 
-    Axle::PhysicsEngine::Init();
-    Axle::PhysicsScene physicsScene;
+    Kite::PhysicsEngine::Init();
+    Kite::PhysicsScene physicsScene;
 
-    Axle::Spline::SplineComponent sc(Axle::Spline::SplineType::CatmullRom, true);
+    Kite::Spline::SplineComponent sc(Kite::Spline::SplineType::CatmullRom, true);
     sc.Curve.AddNode({ glm::vec3(-30.0f, 0.0f, -30.0f), 0.0f, 1.0f });
     sc.Curve.AddNode({ glm::vec3(30.0f, 0.0f, -30.0f), 0.0f, 1.0f });
     sc.Curve.AddNode({ glm::vec3(30.0f, 0.0f, 30.0f), 0.0f, 1.0f });
     sc.Curve.AddNode({ glm::vec3(-30.0f, 0.0f, 30.0f), 0.0f, 1.0f });
     sc.Curve.RebuildCache();
 
-    auto mesh = Axle::Spline::TrackGenerator::GenerateTrackMesh(sc.Curve, sc);
+    auto mesh = Kite::Spline::TrackGenerator::GenerateTrackMesh(sc.Curve, sc);
     TEST_CHECK(!mesh.IsEmpty(), "Mesh must be generated");
 
     // Create collider
-    sc.RuntimeBodyID = Axle::Spline::TrackGenerator::CreatePhysicsCollider(mesh, sc, physicsScene);
+    sc.RuntimeBodyID = Kite::Spline::TrackGenerator::CreatePhysicsCollider(mesh, sc, physicsScene);
     TEST_CHECK(!sc.RuntimeBodyID.IsInvalid(), "Collider BodyID must be valid");
     TEST_CHECK(physicsScene.IsBodyValid(sc.RuntimeBodyID), "PhysicsScene must recognize body as valid");
 
     // Destroy collider
-    Axle::Spline::TrackGenerator::DestroyPhysicsCollider(sc.RuntimeBodyID, physicsScene);
+    Kite::Spline::TrackGenerator::DestroyPhysicsCollider(sc.RuntimeBodyID, physicsScene);
     TEST_CHECK(!physicsScene.IsBodyValid(sc.RuntimeBodyID), "Body must no longer be valid in PhysicsScene after destruction");
 
     // Recreate collider (idempotence)
-    sc.RuntimeBodyID = Axle::Spline::TrackGenerator::CreatePhysicsCollider(mesh, sc, physicsScene);
+    sc.RuntimeBodyID = Kite::Spline::TrackGenerator::CreatePhysicsCollider(mesh, sc, physicsScene);
     TEST_CHECK(!sc.RuntimeBodyID.IsInvalid(), "Re-created collider BodyID must be valid");
     TEST_CHECK(physicsScene.IsBodyValid(sc.RuntimeBodyID), "Re-created collider must be active");
-    Axle::Spline::TrackGenerator::DestroyPhysicsCollider(sc.RuntimeBodyID, physicsScene);
+    Kite::Spline::TrackGenerator::DestroyPhysicsCollider(sc.RuntimeBodyID, physicsScene);
 
-    Axle::PhysicsEngine::Shutdown();
+    Kite::PhysicsEngine::Shutdown();
 
     std::cout << "  -> PASS: Jolt MeshShape collider creation, destruction, and reinitialization verified." << std::endl;
     return true;
@@ -197,7 +197,7 @@ bool Test_PhysicsColliderLifecycle() {
 bool Test_SerializerRoundTrip(const std::filesystem::path& repoRoot) {
     std::cout << "\n[TEST 5] Spline Serialization & Retained Scene Format Round-Trip..." << std::endl;
 
-    Axle::Spline::SplineComponent original(Axle::Spline::SplineType::CatmullRom, true);
+    Kite::Spline::SplineComponent original(Kite::Spline::SplineType::CatmullRom, true);
     original.TrackWidth = 12.0f;
     original.StepDistance = 1.5f;
     original.TextureRepeatV = 0.5f;
@@ -217,15 +217,15 @@ bool Test_SerializerRoundTrip(const std::filesystem::path& repoRoot) {
     original.Curve.RebuildCache();
 
     // Serialize to string
-    std::string serialized = Axle::Spline::SplineSerializer::SerializeToString(original);
+    std::string serialized = Kite::Spline::SplineSerializer::SerializeToString(original);
     TEST_CHECK(!serialized.empty(), "Serialized string must not be empty");
     TEST_CHECK(serialized.find("SplineComponent:") != std::string::npos, "Must contain SplineComponent header");
     TEST_CHECK(serialized.find("TrackWidth: 12") != std::string::npos, "TrackWidth must match");
     TEST_CHECK(serialized.find("GenerateCurbs: true") != std::string::npos, "GenerateCurbs must match");
 
     // Deserialize into fresh component
-    Axle::Spline::SplineComponent restored;
-    bool success = Axle::Spline::SplineSerializer::DeserializeFromString(serialized, restored);
+    Kite::Spline::SplineComponent restored;
+    bool success = Kite::Spline::SplineSerializer::DeserializeFromString(serialized, restored);
     TEST_CHECK(success, "Deserialization must succeed");
 
     TEST_CHECK(restored.TrackWidth == original.TrackWidth, "Restored TrackWidth match");
@@ -248,8 +248,8 @@ bool Test_SerializerRoundTrip(const std::filesystem::path& repoRoot) {
         TEST_CHECK(std::abs(origNodes[i].Scale - restNodes[i].Scale) < 1e-3f, "Node scale match");
     }
 
-    // Verify existing scene format fidelity from OffRoadTrack.axlescene
-    const auto scenePath = repoRoot / "Tests/Fixtures/Assets/scenes/OffRoadTrack.axlescene";
+    // Verify existing scene format fidelity from OffRoadTrack.kitescene
+    const auto scenePath = repoRoot / "Tests/Fixtures/Assets/scenes/OffRoadTrack.kitescene";
     if (std::filesystem::exists(scenePath)) {
         std::ifstream sceneFile(scenePath);
         std::string line;
@@ -267,12 +267,12 @@ bool Test_SerializerRoundTrip(const std::filesystem::path& repoRoot) {
             }
         }
         if (!splineLines.empty()) {
-            Axle::Spline::SplineComponent fixtureSpline;
-            bool parsedFixture = Axle::Spline::SplineSerializer::DeserializeComponent(fixtureSpline, "SplineComponent", splineLines);
-            TEST_CHECK(parsedFixture, "Must parse SplineComponent block from OffRoadTrack.axlescene");
+            Kite::Spline::SplineComponent fixtureSpline;
+            bool parsedFixture = Kite::Spline::SplineSerializer::DeserializeComponent(fixtureSpline, "SplineComponent", splineLines);
+            TEST_CHECK(parsedFixture, "Must parse SplineComponent block from OffRoadTrack.kitescene");
             TEST_CHECK(fixtureSpline.Curve.GetNodeCount() > 0, "Fixture spline must contain nodes");
             TEST_CHECK(fixtureSpline.TrackWidth == 8.0f, "Fixture spline track width must match authored value");
-            std::cout << "  -> OffRoadTrack.axlescene format verified: " << fixtureSpline.Curve.GetNodeCount() << " nodes loaded." << std::endl;
+            std::cout << "  -> OffRoadTrack.kitescene format verified: " << fixtureSpline.Curve.GetNodeCount() << " nodes loaded." << std::endl;
         }
     }
 
@@ -286,16 +286,16 @@ bool Test_SerializerRoundTrip(const std::filesystem::path& repoRoot) {
 bool Test_ComponentLifecycle() {
     std::cout << "\n[TEST 6] Component Cloning and Lifecycle Hooks..." << std::endl;
 
-    Axle::Spline::SplineComponent source(Axle::Spline::SplineType::CatmullRom, true);
+    Kite::Spline::SplineComponent source(Kite::Spline::SplineType::CatmullRom, true);
     source.Curve.AddNode({ glm::vec3(0.0f, 0.0f, 0.0f), 0.0f, 1.0f });
     source.Curve.AddNode({ glm::vec3(10.0f, 0.0f, 0.0f), 10.0f, 1.0f });
     source.Curve.RebuildCache();
     source.TrackWidth = 14.0f;
-    source.RuntimeBodyID = Axle::BodyID(42);
+    source.RuntimeBodyID = Kite::BodyID(42);
 
     // Deep clone
-    Axle::Spline::SplineComponent cloned = source;
-    cloned.RuntimeBodyID = Axle::BodyID{}; // As done in Clone hook
+    Kite::Spline::SplineComponent cloned = source;
+    cloned.RuntimeBodyID = Kite::BodyID{}; // As done in Clone hook
 
     TEST_CHECK(cloned.TrackWidth == 14.0f, "Cloned track width match");
     TEST_CHECK(cloned.RuntimeBodyID.IsInvalid(), "Cloned RuntimeBodyID must be reset to invalid");
@@ -313,7 +313,7 @@ bool Test_ComponentLifecycle() {
 
 int main(int argc, char** argv) {
     std::cout << "========================================================\n"
-              << "       AxleEngine Spline Plugin Headless Tests          \n"
+              << "       KiteEngine Spline Plugin Headless Tests          \n"
               << "========================================================" << std::endl;
 
     std::filesystem::path repoRoot = argc > 1 ? argv[1] : ".";

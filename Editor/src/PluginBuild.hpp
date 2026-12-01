@@ -1,12 +1,12 @@
 #pragma once
-#include <Axle/Plugin.hpp>
+#include <Kite/Plugin.hpp>
 #include <atomic>
 #include <filesystem>
 #include <string>
 #include <vector>
 #include <memory>
 #include <mutex>
-namespace Axle {
+namespace Kite {
 struct PluginBuildProgress {
     mutable std::mutex Mutex;
     std::string Stage;

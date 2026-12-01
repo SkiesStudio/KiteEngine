@@ -1,19 +1,19 @@
 #pragma once
-#include <Axle/ScriptableEntity.hpp>
-#include <Axle/ScriptRegistry.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/Input.hpp>
-#include <Axle/KeyCodes.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Scene.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/ScriptRegistry.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/Input.hpp>
+#include <Kite/KeyCodes.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Scene.hpp>
 #include <algorithm>
 #include <cmath>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
-class ThirdPersonCamera : public Axle::ScriptableEntity {
+class ThirdPersonCamera : public Kite::ScriptableEntity {
 public:
     // --- Live Inspector Tunable Fields ---
     std::string TargetTag = "Player";    // Tag of the character entity to follow
@@ -37,23 +37,23 @@ private:
 
 public:
     void OnCreate() override {
-        AXLE_INFO("ThirdPersonCamera: Attached to entity '{0}'", GetEntityName());
-        m_PrevMousePos = glm::vec2(Axle::Input::GetMouseX(), Axle::Input::GetMouseY());
+        KITE_INFO("ThirdPersonCamera: Attached to entity '{0}'", GetEntityName());
+        m_PrevMousePos = glm::vec2(Kite::Input::GetMouseX(), Kite::Input::GetMouseY());
     }
 
-    void OnLateUpdate(Axle::Timestep ts) override {
+    void OnLateUpdate(Kite::Timestep ts) override {
         UpdateCamera(ts);
     }
 
-    void UpdateCamera(Axle::Timestep ts) {
-        if (!HasComponent<Axle::TransformComponent>()) return;
-        auto& tc = GetComponent<Axle::TransformComponent>();
+    void UpdateCamera(Kite::Timestep ts) {
+        if (!HasComponent<Kite::TransformComponent>()) return;
+        auto& tc = GetComponent<Kite::TransformComponent>();
 
         float dt = ts.GetSeconds();
         if (dt <= 0.0f) return;
 
         // 1. Process Mouse Look Orbit Input
-        glm::vec2 currentMousePos(Axle::Input::GetMouseX(), Axle::Input::GetMouseY());
+        glm::vec2 currentMousePos(Kite::Input::GetMouseX(), Kite::Input::GetMouseY());
         if (m_FirstUpdate) {
             m_PrevMousePos = currentMousePos;
             m_CurrentPosition = tc.Translation;
@@ -65,8 +65,8 @@ public:
         m_PrevMousePos = currentMousePos;
 
         // Update yaw and pitch if right mouse button is held, or if cursor is locked
-        bool allowMouseLook = Axle::Input::IsMouseButtonPressed(Axle::MouseCode::ButtonRight) ||
-                              Axle::Input::IsMouseButtonPressed(Axle::MouseCode::ButtonLeft);
+        bool allowMouseLook = Kite::Input::IsMouseButtonPressed(Kite::MouseCode::ButtonRight) ||
+                              Kite::Input::IsMouseButtonPressed(Kite::MouseCode::ButtonLeft);
 
         if (allowMouseLook) {
             m_Yaw += mouseDelta.x * MouseSensitivity;
@@ -75,9 +75,9 @@ public:
         }
 
         // 2. Find Chase Target Entity
-        Axle::Entity target = FindTargetEntity();
+        Kite::Entity target = FindTargetEntity();
         glm::vec3 targetBasePos(0.0f);
-        if (target && target.HasComponent<Axle::TransformComponent>()) {
+        if (target && target.HasComponent<Kite::TransformComponent>()) {
             targetBasePos = glm::vec3(target.GetWorldTransform()[3]);
         }
 
@@ -124,14 +124,14 @@ public:
         tc.Rotation = m_CurrentRotation;
 
         // Sync Camera FOV if CameraComponent is present
-        if (HasComponent<Axle::CameraComponent>()) {
-            auto& cc = GetComponent<Axle::CameraComponent>();
+        if (HasComponent<Kite::CameraComponent>()) {
+            auto& cc = GetComponent<Kite::CameraComponent>();
             cc.FOV = FieldOfView;
         }
     }
 
     void OnDestroy() override {
-        AXLE_INFO("ThirdPersonCamera: Detached from entity '{0}'", GetEntityName());
+        KITE_INFO("ThirdPersonCamera: Detached from entity '{0}'", GetEntityName());
     }
 
     void SetYawPitch(float yawDeg, float pitchDeg) {
@@ -143,44 +143,44 @@ public:
     float GetPitch() const { return m_Pitch; }
 
     std::string GetEntityName() const {
-        return HasComponent<Axle::TagComponent>() ? GetComponent<Axle::TagComponent>().Tag : "Camera";
+        return HasComponent<Kite::TagComponent>() ? GetComponent<Kite::TagComponent>().Tag : "Camera";
     }
 
 private:
-    Axle::Entity FindTargetEntity() {
+    Kite::Entity FindTargetEntity() {
         if (GetEntity() && GetEntity().GetScene()) {
             auto* scene = GetEntity().GetScene();
 
             // First priority: Match by TargetTag
-            auto tagView = scene->GetRegistry().view<Axle::TagComponent>();
+            auto tagView = scene->GetRegistry().view<Kite::TagComponent>();
             for (auto ent : tagView) {
-                if (tagView.get<Axle::TagComponent>(ent).Tag == TargetTag) {
-                    return Axle::Entity{ ent, scene };
+                if (tagView.get<Kite::TagComponent>(ent).Tag == TargetTag) {
+                    return Kite::Entity{ ent, scene };
                 }
             }
 
             // Second priority: Any entity holding CharacterControllerComponent
-            auto ccView = scene->GetRegistry().view<Axle::CharacterControllerComponent>();
+            auto ccView = scene->GetRegistry().view<Kite::CharacterControllerComponent>();
             for (auto ent : ccView) {
-                return Axle::Entity{ ent, scene };
+                return Kite::Entity{ ent, scene };
             }
         }
         return {};
     }
 
 public:
-    AXLE_SCRIPT_FIELDS(ThirdPersonCamera,
-        AXLE_FIELD(TargetTag, "Tag of the target character entity to follow"),
-        AXLE_FIELD(Distance, 1.0f, 15.0f, "Spring-arm camera distance in meters"),
-        AXLE_FIELD(TargetHeightOffset, 0.0f, 3.0f, "Focus point vertical elevation above character base"),
-        AXLE_FIELD(MinElevation, 0.0f, 5.0f, "Minimum camera world height to prevent ground clipping"),
-        AXLE_FIELD(MouseSensitivity, 0.01f, 1.0f, "Mouse look orbit sensitivity"),
-        AXLE_FIELD(PositionLag, 1.0f, 30.0f, "Spring-arm position tracking smoothing speed"),
-        AXLE_FIELD(RotationLag, 1.0f, 30.0f, "Look-at rotation smoothing speed"),
-        AXLE_FIELD(MinPitch, -80.0f, 0.0f, "Minimum pitch limit in degrees"),
-        AXLE_FIELD(MaxPitch, 0.0f, 85.0f, "Maximum pitch limit in degrees"),
-        AXLE_FIELD(FieldOfView, 30.0f, 120.0f, "Camera perspective field of view in degrees")
+    KITE_SCRIPT_FIELDS(ThirdPersonCamera,
+        KITE_FIELD(TargetTag, "Tag of the target character entity to follow"),
+        KITE_FIELD(Distance, 1.0f, 15.0f, "Spring-arm camera distance in meters"),
+        KITE_FIELD(TargetHeightOffset, 0.0f, 3.0f, "Focus point vertical elevation above character base"),
+        KITE_FIELD(MinElevation, 0.0f, 5.0f, "Minimum camera world height to prevent ground clipping"),
+        KITE_FIELD(MouseSensitivity, 0.01f, 1.0f, "Mouse look orbit sensitivity"),
+        KITE_FIELD(PositionLag, 1.0f, 30.0f, "Spring-arm position tracking smoothing speed"),
+        KITE_FIELD(RotationLag, 1.0f, 30.0f, "Look-at rotation smoothing speed"),
+        KITE_FIELD(MinPitch, -80.0f, 0.0f, "Minimum pitch limit in degrees"),
+        KITE_FIELD(MaxPitch, 0.0f, 85.0f, "Maximum pitch limit in degrees"),
+        KITE_FIELD(FieldOfView, 30.0f, 120.0f, "Camera perspective field of view in degrees")
     )
 };
 
-AXLE_REGISTER_SCRIPT(ThirdPersonCamera);
+KITE_REGISTER_SCRIPT(ThirdPersonCamera);

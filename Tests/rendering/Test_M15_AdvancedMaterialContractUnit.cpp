@@ -1,21 +1,21 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/RenderContracts.hpp>
+#include <Kite/RenderContracts.hpp>
 #include "RenderContractOracles.hpp"
-#include <Axle/ResolvedSurface.hpp>
-#include <Axle/ShaderSurface.hpp>
-#include <Axle/MaterialGraph.hpp>
-#include <Axle/MaterialGraphHLSL.hpp>
-#include <Axle/MaterialGraphProgram.hpp>
-#include <Axle/MaterialGraphRuntime.hpp>
-#include <Axle/MaterialSurfaceShader.hpp>
-#include <Axle/Material.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/MaterialComponentCodec.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
+#include <Kite/ResolvedSurface.hpp>
+#include <Kite/ShaderSurface.hpp>
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialGraphHLSL.hpp>
+#include <Kite/MaterialGraphProgram.hpp>
+#include <Kite/MaterialGraphRuntime.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
+#include <Kite/Material.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/MaterialComponentCodec.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
 #include <glm/gtc/epsilon.hpp>
 #include <filesystem>
 #include <fstream>
@@ -33,10 +33,10 @@ namespace {
     }
 
     std::string LoadForwardPBRWithCommon() {
-        std::string src = LoadTextFile(AXLE_FORWARD_PBR_SHADER_PATH);
-#ifdef AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH
+        std::string src = LoadTextFile(KITE_FORWARD_PBR_SHADER_PATH);
+#ifdef KITE_SURFACE_LIGHTING_COMMON_SHADER_PATH
         if (src.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) {
-            src += "\n" + LoadTextFile(AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
+            src += "\n" + LoadTextFile(KITE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
         }
 #endif
         return src;
@@ -44,7 +44,7 @@ namespace {
 }
 
 bool RunM15AdvancedMaterialContractUnitTests() {
-    using namespace Axle;
+    using namespace Kite;
     std::cout << "[M15U9Contract] Running Milestone 15 Unit 9 Batch A (Charlie Sheen & Energy Conservation) Tests...\n";
 
     // M15-U9-01: Charlie sheen directional albedo vs numerical quadrature & white-furnace <= 1.0 layering
@@ -74,7 +74,7 @@ bool RunM15AdvancedMaterialContractUnitTests() {
                      std::abs(rc.Sheen.z - 0.6f) < 1e-5f && std::abs(rc.Sheen.w - 0.01f) < 1e-5f,
             "ResolvedSurface::ToMaterialConstants matches RHIMaterial Sheen clamping parity");
 
-        const std::string pbrCommon = LoadTextFile(AXLE_PBR_COMMON_SHADER_PATH);
+        const std::string pbrCommon = LoadTextFile(KITE_PBR_COMMON_SHADER_PATH);
         const std::string forwardPBR = LoadForwardPBRWithCommon();
         RENDER_CHECK(!pbrCommon.empty() && !forwardPBR.empty() &&
                      pbrCommon.find("EvaluateCharlieDirectionalAlbedo") != std::string::npos &&
@@ -109,9 +109,9 @@ bool RunM15AdvancedMaterialContractUnitTests() {
                      std::abs(cc.Absorption.w - 0.25f) < 1e-5f && cr.Absorption == cc.Absorption,
             "Clear dispersive glass retains Cauchy dispersion without spurious absorption");
 
-        const std::string pbrCommon = LoadTextFile(AXLE_PBR_COMMON_SHADER_PATH);
+        const std::string pbrCommon = LoadTextFile(KITE_PBR_COMMON_SHADER_PATH);
         const std::string forwardPBR = LoadForwardPBRWithCommon();
-        const std::string policyDoc = LoadTextFile(AXLE_REFRACTION_POLICY_DOC_PATH);
+        const std::string policyDoc = LoadTextFile(KITE_REFRACTION_POLICY_DOC_PATH);
         RENDER_CHECK(pbrCommon.find("EvaluateBeerLambertTransmittance") != std::string::npos &&
                      pbrCommon.find("EvaluateCauchyIORs") != std::string::npos &&
                      pbrCommon.find("ProjectSnellRefractedUV") != std::string::npos &&
@@ -146,10 +146,10 @@ bool RunM15AdvancedMaterialContractUnitTests() {
                      sr.Subsurface == sc.Subsurface,
             "RHIMaterial and ResolvedSurface clamp SubsurfaceColor [0,1] and pack SubsurfaceRadius in sync");
 
-        const std::string forwardPBR = LoadTextFile(AXLE_FORWARD_PBR_SHADER_PATH);
-        const std::string sssShader = LoadTextFile(AXLE_SSS_SHADER_PATH);
-        const std::string sssPass = LoadTextFile(AXLE_SUBSURFACE_PASS_SOURCE_PATH);
-        const std::string scenePasses = LoadTextFile(AXLE_SCENE_PASSES_SOURCE_PATH);
+        const std::string forwardPBR = LoadTextFile(KITE_FORWARD_PBR_SHADER_PATH);
+        const std::string sssShader = LoadTextFile(KITE_SSS_SHADER_PATH);
+        const std::string sssPass = LoadTextFile(KITE_SUBSURFACE_PASS_SOURCE_PATH);
+        const std::string scenePasses = LoadTextFile(KITE_SCENE_PASSES_SOURCE_PATH);
         RENDER_CHECK(!sssShader.empty() && !sssPass.empty() && !scenePasses.empty() &&
                      sssShader.find("PSBlurH") != std::string::npos &&
                      sssShader.find("PSBlurVComposite") != std::string::npos &&
@@ -317,7 +317,7 @@ bool RunM15AdvancedMaterialContractUnitTests() {
     // =========================================================================
     {
         namespace fs = std::filesystem;
-        const fs::path tempDir = fs::temp_directory_path() / "axle_m15_u9e_contract_tests";
+        const fs::path tempDir = fs::temp_directory_path() / "kite_m15_u9e_contract_tests";
         std::error_code ec;
         fs::create_directories(tempDir, ec);
 
@@ -469,7 +469,7 @@ bool RunM15AdvancedMaterialContractUnitTests() {
         mc.AbsorptionColor = glm::vec3(1.4f, 0.3f, 0.1f);
         mc.Dispersion = 0.18f;
 
-        const fs::path scenePath = tempDir / "u9_persistence.axle";
+        const fs::path scenePath = tempDir / "u9_persistence.kite";
         SceneSerializer saver(&saveScene);
         RENDER_CHECK(saver.Serialize(scenePath), "06.2: SceneSerializer::Serialize succeeds");
 
@@ -514,7 +514,7 @@ bool RunM15AdvancedMaterialContractUnitTests() {
             "06.3: RHIMaterialConstants & ResolvedSurface GPU constants match authored U9 values");
 
         // 06.4: Inspector UI contract source verification
-        const std::string inspectorSrc = LoadTextFile(AXLE_MATERIAL_INSPECTOR_CONTROLS_SOURCE_PATH);
+        const std::string inspectorSrc = LoadTextFile(KITE_MATERIAL_INSPECTOR_CONTROLS_SOURCE_PATH);
         RENDER_CHECK(!inspectorSrc.empty() &&
                      inspectorSrc.find("BeginGroup(\"Sheen\")") != std::string::npos &&
                      inspectorSrc.find("BeginGroup(\"Subsurface Scattering\")") != std::string::npos &&
@@ -530,10 +530,10 @@ bool RunM15AdvancedMaterialContractUnitTests() {
             "06.4: MaterialInspectorControls exposes Sheen, Subsurface Scattering & Absorption/Dispersion UI with clamps & surface hints");
 
         // 06.5 & 06.6: Viewport descriptor, Preview Panel, Editor & Runtime wiring checks
-        const std::string previewSrc = LoadTextFile(AXLE_ASSET_PREVIEW_PANEL_SOURCE_PATH);
-        const std::string viewportSrc = LoadTextFile(AXLE_RHI_VIEWPORT_DESCRIPTOR_SOURCE_PATH);
-        const std::string editorSrc = LoadTextFile(AXLE_EDITOR_LAYER_SOURCE_PATH);
-        const std::string runtimeSrc = LoadTextFile(AXLE_RUNTIME_LAYER_SOURCE_PATH);
+        const std::string previewSrc = LoadTextFile(KITE_ASSET_PREVIEW_PANEL_SOURCE_PATH);
+        const std::string viewportSrc = LoadTextFile(KITE_RHI_VIEWPORT_DESCRIPTOR_SOURCE_PATH);
+        const std::string editorSrc = LoadTextFile(KITE_EDITOR_LAYER_SOURCE_PATH);
+        const std::string runtimeSrc = LoadTextFile(KITE_RUNTIME_LAYER_SOURCE_PATH);
         RENDER_CHECK(!previewSrc.empty() && !viewportSrc.empty() && !editorSrc.empty() && !runtimeSrc.empty() &&
                      previewSrc.find("SceneRequiresSubsurfacePass") != std::string::npos &&
                      previewSrc.find("needsSingleSample = wantsSSS ||") != std::string::npos &&

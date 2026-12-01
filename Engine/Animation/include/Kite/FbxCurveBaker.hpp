@@ -1,0 +1,74 @@
+#pragma once
+
+#include <Kite/AnimationClip.hpp>
+#include <Kite/Skeleton.hpp>
+#include <ufbx.h>
+#include <string>
+#include <vector>
+#include <memory>
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+
+namespace Kite {
+
+    /// Tolerances and subdivision limits for baking FBX animation curves.
+    ///
+    /// Accuracy is measured at deterministic interior probes after source-aware rotation seeding.
+    /// This is not a universal continuous error proof for arbitrary weighted curves/layer blends.
+    /// Unsupported precision, invalid transforms and exhausted limits fail before publication.
+    struct FbxBakeTolerances {
+        float TranslationTolerance = 1e-3f;       // In meters (1 mm)
+        float RotationTolerance = 1e-3f;          // In radians (~0.057 degrees)
+        float ScaleTolerance = 1e-3f;             // Absolute local scale-vector error
+        uint32_t MaxRecursionDepth = 12;          // Max refinement levels (up to 4096 subdivisions)
+        float MinIntervalSeconds = 1e-4f;         // 0.1 ms minimum subdivision interval
+        size_t MaxTotalKeysPerStack = 1000000;    // Work budget cap per animation stack
+        size_t MaxWorkUnitsPerStack = 2000000;     // Curve/layer inspection and transform evaluations
+        uint32_t InteriorValidationProbes = 5;    // Number of off-grid validation checks per segment
+        bool Validate(std::string* diagnostic = nullptr) const;
+    };
+
+    struct FbxBakeStats {
+        size_t PositionKeys = 0;
+        size_t RotationKeys = 0;
+        size_t ScaleKeys = 0;
+        size_t SubdivisionsPerformed = 0;
+        float MaxPositionError = 0.0f;
+        float MaxRotationError = 0.0f;
+        float MaxScaleError = 0.0f;
+    };
+
+    class FbxCurveBaker {
+    public:
+        // Measure angular distance between two quaternions accounting for antipodal sign equivalence (q == -q)
+        static float QuaternionAngularDistance(const glm::quat& q1, const glm::quat& q2);
+
+        // Bake an entire ufbx animation stack for a list of nodes into an AnimationClip
+        static std::shared_ptr<AnimationClip> BakeAnimStack(
+            const ufbx_anim_stack* stack,
+            const std::vector<const ufbx_node*>& nodes,
+            const Skeleton& rig,
+            const FbxBakeTolerances& tolerances = {},
+            FbxBakeStats* outStats = nullptr,
+            std::string* outError = nullptr
+        );
+
+        /// Bake a single channel for a node over [timeBegin, timeEnd] relative to stack start.
+        /// Transactional: on failure (e.g. mixed interpolation, budget exhaustion, or tolerance
+        /// violation), outChannel, remainingKeyBudget, and outStats remain completely untouched.
+        static bool BakeChannel(
+            const ufbx_anim* anim,
+            const ufbx_node* node,
+            double timeBegin,
+            double timeEnd,
+            const std::string& boneName,
+            int boneIndex,
+            AnimationChannel& outChannel,
+            const FbxBakeTolerances& tolerances,
+            size_t& remainingKeyBudget,
+            FbxBakeStats* outStats,
+            std::string* outError
+        );
+    };
+
+}

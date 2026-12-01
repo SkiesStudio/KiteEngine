@@ -1,12 +1,12 @@
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/Log.hpp>
 
 #include <cstring>
 #include <algorithm>
 #include <iostream>
-#include <Axle/RHI/RHIFaultInjection.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
 
     // =========================================================================
     // RHIPipelineLayout Implementation
@@ -287,7 +287,7 @@ namespace Axle::RHI {
 
         auto& rhiDevice = RHIDevice::Get();
         if (!rhiDevice.CanCreateResources()) {
-            AXLE_CORE_ERROR("RHIPipelineCache::GetOrCreateGraphicsPipeline failed: RHIDevice is not initialized!");
+            KITE_CORE_ERROR("RHIPipelineCache::GetOrCreateGraphicsPipeline failed: RHIDevice is not initialized!");
             return nullptr;
         }
         auto* nativeDevice = rhiDevice.GetNRIDevice();
@@ -307,11 +307,11 @@ namespace Axle::RHI {
             if (meshStages != 1 || taskStages > 1 || fragmentStages > 1 ||
                 static_cast<size_t>(meshStages + taskStages + fragmentStages) != desc.Shaders.size() ||
                 !rhiDevice.GetCapabilities().SupportsMeshShaderInterface) {
-                AXLE_CORE_ERROR("RHIPipelineCache: Invalid or unsupported Task/Mesh graphics pipeline configuration!");
+                KITE_CORE_ERROR("RHIPipelineCache: Invalid or unsupported Task/Mesh graphics pipeline configuration!");
                 return nullptr;
             }
             if (!desc.VertexInput.Attributes.empty() || !desc.VertexInput.Streams.empty()) {
-                AXLE_CORE_ERROR("RHIPipelineCache: Task/Mesh graphics pipeline must not declare VertexInput attributes or streams!");
+                KITE_CORE_ERROR("RHIPipelineCache: Task/Mesh graphics pipeline must not declare VertexInput attributes or streams!");
                 return nullptr;
             }
         }
@@ -461,7 +461,7 @@ namespace Axle::RHI {
                 auto core = nriCore; auto pipeline = newPipeline;
                 rhiDevice.ReleaseNative([core, pipeline] { core.DestroyPipeline(pipeline); });
             }
-            AXLE_CORE_ERROR("RHIPipelineCache: CreateGraphicsPipeline failed with code {0}!", static_cast<uint32_t>(res));
+            KITE_CORE_ERROR("RHIPipelineCache: CreateGraphicsPipeline failed with code {0}!", static_cast<uint32_t>(res));
             return nullptr;
         }
         rhiDevice.MarkDriverPipelineCacheDirty();
@@ -486,7 +486,7 @@ namespace Axle::RHI {
         m_LRUList.push_front(entry);
         m_Lookup[hash] = m_LRUList.begin();
 
-        AXLE_CORE_INFO("RHIPipelineCache: Created and cached Graphics Pipeline [Hash: 0x{0:x}] (Total cached: {1})",
+        KITE_CORE_INFO("RHIPipelineCache: Created and cached Graphics Pipeline [Hash: 0x{0:x}] (Total cached: {1})",
             hash, m_LRUList.size());
         return newPipeline;
     }
@@ -514,7 +514,7 @@ namespace Axle::RHI {
 
         auto& rhiDevice = RHIDevice::Get();
         if (!rhiDevice.CanCreateResources()) {
-            AXLE_CORE_ERROR("RHIPipelineCache::GetOrCreateComputePipeline failed: RHIDevice is not initialized!");
+            KITE_CORE_ERROR("RHIPipelineCache::GetOrCreateComputePipeline failed: RHIDevice is not initialized!");
             return nullptr;
         }
         auto* nativeDevice = rhiDevice.GetNRIDevice();
@@ -533,7 +533,7 @@ namespace Axle::RHI {
                 auto core = nriCore; auto pipeline = newPipeline;
                 rhiDevice.ReleaseNative([core, pipeline] { core.DestroyPipeline(pipeline); });
             }
-            AXLE_CORE_ERROR("RHIPipelineCache: CreateComputePipeline failed with code {0}!", static_cast<uint32_t>(res));
+            KITE_CORE_ERROR("RHIPipelineCache: CreateComputePipeline failed with code {0}!", static_cast<uint32_t>(res));
             return nullptr;
         }
         rhiDevice.MarkDriverPipelineCacheDirty();
@@ -558,7 +558,7 @@ namespace Axle::RHI {
         m_LRUList.push_front(entry);
         m_Lookup[hash] = m_LRUList.begin();
 
-        AXLE_CORE_INFO("RHIPipelineCache: Created and cached Compute Pipeline [Hash: 0x{0:x}] (Total cached: {1})",
+        KITE_CORE_INFO("RHIPipelineCache: Created and cached Compute Pipeline [Hash: 0x{0:x}] (Total cached: {1})",
             hash, m_LRUList.size());
         return newPipeline;
     }

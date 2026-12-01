@@ -1,15 +1,15 @@
-#include <Axle/RHI/RHIDriverPipelineCache.hpp>
-#include <Axle/CryptoHash.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/RHI/RHIDriverPipelineCache.hpp>
+#include <Kite/CryptoHash.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Path.hpp>
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
 
     namespace {
         const char* BackendCacheTag(nri::GraphicsAPI api) {
@@ -63,37 +63,37 @@ namespace Axle::RHI {
 
     std::filesystem::path RHIDriverPipelineCache::GetDefaultDirectory() {
 #ifdef _WIN32
-        if (const wchar_t* overrideDir = _wgetenv(L"AXLE_PSO_CACHE_DIR"); overrideDir && *overrideDir) {
+        if (const wchar_t* overrideDir = _wgetenv(L"KITE_PSO_CACHE_DIR"); overrideDir && *overrideDir) {
             return std::filesystem::path(overrideDir);
         }
         if (const wchar_t* localAppData = _wgetenv(L"LOCALAPPDATA"); localAppData && *localAppData) {
-            return std::filesystem::path(localAppData) / L"AxleEngine" / L"PSOCache";
+            return std::filesystem::path(localAppData) / L"KiteEngine" / L"PSOCache";
         }
         if (const wchar_t* userProfile = _wgetenv(L"USERPROFILE"); userProfile && *userProfile) {
-            return std::filesystem::path(userProfile) / L"AppData" / L"Local" / L"AxleEngine" / L"PSOCache";
+            return std::filesystem::path(userProfile) / L"AppData" / L"Local" / L"KiteEngine" / L"PSOCache";
         }
 #else
-        if (const char* overrideDir = std::getenv("AXLE_PSO_CACHE_DIR"); overrideDir && *overrideDir) {
+        if (const char* overrideDir = std::getenv("KITE_PSO_CACHE_DIR"); overrideDir && *overrideDir) {
             return PathFromUtf8(overrideDir);
         }
         if (const char* xdgCache = std::getenv("XDG_CACHE_HOME"); xdgCache && *xdgCache) {
-            return PathFromUtf8(xdgCache) / "AxleEngine" / "PSOCache";
+            return PathFromUtf8(xdgCache) / "KiteEngine" / "PSOCache";
         }
         if (const char* home = std::getenv("HOME"); home && *home) {
-            return PathFromUtf8(home) / ".cache" / "AxleEngine" / "PSOCache";
+            return PathFromUtf8(home) / ".cache" / "KiteEngine" / "PSOCache";
         }
 #endif
         std::error_code ec;
         auto tempDir = std::filesystem::temp_directory_path(ec);
         if (!ec && !tempDir.empty()) {
-            return tempDir / "AxleEngine" / "PSOCache";
+            return tempDir / "KiteEngine" / "PSOCache";
         }
-        return std::filesystem::path("AxleEngine") / "PSOCache";
+        return std::filesystem::path("KiteEngine") / "PSOCache";
     }
 
     std::string RHIDriverPipelineCache::BuildCacheFilename(const nri::DeviceDesc& deviceDesc) {
         SHA256Hasher hasher;
-        hasher.UpdateLengthFramed("AxlePSOCacheV1");
+        hasher.UpdateLengthFramed("KitePSOCacheV1");
         hasher.UpdateU32(static_cast<uint32_t>(deviceDesc.graphicsAPI));
         hasher.UpdateU32(static_cast<uint32_t>(deviceDesc.nriVersion));
         hasher.UpdateU32(static_cast<uint32_t>(deviceDesc.adapterDesc.vendor));
@@ -107,7 +107,7 @@ namespace Axle::RHI {
 
         char deviceBuf[16]{};
         std::snprintf(deviceBuf, sizeof(deviceBuf), "%08x", static_cast<unsigned int>(deviceDesc.adapterDesc.deviceId));
-        return std::string("pso_") + BackendCacheTag(deviceDesc.graphicsAPI) + "_" + deviceBuf + "_" + hex16 + ".axlepso";
+        return std::string("pso_") + BackendCacheTag(deviceDesc.graphicsAPI) + "_" + deviceBuf + "_" + hex16 + ".kitepso";
     }
 
     bool RHIDriverPipelineCache::EncodeFile(const nri::DeviceDesc& deviceDesc, const void* payload, uint64_t payloadSize,
@@ -209,7 +209,7 @@ namespace Axle::RHI {
         m_DeviceDesc = core.GetDeviceDesc(*device);
         if (!m_DeviceDesc.features.pipelineCache) {
             m_Stats.Status = RHIDriverPipelineCacheStatus::Unsupported;
-            AXLE_CORE_INFO("RHIDriverPipelineCache: native hardware pipeline cache unsupported on current adapter/backend");
+            KITE_CORE_INFO("RHIDriverPipelineCache: native hardware pipeline cache unsupported on current adapter/backend");
             return true;
         }
 
@@ -240,7 +240,7 @@ namespace Axle::RHI {
                         m_Stats.LoadedPayloadBytes = static_cast<uint64_t>(payload.size());
                         m_LoadedSize = static_cast<uint64_t>(payload.size());
                         m_LoadedCRC32 = crc;
-                        AXLE_CORE_INFO("RHIDriverPipelineCache: loaded {0} bytes from '{1}'",
+                        KITE_CORE_INFO("RHIDriverPipelineCache: loaded {0} bytes from '{1}'",
                                        m_Stats.LoadedPayloadBytes, m_Stats.FilePath);
                         return true;
                     }
@@ -250,24 +250,24 @@ namespace Axle::RHI {
                     m_Dirty = true;
                     if (res == nri::Result::OUT_OF_DATE) {
                         m_Stats.DriverReturnedOutOfDate = true;
-                        AXLE_CORE_WARN("RHIDriverPipelineCache: driver reported OUT_OF_DATE for '{0}'; recreating empty cache",
+                        KITE_CORE_WARN("RHIDriverPipelineCache: driver reported OUT_OF_DATE for '{0}'; recreating empty cache",
                                        m_Stats.FilePath);
                     } else {
-                        AXLE_CORE_WARN("RHIDriverPipelineCache: CreatePipelineCache rejected cached blob in '{0}' (code {1}); recreating empty cache",
+                        KITE_CORE_WARN("RHIDriverPipelineCache: CreatePipelineCache rejected cached blob in '{0}' (code {1}); recreating empty cache",
                                        m_Stats.FilePath, static_cast<uint32_t>(res));
                     }
                 } else {
                     recreatedAfterInvalidation = true;
                     m_Stats.InvalidationRecreateCount++;
                     m_Dirty = true;
-                    AXLE_CORE_WARN("RHIDriverPipelineCache: ignoring stale/corrupt file '{0}' ({1}); recreating empty cache",
+                    KITE_CORE_WARN("RHIDriverPipelineCache: ignoring stale/corrupt file '{0}' ({1}); recreating empty cache",
                                    m_Stats.FilePath, reason);
                 }
             } else {
                 recreatedAfterInvalidation = true;
                 m_Stats.InvalidationRecreateCount++;
                 m_Dirty = true;
-                AXLE_CORE_WARN("RHIDriverPipelineCache: failed to read cache file '{0}'; recreating empty cache",
+                KITE_CORE_WARN("RHIDriverPipelineCache: failed to read cache file '{0}'; recreating empty cache",
                                m_Stats.FilePath);
             }
         }
@@ -279,7 +279,7 @@ namespace Axle::RHI {
         if (emptyRes != nri::Result::SUCCESS || !m_Cache) {
             m_Cache = nullptr;
             m_Stats.Status = RHIDriverPipelineCacheStatus::Failed;
-            AXLE_CORE_WARN("RHIDriverPipelineCache: failed to initialize empty nri::PipelineCache (code {0})",
+            KITE_CORE_WARN("RHIDriverPipelineCache: failed to initialize empty nri::PipelineCache (code {0})",
                            static_cast<uint32_t>(emptyRes));
             return false;
         }
@@ -287,7 +287,7 @@ namespace Axle::RHI {
         m_Stats.Status = recreatedAfterInvalidation
             ? RHIDriverPipelineCacheStatus::RecreatedAfterInvalidation
             : RHIDriverPipelineCacheStatus::ColdEmpty;
-        AXLE_CORE_INFO("RHIDriverPipelineCache: initialized empty driver cache ({0}) at '{1}'",
+        KITE_CORE_INFO("RHIDriverPipelineCache: initialized empty driver cache ({0}) at '{1}'",
                        recreatedAfterInvalidation ? "recreated" : "cold", m_Stats.FilePath);
         return true;
     }
@@ -325,7 +325,7 @@ namespace Axle::RHI {
 
         std::string writeError;
         if (!FileSystem::WriteBinaryFileAtomically(m_FilePath, fileBytes.data(), fileBytes.size(), &writeError)) {
-            AXLE_CORE_WARN("RHIDriverPipelineCache: failed to save '{0}': {1}", m_Stats.FilePath, writeError);
+            KITE_CORE_WARN("RHIDriverPipelineCache: failed to save '{0}': {1}", m_Stats.FilePath, writeError);
             return false;
         }
 
@@ -334,7 +334,7 @@ namespace Axle::RHI {
         m_Dirty = false;
         m_Stats.SavedPayloadBytes = actualSize;
         m_Stats.SaveCount++;
-        AXLE_CORE_INFO("RHIDriverPipelineCache: saved {0} bytes to '{1}'", actualSize, m_Stats.FilePath);
+        KITE_CORE_INFO("RHIDriverPipelineCache: saved {0} bytes to '{1}'", actualSize, m_Stats.FilePath);
         return true;
     }
 
@@ -347,4 +347,4 @@ namespace Axle::RHI {
         }
     }
 
-} // namespace Axle::RHI
+} // namespace Kite::RHI

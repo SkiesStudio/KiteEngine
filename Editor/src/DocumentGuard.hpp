@@ -3,7 +3,7 @@
 #include <functional>
 #include <string>
 #include <vector>
-namespace Axle {
+namespace Kite {
 struct GuardedDocument {
     std::string Id, Label;
     std::filesystem::path Path;

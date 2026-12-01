@@ -1,12 +1,12 @@
-#include <Axle/AnimationDefinition.hpp>
-#include <Axle/UUID.hpp>
+#include <Kite/AnimationDefinition.hpp>
+#include <Kite/UUID.hpp>
 #include <cmath>
 #include <sstream>
 #include <iomanip>
 #include <unordered_set>
 #include <algorithm>
 
-namespace Axle {
+namespace Kite {
 
     AnimationId GenerateAnimationId() { return "anim-" + std::to_string(uint64_t(UUID())); }
 

@@ -1,7 +1,7 @@
-#include <Axle/Input.hpp>
+#include <Kite/Input.hpp>
 #include <GLFW/glfw3.h>
 
-namespace Axle {
+namespace Kite {
 
     static InputContext s_LocalContext;
     static f32 s_MouseScrollY = 0.0f;

@@ -6,8 +6,8 @@
     ],
     "cmake.buildDirectory": "${workspaceFolder}/build",
     "cmake.configureSettings": {
-        "AXLE_ENABLE_PCH": true,
-        "AXLE_ENABLE_SCCACHE": true
+        "KITE_ENABLE_PCH": true,
+        "KITE_ENABLE_SCCACHE": true
     },
     "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools"
 }

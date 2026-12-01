@@ -1,9 +1,9 @@
-#include <Axle/VFXScalability.hpp>
+#include <Kite/VFXScalability.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         glm::vec4 NormalizePlane(const glm::vec4& p) {
@@ -236,4 +236,4 @@ namespace Axle {
 
     } // namespace VFXScalability
 
-} // namespace Axle
+} // namespace Kite

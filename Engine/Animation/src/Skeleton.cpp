@@ -1,12 +1,12 @@
-#include <Axle/Skeleton.hpp>
-#include <Axle/AnimationPose.hpp>
+#include <Kite/Skeleton.hpp>
+#include <Kite/AnimationPose.hpp>
 #include <functional>
 #include <queue>
 #include <unordered_set>
 #include <cmath>
 #include <glm/gtc/matrix_inverse.hpp>
 
-namespace Axle {
+namespace Kite {
 
     int Skeleton::AddBone(const Bone& bone) {
         int index = static_cast<int>(m_Bones.size());

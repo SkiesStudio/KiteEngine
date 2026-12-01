@@ -1,9 +1,9 @@
-#include <AxleSpline/Curve3D.hpp>
+#include <KiteSpline/Curve3D.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace Axle::Spline {
+namespace Kite::Spline {
 
     Curve3D::Curve3D(SplineType type, bool loop)
         : m_Type(type), m_Loop(loop) {}

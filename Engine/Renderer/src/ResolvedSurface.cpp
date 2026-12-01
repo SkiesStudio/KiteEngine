@@ -1,10 +1,10 @@
-#include <Axle/ResolvedSurface.hpp>
-#include <Axle/RenderWorld.hpp>
+#include <Kite/ResolvedSurface.hpp>
+#include <Kite/RenderWorld.hpp>
 #include <algorithm>
 #include <cmath>
 #include <type_traits>
 
-namespace Axle {
+namespace Kite {
     bool IsSurfaceTextureBinding(const RHI::RHITexture& texture) {
         const auto& desc = texture.GetDesc();
         return texture.IsValid() && texture.GetSRV() && !desc.Is3D() && desc.ArrayLayers == 1 &&

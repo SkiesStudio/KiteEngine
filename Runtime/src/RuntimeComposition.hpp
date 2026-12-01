@@ -1,8 +1,8 @@
 #pragma once
-#include <Axle/PluginServices.hpp>
+#include <Kite/PluginServices.hpp>
 #include <string>
 #include <vector>
-namespace Axle {
+namespace Kite {
 std::vector<std::string> CompiledRuntimeSelection();
 std::string CompiledRuntimeSnapshot();
 void RegisterRuntimeModules(PluginRuntime::RegistrationRegistry&, PluginServiceSession&,

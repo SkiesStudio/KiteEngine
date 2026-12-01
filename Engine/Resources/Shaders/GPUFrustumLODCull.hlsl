@@ -30,12 +30,12 @@ struct DrawIndexedCommand {
     uint baseInstance;
 };
 
-#define AXLE_CULL_MODE_SHADOW_VIEW             1u
-#define AXLE_CULL_MODE_ENABLE_FRUSTUM          2u
-#define AXLE_CULL_MODE_ENABLE_GPU_LOD          4u
-#define AXLE_CULL_MODE_USE_INSTANCE_LOD        8u
-#define AXLE_CULL_MODE_ZERO_UNUSED_FIXED_COUNT 16u
-#define AXLE_CULL_MODE_ORTHO_ALLOW_BEHIND_NEAR 32u
+#define KITE_CULL_MODE_SHADOW_VIEW             1u
+#define KITE_CULL_MODE_ENABLE_FRUSTUM          2u
+#define KITE_CULL_MODE_ENABLE_GPU_LOD          4u
+#define KITE_CULL_MODE_USE_INSTANCE_LOD        8u
+#define KITE_CULL_MODE_ZERO_UNUSED_FIXED_COUNT 16u
+#define KITE_CULL_MODE_ORTHO_ALLOW_BEHIND_NEAR 32u
 
 #if defined(__spirv__)
 struct CullPushConstants_t {
@@ -78,7 +78,7 @@ ByteAddressBuffer                      g_GeometryArena  : register(t1, space8);
 
 groupshared uint gs_Scan[256];
 
-bool AxleFrustumIntersectsBounds(GPUCullViewDesc view, GPUInstanceData inst, uint modeFlags) {
+bool KiteFrustumIntersectsBounds(GPUCullViewDesc view, GPUInstanceData inst, uint modeFlags) {
     float3 bMin = inst.LocalBoundsMinAndScale.xyz;
     float3 bMax = inst.LocalBoundsMaxAndPad.xyz;
     if (bMin.x > bMax.x || bMin.y > bMax.y || bMin.z > bMax.z) {
@@ -92,14 +92,14 @@ bool AxleFrustumIntersectsBounds(GPUCullViewDesc view, GPUInstanceData inst, uin
             (i & 1u) != 0u ? bMax.x : bMin.x,
             (i & 2u) != 0u ? bMax.y : bMin.y,
             (i & 4u) != 0u ? bMax.z : bMin.z);
-        float4 worldPos = AxleInstanceTransformPoint(inst, localPos);
+        float4 worldPos = KiteInstanceTransformPoint(inst, localPos);
         clips[i] = view.ViewProjCol0 * worldPos.x +
                    view.ViewProjCol1 * worldPos.y +
                    view.ViewProjCol2 * worldPos.z +
                    view.ViewProjCol3 * worldPos.w;
     }
 
-    bool allowBehindNear = (modeFlags & AXLE_CULL_MODE_ORTHO_ALLOW_BEHIND_NEAR) != 0u;
+    bool allowBehindNear = (modeFlags & KITE_CULL_MODE_ORTHO_ALLOW_BEHIND_NEAR) != 0u;
 
     [unroll]
     for (int plane = 0; plane < 6; ++plane) {
@@ -123,7 +123,7 @@ bool AxleFrustumIntersectsBounds(GPUCullViewDesc view, GPUInstanceData inst, uin
     return true;
 }
 
-float AxleComputeLODWorldError(GPUInstanceData inst, uint4 lodSlice) {
+float KiteComputeLODWorldError(GPUInstanceData inst, uint4 lodSlice) {
     float packedErr = asfloat(lodSlice.w);
     if (packedErr > 0.0f) {
         return packedErr * max(inst.LocalBoundsMinAndScale.w, 1e-6f);
@@ -134,15 +134,15 @@ float AxleComputeLODWorldError(GPUInstanceData inst, uint4 lodSlice) {
     return 0.0f;
 }
 
-uint AxleSelectDiscreteLODCamera(GPUCullViewDesc view, GPUInstanceData inst, uint lodCount, uint modeFlags) {
-    if (lodCount <= 1u || (inst.MaterialAndFlags.z & AXLE_GPU_INSTANCE_FLAG_FORCE_LOD0) != 0u) {
+uint KiteSelectDiscreteLODCamera(GPUCullViewDesc view, GPUInstanceData inst, uint lodCount, uint modeFlags) {
+    if (lodCount <= 1u || (inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_FORCE_LOD0) != 0u) {
         return 0u;
     }
-    if ((modeFlags & AXLE_CULL_MODE_USE_INSTANCE_LOD) != 0u) {
+    if ((modeFlags & KITE_CULL_MODE_USE_INSTANCE_LOD) != 0u) {
         uint preselected = (inst.MaterialAndFlags.y >> 8u) & 0xFFu;
         return min(preselected, lodCount - 1u);
     }
-    if ((modeFlags & AXLE_CULL_MODE_ENABLE_GPU_LOD) == 0u || view.LODParams1.z < 0.5f) {
+    if ((modeFlags & KITE_CULL_MODE_ENABLE_GPU_LOD) == 0u || view.LODParams1.z < 0.5f) {
         return 0u;
     }
 
@@ -178,7 +178,7 @@ uint AxleSelectDiscreteLODCamera(GPUCullViewDesc view, GPUInstanceData inst, uin
 
     uint chosen = 0u;
     for (uint k = 1u; k <= maxLOD; ++k) {
-        uint4 sl = AxleLoadGeometryLODSlice(g_GeometryArena, inst.ArenaOffsets.w, k);
+        uint4 sl = KiteLoadGeometryLODSlice(g_GeometryArena, inst.ArenaOffsets.w, k);
         if (sl.y == 0u) break;
         if (effectiveCoverage < thresh[k]) {
             chosen = k;
@@ -193,8 +193,8 @@ uint AxleSelectDiscreteLODCamera(GPUCullViewDesc view, GPUInstanceData inst, uin
         : (0.5f * projY * viewportHeight);
 
     while (chosen > 0u) {
-        uint4 sl = AxleLoadGeometryLODSlice(g_GeometryArena, inst.ArenaOffsets.w, chosen);
-        float worldErr = AxleComputeLODWorldError(inst, sl);
+        uint4 sl = KiteLoadGeometryLODSlice(g_GeometryArena, inst.ArenaOffsets.w, chosen);
+        float worldErr = KiteComputeLODWorldError(inst, sl);
         float projErr = worldErr * pixelRatio;
         if (projErr > maxPixelErr) {
             --chosen;
@@ -205,11 +205,11 @@ uint AxleSelectDiscreteLODCamera(GPUCullViewDesc view, GPUInstanceData inst, uin
     return chosen;
 }
 
-uint AxleSelectDiscreteLODShadow(GPUCullViewDesc view, GPUInstanceData inst, uint lodCount, uint modeFlags) {
-    if (lodCount <= 1u || (inst.MaterialAndFlags.z & AXLE_GPU_INSTANCE_FLAG_FORCE_LOD0) != 0u) {
+uint KiteSelectDiscreteLODShadow(GPUCullViewDesc view, GPUInstanceData inst, uint lodCount, uint modeFlags) {
+    if (lodCount <= 1u || (inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_FORCE_LOD0) != 0u) {
         return 0u;
     }
-    if ((modeFlags & AXLE_CULL_MODE_ENABLE_GPU_LOD) == 0u || view.LODParams1.y < 0.5f) {
+    if ((modeFlags & KITE_CULL_MODE_ENABLE_GPU_LOD) == 0u || view.LODParams1.y < 0.5f) {
         return 0u;
     }
 
@@ -233,7 +233,7 @@ uint AxleSelectDiscreteLODShadow(GPUCullViewDesc view, GPUInstanceData inst, uin
 
     float shadowTexelDiameter = (2.0f * radius) / texelWorld;
     float effectiveDiameter = shadowTexelDiameter;
-    bool isCutout = (inst.MaterialAndFlags.z & AXLE_GPU_INSTANCE_FLAG_CUTOUT) != 0u;
+    bool isCutout = (inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_CUTOUT) != 0u;
     uint cascadeIndex = (uint)view.ViewCol1.z;
 
     if (isCutout) {
@@ -251,7 +251,7 @@ uint AxleSelectDiscreteLODShadow(GPUCullViewDesc view, GPUInstanceData inst, uin
     float thresh[4] = { view.LODThresholds.x, view.LODThresholds.y, view.LODThresholds.z, view.LODThresholds.w };
     uint selected = 0u;
     for (uint k = 1u; k <= maxLOD; ++k) {
-        uint4 sl = AxleLoadGeometryLODSlice(g_GeometryArena, inst.ArenaOffsets.w, k);
+        uint4 sl = KiteLoadGeometryLODSlice(g_GeometryArena, inst.ArenaOffsets.w, k);
         if (sl.y == 0u) break;
         if (effectiveDiameter < thresh[k]) {
             selected = k;
@@ -262,8 +262,8 @@ uint AxleSelectDiscreteLODShadow(GPUCullViewDesc view, GPUInstanceData inst, uin
 
     float maxTexelErr = isCutout ? (view.LODParams0.x * view.LODParams0.y) : view.LODParams0.x;
     while (selected > 0u) {
-        uint4 sl = AxleLoadGeometryLODSlice(g_GeometryArena, inst.ArenaOffsets.w, selected);
-        float worldErr = AxleComputeLODWorldError(inst, sl);
+        uint4 sl = KiteLoadGeometryLODSlice(g_GeometryArena, inst.ArenaOffsets.w, selected);
+        float worldErr = KiteComputeLODWorldError(inst, sl);
         float texelErr = worldErr / texelWorld;
         if (texelErr > maxTexelErr) {
             --selected;
@@ -297,19 +297,19 @@ void EvaluateAndBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV
         bool passFilter =
             ((flags & view.PolicyFlags.x) == view.PolicyFlags.x) &&
             ((flags & view.PolicyFlags.y) == 0u) &&
-            (view.OutputParams.w == AXLE_GPU_PIPELINE_BUCKET_WILDCARD || bucket == view.OutputParams.w) &&
+            (view.OutputParams.w == KITE_GPU_PIPELINE_BUCKET_WILDCARD || bucket == view.OutputParams.w) &&
             (view.Reserved0.x == 0u || inst.ClusterAndReserved.w == view.Reserved0.x);
 
         if (passFilter) {
-            bool inFrustum = ((modeFlags & AXLE_CULL_MODE_ENABLE_FRUSTUM) == 0u) ||
-                             AxleFrustumIntersectsBounds(view, inst, modeFlags);
+            bool inFrustum = ((modeFlags & KITE_CULL_MODE_ENABLE_FRUSTUM) == 0u) ||
+                             KiteFrustumIntersectsBounds(view, inst, modeFlags);
             if (inFrustum) {
                 visible = 1u;
                 uint lodCount = max(1u, inst.MaterialAndFlags.y & 0xFFu);
-                if ((modeFlags & AXLE_CULL_MODE_SHADOW_VIEW) != 0u) {
-                    chosenLOD = AxleSelectDiscreteLODShadow(view, inst, lodCount, modeFlags);
+                if ((modeFlags & KITE_CULL_MODE_SHADOW_VIEW) != 0u) {
+                    chosenLOD = KiteSelectDiscreteLODShadow(view, inst, lodCount, modeFlags);
                 } else {
-                    chosenLOD = AxleSelectDiscreteLODCamera(view, inst, lodCount, modeFlags);
+                    chosenLOD = KiteSelectDiscreteLODCamera(view, inst, lodCount, modeFlags);
                 }
             }
         }
@@ -406,7 +406,7 @@ void EmitIndirectCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupTh
             if (outIdx < argCap) {
                 uint instIdx = view.RangeParams.x + candIdx;
                 GPUInstanceData inst = g_Instances[instIdx];
-                uint4 lodSlice = AxleLoadGeometryLODSlice(g_GeometryArena, inst.ArenaOffsets.w, chosenLOD);
+                uint4 lodSlice = KiteLoadGeometryLODSlice(g_GeometryArena, inst.ArenaOffsets.w, chosenLOD);
                 DrawIndexedCommand cmd;
                 cmd.indexNum = lodSlice.y;
                 cmd.instanceNum = 1u;
@@ -419,7 +419,7 @@ void EmitIndirectCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupTh
         }
     }
 
-    if ((view.PolicyFlags.z & AXLE_CULL_MODE_ZERO_UNUSED_FIXED_COUNT) != 0u && candIdx < argCap) {
+    if ((view.PolicyFlags.z & KITE_CULL_MODE_ZERO_UNUSED_FIXED_COUNT) != 0u && candIdx < argCap) {
         uint emittedCount = g_IndirectCounts[view.OutputParams.y];
         if (candIdx >= emittedCount) {
             DrawIndexedCommand zeroCmd;

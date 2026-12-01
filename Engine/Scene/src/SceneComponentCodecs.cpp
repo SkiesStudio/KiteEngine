@@ -5,28 +5,28 @@
 #include "LocalShadowPersistence.hpp"
 #include "ScriptStackPersistence.hpp"
 
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/AnimationSceneBinding.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/AudioComponents.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/ComponentCodec.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/MaterialCache.hpp>
-#include <Axle/MaterialComponentCodec.hpp>
-#include <Axle/MaterialGraphSession.hpp>
-#include <Axle/MeshResourceResolver.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/ShaderPropertyPersistence.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/UIComponents.hpp>
-#include <Axle/VFXAssetCodec.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/VFXSceneBinding.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/AnimationSceneBinding.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/AudioComponents.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/ComponentCodec.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/MaterialCache.hpp>
+#include <Kite/MaterialComponentCodec.hpp>
+#include <Kite/MaterialGraphSession.hpp>
+#include <Kite/MeshResourceResolver.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/ShaderPropertyPersistence.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/UIComponents.hpp>
+#include <Kite/VFXAssetCodec.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/VFXSceneBinding.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -35,7 +35,7 @@
 #include <limits>
 #include <sstream>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 
@@ -2501,4 +2501,4 @@ namespace Axle {
         }
     }
 
-} // namespace Axle
+} // namespace Kite

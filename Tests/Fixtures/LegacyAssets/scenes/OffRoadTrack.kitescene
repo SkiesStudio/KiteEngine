@@ -1,0 +1,475 @@
+# Kite Scene Definition File
+Scene: Untitled
+Entities:
+  - Entity: 12489314360541156115
+    TagComponent:
+      Tag: TrackTorch_VFX
+    TransformComponent:
+      Translation: [ 3.500000 , 7.500000 , -76.000000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    VFXComponent:
+      BindingMode: Inline
+      Active: true
+      AutoPlay: true
+      Visible: true
+      SeedOverride: 0
+      MaxRenderDistance: 0
+      InlineEffectBegin:
+        ParticleEmitter {
+            schemaVersion: 3
+            name: "TrackFire"
+            seed: 1337
+            authoringMode: "ModuleStack"
+            boundsPolicy: "AuthoredConservative"
+            boundsMin: [-2, -2, -2]
+            boundsMax: [2, 2, 2]
+            warmStartSeconds: 0
+            looping: true
+            duration: 5
+            significancePolicy: "Cosmetic"
+
+            QualityScaling {
+                lowMultiplier: 0.35
+                mediumMultiplier: 0.65
+                highMultiplier: 1
+                ultraMultiplier: 1.25
+            }
+
+            Emitter {
+                id: "trackfire"
+                name: "TrackFire"
+                enabled: true
+                triggerOnly: false
+                requestedRoute: "Auto"
+                outputKind: "Billboard"
+                sortLayer: 0
+                sortOrder: 0
+                translation: [0, 0, 0]
+                rotation: [1, 0, 0, 0]
+                scale: [1, 1, 1]
+                useTexture: false
+                useNormalMap: false
+
+                Config {
+                    name: "TrackFire"
+                    maxParticles: 800
+                    emissionRate: 80
+                    duration: 5
+                    looping: true
+                    playOnAwake: true
+                    lifetime: [0.8, 1.5]
+                    speed: [1.5, 3.5]
+                    gravityModifier: -0.65
+                    drag: 0.1
+                    shape: "Point"
+                    radius: 1
+                    coneAngle: 0.523599
+                    boxExtents: [1, 1, 1]
+                    lineLength: 1
+                    direction: [0, 1, 0]
+                    startSize: [0.25, 0.45]
+                    endSize: [0.05, 0.15]
+                    startRotation: [0, 6.283185]
+                    angularVelocity: [-1.5, 1.5]
+                    startColor: [1, 0.65, 0.15, 1]
+                    endColor: [0.85, 0.12, 0.02, 0]
+                    blendMode: "Additive"
+                    simulationSpace: "World"
+                    orientation: "CameraFacing"
+                    nearFadeEnabled: true
+                    nearFadeStart: 0.2
+                    nearFadeEnd: 1
+                    softnessDistance: 0.5
+                }
+            }
+        }
+      InlineEffectEnd:
+  - Entity: 7841930910690202384
+    TagComponent:
+      Tag: RacingHUD
+    TransformComponent:
+      Translation: [ 0.000000 , 0.000000 , 0.000000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    ScriptStackComponent:
+      - Slot: 9007001
+        ScriptName: RacingHUD
+  - Entity: 1860285437980132939
+    TagComponent:
+      Tag: Main Camera
+    TransformComponent:
+      Translation: [ 0.000000 , 12.000000 , -95.000000 ]
+      Rotation: [ 0.991445 , -0.130526 , 0.000000 , 0.000000 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    ScriptStackComponent:
+      - Slot: 9007002
+        ScriptName: VehicleChaseCamera
+    CameraComponent:
+      Primary: true
+      FOV: 45.000000
+      NearClip: 0.100000
+      FarClip: 1000.000000
+  - Entity: 15988215190720971404
+    TagComponent:
+      Tag: BodyMesh
+    TransformComponent:
+      Translation: [ 0.000000 , 0.000000 , 0.000000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    MeshInstance3D:
+      AssetPath: assets/models/SportsCar_Chassis.kiteasset
+      PatternMode: 1
+      TileScale: 6.000000
+      Color1: [ 1.000000 , 0.770000 , 0.340000 , 1.000000 ]
+      Color2: [ 0.150000 , 0.150000 , 0.150000 , 1.000000 ]
+    HierarchyComponent:
+      Parent: 6609530568523954533
+      InheritTransform: true
+      InheritScale: true
+  - Entity: 8458818237927188878
+    TagComponent:
+      Tag: Wheel_RR
+    TransformComponent:
+      Translation: [ -0.950000 , -0.100000 , -1.400000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    MeshInstance3D:
+      AssetPath: assets/models/SportsCar_Wheel.kiteasset
+      PatternMode: 3
+      TileScale: 4.000000
+      Color1: [ 0.080000 , 0.080000 , 0.080000 , 0.080000 ]
+      Color2: [ 0.080000 , 0.080000 , 0.080000 , 0.080000 ]
+    HierarchyComponent:
+      Parent: 6609530568523954533
+      InheritTransform: true
+      InheritScale: true
+    WheelComponent:
+      Radius: 0.350000
+      Width: 0.250000
+      SuspensionMinLength: 0.150000
+      SuspensionMaxLength: 0.450000
+      SpringFrequency: 2.000000
+      SpringDamping: 0.500000
+      CanSteer: false
+      MaxSteerAngle: 32.000000
+      IsDriven: true
+      HasHandbrake: true
+      BrakeTorque: 3000.000000
+      HandBrakeTorque: 0.000000
+      AutoSyncMesh: true
+  - Entity: 3597027622772792680
+    TagComponent:
+      Tag: Wheel_RL
+    TransformComponent:
+      Translation: [ 0.950000 , -0.100000 , -1.400000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    MeshInstance3D:
+      AssetPath: assets/models/SportsCar_Wheel.kiteasset
+      PatternMode: 3
+      TileScale: 4.000000
+      Color1: [ 0.080000 , 0.080000 , 0.080000 , 0.080000 ]
+      Color2: [ 0.080000 , 0.080000 , 0.080000 , 0.080000 ]
+    HierarchyComponent:
+      Parent: 6609530568523954533
+      InheritTransform: true
+      InheritScale: true
+    WheelComponent:
+      Radius: 0.350000
+      Width: 0.250000
+      SuspensionMinLength: 0.150000
+      SuspensionMaxLength: 0.450000
+      SpringFrequency: 2.000000
+      SpringDamping: 0.500000
+      CanSteer: false
+      MaxSteerAngle: 32.000000
+      IsDriven: true
+      HasHandbrake: true
+      BrakeTorque: 3000.000000
+      HandBrakeTorque: 0.000000
+      AutoSyncMesh: true
+  - Entity: 4653946604139992543
+    TagComponent:
+      Tag: Wheel_FR
+    TransformComponent:
+      Translation: [ -0.950000 , -0.100000 , 1.400000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    MeshInstance3D:
+      AssetPath: assets/models/SportsCar_Wheel.kiteasset
+      PatternMode: 3
+      TileScale: 4.000000
+      Color1: [ 0.080000 , 0.080000 , 0.080000 , 0.080000 ]
+      Color2: [ 0.080000 , 0.080000 , 0.080000 , 0.080000 ]
+    HierarchyComponent:
+      Parent: 6609530568523954533
+      InheritTransform: true
+      InheritScale: true
+    WheelComponent:
+      Radius: 0.350000
+      Width: 0.250000
+      SuspensionMinLength: 0.150000
+      SuspensionMaxLength: 0.450000
+      SpringFrequency: 2.000000
+      SpringDamping: 0.500000
+      CanSteer: true
+      MaxSteerAngle: 32.000000
+      IsDriven: true
+      HasHandbrake: false
+      BrakeTorque: 3000.000000
+      HandBrakeTorque: 0.000000
+      AutoSyncMesh: true
+  - Entity: 15425183624648108227
+    TagComponent:
+      Tag: Wheel_FL
+    TransformComponent:
+      Translation: [ 0.950000 , -0.100000 , 1.400000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    MeshInstance3D:
+      AssetPath: assets/models/SportsCar_Wheel.kiteasset
+      PatternMode: 3
+      TileScale: 4.000000
+      Color1: [ 0.080000 , 0.080000 , 0.080000 , 0.080000 ]
+      Color2: [ 0.080000 , 0.080000 , 0.080000 , 0.080000 ]
+    HierarchyComponent:
+      Parent: 6609530568523954533
+      InheritTransform: true
+      InheritScale: true
+    WheelComponent:
+      Radius: 0.350000
+      Width: 0.250000
+      SuspensionMinLength: 0.150000
+      SuspensionMaxLength: 0.450000
+      SpringFrequency: 2.000000
+      SpringDamping: 0.500000
+      CanSteer: true
+      MaxSteerAngle: 32.000000
+      IsDriven: true
+      HasHandbrake: false
+      BrakeTorque: 3000.000000
+      HandBrakeTorque: 0.000000
+      AutoSyncMesh: true
+  - Entity: 6609530568523954533
+    TagComponent:
+      Tag: Car
+    TransformComponent:
+      Translation: [ 0.000000 , 7.500000 , -80.000000 ]
+      Rotation: [ 0.707107 , 0.000000 , 0.707107 , 0.000000 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    RigidBody3D:
+      MotionType: Dynamic
+      IsDynamic: true
+      Mass: 1500.000000
+      LinearDamping: 0.050000
+      AngularDamping: 0.050000
+      GravityFactor: 1.000000
+    CollisionShape3D:
+      ShapeType: Box
+      HalfExtent: [ 0.900000 , 0.400000 , 2.100000 ]
+      Radius: 0.500000
+      HalfHeight: 0.500000
+      Offset: [ 0.000000 , 0.000000 , 0.000000 ]
+      Friction: 0.200000
+      Restitution: 0.000000
+      IsTrigger: false
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    ScriptStackComponent:
+      - Slot: 9007003
+        ScriptName: CarController
+    VehicleComponent:
+      ChassisMass: 1500.000000
+      MaxEngineTorque: 900.000000
+      MaxRPM: 7500.000000
+      MinRPM: 1000.000000
+      MaxBrakeTorque: 3000.000000
+      MaxHandBrakeTorque: 6000.000000
+      AntiRollBarStiffness: 1000.000000
+      DefaultSuspensionFrequency: 2.000000
+      DefaultSuspensionDamping: 0.500000
+      FourWheelDrive: true
+      CenterOfMassOffset: [ 0.000000 , 0.000000 , 0.000000 ]
+    VehicleAudioComponent:
+      Enabled: true
+      EnginePowerClipPath: 
+      EngineCoastClipPath: 
+      MinEnginePitch: 0.600000
+      MaxEnginePitch: 2.400000
+      EngineMasterVolume: 0.800000
+      ThrottleSmoothing: 6.000000
+      TireSquealClipPath: 
+      SlipThreshold: 0.220000
+      TireSquealMasterVolume: 0.700000
+      TireSquealFadeSpeed: 10.000000
+      SuspensionThudClipPath: 
+      SuspensionThudThreshold: 1.800000
+      SuspensionMasterVolume: 0.600000
+      CollisionImpactClipPath: 
+      CollisionDecelThreshold: 18.000000
+      CollisionMasterVolume: 0.900000
+      Spatialized: true
+      MinDistance: 2.000000
+      MaxDistance: 80.000000
+    VehicleVFXComponent:
+      Enabled: true
+      BurnoutSlipThreshold: 0.250000
+      SkidSlipThreshold: 0.250000
+      MinSpeedForRoosterTail: 4.000000
+      SurfaceType: 2
+      BackfireMinRPM: 5200.000000
+      BackfireThrottleLiftThreshold: 0.150000
+      BackfireHighThrottleMin: 0.600000
+      BackfireCooldown: 0.350000
+      BackfireFlameCount: 18
+      BackfireSparkCount: 28
+  - Entity: 5273501417521011208
+    TagComponent:
+      Tag: SplineTrack
+    TransformComponent:
+      Translation: [ 0.000000 , 0.000000 , 0.000000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    SplineComponent:
+      SplineType: CatmullRom
+      ClosedLoop: true
+      SubdivisionsPerSegment: 32
+      TrackWidth: 8.000000
+      StepDistance: 1.000000
+      TextureRepeatV: 0.250000
+      GenerateCurbs: true
+      CurbWidth: 0.600000
+      CurbHeight: 0.150000
+      GenerateGuardrails: true
+      GuardrailHeight: 0.900000
+      GuardrailThickness: 0.150000
+      GeneratePhysics: true
+      Friction: 0.850000
+      Restitution: 0.050000
+      Nodes:
+        - Position: [ 0.000000 , 6.000000 , -80.000000 ]
+          HandleIn: [ -2.000000 , 0.000000 , 0.000000 ]
+          HandleOut: [ 2.000000 , 0.000000 , 0.000000 ]
+          Roll: 0.000000
+          Scale: 1.000000
+        - Position: [ 55.000000 , 9.000000 , -55.000000 ]
+          HandleIn: [ -2.000000 , 0.000000 , 0.000000 ]
+          HandleOut: [ 2.000000 , 0.000000 , 0.000000 ]
+          Roll: 6.000000
+          Scale: 1.000000
+        - Position: [ 80.000000 , 13.000000 , 0.000000 ]
+          HandleIn: [ -2.000000 , 0.000000 , 0.000000 ]
+          HandleOut: [ 2.000000 , 0.000000 , 0.000000 ]
+          Roll: 4.000000
+          Scale: 1.000000
+        - Position: [ 60.000000 , 17.000000 , 55.000000 ]
+          HandleIn: [ -2.000000 , 0.000000 , 0.000000 ]
+          HandleOut: [ 2.000000 , 0.000000 , 0.000000 ]
+          Roll: -8.000000
+          Scale: 1.000000
+        - Position: [ 0.000000 , 12.000000 , 80.000000 ]
+          HandleIn: [ -2.000000 , 0.000000 , 0.000000 ]
+          HandleOut: [ 2.000000 , 0.000000 , 0.000000 ]
+          Roll: 0.000000
+          Scale: 1.000000
+        - Position: [ -55.000000 , 8.000000 , 55.000000 ]
+          HandleIn: [ -2.000000 , 0.000000 , 0.000000 ]
+          HandleOut: [ 2.000000 , 0.000000 , 0.000000 ]
+          Roll: 8.000000
+          Scale: 1.000000
+        - Position: [ -80.000000 , 5.000000 , 0.000000 ]
+          HandleIn: [ -2.000000 , 0.000000 , 0.000000 ]
+          HandleOut: [ 2.000000 , 0.000000 , 0.000000 ]
+          Roll: -6.000000
+          Scale: 1.000000
+        - Position: [ -55.000000 , 5.500000 , -55.000000 ]
+          HandleIn: [ -2.000000 , 0.000000 , 0.000000 ]
+          HandleOut: [ 2.000000 , 0.000000 , 0.000000 ]
+          Roll: 0.000000
+          Scale: 1.000000
+  - Entity: 861701350512369726
+    TagComponent:
+      Tag: OffRoadTerrain
+    TransformComponent:
+      Translation: [ 0.000000 , 0.000000 , 0.000000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    TerrainComponent:
+      ResolutionX: 128
+      ResolutionZ: 128
+      SpacingX: 2.000000
+      SpacingZ: 2.000000
+      DataFilePath: assets/terrain/OffRoadTerrain.kiteterrain
+      UseChunkedLOD: false
+      ChunkSize: 32
+      GeneratePhysics: true
+      Friction: 0.850000
+      Restitution: 0.050000
+  - Entity: 1019412000182094237
+    TagComponent:
+      Tag: Sun Light
+    TransformComponent:
+      Translation: [ 0.000000 , 100.000000 , 0.000000 ]
+      Rotation: [ 0.864361 , 0.403058 , -0.272532 , 0.127084 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    DirectionalLightComponent:
+      Color: [ 1.000000 , 0.950000 , 0.850000 ]
+      Intensity: 2.000000
+      AmbientIntensity: 0.280000
+      Azimuth: 45.000000
+      Elevation: 50.000000
+      CastShadows: true
+      ShadowOrthoSize: 25.000000
+      ShadowBias: 0.001200
+      ShadowSlopeBias: 0.002000
+      ShadowNormalBias: 0.015000
+      ShadowFilterRadius: 2.000000
+      ShadowQuality: 1
+      CascadeSplitLambda: 0.850000
+      MaxShadowDistance: 150.000000
+      Exposure: 1.000000
+      ToneMappingMode: 0
+      Gamma: 2.200000
+    SkyboxComponent:
+      Enabled: true
+      SkyboxType: 0
+      HDRPath: 
+      Intensity: 1.000000
+      Exposure: 1.000000
+      ZenithColor: [ 0.180000 , 0.420000 , 0.780000 ]
+      HorizonColor: [ 0.700000 , 0.820000 , 0.950000 ]
+      GroundColor: [ 0.180000 , 0.160000 , 0.140000 ]
+      SunSize: 0.045000
+      SunGlow: 0.160000
+      Turbidity: 1.000000
+      SyncWithSun: true
+      CustomAzimuth: 45.000000
+      CustomElevation: 50.000000
+      HemisphereAmbient: true

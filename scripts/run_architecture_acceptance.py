@@ -94,27 +94,27 @@ def native_cases(build, config):
     tests = build / "Tests" / config
     for backend in ("dx12", "vulkan"):
         for target in ("RHIFoundation", "RHIResource", "RHIIdentity", "RHIRetirement", "RHIState", "RHIFrame", "RHIPresentation"):
-            yield f"{target}-{backend}", [tests / f"Axle{target}Tests.exe", backend]
-        yield f"error-{backend}", [tests / "AxleRHIErrorTests.exe", backend]
-        yield f"error-{backend}-window", [tests / "AxleRHIErrorTests.exe", backend + "-window"]
+            yield f"{target}-{backend}", [tests / f"Kite{target}Tests.exe", backend]
+        yield f"error-{backend}", [tests / "KiteRHIErrorTests.exe", backend]
+        yield f"error-{backend}-window", [tests / "KiteRHIErrorTests.exe", backend + "-window"]
         for mode in ("base", "targets", "leases", "epoch", "errors"):
-            yield f"views-{backend}-{mode}", [tests / "AxleRHIResourceViewTests.exe", backend, mode]
+            yield f"views-{backend}-{mode}", [tests / "KiteRHIResourceViewTests.exe", backend, mode]
         for mode in ("base", "consumers", "canvas"):
-            yield f"service-{backend}-{mode}", [tests / "AxleRenderServiceTests.exe", backend, mode]
+            yield f"service-{backend}-{mode}", [tests / "KiteRenderServiceTests.exe", backend, mode]
         for mode in ("base", "surfaces", "physics", "particles"):
-            yield f"preview-{backend}-{mode}", [tests / "AxlePreviewRenderTests.exe", backend, mode]
+            yield f"preview-{backend}-{mode}", [tests / "KitePreviewRenderTests.exe", backend, mode]
         for mode in ("loose", "cooked"):
-            yield f"runtime-{backend}-{mode}", [tests / "AxleRuntimeRenderTests.exe", backend, mode]
+            yield f"runtime-{backend}-{mode}", [tests / "KiteRuntimeRenderTests.exe", backend, mode]
     for backend in ("dx12", "vulkan", "gl", "fallback"):
-        yield f"image-{backend}", [tests / "AxleImageSourceTests.exe", backend]
-        yield f"primitive-{backend}", [tests / "AxlePrimitiveTests.exe", backend]
+        yield f"image-{backend}", [tests / "KiteImageSourceTests.exe", backend]
+        yield f"primitive-{backend}", [tests / "KitePrimitiveTests.exe", backend]
     for mode in ("gl", "fallback"):
-        yield f"runtime-{mode}", [tests / "AxleRuntimeRenderTests.exe", mode]
-    yield "foundation-gl", [tests / "AxleRHIFoundationTests.exe", "gl"]
-    yield "foundation-vulkan-window", [tests / "AxleRHIFoundationTests.exe", "vulkan-window"]
-    yield "service-gl", [tests / "AxleRenderServiceTests.exe", "gl"]
-    yield "canvas-gl", [tests / "AxleRenderServiceTests.exe", "gl", "canvas"]
-    editor = build / "Editor" / config / "AxleEditor.exe"
+        yield f"runtime-{mode}", [tests / "KiteRuntimeRenderTests.exe", mode]
+    yield "foundation-gl", [tests / "KiteRHIFoundationTests.exe", "gl"]
+    yield "foundation-vulkan-window", [tests / "KiteRHIFoundationTests.exe", "vulkan-window"]
+    yield "service-gl", [tests / "KiteRenderServiceTests.exe", "gl"]
+    yield "canvas-gl", [tests / "KiteRenderServiceTests.exe", "gl", "canvas"]
+    editor = build / "Editor" / config / "KiteEditor.exe"
     for backend in ("dx12", "vulkan", "gl"):
         yield f"editor-{backend}", [editor, "--verify-empty-startup", "--rhi=" + backend, "--strict-rhi"]
     for fault in ("CreateDevice", "ProductUI", "ProductRenderer"):
@@ -143,34 +143,34 @@ def main():
         evidence.run("architecture", [sys.executable, ROOT / "scripts/check_architecture.py", "--root", ROOT, "--report", directory / "architecture.json"])
         for config in args.configurations:
             if "build" in args.stages:
-                if not evidence.run(config + "-build", ["cmake", "--build", build, "--config", config, "--target", "AxleEditor", "AxleRuntime", "AxleAllTests", "--parallel", str(args.parallel)], timeout=2400):
+                if not evidence.run(config + "-build", ["cmake", "--build", build, "--config", config, "--target", "KiteEditor", "KiteRuntime", "KiteAllTests", "--parallel", str(args.parallel)], timeout=2400):
                     report.setdefault("blocked_configurations", []).append(config)
                     continue
             tests = build / "Tests" / config
-            editor = build / "Editor" / config / "AxleEditor.exe"
+            editor = build / "Editor" / config / "KiteEditor.exe"
             if "unit" in args.stages:
                 evidence.run(config + "-ctest", ["ctest", "--test-dir", build, "-C", config, "--output-on-failure"], timeout=1800)
-                evidence.run(config + "-integration", [tests / "AxleTests.exe"], timeout=600)
+                evidence.run(config + "-integration", [tests / "KiteTests.exe"], timeout=600)
                 evidence.run(config + "-stress-repeat", ["ctest", "--test-dir", build, "-C", config, "-R", "^(ArchitectureStressTests|ScriptLifecycleReviewTests)$", "--repeat", "until-fail:3", "--output-on-failure"], timeout=600)
-                evidence.run(config + "-jobs", [sys.executable, ROOT / "scripts/run_jobs_ecs_harness.py", tests / "AxleJobsECSTests.exe", "--workspace", directory / (config + "-jobs"), "--report", directory / (config + "-jobs.json")], timeout=180)
+                evidence.run(config + "-jobs", [sys.executable, ROOT / "scripts/run_jobs_ecs_harness.py", tests / "KiteJobsECSTests.exe", "--workspace", directory / (config + "-jobs"), "--report", directory / (config + "-jobs.json")], timeout=180)
                 evidence.run(config + "-simulation", [sys.executable, ROOT / "scripts/run_simulation_product_probe.py", editor,
-                             build / "Runtime" / config / "AxleRuntime.exe", "--report", directory / (config + "-simulation.json")], timeout=300)
+                             build / "Runtime" / config / "KiteRuntime.exe", "--report", directory / (config + "-simulation.json")], timeout=300)
             if "native" in args.stages:
                 for name, command in native_cases(build, config):
                     cwd = editor.parent if name.startswith("editor-") else ROOT
                     evidence.run(config + "-" + name, command, cwd=cwd)
-                evidence.run(config + "-color", [sys.executable, ROOT / "scripts/run_render_color_probe.py", tests / "AxlePreviewRenderTests.exe", "--workspace", directory / (config + "-color")], timeout=600)
+                evidence.run(config + "-color", [sys.executable, ROOT / "scripts/run_render_color_probe.py", tests / "KitePreviewRenderTests.exe", "--workspace", directory / (config + "-color")], timeout=600)
                 evidence.run(config + "-strict-rejection", [editor, "--verify-empty-startup", "--rhi=dx12", "--strict-rhi", "--verify-startup-rejection=CreateDevice"], cwd=editor.parent, expected=1,
                              proof="STARTUP_FAULT_REACHED CreateDevice")
                 for backend in ("dx12", "vulkan"):
                     name = config + "-native-plugin-fixture-" + backend
-                    ready = evidence.run(name, [tests / "AxlePluginSessionTests.exe", shutil.which("cmake") or "cmake",
+                    ready = evidence.run(name, [tests / "KitePluginSessionTests.exe", shutil.which("cmake") or "cmake",
                                          sys.executable, ROOT / "scripts/create_project_plugin.py"], timeout=180,
                                          proof="Generated external SDK plugin and Editor session")
                     if ready:
                         text = (directory / (name + ".log")).read_text(encoding="utf-8", errors="replace")
                         match = re.search(r"^Session fixture: (.+)$", text, re.M)
-                        projects = list(Path(match[1].strip()).glob("*.axleproj")) if match else []
+                        projects = list(Path(match[1].strip()).glob("*.kiteproj")) if match else []
                         if len(projects) != 1:
                             evidence.rows[-1].update(status="FAIL", error="missing or ambiguous actual native fixture")
                             (directory / "commands.json").write_text(json.dumps(evidence.rows, indent=2) + "\n", encoding="utf-8")
@@ -180,7 +180,7 @@ def main():
                             continue
                         project = projects[0]
                         report.setdefault("native_plugin_fixtures", []).append(str(project))
-                        evidence.run(config + "-plugin-submission-" + backend, [tests / "AxlePluginSubmissionTests.exe", project, backend])
+                        evidence.run(config + "-plugin-submission-" + backend, [tests / "KitePluginSubmissionTests.exe", project, backend])
                         evidence.run(config + "-plugin-product-" + backend, [editor, "--project=" + str(project), "--rhi=" + backend,
                                      "--strict-rhi", "--verify-plugin-workflow"], cwd=editor.parent,
                                      proof="Native plugin product workflow: PASS")
@@ -191,7 +191,7 @@ def main():
         report["stopped_after_failure"] = str(error)
     report["commands"] = evidence.rows
     report["binary_hashes"] = {str(path): digest(path) for config in args.configurations
-        for path in [build / "Editor" / config / "AxleEditor.exe", build / "Runtime" / config / "AxleRuntime.exe",
+        for path in [build / "Editor" / config / "KiteEditor.exe", build / "Runtime" / config / "KiteRuntime.exe",
                      *sorted((build / "Tests" / config).glob("*.exe"))] if path.is_file()}
     report["source_unchanged"] = source_identity()["sha256"] == before["sha256"]
     failed = any(row["status"] == "FAIL" for row in evidence.rows) or not report["source_unchanged"]

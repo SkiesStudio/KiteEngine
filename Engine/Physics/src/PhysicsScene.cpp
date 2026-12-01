@@ -1,7 +1,7 @@
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/PhysicsEngine.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/PhysicsEngine.hpp>
 #include <Jolt/Renderer/DebugRenderer.h>
-#include <Axle/Log.hpp>
+#include <Kite/Log.hpp>
 
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
@@ -23,7 +23,7 @@
 #include <exception>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 
     PhysicsScene::PhysicsScene(const PhysicsSettings &settings)
         : m_Settings(settings), m_ObjectLayerFilter(&m_LayerMatrix) {
@@ -37,7 +37,7 @@ namespace Axle {
         m_TempAllocator =
             std::make_unique<JPH::TempAllocatorImpl>(settings.TempAllocatorSizeMB * 1024 * 1024);
 
-        // 2. Initialize multithreaded job system bridged to Axle::JobSystem (enkiTS)
+        // 2. Initialize multithreaded job system bridged to Kite::JobSystem (enkiTS)
         m_JobSystem = std::make_unique<JobSystemEnkiTS>(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers);
 
         // 3. Initialize Jolt PhysicsSystem
@@ -49,13 +49,13 @@ namespace Axle {
 
         SetGravity(settings.Gravity);
 
-        AXLE_CORE_INFO("PhysicsScene initialized with JobSystemEnkiTS (Concurrency: {0}, MaxBodies: {1})",
+        KITE_CORE_INFO("PhysicsScene initialized with JobSystemEnkiTS (Concurrency: {0}, MaxBodies: {1})",
                        m_JobSystem->GetMaxConcurrency(), settings.MaxBodies);
     }
 
     PhysicsScene::~PhysicsScene() {
         if (!JobSystem::IsMainThread() || JobSystem::GetActiveTaskDepth() > 0) {
-            AXLE_CORE_ERROR("PhysicsScene destruction requires an owner-thread boundary");
+            KITE_CORE_ERROR("PhysicsScene destruction requires an owner-thread boundary");
             std::terminate();
         }
         m_PhysicsSystem.SetContactListener(nullptr);
@@ -80,12 +80,12 @@ namespace Axle {
             }
             bi.DestroyBodies(bodyIDs.data(), static_cast<int>(bodyIDs.size()));
         }
-        AXLE_CORE_INFO("PhysicsScene destroyed");
+        KITE_CORE_INFO("PhysicsScene destroyed");
     }
 
     void PhysicsScene::Step(Timestep ts, i32 collisionSteps) {
         if (!JobSystem::IsMainThread() || JobSystem::GetActiveTaskDepth() > 0) {
-            AXLE_CORE_ERROR("PhysicsScene::Step rejected outside an owner-thread boundary");
+            KITE_CORE_ERROR("PhysicsScene::Step rejected outside an owner-thread boundary");
             return;
         }
         const f32 dt = ts.GetSeconds();
@@ -121,7 +121,7 @@ namespace Axle {
         JPH::BoxShapeSettings shapeSettings(ToJolt(props.HalfExtent));
         JPH::ShapeSettings::ShapeResult shapeResult = shapeSettings.Create();
         if (shapeResult.HasError()) {
-            AXLE_CORE_ERROR("Failed to create Box shape: {0}", shapeResult.GetError().c_str());
+            KITE_CORE_ERROR("Failed to create Box shape: {0}", shapeResult.GetError().c_str());
             return BodyID();
         }
 
@@ -152,7 +152,7 @@ namespace Axle {
             if (created) bodyID = created->GetID();
         }
         if (bodyID.IsInvalid()) {
-            AXLE_CORE_ERROR("Failed to create Box body in physics system!");
+            KITE_CORE_ERROR("Failed to create Box body in physics system!");
         }
         return bodyID;
     }
@@ -173,7 +173,7 @@ namespace Axle {
         JPH::SphereShapeSettings shapeSettings(props.Radius);
         JPH::ShapeSettings::ShapeResult shapeResult = shapeSettings.Create();
         if (shapeResult.HasError()) {
-            AXLE_CORE_ERROR("Failed to create Sphere shape: {0}", shapeResult.GetError().c_str());
+            KITE_CORE_ERROR("Failed to create Sphere shape: {0}", shapeResult.GetError().c_str());
             return BodyID();
         }
 
@@ -204,7 +204,7 @@ namespace Axle {
             if (created) bodyID = created->GetID();
         }
         if (bodyID.IsInvalid()) {
-            AXLE_CORE_ERROR("Failed to create Sphere body in physics system!");
+            KITE_CORE_ERROR("Failed to create Sphere body in physics system!");
         }
         return bodyID;
     }
@@ -225,7 +225,7 @@ namespace Axle {
         JPH::CylinderShapeSettings shapeSettings(props.HalfHeight, props.Radius);
         JPH::ShapeSettings::ShapeResult shapeResult = shapeSettings.Create();
         if (shapeResult.HasError()) {
-            AXLE_CORE_ERROR("Failed to create Cylinder shape: {0}", shapeResult.GetError().c_str());
+            KITE_CORE_ERROR("Failed to create Cylinder shape: {0}", shapeResult.GetError().c_str());
             return BodyID();
         }
 
@@ -256,7 +256,7 @@ namespace Axle {
             if (created) bodyID = created->GetID();
         }
         if (bodyID.IsInvalid()) {
-            AXLE_CORE_ERROR("Failed to create Cylinder body in physics system!");
+            KITE_CORE_ERROR("Failed to create Cylinder body in physics system!");
         }
         return bodyID;
     }
@@ -278,7 +278,7 @@ namespace Axle {
         JPH::TaperedCylinderShapeSettings shapeSettings(props.HalfHeight, 0.0f, props.Radius, 0.0f);
         JPH::ShapeSettings::ShapeResult shapeResult = shapeSettings.Create();
         if (shapeResult.HasError()) {
-            AXLE_CORE_ERROR("Failed to create Cone shape: {0}", shapeResult.GetError().c_str());
+            KITE_CORE_ERROR("Failed to create Cone shape: {0}", shapeResult.GetError().c_str());
             return BodyID();
         }
 
@@ -309,7 +309,7 @@ namespace Axle {
             if (created) bodyID = created->GetID();
         }
         if (bodyID.IsInvalid()) {
-            AXLE_CORE_ERROR("Failed to create Cone body in physics system!");
+            KITE_CORE_ERROR("Failed to create Cone body in physics system!");
         }
         return bodyID;
     }
@@ -338,7 +338,7 @@ namespace Axle {
         JPH::PlaneShapeSettings shapeSettings(JPH::Plane(ToJolt(n), 0.0f), nullptr, props.HalfExtent);
         JPH::ShapeSettings::ShapeResult shapeResult = shapeSettings.Create();
         if (shapeResult.HasError()) {
-            AXLE_CORE_ERROR("Failed to create Plane shape: {0}", shapeResult.GetError().c_str());
+            KITE_CORE_ERROR("Failed to create Plane shape: {0}", shapeResult.GetError().c_str());
             return BodyID();
         }
 
@@ -359,7 +359,7 @@ namespace Axle {
             if (created) bodyID = created->GetID();
         }
         if (bodyID.IsInvalid()) {
-            AXLE_CORE_ERROR("Failed to create Plane body in physics system!");
+            KITE_CORE_ERROR("Failed to create Plane body in physics system!");
         }
         return bodyID;
     }
@@ -751,4 +751,4 @@ namespace Axle {
         return true;
     }
 
-} // namespace Axle
+} // namespace Kite

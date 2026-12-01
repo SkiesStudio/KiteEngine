@@ -1,7 +1,7 @@
-#include <Axle/LayerStack.hpp>
+#include <Kite/LayerStack.hpp>
 #include <algorithm>
 
-namespace Axle {
+namespace Kite {
 
     LayerStack::~LayerStack() {
         Clear();

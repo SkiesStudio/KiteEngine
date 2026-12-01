@@ -1,26 +1,26 @@
 #pragma once
 
 #include "PassShaderUtils.hpp"
-#include <Axle/RenderGraph.hpp>
-#include <Axle/RenderPass.hpp>
-#include <Axle/VFXRenderTypes.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHIShader.hpp>
+#include <Kite/RenderGraph.hpp>
+#include <Kite/RenderPass.hpp>
+#include <Kite/VFXRenderTypes.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHIShader.hpp>
 #include <cstdint>
 #include <memory>
 #include <unordered_map>
 #include <vector>
 
-namespace Axle {
+namespace Kite {
     class RenderWorld;
     struct VFXReadyGeneration;
 }
 
-namespace Axle::Passes {
+namespace Kite::Passes {
 
     struct VFXGpuPoolRenderView {
         const RHI::RHIBuffer* RenderParticlesBuffer = nullptr;
@@ -164,4 +164,4 @@ namespace Axle::Passes {
         FrameInputs m_PendingInputs{};
     };
 
-} // namespace Axle::Passes
+} // namespace Kite::Passes

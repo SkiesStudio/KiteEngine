@@ -3,14 +3,14 @@
 #include "SceneDrawListBuilder.hpp"
 #include "SceneFrameState.hpp"
 #include "VFXTranslucentPass.hpp"
-#include <Axle/RenderContracts.hpp>
-#include <Axle/ScenePassConstants.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHISampler.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/ScenePassConstants.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHISampler.hpp>
 #include <algorithm>
 #include <glm/gtc/matrix_inverse.hpp>
 
-namespace Axle::Passes {
+namespace Kite::Passes {
     using namespace RHI;
     static constexpr uint32_t kGeometryForwardTextureCount = static_cast<uint32_t>(RHITextureSlot::Count) + 7;
 
@@ -94,7 +94,7 @@ namespace Axle::Passes {
                CompileSceneShaderEntry(device, velSource, velPath, "VSMesh",
                                        RHIShaderStage::Vertex, m_VelocityMeshVertexShader, "GeometrySurfacePass Velocity Mesh VS") &&
                CompileSceneShaderEntry(device, velSource, velPath, "VSMeshSkinned",
-                                       RHIShaderStage::Vertex, m_VelocityMeshSkinnedVertexShader, "GeometrySurfacePass Velocity Skinned Mesh VS", { { "AXLE_SKINNED_VERTEX", "1" } }) &&
+                                       RHIShaderStage::Vertex, m_VelocityMeshSkinnedVertexShader, "GeometrySurfacePass Velocity Skinned Mesh VS", { { "KITE_SKINNED_VERTEX", "1" } }) &&
                CompileSceneShaderEntry(device, velSource, velPath, "PSMesh",
                                        RHIShaderStage::Fragment, m_VelocityMeshPixelShader, "GeometrySurfacePass Velocity Mesh PS") &&
                CompileSceneShaderEntry(device, velSource, velPath, "PSReactive",

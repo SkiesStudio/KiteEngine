@@ -1,4 +1,4 @@
-// AxleEngine Dynamic Reflection Cubemap Orientation Pass
+// KiteEngine Dynamic Reflection Cubemap Orientation Pass
 // Converts a right-handed captured cube face into left-handed D3D12/Vulkan
 // TextureCube face space by horizontally mirroring texel X (u -> 1 - u) and
 // sanitizing non-finite / negative HDR radiance values prior to face copy.

@@ -5,7 +5,7 @@ test executables, fixture staging, or the sample gameplay script DLL.
 
 ```powershell
 cmake --preset ninja
-cmake --build build --config Release --target AxleAllTests --parallel 6
+cmake --build build --config Release --target KiteAllTests --parallel 6
 ctest --test-dir build -C Release --output-on-failure
 ```
 
@@ -13,20 +13,20 @@ ctest --test-dir build -C Release --output-on-failure
 - `Fixtures/Animation/`: immutable importer/controller fixtures.
 - `Fixtures/Assets/`: former Editor demo/reference assets, retained for tests.
 - `Fixtures/LegacyAssets/`: former root assets, including VFX acceptance references.
-- `Fixtures/LegacyProject.axleproj`: explicitly opened legacy fixture project;
+- `Fixtures/LegacyProject.kiteproj`: explicitly opened legacy fixture project;
   the Editor never discovers it on startup.
 
-Executables are written to `build/Tests/<configuration>`. `AxleTestResources`
+Executables are written to `build/Tests/<configuration>`. `KiteTestResources`
 stages assets and engine resources into `build/Tests/Work/<configuration>`;
 `TestWorkspace.hpp` selects that writable root at test entry. New tests must use
 that workspace for generated files. Resolve immutable source fixtures through
-`AXLE_TEST_SOURCE_DIR`; do not write into fixture source directories.
+`KITE_TEST_SOURCE_DIR`; do not write into fixture source directories.
 
-`AxleTestScripts` builds fixture scripts into a separate `AxleScripts.dll` in the
-test output. Production `AxleScripts` does not register sample car/controller
-scripts. `AxleAllTests` only builds tests; CTest runs registered CPU/build suites.
-Physical GPU registration requires `-DAXLE_ENABLE_VFX_GPU_TESTS=ON`. Legacy
-interactive `AxleTests.exe` remains separately invoked and is not registered as
+`KiteTestScripts` builds fixture scripts into a separate `KiteScripts.dll` in the
+test output. Production `KiteScripts` does not register sample car/controller
+scripts. `KiteAllTests` only builds tests; CTest runs registered CPU/build suites.
+Physical GPU registration requires `-DKITE_ENABLE_VFX_GPU_TESTS=ON`. Legacy
+interactive `KiteTests.exe` remains separately invoked and is not registered as
 a full unattended CTest suite.
 
 `ProjectStartupTests` checks explicit/development/empty startup selection, fresh
@@ -40,7 +40,7 @@ UI frame. It does not certify manual UI interaction or visual rendering quality.
 
 ## Architecture acceptance
 
-`AxleArchitectureStressTests` links only Physics/SceneData and their CPU dependencies.
+`KiteArchitectureStressTests` links only Physics/SceneData and their CPU dependencies.
 It exercises scheduler sizes 1/2/hardware, stale completion generations, constrained
 Jolt records, batched ECS removals and two physics worlds. It is also available in
 the Editor-free CPU suite. `AcceptanceEvidenceRegressions` rejects missing tools,

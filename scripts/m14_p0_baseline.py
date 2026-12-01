@@ -21,7 +21,7 @@ MANIFEST = ROOT / "Tests" / "Fixtures" / "M14" / "P0_REFERENCE_FIXTURES.json"
 
 def load_manifest(path: Path = MANIFEST) -> dict[str, Any]:
     data = json.loads(path.read_text(encoding="utf-8"))
-    if data.get("schema") != "axle.m14.p0.reference-fixtures":
+    if data.get("schema") != "kite.m14.p0.reference-fixtures":
         raise ValueError("unexpected fixture schema")
     if data.get("version") != 1:
         raise ValueError("unsupported fixture version")
@@ -106,7 +106,7 @@ def git_snapshot(root: Path = ROOT) -> dict[str, Any]:
     return {
         "head": run("rev-parse", "HEAD"),
         "status": status,
-        "preserved_user_scene_change": any(line.endswith("Samples/Sandbox/assets/scenes/Test.axlescene") for line in status),
+        "preserved_user_scene_change": any(line.endswith("Samples/Sandbox/assets/scenes/Test.kitescene") for line in status),
     }
 
 
@@ -115,7 +115,7 @@ def build_report(root: Path = ROOT, manifest_path: Path = MANIFEST) -> dict[str,
     manifest_bytes = manifest_path.read_bytes()
     contracts = source_contracts(root)
     return {
-        "schema": "axle.m14.p0.baseline-report",
+        "schema": "kite.m14.p0.baseline-report",
         "version": 1,
         "baseline": BASELINE,
         "source_scope": "historical_commit_only",

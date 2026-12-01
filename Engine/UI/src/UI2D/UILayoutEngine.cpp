@@ -1,10 +1,10 @@
-#include <Axle/UI/UILayoutEngine.hpp>
+#include <Kite/UI/UILayoutEngine.hpp>
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <string>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         float SafeNonNegative(float v) noexcept {
@@ -491,4 +491,4 @@ namespace Axle {
         BuildDisplayOrderRecursive(nodes, uidToIndex, rootIdx, outDisplayOrder);
     }
 
-} // namespace Axle
+} // namespace Kite

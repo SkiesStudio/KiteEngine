@@ -1,19 +1,19 @@
-#include <Axle/AssetManager.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/DataComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/PrefabComposer.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneHierarchyPanel.hpp>
-#include <Axle/SceneTransactionHistory.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/DataComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/PrefabComposer.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneHierarchyPanel.hpp>
+#include <Kite/SceneTransactionHistory.hpp>
 
 #include <imgui.h>
 
@@ -65,8 +65,8 @@ namespace {
             std::filesystem::create_directories(Path);
         }
         ~ScopedTempDir() {
-            Axle::AssetManager::Shutdown();
-            Axle::FileSystem::SetAssetDirectory({});
+            Kite::AssetManager::Shutdown();
+            Kite::FileSystem::SetAssetDirectory({});
             std::error_code ec;
             std::filesystem::remove_all(Path, ec);
         }
@@ -78,8 +78,8 @@ namespace {
 
     // Tests SceneHierarchyPanel + EntityInspector + Pilot Camera + Prefab Override Undo + Play/Stop Isolation
     bool TestEditorPanelsAndPilotCameraAndPlayIsolation() {
-        using namespace Axle;
-        ScopedTempDir temp("axle_eu_editor");
+        using namespace Kite;
+        ScopedTempDir temp("kite_eu_editor");
         const auto assets = temp.Path / "assets";
         std::filesystem::create_directories(assets / "prefabs");
         FileSystem::SetAssetDirectory(assets);
@@ -87,7 +87,7 @@ namespace {
 
         HeadlessImGuiScope imgui;
 
-        const auto prefabPath = assets / "prefabs" / "Rig.axleasset";
+        const auto prefabPath = assets / "prefabs" / "Rig.kiteasset";
         {
             Scene src;
             Entity r = src.CreateEntity("Rig");
@@ -196,15 +196,15 @@ namespace {
 } // namespace
 
 int main() {
-    Axle::Log::Init();
-    Axle::JobSystem::Init();
-    Axle::PhysicsEngine::Init();
+    Kite::Log::Init();
+    Kite::JobSystem::Init();
+    Kite::PhysicsEngine::Init();
 
     bool ok = true;
     ok &= TestEditorPanelsAndPilotCameraAndPlayIsolation();
 
-    Axle::PhysicsEngine::Shutdown();
-    Axle::JobSystem::Shutdown();
+    Kite::PhysicsEngine::Shutdown();
+    Kite::JobSystem::Shutdown();
 
     if (!ok) {
         std::cerr << "EditorSceneUndoTests FAILED\n";

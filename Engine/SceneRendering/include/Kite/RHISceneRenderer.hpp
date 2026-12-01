@@ -1,0 +1,674 @@
+#pragma once
+#include <map>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <array>
+#include <cstdint>
+#include <vector>
+#include <Kite/RHI/RHIFrameContext.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
+#include <Kite/Types.hpp>
+#include <Kite/FroxelShaderConstants.hpp>
+#include <Kite/DDGIShaderConstants.hpp>
+#include <Kite/ScenePassConstants.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/SceneRenderer.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/ViewContext.hpp>
+#include <Kite/RHICascadedShadows.hpp>
+#include <Kite/RHIEnvironment.hpp>
+#include <Kite/RHILocalShadows.hpp>
+
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHIStreamer.hpp>
+#include <Kite/RHI/RHITransform.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHISampler.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHILight.hpp>
+#include <Kite/RHI/RHISkinningPalettePool.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/MaterialTextureCache.hpp>
+#include <Kite/CustomMaterialProgram.hpp>
+#include <Kite/ViewContext.hpp>
+#include <Kite/RenderPass.hpp>
+#include <Kite/RenderTransientFrame.hpp>
+#include <Kite/ResolvedSurface.hpp>
+#include <Kite/LightingService.hpp>
+#include <Kite/ReflectionService.hpp>
+#include <Kite/GIService.hpp>
+#include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/VisibilityBufferData.hpp>
+
+#include <memory>
+#include <optional>
+#include <glm/glm.hpp>
+
+namespace Kite {
+
+    namespace Passes {
+        class EnvironmentCoordinator;
+        class CaptureCoordinator;
+        class ForwardOpaquePass;
+        class TransparentAndRefractionPass;
+        class SkyboxAndResolvePass;
+        class GTAOPass;
+        class HiZGenerationPass;
+        class ScreenSpaceReflectionPass;
+        class PlanarReflectionPass;
+        class FroxelFogPass;
+        class PostProcessPass;
+        class ReflectionCapturePass;
+        class DDGIPass;
+        class SubsurfaceScatteringPass;
+        class ShadowPass;
+        class SceneDrawListBuilder;
+        class GeometrySurfacePass;
+        class ClusterLightCullPass;
+        class VisibilityBufferScenePass;
+        class VFXSimulationPass;
+        class VFXViewPreparePass;
+        class VFXTranslucentPass;
+    }
+
+    namespace ReflectionCaptureContract {
+        struct ReflectionCapturePolicy;
+    }
+
+    namespace PlanarReflectionContract {
+        struct PlanarReflectionPolicy;
+    }
+
+    class Scene;
+    class PhysicsScene;
+    class RHIPhysicsDebugRenderer;
+    class RHIObjectPicker;
+    class UnifiedGeometryArena;
+    class GPUInstanceStream;
+    class ClusterLightCuller;
+    struct VFXReadyGeneration;
+
+    struct DynamicReflectionProbeGeneration {
+        std::string ProbeKey;
+        uint64_t EntityID = 0;
+        UUID StableUUID = 0;
+        uint64_t GenerationID = 0;
+        uint64_t SceneRevision = 0;
+        uint64_t SceneInstanceID = 0;
+        uint64_t SceneLifetimeEpoch = 0;
+        uint64_t InputStamp = 0;
+        ReflectionCaptureDomainStamps DomainStamps{};
+        uint64_t DeviceEpoch = 0;
+        uint64_t CachedBytes = 0;
+        uint64_t LastUsedSequence = 0;
+        uint32_t Resolution = 0;
+        uint32_t MipCount = 1;
+        ReflectionProbeCaptureMode CaptureMode = ReflectionProbeCaptureMode::Automatic;
+        glm::vec3 Position{ 0.0f };
+        std::shared_ptr<RHI::RHITexture> Cubemap;    // Mip-capable prefiltered cubemap (mip 0 = mirror, mips 1..N-1 = GGX roughness)
+        std::shared_ptr<RHI::RHITexture> RawCubemap; // Captured unblurred source cubemap (all mips)
+        RHI::RHICompletionToken Completion;
+
+        bool IsValidForDevice(uint64_t deviceEpoch) const {
+            if (!Cubemap || !Cubemap->IsValid()) return false;
+            if (deviceEpoch == 0) return true;
+            return DeviceEpoch == deviceEpoch && Cubemap->GetHandle().Epoch == deviceEpoch;
+        }
+    };
+
+    struct DynamicReflectionCaptureResult {
+        bool Success = false;
+        uint32_t CapturedFaces = 0;
+        uint64_t PublishedGenerationID = 0;
+        bool PreservedPreviousGeneration = false;
+        std::string ProbeKey;
+        std::string Diagnostic;
+    };
+
+    struct PlanarReflectionCaptureResult {
+        bool Success = false;
+        bool ObliqueClippingApplied = false;
+        bool ReverseWindingApplied = false;
+        uint32_t TargetWidth = 0;
+        uint32_t TargetHeight = 0;
+        uint64_t ReflectorEntityID = 0;
+        UUID ReflectorUUID = 0;
+        glm::vec4 WorldPlane{ 0.0f, 1.0f, 0.0f, 0.0f };
+        glm::vec4 ViewPlane{ 0.0f, 0.0f, -1.0f, 0.0f };
+        std::string Diagnostic;
+    };
+
+    class RHISceneRenderer {
+    public:
+        RHISceneRenderer();
+        ~RHISceneRenderer();
+
+        RHISceneRenderer(const RHISceneRenderer&) = delete;
+        RHISceneRenderer& operator=(const RHISceneRenderer&) = delete;
+
+        // Initialize shader compilation, pipeline layouts, and graphics pipelines
+        bool Init(RHI::RHIDevice& device = RHI::RHIDevice::Get(), bool enablePhysicsDebug = true);
+
+        // Release GPU pipelines, shaders, and command buffers
+        void Shutdown();
+
+        bool IsInitialized() const { return m_Initialized; }
+
+        // Render entire 3D scene into offscreen RHITexture color & depth targets
+        void RenderScene(const std::shared_ptr<Scene>& scene,
+                         const PerspectiveCamera& camera,
+                         RHI::RHITexture* colorTarget,
+                         RHI::RHITexture* depthTarget = nullptr,
+                         const SceneRenderSettings& settings = SceneRenderSettings{},
+                         PhysicsScene* physicsScene = nullptr,
+                         std::shared_ptr<RHI::RHIViewTargets> viewTargets = {});
+
+        // Render entire 3D scene into specific render targets (Headless tests / custom FBO)
+        void RenderScene(const std::shared_ptr<Scene>& scene,
+                         const PerspectiveCamera& camera,
+                         nri::Texture* colorTarget,
+                         nri::Descriptor* colorRTV,
+                         nri::Texture* depthTarget,
+                         nri::Descriptor* depthDSV,
+                         uint32_t width, uint32_t height,
+                         const SceneRenderSettings& settings = SceneRenderSettings{},
+                         PhysicsScene* physicsScene = nullptr,
+                         std::shared_ptr<RHI::RHIViewTargets> viewTargets = {});
+
+        // Render an immutable RenderWorld snapshot into offscreen RHITexture targets
+        void RenderWorldView(const RenderWorld& world,
+                             const PerspectiveCamera& camera,
+                             RHI::RHITexture* colorTarget,
+                             RHI::RHITexture* depthTarget = nullptr,
+                             const SceneRenderSettings& settings = SceneRenderSettings{},
+                             PhysicsScene* physicsScene = nullptr,
+                             std::shared_ptr<RHI::RHIViewTargets> viewTargets = {},
+                             bool cameraCut = false,
+                             RenderViewKind viewKind = RenderViewKind::Main,
+                             float deltaTime = 1.0f / 60.0f,
+                             const RenderViewOverrides* overrides = nullptr);
+
+        // Render an immutable RenderWorld snapshot into specific native render targets
+        void RenderWorldView(const RenderWorld& world,
+                             const PerspectiveCamera& camera,
+                             nri::Texture* colorTarget,
+                             nri::Descriptor* colorRTV,
+                             nri::Texture* depthTarget,
+                             nri::Descriptor* depthDSV,
+                             uint32_t width, uint32_t height,
+                             const SceneRenderSettings& settings = SceneRenderSettings{},
+                             PhysicsScene* physicsScene = nullptr,
+                             std::shared_ptr<RHI::RHIViewTargets> viewTargets = {},
+                             bool cameraCut = false,
+                             RenderViewKind viewKind = RenderViewKind::Main,
+                             float deltaTime = 1.0f / 60.0f,
+                             const RenderViewOverrides* overrides = nullptr);
+
+        // Performance & Telemetry metrics
+        uint32_t GetDrawCallCount() const { return m_LastDrawCallCount; }
+        uint32_t GetRenderedEntityCount() const { return m_LastRenderedEntityCount; }
+        struct DrawBatchStats {
+            uint32_t TotalOpaqueCandidates = 0;
+            uint32_t CulledOpaqueCount = 0;
+            uint32_t TotalTransparentCandidates = 0;
+            uint32_t CulledTransparentCount = 0;
+            uint32_t OpaqueBatchCount = 0;
+            uint32_t OpaqueInstancedDrawsSaved = 0;
+        };
+        const DrawBatchStats& GetLastDrawBatchStats() const { return m_LastDrawBatchStats; }
+        struct GPUTimingPass {
+            std::string Name;
+            double Milliseconds = 0.0;
+            DiagnosticValidity Validity = DiagnosticValidity::Unknown;
+        };
+        struct GPUTimingFrame {
+            RHI::RHICompletionToken Completion;
+            double Milliseconds = 0.0;
+            DiagnosticValidity Validity = DiagnosticValidity::Unknown;
+            std::vector<GPUTimingPass> Passes;
+        };
+        double GetLastGPUTimestampMilliseconds() const { return m_LastGPUTimestampMilliseconds; }
+        bool IsLastGPUTimestampValid() const { return m_LastGPUTimingFrame.Validity == DiagnosticValidity::Valid; }
+        const GPUTimingFrame& GetLastGPUTimingFrame() const { return m_LastGPUTimingFrame; }
+        const RenderDiagnostics& GetDiagnostics() const { return m_ProductViewContext->Diagnostics(); }
+        uint64_t GetStreamedTransformBytes() const { return m_LastStreamedTransformBytes; }
+
+        RHI::RHIPipelineLayout& GetPipelineLayout();
+        nri::Pipeline* GetPipeline() const;
+        nri::Pipeline* GetHDRPipeline() const;
+        const RHICascadedShadows& GetCascadedShadows() const;
+        RHICascadedShadows& GetCascadedShadows();
+        const RHI::RHIBuffer& GetReflectionProbeBuffer() const;
+        const RHI::RHITexture& GetAreaLightLTC() const;
+        bool WasLastRenderSuccessful() const { return m_LastRenderSucceeded; }
+        RHI::RHICompletionToken GetLastCompletion() const { return m_LastCompletion; }
+        const ViewContext& GetMainViewContext() const { return m_ViewContext; }
+        const ViewContext& GetLastProductViewContext() const { return *m_ProductViewContext; }
+        const ViewContext& GetPlanarViewContext() const { return m_PlanarViewContext; }
+        bool WasLastPlanarCaptureSuccessful() const;
+        RHI::RHICompletionToken GetLastPlanarCaptureCompletion() const;
+        const PlanarReflectionCaptureResult& GetLastPlanarCaptureResult() const;
+        const std::unordered_map<uint32_t, std::string>& GetMaterialDiagnostics() const;
+        // Apply reflected CPU schema/status on the scene owner after extraction
+        // and rendering. Entity IDs are checked against the snapshot's UUIDs.
+        void PublishMaterialFeedback(Scene& scene, const RenderWorld& world) const;
+        RHI::RHISampler& GetSampler();
+        RHI::RHIDescriptorPool& GetDescriptorPool();
+        nri::DescriptorSet* GetDefaultDescriptorSet() const;
+        nri::DescriptorSet* GetForwardFogFallbackDescriptorSet() const;
+        const RHI::RHIBuffer& GetDisabledFogConstantBuffer() const;
+        const RHI::RHIBuffer& GetDisabledDDGIConstantBuffer() const;
+        const RHI::RHIBuffer& GetDefaultInstanceBuffer() const;
+        const RHI::RHITexture& GetDDGICaptureColor() const;
+        const RHI::RHITexture& GetDDGICaptureDepth() const;
+        RHI::RHIMultiLightBuffer& GetLightBuffer();
+        const RHI::RHIMultiLightBuffer& GetLightBuffer() const;
+
+        // Render target format & HDR configuration
+        void SetRenderTargetFormat(RHI::RHITextureFormat colorFormat, RHI::RHITextureFormat depthFormat = RHI::RHITextureFormat::D32_FLOAT);
+        RHI::RHITextureFormat GetRenderTargetColorFormat() const;
+        RHI::RHITextureFormat GetRenderTargetDepthFormat() const;
+        bool IsHDR() const { return m_CurrentColorFormat == nri::Format::RGBA16_SFLOAT; }
+
+        nri::Pipeline* GetOrCreatePipeline(nri::Format colorFormat, nri::Format depthFormat = nri::Format::D32_SFLOAT, uint8_t sampleCount = 1,
+                                           Kite::SurfaceType surfaceType = Kite::SurfaceType::Opaque,
+                                           Kite::CullMode cullMode = Kite::CullMode::None,
+                                           bool depthWrite = true, bool reflectionTerms = false,
+                                           bool reverseWinding = false, bool sssTerms = false,
+                                           bool skinned = false);
+        nri::Pipeline* GetOrCreateSkyboxPipeline(nri::Format colorFormat, nri::Format depthFormat = nri::Format::D32_SFLOAT, uint8_t sampleCount = 1, bool reflectionTerms = false, bool sssTerms = false);
+
+        // Image-Based Lighting (IBL) configuration
+        void SetIBLMaps(const std::shared_ptr<RHI::RHITexture>& irradiance,
+                        const std::shared_ptr<RHI::RHITexture>& prefilter,
+                        const std::shared_ptr<RHI::RHITexture>& brdfLUT);
+        void SetUseIBL(bool useIBL);
+        bool IsIBLEnabled() const;
+        RHILocalShadows& GetLocalShadows();
+        RHIEnvironment& GetEnvironment();
+        const RHIEnvironment& GetEnvironment() const;
+        std::shared_ptr<RHI::RHITexture> GetIrradianceMap() const;
+        std::shared_ptr<RHI::RHITexture> GetPrefilterMap() const;
+        std::shared_ptr<RHI::RHITexture> GetBRDFLUT() const;
+
+        // Dynamic six-face reflection probe capture, invalidation & scheduling (M15-U5-B/C/D)
+        static std::string ResolveDynamicProbeKey(const RenderReflectionProbe& probe);
+        static std::string ResolveDynamicProbeKey(uint64_t entityID, UUID stableUUID = 0);
+        ReflectionCaptureDomainStamps ComputeDynamicCaptureDomainStamps(
+            const RenderWorld& world,
+            const RenderReflectionProbe& probe,
+            const SceneRenderSettings& settings = SceneRenderSettings{}) const;
+        DynamicReflectionCaptureResult CaptureDynamicReflectionProbe(
+            const RenderWorld& world,
+            const RenderReflectionProbe& probe,
+            const SceneRenderSettings& settings = SceneRenderSettings{},
+            const ReflectionCaptureContract::ReflectionCapturePolicy* policyOverride = nullptr);
+        void RequestDynamicReflectionCapture(const std::string& probeKey);
+        void RequestDynamicReflectionCapture(uint64_t entityID, UUID stableUUID = 0);
+        void RequestDynamicReflectionCapture(const RenderReflectionProbe& probe);
+        void InvalidateDynamicReflectionProbe(const std::string& probeKey, const std::string& reason = "manual_invalidation");
+        void InvalidateDynamicReflectionProbe(uint64_t entityID, UUID stableUUID = 0, const std::string& reason = "manual_invalidation");
+        void InvalidateDynamicReflectionProbe(const RenderReflectionProbe& probe, const std::string& reason = "manual_invalidation");
+        std::shared_ptr<const DynamicReflectionProbeGeneration> GetDynamicReflectionProbe(const std::string& probeKey) const;
+        std::shared_ptr<const DynamicReflectionProbeGeneration> GetDynamicReflectionProbe(uint64_t entityID, UUID stableUUID = 0) const;
+        std::shared_ptr<const DynamicReflectionProbeGeneration> GetDynamicReflectionProbe(const RenderReflectionProbe& probe) const;
+        std::optional<DynamicReflectionProbeStatus> GetDynamicReflectionProbeStatus(const std::string& probeKey) const;
+        std::optional<DynamicReflectionProbeStatus> GetDynamicReflectionProbeStatus(uint64_t entityID, UUID stableUUID = 0) const;
+        std::optional<DynamicReflectionProbeStatus> GetDynamicReflectionProbeStatus(const RenderReflectionProbe& probe) const;
+        DynamicReflectionCaptureCacheStats GetDynamicReflectionCaptureCacheStats() const;
+        void SetDynamicReflectionCaptureCacheBudget(uint64_t budgetBytes);
+        void ClearDynamicCaptureBudgetOverride();
+        void ClearDynamicReflectionProbes();
+        const ReflectionFrame& GetLastReflectionFrame() const { return m_LastReflectionFrame; }
+        const DynamicReflectionCaptureResult& GetLastDynamicCaptureResult() const;
+
+        // Independent mirrored planar reflection capture (M15-U5-46.1..46.3, 46.6)
+        PlanarReflectionCaptureResult CapturePlanarReflection(
+            const RenderWorld& world,
+            const PerspectiveCamera& mainCamera,
+            const RenderPlanarReflector& reflector,
+            RHI::RHITexture* targetColor,
+            RHI::RHITexture* targetDepth,
+            const SceneRenderSettings& settings = SceneRenderSettings{},
+            const PlanarReflectionContract::PlanarReflectionPolicy* policyOverride = nullptr);
+        PlanarReflectionCaptureResult CapturePlanarReflectionToTargets(
+            const RenderWorld& world,
+            const PerspectiveCamera& mainCamera,
+            const RenderPlanarReflector& reflector,
+            RHI::RHIViewTargets& viewTargets,
+            const SceneRenderSettings& settings = SceneRenderSettings{},
+            const PlanarReflectionContract::PlanarReflectionPolicy* policyOverride = nullptr);
+        static std::string ResolvePlanarReflectorKey(const RenderPlanarReflector& reflector);
+        static std::string ResolvePlanarReflectorKey(uint64_t entityID, UUID stableUUID = 0);
+        void RequestPlanarReflectionCapture(const std::string& reflectorKey);
+        void RequestPlanarReflectionCapture(uint64_t entityID, UUID stableUUID = 0);
+        void RequestPlanarReflectionCapture(const RenderPlanarReflector& reflector);
+        void InvalidatePlanarReflection(const std::string& reflectorKey, const std::string& reason = "manual_invalidation");
+        void InvalidatePlanarReflection(uint64_t entityID, UUID stableUUID = 0, const std::string& reason = "manual_invalidation");
+        void InvalidatePlanarReflection(const RenderPlanarReflector& reflector, const std::string& reason = "manual_invalidation");
+        std::optional<PlanarReflectionCaptureStatus> GetPlanarReflectionStatus(const std::string& reflectorKey) const;
+        std::optional<PlanarReflectionCaptureStatus> GetPlanarReflectionStatus(uint64_t entityID, UUID stableUUID = 0) const;
+        std::optional<PlanarReflectionCaptureStatus> GetPlanarReflectionStatus(const RenderPlanarReflector& reflector) const;
+        PlanarReflectionCacheStats GetPlanarReflectionCacheStats() const;
+        void ClearPlanarReflectionCaptures();
+        PlanarReflectionDomainStamps ComputePlanarCaptureDomainStamps(
+            const RenderWorld& world,
+            const PerspectiveCamera& mainCamera,
+            const RenderPlanarReflector& reflector,
+            uint32_t targetWidth,
+            uint32_t targetHeight,
+            const SceneRenderSettings& settings) const;
+
+        // Procedural Atmospheric Skybox pass configuration
+        void SetSkyboxParameters(const SkyboxComponent& skybox);
+        const SkyboxComponent& GetSkyboxParameters() const;
+        const ClusterLightCuller* GetClusterLightCuller() const { return m_ClusterLightCuller.get(); }
+        const EffectiveViewRouteDecision& GetLastEffectiveViewRoute() const { return m_LastEffectiveViewRoute; }
+        const ReceiverSurfaceStats& GetLastReceiverSurfaceStats() const { return m_LastReceiverSurfaceStats; }
+        uint32_t GetLastCameraGPUIndirectBatchCount() const;
+        uint32_t GetLastCameraGPUIndirectCandidateCount() const;
+        bool WasLastVisibilityBinnedResolveUsed() const;
+        bool WasLastVisibilityTwoPhaseHiZUsed() const;
+        uint32_t GetLastVisibilityDAGCandidateCount() const;
+        bool ReadbackLastVisibilityBinnedTelemetry(struct VisBinTelemetry& outTelemetry) const;
+        bool ReadbackLastVisibilityWaveTelemetry(std::array<uint32_t, 4>& outCounters) const;
+        const RHI::RHITexture* GetLastVisBufferTexture() const;
+        const RHI::RHITexture* GetLastReceiverNormalTexture() const;
+        const RHI::RHITexture* GetLastReceiverMaterialTexture() const;
+        const RHI::RHITexture* GetLastReceiverMotionValidityTexture() const;
+        const RHI::RHITexture* GetLastCorrespondenceTexture() const;
+        SkyboxComponent& GetSkyboxParameters();
+        nri::Pipeline* GetSkyboxPipeline() const;
+        nri::Pipeline* GetHDRSkyboxPipeline() const;
+        RHI::RHIPipelineLayout& GetSkyboxPipelineLayout();
+        RHI::RHIBuffer& GetSkyboxConstantBuffer();
+
+        // Film-Grade Tone Mapping & Post-Processing Pass
+        bool RenderToneMapping(RHI::RHICommandBuffer& cmd,
+                               RHI::RHITexture* inputHDR,
+                               RHI::RHITexture* outputTarget,
+                               const RHIToneMappingConstants& constants);
+
+        bool RenderToneMapping(RHI::RHICommandBuffer& cmd,
+                               RHI::RHITexture* inputHDR,
+                               RHI::RHITexture* outputTarget,
+                               const SceneRenderSettings& settings = SceneRenderSettings{});
+
+        bool RenderToneMapping(RHI::RHICommandBuffer& cmd,
+                               nri::Descriptor* inputHDR_SRV,
+                               nri::Texture* outputTarget,
+                               nri::Descriptor* outputRTV,
+                               uint32_t width, uint32_t height,
+                               nri::Format outFormat,
+                               const RHIToneMappingConstants& constants, RHI::RHIBuffer* frameConstants = nullptr,
+                               nri::Descriptor* exposureSRV = nullptr);
+
+        nri::Pipeline* GetToneMappingPipeline() const;
+        nri::Pipeline* GetHDRToneMappingPipeline() const;
+        nri::Pipeline* GetOrCreateToneMappingPipeline(nri::Format colorFormat);
+        RHI::RHIPipelineLayout& GetToneMappingPipelineLayout();
+        RHI::RHIBuffer& GetToneMappingConstantBuffer();
+        RHI::RHITexture* GetIntermediateHDRTarget() const { return GetActiveTarget(RHI::RHIViewTarget::HDR); }
+
+        // Fast Approximate Anti-Aliasing (FXAA 3.11 Quality) Post-Processing Pass
+        bool RenderFXAA(RHI::RHICommandBuffer& cmd,
+                        RHI::RHITexture* inputTexture,
+                        RHI::RHITexture* outputTarget,
+                        const RHIFXAAConstants& constants);
+
+        bool RenderFXAA(RHI::RHICommandBuffer& cmd,
+                        RHI::RHITexture* inputTexture,
+                        RHI::RHITexture* outputTarget,
+                        const SceneRenderSettings& settings = SceneRenderSettings{});
+
+        bool RenderFXAA(RHI::RHICommandBuffer& cmd,
+                        nri::Descriptor* inputSRV,
+                        nri::Texture* outputTarget,
+                        nri::Descriptor* outputRTV,
+                        uint32_t width, uint32_t height,
+                        nri::Format outFormat,
+                        const RHIFXAAConstants& constants,
+                        nri::Descriptor* depthSRV = nullptr, RHI::RHIBuffer* frameConstants = nullptr);
+
+        nri::Pipeline* GetFXAAPipeline() const;
+        nri::Pipeline* GetHDRFXAAPipeline() const;
+        nri::Pipeline* GetOrCreateFXAAPipeline(nri::Format colorFormat);
+        RHI::RHIPipelineLayout& GetFXAAPipelineLayout();
+        RHI::RHIBuffer& GetFXAAConstantBuffer();
+
+        // Hardware MSAA & Intermediate AA targets
+        RHI::RHITexture* GetMSAAColorTarget() const { return GetActiveTarget(RHI::RHIViewTarget::MSAAColor); }
+        RHI::RHITexture* GetMSAADepthTarget() const { return GetActiveTarget(RHI::RHIViewTarget::MSAADepth); }
+        RHI::RHITexture* GetIntermediateFXAATarget() const {
+            return m_IntermediateFXAATarget ? m_IntermediateFXAATarget : GetActiveTarget(RHI::RHIViewTarget::FXAA);
+        }
+        RHI::RHITexture* GetOpaqueNormalTarget() const { return GetActiveTarget(RHI::RHIViewTarget::ScreenNormal); }
+        RHI::RHITexture* GetScreenStorageTarget() const {
+            return m_ScreenStorageTarget ? m_ScreenStorageTarget : GetActiveTarget(RHI::RHIViewTarget::ScreenStorage);
+        }
+        RHI::RHITexture* GetReflectionEnvironmentTarget() const { return GetActiveTarget(RHI::RHIViewTarget::ReflectionEnvironment); }
+        RHI::RHITexture* GetReflectionResponseTarget() const { return GetActiveTarget(RHI::RHIViewTarget::ReflectionResponse); }
+        RHI::RHITexture* GetSubsurfaceDiffuseTarget() const { return GetActiveTarget(RHI::RHIViewTarget::SubsurfaceDiffuse); }
+        RHI::RHITexture* GetSubsurfaceControlTarget() const { return GetActiveTarget(RHI::RHIViewTarget::SubsurfaceControl); }
+        RHI::RHITexture* GetSubsurfaceTempTarget() const {
+            return m_SubsurfaceTempTarget ? m_SubsurfaceTempTarget : GetActiveTarget(RHI::RHIViewTarget::SubsurfaceTemp);
+        }
+        RenderTransientCache::CacheStats GetTransientCacheStats() const { return m_TransientCache.GetStats(); }
+        RenderTransientBorrowScope::Diagnostics GetTransientDiagnostics() const { return m_TransientScope.GetDiagnostics(); }
+        uint32_t GetLastFullResCopyCount() const { return m_LastFullResCopyCount; }
+
+        RHI::RHITexture* GetHiZTarget(uint32_t level) const {
+            auto targets = m_ActiveViewTargets.lock(); return targets ? targets->GetHiZ(level) : nullptr;
+        }
+        RHI::RHITexture* GetHistoryTarget(size_t slot) const { return GetActiveTarget(slot ? RHI::RHIViewTarget::History1 : RHI::RHIViewTarget::History0); }
+        uint8_t GetCurrentMSAASamples() const { return m_CurrentMSAASamples; }
+
+        nri::Pipeline* GetOrCreateDDGICapturePipeline(bool skinned = false);
+
+        // Unified SM 6.0 space7 VFX Passes
+        Passes::VFXSimulationPass* GetVFXSimulationPass() const { return m_VFXSimulationPass.get(); }
+        Passes::VFXViewPreparePass* GetVFXViewPreparePass() const { return m_VFXViewPreparePass.get(); }
+        Passes::VFXTranslucentPass* GetVFXTranslucentPass() const { return m_VFXTranslucentPass.get(); }
+        bool InspectVFXGpuPoolCountersForTest(uint64_t poolKey, VFXGpuPoolCountersReadback& out) const;
+        bool InspectVFXViewSortForTest(uint64_t viewKey, uint64_t poolKey, VFXGpuViewSortReadback& out) const;
+        uint64_t GetLastProductVFXViewKey() const { return m_LastVFXViewKey; }
+        const RHI::RHIPipelineLayout* GetVFXSimulationPipelineLayout() const;
+        void RegisterVFXCustomGeneration(uint64_t customKey, std::shared_ptr<const VFXReadyGeneration> generation);
+        void UnregisterVFXCustomGeneration(uint64_t customKey);
+
+        // RHI Physics Debug Wireframe Renderer
+        RHIPhysicsDebugRenderer* GetPhysicsDebugRenderer() const { return m_PhysicsDebugRenderer.get(); }
+
+        // GPU Integer Object ID Picker
+        RHIObjectPicker* GetObjectPicker() const { return m_ObjectPicker.get(); }
+        UnifiedGeometryArena* GetGeometryArena() const { return m_GeometryArena.get(); }
+        GPUInstanceStream* GetInstanceStream() const { return m_InstanceStream.get(); }
+        uint32_t PickEntity(const RenderWorld& world, const PerspectiveCamera& camera,
+                            uint32_t width, uint32_t height, uint32_t x, uint32_t y);
+        uint32_t PickEntity(const std::shared_ptr<Scene>& scene, const PerspectiveCamera& camera,
+                            uint32_t width, uint32_t height, uint32_t x, uint32_t y);
+
+        // Custom Material Program Cache
+        CustomProgramCache& GetCustomProgramCache() { return m_CustomProgramCache; }
+        const CustomProgramCache& GetCustomProgramCache() const { return m_CustomProgramCache; }
+        const RenderPassScheduler& GetPassScheduler() const { return m_PassScheduler; }
+        const LightingFrame& GetLightingFrame() const { return m_LastLightingFrame; }
+        const ReflectionFrame& GetReflectionFrame() const { return m_LastReflectionFrame; }
+        const GIFrame& GetGIFrame() const { return m_LastGIFrame; }
+
+        using CustomPipelineKey = Kite::CustomPipelineKey;
+        using CustomPipelineKeyHash = Kite::CustomPipelineKeyHash;
+
+    private:
+        struct FramePassInputs;
+        bool RecordFramePasses(const FramePassInputs& inputs);
+
+        const std::optional<RenderWorld::SceneIdentity>& EffectiveReflectionCaptureSource(const RenderWorld& world) const {
+            return (m_ActiveViewOverrides && m_ActiveViewOverrides->OverrideReflectionCaptureSource)
+                ? m_ActiveViewOverrides->ReflectionCaptureSource
+                : world.ReflectionCaptureSource;
+        }
+        bool HasAnyDebugLines(const RenderWorld& world) const {
+            return !world.DebugLines.empty() ||
+                (m_ActiveViewOverrides && m_ActiveViewOverrides->ExtraDebugLines && !m_ActiveViewOverrides->ExtraDebugLines->empty());
+        }
+        template<typename Fn>
+        void ForEachDebugLine(const RenderWorld& world, Fn&& fn) const {
+            for (const auto& line : world.DebugLines) fn(line);
+            if (m_ActiveViewOverrides && m_ActiveViewOverrides->ExtraDebugLines) {
+                for (const auto& line : *m_ActiveViewOverrides->ExtraDebugLines) fn(line);
+            }
+        }
+
+        void ConsumeReadyGPUTimestamps();
+        void BeginGPUTimestampFrame();
+        void BeginGPUTimestampPass(std::string_view name);
+        void EndGPUTimestampPass();
+
+        ViewContext& ActiveViewContext();
+        const ViewContext& ActiveViewContext() const;
+        RHI::RHICommandBuffer& Commands() { return *ActiveViewContext().Commands(); }
+
+        static constexpr size_t SecondaryViewCount = static_cast<size_t>(RenderViewKind::Count) - 1;
+        static constexpr uint32_t MaxGPUTimestampQueries = 128;
+
+        RHI::RHIDevice* m_Device = nullptr;
+        const RenderViewOverrides* m_ActiveViewOverrides = nullptr;
+
+        nri::Format m_CurrentColorFormat = nri::Format::RGBA8_UNORM;
+        nri::Format m_CurrentDepthFormat = nri::Format::D32_SFLOAT;
+
+        CustomProgramCache m_CustomProgramCache;
+        MaterialTextureCache m_MaterialTextures;
+
+        RHI::RHITexture* m_OpaqueSceneColor = nullptr;
+        RHI::RHITexture* m_OpaqueSceneDepth = nullptr;
+        RHI::RHITexture* m_ParticleSceneDepth = nullptr;
+        RHI::RHITexture* m_OpaqueSceneNormal = nullptr;
+        RHI::RHITexture* m_ScreenStorageTarget = nullptr;
+        RHI::RHITexture* m_SubsurfaceTempTarget = nullptr;
+        RHI::RHITexture* m_ExternalDepthTarget = nullptr;
+        RenderTransientCache m_TransientCache;
+        RenderTransientBorrowScope m_TransientScope;
+        std::array<uint64_t, static_cast<size_t>(RenderViewKind::Count)> m_TransientGenerationByView{};
+        uint32_t m_LastFullResCopyCount = 0;
+
+        std::unique_ptr<Passes::EnvironmentCoordinator> m_EnvironmentCoordinator;
+        std::unique_ptr<Passes::CaptureCoordinator> m_CaptureCoordinator;
+        std::unique_ptr<Passes::ForwardOpaquePass> m_ForwardOpaquePass;
+        std::unique_ptr<Passes::TransparentAndRefractionPass> m_TransparentAndRefractionPass;
+        std::unique_ptr<Passes::SkyboxAndResolvePass> m_SkyboxAndResolvePass;
+
+        std::unique_ptr<Passes::GTAOPass> m_GTAOPass;
+        std::unique_ptr<Passes::HiZGenerationPass> m_HiZPass;
+        std::unique_ptr<Passes::ScreenSpaceReflectionPass> m_SSRPass;
+        std::unique_ptr<Passes::PlanarReflectionPass> m_PlanarReflectionPass;
+        std::unique_ptr<Passes::ReflectionCapturePass> m_ReflectionCapturePass;
+        std::unique_ptr<Passes::SubsurfaceScatteringPass> m_SubsurfaceScatteringPass;
+        std::unique_ptr<Passes::FroxelFogPass> m_FroxelFogPass;
+        std::unique_ptr<Passes::DDGIPass> m_DDGIPass;
+        std::unique_ptr<Passes::PostProcessPass> m_PostProcessPass;
+        std::unique_ptr<Passes::ShadowPass> m_ShadowPass;
+        std::unique_ptr<Passes::SceneDrawListBuilder> m_DrawListBuilder;
+        std::unique_ptr<Passes::GeometrySurfacePass> m_GeometrySurfacePass;
+        std::unique_ptr<Passes::ClusterLightCullPass> m_ClusterLightCullPass;
+        std::unique_ptr<ClusterLightCuller> m_ClusterLightCuller;
+        std::unique_ptr<Passes::VisibilityBufferScenePass> m_VisibilityBufferScenePass;
+        EffectiveViewRouteDecision m_LastEffectiveViewRoute{};
+        ReceiverSurfaceStats m_LastReceiverSurfaceStats{};
+        RHI::RHISkinningPalettePool m_SkinningPalettePool;
+
+        struct GPUTimestampSlot {
+            nri::QueryPool* Pool = nullptr;
+            RHI::RHIBuffer Readback;
+            RHI::RHICompletionToken Completion;
+            ViewContext* Context = nullptr;
+            std::vector<std::string> PassNames;
+            uint32_t QueryCount = 0;
+            bool Pending = false;
+        };
+        std::array<GPUTimestampSlot, 3> m_GPUTimestampSlots;
+        size_t m_ActiveGPUTimestampSlot = static_cast<size_t>(-1);
+        uint32_t m_ActivePassEndQuery = UINT32_MAX;
+        size_t m_NextGPUTimestampSlot = 0;
+        GPUTimingFrame m_LastGPUTimingFrame;
+        double m_LastGPUTimestampMilliseconds = 0.0;
+
+        RHI::RHITexture* m_IntermediateHDRTarget = nullptr;
+        std::weak_ptr<RHI::RHIViewTargets> m_ActiveViewTargets;
+        struct ImplicitViewTarget {
+            std::shared_ptr<RHI::RHIViewTargets> Targets;
+            RHI::RHIResourceHandle Color;
+        };
+        std::array<ImplicitViewTarget, SecondaryViewCount + 1> m_ImplicitViews;
+        RHI::RHITexture* GetActiveTarget(RHI::RHIViewTarget slot) const {
+            auto targets = m_ActiveViewTargets.lock(); return targets ? targets->Get(slot) : nullptr;
+        }
+
+        RHI::RHITexture* m_IntermediateFXAATarget = nullptr;
+        RHI::RHITexture* m_MSAAColorTarget = nullptr;
+        RHI::RHITexture* m_MSAADepthTarget = nullptr;
+        uint8_t m_CurrentMSAASamples = 1;
+
+        std::unique_ptr<Passes::VFXSimulationPass> m_VFXSimulationPass;
+        std::unique_ptr<Passes::VFXViewPreparePass> m_VFXViewPreparePass;
+        std::unique_ptr<Passes::VFXTranslucentPass> m_VFXTranslucentPass;
+        uint64_t m_LastVFXViewKey = 0ull;
+        std::unique_ptr<RHIPhysicsDebugRenderer> m_PhysicsDebugRenderer;
+        std::unique_ptr<RHIObjectPicker> m_ObjectPicker;
+        std::unique_ptr<UnifiedGeometryArena> m_GeometryArena;
+        std::unique_ptr<GPUInstanceStream> m_InstanceStream;
+
+        ViewContext m_ViewContext;
+        std::array<ViewContext, SecondaryViewCount> m_SecondaryViewContexts;
+        std::unordered_map<uint64_t, std::unique_ptr<ViewContext>> m_KeyedViewContexts;
+        std::unordered_map<uint64_t, ImplicitViewTarget> m_KeyedImplicitViews;
+        struct SubRectScratch {
+            std::shared_ptr<RHI::RHITexture> Color;
+            std::shared_ptr<RHI::RHITexture> Depth;
+            uint64_t DeviceEpoch = 0;
+        };
+        std::unordered_map<uint64_t, SubRectScratch> m_SubRectScratches;
+        RHI::RHIFrameContext m_SubRectCopyFrame;
+        ViewContext* m_ProductViewContext = &m_ViewContext;
+        RHI::RHICompletionToken m_LastProductViewCompletion;
+        ViewContext m_CaptureViewContext;
+        ViewContext m_PlanarViewContext;
+        RenderPassScheduler m_PassScheduler;
+
+        LightingService m_LightingService;
+        ReflectionService m_ReflectionService;
+        GIService m_GIService;
+        LightingFrame m_LastLightingFrame;
+        ReflectionFrame m_LastReflectionFrame;
+        GIFrame m_LastGIFrame;
+
+        bool m_LastRenderSucceeded = false;
+        RHI::RHICompletionToken m_LastCompletion;
+
+        uint32_t m_LastDrawCallCount = 0;
+        uint32_t m_LastRenderedEntityCount = 0;
+        uint64_t m_LastStreamedTransformBytes = 0;
+        DrawBatchStats m_LastDrawBatchStats{};
+
+        RenderWorld m_LastPresentedPickWorld;
+        PerspectiveCamera m_LastPresentedPickCamera;
+        LODPickSnapshot m_LastPresentedPickLODs;
+        uint32_t m_LastPresentedPickWidth = 0;
+        uint32_t m_LastPresentedPickHeight = 0;
+        uint64_t m_LastPresentedPickDeviceEpoch = 0;
+        bool m_HasLastPresentedPickWorld = false;
+
+        uint64_t m_LastLoggedSkinningRTEpoch = 0;
+        uint64_t m_LastLoggedSkinningRTRevision = UINT64_MAX;
+
+        bool m_Initialized = false;
+    };
+
+}

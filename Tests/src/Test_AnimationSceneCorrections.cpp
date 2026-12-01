@@ -1,30 +1,30 @@
 #include "AnimationTestHarness.hpp"
-#include <Axle/AnimationSceneBinding.hpp>
-#include <Axle/AnimationResources.hpp>
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/FileSystem.hpp>
+#include <Kite/AnimationSceneBinding.hpp>
+#include <Kite/AnimationResources.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/FileSystem.hpp>
 #include <chrono>
-#include <Axle/AnimationComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
 
 namespace {
 struct Scratch {
     const std::filesystem::path Root = std::filesystem::weakly_canonical(std::filesystem::temp_directory_path());
     const std::filesystem::path Path = Root /
-        ("axle_animation_binding_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        ("kite_animation_binding_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     Scratch() { std::filesystem::create_directories(Path); }
     ~Scratch() {
         std::error_code error;
         const auto resolved = std::filesystem::weakly_canonical(Path,error);
-        if (!error && resolved.parent_path() == Root && resolved.filename().string().starts_with("axle_animation_binding_"))
+        if (!error && resolved.parent_path() == Root && resolved.filename().string().starts_with("kite_animation_binding_"))
             std::filesystem::remove_all(resolved,error);
     }
 };
 }
 
 bool RunAnimationSceneCorrectionTests() {
-    using namespace Axle;
+    using namespace Kite;
     Scratch scratch;
     AnimationResourceCache::Get().Clear();
 
@@ -38,7 +38,7 @@ bool RunAnimationSceneCorrectionTests() {
 
     SkeletonDefinition skeleton; skeleton.Id = "rig"; skeleton.Name = rig->GetName(); skeleton.Bones = rig->GetBones();
     skeleton.CompatibilitySignature = SkeletonDefinition::ComputeSignature(skeleton.Bones);
-    SkeletalMeshDefinition cooked; cooked.Id = "mesh"; cooked.Name = "Cooked"; cooked.SkeletonRef = "rig.axleasset";
+    SkeletalMeshDefinition cooked; cooked.Id = "mesh"; cooked.Name = "Cooked"; cooked.SkeletonRef = "rig.kiteasset";
     cooked.GeometryRef = "mesh.skelgeom"; cooked.MaterialSlots = data.MaterialSlots;
 
     AnimationClipDefinition idleDef; idleDef.Id = "idle-clip"; idleDef.Name = "Idle"; idleDef.Duration = 1.0f;
@@ -54,31 +54,31 @@ bool RunAnimationSceneCorrectionTests() {
     walkDef.Channels = { walkCh };
 
     AnimatorControllerDefinition ctrlDef;
-    ctrlDef.Id = "keyed-ctrl"; ctrlDef.Name = "Keyed"; ctrlDef.SkeletonRef = "rig.axleasset";
+    ctrlDef.Id = "keyed-ctrl"; ctrlDef.Name = "Keyed"; ctrlDef.SkeletonRef = "rig.kiteasset";
     ctrlDef.CompatibilitySignature = skeleton.CompatibilitySignature; ctrlDef.EntryStateId = "s-idle";
     ctrlDef.Parameters = { { "speed-id", "Speed", AnimatorParameterType::Float, 0.0f } };
     ctrlDef.States = {
-        { "s-idle", "Idle", AnimationNodeType::Clip, "idle.axleasset", 1.0f, true },
-        { "s-walk", "Walk", AnimationNodeType::Clip, "walk.axleasset", 1.0f, true }
+        { "s-idle", "Idle", AnimationNodeType::Clip, "idle.kiteasset", 1.0f, true },
+        { "s-walk", "Walk", AnimationNodeType::Clip, "walk.kiteasset", 1.0f, true }
     };
     TransitionDefinition tr; tr.Id = "t-walk"; tr.FromState = "s-idle"; tr.ToState = "s-walk"; tr.CrossfadeSeconds = 0.1f;
     tr.AllConditions = { { "speed-id", ConditionOperator::Greater, 0.5f } };
     ctrlDef.Transitions = { tr };
 
-    ANIMATION_CHECK(AnimationAssetCodec::SaveSkeleton((scratch.Path/"rig.axleasset").string(), skeleton) &&
+    ANIMATION_CHECK(AnimationAssetCodec::SaveSkeleton((scratch.Path/"rig.kiteasset").string(), skeleton) &&
         AnimationAssetCodec::BakeSkeletalMeshGeometry((scratch.Path/"mesh.skelgeom").string(), data, skeleton.CompatibilitySignature) &&
-        AnimationAssetCodec::SaveSkeletalMesh((scratch.Path/"mesh.axleasset").string(), cooked) &&
-        AnimationAssetCodec::SaveAnimationClip((scratch.Path/"idle.axleasset").string(), idleDef) &&
-        AnimationAssetCodec::SaveAnimationClip((scratch.Path/"walk.axleasset").string(), walkDef) &&
-        AnimationAssetCodec::SaveAnimatorController((scratch.Path/"controller.axleasset").string(), ctrlDef),
-        "Save native .axleasset + .skelgeom v3 animation graph");
+        AnimationAssetCodec::SaveSkeletalMesh((scratch.Path/"mesh.kiteasset").string(), cooked) &&
+        AnimationAssetCodec::SaveAnimationClip((scratch.Path/"idle.kiteasset").string(), idleDef) &&
+        AnimationAssetCodec::SaveAnimationClip((scratch.Path/"walk.kiteasset").string(), walkDef) &&
+        AnimationAssetCodec::SaveAnimatorController((scratch.Path/"controller.kiteasset").string(), ctrlDef),
+        "Save native .kiteasset + .skelgeom v3 animation graph");
 
     auto scene = std::make_shared<Scene>(); auto entity = scene->CreateEntity("KeyedTriangle");
     auto& mesh = entity.AddComponent<SkeletalMeshComponent>();
-    mesh.AssetPath = "mesh.axleasset";
+    mesh.AssetPath = "mesh.kiteasset";
     auto& component = entity.AddComponent<AnimatorComponent>();
-    component.ControllerPath = "controller.axleasset";
-    const auto path = scratch.Path / "scene.axlescene";
+    component.ControllerPath = "controller.kiteasset";
+    const auto path = scratch.Path / "scene.kitescene";
     ANIMATION_CHECK(ResolveAnimationBinding(&mesh, &component, path.string()), "Resolve native animation binding");
     ANIMATION_CHECK(mesh.Mesh && mesh.Mesh->GetJointBounds().size() == 1 && mesh.Mesh->GetJointBounds()[0].Valid, "Loaded mesh preserves per-joint influence bounds");
 
@@ -115,7 +115,7 @@ bool RunAnimationSceneCorrectionTests() {
     loaded.AnimatorInstance->SetFloat("Speed", 1); loaded.AnimatorInstance->Update(0.2f);
     ANIMATION_CHECK(loaded.AnimatorInstance->GetCurrentStateName() == "Walk" && loaded.AnimatorInstance->GetCurrentPose().Transforms[0].Translation.x > 4, "Reopened typed transition evaluates actual target motion");
 
-    const auto assembly = scratch.Path / "keyed.axleasset";
+    const auto assembly = scratch.Path / "keyed.kiteasset";
     ANIMATION_CHECK(PrefabSerializer::Serialize(assembly, entity), "Keyed prefab saves");
     auto document = PrefabSerializer::LoadPrefabDocument(assembly);
     ANIMATION_CHECK(document.IsValid && PrefabSerializer::SavePrefabDocument(assembly, document), "Prefab document round-trips");
@@ -129,7 +129,7 @@ bool RunAnimationSceneCorrectionTests() {
 
     // Missing/legacy external references fail explicitly without silent fallback
     SkeletalMeshComponent legacyMesh; legacyMesh.AssetPath = "procedural://biped";
-    AnimatorComponent missingCtrl; missingCtrl.ControllerPath = "missing_controller.axleasset";
+    AnimatorComponent missingCtrl; missingCtrl.ControllerPath = "missing_controller.kiteasset";
     ANIMATION_CHECK(!ResolveAnimationBinding(&legacyMesh, &missingCtrl, path.string()) &&
                     !legacyMesh.BindingDiagnostic.empty() && !missingCtrl.BindingDiagnostic.empty(),
                     "procedural://biped and missing controller fail explicitly with diagnostics");

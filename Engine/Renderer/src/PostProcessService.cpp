@@ -1,7 +1,7 @@
-#include <Axle/PostProcessService.hpp>
+#include <Kite/PostProcessService.hpp>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 
     PostProcessPolicy PostProcessService::BuildPolicy(const SceneRenderSettings& settings, bool hdrOutput) const {
         PostProcessPolicy policy;

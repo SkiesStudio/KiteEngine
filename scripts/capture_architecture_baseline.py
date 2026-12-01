@@ -58,7 +58,7 @@ def capture(build, configure=True, generator=None):
         targets = {}
         names = {t["id"]: t["name"] for t in config["targets"]}
         for entry in config["targets"]:
-            if not entry["name"].startswith("Axle"):
+            if not entry["name"].startswith("Kite"):
                 continue
             data = json.loads((reply/entry["jsonFile"]).read_text(encoding="utf-8"))
             targets[entry["name"]] = dict(
@@ -70,8 +70,8 @@ def capture(build, configure=True, generator=None):
     if set(configurations) != {"Debug", "Release"}:
         raise ValueError("capture requires a multi-config Debug/Release build")
     for config, targets in configurations.items():
-        for name in ("AxleJobsECSTests", "AxleAllTests"):
-            if {"AxleEditor", "AxleRuntime"} & set(targets[name]["build_dependencies"]):
+        for name in ("KiteJobsECSTests", "KiteAllTests"):
+            if {"KiteEditor", "KiteRuntime"} & set(targets[name]["build_dependencies"]):
                 raise ValueError(f"{config} {name} unexpectedly builds an application product")
 
     source_pairs = {}
@@ -100,7 +100,7 @@ def capture(build, configure=True, generator=None):
         working_tree_has_changes=bool(git("status", "--porcelain")),
         vendor_revisions=vendors, cmake_version=index["cmake"]["version"]["string"],
         generator=index["cmake"]["generator"], available_configurations=[c["name"] for c in model["configurations"]],
-        configured_graph_scope="Debug/Release Axle targets, actual File API build prerequisites (including transitive) and compile includes",
+        configured_graph_scope="Debug/Release Kite targets, actual File API build prerequisites (including transitive) and compile includes",
         configured_graph=configurations, cmake_source_digest_sha256=digest.hexdigest(),
         source_graph_scope=source["coverage"], source_files_scanned=source["source_files_scanned"],
         scanned_cmake_files=source["cmake_files"], source_target_links=source["target_links"],

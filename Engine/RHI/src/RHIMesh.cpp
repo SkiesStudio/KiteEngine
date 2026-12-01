@@ -1,9 +1,9 @@
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/Log.hpp>
 #include <cmath>
 #include <algorithm>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
     std::shared_ptr<const RHIMeshView> RHIMesh::CaptureView() const {
         if(!IsValid())return {};
         auto view=std::make_shared<RHIMeshView>();
@@ -142,7 +142,7 @@ namespace Axle::RHI {
             std::any_of(vertices.begin(), vertices.end(), [](const RHIVertex3D& vertex) {
                 return !std::isfinite(vertex.Position.x) || !std::isfinite(vertex.Position.y) || !std::isfinite(vertex.Position.z);
             })) {
-            AXLE_CORE_ERROR("RHIMesh::Init failed: Vertex or Index array is empty! (Mesh: '{0}')", debugName);
+            KITE_CORE_ERROR("RHIMesh::Init failed: Vertex or Index array is empty! (Mesh: '{0}')", debugName);
             return false;
         }
 
@@ -158,13 +158,13 @@ namespace Axle::RHI {
         // Direct upload to DeviceUpload VRAM
         RHIBufferDesc vbDesc = RHIBufferDesc::Vertex(vbSize, RHIMemoryLocation::DeviceUpload, debugName + "_VB");
         if (!candidate.m_VertexBuffer.Init(vbDesc, vertices.data())) {
-            AXLE_CORE_ERROR("RHIMesh::Init failed: Could not allocate Vertex Buffer for '{0}'!", debugName);
+            KITE_CORE_ERROR("RHIMesh::Init failed: Could not allocate Vertex Buffer for '{0}'!", debugName);
             return false;
         }
 
         RHIBufferDesc ibDesc = RHIBufferDesc::Index(ibSize, RHIMemoryLocation::DeviceUpload, debugName + "_IB");
         if (!candidate.m_IndexBuffer.Init(ibDesc, indices.data())) {
-            AXLE_CORE_ERROR("RHIMesh::Init failed: Could not allocate Index Buffer for '{0}'!", debugName);
+            KITE_CORE_ERROR("RHIMesh::Init failed: Could not allocate Index Buffer for '{0}'!", debugName);
             return false;
         }
 
@@ -212,7 +212,7 @@ namespace Axle::RHI {
             return true;
         };
         if (!isValidLevel(levels[0])) {
-            AXLE_CORE_ERROR("RHIMesh::InitWithLODs failed: invalid LOD0 geometry for '{0}'!", debugName);
+            KITE_CORE_ERROR("RHIMesh::InitWithLODs failed: invalid LOD0 geometry for '{0}'!", debugName);
             return false;
         }
 
@@ -268,13 +268,13 @@ namespace Axle::RHI {
 
         RHIBufferDesc vbDesc = RHIBufferDesc::Vertex(vbSize, RHIMemoryLocation::DeviceUpload, debugName + "_VB");
         if (!candidate.m_VertexBuffer.Init(vbDesc, combinedVertices.data())) {
-            AXLE_CORE_ERROR("RHIMesh::InitWithLODs failed: Could not allocate Vertex Buffer for '{0}'!", debugName);
+            KITE_CORE_ERROR("RHIMesh::InitWithLODs failed: Could not allocate Vertex Buffer for '{0}'!", debugName);
             return false;
         }
 
         RHIBufferDesc ibDesc = RHIBufferDesc::Index(ibSize, RHIMemoryLocation::DeviceUpload, debugName + "_IB");
         if (!candidate.m_IndexBuffer.Init(ibDesc, combinedIndices.data())) {
-            AXLE_CORE_ERROR("RHIMesh::InitWithLODs failed: Could not allocate Index Buffer for '{0}'!", debugName);
+            KITE_CORE_ERROR("RHIMesh::InitWithLODs failed: Could not allocate Index Buffer for '{0}'!", debugName);
             return false;
         }
 
@@ -296,7 +296,7 @@ namespace Axle::RHI {
                               const std::vector<RHIVertex3D>& vertices, const std::vector<uint32_t>& indices,
                               const std::string& debugName) {
         if (!streamer.IsValid() || !cmdBuffer.IsValid() || !cmdBuffer.IsRecording()) {
-            AXLE_CORE_ERROR("RHIMesh::StreamUpload failed: Invalid streamer or command buffer is not recording!");
+            KITE_CORE_ERROR("RHIMesh::StreamUpload failed: Invalid streamer or command buffer is not recording!");
             return false;
         }
 
@@ -305,7 +305,7 @@ namespace Axle::RHI {
             std::any_of(vertices.begin(), vertices.end(), [](const RHIVertex3D& vertex) {
                 return !std::isfinite(vertex.Position.x) || !std::isfinite(vertex.Position.y) || !std::isfinite(vertex.Position.z);
             })) {
-            AXLE_CORE_ERROR("RHIMesh::StreamUpload failed: Vertex or Index array is empty! (Mesh: '{0}')", debugName);
+            KITE_CORE_ERROR("RHIMesh::StreamUpload failed: Vertex or Index array is empty! (Mesh: '{0}')", debugName);
             return false;
         }
 
@@ -321,13 +321,13 @@ namespace Axle::RHI {
         // Allocate Device-local high performance VRAM buffers
         RHIBufferDesc vbDesc = RHIBufferDesc::Vertex(vbSize, RHIMemoryLocation::Device, debugName + "_VB");
         if (!candidate.m_VertexBuffer.Init(vbDesc)) {
-            AXLE_CORE_ERROR("RHIMesh::StreamUpload: Device-local VB allocation failed for '{0}'!", debugName);
+            KITE_CORE_ERROR("RHIMesh::StreamUpload: Device-local VB allocation failed for '{0}'!", debugName);
             return false;
         }
 
         RHIBufferDesc ibDesc = RHIBufferDesc::Index(ibSize, RHIMemoryLocation::Device, debugName + "_IB");
         if (!candidate.m_IndexBuffer.Init(ibDesc)) {
-            AXLE_CORE_ERROR("RHIMesh::StreamUpload: Device-local IB allocation failed for '{0}'!", debugName);
+            KITE_CORE_ERROR("RHIMesh::StreamUpload: Device-local IB allocation failed for '{0}'!", debugName);
             return false;
         }
 
@@ -784,7 +784,7 @@ namespace Axle::RHI {
         return mesh;
     }
 
-    static void GenerateAxleMeshGeometry(const std::vector<glm::vec3>& positions,
+    static void GenerateKiteMeshGeometry(const std::vector<glm::vec3>& positions,
                                          const std::vector<uint32_t>& indices,
                                          const glm::vec4& color,
                                          float creaseAngleDegrees,
@@ -856,7 +856,7 @@ namespace Axle::RHI {
                 }
                 level.Indices = src.Indices;
             } else {
-                GenerateAxleMeshGeometry(src.Positions, src.Indices, color, creaseAngleDegrees, level.Vertices, level.Indices);
+                GenerateKiteMeshGeometry(src.Positions, src.Indices, color, creaseAngleDegrees, level.Vertices, level.Indices);
                 if (level.Vertices.empty() || level.Indices.empty()) break;
             }
             converted.push_back(std::move(level));
@@ -874,7 +874,7 @@ namespace Axle::RHI {
         return mesh;
     }
 
-    static void GenerateAxleMeshGeometry(const std::vector<glm::vec3>& positions,
+    static void GenerateKiteMeshGeometry(const std::vector<glm::vec3>& positions,
                                          const std::vector<uint32_t>& indices,
                                          const glm::vec4& color,
                                          float creaseAngleDegrees,
@@ -1020,17 +1020,17 @@ namespace Axle::RHI {
         ComputeMeshTangents(outVertices, outIndices);
     }
 
-    std::shared_ptr<RHIMesh> RHIMesh::CreateFromAxleMesh(const std::vector<glm::vec3>& positions, const std::vector<uint32_t>& indices,
+    std::shared_ptr<RHIMesh> RHIMesh::CreateFromKiteMesh(const std::vector<glm::vec3>& positions, const std::vector<uint32_t>& indices,
                                                          const glm::vec4& color, const std::string& name,
                                                          float creaseAngleDegrees) {
         if (positions.empty() || indices.empty()) return nullptr;
 
         std::vector<RHIVertex3D> vertices;
         std::vector<uint32_t> outIndices;
-        GenerateAxleMeshGeometry(positions, indices, color, creaseAngleDegrees, vertices, outIndices);
+        GenerateKiteMeshGeometry(positions, indices, color, creaseAngleDegrees, vertices, outIndices);
 
         auto mesh = std::make_shared<RHIMesh>();
-        mesh->Init(vertices, outIndices, name.empty() ? "AxleMesh" : name);
+        mesh->Init(vertices, outIndices, name.empty() ? "KiteMesh" : name);
         return mesh;
     }
 
@@ -1078,7 +1078,7 @@ namespace Axle::RHI {
         return mesh;
     }
 
-    std::shared_ptr<RHIMesh> RHIMesh::StreamFromAxleMesh(RHIStreamer& streamer, RHICommandBuffer& cmd,
+    std::shared_ptr<RHIMesh> RHIMesh::StreamFromKiteMesh(RHIStreamer& streamer, RHICommandBuffer& cmd,
                                                          const std::vector<glm::vec3>& positions, const std::vector<uint32_t>& indices,
                                                          const glm::vec4& color, const std::string& name,
                                                          float creaseAngleDegrees) {
@@ -1086,7 +1086,7 @@ namespace Axle::RHI {
 
         std::vector<RHIVertex3D> vertices;
         std::vector<uint32_t> outIndices;
-        GenerateAxleMeshGeometry(positions, indices, color, creaseAngleDegrees, vertices, outIndices);
+        GenerateKiteMeshGeometry(positions, indices, color, creaseAngleDegrees, vertices, outIndices);
 
         auto mesh = std::make_shared<RHIMesh>();
         if (!mesh->StreamUpload(streamer, cmd, vertices, outIndices, name)) return nullptr;

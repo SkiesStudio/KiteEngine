@@ -1,22 +1,22 @@
-#include <Axle/RenderService.hpp>
-#include <Axle/MaterialGraphRuntime.hpp>
-#include <Axle/RuntimeRenderTargetRegistry.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/MaterialGraphRuntime.hpp>
+#include <Kite/RuntimeRenderTargetRegistry.hpp>
 #include "Passes/SubsurfaceScatteringPass.hpp"
-#include <Axle/VFXCompileQueue.hpp>
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/GeometryVisibilityPolicy.hpp>
-#include <Axle/RHIObjectPicker.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/MeshResourceResolver.hpp>
-#include <Axle/ImageTextureCache.hpp>
-#include <Axle/ImageSource.hpp>
+#include <Kite/VFXCompileQueue.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/RHIObjectPicker.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/MeshResourceResolver.hpp>
+#include <Kite/ImageTextureCache.hpp>
+#include <Kite/ImageSource.hpp>
 #include <GLFW/glfw3.h>
 #include <cmath>
 #include <string_view>
 
-namespace Axle {
+namespace Kite {
     RenderService& RenderService::Get() { static RenderService service; return service; }
     RenderService::RenderService() : m_StateSnapshot(PackState(RenderServiceState::Stopped, 1)) {}
     RenderService::~RenderService() { Shutdown(); m_Lifetime.reset(); }
@@ -73,7 +73,7 @@ namespace Axle {
             ((m_RHIRenderer && m_Epoch == device.GetEpoch() && device.CanCreateResources()) ||
              (m_GLRenderer && m_GLContext == context && context))) return true;
         if (owner != std::thread::id{} && owner != std::this_thread::get_id()) {
-            AXLE_CORE_ERROR("RenderService::Init rejected on a non-owner thread");
+            KITE_CORE_ERROR("RenderService::Init rejected on a non-owner thread");
             return false;
         }
         Shutdown();
@@ -109,7 +109,7 @@ namespace Axle {
             owner = m_Owner;
         }
         if (owner != std::thread::id{} && owner != std::this_thread::get_id()) {
-            AXLE_CORE_ERROR("RenderService::Shutdown rejected on a non-owner thread");
+            KITE_CORE_ERROR("RenderService::Shutdown rejected on a non-owner thread");
             return;
         }
         if (m_Initialized.load(std::memory_order_acquire)) SetState(RenderServiceState::Draining);
@@ -167,7 +167,7 @@ namespace Axle {
     }
     bool RenderService::RequireOwner(std::string_view operation) const {
         if (IsOwnerThread()) return true;
-        AXLE_CORE_ERROR("RenderService operation '{0}' rejected on a non-owner thread", operation);
+        KITE_CORE_ERROR("RenderService operation '{0}' rejected on a non-owner thread", operation);
         return false;
     }
     RenderOwnershipReport RenderService::GetOwnershipReport() const {

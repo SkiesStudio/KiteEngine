@@ -1,10 +1,10 @@
-#include <Axle/MaterialGraphResources.hpp>
-#include <Axle/CookManifest.hpp>
-#include <Axle/CookedTexture.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/TextureDescriptor.hpp>
+#include <Kite/MaterialGraphResources.hpp>
+#include <Kite/CookManifest.hpp>
+#include <Kite/CookedTexture.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/TextureDescriptor.hpp>
 #include "MaterialGraphInternal.hpp"
 #include <charconv>
 #include <cmath>
@@ -14,7 +14,7 @@
 #include <set>
 #include <limits>
 
-namespace Axle {
+namespace Kite {
 namespace {
     [[noreturn]] void Fail(const char* code, std::string message) {throw MaterialGraphDiagnostic{code,std::move(message),{},0,"texturePath"};}
     std::filesystem::path Rooted(const std::string& reference) {
@@ -85,7 +85,7 @@ namespace {
            (descriptor.WrapV!="Repeat" && descriptor.WrapV!="Clamp" && descriptor.WrapV!="Mirror"))
             Fail("MG_TEXTURE_DESCRIPTOR","Unsupported descriptor filter/wrap metadata");
         Rooted(descriptor.Source);
-        if(Extension(descriptor.Source)==".axleasset")Fail("MG_TEXTURE_DESCRIPTOR","Texture descriptor source must be a raw image, not another descriptor");
+        if(Extension(descriptor.Source)==".kiteasset")Fail("MG_TEXTURE_DESCRIPTOR","Texture descriptor source must be a raw image, not another descriptor");
         return descriptor;
     }
     void Field(std::string& key,std::string_view value) {key+=std::to_string(value.size())+":";key+=value;}
@@ -118,7 +118,7 @@ bool MaterialGraphResources::Resolve(const MaterialGraphDocument& document,const
                (texture.Fallback=="FlatNormal" && texture.ColorSpace!="Linear"))Fail("MG_RESOURCE","Invalid sampling/fallback contract");
             ImageDecodeOptions options;options.FlipVertically=true;options.SRGB=texture.ColorSpace=="sRGB";options.GenerateMips=true;
             options.UsageHint=options.SRGB?ImageUsageHint::Color_sRGB:ImageUsageHint::Data_Linear;
-            auto bytes=Read(texture.Path);const bool descriptor=Extension(texture.Path)==".axleasset";
+            auto bytes=Read(texture.Path);const bool descriptor=Extension(texture.Path)==".kiteasset";
             const auto authoredRevision=ImageContentRevision(bytes);
             candidate.Dependencies.push_back({texture.NodeID,texture.Path,descriptor,!bytes.empty(),authoredRevision});
             std::string source=texture.Path;

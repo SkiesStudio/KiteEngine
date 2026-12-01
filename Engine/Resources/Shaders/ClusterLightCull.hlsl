@@ -28,13 +28,13 @@ struct ClusteredLightRecord {
     uint4  Meta;
 };
 
-#define AXLE_CL_TYPE_DIRECTIONAL 0u
-#define AXLE_CL_TYPE_POINT       1u
-#define AXLE_CL_TYPE_SPOT        2u
-#define AXLE_CL_TYPE_RECT        3u
-#define AXLE_CL_FLAG_PER_CLUSTER_OVF 1u
-#define AXLE_CL_FLAG_GLOBAL_POOL_OVF 2u
-#define AXLE_CL_NO_OVERFLOW      0xFFFFFFFFu
+#define KITE_CL_TYPE_DIRECTIONAL 0u
+#define KITE_CL_TYPE_POINT       1u
+#define KITE_CL_TYPE_SPOT        2u
+#define KITE_CL_TYPE_RECT        3u
+#define KITE_CL_FLAG_PER_CLUSTER_OVF 1u
+#define KITE_CL_FLAG_GLOBAL_POOL_OVF 2u
+#define KITE_CL_NO_OVERFLOW      0xFFFFFFFFu
 
 #if defined(__spirv__)
 struct ClusterLightCullPush_t {
@@ -66,7 +66,7 @@ StructuredBuffer<ClusteredLightRecord>   g_ClusteredLights      : register(t6, s
 
 groupshared uint gs_Scan[256];
 
-float3 AxleUnprojectClusterCorner(float ndcX, float ndcY, float targetViewZ, ClusterLightHeader hdr, bool isOrtho) {
+float3 KiteUnprojectClusterCorner(float ndcX, float ndcY, float targetViewZ, ClusterLightHeader hdr, bool isOrtho) {
     float4 p0h = hdr.InvProjCol0 * ndcX + hdr.InvProjCol1 * ndcY + hdr.InvProjCol3;
     float wSafe = (abs(p0h.w) > 1e-6) ? p0h.w : 1.0;
     float3 p0 = p0h.xyz / wSafe;
@@ -78,12 +78,12 @@ float3 AxleUnprojectClusterCorner(float ndcX, float ndcY, float targetViewZ, Clu
     return float3(p0.x * scale, p0.y * scale, -targetViewZ);
 }
 
-float AxleSliceDepth(float sliceIdx, uint nz, float nearZ, float logRatio, bool isOrtho) {
+float KiteSliceDepth(float sliceIdx, uint nz, float nearZ, float logRatio, bool isOrtho) {
     float t = sliceIdx / max((float)nz, 1.0);
     return isOrtho ? (nearZ + logRatio * t) : (nearZ * exp(logRatio * t));
 }
 
-void AxleComputeClusterAABB(uint clusterIdx, ClusterLightHeader hdr, out float3 outMin, out float3 outMax) {
+void KiteComputeClusterAABB(uint clusterIdx, ClusterLightHeader hdr, out float3 outMin, out float3 outMax) {
     uint nx = max(hdr.GridDims.x, 1u);
     uint ny = max(hdr.GridDims.y, 1u);
     uint nz = max(hdr.GridDims.z, 1u);
@@ -105,31 +105,31 @@ void AxleComputeClusterAABB(uint clusterIdx, ClusterLightHeader hdr, out float3 
     float ndcYBot = 1.0 - (py1 / h) * 2.0;
 
     bool isOrtho = hdr.DepthSliceParams.y > 0.5;
-    float zNear = AxleSliceDepth((float)tz, nz, hdr.ViewportAndDepth.z, hdr.DepthSliceParams.x, isOrtho);
-    float zFar  = AxleSliceDepth((float)(tz + 1u), nz, hdr.ViewportAndDepth.z, hdr.DepthSliceParams.x, isOrtho);
+    float zNear = KiteSliceDepth((float)tz, nz, hdr.ViewportAndDepth.z, hdr.DepthSliceParams.x, isOrtho);
+    float zFar  = KiteSliceDepth((float)(tz + 1u), nz, hdr.ViewportAndDepth.z, hdr.DepthSliceParams.x, isOrtho);
 
-    float3 c0 = AxleUnprojectClusterCorner(ndcX0, ndcYBot, zNear, hdr, isOrtho);
-    float3 c1 = AxleUnprojectClusterCorner(ndcX1, ndcYBot, zNear, hdr, isOrtho);
-    float3 c2 = AxleUnprojectClusterCorner(ndcX0, ndcYTop, zNear, hdr, isOrtho);
-    float3 c3 = AxleUnprojectClusterCorner(ndcX1, ndcYTop, zNear, hdr, isOrtho);
-    float3 c4 = AxleUnprojectClusterCorner(ndcX0, ndcYBot, zFar,  hdr, isOrtho);
-    float3 c5 = AxleUnprojectClusterCorner(ndcX1, ndcYBot, zFar,  hdr, isOrtho);
-    float3 c6 = AxleUnprojectClusterCorner(ndcX0, ndcYTop, zFar,  hdr, isOrtho);
-    float3 c7 = AxleUnprojectClusterCorner(ndcX1, ndcYTop, zFar,  hdr, isOrtho);
+    float3 c0 = KiteUnprojectClusterCorner(ndcX0, ndcYBot, zNear, hdr, isOrtho);
+    float3 c1 = KiteUnprojectClusterCorner(ndcX1, ndcYBot, zNear, hdr, isOrtho);
+    float3 c2 = KiteUnprojectClusterCorner(ndcX0, ndcYTop, zNear, hdr, isOrtho);
+    float3 c3 = KiteUnprojectClusterCorner(ndcX1, ndcYTop, zNear, hdr, isOrtho);
+    float3 c4 = KiteUnprojectClusterCorner(ndcX0, ndcYBot, zFar,  hdr, isOrtho);
+    float3 c5 = KiteUnprojectClusterCorner(ndcX1, ndcYBot, zFar,  hdr, isOrtho);
+    float3 c6 = KiteUnprojectClusterCorner(ndcX0, ndcYTop, zFar,  hdr, isOrtho);
+    float3 c7 = KiteUnprojectClusterCorner(ndcX1, ndcYTop, zFar,  hdr, isOrtho);
 
     outMin = min(min(min(c0, c1), min(c2, c3)), min(min(c4, c5), min(c6, c7)));
     outMax = max(max(max(c0, c1), max(c2, c3)), max(max(c4, c5), max(c6, c7)));
 }
 
-float3 AxleTransformViewDir(ClusterLightHeader hdr, float3 worldDir) {
+float3 KiteTransformViewDir(ClusterLightHeader hdr, float3 worldDir) {
     float3 vd = hdr.ViewCol0.xyz * worldDir.x + hdr.ViewCol1.xyz * worldDir.y + hdr.ViewCol2.xyz * worldDir.z;
     float len = length(vd);
     return (len > 1e-6) ? (vd / len) : float3(0.0, 0.0, -1.0);
 }
 
-bool AxleLightIntersectsClusterAABB(ClusteredLightRecord light, ClusterLightHeader hdr, float3 bMin, float3 bMax) {
+bool KiteLightIntersectsClusterAABB(ClusteredLightRecord light, ClusterLightHeader hdr, float3 bMin, float3 bMax) {
     uint type = light.Meta.x;
-    if (type == AXLE_CL_TYPE_DIRECTIONAL) {
+    if (type == KITE_CL_TYPE_DIRECTIONAL) {
         return true;
     }
     float3 posVS = light.ViewPosAndBoundRadius.xyz;
@@ -142,8 +142,8 @@ bool AxleLightIntersectsClusterAABB(ClusteredLightRecord light, ClusterLightHead
         return false;
     }
 
-    if (type == AXLE_CL_TYPE_SPOT) {
-        float3 dirVS = AxleTransformViewDir(hdr, light.DirectionAndIntensity.xyz);
+    if (type == KITE_CL_TYPE_SPOT) {
+        float3 dirVS = KiteTransformViewDir(hdr, light.DirectionAndIntensity.xyz);
         float cosOuter = clamp(light.AuxAndParam1.w, -1.0, 1.0);
         if (cosOuter > 0.0) {
             float sinOuter = sqrt(max(0.0, 1.0 - cosOuter * cosOuter));
@@ -160,10 +160,10 @@ bool AxleLightIntersectsClusterAABB(ClusteredLightRecord light, ClusterLightHead
                 return false;
             }
         }
-    } else if (type == AXLE_CL_TYPE_RECT) {
+    } else if (type == KITE_CL_TYPE_RECT) {
         bool twoSided = light.DirectionAndIntensity.w < 0.0;
         if (!twoSided) {
-            float3 dirVS = AxleTransformViewDir(hdr, light.DirectionAndIntensity.xyz);
+            float3 dirVS = KiteTransformViewDir(hdr, light.DirectionAndIntensity.xyz);
             float3 maxCorner = float3(
                 dirVS.x >= 0.0 ? bMax.x : bMin.x,
                 dirVS.y >= 0.0 ? bMax.y : bMin.y,
@@ -190,14 +190,14 @@ void ClusterLightCountCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_Gr
 
     uint rawCount = 0u;
     uint clamped = 0u;
-    uint firstOverflowIdx = AXLE_CL_NO_OVERFLOW;
+    uint firstOverflowIdx = KITE_CL_NO_OVERFLOW;
 
     if (clusterIdx < totalClusters) {
         float3 bMin, bMax;
-        AxleComputeClusterAABB(clusterIdx, hdr, bMin, bMax);
+        KiteComputeClusterAABB(clusterIdx, hdr, bMin, bMax);
         [loop]
         for (uint li = 0u; li < lightCount; ++li) {
-            if (AxleLightIntersectsClusterAABB(g_ClusteredLights[li], hdr, bMin, bMax)) {
+            if (KiteLightIntersectsClusterAABB(g_ClusteredLights[li], hdr, bMin, bMax)) {
                 if (rawCount == maxPerCluster) {
                     firstOverflowIdx = li;
                 }
@@ -285,11 +285,11 @@ void ClusterLightWriteCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_Gr
 
     uint flags = 0u;
     if (rawCount > maxPerCluster) {
-        flags |= AXLE_CL_FLAG_PER_CLUSTER_OVF;
+        flags |= KITE_CL_FLAG_PER_CLUSTER_OVF;
         InterlockedAdd(g_ClusterTelemetry[1], 1u);
     }
     if (allocated < clamped) {
-        flags |= AXLE_CL_FLAG_GLOBAL_POOL_OVF;
+        flags |= KITE_CL_FLAG_GLOBAL_POOL_OVF;
         InterlockedAdd(g_ClusterTelemetry[2], 1u);
     }
 
@@ -298,12 +298,12 @@ void ClusterLightWriteCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_Gr
         InterlockedMax(g_ClusterTelemetry[4], rawCount);
 
         float3 bMin, bMax;
-        AxleComputeClusterAABB(clusterIdx, hdr, bMin, bMax);
+        KiteComputeClusterAABB(clusterIdx, hdr, bMin, bMax);
         uint written = 0u;
-        uint firstDroppedIdx = AXLE_CL_NO_OVERFLOW;
+        uint firstDroppedIdx = KITE_CL_NO_OVERFLOW;
         [loop]
         for (uint li = 0u; li < lightCount; ++li) {
-            if (AxleLightIntersectsClusterAABB(g_ClusteredLights[li], hdr, bMin, bMax)) {
+            if (KiteLightIntersectsClusterAABB(g_ClusteredLights[li], hdr, bMin, bMax)) {
                 if (written < allocated) {
                     g_ClusterLightIndices[offset + written] = li;
                     ++written;
@@ -318,13 +318,13 @@ void ClusterLightWriteCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_Gr
             InterlockedAdd(g_ClusterTelemetry[3], rawCount - allocated);
             InterlockedMax(g_ClusterTelemetry[6], 1u);
         } else {
-            overflowStart = AXLE_CL_NO_OVERFLOW;
+            overflowStart = KITE_CL_NO_OVERFLOW;
         }
         if (allocated > 0u) {
             InterlockedAdd(g_ClusterTelemetry[0], allocated);
         }
     } else {
-        overflowStart = AXLE_CL_NO_OVERFLOW;
+        overflowStart = KITE_CL_NO_OVERFLOW;
     }
 
     g_ClusterGrid[clusterIdx] = uint4(offset, allocated, overflowStart, flags);

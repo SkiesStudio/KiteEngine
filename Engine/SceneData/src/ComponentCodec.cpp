@@ -1,12 +1,12 @@
-#include <Axle/ComponentCodec.hpp>
-#include <Axle/DataComponents.hpp>
+#include <Kite/ComponentCodec.hpp>
+#include <Kite/DataComponents.hpp>
 
 #include <algorithm>
 #include <charconv>
 #include <limits>
 #include <stdexcept>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 
@@ -1123,4 +1123,4 @@ namespace Axle {
             }));
     }
 
-} // namespace Axle
+} // namespace Kite

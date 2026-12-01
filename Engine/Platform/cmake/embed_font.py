@@ -10,7 +10,7 @@ def main() -> int:
         if f"/* byte_count={len(data)} */" in existing:
             return 0
     dst.parent.mkdir(parents=True, exist_ok=True)
-    lines = [f"#pragma once", f"#include <cstdint>", f"/* byte_count={len(data)} */", "namespace Axle::Detail {"]
+    lines = [f"#pragma once", f"#include <cstdint>", f"/* byte_count={len(data)} */", "namespace Kite::Detail {"]
     lines.append(f"inline constexpr uint8_t kEmbeddedRobotoMediumTTF[{len(data)}] = {{")
     for off in range(0, len(data), 16):
         chunk = ", ".join(f"0x{b:02X}" for b in data[off:off + 16])

@@ -1,15 +1,15 @@
-#include <Axle/AssetMetadataSerializer.hpp>
-#include <Axle/FileSystem.hpp>
+#include <Kite/AssetMetadataSerializer.hpp>
+#include <Kite/FileSystem.hpp>
 #include <algorithm>
 #include <array>
 #include <fstream>
 
-namespace Axle {
+namespace Kite {
     bool AssetMetadataSerializer::IsNativeAsset(const std::filesystem::path& path) {
         auto ext = path.extension().string();
         std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return std::tolower(c); });
-        static constexpr std::array extensions = {".axleasset", ".axle", ".axlescene", ".scene", ".axlemat", ".amat", ".mat",
-            ".physmat", ".axleterrain", ".axlemesh"};
+        static constexpr std::array extensions = {".kiteasset", ".kite", ".kitescene", ".scene", ".kitemat", ".amat", ".mat",
+            ".physmat", ".kiteterrain", ".kitemesh"};
         return std::find(extensions.begin(), extensions.end(), ext) != extensions.end();
     }
 

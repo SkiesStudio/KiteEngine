@@ -1,14 +1,14 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/Log.hpp>
-#include <Axle/RenderGraph.hpp>
-#include <Axle/RenderTransientFrame.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/RenderGraph.hpp>
+#include <Kite/RenderTransientFrame.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
 #include <array>
 #include <cstring>
 #include <thread>
 
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 using Graph = RenderTransientGraph;
 
 struct Fixture {
@@ -856,7 +856,7 @@ static bool Native(RHIType backend, bool failSubmit, bool placed, bool alias) {
 }
 
 int main(int argc, char** argv) {
-    Axle::RenderTests::ConfigureFailureReporting(); Log::Init();
+    Kite::RenderTests::ConfigureFailureReporting(); Log::Init();
     const std::string mode = argc > 1 ? argv[1] : "policy";
     bool ok = true;
     try {
@@ -868,6 +868,6 @@ int main(int argc, char** argv) {
             mode.find("alias") != std::string::npos);
     } catch (const std::exception& e) { std::cerr << e.what() << '\n'; ok = false; }
     RHIDevice::Get().Shutdown();
-    ok = Axle::RenderTests::Check(GetRHIValidationErrorCount() == 0, "native validation including transient teardown", __FILE__, __LINE__) && ok;
+    ok = Kite::RenderTests::Check(GetRHIValidationErrorCount() == 0, "native validation including transient teardown", __FILE__, __LINE__) && ok;
     std::cout << "Transient graph: " << (ok ? "PASS" : "FAIL") << '\n'; return ok ? 0 : 1;
 }

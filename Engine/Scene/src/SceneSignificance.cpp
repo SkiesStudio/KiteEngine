@@ -1,14 +1,14 @@
-#include <Axle/SceneSignificance.hpp>
+#include <Kite/SceneSignificance.hpp>
 
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/DataComponents.hpp>
-#include <Axle/SceneData.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/DataComponents.hpp>
+#include <Kite/SceneData.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
-namespace Axle {
+namespace Kite {
     namespace {
         void Insert(entt::sparse_set& set, entt::entity entity) {
             if (!set.contains(entity)) set.push(entity);

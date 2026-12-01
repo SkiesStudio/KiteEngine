@@ -1,4 +1,4 @@
-#include <Axle/CascadedShadowMap.hpp>
+#include <Kite/CascadedShadowMap.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -7,7 +7,7 @@
 #include <limits>
 #include <utility>
 
-namespace Axle {
+namespace Kite {
 namespace {
     bool Finite(const glm::dmat4& matrix) {
         for (int c = 0; c < 4; ++c)

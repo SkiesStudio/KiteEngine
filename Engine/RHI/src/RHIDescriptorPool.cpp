@@ -1,10 +1,10 @@
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
 #include <algorithm>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
     namespace {
         std::vector<std::pair<nri::DescriptorType,uint32_t>> SetRanges(const RHIPipelineLayout& layout,uint32_t index,uint32_t variableNum) {
             std::vector<std::pair<nri::DescriptorType,uint32_t>> ranges;
@@ -54,7 +54,7 @@ namespace Axle::RHI {
 
         auto& rhiDevice = RHIDevice::Get();
         if (!rhiDevice.CanCreateResources()) {
-            AXLE_CORE_ERROR("RHIDescriptorPool::Init failed: RHIDevice is not initialized!");
+            KITE_CORE_ERROR("RHIDescriptorPool::Init failed: RHIDevice is not initialized!");
             return false;
         }
 
@@ -78,7 +78,7 @@ namespace Axle::RHI {
 
         nri::Result res = ScopedRHIFault::Invoke("CreateDescriptorPool", [&] { return nriCore.CreateDescriptorPool(*nativeDevice, poolDesc, candidate.m_Pool); });
         if (res != nri::Result::SUCCESS || !candidate.m_Pool) {
-            AXLE_CORE_ERROR("RHIDescriptorPool::Init: CreateDescriptorPool failed for '{0}' with code {1}!",
+            KITE_CORE_ERROR("RHIDescriptorPool::Init: CreateDescriptorPool failed for '{0}' with code {1}!",
                 candidate.m_Desc.DebugName, static_cast<uint32_t>(res));
             return false;
         }
@@ -115,7 +115,7 @@ namespace Axle::RHI {
         nri::DescriptorSet* set = nullptr;
         nri::Result res = nriCore.AllocateDescriptorSets(*m_Pool, *layout.GetNative(), setIndex, &set, 1, variableNum);
         if (res != nri::Result::SUCCESS || !set) {
-            AXLE_CORE_ERROR("RHIDescriptorPool: AllocateDescriptorSets failed for setIndex {0} with code {1}!",
+            KITE_CORE_ERROR("RHIDescriptorPool: AllocateDescriptorSets failed for setIndex {0} with code {1}!",
                 setIndex, static_cast<uint32_t>(res));
             return nullptr;
         }
@@ -137,7 +137,7 @@ namespace Axle::RHI {
 
         nri::Result res = nriCore.AllocateDescriptorSets(*m_Pool, *layout.GetNative(), setIndex, sets.data(), count, variableNum);
         if (res != nri::Result::SUCCESS) {
-            AXLE_CORE_ERROR("RHIDescriptorPool: AllocateDescriptorSets batch failed with code {0}!", static_cast<uint32_t>(res));
+            KITE_CORE_ERROR("RHIDescriptorPool: AllocateDescriptorSets batch failed with code {0}!", static_cast<uint32_t>(res));
             sets.clear();
             return sets;
         }

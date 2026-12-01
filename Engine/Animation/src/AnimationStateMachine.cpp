@@ -1,8 +1,8 @@
-#include <Axle/AnimationStateMachine.hpp>
+#include <Kite/AnimationStateMachine.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 
     bool TransitionRule::Evaluate(const AnimationStateMachine& sm) const {
         const auto* decl = sm.GetParameterDeclaration(Parameter);

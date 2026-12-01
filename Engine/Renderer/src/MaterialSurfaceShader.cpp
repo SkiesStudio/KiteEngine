@@ -1,10 +1,10 @@
-#include <Axle/MaterialSurfaceShader.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
 #include "MaterialSurfaceSource.hpp"
-#include <Axle/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHIShader.hpp>
 #include <algorithm>
 #include <stdexcept>
 
-namespace Axle {
+namespace Kite {
     bool IsMaterialSurfaceEngineBuffer(const RHI::RHIShaderConstantBuffer& buffer) {
         return (buffer.Name == "MultiLightBuffer" && buffer.Space == 3 && buffer.BindPoint == 0) ||
                (buffer.Name == "MaterialBindlessIndices" && buffer.Space == 0 && buffer.BindPoint == 3) ||
@@ -114,8 +114,8 @@ namespace Axle {
             if (position == std::string::npos) throw std::logic_error("Missing material surface template marker");
             body.replace(position, marker.size(), value);
         };
-        replace("// @AXLE_GRAPH_FUNCTION@", surfaceFunction);
-        replace("// @AXLE_GRAPH_DECLARATIONS@", declarations);
+        replace("// @KITE_GRAPH_FUNCTION@", surfaceFunction);
+        replace("// @KITE_GRAPH_DECLARATIONS@", declarations);
         return result + body;
     }
 

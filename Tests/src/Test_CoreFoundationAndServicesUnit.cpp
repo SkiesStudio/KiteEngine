@@ -2,12 +2,12 @@
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
-#include <Axle/Log.hpp>
-#include <Axle/UUID.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/Application.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/UUID.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/Application.hpp>
 #include <iostream>
 #include <cassert>
 #include <vector>
@@ -15,7 +15,7 @@
 
 namespace {
 
-    class MockServiceA final : public Axle::IApplicationService {
+    class MockServiceA final : public Kite::IApplicationService {
     public:
         static inline std::vector<std::string> s_LifecycleLog;
 
@@ -25,7 +25,7 @@ namespace {
             s_LifecycleLog.push_back("A_Init");
         }
 
-        void OnUpdate(Axle::Timestep ts) override {
+        void OnUpdate(Kite::Timestep ts) override {
             s_LifecycleLog.push_back("A_Update");
         }
 
@@ -34,7 +34,7 @@ namespace {
         }
     };
 
-    class MockServiceB final : public Axle::IApplicationService {
+    class MockServiceB final : public Kite::IApplicationService {
     public:
         const char* GetName() const override { return "MockServiceB"; }
 
@@ -42,7 +42,7 @@ namespace {
             MockServiceA::s_LifecycleLog.push_back("B_Init");
         }
 
-        void OnUpdate(Axle::Timestep ts) override {
+        void OnUpdate(Kite::Timestep ts) override {
             MockServiceA::s_LifecycleLog.push_back("B_Update");
         }
 
@@ -56,27 +56,27 @@ namespace {
 void Test_CorePureFoundation() {
     std::cout << "[AF-02] 1. Testing Pure Foundation Core (Log, UUID, FileSystem, JobSystem)..." << std::endl;
 
-    Axle::Log::Init();
+    Kite::Log::Init();
 
     // UUID
-    Axle::UUID id1;
-    Axle::UUID id2;
+    Kite::UUID id1;
+    Kite::UUID id2;
     assert((uint64_t)id1 != 0);
     assert((uint64_t)id2 != 0);
     assert(id1 != id2);
-    assert(Axle::UUID(12345) == Axle::UUID(12345));
+    assert(Kite::UUID(12345) == Kite::UUID(12345));
 
     // FileSystem
-    std::filesystem::path p = Axle::FileSystem::GetAssetDirectory();
+    std::filesystem::path p = Kite::FileSystem::GetAssetDirectory();
     (void)p;
 
     // JobSystem pure init & shutdown
-    assert(Axle::JobSystem::GetState() == Axle::JobSystemState::Stopped);
-    Axle::JobSystem::Init(2);
-    assert(Axle::JobSystem::GetState() == Axle::JobSystemState::Running);
-    assert(Axle::JobSystem::IsMainThread());
-    Axle::JobSystem::Shutdown();
-    assert(Axle::JobSystem::GetState() == Axle::JobSystemState::Stopped);
+    assert(Kite::JobSystem::GetState() == Kite::JobSystemState::Stopped);
+    Kite::JobSystem::Init(2);
+    assert(Kite::JobSystem::GetState() == Kite::JobSystemState::Running);
+    assert(Kite::JobSystem::IsMainThread());
+    Kite::JobSystem::Shutdown();
+    assert(Kite::JobSystem::GetState() == Kite::JobSystemState::Stopped);
 
     std::cout << "  -> PASS: Pure Core Foundation operates independently without upward dependencies." << std::endl;
 }
@@ -90,11 +90,11 @@ void Test_ApplicationExplicitServiceOwnership() {
     bool rendererShutdownCalled = false;
 
     {
-        Axle::ApplicationSpecification spec;
+        Kite::ApplicationSpecification spec;
         spec.Name = "AF-02 Service Ownership Headless Window";
         spec.Width = 640;
         spec.Height = 480;
-        spec.GraphicsBackend = Axle::GraphicsAPI::OpenGL;
+        spec.GraphicsBackend = Kite::GraphicsAPI::OpenGL;
         spec.RendererInitCallback = [&rendererInitCalled](void* proc) {
             rendererInitCalled = true;
             return true;
@@ -103,7 +103,7 @@ void Test_ApplicationExplicitServiceOwnership() {
             rendererShutdownCalled = true;
         };
 
-        Axle::Application app(spec);
+        Kite::Application app(spec);
         assert(rendererInitCalled);
 
         // Register Service A then Service B

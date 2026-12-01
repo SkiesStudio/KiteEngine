@@ -1,28 +1,28 @@
 #include "TestWorkspace.hpp"
 #include "DocumentGuard.hpp"
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AnimationDefinition.hpp>
-#include <Axle/AnimationResources.hpp>
-#include <Axle/AnimationSceneBinding.hpp>
-#include <Axle/AnimationStudioPanel.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
-#include <Axle/RenderService.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/SkeletalMeshImporter.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHIShader.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationDefinition.hpp>
+#include <Kite/AnimationResources.hpp>
+#include <Kite/AnimationSceneBinding.hpp>
+#include <Kite/AnimationStudioPanel.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/SkeletalMeshImporter.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHIShader.hpp>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -46,8 +46,8 @@
 
 namespace {
 
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
 
     struct ScratchAssetEnv {
         std::filesystem::path OldAssetRoot;
@@ -58,7 +58,7 @@ namespace {
             OldAssetRoot = FileSystem::GetAssetDirectory();
             const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
             Root = std::filesystem::weakly_canonical(std::filesystem::temp_directory_path()) /
-                   ("axle_m19_b11_" + tag + "_" + std::to_string(tick));
+                   ("kite_m19_b11_" + tag + "_" + std::to_string(tick));
             Assets = Root / "assets";
             std::filesystem::create_directories(Assets);
             FileSystem::SetAssetDirectory(Assets);
@@ -187,9 +187,9 @@ namespace {
 
         const auto scaledDir = assetsDir / "characters" / "scaled_rig";
         std::filesystem::create_directories(scaledDir);
-        const auto skelPath = scaledDir / "ScaledSkeleton.axleasset";
+        const auto skelPath = scaledDir / "ScaledSkeleton.kiteasset";
         const auto geomPath = scaledDir / "ScaledMesh.skelgeom";
-        const auto meshPath = scaledDir / "ScaledMesh.axleasset";
+        const auto meshPath = scaledDir / "ScaledMesh.kiteasset";
 
         SkeletonDefinition skelDef;
         skelDef.SchemaVersion = 1;
@@ -221,7 +221,7 @@ namespace {
     }
 
     bool RunCpuTests() {
-        const std::filesystem::path fixtures = AXLE_ANIMATION_FIXTURES_DIR;
+        const std::filesystem::path fixtures = KITE_ANIMATION_FIXTURES_DIR;
         ScratchAssetEnv env("cpu");
 
         // 1. Source probe & character import / reimport / rollback
@@ -285,7 +285,7 @@ namespace {
         bool foundSkelOrMeshInAttachDir = false;
         for (const auto& entry : std::filesystem::directory_iterator(motionAttachDir)) {
             if (entry.path().extension() == ".skelgeom") foundSkelOrMeshInAttachDir = true;
-            if (entry.path().extension() == ".axleasset") {
+            if (entry.path().extension() == ".kiteasset") {
                 const auto k = AssetDSL::PeekAssetKindFromFile(PathToUtf8(entry.path()));
                 if (k == AssetKind::Skeleton || k == AssetKind::SkeletalMesh) foundSkelOrMeshInAttachDir = true;
             }
@@ -327,7 +327,7 @@ namespace {
         B11_CHECK(actorAc.FloatOverrides["BlendBias"] == 0.75f);
 
         // 4. Unified 4-mode AnimationStudioPanel host, isolation, throttling & multi-doc lifecycle
-        const auto retargetPath = env.Assets / "retarget" / "HelperRetarget.axleasset";
+        const auto retargetPath = env.Assets / "retarget" / "HelperRetarget.kiteasset";
         std::filesystem::create_directories(retargetPath.parent_path());
         AnimationRetargetProfileDefinition rtDef;
         rtDef.SchemaVersion = 1;
@@ -482,7 +482,7 @@ namespace {
     }
 
     bool RunGpuTests(RHIType backend, const std::string& label) {
-        const std::filesystem::path fixtures = AXLE_ANIMATION_FIXTURES_DIR;
+        const std::filesystem::path fixtures = KITE_ANIMATION_FIXTURES_DIR;
         ScratchAssetEnv env(label);
 
         RHIDeviceDesc devDesc;
@@ -558,7 +558,7 @@ int main(int argc, char** argv) {
         } else if (mode == "vulkan") {
             ok = RunGpuTests(RHIType::Vulkan, "vulkan");
         } else {
-            std::cerr << "Usage: AxleAnimationStudioTests <cpu|dx12|vulkan>\n";
+            std::cerr << "Usage: KiteAnimationStudioTests <cpu|dx12|vulkan>\n";
             JobSystem::Shutdown();
             return 2;
         }

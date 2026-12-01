@@ -1,5 +1,5 @@
 // =============================================================================
-// AxleEngine - Ground Truth Ambient Occlusion (GTAO) & Screen-Space Contact Shadows
+// KiteEngine - Ground Truth Ambient Occlusion (GTAO) & Screen-Space Contact Shadows
 // Dual-compiled for Direct3D 12 (DXIL 6.0) & Vulkan 1.3 (SPIR-V)
 // Horizon-based hemispherical integration with edge-preserving bilateral filter
 // =============================================================================
@@ -335,7 +335,7 @@ float4 PSMain(VSOutput input) : SV_Target {
     }
 
     float4 unproject = float4(u_InvProjection[2][2], u_InvProjection[2][3], u_InvProjection[3][2], u_InvProjection[3][3]);
-    float2 filteredOcclusion = AxleReconstructOcclusion(u_SceneDepth, u_OcclusionTexture, uint2(centerPixel), unproject);
+    float2 filteredOcclusion = KiteReconstructOcclusion(u_SceneDepth, u_OcclusionTexture, uint2(centerPixel), unproject);
     float finalAO = saturate(filteredOcclusion.r);
     float finalContact = saturate(filteredOcclusion.g);
 

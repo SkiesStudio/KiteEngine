@@ -1,16 +1,16 @@
 #include "PluginSession.hpp"
 #include "PluginSDKConfig.hpp"
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Log.hpp>
 #include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
@@ -18,7 +18,7 @@
 #define CHECK(value) do { if (!(value)) { std::cerr << "FAIL " << __LINE__ << ": " << #value << '\n'; return 1; } } while (false)
 int Run(int argc, wchar_t** argv) {
     CHECK(argc == 3);
-    using namespace Axle; using namespace Axle::RHI;
+    using namespace Kite; using namespace Kite::RHI;
     Log::Init(); JobSystem::Init(2); PhysicsEngine::Init(); ImGui::CreateContext();
     struct Cleanup { ~Cleanup() { ImGui::DestroyContext(); PhysicsEngine::Shutdown(); JobSystem::Shutdown(); } } cleanup;
     RHIDeviceDesc description; description.PreferredBackend = std::wstring(argv[2]) == L"vulkan" ? RHIType::Vulkan : RHIType::Direct3D12;
@@ -27,12 +27,12 @@ int Run(int argc, wchar_t** argv) {
     auto& device = RHIDevice::Get(); CHECK(device.Init(description)); CHECK(!device.GetCapabilities().IsSoftwareAdapter);
     struct DeviceCleanup { ~DeviceCleanup() { RHIDevice::Get().Shutdown(); } } deviceCleanup;
     auto project = Project::Load(argv[1]); CHECK(project);
-    PluginSessionEnvironment environment{{}, AXLE_PLUGIN_SDK_DIRECTORY, {}, AXLE_PLUGIN_BUILD_CONFIGURATION,
-        AXLE_PLUGIN_SDK_FINGERPRINT, AXLE_PLUGIN_TOOLCHAIN_FINGERPRINT};
+    PluginSessionEnvironment environment{{}, KITE_PLUGIN_SDK_DIRECTORY, {}, KITE_PLUGIN_BUILD_CONFIGURATION,
+        KITE_PLUGIN_SDK_FINGERPRINT, KITE_PLUGIN_TOOLCHAIN_FINGERPRINT};
     PluginProjectSession session(environment); std::string error; CHECK(session.Bind(error)); CHECK(session.Open(project, argv[1]));
     const auto modulePath = session.LastBuild().GenerationDirectory / "StudioMover_Runtime.dll";
     auto scene = std::make_shared<Scene>(); SceneSerializer serializer(scene.get());
-    CHECK(serializer.Deserialize(project->GetProjectDirectoryPath() / "assets/scenes/Mover.axlescene"));
+    CHECK(serializer.Deserialize(project->GetProjectDirectoryPath() / "assets/scenes/Mover.kitescene"));
     scene->OnRuntimeStart(); scene->ExecuteFrameScriptPhase(0.5f);
     auto world = ExtractRenderWorld(*scene); CHECK(!world.DebugLines.empty());
     std::weak_ptr<void> code = world.DebugLines.front().OwnerLease; CHECK(!code.expired());
@@ -68,7 +68,7 @@ int Run(int argc, wchar_t** argv) {
 int wmain(int argc, wchar_t** argv) {
     try {
         const int result = Run(argc, argv); // All scene/session/device cleanup precedes the validation check.
-        if (Axle::RHI::GetRHIValidationErrorCount() != 0) {
+        if (Kite::RHI::GetRHIValidationErrorCount() != 0) {
             std::cerr << "Native plugin submission: validation errors, including teardown\n";
             return 1;
         }

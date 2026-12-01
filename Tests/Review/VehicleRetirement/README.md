@@ -9,15 +9,15 @@ target in the same build tree to reuse the rebuilt libraries:
 
 ```powershell
 cmake -S . -B build -DCMAKE_PROJECT_INCLUDE="$PWD/Tests/Review/VehicleRetirement/CMakeLists.txt"
-cmake --build build --config Release --target AxleVehicleRetirementReview --parallel 6
-./build/opt00-review/bin/Release/AxleVehicleRetirementReview.exe scene-basic build/opt00-review/work
+cmake --build build --config Release --target KiteVehicleRetirementReview --parallel 6
+./build/opt00-review/bin/Release/KiteVehicleRetirementReview.exe scene-basic build/opt00-review/work
 ```
 
 Run each scenario in a separate subprocess with a timeout, collecting actual
 exit codes, per-case logs and `results.json`:
 
 ```powershell
-python Tests/Review/VehicleRetirement/run_review.py build/opt00-review/bin/Release/AxleVehicleRetirementReview.exe build/opt00-review/probes
+python Tests/Review/VehicleRetirement/run_review.py build/opt00-review/bin/Release/KiteVehicleRetirementReview.exe build/opt00-review/probes
 ```
 
 Scenarios:

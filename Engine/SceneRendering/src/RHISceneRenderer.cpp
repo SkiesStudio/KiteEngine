@@ -1,4 +1,4 @@
-#include <Axle/RHISceneRenderer.hpp>
+#include <Kite/RHISceneRenderer.hpp>
 #include "RHISceneRendererPasses.hpp"
 #include "Passes/CaptureCoordinator.hpp"
 #include "Passes/ClusterLightCullPass.hpp"
@@ -23,30 +23,30 @@
 #include "Passes/VFXSimulationPass.hpp"
 #include "Passes/VFXViewPreparePass.hpp"
 #include "Passes/VFXTranslucentPass.hpp"
-#include <Axle/Log.hpp>
-#include <Axle/MeshResourceResolver.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RHIPhysicsDebugRenderer.hpp>
-#include <Axle/RHIObjectPicker.hpp>
-#include <Axle/UnifiedGeometryArena.hpp>
-#include <Axle/GPUInstanceStream.hpp>
-#include <Axle/RuntimeRenderTargetRegistry.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/SceneVFXSystem.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/MeshResourceResolver.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RHIPhysicsDebugRenderer.hpp>
+#include <Kite/RHIObjectPicker.hpp>
+#include <Kite/UnifiedGeometryArena.hpp>
+#include <Kite/GPUInstanceStream.hpp>
+#include <Kite/RuntimeRenderTargetRegistry.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/SceneVFXSystem.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
 #include <cmath>
 #include <vector>
 
-namespace Axle {
-    using namespace Axle::RHI;
+namespace Kite {
+    using namespace Kite::RHI;
 
     namespace {
         Passes::CaptureHostFrameRefs MakeCaptureHostRefs(
@@ -161,7 +161,7 @@ namespace Axle {
     bool RHISceneRenderer::Init(RHIDevice& device, bool enablePhysicsDebug) {
         if (m_Initialized) return true;
         if (!device.IsNativeReady()) {
-            AXLE_CORE_ERROR("RHISceneRenderer::Init failed: RHIDevice is not initialized!");
+            KITE_CORE_ERROR("RHISceneRenderer::Init failed: RHIDevice is not initialized!");
             return false;
         }
 
@@ -203,7 +203,7 @@ namespace Axle {
                     if (slot.Pool) device.GetNRICore().DestroyQueryPool(slot.Pool);
                     slot.Pool = nullptr;
                 }
-                AXLE_CORE_WARN("RHISceneRenderer: GPU timing is unavailable; scene rendering continues without timestamp queries.");
+                KITE_CORE_WARN("RHISceneRenderer: GPU timing is unavailable; scene rendering continues without timestamp queries.");
             }
         }
 
@@ -211,7 +211,7 @@ namespace Axle {
             !m_ForwardOpaquePass->Init(device, *m_ShadowPass, *m_EnvironmentCoordinator) ||
             !m_SkyboxAndResolvePass->Init(device, m_ForwardOpaquePass->GetDescriptorPool()) ||
             !m_DrawListBuilder->Init(device)) {
-            AXLE_CORE_ERROR("RHISceneRenderer: Core scene pass initialization failed");
+            KITE_CORE_ERROR("RHISceneRenderer: Core scene pass initialization failed");
             Shutdown();
             return false;
         }
@@ -221,7 +221,7 @@ namespace Axle {
                 m_ClusterLightCuller->GetDisabledGridSRV(),
                 m_ClusterLightCuller->GetDisabledIndicesSRV(),
                 m_ClusterLightCuller->GetDisabledLightsSRV())) {
-            AXLE_CORE_ERROR("RHISceneRenderer: ClusterLightCuller init failed ({0})",
+            KITE_CORE_ERROR("RHISceneRenderer: ClusterLightCuller init failed ({0})",
                             m_ClusterLightCuller ? m_ClusterLightCuller->GetDiagnostic() : std::string("null"));
             Shutdown();
             return false;
@@ -263,7 +263,7 @@ namespace Axle {
             return false;
         }
         if (!m_FroxelFogPass->Init(device)) {
-            AXLE_CORE_WARN("RHISceneRenderer: Froxel fog GPU resources are unavailable");
+            KITE_CORE_WARN("RHISceneRenderer: Froxel fog GPU resources are unavailable");
         }
         if (!m_DDGIPass->Init(device) ||
             !m_SubsurfaceScatteringPass->Init(device) ||
@@ -274,7 +274,7 @@ namespace Axle {
             return false;
         }
         if (!m_VisibilityBufferScenePass || !m_VisibilityBufferScenePass->Init()) {
-            AXLE_CORE_WARN("RHISceneRenderer: VisibilityBuffer GPU resources are unavailable; using Forward fallback");
+            KITE_CORE_WARN("RHISceneRenderer: VisibilityBuffer GPU resources are unavailable; using Forward fallback");
         }
         {
             RHI::RHISkinningPalettePoolDesc skinPoolDesc{};
@@ -287,35 +287,35 @@ namespace Axle {
 
         m_VFXSimulationPass = std::make_unique<Passes::VFXSimulationPass>();
         if (!m_VFXSimulationPass->Init(device)) {
-            AXLE_CORE_WARN("RHISceneRenderer: Failed to initialize VFXSimulationPass!");
+            KITE_CORE_WARN("RHISceneRenderer: Failed to initialize VFXSimulationPass!");
             Shutdown();
             return false;
         }
 
         m_VFXViewPreparePass = std::make_unique<Passes::VFXViewPreparePass>();
         if (!m_VFXViewPreparePass->Init(device)) {
-            AXLE_CORE_WARN("RHISceneRenderer: Failed to initialize VFXViewPreparePass!");
+            KITE_CORE_WARN("RHISceneRenderer: Failed to initialize VFXViewPreparePass!");
             Shutdown();
             return false;
         }
 
         m_VFXTranslucentPass = std::make_unique<Passes::VFXTranslucentPass>();
         if (!m_VFXTranslucentPass->Init(device)) {
-            AXLE_CORE_WARN("RHISceneRenderer: Failed to initialize Unified space7 VFXTranslucentPass!");
+            KITE_CORE_WARN("RHISceneRenderer: Failed to initialize Unified space7 VFXTranslucentPass!");
             Shutdown();
             return false;
         }
 
         if (enablePhysicsDebug) {
             if (JPH::DebugRenderer::sInstance != nullptr) {
-                AXLE_CORE_WARN("RHISceneRenderer: JPH::DebugRenderer singleton already active, skipping embedded physics debug renderer.");
+                KITE_CORE_WARN("RHISceneRenderer: JPH::DebugRenderer singleton already active, skipping embedded physics debug renderer.");
             } else {
                 if (!PhysicsEngine::IsInitialized()) {
                     PhysicsEngine::Init();
                 }
                 m_PhysicsDebugRenderer = std::make_unique<RHIPhysicsDebugRenderer>();
                 if (!m_PhysicsDebugRenderer->Init(device)) {
-                    AXLE_CORE_WARN("RHISceneRenderer: Failed to initialize RHI Physics Debug Wireframe Line Renderer!");
+                    KITE_CORE_WARN("RHISceneRenderer: Failed to initialize RHI Physics Debug Wireframe Line Renderer!");
                     Shutdown();
                     return false;
                 }
@@ -324,21 +324,21 @@ namespace Axle {
 
         m_ObjectPicker = std::make_unique<RHIObjectPicker>();
         if (!m_ObjectPicker->Init(device)) {
-            AXLE_CORE_WARN("RHISceneRenderer: Failed to initialize GPU Integer Object ID Picker!");
+            KITE_CORE_WARN("RHISceneRenderer: Failed to initialize GPU Integer Object ID Picker!");
             Shutdown();
             return false;
         }
 
         m_GeometryArena = std::make_unique<UnifiedGeometryArena>();
         if (!m_GeometryArena->Init()) {
-            AXLE_CORE_WARN("RHISceneRenderer: Failed to initialize UnifiedGeometryArena!");
+            KITE_CORE_WARN("RHISceneRenderer: Failed to initialize UnifiedGeometryArena!");
             Shutdown();
             return false;
         }
 
         m_InstanceStream = std::make_unique<GPUInstanceStream>();
         if (!m_InstanceStream->Init()) {
-            AXLE_CORE_WARN("RHISceneRenderer: Failed to initialize GPUInstanceStream!");
+            KITE_CORE_WARN("RHISceneRenderer: Failed to initialize GPUInstanceStream!");
             Shutdown();
             return false;
         }
@@ -352,7 +352,7 @@ namespace Axle {
         }
 
         m_Initialized = true;
-        AXLE_CORE_INFO("RHISceneRenderer: Successfully initialized with PushConstant transform streaming, 16x Anisotropic Filtering, Descriptor Pools, Forward+ Multi-Light Buffer, Film-Grade Tone Mapping & Anti-Aliasing (FXAA/MSAA).");
+        KITE_CORE_INFO("RHISceneRenderer: Successfully initialized with PushConstant transform streaming, 16x Anisotropic Filtering, Descriptor Pools, Forward+ Multi-Light Buffer, Film-Grade Tone Mapping & Anti-Aliasing (FXAA/MSAA).");
         return true;
     }
 
@@ -1409,7 +1409,7 @@ namespace Axle {
         const bool useFXAA = targetDesc.FXAA;
 
         if (!world.ErrorMessage.empty()) {
-            AXLE_CORE_ERROR("View frame acquisition failed: {0}", world.ErrorMessage);
+            KITE_CORE_ERROR("View frame acquisition failed: {0}", world.ErrorMessage);
             return;
         }
         auto& implicit = useKeyedViewSlot ? m_KeyedImplicitViews[keyedSlotId] : m_ImplicitViews[viewIndex];
@@ -1419,7 +1419,7 @@ namespace Axle {
             if (!viewTargets->IsValid() || viewTargets->GetDesc() != expected ||
                 (viewTargets->Get(RHIViewTarget::Color) && viewTargets->Get(RHIViewTarget::Color)->GetNative() != colorTarget) ||
                 (viewTargets->Get(RHIViewTarget::Depth) && viewTargets->Get(RHIViewTarget::Depth)->GetNative() != depthTarget)) {
-                AXLE_CORE_ERROR("View target configuration does not match canonical ViewTargetContract policy");
+                KITE_CORE_ERROR("View target configuration does not match canonical ViewTargetContract policy");
                 return;
             }
             if (!isSubCapture) {
@@ -1431,7 +1431,7 @@ namespace Axle {
                 implicit.Targets->GetDesc() != targetDesc || implicit.Color != identity) {
                 auto candidate = std::make_shared<RHIViewTargets>();
                 if (!candidate->Configure(targetDesc, nullptr, nullptr, FroxelHistoryPolicy::AllowStaticFog)) {
-                    AXLE_CORE_ERROR("Implicit view target configuration failed");
+                    KITE_CORE_ERROR("Implicit view target configuration failed");
                     return;
                 }
                 implicit = {std::move(candidate), identity};
@@ -1476,7 +1476,7 @@ namespace Axle {
         viewInput.MaterialGeneration = viewCtx.GetInput().MaterialGeneration;
         viewCtx.Observe(viewInput, m_Device->GetEpoch());
         if (!viewCtx.BeginFrame()) {
-            AXLE_CORE_ERROR("View frame acquisition failed");
+            KITE_CORE_ERROR("View frame acquisition failed");
             return;
         }
         if (!isSubCapture) {

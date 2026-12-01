@@ -1,6 +1,6 @@
-#include <Axle/PluginRuntime.hpp>
-#include <Axle/PluginArtifact.hpp>
-#include <Axle/UUID.hpp>
+#include <Kite/PluginRuntime.hpp>
+#include <Kite/PluginArtifact.hpp>
+#include <Kite/UUID.hpp>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -10,11 +10,11 @@
 #include <windows.h>
 #endif
 
-using namespace Axle;
+using namespace Kite;
 #define CHECK(c) do { if (!(c)) { std::cerr << "FAIL " << __LINE__ << ": " << #c << '\n'; return 1; } } while(false)
 int main(int argc, char** argv) {
     CHECK(argc == 4);
-    const auto root = std::filesystem::temp_directory_path() / "AxleEngine" / ("PluginRuntime-" + std::to_string(static_cast<uint64_t>(Axle::UUID{})));
+    const auto root = std::filesystem::temp_directory_path() / "KiteEngine" / ("PluginRuntime-" + std::to_string(static_cast<uint64_t>(Kite::UUID{})));
     std::filesystem::create_directories(root);
     struct Cleanup { std::filesystem::path Root; ~Cleanup() { std::error_code ec; std::filesystem::remove_all(Root, ec); } } cleanup{root};
     Plugin::ArtifactIdentity identity;
@@ -117,7 +117,7 @@ int main(int argc, char** argv) {
         CHECK(affine.Load(goodRequest, registry, error));
         auto retained = affine.GetCodeLease();
         const auto native = GetModuleHandleW(goodRequest.ModulePath.c_str());
-        const auto observe = reinterpret_cast<void(*)(std::thread::id*)>(GetProcAddress(native, "ax_fixture_observe_stop"));
+        const auto observe = reinterpret_cast<void(*)(std::thread::id*)>(GetProcAddress(native, "kite_fixture_observe_stop"));
         CHECK(observe);
         std::thread::id stopThread;
         observe(&stopThread);

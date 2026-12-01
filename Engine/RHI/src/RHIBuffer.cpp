@@ -1,12 +1,12 @@
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/Log.hpp>
 
 #include <cstring>
-#include <Axle/RHI/RHIFaultInjection.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
 #include <algorithm>
 #include <utility>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
 
     nri::BufferUsageBits ToNRIBufferUsage(RHIBufferUsage usage) {
         uint16_t bits = 0;

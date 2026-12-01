@@ -1,8 +1,8 @@
 #pragma once
 
-#include <Axle/Plugin.hpp>
-#include <Axle/PluginSelection.hpp>
-#include <Axle/Project.hpp>
+#include <Kite/Plugin.hpp>
+#include <Kite/PluginSelection.hpp>
+#include <Kite/Project.hpp>
 #include "ProjectPluginCreator.hpp"
 
 #include <filesystem>
@@ -12,7 +12,7 @@
 #include <string_view>
 #include <vector>
 
-namespace Axle {
+namespace Kite {
 
 class PluginsPanel {
 public:
@@ -113,4 +113,4 @@ private:
     std::function<void()> m_OnBuild, m_OnCancelBuild, m_OnRefresh, m_OnApplied, m_OnOpenLog;
 };
 
-} // namespace Axle
+} // namespace Kite

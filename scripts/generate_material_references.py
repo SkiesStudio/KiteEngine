@@ -39,13 +39,13 @@ materials={
 }
 for name,overrides in materials.items():
     properties={'name':f'"Reference_{name}"',**base,**overrides}
-    (root/(name+'.axleasset')).write_text('Material {\n'+''.join(f'    {key}: {value}\n' for key,value in properties.items())+'}\n',encoding='utf-8')
+    (root/(name+'.kiteasset')).write_text('Material {\n'+''.join(f'    {key}: {value}\n' for key,value in properties.items())+'}\n',encoding='utf-8')
 
 lines=['# Phase 38.3 material acceptance scene','Scene: MaterialReference','Entities:']
 def entity(index,name,translation,scale=(1,1,1),mesh=None,material=None):
     lines.extend([f'  - Entity: {383000+index}','    TagComponent:',f'      Tag: {name}','    TransformComponent:',f'      Translation: [ {" , ".join(map(str,translation))} ]','      Rotation: [ 1 , 0 , 0 , 0 ]',f'      Scale: [ {" , ".join(map(str,scale))} ]'])
     if mesh: lines.extend(['    MeshInstance3D:',f'      AssetPath: builtin://{mesh}','      PatternMode: 3'])
-    if material: lines.extend(['    MaterialComponent:',f'      AssetPath: materials/reference/{material}.axleasset'])
+    if material: lines.extend(['    MaterialComponent:',f'      AssetPath: materials/reference/{material}.kiteasset'])
 for index,name in enumerate(['CarPaint','BrushedMetal','CarbonFiber','Rubber','Leather','Glass']):
     x=(index%3-1)*2.6; y=1.4 if index<3 else -1.4
     entity(index+1,'Reference_'+name,(x,y,0),(.95,.95,.95),'sphere',name)
@@ -56,4 +56,4 @@ entity(12,'Reference_KeyLight',(0,0,0))
 lines.extend(['    DirectionalLightComponent:','      Color: [ 1 , 0.97 , 0.92 ]','      Intensity: 1.2','      AmbientIntensity: 0.25','      Azimuth: 35','      Elevation: 50','      CastShadows: false'])
 entity(13,'Reference_FillLight',(-4,3,3))
 lines.extend(['    PointLightComponent:','      Color: [ 0.7 , 0.8 , 1 ]','      Intensity: 80','      Radius: 15'])
-Path('Tests/Fixtures/Assets/scenes/MaterialReference.axlescene').write_text('\n'.join(lines)+'\n',encoding='utf-8')
+Path('Tests/Fixtures/Assets/scenes/MaterialReference.kitescene').write_text('\n'.join(lines)+'\n',encoding='utf-8')

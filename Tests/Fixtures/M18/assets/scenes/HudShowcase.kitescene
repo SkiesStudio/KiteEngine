@@ -1,0 +1,83 @@
+# Kite Scene Definition File
+Scene: HudShowcase
+Entities:
+  - Entity: 1000000000000001001
+    TagComponent:
+      Tag: Directional Sun Light
+    TransformComponent:
+      Translation: [ 0.000000 , 12.000000 , 0.000000 ]
+      Rotation: [ 0.875426 , 0.408218 , -0.234570 , 0.109382 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    DirectionalLightComponent:
+      Color: [ 1.000000 , 0.960000 , 0.900000 ]
+      Intensity: 2.200000
+      AmbientIntensity: 0.320000
+      Azimuth: 45.000000
+      Elevation: 42.000000
+  - Entity: 1000000000000001002
+    TagComponent:
+      Tag: Showcase Skybox
+    TransformComponent:
+      Translation: [ 0.000000 , 0.000000 , 0.000000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    SkyboxComponent:
+      Enabled: true
+      EnvironmentLighting: true
+  - Entity: 1000000000000001003
+    TagComponent:
+      Tag: Main Camera
+    TransformComponent:
+      Translation: [ 0.000000 , 1.500000 , 4.500000 ]
+      Rotation: [ 0.996195 , -0.087156 , 0.000000 , 0.000000 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    CameraComponent:
+      Primary: true
+      FOV: 45.000000
+      NearClip: 0.100000
+      FarClip: 200.000000
+  - Entity: 1000000000000001004
+    TagComponent:
+      Tag: Hero Sphere
+    TransformComponent:
+      Translation: [ 0.000000 , 0.800000 , 0.000000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 1.250000 , 1.250000 , 1.250000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    MeshInstance3D:
+      AssetPath: builtin://sphere
+  - Entity: 1000000000000001005
+    TagComponent:
+      Tag: HUD Controller
+    TransformComponent:
+      Translation: [ 0.000000 , 0.000000 , 0.000000 ]
+      Rotation: [ 1.000000 , 0.000000 , 0.000000 , 0.000000 ]
+      Scale: [ 1.000000 , 1.000000 , 1.000000 ]
+    HierarchyComponent:
+      Parent: 0
+      InheritTransform: true
+      InheritScale: true
+    ScriptStackComponent:
+      - Slot: 9018001
+        ScriptName: HudTelemetryScript
+    UICanvasComponent:
+      AssetHandle: 8181818181818181
+      AssetPath: ui/TacticalHUD.kiteasset
+      DataSourceEntityID: 1000000000000001005
+      SortOrder: 0
+      Visible: true

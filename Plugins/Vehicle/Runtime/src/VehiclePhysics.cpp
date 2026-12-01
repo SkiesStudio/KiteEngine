@@ -1,4 +1,4 @@
-#include "AxleVehicle/VehiclePhysics.hpp"
+#include "KiteVehicle/VehiclePhysics.hpp"
 
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
@@ -10,7 +10,7 @@
 #include <cmath>
 #include <algorithm>
 
-namespace AxleVehicle {
+namespace KiteVehicle {
 
 VehiclePhysics::~VehiclePhysics() {
     Teardown();
@@ -32,7 +32,7 @@ VehiclePhysics& VehiclePhysics::operator=(VehiclePhysics&& other) noexcept {
         for (int i = 0; i < 4; ++i) m_WheelConfigs[i] = other.m_WheelConfigs[i];
 
         other.m_PhysicsScene = nullptr;
-        other.m_ChassisBodyID = Axle::BodyID();
+        other.m_ChassisBodyID = Kite::BodyID();
         other.m_Controller = nullptr;
     }
     return *this;
@@ -49,13 +49,13 @@ void VehiclePhysics::Teardown() {
         }
         if (!m_ChassisBodyID.IsInvalid()) {
             m_PhysicsScene->DestroyBody(m_ChassisBodyID);
-            m_ChassisBodyID = Axle::BodyID();
+            m_ChassisBodyID = Kite::BodyID();
         }
         m_PhysicsScene = nullptr;
     }
 }
 
-bool VehiclePhysics::Initialize(Axle::PhysicsScene& scene, const VehicleInitParams& params, std::string* outError) {
+bool VehiclePhysics::Initialize(Kite::PhysicsScene& scene, const VehicleInitParams& params, std::string* outError) {
     Teardown();
 
     // 1. Validation
@@ -104,10 +104,10 @@ bool VehiclePhysics::Initialize(Axle::PhysicsScene& scene, const VehicleInitPara
 
     JPH::BodyCreationSettings bodySettings(
         chassisShape,
-        Axle::ToJolt(initPos),
-        Axle::ToJolt(initRot),
+        Kite::ToJolt(initPos),
+        Kite::ToJolt(initRot),
         JPH::EMotionType::Dynamic,
-        Axle::Layers::MOVING
+        Kite::Layers::MOVING
     );
     bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
     bodySettings.mMassPropertiesOverride.mMass = params.Chassis.Mass;
@@ -192,7 +192,7 @@ bool VehiclePhysics::Initialize(Axle::PhysicsScene& scene, const VehicleInitPara
     vehicleSettings.mController = controllerSettings;
 
     // 6. Collision Tester
-    m_CollisionTester = new JPH::VehicleCollisionTesterRay(Axle::Layers::MOVING);
+    m_CollisionTester = new JPH::VehicleCollisionTesterRay(Kite::Layers::MOVING);
 
     // 7. Instantiate Constraint and Attach to Scene
     m_Constraint = new JPH::VehicleConstraint(*chassisBody, vehicleSettings);
@@ -307,4 +307,4 @@ bool VehiclePhysics::GetWheelWorldTransform(std::uint32_t wheelIndex, float outM
     return true;
 }
 
-} // namespace AxleVehicle
+} // namespace KiteVehicle

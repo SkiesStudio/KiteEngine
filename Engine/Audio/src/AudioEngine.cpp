@@ -1,7 +1,7 @@
-#include <Axle/AudioEngine.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/AudioEngine.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Path.hpp>
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -10,7 +10,7 @@
 #include <algorithm>
 #include <cstring>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         struct VFSAudioFile {
@@ -109,13 +109,13 @@ namespace Axle {
             return MA_SUCCESS;
         }
 
-        struct AxleAudioVFS {
+        struct KiteAudioVFS {
             ma_vfs_callbacks Callbacks{};
         };
 
-        ma_vfs* GetAxleAudioVFS() {
-            static AxleAudioVFS s_VFS = []() {
-                AxleAudioVFS v;
+        ma_vfs* GetKiteAudioVFS() {
+            static KiteAudioVFS s_VFS = []() {
+                KiteAudioVFS v;
                 v.Callbacks.onOpen  = VFSOnOpen;
                 v.Callbacks.onOpenW = VFSOnOpenW;
                 v.Callbacks.onClose = VFSOnClose;
@@ -146,7 +146,7 @@ namespace Axle {
         ma_engine_config config = ma_engine_config_init();
         config.sampleRate = spec.SampleRate;
         config.channels = spec.Channels;
-        config.pResourceManagerVFS = GetAxleAudioVFS();
+        config.pResourceManagerVFS = GetKiteAudioVFS();
         if (spec.NoDevice) {
             config.noDevice = MA_TRUE;
         }
@@ -157,10 +157,10 @@ namespace Axle {
                 s_HeadlessMode = true;
                 s_Initialized = true;
                 s_NativeEngine.reset();
-                AXLE_CORE_WARN("AudioEngine: No physical audio device detected or backend error ({0}). Operating in Headless/Mock Audio Mode.", (int)result);
+                KITE_CORE_WARN("AudioEngine: No physical audio device detected or backend error ({0}). Operating in Headless/Mock Audio Mode.", (int)result);
                 return true;
             } else {
-                AXLE_CORE_CRITICAL("AudioEngine: Failed to initialize miniaudio engine! (error: {0})", (int)result);
+                KITE_CORE_CRITICAL("AudioEngine: Failed to initialize miniaudio engine! (error: {0})", (int)result);
                 s_NativeEngine.reset();
                 s_Initialized = false;
                 return false;
@@ -171,7 +171,7 @@ namespace Axle {
         s_Initialized = true;
         SetMasterVolume(s_MasterVolume);
 
-        AXLE_CORE_INFO("AudioEngine: Successfully initialized miniaudio subsystem ({0}Hz, {1}ch, Master Volume: {2:.2f})",
+        KITE_CORE_INFO("AudioEngine: Successfully initialized miniaudio subsystem ({0}Hz, {1}ch, Master Volume: {2:.2f})",
             spec.SampleRate, spec.Channels, s_MasterVolume);
 
         return true;
@@ -196,7 +196,7 @@ namespace Axle {
         s_Initialized = false;
         s_HeadlessMode = false;
 
-        AXLE_CORE_INFO("AudioEngine: Audio subsystem shut down successfully.");
+        KITE_CORE_INFO("AudioEngine: Audio subsystem shut down successfully.");
     }
 
     bool AudioEngine::IsInitialized() {

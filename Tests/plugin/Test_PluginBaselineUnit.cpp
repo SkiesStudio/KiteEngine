@@ -1,23 +1,23 @@
 #include "PluginTestCommon.hpp"
-#include <AxleSpline/SplinePlugin.hpp>
-#include <AxleSpline/Curve3D.hpp>
-#include <AxleTerrain/TerrainPlugin.hpp>
-#include <AxleTerrain/TerrainData.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/PhysicsDebugRenderer.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/UI/UIDataContext.hpp>
+#include <KiteSpline/SplinePlugin.hpp>
+#include <KiteSpline/Curve3D.hpp>
+#include <KiteTerrain/TerrainPlugin.hpp>
+#include <KiteTerrain/TerrainData.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/PhysicsDebugRenderer.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/UI/UIDataContext.hpp>
 
-namespace Axle::PluginTests {
+namespace Kite::PluginTests {
 
     static bool Test_SplinePluginMetadataAndLifecycle() {
-        PLUGIN_CHECK(Spline::SplinePlugin::Name == "AxleSpline", "SplinePlugin name is AxleSpline");
+        PLUGIN_CHECK(Spline::SplinePlugin::Name == "KiteSpline", "SplinePlugin name is KiteSpline");
         PLUGIN_CHECK(Spline::SplinePlugin::Version == "1.0.0", "SplinePlugin version is 1.0.0");
         PLUGIN_CHECK(!Spline::SplinePlugin::Description.empty(), "SplinePlugin description is non-empty");
 
@@ -35,7 +35,7 @@ namespace Axle::PluginTests {
     }
 
     static bool Test_TerrainPluginMetadataAndLifecycle() {
-        PLUGIN_CHECK(Terrain::TerrainPlugin::GetName() == "AxleTerrain", "TerrainPlugin name is AxleTerrain");
+        PLUGIN_CHECK(Terrain::TerrainPlugin::GetName() == "KiteTerrain", "TerrainPlugin name is KiteTerrain");
         PLUGIN_CHECK(Terrain::TerrainPlugin::GetVersion() == "1.0.0", "TerrainPlugin version is 1.0.0");
 
         Terrain::TerrainPlugin::Init();
@@ -186,16 +186,16 @@ namespace Axle::PluginTests {
         return true;
     }
 
-} // namespace Axle::PluginTests
+} // namespace Kite::PluginTests
 
 bool RunPluginBaselineUnitTests() {
     std::cout << "  [PluginBaseline] Running plugin baseline & retirement inventory tests...\n";
-    if (!Axle::PluginTests::Test_SplinePluginMetadataAndLifecycle()) return false;
-    if (!Axle::PluginTests::Test_TerrainPluginMetadataAndLifecycle()) return false;
-    if (!Axle::PluginTests::Test_PluginDataStructuresIndependence()) return false;
-    if (!Axle::PluginTests::Test_GeneralPhysicsLifecycleWithoutVehicle()) return false;
-    if (!Axle::PluginTests::Test_CleanEngineSceneLifecycle()) return false;
-    if (!Axle::PluginTests::Test_UIDataContextGenericBindings()) return false;
+    if (!Kite::PluginTests::Test_SplinePluginMetadataAndLifecycle()) return false;
+    if (!Kite::PluginTests::Test_TerrainPluginMetadataAndLifecycle()) return false;
+    if (!Kite::PluginTests::Test_PluginDataStructuresIndependence()) return false;
+    if (!Kite::PluginTests::Test_GeneralPhysicsLifecycleWithoutVehicle()) return false;
+    if (!Kite::PluginTests::Test_CleanEngineSceneLifecycle()) return false;
+    if (!Kite::PluginTests::Test_UIDataContextGenericBindings()) return false;
     std::cout << "  [PluginBaseline] All plugin baseline unit tests passed.\n";
     return true;
 }

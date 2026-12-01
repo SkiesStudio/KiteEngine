@@ -1,21 +1,21 @@
 #include "TestWorkspace.hpp"
-#include <Axle/AssetManager.hpp>
-#include <Axle/AssetMetadataSerializer.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/TextureDescriptor.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/UI/UIParser.hpp>
-#include <Axle/UI/UIDocument.hpp>
-#include <Axle/Project.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/Material.hpp>
-#include <Axle/MaterialCache.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/AssetMetadataSerializer.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/TextureDescriptor.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/UI/UIParser.hpp>
+#include <Kite/UI/UIDocument.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/Material.hpp>
+#include <Kite/MaterialCache.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -29,7 +29,7 @@
 #define CHECK(value) do { if (!(value)) { std::cerr << "FAIL " << __FILE__ << ":" << __LINE__ << " " #value "\n"; return false; } } while(0)
 
 namespace {
-    using namespace Axle;
+    using namespace Kite;
     constexpr uint64_t MaterialID = 100000000000000002ULL;
     std::filesystem::path Workspace() {
         static unsigned counter=0;
@@ -40,7 +40,7 @@ namespace {
     }
     std::filesystem::path Fixture() {
         auto path=Workspace();
-        std::filesystem::copy(std::filesystem::path(AXLE_TEST_SOURCE_DIR)/"Tests/Fixtures/AssetIdentity/AuthoredProject",path,
+        std::filesystem::copy(std::filesystem::path(KITE_TEST_SOURCE_DIR)/"Tests/Fixtures/AssetIdentity/AuthoredProject",path,
                               std::filesystem::copy_options::recursive);
         AssetManager::Init(path/"assets");
         FileSystem::SetAssetDirectory(path/"assets");
@@ -49,7 +49,7 @@ namespace {
     bool NoAuxiliary(const std::filesystem::path& root) {
         for (const auto& entry:std::filesystem::recursive_directory_iterator(root)) {
             auto ext=entry.path().extension().string();
-            if(ext==".meta" || ext==".uid" || ext==".import" || ext==".axleregistry") return false;
+            if(ext==".meta" || ext==".uid" || ext==".import" || ext==".kiteregistry") return false;
         }
         return true;
     }
@@ -59,10 +59,10 @@ namespace {
         CHECK(AssetManager::GetAssetUUID("textures/test_texture.png")==0);
         auto raw=AssetManager::GetOrCreateMetadata(root/"textures/test_texture.png");
         CHECK(raw.Type==AssetType::Texture && raw.Handle==0 && raw.FilePath=="textures/test_texture.png");
-        CHECK(AssetManager::GetAssetUUID("materials/test_material.axleasset")==MaterialID);
+        CHECK(AssetManager::GetAssetUUID("materials/test_material.kiteasset")==MaterialID);
         CHECK(FileSystem::ReadBinaryFile(root/"textures/test_texture.png")==before);
         AssetManager::Shutdown(); AssetManager::Init(root);
-        CHECK(AssetManager::GetAssetUUID("materials/test_material.axleasset")==MaterialID);
+        CHECK(AssetManager::GetAssetUUID("materials/test_material.kiteasset")==MaterialID);
         CHECK(NoAuxiliary(root));
         return true;
     }
@@ -70,26 +70,26 @@ namespace {
         auto root=Fixture(), moved=Workspace()/"assets";
         std::filesystem::copy(root,moved,std::filesystem::copy_options::recursive);
         AssetManager::Shutdown(); AssetManager::Init(moved);
-        CHECK(AssetManager::GetAssetPath(MaterialID)==moved/"materials/test_material.axleasset");
-        std::filesystem::rename(moved/"materials/test_material.axleasset",moved/"materials/moved.axleasset");
-        CHECK(AssetManager::GetAssetPath(MaterialID)==moved/"materials/moved.axleasset");
+        CHECK(AssetManager::GetAssetPath(MaterialID)==moved/"materials/test_material.kiteasset");
+        std::filesystem::rename(moved/"materials/test_material.kiteasset",moved/"materials/moved.kiteasset");
+        CHECK(AssetManager::GetAssetPath(MaterialID)==moved/"materials/moved.kiteasset");
         AssetManager::Shutdown(); AssetManager::Init(moved);
-        CHECK(AssetManager::GetAssetUUID("materials/moved.axleasset")==MaterialID);
+        CHECK(AssetManager::GetAssetUUID("materials/moved.kiteasset")==MaterialID);
         Scene scene; SceneSerializer reader(&scene);
-        CHECK(reader.Deserialize(moved/"scenes/test_scene.axlescene"));
+        CHECK(reader.Deserialize(moved/"scenes/test_scene.kitescene"));
         size_t count=0;
         for(auto entity:scene.GetRegistry().view<MaterialComponent>()) {
             auto& material=scene.GetRegistry().get<MaterialComponent>(entity);
             CHECK(material.MaterialHandle==MaterialID);
             CHECK(material.MaterialAsset && material.MaterialAsset->GetHandle()==MaterialID);
-            CHECK(material.AssetPath=="materials/moved.axleasset");
+            CHECK(material.AssetPath=="materials/moved.kiteasset");
             ++count;
         }
         CHECK(count==1 && NoAuxiliary(moved));
         return true;
     }
     bool SavePreservesIdentityAcrossOwners() {
-        auto root=Fixture(); const auto path=root/"materials/test_material.axleasset";
+        auto root=Fixture(); const auto path=root/"materials/test_material.kiteasset";
         Material material; CHECK(material.Load(path)); CHECK(material.GetHandle()==MaterialID);
         material.SetRoughness(0.73f); CHECK(material.Save(path));
         uint64_t id=0; CHECK(FileSystem::ReadFileIdentity(path,id) && id==MaterialID);
@@ -99,12 +99,12 @@ namespace {
         RHI::RHIMaterial rhi; CHECK(rhi.Load(path)); CHECK(rhi.Save(path));
         CHECK(FileSystem::ReadFileIdentity(path,id) && id==MaterialID);
         TextureDescriptor descriptor; descriptor.Source="textures/test_texture.png";
-        auto descPath=root/"texture.axleasset"; CHECK(TextureDescriptor::Save(descPath.string(),descriptor));
+        auto descPath=root/"texture.kiteasset"; CHECK(TextureDescriptor::Save(descPath.string(),descriptor));
         CHECK(FileSystem::ReadFileIdentity(descPath,id)); const auto firstID=id;
         descriptor.Filter="Nearest"; CHECK(TextureDescriptor::Save(descPath.string(),descriptor));
         CHECK(FileSystem::ReadFileIdentity(descPath,id) && id==firstID);
         Material paths("Paths"); paths.SetAlbedoTexture(nullptr,(root/"textures/test_texture.png").string());
-        const auto materialPath=root/"paths.axleasset"; CHECK(paths.Save(materialPath));
+        const auto materialPath=root/"paths.kiteasset"; CHECK(paths.Save(materialPath));
         AssetDocument encoded; CHECK(AssetDSL::ParseFile(materialPath,encoded));
         CHECK(encoded.Root->GetString("albedoMap")=="textures/test_texture.png");
         const auto before=FileSystem::ReadTextFile(descPath);
@@ -114,7 +114,7 @@ namespace {
     }
     bool RawMoveAndExplicitRelinkUpdateRealReferences() {
         auto root=Fixture(); TextureDescriptor descriptor; descriptor.Source="textures/test_texture.png";
-        auto path=root/"texture.axleasset"; CHECK(TextureDescriptor::Save(path.string(),descriptor));
+        auto path=root/"texture.kiteasset"; CHECK(TextureDescriptor::Save(path.string(),descriptor));
         std::string error;
         CHECK(AssetManager::RelocateAsset("textures/test_texture.png","textures/nested/renamed.png",&error));
         CHECK(std::filesystem::is_regular_file(root/"textures/nested/renamed.png"));
@@ -129,52 +129,52 @@ namespace {
     }
     bool CopyAndDuplicateIdentity() {
         auto root=Fixture(); std::string error;
-        CHECK(AssetManager::CopyAsset("materials/test_material.axleasset","materials/copy.axleasset",&error));
-        const auto copyID=AssetManager::GetAssetUUID("materials/copy.axleasset");
+        CHECK(AssetManager::CopyAsset("materials/test_material.kiteasset","materials/copy.kiteasset",&error));
+        const auto copyID=AssetManager::GetAssetUUID("materials/copy.kiteasset");
         CHECK(copyID!=0 && copyID!=MaterialID);
         CHECK(AssetManager::CopyAsset("textures/test_texture.png","textures/copy.png",&error));
         CHECK(FileSystem::ReadBinaryFile(root/"textures/test_texture.png")==FileSystem::ReadBinaryFile(root/"textures/copy.png"));
         CHECK(AssetManager::GetAssetUUID("textures/copy.png")==0);
-        std::filesystem::copy_file(root/"materials/test_material.axleasset",root/"materials/external-copy.axleasset");
+        std::filesystem::copy_file(root/"materials/test_material.kiteasset",root/"materials/external-copy.kiteasset");
         AssetManager::Sync();
         CHECK(!AssetManager::HasAsset(MaterialID) && AssetManager::HasDiagnosticErrors());
-        CHECK(!MaterialCache::GetMaterial("materials/test_material.axleasset"));
+        CHECK(!MaterialCache::GetMaterial("materials/test_material.kiteasset"));
         CHECK(AssetManager::HasAsset(copyID));
         CHECK(NoAuxiliary(root)); return true;
     }
     bool InvalidIdentityIsNotRegenerated() {
-        auto root=Fixture(); const auto path=root/"invalid.axleasset";
-        const std::string invalid="# AxleFileIdentity: 99 4321\nMaterial { name: \"invalid\" }\n";
+        auto root=Fixture(); const auto path=root/"invalid.kiteasset";
+        const std::string invalid="# KiteFileIdentity: 99 4321\nMaterial { name: \"invalid\" }\n";
         CHECK(FileSystem::WriteTextFileAtomically(path,invalid));
         CHECK(!AssetManager::GetOrCreateMetadata(path));
         CHECK(FileSystem::ReadTextFile(path)==invalid);
         CHECK(!FileSystem::WriteIdentifiedTextFile(path,"Material { name: \"replacement\" }\n"));
         CHECK(FileSystem::ReadTextFile(path)==invalid);
-        const auto missing=root/"missing-id.axleasset";
+        const auto missing=root/"missing-id.kiteasset";
         const std::string body="Material { name: \"new\" }\n";
         CHECK(FileSystem::WriteTextFileAtomically(missing,body));
         AssetManager::Sync();
         CHECK(FileSystem::ReadTextFile(missing)==body); // Discovery never mutates assets.
-        AssetManager::TrackReferencedAsset(Axle::UUID(7889),"missing-id.axleasset");
+        AssetManager::TrackReferencedAsset(Kite::UUID(7889),"missing-id.kiteasset");
         CHECK(!AssetManager::GetOrCreateMetadata(missing));
         CHECK(FileSystem::ReadTextFile(missing)==body && NoAuxiliary(root));
         return true;
     }
     bool NewNativeImportPublishesAfterPersisting() {
-        auto root=Fixture(), path=root/"new.axleasset";
+        auto root=Fixture(), path=root/"new.kiteasset";
         CHECK(FileSystem::WriteTextFileAtomically(path,"Material { name: \"new\" }\n"));
         const auto metadata=AssetManager::GetOrCreateMetadata(path);
         CHECK(metadata.Handle!=0);
         uint64_t stored=0; CHECK(FileSystem::ReadFileIdentity(path,stored) && stored==uint64_t(metadata.Handle));
         AssetManager::Shutdown(); AssetManager::Init(root);
-        CHECK(AssetManager::GetAssetUUID("new.axleasset")==stored);
+        CHECK(AssetManager::GetAssetUUID("new.kiteasset")==stored);
         CHECK(NoAuxiliary(root)); return true;
     }
     bool PackagedNativeIdentityAndRawPaths() {
-        auto root=Fixture(), archive=Workspace()/"Data.axlepak";
+        auto root=Fixture(), archive=Workspace()/"Data.kitepak";
         PackageWriter writer;
         CHECK(writer.Begin(archive));
-        CHECK(writer.AddFile("materials/test_material.axleasset",root/"materials/test_material.axleasset",Axle::UUID(MaterialID)));
+        CHECK(writer.AddFile("materials/test_material.kiteasset",root/"materials/test_material.kiteasset",Kite::UUID(MaterialID)));
         CHECK(writer.AddFile("textures/test_texture.png",root/"textures/test_texture.png"));
         CHECK(writer.Finish());
         AssetManager::Shutdown();
@@ -183,16 +183,16 @@ namespace {
         FileSystem::SetAssetDirectory(packedRoot);
         CHECK(FileSystem::MountPackage(archive));
         AssetManager::Init(packedRoot);
-        const bool valid = AssetManager::GetAssetUUID("materials/test_material.axleasset")==MaterialID &&
+        const bool valid = AssetManager::GetAssetUUID("materials/test_material.kiteasset")==MaterialID &&
             AssetManager::GetAssetUUID("textures/test_texture.png")==0 &&
-            !AssetManager::GetAssetPath(Axle::UUID(MaterialID)).empty() &&
-            bool(MaterialCache::GetMaterial(Axle::UUID(MaterialID))) &&
+            !AssetManager::GetAssetPath(Kite::UUID(MaterialID)).empty() &&
+            bool(MaterialCache::GetMaterial(Kite::UUID(MaterialID))) &&
             FileSystem::ReadBinaryFile(packedRoot/"textures/test_texture.png")==FileSystem::ReadBinaryFile(root/"textures/test_texture.png");
         FileSystem::UnmountPackage();
         CHECK(valid); return true;
     }
     bool MaterialReloadPreservesLiveObject() {
-        auto root=Fixture(); auto path=root/"reload.axleasset";
+        auto root=Fixture(); auto path=root/"reload.kiteasset";
         Material original; original.SetRoughness(0.8f); CHECK(original.Save(path));
         AssetManager::Sync();
         const auto id=AssetManager::GetAssetUUID(path);
@@ -202,7 +202,7 @@ namespace {
         CHECK(MaterialCache::GetMaterial(id)==live && std::abs(live->GetRoughness()-0.2f)<0.001f);
         CHECK(live->GetHandle()==id);
         const uint64_t replacementID=uint64_t(id)^0x4000000000000000ULL;
-        CHECK(FileSystem::WriteTextFileAtomically(path,"# AxleFileIdentity: 1 "+std::to_string(replacementID)+"\nMaterial { name: \"Different asset\" roughness: 0.9 }\n"));
+        CHECK(FileSystem::WriteTextFileAtomically(path,"# KiteFileIdentity: 1 "+std::to_string(replacementID)+"\nMaterial { name: \"Different asset\" roughness: 0.9 }\n"));
         auto replacement=MaterialCache::GetMaterial(path);
         CHECK(replacement && replacement!=live && replacement->GetHandle()==replacementID);
         CHECK(!MaterialCache::GetMaterial(id));
@@ -211,7 +211,7 @@ namespace {
     bool NativeUIRoundtrip() {
         auto root=Fixture(); UIDocumentDef def;
         CHECK(UIParser::ParseDefinition("Canvas { name: \"Identity\" }",def));
-        auto path=root/"identity.axleasset";
+        auto path=root/"identity.kiteasset";
         CHECK(UIParser::SaveDefinition(path,def));
         uint64_t before=0,after=0;
         CHECK(FileSystem::ReadFileIdentity(path,before));
@@ -219,7 +219,7 @@ namespace {
         CHECK(restored.FileIdentityUUID == before);
         CHECK(UIParser::SaveDefinition(path,restored));
         CHECK(FileSystem::ReadFileIdentity(path,after) && after==before);
-        CHECK(AssetManager::GetAssetType(root/"legacy.axleui")==AssetType::None);
+        CHECK(AssetManager::GetAssetType(root/"legacy.kiteui")==AssetType::None);
         CHECK(NoAuxiliary(root)); return true;
     }
     bool PathAndBuiltinValidation() {
@@ -231,9 +231,9 @@ namespace {
         CHECK(!AssetManager::IsBuiltin("builtin://misspelled"));
         CHECK(AssetManager::GetAssetUUID("builtin://misspelled")==0);
         CHECK(AssetManager::GetAssetUUID("builtin://cube")==BuiltinAssets::CubeUUID);
-        CHECK(!AssetManager::RelocateAsset("materials/test_material.axleasset","materials/test_material.axleasset/collision"));
+        CHECK(!AssetManager::RelocateAsset("materials/test_material.kiteasset","materials/test_material.kiteasset/collision"));
         CHECK(!AssetManager::RelocateAsset("missing.png","textures/missing.png"));
-        CHECK(!AssetManager::RelinkAsset(Axle::UUID(MaterialID+1),"materials/test_material.axleasset"));
+        CHECK(!AssetManager::RelinkAsset(Kite::UUID(MaterialID+1),"materials/test_material.kiteasset"));
         CHECK(NoAuxiliary(root)); return true;
     }
     bool AtomicInvalidInputAndReplacementFailure() {
@@ -255,7 +255,7 @@ namespace {
         return true;
     }
     bool FailedNativeImportDoesNotPublish() {
-        auto root=Fixture(), path=root/"locked.axleasset";
+        auto root=Fixture(), path=root/"locked.kiteasset";
         const std::string body="Material { name: \"locked\" }\n";
         CHECK(FileSystem::WriteTextFileAtomically(path,body));
 #ifdef _WIN32
@@ -275,7 +275,7 @@ namespace {
     bool SceneAssemblyAndProjectSavesKeepPreviousBytes() {
         auto root=Fixture(); auto scene=std::make_shared<Scene>(); auto entity=scene->CreateEntity("Ordinary");
         SceneSerializer serializer(scene.get());
-        auto scenePath=root/"save.axlescene", assemblyPath=root/"save.axleasset", projectPath=root/"test.axleproj";
+        auto scenePath=root/"save.kitescene", assemblyPath=root/"save.kiteasset", projectPath=root/"test.kiteproj";
         CHECK(serializer.Serialize(scenePath));
         CHECK(PrefabSerializer::Serialize(assemblyPath,entity));
         auto project=std::make_shared<Project>();
@@ -392,7 +392,7 @@ namespace {
         CHECK(registry.RegisterCodec(revokedOwner, std::make_unique<RevokingCodec>("Revoked", [&] { ++revokedCalls; return true; }, &stoppedCopies)));
         entt::registry srcRegistry, dstRegistry;
         const auto srcEntity = srcRegistry.create(), dstEntity = dstRegistry.create();
-        std::unordered_map<Axle::UUID, entt::entity> uuidMap;
+        std::unordered_map<Kite::UUID, entt::entity> uuidMap;
         registry.CopyAllComponents({dstRegistry, dstEntity, srcRegistry, srcEntity, uuidMap});
         CHECK(revokedCalls == 0 && stoppedCopies == 0);
 
@@ -401,7 +401,7 @@ namespace {
         scene->StorePassiveSection(entity, "PluginVehicleComponent", {"Chassis: Sports", "Wheels: 4"});
         CHECK(scene->HasPassiveSections(entity));
 
-        auto assemblyPath = root / "vehicle.axleasset";
+        auto assemblyPath = root / "vehicle.kiteasset";
         CHECK(PrefabSerializer::Serialize(assemblyPath, entity));
         auto text = FileSystem::ReadTextFile(assemblyPath);
         CHECK(text.find("PluginVehicleComponent") != std::string::npos);
@@ -440,10 +440,10 @@ namespace {
 
 int main(int argc,char** argv) {
     if(argc==2 && std::string_view(argv[1])=="--self-test-failure") {
-        std::cout<<"AXLE_TEST_EXPECTED_FAILURE asset-probe\n"; return 1;
+        std::cout<<"KITE_TEST_EXPECTED_FAILURE asset-probe\n"; return 1;
     }
-    Axle::Tests::InitializeWorkspace();
-    MaterialCache::SetUUIDPathResolver([](Axle::UUID id) { return AssetManager::GetAssetPath(id); });
+    Kite::Tests::InitializeWorkspace();
+    MaterialCache::SetUUIDPathResolver([](Kite::UUID id) { return AssetManager::GetAssetPath(id); });
     MaterialCache::SetPathUUIDResolver([](const std::filesystem::path& p) { return AssetManager::GetAssetUUID(p); });
     const std::pair<const char*,std::function<bool()>> tests[] = {
         {"raw paths and cold native UUID",RawPathsAndColdNativeIdentity},

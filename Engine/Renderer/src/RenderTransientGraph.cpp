@@ -1,4 +1,4 @@
-#include <Axle/RenderTransientGraph.hpp>
+#include <Kite/RenderTransientGraph.hpp>
 
 #include <algorithm>
 #include <functional>
@@ -7,7 +7,7 @@
 #include <unordered_set>
 #include <utility>
 
-namespace Axle {
+namespace Kite {
     namespace {
         using Graph = RenderTransientGraph;
 

@@ -1,13 +1,13 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/Log.hpp>
-#include <Axle/RHI/RHIPresentationContext.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/RHI/RHIPresentationContext.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
 #include <GLFW/glfw3.h>
 #include <thread>
 #include <chrono>
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 
 static bool Native(RHIType backend) {
     auto& device = RHIDevice::Get();
@@ -96,7 +96,7 @@ static bool Native(RHIType backend) {
     return device.Shutdown();
 }
 int main(int argc, char** argv) {
-    Axle::RenderTests::ConfigureFailureReporting(); Log::Init(); bool ok = false;
+    Kite::RenderTests::ConfigureFailureReporting(); Log::Init(); bool ok = false;
     try {
         ok = true;
         const unsigned rounds = argc > 2 && std::string(argv[2]) == "stress" ? 6 : 1;
@@ -105,6 +105,6 @@ int main(int argc, char** argv) {
     }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; }
     RHIDevice::Get().Shutdown();
-    ok = Axle::RenderTests::Check(GetRHIValidationErrorCount() == 0, "native validation including teardown", __FILE__, __LINE__) && ok;
+    ok = Kite::RenderTests::Check(GetRHIValidationErrorCount() == 0, "native validation including teardown", __FILE__, __LINE__) && ok;
     std::cout << "Shared presentation: " << (ok ? "PASS" : "FAIL") << '\n'; return ok ? 0 : 1;
 }

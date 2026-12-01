@@ -1,7 +1,7 @@
 #include "ProjectPluginCreator.hpp"
-#include <Axle/Plugin.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/UUID.hpp>
+#include <Kite/Plugin.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/UUID.hpp>
 #include <algorithm>
 #include <fstream>
 #include <regex>
@@ -12,7 +12,7 @@
 #endif
 #include <windows.h>
 
-namespace Axle {
+namespace Kite {
 namespace {
 std::string Lower(std::string text) {
     for (auto& c : text) if (c >= 'A' && c <= 'Z') c += 'a'-'A';
@@ -93,10 +93,10 @@ bool CreateProjectPlugin(const ProjectPluginCreateRequest& request,
             Require(!input.bad(),"Could not read the plugin template.");
             Replace(text,"@PLUGIN_ID@",request.Id); Replace(text,"@MODULE@",request.Module); Replace(text,"@PLUGIN_NAME@",request.Name);
             auto relative = entry.path().lexically_relative(request.TemplateDirectory);
-            if (relative == "Plugin.axleplugin.in") relative = request.Module+".axleplugin";
+            if (relative == "Plugin.kiteplugin.in") relative = request.Module+".kiteplugin";
             files.emplace_back(relative,std::move(text));
         }
-        for (const auto& required : {std::filesystem::path("CMakeLists.txt"),std::filesystem::path(request.Module+".axleplugin"),
+        for (const auto& required : {std::filesystem::path("CMakeLists.txt"),std::filesystem::path(request.Module+".kiteplugin"),
             std::filesystem::path("Runtime/Mover.cpp"),std::filesystem::path("Editor/Inspector.cpp")})
             Require(std::any_of(files.begin(),files.end(),[&](const auto& file) { return file.first == required; }),"Plugin template is incomplete. Rebuild or reinstall the Editor.");
         std::filesystem::create_directories(temporary);

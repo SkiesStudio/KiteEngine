@@ -1,8 +1,8 @@
-#include <Axle/ParticleForceField.hpp>
+#include <Kite/ParticleForceField.hpp>
 #include <cmath>
 #include <algorithm>
 
-namespace Axle {
+namespace Kite {
 
     ParticleForceField ParticleForceField::CreateWind(const glm::vec3& direction, float speed, float influence,
                                                       float gustFreq, float gustAmp) {

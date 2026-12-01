@@ -1,10 +1,10 @@
-#include <Axle/NodeCanvasWidget.hpp>
+#include <Kite/NodeCanvasWidget.hpp>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 
-namespace Axle {
+namespace Kite {
 namespace {
 
     constexpr float kHeaderHeightGraph = 28.0f;
@@ -862,18 +862,18 @@ namespace {
         // Accept Drag-and-Drop payloads from Palette / Blackboard directly at cursor graph coordinate
         if (ImGui::BeginDragDropTarget()) {
             const ImVec2 graphPos = ScreenToGraph(ImGui::GetIO().MousePos);
-            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("AXLE_NODE_TYPE")) {
+            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("KITE_NODE_TYPE")) {
                 if (callbacks.OnDropPayload && payload->Data && payload->DataSize > 0) {
                     const std::string_view typeStr(static_cast<const char*>(payload->Data),
                                                    strnlen(static_cast<const char*>(payload->Data), payload->DataSize));
-                    callbacks.OnDropPayload("AXLE_NODE_TYPE", typeStr, {graphPos.x, graphPos.y});
+                    callbacks.OnDropPayload("KITE_NODE_TYPE", typeStr, {graphPos.x, graphPos.y});
                 }
             }
-            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("AXLE_MAT_PARAM")) {
+            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("KITE_MAT_PARAM")) {
                 if (callbacks.OnDropPayload && payload->Data && payload->DataSize > 0) {
                     const std::string_view paramStr(static_cast<const char*>(payload->Data),
                                                     strnlen(static_cast<const char*>(payload->Data), payload->DataSize));
-                    callbacks.OnDropPayload("AXLE_MAT_PARAM", paramStr, {graphPos.x, graphPos.y});
+                    callbacks.OnDropPayload("KITE_MAT_PARAM", paramStr, {graphPos.x, graphPos.y});
                 }
             }
             ImGui::EndDragDropTarget();

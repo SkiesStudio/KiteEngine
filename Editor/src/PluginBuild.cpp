@@ -1,9 +1,9 @@
 #include "PluginBuild.hpp"
 #include "OwnedProcess.hpp"
-#include <Axle/BuildEnvironment.hpp>
-#include <Axle/PluginArtifact.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/UUID.hpp>
+#include <Kite/BuildEnvironment.hpp>
+#include <Kite/PluginArtifact.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/UUID.hpp>
 #include <algorithm>
 #include <fstream>
 #include <sstream>
@@ -15,7 +15,7 @@
 #endif
 #include <windows.h>
 #endif
-namespace Axle {
+namespace Kite {
 namespace {
 std::atomic_bool building{false};
 struct BuildLock { bool Owned = !building.exchange(true); ~BuildLock() { if (Owned) building = false; } };
@@ -135,7 +135,7 @@ PluginBuildResult BuildPlugins(const PluginBuildRequest& request, const std::ato
         }
         std::error_code ec;
         if (!std::filesystem::is_regular_file(request.CMake, ec) ||
-            !std::filesystem::is_regular_file(request.SdkDirectory / "AxlePluginSDK.cmake", ec)) {
+            !std::filesystem::is_regular_file(request.SdkDirectory / "KitePluginSDK.cmake", ec)) {
             result.Error = "CMake and matching native SDK package are required"; return result;
         }
         const auto stamp = std::to_string(static_cast<std::uint64_t>(UUID{}));
@@ -155,13 +155,13 @@ PluginBuildResult BuildPlugins(const PluginBuildRequest& request, const std::ato
         if (!FreezeSources(plan, work / "i", snapshotGraph, error) ||
             !Plugin::GenerateCMakeInputs(snapshotGraph, source / "SelectedPlugins.cmake", error)) { result.Error = error; return result; }
         std::ostringstream bootstrap;
-        bootstrap << "cmake_minimum_required(VERSION 3.22)\nproject(AxleSelectedPlugins LANGUAGES CXX)\n"
-            << "include(" << QuotePath(request.SdkDirectory / "AxlePluginSDK.cmake") << ")\n"
-            << "if(NOT AXLE_SDK_FINGERPRINT STREQUAL " << QuoteText(plan.SdkFingerprint) << ")\n"
+        bootstrap << "cmake_minimum_required(VERSION 3.22)\nproject(KiteSelectedPlugins LANGUAGES CXX)\n"
+            << "include(" << QuotePath(request.SdkDirectory / "KitePluginSDK.cmake") << ")\n"
+            << "if(NOT KITE_SDK_FINGERPRINT STREQUAL " << QuoteText(plan.SdkFingerprint) << ")\n"
             << "message(FATAL_ERROR \"SDK differs from the frozen plugin plan\")\nendif()\n"
-            << "if(NOT AXLE_SDK_TOOLCHAIN_FINGERPRINT STREQUAL " << QuoteText(plan.ToolchainFingerprint) << ")\n"
+            << "if(NOT KITE_SDK_TOOLCHAIN_FINGERPRINT STREQUAL " << QuoteText(plan.ToolchainFingerprint) << ")\n"
             << "message(FATAL_ERROR \"Toolchain differs from the frozen plugin plan\")\nendif()\n"
-            << "set(AXLE_PLUGIN_OUTPUT_DIRECTORY " << QuotePath(output) << ")\n"
+            << "set(KITE_PLUGIN_OUTPUT_DIRECTORY " << QuotePath(output) << ")\n"
             << "include(${CMAKE_CURRENT_LIST_DIR}/SelectedPlugins.cmake)\n";
         if (!FileSystem::WriteTextFileAtomically(source / "CMakeLists.txt", bootstrap.str(), &error)) { result.Error = error; return result; }
         const bool isVisualStudio = request.Generator.empty() || request.Generator.rfind("Visual Studio", 0) == 0;

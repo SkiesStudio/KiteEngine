@@ -1,13 +1,13 @@
-#include <Axle/RHI/RHISkinnedMesh.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/RHI/RHISkinnedMesh.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/Log.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
 
     static_assert(sizeof(RHISkinnedVertex3D) == 96, "RHISkinnedVertex3D must remain 96 bytes");
 
@@ -17,24 +17,24 @@ namespace Axle::RHI {
                                        std::span<const RHISkinnedSubmesh> submeshes,
                                        const std::string& debugName) {
             if (vertices.empty() || indices.empty()) {
-                AXLE_CORE_ERROR("RHISkinnedMesh failed: vertex or index span is empty ('{0}').", debugName);
+                KITE_CORE_ERROR("RHISkinnedMesh failed: vertex or index span is empty ('{0}').", debugName);
                 return false;
             }
             if (vertices.size() > static_cast<size_t>(std::numeric_limits<int32_t>::max()) ||
                 indices.size() > static_cast<size_t>(std::numeric_limits<uint32_t>::max())) {
-                AXLE_CORE_ERROR("RHISkinnedMesh failed: vertex/index count overflow ('{0}').", debugName);
+                KITE_CORE_ERROR("RHISkinnedMesh failed: vertex/index count overflow ('{0}').", debugName);
                 return false;
             }
             for (const auto& v : vertices) {
                 if (!std::isfinite(v.Position.x) || !std::isfinite(v.Position.y) || !std::isfinite(v.Position.z)) {
-                    AXLE_CORE_ERROR("RHISkinnedMesh failed: non-finite vertex position ('{0}').", debugName);
+                    KITE_CORE_ERROR("RHISkinnedMesh failed: non-finite vertex position ('{0}').", debugName);
                     return false;
                 }
             }
             const size_t vertCount = vertices.size();
             for (uint32_t idx : indices) {
                 if (static_cast<size_t>(idx) >= vertCount) {
-                    AXLE_CORE_ERROR("RHISkinnedMesh failed: index {0} >= vertex count {1} ('{2}').",
+                    KITE_CORE_ERROR("RHISkinnedMesh failed: index {0} >= vertex count {1} ('{2}').",
                                     idx, vertCount, debugName);
                     return false;
                 }
@@ -45,14 +45,14 @@ namespace Axle::RHI {
                 const auto& sub = submeshes[i];
                 if (sub.IndexCount == 0 ||
                     static_cast<uint64_t>(sub.IndexOffset) + static_cast<uint64_t>(sub.IndexCount) > totalIdx) {
-                    AXLE_CORE_ERROR("RHISkinnedMesh failed: submesh {0} index range out of bounds ('{1}').",
+                    KITE_CORE_ERROR("RHISkinnedMesh failed: submesh {0} index range out of bounds ('{1}').",
                                     i, debugName);
                     return false;
                 }
                 if (static_cast<uint64_t>(sub.VertexOffset) > totalVerts ||
                     (sub.VertexCount > 0 &&
                      static_cast<uint64_t>(sub.VertexOffset) + static_cast<uint64_t>(sub.VertexCount) > totalVerts)) {
-                    AXLE_CORE_ERROR("RHISkinnedMesh failed: submesh {0} vertex range out of bounds ('{1}').",
+                    KITE_CORE_ERROR("RHISkinnedMesh failed: submesh {0} vertex range out of bounds ('{1}').",
                                     i, debugName);
                     return false;
                 }
@@ -171,7 +171,7 @@ namespace Axle::RHI {
             return false;
         }
         if (!RHIDevice::Get().CanCreateResources()) {
-            AXLE_CORE_ERROR("RHISkinnedMesh::Init failed: RHI device is not ready for resource creation ('{0}').",
+            KITE_CORE_ERROR("RHISkinnedMesh::Init failed: RHI device is not ready for resource creation ('{0}').",
                             debugName);
             return false;
         }
@@ -189,13 +189,13 @@ namespace Axle::RHI {
         vbDesc.Usage = RHIBufferUsage::Vertex | RHIBufferUsage::ShaderResource;
         vbDesc.StructureStride = sizeof(RHISkinnedVertex3D);
         if (!candidate.m_VertexBuffer.Init(vbDesc, vertices.data())) {
-            AXLE_CORE_ERROR("RHISkinnedMesh::Init failed: VertexBuffer creation failed ('{0}').", candidate.m_DebugName);
+            KITE_CORE_ERROR("RHISkinnedMesh::Init failed: VertexBuffer creation failed ('{0}').", candidate.m_DebugName);
             return false;
         }
 
         RHIBufferDesc ibDesc = RHIBufferDesc::Index(ibSize, RHIMemoryLocation::DeviceUpload, candidate.m_DebugName + "_IB");
         if (!candidate.m_IndexBuffer.Init(ibDesc, indices.data())) {
-            AXLE_CORE_ERROR("RHISkinnedMesh::Init failed: IndexBuffer creation failed ('{0}').", candidate.m_DebugName);
+            KITE_CORE_ERROR("RHISkinnedMesh::Init failed: IndexBuffer creation failed ('{0}').", candidate.m_DebugName);
             return false;
         }
 
@@ -213,7 +213,7 @@ namespace Axle::RHI {
                                       std::span<const RHISkinnedSubmesh> submeshes,
                                       const std::string& debugName) {
         if (!streamer.IsValid() || !cmdBuffer.IsValid() || !cmdBuffer.IsRecording()) {
-            AXLE_CORE_ERROR("RHISkinnedMesh::StreamUpload failed: invalid streamer or non-recording command buffer ('{0}').",
+            KITE_CORE_ERROR("RHISkinnedMesh::StreamUpload failed: invalid streamer or non-recording command buffer ('{0}').",
                             debugName);
             return false;
         }

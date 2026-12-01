@@ -1,8 +1,8 @@
-#include <Axle/CameraDirector.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/CharacterController.hpp>
+#include <Kite/CameraDirector.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/CharacterController.hpp>
 
 #include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -11,11 +11,11 @@
 #include <cmath>
 #include <limits>
 #include <unordered_map>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/AnimationComponents.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         std::string NormalizeTargetTextureId(std::string_view raw) {
@@ -367,7 +367,7 @@ namespace Axle {
                     scene.SetLocalTransform(entity, tc.Translation, rotation, tc.Scale);
                 }
 
-                // Collision probe backwards along local +Z (since Axle cameras look down -Z)
+                // Collision probe backwards along local +Z (since Kite cameras look down -Z)
                 float desiredLength = arm.TargetLength;
                 if (arm.DoCollisionTest && physicsScene && arm.TargetLength > 1e-4f) {
                     const glm::vec3 backDir = SafeNormalize(arm.SmoothedWorldRotation * glm::vec3(0.0f, 0.0f, 1.0f),

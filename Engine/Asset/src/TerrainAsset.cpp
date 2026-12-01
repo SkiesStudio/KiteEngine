@@ -1,11 +1,11 @@
-#include <Axle/TerrainAsset.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/TerrainAsset.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
 #include <sstream>
 #include <iomanip>
 
-namespace Axle {
+namespace Kite {
 
     std::string TerrainAsset::Serialize(const TerrainAsset& asset) {
         std::ostringstream ss;
@@ -31,12 +31,12 @@ namespace Axle {
         AssetDocument doc;
         std::string err;
         if (!AssetDSL::ParseSource(source, doc, &err) || !doc.IsValid() || !doc.Root) {
-            AXLE_ERROR("TerrainAsset: Failed to parse .axleasset: {0}", err);
+            KITE_ERROR("TerrainAsset: Failed to parse .kiteasset: {0}", err);
             return false;
         }
 
         if (doc.Kind != AssetKind::Terrain && doc.Root->Type != "Terrain") {
-            AXLE_ERROR("TerrainAsset: Root block is not 'Terrain' (found '{0}')", doc.Root->Type);
+            KITE_ERROR("TerrainAsset: Root block is not 'Terrain' (found '{0}')", doc.Root->Type);
             return false;
         }
 
@@ -62,12 +62,12 @@ namespace Axle {
         std::filesystem::path actualPath = filepath;
         if (!FileSystem::Exists(actualPath)) {
             if (actualPath.extension() == ".terrain") {
-                actualPath.replace_extension(".axleasset");
+                actualPath.replace_extension(".kiteasset");
             }
         }
         std::string content = FileSystem::ReadTextFile(actualPath);
         if (content.empty()) {
-            AXLE_ERROR("TerrainAsset: Failed to read file: '{0}'", filepath.string());
+            KITE_ERROR("TerrainAsset: Failed to read file: '{0}'", filepath.string());
             return false;
         }
         if (outAsset.Name.empty() || outAsset.Name == "NewTerrain") {
@@ -76,4 +76,4 @@ namespace Axle {
         return Deserialize(content, outAsset);
     }
 
-} // namespace Axle
+} // namespace Kite

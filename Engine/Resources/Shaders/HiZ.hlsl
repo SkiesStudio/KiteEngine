@@ -1,4 +1,4 @@
-// AxleEngine Hi-Z depth reduction. Each dispatch writes one independently
+// KiteEngine Hi-Z depth reduction. Each dispatch writes one independently
 // allocated reduction level so the RHI can expose legal storage views on both
 // D3D12 and Vulkan without relying on multi-mip UAV aliasing.
 

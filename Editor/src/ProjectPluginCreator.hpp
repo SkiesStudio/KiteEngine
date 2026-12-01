@@ -2,7 +2,7 @@
 #include <filesystem>
 #include <string>
 
-namespace Axle {
+namespace Kite {
 struct ProjectPluginCreateRequest {
     std::filesystem::path ProjectFile, TemplateDirectory, EnginePluginRoot;
     std::string Name, Id, Module;

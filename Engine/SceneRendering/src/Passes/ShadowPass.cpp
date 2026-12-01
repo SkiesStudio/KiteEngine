@@ -1,7 +1,7 @@
 #include "ShadowPass.hpp"
 #include "PassShaderUtils.hpp"
 
-namespace Axle::Passes {
+namespace Kite::Passes {
     using namespace RHI;
 
     bool ShadowPass::Init(const RHIDevice& device) {

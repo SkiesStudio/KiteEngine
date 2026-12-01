@@ -2,15 +2,15 @@
 #include "EnvironmentCoordinator.hpp"
 #include "ForwardOpaquePass.hpp"
 #include "SkyboxAndResolvePass.hpp"
-#include <Axle/ClusterLightCuller.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RHI/RHIBindless.hpp>
-#include <Axle/ViewContext.hpp>
+#include <Kite/ClusterLightCuller.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RHI/RHIBindless.hpp>
+#include <Kite/ViewContext.hpp>
 #include <algorithm>
 #include <array>
 
-namespace Axle::Passes {
-    using namespace Axle::RHI;
+namespace Kite::Passes {
+    using namespace Kite::RHI;
 
     BuiltinMaterialBindContext SceneFrameState::BuildBuiltinBindContext() const {
         BuiltinMaterialBindContext ctx;

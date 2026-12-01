@@ -1,14 +1,14 @@
 #include "Test_MaterialAcceptance.hpp"
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/MaterialTextureCache.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/CustomShaderInterface.hpp>
-#include <Axle/ShaderPropertyPersistence.hpp>
-#include <Axle/PerspectiveCamera.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/MaterialTextureCache.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/CustomShaderInterface.hpp>
+#include <Kite/ShaderPropertyPersistence.hpp>
+#include <Kite/PerspectiveCamera.hpp>
 #include <glm/gtc/packing.hpp>
 #include <cstring>
 
@@ -24,7 +24,7 @@
 #include <sstream>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         std::string ToLower(std::string str) {
@@ -73,7 +73,7 @@ namespace Axle {
         std::error_code ec;
         auto path=std::filesystem::weakly_canonical(std::filesystem::absolute(dirPath),ec);
         if (ec) { outError="Invalid capture directory: "+ec.message(); return false; }
-        const auto repo=std::filesystem::path(AXLE_TEST_SOURCE_DIR);
+        const auto repo=std::filesystem::path(KITE_TEST_SOURCE_DIR);
         for (const auto& protectedPath : {repo/"Engine",repo/"Tests/Fixtures/Assets",std::filesystem::path(FileSystem::GetAssetDirectory())}) {
             auto root=std::filesystem::weakly_canonical(protectedPath,ec);
             if (ec) continue;
@@ -119,7 +119,7 @@ namespace Axle {
 
         std::ostringstream oss;
         oss << "\n========================================================\n"
-            << "       AxleEngine Material Reference Timing Report       \n"
+            << "       KiteEngine Material Reference Timing Report       \n"
             << "========================================================\n"
             << " Device:       " << deviceName << "\n"
             << " Backend:      " << backend << "\n"
@@ -187,7 +187,7 @@ namespace Axle {
     }
 
     bool RunMaterialAcceptanceTests(const std::filesystem::path& projectRoot) {
-        using namespace Axle::RHI;
+        using namespace Kite::RHI;
 
         auto check = [](bool cond, const char* msg) {
             if (!cond) std::cerr << "  [ACCEPTANCE FAIL] " << msg << std::endl;
@@ -195,11 +195,11 @@ namespace Axle {
         };
 
         std::cout << "\n========================================================\n"
-                  << "  AxleEngine Automotive Material Acceptance Test Suite  \n"
+                  << "  KiteEngine Automotive Material Acceptance Test Suite  \n"
                   << "========================================================\n";
 
         // 1. Backend environment variable configuration
-        const char* backendEnv = std::getenv("AXLE_MATERIAL_TEST_BACKEND");
+        const char* backendEnv = std::getenv("KITE_MATERIAL_TEST_BACKEND");
         RHIType targetBackend = RHIType::Direct3D12;
         std::string backendError;
         if (!ParseMaterialBackendOption(backendEnv, targetBackend, backendError)) {
@@ -212,7 +212,7 @@ namespace Axle {
                   << (backendEnv ? backendEnv : "default") << ")\n";
 
         // 2. Capture directory environment variable configuration
-        const char* captureEnv = std::getenv("AXLE_MATERIAL_CAPTURE_DIR");
+        const char* captureEnv = std::getenv("KITE_MATERIAL_CAPTURE_DIR");
         std::filesystem::path captureDir;
         bool doCapture = false;
         if (captureEnv && *captureEnv != '\0') {
@@ -249,10 +249,10 @@ namespace Axle {
             ~RegistryCleanup() { RHIMeshRegistry::Get().Shutdown(); RHIMaterial::ReleaseDefaultTextures(); }
         } registryCleanup;
         // 4. Load MaterialReference scene
-        std::filesystem::path scenePath = projectRoot / "Tests/Fixtures/Assets/scenes/MaterialReference.axlescene";
+        std::filesystem::path scenePath = projectRoot / "Tests/Fixtures/Assets/scenes/MaterialReference.kitescene";
         auto scene = std::make_shared<Scene>();
         SceneSerializer serializer(scene.get());
-        if (!check(serializer.Deserialize(scenePath.string()), "Deserialize MaterialReference.axlescene")) return false;
+        if (!check(serializer.Deserialize(scenePath.string()), "Deserialize MaterialReference.kitescene")) return false;
 
         std::string structError;
         if (!check(VerifyMaterialReferenceSceneStructure(*scene, structError), structError.c_str())) return false;
@@ -260,7 +260,7 @@ namespace Axle {
 
         // 5. Save to temp path and reopen to verify round-trip
         auto tempScenePath = std::filesystem::temp_directory_path() /
-            ("axle_reference_"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".axlescene");
+            ("kite_reference_"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".kitescene");
         struct TempCleanup {
             std::filesystem::path Path;
             ~TempCleanup() { std::error_code ec; std::filesystem::remove(Path,ec); }
@@ -406,4 +406,4 @@ namespace Axle {
         return true;
     }
 
-} // namespace Axle
+} // namespace Kite

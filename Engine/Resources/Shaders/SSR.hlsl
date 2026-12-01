@@ -1,5 +1,5 @@
 // =============================================================================
-// AxleEngine - Hierarchical Hi-Z Screen Space Reflections & Material Resolve
+// KiteEngine - Hierarchical Hi-Z Screen Space Reflections & Material Resolve
 // Dual-compiled for Direct3D 12 (DXIL 6.0) & Vulkan 1.3 (SPIR-V)
 // Hierarchical Hi-Z DDA traversal, HDR color pyramid downsampling, and
 // roughness-cone material resolve over exported forward reflection terms.

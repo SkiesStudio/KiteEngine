@@ -1,17 +1,17 @@
-#include <Axle/UICanvasDesignerPanel.hpp>
-#include <Axle/UI/UIParser.hpp>
-#include <Axle/UI/UILayoutEngine.hpp>
-#include <Axle/UIPalettePanel.hpp>
-#include <Axle/EditorTheme.hpp>
-#include <Axle/EditorWidgets.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/ImGuiLayer.hpp>
-#include <Axle/RHIViewportDescriptor.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/Framebuffer.hpp>
-#include <Axle/Window.hpp>
+#include <Kite/UICanvasDesignerPanel.hpp>
+#include <Kite/UI/UIParser.hpp>
+#include <Kite/UI/UILayoutEngine.hpp>
+#include <Kite/UIPalettePanel.hpp>
+#include <Kite/EditorTheme.hpp>
+#include <Kite/EditorWidgets.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/ImGuiLayer.hpp>
+#include <Kite/RHIViewportDescriptor.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/Framebuffer.hpp>
+#include <Kite/Window.hpp>
 
 #include <imgui.h>
 #include <algorithm>
@@ -23,11 +23,11 @@
 #include <system_error>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 
-        constexpr const char* kHierarchyNodeDragPayload = "AXLE_UI_NODE_UID";
+        constexpr const char* kHierarchyNodeDragPayload = "KITE_UI_NODE_UID";
 
         int InputTextStringCallback(ImGuiInputTextCallbackData* data) {
             if (data->EventFlag == ImGuiInputTextFlags_CallbackResize) {
@@ -1127,8 +1127,8 @@ namespace Axle {
                 ImGui::EndTabItem();
             }
             const std::string srcTabLabel = m_HasParseError
-                ? "Source (.axleasset) [!]###StudioSourceTab"
-                : "Source (.axleasset)###StudioSourceTab";
+                ? "Source (.kiteasset) [!]###StudioSourceTab"
+                : "Source (.kiteasset)###StudioSourceTab";
             if (ImGui::BeginTabItem(srcTabLabel.c_str())) {
                 m_ActiveCenterTab = 1;
                 DrawSourceEditor();
@@ -1902,4 +1902,4 @@ namespace Axle {
         }
     }
 
-} // namespace Axle
+} // namespace Kite

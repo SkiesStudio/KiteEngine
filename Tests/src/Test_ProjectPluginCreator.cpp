@@ -1,10 +1,10 @@
 #include "PluginsPanel.hpp"
 #include "PluginBuild.hpp"
 #include "PluginSDKConfig.hpp"
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/UUID.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/UUID.hpp>
+#include <Kite/Path.hpp>
 #include <fstream>
 #include <iostream>
 #ifndef NOMINMAX
@@ -13,11 +13,11 @@
 #include <windows.h>
 #define CHECK(value) do { if (!(value)) { std::cerr << "FAIL " << __LINE__ << ": " << #value << '\n'; return 1; } } while(false)
 int wmain(int argc, wchar_t** argv) {
-    using namespace Axle;
+    using namespace Kite;
     CHECK(argc == 3);
-    const auto root = std::filesystem::temp_directory_path()/"AxleEngine"/(L"Create \u0111\u1ed3 "+std::to_wstring(static_cast<std::uint64_t>(Axle::UUID{})));
+    const auto root = std::filesystem::temp_directory_path()/"KiteEngine"/(L"Create \u0111\u1ed3 "+std::to_wstring(static_cast<std::uint64_t>(Kite::UUID{})));
     std::filesystem::create_directories(root);
-    auto project = Project::New(root); const auto file = root/L"Project \u0111\u1ed3.axleproj";
+    auto project = Project::New(root); const auto file = root/L"Project \u0111\u1ed3.kiteproj";
     CHECK(ProjectSerializer(project).Serialize(file));
     const auto before = FileSystem::ReadTextFile(file);
     PluginsPanel panel; panel.SetEnginePluginRoot(root/"EnginePlugins"); panel.SetPluginTemplateDirectory(argv[2]);
@@ -38,7 +38,7 @@ int wmain(int argc, wchar_t** argv) {
     panel.SetPluginTemplateDirectory(argv[2]);
     CHECK(panel.CreatePlugin("Mover \xC4\x91\xE1\xBB\x93","project.mover","Mover"));
     const auto mover = root/"Plugins/Mover";
-    CHECK(std::filesystem::exists(mover/"Mover.axleplugin") && std::filesystem::exists(mover/"Runtime/Mover.cpp") && std::filesystem::exists(mover/"Editor/Inspector.cpp"));
+    CHECK(std::filesystem::exists(mover/"Mover.kiteplugin") && std::filesystem::exists(mover/"Runtime/Mover.cpp") && std::filesystem::exists(mover/"Editor/Inspector.cpp"));
     CHECK(panel.GetCatalog().Plugins.size()==1 && panel.GetCatalog().Plugins[0].Id=="project.mover");
     CHECK(panel.GetSearchFilter()=="project.mover" && panel.GetSourceFilter()==PluginsPanel::SourceFilter::Project);
     CHECK(project->GetConfig().SelectedPlugins.empty() && !panel.HasDraftChanges() && !panel.NeedsRestart());
@@ -54,7 +54,7 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(project->GetConfig().SelectedPlugins.empty() && FileSystem::ReadTextFile(file)==before);
     const auto broken = root/"BrokenTemplate";
     std::filesystem::copy(argv[2],broken,std::filesystem::copy_options::recursive);
-    CHECK(FileSystem::WriteTextFileAtomically(broken/"Plugin.axleplugin.in","invalid JSON"));
+    CHECK(FileSystem::WriteTextFileAtomically(broken/"Plugin.kiteplugin.in","invalid JSON"));
     panel.SetPluginTemplateDirectory(broken);
     CHECK(!panel.CreatePlugin("Broken","project.broken","Broken"));
     CHECK(!std::filesystem::exists(root/"Plugins/Broken"));
@@ -67,10 +67,10 @@ int wmain(int argc, wchar_t** argv) {
     CloseHandle(lock);
     CHECK(!concurrent && !std::filesystem::exists(root/"Plugins/Locked"));
     // Compile the actual native-created Runtime and dependent Editor modules.
-    PluginBuildRequest request; request.ProjectDirectory=root; request.CMake=argv[1]; request.SdkDirectory=AXLE_PLUGIN_SDK_DIRECTORY;
-    request.Generator=AXLE_PLUGIN_CMAKE_GENERATOR; request.GeneratorToolset=AXLE_PLUGIN_CMAKE_TOOLSET; request.GeneratorInstance=AXLE_PLUGIN_CMAKE_INSTANCE;
+    PluginBuildRequest request; request.ProjectDirectory=root; request.CMake=argv[1]; request.SdkDirectory=KITE_PLUGIN_SDK_DIRECTORY;
+    request.Generator=KITE_PLUGIN_CMAKE_GENERATOR; request.GeneratorToolset=KITE_PLUGIN_CMAKE_TOOLSET; request.GeneratorInstance=KITE_PLUGIN_CMAKE_INSTANCE;
     request.Plan=Plugin::CreateBuildPlan(Plugin::Resolve(panel.GetCatalog(),{"project.mover"},Plugin::ProductKind::Editor),
-        Plugin::ProductKind::Editor,AXLE_PLUGIN_BUILD_CONFIGURATION,AXLE_PLUGIN_SDK_FINGERPRINT,AXLE_PLUGIN_TOOLCHAIN_FINGERPRINT);
+        Plugin::ProductKind::Editor,KITE_PLUGIN_BUILD_CONFIGURATION,KITE_PLUGIN_SDK_FINGERPRINT,KITE_PLUGIN_TOOLCHAIN_FINGERPRINT);
     std::atomic_bool cancel{false}; const auto built=BuildPlugins(request,cancel);
     if (!built.Success) std::cerr << built.Error << '\n';
     CHECK(built.Success && std::filesystem::exists(built.GenerationDirectory/"Mover_Runtime.dll") && std::filesystem::exists(built.GenerationDirectory/"Mover_Editor.dll"));

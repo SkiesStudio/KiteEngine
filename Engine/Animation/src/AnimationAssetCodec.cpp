@@ -1,6 +1,6 @@
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AnimationStateMachine.hpp>
-#include <Axle/FileSystem.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationStateMachine.hpp>
+#include <Kite/FileSystem.hpp>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -22,7 +22,7 @@
 #include <windows.h>
 #endif
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         void SetNumericText(AssetBlock& block,const std::string& key,std::string text) {

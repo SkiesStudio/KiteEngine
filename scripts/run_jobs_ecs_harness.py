@@ -29,12 +29,12 @@ def run_scenario(cmd, name, timeout_sec, expected_type, workspace, *, proof=None
         except OSError as error:
             out.write(f"Failed to launch process: {error}\n")
     lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
-    success = f"AXLE_TEST_PASS {name}" in lines
-    defect = (proof or f"AXLE_TEST_DEFECT {name}") in lines
-    ready = (hang_proof or f"AXLE_TEST_READY {name}") in lines
-    intentional = (proof or f"AXLE_TEST_EXPECTED_FAILURE {name}") in lines
-    has_error = any(line.startswith("AXLE_TEST_ERROR ") for line in lines)
-    completed = f"AXLE_TEST_COMPLETED {name}" in lines or success or defect or intentional
+    success = f"KITE_TEST_PASS {name}" in lines
+    defect = (proof or f"KITE_TEST_DEFECT {name}") in lines
+    ready = (hang_proof or f"KITE_TEST_READY {name}") in lines
+    intentional = (proof or f"KITE_TEST_EXPECTED_FAILURE {name}") in lines
+    has_error = any(line.startswith("KITE_TEST_ERROR ") for line in lines)
+    completed = f"KITE_TEST_COMPLETED {name}" in lines or success or defect or intentional
     unexpected = True
     if not launched:
         status = "LAUNCH_ERROR"
@@ -86,9 +86,9 @@ def main():
     workspace = Path(tempfile.mkdtemp(prefix="run-", dir=args.workspace.resolve()))
     scenarios = [
         dict(name="arch-boundary-checks", cmd=[sys.executable, str(root/"scripts/check_architecture.py"), "--root", str(root)],
-             type="PASS", timeout=15, proof="AXLE_ARCH_CHECK PASS"),
+             type="PASS", timeout=15, proof="KITE_ARCH_CHECK PASS"),
         dict(name="arch-forbidden-fixture", cmd=[sys.executable, str(root/"scripts/check_architecture.py"), "--fixture", str(root/"Tests/Fixtures/ArchitectureViolationFixture")],
-             type="PROBE_FAILURE", timeout=10, proof="AXLE_ARCH_CHECK VIOLATIONS"),
+             type="PROBE_FAILURE", timeout=10, proof="KITE_ARCH_CHECK VIOLATIONS"),
     ]
     native = [
         ("ecsj-01-compiler-thread", "PASS", max(args.timeout, 20)),

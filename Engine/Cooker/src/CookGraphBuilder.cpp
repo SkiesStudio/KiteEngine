@@ -1,20 +1,20 @@
-#include <Axle/CookGraph.hpp>
+#include <Kite/CookGraph.hpp>
 
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/DataComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/MaterialGraph.hpp>
-#include <Axle/MaterialGraphHLSL.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/Plugin.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/SceneComponentCodec.hpp>
-#include <Axle/SceneData.hpp>
-#include <Axle/SceneDataDocument.hpp>
-#include <Axle/TextureDescriptor.hpp>
-#include <Axle/VFXAssetCodec.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/DataComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialGraphHLSL.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/Plugin.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/SceneComponentCodec.hpp>
+#include <Kite/SceneData.hpp>
+#include <Kite/SceneDataDocument.hpp>
+#include <Kite/TextureDescriptor.hpp>
+#include <Kite/VFXAssetCodec.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -26,7 +26,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 
@@ -181,7 +181,7 @@ namespace Axle {
         void ScanScriptSymbolsInDirectory(const std::filesystem::path& scriptDir, std::set<std::string>& outSymbols) {
             std::error_code ec;
             if (scriptDir.empty() || !std::filesystem::is_directory(scriptDir, ec)) return;
-            static const std::regex regRegex(R"(AXLE_REGISTER_SCRIPT\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\))");
+            static const std::regex regRegex(R"(KITE_REGISTER_SCRIPT\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\))");
             for (std::filesystem::recursive_directory_iterator it(scriptDir, ec), end; it != end && !ec; it.increment(ec)) {
                 if (!it->is_regular_file()) continue;
                 const std::string ext = ToLowerAscii(PathToUtf8(it->path().extension()));
@@ -198,8 +198,8 @@ namespace Axle {
         CookTargetKind InferTargetKindFromSnapshotOrPath(const std::string& relPath, const CookSnapshot* snapshot) {
             const std::filesystem::path p = PathFromUtf8(relPath);
             const std::string ext = ToLowerAscii(PathToUtf8(p.extension()));
-            if (ext == ".axlescene") return CookTargetKind::Scene;
-            if (ext == ".axle" || ext == ".axlemesh" || ext == ".axlebin") return CookTargetKind::Mesh;
+            if (ext == ".kitescene") return CookTargetKind::Scene;
+            if (ext == ".kite" || ext == ".kitemesh" || ext == ".kitebin") return CookTargetKind::Mesh;
             if (ext == ".skelgeom") return CookTargetKind::SkeletalGeometry;
             if (ext == ".hlsl" || ext == ".hlsli" || ext == ".vert" || ext == ".frag") return CookTargetKind::Shader;
             if (ext == ".ttf" || ext == ".otf") return CookTargetKind::Font;
@@ -207,7 +207,7 @@ namespace Axle {
             if (IsAudioExtension(ext)) return CookTargetKind::Audio;
             if (IsImageExtension(ext)) return CookTargetKind::Texture;
 
-            if (ext == ".axleasset" && snapshot) {
+            if (ext == ".kiteasset" && snapshot) {
                 const std::string norm = ToLowerAscii(relPath);
                 if (const auto it = snapshot->FileIndexByKey.find(norm); it != snapshot->FileIndexByKey.end()) {
                     const AssetKind k = AssetDSL::PeekAssetKindFromFile(snapshot->Files[it->second].AbsolutePath);
@@ -1454,11 +1454,11 @@ namespace Axle {
                 if (!file) return;
 
                 const std::string ext = ToLowerAscii(PathToUtf8(PathFromUtf8(file->RelativePath).extension()));
-                if (ext == ".axlescene") {
+                if (ext == ".kitescene") {
                     InspectSceneFile(*file);
                     return;
                 }
-                if (ext != ".axleasset") {
+                if (ext != ".kiteasset") {
                     return;
                 }
 
@@ -1536,7 +1536,7 @@ namespace Axle {
                             "Raw image '" + rawKey + "' is bound with conflicting color-space/usage tags (" +
                             std::string(UsageTagToString(firstDirect->Usage)) + " in '" + firstDirect->SourcePath + "' vs " +
                             std::string(UsageTagToString(conflictingDirect->Usage)) + " in '" + conflictingDirect->SourcePath +
-                            "'); wrap distinct usages in separate TextureDescriptor .axleasset files",
+                            "'); wrap distinct usages in separate TextureDescriptor .kiteasset files",
                             conflictingDirect->ProvenanceChain);
                     }
                 }
@@ -1824,7 +1824,7 @@ namespace Axle {
                 if (f.NormalizedPath.rfind(dirPrefix, 0) == 0) {
                     const std::string ext = ToLowerAscii(PathToUtf8(PathFromUtf8(f.RelativePath).extension()));
                     if (IsRawDCCExtension(ext)) continue;
-                    if (ext == ".axleasset" && AssetDSL::PeekAssetKindFromFile(f.AbsolutePath) == AssetKind::AnimationRetargetProfile) continue;
+                    if (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(f.AbsolutePath) == AssetKind::AnimationRetargetProfile) continue;
                     seedFile(f.RelativePath, field, InferTargetKindFromSnapshotOrPath(f.RelativePath, &snapshot));
                     matchedAny = true;
                 }
@@ -1890,4 +1890,4 @@ namespace Axle {
         return BuildGraph(outSnapshot, outGraph, options);
     }
 
-} // namespace Axle
+} // namespace Kite

@@ -26,7 +26,7 @@ def load_module(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, default=ROOT / "build/opt01-review/adversarial")
-    parser.add_argument("--binary", type=Path, help="Newly built AxleJobsECSTests for native passing and setup-failure controls")
+    parser.add_argument("--binary", type=Path, help="Newly built KiteJobsECSTests for native passing and setup-failure controls")
     args = parser.parse_args()
     args.workspace.mkdir(parents=True, exist_ok=True)
     workspace = Path(tempfile.mkdtemp(prefix="review-", dir=args.workspace.resolve()))
@@ -49,18 +49,18 @@ def main():
 
     mutations = {
         "direct-forbidden-link-control": {
-            "Engine/Core/CMakeLists.txt": "add_library(AxleCore INTERFACE)\ntarget_link_libraries(AxleCore INTERFACE Axle::UI)\n",
+            "Engine/Core/CMakeLists.txt": "add_library(KiteCore INTERFACE)\ntarget_link_libraries(KiteCore INTERFACE Kite::UI)\n",
         },
         "nested-cmake-forbidden-link": {
-            "Engine/Core/CMakeLists.txt": "add_library(AxleCore INTERFACE)\nadd_subdirectory(nested)\n",
-            "Engine/Core/nested/CMakeLists.txt": "target_link_libraries(AxleCore INTERFACE Axle::UI)\n",
+            "Engine/Core/CMakeLists.txt": "add_library(KiteCore INTERFACE)\nadd_subdirectory(nested)\n",
+            "Engine/Core/nested/CMakeLists.txt": "target_link_libraries(KiteCore INTERFACE Kite::UI)\n",
         },
         "variable-forbidden-link-with-existing-allowance": {
-            "Engine/Asset/CMakeLists.txt": "add_library(AxleAsset INTERFACE)\nset(NEW_DEP Axle::UI)\ntarget_link_libraries(AxleAsset INTERFACE ${NEW_DEP})\n",
+            "Engine/Asset/CMakeLists.txt": "add_library(KiteAsset INTERFACE)\nset(NEW_DEP Kite::UI)\ntarget_link_libraries(KiteAsset INTERFACE ${NEW_DEP})\n",
         },
         "relative-forbidden-include": {
-            "Engine/Core/src/NewBoundary.cpp": '#include "../../Scene/include/Axle/Scene.hpp"\n',
-            "Engine/Scene/include/Axle/Scene.hpp": "// Minimal header for a resolvable relative include.\n",
+            "Engine/Core/src/NewBoundary.cpp": '#include "../../Scene/include/Kite/Scene.hpp"\n',
+            "Engine/Scene/include/Kite/Scene.hpp": "// Minimal header for a resolvable relative include.\n",
         },
     }
     for name, files in mutations.items():

@@ -1,7 +1,7 @@
-#include <Axle/RHI/RHIBarrier.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/RHI/RHIBarrier.hpp>
+#include <Kite/Log.hpp>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
 
     nri::Layout ToNRILayout(RHIResourceLayout layout) {
         switch (layout) {

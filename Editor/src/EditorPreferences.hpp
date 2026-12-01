@@ -2,7 +2,7 @@
 
 #include <string>
 
-namespace Axle {
+namespace Kite {
     class Window;
 
     class EditorPreferences {

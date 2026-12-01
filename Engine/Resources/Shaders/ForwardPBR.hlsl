@@ -1,13 +1,13 @@
-#define AXLE_FORWARD_LOCAL_SHADOWS 1
-#define AXLE_FORWARD_ENVIRONMENT_IBL 1
+#define KITE_FORWARD_LOCAL_SHADOWS 1
+#define KITE_FORWARD_ENVIRONMENT_IBL 1
 #include "Occlusion.hlsli"
-#define AXLE_FROXEL_CONSTANTS_REGISTER b7
+#define KITE_FROXEL_CONSTANTS_REGISTER b7
 #include "FroxelFogCommon.hlsli"
 #include "LODDitherCommon.hlsli"
 #include "ClusteredLightingCommon.hlsli"
 // =============================================================================
 // ForwardPBR.hlsl - Unified D3D12 (DXIL) & Vulkan 1.3 (SPIR-V) PBR Forward+ Pipeline
-// Standardized HLSL 2021 Codebase for AxleEngine Multi-Backend 3D Viewport Renderer
+// Standardized HLSL 2021 Codebase for KiteEngine Multi-Backend 3D Viewport Renderer
 // =============================================================================
 
 // -----------------------------------------------------------------------------
@@ -65,7 +65,7 @@ cbuffer MaterialConstants : register(b3, space0) {
 };
 bool HasMaterialMap(uint slot) { return (u_MaterialFlags.x & (1u << slot)) != 0; }
 
-#ifdef AXLE_INDIRECT_ARENA_FORWARD
+#ifdef KITE_INDIRECT_ARENA_FORWARD
 #include "GPUInstanceCommon.hlsli"
 struct GPUForwardIndirectMaterial {
     float4 ColorPrimary;
@@ -77,13 +77,13 @@ StructuredBuffer<GPUInstanceData>            g_ForwardInstances         : regist
 StructuredBuffer<GPUForwardIndirectMaterial> g_ForwardIndirectMaterials : register(t1, space8);
 #endif
 
-#ifndef AXLE_SKINNED_VERTEX
+#ifndef KITE_SKINNED_VERTEX
 cbuffer BatchInstanceConstants : register(b9, space0) {
     float4x4 u_InstanceModels[64];
     uint4    u_BatchInfo; // x = instanceCount (0 = single-draw u_Model, >0 = instanced transform lookup)
 };
 #else
-#define AXLE_SKIN_CONSTANTS_REGISTER b9
+#define KITE_SKIN_CONSTANTS_REGISTER b9
 #include "SkinningCommon.hlsli"
 #endif
 
@@ -178,14 +178,14 @@ SamplerState u_EnvironmentSampler : register(s3,space0);
 SamplerState u_ScreenSampler : register(s1, space0);
 SamplerState u_Sampler      : register(s0, space0);
 
-#define AXLE_REFLECTION_PROBE_CBUFFER_REGISTER b6
+#define KITE_REFLECTION_PROBE_CBUFFER_REGISTER b6
 TextureCube u_ReflectionProbeCube0 : register(t2, space4);
 TextureCube u_ReflectionProbeCube1 : register(t3, space4);
 TextureCube u_ReflectionProbeCube2 : register(t4, space4);
 TextureCube u_ReflectionProbeCube3 : register(t5, space4);
 #include "ReflectionProbeCommon.hlsli"
 
-#define AXLE_DDGI_CBUFFER_REGISTER b8
+#define KITE_DDGI_CBUFFER_REGISTER b8
 Texture2D<float4> u_DDGIIrradiance : register(t7, space4);
 Texture2D<float4> u_DDGIDistance : register(t8, space4);
 #include "DDGICommon.hlsli"
@@ -215,7 +215,7 @@ struct PSInput {
     float2 TexCoord    : TEXCOORD0;
     float4 VertexColor : COLOR0;
     float3 LocalPos    : TEXCOORD1;
-#ifdef AXLE_INDIRECT_ARENA_FORWARD
+#ifdef KITE_INDIRECT_ARENA_FORWARD
     nointerpolation uint InstanceIndex : TEXCOORD2;
 #endif
 };
@@ -223,7 +223,7 @@ struct PSInput {
 // =============================================================================
 // VERTEX SHADER ENTRY POINT
 // =============================================================================
-#ifdef AXLE_SKINNED_VERTEX
+#ifdef KITE_SKINNED_VERTEX
 struct VSInputSkinned {
     float3 Position     : POSITION;
     float3 Normal       : NORMAL;
@@ -239,7 +239,7 @@ PSInput VSMainSkinned(VSInputSkinned input) {
     float3 skinnedPos;
     float3 skinnedNormal;
     float4 skinnedTangent;
-    AxleSkinVertex(u_SkinCurrPaletteOffset,
+    KiteSkinVertex(u_SkinCurrPaletteOffset,
                    input.Position, input.Normal, input.Tangent,
                    input.JointIndices, input.JointWeights,
                    skinnedPos, skinnedNormal, skinnedTangent);
@@ -263,7 +263,7 @@ PSInput VSMainSkinned(VSInputSkinned input) {
     output.LocalPos    = skinnedPos;
     return output;
 }
-#elif defined(AXLE_INDIRECT_ARENA_FORWARD)
+#elif defined(KITE_INDIRECT_ARENA_FORWARD)
 struct VSInputIndirect {
     float3 Position      : POSITION;
     float3 Normal        : NORMAL;
@@ -276,7 +276,7 @@ struct VSInputIndirect {
 PSInput VSMainIndirectArena(VSInputIndirect input) {
     PSInput output;
     GPUInstanceData inst = g_ForwardInstances[input.InstanceIndex];
-    float4 worldPos    = AxleInstanceTransformPoint(inst, input.Position);
+    float4 worldPos    = KiteInstanceTransformPoint(inst, input.Position);
     output.PositionCS  = mul(u_ViewProjection, worldPos);
     output.WorldPos    = worldPos.xyz;
     // Cofactors implement inverse-transpose without requiring a second matrix.
@@ -324,8 +324,8 @@ PSInput VSMain(VSInput input, uint instanceID : SV_InstanceID) {
 // =============================================================================
 #include "PBRCommon.hlsli"
 #include "ProceduralChecker.hlsli"
-#define AXLE_HAS_REFRACTION_RESOURCES 1
-#define AXLE_FOG_SAMPLER u_ScreenSampler
+#define KITE_HAS_REFRACTION_RESOURCES 1
+#define KITE_FOG_SAMPLER u_ScreenSampler
 #include "SurfaceLightingCommon.hlsli"
 
 // =============================================================================
@@ -341,7 +341,7 @@ float3 DecodeMaterialNormal(float2 rg,float strength) {
 
 ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = false) {
     // 1. Unpack Shading Controls from Object Push Constants / Per-Instance Material Table
-#ifdef AXLE_INDIRECT_ARENA_FORWARD
+#ifdef KITE_INDIRECT_ARENA_FORWARD
     const GPUForwardIndirectMaterial fwdMat = g_ForwardIndirectMaterials[input.InstanceIndex];
     const float4 colorPrimary   = fwdMat.ColorPrimary;
     const float4 colorSecondary = fwdMat.ColorSecondary;
@@ -435,7 +435,7 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
     }
 
     if (!ddgiCapture) {
-        AxleApplyLODDither(input.PositionCS.xy, u_MaterialReserved[0]);
+        KiteApplyLODDither(input.PositionCS.xy, u_MaterialReserved[0]);
     }
 
     // Cutout alpha test (SurfaceType == 1): discard fragment if alpha < cutoff
@@ -518,7 +518,7 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
     float viewDepth = -mul(u_View, float4(input.WorldPos, 1.0)).z;
     const bool hasRefractionBackground = (surfaceType == 2 && u_Refraction.w > 0.5 && u_RefractionFrame.z > 0.5);
 
-    AxleSurfaceLightingInput lightInput;
+    KiteSurfaceLightingInput lightInput;
     lightInput.WorldPos = input.WorldPos;
     lightInput.PositionCS = input.PositionCS;
     lightInput.Normal = N;
@@ -538,10 +538,10 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
     lightInput.HasRefractionBackdrop = hasRefractionBackground;
     lightInput.LegacyLuxThreshold = false;
 
-    ForwardSurfaceEval eval = AxleEvaluateSurfaceLighting(surface, lightInput);
+    ForwardSurfaceEval eval = KiteEvaluateSurfaceLighting(surface, lightInput);
 
     if (hasRefractionBackground) {
-        eval = AxleEvaluateScreenRefraction(
+        eval = KiteEvaluateScreenRefraction(
             eval, input.PositionCS, input.WorldPos, V, N, viewDepth,
             u_RefractionFrame.xy, u_Refraction.x, u_Refraction.y, u_Refraction.z,
             saturate(u_RefractionTint.rgb), u_Absorption.rgb, u_Absorption.w);

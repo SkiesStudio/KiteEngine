@@ -1,9 +1,9 @@
-#include <Axle/PerspectiveCamera.hpp>
+#include <Kite/PerspectiveCamera.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         glm::vec3 ExtractYXZEulerDegrees(const glm::mat3& basis) {

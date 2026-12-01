@@ -1,12 +1,12 @@
 #include "AnimationTestHarness.hpp"
-#include <Axle/FbxCurveBaker.hpp>
-#include <Axle/SkeletalMeshImporter.hpp>
+#include <Kite/FbxCurveBaker.hpp>
+#include <Kite/SkeletalMeshImporter.hpp>
 #include <filesystem>
 #include <limits>
 #include <vector>
 
 namespace {
-bool SameStats(const Axle::FbxBakeStats& a,const Axle::FbxBakeStats& b) {
+bool SameStats(const Kite::FbxBakeStats& a,const Kite::FbxBakeStats& b) {
     return a.PositionKeys==b.PositionKeys && a.RotationKeys==b.RotationKeys && a.ScaleKeys==b.ScaleKeys &&
         a.SubdivisionsPerformed==b.SubdivisionsPerformed && a.MaxPositionError==b.MaxPositionError &&
         a.MaxRotationError==b.MaxRotationError && a.MaxScaleError==b.MaxScaleError;
@@ -14,8 +14,8 @@ bool SameStats(const Axle::FbxBakeStats& a,const Axle::FbxBakeStats& b) {
 }
 
 bool RunAnimationBakeValidationTests() {
-    using namespace Axle;
-    const auto fixtures=std::filesystem::path(AXLE_ANIMATION_SOURCE_DIR)/"Tests/Fixtures/Animation";
+    using namespace Kite;
+    const auto fixtures=std::filesystem::path(KITE_ANIMATION_SOURCE_DIR)/"Tests/Fixtures/Animation";
     ufbx_load_opts options{}; options.target_axes=ufbx_axes_right_handed_y_up; options.target_unit_meters=1;
     options.inherit_mode_handling=UFBX_INHERIT_MODE_HANDLING_HELPER_NODES; ufbx_error sourceError{};
     std::unique_ptr<ufbx_scene,decltype(&ufbx_free_scene)> source(

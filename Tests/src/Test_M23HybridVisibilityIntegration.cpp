@@ -1,30 +1,30 @@
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/ClusteredLightData.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/GeometryVisibilityPolicy.hpp>
-#include <Axle/MaterialGraph.hpp>
-#include <Axle/MaterialGraphHLSL.hpp>
-#include <Axle/MaterialGraphProgram.hpp>
-#include <Axle/MaterialSurfaceShader.hpp>
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/RHIObjectPicker.hpp>
-#include <Axle/RenderWorld.hpp>
-#include <Axle/StaticClusterDAG.hpp>
-#include <Axle/UnifiedGeometryArena.hpp>
-#include <Axle/VisBufferBinningData.hpp>
-#include <Axle/VisibilityBufferData.hpp>
-#include <Axle/RHI/RHIBindless.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/RHI/RHISkinnedMesh.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIViewTargets.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/ClusteredLightData.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialGraphHLSL.hpp>
+#include <Kite/MaterialGraphProgram.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/RHIObjectPicker.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/StaticClusterDAG.hpp>
+#include <Kite/UnifiedGeometryArena.hpp>
+#include <Kite/VisBufferBinningData.hpp>
+#include <Kite/VisibilityBufferData.hpp>
+#include <Kite/RHI/RHIBindless.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHISkinnedMesh.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -48,8 +48,8 @@
     } while (0)
 
 namespace {
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
 
     float HalfToFloat(uint16_t h) {
         const uint32_t sign = static_cast<uint32_t>(h & 0x8000u) << 16u;
@@ -182,9 +182,9 @@ namespace {
     // CPU Tests: C23-09.3 Bindless MaterialGraph Lowering + C23-17.2 Pass Order
     // -------------------------------------------------------------------------
     bool RunCPUTests() {
-        const std::filesystem::path assetRoot = std::filesystem::path(AXLE_TEST_WORKSPACE_DIR);
+        const std::filesystem::path assetRoot = std::filesystem::path(KITE_TEST_WORKSPACE_DIR);
         M23_CHECK(std::filesystem::exists(assetRoot / "assets/materials/reference/textures/carbon_weave.tga"),
-                  "Missing fixture texture in AXLE_TEST_WORKSPACE_DIR/assets");
+                  "Missing fixture texture in KITE_TEST_WORKSPACE_DIR/assets");
         FileSystem::SetAssetDirectory(assetRoot);
 
         // C23-09.3 Tier 1 (2 textures) vs Tier 2 (5 textures) vs Ineligible (9 textures / Additive / ParticleColor)
@@ -565,9 +565,9 @@ namespace {
         std::filesystem::create_directories(tempDir);
 
         const std::string tag = (backend == RHIType::Vulkan) ? "vk" : "dx12";
-        const auto mg2Path = tempDir / ("m23_mg2_" + tag + ".axleasset");
-        const auto mg5Path = tempDir / ("m23_mg5_" + tag + ".axleasset");
-        const auto mg9Path = tempDir / ("m23_mg9_" + tag + ".axleasset");
+        const auto mg2Path = tempDir / ("m23_mg2_" + tag + ".kiteasset");
+        const auto mg5Path = tempDir / ("m23_mg5_" + tag + ".kiteasset");
+        const auto mg9Path = tempDir / ("m23_mg9_" + tag + ".kiteasset");
 
         M23_CHECK(MaterialGraph::Save(mg2Path, MakeMultiTextureGraphDoc("M23MG2_" + tag, 910201ull, 2u)), "Save mg2");
         M23_CHECK(MaterialGraph::Save(mg5Path, MakeMultiTextureGraphDoc("M23MG5_" + tag, 910202ull, 5u)), "Save mg5");
@@ -1146,7 +1146,7 @@ namespace {
         auto& device = RHIDevice::Get();
 
         // Build a dense 20x20 grid facing +Z for multi-level ClusterDAG baking
-        AxleMeshSource gridSrc{};
+        KiteMeshSource gridSrc{};
         gridSrc.Name = "SubE_DAGGrid20x20";
         constexpr uint32_t kSeg = 20u;
         constexpr uint32_t kVx = kSeg + 1u;
@@ -1404,11 +1404,11 @@ namespace {
     }
 
     bool RunGPUTests(RHIType backend) {
-        const std::filesystem::path assetRoot = std::filesystem::path(AXLE_TEST_WORKSPACE_DIR);
+        const std::filesystem::path assetRoot = std::filesystem::path(KITE_TEST_WORKSPACE_DIR);
         M23_CHECK(std::filesystem::exists(assetRoot / "assets/materials/reference/textures/carbon_weave.tga"),
-                  "Missing fixture texture in AXLE_TEST_WORKSPACE_DIR/assets");
+                  "Missing fixture texture in KITE_TEST_WORKSPACE_DIR/assets");
         FileSystem::SetAssetDirectory(assetRoot);
-        const std::filesystem::path tempDir = std::filesystem::path(AXLE_TEST_WORKSPACE_DIR) / "m23_hybrid_temp";
+        const std::filesystem::path tempDir = std::filesystem::path(KITE_TEST_WORKSPACE_DIR) / "m23_hybrid_temp";
 
         RHIDeviceDesc devDesc{};
         devDesc.PreferredBackend = backend;
@@ -1446,7 +1446,7 @@ namespace {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::cerr << "Usage: AxleM23HybridVisibilityIntegrationTests <cpu|dx12|vulkan>\n";
+        std::cerr << "Usage: KiteM23HybridVisibilityIntegrationTests <cpu|dx12|vulkan>\n";
         return 2;
     }
     const std::string mode = argv[1];

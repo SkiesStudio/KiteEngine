@@ -1,5 +1,5 @@
 // =============================================================================
-// DefaultMaterial.hlsl - AxleEngine Standard PBR Forward Shader
+// DefaultMaterial.hlsl - KiteEngine Standard PBR Forward Shader
 // Direct3D 12 (DXIL) & Vulkan 1.3 (SPIR-V) Standard HLSL 2021 Codebase
 // =============================================================================
 

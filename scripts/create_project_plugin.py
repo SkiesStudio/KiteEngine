@@ -15,7 +15,7 @@ def create(project: Path, plugin_id: str, module: str, name: str) -> Path:
     if not name or any(c in name for c in '\n\r"\\') or "@" in name:
         raise ValueError("Display name must be plain text without quotes, backslashes or placeholders")
     project = project.resolve(strict=True)
-    if project.suffix not in (".axleproj", ".axleproject") or not project.is_file():
+    if project.suffix not in (".kiteproj", ".kiteproject") or not project.is_file():
         raise ValueError("An existing project file is required")
     destination = project.parent / "Plugins" / module
     if destination.exists():
@@ -31,8 +31,8 @@ def create(project: Path, plugin_id: str, module: str, name: str) -> Path:
         for key, value in replacements.items():
             text = text.replace(key, value)
         relative = source.relative_to(root)
-        if relative.name == "Plugin.axleplugin.in":
-            relative = relative.with_name(module + ".axleplugin")
+        if relative.name == "Plugin.kiteplugin.in":
+            relative = relative.with_name(module + ".kiteplugin")
             json.loads(text)
         files.append((relative, text))
     destination.mkdir(parents=True, exist_ok=False)

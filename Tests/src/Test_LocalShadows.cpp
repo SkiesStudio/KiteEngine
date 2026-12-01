@@ -1,10 +1,10 @@
-#include <Axle/LocalShadowMap.hpp>
+#include <Kite/LocalShadowMap.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <cmath>
 #include <iostream>
 #include <limits>
 #define CHECK(x) do{if(!(x)){std::cerr<<"FAIL "<<__LINE__<<": " #x "\n";return 1;}}while(0)
-using namespace Axle;
+using namespace Kite;
 int main() {
     RenderWorld world;RenderSpotLight spot;spot.Position={0,0,0};spot.Direction={0,0,-1};spot.Range=20;spot.OuterAngle=30;
     world.SpotLights.push_back(spot);SceneRenderSettings settings;LocalShadowFrame frame;

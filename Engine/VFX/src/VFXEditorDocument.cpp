@@ -1,8 +1,8 @@
-#include <Axle/VFXEditorDocument.hpp>
-#include <Axle/VFXAssetCodec.hpp>
+#include <Kite/VFXEditorDocument.hpp>
+#include <Kite/VFXAssetCodec.hpp>
 #include <algorithm>
 
-namespace Axle {
+namespace Kite {
 
     VFXEditorDocument::VFXEditorDocument() {
         NewEffect();

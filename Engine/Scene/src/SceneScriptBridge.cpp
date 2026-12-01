@@ -1,13 +1,13 @@
-#include <Axle/SceneScriptBridge.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneData.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/ScriptableEntity.hpp>
-#include <Axle/ScriptRegistry.hpp>
-#include <Axle/ScriptHotReloadManager.hpp>
-#include <Axle/SceneScheduler.hpp>
+#include <Kite/SceneScriptBridge.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneData.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/ScriptRegistry.hpp>
+#include <Kite/ScriptHotReloadManager.hpp>
+#include <Kite/SceneScheduler.hpp>
 #include <algorithm>
 #include <memory>
 #include <tuple>
@@ -15,7 +15,7 @@
 #include <unordered_set>
 #include <vector>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 

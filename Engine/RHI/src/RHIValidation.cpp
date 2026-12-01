@@ -1,4 +1,4 @@
-#include <Axle/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
 #include <cstring>
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -11,7 +11,7 @@
 #include <vulkan/vulkan.h>
 #endif
 
-namespace Axle::RHI {
+namespace Kite::RHI {
     nri::FormatSupportBits RHIDevice::GetTextureFormatSupport(nri::Format format) const {
         if (!IsNativeReady()) return nri::FormatSupportBits::UNSUPPORTED;
         auto support = m_NRI.Core.GetFormatSupport(*m_Device, format);

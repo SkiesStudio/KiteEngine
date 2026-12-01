@@ -1,13 +1,13 @@
-#include <Axle/ParticleSystem.hpp>
-#include <Axle/ParticleMeshSampler.hpp>
-#include <Axle/VFXHashPRNG.hpp>
+#include <Kite/ParticleSystem.hpp>
+#include <Kite/ParticleMeshSampler.hpp>
+#include <Kite/VFXHashPRNG.hpp>
 #include <iostream>
 #include <cmath>
 #include <algorithm>
 #include <limits>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 
     ParticleSystem::ParticleSystem(const ParticleEmitterConfig &config)
         : m_Config(config), m_Pool(config.MaxParticles), m_IsEmitting(config.PlayOnAwake),

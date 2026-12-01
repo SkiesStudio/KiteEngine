@@ -1,14 +1,14 @@
-#include <Axle/ParticleRenderer.hpp>
-#include <Axle/VFXRenderPlanner.hpp>
-#include <Axle/VFXMaterialBinding.hpp>
-#include <Axle/RenderCommand.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/ParticleRenderer.hpp>
+#include <Kite/VFXRenderPlanner.hpp>
+#include <Kite/VFXMaterialBinding.hpp>
+#include <Kite/RenderCommand.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 
-namespace Axle {
+namespace Kite {
 
     ParticleRenderer::ParticleRenderer() {
         Init();
@@ -27,7 +27,7 @@ namespace Axle {
 
         m_InstanceStagingBuffer.reserve(MAX_PARTICLES_PER_BATCH);
         m_Initialized = true;
-        AXLE_CORE_INFO("[ParticleRenderer] GPU Instancing Pipeline initialized successfully (Capacity: {0} particles/batch, Stride: {1} bytes)",
+        KITE_CORE_INFO("[ParticleRenderer] GPU Instancing Pipeline initialized successfully (Capacity: {0} particles/batch, Stride: {1} bytes)",
                        MAX_PARTICLES_PER_BATCH, sizeof(ParticleInstanceVertex));
     }
 

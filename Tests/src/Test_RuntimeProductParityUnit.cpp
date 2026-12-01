@@ -1,19 +1,19 @@
-#include <Axle/SimulationDriver.hpp>
-#include <Axle/SimulationClock.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/ScenePhysicsBridge.hpp>
-#include <Axle/ScriptableEntity.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/ScriptComponents.hpp>
+#include <Kite/SimulationDriver.hpp>
+#include <Kite/SimulationClock.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/ScenePhysicsBridge.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/ScriptComponents.hpp>
 #include <iostream>
 #include <vector>
 #include <cmath>
 
-using namespace Axle;
+using namespace Kite;
 
 static int g_PassCount = 0;
 static int g_FailCount = 0;
@@ -426,7 +426,7 @@ void TestRuntimeCleanTeardownAndPhysicsDeregistration() {
 
 int main(int /*argc*/, char** /*argv*/) {
     std::cout << "===========================================" << std::endl;
-    std::cout << "   Axle Runtime Product Parity Test Suite  " << std::endl;
+    std::cout << "   Kite Runtime Product Parity Test Suite  " << std::endl;
     std::cout << "===========================================" << std::endl;
 
     JobSystem::Init(2);

@@ -1,13 +1,13 @@
-#include <AxleTerrain/TerrainCollider.hpp>
-#include <Axle/PhysicsLayers.hpp>
-#include <Axle/Log.hpp>
+#include <KiteTerrain/TerrainCollider.hpp>
+#include <Kite/PhysicsLayers.hpp>
+#include <Kite/Log.hpp>
 
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 
-namespace Axle::Terrain {
+namespace Kite::Terrain {
 
     BodyID TerrainCollider::CreateTerrainCollider(
         const TerrainData& terrain,
@@ -19,7 +19,7 @@ namespace Axle::Terrain {
         u32 resZ = terrain.GetResolutionZ();
 
         if (resX < 4 || resZ < 4) {
-            AXLE_ERROR("TerrainCollider: Resolution ({0}x{1}) too small for physics.", resX, resZ);
+            KITE_ERROR("TerrainCollider: Resolution ({0}x{1}) too small for physics.", resX, resZ);
             return BodyID();
         }
 
@@ -56,7 +56,7 @@ namespace Axle::Terrain {
                 JPH::BodyID bodyID = scene.GetBodyInterface().CreateAndAddBody(bodySettings, JPH::EActivation::DontActivate);
                 return bodyID;
             } else {
-                AXLE_WARN("TerrainCollider: JPH::HeightFieldShape failed: {0}. Falling back to MeshShape.", shapeResult.GetError().c_str());
+                KITE_WARN("TerrainCollider: JPH::HeightFieldShape failed: {0}. Falling back to MeshShape.", shapeResult.GetError().c_str());
             }
         }
 
@@ -103,7 +103,7 @@ namespace Axle::Terrain {
             return bodyID;
         }
 
-        AXLE_ERROR("TerrainCollider: Failed to create collision shape: {0}", shapeResult.GetError().c_str());
+        KITE_ERROR("TerrainCollider: Failed to create collision shape: {0}", shapeResult.GetError().c_str());
         return BodyID();
     }
 

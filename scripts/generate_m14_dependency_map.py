@@ -12,28 +12,28 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import check_architecture as architecture  # noqa: E402
 
 PRODUCT_ROOTS = ("Editor", "Runtime", "Engine/UI")
-CONCRETE_HEADERS = ("Axle/RHISceneRenderer.hpp", "Axle/SceneRenderer.hpp")
+CONCRETE_HEADERS = ("Kite/RHISceneRenderer.hpp", "Kite/SceneRenderer.hpp")
 CONCRETE_ACCESS = re.compile(r"\b(?:GetRHIRenderer|GetGLRenderer|RHISceneRenderer\s*\*|SceneRenderer\s*\*)")
 
 CONTRACT_OWNERS = {
-    "ViewContext": "Engine/Renderer/include/Axle/ViewContext.hpp",
-    "IRenderPass / RenderPassScheduler": "Engine/Renderer/include/Axle/RenderPass.hpp",
-    "RenderBackendPolicy": "Engine/Renderer/include/Axle/RenderBackendPolicy.hpp",
-    "RenderGraph": "Engine/Renderer/include/Axle/RenderGraph.hpp",
-    "ResolvedSurface": "Engine/Renderer/include/Axle/ResolvedSurface.hpp",
-    "ShaderSurface": "Engine/Renderer/include/Axle/ShaderSurface.hpp",
-    "RHIFrameContext": "Engine/RHI/include/Axle/RHI/RHIFrameContext.hpp",
-    "RHIViewTargets": "Engine/RHI/include/Axle/RHI/RHIViewTargets.hpp",
-    "RHIResourceService": "Engine/RHI/include/Axle/RHI/RHIResource.hpp",
-    "LightingService": "Engine/Renderer/include/Axle/LightingService.hpp",
-    "ReflectionService": "Engine/Renderer/include/Axle/ReflectionService.hpp",
-    "GIService": "Engine/Renderer/include/Axle/GIService.hpp",
-    "TemporalService": "Engine/Renderer/include/Axle/TemporalService.hpp",
-    "PostProcessService": "Engine/Renderer/include/Axle/PostProcessService.hpp",
-    "RenderDiagnostics": "Engine/Renderer/include/Axle/RenderDiagnostics.hpp",
-    "RenderService": "Engine/Scene/include/Axle/RenderService.hpp",
-    "RHISceneRenderer": "Engine/Scene/include/Axle/RHISceneRenderer.hpp (facade/legacy adapter)",
-    "SceneRenderer": "Engine/Scene/include/Axle/SceneRenderer.hpp (OpenGL compatibility backend)",
+    "ViewContext": "Engine/Renderer/include/Kite/ViewContext.hpp",
+    "IRenderPass / RenderPassScheduler": "Engine/Renderer/include/Kite/RenderPass.hpp",
+    "RenderBackendPolicy": "Engine/Renderer/include/Kite/RenderBackendPolicy.hpp",
+    "RenderGraph": "Engine/Renderer/include/Kite/RenderGraph.hpp",
+    "ResolvedSurface": "Engine/Renderer/include/Kite/ResolvedSurface.hpp",
+    "ShaderSurface": "Engine/Renderer/include/Kite/ShaderSurface.hpp",
+    "RHIFrameContext": "Engine/RHI/include/Kite/RHI/RHIFrameContext.hpp",
+    "RHIViewTargets": "Engine/RHI/include/Kite/RHI/RHIViewTargets.hpp",
+    "RHIResourceService": "Engine/RHI/include/Kite/RHI/RHIResource.hpp",
+    "LightingService": "Engine/Renderer/include/Kite/LightingService.hpp",
+    "ReflectionService": "Engine/Renderer/include/Kite/ReflectionService.hpp",
+    "GIService": "Engine/Renderer/include/Kite/GIService.hpp",
+    "TemporalService": "Engine/Renderer/include/Kite/TemporalService.hpp",
+    "PostProcessService": "Engine/Renderer/include/Kite/PostProcessService.hpp",
+    "RenderDiagnostics": "Engine/Renderer/include/Kite/RenderDiagnostics.hpp",
+    "RenderService": "Engine/Scene/include/Kite/RenderService.hpp",
+    "RHISceneRenderer": "Engine/Scene/include/Kite/RHISceneRenderer.hpp (facade/legacy adapter)",
+    "SceneRenderer": "Engine/Scene/include/Kite/SceneRenderer.hpp (OpenGL compatibility backend)",
 }
 
 

@@ -1,14 +1,14 @@
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AnimationDefinition.hpp>
-#include <Axle/AssetLinter.hpp>
-#include <Axle/DataComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/ProjectCooker.hpp>
-#include <Axle/SceneDataDocument.hpp>
-#include <Axle/VFXAssetCodec.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationDefinition.hpp>
+#include <Kite/AssetLinter.hpp>
+#include <Kite/DataComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/ProjectCooker.hpp>
+#include <Kite/SceneDataDocument.hpp>
+#include <Kite/VFXAssetCodec.hpp>
 
 #include <chrono>
 #include <cstdint>
@@ -73,7 +73,7 @@ namespace {
                                    const std::filesystem::path& cwd) {
         ProcessResult res;
 #ifdef _WIN32
-        const std::filesystem::path exe = AXLE_COOKER_EXE;
+        const std::filesystem::path exe = KITE_COOKER_EXE;
         SECURITY_ATTRIBUTES sa{};
         sa.nLength = sizeof(sa);
         sa.bInheritHandle = TRUE;
@@ -99,7 +99,7 @@ namespace {
         std::wstring cmdLine = QuoteArgW(exe.wstring());
         for (const auto& a : args) {
             cmdLine += L" ";
-            cmdLine += QuoteArgW(Axle::PathFromUtf8(a).wstring());
+            cmdLine += QuoteArgW(Kite::PathFromUtf8(a).wstring());
         }
 
         PROCESS_INFORMATION pi{};
@@ -170,7 +170,7 @@ namespace {
                                bool devRejectOversized = false,
                                uint32_t shipMaxRes = 2048,
                                bool shipRejectOversized = false) {
-        using namespace Axle;
+        using namespace Kite;
         const auto assets = root / "assets";
         const auto scripts = root / "Scripts";
         std::filesystem::create_directories(assets / "scenes");
@@ -185,7 +185,7 @@ namespace {
             "Project:\n"
             "  SchemaVersion: 2\n"
             "  Name: LintFixture\n"
-            "  StartScene: scenes/Start.axlescene\n"
+            "  StartScene: scenes/Start.kitescene\n"
             "  AssetDirectory: assets\n"
             "  ScriptDirectory: Scripts\n"
             "  DefaultCookProfile: Development\n"
@@ -200,14 +200,14 @@ namespace {
             "      TextureCompressionPolicy: BCn\n"
             "      CompressionLevel: 9\n"
             "      RejectOversizedTextures: " + std::string(shipRejectOversized ? "true" : "false") + "\n";
-        FileSystem::WriteTextFile(root / "Game.axleproj", projYaml);
+        FileSystem::WriteTextFile(root / "Game.kiteproj", projYaml);
 
         WriteValidTga(assets / "textures" / "albedo.tga", 8, 8);
         WriteValidTga(assets / "textures" / "normal.tga", 8, 8);
         WriteValidTga(assets / "textures" / "vfx_spark.tga", 8, 8);
 
-        FileSystem::WriteTextFile(assets / "materials" / "M_Prop.axleasset",
-            "# AxleFileIdentity: 1 3001\n"
+        FileSystem::WriteTextFile(assets / "materials" / "M_Prop.kiteasset",
+            "# KiteFileIdentity: 1 3001\n"
             "Material {\n"
             "  schemaVersion: 1\n"
             "  albedoMap: \"textures/albedo.tga\"\n"
@@ -222,17 +222,17 @@ namespace {
         emitter.Resources.UseTexture = true;
         emitter.Resources.TexturePath = "textures/vfx_spark.tga";
         vfxDef.Emitters.push_back(emitter);
-        VFXAssetCodec::SaveToFile((assets / "vfx" / "Spark.axleasset").string(), vfxDef);
+        VFXAssetCodec::SaveToFile((assets / "vfx" / "Spark.kiteasset").string(), vfxDef);
 
-        FileSystem::WriteTextFile(assets / "ui" / "HUD.axleasset",
-            "# AxleFileIdentity: 1 4001\n"
+        FileSystem::WriteTextFile(assets / "ui" / "HUD.kiteasset",
+            "# KiteFileIdentity: 1 4001\n"
             "Canvas {\n"
             "  id: \"root\"\n"
             "  Image { id: \"rtPrev\" texture: \"rt://minimap\" }\n"
             "}\n");
 
-        FileSystem::WriteTextFile(assets / "prefabs" / "BaseProp.axleasset",
-            "# AxleFileIdentity: 1 6001\n"
+        FileSystem::WriteTextFile(assets / "prefabs" / "BaseProp.kiteasset",
+            "# KiteFileIdentity: 1 6001\n"
             "Prefab {\n"
             "  schemaVersion: 1\n"
             "  name: \"BaseProp\"\n"
@@ -243,11 +243,11 @@ namespace {
             "    tag: \"PropRoot\"\n"
             "    Component {\n"
             "      name: \"MaterialComponent\"\n"
-            "      Property { path: \"AssetPath\" type: \"string\" value: \"materials/M_Prop.axleasset\" }\n"
+            "      Property { path: \"AssetPath\" type: \"string\" value: \"materials/M_Prop.kiteasset\" }\n"
             "    }\n"
             "    Component {\n"
             "      name: \"VFXComponent\"\n"
-            "      Property { path: \"EffectRef\" type: \"string\" value: \"vfx/Spark.axleasset\" }\n"
+            "      Property { path: \"EffectRef\" type: \"string\" value: \"vfx/Spark.kiteasset\" }\n"
             "    }\n"
             "    Component {\n"
             "      name: \"ScriptStackComponent\"\n"
@@ -258,10 +258,10 @@ namespace {
 
         FileSystem::WriteTextFile(scripts / "PlayerScript.cpp",
             "class PlayerScript {};\n"
-            "AXLE_REGISTER_SCRIPT(PlayerScript)\n");
+            "KITE_REGISTER_SCRIPT(PlayerScript)\n");
 
-        FileSystem::WriteTextFile(assets / "scenes" / "Start.axlescene",
-            "# AxleFileIdentity: 1 1001\n"
+        FileSystem::WriteTextFile(assets / "scenes" / "Start.kitescene",
+            "# KiteFileIdentity: 1 1001\n"
             "Scene: Start\n"
             "Entities:\n"
             "  - Entity: 100\n"
@@ -279,45 +279,45 @@ namespace {
             "      Priority: -3\n"
             "    PrefabInstanceComponent:\n"
             "      SourceUUID: 6001\n"
-            "      SourceAssetPath: prefabs/BaseProp.axleasset\n"
+            "      SourceAssetPath: prefabs/BaseProp.kiteasset\n"
             "      InstanceNodeUUID: 1\n"
             "      IsRoot: true\n"
             "    UICanvasComponent:\n"
-            "      AssetPath: ui/HUD.axleasset\n");
+            "      AssetPath: ui/HUD.kiteasset\n");
     }
 
     bool TestPositiveAndDeterminism() {
-        ScopedTempDir sandbox("axle_lint_pass");
+        ScopedTempDir sandbox("kite_lint_pass");
         WriteBaseValidProject(sandbox.Root);
-        const auto projPath = sandbox.Root / "Game.axleproj";
-        Axle::SceneData scene;
-        LINT_CHECK(Axle::SceneDataDocument::Deserialize(Axle::FileSystem::ReadTextFile(
-                   sandbox.Root / "assets/scenes/Start.axlescene"), scene), "Pure-CPU policy scene is loadable");
-        auto actor = scene.GetEntityByUUID(Axle::UUID(100));
-        LINT_CHECK(actor && actor.HasComponent<Axle::SimulationPolicyComponent>(), "Headless SceneData reads authored policy");
-        const auto& policy = actor.GetComponent<Axle::SimulationPolicyComponent>();
-        LINT_CHECK(policy.OptIn && policy.TierOverride == Axle::SimulationTierOverride::Far &&
+        const auto projPath = sandbox.Root / "Game.kiteproj";
+        Kite::SceneData scene;
+        LINT_CHECK(Kite::SceneDataDocument::Deserialize(Kite::FileSystem::ReadTextFile(
+                   sandbox.Root / "assets/scenes/Start.kitescene"), scene), "Pure-CPU policy scene is loadable");
+        auto actor = scene.GetEntityByUUID(Kite::UUID(100));
+        LINT_CHECK(actor && actor.HasComponent<Kite::SimulationPolicyComponent>(), "Headless SceneData reads authored policy");
+        const auto& policy = actor.GetComponent<Kite::SimulationPolicyComponent>();
+        LINT_CHECK(policy.OptIn && policy.TierOverride == Kite::SimulationTierOverride::Far &&
                    policy.Priority == -3 && policy.MaxDeferralTicks == 9, "Headless policy values match scene input");
-        Axle::SceneData resaved;
-        LINT_CHECK(Axle::SceneDataDocument::Deserialize(Axle::SceneDataDocument::Serialize(scene), resaved),
+        Kite::SceneData resaved;
+        LINT_CHECK(Kite::SceneDataDocument::Deserialize(Kite::SceneDataDocument::Serialize(scene), resaved),
                    "Cooker scene rewrite preserves a valid policy document");
-        auto resavedActor = resaved.GetEntityByUUID(Axle::UUID(100));
-        LINT_CHECK(resavedActor && resavedActor.HasComponent<Axle::SimulationPolicyComponent>() &&
-                   resavedActor.GetComponent<Axle::SimulationPolicyComponent>() == policy,
+        auto resavedActor = resaved.GetEntityByUUID(Kite::UUID(100));
+        LINT_CHECK(resavedActor && resavedActor.HasComponent<Kite::SimulationPolicyComponent>() &&
+                   resavedActor.GetComponent<Kite::SimulationPolicyComponent>() == policy,
                    "Cooker scene rewrite preserves authored simulation policy");
 
         const auto res1 = RunCookerProcess(
-            { "lint", "--project", Axle::PathToUtf8(projPath), "--format", "json" },
+            { "lint", "--project", Kite::PathToUtf8(projPath), "--format", "json" },
             sandbox.Root);
         const auto res2 = RunCookerProcess(
-            { "lint", "--project", Axle::PathToUtf8(projPath), "--format", "json" },
+            { "lint", "--project", Kite::PathToUtf8(projPath), "--format", "json" },
             sandbox.Root);
 
         LINT_CHECK(res1.Launched && res1.ExitCode == 0,
                    "Positive project lint exits 0; stderr=" + res1.StdErr + " stdout=" + res1.StdOut);
         LINT_CHECK(!res1.StdOut.empty() && res1.StdOut.front() == '{' &&
                    res1.StdOut.find("[APP]") == std::string::npos &&
-                   res1.StdOut.find("[AXLE]") == std::string::npos,
+                   res1.StdOut.find("[KITE]") == std::string::npos,
                    "JSON stdout contains no logger pollution");
         LINT_CHECK(res1.StdOut.find("\"schemaVersion\":1") != std::string::npos &&
                    res1.StdOut.find("\"status\":\"pass\"") != std::string::npos &&
@@ -330,21 +330,21 @@ namespace {
                    "Repeat lint JSON output is byte-identical");
 
         const auto textRes = RunCookerProcess(
-            { "lint", "--project", Axle::PathToUtf8(projPath), "--format", "text" },
+            { "lint", "--project", Kite::PathToUtf8(projPath), "--format", "text" },
             sandbox.Root);
         LINT_CHECK(textRes.Launched && textRes.ExitCode == 0 &&
-                   textRes.StdOut.find("AxleCooker lint PASS") != std::string::npos,
+                   textRes.StdOut.find("KiteCooker lint PASS") != std::string::npos,
                    "Text format exits 0 cleanly");
 
-        const auto scenePath = sandbox.Root / "assets/scenes/Start.axlescene";
-        auto invalidPolicyScene = Axle::FileSystem::ReadTextFile(scenePath);
+        const auto scenePath = sandbox.Root / "assets/scenes/Start.kitescene";
+        auto invalidPolicyScene = Kite::FileSystem::ReadTextFile(scenePath);
         const std::string deferral = "MaxDeferralTicks: 9";
         const auto deferralOffset = invalidPolicyScene.find(deferral);
         LINT_CHECK(deferralOffset != std::string::npos, "Fixture contains a deferral setting");
         invalidPolicyScene.replace(deferralOffset, deferral.size(), "MaxDeferralTicks: -1");
-        LINT_CHECK(Axle::FileSystem::WriteTextFile(scenePath, invalidPolicyScene), "Write invalid simulation policy");
+        LINT_CHECK(Kite::FileSystem::WriteTextFile(scenePath, invalidPolicyScene), "Write invalid simulation policy");
         const auto invalid = RunCookerProcess(
-            {"lint", "--project", Axle::PathToUtf8(projPath), "--format", "json"}, sandbox.Root);
+            {"lint", "--project", Kite::PathToUtf8(projPath), "--format", "json"}, sandbox.Root);
         LINT_CHECK(invalid.Launched && invalid.ExitCode == 1 &&
                    invalid.StdOut.find("LINT_INVALID_SCENE") != std::string::npos,
                    "Headless lint rejects a negative maximum deferral");
@@ -352,12 +352,12 @@ namespace {
     }
 
     bool TestWarningsAsErrorsAndProfiles() {
-        using namespace Axle;
-        ScopedTempDir sandbox("axle_lint_profile");
+        using namespace Kite;
+        ScopedTempDir sandbox("kite_lint_profile");
         // Development allows downscaling 16x16 (> max 8); Shipping rejects > max 8.
         WriteBaseValidProject(sandbox.Root, 64, false, 64, true);
         WriteValidTga(sandbox.Root / "assets" / "textures" / "albedo.tga", 128, 128);
-        const auto projPath = sandbox.Root / "Game.axleproj";
+        const auto projPath = sandbox.Root / "Game.kiteproj";
 
         const auto devWarn = RunCookerProcess(
             { "lint", "--project", PathToUtf8(projPath), "--profile", "Development", "--format", "json" },
@@ -387,53 +387,53 @@ namespace {
     }
 
     bool TestFailingCasesAndCliExitCodes() {
-        using namespace Axle;
-        const std::filesystem::path cookerExe = AXLE_COOKER_EXE;
-        LINT_CHECK(std::filesystem::is_regular_file(cookerExe), "AxleCooker.exe exists");
+        using namespace Kite;
+        const std::filesystem::path cookerExe = KITE_COOKER_EXE;
+        LINT_CHECK(std::filesystem::is_regular_file(cookerExe), "KiteCooker.exe exists");
 
         // CLI / project load failures => exit code 2
         LINT_CHECK(RunCookerProcess({ "lint" }, cookerExe.parent_path()).ExitCode == 2,
                    "Missing --project returns exit 2");
-        LINT_CHECK(RunCookerProcess({ "lint", "--project", "nonexistent_proj.axleproj" }, cookerExe.parent_path()).ExitCode == 2,
+        LINT_CHECK(RunCookerProcess({ "lint", "--project", "nonexistent_proj.kiteproj" }, cookerExe.parent_path()).ExitCode == 2,
                    "Missing project file returns exit 2");
-        LINT_CHECK(RunCookerProcess({ "lint", "--project", "x.axleproj", "--format", "xml" }, cookerExe.parent_path()).ExitCode == 2,
+        LINT_CHECK(RunCookerProcess({ "lint", "--project", "x.kiteproj", "--format", "xml" }, cookerExe.parent_path()).ExitCode == 2,
                    "Invalid --format returns exit 2");
 
         {
-            ScopedTempDir badProj("axle_lint_badproj");
+            ScopedTempDir badProj("kite_lint_badproj");
             WriteBaseValidProject(badProj.Root);
-            LINT_CHECK(RunCookerProcess({ "lint", "--project", PathToUtf8(badProj.Root / "Game.axleproj"), "--profile", "NoSuchProfile" }, badProj.Root).ExitCode == 2,
+            LINT_CHECK(RunCookerProcess({ "lint", "--project", PathToUtf8(badProj.Root / "Game.kiteproj"), "--profile", "NoSuchProfile" }, badProj.Root).ExitCode == 2,
                        "Unknown --profile returns exit 2");
-            FileSystem::WriteTextFile(badProj.Root / "Legacy.axleproj", "Project:\n  SchemaVersion: 1\n  Name: Old\n");
-            LINT_CHECK(RunCookerProcess({ "lint", "--project", PathToUtf8(badProj.Root / "Legacy.axleproj") }, badProj.Root).ExitCode == 2,
+            FileSystem::WriteTextFile(badProj.Root / "Legacy.kiteproj", "Project:\n  SchemaVersion: 1\n  Name: Old\n");
+            LINT_CHECK(RunCookerProcess({ "lint", "--project", PathToUtf8(badProj.Root / "Legacy.kiteproj") }, badProj.Root).ExitCode == 2,
                        "Legacy SchemaVersion 1 project returns exit 2");
         }
 
         // 1. MissingRequired
         {
-            ScopedTempDir sandbox("axle_lint_missing");
+            ScopedTempDir sandbox("kite_lint_missing");
             WriteBaseValidProject(sandbox.Root);
-            std::filesystem::remove(sandbox.Root / "assets" / "materials" / "M_Prop.axleasset");
+            std::filesystem::remove(sandbox.Root / "assets" / "materials" / "M_Prop.kiteasset");
             const auto res = RunCookerProcess(
-                { "lint", "--project", PathToUtf8(sandbox.Root / "Game.axleproj"), "--format", "json" },
+                { "lint", "--project", PathToUtf8(sandbox.Root / "Game.kiteproj"), "--format", "json" },
                 sandbox.Root);
             LINT_CHECK(res.ExitCode == 1 && res.StdOut.find("LINT_MISSING_REQUIRED") != std::string::npos &&
-                       res.StdOut.find("scenes/Start.axlescene") != std::string::npos,
+                       res.StdOut.find("scenes/Start.kitescene") != std::string::npos,
                        "MissingRequired returns exit 1 with provenance");
         }
 
         // 2. PrefabCycle
         {
-            ScopedTempDir sandbox("axle_lint_cycle");
+            ScopedTempDir sandbox("kite_lint_cycle");
             WriteBaseValidProject(sandbox.Root);
-            FileSystem::WriteTextFile(sandbox.Root / "assets" / "prefabs" / "CycA.axleasset",
-                "# AxleFileIdentity: 1 7001\nPrefab {\n  schemaVersion: 1\n  name: \"CycA\"\n  basePrefabUUID: 7002\n  basePrefabRef: \"prefabs/CycB.axleasset\"\n}\n");
-            FileSystem::WriteTextFile(sandbox.Root / "assets" / "prefabs" / "CycB.axleasset",
-                "# AxleFileIdentity: 1 7002\nPrefab {\n  schemaVersion: 1\n  name: \"CycB\"\n  basePrefabUUID: 7001\n  basePrefabRef: \"prefabs/CycA.axleasset\"\n}\n");
-            FileSystem::WriteTextFile(sandbox.Root / "assets" / "scenes" / "Start.axlescene",
-                "# AxleFileIdentity: 1 1001\nScene: Start\nEntities:\n  - Entity: 10\n    PrefabInstanceComponent:\n      SourceUUID: 7001\n      SourceAssetPath: prefabs/CycA.axleasset\n      InstanceNodeUUID: 1\n      IsRoot: true\n");
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "prefabs" / "CycA.kiteasset",
+                "# KiteFileIdentity: 1 7001\nPrefab {\n  schemaVersion: 1\n  name: \"CycA\"\n  basePrefabUUID: 7002\n  basePrefabRef: \"prefabs/CycB.kiteasset\"\n}\n");
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "prefabs" / "CycB.kiteasset",
+                "# KiteFileIdentity: 1 7002\nPrefab {\n  schemaVersion: 1\n  name: \"CycB\"\n  basePrefabUUID: 7001\n  basePrefabRef: \"prefabs/CycA.kiteasset\"\n}\n");
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "scenes" / "Start.kitescene",
+                "# KiteFileIdentity: 1 1001\nScene: Start\nEntities:\n  - Entity: 10\n    PrefabInstanceComponent:\n      SourceUUID: 7001\n      SourceAssetPath: prefabs/CycA.kiteasset\n      InstanceNodeUUID: 1\n      IsRoot: true\n");
             const auto res = RunCookerProcess(
-                { "lint", "--project", PathToUtf8(sandbox.Root / "Game.axleproj"), "--format", "json" },
+                { "lint", "--project", PathToUtf8(sandbox.Root / "Game.kiteproj"), "--format", "json" },
                 sandbox.Root);
             LINT_CHECK(res.ExitCode == 1 && res.StdOut.find("LINT_PREFAB_CYCLE") != std::string::npos,
                        "PrefabCycle returns exit 1");
@@ -441,12 +441,12 @@ namespace {
 
         // 3. UnresolvedPrefabOverride
         {
-            ScopedTempDir sandbox("axle_lint_unresolved");
+            ScopedTempDir sandbox("kite_lint_unresolved");
             WriteBaseValidProject(sandbox.Root);
-            FileSystem::WriteTextFile(sandbox.Root / "assets" / "scenes" / "Start.axlescene",
-                "# AxleFileIdentity: 1 1001\nScene: Start\nEntities:\n  - Entity: 10\n    PrefabInstanceComponent:\n      SourceUUID: 6001\n      SourceAssetPath: prefabs/BaseProp.axleasset\n      InstanceNodeUUID: 1\n      IsRoot: true\n      UnresolvedOverrides:\n        - TargetNodeUUID: 999999\n          ComponentName: TransformComponent\n          PropertyPath: Translation\n          Value: \"[0, 1, 0]\"\n");
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "scenes" / "Start.kitescene",
+                "# KiteFileIdentity: 1 1001\nScene: Start\nEntities:\n  - Entity: 10\n    PrefabInstanceComponent:\n      SourceUUID: 6001\n      SourceAssetPath: prefabs/BaseProp.kiteasset\n      InstanceNodeUUID: 1\n      IsRoot: true\n      UnresolvedOverrides:\n        - TargetNodeUUID: 999999\n          ComponentName: TransformComponent\n          PropertyPath: Translation\n          Value: \"[0, 1, 0]\"\n");
             const auto res = RunCookerProcess(
-                { "lint", "--project", PathToUtf8(sandbox.Root / "Game.axleproj"), "--format", "json" },
+                { "lint", "--project", PathToUtf8(sandbox.Root / "Game.kiteproj"), "--format", "json" },
                 sandbox.Root);
             LINT_CHECK(res.ExitCode == 1 && res.StdOut.find("LINT_UNRESOLVED_PREFAB_OVERRIDE") != std::string::npos,
                        "UnresolvedPrefabOverride returns exit 1");
@@ -454,12 +454,12 @@ namespace {
 
         // 4. ConflictingTextureUsage
         {
-            ScopedTempDir sandbox("axle_lint_conflict");
+            ScopedTempDir sandbox("kite_lint_conflict");
             WriteBaseValidProject(sandbox.Root);
-            FileSystem::WriteTextFile(sandbox.Root / "assets" / "materials" / "M_Prop.axleasset",
-                "# AxleFileIdentity: 1 3001\nMaterial {\n  schemaVersion: 1\n  albedoMap: \"textures/albedo.tga\"\n  normalMap: \"textures/albedo.tga\"\n}\n");
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "materials" / "M_Prop.kiteasset",
+                "# KiteFileIdentity: 1 3001\nMaterial {\n  schemaVersion: 1\n  albedoMap: \"textures/albedo.tga\"\n  normalMap: \"textures/albedo.tga\"\n}\n");
             const auto res = RunCookerProcess(
-                { "lint", "--project", PathToUtf8(sandbox.Root / "Game.axleproj"), "--format", "json" },
+                { "lint", "--project", PathToUtf8(sandbox.Root / "Game.kiteproj"), "--format", "json" },
                 sandbox.Root);
             LINT_CHECK(res.ExitCode == 1 && res.StdOut.find("LINT_CONFLICTING_TEXTURE_USAGE") != std::string::npos,
                        "ConflictingTextureUsage returns exit 1");
@@ -467,15 +467,15 @@ namespace {
 
         // 5. Corrupt image header + bad TextureDescriptor compression => LINT_INVALID_PROFILE_TEXTURE
         {
-            ScopedTempDir sandbox("axle_lint_badtex");
+            ScopedTempDir sandbox("kite_lint_badtex");
             WriteBaseValidProject(sandbox.Root);
             FileSystem::WriteTextFile(sandbox.Root / "assets" / "textures" / "albedo.tga", "CORRUPT_IMAGE_BYTES");
-            FileSystem::WriteTextFile(sandbox.Root / "assets" / "textures" / "normal.tex.axleasset",
-                "# AxleFileIdentity: 1 3501\nTexture {\n  name: \"norm\"\n  source: \"textures/normal.tga\"\n  type: \"NormalMap\"\n  compression: \"BOGUS_CODEC\"\n}\n");
-            FileSystem::WriteTextFile(sandbox.Root / "assets" / "materials" / "M_Prop.axleasset",
-                "# AxleFileIdentity: 1 3001\nMaterial {\n  schemaVersion: 1\n  albedoMap: \"textures/albedo.tga\"\n  normalMap: \"textures/normal.tex.axleasset\"\n}\n");
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "textures" / "normal.tex.kiteasset",
+                "# KiteFileIdentity: 1 3501\nTexture {\n  name: \"norm\"\n  source: \"textures/normal.tga\"\n  type: \"NormalMap\"\n  compression: \"BOGUS_CODEC\"\n}\n");
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "materials" / "M_Prop.kiteasset",
+                "# KiteFileIdentity: 1 3001\nMaterial {\n  schemaVersion: 1\n  albedoMap: \"textures/albedo.tga\"\n  normalMap: \"textures/normal.tex.kiteasset\"\n}\n");
             const auto res = RunCookerProcess(
-                { "lint", "--project", PathToUtf8(sandbox.Root / "Game.axleproj"), "--format", "json" },
+                { "lint", "--project", PathToUtf8(sandbox.Root / "Game.kiteproj"), "--format", "json" },
                 sandbox.Root);
             LINT_CHECK(res.ExitCode == 1 && res.StdOut.find("LINT_INVALID_PROFILE_TEXTURE") != std::string::npos,
                        "Corrupt texture & invalid TextureDescriptor codec return exit 1");
@@ -483,13 +483,13 @@ namespace {
 
         // 6. MissingScriptSymbol & EditorOnlyLeak
         {
-            ScopedTempDir sandbox("axle_lint_script_leak");
+            ScopedTempDir sandbox("kite_lint_script_leak");
             WriteBaseValidProject(sandbox.Root);
-            FileSystem::WriteTextFile(sandbox.Root / "assets" / "scenes" / "Start.axlescene",
-                "# AxleFileIdentity: 1 1001\nScene: Start\nEntities:\n  - Entity: 10\n    ScriptStackComponent:\n      Slots:\n        - ScriptName: UnregisteredBossAI\n    MeshInstance3D:\n      AssetPath: meshes/raw_source.fbx\n");
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "scenes" / "Start.kitescene",
+                "# KiteFileIdentity: 1 1001\nScene: Start\nEntities:\n  - Entity: 10\n    ScriptStackComponent:\n      Slots:\n        - ScriptName: UnregisteredBossAI\n    MeshInstance3D:\n      AssetPath: meshes/raw_source.fbx\n");
             FileSystem::WriteTextFile(sandbox.Root / "assets" / "meshes" / "raw_source.fbx", "FBX");
             const auto res = RunCookerProcess(
-                { "lint", "--project", PathToUtf8(sandbox.Root / "Game.axleproj"), "--format", "json" },
+                { "lint", "--project", PathToUtf8(sandbox.Root / "Game.kiteproj"), "--format", "json" },
                 sandbox.Root);
             LINT_CHECK(res.ExitCode == 1 &&
                        res.StdOut.find("LINT_MISSING_SCRIPT_SYMBOL") != std::string::npos &&
@@ -499,16 +499,16 @@ namespace {
 
         // 7. Shared Editor Export Preflight blocks cleanly before touching output/staging
         {
-            ScopedTempDir sandbox("axle_lint_preflight");
+            ScopedTempDir sandbox("kite_lint_preflight");
             WriteBaseValidProject(sandbox.Root);
             // Break scene with missing script symbol
-            FileSystem::WriteTextFile(sandbox.Root / "assets" / "scenes" / "Start.axlescene",
-                "# AxleFileIdentity: 1 1001\nScene: Start\nEntities:\n  - Entity: 10\n    ScriptStackComponent:\n      Slots:\n        - ScriptName: MissingRuntimeScript\n");
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "scenes" / "Start.kitescene",
+                "# KiteFileIdentity: 1 1001\nScene: Start\nEntities:\n  - Entity: 10\n    ScriptStackComponent:\n      Slots:\n        - ScriptName: MissingRuntimeScript\n");
 
             std::string preflightErr;
             AssetLintReport report;
             AssetLintOptions opts;
-            LINT_CHECK(!AssetLinter::RunExportPreflight(sandbox.Root / "Game.axleproj", opts, preflightErr, &report),
+            LINT_CHECK(!AssetLinter::RunExportPreflight(sandbox.Root / "Game.kiteproj", opts, preflightErr, &report),
                        "RunExportPreflight fails on failing project");
             LINT_CHECK(preflightErr.find("LINT_MISSING_SCRIPT_SYMBOL") != std::string::npos &&
                        !report.Passed(),
@@ -516,7 +516,7 @@ namespace {
 
             const auto freshExport = sandbox.Root / "FreshExport";
             CookSettings freshSettings;
-            freshSettings.ProjectPath = sandbox.Root / "Game.axleproj";
+            freshSettings.ProjectPath = sandbox.Root / "Game.kiteproj";
             freshSettings.AssetDirectory = sandbox.Root / "assets";
             freshSettings.OutputDirectory = freshExport;
             freshSettings.CopyExecutables = false;
@@ -529,13 +529,13 @@ namespace {
 
             const auto existingExport = sandbox.Root / "ExistingExport";
             std::filesystem::create_directories(existingExport);
-            FileSystem::WriteTextFile(existingExport / "Data.axlepak", "PRIOR_GOOD_PAK");
+            FileSystem::WriteTextFile(existingExport / "Data.kitepak", "PRIOR_GOOD_PAK");
             CookSettings preserveSettings = freshSettings;
             preserveSettings.OutputDirectory = existingExport;
             const auto preserveRes = ProjectCooker::CookProject(preserveSettings);
             LINT_CHECK(!preserveRes.Success &&
-                       FileSystem::ReadTextFile(existingExport / "Data.axlepak") == "PRIOR_GOOD_PAK",
-                       "Failing preflight preserves existing Data.axlepak untouched");
+                       FileSystem::ReadTextFile(existingExport / "Data.kitepak") == "PRIOR_GOOD_PAK",
+                       "Failing preflight preserves existing Data.kitepak untouched");
         }
 
         return true;
@@ -544,7 +544,7 @@ namespace {
 } // namespace
 
 int main() {
-    Axle::Log::Init();
+    Kite::Log::Init();
 
     bool ok = true;
     ok &= TestPositiveAndDeterminism();
@@ -552,9 +552,9 @@ int main() {
     ok &= TestFailingCasesAndCliExitCodes();
 
     if (!ok) {
-        std::cerr << "AxleCookerLintTests FAILED\n";
+        std::cerr << "KiteCookerLintTests FAILED\n";
         return 1;
     }
-    std::cout << "AxleCookerLintTests PASSED\n";
+    std::cout << "KiteCookerLintTests PASSED\n";
     return 0;
 }

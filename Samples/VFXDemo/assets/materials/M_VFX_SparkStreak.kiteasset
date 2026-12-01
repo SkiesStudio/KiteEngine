@@ -1,0 +1,120 @@
+# KiteFileIdentity: 1 10288085872878018733
+Material {
+    schemaVersion: 1
+    name: "M_VFX_SparkStreak"
+    type: "Graph"
+    shadingModel: "DefaultLit"
+    surfaceType: "Transparent"
+    cullMode: "None"
+    depthWrite: false
+
+    Parameters {
+    }
+
+    Graph {
+        Node {
+            id: 1
+            type: "PBRMasterOutput"
+            editorPos: [260, 0]
+            inputs {
+                Pin { name: "BaseColor" type: "Float3" default: [1, 1, 1] }
+                Pin { name: "Metallic" type: "Float" default: 0 }
+                Pin { name: "Roughness" type: "Float" default: 0.6 }
+                Pin { name: "Normal" type: "Float3" default: [0, 0, 1] }
+                Pin { name: "Emission" type: "Float3" default: [0, 0, 0] }
+                Pin { name: "AO" type: "Float" default: 1 }
+                Pin { name: "Opacity" type: "Float" default: 1 }
+            }
+        }
+        Node {
+            id: 2
+            type: "ParticleColor"
+            editorPos: [-260, 120]
+            outputs {
+                Pin { name: "rgba" type: "Float4" }
+                Pin { name: "rgb" type: "Float3" }
+                Pin { name: "a" type: "Float" }
+            }
+        }
+        Node {
+            id: 3
+            type: "InputUV"
+            editorPos: [-520, -40]
+            outputs {
+                Pin { name: "uv" type: "Float2" }
+            }
+        }
+        Node {
+            id: 4
+            type: "SampleTexture2D"
+            editorPos: [-280, -60]
+            properties {
+                texturePath: "textures/vfx_spark_streak.png"
+                colorSpace: "sRGB"
+                sampler: "LinearClamp"
+                fallback: "White"
+            }
+            inputs {
+                Pin { name: "uv" type: "Float2" default: [0.5, 0.5] }
+            }
+            outputs {
+                Pin { name: "rgba" type: "Float4" }
+                Pin { name: "rgb" type: "Float3" }
+                Pin { name: "a" type: "Float" }
+            }
+        }
+        Node {
+            id: 5
+            type: "SoftParticleFade"
+            editorPos: [-240, 280]
+            inputs {
+                Pin { name: "depthDistance" type: "Float" default: 0.25 }
+            }
+            outputs {
+                Pin { name: "fade" type: "Float" }
+            }
+        }
+        Node {
+            id: 7
+            type: "Multiply"
+            editorPos: [0, -20]
+            inputs {
+                Pin { name: "a" type: "Float3" default: [1, 1, 1] }
+                Pin { name: "b" type: "Float3" default: [1, 1, 1] }
+            }
+            outputs { Pin { name: "result" type: "Float3" } }
+        }
+        Node {
+            id: 8
+            type: "Multiply"
+            editorPos: [-20, 140]
+            inputs {
+                Pin { name: "a" type: "Float" default: 1 }
+                Pin { name: "b" type: "Float" default: 1 }
+            }
+            outputs { Pin { name: "result" type: "Float" } }
+        }
+        Node {
+            id: 9
+            type: "Multiply"
+            editorPos: [120, 180]
+            inputs {
+                Pin { name: "a" type: "Float" default: 1 }
+                Pin { name: "b" type: "Float" default: 1 }
+            }
+            outputs { Pin { name: "result" type: "Float" } }
+        }
+        Connections {
+            Connection { from: "3.uv" to: "4.uv" }
+            Connection { from: "4.rgb" to: "7.a" }
+            Connection { from: "2.rgb" to: "7.b" }
+            Connection { from: "7.result" to: "1.Emission" }
+            Connection { from: "7.result" to: "1.BaseColor" }
+            Connection { from: "4.a" to: "8.a" }
+            Connection { from: "2.a" to: "8.b" }
+            Connection { from: "8.result" to: "9.a" }
+            Connection { from: "5.fade" to: "9.b" }
+            Connection { from: "9.result" to: "1.Opacity" }
+        }
+    }
+}

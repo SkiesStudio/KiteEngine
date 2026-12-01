@@ -1,9 +1,9 @@
 #pragma once
-#include <Axle/ParticleEffectSerializer.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/ParticleEffectSerializer.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
 
-namespace Axle::Detail {
+namespace Kite::Detail {
     inline bool WriteParticleAssetAtomically(const std::string& filePath, const std::string& text,
                                              std::vector<VFXDiagnostic>* diagnostics = nullptr) {
         std::string error;
@@ -12,4 +12,4 @@ namespace Axle::Detail {
             diagnostics->push_back({VFXDiagnosticSeverity::Error,"IO_WRITE_FAILED","",error});
         return false;
     }
-} // namespace Axle::Detail
+} // namespace Kite::Detail

@@ -1,34 +1,34 @@
-#include <Axle/ProjectCooker.hpp>
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AssetLinter.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/AssetTypes.hpp>
-#include <Axle/CookGraph.hpp>
-#include <Axle/CookManifest.hpp>
-#include <Axle/ComponentCodec.hpp>
-#include <Axle/CookedTexture.hpp>
-#include <Axle/CryptoHash.hpp>
-#include <Axle/DataComponents.hpp>
-#include <Axle/DerivedCacheStore.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/GeometryCooker.hpp>
-#include <Axle/SkeletalGeometryCooker.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/Project.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/SceneComponentCodec.hpp>
-#include <Axle/SceneData.hpp>
-#include <Axle/SceneDataDocument.hpp>
-#include <Axle/SectionedBinaryContainer.hpp>
-#include <Axle/ShaderPrewarmer.hpp>
-#include <Axle/TextureCooker.hpp>
-#include <Axle/TextureDescriptor.hpp>
-#include <Axle/UUID.hpp>
-#include <Axle/VFXAssetCodec.hpp>
+#include <Kite/ProjectCooker.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AssetLinter.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/AssetTypes.hpp>
+#include <Kite/CookGraph.hpp>
+#include <Kite/CookManifest.hpp>
+#include <Kite/ComponentCodec.hpp>
+#include <Kite/CookedTexture.hpp>
+#include <Kite/CryptoHash.hpp>
+#include <Kite/DataComponents.hpp>
+#include <Kite/DerivedCacheStore.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/GeometryCooker.hpp>
+#include <Kite/SkeletalGeometryCooker.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/SceneComponentCodec.hpp>
+#include <Kite/SceneData.hpp>
+#include <Kite/SceneDataDocument.hpp>
+#include <Kite/SectionedBinaryContainer.hpp>
+#include <Kite/ShaderPrewarmer.hpp>
+#include <Kite/TextureCooker.hpp>
+#include <Kite/TextureDescriptor.hpp>
+#include <Kite/UUID.hpp>
+#include <Kite/VFXAssetCodec.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -49,7 +49,7 @@
 #include <windows.h>
 #endif
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 
@@ -177,7 +177,7 @@ namespace Axle {
         }
 
         std::string ExtractLeadingIdentityLine(std::string_view text) {
-            if (!text.starts_with("# AxleFileIdentity:")) return {};
+            if (!text.starts_with("# KiteFileIdentity:")) return {};
             const size_t eol = text.find('\n');
             if (eol == std::string_view::npos) return {};
             return std::string(text.substr(0, eol + 1));
@@ -382,9 +382,9 @@ namespace Axle {
                     if (!entry.is_regular_file()) continue;
                     auto extension = PathToUtf8(entry.path().extension());
                     std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                    if (extension != ".axlescene" && extension != ".axle" && extension != ".axleasset") continue;
+                    if (extension != ".kitescene" && extension != ".kite" && extension != ".kiteasset") continue;
                     const auto text = FileSystem::ReadTextFile(entry.path());
-                    if (text.find("AxlePlugin_") == std::string::npos) continue;
+                    if (text.find("KitePlugin_") == std::string::npos) continue;
                     if (!settings.ValidatePluginDocument) {
                         result.ErrorMessage = "Plugin data requires a plugin-aware document preflight: " + PathToUtf8(entry.path());
                         return result;
@@ -409,8 +409,8 @@ namespace Axle {
             };
             std::filesystem::path runtimeExe, scriptsDll;
             if (settings.CopyExecutables) {
-                runtimeExe = resolveExecutable("AxleRuntime.exe");
-                if (settings.RequireScriptsDll) scriptsDll = resolveExecutable("AxleScripts.dll");
+                runtimeExe = resolveExecutable("KiteRuntime.exe");
+                if (settings.RequireScriptsDll) scriptsDll = resolveExecutable("KiteScripts.dll");
                 if (runtimeExe.empty() || (settings.RequireScriptsDll && scriptsDll.empty())) {
                     result.ErrorMessage = "Standalone player or scripts module is missing. Build Runtime before exporting executables.";
                     return result;
@@ -442,7 +442,7 @@ namespace Axle {
             std::filesystem::create_directories(outputDir, ec);
             if (ec) {
                 result.ErrorMessage = "Failed to create output directory: " + ec.message();
-                AXLE_ERROR("ProjectCooker: {0}", result.ErrorMessage);
+                KITE_ERROR("ProjectCooker: {0}", result.ErrorMessage);
                 return result;
             }
 
@@ -452,19 +452,19 @@ namespace Axle {
             PackageWriter writer;
             if (!writer.Begin(pkgPath)) {
                 result.ErrorMessage = "Failed to begin package at " + PathToUtf8(pkgPath);
-                AXLE_ERROR("ProjectCooker: {0}", result.ErrorMessage);
+                KITE_ERROR("ProjectCooker: {0}", result.ErrorMessage);
                 return result;
             }
 
-            AXLE_INFO("ProjectCooker: Starting project cooking pipeline -> '{0}'", PathToUtf8(pkgPath));
+            KITE_INFO("ProjectCooker: Starting project cooking pipeline -> '{0}'", PathToUtf8(pkgPath));
 
             // 1. Project Configuration File
             std::filesystem::path projFile = settings.ProjectPath;
             if (projFile.empty() || !std::filesystem::exists(projFile)) {
                 static const std::vector<std::filesystem::path> candidates = {
-                    "Sandbox.axleproj",
-                    "Project.axleproj",
-                    FileSystem::ResolveAssetPath("Sandbox.axleproj")
+                    "Sandbox.kiteproj",
+                    "Project.kiteproj",
+                    FileSystem::ResolveAssetPath("Sandbox.kiteproj")
                 };
                 for (const auto& c : candidates) {
                     if (std::filesystem::exists(c)) {
@@ -475,12 +475,12 @@ namespace Axle {
             }
 
             if (!projFile.empty() && std::filesystem::exists(projFile)) {
-                if (!writer.AddFile("Project.axleproj", projFile)) throw std::runtime_error("Failed to append required package input");
-                if (PathToUtf8(projFile.filename()) != "Project.axleproj") {
+                if (!writer.AddFile("Project.kiteproj", projFile)) throw std::runtime_error("Failed to append required package input");
+                if (PathToUtf8(projFile.filename()) != "Project.kiteproj") {
                     if (!writer.AddFile(PathToUtf8(projFile.filename()), projFile)) throw std::runtime_error("Failed to append required package input");
                 }
                 result.TotalAssetsCooked++;
-                AXLE_INFO("ProjectCooker: Bundled project configuration '{0}'", PathToUtf8(projFile.filename()));
+                KITE_INFO("ProjectCooker: Bundled project configuration '{0}'", PathToUtf8(projFile.filename()));
             }
 
             ProjectCookProfileConfig activeProfile{};
@@ -514,7 +514,7 @@ namespace Axle {
             const auto& assetDir = effectiveAssets;
             std::vector<std::filesystem::path> assetFiles;
             if (std::filesystem::exists(assetDir)) {
-                AXLE_INFO("ProjectCooker: Scanning asset directory '{0}'", PathToUtf8(assetDir));
+                KITE_INFO("ProjectCooker: Scanning asset directory '{0}'", PathToUtf8(assetDir));
                 for (std::filesystem::recursive_directory_iterator it(assetDir), end; it != end; ++it) {
                     if (IsCancelled(settings)) {
                         result.Cancelled = true;
@@ -570,9 +570,9 @@ namespace Axle {
                     }
                     const SHA256Digest productKey = TextureCooker::ComputeTextureProductKey(req, srcHash);
                     const std::string hex16 = productKey.ToHex().substr(0, 16);
-                    const std::string derivedPath = "derived/tex/" + hex16 + ".axletex";
+                    const std::string derivedPath = "derived/tex/" + hex16 + ".kitetex";
 
-                    std::vector<uint8_t> axdcBytes;
+                    std::vector<uint8_t> ktdcBytes;
                     TextureCookResult produced;
                     std::string cacheErr;
                     auto produceTex = [&](std::vector<uint8_t>& outBytes, std::string& outErr) -> bool {
@@ -586,19 +586,19 @@ namespace Axle {
                             outErr = produced.ErrorMessage;
                             return false;
                         }
-                        outBytes = std::move(produced.AxleTexBytes);
+                        outBytes = std::move(produced.KiteTexBytes);
                         return true;
                     };
 
                     if (derivedCache) {
                         bool fromCache = false;
-                        if (!derivedCache->GetOrBuild(productKey, "TEX2", produceTex, axdcBytes, &fromCache, &cacheErr)) {
+                        if (!derivedCache->GetOrBuild(productKey, "TEX2", produceTex, ktdcBytes, &fromCache, &cacheErr)) {
                             throw std::runtime_error(cacheErr.empty() ? ("Failed texture cook: " + req.AuthoredRef) : cacheErr);
                         }
                         if (fromCache) ++result.DerivedCacheHits;
                         else ++result.DerivedCacheMisses;
                     } else {
-                        if (!produceTex(axdcBytes, cacheErr)) {
+                        if (!produceTex(ktdcBytes, cacheErr)) {
                             throw std::runtime_error(cacheErr);
                         }
                     }
@@ -607,7 +607,7 @@ namespace Axle {
                     entry.AuthoredRef = req.AuthoredRef;
                     entry.UsageTag = req.UsageTag;
                     entry.DerivedPath = derivedPath;
-                    entry.SourceRevision = ImageContentRevision(axdcBytes);
+                    entry.SourceRevision = ImageContentRevision(ktdcBytes);
 
                     if (produced.Success) {
                         entry.PixelFormat = CookedPixelFormatToString(produced.PixelFormat);
@@ -617,11 +617,11 @@ namespace Axle {
                     } else {
                         SectionedBinaryReader reader;
                         std::span<const uint8_t> metaSpan;
-                        AxleTextureMetaHeaderV1 hdr{};
-                        if (reader.Parse(axdcBytes, "TEX2") &&
+                        KiteTextureMetaHeaderV1 hdr{};
+                        if (reader.Parse(ktdcBytes, "TEX2") &&
                             reader.ReadSection("META", CookedTextureCodec::SchemaVersion, metaSpan) == SectionedBinaryReader::SectionReadStatus::Ok &&
-                            metaSpan.size() >= sizeof(AxleTextureMetaHeaderV1)) {
-                            std::memcpy(&hdr, metaSpan.data(), sizeof(AxleTextureMetaHeaderV1));
+                            metaSpan.size() >= sizeof(KiteTextureMetaHeaderV1)) {
+                            std::memcpy(&hdr, metaSpan.data(), sizeof(KiteTextureMetaHeaderV1));
                             entry.PixelFormat = CookedPixelFormatToString(static_cast<CookedPixelFormat>(hdr.Format));
                             entry.Width = hdr.Width;
                             entry.Height = hdr.Height;
@@ -630,7 +630,7 @@ namespace Axle {
                     }
 
                     if (emittedDerivedTexPaths.insert(derivedPath).second) {
-                        if (!writer.AddData(derivedPath, axdcBytes.data(), axdcBytes.size(),
+                        if (!writer.AddData(derivedPath, ktdcBytes.data(), ktdcBytes.size(),
                                             UUID(req.SourceUUID), static_cast<uint16_t>(AssetType::Texture))) {
                             throw std::runtime_error("Failed to append cooked texture: " + derivedPath);
                         }
@@ -661,21 +661,21 @@ namespace Axle {
                     }
                     std::string ext = PathToUtf8(path.extension());
                     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                    if (ext != ".axleasset") continue;
+                    if (ext != ".kiteasset") continue;
 
                     AssetDependencyClosure closure;
                     if (settings.InspectAssetDependencies) {
                         std::string inspectErr;
                         if (!settings.InspectAssetDependencies(path, closure, inspectErr)) {
                             result.ErrorMessage = PathToUtf8(path) + ": " + (inspectErr.empty() ? "Dependency inspection failed" : inspectErr);
-                            AXLE_ERROR("ProjectCooker: {0}", result.ErrorMessage);
+                            KITE_ERROR("ProjectCooker: {0}", result.ErrorMessage);
                             return result;
                         }
                     } else if (AssetDSL::PeekAssetKindFromFile(path) == AssetKind::ParticleEmitter) {
                         std::string inspectErr;
                         if (!CollectTypedParticleDeps(path, closure, inspectErr)) {
                             result.ErrorMessage = PathToUtf8(path) + ": " + inspectErr;
-                            AXLE_ERROR("ProjectCooker: {0}", result.ErrorMessage);
+                            KITE_ERROR("ProjectCooker: {0}", result.ErrorMessage);
                             return result;
                         }
                     }
@@ -696,7 +696,7 @@ namespace Axle {
                 for (const auto& candidatePath : assetFiles) {
                     std::string cExt = PathToUtf8(candidatePath.extension());
                     std::transform(cExt.begin(), cExt.end(), cExt.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                    if (cExt != ".axleasset" || AssetDSL::PeekAssetKindFromFile(candidatePath) != AssetKind::SkeletalMesh) {
+                    if (cExt != ".kiteasset" || AssetDSL::PeekAssetKindFromFile(candidatePath) != AssetKind::SkeletalMesh) {
                         continue;
                     }
                     SkeletalMeshDefinition meshDef;
@@ -751,7 +751,7 @@ namespace Axle {
                     std::string virtPath = PathToUtf8(relPath);
                     const std::string normVirt = NormalizeCookRef(virtPath);
                     if (editorOnlySet.count(normVirt) && !requiredRuntimeSet.count(normVirt)) {
-                        AXLE_INFO("ProjectCooker: Stripped EditorOnly asset '{0}'", virtPath);
+                        KITE_INFO("ProjectCooker: Stripped EditorOnly asset '{0}'", virtPath);
                         continue;
                     }
 
@@ -763,8 +763,8 @@ namespace Axle {
                         continue;
                     }
 
-                    if ((ext == ".axle" || ext == ".axlemesh") && settings.BakeMeshesToBinary) {
-                        const auto cacheRel = relPath.parent_path() / ".cache" / (relPath.stem().wstring() + L".axlebin");
+                    if ((ext == ".kite" || ext == ".kitemesh") && settings.BakeMeshesToBinary) {
+                        const auto cacheRel = relPath.parent_path() / ".cache" / (relPath.stem().wstring() + L".kitebin");
                         bool hashOk = false;
                         const SHA256Digest srcHash = SHA256Hasher::ComputeFile(path, &hashOk);
                         if (!hashOk) {
@@ -778,11 +778,11 @@ namespace Axle {
                             meshletProfile, activeProfile.GenerateMeshlets);
 
                         auto produceMesh = [&](std::vector<uint8_t>& outBytes, std::string& outErr) -> bool {
-                            AxleMeshSource mesh;
+                            KiteMeshSource mesh;
                             GeometryCookRequest geomReq;
                             geomReq.LODProfile = lodProfile;
                             geomReq.MeshletProfile = meshletProfile;
-                            if (!AssetSerializer::LoadFromAxleText(path, mesh) ||
+                            if (!AssetSerializer::LoadFromKiteText(path, mesh) ||
                                 !GeometryCooker::CookStaticMeshBinary(
                                     mesh, productKey, geomReq, activeProfile.GenerateMeshLODs,
                                     outBytes, outErr, nullptr, activeProfile.GenerateMeshlets, nullptr)) {
@@ -794,22 +794,22 @@ namespace Axle {
                             return true;
                         };
 
-                        std::vector<uint8_t> axdcBytes;
+                        std::vector<uint8_t> ktdcBytes;
                         std::string cacheErr;
                         if (derivedCache) {
                             bool fromCache = false;
-                            if (!derivedCache->GetOrBuild(productKey, "MESH", produceMesh, axdcBytes, &fromCache, &cacheErr)) {
+                            if (!derivedCache->GetOrBuild(productKey, "MESH", produceMesh, ktdcBytes, &fromCache, &cacheErr)) {
                                 throw std::runtime_error(cacheErr.empty() ? ("Failed derived mesh cache build: " + PathToUtf8(path)) : cacheErr);
                             }
                             if (fromCache) ++result.DerivedCacheHits;
                             else ++result.DerivedCacheMisses;
                         } else {
-                            if (!produceMesh(axdcBytes, cacheErr)) {
+                            if (!produceMesh(ktdcBytes, cacheErr)) {
                                 throw std::runtime_error(cacheErr);
                             }
                         }
 
-                        if (!writer.AddData(PathToUtf8(cacheRel), axdcBytes.data(), axdcBytes.size(), uuid, assetType)) {
+                        if (!writer.AddData(PathToUtf8(cacheRel), ktdcBytes.data(), ktdcBytes.size(), uuid, assetType)) {
                             throw std::runtime_error("Failed to append baked mesh");
                         }
                         result.TotalAssetsCooked++;
@@ -859,22 +859,22 @@ namespace Axle {
                                 geomData, rigSig, productKey, skelReq, activeProfile.GenerateMeshLODs, outBytes, outErr);
                         };
 
-                        std::vector<uint8_t> axdcBytes;
+                        std::vector<uint8_t> ktdcBytes;
                         std::string cacheErr;
                         if (derivedCache) {
                             bool fromCache = false;
-                            if (!derivedCache->GetOrBuild(productKey, "SKLG", produceSkel, axdcBytes, &fromCache, &cacheErr)) {
+                            if (!derivedCache->GetOrBuild(productKey, "SKLG", produceSkel, ktdcBytes, &fromCache, &cacheErr)) {
                                 throw std::runtime_error(cacheErr.empty() ? ("Failed derived skeletal cache build: " + PathToUtf8(path)) : cacheErr);
                             }
                             if (fromCache) ++result.DerivedCacheHits;
                             else ++result.DerivedCacheMisses;
                         } else {
-                            if (!produceSkel(axdcBytes, cacheErr)) {
+                            if (!produceSkel(ktdcBytes, cacheErr)) {
                                 throw std::runtime_error(cacheErr);
                             }
                         }
 
-                        if (!writer.AddData(virtPath, axdcBytes.data(), axdcBytes.size(), uuid, assetType)) {
+                        if (!writer.AddData(virtPath, ktdcBytes.data(), ktdcBytes.size(), uuid, assetType)) {
                             throw std::runtime_error("Failed to append cooked skeletal geometry");
                         }
                         packagedNormPaths.insert(normVirt);
@@ -884,7 +884,7 @@ namespace Axle {
                             progressCb(virtPath, p);
                         }
                         continue;
-                    } else if (settings.CookTextures && ext == ".axleasset" && AssetDSL::PeekAssetKindFromFile(path) == AssetKind::Texture) {
+                    } else if (settings.CookTextures && ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(path) == AssetKind::Texture) {
                         TextureDescriptor td;
                         const std::string tdText = FileSystem::ReadTextFile(path);
                         if (TextureDescriptor::Deserialize(tdText, td) && !td.Source.empty()) {
@@ -944,7 +944,7 @@ namespace Axle {
                     }
 
                     bool wroteStrippedDoc = false;
-                    if (ext == ".axlescene") {
+                    if (ext == ".kitescene") {
                         const std::string sceneText = FileSystem::ReadTextFile(path);
                         std::string strippedScene;
                         size_t prunedCount = 0;
@@ -952,10 +952,10 @@ namespace Axle {
                             if (!writer.AddData(virtPath, strippedScene.data(), strippedScene.size(), uuid, assetType)) {
                                 throw std::runtime_error("Failed to append stripped scene: " + virtPath);
                             }
-                            AXLE_INFO("ProjectCooker: Pruned {0} EditorOnly entity subtree(s) from '{1}'", prunedCount, virtPath);
+                            KITE_INFO("ProjectCooker: Pruned {0} EditorOnly entity subtree(s) from '{1}'", prunedCount, virtPath);
                             wroteStrippedDoc = true;
                         }
-                    } else if (ext == ".axleasset" && AssetDSL::PeekAssetKindFromFile(path) == AssetKind::Prefab) {
+                    } else if (ext == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(path) == AssetKind::Prefab) {
                         const std::string prefabText = FileSystem::ReadTextFile(path);
                         std::string strippedPrefab;
                         size_t prunedCount = 0;
@@ -963,7 +963,7 @@ namespace Axle {
                             if (!writer.AddData(virtPath, strippedPrefab.data(), strippedPrefab.size(), uuid, assetType)) {
                                 throw std::runtime_error("Failed to append stripped prefab: " + virtPath);
                             }
-                            AXLE_INFO("ProjectCooker: Pruned {0} EditorOnly node(s) from prefab '{1}'", prunedCount, virtPath);
+                            KITE_INFO("ProjectCooker: Pruned {0} EditorOnly node(s) from prefab '{1}'", prunedCount, virtPath);
                             wroteStrippedDoc = true;
                         }
                     }
@@ -974,7 +974,7 @@ namespace Axle {
                     packagedNormPaths.insert(normVirt);
                     result.TotalAssetsCooked++;
 
-                    if (ext == ".axleasset") {
+                    if (ext == ".kiteasset") {
                         const AssetKind kind = AssetDSL::PeekAssetKindFromFile(path);
                         if (kind == AssetKind::Material) {
                             const std::string matText = FileSystem::ReadTextFile(path);
@@ -1023,7 +1023,7 @@ namespace Axle {
                         packagedNormPaths.insert(normReq);
                         result.TotalAssetsCooked++;
                     } else {
-                        AXLE_WARN("ProjectCooker: Required dependency '{0}' not found in asset tree", rawReq);
+                        KITE_WARN("ProjectCooker: Required dependency '{0}' not found in asset tree", rawReq);
                     }
                 }
 
@@ -1037,7 +1037,7 @@ namespace Axle {
                 }
             }
 
-            // 3. Engine Resources & Shaders + Unified Prewarm (.axleshader)
+            // 3. Engine Resources & Shaders + Unified Prewarm (.kiteshader)
             std::filesystem::path resolvedShaderDir;
             if (settings.IncludeShaders) {
                 if (IsCancelled(settings)) {
@@ -1066,7 +1066,7 @@ namespace Axle {
                 resolvedShaderDir = shaderDir;
 
                 if (!shaderDir.empty()) {
-                    AXLE_INFO("ProjectCooker: Packaging engine shaders from '{0}'", PathToUtf8(shaderDir));
+                    KITE_INFO("ProjectCooker: Packaging engine shaders from '{0}'", PathToUtf8(shaderDir));
                     for (const auto& entry : std::filesystem::directory_iterator(shaderDir)) {
                         if (IsCancelled(settings)) {
                             result.Cancelled = true;
@@ -1117,7 +1117,7 @@ namespace Axle {
                         result.TotalAssetsCooked++;
                         result.ShadersPrewarmed++;
                     }
-                    AXLE_INFO("ProjectCooker: Prewarmed {0} .axleshader artifact(s) for backends '{1}' (cache hits={2}, misses={3})",
+                    KITE_INFO("ProjectCooker: Prewarmed {0} .kiteshader artifact(s) for backends '{1}' (cache hits={2}, misses={3})",
                         result.ShadersPrewarmed, settings.TargetBackends, prewarmRes.CacheHits, prewarmRes.CacheMisses);
                 }
             }
@@ -1128,7 +1128,7 @@ namespace Axle {
             }
             if (!writer.Finish()) {
                 result.ErrorMessage = "Failed writing final package archive: " + PathToUtf8(pkgPath);
-                AXLE_ERROR("ProjectCooker: {0}", result.ErrorMessage);
+                KITE_ERROR("ProjectCooker: {0}", result.ErrorMessage);
                 return result;
             }
             std::filesystem::remove_all(outputDir / ".cook-cache");
@@ -1136,7 +1136,7 @@ namespace Axle {
             result.PackageSizeBytes = std::filesystem::file_size(pkgPath, ec);
             result.Success = true;
 
-            AXLE_INFO("ProjectCooker: Package archive '{0}' created ({1} assets, {2} KB)",
+            KITE_INFO("ProjectCooker: Package archive '{0}' created ({1} assets, {2} KB)",
                 settings.PackageName, result.TotalAssetsCooked, result.PackageSizeBytes / 1024);
 
             // 5. Copy Standalone Executables & DLLs (omit DXC & loose Resources in Shipping)
@@ -1145,7 +1145,7 @@ namespace Axle {
                     ? settings.ExecutableDirectory
                     : (!runtimeExe.empty() ? runtimeExe.parent_path() : std::filesystem::path{});
                 if (settings.Profile == CookProfile::Shipping) {
-                    for (const auto* companion : {"AxleRuntimeHost.dll", "AxleRuntime.build.receipt"}) {
+                    for (const auto* companion : {"KiteRuntimeHost.dll", "KiteRuntime.build.receipt"}) {
                         if (companionDir.empty()) continue;
                         const auto source = companionDir / companion;
                         if (!std::filesystem::exists(source, ec)) continue;
@@ -1153,7 +1153,7 @@ namespace Axle {
                             std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
                     }
                 } else {
-                    for (const auto* companion : {"AxleRuntimeHost.dll", "dxcompiler.dll", "dxil.dll", "Resources", "AxleRuntime.build.receipt"}) {
+                    for (const auto* companion : {"KiteRuntimeHost.dll", "dxcompiler.dll", "dxil.dll", "Resources", "KiteRuntime.build.receipt"}) {
                         if (companionDir.empty()) continue;
                         const auto source = companionDir / companion;
                         if (!std::filesystem::exists(source, ec)) continue;
@@ -1162,26 +1162,26 @@ namespace Axle {
                     }
                 }
                 if (!runtimeExe.empty()) {
-                    auto targetExe = outputDir / "AxleRuntime.exe";
+                    auto targetExe = outputDir / "KiteRuntime.exe";
                     std::filesystem::copy_file(runtimeExe, targetExe, std::filesystem::copy_options::overwrite_existing, ec);
                     if (!ec) {
                         result.RuntimeCopied = true;
-                        AXLE_INFO("ProjectCooker: Bundled standalone player '{0}' (from '{1}')", PathToUtf8(targetExe), PathToUtf8(runtimeExe));
+                        KITE_INFO("ProjectCooker: Bundled standalone player '{0}' (from '{1}')", PathToUtf8(targetExe), PathToUtf8(runtimeExe));
                     } else {
                         result.Success = false;
                         result.ErrorMessage = "Failed to copy standalone player: " + ec.message();
                         return result;
                     }
                 } else {
-                    AXLE_WARN("ProjectCooker: AxleRuntime.exe not found in search paths. Standalone player was not copied.");
+                    KITE_WARN("ProjectCooker: KiteRuntime.exe not found in search paths. Standalone player was not copied.");
                 }
 
                 if (!scriptsDll.empty()) {
-                    auto targetDll = outputDir / "AxleScripts.dll";
+                    auto targetDll = outputDir / "KiteScripts.dll";
                     std::filesystem::copy_file(scriptsDll, targetDll, std::filesystem::copy_options::overwrite_existing, ec);
                     if (!ec) {
                         result.ScriptsCopied = true;
-                        AXLE_INFO("ProjectCooker: Bundled scripts module '{0}' (from '{1}')", PathToUtf8(targetDll), PathToUtf8(scriptsDll));
+                        KITE_INFO("ProjectCooker: Bundled scripts module '{0}' (from '{1}')", PathToUtf8(targetDll), PathToUtf8(scriptsDll));
                     } else {
                         result.Success = false;
                         result.ErrorMessage = "Failed to copy scripts module: " + ec.message();
@@ -1246,7 +1246,7 @@ namespace Axle {
         }
 
         bool IsAutoMountedPackageName(std::string_view name) {
-            return name == "Data.axlepak" || name == "Game.axlepak" || name == "assets.axlepak";
+            return name == "Data.kitepak" || name == "Game.kitepak" || name == "assets.kitepak";
         }
 
         bool RunStagedRuntimeCheckContent(const std::filesystem::path& stageDir,
@@ -1256,10 +1256,10 @@ namespace Axle {
                                           std::string& outError) {
             outCancelled = false;
 #ifdef _WIN32
-            const std::filesystem::path runtimeExe = stageDir / "AxleRuntime.exe";
+            const std::filesystem::path runtimeExe = stageDir / "KiteRuntime.exe";
             std::error_code ec;
             if (!std::filesystem::is_regular_file(runtimeExe, ec)) {
-                outError = "Staged AxleRuntime.exe is missing for content preflight";
+                outError = "Staged KiteRuntime.exe is missing for content preflight";
                 return false;
             }
 
@@ -1316,7 +1316,7 @@ namespace Axle {
             CloseHandle(logHandle);
 
             if (!launched) {
-                outError = "Failed to launch staged AxleRuntime.exe --check-content (Win32 error " +
+                outError = "Failed to launch staged KiteRuntime.exe --check-content (Win32 error " +
                            std::to_string(::GetLastError()) + ")";
                 return false;
             }
@@ -1339,7 +1339,7 @@ namespace Axle {
                 if (waitRes == WAIT_FAILED) {
                     TerminateProcess(pi.hProcess, 1);
                     WaitForSingleObject(pi.hProcess, 2000);
-                    outError = "WaitForSingleObject failed on staged AxleRuntime.exe --check-content";
+                    outError = "WaitForSingleObject failed on staged KiteRuntime.exe --check-content";
                     return false;
                 }
                 if (IsCancelled(settings)) {
@@ -1352,14 +1352,14 @@ namespace Axle {
                 if (std::chrono::steady_clock::now() - startTime > kTimeout) {
                     TerminateProcess(pi.hProcess, 1);
                     WaitForSingleObject(pi.hProcess, 5000);
-                    outError = "Staged AxleRuntime --check-content timed out";
+                    outError = "Staged KiteRuntime --check-content timed out";
                     return false;
                 }
             }
 
             DWORD exitCode = 1;
             if (!GetExitCodeProcess(pi.hProcess, &exitCode)) {
-                outError = "Failed querying staged AxleRuntime --check-content exit code";
+                outError = "Failed querying staged KiteRuntime --check-content exit code";
                 return false;
             }
             if (exitCode != 0) {
@@ -1375,7 +1375,7 @@ namespace Axle {
                     }
                     tail = content;
                 }
-                outError = "Staged AxleRuntime --check-content failed (exit " + std::to_string(exitCode) + ")";
+                outError = "Staged KiteRuntime --check-content failed (exit " + std::to_string(exitCode) + ")";
                 if (!tail.empty()) {
                     outError += ": " + tail;
                 }
@@ -1430,16 +1430,16 @@ namespace Axle {
             }
 
             std::string runtimeExeSHA256;
-            if (result.RuntimeCopied && std::filesystem::is_regular_file(stageDir / "AxleRuntime.exe", ec)) {
+            if (result.RuntimeCopied && std::filesystem::is_regular_file(stageDir / "KiteRuntime.exe", ec)) {
                 bool exeHashOk = false;
-                const SHA256Digest exeDigest = SHA256Hasher::ComputeFile(stageDir / "AxleRuntime.exe", &exeHashOk);
+                const SHA256Digest exeDigest = SHA256Hasher::ComputeFile(stageDir / "KiteRuntime.exe", &exeHashOk);
                 if (exeHashOk) runtimeExeSHA256 = exeDigest.ToHex();
             }
 
             std::string scriptsDllSHA256;
-            if (result.ScriptsCopied && std::filesystem::is_regular_file(stageDir / "AxleScripts.dll", ec)) {
+            if (result.ScriptsCopied && std::filesystem::is_regular_file(stageDir / "KiteScripts.dll", ec)) {
                 bool dllHashOk = false;
-                const SHA256Digest dllDigest = SHA256Hasher::ComputeFile(stageDir / "AxleScripts.dll", &dllHashOk);
+                const SHA256Digest dllDigest = SHA256Hasher::ComputeFile(stageDir / "KiteScripts.dll", &dllHashOk);
                 if (dllHashOk) scriptsDllSHA256 = dllDigest.ToHex();
             }
 
@@ -1549,7 +1549,7 @@ namespace Axle {
                 result.ErrorMessage = "Package name must be a filename";
                 return result;
             }
-            const bool hasOwnedReceipt = std::filesystem::is_regular_file(output / "AxleExport.receipt") ||
+            const bool hasOwnedReceipt = std::filesystem::is_regular_file(output / "KiteExport.receipt") ||
                                          std::filesystem::is_regular_file(output / "ExportReceipt.json");
             if (std::filesystem::exists(output) && (!std::filesystem::is_directory(output) ||
                 (!std::filesystem::is_empty(output) && !hasOwnedReceipt))) {
@@ -1675,7 +1675,7 @@ namespace Axle {
             if (progressCb) {
                 progressCb("Writing export receipt...", 0.97f);
             }
-            std::ofstream marker(stage / "AxleExport.receipt", std::ios::binary);
+            std::ofstream marker(stage / "KiteExport.receipt", std::ios::binary);
             marker << "schema=1\npackage=" << settings.PackageName << '\n';
             marker.close();
             if (!marker) throw std::runtime_error("Cannot finish export receipt");

@@ -1,0 +1,37 @@
+# KiteFileIdentity: 1 17540071028665604494
+Material {
+    name: "Arena_ConcreteFloor"
+    shader: "ForwardPBR"
+    useCustomShader: false
+    textureMode: "SeparateMaps"
+    surfaceType: "Opaque"
+    cullMode: "Back"
+    alphaCutoff: 0.5
+    depthWrite: true
+    specularHighlights: true
+    environmentReflections: true
+    renderQueue: 2000
+
+    albedoColor: [0.34, 0.35, 0.38, 1]
+    albedoMap: "textures/concrete_diff.jpg"
+    metallic: 0.0
+    roughness: 0.72
+    normalMap: "textures/concrete_nor.jpg"
+    roughnessMap: "textures/concrete_rough.jpg"
+    metallicMap: ""
+    emissiveMap: ""
+    normalStrength: 1
+    occlusionMap: ""
+    occlusionStrength: 1
+    emissionColor: [0, 0, 0]
+    emissionIntensity: 0.0
+    uvTiling: [16, 12]
+    uvOffset: [0, 0]
+    useORMMap: false
+    useAlbedoMap: true
+    useNormalMap: true
+    useRoughnessMap: true
+    useMetallicMap: false
+    useAOMap: false
+    useEmissiveMap: false
+}

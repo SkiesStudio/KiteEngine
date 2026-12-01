@@ -1,34 +1,34 @@
 #include "SceneCodecUserContext.hpp"
-#include <Axle/Path.hpp>
+#include <Kite/Path.hpp>
 #include <cwctype>
 #include <map>
-#include <Axle/AnimationSceneBinding.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/ScenePhysicsBridge.hpp>
-#include <Axle/PrefabComposer.hpp>
-#include <Axle/ComponentCodec.hpp>
-#include <Axle/SceneComponentCodec.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/AudioComponents.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/UIComponents.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/UI/UIParser.hpp>
+#include <Kite/AnimationSceneBinding.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/ScenePhysicsBridge.hpp>
+#include <Kite/PrefabComposer.hpp>
+#include <Kite/ComponentCodec.hpp>
+#include <Kite/SceneComponentCodec.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/AudioComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/UIComponents.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/UI/UIParser.hpp>
 
 #include <sstream>
 #include <iomanip>
 #include <algorithm>
 #include <unordered_map>
 
-namespace Axle {
+namespace Kite {
 
     SceneSerializer::SceneSerializer(Scene* scene, PhysicsScene* physicsScene)
         : m_Scene(scene), m_PhysicsScene(physicsScene) {
@@ -40,7 +40,7 @@ namespace Axle {
 
     bool SceneSerializer::Serialize(const std::filesystem::path& filepath) {
         std::string error;
-        if (!SaveCanvasDocuments(error)) { AXLE_ERROR("SceneSerializer: {0}", error); return false; }
+        if (!SaveCanvasDocuments(error)) { KITE_ERROR("SceneSerializer: {0}", error); return false; }
         const auto serialized = SerializeToString();
         return !serialized.empty() && FileSystem::WriteIdentifiedTextFile(filepath, serialized);
     }
@@ -54,7 +54,7 @@ namespace Axle {
             if (!tracked.empty()) return tracked;
         }
         if (!canvas.AssetPath.empty()) return FileSystem::ResolveAssetPath(PathFromUtf8(canvas.AssetPath));
-        return FileSystem::GetAssetDirectory() / "ui" / (std::to_string(static_cast<std::uint64_t>(entity.GetUUID())) + ".axleasset");
+        return FileSystem::GetAssetDirectory() / "ui" / (std::to_string(static_cast<std::uint64_t>(entity.GetUUID())) + ".kiteasset");
     }
 
     bool SceneSerializer::SaveCanvasDocuments(std::string& error) {
@@ -103,7 +103,7 @@ namespace Axle {
         std::stringstream ss;
         ss << std::fixed << std::setprecision(6);
 
-        ss << "# Axle Scene Definition File\n";
+        ss << "# Kite Scene Definition File\n";
         ss << "Scene: Untitled\n";
         ss << "Entities:\n";
 
@@ -208,7 +208,7 @@ namespace Axle {
     bool SceneSerializer::Deserialize(const std::filesystem::path& filepath) {
         std::string content = FileSystem::ReadTextFile(filepath);
         if (content.empty()) {
-            AXLE_ERROR("SceneSerializer: Could not read scene file: '{0}'", PathToUtf8(filepath));
+            KITE_ERROR("SceneSerializer: Could not read scene file: '{0}'", PathToUtf8(filepath));
             return false;
         }
 
@@ -216,7 +216,7 @@ namespace Axle {
         bool success = DeserializeFromString(content);
         m_ResourceOwnerPath.clear();
         if (success) {
-            AXLE_INFO("SceneSerializer: Successfully loaded scene from '{0}'", PathToUtf8(filepath));
+            KITE_INFO("SceneSerializer: Successfully loaded scene from '{0}'", PathToUtf8(filepath));
         }
         return success;
     }
@@ -363,7 +363,7 @@ namespace Axle {
                 }
                 currentEntity = m_Scene->CreateEntityWithUUID(uuid, "Entity");
                 if (!currentEntity) {
-                    AXLE_ERROR("SceneSerializer: Could not create entity with UUID {0}", uuid);
+                    KITE_ERROR("SceneSerializer: Could not create entity with UUID {0}", uuid);
                     m_Scene->Clear();
                     return false;
                 }
@@ -406,7 +406,7 @@ namespace Axle {
                         false,
                         &authoredPrefabOrders,
                         &expandError)) {
-                    AXLE_ERROR("SceneSerializer: Failed expanding prefab instance: {0}", expandError);
+                    KITE_ERROR("SceneSerializer: Failed expanding prefab instance: {0}", expandError);
                     m_Scene->Clear();
                     return false;
                 }

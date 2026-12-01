@@ -1,25 +1,25 @@
 #include "OcclusionTestSupport.hpp"
 #include "RHIReadback.hpp"
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/RenderService.hpp>
-#include <Axle/VFXRenderTypes.hpp>
-#include <Axle/VFXMaterialBinding.hpp>
-#include <Axle/VFXRenderPlanner.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/LightingService.hpp>
-#include <Axle/MaterialSurfaceShader.hpp>
-#include <Axle/RenderContracts.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/VFXRenderTypes.hpp>
+#include <Kite/VFXMaterialBinding.hpp>
+#include <Kite/VFXRenderPlanner.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/LightingService.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
+#include <Kite/RenderContracts.hpp>
 #include "RenderContractOracles.hpp"
-#include <Axle/RenderGraph.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHIViewTargets.hpp>
-#include <Axle/SceneRenderSettings.hpp>
+#include <Kite/RenderGraph.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
+#include <Kite/SceneRenderSettings.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/packing.hpp>
 #include <algorithm>
@@ -29,8 +29,8 @@
 #include <fstream>
 #include <vector>
 
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 
 namespace {
     bool Read3DSliceRGBA16F(RHITexture& volume, uint32_t sliceZ, std::vector<glm::vec4>& outPixels) {
@@ -323,7 +323,7 @@ bool RunM15FroxelFogTests(RHISceneRenderer& renderer, const std::filesystem::pat
         }
 
         std::vector<glm::vec4> sampledPixels;
-        RENDER_CHECK(Axle::RenderTests::Read(slice2D, sampledPixels) && sampledPixels.size() == kW * kH,
+        RENDER_CHECK(Kite::RenderTests::Read(slice2D, sampledPixels) && sampledPixels.size() == kW * kH,
             "M15-U6-01.1: read back Texture3D sampled slice");
         const float expectedInterpT = 0.5f * (std::exp(-0.15f * 1.0f) + std::exp(-0.15f * 2.0f));
         for (uint32_t y = 0; y < kH; ++y) {
@@ -2111,7 +2111,7 @@ bool RunM15FroxelFogTests(RHISceneRenderer& renderer, const std::filesystem::pat
             {
                 std::ofstream shader(graphPath);
                 shader << AssembleMaterialSurfaceShader("",
-                    "MaterialSurface AxleEvaluateMaterial(float2 uv) { MaterialSurface s=(MaterialSurface)0; "
+                    "MaterialSurface KiteEvaluateMaterial(float2 uv) { MaterialSurface s=(MaterialSurface)0; "
                     "s.Metallic=1; s.Roughness=1; s.AO=1; s.IOR=1.5; s.Emission=float3(0,4,0); return s; }");
                 RENDER_CHECK(shader.good(), "M15-U6-05.1: write canonical Material Graph surface");
             }

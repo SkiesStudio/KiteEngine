@@ -1,15 +1,15 @@
 #include "OcclusionTestSupport.hpp"
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/MaterialSurfaceShader.hpp>
-#include <Axle/RenderContracts.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
+#include <Kite/RenderContracts.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <fstream>
 
-using namespace Axle;
-using namespace Axle::RHI;
-using Axle::RenderTests::Read;
-using Axle::RenderTests::Upload;
+using namespace Kite;
+using namespace Kite::RHI;
+using Kite::RenderTests::Read;
+using Kite::RenderTests::Upload;
 
 bool RunM15OcclusionSurfaceTests(RHISceneRenderer& renderer, const std::filesystem::path& output) {
     constexpr uint32_t size = 64;
@@ -58,7 +58,7 @@ bool RunM15OcclusionSurfaceTests(RHISceneRenderer& renderer, const std::filesyst
             "cbuffer MapParameters : register(b2,space0) { float4 u_MapSettings; };\n"
             "// [TextureColorSpace(Linear)] [TextureSampler(u_MapSampler, LinearClamp)]\n"
             "Texture2D u_TestNormal : register(t0,space1);\nSamplerState u_MapSampler : register(s0,space1);\n",
-            "MaterialSurface AxleEvaluateMaterial(float2 uv) { MaterialSurface s=(MaterialSurface)0; "
+            "MaterialSurface KiteEvaluateMaterial(float2 uv) { MaterialSurface s=(MaterialSurface)0; "
             "s.BaseColor=float3(.6,.4,.2); s.Roughness=.5; s.AO=1; s.IOR=1.5; "
             "s.Emission=float3(.7,.2,.1)*u_MapSettings.y; "
             "float2 xy=u_TestNormal.Sample(u_MapSampler,uv).rg*2-1; "

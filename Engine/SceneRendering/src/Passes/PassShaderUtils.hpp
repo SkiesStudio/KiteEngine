@@ -1,19 +1,19 @@
 #pragma once
 
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/RenderDiagnostics.hpp>
-#include <Axle/RenderGraph.hpp>
-#include <Axle/RenderPass.hpp>
-#include <Axle/ScenePassConstants.hpp>
-#include <Axle/ViewContext.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHIShader.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/RenderDiagnostics.hpp>
+#include <Kite/RenderGraph.hpp>
+#include <Kite/RenderPass.hpp>
+#include <Kite/ScenePassConstants.hpp>
+#include <Kite/ViewContext.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHIShader.hpp>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -22,7 +22,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace Axle::Passes {
+namespace Kite::Passes {
 
     inline std::filesystem::path FindSceneShaderPath(std::string_view shaderFileName) {
         const std::string fileName(shaderFileName);
@@ -87,18 +87,18 @@ namespace Axle::Passes {
                 }
             }
             if (outPath.empty()) {
-                AXLE_CORE_ERROR("{0}: Failed to locate {1}!", ownerLabel, shaderFileName);
+                KITE_CORE_ERROR("{0}: Failed to locate {1}!", ownerLabel, shaderFileName);
                 return false;
             }
             if (outSource.empty()) {
-                AXLE_CORE_ERROR("{0}: Failed to read {1}!", ownerLabel, shaderFileName);
+                KITE_CORE_ERROR("{0}: Failed to read {1}!", ownerLabel, shaderFileName);
                 return false;
             }
             return true;
         }
         outSource = FileSystem::ReadTextFile(outPath);
         if (outSource.empty()) {
-            AXLE_CORE_ERROR("{0}: Failed to read {1}!", ownerLabel, shaderFileName);
+            KITE_CORE_ERROR("{0}: Failed to read {1}!", ownerLabel, shaderFileName);
             return false;
         }
         return true;
@@ -131,7 +131,7 @@ namespace Axle::Passes {
 
         const auto result = RHI::RHIShaderCompiler::Get().Compile(desc);
         if (!result.Success) {
-            AXLE_CORE_ERROR("{0} ({1}): {2}", diagnosticLabel, entryPoint, result.ErrorMessage);
+            KITE_CORE_ERROR("{0} ({1}): {2}", diagnosticLabel, entryPoint, result.ErrorMessage);
             return false;
         }
         outBytecode = result.Bytecode;
@@ -202,7 +202,7 @@ namespace Axle::Passes {
             if (m_Context->View) {
                 m_Context->View->Diagnostics().AddError("graph_begin_failed:" + m_ActivePass + ":" + m_Context->Graph->GetError());
             }
-            AXLE_CORE_ERROR("PassRecorder::BeginPass('{0}') failed: {1}", m_ActivePass, m_Context->Graph->GetError());
+            KITE_CORE_ERROR("PassRecorder::BeginPass('{0}') failed: {1}", m_ActivePass, m_Context->Graph->GetError());
             return false;
         }
 
@@ -237,4 +237,4 @@ namespace Axle::Passes {
         bool m_RenderingActive = false;
     };
 
-} // namespace Axle::Passes
+} // namespace Kite::Passes

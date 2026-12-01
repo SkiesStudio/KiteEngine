@@ -1,5 +1,5 @@
-#include <Axle/DecodedImage.hpp>
-#include <Axle/FileSystem.hpp>
+#include <Kite/DecodedImage.hpp>
+#include <Kite/FileSystem.hpp>
 #include <stb_image.h>
 #include <algorithm>
 #include <cmath>
@@ -8,7 +8,7 @@
 #include <mutex>
 #include <unordered_map>
 
-namespace Axle {
+namespace Kite {
     const char* ImageUsageHintToString(ImageUsageHint hint) {
         switch (hint) {
             case ImageUsageHint::Color_sRGB:  return "Color_sRGB";

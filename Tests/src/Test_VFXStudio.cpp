@@ -1,26 +1,26 @@
 #include "VFXTestHarness.hpp"
 #include "TestWorkspace.hpp"
 
-#include <Axle/VFXStudioPanel.hpp>
-#include <Axle/VFXEditorPanel.hpp>
-#include <Axle/SceneHierarchyPanel.hpp>
-#include <Axle/VFXAssetCodec.hpp>
-#include <Axle/ParticleEffectDefinition.hpp>
-#include <Axle/ParticleModules.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/SceneVFXSystem.hpp>
-#include <Axle/ImGuiLayer.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/RenderService.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
+#include <Kite/VFXStudioPanel.hpp>
+#include <Kite/VFXEditorPanel.hpp>
+#include <Kite/SceneHierarchyPanel.hpp>
+#include <Kite/VFXAssetCodec.hpp>
+#include <Kite/ParticleEffectDefinition.hpp>
+#include <Kite/ParticleModules.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/SceneVFXSystem.hpp>
+#include <Kite/ImGuiLayer.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -35,8 +35,8 @@
 #include <vector>
 
 namespace {
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
 
     struct ImGuiHeadlessContext {
         ImGuiContext* Previous = nullptr;
@@ -95,9 +95,9 @@ namespace {
     }
 
     bool TestDocumentLifecycleSaveRelocateDiscard() {
-        VFXTests::ScopedTempDir temp("axle_vfx_studio_doc");
-        const auto firstPath = temp.Path / "studio_effect.axleasset";
-        const auto relocatedPath = temp.Path / "studio_effect_moved.axleasset";
+        VFXTests::ScopedTempDir temp("kite_vfx_studio_doc");
+        const auto firstPath = temp.Path / "studio_effect.kiteasset";
+        const auto relocatedPath = temp.Path / "studio_effect_moved.kiteasset";
 
         VFXStudioPanel panel;
         panel.NewDocument("StudioDoc");
@@ -266,8 +266,8 @@ namespace {
     }
 
     bool TestEntityInspectorAndAssetInspectorVFXCard() {
-        VFXTests::ScopedTempDir temp("axle_vfx_inspector_card");
-        const auto assetPath = temp.Path / "inspected_effect.axleasset";
+        VFXTests::ScopedTempDir temp("kite_vfx_inspector_card");
+        const auto assetPath = temp.Path / "inspected_effect.kiteasset";
 
         ParticleEffectDefinition authored;
         authored.SchemaVersion = 3;
@@ -281,7 +281,7 @@ namespace {
         em.Config.EmissionRate = 22.0f;
         authored.Emitters.push_back(em);
         VFX_TEST_CHECK(VFXAssetCodec::SaveToFile(assetPath.string(), authored),
-                       "Save inspected VFX .axleasset");
+                       "Save inspected VFX .kiteasset");
 
         Scene scene;
         Entity fxEntity = scene.CreateEntity("VFXTestEntity");
@@ -630,7 +630,7 @@ namespace {
         CHECK_STUDIO(panel.GetGraphDiagnostics().empty(), "Valid graph produces 0 diagnostics");
 
         // Save and reopen round-trip check
-        const auto tmpPath = std::filesystem::temp_directory_path() / "axle_m20_c32_graph_roundtrip.axleasset";
+        const auto tmpPath = std::filesystem::temp_directory_path() / "kite_m20_c32_graph_roundtrip.kiteasset";
         std::filesystem::remove(tmpPath);
         std::string saveErr;
         CHECK_STUDIO(panel.SaveDocumentAs(tmpPath, &saveErr), "Save Graph studio asset succeeds");
@@ -685,24 +685,24 @@ namespace {
 } // namespace
 
 int main(int argc, char** argv) {
-    Axle::Tests::InitializeWorkspace();
+    Kite::Tests::InitializeWorkspace();
 
     bool runGPU = false;
-    Axle::RHI::RHIType gpuBackend = Axle::RHI::RHIType::Direct3D12;
+    Kite::RHI::RHIType gpuBackend = Kite::RHI::RHIType::Direct3D12;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--headless" || arg == "cpu") {
             runGPU = false;
         } else if (arg == "dx12") {
             runGPU = true;
-            gpuBackend = Axle::RHI::RHIType::Direct3D12;
+            gpuBackend = Kite::RHI::RHIType::Direct3D12;
         } else if (arg == "vulkan") {
             runGPU = true;
-            gpuBackend = Axle::RHI::RHIType::Vulkan;
+            gpuBackend = Kite::RHI::RHIType::Vulkan;
         }
     }
 
-    std::cout << "Running AxleVFXStudioTests (CPU/ImGui)...\n";
+    std::cout << "Running KiteVFXStudioTests (CPU/ImGui)...\n";
     if (!TestStudioModesAndWorkspaceRender()) return 1;
     std::cout << "  PASS: TestStudioModesAndWorkspaceRender\n";
     if (!TestDocumentLifecycleSaveRelocateDiscard()) return 1;
@@ -717,12 +717,12 @@ int main(int argc, char** argv) {
     std::cout << "  PASS: TestGraphModeAuthoringUndoAndDiagnostics\n";
 
     if (runGPU) {
-        std::cout << "Running AxleVFXStudioTests (GPU "
-                  << (gpuBackend == Axle::RHI::RHIType::Vulkan ? "Vulkan" : "D3D12") << ")...\n";
+        std::cout << "Running KiteVFXStudioTests (GPU "
+                  << (gpuBackend == Kite::RHI::RHIType::Vulkan ? "Vulkan" : "D3D12") << ")...\n";
         if (!TestGPUStudioWorkspaceRender(gpuBackend)) return 1;
         std::cout << "  PASS: TestGPUStudioWorkspaceRender\n";
     }
 
-    std::cout << "AxleVFXStudioTests ALL PASSED\n";
+    std::cout << "KiteVFXStudioTests ALL PASSED\n";
     return 0;
 }

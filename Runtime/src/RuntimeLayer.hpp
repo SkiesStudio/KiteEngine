@@ -1,27 +1,27 @@
 #pragma once
-#include <Axle/Layer.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/RenderService.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/Project.hpp>
-#include <Axle/ScriptHotReloadManager.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Input.hpp>
-#include <Axle/KeyCodes.hpp>
-#include <Axle/UI/Canvas2D.hpp>
-#include <Axle/UI/UIDocument.hpp>
-#include <Axle/SceneUISystem.hpp>
-#include <Axle/SimulationDriver.hpp>
+#include <Kite/Layer.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/ScriptHotReloadManager.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Input.hpp>
+#include <Kite/KeyCodes.hpp>
+#include <Kite/UI/Canvas2D.hpp>
+#include <Kite/UI/UIDocument.hpp>
+#include <Kite/SceneUISystem.hpp>
+#include <Kite/SimulationDriver.hpp>
 #include "RuntimeComposition.hpp"
 
 #include <memory>
 #include <filesystem>
 #include <vector>
 
-namespace Axle {
+namespace Kite {
 
     class RuntimeLayer : public Layer {
     public:

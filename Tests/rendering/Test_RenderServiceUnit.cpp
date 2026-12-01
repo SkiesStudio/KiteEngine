@@ -1,24 +1,24 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/RenderWorld.hpp>
-#include <Axle/ViewRequest.hpp>
-#include <Axle/RenderService.hpp>
-#include <Axle/RHIObjectPicker.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/MeshResourceResolver.hpp>
-#include <Axle/SceneMeshResourceResolver.hpp>
-#include <Axle/RHI/RHISwitcher.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/PhysicsDebugRenderer.hpp>
-#include <Axle/MaterialComponentCodec.hpp>
-#include <Axle/MaterialCache.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/SceneVFXSystem.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/VFXRenderTypes.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/ViewRequest.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/RHIObjectPicker.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/MeshResourceResolver.hpp>
+#include <Kite/SceneMeshResourceResolver.hpp>
+#include <Kite/RHI/RHISwitcher.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/PhysicsDebugRenderer.hpp>
+#include <Kite/MaterialComponentCodec.hpp>
+#include <Kite/MaterialCache.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/SceneVFXSystem.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/VFXRenderTypes.hpp>
 #include <sstream>
 #include <iostream>
 #include <fstream>
@@ -28,7 +28,7 @@
 #include <atomic>
 #include <thread>
 
-namespace Axle::RenderTests {
+namespace Kite::RenderTests {
 
     static bool Test_RenderOwnershipContract() {
         RenderService service;
@@ -480,7 +480,7 @@ namespace Axle::RenderTests {
         std::vector<std::string> pendingQueue;
         pendingQueue.push_back("assets/mesh1.obj");
         pendingQueue.push_back("assets/mesh2.obj");
-        pendingQueue.push_back("assets/mesh3.axle");
+        pendingQueue.push_back("assets/mesh3.kite");
 
         RENDER_CHECK(pendingQueue.size() == 3, "Pending thumbnail queue initialized");
 
@@ -489,7 +489,7 @@ namespace Axle::RenderTests {
         if (it != pendingQueue.end()) pendingQueue.erase(it);
 
         RENDER_CHECK(pendingQueue.size() == 2, "Invalidated item safely evicted from pending queue");
-        RENDER_CHECK(pendingQueue[0] == "assets/mesh1.obj" && pendingQueue[1] == "assets/mesh3.axle", "Queue integrity preserved");
+        RENDER_CHECK(pendingQueue[0] == "assets/mesh1.obj" && pendingQueue[1] == "assets/mesh3.kite", "Queue integrity preserved");
 
         // Clear all (complete directory change)
         pendingQueue.clear();
@@ -666,7 +666,7 @@ namespace Axle::RenderTests {
         auto canonical=[](const MaterialComponent& material){std::ostringstream out;WriteMaterialComponent(out,material);return out.str();};
         const auto expected=canonical(m);
         RENDER_CHECK(expected.find("not authored")==std::string::npos&&expected.find("CustomShaderGeneration")==std::string::npos,"material persistence excludes renderer feedback");
-        const auto path=root/"advanced.axleasset";
+        const auto path=root/"advanced.kiteasset";
         Scene source;auto entity=source.CreateEntity("Advanced inline material");entity.AddComponent<MaterialComponent>()=m;
         auto assembly=PrefabSerializer::CaptureFromEntity(entity);
         RENDER_CHECK(PrefabSerializer::SavePrefabDocument(path,assembly),"save full inline prefab material");
@@ -702,15 +702,15 @@ namespace Axle::RenderTests {
         const auto a=root/"a",b=root/"b";std::filesystem::create_directories(a);std::filesystem::create_directories(b);
         struct Restore {std::filesystem::path Root=FileSystem::GetAssetDirectory(),Assets=AssetManager::GetAssetDirectory();~Restore(){MaterialCache::ClearMaterialCache();if(Assets.empty())AssetManager::Shutdown();else AssetManager::Init(Assets);FileSystem::SetAssetDirectory(Root);}} restore;
         Material first("First"),second("Second");first.SetAlphaCutoff(0.3f);second.SetAlphaCutoff(0.8f);
-        RENDER_CHECK(first.Save(a/"fx.axleasset")&&second.Save(b/"fx.axleasset"),"two project material identities");
+        RENDER_CHECK(first.Save(a/"fx.kiteasset")&&second.Save(b/"fx.kiteasset"),"two project material identities");
         MaterialCache::ClearMaterialCache();AssetManager::Init(a);
-        auto loaded=MaterialCache::GetMaterial(std::filesystem::path("fx.axleasset"));RENDER_CHECK(bool(loaded),"material authoring cache fixture");loaded->SetAlphaCutoff(0.17f);
-        auto peek=MaterialCache::FindLoadedMaterial("fx.axleasset");
+        auto loaded=MaterialCache::GetMaterial(std::filesystem::path("fx.kiteasset"));RENDER_CHECK(bool(loaded),"material authoring cache fixture");loaded->SetAlphaCutoff(0.17f);
+        auto peek=MaterialCache::FindLoadedMaterial("fx.kiteasset");
         RENDER_CHECK(peek&&peek->GetAlphaCutoff()==0.17f,"read-only material peek preserves unsaved values");
         FileSystem::SetAssetDirectory(b);
-        RENDER_CHECK(!MaterialCache::FindLoadedMaterial("fx.axleasset"),"same relative path in another project cannot return old material");
-        FileSystem::SetAssetDirectory(a);std::filesystem::copy_file(b/"fx.axleasset",a/"fx.axleasset",std::filesystem::copy_options::overwrite_existing);
-        RENDER_CHECK(!MaterialCache::FindLoadedMaterial("fx.axleasset"),"replaced file UUID invalidates cached authoring values");return true;
+        RENDER_CHECK(!MaterialCache::FindLoadedMaterial("fx.kiteasset"),"same relative path in another project cannot return old material");
+        FileSystem::SetAssetDirectory(a);std::filesystem::copy_file(b/"fx.kiteasset",a/"fx.kiteasset",std::filesystem::copy_options::overwrite_existing);
+        RENDER_CHECK(!MaterialCache::FindLoadedMaterial("fx.kiteasset"),"replaced file UUID invalidates cached authoring values");return true;
     }
 
     static bool Test_U10_B1_ReflectionProbeServiceFacadeAndExtraDebugLines() {
@@ -852,16 +852,16 @@ namespace Axle::RenderTests {
         src.DestroyEntity(dupChild);
         src.DestroyEntity(dupRoot);
 
-        // 2. SceneSerializer round-trip (.axlescene)
-        const auto scenePath = root / "full_m15.axlescene";
+        // 2. SceneSerializer round-trip (.kitescene)
+        const auto scenePath = root / "full_m15.kitescene";
         RENDER_CHECK(SceneSerializer(&src).Serialize(scenePath), "M15-U10-04: SceneSerializer::Serialize");
         Scene reloadedScene;
         RENDER_CHECK(SceneSerializer(&reloadedScene).Deserialize(scenePath), "M15-U10-04: SceneSerializer::Deserialize");
         RENDER_CHECK(verifySceneParity(reloadedScene, "M15RigRoot", "M15RigChild"),
             "M15-U10-04: SceneSerializer preserves all M15 lighting/probe/fog/DDGI fields");
 
-        // 3. PrefabSerializer round-trip (.axleasset Serialize -> LoadPrefabDocument -> SavePrefabDocument -> Deserialize)
-        const auto asmPath = root / "full_m15.axleasset";
+        // 3. PrefabSerializer round-trip (.kiteasset Serialize -> LoadPrefabDocument -> SavePrefabDocument -> Deserialize)
+        const auto asmPath = root / "full_m15.kiteasset";
         RENDER_CHECK(PrefabSerializer::Serialize(asmPath, asmRoot), "M15-U10-04: PrefabSerializer::Serialize");
         PrefabDocument loadedData = PrefabSerializer::LoadPrefabDocument(asmPath);
         RENDER_CHECK(loadedData.IsValid &&
@@ -875,7 +875,7 @@ namespace Axle::RenderTests {
             loadedData.RootNode.Children[0].HasComponent("RectLightComponent"),
             "M15-U10-04: PrefabDocument loads all M15 lighting/environment components");
 
-        const auto asmResavedPath = root / "full_m15_resaved.axleasset";
+        const auto asmResavedPath = root / "full_m15_resaved.kiteasset";
         RENDER_CHECK(PrefabSerializer::SavePrefabDocument(asmResavedPath, loadedData), "M15-U10-04: PrefabSerializer::SavePrefabDocument");
         Scene asmTarget;
         Entity spawned = PrefabSerializer::Deserialize(asmResavedPath, &asmTarget, nullptr, {4.0f, 0.0f, 0.0f});
@@ -884,7 +884,7 @@ namespace Axle::RenderTests {
             "M15-U10-04: Prefab round-trip preserves all M15 lighting/probe/fog/DDGI fields");
 
         // Explicit rejection of malformed prefab leaves target Scene clean
-        const auto badAsmPath = root / "broken.axleasset";
+        const auto badAsmPath = root / "broken.kiteasset";
         {
             std::ofstream out(badAsmPath);
             out << "Prefab {\n  schemaVersion: 1\n  rootNodeUUID: 99999\n  Node {\n    nodeUUID: 1\n  }\n}\n";
@@ -931,32 +931,32 @@ namespace Axle::RenderTests {
         return true;
     }
 
-} // namespace Axle::RenderTests
+} // namespace Kite::RenderTests
 
 bool RunRenderServiceUnitTests() {
     std::cout << "  [RenderService] Running RenderService & ViewRequest unit tests...\n";
-    if (!Axle::RenderTests::Test_RenderOwnershipContract()) return false;
-    if (!Axle::RenderTests::Test_LoadedMaterialPeekIdentity()) return false;
-    if (!Axle::RenderTests::Test_AuthoredMaterialRoundTrips()) return false;
-    if (!Axle::RenderTests::Test_ParticleSnapshotHasNoCallbacks()) return false;
-    if (!Axle::RenderTests::Test_ViewRequestDefaults()) return false;
-    if (!Axle::RenderTests::Test_ViewRequestCustomization()) return false;
-    if (!Axle::RenderTests::Test_RenderResultContract()) return false;
-    if (!Axle::RenderTests::Test_RenderServiceTargetValidation()) return false;
-    if (!Axle::RenderTests::Test_RenderServiceMultipleViewKinds()) return false;
-    if (!Axle::RenderTests::Test_RenderCapabilitiesContracts()) return false;
-    if (!Axle::RenderTests::Test_RenderServiceCapabilitiesIntegration()) return false;
-    if (!Axle::RenderTests::Test_PreviewTwoLightsExtraction()) return false;
-    if (!Axle::RenderTests::Test_PreviewMaterialIsolationAndEdits()) return false;
-    if (!Axle::RenderTests::Test_PreviewViewRequestResizeIsolation()) return false;
-    if (!Axle::RenderTests::Test_VFXPreviewIsolationAndMultiEmitter()) return false;
-    if (!Axle::RenderTests::Test_AssemblyPreviewExtractionAndIsolation()) return false;
-    if (!Axle::RenderTests::Test_ThumbnailRenderJobAndCacheContracts()) return false;
-    if (!Axle::RenderTests::Test_StandaloneRuntimeContracts()) return false;
-    if (!Axle::RenderTests::Test_PhysicsDebugAndOverlayContracts()) return false;
-    if (!Axle::RenderTests::Test_U10_B1_ReflectionProbeServiceFacadeAndExtraDebugLines()) return false;
-    if (!Axle::RenderTests::Test_U10_B2_CompleteSceneAssemblyAndCodecRoundTrips()) return false;
-    if (!Axle::RenderTests::Test_U10_C_CapabilityFallbackAndTargetRejection()) return false;
+    if (!Kite::RenderTests::Test_RenderOwnershipContract()) return false;
+    if (!Kite::RenderTests::Test_LoadedMaterialPeekIdentity()) return false;
+    if (!Kite::RenderTests::Test_AuthoredMaterialRoundTrips()) return false;
+    if (!Kite::RenderTests::Test_ParticleSnapshotHasNoCallbacks()) return false;
+    if (!Kite::RenderTests::Test_ViewRequestDefaults()) return false;
+    if (!Kite::RenderTests::Test_ViewRequestCustomization()) return false;
+    if (!Kite::RenderTests::Test_RenderResultContract()) return false;
+    if (!Kite::RenderTests::Test_RenderServiceTargetValidation()) return false;
+    if (!Kite::RenderTests::Test_RenderServiceMultipleViewKinds()) return false;
+    if (!Kite::RenderTests::Test_RenderCapabilitiesContracts()) return false;
+    if (!Kite::RenderTests::Test_RenderServiceCapabilitiesIntegration()) return false;
+    if (!Kite::RenderTests::Test_PreviewTwoLightsExtraction()) return false;
+    if (!Kite::RenderTests::Test_PreviewMaterialIsolationAndEdits()) return false;
+    if (!Kite::RenderTests::Test_PreviewViewRequestResizeIsolation()) return false;
+    if (!Kite::RenderTests::Test_VFXPreviewIsolationAndMultiEmitter()) return false;
+    if (!Kite::RenderTests::Test_AssemblyPreviewExtractionAndIsolation()) return false;
+    if (!Kite::RenderTests::Test_ThumbnailRenderJobAndCacheContracts()) return false;
+    if (!Kite::RenderTests::Test_StandaloneRuntimeContracts()) return false;
+    if (!Kite::RenderTests::Test_PhysicsDebugAndOverlayContracts()) return false;
+    if (!Kite::RenderTests::Test_U10_B1_ReflectionProbeServiceFacadeAndExtraDebugLines()) return false;
+    if (!Kite::RenderTests::Test_U10_B2_CompleteSceneAssemblyAndCodecRoundTrips()) return false;
+    if (!Kite::RenderTests::Test_U10_C_CapabilityFallbackAndTargetRejection()) return false;
     std::cout << "  [RenderService] All RenderService & ViewRequest unit tests passed.\n";
     return true;
 }

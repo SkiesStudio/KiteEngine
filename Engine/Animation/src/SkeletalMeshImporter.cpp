@@ -1,11 +1,11 @@
-#include <Axle/SkeletalMeshImporter.hpp>
-#include <Axle/SkeletalMeshLOD.hpp>
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AnimationResources.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/SkeletalMeshImporter.hpp>
+#include <Kite/SkeletalMeshLOD.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationResources.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/Log.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -17,7 +17,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         std::string SanitizeFileToken(std::string_view raw, std::string_view fallback) {
@@ -213,9 +213,9 @@ namespace Axle {
             return false;
         }
 
-        const std::filesystem::path skelPath = targetDir / (baseToken + "_Skeleton.axleasset");
+        const std::filesystem::path skelPath = targetDir / (baseToken + "_Skeleton.kiteasset");
         const std::filesystem::path geomPath = targetDir / (baseToken + ".skelgeom");
-        const std::filesystem::path meshPath = targetDir / (baseToken + "_Mesh.axleasset");
+        const std::filesystem::path meshPath = targetDir / (baseToken + "_Mesh.kiteasset");
 
         // Preserve IDs if reimporting over an existing character generation.
         std::string existingSkelId;
@@ -297,7 +297,7 @@ namespace Axle {
                 }
                 usedClipNames.insert(uniqueToken);
 
-                std::filesystem::path clipPath = targetDir / (baseToken + "_" + uniqueToken + ".axleasset");
+                std::filesystem::path clipPath = targetDir / (baseToken + "_" + uniqueToken + ".kiteasset");
                 std::string existingClipId;
                 if (std::filesystem::exists(clipPath, ec)) {
                     AnimationClipDefinition prevClip;
@@ -310,7 +310,7 @@ namespace Axle {
             }
         }
 
-        const std::filesystem::path controllerPath = targetDir / (baseToken + "_Controller.axleasset");
+        const std::filesystem::path controllerPath = targetDir / (baseToken + "_Controller.kiteasset");
 
         TransactionalFileGuard guard;
         if (!guard.CapturePrewriteState(skelPath, diagnostic) ||
@@ -337,7 +337,7 @@ namespace Axle {
                       return p;
                   }();
             SHA256Hasher keyHasher;
-            keyHasher.Update("AXLE_IMPORT_SKELGEOM_V1");
+            keyHasher.Update("KITE_IMPORT_SKELGEOM_V1");
             keyHasher.Update(skelDef.CompatibilitySignature);
             keyHasher.Update(meshData.Name);
             keyHasher.Update(SkeletalMeshLODBuilder::ComputeProfileHash(lodProfile).Bytes.data(), 32u);
@@ -483,7 +483,7 @@ namespace Axle {
 
         std::filesystem::path resolvedSkelPath = options.TargetSkeletonPath;
         if (!attachToExisting) {
-            resolvedSkelPath = targetDir / (baseToken + "_Skeleton.axleasset");
+            resolvedSkelPath = targetDir / (baseToken + "_Skeleton.kiteasset");
             std::string existingSkelId;
             if (std::filesystem::exists(resolvedSkelPath, ec)) {
                 SkeletonDefinition prevSkel;
@@ -516,7 +516,7 @@ namespace Axle {
             }
             usedClipNames.insert(uniqueToken);
 
-            std::filesystem::path clipPath = targetDir / (baseToken + "_" + uniqueToken + ".axleasset");
+            std::filesystem::path clipPath = targetDir / (baseToken + "_" + uniqueToken + ".kiteasset");
             std::string existingClipId;
             if (std::filesystem::exists(clipPath, ec)) {
                 AnimationClipDefinition prevClip;
@@ -583,7 +583,7 @@ namespace Axle {
         }
 
         if (diagnostic) *diagnostic = "Unsupported skeletal source format";
-        AXLE_CORE_ERROR("[SkeletalMeshImporter] Unsupported asset format: {}", path.string());
+        KITE_CORE_ERROR("[SkeletalMeshImporter] Unsupported asset format: {}", path.string());
         return false;
     }
 
@@ -602,7 +602,7 @@ namespace Axle {
         }
 
         if (diagnostic) *diagnostic = "Unsupported animation source format";
-        AXLE_CORE_ERROR("[SkeletalMeshImporter] Unsupported animation asset format: {}", path.string());
+        KITE_CORE_ERROR("[SkeletalMeshImporter] Unsupported animation asset format: {}", path.string());
         return false;
     }
 
@@ -851,7 +851,7 @@ namespace Axle {
         }
         outClips.push_back(walkClip);
 
-        AXLE_CORE_INFO("[SkeletalMeshImporter] Created Procedural Biped: {} verts, {} indices, {} bones, {} clips",
+        KITE_CORE_INFO("[SkeletalMeshImporter] Created Procedural Biped: {} verts, {} indices, {} bones, {} clips",
                  outMesh.Vertices.size(), outMesh.Indices.size(), outSkeleton->GetBoneCount(), outClips.size());
         return true;
     }

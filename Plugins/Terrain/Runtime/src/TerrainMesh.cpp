@@ -1,15 +1,15 @@
-#include <AxleTerrain/TerrainMesh.hpp>
-#include <AxleTerrain/TerrainComponent.hpp>
-#include <AxleTerrain/TerrainCollider.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Buffer.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsScene.hpp>
+#include <KiteTerrain/TerrainMesh.hpp>
+#include <KiteTerrain/TerrainComponent.hpp>
+#include <KiteTerrain/TerrainCollider.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Buffer.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsScene.hpp>
 #include <algorithm>
 
-namespace Axle::Terrain {
+namespace Kite::Terrain {
 
     void TerrainMesh::InitializeChunks(
         const TerrainData& terrain,
@@ -141,8 +141,8 @@ namespace Axle::Terrain {
 
         u32 chunkCount = static_cast<u32>(chunks.size());
 
-        // Parallel chunk construction using Axle enkiTS JobSystem
-        Axle::JobSystem::ParallelFor(chunkCount, [&](u32 index) {
+        // Parallel chunk construction using Kite enkiTS JobSystem
+        Kite::JobSystem::ParallelFor(chunkCount, [&](u32 index) {
             BuildChunkGeometry(terrain, chunks[index], chunks[index].CurrentLOD);
         });
     }
@@ -355,4 +355,4 @@ namespace Axle::Terrain {
         }
     }
 
-} // namespace Axle::Terrain
+} // namespace Kite::Terrain

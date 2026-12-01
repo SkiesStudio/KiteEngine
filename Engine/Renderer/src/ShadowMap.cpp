@@ -1,6 +1,6 @@
-#include <Axle/ShadowMap.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/ShadowMap.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/Log.hpp>
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -8,7 +8,7 @@
 #include <array>
 #include <algorithm>
 
-namespace Axle {
+namespace Kite {
 
     ShadowMap::ShadowMap(const ShadowMapSpecification& spec)
         : m_Specification(spec) {
@@ -78,7 +78,7 @@ namespace Axle {
         glReadBuffer(GL_NONE);
 
         if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-            AXLE_CORE_ERROR("OpenGL Cascaded Shadow Map Framebuffer is incomplete! Status: 0x{0:x}", 
+            KITE_CORE_ERROR("OpenGL Cascaded Shadow Map Framebuffer is incomplete! Status: 0x{0:x}", 
                 glCheckFramebufferStatus(GL_FRAMEBUFFER));
         }
 
@@ -135,7 +135,7 @@ namespace Axle {
 
     void ShadowMap::Resize(u32 width, u32 height) {
         if (width == 0 || height == 0 || width > 8192 || height > 8192) {
-            AXLE_CORE_WARN("Attempted to resize ShadowMap to invalid dimensions ({0}, {1})", width, height);
+            KITE_CORE_WARN("Attempted to resize ShadowMap to invalid dimensions ({0}, {1})", width, height);
             return;
         }
         if (m_Specification.Width == width && m_Specification.Height == height) {

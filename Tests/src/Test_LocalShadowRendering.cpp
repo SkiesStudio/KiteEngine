@@ -1,10 +1,10 @@
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/MaterialSurfaceShader.hpp>
-#include <Axle/ScriptHotReloadManager.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
+#include <Kite/ScriptHotReloadManager.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/constants.hpp>
 #include <algorithm>
@@ -15,7 +15,7 @@
 #include <cstring>
 #define CHECK(x) do{if(!(x)){std::cerr<<"FAIL "<<__LINE__<<": " #x "\n";return false;}}while(0)
 namespace {
-using namespace Axle;using namespace Axle::RHI;
+using namespace Kite;using namespace Kite::RHI;
 std::filesystem::path Output;
 std::vector<uint8_t> Read(RHITexture& texture) {
     const auto width=texture.GetWidth(),height=texture.GetHeight();
@@ -113,7 +113,7 @@ bool Native(RHIType backend) {
 
     const auto graphPath = Output / "local-shadow-graph.hlsl";
     const auto graphSource = AssembleMaterialSurfaceShader({}, R"(
-        MaterialSurface AxleEvaluateMaterial(float2 uv) {
+        MaterialSurface KiteEvaluateMaterial(float2 uv) {
             MaterialSurface surface = (MaterialSurface)0;
             surface.BaseColor = float3(0.8, 0.8, 0.8);
             surface.Roughness = 0.8;
@@ -213,5 +213,5 @@ bool Native(RHIType backend) {
 }
 }
 int main(int argc,char** argv){if(argc!=3)return 2;Output=std::filesystem::absolute(argv[2]);std::filesystem::create_directories(Output);
-    try{return Native(std::string(argv[1])=="vulkan"?Axle::RHI::RHIType::Vulkan:Axle::RHI::RHIType::Direct3D12)&&Axle::RHI::GetRHIValidationErrorCount()==0?0:1;}
+    try{return Native(std::string(argv[1])=="vulkan"?Kite::RHI::RHIType::Vulkan:Kite::RHI::RHIType::Direct3D12)&&Kite::RHI::GetRHIValidationErrorCount()==0?0:1;}
     catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}}

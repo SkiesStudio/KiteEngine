@@ -1,16 +1,16 @@
-#include <Axle/JobSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/JobSystemEnkiTS.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/ScriptableEntity.hpp>
-#include <Axle/SimulationDriver.hpp>
-#include <Axle/ParallelECS.hpp>
-#include <Axle/SceneCommandBuffer.hpp>
-#include <Axle/ScenePhysicsBridge.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/JobSystemEnkiTS.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/SimulationDriver.hpp>
+#include <Kite/ParallelECS.hpp>
+#include <Kite/SceneCommandBuffer.hpp>
+#include <Kite/ScenePhysicsBridge.hpp>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -18,7 +18,7 @@
 #include <limits>
 #include <thread>
 
-using namespace Axle;
+using namespace Kite;
 namespace {
 int failures = 0;
 #define CHECK(expr) do { if (!(expr)) { ++failures; std::cerr << __LINE__ << ": " #expr "\n"; } } while (0)

@@ -1,11 +1,11 @@
 #include "TestCommon.hpp"
-#include <Axle/VFXComponents.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/SceneExtraction.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/SceneExtraction.hpp>
 
 static std::string StagedMeshFixturePath(const char* name) {
-    return (std::filesystem::path(AXLE_TEST_WORKSPACE_DIR) / "assets/models" / name).string();
+    return (std::filesystem::path(KITE_TEST_WORKSPACE_DIR) / "assets/models" / name).string();
 }
 
 // =============================================================================
@@ -18,7 +18,7 @@ bool RunTest_Step67_Phase33_Step1_CoreGeometryAndStreamer() {
     std::cout << " (SportsCar, Wheels, Primitives, Heightfield via Streamer)" << std::endl;
     std::cout << "========================================================\n" << std::endl;
 
-    using namespace Axle::RHI;
+    using namespace Kite::RHI;
 
     // [67.1] Comprehensive Vertex Layouts & Attribute Descriptors
     std::cout << "[67.1] Testing Unified 64-Byte RHIVertex3D Layout & NRI Descriptors..." << std::endl;
@@ -96,36 +96,36 @@ bool RunTest_Step67_Phase33_Step1_CoreGeometryAndStreamer() {
     std::cout << "  -> Streamed Cube (24 verts, 36 idx), Sphere, and Plane into Device VRAM via RHIStreamer." << std::endl;
     std::cout << "  -> PASS: Primitive geometry streaming into GPU-resident buffers verified." << std::endl;
 
-    // [67.3] SportsCar Chassis OBJ/axlemesh & Racing Wheel Streaming
+    // [67.3] SportsCar Chassis OBJ/kitemesh & Racing Wheel Streaming
     std::cout << "\n[67.3] Testing SportsCar Chassis & Wheel Geometry Streaming into GPU VRAM..." << std::endl;
-    std::filesystem::path chassisPath = "assets/models/SportsCar_Chassis.axlemesh";
-    std::filesystem::path wheelPath = "assets/models/SportsCar_Wheel.axlemesh";
-    if (!std::filesystem::exists(chassisPath)) chassisPath = "assets/models/SportsCar_Chassis.axlemesh";
-    if (!std::filesystem::exists(wheelPath)) wheelPath = "assets/models/SportsCar_Wheel.axlemesh";
+    std::filesystem::path chassisPath = "assets/models/SportsCar_Chassis.kitemesh";
+    std::filesystem::path wheelPath = "assets/models/SportsCar_Wheel.kitemesh";
+    if (!std::filesystem::exists(chassisPath)) chassisPath = "assets/models/SportsCar_Chassis.kitemesh";
+    if (!std::filesystem::exists(wheelPath)) wheelPath = "assets/models/SportsCar_Wheel.kitemesh";
 
     assert(std::filesystem::exists(chassisPath));
     assert(std::filesystem::exists(wheelPath));
 
-    Axle::AxleMeshSource chassisSource;
-    bool loadChassisOk = Axle::AssetSerializer::LoadFromAxleText(chassisPath, chassisSource);
+    Kite::KiteMeshSource chassisSource;
+    bool loadChassisOk = Kite::AssetSerializer::LoadFromKiteText(chassisPath, chassisSource);
     assert(loadChassisOk);
     assert(!chassisSource.Vertices.empty());
     assert(!chassisSource.Indices.empty());
 
-    auto chassisMesh = RHIMesh::StreamFromAxleMesh(streamer, cmd, chassisSource.Vertices, chassisSource.Indices,
+    auto chassisMesh = RHIMesh::StreamFromKiteMesh(streamer, cmd, chassisSource.Vertices, chassisSource.Indices,
                                                   chassisSource.ColorPrimary, "SportsCar_Chassis");
     assert(chassisMesh != nullptr);
     assert(chassisMesh->IsValid());
     assert(chassisMesh->GetVertexCount() == chassisSource.Vertices.size());
     assert(chassisMesh->GetIndexCount() == chassisSource.Indices.size());
 
-    Axle::AxleMeshSource wheelSource;
-    bool loadWheelOk = Axle::AssetSerializer::LoadFromAxleText(wheelPath, wheelSource);
+    Kite::KiteMeshSource wheelSource;
+    bool loadWheelOk = Kite::AssetSerializer::LoadFromKiteText(wheelPath, wheelSource);
     assert(loadWheelOk);
     assert(!wheelSource.Vertices.empty());
     assert(!wheelSource.Indices.empty());
 
-    auto wheelMesh = RHIMesh::StreamFromAxleMesh(streamer, cmd, wheelSource.Vertices, wheelSource.Indices,
+    auto wheelMesh = RHIMesh::StreamFromKiteMesh(streamer, cmd, wheelSource.Vertices, wheelSource.Indices,
                                                 wheelSource.ColorPrimary, "SportsCar_Wheel");
     assert(wheelMesh != nullptr);
     assert(wheelMesh->IsValid());
@@ -134,7 +134,7 @@ bool RunTest_Step67_Phase33_Step1_CoreGeometryAndStreamer() {
 
     std::cout << "  -> Streamed SportsCar_Chassis (" << chassisMesh->GetVertexCount() << " vertices, " << chassisMesh->GetIndexCount() << " indices) into VRAM." << std::endl;
     std::cout << "  -> Streamed SportsCar_Wheel (" << wheelMesh->GetVertexCount() << " vertices, " << wheelMesh->GetIndexCount() << " indices) into VRAM." << std::endl;
-    std::cout << "  -> PASS: SportsCar chassis OBJ/axlemesh & wheel geometry streamed into GPU-resident VRAM." << std::endl;
+    std::cout << "  -> PASS: SportsCar chassis OBJ/kitemesh & wheel geometry streamed into GPU-resident VRAM." << std::endl;
 
     // [67.4] Procedural Terrain Heightfield Streaming
     std::cout << "\n[67.4] Testing Procedural Terrain Heightfield Streaming with Normals & Splat Weights..." << std::endl;
@@ -206,46 +206,46 @@ bool RunTest_Step68_Phase33_Step1_TransformStreamingAndRHISceneRenderer() {
 
     // [68.1] 128-byte Push Constants & 256-byte Scene Constants Layout & Alignment
     std::cout << "\n[68.1] Testing 128-byte Push Constants & 256-byte Scene Constants Alignment..." << std::endl;
-    static_assert(sizeof(Axle::RHI::RHIObjectPushConstants) == 128, "RHIObjectPushConstants must be exactly 128 bytes (32 DWORDs)");
-    static_assert(sizeof(Axle::RHI::RHISceneConstants) == 256, "RHISceneConstants must be 256 bytes (256-byte CBV alignment)");
+    static_assert(sizeof(Kite::RHI::RHIObjectPushConstants) == 128, "RHIObjectPushConstants must be exactly 128 bytes (32 DWORDs)");
+    static_assert(sizeof(Kite::RHI::RHISceneConstants) == 256, "RHISceneConstants must be 256 bytes (256-byte CBV alignment)");
 
-    assert(sizeof(Axle::RHI::RHIObjectPushConstants) == 128);
-    assert(sizeof(Axle::RHI::RHISceneConstants) == 256);
-    assert(offsetof(Axle::RHI::RHIObjectPushConstants, ModelViewProjection) == 0);
-    assert(offsetof(Axle::RHI::RHIObjectPushConstants, ColorPrimary) == 64);
-    assert(offsetof(Axle::RHI::RHIObjectPushConstants, ColorSecondary) == 80);
-    assert(offsetof(Axle::RHI::RHIObjectPushConstants, Params) == 96);
-    assert(offsetof(Axle::RHI::RHIObjectPushConstants, SunDirAndIntensity) == 112);
+    assert(sizeof(Kite::RHI::RHIObjectPushConstants) == 128);
+    assert(sizeof(Kite::RHI::RHISceneConstants) == 256);
+    assert(offsetof(Kite::RHI::RHIObjectPushConstants, ModelViewProjection) == 0);
+    assert(offsetof(Kite::RHI::RHIObjectPushConstants, ColorPrimary) == 64);
+    assert(offsetof(Kite::RHI::RHIObjectPushConstants, ColorSecondary) == 80);
+    assert(offsetof(Kite::RHI::RHIObjectPushConstants, Params) == 96);
+    assert(offsetof(Kite::RHI::RHIObjectPushConstants, SunDirAndIntensity) == 112);
 
-    assert(offsetof(Axle::RHI::RHISceneConstants, ViewProjection) == 0);
-    assert(offsetof(Axle::RHI::RHISceneConstants, View) == 64);
-    assert(offsetof(Axle::RHI::RHISceneConstants, Projection) == 128);
-    assert(offsetof(Axle::RHI::RHISceneConstants, CameraPosition) == 192);
-    assert(offsetof(Axle::RHI::RHISceneConstants, AmbientLight) == 208);
-    assert(offsetof(Axle::RHI::RHISceneConstants, SunDirection) == 224);
-    assert(offsetof(Axle::RHI::RHISceneConstants, SunColor) == 240);
+    assert(offsetof(Kite::RHI::RHISceneConstants, ViewProjection) == 0);
+    assert(offsetof(Kite::RHI::RHISceneConstants, View) == 64);
+    assert(offsetof(Kite::RHI::RHISceneConstants, Projection) == 128);
+    assert(offsetof(Kite::RHI::RHISceneConstants, CameraPosition) == 192);
+    assert(offsetof(Kite::RHI::RHISceneConstants, AmbientLight) == 208);
+    assert(offsetof(Kite::RHI::RHISceneConstants, SunDirection) == 224);
+    assert(offsetof(Kite::RHI::RHISceneConstants, SunColor) == 240);
 
     // Verify ComputeMVP
     glm::mat4 vp(2.0f);
     glm::mat4 model(3.0f);
     glm::mat4 expectedMVP = vp * model;
-    glm::mat4 computedMVP = Axle::RHI::ComputeMVP(vp, model);
+    glm::mat4 computedMVP = Kite::RHI::ComputeMVP(vp, model);
     assert(computedMVP == expectedMVP);
     std::cout << "  -> PASS: 128B Push Constants & 256B Uniform Buffers perfectly aligned (Vulkan/D3D12 hardware compliant)." << std::endl;
 
     // [68.2] Headless RHI Device & RHIMeshRegistry Asset Caching
     std::cout << "\n[68.2] Testing RHIMeshRegistry Primitive & Model Asset Caching..." << std::endl;
-    auto& rhiDevice = Axle::RHI::RHIDevice::Get();
+    auto& rhiDevice = Kite::RHI::RHIDevice::Get();
     if (!rhiDevice.IsInitialized()) {
-        Axle::RHI::RHIDeviceDesc devDesc;
-        devDesc.PreferredBackend = Axle::RHI::RHIType::Direct3D12;
+        Kite::RHI::RHIDeviceDesc devDesc;
+        devDesc.PreferredBackend = Kite::RHI::RHIType::Direct3D12;
         devDesc.Headless = true;
         devDesc.AllowFallback = true;
         bool devOk = rhiDevice.Init(devDesc);
         assert(devOk);
     }
 
-    auto& meshRegistry = Axle::RHIMeshRegistry::Get();
+    auto& meshRegistry = Kite::RHIMeshRegistry::Get();
     meshRegistry.Init();
 
     auto cube = meshRegistry.GetCube();
@@ -269,14 +269,14 @@ bool RunTest_Step68_Phase33_Step1_TransformStreamingAndRHISceneRenderer() {
     // This cache test owns tiny authored geometry; it does not depend on retired
     // Engine/Resources models or a previous test step populating a registry alias.
     auto loadFixture = [&](const std::string& name, float width) {
-        Axle::AxleMeshSource source;
+        Kite::KiteMeshSource source;
         source.Name = name;
         source.Vertices = {{0,0,0},{width,0,0},{0,1,0}};
         source.Normals = {{0,0,1},{0,0,1},{0,0,1}};
         source.UVs = {{0,0},{1,0},{0,1}};
         source.Indices = {0,1,2};
-        const auto path = std::filesystem::current_path()/(name+".axleasset");
-        assert(Axle::AssetSerializer::SaveToAxleText(path,source));
+        const auto path = std::filesystem::current_path()/(name+".kiteasset");
+        assert(Kite::AssetSerializer::SaveToKiteText(path,source));
         auto mesh = meshRegistry.GetOrCreateMesh(path.string());
         assert(mesh && mesh->IsValid() && mesh->GetVertexCount()==3 && mesh->GetIndexCount()==3);
         assert(meshRegistry.GetOrCreateMesh(path.string())==mesh);
@@ -294,7 +294,7 @@ bool RunTest_Step68_Phase33_Step1_TransformStreamingAndRHISceneRenderer() {
 
     // [68.3] RHISceneRenderer Pipeline Layout & PSO Initialization
     std::cout << "\n[68.3] Testing RHISceneRenderer Pipeline Layout & Graphics PSO Creation..." << std::endl;
-    Axle::RHISceneRenderer sceneRenderer;
+    Kite::RHISceneRenderer sceneRenderer;
     bool rendInitOk = sceneRenderer.Init(rhiDevice);
     assert(rendInitOk);
     assert(sceneRenderer.IsInitialized());
@@ -305,11 +305,11 @@ bool RunTest_Step68_Phase33_Step1_TransformStreamingAndRHISceneRenderer() {
 
     // [68.4] ECS Scene Population (Car, Wheels, Ground Plane, Primitives, Directional Light)
     std::cout << "\n[68.4] Populating ECS Scene with 3D Entities & MeshInstance3D Components..." << std::endl;
-    auto scene = std::make_shared<Axle::Scene>();
+    auto scene = std::make_shared<Kite::Scene>();
 
     // 1. Sun Directional Light
     auto sunEntity = scene->CreateEntity("Sun_DirectionalLight");
-    auto& sunLight = sunEntity.AddComponent<Axle::DirectionalLightComponent>();
+    auto& sunLight = sunEntity.AddComponent<Kite::DirectionalLightComponent>();
     sunLight.Azimuth = 45.0f;
     sunLight.Elevation = 50.0f;
     sunLight.Intensity = 1.25f;
@@ -317,9 +317,9 @@ bool RunTest_Step68_Phase33_Step1_TransformStreamingAndRHISceneRenderer() {
 
     // 2. SportsCar Chassis
     auto carEntity = scene->CreateEntity("SportsCar_Chassis");
-    auto& carTc = carEntity.GetComponent<Axle::TransformComponent>();
+    auto& carTc = carEntity.GetComponent<Kite::TransformComponent>();
     carTc.Translation = glm::vec3(0.0f, 0.5f, 0.0f);
-    carEntity.AddComponent<Axle::MeshInstance3D>(chassis, 0, 1.0f, glm::vec4(0.85f, 0.08f, 0.12f, 1.0f), glm::vec4(0.1f, 0.1f, 0.1f, 1.0f));
+    carEntity.AddComponent<Kite::MeshInstance3D>(chassis, 0, 1.0f, glm::vec4(0.85f, 0.08f, 0.12f, 1.0f), glm::vec4(0.1f, 0.1f, 0.1f, 1.0f));
 
     // 3. Four Wheels
     glm::vec3 wheelOffsets[4] = {
@@ -330,60 +330,60 @@ bool RunTest_Step68_Phase33_Step1_TransformStreamingAndRHISceneRenderer() {
     };
     for (int i = 0; i < 4; ++i) {
         auto wheelEntity = scene->CreateEntity("SportsCar_Wheel_" + std::to_string(i));
-        auto& wtc = wheelEntity.GetComponent<Axle::TransformComponent>();
+        auto& wtc = wheelEntity.GetComponent<Kite::TransformComponent>();
         wtc.Translation = wheelOffsets[i];
-        wheelEntity.AddComponent<Axle::MeshInstance3D>(wheel, 0, 1.0f, glm::vec4(0.15f, 0.15f, 0.15f, 1.0f), glm::vec4(0.8f, 0.8f, 0.8f, 1.0f));
+        wheelEntity.AddComponent<Kite::MeshInstance3D>(wheel, 0, 1.0f, glm::vec4(0.15f, 0.15f, 0.15f, 1.0f), glm::vec4(0.8f, 0.8f, 0.8f, 1.0f));
     }
 
     // 4. Ground Plane
     auto groundEntity = scene->CreateEntity("Ground_Plane");
-    auto& gtc = groundEntity.GetComponent<Axle::TransformComponent>();
+    auto& gtc = groundEntity.GetComponent<Kite::TransformComponent>();
     gtc.Translation = glm::vec3(0.0f, 0.0f, 0.0f);
     gtc.Scale = glm::vec3(10.0f, 1.0f, 10.0f);
-    groundEntity.AddComponent<Axle::MeshInstance3D>(plane, 1, 2.0f, glm::vec4(0.3f, 0.32f, 0.35f, 1.0f), glm::vec4(0.4f, 0.42f, 0.45f, 1.0f));
+    groundEntity.AddComponent<Kite::MeshInstance3D>(plane, 1, 2.0f, glm::vec4(0.3f, 0.32f, 0.35f, 1.0f), glm::vec4(0.4f, 0.42f, 0.45f, 1.0f));
 
     // 5. Procedural Terrain
     auto terrainEntity = scene->CreateEntity("Procedural_Terrain");
-    auto& ttc = terrainEntity.GetComponent<Axle::TransformComponent>();
+    auto& ttc = terrainEntity.GetComponent<Kite::TransformComponent>();
     ttc.Translation = glm::vec3(50.0f, -2.0f, 0.0f);
-    terrainEntity.AddComponent<Axle::MeshInstance3D>(terrain, 2, 1.0f, glm::vec4(1.0f), glm::vec4(1.0f));
+    terrainEntity.AddComponent<Kite::MeshInstance3D>(terrain, 2, 1.0f, glm::vec4(1.0f), glm::vec4(1.0f));
 
     // 6. Primitive Props (Cube, Sphere, Cylinder, Cone)
     auto cubeEntity = scene->CreateEntity("Prop_Cube");
-    cubeEntity.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(-5.0f, 1.0f, 3.0f);
-    cubeEntity.AddComponent<Axle::MeshInstance3D>(cube, 0, 0.5f, glm::vec4(0.2f, 0.7f, 0.3f, 1.0f), glm::vec4(1.0f));
+    cubeEntity.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(-5.0f, 1.0f, 3.0f);
+    cubeEntity.AddComponent<Kite::MeshInstance3D>(cube, 0, 0.5f, glm::vec4(0.2f, 0.7f, 0.3f, 1.0f), glm::vec4(1.0f));
 
     auto sphereEntity = scene->CreateEntity("Prop_Sphere");
-    sphereEntity.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(5.0f, 1.5f, 3.0f);
-    sphereEntity.AddComponent<Axle::MeshInstance3D>(sphere, 0, 0.5f, glm::vec4(0.8f, 0.4f, 0.1f, 1.0f), glm::vec4(1.0f));
+    sphereEntity.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(5.0f, 1.5f, 3.0f);
+    sphereEntity.AddComponent<Kite::MeshInstance3D>(sphere, 0, 0.5f, glm::vec4(0.8f, 0.4f, 0.1f, 1.0f), glm::vec4(1.0f));
 
     auto cylinderEntity = scene->CreateEntity("Prop_Cylinder");
-    cylinderEntity.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(-5.0f, 1.0f, -3.0f);
-    cylinderEntity.AddComponent<Axle::MeshInstance3D>(cylinder, 0, 0.5f, glm::vec4(0.1f, 0.5f, 0.9f, 1.0f), glm::vec4(1.0f));
+    cylinderEntity.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(-5.0f, 1.0f, -3.0f);
+    cylinderEntity.AddComponent<Kite::MeshInstance3D>(cylinder, 0, 0.5f, glm::vec4(0.1f, 0.5f, 0.9f, 1.0f), glm::vec4(1.0f));
 
     auto coneEntity = scene->CreateEntity("Prop_Cone");
-    coneEntity.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(5.0f, 1.0f, -3.0f);
-    coneEntity.AddComponent<Axle::MeshInstance3D>(cone, 0, 0.5f, glm::vec4(0.9f, 0.9f, 0.2f, 1.0f), glm::vec4(1.0f));
+    coneEntity.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(5.0f, 1.0f, -3.0f);
+    coneEntity.AddComponent<Kite::MeshInstance3D>(cone, 0, 0.5f, glm::vec4(0.9f, 0.9f, 0.2f, 1.0f), glm::vec4(1.0f));
 
     std::cout << "  -> Spawned Sun Light, Car Chassis, 4 Wheels, Ground, Terrain, and 4 Primitive Props (11 total entities)." << std::endl;
     std::cout << "  -> PASS: ECS Scene hierarchy and MeshInstance3D components populated." << std::endl;
 
     // [68.5] Offscreen Render Target Allocation & Viewport Scene Dispatch
     std::cout << "\n[68.5] Allocating 1280x720 Color/Depth Targets & Dispatching Viewport Render..." << std::endl;
-    Axle::RHI::RHITexture colorTarget;
-    bool colOk = colorTarget.Init(Axle::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Axle::RHI::RHITextureFormat::RGBA8_UNORM, "ViewportColorTarget"));
+    Kite::RHI::RHITexture colorTarget;
+    bool colOk = colorTarget.Init(Kite::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Kite::RHI::RHITextureFormat::RGBA8_UNORM, "ViewportColorTarget"));
     assert(colOk);
     assert(colorTarget.IsValid());
     assert(colorTarget.GetRTV() != nullptr);
 
-    Axle::RHI::RHITexture depthTarget;
-    bool depthOk = depthTarget.Init(Axle::RHI::RHITextureDesc::DepthStencil2D(1280, 720, Axle::RHI::RHITextureFormat::D32_FLOAT, "ViewportDepthTarget"));
+    Kite::RHI::RHITexture depthTarget;
+    bool depthOk = depthTarget.Init(Kite::RHI::RHITextureDesc::DepthStencil2D(1280, 720, Kite::RHI::RHITextureFormat::D32_FLOAT, "ViewportDepthTarget"));
     assert(depthOk);
     assert(depthTarget.IsValid());
     assert(depthTarget.GetDSV() != nullptr);
 
     // Active Camera overlooking the scene
-    Axle::PerspectiveCamera camera(60.0f, 1280.0f / 720.0f, 0.1f, 1000.0f);
+    Kite::PerspectiveCamera camera(60.0f, 1280.0f / 720.0f, 0.1f, 1000.0f);
     camera.SetPosition(glm::vec3(0.0f, 4.0f, 8.0f));
     camera.SetRotation(glm::vec3(-15.0f, 0.0f, 0.0f));
 
@@ -407,7 +407,7 @@ bool RunTest_Step68_Phase33_Step1_TransformStreamingAndRHISceneRenderer() {
     assert(renderedEntities >= 10);
     assert(drawCalls >= 7);
     assert(batchStats.OpaqueInstancedDrawsSaved >= 3);
-    assert(streamedBytes >= renderedEntities * sizeof(Axle::RHI::RHIObjectPushConstants));
+    assert(streamedBytes >= renderedEntities * sizeof(Kite::RHI::RHIObjectPushConstants));
 
     // Render consecutive frames (Frames 2-5) to verify high-frequency push constant streaming without stalls
     for (int frame = 2; frame <= 5; ++frame) {
@@ -438,7 +438,7 @@ bool RunTest_Step69_Phase33_Step2_UnifiedHLSLShaderPipelineAndForwardPBR() {
     std::cout << " [STEP 69 TEST] UNIFIED HLSL 2021 PIPELINE & FORWARD PBR " << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    auto& compiler = Axle::RHI::RHIShaderCompiler::Get();
+    auto& compiler = Kite::RHI::RHIShaderCompiler::Get();
     if (!compiler.IsInitialized()) {
         bool compInit = compiler.Init();
         assert(compInit);
@@ -462,7 +462,7 @@ bool RunTest_Step69_Phase33_Step2_UnifiedHLSLShaderPipelineAndForwardPBR() {
 
     // [69.1] HLSL 2021 Compiler Configuration & Feature Support
     std::cout << "\n[69.1] Testing HLSL 2021 Standard Compiler Options & Macros..." << std::endl;
-    Axle::RHI::RHIShaderCompileDesc baseDesc;
+    Kite::RHI::RHIShaderCompileDesc baseDesc;
     assert(baseDesc.HLSLVersion == "2021");
     baseDesc.Source = shaderSource;
     baseDesc.SourcePath = shaderPath.string();
@@ -475,9 +475,9 @@ bool RunTest_Step69_Phase33_Step2_UnifiedHLSLShaderPipelineAndForwardPBR() {
     // [69.2] Direct3D 12 (DXIL) Compilation of ForwardPBR.hlsl (Vertex & Pixel Stages)
     std::cout << "\n[69.2] Compiling ForwardPBR.hlsl to Direct3D 12 DXIL..." << std::endl;
     auto vsDxilDesc = baseDesc;
-    vsDxilDesc.Stage = Axle::RHI::RHIShaderStage::Vertex;
+    vsDxilDesc.Stage = Kite::RHI::RHIShaderStage::Vertex;
     vsDxilDesc.EntryPoint = "VSMain";
-    vsDxilDesc.Format = Axle::RHI::RHIShaderFormat::DXIL;
+    vsDxilDesc.Format = Kite::RHI::RHIShaderFormat::DXIL;
     auto vsDxilRes = compiler.Compile(vsDxilDesc);
     if (!vsDxilRes.Success) {
         std::cerr << "VS DXIL Error: " << vsDxilRes.ErrorMessage << std::endl;
@@ -485,12 +485,12 @@ bool RunTest_Step69_Phase33_Step2_UnifiedHLSLShaderPipelineAndForwardPBR() {
     assert(vsDxilRes.Success);
     assert(vsDxilRes.Bytecode.IsValid());
     assert(vsDxilRes.Bytecode.GetSize() > 0);
-    assert(vsDxilRes.Bytecode.Format == Axle::RHI::RHIShaderFormat::DXIL);
+    assert(vsDxilRes.Bytecode.Format == Kite::RHI::RHIShaderFormat::DXIL);
 
     auto psDxilDesc = baseDesc;
-    psDxilDesc.Stage = Axle::RHI::RHIShaderStage::Fragment;
+    psDxilDesc.Stage = Kite::RHI::RHIShaderStage::Fragment;
     psDxilDesc.EntryPoint = "PSMain";
-    psDxilDesc.Format = Axle::RHI::RHIShaderFormat::DXIL;
+    psDxilDesc.Format = Kite::RHI::RHIShaderFormat::DXIL;
     auto psDxilRes = compiler.Compile(psDxilDesc);
     if (!psDxilRes.Success) {
         std::cerr << "PS DXIL Error: " << psDxilRes.ErrorMessage << std::endl;
@@ -498,7 +498,7 @@ bool RunTest_Step69_Phase33_Step2_UnifiedHLSLShaderPipelineAndForwardPBR() {
     assert(psDxilRes.Success);
     assert(psDxilRes.Bytecode.IsValid());
     assert(psDxilRes.Bytecode.GetSize() > 0);
-    assert(psDxilRes.Bytecode.Format == Axle::RHI::RHIShaderFormat::DXIL);
+    assert(psDxilRes.Bytecode.Format == Kite::RHI::RHIShaderFormat::DXIL);
 
     std::cout << "  -> VSMain compiled to DXIL (" << vsDxilRes.Bytecode.GetSize() << " bytes)." << std::endl;
     std::cout << "  -> PSMain compiled to DXIL (" << psDxilRes.Bytecode.GetSize() << " bytes) with Cook-Torrance BRDF." << std::endl;
@@ -507,9 +507,9 @@ bool RunTest_Step69_Phase33_Step2_UnifiedHLSLShaderPipelineAndForwardPBR() {
     // [69.3] Vulkan 1.3 (SPIR-V) Compilation of ForwardPBR.hlsl (Vertex & Pixel Stages)
     std::cout << "\n[69.3] Compiling ForwardPBR.hlsl to Vulkan 1.3 SPIR-V (-spirv -fspv-target-env=vulkan1.3)..." << std::endl;
     auto vsSpvDesc = baseDesc;
-    vsSpvDesc.Stage = Axle::RHI::RHIShaderStage::Vertex;
+    vsSpvDesc.Stage = Kite::RHI::RHIShaderStage::Vertex;
     vsSpvDesc.EntryPoint = "VSMain";
-    vsSpvDesc.Format = Axle::RHI::RHIShaderFormat::SPIRV;
+    vsSpvDesc.Format = Kite::RHI::RHIShaderFormat::SPIRV;
     vsSpvDesc.VulkanTargetEnv = "vulkan1.3";
     vsSpvDesc.EnableVulkanDXLayout = true;
     auto vsSpvRes = compiler.Compile(vsSpvDesc);
@@ -518,7 +518,7 @@ bool RunTest_Step69_Phase33_Step2_UnifiedHLSLShaderPipelineAndForwardPBR() {
     }
     assert(vsSpvRes.Success);
     assert(vsSpvRes.Bytecode.IsValid());
-    assert(vsSpvRes.Bytecode.Format == Axle::RHI::RHIShaderFormat::SPIRV);
+    assert(vsSpvRes.Bytecode.Format == Kite::RHI::RHIShaderFormat::SPIRV);
 
     // Verify SPIR-V magic number (0x07230203)
     assert(vsSpvRes.Bytecode.GetSize() >= 4);
@@ -526,9 +526,9 @@ bool RunTest_Step69_Phase33_Step2_UnifiedHLSLShaderPipelineAndForwardPBR() {
     assert(vsMagic == 0x07230203);
 
     auto psSpvDesc = baseDesc;
-    psSpvDesc.Stage = Axle::RHI::RHIShaderStage::Fragment;
+    psSpvDesc.Stage = Kite::RHI::RHIShaderStage::Fragment;
     psSpvDesc.EntryPoint = "PSMain";
-    psSpvDesc.Format = Axle::RHI::RHIShaderFormat::SPIRV;
+    psSpvDesc.Format = Kite::RHI::RHIShaderFormat::SPIRV;
     psSpvDesc.VulkanTargetEnv = "vulkan1.3";
     psSpvDesc.EnableVulkanDXLayout = true;
     auto psSpvRes = compiler.Compile(psSpvDesc);
@@ -537,7 +537,7 @@ bool RunTest_Step69_Phase33_Step2_UnifiedHLSLShaderPipelineAndForwardPBR() {
     }
     assert(psSpvRes.Success);
     assert(psSpvRes.Bytecode.IsValid());
-    assert(psSpvRes.Bytecode.Format == Axle::RHI::RHIShaderFormat::SPIRV);
+    assert(psSpvRes.Bytecode.Format == Kite::RHI::RHIShaderFormat::SPIRV);
     uint32_t psMagic = *reinterpret_cast<const uint32_t*>(psSpvRes.Bytecode.GetData());
     assert(psMagic == 0x07230203);
 
@@ -588,53 +588,53 @@ bool RunTest_Step69_Phase33_Step2_UnifiedHLSLShaderPipelineAndForwardPBR() {
 
     // [69.6] Live Graphics Pipeline State Object (PSO) Creation & Viewport Dispatch
     std::cout << "\n[69.6] Testing Live PSO Creation & Viewport Scene Dispatch with ForwardPBR..." << std::endl;
-    auto& rhiDevice = Axle::RHI::RHIDevice::Get();
+    auto& rhiDevice = Kite::RHI::RHIDevice::Get();
     if (!rhiDevice.IsInitialized()) {
-        Axle::RHI::RHIDeviceDesc devDesc;
-        devDesc.PreferredBackend = Axle::RHI::RHIType::Direct3D12;
+        Kite::RHI::RHIDeviceDesc devDesc;
+        devDesc.PreferredBackend = Kite::RHI::RHIType::Direct3D12;
         devDesc.Headless = true;
         devDesc.AllowFallback = true;
         bool devOk = rhiDevice.Init(devDesc);
         assert(devOk);
     }
 
-    Axle::RHISceneRenderer sceneRenderer;
+    Kite::RHISceneRenderer sceneRenderer;
     bool rendOk = sceneRenderer.Init(rhiDevice);
     assert(rendOk);
     assert(sceneRenderer.IsInitialized());
     assert(sceneRenderer.GetPipeline() != nullptr);
 
-    auto scene = std::make_shared<Axle::Scene>();
-    auto& meshRegistry = Axle::RHIMeshRegistry::Get();
+    auto scene = std::make_shared<Kite::Scene>();
+    auto& meshRegistry = Kite::RHIMeshRegistry::Get();
     meshRegistry.Init();
 
     // Spawn Sun Light
     auto sun = scene->CreateEntity("Sun_DirectionalLight");
-    auto& sl = sun.AddComponent<Axle::DirectionalLightComponent>();
+    auto& sl = sun.AddComponent<Kite::DirectionalLightComponent>();
     sl.Intensity = 1.5f;
 
     // Spawn PBR metallic sphere
     auto pbrSphere = scene->CreateEntity("PBR_Metallic_Sphere");
-    pbrSphere.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(0.0f, 1.0f, 0.0f);
-    pbrSphere.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetSphere(), 0, 1.0f, glm::vec4(0.95f, 0.2f, 0.1f, 1.0f), glm::vec4(1.0f));
+    pbrSphere.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(0.0f, 1.0f, 0.0f);
+    pbrSphere.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetSphere(), 0, 1.0f, glm::vec4(0.95f, 0.2f, 0.1f, 1.0f), glm::vec4(1.0f));
 
     // Spawn PBR Gold Cube
     auto pbrCube = scene->CreateEntity("PBR_Gold_Cube");
-    pbrCube.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(-3.0f, 1.0f, 0.0f);
-    pbrCube.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetCube(), 0, 1.0f, glm::vec4(1.0f, 0.84f, 0.0f, 1.0f), glm::vec4(1.0f));
+    pbrCube.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(-3.0f, 1.0f, 0.0f);
+    pbrCube.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetCube(), 0, 1.0f, glm::vec4(1.0f, 0.84f, 0.0f, 1.0f), glm::vec4(1.0f));
 
     // Spawn Ground Plane
     auto ground = scene->CreateEntity("PBR_Ground");
-    ground.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetPlane(), 1, 2.0f, glm::vec4(0.3f, 0.3f, 0.3f, 1.0f), glm::vec4(0.6f, 0.6f, 0.6f, 1.0f));
+    ground.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetPlane(), 1, 2.0f, glm::vec4(0.3f, 0.3f, 0.3f, 1.0f), glm::vec4(0.6f, 0.6f, 0.6f, 1.0f));
 
     // Render Target & Camera
-    Axle::RHI::RHITexture colorTarget;
-    colorTarget.Init(Axle::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Axle::RHI::RHITextureFormat::RGBA8_UNORM, "PBRColorTarget"));
+    Kite::RHI::RHITexture colorTarget;
+    colorTarget.Init(Kite::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Kite::RHI::RHITextureFormat::RGBA8_UNORM, "PBRColorTarget"));
 
-    Axle::RHI::RHITexture depthTarget;
-    depthTarget.Init(Axle::RHI::RHITextureDesc::DepthStencil2D(1280, 720, Axle::RHI::RHITextureFormat::D32_FLOAT, "PBRDepthTarget"));
+    Kite::RHI::RHITexture depthTarget;
+    depthTarget.Init(Kite::RHI::RHITextureDesc::DepthStencil2D(1280, 720, Kite::RHI::RHITextureFormat::D32_FLOAT, "PBRDepthTarget"));
 
-    Axle::PerspectiveCamera camera(60.0f, 1280.0f / 720.0f, 0.1f, 1000.0f);
+    Kite::PerspectiveCamera camera(60.0f, 1280.0f / 720.0f, 0.1f, 1000.0f);
     camera.SetPosition(glm::vec3(0.0f, 3.0f, 6.0f));
     camera.SetRotation(glm::vec3(-15.0f, 0.0f, 0.0f));
 
@@ -650,7 +650,7 @@ bool RunTest_Step69_Phase33_Step2_UnifiedHLSLShaderPipelineAndForwardPBR() {
     depthTarget.Shutdown();
     sceneRenderer.Shutdown();
     meshRegistry.Shutdown();
-    Axle::RHI::RHIMaterial::ReleaseDefaultTextures();
+    Kite::RHI::RHIMaterial::ReleaseDefaultTextures();
     rhiDevice.Shutdown();
 
     std::cout << "\n>>> STEP 69 PASSED: Phase 33 Step 2 Unified HLSL 2021 Shader Pipeline & Forward PBR 100% verified! <<<\n" << std::endl;
@@ -669,7 +669,7 @@ bool RunTest_Step70_Phase33_Step2_MetallicRoughnessPBRPipeline() {
     // [70.1] Core PBR Parameters, Physical Clamping & MikkTSpace Normal Evaluation
     std::cout << "\n[70.1] Testing PBR Core Parameters, Physical Clamping & MikkTSpace Normal..." << std::endl;
     {
-        Axle::RHI::RHIMaterial mat("TestMat");
+        Kite::RHI::RHIMaterial mat("TestMat");
         mat.SetBaseColor(glm::vec4(0.8f, 0.4f, 0.2f, 1.0f));
         mat.SetRoughness(0.001f); // should clamp to 0.04
         assert(mat.GetRoughness() >= 0.04f);
@@ -697,7 +697,7 @@ bool RunTest_Step70_Phase33_Step2_MetallicRoughnessPBRPipeline() {
         assert(mat.GetUVScale().x == 2.0f && mat.GetUVScale().y == 4.0f);
 
         // Verify push constants application
-        Axle::RHI::RHIObjectPushConstants pushConsts;
+        Kite::RHI::RHIObjectPushConstants pushConsts;
         mat.ApplyToPushConstants(pushConsts);
         assert(pushConsts.ColorPrimary == glm::vec4(0.8f, 0.4f, 0.2f, 1.0f));
         assert(pushConsts.ColorSecondary == glm::vec4(1.0f, 0.5f, 0.0f, 3.5f));
@@ -713,24 +713,24 @@ bool RunTest_Step70_Phase33_Step2_MetallicRoughnessPBRPipeline() {
     // [70.2] All 6 PBR Texture Map Slots & Fallback Textures
     std::cout << "\n[70.2] Testing All 6 PBR Texture Slots & Fallback Generation..." << std::endl;
     {
-        auto& rhiDevice = Axle::RHI::RHIDevice::Get();
+        auto& rhiDevice = Kite::RHI::RHIDevice::Get();
         if (!rhiDevice.IsInitialized()) {
-            Axle::RHI::RHIDeviceDesc devDesc;
-            devDesc.PreferredBackend = Axle::RHI::RHIType::Direct3D12;
+            Kite::RHI::RHIDeviceDesc devDesc;
+            devDesc.PreferredBackend = Kite::RHI::RHIType::Direct3D12;
             devDesc.Headless = true;
             devDesc.AllowFallback = true;
             bool devOk = rhiDevice.Init(devDesc);
             assert(devOk);
         }
 
-        Axle::RHI::RHIMaterial mat("TexturedMat");
+        Kite::RHI::RHIMaterial mat("TexturedMat");
         // Verify default fallback textures for all 6 slots
-        auto albedoFallback = mat.GetTexture(Axle::RHI::RHITextureSlot::Albedo);
-        auto normalFallback = mat.GetTexture(Axle::RHI::RHITextureSlot::Normal);
-        auto roughFallback = mat.GetTexture(Axle::RHI::RHITextureSlot::Roughness);
-        auto metalFallback = mat.GetTexture(Axle::RHI::RHITextureSlot::Metallic);
-        auto aoFallback = mat.GetTexture(Axle::RHI::RHITextureSlot::AO);
-        auto emissiveFallback = mat.GetTexture(Axle::RHI::RHITextureSlot::Emissive);
+        auto albedoFallback = mat.GetTexture(Kite::RHI::RHITextureSlot::Albedo);
+        auto normalFallback = mat.GetTexture(Kite::RHI::RHITextureSlot::Normal);
+        auto roughFallback = mat.GetTexture(Kite::RHI::RHITextureSlot::Roughness);
+        auto metalFallback = mat.GetTexture(Kite::RHI::RHITextureSlot::Metallic);
+        auto aoFallback = mat.GetTexture(Kite::RHI::RHITextureSlot::AO);
+        auto emissiveFallback = mat.GetTexture(Kite::RHI::RHITextureSlot::Emissive);
 
         assert(albedoFallback != nullptr && albedoFallback->IsValid());
         assert(normalFallback != nullptr && normalFallback->IsValid());
@@ -747,20 +747,20 @@ bool RunTest_Step70_Phase33_Step2_MetallicRoughnessPBRPipeline() {
         assert(emissiveFallback->GetSRV() != nullptr);
 
         // Assign mock/path textures
-        mat.SetTexture(Axle::RHI::RHITextureSlot::Albedo, albedoFallback, "assets/textures/albedo.dds");
-        mat.SetTexture(Axle::RHI::RHITextureSlot::Normal, normalFallback, "assets/textures/normal.dds");
-        mat.SetTexture(Axle::RHI::RHITextureSlot::Roughness, roughFallback, "assets/textures/rough.dds");
-        mat.SetTexture(Axle::RHI::RHITextureSlot::Metallic, metalFallback, "assets/textures/metal.dds");
-        mat.SetTexture(Axle::RHI::RHITextureSlot::AO, aoFallback, "assets/textures/ao.dds");
-        mat.SetTexture(Axle::RHI::RHITextureSlot::Emissive, emissiveFallback, "assets/textures/emissive.dds");
+        mat.SetTexture(Kite::RHI::RHITextureSlot::Albedo, albedoFallback, "assets/textures/albedo.dds");
+        mat.SetTexture(Kite::RHI::RHITextureSlot::Normal, normalFallback, "assets/textures/normal.dds");
+        mat.SetTexture(Kite::RHI::RHITextureSlot::Roughness, roughFallback, "assets/textures/rough.dds");
+        mat.SetTexture(Kite::RHI::RHITextureSlot::Metallic, metalFallback, "assets/textures/metal.dds");
+        mat.SetTexture(Kite::RHI::RHITextureSlot::AO, aoFallback, "assets/textures/ao.dds");
+        mat.SetTexture(Kite::RHI::RHITextureSlot::Emissive, emissiveFallback, "assets/textures/emissive.dds");
 
-        assert(mat.HasTexture(Axle::RHI::RHITextureSlot::Albedo));
-        assert(mat.HasTexture(Axle::RHI::RHITextureSlot::Normal));
-        assert(mat.HasTexture(Axle::RHI::RHITextureSlot::Roughness));
-        assert(mat.HasTexture(Axle::RHI::RHITextureSlot::Metallic));
-        assert(mat.HasTexture(Axle::RHI::RHITextureSlot::AO));
-        assert(mat.HasTexture(Axle::RHI::RHITextureSlot::Emissive));
-        assert(mat.GetShadingModel() == Axle::RHI::RHIShadingModel::TexturedPBR);
+        assert(mat.HasTexture(Kite::RHI::RHITextureSlot::Albedo));
+        assert(mat.HasTexture(Kite::RHI::RHITextureSlot::Normal));
+        assert(mat.HasTexture(Kite::RHI::RHITextureSlot::Roughness));
+        assert(mat.HasTexture(Kite::RHI::RHITextureSlot::Metallic));
+        assert(mat.HasTexture(Kite::RHI::RHITextureSlot::AO));
+        assert(mat.HasTexture(Kite::RHI::RHITextureSlot::Emissive));
+        assert(mat.GetShadingModel() == Kite::RHI::RHIShadingModel::TexturedPBR);
 
         std::cout << "  -> Default GPU fallbacks: White (1x1), Flat Normal (1x1), 0.5 Roughness (1x1), Black (1x1) verified." << std::endl;
         std::cout << "  -> All 6 texture map slots assigned and verified with valid SRVs." << std::endl;
@@ -770,34 +770,34 @@ bool RunTest_Step70_Phase33_Step2_MetallicRoughnessPBRPipeline() {
     // [70.3] Automotive & Industrial PBR Presets
     std::cout << "\n[70.3] Testing Automotive & Industrial PBR Presets..." << std::endl;
     {
-        auto carRed = Axle::RHI::RHIMaterial::CreateCarPaintRed();
+        auto carRed = Kite::RHI::RHIMaterial::CreateCarPaintRed();
         assert(carRed->GetBaseColor().r > 0.8f && carRed->GetRoughness() == 0.15f && carRed->GetMetallic() == 0.0f);
 
-        auto carBlue = Axle::RHI::RHIMaterial::CreateCarPaintBlue();
+        auto carBlue = Kite::RHI::RHIMaterial::CreateCarPaintBlue();
         assert(carBlue->GetBaseColor().b > 0.6f && carBlue->GetMetallic() == 0.75f);
 
-        auto carSilver = Axle::RHI::RHIMaterial::CreateCarPaintSilver();
+        auto carSilver = Kite::RHI::RHIMaterial::CreateCarPaintSilver();
         assert(carSilver->GetMetallic() >= 0.9f && carSilver->GetRoughness() < 0.2f);
 
-        auto chrome = Axle::RHI::RHIMaterial::CreateChrome();
+        auto chrome = Kite::RHI::RHIMaterial::CreateChrome();
         assert(chrome->GetMetallic() == 1.0f && chrome->GetRoughness() == 0.04f);
 
-        auto gold = Axle::RHI::RHIMaterial::CreateGold();
+        auto gold = Kite::RHI::RHIMaterial::CreateGold();
         assert(gold->GetMetallic() == 1.0f && gold->GetBaseColor().r == 1.0f && gold->GetBaseColor().g > 0.8f);
 
-        auto copper = Axle::RHI::RHIMaterial::CreateCopper();
+        auto copper = Kite::RHI::RHIMaterial::CreateCopper();
         assert(copper->GetMetallic() == 0.95f && copper->GetRoughness() == 0.30f);
 
-        auto carbonFiber = Axle::RHI::RHIMaterial::CreateCarbonFiber();
+        auto carbonFiber = Kite::RHI::RHIMaterial::CreateCarbonFiber();
         assert(carbonFiber->GetUVScale().x == 8.0f && carbonFiber->GetAO() == 0.9f);
 
-        auto tireRubber = Axle::RHI::RHIMaterial::CreateTireRubber();
+        auto tireRubber = Kite::RHI::RHIMaterial::CreateTireRubber();
         assert(tireRubber->GetRoughness() == 0.85f && tireRubber->GetMetallic() == 0.0f);
 
-        auto castIron = Axle::RHI::RHIMaterial::CreateCastIron();
+        auto castIron = Kite::RHI::RHIMaterial::CreateCastIron();
         assert(castIron->GetMetallic() == 0.85f && castIron->GetRoughness() == 0.70f);
 
-        auto led = Axle::RHI::RHIMaterial::CreateHeadlightLED();
+        auto led = Kite::RHI::RHIMaterial::CreateHeadlightLED();
         assert(led->GetEmissiveIntensity() == 5.0f);
 
         std::cout << "  -> Verified CarPaint (Red, Blue, Silver), Chrome, Gold, Copper, Carbon Fiber, Tire Rubber, Cast Iron, LED." << std::endl;
@@ -805,31 +805,31 @@ bool RunTest_Step70_Phase33_Step2_MetallicRoughnessPBRPipeline() {
     }
 
     // [70.4] Material Serialization Roundtrip with AO & Emissive Maps
-    std::cout << "\n[70.4] Testing Material Serialization Roundtrip (.amat / .axlemat)..." << std::endl;
+    std::cout << "\n[70.4] Testing Material Serialization Roundtrip (.amat / .kitemat)..." << std::endl;
     {
         std::error_code ec;
         auto testDir = std::filesystem::current_path() / "TestDir_PBRPhase33";
         std::filesystem::create_directories(testDir, ec);
 
-        auto saveMat = Axle::RHI::RHIMaterial::CreateCarPaintBlue();
+        auto saveMat = Kite::RHI::RHIMaterial::CreateCarPaintBlue();
         saveMat->SetAO(0.85f);
-        saveMat->SetTexture(Axle::RHI::RHITextureSlot::AO, nullptr, "Assets/Textures/Car_AO.png");
+        saveMat->SetTexture(Kite::RHI::RHITextureSlot::AO, nullptr, "Assets/Textures/Car_AO.png");
         saveMat->SetEmissiveColor(glm::vec3(0.1f, 0.2f, 0.8f));
         saveMat->SetEmissiveIntensity(2.5f);
-        saveMat->SetTexture(Axle::RHI::RHITextureSlot::Emissive, nullptr, "Assets/Textures/Car_Emissive.png");
+        saveMat->SetTexture(Kite::RHI::RHITextureSlot::Emissive, nullptr, "Assets/Textures/Car_Emissive.png");
 
         auto matFile = testDir / "SportsCarPaint.amat";
         bool saved = saveMat->Save(matFile);
         assert(saved);
         assert(std::filesystem::exists(matFile));
 
-        auto loadMat = Axle::RHI::RHIMaterial::LoadFromFile(matFile);
+        auto loadMat = Kite::RHI::RHIMaterial::LoadFromFile(matFile);
         assert(loadMat != nullptr);
         assert(std::abs(loadMat->GetBaseColor().b - saveMat->GetBaseColor().b) < 1e-4f);
         assert(std::abs(loadMat->GetMetallic() - 0.75f) < 1e-4f);
         assert(std::abs(loadMat->GetAO() - 0.85f) < 1e-4f);
-        assert(loadMat->GetTexturePath(Axle::RHI::RHITextureSlot::AO) == "Assets/Textures/Car_AO.png");
-        assert(loadMat->GetTexturePath(Axle::RHI::RHITextureSlot::Emissive) == "Assets/Textures/Car_Emissive.png");
+        assert(loadMat->GetTexturePath(Kite::RHI::RHITextureSlot::AO) == "Assets/Textures/Car_AO.png");
+        assert(loadMat->GetTexturePath(Kite::RHI::RHITextureSlot::Emissive) == "Assets/Textures/Car_Emissive.png");
         assert(std::abs(loadMat->GetEmissiveIntensity() - 2.5f) < 1e-4f);
 
         std::filesystem::remove_all(testDir, ec);
@@ -840,67 +840,67 @@ bool RunTest_Step70_Phase33_Step2_MetallicRoughnessPBRPipeline() {
     // [70.5] Live GPU Viewport Scene Dispatch with Multi-Material PBR Entities
     std::cout << "\n[70.5] Testing Live GPU Viewport Scene Dispatch with Multi-Material PBR..." << std::endl;
     {
-        auto& rhiDevice = Axle::RHI::RHIDevice::Get();
-        Axle::RHISceneRenderer sceneRenderer;
+        auto& rhiDevice = Kite::RHI::RHIDevice::Get();
+        Kite::RHISceneRenderer sceneRenderer;
         bool rendOk = sceneRenderer.Init(rhiDevice);
         assert(rendOk);
 
-        auto scene = std::make_shared<Axle::Scene>();
-        auto& meshRegistry = Axle::RHIMeshRegistry::Get();
+        auto scene = std::make_shared<Kite::Scene>();
+        auto& meshRegistry = Kite::RHIMeshRegistry::Get();
         meshRegistry.Init();
 
         // 1. Sun Directional Light
         auto sun = scene->CreateEntity("Sun_DirectionalLight");
-        auto& sl = sun.AddComponent<Axle::DirectionalLightComponent>();
+        auto& sl = sun.AddComponent<Kite::DirectionalLightComponent>();
         sl.Intensity = 2.0f;
 
         // 2. SportsCar Chassis with CarPaintRed PBR Material
         auto carChassis = scene->CreateEntity("SportsCar_Red");
-        carChassis.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(0.0f, 0.5f, 0.0f);
-        auto redMat = Axle::RHI::RHIMaterial::CreateCarPaintRed();
-        carChassis.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetOrCreateMesh(StagedMeshFixturePath("SportsCar_Chassis.axlemesh")), redMat);
+        carChassis.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(0.0f, 0.5f, 0.0f);
+        auto redMat = Kite::RHI::RHIMaterial::CreateCarPaintRed();
+        carChassis.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetOrCreateMesh(StagedMeshFixturePath("SportsCar_Chassis.kitemesh")), redMat);
 
-        assert(carChassis.GetComponent<Axle::MeshInstance3D>().RHIMeshAsset != nullptr);
+        assert(carChassis.GetComponent<Kite::MeshInstance3D>().RHIMeshAsset != nullptr);
 
         // 3. SportsCar Wheel with TireRubber PBR Material
         auto carWheel = scene->CreateEntity("Wheel_Rubber");
-        carWheel.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(1.2f, 0.35f, 1.5f);
-        auto rubberMat = Axle::RHI::RHIMaterial::CreateTireRubber();
-        carWheel.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetOrCreateMesh(StagedMeshFixturePath("SportsCar_Wheel.axlemesh")), rubberMat);
+        carWheel.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(1.2f, 0.35f, 1.5f);
+        auto rubberMat = Kite::RHI::RHIMaterial::CreateTireRubber();
+        carWheel.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetOrCreateMesh(StagedMeshFixturePath("SportsCar_Wheel.kitemesh")), rubberMat);
 
-        assert(carWheel.GetComponent<Axle::MeshInstance3D>().RHIMeshAsset != nullptr);
+        assert(carWheel.GetComponent<Kite::MeshInstance3D>().RHIMeshAsset != nullptr);
 
         // 4. Chrome Sphere
         auto chromeSphere = scene->CreateEntity("Chrome_Sphere");
-        chromeSphere.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(-2.5f, 1.0f, 0.0f);
-        auto chromeMat = Axle::RHI::RHIMaterial::CreateChrome();
-        chromeSphere.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetSphere(), chromeMat);
+        chromeSphere.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(-2.5f, 1.0f, 0.0f);
+        auto chromeMat = Kite::RHI::RHIMaterial::CreateChrome();
+        chromeSphere.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetSphere(), chromeMat);
 
         // 5. Gold Cube
         auto goldCube = scene->CreateEntity("Gold_Cube");
-        goldCube.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(2.5f, 1.0f, 0.0f);
-        auto goldMat = Axle::RHI::RHIMaterial::CreateGold();
-        goldCube.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetCube(), goldMat);
+        goldCube.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(2.5f, 1.0f, 0.0f);
+        auto goldMat = Kite::RHI::RHIMaterial::CreateGold();
+        goldCube.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetCube(), goldMat);
 
         // 6. Carbon Fiber Ground
         auto ground = scene->CreateEntity("Carbon_Ground");
-        auto carbonMat = Axle::RHI::RHIMaterial::CreateCarbonFiber();
-        ground.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetPlane(), carbonMat);
+        auto carbonMat = Kite::RHI::RHIMaterial::CreateCarbonFiber();
+        ground.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetPlane(), carbonMat);
 
         // 7. Headlight LED
         auto ledEntity = scene->CreateEntity("Headlight_LED");
-        ledEntity.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(0.0f, 0.8f, 2.2f);
-        auto ledMat = Axle::RHI::RHIMaterial::CreateHeadlightLED();
-        ledEntity.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetCylinder(), ledMat);
+        ledEntity.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(0.0f, 0.8f, 2.2f);
+        auto ledMat = Kite::RHI::RHIMaterial::CreateHeadlightLED();
+        ledEntity.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetCylinder(), ledMat);
 
         // Render Targets & Camera
-        Axle::RHI::RHITexture colorTarget;
-        colorTarget.Init(Axle::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Axle::RHI::RHITextureFormat::RGBA8_UNORM, "PBRTargetColor"));
+        Kite::RHI::RHITexture colorTarget;
+        colorTarget.Init(Kite::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Kite::RHI::RHITextureFormat::RGBA8_UNORM, "PBRTargetColor"));
 
-        Axle::RHI::RHITexture depthTarget;
-        depthTarget.Init(Axle::RHI::RHITextureDesc::DepthStencil2D(1280, 720, Axle::RHI::RHITextureFormat::D32_FLOAT, "PBRTargetDepth"));
+        Kite::RHI::RHITexture depthTarget;
+        depthTarget.Init(Kite::RHI::RHITextureDesc::DepthStencil2D(1280, 720, Kite::RHI::RHITextureFormat::D32_FLOAT, "PBRTargetDepth"));
 
-        Axle::PerspectiveCamera camera(60.0f, 1280.0f / 720.0f, 0.1f, 1000.0f);
+        Kite::PerspectiveCamera camera(60.0f, 1280.0f / 720.0f, 0.1f, 1000.0f);
         camera.SetPosition(glm::vec3(0.0f, 4.0f, 7.0f));
         camera.SetRotation(glm::vec3(-20.0f, 0.0f, 0.0f));
 
@@ -919,7 +919,7 @@ bool RunTest_Step70_Phase33_Step2_MetallicRoughnessPBRPipeline() {
         depthTarget.Shutdown();
         sceneRenderer.Shutdown();
         meshRegistry.Shutdown();
-        Axle::RHI::RHIMaterial::ReleaseDefaultTextures();
+        Kite::RHI::RHIMaterial::ReleaseDefaultTextures();
         rhiDevice.Shutdown();
     }
 
@@ -937,10 +937,10 @@ bool RunTest_Step71_Phase33_Step2_BindlessTexturesAndAnisotropicFiltering() {
     std::cout << "========================================================\n" << std::endl;
 
     // 1. Initialize Headless RHI Device
-    auto& rhiDevice = Axle::RHI::RHIDevice::Get();
-    Axle::RHI::RHIDeviceDesc deviceDesc;
+    auto& rhiDevice = Kite::RHI::RHIDevice::Get();
+    Kite::RHI::RHIDeviceDesc deviceDesc;
     deviceDesc.Headless = true;
-    deviceDesc.PreferredBackend = Axle::RHI::RHIType::Direct3D12;
+    deviceDesc.PreferredBackend = Kite::RHI::RHIType::Direct3D12;
     if (!rhiDevice.Init(deviceDesc)) {
         std::cerr << "FAIL: Could not initialize RHIDevice!" << std::endl;
         return false;
@@ -950,16 +950,16 @@ bool RunTest_Step71_Phase33_Step2_BindlessTexturesAndAnisotropicFiltering() {
     std::cout << "[71.1] Testing 16x Anisotropic Filtering, Trilinear Mip & Sampler Presets..." << std::endl;
     {
         // 16x Anisotropic Trilinear
-        Axle::RHI::RHISampler aniso16;
-        bool ok = aniso16.Init(Axle::RHI::RHISamplerDesc::Anisotropic16x());
+        Kite::RHI::RHISampler aniso16;
+        bool ok = aniso16.Init(Kite::RHI::RHISamplerDesc::Anisotropic16x());
         if (!ok || !aniso16.IsValid()) {
             std::cerr << "FAIL: Could not initialize 16x Anisotropic Sampler!" << std::endl;
             return false;
         }
         if (aniso16.GetDesc().Anisotropy != 16 ||
-            aniso16.GetDesc().MinFilter != Axle::RHI::RHIFilter::Linear ||
-            aniso16.GetDesc().MagFilter != Axle::RHI::RHIFilter::Linear ||
-            aniso16.GetDesc().MipFilter != Axle::RHI::RHIFilter::Linear) {
+            aniso16.GetDesc().MinFilter != Kite::RHI::RHIFilter::Linear ||
+            aniso16.GetDesc().MagFilter != Kite::RHI::RHIFilter::Linear ||
+            aniso16.GetDesc().MipFilter != Kite::RHI::RHIFilter::Linear) {
             std::cerr << "FAIL: 16x Anisotropic Sampler parameters mismatch!" << std::endl;
             return false;
         }
@@ -972,11 +972,11 @@ bool RunTest_Step71_Phase33_Step2_BindlessTexturesAndAnisotropicFiltering() {
         }
 
         // Presets: Trilinear, Bilinear, Point, ShadowPCF
-        Axle::RHI::RHISampler trilinear, bilinear, point, shadow;
-        if (!trilinear.Init(Axle::RHI::RHISamplerDesc::Trilinear()) ||
-            !bilinear.Init(Axle::RHI::RHISamplerDesc::Bilinear()) ||
-            !point.Init(Axle::RHI::RHISamplerDesc::Point()) ||
-            !shadow.Init(Axle::RHI::RHISamplerDesc::ShadowPCF())) {
+        Kite::RHI::RHISampler trilinear, bilinear, point, shadow;
+        if (!trilinear.Init(Kite::RHI::RHISamplerDesc::Trilinear()) ||
+            !bilinear.Init(Kite::RHI::RHISamplerDesc::Bilinear()) ||
+            !point.Init(Kite::RHI::RHISamplerDesc::Point()) ||
+            !shadow.Init(Kite::RHI::RHISamplerDesc::ShadowPCF())) {
             std::cerr << "FAIL: Could not initialize sampler presets!" << std::endl;
             return false;
         }
@@ -989,8 +989,8 @@ bool RunTest_Step71_Phase33_Step2_BindlessTexturesAndAnisotropicFiltering() {
     // [71.2] Tier 2 RHIDescriptorPool Allocation & Capacities
     std::cout << "\n[71.2] Testing Tier 2 RHIDescriptorPool Allocation & Dynamic Reset..." << std::endl;
     {
-        Axle::RHI::RHIDescriptorPool pool;
-        Axle::RHI::RHIDescriptorPoolDesc poolDesc = Axle::RHI::RHIDescriptorPoolDesc::Tier2Bindless(2048, 64);
+        Kite::RHI::RHIDescriptorPool pool;
+        Kite::RHI::RHIDescriptorPoolDesc poolDesc = Kite::RHI::RHIDescriptorPoolDesc::Tier2Bindless(2048, 64);
         bool ok = pool.Init(poolDesc);
         if (!ok || !pool.IsValid() || pool.GetDesc().MaxTextures != 2048 || pool.GetDesc().MaxDescriptorSets != 64) {
             std::cerr << "FAIL: RHIDescriptorPool initialization failed!" << std::endl;
@@ -1011,7 +1011,7 @@ bool RunTest_Step71_Phase33_Step2_BindlessTexturesAndAnisotropicFiltering() {
         layoutDesc.descriptorSetNum = 1;
         layoutDesc.shaderStages = nri::StageBits::ALL;
 
-        Axle::RHI::RHIPipelineLayout layout;
+        Kite::RHI::RHIPipelineLayout layout;
         if (!layout.Init(layoutDesc)) {
             std::cerr << "FAIL: RHIPipelineLayout initialization failed!" << std::endl;
             return false;
@@ -1039,22 +1039,22 @@ bool RunTest_Step71_Phase33_Step2_BindlessTexturesAndAnisotropicFiltering() {
     // [71.3] Multi-Slot Material Texture Range Updates & Trilinear Mips
     std::cout << "\n[71.3] Testing 6-Slot PBR Material Descriptor Set & Trilinear Mip Sampling..." << std::endl;
     {
-        Axle::RHI::RHIDescriptorPool pool;
-        if (!pool.Init(Axle::RHI::RHIDescriptorPoolDesc::Tier2Bindless(2048, 64))) {
+        Kite::RHI::RHIDescriptorPool pool;
+        if (!pool.Init(Kite::RHI::RHIDescriptorPoolDesc::Tier2Bindless(2048, 64))) {
             std::cerr << "FAIL: Could not initialize pool for material test!" << std::endl;
             return false;
         }
 
         // Create material and assign PBR presets
-        auto mat = Axle::RHI::RHIMaterial::CreateCarPaintRed();
+        auto mat = Kite::RHI::RHIMaterial::CreateCarPaintRed();
         if (!mat) {
             std::cerr << "FAIL: Could not create CarPaintRed material!" << std::endl;
             return false;
         }
 
         // Create 16x Anisotropic sampler
-        Axle::RHI::RHISampler aniso16;
-        if (!aniso16.Init(Axle::RHI::RHISamplerDesc::Anisotropic16x())) {
+        Kite::RHI::RHISampler aniso16;
+        if (!aniso16.Init(Kite::RHI::RHISamplerDesc::Anisotropic16x())) {
             std::cerr << "FAIL: Could not init aniso16 for material test!" << std::endl;
             return false;
         }
@@ -1073,7 +1073,7 @@ bool RunTest_Step71_Phase33_Step2_BindlessTexturesAndAnisotropicFiltering() {
         layoutDesc.descriptorSetNum = 1;
         layoutDesc.shaderStages = nri::StageBits::ALL;
 
-        Axle::RHI::RHIPipelineLayout layout;
+        Kite::RHI::RHIPipelineLayout layout;
         if (!layout.Init(layoutDesc)) {
             std::cerr << "FAIL: Could not init layout for material test!" << std::endl;
             return false;
@@ -1087,13 +1087,13 @@ bool RunTest_Step71_Phase33_Step2_BindlessTexturesAndAnisotropicFiltering() {
         }
 
         // Bindless slot indices check
-        if (mat->GetBindlessIndex(Axle::RHI::RHITextureSlot::Albedo) != 0 ||
-            mat->GetBindlessIndex(Axle::RHI::RHITextureSlot::Normal) != 1) {
+        if (mat->GetBindlessIndex(Kite::RHI::RHITextureSlot::Albedo) != 0 ||
+            mat->GetBindlessIndex(Kite::RHI::RHITextureSlot::Normal) != 1) {
             std::cerr << "FAIL: Initial bindless indices mismatch!" << std::endl;
             return false;
         }
-        mat->SetBindlessIndex(Axle::RHI::RHITextureSlot::Albedo, 42);
-        if (mat->GetBindlessIndex(Axle::RHI::RHITextureSlot::Albedo) != 42) {
+        mat->SetBindlessIndex(Kite::RHI::RHITextureSlot::Albedo, 42);
+        if (mat->GetBindlessIndex(Kite::RHI::RHITextureSlot::Albedo) != 42) {
             std::cerr << "FAIL: SetBindlessIndex failed!" << std::endl;
             return false;
         }
@@ -1106,7 +1106,7 @@ bool RunTest_Step71_Phase33_Step2_BindlessTexturesAndAnisotropicFiltering() {
     // [71.4] Tier 2 Bindless Texture Registry & Dynamic Indexing
     std::cout << "\n[71.4] Testing Tier 2 Bindless Texture Registry & Fallback Indices..." << std::endl;
     {
-        auto& bindless = Axle::RHI::RHIBindlessRegistry::Get();
+        auto& bindless = Kite::RHI::RHIBindlessRegistry::Get();
         if (!bindless.Init(2048) || !bindless.IsInitialized() || bindless.GetCapacity() != 2048 || bindless.GetRegisteredCount() < 4) {
             std::cerr << "FAIL: Bindless registry initialization failed!" << std::endl;
             return false;
@@ -1122,16 +1122,16 @@ bool RunTest_Step71_Phase33_Step2_BindlessTexturesAndAnisotropicFiltering() {
         }
 
         // Register custom textures
-        std::vector<std::unique_ptr<Axle::RHI::RHITexture>> customTextures;
+        std::vector<std::unique_ptr<Kite::RHI::RHITexture>> customTextures;
         std::vector<uint32_t> slotIndices;
         for (int i = 0; i < 8; ++i) {
-            auto tex = std::make_unique<Axle::RHI::RHITexture>();
-            Axle::RHI::RHITextureDesc desc;
+            auto tex = std::make_unique<Kite::RHI::RHITexture>();
+            Kite::RHI::RHITextureDesc desc;
             desc.Width = 64;
             desc.Height = 64;
             desc.MipLevels = 4; // Trilinear mip chain
-            desc.Format = Axle::RHI::RHITextureFormat::RGBA8_UNORM;
-            desc.Usage = Axle::RHI::RHITextureUsage::ShaderResource;
+            desc.Format = Kite::RHI::RHITextureFormat::RGBA8_UNORM;
+            desc.Usage = Kite::RHI::RHITextureUsage::ShaderResource;
             desc.DebugName = "BindlessTestTex_" + std::to_string(i);
             if (!tex->Init(desc)) {
                 std::cerr << "FAIL: Custom texture init failed at " << i << std::endl;
@@ -1163,8 +1163,8 @@ bool RunTest_Step71_Phase33_Step2_BindlessTexturesAndAnisotropicFiltering() {
         uint32_t freedSlot = slotIndices[3];
         bindless.UnregisterTexture(freedSlot);
 
-        auto newTex = std::make_unique<Axle::RHI::RHITexture>();
-        Axle::RHI::RHITextureDesc newDesc;
+        auto newTex = std::make_unique<Kite::RHI::RHITexture>();
+        Kite::RHI::RHITextureDesc newDesc;
         newDesc.Width = 32;
         newDesc.Height = 32;
         if (!newTex->Init(newDesc)) {
@@ -1188,10 +1188,10 @@ bool RunTest_Step71_Phase33_Step2_BindlessTexturesAndAnisotropicFiltering() {
     // [71.5] Live GPU Viewport Scene Dispatch with Bindless Textures & 16x Anisotropic Filtering
     std::cout << "\n[71.5] Testing Live GPU Viewport Scene Dispatch with Bindless Descriptors & 16x Aniso..." << std::endl;
     {
-        auto& meshRegistry = Axle::RHIMeshRegistry::Get();
+        auto& meshRegistry = Kite::RHIMeshRegistry::Get();
         meshRegistry.Init();
 
-        Axle::RHISceneRenderer sceneRenderer;
+        Kite::RHISceneRenderer sceneRenderer;
         bool rendOk = sceneRenderer.Init(rhiDevice);
         if (!rendOk) {
             std::cerr << "FAIL: sceneRenderer.Init failed!" << std::endl;
@@ -1206,60 +1206,60 @@ bool RunTest_Step71_Phase33_Step2_BindlessTexturesAndAnisotropicFiltering() {
         }
 
         // Create scene with multiple entities
-        auto scene = std::make_shared<Axle::Scene>();
+        auto scene = std::make_shared<Kite::Scene>();
 
         // 1. Directional Sun Light
         auto sunEntity = scene->CreateEntity("SunLight");
-        auto& dl = sunEntity.AddComponent<Axle::DirectionalLightComponent>();
+        auto& dl = sunEntity.AddComponent<Kite::DirectionalLightComponent>();
         dl.Intensity = 2.0f;
 
         // 2. Chassis with Red CarPaint
         auto carEntity = scene->CreateEntity("SportsCar");
-        carEntity.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(0.0f, 0.5f, 0.0f);
-        auto chassisMesh = meshRegistry.GetOrCreateMesh(StagedMeshFixturePath("SportsCar_Chassis.axlemesh"));
-        auto redMat = Axle::RHI::RHIMaterial::CreateCarPaintRed();
-        carEntity.AddComponent<Axle::MeshInstance3D>(chassisMesh, redMat);
+        carEntity.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(0.0f, 0.5f, 0.0f);
+        auto chassisMesh = meshRegistry.GetOrCreateMesh(StagedMeshFixturePath("SportsCar_Chassis.kitemesh"));
+        auto redMat = Kite::RHI::RHIMaterial::CreateCarPaintRed();
+        carEntity.AddComponent<Kite::MeshInstance3D>(chassisMesh, redMat);
 
         // 3. Wheel with Tire Rubber
         auto wheelEntity = scene->CreateEntity("RacingWheel");
-        wheelEntity.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(0.9f, 0.35f, 1.4f);
-        auto wheelMesh = meshRegistry.GetOrCreateMesh(StagedMeshFixturePath("SportsCar_Wheel.axlemesh"));
-        auto tireMat = Axle::RHI::RHIMaterial::CreateTireRubber();
-        wheelEntity.AddComponent<Axle::MeshInstance3D>(wheelMesh, tireMat);
+        wheelEntity.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(0.9f, 0.35f, 1.4f);
+        auto wheelMesh = meshRegistry.GetOrCreateMesh(StagedMeshFixturePath("SportsCar_Wheel.kitemesh"));
+        auto tireMat = Kite::RHI::RHIMaterial::CreateTireRubber();
+        wheelEntity.AddComponent<Kite::MeshInstance3D>(wheelMesh, tireMat);
 
         // 4. Chrome Sphere
         auto chromeSphere = scene->CreateEntity("ChromeSphere");
-        chromeSphere.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(-2.0f, 1.0f, 0.0f);
-        auto chromeMat = Axle::RHI::RHIMaterial::CreateChrome();
-        chromeSphere.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetSphere(), chromeMat);
+        chromeSphere.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(-2.0f, 1.0f, 0.0f);
+        auto chromeMat = Kite::RHI::RHIMaterial::CreateChrome();
+        chromeSphere.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetSphere(), chromeMat);
 
         // 5. Gold Cube
         auto goldCube = scene->CreateEntity("GoldCube");
-        goldCube.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(2.0f, 1.0f, 0.0f);
-        auto goldMat = Axle::RHI::RHIMaterial::CreateGold();
-        goldCube.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetCube(), goldMat);
+        goldCube.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(2.0f, 1.0f, 0.0f);
+        auto goldMat = Kite::RHI::RHIMaterial::CreateGold();
+        goldCube.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetCube(), goldMat);
 
         // 6. Carbon Fiber Ground
         auto ground = scene->CreateEntity("CarbonGround");
-        auto carbonMat = Axle::RHI::RHIMaterial::CreateCarbonFiber();
-        ground.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetPlane(), carbonMat);
+        auto carbonMat = Kite::RHI::RHIMaterial::CreateCarbonFiber();
+        ground.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetPlane(), carbonMat);
 
         // Render Targets & Camera
-        Axle::RHI::RHITexture colorTarget;
-        bool cOk = colorTarget.Init(Axle::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Axle::RHI::RHITextureFormat::RGBA8_UNORM, "BindlessTargetColor"));
+        Kite::RHI::RHITexture colorTarget;
+        bool cOk = colorTarget.Init(Kite::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Kite::RHI::RHITextureFormat::RGBA8_UNORM, "BindlessTargetColor"));
         if (!cOk) {
             std::cerr << "FAIL: colorTarget.Init failed!" << std::endl;
             return false;
         }
 
-        Axle::RHI::RHITexture depthTarget;
-        bool dOk = depthTarget.Init(Axle::RHI::RHITextureDesc::DepthStencil2D(1280, 720, Axle::RHI::RHITextureFormat::D32_FLOAT, "BindlessTargetDepth"));
+        Kite::RHI::RHITexture depthTarget;
+        bool dOk = depthTarget.Init(Kite::RHI::RHITextureDesc::DepthStencil2D(1280, 720, Kite::RHI::RHITextureFormat::D32_FLOAT, "BindlessTargetDepth"));
         if (!dOk) {
             std::cerr << "FAIL: depthTarget.Init failed!" << std::endl;
             return false;
         }
 
-        Axle::PerspectiveCamera camera(60.0f, 1280.0f / 720.0f, 0.1f, 1000.0f);
+        Kite::PerspectiveCamera camera(60.0f, 1280.0f / 720.0f, 0.1f, 1000.0f);
         camera.SetPosition(glm::vec3(0.0f, 4.0f, 7.0f));
         camera.SetRotation(glm::vec3(-20.0f, 0.0f, 0.0f));
 
@@ -1279,7 +1279,7 @@ bool RunTest_Step71_Phase33_Step2_BindlessTexturesAndAnisotropicFiltering() {
         depthTarget.Shutdown();
         sceneRenderer.Shutdown();
         meshRegistry.Shutdown();
-        Axle::RHI::RHIMaterial::ReleaseDefaultTextures();
+        Kite::RHI::RHIMaterial::ReleaseDefaultTextures();
         rhiDevice.Shutdown();
     }
 
@@ -1302,7 +1302,7 @@ bool RunTest_Step72_Phase33_Step2_ForwardPlusMultiLightGPUBuffer() {
     // -------------------------------------------------------------------------
     std::cout << "[72.1] Testing Primary Directional Sun Light & Physical Illuminance (Lux)..." << std::endl;
     {
-        using namespace Axle::RHI;
+        using namespace Kite::RHI;
         // Verify Physical Illuminance Constants (Lux)
         if (PhysicalIlluminance::DirectSunlight < 99000.0f || PhysicalIlluminance::DirectSunlight > 130000.0f) {
             std::cerr << "FAIL: DirectSunlight illuminance should be ~100k Lux!" << std::endl;
@@ -1352,7 +1352,7 @@ bool RunTest_Step72_Phase33_Step2_ForwardPlusMultiLightGPUBuffer() {
     // -------------------------------------------------------------------------
     std::cout << "[72.2] Testing Up to 16 Point Lights & Smooth Inverse-Square Falloff..." << std::endl;
     {
-        using namespace Axle::RHI;
+        using namespace Kite::RHI;
         RHIMultiLightBufferData lightData{};
 
         // Populate all 16 point lights with distinct positions & parameters
@@ -1422,7 +1422,7 @@ bool RunTest_Step72_Phase33_Step2_ForwardPlusMultiLightGPUBuffer() {
     // -------------------------------------------------------------------------
     std::cout << "[72.3] Testing Up to 16 Spot Lights & Inner/Outer Cone Cutoff Angles..." << std::endl;
     {
-        using namespace Axle::RHI;
+        using namespace Kite::RHI;
         RHIMultiLightBufferData lightData{};
 
         // Populate all 16 spot lights
@@ -1490,7 +1490,7 @@ bool RunTest_Step72_Phase33_Step2_ForwardPlusMultiLightGPUBuffer() {
     // -------------------------------------------------------------------------
     std::cout << "[72.4] Testing GPU Multi-Light Constant Buffer Allocation & Alignment..." << std::endl;
     {
-        using namespace Axle::RHI;
+        using namespace Kite::RHI;
         // Verify hardware alignment
         static_assert(sizeof(RHIMultiLightBufferData) == 2304, "RHIMultiLightBufferData must be 2304 bytes!");
         if (sizeof(RHIMultiLightBufferData) % 256 != 0) {
@@ -1595,7 +1595,7 @@ bool RunTest_Step72_Phase33_Step2_ForwardPlusMultiLightGPUBuffer() {
     // -------------------------------------------------------------------------
     std::cout << "[72.5] Testing Live GPU Viewport Scene Dispatch with Forward+ Multi-Light..." << std::endl;
     {
-        using namespace Axle::RHI;
+        using namespace Kite::RHI;
         auto& rhiDevice = RHIDevice::Get();
         if (!rhiDevice.IsInitialized()) {
             RHIDeviceDesc devDesc;
@@ -1613,10 +1613,10 @@ bool RunTest_Step72_Phase33_Step2_ForwardPlusMultiLightGPUBuffer() {
         RHITextureDesc depthDesc = RHITextureDesc::DepthStencil2D(1280, 720, RHITextureFormat::D32_FLOAT, "TestRT_MultiLightDepth");
         depthTarget.Init(depthDesc);
 
-        auto& meshRegistry = Axle::RHIMeshRegistry::Get();
+        auto& meshRegistry = Kite::RHIMeshRegistry::Get();
         meshRegistry.Init();
 
-        Axle::RHISceneRenderer sceneRenderer;
+        Kite::RHISceneRenderer sceneRenderer;
         if (!sceneRenderer.Init(rhiDevice)) {
             std::cerr << "FAIL: RHISceneRenderer::Init failed!" << std::endl;
             return false;
@@ -1628,105 +1628,105 @@ bool RunTest_Step72_Phase33_Step2_ForwardPlusMultiLightGPUBuffer() {
         }
 
         // Construct Automotive Scene with Multi-Light Sources
-        auto scene = std::make_shared<Axle::Scene>();
+        auto scene = std::make_shared<Kite::Scene>();
 
         // 1. Primary Directional Sun Light (100,000 Lux)
         {
             auto sunEnt = scene->CreateEntity("Sun_Directional");
-            auto& dlc = sunEnt.AddComponent<Axle::DirectionalLightComponent>();
+            auto& dlc = sunEnt.AddComponent<Kite::DirectionalLightComponent>();
             dlc.Intensity = PhysicalIlluminance::DirectSunlight;
             dlc.Color = glm::vec3(1.0f, 0.98f, 0.92f);
             dlc.AmbientIntensity = 0.25f;
-            auto& tc = sunEnt.GetComponent<Axle::TransformComponent>();
+            auto& tc = sunEnt.GetComponent<Kite::TransformComponent>();
             tc.Rotation = glm::quat(glm::vec3(glm::radians(50.0f), glm::radians(45.0f), 0.0f));
         }
 
         // 2. Point Lights: 2 Vehicle Brake Lights (Red) & 2 Street Environment Lamps (Warm Sodium)
         {
             auto brakeL = scene->CreateEntity("Car_BrakeLight_L");
-            auto& plc = brakeL.AddComponent<Axle::PointLightComponent>();
+            auto& plc = brakeL.AddComponent<Kite::PointLightComponent>();
             plc.Color = glm::vec3(1.0f, 0.05f, 0.02f);
             plc.Intensity = 400.0f;
             plc.Radius = 10.0f;
-            auto& tc = brakeL.GetComponent<Axle::TransformComponent>();
+            auto& tc = brakeL.GetComponent<Kite::TransformComponent>();
             tc.Translation = glm::vec3(-0.7f, 0.8f, -2.2f);
         }
         {
             auto brakeR = scene->CreateEntity("Car_BrakeLight_R");
-            auto& plc = brakeR.AddComponent<Axle::PointLightComponent>();
+            auto& plc = brakeR.AddComponent<Kite::PointLightComponent>();
             plc.Color = glm::vec3(1.0f, 0.05f, 0.02f);
             plc.Intensity = 400.0f;
             plc.Radius = 10.0f;
-            auto& tc = brakeR.GetComponent<Axle::TransformComponent>();
+            auto& tc = brakeR.GetComponent<Kite::TransformComponent>();
             tc.Translation = glm::vec3(0.7f, 0.8f, -2.2f);
         }
         {
             auto lamp1 = scene->CreateEntity("StreetLamp_1");
-            auto& plc = lamp1.AddComponent<Axle::PointLightComponent>();
+            auto& plc = lamp1.AddComponent<Kite::PointLightComponent>();
             plc.Color = glm::vec3(1.0f, 0.75f, 0.4f);
             plc.Intensity = 1200.0f;
             plc.Radius = 25.0f;
-            auto& tc = lamp1.GetComponent<Axle::TransformComponent>();
+            auto& tc = lamp1.GetComponent<Kite::TransformComponent>();
             tc.Translation = glm::vec3(-8.0f, 5.0f, 0.0f);
         }
         {
             auto lamp2 = scene->CreateEntity("StreetLamp_2");
-            auto& plc = lamp2.AddComponent<Axle::PointLightComponent>();
+            auto& plc = lamp2.AddComponent<Kite::PointLightComponent>();
             plc.Color = glm::vec3(1.0f, 0.75f, 0.4f);
             plc.Intensity = 1200.0f;
             plc.Radius = 25.0f;
-            auto& tc = lamp2.GetComponent<Axle::TransformComponent>();
+            auto& tc = lamp2.GetComponent<Kite::TransformComponent>();
             tc.Translation = glm::vec3(8.0f, 5.0f, 0.0f);
         }
 
         // 3. Spot Lights: Dual Vehicle High-Beam LED Headlights
         {
             auto headL = scene->CreateEntity("Car_Headlight_L");
-            auto& slc = headL.AddComponent<Axle::SpotLightComponent>();
+            auto& slc = headL.AddComponent<Kite::SpotLightComponent>();
             slc.Color = glm::vec3(0.92f, 0.96f, 1.0f);
             slc.Intensity = 5250.0f;
             slc.Range = 85.0f;
             slc.InnerConeAngle = 14.0f;
             slc.OuterConeAngle = 26.0f;
-            auto& tc = headL.GetComponent<Axle::TransformComponent>();
+            auto& tc = headL.GetComponent<Kite::TransformComponent>();
             tc.Translation = glm::vec3(-0.75f, 0.7f, 2.1f);
         }
         {
             auto headR = scene->CreateEntity("Car_Headlight_R");
-            auto& slc = headR.AddComponent<Axle::SpotLightComponent>();
+            auto& slc = headR.AddComponent<Kite::SpotLightComponent>();
             slc.Color = glm::vec3(0.92f, 0.96f, 1.0f);
             slc.Intensity = 5250.0f;
             slc.Range = 85.0f;
             slc.InnerConeAngle = 14.0f;
             slc.OuterConeAngle = 26.0f;
-            auto& tc = headR.GetComponent<Axle::TransformComponent>();
+            auto& tc = headR.GetComponent<Kite::TransformComponent>();
             tc.Translation = glm::vec3(0.75f, 0.7f, 2.1f);
         }
 
         // 4. Mesh Entities: Chassis (CarPaint Red), Wheels (Tire Rubber), Ground (Carbon Fiber)
         {
             auto car = scene->CreateEntity("SportsCar");
-            car.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(0.0f, 0.5f, 0.0f);
-            auto chassisMesh = meshRegistry.GetOrCreateMesh(StagedMeshFixturePath("SportsCar_Chassis.axlemesh"));
-            auto carPaintMat = Axle::RHI::RHIMaterial::CreateCarPaintRed();
-            car.AddComponent<Axle::MeshInstance3D>(chassisMesh, carPaintMat);
+            car.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(0.0f, 0.5f, 0.0f);
+            auto chassisMesh = meshRegistry.GetOrCreateMesh(StagedMeshFixturePath("SportsCar_Chassis.kitemesh"));
+            auto carPaintMat = Kite::RHI::RHIMaterial::CreateCarPaintRed();
+            car.AddComponent<Kite::MeshInstance3D>(chassisMesh, carPaintMat);
         }
         for (int w = 0; w < 4; ++w) {
             auto wheel = scene->CreateEntity("Wheel_" + std::to_string(w));
-            wheel.GetComponent<Axle::TransformComponent>().Translation = glm::vec3((w % 2 == 0 ? -1.0f : 1.0f) * 0.9f, 0.35f, (w < 2 ? 1.3f : -1.3f));
-            auto wheelMesh = meshRegistry.GetOrCreateMesh(StagedMeshFixturePath("SportsCar_Wheel.axlemesh"));
-            auto tireMat = Axle::RHI::RHIMaterial::CreateTireRubber();
-            wheel.AddComponent<Axle::MeshInstance3D>(wheelMesh, tireMat);
+            wheel.GetComponent<Kite::TransformComponent>().Translation = glm::vec3((w % 2 == 0 ? -1.0f : 1.0f) * 0.9f, 0.35f, (w < 2 ? 1.3f : -1.3f));
+            auto wheelMesh = meshRegistry.GetOrCreateMesh(StagedMeshFixturePath("SportsCar_Wheel.kitemesh"));
+            auto tireMat = Kite::RHI::RHIMaterial::CreateTireRubber();
+            wheel.AddComponent<Kite::MeshInstance3D>(wheelMesh, tireMat);
         }
         {
             auto ground = scene->CreateEntity("GroundPlane");
-            ground.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(0.0f, 0.0f, 0.0f);
+            ground.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(0.0f, 0.0f, 0.0f);
             auto groundMesh = meshRegistry.GetPlane();
-            auto carbonMat = Axle::RHI::RHIMaterial::CreateCarbonFiber();
-            ground.AddComponent<Axle::MeshInstance3D>(groundMesh, carbonMat);
+            auto carbonMat = Kite::RHI::RHIMaterial::CreateCarbonFiber();
+            ground.AddComponent<Kite::MeshInstance3D>(groundMesh, carbonMat);
         }
 
-        Axle::PerspectiveCamera camera(60.0f, 1280.0f / 720.0f, 0.1f, 1000.0f);
+        Kite::PerspectiveCamera camera(60.0f, 1280.0f / 720.0f, 0.1f, 1000.0f);
         camera.SetPosition(glm::vec3(0.0f, 4.0f, 8.0f));
         camera.SetRotation(glm::vec3(-20.0f, 0.0f, 0.0f));
 
@@ -1755,7 +1755,7 @@ bool RunTest_Step72_Phase33_Step2_ForwardPlusMultiLightGPUBuffer() {
         // Material previews need two directional lights; neither may be dropped
         // or attenuated as a point light, regardless of which becomes primary.
         auto fill = scene->CreateEntity("PreviewDirectionalFill");
-        auto& fillLight = fill.AddComponent<Axle::DirectionalLightComponent>();
+        auto& fillLight = fill.AddComponent<Kite::DirectionalLightComponent>();
         fillLight.Azimuth = 0.0f;
         fillLight.Elevation = -90.0f;
         fillLight.Color = glm::vec3(0.7f);
@@ -1797,7 +1797,7 @@ bool RunTest_Step72_Phase33_Step2_ForwardPlusMultiLightGPUBuffer() {
         depthTarget.Shutdown();
         sceneRenderer.Shutdown();
         meshRegistry.Shutdown();
-        Axle::RHI::RHIMaterial::ReleaseDefaultTextures();
+        Kite::RHI::RHIMaterial::ReleaseDefaultTextures();
         rhiDevice.Shutdown();
     }
 
@@ -1816,14 +1816,14 @@ bool RunTest_Step73_DirectionalCascadedShadowMapping() {
     // [73.1] Shadow Map Specifications & Resolution Tiers
     std::cout << "[73.1] Testing Cascaded ShadowMap Specification & Resolution Tiers..." << std::endl;
     {
-        Axle::ShadowMapSpecification spec;
+        Kite::ShadowMapSpecification spec;
         assert(spec.CascadeCount == 4);
         assert(spec.Width == 2048);
         assert(spec.Height == 2048);
         assert(std::abs(spec.SplitLambda - 0.85f) < 1e-4f);
         assert(std::abs(spec.MaxDistance - 150.0f) < 1e-4f);
 
-        Axle::ShadowMap shadowMap(spec);
+        Kite::ShadowMap shadowMap(spec);
         assert(shadowMap.GetWidth() == 2048);
         assert(shadowMap.GetHeight() == 2048);
         assert(shadowMap.GetCascadeCount() == 4);
@@ -1841,15 +1841,15 @@ bool RunTest_Step73_DirectionalCascadedShadowMapping() {
     // [73.2] PSSM 4-Cascade Frustum Splits & Split Distance Monotonicity
     std::cout << "\n[73.2] Testing PSSM Log-Linear Frustum Splits..." << std::endl;
     {
-        Axle::ShadowMapSpecification spec;
+        Kite::ShadowMapSpecification spec;
         spec.CascadeCount = 4;
         spec.Width = 2048;
         spec.Height = 2048;
         spec.MaxDistance = 150.0f;
         spec.SplitLambda = 0.85f;
-        Axle::ShadowMap shadowMap(spec);
+        Kite::ShadowMap shadowMap(spec);
 
-        Axle::PerspectiveCamera camera(60.0f, 16.0f / 9.0f, 0.1f, 1000.0f);
+        Kite::PerspectiveCamera camera(60.0f, 16.0f / 9.0f, 0.1f, 1000.0f);
         camera.SetPosition(glm::vec3(0.0f, 10.0f, 20.0f));
         camera.SetRotation(glm::vec3(-25.0f, 0.0f, 0.0f));
 
@@ -1877,8 +1877,8 @@ bool RunTest_Step73_DirectionalCascadedShadowMapping() {
     // [73.3] Bounding Sphere Stabilization & Sub-Texel Snapping
     std::cout << "\n[73.3] Testing Bounding Sphere Stabilization & Sub-Texel Snapping..." << std::endl;
     {
-        Axle::ShadowMap shadowMap;
-        Axle::PerspectiveCamera camera(60.0f, 16.0f / 9.0f, 0.1f, 1000.0f);
+        Kite::ShadowMap shadowMap;
+        Kite::PerspectiveCamera camera(60.0f, 16.0f / 9.0f, 0.1f, 1000.0f);
         camera.SetPosition(glm::vec3(0.0f, 5.0f, 10.0f));
         glm::vec3 sunDir = glm::normalize(glm::vec3(0.3f, 0.9f, 0.4f));
 
@@ -1908,7 +1908,7 @@ bool RunTest_Step73_DirectionalCascadedShadowMapping() {
     // [73.4] DirectionalLightComponent CSM Attributes & Slope-Scaled Bias Defaults
     std::cout << "\n[73.4] Testing DirectionalLightComponent CSM & Depth Bias Defaults..." << std::endl;
     {
-        Axle::DirectionalLightComponent light;
+        Kite::DirectionalLightComponent light;
         assert(light.CastShadows == true);
         assert(light.ShadowQuality == 1); // 2048 Medium
         assert(std::abs(light.ShadowBias - 0.0012f) < 1e-5f);
@@ -1933,9 +1933,9 @@ bool RunTest_Step73_DirectionalCascadedShadowMapping() {
         auto testDir = std::filesystem::current_path() / "TestDir_CSM";
         std::filesystem::create_directories(testDir, ec);
 
-        auto saveScene = std::make_shared<Axle::Scene>();
+        auto saveScene = std::make_shared<Kite::Scene>();
         auto sunEnt = saveScene->CreateEntity("SunCSM");
-        auto& dlc = sunEnt.AddComponent<Axle::DirectionalLightComponent>();
+        auto& dlc = sunEnt.AddComponent<Kite::DirectionalLightComponent>();
         dlc.CastShadows = true;
         dlc.ShadowQuality = 2; // 4096 High
         dlc.ShadowBias = 0.0025f;
@@ -1945,16 +1945,16 @@ bool RunTest_Step73_DirectionalCascadedShadowMapping() {
         dlc.MaxShadowDistance = 250.0f;
         dlc.ShadowFilterRadius = 3.5f;
 
-        auto sceneFile = testDir / "CSMScene.axle";
-        Axle::SceneSerializer serializer(saveScene.get());
+        auto sceneFile = testDir / "CSMScene.kite";
+        Kite::SceneSerializer serializer(saveScene.get());
         serializer.Serialize(sceneFile.string());
 
-        auto loadScene = std::make_shared<Axle::Scene>();
-        Axle::SceneSerializer deserializer(loadScene.get());
+        auto loadScene = std::make_shared<Kite::Scene>();
+        Kite::SceneSerializer deserializer(loadScene.get());
         bool deserialized = deserializer.Deserialize(sceneFile.string());
         assert(deserialized);
 
-        Axle::DirectionalLightComponent loadedDLC;
+        Kite::DirectionalLightComponent loadedDLC;
         bool hasSun = loadScene->GetPrimaryDirectionalLight(loadedDLC);
         assert(hasSun);
         assert(loadedDLC.CastShadows == true);
@@ -1973,7 +1973,7 @@ bool RunTest_Step73_DirectionalCascadedShadowMapping() {
     // [73.6] SceneRenderer CSM Cascade Interface Validation
     std::cout << "\n[73.6] Testing SceneRenderer Cascade Matrices & Splits Exposure..." << std::endl;
     {
-        Axle::SceneRenderer sceneRenderer;
+        Kite::SceneRenderer sceneRenderer;
         const auto& matrices = sceneRenderer.GetCascadeMatrices();
         const auto& splits = sceneRenderer.GetCascadeSplitDistances();
         assert(matrices.size() == 4);
@@ -1997,7 +1997,7 @@ bool RunTest_Step74_ImageBasedLightingAndEnvironmentMaps() {
 
     // [74.1] Shader Reflection & Compilation of IBL Bindings in ForwardPBR.hlsl
     std::cout << "\n[74.1] Compiling ForwardPBR.hlsl & Validating IBL Split-Sum Bindings..." << std::endl;
-    auto& compiler = Axle::RHI::RHIShaderCompiler::Get();
+    auto& compiler = Kite::RHI::RHIShaderCompiler::Get();
     if (!compiler.IsInitialized()) {
         compiler.Init();
     }
@@ -2017,14 +2017,14 @@ bool RunTest_Step74_ImageBasedLightingAndEnvironmentMaps() {
         shaderSource = ss.str();
     }
 
-    Axle::RHI::RHIShaderCompileDesc psDesc;
+    Kite::RHI::RHIShaderCompileDesc psDesc;
     psDesc.Source = shaderSource;
     psDesc.SourcePath = shaderPath.string();
     psDesc.HLSLVersion = "2021";
     psDesc.ShaderModel = "6_0";
-    psDesc.Stage = Axle::RHI::RHIShaderStage::Fragment;
+    psDesc.Stage = Kite::RHI::RHIShaderStage::Fragment;
     psDesc.EntryPoint = "PSMain";
-    psDesc.Format = Axle::RHI::RHIShaderFormat::DXIL;
+    psDesc.Format = Kite::RHI::RHIShaderFormat::DXIL;
     psDesc.Optimization = true;
 
     auto psRes = compiler.Compile(psDesc);
@@ -2044,30 +2044,30 @@ bool RunTest_Step74_ImageBasedLightingAndEnvironmentMaps() {
 
     // [74.2] Device Initialization & Default Fallback IBL Cubemaps / BRDF LUT
     std::cout << "\n[74.2] Testing Default GPU IBL Cubemaps & Split-Sum BRDF LUT..." << std::endl;
-    auto& rhiDevice = Axle::RHI::RHIDevice::Get();
+    auto& rhiDevice = Kite::RHI::RHIDevice::Get();
     if (!rhiDevice.IsInitialized()) {
-        Axle::RHI::RHIDeviceDesc devDesc;
-        devDesc.PreferredBackend = Axle::RHI::RHIType::Direct3D12;
+        Kite::RHI::RHIDeviceDesc devDesc;
+        devDesc.PreferredBackend = Kite::RHI::RHIType::Direct3D12;
         devDesc.Headless = true;
         devDesc.AllowFallback = true;
         bool devOk = rhiDevice.Init(devDesc);
         assert(devOk);
     }
 
-    auto defaultIrradiance = Axle::RHI::RHIMaterial::GetDefaultIrradianceCubemap();
+    auto defaultIrradiance = Kite::RHI::RHIMaterial::GetDefaultIrradianceCubemap();
     assert(defaultIrradiance != nullptr && defaultIrradiance->IsValid());
     assert(defaultIrradiance->GetDesc().IsCubeMap);
     assert(defaultIrradiance->GetDesc().ArrayLayers == 6);
     assert(defaultIrradiance->GetSRV() != nullptr);
 
-    auto defaultPrefilter = Axle::RHI::RHIMaterial::GetDefaultPrefilterCubemap();
+    auto defaultPrefilter = Kite::RHI::RHIMaterial::GetDefaultPrefilterCubemap();
     assert(defaultPrefilter != nullptr && defaultPrefilter->IsValid());
     assert(defaultPrefilter->GetDesc().IsCubeMap);
     assert(defaultPrefilter->GetDesc().ArrayLayers == 6);
     assert(defaultPrefilter->GetDesc().MipLevels == 5);
     assert(defaultPrefilter->GetSRV() != nullptr);
 
-    auto defaultBRDF = Axle::RHI::RHIMaterial::GetDefaultBRDFLUT();
+    auto defaultBRDF = Kite::RHI::RHIMaterial::GetDefaultBRDFLUT();
     assert(defaultBRDF != nullptr && defaultBRDF->IsValid());
     assert(!defaultBRDF->GetDesc().IsCubeMap);
     assert(defaultBRDF->GetWidth() == 16 && defaultBRDF->GetHeight() == 16);
@@ -2079,7 +2079,7 @@ bool RunTest_Step74_ImageBasedLightingAndEnvironmentMaps() {
     // [74.3] RHISceneRenderer IBL Setters & Active Viewport Scene Dispatch
     std::cout << "\n[74.3] Testing RHISceneRenderer IBL Integration & Scene Skybox Binding..." << std::endl;
     {
-        Axle::RHISceneRenderer sceneRenderer;
+        Kite::RHISceneRenderer sceneRenderer;
         bool rendOk = sceneRenderer.Init(rhiDevice);
         assert(rendOk);
         assert(sceneRenderer.IsInitialized());
@@ -2092,43 +2092,43 @@ bool RunTest_Step74_ImageBasedLightingAndEnvironmentMaps() {
         sceneRenderer.SetUseIBL(true);
         assert(sceneRenderer.IsIBLEnabled());
 
-        auto scene = std::make_shared<Axle::Scene>();
-        auto& meshRegistry = Axle::RHIMeshRegistry::Get();
+        auto scene = std::make_shared<Kite::Scene>();
+        auto& meshRegistry = Kite::RHIMeshRegistry::Get();
         meshRegistry.Init();
 
         // 1. Add Skybox with HDRCubemap type
         auto skyboxEntity = scene->CreateEntity("Skybox_Studio");
-        auto& skyboxComp = skyboxEntity.AddComponent<Axle::SkyboxComponent>();
-        skyboxComp.Type = Axle::SkyboxType::HDRCubemap;
+        auto& skyboxComp = skyboxEntity.AddComponent<Kite::SkyboxComponent>();
+        skyboxComp.Type = Kite::SkyboxType::HDRCubemap;
         skyboxComp.Enabled = true;
         skyboxComp.Intensity = 1.0f;
 
         // 2. Add Sun Directional Light
         auto sun = scene->CreateEntity("Sun_DirectionalLight");
-        auto& sl = sun.AddComponent<Axle::DirectionalLightComponent>();
+        auto& sl = sun.AddComponent<Kite::DirectionalLightComponent>();
         sl.Intensity = 2.0f;
 
         // 3. Add Metallic Car Paint Sphere & Chrome Sphere
         auto redCar = scene->CreateEntity("CarPaint_Red_Sphere");
-        redCar.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(-2.0f, 1.0f, 0.0f);
-        redCar.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetSphere(), Axle::RHI::RHIMaterial::CreateCarPaintRed());
+        redCar.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(-2.0f, 1.0f, 0.0f);
+        redCar.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetSphere(), Kite::RHI::RHIMaterial::CreateCarPaintRed());
 
         auto chromeSphere = scene->CreateEntity("Chrome_Sphere");
-        chromeSphere.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(0.0f, 1.0f, 0.0f);
-        chromeSphere.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetSphere(), Axle::RHI::RHIMaterial::CreateChrome());
+        chromeSphere.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(0.0f, 1.0f, 0.0f);
+        chromeSphere.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetSphere(), Kite::RHI::RHIMaterial::CreateChrome());
 
         auto goldCube = scene->CreateEntity("Gold_Cube");
-        goldCube.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(2.0f, 1.0f, 0.0f);
-        goldCube.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetCube(), Axle::RHI::RHIMaterial::CreateGold());
+        goldCube.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(2.0f, 1.0f, 0.0f);
+        goldCube.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetCube(), Kite::RHI::RHIMaterial::CreateGold());
 
         // Render Targets & Camera
-        Axle::RHI::RHITexture colorTarget;
-        colorTarget.Init(Axle::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Axle::RHI::RHITextureFormat::RGBA8_UNORM, "IBLTargetColor"));
+        Kite::RHI::RHITexture colorTarget;
+        colorTarget.Init(Kite::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Kite::RHI::RHITextureFormat::RGBA8_UNORM, "IBLTargetColor"));
 
-        Axle::RHI::RHITexture depthTarget;
-        depthTarget.Init(Axle::RHI::RHITextureDesc::DepthStencil2D(1280, 720, Axle::RHI::RHITextureFormat::D32_FLOAT, "IBLTargetDepth"));
+        Kite::RHI::RHITexture depthTarget;
+        depthTarget.Init(Kite::RHI::RHITextureDesc::DepthStencil2D(1280, 720, Kite::RHI::RHITextureFormat::D32_FLOAT, "IBLTargetDepth"));
 
-        Axle::PerspectiveCamera camera(60.0f, 1280.0f / 720.0f, 0.1f, 1000.0f);
+        Kite::PerspectiveCamera camera(60.0f, 1280.0f / 720.0f, 0.1f, 1000.0f);
         camera.SetPosition(glm::vec3(0.0f, 3.0f, 6.0f));
         camera.SetRotation(glm::vec3(-15.0f, 0.0f, 0.0f));
 
@@ -2147,7 +2147,7 @@ bool RunTest_Step74_ImageBasedLightingAndEnvironmentMaps() {
         sceneRenderer.Shutdown();
         meshRegistry.Shutdown();
         scene.reset();
-        Axle::RHI::RHIMaterial::ReleaseDefaultTextures();
+        Kite::RHI::RHIMaterial::ReleaseDefaultTextures();
         rhiDevice.Shutdown();
     }
 
@@ -2164,7 +2164,7 @@ bool RunTest_Step75_ProceduralAtmosphericSkyboxPass() {
     std::cout << " (Rayleigh & Mie Scattering, Sun Disk, Stars, ToneMap)  " << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    auto& compiler = Axle::RHI::RHIShaderCompiler::Get();
+    auto& compiler = Kite::RHI::RHIShaderCompiler::Get();
     if (!compiler.IsInitialized()) {
         compiler.Init();
     }
@@ -2187,7 +2187,7 @@ bool RunTest_Step75_ProceduralAtmosphericSkyboxPass() {
 
     // [75.1] HLSL 2021 Dual-Stage Compilation (DXIL & SPIR-V)
     std::cout << "\n[75.1] Compiling AtmosphericSkybox.hlsl to D3D12 DXIL & Vulkan 1.3 SPIR-V..." << std::endl;
-    Axle::RHI::RHIShaderCompileDesc baseDesc;
+    Kite::RHI::RHIShaderCompileDesc baseDesc;
     baseDesc.Source = shaderSource;
     baseDesc.SourcePath = shaderPath.string();
     baseDesc.HLSLVersion = "2021";
@@ -2196,24 +2196,24 @@ bool RunTest_Step75_ProceduralAtmosphericSkyboxPass() {
 
     // Direct3D 12 DXIL
     auto vsDxilDesc = baseDesc;
-    vsDxilDesc.Stage = Axle::RHI::RHIShaderStage::Vertex;
+    vsDxilDesc.Stage = Kite::RHI::RHIShaderStage::Vertex;
     vsDxilDesc.EntryPoint = "VSMain";
-    vsDxilDesc.Format = Axle::RHI::RHIShaderFormat::DXIL;
+    vsDxilDesc.Format = Kite::RHI::RHIShaderFormat::DXIL;
     auto vsDxilRes = compiler.Compile(vsDxilDesc);
     assert(vsDxilRes.Success && vsDxilRes.Bytecode.IsValid());
 
     auto psDxilDesc = baseDesc;
-    psDxilDesc.Stage = Axle::RHI::RHIShaderStage::Fragment;
+    psDxilDesc.Stage = Kite::RHI::RHIShaderStage::Fragment;
     psDxilDesc.EntryPoint = "PSMain";
-    psDxilDesc.Format = Axle::RHI::RHIShaderFormat::DXIL;
+    psDxilDesc.Format = Kite::RHI::RHIShaderFormat::DXIL;
     auto psDxilRes = compiler.Compile(psDxilDesc);
     assert(psDxilRes.Success && psDxilRes.Bytecode.IsValid());
 
     // Vulkan 1.3 SPIR-V
     auto vsSpvDesc = baseDesc;
-    vsSpvDesc.Stage = Axle::RHI::RHIShaderStage::Vertex;
+    vsSpvDesc.Stage = Kite::RHI::RHIShaderStage::Vertex;
     vsSpvDesc.EntryPoint = "VSMain";
-    vsSpvDesc.Format = Axle::RHI::RHIShaderFormat::SPIRV;
+    vsSpvDesc.Format = Kite::RHI::RHIShaderFormat::SPIRV;
     vsSpvDesc.VulkanTargetEnv = "vulkan1.3";
     vsSpvDesc.EnableVulkanDXLayout = true;
     auto vsSpvRes = compiler.Compile(vsSpvDesc);
@@ -2222,9 +2222,9 @@ bool RunTest_Step75_ProceduralAtmosphericSkyboxPass() {
     assert(vsMagic == 0x07230203);
 
     auto psSpvDesc = baseDesc;
-    psSpvDesc.Stage = Axle::RHI::RHIShaderStage::Fragment;
+    psSpvDesc.Stage = Kite::RHI::RHIShaderStage::Fragment;
     psSpvDesc.EntryPoint = "PSMain";
-    psSpvDesc.Format = Axle::RHI::RHIShaderFormat::SPIRV;
+    psSpvDesc.Format = Kite::RHI::RHIShaderFormat::SPIRV;
     psSpvDesc.VulkanTargetEnv = "vulkan1.3";
     psSpvDesc.EnableVulkanDXLayout = true;
     auto psSpvRes = compiler.Compile(psSpvDesc);
@@ -2241,10 +2241,10 @@ bool RunTest_Step75_ProceduralAtmosphericSkyboxPass() {
     auto reflection = compiler.Reflect(psDxilRes.Bytecode);
     auto* skyboxCB = reflection.FindConstantBuffer("SkyboxConstants");
     assert(skyboxCB->Size == 256);
-    assert(sizeof(Axle::RHISkyboxConstants) == 256);
+    assert(sizeof(Kite::RHISkyboxConstants) == 256);
 
     std::cout << "  -> SkyboxConstants bound to b0, space 0 (Size: " << skyboxCB->Size << " bytes, CBV hardware aligned)." << std::endl;
-    std::cout << "  -> C++ RHISkyboxConstants struct size: " << sizeof(Axle::RHISkyboxConstants) << " bytes." << std::endl;
+    std::cout << "  -> C++ RHISkyboxConstants struct size: " << sizeof(Kite::RHISkyboxConstants) << " bytes." << std::endl;
     std::cout << "  -> PASS: Shader reflection and hardware buffer alignment validated." << std::endl;
 
     // [75.3] Atmospheric Scattering Mathematics & Sun Position Vector
@@ -2291,17 +2291,17 @@ bool RunTest_Step75_ProceduralAtmosphericSkyboxPass() {
 
     // [75.4] RHI Device & Atmospheric Skybox Graphics Pipeline
     std::cout << "\n[75.4] Testing Live Atmospheric Skybox PSO & Constant Buffer Creation..." << std::endl;
-    auto& rhiDevice = Axle::RHI::RHIDevice::Get();
+    auto& rhiDevice = Kite::RHI::RHIDevice::Get();
     if (!rhiDevice.IsInitialized()) {
-        Axle::RHI::RHIDeviceDesc devDesc;
-        devDesc.PreferredBackend = Axle::RHI::RHIType::Direct3D12;
+        Kite::RHI::RHIDeviceDesc devDesc;
+        devDesc.PreferredBackend = Kite::RHI::RHIType::Direct3D12;
         devDesc.Headless = true;
         devDesc.AllowFallback = true;
         bool devOk = rhiDevice.Init(devDesc);
         assert(devOk);
     }
 
-    Axle::RHISceneRenderer sceneRenderer;
+    Kite::RHISceneRenderer sceneRenderer;
     bool rendOk = sceneRenderer.Init(rhiDevice);
     assert(rendOk);
     assert(sceneRenderer.IsInitialized());
@@ -2317,20 +2317,20 @@ bool RunTest_Step75_ProceduralAtmosphericSkyboxPass() {
     // [75.5] Live GPU Viewport Scene Dispatch with Sun Synchronization
     std::cout << "\n[75.5] Testing Live Viewport Scene Dispatch with Sun-Synchronized Skybox..." << std::endl;
     {
-        auto scene = std::make_shared<Axle::Scene>();
-        auto& meshRegistry = Axle::RHIMeshRegistry::Get();
+        auto scene = std::make_shared<Kite::Scene>();
+        auto& meshRegistry = Kite::RHIMeshRegistry::Get();
         meshRegistry.Init();
 
         // 1. Primary Directional Sun Light
         auto sun = scene->CreateEntity("Sun_DirectionalLight");
-        auto& sl = sun.AddComponent<Axle::DirectionalLightComponent>();
+        auto& sl = sun.AddComponent<Kite::DirectionalLightComponent>();
         sl.Intensity = 2.0f;
         sl.Color = glm::vec3(1.0f, 0.95f, 0.85f);
 
         // 2. Procedural Atmospheric Skybox Component (SyncWithSun = true)
         auto skyboxEntity = scene->CreateEntity("Atmospheric_Skybox");
-        auto& sbc = skyboxEntity.AddComponent<Axle::SkyboxComponent>();
-        sbc.Type = Axle::SkyboxType::ProceduralAtmospheric;
+        auto& sbc = skyboxEntity.AddComponent<Kite::SkyboxComponent>();
+        sbc.Type = Kite::SkyboxType::ProceduralAtmospheric;
         sbc.Enabled = true;
         sbc.SyncWithSun = true;
         sbc.Intensity = 1.0f;
@@ -2341,28 +2341,28 @@ bool RunTest_Step75_ProceduralAtmosphericSkyboxPass() {
 
         // 3. PBR Entities (Red CarPaint Sphere, Chrome Sphere, Ground Plane)
         auto redCar = scene->CreateEntity("CarPaint_Red_Sphere");
-        redCar.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(-2.0f, 1.0f, 0.0f);
-        redCar.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetSphere(), Axle::RHI::RHIMaterial::CreateCarPaintRed());
+        redCar.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(-2.0f, 1.0f, 0.0f);
+        redCar.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetSphere(), Kite::RHI::RHIMaterial::CreateCarPaintRed());
 
         auto chromeSphere = scene->CreateEntity("Chrome_Sphere");
-        chromeSphere.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(0.0f, 1.0f, 0.0f);
-        chromeSphere.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetSphere(), Axle::RHI::RHIMaterial::CreateChrome());
+        chromeSphere.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(0.0f, 1.0f, 0.0f);
+        chromeSphere.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetSphere(), Kite::RHI::RHIMaterial::CreateChrome());
 
         auto ground = scene->CreateEntity("Ground_Plane");
-        ground.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetPlane(), Axle::RHI::RHIMaterial::CreateCarbonFiber());
+        ground.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetPlane(), Kite::RHI::RHIMaterial::CreateCarbonFiber());
 
         // Render Targets & Camera
-        Axle::RHI::RHITexture colorTarget;
-        colorTarget.Init(Axle::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Axle::RHI::RHITextureFormat::RGBA8_UNORM, "SkyboxTargetColor"));
+        Kite::RHI::RHITexture colorTarget;
+        colorTarget.Init(Kite::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Kite::RHI::RHITextureFormat::RGBA8_UNORM, "SkyboxTargetColor"));
 
-        Axle::RHI::RHITexture depthTarget;
-        depthTarget.Init(Axle::RHI::RHITextureDesc::DepthStencil2D(1280, 720, Axle::RHI::RHITextureFormat::D32_FLOAT, "SkyboxTargetDepth"));
+        Kite::RHI::RHITexture depthTarget;
+        depthTarget.Init(Kite::RHI::RHITextureDesc::DepthStencil2D(1280, 720, Kite::RHI::RHITextureFormat::D32_FLOAT, "SkyboxTargetDepth"));
 
-        Axle::PerspectiveCamera camera(60.0f, 1280.0f / 720.0f, 0.1f, 1000.0f);
+        Kite::PerspectiveCamera camera(60.0f, 1280.0f / 720.0f, 0.1f, 1000.0f);
         camera.SetPosition(glm::vec3(0.0f, 3.0f, 6.0f));
         camera.SetRotation(glm::vec3(-15.0f, 0.0f, 0.0f));
 
-        Axle::SceneRenderSettings settings{};
+        Kite::SceneRenderSettings settings{};
         settings.EnableSkybox = true;
 
         sceneRenderer.RenderScene(scene, camera, &colorTarget, &depthTarget, settings);
@@ -2382,7 +2382,7 @@ bool RunTest_Step75_ProceduralAtmosphericSkyboxPass() {
         sceneRenderer.Shutdown();
         meshRegistry.Shutdown();
         scene.reset();
-        Axle::RHI::RHIMaterial::ReleaseDefaultTextures();
+        Kite::RHI::RHIMaterial::ReleaseDefaultTextures();
         rhiDevice.Shutdown();
     }
 
@@ -2400,10 +2400,10 @@ bool RunTest_Step76_HDRRenderTargetAndResizeSync() {
     std::cout << " (RGBA16_FLOAT / RGBA8_UNORM, D32_FLOAT, Dual-Format PSOs)" << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    auto& rhiDevice = Axle::RHI::RHIDevice::Get();
+    auto& rhiDevice = Kite::RHI::RHIDevice::Get();
     if (!rhiDevice.IsInitialized()) {
-        Axle::RHI::RHIDeviceDesc devDesc;
-        devDesc.PreferredBackend = Axle::RHI::RHIType::Direct3D12;
+        Kite::RHI::RHIDeviceDesc devDesc;
+        devDesc.PreferredBackend = Kite::RHI::RHIType::Direct3D12;
         devDesc.Headless = true;
         devDesc.AllowFallback = true;
         bool devOk = rhiDevice.Init(devDesc);
@@ -2413,22 +2413,22 @@ bool RunTest_Step76_HDRRenderTargetAndResizeSync() {
     // [76.1] HDR Render Target & 32-bit Floating-Point Depth Creation
     std::cout << "\n[76.1] Allocating Floating-Point HDR Render Target & D32_FLOAT Depth..." << std::endl;
     {
-        Axle::RHI::RHITexture colorHDR;
-        bool colorInit = colorHDR.Init(Axle::RHI::RHITextureDesc::RenderTarget2D(
-            1920, 1080, Axle::RHI::RHITextureFormat::RGBA16_FLOAT, "Viewport_HDR_Color"));
+        Kite::RHI::RHITexture colorHDR;
+        bool colorInit = colorHDR.Init(Kite::RHI::RHITextureDesc::RenderTarget2D(
+            1920, 1080, Kite::RHI::RHITextureFormat::RGBA16_FLOAT, "Viewport_HDR_Color"));
         assert(colorInit);
         assert(colorHDR.IsValid());
-        assert(colorHDR.GetFormat() == Axle::RHI::RHITextureFormat::RGBA16_FLOAT);
+        assert(colorHDR.GetFormat() == Kite::RHI::RHITextureFormat::RGBA16_FLOAT);
         assert(colorHDR.GetWidth() == 1920 && colorHDR.GetHeight() == 1080);
         assert(colorHDR.GetSRV() != nullptr);
         assert(colorHDR.GetRTV() != nullptr);
 
-        Axle::RHI::RHITexture depthD32;
-        bool depthInit = depthD32.Init(Axle::RHI::RHITextureDesc::DepthStencil2D(
-            1920, 1080, Axle::RHI::RHITextureFormat::D32_FLOAT, "Viewport_Depth_D32"));
+        Kite::RHI::RHITexture depthD32;
+        bool depthInit = depthD32.Init(Kite::RHI::RHITextureDesc::DepthStencil2D(
+            1920, 1080, Kite::RHI::RHITextureFormat::D32_FLOAT, "Viewport_Depth_D32"));
         assert(depthInit);
         assert(depthD32.IsValid());
-        assert(depthD32.GetFormat() == Axle::RHI::RHITextureFormat::D32_FLOAT);
+        assert(depthD32.GetFormat() == Kite::RHI::RHITextureFormat::D32_FLOAT);
         assert(depthD32.GetWidth() == 1920 && depthD32.GetHeight() == 1080);
         assert(depthD32.GetDSV() != nullptr);
 
@@ -2443,7 +2443,7 @@ bool RunTest_Step76_HDRRenderTargetAndResizeSync() {
     // [76.2] Dual-Format PSO Compilation & Format Independence in RHISceneRenderer
     std::cout << "\n[76.2] Testing Dual-Format PSO Compilation (SDR RGBA8 vs HDR RGBA16F)..." << std::endl;
     {
-        Axle::RHISceneRenderer sceneRenderer;
+        Kite::RHISceneRenderer sceneRenderer;
         assert(sceneRenderer.Init(rhiDevice));
 
         nri::Pipeline* sdrPipeline = sceneRenderer.GetPipeline();
@@ -2459,10 +2459,10 @@ bool RunTest_Step76_HDRRenderTargetAndResizeSync() {
         assert(sdrSkybox != hdrSkybox); // Must be two distinct compiled PSOs
 
         assert(!sceneRenderer.IsHDR());
-        sceneRenderer.SetRenderTargetFormat(Axle::RHI::RHITextureFormat::RGBA16_FLOAT, Axle::RHI::RHITextureFormat::D32_FLOAT);
+        sceneRenderer.SetRenderTargetFormat(Kite::RHI::RHITextureFormat::RGBA16_FLOAT, Kite::RHI::RHITextureFormat::D32_FLOAT);
         assert(sceneRenderer.IsHDR());
-        assert(sceneRenderer.GetRenderTargetColorFormat() == Axle::RHI::RHITextureFormat::RGBA16_FLOAT);
-        assert(sceneRenderer.GetRenderTargetDepthFormat() == Axle::RHI::RHITextureFormat::D32_FLOAT);
+        assert(sceneRenderer.GetRenderTargetColorFormat() == Kite::RHI::RHITextureFormat::RGBA16_FLOAT);
+        assert(sceneRenderer.GetRenderTargetDepthFormat() == Kite::RHI::RHITextureFormat::D32_FLOAT);
 
         std::cout << "  -> SDR Scene Pipeline: " << sdrPipeline << " (RGBA8_UNORM)" << std::endl;
         std::cout << "  -> HDR Scene Pipeline: " << hdrPipeline << " (RGBA16_SFLOAT)" << std::endl;
@@ -2491,15 +2491,15 @@ bool RunTest_Step76_HDRRenderTargetAndResizeSync() {
         };
 
         for (const auto& step : resizeSteps) {
-            Axle::RHI::RHITexture color;
-            Axle::RHI::RHITexture depth;
-            assert(color.Init(Axle::RHI::RHITextureDesc::RenderTarget2D(step.W, step.H, Axle::RHI::RHITextureFormat::RGBA16_FLOAT)));
-            assert(depth.Init(Axle::RHI::RHITextureDesc::DepthStencil2D(step.W, step.H, Axle::RHI::RHITextureFormat::D32_FLOAT)));
+            Kite::RHI::RHITexture color;
+            Kite::RHI::RHITexture depth;
+            assert(color.Init(Kite::RHI::RHITextureDesc::RenderTarget2D(step.W, step.H, Kite::RHI::RHITextureFormat::RGBA16_FLOAT)));
+            assert(depth.Init(Kite::RHI::RHITextureDesc::DepthStencil2D(step.W, step.H, Kite::RHI::RHITextureFormat::D32_FLOAT)));
 
             assert(color.GetWidth() == step.W && color.GetHeight() == step.H);
             assert(depth.GetWidth() == step.W && depth.GetHeight() == step.H);
-            assert(color.GetFormat() == Axle::RHI::RHITextureFormat::RGBA16_FLOAT);
-            assert(depth.GetFormat() == Axle::RHI::RHITextureFormat::D32_FLOAT);
+            assert(color.GetFormat() == Kite::RHI::RHITextureFormat::RGBA16_FLOAT);
+            assert(depth.GetFormat() == Kite::RHI::RHITextureFormat::D32_FLOAT);
 
             float aspect = static_cast<float>(step.W) / static_cast<float>(step.H);
             assert(std::abs(aspect - step.ExpectedAspect) < 1e-4f);
@@ -2516,20 +2516,20 @@ bool RunTest_Step76_HDRRenderTargetAndResizeSync() {
     // [76.4] Dynamic HDR / SDR Format Switching
     std::cout << "\n[76.4] Testing Dynamic HDR / SDR Format Reconfiguration..." << std::endl;
     {
-        Axle::RHI::RHITexture target;
+        Kite::RHI::RHITexture target;
         // 1. Initial HDR RGBA16_FLOAT
-        assert(target.Init(Axle::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Axle::RHI::RHITextureFormat::RGBA16_FLOAT)));
-        assert(target.GetFormat() == Axle::RHI::RHITextureFormat::RGBA16_FLOAT);
+        assert(target.Init(Kite::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Kite::RHI::RHITextureFormat::RGBA16_FLOAT)));
+        assert(target.GetFormat() == Kite::RHI::RHITextureFormat::RGBA16_FLOAT);
         assert(target.GetRTV() != nullptr);
 
         // 2. Switch to SDR RGBA8_UNORM
-        assert(target.Init(Axle::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Axle::RHI::RHITextureFormat::RGBA8_UNORM)));
-        assert(target.GetFormat() == Axle::RHI::RHITextureFormat::RGBA8_UNORM);
+        assert(target.Init(Kite::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Kite::RHI::RHITextureFormat::RGBA8_UNORM)));
+        assert(target.GetFormat() == Kite::RHI::RHITextureFormat::RGBA8_UNORM);
         assert(target.GetRTV() != nullptr);
 
         // 3. Switch back to HDR RGBA16_FLOAT
-        assert(target.Init(Axle::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Axle::RHI::RHITextureFormat::RGBA16_FLOAT)));
-        assert(target.GetFormat() == Axle::RHI::RHITextureFormat::RGBA16_FLOAT);
+        assert(target.Init(Kite::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Kite::RHI::RHITextureFormat::RGBA16_FLOAT)));
+        assert(target.GetFormat() == Kite::RHI::RHITextureFormat::RGBA16_FLOAT);
         assert(target.GetRTV() != nullptr);
 
         target.Shutdown();
@@ -2540,26 +2540,26 @@ bool RunTest_Step76_HDRRenderTargetAndResizeSync() {
     // [76.5] Live Viewport Scene Dispatch into RGBA16_FLOAT HDR Render Target
     std::cout << "\n[76.5] Testing Live Viewport Scene Dispatch into RGBA16_FLOAT + D32_FLOAT Targets..." << std::endl;
     {
-        auto& meshRegistry = Axle::RHIMeshRegistry::Get();
+        auto& meshRegistry = Kite::RHIMeshRegistry::Get();
         meshRegistry.Init();
 
-        Axle::RHISceneRenderer sceneRenderer;
+        Kite::RHISceneRenderer sceneRenderer;
         assert(sceneRenderer.Init(rhiDevice));
 
-        auto scene = std::make_shared<Axle::Scene>();
+        auto scene = std::make_shared<Kite::Scene>();
 
         // 1. Directional Sun Light
         auto sunEntity = scene->CreateEntity("Sun_Light");
-        auto& tc = sunEntity.GetComponent<Axle::TransformComponent>();
+        auto& tc = sunEntity.GetComponent<Kite::TransformComponent>();
         tc.Rotation = glm::quat(glm::vec3(glm::radians(45.0f), glm::radians(30.0f), 0.0f));
-        auto& sl = sunEntity.AddComponent<Axle::DirectionalLightComponent>();
+        auto& sl = sunEntity.AddComponent<Kite::DirectionalLightComponent>();
         sl.Intensity = 1000.0f;
         sl.Color = glm::vec3(1.0f, 0.98f, 0.95f);
 
         // 2. Atmospheric Skybox
         auto skyboxEntity = scene->CreateEntity("HDR_Atmospheric_Skybox");
-        auto& sbc = skyboxEntity.AddComponent<Axle::SkyboxComponent>();
-        sbc.Type = Axle::SkyboxType::ProceduralAtmospheric;
+        auto& sbc = skyboxEntity.AddComponent<Kite::SkyboxComponent>();
+        sbc.Type = Kite::SkyboxType::ProceduralAtmospheric;
         sbc.Enabled = true;
         sbc.SyncWithSun = true;
         sbc.Intensity = 1.0f;
@@ -2567,28 +2567,28 @@ bool RunTest_Step76_HDRRenderTargetAndResizeSync() {
 
         // 3. PBR Entities
         auto redCar = scene->CreateEntity("CarPaint_Red_Sphere");
-        redCar.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(-2.0f, 1.0f, 0.0f);
-        redCar.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetSphere(), Axle::RHI::RHIMaterial::CreateCarPaintRed());
+        redCar.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(-2.0f, 1.0f, 0.0f);
+        redCar.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetSphere(), Kite::RHI::RHIMaterial::CreateCarPaintRed());
 
         auto chromeSphere = scene->CreateEntity("Chrome_Sphere");
-        chromeSphere.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(0.0f, 1.0f, 0.0f);
-        chromeSphere.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetSphere(), Axle::RHI::RHIMaterial::CreateChrome());
+        chromeSphere.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(0.0f, 1.0f, 0.0f);
+        chromeSphere.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetSphere(), Kite::RHI::RHIMaterial::CreateChrome());
 
         auto ground = scene->CreateEntity("Ground_Plane");
-        ground.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetPlane(), Axle::RHI::RHIMaterial::CreateCarbonFiber());
+        ground.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetPlane(), Kite::RHI::RHIMaterial::CreateCarbonFiber());
 
         // Allocate Floating-point HDR Render Target (1920x1080 RGBA16_FLOAT + D32_FLOAT)
-        Axle::RHI::RHITexture colorHDR;
-        assert(colorHDR.Init(Axle::RHI::RHITextureDesc::RenderTarget2D(1920, 1080, Axle::RHI::RHITextureFormat::RGBA16_FLOAT, "LiveHDRColor")));
+        Kite::RHI::RHITexture colorHDR;
+        assert(colorHDR.Init(Kite::RHI::RHITextureDesc::RenderTarget2D(1920, 1080, Kite::RHI::RHITextureFormat::RGBA16_FLOAT, "LiveHDRColor")));
 
-        Axle::RHI::RHITexture depthD32;
-        assert(depthD32.Init(Axle::RHI::RHITextureDesc::DepthStencil2D(1920, 1080, Axle::RHI::RHITextureFormat::D32_FLOAT, "LiveHDRDepth")));
+        Kite::RHI::RHITexture depthD32;
+        assert(depthD32.Init(Kite::RHI::RHITextureDesc::DepthStencil2D(1920, 1080, Kite::RHI::RHITextureFormat::D32_FLOAT, "LiveHDRDepth")));
 
-        Axle::PerspectiveCamera camera(60.0f, 1920.0f / 1080.0f, 0.1f, 1000.0f);
+        Kite::PerspectiveCamera camera(60.0f, 1920.0f / 1080.0f, 0.1f, 1000.0f);
         camera.SetPosition(glm::vec3(0.0f, 2.5f, 6.0f));
         camera.SetRotation(glm::vec3(-12.0f, 0.0f, 0.0f));
 
-        Axle::SceneRenderSettings settings{};
+        Kite::SceneRenderSettings settings{};
         settings.EnableShadows = false;
         settings.EnableSkybox = true;
 
@@ -2609,7 +2609,7 @@ bool RunTest_Step76_HDRRenderTargetAndResizeSync() {
         sceneRenderer.Shutdown();
         meshRegistry.Shutdown();
         scene.reset();
-        Axle::RHI::RHIMaterial::ReleaseDefaultTextures();
+        Kite::RHI::RHIMaterial::ReleaseDefaultTextures();
         rhiDevice.Shutdown();
     }
 
@@ -2627,7 +2627,7 @@ bool RunTest_Step77_ExposureAndToneMappingPass() {
     std::cout << " (ACES Filmic, Extended Reinhard, Uncharted 2, Gamma 2.2)" << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    auto& compiler = Axle::RHI::RHIShaderCompiler::Get();
+    auto& compiler = Kite::RHI::RHIShaderCompiler::Get();
     if (!compiler.IsInitialized()) {
         compiler.Init();
     }
@@ -2651,7 +2651,7 @@ bool RunTest_Step77_ExposureAndToneMappingPass() {
     // [77.1] HLSL 2021 Dual-Stage Cross-API Compilation (DXIL & SPIR-V)
     std::cout << "\n[77.1] Compiling ToneMapping.hlsl to D3D12 DXIL & Vulkan 1.3 SPIR-V..." << std::endl;
     {
-        Axle::RHI::RHIShaderCompileDesc baseDesc;
+        Kite::RHI::RHIShaderCompileDesc baseDesc;
         baseDesc.Source = shaderSource;
         baseDesc.SourcePath = shaderPath.string();
         baseDesc.HLSLVersion = "2021";
@@ -2660,24 +2660,24 @@ bool RunTest_Step77_ExposureAndToneMappingPass() {
 
         // Direct3D 12 DXIL
         auto vsDxilDesc = baseDesc;
-        vsDxilDesc.Stage = Axle::RHI::RHIShaderStage::Vertex;
+        vsDxilDesc.Stage = Kite::RHI::RHIShaderStage::Vertex;
         vsDxilDesc.EntryPoint = "VSMain";
-        vsDxilDesc.Format = Axle::RHI::RHIShaderFormat::DXIL;
+        vsDxilDesc.Format = Kite::RHI::RHIShaderFormat::DXIL;
         auto vsDxilRes = compiler.Compile(vsDxilDesc);
         assert(vsDxilRes.Success && vsDxilRes.Bytecode.IsValid());
 
         auto psDxilDesc = baseDesc;
-        psDxilDesc.Stage = Axle::RHI::RHIShaderStage::Fragment;
+        psDxilDesc.Stage = Kite::RHI::RHIShaderStage::Fragment;
         psDxilDesc.EntryPoint = "PSMain";
-        psDxilDesc.Format = Axle::RHI::RHIShaderFormat::DXIL;
+        psDxilDesc.Format = Kite::RHI::RHIShaderFormat::DXIL;
         auto psDxilRes = compiler.Compile(psDxilDesc);
         assert(psDxilRes.Success && psDxilRes.Bytecode.IsValid());
 
         // Vulkan 1.3 SPIR-V
         auto vsSpvDesc = baseDesc;
-        vsSpvDesc.Stage = Axle::RHI::RHIShaderStage::Vertex;
+        vsSpvDesc.Stage = Kite::RHI::RHIShaderStage::Vertex;
         vsSpvDesc.EntryPoint = "VSMain";
-        vsSpvDesc.Format = Axle::RHI::RHIShaderFormat::SPIRV;
+        vsSpvDesc.Format = Kite::RHI::RHIShaderFormat::SPIRV;
         vsSpvDesc.VulkanTargetEnv = "vulkan1.3";
         vsSpvDesc.EnableVulkanDXLayout = true;
         auto vsSpvRes = compiler.Compile(vsSpvDesc);
@@ -2686,9 +2686,9 @@ bool RunTest_Step77_ExposureAndToneMappingPass() {
         assert(vsMagic == 0x07230203);
 
         auto psSpvDesc = baseDesc;
-        psSpvDesc.Stage = Axle::RHI::RHIShaderStage::Fragment;
+        psSpvDesc.Stage = Kite::RHI::RHIShaderStage::Fragment;
         psSpvDesc.EntryPoint = "PSMain";
-        psSpvDesc.Format = Axle::RHI::RHIShaderFormat::SPIRV;
+        psSpvDesc.Format = Kite::RHI::RHIShaderFormat::SPIRV;
         psSpvDesc.VulkanTargetEnv = "vulkan1.3";
         psSpvDesc.EnableVulkanDXLayout = true;
         auto psSpvRes = compiler.Compile(psSpvDesc);
@@ -2704,10 +2704,10 @@ bool RunTest_Step77_ExposureAndToneMappingPass() {
     // [77.2] Constant Buffer Reflection & Hardware 256-Byte CBV Alignment
     std::cout << "\n[77.2] Validating RHIToneMappingConstants Hardware 256B Alignment..." << std::endl;
     {
-        static_assert(sizeof(Axle::RHIToneMappingConstants) == 256, "RHIToneMappingConstants must be exactly 256 bytes!");
-        assert(sizeof(Axle::RHIToneMappingConstants) % 256 == 0);
+        static_assert(sizeof(Kite::RHIToneMappingConstants) == 256, "RHIToneMappingConstants must be exactly 256 bytes!");
+        assert(sizeof(Kite::RHIToneMappingConstants) % 256 == 0);
 
-        Axle::RHIToneMappingConstants testConsts{};
+        Kite::RHIToneMappingConstants testConsts{};
         testConsts.Params = glm::vec4(1.5f, 2.2f, 0.0f, 4.0f); // Exposure=1.5, Gamma=2.2, ACES, WhitePoint=4.0
         testConsts.ColorGrading = glm::vec4(1.05f, 1.10f, 0.25f, 0.0f); // Contrast=1.05, Saturation=1.1, Vignette=0.25
 
@@ -2719,7 +2719,7 @@ bool RunTest_Step77_ExposureAndToneMappingPass() {
         assert(testConsts.ColorGrading.y == 1.10f);
         assert(testConsts.ColorGrading.z == 0.25f);
 
-        std::cout << "  -> RHIToneMappingConstants size: " << sizeof(Axle::RHIToneMappingConstants) << " bytes (aligned to 256B CBV hardware boundary)." << std::endl;
+        std::cout << "  -> RHIToneMappingConstants size: " << sizeof(Kite::RHIToneMappingConstants) << " bytes (aligned to 256B CBV hardware boundary)." << std::endl;
         std::cout << "  -> Fields: Exposure=1.5, Gamma=2.2, Mode=ACES, WhitePoint=4.0, Vignette=0.25." << std::endl;
         std::cout << "  -> PASS: Hardware constant buffer alignment validated." << std::endl;
     }
@@ -2797,16 +2797,16 @@ bool RunTest_Step77_ExposureAndToneMappingPass() {
     // [77.4] Live GPU Pipeline Creation & Post-Processing Dispatch (HDR -> LDR)
     std::cout << "\n[77.4] Testing Live GPU Tone Mapping Pipeline Creation & Dispatch..." << std::endl;
     {
-        auto& rhiDevice = Axle::RHI::RHIDevice::Get();
+        auto& rhiDevice = Kite::RHI::RHIDevice::Get();
         if (!rhiDevice.IsInitialized()) {
-            Axle::RHI::RHIDeviceDesc devDesc;
-            devDesc.PreferredBackend = Axle::RHI::RHIType::Direct3D12;
+            Kite::RHI::RHIDeviceDesc devDesc;
+            devDesc.PreferredBackend = Kite::RHI::RHIType::Direct3D12;
             devDesc.Headless = true;
             devDesc.AllowFallback = true;
             assert(rhiDevice.Init(devDesc));
         }
 
-        Axle::RHISceneRenderer sceneRenderer;
+        Kite::RHISceneRenderer sceneRenderer;
         assert(sceneRenderer.Init(rhiDevice));
 
         // Verify that Tone Mapping pipeline layout and both SDR & HDR pipelines exist
@@ -2816,34 +2816,34 @@ bool RunTest_Step77_ExposureAndToneMappingPass() {
         assert(sceneRenderer.GetToneMappingConstantBuffer().IsValid());
 
         // Allocate Input HDR Texture (1280x720 RGBA16_FLOAT) & Output LDR Texture (1280x720 RGBA8_UNORM)
-        Axle::RHI::RHITexture inputHDR;
-        assert(inputHDR.Init(Axle::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Axle::RHI::RHITextureFormat::RGBA16_FLOAT, "InputHDRTexture")));
+        Kite::RHI::RHITexture inputHDR;
+        assert(inputHDR.Init(Kite::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Kite::RHI::RHITextureFormat::RGBA16_FLOAT, "InputHDRTexture")));
 
-        Axle::RHI::RHITexture outputLDR;
-        assert(outputLDR.Init(Axle::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Axle::RHI::RHITextureFormat::RGBA8_UNORM, "OutputLDRTexture")));
+        Kite::RHI::RHITexture outputLDR;
+        assert(outputLDR.Init(Kite::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Kite::RHI::RHITextureFormat::RGBA8_UNORM, "OutputLDRTexture")));
 
-        Axle::RHI::RHICommandBuffer cmd;
+        Kite::RHI::RHICommandBuffer cmd;
         assert(cmd.Init(rhiDevice.GetGraphicsQueue()));
         assert(cmd.Begin());
 
         // Dispatch Tone Mapping across all 4 modes
         // Mode 0: ACES
-        Axle::RHIToneMappingConstants acsConsts{};
+        Kite::RHIToneMappingConstants acsConsts{};
         acsConsts.Params = glm::vec4(1.0f, 2.2f, 0.0f, 4.0f);
         sceneRenderer.RenderToneMapping(cmd, &inputHDR, &outputLDR, acsConsts);
 
         // Mode 1: Extended Reinhard
-        Axle::RHIToneMappingConstants reinConsts{};
+        Kite::RHIToneMappingConstants reinConsts{};
         reinConsts.Params = glm::vec4(1.2f, 2.2f, 1.0f, 6.0f);
         sceneRenderer.RenderToneMapping(cmd, &inputHDR, &outputLDR, reinConsts);
 
         // Mode 2: Uncharted 2
-        Axle::RHIToneMappingConstants u2Consts{};
+        Kite::RHIToneMappingConstants u2Consts{};
         u2Consts.Params = glm::vec4(1.0f, 2.2f, 2.0f, 11.2f);
         sceneRenderer.RenderToneMapping(cmd, &inputHDR, &outputLDR, u2Consts);
 
         // Mode 3: Linear Bypass
-        Axle::RHIToneMappingConstants linConsts{};
+        Kite::RHIToneMappingConstants linConsts{};
         linConsts.Params = glm::vec4(0.8f, 2.2f, 3.0f, 1.0f);
         sceneRenderer.RenderToneMapping(cmd, &inputHDR, &outputLDR, linConsts);
 
@@ -2865,58 +2865,58 @@ bool RunTest_Step77_ExposureAndToneMappingPass() {
     // [77.5] End-to-End Scene Rendering with 2-Pass Tone Mapping Integration
     std::cout << "\n[77.5] Testing End-to-End 2-Pass Scene Rendering with Tone Mapping..." << std::endl;
     {
-        auto& rhiDevice = Axle::RHI::RHIDevice::Get();
+        auto& rhiDevice = Kite::RHI::RHIDevice::Get();
         if (!rhiDevice.IsInitialized()) {
-            Axle::RHI::RHIDeviceDesc devDesc;
-            devDesc.PreferredBackend = Axle::RHI::RHIType::Direct3D12;
+            Kite::RHI::RHIDeviceDesc devDesc;
+            devDesc.PreferredBackend = Kite::RHI::RHIType::Direct3D12;
             devDesc.Headless = true;
             devDesc.AllowFallback = true;
             assert(rhiDevice.Init(devDesc));
         }
 
-        auto& meshRegistry = Axle::RHIMeshRegistry::Get();
+        auto& meshRegistry = Kite::RHIMeshRegistry::Get();
         meshRegistry.Init();
 
-        Axle::RHISceneRenderer sceneRenderer;
+        Kite::RHISceneRenderer sceneRenderer;
         assert(sceneRenderer.Init(rhiDevice));
 
         // Construct 3D scene with entities & atmospheric skybox
-        auto scene = std::make_shared<Axle::Scene>();
+        auto scene = std::make_shared<Kite::Scene>();
 
         auto sunEnt = scene->CreateEntity("Sun_Light");
-        auto& dlc = sunEnt.AddComponent<Axle::DirectionalLightComponent>();
+        auto& dlc = sunEnt.AddComponent<Kite::DirectionalLightComponent>();
         dlc.Intensity = 100000.0f; // 100,000 Lux direct sunlight
 
         auto skyboxEnt = scene->CreateEntity("Procedural_Skybox");
-        auto& skyComp = skyboxEnt.AddComponent<Axle::SkyboxComponent>();
+        auto& skyComp = skyboxEnt.AddComponent<Kite::SkyboxComponent>();
         skyComp.Enabled = true;
-        skyComp.Type = Axle::SkyboxType::ProceduralAtmospheric;
+        skyComp.Type = Kite::SkyboxType::ProceduralAtmospheric;
         skyComp.Intensity = 1.0f;
 
         auto carSphere = scene->CreateEntity("CarPaint_Sphere");
-        carSphere.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(-1.5f, 1.0f, 0.0f);
-        carSphere.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetSphere(), Axle::RHI::RHIMaterial::CreateCarPaintRed());
+        carSphere.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(-1.5f, 1.0f, 0.0f);
+        carSphere.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetSphere(), Kite::RHI::RHIMaterial::CreateCarPaintRed());
 
         auto chromeSphere = scene->CreateEntity("Chrome_Sphere");
-        chromeSphere.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(1.5f, 1.0f, 0.0f);
-        chromeSphere.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetSphere(), Axle::RHI::RHIMaterial::CreateChrome());
+        chromeSphere.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(1.5f, 1.0f, 0.0f);
+        chromeSphere.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetSphere(), Kite::RHI::RHIMaterial::CreateChrome());
 
         auto ground = scene->CreateEntity("Ground_Floor");
-        ground.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(0.0f, 0.0f, 0.0f);
-        ground.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetPlane(), Axle::RHI::RHIMaterial::CreateCarbonFiber());
+        ground.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(0.0f, 0.0f, 0.0f);
+        ground.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetPlane(), Kite::RHI::RHIMaterial::CreateCarbonFiber());
 
         // Allocate Viewport Render Target (1920x1080 RGBA8_UNORM + D32_FLOAT)
-        Axle::RHI::RHITexture viewportColor;
-        assert(viewportColor.Init(Axle::RHI::RHITextureDesc::RenderTarget2D(1920, 1080, Axle::RHI::RHITextureFormat::RGBA8_UNORM, "ViewportColor")));
+        Kite::RHI::RHITexture viewportColor;
+        assert(viewportColor.Init(Kite::RHI::RHITextureDesc::RenderTarget2D(1920, 1080, Kite::RHI::RHITextureFormat::RGBA8_UNORM, "ViewportColor")));
 
-        Axle::RHI::RHITexture viewportDepth;
-        assert(viewportDepth.Init(Axle::RHI::RHITextureDesc::DepthStencil2D(1920, 1080, Axle::RHI::RHITextureFormat::D32_FLOAT, "ViewportDepth")));
+        Kite::RHI::RHITexture viewportDepth;
+        assert(viewportDepth.Init(Kite::RHI::RHITextureDesc::DepthStencil2D(1920, 1080, Kite::RHI::RHITextureFormat::D32_FLOAT, "ViewportDepth")));
 
-        Axle::PerspectiveCamera camera(60.0f, 1920.0f / 1080.0f, 0.1f, 1000.0f);
+        Kite::PerspectiveCamera camera(60.0f, 1920.0f / 1080.0f, 0.1f, 1000.0f);
         camera.SetPosition(glm::vec3(0.0f, 2.5f, 6.0f));
         camera.SetRotation(glm::vec3(-12.0f, 0.0f, 0.0f));
 
-        Axle::SceneRenderSettings settings{};
+        Kite::SceneRenderSettings settings{};
         settings.EnableShadows = false;
         settings.EnableSkybox = true;
         settings.EnableToneMapping = true; // Activate 2-pass Tone Mapping
@@ -2933,7 +2933,7 @@ bool RunTest_Step77_ExposureAndToneMappingPass() {
         assert(sceneRenderer.GetIntermediateHDRTarget()->IsValid());
         assert(sceneRenderer.GetIntermediateHDRTarget()->GetWidth() == 1920);
         assert(sceneRenderer.GetIntermediateHDRTarget()->GetHeight() == 1080);
-        assert(sceneRenderer.GetIntermediateHDRTarget()->GetFormat() == Axle::RHI::RHITextureFormat::RGBA16_FLOAT);
+        assert(sceneRenderer.GetIntermediateHDRTarget()->GetFormat() == Kite::RHI::RHITextureFormat::RGBA16_FLOAT);
 
         std::cout << "  -> 2-Pass Scene Dispatch: Scene rendered into intermediate RGBA16_FLOAT HDR buffer, then tone mapped to RGBA8_UNORM." << std::endl;
         std::cout << "  -> Total draw calls: 5 (3 PBR entities + 1 Atmospheric Skybox + 1 Fullscreen ACES Tone Mapping pass)." << std::endl;
@@ -2954,7 +2954,7 @@ bool RunTest_Step77_ExposureAndToneMappingPass() {
         sceneRenderer.Shutdown();
         meshRegistry.Shutdown();
         scene.reset();
-        Axle::RHI::RHIMaterial::ReleaseDefaultTextures();
+        Kite::RHI::RHIMaterial::ReleaseDefaultTextures();
         rhiDevice.Shutdown();
     }
 
@@ -2973,12 +2973,12 @@ bool RunTest_Step78_AntiAliasingPass() {
     // [78.1] FXAA HLSL Bytecode Compilation (DXIL & SPIR-V)
     std::cout << "\n[78.1] Compiling FXAA Post-Processing Shaders (DXIL 6.0 & SPIR-V)..." << std::endl;
     {
-        auto& compiler = Axle::RHI::RHIShaderCompiler::Get();
+        auto& compiler = Kite::RHI::RHIShaderCompiler::Get();
         if (!compiler.IsInitialized()) {
             assert(compiler.Init());
         }
 
-        auto shaderPath = Axle::FileSystem::ResolveAssetPath("shaders/FXAA.hlsl");
+        auto shaderPath = Kite::FileSystem::ResolveAssetPath("shaders/FXAA.hlsl");
         if (!std::filesystem::exists(shaderPath)) {
             shaderPath = std::filesystem::current_path() / "Engine" / "Resources" / "Shaders" / "FXAA.hlsl";
         }
@@ -2994,14 +2994,14 @@ bool RunTest_Step78_AntiAliasingPass() {
         assert(!shaderSource.empty());
 
         // Vertex Shader
-        Axle::RHI::RHIShaderCompileDesc vsDesc;
+        Kite::RHI::RHIShaderCompileDesc vsDesc;
         vsDesc.Source = shaderSource;
         vsDesc.SourcePath = shaderPath.string();
         vsDesc.EntryPoint = "VSMain";
-        vsDesc.Stage = Axle::RHI::RHIShaderStage::Vertex;
+        vsDesc.Stage = Kite::RHI::RHIShaderStage::Vertex;
         vsDesc.HLSLVersion = "2021";
         vsDesc.ShaderModel = "6_0";
-        vsDesc.Format = Axle::RHI::RHIShaderFormat::DXIL;
+        vsDesc.Format = Kite::RHI::RHIShaderFormat::DXIL;
         vsDesc.Optimization = true;
 
         auto vsRes = compiler.Compile(vsDesc);
@@ -3012,9 +3012,9 @@ bool RunTest_Step78_AntiAliasingPass() {
         assert(vsRes.Bytecode.IsValid());
 
         // Pixel Shader
-        Axle::RHI::RHIShaderCompileDesc psDesc = vsDesc;
+        Kite::RHI::RHIShaderCompileDesc psDesc = vsDesc;
         psDesc.EntryPoint = "PSMain";
-        psDesc.Stage = Axle::RHI::RHIShaderStage::Fragment;
+        psDesc.Stage = Kite::RHI::RHIShaderStage::Fragment;
 
         auto psRes = compiler.Compile(psDesc);
         if (!psRes.Success) {
@@ -3031,10 +3031,10 @@ bool RunTest_Step78_AntiAliasingPass() {
     // [78.2] Hardware Constant Buffer (RHIFXAAConstants) Alignment & Structure
     std::cout << "\n[78.2] Validating RHIFXAAConstants 256-Byte CBV Hardware Alignment..." << std::endl;
     {
-        static_assert(sizeof(Axle::RHIFXAAConstants) == 256, "RHIFXAAConstants must be 256 bytes aligned!");
-        assert(sizeof(Axle::RHIFXAAConstants) == 256);
+        static_assert(sizeof(Kite::RHIFXAAConstants) == 256, "RHIFXAAConstants must be 256 bytes aligned!");
+        assert(sizeof(Kite::RHIFXAAConstants) == 256);
 
-        Axle::RHIFXAAConstants fxaaConsts{};
+        Kite::RHIFXAAConstants fxaaConsts{};
         fxaaConsts.ScreenSize = glm::vec4(1920.0f, 1080.0f, 1.0f / 1920.0f, 1.0f / 1080.0f);
         fxaaConsts.FXAAParams = glm::vec4(0.75f, 0.166f, 0.0833f, 0.0f);
 
@@ -3046,7 +3046,7 @@ bool RunTest_Step78_AntiAliasingPass() {
         assert(fxaaConsts.FXAAParams.y == 0.166f);
         assert(fxaaConsts.FXAAParams.z == 0.0833f);
 
-        std::cout << "  -> RHIFXAAConstants size: " << sizeof(Axle::RHIFXAAConstants) << " bytes (aligned to 256B CBV hardware boundary)." << std::endl;
+        std::cout << "  -> RHIFXAAConstants size: " << sizeof(Kite::RHIFXAAConstants) << " bytes (aligned to 256B CBV hardware boundary)." << std::endl;
         std::cout << "  -> Parameters: ScreenSize=1920x1080, SubpixQuality=0.75, EdgeThreshold=0.166, EdgeThresholdMin=0.0833." << std::endl;
         std::cout << "  -> PASS: Hardware constant buffer alignment validated." << std::endl;
     }
@@ -3054,10 +3054,10 @@ bool RunTest_Step78_AntiAliasingPass() {
     // [78.3] Hardware Multisample Anti-Aliasing (MSAA 2x, 4x, 8x) Target Allocations
     std::cout << "\n[78.3] Testing Hardware MSAA Render Target & Depth Stencil Allocations (2x, 4x, 8x)..." << std::endl;
     {
-        auto& rhiDevice = Axle::RHI::RHIDevice::Get();
+        auto& rhiDevice = Kite::RHI::RHIDevice::Get();
         if (!rhiDevice.IsInitialized()) {
-            Axle::RHI::RHIDeviceDesc devDesc;
-            devDesc.PreferredBackend = Axle::RHI::RHIType::Direct3D12;
+            Kite::RHI::RHIDeviceDesc devDesc;
+            devDesc.PreferredBackend = Kite::RHI::RHIType::Direct3D12;
             devDesc.Headless = true;
             devDesc.AllowFallback = true;
             assert(rhiDevice.Init(devDesc));
@@ -3066,8 +3066,8 @@ bool RunTest_Step78_AntiAliasingPass() {
         const uint32_t samplesToTest[] = { 2, 4, 8 };
         for (uint32_t samples : samplesToTest) {
             // Color Target MSAA
-            Axle::RHI::RHITexture msaaColor;
-            Axle::RHI::RHITextureDesc colorDesc = Axle::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Axle::RHI::RHITextureFormat::RGBA16_FLOAT, "MSAA_Color");
+            Kite::RHI::RHITexture msaaColor;
+            Kite::RHI::RHITextureDesc colorDesc = Kite::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Kite::RHI::RHITextureFormat::RGBA16_FLOAT, "MSAA_Color");
             colorDesc.SampleCount = samples;
             assert(msaaColor.Init(colorDesc));
             assert(msaaColor.IsValid());
@@ -3076,8 +3076,8 @@ bool RunTest_Step78_AntiAliasingPass() {
             assert(msaaColor.GetDesc().SampleCount == samples);
 
             // Depth Target MSAA
-            Axle::RHI::RHITexture msaaDepth;
-            Axle::RHI::RHITextureDesc depthDesc = Axle::RHI::RHITextureDesc::DepthStencil2D(1280, 720, Axle::RHI::RHITextureFormat::D32_FLOAT, "MSAA_Depth");
+            Kite::RHI::RHITexture msaaDepth;
+            Kite::RHI::RHITextureDesc depthDesc = Kite::RHI::RHITextureDesc::DepthStencil2D(1280, 720, Kite::RHI::RHITextureFormat::D32_FLOAT, "MSAA_Depth");
             depthDesc.SampleCount = samples;
             assert(msaaDepth.Init(depthDesc));
             assert(msaaDepth.IsValid());
@@ -3096,16 +3096,16 @@ bool RunTest_Step78_AntiAliasingPass() {
     // [78.4] Standalone FXAA Post-Processing Pass Execution
     std::cout << "\n[78.4] Testing Live Standalone FXAA Pipeline Creation & Post-Processing Dispatch..." << std::endl;
     {
-        auto& rhiDevice = Axle::RHI::RHIDevice::Get();
+        auto& rhiDevice = Kite::RHI::RHIDevice::Get();
         if (!rhiDevice.IsInitialized()) {
-            Axle::RHI::RHIDeviceDesc devDesc;
-            devDesc.PreferredBackend = Axle::RHI::RHIType::Direct3D12;
+            Kite::RHI::RHIDeviceDesc devDesc;
+            devDesc.PreferredBackend = Kite::RHI::RHIType::Direct3D12;
             devDesc.Headless = true;
             devDesc.AllowFallback = true;
             assert(rhiDevice.Init(devDesc));
         }
 
-        Axle::RHISceneRenderer sceneRenderer;
+        Kite::RHISceneRenderer sceneRenderer;
         assert(sceneRenderer.Init(rhiDevice));
 
         assert(sceneRenderer.GetFXAAPipelineLayout().IsValid());
@@ -3114,18 +3114,18 @@ bool RunTest_Step78_AntiAliasingPass() {
         assert(sceneRenderer.GetFXAAConstantBuffer().IsValid());
 
         // Allocate Input (1280x720 RGBA8_UNORM) & Output (1280x720 RGBA8_UNORM)
-        Axle::RHI::RHITexture inputColor;
-        assert(inputColor.Init(Axle::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Axle::RHI::RHITextureFormat::RGBA8_UNORM, "FXAA_Input")));
+        Kite::RHI::RHITexture inputColor;
+        assert(inputColor.Init(Kite::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Kite::RHI::RHITextureFormat::RGBA8_UNORM, "FXAA_Input")));
 
-        Axle::RHI::RHITexture outputColor;
-        assert(outputColor.Init(Axle::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Axle::RHI::RHITextureFormat::RGBA8_UNORM, "FXAA_Output")));
+        Kite::RHI::RHITexture outputColor;
+        assert(outputColor.Init(Kite::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Kite::RHI::RHITextureFormat::RGBA8_UNORM, "FXAA_Output")));
 
-        Axle::RHI::RHICommandBuffer cmd;
+        Kite::RHI::RHICommandBuffer cmd;
         assert(cmd.Init(rhiDevice.GetGraphicsQueue()));
         assert(cmd.Begin());
 
         // Dispatch FXAA pass with default quality settings
-        Axle::RHIFXAAConstants fxaaConsts{};
+        Kite::RHIFXAAConstants fxaaConsts{};
         fxaaConsts.ScreenSize = glm::vec4(1280.0f, 720.0f, 1.0f / 1280.0f, 1.0f / 720.0f);
         fxaaConsts.FXAAParams = glm::vec4(0.75f, 0.166f, 0.0833f, 0.0f);
         sceneRenderer.RenderFXAA(cmd, &inputColor, &outputColor, fxaaConsts);
@@ -3152,59 +3152,59 @@ bool RunTest_Step78_AntiAliasingPass() {
     // [78.5] End-to-End Multi-Pass Scene Rendering with MSAA & FXAA Integration
     std::cout << "\n[78.5] Testing End-to-End Multi-Pass Scene Rendering with MSAA & FXAA..." << std::endl;
     {
-        auto& rhiDevice = Axle::RHI::RHIDevice::Get();
+        auto& rhiDevice = Kite::RHI::RHIDevice::Get();
         if (!rhiDevice.IsInitialized()) {
-            Axle::RHI::RHIDeviceDesc devDesc;
-            devDesc.PreferredBackend = Axle::RHI::RHIType::Direct3D12;
+            Kite::RHI::RHIDeviceDesc devDesc;
+            devDesc.PreferredBackend = Kite::RHI::RHIType::Direct3D12;
             devDesc.Headless = true;
             devDesc.AllowFallback = true;
             assert(rhiDevice.Init(devDesc));
         }
 
-        auto& meshRegistry = Axle::RHIMeshRegistry::Get();
+        auto& meshRegistry = Kite::RHIMeshRegistry::Get();
         meshRegistry.Init();
 
-        Axle::RHISceneRenderer sceneRenderer;
+        Kite::RHISceneRenderer sceneRenderer;
         assert(sceneRenderer.Init(rhiDevice));
 
         // Construct 3D scene with entities & atmospheric skybox
-        auto scene = std::make_shared<Axle::Scene>();
+        auto scene = std::make_shared<Kite::Scene>();
 
         auto sunEnt = scene->CreateEntity("Sun_Light");
-        auto& dlc = sunEnt.AddComponent<Axle::DirectionalLightComponent>();
+        auto& dlc = sunEnt.AddComponent<Kite::DirectionalLightComponent>();
         dlc.Intensity = 100000.0f;
 
         auto skyboxEnt = scene->CreateEntity("Procedural_Skybox");
-        auto& skyComp = skyboxEnt.AddComponent<Axle::SkyboxComponent>();
+        auto& skyComp = skyboxEnt.AddComponent<Kite::SkyboxComponent>();
         skyComp.Enabled = true;
-        skyComp.Type = Axle::SkyboxType::ProceduralAtmospheric;
+        skyComp.Type = Kite::SkyboxType::ProceduralAtmospheric;
         skyComp.Intensity = 1.0f;
 
         auto carSphere = scene->CreateEntity("CarPaint_Sphere");
-        carSphere.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(-1.5f, 1.0f, 0.0f);
-        carSphere.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetSphere(), Axle::RHI::RHIMaterial::CreateCarPaintRed());
+        carSphere.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(-1.5f, 1.0f, 0.0f);
+        carSphere.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetSphere(), Kite::RHI::RHIMaterial::CreateCarPaintRed());
 
         auto chromeSphere = scene->CreateEntity("Chrome_Sphere");
-        chromeSphere.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(1.5f, 1.0f, 0.0f);
-        chromeSphere.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetSphere(), Axle::RHI::RHIMaterial::CreateChrome());
+        chromeSphere.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(1.5f, 1.0f, 0.0f);
+        chromeSphere.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetSphere(), Kite::RHI::RHIMaterial::CreateChrome());
 
         auto ground = scene->CreateEntity("Ground_Floor");
-        ground.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(0.0f, 0.0f, 0.0f);
-        ground.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetPlane(), Axle::RHI::RHIMaterial::CreateCarbonFiber());
+        ground.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(0.0f, 0.0f, 0.0f);
+        ground.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetPlane(), Kite::RHI::RHIMaterial::CreateCarbonFiber());
 
         // Allocate Viewport Render Target (1920x1080 RGBA8_UNORM + D32_FLOAT)
-        Axle::RHI::RHITexture viewportColor;
-        assert(viewportColor.Init(Axle::RHI::RHITextureDesc::RenderTarget2D(1920, 1080, Axle::RHI::RHITextureFormat::RGBA8_UNORM, "ViewportColor")));
+        Kite::RHI::RHITexture viewportColor;
+        assert(viewportColor.Init(Kite::RHI::RHITextureDesc::RenderTarget2D(1920, 1080, Kite::RHI::RHITextureFormat::RGBA8_UNORM, "ViewportColor")));
 
-        Axle::RHI::RHITexture viewportDepth;
-        assert(viewportDepth.Init(Axle::RHI::RHITextureDesc::DepthStencil2D(1920, 1080, Axle::RHI::RHITextureFormat::D32_FLOAT, "ViewportDepth")));
+        Kite::RHI::RHITexture viewportDepth;
+        assert(viewportDepth.Init(Kite::RHI::RHITextureDesc::DepthStencil2D(1920, 1080, Kite::RHI::RHITextureFormat::D32_FLOAT, "ViewportDepth")));
 
-        Axle::PerspectiveCamera camera(60.0f, 1920.0f / 1080.0f, 0.1f, 1000.0f);
+        Kite::PerspectiveCamera camera(60.0f, 1920.0f / 1080.0f, 0.1f, 1000.0f);
         camera.SetPosition(glm::vec3(0.0f, 2.5f, 6.0f));
         camera.SetRotation(glm::vec3(-12.0f, 0.0f, 0.0f));
 
         // Subtest A: Hardware MSAA 4x Dispatch (Scene 4 draws into MSAA target -> hardware resolve)
-        Axle::SceneRenderSettings settingsMSAA{};
+        Kite::SceneRenderSettings settingsMSAA{};
         settingsMSAA.EnableShadows = false;
         settingsMSAA.EnableSkybox = true;
         settingsMSAA.MSAASamples = 4;
@@ -3216,7 +3216,7 @@ bool RunTest_Step78_AntiAliasingPass() {
         std::cout << "  -> Subtest A: MSAA 4x scene render & hardware resolve executed successfully." << std::endl;
 
         // Subtest B: Screen-Space FXAA Dispatch (Scene 4 draws into intermediate -> FXAA draw call = 5 total)
-        Axle::SceneRenderSettings settingsFXAA{};
+        Kite::SceneRenderSettings settingsFXAA{};
         settingsFXAA.EnableShadows = false;
         settingsFXAA.EnableSkybox = true;
         settingsFXAA.EnableFXAA = true;
@@ -3227,7 +3227,7 @@ bool RunTest_Step78_AntiAliasingPass() {
         std::cout << "  -> Subtest B: FXAA post-processing pass (5 total draw calls) executed successfully." << std::endl;
 
         // Subtest C: Triple-Pass Full Film Pipeline (MSAA 4x HDR -> resolve -> ACES Tone Mapping -> FXAA -> Viewport)
-        Axle::SceneRenderSettings settingsFull{};
+        Kite::SceneRenderSettings settingsFull{};
         settingsFull.EnableShadows = false;
         settingsFull.EnableSkybox = true;
         settingsFull.MSAASamples = 4;
@@ -3239,7 +3239,7 @@ bool RunTest_Step78_AntiAliasingPass() {
 
         // Subtest D: Stress test 10 consecutive frames switching AA methods dynamically
         for (int frame = 0; frame < 10; ++frame) {
-            Axle::SceneRenderSettings dynamicSettings{};
+            Kite::SceneRenderSettings dynamicSettings{};
             dynamicSettings.EnableSkybox = true;
             if (frame % 3 == 0) {
                 dynamicSettings.MSAASamples = 4;
@@ -3260,7 +3260,7 @@ bool RunTest_Step78_AntiAliasingPass() {
         sceneRenderer.Shutdown();
         meshRegistry.Shutdown();
         scene.reset();
-        Axle::RHI::RHIMaterial::ReleaseDefaultTextures();
+        Kite::RHI::RHIMaterial::ReleaseDefaultTextures();
         rhiDevice.Shutdown();
     }
 
@@ -3297,17 +3297,17 @@ bool RunTest_Step79_GPUParticleVFXPass() {
         std::string shaderSource = ss.str();
         assert(!shaderSource.empty());
 
-        Axle::RHI::RHIShaderCompiler compiler;
+        Kite::RHI::RHIShaderCompiler compiler;
 
         // Vertex Shader
-        Axle::RHI::RHIShaderCompileDesc vsDesc;
+        Kite::RHI::RHIShaderCompileDesc vsDesc;
         vsDesc.Source = shaderSource;
         vsDesc.SourcePath = shaderPath.string();
         vsDesc.EntryPoint = "VSMain";
-        vsDesc.Stage = Axle::RHI::RHIShaderStage::Vertex;
+        vsDesc.Stage = Kite::RHI::RHIShaderStage::Vertex;
         vsDesc.HLSLVersion = "2021";
         vsDesc.ShaderModel = "6_0";
-        vsDesc.Format = Axle::RHI::RHIShaderFormat::DXIL;
+        vsDesc.Format = Kite::RHI::RHIShaderFormat::DXIL;
         vsDesc.Optimization = true;
 
         auto vsRes = compiler.Compile(vsDesc);
@@ -3318,9 +3318,9 @@ bool RunTest_Step79_GPUParticleVFXPass() {
         assert(vsRes.Bytecode.IsValid());
 
         // Pixel Shader
-        Axle::RHI::RHIShaderCompileDesc psDesc = vsDesc;
+        Kite::RHI::RHIShaderCompileDesc psDesc = vsDesc;
         psDesc.EntryPoint = "PSMain";
-        psDesc.Stage = Axle::RHI::RHIShaderStage::Fragment;
+        psDesc.Stage = Kite::RHI::RHIShaderStage::Fragment;
 
         auto psRes = compiler.Compile(psDesc);
         if (!psRes.Success) {
@@ -3330,9 +3330,9 @@ bool RunTest_Step79_GPUParticleVFXPass() {
         assert(psRes.Bytecode.IsValid());
 
         // Reactive Pixel Shader
-        Axle::RHI::RHIShaderCompileDesc reactiveDesc = vsDesc;
+        Kite::RHI::RHIShaderCompileDesc reactiveDesc = vsDesc;
         reactiveDesc.EntryPoint = "PSReactive";
-        reactiveDesc.Stage = Axle::RHI::RHIShaderStage::Fragment;
+        reactiveDesc.Stage = Kite::RHI::RHIShaderStage::Fragment;
         auto reactiveRes = compiler.Compile(reactiveDesc);
         assert(reactiveRes.Success && reactiveRes.Bytecode.IsValid());
 
@@ -3345,11 +3345,11 @@ bool RunTest_Step79_GPUParticleVFXPass() {
     // [79.2] M20 SM 6.0 space7 Constant Buffer & Vertex-Pulling ABI Layout
     std::cout << "\n[79.2] Validating VFXDrawConstants (256B), VFXEmitterHeader (128B), VFXRenderParticle (64B) & VFXRibbonNode (48B)..." << std::endl;
     {
-        static_assert(sizeof(Axle::VFXDrawConstants) == 256, "VFXDrawConstants must be exactly 256 bytes!");
-        static_assert(alignof(Axle::VFXDrawConstants) == 256, "VFXDrawConstants must have 256-byte alignment!");
-        static_assert(sizeof(Axle::VFXEmitterHeader) == 128, "VFXEmitterHeader must be exactly 128 bytes!");
-        static_assert(sizeof(Axle::VFXRenderParticle) == 64, "VFXRenderParticle must be exactly 64 bytes!");
-        static_assert(sizeof(Axle::VFXRibbonNode) == 48, "VFXRibbonNode must be exactly 48 bytes!");
+        static_assert(sizeof(Kite::VFXDrawConstants) == 256, "VFXDrawConstants must be exactly 256 bytes!");
+        static_assert(alignof(Kite::VFXDrawConstants) == 256, "VFXDrawConstants must have 256-byte alignment!");
+        static_assert(sizeof(Kite::VFXEmitterHeader) == 128, "VFXEmitterHeader must be exactly 128 bytes!");
+        static_assert(sizeof(Kite::VFXRenderParticle) == 64, "VFXRenderParticle must be exactly 64 bytes!");
+        static_assert(sizeof(Kite::VFXRibbonNode) == 48, "VFXRibbonNode must be exactly 48 bytes!");
 
         std::cout << "  -> VFXDrawConstants: 256 bytes (256B aligned root CBV), VFXEmitterHeader: 128 bytes." << std::endl;
         std::cout << "  -> VFXRenderParticle: 64 bytes (space7 structured SRV), VFXRibbonNode: 48 bytes." << std::endl;
@@ -3359,24 +3359,24 @@ bool RunTest_Step79_GPUParticleVFXPass() {
     // [79.3] VFXRenderPlanner & VFXMaterialBinding Resolution Contract
     std::cout << "\n[79.3] Testing VFXRenderPlanner Packing, Batch Ordering & Material Binding..." << std::endl;
     {
-        Axle::ParticleEmitterConfig emitterCfg = Axle::ParticleEmitterConfig::CreateTireBurnout();
+        Kite::ParticleEmitterConfig emitterCfg = Kite::ParticleEmitterConfig::CreateTireBurnout();
         emitterCfg.MaxParticles = 1000;
-        emitterCfg.BlendMode = Axle::ParticleBlendMode::PremultipliedAlpha;
-        Axle::ParticleSystem particleSystem(emitterCfg);
+        emitterCfg.BlendMode = Kite::ParticleBlendMode::PremultipliedAlpha;
+        Kite::ParticleSystem particleSystem(emitterCfg);
         particleSystem.EmitBurst(500, glm::vec3(0.0f, 0.5f, 0.0f));
         assert(particleSystem.GetActiveParticleCount() == 500);
 
-        Axle::EmitterResources res{};
-        const auto matSettings = Axle::VFXMaterialBinding::Resolve(emitterCfg, res);
-        assert(matSettings.BlendMode == Axle::VFXBlendMode::PremultipliedAlpha);
+        Kite::EmitterResources res{};
+        const auto matSettings = Kite::VFXMaterialBinding::Resolve(emitterCfg, res);
+        assert(matSettings.BlendMode == Kite::VFXBlendMode::PremultipliedAlpha);
 
-        Axle::RenderVFXSnapshot snapshot;
-        const uint32_t packed = Axle::VFXRenderPlanner::PackPoolParticles(particleSystem.GetPool(), emitterCfg, snapshot.Particles);
+        Kite::RenderVFXSnapshot snapshot;
+        const uint32_t packed = Kite::VFXRenderPlanner::PackPoolParticles(particleSystem.GetPool(), emitterCfg, snapshot.Particles);
         assert(packed == 500 && snapshot.Particles.size() == 500);
-        const auto header = Axle::VFXRenderPlanner::BuildEmitterHeader(
+        const auto header = Kite::VFXRenderPlanner::BuildEmitterHeader(
             emitterCfg, matSettings, glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
         snapshot.EmitterHeaders.push_back(header);
-        Axle::RenderVFXEmitterBatch batch{};
+        Kite::RenderVFXEmitterBatch batch{};
         batch.ParticleOffset = 0;
         batch.ParticleCount = packed;
         batch.HeaderIndex = 0;
@@ -3385,10 +3385,10 @@ bool RunTest_Step79_GPUParticleVFXPass() {
         batch.MaterialResolved = true;
         snapshot.Batches.push_back(batch);
 
-        Axle::PerspectiveCamera camera(60.0f, 1280.0f / 720.0f, 0.1f, 1000.0f);
-        std::vector<Axle::VFXSortKey> scratchKeys;
+        Kite::PerspectiveCamera camera(60.0f, 1280.0f / 720.0f, 0.1f, 1000.0f);
+        std::vector<Kite::VFXSortKey> scratchKeys;
         std::vector<uint32_t> sortedIndices;
-        Axle::VFXRenderPlanner::BuildSortedIndices(snapshot.Particles.data(), header, batch, camera, scratchKeys, sortedIndices);
+        Kite::VFXRenderPlanner::BuildSortedIndices(snapshot.Particles.data(), header, batch, camera, scratchKeys, sortedIndices);
         assert(sortedIndices.size() == 500);
 
         std::cout << "  -> Packed 500 particles zero-copy into 32,000 bytes (500 * 64B VFXRenderParticle)." << std::endl;
@@ -3398,63 +3398,63 @@ bool RunTest_Step79_GPUParticleVFXPass() {
     // [79.4] End-to-End Scene Rendering Integration with Particle Emitters & Gameplay VFX
     std::cout << "\n[79.4] Testing End-to-End Multi-Pass Scene Rendering with VFXTranslucentPass..." << std::endl;
     {
-        auto& rhiDevice = Axle::RHI::RHIDevice::Get();
+        auto& rhiDevice = Kite::RHI::RHIDevice::Get();
         if (!rhiDevice.IsInitialized()) {
-            Axle::RHI::RHIDeviceDesc devDesc;
-            devDesc.PreferredBackend = Axle::RHI::RHIType::Direct3D12;
+            Kite::RHI::RHIDeviceDesc devDesc;
+            devDesc.PreferredBackend = Kite::RHI::RHIType::Direct3D12;
             devDesc.Headless = true;
             devDesc.AllowFallback = true;
             assert(rhiDevice.Init(devDesc));
         }
 
-        auto& meshRegistry = Axle::RHIMeshRegistry::Get();
+        auto& meshRegistry = Kite::RHIMeshRegistry::Get();
         meshRegistry.Init();
 
-        Axle::RHISceneRenderer sceneRenderer;
+        Kite::RHISceneRenderer sceneRenderer;
         assert(sceneRenderer.Init(rhiDevice));
         assert(sceneRenderer.GetVFXTranslucentPass() != nullptr);
 
-        auto scene = std::make_shared<Axle::Scene>();
+        auto scene = std::make_shared<Kite::Scene>();
 
         // Directional Light & Procedural Atmospheric Skybox
         auto sunEnt = scene->CreateEntity("Sun_Light");
-        auto& dlc = sunEnt.AddComponent<Axle::DirectionalLightComponent>();
+        auto& dlc = sunEnt.AddComponent<Kite::DirectionalLightComponent>();
         dlc.Intensity = 100000.0f;
 
         auto skyboxEnt = scene->CreateEntity("Atmospheric_Skybox");
-        auto& skyComp = skyboxEnt.AddComponent<Axle::SkyboxComponent>();
+        auto& skyComp = skyboxEnt.AddComponent<Kite::SkyboxComponent>();
         skyComp.Enabled = true;
-        skyComp.Type = Axle::SkyboxType::ProceduralAtmospheric;
+        skyComp.Type = Kite::SkyboxType::ProceduralAtmospheric;
 
         // Ground Plane Mesh
         auto ground = scene->CreateEntity("Ground_Floor");
-        ground.AddComponent<Axle::MeshInstance3D>(meshRegistry.GetPlane(), Axle::RHI::RHIMaterial::CreateCarbonFiber());
+        ground.AddComponent<Kite::MeshInstance3D>(meshRegistry.GetPlane(), Kite::RHI::RHIMaterial::CreateCarbonFiber());
 
         // 1. VFXComponent (Campfire fire / smoke)
         auto fireEnt = scene->CreateEntity("Campfire_VFX");
-        fireEnt.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(0.0f, 0.5f, 0.0f);
-        fireEnt.AddComponent<Axle::VFXComponent>(Axle::ParticleEmitterConfig::CreateFire());
+        fireEnt.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(0.0f, 0.5f, 0.0f);
+        fireEnt.AddComponent<Kite::VFXComponent>(Kite::ParticleEmitterConfig::CreateFire());
         const auto fireHandle = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(fireEnt));
         scene->GetVFXSystem().EmitBurst(fireHandle, 60, glm::vec3(0.0f, 0.5f, 0.0f));
         assert(scene->GetVFXSystem().GetActiveParticleCount(fireHandle) >= 60);
 
         // 2. Additional VFXComponent (Burnout smoke burst)
         auto smokeEnt = scene->CreateEntity("Smoke_VFX");
-        smokeEnt.AddComponent<Axle::VFXComponent>(Axle::ParticleEmitterConfig::CreateTireBurnout());
+        smokeEnt.AddComponent<Kite::VFXComponent>(Kite::ParticleEmitterConfig::CreateTireBurnout());
         const auto smokeHandle = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(smokeEnt));
         scene->GetVFXSystem().EmitBurst(smokeHandle, 40, glm::vec3(1.0f, 0.35f, 0.0f));
         assert(scene->GetVFXSystem().GetActiveParticleCount(smokeHandle) >= 40);
 
         // 3. CharacterVFXComponent (Footstep dust & landing shockwave driven via SceneVFXSystem)
         auto playerEnt = scene->CreateEntity("Player_VFX");
-        auto& cvfxComp = playerEnt.AddComponent<Axle::CharacterVFXComponent>();
+        auto& cvfxComp = playerEnt.AddComponent<Kite::CharacterVFXComponent>();
         scene->GetVFXSystem().EnsureCharacterInstances(*scene, static_cast<entt::entity>(playerEnt));
         assert(cvfxComp.FootstepHandle.IsValid());
         assert(cvfxComp.LandingHandle.IsValid());
-        cvfxComp.Driver.Update(Axle::Timestep(0.05f), glm::vec3(0.0f, 10.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(0.0f, -8.0f, 0.0f), false, 0.0f);
-        cvfxComp.Driver.Update(Axle::Timestep(0.05f), glm::vec3(0.0f, 0.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(0.0f), true, 0.0f);
+        cvfxComp.Driver.Update(Kite::Timestep(0.05f), glm::vec3(0.0f, 10.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(0.0f, -8.0f, 0.0f), false, 0.0f);
+        cvfxComp.Driver.Update(Kite::Timestep(0.05f), glm::vec3(0.0f, 0.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(0.0f), true, 0.0f);
         for (const auto& ev : cvfxComp.Driver.ConsumePendingEvents()) {
-            const auto targetHandle = (ev.Type == Axle::CharacterVFXTriggerEvent::Kind::Footstep)
+            const auto targetHandle = (ev.Type == Kite::CharacterVFXTriggerEvent::Kind::Footstep)
                 ? cvfxComp.FootstepHandle
                 : cvfxComp.LandingHandle;
             scene->GetVFXSystem().EmitBurst(targetHandle, ev.BurstCount, ev.WorldPosition, ev.WorldRotation);
@@ -3462,18 +3462,18 @@ bool RunTest_Step79_GPUParticleVFXPass() {
         assert(scene->GetVFXSystem().GetActiveParticleCount(cvfxComp.LandingHandle) > 0);
 
         // Viewport targets
-        Axle::RHI::RHITexture viewportColor;
-        assert(viewportColor.Init(Axle::RHI::RHITextureDesc::RenderTarget2D(1920, 1080, Axle::RHI::RHITextureFormat::RGBA8_UNORM, "ViewportColor")));
+        Kite::RHI::RHITexture viewportColor;
+        assert(viewportColor.Init(Kite::RHI::RHITextureDesc::RenderTarget2D(1920, 1080, Kite::RHI::RHITextureFormat::RGBA8_UNORM, "ViewportColor")));
 
-        Axle::RHI::RHITexture viewportDepth;
-        assert(viewportDepth.Init(Axle::RHI::RHITextureDesc::DepthStencil2D(1920, 1080, Axle::RHI::RHITextureFormat::D32_FLOAT, "ViewportDepth")));
+        Kite::RHI::RHITexture viewportDepth;
+        assert(viewportDepth.Init(Kite::RHI::RHITextureDesc::DepthStencil2D(1920, 1080, Kite::RHI::RHITextureFormat::D32_FLOAT, "ViewportDepth")));
 
-        Axle::PerspectiveCamera sceneCamera(60.0f, 1920.0f / 1080.0f, 0.1f, 1000.0f);
+        Kite::PerspectiveCamera sceneCamera(60.0f, 1920.0f / 1080.0f, 0.1f, 1000.0f);
         sceneCamera.SetPosition(glm::vec3(0.0f, 3.0f, 8.0f));
         sceneCamera.SetRotation(glm::vec3(-15.0f, 0.0f, 0.0f));
 
         // Subtest A: Scene Render with Particles Disabled
-        Axle::SceneRenderSettings settingsNoParticles{};
+        Kite::SceneRenderSettings settingsNoParticles{};
         settingsNoParticles.EnableShadows = false;
         settingsNoParticles.EnableSkybox = true;
         settingsNoParticles.EnableParticles = false;
@@ -3483,7 +3483,7 @@ bool RunTest_Step79_GPUParticleVFXPass() {
         std::cout << "  -> Subtest A: Base scene rendering (particles disabled) = " << baseDrawCalls << " draw calls." << std::endl;
 
         // Subtest B: Scene Render with Particles Enabled
-        Axle::SceneRenderSettings settingsParticles{};
+        Kite::SceneRenderSettings settingsParticles{};
         settingsParticles.EnableShadows = false;
         settingsParticles.EnableSkybox = true;
         settingsParticles.EnableParticles = true;
@@ -3494,7 +3494,7 @@ bool RunTest_Step79_GPUParticleVFXPass() {
                   << " draw calls." << std::endl;
 
         // Subtest C: Full Film Pipeline (MSAA 4x + Particles + ACES Tone Mapping + FXAA)
-        Axle::SceneRenderSettings settingsFull{};
+        Kite::SceneRenderSettings settingsFull{};
         settingsFull.EnableShadows = false;
         settingsFull.EnableSkybox = true;
         settingsFull.EnableParticles = true;
@@ -3521,7 +3521,7 @@ bool RunTest_Step79_GPUParticleVFXPass() {
         sceneRenderer.Shutdown();
         meshRegistry.Shutdown();
         scene.reset();
-        Axle::RHI::RHIMaterial::ReleaseDefaultTextures();
+        Kite::RHI::RHIMaterial::ReleaseDefaultTextures();
         rhiDevice.Shutdown();
     }
 
@@ -3537,8 +3537,8 @@ bool RunTest_Step80_RHIPhysicsDebugLinePipeline() {
     std::cout << " [STEP 80 TEST] PHASE 33.5.2: RHI PHYSICS DEBUG WIREFRAME " << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    if (!Axle::PhysicsEngine::IsInitialized()) {
-        Axle::PhysicsEngine::Init();
+    if (!Kite::PhysicsEngine::IsInitialized()) {
+        Kite::PhysicsEngine::Init();
     }
 
     // [80.1] HLSL 2021 Shader Compilation (PhysicsWireframe.hlsl -> DXIL)
@@ -3565,17 +3565,17 @@ bool RunTest_Step80_RHIPhysicsDebugLinePipeline() {
         std::string shaderSource = ss.str();
         assert(!shaderSource.empty());
 
-        auto& compiler = Axle::RHI::RHIShaderCompiler::Get();
+        auto& compiler = Kite::RHI::RHIShaderCompiler::Get();
 
         // Vertex Shader
-        Axle::RHI::RHIShaderCompileDesc vsDesc;
+        Kite::RHI::RHIShaderCompileDesc vsDesc;
         vsDesc.Source = shaderSource;
         vsDesc.SourcePath = shaderPath.string();
         vsDesc.EntryPoint = "VSMain";
-        vsDesc.Stage = Axle::RHI::RHIShaderStage::Vertex;
+        vsDesc.Stage = Kite::RHI::RHIShaderStage::Vertex;
         vsDesc.HLSLVersion = "2021";
         vsDesc.ShaderModel = "6_0";
-        vsDesc.Format = Axle::RHI::RHIShaderFormat::DXIL;
+        vsDesc.Format = Kite::RHI::RHIShaderFormat::DXIL;
         vsDesc.Optimization = true;
 
         auto vsRes = compiler.Compile(vsDesc);
@@ -3586,9 +3586,9 @@ bool RunTest_Step80_RHIPhysicsDebugLinePipeline() {
         assert(vsRes.Bytecode.IsValid());
 
         // Pixel Shader
-        Axle::RHI::RHIShaderCompileDesc psDesc = vsDesc;
+        Kite::RHI::RHIShaderCompileDesc psDesc = vsDesc;
         psDesc.EntryPoint = "PSMain";
-        psDesc.Stage = Axle::RHI::RHIShaderStage::Fragment;
+        psDesc.Stage = Kite::RHI::RHIShaderStage::Fragment;
 
         auto psRes = compiler.Compile(psDesc);
         if (!psRes.Success) {
@@ -3605,17 +3605,17 @@ bool RunTest_Step80_RHIPhysicsDebugLinePipeline() {
     // [80.2] Memory Layout & 256-Byte CBV Alignment Validation
     std::cout << "\n[80.2] Validating RHIDebugLineVertex & RHIPhysicsDebugConstants Alignment..." << std::endl;
     {
-        static_assert(sizeof(Axle::RHIDebugLineVertex) == 28, "RHIDebugLineVertex must be 28 bytes!");
-        assert(sizeof(Axle::RHIDebugLineVertex) == 28);
-        assert(offsetof(Axle::RHIDebugLineVertex, Position) == 0);
-        assert(offsetof(Axle::RHIDebugLineVertex, Color) == 12);
+        static_assert(sizeof(Kite::RHIDebugLineVertex) == 28, "RHIDebugLineVertex must be 28 bytes!");
+        assert(sizeof(Kite::RHIDebugLineVertex) == 28);
+        assert(offsetof(Kite::RHIDebugLineVertex, Position) == 0);
+        assert(offsetof(Kite::RHIDebugLineVertex, Color) == 12);
 
-        static_assert(sizeof(Axle::RHIPhysicsDebugConstants) == 256, "RHIPhysicsDebugConstants must be 256 bytes!");
-        static_assert(alignof(Axle::RHIPhysicsDebugConstants) == 256, "RHIPhysicsDebugConstants must have 256-byte alignment!");
-        assert(sizeof(Axle::RHIPhysicsDebugConstants) == 256);
-        assert(offsetof(Axle::RHIPhysicsDebugConstants, ViewProjection) == 0);
-        assert(offsetof(Axle::RHIPhysicsDebugConstants, DepthBiasParams) == 64);
-        assert(offsetof(Axle::RHIPhysicsDebugConstants, Reserved) == 80);
+        static_assert(sizeof(Kite::RHIPhysicsDebugConstants) == 256, "RHIPhysicsDebugConstants must be 256 bytes!");
+        static_assert(alignof(Kite::RHIPhysicsDebugConstants) == 256, "RHIPhysicsDebugConstants must have 256-byte alignment!");
+        assert(sizeof(Kite::RHIPhysicsDebugConstants) == 256);
+        assert(offsetof(Kite::RHIPhysicsDebugConstants, ViewProjection) == 0);
+        assert(offsetof(Kite::RHIPhysicsDebugConstants, DepthBiasParams) == 64);
+        assert(offsetof(Kite::RHIPhysicsDebugConstants, Reserved) == 80);
 
         std::cout << "  -> RHIDebugLineVertex: 28 bytes (Position: 12B, Color: 16B)." << std::endl;
         std::cout << "  -> RHIPhysicsDebugConstants: 256 bytes (256-byte aligned hardware CBV)." << std::endl;
@@ -3625,16 +3625,16 @@ bool RunTest_Step80_RHIPhysicsDebugLinePipeline() {
     // [80.3] RHIPhysicsDebugRenderer Lifecycle & Dynamic PSO Line Pipeline Caching
     std::cout << "\n[80.3] Testing RHIPhysicsDebugRenderer Initialization & Dynamic PSO Caching..." << std::endl;
     {
-        auto& rhiDevice = Axle::RHI::RHIDevice::Get();
+        auto& rhiDevice = Kite::RHI::RHIDevice::Get();
         if (!rhiDevice.IsInitialized()) {
-            Axle::RHI::RHIDeviceDesc devDesc;
-            devDesc.PreferredBackend = Axle::RHI::RHIType::Direct3D12;
+            Kite::RHI::RHIDeviceDesc devDesc;
+            devDesc.PreferredBackend = Kite::RHI::RHIType::Direct3D12;
             devDesc.Headless = true;
             devDesc.AllowFallback = true;
             assert(rhiDevice.Init(devDesc));
         }
 
-        Axle::RHIPhysicsDebugRenderer debugRenderer;
+        Kite::RHIPhysicsDebugRenderer debugRenderer;
         assert(debugRenderer.Init(rhiDevice));
         assert(debugRenderer.IsValid());
         assert(debugRenderer.GetPipelineLayout().IsValid());
@@ -3671,26 +3671,26 @@ bool RunTest_Step80_RHIPhysicsDebugLinePipeline() {
     // [80.4] Standalone Line Batch Streaming & GPU Command Execution (1,000+ line segments)
     std::cout << "\n[80.4] Testing Standalone Line Batch Streaming & GPU Command Execution..." << std::endl;
     {
-        auto& rhiDevice = Axle::RHI::RHIDevice::Get();
+        auto& rhiDevice = Kite::RHI::RHIDevice::Get();
         if (!rhiDevice.IsInitialized()) {
-            Axle::RHI::RHIDeviceDesc devDesc;
-            devDesc.PreferredBackend = Axle::RHI::RHIType::Direct3D12;
+            Kite::RHI::RHIDeviceDesc devDesc;
+            devDesc.PreferredBackend = Kite::RHI::RHIType::Direct3D12;
             devDesc.Headless = true;
             devDesc.AllowFallback = true;
             assert(rhiDevice.Init(devDesc));
         }
 
-        Axle::RHIPhysicsDebugRenderer debugRenderer;
+        Kite::RHIPhysicsDebugRenderer debugRenderer;
         assert(debugRenderer.Init(rhiDevice));
 
         // Create 1280x720 Color & Depth Render Targets
-        Axle::RHI::RHITexture colorTarget;
-        assert(colorTarget.Init(Axle::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Axle::RHI::RHITextureFormat::RGBA8_UNORM, "Test_DebugColorTarget")));
+        Kite::RHI::RHITexture colorTarget;
+        assert(colorTarget.Init(Kite::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Kite::RHI::RHITextureFormat::RGBA8_UNORM, "Test_DebugColorTarget")));
 
-        Axle::RHI::RHITexture depthTarget;
-        assert(depthTarget.Init(Axle::RHI::RHITextureDesc::DepthStencil2D(1280, 720, Axle::RHI::RHITextureFormat::D32_FLOAT, "Test_DebugDepthTarget")));
+        Kite::RHI::RHITexture depthTarget;
+        assert(depthTarget.Init(Kite::RHI::RHITextureDesc::DepthStencil2D(1280, 720, Kite::RHI::RHITextureFormat::D32_FLOAT, "Test_DebugDepthTarget")));
 
-        Axle::PerspectiveCamera camera(60.0f, 1280.0f / 720.0f, 0.1f, 1000.0f);
+        Kite::PerspectiveCamera camera(60.0f, 1280.0f / 720.0f, 0.1f, 1000.0f);
         camera.SetPosition(glm::vec3(0.0f, 5.0f, 10.0f));
         camera.SetRotation(glm::vec3(-25.0f, 0.0f, 0.0f));
 
@@ -3731,12 +3731,12 @@ bool RunTest_Step80_RHIPhysicsDebugLinePipeline() {
         assert(debugRenderer.GetLineCount() > 500);
         assert(debugRenderer.GetVertexCount() > 1000);
 
-        Axle::RHI::RHICommandBuffer cmd;
+        Kite::RHI::RHICommandBuffer cmd;
         assert(cmd.Init(rhiDevice.GetGraphicsQueue()));
         assert(cmd.Begin());
 
-        cmd.TransitionTexture(colorTarget.GetNative(), Axle::RHI::RHIResourceLayout::Undefined, Axle::RHI::RHIResourceLayout::ColorAttachment);
-        cmd.TransitionTexture(depthTarget.GetNative(), Axle::RHI::RHIResourceLayout::Undefined, Axle::RHI::RHIResourceLayout::DepthStencilWrite);
+        cmd.TransitionTexture(colorTarget.GetNative(), Kite::RHI::RHIResourceLayout::Undefined, Kite::RHI::RHIResourceLayout::ColorAttachment);
+        cmd.TransitionTexture(depthTarget.GetNative(), Kite::RHI::RHIResourceLayout::Undefined, Kite::RHI::RHIResourceLayout::DepthStencilWrite);
 
         nri::AttachmentDesc colorAttachment{};
         colorAttachment.descriptor = colorTarget.GetRTV();
@@ -3760,7 +3760,7 @@ bool RunTest_Step80_RHIPhysicsDebugLinePipeline() {
         debugRenderer.End(cmd);
 
         cmd.EndRendering();
-        cmd.TransitionTexture(colorTarget.GetNative(), Axle::RHI::RHIResourceLayout::ColorAttachment, Axle::RHI::RHIResourceLayout::ShaderResource);
+        cmd.TransitionTexture(colorTarget.GetNative(), Kite::RHI::RHIResourceLayout::ColorAttachment, Kite::RHI::RHIResourceLayout::ShaderResource);
         assert(cmd.End());
 
         auto* queue = rhiDevice.GetGraphicsQueue();
@@ -3783,7 +3783,7 @@ bool RunTest_Step80_RHIPhysicsDebugLinePipeline() {
     // [80.5] JPH::DebugRendererSimple Compliance & NaN/Inf Protection
     std::cout << "\n[80.5] Testing JPH DebugRendererSimple Virtual Overrides & Sanitization..." << std::endl;
     {
-        Axle::RHIPhysicsDebugRenderer debugRenderer;
+        Kite::RHIPhysicsDebugRenderer debugRenderer;
         debugRenderer.Clear();
         assert(debugRenderer.GetLineCount() == 0);
 
@@ -3817,13 +3817,13 @@ bool RunTest_Step80_RHIPhysicsDebugLinePipeline() {
 // TEST STEP 81: Phase 33 - Step 5.2.2: SceneRenderer Integration & Physics Debug Overlay
 // =============================================================================
 bool RunTest_Step81_PhysicsDebugSceneRendererIntegration() {
-    using namespace Axle;
+    using namespace Kite;
     std::cout << "\n========================================================" << std::endl;
     std::cout << " [STEP 81 TEST] PHASE 33.5.2.2: PHYSICS DEBUG SCENE RENDERER " << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    if (!Axle::PhysicsEngine::IsInitialized()) {
-        Axle::PhysicsEngine::Init();
+    if (!Kite::PhysicsEngine::IsInitialized()) {
+        Kite::PhysicsEngine::Init();
     }
 
     // [81.1] Validate SceneRenderSettings Defaults and Physics Depth Bias Parameters
@@ -3842,10 +3842,10 @@ bool RunTest_Step81_PhysicsDebugSceneRendererIntegration() {
 
     // [81.2] Initialize RHIDevice & RHISceneRenderer with Embedded RHIPhysicsDebugRenderer
     std::cout << "\n[81.2] Testing RHISceneRenderer Lifecycle & Embedded Physics Debugger..." << std::endl;
-    auto& rhiDevice = Axle::RHI::RHIDevice::Get();
+    auto& rhiDevice = Kite::RHI::RHIDevice::Get();
     if (!rhiDevice.IsInitialized()) {
-        Axle::RHI::RHIDeviceDesc devDesc;
-        devDesc.PreferredBackend = Axle::RHI::RHIType::Direct3D12;
+        Kite::RHI::RHIDeviceDesc devDesc;
+        devDesc.PreferredBackend = Kite::RHI::RHIType::Direct3D12;
         devDesc.Headless = true;
         devDesc.AllowFallback = true;
         assert(rhiDevice.Init(devDesc));
@@ -3929,11 +3929,11 @@ bool RunTest_Step81_PhysicsDebugSceneRendererIntegration() {
 
     // [81.4] RenderScene with ShowPhysicsDebug = true (Overlay Verification)
     std::cout << "\n[81.4] Testing Viewport Render with ShowPhysicsDebug = true..." << std::endl;
-    Axle::RHI::RHITexture colorTarget;
-    assert(colorTarget.Init(Axle::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Axle::RHI::RHITextureFormat::RGBA8_UNORM, "Test_PhysicsDebugColor")));
+    Kite::RHI::RHITexture colorTarget;
+    assert(colorTarget.Init(Kite::RHI::RHITextureDesc::RenderTarget2D(1280, 720, Kite::RHI::RHITextureFormat::RGBA8_UNORM, "Test_PhysicsDebugColor")));
 
-    Axle::RHI::RHITexture depthTarget;
-    assert(depthTarget.Init(Axle::RHI::RHITextureDesc::DepthStencil2D(1280, 720, Axle::RHI::RHITextureFormat::D32_FLOAT, "Test_PhysicsDebugDepth")));
+    Kite::RHI::RHITexture depthTarget;
+    assert(depthTarget.Init(Kite::RHI::RHITextureDesc::DepthStencil2D(1280, 720, Kite::RHI::RHITextureFormat::D32_FLOAT, "Test_PhysicsDebugDepth")));
 
     SceneRenderSettings debugSettings;
     debugSettings.ShowPhysicsDebug = true;
@@ -3996,8 +3996,8 @@ bool RunTest_Step81_PhysicsDebugSceneRendererIntegration() {
 // STEP 82: GPU OBJECT ID PICKING PIPELINE (R32_UINT) & VIEWPORT CLICK SELECTION
 // =============================================================================
 bool RunTest_Step82_GPUObjectIDPicking() {
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
 
     std::cout << "\n========================================================" << std::endl;
     std::cout << " RUNNING STEP 82: GPU OBJECT ID PICKING PIPELINE (R32_UINT) " << std::endl;
@@ -4212,8 +4212,8 @@ bool RunTest_Step82_GPUObjectIDPicking() {
 // STEP 83: VIEWPORT CLICK PICKING INTEGRATION (RHISceneRenderer & EditorLayer)
 // =============================================================================
 bool RunTest_Step83_ViewportClickPickingIntegration() {
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
 
     std::cout << "\n========================================================" << std::endl;
     std::cout << " RUNNING STEP 83: VIEWPORT CLICK PICKING INTEGRATION     " << std::endl;
@@ -4420,8 +4420,8 @@ bool RunTest_Step83_ViewportClickPickingIntegration() {
 // STEP 84: TRIPLE-BACKEND SEAMLESS SWITCHING & 100% VISUAL PARITY (Phase 33 Step 6)
 // =============================================================================
 bool RunTest_Step84_TripleBackendSwitchingAndVisualParity() {
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
 
     std::cout << "\n========================================================" << std::endl;
     std::cout << " RUNNING STEP 84: TRIPLE-BACKEND SWITCHING & PARITY     " << std::endl;
@@ -4491,7 +4491,7 @@ bool RunTest_Step84_TripleBackendSwitchingAndVisualParity() {
         assert(cfgFlags.AdapterIndex == 1);
 
         // 5. Parse whole command line argument array
-        const char* mockArgs[] = { "AxleEditor.exe", "--rhi=vulkan", "--no-fallback", "--rhi-validation" };
+        const char* mockArgs[] = { "KiteEditor.exe", "--rhi=vulkan", "--no-fallback", "--rhi-validation" };
         RHIBackendConfig parsedCmd = RHISwitcher::ParseCommandLine(4, const_cast<char**>(mockArgs));
         assert(parsedCmd.PreferredBackend == RHIType::Vulkan);
         assert(!parsedCmd.AllowFallback);
@@ -4507,7 +4507,7 @@ bool RunTest_Step84_TripleBackendSwitchingAndVisualParity() {
     // [84.2] ProjectConfig & ProjectSerializer RHIBackend Roundtrip Persistence
     std::cout << "\n[84.2] Testing ProjectConfig & ProjectSerializer RHIBackend Persistence..." << std::endl;
     {
-        std::filesystem::path tempProjPath = "build/TempTestProject.axleproj";
+        std::filesystem::path tempProjPath = "build/TempTestProject.kiteproj";
         if (tempProjPath.has_parent_path()) {
             std::filesystem::create_directories(tempProjPath.parent_path());
         }
@@ -4515,7 +4515,7 @@ bool RunTest_Step84_TripleBackendSwitchingAndVisualParity() {
         // Test 1: Serialize with Vulkan backend
         auto proj1 = Project::New();
         proj1->GetConfig().Name = "ParityTestProject";
-        proj1->GetConfig().StartScene = "scenes/TestScene.axlescene";
+        proj1->GetConfig().StartScene = "scenes/TestScene.kitescene";
         proj1->GetConfig().AssetDirectory = "assets";
         proj1->GetConfig().RHIBackend = "Vulkan";
 
@@ -4578,7 +4578,7 @@ bool RunTest_Step84_TripleBackendSwitchingAndVisualParity() {
         assert(lrs.ReflectionCaptureCacheBudgetBytes == 128ull * 1024ull * 1024ull);
 
         std::filesystem::remove(tempProjPath);
-        std::cout << "  -> Serialized RHIBackend ('Vulkan', 'Direct3D12', 'OpenGL') to .axleproj." << std::endl;
+        std::cout << "  -> Serialized RHIBackend ('Vulkan', 'Direct3D12', 'OpenGL') to .kiteproj." << std::endl;
         std::cout << "  -> Roundtrip deserialization preserves preferred backend with 100% fidelity." << std::endl;
         std::cout << "  -> PASS: Project configuration persistence verified." << std::endl;
     }

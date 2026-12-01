@@ -1,9 +1,9 @@
-#define AXLE_FORWARD_LOCAL_SHADOWS 1
-#define AXLE_FORWARD_ENVIRONMENT_IBL 1
-#define AXLE_LOCAL_SHADOW_DEPTH_REGISTER t9, space2
-#define AXLE_FROXEL_CONSTANTS_REGISTER b7
-#define AXLE_REFLECTION_PROBE_CBUFFER_REGISTER b6
-#define AXLE_DDGI_CBUFFER_REGISTER b8
+#define KITE_FORWARD_LOCAL_SHADOWS 1
+#define KITE_FORWARD_ENVIRONMENT_IBL 1
+#define KITE_LOCAL_SHADOW_DEPTH_REGISTER t9, space2
+#define KITE_FROXEL_CONSTANTS_REGISTER b7
+#define KITE_REFLECTION_PROBE_CBUFFER_REGISTER b6
+#define KITE_DDGI_CBUFFER_REGISTER b8
 
 #include "VisBufferBinningCommon.hlsli"
 #include "GPUInstanceCommon.hlsli"
@@ -141,25 +141,25 @@ Texture3D<float4> u_FroxelMedia      : register(t1, space5);
 
 #include "PBRCommon.hlsli"
 #include "ProceduralChecker.hlsli"
-#define AXLE_FOG_SAMPLER u_LinearClampSampler
+#define KITE_FOG_SAMPLER u_LinearClampSampler
 #include "SurfaceLightingCommon.hlsli"
 
 // =============================================================================
 // space8: Visibility Buffer, Shared Depth, Arena, Instances & Draw Records
 // =============================================================================
-#define AXLE_VIS_RESOLVE_FLAG_DEPTH_OWNER_CHECK       1u
-#define AXLE_VIS_RESOLVE_FLAG_WRITE_RECEIVER_OUTPUTS  2u
-#define AXLE_VIS_RESOLVE_FLAG_HAS_PREV_CORRESPONDENCE 4u
-#define AXLE_VIS_RESOLVE_FLAG_WRITE_SCRATCH_ALPHA_MASK 8u
+#define KITE_VIS_RESOLVE_FLAG_DEPTH_OWNER_CHECK       1u
+#define KITE_VIS_RESOLVE_FLAG_WRITE_RECEIVER_OUTPUTS  2u
+#define KITE_VIS_RESOLVE_FLAG_HAS_PREV_CORRESPONDENCE 4u
+#define KITE_VIS_RESOLVE_FLAG_WRITE_SCRATCH_ALPHA_MASK 8u
 
-#define AXLE_VIS_MAT_FLAG_TWO_SIDED    4u
-#define AXLE_VIS_MAT_FLAG_HAS_ALBEDO   8u
-#define AXLE_VIS_MAT_FLAG_HAS_NORMAL   16u
-#define AXLE_VIS_MAT_FLAG_HAS_ROUGH    32u
-#define AXLE_VIS_MAT_FLAG_HAS_METAL    64u
-#define AXLE_VIS_MAT_FLAG_HAS_AO       128u
-#define AXLE_VIS_MAT_FLAG_HAS_EMISSIVE 256u
-#define AXLE_VIS_MAT_FLAG_PACKED_ORM   512u
+#define KITE_VIS_MAT_FLAG_TWO_SIDED    4u
+#define KITE_VIS_MAT_FLAG_HAS_ALBEDO   8u
+#define KITE_VIS_MAT_FLAG_HAS_NORMAL   16u
+#define KITE_VIS_MAT_FLAG_HAS_ROUGH    32u
+#define KITE_VIS_MAT_FLAG_HAS_METAL    64u
+#define KITE_VIS_MAT_FLAG_HAS_AO       128u
+#define KITE_VIS_MAT_FLAG_HAS_EMISSIVE 256u
+#define KITE_VIS_MAT_FLAG_PACKED_ORM   512u
 
 struct VisDrawRecord {
     uint InstanceIndex;
@@ -195,12 +195,12 @@ struct GPUBindlessMaterialRecord {
     uint4  TextureIndices1AndMeta;
 };
 
-#ifndef AXLE_BINDLESS_CUBE_CAPACITY
-#define AXLE_BINDLESS_CUBE_CAPACITY 64
+#ifndef KITE_BINDLESS_CUBE_CAPACITY
+#define KITE_BINDLESS_CUBE_CAPACITY 64
 #endif
 
 StructuredBuffer<GPUBindlessMaterialRecord> g_BindlessMaterials      : register(t0, space9);
-TextureCube                                 g_BindlessTexturesCube[AXLE_BINDLESS_CUBE_CAPACITY] : register(t16, space9);
+TextureCube                                 g_BindlessTexturesCube[KITE_BINDLESS_CUBE_CAPACITY] : register(t16, space9);
 Texture2D                                   g_BindlessTextures2D[]   : register(t2048, space9);
 SamplerState                                g_BindlessSamplers[]     : register(s2600, space9);
 
@@ -379,21 +379,21 @@ void EvalVisStandardTexturedPBR(
     inout float metallic,
     inout float ao,
     inout float3 emissive) {
-    if ((texFlags & AXLE_VIS_MAT_FLAG_HAS_ALBEDO) != 0u) {
+    if ((texFlags & KITE_VIS_MAT_FLAG_HAS_ALBEDO) != 0u) {
         albedo = SampleVisBindless2D(mat.TextureIndices0.x, samplerIdx, uv, uvDX, uvDY, uniformHandles) * mat.BaseColor;
     }
-    if ((texFlags & AXLE_VIS_MAT_FLAG_HAS_ROUGH) != 0u) {
+    if ((texFlags & KITE_VIS_MAT_FLAG_HAS_ROUGH) != 0u) {
         roughness *= SampleVisBindless2D(mat.TextureIndices0.z, samplerIdx, uv, uvDX, uvDY, uniformHandles).r;
     }
     roughness = clamp(roughness, 0.04, 1.0);
-    if ((texFlags & AXLE_VIS_MAT_FLAG_HAS_METAL) != 0u) {
+    if ((texFlags & KITE_VIS_MAT_FLAG_HAS_METAL) != 0u) {
         metallic *= SampleVisBindless2D(mat.TextureIndices0.w, samplerIdx, uv, uvDX, uvDY, uniformHandles).r;
     }
     metallic = clamp(metallic, 0.0, 1.0);
-    if ((texFlags & AXLE_VIS_MAT_FLAG_HAS_AO) != 0u) {
+    if ((texFlags & KITE_VIS_MAT_FLAG_HAS_AO) != 0u) {
         ao = SampleVisBindless2D(mat.TextureIndices1AndMeta.x, samplerIdx, uv, uvDX, uvDY, uniformHandles).r;
     }
-    if ((texFlags & AXLE_VIS_MAT_FLAG_HAS_EMISSIVE) != 0u) {
+    if ((texFlags & KITE_VIS_MAT_FLAG_HAS_EMISSIVE) != 0u) {
         float3 emSample = SampleVisBindless2D(mat.TextureIndices1AndMeta.y, samplerIdx, uv, uvDX, uvDY, uniformHandles).rgb;
         emissive = emSample * mat.SecondaryColor.rgb * max(0.0, mat.SecondaryColor.w);
     } else if (mat.SecondaryColor.w > 0.0) {
@@ -414,16 +414,16 @@ void EvalVisPackedORMTexturedPBR(
     inout float metallic,
     inout float ao,
     inout float3 emissive) {
-    if ((texFlags & AXLE_VIS_MAT_FLAG_HAS_ALBEDO) != 0u) {
+    if ((texFlags & KITE_VIS_MAT_FLAG_HAS_ALBEDO) != 0u) {
         albedo = SampleVisBindless2D(mat.TextureIndices0.x, samplerIdx, uv, uvDX, uvDY, uniformHandles) * mat.BaseColor;
     }
-    if ((texFlags & (AXLE_VIS_MAT_FLAG_HAS_ROUGH | AXLE_VIS_MAT_FLAG_PACKED_ORM)) != 0u) {
+    if ((texFlags & (KITE_VIS_MAT_FLAG_HAS_ROUGH | KITE_VIS_MAT_FLAG_PACKED_ORM)) != 0u) {
         float3 orm = SampleVisBindless2D(mat.TextureIndices0.z, samplerIdx, uv, uvDX, uvDY, uniformHandles).rgb;
         ao = orm.r;
         roughness = clamp(orm.g * roughness, 0.04, 1.0);
         metallic = clamp(orm.b * metallic, 0.0, 1.0);
     }
-    if ((texFlags & AXLE_VIS_MAT_FLAG_HAS_EMISSIVE) != 0u) {
+    if ((texFlags & KITE_VIS_MAT_FLAG_HAS_EMISSIVE) != 0u) {
         float3 emSample = SampleVisBindless2D(mat.TextureIndices1AndMeta.y, samplerIdx, uv, uvDX, uvDY, uniformHandles).rgb;
         emissive = emSample * mat.SecondaryColor.rgb * max(0.0, mat.SecondaryColor.w);
     } else if (mat.SecondaryColor.w > 0.0) {
@@ -442,7 +442,7 @@ float3 ApplyVisTangentNormal(
     float4 tangentWS,
     bool uniformHandles) {
     float3 N = nrmWS;
-    if ((texFlags & AXLE_VIS_MAT_FLAG_HAS_NORMAL) != 0u && abs(tangentWS.w) > 0.1) {
+    if ((texFlags & KITE_VIS_MAT_FLAG_HAS_NORMAL) != 0u && abs(tangentWS.w) > 0.1) {
         float3 T = tangentWS.xyz - N * dot(N, tangentWS.xyz);
         float3 fallbackTangent = abs(N.z) < 0.99 ? cross(float3(0.0, 0.0, 1.0), N) : cross(float3(0.0, 1.0, 0.0), N);
         T = dot(T, T) > 1e-12 ? normalize(T) : normalize(fallbackTangent);
@@ -495,21 +495,21 @@ void EvalVisMaterialProperties(
     ao = 1.0;
     emissive = float3(0.0, 0.0, 0.0);
 
-#if defined(AXLE_VIS_FIXED_FAMILY) && (AXLE_VIS_FIXED_FAMILY == 0)
+#if defined(KITE_VIS_FIXED_FAMILY) && (KITE_VIS_FIXED_FAMILY == 0)
     EvalVisSolidPBR(mat, shadingMode, vertCol, albedo, emissive);
     ao = lerp(1.0, ao, saturate(mat.PBRParams.z));
     N = nrmWS;
-#elif defined(AXLE_VIS_FIXED_FAMILY) && (AXLE_VIS_FIXED_FAMILY == 1)
+#elif defined(KITE_VIS_FIXED_FAMILY) && (KITE_VIS_FIXED_FAMILY == 1)
     EvalVisProceduralPBR(mat, shadingMode, worldPos, localPos, v0Pos, v1Pos, v2Pos,
                          wPos0, wPos1, wPos2, dLambdaDX, dLambdaDY, albedo);
     ao = lerp(1.0, ao, saturate(mat.PBRParams.z));
     N = nrmWS;
-#elif defined(AXLE_VIS_FIXED_FAMILY) && (AXLE_VIS_FIXED_FAMILY == 2)
+#elif defined(KITE_VIS_FIXED_FAMILY) && (KITE_VIS_FIXED_FAMILY == 2)
     EvalVisStandardTexturedPBR(mat, samplerIdx, texFlags, uv, uvDX, uvDY, uniformHandles,
                                albedo, roughness, metallic, ao, emissive);
     ao = lerp(1.0, ao, saturate(mat.PBRParams.z));
     N = ApplyVisTangentNormal(mat, samplerIdx, texFlags, uv, uvDX, uvDY, nrmWS, tangentWS, uniformHandles);
-#elif defined(AXLE_VIS_FIXED_FAMILY) && (AXLE_VIS_FIXED_FAMILY == 3)
+#elif defined(KITE_VIS_FIXED_FAMILY) && (KITE_VIS_FIXED_FAMILY == 3)
     EvalVisPackedORMTexturedPBR(mat, samplerIdx, texFlags, uv, uvDX, uvDY, uniformHandles,
                                 albedo, roughness, metallic, ao, emissive);
     ao = lerp(1.0, ao, saturate(mat.PBRParams.z));
@@ -532,24 +532,24 @@ void EvalVisMaterialProperties(
 #endif
 }
 
-[numthreads(AXLE_VIS_BIN_TILE_SIZE, AXLE_VIS_BIN_TILE_SIZE, 1)]
+[numthreads(KITE_VIS_BIN_TILE_SIZE, KITE_VIS_BIN_TILE_SIZE, 1)]
 void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : SV_DispatchThreadID) {
     uint width = uint(u_ResolveViewportParams.x);
     uint height = uint(u_ResolveViewportParams.y);
 
-    bool isBinned = (u_ResolveBinPush.ModeFlags & AXLE_VIS_RESOLVE_BIN_FLAG_BINNED) != 0u;
-    bool isGlobalFallback = isBinned && ((g_BinTelemetrySRV[15] & AXLE_VIS_BIN_TELEM_FLAG_GLOBAL_FALLBACK) != 0u);
+    bool isBinned = (u_ResolveBinPush.ModeFlags & KITE_VIS_RESOLVE_BIN_FLAG_BINNED) != 0u;
+    bool isGlobalFallback = isBinned && ((g_BinTelemetrySRV[15] & KITE_VIS_BIN_TELEM_FLAG_GLOBAL_FALLBACK) != 0u);
     uint2 tileCoord = gid.xy;
     if (isBinned && !isGlobalFallback) {
         uint packedTile = g_BinnedTileList[u_ResolveBinPush.TileListOffset + gid.x];
         tileCoord = uint2(packedTile & 0xFFFFu, (packedTile >> 16u) & 0xFFFFu);
     }
-    uint2 pixelCoord = tileCoord * AXLE_VIS_BIN_TILE_SIZE + gtid.xy;
+    uint2 pixelCoord = tileCoord * KITE_VIS_BIN_TILE_SIZE + gtid.xy;
 
     bool inBounds = (pixelCoord.x < width && pixelCoord.y < height);
     int2 px = int2(pixelCoord);
-    bool writeReceivers = (u_ResolveConfigParams.y & AXLE_VIS_RESOLVE_FLAG_WRITE_RECEIVER_OUTPUTS) != 0u;
-    bool writeScratchMask = (u_ResolveConfigParams.y & AXLE_VIS_RESOLVE_FLAG_WRITE_SCRATCH_ALPHA_MASK) != 0u;
+    bool writeReceivers = (u_ResolveConfigParams.y & KITE_VIS_RESOLVE_FLAG_WRITE_RECEIVER_OUTPUTS) != 0u;
+    bool writeScratchMask = (u_ResolveConfigParams.y & KITE_VIS_RESOLVE_FLAG_WRITE_SCRATCH_ALPHA_MASK) != 0u;
 
     uint2 visID = uint2(0u, 0u);
     if (inBounds) {
@@ -568,9 +568,9 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     uint waveMatIdx = 0u;
     uint wavePackedMeta = 0u;
     uint waveRecFlags = 0u;
-#if defined(AXLE_VIS_WAVE_FAST_PATH) && (AXLE_VIS_WAVE_FAST_PATH == 1)
+#if defined(KITE_VIS_WAVE_FAST_PATH) && (KITE_VIS_WAVE_FAST_PATH == 1)
     bool waveEligible = validVis && ((rec.MaterialFlags & 2u) == 0u);
-    bool enableWave = (u_ResolveBinPush.ModeFlags & AXLE_VIS_RESOLVE_BIN_FLAG_WAVE) != 0u;
+    bool enableWave = (u_ResolveBinPush.ModeFlags & KITE_VIS_RESOLVE_BIN_FLAG_WAVE) != 0u;
     bool waveAnyFg = WaveActiveAnyTrue(validVis);
     bool allElig = WaveActiveAllTrue(waveEligible);
     bool eqMat   = WaveActiveAllEqual(rec.MaterialIndex);
@@ -582,7 +582,7 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
         wavePackedMeta = WaveReadLaneFirst(mat.TextureIndices1AndMeta.z);
         waveRecFlags = WaveReadLaneFirst(rec.MaterialFlags);
     }
-    if ((u_ResolveBinPush.ModeFlags & AXLE_VIS_RESOLVE_BIN_FLAG_WAVE_STATS) != 0u && waveAnyFg && WaveIsFirstLane()) {
+    if ((u_ResolveBinPush.ModeFlags & KITE_VIS_RESOLVE_BIN_FLAG_WAVE_STATS) != 0u && waveAnyFg && WaveIsFirstLane()) {
         if (waveSameMat) {
             InterlockedAdd(out_WaveTelemetry[0], 1u);
         } else {
@@ -597,7 +597,7 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     if (visID.x == 0u) {
         if (writeScratchMask) {
             out_HDRColor[px] = float4(0.0, 0.0, 0.0, 0.0);
-        } else if ((u_ResolveConfigParams.y & AXLE_VIS_RESOLVE_FLAG_DEPTH_OWNER_CHECK) == 0u) {
+        } else if ((u_ResolveConfigParams.y & KITE_VIS_RESOLVE_FLAG_DEPTH_OWNER_CHECK) == 0u) {
             out_HDRColor[px] = float4(0.0, 0.0, 0.0, 1.0);
         }
         if (writeReceivers) {
@@ -623,9 +623,9 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     ArenaVertex v1 = LoadArenaVertex(rec.BaseVertex + int(triIdx.y));
     ArenaVertex v2 = LoadArenaVertex(rec.BaseVertex + int(triIdx.z));
 
-    float4 wPos0 = AxleInstanceTransformPoint(inst, v0.Position);
-    float4 wPos1 = AxleInstanceTransformPoint(inst, v1.Position);
-    float4 wPos2 = AxleInstanceTransformPoint(inst, v2.Position);
+    float4 wPos0 = KiteInstanceTransformPoint(inst, v0.Position);
+    float4 wPos1 = KiteInstanceTransformPoint(inst, v1.Position);
+    float4 wPos2 = KiteInstanceTransformPoint(inst, v2.Position);
 
     float4 c0 = mul(u_ResolveViewProjection, wPos0);
     float4 c1 = mul(u_ResolveViewProjection, wPos1);
@@ -644,7 +644,7 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
 
     // Shared Depth Ownership Arbitration (`C23-08.2`):
     // Preserve pixels overwritten closer by Forward/Skeletal(space6)/Cutout passes.
-    if ((u_ResolveConfigParams.y & AXLE_VIS_RESOLVE_FLAG_DEPTH_OWNER_CHECK) != 0u) {
+    if ((u_ResolveConfigParams.y & KITE_VIS_RESOLVE_FLAG_DEPTH_OWNER_CHECK) != 0u) {
         float sceneDepth = g_SceneDepth.Load(int3(px, 0));
         if (visDepthZO > sceneDepth + 5e-4) {
             if (writeScratchMask) {
@@ -678,7 +678,7 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     float3 nrmWS = (cross(bCol, cCol) * localNrm.x +
                     cross(cCol, aCol) * localNrm.y +
                     cross(aCol, bCol) * localNrm.z) * handedness;
-    nrmWS = AxleSafeNormal(nrmWS, float3(0.0, 1.0, 0.0));
+    nrmWS = KiteSafeNormal(nrmWS, float3(0.0, 1.0, 0.0));
     float3 tanWS3 = aCol * localTan.x + bCol * localTan.y + cCol * localTan.z;
     float4 tangentWS = float4(tanWS3, tanSign * handedness);
 
@@ -690,7 +690,7 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     float3 N;
     GPUBindlessMaterialRecord shadingMat = mat;
 
-#if defined(AXLE_VIS_WAVE_FAST_PATH) && (AXLE_VIS_WAVE_FAST_PATH == 1)
+#if defined(KITE_VIS_WAVE_FAST_PATH) && (KITE_VIS_WAVE_FAST_PATH == 1)
     if (waveSameMat) {
         shadingMat = g_BindlessMaterials[waveMatIdx];
         EvalVisMaterialProperties(
@@ -722,7 +722,7 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     }
     tangent = normalize(tangent);
     float3 bitangent = normalize(cross(N, tangent)) * (tangentWS.w < 0.0 ? -1.0 : 1.0);
-    AxleRotateAnisotropicBasis(tangent, bitangent, 0.0);
+    KiteRotateAnisotropicBasis(tangent, bitangent, 0.0);
 
     MaterialSurface surface = (MaterialSurface)0;
     surface.BaseColor = albedo.rgb;
@@ -740,7 +740,7 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     surface.SubsurfaceRadius = shadingMat.SheenAndSSS.w;
 
     float viewDepth = -mul(u_View, float4(worldPos, 1.0)).z;
-    AxleSurfaceLightingInput lightInput;
+    KiteSurfaceLightingInput lightInput;
     lightInput.WorldPos = worldPos;
     lightInput.PositionCS = float4(pixelCenter, visDepthZO, 1.0);
     lightInput.Normal = N;
@@ -760,7 +760,7 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
     lightInput.HasRefractionBackdrop = false;
     lightInput.LegacyLuxThreshold = false;
 
-    ForwardSurfaceEval eval = AxleEvaluateSurfaceLighting(surface, lightInput);
+    ForwardSurfaceEval eval = KiteEvaluateSurfaceLighting(surface, lightInput);
     out_HDRColor[px] = writeScratchMask ? float4(eval.Color.rgb, 1.0) : eval.Color;
 
     if (writeReceivers) {
@@ -770,9 +770,9 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
         uint corrID = ComputeVisCorrespondenceID(inst.IdentityAndGeneration.x, rec.GeometryGeneration, u_ResolveConfigParams.w);
         out_CorrespondenceID[px] = corrID;
 
-        float4 prevW0 = AxleInstanceTransformPrevPoint(inst, v0.Position);
-        float4 prevW1 = AxleInstanceTransformPrevPoint(inst, v1.Position);
-        float4 prevW2 = AxleInstanceTransformPrevPoint(inst, v2.Position);
+        float4 prevW0 = KiteInstanceTransformPrevPoint(inst, v0.Position);
+        float4 prevW1 = KiteInstanceTransformPrevPoint(inst, v1.Position);
+        float4 prevW2 = KiteInstanceTransformPrevPoint(inst, v2.Position);
         float3 prevWorldPos = lambda.x * prevW0.xyz + lambda.y * prevW1.xyz + lambda.z * prevW2.xyz;
         float4 currClip = mul(u_ResolveViewProjection, float4(worldPos, 1.0));
         float4 prevClip = mul(u_ResolvePrevViewProjection, float4(prevWorldPos, 1.0));
@@ -782,7 +782,7 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
                                0.5 - (prevClip.y / max(prevClip.w, 1e-6)) * 0.5);
         float2 motion = prevUV - currUV;
         float validity = 1.0;
-        if ((u_ResolveConfigParams.y & AXLE_VIS_RESOLVE_FLAG_HAS_PREV_CORRESPONDENCE) != 0u) {
+        if ((u_ResolveConfigParams.y & KITE_VIS_RESOLVE_FLAG_HAS_PREV_CORRESPONDENCE) != 0u) {
             int2 prevPx = clamp(int2(floor(prevUV * float2(width, height))), int2(0, 0), int2(int(width) - 1, int(height) - 1));
             uint prevCorr = g_PrevCorrespondence.Load(int3(prevPx, 0));
             validity = (prevCorr == corrID) ? 1.0 : 0.0;

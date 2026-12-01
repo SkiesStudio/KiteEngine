@@ -1,24 +1,24 @@
-#include <Axle/RHIObjectPicker.hpp>
-#include <Axle/MaterialTextureCache.hpp>
-#include <Axle/LODSelection.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/ResolvedSurface.hpp>
-#include <Axle/ViewContext.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/VFXRenderTypes.hpp>
-#include <Axle/RHI/RHIBarrier.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/RHI/RHISampler.hpp>
-#include <Axle/RHI/RHISkinnedMesh.hpp>
+#include <Kite/RHIObjectPicker.hpp>
+#include <Kite/MaterialTextureCache.hpp>
+#include <Kite/LODSelection.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/ResolvedSurface.hpp>
+#include <Kite/ViewContext.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/VFXRenderTypes.hpp>
+#include <Kite/RHI/RHIBarrier.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHISampler.hpp>
+#include <Kite/RHI/RHISkinnedMesh.hpp>
 #include <algorithm>
 #include <filesystem>
 #include <span>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 namespace {
     constexpr uint32_t kPickFlagCutout = 1u << 0;
     constexpr uint32_t kPickFlagHasAlbedoMap = 1u << 1;
@@ -76,25 +76,25 @@ namespace {
 
         m_Device = &device;
         if (!m_CommandBuffer.Init(device.GetGraphicsQueue())) {
-            AXLE_CORE_ERROR("RHIObjectPicker: Failed to initialize command buffer!");
+            KITE_CORE_ERROR("RHIObjectPicker: Failed to initialize command buffer!");
             Shutdown();
             return false;
         }
 
         if (!CompileShaders(device)) {
-            AXLE_CORE_ERROR("RHIObjectPicker: Failed to compile picking shaders!");
+            KITE_CORE_ERROR("RHIObjectPicker: Failed to compile picking shaders!");
             Shutdown();
             return false;
         }
 
         if (!CreatePipelineLayout(device)) {
-            AXLE_CORE_ERROR("RHIObjectPicker: Failed to create pipeline layout!");
+            KITE_CORE_ERROR("RHIObjectPicker: Failed to create pipeline layout!");
             Shutdown();
             return false;
         }
 
         if (!CreateGraphicsPipeline(device)) {
-            AXLE_CORE_ERROR("RHIObjectPicker: Failed to create graphics pipeline!");
+            KITE_CORE_ERROR("RHIObjectPicker: Failed to create graphics pipeline!");
             Shutdown();
             return false;
         }
@@ -105,7 +105,7 @@ namespace {
         poolDesc.MaxStructuredBuffers = 64;
         poolDesc.MaxSamplers = 0;
         if (!m_DescriptorPool.Init(poolDesc)) {
-            AXLE_CORE_ERROR("RHIObjectPicker: Failed to create picking descriptor pool!");
+            KITE_CORE_ERROR("RHIObjectPicker: Failed to create picking descriptor pool!");
             Shutdown();
             return false;
         }
@@ -124,7 +124,7 @@ namespace {
         const auto defaultWhite = RHI::RHIMaterial::GetDefaultWhiteTexture();
         if (!m_DefaultAlbedoSet || !m_SkinningPaletteSet || !m_VFXSpace7Set || !defaultWhite || !defaultWhite->GetSRV() ||
             !m_DescriptorPool.UpdateTexture(m_DefaultAlbedoSet, 0, 0, defaultWhite->GetSRV())) {
-            AXLE_CORE_ERROR("RHIObjectPicker: Failed to initialize picking descriptor sets!");
+            KITE_CORE_ERROR("RHIObjectPicker: Failed to initialize picking descriptor sets!");
             Shutdown();
             return false;
         }
@@ -136,13 +136,13 @@ namespace {
         skinPoolDesc.InitialDrawCapacity = 256;
         skinPoolDesc.DebugName = "ObjectPickerSkinningPool";
         if (!m_SkinningPalettePool.Init(skinPoolDesc)) {
-            AXLE_CORE_ERROR("RHIObjectPicker: Failed to initialize skinning palette pool!");
+            KITE_CORE_ERROR("RHIObjectPicker: Failed to initialize skinning palette pool!");
             Shutdown();
             return false;
         }
 
         m_Initialized = true;
-        AXLE_CORE_INFO("RHIObjectPicker: Successfully initialized RenderWorld GPU Object ID picking pipeline (R32_UINT, skinned + cutout).");
+        KITE_CORE_INFO("RHIObjectPicker: Successfully initialized RenderWorld GPU Object ID picking pipeline (R32_UINT, skinned + cutout).");
         return true;
     }
 
@@ -215,7 +215,7 @@ namespace {
         if (!shaderPath.empty() && FileSystem::Exists(shaderPath)) shaderSource = FileSystem::ReadTextFile(shaderPath);
 
         if (shaderSource.empty()) {
-            AXLE_CORE_ERROR("RHIObjectPicker: Failed to locate ObjectID.hlsl at '{0}'", PathToUtf8(shaderPath));
+            KITE_CORE_ERROR("RHIObjectPicker: Failed to locate ObjectID.hlsl at '{0}'", PathToUtf8(shaderPath));
             return false;
         }
 
@@ -239,7 +239,7 @@ namespace {
 
         auto vsRes = compiler.Compile(vsDesc);
         if (!vsRes.Success) {
-            AXLE_CORE_ERROR("RHIObjectPicker: VS compile failed: {0}", vsRes.ErrorMessage);
+            KITE_CORE_ERROR("RHIObjectPicker: VS compile failed: {0}", vsRes.ErrorMessage);
             return false;
         }
         m_VertexShader = vsRes.Bytecode;
@@ -247,26 +247,26 @@ namespace {
         // Compile Skinned Vertex Shader
         RHI::RHIShaderCompileDesc vsSkinnedDesc = vsDesc;
         vsSkinnedDesc.EntryPoint = "VSMainSkinned";
-        vsSkinnedDesc.Macros = { { "AXLE_SKINNED_VERTEX", "1" } };
+        vsSkinnedDesc.Macros = { { "KITE_SKINNED_VERTEX", "1" } };
         if (shaderPath.has_parent_path()) {
             vsSkinnedDesc.IncludeDirs = { PathToUtf8(shaderPath.parent_path()) };
         }
         auto vsSkinnedRes = compiler.Compile(vsSkinnedDesc);
         if (!vsSkinnedRes.Success) {
-            AXLE_CORE_ERROR("RHIObjectPicker: Skinned VS compile failed: {0}", vsSkinnedRes.ErrorMessage);
+            KITE_CORE_ERROR("RHIObjectPicker: Skinned VS compile failed: {0}", vsSkinnedRes.ErrorMessage);
             return false;
         }
         m_SkinnedVertexShader = vsSkinnedRes.Bytecode;
 
         RHI::RHIShaderCompileDesc vsParticleDesc = vsDesc;
         vsParticleDesc.EntryPoint = "VSMainParticleMesh";
-        vsParticleDesc.Macros = { { "AXLE_PARTICLE_MESH_VERTEX", "1" } };
+        vsParticleDesc.Macros = { { "KITE_PARTICLE_MESH_VERTEX", "1" } };
         if (shaderPath.has_parent_path()) {
             vsParticleDesc.IncludeDirs = { PathToUtf8(shaderPath.parent_path()) };
         }
         auto vsParticleRes = compiler.Compile(vsParticleDesc);
         if (!vsParticleRes.Success) {
-            AXLE_CORE_ERROR("RHIObjectPicker: ParticleMesh VS compile failed: {0}", vsParticleRes.ErrorMessage);
+            KITE_CORE_ERROR("RHIObjectPicker: ParticleMesh VS compile failed: {0}", vsParticleRes.ErrorMessage);
             return false;
         }
         m_ParticleMeshVertexShader = vsParticleRes.Bytecode;
@@ -278,7 +278,7 @@ namespace {
 
         auto psRes = compiler.Compile(psDesc);
         if (!psRes.Success) {
-            AXLE_CORE_ERROR("RHIObjectPicker: PS compile failed: {0}", psRes.ErrorMessage);
+            KITE_CORE_ERROR("RHIObjectPicker: PS compile failed: {0}", psRes.ErrorMessage);
             return false;
         }
         m_PixelShader = psRes.Bytecode;
@@ -1057,7 +1057,7 @@ namespace {
         if (!queue) return false;
         const nri::Result res = m_Device->GetNRICore().ReadbackTextureToHostMemory(*queue, &readbackDesc, 1);
         if (res != nri::Result::SUCCESS) {
-            AXLE_CORE_ERROR("RHIObjectPicker: NRI Readback failed with error code {0}", static_cast<uint32_t>(res));
+            KITE_CORE_ERROR("RHIObjectPicker: NRI Readback failed with error code {0}", static_cast<uint32_t>(res));
             return false;
         }
         return true;

@@ -1,8 +1,8 @@
 #pragma once
-#include <Axle/AssetManager.hpp>
-#include <Axle/FileSystem.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/FileSystem.hpp>
 
-namespace Axle::Tests {
+namespace Kite::Tests {
     // GPU fixtures own their authored/capture root; they must not use Editor assets.
     class ScopedAssetTestRoot {
     public:

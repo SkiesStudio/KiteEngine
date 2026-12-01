@@ -1,5 +1,5 @@
 #include "TestCommon.hpp"
-#include <Axle/ScriptComponents.hpp>
+#include <Kite/ScriptComponents.hpp>
 
 // =============================================================================
 // TEST STEP 1: Core Static Reflection & Script Registry
@@ -9,7 +9,7 @@ bool RunTest_Step1_ScriptRegistry() {
     std::cout << " [STEP 1 TEST] C++ SCRIPT REGISTRY & STATIC REFLECTION   " << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    const auto& scripts = Axle::ScriptRegistry::GetScripts();
+    const auto& scripts = Kite::ScriptRegistry::GetScripts();
     std::cout << "[1.1] Checking registered scripts count..." << std::endl;
     std::cout << "  -> Found " << scripts.size() << " registered script(s)" << std::endl;
     if (scripts.empty()) {
@@ -17,7 +17,7 @@ bool RunTest_Step1_ScriptRegistry() {
         return false;
     }
 
-    const auto* meta = Axle::ScriptRegistry::GetMetadata("CarPlayerScript");
+    const auto* meta = Kite::ScriptRegistry::GetMetadata("CarPlayerScript");
     if (!meta) {
         std::cerr << "FAIL: Metadata for 'CarPlayerScript' not found!" << std::endl;
         return false;
@@ -48,7 +48,7 @@ bool RunTest_Step2_HierarchyTraversal() {
     std::cout << " [STEP 2 TEST] HIERARCHY TRAVERSAL & CYCLE PREVENTION   " << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    auto testScene = std::make_shared<Axle::Scene>();
+    auto testScene = std::make_shared<Kite::Scene>();
     auto tank = testScene->CreateEntity("Tank_Hull");
     auto turret = testScene->CreateEntity("Turret");
     auto barrel = testScene->CreateEntity("Gun_Barrel");
@@ -115,7 +115,7 @@ bool RunTest_Step2_HierarchyTraversal() {
 
     std::cout << "[2.5] Checking ForEachChild recursive visitor..." << std::endl;
     int visitedCount = 0;
-    tank.ForEachChild([&visitedCount](Axle::Entity child) {
+    tank.ForEachChild([&visitedCount](Kite::Entity child) {
         visitedCount++;
         std::cout << "     * Visited descendant: " << child.GetName() << std::endl;
     }, true);
@@ -137,7 +137,7 @@ bool RunTest_Step3_FieldBuffersAndBinding() {
     std::cout << " [STEP 3 TEST] COMPONENT BINDING & MEMORY SYNC           " << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    Axle::ScriptSlot slot;
+    Kite::ScriptSlot slot;
     slot.Bind("CarPlayerScript");
 
     std::cout << "[3.1] Checking Edit-Mode default field population..." << std::endl;
@@ -154,10 +154,10 @@ bool RunTest_Step3_FieldBuffersAndBinding() {
 
     std::cout << "[3.2] Simulating Inspector UI value edit and live C++ instance sync..." << std::endl;
     slot.FloatFields["ForwardTorque"] = 8888.0f; // User edits slider in Inspector
-    slot.Runtime = Axle::ScriptRuntimeHandle(slot.InstantiateScript(), slot.DestroyScript);
+    slot.Runtime = Kite::ScriptRuntimeHandle(slot.InstantiateScript(), slot.DestroyScript);
     slot.SyncFieldsToInstance();
 
-    const auto* meta = Axle::ScriptRegistry::GetMetadata("CarPlayerScript");
+    const auto* meta = Kite::ScriptRegistry::GetMetadata("CarPlayerScript");
     float liveTorque = 0.0f;
     for (const auto& f : meta->Fields) {
         if (f.Name == "ForwardTorque") {
@@ -181,24 +181,24 @@ bool RunTest_Step3_FieldBuffersAndBinding() {
 }
 
 // =============================================================================
-// TEST STEP 4: Assembly Prefab Serialization & Deserialization (.axle)
+// TEST STEP 4: Assembly Prefab Serialization & Deserialization (.kite)
 // =============================================================================
 bool RunTest_Step4_AssemblyRoundtrip() {
     std::cout << "\n========================================================" << std::endl;
-    std::cout << " [STEP 4 TEST] ASSEMBLY (.axle) SCRIPT SERIALIZATION     " << std::endl;
+    std::cout << " [STEP 4 TEST] ASSEMBLY (.kite) SCRIPT SERIALIZATION     " << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    auto testScene = std::make_shared<Axle::Scene>();
+    auto testScene = std::make_shared<Kite::Scene>();
     auto rootCar = testScene->CreateEntity("Combat_Vehicle");
     auto turret = testScene->CreateEntity("Vehicle_Turret");
     turret.SetParent(rootCar);
 
-    auto& stack = rootCar.AddComponent<Axle::ScriptStackComponent>("CarPlayerScript");
+    auto& stack = rootCar.AddComponent<Kite::ScriptStackComponent>("CarPlayerScript");
     stack.PrimarySlot()->FloatFields["ForwardTorque"] = 4500.0f;
 
-    std::filesystem::path tempPath = "temp_verify_vehicle.axleasset";
+    std::filesystem::path tempPath = "temp_verify_vehicle.kiteasset";
     std::cout << "[4.1] Exporting prefab hierarchy with script to '" << tempPath.string() << "'..." << std::endl;
-    bool exported = Axle::PrefabSerializer::Serialize(tempPath, rootCar, nullptr);
+    bool exported = Kite::PrefabSerializer::Serialize(tempPath, rootCar, nullptr);
     if (!exported) {
         std::cerr << "FAIL: Could not export prefab!" << std::endl;
         return false;
@@ -206,7 +206,7 @@ bool RunTest_Step4_AssemblyRoundtrip() {
     std::cout << "  -> Exported successfully." << std::endl;
 
     std::cout << "[4.2] Deserializing prefab into fresh scene..." << std::endl;
-    auto freshScene = std::make_shared<Axle::Scene>();
+    auto freshScene = std::make_shared<Kite::Scene>();
     auto spawnedCar = freshScene->InstantiatePrefab(tempPath, nullptr);
 
     if (!spawnedCar) {
@@ -214,13 +214,13 @@ bool RunTest_Step4_AssemblyRoundtrip() {
         return false;
     }
 
-    if (!spawnedCar.HasComponent<Axle::ScriptStackComponent>() ||
-        spawnedCar.GetComponent<Axle::ScriptStackComponent>().Empty()) {
+    if (!spawnedCar.HasComponent<Kite::ScriptStackComponent>() ||
+        spawnedCar.GetComponent<Kite::ScriptStackComponent>().Empty()) {
         std::cerr << "FAIL: Spawned car is missing ScriptStackComponent!" << std::endl;
         return false;
     }
 
-    auto& loadedStack = spawnedCar.GetComponent<Axle::ScriptStackComponent>();
+    auto& loadedStack = spawnedCar.GetComponent<Kite::ScriptStackComponent>();
     std::cout << "  -> Restored ScriptName: " << loadedStack.PrimarySlot()->ScriptName << " (Expected: CarPlayerScript)" << std::endl;
     if (loadedStack.PrimarySlot()->ScriptName != "CarPlayerScript") {
         std::cerr << "FAIL: ScriptName mismatch!" << std::endl;

@@ -1,16 +1,16 @@
-#include <Axle/SceneCharacterBridge.hpp>
-#include <Axle/SceneAnimationSystem.hpp>
-#include <Axle/SceneVFXSystem.hpp>
-#include <Axle/SceneData.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/PhysicsScene.hpp>
+#include <Kite/SceneCharacterBridge.hpp>
+#include <Kite/SceneAnimationSystem.hpp>
+#include <Kite/SceneVFXSystem.hpp>
+#include <Kite/SceneData.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/PhysicsScene.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 namespace {
 
     bool IsFiniteVec3(const glm::vec3& v) {

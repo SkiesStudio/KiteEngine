@@ -1,9 +1,9 @@
-#include <Axle/RHI/RHIShaderCache.hpp>
-#include <Axle/SectionedBinaryContainer.hpp>
+#include <Kite/RHI/RHIShaderCache.hpp>
+#include <Kite/SectionedBinaryContainer.hpp>
 
 #include <cstring>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
 
     namespace {
         constexpr uint32_t kMetaMagicVersion = 1;
@@ -369,17 +369,17 @@ namespace Axle::RHI {
         std::vector<SectionedBinaryWriter::SectionInput> sections(3);
         std::memcpy(sections[0].FourCC, kMetaFourCC, 4);
         sections[0].SchemaVersion = kSectionSchemaVersion;
-        sections[0].Flags = AXDC_SECTION_MANDATORY;
+        sections[0].Flags = KTDC_SECTION_MANDATORY;
         sections[0].Data = std::move(metaWriter.Bytes);
 
         std::memcpy(sections[1].FourCC, kBytecodeFourCC, 4);
         sections[1].SchemaVersion = kSectionSchemaVersion;
-        sections[1].Flags = AXDC_SECTION_MANDATORY;
+        sections[1].Flags = KTDC_SECTION_MANDATORY;
         sections[1].Data.assign(bytecode.begin(), bytecode.end());
 
         std::memcpy(sections[2].FourCC, kReflectionFourCC, 4);
         sections[2].SchemaVersion = kSectionSchemaVersion;
-        sections[2].Flags = AXDC_SECTION_MANDATORY;
+        sections[2].Flags = KTDC_SECTION_MANDATORY;
         sections[2].Data = std::move(reflBytes);
 
         return SectionedBinaryWriter::Serialize(kDomainFourCC, meta.ContentKey, sections, outBytes, 0, outError);
@@ -442,7 +442,7 @@ namespace Axle::RHI {
             !metaReader.ReadString(outMeta.SourcePath) ||
             !metaReader.IsAtEnd()) {
             if (outError) {
-                *outError = "Malformed .axleshader META section.";
+                *outError = "Malformed .kiteshader META section.";
             }
             return false;
         }
@@ -455,7 +455,7 @@ namespace Axle::RHI {
 
         if (outMeta.ContentKey != reader.ProductKey()) {
             if (outError) {
-                *outError = "Cooked shader content key mismatch with AXDC header.";
+                *outError = "Cooked shader content key mismatch with KTDC header.";
             }
             return false;
         }
@@ -477,4 +477,4 @@ namespace Axle::RHI {
         return true;
     }
 
-} // namespace Axle::RHI
+} // namespace Kite::RHI

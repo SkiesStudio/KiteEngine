@@ -1,10 +1,10 @@
-#include <Axle/RenderDiagnostics.hpp>
-#include <Axle/RenderWorld.hpp>
-#include <Axle/ResolvedSurface.hpp>
-#include <Axle/RHI/RHISkinnedMesh.hpp>
+#include <Kite/RenderDiagnostics.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/ResolvedSurface.hpp>
+#include <Kite/RHI/RHISkinnedMesh.hpp>
 #include <utility>
 
-namespace Axle {
+namespace Kite {
     void RenderDiagnostics::BeginFrame(uint64_t frameIndex, uint64_t targetGeneration) {
         const auto previousGPUValidity = m_Frame.GPUValidity;
         const double previousGPUTime = m_Frame.GPUTimeMilliseconds;

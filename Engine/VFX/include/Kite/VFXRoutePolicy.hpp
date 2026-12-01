@@ -1,0 +1,52 @@
+#pragma once
+
+#include <Kite/ParticleEffectDefinition.hpp>
+#include <Kite/VFXSchemaTypes.hpp>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace Kite {
+
+    struct VFXRouteContext {
+        bool GpuSimulationAvailable = true;
+        bool AllowAutoToGpu = true;
+        uint32_t AutoGpuMinMaxParticles = 0u;
+        bool SupportsGpuRibbon = false;
+        bool SupportsGpuMeshOutput = true;
+        bool SupportsGpuMeshSurfaceShape = false;
+        bool SupportsGpuScenePhysicsCollision = false;
+        bool SupportsGpuAnalyticCollision = false;
+        bool SupportsGpuCurlNoise = false;
+        bool SupportsGpuSubEmitterSource = false;
+        bool EmitterIsEventSource = false;
+    };
+
+    struct VFXRouteResolution {
+        VFXExecutionRoute RequestedRoute = VFXExecutionRoute::Auto;
+        VFXExecutionRoute ResolvedRoute = VFXExecutionRoute::CPU;
+        bool FallbackUsed = false;
+        bool CpuSimulationRequired = true;
+        std::string DiagnosticCode;
+        std::string DiagnosticReason;
+    };
+
+    namespace VFXRoutePolicy {
+
+        // Resolves whether an emitter simulates on CPU or GPU based on RequestedRoute,
+        // active feature requirements, and runtime capability flags.
+        VFXRouteResolution ResolveEmitter(const EmitterDefinition& emitter,
+                                          const ParticleEffectDefinition* parentEffect = nullptr,
+                                          const VFXRouteContext& context = {});
+
+        // Returns true if the parent effect drives child SubEmitters/EventLinks from `emitterId`.
+        bool IsEmitterEventSource(const ParticleEffectDefinition& effect,
+                                  const EmitterDefinition& emitter);
+
+        // Computes bounded per-emitter GPU pool capacity clamped against global caps.
+        uint32_t ComputeGpuPoolCapacity(uint32_t requestedMaxParticles,
+                                        uint32_t maxCapacityPerEmitter = 524288u);
+
+    } // namespace VFXRoutePolicy
+
+} // namespace Kite

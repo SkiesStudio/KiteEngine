@@ -1,9 +1,9 @@
-#include <Axle/RHI/RHISkinningPalettePool.hpp>
+#include <Kite/RHI/RHISkinningPalettePool.hpp>
 #include <algorithm>
 #include <cstring>
 #include <limits>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
 
     bool RHISkinningPalettePool::ValidateJointCount(uint32_t jointCount, std::string* outDiagnostic) {
         if (jointCount == 0) {

@@ -1,11 +1,11 @@
 #include <glm/gtc/packing.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/Material.hpp>
-#include <Axle/ResolvedSurface.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/Material.hpp>
+#include <Kite/ResolvedSurface.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <bit>
 #include <cmath>
@@ -13,7 +13,7 @@
 #include <limits>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         void FilterCaptureSkins(
@@ -1928,4 +1928,4 @@ namespace Axle {
 
     } // namespace ViewTargetContract
 
-} // namespace Axle
+} // namespace Kite

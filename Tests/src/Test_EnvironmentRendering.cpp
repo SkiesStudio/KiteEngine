@@ -1,4 +1,4 @@
-#include <Axle/RHISceneRenderer.hpp>
+#include <Kite/RHISceneRenderer.hpp>
 #include "../../Engine/SceneRendering/src/Passes/GTAOPass.hpp"
 #include "../../Engine/SceneRendering/src/Passes/HiZGenerationPass.hpp"
 #include "../../Engine/SceneRendering/src/Passes/PlanarReflectionPass.hpp"
@@ -17,25 +17,25 @@
 #include "../../Engine/SceneRendering/src/Passes/TransparentAndRefractionPass.hpp"
 #include "../../Engine/SceneRendering/src/Passes/SkyboxAndResolvePass.hpp"
 #include "../../Engine/SceneRendering/src/Passes/SceneFrameState.hpp"
-#include <Axle/MaterialSurfaceShader.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
-#include <Axle/TextureDescriptor.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/ScriptHotReloadManager.hpp>
-#include <Axle/SceneRenderer.hpp>
-#include <Axle/SceneRenderBridge.hpp>
-#include <Axle/PrimitiveMesh.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/RenderCommand.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
+#include <Kite/TextureDescriptor.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/ScriptHotReloadManager.hpp>
+#include <Kite/SceneRenderer.hpp>
+#include <Kite/SceneRenderBridge.hpp>
+#include <Kite/PrimitiveMesh.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/RenderCommand.hpp>
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -50,27 +50,27 @@
 
 bool RunM15OcclusionRenderingTests(const std::filesystem::path& output);
 bool RunM15OcclusionHorizonTests(const std::filesystem::path& output);
-bool RunM15OcclusionSurfaceTests(Axle::RHISceneRenderer& renderer, const std::filesystem::path& output);
-bool RunM15OcclusionForwardTests(Axle::RHISceneRenderer& renderer, const std::filesystem::path& output);
-bool RunM15HiZTests(Axle::RHISceneRenderer& renderer, const std::filesystem::path& output);
-bool RunM15AreaLightRenderingTests(Axle::RHISceneRenderer& renderer, const std::filesystem::path& output);
-bool RunM15ReflectionCaptureTests(Axle::RHISceneRenderer& renderer, const std::filesystem::path& output);
-bool RunM15FroxelFogTests(Axle::RHISceneRenderer& renderer, const std::filesystem::path& output);
-bool RunM15DDGITests(Axle::RHISceneRenderer& renderer, const std::filesystem::path& output);
-bool RunM15PostTemporalTests(Axle::RHISceneRenderer& renderer, const std::filesystem::path& output);
-bool RunU11D2TransientIntegrationTests(Axle::RHI::RHIDevice& device);
-bool RunM15AdvancedMaterialTests(Axle::RHISceneRenderer& renderer, const std::filesystem::path& output);
-bool RunM15ReflectionDeviceResetTests(const Axle::RHI::RHIDeviceDesc& initDesc);
-bool RunM15OcclusionSphereTests(Axle::RHISceneRenderer& renderer, const Axle::RenderWorld& world,
-                              const Axle::PerspectiveCamera& camera, Axle::SceneRenderSettings settings,
+bool RunM15OcclusionSurfaceTests(Kite::RHISceneRenderer& renderer, const std::filesystem::path& output);
+bool RunM15OcclusionForwardTests(Kite::RHISceneRenderer& renderer, const std::filesystem::path& output);
+bool RunM15HiZTests(Kite::RHISceneRenderer& renderer, const std::filesystem::path& output);
+bool RunM15AreaLightRenderingTests(Kite::RHISceneRenderer& renderer, const std::filesystem::path& output);
+bool RunM15ReflectionCaptureTests(Kite::RHISceneRenderer& renderer, const std::filesystem::path& output);
+bool RunM15FroxelFogTests(Kite::RHISceneRenderer& renderer, const std::filesystem::path& output);
+bool RunM15DDGITests(Kite::RHISceneRenderer& renderer, const std::filesystem::path& output);
+bool RunM15PostTemporalTests(Kite::RHISceneRenderer& renderer, const std::filesystem::path& output);
+bool RunU11D2TransientIntegrationTests(Kite::RHI::RHIDevice& device);
+bool RunM15AdvancedMaterialTests(Kite::RHISceneRenderer& renderer, const std::filesystem::path& output);
+bool RunM15ReflectionDeviceResetTests(const Kite::RHI::RHIDeviceDesc& initDesc);
+bool RunM15OcclusionSphereTests(Kite::RHISceneRenderer& renderer, const Kite::RenderWorld& world,
+                              const Kite::PerspectiveCamera& camera, Kite::SceneRenderSettings settings,
                               const std::filesystem::path& output);
-bool RunM15OcclusionDispatchTests(Axle::RHISceneRenderer& renderer, const Axle::RenderWorld& world,
-                                 Axle::SceneRenderSettings settings, const std::filesystem::path& output);
+bool RunM15OcclusionDispatchTests(Kite::RHISceneRenderer& renderer, const Kite::RenderWorld& world,
+                                 Kite::SceneRenderSettings settings, const std::filesystem::path& output);
 
 #define CHECK(x) do { if (!(x)) { std::cerr << "FAIL " << __LINE__ << ": " #x "\n"; return false; } } while (0)
 namespace {
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 std::filesystem::path Output;
 bool AreaLightsOnly = false;
 bool FroxelFogOnly = false;
@@ -1812,7 +1812,7 @@ bool Native(RHIType backend) {
     struct Root { std::filesystem::path Value; ~Root(){FileSystem::SetAssetDirectory(Value);} } root{oldRoot};
     CHECK(HDR("red.hdr",{2,.25f,.125f})&&HDR("blue.hdr",{.125f,.25f,2}));
     TextureDescriptor authored; authored.Type="CubemapHDR"; authored.Source="red.hdr";
-    CHECK(TextureDescriptor::Save((Output/"sky.axleasset").string(),authored));
+    CHECK(TextureDescriptor::Save((Output/"sky.kiteasset").string(),authored));
     RHISceneRenderer renderer; CHECK(renderer.Init(device,false));
     if (AreaLightsOnly || FroxelFogOnly || DDGIOnly || PostTemporalOnly || AdvancedMaterialOnly) {
         const bool ok = AreaLightsOnly       ? RunM15AreaLightRenderingTests(renderer, Output)
@@ -1841,7 +1841,7 @@ bool Native(RHIType backend) {
     auto material=std::make_shared<RHIMaterial>(materialDesc);
     RenderWorld world; RenderMeshInstance mesh; mesh.EntityID=1; mesh.NativeView=sphere->CaptureView();
     mesh.Material.RHIMaterialAsset=material; world.Meshes.push_back(mesh);
-    world.Skybox.Authored=world.Skybox.Enabled=world.Skybox.EnvironmentLighting=true; world.Skybox.Type=1; world.Skybox.HDRPath="sky.axleasset";
+    world.Skybox.Authored=world.Skybox.Enabled=world.Skybox.EnvironmentLighting=true; world.Skybox.Type=1; world.Skybox.HDRPath="sky.kiteasset";
     PerspectiveCamera camera(55,1,.1f,100);
     camera.SetViewMatrix(glm::lookAtRH(glm::vec3(0,0,5),glm::vec3(0),glm::vec3(0,1,0)),glm::vec3(0,0,5));
     SceneRenderSettings settings; settings.EnableSkybox=true; settings.EnableShadows=false;
@@ -2196,18 +2196,18 @@ bool Native(RHIType backend) {
     world.DirectionalLight->Intensity=0;world.DirectionalLight->AmbientIntensity=.25f;
     const auto fill=render();
     world.Skybox.ZenithColor=world.Skybox.HorizonColor=world.Skybox.GroundColor={1,0,0,1};
-    authored.Exposure=2;CHECK(TextureDescriptor::Save((Output/"sky.axleasset").string(),authored));
+    authored.Exposure=2;CHECK(TextureDescriptor::Save((Output/"sky.kiteasset").string(),authored));
     const auto changedBackground=render();CHECK(!fill.empty()&&!changedBackground.empty());
     for(size_t c=0;c<3;++c)CHECK(fill[center+c]==changedBackground[center+c]);
     world.DirectionalLight.reset();world.Skybox=originalSky;authored.Exposure=1;
-    CHECK(TextureDescriptor::Save((Output/"sky.axleasset").string(),authored));
+    CHECK(TextureDescriptor::Save((Output/"sky.kiteasset").string(),authored));
     world.Skybox.EnvironmentLighting=true; CHECK(render()==red);
     // Exposure affects illumination and sky, without rebuilding immutable maps.
     world.Skybox.Intensity=.25f; auto dim=render(); CHECK(!dim.empty()&&dim[0]<red[0]&&dim[center]<red[center]);
     CHECK(environment.BakeCount()==1); world.Skybox.Intensity=1;
-    authored.Exposure=.5f; CHECK(TextureDescriptor::Save((Output/"sky.axleasset").string(),authored));
+    authored.Exposure=.5f; CHECK(TextureDescriptor::Save((Output/"sky.kiteasset").string(),authored));
     CHECK(!render().empty()&&environment.SourceExposure()==.5f&&environment.BakeCount()==1);
-    authored.Exposure=1; CHECK(TextureDescriptor::Save((Output/"sky.axleasset").string(),authored));
+    authored.Exposure=1; CHECK(TextureDescriptor::Save((Output/"sky.kiteasset").string(),authored));
     // Corrupting the same source retains its exact last-good GPU generation.
     CHECK(FileSystem::WriteTextFile(Output/"red.hdr","broken")); CHECK(render()==red);
     CHECK(environment.Ready()->Radiance->GetHandle()==first&&!environment.Diagnostic().empty());
@@ -2215,13 +2215,13 @@ bool Native(RHIType backend) {
     CHECK(environment.UploadCount()==2&&environment.Ready()->Radiance->GetHandle()!=first);
     CHECK(PPM("blue.ppm",blue,width));
     // A valid descriptor redirected to a missing source must not borrow red/blue.
-    authored.Source="missing.hdr"; CHECK(TextureDescriptor::Save((Output/"sky.axleasset").string(),authored));
+    authored.Source="missing.hdr"; CHECK(TextureDescriptor::Save((Output/"sky.kiteasset").string(),authored));
     auto fallback=render(); CHECK(!fallback.empty()&&!environment.Ready()&&!environment.Diagnostic().empty());
     CHECK(fallback[center]<5&&fallback[center+1]<5&&fallback[center+2]<5); // diffuse-only fallback on a pure metal
     material->GetDesc().Metallic=0; auto diffuse=render(); CHECK(!diffuse.empty()&&diffuse[center]>20);
     material->GetDesc().Metallic=1;
     // Upload failure leaves the old same-source generation available and retries.
-    authored.Source="red.hdr"; CHECK(TextureDescriptor::Save((Output/"sky.axleasset").string(),authored));
+    authored.Source="red.hdr"; CHECK(TextureDescriptor::Save((Output/"sky.kiteasset").string(),authored));
     CHECK(render()==blue); auto previous=environment.Ready()->Radiance->GetHandle();
     CHECK(HDR("red.hdr",{4,.25f,.125f})); bool injected=false;
     { ScopedRHIFault fault([&](std::string_view op)->std::optional<nri::Result>{
@@ -2296,10 +2296,10 @@ bool Native(RHIType backend) {
     CHECK(environment.Diagnostic().find("ENV_SOURCE")!=std::string::npos);
     // Descriptor resolution uses native filesystem paths through the VFS, not
     // the Windows narrow codepage, for non-ASCII project/asset names.
-    const auto unicodePath=Output/std::filesystem::path(L"sky_\u0111\u1ecf.axleasset");
+    const auto unicodePath=Output/std::filesystem::path(L"sky_\u0111\u1ecf.kiteasset");
     authored.Source="blue.hdr";
     CHECK(FileSystem::WriteIdentifiedTextFile(unicodePath,TextureDescriptor::Serialize(authored)));
-    world.Skybox.HDRPath="sky_\xC4\x91\xE1\xBB\x8F.axleasset";
+    world.Skybox.HDRPath="sky_\xC4\x91\xE1\xBB\x8F.kiteasset";
     CHECK(!render().empty()&&environment.Ready()&&environment.Diagnostic().empty());
     // A procedural background is not a sun or an ambient source. Raw snapshots
     // must obey the same ownership rules as snapshots extracted from the ECS.
@@ -2454,7 +2454,7 @@ bool Native(RHIType backend) {
     settings.EnableToneMapping = false;
 
     // M14-U8 Complex Shading Models (Charlie Sheen, SSS, Beer-Lambert & Dispersion)
-    material->GetDesc().SurfaceType = Axle::SurfaceType::Opaque;
+    material->GetDesc().SurfaceType = Kite::SurfaceType::Opaque;
     material->GetDesc().Roughness = 0.5f;
     material->GetDesc().Metallic = 0.0f;
     world.DirectionalLight = RenderDirectionalLight{};
@@ -2484,7 +2484,7 @@ bool Native(RHIType backend) {
     material->GetDesc().SubsurfaceEnabled = false;
 
     // 3. Beer-Lambert Absorption & Dispersion verification
-    material->GetDesc().SurfaceType = Axle::SurfaceType::Transparent;
+    material->GetDesc().SurfaceType = Kite::SurfaceType::Transparent;
     material->GetDesc().RefractionEnabled = true;
     material->GetDesc().RefractionStrength = 1.0f;
     material->GetDesc().RefractionIOR = 1.5f;
@@ -2496,7 +2496,7 @@ bool Native(RHIType backend) {
     CHECK(!absorbedGlass.empty());
     material->GetDesc().AbsorptionEnabled = false;
     material->GetDesc().RefractionEnabled = false;
-    material->GetDesc().SurfaceType = Axle::SurfaceType::Opaque;
+    material->GetDesc().SurfaceType = Kite::SurfaceType::Opaque;
 
     // 4. M15-U3-23 Native built-in vs custom graph surface pixel parity fixture
     const bool prevSSS = settings.EnableSubsurfaceScattering;
@@ -2534,7 +2534,7 @@ bool Native(RHIType backend) {
     // Assemble and save an equivalent custom material surface shader
     std::string declarations = "cbuffer MaterialParameters : register(b2, space0) {\n    float4 u_GraphBaseColor;\n};\n";
     std::string surfaceFunc =
-        "MaterialSurface AxleEvaluateMaterial(float2 uv) {\n"
+        "MaterialSurface KiteEvaluateMaterial(float2 uv) {\n"
         "    MaterialSurface s;\n"
         "    s.BaseColor = float3(0.8, 0.4, 0.2);\n"
         "    s.Metallic = 0.0;\n"
@@ -2556,7 +2556,7 @@ bool Native(RHIType backend) {
         "    s.FeatureFlags = 0;\n"
         "    return s;\n"
         "}\n";
-    std::string parityShaderCode = Axle::AssembleMaterialSurfaceShader(declarations, surfaceFunc);
+    std::string parityShaderCode = Kite::AssembleMaterialSurfaceShader(declarations, surfaceFunc);
     std::ofstream parityFile(Output / "parity_graph.hlsl");
     parityFile << parityShaderCode;
     parityFile.close();

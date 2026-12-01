@@ -1,11 +1,11 @@
-#include <Axle/MaterialGraphProgram.hpp>
-#include <Axle/CustomShaderInterface.hpp>
-#include <Axle/MaterialSurfaceShader.hpp>
-#include <Axle/ResolvedSurface.hpp>
+#include <Kite/MaterialGraphProgram.hpp>
+#include <Kite/CustomShaderInterface.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
+#include <Kite/ResolvedSurface.hpp>
 #include <algorithm>
 #include <set>
 
-namespace Axle {
+namespace Kite {
 namespace {
     void Field(std::string& key, std::string_view field) {
         key += std::to_string(field.size()) + ':'; key += field;

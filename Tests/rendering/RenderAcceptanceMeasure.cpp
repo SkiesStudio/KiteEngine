@@ -1,18 +1,18 @@
 #include "RenderTestCommon.hpp"
 #include "RHIReadback.hpp"
-#include <Axle/RenderWorker.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
+#include <Kite/RenderWorker.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
 #include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <map>
 #include <glm/gtc/matrix_transform.hpp>
 
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 namespace {
     uint64_t Now() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
     bool Wait(RenderWorker& worker, RenderWorkerResult& result) {

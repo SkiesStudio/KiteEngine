@@ -1,8 +1,8 @@
-#include <Axle/RenderSnapshotQueue.hpp>
+#include <Kite/RenderSnapshotQueue.hpp>
 
 #include <chrono>
 
-namespace Axle {
+namespace Kite {
 
     static uint64_t NowNs() {
         return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(

@@ -1,31 +1,31 @@
 #include "TestWorkspace.hpp"
 #include "DocumentGuard.hpp"
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AnimationClip.hpp>
-#include <Axle/AnimationDefinition.hpp>
-#include <Axle/AnimationEditorDocument.hpp>
-#include <Axle/AnimationResources.hpp>
-#include <Axle/AnimationSceneBinding.hpp>
-#include <Axle/AnimationStateMachine.hpp>
-#include <Axle/AnimationStudioPanel.hpp>
-#include <Axle/Animator.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/CompiledControllerProgram.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/CurveEditorWidget.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
-#include <Axle/RenderService.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SkeletalMeshImporter.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHIShader.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationClip.hpp>
+#include <Kite/AnimationDefinition.hpp>
+#include <Kite/AnimationEditorDocument.hpp>
+#include <Kite/AnimationResources.hpp>
+#include <Kite/AnimationSceneBinding.hpp>
+#include <Kite/AnimationStateMachine.hpp>
+#include <Kite/AnimationStudioPanel.hpp>
+#include <Kite/Animator.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/CompiledControllerProgram.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/CurveEditorWidget.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SkeletalMeshImporter.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHIShader.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <imgui.h>
 #include <chrono>
@@ -48,8 +48,8 @@
 
 namespace {
 
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
 
     struct ScratchAssetEnv {
         std::filesystem::path OldAssetRoot;
@@ -60,7 +60,7 @@ namespace {
             OldAssetRoot = FileSystem::GetAssetDirectory();
             const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
             Root = std::filesystem::weakly_canonical(std::filesystem::temp_directory_path()) /
-                   ("axle_m19_b12_" + tag + "_" + std::to_string(tick));
+                   ("kite_m19_b12_" + tag + "_" + std::to_string(tick));
             Assets = Root / "assets";
             std::filesystem::create_directories(Assets);
             FileSystem::SetAssetDirectory(Assets);
@@ -136,7 +136,7 @@ namespace {
         outSkelDef.Name = baseName + "_Skel";
         outSkelDef.Bones = bones;
         outSkelDef.CompatibilitySignature = SkeletonDefinition::ComputeSignature(outSkelDef.Bones);
-        outSkelPath = dir / (baseName + "_Skeleton.axleasset");
+        outSkelPath = dir / (baseName + "_Skeleton.kiteasset");
         if (!AnimationAssetCodec::SaveSkeleton(PathToUtf8(outSkelPath), outSkelDef)) return false;
 
         auto skel = BuildAnimationSkeleton(outSkelDef);
@@ -194,7 +194,7 @@ namespace {
             meshDef.GeometryRef = PathToUtf8(geomPath);
         }
         meshDef.MaterialSlots = meshData.MaterialSlots;
-        outMeshPath = dir / (baseName + "_Mesh.axleasset");
+        outMeshPath = dir / (baseName + "_Mesh.kiteasset");
         return AnimationAssetCodec::SaveSkeletalMesh(PathToUtf8(outMeshPath), meshDef);
     }
 
@@ -209,7 +209,7 @@ namespace {
         };
         B12_CHECK(PublishTestRigAndMesh(env.Assets / "rigs" / "clip_author", "ClipRig", bones, skelPath, meshPath, skelDef));
 
-        const std::filesystem::path clipPath = env.Assets / "rigs" / "clip_author" / "AuthoredClip.axleasset";
+        const std::filesystem::path clipPath = env.Assets / "rigs" / "clip_author" / "AuthoredClip.kiteasset";
         AnimationClipDefinition initClip;
         initClip.SchemaVersion = 1;
         initClip.Id = GenerateAnimationId();
@@ -372,7 +372,7 @@ namespace {
         };
         B12_CHECK(PublishTestRigAndMesh(env.Assets / "rigs" / "drag_undo", "DragRig", bones, skelPath, meshPath, skelDef));
 
-        const std::filesystem::path clipPath = env.Assets / "rigs" / "drag_undo" / "DragClip.axleasset";
+        const std::filesystem::path clipPath = env.Assets / "rigs" / "drag_undo" / "DragClip.kiteasset";
         AnimationClipDefinition initClip;
         initClip.SchemaVersion = 1;
         initClip.Id = GenerateAnimationId();
@@ -494,10 +494,10 @@ namespace {
         FileSystem::WriteTextFileAtomically(clipPath, savedBytes);
 
         // 7. Failed save retention vs Save As minting a new AF-01 UUID
-        B12_CHECK(!panel.SaveClipDocumentAs("pak://readonly/BadSave.axleasset", &err));
+        B12_CHECK(!panel.SaveClipDocumentAs("pak://readonly/BadSave.kiteasset", &err));
         B12_CHECK(panel.IsClipDirty());
 
-        const std::filesystem::path saveAsPath = env.Assets / "rigs" / "drag_undo" / "DragClip_Copy.axleasset";
+        const std::filesystem::path saveAsPath = env.Assets / "rigs" / "drag_undo" / "DragClip_Copy.kiteasset";
         B12_CHECK(panel.SaveClipDocumentAs(saveAsPath, &err));
         B12_CHECK(!panel.IsClipDirty());
         const UUID copyUUID = AssetManager::GetOrCreateMetadata(saveAsPath).Handle;
@@ -558,7 +558,7 @@ namespace {
 
         // 2. Imported real FBX character inspection + influence AABBs + slots
         {
-            const std::filesystem::path fixtures = AXLE_ANIMATION_FIXTURES_DIR;
+            const std::filesystem::path fixtures = KITE_ANIMATION_FIXTURES_DIR;
             CharacterImportOptions opts;
             opts.BaseName = "RigInspectHero";
             opts.ImportClips = true;
@@ -588,7 +588,7 @@ namespace {
             };
             B12_CHECK(PublishTestRigAndMesh(env.Assets / "rigs" / "pick_rig", "PickRig", bones, skelPath, meshPath, skelDef));
 
-            const std::filesystem::path clipPath = env.Assets / "rigs" / "pick_rig" / "MoveArm.axleasset";
+            const std::filesystem::path clipPath = env.Assets / "rigs" / "pick_rig" / "MoveArm.kiteasset";
             AnimationClipDefinition clipDef;
             clipDef.SchemaVersion = 1;
             clipDef.Id = GenerateAnimationId();
@@ -685,7 +685,7 @@ namespace {
     }
 
     bool RunGpuTests(RHIType backend, const std::string& label) {
-        const std::filesystem::path fixtures = AXLE_ANIMATION_FIXTURES_DIR;
+        const std::filesystem::path fixtures = KITE_ANIMATION_FIXTURES_DIR;
         ScratchAssetEnv env(label);
 
         RHIDeviceDesc devDesc;
@@ -781,7 +781,7 @@ int main(int argc, char** argv) {
         } else if (mode == "vulkan") {
             ok = RunGpuTests(RHIType::Vulkan, "vulkan");
         } else {
-            std::cerr << "Usage: AxleAnimationStudioB12Tests <cpu|dx12|vulkan>\n";
+            std::cerr << "Usage: KiteAnimationStudioB12Tests <cpu|dx12|vulkan>\n";
             JobSystem::Shutdown();
             return 2;
         }

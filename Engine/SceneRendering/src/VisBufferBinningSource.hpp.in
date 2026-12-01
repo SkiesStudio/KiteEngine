@@ -1,7 +1,7 @@
 #pragma once
 
-namespace Axle {
-    inline constexpr const char* kVisBufferBinningSource = R"AXLE_VIS_BIN(
-@AXLE_VIS_BUFFER_BINNING_SOURCE@
-)AXLE_VIS_BIN";
-} // namespace Axle
+namespace Kite {
+    inline constexpr const char* kVisBufferBinningSource = R"KITE_VIS_BIN(
+@KITE_VIS_BUFFER_BINNING_SOURCE@
+)KITE_VIS_BIN";
+} // namespace Kite

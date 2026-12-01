@@ -1,13 +1,13 @@
-#include <Axle/GPUInstanceStream.hpp>
-#include <Axle/LODSelection.hpp>
-#include <Axle/ResolvedSurface.hpp>
-#include <Axle/ViewContext.hpp>
+#include <Kite/GPUInstanceStream.hpp>
+#include <Kite/LODSelection.hpp>
+#include <Kite/ResolvedSurface.hpp>
+#include <Kite/ViewContext.hpp>
 
 #include <algorithm>
 #include <cstring>
 #include <limits>
 
-namespace Axle {
+namespace Kite {
     namespace {
         uint32_t FloatAsUIntBits(float value) {
             uint32_t bits = 0u;
@@ -455,4 +455,4 @@ namespace Axle {
         return stats;
     }
 
-} // namespace Axle
+} // namespace Kite

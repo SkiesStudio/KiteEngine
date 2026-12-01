@@ -1,24 +1,24 @@
-#include <Axle/MaterialInspectorControls.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/Material.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/MaterialCache.hpp>
-#include <Axle/AssetThumbnailManager.hpp>
-#include <Axle/TextureDescriptor.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/ShaderDragDropDecoder.hpp>
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/SceneRenderSettings.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIMaterialConstants.hpp>
+#include <Kite/MaterialInspectorControls.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/Material.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/MaterialCache.hpp>
+#include <Kite/AssetThumbnailManager.hpp>
+#include <Kite/TextureDescriptor.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/ShaderDragDropDecoder.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/SceneRenderSettings.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIMaterialConstants.hpp>
 #include <imgui.h>
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
     namespace {
         std::string Lower(std::string value) {
             std::transform(value.begin(),value.end(),value.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
@@ -26,7 +26,7 @@ namespace Axle {
         }
         bool IsTexture(const std::filesystem::path& path) {
             auto ext = Lower(path.extension().string());
-            if (ext == ".axleasset") {
+            if (ext == ".kiteasset") {
                 TextureDescriptor descriptor;
                 return TextureDescriptor::Load(path.string(),descriptor);
             }
@@ -230,7 +230,7 @@ namespace Axle {
         if (BeginGroup("Presets & Defaults")) {
             Row("Quick Presets");
             if (ImGui::SmallButton("Reset Default")) { m.ResetToDefault(); changed = true; }
-            Tooltip("Restore standardized Axle PBR material defaults.");
+            Tooltip("Restore standardized Kite PBR material defaults.");
             ImGui::SameLine();
             if (ImGui::SmallButton("Car Paint Red")) { ApplyMaterialPreset(m, [](Material& mat){ mat.SetPresetCarPaintRed(); }); changed = true; }
             Tooltip("Glossy red clearcoat metallic paint.");

@@ -1,20 +1,20 @@
 #include "RuntimeComposition.hpp"
 #include <stdexcept>
-#include <Axle/SceneDataDocument.hpp>
-#include <Axle/SceneData.hpp>
-#include <Axle/ComponentCodec.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/PrefabComposer.hpp>
-#include <Axle/SceneUISystem.hpp>
-#include <Axle/ScriptRegistry.hpp>
+#include <Kite/SceneDataDocument.hpp>
+#include <Kite/SceneData.hpp>
+#include <Kite/ComponentCodec.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/PrefabComposer.hpp>
+#include <Kite/SceneUISystem.hpp>
+#include <Kite/ScriptRegistry.hpp>
 #include <algorithm>
 #include <sstream>
-#include <Axle/ScriptComponents.hpp>
-namespace Axle {
+#include <Kite/ScriptComponents.hpp>
+namespace Kite {
 void ValidateCompiledRuntimeContent(const std::filesystem::path& assets) {
     std::vector<std::filesystem::path> documents;
     if (const auto* package = FileSystem::GetMountedPackage()) {
@@ -25,11 +25,11 @@ void ValidateCompiledRuntimeContent(const std::filesystem::path& assets) {
     for (const auto& path : documents) {
         auto extension = PathToUtf8(path.extension());
         std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return std::tolower(c); });
-        if (extension != ".axlescene" && extension != ".axleasset") continue;
+        if (extension != ".kitescene" && extension != ".kiteasset") continue;
         const auto text = FileSystem::ReadTextFile(path);
         std::string error;
-        if (text.find("AxlePlugin_") != std::string::npos && !ValidatePluginAssetDocument(path, error)) throw std::runtime_error(error);
-        if (extension == ".axleasset") {
+        if (text.find("KitePlugin_") != std::string::npos && !ValidatePluginAssetDocument(path, error)) throw std::runtime_error(error);
+        if (extension == ".kiteasset") {
             if (!PrefabSerializer::IsPrefabSource(text)) continue;
             PrefabDocument doc = PrefabSerializer::LoadPrefabDocumentFromString(text, path);
             if (!doc.IsValid) throw std::runtime_error("Invalid cooked prefab document");

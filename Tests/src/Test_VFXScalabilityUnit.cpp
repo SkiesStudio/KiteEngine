@@ -1,69 +1,69 @@
 #include "VFXTestHarness.hpp"
-#include <Axle/Components.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/SceneVFXSystem.hpp>
-#include <Axle/VFXRenderPlanner.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/SceneVFXSystem.hpp>
+#include <Kite/VFXRenderPlanner.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
 namespace {
 
     bool TestFrustumAndDistanceCullingParity() {
-        Axle::Scene scene;
+        Kite::Scene scene;
         auto& vfxSys = scene.GetVFXSystem();
 
-        Axle::PerspectiveCamera cam(60.0f, 1.0f, 0.1f, 300.0f);
+        Kite::PerspectiveCamera cam(60.0f, 1.0f, 0.1f, 300.0f);
         cam.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, 0.0f),
                                         glm::vec3(0.0f, 0.0f, -1.0f),
                                         glm::vec3(0.0f, 1.0f, 0.0f)),
                           glm::vec3(0.0f, 0.0f, 0.0f));
 
-        Axle::VFXSignificanceObserver obs{};
+        Kite::VFXSignificanceObserver obs{};
         obs.Valid = true;
         obs.CameraPosition = cam.GetPosition();
-        obs.Frustum = Axle::VFXFrustumPlanes::FromViewProjection(cam.GetViewProjectionMatrixZO(), true);
+        obs.Frustum = Kite::VFXFrustumPlanes::FromViewProjection(cam.GetViewProjectionMatrixZO(), true);
         obs.HasFrustum = true;
         vfxSys.SetSignificanceObserver(obs);
 
         auto nearEnt = scene.CreateEntity("NearVFX");
-        nearEnt.GetComponent<Axle::TransformComponent>().Translation = {0.0f, 0.0f, -10.0f};
-        auto& nearComp = nearEnt.AddComponent<Axle::VFXComponent>();
+        nearEnt.GetComponent<Kite::TransformComponent>().Translation = {0.0f, 0.0f, -10.0f};
+        auto& nearComp = nearEnt.AddComponent<Kite::VFXComponent>();
         nearComp.MaxRenderDistance = 50.0f;
-        nearComp.InlineDefinition = Axle::CreateDefaultParticleEffect("Near");
+        nearComp.InlineDefinition = Kite::CreateDefaultParticleEffect("Near");
         nearComp.InlineDefinition.Emitters[0].Config.EmissionRate = 60.0f;
 
         auto farEnt = scene.CreateEntity("TooFarVFX");
-        farEnt.GetComponent<Axle::TransformComponent>().Translation = {0.0f, 0.0f, -80.0f};
-        auto& farComp = farEnt.AddComponent<Axle::VFXComponent>();
+        farEnt.GetComponent<Kite::TransformComponent>().Translation = {0.0f, 0.0f, -80.0f};
+        auto& farComp = farEnt.AddComponent<Kite::VFXComponent>();
         farComp.MaxRenderDistance = 30.0f;
         farComp.InlineDefinition = nearComp.InlineDefinition;
 
         auto offscreenEnt = scene.CreateEntity("BehindCamVFX");
-        offscreenEnt.GetComponent<Axle::TransformComponent>().Translation = {0.0f, 0.0f, 25.0f};
-        auto& offComp = offscreenEnt.AddComponent<Axle::VFXComponent>();
+        offscreenEnt.GetComponent<Kite::TransformComponent>().Translation = {0.0f, 0.0f, 25.0f};
+        auto& offComp = offscreenEnt.AddComponent<Kite::VFXComponent>();
         offComp.MaxRenderDistance = 100.0f;
         offComp.InlineDefinition = nearComp.InlineDefinition;
 
         scene.OnRuntimeStart(nullptr);
-        scene.ExecuteAnimationVFXPhase(Axle::Timestep(1.0f / 30.0f), nullptr);
-        scene.ExecuteAnimationVFXPhase(Axle::Timestep(1.0f / 30.0f), nullptr);
+        scene.ExecuteAnimationVFXPhase(Kite::Timestep(1.0f / 30.0f), nullptr);
+        scene.ExecuteAnimationVFXPhase(Kite::Timestep(1.0f / 30.0f), nullptr);
 
         const auto nearTel = vfxSys.GetInstanceTelemetry(nearComp.RuntimeHandle);
         const auto farTel = vfxSys.GetInstanceTelemetry(farComp.RuntimeHandle);
         const auto offTel = vfxSys.GetInstanceTelemetry(offComp.RuntimeHandle);
-        VFX_TEST_CHECK(nearTel.Tier == Axle::VFXSignificanceTier::High && !nearTel.FrustumCulled && !nearTel.DistanceCulled && nearTel.AliveParticles > 0u,
+        VFX_TEST_CHECK(nearTel.Tier == Kite::VFXSignificanceTier::High && !nearTel.FrustumCulled && !nearTel.DistanceCulled && nearTel.AliveParticles > 0u,
                        "Near visible emitter simulates at High tier");
-        VFX_TEST_CHECK(farTel.Tier == Axle::VFXSignificanceTier::CulledOffscreen && farTel.DistanceCulled && farTel.AliveParticles == 0u,
+        VFX_TEST_CHECK(farTel.Tier == Kite::VFXSignificanceTier::CulledOffscreen && farTel.DistanceCulled && farTel.AliveParticles == 0u,
                        "Beyond MaxRenderDistance emitter culls and skips spawning");
-        VFX_TEST_CHECK(offTel.Tier == Axle::VFXSignificanceTier::CulledOffscreen && offTel.FrustumCulled && offTel.AliveParticles == 0u,
+        VFX_TEST_CHECK(offTel.Tier == Kite::VFXSignificanceTier::CulledOffscreen && offTel.FrustumCulled && offTel.AliveParticles == 0u,
                        "Behind-camera emitter frustum-culls cleanly");
 
-        const auto world = Axle::ExtractRenderWorld(scene);
+        const auto world = Kite::ExtractRenderWorld(scene);
         std::vector<uint32_t> order;
-        Axle::VFXRenderPlanner::OrderBatchesForView(world.VFX, cam, false, order);
+        Kite::VFXRenderPlanner::OrderBatchesForView(world.VFX, cam, false, order);
         VFX_TEST_CHECK(order.size() == 1u, "Per-view OrderBatchesForView retains only the in-frustum in-range batch");
 
         vfxSys.ClearSignificanceObserver();
@@ -72,45 +72,45 @@ namespace {
     }
 
     bool TestOffscreenReturnContinuityAndRibbonBreak() {
-        Axle::Scene scene;
+        Kite::Scene scene;
         auto& vfxSys = scene.GetVFXSystem();
 
-        Axle::PerspectiveCamera cam(60.0f, 1.0f, 0.1f, 300.0f);
+        Kite::PerspectiveCamera cam(60.0f, 1.0f, 0.1f, 300.0f);
         cam.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, 0.0f),
                                         glm::vec3(0.0f, 0.0f, -1.0f),
                                         glm::vec3(0.0f, 1.0f, 0.0f)),
                           glm::vec3(0.0f, 0.0f, 0.0f));
         auto setObserver = [&](bool inFrustum) {
-            Axle::VFXSignificanceObserver obs{};
+            Kite::VFXSignificanceObserver obs{};
             obs.Valid = true;
             obs.CameraPosition = inFrustum ? glm::vec3(0.0f, 0.0f, 0.0f) : glm::vec3(500.0f, 0.0f, 0.0f);
-            obs.Frustum = Axle::VFXFrustumPlanes::FromViewProjection(cam.GetViewProjectionMatrixZO(), true);
+            obs.Frustum = Kite::VFXFrustumPlanes::FromViewProjection(cam.GetViewProjectionMatrixZO(), true);
             obs.HasFrustum = true;
             vfxSys.SetSignificanceObserver(obs);
         };
 
         // Case A: PauseAndHold + Ribbon teleport break on return
         auto ribEnt = scene.CreateEntity("CosmeticRibbon");
-        auto& tc = ribEnt.GetComponent<Axle::TransformComponent>();
+        auto& tc = ribEnt.GetComponent<Kite::TransformComponent>();
         tc.Translation = {0.0f, 0.0f, -10.0f};
-        auto& comp = ribEnt.AddComponent<Axle::VFXComponent>();
-        comp.OffscreenPolicy = Axle::VFXOffscreenPolicy::PauseAndHold;
-        auto def = Axle::CreateDefaultParticleEffect("Rib");
-        def.OffscreenPolicy = Axle::VFXOffscreenPolicy::PauseAndHold;
-        def.Emitters[0].OutputKind = Axle::VFXOutputKind::Ribbon;
+        auto& comp = ribEnt.AddComponent<Kite::VFXComponent>();
+        comp.OffscreenPolicy = Kite::VFXOffscreenPolicy::PauseAndHold;
+        auto def = Kite::CreateDefaultParticleEffect("Rib");
+        def.OffscreenPolicy = Kite::VFXOffscreenPolicy::PauseAndHold;
+        def.Emitters[0].OutputKind = Kite::VFXOutputKind::Ribbon;
         def.Emitters[0].Config.EmissionRate = 0.0f;
         def.Emitters[0].Config.Lifetime = {5.0f, 5.0f};
-        def.Emitters[0].Config.SimulationSpace = Axle::ParticleSimulationSpace::Local;
+        def.Emitters[0].Config.SimulationSpace = Kite::ParticleSimulationSpace::Local;
         def.Emitters[0].Config.Ribbon.MinVertexDistance = 0.05f;
         comp.InlineDefinition = def;
 
         // Case B: SleepAfterDrain drains existing particles then sleeps
         auto drainEnt = scene.CreateEntity("DrainEffect");
-        drainEnt.GetComponent<Axle::TransformComponent>().Translation = {0.0f, 0.0f, -10.0f};
-        auto& dComp = drainEnt.AddComponent<Axle::VFXComponent>();
-        dComp.OffscreenPolicy = Axle::VFXOffscreenPolicy::SleepAfterDrain;
-        auto dDef = Axle::CreateDefaultParticleEffect("Drain");
-        dDef.OffscreenPolicy = Axle::VFXOffscreenPolicy::SleepAfterDrain;
+        drainEnt.GetComponent<Kite::TransformComponent>().Translation = {0.0f, 0.0f, -10.0f};
+        auto& dComp = drainEnt.AddComponent<Kite::VFXComponent>();
+        dComp.OffscreenPolicy = Kite::VFXOffscreenPolicy::SleepAfterDrain;
+        auto dDef = Kite::CreateDefaultParticleEffect("Drain");
+        dDef.OffscreenPolicy = Kite::VFXOffscreenPolicy::SleepAfterDrain;
         dDef.Emitters[0].Config.EmissionRate = 60.0f;
         dDef.Emitters[0].Config.Lifetime = {0.1f, 0.1f};
         dComp.InlineDefinition = dDef;
@@ -120,36 +120,36 @@ namespace {
         auto* ribInst = vfxSys.GetInstance(comp.RuntimeHandle);
         VFX_TEST_CHECK(ribInst != nullptr, "Ribbon entity instantiated");
         {
-            Axle::ParticleSpawnData sp{};
+            Kite::ParticleSpawnData sp{};
             sp.ParticleUID = 42u;
             sp.Position = {0.0f, 0.0f, 0.0f};
             sp.Velocity = {3.0f, 0.0f, 0.0f};
             sp.Lifetime = 5.0f;
             ribInst->Emitters[0].System->GetPool().Spawn(sp);
         }
-        scene.ExecuteAnimationVFXPhase(Axle::Timestep(1.0f / 30.0f), nullptr);
-        scene.ExecuteAnimationVFXPhase(Axle::Timestep(1.0f / 30.0f), nullptr);
+        scene.ExecuteAnimationVFXPhase(Kite::Timestep(1.0f / 30.0f), nullptr);
+        scene.ExecuteAnimationVFXPhase(Kite::Timestep(1.0f / 30.0f), nullptr);
         const float heldAge = ribInst->Emitters[0].System->GetPool().GetAges()[0];
         const size_t nodesBeforeCull = ribInst->Emitters[0].RibbonBuilder.GetOutput().Nodes.size();
         VFX_TEST_CHECK(nodesBeforeCull >= 2u && vfxSys.GetActiveParticleCount(dComp.RuntimeHandle) > 0u,
                        "Visible warmup builds ribbon nodes and drains effect particles");
 
         // Move far offscreen -> PauseAndHold freezes ribbon particle age & stops SleepAfterDrain emissions
-        ribEnt.GetComponent<Axle::TransformComponent>().Translation = {500.0f, 0.0f, -10.0f};
-        drainEnt.GetComponent<Axle::TransformComponent>().Translation = {500.0f, 0.0f, -10.0f};
+        ribEnt.GetComponent<Kite::TransformComponent>().Translation = {500.0f, 0.0f, -10.0f};
+        drainEnt.GetComponent<Kite::TransformComponent>().Translation = {500.0f, 0.0f, -10.0f};
         setObserver(true);
-        scene.ExecuteAnimationVFXPhase(Axle::Timestep(0.25f), nullptr);
+        scene.ExecuteAnimationVFXPhase(Kite::Timestep(0.25f), nullptr);
         VFX_TEST_CHECK(std::abs(ribInst->Emitters[0].System->GetPool().GetAges()[0] - heldAge) < 1e-5f,
                        "PauseAndHold freezes particle age while offscreen");
         VFX_TEST_CHECK(vfxSys.GetActiveParticleCount(dComp.RuntimeHandle) == 0u &&
-                           vfxSys.GetInstanceTelemetry(dComp.RuntimeHandle).Tier == Axle::VFXSignificanceTier::CulledOffscreen,
+                           vfxSys.GetInstanceTelemetry(dComp.RuntimeHandle).Tier == Kite::VFXSignificanceTier::CulledOffscreen,
                        "SleepAfterDrain simulates offscreen long enough to drain live particles then goes idle");
 
         // Return onscreen -> ribbon issues teleport cut so returning strip restarts cleanly
-        ribEnt.GetComponent<Axle::TransformComponent>().Translation = {0.0f, 0.0f, -10.0f};
-        scene.ExecuteAnimationVFXPhase(Axle::Timestep(1.0f / 30.0f), nullptr);
+        ribEnt.GetComponent<Kite::TransformComponent>().Translation = {0.0f, 0.0f, -10.0f};
+        scene.ExecuteAnimationVFXPhase(Kite::Timestep(1.0f / 30.0f), nullptr);
         VFX_TEST_CHECK(ribInst->Emitters[0].System->GetTeleportCutCount() >= 1u &&
-                           ribInst->LastSignificance.Tier == Axle::VFXSignificanceTier::High,
+                           ribInst->LastSignificance.Tier == Kite::VFXSignificanceTier::High,
                        "Returning from offscreen restores High tier and fires clean teleport break");
 
         vfxSys.ClearSignificanceObserver();
@@ -159,29 +159,29 @@ namespace {
 
     bool TestAuthoritativeGameplayEventInvariance() {
         auto runScenario = [](bool offscreenLowQuality) -> std::pair<uint64_t, uint64_t> {
-            Axle::Scene scene;
+            Kite::Scene scene;
             auto& vfxSys = scene.GetVFXSystem();
-            Axle::VFXSceneBudget budget{};
-            budget.QualityLevel = offscreenLowQuality ? Axle::VFXQualityLevel::Low : Axle::VFXQualityLevel::Ultra;
+            Kite::VFXSceneBudget budget{};
+            budget.QualityLevel = offscreenLowQuality ? Kite::VFXQualityLevel::Low : Kite::VFXQualityLevel::Ultra;
             vfxSys.SetBudget(budget);
 
-            Axle::PerspectiveCamera cam(60.0f, 1.0f, 0.1f, 300.0f);
+            Kite::PerspectiveCamera cam(60.0f, 1.0f, 0.1f, 300.0f);
             cam.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, 0.0f),
                                             glm::vec3(0.0f, 0.0f, -1.0f),
                                             glm::vec3(0.0f, 1.0f, 0.0f)),
                               glm::vec3(0.0f, 0.0f, 0.0f));
-            Axle::VFXSignificanceObserver obs{};
+            Kite::VFXSignificanceObserver obs{};
             obs.Valid = true;
             obs.CameraPosition = offscreenLowQuality ? glm::vec3(0.0f, 0.0f, 500.0f) : glm::vec3(0.0f, 0.0f, -10.0f);
-            obs.Frustum = Axle::VFXFrustumPlanes::FromViewProjection(cam.GetViewProjectionMatrixZO(), true);
+            obs.Frustum = Kite::VFXFrustumPlanes::FromViewProjection(cam.GetViewProjectionMatrixZO(), true);
             obs.HasFrustum = true;
             vfxSys.SetSignificanceObserver(obs);
 
             auto ent = scene.CreateEntity("AuthCollision");
-            ent.GetComponent<Axle::TransformComponent>().Translation = {0.0f, 0.4f, -10.0f};
-            auto& comp = ent.AddComponent<Axle::VFXComponent>();
-            auto def = Axle::CreateDefaultParticleEffect("Auth");
-            def.SignificancePolicy = Axle::VFXSignificancePolicy::AuthoritativeGameplay;
+            ent.GetComponent<Kite::TransformComponent>().Translation = {0.0f, 0.4f, -10.0f};
+            auto& comp = ent.AddComponent<Kite::VFXComponent>();
+            auto def = Kite::CreateDefaultParticleEffect("Auth");
+            def.SignificancePolicy = Kite::VFXSignificancePolicy::AuthoritativeGameplay;
             def.Looping = false;
             def.Duration = 0.25f;
             def.Emitters[0].Config.Looping = false;
@@ -192,7 +192,7 @@ namespace {
             def.Emitters[0].Config.Drag = 0.0f;
             def.Emitters[0].Config.GravityModifier = 2.0f;
             def.Emitters[0].Config.Collision.Enabled = true;
-            def.Emitters[0].Config.Collision.CollisionMode = Axle::ParticleCollisionMode::Floor;
+            def.Emitters[0].Config.Collision.CollisionMode = Kite::ParticleCollisionMode::Floor;
             def.Emitters[0].Config.Collision.FloorHeight = 0.0f;
             def.Emitters[0].Config.Collision.KillOnCollision = false;
             comp.InlineDefinition = def;
@@ -200,10 +200,10 @@ namespace {
             uint64_t collisionEvents = 0u;
             uint64_t finishedEvents = 0u;
             scene.OnRuntimeStart(nullptr);
-            scene.GetEventBus().Subscribe("OnVFXCollision", Axle::UUID{0}, [&](const Axle::SceneEvent&) { ++collisionEvents; });
-            scene.GetEventBus().Subscribe("OnVFXFinished", Axle::UUID{0}, [&](const Axle::SceneEvent&) { ++finishedEvents; });
+            scene.GetEventBus().Subscribe("OnVFXCollision", Kite::UUID{0}, [&](const Kite::SceneEvent&) { ++collisionEvents; });
+            scene.GetEventBus().Subscribe("OnVFXFinished", Kite::UUID{0}, [&](const Kite::SceneEvent&) { ++finishedEvents; });
             for (int tick = 0; tick < 80; ++tick) {
-                scene.ExecuteAnimationVFXPhase(Axle::Timestep(1.0f / 60.0f), nullptr);
+                scene.ExecuteAnimationVFXPhase(Kite::Timestep(1.0f / 60.0f), nullptr);
             }
             scene.OnRuntimeStop(nullptr);
             return {collisionEvents, finishedEvents};
@@ -217,22 +217,22 @@ namespace {
     }
 
     bool TestTransientPoolAndSaturationTelemetry() {
-        Axle::Scene scene;
+        Kite::Scene scene;
         auto& vfxSys = scene.GetVFXSystem();
 
-        Axle::VFXSceneBudget budget{};
+        Kite::VFXSceneBudget budget{};
         budget.MaxActiveInstances = 3u;
         budget.MaxActiveParticles = 12u;
         budget.MaxSpawnsPerTick = 10u;
         budget.MaxPooledIdlePerAsset = 8u;
         vfxSys.SetBudget(budget);
 
-        Axle::VFXSignificanceObserver obs{};
+        Kite::VFXSignificanceObserver obs{};
         obs.Valid = true;
         obs.CameraPosition = {0.0f, 0.0f, 0.0f};
         vfxSys.SetSignificanceObserver(obs);
 
-        auto def = Axle::CreateDefaultParticleEffect("TransientOneShot");
+        auto def = Kite::CreateDefaultParticleEffect("TransientOneShot");
         def.Looping = false;
         def.Duration = 0.5f;
         def.Emitters[0].Config.MaxParticles = 16u;
@@ -282,8 +282,8 @@ namespace {
                        "Priority admission drops lower-priority request and evicts lowest-priority active slot");
 
         // ExtractRenderWorld must carry active transient slots
-        scene.ExecuteAnimationVFXPhase(Axle::Timestep(1.0f / 60.0f), nullptr);
-        scene.ExecuteAnimationVFXPhase(Axle::Timestep(1.0f / 60.0f), nullptr);
+        scene.ExecuteAnimationVFXPhase(Kite::Timestep(1.0f / 60.0f), nullptr);
+        scene.ExecuteAnimationVFXPhase(Kite::Timestep(1.0f / 60.0f), nullptr);
 
         const auto& tel = vfxSys.GetTelemetry();
         VFX_TEST_CHECK(tel.ActiveInstances == 3u &&
@@ -294,7 +294,7 @@ namespace {
                            tel.CpuPoolBytes > 0u,
                        "Telemetry reports exact saturation drops, evictions, particle budget clamp, and CPU pool bytes");
 
-        const auto world = Axle::ExtractRenderWorld(scene);
+        const auto world = Kite::ExtractRenderWorld(scene);
         VFX_TEST_CHECK(!world.VFX.IsEmpty() && world.VFX.Particles.size() <= budget.MaxActiveParticles,
                        "ExtractRenderWorld exports active pooled transient VFX cleanly");
 

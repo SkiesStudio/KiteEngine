@@ -1,4 +1,4 @@
-#include <Axle/BuildEnvironment.hpp>
+#include <Kite/BuildEnvironment.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -15,7 +15,7 @@
 #include <windows.h>
 #endif
 
-namespace Axle {
+namespace Kite {
 
 namespace {
 
@@ -472,4 +472,4 @@ bool EnsureMSVCEnvironmentInCurrentProcess(
 #endif
 }
 
-} // namespace Axle
+} // namespace Kite

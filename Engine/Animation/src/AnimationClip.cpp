@@ -1,11 +1,11 @@
-#include <Axle/AnimationClip.hpp>
+#include <Kite/AnimationClip.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <cmath>
 #include <algorithm>
 #include <unordered_set>
 #include <type_traits>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         template<class T> T Spline(const Keyframe<T>& a, const Keyframe<T>& b, float t, float duration) {

@@ -1,11 +1,11 @@
 #include "OcclusionTestSupport.hpp"
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIVertexLayout.hpp>
-#include <Axle/SceneRenderSettings.hpp>
-#include <Axle/MaterialSurfaceShader.hpp>
-#include <Axle/RenderContracts.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIVertexLayout.hpp>
+#include <Kite/SceneRenderSettings.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
+#include <Kite/RenderContracts.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/packing.hpp>
 #include <algorithm>
@@ -14,19 +14,19 @@
 #include <fstream>
 #include <iterator>
 
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 
-using Axle::RenderTests::Upload;
-using Axle::RenderTests::Read;
+using Kite::RenderTests::Upload;
+using Kite::RenderTests::Read;
 
 
 bool RunM15OcclusionHorizonTests(const std::filesystem::path& output) {
     auto& device = RHIDevice::Get();
-    std::ifstream file(AXLE_GTAO_SHADER_PATH);
+    std::ifstream file(KITE_GTAO_SHADER_PATH);
     RHIShaderCompileDesc shader;
     shader.Source = std::string(std::istreambuf_iterator<char>(file), {});
-    shader.SourcePath = AXLE_GTAO_SHADER_PATH;
+    shader.SourcePath = KITE_GTAO_SHADER_PATH;
     shader.EntryPoint = "CSMain"; shader.Stage = RHIShaderStage::Compute;
     shader.Format = device.GetBackend() == RHIType::Vulkan ? RHIShaderFormat::SPIRV : RHIShaderFormat::DXIL;
     const auto compiled = RHIShaderCompiler::Get().Compile(shader);
@@ -519,11 +519,11 @@ bool RunM15OcclusionDispatchTests(RHISceneRenderer& renderer, const RenderWorld&
 // scene luminance and CPU-only weight tests cannot detect.
 bool RunM15OcclusionRenderingTests(const std::filesystem::path& output) {
     auto& device = RHIDevice::Get();
-    std::ifstream sourceFile(AXLE_GTAO_SHADER_PATH);
+    std::ifstream sourceFile(KITE_GTAO_SHADER_PATH);
     const std::string source((std::istreambuf_iterator<char>(sourceFile)), std::istreambuf_iterator<char>());
     RENDER_CHECK(!source.empty(), "production GTAO shader source");
     RHIShaderCompileDesc compile;
-    compile.Source = source; compile.SourcePath = AXLE_GTAO_SHADER_PATH;
+    compile.Source = source; compile.SourcePath = KITE_GTAO_SHADER_PATH;
     compile.Format = device.GetBackend() == RHIType::Vulkan ? RHIShaderFormat::SPIRV : RHIShaderFormat::DXIL;
     compile.EntryPoint = "VSMain"; compile.Stage = RHIShaderStage::Vertex;
     const auto vs = RHIShaderCompiler::Get().Compile(compile);
@@ -794,7 +794,7 @@ bool RunM15OcclusionForwardTests(RHISceneRenderer& renderer, const std::filesyst
     graphCompile.SourcePath = "occlusion_graph_fixture.hlsl";
     graphCompile.Source = AssembleMaterialSurfaceShader(
         "cbuffer TestMaterial : register(b2,space0) { float4 testBase; float4 testEmission; float4 testParams; };",
-        "MaterialSurface AxleEvaluateMaterial(float2 uv) { MaterialSurface s = (MaterialSurface)0; "
+        "MaterialSurface KiteEvaluateMaterial(float2 uv) { MaterialSurface s = (MaterialSurface)0; "
         "s.BaseColor=testBase.rgb; s.Emission=testEmission.rgb*testEmission.w; "
         "s.Roughness=testParams.z; s.Metallic=testParams.w; s.Normal=float3(0,0,1); s.AO=1; s.IOR=1.5; s.ClearcoatRoughness=.04; return s; }");
     graphCompile.EntryPoint = "VSMain"; graphCompile.Stage = RHIShaderStage::Vertex;

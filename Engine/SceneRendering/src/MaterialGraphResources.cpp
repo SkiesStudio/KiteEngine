@@ -1,8 +1,8 @@
-#include <Axle/MaterialGraphRuntime.hpp>
-#include <Axle/MaterialSurfaceShader.hpp>
+#include <Kite/MaterialGraphRuntime.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
 #include <algorithm>
 
-namespace Axle {
+namespace Kite {
 bool MaterialGraphRuntime::UploadNativeResources(const MaterialGraphDocument& document,
                                                  MaterialGraphReadyGeneration& candidate,
                                                  const MaterialGraphReadyGeneration* previousReady,

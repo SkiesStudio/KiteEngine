@@ -1,18 +1,18 @@
 #include "RHIReadback.hpp"
 #include "RenderTestCommon.hpp"
-#include <Axle/MaterialSurfaceShader.hpp>
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/RenderContracts.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/RenderContracts.hpp>
 #include "RenderContractOracles.hpp"
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIViewTargets.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
 #include <array>
-#include <Axle/SceneRenderSettings.hpp>
+#include <Kite/SceneRenderSettings.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/packing.hpp>
 #include <algorithm>
@@ -24,8 +24,8 @@
 #include <iostream>
 #include <vector>
 
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 
 namespace {
     bool ReadTextureRGBA16F(RHITexture& tex, std::vector<glm::vec4>& outPixels) {
@@ -206,7 +206,7 @@ bool RunM15PostTemporalTests(RHISceneRenderer& renderer, const std::filesystem::
         {
             std::ofstream out(customShaderPath, std::ios::binary);
             out << AssembleMaterialSurfaceShader("",
-                "MaterialSurface AxleEvaluateMaterial(float2 uv) { MaterialSurface s = (MaterialSurface)0; "
+                "MaterialSurface KiteEvaluateMaterial(float2 uv) { MaterialSurface s = (MaterialSurface)0; "
                 "uint gx = (uint)floor(uv.x * 128.0); uint gy = (uint)floor(uv.y * 128.0); "
                 "float val = (((gx + gy) & 1u) == 0u) ? 4.0 : 0.25; "
                 "s.BaseColor = float3(0.0, 0.0, 0.0); s.Roughness = 1.0; s.Metallic = 0.0; "
@@ -263,7 +263,7 @@ bool RunM15PostTemporalTests(RHISceneRenderer& renderer, const std::filesystem::
         {
             std::ofstream out(asymShaderPath, std::ios::binary);
             out << AssembleMaterialSurfaceShader("",
-                "MaterialSurface AxleEvaluateMaterial(float2 uv) { MaterialSurface s = (MaterialSurface)0; "
+                "MaterialSurface KiteEvaluateMaterial(float2 uv) { MaterialSurface s = (MaterialSurface)0; "
                 "uint gx = (uint)floor(uv.x * 128.0) & 3u; "
                 "float val = (gx == 0u) ? 16.0 : 0.25; "
                 "s.BaseColor = float3(0.0, 0.0, 0.0); s.Roughness = 1.0; s.Metallic = 0.0; "

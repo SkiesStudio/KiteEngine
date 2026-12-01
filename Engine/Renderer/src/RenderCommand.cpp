@@ -1,19 +1,19 @@
-#include <Axle/RenderCommand.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/RenderCommand.hpp>
+#include <Kite/Log.hpp>
 #include <glad/glad.h>
 
-namespace Axle {
+namespace Kite {
 
     bool RenderCommand::Init(GLProcAddressFn procAddressLoader) {
         if (!gladLoadGLLoader(reinterpret_cast<GLADloadproc>(procAddressLoader))) {
-            AXLE_CORE_CRITICAL("[OpenGL Error] Failed to initialize GLAD loader!");
+            KITE_CORE_CRITICAL("[OpenGL Error] Failed to initialize GLAD loader!");
             return false;
         }
 
-        AXLE_CORE_INFO("Renderer Initialized:");
-        AXLE_CORE_INFO("  Vendor:   {0}", reinterpret_cast<const char*>(glGetString(GL_VENDOR)));
-        AXLE_CORE_INFO("  GPU:      {0}", reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
-        AXLE_CORE_INFO("  Version:  {0}", reinterpret_cast<const char*>(glGetString(GL_VERSION)));
+        KITE_CORE_INFO("Renderer Initialized:");
+        KITE_CORE_INFO("  Vendor:   {0}", reinterpret_cast<const char*>(glGetString(GL_VENDOR)));
+        KITE_CORE_INFO("  GPU:      {0}", reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
+        KITE_CORE_INFO("  Version:  {0}", reinterpret_cast<const char*>(glGetString(GL_VERSION)));
 
         glEnable(GL_DEPTH_TEST);
         return true;

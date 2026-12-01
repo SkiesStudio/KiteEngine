@@ -1,8 +1,8 @@
-#include <Axle/AudioSource.hpp>
-#include <Axle/AudioEngine.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/AudioSource.hpp>
+#include <Kite/AudioEngine.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Path.hpp>
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -10,7 +10,7 @@
 #include <miniaudio.h>
 #include <filesystem>
 
-namespace Axle {
+namespace Kite {
 
     static ma_attenuation_model ToMAAttenuationModel(AttenuationModel model) {
         switch (model) {
@@ -80,7 +80,7 @@ namespace Axle {
 
         m_Clip = AudioClip::Create(filepath, streamFromDisk);
         if (!m_Clip || !m_Clip->IsLoaded()) {
-            AXLE_CORE_WARN("AudioSource: Failed to initialize clip from '{0}'", filepath);
+            KITE_CORE_WARN("AudioSource: Failed to initialize clip from '{0}'", filepath);
             return false;
         }
 
@@ -97,7 +97,7 @@ namespace Axle {
         const std::filesystem::path resolved = FileSystem::ResolveAssetPath(relPath);
         const std::filesystem::path loadPath = (!resolved.empty() && FileSystem::Exists(resolved)) ? resolved : relPath;
         if (loadPath.empty() || !FileSystem::Exists(loadPath)) {
-            AXLE_CORE_WARN("AudioSource: Audio file missing from VFS/filesystem: '{0}'", filepath);
+            KITE_CORE_WARN("AudioSource: Audio file missing from VFS/filesystem: '{0}'", filepath);
             return false;
         }
 
@@ -115,7 +115,7 @@ namespace Axle {
         );
 
         if (result != MA_SUCCESS) {
-            AXLE_CORE_WARN("AudioSource: miniaudio failed to initialize sound '{0}' (error: {1})", filepath, (int)result);
+            KITE_CORE_WARN("AudioSource: miniaudio failed to initialize sound '{0}' (error: {1})", filepath, (int)result);
             m_Sound.reset();
             m_IsInitialized = false;
             return false;

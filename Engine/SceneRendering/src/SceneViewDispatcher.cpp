@@ -1,11 +1,11 @@
-#include <Axle/SceneViewDispatcher.hpp>
-#include <Axle/CameraDirector.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/RenderService.hpp>
-#include <Axle/RuntimeRenderTargetRegistry.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
+#include <Kite/SceneViewDispatcher.hpp>
+#include <Kite/CameraDirector.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/RuntimeRenderTargetRegistry.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
 
-namespace Axle {
+namespace Kite {
 
     RenderResult SceneViewDispatcher::SubmitViews(Scene& scene, const ViewDispatchParams& params) {
         RenderResult mainResult;
@@ -144,4 +144,4 @@ namespace Axle {
         return mainResult;
     }
 
-} // namespace Axle
+} // namespace Kite

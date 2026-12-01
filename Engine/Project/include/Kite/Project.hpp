@@ -1,0 +1,173 @@
+#pragma once
+#include <Kite/Types.hpp>
+#include <array>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace Kite {
+
+    struct ProjectRenderSettings {
+        // Environment & Lighting / Indirect (M15-U10-03.1)
+        bool EnableShadows = true;
+        bool EnableSkybox = true;
+        bool EnableGTAO = true;
+        bool EnableContactShadows = true;
+        bool EnableBloom = true;
+        bool EnableSubsurfaceScattering = true;
+        bool EnableVolumetricFog = true;
+        int FogOverride = -1; // -1 = use scene component setting, 0 = force off, 1 = force on
+        int FogQuality = 2; // 0 = Low, 1 = Medium, 2 = High, 3 = Ultra
+        float FogTemporalWeight = 0.8f;
+        bool EnableDDGI = true;
+        int DDGIOverride = -1; // -1 = use scene component setting, 0 = force off, 1 = force on
+
+        // Exposure & Anti-Aliasing (M15-U10-03.2)
+        bool EnableToneMapping = true;
+        int ToneMappingMode = 0; // 0 = ACES Filmic, 1 = Reinhard, 2 = Uncharted 2, 3 = Linear Bypass
+        float Exposure = 1.0f;
+        float Gamma = 2.2f;
+        float WhitePoint = 4.0f;
+        bool EnableAutoExposure = false;
+        float AutoExposureMin = 0.1f;
+        float AutoExposureMax = 10.0f;
+        float AutoExposureSpeed = 3.0f;
+        float AutoExposureKeyValue = 0.18f;
+        bool EnableFXAA = true;
+        bool EnableTAA = false;
+        int MSAASamples = 1; // 1, 2, 4, 8
+
+        // Reflections & Probe Capture Scheduling (M15-U10-03.3 / 02.2)
+        bool EnableSSR = true;
+        bool EnablePlanarReflections = true;
+        float PlanarReflectionResolutionScale = 0.5f;
+        float PlanarReflectionStrength = 1.0f;
+        float PlanarReflectionMaxRoughness = 0.45f;
+        int ReflectionCaptureMaxProbesPerFrame = 2;
+        int ReflectionCaptureMaxFacesPerFrame = 6;
+        uint64_t ReflectionCaptureCacheBudgetBytes = 64ull * 1024ull * 1024ull;
+
+        // Quality preset & sample budgets (M15-U10-C)
+        int QualityPreset = 4; // 0=Low, 1=Medium, 2=High, 3=Ultra, 4=Custom
+        int GTAOSliceCount = 8;
+        int GTAOStepCount = 7;
+        int ContactShadowSteps = 16;
+        int SSRMaxSteps = 64;
+    };
+
+    struct ProjectCookProfileConfig {
+        std::string Name;
+        u32 MaxTextureResolution = 2048;
+        std::string TextureCompressionPolicy = "BCn"; // "BCn" | "Uncompressed"
+        int CompressionLevel = 6;                     // LZ4_HC level [0..12]
+        bool RejectOversizedTextures = false;
+        bool GenerateMeshLODs = true;
+        u32 MaxMeshLODLevels = 4;
+        bool GenerateMeshlets = true;
+    };
+
+    struct ProjectConfig {
+        static constexpr int CurrentSchemaVersion = 2;
+        static constexpr size_t NumPhysicsLayers = 32;
+
+        static std::vector<ProjectCookProfileConfig> MakeDefaultCookProfiles() {
+            return {
+                ProjectCookProfileConfig{ "Development", 2048, "BCn", 3, false },
+                ProjectCookProfileConfig{ "Shipping", 2048, "BCn", 9, false }
+            };
+        }
+
+        static std::array<std::string, NumPhysicsLayers> MakeDefaultLayerNames() {
+            std::array<std::string, NumPhysicsLayers> names{};
+            names[0] = "Default";
+            for (size_t i = 1; i < NumPhysicsLayers; ++i) {
+                names[i] = "Layer " + std::to_string(i);
+            }
+            return names;
+        }
+
+        static std::array<u32, NumPhysicsLayers> MakeDefaultLayerCollisionMatrix() {
+            std::array<u32, NumPhysicsLayers> matrix{};
+            matrix.fill(0xFFFFFFFFu);
+            return matrix;
+        }
+
+        int SchemaVersion = CurrentSchemaVersion;
+        std::string Name = "Untitled";
+        std::filesystem::path StartScene;
+        std::filesystem::path AssetDirectory = "assets";
+        std::filesystem::path ScriptDirectory = "Scripts";
+        std::string RHIBackend = "Direct3D12"; // "Direct3D12", "Vulkan", "OpenGL"
+        std::vector<std::string> SelectedPlugins;
+        std::vector<std::filesystem::path> IncludedScenes;
+        std::vector<std::filesystem::path> DynamicAssetRoots;
+        std::string DefaultCookProfile = "Development";
+        std::vector<ProjectCookProfileConfig> CookProfiles = MakeDefaultCookProfiles();
+        std::string RuntimeSnapshot; // Set only in a compiled product's packaged configuration.
+
+        const ProjectCookProfileConfig* FindCookProfile(std::string_view name) const;
+        ProjectRenderSettings RenderSettings{};
+        bool HasAuthoredRenderSettings = false;
+        std::array<std::string, NumPhysicsLayers> LayerNames = MakeDefaultLayerNames();
+        std::array<u32, NumPhysicsLayers> LayerCollisionMatrix = MakeDefaultLayerCollisionMatrix();
+
+        struct InputActionBindingData {
+            u8 Device = 0; // 0 = Keyboard, 1 = MouseButton, 2 = MouseAxis
+            int Code = 0;
+        };
+        struct InputActionData {
+            std::string Name;
+            std::vector<InputActionBindingData> Bindings;
+        };
+        struct InputAxisBindingData {
+            u8 Device = 0;
+            int PositiveCode = 0;
+            int NegativeCode = 0;
+            float ScaleX = 1.0f;
+            float ScaleY = 0.0f;
+            float Scale = 1.0f;
+        };
+        struct InputAxisData {
+            std::string Name;
+            float Deadzone = 0.01f;
+            std::vector<InputAxisBindingData> Bindings;
+        };
+        std::vector<InputActionData> InputActions;
+        std::vector<InputAxisData> InputAxes;
+    };
+
+    class Project {
+    public:
+        Project() = default;
+        ~Project() = default;
+
+        const ProjectConfig& GetConfig() const { return m_Config; }
+        ProjectConfig& GetConfig() { return m_Config; }
+
+        const std::filesystem::path& GetProjectDirectoryPath() const { return m_ProjectDirectory; }
+
+        static const std::filesystem::path& GetProjectDirectory();
+        static std::filesystem::path GetAssetDirectory();
+        static std::filesystem::path GetAssetFileSystemPath(const std::filesystem::path& path);
+        static std::filesystem::path GetScriptDirectory();
+        static std::filesystem::path GetScriptIntermediateDirectory();
+
+        static std::shared_ptr<Project> GetActive();
+        static void SetActive(std::shared_ptr<Project> project);
+
+        static std::shared_ptr<Project> New(const std::filesystem::path& directory = {});
+        static std::shared_ptr<Project> CreateUntitled();
+        static std::shared_ptr<Project> Load(const std::filesystem::path& path);
+        static bool SaveActive(const std::filesystem::path& path);
+
+    private:
+        ProjectConfig m_Config;
+        std::filesystem::path m_ProjectDirectory;
+
+        static std::shared_ptr<Project> s_ActiveProject;
+
+        friend class ProjectSerializer;
+    };
+
+}

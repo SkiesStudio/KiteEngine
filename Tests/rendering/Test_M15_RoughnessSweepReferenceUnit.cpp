@@ -61,7 +61,7 @@ double HalfPowerWidth(double roughness) {
 bool RunM15RoughnessSweepReferenceUnitTests() {
     std::cout << "  [M15RoughnessSweepReference] Running independent roughness/view/light-angle checks...\n";
 
-    std::ifstream shader(AXLE_FORWARD_PBR_SHADER_PATH);
+    std::ifstream shader(KITE_FORWARD_PBR_SHADER_PATH);
     const std::string source{std::istreambuf_iterator<char>(shader), std::istreambuf_iterator<char>()};
     RENDER_CHECK(!source.empty(), "ForwardPBR shader source is available");
     RENDER_CHECK(source.find("float roughness = clamp(u_Params.z, 0.04, 1.0);") != std::string::npos &&

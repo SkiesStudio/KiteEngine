@@ -1,13 +1,13 @@
-#include "AxleVehicle/VehicleComponents.hpp"
-#include "AxleVehicle/VehicleCodecs.hpp"
-#include "AxleVehicle/VehiclePhysics.hpp"
-#include <Axle/PluginSDK.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/Timestep.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/ExtensionDocument.hpp>
+#include "KiteVehicle/VehicleComponents.hpp"
+#include "KiteVehicle/VehicleCodecs.hpp"
+#include "KiteVehicle/VehiclePhysics.hpp"
+#include <Kite/PluginSDK.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/Timestep.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/ExtensionDocument.hpp>
 
 #include <iostream>
 #include <vector>
@@ -24,14 +24,14 @@
     } \
 } while (false)
 
-using namespace AxleVehicle;
+using namespace KiteVehicle;
 
 // Forward-declarations of editor inspector functions
 extern "C" {
-    AxleVehicle::ChassisConfig* axle_vehicle_chassis_config(void*) noexcept;
-    AxleVehicle::ChassisRuntimeState* axle_vehicle_chassis_runtime(void*) noexcept;
-    AxleVehicle::WheelConfig* axle_vehicle_wheel_config(void*) noexcept;
-    AxleVehicle::WheelRuntimeState* axle_vehicle_wheel_runtime(void*) noexcept;
+    KiteVehicle::ChassisConfig* kite_vehicle_chassis_config(void*) noexcept;
+    KiteVehicle::ChassisRuntimeState* kite_vehicle_chassis_runtime(void*) noexcept;
+    KiteVehicle::WheelConfig* kite_vehicle_wheel_config(void*) noexcept;
+    KiteVehicle::WheelRuntimeState* kite_vehicle_wheel_runtime(void*) noexcept;
 }
 
 namespace {
@@ -74,19 +74,19 @@ int main(int argc, char** argv) {
         chassis.Config.Mass = 1800.0f;
         chassis.Runtime.CurrentSpeedKmh = 72.5f;
 
-        CHECK(axle_vehicle_chassis_config(&chassis) == &chassis.Config);
-        CHECK(axle_vehicle_chassis_runtime(&chassis) == &chassis.Runtime);
-        CHECK(axle_vehicle_chassis_config(nullptr) == nullptr);
-        CHECK(axle_vehicle_chassis_runtime(nullptr) == nullptr);
+        CHECK(kite_vehicle_chassis_config(&chassis) == &chassis.Config);
+        CHECK(kite_vehicle_chassis_runtime(&chassis) == &chassis.Runtime);
+        CHECK(kite_vehicle_chassis_config(nullptr) == nullptr);
+        CHECK(kite_vehicle_chassis_runtime(nullptr) == nullptr);
 
         VehicleWheelComponent wheel{};
         wheel.Config.Radius = 0.42f;
         wheel.Runtime.CurrentSuspensionLength = 0.28f;
 
-        CHECK(axle_vehicle_wheel_config(&wheel) == &wheel.Config);
-        CHECK(axle_vehicle_wheel_runtime(&wheel) == &wheel.Runtime);
-        CHECK(axle_vehicle_wheel_config(nullptr) == nullptr);
-        CHECK(axle_vehicle_wheel_runtime(nullptr) == nullptr);
+        CHECK(kite_vehicle_wheel_config(&wheel) == &wheel.Config);
+        CHECK(kite_vehicle_wheel_runtime(&wheel) == &wheel.Runtime);
+        CHECK(kite_vehicle_wheel_config(nullptr) == nullptr);
+        CHECK(kite_vehicle_wheel_runtime(nullptr) == nullptr);
     }
 
     // 2. Verify Config Diagnostics Logic
@@ -143,7 +143,7 @@ int main(int argc, char** argv) {
         }
 
         // Remapping table (simulating duplicating the entire vehicle prefab)
-        Axle::SDK::EntityRemap remaps[] = {
+        Kite::SDK::EntityRemap remaps[] = {
             { 1000, 2000 },
             { 1001, 2001 },
             { 1002, 2002 },
@@ -219,23 +219,23 @@ int main(int argc, char** argv) {
     // 5. Verify Editor Play / Step / Stop Simulation Lifecycle & Scene Restoration
     std::cout << "  - Testing Editor Play / Stop simulation lifecycle and scene restoration..." << std::endl;
     {
-        Axle::PhysicsScene physicsScene;
+        Kite::PhysicsScene physicsScene;
         physicsScene.CreatePlane(glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 200.0f);
 
         // Authored Edit Scene with vehicle at height 3.0m
-        auto editScene = std::make_shared<Axle::Scene>();
-        auto chassisEntity = editScene->CreateEntityWithUUID(Axle::UUID(100), "Authored Chassis");
-        auto& editTransform = chassisEntity.GetComponent<Axle::TransformComponent>();
+        auto editScene = std::make_shared<Kite::Scene>();
+        auto chassisEntity = editScene->CreateEntityWithUUID(Kite::UUID(100), "Authored Chassis");
+        auto& editTransform = chassisEntity.GetComponent<Kite::TransformComponent>();
         editTransform.Translation = glm::vec3(0.0f, 3.0f, 0.0f);
         const glm::vec3 authoredPosition = editTransform.Translation;
 
         // Clone scene for Play mode
-        auto playScene = Axle::Scene::Copy(editScene);
+        auto playScene = Kite::Scene::Copy(editScene);
         CHECK(playScene != nullptr);
 
-        auto playEntity = playScene->GetEntityByUUID(Axle::UUID(100));
+        auto playEntity = playScene->GetEntityByUUID(Kite::UUID(100));
         CHECK(playEntity);
-        CHECK(playEntity.GetComponent<Axle::TransformComponent>().Translation.y == 3.0f);
+        CHECK(playEntity.GetComponent<Kite::TransformComponent>().Translation.y == 3.0f);
 
         // Start simulation on playScene with VehiclePhysics
         VehicleInitParams initParams;
@@ -249,7 +249,7 @@ int main(int argc, char** argv) {
 
         // Step simulation for 60 frames (1 second): vehicle falls and settles on ground
         for (int step = 0; step < 60; ++step) {
-            physicsScene.Step(Axle::Timestep(1.0f / 60.0f));
+            physicsScene.Step(Kite::Timestep(1.0f / 60.0f));
         }
 
         ChassisRuntimeState playRuntime{};
@@ -259,9 +259,9 @@ int main(int argc, char** argv) {
 
         // Sync physics transform into playEntity transform
         const glm::vec3 simulatedPos = physicsScene.GetBodyPosition(runtimeVehicle.GetChassisBodyID());
-        playEntity.GetComponent<Axle::TransformComponent>().Translation = simulatedPos;
+        playEntity.GetComponent<Kite::TransformComponent>().Translation = simulatedPos;
         CHECK(simulatedPos.y < 2.0f); // Vehicle fell from 3.0m and landed on suspension
-        CHECK(playEntity.GetComponent<Axle::TransformComponent>().Translation.y < 2.0f);
+        CHECK(playEntity.GetComponent<Kite::TransformComponent>().Translation.y < 2.0f);
 
         // Stop simulation: Teardown runtime vehicle, discard playScene
         runtimeVehicle.Teardown();
@@ -269,7 +269,7 @@ int main(int argc, char** argv) {
         playScene.reset();
 
         // Verify editScene remained pristine and completely restored
-        const glm::vec3 finalEditPos = chassisEntity.GetComponent<Axle::TransformComponent>().Translation;
+        const glm::vec3 finalEditPos = chassisEntity.GetComponent<Kite::TransformComponent>().Translation;
         CHECK(finalEditPos == authoredPosition);
         CHECK(finalEditPos.y == 3.0f);
     }
@@ -278,19 +278,19 @@ int main(int argc, char** argv) {
     std::cout << "  - Testing sample scene file existence and schema..." << std::endl;
     if (argc >= 2) {
         std::filesystem::path repoRoot = argv[1];
-        const auto sampleScenePath = repoRoot / "Plugins/Vehicle/Content/Scenes/SampleVehicle.axlescene";
+        const auto sampleScenePath = repoRoot / "Plugins/Vehicle/Content/Scenes/SampleVehicle.kitescene";
         CHECK(std::filesystem::exists(sampleScenePath));
 
         std::ifstream file(sampleScenePath);
         CHECK(file.is_open());
         std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
         CHECK(!content.empty());
-        auto sample=std::make_shared<Axle::Scene>();
-        CHECK(Axle::SceneSerializer(sample.get()).Deserialize(sampleScenePath));
+        auto sample=std::make_shared<Kite::Scene>();
+        CHECK(Kite::SceneSerializer(sample.get()).Deserialize(sampleScenePath));
         unsigned chassis=0,wheels=0;
-        for(auto handle:sample->GetRegistry().view<Axle::PassiveExtensionComponent>()) {
-            for(const auto& section:sample->GetRegistry().get<Axle::PassiveExtensionComponent>(handle).Sections) {
-                Axle::ExtensionDocument document; CHECK(Axle::ParseExtensionDocument(section.SectionName,section.Lines,document));
+        for(auto handle:sample->GetRegistry().view<Kite::PassiveExtensionComponent>()) {
+            for(const auto& section:sample->GetRegistry().get<Kite::PassiveExtensionComponent>(handle).Sections) {
+                Kite::ExtensionDocument document; CHECK(Kite::ParseExtensionDocument(section.SectionName,section.Lines,document));
                 CHECK(document.Required&&document.EntityReferences&&document.Schema==1);
                 if(document.TypeId==kChassisTypeId) { VehicleChassisComponent value; CHECK(DeserializeChassis(document.Payload,value)); ++chassis; }
                 else if(document.TypeId==kWheelTypeId) { VehicleWheelComponent value; CHECK(DeserializeWheel(document.Payload,value)); ++wheels; }

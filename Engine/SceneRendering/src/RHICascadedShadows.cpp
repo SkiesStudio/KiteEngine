@@ -1,7 +1,7 @@
-#include <Axle/RHICascadedShadows.hpp>
+#include <Kite/RHICascadedShadows.hpp>
 #include <algorithm>
 #include <cmath>
-namespace Axle {
+namespace Kite {
 using namespace RHI;
 bool RHICascadedShadows::Init() {
     RHI::RHIBufferRingDesc ringDesc{};

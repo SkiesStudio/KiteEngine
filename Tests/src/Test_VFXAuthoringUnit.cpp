@@ -1,18 +1,18 @@
 #include "VFXTestHarness.hpp"
-#include <Axle/ParticleModules.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/ParticleEffectSerializer.hpp>
-#include <Axle/VFXAssetCodec.hpp>
-#include <Axle/ParticleSystem.hpp>
-#include <Axle/VFXEditorDocument.hpp>
-#include <Axle/VFXEditorPanel.hpp>
-#include <Axle/SceneHierarchyPanel.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneVFXSystem.hpp>
+#include <Kite/ParticleModules.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/ParticleEffectSerializer.hpp>
+#include <Kite/VFXAssetCodec.hpp>
+#include <Kite/ParticleSystem.hpp>
+#include <Kite/VFXEditorDocument.hpp>
+#include <Kite/VFXEditorPanel.hpp>
+#include <Kite/SceneHierarchyPanel.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneVFXSystem.hpp>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <cmath>
@@ -20,7 +20,7 @@
 
 namespace {
     bool TestModulePersistenceAndHistory() {
-        using namespace Axle;
+        using namespace Kite;
         VFXEditorDocument doc;
         const auto id = doc.AddEmitter("Authored", ParticleEmitterConfig::CreateNeutral());
         auto definition = doc.GetDefinition();
@@ -75,7 +75,7 @@ namespace {
     }
 
     bool TestModuleSimulation() {
-        using namespace Axle;
+        using namespace Kite;
         auto config = ParticleEmitterConfig::CreateNeutral();
         config.EmissionRate = 0;
         config.Lifetime = {10, 10};
@@ -122,7 +122,7 @@ namespace {
     }
 
     bool TestDisabledEmissionDoesNotCatchUp() {
-        using namespace Axle;
+        using namespace Kite;
         auto config = ParticleEmitterConfig::CreateNeutral();
         config.Modules.Emission = false;
         config.EmissionRate = 10;
@@ -145,7 +145,7 @@ namespace {
     }
 
     bool TestAuthoringCommandsAndGraph() {
-        using namespace Axle;
+        using namespace Kite;
         VFXEditorPanel panel;
         panel.AddEmitterStack("Parent");
         const auto parent = panel.GetCurrentEmitterStack()->Id;
@@ -178,7 +178,7 @@ namespace {
     }
 
     bool TestSceneAuthoringAndBounds() {
-        using namespace Axle;
+        using namespace Kite;
         Scene scene;
         VFXEditorPanel panel;
         panel.SetSceneContext(&scene);
@@ -204,7 +204,7 @@ namespace {
         stack->Visible = true;
         panel.FramePreview();
         VFXTests::ScopedTempDir temp;
-        const auto path = (temp.Path / "authored.axleasset").string();
+        const auto path = (temp.Path / "authored.kiteasset").string();
         VFX_TEST_CHECK(panel.SaveDocumentAs(path), "Save authored effect for scene reference");
         auto instance = panel.CreateSceneInstance({4, 5, 6});
         auto& component = instance.GetComponent<VFXComponent>();
@@ -261,7 +261,7 @@ namespace {
         unsigned char* pixels; int width, height;
         io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
         io.Fonts->SetTexID((ImTextureID)1);
-        Axle::VFXEditorPanel panel;
+        Kite::VFXEditorPanel panel;
         panel.SetOpen(true);
         const auto frame = [&] {
             io.DeltaTime = 1.0f / 60.0f;
@@ -320,7 +320,7 @@ namespace {
     }
 
     bool TestEditorLayoutWithoutGPU() {
-        using namespace Axle;
+        using namespace Kite;
         auto* previous = ImGui::GetCurrentContext();
         auto* context = ImGui::CreateContext();
         struct Cleanup { ImGuiContext* Context; ImGuiContext* Previous;
@@ -380,7 +380,7 @@ namespace {
     }
 
     bool TestVolumetricFogInspectorWithoutGPU() {
-        using namespace Axle;
+        using namespace Kite;
         auto* previous = ImGui::GetCurrentContext();
         auto* context = ImGui::CreateContext();
         struct Cleanup {

@@ -1,10 +1,10 @@
-#include <Axle/Window.hpp>
-#include <Axle/Input.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/Input.hpp>
+#include <Kite/Log.hpp>
 #include <GLFW/glfw3.h>
 #include <unordered_map>
 
-namespace Axle {
+namespace Kite {
 
     static u32 s_GLFWWindowCount = 0;
     static bool s_GLFWInitialized = false;
@@ -21,7 +21,7 @@ namespace Axle {
     }
 
     static void GLFWErrorCallback(int error, const char* description) {
-        AXLE_CORE_ERROR("[GLFW Error] ({0}): {1}", error, description);
+        KITE_CORE_ERROR("[GLFW Error] ({0}): {1}", error, description);
     }
 
     bool Window::IsGLFWInitialized() {
@@ -42,7 +42,7 @@ namespace Axle {
         if (s_GLFWWindowCount == 0) {
             glfwSetErrorCallback(GLFWErrorCallback);
             if (!glfwInit()) {
-                AXLE_CORE_CRITICAL("Failed to initialize GLFW!");
+                KITE_CORE_CRITICAL("Failed to initialize GLFW!");
                 return;
             }
             s_GLFWInitialized = true;
@@ -73,7 +73,7 @@ namespace Axle {
         );
 
         if (!m_Window) {
-            AXLE_CORE_CRITICAL("Failed to create GLFW window '{0}'!", m_Data.Title);
+            KITE_CORE_CRITICAL("Failed to create GLFW window '{0}'!", m_Data.Title);
             if (s_GLFWWindowCount == 0) {
                 glfwTerminate();
                 s_GLFWInitialized = false;
@@ -88,7 +88,7 @@ namespace Axle {
             m_Data.Height = static_cast<u32>(actualHeight);
         }
 
-        AXLE_CORE_INFO("Created window '{0}' ({1}x{2}) (Maximized: {3})", 
+        KITE_CORE_INFO("Created window '{0}' ({1}x{2}) (Maximized: {3})", 
                        m_Data.Title, m_Data.Width, m_Data.Height, props.Maximized ? "Yes" : "No");
 
         ++s_GLFWWindowCount;
@@ -205,7 +205,7 @@ namespace Axle {
                 const auto generation = found->second;
                 auto callbacks = std::move(s_ContextClose[generation]); s_ContextClose.erase(generation);
                 for (auto& callback : callbacks) {
-                    try { callback(); } catch (...) { AXLE_CORE_ERROR("GL context cleanup callback failed"); }
+                    try { callback(); } catch (...) { KITE_CORE_ERROR("GL context cleanup callback failed"); }
                 }
                 s_ContextGenerations.erase(m_Window);
                 glfwMakeContextCurrent(previous == m_Window ? nullptr : previous);

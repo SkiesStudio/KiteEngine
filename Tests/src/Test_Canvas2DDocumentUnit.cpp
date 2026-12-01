@@ -1,21 +1,21 @@
-#include <Axle/AssetDSL.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/BlockText.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/UIComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/UI/UICanvasSession.hpp>
-#include <Axle/UI/UIDocumentDef.hpp>
-#include <Axle/UI/UIInstance.hpp>
-#include <Axle/UI/UIParser.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/BlockText.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/UIComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/UI/UICanvasSession.hpp>
+#include <Kite/UI/UIDocumentDef.hpp>
+#include <Kite/UI/UIInstance.hpp>
+#include <Kite/UI/UIParser.hpp>
 
 #include <chrono>
 #include <cmath>
@@ -53,7 +53,7 @@ namespace {
     }
 
     bool TestStrictBlockTextParsingAndValidation() {
-        using namespace Axle;
+        using namespace Kite;
 
         // 1. Valid Canvas containing all M18 schema node kinds + escaped strings + comments
         const std::string validSource = R"(
@@ -197,7 +197,7 @@ namespace {
     }
 
     bool TestCanvasSessionTransactionsUndoAndSaveFailure() {
-        using namespace Axle;
+        using namespace Kite;
 
         const auto ws = MakeTempWorkspace("ui_session_test");
         FileSystem::SetAssetDirectory(ws / "assets");
@@ -249,13 +249,13 @@ namespace {
               "Invalid candidate source preserved prior working document");
 
         // Save + AF-01 UUID stability + SaveAs new UUID + Failed Save preservation
-        const auto primaryPath = ws / "assets" / "ui" / "Main.axleasset";
+        const auto primaryPath = ws / "assets" / "ui" / "Main.kiteasset";
         CHECK(session.SaveAs(primaryPath, &diag), "SaveAs succeeds: " + diag.Format());
         CHECK(!session.IsDirty(), "Successful SaveAs clears dirty");
         const uint64_t id1 = session.Document().FileIdentityUUID;
         CHECK(id1 != 0, "AF-01 UUID allocated on SaveAs");
 
-        const auto secondaryPath = ws / "assets" / "ui" / "Copy.axleasset";
+        const auto secondaryPath = ws / "assets" / "ui" / "Copy.kiteasset";
         CHECK(session.SaveAs(secondaryPath, &diag), "Second SaveAs");
         const uint64_t id2 = session.Document().FileIdentityUUID;
         CHECK(id2 != 0 && id2 != id1, "SaveAs allocates distinct AF-01 UUID");
@@ -280,13 +280,13 @@ namespace {
     }
 
     bool TestEditPlayIsolationAndAssetHandleRelocation() {
-        using namespace Axle;
+        using namespace Kite;
 
         const auto ws = MakeTempWorkspace("ui_scene_isolation");
         FileSystem::SetAssetDirectory(ws / "assets");
         AssetManager::Init(ws / "assets");
 
-        const auto origPath = ws / "assets" / "ui" / "HUD_Orig.axleasset";
+        const auto origPath = ws / "assets" / "ui" / "HUD_Orig.kiteasset";
         UIDocumentDef def;
         CHECK(UIParser::ParseDefinition(R"(
             Canvas {
@@ -310,13 +310,13 @@ namespace {
         )", def), "Parse HUD def");
         CHECK(UIParser::SaveDefinition(origPath, def), "Save HUD definition");
         AssetManager::Sync();
-        const Axle::UUID hudUUID = AssetManager::GetAssetUUID(origPath);
+        const Kite::UUID hudUUID = AssetManager::GetAssetUUID(origPath);
         CHECK(uint64_t(hudUUID) != 0, "AssetManager tracks saved Canvas AF-01 UUID");
 
         // 1. Edit vs Play isolation through Scene::Copy (RuntimeComponentCodec)
         auto editScene = std::make_shared<Scene>();
         Entity editCanvasEnt = editScene->CreateEntity("HUD");
-        auto& editComp = editCanvasEnt.AddComponent<UICanvasComponent>("ui/HUD_Orig.axleasset");
+        auto& editComp = editCanvasEnt.AddComponent<UICanvasComponent>("ui/HUD_Orig.kiteasset");
         editComp.AssetHandle = hudUUID;
         editComp.Definition = std::make_shared<const UIDocumentDef>(def);
         editComp.Instance = std::make_shared<UIInstance>(editComp.Definition);
@@ -351,11 +351,11 @@ namespace {
               "Edit UIDocument untouched by Play mutation");
 
         // 2. Scene serialization + Move/Rename survival via AF-01 AssetHandle
-        const auto scenePath = ws / "assets" / "TestMove.axlescene";
+        const auto scenePath = ws / "assets" / "TestMove.kitescene";
         SceneSerializer serializer(editScene.get());
         CHECK(serializer.Serialize(scenePath), "Serialize scene with AssetHandle");
 
-        const auto movedPath = ws / "assets" / "ui" / "nested" / "HUD_Moved.axleasset";
+        const auto movedPath = ws / "assets" / "ui" / "nested" / "HUD_Moved.kiteasset";
         CHECK(AssetManager::RelocateAsset(origPath, movedPath), "Relocate canvas preserving AF-01 UUID");
         CHECK(AssetManager::GetAssetUUID(movedPath) == hudUUID, "Moved canvas retained UUID");
 
@@ -366,20 +366,20 @@ namespace {
         CHECK(loadedEnt && loadedEnt.HasComponent<UICanvasComponent>(), "Loaded scene entity has UICanvasComponent");
         const auto& loadedComp = loadedEnt.GetComponent<UICanvasComponent>();
         CHECK(loadedComp.AssetHandle == hudUUID && loadedComp.Instance != nullptr, "Loaded canvas hydrated via moved AF-01 UUID");
-        CHECK(loadedComp.AssetPath.find("HUD_Moved.axleasset") != std::string::npos, "Loaded canvas updated relative AssetPath after relocation");
+        CHECK(loadedComp.AssetPath.find("HUD_Moved.kiteasset") != std::string::npos, "Loaded canvas updated relative AssetPath after relocation");
 
-        // 3. VFS .axlepak SceneSerializer resolution (zero loose disk files)
-        const std::filesystem::path pakFile = ws / "TestCanvas.axlepak";
-        const auto pakScenePath = ws / "assets" / "TestPak.axlescene";
+        // 3. VFS .kitepak SceneSerializer resolution (zero loose disk files)
+        const std::filesystem::path pakFile = ws / "TestCanvas.kitepak";
+        const auto pakScenePath = ws / "assets" / "TestPak.kitescene";
         CHECK(SceneSerializer(loadedScene.get()).Serialize(pakScenePath), "Serialize updated scene for pak");
         {
             PackageWriter writer;
-            CHECK(writer.Begin(pakFile), "Begin .axlepak");
+            CHECK(writer.Begin(pakFile), "Begin .kitepak");
             const std::string pakScene = FileSystem::ReadTextFile(pakScenePath);
             const std::string pakCanvas = FileSystem::ReadTextFile(movedPath);
-            CHECK(writer.AddData("TestPak.axlescene", pakScene.data(), pakScene.size()), "Add scene to pak");
-            CHECK(writer.AddData("ui/nested/HUD_Moved.axleasset", pakCanvas.data(), pakCanvas.size()), "Add canvas to pak");
-            CHECK(writer.Finish(), "Finish .axlepak");
+            CHECK(writer.AddData("TestPak.kitescene", pakScene.data(), pakScene.size()), "Add scene to pak");
+            CHECK(writer.AddData("ui/nested/HUD_Moved.kiteasset", pakCanvas.data(), pakCanvas.size()), "Add canvas to pak");
+            CHECK(writer.Finish(), "Finish .kitepak");
         }
         AssetManager::Shutdown();
         std::filesystem::remove_all(ws / "assets");
@@ -388,11 +388,11 @@ namespace {
         AssetManager::Init(ws / "nonexistent_loose_assets");
         auto vfsScene = std::make_shared<Scene>();
         SceneSerializer vfsLoader(vfsScene.get());
-        CHECK(vfsLoader.Deserialize("TestPak.axlescene"), "SceneSerializer deserializes scene + canvas directly from .axlepak VFS");
+        CHECK(vfsLoader.Deserialize("TestPak.kitescene"), "SceneSerializer deserializes scene + canvas directly from .kitepak VFS");
         Entity vfsEnt = vfsScene->GetEntityByUUID(editCanvasEnt.GetUUID());
         CHECK(vfsEnt && vfsEnt.GetComponent<UICanvasComponent>().Instance != nullptr &&
               vfsEnt.GetComponent<UICanvasComponent>().Instance->FindNodeByID("score_lbl") != nullptr,
-              "VFS loaded UIInstance hydrated from Data.axlepak");
+              "VFS loaded UIInstance hydrated from Data.kitepak");
         AssetManager::Shutdown();
         FileSystem::UnmountPackage();
 
@@ -403,18 +403,18 @@ namespace {
 } // namespace
 
 int main() {
-    Axle::Log::Init();
-    Axle::JobSystem::Init(2);
-    Axle::PhysicsEngine::Init();
+    Kite::Log::Init();
+    Kite::JobSystem::Init(2);
+    Kite::PhysicsEngine::Init();
 
     bool ok = true;
     ok = ok && TestStrictBlockTextParsingAndValidation();
     ok = ok && TestCanvasSessionTransactionsUndoAndSaveFailure();
     ok = ok && TestEditPlayIsolationAndAssetHandleRelocation();
 
-    Axle::PhysicsEngine::Shutdown();
-    Axle::JobSystem::Shutdown();
+    Kite::PhysicsEngine::Shutdown();
+    Kite::JobSystem::Shutdown();
 
-    std::cout << "AxleCanvas2DDocumentUnitTests: " << (ok ? "PASS" : "FAIL") << "\n";
+    std::cout << "KiteCanvas2DDocumentUnitTests: " << (ok ? "PASS" : "FAIL") << "\n";
     return ok ? 0 : 1;
 }

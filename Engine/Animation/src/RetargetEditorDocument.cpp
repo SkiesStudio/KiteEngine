@@ -1,16 +1,16 @@
-#include <Axle/RetargetEditorDocument.hpp>
-#include <Axle/AnimationAssetCodec.hpp>
+#include <Kite/RetargetEditorDocument.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
 #include <algorithm>
 
-namespace Axle {
+namespace Kite {
 
     AnimationRetargetProfileDefinition RetargetEditorDocument::CreateDefaultProfile(const std::string& name) {
         AnimationRetargetProfileDefinition def;
         def.SchemaVersion = 1;
         def.Id = GenerateAnimationId();
         def.Name = name.empty() ? "NewRetargetProfile" : name;
-        def.SourceSkeletonRef = "Source.axleasset";
-        def.TargetSkeletonRef = "Target.axleasset";
+        def.SourceSkeletonRef = "Source.kiteasset";
+        def.TargetSkeletonRef = "Target.kiteasset";
         def.JointMappings.push_back({ GenerateAnimationId(), "Root", "", "Root", "", RetargetChainRole::Root, false });
         return def;
     }

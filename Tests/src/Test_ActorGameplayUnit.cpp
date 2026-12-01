@@ -1,24 +1,24 @@
-#include <Axle/Log.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/Project.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/ScriptableEntity.hpp>
-#include <Axle/ScriptRegistry.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/ScenePhysicsBridge.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/SimulationDriver.hpp>
-#include <Axle/Input.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/ScriptRegistry.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/ScenePhysicsBridge.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/SimulationDriver.hpp>
+#include <Kite/Input.hpp>
 
 #include <cmath>
 #include <filesystem>
@@ -37,7 +37,7 @@
 
 namespace {
 
-    class StateProbeScript final : public Axle::ScriptableEntity {
+    class StateProbeScript final : public Kite::ScriptableEntity {
     public:
         inline static int EnableCount = 0;
         inline static int DisableCount = 0;
@@ -55,7 +55,7 @@ namespace {
 
         void OnEnable() override { ++EnableCount; }
         void OnDisable() override { ++DisableCount; }
-        void OnUpdate(Axle::Timestep) override {
+        void OnUpdate(Kite::Timestep) override {
             ++UpdateCount;
             LastTagMatchCount = FindEntitiesByGameplayTag("Actor.Enemy", true).size();
             LastLayerMatchCount = FindEntitiesInLayer(GetLayer()).size();
@@ -63,7 +63,7 @@ namespace {
     };
 
     bool TestHierarchicalStateAndReparent() {
-        auto scene = std::make_shared<Axle::Scene>();
+        auto scene = std::make_shared<Kite::Scene>();
         auto parent = scene->CreateEntity("Parent");
         auto child = scene->CreateEntity("Child");
         auto grandchild = scene->CreateEntity("Grandchild");
@@ -108,7 +108,7 @@ namespace {
         // Scene::Copy preserves state, layer, and tags
         parent.SetHiddenInGame(true);
         orphan.SetEditorOnly(true);
-        auto copied = Axle::Scene::Copy(scene);
+        auto copied = Kite::Scene::Copy(scene);
         CHECK(copied != nullptr, "Scene::Copy should succeed");
         auto copiedChild = copied->GetEntityByUUID(disabledChild.GetUUID());
         auto copiedOrphan = copied->GetEntityByUUID(orphan.GetUUID());
@@ -121,7 +121,7 @@ namespace {
     }
 
     bool TestGameplayTagsAndQueries() {
-        auto scene = std::make_shared<Axle::Scene>();
+        auto scene = std::make_shared<Kite::Scene>();
         auto e1 = scene->CreateEntity("Boss");
         auto e2 = scene->CreateEntity("Grunt");
         auto e3 = scene->CreateEntity("Player");
@@ -153,7 +153,7 @@ namespace {
     }
 
     bool TestBridgeSyncPhysicsLayersAndExtraction() {
-        using namespace Axle;
+        using namespace Kite;
 
         auto scene = std::make_shared<Scene>();
         auto physics = std::make_unique<PhysicsScene>();
@@ -261,9 +261,9 @@ namespace {
     }
 
     bool TestSerializationAndProjectLayers() {
-        using namespace Axle;
+        using namespace Kite;
 
-        const auto tempDir = std::filesystem::temp_directory_path() / "AxleActorGameplayTests";
+        const auto tempDir = std::filesystem::temp_directory_path() / "KiteActorGameplayTests";
         std::filesystem::remove_all(tempDir);
         std::filesystem::create_directories(tempDir);
 
@@ -275,7 +275,7 @@ namespace {
         projMat.SetCanCollide(4, 7, false);
         proj->GetConfig().LayerCollisionMatrix = projMat.Rows;
 
-        const auto projFile = tempDir / "Test.axleproj";
+        const auto projFile = tempDir / "Test.kiteproj";
         ProjectSerializer projSer(proj);
         CHECK(projSer.Serialize(projFile), "Project serialize should succeed");
 
@@ -303,7 +303,7 @@ namespace {
         child.AddGameplayTag("Unit.Scout");
         child.AddGameplayTag("Team.Blue");
 
-        const auto sceneFile = tempDir / "ActorState.axlescene";
+        const auto sceneFile = tempDir / "ActorState.kitescene";
         SceneSerializer sceneSer(scene.get(), nullptr);
         CHECK(sceneSer.Serialize(sceneFile), "Scene serialize should succeed");
 
@@ -324,7 +324,7 @@ namespace {
               "Scene deserialize must restore GameplayTagComponent");
 
         // 3. PrefabSerializer round-trip
-        const auto asmFile = tempDir / "ActorState.axleasset";
+        const auto asmFile = tempDir / "ActorState.kiteasset";
         CHECK(PrefabSerializer::Serialize(asmFile, parent), "Prefab serialize should succeed");
         auto targetScene = std::make_shared<Scene>();
         Entity instRoot = PrefabSerializer::Deserialize(asmFile, targetScene.get(), nullptr, glm::vec3(0.0f));
@@ -342,7 +342,7 @@ namespace {
         return true;
     }
 
-    class ContactProbeScript final : public Axle::ScriptableEntity {
+    class ContactProbeScript final : public Kite::ScriptableEntity {
     public:
         int CollisionEnter = 0;
         int CollisionStay = 0;
@@ -350,37 +350,37 @@ namespace {
         int TriggerEnter = 0;
         int TriggerStay = 0;
         int TriggerExit = 0;
-        Axle::UUID LastOtherUUID{ 0 };
+        Kite::UUID LastOtherUUID{ 0 };
 
-        void OnCollisionEnter(const Axle::CollisionInfo& info) override {
+        void OnCollisionEnter(const Kite::CollisionInfo& info) override {
             ++CollisionEnter;
             if (info.OtherEntity) LastOtherUUID = info.OtherEntity.GetUUID();
         }
-        void OnCollisionStay(const Axle::CollisionInfo&) override { ++CollisionStay; }
-        void OnCollisionExit(const Axle::CollisionInfo&) override { ++CollisionExit; }
-        void OnTriggerEnter(Axle::Entity other) override {
+        void OnCollisionStay(const Kite::CollisionInfo&) override { ++CollisionStay; }
+        void OnCollisionExit(const Kite::CollisionInfo&) override { ++CollisionExit; }
+        void OnTriggerEnter(Kite::Entity other) override {
             ++TriggerEnter;
             if (other) LastOtherUUID = other.GetUUID();
         }
-        void OnTriggerStay(Axle::Entity) override { ++TriggerStay; }
-        void OnTriggerExit(Axle::Entity) override { ++TriggerExit; }
+        void OnTriggerStay(Kite::Entity) override { ++TriggerStay; }
+        void OnTriggerExit(Kite::Entity) override { ++TriggerExit; }
     };
 
-    class TickInputProbeScript final : public Axle::ScriptableEntity {
+    class TickInputProbeScript final : public Kite::ScriptableEntity {
     public:
         std::vector<bool> JustPressedPerTick;
         std::vector<bool> PressedPerTick;
         std::vector<std::pair<float, float>> MouseDeltaPerTick;
 
-        void OnFixedUpdate(Axle::Timestep) override {
-            JustPressedPerTick.push_back(Axle::Input::IsActionJustPressed("Jump"));
-            PressedPerTick.push_back(Axle::Input::IsActionPressed("Jump"));
-            MouseDeltaPerTick.push_back(Axle::Input::GetMouseDelta());
+        void OnFixedUpdate(Kite::Timestep) override {
+            JustPressedPerTick.push_back(Kite::Input::IsActionJustPressed("Jump"));
+            PressedPerTick.push_back(Kite::Input::IsActionPressed("Jump"));
+            MouseDeltaPerTick.push_back(Kite::Input::GetMouseDelta());
         }
     };
 
     bool TestContactTriggerAndSyntheticExit() {
-        using namespace Axle;
+        using namespace Kite;
 
         auto scene = std::make_shared<Scene>();
         auto physics = std::make_unique<PhysicsScene>();
@@ -476,7 +476,7 @@ namespace {
     }
 
     bool TestSceneEventBus() {
-        using namespace Axle;
+        using namespace Kite;
 
         auto scene = std::make_shared<Scene>();
         auto& bus = scene->GetEventBus();
@@ -527,7 +527,7 @@ namespace {
     }
 
     bool TestTickLatchedInputActionMapAndCursorLockAntiSpike() {
-        using namespace Axle;
+        using namespace Kite;
 
         // Isolate InputContext so global state is restored after test
         struct InputRestore {
@@ -610,13 +610,13 @@ namespace {
         CHECK(!Input::IsActionPressed("Jump", 1), "PlayerIndex != 0 must safely return false");
 
         // 5. ProjectSerializer InputBindings round-trip
-        const auto tempDir = std::filesystem::temp_directory_path() / "AxleInputBindingsTest";
+        const auto tempDir = std::filesystem::temp_directory_path() / "KiteInputBindingsTest";
         std::filesystem::remove_all(tempDir);
         std::filesystem::create_directories(tempDir);
         auto proj = Project::New(tempDir);
         proj->GetConfig().InputActions.push_back({ "Dash", { { 0, static_cast<int>(KeyCode::Q) } } });
         proj->GetConfig().InputAxes.push_back({ "Strafe", 0.05f, { { 0, static_cast<int>(KeyCode::D), static_cast<int>(KeyCode::A), 1.0f, 0.0f, 1.0f } } });
-        const auto projFile = tempDir / "InputTest.axleproj";
+        const auto projFile = tempDir / "InputTest.kiteproj";
         ProjectSerializer pser(proj);
         CHECK(pser.Serialize(projFile), "Project serialize with InputBindings should succeed");
         auto loadedProj = Project::New(tempDir);
@@ -635,7 +635,7 @@ namespace {
     }
 
     bool TestPossessionAndPrefabInstanceIdentity() {
-        using namespace Axle;
+        using namespace Kite;
 
         struct InputRestore {
             const InputContext* Prev = Input::GetInputContext();
@@ -698,17 +698,17 @@ namespace {
               "Scene::Copy must preserve PossessedPawnUUID mapping");
 
         // PrefabInstanceComponent serialization + PrefabSerializer Deserialize identity tracking
-        const auto tempDir = std::filesystem::temp_directory_path() / "AxlePrefabIdentityTest";
+        const auto tempDir = std::filesystem::temp_directory_path() / "KitePrefabIdentityTest";
         std::filesystem::remove_all(tempDir);
         std::filesystem::create_directories(tempDir);
         auto root = scene->CreateEntity("PrefabRoot");
         auto child = scene->CreateEntity("PrefabChild");
         child.SetParent(root);
-        const auto prefabPath = tempDir / "UnitPrefab.axleasset";
+        const auto prefabPath = tempDir / "UnitPrefab.kiteasset";
         CHECK(PrefabSerializer::Serialize(prefabPath, root), "Prefab serialize should succeed");
         uint64_t expectedSourceUUID = 0;
         CHECK(FileSystem::ReadFileIdentity(prefabPath, expectedSourceUUID, nullptr) && expectedSourceUUID != 0,
-              "UnitPrefab.axleasset must carry AF-01 file identity");
+              "UnitPrefab.kiteasset must carry AF-01 file identity");
 
         auto targetScene = std::make_shared<Scene>();
         Entity instRoot = PrefabSerializer::Deserialize(prefabPath, targetScene.get(), nullptr, glm::vec3(1.0f, 0.0f, 0.0f));
@@ -725,7 +725,7 @@ namespace {
               "Child PrefabInstanceComponent must record root SourceUUID and child InstanceNodeUUID");
 
         // SceneSerializer round-trip of PrefabInstanceComponent & PlayerControllerComponent
-        const auto sceneFile = tempDir / "PrefabScene.axlescene";
+        const auto sceneFile = tempDir / "PrefabScene.kitescene";
         SceneSerializer sser(targetScene.get(), nullptr);
         CHECK(sser.Serialize(sceneFile), "Scene serialize with PrefabInstanceComponent should succeed");
         auto reloaded = std::make_shared<Scene>();
@@ -744,9 +744,9 @@ namespace {
 }
 
 int main() {
-    Axle::Log::Init();
-    Axle::JobSystem::Init();
-    Axle::PhysicsEngine::Init();
+    Kite::Log::Init();
+    Kite::JobSystem::Init();
+    Kite::PhysicsEngine::Init();
 
     bool ok = true;
     ok = ok && TestHierarchicalStateAndReparent();
@@ -758,8 +758,8 @@ int main() {
     ok = ok && TestTickLatchedInputActionMapAndCursorLockAntiSpike();
     ok = ok && TestPossessionAndPrefabInstanceIdentity();
 
-    Axle::PhysicsEngine::Shutdown();
-    Axle::JobSystem::Shutdown();
+    Kite::PhysicsEngine::Shutdown();
+    Kite::JobSystem::Shutdown();
 
     if (!ok) {
         std::cerr << "ActorGameplayUnitTests FAILED\n";

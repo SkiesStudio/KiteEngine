@@ -54,8 +54,8 @@ SamplerState u_Sampler : register(s0, space0);
 
 #include "LODDitherCommon.hlsli"
 
-#ifdef AXLE_SKINNED_VERTEX
-#define AXLE_SKIN_CONSTANTS_REGISTER b2
+#ifdef KITE_SKINNED_VERTEX
+#define KITE_SKIN_CONSTANTS_REGISTER b2
 #include "SkinningCommon.hlsli"
 
 struct SkinnedMeshVSInput {
@@ -150,12 +150,12 @@ MeshVSOutput VSMesh(MeshVSInput input) {
     return output;
 }
 
-#ifdef AXLE_SKINNED_VERTEX
+#ifdef KITE_SKINNED_VERTEX
 MeshVSOutput VSMeshSkinned(SkinnedMeshVSInput input) {
     MeshVSOutput output;
-    float3 currSkinnedPos = AxleSkinPosition(u_SkinCurrPaletteOffset, input.Position, input.JointIndices, input.JointWeights);
+    float3 currSkinnedPos = KiteSkinPosition(u_SkinCurrPaletteOffset, input.Position, input.JointIndices, input.JointWeights);
     float3 prevSkinnedPos = ((u_SkinFlags & 1u) != 0u)
-        ? AxleSkinPosition(u_SkinPrevPaletteOffset, input.Position, input.JointIndices, input.JointWeights)
+        ? KiteSkinPosition(u_SkinPrevPaletteOffset, input.Position, input.JointIndices, input.JointWeights)
         : currSkinnedPos;
     float4 currWorldPos = mul(u_CurrModel, float4(currSkinnedPos, 1.0));
     float4 prevWorldPos = mul(u_PrevModel, float4(prevSkinnedPos, 1.0));
@@ -167,8 +167,8 @@ MeshVSOutput VSMeshSkinned(SkinnedMeshVSInput input) {
 }
 #endif
 
-#ifdef AXLE_PARTICLE_MESH_VERTEX
-#define AXLE_VFX_DRAW_CONSTANTS_REGISTER b11
+#ifdef KITE_PARTICLE_MESH_VERTEX
+#define KITE_VFX_DRAW_CONSTANTS_REGISTER b11
 #include "VFXVertexPullCommon.hlsli"
 
 MeshVSOutput VSMeshParticle(MeshVSInput input, uint instanceID : SV_InstanceID) {
@@ -211,7 +211,7 @@ float SampleSurfaceAlpha(float2 texCoord) {
 }
 
 VelocityOutput PSMesh(MeshVSOutput input) {
-    AxleApplyLODDither(input.PositionCS.xy, u_MaterialReserved[0]);
+    KiteApplyLODDither(input.PositionCS.xy, u_MaterialReserved[0]);
 
     int surfaceType = (int)(u_MaterialReserved[3].z + 0.5);
     if (surfaceType == 1) {
@@ -237,7 +237,7 @@ VelocityOutput PSMesh(MeshVSOutput input) {
 // Transparent/Additive surfaces and intense HDR emissives write reactivity into R8_UNORM
 // without overwriting opaque object velocity vectors.
 float4 PSReactive(MeshVSOutput input) : SV_Target0 {
-    AxleApplyLODDither(input.PositionCS.xy, u_MaterialReserved[0]);
+    KiteApplyLODDither(input.PositionCS.xy, u_MaterialReserved[0]);
 
     int surfaceType = (int)(u_MaterialReserved[3].z + 0.5);
     float alpha = SampleSurfaceAlpha(input.TexCoord);

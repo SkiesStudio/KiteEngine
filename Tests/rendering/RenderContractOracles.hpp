@@ -1,11 +1,11 @@
 #pragma once
 
 // CPU mathematical verification & reference oracles split from Engine/Renderer/RenderContracts.
-// Linked strictly into test binaries (AxleRenderContractOracles); production Engine/Editor/Runtime
-// binaries depend only on the slim runtime ABI/policy declarations in <Axle/RenderContracts.hpp>.
-#include <Axle/RenderContracts.hpp>
+// Linked strictly into test binaries (KiteRenderContractOracles); production Engine/Editor/Runtime
+// binaries depend only on the slim runtime ABI/policy declarations in <Kite/RenderContracts.hpp>.
+#include <Kite/RenderContracts.hpp>
 
-namespace Axle {
+namespace Kite {
 
     namespace VertexLayoutContract {
         bool VerifyVertexLayout(const RHI::RHIVertexInputDesc& desc);
@@ -550,4 +550,4 @@ namespace Axle {
         bool VerifySpecularSplitRecombination();
     }
 
-} // namespace Axle
+} // namespace Kite

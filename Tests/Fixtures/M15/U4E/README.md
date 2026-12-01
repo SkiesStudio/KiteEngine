@@ -1,6 +1,6 @@
 # M15 U4-E Editor fixture
 
-Open `U4E.axleproj`. The scene contains two normal-mapped spheres in a gradient HDR environment: one has mirrored, nonuniform scale, the other has positive nonuniform scale. Both sample the actual linear `normal.tga` (RG=192/255,128/255).
+Open `U4E.kiteproj`. The scene contains two normal-mapped spheres in a gradient HDR environment: one has mirrored, nonuniform scale, the other has positive nonuniform scale. Both sample the actual linear `normal.tga` (RG=192/255,128/255).
 
 Focus each sphere; inspect its smooth normal response while toggling GTAO/contact and changing transform rotation/scale. Expected: finite continuous shading and no new triangle bands or stale occlusion after movement. This authored scene supports manual inspection; it does not claim skeletal animation coverage.
 

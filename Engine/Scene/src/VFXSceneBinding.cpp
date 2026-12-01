@@ -1,13 +1,13 @@
-#include <Axle/VFXSceneBinding.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/VFXAssetCodec.hpp>
+#include <Kite/VFXSceneBinding.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/VFXAssetCodec.hpp>
 #include <iostream>
 #include <sstream>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         std::string TrimView(std::string_view s) {
@@ -331,4 +331,4 @@ namespace Axle {
         return true;
     }
 
-} // namespace Axle
+} // namespace Kite

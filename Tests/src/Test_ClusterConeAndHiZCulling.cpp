@@ -1,28 +1,28 @@
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/GPUClusterCuller.hpp>
-#include <Axle/GPUInstanceData.hpp>
-#include <Axle/GPUInstanceStream.hpp>
-#include <Axle/GeometryVisibilityPolicy.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RenderWorld.hpp>
-#include <Axle/SceneMeshResourceResolver.hpp>
-#include <Axle/ScriptHotReloadManager.hpp>
-#include <Axle/StaticMeshlet.hpp>
-#include <Axle/UnifiedGeometryArena.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIViewTargets.hpp>
-#include <Axle/RHI/RHIVertexLayout.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/GPUClusterCuller.hpp>
+#include <Kite/GPUInstanceData.hpp>
+#include <Kite/GPUInstanceStream.hpp>
+#include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/SceneMeshResourceResolver.hpp>
+#include <Kite/ScriptHotReloadManager.hpp>
+#include <Kite/StaticMeshlet.hpp>
+#include <Kite/UnifiedGeometryArena.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
+#include <Kite/RHI/RHIVertexLayout.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -49,11 +49,11 @@
     } while (0)
 
 namespace {
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
 
-    AxleMeshSource MakeUVSphereSource(uint32_t rings, uint32_t sectors, float radius, const glm::vec4& color, const char* name) {
-        AxleMeshSource mesh;
+    KiteMeshSource MakeUVSphereSource(uint32_t rings, uint32_t sectors, float radius, const glm::vec4& color, const char* name) {
+        KiteMeshSource mesh;
         mesh.Name = name;
         mesh.ColorPrimary = color;
         constexpr float kPi = 3.14159265358979323846f;
@@ -166,7 +166,7 @@ namespace {
     // -------------------------------------------------------------------------
 
     bool TestSafeConeReferenceCPU() {
-        const AxleMeshSource sph = MakeUVSphereSource(32u, 48u, 1.0f, { 1, 1, 1, 1 }, "CPUSphere");
+        const KiteMeshSource sph = MakeUVSphereSource(32u, 48u, 1.0f, { 1, 1, 1, 1 }, "CPUSphere");
         const auto mBuild = StaticMeshletBuilder::Build(sph);
         CHIZ_CHECK(mBuild.Success && mBuild.Data.Meshlets.size() > 8u, "Build CPU sphere meshlets");
 
@@ -227,7 +227,7 @@ namespace {
         }
         // 2. Near-plane intersecting -> 0 cone rejections for near-plane straddling meshlets
         {
-            AxleMeshSource plate;
+            KiteMeshSource plate;
             plate.Name = "CPUNearPlate";
             for (uint32_t y = 0u; y <= 6u; ++y) {
                 const float fy = static_cast<float>(y) / 6.0f;
@@ -330,7 +330,7 @@ namespace {
     // -------------------------------------------------------------------------
 
     std::string LoadShaderText(const char* filename) {
-        const std::filesystem::path full = std::filesystem::path(AXLE_SHADER_DIR) / filename;
+        const std::filesystem::path full = std::filesystem::path(KITE_SHADER_DIR) / filename;
         std::ifstream ifs(full);
         if (!ifs) return {};
         std::ostringstream ss;
@@ -438,9 +438,9 @@ namespace {
             const RHIShaderFormat fmt = (backend == RHIType::Vulkan) ? RHIShaderFormat::SPIRV : RHIShaderFormat::DXIL;
             RHIShaderCompileDesc vsd{}, psd{};
             vsd.Source = src; vsd.EntryPoint = "VSMain"; vsd.Stage = RHIShaderStage::Vertex;
-            vsd.Format = fmt; vsd.ShaderModel = "6_0"; vsd.HLSLVersion = "2021"; vsd.IncludeDirs = { AXLE_SHADER_DIR };
+            vsd.Format = fmt; vsd.ShaderModel = "6_0"; vsd.HLSLVersion = "2021"; vsd.IncludeDirs = { KITE_SHADER_DIR };
             psd.Source = src; psd.EntryPoint = "PSMain"; psd.Stage = RHIShaderStage::Fragment;
-            psd.Format = fmt; psd.ShaderModel = "6_0"; psd.HLSLVersion = "2021"; psd.IncludeDirs = { AXLE_SHADER_DIR };
+            psd.Format = fmt; psd.ShaderModel = "6_0"; psd.HLSLVersion = "2021"; psd.IncludeDirs = { KITE_SHADER_DIR };
             const auto vs = compiler.Compile(vsd);
             const auto ps = compiler.Compile(psd);
             if (!vs.Success || !ps.Success) return false;
@@ -499,18 +499,18 @@ namespace {
         CHIZ_CHECK(arena.Init({ 256ull * 1024ull, 8ull * 1024ull * 1024ull, "ConeTestArena" }), "Init arena");
 
         // Cook meshlets for a 32x48 sphere and an 8x8 flat plate
-        AxleMeshSource sphereSrc = MakeUVSphereSource(32u, 48u, 1.1f, { 0.85f, 0.35f, 0.25f, 1.0f }, "ConeSphere");
+        KiteMeshSource sphereSrc = MakeUVSphereSource(32u, 48u, 1.1f, { 0.85f, 0.35f, 0.25f, 1.0f }, "ConeSphere");
         std::vector<uint8_t> sphBin;
-        CHIZ_CHECK(AssetSerializer::SerializeAxleBinaryWithDerived(sphereSrc, sphBin) &&
-                   AssetSerializer::DeserializeAxleBinaryFromMemory(sphBin, sphereSrc),
+        CHIZ_CHECK(AssetSerializer::SerializeKiteBinaryWithDerived(sphereSrc, sphBin) &&
+                   AssetSerializer::DeserializeKiteBinaryFromMemory(sphBin, sphereSrc),
                    "Cook sphere with MSHL");
         auto sphereMesh = CreateRHIMeshFromSource(sphereSrc, "ConeSphere");
         CHIZ_CHECK(sphereMesh && sphereMesh->IsValid(), "Create sphere RHIMesh");
         auto sphereView = sphereMesh->CaptureView();
-        const auto hSphere = AdmitAxleMeshSourceToArena(arena, 101ull, sphereSrc, sphereView);
+        const auto hSphere = AdmitKiteMeshSourceToArena(arena, 101ull, sphereSrc, sphereView);
         CHIZ_CHECK(hSphere.Valid && hSphere.HasMeshlets && hSphere.MeshletCount > 8u, "Admit sphere meshlets");
 
-        AxleMeshSource plateSrc;
+        KiteMeshSource plateSrc;
         plateSrc.Name = "TwoSidedPlate";
         plateSrc.ColorPrimary = { 0.25f, 0.85f, 0.45f, 1.0f };
         auto plateRaw = MakeSubdividedPlateMesh(8u, 1.2f, plateSrc.ColorPrimary, "PlateRaw");
@@ -531,12 +531,12 @@ namespace {
             }
         }
         std::vector<uint8_t> plateBin;
-        CHIZ_CHECK(AssetSerializer::SerializeAxleBinaryWithDerived(plateSrc, plateBin) &&
-                   AssetSerializer::DeserializeAxleBinaryFromMemory(plateBin, plateSrc),
+        CHIZ_CHECK(AssetSerializer::SerializeKiteBinaryWithDerived(plateSrc, plateBin) &&
+                   AssetSerializer::DeserializeKiteBinaryFromMemory(plateBin, plateSrc),
                    "Cook plate with MSHL");
         auto plateMesh = CreateRHIMeshFromSource(plateSrc, "TwoSidedPlate");
         auto plateView = plateMesh->CaptureView();
-        const auto hPlate = AdmitAxleMeshSourceToArena(arena, 102ull, plateSrc, plateView);
+        const auto hPlate = AdmitKiteMeshSourceToArena(arena, 102ull, plateSrc, plateView);
         CHIZ_CHECK(hPlate.Valid && hPlate.HasMeshlets, "Admit plate meshlets");
 
         auto matBack = std::make_shared<RHIMaterial>(RHIMaterialDesc{});

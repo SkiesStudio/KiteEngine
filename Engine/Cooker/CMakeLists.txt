@@ -1,4 +1,4 @@
-add_library(AxleCookerLib STATIC
+add_library(KiteCookerLib STATIC
     src/AssetLinter.cpp
     src/CookGraphBuilder.cpp
     src/DerivedCacheStore.cpp
@@ -7,30 +7,30 @@ add_library(AxleCookerLib STATIC
     src/ShaderPrewarmer.cpp
     src/TextureCooker.cpp
 )
-add_library(Axle::Cooker ALIAS AxleCookerLib)
+add_library(Kite::Cooker ALIAS KiteCookerLib)
 
-target_include_directories(AxleCookerLib PUBLIC
+target_include_directories(KiteCookerLib PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 )
 
-target_link_libraries(AxleCookerLib
+target_link_libraries(KiteCookerLib
     PUBLIC
-        Axle::Core
-        Axle::Asset
-        Axle::Project
+        Kite::Core
+        Kite::Asset
+        Kite::Project
     PRIVATE
-        Axle::SceneData
-        Axle::Animation
-        Axle::VFX
-        Axle::Plugin
-        Axle::RHI
-        Axle::Renderer
-        Axle::MaterialGraphCompiler
-        AxleBCnEncode
+        Kite::SceneData
+        Kite::Animation
+        Kite::VFX
+        Kite::Plugin
+        Kite::RHI
+        Kite::Renderer
+        Kite::MaterialGraphCompiler
+        KiteBCnEncode
 )
 
 if(MSVC)
-    target_compile_options(AxleCookerLib PRIVATE /FS)
+    target_compile_options(KiteCookerLib PRIVATE /FS)
 endif()
 
-axle_target_pch(AxleCookerLib CORE)
+kite_target_pch(KiteCookerLib CORE)

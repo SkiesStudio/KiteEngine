@@ -26,11 +26,11 @@
         } \
     } while (0)
 
-namespace Axle::VFXTests {
+namespace Kite::VFXTests {
 
     struct ScopedTempDir {
         std::filesystem::path Path;
-        ScopedTempDir(const std::string& prefix = "axle_vfx_unit") {
+        ScopedTempDir(const std::string& prefix = "kite_vfx_unit") {
             auto base = std::filesystem::temp_directory_path();
             auto now = std::chrono::high_resolution_clock::now().time_since_epoch().count();
             Path = base / (prefix + "_" + std::to_string(now));
@@ -43,4 +43,4 @@ namespace Axle::VFXTests {
         }
     };
 
-} // namespace Axle::VFXTests
+} // namespace Kite::VFXTests

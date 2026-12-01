@@ -1,5 +1,5 @@
-#ifndef AXLE_LOD_DITHER_COMMON_HLSLI
-#define AXLE_LOD_DITHER_COMMON_HLSLI
+#ifndef KITE_LOD_DITHER_COMMON_HLSLI
+#define KITE_LOD_DITHER_COMMON_HLSLI
 
 // Shared complementary screen-space temporal LOD dither test (M23-C2.1).
 // Params layout:
@@ -8,7 +8,7 @@
 //   z: stable per-object seed in [0, 255]
 //   w: temporal phase in [0, 15] (0 when TAA disabled or MSAA active)
 
-float AxleLODDitherNoise(float2 pixelPos, float seed, float temporalPhase) {
+float KiteLODDitherNoise(float2 pixelPos, float seed, float temporalPhase) {
     float sx = fmod(seed, 16.0);
     float sy = floor(seed * (1.0 / 16.0));
     float phase = fmod(max(temporalPhase, 0.0), 16.0);
@@ -17,19 +17,19 @@ float AxleLODDitherNoise(float2 pixelPos, float seed, float temporalPhase) {
     return frac(52.9829189 * frac(d));
 }
 
-bool AxleShouldDiscardLODDither(float2 pixelPos, float4 lodDitherParams) {
+bool KiteShouldDiscardLODDither(float2 pixelPos, float4 lodDitherParams) {
     if (abs(lodDitherParams.x) < 0.5) {
         return false;
     }
     float threshold = clamp(lodDitherParams.y, 0.001, 0.999);
-    float noise = AxleLODDitherNoise(pixelPos, lodDitherParams.z, lodDitherParams.w);
+    float noise = KiteLODDitherNoise(pixelPos, lodDitherParams.z, lodDitherParams.w);
     return (lodDitherParams.x > 0.0) ? (noise >= threshold) : (noise < threshold);
 }
 
-void AxleApplyLODDither(float2 pixelPos, float4 lodDitherParams) {
-    if (AxleShouldDiscardLODDither(pixelPos, lodDitherParams)) {
+void KiteApplyLODDither(float2 pixelPos, float4 lodDitherParams) {
+    if (KiteShouldDiscardLODDither(pixelPos, lodDitherParams)) {
         discard;
     }
 }
 
-#endif // AXLE_LOD_DITHER_COMMON_HLSLI
+#endif // KITE_LOD_DITHER_COMMON_HLSLI

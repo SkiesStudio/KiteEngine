@@ -1,28 +1,28 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/AssetDSL.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/DerivedCacheStore.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/MaterialGraph.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/ParticleEffectDefinition.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/Project.hpp>
-#include <Axle/ProjectCooker.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/ShaderPrewarmer.hpp>
-#include <Axle/VFXAssetCodec.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/VFXGraph.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/DerivedCacheStore.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/ParticleEffectDefinition.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/ProjectCooker.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/ShaderPrewarmer.hpp>
+#include <Kite/VFXAssetCodec.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/VFXGraph.hpp>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -42,7 +42,7 @@
 #include <string>
 #include <vector>
 
-using namespace Axle;
+using namespace Kite;
 
 namespace {
 
@@ -56,8 +56,8 @@ namespace {
         }
     };
 
-    AxleMeshSource MakeTriangleMesh() {
-        AxleMeshSource mesh;
+    KiteMeshSource MakeTriangleMesh() {
+        KiteMeshSource mesh;
         mesh.Name = "PrewarmTriangle";
         mesh.Vertices = { { -0.5f, -0.5f, 0.0f }, { 0.5f, -0.5f, 0.0f }, { 0.0f, 0.5f, 0.0f } };
         mesh.Normals = { { 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 1.0f } };
@@ -122,7 +122,7 @@ namespace {
             cfg.SchemaVersion = ProjectConfig::CurrentSchemaVersion;
             cfg.Name = "ShaderPrewarmFixture";
             cfg.AssetDirectory = "assets";
-            cfg.StartScene = "scenes/Start.axlescene";
+            cfg.StartScene = "scenes/Start.kitescene";
             cfg.RHIBackend = backendName;
             cfg.HasAuthoredRenderSettings = true;
             cfg.RenderSettings.EnableShadows = true;
@@ -137,25 +137,25 @@ namespace {
             cfg.RenderSettings.EnableDDGI = true;
             cfg.RenderSettings.MSAASamples = 1;
             ProjectSerializer ser(proj);
-            RENDER_CHECK(ser.Serialize(projectRoot / "Project.axleproj"), "Serialize Project.axleproj");
+            RENDER_CHECK(ser.Serialize(projectRoot / "Project.kiteproj"), "Serialize Project.kiteproj");
         }
 
         // Triangle mesh
-        const auto meshPath = assets / "meshes" / "Tri.axlemesh";
-        RENDER_CHECK(AssetSerializer::SaveToAxleText(meshPath, MakeTriangleMesh()), "Save Tri.axlemesh");
+        const auto meshPath = assets / "meshes" / "Tri.kitemesh";
+        RENDER_CHECK(AssetSerializer::SaveToKiteText(meshPath, MakeTriangleMesh()), "Save Tri.kitemesh");
 
-        // MaterialGraph .axleasset
-        const auto mgPath = assets / "materials" / "PrewarmGraph.axleasset";
+        // MaterialGraph .kiteasset
+        const auto mgPath = assets / "materials" / "PrewarmGraph.kiteasset";
         MaterialGraphDiagnostic mgDiag;
         const auto mgDoc = MakeSampleGraph();
-        RENDER_CHECK(MaterialGraph::Save(mgPath, mgDoc, &mgDiag), "Save PrewarmGraph.axleasset");
+        RENDER_CHECK(MaterialGraph::Save(mgPath, mgDoc, &mgDiag), "Save PrewarmGraph.kiteasset");
 
-        // Custom-graph VFX .axleasset
-        const auto vfxPath = assets / "vfx" / "CustomGpuHook.axleasset";
+        // Custom-graph VFX .kiteasset
+        const auto vfxPath = assets / "vfx" / "CustomGpuHook.kiteasset";
         uint64_t vfxUuid = 0;
         std::vector<VFXDiagnostic> vfxDiags;
         RENDER_CHECK(VFXAssetCodec::SaveToFile(PathToUtf8(vfxPath), MakeCustomGpuVFX(), &vfxUuid, &vfxDiags),
-                     "Save CustomGpuHook.axleasset");
+                     "Save CustomGpuHook.kiteasset");
 
         // Custom HLSL + include
         RENDER_CHECK(FileSystem::WriteTextFileAtomically(
@@ -208,17 +208,17 @@ float4 PSMain(VSOut input) : SV_TARGET {
         {
             auto ent = scene.CreateEntity("GraphTri");
             auto& mc = ent.AddComponent<MeshComponent>();
-            mc.AssetPath = "meshes/Tri.axlemesh";
+            mc.AssetPath = "meshes/Tri.kitemesh";
             auto& mat = ent.AddComponent<MaterialComponent>();
-            mat.SetMaterialGraphAsset(mgDoc.Identity, "materials/PrewarmGraph.axleasset");
+            mat.SetMaterialGraphAsset(mgDoc.Identity, "materials/PrewarmGraph.kiteasset");
         }
         {
             auto vfxEnt = scene.CreateEntity("CustomGpuVfx");
             auto& vc = vfxEnt.AddComponent<VFXComponent>();
-            vc.SetReference(vfxUuid, "vfx/CustomGpuHook.axleasset");
+            vc.SetReference(vfxUuid, "vfx/CustomGpuHook.kiteasset");
         }
-        RENDER_CHECK(SceneSerializer(&scene).Serialize(assets / "scenes" / "Start.axlescene"),
-                     "Serialize Start.axlescene");
+        RENDER_CHECK(SceneSerializer(&scene).Serialize(assets / "scenes" / "Start.kitescene"),
+                     "Serialize Start.kitescene");
 
         AssetManager::Shutdown();
         return true;
@@ -322,18 +322,18 @@ float4 PSMain(VSOut input) : SV_TARGET {
 
         const auto stamp = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
         const auto tempBase = std::filesystem::temp_directory_path();
-        TempDirGuard guard{ tempBase / ("axle_m21_b32_cpu_" + stamp) };
+        TempDirGuard guard{ tempBase / ("kite_m21_b32_cpu_" + stamp) };
         const auto goodRoot = guard.Root / "good";
         RENDER_CHECK(WriteFixtureProject(goodRoot, "Direct3D12", false), "Author valid CPU fixture project");
 
         // 2. Full strict Engine shader inventory + MaterialGraph (13x2) + VFX + Custom prewarm
         DerivedCacheStore dcache(goodRoot / "Intermediate" / "DerivedCache");
         ShaderPrewarmRequest req;
-        req.ShaderDirectory = AXLE_SHADER_DIR;
+        req.ShaderDirectory = KITE_SHADER_DIR;
         req.AssetDirectory = goodRoot / "assets";
         req.TargetBackends = "dx12,vulkan";
-        req.MaterialGraphAssets = { goodRoot / "assets" / "materials" / "PrewarmGraph.axleasset" };
-        req.ParticleEmitterAssets = { goodRoot / "assets" / "vfx" / "CustomGpuHook.axleasset" };
+        req.MaterialGraphAssets = { goodRoot / "assets" / "materials" / "PrewarmGraph.kiteasset" };
+        req.ParticleEmitterAssets = { goodRoot / "assets" / "vfx" / "CustomGpuHook.kiteasset" };
         req.CustomShaderAssets = { goodRoot / "assets" / "shaders" / "CustomSurface.hlsl" };
         req.IncludeEngineShaders = true;
         req.StrictEngineInventory = true;
@@ -353,17 +353,17 @@ float4 PSMain(VSOut input) : SV_TARGET {
         const auto warm = ShaderPrewarmer::Prewarm(req);
         RENDER_CHECK(warm.Success && warm.CacheMisses == 0 && warm.CacheHits == cold.CacheMisses &&
                      warm.Artifacts.size() == cold.Artifacts.size(),
-                     "Warm prewarm reuses 100% of .axleshader entries from DerivedCacheStore");
+                     "Warm prewarm reuses 100% of .kiteshader entries from DerivedCacheStore");
         for (size_t i = 0; i < cold.Artifacts.size(); ++i) {
             RENDER_CHECK(cold.Artifacts[i].VirtualPath == warm.Artifacts[i].VirtualPath &&
                          cold.Artifacts[i].Bytes == warm.Artifacts[i].Bytes,
-                         "Warm DerivedCache .axleshader bytes match cold cook bit-for-bit");
+                         "Warm DerivedCache .kiteshader bytes match cold cook bit-for-bit");
         }
 
         // 3. Edit .hlsli include invalidates key and rebuilds custom shader cleanly
         {
             ShaderPrewarmRequest incReq;
-            incReq.ShaderDirectory = AXLE_SHADER_DIR;
+            incReq.ShaderDirectory = KITE_SHADER_DIR;
             incReq.TargetBackends = "dx12";
             incReq.IncludeEngineShaders = false;
             incReq.CustomShaderAssets = { goodRoot / "assets" / "shaders" / "CustomSurface.hlsl" };
@@ -386,7 +386,7 @@ float4 PSMain(VSOut input) : SV_TARGET {
             const auto badRoot = guard.Root / "bad";
             RENDER_CHECK(WriteFixtureProject(badRoot, "Direct3D12", true), "Author bad shader project");
             ShaderPrewarmRequest badReq;
-            badReq.ShaderDirectory = AXLE_SHADER_DIR;
+            badReq.ShaderDirectory = KITE_SHADER_DIR;
             badReq.TargetBackends = "dx12";
             badReq.IncludeEngineShaders = false;
             badReq.CustomShaderAssets = { badRoot / "assets" / "shaders" / "CustomSurface.hlsl" };
@@ -395,14 +395,14 @@ float4 PSMain(VSOut input) : SV_TARGET {
                          "Bad shader propagates clear ShaderCompileError diagnostic from ShaderPrewarmer");
 
             CookSettings badCook;
-            badCook.ProjectPath = badRoot / "Project.axleproj";
+            badCook.ProjectPath = badRoot / "Project.kiteproj";
             badCook.AssetDirectory = badRoot / "assets";
             badCook.OutputDirectory = guard.Root / "BadExport";
             badCook.Profile = CookProfile::Shipping;
             badCook.TargetBackends = "dx12";
             badCook.IncludeShaders = true;
             badCook.PrewarmShaders = true;
-            badCook.ShaderDirectory = AXLE_SHADER_DIR;
+            badCook.ShaderDirectory = KITE_SHADER_DIR;
             badCook.CopyExecutables = false;
             const auto badCookRes = ProjectCooker::CookProject(badCook);
             RENDER_CHECK(!badCookRes.Success && badCookRes.ErrorMessage.find("ShaderCompileError") != std::string::npos,
@@ -412,15 +412,15 @@ float4 PSMain(VSOut input) : SV_TARGET {
         // 5. Shipping CookProject omits dxcompiler.dll, dxil.dll, and loose Resources/
         {
             CookSettings shipCook;
-            shipCook.ProjectPath = goodRoot / "Project.axleproj";
+            shipCook.ProjectPath = goodRoot / "Project.kiteproj";
             shipCook.AssetDirectory = goodRoot / "assets";
             shipCook.OutputDirectory = guard.Root / "ShipExport";
             shipCook.Profile = CookProfile::Shipping;
             shipCook.TargetBackends = "dx12,vulkan";
             shipCook.IncludeShaders = true;
             shipCook.PrewarmShaders = true;
-            shipCook.ShaderDirectory = AXLE_SHADER_DIR;
-            shipCook.ExecutableDirectory = AXLE_RUNTIME_DIR;
+            shipCook.ShaderDirectory = KITE_SHADER_DIR;
+            shipCook.ExecutableDirectory = KITE_RUNTIME_DIR;
             shipCook.CopyExecutables = true;
             shipCook.RequireScriptsDll = true;
             const auto shipRes = ProjectCooker::CookProject(shipCook);
@@ -443,7 +443,7 @@ float4 PSMain(VSOut input) : SV_TARGET {
 
         const auto stamp = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
         const auto tempBase = std::filesystem::temp_directory_path();
-        TempDirGuard guard{ tempBase / ("axle_m21_b32_rt_" + backendMode + "_" + stamp) };
+        TempDirGuard guard{ tempBase / ("kite_m21_b32_rt_" + backendMode + "_" + stamp) };
         const auto projRoot = guard.Root / "authoring";
         const auto exportDir = guard.Root / "Export";
 
@@ -451,18 +451,18 @@ float4 PSMain(VSOut input) : SV_TARGET {
                      "Author fixture project for detached runtime launch");
 
         CookSettings cookSettings;
-        cookSettings.ProjectPath = projRoot / "Project.axleproj";
+        cookSettings.ProjectPath = projRoot / "Project.kiteproj";
         cookSettings.AssetDirectory = projRoot / "assets";
         cookSettings.OutputDirectory = exportDir;
-        cookSettings.PackageName = "Data.axlepak";
+        cookSettings.PackageName = "Data.kitepak";
         cookSettings.Profile = CookProfile::Shipping;
         cookSettings.TargetBackends = backendMode;
         cookSettings.BakeMeshesToBinary = true;
         cookSettings.CookTextures = true;
         cookSettings.IncludeShaders = true;
         cookSettings.PrewarmShaders = true;
-        cookSettings.ShaderDirectory = AXLE_SHADER_DIR;
-        cookSettings.ExecutableDirectory = AXLE_RUNTIME_DIR;
+        cookSettings.ShaderDirectory = KITE_SHADER_DIR;
+        cookSettings.ExecutableDirectory = KITE_RUNTIME_DIR;
         cookSettings.CopyExecutables = true;
         cookSettings.RequireScriptsDll = true;
 
@@ -478,23 +478,23 @@ float4 PSMain(VSOut input) : SV_TARGET {
                      "Detached Shipping Export directory omits DXC DLLs and loose Resources/");
 
         if (backendMode == "opengl") {
-            RENDER_CHECK(cookRes.ShadersPrewarmed == 0, "OpenGL target omits .axleshader DXIL/SPIR-V blobs");
+            RENDER_CHECK(cookRes.ShadersPrewarmed == 0, "OpenGL target omits .kiteshader DXIL/SPIR-V blobs");
             Package pkg;
-            RENDER_CHECK(pkg.Open(cookRes.PackagePath), "Open OpenGL Data.axlepak");
+            RENDER_CHECK(pkg.Open(cookRes.PackagePath), "Open OpenGL Data.kitepak");
             RENDER_CHECK(pkg.HasEntry("shaders/Checkerboard.vert") && pkg.HasEntry("shaders/Checkerboard.frag") &&
                          pkg.HasEntry("shaders/Canvas2D.vert") && pkg.HasEntry("shaders/Canvas2D.frag") &&
                          pkg.HasEntry("shaders/Skybox.vert") && pkg.HasEntry("shaders/Skybox.frag"),
-                         "OpenGL Data.axlepak contains packaged GLSL shaders");
+                         "OpenGL Data.kitepak contains packaged GLSL shaders");
             pkg.Close();
         } else {
-            RENDER_CHECK(cookRes.ShadersPrewarmed > 0, "Native Shipping Data.axlepak contains .axleshader blobs");
+            RENDER_CHECK(cookRes.ShadersPrewarmed > 0, "Native Shipping Data.kitepak contains .kiteshader blobs");
         }
 
-        // Delete authoring tree completely so runtime runs strictly from detached Export/Data.axlepak
+        // Delete authoring tree completely so runtime runs strictly from detached Export/Data.kitepak
         std::filesystem::remove_all(projRoot);
 
 #ifdef _WIN32
-        const auto runtimeExe = exportDir / "AxleRuntime.exe";
+        const auto runtimeExe = exportDir / "KiteRuntime.exe";
         std::string extraFlags = "--backend=" + cliBackendArg + " --frames=3";
         if (backendMode != "opengl") {
             extraFlags += " --no-fallback --require-prewarmed-shaders";
@@ -502,18 +502,18 @@ float4 PSMain(VSOut input) : SV_TARGET {
         uint32_t exitCode = 1;
         std::string runLog;
         RENDER_CHECK(RunChildExecutable(runtimeExe, exportDir, extraFlags, guard.Root / "runtime.log", 90000u, exitCode, runLog),
-                     "Execute detached AxleRuntime.exe");
+                     "Execute detached KiteRuntime.exe");
         if (exitCode != 0u) {
-            std::cerr << "Detached AxleRuntime.exe failed (exit=" << exitCode << "):\n" << runLog << "\n";
+            std::cerr << "Detached KiteRuntime.exe failed (exit=" << exitCode << "):\n" << runLog << "\n";
             return false;
         }
         RENDER_CHECK(runLog.find("[NRI Error]") == std::string::npos, "Zero [NRI Error] lines during detached launch");
         if (backendMode != "opengl") {
             RENDER_CHECK(runLog.find("Runtime frames presented: 3") != std::string::npos,
-                         "Detached native AxleRuntime presented all 3 frames");
+                         "Detached native KiteRuntime presented all 3 frames");
             RENDER_CHECK(runLog.find("dxc=0 initialized=0") != std::string::npos &&
                          runLog.find("Runtime shader cache stats: hits=0 ") == std::string::npos,
-                         "Detached native AxleRuntime ran 100% on prewarmed .axleshader cache with zero DXC init/compile");
+                         "Detached native KiteRuntime ran 100% on prewarmed .kiteshader cache with zero DXC init/compile");
         }
 #endif
         return true;
@@ -522,11 +522,11 @@ float4 PSMain(VSOut input) : SV_TARGET {
 } // namespace
 
 int main(int argc, char** argv) {
-    Axle::RenderTests::ConfigureFailureReporting();
-    Axle::Log::Init();
+    Kite::RenderTests::ConfigureFailureReporting();
+    Kite::Log::Init();
 
     if (argc < 2) {
-        std::cerr << "Usage: AxleShaderPrewarmTests <cpu|dx12|vulkan|opengl>\n";
+        std::cerr << "Usage: KiteShaderPrewarmTests <cpu|dx12|vulkan|opengl>\n";
         return 2;
     }
 

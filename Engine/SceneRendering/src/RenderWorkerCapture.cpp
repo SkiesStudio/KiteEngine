@@ -1,9 +1,9 @@
 #include "RenderWorkerCapture.hpp"
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
 #include <cstring>
 
-namespace Axle::Detail {
+namespace Kite::Detail {
     bool CaptureWorkerRgba8(RenderService& service, RenderCpuImage& image, RHI::RHICompletionToken& completion) {
         using namespace RHI;
         auto& device = RHIDevice::Get();

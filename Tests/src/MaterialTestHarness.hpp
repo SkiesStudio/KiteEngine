@@ -26,11 +26,11 @@
         } \
     } while (0)
 
-namespace Axle::MaterialTests {
+namespace Kite::MaterialTests {
 
     struct ScopedTempDir {
         std::filesystem::path Path;
-        ScopedTempDir(const std::string& prefix = "axle_mat_unit") {
+        ScopedTempDir(const std::string& prefix = "kite_mat_unit") {
             auto base = std::filesystem::temp_directory_path();
             auto now = std::chrono::high_resolution_clock::now().time_since_epoch().count();
             Path = base / (prefix + "_" + std::to_string(now));
@@ -43,5 +43,5 @@ namespace Axle::MaterialTests {
         }
     };
 
-} // namespace Axle::MaterialTests
+} // namespace Kite::MaterialTests
 

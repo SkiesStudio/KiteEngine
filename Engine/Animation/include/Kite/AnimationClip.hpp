@@ -1,0 +1,192 @@
+#pragma once
+#include <Kite/Skeleton.hpp>
+#include <Kite/AnimationPose.hpp>
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <string>
+#include <vector>
+#include <unordered_map>
+#include <memory>
+#include <cstdint>
+
+namespace Kite {
+
+    using AnimationId = std::string;
+
+    enum class AnimationInterpolation : uint32_t { Step = 0, Linear = 1, CubicSpline = 2, StepNext = 3 };
+
+    struct AnimationEventDefinition {
+        AnimationId Id;
+        std::string Name;
+        float Time = 0.0f; // Seconds
+        std::string StringParam;
+        float FloatParam = 0.0f;
+        int32_t IntParam = 0;
+        std::string JointRef;
+
+        bool Validate(float clipDuration = 0.0f, std::vector<std::string>* outErrors = nullptr) const;
+    };
+
+    struct SyncMarkerDefinition {
+        AnimationId Id;
+        std::string Name;
+        float Time = 0.0f; // Seconds
+
+        bool Validate(float clipDuration = 0.0f, std::vector<std::string>* outErrors = nullptr) const;
+    };
+
+    enum class RootMotionMode : uint32_t {
+        None = 0,
+        RootBone = 1,
+        LocomotionBone = 2
+    };
+
+    struct RootMotionConfig {
+        RootMotionMode Mode = RootMotionMode::None;
+        std::string LocomotionBone;
+        bool ExtractTranslationX = false;
+        bool ExtractTranslationZ = false;
+        bool ExtractYaw = false;
+
+        bool Validate(std::vector<std::string>* outErrors = nullptr) const;
+    };
+
+    template<typename T>
+    struct Keyframe {
+        float TimeStamp = 0.0f; // In seconds
+        T Value{};
+        glm::vec4 InTangent{0}, OutTangent{0}; // xyz vectors, xyzw quaternion derivatives
+    };
+
+    struct ChannelKeyCursor {
+        uint32_t PosKey = 0;
+        uint32_t RotKey = 0;
+        uint32_t ScaleKey = 0;
+    };
+
+    struct CurveKeyCursor {
+        uint32_t Key = 0;
+    };
+
+    struct AnimationFloatCurve {
+        AnimationId Id;
+        std::string Name;
+        AnimationInterpolation Interpolation = AnimationInterpolation::Linear;
+        std::vector<Keyframe<float>> Keys;
+
+        float Evaluate(float time) const;
+        float Evaluate(float time, CurveKeyCursor& cursor) const;
+        bool Validate(float clipDuration = 0.0f, std::vector<std::string>* outErrors = nullptr) const;
+    };
+
+    struct AnimationChannel {
+        std::string BoneName;
+        int BoneIndex = -1; // Cached index in Skeleton
+
+        AnimationInterpolation PositionsInterpolation = AnimationInterpolation::Linear;
+        AnimationInterpolation RotationsInterpolation = AnimationInterpolation::Linear;
+        AnimationInterpolation ScalesInterpolation = AnimationInterpolation::Linear;
+        std::vector<Keyframe<glm::vec3>> Positions;
+        std::vector<Keyframe<glm::quat>> Rotations;
+        std::vector<Keyframe<glm::vec3>> Scales;
+
+        glm::vec3 InterpolatePosition(float time) const;
+        glm::quat InterpolateRotation(float time) const;
+        glm::vec3 InterpolateScale(float time) const;
+        glm::vec3 InterpolatePosition(float time, uint32_t& cursor) const;
+        glm::quat InterpolateRotation(float time, uint32_t& cursor) const;
+        glm::vec3 InterpolateScale(float time, uint32_t& cursor) const;
+        glm::mat4 EvaluateTransform(float time) const;
+        BoneTransform EvaluateBoneTransform(float time) const;
+        BoneTransform EvaluateBoneTransform(float time, const BoneTransform& bind) const;
+        BoneTransform EvaluateBoneTransform(float time, const BoneTransform& bind, ChannelKeyCursor& cursor) const;
+    };
+
+    class AnimationClip {
+    public:
+        AnimationClip() = default;
+        AnimationClip(std::string name, float duration, float ticksPerSecond = 30.0f)
+            : m_Name(std::move(name)), m_Duration(duration), m_TicksPerSecond(ticksPerSecond) {}
+
+        const std::string& GetName() const { return m_Name; }
+        void SetName(const std::string& name) { m_Name = name; }
+
+        float GetDuration() const { return m_Duration; }
+        void SetDuration(float duration) { m_Duration = duration; }
+
+        float GetTicksPerSecond() const { return m_TicksPerSecond; }
+        void SetTicksPerSecond(float tps) { m_TicksPerSecond = tps; }
+
+        void AddChannel(const AnimationChannel& channel);
+        const AnimationChannel* FindChannel(const std::string& boneName) const;
+        const AnimationChannel* FindChannel(int boneIndex) const;
+
+        const std::vector<AnimationChannel>& GetChannels() const { return m_Channels; }
+        std::vector<AnimationChannel>& GetChannels() { return m_Channels; }
+        size_t GetChannelCount() const { return m_Channels.size(); }
+
+        const std::vector<AnimationEventDefinition>& GetEvents() const { return m_Events; }
+        void SetEvents(std::vector<AnimationEventDefinition> events) { m_Events = std::move(events); }
+
+        const std::vector<SyncMarkerDefinition>& GetSyncMarkers() const { return m_SyncMarkers; }
+        void SetSyncMarkers(std::vector<SyncMarkerDefinition> markers) { m_SyncMarkers = std::move(markers); }
+
+        const RootMotionConfig& GetRootMotion() const { return m_RootMotion; }
+        void SetRootMotion(RootMotionConfig config) { m_RootMotion = std::move(config); }
+
+        const std::vector<AnimationFloatCurve>& GetCurves() const { return m_Curves; }
+        void SetCurves(std::vector<AnimationFloatCurve> curves) { m_Curves = std::move(curves); }
+        const AnimationFloatCurve* FindCurve(const std::string& name) const;
+
+        bool Validate(const Skeleton* skeleton = nullptr, std::vector<std::string>* errors = nullptr) const;
+        bool RebuildDerivedData(const Skeleton* skeleton = nullptr, std::vector<std::string>* errors = nullptr);
+        bool ReplaceChannels(std::vector<AnimationChannel> channels, const Skeleton* skeleton = nullptr,
+                             std::vector<std::string>* errors = nullptr);
+
+        // Wrap or clamp time to clip duration
+        float WrapTime(float time, bool loop = true) const;
+
+        // Build fast direct boneIndex -> channelIndex lookup table for a target skeleton.
+        void BuildBoneChannelMap(const Skeleton& skeleton, std::vector<int>& outBoneToChannel) const;
+
+        // Sample local bone poses using pre-validated rig binding (zero steady-state heap allocation).
+        bool SamplePosePrebound(float time, const Skeleton& skeleton,
+                                const std::vector<int>& boneToChannel,
+                                const std::vector<BoneTransform>& bindPose,
+                                AnimationPose& outPose, bool loop = true,
+                                ChannelKeyCursor* cursors = nullptr) const;
+        bool SamplePosePreboundMasked(float time, const Skeleton& skeleton,
+                                      const std::vector<int>& boneToChannel,
+                                      const std::vector<BoneTransform>& bindPose,
+                                      const BoneLODPlan& lodPlan,
+                                      AnimationPose& outPose, bool loop = true,
+                                      ChannelKeyCursor* cursors = nullptr) const;
+        void SampleCurves(float time, bool loop,
+                          std::span<const int32_t> curveToProgramCurve,
+                          CurveKeyCursor* cursors,
+                          float* outProgramCurveValues,
+                          size_t programCurveCount) const;
+
+        // Sample local bone poses at time t for a given skeleton (into raw matrices or AnimationPose)
+        bool SamplePose(float time, const Skeleton& skeleton, std::vector<glm::mat4>& outLocalTransforms, bool loop = true) const;
+        bool SamplePose(float time, const Skeleton& skeleton, AnimationPose& outPose, bool loop = true) const;
+
+        // Hierarchical forward kinematics solving global transforms: Global[i] = Global[parent] * Local[i]
+        static bool ComputeGlobalPose(const Skeleton& skeleton, const std::vector<glm::mat4>& localTransforms, std::vector<glm::mat4>& outGlobalMatrices);
+
+        // Compute final GPU skinning palette matrices: Skinning[i] = Global[i] * InverseBindMatrix[i]
+        static bool ComputeSkinningMatrices(const Skeleton& skeleton, const std::vector<glm::mat4>& globalMatrices, std::vector<glm::mat4>& outSkinningMatrices);
+
+    private:
+        std::string m_Name;
+        float m_Duration = 0.0f;
+        float m_TicksPerSecond = 30.0f;
+        std::vector<AnimationChannel> m_Channels;
+        std::vector<AnimationEventDefinition> m_Events;
+        std::vector<SyncMarkerDefinition> m_SyncMarkers;
+        RootMotionConfig m_RootMotion;
+        std::vector<AnimationFloatCurve> m_Curves;
+        std::unordered_map<std::string, size_t> m_BoneChannelMap;
+    };
+
+}

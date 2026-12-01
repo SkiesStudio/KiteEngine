@@ -1,7 +1,7 @@
-#include <Axle/VertexArray.hpp>
+#include <Kite/VertexArray.hpp>
 #include <glad/glad.h>
 
-namespace Axle {
+namespace Kite {
 
     static GLenum ShaderDataTypeToOpenGLBaseType(ShaderDataType type) {
         switch (type) {

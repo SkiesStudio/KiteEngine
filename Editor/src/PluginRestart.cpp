@@ -5,7 +5,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-namespace Axle {
+namespace Kite {
 namespace {
 struct Handle {
     HANDLE Value = nullptr;
@@ -22,7 +22,7 @@ std::wstring Quote(const std::wstring& argument) {
     result.append(slashes * 2, L'\\'); return result + L'"';
 }
 std::wstring EventName(const std::string& channel, const wchar_t* suffix) {
-    return L"Local\\AxleRestart-" + std::wstring(channel.begin(), channel.end()) + suffix;
+    return L"Local\\KiteRestart-" + std::wstring(channel.begin(), channel.end()) + suffix;
 }
 bool ValidChannel(const std::string& channel) {
     if (channel.empty() || channel.size() > 100) return false;

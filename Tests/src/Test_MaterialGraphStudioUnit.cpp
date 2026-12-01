@@ -1,13 +1,13 @@
 #include "TestWorkspace.hpp"
 #include "ScopedAssetTestRoot.hpp"
-#include <Axle/ContentBrowserPanel.hpp>
-#include <Axle/SceneHierarchyPanel.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/MaterialGraphStudioPanel.hpp>
-#include <Axle/RHI/RHISlangCompiler.hpp>
+#include <Kite/ContentBrowserPanel.hpp>
+#include <Kite/SceneHierarchyPanel.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/MaterialGraphStudioPanel.hpp>
+#include <Kite/RHI/RHISlangCompiler.hpp>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <chrono>
@@ -20,7 +20,7 @@
 
 namespace {
 
-    using namespace Axle;
+    using namespace Kite;
 
     struct ImGuiTestContext {
         ImGuiContext* Previous = nullptr;
@@ -68,7 +68,7 @@ namespace {
         // Add Blackboard parameter + simulate drop from Blackboard onto Canvas at graph pos.
         CHECK(panel.Session().AddParameter("BaseTint", MaterialValue{MaterialValueType::Float3, {0.25f, 0.50f, 0.75f}}));
         const ImVec2 dropScreen = panel.Canvas().GraphToScreen({280.0f, 140.0f});
-        const uint64_t refID = panel.DropPayloadAtScreenPos("AXLE_MAT_PARAM", "BaseTint", dropScreen);
+        const uint64_t refID = panel.DropPayloadAtScreenPos("KITE_MAT_PARAM", "BaseTint", dropScreen);
         CHECK(refID != 0);
         const auto* refNode = panel.Session().FindNode(refID);
         CHECK(refNode && refNode->Type == "ParameterRef");
@@ -155,7 +155,7 @@ namespace {
         runFrame();
         CHECK(ctx.Context->ErrorCountCurrentFrame == 0);
 
-        const auto savedPath = workspace / "M_StudioInspectorRoundtrip.axleasset";
+        const auto savedPath = workspace / "M_StudioInspectorRoundtrip.kiteasset";
         std::string err;
         CHECK(panel.IsDirty());
         CHECK(panel.SaveDocumentAs(savedPath, &err));
@@ -206,14 +206,14 @@ namespace {
 
     bool TestContentBrowserCreateAndOpenRouting(const std::filesystem::path& workspace) {
         ImGuiTestContext ctx;
-        Axle::FileSystem::SetAssetDirectory(workspace);
+        Kite::FileSystem::SetAssetDirectory(workspace);
 
         const auto graphPath = ContentBrowserPanel::CreateNewMaterialGraph(workspace, "M_BrowserGraph");
         CHECK(!graphPath.empty() && std::filesystem::exists(graphPath));
         CHECK(MaterialGraphSession::InspectMaterialAssetFile(graphPath) == MaterialAssetFormat::Graph);
 
-        // Write a flat Material .axleasset directly to verify Content Browser discriminates types cleanly.
-        const auto flatPath = workspace / "M_FlatMaterial.axleasset";
+        // Write a flat Material .kiteasset directly to verify Content Browser discriminates types cleanly.
+        const auto flatPath = workspace / "M_FlatMaterial.kiteasset";
         CHECK(FileSystem::WriteTextFileAtomically(
             flatPath, "Material {\n    name: \"M_FlatMaterial\"\n    roughness: 0.4\n}\n"));
         CHECK(MaterialGraphSession::InspectMaterialAssetFile(flatPath) == MaterialAssetFormat::Flat);
@@ -253,7 +253,7 @@ namespace {
         std::filesystem::create_directories(uiRoot);
 
         // 1. Author a Material Graph asset with exposed Float + Float3 parameters and a flat Material asset.
-        const auto graphPath = uiRoot / "M_InspectorGraph.axleasset";
+        const auto graphPath = uiRoot / "M_InspectorGraph.kiteasset";
         {
             MaterialGraphDocument doc = MaterialGraph::Create("M_InspectorGraph");
             doc.Identity = 7766554433221100ULL;
@@ -272,12 +272,12 @@ namespace {
         }
         const std::string graphBytesBefore = FileSystem::ReadTextFile(graphPath);
 
-        const auto flatPath = uiRoot / "M_InspectorFlat.axleasset";
+        const auto flatPath = uiRoot / "M_InspectorFlat.kiteasset";
         CHECK(FileSystem::WriteTextFileAtomically(
             flatPath,
             "Material {\n    identity: 5544332211009988\n    name: \"M_InspectorFlat\"\n    roughness: 0.35\n    metallic: 0.9\n}\n"));
 
-        Axle::Tests::ScopedAssetTestRoot ownedAssets(uiRoot);
+        Kite::Tests::ScopedAssetTestRoot ownedAssets(uiRoot);
 
         // 2. SaveMaterialAsset must NEVER overwrite type: "Graph" files, and Load/Apply must discriminate without Material::Load on Graph.
         MaterialComponent probe;
@@ -600,7 +600,7 @@ namespace {
 
     bool TestCloseSwitchAndConcurrentCompilerSafety(const std::filesystem::path& workspace) {
         ImGuiTestContext ctx;
-        const auto altPath = workspace / "M_SwitchTarget.axleasset";
+        const auto altPath = workspace / "M_SwitchTarget.kiteasset";
         {
             auto doc = MaterialGraph::Create("SwitchTarget");
             CHECK(MaterialGraph::Save(altPath, doc));
@@ -733,8 +733,8 @@ namespace {
         tabA.SetOpen(true);
         tabB.SetOpen(true);
 
-        const auto pathA = workspace / "M_TabA.axleasset";
-        const auto pathB = workspace / "M_TabB.axleasset";
+        const auto pathA = workspace / "M_TabA.kiteasset";
+        const auto pathB = workspace / "M_TabB.kiteasset";
         {
             auto docA = MaterialGraph::Create("TabA");
             auto docB = MaterialGraph::Create("TabB");
@@ -779,8 +779,8 @@ namespace {
             CHECK(ctx.Context->ErrorCountCurrentFrame == 0);
         }
 
-        CHECK(tabA.GetCurrentPath().has_value() && tabA.GetCurrentPath()->filename() == "M_TabA.axleasset");
-        CHECK(tabB.GetCurrentPath().has_value() && tabB.GetCurrentPath()->filename() == "M_TabB.axleasset");
+        CHECK(tabA.GetCurrentPath().has_value() && tabA.GetCurrentPath()->filename() == "M_TabA.kiteasset");
+        CHECK(tabB.GetCurrentPath().has_value() && tabB.GetCurrentPath()->filename() == "M_TabB.kiteasset");
 
         tabA.Shutdown();
         tabB.Shutdown();
@@ -827,11 +827,11 @@ namespace {
 }
 
 int main() {
-    Axle::Tests::InitializeWorkspace();
+    Kite::Tests::InitializeWorkspace();
     const auto workspace = std::filesystem::temp_directory_path() /
-        ("axle_mg_studio_unit_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        ("kite_mg_studio_unit_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::filesystem::create_directories(workspace);
-    Axle::FileSystem::SetAssetDirectory(workspace);
+    Kite::FileSystem::SetAssetDirectory(workspace);
 
     const std::pair<const char*, bool(*)()> cases[] = {
         {"Blackboard rename, drag-to-ParameterRef and Apply", TestBlackboardRenameDragAndApply},

@@ -1,16 +1,16 @@
-#include <Axle/CanvasRenderer.hpp>
-#include <Axle/CanvasRenderPacket.hpp>
-#include <Axle/ImageTextureCache.hpp>
-#include <Axle/RuntimeRenderTargetRegistry.hpp>
-#include <Axle/Shader.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/RHI/RHIDescriptorRing.hpp>
-#include <Axle/RHI/RHIFrameContext.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHISampler.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/CanvasRenderer.hpp>
+#include <Kite/CanvasRenderPacket.hpp>
+#include <Kite/ImageTextureCache.hpp>
+#include <Kite/RuntimeRenderTargetRegistry.hpp>
+#include <Kite/Shader.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/RHI/RHIDescriptorRing.hpp>
+#include <Kite/RHI/RHIFrameContext.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHISampler.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/Log.hpp>
 #include "CanvasShaderSource.hpp"
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
@@ -19,7 +19,7 @@
 #include <limits>
 #include <unordered_map>
 
-namespace Axle {
+namespace Kite {
     using namespace RHI;
 
     struct CanvasRenderer::Storage {
@@ -570,4 +570,4 @@ namespace Axle {
             target);
     }
 
-} // namespace Axle
+} // namespace Kite

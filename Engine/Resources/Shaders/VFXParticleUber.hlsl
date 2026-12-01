@@ -1,17 +1,17 @@
 // =============================================================================
-// Axle Engine - VFXParticleUber.hlsl
+// Kite Engine - VFXParticleUber.hlsl
 // SM 6.0 space7 Vertex-Pulling Particle Pipeline (D3D12 DXIL & Vulkan 1.3 SPIR-V)
 // Zero Push Constants (256B Dynamic Root CBV at b0, space0)
 // Supports Unlit, VolumetricWrap, StandardPBR across all 5 Blend Modes
 // =============================================================================
 
-#define AXLE_VFX_DRAW_CONSTANTS_REGISTER b0
+#define KITE_VFX_DRAW_CONSTANTS_REGISTER b0
 #include "VFXVertexPullCommon.hlsli"
 
-#define AXLE_FROXEL_CONSTANTS_REGISTER b7
+#define KITE_FROXEL_CONSTANTS_REGISTER b7
 #include "FroxelFogCommon.hlsli"
 
-#define AXLE_DDGI_CBUFFER_REGISTER b8
+#define KITE_DDGI_CBUFFER_REGISTER b8
 #include "DDGICommon.hlsli"
 
 cbuffer SceneConstants : register(b1, space0) {

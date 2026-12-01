@@ -1,7 +1,7 @@
-#include <Axle/PluginRuntime.hpp>
-#include <Axle/PluginSDK.hpp>
+#include <Kite/PluginRuntime.hpp>
+#include <Kite/PluginSDK.hpp>
 #include <iostream>
-using namespace Axle::PluginRuntime;
+using namespace Kite::PluginRuntime;
 namespace {
 int destroyed = 0, stopped = 0;
 bool failStart = false;
@@ -17,7 +17,7 @@ void Stop() { ++stopped; }
 int main() {
     RegistrationRegistry registry;
     LoadRequest request;
-    request.Expected.Product = Axle::Plugin::ProductKind::Runtime;
+    request.Expected.Product = Kite::Plugin::ProductKind::Runtime;
     request.Expected.PluginId = "test.static"; request.Expected.ModuleName = "static-module";
     request.Expected.Configuration = "test"; request.Expected.SdkFingerprint = "sdk"; request.Expected.ToolchainFingerprint = "toolchain";
     NativePlugin module;

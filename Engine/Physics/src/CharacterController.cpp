@@ -1,11 +1,11 @@
-#include <Axle/CharacterController.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/CharacterController.hpp>
+#include <Kite/Log.hpp>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <algorithm>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 
     CharacterController::CharacterController(PhysicsScene& scene,
                                              const glm::vec3& position,
@@ -67,7 +67,7 @@ namespace Axle {
 
         JPH::Shape::ShapeResult shapeResult = standShape->Create();
         if (!shapeResult.IsValid()) {
-            AXLE_CORE_ERROR("Failed to create CharacterController capsule shape: {0}", shapeResult.GetError().c_str());
+            KITE_CORE_ERROR("Failed to create CharacterController capsule shape: {0}", shapeResult.GetError().c_str());
             return;
         }
 

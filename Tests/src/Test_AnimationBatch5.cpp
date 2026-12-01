@@ -1,24 +1,24 @@
 #include "AnimationTestHarness.hpp"
 
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AnimationDefinition.hpp>
-#include <Axle/AnimationDocumentCommon.hpp>
-#include <Axle/AnimationResources.hpp>
-#include <Axle/AnimationRetargeter.hpp>
-#include <Axle/ProjectCooker.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/AssetMetadataSerializer.hpp>
-#include <Axle/AssetTypes.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/RetargetEditorDocument.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneSerializer.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationDefinition.hpp>
+#include <Kite/AnimationDocumentCommon.hpp>
+#include <Kite/AnimationResources.hpp>
+#include <Kite/AnimationRetargeter.hpp>
+#include <Kite/ProjectCooker.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/AssetMetadataSerializer.hpp>
+#include <Kite/AssetTypes.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/RetargetEditorDocument.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneSerializer.hpp>
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -39,21 +39,21 @@ namespace {
         Batch5Scratch() {
             const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
             Root = std::filesystem::weakly_canonical(std::filesystem::temp_directory_path()) /
-                   ("axle_batch5_" + std::to_string(tick));
+                   ("kite_batch5_" + std::to_string(tick));
             Assets = Root / "assets";
             std::filesystem::create_directories(Assets);
-            OriginalAssetDir = Axle::FileSystem::GetAssetDirectory();
+            OriginalAssetDir = Kite::FileSystem::GetAssetDirectory();
         }
 
         ~Batch5Scratch() {
             if (Mounted) {
-                Axle::FileSystem::UnmountPackage();
+                Kite::FileSystem::UnmountPackage();
                 Mounted = false;
             }
-            Axle::AssetManager::Shutdown();
+            Kite::AssetManager::Shutdown();
             if (!OriginalAssetDir.empty()) {
-                Axle::FileSystem::SetAssetDirectory(OriginalAssetDir);
-                Axle::AssetManager::Init(OriginalAssetDir);
+                Kite::FileSystem::SetAssetDirectory(OriginalAssetDir);
+                Kite::AssetManager::Init(OriginalAssetDir);
             }
             std::error_code ec;
             std::filesystem::remove_all(Root, ec);
@@ -63,20 +63,20 @@ namespace {
     struct Batch5JobGuard {
         bool DidInit = false;
         Batch5JobGuard() {
-            if (!Axle::JobSystem::IsInitialized()) {
-                Axle::JobSystem::Init(2);
+            if (!Kite::JobSystem::IsInitialized()) {
+                Kite::JobSystem::Init(2);
                 DidInit = true;
             }
         }
         ~Batch5JobGuard() {
             if (DidInit) {
-                Axle::JobSystem::Shutdown();
+                Kite::JobSystem::Shutdown();
             }
         }
     };
 
-    Axle::Bone MakeRigBone(int id, const char* name, int parent, const glm::vec3& pos, const glm::quat& rot) {
-        Axle::Bone b;
+    Kite::Bone MakeRigBone(int id, const char* name, int parent, const glm::vec3& pos, const glm::quat& rot) {
+        Kite::Bone b;
         b.ID = id;
         b.Name = name;
         b.ParentID = parent;
@@ -88,8 +88,8 @@ namespace {
         return b;
     }
 
-    Axle::SkeletonDefinition BuildSourceRigDef() {
-        Axle::SkeletonDefinition def;
+    Kite::SkeletonDefinition BuildSourceRigDef() {
+        Kite::SkeletonDefinition def;
         def.Id = "b5-skel-src";
         def.Name = "SourceMannequin";
         def.Bones = {
@@ -98,12 +98,12 @@ namespace {
             MakeRigBone(2, "Spine",    1, glm::vec3(0.0f, 0.5f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f)),
             MakeRigBone(3, "SrcArmL",  2, glm::vec3(-0.2f, 0.4f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f))
         };
-        def.CompatibilitySignature = Axle::SkeletonDefinition::ComputeSignature(def.Bones);
+        def.CompatibilitySignature = Kite::SkeletonDefinition::ComputeSignature(def.Bones);
         return def;
     }
 
-    Axle::SkeletonDefinition BuildTargetRigDef() {
-        Axle::SkeletonDefinition def;
+    Kite::SkeletonDefinition BuildTargetRigDef() {
+        Kite::SkeletonDefinition def;
         def.Id = "b5-skel-tgt";
         def.Name = "TargetGolem";
         def.Bones = {
@@ -113,29 +113,29 @@ namespace {
             MakeRigBone(3, "TgtArmL",    2, glm::vec3(-0.35f, 0.6f, 0.0f), glm::angleAxis(glm::radians(-25.0f), glm::vec3(0.0f, 0.0f, 1.0f))),
             MakeRigBone(4, "HandAttach", 3, glm::vec3(0.0f, -0.55f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f))
         };
-        def.CompatibilitySignature = Axle::SkeletonDefinition::ComputeSignature(def.Bones);
+        def.CompatibilitySignature = Kite::SkeletonDefinition::ComputeSignature(def.Bones);
         return def;
     }
 
-    Axle::AnimationClipDefinition BuildSourceActionClip(const Axle::SkeletonDefinition& srcRig) {
-        Axle::AnimationClipDefinition c;
+    Kite::AnimationClipDefinition BuildSourceActionClip(const Kite::SkeletonDefinition& srcRig) {
+        Kite::AnimationClipDefinition c;
         c.Id = "b5-clip-src";
         c.Name = "PowerStrike";
-        c.SkeletonRef = "Source_Rig.axleasset";
+        c.SkeletonRef = "Source_Rig.kiteasset";
         c.CompatibilitySignature = srcRig.CompatibilitySignature;
         c.Duration = 1.0f;
         c.FrameRate = 30.0f;
         c.SyncMarkers = { { "sm-strike", "Impact", 0.5f } };
         c.Events = { { "ev-strike", "StrikeHit", 0.5f, "heavy", 2.0f, 42, "SrcArmL" } };
-        c.RootMotion.Mode = Axle::RootMotionMode::RootBone;
+        c.RootMotion.Mode = Kite::RootMotionMode::RootBone;
         c.RootMotion.ExtractTranslationZ = true;
 
-        Axle::AnimationChannel rootCh;
+        Kite::AnimationChannel rootCh;
         rootCh.BoneName = "Root";
         rootCh.Positions = { { 0.0f, glm::vec3(0.0f) }, { 1.0f, glm::vec3(0.0f, 0.0f, 1.0f) } };
         c.Channels.push_back(rootCh);
 
-        Axle::AnimationChannel armCh;
+        Kite::AnimationChannel armCh;
         armCh.BoneName = "SrcArmL";
         armCh.Rotations = {
             { 0.0f, glm::quat(1.0f, 0.0f, 0.0f, 0.0f) },
@@ -146,7 +146,7 @@ namespace {
     }
 
     bool TestProfileCodecDiscoveryAndAssetManagerRefRelink() {
-        using namespace Axle;
+        using namespace Kite;
         Batch5Scratch scratch;
         FileSystem::SetAssetDirectory(scratch.Assets);
         AssetManager::Init(scratch.Assets);
@@ -155,11 +155,11 @@ namespace {
         const SkeletonDefinition tgtRig = BuildTargetRigDef();
         const AnimationClipDefinition srcClip = BuildSourceActionClip(srcRig);
 
-        const auto srcRigPath = scratch.Assets / "Source_Rig.axleasset";
-        const auto tgtRigPath = scratch.Assets / "Target_Rig.axleasset";
-        const auto srcClipPath = scratch.Assets / "PowerStrike.axleasset";
-        const auto profilePath = scratch.Assets / "SrcToGolem.axleasset";
-        const auto bakedPath = scratch.Assets / "GolemStrike.axleasset";
+        const auto srcRigPath = scratch.Assets / "Source_Rig.kiteasset";
+        const auto tgtRigPath = scratch.Assets / "Target_Rig.kiteasset";
+        const auto srcClipPath = scratch.Assets / "PowerStrike.kiteasset";
+        const auto profilePath = scratch.Assets / "SrcToGolem.kiteasset";
+        const auto bakedPath = scratch.Assets / "GolemStrike.kiteasset";
 
         ANIMATION_CHECK(AnimationAssetCodec::SaveSkeleton(srcRigPath.string(), srcRig) &&
                         AnimationAssetCodec::SaveSkeleton(tgtRigPath.string(), tgtRig) &&
@@ -169,9 +169,9 @@ namespace {
         AnimationRetargetProfileDefinition prof;
         prof.Id = "b5-prof";
         prof.Name = "SrcToGolem";
-        prof.SourceSkeletonRef = "Source_Rig.axleasset";
+        prof.SourceSkeletonRef = "Source_Rig.kiteasset";
         prof.SourceRigSignature = srcRig.CompatibilitySignature;
-        prof.TargetSkeletonRef = "Target_Rig.axleasset";
+        prof.TargetSkeletonRef = "Target_Rig.kiteasset";
         prof.TargetRigSignature = tgtRig.CompatibilitySignature;
         prof.SourceRootBoneName = "Root";
         prof.TargetRootBoneName = "TgtRoot";
@@ -183,12 +183,12 @@ namespace {
             { "m3", "SrcArmL", "", "TgtArmL",   "", RetargetChainRole::ArmLeft, true }
         };
 
-        ANIMATION_CHECK(AnimationAssetCodec::SaveRetargetProfile(profilePath.string(), prof), "Save AnimationRetargetProfile .axleasset");
+        ANIMATION_CHECK(AnimationAssetCodec::SaveRetargetProfile(profilePath.string(), prof), "Save AnimationRetargetProfile .kiteasset");
         ANIMATION_CHECK(GetAssetTypeFromPath(profilePath) == AssetType::AnimationRetargetProfile,
                         "GetAssetTypeFromPath classifies RetargetProfile by AssetKind");
         ANIMATION_CHECK(AssetMetadataSerializer::IsNativeAsset(profilePath) &&
                         !AssetMetadataSerializer::IsNativeAsset("foo.retargetprofile"),
-                        "AssetMetadataSerializer accepts .axleasset and rejects removed legacy .retargetprofile");
+                        "AssetMetadataSerializer accepts .kiteasset and rejects removed legacy .retargetprofile");
 
         AnimationRetargetProfileDefinition reloadedProf;
         std::string err;
@@ -198,54 +198,54 @@ namespace {
         // Publish initial baked target clip with provenance refs
         RetargetBakeOptions opts;
         opts.OutputClipName = "GolemStrike";
-        opts.SourceClipRef = "PowerStrike.axleasset";
-        opts.SourceSkeletonRef = "Source_Rig.axleasset";
-        opts.TargetSkeletonRef = "Target_Rig.axleasset";
-        opts.RetargetProfileRef = "SrcToGolem.axleasset";
+        opts.SourceClipRef = "PowerStrike.kiteasset";
+        opts.SourceSkeletonRef = "Source_Rig.kiteasset";
+        opts.TargetSkeletonRef = "Target_Rig.kiteasset";
+        opts.RetargetProfileRef = "SrcToGolem.kiteasset";
         const auto publishRes = AnimationRetargeter::BakeAndPublishToFile(bakedPath.string(), srcClip, srcRig, tgtRig, prof, opts);
         ANIMATION_CHECK(publishRes.Success, "Baked and published initial GolemStrike clip");
 
         // AssetManager scan & RelocateAsset rewrites *Ref inside BOTH RetargetProfile and BakedClip provenance!
         AssetManager::Sync();
-        const auto* profMeta = AssetManager::GetMetadata("SrcToGolem.axleasset");
+        const auto* profMeta = AssetManager::GetMetadata("SrcToGolem.kiteasset");
         ANIMATION_CHECK(profMeta != nullptr && profMeta->Type == AssetType::AnimationRetargetProfile && profMeta->Handle != 0,
                         "AssetManager indexed RetargetProfile with AF-01 UUID");
 
         std::filesystem::create_directories(scratch.Assets / "Rigs");
         std::string relocErr;
-        ANIMATION_CHECK(AssetManager::RelocateAsset("Source_Rig.axleasset", "Rigs/Source_Rig_Moved.axleasset", &relocErr),
-                        "AssetManager relocated Source_Rig.axleasset");
+        ANIMATION_CHECK(AssetManager::RelocateAsset("Source_Rig.kiteasset", "Rigs/Source_Rig_Moved.kiteasset", &relocErr),
+                        "AssetManager relocated Source_Rig.kiteasset");
 
         AnimationRetargetProfileDefinition profAfterMove;
         AnimationClipDefinition bakedAfterMove;
         ANIMATION_CHECK(AnimationAssetCodec::LoadRetargetProfile(profilePath.string(), profAfterMove) &&
                         AnimationAssetCodec::LoadAnimationClip(bakedPath.string(), bakedAfterMove),
                         "Reloaded profile & baked clip after rig move");
-        ANIMATION_CHECK(profAfterMove.SourceSkeletonRef == "Rigs/Source_Rig_Moved.axleasset" &&
+        ANIMATION_CHECK(profAfterMove.SourceSkeletonRef == "Rigs/Source_Rig_Moved.kiteasset" &&
                         bakedAfterMove.RetargetProvenance.has_value() &&
-                        bakedAfterMove.RetargetProvenance->SourceSkeletonRef == "Rigs/Source_Rig_Moved.axleasset",
+                        bakedAfterMove.RetargetProvenance->SourceSkeletonRef == "Rigs/Source_Rig_Moved.kiteasset",
                         "AssetManager MoveAsset rewrote sourceSkeletonRef in both RetargetProfile and baked clip RetargetProvenance");
 
         return true;
     }
 
     bool TestRetargetDocumentLifecyclePreviewAndAtomicRebake() {
-        using namespace Axle;
+        using namespace Kite;
         Batch5Scratch scratch;
         FileSystem::SetAssetDirectory(scratch.Assets);
 
         const SkeletonDefinition srcRig = BuildSourceRigDef();
         const SkeletonDefinition tgtRig = BuildTargetRigDef();
         const AnimationClipDefinition srcClip = BuildSourceActionClip(srcRig);
-        const auto profilePath = scratch.Assets / "Profile.axleasset";
-        const auto bakedPath = scratch.Assets / "BakedAction.axleasset";
+        const auto profilePath = scratch.Assets / "Profile.kiteasset";
+        const auto bakedPath = scratch.Assets / "BakedAction.kiteasset";
 
         RetargetEditorDocument doc;
         ANIMATION_CHECK(doc.Modify("ConfigureProfile", [&](AnimationRetargetProfileDefinition& d) {
             d.Name = "StudioProfile";
-            d.SourceSkeletonRef = "Source_Rig.axleasset";
+            d.SourceSkeletonRef = "Source_Rig.kiteasset";
             d.SourceRigSignature = srcRig.CompatibilitySignature;
-            d.TargetSkeletonRef = "Target_Rig.axleasset";
+            d.TargetSkeletonRef = "Target_Rig.kiteasset";
             d.TargetRigSignature = tgtRig.CompatibilitySignature;
             d.SourceRootBoneName = "Root";
             d.TargetRootBoneName = "TgtRoot";
@@ -267,7 +267,7 @@ namespace {
         // Evaluate preview bake succeeds -> sets LastReadyBakedClip
         RetargetBakeOptions opts;
         opts.OutputClipName = "BakedAction";
-        opts.SourceClipRef = "PowerStrike.axleasset";
+        opts.SourceClipRef = "PowerStrike.kiteasset";
         ANIMATION_CHECK(doc.EvaluatePreviewBake(srcClip, srcRig, tgtRig, opts) && doc.GetLastReadyBakedClip() != nullptr,
                         "Initial EvaluatePreviewBake commits LastReadyBakedClip");
         const AnimationClipDefinition firstReady = *doc.GetLastReadyBakedClip();
@@ -324,7 +324,7 @@ namespace {
     }
 
     bool TestDependenciesAndDetachedSourceFreePackagedPlayback() {
-        using namespace Axle;
+        using namespace Kite;
         Batch5Scratch scratch;
         Batch5JobGuard jobs;
         FileSystem::SetAssetDirectory(scratch.Assets);
@@ -334,23 +334,23 @@ namespace {
         const SkeletonDefinition tgtRig = BuildTargetRigDef();
         const AnimationClipDefinition srcClip = BuildSourceActionClip(srcRig);
 
-        const auto srcRigPath = scratch.Assets / "Source_Rig.axleasset";
-        const auto tgtRigPath = scratch.Assets / "Target_Rig.axleasset";
-        const auto tgtMeshPath = scratch.Assets / "Target_Mesh.axleasset";
-        const auto tgtBinPath = scratch.Assets / "Target_Mesh.axlebin";
-        const auto srcClipPath = scratch.Assets / "Source_Action.axleasset";
-        const auto profPath = scratch.Assets / "HeroToGolem.axleasset";
-        const auto bakedClipPath = scratch.Assets / "Target_Action.axleasset";
-        const auto ctrlPath = scratch.Assets / "GolemController.axleasset";
-        const auto scenePath = scratch.Assets / "RetargetShowcase.axlescene";
+        const auto srcRigPath = scratch.Assets / "Source_Rig.kiteasset";
+        const auto tgtRigPath = scratch.Assets / "Target_Rig.kiteasset";
+        const auto tgtMeshPath = scratch.Assets / "Target_Mesh.kiteasset";
+        const auto tgtBinPath = scratch.Assets / "Target_Mesh.kitebin";
+        const auto srcClipPath = scratch.Assets / "Source_Action.kiteasset";
+        const auto profPath = scratch.Assets / "HeroToGolem.kiteasset";
+        const auto bakedClipPath = scratch.Assets / "Target_Action.kiteasset";
+        const auto ctrlPath = scratch.Assets / "GolemController.kiteasset";
+        const auto scenePath = scratch.Assets / "RetargetShowcase.kitescene";
         const auto rawFbxStub = scratch.Assets / "mocap_source.fbx";
 
         AnimationRetargetProfileDefinition prof;
         prof.Id = "b5-det-prof";
         prof.Name = "DetachedProf";
-        prof.SourceSkeletonRef = "Source_Rig.axleasset";
+        prof.SourceSkeletonRef = "Source_Rig.kiteasset";
         prof.SourceRigSignature = srcRig.CompatibilitySignature;
-        prof.TargetSkeletonRef = "Target_Rig.axleasset";
+        prof.TargetSkeletonRef = "Target_Rig.kiteasset";
         prof.TargetRigSignature = tgtRig.CompatibilitySignature;
         prof.SourceRootBoneName = "Root";
         prof.TargetRootBoneName = "TgtRoot";
@@ -376,10 +376,10 @@ namespace {
 
         RetargetBakeOptions opts;
         opts.OutputClipName = "TargetAction";
-        opts.SourceClipRef = "Source_Action.axleasset";
-        opts.SourceSkeletonRef = "Source_Rig.axleasset";
-        opts.TargetSkeletonRef = "Target_Rig.axleasset";
-        opts.RetargetProfileRef = "HeroToGolem.axleasset";
+        opts.SourceClipRef = "Source_Action.kiteasset";
+        opts.SourceSkeletonRef = "Source_Rig.kiteasset";
+        opts.TargetSkeletonRef = "Target_Rig.kiteasset";
+        opts.RetargetProfileRef = "HeroToGolem.kiteasset";
         const RetargetBakeResult bakedRes = AnimationRetargeter::BakeAndPublishToFile(bakedClipPath.string(), srcClip, srcRig, tgtRig, prof, opts);
         ANIMATION_CHECK(bakedRes.Success, "Baked target clip cleanly");
 
@@ -405,11 +405,11 @@ namespace {
         AnimatorControllerDefinition ctrl;
         ctrl.Id = "b5-tgt-ctrl";
         ctrl.Name = "GolemCtrl";
-        ctrl.SkeletonRef = "Target_Rig.axleasset";
+        ctrl.SkeletonRef = "Target_Rig.kiteasset";
         ctrl.CompatibilitySignature = tgtRig.CompatibilitySignature;
         ctrl.EntryStateId = "s-strike";
         ctrl.States = {
-            { "s-strike", "Strike", AnimationNodeType::Clip, "Target_Action.axleasset", 1.0f, false }
+            { "s-strike", "Strike", AnimationNodeType::Clip, "Target_Action.kiteasset", 1.0f, false }
         };
         ANIMATION_CHECK(AnimationAssetCodec::SaveAnimatorController(ctrlPath.string(), ctrl), "Save Target Controller");
 
@@ -428,8 +428,8 @@ namespace {
         SkeletalMeshDefinition tgtMeshDef;
         tgtMeshDef.Id = "b5-tgt-mesh";
         tgtMeshDef.Name = "TargetMesh";
-        tgtMeshDef.SkeletonRef = "Target_Rig.axleasset";
-        tgtMeshDef.GeometryRef = "Target_Mesh.axlebin";
+        tgtMeshDef.SkeletonRef = "Target_Rig.kiteasset";
+        tgtMeshDef.GeometryRef = "Target_Mesh.kitebin";
         tgtMeshDef.MaterialSlots = tgtGeo.MaterialSlots;
         ANIMATION_CHECK(AnimationAssetCodec::SaveSkeletalMesh(tgtMeshPath.string(), tgtMeshDef), "Save Target Mesh");
 
@@ -437,18 +437,18 @@ namespace {
             Scene authoringScene;
             Entity golem = authoringScene.CreateEntity("GolemHero");
             auto& smc = golem.AddComponent<SkeletalMeshComponent>();
-            smc.AssetPath = "Target_Mesh.axleasset";
+            smc.AssetPath = "Target_Mesh.kiteasset";
             auto& ac = golem.AddComponent<AnimatorComponent>();
-            ac.ControllerPath = "GolemController.axleasset";
+            ac.ControllerPath = "GolemController.kiteasset";
             ac.ApplyRootMotion = true;
             auto& ccc = golem.AddComponent<CharacterControllerComponent>();
             ccc.ConsumeRootMotion = true;
             SceneSerializer ser(&authoringScene);
-            ANIMATION_CHECK(ser.Serialize(scenePath), "Save RetargetShowcase.axlescene");
+            ANIMATION_CHECK(ser.Serialize(scenePath), "Save RetargetShowcase.kitescene");
         }
 
         // Remove source-only authoring files BEFORE cooking runtime package to verify strict source-free closure
-        // AND keep HeroToGolem.axleasset + mocap_source.fbx in Assets to verify AssetCooker excludes them automatically!
+        // AND keep HeroToGolem.kiteasset + mocap_source.fbx in Assets to verify AssetCooker excludes them automatically!
         std::filesystem::remove(srcRigPath);
         std::filesystem::remove(srcClipPath);
         AssetManager::Sync();
@@ -463,28 +463,28 @@ namespace {
         ANIMATION_CHECK(cookRes.Success, "AssetCooker cooked target package");
 
         Package pkg;
-        ANIMATION_CHECK(pkg.Open(cookRes.PackagePath), "Open cooked .axlepak");
+        ANIMATION_CHECK(pkg.Open(cookRes.PackagePath), "Open cooked .kitepak");
         ANIMATION_CHECK(!pkg.HasEntry("mocap_source.fbx") &&
-                        !pkg.HasEntry("HeroToGolem.axleasset") &&
-                        !pkg.HasEntry("Source_Rig.axleasset") &&
-                        !pkg.HasEntry("Source_Action.axleasset"),
+                        !pkg.HasEntry("HeroToGolem.kiteasset") &&
+                        !pkg.HasEntry("Source_Rig.kiteasset") &&
+                        !pkg.HasEntry("Source_Action.kiteasset"),
                         "Detached package omits raw FBX, RetargetProfile, SourceRig, and SourceClip");
-        ANIMATION_CHECK(pkg.HasEntry("Target_Rig.axleasset") &&
-                        pkg.HasEntry("Target_Mesh.axleasset") &&
-                        pkg.HasEntry("Target_Mesh.axlebin") &&
-                        pkg.HasEntry("Target_Action.axleasset") &&
-                        pkg.HasEntry("GolemController.axleasset") &&
-                        pkg.HasEntry("RetargetShowcase.axlescene"),
+        ANIMATION_CHECK(pkg.HasEntry("Target_Rig.kiteasset") &&
+                        pkg.HasEntry("Target_Mesh.kiteasset") &&
+                        pkg.HasEntry("Target_Mesh.kitebin") &&
+                        pkg.HasEntry("Target_Action.kiteasset") &&
+                        pkg.HasEntry("GolemController.kiteasset") &&
+                        pkg.HasEntry("RetargetShowcase.kitescene"),
                         "Detached package contains only target runtime animation assets");
         pkg.Close();
 
-        // 3. Mount ONLY .axlepak against completely empty disk directory -> instantiate & run full fixed ticks!
+        // 3. Mount ONLY .kitepak against completely empty disk directory -> instantiate & run full fixed ticks!
         AssetManager::Shutdown();
         std::filesystem::remove_all(scratch.Assets);
         const auto emptyRuntimeRoot = scratch.Root / "detached_runtime";
         std::filesystem::create_directories(emptyRuntimeRoot);
         FileSystem::SetAssetDirectory(emptyRuntimeRoot);
-        ANIMATION_CHECK(FileSystem::MountPackage(cookRes.PackagePath), "Mount detached .axlepak with zero loose assets");
+        ANIMATION_CHECK(FileSystem::MountPackage(cookRes.PackagePath), "Mount detached .kitepak with zero loose assets");
         scratch.Mounted = true;
 
         {
@@ -497,7 +497,7 @@ namespace {
 
             auto rtScene = std::make_shared<Scene>();
             SceneSerializer rtSer(rtScene.get());
-            ANIMATION_CHECK(rtSer.Deserialize(FileSystem::ResolveAssetPath("RetargetShowcase.axlescene")),
+            ANIMATION_CHECK(rtSer.Deserialize(FileSystem::ResolveAssetPath("RetargetShowcase.kitescene")),
                             "Deserialized RetargetShowcase scene strictly from mounted VFS");
 
             auto animView = rtScene->GetRegistry().view<SkeletalMeshComponent, AnimatorComponent>();

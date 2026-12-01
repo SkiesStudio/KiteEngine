@@ -1,12 +1,12 @@
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneSerializer.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneSerializer.hpp>
 
 #include <filesystem>
 #include <fstream>
@@ -16,7 +16,7 @@
 #include <string>
 
 namespace {
-using namespace Axle;
+using namespace Kite;
 
 std::string Read(const std::filesystem::path& path) {
     std::ifstream input(path);
@@ -58,10 +58,10 @@ bool SamePayload(Entity a, Entity b) {
 
 bool Run(const std::string& scenario, const std::filesystem::path& workspace) {
     if (scenario == "assembly-editor-authored") {
-        const auto original = std::filesystem::path(AXLE_RETIREMENT_SOURCE_DIR)
-            / "Tests/Fixtures/Assets/prefabs/SportsCar_Prefab.axleasset";
-        const auto input = workspace / "SportsCar-input.axleasset";
-        const auto output = workspace / "SportsCar-saved.axleasset";
+        const auto original = std::filesystem::path(KITE_RETIREMENT_SOURCE_DIR)
+            / "Tests/Fixtures/Assets/prefabs/SportsCar_Prefab.kiteasset";
+        const auto input = workspace / "SportsCar-input.kiteasset";
+        const auto output = workspace / "SportsCar-saved.kiteasset";
         std::filesystem::copy_file(original, input, std::filesystem::copy_options::overwrite_existing);
         if (Read(input).find("VehicleComponent") == std::string::npos) return false;
         const auto data = PrefabSerializer::LoadPrefabDocument(input);
@@ -104,7 +104,7 @@ bool Run(const std::string& scenario, const std::filesystem::path& workspace) {
         SceneSerializer serializer(&target);
         if (!serializer.DeserializeFromString(input)) return false;
         const auto output = serializer.SerializeToString();
-        std::ofstream(workspace / (scenario + ".axlescene")) << output;
+        std::ofstream(workspace / (scenario + ".kitescene")) << output;
         std::cout << "original_section_retained=" << (output.find(section) != std::string::npos) << '\n';
         return output.find(section) != std::string::npos;
     }
@@ -115,11 +115,11 @@ bool Run(const std::string& scenario, const std::filesystem::path& workspace) {
             lines.push_back("  TorqueCurve: [900, 7000]");
             lines.push_back("# authored note");
         }
-        const auto path = workspace / (scenario + "-input.axleasset");
+        const auto path = workspace / (scenario + "-input.kiteasset");
         if (!PrefabSerializer::Serialize(path, car)) return false;
         if (scenario == "assembly-editor") {
             const auto data = PrefabSerializer::LoadPrefabDocument(path);
-            const auto output = workspace / "assembly-editor-saved.axleasset";
+            const auto output = workspace / "assembly-editor-saved.kiteasset";
             if (!data.IsValid || !PrefabSerializer::SavePrefabDocument(output, data)) return false;
             const bool kept = Read(output).find("VehicleComponent") != std::string::npos;
             std::cout << "editor_kept_legacy=" << kept << '\n';
@@ -164,7 +164,7 @@ bool Run(const std::string& scenario, const std::filesystem::path& workspace) {
 
 int main(int argc, char** argv) {
     if (argc != 3) {
-        std::cerr << "Usage: AxleVehicleRetirementReview <scenario> <writable-workspace>\n";
+        std::cerr << "Usage: KiteVehicleRetirementReview <scenario> <writable-workspace>\n";
         return 2;
     }
     Log::Init();

@@ -1,25 +1,25 @@
 #include "MaterialTestHarness.hpp"
 #include "ScopedAssetTestRoot.hpp"
-#include <Axle/Material.hpp>
-#include <Axle/MaterialComponentCodec.hpp>
-#include <Axle/MaterialGraph.hpp>
-#include <Axle/MaterialGraphSession.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/ShaderPropertyPersistence.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/MaterialCache.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
+#include <Kite/Material.hpp>
+#include <Kite/MaterialComponentCodec.hpp>
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialGraphSession.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/ShaderPropertyPersistence.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/MaterialCache.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
 #include <sstream>
 #include <fstream>
 #include <unordered_set>
 
-using namespace Axle;
-using namespace Axle::MaterialTests;
+using namespace Kite;
+using namespace Kite::MaterialTests;
 
 namespace {
 
@@ -31,7 +31,7 @@ namespace {
             {"Rubber_Gray",0,.75f,false}, {"Glass_Clear",0,.04f,true}, {"Glass_Tinted",0,.09f,true}};
         std::unordered_set<uint64_t> identities;
         for(const auto& preset:presets) {
-            const auto path=std::filesystem::path(AXLE_TEST_SOURCE_DIR)/"Samples/Sandbox/assets/materials"/(std::string(preset.File)+".axleasset");
+            const auto path=std::filesystem::path(KITE_TEST_SOURCE_DIR)/"Samples/Sandbox/assets/materials"/(std::string(preset.File)+".kiteasset");
             const auto before=FileSystem::ReadBinaryFile(path);
             uint64_t id=0;
             MAT_TEST_CHECK(FileSystem::ReadFileIdentity(path,id)&&id&&identities.insert(id).second,"Unique embedded Sandbox material identity");
@@ -64,13 +64,13 @@ namespace {
 
     bool TestGraphDocumentsCannotBeFlattened() {
         ScopedTempDir temp;
-        const auto source = FileSystem::ReadTextFile(std::filesystem::path(AXLE_TEST_SOURCE_DIR) /
-            "Tests/Fixtures/MaterialGraph/M_RustMetal.axleasset");
+        const auto source = FileSystem::ReadTextFile(std::filesystem::path(KITE_TEST_SOURCE_DIR) /
+            "Tests/Fixtures/MaterialGraph/M_RustMetal.kiteasset");
         MAT_TEST_CHECK(!source.empty(), "Approved graph fixture missing");
-        const auto path = temp.Path / "Graph.axleasset";
+        const auto path = temp.Path / "Graph.kiteasset";
         MAT_TEST_CHECK(FileSystem::WriteTextFileAtomically(path, source), "Cannot stage graph");
         const auto before = FileSystem::ReadBinaryFile(path);
-        Material flat("Live", Axle::UUID(1234567890123456789ULL)); flat.SetRoughness(0.123f);
+        Material flat("Live", Kite::UUID(1234567890123456789ULL)); flat.SetRoughness(0.123f);
         MAT_TEST_CHECK(!flat.Load(path, false), "Flat material loader accepted graph");
         MAT_TEST_CHECK(flat.GetName() == "Live" && flat.GetRoughness() == 0.123f && flat.GetFilePath().empty(), "Rejected load changed live material");
         MAT_TEST_CHECK(!flat.Save(path), "Flat material writer overwrote graph with matching identity");
@@ -93,7 +93,7 @@ namespace {
 
     bool TestStandardMaterialPersistence() {
         ScopedTempDir temp;
-        auto assetPath = temp.Path / "StandardMaterial.axleasset";
+        auto assetPath = temp.Path / "StandardMaterial.kiteasset";
 
         auto mat = std::make_shared<Material>("TestStandard");
         mat->SetAlbedoColor(glm::vec4(1.25f, 0.8f, 0.5f, 0.75f)); // HDR + alpha
@@ -161,7 +161,7 @@ namespace {
 
     bool TestAutomotiveMaterialPersistence() {
         ScopedTempDir temp;
-        auto assetPath = temp.Path / "AutomotiveMaterial.axleasset";
+        auto assetPath = temp.Path / "AutomotiveMaterial.kiteasset";
 
         auto mat = std::make_shared<Material>("TestAutomotive");
         mat->SetClearcoatStrength(0.85f);
@@ -222,7 +222,7 @@ namespace {
 
     bool TestOmittedFieldsResetOnReload() {
         ScopedTempDir temp;
-        auto assetPath = temp.Path / "Minimal.axleasset";
+        auto assetPath = temp.Path / "Minimal.kiteasset";
 
         // Current-format native asset with optional material fields omitted.
         {
@@ -388,7 +388,7 @@ namespace {
         } guard{prevAssets};
         FileSystem::SetAssetDirectory(temp.Path);
 
-        const auto matPath = temp.Path / "FullM15Material.axleasset";
+        const auto matPath = temp.Path / "FullM15Material.kiteasset";
         auto mat = std::make_shared<Material>("FullM15");
         mat->SetSurfaceType(SurfaceType::Transparent);
         mat->SetCullMode(CullMode::None);
@@ -419,10 +419,10 @@ namespace {
         mat->SetDetailNormalStrength(1.75f);
         mat->SetDetailUVScale({4.0f, 6.0f});
         mat->SetDetailUVOffset({0.15f, -0.25f});
-        MAT_TEST_CHECK(mat->Save(matPath), "Save FullM15.axleasset");
+        MAT_TEST_CHECK(mat->Save(matPath), "Save FullM15.kiteasset");
 
         RHI::RHIMaterial native;
-        MAT_TEST_CHECK(native.Load(matPath), "RHIMaterial::Load FullM15.axleasset");
+        MAT_TEST_CHECK(native.Load(matPath), "RHIMaterial::Load FullM15.kiteasset");
         const auto& nd = native.GetDesc();
         MAT_TEST_CHECK(nd.SheenEnabled && nd.SubsurfaceEnabled && nd.AbsorptionEnabled && nd.RefractionEnabled, "RHIMaterial flags");
         MAT_TEST_APPROX_EQUAL(nd.SheenColor.r, 0.88f, 1e-4f, "SheenColor R");
@@ -433,8 +433,8 @@ namespace {
         MAT_TEST_APPROX_EQUAL(nd.ClearcoatStrength, 0.91f, 1e-4f, "ClearcoatStrength");
         MAT_TEST_APPROX_EQUAL(nd.AnisotropyStrength, -0.62f, 1e-4f, "AnisotropyStrength");
 
-        const auto nativePath = temp.Path / "FullM15NativeResaved.axleasset";
-        MAT_TEST_CHECK(native.Save(nativePath), "RHIMaterial::Save FullM15NativeResaved.axleasset");
+        const auto nativePath = temp.Path / "FullM15NativeResaved.kiteasset";
+        MAT_TEST_CHECK(native.Save(nativePath), "RHIMaterial::Save FullM15NativeResaved.kiteasset");
         Material reloaded;
         MAT_TEST_CHECK(reloaded.Load(nativePath, false), "Material::Load after RHIMaterial::Save");
         MAT_TEST_CHECK(reloaded.GetSheenEnabled() && reloaded.GetSubsurfaceEnabled() && reloaded.GetAbsorptionEnabled(), "Round-trip advanced flags");
@@ -458,7 +458,7 @@ namespace {
         MAT_TEST_APPROX_EQUAL(dm.Dispersion, 0.22f, 1e-4f, "Duplicate Dispersion");
         MAT_TEST_APPROX_EQUAL(dm.AnisotropyStrength, -0.62f, 1e-4f, "Duplicate AnisotropyStrength");
 
-        const auto scenePath = temp.Path / "M15MatScene.axlescene";
+        const auto scenePath = temp.Path / "M15MatScene.kitescene";
         MAT_TEST_CHECK(SceneSerializer(&scene).Serialize(scenePath), "SceneSerializer save M15 material");
         Scene scene2;
         MAT_TEST_CHECK(SceneSerializer(&scene2).Deserialize(scenePath), "SceneSerializer load M15 material");
@@ -501,20 +501,20 @@ namespace {
         graphDoc.Nodes.push_back(refNode);
         graphDoc.Connections.push_back({{2, "value"}, {1, "Emission"}, {}});
 
-        const auto graphPath = matDir / "M_SharedGraphRoundTrip.axleasset";
+        const auto graphPath = matDir / "M_SharedGraphRoundTrip.kiteasset";
         MAT_TEST_CHECK(MaterialGraph::Save(graphPath, graphDoc), "Save shared graph asset");
         MAT_TEST_CHECK(MaterialGraphSession::InspectMaterialAssetFile(graphPath) == MaterialAssetFormat::Graph,
                        "Inspect must report MaterialAssetFormat::Graph");
 
         // 2. Also stage a legacy flat Sandbox material inside the indexed project asset root.
-        const auto sandboxGlassPath = std::filesystem::path(AXLE_TEST_SOURCE_DIR) /
-            "Samples/Sandbox/assets/materials/Glass_Tinted.axleasset";
-        const auto glassPath = matDir / "Glass_Tinted.axleasset";
+        const auto sandboxGlassPath = std::filesystem::path(KITE_TEST_SOURCE_DIR) /
+            "Samples/Sandbox/assets/materials/Glass_Tinted.kiteasset";
+        const auto glassPath = matDir / "Glass_Tinted.kiteasset";
         std::filesystem::copy_file(sandboxGlassPath, glassPath, std::filesystem::copy_options::overwrite_existing);
 
-        Axle::Tests::ScopedAssetTestRoot ownedAssets(temp.Path);
+        Kite::Tests::ScopedAssetTestRoot ownedAssets(temp.Path);
         auto glassAsset = std::make_shared<Material>("Glass_Tinted");
-        MAT_TEST_CHECK(glassAsset->Load(glassPath, false), "Load flat Glass_Tinted.axleasset");
+        MAT_TEST_CHECK(glassAsset->Load(glassPath, false), "Load flat Glass_Tinted.kiteasset");
 
         // 3. Build Scene with two graph consumers having independent overrides + one flat consumer.
         Scene scene;
@@ -537,7 +537,7 @@ namespace {
         mcFlat.SetAsset(glassAsset->GetHandle(), glassAsset);
 
         // Verify SceneSerializer persistence & additive schema without polluting flat materials.
-        const auto scenePath = temp.Path / "GraphAndFlatScene.axlescene";
+        const auto scenePath = temp.Path / "GraphAndFlatScene.kitescene";
         MAT_TEST_CHECK(SceneSerializer(&scene).Serialize(scenePath), "Serialize mixed graph/flat scene");
         const std::string sceneText = FileSystem::ReadTextFile(scenePath);
         MAT_TEST_CHECK(sceneText.find("UseMaterialGraph: true") != std::string::npos, "UseMaterialGraph serialized");
@@ -593,9 +593,9 @@ namespace {
         MAT_TEST_CHECK(reA.GetComponent<MaterialComponent>().GraphInstance.Overrides.size() == 4,
                        "Resetting duplicate must not affect ConsumerA");
 
-        // 6. Prefab (.axleasset) serialize & instantiate round-trip preserving Graph + Overrides.
+        // 6. Prefab (.kiteasset) serialize & instantiate round-trip preserving Graph + Overrides.
         eA.GetComponent<TransformComponent>().Translation = {1.0f, 0.0f, 0.0f};
-        const auto asmPath = temp.Path / "GraphConsumer.axleasset";
+        const auto asmPath = temp.Path / "GraphConsumer.kiteasset";
         MAT_TEST_CHECK(PrefabSerializer::Serialize(asmPath, eA), "Serialize Prefab with MaterialGraph");
         const auto asmData = PrefabSerializer::LoadPrefabDocument(asmPath);
         const auto* useGraphProp = asmData.RootNode.FindProperty("MaterialComponent", "UseMaterialGraph");

@@ -1,8 +1,8 @@
-#include <Axle/TextureCooker.hpp>
-#include <Axle/CookManifest.hpp>
-#include <Axle/CookedTexture.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/TextureCooker.hpp>
+#include <Kite/CookManifest.hpp>
+#include <Kite/CookedTexture.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
 
 #include <bc7enc.h>
 #include <rgbcx.h>
@@ -13,7 +13,7 @@
 #include <cstring>
 #include <mutex>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 
@@ -314,7 +314,7 @@ namespace Axle {
         }
 
         std::string serErr;
-        if (!CookedTextureCodec::Serialize(*cooked, productKey, result.AxleTexBytes, &serErr)) {
+        if (!CookedTextureCodec::Serialize(*cooked, productKey, result.KiteTexBytes, &serErr)) {
             result.ErrorMessage = "TEXTURE_SERIALIZE: " + request.AuthoredRef + ": " + serErr;
             return result;
         }
@@ -327,7 +327,7 @@ namespace Axle {
         result.MipCount = static_cast<uint32_t>(cooked->Mips.size());
         result.SourceRevision = ImageContentRevision(rawImageBytes);
         result.ProductKey = productKey;
-        result.DerivedPath = "derived/tex/" + hex16 + ".axletex";
+        result.DerivedPath = "derived/tex/" + hex16 + ".kitetex";
         return result;
     }
 
@@ -342,4 +342,4 @@ namespace Axle {
         return CookImageBytes(bytes, request);
     }
 
-} // namespace Axle
+} // namespace Kite

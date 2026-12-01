@@ -1,7 +1,7 @@
-#include <Axle/VisibilityBufferPass.hpp>
-#include <Axle/VisBufferInlineShaders.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIVertexLayout.hpp>
+#include <Kite/VisibilityBufferPass.hpp>
+#include <Kite/VisBufferInlineShaders.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIVertexLayout.hpp>
 #include "VisBufferRasterSource.hpp"
 #include "VisBufferMeshShaderSource.hpp"
 #include "VisBufferBinningSource.hpp"
@@ -12,7 +12,7 @@
 #include <cstring>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
     namespace {
         uint64_t MakeRasterPSOKey(nri::Format depthFormat, CullMode cullMode, bool reverseWinding, bool indirectLookupStream) {
             uint64_t key = static_cast<uint64_t>(depthFormat);
@@ -469,8 +469,8 @@ namespace Axle {
             cd.Format = fmt;
             cd.ShaderModel = sm;
             cd.HLSLVersion = "2021";
-            cd.Macros.push_back({ "AXLE_BINDLESS_CUBE_CAPACITY", std::to_string(std::max(4u, m_Space9Budget.MaxTexturesCube)) });
-            cd.Macros.push_back({ "AXLE_VIS_WAVE_FAST_PATH", hasWaveOps ? "1" : "0" });
+            cd.Macros.push_back({ "KITE_BINDLESS_CUBE_CAPACITY", std::to_string(std::max(4u, m_Space9Budget.MaxTexturesCube)) });
+            cd.Macros.push_back({ "KITE_VIS_WAVE_FAST_PATH", hasWaveOps ? "1" : "0" });
             const auto res = compiler.Compile(cd);
             if (!res.Success) {
                 std::string msg = std::string("VIS_BUFFER_SHADER(") + path + ":" + entry + "): " + res.ErrorMessage;
@@ -765,9 +765,9 @@ namespace Axle {
             cd.Format = fmt;
             cd.ShaderModel = "6_0";
             cd.HLSLVersion = "2021";
-            cd.Macros.push_back({ "AXLE_BINDLESS_CUBE_CAPACITY", std::to_string(std::max(4u, m_Space9Budget.MaxTexturesCube)) });
-            cd.Macros.push_back({ "AXLE_VIS_WAVE_FAST_PATH", hasWaveOps ? "1" : "0" });
-            cd.Macros.push_back({ "AXLE_VIS_FIXED_FAMILY", std::to_string(fam) });
+            cd.Macros.push_back({ "KITE_BINDLESS_CUBE_CAPACITY", std::to_string(std::max(4u, m_Space9Budget.MaxTexturesCube)) });
+            cd.Macros.push_back({ "KITE_VIS_WAVE_FAST_PATH", hasWaveOps ? "1" : "0" });
+            cd.Macros.push_back({ "KITE_VIS_FIXED_FAMILY", std::to_string(fam) });
             const auto res = compiler.Compile(cd);
             if (!res.Success || !res.Bytecode.IsValid()) {
                 m_BinningDiagnostic = "VIS_BINNED_RESOLVE_SHADER(fam=" + std::to_string(fam) + "): " + res.ErrorMessage;
@@ -2219,4 +2219,4 @@ namespace Axle {
         m_PreparedBinning = false;
     }
 
-} // namespace Axle
+} // namespace Kite

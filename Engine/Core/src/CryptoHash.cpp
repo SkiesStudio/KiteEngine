@@ -1,11 +1,11 @@
-#include <Axle/CryptoHash.hpp>
+#include <Kite/CryptoHash.hpp>
 
 #include <algorithm>
 #include <cctype>
 #include <cstring>
 #include <fstream>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 
@@ -273,4 +273,4 @@ namespace Axle {
         return crc ^ 0xFFFFFFFFu;
     }
 
-} // namespace Axle
+} // namespace Kite

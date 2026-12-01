@@ -1,12 +1,12 @@
 #include "OwnedProcess.hpp"
-#include <Axle/BuildEnvironment.hpp>
+#include <Kite/BuildEnvironment.hpp>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
 #endif
-namespace Axle {
+namespace Kite {
 #ifdef _WIN32
 namespace {
 struct Handle {

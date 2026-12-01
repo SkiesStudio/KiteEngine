@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cwctype>
 #include <exception>
-namespace Axle {
+namespace Kite {
 namespace {
 bool SamePath(const std::filesystem::path& a, const std::filesystem::path& b) {
     if (a.empty() || b.empty()) return false;

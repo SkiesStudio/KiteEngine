@@ -1,32 +1,32 @@
 #pragma once
 
 #include "PassShaderUtils.hpp"
-#include <Axle/Components.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/RenderGraph.hpp>
-#include <Axle/RenderPass.hpp>
-#include <Axle/SceneLighting.hpp>
-#include <Axle/ScenePassConstants.hpp>
-#include <Axle/SceneRenderSettings.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHIBufferRing.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHIShader.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/RenderGraph.hpp>
+#include <Kite/RenderPass.hpp>
+#include <Kite/SceneLighting.hpp>
+#include <Kite/ScenePassConstants.hpp>
+#include <Kite/SceneRenderSettings.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHIBufferRing.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHIShader.hpp>
 #include <cstdint>
 #include <optional>
 #include <vector>
 
-namespace Axle {
+namespace Kite {
     class PhysicsScene;
     class RHIPhysicsDebugRenderer;
     struct RenderViewOverrides;
 }
 
-namespace Axle::Passes {
+namespace Kite::Passes {
     struct SceneFrameState;
     class EnvironmentCoordinator;
 

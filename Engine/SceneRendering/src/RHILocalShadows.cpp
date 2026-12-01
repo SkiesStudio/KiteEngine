@@ -1,5 +1,5 @@
-#include <Axle/RHILocalShadows.hpp>
-namespace Axle {
+#include <Kite/RHILocalShadows.hpp>
+namespace Kite {
 using namespace RHI;
 bool RHILocalShadows::Init(){
     RHI::RHIBufferRingDesc ringDesc{};

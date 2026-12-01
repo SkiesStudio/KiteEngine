@@ -1,12 +1,12 @@
 #pragma once
-#include <Axle/ScriptableEntity.hpp>
-#include <Axle/ScriptRegistry.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/ScriptRegistry.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Log.hpp>
 #include <algorithm>
 #include <string>
 
-class HudTelemetryScript : public Axle::ScriptableEntity {
+class HudTelemetryScript : public Kite::ScriptableEntity {
 public:
     std::string Status = "ONLINE";
     float Shield = 0.65f;
@@ -15,7 +15,7 @@ public:
     int32_t ThrustPct = 42;
     int32_t BoostCount = 0;
 
-    static void RegisterFields(Axle::ScriptFieldRegistry& reg) {
+    static void RegisterFields(Kite::ScriptFieldRegistry& reg) {
         reg.AddField("Hud.Status", &HudTelemetryScript::Status);
         reg.AddField("Hud.Shield", &HudTelemetryScript::Shield);
         reg.AddField("Hud.Thrust", &HudTelemetryScript::Thrust);
@@ -35,7 +35,7 @@ public:
             Thrust = 0.88f;
             ShieldPct = 92;
             ThrustPct = 88;
-            AXLE_INFO("M18_HUD_ACTION_TRIGGERED action=Hud.TriggerBoost boost={0} status={1}", BoostCount, Status);
+            KITE_INFO("M18_HUD_ACTION_TRIGGERED action=Hud.TriggerBoost boost={0} status={1}", BoostCount, Status);
         });
         ctx.RegisterAction("Hud.ResetBoost", [this]() {
             Status = "STANDBY_RESET";
@@ -43,11 +43,11 @@ public:
             Thrust = 0.35f;
             ShieldPct = 50;
             ThrustPct = 35;
-            AXLE_INFO("M18_HUD_ACTION_TRIGGERED action=Hud.ResetBoost boost={0} status={1}", BoostCount, Status);
+            KITE_INFO("M18_HUD_ACTION_TRIGGERED action=Hud.ResetBoost boost={0} status={1}", BoostCount, Status);
         });
     }
 
-    void OnUpdate(Axle::Timestep ts) override {
+    void OnUpdate(Kite::Timestep ts) override {
         m_Elapsed += ts.GetSeconds();
         if (Status == "ONLINE") {
             const float delta = 0.12f * std::min(1.0f, m_Elapsed);
@@ -62,4 +62,4 @@ private:
     float m_Elapsed = 0.0f;
 };
 
-AXLE_REGISTER_SCRIPT(HudTelemetryScript)
+KITE_REGISTER_SCRIPT(HudTelemetryScript)

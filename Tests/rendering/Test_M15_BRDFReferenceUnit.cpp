@@ -1,6 +1,6 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/EnvironmentBake.hpp>
-#include <Axle/ResolvedSurface.hpp>
+#include <Kite/EnvironmentBake.hpp>
+#include <Kite/ResolvedSurface.hpp>
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <array>
@@ -93,11 +93,11 @@ size_t Count(const std::string& source, const std::string& token) {
 
 bool RunM15BRDFReferenceUnitTests() {
     std::cout << "  [M15BRDFReference] Running independent GGX and F0 checks...\n";
-    std::ifstream shader(AXLE_FORWARD_PBR_SHADER_PATH);
+    std::ifstream shader(KITE_FORWARD_PBR_SHADER_PATH);
     std::string source{std::istreambuf_iterator<char>(shader), std::istreambuf_iterator<char>()};
-#ifdef AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH
+#ifdef KITE_SURFACE_LIGHTING_COMMON_SHADER_PATH
     if (source.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) {
-        std::ifstream lightingCommonShader(AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
+        std::ifstream lightingCommonShader(KITE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
         source.append(std::istreambuf_iterator<char>(lightingCommonShader), std::istreambuf_iterator<char>());
     }
 #endif
@@ -111,7 +111,7 @@ bool RunM15BRDFReferenceUnitTests() {
     for (const auto& sample : {std::array<double, 2>{0.35, 0.8}, {0.65, 0.55}, {0.85, 0.25}}) {
         const double nv = sample[0], roughness = sample[1];
         const auto expected = ReferenceSplitSum(nv, roughness);
-        const auto actual = Axle::IntegrateEnvironmentBRDF(
+        const auto actual = Kite::IntegrateEnvironmentBRDF(
             static_cast<float>(nv), static_cast<float>(roughness), 32768);
         std::cout << "  [M15BRDFReference] NdotV=" << nv << " roughness=" << roughness
                   << " DFG reference=(" << expected[0] << "," << expected[1]
@@ -145,25 +145,25 @@ bool RunM15BRDFReferenceUnitTests() {
 
     // U1-02.2: neutral dielectric F0, RGB metal F0, and continuous mixtures.
     const glm::vec3 gold(0.85f, 0.52f, 0.13f);
-    RENDER_CHECK(Axle::RenderTests::Near(ReferenceF0(gold, 0.0f), glm::vec3(0.04f), 1e-6f) &&
-                 Axle::RenderTests::Near(ReferenceF0(gold, 1.0f), gold, 1e-6f) &&
-                 Axle::RenderTests::Near(ReferenceF0(gold, 0.5f),
+    RENDER_CHECK(Kite::RenderTests::Near(ReferenceF0(gold, 0.0f), glm::vec3(0.04f), 1e-6f) &&
+                 Kite::RenderTests::Near(ReferenceF0(gold, 1.0f), gold, 1e-6f) &&
+                 Kite::RenderTests::Near(ReferenceF0(gold, 0.5f),
                      glm::vec3(0.445f, 0.28f, 0.085f), 1e-6f),
         "dielectric, metal and half-metal F0 match the independent RGB reference");
-    RENDER_CHECK(Axle::RenderTests::Near(ReferenceF0(gold, -1.0f), glm::vec3(0.04f), 1e-6f) &&
-                 Axle::RenderTests::Near(ReferenceF0(gold, 2.0f), gold, 1e-6f),
+    RENDER_CHECK(Kite::RenderTests::Near(ReferenceF0(gold, -1.0f), glm::vec3(0.04f), 1e-6f) &&
+                 Kite::RenderTests::Near(ReferenceF0(gold, 2.0f), gold, 1e-6f),
         "metallic out-of-range values clamp to the dielectric/metal endpoints");
-    Axle::RHI::RHIMaterialDesc materialDesc;
+    Kite::RHI::RHIMaterialDesc materialDesc;
     materialDesc.BaseColor = glm::vec4(gold, 1.0f);
     for (float metallic : {0.0f, 0.5f, 1.0f}) {
         materialDesc.Metallic = metallic;
-        Axle::RHI::RHIMaterial material(materialDesc);
-        const auto resolved = Axle::MaterialResolver::Resolve(material);
-        Axle::RHI::RHIObjectPushConstants push{};
+        Kite::RHI::RHIMaterial material(materialDesc);
+        const auto resolved = Kite::MaterialResolver::Resolve(material);
+        Kite::RHI::RHIObjectPushConstants push{};
         resolved.ApplyToPushConstants(push);
-        RENDER_CHECK(Axle::RenderTests::Near(glm::vec3(push.ColorPrimary), gold, 1e-6f) &&
-                     Axle::RenderTests::Near(push.Params.w, metallic, 1e-6f) &&
-                     Axle::RenderTests::Near(ReferenceF0(glm::vec3(push.ColorPrimary), push.Params.w),
+        RENDER_CHECK(Kite::RenderTests::Near(glm::vec3(push.ColorPrimary), gold, 1e-6f) &&
+                     Kite::RenderTests::Near(push.Params.w, metallic, 1e-6f) &&
+                     Kite::RenderTests::Near(ReferenceF0(glm::vec3(push.ColorPrimary), push.Params.w),
                          ReferenceF0(gold, metallic), 1e-6f),
             "resolved material carries per-channel base color and metallic into shader constants");
     }

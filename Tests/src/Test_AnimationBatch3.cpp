@@ -1,17 +1,17 @@
 #include "AnimationTestHarness.hpp"
 
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AnimationDefinition.hpp>
-#include <Axle/AnimationDocumentCommon.hpp>
-#include <Axle/AnimationResources.hpp>
-#include <Axle/AnimatorEditorDocument.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/CompiledControllerProgram.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Scene.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationDefinition.hpp>
+#include <Kite/AnimationDocumentCommon.hpp>
+#include <Kite/AnimationResources.hpp>
+#include <Kite/AnimatorEditorDocument.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/CompiledControllerProgram.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Scene.hpp>
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -32,14 +32,14 @@ namespace {
 }
 
 bool RunAnimationBatch3Tests() {
-    using namespace Axle;
+    using namespace Kite;
 
-    TempDir tmp("axle_batch3");
+    TempDir tmp("kite_batch3");
     const std::string assetDir = (tmp.Path / "assets").generic_string();
     const std::string subAnimDir = (tmp.Path / "assets/anim").generic_string();
     std::filesystem::create_directories(subAnimDir);
 
-    // 1. Write native Skeleton + Clips on disk via unified .axleasset format
+    // 1. Write native Skeleton + Clips on disk via unified .kiteasset format
     SkeletonDefinition skelDef;
     skelDef.Id = "skel-b3"; skelDef.Name = "B3Hero";
     {
@@ -57,13 +57,13 @@ bool RunAnimationBatch3Tests() {
         skelDef.Bones.push_back(upper);
     }
     skelDef.CompatibilitySignature = SkeletonDefinition::ComputeSignature(skelDef.Bones);
-    const std::string skelPath = assetDir + "/Hero_Rig.axleasset";
-    ANIMATION_CHECK(AnimationAssetCodec::SaveSkeleton(skelPath, skelDef), "Save .axleasset rig");
+    const std::string skelPath = assetDir + "/Hero_Rig.kiteasset";
+    ANIMATION_CHECK(AnimationAssetCodec::SaveSkeleton(skelPath, skelDef), "Save .kiteasset rig");
 
     auto saveClip = [&](const std::string& path, const std::string& id, const std::string& name, float zPos, float upperX) {
         AnimationClipDefinition c;
         c.Id = id; c.Name = name; c.Duration = 1.0f; c.FrameRate = 30.0f;
-        c.SkeletonRef = "Hero_Rig.axleasset";
+        c.SkeletonRef = "Hero_Rig.kiteasset";
         c.CompatibilitySignature = skelDef.CompatibilitySignature;
         c.Events = { { id + "-ev", "Step", 0.5f } };
         c.SyncMarkers = { { id + "-sm", "FootPlant", 0.25f } };
@@ -75,18 +75,18 @@ bool RunAnimationBatch3Tests() {
         c.Channels.push_back(upperCh);
         return AnimationAssetCodec::SaveAnimationClip(path, c);
     };
-    ANIMATION_CHECK(saveClip(subAnimDir + "/Idle.axleasset", "clip-idle", "Idle", 0.0f, 0.0f), "Save Idle clip");
-    ANIMATION_CHECK(saveClip(subAnimDir + "/Walk.axleasset", "clip-walk", "Walk", 1.0f, 0.0f), "Save Walk clip");
-    ANIMATION_CHECK(saveClip(subAnimDir + "/Strafe.axleasset", "clip-strafe", "Strafe", 2.0f, 0.0f), "Save Strafe clip");
-    ANIMATION_CHECK(saveClip(subAnimDir + "/Action.axleasset", "clip-act", "Wave", 0.0f, 2.0f), "Save Action clip");
-    ANIMATION_CHECK(saveClip(subAnimDir + "/AddRef.axleasset", "clip-ref", "AddRef", 0.0f, 0.0f), "Save AddRef clip");
-    ANIMATION_CHECK(saveClip(subAnimDir + "/AddWave.axleasset", "clip-add", "AddWave", 0.0f, 1.0f), "Save AddWave clip");
+    ANIMATION_CHECK(saveClip(subAnimDir + "/Idle.kiteasset", "clip-idle", "Idle", 0.0f, 0.0f), "Save Idle clip");
+    ANIMATION_CHECK(saveClip(subAnimDir + "/Walk.kiteasset", "clip-walk", "Walk", 1.0f, 0.0f), "Save Walk clip");
+    ANIMATION_CHECK(saveClip(subAnimDir + "/Strafe.kiteasset", "clip-strafe", "Strafe", 2.0f, 0.0f), "Save Strafe clip");
+    ANIMATION_CHECK(saveClip(subAnimDir + "/Action.kiteasset", "clip-act", "Wave", 0.0f, 2.0f), "Save Action clip");
+    ANIMATION_CHECK(saveClip(subAnimDir + "/AddRef.kiteasset", "clip-ref", "AddRef", 0.0f, 0.0f), "Save AddRef clip");
+    ANIMATION_CHECK(saveClip(subAnimDir + "/AddWave.kiteasset", "clip-add", "AddWave", 0.0f, 1.0f), "Save AddWave clip");
 
     // 2. Build full controller DSL with BlendSpace2D, AnyState, ConditionGroups, Mask, Layer & Action
     AnimatorControllerDefinition ctrl;
     ctrl.Id = "ctrl-file-b3";
     ctrl.Name = "HeroLocomotion";
-    ctrl.SkeletonRef = "Hero_Rig.axleasset";
+    ctrl.SkeletonRef = "Hero_Rig.kiteasset";
     ctrl.CompatibilitySignature = skelDef.CompatibilitySignature;
     ctrl.EntryStateId = "s-move";
     ctrl.Parameters = {
@@ -98,13 +98,13 @@ bool RunAnimationBatch3Tests() {
     sMove.Id = "s-move"; sMove.Name = "Move2D"; sMove.NodeType = AnimationNodeType::BlendSpace2D;
     sMove.BlendParameterX = "px"; sMove.BlendParameterY = "py";
     sMove.BlendPoints = {
-        { 0.0f, "anim/Idle.axleasset", "bp0", glm::vec2(0.0f, 0.0f) },
-        { 0.0f, "anim/Walk.axleasset", "bp1", glm::vec2(0.0f, 1.0f) },
-        { 0.0f, "anim/Strafe.axleasset", "bp2", glm::vec2(1.0f, 0.0f) }
+        { 0.0f, "anim/Idle.kiteasset", "bp0", glm::vec2(0.0f, 0.0f) },
+        { 0.0f, "anim/Walk.kiteasset", "bp1", glm::vec2(0.0f, 1.0f) },
+        { 0.0f, "anim/Strafe.kiteasset", "bp2", glm::vec2(1.0f, 0.0f) }
     };
     StateDefinition sIdle;
     sIdle.Id = "s-idle"; sIdle.Name = "AlertIdle"; sIdle.NodeType = AnimationNodeType::Clip;
-    sIdle.MotionAssetRef = "anim/Idle.axleasset";
+    sIdle.MotionAssetRef = "anim/Idle.kiteasset";
     ctrl.States = { sMove, sIdle };
 
     TransitionDefinition tAny;
@@ -117,18 +117,18 @@ bool RunAnimationBatch3Tests() {
     ctrl.Masks = { { "m-upper", "UpperMask", false, { { "Upper", 1.0f } } } };
     ctrl.Layers = {
         { "l-add", "AddLean", AnimationLayerMode::Additive, 1.0f, "", "m-upper",
-          "anim/AddWave.axleasset", "anim/AddRef.axleasset", 1.0f, true, false }
+          "anim/AddWave.kiteasset", "anim/AddRef.kiteasset", 1.0f, true, false }
     };
     ctrl.Actions = {
-        { "a-wave", "Wave", "anim/Action.axleasset", "", "m-upper", 2, 0.0f, 0.05f, 1.0f, true }
+        { "a-wave", "Wave", "anim/Action.kiteasset", "", "m-upper", 2, 0.0f, 0.05f, 1.0f, true }
     };
 
-    const std::string ctrlPath = assetDir + "/HeroController.axleasset";
-    ANIMATION_CHECK(AnimationAssetCodec::SaveAnimatorController(ctrlPath, ctrl), "Save extended controller .axleasset");
+    const std::string ctrlPath = assetDir + "/HeroController.kiteasset";
+    ANIMATION_CHECK(AnimationAssetCodec::SaveAnimatorController(ctrlPath, ctrl), "Save extended controller .kiteasset");
 
     AnimatorControllerDefinition loaded;
     std::string err;
-    ANIMATION_CHECK(AnimationAssetCodec::LoadAnimatorController(ctrlPath, loaded, &err), "Reload extended controller .axleasset");
+    ANIMATION_CHECK(AnimationAssetCodec::LoadAnimatorController(ctrlPath, loaded, &err), "Reload extended controller .kiteasset");
     ANIMATION_CHECK(loaded == ctrl, "Extended controller definition (2D points, AnyState, ConditionGroups, Mask, Layer, Action) round-trips losslessly");
 
     // 3. Dependency enumeration covers Layer & Action clip refs
@@ -139,8 +139,8 @@ bool RunAnimationBatch3Tests() {
             return e.TargetReference == ref && e.TargetKind == AnimationDependencyKind::AnimationClip && e.RequiredForRuntime;
         });
     };
-    ANIMATION_CHECK(hasEdgeTarget("anim/Strafe.axleasset") && hasEdgeTarget("anim/AddWave.axleasset") &&
-                    hasEdgeTarget("anim/AddRef.axleasset") && hasEdgeTarget("anim/Action.axleasset"),
+    ANIMATION_CHECK(hasEdgeTarget("anim/Strafe.kiteasset") && hasEdgeTarget("anim/AddWave.kiteasset") &&
+                    hasEdgeTarget("anim/AddRef.kiteasset") && hasEdgeTarget("anim/Action.kiteasset"),
                     "EnumerateAnimatorControllerDependencies includes 2D blend, layer, additive ref, and action clips");
 
     // 4. Flyweight sharing via AnimationResourceCache + Scene::DuplicateEntity
@@ -169,11 +169,11 @@ bool RunAnimationBatch3Tests() {
     // 5. AnimatorEditorDocument::SaveAs relocates Layer & Action ClipRefs cleanly
     AnimatorEditorDocument doc;
     ANIMATION_CHECK(doc.OpenController(ctrlPath, &err) == LifecycleResult::Executed, "Open controller in AnimatorEditorDocument");
-    const std::string movedPath = assetDir + "/moved/HeroControllerMoved.axleasset";
+    const std::string movedPath = assetDir + "/moved/HeroControllerMoved.kiteasset";
     std::filesystem::create_directories(assetDir + "/moved");
     ANIMATION_CHECK(doc.SaveAs(movedPath, &err), "SaveAs controller to subfolder");
-    ANIMATION_CHECK(doc.GetDefinition().Layers[0].ClipRef == "../anim/AddWave.axleasset" &&
-                    doc.GetDefinition().Actions[0].ClipRef == "../anim/Action.axleasset",
+    ANIMATION_CHECK(doc.GetDefinition().Layers[0].ClipRef == "../anim/AddWave.kiteasset" &&
+                    doc.GetDefinition().Actions[0].ClipRef == "../anim/Action.kiteasset",
                     "SaveAs relocates relative Layer and Action clip references");
 
     return true;

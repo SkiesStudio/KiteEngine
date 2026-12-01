@@ -1,7 +1,7 @@
-#include <Axle/MaterialGraph.hpp>
+#include <Kite/MaterialGraph.hpp>
 #include "MaterialGraphInternal.hpp"
-#include <Axle/FileSystem.hpp>
-#include <Axle/UUID.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/UUID.hpp>
 #include <algorithm>
 #include <charconv>
 #include <cctype>
@@ -13,7 +13,7 @@
 #include <set>
 #include <sstream>
 
-namespace Axle {
+namespace Kite {
 namespace {
     using Location = AssetSourceLocation;
     using ValueType = MaterialValueType;
@@ -578,7 +578,7 @@ namespace {
         for (const auto& connection : doc.Connections) {
             auto block = AddBlock(*connections, "Connection"); block->SetString("from", EndpointText(connection.From)); block->SetString("to", EndpointText(connection.To));
         }
-        return "# AxleFileIdentity: 1 " + std::to_string(doc.Identity) + "\n\n" + AssetDSL::SerializeDocument(asset);
+        return "# KiteFileIdentity: 1 " + std::to_string(doc.Identity) + "\n\n" + AssetDSL::SerializeDocument(asset);
     }
 }
 

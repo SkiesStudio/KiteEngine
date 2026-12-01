@@ -1,17 +1,17 @@
 #include "AnimationTestHarness.hpp"
-#include <Axle/AnimationEditorDocument.hpp>
-#include <Axle/AnimatorEditorDocument.hpp>
-#include <Axle/AnimationAssetCodec.hpp>
+#include <Kite/AnimationEditorDocument.hpp>
+#include <Kite/AnimatorEditorDocument.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
 #include <filesystem>
 #include <fstream>
 #include <vector>
 #include <string>
-#include <Axle/AnimationComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
 
 namespace {
 
     std::filesystem::path CreateTestDir(const std::string& subDir) {
-        auto dir = std::filesystem::temp_directory_path() / "AxleAnimationDocTests" / subDir;
+        auto dir = std::filesystem::temp_directory_path() / "KiteAnimationDocTests" / subDir;
         std::error_code ec;
         std::filesystem::create_directories(dir, ec);
         return dir;
@@ -25,7 +25,7 @@ namespace {
 }
 
 static bool TestDocumentRoundTripAndAuthoredPreservation() {
-    using namespace Axle;
+    using namespace Kite;
     auto testDir = CreateTestDir("RoundTrip");
     std::string clipPath = (testDir / "InitialClip.anim").generic_string();
     std::string clipSaveAsPath = (testDir / "SavedClip.anim").generic_string();
@@ -114,8 +114,8 @@ static bool TestDocumentRoundTripAndAuthoredPreservation() {
 
     // 2. Controller round trip with typed parameters, states, blend points, and conditions
     {
-        std::string ctrlPath = (testDir / "Combat.axleasset").generic_string();
-        std::string ctrlSaveAs = (testDir / "Combat_V2.axleasset").generic_string();
+        std::string ctrlPath = (testDir / "Combat.kiteasset").generic_string();
+        std::string ctrlSaveAs = (testDir / "Combat_V2.kiteasset").generic_string();
 
         AnimatorEditorDocument doc;
         ANIMATION_CHECK(doc.SetControllerProperties("CombatController", "../Skeletons/Hero.skel", "SIG_HERO_1"), "Set controller properties");
@@ -186,7 +186,7 @@ static bool TestDocumentRoundTripAndAuthoredPreservation() {
 }
 
 static bool TestDocumentIsolation() {
-    using namespace Axle;
+    using namespace Kite;
     // Two documents must not share any draft or internal state
     AnimationEditorDocument docA;
     AnimationEditorDocument docB;
@@ -213,7 +213,7 @@ static bool TestDocumentIsolation() {
 }
 
 static bool TestRevisionIdentityAndBranchAtSameDepth() {
-    using namespace Axle;
+    using namespace Kite;
     auto testDir = CreateTestDir("RevisionBranch");
     std::string path = (testDir / "RevisionTest.anim").generic_string();
 
@@ -276,7 +276,7 @@ static bool TestRevisionIdentityAndBranchAtSameDepth() {
 }
 
 static bool TestSemanticNoOpInvalidEditsAndCancel() {
-    using namespace Axle;
+    using namespace Kite;
     AnimationEditorDocument doc;
     uint64_t initialRev = doc.GetCurrentRevision();
     size_t initialUndoCount = doc.GetStats().UndoCount;
@@ -329,7 +329,7 @@ static bool TestSemanticNoOpInvalidEditsAndCancel() {
 }
 
 static bool TestHistoryLimitsAndOversizedEdit() {
-    using namespace Axle;
+    using namespace Kite;
     AnimationEditorDocument doc;
     // Set max 3 commands with generous memory budget for the count test
     doc.SetHistoryLimits(3, 1024 * 1024, 64 * 1024);
@@ -370,7 +370,7 @@ static bool TestHistoryLimitsAndOversizedEdit() {
 }
 
 static bool TestGuardedLifecycleAndStaleResponse() {
-    using namespace Axle;
+    using namespace Kite;
     auto testDir = CreateTestDir("Lifecycle");
     std::string filePath = (testDir / "GuardedTest.anim").generic_string();
 
@@ -439,7 +439,7 @@ static bool TestGuardedLifecycleAndStaleResponse() {
 }
 
 static bool TestSelectionSurvivesReorderAndRepairsDelete() {
-    using namespace Axle;
+    using namespace Kite;
     // 1. Clip selection
     {
         AnimationEditorDocument doc;
@@ -510,12 +510,12 @@ static bool TestSelectionSurvivesReorderAndRepairsDelete() {
 }
 
 static bool TestMalformedMissingWrongKindInputs() {
-    using namespace Axle;
+    using namespace Kite;
     auto testDir = CreateTestDir("Malformed");
     std::string missingFile = (testDir / "DoesNotExist.anim").generic_string();
     std::string malformedFile = (testDir / "Corrupt.anim").generic_string();
-    std::string controllerFile = (testDir / "ValidCtrl.axleasset").generic_string();
-    std::string clipFile = (testDir / "ValidClip.axleasset").generic_string();
+    std::string controllerFile = (testDir / "ValidCtrl.kiteasset").generic_string();
+    std::string clipFile = (testDir / "ValidClip.kiteasset").generic_string();
 
     // Write malformed file
     {
@@ -561,7 +561,7 @@ static bool TestMalformedMissingWrongKindInputs() {
     // Test on AnimatorEditorDocument opening clip file
     AnimatorEditorDocument ctrlDoc;
     ctrlDoc.SetControllerProperties("LastGoodController", "Rig");
-    ctrlDoc.SaveAs((testDir / "LastGoodCtrl.axleasset").generic_string());
+    ctrlDoc.SaveAs((testDir / "LastGoodCtrl.kiteasset").generic_string());
     ANIMATION_CHECK(!ctrlDoc.IsDirty(), "Controller doc clean after saving");
     ANIMATION_CHECK(ctrlDoc.OpenController(clipFile, &err) == LifecycleResult::LoadFailed, "Clip file in controller doc fails");
     ANIMATION_CHECK(ctrlDoc.GetDefinition().Name == "LastGoodController", "Controller doc preserved on wrong kind");
@@ -571,7 +571,7 @@ static bool TestMalformedMissingWrongKindInputs() {
 }
 
 static bool TestRelocationPolicy() {
-    using namespace Axle;
+    using namespace Kite;
     auto testDir = CreateTestDir("Relocation");
     auto animsDir = testDir / "Assets" / "Animations";
     auto combatDir = testDir / "Assets" / "Combat" / "Special";
@@ -614,10 +614,10 @@ static bool TestRelocationPolicy() {
 }
 
 static bool TestFloatCurveCommandsAndUndoRedo() {
-    using namespace Axle;
+    using namespace Kite;
     AnimationEditorDocument doc;
     doc.NewClip("CurveDoc");
-    doc.SetClipProperties("CurveDoc", 2.0f, 30.0f, "rig.axleasset");
+    doc.SetClipProperties("CurveDoc", 2.0f, 30.0f, "rig.kiteasset");
 
     AnimationFloatCurve ik;
     ik.Id = "c-ik";

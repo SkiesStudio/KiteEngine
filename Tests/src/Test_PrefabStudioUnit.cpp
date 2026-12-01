@@ -1,20 +1,20 @@
-#include <Axle/AssetDSL.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/DataComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/PrefabComposer.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/PrefabStudioPanel.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneHierarchyPanel.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/DataComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/PrefabComposer.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/PrefabStudioPanel.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneHierarchyPanel.hpp>
 
 #include <imgui.h>
 
@@ -66,8 +66,8 @@ namespace {
             std::filesystem::create_directories(Path);
         }
         ~ScopedTempDir() {
-            Axle::AssetManager::Shutdown();
-            Axle::FileSystem::SetAssetDirectory({});
+            Kite::AssetManager::Shutdown();
+            Kite::FileSystem::SetAssetDirectory({});
             std::error_code ec;
             std::filesystem::remove_all(Path, ec);
         }
@@ -79,15 +79,15 @@ namespace {
 
     // 1. Standalone Prefab editing, child creation, ImGui render, Save & reload
     bool TestStandaloneStudioEditingAndImGuiRender() {
-        using namespace Axle;
-        ScopedTempDir temp("axle_ps_standalone");
+        using namespace Kite;
+        ScopedTempDir temp("kite_ps_standalone");
         const auto assets = temp.Path / "assets";
         std::filesystem::create_directories(assets / "prefabs");
         FileSystem::SetAssetDirectory(assets);
         AssetManager::Init(assets);
 
         HeadlessImGuiScope imgui;
-        const auto basePath = assets / "prefabs" / "Crate.axleasset";
+        const auto basePath = assets / "prefabs" / "Crate.kiteasset";
         PrefabStudioPanel panel;
         PS_CHECK(panel.CreateNewPrefab(basePath, "Crate"), "CreateNewPrefab succeeded");
         PS_CHECK(!panel.IsEditingVariant() && panel.GetPrefabDocument().IsValid, "Standalone opened in PrefabStudioPanel");
@@ -120,8 +120,8 @@ namespace {
 
     // 2. Variant Creation, Sparse Delta Persistence, Override Diff & Base Open Callback
     bool TestVariantStudioSparseSaveAndDiff() {
-        using namespace Axle;
-        ScopedTempDir temp("axle_ps_variant");
+        using namespace Kite;
+        ScopedTempDir temp("kite_ps_variant");
         const auto assets = temp.Path / "assets";
         std::filesystem::create_directories(assets / "prefabs");
         FileSystem::SetAssetDirectory(assets);
@@ -131,7 +131,7 @@ namespace {
 
         const UUID baseRootUUID(71001);
         const UUID baseLampUUID(71002);
-        const auto basePath = assets / "prefabs" / "LampPost.axleasset";
+        const auto basePath = assets / "prefabs" / "LampPost.kiteasset";
         {
             Scene src;
             Entity r = src.CreateEntityWithUUID(baseRootUUID, "Pole");
@@ -148,7 +148,7 @@ namespace {
 
         PrefabStudioPanel panel;
         PS_CHECK(panel.SetPrefab(basePath), "Open base prefab in studio");
-        const auto varPath = assets / "prefabs" / "AmberLamp.axleasset";
+        const auto varPath = assets / "prefabs" / "AmberLamp.kiteasset";
         PS_CHECK(panel.CreateVariantFromCurrent(varPath, "AmberLamp"), "CreateVariantFromCurrent opened variant");
         PS_CHECK(panel.IsEditingVariant(), "Studio reports IsEditingVariant()");
 
@@ -194,15 +194,15 @@ namespace {
 
     // 3. Nested Prefab Mount & Self-Cycle Guard inside Studio
     bool TestNestedMountAndCycleGuardInStudio() {
-        using namespace Axle;
-        ScopedTempDir temp("axle_ps_mount");
+        using namespace Kite;
+        ScopedTempDir temp("kite_ps_mount");
         const auto assets = temp.Path / "assets";
         std::filesystem::create_directories(assets / "prefabs");
         FileSystem::SetAssetDirectory(assets);
         AssetManager::Init(assets);
 
-        const auto widgetPath = assets / "prefabs" / "Widget.axleasset";
-        const auto hostPath = assets / "prefabs" / "Host.axleasset";
+        const auto widgetPath = assets / "prefabs" / "Widget.kiteasset";
+        const auto hostPath = assets / "prefabs" / "Host.kiteasset";
         {
             Scene s;
             Entity w = s.CreateEntity("WidgetRoot");
@@ -234,8 +234,8 @@ namespace {
 
     // 4. UnresolvedOverrides + RevertAll in Studio & EntityInspector/SceneHierarchyPanel Headless Render
     bool TestEntityInspectorAndUnresolvedRepairUI() {
-        using namespace Axle;
-        ScopedTempDir temp("axle_ps_inspector");
+        using namespace Kite;
+        ScopedTempDir temp("kite_ps_inspector");
         const auto assets = temp.Path / "assets";
         std::filesystem::create_directories(assets / "prefabs");
         FileSystem::SetAssetDirectory(assets);
@@ -245,7 +245,7 @@ namespace {
 
         const UUID rootUUID(82001);
         const UUID doomedChildUUID(82002);
-        const auto basePath = assets / "prefabs" / "InspBase.axleasset";
+        const auto basePath = assets / "prefabs" / "InspBase.kiteasset";
         {
             Scene src;
             Entity r = src.CreateEntityWithUUID(rootUUID, "InspRoot");
@@ -257,7 +257,7 @@ namespace {
         }
         AssetManager::Sync();
 
-        const auto varPath = assets / "prefabs" / "InspVar.axleasset";
+        const auto varPath = assets / "prefabs" / "InspVar.kiteasset";
         {
             PrefabDocument var = PrefabComposer::CreateVariantDocument(basePath, "InspVar");
             var.PropertyOverrides.push_back({ doomedChildUUID, "PointLightComponent", "Intensity", PropertyValue::FromFloat(22.0f), false });
@@ -337,9 +337,9 @@ namespace {
 } // namespace
 
 int main() {
-    Axle::Log::Init();
-    Axle::JobSystem::Init();
-    Axle::PhysicsEngine::Init();
+    Kite::Log::Init();
+    Kite::JobSystem::Init();
+    Kite::PhysicsEngine::Init();
 
     bool ok = true;
     ok &= TestStandaloneStudioEditingAndImGuiRender();
@@ -347,8 +347,8 @@ int main() {
     ok &= TestNestedMountAndCycleGuardInStudio();
     ok &= TestEntityInspectorAndUnresolvedRepairUI();
 
-    Axle::PhysicsEngine::Shutdown();
-    Axle::JobSystem::Shutdown();
+    Kite::PhysicsEngine::Shutdown();
+    Kite::JobSystem::Shutdown();
 
     if (!ok) {
         std::cerr << "PrefabStudioUnitTests FAILED\n";

@@ -1,14 +1,14 @@
-#include <Axle/ScriptableEntity.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/SceneCommandBuffer.hpp>
-#include <Axle/SceneVFXSystem.hpp>
-#include <Axle/SceneScheduler.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/SceneCommandBuffer.hpp>
+#include <Kite/SceneVFXSystem.hpp>
+#include <Kite/SceneScheduler.hpp>
 #include <cassert>
 
-namespace Axle {
+namespace Kite {
 
     const FixedTickContext* ScriptableEntity::GetActiveFixedTickContext() const {
         auto* scene = m_Entity.GetScene();

@@ -1,15 +1,15 @@
-#include <Axle/GPUIndirectCuller.hpp>
-#include <Axle/GeometryVisibilityPolicy.hpp>
+#include <Kite/GPUIndirectCuller.hpp>
+#include <Kite/GeometryVisibilityPolicy.hpp>
 #include "GPUFrustumLODCullSource.hpp"
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIShader.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
 
-namespace Axle {
+namespace Kite {
     namespace {
         struct alignas(16) CullPushConstants {
             uint32_t ViewCount           = 0u;
@@ -785,4 +785,4 @@ namespace Axle {
         return results;
     }
 
-} // namespace Axle
+} // namespace Kite

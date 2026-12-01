@@ -1,41 +1,41 @@
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/ClusterDAGData.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/DataComponents.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Framebuffer.hpp>
-#include <Axle/GeometryCooker.hpp>
-#include <Axle/GeometryVisibilityPolicy.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/PrimitiveMesh.hpp>
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/RenderCommand.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RenderPass.hpp>
-#include <Axle/RenderService.hpp>
-#include <Axle/RenderWorld.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/SceneMeshResourceResolver.hpp>
-#include <Axle/SceneScheduler.hpp>
-#include <Axle/ScriptHotReloadManager.hpp>
-#include <Axle/SectionedBinaryContainer.hpp>
-#include <Axle/StaticClusterDAG.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/RHI/RHIBindless.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIViewTargets.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/ClusterDAGData.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/DataComponents.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Framebuffer.hpp>
+#include <Kite/GeometryCooker.hpp>
+#include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/PrimitiveMesh.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/RenderCommand.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RenderPass.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/SceneMeshResourceResolver.hpp>
+#include <Kite/SceneScheduler.hpp>
+#include <Kite/ScriptHotReloadManager.hpp>
+#include <Kite/SectionedBinaryContainer.hpp>
+#include <Kite/StaticClusterDAG.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/RHI/RHIBindless.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
 
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
@@ -79,8 +79,8 @@
     } while (0)
 
 namespace {
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
     using Clock = std::chrono::steady_clock;
 
     double ElapsedMs(Clock::time_point t0, Clock::time_point t1) {
@@ -131,13 +131,13 @@ namespace {
         return 0ull;
     }
 
-    std::shared_ptr<AxleMeshSource> BuildSubdividedGridSource(const std::string& name,
+    std::shared_ptr<KiteMeshSource> BuildSubdividedGridSource(const std::string& name,
                                                               uint32_t segX,
                                                               uint32_t segZ,
                                                               float width,
                                                               float depth,
                                                               float waveAmp) {
-        auto src = std::make_shared<AxleMeshSource>();
+        auto src = std::make_shared<KiteMeshSource>();
         src->Name = name;
         const uint32_t cols = segX + 1u;
         const uint32_t rows = segZ + 1u;
@@ -366,7 +366,7 @@ namespace {
             }
         }
 
-        // 2. Derived AXDC v3 + AXPK v2 roundtrip, cold cook/load timings, package growth & corrupt fallback recovery
+        // 2. Derived KTDC v3 + KTPK v2 roundtrip, cold cook/load timings, package growth & corrupt fallback recovery
         {
             const auto denseSrc = BuildSubdividedGridSource("ScorecardDense64", 64u, 64u, 12.0f, 12.0f, 0.45f);
             GeometryCookRequest req{};
@@ -380,9 +380,9 @@ namespace {
             StaticMeshLODChain lodChain;
             StaticMeshletData meshlets;
             StaticClusterDAGData cdag;
-            ACC_CHECK(AssetSerializer::SerializeAxleBinaryWithDerived(
+            ACC_CHECK(AssetSerializer::SerializeKiteBinaryWithDerived(
                           *denseSrc, baseBytes, {}, {}, false, {}, false, {}, nullptr, nullptr, {}, false, nullptr),
-                      "SerializeAxleBinaryWithDerived base-only failed");
+                      "SerializeKiteBinaryWithDerived base-only failed");
 
             const auto tCook0 = Clock::now();
             ACC_CHECK(GeometryCooker::CookStaticMeshBinary(
@@ -394,10 +394,10 @@ namespace {
             outCookStats.FullDerivedBytes = fullBytes.size();
             ACC_CHECK(fullBytes.size() > baseBytes.size() && !lodChain.Levels.empty() && !meshlets.Meshlets.empty() &&
                       !cdag.Nodes.empty(),
-                      "Full derived AXDC payload incomplete");
+                      "Full derived KTDC payload incomplete");
 
-            // Package into AXPK v2, reopen, verify integrity, deserialize
-            const auto tmpRoot = std::filesystem::temp_directory_path() / "axle_m23_acc_pkg";
+            // Package into KTPK v2, reopen, verify integrity, deserialize
+            const auto tmpRoot = std::filesystem::temp_directory_path() / "kite_m23_acc_pkg";
             std::error_code ec;
             std::filesystem::remove_all(tmpRoot, ec);
             std::filesystem::create_directories(tmpRoot, ec);
@@ -406,52 +406,52 @@ namespace {
                 ~Cleanup() { std::error_code e; std::filesystem::remove_all(P, e); }
             } cleanup{ tmpRoot };
 
-            const auto pakPath = tmpRoot / "m23_dense.axlepak";
+            const auto pakPath = tmpRoot / "m23_dense.kitepak";
             {
                 PackageWriter pw;
                 ACC_CHECK(pw.Begin(pakPath) &&
-                          pw.AddData("meshes/dense64.axlebin", fullBytes.data(), fullBytes.size(), UUID(7701ull), 1u) &&
+                          pw.AddData("meshes/dense64.kitebin", fullBytes.data(), fullBytes.size(), UUID(7701ull), 1u) &&
                           pw.Finish(),
-                          "PackageWriter AXPK v2 creation failed: " + pw.GetLastError());
+                          "PackageWriter KTPK v2 creation failed: " + pw.GetLastError());
             }
             outCookStats.PackageV2Bytes = static_cast<size_t>(std::filesystem::file_size(pakPath));
 
             Package pkg;
             std::string pkgErr;
             ACC_CHECK(pkg.Open(pakPath, &pkgErr) && pkg.VerifyIntegrity(&pkgErr),
-                      "Package AXPK v2 open/integrity check failed: " + pkgErr);
+                      "Package KTPK v2 open/integrity check failed: " + pkgErr);
             std::vector<uint8_t> extracted;
-            ACC_CHECK(pkg.TryReadEntry("meshes/dense64.axlebin", extracted, &pkgErr),
+            ACC_CHECK(pkg.TryReadEntry("meshes/dense64.kitebin", extracted, &pkgErr),
                       "Package TryReadEntry failed: " + pkgErr);
 
-            AxleMeshSource loaded;
-            AxleBinaryLoadDiagnostics diag{};
+            KiteMeshSource loaded;
+            KiteBinaryLoadDiagnostics diag{};
             const auto tLoad0 = Clock::now();
-            ACC_CHECK(AssetSerializer::DeserializeAxleBinaryFromMemory(extracted, loaded, &diag),
-                      "DeserializeAxleBinaryFromMemory failed");
+            ACC_CHECK(AssetSerializer::DeserializeKiteBinaryFromMemory(extracted, loaded, &diag),
+                      "DeserializeKiteBinaryFromMemory failed");
             const auto tLoad1 = Clock::now();
             outCookStats.LoadMs = ElapsedMs(tLoad0, tLoad1);
             ACC_CHECK(diag.HasDerivedLODs && diag.HasDerivedMeshlets && diag.HasDerivedClusterDAG &&
                       loaded.Vertices.size() == denseSrc->Vertices.size(),
-                      "Extracted AXPK derived sections mismatch");
+                      "Extracted KTPK derived sections mismatch");
 
             // Corrupt optional tail bytes (beyond header/LOD0) -> must recover cleanly to LOD0 fallback!
             std::vector<uint8_t> corrupt = fullBytes;
             const size_t corruptOff = corrupt.size() - 32u;
             for (size_t i = corruptOff; i < corrupt.size(); ++i) corrupt[i] ^= 0xA5u;
-            AxleMeshSource recMesh;
-            AxleBinaryLoadDiagnostics recDiag{};
-            ACC_CHECK(AssetSerializer::DeserializeAxleBinaryFromMemory(corrupt, recMesh, &recDiag) &&
+            KiteMeshSource recMesh;
+            KiteBinaryLoadDiagnostics recDiag{};
+            ACC_CHECK(AssetSerializer::DeserializeKiteBinaryFromMemory(corrupt, recMesh, &recDiag) &&
                       recMesh.Vertices.size() == denseSrc->Vertices.size() &&
                       (recDiag.UsedOptionalFallback || recDiag.ClusterDAGFallbackToDiscreteLOD || recDiag.MeshletFallbackToDiscreteLOD),
                       "Corrupted optional derived payload must recover cleanly to discrete LOD0 fallback");
         }
 
-        std::cout << "[M23Acceptance] CPU Policy & Derived Cook/AXPK Checks PASS (cook="
+        std::cout << "[M23Acceptance] CPU Policy & Derived Cook/KTPK Checks PASS (cook="
                   << outCookStats.CookMs << "ms, load=" << outCookStats.LoadMs
                   << "ms, base=" << outCookStats.BaseOnlyBytes
                   << "B, derived=" << outCookStats.FullDerivedBytes
-                  << "B, axpk=" << outCookStats.PackageV2Bytes << "B)\n";
+                  << "B, ktpk=" << outCookStats.PackageV2Bytes << "B)\n";
         return true;
     }
 
@@ -509,7 +509,7 @@ namespace {
         const std::string backendName = (backend == RHIType::Vulkan) ? "vulkan" : "dx12";
 
         // Prepare cooked subdivided mesh templates with LODS + MSHL + CDAG
-        auto buildCookedTemplate = [&](const std::string& name, uint32_t segs, float extent) -> std::pair<std::shared_ptr<AxleMeshSource>, std::shared_ptr<RHIMesh>> {
+        auto buildCookedTemplate = [&](const std::string& name, uint32_t segs, float extent) -> std::pair<std::shared_ptr<KiteMeshSource>, std::shared_ptr<RHIMesh>> {
             auto src = BuildSubdividedGridSource(name, segs, segs, extent, extent, 0.25f);
             GeometryCookRequest req{};
             req.ClusterDAGProfile.BaseMeshletProfile.MaxVertices = 64u;
@@ -877,7 +877,7 @@ namespace {
                << "  \"resolution\": \"1920x1080\",\n"
                << "  \"cook\": {\"cookMs\": " << cookStats.CookMs << ", \"loadMs\": " << cookStats.LoadMs
                << ", \"baseBytes\": " << cookStats.BaseOnlyBytes << ", \"derivedBytes\": " << cookStats.FullDerivedBytes
-               << ", \"axpkBytes\": " << cookStats.PackageV2Bytes << "},\n"
+               << ", \"ktpkBytes\": " << cookStats.PackageV2Bytes << "},\n"
                << "  \"rows\": [\n";
             for (size_t i = 0u; i < scorecardRows.size(); ++i) {
                 const auto& r = scorecardRows[i];
@@ -1016,7 +1016,7 @@ int main(int argc, char** argv) {
         }
     }
     if (jsonOut.empty() && (mode == "dx12" || mode == "vulkan")) {
-        jsonOut = std::string(AXLE_TEST_WORKSPACE_DIR) + "/m23_scorecard_" + mode + ".json";
+        jsonOut = std::string(KITE_TEST_WORKSPACE_DIR) + "/m23_scorecard_" + mode + ".json";
     }
 
     if (mode == "cpu") {

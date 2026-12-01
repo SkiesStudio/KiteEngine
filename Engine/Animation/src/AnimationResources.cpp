@@ -1,15 +1,15 @@
-#include <Axle/AnimationResources.hpp>
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/CompiledControllerProgram.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/SkeletalMeshLOD.hpp>
+#include <Kite/AnimationResources.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/CompiledControllerProgram.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/SkeletalMeshLOD.hpp>
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <mutex>
 #include <unordered_map>
 
-namespace Axle {
+namespace Kite {
 namespace {
 bool IsExternalAssetRef(const std::string& ref) {
     return !ref.empty() && !ref.starts_with("inline:") && !ref.starts_with("procedural://");
@@ -21,8 +21,8 @@ std::string NormalizeExtensionLower(const std::string& path) {
     return ext;
 }
 
-bool IsNativeAxleAssetPath(const std::string& path) {
-    return NormalizeExtensionLower(path) == ".axleasset";
+bool IsNativeKiteAssetPath(const std::string& path) {
+    return NormalizeExtensionLower(path) == ".kiteasset";
 }
 
 uint64_t MixRevisionHash(uint64_t h, uint64_t v) {
@@ -334,8 +334,8 @@ std::shared_ptr<const Skeleton> LoadAnimationSkeleton(const std::string& referen
         if (diagnostic) *diagnostic = "Missing native skeleton asset: " + reference;
         return nullptr;
     }
-    if (!IsNativeAxleAssetPath(resolved)) {
-        if (diagnostic) *diagnostic = "Unsupported legacy skeleton format (expected .axleasset): " + resolved;
+    if (!IsNativeKiteAssetPath(resolved)) {
+        if (diagnostic) *diagnostic = "Unsupported legacy skeleton format (expected .kiteasset): " + resolved;
         return nullptr;
     }
     const uint64_t revision = ComputeFileRevisionTag(resolved);
@@ -364,8 +364,8 @@ std::shared_ptr<const AnimationClip> LoadAnimationClipResource(const std::string
         if (diagnostic) *diagnostic = "Missing clip resource: " + reference;
         return nullptr;
     }
-    if (!IsNativeAxleAssetPath(resolved)) {
-        if (diagnostic) *diagnostic = "Unsupported legacy clip format (expected .axleasset): " + resolved;
+    if (!IsNativeKiteAssetPath(resolved)) {
+        if (diagnostic) *diagnostic = "Unsupported legacy clip format (expected .kiteasset): " + resolved;
         return nullptr;
     }
     const std::string signature = SkeletonDefinition::ComputeSignature(rig->GetBones());
@@ -406,7 +406,7 @@ std::shared_ptr<const SkeletalMesh> LoadAnimationMesh(const std::string& referen
                                                       std::string* diagnostic) {
     if (diagnostic) diagnostic->clear();
     if (reference.empty() || reference.starts_with("procedural://") || reference.starts_with("inline:")) {
-        if (diagnostic) *diagnostic = "Unsupported legacy or synthetic skeletal mesh URI (expected .axleasset): " + reference;
+        if (diagnostic) *diagnostic = "Unsupported legacy or synthetic skeletal mesh URI (expected .kiteasset): " + reference;
         return nullptr;
     }
     const std::string path = ResolveAnimationReference(reference, owner);
@@ -414,8 +414,8 @@ std::shared_ptr<const SkeletalMesh> LoadAnimationMesh(const std::string& referen
         if (diagnostic) *diagnostic = "Missing skeletal mesh: " + reference;
         return nullptr;
     }
-    if (!IsNativeAxleAssetPath(path)) {
-        if (diagnostic) *diagnostic = "Unsupported legacy or raw skeletal mesh format (expected .axleasset): " + path;
+    if (!IsNativeKiteAssetPath(path)) {
+        if (diagnostic) *diagnostic = "Unsupported legacy or raw skeletal mesh format (expected .kiteasset): " + path;
         return nullptr;
     }
     SkeletalMeshDefinition definition;
@@ -463,7 +463,7 @@ std::shared_ptr<Animator> LoadAnimationAnimator(const std::string& reference,
                                                 std::string* diagnostic) {
     if (diagnostic) diagnostic->clear();
     if (reference.empty() || reference.starts_with("procedural://") || reference.starts_with("inline:")) {
-        if (diagnostic) *diagnostic = "Missing or unsupported controller reference (expected .axleasset): " + reference;
+        if (diagnostic) *diagnostic = "Missing or unsupported controller reference (expected .kiteasset): " + reference;
         return nullptr;
     }
     const std::string path = ResolveAnimationReference(reference, owner);
@@ -471,8 +471,8 @@ std::shared_ptr<Animator> LoadAnimationAnimator(const std::string& reference,
         if (diagnostic) *diagnostic = "Missing animator controller asset: " + reference;
         return nullptr;
     }
-    if (!IsNativeAxleAssetPath(path)) {
-        if (diagnostic) *diagnostic = "Unsupported legacy animator controller format (expected .axleasset): " + path;
+    if (!IsNativeKiteAssetPath(path)) {
+        if (diagnostic) *diagnostic = "Unsupported legacy animator controller format (expected .kiteasset): " + path;
         return nullptr;
     }
     AnimatorControllerDefinition definition;

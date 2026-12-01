@@ -1,10 +1,10 @@
 // =============================================================================
-// Axle Engine - Particle.hlsl
+// Kite Engine - Particle.hlsl
 // GPU Instanced Volumetric Particle VFX Pass (HLSL 2021)
 // Direct3D 12 (DXIL 6.0) & Vulkan 1.3 (SPIR-V) Unified Shader Codebase
 // =============================================================================
 
-#define AXLE_FROXEL_CONSTANTS_REGISTER b1
+#define KITE_FROXEL_CONSTANTS_REGISTER b1
 #include "FroxelFogCommon.hlsli"
 
 // -----------------------------------------------------------------------------

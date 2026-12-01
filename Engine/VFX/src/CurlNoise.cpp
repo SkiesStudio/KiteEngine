@@ -1,8 +1,8 @@
-#include <Axle/CurlNoise.hpp>
+#include <Kite/CurlNoise.hpp>
 #include <glm/gtc/noise.hpp>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         // High-entropy irrational coordinate offsets for independent vector potential components

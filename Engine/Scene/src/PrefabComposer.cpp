@@ -1,20 +1,20 @@
-#include <Axle/PrefabComposer.hpp>
+#include <Kite/PrefabComposer.hpp>
 #include "SceneCodecUserContext.hpp"
 
-#include <Axle/AnimationSceneBinding.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/MaterialComponentCodec.hpp>
-#include <Axle/MeshResourceResolver.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/ScenePhysicsBridge.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/UI/UIParser.hpp>
-#include <Axle/UIComponents.hpp>
-#include <Axle/VFXComponents.hpp>
+#include <Kite/AnimationSceneBinding.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/MaterialComponentCodec.hpp>
+#include <Kite/MeshResourceResolver.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/ScenePhysicsBridge.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/UI/UIParser.hpp>
+#include <Kite/UIComponents.hpp>
+#include <Kite/VFXComponents.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -23,7 +23,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 
@@ -835,7 +835,7 @@ namespace Axle {
         if (!ComposeFromFile(filepath, localComp)) {
             if (outError) *outError = localComp.ErrorMessage;
             if (outComposition) *outComposition = std::move(localComp);
-            AXLE_ERROR("PrefabComposer: Failed composing prefab '{0}': {1}", PathToUtf8(filepath), localComp.ErrorMessage);
+            KITE_ERROR("PrefabComposer: Failed composing prefab '{0}': {1}", PathToUtf8(filepath), localComp.ErrorMessage);
             return {};
         }
 
@@ -1857,7 +1857,7 @@ namespace Axle {
             return false;
         }
 
-        // Inverse remap internal scene EntityRefs back to InstanceNodeUUIDs before writing into .axleasset.
+        // Inverse remap internal scene EntityRefs back to InstanceNodeUUIDs before writing into .kiteasset.
         std::unordered_map<u64, u64> sceneToNodeUUID;
         for (const auto& [nodeID, sceneID] : delta.NodeEntityUUIDMap) {
             sceneToNodeUUID.emplace(static_cast<u64>(sceneID), static_cast<u64>(nodeID));
@@ -2063,4 +2063,4 @@ namespace Axle {
         return true;
     }
 
-} // namespace Axle
+} // namespace Kite

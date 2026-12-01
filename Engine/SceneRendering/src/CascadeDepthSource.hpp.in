@@ -1,2 +1,2 @@
 #pragma once
-inline constexpr char kCascadeDepthSource[]=R"AXLEDEPTH(@AXLE_CASCADE_DEPTH@)AXLEDEPTH";
+inline constexpr char kCascadeDepthSource[]=R"KITEDEPTH(@KITE_CASCADE_DEPTH@)KITEDEPTH";

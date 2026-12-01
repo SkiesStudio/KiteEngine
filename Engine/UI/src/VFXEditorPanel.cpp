@@ -1,26 +1,26 @@
-#include <Axle/Path.hpp>
-#include <Axle/VFXStudioPanel.hpp>
-#include <Axle/CurveEditorWidget.hpp>
-#include <Axle/EditorTheme.hpp>
-#include <Axle/EditorIcons.hpp>
-#include <Axle/EditorWidgets.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/VFXMaterialBinding.hpp>
-#include <Axle/RenderService.hpp>
-#include <Axle/RenderCommand.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/Shader.hpp>
-#include <Axle/Texture2D.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/ParticleMeshSampler.hpp>
-#include <Axle/ShaderDragDropDecoder.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/VFXHashPRNG.hpp>
-#include <Axle/VFXRoutePolicy.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/VFXStudioPanel.hpp>
+#include <Kite/CurveEditorWidget.hpp>
+#include <Kite/EditorTheme.hpp>
+#include <Kite/EditorIcons.hpp>
+#include <Kite/EditorWidgets.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/VFXMaterialBinding.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/RenderCommand.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/Shader.hpp>
+#include <Kite/Texture2D.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/ParticleMeshSampler.hpp>
+#include <Kite/ShaderDragDropDecoder.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/VFXHashPRNG.hpp>
+#include <Kite/VFXRoutePolicy.hpp>
 #include <imgui.h>
 #include <glad/glad.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -34,7 +34,7 @@
 #include <thread>
 #include <unordered_map>
 
-namespace Axle {
+namespace Kite {
 
     static const char* s_GridVertSrc = R"(
         #version 450 core
@@ -69,7 +69,7 @@ namespace Axle {
         m_Config = ParticleEmitterConfig::CreateNeutral();
         SyncStacksFromDocument();
         m_Transport.NotifyExternalReset(m_IsPlaying ? VFXPlaybackState::Playing : VFXPlaybackState::Stopped);
-        const auto path = PathToUtf8(FileSystem::GetAssetDirectory() / "VFX" / "NewEffect.axleasset");
+        const auto path = PathToUtf8(FileSystem::GetAssetDirectory() / "VFX" / "NewEffect.kiteasset");
         strncpy_s(m_FilePath, path.c_str(), sizeof(m_FilePath) - 1);
 
         if (Window::HasActiveContext()) {
@@ -954,7 +954,7 @@ namespace Axle {
                     if (!it->is_regular_file(error)) continue;
                     const auto path = it->path();
                     const auto extension = PathToUtf8(path.extension());
-                    if (extension == ".axleasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)) == AssetKind::ParticleEmitter)
+                    if (extension == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(PathToUtf8(path)) == AssetKind::ParticleEmitter)
                         m_EffectFiles.push_back(path);
                 }
                 std::sort(m_EffectFiles.begin(), m_EffectFiles.end());
@@ -1431,7 +1431,7 @@ namespace Axle {
                     ImGui::DragFloat("Line Length", &m_Config.Shape.LineLength, 0.05f, 0.01f, 50.0f, "%.2f m");
                     break;
                 case ParticleEmitterShapeType::MeshSurface: {
-                    if (DrawResourcePicker("Emitter Mesh (.axlemesh/.skelgeom)", m_Config.Shape.MeshPath, true)) {
+                    if (DrawResourcePicker("Emitter Mesh (.kitemesh/.skelgeom)", m_Config.Shape.MeshPath, true)) {
                         m_Config.Shape.MeshSampler.reset();
                         if (!m_Config.Shape.MeshPath.empty()) {
                             m_Config.Shape.MeshSampler = std::make_shared<ParticleMeshSampler>();
@@ -1490,7 +1490,7 @@ namespace Axle {
             std::transform(extension.begin(), extension.end(), extension.begin(),
                            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
             return mesh ? extension == ".obj"
-                        : extension == ".axleasset" &&
+                        : extension == ".kiteasset" &&
                               AssetDSL::PeekAssetKindFromFile(PathToUtf8(candidate)) == AssetKind::Material;
         };
         auto assign = [&](const std::filesystem::path &candidate) {
@@ -2520,7 +2520,7 @@ namespace Axle {
             }
         };
 
-        modeButton(AXLE_ICON_LAYERS " Stack", VFXStudioMode::Stack);
+        modeButton(KITE_ICON_LAYERS " Stack", VFXStudioMode::Stack);
         ImGui::SameLine();
         modeButton("Graph", VFXStudioMode::Graph);
         ImGui::SameLine();

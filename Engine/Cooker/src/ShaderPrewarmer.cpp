@@ -1,18 +1,18 @@
-#include <Axle/ShaderPrewarmer.hpp>
-#include <Axle/CustomShaderInterface.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/MaterialGraph.hpp>
-#include <Axle/MaterialGraphProgram.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/RHI/RHIPresentationContext.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHIShaderCache.hpp>
-#include <Axle/VFXAssetCodec.hpp>
-#include <Axle/VFXGraph.hpp>
-#include <Axle/VFXHlslGenerator.hpp>
-#include <Axle/VisBufferInlineShaders.hpp>
-#include <Axle/VisBufferBinningData.hpp>
+#include <Kite/ShaderPrewarmer.hpp>
+#include <Kite/CustomShaderInterface.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialGraphProgram.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/RHI/RHIPresentationContext.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHIShaderCache.hpp>
+#include <Kite/VFXAssetCodec.hpp>
+#include <Kite/VFXGraph.hpp>
+#include <Kite/VFXHlslGenerator.hpp>
+#include <Kite/VisBufferInlineShaders.hpp>
+#include <Kite/VisBufferBinningData.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -21,7 +21,7 @@
 #include <sstream>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 
@@ -104,21 +104,21 @@ namespace Axle {
 
         std::vector<EngineShaderFileSpec> BuildCanonicalEngineShaderSpecs() {
             using S = RHI::RHIShaderStage;
-            const std::vector<RHI::RHIShaderMacro> fogNoShadow = { { "AXLE_FOG_SHADOWS_DISABLED", "1" } };
+            const std::vector<RHI::RHIShaderMacro> fogNoShadow = { { "KITE_FOG_SHADOWS_DISABLED", "1" } };
 
             return {
                 { "ForwardPBR.hlsl", {
                     { "VSMain", S::Vertex },
-                    { "VSMainSkinned", S::Vertex, { { "AXLE_SKINNED_VERTEX", "1" } } },
-                    { "VSMainIndirectArena", S::Vertex, { { "AXLE_INDIRECT_ARENA_FORWARD", "1" } } },
+                    { "VSMainSkinned", S::Vertex, { { "KITE_SKINNED_VERTEX", "1" } } },
+                    { "VSMainIndirectArena", S::Vertex, { { "KITE_INDIRECT_ARENA_FORWARD", "1" } } },
                     { "PSMain", S::Fragment },
-                    { "PSMain", S::Fragment, { { "AXLE_INDIRECT_ARENA_FORWARD", "1" } } },
+                    { "PSMain", S::Fragment, { { "KITE_INDIRECT_ARENA_FORWARD", "1" } } },
                     { "PSReflectionMain", S::Fragment },
-                    { "PSReflectionMain", S::Fragment, { { "AXLE_INDIRECT_ARENA_FORWARD", "1" } } },
+                    { "PSReflectionMain", S::Fragment, { { "KITE_INDIRECT_ARENA_FORWARD", "1" } } },
                     { "PSSSSMain", S::Fragment },
-                    { "PSSSSMain", S::Fragment, { { "AXLE_INDIRECT_ARENA_FORWARD", "1" } } },
+                    { "PSSSSMain", S::Fragment, { { "KITE_INDIRECT_ARENA_FORWARD", "1" } } },
                     { "PSReflectionSSSMain", S::Fragment },
-                    { "PSReflectionSSSMain", S::Fragment, { { "AXLE_INDIRECT_ARENA_FORWARD", "1" } } },
+                    { "PSReflectionSSSMain", S::Fragment, { { "KITE_INDIRECT_ARENA_FORWARD", "1" } } },
                     { "PSDDGICapture", S::Fragment }
                 } },
                 { "AtmosphericSkybox.hlsl", {
@@ -132,8 +132,8 @@ namespace Axle {
                     { "VSBackground", S::Vertex },
                     { "PSBackground", S::Fragment },
                     { "VSMesh", S::Vertex },
-                    { "VSMeshSkinned", S::Vertex, { { "AXLE_SKINNED_VERTEX", "1" } } },
-                    { "VSMeshParticle", S::Vertex, { { "AXLE_PARTICLE_MESH_VERTEX", "1" } } },
+                    { "VSMeshSkinned", S::Vertex, { { "KITE_SKINNED_VERTEX", "1" } } },
+                    { "VSMeshParticle", S::Vertex, { { "KITE_PARTICLE_MESH_VERTEX", "1" } } },
                     { "PSMesh", S::Fragment },
                     { "PSReactive", S::Fragment }
                 } },
@@ -237,8 +237,8 @@ namespace Axle {
                 } },
                 { "ObjectID.hlsl", {
                     { "VSMain", S::Vertex },
-                    { "VSMainSkinned", S::Vertex, { { "AXLE_SKINNED_VERTEX", "1" } } },
-                    { "VSMainParticleMesh", S::Vertex, { { "AXLE_PARTICLE_MESH_VERTEX", "1" } } },
+                    { "VSMainSkinned", S::Vertex, { { "KITE_SKINNED_VERTEX", "1" } } },
+                    { "VSMainParticleMesh", S::Vertex, { { "KITE_PARTICLE_MESH_VERTEX", "1" } } },
                     { "PSMain", S::Fragment }
                 } },
                 { "PhysicsWireframe.hlsl", {
@@ -251,11 +251,11 @@ namespace Axle {
                 } },
                 { "CascadedShadowDepth.hlsl", {
                     { "VSMain", S::Vertex },
-                    { "VSMainSkinned", S::Vertex, { { "AXLE_SKINNED_VERTEX", "1" } } },
-                    { "VSMainParticleMesh", S::Vertex, { { "AXLE_PARTICLE_MESH_VERTEX", "1" } } },
+                    { "VSMainSkinned", S::Vertex, { { "KITE_SKINNED_VERTEX", "1" } } },
+                    { "VSMainParticleMesh", S::Vertex, { { "KITE_PARTICLE_MESH_VERTEX", "1" } } },
                     { "PSMain", S::Fragment },
-                    { "VSMainIndirectArena", S::Vertex, { { "AXLE_INDIRECT_ARENA_SHADOW", "1" } } },
-                    { "PSMainIndirectArena", S::Fragment, { { "AXLE_INDIRECT_ARENA_SHADOW", "1" } } }
+                    { "VSMainIndirectArena", S::Vertex, { { "KITE_INDIRECT_ARENA_SHADOW", "1" } } },
+                    { "PSMainIndirectArena", S::Fragment, { { "KITE_INDIRECT_ARENA_SHADOW", "1" } } }
                 } },
                 { "GPUFrustumLODCull.hlsl", {
                     { "EvaluateAndBlockScanCS", S::Compute },
@@ -303,7 +303,7 @@ namespace Axle {
                   PrevPrewarmDir(compiler.GetPrewarmDirectory()) {
                 Compiler.SetWritePrewarmOnCompile(false);
                 Compiler.SetAllowDXCFallback(true);
-                Compiler.SetPrewarmDirectory("__axle_offline_cook_no_vfs_prewarm_hit__");
+                Compiler.SetPrewarmDirectory("__kite_offline_cook_no_vfs_prewarm_hit__");
             }
 
             ~CompilerPrewarmScopeGuard() {
@@ -395,13 +395,13 @@ namespace Axle {
             }
 
             const SHA256Digest contentKey = compiler.ComputeContentKey(desc);
-            const std::string virtPath = "shaders/compiled/" + contentKey.ToHex() + ".axleshader";
+            const std::string virtPath = "shaders/compiled/" + contentKey.ToHex() + ".kiteshader";
             const bool alreadyEmitted = !emittedVirtualPaths.insert(virtPath).second;
             if (alreadyEmitted && outReflection == nullptr) {
                 return true;
             }
 
-            std::vector<u8> axdcBytes;
+            std::vector<u8> ktdcBytes;
             std::string cacheErr;
             bool fromCache = false;
 
@@ -438,7 +438,7 @@ namespace Axle {
             };
 
             if (request.DerivedCache) {
-                if (!request.DerivedCache->GetOrBuild(contentKey, "SHDR", produceShader, axdcBytes, &fromCache, &cacheErr)) {
+                if (!request.DerivedCache->GetOrBuild(contentKey, "SHDR", produceShader, ktdcBytes, &fromCache, &cacheErr)) {
                     result.ErrorMessage = cacheErr.empty() ? ("Failed shader prewarm: " + label) : cacheErr;
                     return false;
                 }
@@ -450,13 +450,13 @@ namespace Axle {
                     RHI::CookedShaderMetadata tmpMeta;
                     RHI::RHIShaderBytecode tmpBc;
                     std::string deserErr;
-                    if (!RHI::CookedShaderCodec::Deserialize(axdcBytes, tmpMeta, tmpBc, *outReflection, &deserErr)) {
-                        result.ErrorMessage = "Corrupt cached .axleshader reflection [" + label + "]: " + deserErr;
+                    if (!RHI::CookedShaderCodec::Deserialize(ktdcBytes, tmpMeta, tmpBc, *outReflection, &deserErr)) {
+                        result.ErrorMessage = "Corrupt cached .kiteshader reflection [" + label + "]: " + deserErr;
                         return false;
                     }
                 }
             } else {
-                if (!produceShader(axdcBytes, cacheErr)) {
+                if (!produceShader(ktdcBytes, cacheErr)) {
                     result.ErrorMessage = cacheErr;
                     return false;
                 }
@@ -466,7 +466,7 @@ namespace Axle {
                 ShaderPrewarmArtifact artifact;
                 artifact.VirtualPath = virtPath;
                 artifact.ContentKey = contentKey;
-                artifact.Bytes = std::move(axdcBytes);
+                artifact.Bytes = std::move(ktdcBytes);
                 artifact.BackendTag = FormatTag(desc.Format);
                 artifact.Label = label;
                 result.Artifacts.push_back(std::move(artifact));
@@ -762,8 +762,8 @@ namespace Axle {
                         };
                     for (const auto& v : variants) {
                         const std::vector<RHI::RHIShaderMacro> visMacros = {
-                            { "AXLE_BINDLESS_CUBE_CAPACITY", v.CubeCap },
-                            { "AXLE_VIS_WAVE_FAST_PATH", v.WaveFast }
+                            { "KITE_BINDLESS_CUBE_CAPACITY", v.CubeCap },
+                            { "KITE_VIS_WAVE_FAST_PATH", v.WaveFast }
                         };
                         if (hasVisRaster && !prewarmInlineEntriesForFormat(fmt, visRasterSrc, "VisBufferRaster.hlsl", {
                                 { "VSMain", RHI::RHIShaderStage::Vertex, visMacros },
@@ -785,7 +785,7 @@ namespace Axle {
                             if (v.IncludeBinnedFamilies) {
                                 for (uint32_t fam = 0u; fam < kVisBinFamilyCount; ++fam) {
                                     auto famMacros = visMacros;
-                                    famMacros.push_back({ "AXLE_VIS_FIXED_FAMILY", std::to_string(fam) });
+                                    famMacros.push_back({ "KITE_VIS_FIXED_FAMILY", std::to_string(fam) });
                                     resEntries.push_back({ "CSMain", RHI::RHIShaderStage::Compute, std::move(famMacros) });
                                 }
                             }
@@ -979,4 +979,4 @@ namespace Axle {
         return result;
     }
 
-} // namespace Axle
+} // namespace Kite

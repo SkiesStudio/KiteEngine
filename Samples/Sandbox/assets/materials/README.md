@@ -1,6 +1,6 @@
 # Sandbox starter materials
 
-Drag an `.axleasset` from this folder onto a mesh or its Material slot. These
+Drag an `.kiteasset` from this folder onto a mesh or its Material slot. These
 ForwardPBR assets have embedded identities and no external texture dependencies.
 
 | Asset | Surface | Metallic | Roughness |

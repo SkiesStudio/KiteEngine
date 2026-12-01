@@ -34,8 +34,8 @@ for arg in "$@"; do
             echo "Options:"
             echo "  --release, -r    Build in Release mode (default: Debug)"
             echo "  --clean, -c      Wipe build directory before compiling"
-            echo "  --run            Execute AxleEditor after successful compilation"
-            echo "  --runtime, --game Execute AxleRuntime (Standalone Player) after compilation"
+            echo "  --run            Execute KiteEditor after successful compilation"
+            echo "  --runtime, --game Execute KiteRuntime (Standalone Player) after compilation"
             echo "  --help, -h       Display this help message"
             exit 0
             ;;
@@ -45,7 +45,7 @@ for arg in "$@"; do
 done
 
 echo "=========================================="
-echo " Building Axle Engine [${BUILD_TYPE}]"
+echo " Building Kite Engine [${BUILD_TYPE}]"
 echo "=========================================="
 
 # Clean build directory if requested
@@ -70,32 +70,32 @@ echo "--> Build completed successfully!"
 # 3. Optional: Run executable
 if [ "$RUN_RUNTIME" = true ]; then
     echo "=========================================="
-    echo " Running AxleRuntime (Standalone Player)..."
+    echo " Running KiteRuntime (Standalone Player)..."
     echo "=========================================="
-    if [ -f "$BUILD_DIR/Runtime/$BUILD_TYPE/AxleRuntime.exe" ]; then
-        ./"$BUILD_DIR/Runtime/$BUILD_TYPE/AxleRuntime.exe"
-    elif [ -f "$BUILD_DIR/Runtime/AxleRuntime.exe" ]; then
-        ./"$BUILD_DIR/Runtime/AxleRuntime.exe"
-    elif [ -f "$BUILD_DIR/Runtime/AxleRuntime" ]; then
-        ./"$BUILD_DIR/Runtime/AxleRuntime"
+    if [ -f "$BUILD_DIR/Runtime/$BUILD_TYPE/KiteRuntime.exe" ]; then
+        ./"$BUILD_DIR/Runtime/$BUILD_TYPE/KiteRuntime.exe"
+    elif [ -f "$BUILD_DIR/Runtime/KiteRuntime.exe" ]; then
+        ./"$BUILD_DIR/Runtime/KiteRuntime.exe"
+    elif [ -f "$BUILD_DIR/Runtime/KiteRuntime" ]; then
+        ./"$BUILD_DIR/Runtime/KiteRuntime"
     else
-        echo "Error: AxleRuntime executable not found in $BUILD_DIR/Runtime!"
+        echo "Error: KiteRuntime executable not found in $BUILD_DIR/Runtime!"
         exit 1
     fi
 elif [ "$RUN_APP" = true ]; then
     echo "=========================================="
-    echo " Running AxleEditor..."
+    echo " Running KiteEditor..."
     echo "=========================================="
     
     # Check for executable binary path (Handles both Windows and Linux layouts)
-    if [ -f "$BUILD_DIR/Editor/$BUILD_TYPE/AxleEditor.exe" ]; then
-        ./"$BUILD_DIR/Editor/$BUILD_TYPE/AxleEditor.exe"
-    elif [ -f "$BUILD_DIR/Editor/AxleEditor.exe" ]; then
-        ./"$BUILD_DIR/Editor/AxleEditor.exe"
-    elif [ -f "$BUILD_DIR/Editor/AxleEditor" ]; then
-        ./"$BUILD_DIR/Editor/AxleEditor"
+    if [ -f "$BUILD_DIR/Editor/$BUILD_TYPE/KiteEditor.exe" ]; then
+        ./"$BUILD_DIR/Editor/$BUILD_TYPE/KiteEditor.exe"
+    elif [ -f "$BUILD_DIR/Editor/KiteEditor.exe" ]; then
+        ./"$BUILD_DIR/Editor/KiteEditor.exe"
+    elif [ -f "$BUILD_DIR/Editor/KiteEditor" ]; then
+        ./"$BUILD_DIR/Editor/KiteEditor"
     else
-        echo "Error: AxleEditor executable not found in $BUILD_DIR/Editor!"
+        echo "Error: KiteEditor executable not found in $BUILD_DIR/Editor!"
         exit 1
     fi
 fi

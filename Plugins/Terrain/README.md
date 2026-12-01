@@ -1,8 +1,8 @@
 # Terrain plugin foundation
 
-`axle.terrain` resolves its declared `axle.spline` dependency. Apply, Build and
+`kite.terrain` resolves its declared `kite.spline` dependency. Apply, Build and
 Restart activates Runtime and Editor DLLs in dependency order through the SDK.
-Add `axle.terrain/Terrain` through the native Inspector.
+Add `kite.terrain/Terrain` through the native Inspector.
 
 The native payload owns bounded height samples and settings in NativeTerrain.
 Its versioned codec saves the actual height values, deep-clones authored state

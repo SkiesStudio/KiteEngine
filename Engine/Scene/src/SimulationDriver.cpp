@@ -1,9 +1,9 @@
-#include <Axle/SimulationDriver.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/ScriptHotReloadManager.hpp>
+#include <Kite/SimulationDriver.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/ScriptHotReloadManager.hpp>
 
-namespace Axle {
+namespace Kite {
     namespace {
         struct RestoreTickInput {
             SimulationInputAdapter& Input;

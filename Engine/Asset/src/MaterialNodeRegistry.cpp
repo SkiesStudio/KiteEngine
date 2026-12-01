@@ -1,9 +1,9 @@
-#include <Axle/MaterialGraph.hpp>
+#include <Kite/MaterialGraph.hpp>
 #include "MaterialGraphInternal.hpp"
 #include <cctype>
 #include <set>
 
-namespace Axle {
+namespace Kite {
 namespace {
     bool Identifier(std::string_view name, bool qualified = false) {
         if (name.empty() || !(std::isalpha(static_cast<unsigned char>(name.front())) || name.front() == '_')) return false;

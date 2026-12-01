@@ -1,10 +1,10 @@
-#include <Axle/RHIPhysicsDebugRenderer.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
+#include <Kite/RHIPhysicsDebugRenderer.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
 
 #include <iostream>
 #include <filesystem>
@@ -16,7 +16,7 @@
 #include <limits>
 #include <glm/gtc/matrix_transform.hpp>
 
-namespace Axle {
+namespace Kite {
 
     namespace Internal {
         JoltInitHelper::JoltInitHelper() {
@@ -41,17 +41,17 @@ namespace Axle {
         m_Device = &device;
 
         if (!CompileShaders(device)) {
-            AXLE_CORE_ERROR("RHIPhysicsDebugRenderer: Failed to compile PhysicsWireframe.hlsl");
+            KITE_CORE_ERROR("RHIPhysicsDebugRenderer: Failed to compile PhysicsWireframe.hlsl");
             return false;
         }
 
         if (!CreatePipelineLayout(device)) {
-            AXLE_CORE_ERROR("RHIPhysicsDebugRenderer: Failed to create pipeline layout");
+            KITE_CORE_ERROR("RHIPhysicsDebugRenderer: Failed to create pipeline layout");
             return false;
         }
 
         if (!CreateBuffers(device)) {
-            AXLE_CORE_ERROR("RHIPhysicsDebugRenderer: Failed to allocate GPU line buffers");
+            KITE_CORE_ERROR("RHIPhysicsDebugRenderer: Failed to allocate GPU line buffers");
             return false;
         }
 
@@ -62,12 +62,12 @@ namespace Axle {
         m_PipelineHDR_NoDepth = GetOrCreatePipeline(nri::Format::RGBA16_SFLOAT, nri::Format::D32_SFLOAT, 1, false);
 
         if (!m_PipelineSDR_Depth || !m_PipelineSDR_NoDepth) {
-            AXLE_CORE_ERROR("RHIPhysicsDebugRenderer: Failed to create default graphics pipelines");
+            KITE_CORE_ERROR("RHIPhysicsDebugRenderer: Failed to create default graphics pipelines");
             return false;
         }
 
         m_Initialized = true;
-        AXLE_CORE_INFO("RHIPhysicsDebugRenderer: Successfully initialized line wireframe pipeline (Max: {0} vertices).", MAX_VERTICES_PER_BATCH);
+        KITE_CORE_INFO("RHIPhysicsDebugRenderer: Successfully initialized line wireframe pipeline (Max: {0} vertices).", MAX_VERTICES_PER_BATCH);
         return true;
     }
 
@@ -134,7 +134,7 @@ namespace Axle {
         }
 
         if (shaderSource.empty()) {
-            AXLE_CORE_ERROR("RHIPhysicsDebugRenderer: Shader not found at '{0}'", PathToUtf8(shaderPath));
+            KITE_CORE_ERROR("RHIPhysicsDebugRenderer: Shader not found at '{0}'", PathToUtf8(shaderPath));
             return false;
         }
 
@@ -154,7 +154,7 @@ namespace Axle {
 
         auto vsResult = compiler.Compile(vsDesc);
         if (!vsResult.Success) {
-            AXLE_CORE_ERROR("RHIPhysicsDebugRenderer VS Error: {0}", vsResult.ErrorMessage);
+            KITE_CORE_ERROR("RHIPhysicsDebugRenderer VS Error: {0}", vsResult.ErrorMessage);
             return false;
         }
         m_VertexShader = vsResult.Bytecode;
@@ -166,7 +166,7 @@ namespace Axle {
 
         auto psResult = compiler.Compile(psDesc);
         if (!psResult.Success) {
-            AXLE_CORE_ERROR("RHIPhysicsDebugRenderer PS Error: {0}", psResult.ErrorMessage);
+            KITE_CORE_ERROR("RHIPhysicsDebugRenderer PS Error: {0}", psResult.ErrorMessage);
             return false;
         }
         m_PixelShader = psResult.Bytecode;

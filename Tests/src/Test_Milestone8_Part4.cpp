@@ -1,33 +1,33 @@
 #include "TestCommon.hpp"
-#include <Axle/UI/UITypes.hpp>
-#include <Axle/UI/RectTransform.hpp>
-#include <Axle/RectTransformGizmo.hpp>
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/PerspectiveCameraController.hpp>
-#include <Axle/UIPalettePanel.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/UIComponents.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/UI/UIDocument.hpp>
-#include <Axle/UI/UINode.hpp>
+#include <Kite/UI/UITypes.hpp>
+#include <Kite/UI/RectTransform.hpp>
+#include <Kite/RectTransformGizmo.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/PerspectiveCameraController.hpp>
+#include <Kite/UIPalettePanel.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/UIComponents.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/UI/UIDocument.hpp>
+#include <Kite/UI/UINode.hpp>
 #include <iostream>
 #include <cstddef>
 
 // =============================================================================
-// TEST STEP 85: Phase 34 Step 1 (Part 1) - Decoupled AxleUI2D Library,
+// TEST STEP 85: Phase 34 Step 1 (Part 1) - Decoupled KiteUI2D Library,
 // Core UI Types, 80-Byte Aligned UIVertex & Headless Geometric Verification
 // =============================================================================
-bool RunTest_Step85_Phase34_Step1_Part1_DecoupledAxleUI2DLibraryAndUITypes() {
+bool RunTest_Step85_Phase34_Step1_Part1_DecoupledKiteUI2DLibraryAndUITypes() {
     std::cout << "\n========================================================" << std::endl;
-    std::cout << " [STEP 85 TEST] DECOUPLED AxleUI2D & 80-BYTE UIVertex   " << std::endl;
+    std::cout << " [STEP 85 TEST] DECOUPLED KiteUI2D & 80-BYTE UIVertex   " << std::endl;
     std::cout << " (Decoupled Static Lib, Memory Layout, Rect Geometry)   " << std::endl;
     std::cout << "========================================================\n" << std::endl;
 
-    using namespace Axle;
+    using namespace Kite;
 
     // [85.1] Memory Layout & Hardware Alignment Verification of UIVertex
     std::cout << "[85.1] Testing Unified 80-Byte UIVertex Layout & 16-Byte Alignment..." << std::endl;
@@ -122,7 +122,7 @@ bool RunTest_Step85_Phase34_Step1_Part1_DecoupledAxleUI2DLibraryAndUITypes() {
     std::cout << "  -> UIPrimitiveType 4-mode representation & parsing: PASS" << std::endl;
 
     // [85.4] Decoupled Static Library Architecture Verification
-    std::cout << "\n[85.4] Verifying AxleUI2D Static Library Decoupling..." << std::endl;
+    std::cout << "\n[85.4] Verifying KiteUI2D Static Library Decoupling..." << std::endl;
     UIStyle defaultStyle{};
     assert(defaultStyle.CornerRadius == 0.0f);
     assert(defaultStyle.BorderWidth == 0.0f);
@@ -130,9 +130,9 @@ bool RunTest_Step85_Phase34_Step1_Part1_DecoupledAxleUI2DLibraryAndUITypes() {
     assert(defaultStyle.BorderColor.a > 0.0f);
 
     std::cout << "  -> UIStyle configuration initialized cleanly." << std::endl;
-    std::cout << "  -> AxleUI2D verified to be 100% decoupled from Dear ImGui." << std::endl;
+    std::cout << "  -> KiteUI2D verified to be 100% decoupled from Dear ImGui." << std::endl;
 
-    std::cout << "\n>>> STEP 85 PASSED: Decoupled AxleUI2D Library & UITypes 100% verified! <<<\n" << std::endl;
+    std::cout << "\n>>> STEP 85 PASSED: Decoupled KiteUI2D Library & UITypes 100% verified! <<<\n" << std::endl;
     return true;
 }
 
@@ -146,8 +146,8 @@ bool RunTest_Step86_Phase34_Step1_Part2_Canvas2DBatchingAndSDFPipeline() {
     std::cout << " (CPU geometry collection, DPI and clip data) " << std::endl;
     std::cout << "========================================================\n" << std::endl;
 
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
 
     // [86.1] Canvas2D Batch Emission (Rect, Sprite, RadialArc)
     std::cout << "[86.1] Testing Canvas2D Batch Emission & Index Geometry..." << std::endl;
@@ -324,7 +324,7 @@ bool RunTest_Step87_Phase34_Step2_MSDFFontAndTextLayout() {
     std::cout << " (Embedded ASCII Fallback, Kerning, MeasureText, Quads) " << std::endl;
     std::cout << "========================================================\n" << std::endl;
 
-    using namespace Axle;
+    using namespace Kite;
 
     // [87.1] Default Embedded Font Initialization & Glyph Inspection
     std::cout << "[87.1] Testing Default Embedded Font & Standard ASCII Glyphs..." << std::endl;
@@ -410,18 +410,18 @@ bool RunTest_Step87_Phase34_Step2_MSDFFontAndTextLayout() {
     std::cout << "  -> Exactly 7 quads emitted for 8-char string (space quad omitted): PASS" << std::endl;
     std::cout << "  -> PrimitiveType == MSDF_Text and TextureIndex == 12 verified: PASS" << std::endl;
 
-    // [87.5] Font Serialization & Deserialization (.axlefont)
-    std::cout << "\n[87.5] Testing .axlefont Save & Load..." << std::endl;
+    // [87.5] Font Serialization & Deserialization (.kitefont)
+    std::cout << "\n[87.5] Testing .kitefont Save & Load..." << std::endl;
     std::filesystem::create_directories("test_output");
-    std::string testFontPath = "test_output/TestFont.axlefont";
-    assert(font->SaveToAxleFont(testFontPath));
+    std::string testFontPath = "test_output/TestFont.kitefont";
+    assert(font->SaveToKiteFont(testFontPath));
 
     UIFont loadedFont;
-    assert(loadedFont.LoadFromAxleFont(testFontPath));
+    assert(loadedFont.LoadFromKiteFont(testFontPath));
     assert(loadedFont.GetBindlessTextureIndex() == 12);
     assert(loadedFont.GetGlyph('A') != nullptr);
 
-    std::cout << "  -> SaveToAxleFont / LoadFromAxleFont roundtrip: PASS" << std::endl;
+    std::cout << "  -> SaveToKiteFont / LoadFromKiteFont roundtrip: PASS" << std::endl;
 
     std::cout << "\n>>> STEP 87 PASSED: MSDF Font Pipeline & Text Layout 100% verified! <<<\n" << std::endl;
     return true;
@@ -437,7 +437,7 @@ bool RunTest_Step88_Phase34_Step3_DOMTreeAnd2PassLayoutEngine() {
     std::cout << " (Arena Hierarchy, 12 UIAnchors, Box Container, DPI)    " << std::endl;
     std::cout << "========================================================\n" << std::endl;
 
-    using namespace Axle;
+    using namespace Kite;
 
     // [88.1] Arena Allocation & Element Type Coverage in UIDocument
     std::cout << "[88.1] Testing Arena Node Allocation & Full Type Coverage..." << std::endl;
@@ -778,16 +778,16 @@ bool RunTest_Step88_Phase34_Step3_DOMTreeAnd2PassLayoutEngine() {
 }
 
 // =============================================================================
-// TEST STEP 89: Phase 34 Step 4 - Declarative Canvas .axleasset UIParser & Hot-Reloading
+// TEST STEP 89: Phase 34 Step 4 - Declarative Canvas .kiteasset UIParser & Hot-Reloading
 // (Lexer, AST Hierarchy, Properties, Reactive Bindings, Real-Time File Watcher)
 // =============================================================================
 bool RunTest_Step89_Phase34_Step4_DeclarativeUIParserAndHotReloading() {
     std::cout << "\n========================================================" << std::endl;
-    std::cout << " [STEP 89 TEST] DECLARATIVE .axleasset UIPARSER & RELOAD" << std::endl;
+    std::cout << " [STEP 89 TEST] DECLARATIVE .kiteasset UIPARSER & RELOAD" << std::endl;
     std::cout << " (Lexer, Hierarchical AST, Bindings, Real-Time Watcher) " << std::endl;
     std::cout << "========================================================\n" << std::endl;
 
-    using namespace Axle;
+    using namespace Kite;
 
     // [89.1] Comment Stripping & String Literal Preservation
     std::cout << "[89.1] Testing Lexer Comment Stripping & String Quoting..." << std::endl;
@@ -970,7 +970,7 @@ bool RunTest_Step89_Phase34_Step4_DeclarativeUIParserAndHotReloading() {
     // [89.4] File Loading & Real-Time Hot-Reloading Watcher
     std::cout << "\n[89.4] Testing File Loading & Real-Time Hot-Reloading..." << std::endl;
     std::filesystem::create_directories("test_output");
-    std::string testFilePath = "test_output/HotReloadTest.axleasset";
+    std::string testFilePath = "test_output/HotReloadTest.kiteasset";
 
     // Write Version 1
     {
@@ -1044,7 +1044,7 @@ bool RunTest_Step90_Phase34_Step5_DataBindingAndHitTest() {
     std::cout << " (UIDataContext, Topmost Hit-Test, Focus Nav, ECS)      " << std::endl;
     std::cout << "========================================================\n" << std::endl;
 
-    using namespace Axle;
+    using namespace Kite;
 
     // [90.1] UIDataContext Data Registry & Action Callbacks
     std::cout << "[90.1] Testing UIDataContext Value Registry & Actions..." << std::endl;
@@ -1239,7 +1239,7 @@ bool RunTest_Step90_Phase34_Step5_DataBindingAndHitTest() {
     auto scene = std::make_shared<Scene>();
     auto entity = scene->CreateEntity("VehicleHUD_Entity");
 
-    auto& uic = entity.AddComponent<UICanvasComponent>("assets/ui/RacingHUD.axleasset");
+    auto& uic = entity.AddComponent<UICanvasComponent>("assets/ui/RacingHUD.kiteasset");
     uic.SortOrder = 7;
     uic.Visible = true;
 
@@ -1250,7 +1250,7 @@ bool RunTest_Step90_Phase34_Step5_DataBindingAndHitTest() {
     SceneSerializer serializer(scene.get());
     std::string yamlData = serializer.SerializeToString();
     assert(yamlData.find("UICanvasComponent:") != std::string::npos);
-    assert(yamlData.find("AssetPath: assets/ui/RacingHUD.axleasset") != std::string::npos);
+    assert(yamlData.find("AssetPath: assets/ui/RacingHUD.kiteasset") != std::string::npos);
     assert(yamlData.find("SortOrder: 7") != std::string::npos);
 
     // Deserialize into fresh scene
@@ -1264,7 +1264,7 @@ bool RunTest_Step90_Phase34_Step5_DataBindingAndHitTest() {
         const auto& tag = canvasView.get<TagComponent>(ent);
         if (tag.Tag == "VehicleHUD_Entity") {
             const auto& comp = canvasView.get<UICanvasComponent>(ent);
-            assert(comp.AssetPath == "assets/ui/RacingHUD.axleasset");
+            assert(comp.AssetPath == "assets/ui/RacingHUD.kiteasset");
             assert(comp.SortOrder == 7);
             assert(comp.Visible == true);
             foundLoadedCanvas = true;
@@ -1281,27 +1281,27 @@ bool RunTest_Step90_Phase34_Step5_DataBindingAndHitTest() {
 }
 
 // =============================================================================
-// TEST STEP 91: Phase 34 Step 6 - RacingHUD & PauseMenu AxleUI Migration,
+// TEST STEP 91: Phase 34 Step 6 - RacingHUD & PauseMenu KiteUI Migration,
 // Zero-ImGui Shipping Runtime Telemetry Bridge & Full In-Game UI Integration
 // =============================================================================
 bool RunTest_Step91_Phase34_Step6_RacingHUDFullIntegration() {
     std::cout << "\n========================================================" << std::endl;
-    std::cout << " [STEP 91 TEST] RACING HUD & PAUSE MENU AXLEUI PIPELINE " << std::endl;
+    std::cout << " [STEP 91 TEST] RACING HUD & PAUSE MENU KITEUI PIPELINE " << std::endl;
     std::cout << " (Declarative Templates, Bindings, Canvas2D, Hit-Test)  " << std::endl;
     std::cout << "========================================================\n" << std::endl;
 
-    using namespace Axle;
+    using namespace Kite;
 
-    // [91.1] Loading & Parsing Declarative RacingHUD.axleasset and PauseMenu.axleasset
-    std::cout << "[91.1] Loading and Parsing Declarative Canvas .axleasset Documents..." << std::endl;
-    std::string hudPath = "assets/ui/RacingHUD.axleasset";
-    std::string pausePath = "assets/ui/PauseMenu.axleasset";
+    // [91.1] Loading & Parsing Declarative RacingHUD.kiteasset and PauseMenu.kiteasset
+    std::cout << "[91.1] Loading and Parsing Declarative Canvas .kiteasset Documents..." << std::endl;
+    std::string hudPath = "assets/ui/RacingHUD.kiteasset";
+    std::string pausePath = "assets/ui/PauseMenu.kiteasset";
 
     UIDocument hudDoc;
     std::string hudErr;
     bool hudParsed = UIParser::ParseFile(hudPath, hudDoc, &hudErr);
     if (!hudParsed) {
-        std::cerr << "FAIL: Failed to parse RacingHUD.axleasset! Error: " << hudErr << std::endl;
+        std::cerr << "FAIL: Failed to parse RacingHUD.kiteasset! Error: " << hudErr << std::endl;
         return false;
     }
 
@@ -1309,14 +1309,14 @@ bool RunTest_Step91_Phase34_Step6_RacingHUDFullIntegration() {
     std::string pauseErr;
     bool pauseParsed = UIParser::ParseFile(pausePath, pauseDoc, &pauseErr);
     if (!pauseParsed) {
-        std::cerr << "FAIL: Failed to parse PauseMenu.axleasset! Error: " << pauseErr << std::endl;
+        std::cerr << "FAIL: Failed to parse PauseMenu.kiteasset! Error: " << pauseErr << std::endl;
         return false;
     }
 
     assert(hudDoc.GetNodeCount() >= 10);
     assert(pauseDoc.GetNodeCount() >= 5);
-    std::cout << "  -> RacingHUD.axleasset parsed successfully (" << hudDoc.GetNodeCount() << " nodes instantiated): PASS" << std::endl;
-    std::cout << "  -> PauseMenu.axleasset parsed successfully (" << pauseDoc.GetNodeCount() << " nodes instantiated): PASS" << std::endl;
+    std::cout << "  -> RacingHUD.kiteasset parsed successfully (" << hudDoc.GetNodeCount() << " nodes instantiated): PASS" << std::endl;
+    std::cout << "  -> PauseMenu.kiteasset parsed successfully (" << pauseDoc.GetNodeCount() << " nodes instantiated): PASS" << std::endl;
 
     // [91.2] Live Vehicle Telemetry & Binding Evaluation
     std::cout << "\n[91.2] Testing Live Vehicle Telemetry & Binding Evaluation..." << std::endl;
@@ -1466,7 +1466,7 @@ bool RunTest_Step91_Phase34_Step6_RacingHUDFullIntegration() {
         bool Visible = true;
         void OnCreate() override {
             if (!HasComponent<UICanvasComponent>()) {
-                GetEntity().AddComponent<UICanvasComponent>("assets/ui/RacingHUD.axleasset");
+                GetEntity().AddComponent<UICanvasComponent>("assets/ui/RacingHUD.kiteasset");
             }
         }
         void OnUpdate(Timestep ts) override {
@@ -1512,7 +1512,7 @@ bool RunTest_Step91_Phase34_Step6_RacingHUDFullIntegration() {
     std::cout << "  -> OnUpdate published telemetry to Scene UIDataContext: PASS" << std::endl;
     std::cout << "  -> Visibility toggle synced with UICanvasComponent: PASS" << std::endl;
 
-    std::cout << "\n>>> STEP 91 PASSED: RacingHUD AxleUI Migration & Zero-ImGui Runtime 100% verified! <<<\n" << std::endl;
+    std::cout << "\n>>> STEP 91 PASSED: RacingHUD KiteUI Migration & Zero-ImGui Runtime 100% verified! <<<\n" << std::endl;
     return true;
 }
 
@@ -1522,7 +1522,7 @@ bool RunTest_Step92_Phase34_Step7_RectTransform() {
     std::cout << " (Anchors, Pivots, Insets, SetRect, Multi-Res, Corners) " << std::endl;
     std::cout << "========================================================\n" << std::endl;
 
-    using namespace Axle;
+    using namespace Kite;
 
     UIRect parent1080p{ 0.0f, 0.0f, 1920.0f, 1080.0f };
 
@@ -1765,8 +1765,8 @@ bool RunTest_Step92_Phase34_Step7_RectTransform() {
         std::cout << "  -> Local scale and rotation around pivot corner transformations: PASS" << std::endl;
     }
 
-    // [92.6] Declarative Canvas .axleasset Parsing with RectTransform & Canvas2D Draw
-    std::cout << "\n[92.6] Testing Declarative Canvas .axleasset Parsing with RectTransform..." << std::endl;
+    // [92.6] Declarative Canvas .kiteasset Parsing with RectTransform & Canvas2D Draw
+    std::cout << "\n[92.6] Testing Declarative Canvas .kiteasset Parsing with RectTransform..." << std::endl;
     {
         const char* canvasSource = R"(
             Canvas {
@@ -1811,7 +1811,7 @@ bool RunTest_Step92_Phase34_Step7_RectTransform() {
         assert(stats.DrawCalls == 0);
         assert(stats.QuadCount == 1);
 
-        std::cout << "  -> Declarative Canvas .axleasset parsed RectTransform properties into AST: PASS" << std::endl;
+        std::cout << "  -> Declarative Canvas .kiteasset parsed RectTransform properties into AST: PASS" << std::endl;
         std::cout << "  -> UpdateLayout evaluated exact center geometry and Canvas2D batch: PASS" << std::endl;
     }
 
@@ -1825,7 +1825,7 @@ bool RunTest_Step93_Phase34_Step7_RectTransformGizmo() {
     std::cout << " (Hit-Testing, 8 Resizes, Pivot, 4 Anchors, Snapping)   " << std::endl;
     std::cout << "========================================================\n" << std::endl;
 
-    using namespace Axle;
+    using namespace Kite;
 
     UIRect parent1080p{ 0.0f, 0.0f, 1920.0f, 1080.0f };
     glm::vec2 vpPos{ 0.0f, 0.0f };
@@ -2018,7 +2018,7 @@ bool RunTest_Step94_Phase34_Step7_Viewport2DModeAndGridSnapping() {
     std::cout << " (Orthogonal View Lock, 2D/3D Pose Cache, Px/% Snapping) " << std::endl;
     std::cout << "========================================================\n" << std::endl;
 
-    using namespace Axle;
+    using namespace Kite;
 
     // [94.1] Testing PerspectiveCamera Orthographic Projection Mode
     std::cout << "[94.1] Testing PerspectiveCamera Orthographic Projection Configuration..." << std::endl;
@@ -2200,7 +2200,7 @@ bool RunTest_Step95_Phase34_Step7_UIPaletteAndDragDropSpawner() {
     std::cout << " (Stock Primitives, Factory Spawning, ScreenToCanvas)   " << std::endl;
     std::cout << "========================================================\n" << std::endl;
 
-    using namespace Axle;
+    using namespace Kite;
 
     // [95.1] Stock Widget Descriptors
     std::cout << "[95.1] Verifying Stock UI Widget Descriptors..." << std::endl;
@@ -2267,7 +2267,7 @@ bool RunTest_Step95_Phase34_Step7_UIPaletteAndDragDropSpawner() {
 
         assert(hasCanvas && hasPanel && hasRow && hasColumn && hasScrollView &&
                hasText && hasImage && hasButton && hasProgressBar && hasRadialGauge);
-        assert(std::string_view(UIPalettePanel::DRAG_DROP_PAYLOAD_ID) == "AXLE_UI_WIDGET_TYPE");
+        assert(std::string_view(UIPalettePanel::DRAG_DROP_PAYLOAD_ID) == "KITE_UI_WIDGET_TYPE");
         std::cout << "  -> Stock UI widget catalog validation (7 primitives, categories, default sizes): PASS" << std::endl;
     }
 
@@ -2456,7 +2456,7 @@ bool RunTest_Step95_Phase34_Step7_UIPaletteAndDragDropSpawner() {
 
 // =============================================================================
 // TEST STEP 96: Phase 34 Step 7 - Bidirectional Document Synchronization
-// (AST Serialization to .axleasset, Roundtrip Parsing, Dirty State & Scene Sync)
+// (AST Serialization to .kiteasset, Roundtrip Parsing, Dirty State & Scene Sync)
 // =============================================================================
 bool RunTest_Step96_Phase34_Step7_BidirectionalDocumentSynchronization() {
     std::cout << "\n========================================================" << std::endl;
@@ -2464,10 +2464,10 @@ bool RunTest_Step96_Phase34_Step7_BidirectionalDocumentSynchronization() {
     std::cout << " (AST Serialization, Roundtrip Parsing, Scene Sync)     " << std::endl;
     std::cout << "========================================================\n" << std::endl;
 
-    using namespace Axle;
+    using namespace Kite;
 
-    // [96.1] Programmatic UIDocument Construction & Serialization to .axleasset
-    std::cout << "[96.1] Testing UIDocument AST Serialization to .axleasset syntax..." << std::endl;
+    // [96.1] Programmatic UIDocument Construction & Serialization to .kiteasset
+    std::cout << "[96.1] Testing UIDocument AST Serialization to .kiteasset syntax..." << std::endl;
     std::string serializedOutput;
     {
         auto doc = std::make_unique<UIDocument>();
@@ -2540,7 +2540,7 @@ bool RunTest_Step96_Phase34_Step7_BidirectionalDocumentSynchronization() {
         assert(serializedOutput.find("ProgressBar {") != std::string::npos);
         assert(serializedOutput.find("RadialGauge {") != std::string::npos);
 
-        std::cout << "  -> Structured .axleasset serialization with nested scoping: PASS" << std::endl;
+        std::cout << "  -> Structured .kiteasset serialization with nested scoping: PASS" << std::endl;
         std::cout << "  -> RectTransform layout attributes & styling preservation: PASS" << std::endl;
     }
 
@@ -2611,7 +2611,7 @@ bool RunTest_Step96_Phase34_Step7_BidirectionalDocumentSynchronization() {
     // [96.3] Document Dirty State Tracking & File I/O
     std::cout << "\n[96.3] Testing Dirty State Tracking & SaveToFile / LoadFromFile..." << std::endl;
     {
-        std::filesystem::path tempFilePath = std::filesystem::current_path() / "build" / "test_sync_doc.axleasset";
+        std::filesystem::path tempFilePath = std::filesystem::current_path() / "build" / "test_sync_doc.kiteasset";
         if (!std::filesystem::exists(tempFilePath.parent_path())) {
             std::filesystem::create_directories(tempFilePath.parent_path());
         }
@@ -2669,19 +2669,19 @@ bool RunTest_Step96_Phase34_Step7_BidirectionalDocumentSynchronization() {
         std::cout << "  -> Interactive visual canvas modification triggers document dirty sync: PASS" << std::endl;
     }
 
-    // [96.5] End-to-End Scene (.axlescene) & UI (.axleasset) Synchronization
+    // [96.5] End-to-End Scene (.kitescene) & UI (.kiteasset) Synchronization
     std::cout << "\n[96.5] Testing End-to-End Scene & UI Document Co-Serialization..." << std::endl;
     {
-        const auto assetRoot = Axle::FileSystem::GetAssetDirectory();
+        const auto assetRoot = Kite::FileSystem::GetAssetDirectory();
         std::filesystem::create_directories(assetRoot);
-        std::filesystem::path scenePath = assetRoot / "test_sync_scene.axlescene";
-        std::filesystem::path uiDocPath = assetRoot / "test_scene_ui.axleasset";
+        std::filesystem::path scenePath = assetRoot / "test_sync_scene.kitescene";
+        std::filesystem::path uiDocPath = assetRoot / "test_scene_ui.kiteasset";
 
         // 1. Create Scene with UICanvasComponent
         auto scene = std::make_shared<Scene>();
         Entity canvasEntity = scene->CreateEntity("HUD_Canvas");
         auto& uic = canvasEntity.AddComponent<UICanvasComponent>();
-        uic.AssetPath = "test_scene_ui.axleasset";
+        uic.AssetPath = "test_scene_ui.kiteasset";
         uic.SortOrder = 5;
         uic.Visible = true;
         uic.Document = std::make_shared<UIDocument>();
@@ -2729,8 +2729,8 @@ bool RunTest_Step96_Phase34_Step7_BidirectionalDocumentSynchronization() {
         std::filesystem::remove(scenePath);
         std::filesystem::remove(uiDocPath);
 
-        std::cout << "  -> SceneSerializer auto-synchronizes and serializes .axleasset document: PASS" << std::endl;
-        std::cout << "  -> SceneSerializer deserialization restores UICanvasComponent and parses .axleasset: PASS" << std::endl;
+        std::cout << "  -> SceneSerializer auto-synchronizes and serializes .kiteasset document: PASS" << std::endl;
+        std::cout << "  -> SceneSerializer deserialization restores UICanvasComponent and parses .kiteasset: PASS" << std::endl;
         std::cout << "  -> Zero desynchronization between scene hierarchy and UI document AST: PASS" << std::endl;
     }
 
@@ -2748,7 +2748,7 @@ bool RunTest_Step96_Phase34_Step7_BidirectionalDocumentSynchronization() {
 // STEP 97: PHASE 34 STEP 8 - SCOPED MVVM DATA SOURCE & INSPECTOR UX
 // =============================================================================
 bool RunTest_Step97_Phase34_Step8_ScopedMVVMDataSourceAndInspectorUX() {
-    using namespace Axle;
+    using namespace Kite;
     std::cout << "\n========================================================" << std::endl;
     std::cout << " [STEP 97 TEST] SCOPED MVVM DATA SOURCE & INSPECTOR UX  " << std::endl;
     std::cout << " (Convention over Configuration, Scoped Context, Retarget) " << std::endl;
@@ -2889,10 +2889,10 @@ bool RunTest_Step97_Phase34_Step8_ScopedMVVMDataSourceAndInspectorUX() {
         Entity car = scene->CreateEntity("Car");
         Entity canvas = scene->CreateEntity("HUDCanvas");
 
-        auto& uic = canvas.AddComponent<UICanvasComponent>("assets/ui/TestHUD.axleasset");
+        auto& uic = canvas.AddComponent<UICanvasComponent>("assets/ui/TestHUD.kiteasset");
         uic.DataSourceEntityID = car.GetUUID();
 
-        std::string scenePath = "temp_step97_test.axlescene";
+        std::string scenePath = "temp_step97_test.kitescene";
         SceneSerializer serializer(scene.get());
         serializer.Serialize(scenePath);
 

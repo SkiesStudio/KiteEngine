@@ -5,7 +5,7 @@
 #include <memory>
 #include <functional>
 
-namespace Axle {
+namespace Kite {
     struct RuntimeProductSnapshot;
     struct CookSettings;
     struct RuntimeBuildRequest {

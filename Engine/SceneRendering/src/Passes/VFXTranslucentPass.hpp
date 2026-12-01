@@ -1,21 +1,21 @@
 #pragma once
 
 #include "PassShaderUtils.hpp"
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/RenderGraph.hpp>
-#include <Axle/RenderPass.hpp>
-#include <Axle/SceneRenderSettings.hpp>
-#include <Axle/VFXRenderPlanner.hpp>
-#include <Axle/VFXRenderTypes.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHISampler.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHITexture.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/RenderGraph.hpp>
+#include <Kite/RenderPass.hpp>
+#include <Kite/SceneRenderSettings.hpp>
+#include <Kite/VFXRenderPlanner.hpp>
+#include <Kite/VFXRenderTypes.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHISampler.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHITexture.hpp>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -23,14 +23,14 @@
 #include <unordered_map>
 #include <vector>
 
-namespace Axle {
+namespace Kite {
     class MaterialTextureCache;
     class ViewContext;
     struct CustomReadyGeneration;
     enum class ShaderSamplerPolicy : uint8_t;
 }
 
-namespace Axle::Passes {
+namespace Kite::Passes {
     struct SceneFrameState;
 
     struct VFXShaderReflectionAudit {
@@ -338,7 +338,7 @@ namespace Axle::Passes {
         std::vector<uint32_t> m_ScratchRibbonIndices;
         std::vector<uint32_t> m_ScratchSortedIndices;
         std::vector<uint32_t> m_ScratchBatchOrder;
-        std::vector<Axle::VFXSortKey> m_ScratchSortKeys;
+        std::vector<Kite::VFXSortKey> m_ScratchSortKeys;
         std::vector<VFXEmitterHeader> m_ScratchHeaders;
         std::vector<glm::vec4> m_ScratchCustomData;
         std::vector<uint8_t> m_ScratchDrawCBBytes;
@@ -353,4 +353,4 @@ namespace Axle::Passes {
         uint32_t m_LastRenderedParticleCount = 0;
     };
 
-} // namespace Axle::Passes
+} // namespace Kite::Passes

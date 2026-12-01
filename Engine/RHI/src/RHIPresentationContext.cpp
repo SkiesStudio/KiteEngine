@@ -1,15 +1,15 @@
-#include <Axle/RHI/RHIPresentationContext.hpp>
-#include <Axle/RHI/RHIDescriptorRing.hpp>
-#include <Axle/RHI/RHIFrameContext.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHISampler.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHIPresentationContext.hpp>
+#include <Kite/RHI/RHIDescriptorRing.hpp>
+#include <Kite/RHI/RHIFrameContext.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHISampler.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
 #include <limits>
 #include <utility>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
     const char* RHIPresentationContext::GetBlitShaderSource() {
         return R"(
                     Texture2D image:register(t0,space1); SamplerState linearSampler:register(s0,space0);

@@ -1,5 +1,5 @@
-#include <Axle/GPUClusterDAGSelector.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
+#include <Kite/GPUClusterDAGSelector.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
 #include "ClusterDAGCutSelectSource.hpp"
 
 #include <algorithm>
@@ -7,7 +7,7 @@
 #include <cstring>
 #include <vector>
 
-namespace Axle {
+namespace Kite {
 
     GPUClusterDAGSelector::~GPUClusterDAGSelector() {
         Shutdown();
@@ -497,4 +497,4 @@ namespace Axle {
         return true;
     }
 
-} // namespace Axle
+} // namespace Kite

@@ -1,23 +1,23 @@
-#include <Axle/SceneTransactionHistory.hpp>
+#include <Kite/SceneTransactionHistory.hpp>
 #include "SceneCodecUserContext.hpp"
 
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/AnimationSceneBinding.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/MaterialComponentCodec.hpp>
-#include <Axle/MeshResourceResolver.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/ScenePhysicsBridge.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/UIComponents.hpp>
-#include <Axle/VFXComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/AnimationSceneBinding.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/MaterialComponentCodec.hpp>
+#include <Kite/MeshResourceResolver.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/ScenePhysicsBridge.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/UIComponents.hpp>
+#include <Kite/VFXComponents.hpp>
 
 #include <algorithm>
 #include <sstream>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 
@@ -906,4 +906,4 @@ namespace Axle {
         return true;
     }
 
-} // namespace Axle
+} // namespace Kite

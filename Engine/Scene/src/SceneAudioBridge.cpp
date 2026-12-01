@@ -1,15 +1,15 @@
-#include <Axle/SceneAudioBridge.hpp>
-#include <Axle/SceneData.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/AudioComponents.hpp>
-#include <Axle/AudioListener.hpp>
-#include <Axle/PhysicsScene.hpp>
+#include <Kite/SceneAudioBridge.hpp>
+#include <Kite/SceneData.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/AudioComponents.hpp>
+#include <Kite/AudioListener.hpp>
+#include <Kite/PhysicsScene.hpp>
 
-namespace Axle {
+namespace Kite {
 
     void SceneAudioBridge::OnRuntimeStart(SceneData& scene) {
         auto& registry = scene.GetRegistry();

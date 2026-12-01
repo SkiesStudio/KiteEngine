@@ -1,9 +1,9 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/RenderSnapshotQueue.hpp>
+#include <Kite/RenderSnapshotQueue.hpp>
 #include <atomic>
 #include <thread>
 
-namespace Axle::RenderTests {
+namespace Kite::RenderTests {
 
     static RenderSnapshotTicket Ticket(uint64_t sequence, bool protectedRequest = false) {
         RenderSnapshotTicket ticket;

@@ -1,15 +1,15 @@
-#include <Axle/Material.hpp>
-#include <Axle/ShaderPropertyPersistence.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/BlockText.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/Material.hpp>
+#include <Kite/ShaderPropertyPersistence.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/BlockText.hpp>
+#include <Kite/Log.hpp>
 #include <GLFW/glfw3.h>
 #include <fstream>
 #include <sstream>
 #include <cstdio>
 
-namespace Axle {
+namespace Kite {
 
     static std::string Trim(const std::string& str) {
         size_t first = str.find_first_not_of(" \t\r\n");
@@ -478,7 +478,7 @@ namespace Axle {
         std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c){return std::tolower(c);});
         if (FileSystem::Exists(filepath)) {
             const auto previous = FileSystem::ReadTextFile(filepath);
-            if ((extension == ".axleasset" || extension.empty() || previous.find("Material {") != std::string::npos || previous.find("Material{") != std::string::npos) &&
+            if ((extension == ".kiteasset" || extension.empty() || previous.find("Material {") != std::string::npos || previous.find("Material{") != std::string::npos) &&
                 !BlockText::IsUnversionedFlatDocument(previous, "Material")) return false;
         }
         std::ostringstream fout;
@@ -497,7 +497,7 @@ namespace Axle {
         };
         std::string ext = filepath.extension().string();
         std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return std::tolower(c); });
-        if (ext == ".axleasset" || ext.empty()) {
+        if (ext == ".kiteasset" || ext.empty()) {
             fout << "Material {\n";
             fout << "    name: \"" << m_Name << "\"\n";
             fout << "    shader: \"ForwardPBR\"\n";
@@ -641,15 +641,15 @@ namespace Axle {
         auto loadORMPath=[&](const std::string& path){if(resolveTextures)SetORMPath(path);else m_ORMPath=path;};
         std::string content = FileSystem::ReadTextFile(filepath);
         if (content.empty() && !FileSystem::Exists(filepath)) {
-            AXLE_ERROR("Material::Load: Could not read file '{0}'", filepath.string());
+            KITE_ERROR("Material::Load: Could not read file '{0}'", filepath.string());
             return false;
         }
 
         std::string extension = filepath.extension().string();
         std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c){return std::tolower(c);});
-        if ((extension == ".axleasset" || extension.empty() || content.find("Material {") != std::string::npos || content.find("Material{") != std::string::npos) &&
+        if ((extension == ".kiteasset" || extension.empty() || content.find("Material {") != std::string::npos || content.find("Material{") != std::string::npos) &&
             !BlockText::IsUnversionedFlatDocument(content, "Material")) {
-            AXLE_ERROR("Material::Load: Unsupported structured, versioned or malformed material '{0}'", filepath.string());
+            KITE_ERROR("Material::Load: Unsupported structured, versioned or malformed material '{0}'", filepath.string());
             return false;
         }
 
@@ -662,7 +662,7 @@ namespace Axle {
             m_Name = filepath.stem().string();
         }
 
-        // Support declarative .axleasset Material { ... }
+        // Support declarative .kiteasset Material { ... }
         if (content.find("Material {") != std::string::npos || content.find("Material{") != std::string::npos) {
             std::istringstream stream(content);
             std::string line;

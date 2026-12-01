@@ -1,6 +1,6 @@
-#include <Axle/AssetDSL.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/FileSystem.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/FileSystem.hpp>
 #include <fstream>
 #include <sstream>
 #include <algorithm>
@@ -8,7 +8,7 @@
 #include <iomanip>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 
     static std::string_view Trim(std::string_view s) {
         while (!s.empty() && (std::isspace(static_cast<unsigned char>(s.front())) || s.front() == ';')) {
@@ -712,4 +712,4 @@ namespace Axle {
         return FileSystem::WriteIdentifiedTextFile(filepath, content, outError);
     }
 
-} // namespace Axle
+} // namespace Kite

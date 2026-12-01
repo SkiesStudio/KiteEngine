@@ -1,8 +1,8 @@
-#include <Axle/MaterialGraphHLSL.hpp>
+#include <Kite/MaterialGraphHLSL.hpp>
 #include "MaterialGraphInternal.hpp"
 #include <stdexcept>
 
-namespace Axle {
+namespace Kite {
 namespace {
     bool UV(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
         output.Outputs["uv"] = "graphUV"; return true;
@@ -125,61 +125,61 @@ namespace {
         const auto tVar = context.Temporary + "_t";
         const auto uVar = context.Temporary + "_u";
         output.Statements =
-            "    float3 " + baseVar + " = AxleSafeNormal(" + context.Inputs.at("base") + ", float3(0.0, 0.0, 1.0));\n"
-            "    float3 " + detailRawVar + " = AxleSafeNormal(" + context.Inputs.at("detail") + ", float3(0.0, 0.0, 1.0));\n"
-            "    float3 " + detailVar + " = AxleSafeNormal(float3(" + detailRawVar + ".xy * max(0.0, " + context.Inputs.at("strength") + "), max(" + detailRawVar + ".z, 1e-4)), float3(0.0, 0.0, 1.0));\n"
+            "    float3 " + baseVar + " = KiteSafeNormal(" + context.Inputs.at("base") + ", float3(0.0, 0.0, 1.0));\n"
+            "    float3 " + detailRawVar + " = KiteSafeNormal(" + context.Inputs.at("detail") + ", float3(0.0, 0.0, 1.0));\n"
+            "    float3 " + detailVar + " = KiteSafeNormal(float3(" + detailRawVar + ".xy * max(0.0, " + context.Inputs.at("strength") + "), max(" + detailRawVar + ".z, 1e-4)), float3(0.0, 0.0, 1.0));\n"
             "    float3 " + tVar + " = " + baseVar + " + float3(0.0, 0.0, 1.0);\n"
             "    float3 " + uVar + " = " + detailVar + " * float3(-1.0, -1.0, 1.0);\n"
-            "    float3 " + context.Temporary + " = AxleSafeNormal(" + tVar + " * dot(" + tVar + ", " + uVar + ") / max(" + tVar + ".z, 1e-5) - " + uVar + ", float3(0.0, 0.0, 1.0));\n";
+            "    float3 " + context.Temporary + " = KiteSafeNormal(" + tVar + " * dot(" + tVar + ", " + uVar + ") / max(" + tVar + ".z, 1e-5) - " + uVar + ", float3(0.0, 0.0, 1.0));\n";
         output.Outputs["normal"] = context.Temporary;
         return true;
     }
     bool Fresnel(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
         const auto worldNVar = context.Temporary + "_wsN";
         output.Statements =
-            "    float3 " + worldNVar + " = AxleEvaluateWorldNormalFromTBN(g_AxleGraphWorldNormal, g_AxleGraphWorldTangent, " + context.Inputs.at("normal") + ");\n"
-            "    float " + context.Temporary + " = pow(max(1.0 - saturate(dot(" + worldNVar + ", g_AxleGraphViewDir)), 1e-6), max(" + context.Inputs.at("power") + ", 0.0));\n";
+            "    float3 " + worldNVar + " = KiteEvaluateWorldNormalFromTBN(g_KiteGraphWorldNormal, g_KiteGraphWorldTangent, " + context.Inputs.at("normal") + ");\n"
+            "    float " + context.Temporary + " = pow(max(1.0 - saturate(dot(" + worldNVar + ", g_KiteGraphViewDir)), 1e-6), max(" + context.Inputs.at("power") + ", 0.0));\n";
         output.Outputs["result"] = context.Temporary;
         return true;
     }
     bool ParticleColor(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
-        output.Outputs["rgba"] = "g_AxleParticleContext.Color";
-        output.Outputs["rgb"] = "g_AxleParticleContext.Color.rgb";
-        output.Outputs["a"] = "g_AxleParticleContext.Color.a";
+        output.Outputs["rgba"] = "g_KiteParticleContext.Color";
+        output.Outputs["rgb"] = "g_KiteParticleContext.Color.rgb";
+        output.Outputs["a"] = "g_KiteParticleContext.Color.a";
         return true;
     }
     bool ParticleAge(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
-        output.Outputs["age"] = "g_AxleParticleContext.Age";
-        output.Outputs["normalized"] = "g_AxleParticleContext.Age.x";
-        output.Outputs["seconds"] = "g_AxleParticleContext.Age.y";
+        output.Outputs["age"] = "g_KiteParticleContext.Age";
+        output.Outputs["normalized"] = "g_KiteParticleContext.Age.x";
+        output.Outputs["seconds"] = "g_KiteParticleContext.Age.y";
         return true;
     }
     bool ParticleVelocity(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
-        output.Outputs["velocity"] = "g_AxleParticleContext.Velocity";
-        output.Outputs["xyz"] = "g_AxleParticleContext.Velocity.xyz";
-        output.Outputs["speed"] = "g_AxleParticleContext.Velocity.w";
+        output.Outputs["velocity"] = "g_KiteParticleContext.Velocity";
+        output.Outputs["xyz"] = "g_KiteParticleContext.Velocity.xyz";
+        output.Outputs["speed"] = "g_KiteParticleContext.Velocity.w";
         return true;
     }
     bool ParticleRandom(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
-        output.Outputs["random"] = "g_AxleParticleContext.Random";
+        output.Outputs["random"] = "g_KiteParticleContext.Random";
         return true;
     }
     bool ParticleCustomData(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
-        output.Outputs["data"] = "g_AxleParticleContext.CustomData";
+        output.Outputs["data"] = "g_KiteParticleContext.CustomData";
         return true;
     }
     bool FlipbookUV(const MaterialHLSLNodeContext&, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
-        output.Outputs["uv0"] = "g_AxleParticleContext.FlipbookUV0";
-        output.Outputs["uv1"] = "g_AxleParticleContext.FlipbookUV1";
-        output.Outputs["blend"] = "g_AxleParticleContext.SubFrameBlend";
+        output.Outputs["uv0"] = "g_KiteParticleContext.FlipbookUV0";
+        output.Outputs["uv1"] = "g_KiteParticleContext.FlipbookUV1";
+        output.Outputs["blend"] = "g_KiteParticleContext.SubFrameBlend";
         return true;
     }
     bool SoftParticleFade(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
-        output.Outputs["fade"] = "AxleEvaluateSoftParticleFade(" + context.Inputs.at("depthDistance") + ")";
+        output.Outputs["fade"] = "KiteEvaluateSoftParticleFade(" + context.Inputs.at("depthDistance") + ")";
         return true;
     }
     bool CameraDistanceFade(const MaterialHLSLNodeContext& context, MaterialHLSLNodeEmission& output, MaterialGraphDiagnostic&) {
-        output.Outputs["fade"] = "AxleEvaluateCameraDistanceFade(" +
+        output.Outputs["fade"] = "KiteEvaluateCameraDistanceFade(" +
             context.Inputs.at("nearStart") + ", " + context.Inputs.at("nearEnd") + ", " +
             context.Inputs.at("farStart") + ", " + context.Inputs.at("farEnd") + ")";
         return true;

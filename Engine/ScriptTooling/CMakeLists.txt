@@ -1,16 +1,16 @@
-add_library(AxleScriptTooling STATIC
+add_library(KiteScriptTooling STATIC
     src/ScriptCompiler.cpp
 )
-add_library(Axle::ScriptTooling ALIAS AxleScriptTooling)
+add_library(Kite::ScriptTooling ALIAS KiteScriptTooling)
 
-target_include_directories(AxleScriptTooling PUBLIC
+target_include_directories(KiteScriptTooling PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 )
 
-target_link_libraries(AxleScriptTooling PUBLIC
-    Axle::Core
+target_link_libraries(KiteScriptTooling PUBLIC
+    Kite::Core
 )
 
 if (MSVC)
-    target_compile_options(AxleScriptTooling PRIVATE /FS)
+    target_compile_options(KiteScriptTooling PRIVATE /FS)
 endif()

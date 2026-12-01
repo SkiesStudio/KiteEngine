@@ -2,7 +2,7 @@
 #define NOMINMAX
 #endif
 
-#if defined(AXLE_HAS_VULKAN)
+#if defined(KITE_HAS_VULKAN)
 #if !defined(VK_NO_PROTOTYPES)
 #define VK_NO_PROTOTYPES 1
 #endif
@@ -13,21 +13,21 @@
 #endif
 #include "TestCommon.hpp"
 #include "ScopedAssetTestRoot.hpp"
-#include <Axle/VFXComponents.hpp>
-#include <Axle/UIComponents.hpp>
-#include <Axle/AssetPreviewPanel.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/TextureDescriptor.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/VFXAssetCodec.hpp>
-#include <Axle/ParticleEffectSerializer.hpp>
-#include <Axle/VFXEditorPanel.hpp>
-#include <Axle/UI/UIParser.hpp>
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/PhysicsMaterial.hpp>
-#include <Axle/TerrainAsset.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/UIComponents.hpp>
+#include <Kite/AssetPreviewPanel.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/TextureDescriptor.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/VFXAssetCodec.hpp>
+#include <Kite/ParticleEffectSerializer.hpp>
+#include <Kite/VFXEditorPanel.hpp>
+#include <Kite/UI/UIParser.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/PhysicsMaterial.hpp>
+#include <Kite/TerrainAsset.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
 
 // =============================================================================
 // STEP 98: PHASE 35 STEP 4 - TRIPLE-BACKEND PARITY & AUTOMATED VULKAN 1.3 VERIFICATION
@@ -38,8 +38,8 @@ bool RunTest_Step98_Phase35_Step4_VulkanGraphicsBackendAndParity() {
     std::cout << " (Physical Device Query, Swapchain, ImGui Descriptors)  " << std::endl;
     std::cout << "========================================================\n" << std::endl;
 
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
 
     // [98.1] Physical Device & Vulkan 1.3 Capability Query
     std::cout << "[98.1] Testing Vulkan 1.3 Physical Device Query & Capability Discovery..." << std::endl;
@@ -92,7 +92,7 @@ bool RunTest_Step98_Phase35_Step4_VulkanGraphicsBackendAndParity() {
     nri::Device* nriDev = rhiDevice.GetNRIDevice();
     nri::Queue* nriQueue = rhiDevice.GetGraphicsQueue();
 
-#if defined(AXLE_HAS_VULKAN)
+#if defined(KITE_HAS_VULKAN)
     VkInstance vkInstance = static_cast<VkInstance>(wrapperVK.GetInstanceVK(*nriDev));
     VkPhysicalDevice vkPhysDevice = static_cast<VkPhysicalDevice>(wrapperVK.GetPhysicalDeviceVK(*nriDev));
     VkDevice vkDevice = static_cast<VkDevice>(rhiDevice.GetNRICore().GetDeviceNativeObject(nriDev));
@@ -297,13 +297,13 @@ bool RunTest_Step98_Phase35_Step4_VulkanGraphicsBackendAndParity() {
 // STEP 99: PHASE 36 STEP 1 - ASSETDSL LEXER, PARSER & PEEK UTILITY
 // =============================================================================
 bool RunTest_Step99_Phase36_Step1_AssetDSLLexerAndParser() {
-    Axle::Tests::ScopedAssetTestRoot ownedAssets(std::filesystem::current_path()/"assets");
+    Kite::Tests::ScopedAssetTestRoot ownedAssets(std::filesystem::current_path()/"assets");
     std::cout << "\n========================================================" << std::endl;
     std::cout << " [STEP 99 TEST] PHASE 36 STEP 1: ASSETDSL LEXER & PARSER" << std::endl;
     std::cout << " (AST Blocks, Peek Utility, Hex Colors, Serialization)  " << std::endl;
     std::cout << "========================================================\n" << std::endl;
 
-    using namespace Axle;
+    using namespace Kite;
 
     // [99.1] StringToAssetKind and AssetKindToString Mapping
     std::cout << "[99.1] Testing StringToAssetKind and AssetKindToString Mappings..." << std::endl;
@@ -467,7 +467,7 @@ Mesh {
     name: "TriangleMesh"
     bounds: [2.0, 1.0, 3.0]
     floatList: [1.5, 2.5, 3.5, 4.5]
-    layers: ["assets/materials/m1.axleasset", "assets/materials/m2.axleasset"]
+    layers: ["assets/materials/m1.kiteasset", "assets/materials/m2.kiteasset"]
     vertices: [
         [-1.0, 0.0, 0.0],
         [1.0, 0.0, 0.0],
@@ -492,7 +492,7 @@ Mesh {
     const auto* layersProp = meshDoc.Root->GetProperty("layers");
     assert(layersProp != nullptr);
     auto layers = layersProp->AsStringArray();
-    assert(layers.size() == 2 && layers[0] == "assets/materials/m1.axleasset");
+    assert(layers.size() == 2 && layers[0] == "assets/materials/m1.kiteasset");
 
     const auto* vertsProp = meshDoc.Root->GetProperty("vertices");
     assert(vertsProp != nullptr);
@@ -526,8 +526,8 @@ Mesh {
     assert(parsedTex.Filter == "Anisotropic16x");
     assert(parsedTex.GetColorSpace() == TextureColorSpace::sRGB);
 
-    // Test Material .axleasset roundtrip
-    std::filesystem::path tempMatPath = "test_material_temp.axleasset";
+    // Test Material .kiteasset roundtrip
+    std::filesystem::path tempMatPath = "test_material_temp.kiteasset";
     {
         Material mat("TestDeclarativeMat");
         mat.SetAlbedoColor(glm::vec4(0.2f, 0.4f, 0.8f, 1.0f));
@@ -578,7 +578,7 @@ Mesh {
         assert(d4.GeneratePrefilter == true);
 
         // Verify companion file saving
-        std::filesystem::path compPath = "test_companion_temp.axleasset";
+        std::filesystem::path compPath = "test_companion_temp.kiteasset";
         assert(TextureDescriptor::Save(compPath.string(), d2));
         TextureDescriptor reloadedD2;
         assert(TextureDescriptor::Load(compPath.string(), reloadedD2));
@@ -597,7 +597,7 @@ Mesh {
 
         // 1. Assign Material asset
         assert(!entity.HasComponent<MaterialComponent>());
-        std::filesystem::path matFile = "assets/materials/SilverCarPaint.axleasset";
+        std::filesystem::path matFile = "assets/materials/SilverCarPaint.kiteasset";
         assert(AssetDSL::SaveFile(matFile.string(),matDoc));
         {
             if (!entity.HasComponent<MaterialComponent>()) {
@@ -635,7 +635,7 @@ Mesh {
     std::cout << "\n[99.12] Testing Multi-Backend RHIMaterial & Bindless Descriptors..." << std::endl;
     {
         // Verify MaterialCache::GetRHIMaterial
-        auto rhiMat = MaterialCache::GetRHIMaterial("assets/materials/SilverCarPaint.axleasset");
+        auto rhiMat = MaterialCache::GetRHIMaterial("assets/materials/SilverCarPaint.kiteasset");
         assert(rhiMat != nullptr);
         assert(rhiMat->GetName() == "SilverCarPaint");
         assert(std::abs(rhiMat->GetMetallic() - 0.92f) < 1e-4f);
@@ -706,7 +706,7 @@ Mesh {
     }
     std::cout << "  -> PASS: 3D preview mesh selector and 1-click PBR material presets verified." << std::endl;
 
-    // [99.15] Content Browser Pure .axleasset Material and Texture Creation
+    // [99.15] Content Browser Pure .kiteasset Material and Texture Creation
     std::cout << "\n[99.15] Testing Content Browser Material & Texture Creation..." << std::endl;
     {
         std::filesystem::path tempDir = "temp_cb_test";
@@ -714,12 +714,12 @@ Mesh {
 
         auto matPath = ContentBrowserPanel::CreateNewMaterial(tempDir, "TestPBRMat");
         assert(std::filesystem::exists(matPath));
-        assert(matPath.extension() == ".axleasset");
+        assert(matPath.extension() == ".kiteasset");
         assert(AssetDSL::PeekAssetKindFromFile(matPath.string()) == AssetKind::Material);
 
         auto texPath = ContentBrowserPanel::CreateNewTexture(tempDir, "TestPBRTex");
         assert(std::filesystem::exists(texPath));
-        assert(texPath.extension() == ".axleasset");
+        assert(texPath.extension() == ".kiteasset");
         assert(AssetDSL::PeekAssetKindFromFile(texPath.string()) == AssetKind::Texture);
 
         TextureDescriptor reloadedTex;
@@ -729,10 +729,10 @@ Mesh {
 
         std::filesystem::remove_all(tempDir);
     }
-    std::cout << "  -> PASS: Content Browser Material and Texture .axleasset creation actions verified." << std::endl;
+    std::cout << "  -> PASS: Content Browser Material and Texture .kiteasset creation actions verified." << std::endl;
 
-    // [99.16] Particle Emitter .axleasset Schema and Serialization
-    std::cout << "\n[99.16] Testing ParticleEmitter .axleasset Schema and Serialization..." << std::endl;
+    // [99.16] Particle Emitter .kiteasset Schema and Serialization
+    std::cout << "\n[99.16] Testing ParticleEmitter .kiteasset Schema and Serialization..." << std::endl;
     {
         ParticleEmitterConfig emitterCfg;
         emitterCfg.Name = "ExhaustFlame";
@@ -790,13 +790,13 @@ Mesh {
         assert(loadedEffectDef.Emitters[0].Resources.TexturePath == "textures/particles/flame.png");
 
         // Component load & save test
-        std::filesystem::path tempFile = "temp_exhaust.axleasset";
+        std::filesystem::path tempFile = "temp_exhaust.kiteasset";
         effectDef.Emitters[0].Resources.TexturePath = "textures/flame.png";
         assert(VFXAssetCodec::SaveToFile(tempFile.string(), effectDef));
 
-        Axle::Scene vfxScene;
+        Kite::Scene vfxScene;
         auto e = vfxScene.CreateEntity("Exhaust");
-        auto& comp = e.AddComponent<Axle::VFXComponent>();
+        auto& comp = e.AddComponent<Kite::VFXComponent>();
         comp.SetReference(0, tempFile.string());
         const auto h = vfxScene.GetVFXSystem().EnsureInstance(vfxScene, static_cast<entt::entity>(e));
         const auto* inst = vfxScene.GetVFXSystem().GetInstance(h);
@@ -806,9 +806,9 @@ Mesh {
 
         std::filesystem::remove(tempFile);
     }
-    std::cout << "  -> PASS: ParticleEmitter .axleasset schema and serialization verified." << std::endl;
+    std::cout << "  -> PASS: ParticleEmitter .kiteasset schema and serialization verified." << std::endl;
 
-    // [99.17] Content Browser Create VFX Asset (.axleasset) Action
+    // [99.17] Content Browser Create VFX Asset (.kiteasset) Action
     std::cout << "\n[99.17] Testing Content Browser VFX Asset Creation..." << std::endl;
     {
         std::filesystem::path tempDir = "temp_cb_vfx_test";
@@ -818,7 +818,7 @@ Mesh {
 
         auto vfxPath = ContentBrowserPanel::CreateNewVFXAsset(tempDir, "TestFlameEmitter");
         assert(std::filesystem::exists(vfxPath));
-        assert(vfxPath.extension() == ".axleasset");
+        assert(vfxPath.extension() == ".kiteasset");
         assert(AssetDSL::PeekAssetKindFromFile(vfxPath.string()) == AssetKind::ParticleEmitter);
         assert(AssetManager::GetAssetType(vfxPath) == AssetType::ParticleEmitter);
 
@@ -832,7 +832,7 @@ Mesh {
 
         std::filesystem::remove_all(tempDir);
     }
-    std::cout << "  -> PASS: Content Browser VFX Asset (.axleasset) creation verified." << std::endl;
+    std::cout << "  -> PASS: Content Browser VFX Asset (.kiteasset) creation verified." << std::endl;
 
     // [99.18] VFXComponent Inspector Open in VFX Editor Shortcut & Docking Link
     std::cout << "\n[99.18] Testing Open in VFX Editor Inspector Shortcut & Docking Link..." << std::endl;
@@ -901,8 +901,8 @@ Mesh {
     }
     std::cout << "  -> PASS: VFXEditorPanel multi-backend RHI viewport bridge verified." << std::endl;
 
-    // [99.20] UI Canvas Declarative DOM Integration in Pure .axleasset Standard
-    std::cout << "\n[99.20] Testing UI Canvas Integration in Pure .axleasset Standard..." << std::endl;
+    // [99.20] UI Canvas Declarative DOM Integration in Pure .kiteasset Standard
+    std::cout << "\n[99.20] Testing UI Canvas Integration in Pure .kiteasset Standard..." << std::endl;
     {
         std::filesystem::path tempDir = "temp_cb_canvas_test";
         std::filesystem::create_directories(tempDir);
@@ -910,7 +910,7 @@ Mesh {
         // 1. Create Canvas via Content Browser Action
         auto canvasPath = ContentBrowserPanel::CreateNewCanvas(tempDir, "TestMainMenuHUD");
         assert(std::filesystem::exists(canvasPath));
-        assert(canvasPath.extension() == ".axleasset");
+        assert(canvasPath.extension() == ".kiteasset");
 
         // 2. Fast peek validation & AssetManager Type detection
         assert(AssetDSL::PeekAssetKindFromFile(canvasPath.string()) == AssetKind::Canvas);
@@ -927,7 +927,7 @@ Mesh {
         assert(canvasNode->ReferenceResolution.x == 1920.0f);
         assert(canvasNode->ReferenceResolution.y == 1080.0f);
 
-        // 4. Test programmatic element addition & pure .axleasset serialization
+        // 4. Test programmatic element addition & pure .kiteasset serialization
         auto* panel = doc.CreateNode<UIRectangleNode>(doc.GetRootNode());
         panel->ID = "background_rect";
         panel->Style.BackgroundColor = glm::vec4(0.1f, 0.12f, 0.16f, 0.95f);
@@ -941,47 +941,47 @@ Mesh {
         assert(reloadedDoc.GetNodeCount() == 2);
         assert(reloadedDoc.FindNodeByID("background_rect") != nullptr);
 
-        // 6. Verify legacy .axleui extension is completely rejected (zero shims)
-        std::filesystem::path legacyPath = tempDir / "TestMainMenuHUD.axleui";
+        // 6. Verify legacy .kiteui extension is completely rejected (zero shims)
+        std::filesystem::path legacyPath = tempDir / "TestMainMenuHUD.kiteui";
         assert(AssetManager::GetAssetType(legacyPath) == AssetType::None);
         UIDocument legacyDoc;
         assert(!UIParser::ParseFile(legacyPath.string(), legacyDoc, &err));
 
         std::filesystem::remove_all(tempDir);
     }
-    std::cout << "  -> PASS: Canvas declarative UI cleanly integrated into unified .axleasset format." << std::endl;
+    std::cout << "  -> PASS: Canvas declarative UI cleanly integrated into unified .kiteasset format." << std::endl;
 
-    // [99.21] Unified 3D Mesh Geometry (.axleasset) with Auto-Baking to .axlebin
-    std::cout << "\n[99.21] Testing Unified 3D Mesh Geometry (.axleasset) & Auto-Baking..." << std::endl;
+    // [99.21] Unified 3D Mesh Geometry (.kiteasset) with Auto-Baking to .kitebin
+    std::cout << "\n[99.21] Testing Unified 3D Mesh Geometry (.kiteasset) & Auto-Baking..." << std::endl;
     {
-        std::filesystem::path tempDir = std::filesystem::temp_directory_path() / "AxleTest_Step99_Mesh";
+        std::filesystem::path tempDir = std::filesystem::temp_directory_path() / "KiteTest_Step99_Mesh";
         std::filesystem::remove_all(tempDir);
         std::filesystem::create_directories(tempDir);
 
         // 1. Create mesh via ContentBrowserPanel::CreateNewMesh
         auto meshPath = ContentBrowserPanel::CreateNewMesh(tempDir, "TestCubeMesh");
         assert(std::filesystem::exists(meshPath));
-        assert(meshPath.extension() == ".axleasset");
+        assert(meshPath.extension() == ".kiteasset");
 
         // 2. Verify PeekAssetKindFromFile and AssetType
         assert(AssetDSL::PeekAssetKindFromFile(meshPath) == AssetKind::Mesh);
         assert(AssetManager::GetAssetType(meshPath) == AssetType::Mesh);
 
-        // 3. Load mesh from .axleasset text via AssetSerializer
-        AxleMeshSource loadedMesh;
-        assert(AssetSerializer::LoadFromAxleText(meshPath, loadedMesh));
+        // 3. Load mesh from .kiteasset text via AssetSerializer
+        KiteMeshSource loadedMesh;
+        assert(AssetSerializer::LoadFromKiteText(meshPath, loadedMesh));
         assert(loadedMesh.Name == "TestCubeMesh");
         assert(loadedMesh.Vertices.size() == 8);
         assert(loadedMesh.Indices.size() == 36);
         assert(loadedMesh.BoundingSize == glm::vec3(1.0f));
 
-        // 4. Verify auto-baked .cache/TestCubeMesh.axlebin binary cache
+        // 4. Verify auto-baked .cache/TestCubeMesh.kitebin binary cache
         auto cachePath = AssetSerializer::GetCachePathFor(meshPath);
         assert(std::filesystem::exists(cachePath));
-        assert(cachePath.extension() == ".axlebin");
+        assert(cachePath.extension() == ".kitebin");
 
-        AxleMeshSource binaryMesh;
-        assert(AssetSerializer::LoadFromAxleBinary(cachePath, binaryMesh));
+        KiteMeshSource binaryMesh;
+        assert(AssetSerializer::LoadFromKiteBinary(cachePath, binaryMesh));
         assert(binaryMesh.Vertices.size() == 8);
         assert(binaryMesh.Indices.size() == 36);
         assert(binaryMesh.BoundingSize == glm::vec3(1.0f));
@@ -989,28 +989,28 @@ Mesh {
         // 5. Test round-trip modification
         loadedMesh.TileScale = 16.0f;
         loadedMesh.ColorPrimary = glm::vec4(1.0f, 0.0f, 0.5f, 1.0f);
-        assert(AssetSerializer::SaveToAxleText(meshPath, loadedMesh));
+        assert(AssetSerializer::SaveToKiteText(meshPath, loadedMesh));
 
-        AxleMeshSource reloadedMesh;
-        assert(AssetSerializer::LoadFromAxleText(meshPath, reloadedMesh));
+        KiteMeshSource reloadedMesh;
+        assert(AssetSerializer::LoadFromKiteText(meshPath, reloadedMesh));
         assert(reloadedMesh.TileScale == 16.0f);
         assert(glm::distance(reloadedMesh.ColorPrimary, glm::vec4(1.0f, 0.0f, 0.5f, 1.0f)) < 0.01f);
 
         std::filesystem::remove_all(tempDir);
     }
-    std::cout << "  -> PASS: 3D Mesh unified into .axleasset with automatic .axlebin cache baking." << std::endl;
+    std::cout << "  -> PASS: 3D Mesh unified into .kiteasset with automatic .kitebin cache baking." << std::endl;
 
-    // [99.22] Standardize Terrain and PhysicsMaterial Schemas in .axleasset
-    std::cout << "\n[99.22] Testing Standardized Terrain and PhysicsMaterial Schemas in .axleasset..." << std::endl;
+    // [99.22] Standardize Terrain and PhysicsMaterial Schemas in .kiteasset
+    std::cout << "\n[99.22] Testing Standardized Terrain and PhysicsMaterial Schemas in .kiteasset..." << std::endl;
     {
-        std::filesystem::path tempDir = std::filesystem::temp_directory_path() / "AxleTest_Step99_PhysTerrain";
+        std::filesystem::path tempDir = std::filesystem::temp_directory_path() / "KiteTest_Step99_PhysTerrain";
         std::filesystem::remove_all(tempDir);
         std::filesystem::create_directories(tempDir);
 
         // --- A. PhysicsMaterial Standardization ---
         auto physPath = ContentBrowserPanel::CreateNewPhysicsMaterial(tempDir, "TestAsphalt");
         assert(std::filesystem::exists(physPath));
-        assert(physPath.extension() == ".axleasset");
+        assert(physPath.extension() == ".kiteasset");
 
         assert(AssetDSL::PeekAssetKindFromFile(physPath) == AssetKind::PhysicsMaterial);
         assert(AssetManager::GetAssetType(physPath) == AssetType::PhysicsMaterial);
@@ -1047,7 +1047,7 @@ Mesh {
         // --- B. Terrain Asset Standardization ---
         auto terrainPath = ContentBrowserPanel::CreateNewTerrain(tempDir, "TestMonacoTerrain");
         assert(std::filesystem::exists(terrainPath));
-        assert(terrainPath.extension() == ".axleasset");
+        assert(terrainPath.extension() == ".kiteasset");
 
         assert(AssetDSL::PeekAssetKindFromFile(terrainPath) == AssetKind::Terrain);
         assert(AssetManager::GetAssetType(terrainPath) == AssetType::Terrain);
@@ -1061,8 +1061,8 @@ Mesh {
         // Test array properties and round-trip
         terrain.Heightmap = "textures/tracks/monaco_height.png";
         terrain.Layers = {
-            "assets/materials/AsphaltRoad.axleasset",
-            "assets/materials/CurbsRedWhite.axleasset"
+            "assets/materials/AsphaltRoad.kiteasset",
+            "assets/materials/CurbsRedWhite.kiteasset"
         };
         assert(TerrainAsset::Save(terrainPath, terrain));
 
@@ -1070,8 +1070,8 @@ Mesh {
         assert(TerrainAsset::Load(terrainPath, reloadedTerrain));
         assert(reloadedTerrain.Heightmap == "textures/tracks/monaco_height.png");
         assert(reloadedTerrain.Layers.size() == 2);
-        assert(reloadedTerrain.Layers[0] == "assets/materials/AsphaltRoad.axleasset");
-        assert(reloadedTerrain.Layers[1] == "assets/materials/CurbsRedWhite.axleasset");
+        assert(reloadedTerrain.Layers[0] == "assets/materials/AsphaltRoad.kiteasset");
+        assert(reloadedTerrain.Layers[1] == "assets/materials/CurbsRedWhite.kiteasset");
 
         // Test transparent legacy fallback redirection
         std::filesystem::path legacyTerrainPath = tempDir / "TestMonacoTerrain.terrain";
@@ -1081,12 +1081,12 @@ Mesh {
 
         std::filesystem::remove_all(tempDir);
     }
-    std::cout << "  -> PASS: Terrain and PhysicsMaterial standardized into unified .axleasset format." << std::endl;
+    std::cout << "  -> PASS: Terrain and PhysicsMaterial standardized into unified .kiteasset format." << std::endl;
 
-    // [99.23] Comprehensive Verification Suite: All 7 Pure .axleasset Types & Triple-Backend RHI Preview Parity
-    std::cout << "\n[99.23] Running Comprehensive Verification of Pure .axleasset Standard & RHI Parity..." << std::endl;
+    // [99.23] Comprehensive Verification Suite: All 7 Pure .kiteasset Types & Triple-Backend RHI Preview Parity
+    std::cout << "\n[99.23] Running Comprehensive Verification of Pure .kiteasset Standard & RHI Parity..." << std::endl;
     {
-        using namespace Axle::RHI;
+        using namespace Kite::RHI;
         // 1. Verify all 7 unified asset kinds produce valid AssetDocument and can serialize/deserialize losslessly
         const std::vector<std::string> sampleAssets = {
             // Material
@@ -1100,7 +1100,7 @@ Mesh {
             // Texture
             "Texture {\n    name: \"BricksDiffuse\"\n    source: \"textures/bricks.png\"\n    type: \"Color\"\n    filter: \"Anisotropic16x\"\n}\n",
             // Terrain
-            "Terrain {\n    name: \"DesertTrack\"\n    size: [512, 512]\n    heightScale: 40.0\n    heightmap: \"textures/desert_h.png\"\n    layers: [\"assets/materials/Sand.axleasset\"]\n}\n",
+            "Terrain {\n    name: \"DesertTrack\"\n    size: [512, 512]\n    heightScale: 40.0\n    heightmap: \"textures/desert_h.png\"\n    layers: [\"assets/materials/Sand.kiteasset\"]\n}\n",
             // PhysicsMaterial
             "PhysicsMaterial {\n    name: \"IceRoad\"\n    friction: 0.05\n    restitution: 0.80\n    density: 900.0\n}\n"
         };
@@ -1168,18 +1168,18 @@ Mesh {
 // STEP 100: PHASE 37 - RAW MEDIA ASSET INGESTION & OPT-IN DESCRIPTOR ARCHITECTURE
 // =============================================================================
 bool RunTest_Step100_Phase37_RawMediaIngestionAndOptInDescriptors() {
-    using namespace Axle;
+    using namespace Kite;
 
     std::cout << "\n========================================================" << std::endl;
     std::cout << " [STEP 100 TEST] PHASE 37: RAW MEDIA INGEST & OPT-IN DESCRIPTOR" << std::endl;
-    std::cout << " (Zero-Companion Ingest, In-Memory Synthesis, Opt-in .axleasset)" << std::endl;
+    std::cout << " (Zero-Companion Ingest, In-Memory Synthesis, Opt-in .kiteasset)" << std::endl;
     std::cout << "========================================================" << std::endl;
 
-    std::filesystem::path tempDir = std::filesystem::temp_directory_path() / "AxleTest_Step100";
+    std::filesystem::path tempDir = std::filesystem::temp_directory_path() / "KiteTest_Step100";
     std::error_code ec;
     std::filesystem::remove_all(tempDir, ec);
     std::filesystem::create_directories(tempDir, ec);
-    Axle::Tests::ScopedAssetTestRoot ownedAssets(tempDir);
+    Kite::Tests::ScopedAssetTestRoot ownedAssets(tempDir);
 
     // [100.1] Testing Single-File Zero-Companion Ingestion
     std::cout << "\n[100.1] Testing Single-File Zero-Companion Raw Media Ingestion..." << std::endl;
@@ -1196,10 +1196,10 @@ bool RunTest_Step100_Phase37_RawMediaIngestionAndOptInDescriptors() {
         assert(std::filesystem::exists(testAudio));
         assert(std::filesystem::exists(testVideo));
 
-        // Ensure no companion .axleasset was created
-        assert(!std::filesystem::exists(tempDir / "diffuse_car.axleasset"));
-        assert(!std::filesystem::exists(tempDir / "engine_idle.axleasset"));
-        assert(!std::filesystem::exists(tempDir / "intro_cutscene.axleasset"));
+        // Ensure no companion .kiteasset was created
+        assert(!std::filesystem::exists(tempDir / "diffuse_car.kiteasset"));
+        assert(!std::filesystem::exists(tempDir / "engine_idle.kiteasset"));
+        assert(!std::filesystem::exists(tempDir / "intro_cutscene.kiteasset"));
     }
     std::cout << "  -> PASS: Media files ingest without auto-generating companion descriptors." << std::endl;
 
@@ -1247,10 +1247,10 @@ bool RunTest_Step100_Phase37_RawMediaIngestionAndOptInDescriptors() {
         assert(albedoDesc.Filter == "Anisotropic16x");
 
         // Zero disk footprint verification
-        assert(!std::filesystem::exists(tempDir / "vehicle_normal.axleasset"));
-        assert(!std::filesystem::exists(tempDir / "chassis_roughness.axleasset"));
-        assert(!std::filesystem::exists(tempDir / "env_sunset.axleasset"));
-        assert(!std::filesystem::exists(tempDir / "vehicle_diffuse.axleasset"));
+        assert(!std::filesystem::exists(tempDir / "vehicle_normal.kiteasset"));
+        assert(!std::filesystem::exists(tempDir / "chassis_roughness.kiteasset"));
+        assert(!std::filesystem::exists(tempDir / "env_sunset.kiteasset"));
+        assert(!std::filesystem::exists(tempDir / "vehicle_diffuse.kiteasset"));
     }
     std::cout << "  -> PASS: In-memory synthesis succeeds with zero disk footprint." << std::endl;
 
@@ -1266,7 +1266,7 @@ bool RunTest_Step100_Phase37_RawMediaIngestionAndOptInDescriptors() {
         assert(defaultDesc.Filter == "Anisotropic16x");
 
         // Create opt-in companion descriptor with Point filter & Clamp wrap
-        std::filesystem::path compPath = tempDir / "pixel_sprite.axleasset";
+        std::filesystem::path compPath = tempDir / "pixel_sprite.kiteasset";
         TextureDescriptor customDesc = defaultDesc;
         customDesc.Filter = "Point";
         customDesc.WrapU = "Clamp";
@@ -1287,7 +1287,7 @@ bool RunTest_Step100_Phase37_RawMediaIngestionAndOptInDescriptors() {
     // [100.4] Testing Standalone Packaging & VFS Resolution for Raw Media
     std::cout << "\n[100.4] Testing Standalone Packaging & VFS Resolution for Raw Media..." << std::endl;
     {
-        std::filesystem::path pkgPath = tempDir / "TestMediaPackage.axlepak";
+        std::filesystem::path pkgPath = tempDir / "TestMediaPackage.kitepak";
         std::filesystem::path dummyImg = tempDir / "vfs_tex.png";
         std::filesystem::path dummyAudio = tempDir / "vfs_snd.wav";
         std::ofstream(dummyImg) << "VFS_PNG_PAYLOAD";

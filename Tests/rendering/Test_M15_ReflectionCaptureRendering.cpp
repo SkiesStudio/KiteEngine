@@ -1,19 +1,19 @@
 #include "OcclusionTestSupport.hpp"
 #include "RHIReadback.hpp"
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/RenderContracts.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/RenderContracts.hpp>
 #include "RenderContractOracles.hpp"
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/MaterialSurfaceShader.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
-#include <Axle/VFXRenderTypes.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
+#include <Kite/VFXRenderTypes.hpp>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/packing.hpp>
@@ -23,10 +23,10 @@
 #include <fstream>
 #include <vector>
 
-using namespace Axle;
-using namespace Axle::RHI;
-using Axle::RenderTests::Read;
-using Axle::RenderTests::Upload;
+using namespace Kite;
+using namespace Kite::RHI;
+using Kite::RenderTests::Read;
+using Kite::RenderTests::Upload;
 
 namespace {
     bool ReadCubeFaceRGBA16(RHITexture& cubemap, uint32_t face, std::vector<glm::vec4>& pixels, uint32_t mip = 0) {
@@ -895,7 +895,7 @@ namespace {
                 const auto graphPath = output / "u5e-ssr-zero-ao.hlsl";
                 auto graphSource = AssembleMaterialSurfaceShader(
                     "cbuffer ReflectionCompanionOnly : register(b8,space5) { float4 u_CompanionScale; };",
-                    "MaterialSurface AxleEvaluateMaterial(float2 uv) { MaterialSurface s=(MaterialSurface)0; "
+                    "MaterialSurface KiteEvaluateMaterial(float2 uv) { MaterialSurface s=(MaterialSurface)0; "
                     "s.BaseColor=float3(.8,.5,.1); s.Metallic=1; s.Roughness=.2; s.IOR=1.5; "
                     "s.AO=0; s.Emission=float3(.3,.7,1.4); return s; }");
                 const std::string companionReturn = "return EvaluateReflectionSurface(input);";
@@ -1058,7 +1058,7 @@ namespace {
             renderer.ClearDynamicReflectionProbes();
         }
 
-        RENDER_CHECK(device.WaitIdle() && Axle::RenderTests::GetRHIValidationErrorCount() == 0,
+        RENDER_CHECK(device.WaitIdle() && Kite::RenderTests::GetRHIValidationErrorCount() == 0,
             "U5-E zero RHI validation errors across multi-probe & SSR blend tests");
         std::cout << "[M15ReflectionCaptureGPU] All U5-E multi-probe blend & P5 exit checks passed!\n";
         return true;
@@ -1162,7 +1162,7 @@ namespace {
             std::vector<std::vector<float>> pyramid;
             for (uint32_t level = 0; level < std::min(8u, targets->GetHiZUsefulLevelCount()); ++level) {
                 auto* texture = targets->GetHiZ(level);
-                const auto bytes = Axle::RenderTests::ReadTexture(*texture);
+                const auto bytes = Kite::RenderTests::ReadTexture(*texture);
                 if (bytes.size() != size_t(texture->GetWidth()) * texture->GetHeight() * sizeof(float)) return false;
                 pyramid.emplace_back(bytes.size()/sizeof(float));
                 std::memcpy(pyramid.back().data(), bytes.data(), bytes.size());
@@ -1639,7 +1639,7 @@ namespace {
                 "M15-U5-39.7: Zoomed floor contact SSR reflection stays cohesive without vertical barcode streaking");
         }
 
-        RENDER_CHECK(device.WaitIdle() && Axle::RenderTests::GetRHIValidationErrorCount() == 0,
+        RENDER_CHECK(device.WaitIdle() && Kite::RenderTests::GetRHIValidationErrorCount() == 0,
             "U5-F zero RHI validation errors across all material SSR tests");
         std::cout << "[M15MaterialSSR] All U5-F (S5.6) native D3D12/Vulkan material SSR checks passed!\n";
         return true;
@@ -1957,7 +1957,7 @@ namespace {
             const auto graphPath = output / "u5g-area-light-surface.hlsl";
             const std::string graphSource = AssembleMaterialSurfaceShader(
                 "",
-                "MaterialSurface AxleEvaluateMaterial(float2 uv) { MaterialSurface s=(MaterialSurface)0; "
+                "MaterialSurface KiteEvaluateMaterial(float2 uv) { MaterialSurface s=(MaterialSurface)0; "
                 "s.BaseColor=float3(0.85,0.85,0.85); s.Metallic=0.0; s.Roughness=0.55; s.IOR=1.5; "
                 "s.AO=1.0; s.Emission=float3(0.0,0.0,0.0); return s; }");
             {
@@ -1998,7 +1998,7 @@ namespace {
             // With no sun, area clearcoat must still add its own fitted lobe in both material paths.
             const auto coatGraphPath = output / "u5g-area-coat-surface.hlsl";
             const auto coatSource = AssembleMaterialSurfaceShader("",
-                "MaterialSurface AxleEvaluateMaterial(float2 uv) { MaterialSurface s=(MaterialSurface)0; "
+                "MaterialSurface KiteEvaluateMaterial(float2 uv) { MaterialSurface s=(MaterialSurface)0; "
                 "s.BaseColor=float3(0.85,0.85,0.85); s.Metallic=0.0; s.Roughness=0.55; s.IOR=1.5; "
                 "s.AO=1.0; s.Clearcoat=0.8; s.ClearcoatRoughness=0.25; return s; }");
             { std::ofstream file(coatGraphPath); file << coatSource; RENDER_CHECK(bool(file), "U5-G coat graph write"); }
@@ -2029,7 +2029,7 @@ namespace {
 
         }
 
-        RENDER_CHECK(device.WaitIdle() && Axle::RenderTests::GetRHIValidationErrorCount() == 0,
+        RENDER_CHECK(device.WaitIdle() && Kite::RenderTests::GetRHIValidationErrorCount() == 0,
             "U5-G zero RHI validation errors across all LTC area-light tests");
         std::cout << "[M15AreaLightLTC] All U5-G (S5.7) native D3D12/Vulkan LTC area-light checks passed!\n";
         return true;
@@ -2264,11 +2264,11 @@ bool RunM15ReflectionCaptureTests(RHISceneRenderer& renderer, const std::filesys
                      renderer.GetReflectionFrame().State == ReflectionState::DynamicReady &&
                      renderer.GetReflectionFrame().PrefilterReady,
             "M15-U5-14: dynamic probe publishes DynamicReady reflection state for mirror sphere");
-        const auto reflectedWithProbe = Axle::RenderTests::ReadTexture(mainColor);
+        const auto reflectedWithProbe = Kite::RenderTests::ReadTexture(mainColor);
         const size_t mirrorCenter = (32u * 64u + 32u) * 4u;
         mirrorWorld.ReflectionProbes.clear();
         renderer.RenderWorldView(mirrorWorld, mirrorCam, &mainColor, &mainDepth, ssrSettings);
-        const auto reflectedWithoutProbe = Axle::RenderTests::ReadTexture(mainColor);
+        const auto reflectedWithoutProbe = Kite::RenderTests::ReadTexture(mainColor);
         std::cout << "  [U5-B SSR Fallback] withProbe=("
                   << int(reflectedWithProbe[mirrorCenter + 0]) << ","
                   << int(reflectedWithProbe[mirrorCenter + 1]) << ","
@@ -3547,7 +3547,7 @@ bool RunM15ReflectionCaptureTests(RHISceneRenderer& renderer, const std::filesys
             "M15-U5-H2: resolve output targets created");
 
         auto readRGBA8Avg = [&](uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, glm::vec3& outAvg) -> bool {
-            const auto bytes = Axle::RenderTests::ReadTexture(colorOut);
+            const auto bytes = Kite::RenderTests::ReadTexture(colorOut);
             if (bytes.size() != 128u * 128u * 4u) return false;
             glm::vec3 sum(0.0f);
             uint32_t count = 0;
@@ -4039,7 +4039,7 @@ bool RunM15ReflectionCaptureTests(RHISceneRenderer& renderer, const std::filesys
 
     renderer.ClearDynamicReflectionProbes();
     RENDER_CHECK(device.WaitIdle(), "U5-B wait idle at cleanup");
-    RENDER_CHECK(Axle::RenderTests::GetRHIValidationErrorCount() == 0, "U5-B zero RHI validation errors");
+    RENDER_CHECK(Kite::RenderTests::GetRHIValidationErrorCount() == 0, "U5-B zero RHI validation errors");
     std::cout << "[M15ReflectionCaptureGPU] All U5-B/U5-C/U5-D/U5-E native D3D12/Vulkan checks passed!\n";
     return true;
 }
@@ -4166,7 +4166,7 @@ bool RunM15ReflectionDeviceResetTests(const RHIDeviceDesc& initDesc) {
         resetRenderer.Shutdown();
     }
 
-    RENDER_CHECK(device.WaitIdle() && Axle::RenderTests::GetRHIValidationErrorCount() == 0,
+    RENDER_CHECK(device.WaitIdle() && Kite::RenderTests::GetRHIValidationErrorCount() == 0,
         "M15-U5-26.3: zero RHI validation errors across device reset");
     return true;
 }

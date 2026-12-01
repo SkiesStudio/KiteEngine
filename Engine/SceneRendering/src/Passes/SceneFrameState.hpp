@@ -3,22 +3,22 @@
 #include "DDGIPass.hpp"
 #include "SceneDrawListBuilder.hpp"
 #include "ShadowPass.hpp"
-#include <Axle/FroxelShaderConstants.hpp>
-#include <Axle/GPUInstanceStream.hpp>
-#include <Axle/UnifiedGeometryArena.hpp>
-#include <Axle/GIService.hpp>
-#include <Axle/LightingService.hpp>
-#include <Axle/ReflectionService.hpp>
-#include <Axle/VFXRenderTypes.hpp>
-#include <Axle/ScenePassConstants.hpp>
-#include <Axle/RHI/RHISkinningPalettePool.hpp>
-#include <Axle/RHI/RHITexture.hpp>
+#include <Kite/FroxelShaderConstants.hpp>
+#include <Kite/GPUInstanceStream.hpp>
+#include <Kite/UnifiedGeometryArena.hpp>
+#include <Kite/GIService.hpp>
+#include <Kite/LightingService.hpp>
+#include <Kite/ReflectionService.hpp>
+#include <Kite/VFXRenderTypes.hpp>
+#include <Kite/ScenePassConstants.hpp>
+#include <Kite/RHI/RHISkinningPalettePool.hpp>
+#include <Kite/RHI/RHITexture.hpp>
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
 
-namespace Axle {
+namespace Kite {
     class ClusterLightCuller;
     class CustomProgramCache;
     class MaterialTextureCache;
@@ -36,7 +36,7 @@ namespace Axle {
     }
 }
 
-namespace Axle::Passes {
+namespace Kite::Passes {
     class EnvironmentCoordinator;
     class ForwardOpaquePass;
     class SkyboxAndResolvePass;

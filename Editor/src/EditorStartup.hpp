@@ -1,7 +1,7 @@
 #pragma once
-#include <Axle/Project.hpp>
+#include <Kite/Project.hpp>
 
-namespace Axle {
+namespace Kite {
     // Explicit projects win; only the configured development default may be auto-opened.
     inline std::filesystem::path ResolveEditorStartupProject(
         const std::filesystem::path& explicitProject,

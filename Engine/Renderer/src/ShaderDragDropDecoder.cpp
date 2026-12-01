@@ -1,8 +1,8 @@
-#include <Axle/ShaderDragDropDecoder.hpp>
+#include <Kite/ShaderDragDropDecoder.hpp>
 #include <algorithm>
 #include <cctype>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         std::string ToLower(std::string str) {
@@ -93,4 +93,4 @@ namespace Axle {
         return res;
     }
 
-} // namespace Axle
+} // namespace Kite

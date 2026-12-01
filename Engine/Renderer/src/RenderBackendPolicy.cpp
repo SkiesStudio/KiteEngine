@@ -1,8 +1,8 @@
-#include <Axle/RenderBackendPolicy.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
 #include <algorithm>
 #include <utility>
 
-namespace Axle {
+namespace Kite {
     namespace {
         size_t Index(BackendFeature feature) { return static_cast<size_t>(feature); }
     }

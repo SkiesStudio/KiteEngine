@@ -1,5 +1,5 @@
-#include <Axle/StaticClusterDAG.hpp>
-#include <Axle/AssetSerializer.hpp>
+#include <Kite/StaticClusterDAG.hpp>
+#include <Kite/AssetSerializer.hpp>
 
 #include <meshoptimizer.h>
 
@@ -15,7 +15,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 
@@ -241,7 +241,7 @@ namespace Axle {
         };
         static_assert(sizeof(ClusterDAGGroupRecordV1) == 72, "ClusterDAGGroupRecordV1 must be 72 bytes");
 
-        // GPU blob structs mirrored verbatim in Engine/Renderer/include/Axle/ClusterDAGData.hpp and ClusterDAGCommon.hlsli
+        // GPU blob structs mirrored verbatim in Engine/Renderer/include/Kite/ClusterDAGData.hpp and ClusterDAGCommon.hlsli
         struct alignas(16) GPUBlobHeaderV1 {
             uint32_t Magic = kStaticClusterDAGGPUMagic;
             uint32_t Version = kStaticClusterDAGGPUVersion;
@@ -312,7 +312,7 @@ namespace Axle {
 
     SHA256Digest StaticClusterDAGBuilder::ComputeProfileHash(const StaticClusterDAGProfile& profile) {
         SHA256Hasher h;
-        h.Update("AXLE_STATIC_CLUSTER_DAG_PROFILE_V1");
+        h.Update("KITE_STATIC_CLUSTER_DAG_PROFILE_V1");
         const SHA256Digest baseHash = StaticMeshletBuilder::ComputeProfileHash(profile.BaseMeshletProfile);
         h.Update(baseHash.Bytes.data(), 32u);
         h.UpdateU32(profile.TargetClustersPerGroup);
@@ -327,12 +327,12 @@ namespace Axle {
         return h.Finalize();
     }
 
-    SHA256Digest StaticClusterDAGBuilder::ComputeSourceGeometryHash(const AxleMeshSource& source) {
+    SHA256Digest StaticClusterDAGBuilder::ComputeSourceGeometryHash(const KiteMeshSource& source) {
         return StaticMeshletBuilder::ComputeSourceGeometryHash(source);
     }
 
     bool StaticClusterDAGBuilder::Validate(const StaticClusterDAGData& data,
-                                           const AxleMeshSource* optionalSource,
+                                           const KiteMeshSource* optionalSource,
                                            std::string* outError) {
         auto fail = [&](std::string msg) {
             if (outError) *outError = std::move(msg);
@@ -375,10 +375,10 @@ namespace Axle {
         if (optionalSource) {
             if (optionalSource->Vertices.size() != data.SourceVertexCount ||
                 optionalSource->Indices.size() != data.SourceIndexCount) {
-                return fail("ClusterDAG source counts do not match AxleMeshSource");
+                return fail("ClusterDAG source counts do not match KiteMeshSource");
             }
             if (ComputeSourceGeometryHash(*optionalSource) != data.SourceGeometryHash) {
-                return fail("ClusterDAG SourceGeometryHash does not match AxleMeshSource");
+                return fail("ClusterDAG SourceGeometryHash does not match KiteMeshSource");
             }
         }
 
@@ -673,7 +673,7 @@ namespace Axle {
     }
 
     StaticClusterDAGBuildResult StaticClusterDAGBuilder::Build(
-        const AxleMeshSource& source,
+        const KiteMeshSource& source,
         const StaticClusterDAGProfile& profile,
         const std::vector<StaticMeshMaterialRange>& materialRanges,
         const std::vector<uint8_t>& lockedVertexMask) {
@@ -815,7 +815,7 @@ namespace Axle {
             }
             node.StableNodeID = ml.StableClusterID != 0ull
                 ? ml.StableClusterID
-                : ComputeStableDigestU64("AXLE_CDAG_NODE_L0", data.SourceGeometryHash, node.MaterialSlot, node.NodeIndex, {});
+                : ComputeStableDigestU64("KITE_CDAG_NODE_L0", data.SourceGeometryHash, node.MaterialSlot, node.NodeIndex, {});
 
             data.Nodes.push_back(node);
             level0BySlot[node.MaterialSlot].push_back(node.NodeIndex);
@@ -1141,7 +1141,7 @@ namespace Axle {
                 group.ExteriorBoundaryEdgeCount = static_cast<uint32_t>(childBoundaryEdges.size());
                 group.ExteriorBoundaryHash = HashEdgeList(childBoundaryEdges);
                 group.StableGroupID = ComputeStableDigestU64(
-                    "AXLE_CDAG_GROUP", data.SourceGeometryHash, group.ChildLevel, group.GroupIndex, work.Members);
+                    "KITE_CDAG_GROUP", data.SourceGeometryHash, group.ChildLevel, group.GroupIndex, work.Members);
 
                 for (uint32_t cIdx : work.Members) {
                     auto& cn = data.Nodes[cIdx];
@@ -1223,7 +1223,7 @@ namespace Axle {
                     std::vector<uint32_t> idSeed = { pNode.Level, pNode.MaterialSlot, groupIndex, gm.vertex_count, gm.triangle_count };
                     idSeed.insert(idSeed.end(), data.ClusterVertices.begin() + pNode.VertexOffset, data.ClusterVertices.end());
                     pNode.StableNodeID = ComputeStableDigestU64(
-                        "AXLE_CDAG_NODE_PAR", data.SourceGeometryHash, pNode.Level, pNode.NodeIndex, idSeed);
+                        "KITE_CDAG_NODE_PAR", data.SourceGeometryHash, pNode.Level, pNode.NodeIndex, idSeed);
 
                     data.Nodes.push_back(pNode);
                     data.GroupParentNodes.push_back(pNode.NodeIndex);
@@ -1523,7 +1523,7 @@ namespace Axle {
         outSection = {};
         std::memcpy(outSection.FourCC, "CDAG", 4);
         outSection.SchemaVersion = kStaticClusterDAGSchemaVersion;
-        outSection.Flags = AXDC_SECTION_OPTIONAL_FALLBACK;
+        outSection.Flags = KTDC_SECTION_OPTIONAL_FALLBACK;
         return SerializeClusterDAGSection(data, outSection.Data, outError);
     }
 
@@ -1648,4 +1648,4 @@ namespace Axle {
         return true;
     }
 
-} // namespace Axle
+} // namespace Kite

@@ -1,9 +1,9 @@
-#include <Axle/CryptoHash.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/ProjectCooker.hpp>
+#include <Kite/CryptoHash.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/ProjectCooker.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -36,15 +36,15 @@ namespace {
         std::filesystem::path Root;
 
         explicit ScopedTempDir(const std::string& tag)
-            : PrevAssetDir(Axle::FileSystem::GetAssetDirectory()) {
+            : PrevAssetDir(Kite::FileSystem::GetAssetDirectory()) {
             const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
             Root = std::filesystem::temp_directory_path() / (tag + "_" + std::to_string(tick));
             std::filesystem::create_directories(Root);
         }
 
         ~ScopedTempDir() {
-            Axle::FileSystem::UnmountPackage();
-            Axle::FileSystem::SetAssetDirectory(PrevAssetDir);
+            Kite::FileSystem::UnmountPackage();
+            Kite::FileSystem::SetAssetDirectory(PrevAssetDir);
             std::error_code ec;
             std::filesystem::remove_all(Root, ec);
         }
@@ -93,7 +93,7 @@ namespace {
         std::wstring cmdLine = QuoteArgW(exe.wstring());
         for (const auto& a : args) {
             cmdLine += L" ";
-            cmdLine += QuoteArgW(Axle::PathFromUtf8(a).wstring());
+            cmdLine += QuoteArgW(Kite::PathFromUtf8(a).wstring());
         }
 
         PROCESS_INFORMATION pi{};
@@ -137,26 +137,26 @@ namespace {
     }
 
     bool TestHeadlessCookerCLI() {
-        using namespace Axle;
-        const std::filesystem::path cookerExe = AXLE_COOKER_EXE;
-        CC_CHECK(std::filesystem::is_regular_file(cookerExe), "AxleCooker.exe exists");
+        using namespace Kite;
+        const std::filesystem::path cookerExe = KITE_COOKER_EXE;
+        CC_CHECK(std::filesystem::is_regular_file(cookerExe), "KiteCooker.exe exists");
 
         const auto helpRes = RunProcess(cookerExe, { "--help" }, cookerExe.parent_path());
         CC_CHECK(helpRes.Launched && helpRes.ExitCode == 0 &&
-                 helpRes.Output.find("AxleCooker") != std::string::npos,
-                 "AxleCooker --help exits 0 headlessly");
+                 helpRes.Output.find("KiteCooker") != std::string::npos,
+                 "KiteCooker --help exits 0 headlessly");
 
         const auto verRes = RunProcess(cookerExe, { "--version" }, cookerExe.parent_path());
         CC_CHECK(verRes.Launched && verRes.ExitCode == 0 &&
                  verRes.Output.find("0.1.0") != std::string::npos,
-                 "AxleCooker --version exits 0");
+                 "KiteCooker --version exits 0");
 
         const auto badRes = RunProcess(cookerExe, { "pack" }, cookerExe.parent_path());
         CC_CHECK(badRes.Launched && badRes.ExitCode == 2,
-                 "AxleCooker pack without --project exits 2");
+                 "KiteCooker pack without --project exits 2");
 
-        ScopedTempDir sandbox("axle_cooker_cli");
-        const auto projPath = sandbox.Root / "TestProject.axleproj";
+        ScopedTempDir sandbox("kite_cooker_cli");
+        const auto projPath = sandbox.Root / "TestProject.kiteproj";
         const auto assets = sandbox.Root / "assets";
         const auto exportDir = sandbox.Root / "Export";
         std::filesystem::create_directories(assets / "scenes");
@@ -167,9 +167,9 @@ namespace {
             "Project:\n"
             "  SchemaVersion: 2\n"
             "  Name: CookerCLITest\n"
-            "  StartScene: scenes/Start.axlescene\n"
+            "  StartScene: scenes/Start.kitescene\n"
             "  AssetDirectory: assets\n");
-        FileSystem::WriteTextFile(assets / "scenes" / "Start.axlescene",
+        FileSystem::WriteTextFile(assets / "scenes" / "Start.kitescene",
             "Scene: Start\nEntities:\n  - Entity: 100\n    TagComponent:\n      Tag: Root\n");
         auto writeValidTga4x4 = [](const std::filesystem::path& filePath, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
             std::vector<uint8_t> bytes(18 + 4 * 4 * 4, 0);
@@ -186,8 +186,8 @@ namespace {
         CC_CHECK(writeValidTga4x4(assets / "textures" / "EditorPreviewOnly.png", 100, 120, 140, 255), "Write EditorPreviewOnly image");
         FileSystem::WriteTextFile(assets / "raw_source.fbx", "RAW_FBX_SHOULD_STRIP");
 
-        FileSystem::WriteTextFile(assets / "vfx" / "Fire.axleasset",
-            "# AxleFileIdentity: 1 9001\n"
+        FileSystem::WriteTextFile(assets / "vfx" / "Fire.kiteasset",
+            "# KiteFileIdentity: 1 9001\n"
             "ParticleEmitter {\n"
             "  schemaVersion: 3\n"
             "  id: \"Fire\"\n"
@@ -204,7 +204,7 @@ namespace {
         CC_CHECK(lintRes.Launched && lintRes.ExitCode == 0 &&
                  lintRes.Output.find("\"schemaVersion\":1") != std::string::npos &&
                  lintRes.Output.find("\"status\":\"pass\"") != std::string::npos,
-                 "AxleCooker lint --format json exits 0 cleanly");
+                 "KiteCooker lint --format json exits 0 cleanly");
 
         const auto packRes = RunProcess(
             cookerExe,
@@ -217,14 +217,14 @@ namespace {
             },
             sandbox.Root);
         CC_CHECK(packRes.Launched && packRes.ExitCode == 0,
-                 "AxleCooker pack exits 0: " + packRes.Output);
+                 "KiteCooker pack exits 0: " + packRes.Output);
 
-        const auto pakPath = exportDir / "Data.axlepak";
+        const auto pakPath = exportDir / "Data.kitepak";
         const auto receiptJsonPath = exportDir / "ExportReceipt.json";
         CC_CHECK(std::filesystem::is_regular_file(pakPath) &&
-                 std::filesystem::is_regular_file(exportDir / "AxleExport.receipt") &&
+                 std::filesystem::is_regular_file(exportDir / "KiteExport.receipt") &&
                  std::filesystem::is_regular_file(receiptJsonPath),
-                 "Data.axlepak, AxleExport.receipt, and ExportReceipt.json emitted");
+                 "Data.kitepak, KiteExport.receipt, and ExportReceipt.json emitted");
 
         {
             std::ifstream recIn(receiptJsonPath, std::ios::binary);
@@ -233,13 +233,13 @@ namespace {
             CC_CHECK(recText.find("\"schemaVersion\": 1") != std::string::npos &&
                      recText.find("\"verifiedPackageIntegrity\": true") != std::string::npos &&
                      recText.find("\"packageSHA256\": \"" + pakSha + "\"") != std::string::npos,
-                     "ExportReceipt.json records schemaVersion, verifiedPackageIntegrity, and Data.axlepak SHA-256");
+                     "ExportReceipt.json records schemaVersion, verifiedPackageIntegrity, and Data.kitepak SHA-256");
         }
 
         Package pkg;
-        CC_CHECK(pkg.Open(pakPath), "Open cooked Data.axlepak");
-        CC_CHECK(pkg.HasEntry("scenes/Start.axlescene") &&
-                 pkg.HasEntry("vfx/Fire.axleasset") &&
+        CC_CHECK(pkg.Open(pakPath), "Open cooked Data.kitepak");
+        CC_CHECK(pkg.HasEntry("scenes/Start.kitescene") &&
+                 pkg.HasEntry("vfx/Fire.kiteasset") &&
                  pkg.HasEntry("textures/RuntimeSpark.png"),
                  "Packaged archive contains Start scene, VFX asset, and runtime texture");
         CC_CHECK(!pkg.HasEntry("textures/EditorPreviewOnly.png") &&
@@ -259,14 +259,14 @@ namespace {
         cancelSettings.CancelFlag = &cancel;
         const CookResult cancelRes = ProjectCooker::CookProject(cancelSettings);
         CC_CHECK(!cancelRes.Success && cancelRes.Cancelled && std::filesystem::is_regular_file(pakPath),
-                 "Cancelled ProjectCooker aborts cleanly without touching existing Data.axlepak");
+                 "Cancelled ProjectCooker aborts cleanly without touching existing Data.kitepak");
         return true;
     }
 
 } // namespace
 
 int main() {
-    Axle::Log::Init();
+    Kite::Log::Init();
 
     bool ok = true;
     ok &= TestHeadlessCookerCLI();

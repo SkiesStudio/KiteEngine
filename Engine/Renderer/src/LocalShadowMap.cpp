@@ -1,8 +1,8 @@
-#include <Axle/LocalShadowMap.hpp>
+#include <Kite/LocalShadowMap.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
-namespace Axle {
+namespace Kite {
 namespace {
 bool Finite(glm::vec3 v){return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z);}
 bool Valid(const LocalShadowSettings& s,float range) {

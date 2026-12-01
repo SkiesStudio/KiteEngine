@@ -1,35 +1,35 @@
-#include <Axle/ProjectCooker.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/DataComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/ImageSource.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/MaterialGraph.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/ParticleEffectDefinition.hpp>
-#include <Axle/ParticleModules.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/Project.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/SceneVFXSystem.hpp>
-#include <Axle/VFXAssetCodec.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/VFXGraph.hpp>
-#include <Axle/VFXHlslGenerator.hpp>
-#include <Axle/VFXProgramIR.hpp>
-#include <Axle/VFXRoutePolicy.hpp>
+#include <Kite/ProjectCooker.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/DataComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/ImageSource.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/MaterialGraph.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/ParticleEffectDefinition.hpp>
+#include <Kite/ParticleModules.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/SceneVFXSystem.hpp>
+#include <Kite/VFXAssetCodec.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/VFXGraph.hpp>
+#include <Kite/VFXHlslGenerator.hpp>
+#include <Kite/VFXProgramIR.hpp>
+#include <Kite/VFXRoutePolicy.hpp>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -56,7 +56,7 @@
 #include <string>
 #include <vector>
 
-using namespace Axle;
+using namespace Kite;
 
 namespace {
 
@@ -145,7 +145,7 @@ namespace {
     bool AuthorMultiEmitterVFXProject(const std::filesystem::path& authoringRoot, VFXFixtureInfo& outInfo) {
         const auto assets = authoringRoot / "assets";
         outInfo.AssetsDir = assets;
-        outInfo.ProjectPath = authoringRoot / "Project.axleproj";
+        outInfo.ProjectPath = authoringRoot / "Project.kiteproj";
 
         std::error_code ec;
         std::filesystem::create_directories(assets / "vfx", ec);
@@ -164,7 +164,7 @@ namespace {
             auto& cfg = proj->GetConfig();
             cfg.Name = "M20B42DetachedVFX";
             cfg.AssetDirectory = "assets";
-            cfg.StartScene = "scenes/VFXDetachedSmoke.axlescene";
+            cfg.StartScene = "scenes/VFXDetachedSmoke.kitescene";
             cfg.RHIBackend = "Direct3D12";
             cfg.HasAuthoredRenderSettings = true;
             cfg.RenderSettings.EnableShadows = false;
@@ -179,7 +179,7 @@ namespace {
             cfg.RenderSettings.EnableDDGI = false;
             cfg.RenderSettings.MSAASamples = 1;
             ProjectSerializer projSer(proj);
-            DETACH_VFX_CHECK(projSer.Serialize(outInfo.ProjectPath), "Serialized authoring Project.axleproj");
+            DETACH_VFX_CHECK(projSer.Serialize(outInfo.ProjectPath), "Serialized authoring Project.kiteproj");
         }
 
         // 2. Runtime white texture + EditorOnly texture + forbidden raw FBX
@@ -190,7 +190,7 @@ namespace {
         DETACH_VFX_CHECK(WriteDummyText(assets / "raw/unused.fbx", "FBX raw authoring stub"),
                          "Created raw/unused.fbx");
 
-        // 3. Unlit particle MaterialGraph (materials/M_VFXRed.axleasset) referencing textures/vfx_spark.tga
+        // 3. Unlit particle MaterialGraph (materials/M_VFXRed.kiteasset) referencing textures/vfx_spark.tga
         {
             auto addPinF = [](std::string n, float v) -> MaterialGraphPin {
                 return { std::move(n), MaterialValueType::Float, MaterialValue{ MaterialValueType::Float, { v } }, {} };
@@ -260,11 +260,11 @@ namespace {
                 { { 6, "result" }, { 1, "Opacity" }, {} }
             };
             MaterialGraphDiagnostic mgDiag;
-            DETACH_VFX_CHECK(MaterialGraph::Save(assets / "materials/M_VFXRed.axleasset", doc, &mgDiag),
-                             ("Saved MaterialGraph M_VFXRed.axleasset: " + mgDiag.Message).c_str());
+            DETACH_VFX_CHECK(MaterialGraph::Save(assets / "materials/M_VFXRed.kiteasset", doc, &mgDiag),
+                             ("Saved MaterialGraph M_VFXRed.kiteasset: " + mgDiag.Message).c_str());
         }
 
-        // 4. Multi-emitter VFX effect (vfx/MultiBurst.axleasset)
+        // 4. Multi-emitter VFX effect (vfx/MultiBurst.kiteasset)
         {
             ParticleEffectDefinition effect;
             effect.SchemaVersion = 3;
@@ -302,7 +302,7 @@ namespace {
 
             EmitterDefinition redEmitter = makeStaticEmitter(
                 "em_red_mg", "RedMatGraph", glm::vec3(-2.0f, 0.0f, 0.0f), glm::vec4(1.0f, 0.0f, 0.0f, 1.0f));
-            redEmitter.Resources.MaterialPath = "materials/M_VFXRed.axleasset";
+            redEmitter.Resources.MaterialPath = "materials/M_VFXRed.kiteasset";
             redEmitter.MaterialAssetUUID = 92004201ULL;
 
             EmitterDefinition blueEmitter = makeStaticEmitter(
@@ -315,10 +315,10 @@ namespace {
             effect.Emitters = { redEmitter, blueEmitter };
 
             std::vector<VFXDiagnostic> diags;
-            DETACH_VFX_CHECK(VFXAssetCodec::SaveToFile(PathToUtf8(assets / "vfx/MultiBurst.axleasset"),
+            DETACH_VFX_CHECK(VFXAssetCodec::SaveToFile(PathToUtf8(assets / "vfx/MultiBurst.kiteasset"),
                                                        effect, &outInfo.EffectUUID, &diags, true) &&
                              outInfo.EffectUUID != 0,
-                             "Saved MultiBurst.axleasset with AF-01 identity UUID");
+                             "Saved MultiBurst.kiteasset with AF-01 identity UUID");
         }
 
         AssetManager::Sync();
@@ -347,13 +347,13 @@ namespace {
             auto& vfx = fx.AddComponent<VFXComponent>();
             vfx.BindingMode = VFXBindingMode::Reference;
             vfx.EffectAsset = UUID(outInfo.EffectUUID);
-            vfx.AssetPath = "vfx/MultiBurst.axleasset";
+            vfx.AssetPath = "vfx/MultiBurst.kiteasset";
             vfx.AutoPlay = true;
             vfx.Visible = true;
             vfx.InlineDefinition = {};
 
-            DETACH_VFX_CHECK(SceneSerializer(&scene).Serialize(assets / "scenes/VFXDetachedSmoke.axlescene"),
-                             "Serialized VFXDetachedSmoke.axlescene");
+            DETACH_VFX_CHECK(SceneSerializer(&scene).Serialize(assets / "scenes/VFXDetachedSmoke.kitescene"),
+                             "Serialized VFXDetachedSmoke.kitescene");
         }
 
         return true;
@@ -388,29 +388,29 @@ namespace {
 
     bool VerifyPackagedEntriesAndExclusions(const std::filesystem::path& pakPath, bool expectMultiBurstPresent) {
         Package pkg;
-        DETACH_VFX_CHECK(pkg.Open(pakPath), "Opened cooked Data.axlepak");
+        DETACH_VFX_CHECK(pkg.Open(pakPath), "Opened cooked Data.kitepak");
         const char* requiredAssets[] = {
-            "Project.axleproj",
-            "scenes/VFXDetachedSmoke.axlescene",
-            "materials/M_VFXRed.axleasset",
+            "Project.kiteproj",
+            "scenes/VFXDetachedSmoke.kitescene",
+            "materials/M_VFXRed.kiteasset",
             "textures/vfx_spark.tga",
             "shaders/VFXParticleUber.hlsl",
             "shaders/VFXVertexPullCommon.hlsli",
             "shaders/MaterialSurface.hlsl"
         };
         for (const char* entry : requiredAssets) {
-            DETACH_VFX_CHECK(pkg.HasEntry(entry), (std::string("Data.axlepak contains required entry: ") + entry).c_str());
+            DETACH_VFX_CHECK(pkg.HasEntry(entry), (std::string("Data.kitepak contains required entry: ") + entry).c_str());
         }
-        DETACH_VFX_CHECK(pkg.HasEntry("vfx/MultiBurst.axleasset") == expectMultiBurstPresent,
-                         expectMultiBurstPresent ? "Data.axlepak contains vfx/MultiBurst.axleasset"
-                                                 : "Negative Data.axlepak omits vfx/MultiBurst.axleasset");
+        DETACH_VFX_CHECK(pkg.HasEntry("vfx/MultiBurst.kiteasset") == expectMultiBurstPresent,
+                         expectMultiBurstPresent ? "Data.kitepak contains vfx/MultiBurst.kiteasset"
+                                                 : "Negative Data.kitepak omits vfx/MultiBurst.kiteasset");
 
         if (expectMultiBurstPresent) {
             DETACH_VFX_CHECK(!pkg.HasEntry("textures/editor_guide.tga"),
-                             "Data.axlepak strips EditorOnly entry: textures/editor_guide.tga");
+                             "Data.kitepak strips EditorOnly entry: textures/editor_guide.tga");
         }
         DETACH_VFX_CHECK(!pkg.HasEntry("raw/unused.fbx"),
-                         "Data.axlepak strips raw entry: raw/unused.fbx");
+                         "Data.kitepak strips raw entry: raw/unused.fbx");
         return true;
     }
 
@@ -425,36 +425,36 @@ namespace {
             std::filesystem::copy(authoringAssetsDir, brokenAssets, std::filesystem::copy_options::recursive, ec);
         }
         DETACH_VFX_CHECK(!ec, ("Copied authoring assets for missing VFX check: " + ec.message()).c_str());
-        DETACH_VFX_CHECK(std::filesystem::remove(brokenAssets / "vfx/MultiBurst.axleasset", ec),
-                         "Deleted MultiBurst.axleasset prior to negative cook");
+        DETACH_VFX_CHECK(std::filesystem::remove(brokenAssets / "vfx/MultiBurst.kiteasset", ec),
+                         "Deleted MultiBurst.kiteasset prior to negative cook");
 
         CookSettings settings;
         settings.ProjectPath = projectPath;
         settings.AssetDirectory = brokenAssets;
         settings.OutputDirectory = brokenExport;
-        settings.PackageName = "Data.axlepak";
+        settings.PackageName = "Data.kitepak";
         settings.BakeMeshesToBinary = false;
         settings.IncludeShaders = true;
-        settings.ShaderDirectory = AXLE_SHADER_DIR;
+        settings.ShaderDirectory = KITE_SHADER_DIR;
         settings.CopyExecutables = false;
         settings.InspectAssetDependencies = InspectVFXForCook;
         const CookResult res = ProjectCooker::CookProject(settings);
         DETACH_VFX_CHECK(res.Success, ("Negative fixture cooked cleanly: " + res.ErrorMessage).c_str());
         DETACH_VFX_CHECK(VerifyPackagedEntriesAndExclusions(res.PackagePath, false),
-                         "Verified negative Data.axlepak omits MultiBurst.axleasset and excludes EditorOnly/raw");
+                         "Verified negative Data.kitepak omits MultiBurst.kiteasset and excludes EditorOnly/raw");
 
         std::filesystem::remove_all(brokenAssets, ec);
         FileSystem::UnmountPackage();
         AssetManager::Shutdown();
-        DETACH_VFX_CHECK(FileSystem::MountPackage(res.PackagePath), "Mounted negative Data.axlepak");
+        DETACH_VFX_CHECK(FileSystem::MountPackage(res.PackagePath), "Mounted negative Data.kitepak");
         const auto virtualRoot = brokenExport / "assets";
         FileSystem::SetAssetDirectory(virtualRoot);
         AssetManager::Init(virtualRoot);
 
         Scene brokenScene;
         SceneSerializer ser(&brokenScene);
-        DETACH_VFX_CHECK(ser.Deserialize(virtualRoot / "scenes/VFXDetachedSmoke.axlescene"),
-                         "Deserialized scene schema referencing missing MultiBurst.axleasset");
+        DETACH_VFX_CHECK(ser.Deserialize(virtualRoot / "scenes/VFXDetachedSmoke.kitescene"),
+                         "Deserialized scene schema referencing missing MultiBurst.kiteasset");
 
         auto view = brokenScene.GetRegistry().view<VFXComponent>();
         DETACH_VFX_CHECK(view.size() == 1u, "Found referenced VFX entity for missing-asset check");
@@ -523,7 +523,7 @@ namespace {
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
             CloseHandle(hLog);
-            std::cerr << "Detached AxleRuntime timed out after " << timeoutMs << "ms\n";
+            std::cerr << "Detached KiteRuntime timed out after " << timeoutMs << "ms\n";
             return false;
         }
 
@@ -688,7 +688,7 @@ namespace {
             gpuFire.Enabled = true;
             gpuFire.RequestedRoute = VFXExecutionRoute::GPU;
             gpuFire.OutputKind = VFXOutputKind::Billboard;
-            gpuFire.Resources.MaterialPath = "materials/M_VFXSmokeFire.axleasset";
+            gpuFire.Resources.MaterialPath = "materials/M_VFXSmokeFire.kiteasset";
             gpuFire.MaterialAssetUUID = 92020101ULL;
             gpuFire.Resources.UseTexture = true;
             gpuFire.Resources.TexturePath = "textures/vfx_fire_flipbook.tga";
@@ -790,7 +790,7 @@ namespace {
             rb.Enabled = true;
             rb.RequestedRoute = VFXExecutionRoute::CPU;
             rb.OutputKind = VFXOutputKind::Ribbon;
-            rb.Resources.MaterialPath = "materials/M_VFXRibbonTrail.axleasset";
+            rb.Resources.MaterialPath = "materials/M_VFXRibbonTrail.kiteasset";
             rb.MaterialAssetUUID = 92020102ULL;
             rb.Resources.UseTexture = true;
             rb.Resources.TexturePath = "textures/vfx_ribbon_glow.tga";
@@ -824,8 +824,8 @@ namespace {
             debris.Enabled = true;
             debris.RequestedRoute = VFXExecutionRoute::CPU;
             debris.OutputKind = VFXOutputKind::Mesh;
-            debris.MeshRef = "meshes/debris_chunk.axlemesh";
-            debris.Resources.MaterialPath = "materials/M_VFXDebrisOpaque.axleasset";
+            debris.MeshRef = "meshes/debris_chunk.kitemesh";
+            debris.Resources.MaterialPath = "materials/M_VFXDebrisOpaque.kiteasset";
             debris.MaterialAssetUUID = 92020103ULL;
             debris.Config = ParticleEmitterConfig::CreateNeutral();
             debris.Config.SimulationSpace = ParticleSimulationSpace::World;
@@ -954,20 +954,20 @@ namespace {
             auto& cfg = proj->GetConfig();
             cfg.Name = "M20_VFXShowcase";
             cfg.AssetDirectory = "assets";
-            cfg.StartScene = "scenes/VFXShowcase.axlescene";
+            cfg.StartScene = "scenes/VFXShowcase.kitescene";
             cfg.RHIBackend = "Direct3D12";
             ProjectSerializer ser(proj);
-            DETACH_VFX_CHECK(ser.Serialize(m20Root / "M20_VFXShowcase.axleproj"), "Serialized M20_VFXShowcase.axleproj");
+            DETACH_VFX_CHECK(ser.Serialize(m20Root / "M20_VFXShowcase.kiteproj"), "Serialized M20_VFXShowcase.kiteproj");
         }
 
         // Textures & Mesh
         DETACH_VFX_CHECK(WriteFlipbookTestTGA(assets / "textures/vfx_fire_flipbook.tga"), "Wrote vfx_fire_flipbook.tga");
         DETACH_VFX_CHECK(WriteSolidTGA(assets / "textures/vfx_ribbon_glow.tga", { 80, 220, 255, 255 }), "Wrote vfx_ribbon_glow.tga");
         DETACH_VFX_CHECK(WriteSolidTGA(assets / "textures/editor_guide.tga", { 255, 220, 40, 255 }), "Wrote editor_guide.tga");
-        const auto srcMesh = std::filesystem::path(AXLE_TEST_SOURCE_DIR) / "Tests/Fixtures/Assets/models/SportsCar_Wheel.axlemesh";
-        DETACH_VFX_CHECK(std::filesystem::copy_file(srcMesh, assets / "meshes/debris_chunk.axlemesh",
+        const auto srcMesh = std::filesystem::path(KITE_TEST_SOURCE_DIR) / "Tests/Fixtures/Assets/models/SportsCar_Wheel.kitemesh";
+        DETACH_VFX_CHECK(std::filesystem::copy_file(srcMesh, assets / "meshes/debris_chunk.kitemesh",
                                                     std::filesystem::copy_options::overwrite_existing, ec),
-                         "Copied debris_chunk.axlemesh");
+                         "Copied debris_chunk.kitemesh");
 
         // MaterialGraphs
         auto addPinF = [](std::string n, float v) -> MaterialGraphPin {
@@ -1048,8 +1048,8 @@ namespace {
                 { { 9, "result" }, { 1, "Opacity" }, {} }
             };
             MaterialGraphDiagnostic mgDiag;
-            DETACH_VFX_CHECK(MaterialGraph::Save(assets / "materials/M_VFXSmokeFire.axleasset", doc, &mgDiag),
-                             ("Saved M_VFXSmokeFire.axleasset: " + mgDiag.Message).c_str());
+            DETACH_VFX_CHECK(MaterialGraph::Save(assets / "materials/M_VFXSmokeFire.kiteasset", doc, &mgDiag),
+                             ("Saved M_VFXSmokeFire.kiteasset: " + mgDiag.Message).c_str());
         }
 
         {
@@ -1082,8 +1082,8 @@ namespace {
                 { { 2, "a" }, { 1, "Opacity" }, {} }
             };
             MaterialGraphDiagnostic mgDiag;
-            DETACH_VFX_CHECK(MaterialGraph::Save(assets / "materials/M_VFXRibbonTrail.axleasset", doc, &mgDiag),
-                             ("Saved M_VFXRibbonTrail.axleasset: " + mgDiag.Message).c_str());
+            DETACH_VFX_CHECK(MaterialGraph::Save(assets / "materials/M_VFXRibbonTrail.kiteasset", doc, &mgDiag),
+                             ("Saved M_VFXRibbonTrail.kiteasset: " + mgDiag.Message).c_str());
         }
 
         {
@@ -1099,8 +1099,8 @@ namespace {
                 { { 2, "rgb" }, { 1, "BaseColor" }, {} }
             };
             MaterialGraphDiagnostic mgDiag;
-            DETACH_VFX_CHECK(MaterialGraph::Save(assets / "materials/M_VFXDebrisOpaque.axleasset", doc, &mgDiag),
-                             ("Saved M_VFXDebrisOpaque.axleasset: " + mgDiag.Message).c_str());
+            DETACH_VFX_CHECK(MaterialGraph::Save(assets / "materials/M_VFXDebrisOpaque.kiteasset", doc, &mgDiag),
+                             ("Saved M_VFXDebrisOpaque.kiteasset: " + mgDiag.Message).c_str());
         }
 
         ParticleEffectDefinition smokeFire, ribbon, socketDebris, negCycle, negGpuJolt;
@@ -1112,16 +1112,16 @@ namespace {
         uint64_t uuidNeg1 = 92020291ULL;
         uint64_t uuidNeg2 = 92020292ULL;
         std::vector<VFXDiagnostic> diags;
-        DETACH_VFX_CHECK(VFXAssetCodec::SaveToFile(PathToUtf8(assets / "vfx/SmokeAndFire.axleasset"), smokeFire, &uuidSmoke, &diags, false),
-                         (diags.empty() ? "Saved canonical SmokeAndFire.axleasset" : diags.back().Message).c_str());
-        DETACH_VFX_CHECK(VFXAssetCodec::SaveToFile(PathToUtf8(assets / "vfx/MovingRibbonTrail.axleasset"), ribbon, &uuidRibbon, &diags, false),
-                         (diags.empty() ? "Saved canonical MovingRibbonTrail.axleasset" : diags.back().Message).c_str());
-        DETACH_VFX_CHECK(VFXAssetCodec::SaveToFile(PathToUtf8(assets / "vfx/SocketImpactDebris.axleasset"), socketDebris, &uuidDebris, &diags, false),
-                         (diags.empty() ? "Saved canonical SocketImpactDebris.axleasset" : diags.back().Message).c_str());
-        DETACH_VFX_CHECK(VFXAssetCodec::SaveToFile(PathToUtf8(negDir / "CorruptGraph_Cycle.axleasset"), negCycle, &uuidNeg1, &diags, false),
-                         (diags.empty() ? "Saved negative CorruptGraph_Cycle.axleasset" : diags.back().Message).c_str());
-        DETACH_VFX_CHECK(VFXAssetCodec::SaveToFile(PathToUtf8(negDir / "UnsupportedGPURoute_JoltRaycast.axleasset"), negGpuJolt, &uuidNeg2, &diags, false),
-                         (diags.empty() ? "Saved negative UnsupportedGPURoute_JoltRaycast.axleasset" : diags.back().Message).c_str());
+        DETACH_VFX_CHECK(VFXAssetCodec::SaveToFile(PathToUtf8(assets / "vfx/SmokeAndFire.kiteasset"), smokeFire, &uuidSmoke, &diags, false),
+                         (diags.empty() ? "Saved canonical SmokeAndFire.kiteasset" : diags.back().Message).c_str());
+        DETACH_VFX_CHECK(VFXAssetCodec::SaveToFile(PathToUtf8(assets / "vfx/MovingRibbonTrail.kiteasset"), ribbon, &uuidRibbon, &diags, false),
+                         (diags.empty() ? "Saved canonical MovingRibbonTrail.kiteasset" : diags.back().Message).c_str());
+        DETACH_VFX_CHECK(VFXAssetCodec::SaveToFile(PathToUtf8(assets / "vfx/SocketImpactDebris.kiteasset"), socketDebris, &uuidDebris, &diags, false),
+                         (diags.empty() ? "Saved canonical SocketImpactDebris.kiteasset" : diags.back().Message).c_str());
+        DETACH_VFX_CHECK(VFXAssetCodec::SaveToFile(PathToUtf8(negDir / "CorruptGraph_Cycle.kiteasset"), negCycle, &uuidNeg1, &diags, false),
+                         (diags.empty() ? "Saved negative CorruptGraph_Cycle.kiteasset" : diags.back().Message).c_str());
+        DETACH_VFX_CHECK(VFXAssetCodec::SaveToFile(PathToUtf8(negDir / "UnsupportedGPURoute_JoltRaycast.kiteasset"), negGpuJolt, &uuidNeg2, &diags, false),
+                         (diags.empty() ? "Saved negative UnsupportedGPURoute_JoltRaycast.kiteasset" : diags.back().Message).c_str());
 
         AssetManager::Sync();
 
@@ -1151,20 +1151,20 @@ namespace {
             Entity smokeA = scene.CreateEntity("SmokeFire_A");
             smokeA.GetComponent<TransformComponent>().Translation = glm::vec3(-3.0f, 0.0f, 0.0f);
             auto& vfxA = smokeA.AddComponent<VFXComponent>();
-            vfxA.SetReference(UUID(uuidSmoke), "vfx/SmokeAndFire.axleasset");
+            vfxA.SetReference(UUID(uuidSmoke), "vfx/SmokeAndFire.kiteasset");
 
             Entity smokeB = scene.CreateEntity("SmokeFire_B");
             smokeB.GetComponent<TransformComponent>().Translation = glm::vec3(-1.0f, 0.0f, 0.0f);
-            smokeB.AddComponent<PrefabInstanceComponent>("prefabs/SmokeFirePrefab.axleprefab", UUID(92020301ULL), UUID(92020302ULL), true);
+            smokeB.AddComponent<PrefabInstanceComponent>("prefabs/SmokeFirePrefab.kiteprefab", UUID(92020301ULL), UUID(92020302ULL), true);
             auto& vfxB = smokeB.AddComponent<VFXComponent>();
-            vfxB.SetReference(UUID(uuidSmoke), "vfx/SmokeAndFire.axleasset");
+            vfxB.SetReference(UUID(uuidSmoke), "vfx/SmokeAndFire.kiteasset");
             vfxB.SetParameterOverride("Intensity", VFXTypedValue::FromFloat(2.0f));
             vfxB.SetParameterOverride("FlameTint", VFXTypedValue::FromVec4(glm::vec4(0.2f, 0.85f, 1.0f, 1.0f)));
 
             Entity ribbonEnt = scene.CreateEntity("RibbonOrbit");
             ribbonEnt.GetComponent<TransformComponent>().Translation = glm::vec3(1.5f, 0.5f, 0.0f);
             auto& vfxR = ribbonEnt.AddComponent<VFXComponent>();
-            vfxR.SetReference(UUID(uuidRibbon), "vfx/MovingRibbonTrail.axleasset");
+            vfxR.SetReference(UUID(uuidRibbon), "vfx/MovingRibbonTrail.kiteasset");
 
             Entity socketAnchor = scene.CreateEntity("SocketAnchor");
             socketAnchor.GetComponent<TransformComponent>().Translation = glm::vec3(3.2f, 1.5f, 0.0f);
@@ -1175,34 +1175,34 @@ namespace {
             Entity impactEnt = scene.CreateEntity("SocketImpact");
             impactEnt.GetComponent<TransformComponent>().Translation = glm::vec3(3.2f, 1.5f, 0.0f);
             auto& vfxD = impactEnt.AddComponent<VFXComponent>();
-            vfxD.SetReference(UUID(uuidDebris), "vfx/SocketImpactDebris.axleasset");
+            vfxD.SetReference(UUID(uuidDebris), "vfx/SocketImpactDebris.kiteasset");
 
-            DETACH_VFX_CHECK(SceneSerializer(&scene).Serialize(assets / "scenes/VFXShowcase.axlescene"),
-                             "Serialized VFXShowcase.axlescene");
+            DETACH_VFX_CHECK(SceneSerializer(&scene).Serialize(assets / "scenes/VFXShowcase.kitescene"),
+                             "Serialized VFXShowcase.kitescene");
         }
         return true;
     }
 
     bool VerifyCommittedM20CanonicalAndNegativeFixtures() {
-        const auto m20Root = std::filesystem::path(AXLE_TEST_SOURCE_DIR) / "Tests/Fixtures/M20";
+        const auto m20Root = std::filesystem::path(KITE_TEST_SOURCE_DIR) / "Tests/Fixtures/M20";
         const auto m20Assets = m20Root / "assets";
         const auto negDir = m20Root / "negative";
-        DETACH_VFX_CHECK(std::filesystem::exists(m20Root / "M20_VFXShowcase.axleproj") &&
-                         std::filesystem::exists(m20Assets / "vfx/SmokeAndFire.axleasset") &&
-                         std::filesystem::exists(m20Assets / "vfx/MovingRibbonTrail.axleasset") &&
-                         std::filesystem::exists(m20Assets / "vfx/SocketImpactDebris.axleasset") &&
-                         std::filesystem::exists(negDir / "CorruptGraph_Cycle.axleasset") &&
-                         std::filesystem::exists(negDir / "UnsupportedGPURoute_JoltRaycast.axleasset") &&
+        DETACH_VFX_CHECK(std::filesystem::exists(m20Root / "M20_VFXShowcase.kiteproj") &&
+                         std::filesystem::exists(m20Assets / "vfx/SmokeAndFire.kiteasset") &&
+                         std::filesystem::exists(m20Assets / "vfx/MovingRibbonTrail.kiteasset") &&
+                         std::filesystem::exists(m20Assets / "vfx/SocketImpactDebris.kiteasset") &&
+                         std::filesystem::exists(negDir / "CorruptGraph_Cycle.kiteasset") &&
+                         std::filesystem::exists(negDir / "UnsupportedGPURoute_JoltRaycast.kiteasset") &&
                          std::filesystem::exists(m20Root / "Scripts/VFXShowcaseDriverScript.hpp"),
                          "All M20 canonical, negative, and driver script fixtures exist on disk");
 
-        // Verify C++ driver script keeps Scripts zero-Axle::VFX boundary
+        // Verify C++ driver script keeps Scripts zero-Kite::VFX boundary
         const std::string driverText = ReadWholeText(m20Root / "Scripts/VFXShowcaseDriverScript.hpp");
         DETACH_VFX_CHECK(driverText.find("VFXComponent") == std::string::npos &&
                          driverText.find("ParticleSystem") == std::string::npos &&
                          driverText.find("SceneVFXSystem") == std::string::npos &&
                          driverText.find("OnVFXCollision") != std::string::npos,
-                         "VFXShowcaseDriverScript keeps ABI-safe zero-Axle::VFX boundary");
+                         "VFXShowcaseDriverScript keeps ABI-safe zero-Kite::VFX boundary");
 
         AssetStateGuard assetGuard;
         FileSystem::SetAssetDirectory(m20Assets);
@@ -1212,12 +1212,12 @@ namespace {
         ParticleEffectDefinition smokeDef, ribbonDef, debrisDef;
         uint64_t uS = 0, uR = 0, uD = 0;
         std::vector<VFXDiagnostic> diags;
-        DETACH_VFX_CHECK(VFXAssetCodec::LoadFromFile(PathToUtf8(m20Assets / "vfx/SmokeAndFire.axleasset"), smokeDef, &uS, &diags, false) && uS != 0,
-                         "Loaded SmokeAndFire.axleasset cleanly");
-        DETACH_VFX_CHECK(VFXAssetCodec::LoadFromFile(PathToUtf8(m20Assets / "vfx/MovingRibbonTrail.axleasset"), ribbonDef, &uR, &diags, false) && uR != 0,
-                         "Loaded MovingRibbonTrail.axleasset cleanly");
-        DETACH_VFX_CHECK(VFXAssetCodec::LoadFromFile(PathToUtf8(m20Assets / "vfx/SocketImpactDebris.axleasset"), debrisDef, &uD, &diags, false) && uD != 0,
-                         "Loaded SocketImpactDebris.axleasset cleanly");
+        DETACH_VFX_CHECK(VFXAssetCodec::LoadFromFile(PathToUtf8(m20Assets / "vfx/SmokeAndFire.kiteasset"), smokeDef, &uS, &diags, false) && uS != 0,
+                         "Loaded SmokeAndFire.kiteasset cleanly");
+        DETACH_VFX_CHECK(VFXAssetCodec::LoadFromFile(PathToUtf8(m20Assets / "vfx/MovingRibbonTrail.kiteasset"), ribbonDef, &uR, &diags, false) && uR != 0,
+                         "Loaded MovingRibbonTrail.kiteasset cleanly");
+        DETACH_VFX_CHECK(VFXAssetCodec::LoadFromFile(PathToUtf8(m20Assets / "vfx/SocketImpactDebris.kiteasset"), debrisDef, &uD, &diags, false) && uD != 0,
+                         "Loaded SocketImpactDebris.kiteasset cleanly");
         DETACH_VFX_CHECK(smokeDef.ComputeSemanticHash() != 0 && smokeDef.Emitters.size() == 2 &&
                          smokeDef.Emitters[0].VisualGraph.Enabled && smokeDef.ExposedParameters.size() == 2,
                          "SmokeAndFire VisualGraph and Blackboard parameters intact after load");
@@ -1230,9 +1230,9 @@ namespace {
             }
             return false;
         };
-        DETACH_VFX_CHECK(hasDep(smokeDeps, "materials/M_VFXSmokeFire.axleasset", VFXDependencyRole::RequiredForRuntime) &&
+        DETACH_VFX_CHECK(hasDep(smokeDeps, "materials/M_VFXSmokeFire.kiteasset", VFXDependencyRole::RequiredForRuntime) &&
                          hasDep(smokeDeps, "textures/editor_guide.tga", VFXDependencyRole::EditorOnly) &&
-                         hasDep(debrisDeps, "meshes/debris_chunk.axlemesh", VFXDependencyRole::RequiredForRuntime),
+                         hasDep(debrisDeps, "meshes/debris_chunk.kitemesh", VFXDependencyRole::RequiredForRuntime),
                          "Canonical fixtures expose accurate RequiredForRuntime vs EditorOnly dependencies");
 
         // OpenGL fallback diagnostic on SmokeAndFire GPU emitter
@@ -1248,10 +1248,10 @@ namespace {
         {
             ParticleEffectDefinition negCycleDef, negGpuDef;
             uint64_t uN1 = 0, uN2 = 0;
-            DETACH_VFX_CHECK(VFXAssetCodec::LoadFromFile(PathToUtf8(negDir / "CorruptGraph_Cycle.axleasset"), negCycleDef, &uN1, &diags, false),
-                             "Loaded CorruptGraph_Cycle.axleasset");
-            DETACH_VFX_CHECK(VFXAssetCodec::LoadFromFile(PathToUtf8(negDir / "UnsupportedGPURoute_JoltRaycast.axleasset"), negGpuDef, &uN2, &diags, false),
-                             "Loaded UnsupportedGPURoute_JoltRaycast.axleasset");
+            DETACH_VFX_CHECK(VFXAssetCodec::LoadFromFile(PathToUtf8(negDir / "CorruptGraph_Cycle.kiteasset"), negCycleDef, &uN1, &diags, false),
+                             "Loaded CorruptGraph_Cycle.kiteasset");
+            DETACH_VFX_CHECK(VFXAssetCodec::LoadFromFile(PathToUtf8(negDir / "UnsupportedGPURoute_JoltRaycast.kiteasset"), negGpuDef, &uN2, &diags, false),
+                             "Loaded UnsupportedGPURoute_JoltRaycast.kiteasset");
 
             VFXCompiledEmitterIR ir1, ir2;
             std::vector<VFXGraphDiagnostic> gDiags1, gDiags2;
@@ -1266,8 +1266,8 @@ namespace {
         {
             Scene showcaseScene;
             SceneSerializer sSer(&showcaseScene);
-            DETACH_VFX_CHECK(sSer.Deserialize(m20Assets / "scenes/VFXShowcase.axlescene"),
-                             "Deserialized committed VFXShowcase.axlescene");
+            DETACH_VFX_CHECK(sSer.Deserialize(m20Assets / "scenes/VFXShowcase.kitescene"),
+                             "Deserialized committed VFXShowcase.kitescene");
 
             PhysicsSettings physCfg;
             physCfg.MaxBodies = 128;
@@ -1353,40 +1353,40 @@ namespace {
                              "Two pooled transient SocketImpactDebris instances run independent handle lifetimes");
         }
 
-        // 4. Cook committed M20_VFXShowcase.axleproj into Data.axlepak and audit transitive closure & EditorOnly stripping
+        // 4. Cook committed M20_VFXShowcase.kiteproj into Data.kitepak and audit transitive closure & EditorOnly stripping
         {
-            const auto outDir = std::filesystem::temp_directory_path() / "axle_m20_d11_committed_cook";
+            const auto outDir = std::filesystem::temp_directory_path() / "kite_m20_d11_committed_cook";
             std::error_code ec;
             std::filesystem::remove_all(outDir, ec);
             TempDirCleanup cleanupCook{ outDir, false };
 
             CookSettings settings;
-            settings.ProjectPath = m20Root / "M20_VFXShowcase.axleproj";
+            settings.ProjectPath = m20Root / "M20_VFXShowcase.kiteproj";
             settings.AssetDirectory = m20Assets;
             settings.OutputDirectory = outDir;
-            settings.PackageName = "Data.axlepak";
+            settings.PackageName = "Data.kitepak";
             settings.BakeMeshesToBinary = false;
             settings.IncludeShaders = true;
-            settings.ShaderDirectory = AXLE_SHADER_DIR;
+            settings.ShaderDirectory = KITE_SHADER_DIR;
             settings.CopyExecutables = false;
             settings.InspectAssetDependencies = InspectVFXForCook;
             const CookResult cookRes = ProjectCooker::CookProject(settings);
             DETACH_VFX_CHECK(cookRes.Success, ("Cooked committed M20_VFXShowcase cleanly: " + cookRes.ErrorMessage).c_str());
 
             Package pkg;
-            DETACH_VFX_CHECK(pkg.Open(cookRes.PackagePath), "Opened cooked M20_VFXShowcase Data.axlepak");
+            DETACH_VFX_CHECK(pkg.Open(cookRes.PackagePath), "Opened cooked M20_VFXShowcase Data.kitepak");
             const char* mustExist[] = {
-                "Project.axleproj",
-                "scenes/VFXShowcase.axlescene",
-                "vfx/SmokeAndFire.axleasset",
-                "vfx/MovingRibbonTrail.axleasset",
-                "vfx/SocketImpactDebris.axleasset",
-                "materials/M_VFXSmokeFire.axleasset",
-                "materials/M_VFXRibbonTrail.axleasset",
-                "materials/M_VFXDebrisOpaque.axleasset",
+                "Project.kiteproj",
+                "scenes/VFXShowcase.kitescene",
+                "vfx/SmokeAndFire.kiteasset",
+                "vfx/MovingRibbonTrail.kiteasset",
+                "vfx/SocketImpactDebris.kiteasset",
+                "materials/M_VFXSmokeFire.kiteasset",
+                "materials/M_VFXRibbonTrail.kiteasset",
+                "materials/M_VFXDebrisOpaque.kiteasset",
                 "textures/vfx_fire_flipbook.tga",
                 "textures/vfx_ribbon_glow.tga",
-                "meshes/debris_chunk.axlemesh"
+                "meshes/debris_chunk.kitemesh"
             };
             for (const char* entry : mustExist) {
                 DETACH_VFX_CHECK(pkg.HasEntry(entry), (std::string("Committed showcase pak has ") + entry).c_str());
@@ -1401,16 +1401,16 @@ namespace {
     bool RunMode(const std::string& mode) {
         const auto stamp = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
         const auto tempBase = std::filesystem::temp_directory_path();
-        const auto authoringRoot = tempBase / ("axle_m20_b42_author_" + mode + "_" + stamp);
-        const auto detachedDir = tempBase / ("axle_m20_b42_detached_" + mode + "_" + stamp);
+        const auto authoringRoot = tempBase / ("kite_m20_b42_author_" + mode + "_" + stamp);
+        const auto detachedDir = tempBase / ("kite_m20_b42_detached_" + mode + "_" + stamp);
 
-        // Confirm test directory is outside AxleEngine checkout
+        // Confirm test directory is outside KiteEngine checkout
         {
-            const auto repoCanon = std::filesystem::weakly_canonical(AXLE_TEST_SOURCE_DIR);
+            const auto repoCanon = std::filesystem::weakly_canonical(KITE_TEST_SOURCE_DIR);
             const auto detachedCanon = std::filesystem::weakly_canonical(tempBase);
             const auto rel = detachedCanon.lexically_relative(repoCanon);
             DETACH_VFX_CHECK(rel.empty() || rel.is_absolute() || *rel.begin() == "..",
-                             "Detached test root resolves outside AxleEngine checkout");
+                             "Detached test root resolves outside KiteEngine checkout");
         }
 
         TempDirCleanup cleanAuthor{ authoringRoot, false };
@@ -1426,11 +1426,11 @@ namespace {
         cookSettings.ProjectPath = authored.ProjectPath;
         cookSettings.AssetDirectory = authored.AssetsDir;
         cookSettings.OutputDirectory = detachedDir;
-        cookSettings.PackageName = "Data.axlepak";
+        cookSettings.PackageName = "Data.kitepak";
         cookSettings.BakeMeshesToBinary = false;
         cookSettings.IncludeShaders = true;
-        cookSettings.ShaderDirectory = AXLE_SHADER_DIR;
-        cookSettings.ExecutableDirectory = AXLE_DETACHED_RUNTIME_DIR;
+        cookSettings.ShaderDirectory = KITE_SHADER_DIR;
+        cookSettings.ExecutableDirectory = KITE_DETACHED_RUNTIME_DIR;
         cookSettings.CopyExecutables = true;
         cookSettings.RequireScriptsDll = true;
         cookSettings.InspectAssetDependencies = InspectVFXForCook;
@@ -1439,15 +1439,15 @@ namespace {
                          ("AssetCooker produced detached package & executables: " + cookRes.ErrorMessage).c_str());
 
         DETACH_VFX_CHECK(VerifyPackagedEntriesAndExclusions(cookRes.PackagePath, true),
-                         "Verified Data.axlepak transitive VFX closure, shaders, and EditorOnly stripping");
+                         "Verified Data.kitepak transitive VFX closure, shaders, and EditorOnly stripping");
 
         if (mode == "cook") {
             DETACH_VFX_CHECK(VerifyCommittedM20CanonicalAndNegativeFixtures(),
-                             "Verified committed M20 canonical/negative fixtures and Data.axlepak transitive closure");
-            const auto negRoot = tempBase / ("axle_m20_b42_neg_" + stamp);
+                             "Verified committed M20 canonical/negative fixtures and Data.kitepak transitive closure");
+            const auto negRoot = tempBase / ("kite_m20_b42_neg_" + stamp);
             TempDirCleanup cleanNeg{ negRoot, false };
             DETACH_VFX_CHECK(RunMissingReferencedVFXNegativeCheck(authored.AssetsDir, authored.ProjectPath, negRoot),
-                             "Verified missing referenced MultiBurst.axleasset fails explicitly without hidden fallback");
+                             "Verified missing referenced MultiBurst.kiteasset fails explicitly without hidden fallback");
             std::filesystem::remove_all(authoringRoot);
             cleanDetached.KeepOnExit = false;
             return true;
@@ -1458,32 +1458,32 @@ namespace {
         const std::string runtimeBackendArg = (mode == "gl") ? "opengl" : ((mode == "vulkan") ? "vulkan" : "d3d12");
         const std::string expectedBackend = (mode == "gl") ? "OpenGL" : ((mode == "vulkan") ? "Vulkan" : "Direct3D 12");
 #ifdef _WIN32
-        const auto runtimeExe = detachedDir / "AxleRuntime.exe";
+        const auto runtimeExe = detachedDir / "KiteRuntime.exe";
         if (mode != "gl") {
             uint32_t looseExit = 1;
             std::string looseLog;
             const std::string looseArgs = "--project=" + PathToUtf8(authored.ProjectPath) +
                                           " --backend=" + runtimeBackendArg +
                                           " --no-fallback --frames=12 --capture-frame=" + PathToUtf8(looseFramePath);
-            DETACH_VFX_CHECK(RunDetachedExecutable(runtimeExe, std::filesystem::path(AXLE_TEST_SOURCE_DIR), looseArgs, detachedDir / "loose_run.log", 90000u, looseExit, looseLog),
-                             "Executed loose AxleRuntime VFX capture for parity check");
+            DETACH_VFX_CHECK(RunDetachedExecutable(runtimeExe, std::filesystem::path(KITE_TEST_SOURCE_DIR), looseArgs, detachedDir / "loose_run.log", 90000u, looseExit, looseLog),
+                             "Executed loose KiteRuntime VFX capture for parity check");
             DETACH_VFX_CHECK(looseExit == 0u && VerifyDetachedVFXCapturePng(looseFramePath, mode + "-loose"),
-                             "Verified loose AxleRuntime VFX capture before detached Data.axlepak launch");
+                             "Verified loose KiteRuntime VFX capture before detached Data.kitepak launch");
         }
 #endif
 
-        // Delete authoring tree AND remove any loose Resources/Shaders from detachedDir BEFORE launching AxleRuntime.exe!
+        // Delete authoring tree AND remove any loose Resources/Shaders from detachedDir BEFORE launching KiteRuntime.exe!
         std::error_code ec;
         std::filesystem::remove_all(authoringRoot, ec);
-        DETACH_VFX_CHECK(!std::filesystem::exists(authoringRoot), "Removed authoring tree before launching AxleRuntime");
+        DETACH_VFX_CHECK(!std::filesystem::exists(authoringRoot), "Removed authoring tree before launching KiteRuntime");
         if (std::filesystem::exists(detachedDir / "Resources/Shaders", ec)) {
             std::filesystem::remove_all(detachedDir / "Resources/Shaders", ec);
         }
         DETACH_VFX_CHECK(!std::filesystem::exists(detachedDir / "Resources/Shaders"),
                          "Verified detached directory has zero loose Resources/Shaders folder");
-        DETACH_VFX_CHECK(!std::filesystem::exists(detachedDir / "Project.axleproj") &&
+        DETACH_VFX_CHECK(!std::filesystem::exists(detachedDir / "Project.kiteproj") &&
                          !std::filesystem::exists(detachedDir / "assets"),
-                         "Verified detached directory has zero loose Project.axleproj or assets/");
+                         "Verified detached directory has zero loose Project.kiteproj or assets/");
 
         FileSystem::UnmountPackage();
         AssetManager::Shutdown();
@@ -1493,7 +1493,7 @@ namespace {
             uint32_t exitCode = 1;
             std::string log;
             DETACH_VFX_CHECK(RunDetachedExecutable(runtimeExe, detachedDir, "--check-content", detachedDir / "preflight.log", 60000u, exitCode, log),
-                             "Executed detached AxleRuntime --check-content");
+                             "Executed detached KiteRuntime --check-content");
             DETACH_VFX_CHECK(exitCode == 0u && log.find("Compiled Runtime content preflight passed") != std::string::npos,
                              ("Detached --check-content exited 0 (code=" + std::to_string(exitCode) + ")").c_str());
         }
@@ -1504,7 +1504,7 @@ namespace {
             const std::string extraVal = (mode == "gl") ? "" : " --rhi-validation";
             const std::string args = "--backend=" + runtimeBackendArg + " --no-fallback" + extraVal + " --frames=12 --capture-frame=vfx_frame.png";
             DETACH_VFX_CHECK(RunDetachedExecutable(runtimeExe, detachedDir, args, detachedDir / "vfx_run.log", 90000u, exitCode, log),
-                             "Executed detached AxleRuntime VFX capture");
+                             "Executed detached KiteRuntime VFX capture");
             const char* captureToken = (mode == "gl") ? "RUNTIME_FRAME_CAPTURED_GL" : "RUNTIME_FRAME_CAPTURED";
             const bool frameCheck = (mode == "gl")
                 ? (log.find("Runtime: Simulation lifecycle started successfully.") != std::string::npos)
@@ -1517,7 +1517,7 @@ namespace {
             DETACH_VFX_CHECK(VerifyNoGPUValidationErrors(log, expectedBackend, mode),
                              "Detached VFX run passed strict backend and zero-validation-error checks");
             DETACH_VFX_CHECK(VerifyDetachedVFXCapturePng(detachedDir / "vfx_frame.png", mode),
-                             "Verified multi-emitter VFX red+blue pixels from detached Data.axlepak");
+                             "Verified multi-emitter VFX red+blue pixels from detached Data.kitepak");
         }
 #else
         std::cerr << "Detached Runtime process launch is only implemented on Win32.\n";
@@ -1536,7 +1536,7 @@ int main(int argc, char** argv) {
     if (mode == "generate-fixtures") {
         const std::filesystem::path targetDir = (argc > 2 && argv[2])
             ? std::filesystem::path(argv[2])
-            : (std::filesystem::path(AXLE_TEST_SOURCE_DIR) / "Tests/Fixtures/M20");
+            : (std::filesystem::path(KITE_TEST_SOURCE_DIR) / "Tests/Fixtures/M20");
         JobGuard jobGuard;
         if (!GenerateCommittedM20Fixtures(targetDir)) {
             std::cerr << "[DetachedRuntimeVFX] generate-fixtures FAIL\n";
@@ -1546,7 +1546,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (mode != "cook" && mode != "dx12" && mode != "vulkan" && mode != "gl") {
-        std::cerr << "Usage: AxleDetachedRuntimeVFXTests [cook|dx12|vulkan|gl|generate-fixtures <dir>]\n";
+        std::cerr << "Usage: KiteDetachedRuntimeVFXTests [cook|dx12|vulkan|gl|generate-fixtures <dir>]\n";
         return 1;
     }
     if (!RunMode(mode)) {

@@ -1,24 +1,24 @@
-#include <Axle/AnimationStudioPanel.hpp>
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AnimationSceneBinding.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/EditorIcons.hpp>
-#include <Axle/EditorTheme.hpp>
-#include <Axle/EditorWidgets.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/ImGuiLayer.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/PlatformUtils.hpp>
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/SceneRenderBridge.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
+#include <Kite/AnimationStudioPanel.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationSceneBinding.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/EditorIcons.hpp>
+#include <Kite/EditorTheme.hpp>
+#include <Kite/EditorWidgets.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/ImGuiLayer.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/PlatformUtils.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/SceneRenderBridge.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -28,7 +28,7 @@
 #include <cstdio>
 #include <cstring>
 
-namespace Axle {
+namespace Kite {
 namespace {
 
     bool ConfigureHeadlessPreviewTargets(
@@ -900,7 +900,7 @@ namespace {
                 for (const auto& entry : std::filesystem::recursive_directory_iterator(
                          root, std::filesystem::directory_options::skip_permission_denied, ec)) {
                     if (ec || !entry.is_regular_file(ec)) continue;
-                    if (entry.path().extension() != ".axleasset") continue;
+                    if (entry.path().extension() != ".kiteasset") continue;
                     if (AssetDSL::PeekAssetKindFromFile(PathToUtf8(entry.path())) != kind) continue;
 
                     std::filesystem::path refSkelPath;
@@ -1148,7 +1148,7 @@ namespace {
                     LoadSourceRigFromReference(def.SourceSkeletonRef, resolvedStr);
                 }
                 if (m_BakeOutputPathBuf[0] == '\0' && !resolved.empty()) {
-                    const std::filesystem::path defaultOut = resolved.parent_path() / (def.Name + "_BakedClip.axleasset");
+                    const std::filesystem::path defaultOut = resolved.parent_path() / (def.Name + "_BakedClip.kiteasset");
                     std::snprintf(m_BakeOutputPathBuf, sizeof(m_BakeOutputPathBuf), "%s", PathToUtf8(defaultOut).c_str());
                 }
                 SetMode(AnimationStudioMode::Retarget);
@@ -4913,7 +4913,7 @@ namespace {
         }
 
         ImGui::BeginDisabled(!canUndo);
-        if (ImGui::Button(AXLE_ICON_UNDO "##AnimUndo")) {
+        if (ImGui::Button(KITE_ICON_UNDO "##AnimUndo")) {
             if (m_Mode == AnimationStudioMode::Clip && m_ClipDoc.Undo()) {
                 RepairClipKeySelection();
                 m_ClipPreviewRev = 0;
@@ -4928,7 +4928,7 @@ namespace {
         ImGui::SameLine();
 
         ImGui::BeginDisabled(!canRedo);
-        if (ImGui::Button(AXLE_ICON_REDO "##AnimRedo")) {
+        if (ImGui::Button(KITE_ICON_REDO "##AnimRedo")) {
             if (m_Mode == AnimationStudioMode::Clip && m_ClipDoc.Redo()) {
                 RepairClipKeySelection();
                 m_ClipPreviewRev = 0;
@@ -4942,13 +4942,13 @@ namespace {
         ImGui::EndDisabled();
         ImGui::SameLine();
 
-        if (ImGui::Button(activeDirty ? AXLE_ICON_SAVE " Save*" : AXLE_ICON_SAVE " Save")) {
+        if (ImGui::Button(activeDirty ? KITE_ICON_SAVE " Save*" : KITE_ICON_SAVE " Save")) {
             const auto pathOpt = GetActiveDocumentPath();
             if (pathOpt.has_value() && !pathOpt->empty()) {
                 SaveActiveDocument();
             } else {
                 const std::filesystem::path root = FileSystem::GetAssetDirectory();
-                const std::string picked = FileDialogs::SaveFile("Animation Asset (*.axleasset)\0*.axleasset\0", PathToUtf8(root).c_str(), "axleasset");
+                const std::string picked = FileDialogs::SaveFile("Animation Asset (*.kiteasset)\0*.kiteasset\0", PathToUtf8(root).c_str(), "kiteasset");
                 if (!picked.empty()) {
                     if (m_Mode == AnimationStudioMode::Clip) SaveClipDocumentAs(PathFromUtf8(picked));
                     else if (m_Mode == AnimationStudioMode::Controller) SaveControllerDocumentAs(PathFromUtf8(picked));
@@ -4960,7 +4960,7 @@ namespace {
 
         if (ImGui::Button("Save As...")) {
             const std::filesystem::path root = FileSystem::GetAssetDirectory();
-            const std::string picked = FileDialogs::SaveFile("Animation Asset (*.axleasset)\0*.axleasset\0", PathToUtf8(root).c_str(), "axleasset");
+            const std::string picked = FileDialogs::SaveFile("Animation Asset (*.kiteasset)\0*.kiteasset\0", PathToUtf8(root).c_str(), "kiteasset");
             if (!picked.empty()) {
                 if (m_Mode == AnimationStudioMode::Clip) SaveClipDocumentAs(PathFromUtf8(picked));
                 else if (m_Mode == AnimationStudioMode::Controller) SaveControllerDocumentAs(PathFromUtf8(picked));
@@ -4969,7 +4969,7 @@ namespace {
         }
         if (IsDirty()) {
             ImGui::SameLine();
-            if (ImGui::Button(AXLE_ICON_SAVE_ALL " Save All")) {
+            if (ImGui::Button(KITE_ICON_SAVE_ALL " Save All")) {
                 SaveAllDocuments();
             }
         }
@@ -5016,11 +5016,11 @@ namespace {
 
     void AnimationStudioPanel::RenderTransportBar() {
         ImGui::BeginGroup();
-        if (ImGui::Button(m_Playing ? AXLE_ICON_PAUSE " Pause" : AXLE_ICON_PLAY " Play")) {
+        if (ImGui::Button(m_Playing ? KITE_ICON_PAUSE " Pause" : KITE_ICON_PLAY " Play")) {
             m_Playing = !m_Playing;
         }
         ImGui::SameLine();
-        if (ImGui::Button(AXLE_ICON_SKIP_FORWARD " ResetPose")) {
+        if (ImGui::Button(KITE_ICON_SKIP_FORWARD " ResetPose")) {
             ResetPreviewPose();
         }
         ImGui::SameLine();
@@ -5171,7 +5171,7 @@ namespace {
         ImGui::TextColored(EditorTheme::CatAnimation, "Rig & Skeleton Hierarchy");
         ImGui::Separator();
         if (!m_Skeleton) {
-            ImGui::TextDisabled("Open a Skeleton or SkeletalMesh .axleasset to inspect joints.");
+            ImGui::TextDisabled("Open a Skeleton or SkeletalMesh .kiteasset to inspect joints.");
             ImGui::EndChild();
             return;
         }
@@ -6858,13 +6858,13 @@ namespace {
 
         if (ImGui::Button("Pick Source Skeleton...")) {
             const auto dir = !m_SourceSkeletonPath.empty() ? m_SourceSkeletonPath.parent_path() : FileSystem::GetAssetDirectory();
-            const std::string picked = FileDialogs::OpenFile("Skeleton Asset (*.axleasset)\0*.axleasset\0", PathToUtf8(dir).c_str());
+            const std::string picked = FileDialogs::OpenFile("Skeleton Asset (*.kiteasset)\0*.kiteasset\0", PathToUtf8(dir).c_str());
             if (!picked.empty()) SetRetargetSourceSkeleton(PathFromUtf8(picked));
         }
         ImGui::SameLine();
         if (ImGui::Button("Pick Target Skeleton...")) {
             const auto dir = !m_SkeletonPath.empty() ? m_SkeletonPath.parent_path() : FileSystem::GetAssetDirectory();
-            const std::string picked = FileDialogs::OpenFile("Skeleton Asset (*.axleasset)\0*.axleasset\0", PathToUtf8(dir).c_str());
+            const std::string picked = FileDialogs::OpenFile("Skeleton Asset (*.kiteasset)\0*.kiteasset\0", PathToUtf8(dir).c_str());
             if (!picked.empty()) SetRetargetTargetSkeleton(PathFromUtf8(picked));
         }
 
@@ -6885,7 +6885,7 @@ namespace {
         ImGui::SameLine();
         if (ImGui::Button("Browse Clip...")) {
             const auto dir = !m_SourceClipPath.empty() ? m_SourceClipPath.parent_path() : FileSystem::GetAssetDirectory();
-            const std::string picked = FileDialogs::OpenFile("Clip Asset (*.axleasset)\0*.axleasset\0", PathToUtf8(dir).c_str());
+            const std::string picked = FileDialogs::OpenFile("Clip Asset (*.kiteasset)\0*.kiteasset\0", PathToUtf8(dir).c_str());
             if (!picked.empty()) SetRetargetSourceClip(PathFromUtf8(picked));
         }
 

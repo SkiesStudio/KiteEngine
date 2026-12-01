@@ -1,36 +1,36 @@
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AnimationDefinition.hpp>
-#include <Axle/AnimationResources.hpp>
-#include <Axle/AnimationSceneBinding.hpp>
-#include <Axle/Animator.hpp>
-#include <Axle/CompiledControllerProgram.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/DataComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/RenderContracts.hpp>
-#include <Axle/RenderDiagnostics.hpp>
-#include <Axle/RenderWorld.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneAnimationSystem.hpp>
-#include <Axle/SceneEventBus.hpp>
-#include <Axle/ScriptModule.hpp>
-#include <Axle/SkeletalMesh.hpp>
-#include <Axle/Skeleton.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationDefinition.hpp>
+#include <Kite/AnimationResources.hpp>
+#include <Kite/AnimationSceneBinding.hpp>
+#include <Kite/Animator.hpp>
+#include <Kite/CompiledControllerProgram.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/DataComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/RenderContracts.hpp>
+#include <Kite/RenderDiagnostics.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneAnimationSystem.hpp>
+#include <Kite/SceneEventBus.hpp>
+#include <Kite/ScriptModule.hpp>
+#include <Kite/SkeletalMesh.hpp>
+#include <Kite/Skeleton.hpp>
 
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHISkinnedMesh.hpp>
-#include <Axle/RHI/RHISkinningPalettePool.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIVertexLayout.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHISkinnedMesh.hpp>
+#include <Kite/RHI/RHISkinningPalettePool.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIVertexLayout.hpp>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -160,8 +160,8 @@ void operator delete[](void* ptr, std::size_t, std::align_val_t) noexcept { Free
 void operator delete(void* ptr, std::align_val_t, const std::nothrow_t&) noexcept { FreeAligned(ptr); }
 void operator delete[](void* ptr, std::align_val_t, const std::nothrow_t&) noexcept { FreeAligned(ptr); }
 
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 
 namespace {
 
@@ -728,20 +728,20 @@ namespace {
             // Failed asset load must leave valid runtime animator/rig untouched
             std::string failDiag;
             const auto prevProg = ac.AnimatorInstance->GetCompiledProgram().get();
-            const auto badClip = LoadAnimationClipResource("nonexistent/corrupted_clip.axleasset", bundle64.Rig, "", &failDiag);
+            const auto badClip = LoadAnimationClipResource("nonexistent/corrupted_clip.kiteasset", bundle64.Rig, "", &failDiag);
             BENCH_CHECK(badClip == nullptr && !failDiag.empty() &&
                         ac.AnimatorInstance->GetCompiledProgram().get() == prevProg,
                         "Failed clip load emits diagnostic and preserves valid compiled runtime state");
 
             // M20 contract
-            static_assert(AXLE_SCRIPT_ABI_VERSION == 5, "M20 script ABI v5 preserved");
-            BENCH_CHECK(AXLE_SCRIPT_ABI_VERSION == 5, "M20 ABI v5 contract verified");
+            static_assert(KITE_SCRIPT_ABI_VERSION == 5, "M20 script ABI v5 preserved");
+            BENCH_CHECK(KITE_SCRIPT_ABI_VERSION == 5, "M20 ABI v5 contract verified");
 
             // M21 contract
-            actor.AddComponent<PrefabInstanceComponent>().SourceAssetPath = "assemblies/Hero.axle";
+            actor.AddComponent<PrefabInstanceComponent>().SourceAssetPath = "assemblies/Hero.kite";
             std::vector<AnimationDependencyEdge> edges;
-            smc.AssetPath = "anim/Hero.axleasset";
-            ac.ControllerPath = "anim/Ctrl.axleasset";
+            smc.AssetPath = "anim/Hero.kiteasset";
+            ac.ControllerPath = "anim/Ctrl.kiteasset";
             EnumerateEntityAnimationDependencies(&smc, &ac, edges);
             BENCH_CHECK(edges.size() == 2u && edges[0].RequiredForRuntime && edges[1].RequiredForRuntime,
                         "M21 EnumerateEntityAnimationDependencies emits typed runtime edges");
@@ -774,7 +774,7 @@ namespace {
     // GPU Benchmark Mode (D3D12 / Vulkan): 1/32/128 Actors & 1024-Joint x 1000 Frames
     // ========================================================================
     const char* kBenchSkinnedHLSL = R"HLSL(
-#define AXLE_SKIN_CONSTANTS_REGISTER b1
+#define KITE_SKIN_CONSTANTS_REGISTER b1
 #include "SkinningCommon.hlsli"
 
 struct VSIn {
@@ -796,7 +796,7 @@ PSIn VSMain(VSIn input) {
     PSIn output;
     float3 p, n;
     float4 t;
-    AxleSkinVertex(u_SkinCurrPaletteOffset,
+    KiteSkinVertex(u_SkinCurrPaletteOffset,
                    input.Position, input.Normal, input.Tangent,
                    input.JointIndices, input.JointWeights,
                    p, n, t);
@@ -876,13 +876,13 @@ float4 PSMain(PSIn input) : SV_Target0 {
 
         RHIShaderCompileDesc sDesc;
         sDesc.Source = kBenchSkinnedHLSL;
-        sDesc.SourcePath = std::string(AXLE_SHADER_DIR) + "/SkinnedBenchTest.hlsl";
+        sDesc.SourcePath = std::string(KITE_SHADER_DIR) + "/SkinnedBenchTest.hlsl";
         sDesc.EntryPoint = "VSMain";
         sDesc.Stage = RHIShaderStage::Vertex;
         sDesc.Format = fmt;
         sDesc.ShaderModel = "6_0";
         sDesc.HLSLVersion = "2021";
-        sDesc.IncludeDirs = { AXLE_SHADER_DIR };
+        sDesc.IncludeDirs = { KITE_SHADER_DIR };
         const auto vs = compiler.Compile(sDesc);
         BENCH_CHECK(vs.Success, ("Compiled GPU benchmark VS: " + vs.ErrorMessage).c_str());
 
@@ -1198,6 +1198,6 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    std::cerr << "Usage: AxleAnimationC12BenchmarkTests [cpu|dx12|vulkan]\n";
+    std::cerr << "Usage: KiteAnimationC12BenchmarkTests [cpu|dx12|vulkan]\n";
     return 1;
 }

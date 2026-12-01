@@ -1,7 +1,7 @@
-#include "Axle/EditorWidgets.hpp"
-#include "Axle/EditorIcons.hpp"
-#include "Axle/EditorTheme.hpp"
-#include "Axle/ImGuiLayer.hpp"
+#include "Kite/EditorWidgets.hpp"
+#include "Kite/EditorIcons.hpp"
+#include "Kite/EditorTheme.hpp"
+#include "Kite/ImGuiLayer.hpp"
 
 #include <imgui_internal.h>
 
@@ -10,7 +10,7 @@
 #include <cstdio>
 #include <cstring>
 
-namespace Axle::EditorWidgets {
+namespace Kite::EditorWidgets {
 
     namespace {
         std::string StripIdSuffix(const char* label) {
@@ -45,9 +45,9 @@ namespace Axle::EditorWidgets {
         dl->AddRectFilled(rectMin, rectMax, EditorTheme::ToU32(EditorTheme::BgInput), 4.0f);
         ImFont* regular = ImGuiLayer::GetRegularFont() ? ImGuiLayer::GetRegularFont() : ImGui::GetFont();
         const float fontSize = ImGui::GetFontSize();
-        const ImVec2 iconSz = regular ? regular->CalcTextSizeA(fontSize, FLT_MAX, -1.0f, AXLE_ICON_SEARCH) : ImGui::CalcTextSize(AXLE_ICON_SEARCH);
+        const ImVec2 iconSz = regular ? regular->CalcTextSizeA(fontSize, FLT_MAX, -1.0f, KITE_ICON_SEARCH) : ImGui::CalcTextSize(KITE_ICON_SEARCH);
         dl->AddText(regular, fontSize, ImVec2(pos.x + iconPadL, pos.y + (h - iconSz.y) * 0.5f),
-                    EditorTheme::ToU32(EditorTheme::TextMuted), AXLE_ICON_SEARCH);
+                    EditorTheme::ToU32(EditorTheme::TextMuted), KITE_ICON_SEARCH);
 
         const float inputX = pos.x + iconPadL + iconWidth + 4.0f;
         const float inputW = std::max(32.0f, w - (iconPadL + iconWidth + 4.0f + clearBtnW));
@@ -81,7 +81,7 @@ namespace Axle::EditorWidgets {
             ImGui::PushStyleColor(ImGuiCol_Text, EditorTheme::TextSecondary);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
-            if (ImGui::Button(AXLE_ICON_CLOSE "##clear", ImVec2(clearBtnW - 2.0f, h - 2.0f))) {
+            if (ImGui::Button(KITE_ICON_CLOSE "##clear", ImVec2(clearBtnW - 2.0f, h - 2.0f))) {
                 buf[0] = '\0';
                 changed = true;
             }
@@ -173,7 +173,7 @@ namespace Axle::EditorWidgets {
 
         // Chevron icon (Lucide glyph) cleanly separated from component icon
         ImFont* regular = ImGuiLayer::GetRegularFont();
-        const char* chevronGlyph = isOpen ? AXLE_ICON_CHEVRON_DOWN : AXLE_ICON_CHEVRON_RIGHT;
+        const char* chevronGlyph = isOpen ? KITE_ICON_CHEVRON_DOWN : KITE_ICON_CHEVRON_RIGHT;
         const ImVec2 chevSize = ImGui::CalcTextSize(chevronGlyph);
         dl->AddText(regular, ImGui::GetFontSize(), ImVec2(curX, midY - chevSize.y * 0.5f),
                     EditorTheme::ToU32(EditorTheme::TextSecondary), chevronGlyph);
@@ -214,7 +214,7 @@ namespace Axle::EditorWidgets {
             ImGui::PushStyleColor(ImGuiCol_Text, EditorTheme::TextSecondary);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
-            if (ImGui::Button(AXLE_ICON_MORE_V "##ctx", ImVec2(rightButtonW - 2.0f, headerH - 4.0f))) {
+            if (ImGui::Button(KITE_ICON_MORE_V "##ctx", ImVec2(rightButtonW - 2.0f, headerH - 4.0f))) {
                 *outContextMenuClicked = true;
             }
             ImGui::PopStyleVar(2);
@@ -290,7 +290,7 @@ namespace Axle::EditorWidgets {
             ImGui::PushStyleColor(ImGuiCol_Text, isModified ? EditorTheme::AccentBlue : EditorTheme::TextMuted);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2.0f, ImGui::GetStyle().FramePadding.y));
-            if (ImGui::Button(AXLE_ICON_UNDO "##reset", ImVec2(resetW, ImGui::GetFrameHeight()))) {
+            if (ImGui::Button(KITE_ICON_UNDO "##reset", ImVec2(resetW, ImGui::GetFrameHeight()))) {
                 *outResetClicked = true;
             }
             ImGui::PopStyleVar(2);
@@ -410,7 +410,7 @@ namespace Axle::EditorWidgets {
             ImGui::PushStyleColor(ImGuiCol_Button, locked ? EditorTheme::AccentBlueSoft : EditorTheme::BgElevated);
             ImGui::PushStyleColor(ImGuiCol_Text, locked ? EditorTheme::AccentBlue : EditorTheme::TextMuted);
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
-            if (ImGui::Button(locked ? AXLE_ICON_LOCK "##lock" : AXLE_ICON_UNLOCK "##lock", ImVec2(lockW, lineH))) {
+            if (ImGui::Button(locked ? KITE_ICON_LOCK "##lock" : KITE_ICON_UNLOCK "##lock", ImVec2(lockW, lineH))) {
                 *inOutScaleLocked = !locked;
             }
             ImGui::PopStyleVar();
@@ -431,7 +431,7 @@ namespace Axle::EditorWidgets {
             ImGui::PushStyleColor(ImGuiCol_Text, modified ? EditorTheme::AccentBlue : EditorTheme::TextMuted);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
-            if (ImGui::Button(AXLE_ICON_UNDO "##v3reset", ImVec2(resetW, lineH))) {
+            if (ImGui::Button(KITE_ICON_UNDO "##v3reset", ImVec2(resetW, lineH))) {
                 values[0] = values[1] = values[2] = resetValue;
                 *outResetClicked = true;
                 changed = true;
@@ -475,7 +475,7 @@ namespace Axle::EditorWidgets {
             ImGui::PushStyleColor(ImGuiCol_Text, modified ? EditorTheme::AccentBlue : EditorTheme::TextMuted);
             ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
-            if (ImGui::Button(AXLE_ICON_UNDO "##v2reset", ImVec2(resetW, lineH))) {
+            if (ImGui::Button(KITE_ICON_UNDO "##v2reset", ImVec2(resetW, lineH))) {
                 values[0] = values[1] = resetValue;
                 *outResetClicked = true;
                 changed = true;
@@ -653,4 +653,4 @@ namespace Axle::EditorWidgets {
         return clicked;
     }
 
-} // namespace Axle::EditorWidgets
+} // namespace Kite::EditorWidgets

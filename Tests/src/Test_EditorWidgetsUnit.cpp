@@ -1,7 +1,7 @@
-#include <Axle/EditorTheme.hpp>
-#include <Axle/EditorWidgets.hpp>
-#include <Axle/ImGuiLayer.hpp>
-#include <Axle/UIVectorIcons.hpp>
+#include <Kite/EditorTheme.hpp>
+#include <Kite/EditorWidgets.hpp>
+#include <Kite/ImGuiLayer.hpp>
+#include <Kite/UIVectorIcons.hpp>
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -14,7 +14,7 @@
 
 namespace {
 
-    using namespace Axle;
+    using namespace Kite;
 
     struct HeadlessFrameContext {
         ImGuiContext* Prev = nullptr;
@@ -104,6 +104,6 @@ namespace {
 
 int main() {
     if (!TestWidgetLayoutAndInteractions()) return 1;
-    std::cout << "AxleEditorWidgetsTests passed.\n";
+    std::cout << "KiteEditorWidgetsTests passed.\n";
     return 0;
 }

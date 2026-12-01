@@ -1,12 +1,12 @@
 #include "OcclusionTestSupport.hpp"
 #include "RHIReadback.hpp"
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/RenderContracts.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/RenderContracts.hpp>
 #include "RenderContractOracles.hpp"
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/SceneRenderSettings.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/SceneRenderSettings.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
@@ -16,13 +16,13 @@
 #include <string>
 #include <vector>
 
-using namespace Axle;
-using namespace Axle::RHI;
-using Axle::RenderTests::Read;
-using Axle::RenderTests::Upload;
+using namespace Kite;
+using namespace Kite::RHI;
+using Kite::RenderTests::Read;
+using Kite::RenderTests::Upload;
 
-#ifndef AXLE_HIZ_SHADER_PATH
-#define AXLE_HIZ_SHADER_PATH "Engine/Resources/Shaders/HiZ.hlsl"
+#ifndef KITE_HIZ_SHADER_PATH
+#define KITE_HIZ_SHADER_PATH "Engine/Resources/Shaders/HiZ.hlsl"
 #endif
 
 namespace {
@@ -37,7 +37,7 @@ namespace {
         if (texture.GetFormat() != RHITextureFormat::RGBA8_UNORM && texture.GetFormat() != RHITextureFormat::BGRA8_UNORM) {
             return Read(texture, pixels);
         }
-        const std::vector<uint8_t> bytes = Axle::RenderTests::ReadTexture(texture);
+        const std::vector<uint8_t> bytes = Kite::RenderTests::ReadTexture(texture);
         const size_t count = size_t(texture.GetWidth()) * texture.GetHeight();
         if (bytes.size() != count * 4) return false;
         pixels.resize(count);
@@ -80,13 +80,13 @@ bool RunM15HiZTests(RHISceneRenderer& renderer, const std::filesystem::path& out
     //    127x63, and 1919x1079 (11 levels down to 1x1).
     // -------------------------------------------------------------------------
     {
-        std::ifstream file(AXLE_HIZ_SHADER_PATH);
+        std::ifstream file(KITE_HIZ_SHADER_PATH);
         std::string shaderSource((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
         RENDER_CHECK(!shaderSource.empty(), "production HiZ.hlsl loaded");
 
         RHIShaderCompileDesc compileDesc{};
         compileDesc.Source = shaderSource;
-        compileDesc.SourcePath = AXLE_HIZ_SHADER_PATH;
+        compileDesc.SourcePath = KITE_HIZ_SHADER_PATH;
         compileDesc.EntryPoint = "CSMain";
         compileDesc.Stage = RHIShaderStage::Compute;
         compileDesc.HLSLVersion = "2021";

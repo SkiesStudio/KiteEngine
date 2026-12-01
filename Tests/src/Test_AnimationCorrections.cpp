@@ -1,17 +1,17 @@
 #include "AnimationTestHarness.hpp"
-#include <Axle/AnimationStateMachine.hpp>
+#include <Kite/AnimationStateMachine.hpp>
 #include <limits>
-#include <Axle/Animator.hpp>
-#include <Axle/SkeletalMesh.hpp>
-#include <Axle/AnimationDefinition.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/AnimationComponents.hpp>
+#include <Kite/Animator.hpp>
+#include <Kite/SkeletalMesh.hpp>
+#include <Kite/AnimationDefinition.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/AnimationComponents.hpp>
 #include <type_traits>
 
 static bool TestCanonicalParameters() {
-    using namespace Axle;
+    using namespace Kite;
     AnimationStateMachine sm;
     sm.DeclareParameter({"speed-id", "Speed", AnimatorParameterType::Float, 0.0f});
     sm.SetFloat("speed-id", 3);
@@ -41,7 +41,7 @@ static bool TestCanonicalParameters() {
 }
 
 static bool TestLoopGatesEntryAndClone() {
-    using namespace Axle;
+    using namespace Kite;
     Skeleton rig("Rig"); Bone root; root.Name = "Root"; rig.AddBone(root);
     auto make = [] {
         AnimationStateMachine sm;
@@ -83,7 +83,7 @@ static bool TestLoopGatesEntryAndClone() {
 }
 
 static bool TestImmutableSkeletalResourcePublication() {
-    using namespace Axle;
+    using namespace Kite;
 
     // 1. Compile-time API contracts
     static_assert(std::is_const_v<std::remove_reference_t<decltype(std::declval<const SkeletalMesh>().GetData())>>,

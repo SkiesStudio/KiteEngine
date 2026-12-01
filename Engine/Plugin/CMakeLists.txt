@@ -1,4 +1,4 @@
-add_library(AxlePlugin STATIC src/Plugin.cpp src/PluginSelection.cpp src/PluginArtifact.cpp include/Axle/Plugin.hpp include/Axle/PluginSelection.hpp)
-add_library(Axle::Plugin ALIAS AxlePlugin)
-target_include_directories(AxlePlugin PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
-target_link_libraries(AxlePlugin PUBLIC Axle::Core)
+add_library(KitePlugin STATIC src/Plugin.cpp src/PluginSelection.cpp src/PluginArtifact.cpp include/Kite/Plugin.hpp include/Kite/PluginSelection.hpp)
+add_library(Kite::Plugin ALIAS KitePlugin)
+target_include_directories(KitePlugin PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+target_link_libraries(KitePlugin PUBLIC Kite::Core)

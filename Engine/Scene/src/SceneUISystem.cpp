@@ -1,22 +1,22 @@
-#include <Axle/SceneUISystem.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/CookManifest.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/SceneData.hpp>
-#include <Axle/SceneDataDocument.hpp>
-#include <Axle/UI/UIParser.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/SceneUISystem.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/CookManifest.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/SceneData.hpp>
+#include <Kite/SceneDataDocument.hpp>
+#include <Kite/UI/UIParser.hpp>
+#include <Kite/Log.hpp>
 
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/UIComponents.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/UIComponents.hpp>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 
@@ -78,7 +78,7 @@ namespace Axle {
             return true;
         }
 
-        // Hydrate cleanly from disk or VFS .axlepak
+        // Hydrate cleanly from disk or VFS .kitepak
         const std::filesystem::path resolvedPath = ResolveCanvasAssetPath(comp);
         if (!resolvedPath.empty()) {
             UIDocumentDef loadedDef;
@@ -181,8 +181,8 @@ namespace Axle {
                 (void)entry;
                 const auto p = PathFromUtf8(name);
                 const std::string ext = lowerExt(p);
-                if (ext == ".axleasset" || ext == ".axlescene") {
-                    docs.push_back({ p, name, ext == ".axlescene" });
+                if (ext == ".kiteasset" || ext == ".kitescene") {
+                    docs.push_back({ p, name, ext == ".kitescene" });
                 }
             }
         } else if (!assetsRoot.empty() && std::filesystem::is_directory(assetsRoot)) {
@@ -191,10 +191,10 @@ namespace Axle {
                  it != end && !ec; it.increment(ec)) {
                 if (!it->is_regular_file(ec)) continue;
                 const std::string ext = lowerExt(it->path());
-                if (ext == ".axleasset" || ext == ".axlescene") {
+                if (ext == ".kiteasset" || ext == ".kitescene") {
                     std::error_code relEc;
                     const auto rel = std::filesystem::relative(it->path(), assetsRoot, relEc);
-                    docs.push_back({ it->path(), PathToUtf8(relEc ? it->path() : rel), ext == ".axlescene" });
+                    docs.push_back({ it->path(), PathToUtf8(relEc ? it->path() : rel), ext == ".kitescene" });
                 }
             }
         }
@@ -235,7 +235,7 @@ namespace Axle {
                 outError = msg;
                 return false;
             }
-            AXLE_CORE_WARN("SceneUISystem: {0}", msg);
+            KITE_CORE_WARN("SceneUISystem: {0}", msg);
             return true;
         };
 
@@ -556,4 +556,4 @@ namespace Axle {
         return renderedAny;
     }
 
-} // namespace Axle
+} // namespace Kite

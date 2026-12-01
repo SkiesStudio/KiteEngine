@@ -1,8 +1,8 @@
 #include "PluginsPanel.hpp"
-#include <Axle/Project.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/UUID.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/UUID.hpp>
 
 #include <iostream>
 #include <memory>
@@ -11,10 +11,10 @@
 
 namespace {
 
-Axle::Plugin::Manifest MakeManifest(std::string id, std::string name,
+Kite::Plugin::Manifest MakeManifest(std::string id, std::string name,
                                     std::vector<std::string> dependencies = {},
                                     std::filesystem::path manifestPath = {}) {
-    Axle::Plugin::Manifest m;
+    Kite::Plugin::Manifest m;
     m.SchemaVersion = 1;
     m.Id = std::move(id);
     m.Name = std::move(name);
@@ -29,31 +29,31 @@ Axle::Plugin::Manifest MakeManifest(std::string id, std::string name,
 } // namespace
 
 int main() {
-    Axle::PluginsPanel detachedPanel;
+    Kite::PluginsPanel detachedPanel;
     CHECK(!detachedPanel.ApplyDraft().Applied, "Apply requires a saved project");
 
-    Axle::Plugin::Catalog catalog;
-    catalog.Plugins.push_back(MakeManifest("core.base", "Core Base", {}, "Engine/Plugins/CoreBase.axleplugin"));
-    catalog.Plugins.push_back(MakeManifest("game.gameplay", "Gameplay", { "core.base" }, "Projects/MyGame/Plugins/Gameplay.axleplugin"));
-    catalog.Plugins.push_back(MakeManifest("tools.editor", "Editor Tools", {}, "Engine/Plugins/EditorTools.axleplugin"));
+    Kite::Plugin::Catalog catalog;
+    catalog.Plugins.push_back(MakeManifest("core.base", "Core Base", {}, "Engine/Plugins/CoreBase.kiteplugin"));
+    catalog.Plugins.push_back(MakeManifest("game.gameplay", "Gameplay", { "core.base" }, "Projects/MyGame/Plugins/Gameplay.kiteplugin"));
+    catalog.Plugins.push_back(MakeManifest("tools.editor", "Editor Tools", {}, "Engine/Plugins/EditorTools.kiteplugin"));
 
-    const auto root = std::filesystem::temp_directory_path() / "AxleEngine" /
-        ("PluginsPanel-" + std::to_string(static_cast<uint64_t>(Axle::UUID{})));
+    const auto root = std::filesystem::temp_directory_path() / "KiteEngine" /
+        ("PluginsPanel-" + std::to_string(static_cast<uint64_t>(Kite::UUID{})));
     std::filesystem::create_directories(root);
     struct Cleanup {
         std::filesystem::path Root;
-        ~Cleanup() { Axle::Project::SetActive(nullptr); std::error_code ec; std::filesystem::remove_all(Root, ec); }
+        ~Cleanup() { Kite::Project::SetActive(nullptr); std::error_code ec; std::filesystem::remove_all(Root, ec); }
     } cleanup{root};
-    auto project = Axle::Project::New(root);
+    auto project = Kite::Project::New(root);
     project->GetConfig().Name = "TestGameProject";
-    const auto projectPath = root / "ActualFilename.axleproj";
-    CHECK(Axle::ProjectSerializer(project).Serialize(projectPath), "Fixture project saved");
-    const auto previousBytes = Axle::FileSystem::ReadTextFile(projectPath);
-    auto unrelatedProject = Axle::Project::New(root);
+    const auto projectPath = root / "ActualFilename.kiteproj";
+    CHECK(Kite::ProjectSerializer(project).Serialize(projectPath), "Fixture project saved");
+    const auto previousBytes = Kite::FileSystem::ReadTextFile(projectPath);
+    auto unrelatedProject = Kite::Project::New(root);
     unrelatedProject->GetConfig().Name = "UnrelatedActiveProject";
-    Axle::Project::SetActive(unrelatedProject);
+    Kite::Project::SetActive(unrelatedProject);
 
-    Axle::PluginsPanel panel;
+    Kite::PluginsPanel panel;
     panel.SetActiveProject(project);
     panel.SetCatalog(catalog);
     CHECK(!panel.CanApply(), "Untitled project requires Save As");
@@ -108,14 +108,14 @@ int main() {
 
     // 6. Successful Apply commits Desired state and sets Restart prompt
     panel.SetSaveSceneCallback([]() { return true; });
-    const auto blockedPath = root / "Blocked.axleproj";
+    const auto blockedPath = root / "Blocked.kiteproj";
     std::filesystem::create_directory(blockedPath);
     panel.SetProjectPath(blockedPath);
     auto failedSave = panel.ApplyDraft();
     CHECK(!failedSave.Applied, "Project save failure rejects Apply");
     CHECK(panel.HasDraftChanges() && panel.GetSelectionModel()->Desired().empty(), "Save failure preserves draft and Desired");
     CHECK(project->GetConfig().SelectedPlugins.empty() && !panel.NeedsRestart(), "Save failure rolls back config without restart");
-    CHECK(Axle::FileSystem::ReadTextFile(projectPath) == previousBytes, "Save failure preserves previous project bytes");
+    CHECK(Kite::FileSystem::ReadTextFile(projectPath) == previousBytes, "Save failure preserves previous project bytes");
     panel.SetProjectPath(projectPath);
     auto successApply = panel.ApplyDraft(false);
     CHECK(successApply.Applied, "Apply succeeds when scene save succeeds");
@@ -124,12 +124,12 @@ int main() {
     CHECK(project->GetConfig().SelectedPlugins.size() == 1 &&
           project->GetConfig().SelectedPlugins[0] == "game.gameplay",
           "Desired plugin committed to project config");
-    auto persisted = std::make_shared<Axle::Project>();
-    CHECK(Axle::ProjectSerializer(persisted).Deserialize(projectPath), "Applied project can reopen");
+    auto persisted = std::make_shared<Kite::Project>();
+    CHECK(Kite::ProjectSerializer(persisted).Deserialize(projectPath), "Applied project can reopen");
     CHECK(persisted->GetConfig().SelectedPlugins == project->GetConfig().SelectedPlugins, "Apply persists Desired to actual filename");
     CHECK(unrelatedProject->GetConfig().SelectedPlugins.empty(), "Apply leaves global unrelated project alone");
-    CHECK(!std::filesystem::exists(root / "TestGameProject.axleproj") &&
-          !std::filesystem::exists(root / "UnrelatedActiveProject.axleproj"), "Apply never infers a project filename from display name");
+    CHECK(!std::filesystem::exists(root / "TestGameProject.kiteproj") &&
+          !std::filesystem::exists(root / "UnrelatedActiveProject.kiteproj"), "Apply never infers a project filename from display name");
 
     bool restartCalled = false;
     panel.SetRestartCallback([&]() { restartCalled = true; });
@@ -148,11 +148,11 @@ int main() {
     panel.SetSearchFilter("Tools");
     CHECK(panel.GetSearchFilter() == "Tools", "Search filter stored");
 
-    panel.SetSourceFilter(Axle::PluginsPanel::SourceFilter::Engine);
-    CHECK(panel.GetSourceFilter() == Axle::PluginsPanel::SourceFilter::Engine, "Source filter stored");
+    panel.SetSourceFilter(Kite::PluginsPanel::SourceFilter::Engine);
+    CHECK(panel.GetSourceFilter() == Kite::PluginsPanel::SourceFilter::Engine, "Source filter stored");
 
-    panel.SetStatusFilter(Axle::PluginsPanel::StatusFilter::Enabled);
-    CHECK(panel.GetStatusFilter() == Axle::PluginsPanel::StatusFilter::Enabled, "Status filter stored");
+    panel.SetStatusFilter(Kite::PluginsPanel::StatusFilter::Enabled);
+    CHECK(panel.GetStatusFilter() == Kite::PluginsPanel::StatusFilter::Enabled, "Status filter stored");
 
     // 9. Safe Mode flag
     panel.SetSafeMode(true);

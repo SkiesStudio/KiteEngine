@@ -1,29 +1,29 @@
-#include <Axle/AssetDSL.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/AssetMetadataSerializer.hpp>
-#include <Axle/AssetTypes.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/DataComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/MaterialComponentCodec.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/PrefabComposer.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneCommandBuffer.hpp>
-#include <Axle/SceneComponentCodec.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/ScriptRegistry.hpp>
-#include <Axle/ScriptableEntity.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/AssetMetadataSerializer.hpp>
+#include <Kite/AssetTypes.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/DataComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/MaterialComponentCodec.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/PrefabComposer.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneCommandBuffer.hpp>
+#include <Kite/SceneComponentCodec.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/ScriptRegistry.hpp>
+#include <Kite/ScriptableEntity.hpp>
 
 #include <chrono>
 #include <cmath>
@@ -52,8 +52,8 @@ namespace {
             std::filesystem::create_directories(Path);
         }
         ~ScopedTempDir() {
-            Axle::AssetManager::Shutdown();
-            Axle::FileSystem::SetAssetDirectory({});
+            Kite::AssetManager::Shutdown();
+            Kite::FileSystem::SetAssetDirectory({});
             std::error_code ec;
             std::filesystem::remove_all(Path, ec);
         }
@@ -63,23 +63,23 @@ namespace {
         return std::abs(a - b) <= eps;
     }
 
-    Axle::Entity FindChildByTag(Axle::Entity parent, std::string_view tag) {
+    Kite::Entity FindChildByTag(Kite::Entity parent, std::string_view tag) {
         for (const auto& ch : parent.GetChildren()) {
             if (ch.GetName() == tag) return ch;
         }
         return {};
     }
 
-    // Helper: builds a reusable Turret.axleasset with TurretRoot + Barrel (Barrel points to TurretRoot via EntityRef)
+    // Helper: builds a reusable Turret.kiteasset with TurretRoot + Barrel (Barrel points to TurretRoot via EntityRef)
     struct TurretFixtureIDs {
         std::filesystem::path Path;
-        Axle::UUID AssetUUID{ 0 };
-        Axle::UUID RootNodeUUID{ 0 };
-        Axle::UUID BarrelNodeUUID{ 0 };
+        Kite::UUID AssetUUID{ 0 };
+        Kite::UUID RootNodeUUID{ 0 };
+        Kite::UUID BarrelNodeUUID{ 0 };
     };
 
     bool CreateTurretFixture(const std::filesystem::path& filepath, TurretFixtureIDs& outIDs) {
-        using namespace Axle;
+        using namespace Kite;
         Scene src;
         Entity turretRoot = src.CreateEntity("TurretRoot");
         auto& policy = turretRoot.AddComponent<SimulationPolicyComponent>();
@@ -110,15 +110,15 @@ namespace {
 
     // 1. 3-ID Multi-Instance & Stable Scene UUIDs
     bool TestThreeIDMultiInstanceAndStableSceneUUIDs() {
-        using namespace Axle;
-        ScopedTempDir temp("axle_pv_3id");
+        using namespace Kite;
+        ScopedTempDir temp("kite_pv_3id");
         const auto assets = temp.Path / "assets";
         std::filesystem::create_directories(assets / "prefabs");
         FileSystem::SetAssetDirectory(assets);
         AssetManager::Init(assets);
 
         TurretFixtureIDs turretIDs;
-        PV_CHECK(CreateTurretFixture(assets / "prefabs" / "Turret.axleasset", turretIDs), "Create Turret fixture");
+        PV_CHECK(CreateTurretFixture(assets / "prefabs" / "Turret.kiteasset", turretIDs), "Create Turret fixture");
 
         PrefabDocument variantDoc = PrefabComposer::CreateVariantDocument(turretIDs.Path, "FastTurret");
         variantDoc.PropertyOverrides.push_back({
@@ -132,7 +132,7 @@ namespace {
             turretIDs.RootNodeUUID, "SimulationPolicyComponent", "Priority",
             PropertyValue::FromInt(27), false
         });
-        const auto variantPath = assets / "prefabs" / "FastTurret.axleasset";
+        const auto variantPath = assets / "prefabs" / "FastTurret.kiteasset";
         PV_CHECK(PrefabSerializer::SavePrefabDocument(variantPath, variantDoc), "Save FastTurret variant");
         AssetManager::Sync();
         const UUID variantAssetUUID = AssetManager::GetAssetUUID(variantPath);
@@ -182,11 +182,11 @@ namespace {
         Entity watcher = scene->CreateEntity("ExternalWatcher");
         watcher.AddComponent<CameraFollowComponent>().FollowTarget = barrel1.GetUUID();
 
-        const auto scenePath = assets / "MultiInst.axlescene";
+        const auto scenePath = assets / "MultiInst.kitescene";
         PV_CHECK(SceneSerializer(scene.get(), nullptr).Serialize(scenePath), "Serialize scene with two variant instances");
 
         auto reloaded = std::make_shared<Scene>();
-        PV_CHECK(SceneSerializer(reloaded.get(), nullptr).Deserialize(scenePath), "Deserialize MultiInst.axlescene");
+        PV_CHECK(SceneSerializer(reloaded.get(), nullptr).Deserialize(scenePath), "Deserialize MultiInst.kitescene");
 
         Entity relInst1 = reloaded->GetEntityByUUID(inst1.GetUUID());
         Entity relBarrel1 = reloaded->GetEntityByUUID(barrel1.GetUUID());
@@ -204,17 +204,17 @@ namespace {
 
     // 2. Multi-Level Variant Inheritance (Base -> VarA -> VarB) & Two Nested Prefab Mounts
     bool TestMultiLevelVariantsAndNestedMounts() {
-        using namespace Axle;
-        ScopedTempDir temp("axle_pv_multilevel");
+        using namespace Kite;
+        ScopedTempDir temp("kite_pv_multilevel");
         const auto assets = temp.Path / "assets";
         std::filesystem::create_directories(assets / "prefabs");
         FileSystem::SetAssetDirectory(assets);
         AssetManager::Init(assets);
 
         TurretFixtureIDs turretIDs;
-        PV_CHECK(CreateTurretFixture(assets / "prefabs" / "Turret.axleasset", turretIDs), "Create Turret");
+        PV_CHECK(CreateTurretFixture(assets / "prefabs" / "Turret.kiteasset", turretIDs), "Create Turret");
 
-        // TankBase mounts TWO instances of Turret.axleasset (LeftTurret & RightTurret)
+        // TankBase mounts TWO instances of Turret.kiteasset (LeftTurret & RightTurret)
         const UUID tankRootUUID(10001);
         const UUID leftMountUUID(10002);
         const UUID rightMountUUID(10003);
@@ -236,7 +236,7 @@ namespace {
         leftMount.Tag = "LeftTurret";
         leftMount.Transform.Translation = { -2.0f, 1.0f, 0.0f };
         leftMount.NestedPrefabUUID = turretIDs.AssetUUID;
-        leftMount.NestedPrefabRef = "prefabs/Turret.axleasset";
+        leftMount.NestedPrefabRef = "prefabs/Turret.kiteasset";
 
         PrefabNode rightMount;
         rightMount.NodeUUID = rightMountUUID;
@@ -244,13 +244,13 @@ namespace {
         rightMount.Tag = "RightTurret";
         rightMount.Transform.Translation = { 2.0f, 1.0f, 0.0f };
         rightMount.NestedPrefabUUID = turretIDs.AssetUUID;
-        rightMount.NestedPrefabRef = "prefabs/Turret.axleasset";
+        rightMount.NestedPrefabRef = "prefabs/Turret.kiteasset";
 
         tankBase.RootNode.Children.push_back(leftMount);
         tankBase.RootNode.Children.push_back(rightMount);
         tankBase.IsValid = true;
 
-        const auto tankBasePath = assets / "prefabs" / "TankBase.axleasset";
+        const auto tankBasePath = assets / "prefabs" / "TankBase.kiteasset";
         PV_CHECK(PrefabSerializer::SavePrefabDocument(tankBasePath, tankBase), "Save TankBase with 2 nested mounts");
         AssetManager::Sync();
 
@@ -275,7 +275,7 @@ namespace {
             PropertyValue::FromFloat(12.0f),
             false
         });
-        const auto varAPath = assets / "prefabs" / "TankHeavy.axleasset";
+        const auto varAPath = assets / "prefabs" / "TankHeavy.kiteasset";
         PV_CHECK(PrefabSerializer::SavePrefabDocument(varAPath, varA), "Save TankHeavy variant A");
         AssetManager::Sync();
 
@@ -297,7 +297,7 @@ namespace {
             PropertyValue::FromFloat(7.5f),
             false
         });
-        const auto varBPath = assets / "prefabs" / "TankElite.axleasset";
+        const auto varBPath = assets / "prefabs" / "TankElite.kiteasset";
         PV_CHECK(PrefabSerializer::SavePrefabDocument(varBPath, varB), "Save TankElite variant B");
         AssetManager::Sync();
 
@@ -333,8 +333,8 @@ namespace {
 
     // 3. Scene Delta Persistence & Base Prefab Edit Propagation
     bool TestSceneDeltaPersistenceAndBasePropagation() {
-        using namespace Axle;
-        ScopedTempDir temp("axle_pv_delta");
+        using namespace Kite;
+        ScopedTempDir temp("kite_pv_delta");
         const auto assets = temp.Path / "assets";
         std::filesystem::create_directories(assets / "prefabs");
         FileSystem::SetAssetDirectory(assets);
@@ -345,7 +345,7 @@ namespace {
         const UUID childAUUID(30002);
         const UUID childBUUID(30003);
         const UUID addedBaseChildUUID(30004);
-        const auto basePath = assets / "prefabs" / "RigBase.axleasset";
+        const auto basePath = assets / "prefabs" / "RigBase.kiteasset";
         {
             Scene src;
             Entity root = src.CreateEntityWithUUID(baseRootUUID, "RigRoot");
@@ -375,13 +375,13 @@ namespace {
         Entity sceneAddon = scene->CreateEntity("SceneAddonChild");
         sceneAddon.SetParent(chAEnt, false);
 
-        const auto scenePath = assets / "RigScene.axlescene";
+        const auto scenePath = assets / "RigScene.kitescene";
         PV_CHECK(SceneSerializer(scene.get(), nullptr).Serialize(scenePath), "Save RigScene delta");
 
         // Base prefab must be completely untouched by scene save
         PV_CHECK(FileSystem::ReadTextFile(basePath) == baseTextBefore, "Scene serialize must NOT touch base prefab on disk");
 
-        // Verify .axlescene stores delta and does NOT inline ChildA as its own entity entry
+        // Verify .kitescene stores delta and does NOT inline ChildA as its own entity entry
         const std::string sceneText = FileSystem::ReadTextFile(scenePath);
         PV_CHECK(sceneText.find("IsDeltaInstance: true") != std::string::npos &&
                  sceneText.find("NodeEntityUUIDMap:") != std::string::npos &&
@@ -391,7 +391,7 @@ namespace {
         PV_CHECK(sceneText.find("- Entity: " + std::to_string(static_cast<u64>(chAEnt.GetUUID()))) == std::string::npos,
                  "Scene file omits duplicating prefab-owned member entity inline");
 
-        // Now edit RigBase.axleasset on disk: change ChildA Color to blue AND add ChildC (without changing RigScene.axlescene)
+        // Now edit RigBase.kiteasset on disk: change ChildA Color to blue AND add ChildC (without changing RigScene.kitescene)
         {
             PrefabDocument editedBase = PrefabSerializer::LoadPrefabDocument(basePath);
             PV_CHECK(editedBase.IsValid && editedBase.RootNode.Children.size() == 2, "Load RigBase for editing");
@@ -412,7 +412,7 @@ namespace {
         }
         AssetManager::Sync();
 
-        // Reload RigScene.axlescene WITHOUT re-saving RigScene
+        // Reload RigScene.kitescene WITHOUT re-saving RigScene
         auto reopened = std::make_shared<Scene>();
         PV_CHECK(SceneSerializer(reopened.get(), nullptr).Deserialize(scenePath), "Reload RigScene after base edit");
 
@@ -435,8 +435,8 @@ namespace {
 
     // 4. Non-Destructive UnresolvedOverrides on Base Deletion / Component Removal
     bool TestUnresolvedOverridesNonDestructive() {
-        using namespace Axle;
-        ScopedTempDir temp("axle_pv_unresolved");
+        using namespace Kite;
+        ScopedTempDir temp("kite_pv_unresolved");
         const auto assets = temp.Path / "assets";
         std::filesystem::create_directories(assets / "prefabs");
         FileSystem::SetAssetDirectory(assets);
@@ -444,7 +444,7 @@ namespace {
 
         const UUID rootUUID(40001);
         const UUID removableChildUUID(40002);
-        const auto basePath = assets / "prefabs" / "UnresBase.axleasset";
+        const auto basePath = assets / "prefabs" / "UnresBase.kiteasset";
         {
             Scene src;
             Entity r = src.CreateEntityWithUUID(rootUUID, "BaseRoot");
@@ -457,7 +457,7 @@ namespace {
         AssetManager::Sync();
 
         // Save Variant overriding DoomedChild Intensity
-        const auto varPath = assets / "prefabs" / "UnresVar.axleasset";
+        const auto varPath = assets / "prefabs" / "UnresVar.kiteasset";
         PrefabDocument varDoc = PrefabComposer::CreateVariantDocument(basePath, "UnresVar");
         varDoc.PropertyOverrides.push_back({
             removableChildUUID,
@@ -478,10 +478,10 @@ namespace {
         inst.GetComponent<PointLightComponent>().Intensity = 15.0f;
         doomed.GetComponent<PointLightComponent>().Intensity = 99.0f;
 
-        const auto scenePath = assets / "UnresScene.axlescene";
+        const auto scenePath = assets / "UnresScene.kitescene";
         PV_CHECK(SceneSerializer(scene.get(), nullptr).Serialize(scenePath), "Save UnresScene");
 
-        // Now remove PointLightComponent from BaseRoot AND remove DoomedChild in UnresBase.axleasset
+        // Now remove PointLightComponent from BaseRoot AND remove DoomedChild in UnresBase.kiteasset
         {
             PrefabDocument edited = PrefabSerializer::LoadPrefabDocument(basePath);
             edited.RootNode.RemoveComponent("PointLightComponent");
@@ -509,7 +509,7 @@ namespace {
         PV_CHECK(uos.size() == 2, "Scene root captures both unresolved node & component overrides");
 
         // Re-save and re-reload: UnresolvedOverrides remain preserved until cleared
-        const auto scenePath2 = assets / "UnresScene2.axlescene";
+        const auto scenePath2 = assets / "UnresScene2.kitescene";
         PV_CHECK(SceneSerializer(reloaded.get(), nullptr).Serialize(scenePath2), "Re-save scene with UnresolvedOverrides");
         auto reloaded2 = std::make_shared<Scene>();
         PV_CHECK(SceneSerializer(reloaded2.get(), nullptr).Deserialize(scenePath2), "Reload scene with UnresolvedOverrides");
@@ -528,19 +528,19 @@ namespace {
 
     // 5. Cycle Detection & Max Depth Guard (<= 16)
     bool TestCycleAndMaxDepthGuards() {
-        using namespace Axle;
-        ScopedTempDir temp("axle_pv_cycles");
+        using namespace Kite;
+        ScopedTempDir temp("kite_pv_cycles");
         const auto assets = temp.Path / "assets";
         std::filesystem::create_directories(assets / "prefabs");
         FileSystem::SetAssetDirectory(assets);
         AssetManager::Init(assets);
 
         // Self-cycle A -> A
-        const auto selfPath = assets / "prefabs" / "SelfCycle.axleasset";
+        const auto selfPath = assets / "prefabs" / "SelfCycle.kiteasset";
         {
             PrefabDocument selfDoc;
             selfDoc.Name = "SelfCycle";
-            selfDoc.BasePrefabRef = "prefabs/SelfCycle.axleasset";
+            selfDoc.BasePrefabRef = "prefabs/SelfCycle.kiteasset";
             selfDoc.IsValid = true;
             PV_CHECK(PrefabSerializer::SavePrefabDocument(selfPath, selfDoc), "Write SelfCycle");
         }
@@ -551,16 +551,16 @@ namespace {
                  "Self-cycle detected as InheritanceCycle");
 
         // Mutual cycle A -> B -> A
-        const auto cycleAPath = assets / "prefabs" / "CycleA.axleasset";
-        const auto cycleBPath = assets / "prefabs" / "CycleB.axleasset";
+        const auto cycleAPath = assets / "prefabs" / "CycleA.kiteasset";
+        const auto cycleBPath = assets / "prefabs" / "CycleB.kiteasset";
         {
             PrefabDocument docA;
             docA.Name = "CycleA";
-            docA.BasePrefabRef = "prefabs/CycleB.axleasset";
+            docA.BasePrefabRef = "prefabs/CycleB.kiteasset";
             docA.IsValid = true;
             PrefabDocument docB;
             docB.Name = "CycleB";
-            docB.BasePrefabRef = "prefabs/CycleA.axleasset";
+            docB.BasePrefabRef = "prefabs/CycleA.kiteasset";
             docB.IsValid = true;
             PV_CHECK(PrefabSerializer::SavePrefabDocument(cycleAPath, docA) &&
                      PrefabSerializer::SavePrefabDocument(cycleBPath, docB),
@@ -580,7 +580,7 @@ namespace {
                  "Instantiating cyclic prefab fails cleanly with zero entity leak");
 
         // Depth 17 chain (> MaxPrefabInheritanceDepth = 16)
-        const auto rootChainPath = assets / "prefabs" / "Chain0.axleasset";
+        const auto rootChainPath = assets / "prefabs" / "Chain0.kiteasset";
         {
             Scene src;
             Entity e = src.CreateEntity("ChainRoot");
@@ -588,7 +588,7 @@ namespace {
         }
         std::filesystem::path prevPath = rootChainPath;
         for (u32 d = 1; d <= MaxPrefabInheritanceDepth + 1; ++d) {
-            const auto nextPath = assets / "prefabs" / ("Chain" + std::to_string(d) + ".axleasset");
+            const auto nextPath = assets / "prefabs" / ("Chain" + std::to_string(d) + ".kiteasset");
             PrefabDocument v;
             v.Name = "Chain" + std::to_string(d);
             v.BasePrefabRef = "prefabs/" + prevPath.filename().string();
@@ -597,7 +597,7 @@ namespace {
             prevPath = nextPath;
         }
         AssetManager::Sync();
-        PV_CHECK(PrefabComposer::ComposeFromFile(assets / "prefabs" / ("Chain" + std::to_string(MaxPrefabInheritanceDepth) + ".axleasset"), res) &&
+        PV_CHECK(PrefabComposer::ComposeFromFile(assets / "prefabs" / ("Chain" + std::to_string(MaxPrefabInheritanceDepth) + ".kiteasset"), res) &&
                  res.IsOk(),
                  "Chain of depth == MaxPrefabInheritanceDepth succeeds");
         PV_CHECK(!PrefabComposer::ComposeFromFile(prevPath, res) &&
@@ -608,8 +608,8 @@ namespace {
 
     // 6. Authoring Operations: RevertProperty, RevertComponent, RevertAllOverrides, ApplyOverridesToBase, UnpackPrefab
     bool TestAuthoringOperations() {
-        using namespace Axle;
-        ScopedTempDir temp("axle_pv_authoring");
+        using namespace Kite;
+        ScopedTempDir temp("kite_pv_authoring");
         const auto assets = temp.Path / "assets";
         std::filesystem::create_directories(assets / "prefabs");
         FileSystem::SetAssetDirectory(assets);
@@ -617,7 +617,7 @@ namespace {
 
         const UUID rootUUID(50001);
         const UUID childUUID(50002);
-        const auto basePath = assets / "prefabs" / "AuthorBase.axleasset";
+        const auto basePath = assets / "prefabs" / "AuthorBase.kiteasset";
         {
             Scene src;
             Entity r = src.CreateEntityWithUUID(rootUUID, "BaseRoot");
@@ -635,7 +635,7 @@ namespace {
         AssetManager::Sync();
 
         // Create VariantA with Intensity = 10 on Wing
-        const auto varPath = assets / "prefabs" / "AuthorVariant.axleasset";
+        const auto varPath = assets / "prefabs" / "AuthorVariant.kiteasset";
         PrefabDocument varDoc = PrefabComposer::CreateVariantDocument(basePath, "AuthorVariant");
         varDoc.PropertyOverrides.push_back({ childUUID, "PointLightComponent", "Intensity", PropertyValue::FromFloat(10.0f), false });
         PV_CHECK(PrefabSerializer::SavePrefabDocument(varPath, varDoc), "Save AuthorVariant");
@@ -678,7 +678,7 @@ namespace {
                  Near(inst.GetComponent<TransformComponent>().Translation.x, 4.0f),
                  "RevertAllOverrides recreated Wing, restored Variant values, and preserved root transform");
 
-        // ApplyOverridesToBase on Variant instance -> updates AuthorVariant.axleasset, NOT AuthorBase.axleasset
+        // ApplyOverridesToBase on Variant instance -> updates AuthorVariant.kiteasset, NOT AuthorBase.kiteasset
         const std::string grandParentBefore = FileSystem::ReadTextFile(basePath);
         const UUID varUUIDBefore = AssetManager::GetAssetUUID(varPath);
         restoredWing.GetComponent<PointLightComponent>().Intensity = 33.0f;
@@ -713,10 +713,10 @@ namespace {
         return true;
     }
 
-    // 7. Script Spawning + AssetManager::RelocateAsset relinking basePrefabRef & nestedPrefabRef & .axlescene SourceAssetPath
+    // 7. Script Spawning + AssetManager::RelocateAsset relinking basePrefabRef & nestedPrefabRef & .kitescene SourceAssetPath
     bool TestRelocateAndScriptVariantSpawning() {
-        using namespace Axle;
-        ScopedTempDir temp("axle_pv_relocate");
+        using namespace Kite;
+        ScopedTempDir temp("kite_pv_relocate");
         const auto assets = temp.Path / "assets";
         std::filesystem::create_directories(assets / "prefabs");
         std::filesystem::create_directories(assets / "prefabs_moved");
@@ -726,13 +726,13 @@ namespace {
         AssetManager::Init(assets);
 
         // Material asset for overridden path test
-        const auto matOld = assets / "materials" / "Paint.axleasset";
-        const auto matNew = assets / "materials_moved" / "Paint2.axleasset";
-        PV_CHECK(FileSystem::WriteIdentifiedTextFile(matOld, "AxleAsset\nschemaVersion: 1\nassetType: Material\n"), "Write mat");
+        const auto matOld = assets / "materials" / "Paint.kiteasset";
+        const auto matNew = assets / "materials_moved" / "Paint2.kiteasset";
+        PV_CHECK(FileSystem::WriteIdentifiedTextFile(matOld, "KiteAsset\nschemaVersion: 1\nassetType: Material\n"), "Write mat");
 
         TurretFixtureIDs turretIDs;
-        const auto turretOld = assets / "prefabs" / "Turret.axleasset";
-        const auto turretNew = assets / "prefabs_moved" / "TurretMoved.axleasset";
+        const auto turretOld = assets / "prefabs" / "Turret.kiteasset";
+        const auto turretNew = assets / "prefabs_moved" / "TurretMoved.kiteasset";
         PV_CHECK(CreateTurretFixture(turretOld, turretIDs), "Write Turret");
 
         // Base mounts Turret, Variant inherits Base
@@ -747,11 +747,11 @@ namespace {
         mount.ParentUUID = baseRootUUID;
         mount.Tag = "TurretMount";
         mount.NestedPrefabUUID = turretIDs.AssetUUID;
-        mount.NestedPrefabRef = "prefabs/Turret.axleasset";
+        mount.NestedPrefabRef = "prefabs/Turret.kiteasset";
         baseDoc.RootNode.Children.push_back(mount);
         baseDoc.IsValid = true;
-        const auto baseOld = assets / "prefabs" / "BaseWithMount.axleasset";
-        const auto baseNew = assets / "prefabs_moved" / "BaseRenamed.axleasset";
+        const auto baseOld = assets / "prefabs" / "BaseWithMount.kiteasset";
+        const auto baseNew = assets / "prefabs_moved" / "BaseRenamed.kiteasset";
         PV_CHECK(PrefabSerializer::SavePrefabDocument(baseOld, baseDoc), "Save BaseWithMount");
         AssetManager::Sync();
 
@@ -762,15 +762,15 @@ namespace {
             co.ComponentName = "MaterialComponent";
             co.Added = true;
             co.InitialValues.ComponentName = "MaterialComponent";
-            co.InitialValues.Properties["AssetPath"] = PropertyValue::FromString("materials/Paint.axleasset");
+            co.InitialValues.Properties["AssetPath"] = PropertyValue::FromString("materials/Paint.kiteasset");
             varDoc.ComponentOverrides.push_back(std::move(co));
         }
-        const auto varPath = assets / "prefabs" / "MovedVar.axleasset";
-        const auto varNewPath = assets / "prefabs_moved" / "MovedVarRenamed.axleasset";
+        const auto varPath = assets / "prefabs" / "MovedVar.kiteasset";
+        const auto varNewPath = assets / "prefabs_moved" / "MovedVarRenamed.kiteasset";
         PV_CHECK(PrefabSerializer::SavePrefabDocument(varPath, varDoc), "Save MovedVar");
         AssetManager::Sync();
 
-        const auto scenePath = assets / "RelocScene.axlescene";
+        const auto scenePath = assets / "RelocScene.kitescene";
         {
             Scene src;
             Entity spawned = src.InstantiatePrefab(varPath);
@@ -788,12 +788,12 @@ namespace {
         const PrefabDocument relBase = PrefabSerializer::LoadPrefabDocument(baseNew);
         const PrefabDocument relVar = PrefabSerializer::LoadPrefabDocument(varNewPath);
         PV_CHECK(relBase.IsValid && !relBase.RootNode.Children.empty() &&
-                 relBase.RootNode.Children[0].NestedPrefabRef == "prefabs_moved/TurretMoved.axleasset",
+                 relBase.RootNode.Children[0].NestedPrefabRef == "prefabs_moved/TurretMoved.kiteasset",
                  "RelocateAsset rewrote nestedPrefabRef inside BaseWithMount");
-        PV_CHECK(relVar.IsValid && relVar.BasePrefabRef == "prefabs_moved/BaseRenamed.axleasset",
+        PV_CHECK(relVar.IsValid && relVar.BasePrefabRef == "prefabs_moved/BaseRenamed.kiteasset",
                  "RelocateAsset rewrote basePrefabRef inside MovedVar");
         PV_CHECK(!relVar.ComponentOverrides.empty() &&
-                 relVar.ComponentOverrides[0].InitialValues.Properties.at("AssetPath").AsString() == "materials_moved/Paint2.axleasset",
+                 relVar.ComponentOverrides[0].InitialValues.Properties.at("AssetPath").AsString() == "materials_moved/Paint2.kiteasset",
                  "RelocateAsset rewrote Property AssetPath inside Variant ComponentOverride");
 
         Scene reopened;
@@ -802,11 +802,11 @@ namespace {
         bool sawUpdatedSceneSourceRef = false;
         for (auto e : picView) {
             if (picView.get<PrefabInstanceComponent>(e).IsRoot &&
-                picView.get<PrefabInstanceComponent>(e).SourceAssetPath == "prefabs_moved/MovedVarRenamed.axleasset") {
+                picView.get<PrefabInstanceComponent>(e).SourceAssetPath == "prefabs_moved/MovedVarRenamed.kiteasset") {
                 sawUpdatedSceneSourceRef = true;
             }
         }
-        PV_CHECK(sawUpdatedSceneSourceRef, "RelocateAsset rewrote SourceAssetPath inside RelocScene.axlescene");
+        PV_CHECK(sawUpdatedSceneSourceRef, "RelocateAsset rewrote SourceAssetPath inside RelocScene.kitescene");
 
         // ScriptableEntity::InstantiatePrefab spawning a Prefab Variant
         struct VariantScriptSpawner final : public ScriptableEntity {
@@ -842,9 +842,9 @@ namespace {
 } // namespace
 
 int main() {
-    Axle::Log::Init();
-    Axle::JobSystem::Init();
-    Axle::PhysicsEngine::Init();
+    Kite::Log::Init();
+    Kite::JobSystem::Init();
+    Kite::PhysicsEngine::Init();
 
     bool ok = true;
     ok &= TestThreeIDMultiInstanceAndStableSceneUUIDs();
@@ -855,8 +855,8 @@ int main() {
     ok &= TestAuthoringOperations();
     ok &= TestRelocateAndScriptVariantSpawning();
 
-    Axle::PhysicsEngine::Shutdown();
-    Axle::JobSystem::Shutdown();
+    Kite::PhysicsEngine::Shutdown();
+    Kite::JobSystem::Shutdown();
 
     if (!ok) {
         std::cerr << "PrefabVariantUnitTests FAILED\n";

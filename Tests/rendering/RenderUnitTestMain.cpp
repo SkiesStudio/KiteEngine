@@ -27,16 +27,16 @@ bool RunM15PostTemporalContractUnitTests();
 bool RunTemporalPostDiagnosticsUnitTests();
 bool RunM15AdvancedMaterialContractUnitTests();
 bool RunM23A1CapabilityAndGraphContractUnitTests();
-namespace Axle::RenderTests { bool RunRenderSnapshotQueueUnitTests(); }
-namespace Axle::RenderTests { bool RunRenderWorkerUnitTests(); }
-namespace Axle::RenderTests { bool RunRenderParallelRecordingUnitTests(); }
-namespace Axle::RenderTests { bool RunRenderTransientGraphUnitTests(); }
+namespace Kite::RenderTests { bool RunRenderSnapshotQueueUnitTests(); }
+namespace Kite::RenderTests { bool RunRenderWorkerUnitTests(); }
+namespace Kite::RenderTests { bool RunRenderParallelRecordingUnitTests(); }
+namespace Kite::RenderTests { bool RunRenderTransientGraphUnitTests(); }
 
 int main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--self-test-failure") {
-        std::cout << "[AxleRenderUnitTests] Running intentional self-test failure probe...\n";
-        std::cout << "AXLE_TEST_EXPECTED_FAILURE render-probe\n";
-        return Axle::RenderTests::Check(false, "Deliberate test harness failure probe (--self-test-failure)", __FILE__, __LINE__) ? 0 : 1;
+        std::cout << "[KiteRenderUnitTests] Running intentional self-test failure probe...\n";
+        std::cout << "KITE_TEST_EXPECTED_FAILURE render-probe\n";
+        return Kite::RenderTests::Check(false, "Deliberate test harness failure probe (--self-test-failure)", __FILE__, __LINE__) ? 0 : 1;
     }
     if (argc == 2 && std::string_view(argv[1]) == "--m15-brdf-reference") {
         return RunM15BRDFReferenceUnitTests() ? 0 : 1;
@@ -85,148 +85,148 @@ int main(int argc, char** argv) {
     }
 
     std::cout << "========================================================\n";
-    std::cout << " AxleRenderUnitTests: Device-free CPU contracts suite\n";
+    std::cout << " KiteRenderUnitTests: Device-free CPU contracts suite\n";
     std::cout << "========================================================\n";
 
     if (!RunRenderContractsUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunRenderContractsUnitTests FAILED!\n";
+        std::cerr << "[KiteRenderUnitTests] RunRenderContractsUnitTests FAILED!\n";
         return 1;
     }
 
     if (!RunRenderBackendPolicyUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunRenderBackendPolicyUnitTests FAILED!\n";
+        std::cerr << "[KiteRenderUnitTests] RunRenderBackendPolicyUnitTests FAILED!\n";
         return 1;
     }
 
     if (!RunRenderPrimitiveIdentityUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunRenderPrimitiveIdentityUnitTests FAILED!\n";
+        std::cerr << "[KiteRenderUnitTests] RunRenderPrimitiveIdentityUnitTests FAILED!\n";
         return 1;
     }
 
     if (!RunRenderWorldExtractionUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunRenderWorldExtractionUnitTests FAILED!\n";
+        std::cerr << "[KiteRenderUnitTests] RunRenderWorldExtractionUnitTests FAILED!\n";
         return 1;
     }
 
     if (!RunRenderServiceUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunRenderServiceUnitTests FAILED!\n";
+        std::cerr << "[KiteRenderUnitTests] RunRenderServiceUnitTests FAILED!\n";
         return 1;
     }
 
     if (!RunViewContextUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunViewContextUnitTests FAILED!\n";
+        std::cerr << "[KiteRenderUnitTests] RunViewContextUnitTests FAILED!\n";
         return 1;
     }
 
     if (!RunRenderPassUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunRenderPassUnitTests FAILED!\n";
+        std::cerr << "[KiteRenderUnitTests] RunRenderPassUnitTests FAILED!\n";
         return 1;
     }
 
     if (!RunResolvedSurfaceUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunResolvedSurfaceUnitTests FAILED!\n";
+        std::cerr << "[KiteRenderUnitTests] RunResolvedSurfaceUnitTests FAILED!\n";
         return 1;
     }
 
     if (!RunLightingServiceUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunLightingServiceUnitTests FAILED!\n";
+        std::cerr << "[KiteRenderUnitTests] RunLightingServiceUnitTests FAILED!\n";
         return 1;
     }
     if (!RunM15BRDFReferenceUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunM15BRDFReferenceUnitTests FAILED!\n";
+        std::cerr << "[KiteRenderUnitTests] RunM15BRDFReferenceUnitTests FAILED!\n";
         return 1;
     }
     if (!RunM15PrimaryLightingReferenceUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunM15PrimaryLightingReferenceUnitTests FAILED!\n";
+        std::cerr << "[KiteRenderUnitTests] RunM15PrimaryLightingReferenceUnitTests FAILED!\n";
         return 1;
     }
     if (!RunM15RoughnessSweepReferenceUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunM15RoughnessSweepReferenceUnitTests FAILED!\n";
+        std::cerr << "[KiteRenderUnitTests] RunM15RoughnessSweepReferenceUnitTests FAILED!\n";
         return 1;
     }
     if (!RunM15DirectLightEdgeReferenceUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunM15DirectLightEdgeReferenceUnitTests FAILED!\n";
+        std::cerr << "[KiteRenderUnitTests] RunM15DirectLightEdgeReferenceUnitTests FAILED!\n";
         return 1;
     }
     if (!RunM15DirectLightFallbackReferenceUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunM15DirectLightFallbackReferenceUnitTests FAILED!\n";
+        std::cerr << "[KiteRenderUnitTests] RunM15DirectLightFallbackReferenceUnitTests FAILED!\n";
         return 1;
     }
     if (!RunM15EnvironmentContractReferenceUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunM15EnvironmentContractReferenceUnitTests FAILED!\n";
+        std::cerr << "[KiteRenderUnitTests] RunM15EnvironmentContractReferenceUnitTests FAILED!\n";
         return 1;
     }
     if (!RunM15SurfaceAndMaterialContractUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunM15SurfaceAndMaterialContractUnitTests FAILED!\n";
+        std::cerr << "[KiteRenderUnitTests] RunM15SurfaceAndMaterialContractUnitTests FAILED!\n";
         return 1;
     }
     if (!RunM15OcclusionContractUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunM15OcclusionContractUnitTests FAILED!\n";
+        std::cerr << "[KiteRenderUnitTests] RunM15OcclusionContractUnitTests FAILED!\n";
         return 1;
     }
 
     if (!RunM15HiZContractUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunM15HiZContractUnitTests FAILED!\n";
+        std::cerr << "[KiteRenderUnitTests] RunM15HiZContractUnitTests FAILED!\n";
         return 1;
     }
 
     if (!RunM15ReflectionCaptureContractUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunM15ReflectionCaptureContractUnitTests FAILED!\n";
+        std::cerr << "[KiteRenderUnitTests] RunM15ReflectionCaptureContractUnitTests FAILED!\n";
         return 1;
     }
 
     if (!RunM15FroxelFogContractUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunM15FroxelFogContractUnitTests FAILED!\n";
+        std::cerr << "[KiteRenderUnitTests] RunM15FroxelFogContractUnitTests FAILED!\n";
         return 1;
     }
 
     if (!RunM15DDGIContractUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunM15DDGIContractUnitTests FAILED!\n";
+        std::cerr << "[KiteRenderUnitTests] RunM15DDGIContractUnitTests FAILED!\n";
         return 1;
     }
 
     if (!RunM15PostTemporalContractUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunM15PostTemporalContractUnitTests FAILED!\n";
+        std::cerr << "[KiteRenderUnitTests] RunM15PostTemporalContractUnitTests FAILED!\n";
         return 1;
     }
 
     if (!RunM15AdvancedMaterialContractUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunM15AdvancedMaterialContractUnitTests FAILED!\n";
+        std::cerr << "[KiteRenderUnitTests] RunM15AdvancedMaterialContractUnitTests FAILED!\n";
         return 1;
     }
 
     if (!RunM23A1CapabilityAndGraphContractUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunM23A1CapabilityAndGraphContractUnitTests FAILED!\n";
+        std::cerr << "[KiteRenderUnitTests] RunM23A1CapabilityAndGraphContractUnitTests FAILED!\n";
         return 1;
     }
 
     if (!RunTemporalPostDiagnosticsUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunTemporalPostDiagnosticsUnitTests FAILED!\n";
+        std::cerr << "[KiteRenderUnitTests] RunTemporalPostDiagnosticsUnitTests FAILED!\n";
         return 1;
     }
 
-    if (!Axle::RenderTests::RunRenderSnapshotQueueUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunRenderSnapshotQueueUnitTests FAILED!\n";
+    if (!Kite::RenderTests::RunRenderSnapshotQueueUnitTests()) {
+        std::cerr << "[KiteRenderUnitTests] RunRenderSnapshotQueueUnitTests FAILED!\n";
         return 1;
     }
 
-    if (!Axle::RenderTests::RunRenderWorkerUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunRenderWorkerUnitTests FAILED!\n";
+    if (!Kite::RenderTests::RunRenderWorkerUnitTests()) {
+        std::cerr << "[KiteRenderUnitTests] RunRenderWorkerUnitTests FAILED!\n";
         return 1;
     }
 
-    if (!Axle::RenderTests::RunRenderParallelRecordingUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunRenderParallelRecordingUnitTests FAILED!\n";
+    if (!Kite::RenderTests::RunRenderParallelRecordingUnitTests()) {
+        std::cerr << "[KiteRenderUnitTests] RunRenderParallelRecordingUnitTests FAILED!\n";
         return 1;
     }
 
-    if (!Axle::RenderTests::RunRenderTransientGraphUnitTests()) {
-        std::cerr << "[AxleRenderUnitTests] RunRenderTransientGraphUnitTests FAILED!\n";
+    if (!Kite::RenderTests::RunRenderTransientGraphUnitTests()) {
+        std::cerr << "[KiteRenderUnitTests] RunRenderTransientGraphUnitTests FAILED!\n";
         return 1;
     }
 
     std::cout << "========================================================\n";
-    std::cout << " All AxleRenderUnitTests passed successfully.\n";
+    std::cout << " All KiteRenderUnitTests passed successfully.\n";
     std::cout << "========================================================\n";
     return 0;
 }

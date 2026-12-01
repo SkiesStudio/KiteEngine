@@ -1,13 +1,13 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/RenderTransientFrame.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
+#include <Kite/RenderTransientFrame.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
 #include <array>
 #include <atomic>
 #include <cstring>
 #include <deque>
 
-using namespace Axle;
-using namespace Axle::RHI;
+using namespace Kite;
+using namespace Kite::RHI;
 namespace {
     using G = RenderTransientGraph;
     using Mode = RenderTransientFrame::AllocationMode;

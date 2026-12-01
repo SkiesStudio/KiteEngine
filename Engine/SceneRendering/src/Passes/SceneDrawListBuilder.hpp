@@ -2,33 +2,33 @@
 
 #include "DDGIPass.hpp"
 #include "PassShaderUtils.hpp"
-#include <Axle/CustomMaterialProgram.hpp>
-#include <Axle/DDGIShaderConstants.hpp>
-#include <Axle/FroxelShaderConstants.hpp>
-#include <Axle/MaterialTextureCache.hpp>
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/ReflectionService.hpp>
-#include <Axle/RenderGraph.hpp>
-#include <Axle/RenderWorld.hpp>
-#include <Axle/ResolvedSurface.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIDescriptorRing.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHISampler.hpp>
-#include <Axle/RHI/RHISkinnedMesh.hpp>
-#include <Axle/RHI/RHISkinningPalettePool.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHITransform.hpp>
-#include <Axle/RHI/RHIViewTargets.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneRenderSettings.hpp>
-#include <Axle/ShaderPropertyReflection.hpp>
-#include <Axle/ViewContext.hpp>
+#include <Kite/CustomMaterialProgram.hpp>
+#include <Kite/DDGIShaderConstants.hpp>
+#include <Kite/FroxelShaderConstants.hpp>
+#include <Kite/MaterialTextureCache.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/ReflectionService.hpp>
+#include <Kite/RenderGraph.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/ResolvedSurface.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIDescriptorRing.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHISampler.hpp>
+#include <Kite/RHI/RHISkinnedMesh.hpp>
+#include <Kite/RHI/RHISkinningPalettePool.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHITransform.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneRenderSettings.hpp>
+#include <Kite/ShaderPropertyReflection.hpp>
+#include <Kite/ViewContext.hpp>
 #include <entt/entity/entity.hpp>
 #include <array>
 #include <cstdint>
@@ -41,7 +41,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace Axle::Passes {
+namespace Kite::Passes {
     struct CaptureFeedbackFilter {
         const nri::Texture* PlanarTargetColor = nullptr;
         const nri::Texture* CaptureCandidateCubemap = nullptr;
@@ -95,8 +95,8 @@ namespace Axle::Passes {
         uint64_t ContinuityEpoch = 0;
         bool HasSkinMotionHistory = false;
         bool IsSkinned = false;
-        Axle::SurfaceType SurfaceType = Axle::SurfaceType::Opaque;
-        Axle::CullMode CullMode = Axle::CullMode::None;
+        Kite::SurfaceType SurfaceType = Kite::SurfaceType::Opaque;
+        Kite::CullMode CullMode = Kite::CullMode::None;
         bool DepthWrite = true;
         float DistanceSq = 0.0f;
         int RenderQueue = 2000;

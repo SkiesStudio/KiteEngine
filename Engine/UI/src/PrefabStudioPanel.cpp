@@ -1,24 +1,24 @@
-#include <Axle/PrefabStudioPanel.hpp>
+#include <Kite/PrefabStudioPanel.hpp>
 
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/AnimationSceneBinding.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/CompiledControllerProgram.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/ImGuiLayer.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/MeshResourceResolver.hpp>
-#include <Axle/SceneMeshResourceResolver.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/SceneRenderBridge.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/Window.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/AnimationSceneBinding.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/CompiledControllerProgram.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/ImGuiLayer.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/MeshResourceResolver.hpp>
+#include <Kite/SceneMeshResourceResolver.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/SceneRenderBridge.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/Window.hpp>
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -31,7 +31,7 @@
 #include <sstream>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 
@@ -429,7 +429,7 @@ namespace Axle {
             m_IsDirty = false;
             m_StatusMessage = "Saved Prefab successfully!";
             m_StatusTimer = 3.5f;
-            AXLE_INFO("Prefab Studio: Saved '{0}'", PathToUtf8(m_CurrentAssetPath.filename()));
+            KITE_INFO("Prefab Studio: Saved '{0}'", PathToUtf8(m_CurrentAssetPath.filename()));
             return true;
         }
         m_StatusMessage = "Could not save Prefab: " + saveError;
@@ -1026,7 +1026,7 @@ namespace Axle {
                         std::string droppedPath = (const char*)payload->Data;
                         std::string ext = std::filesystem::path(droppedPath).extension().string();
                         std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-                        if (ext == ".axle" || ext == ".axlemesh" || ext == ".obj" || ext == ".gltf" || ext == ".glb") {
+                        if (ext == ".kite" || ext == ".kitemesh" || ext == ".obj" || ext == ".gltf" || ext == ".glb") {
                             mesh.AssetPath = droppedPath;
                             mesh.VAO = nullptr;
                             mesh.RHIMeshAsset = nullptr;
@@ -1179,10 +1179,10 @@ namespace Axle {
                         SavePrefab();
                     }
                     if (ImGui::MenuItem("Create Variant...", nullptr, false, m_HasPrefab && !m_CurrentAssetPath.empty())) {
-                        std::filesystem::path varPath = m_CurrentAssetPath.parent_path() / (PathToUtf8(m_CurrentAssetPath.stem()) + "_Variant.axleasset");
+                        std::filesystem::path varPath = m_CurrentAssetPath.parent_path() / (PathToUtf8(m_CurrentAssetPath.stem()) + "_Variant.kiteasset");
                         int counter = 1;
                         while (FileSystem::Exists(varPath)) {
-                            varPath = m_CurrentAssetPath.parent_path() / (PathToUtf8(m_CurrentAssetPath.stem()) + "_Variant_" + std::to_string(counter++) + ".axleasset");
+                            varPath = m_CurrentAssetPath.parent_path() / (PathToUtf8(m_CurrentAssetPath.stem()) + "_Variant_" + std::to_string(counter++) + ".kiteasset");
                         }
                         std::string err;
                         if (!CreateVariantFromCurrent(varPath, PathToUtf8(varPath.stem()), &err)) {
@@ -1387,4 +1387,4 @@ namespace Axle {
         }
     }
 
-} // namespace Axle
+} // namespace Kite

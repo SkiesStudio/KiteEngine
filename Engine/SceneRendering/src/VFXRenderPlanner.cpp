@@ -1,10 +1,10 @@
-#include <Axle/VFXRenderPlanner.hpp>
-#include <Axle/VFXMaterialBinding.hpp>
+#include <Kite/VFXRenderPlanner.hpp>
+#include <Kite/VFXMaterialBinding.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 
     VFXEmitterHeader VFXRenderPlanner::BuildEmitterHeader(
         const ParticleEmitterConfig& config,
@@ -288,4 +288,4 @@ namespace Axle {
         }
     }
 
-} // namespace Axle
+} // namespace Kite

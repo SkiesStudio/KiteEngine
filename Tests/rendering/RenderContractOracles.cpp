@@ -1,15 +1,15 @@
 #include "RenderContractOracles.hpp"
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/Material.hpp>
-#include <Axle/ResolvedSurface.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIVertexLayout.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/Material.hpp>
+#include <Kite/ResolvedSurface.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIVertexLayout.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
-namespace Axle {
+namespace Kite {
 
     namespace VertexLayoutContract {
         bool VerifyVertexLayout(const RHI::RHIVertexInputDesc& desc) {
@@ -3142,4 +3142,4 @@ namespace Axle {
         }
     } // namespace SubsurfaceContract
 
-} // namespace Axle
+} // namespace Kite

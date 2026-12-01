@@ -1,7 +1,7 @@
-#include <Axle/RenderPass.hpp>
+#include <Kite/RenderPass.hpp>
 #include <algorithm>
 
-namespace Axle {
+namespace Kite {
 
     CallbackRenderPass::CallbackRenderPass(std::string name, Callback prepare, Callback record,
                                            DeclareCallback declare, Callback configure)

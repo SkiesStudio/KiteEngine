@@ -1,23 +1,23 @@
 #include "VFXTestHarness.hpp"
-#include <Axle/VFXCommon.hpp>
-#include <Axle/ParticleEffectDefinition.hpp>
-#include <Axle/ParticleEffectSerializer.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/SceneVFXSystem.hpp>
-#include <Axle/ParticleMeshSampler.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/SceneEventBus.hpp>
+#include <Kite/VFXCommon.hpp>
+#include <Kite/ParticleEffectDefinition.hpp>
+#include <Kite/ParticleEffectSerializer.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/SceneVFXSystem.hpp>
+#include <Kite/ParticleMeshSampler.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/SceneEventBus.hpp>
 
 namespace {
     bool TestBaselineEventsAndMesh() {
         // Baseline test for sub-emitter triggers
-        Axle::SubEmitterTrigger birth = Axle::SubEmitterTrigger::Birth;
-        Axle::SubEmitterTrigger collision = Axle::SubEmitterTrigger::Collision;
-        Axle::SubEmitterTrigger death = Axle::SubEmitterTrigger::Death;
+        Kite::SubEmitterTrigger birth = Kite::SubEmitterTrigger::Birth;
+        Kite::SubEmitterTrigger collision = Kite::SubEmitterTrigger::Collision;
+        Kite::SubEmitterTrigger death = Kite::SubEmitterTrigger::Death;
         VFX_TEST_CHECK(static_cast<int>(birth) == 0, "Birth trigger index");
         VFX_TEST_CHECK(static_cast<int>(collision) == 1, "Collision trigger index");
         VFX_TEST_CHECK(static_cast<int>(death) == 2, "Death trigger index");
@@ -26,50 +26,50 @@ namespace {
 
     bool TestSubEmitterGraphValidation() {
         // 1. Valid linear chain A -> B -> C
-        Axle::ParticleEffectDefinition def;
+        Kite::ParticleEffectDefinition def;
         def.SchemaVersion = 3;
         def.Name = "ValidChain";
 
-        Axle::EmitterDefinition eA; eA.Id = "eA"; eA.Name = "EmitterA";
-        eA.Config.SubEmitters.emplace_back(Axle::SubEmitterTrigger::Death, "eB", 5, 1.0f);
+        Kite::EmitterDefinition eA; eA.Id = "eA"; eA.Name = "EmitterA";
+        eA.Config.SubEmitters.emplace_back(Kite::SubEmitterTrigger::Death, "eB", 5, 1.0f);
 
-        Axle::EmitterDefinition eB; eB.Id = "eB"; eB.Name = "EmitterB";
-        eB.Config.SubEmitters.emplace_back(Axle::SubEmitterTrigger::Collision, "eC", 10, 1.0f);
+        Kite::EmitterDefinition eB; eB.Id = "eB"; eB.Name = "EmitterB";
+        eB.Config.SubEmitters.emplace_back(Kite::SubEmitterTrigger::Collision, "eC", 10, 1.0f);
 
-        Axle::EmitterDefinition eC; eC.Id = "eC"; eC.Name = "EmitterC";
+        Kite::EmitterDefinition eC; eC.Id = "eC"; eC.Name = "EmitterC";
 
         def.Emitters = { eA, eB, eC };
 
         std::vector<std::string> errors;
-        VFX_TEST_CHECK(Axle::ValidateSubEmitterGraph(def, errors), "Valid DAG should pass validation");
+        VFX_TEST_CHECK(Kite::ValidateSubEmitterGraph(def, errors), "Valid DAG should pass validation");
         VFX_TEST_CHECK(errors.empty(), "No errors for valid DAG");
 
         // 2. Self-referencing link A -> A
-        Axle::ParticleEffectDefinition selfDef = def;
+        Kite::ParticleEffectDefinition selfDef = def;
         selfDef.Emitters[0].Config.SubEmitters[0].TargetEmitterName = "eA";
         errors.clear();
-        VFX_TEST_CHECK(!Axle::ValidateSubEmitterGraph(selfDef, errors), "Self-referencing emitter must fail");
+        VFX_TEST_CHECK(!Kite::ValidateSubEmitterGraph(selfDef, errors), "Self-referencing emitter must fail");
         VFX_TEST_CHECK(!errors.empty(), "Error reported for self-reference");
 
         // 3. Non-existent target A -> NonExistent
-        Axle::ParticleEffectDefinition missingDef = def;
+        Kite::ParticleEffectDefinition missingDef = def;
         missingDef.Emitters[0].Config.SubEmitters[0].TargetEmitterName = "Ghost";
         errors.clear();
-        VFX_TEST_CHECK(!Axle::ValidateSubEmitterGraph(missingDef, errors), "Missing target must fail");
+        VFX_TEST_CHECK(!Kite::ValidateSubEmitterGraph(missingDef, errors), "Missing target must fail");
         VFX_TEST_CHECK(!errors.empty(), "Error reported for missing target");
 
         // 4. Direct cycle A -> B -> A
-        Axle::ParticleEffectDefinition cycleDef = def;
+        Kite::ParticleEffectDefinition cycleDef = def;
         cycleDef.Emitters[1].Config.SubEmitters[0].TargetEmitterName = "eA";
         errors.clear();
-        VFX_TEST_CHECK(!Axle::ValidateSubEmitterGraph(cycleDef, errors), "Direct cycle A->B->A must fail");
+        VFX_TEST_CHECK(!Kite::ValidateSubEmitterGraph(cycleDef, errors), "Direct cycle A->B->A must fail");
         VFX_TEST_CHECK(!errors.empty(), "Error reported for cycle");
 
         // 5. Transitive cycle A -> B -> C -> A
-        Axle::ParticleEffectDefinition transDef = def;
-        transDef.Emitters[2].Config.SubEmitters.emplace_back(Axle::SubEmitterTrigger::Birth, "eA", 2, 1.0f);
+        Kite::ParticleEffectDefinition transDef = def;
+        transDef.Emitters[2].Config.SubEmitters.emplace_back(Kite::SubEmitterTrigger::Birth, "eA", 2, 1.0f);
         errors.clear();
-        VFX_TEST_CHECK(!Axle::ValidateSubEmitterGraph(transDef, errors), "Transitive cycle A->B->C->A must fail");
+        VFX_TEST_CHECK(!Kite::ValidateSubEmitterGraph(transDef, errors), "Transitive cycle A->B->C->A must fail");
         VFX_TEST_CHECK(!errors.empty(), "Error reported for transitive cycle");
 
         return true;
@@ -77,37 +77,37 @@ namespace {
 
     bool TestBoundedSubEmitterEventSpawning() {
         // 1. Setup Fire emitter with Death trigger targeting Sparks
-        Axle::ParticleEmitterConfig fireConfig;
+        Kite::ParticleEmitterConfig fireConfig;
         fireConfig.Name = "Fire";
         fireConfig.MaxParticles = 50;
         fireConfig.EmissionRate = 0.0f; // controlled bursts
         fireConfig.Lifetime = { 0.1f, 0.1f };
         fireConfig.InitialSpeed = { 5.0f, 5.0f };
-        fireConfig.SubEmitters.emplace_back(Axle::SubEmitterTrigger::Death, "Sparks", 5, 1.0f);
+        fireConfig.SubEmitters.emplace_back(Kite::SubEmitterTrigger::Death, "Sparks", 5, 1.0f);
         fireConfig.SubEmitters.back().InheritColor = true;
         fireConfig.SubEmitters.back().InheritVelocity = true;
 
-        Axle::VFXRuntimeEmitterStack fireStack;
+        Kite::VFXRuntimeEmitterStack fireStack;
         fireStack.Id = "Fire";
         fireStack.Name = "Fire";
         fireStack.Config = fireConfig;
         fireStack.Initialize();
 
         // 2. Setup Sparks emitter (Target) with TriggerOnly (no auto emission)
-        Axle::ParticleEmitterConfig sparksConfig;
+        Kite::ParticleEmitterConfig sparksConfig;
         sparksConfig.Name = "Sparks";
         sparksConfig.MaxParticles = 100;
         sparksConfig.EmissionRate = 0.0f;
         sparksConfig.Lifetime = { 1.0f, 1.0f };
         sparksConfig.InitialSpeed = { 2.0f, 2.0f };
 
-        Axle::VFXRuntimeEmitterStack sparksStack;
+        Kite::VFXRuntimeEmitterStack sparksStack;
         sparksStack.Id = "Sparks";
         sparksStack.Name = "Sparks";
         sparksStack.Config = sparksConfig;
         sparksStack.Initialize();
 
-        std::vector<Axle::VFXRuntimeEmitterStack> stacks;
+        std::vector<Kite::VFXRuntimeEmitterStack> stacks;
         stacks.push_back(std::move(fireStack));
         stacks.push_back(std::move(sparksStack));
 
@@ -120,13 +120,13 @@ namespace {
         // 4. Update with dt = 0.05s (particles are still alive)
         stacks[0].System->Update(0.05f);
         stacks[1].System->Update(0.05f);
-        Axle::SceneVFXSystem::DispatchEffectEvents(stacks);
+        Kite::SceneVFXSystem::DispatchEffectEvents(stacks);
         VFX_TEST_CHECK(stacks[1].System->GetActiveParticleCount() == 0, "Sparks still empty before Fire particles die");
 
         // 5. Update with dt = 0.08s (total 0.13s > 0.1s lifetime -> Fire particles die and trigger Death event)
         stacks[0].System->Update(0.08f);
         stacks[1].System->Update(0.08f);
-        Axle::SceneVFXSystem::DispatchEffectEvents(stacks);
+        Kite::SceneVFXSystem::DispatchEffectEvents(stacks);
 
         VFX_TEST_CHECK(stacks[0].System->GetActiveParticleCount() == 0, "Fire particles died");
         // 2 Fire particles died * 5 sparks = 10 sparks spawned
@@ -142,7 +142,7 @@ namespace {
         stacks[1].System->Update(0.15f);
 
         // Dispatch with strict budget = 2 events
-        Axle::SceneVFXSystem::DispatchEffectEvents(stacks, 2);
+        Kite::SceneVFXSystem::DispatchEffectEvents(stacks, 2);
         // 2 events * 50 spawns = 100 spawns (pool cap is 100)
         VFX_TEST_CHECK(stacks[1].System->GetActiveParticleCount() <= 100, "Spawns bounded within budget and capacity");
 
@@ -173,7 +173,7 @@ namespace {
             6, 7, 8  // Degenerate
         };
 
-        Axle::ParticleMeshSampler sampler;
+        Kite::ParticleMeshSampler sampler;
         VFX_TEST_CHECK(sampler.Build(positions, indices), "Sampler build succeeded with valid + degenerate triangles");
         VFX_TEST_CHECK(sampler.GetTriangleCount() == 2, "Degenerate triangle filtered out, leaving exactly 2 triangles");
         VFX_TEST_CHECK(std::abs(sampler.GetTotalArea() - 10.0f) < 1e-4f, "Total area equals 1.0 + 9.0 = 10.0");
@@ -213,7 +213,7 @@ namespace {
             glm::vec3(0.0f), glm::vec3(1.0f), glm::vec3(2.0f)
         };
         std::vector<uint32_t> degenIndices = { 0, 1, 2 };
-        Axle::ParticleMeshSampler degenSampler;
+        Kite::ParticleMeshSampler degenSampler;
         VFX_TEST_CHECK(!degenSampler.Build(degenPositions, degenIndices), "Pure degenerate mesh build fails gracefully");
         VFX_TEST_CHECK(!degenSampler.IsValid(), "Degenerate sampler is invalid");
 
@@ -225,9 +225,9 @@ namespace {
         VFX_TEST_CHECK(!degenSampler.GetLastError().empty(), "Diagnostic error reported");
 
         // 3. Emitter shape integration test
-        Axle::ParticleEmitterConfig config;
-        config.Shape.Type = Axle::ParticleEmitterShapeType::MeshSurface;
-        config.Shape.MeshSampler = std::make_shared<Axle::ParticleMeshSampler>(sampler);
+        Kite::ParticleEmitterConfig config;
+        config.Shape.Type = Kite::ParticleEmitterShapeType::MeshSurface;
+        config.Shape.MeshSampler = std::make_shared<Kite::ParticleMeshSampler>(sampler);
 
         glm::vec3 shapePos, shapeDir;
         config.Shape.Sample(shapePos, shapeDir, rng);
@@ -244,7 +244,7 @@ namespace {
     bool TestParticleCollisionSimulation() {
         // 1. Floor Plane Collision & Bounce
         {
-            Axle::ParticleEmitterConfig config;
+            Kite::ParticleEmitterConfig config;
             config.MaxParticles = 10;
             config.EmissionRate = 0.0f;
             config.Lifetime = { 2.0f, 2.0f };
@@ -253,17 +253,17 @@ namespace {
             config.GravityModifier = 0.0f;
             config.Drag = 0.0f;
             config.Collision.Enabled = true;
-            config.Collision.CollisionMode = Axle::ParticleCollisionMode::Floor;
+            config.Collision.CollisionMode = Kite::ParticleCollisionMode::Floor;
             config.Collision.FloorHeight = 0.0f;
             config.Collision.Restitution = 0.6f;
             config.Collision.Friction = 0.0f;
             config.Collision.ParticleRadius = 0.1f;
             config.Collision.MinBounceSpeed = 0.01f;
 
-            Axle::ParticleSystem system(config);
+            Kite::ParticleSystem system(config);
             system.SetSeed(12345);
 
-            Axle::ParticleSpawnData spawnData;
+            Kite::ParticleSpawnData spawnData;
             spawnData.Position = glm::vec3(0.0f, 1.0f, 0.0f);
             spawnData.Velocity = glm::vec3(0.0f, -10.0f, 0.0f);
             spawnData.StartSize = 0.2f;
@@ -285,29 +285,29 @@ namespace {
 
         // 2. Per-Collider KillOnCollision vs Global
         {
-            Axle::ParticleEmitterConfig fireConfig;
+            Kite::ParticleEmitterConfig fireConfig;
             fireConfig.Name = "Fire";
             fireConfig.MaxParticles = 10;
             fireConfig.EmissionRate = 0.0f;
             fireConfig.Lifetime = { 2.0f, 2.0f };
             fireConfig.Collision.Enabled = true;
-            fireConfig.Collision.CollisionMode = Axle::ParticleCollisionMode::PlanesAndBoxes;
+            fireConfig.Collision.CollisionMode = Kite::ParticleCollisionMode::PlanesAndBoxes;
             fireConfig.Collision.KillOnCollision = false; // Global kill is FALSE
 
             // Add plane with per-plane KillOnCollision = TRUE
-            Axle::ParticleCollisionPlane killPlane(glm::vec3(0.0f, 1.0f, 0.0f), 0.0f, 0.5f, 0.0f, true);
+            Kite::ParticleCollisionPlane killPlane(glm::vec3(0.0f, 1.0f, 0.0f), 0.0f, 0.5f, 0.0f, true);
             fireConfig.Collision.Planes.push_back(killPlane);
 
             // Sub-emitter triggered on Collision targeting Sparks
-            fireConfig.SubEmitters.emplace_back(Axle::SubEmitterTrigger::Collision, "Sparks", 5, 1.0f);
+            fireConfig.SubEmitters.emplace_back(Kite::SubEmitterTrigger::Collision, "Sparks", 5, 1.0f);
 
-            Axle::ParticleEmitterConfig sparkConfig;
+            Kite::ParticleEmitterConfig sparkConfig;
             sparkConfig.Name = "Sparks";
             sparkConfig.MaxParticles = 20;
             sparkConfig.EmissionRate = 0.0f;
             sparkConfig.Lifetime = { 1.0f, 1.0f };
 
-            std::vector<Axle::VFXRuntimeEmitterStack> stacks(2);
+            std::vector<Kite::VFXRuntimeEmitterStack> stacks(2);
             stacks[0].Id = "Fire";
             stacks[0].Name = "Fire";
             stacks[0].Config = fireConfig;
@@ -317,7 +317,7 @@ namespace {
             stacks[0].Initialize(100);
             stacks[1].Initialize(101);
 
-            Axle::ParticleSpawnData spawnData;
+            Kite::ParticleSpawnData spawnData;
             spawnData.Position = glm::vec3(0.0f, 0.5f, 0.0f);
             spawnData.Velocity = glm::vec3(0.0f, -10.0f, 0.0f);
             spawnData.Lifetime = 2.0f;
@@ -325,7 +325,7 @@ namespace {
 
             stacks[0].System->Update(0.1f);
             stacks[1].System->Update(0.1f);
-            Axle::SceneVFXSystem::DispatchEffectEvents(stacks);
+            Kite::SceneVFXSystem::DispatchEffectEvents(stacks);
 
             VFX_TEST_CHECK(stacks[0].System->GetActiveParticleCount() == 0, "Particle killed by per-plane KillOnCollision");
             VFX_TEST_CHECK(stacks[0].System->GetCollisionCount() == 1, "Collision occurred");
@@ -334,12 +334,12 @@ namespace {
 
         // 3. Scene Physics Raycast Service Binding
         {
-            Axle::ParticleEmitterConfig config;
+            Kite::ParticleEmitterConfig config;
             config.MaxParticles = 10;
             config.EmissionRate = 0.0f;
             config.Lifetime = { 2.0f, 2.0f };
             config.Collision.Enabled = true;
-            config.Collision.CollisionMode = Axle::ParticleCollisionMode::ScenePhysics;
+            config.Collision.CollisionMode = Kite::ParticleCollisionMode::ScenePhysics;
             config.Collision.Restitution = 0.8f;
             config.Collision.Friction = 0.1f;
             config.Collision.ParticleRadius = 0.05f;
@@ -358,10 +358,10 @@ namespace {
                 return false;
             };
 
-            Axle::ParticleSystem system(config);
+            Kite::ParticleSystem system(config);
             system.SetSeed(777);
 
-            Axle::ParticleSpawnData spawnData;
+            Kite::ParticleSpawnData spawnData;
             spawnData.Position = glm::vec3(0.0f, -0.8f, 0.0f);
             spawnData.Velocity = glm::vec3(0.0f, -5.0f, 0.0f);
             spawnData.Lifetime = 2.0f;
@@ -376,15 +376,15 @@ namespace {
 
         // 4. Persistence Round-Trip for Collision Module
         {
-            Axle::ParticleEffectDefinition effectDef;
+            Kite::ParticleEffectDefinition effectDef;
             effectDef.SchemaVersion = 3;
             effectDef.Name = "CollisionEffect";
 
-            Axle::EmitterDefinition emitter;
+            Kite::EmitterDefinition emitter;
             emitter.Id = "e1";
             emitter.Name = "CollisionEmitter";
             emitter.Config.Collision.Enabled = true;
-            emitter.Config.Collision.CollisionMode = Axle::ParticleCollisionMode::Floor;
+            emitter.Config.Collision.CollisionMode = Kite::ParticleCollisionMode::Floor;
             emitter.Config.Collision.FloorHeight = -2.5f;
             emitter.Config.Collision.FloorKill = true;
             emitter.Config.Collision.Restitution = 0.75f;
@@ -396,14 +396,14 @@ namespace {
 
             effectDef.Emitters.push_back(emitter);
 
-            std::string serialized = Axle::ParticleEffectSerializer::Serialize(effectDef);
-            Axle::ParticleEffectDefinition loadedDef;
-            VFX_TEST_CHECK(Axle::ParticleEffectSerializer::Deserialize(serialized, loadedDef), "Deserialize collision effect succeeds");
+            std::string serialized = Kite::ParticleEffectSerializer::Serialize(effectDef);
+            Kite::ParticleEffectDefinition loadedDef;
+            VFX_TEST_CHECK(Kite::ParticleEffectSerializer::Deserialize(serialized, loadedDef), "Deserialize collision effect succeeds");
             VFX_TEST_CHECK(loadedDef.Emitters.size() == 1, "1 emitter loaded");
 
             const auto& col = loadedDef.Emitters[0].Config.Collision;
             VFX_TEST_CHECK(col.Enabled == true, "Collision enabled round-trips");
-            VFX_TEST_CHECK(col.CollisionMode == Axle::ParticleCollisionMode::Floor, "CollisionMode Floor round-trips");
+            VFX_TEST_CHECK(col.CollisionMode == Kite::ParticleCollisionMode::Floor, "CollisionMode Floor round-trips");
             VFX_TEST_CHECK(std::abs(col.FloorHeight - (-2.5f)) < 1e-4f, "FloorHeight round-trips");
             VFX_TEST_CHECK(col.FloorKill == true, "FloorKill round-trips");
             VFX_TEST_CHECK(std::abs(col.Restitution - 0.75f) < 1e-4f, "Restitution round-trips");
@@ -420,8 +420,8 @@ namespace {
 }
 
 static bool TestInheritedEventsAndStableRouting() {
-    auto parent = std::make_shared<Axle::ParticleSystem>();
-    auto child = std::make_shared<Axle::ParticleSystem>();
+    auto parent = std::make_shared<Kite::ParticleSystem>();
+    auto child = std::make_shared<Kite::ParticleSystem>();
     parent->AddChildSystem("child", child);
     child->AddChildSystem("cycle", parent);
     parent->AddChildSystem("alias", child);
@@ -429,12 +429,12 @@ static bool TestInheritedEventsAndStableRouting() {
     VFX_TEST_CHECK(child->GetChildSystems().empty() && parent->GetChildSystems().size() == 1,
                    "Legacy runtime API rejects cycles and duplicate direct ownership");
 
-    Axle::ParticleEmitterConfig cfg; cfg.EmissionRate=0; cfg.Lifetime={10,10};
-    cfg.ColorOverLifetime=Axle::ColorGradient(glm::vec4(1),glm::vec4(1));
-    cfg.AlphaOverLifetime=Axle::FloatCurve(1,1);
+    Kite::ParticleEmitterConfig cfg; cfg.EmissionRate=0; cfg.Lifetime={10,10};
+    cfg.ColorOverLifetime=Kite::ColorGradient(glm::vec4(1),glm::vec4(1));
+    cfg.AlphaOverLifetime=Kite::FloatCurve(1,1);
     cfg.MaxParticles=1;
-    cfg.SubEmitters.emplace_back(Axle::SubEmitterTrigger::Birth, "leaf-id", 1u, 1.0f);
-    Axle::ParticleSystem system(cfg);
+    cfg.SubEmitters.emplace_back(Kite::SubEmitterTrigger::Birth, "leaf-id", 1u, 1.0f);
+    Kite::ParticleSystem system(cfg);
     glm::vec4 tint(0.2f,0.6f,0.4f,0.5f);
     system.SpawnInherited({0,0,0},{0,0,0},tint,true,false,1);
     VFX_TEST_CHECK(system.GetEventQueue().size()==1,"Inherited spawn generates a real Birth");
@@ -443,13 +443,13 @@ static bool TestInheritedEventsAndStableRouting() {
     VFX_TEST_CHECK(system.GetEventQueue().empty(),"Full pool generates no phantom Birth");
     system.Update(0.1f);
     VFX_TEST_CHECK(glm::length(system.GetPool().GetColors()[0]-tint)<0.0001f,"Inherited tint survives lifetime evaluation");
-    Axle::ParticleEffectDefinition effect;
-    Axle::EmitterDefinition source; source.Id="source-id"; source.Name="Source"; source.Config=cfg;
-    Axle::EmitterDefinition target; target.Id="leaf-id"; target.Name="Renamed target"; target.TriggerOnly=true; target.Config=cfg; target.Config.SubEmitters.clear(); target.Config.EmissionRate=100;
+    Kite::ParticleEffectDefinition effect;
+    Kite::EmitterDefinition source; source.Id="source-id"; source.Name="Source"; source.Config=cfg;
+    Kite::EmitterDefinition target; target.Id="leaf-id"; target.Name="Renamed target"; target.TriggerOnly=true; target.Config=cfg; target.Config.SubEmitters.clear(); target.Config.EmissionRate=100;
     effect.Emitters={source,target};
-    Axle::Scene scene;
+    Kite::Scene scene;
     auto ent = scene.CreateEntity("EventRoute");
-    auto& component = ent.AddComponent<Axle::VFXComponent>();
+    auto& component = ent.AddComponent<Kite::VFXComponent>();
     component.SetInlineDefinition(effect);
     const auto h = scene.GetVFXSystem().EnsureInstance(scene, static_cast<entt::entity>(ent));
     auto* inst = scene.GetVFXSystem().GetInstance(h);
@@ -461,40 +461,40 @@ static bool TestInheritedEventsAndStableRouting() {
 }
 
 static bool TestBoundScenePhysicsAndLocalCollision() {
-    Axle::PhysicsSettings settings;
+    Kite::PhysicsSettings settings;
     settings.MaxBodies = 128;
     settings.MaxBodyPairs = 128;
     settings.MaxContactConstraints = 128;
     settings.TempAllocatorSizeMB = 2;
-    Axle::PhysicsScene physics(settings);
+    Kite::PhysicsScene physics(settings);
     physics.CreatePlane(glm::vec3(0), glm::vec3(0, 1, 0));
-    Axle::RayCastHit hit;
+    Kite::RayCastHit hit;
     VFX_TEST_CHECK(physics.CastRay({0, 1, 0}, {0, -1, 0}, 2, hit), "Real Jolt raycast");
     VFX_TEST_CHECK(hit.Normal.y > 0.99f, "Physics bridge supplies the hit normal");
-    auto definition = Axle::CreateDefaultParticleEffect("Physics bridge");
+    auto definition = Kite::CreateDefaultParticleEffect("Physics bridge");
     auto &emitter = definition.Emitters[0];
     emitter.LocalTransform.Translation = {0, 2, 0};
     emitter.Config.EmissionRate = 0;
     emitter.Config.Drag = 0;
     emitter.Config.GravityModifier = 0;
-    emitter.Config.SimulationSpace = Axle::ParticleSimulationSpace::Local;
+    emitter.Config.SimulationSpace = Kite::ParticleSimulationSpace::Local;
     emitter.Config.Collision.Enabled = true;
-    emitter.Config.Collision.CollisionMode = Axle::ParticleCollisionMode::ScenePhysics;
+    emitter.Config.Collision.CollisionMode = Kite::ParticleCollisionMode::ScenePhysics;
     emitter.Config.Collision.Restitution = 0.5f;
-    Axle::Scene physScene;
+    Kite::Scene physScene;
     auto physEnt = physScene.CreateEntity("PhysicsBridge");
-    auto& component = physEnt.AddComponent<Axle::VFXComponent>();
+    auto& component = physEnt.AddComponent<Kite::VFXComponent>();
     component.SetInlineDefinition(definition);
     const auto h = physScene.GetVFXSystem().EnsureInstance(physScene, static_cast<entt::entity>(physEnt), &physics);
     auto* inst = physScene.GetVFXSystem().GetInstance(h);
     VFX_TEST_CHECK(inst != nullptr && !inst->Emitters.empty() && inst->Emitters[0].System != nullptr,
                    "SceneVFXSystem instantiated physics emitter");
-    Axle::ParticleSpawnData particle;
+    Kite::ParticleSpawnData particle;
     particle.Position = {0, -1.6f, 0};
     particle.Velocity = {0, -10, 0};
     particle.Lifetime = 10;
     inst->Emitters[0].System->GetPool().Spawn(particle);
-    physScene.GetVFXSystem().TickFixed(physScene, Axle::Timestep(0.1f), &physics);
+    physScene.GetVFXSystem().TickFixed(physScene, Kite::Timestep(0.1f), &physics);
     VFX_TEST_CHECK(inst->Emitters[0].System->GetCollisionCount() == 1,
                    "Local simulation queries physics in world coordinates");
     VFX_TEST_CHECK(inst->Emitters[0].System->GetPool().GetVelocities()[0].y > 0,
@@ -508,29 +508,29 @@ static bool TestBoundScenePhysicsAndLocalCollision() {
 
 static bool TestJoltScenePhysicsLayerMaskAndQueryBudgets() {
     // 1. Real Jolt LayerMask, IgnoreTriggers, IgnoreOwnerBody & null-physics diagnostic degradation
-    Axle::PhysicsSettings settings;
+    Kite::PhysicsSettings settings;
     settings.MaxBodies = 128;
     settings.MaxBodyPairs = 128;
     settings.MaxContactConstraints = 128;
     settings.TempAllocatorSizeMB = 2;
-    Axle::PhysicsScene physics(settings);
+    Kite::PhysicsScene physics(settings);
 
     // Layer 0 floor at y=0, Layer 1 elevated box at y=2 (dynamic false), Layer 0 sensor trigger at y=4
-    Axle::BoxBodyProps floorProps;
+    Kite::BoxBodyProps floorProps;
     floorProps.Position = glm::vec3(0.0f, -0.5f, 0.0f);
     floorProps.HalfExtent = glm::vec3(20.0f, 0.5f, 20.0f);
     floorProps.IsDynamic = false;
     floorProps.LayerIndex = 0;
     physics.CreateBox(floorProps);
 
-    Axle::BoxBodyProps layer1Props;
+    Kite::BoxBodyProps layer1Props;
     layer1Props.Position = glm::vec3(5.0f, 2.0f, 0.0f);
     layer1Props.HalfExtent = glm::vec3(2.0f, 0.5f, 2.0f);
     layer1Props.IsDynamic = false;
     layer1Props.LayerIndex = 1;
     physics.CreateBox(layer1Props);
 
-    Axle::BoxBodyProps triggerProps;
+    Kite::BoxBodyProps triggerProps;
     triggerProps.Position = glm::vec3(10.0f, 4.0f, 0.0f);
     triggerProps.HalfExtent = glm::vec3(2.0f, 0.5f, 2.0f);
     triggerProps.IsDynamic = false;
@@ -538,7 +538,7 @@ static bool TestJoltScenePhysicsLayerMaskAndQueryBudgets() {
     triggerProps.LayerIndex = 0;
     physics.CreateBox(triggerProps);
 
-    Axle::BoxBodyProps ownerBodyProps;
+    Kite::BoxBodyProps ownerBodyProps;
     ownerBodyProps.Position = glm::vec3(15.0f, 1.0f, 0.0f);
     ownerBodyProps.HalfExtent = glm::vec3(1.0f, 1.0f, 1.0f);
     ownerBodyProps.IsDynamic = false;
@@ -546,14 +546,14 @@ static bool TestJoltScenePhysicsLayerMaskAndQueryBudgets() {
     const auto ownerBodyID = physics.CreateBox(ownerBodyProps);
 
     auto makePhysicsDef = [](uint64_t layerMask, bool ignoreTriggers, bool ignoreOwner, bool useSphereCast) {
-        auto def = Axle::CreateDefaultParticleEffect("JoltFilter");
+        auto def = Kite::CreateDefaultParticleEffect("JoltFilter");
         auto& e = def.Emitters[0];
         e.Config.EmissionRate = 0.0f;
         e.Config.Drag = 0.0f;
         e.Config.GravityModifier = 0.0f;
-        e.Config.SimulationSpace = Axle::ParticleSimulationSpace::World;
+        e.Config.SimulationSpace = Kite::ParticleSimulationSpace::World;
         e.Config.Collision.Enabled = true;
-        e.Config.Collision.CollisionMode = Axle::ParticleCollisionMode::ScenePhysics;
+        e.Config.Collision.CollisionMode = Kite::ParticleCollisionMode::ScenePhysics;
         e.Config.Collision.CollisionLayerMask = layerMask;
         e.Config.Collision.IgnoreTriggers = ignoreTriggers;
         e.Config.Collision.IgnoreOwnerBody = ignoreOwner;
@@ -565,20 +565,20 @@ static bool TestJoltScenePhysicsLayerMaskAndQueryBudgets() {
 
     // Layer mask (1 << 0) misses Layer 1 obstacle at x=5 while hitting Layer 0 floor at y=0
     {
-        auto scene = std::make_shared<Axle::Scene>();
+        auto scene = std::make_shared<Kite::Scene>();
         auto ent = scene->CreateEntity("MaskTest");
-        auto& vfx = ent.AddComponent<Axle::VFXComponent>();
+        auto& vfx = ent.AddComponent<Kite::VFXComponent>();
         vfx.SetInlineDefinition(makePhysicsDef((1ull << 0), true, true, true));
         auto h = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(ent), &physics);
         auto* inst = scene->GetVFXSystem().GetInstance(h);
         VFX_TEST_CHECK(inst != nullptr, "Allocated Jolt filtered instance");
 
-        Axle::ParticleSpawnData sp;
+        Kite::ParticleSpawnData sp;
         sp.Position = glm::vec3(5.0f, 2.7f, 0.0f);
         sp.Velocity = glm::vec3(0.0f, -3.0f, 0.0f); // moves down to y=2.4 -> would hit Layer 1 box (y<=2.5) if unfiltered
         sp.Lifetime = 5.0f;
         inst->Emitters[0].System->GetPool().Spawn(sp);
-        scene->GetVFXSystem().TickFixed(*scene, Axle::Timestep(0.1f), &physics);
+        scene->GetVFXSystem().TickFixed(*scene, Kite::Timestep(0.1f), &physics);
         VFX_TEST_CHECK(inst->Emitters[0].System->GetCollisionCount() == 0,
                        "LayerMask (bit 0) ignores Layer 1 collider");
 
@@ -586,54 +586,54 @@ static bool TestJoltScenePhysicsLayerMaskAndQueryBudgets() {
         sp.Position = glm::vec3(10.0f, 4.7f, 0.0f);
         sp.Velocity = glm::vec3(0.0f, -3.0f, 0.0f);
         inst->Emitters[0].System->GetPool().Spawn(sp);
-        scene->GetVFXSystem().TickFixed(*scene, Axle::Timestep(0.1f), &physics);
+        scene->GetVFXSystem().TickFixed(*scene, Kite::Timestep(0.1f), &physics);
         VFX_TEST_CHECK(inst->Emitters[0].System->GetCollisionCount() == 0,
                        "IgnoreTriggers=true skips Jolt sensor volumes cleanly");
     }
 
     // IgnoreOwnerBody skips entity's own RigidBody3D collider
     {
-        auto scene = std::make_shared<Axle::Scene>();
+        auto scene = std::make_shared<Kite::Scene>();
         auto ent = scene->CreateEntity("OwnerIgnore");
-        ent.AddComponent<Axle::RigidBody3D>(ownerBodyID, false);
-        auto& vfx = ent.AddComponent<Axle::VFXComponent>();
+        ent.AddComponent<Kite::RigidBody3D>(ownerBodyID, false);
+        auto& vfx = ent.AddComponent<Kite::VFXComponent>();
         vfx.SetInlineDefinition(makePhysicsDef(0xFFFFFFFFFFFFFFFFull, true, true, false));
         auto h = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(ent), &physics);
         auto* inst = scene->GetVFXSystem().GetInstance(h);
 
-        Axle::ParticleSpawnData sp;
+        Kite::ParticleSpawnData sp;
         sp.Position = glm::vec3(15.0f, 2.2f, 0.0f);
         sp.Velocity = glm::vec3(0.0f, -5.0f, 0.0f); // moves to y=1.7 inside owner box (y=1 +- 1)
         sp.Lifetime = 5.0f;
         inst->Emitters[0].System->GetPool().Spawn(sp);
-        scene->GetVFXSystem().TickFixed(*scene, Axle::Timestep(0.1f), &physics);
+        scene->GetVFXSystem().TickFixed(*scene, Kite::Timestep(0.1f), &physics);
         VFX_TEST_CHECK(inst->Emitters[0].System->GetCollisionCount() == 0,
                        "IgnoreOwnerBody skips emitter entity's own RigidBody3D collider");
     }
 
     // Scene query budget + null PhysicsScene diagnostic + secondary emitter isolation + preview event isolation
     {
-        auto scene = std::make_shared<Axle::Scene>();
+        auto scene = std::make_shared<Kite::Scene>();
         scene->SetIsPreviewScene(true);
         scene->GetVFXSystem().SetMaxSceneCollisionQueriesPerTick(2);
         uint32_t previewBusCount = 0;
-        scene->GetEventBus().Subscribe("OnVFXCollision", Axle::UUID{0}, [&](const Axle::SceneEvent&) {
+        scene->GetEventBus().Subscribe("OnVFXCollision", Kite::UUID{0}, [&](const Kite::SceneEvent&) {
             ++previewBusCount;
         });
 
         auto def = makePhysicsDef(0xFFFFFFFFFFFFFFFFull, true, true, false);
-        Axle::EmitterDefinition floorEmitter;
+        Kite::EmitterDefinition floorEmitter;
         floorEmitter.Id = "SecondaryFloor";
         floorEmitter.Name = "SecondaryFloor";
-        floorEmitter.Config = Axle::ParticleEmitterConfig::CreateNeutral();
+        floorEmitter.Config = Kite::ParticleEmitterConfig::CreateNeutral();
         floorEmitter.Config.EmissionRate = 0.0f;
         floorEmitter.Config.Collision.Enabled = true;
-        floorEmitter.Config.Collision.CollisionMode = Axle::ParticleCollisionMode::Floor;
+        floorEmitter.Config.Collision.CollisionMode = Kite::ParticleCollisionMode::Floor;
         floorEmitter.Config.Collision.FloorHeight = 0.0f;
         def.Emitters.push_back(floorEmitter);
 
         auto ent = scene->CreateEntity("BudgetAndIsolation");
-        auto& vfx = ent.AddComponent<Axle::VFXComponent>();
+        auto& vfx = ent.AddComponent<Kite::VFXComponent>();
         vfx.SetInlineDefinition(def);
         auto h = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(ent), &physics);
         auto* inst = scene->GetVFXSystem().GetInstance(h);
@@ -642,20 +642,20 @@ static bool TestJoltScenePhysicsLayerMaskAndQueryBudgets() {
                        "Primary ScenePhysics mode isolated from secondary Floor emitter");
 
         for (int k = 0; k < 4; ++k) {
-            Axle::ParticleSpawnData sp;
+            Kite::ParticleSpawnData sp;
             sp.Position = glm::vec3(0.0f, 0.2f, static_cast<float>(k));
             sp.Velocity = glm::vec3(0.0f, -5.0f, 0.0f);
             sp.Lifetime = 5.0f;
             inst->Emitters[0].System->GetPool().Spawn(sp);
         }
-        scene->GetVFXSystem().TickFixed(*scene, Axle::Timestep(0.1f), &physics);
+        scene->GetVFXSystem().TickFixed(*scene, Kite::Timestep(0.1f), &physics);
         VFX_TEST_CHECK(scene->GetVFXSystem().GetDroppedCollisionQueryCount() == 2 &&
                            scene->GetVFXSystem().GetInstanceStats(h).DroppedCollisionQueries == 2,
                        "Per-scene query budget caps ScenePhysics queries and records DroppedCollisionQueries");
         VFX_TEST_CHECK(previewBusCount == 0, "Preview scene never leaks OnVFXCollision to SceneEventBus");
 
         // Null PhysicsScene degrades safely with PHYSICS_SCENE_UNAVAILABLE diagnostic
-        scene->GetVFXSystem().TickFixed(*scene, Axle::Timestep(0.1f), nullptr);
+        scene->GetVFXSystem().TickFixed(*scene, Kite::Timestep(0.1f), nullptr);
         VFX_TEST_CHECK(!inst->RuntimeDiagnostics.empty() &&
                            inst->RuntimeDiagnostics[0].Code == "PHYSICS_SCENE_UNAVAILABLE" &&
                            !vfx.LastDiagnostic.empty(),
@@ -665,27 +665,27 @@ static bool TestJoltScenePhysicsLayerMaskAndQueryBudgets() {
     // Deterministic cascade + overflow bounds across repeated runs
     {
         auto buildCascade = [&]() {
-            Axle::ParticleEffectDefinition def = Axle::CreateDefaultParticleEffect("Cascade");
+            Kite::ParticleEffectDefinition def = Kite::CreateDefaultParticleEffect("Cascade");
             def.Emitters[0].Id = "Root";
             def.Emitters[0].Name = "Root";
             def.Emitters[0].Config.Modules.SubEmitters = true;
             def.Emitters[0].Config.EmissionRate = 0.0f;
-            def.Emitters[0].Config.SubEmitters.emplace_back(Axle::SubEmitterTrigger::Birth, "Leaf", 300u, 1.0f);
+            def.Emitters[0].Config.SubEmitters.emplace_back(Kite::SubEmitterTrigger::Birth, "Leaf", 300u, 1.0f);
 
-            Axle::EmitterDefinition leaf;
+            Kite::EmitterDefinition leaf;
             leaf.Id = "Leaf";
             leaf.Name = "Leaf";
             leaf.TriggerOnly = true;
-            leaf.Config = Axle::ParticleEmitterConfig::CreateNeutral();
+            leaf.Config = Kite::ParticleEmitterConfig::CreateNeutral();
             leaf.Config.EmissionRate = 0.0f;
             def.Emitters.push_back(leaf);
 
-            Axle::Scene sc;
+            Kite::Scene sc;
             auto e = sc.CreateEntity("CascadeFX");
-            e.AddComponent<Axle::VFXComponent>().SetInlineDefinition(def);
+            e.AddComponent<Kite::VFXComponent>().SetInlineDefinition(def);
             auto h = sc.GetVFXSystem().EnsureInstance(sc, static_cast<entt::entity>(e));
             sc.GetVFXSystem().EmitBurst(h, 5);
-            sc.GetVFXSystem().TickFixed(sc, Axle::Timestep(1.0f / 60.0f), nullptr);
+            sc.GetVFXSystem().TickFixed(sc, Kite::Timestep(1.0f / 60.0f), nullptr);
             return std::pair<uint32_t, uint64_t>{
                 sc.GetVFXSystem().GetActiveParticleCount(h),
                 sc.GetVFXSystem().GetInstanceStats(h).DroppedSpawns

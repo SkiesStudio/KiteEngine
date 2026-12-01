@@ -1,5 +1,5 @@
-#include <Axle/RHI/RHIResource.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIResource.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
 #include <algorithm>
 #include <atomic>
 #include <mutex>
@@ -7,7 +7,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
     struct RHITrackedState {
         bool Texture = false, Defined = false;
         uint16_t Mips = 1, Layers = 1;

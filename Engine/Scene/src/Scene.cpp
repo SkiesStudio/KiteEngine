@@ -1,40 +1,40 @@
-#include <Axle/Scene.hpp>
-#include <Axle/SceneSpatialGrid.hpp>
-#include <Axle/SceneSignificance.hpp>
-#include <Axle/SceneScheduler.hpp>
-#include <Axle/SceneInterpolation.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/AudioComponents.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/VFXComponents.hpp>
-#include <Axle/BuiltinMesh.hpp>
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/SkeletalMesh.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/Input.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/ScenePhysicsBridge.hpp>
-#include <Axle/SceneAudioBridge.hpp>
-#include <Axle/SceneScriptBridge.hpp>
-#include <Axle/SceneCharacterBridge.hpp>
-#include <Axle/SceneVFXSystem.hpp>
-#include <Axle/SceneAnimationSystem.hpp>
-#include <Axle/CameraDirector.hpp>
-#include <Axle/MaterialCache.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/ScriptableEntity.hpp>
-#include <Axle/SceneCommandBuffer.hpp>
-#include <Axle/SimulationClock.hpp>
-#include <Axle/ScriptHotReloadManager.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneSpatialGrid.hpp>
+#include <Kite/SceneSignificance.hpp>
+#include <Kite/SceneScheduler.hpp>
+#include <Kite/SceneInterpolation.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/AudioComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/VFXComponents.hpp>
+#include <Kite/BuiltinMesh.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/SkeletalMesh.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/Input.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/ScenePhysicsBridge.hpp>
+#include <Kite/SceneAudioBridge.hpp>
+#include <Kite/SceneScriptBridge.hpp>
+#include <Kite/SceneCharacterBridge.hpp>
+#include <Kite/SceneVFXSystem.hpp>
+#include <Kite/SceneAnimationSystem.hpp>
+#include <Kite/CameraDirector.hpp>
+#include <Kite/MaterialCache.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/SceneCommandBuffer.hpp>
+#include <Kite/SimulationClock.hpp>
+#include <Kite/ScriptHotReloadManager.hpp>
+#include <Kite/Log.hpp>
 #include <chrono>
 
-namespace Axle {
+namespace Kite {
     namespace {
         struct PhaseTimer {
             using Clock = std::chrono::steady_clock;
@@ -643,7 +643,7 @@ namespace Axle {
         SceneAudioBridge::OnRuntimeStart(*this);
         if (!StartExtensions()) {
             OnRuntimeStop(physicsScene); m_SimulationFaulted = true;
-            AXLE_ERROR("Scene runtime stopped: native extension initialization failed"); return;
+            KITE_ERROR("Scene runtime stopped: native extension initialization failed"); return;
         }
         OnCommandsApplied();
         UpdateWorldTransforms();
@@ -835,7 +835,7 @@ namespace Axle {
     bool Scene::RunExtensionPhase(ExtensionPhase phase, float dt) {
         if (UpdateExtensions(phase, dt)) return true;
         std::vector<std::string> errors; ExtensionsReady(errors);
-        for (const auto& error : errors) AXLE_ERROR("Scene runtime stopped: {0}", error);
+        for (const auto& error : errors) KITE_ERROR("Scene runtime stopped: {0}", error);
         OnRuntimeStop(m_RuntimePhysicsScene); m_SimulationFaulted = true; return false;
     }
 

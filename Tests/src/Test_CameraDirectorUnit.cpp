@@ -1,24 +1,24 @@
 #include "RHIReadback.hpp"
 #include "RenderTestCommon.hpp"
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/AudioListener.hpp>
-#include <Axle/CameraDirector.hpp>
-#include <Axle/SceneViewDispatcher.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
-#include <Axle/RenderService.hpp>
-#include <Axle/RuntimeRenderTargetRegistry.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneSerializer.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/AudioListener.hpp>
+#include <Kite/CameraDirector.hpp>
+#include <Kite/SceneViewDispatcher.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
+#include <Kite/RenderService.hpp>
+#include <Kite/RuntimeRenderTargetRegistry.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneSerializer.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
@@ -47,33 +47,33 @@ namespace {
     }
 
     bool TestPhysicsLayerFilteredRayAndSphereCast() {
-        Axle::PhysicsEngine::Init();
-        auto ps = std::make_unique<Axle::PhysicsScene>();
+        Kite::PhysicsEngine::Init();
+        auto ps = std::make_unique<Kite::PhysicsScene>();
 
-        Axle::BoxBodyProps playerProps;
+        Kite::BoxBodyProps playerProps;
         playerProps.Position = { 0.0f, 0.0f, 0.0f };
         playerProps.HalfExtent = { 0.5f, 0.5f, 0.5f };
         playerProps.IsDynamic = false;
         playerProps.LayerIndex = 0;
-        const Axle::BodyID playerBody = ps->CreateBox(playerProps);
+        const Kite::BodyID playerBody = ps->CreateBox(playerProps);
 
-        Axle::BoxBodyProps triggerProps;
+        Kite::BoxBodyProps triggerProps;
         triggerProps.Position = { 0.0f, 0.0f, 2.0f };
         triggerProps.HalfExtent = { 0.5f, 0.5f, 0.25f };
         triggerProps.IsDynamic = false;
         triggerProps.IsSensor = true;
         triggerProps.LayerIndex = 0;
-        const Axle::BodyID triggerBody = ps->CreateBox(triggerProps);
+        const Kite::BodyID triggerBody = ps->CreateBox(triggerProps);
 
-        Axle::BoxBodyProps wallProps;
+        Kite::BoxBodyProps wallProps;
         wallProps.Position = { 0.0f, 0.0f, 4.0f };
         wallProps.HalfExtent = { 2.0f, 2.0f, 0.5f };
         wallProps.IsDynamic = false;
         wallProps.LayerIndex = 1;
-        const Axle::BodyID wallBody = ps->CreateBox(wallProps);
+        const Kite::BodyID wallBody = ps->CreateBox(wallProps);
         ps->OptimizeBroadPhase();
 
-        Axle::RayCastHit hit;
+        Kite::RayCastHit hit;
         // 1. Ray without ignoreBody hits self playerBox
         CHECK(ps->CastRay({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, 10.0f, hit), "Ray without ignore hits own body");
         CHECK(hit.HitBodyID == playerBody, "First hit is player body");
@@ -104,35 +104,35 @@ namespace {
     }
 
     bool TestSpringArmCollisionPullInLagAndPauseSafety() {
-        Axle::PhysicsEngine::Init();
-        auto ps = std::make_unique<Axle::PhysicsScene>();
-        Axle::Scene scene;
+        Kite::PhysicsEngine::Init();
+        auto ps = std::make_unique<Kite::PhysicsScene>();
+        Kite::Scene scene;
 
         // Player root entity with PlayerController + RigidBody on Layer 0
         auto player = scene.CreateEntity("Player");
-        player.GetComponent<Axle::TransformComponent>().Translation = { 0.0f, 0.0f, 0.0f };
-        player.AddComponent<Axle::LayerComponent>().Layer = 0;
-        auto& rb = player.AddComponent<Axle::RigidBody3D>();
-        rb.MotionType = Axle::BodyMotionType::Kinematic;
-        auto& cs = player.AddComponent<Axle::CollisionShape3D>();
-        cs.ShapeType = Axle::CollisionShapeType::Box;
+        player.GetComponent<Kite::TransformComponent>().Translation = { 0.0f, 0.0f, 0.0f };
+        player.AddComponent<Kite::LayerComponent>().Layer = 0;
+        auto& rb = player.AddComponent<Kite::RigidBody3D>();
+        rb.MotionType = Kite::BodyMotionType::Kinematic;
+        auto& cs = player.AddComponent<Kite::CollisionShape3D>();
+        cs.ShapeType = Kite::CollisionShapeType::Box;
         cs.HalfExtent = { 0.4f, 0.9f, 0.4f };
-        auto& pcc = player.AddComponent<Axle::PlayerControllerComponent>();
+        auto& pcc = player.AddComponent<Kite::PlayerControllerComponent>();
         pcc.ControlEulerDeg = { 0.0f, 0.0f, 0.0f };
 
         // Wall behind player along +Z on Layer 1
         auto wall = scene.CreateEntity("Wall");
-        wall.GetComponent<Axle::TransformComponent>().Translation = { 0.0f, 0.0f, 3.0f };
-        wall.AddComponent<Axle::LayerComponent>().Layer = 1;
-        wall.AddComponent<Axle::RigidBody3D>().MotionType = Axle::BodyMotionType::Static;
-        auto& wallShape = wall.AddComponent<Axle::CollisionShape3D>();
-        wallShape.ShapeType = Axle::CollisionShapeType::Box;
+        wall.GetComponent<Kite::TransformComponent>().Translation = { 0.0f, 0.0f, 3.0f };
+        wall.AddComponent<Kite::LayerComponent>().Layer = 1;
+        wall.AddComponent<Kite::RigidBody3D>().MotionType = Kite::BodyMotionType::Static;
+        auto& wallShape = wall.AddComponent<Kite::CollisionShape3D>();
+        wallShape.ShapeType = Kite::CollisionShapeType::Box;
         wallShape.HalfExtent = { 4.0f, 3.0f, 0.5f };
 
         // SpringArm child + Camera grandchild
         auto boom = scene.CreateEntity("CameraBoom");
         boom.SetParent(player, false);
-        auto& arm = boom.AddComponent<Axle::SpringArmComponent>();
+        auto& arm = boom.AddComponent<Kite::SpringArmComponent>();
         arm.TargetLength = 6.0f;
         arm.MinLength = 0.5f;
         arm.ProbeRadius = 0.25f;
@@ -146,7 +146,7 @@ namespace {
 
         auto camEnt = scene.CreateEntity("FollowCam");
         camEnt.SetParent(boom, false);
-        auto& cam = camEnt.AddComponent<Axle::CameraComponent>();
+        auto& cam = camEnt.AddComponent<Kite::CameraComponent>();
         cam.Primary = true;
 
         scene.OnRuntimeStart(ps.get());
@@ -178,12 +178,12 @@ namespace {
     }
 
     bool TestCameraFollowDeadzoneShakeAndPersistence() {
-        Axle::Scene scene;
+        Kite::Scene scene;
         auto target = scene.CreateEntity("Hero");
-        target.GetComponent<Axle::TransformComponent>().Translation = { 0.0f, 0.0f, 0.0f };
+        target.GetComponent<Kite::TransformComponent>().Translation = { 0.0f, 0.0f, 0.0f };
 
         auto follower = scene.CreateEntity("FollowCam");
-        auto& follow = follower.AddComponent<Axle::CameraFollowComponent>();
+        auto& follow = follower.AddComponent<Kite::CameraFollowComponent>();
         follow.FollowTarget = target.GetUUID();
         follow.LookAtTarget = target.GetUUID();
         follow.Offset = { 0.0f, 2.0f, 6.0f };
@@ -192,45 +192,45 @@ namespace {
         follow.FollowDamping = 0.0f;
         follow.LookAtDamping = 0.0f;
 
-        auto& cam = follower.AddComponent<Axle::CameraComponent>();
+        auto& cam = follower.AddComponent<Kite::CameraComponent>();
         cam.Primary = true;
-        auto& shake = follower.AddComponent<Axle::CameraShakeComponent>();
+        auto& shake = follower.AddComponent<Kite::CameraShakeComponent>();
         shake.DecayRate = 1.0f;
         shake.MaxTranslation = 0.25f;
         shake.MaxRotationDeg = 4.0f;
 
-        auto& springTester = target.AddComponent<Axle::SpringArmComponent>();
+        auto& springTester = target.AddComponent<Kite::SpringArmComponent>();
         springTester.TargetLength = 4.2f;
         springTester.ProbeRadius = 0.18f;
 
         // Initial evaluation snaps focus to (0,0,0) and camera to (0,2,6)
         scene.OnRuntimeStart(nullptr);
         scene.ExecuteLatePresentationPhase(1.0f / 60.0f, nullptr);
-        CHECK(NearVec3(follower.GetComponent<Axle::TransformComponent>().Translation, {0.0f, 2.0f, 6.0f}, 1e-2f),
+        CHECK(NearVec3(follower.GetComponent<Kite::TransformComponent>().Translation, {0.0f, 2.0f, 6.0f}, 1e-2f),
               "CameraFollow places follower at initial target + offset");
 
         // Move target inside deadzone (0.5, 0, 0) -> focus & follower remain unchanged
-        target.GetComponent<Axle::TransformComponent>().Translation = { 0.5f, 0.0f, 0.0f };
+        target.GetComponent<Kite::TransformComponent>().Translation = { 0.5f, 0.0f, 0.0f };
         scene.UpdateWorldTransforms();
         scene.ExecuteLatePresentationPhase(1.0f / 60.0f, nullptr);
         CHECK(NearVec3(follow.CurrentFocusPoint, {0.0f, 0.0f, 0.0f}, 1e-4f),
               "Deadzone holds focus stationary for small target motion");
 
         // Move target beyond deadzone (3.0, 0, 0) -> focus tracks edge (2.0, 0, 0)
-        target.GetComponent<Axle::TransformComponent>().Translation = { 3.0f, 0.0f, 0.0f };
+        target.GetComponent<Kite::TransformComponent>().Translation = { 3.0f, 0.0f, 0.0f };
         scene.UpdateWorldTransforms();
         scene.ExecuteLatePresentationPhase(1.0f / 60.0f, nullptr);
         CHECK(NearVec3(follow.CurrentFocusPoint, {2.0f, 0.0f, 0.0f}, 1e-3f),
               "Focus advances outside deadzone boundary");
-        CHECK(NearVec3(follower.GetComponent<Axle::TransformComponent>().Translation, {2.0f, 2.0f, 6.0f}, 1e-2f),
+        CHECK(NearVec3(follower.GetComponent<Kite::TransformComponent>().Translation, {2.0f, 2.0f, 6.0f}, 1e-2f),
               "Follower translates smoothly to match deadzone edge");
 
         // Trauma shake modifies ActivePose without mutating TransformComponent or firing CameraCut
         scene.GetCameraDirector().ConsumeCameraCut(); // clear initial cut
-        const glm::vec3 preShakeTrans = follower.GetComponent<Axle::TransformComponent>().Translation;
+        const glm::vec3 preShakeTrans = follower.GetComponent<Kite::TransformComponent>().Translation;
         shake.AddTrauma(1.0f);
         scene.ExecuteLatePresentationPhase(1.0f / 60.0f, nullptr);
-        CHECK(NearVec3(follower.GetComponent<Axle::TransformComponent>().Translation, preShakeTrans, 1e-5f),
+        CHECK(NearVec3(follower.GetComponent<Kite::TransformComponent>().Translation, preShakeTrans, 1e-5f),
               "CameraShake does not mutate entity TransformComponent");
         CHECK(!scene.GetCameraDirector().PeekCameraCut(),
               "CameraShake does not trigger TAA CameraCut");
@@ -240,26 +240,26 @@ namespace {
         scene.OnRuntimeStop(nullptr);
 
         // Verify SceneSerializer + Scene::Copy + DuplicateEntity + PrefabSerializer UUID remap
-        const auto scratchDir = std::filesystem::path(AXLE_TEST_WORKSPACE_DIR) / "CameraDirectorPersistence";
+        const auto scratchDir = std::filesystem::path(KITE_TEST_WORKSPACE_DIR) / "CameraDirectorPersistence";
         std::filesystem::create_directories(scratchDir);
-        const auto sceneFile = scratchDir / "rig_roundtrip.axlescene";
+        const auto sceneFile = scratchDir / "rig_roundtrip.kitescene";
         {
-            Axle::SceneSerializer ser(&scene);
+            Kite::SceneSerializer ser(&scene);
             CHECK(ser.Serialize(sceneFile), "Serialize scene with rig components");
         }
-        Axle::Scene loadedScene;
+        Kite::Scene loadedScene;
         {
-            Axle::SceneSerializer ser(&loadedScene);
+            Kite::SceneSerializer ser(&loadedScene);
             CHECK(ser.Deserialize(sceneFile), "Deserialize scene with rig components");
         }
         auto loadedTarget = loadedScene.GetEntityByUUID(target.GetUUID());
         auto loadedFollower = loadedScene.GetEntityByUUID(follower.GetUUID());
-        CHECK(loadedTarget && loadedTarget.HasComponent<Axle::SpringArmComponent>(), "SpringArm persisted");
-        CHECK(Near(loadedTarget.GetComponent<Axle::SpringArmComponent>().TargetLength, 4.2f), "SpringArm length matches");
-        CHECK(loadedFollower && loadedFollower.HasComponent<Axle::CameraFollowComponent>(), "CameraFollow persisted");
-        CHECK(loadedFollower.GetComponent<Axle::CameraFollowComponent>().FollowTarget == target.GetUUID(),
+        CHECK(loadedTarget && loadedTarget.HasComponent<Kite::SpringArmComponent>(), "SpringArm persisted");
+        CHECK(Near(loadedTarget.GetComponent<Kite::SpringArmComponent>().TargetLength, 4.2f), "SpringArm length matches");
+        CHECK(loadedFollower && loadedFollower.HasComponent<Kite::CameraFollowComponent>(), "CameraFollow persisted");
+        CHECK(loadedFollower.GetComponent<Kite::CameraFollowComponent>().FollowTarget == target.GetUUID(),
               "FollowTarget UUID persisted");
-        CHECK(loadedFollower.HasComponent<Axle::CameraShakeComponent>(), "CameraShake persisted");
+        CHECK(loadedFollower.HasComponent<Kite::CameraShakeComponent>(), "CameraShake persisted");
 
         // Subtree DuplicateEntity remaps FollowTarget & LookAtTarget inside duplicated group
         auto group = scene.CreateEntity("RigGroup");
@@ -267,33 +267,33 @@ namespace {
         follower.SetParent(group, false);
         auto clonedGroup = scene.DuplicateEntity(group);
         CHECK(clonedGroup, "DuplicateEntity clones rig subtree");
-        Axle::Entity clonedHero, clonedCam;
-        for (entt::entity child : clonedGroup.GetComponent<Axle::HierarchyComponent>().Children) {
-            Axle::Entity ce{ child, &scene };
-            if (ce.HasComponent<Axle::SpringArmComponent>()) clonedHero = ce;
-            if (ce.HasComponent<Axle::CameraFollowComponent>()) clonedCam = ce;
+        Kite::Entity clonedHero, clonedCam;
+        for (entt::entity child : clonedGroup.GetComponent<Kite::HierarchyComponent>().Children) {
+            Kite::Entity ce{ child, &scene };
+            if (ce.HasComponent<Kite::SpringArmComponent>()) clonedHero = ce;
+            if (ce.HasComponent<Kite::CameraFollowComponent>()) clonedCam = ce;
         }
         CHECK(clonedHero && clonedCam, "Cloned rig contains Hero and FollowCam");
         CHECK(clonedHero.GetUUID() != target.GetUUID(), "Cloned hero gets fresh UUID");
-        CHECK(clonedCam.GetComponent<Axle::CameraFollowComponent>().FollowTarget == clonedHero.GetUUID(),
+        CHECK(clonedCam.GetComponent<Kite::CameraFollowComponent>().FollowTarget == clonedHero.GetUUID(),
               "DuplicateEntity remapped FollowTarget to cloned hero UUID");
-        CHECK(clonedCam.GetComponent<Axle::CameraFollowComponent>().LookAtTarget == clonedHero.GetUUID(),
+        CHECK(clonedCam.GetComponent<Kite::CameraFollowComponent>().LookAtTarget == clonedHero.GetUUID(),
               "DuplicateEntity remapped LookAtTarget to cloned hero UUID");
 
         // PrefabSerializer save & instantiate remaps FollowTarget/LookAtTarget as well
-        const auto asmFile = scratchDir / "rig.axleasset";
-        CHECK(Axle::PrefabSerializer::Serialize(asmFile, group), "Serialize rig prefab");
-        Axle::Scene asmTargetScene;
-        auto instGroup = Axle::PrefabSerializer::Deserialize(asmFile, &asmTargetScene);
+        const auto asmFile = scratchDir / "rig.kiteasset";
+        CHECK(Kite::PrefabSerializer::Serialize(asmFile, group), "Serialize rig prefab");
+        Kite::Scene asmTargetScene;
+        auto instGroup = Kite::PrefabSerializer::Deserialize(asmFile, &asmTargetScene);
         CHECK(instGroup, "Deserialize rig prefab");
-        Axle::Entity instHero, instCam;
-        for (entt::entity child : instGroup.GetComponent<Axle::HierarchyComponent>().Children) {
-            Axle::Entity ce{ child, &asmTargetScene };
-            if (ce.HasComponent<Axle::SpringArmComponent>()) instHero = ce;
-            if (ce.HasComponent<Axle::CameraFollowComponent>()) instCam = ce;
+        Kite::Entity instHero, instCam;
+        for (entt::entity child : instGroup.GetComponent<Kite::HierarchyComponent>().Children) {
+            Kite::Entity ce{ child, &asmTargetScene };
+            if (ce.HasComponent<Kite::SpringArmComponent>()) instHero = ce;
+            if (ce.HasComponent<Kite::CameraFollowComponent>()) instCam = ce;
         }
         CHECK(instHero && instCam, "Prefab contains hero and cam");
-        CHECK(instCam.GetComponent<Axle::CameraFollowComponent>().FollowTarget == instHero.GetUUID(),
+        CHECK(instCam.GetComponent<Kite::CameraFollowComponent>().FollowTarget == instHero.GetUUID(),
               "PrefabSerializer remapped FollowTarget to new hero UUID");
 
         std::error_code ec;
@@ -302,33 +302,33 @@ namespace {
     }
 
     bool TestCameraDirectorBlendsAndAudioSync() {
-        Axle::Scene scene;
+        Kite::Scene scene;
         auto camAEnt = scene.CreateEntity("CamA");
-        camAEnt.GetComponent<Axle::TransformComponent>().Translation = { 0.0f, 1.0f, 5.0f };
-        auto& camA = camAEnt.AddComponent<Axle::CameraComponent>();
-        camA.Projection = Axle::CameraProjectionType::Perspective;
+        camAEnt.GetComponent<Kite::TransformComponent>().Translation = { 0.0f, 1.0f, 5.0f };
+        auto& camA = camAEnt.AddComponent<Kite::CameraComponent>();
+        camA.Projection = Kite::CameraProjectionType::Perspective;
         camA.FOV = 45.0f;
         camA.Primary = true;
         camA.Priority = 0;
 
         auto camBEnt = scene.CreateEntity("CamB");
-        camBEnt.GetComponent<Axle::TransformComponent>().Translation = { 4.0f, 3.0f, -2.0f };
-        camBEnt.GetComponent<Axle::TransformComponent>().Rotation =
+        camBEnt.GetComponent<Kite::TransformComponent>().Translation = { 4.0f, 3.0f, -2.0f };
+        camBEnt.GetComponent<Kite::TransformComponent>().Rotation =
             glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-        auto& camB = camBEnt.AddComponent<Axle::CameraComponent>();
-        camB.Projection = Axle::CameraProjectionType::Orthographic;
+        auto& camB = camBEnt.AddComponent<Kite::CameraComponent>();
+        camB.Projection = Kite::CameraProjectionType::Orthographic;
         camB.OrthoSize = 8.0f;
         camB.Priority = 10;
         camB.BlendTime = 1.0f;
-        camB.BlendCurve = Axle::CameraBlendCurve::Linear;
-        camBEnt.AddComponent<Axle::EntityStateComponent>().EnabledSelf = false;
+        camB.BlendCurve = Kite::CameraBlendCurve::Linear;
+        camBEnt.AddComponent<Kite::EntityStateComponent>().EnabledSelf = false;
 
         auto camCEnt = scene.CreateEntity("CamC");
-        camCEnt.GetComponent<Axle::TransformComponent>().Translation = { -5.0f, 0.0f, 0.0f };
-        auto& camC = camCEnt.AddComponent<Axle::CameraComponent>();
+        camCEnt.GetComponent<Kite::TransformComponent>().Translation = { -5.0f, 0.0f, 0.0f };
+        auto& camC = camCEnt.AddComponent<Kite::CameraComponent>();
         camC.Priority = 20;
         camC.BlendTime = 0.0f; // instant cut
-        camCEnt.AddComponent<Axle::EntityStateComponent>().EnabledSelf = false;
+        camCEnt.AddComponent<Kite::EntityStateComponent>().EnabledSelf = false;
 
         scene.OnRuntimeStart(nullptr);
         scene.ExecuteLatePresentationPhase(1.0f / 60.0f, nullptr);
@@ -338,11 +338,11 @@ namespace {
               "Initial frame selects CamA");
         CHECK(director.ConsumeCameraCut(), "Initial frame sets CameraCut=true");
         CHECK(!director.ConsumeCameraCut(), "ConsumeCameraCut clears pending flag");
-        CHECK(NearVec3(Axle::AudioListener::GetPosition(), {0.0f, 1.0f, 5.0f}, 1e-2f),
+        CHECK(NearVec3(Kite::AudioListener::GetPosition(), {0.0f, 1.0f, 5.0f}, 1e-2f),
               "SceneAudioBridge synced AudioListener to active CameraDirector pose");
 
         // Enable CamB (Priority 10 > 0, Ortho, BlendTime = 1.0s Linear)
-        camBEnt.GetComponent<Axle::EntityStateComponent>().EnabledSelf = true;
+        camBEnt.GetComponent<Kite::EntityStateComponent>().EnabledSelf = true;
         scene.PropagateEntityState();
 
         // Midpoint t = 0.5s: smooth blend without CameraCut, interpolated pose & Persp<->Ortho matrix
@@ -353,7 +353,7 @@ namespace {
               "Perspective <-> Orthographic transition installs interpolated custom projection matrix");
         const glm::vec3 midPos = director.GetActivePose().Position;
         CHECK(NearVec3(midPos, {2.0f, 2.0f, 1.5f}, 1e-2f), "Mid-blend position interpolates linearly at 50%");
-        CHECK(NearVec3(Axle::AudioListener::GetPosition(), midPos, 1e-2f),
+        CHECK(NearVec3(Kite::AudioListener::GetPosition(), midPos, 1e-2f),
               "AudioListener tracks blended CameraDirector pose mid-transition");
 
         // Complete blend (additional 0.5s)
@@ -363,7 +363,7 @@ namespace {
               "Final blended pose reaches CamB");
 
         // Activate CamC (Priority 20, BlendTime = 0.0f -> hard CameraCut)
-        camCEnt.GetComponent<Axle::EntityStateComponent>().EnabledSelf = true;
+        camCEnt.GetComponent<Kite::EntityStateComponent>().EnabledSelf = true;
         scene.PropagateEntityState();
         scene.ExecuteLatePresentationPhase(1.0f / 60.0f, nullptr);
         CHECK(!director.IsBlending() && director.GetActiveCameraUUID() == camCEnt.GetUUID(),
@@ -373,64 +373,64 @@ namespace {
         return true;
     }
 
-    bool TestGPUCameraDirectorSubmitViews(Axle::RHI::RHIType backend) {
-        auto& device = Axle::RHI::RHIDevice::Get();
-        Axle::RHI::RHIDeviceDesc init;
+    bool TestGPUCameraDirectorSubmitViews(Kite::RHI::RHIType backend) {
+        auto& device = Kite::RHI::RHIDevice::Get();
+        Kite::RHI::RHIDeviceDesc init;
         init.PreferredBackend = backend;
         init.AllowFallback = false;
         init.Headless = true;
         init.EnableNRIValidation = true;
         init.EnableValidation = true;
-        RENDER_CHECK(Axle::RHI::RHIDevice::IsGraphicsAPIValidationAvailable(backend),
+        RENDER_CHECK(Kite::RHI::RHIDevice::IsGraphicsAPIValidationAvailable(backend),
                      "Validation must be available");
         RENDER_CHECK(device.Init(init) && device.GetBackend() == backend && !device.IsSoftwareAdapter(),
                      "Headless physical RHI device initialized");
 
-        auto& renderService = Axle::RenderService::Get();
+        auto& renderService = Kite::RenderService::Get();
         RENDER_CHECK(renderService.Init(), "RenderService initialized");
 
-        Axle::RHI::RHITextureDesc colorDesc = Axle::RHI::RHITextureDesc::RenderTarget2D(
-            128, 64, Axle::RHI::RHITextureFormat::RGBA8_UNORM, "DirectorMainColor");
-        colorDesc.Usage = Axle::RHI::RHITextureUsage::ShaderResource |
-            Axle::RHI::RHITextureUsage::ColorAttachment |
-            Axle::RHI::RHITextureUsage::CopySource |
-            Axle::RHI::RHITextureUsage::CopyDest;
-        auto colorTex = std::make_shared<Axle::RHI::RHITexture>();
+        Kite::RHI::RHITextureDesc colorDesc = Kite::RHI::RHITextureDesc::RenderTarget2D(
+            128, 64, Kite::RHI::RHITextureFormat::RGBA8_UNORM, "DirectorMainColor");
+        colorDesc.Usage = Kite::RHI::RHITextureUsage::ShaderResource |
+            Kite::RHI::RHITextureUsage::ColorAttachment |
+            Kite::RHI::RHITextureUsage::CopySource |
+            Kite::RHI::RHITextureUsage::CopyDest;
+        auto colorTex = std::make_shared<Kite::RHI::RHITexture>();
         RENDER_CHECK(colorTex->Init(colorDesc), "Main color target created");
 
-        auto depthTex = std::make_shared<Axle::RHI::RHITexture>();
-        RENDER_CHECK(depthTex->Init(Axle::RHI::RHITextureDesc::DepthStencil2D(
-            128, 64, Axle::RHI::RHITextureFormat::D32_FLOAT, "DirectorMainDepth")), "Main depth target created");
+        auto depthTex = std::make_shared<Kite::RHI::RHITexture>();
+        RENDER_CHECK(depthTex->Init(Kite::RHI::RHITextureDesc::DepthStencil2D(
+            128, 64, Kite::RHI::RHITextureFormat::D32_FLOAT, "DirectorMainDepth")), "Main depth target created");
 
-        Axle::Scene scene;
+        Kite::Scene scene;
         // Security feed camera pointing at a cube -> TargetTextureId = "DirectorFeed"
         auto secCamEnt = scene.CreateEntity("SecurityCam");
-        secCamEnt.GetComponent<Axle::TransformComponent>().Translation = { 0.0f, 0.0f, 3.0f };
-        auto& secCam = secCamEnt.AddComponent<Axle::CameraComponent>();
+        secCamEnt.GetComponent<Kite::TransformComponent>().Translation = { 0.0f, 0.0f, 3.0f };
+        auto& secCam = secCamEnt.AddComponent<Kite::CameraComponent>();
         secCam.TargetTextureId = "DirectorFeed";
         secCam.TargetTextureWidth = 64;
         secCam.TargetTextureHeight = 64;
 
         // Monitor cube sampling rt://DirectorFeed viewed by Main camera
         auto monitor = scene.CreateEntity("Monitor");
-        monitor.AddComponent<Axle::MeshInstance3D>().AssetPath = "builtin://cube";
-        auto& monitorMat = monitor.AddComponent<Axle::MaterialComponent>();
+        monitor.AddComponent<Kite::MeshInstance3D>().AssetPath = "builtin://cube";
+        auto& monitorMat = monitor.AddComponent<Kite::MaterialComponent>();
         monitorMat.AlbedoPath = "rt://DirectorFeed";
         monitorMat.UseAlbedoMap = true;
 
         auto mainCamEnt = scene.CreateEntity("MainCam");
-        mainCamEnt.GetComponent<Axle::TransformComponent>().Translation = { 0.0f, 0.0f, 4.0f };
-        auto& mainCam = mainCamEnt.AddComponent<Axle::CameraComponent>();
+        mainCamEnt.GetComponent<Kite::TransformComponent>().Translation = { 0.0f, 0.0f, 4.0f };
+        auto& mainCam = mainCamEnt.AddComponent<Kite::CameraComponent>();
         mainCam.Primary = true;
         mainCam.Priority = 0;
 
         // Top-right corner ViewportRect overlay camera
         auto overlayCamEnt = scene.CreateEntity("OverlayCam");
-        overlayCamEnt.GetComponent<Axle::TransformComponent>().Translation = { 0.0f, 0.0f, 4.0f };
-        auto& ovCam = overlayCamEnt.AddComponent<Axle::CameraComponent>();
+        overlayCamEnt.GetComponent<Kite::TransformComponent>().Translation = { 0.0f, 0.0f, 4.0f };
+        auto& ovCam = overlayCamEnt.AddComponent<Kite::CameraComponent>();
         ovCam.Priority = 5;
         ovCam.ViewportRect = { 0.5f, 0.0f, 0.5f, 1.0f };
-        ovCam.ClearMode = Axle::CameraClearMode::ClearColorAndDepth;
+        ovCam.ClearMode = Kite::CameraClearMode::ClearColorAndDepth;
         ovCam.OverridePostProcess = true;
         ovCam.PostProcess.OverrideExposure = true;
         ovCam.PostProcess.Exposure = 1.5f;
@@ -443,7 +443,7 @@ namespace {
         RENDER_CHECK(director.GetTargetTextureViews().size() == 1, "1 TargetTexture view queued before Main");
         RENDER_CHECK(director.GetViewportOverlayViews().size() == 1, "1 ViewportRect overlay view queued after Main");
 
-        Axle::ViewDispatchParams dispatch;
+        Kite::ViewDispatchParams dispatch;
         dispatch.Width = 128;
         dispatch.Height = 64;
         dispatch.BaseSettings.EnableSkybox = false;
@@ -455,29 +455,29 @@ namespace {
         dispatch.TransformsCurrent = true;
         dispatch.DeltaTime = 1.0f / 60.0f;
 
-        const auto res = Axle::SceneViewDispatcher::SubmitViews(scene, dispatch);
+        const auto res = Kite::SceneViewDispatcher::SubmitViews(scene, dispatch);
         RENDER_CHECK(res.Success, "SceneViewDispatcher::SubmitViews renders TargetRT -> Main -> Overlay cleanly");
-        auto rtColor = Axle::RuntimeRenderTargetRegistry::Get().FindNativeColor("DirectorFeed");
+        auto rtColor = Kite::RuntimeRenderTargetRegistry::Get().FindNativeColor("DirectorFeed");
         RENDER_CHECK(rtColor && rtColor->IsValid(), "DirectorFeed texture allocated and rendered cleanly");
 
-        const auto pixels = Axle::RenderTests::ReadTexture(*rtColor);
+        const auto pixels = Kite::RenderTests::ReadTexture(*rtColor);
         RENDER_CHECK(pixels.size() == 64 * 64 * 4, "DirectorFeed readback dimensions match");
 
         scene.OnRuntimeStop(nullptr);
-        Axle::RuntimeRenderTargetRegistry::Get().ReleaseAll();
+        Kite::RuntimeRenderTargetRegistry::Get().ReleaseAll();
         colorTex.reset();
         depthTex.reset();
         renderService.Shutdown();
-        Axle::RHIMeshRegistry::Get().Shutdown();
+        Kite::RHIMeshRegistry::Get().Shutdown();
         return device.Shutdown();
     }
 
 }
 
 int main(int argc, char** argv) {
-    Axle::RenderTests::ConfigureFailureReporting();
-    Axle::Log::Init();
-    Axle::JobSystem::Init(2);
+    Kite::RenderTests::ConfigureFailureReporting();
+    Kite::Log::Init();
+    Kite::JobSystem::Init(2);
 
     std::string gpuBackend;
     for (int i = 1; i < argc; ++i) {
@@ -494,13 +494,13 @@ int main(int argc, char** argv) {
         ok &= TestCameraDirectorBlendsAndAudioSync();
     } else {
         const auto backend = (gpuBackend == "vulkan")
-            ? Axle::RHI::RHIType::Vulkan
-            : Axle::RHI::RHIType::Direct3D12;
-        ok = TestGPUCameraDirectorSubmitViews(backend) && (Axle::RHI::GetRHIValidationErrorCount() == 0);
+            ? Kite::RHI::RHIType::Vulkan
+            : Kite::RHI::RHIType::Direct3D12;
+        ok = TestGPUCameraDirectorSubmitViews(backend) && (Kite::RHI::GetRHIValidationErrorCount() == 0);
     }
 
-    Axle::RuntimeRenderTargetRegistry::Get().ReleaseAll();
-    Axle::JobSystem::Shutdown();
+    Kite::RuntimeRenderTargetRegistry::Get().ReleaseAll();
+    Kite::JobSystem::Shutdown();
     std::cout << (ok ? "[PASS] CameraDirectorTests\n" : "[FAIL] CameraDirectorTests\n");
     return ok ? 0 : 1;
 }

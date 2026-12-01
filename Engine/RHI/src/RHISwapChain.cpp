@@ -1,12 +1,12 @@
-#include <Axle/RHI/RHISwapChain.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHISwapChain.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
 #include <limits>
 
 #include <algorithm>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
 
     RHISwapChain::~RHISwapChain() {
         Shutdown();
@@ -18,14 +18,14 @@ namespace Axle::RHI {
             surface.GetWidth() > std::numeric_limits<nri::Dim_t>::max() || surface.GetHeight() > std::numeric_limits<nri::Dim_t>::max()) return false;
 
         if (!surface.IsValid()) {
-            AXLE_CORE_ERROR("Failed to initialize RHISwapChain: provided RHISurface is invalid!");
+            KITE_CORE_ERROR("Failed to initialize RHISwapChain: provided RHISurface is invalid!");
             return false;
         }
 
         auto& device = RHIDevice::Get();
         if (!device.IsBackendSelected() ||
             (device.GetBackend() != RHIType::OpenGL && !device.CanCreateResources())) {
-            AXLE_CORE_ERROR("Failed to initialize RHISwapChain: RHIDevice is not initialized!");
+            KITE_CORE_ERROR("Failed to initialize RHISwapChain: RHIDevice is not initialized!");
             return false;
         }
 
@@ -39,20 +39,20 @@ namespace Axle::RHI {
             m_IsLegacyOpenGL = true;
             m_ActualTextureCount = desc.BufferCount;
             m_Initialized = true;
-            AXLE_CORE_INFO("RHISwapChain initialized for OpenGL 4.5 fallback pipeline ({0}x{1}, {2} buffers)",
+            KITE_CORE_INFO("RHISwapChain initialized for OpenGL 4.5 fallback pipeline ({0}x{1}, {2} buffers)",
                 m_Desc.Width, m_Desc.Height, m_ActualTextureCount);
             return true;
         }
 
         m_IsLegacyOpenGL = false;
         if (!CreateNRIResources(surface)) {
-            AXLE_CORE_ERROR("Failed to create NRI SwapChain resources!");
+            KITE_CORE_ERROR("Failed to create NRI SwapChain resources!");
             DestroyNRIResources();
             return false;
         }
 
         m_Initialized = true;
-        AXLE_CORE_INFO("RHISwapChain successfully initialized ({0}x{1}, {2} buffers, {3} frames-in-flight, VSync: {4})",
+        KITE_CORE_INFO("RHISwapChain successfully initialized ({0}x{1}, {2} buffers, {3} frames-in-flight, VSync: {4})",
             m_Desc.Width, m_Desc.Height, m_ActualTextureCount, m_Desc.FramesInFlight, m_Desc.VSync ? "ON" : "OFF");
         return true;
     }
@@ -65,7 +65,7 @@ namespace Axle::RHI {
         nri::Queue* queue = device.GetGraphicsQueue();
 
         if (!nriDevice || !queue || !sc.CreateSwapChain) {
-            AXLE_CORE_ERROR("Missing NRI Device, Graphics Queue, or SwapChainInterface!");
+            KITE_CORE_ERROR("Missing NRI Device, Graphics Queue, or SwapChainInterface!");
             return false;
         }
 
@@ -82,7 +82,7 @@ namespace Axle::RHI {
 
         nri::Result res = ScopedRHIFault::Invoke("CreateSwapChain", [&] { return sc.CreateSwapChain(*nriDevice, scDesc, m_SwapChain); });
         if (res != nri::Result::SUCCESS || !m_SwapChain) {
-            AXLE_CORE_ERROR("NRI SwapChain creation failed with error code: {0}", static_cast<int>(res));
+            KITE_CORE_ERROR("NRI SwapChain creation failed with error code: {0}", static_cast<int>(res));
             return false;
         }
 
@@ -90,7 +90,7 @@ namespace Axle::RHI {
         uint32_t textureNum = 0;
         nri::Texture* const* textures = sc.GetSwapChainTextures(*m_SwapChain, textureNum);
         if (!textures || textureNum == 0) {
-            AXLE_CORE_ERROR("Failed to query textures from created NRI SwapChain!");
+            KITE_CORE_ERROR("Failed to query textures from created NRI SwapChain!");
             sc.DestroySwapChain(m_SwapChain);
             m_SwapChain = nullptr;
             return false;
@@ -105,14 +105,14 @@ namespace Axle::RHI {
             // Semaphores for frame pacing (created with SWAPCHAIN_SEMAPHORE initial value)
             res = core.CreateFence(*nriDevice, nri::SWAPCHAIN_SEMAPHORE, m_Textures[i].AcquireSemaphore);
             if (res != nri::Result::SUCCESS) {
-                AXLE_CORE_ERROR("Failed to create SwapChain acquire semaphore for buffer {0}!", i);
+                KITE_CORE_ERROR("Failed to create SwapChain acquire semaphore for buffer {0}!", i);
                 DestroyNRIResources();
                 return false;
             }
 
             res = core.CreateFence(*nriDevice, nri::SWAPCHAIN_SEMAPHORE, m_Textures[i].ReleaseSemaphore);
             if (res != nri::Result::SUCCESS) {
-                AXLE_CORE_ERROR("Failed to create SwapChain release semaphore for buffer {0}!", i);
+                KITE_CORE_ERROR("Failed to create SwapChain release semaphore for buffer {0}!", i);
                 DestroyNRIResources();
                 return false;
             }
@@ -121,7 +121,7 @@ namespace Axle::RHI {
         // Create monotonic frame-in-flight CPU-GPU synchronization fence
         res = core.CreateFence(*nriDevice, 0, m_FrameFence);
         if (res != nri::Result::SUCCESS) {
-            AXLE_CORE_ERROR("Failed to create frame synchronization fence!");
+            KITE_CORE_ERROR("Failed to create frame synchronization fence!");
             DestroyNRIResources();
             return false;
         }
@@ -131,7 +131,7 @@ namespace Axle::RHI {
         for (uint32_t i = 0; i < m_Desc.FramesInFlight; ++i) {
             res = core.CreateCommandAllocator(*queue, m_Frames[i].CommandAllocator);
             if (res != nri::Result::SUCCESS) {
-                AXLE_CORE_ERROR("Failed to create Command Allocator for frame-in-flight slot {0}!", i);
+                KITE_CORE_ERROR("Failed to create Command Allocator for frame-in-flight slot {0}!", i);
                 DestroyNRIResources();
                 return false;
             }

@@ -1,50 +1,50 @@
 #include "RenderTestCommon.hpp"
-#include <Axle/RenderContracts.hpp>
+#include <Kite/RenderContracts.hpp>
 #include "RenderContractOracles.hpp"
-#include <Axle/RenderBackendPolicy.hpp>
-#include <Axle/LightingService.hpp>
-#include <Axle/RenderWorld.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIViewTargets.hpp>
-#include <Axle/SceneRenderSettings.hpp>
-#include <Axle/ViewContext.hpp>
+#include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/LightingService.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
+#include <Kite/SceneRenderSettings.hpp>
+#include <Kite/ViewContext.hpp>
 #include <cmath>
 #include <fstream>
 #include <limits>
 #include <sstream>
 #include <string>
 #include <vector>
-#include <Axle/LightingComponents.hpp>
+#include <Kite/LightingComponents.hpp>
 
-using namespace Axle;
-using namespace Axle::FroxelFogContract;
+using namespace Kite;
+using namespace Kite::FroxelFogContract;
 
-#ifndef AXLE_RHI_VIEW_TARGETS_SOURCE_PATH
-#define AXLE_RHI_VIEW_TARGETS_SOURCE_PATH "Engine/RHI/src/RHIViewTargets.cpp"
+#ifndef KITE_RHI_VIEW_TARGETS_SOURCE_PATH
+#define KITE_RHI_VIEW_TARGETS_SOURCE_PATH "Engine/RHI/src/RHIViewTargets.cpp"
 #endif
 
-#ifndef AXLE_RENDER_SERVICE_SOURCE_PATH
-#define AXLE_RENDER_SERVICE_SOURCE_PATH "Engine/SceneRendering/src/RenderService.cpp"
+#ifndef KITE_RENDER_SERVICE_SOURCE_PATH
+#define KITE_RENDER_SERVICE_SOURCE_PATH "Engine/SceneRendering/src/RenderService.cpp"
 #endif
 
-#ifndef AXLE_RHI_VIEWPORT_DESCRIPTOR_SOURCE_PATH
-#define AXLE_RHI_VIEWPORT_DESCRIPTOR_SOURCE_PATH "Engine/UI/src/RHIViewportDescriptor.cpp"
+#ifndef KITE_RHI_VIEWPORT_DESCRIPTOR_SOURCE_PATH
+#define KITE_RHI_VIEWPORT_DESCRIPTOR_SOURCE_PATH "Engine/UI/src/RHIViewportDescriptor.cpp"
 #endif
 
-#ifndef AXLE_SCENE_RENDERER_SOURCE_PATH
-#define AXLE_SCENE_RENDERER_SOURCE_PATH "Engine/SceneRendering/src/RHISceneRenderer.cpp"
+#ifndef KITE_SCENE_RENDERER_SOURCE_PATH
+#define KITE_SCENE_RENDERER_SOURCE_PATH "Engine/SceneRendering/src/RHISceneRenderer.cpp"
 #endif
 
-#ifndef AXLE_RENDER_CONTRACTS_SOURCE_PATH
-#define AXLE_RENDER_CONTRACTS_SOURCE_PATH "Engine/Renderer/src/RenderContracts.cpp"
+#ifndef KITE_RENDER_CONTRACTS_SOURCE_PATH
+#define KITE_RENDER_CONTRACTS_SOURCE_PATH "Engine/Renderer/src/RenderContracts.cpp"
 #endif
 
-#ifndef AXLE_VOLUMETRIC_FOG_SHADER_PATH
-#define AXLE_VOLUMETRIC_FOG_SHADER_PATH "Engine/Resources/Shaders/VolumetricFog.hlsl"
+#ifndef KITE_VOLUMETRIC_FOG_SHADER_PATH
+#define KITE_VOLUMETRIC_FOG_SHADER_PATH "Engine/Resources/Shaders/VolumetricFog.hlsl"
 #endif
 
-#ifndef AXLE_FROXEL_FOG_PASS_SOURCE_PATH
-#define AXLE_FROXEL_FOG_PASS_SOURCE_PATH "Engine/SceneRendering/src/Passes/FroxelFogPass.cpp"
+#ifndef KITE_FROXEL_FOG_PASS_SOURCE_PATH
+#define KITE_FROXEL_FOG_PASS_SOURCE_PATH "Engine/SceneRendering/src/Passes/FroxelFogPass.cpp"
 #endif
 
 namespace {
@@ -287,11 +287,11 @@ bool RunM15FroxelFogContractUnitTests() {
         RENDER_CHECK(!resolvedGL.EnableVolumetricFog,
             "M15-U6-01.1: OpenGL compatibility policy keeps volumetric fog disabled without mutating authored tier");
 
-        const std::string rhiViewTargetsSrc = ReadText(AXLE_RHI_VIEW_TARGETS_SOURCE_PATH);
-        const std::string renderContractsSrc = ReadText(AXLE_RENDER_CONTRACTS_SOURCE_PATH);
-        const std::string renderServiceSrc = ReadText(AXLE_RENDER_SERVICE_SOURCE_PATH);
-        const std::string viewportDescSrc = ReadText(AXLE_RHI_VIEWPORT_DESCRIPTOR_SOURCE_PATH);
-        const std::string sceneRendererSrc = ReadText(AXLE_SCENE_RENDERER_SOURCE_PATH);
+        const std::string rhiViewTargetsSrc = ReadText(KITE_RHI_VIEW_TARGETS_SOURCE_PATH);
+        const std::string renderContractsSrc = ReadText(KITE_RENDER_CONTRACTS_SOURCE_PATH);
+        const std::string renderServiceSrc = ReadText(KITE_RENDER_SERVICE_SOURCE_PATH);
+        const std::string viewportDescSrc = ReadText(KITE_RHI_VIEWPORT_DESCRIPTOR_SOURCE_PATH);
+        const std::string sceneRendererSrc = ReadText(KITE_SCENE_RENDERER_SOURCE_PATH);
         RENDER_CHECK(rhiViewTargetsSrc.find("FroxelScattering") != std::string::npos &&
                      rhiViewTargetsSrc.find("FroxelIntegrated") != std::string::npos &&
                      rhiViewTargetsSrc.find("FroxelHistory0") != std::string::npos &&
@@ -483,8 +483,8 @@ bool RunM15FroxelFogContractUnitTests() {
 
     // 9. Canonical shader & pass source parity checks
     {
-        const std::string fogShaderSrc = ReadText(AXLE_VOLUMETRIC_FOG_SHADER_PATH);
-        const std::string fogPassSrc = ReadText(AXLE_FROXEL_FOG_PASS_SOURCE_PATH);
+        const std::string fogShaderSrc = ReadText(KITE_VOLUMETRIC_FOG_SHADER_PATH);
+        const std::string fogPassSrc = ReadText(KITE_FROXEL_FOG_PASS_SOURCE_PATH);
         RENDER_CHECK(fogShaderSrc.find("CSInjectMedia") != std::string::npos &&
                      fogShaderSrc.find("CSIntegrate") != std::string::npos &&
                      fogShaderSrc.find("HenyeyGreenstein") != std::string::npos &&
@@ -604,9 +604,9 @@ bool RunM15FroxelFogContractUnitTests() {
             "M15-U6-02.2: area rect/disk in-scattering enforces single-sided backface rejection and disk area factor");
 
         // Canonical U6-C shader & RenderGraph wiring parity
-        const std::string fogShaderSrc = ReadText(AXLE_VOLUMETRIC_FOG_SHADER_PATH);
-        const std::string fogPassSrc = ReadText(AXLE_FROXEL_FOG_PASS_SOURCE_PATH);
-        const std::string scenePassesSrc = ReadText(AXLE_SCENE_PASSES_SOURCE_PATH);
+        const std::string fogShaderSrc = ReadText(KITE_VOLUMETRIC_FOG_SHADER_PATH);
+        const std::string fogPassSrc = ReadText(KITE_FROXEL_FOG_PASS_SOURCE_PATH);
+        const std::string scenePassesSrc = ReadText(KITE_SCENE_PASSES_SOURCE_PATH);
         RENDER_CHECK(fogShaderSrc.find("MultiLightBuffer") != std::string::npos &&
                      fogShaderSrc.find("CascadeReceiver") != std::string::npos &&
                      fogShaderSrc.find("LocalShadowReceiver") != std::string::npos &&
@@ -627,7 +627,7 @@ bool RunM15FroxelFogContractUnitTests() {
                      scenePassesSrc.find("m_ShadowPass->GetCascadedShadows().GetConstantsCBV()") != std::string::npos &&
                      scenePassesSrc.find("m_ShadowPass->GetLocalShadows().GetConstantsCBV()") != std::string::npos &&
                      scenePassesSrc.find("m_FroxelFogPass->SetFrameInputs(") != std::string::npos &&
-                     fogShaderSrc.find("AXLE_FOG_SHADOWS_DISABLED") != std::string::npos,
+                     fogShaderSrc.find("KITE_FOG_SHADOWS_DISABLED") != std::string::npos,
             "M15-U6-02.2: U6-C VolumetricFog.hlsl, FroxelFogPass.cpp, and RHISceneRendererPasses.cpp shadow/light bindings match");
     }
 
@@ -691,7 +691,7 @@ bool RunM15FroxelFogContractUnitTests() {
             "M15-U6-05.2: ambient-only scene activates scattering without inventing a directional sun");
 
         // M15-U6-05.1 pass order & shader parity source check
-        const std::string scenePassesSrc = ReadText(AXLE_SCENE_PASSES_SOURCE_PATH);
+        const std::string scenePassesSrc = ReadText(KITE_SCENE_PASSES_SOURCE_PATH);
         const size_t fogPos = scenePassesSrc.find("AddBorrowed(*m_FroxelFogPass)");
         const size_t transPos = scenePassesSrc.find("AddBorrowed(*m_TransparentAndRefractionPass)");
         const size_t partPos = scenePassesSrc.find("AddBorrowed(m_SkyboxAndResolvePass->ParticlesAndResolveStage())");

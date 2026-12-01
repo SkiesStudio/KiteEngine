@@ -1,5 +1,5 @@
-#include <Axle/NodeCanvasWidget.hpp>
-#include <Axle/MaterialGraphSession.hpp>
+#include <Kite/NodeCanvasWidget.hpp>
+#include <Kite/MaterialGraphSession.hpp>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <algorithm>
@@ -12,7 +12,7 @@
 
 namespace {
 
-    using namespace Axle;
+    using namespace Kite;
 
     struct ImGuiTestContext {
         ImGuiContext* Previous = nullptr;
@@ -400,7 +400,7 @@ namespace {
         callbacks.OnDropPayload = [&](std::string_view payloadType,
                                       std::string_view payloadData,
                                       std::array<float, 2> graphPos) -> uint64_t {
-            if (payloadType == "AXLE_NODE_TYPE") {
+            if (payloadType == "KITE_NODE_TYPE") {
                 return session.AddNode(std::string(payloadData), graphPos);
             }
             return 0;
@@ -543,7 +543,7 @@ namespace {
 
         // 7. External palette drop forwards exact graph-space coordinate.
         const uint64_t droppedID = canvas.AcceptExternalDrop(
-            "AXLE_NODE_TYPE", "Fresnel", canvas.GraphToScreen({820.0f, 420.0f}), callbacks);
+            "KITE_NODE_TYPE", "Fresnel", canvas.GraphToScreen({820.0f, 420.0f}), callbacks);
         CHECK(droppedID != 0 && session.FindNode(droppedID)->Type == "Fresnel");
         CHECK(std::abs(session.FindNode(droppedID)->EditorPosition[0] - 820.0f) < 1.0f);
         CHECK(std::abs(session.FindNode(droppedID)->EditorPosition[1] - 420.0f) < 1.0f);

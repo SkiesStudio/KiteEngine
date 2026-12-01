@@ -1,8 +1,8 @@
-#include <Axle/RHI/RHITransientResources.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHITransientResources.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
     RHITransientView MakeTransientView(const RHITexture& texture) {
         return {texture.GetDesc(), texture.AcquireLease(), texture.GetNative(), nullptr,
             texture.GetSRV(), texture.GetRTV(), texture.GetDSV(), nullptr, texture.GetUAV()};

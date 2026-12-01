@@ -1,19 +1,19 @@
 #pragma once
 
-#include <Axle/ScriptableEntity.hpp>
-#include <Axle/ScriptRegistry.hpp>
-#include <Axle/ScriptField.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/ScriptRegistry.hpp>
+#include <Kite/ScriptField.hpp>
 
-class SoldierAnimationScript : public Axle::ScriptableEntity {
+class SoldierAnimationScript : public Kite::ScriptableEntity {
 public:
     float BasePlaybackSpeed = 1.0f;
     float WalkSpeedThreshold = 0.20f;
     float RunSpeedThreshold = 3.80f;
 
-    static void RegisterFields(Axle::ScriptFieldRegistry& reg);
+    static void RegisterFields(Kite::ScriptFieldRegistry& reg);
 
     void OnCreate() override;
-    void OnFixedUpdate(Axle::Timestep ts) override;
+    void OnFixedUpdate(Kite::Timestep ts) override;
 
 private:
     enum class LocomotionGait {

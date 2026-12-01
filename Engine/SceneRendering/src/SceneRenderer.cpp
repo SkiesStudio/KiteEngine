@@ -1,25 +1,25 @@
-#include <Axle/SceneRenderer.hpp>
-#include <Axle/LocalShadowMap.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/CameraComponents.hpp>
-#include <Axle/RenderCommand.hpp>
-#include <Axle/Window.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Texture2D.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/ParticleRenderer.hpp>
-#include <Axle/GLVFXCompatibilityAdapter.hpp>
-#include <Axle/SceneExtraction.hpp>
-#include <Axle/SceneLighting.hpp>
-#include <Axle/BuiltinSceneShader.hpp>
-#include <Axle/PhysicsEngine.hpp>
+#include <Kite/SceneRenderer.hpp>
+#include <Kite/LocalShadowMap.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/CameraComponents.hpp>
+#include <Kite/RenderCommand.hpp>
+#include <Kite/Window.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Texture2D.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/ParticleRenderer.hpp>
+#include <Kite/GLVFXCompatibilityAdapter.hpp>
+#include <Kite/SceneExtraction.hpp>
+#include <Kite/SceneLighting.hpp>
+#include <Kite/BuiltinSceneShader.hpp>
+#include <Kite/PhysicsEngine.hpp>
 
 #include <algorithm>
 #include <filesystem>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         void UploadSkinPaletteFromSnapshot(SkinningPipeline& pipeline,
@@ -76,7 +76,7 @@ namespace Axle {
             m_InternalDebugRenderer = std::make_unique<PhysicsDebugRenderer>();
         }
 
-        AXLE_CORE_INFO("SceneRenderer: Decoupled Multi-Pass Graphics Pipeline successfully initialized.");
+        KITE_CORE_INFO("SceneRenderer: Decoupled Multi-Pass Graphics Pipeline successfully initialized.");
     }
 
     void SceneRenderer::InitShaders() {
@@ -87,11 +87,11 @@ namespace Axle {
         std::string fragmentSrc = FileSystem::ReadTextFile(fragPath);
 
         if (vertexSrc.empty() || fragmentSrc.empty()) {
-            AXLE_CORE_WARN("SceneRenderer: Shader files not found at '{0}'. Using fallback embedded PBR shaders.", vertPath.string());
+            KITE_CORE_WARN("SceneRenderer: Shader files not found at '{0}'. Using fallback embedded PBR shaders.", vertPath.string());
             vertexSrc=std::string(GetBuiltinSceneVertexShader());
             fragmentSrc=std::string(GetBuiltinSceneFragmentShader());
         } else {
-            AXLE_CORE_INFO("SceneRenderer: Loaded PBR shaders from '{0}' and '{1}'", vertPath.string(), fragPath.string());
+            KITE_CORE_INFO("SceneRenderer: Loaded PBR shaders from '{0}' and '{1}'", vertPath.string(), fragPath.string());
         }
 
         m_Shader = std::make_shared<Shader>(vertexSrc, fragmentSrc);

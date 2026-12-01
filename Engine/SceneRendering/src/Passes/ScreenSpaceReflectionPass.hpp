@@ -2,29 +2,29 @@
 
 #include "HiZGenerationPass.hpp"
 #include "PassShaderUtils.hpp"
-#include <Axle/RenderGraph.hpp>
-#include <Axle/RenderPass.hpp>
-#include <Axle/RenderWorld.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIDescriptorRing.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHISampler.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHIViewTargets.hpp>
+#include <Kite/RenderGraph.hpp>
+#include <Kite/RenderPass.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIDescriptorRing.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHISampler.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
 #include <glm/mat4x4.hpp>
 #include <array>
 #include <memory>
 #include <optional>
 #include <vector>
 
-namespace Axle {
+namespace Kite {
     class PerspectiveCamera;
     struct SceneRenderSettings;
 }
 
-namespace Axle::Passes {
+namespace Kite::Passes {
     class EnvironmentCoordinator;
     struct ScreenSpaceReflectionResources {
         RenderGraph::Resource SceneColor, Input, SceneDepth, Depth, SceneNormal, Storage;

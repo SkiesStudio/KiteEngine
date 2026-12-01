@@ -1,13 +1,13 @@
-#include <Axle/SceneData.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PhysicsComponents.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/LightingComponents.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/ComponentCodec.hpp>
-#include <Axle/JobSystem.hpp>
+#include <Kite/SceneData.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/LightingComponents.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/ComponentCodec.hpp>
+#include <Kite/JobSystem.hpp>
 
 #include <iostream>
 #include <cassert>
@@ -26,26 +26,26 @@ namespace {
     bool TestSceneDataLifecycle() {
         std::cout << "[RUN] TestSceneDataLifecycle..." << std::endl;
 
-        Axle::SceneData scene;
+        Kite::SceneData scene;
         TEST_ASSERT(scene.GetSceneGeneration() == 1, "Initial generation should be 1");
         TEST_ASSERT(scene.GetTransformRevision() == 1, "Initial transform revision should be 1");
 
-        Axle::Entity e1 = scene.CreateEntity("Entity1");
+        Kite::Entity e1 = scene.CreateEntity("Entity1");
         TEST_ASSERT(e1, "Entity1 must be valid");
         TEST_ASSERT(e1.GetName() == "Entity1", "Entity1 tag mismatch");
-        TEST_ASSERT(e1.HasComponent<Axle::IDComponent>(), "IDComponent missing");
-        TEST_ASSERT(e1.HasComponent<Axle::TagComponent>(), "TagComponent missing");
-        TEST_ASSERT(e1.HasComponent<Axle::TransformComponent>(), "TransformComponent missing");
-        TEST_ASSERT(e1.HasComponent<Axle::HierarchyComponent>(), "HierarchyComponent missing");
+        TEST_ASSERT(e1.HasComponent<Kite::IDComponent>(), "IDComponent missing");
+        TEST_ASSERT(e1.HasComponent<Kite::TagComponent>(), "TagComponent missing");
+        TEST_ASSERT(e1.HasComponent<Kite::TransformComponent>(), "TransformComponent missing");
+        TEST_ASSERT(e1.HasComponent<Kite::HierarchyComponent>(), "HierarchyComponent missing");
 
-        Axle::UUID uuid1 = e1.GetUUID();
+        Kite::UUID uuid1 = e1.GetUUID();
         TEST_ASSERT((uint64_t)uuid1 != 0, "UUID must be non-zero");
         TEST_ASSERT(scene.GetEntityByUUID(uuid1) == e1, "GetEntityByUUID lookup must return e1");
 
-        Axle::Entity e2 = scene.CreateEntityWithUUID(Axle::UUID(9999), "Entity2");
-        TEST_ASSERT(e2.GetUUID() == Axle::UUID(9999), "UUID mismatch for e2");
-        TEST_ASSERT(scene.GetEntityByUUID(Axle::UUID(9999)) == e2, "Lookup for 9999 must succeed");
-        TEST_ASSERT(!scene.CreateEntityWithUUID(Axle::UUID(9999)), "Duplicate scene UUID must be rejected");
+        Kite::Entity e2 = scene.CreateEntityWithUUID(Kite::UUID(9999), "Entity2");
+        TEST_ASSERT(e2.GetUUID() == Kite::UUID(9999), "UUID mismatch for e2");
+        TEST_ASSERT(scene.GetEntityByUUID(Kite::UUID(9999)) == e2, "Lookup for 9999 must succeed");
+        TEST_ASSERT(!scene.CreateEntityWithUUID(Kite::UUID(9999)), "Duplicate scene UUID must be rejected");
 
         uint32_t genBefore = scene.GetSceneGeneration();
         uint64_t revBefore = scene.GetTransformRevision();
@@ -55,9 +55,9 @@ namespace {
         TEST_ASSERT(scene.GetTransformRevision() > revBefore, "Transform revision must increase after destroy");
 
         scene.Clear();
-        TEST_ASSERT(!scene.GetEntityByUUID(Axle::UUID(9999)), "All entities cleared");
-        auto recreated = scene.CreateEntityWithUUID(Axle::UUID(9999));
-        TEST_ASSERT(recreated && scene.GetEntityByUUID(Axle::UUID(9999)) == recreated,
+        TEST_ASSERT(!scene.GetEntityByUUID(Kite::UUID(9999)), "All entities cleared");
+        auto recreated = scene.CreateEntityWithUUID(Kite::UUID(9999));
+        TEST_ASSERT(recreated && scene.GetEntityByUUID(Kite::UUID(9999)) == recreated,
             "A UUID is reusable after clearing the scene");
 
         std::cout << "[PASS] TestSceneDataLifecycle" << std::endl;
@@ -67,10 +67,10 @@ namespace {
     bool TestSceneDataHierarchyAndCycleRejection() {
         std::cout << "[RUN] TestSceneDataHierarchyAndCycleRejection..." << std::endl;
 
-        Axle::SceneData scene;
-        Axle::Entity root = scene.CreateEntity("Root");
-        Axle::Entity child = scene.CreateEntity("Child");
-        Axle::Entity grandchild = scene.CreateEntity("Grandchild");
+        Kite::SceneData scene;
+        Kite::Entity root = scene.CreateEntity("Root");
+        Kite::Entity child = scene.CreateEntity("Child");
+        Kite::Entity grandchild = scene.CreateEntity("Grandchild");
 
         child.SetParent(root, false);
         grandchild.SetParent(child, false);
@@ -102,13 +102,13 @@ namespace {
     bool TestSceneDataTransformEvaluation() {
         std::cout << "[RUN] TestSceneDataTransformEvaluation..." << std::endl;
 
-        Axle::SceneData scene;
-        Axle::Entity parent = scene.CreateEntity("Parent");
-        Axle::Entity child = scene.CreateEntity("Child");
+        Kite::SceneData scene;
+        Kite::Entity parent = scene.CreateEntity("Parent");
+        Kite::Entity child = scene.CreateEntity("Child");
         child.SetParent(parent, false);
 
-        parent.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(10.0f, 0.0f, 0.0f);
-        child.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(0.0f, 5.0f, 0.0f);
+        parent.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(10.0f, 0.0f, 0.0f);
+        child.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(0.0f, 5.0f, 0.0f);
 
         uint64_t rev0 = scene.GetTransformRevision();
         scene.UpdateWorldTransforms();
@@ -121,7 +121,7 @@ namespace {
         TEST_ASSERT(std::abs(worldPos.y - 5.0f) < 1e-4f, "Child world Y must be 5");
 
         // Recompute world transform specifically
-        parent.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(20.0f, 0.0f, 0.0f);
+        parent.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(20.0f, 0.0f, 0.0f);
         glm::mat4 recomputed = child.RecomputeWorldTransform();
         glm::vec3 recomputedPos = glm::vec3(recomputed[3]);
         TEST_ASSERT(std::abs(recomputedPos.x - 20.0f) < 1e-4f, "Child recomputed X must be 20");
@@ -133,33 +133,33 @@ namespace {
 
     bool TestSceneDataComponentCodecsAndCopy() {
         // Concrete component providers are explicitly installed by composition.
-        Axle::RegisterRuntimeComponentCodecs();
+        Kite::RegisterRuntimeComponentCodecs();
         std::cout << "[RUN] TestSceneDataComponentCodecsAndCopy..." << std::endl;
 
-        auto srcScene = std::make_shared<Axle::SceneData>();
-        Axle::Entity e = srcScene->CreateEntity("CustomEntity");
-        e.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(1.0f, 2.0f, 3.0f);
+        auto srcScene = std::make_shared<Kite::SceneData>();
+        Kite::Entity e = srcScene->CreateEntity("CustomEntity");
+        e.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(1.0f, 2.0f, 3.0f);
 
         // Add DirectionalLightComponent
-        auto& dlc = e.AddComponent<Axle::DirectionalLightComponent>();
+        auto& dlc = e.AddComponent<Kite::DirectionalLightComponent>();
         dlc.Color = glm::vec3(1.0f, 0.8f, 0.6f);
         dlc.Intensity = 5.0f;
 
         // Add RigidBody3D & CollisionShape3D
-        auto& rb = e.AddComponent<Axle::RigidBody3D>();
+        auto& rb = e.AddComponent<Kite::RigidBody3D>();
         rb.Mass = 10.0f;
         rb.IsDynamic = true;
 
-        auto& cs = e.AddComponent<Axle::CollisionShape3D>();
-        cs.ShapeType = Axle::CollisionShapeType::Box;
+        auto& cs = e.AddComponent<Kite::CollisionShape3D>();
+        cs.ShapeType = Kite::CollisionShapeType::Box;
         cs.HalfExtent = glm::vec3(0.5f);
 
         // Add ScriptStackComponent
-        auto& stack = e.AddComponent<Axle::ScriptStackComponent>("TestScript");
+        auto& stack = e.AddComponent<Kite::ScriptStackComponent>("TestScript");
         stack.PrimarySlot()->FloatFields["Speed"] = 12.5f;
 
         // Add VolumetricFogComponent
-        auto& vfc = e.AddComponent<Axle::VolumetricFogComponent>();
+        auto& vfc = e.AddComponent<Kite::VolumetricFogComponent>();
         vfc.Enabled = true;
         vfc.Density = 0.065f;
         vfc.HeightFalloff = 0.18f;
@@ -169,29 +169,29 @@ namespace {
         vfc.Intensity = 1.35f;
 
         // Perform Deep Copy via SceneData::Copy
-        auto dstScene = Axle::SceneData::Copy(srcScene);
+        auto dstScene = Kite::SceneData::Copy(srcScene);
         TEST_ASSERT(dstScene != nullptr, "Copy must succeed");
 
-        Axle::Entity copied = dstScene->GetEntityByUUID(e.GetUUID());
+        Kite::Entity copied = dstScene->GetEntityByUUID(e.GetUUID());
         TEST_ASSERT(copied, "Copied entity must exist with same UUID");
         TEST_ASSERT(copied.GetName() == "CustomEntity", "Tag must match");
 
         // Verify TransformComponent
-        TEST_ASSERT(copied.HasComponent<Axle::TransformComponent>(), "Must have TransformComponent");
-        glm::vec3 t = copied.GetComponent<Axle::TransformComponent>().Translation;
+        TEST_ASSERT(copied.HasComponent<Kite::TransformComponent>(), "Must have TransformComponent");
+        glm::vec3 t = copied.GetComponent<Kite::TransformComponent>().Translation;
         TEST_ASSERT(std::abs(t.x - 1.0f) < 1e-4f && std::abs(t.y - 2.0f) < 1e-4f && std::abs(t.z - 3.0f) < 1e-4f, "Translation must match");
 
         // Verify DirectionalLightComponent
-        TEST_ASSERT(copied.HasComponent<Axle::DirectionalLightComponent>(), "Must have DirectionalLightComponent");
-        TEST_ASSERT(copied.GetComponent<Axle::DirectionalLightComponent>().Intensity == 5.0f, "Light intensity must match");
+        TEST_ASSERT(copied.HasComponent<Kite::DirectionalLightComponent>(), "Must have DirectionalLightComponent");
+        TEST_ASSERT(copied.GetComponent<Kite::DirectionalLightComponent>().Intensity == 5.0f, "Light intensity must match");
 
         // Verify RigidBody3D
-        TEST_ASSERT(copied.HasComponent<Axle::RigidBody3D>(), "Must have RigidBody3D");
-        TEST_ASSERT(copied.GetComponent<Axle::RigidBody3D>().Mass == 10.0f, "Mass must match");
+        TEST_ASSERT(copied.HasComponent<Kite::RigidBody3D>(), "Must have RigidBody3D");
+        TEST_ASSERT(copied.GetComponent<Kite::RigidBody3D>().Mass == 10.0f, "Mass must match");
 
         // Verify ScriptStackComponent
-        TEST_ASSERT(copied.HasComponent<Axle::ScriptStackComponent>(), "Must have ScriptStackComponent");
-        const auto& copiedStack = copied.GetComponent<Axle::ScriptStackComponent>();
+        TEST_ASSERT(copied.HasComponent<Kite::ScriptStackComponent>(), "Must have ScriptStackComponent");
+        const auto& copiedStack = copied.GetComponent<Kite::ScriptStackComponent>();
         TEST_ASSERT(!copiedStack.Empty(), "ScriptStackComponent must have 1 slot");
         const auto* copiedSlot = copiedStack.PrimarySlot();
         TEST_ASSERT(copiedSlot->ScriptName == "TestScript", "Script name must match");
@@ -199,8 +199,8 @@ namespace {
         TEST_ASSERT(copiedSlot->GetInstance() == nullptr, "Runtime instance must be null in copied scene");
 
         // Verify VolumetricFogComponent codec & serialization round trip
-        TEST_ASSERT(copied.HasComponent<Axle::VolumetricFogComponent>(), "Must have VolumetricFogComponent");
-        const auto& copiedFog = copied.GetComponent<Axle::VolumetricFogComponent>();
+        TEST_ASSERT(copied.HasComponent<Kite::VolumetricFogComponent>(), "Must have VolumetricFogComponent");
+        const auto& copiedFog = copied.GetComponent<Kite::VolumetricFogComponent>();
         TEST_ASSERT(copiedFog.Enabled &&
                     std::abs(copiedFog.Density - 0.065f) < 1e-5f &&
                     std::abs(copiedFog.HeightFalloff - 0.18f) < 1e-5f &&
@@ -212,18 +212,18 @@ namespace {
                     std::abs(copiedFog.Intensity - 1.35f) < 1e-5f,
             "VolumetricFogComponent fields must survive codec deep copy");
 
-        Axle::SceneSerializer fogWriter(srcScene.get());
+        Kite::SceneSerializer fogWriter(srcScene.get());
         const std::string fogYaml = fogWriter.SerializeToString();
         TEST_ASSERT(fogYaml.find("VolumetricFogComponent:") != std::string::npos,
             "SceneSerializer must serialize VolumetricFogComponent");
-        auto restoredFogScene = std::make_shared<Axle::SceneData>();
-        Axle::SceneSerializer fogReader(restoredFogScene.get());
+        auto restoredFogScene = std::make_shared<Kite::SceneData>();
+        Kite::SceneSerializer fogReader(restoredFogScene.get());
         TEST_ASSERT(fogReader.DeserializeFromString(fogYaml),
             "SceneSerializer must deserialize VolumetricFogComponent");
-        Axle::Entity restoredFogEntity = restoredFogScene->GetEntityByUUID(e.GetUUID());
-        TEST_ASSERT(restoredFogEntity && restoredFogEntity.HasComponent<Axle::VolumetricFogComponent>(),
+        Kite::Entity restoredFogEntity = restoredFogScene->GetEntityByUUID(e.GetUUID());
+        TEST_ASSERT(restoredFogEntity && restoredFogEntity.HasComponent<Kite::VolumetricFogComponent>(),
             "Restored entity must carry VolumetricFogComponent");
-        const auto& rf = restoredFogEntity.GetComponent<Axle::VolumetricFogComponent>();
+        const auto& rf = restoredFogEntity.GetComponent<Kite::VolumetricFogComponent>();
         TEST_ASSERT(rf.Enabled &&
                     std::abs(rf.Density - 0.065f) < 1e-5f &&
                     std::abs(rf.HeightFalloff - 0.18f) < 1e-5f &&
@@ -239,8 +239,8 @@ namespace {
     bool TestSceneDataPassiveExtensionPreservation() {
         std::cout << "[RUN] TestSceneDataPassiveExtensionPreservation..." << std::endl;
 
-        auto srcScene = std::make_shared<Axle::SceneData>();
-        Axle::Entity entity = srcScene->CreateEntity("VehicleCarrier");
+        auto srcScene = std::make_shared<Kite::SceneData>();
+        Kite::Entity entity = srcScene->CreateEntity("VehicleCarrier");
 
         // Store arbitrary passive extension sections (e.g. unknown plugin or VehicleComponent)
         std::vector<std::string> lines = {
@@ -256,19 +256,19 @@ namespace {
         TEST_ASSERT(sections->at(0).SectionName == "VehicleComponent", "Section name mismatch");
 
         // 1. Serialize to string
-        Axle::SceneSerializer serializer(srcScene.get());
+        Kite::SceneSerializer serializer(srcScene.get());
         std::string serialized = serializer.SerializeToString();
         TEST_ASSERT(!serialized.empty(), "Serialized string must not be empty");
         TEST_ASSERT(serialized.find("VehicleComponent:") != std::string::npos, "Serialized output must contain VehicleComponent");
         TEST_ASSERT(serialized.find("Mass: 1500.0") != std::string::npos, "Serialized output must contain Vehicle lines");
 
         // 2. Deserialize into a clean new SceneData
-        auto restoredScene = std::make_shared<Axle::SceneData>();
-        Axle::SceneSerializer deserializer(restoredScene.get());
+        auto restoredScene = std::make_shared<Kite::SceneData>();
+        Kite::SceneSerializer deserializer(restoredScene.get());
         bool deserialized = deserializer.DeserializeFromString(serialized);
         TEST_ASSERT(deserialized, "Deserialization must succeed");
 
-        Axle::Entity restoredEntity = restoredScene->GetEntityByUUID(entity.GetUUID());
+        Kite::Entity restoredEntity = restoredScene->GetEntityByUUID(entity.GetUUID());
         TEST_ASSERT(restoredEntity, "Restored entity must be valid");
         TEST_ASSERT(restoredScene->HasPassiveSections(restoredEntity), "Restored entity must preserve passive section");
 
@@ -278,8 +278,8 @@ namespace {
         TEST_ASSERT(restoredSections->at(0).Lines.size() == 3, "Restored lines count must be 3");
 
         // 3. Deep copy must also preserve passive sections
-        auto copiedScene = Axle::SceneData::Copy(restoredScene);
-        Axle::Entity copiedEntity = copiedScene->GetEntityByUUID(entity.GetUUID());
+        auto copiedScene = Kite::SceneData::Copy(restoredScene);
+        Kite::Entity copiedEntity = copiedScene->GetEntityByUUID(entity.GetUUID());
         TEST_ASSERT(copiedEntity, "Copied entity must be valid");
         TEST_ASSERT(copiedScene->HasPassiveSections(copiedEntity), "Copied entity must preserve passive section");
 
@@ -291,14 +291,14 @@ namespace {
         std::cout << "[RUN] TestSceneFacadeParity..." << std::endl;
 
         // Verify that Scene correctly inherits SceneData and works interchangeably
-        auto scene = std::make_shared<Axle::Scene>();
-        Axle::SceneData* sceneData = scene.get();
+        auto scene = std::make_shared<Kite::Scene>();
+        Kite::SceneData* sceneData = scene.get();
 
-        Axle::Entity e = sceneData->CreateEntity("FacadeEntity");
+        Kite::Entity e = sceneData->CreateEntity("FacadeEntity");
         TEST_ASSERT(e.GetScene() == scene.get(), "Entity GetScene must return Scene*");
         TEST_ASSERT(e.GetSceneData() == sceneData, "Entity GetSceneData must return SceneData*");
 
-        e.GetComponent<Axle::TransformComponent>().Translation = glm::vec3(5.0f, 10.0f, 15.0f);
+        e.GetComponent<Kite::TransformComponent>().Translation = glm::vec3(5.0f, 10.0f, 15.0f);
         scene->UpdateWorldTransforms();
 
         glm::mat4 world = sceneData->GetWorldTransform((entt::entity)e);
@@ -306,9 +306,9 @@ namespace {
         TEST_ASSERT(std::abs(pos.x - 5.0f) < 1e-4f && std::abs(pos.y - 10.0f) < 1e-4f && std::abs(pos.z - 15.0f) < 1e-4f, "Transform must match through SceneData");
 
         // Scene deep copy
-        auto sceneCopy = Axle::Scene::Copy(scene);
+        auto sceneCopy = Kite::Scene::Copy(scene);
         TEST_ASSERT(sceneCopy != nullptr, "Scene::Copy must succeed");
-        Axle::Entity copiedEntity = sceneCopy->GetEntityByUUID(e.GetUUID());
+        Kite::Entity copiedEntity = sceneCopy->GetEntityByUUID(e.GetUUID());
         TEST_ASSERT(copiedEntity, "Entity must exist in SceneCopy");
         TEST_ASSERT(copiedEntity.GetName() == "FacadeEntity", "Name must match");
 
@@ -319,10 +319,10 @@ namespace {
     bool TestDirtyOnlyEffectiveTransformRevision() {
         std::cout << "[RUN] TestDirtyOnlyEffectiveTransformRevision..." << std::endl;
 
-        Axle::Scene scene;
-        Axle::Entity flat = scene.CreateEntity("Flat");
+        Kite::Scene scene;
+        Kite::Entity flat = scene.CreateEntity("Flat");
         for (int i = 0; i < 128; ++i) scene.CreateEntity("Static prop");
-        flat.GetComponent<Axle::TransformComponent>().Translation = {1.0f, 2.0f, 3.0f};
+        flat.GetComponent<Kite::TransformComponent>().Translation = {1.0f, 2.0f, 3.0f};
         scene.UpdateWorldTransforms();
 
         const uint64_t eff0 = scene.GetEffectiveTransformRevision();
@@ -337,12 +337,12 @@ namespace {
         TEST_ASSERT(scene.GetTransformPropagationMetrics().VisitedTransforms == initialMetrics.VisitedTransforms,
             "Idle transform propagation visits zero transforms");
 
-        flat.GetComponent<Axle::TransformComponent>().Translation.x = 4.0f;
+        flat.GetComponent<Kite::TransformComponent>().Translation.x = 4.0f;
         scene.UpdateWorldTransforms();
         const uint64_t eff1 = scene.GetEffectiveTransformRevision();
         TEST_ASSERT(eff1 > eff0, "U11-A4: moving flat entity increments EffectiveTransformRevision");
 
-        Axle::Entity child = scene.CreateEntity("Child");
+        Kite::Entity child = scene.CreateEntity("Child");
         child.SetParent(flat, false);
         scene.UpdateWorldTransforms();
         const uint64_t eff2 = scene.GetEffectiveTransformRevision();
@@ -355,7 +355,7 @@ namespace {
         TEST_ASSERT(scene.GetEffectiveTransformRevision() == eff2,
             "U11-A4: idle hierarchical scene keeps EffectiveTransformRevision unchanged");
 
-        flat.GetComponent<Axle::TransformComponent>().Translation.y = 9.0f;
+        flat.GetComponent<Kite::TransformComponent>().Translation.y = 9.0f;
         scene.UpdateWorldTransforms();
         TEST_ASSERT(scene.GetEffectiveTransformRevision() > eff2,
             "U11-A4: moving parent increments EffectiveTransformRevision on hierarchical scene");
@@ -366,11 +366,11 @@ namespace {
             "Tracked transform edits skip hierarchy rebuild and reconciliation");
         TEST_ASSERT(child.GetWorldTransform()[3].y == 9.0f, "The tracked child inherits the new world position");
 
-        child.GetComponent<Axle::HierarchyComponent>().InheritTransform = false;
+        child.GetComponent<Kite::HierarchyComponent>().InheritTransform = false;
         scene.UpdateWorldTransforms();
         TEST_ASSERT(child.GetWorldTransform()[3].y == 0.0f, "An inheritance edit is reflected at the next boundary");
 
-        auto& untracked = scene.GetRegistry().get<Axle::TransformComponent>(flat);
+        auto& untracked = scene.GetRegistry().get<Kite::TransformComponent>(flat);
         untracked.Translation.x = 12.0f;
         scene.UpdateWorldTransforms();
         TEST_ASSERT(flat.GetWorldTransform()[3].x == 4.0f, "Default propagation uses tracked writes");
@@ -388,10 +388,10 @@ namespace {
 
 int main() {
     std::cout << "=================================================" << std::endl;
-    std::cout << "  Axle SceneData & Bridge Boundaries Unit Tests  " << std::endl;
+    std::cout << "  Kite SceneData & Bridge Boundaries Unit Tests  " << std::endl;
     std::cout << "=================================================" << std::endl;
 
-    Axle::JobSystem::Init(4);
+    Kite::JobSystem::Init(4);
 
     bool allPassed = true;
     allPassed &= TestSceneDataLifecycle();
@@ -402,7 +402,7 @@ int main() {
     allPassed &= TestSceneFacadeParity();
     allPassed &= TestDirtyOnlyEffectiveTransformRevision();
 
-    Axle::JobSystem::Shutdown();
+    Kite::JobSystem::Shutdown();
 
     if (allPassed) {
         std::cout << "=================================================" << std::endl;

@@ -1,11 +1,11 @@
 #include "PluginEditorServices.hpp"
 #include <imgui.h>
-#include <Axle/JobSystem.hpp>
+#include <Kite/JobSystem.hpp>
 #include <map>
 #include <thread>
 #include <cstring>
 
-namespace Axle {
+namespace Kite {
 namespace {
 using Registry = PluginRuntime::RegistrationRegistry;
 template<class F> bool Checked(F&& fn) noexcept { try { return fn(); } catch (...) { return false; } }
@@ -32,7 +32,7 @@ PluginEditorServices::PluginEditorServices(PluginServiceSession& runtime, Regist
 PluginEditorServices::~PluginEditorServices() { Stop(); }
 bool PluginEditorServices::Bind(std::string& error) {
     if (m_State->Alive || m_State->Thread != std::this_thread::get_id() || !ImGui::GetCurrentContext()) { error = "Editor services require the host GUI context and owner thread"; return false; }
-    if (!m_Runtime.Services().SdkFingerprint || std::strcmp(m_Runtime.Services().SdkFingerprint, AxleEditorHost_SdkFingerprint()) != 0) { error = "Editor host SDK does not match the Runtime host"; return false; }
+    if (!m_Runtime.Services().SdkFingerprint || std::strcmp(m_Runtime.Services().SdkFingerprint, KiteEditorHost_SdkFingerprint()) != 0) { error = "Editor host SDK does not match the Runtime host"; return false; }
     SDK::EditorServices api{}; api.StructSize = sizeof(api); api.Version = SDK::Version; api.User = m_State.get();
     api.Context = [](void* user) -> const void* { const auto* state = static_cast<State*>(user); return state->Access() ? ImGui::GetCurrentContext() : nullptr; };
     api.RegisterInspector = [](void* user, std::uint64_t owner, const char* type, SDK::InspectorDraw draw, void* context) -> bool {
@@ -46,7 +46,7 @@ bool PluginEditorServices::Bind(std::string& error) {
             inspector->Owner = owner; inspector->Type = type; inspector->Draw = draw; inspector->User = context;
             struct Token { std::weak_ptr<State> State; std::shared_ptr<Inspector> Entry; };
             auto token = std::make_unique<Token>(Token{state->weak_from_this(), inspector});
-            if (!Registry::RegisterFor(state->RegistryState, owner, ("axle.native.inspector/" + inspector->Type).c_str(), token.get(), [](void* resource) {
+            if (!Registry::RegisterFor(state->RegistryState, owner, ("kite.native.inspector/" + inspector->Type).c_str(), token.get(), [](void* resource) {
                 std::unique_ptr<Token> token(static_cast<Token*>(resource)); token->Entry->Active = false;
                 if (auto state = token->State.lock()) { const auto entry = state->Inspectors.find(token->Entry->Type); if (entry != state->Inspectors.end() && entry->second == token->Entry) state->Inspectors.erase(entry); }
             })) return false;
@@ -61,14 +61,14 @@ bool PluginEditorServices::Bind(std::string& error) {
         return Checked([&] { auto* state = static_cast<State*>(user); if (!state->CanDraw() || !label) return false; const bool changed = ImGui::Button(label); state->Changed |= changed; return changed; });
     };
     m_State->Alive = true;
-    if (!AxleEditorHost_BindV1(&api)) { m_State->Alive = false; error = "Could not bind canonical Editor services"; return false; }
-    m_Runtime.SetEditorServices(AxleEditorHost_GetV1(), m_State); error.clear(); return true;
+    if (!KiteEditorHost_BindV1(&api)) { m_State->Alive = false; error = "Could not bind canonical Editor services"; return false; }
+    m_Runtime.SetEditorServices(KiteEditorHost_GetV1(), m_State); error.clear(); return true;
 }
 void PluginEditorServices::Stop() {
     if (!m_State->Alive || m_State->Thread != std::this_thread::get_id()) return;
     m_State->Alive = false; m_Runtime.SetEditorServices(nullptr, {});
     for (auto& [id, inspector] : m_State->Inspectors) inspector->Active = false;
-    m_State->Inspectors.clear(); AxleEditorHost_UnbindV1(m_State.get());
+    m_State->Inspectors.clear(); KiteEditorHost_UnbindV1(m_State.get());
 }
 bool PluginEditorServices::DrawComponents(Entity entity) {
     if (!m_State->Access() || !entity) return false;

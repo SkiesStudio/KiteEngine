@@ -1,5 +1,5 @@
-#include <Axle/StaticMeshlet.hpp>
-#include <Axle/AssetSerializer.hpp>
+#include <Kite/StaticMeshlet.hpp>
+#include <Kite/AssetSerializer.hpp>
 
 #include <meshoptimizer.h>
 
@@ -14,7 +14,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
 
@@ -172,7 +172,7 @@ namespace Axle {
 
     SHA256Digest StaticMeshletBuilder::ComputeProfileHash(const StaticMeshletProfile& profile) {
         SHA256Hasher h;
-        h.Update("AXLE_STATIC_MESHLET_PROFILE_V1");
+        h.Update("KITE_STATIC_MESHLET_PROFILE_V1");
         h.UpdateU32(profile.MaxVertices);
         h.UpdateU32(profile.MaxTriangles);
         uint32_t coneWeightBits = 0u;
@@ -184,9 +184,9 @@ namespace Axle {
         return h.Finalize();
     }
 
-    SHA256Digest StaticMeshletBuilder::ComputeSourceGeometryHash(const AxleMeshSource& source) {
+    SHA256Digest StaticMeshletBuilder::ComputeSourceGeometryHash(const KiteMeshSource& source) {
         SHA256Hasher h;
-        h.Update("AXLE_STATIC_MESHLET_SRC_V1");
+        h.Update("KITE_STATIC_MESHLET_SRC_V1");
         const uint32_t vCount = static_cast<uint32_t>(source.Vertices.size());
         const uint32_t iCount = static_cast<uint32_t>(source.Indices.size());
         h.UpdateU32(vCount);
@@ -201,7 +201,7 @@ namespace Axle {
     }
 
     bool StaticMeshletBuilder::Validate(const StaticMeshletData& data,
-                                        const AxleMeshSource* optionalSource,
+                                        const KiteMeshSource* optionalSource,
                                         std::string* outError) {
         auto fail = [&](std::string msg) {
             if (outError) *outError = std::move(msg);
@@ -240,10 +240,10 @@ namespace Axle {
         if (optionalSource) {
             if (optionalSource->Vertices.size() != data.SourceVertexCount ||
                 optionalSource->Indices.size() != data.SourceIndexCount) {
-                return fail("Meshlet source counts do not match AxleMeshSource");
+                return fail("Meshlet source counts do not match KiteMeshSource");
             }
             if (ComputeSourceGeometryHash(*optionalSource) != data.SourceGeometryHash) {
-                return fail("Meshlet SourceGeometryHash does not match AxleMeshSource");
+                return fail("Meshlet SourceGeometryHash does not match KiteMeshSource");
             }
         }
 
@@ -373,7 +373,7 @@ namespace Axle {
     }
 
     StaticMeshletBuildResult StaticMeshletBuilder::Build(
-        const AxleMeshSource& source,
+        const KiteMeshSource& source,
         const StaticMeshletProfile& profile,
         const std::vector<StaticMeshMaterialRange>& materialRanges,
         const std::vector<uint8_t>& lockedVertexMask) {
@@ -889,8 +889,8 @@ namespace Axle {
         outSection = {};
         std::memcpy(outSection.FourCC, "MSHL", 4);
         outSection.SchemaVersion = kStaticMeshletSchemaVersion;
-        outSection.Flags = AXDC_SECTION_OPTIONAL_FALLBACK;
+        outSection.Flags = KTDC_SECTION_OPTIONAL_FALLBACK;
         return SerializeMeshletSection(data, outSection.Data, outError);
     }
 
-} // namespace Axle
+} // namespace Kite

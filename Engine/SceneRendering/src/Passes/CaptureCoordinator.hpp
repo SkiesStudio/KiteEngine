@@ -1,19 +1,19 @@
 #pragma once
 
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/CustomMaterialProgram.hpp>
-#include <Axle/RenderWorld.hpp>
-#include <Axle/ReflectionService.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHIBufferRing.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIDescriptorRing.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHISampler.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIViewTargets.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/CustomMaterialProgram.hpp>
+#include <Kite/RenderWorld.hpp>
+#include <Kite/ReflectionService.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHIBufferRing.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIDescriptorRing.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHISampler.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIViewTargets.hpp>
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -23,7 +23,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace Axle::Passes {
+namespace Kite::Passes {
     struct ReflectionCaptureTargets;
     class PlanarReflectionPass;
     class ReflectionCapturePass;

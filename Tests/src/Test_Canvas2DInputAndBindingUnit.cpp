@@ -1,18 +1,18 @@
-#include <Axle/AssetManager.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/UIComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/SceneUISystem.hpp>
-#include <Axle/ScriptableEntity.hpp>
-#include <Axle/ScriptRegistry.hpp>
-#include <Axle/UI/UIInstance.hpp>
-#include <Axle/UI/UIParser.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/UIComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/SceneUISystem.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/ScriptRegistry.hpp>
+#include <Kite/UI/UIInstance.hpp>
+#include <Kite/UI/UIParser.hpp>
 
 #include <cmath>
 #include <iostream>
@@ -30,26 +30,26 @@
 
 namespace {
 
-    class TelemetryUIScript final : public Axle::ScriptableEntity {
+    class TelemetryUIScript final : public Kite::ScriptableEntity {
     public:
         int HP = 85;
         std::string Callsign = "Valkyrie";
 
-        static void RegisterFields(Axle::ScriptFieldRegistry& reg) {
+        static void RegisterFields(Kite::ScriptFieldRegistry& reg) {
             reg.AddField("Player.HP", &TelemetryUIScript::HP);
             reg.AddField("Player.Callsign", &TelemetryUIScript::Callsign);
         }
 
         void OnCreate() override {
-            auto& fields = GetEntity().GetComponent<Axle::ScriptStackComponent>().Slots.front();
+            auto& fields = GetEntity().GetComponent<Kite::ScriptStackComponent>().Slots.front();
             (void)fields;
         }
     };
 
     bool TestInterpolatedDefaultsLayoutInvalidationAndTernary() {
-        using namespace Axle;
+        using namespace Kite;
 
-        const char* src = R"AXLE(
+        const char* src = R"KITE(
             Canvas {
                 id: "hud"
                 referenceResolution: [1920, 1080]
@@ -76,7 +76,7 @@ namespace {
                     tintColor: "{Player.Downed ? #FF0000FF : #00FF00FF}"
                 }
             }
-        )AXLE";
+        )KITE";
 
         UIDocumentDef def;
         UIValidationDiagnostic diag;
@@ -118,7 +118,7 @@ namespace {
     }
 
     bool TestPointerCaptureRaycastBlockingScrollAndKeyboardFocus() {
-        using namespace Axle;
+        using namespace Kite;
 
         const char* src = R"(
             Canvas {
@@ -309,7 +309,7 @@ namespace {
     }
 
     bool TestSceneUISystemArbitrationScriptBridgeAndGenerationValidation() {
-        using namespace Axle;
+        using namespace Kite;
 
         ScriptRegistry::Register<TelemetryUIScript>("TelemetryUIScript");
 
@@ -421,18 +421,18 @@ namespace {
 } // namespace
 
 int main() {
-    Axle::Log::Init();
-    Axle::JobSystem::Init(2);
-    Axle::PhysicsEngine::Init();
+    Kite::Log::Init();
+    Kite::JobSystem::Init(2);
+    Kite::PhysicsEngine::Init();
 
     bool ok = true;
     ok = ok && TestInterpolatedDefaultsLayoutInvalidationAndTernary();
     ok = ok && TestPointerCaptureRaycastBlockingScrollAndKeyboardFocus();
     ok = ok && TestSceneUISystemArbitrationScriptBridgeAndGenerationValidation();
 
-    Axle::PhysicsEngine::Shutdown();
-    Axle::JobSystem::Shutdown();
+    Kite::PhysicsEngine::Shutdown();
+    Kite::JobSystem::Shutdown();
 
-    std::cout << "AxleCanvas2DInputAndBindingTests: " << (ok ? "PASS" : "FAIL") << "\n";
+    std::cout << "KiteCanvas2DInputAndBindingTests: " << (ok ? "PASS" : "FAIL") << "\n";
     return ok ? 0 : 1;
 }

@@ -1,8 +1,8 @@
-add_library(AxleCore STATIC
+add_library(KiteCore STATIC
     src/IllegalCoreDependency.cpp
 )
-target_link_libraries(AxleCore
+target_link_libraries(KiteCore
     PUBLIC
-        Axle::Scene
-        Axle::UI
+        Kite::Scene
+        Kite::UI
 )

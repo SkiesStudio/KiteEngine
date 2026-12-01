@@ -1,17 +1,17 @@
-#include <Axle/Path.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/AssetMetadataSerializer.hpp>
-#include <Axle/TextureDescriptor.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/AssetMetadataSerializer.hpp>
+#include <Kite/TextureDescriptor.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/Log.hpp>
 #include <algorithm>
 #include <fstream>
 #include <regex>
 #include <set>
 #include <sstream>
 
-namespace Axle {
+namespace Kite {
     std::filesystem::path AssetManager::s_AssetDirectory;
     std::unordered_map<UUID, AssetMetadata> AssetManager::s_Assets;
     std::unordered_map<std::string, UUID> AssetManager::s_PathToUUID;
@@ -300,7 +300,7 @@ namespace Axle {
                     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
                         return static_cast<char>(std::tolower(c));
                     });
-                    if (ext != ".axleproj") continue;
+                    if (ext != ".kiteproj") continue;
                     auto before = FileSystem::ReadTextFile(it->path());
                     auto after = RewriteProjectConfigPaths(before, root, oldFull, newFull, newRel);
                     if (after != before) edits.push_back({it->path(), before, after});
@@ -458,7 +458,7 @@ namespace Axle {
             std::string first;
             std::getline(input,first);
             input.close();
-            if (first.rfind("# AxleFileIdentity:",0) == 0) {
+            if (first.rfind("# KiteFileIdentity:",0) == 0) {
                 ReportDiagnostic(AssetDiagnostic::Level::Error,"Malformed existing identity cannot be regenerated",relative); return {};
             }
             UUID id;

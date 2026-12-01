@@ -1,8 +1,8 @@
-#include <AxleTerrain/TerrainSculptor.hpp>
+#include <KiteTerrain/TerrainSculptor.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace Axle::Terrain {
+namespace Kite::Terrain {
 
     f32 TerrainSculptor::CalculateFalloff(f32 dist, f32 radius, BrushFalloff falloff) {
         if (radius <= 0.0001f || dist >= radius) {

@@ -1,7 +1,7 @@
 #include "HiZGenerationPass.hpp"
-#include <Axle/RHI/RHITransform.hpp>
+#include <Kite/RHI/RHITransform.hpp>
 
-namespace Axle::Passes {
+namespace Kite::Passes {
     using namespace RHI;
 
     bool HiZGenerationPass::Init(RHIDevice& device) {

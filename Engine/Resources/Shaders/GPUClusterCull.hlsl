@@ -29,11 +29,11 @@ struct GPUClusterCullViewDesc {
     uint4  RangeParams;      // x = candidateCount, y = argCapacity, z = deferredCapacity, w = reserved
 };
 
-#define AXLE_CLUSTER_CULL_ENABLE_FRUSTUM     1u
-#define AXLE_CLUSTER_CULL_ENABLE_NORMAL_CONE 2u
-#define AXLE_CLUSTER_CULL_ENABLE_HIZ         4u
-#define AXLE_CLUSTER_CULL_ZERO_UNUSED_FIXED  8u
-#define AXLE_CLUSTER_CULL_DAG_SELECTED_MODE  16u
+#define KITE_CLUSTER_CULL_ENABLE_FRUSTUM     1u
+#define KITE_CLUSTER_CULL_ENABLE_NORMAL_CONE 2u
+#define KITE_CLUSTER_CULL_ENABLE_HIZ         4u
+#define KITE_CLUSTER_CULL_ZERO_UNUSED_FIXED  8u
+#define KITE_CLUSTER_CULL_DAG_SELECTED_MODE  16u
 
 #if defined(__spirv__)
 struct ClusterCullPushConstants_t {
@@ -86,7 +86,7 @@ groupshared uint  gs_VisScan[256];
 groupshared uint  gs_DefScan[256];
 groupshared uint4 gs_StatRed[256];
 
-float AxleLoadHiZMip(uint mip, uint2 coord) {
+float KiteLoadHiZMip(uint mip, uint2 coord) {
     int3 p = int3(int2(coord), 0);
     switch (mip) {
     case 0u:  return g_HiZLevels[0].Load(p);
@@ -108,7 +108,7 @@ float AxleLoadHiZMip(uint mip, uint2 coord) {
     }
 }
 
-bool AxleFrustumTestAABB(GPUClusterCullViewDesc view, GPUInstanceData inst, float3 bMin, float3 bMax, bool usePrev) {
+bool KiteFrustumTestAABB(GPUClusterCullViewDesc view, GPUInstanceData inst, float3 bMin, float3 bMax, bool usePrev) {
     if (bMin.x > bMax.x || bMin.y > bMax.y || bMin.z > bMax.z) {
         return true;
     }
@@ -124,7 +124,7 @@ bool AxleFrustumTestAABB(GPUClusterCullViewDesc view, GPUInstanceData inst, floa
             (i & 1u) != 0u ? bMax.x : bMin.x,
             (i & 2u) != 0u ? bMax.y : bMin.y,
             (i & 4u) != 0u ? bMax.z : bMin.z);
-        float4 wp = usePrev ? AxleInstanceTransformPrevPoint(inst, lp) : AxleInstanceTransformPoint(inst, lp);
+        float4 wp = usePrev ? KiteInstanceTransformPrevPoint(inst, lp) : KiteInstanceTransformPoint(inst, lp);
         clips[i] = c0 * wp.x + c1 * wp.y + c2 * wp.z + c3 * wp.w;
     }
 
@@ -149,15 +149,15 @@ bool AxleFrustumTestAABB(GPUClusterCullViewDesc view, GPUInstanceData inst, floa
     return true;
 }
 
-bool AxleIsMeshletConeCulled(GPUClusterCullViewDesc view, GPUInstanceData inst, GPUMeshletDescriptor ml) {
+bool KiteIsMeshletConeCulled(GPUClusterCullViewDesc view, GPUInstanceData inst, GPUMeshletDescriptor ml) {
     uint cullMode = (inst.MaterialAndFlags.y >> 24u) & 0xFFu;
-    if ((inst.MaterialAndFlags.z & AXLE_GPU_INSTANCE_FLAG_TWO_SIDED) != 0u || cullMode != 0u) {
+    if ((inst.MaterialAndFlags.z & KITE_GPU_INSTANCE_FLAG_TWO_SIDED) != 0u || cullMode != 0u) {
         return false; // Keep two-sided and non-back-face-culled materials visible
     }
     uint mFlags = asuint(ml.ConeAxisAndFlags.w);
     float cutoff = ml.ConeApexAndCutoff.w;
     float3 localAxis = ml.ConeAxisAndFlags.xyz;
-    if ((mFlags & AXLE_GPU_MESHLET_FLAG_CONE_CULLABLE) == 0u || cutoff >= 0.999f || length(localAxis) < 0.5f) {
+    if ((mFlags & KITE_GPU_MESHLET_FLAG_CONE_CULLABLE) == 0u || cutoff >= 0.999f || length(localAxis) < 0.5f) {
         return false;
     }
 
@@ -180,7 +180,7 @@ bool AxleIsMeshletConeCulled(GPUClusterCullViewDesc view, GPUInstanceData inst, 
         return false;
     }
 
-    float3 worldCenter = AxleInstanceTransformPoint(inst, ml.BoundingSphere.xyz).xyz;
+    float3 worldCenter = KiteInstanceTransformPoint(inst, ml.BoundingSphere.xyz).xyz;
     float worldRadius = max(ml.BoundingSphere.w * s0, 0.0f);
     float3 viewPos = (view.ViewCol0 * worldCenter.x +
                       view.ViewCol1 * worldCenter.y +
@@ -195,7 +195,7 @@ bool AxleIsMeshletConeCulled(GPUClusterCullViewDesc view, GPUInstanceData inst, 
 
     float3 worldAxis = normalize(c0 * localAxis.x + c1 * localAxis.y + c2 * localAxis.z);
     if (view.ProjParams.x > 0.5f) {
-        float3 worldApex = AxleInstanceTransformPoint(inst, ml.ConeApexAndCutoff.xyz).xyz;
+        float3 worldApex = KiteInstanceTransformPoint(inst, ml.ConeApexAndCutoff.xyz).xyz;
         float3 viewVec = worldApex - view.CameraPosAndNear.xyz;
         float dist = length(viewVec);
         if (dist <= 1e-4f) return false;
@@ -205,7 +205,7 @@ bool AxleIsMeshletConeCulled(GPUClusterCullViewDesc view, GPUInstanceData inst, 
     return dot(worldForward, worldAxis) >= (cutoff + view.ProjParams.z);
 }
 
-bool AxleIsOccludedByHiZ(GPUClusterCullViewDesc view, GPUInstanceData inst, float3 bMin, float3 bMax, bool usePrev) {
+bool KiteIsOccludedByHiZ(GPUClusterCullViewDesc view, GPUInstanceData inst, float3 bMin, float3 bMax, bool usePrev) {
     if (view.HiZParams.x < 1.0f || view.HiZParams.y < 1.0f || view.HiZParams.z < 1.0f) {
         return false;
     }
@@ -226,7 +226,7 @@ bool AxleIsOccludedByHiZ(GPUClusterCullViewDesc view, GPUInstanceData inst, floa
             (i & 1u) != 0u ? bMax.x : bMin.x,
             (i & 2u) != 0u ? bMax.y : bMin.y,
             (i & 4u) != 0u ? bMax.z : bMin.z);
-        float4 wp = usePrev ? AxleInstanceTransformPrevPoint(inst, lp) : AxleInstanceTransformPoint(inst, lp);
+        float4 wp = usePrev ? KiteInstanceTransformPrevPoint(inst, lp) : KiteInstanceTransformPoint(inst, lp);
         float4 clip = c0 * wp.x + c1 * wp.y + c2 * wp.z + c3 * wp.w;
         if (!all(isfinite(clip)) || clip.w <= 1e-4f || clip.z <= 0.0f) {
             return false; // Near-plane cross or invalid projection fails open
@@ -266,10 +266,10 @@ bool AxleIsOccludedByHiZ(GPUClusterCullViewDesc view, GPUInstanceData inst, floa
     uint ty0 = min((uint)minPy >> mip, mipDim.y - 1u);
     uint ty1 = min((uint)maxPy >> mip, mipDim.y - 1u);
 
-    float z00 = AxleLoadHiZMip(mip, uint2(tx0, ty0));
-    float z10 = AxleLoadHiZMip(mip, uint2(tx1, ty0));
-    float z01 = AxleLoadHiZMip(mip, uint2(tx0, ty1));
-    float z11 = AxleLoadHiZMip(mip, uint2(tx1, ty1));
+    float z00 = KiteLoadHiZMip(mip, uint2(tx0, ty0));
+    float z10 = KiteLoadHiZMip(mip, uint2(tx1, ty0));
+    float z01 = KiteLoadHiZMip(mip, uint2(tx0, ty1));
+    float z11 = KiteLoadHiZMip(mip, uint2(tx1, ty1));
     float hizMax = max(max(z00, z10), max(z01, z11));
     if (!isfinite(hizMax) || hizMax >= 0.99999f) {
         return false;
@@ -290,7 +290,7 @@ void ClusterEvalBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV
     GPUClusterCullViewDesc view = g_View[0];
     uint candIdx = blockIdx * 256u + localIdx;
     uint modeFlags = view.FilterParams.w | u_ModeFlags;
-    bool dagMode = (modeFlags & AXLE_CLUSTER_CULL_DAG_SELECTED_MODE) != 0u;
+    bool dagMode = (modeFlags & KITE_CLUSTER_CULL_DAG_SELECTED_MODE) != 0u;
     uint candCount = (u_Phase == 0u)
         ? (dagMode ? min(g_DAGMeshTaskArg[0].SelectedClusterCount, view.RangeParams.x) : view.RangeParams.x)
         : min(g_Phase1CountsSRV[3], view.RangeParams.z);
@@ -321,7 +321,7 @@ void ClusterEvalBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV
         bool passFilter =
             ((flags & view.FilterParams.x) == view.FilterParams.x) &&
             ((flags & view.FilterParams.y) == 0u) &&
-            (view.FilterParams.z == AXLE_GPU_PIPELINE_BUCKET_WILDCARD || bucket == view.FilterParams.z);
+            (view.FilterParams.z == KITE_GPU_PIPELINE_BUCKET_WILDCARD || bucket == view.FilterParams.z);
 
         bool hasConeBounds = false;
         GPUMeshletDescriptor ml = (GPUMeshletDescriptor)0;
@@ -331,30 +331,30 @@ void ClusterEvalBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV
         if (dagMode) {
             if (dagSC.IndexCount == 0u) {
                 passFilter = false;
-            } else if (dagSC.ClusterIndex != AXLE_CDAG_INVALID_INDEX &&
-                       (flags & AXLE_GPU_INSTANCE_FLAG_HAS_CLUSTER_DAG) != 0u) {
+            } else if (dagSC.ClusterIndex != KITE_CDAG_INVALID_INDEX &&
+                       (flags & KITE_GPU_INSTANCE_FLAG_HAS_CLUSTER_DAG) != 0u) {
                 uint hierOff = inst.ClusterAndReserved.y;
-                GPUClusterDAGHeader hdr = AxleLoadDAGHeader(g_GeometryArena, hierOff);
-                if (hdr.Magic == AXLE_CDAG_MAGIC && dagSC.ClusterIndex < hdr.NodeCount) {
-                    GPUClusterDAGNode node = AxleLoadDAGNode(g_GeometryArena, hierOff, hdr.NodesByteOffset, dagSC.ClusterIndex);
+                GPUClusterDAGHeader hdr = KiteLoadDAGHeader(g_GeometryArena, hierOff);
+                if (hdr.Magic == KITE_CDAG_MAGIC && dagSC.ClusterIndex < hdr.NodeCount) {
+                    GPUClusterDAGNode node = KiteLoadDAGNode(g_GeometryArena, hierOff, hdr.NodesByteOffset, dagSC.ClusterIndex);
                     bMin = node.SelfSphere.xyz - float3(node.SelfSphere.w, node.SelfSphere.w, node.SelfSphere.w);
                     bMax = node.SelfSphere.xyz + float3(node.SelfSphere.w, node.SelfSphere.w, node.SelfSphere.w);
                     ml.BoundingSphere = node.SelfSphere;
                     ml.ConeApexAndCutoff = node.ConeApexAndCutoff;
                     ml.ConeAxisAndFlags = float4(
                         node.ConeAxisAndError.xyz,
-                        (node.ConeApexAndCutoff.w < 0.999f) ? asfloat(AXLE_GPU_MESHLET_FLAG_CONE_CULLABLE) : 0.0f);
+                        (node.ConeApexAndCutoff.w < 0.999f) ? asfloat(KITE_GPU_MESHLET_FLAG_CONE_CULLABLE) : 0.0f);
                     hasConeBounds = true;
                 }
             }
         } else {
             bool hasMeshlet = (candMeshletIdx != 0xFFFFFFFFu) &&
-                              ((flags & AXLE_GPU_INSTANCE_FLAG_HAS_MESHLETS) != 0u) &&
+                              ((flags & KITE_GPU_INSTANCE_FLAG_HAS_MESHLETS) != 0u) &&
                               (candMeshletIdx < inst.ClusterAndReserved.x);
             if (candMeshletIdx != 0xFFFFFFFFu && !hasMeshlet) {
                 passFilter = false;
             } else if (hasMeshlet) {
-                ml = AxleLoadMeshletDescriptor(g_GeometryArena, inst.ArenaOffsets.z, candMeshletIdx);
+                ml = KiteLoadMeshletDescriptor(g_GeometryArena, inst.ArenaOffsets.z, candMeshletIdx);
                 bMin = ml.BoundingSphere.xyz - float3(ml.BoundingSphere.w, ml.BoundingSphere.w, ml.BoundingSphere.w);
                 bMax = ml.BoundingSphere.xyz + float3(ml.BoundingSphere.w, ml.BoundingSphere.w, ml.BoundingSphere.w);
                 hasConeBounds = true;
@@ -365,18 +365,18 @@ void ClusterEvalBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV
             evaluated = 1u;
 
             if (u_Phase == 0u) {
-                bool inFrustum = ((modeFlags & AXLE_CLUSTER_CULL_ENABLE_FRUSTUM) == 0u) ||
-                                 AxleFrustumTestAABB(view, inst, bMin, bMax, false);
+                bool inFrustum = ((modeFlags & KITE_CLUSTER_CULL_ENABLE_FRUSTUM) == 0u) ||
+                                 KiteFrustumTestAABB(view, inst, bMin, bMax, false);
                 if (!inFrustum) {
                     rejectReason = 2u;
                 } else if (hasConeBounds &&
-                           ((modeFlags & AXLE_CLUSTER_CULL_ENABLE_NORMAL_CONE) != 0u) &&
-                           AxleIsMeshletConeCulled(view, inst, ml)) {
+                           ((modeFlags & KITE_CLUSTER_CULL_ENABLE_NORMAL_CONE) != 0u) &&
+                           KiteIsMeshletConeCulled(view, inst, ml)) {
                     rejectReason = 1u;
                 } else {
                     bool hiZDefer = false;
-                    if (((modeFlags & AXLE_CLUSTER_CULL_ENABLE_HIZ) != 0u) && view.HiZParams.w > 0.5f) {
-                        hiZDefer = AxleIsOccludedByHiZ(view, inst, bMin, bMax, true);
+                    if (((modeFlags & KITE_CLUSTER_CULL_ENABLE_HIZ) != 0u) && view.HiZParams.w > 0.5f) {
+                        hiZDefer = KiteIsOccludedByHiZ(view, inst, bMin, bMax, true);
                     }
                     if (hiZDefer) {
                         deferred = 1u;
@@ -386,8 +386,8 @@ void ClusterEvalBlockScanCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV
                 }
             } else {
                 bool occluded = false;
-                if ((modeFlags & AXLE_CLUSTER_CULL_ENABLE_HIZ) != 0u) {
-                    occluded = AxleIsOccludedByHiZ(view, inst, bMin, bMax, false);
+                if ((modeFlags & KITE_CLUSTER_CULL_ENABLE_HIZ) != 0u) {
+                    occluded = KiteIsOccludedByHiZ(view, inst, bMin, bMax, false);
                 }
                 if (occluded) {
                     rejectReason = 3u;
@@ -485,7 +485,7 @@ void ClusterEmitCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThr
 
     GPUClusterCullViewDesc view = g_View[0];
     uint candIdx = blockIdx * 256u + localIdx;
-    bool dagMode = ((view.FilterParams.w | u_ModeFlags) & AXLE_CLUSTER_CULL_DAG_SELECTED_MODE) != 0u;
+    bool dagMode = ((view.FilterParams.w | u_ModeFlags) & KITE_CLUSTER_CULL_DAG_SELECTED_MODE) != 0u;
     uint candCount = (u_Phase == 0u)
         ? (dagMode ? min(g_DAGMeshTaskArg[0].SelectedClusterCount, view.RangeParams.x) : view.RangeParams.x)
         : min(g_Phase1CountsSRV[3], view.RangeParams.z);
@@ -526,12 +526,12 @@ void ClusterEmitCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThr
                     GPUInstanceData inst = g_Instances[cand.InstanceIndex];
                     uint flags = inst.MaterialAndFlags.z;
                     bool hasMeshlet = (cand.MeshletIndex != 0xFFFFFFFFu) &&
-                                      ((flags & AXLE_GPU_INSTANCE_FLAG_HAS_MESHLETS) != 0u) &&
+                                      ((flags & KITE_GPU_INSTANCE_FLAG_HAS_MESHLETS) != 0u) &&
                                       (cand.MeshletIndex < inst.ClusterAndReserved.x);
 
                     DrawIndexedCommand cmd;
                     if (hasMeshlet) {
-                        GPUMeshletDescriptor ml = AxleLoadMeshletDescriptor(g_GeometryArena, inst.ArenaOffsets.z, cand.MeshletIndex);
+                        GPUMeshletDescriptor ml = KiteLoadMeshletDescriptor(g_GeometryArena, inst.ArenaOffsets.z, cand.MeshletIndex);
                         cmd.indexNum = ml.IndexRangeAndMeta.y;
                         cmd.instanceNum = 1u;
                         cmd.baseIndex = ml.IndexRangeAndMeta.x;
@@ -539,7 +539,7 @@ void ClusterEmitCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThr
                         cmd.baseInstance = outIdx;
                     } else {
                         uint preselected = min((inst.MaterialAndFlags.y >> 8u) & 0xFFu, max(1u, inst.MaterialAndFlags.y & 0xFFu) - 1u);
-                        uint4 sl = AxleLoadGeometryLODSlice(g_GeometryArena, inst.ArenaOffsets.w, preselected);
+                        uint4 sl = KiteLoadGeometryLODSlice(g_GeometryArena, inst.ArenaOffsets.w, preselected);
                         if (sl.y == 0u) {
                             sl = uint4(inst.PrimaryGeometryAndMatGen.x, inst.PrimaryGeometryAndMatGen.y, inst.PrimaryGeometryAndMatGen.z, 0u);
                         }
@@ -590,7 +590,7 @@ void ClusterEmitCS(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThr
         if (sums.w > 0u) InterlockedAdd(g_IndirectCounts[6], sums.w);
     }
 
-    if ((u_ModeFlags & AXLE_CLUSTER_CULL_ZERO_UNUSED_FIXED) != 0u) {
+    if ((u_ModeFlags & KITE_CLUSTER_CULL_ZERO_UNUSED_FIXED) != 0u) {
         uint totalV = g_IndirectCounts[1];
         if (candIdx >= totalV && candIdx < argCap) {
             DrawIndexedCommand zeroCmd;

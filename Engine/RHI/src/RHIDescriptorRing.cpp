@@ -1,8 +1,8 @@
-#include <Axle/RHI/RHIDescriptorRing.hpp>
+#include <Kite/RHI/RHIDescriptorRing.hpp>
 #include <algorithm>
 #include <limits>
 
-namespace Axle::RHI {
+namespace Kite::RHI {
 
     const std::vector<nri::DescriptorSet*> RHIDescriptorRing::s_EmptySets{};
 

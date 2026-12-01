@@ -1,17 +1,17 @@
-#include <Axle/Log.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/ScriptComponents.hpp>
-#include <Axle/ScriptableEntity.hpp>
-#include <Axle/ScriptField.hpp>
-#include <Axle/ScriptRegistry.hpp>
-#include <Axle/SceneCommandBuffer.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/SimulationDriver.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/ScriptComponents.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/ScriptField.hpp>
+#include <Kite/ScriptRegistry.hpp>
+#include <Kite/SceneCommandBuffer.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/SimulationDriver.hpp>
 
 #include <atomic>
 #include <cmath>
@@ -34,26 +34,26 @@ namespace {
     std::atomic<int> g_FactoryCalls{ 0 };
     std::vector<std::string> g_ExecutionLog;
 
-    class ReflectedSixTypeScript final : public Axle::ScriptableEntity {
+    class ReflectedSixTypeScript final : public Kite::ScriptableEntity {
     public:
         float Speed = 14.5f;
         int Lives = 3;
         bool ActiveFlag = true;
         glm::vec3 Offset{ 1.5f, -2.25f, 4.0f };
-        std::string Title = "Axle Pilot \"Alpha\"";
-        Axle::UUID TargetRef{ 424242ULL };
+        std::string Title = "Kite Pilot \"Alpha\"";
+        Kite::UUID TargetRef{ 424242ULL };
 
-        AXLE_SCRIPT_FIELDS(ReflectedSixTypeScript,
-            AXLE_FIELD_RANGE(Speed, 0.0f, 100.0f, "Movement speed"),
-            AXLE_FIELD_RANGE(Lives, 1, 10, "Lives"),
-            AXLE_FIELD(ActiveFlag, "Active flag"),
-            AXLE_FIELD(Offset, "Offset vector"),
-            AXLE_FIELD(Title, "Player title"),
-            AXLE_FIELD_ENTITY(TargetRef, "Referenced entity")
+        KITE_SCRIPT_FIELDS(ReflectedSixTypeScript,
+            KITE_FIELD_RANGE(Speed, 0.0f, 100.0f, "Movement speed"),
+            KITE_FIELD_RANGE(Lives, 1, 10, "Lives"),
+            KITE_FIELD(ActiveFlag, "Active flag"),
+            KITE_FIELD(Offset, "Offset vector"),
+            KITE_FIELD(Title, "Player title"),
+            KITE_FIELD_ENTITY(TargetRef, "Referenced entity")
         )
     };
 
-    class OrderedScriptA final : public Axle::ScriptableEntity {
+    class OrderedScriptA final : public Kite::ScriptableEntity {
     public:
         std::string Label = "A";
         int UpdateCount = 0;
@@ -68,16 +68,16 @@ namespace {
         void OnEnable() override { ++EnableCount; g_ExecutionLog.push_back("Enable:" + Label); }
         void OnDisable() override { ++DisableCount; g_ExecutionLog.push_back("Disable:" + Label); }
         void OnDestroy() override { g_ExecutionLog.push_back("Destroy:" + Label); }
-        void OnUpdate(Axle::Timestep) override { ++UpdateCount; g_ExecutionLog.push_back("Update:" + Label); }
-        void OnFixedUpdate(Axle::Timestep) override { ++FixedCount; g_ExecutionLog.push_back("Fixed:" + Label); }
-        void OnLateUpdate(Axle::Timestep) override {
+        void OnUpdate(Kite::Timestep) override { ++UpdateCount; g_ExecutionLog.push_back("Update:" + Label); }
+        void OnFixedUpdate(Kite::Timestep) override { ++FixedCount; g_ExecutionLog.push_back("Fixed:" + Label); }
+        void OnLateUpdate(Kite::Timestep) override {
             ++LateCount;
             LastUnscaledDt = GetUnscaledDeltaTime();
             LastTimeScale = GetTimeScale();
         }
     };
 
-    class OrderedScriptB final : public Axle::ScriptableEntity {
+    class OrderedScriptB final : public Kite::ScriptableEntity {
     public:
         std::string Label = "B";
         OrderedScriptA* CachedSibling = nullptr;
@@ -88,35 +88,35 @@ namespace {
         void OnEnable() override { g_ExecutionLog.push_back("Enable:" + Label); }
         void OnDisable() override { g_ExecutionLog.push_back("Disable:" + Label); }
         void OnDestroy() override { g_ExecutionLog.push_back("Destroy:" + Label); }
-        void OnUpdate(Axle::Timestep) override { g_ExecutionLog.push_back("Update:" + Label); }
+        void OnUpdate(Kite::Timestep) override { g_ExecutionLog.push_back("Update:" + Label); }
     };
 
     bool TestUBFreeReflectionAndZeroFactoryBind() {
         std::cout << "[RUN] TestUBFreeReflectionAndZeroFactoryBind..." << std::endl;
         g_FactoryCalls = 0;
-        Axle::ScriptMetadata meta;
+        Kite::ScriptMetadata meta;
         meta.Name = "TrackedSixTypeScript";
-        meta.Factory = []() -> Axle::ScriptableEntity* {
+        meta.Factory = []() -> Kite::ScriptableEntity* {
             ++g_FactoryCalls;
             return new ReflectedSixTypeScript();
         };
-        meta.Destroyer = [](Axle::ScriptableEntity* inst) { delete inst; };
+        meta.Destroyer = [](Kite::ScriptableEntity* inst) { delete inst; };
 
-        Axle::ScriptFieldRegistry reg;
+        Kite::ScriptFieldRegistry reg;
         ReflectedSixTypeScript::RegisterFields(reg);
         meta.Fields = reg.GetFields();
-        Axle::ScriptRegistry::RegisterMetadata(meta.Name, meta, false);
+        Kite::ScriptRegistry::RegisterMetadata(meta.Name, meta, false);
 
         // Bind() must populate all 6 default values from static DefaultValue with ZERO Factory() calls
-        Axle::ScriptSlot slot;
+        Kite::ScriptSlot slot;
         slot.Bind("TrackedSixTypeScript");
         CHECK(g_FactoryCalls.load() == 0, "Bind() must NOT allocate via Factory()");
         CHECK(std::abs(slot.FloatFields.at("Speed") - 14.5f) < 1e-5f, "Static float default");
         CHECK(slot.IntFields.at("Lives") == 3, "Static int default");
         CHECK(slot.BoolFields.at("ActiveFlag") == true, "Static bool default");
         CHECK(slot.Vec3Fields.at("Offset") == glm::vec3(1.5f, -2.25f, 4.0f), "Static vec3 default");
-        CHECK(slot.StringFields.at("Title") == "Axle Pilot \"Alpha\"", "Static string default");
-        CHECK(slot.EntityFields.at("TargetRef") == Axle::UUID(424242ULL), "Static entity ref default");
+        CHECK(slot.StringFields.at("Title") == "Kite Pilot \"Alpha\"", "Static string default");
+        CHECK(slot.EntityFields.at("TargetRef") == Kite::UUID(424242ULL), "Static entity ref default");
 
         // Mutate buffers and verify accessor writes/reads directly on instance without offset UB
         slot.FloatFields["Speed"] = 88.0f;
@@ -124,10 +124,10 @@ namespace {
         slot.BoolFields["ActiveFlag"] = false;
         slot.Vec3Fields["Offset"] = glm::vec3(-5.0f, 3.0f, 9.0f);
         slot.StringFields["Title"] = "Ace Commander";
-        slot.EntityFields["TargetRef"] = Axle::UUID(777888ULL);
+        slot.EntityFields["TargetRef"] = Kite::UUID(777888ULL);
 
         auto* inst = new ReflectedSixTypeScript();
-        slot.Runtime = Axle::ScriptRuntimeHandle(inst, [](Axle::ScriptableEntity* p) { delete p; });
+        slot.Runtime = Kite::ScriptRuntimeHandle(inst, [](Kite::ScriptableEntity* p) { delete p; });
         slot.SyncFieldsToInstance();
 
         CHECK(std::abs(inst->Speed - 88.0f) < 1e-5f, "Accessor wrote Speed");
@@ -135,7 +135,7 @@ namespace {
         CHECK(inst->ActiveFlag == false, "Accessor wrote ActiveFlag");
         CHECK(inst->Offset == glm::vec3(-5.0f, 3.0f, 9.0f), "Accessor wrote Offset");
         CHECK(inst->Title == "Ace Commander", "Accessor wrote Title");
-        CHECK(inst->TargetRef == Axle::UUID(777888ULL), "Accessor wrote EntityRef");
+        CHECK(inst->TargetRef == Kite::UUID(777888ULL), "Accessor wrote EntityRef");
 
         inst->Title = "Updated In C++";
         inst->Lives = 9;
@@ -147,28 +147,28 @@ namespace {
         CHECK(g_FactoryCalls.load() == 0, "ResetFieldsToDefaults() must not call Factory()");
         CHECK(std::abs(slot.FloatFields.at("Speed") - 14.5f) < 1e-5f, "Reset defaults restored float");
         slot.DestroyInstance();
-        Axle::ScriptRegistry::UnregisterMetadata("TrackedSixTypeScript");
+        Kite::ScriptRegistry::UnregisterMetadata("TrackedSixTypeScript");
         std::cout << "[PASS] TestUBFreeReflectionAndZeroFactoryBind" << std::endl;
         return true;
     }
 
     bool TestMultiSlotOrderingEnableDisableAndTiming() {
         std::cout << "[RUN] TestMultiSlotOrderingEnableDisableAndTiming..." << std::endl;
-        Axle::ScriptRegistry::Register<OrderedScriptA>("OrderedScriptA");
-        Axle::ScriptRegistry::Register<OrderedScriptB>("OrderedScriptB");
+        Kite::ScriptRegistry::Register<OrderedScriptA>("OrderedScriptA");
+        Kite::ScriptRegistry::Register<OrderedScriptB>("OrderedScriptB");
 
-        auto scene = std::make_shared<Axle::Scene>();
-        auto entB = scene->CreateEntityWithUUID(Axle::UUID(200), "EntityB");
-        auto entA = scene->CreateEntityWithUUID(Axle::UUID(100), "EntityA");
+        auto scene = std::make_shared<Kite::Scene>();
+        auto entB = scene->CreateEntityWithUUID(Kite::UUID(200), "EntityB");
+        auto entA = scene->CreateEntityWithUUID(Kite::UUID(100), "EntityA");
 
         // Intentional reverse insertion order; ExecutionOrder + UUID must order deterministically
-        auto& stackB = entB.AddComponent<Axle::ScriptStackComponent>();
-        const Axle::UUID lateId(999);
+        auto& stackB = entB.AddComponent<Kite::ScriptStackComponent>();
+        const Kite::UUID lateId(999);
         stackB.AddScript<OrderedScriptB>("OrderedScriptB", 50, true).SlotID = lateId;
 
-        auto& stackA = entA.AddComponent<Axle::ScriptStackComponent>();
-        const Axle::UUID midId(20);
-        const Axle::UUID firstId(10);
+        auto& stackA = entA.AddComponent<Kite::ScriptStackComponent>();
+        const Kite::UUID midId(20);
+        const Kite::UUID firstId(10);
         stackA.AddScript<OrderedScriptA>("OrderedScriptA", 10, true).SlotID = midId;
         stackA.AddScript<OrderedScriptA>("OrderedScriptA", -5, true).SlotID = firstId;
 
@@ -184,8 +184,8 @@ namespace {
         instLate->Label = "Late(50)";
 
         // Check sibling discovery on entity B if we add OrderedScriptA to entB too
-        const Axle::UUID siblingAId = stackB.AddScript<OrderedScriptA>("OrderedScriptA", 60, true).SlotID;
-        Axle::SimulationDriver driver(1.0f / 60.0f);
+        const Kite::UUID siblingAId = stackB.AddScript<OrderedScriptA>("OrderedScriptA", 60, true).SlotID;
+        Kite::SimulationDriver driver(1.0f / 60.0f);
         driver.AdvanceFrame(1.0f / 60.0f, *scene);
         CHECK(stackB.FindSlot(siblingAId)->GetInstance() != nullptr, "Runtime added slot initializes via EnsureRuntimeSlotsInitialized");
         CHECK(instLate->CachedSibling == nullptr, "Before B's OnCreate sibling A did not exist yet");
@@ -217,61 +217,61 @@ namespace {
         CHECK(instFirst->LastTimeScale == 0.0f, "TimeScale reports 0 while paused");
 
         // Verify sibling GetScript<T>() on entB now finds siblingA
-        CHECK(entB.GetComponent<Axle::ScriptStackComponent>().GetScript<OrderedScriptA>() != nullptr,
+        CHECK(entB.GetComponent<Kite::ScriptStackComponent>().GetScript<OrderedScriptA>() != nullptr,
               "GetScript finds typed slot on entity");
         CHECK(instLate->GetScript<OrderedScriptA>() != nullptr, "ScriptableEntity::GetScript resolves sibling slot");
 
         scene->OnRuntimeStop();
         CHECK(stackA.FindSlot(firstId)->GetInstance() == nullptr && stackA.FindSlot(midId)->GetInstance() == nullptr, "Stop clears all slots");
 
-        Axle::ScriptRegistry::UnregisterMetadata("OrderedScriptA");
-        Axle::ScriptRegistry::UnregisterMetadata("OrderedScriptB");
+        Kite::ScriptRegistry::UnregisterMetadata("OrderedScriptA");
+        Kite::ScriptRegistry::UnregisterMetadata("OrderedScriptB");
         std::cout << "[PASS] TestMultiSlotOrderingEnableDisableAndTiming" << std::endl;
         return true;
     }
 
     bool TestLateSpawnCreateAndPrefabCommandBuffer() {
         std::cout << "[RUN] TestLateSpawnCreateAndPrefabCommandBuffer..." << std::endl;
-        Axle::ScriptRegistry::Register<OrderedScriptA>("OrderedScriptA");
+        Kite::ScriptRegistry::Register<OrderedScriptA>("OrderedScriptA");
 
-        // Author a temporary prefab (.axle) with an entity carrying OrderedScriptA
-        const auto tempDir = std::filesystem::temp_directory_path() / "AxleM17B1LateSpawn";
+        // Author a temporary prefab (.kite) with an entity carrying OrderedScriptA
+        const auto tempDir = std::filesystem::temp_directory_path() / "KiteM17B1LateSpawn";
         std::filesystem::create_directories(tempDir);
-        const auto prefabPath = tempDir / "LatePrefab.axleasset";
+        const auto prefabPath = tempDir / "LatePrefab.kiteasset";
         {
-            auto author = std::make_shared<Axle::Scene>();
+            auto author = std::make_shared<Kite::Scene>();
             auto root = author->CreateEntity("PrefabRoot");
-            root.AddComponent<Axle::ScriptStackComponent>("OrderedScriptA");
-            CHECK(Axle::PrefabSerializer::Serialize(prefabPath, root, nullptr), "Write LatePrefab.axleasset");
+            root.AddComponent<Kite::ScriptStackComponent>("OrderedScriptA");
+            CHECK(Kite::PrefabSerializer::Serialize(prefabPath, root, nullptr), "Write LatePrefab.kiteasset");
         }
 
-        struct SpawnerScript final : public Axle::ScriptableEntity {
+        struct SpawnerScript final : public Kite::ScriptableEntity {
             std::filesystem::path PrefabPath;
-            Axle::Entity SpawnedCreated{};
-            Axle::Entity SpawnedPrefab{};
+            Kite::Entity SpawnedCreated{};
+            Kite::Entity SpawnedPrefab{};
             bool Spawned = false;
-            void OnUpdate(Axle::Timestep) override {
+            void OnUpdate(Kite::Timestep) override {
                 if (Spawned) return;
                 Spawned = true;
-                GetCommandBuffer().CreateEntity("LateEntity", [this](Axle::Entity ent) {
-                    ent.AddComponent<Axle::ScriptStackComponent>("OrderedScriptA");
+                GetCommandBuffer().CreateEntity("LateEntity", [this](Kite::Entity ent) {
+                    ent.AddComponent<Kite::ScriptStackComponent>("OrderedScriptA");
                     SpawnedCreated = ent;
                 });
-                GetCommandBuffer().InstantiatePrefab(PrefabPath, glm::vec3(1.0f, 2.0f, 3.0f), [this](Axle::Entity root) {
+                GetCommandBuffer().InstantiatePrefab(PrefabPath, glm::vec3(1.0f, 2.0f, 3.0f), [this](Kite::Entity root) {
                     SpawnedPrefab = root;
                 });
             }
         };
 
-        Axle::ScriptRegistry::Register<SpawnerScript>("LateSpawnerScript");
+        Kite::ScriptRegistry::Register<SpawnerScript>("LateSpawnerScript");
 
-        auto scene = std::make_shared<Axle::Scene>();
+        auto scene = std::make_shared<Kite::Scene>();
         auto spawner = scene->CreateEntity("Spawner");
-        spawner.AddComponent<Axle::ScriptStackComponent>().AddScript<SpawnerScript>("LateSpawnerScript");
+        spawner.AddComponent<Kite::ScriptStackComponent>().AddScript<SpawnerScript>("LateSpawnerScript");
 
-        Axle::SimulationDriver driver(1.0f / 60.0f);
+        Kite::SimulationDriver driver(1.0f / 60.0f);
         scene->OnRuntimeStart();
-        auto* spawnerInst = spawner.GetComponent<Axle::ScriptStackComponent>().GetScript<SpawnerScript>();
+        auto* spawnerInst = spawner.GetComponent<Kite::ScriptStackComponent>().GetScript<SpawnerScript>();
         CHECK(spawnerInst != nullptr, "SpawnerScript created");
         spawnerInst->PrefabPath = prefabPath;
 
@@ -279,8 +279,8 @@ namespace {
         driver.AdvanceFrame(1.0f / 60.0f, *scene);
         CHECK(spawnerInst->SpawnedCreated && spawnerInst->SpawnedPrefab, "Deferred CreateEntity and InstantiatePrefab flushed");
 
-        auto* instCreated = spawnerInst->SpawnedCreated.GetComponent<Axle::ScriptStackComponent>().GetScript<OrderedScriptA>();
-        auto* instPrefab = spawnerInst->SpawnedPrefab.GetComponent<Axle::ScriptStackComponent>().GetScript<OrderedScriptA>();
+        auto* instCreated = spawnerInst->SpawnedCreated.GetComponent<Kite::ScriptStackComponent>().GetScript<OrderedScriptA>();
+        auto* instPrefab = spawnerInst->SpawnedPrefab.GetComponent<Kite::ScriptStackComponent>().GetScript<OrderedScriptA>();
         CHECK(instCreated != nullptr && instCreated->EnableCount == 1 && instCreated->UpdateCount == 0 &&
               instCreated->FixedCount == 1 && instCreated->LateCount == 1,
               "Late-spawned entity via CreateEntity initialized before OnFixedUpdate/OnLateUpdate");
@@ -296,19 +296,19 @@ namespace {
               "Late-spawned InstantiatePrefab ticks normally on next frame");
 
         scene->OnRuntimeStop();
-        Axle::ScriptRegistry::UnregisterMetadata("LateSpawnerScript");
+        Kite::ScriptRegistry::UnregisterMetadata("LateSpawnerScript");
         std::error_code ec;
         std::filesystem::remove_all(tempDir, ec);
-        Axle::ScriptRegistry::UnregisterMetadata("OrderedScriptA");
+        Kite::ScriptRegistry::UnregisterMetadata("OrderedScriptA");
         std::cout << "[PASS] TestLateSpawnCreateAndPrefabCommandBuffer" << std::endl;
         return true;
     }
 
     bool TestPersistenceAndEntityRefRemapAcrossAllPaths() {
         std::cout << "[RUN] TestPersistenceAndEntityRefRemapAcrossAllPaths..." << std::endl;
-        Axle::ScriptRegistry::Register<ReflectedSixTypeScript>("ReflectedSixTypeScript");
+        Kite::ScriptRegistry::Register<ReflectedSixTypeScript>("ReflectedSixTypeScript");
 
-        auto scene = std::make_shared<Axle::Scene>();
+        auto scene = std::make_shared<Kite::Scene>();
         auto parent = scene->CreateEntity("ParentActor");
         auto child = scene->CreateEntity("ChildActor");
         auto external = scene->CreateEntity("ExternalActor");
@@ -317,8 +317,8 @@ namespace {
         scene->GetUIDataContext().SetInt("Score", 500);
         scene->GetUIDataContext().RegisterAction("SecretAction", []() {}, parent.GetUUID());
 
-        auto& pStack = parent.AddComponent<Axle::ScriptStackComponent>();
-        Axle::UUID savedSlot0Id{ 0 };
+        auto& pStack = parent.AddComponent<Kite::ScriptStackComponent>();
+        Kite::UUID savedSlot0Id{ 0 };
         {
             auto& slot0 = pStack.AddScript("ReflectedSixTypeScript", -2, true);
             savedSlot0Id = slot0.SlotID;
@@ -330,7 +330,7 @@ namespace {
             slot0.EntityFields["TargetRef"] = child.GetUUID(); // Internal subtree ref -> MUST remap!
         }
 
-        Axle::UUID savedSlot1Id{ 0 };
+        Kite::UUID savedSlot1Id{ 0 };
         {
             auto& slot1 = pStack.AddScript("ReflectedSixTypeScript", 15, false);
             savedSlot1Id = slot1.SlotID;
@@ -338,15 +338,15 @@ namespace {
         }
 
         // 1. SceneSerializer YAML Round-Trip (all 6 field types, SlotID, Enabled, ExecutionOrder)
-        Axle::SceneSerializer writer(scene.get());
+        Kite::SceneSerializer writer(scene.get());
         const std::string yaml = writer.SerializeToString();
-        auto loaded = std::make_shared<Axle::Scene>();
-        Axle::SceneSerializer reader(loaded.get());
+        auto loaded = std::make_shared<Kite::Scene>();
+        Kite::SceneSerializer reader(loaded.get());
         CHECK(reader.DeserializeFromString(yaml), "SceneSerializer round-trip deserialize");
 
         auto loadedParent = loaded->GetEntityByUUID(parent.GetUUID());
-        CHECK(loadedParent && loadedParent.HasComponent<Axle::ScriptStackComponent>(), "Restored ScriptStackComponent");
-        const auto& lStack = loadedParent.GetComponent<Axle::ScriptStackComponent>();
+        CHECK(loadedParent && loadedParent.HasComponent<Kite::ScriptStackComponent>(), "Restored ScriptStackComponent");
+        const auto& lStack = loadedParent.GetComponent<Kite::ScriptStackComponent>();
         CHECK(lStack.Slots.size() == 2, "Restored both slots");
         CHECK(lStack.Slots[0].SlotID == savedSlot0Id && lStack.Slots[0].Enabled == true && lStack.Slots[0].ExecutionOrder == -2,
               "Restored slot 0 metadata");
@@ -362,10 +362,10 @@ namespace {
 
         // 2. DuplicateEntity EntityRef Remap (internal child ref remapped to cloned child, external unchanged)
         auto dupParent = scene->DuplicateEntity(parent);
-        CHECK(dupParent && dupParent.HasComponent<Axle::ScriptStackComponent>(), "Duplicated parent has ScriptStack");
+        CHECK(dupParent && dupParent.HasComponent<Kite::ScriptStackComponent>(), "Duplicated parent has ScriptStack");
         auto dupChildren = dupParent.GetChildren();
         CHECK(dupChildren.size() == 1, "Duplicated child exists");
-        const auto& dStack = dupParent.GetComponent<Axle::ScriptStackComponent>();
+        const auto& dStack = dupParent.GetComponent<Kite::ScriptStackComponent>();
         CHECK(dStack.Slots[0].EntityFields.at("TargetRef") == dupChildren[0].GetUUID(),
               "DuplicateEntity remapped internal EntityRef to cloned child UUID");
         CHECK(dStack.Slots[0].EntityFields.at("TargetRef") != child.GetUUID(),
@@ -373,18 +373,18 @@ namespace {
         CHECK(dStack.Slots[1].EntityFields.at("TargetRef") == external.GetUUID(),
               "DuplicateEntity preserved external EntityRef UUID");
 
-        // 3. PrefabSerializer (.axleasset) Export + Import UUID Remap
-        const auto tempDir = std::filesystem::temp_directory_path() / "AxleM17B1AssemblyRemap";
+        // 3. PrefabSerializer (.kiteasset) Export + Import UUID Remap
+        const auto tempDir = std::filesystem::temp_directory_path() / "KiteM17B1AssemblyRemap";
         std::filesystem::create_directories(tempDir);
-        const auto asmPath = tempDir / "Subtree.axleasset";
-        CHECK(Axle::PrefabSerializer::Serialize(asmPath, parent, nullptr), "Serialize Prefab");
+        const auto asmPath = tempDir / "Subtree.kiteasset";
+        CHECK(Kite::PrefabSerializer::Serialize(asmPath, parent, nullptr), "Serialize Prefab");
 
-        auto targetScene = std::make_shared<Axle::Scene>();
+        auto targetScene = std::make_shared<Kite::Scene>();
         auto instParent = targetScene->InstantiatePrefab(asmPath, nullptr);
-        CHECK(instParent && instParent.HasComponent<Axle::ScriptStackComponent>(), "Instantiate Prefab");
+        CHECK(instParent && instParent.HasComponent<Kite::ScriptStackComponent>(), "Instantiate Prefab");
         auto instChildren = instParent.GetChildren();
         CHECK(instChildren.size() == 1, "Instantiated Prefab child");
-        const auto& aStack = instParent.GetComponent<Axle::ScriptStackComponent>();
+        const auto& aStack = instParent.GetComponent<Kite::ScriptStackComponent>();
         CHECK(aStack.Slots[0].EntityFields.at("TargetRef") == instChildren[0].GetUUID(),
               "PrefabSerializer remapped internal EntityRef to instantiated child UUID");
         CHECK(aStack.Slots[0].EntityFields.at("TargetRef") != child.GetUUID(),
@@ -394,11 +394,11 @@ namespace {
 
         // 4. Scene::Copy Copy-Safe Handles + CopyValuesOnly (values preserved, action lambdas NOT copied)
         scene->OnRuntimeStart();
-        CHECK(parent.GetComponent<Axle::ScriptStackComponent>().Slots[0].GetInstance() != nullptr, "Live runtime instance before Copy");
-        auto copiedScene = Axle::Scene::Copy(scene);
+        CHECK(parent.GetComponent<Kite::ScriptStackComponent>().Slots[0].GetInstance() != nullptr, "Live runtime instance before Copy");
+        auto copiedScene = Kite::Scene::Copy(scene);
         CHECK(copiedScene != nullptr, "Scene::Copy succeeded");
         auto copiedParent = copiedScene->GetEntityByUUID(parent.GetUUID());
-        CHECK(copiedParent.GetComponent<Axle::ScriptStackComponent>().Slots[0].GetInstance() == nullptr,
+        CHECK(copiedParent.GetComponent<Kite::ScriptStackComponent>().Slots[0].GetInstance() == nullptr,
               "Scene::Copy did NOT alias live ScriptRuntimeHandle");
         CHECK(copiedScene->GetUIDataContext().Get("Score") != nullptr &&
               std::get<int32_t>(*copiedScene->GetUIDataContext().Get("Score")) == 500,
@@ -409,7 +409,7 @@ namespace {
         scene->OnRuntimeStop();
         std::error_code ec;
         std::filesystem::remove_all(tempDir, ec);
-        Axle::ScriptRegistry::UnregisterMetadata("ReflectedSixTypeScript");
+        Kite::ScriptRegistry::UnregisterMetadata("ReflectedSixTypeScript");
         std::cout << "[PASS] TestPersistenceAndEntityRefRemapAcrossAllPaths" << std::endl;
         return true;
     }
@@ -417,9 +417,9 @@ namespace {
 } // namespace
 
 int main() {
-    Axle::Log::Init();
-    Axle::JobSystem::Init(2);
-    Axle::PhysicsEngine::Init();
+    Kite::Log::Init();
+    Kite::JobSystem::Init(2);
+    Kite::PhysicsEngine::Init();
 
     bool ok = true;
     ok = ok && TestUBFreeReflectionAndZeroFactoryBind();
@@ -427,9 +427,9 @@ int main() {
     ok = ok && TestLateSpawnCreateAndPrefabCommandBuffer();
     ok = ok && TestPersistenceAndEntityRefRemapAcrossAllPaths();
 
-    Axle::PhysicsEngine::Shutdown();
-    Axle::JobSystem::Shutdown();
+    Kite::PhysicsEngine::Shutdown();
+    Kite::JobSystem::Shutdown();
 
-    std::cout << "AxleScriptPersistenceAndReflectionTests: " << (ok ? "PASS" : "FAIL") << "\n";
+    std::cout << "KiteScriptPersistenceAndReflectionTests: " << (ok ? "PASS" : "FAIL") << "\n";
     return ok ? 0 : 1;
 }

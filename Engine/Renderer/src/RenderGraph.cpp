@@ -1,11 +1,11 @@
-#include <Axle/RenderGraph.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
+#include <Kite/RenderGraph.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
 #include <algorithm>
 #include <unordered_map>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
     RenderGraph::~RenderGraph() { EndRecording(); }
     void RenderGraph::Reset() {
         EndRecording();

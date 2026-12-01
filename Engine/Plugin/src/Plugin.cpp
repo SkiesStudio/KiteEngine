@@ -1,6 +1,6 @@
-#include <Axle/Plugin.hpp>
-#include <Axle/PluginArtifact.hpp>
-#include <Axle/FileSystem.hpp>
+#include <Kite/Plugin.hpp>
+#include <Kite/PluginArtifact.hpp>
+#include <Kite/FileSystem.hpp>
 
 #include <algorithm>
 #include <charconv>
@@ -22,7 +22,7 @@
 #include <Windows.h>
 #endif
 
-namespace Axle::Plugin {
+namespace Kite::Plugin {
 namespace {
 
 struct JsonValue {
@@ -421,7 +421,7 @@ Catalog Discover(const DiscoveryOptions& options) {
         }
         for (std::filesystem::recursive_directory_iterator it(root, error), end; it != end; it.increment(error)) {
             if (error) { catalog.Diagnostics.push_back({root, "plugin discovery failed: " + error.message()}); error.clear(); continue; }
-            if (!it->is_regular_file(error) || it->path().extension() != ".axleplugin") continue;
+            if (!it->is_regular_file(error) || it->path().extension() != ".kiteplugin") continue;
             Origin origin = Origin::Engine;
             for (const auto& projectRoot : options.ProjectRoots) {
                 auto ancestor = std::filesystem::absolute(it->path()).parent_path();
@@ -714,20 +714,20 @@ bool GenerateCMakeInputs(const BuildPlan& plan, const std::filesystem::path& out
         return "[" + equal + "[" + value + "]" + equal + "]";
     };
     std::ostringstream out;
-    out << "# Frozen Axle plugin module graph\n# Fingerprint: " << plan.Fingerprint << '\n';
-    out << "set(AXLE_SELECTED_PLUGIN_COUNT " << plan.Artifacts.size() << ")\n";
-    out << "set(AXLE_SELECTED_PLUGIN_FINGERPRINT " << quote(plan.Fingerprint) << ")\n";
-    out << "set(AXLE_SELECTED_PLUGIN_MODULES";
+    out << "# Frozen Kite plugin module graph\n# Fingerprint: " << plan.Fingerprint << '\n';
+    out << "set(KITE_SELECTED_PLUGIN_COUNT " << plan.Artifacts.size() << ")\n";
+    out << "set(KITE_SELECTED_PLUGIN_FINGERPRINT " << quote(plan.Fingerprint) << ")\n";
+    out << "set(KITE_SELECTED_PLUGIN_MODULES";
     for (const auto& artifact : plan.Artifacts) if (artifact.Kind != ModuleKind::Content) out << ' ' << quote(artifact.ModuleName);
     out << ")\n";
     for (const auto& artifact : plan.Artifacts) {
-        out << "set(AXLE_PLUGIN_" << artifact.ModuleName << "_SOURCE_ROOT " << quote(PathUtf8(artifact.SourceRoot)) << ")\n";
-        out << "set(AXLE_PLUGIN_" << artifact.ModuleName << "_INSTALL_ROOT " << quote(PathUtf8(artifact.CMakeRoot)) << ")\n";
-        out << "set(AXLE_PLUGIN_" << artifact.ModuleName << "_KIND " << quote(ToString(artifact.Kind)) << ")\n";
-        out << "set(AXLE_PLUGIN_" << artifact.ModuleName << "_ID " << quote(artifact.PluginId) << ")\n";
-        out << "set(AXLE_PLUGIN_" << artifact.ModuleName << "_FINGERPRINT " << quote(artifact.Fingerprint) << ")\n";
+        out << "set(KITE_PLUGIN_" << artifact.ModuleName << "_SOURCE_ROOT " << quote(PathUtf8(artifact.SourceRoot)) << ")\n";
+        out << "set(KITE_PLUGIN_" << artifact.ModuleName << "_INSTALL_ROOT " << quote(PathUtf8(artifact.CMakeRoot)) << ")\n";
+        out << "set(KITE_PLUGIN_" << artifact.ModuleName << "_KIND " << quote(ToString(artifact.Kind)) << ")\n";
+        out << "set(KITE_PLUGIN_" << artifact.ModuleName << "_ID " << quote(artifact.PluginId) << ")\n";
+        out << "set(KITE_PLUGIN_" << artifact.ModuleName << "_FINGERPRINT " << quote(artifact.Fingerprint) << ")\n";
     }
-    out << "set(AXLE_FROZEN_PLUGIN_ROOTS";
+    out << "set(KITE_FROZEN_PLUGIN_ROOTS";
     for (const auto& root : plan.CMakeRoots) out << ' ' << quote(PathUtf8(root));
     out << ")\n";
     for (std::size_t index = 0; index < plan.CMakeRoots.size(); ++index) {
@@ -740,7 +740,7 @@ bool GenerateCMakeInputs(const BuildPlan& plan, const std::filesystem::path& out
             << "get_target_property(moduleImported " << artifact.ModuleName << " IMPORTED)\n"
             << "if(NOT moduleType STREQUAL \"" << (plan.Product == ProductKind::Runtime ? "STATIC_LIBRARY" : "SHARED_LIBRARY") << "\" OR moduleImported)\n"
             << "message(FATAL_ERROR \"Selected module has an invalid native library type: " << artifact.ModuleName << "\")\nendif()\n";
-        out << "axle_validate_plugin_module(" << artifact.ModuleName << ")\n";
+        out << "kite_validate_plugin_module(" << artifact.ModuleName << ")\n";
         if (!artifact.Dependencies.empty()) {
             out << "target_link_libraries(" << artifact.ModuleName << " PRIVATE";
             for (const auto& dependency : artifact.Dependencies) out << ' ' << dependency;
@@ -750,4 +750,4 @@ bool GenerateCMakeInputs(const BuildPlan& plan, const std::filesystem::path& out
     return FileSystem::WriteTextFileAtomically(outputPath, out.str(), &error);
 }
 
-} // namespace Axle::Plugin
+} // namespace Kite::Plugin

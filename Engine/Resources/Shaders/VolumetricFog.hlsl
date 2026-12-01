@@ -1,5 +1,5 @@
 // =============================================================================
-// AxleEngine - 3D Froxel Volumetric Fog & Atmospheric Participating Media
+// KiteEngine - 3D Froxel Volumetric Fog & Atmospheric Participating Media
 // Dual-compiled for Direct3D 12 (DXIL 6.0) & Vulkan 1.3 (SPIR-V)
 // Media Injection -> Temporal Reprojection -> Beer-Lambert Integration -> Apply
 // =============================================================================
@@ -67,7 +67,7 @@ cbuffer MultiLightBuffer : register(b2, space0) {
     FogRectLightData       u_RectLights[2];
 };
 
-#if !defined(AXLE_FOG_SHADOWS_DISABLED)
+#if !defined(KITE_FOG_SHADOWS_DISABLED)
 // Matches RHICascadeConstants (register b4, space0).
 cbuffer CascadeReceiver : register(b4, space0) {
     float4x4 u_CascadeMatrices[4];
@@ -91,7 +91,7 @@ Texture2D<float>    u_SceneDepth       : register(t1, space1);
 Texture3D<float4>   u_FroxelVolume     : register(t2, space1);
 Texture3D<float4>   u_FroxelMedia      : register(t3, space1);
 SamplerState           u_LinearSampler : register(s0, space1);
-#if !defined(AXLE_FOG_SHADOWS_DISABLED)
+#if !defined(KITE_FOG_SHADOWS_DISABLED)
 Texture2D<float>    u_CascadeDepth     : register(t4, space1);
 Texture2D<float>    u_LocalShadowDepth : register(t5, space1);
 SamplerComparisonState u_ShadowSampler : register(s1, space1);
@@ -162,7 +162,7 @@ struct FroxelShadowSamples {
     float DepthStep;
 };
 
-#if !defined(AXLE_FOG_SHADOWS_DISABLED)
+#if !defined(KITE_FOG_SHADOWS_DISABLED)
 float SampleAtlasTileVolumetricPCF(Texture2D<float> depthAtlas,
                                    float2 uv,
                                    float2 tileMin,
@@ -310,7 +310,7 @@ void AccumulatePointLights(float3 sampleWS, float3 unitRayWS, float g, FroxelSha
                 attenuation = pow(max(attenuation, 0.0), falloffExp);
             }
             float vis = 1.0;
-#if !defined(AXLE_FOG_SHADOWS_DISABLED)
+#if !defined(KITE_FOG_SHADOWS_DISABLED)
             vis = AverageLocalShadowVisibility(u_LocalShadowViews[p / 4u][p % 4u],
                 pLight.PositionAndRadius.xyz, shadowSamples, sampleWS, L, radius, true, 0.0, 0.0);
 #endif
@@ -352,7 +352,7 @@ void AccumulateSpotLights(float3 sampleWS, float3 unitRayWS, float g, FroxelShad
         float distAtten = (window * window) / distSq;
 
         float vis = 1.0;
-#if !defined(AXLE_FOG_SHADOWS_DISABLED)
+#if !defined(KITE_FOG_SHADOWS_DISABLED)
         vis = AverageLocalShadowVisibility(u_LocalShadowViews[4u + s / 4u][s % 4u],
             sLight.PositionAndRange.xyz, shadowSamples, sampleWS, L, range, false, spotDir, cosOuter);
 #endif
@@ -407,7 +407,7 @@ float3 EvaluateVolumetricLighting(float3 sampleWS, float3 unitRayWS, float g, Fr
     float3 incomingRadiance = max(u_AmbientRadiance.rgb, float3(0.0, 0.0, 0.0));
     if (u_SunDirectionIntensity.w > 0.5) {
         float sunVis = 1.0;
-#if !defined(AXLE_FOG_SHADOWS_DISABLED)
+#if !defined(KITE_FOG_SHADOWS_DISABLED)
         sunVis = AverageCascadeVisibility(shadowSamples);
 #endif
         if (sunVis > 0.0) {

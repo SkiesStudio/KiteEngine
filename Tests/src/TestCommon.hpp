@@ -1,119 +1,119 @@
 #pragma once
 
-#include <Axle/ScriptRegistry.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/AnimationComponents.hpp>
-#include <Axle/UIComponents.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/Scene.hpp>
-#include <Axle/PrefabSerializer.hpp>
-#include <Axle/SceneHierarchyPanel.hpp>
-#include <Axle/AssetManager.hpp>
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/Material.hpp>
-#include <Axle/MaterialCache.hpp>
-#include <Axle/AssetMetadataSerializer.hpp>
-#include <Axle/AssetTypes.hpp>
-#include <Axle/ContentBrowserPanel.hpp>
-#include <Axle/PhysicsMaterial.hpp>
-#include <Axle/ScriptHotReloadManager.hpp>
-#include <Axle/ScriptCompiler.hpp>
-#include <Axle/JobSystem.hpp>
-#include <Axle/JobSystemEnkiTS.hpp>
-#include <Axle/PhysicsScene.hpp>
-#include <Axle/PhysicsEngine.hpp>
-#include <Axle/ParallelECS.hpp>
-#include <Axle/ScriptableEntity.hpp>
-#include <Axle/SceneSerializer.hpp>
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/ShadowMap.hpp>
-#include <Axle/Cubemap.hpp>
-#include <Axle/Skybox.hpp>
-#include <Axle/AudioEngine.hpp>
+#include <Kite/ScriptRegistry.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/AnimationComponents.hpp>
+#include <Kite/UIComponents.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/Scene.hpp>
+#include <Kite/PrefabSerializer.hpp>
+#include <Kite/SceneHierarchyPanel.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/Material.hpp>
+#include <Kite/MaterialCache.hpp>
+#include <Kite/AssetMetadataSerializer.hpp>
+#include <Kite/AssetTypes.hpp>
+#include <Kite/ContentBrowserPanel.hpp>
+#include <Kite/PhysicsMaterial.hpp>
+#include <Kite/ScriptHotReloadManager.hpp>
+#include <Kite/ScriptCompiler.hpp>
+#include <Kite/JobSystem.hpp>
+#include <Kite/JobSystemEnkiTS.hpp>
+#include <Kite/PhysicsScene.hpp>
+#include <Kite/PhysicsEngine.hpp>
+#include <Kite/ParallelECS.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/SceneSerializer.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/ShadowMap.hpp>
+#include <Kite/Cubemap.hpp>
+#include <Kite/Skybox.hpp>
+#include <Kite/AudioEngine.hpp>
 #include "../Fixtures/Assets/scripts/ThirdPersonController.hpp"
 #include "../Fixtures/Assets/scripts/ThirdPersonCamera.hpp"
 #include <glm/gtc/quaternion.hpp>
-#include <AxleSpline/SplinePlugin.hpp>
-#include <AxleSpline/Curve3D.hpp>
-#include <AxleSpline/SplineComponent.hpp>
-#include <AxleSpline/TrackGenerator.hpp>
-#include <AxleSpline/SplineEditor.hpp>
-#include <AxleSpline/SplineSerializer.hpp>
-#include <AxleTerrain/TerrainPlugin.hpp>
-#include <AxleTerrain/TerrainData.hpp>
-#include <AxleTerrain/TerrainCollider.hpp>
-#include <AxleTerrain/TerrainChunk.hpp>
-#include <AxleTerrain/TerrainMesh.hpp>
-#include <AxleTerrain/TerrainSculptor.hpp>
-#include <AxleTerrain/TerrainSplineCarver.hpp>
-#include <AxleTerrain/TerrainComponent.hpp>
-#include <AxleTerrain/TerrainSerializer.hpp>
-#include <Axle/Skeleton.hpp>
-#include <Axle/AnimationClip.hpp>
-#include <Axle/AnimationPose.hpp>
-#include <Axle/BlendSpace1D.hpp>
-#include <Axle/AnimationStateMachine.hpp>
-#include <Axle/Animator.hpp>
-#include <Axle/SkeletalMesh.hpp>
-#include <Axle/SkeletalMeshImporter.hpp>
-#include <Axle/SkinningPipeline.hpp>
-#include <Axle/SceneRenderer.hpp>
-#include <Axle/CharacterController.hpp>
-#include <Axle/VFXCommon.hpp>
-#include <Axle/ParticlePool.hpp>
-#include <Axle/ParticleEmitter.hpp>
-#include <Axle/ParticleSystem.hpp>
-#include <Axle/ParticleRenderer.hpp>
-#include <Axle/CurlNoise.hpp>
-#include <Axle/ParticleCollision.hpp>
-#include <Axle/ParticleForceField.hpp>
-#include <Axle/CharacterVFX.hpp>
-#include <Axle/SceneVFXSystem.hpp>
-#include <Axle/VFXEditorPanel.hpp>
-#include <Axle/RHI/RHICommon.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHISurface.hpp>
-#include <Axle/RHI/RHISwapChain.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHIPipeline.hpp>
-#include <Axle/RHI/RHIBarrier.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHIStreamer.hpp>
-#include <Axle/RHIECSStreamer.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHISwitcher.hpp>
-#include <Axle/RHI/RHIVertexLayout.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHISampler.hpp>
-#include <Axle/RHI/RHIDescriptorPool.hpp>
-#include <Axle/RHI/RHIBindless.hpp>
-#include <Axle/RHI/RHITransform.hpp>
-#include <Axle/RHI/RHILight.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
-#include <Axle/RHISceneRenderer.hpp>
-#include <Axle/VFXRenderTypes.hpp>
-#include <Axle/VFXMaterialBinding.hpp>
-#include <Axle/VFXRenderPlanner.hpp>
-#include <Axle/GLVFXCompatibilityAdapter.hpp>
-#include <Axle/RHIPhysicsDebugRenderer.hpp>
-#include <Axle/RHIObjectPicker.hpp>
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/RHIViewportDescriptor.hpp>
-#include <Axle/Project.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/ImGuiLayer.hpp>
-#include <Axle/UI/UITypes.hpp>
-#include <Axle/UI/Canvas2D.hpp>
-#include <Axle/UI/UIFont.hpp>
-#include <Axle/UI/UINode.hpp>
-#include <Axle/UI/UIDocument.hpp>
-#include <Axle/UI/UIParser.hpp>
-#include <Axle/Application.hpp>
-#include <Axle/Window.hpp>
+#include <KiteSpline/SplinePlugin.hpp>
+#include <KiteSpline/Curve3D.hpp>
+#include <KiteSpline/SplineComponent.hpp>
+#include <KiteSpline/TrackGenerator.hpp>
+#include <KiteSpline/SplineEditor.hpp>
+#include <KiteSpline/SplineSerializer.hpp>
+#include <KiteTerrain/TerrainPlugin.hpp>
+#include <KiteTerrain/TerrainData.hpp>
+#include <KiteTerrain/TerrainCollider.hpp>
+#include <KiteTerrain/TerrainChunk.hpp>
+#include <KiteTerrain/TerrainMesh.hpp>
+#include <KiteTerrain/TerrainSculptor.hpp>
+#include <KiteTerrain/TerrainSplineCarver.hpp>
+#include <KiteTerrain/TerrainComponent.hpp>
+#include <KiteTerrain/TerrainSerializer.hpp>
+#include <Kite/Skeleton.hpp>
+#include <Kite/AnimationClip.hpp>
+#include <Kite/AnimationPose.hpp>
+#include <Kite/BlendSpace1D.hpp>
+#include <Kite/AnimationStateMachine.hpp>
+#include <Kite/Animator.hpp>
+#include <Kite/SkeletalMesh.hpp>
+#include <Kite/SkeletalMeshImporter.hpp>
+#include <Kite/SkinningPipeline.hpp>
+#include <Kite/SceneRenderer.hpp>
+#include <Kite/CharacterController.hpp>
+#include <Kite/VFXCommon.hpp>
+#include <Kite/ParticlePool.hpp>
+#include <Kite/ParticleEmitter.hpp>
+#include <Kite/ParticleSystem.hpp>
+#include <Kite/ParticleRenderer.hpp>
+#include <Kite/CurlNoise.hpp>
+#include <Kite/ParticleCollision.hpp>
+#include <Kite/ParticleForceField.hpp>
+#include <Kite/CharacterVFX.hpp>
+#include <Kite/SceneVFXSystem.hpp>
+#include <Kite/VFXEditorPanel.hpp>
+#include <Kite/RHI/RHICommon.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHISurface.hpp>
+#include <Kite/RHI/RHISwapChain.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHIBarrier.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHIStreamer.hpp>
+#include <Kite/RHIECSStreamer.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHISwitcher.hpp>
+#include <Kite/RHI/RHIVertexLayout.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHISampler.hpp>
+#include <Kite/RHI/RHIDescriptorPool.hpp>
+#include <Kite/RHI/RHIBindless.hpp>
+#include <Kite/RHI/RHITransform.hpp>
+#include <Kite/RHI/RHILight.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
+#include <Kite/RHISceneRenderer.hpp>
+#include <Kite/VFXRenderTypes.hpp>
+#include <Kite/VFXMaterialBinding.hpp>
+#include <Kite/VFXRenderPlanner.hpp>
+#include <Kite/GLVFXCompatibilityAdapter.hpp>
+#include <Kite/RHIPhysicsDebugRenderer.hpp>
+#include <Kite/RHIObjectPicker.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/RHIViewportDescriptor.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/ImGuiLayer.hpp>
+#include <Kite/UI/UITypes.hpp>
+#include <Kite/UI/Canvas2D.hpp>
+#include <Kite/UI/UIFont.hpp>
+#include <Kite/UI/UINode.hpp>
+#include <Kite/UI/UIDocument.hpp>
+#include <Kite/UI/UIParser.hpp>
+#include <Kite/Application.hpp>
+#include <Kite/Window.hpp>
 #include <imgui.h>
 #include <ImGuizmo.h>
 #define GLM_ENABLE_EXPERIMENTAL
@@ -145,7 +145,7 @@
 #include <crtdbg.h>
 #endif
 
-#include <Axle/RenderCommand.hpp>
+#include <Kite/RenderCommand.hpp>
 
 // Ensure test assertions are active and evaluate expressions even in Release builds (where NDEBUG is defined):
 #ifdef assert
@@ -160,21 +160,21 @@
     } while (0)
 
 struct ScopedGLContext {
-    std::unique_ptr<Axle::Window> Window;
+    std::unique_ptr<Kite::Window> Window;
     ScopedGLContext() {
-        if (!Axle::Window::HasActiveContext()) {
-            if (!Axle::Window::IsGLFWInitialized()) {
+        if (!Kite::Window::HasActiveContext()) {
+            if (!Kite::Window::IsGLFWInitialized()) {
                 glfwInit();
             }
             glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-            Axle::WindowProps props;
-            props.Title = "Axle Test GL Context";
+            Kite::WindowProps props;
+            props.Title = "Kite Test GL Context";
             props.Width = 640;
             props.Height = 480;
-            props.GraphicsBackend = Axle::GraphicsAPI::OpenGL;
+            props.GraphicsBackend = Kite::GraphicsAPI::OpenGL;
             props.Maximized = false;
-            Window = std::make_unique<Axle::Window>(props);
-            Axle::RenderCommand::Init(reinterpret_cast<Axle::GLProcAddressFn>(glfwGetProcAddress));
+            Window = std::make_unique<Kite::Window>(props);
+            Kite::RenderCommand::Init(reinterpret_cast<Kite::GLProcAddressFn>(glfwGetProcAddress));
         }
     }
     ~ScopedGLContext() {
@@ -188,7 +188,7 @@ struct ScopedGLContext {
 // =============================================================================
 // Test Mock Script for Testing Reflection & Serialization
 // =============================================================================
-class CarPlayerScript : public Axle::ScriptableEntity {
+class CarPlayerScript : public Kite::ScriptableEntity {
 public:
     float ForwardTorque = 1500.0f;
     float MaxSteerAngle = 35.0f;
@@ -196,18 +196,18 @@ public:
     bool EnableBoost = true;
 
     void OnCreate() override {}
-    void OnUpdate(Axle::Timestep ts) override { (void)ts; }
+    void OnUpdate(Kite::Timestep ts) override { (void)ts; }
     void OnDestroy() override {}
 
-    AXLE_SCRIPT_FIELDS(CarPlayerScript,
-        AXLE_FIELD(ForwardTorque, 100.0f, 10000.0f, "Engine drive torque in N.m"),
-        AXLE_FIELD(MaxSteerAngle, 10.0f, 60.0f, "Maximum steering angle in degrees"),
-        AXLE_FIELD(BrakeTorque, 100.0f, 10000.0f, "Braking force in N.m"),
-        AXLE_FIELD(EnableBoost, "Enable speed boost")
+    KITE_SCRIPT_FIELDS(CarPlayerScript,
+        KITE_FIELD(ForwardTorque, 100.0f, 10000.0f, "Engine drive torque in N.m"),
+        KITE_FIELD(MaxSteerAngle, 10.0f, 60.0f, "Maximum steering angle in degrees"),
+        KITE_FIELD(BrakeTorque, 100.0f, 10000.0f, "Braking force in N.m"),
+        KITE_FIELD(EnableBoost, "Enable speed boost")
     )
 };
 
-AXLE_REGISTER_SCRIPT(CarPlayerScript);
+KITE_REGISTER_SCRIPT(CarPlayerScript);
 
 inline bool FloatEq(float a, float b, float eps = 1e-3f) {
     return std::abs(a - b) <= eps;
@@ -245,7 +245,7 @@ bool RunTest_Step15_Phase17_RightClickAssetCreation();
 bool RunTest_Step16_Phase17_DedicatedMaterialInspector();
 bool RunTest_Step17_Phase18_DragDropPipelinesAndClassCreation();
 bool RunTest_Step18_Phase18_SafeSceneStateSimulation();
-bool RunTest_Step19_Phase18_DecoupledAxleScriptsModule();
+bool RunTest_Step19_Phase18_DecoupledKiteScriptsModule();
 bool RunTest_Step20_Phase18_AntiLockShadowCopyAndStatePreservation();
 bool RunTest_Step21_Phase18_AsyncBackgroundScriptCompiler();
 
@@ -319,8 +319,8 @@ bool RunTest_Step82_GPUObjectIDPicking();
 bool RunTest_Step83_ViewportClickPickingIntegration();
 bool RunTest_Step84_TripleBackendSwitchingAndVisualParity();
 
-// Milestone 8 - Part 4: Phase 34 Declarative AxleUI In-Game UI & Hardware-Accelerated Canvas2D Subsystem (Steps 85+)
-bool RunTest_Step85_Phase34_Step1_Part1_DecoupledAxleUI2DLibraryAndUITypes();
+// Milestone 8 - Part 4: Phase 34 Declarative KiteUI In-Game UI & Hardware-Accelerated Canvas2D Subsystem (Steps 85+)
+bool RunTest_Step85_Phase34_Step1_Part1_DecoupledKiteUI2DLibraryAndUITypes();
 bool RunTest_Step86_Phase34_Step1_Part2_Canvas2DBatchingAndSDFPipeline();
 bool RunTest_Step87_Phase34_Step2_MSDFFontAndTextLayout();
 bool RunTest_Step88_Phase34_Step3_DOMTreeAnd2PassLayoutEngine();
@@ -337,7 +337,7 @@ bool RunTest_Step97_Phase34_Step8_ScopedMVVMDataSourceAndInspectorUX();
 // Milestone 9 - Part 1: Phase 35 High-Performance Vulkan 1.3 Graphics Backend & Editor Parity (Steps 98+)
 bool RunTest_Step98_Phase35_Step4_VulkanGraphicsBackendAndParity();
 
-// Milestone 9 - Part 2: Phase 36 Unified .axleasset Architecture & Multi-Backend Component Resource Standardization (Steps 99+)
+// Milestone 9 - Part 2: Phase 36 Unified .kiteasset Architecture & Multi-Backend Component Resource Standardization (Steps 99+)
 bool RunTest_Step99_Phase36_Step1_AssetDSLLexerAndParser();
 bool RunTest_Step100_Phase37_RawMediaIngestionAndOptInDescriptors();
 

@@ -1,17 +1,17 @@
 #include "SceneDrawListBuilder.hpp"
-#include <Axle/Components.hpp>
-#include <Axle/Entity.hpp>
-#include <Axle/LocalShadowMap.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/MaterialSurfaceShader.hpp>
-#include <Axle/MaterialGraphRuntime.hpp>
-#include <Axle/ShaderSurface.hpp>
-#include <Axle/RHI/RHIBindless.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/Entity.hpp>
+#include <Kite/LocalShadowMap.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/MaterialSurfaceShader.hpp>
+#include <Kite/MaterialGraphRuntime.hpp>
+#include <Kite/ShaderSurface.hpp>
+#include <Kite/RHI/RHIBindless.hpp>
 #include <algorithm>
 #include <bit>
 #include <cstring>
 
-namespace Axle::Passes {
+namespace Kite::Passes {
     using namespace RHI;
     static constexpr uint32_t kForwardTextureCount = static_cast<uint32_t>(RHITextureSlot::Count) + 7;
 
@@ -550,9 +550,9 @@ namespace Axle::Passes {
                                 instance.Overrides.emplace(ov.Name, std::move(val));
                             }
                             item.Surface.Surface = StringToSurfaceType(generation.Program.SurfaceType);
-                            item.Surface.RenderQueue = (item.Surface.Surface == Axle::SurfaceType::Transparent) ? 3000
-                                : (item.Surface.Surface == Axle::SurfaceType::Additive) ? 3100
-                                : (item.Surface.Surface == Axle::SurfaceType::Cutout) ? 2450 : 2000;
+                            item.Surface.RenderQueue = (item.Surface.Surface == Kite::SurfaceType::Transparent) ? 3000
+                                : (item.Surface.Surface == Kite::SurfaceType::Additive) ? 3100
+                                : (item.Surface.Surface == Kite::SurfaceType::Cutout) ? 2450 : 2000;
                             auto resolved = MaterialGraphRuntime::ResolveSurface(generation, item.Surface, instance, makeEngineValues());
                             if (auto* surface = std::get_if<ResolvedShaderSurface>(&resolved)) {
                                 if (surface->Surface.Fallback) {
@@ -701,8 +701,8 @@ namespace Axle::Passes {
                 item.LODIndex = staticSelection->PrimaryLOD;
             }
 
-            const bool isTransparent = (item.SurfaceType == Axle::SurfaceType::Transparent ||
-                                        item.SurfaceType == Axle::SurfaceType::Additive);
+            const bool isTransparent = (item.SurfaceType == Kite::SurfaceType::Transparent ||
+                                        item.SurfaceType == Kite::SurfaceType::Additive);
             if (isTransparent) {
                 ++outList.Stats.TotalTransparentCandidates;
             } else {
@@ -838,8 +838,8 @@ namespace Axle::Passes {
                     return false;
                 }
 
-                const bool isTransparent = (item.SurfaceType == Axle::SurfaceType::Transparent ||
-                                            item.SurfaceType == Axle::SurfaceType::Additive);
+                const bool isTransparent = (item.SurfaceType == Kite::SurfaceType::Transparent ||
+                                            item.SurfaceType == Kite::SurfaceType::Additive);
                 const uint8_t subMask = isTransparent
                     ? RenderSkinInstance::kSurfaceMaskTransparent
                     : RenderSkinInstance::kSurfaceMaskOpaqueCutout;
@@ -1419,11 +1419,11 @@ namespace Axle::Passes {
             const bool sssMRT = ctx.UseSSS && item.SurfaceType < SurfaceType::Transparent;
             nri::Pipeline* needed =
                 (!item.IsSkinned && !ctx.ReverseWinding && !reflectionMRT && !sssMRT && ctx.SceneTargetFormat == nri::Format::RGBA16_SFLOAT &&
-                 item.SurfaceType == Axle::SurfaceType::Opaque && item.CullMode == Axle::CullMode::None && item.DepthWrite &&
+                 item.SurfaceType == Kite::SurfaceType::Opaque && item.CullMode == Kite::CullMode::None && item.DepthWrite &&
                  ctx.SampleCount == 1 && ctx.DefaultPipelineHDR)
                     ? ctx.DefaultPipelineHDR
                     : (!item.IsSkinned && !ctx.ReverseWinding && !reflectionMRT && !sssMRT && ctx.SceneTargetFormat == nri::Format::RGBA8_UNORM &&
-                       item.SurfaceType == Axle::SurfaceType::Opaque && item.CullMode == Axle::CullMode::None && item.DepthWrite &&
+                       item.SurfaceType == Kite::SurfaceType::Opaque && item.CullMode == Kite::CullMode::None && item.DepthWrite &&
                        ctx.SampleCount == 1 && ctx.DefaultPipelineSDR)
                         ? ctx.DefaultPipelineSDR
                         : ctx.CreateBuiltinPipeline(ctx.SceneTargetFormat, ctx.DepthFormat, ctx.SampleCount,
@@ -1464,7 +1464,7 @@ namespace Axle::Passes {
                 }
                 resource->Set = ctx.ForwardDescriptorPool->AllocateDescriptorSet(*ctx.ForwardPipelineLayout, 0);
                 if (!resource->Set) {
-                    AXLE_CORE_ERROR("Material descriptor capacity exhausted; view rejected.");
+                    KITE_CORE_ERROR("Material descriptor capacity exhausted; view rejected.");
                     if (outError) *outError = "material descriptor capacity exhausted";
                     return false;
                 }

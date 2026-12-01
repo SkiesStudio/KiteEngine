@@ -1,14 +1,14 @@
-#include <Axle/SceneMeshResourceResolver.hpp>
-#include <Axle/Components.hpp>
-#include <Axle/PrimitiveMesh.hpp>
-#include <Axle/SceneRenderBridge.hpp>
-#include <Axle/RHIMeshRegistry.hpp>
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
+#include <Kite/SceneMeshResourceResolver.hpp>
+#include <Kite/Components.hpp>
+#include <Kite/PrimitiveMesh.hpp>
+#include <Kite/SceneRenderBridge.hpp>
+#include <Kite/RHIMeshRegistry.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
 
-namespace Axle {
-    std::shared_ptr<RHI::RHIMesh> CreateRHIMeshFromSource(const AxleMeshSource& source, const std::string& debugName) {
+namespace Kite {
+    std::shared_ptr<RHI::RHIMesh> CreateRHIMeshFromSource(const KiteMeshSource& source, const std::string& debugName) {
         const std::string effectiveName = !debugName.empty() ? debugName : source.Name;
         if (source.DerivedLODs.Levels.size() > 1u) {
             std::vector<RHI::RHIRawMeshLODInput> rawLODs;
@@ -35,12 +35,12 @@ namespace Axle {
             ? RHI::RHIMesh::CreateFromRaw(source.Vertices, source.Indices, source.Normals, source.UVs, source.ColorPrimary, effectiveName)
             : (source.UVs.size() == source.Vertices.size()
                 ? RHI::RHIMesh::CreateFromRaw(source.Vertices, source.Indices, source.Normals, source.UVs, source.ColorPrimary, effectiveName)
-                : RHI::RHIMesh::CreateFromAxleMesh(source.Vertices, source.Indices, source.ColorPrimary, effectiveName));
+                : RHI::RHIMesh::CreateFromKiteMesh(source.Vertices, source.Indices, source.ColorPrimary, effectiveName));
     }
 
-    ArenaGeometryHandle AdmitAxleMeshSourceToArena(UnifiedGeometryArena& arena,
+    ArenaGeometryHandle AdmitKiteMeshSourceToArena(UnifiedGeometryArena& arena,
                                                    uint64_t assetKey,
-                                                   const AxleMeshSource& source,
+                                                   const KiteMeshSource& source,
                                                    const std::shared_ptr<const RHI::RHIMeshView>& meshView,
                                                    RHI::RHICompletionToken prevToken,
                                                    RHI::RHICommandBuffer* activeCmd,

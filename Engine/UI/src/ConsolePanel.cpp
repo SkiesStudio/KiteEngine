@@ -1,10 +1,10 @@
-#include <Axle/ConsolePanel.hpp>
-#include <Axle/EditorTheme.hpp>
-#include <Axle/EditorIcons.hpp>
-#include <Axle/EditorWidgets.hpp>
-#include <Axle/UIVectorIcons.hpp>
-#include <Axle/ImGuiLayer.hpp>
-#include <Axle/Log.hpp>
+#include <Kite/ConsolePanel.hpp>
+#include <Kite/EditorTheme.hpp>
+#include <Kite/EditorIcons.hpp>
+#include <Kite/EditorWidgets.hpp>
+#include <Kite/UIVectorIcons.hpp>
+#include <Kite/ImGuiLayer.hpp>
+#include <Kite/Log.hpp>
 #include <imgui.h>
 #include <chrono>
 #include <iomanip>
@@ -12,7 +12,7 @@
 #include <algorithm>
 #include <cctype>
 
-namespace Axle {
+namespace Kite {
 
     EditorConsoleSink::EditorConsoleSink(size_t maxMessages)
         : m_MaxMessages(maxMessages) {
@@ -128,7 +128,7 @@ namespace Axle {
 
         // --- 2. UE5 CONSOLE TOOLBAR ---
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
-        if (ImGui::Button(AXLE_ICON_CODICON_CLEAR " Clear", ImVec2(64.0f, 24.0f))) {
+        if (ImGui::Button(KITE_ICON_CODICON_CLEAR " Clear", ImVec2(64.0f, 24.0f))) {
             m_Sink->Clear();
             m_SelectedMessageIndex = -1;
         }
@@ -147,9 +147,9 @@ namespace Axle {
         EditorWidgets::SearchInput("##ConsoleSearch", m_SearchFilter, sizeof(m_SearchFilter), "Search logs...", 175.0f);
 
         // Dynamic-width severity pills on the right (never clips 4-digit counts)
-        const std::string infoLabel = std::string(AXLE_ICON_INFO " ") + std::to_string(infoCount);
-        const std::string warnLabel = std::string(AXLE_ICON_WARNING " ") + std::to_string(warnCount);
-        const std::string errLabel  = std::string(AXLE_ICON_ERROR " ") + std::to_string(errorCount);
+        const std::string infoLabel = std::string(KITE_ICON_INFO " ") + std::to_string(infoCount);
+        const std::string warnLabel = std::string(KITE_ICON_WARNING " ") + std::to_string(warnCount);
+        const std::string errLabel  = std::string(KITE_ICON_ERROR " ") + std::to_string(errorCount);
         const float infoW = std::max(54.0f, ImGui::CalcTextSize(infoLabel.c_str()).x + 16.0f);
         const float warnW = std::max(54.0f, ImGui::CalcTextSize(warnLabel.c_str()).x + 16.0f);
         const float errW  = std::max(54.0f, ImGui::CalcTextSize(errLabel.c_str()).x + 16.0f);
@@ -321,7 +321,7 @@ namespace Axle {
             ImGui::PopStyleColor();
 
             ImGui::SameLine(ImGui::GetWindowWidth() - 30.0f);
-            if (ImGui::SmallButton(AXLE_ICON_CLOSE "##CloseDetail")) {
+            if (ImGui::SmallButton(KITE_ICON_CLOSE "##CloseDetail")) {
                 m_SelectedMessageIndex = -1;
             }
 

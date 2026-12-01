@@ -1,23 +1,23 @@
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/GeometryVisibilityPolicy.hpp>
-#include <Axle/GPUInstanceData.hpp>
-#include <Axle/PerspectiveCamera.hpp>
-#include <Axle/RenderGraph.hpp>
-#include <Axle/UnifiedGeometryArena.hpp>
-#include <Axle/VisBufferBinningData.hpp>
-#include <Axle/VisibilityBufferData.hpp>
-#include <Axle/VisibilityBufferPass.hpp>
-#include <Axle/RHI/RHIBindless.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
-#include <Axle/RHI/RHIMaterial.hpp>
-#include <Axle/RHI/RHIMesh.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHITransform.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/GPUInstanceData.hpp>
+#include <Kite/PerspectiveCamera.hpp>
+#include <Kite/RenderGraph.hpp>
+#include <Kite/UnifiedGeometryArena.hpp>
+#include <Kite/VisBufferBinningData.hpp>
+#include <Kite/VisibilityBufferData.hpp>
+#include <Kite/VisibilityBufferPass.hpp>
+#include <Kite/RHI/RHIBindless.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIMesh.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHITransform.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -42,8 +42,8 @@
     } while (0)
 
 namespace {
-    using namespace Axle;
-    using namespace Axle::RHI;
+    using namespace Kite;
+    using namespace Kite::RHI;
 
     float HalfToFloat(uint16_t h) {
         const uint32_t sign = static_cast<uint32_t>(h & 0x8000u) << 16u;
@@ -290,8 +290,8 @@ namespace {
         {
             auto& compiler = RHIShaderCompiler::Get();
             VBIN_CHECK(compiler.Init(), "RHIShaderCompiler::Init failed");
-            FileSystem::SetAssetDirectory(std::filesystem::path(AXLE_TEST_WORKSPACE_DIR));
-            const std::filesystem::path shaderDir = std::filesystem::path(AXLE_SHADER_DIR);
+            FileSystem::SetAssetDirectory(std::filesystem::path(KITE_TEST_WORKSPACE_DIR));
+            const std::filesystem::path shaderDir = std::filesystem::path(KITE_SHADER_DIR);
             const std::filesystem::path binPath = shaderDir / "VisBufferBinning.hlsl";
             const std::filesystem::path resPath = shaderDir / "VisBufferResolve.hlsl";
             const std::string binSrc = FileSystem::ReadTextFile(binPath);
@@ -329,10 +329,10 @@ namespace {
                     cd.Format = fmt;
                     cd.ShaderModel = "6_0";
                     cd.HLSLVersion = "2021";
-                    cd.Macros.push_back({ "AXLE_BINDLESS_CUBE_CAPACITY", "8" });
-                    cd.Macros.push_back({ "AXLE_VIS_WAVE_FAST_PATH", "1" });
+                    cd.Macros.push_back({ "KITE_BINDLESS_CUBE_CAPACITY", "8" });
+                    cd.Macros.push_back({ "KITE_VIS_WAVE_FAST_PATH", "1" });
                     if (fam >= 0) {
-                        cd.Macros.push_back({ "AXLE_VIS_FIXED_FAMILY", std::to_string(fam) });
+                        cd.Macros.push_back({ "KITE_VIS_FIXED_FAMILY", std::to_string(fam) });
                     }
                     const auto res = compiler.Compile(cd);
                     VBIN_CHECK(res.Success && res.Bytecode.IsValid(),

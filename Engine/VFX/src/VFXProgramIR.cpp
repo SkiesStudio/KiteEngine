@@ -1,6 +1,6 @@
-#include <Axle/VFXProgramIR.hpp>
-#include <Axle/CurlNoise.hpp>
-#include <Axle/VFXHashPRNG.hpp>
+#include <Kite/VFXProgramIR.hpp>
+#include <Kite/CurlNoise.hpp>
+#include <Kite/VFXHashPRNG.hpp>
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -9,7 +9,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         inline void FnvMixBytes(uint64_t& h, const void* data, size_t size) {
@@ -758,4 +758,4 @@ namespace Axle {
         return out;
     }
 
-} // namespace Axle
+} // namespace Kite

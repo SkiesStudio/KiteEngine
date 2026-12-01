@@ -1,8 +1,8 @@
-#include <Axle/AnimationEditorDocument.hpp>
-#include <Axle/AnimationAssetCodec.hpp>
+#include <Kite/AnimationEditorDocument.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
 #include <algorithm>
 
-namespace Axle {
+namespace Kite {
 
     AnimationClipDefinition AnimationEditorDocument::CreateNeutralClip(const std::string& name) {
         AnimationClipDefinition def;

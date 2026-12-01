@@ -1,7 +1,7 @@
-#include <Axle/LightingService.hpp>
+#include <Kite/LightingService.hpp>
 #include <algorithm>
 #include <cmath>
-namespace Axle {
+namespace Kite {
     namespace {
         // Authored intensities are dimensionless multipliers. The directional
         // reference is 100,000 lux; local reference factors are historical

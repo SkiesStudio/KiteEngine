@@ -1,6 +1,6 @@
 #include "RenderTestCommon.hpp"
 
-#include <Axle/RenderCapabilities.hpp>
+#include <Kite/RenderCapabilities.hpp>
 #include <glm/glm.hpp>
 
 #include <algorithm>
@@ -74,10 +74,10 @@ std::string ReadText(const char* path) {
 bool RunM15DirectLightEdgeReferenceUnitTests() {
     std::cout << "  [M15DirectLightEdgeReference] Running zero/behind-surface finite cases...\n";
 
-    std::string shader = ReadText(AXLE_FORWARD_PBR_SHADER_PATH);
-#ifdef AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH
+    std::string shader = ReadText(KITE_FORWARD_PBR_SHADER_PATH);
+#ifdef KITE_SURFACE_LIGHTING_COMMON_SHADER_PATH
     if (shader.find("#include \"SurfaceLightingCommon.hlsli\"") != std::string::npos) {
-        shader += "\n" + ReadText(AXLE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
+        shader += "\n" + ReadText(KITE_SURFACE_LIGHTING_COMMON_SHADER_PATH);
     }
 #endif
     RENDER_CHECK(!shader.empty(), "ForwardPBR shader source is available");
@@ -123,17 +123,17 @@ bool RunM15DirectLightEdgeReferenceUnitTests() {
 bool RunM15DirectLightFallbackReferenceUnitTests() {
     std::cout << "  [M15DirectLightFallbackReference] Running capability-tier fallback checks...\n";
 
-    const auto d3d12 = Axle::QueryRendererCapabilities(Axle::RendererBackendType::ModernRHI_D3D12);
-    const auto vulkan = Axle::QueryRendererCapabilities(Axle::RendererBackendType::ModernRHI_Vulkan);
-    const auto gl = Axle::QueryRendererCapabilities(Axle::RendererBackendType::OpenGL_Compatibility);
-    const auto none = Axle::QueryRendererCapabilities(Axle::RendererBackendType::None);
+    const auto d3d12 = Kite::QueryRendererCapabilities(Kite::RendererBackendType::ModernRHI_D3D12);
+    const auto vulkan = Kite::QueryRendererCapabilities(Kite::RendererBackendType::ModernRHI_Vulkan);
+    const auto gl = Kite::QueryRendererCapabilities(Kite::RendererBackendType::OpenGL_Compatibility);
+    const auto none = Kite::QueryRendererCapabilities(Kite::RendererBackendType::None);
     RENDER_CHECK(d3d12.SupportsLocalLightShadows && vulkan.SupportsLocalLightShadows,
         "native D3D12/Vulkan tiers advertise local-light shadow support");
     RENDER_CHECK(!gl.SupportsLocalLightShadows && !none.SupportsLocalLightShadows,
         "OpenGL compatibility and no-backend tiers do not advertise local-light shadows");
 
-    const std::string capabilities = ReadText(AXLE_RENDER_CAPABILITIES_SOURCE_PATH);
-    const std::string renderService = ReadText(AXLE_RENDER_SERVICE_SOURCE_PATH);
+    const std::string capabilities = ReadText(KITE_RENDER_CAPABILITIES_SOURCE_PATH);
+    const std::string renderService = ReadText(KITE_RENDER_SERVICE_SOURCE_PATH);
     RENDER_CHECK(capabilities.find("caps.SupportsLocalLightShadows = true;") != std::string::npos &&
                  capabilities.find("case RendererBackendType::OpenGL_Compatibility:") != std::string::npos,
         "capability source keeps native support and an explicit compatibility tier");

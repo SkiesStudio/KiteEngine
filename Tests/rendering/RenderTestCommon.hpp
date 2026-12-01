@@ -1,7 +1,7 @@
 #pragma once
 
-#include <Axle/RHI/RHICommon.hpp>
-#include <Axle/RHI/RHIDiagnostics.hpp>
+#include <Kite/RHI/RHICommon.hpp>
+#include <Kite/RHI/RHIDiagnostics.hpp>
 #include <glm/glm.hpp>
 #include <iostream>
 #include <string>
@@ -10,7 +10,7 @@
 #include <cstdint>
 #include <cstdlib>
 
-namespace Axle::RenderTests {
+namespace Kite::RenderTests {
     inline void ConfigureFailureReporting() {
 #if defined(_MSC_VER)
         // Keep assertions active and route failures to the test log, avoiding
@@ -44,11 +44,11 @@ namespace Axle::RenderTests {
         return Near(a.x, b.x, epsilon) && Near(a.y, b.y, epsilon) && Near(a.z, b.z, epsilon) && Near(a.w, b.w, epsilon);
     }
 
-} // namespace Axle::RenderTests
+} // namespace Kite::RenderTests
 
 #define RENDER_CHECK(condition, desc) \
     do { \
-        if (!Axle::RenderTests::Check((condition), (desc), __FILE__, __LINE__)) { \
+        if (!Kite::RenderTests::Check((condition), (desc), __FILE__, __LINE__)) { \
             return false; \
         } \
     } while (0)

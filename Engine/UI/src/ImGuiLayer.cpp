@@ -1,19 +1,19 @@
-#include <Axle/ImGuiLayer.hpp>
-#include <Axle/EditorTheme.hpp>
-#include <Axle/EditorIcons.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHIFaultInjection.hpp>
-#include <Axle/RHI/RHITexture.hpp>
-#include <Axle/RHI/RHIPresentationContext.hpp>
-#include <Axle/ImageSource.hpp>
-#include <Axle/ImageTextureCache.hpp>
+#include <Kite/ImGuiLayer.hpp>
+#include <Kite/EditorTheme.hpp>
+#include <Kite/EditorIcons.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHIFaultInjection.hpp>
+#include <Kite/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHIPresentationContext.hpp>
+#include <Kite/ImageSource.hpp>
+#include <Kite/ImageTextureCache.hpp>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_opengl3.h>
-#if defined(AXLE_HAS_VULKAN)
+#if defined(KITE_HAS_VULKAN)
 #if !defined(VK_NO_PROTOTYPES)
 #define VK_NO_PROTOTYPES 1
 #endif
@@ -38,15 +38,15 @@
 #include <GLFW/glfw3native.h>
 #endif
 
-#if defined(AXLE_HAS_D3D12)
+#if defined(KITE_HAS_D3D12)
 #include <d3d12.h>
 #include <dxgi1_4.h>
 #include <imgui_impl_dx12.h>
 #endif
 
-#if defined(AXLE_HAS_D3D12) || defined(AXLE_HAS_VULKAN)
-#include <Axle/RHI/RHIDevice.hpp>
-#include <Axle/RHI/RHICommandBuffer.hpp>
+#if defined(KITE_HAS_D3D12) || defined(KITE_HAS_VULKAN)
+#include <Kite/RHI/RHIDevice.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
 #endif
 #include <filesystem>
 #include <fstream>
@@ -58,7 +58,7 @@
 #include <vector>
 #include "VulkanWindowBridge.hpp"
 
-namespace Axle {
+namespace Kite {
     struct ImGuiDescriptorArena {
         RHI::RHIResourceLease Lifetime;
         std::shared_ptr<bool> NativeAlive = std::make_shared<bool>(true);
@@ -520,25 +520,25 @@ namespace Axle {
         if (m_Window) {
             int clientApi = glfwGetWindowAttrib(m_Window, GLFW_CLIENT_API);
             if (clientApi != GLFW_OPENGL_API) {
-                AXLE_CORE_ERROR("ImGuiLayer::InitOpenGL: Cannot initialize OpenGL backend because window has no OpenGL context (GLFW_CLIENT_API is {0})!", clientApi);
+                KITE_CORE_ERROR("ImGuiLayer::InitOpenGL: Cannot initialize OpenGL backend because window has no OpenGL context (GLFW_CLIENT_API is {0})!", clientApi);
                 return;
             }
             ImGui_ImplGlfw_InitForOpenGL(m_Window, true);
         }
         if (!ImGui_ImplOpenGL3_Init("#version 450") || !ImGui_ImplOpenGL3_CreateDeviceObjects())
             throw std::runtime_error("OpenGL UI device objects failed");
-        AXLE_CORE_INFO("ImGui Layer initialized successfully for OpenGL (Docking enabled)");
+        KITE_CORE_INFO("ImGui Layer initialized successfully for OpenGL (Docking enabled)");
     }
 
     void ImGuiLayer::InitD3D12() {
-#if defined(AXLE_HAS_D3D12)
+#if defined(KITE_HAS_D3D12)
         if (m_Window) {
             ImGui_ImplGlfw_InitForOther(m_Window, true);
         }
 
         auto& rhiDevice = RHI::RHIDevice::Get();
         if (!rhiDevice.IsNativeReady()) {
-            AXLE_CORE_ERROR("ImGuiLayer::InitD3D12: RHIDevice is not initialized! Rejecting product candidate.");
+            KITE_CORE_ERROR("ImGuiLayer::InitD3D12: RHIDevice is not initialized! Rejecting product candidate.");
             return;
         }
 
@@ -548,7 +548,7 @@ namespace Axle {
         auto* d3d12Queue = static_cast<ID3D12CommandQueue*>(core.GetQueueNativeObject(rhiDevice.GetGraphicsQueue()));
 
         if (!d3d12Device || !d3d12Queue) {
-            AXLE_CORE_ERROR("ImGuiLayer::InitD3D12: Failed to retrieve native D3D12 device or queue!");
+            KITE_CORE_ERROR("ImGuiLayer::InitD3D12: Failed to retrieve native D3D12 device or queue!");
             return;
         }
 
@@ -561,7 +561,7 @@ namespace Axle {
 
         HRESULT hr = d3d12Device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&m_D3D12SrvHeap));
         if (FAILED(hr) || !m_D3D12SrvHeap) {
-            AXLE_CORE_ERROR("ImGuiLayer::InitD3D12: Failed to create SRV Descriptor Heap! HRESULT=0x{0:x}", static_cast<uint32_t>(hr));
+            KITE_CORE_ERROR("ImGuiLayer::InitD3D12: Failed to create SRV Descriptor Heap! HRESULT=0x{0:x}", static_cast<uint32_t>(hr));
             return;
         }
 
@@ -603,7 +603,7 @@ namespace Axle {
         };
 
         if (!ImGui_ImplDX12_Init(&initInfo)) {
-            AXLE_CORE_ERROR("ImGuiLayer::InitD3D12: ImGui_ImplDX12_Init failed!");
+            KITE_CORE_ERROR("ImGuiLayer::InitD3D12: ImGui_ImplDX12_Init failed!");
             m_D3D12SrvHeap->Release();
             m_D3D12SrvHeap = nullptr;
             return;
@@ -611,24 +611,24 @@ namespace Axle {
 
         if (!ImGui_ImplDX12_CreateDeviceObjects()) throw std::runtime_error("D3D12 UI device objects failed");
 
-        AXLE_CORE_INFO("ImGui D3D12 recording bridge initialized");
+        KITE_CORE_INFO("ImGui D3D12 recording bridge initialized");
 #else
-        AXLE_CORE_WARN("D3D12 ImGui backend requested but not supported on this platform; rejecting product candidate!");
+        KITE_CORE_WARN("D3D12 ImGui backend requested but not supported on this platform; rejecting product candidate!");
 #endif
     }
 
     void ImGuiLayer::InitVulkan() {
-#if defined(AXLE_HAS_VULKAN)
+#if defined(KITE_HAS_VULKAN)
         auto& rhiDevice = RHI::RHIDevice::Get();
         if (!rhiDevice.IsNativeReady() || rhiDevice.GetBackend() != RHI::RHIType::Vulkan) {
-            AXLE_CORE_WARN("ImGuiLayer::InitVulkan: RHI Device is not initialized or not Vulkan; rejecting product candidate!");
+            KITE_CORE_WARN("ImGuiLayer::InitVulkan: RHI Device is not initialized or not Vulkan; rejecting product candidate!");
             return;
         }
 
         auto* nriDev = rhiDevice.GetNRIDevice();
         auto* nriQueue = rhiDevice.GetGraphicsQueue();
         if (!nriDev || !nriQueue) {
-            AXLE_CORE_ERROR("ImGuiLayer::InitVulkan: NRI device or graphics queue is null!");
+            KITE_CORE_ERROR("ImGuiLayer::InitVulkan: NRI device or graphics queue is null!");
             return;
         }
 
@@ -642,7 +642,7 @@ namespace Axle {
         uint32_t queueFamily = wrapperVK.GetQueueFamilyIndexVK(*nriQueue);
 
         if (!vkInstance || !vkPhysDevice || !vkDevice || !vkQueue) {
-            AXLE_CORE_ERROR("ImGuiLayer::InitVulkan: Failed to query native Vulkan handles from NRI!");
+            KITE_CORE_ERROR("ImGuiLayer::InitVulkan: Failed to query native Vulkan handles from NRI!");
             return;
         }
 
@@ -659,7 +659,7 @@ namespace Axle {
         }
 
         if (!pfnGetInstanceProcAddr) {
-            AXLE_CORE_ERROR("ImGuiLayer::InitVulkan: Failed to locate vkGetInstanceProcAddr!");
+            KITE_CORE_ERROR("ImGuiLayer::InitVulkan: Failed to locate vkGetInstanceProcAddr!");
             return;
         }
 
@@ -679,7 +679,7 @@ namespace Axle {
         };
 
         if (!ImGui_ImplVulkan_LoadFunctions(VK_API_VERSION_1_3, loaderFunc, &loaderCtx)) {
-            AXLE_CORE_ERROR("ImGuiLayer::InitVulkan: Failed to load Vulkan functions for Dear ImGui!");
+            KITE_CORE_ERROR("ImGuiLayer::InitVulkan: Failed to load Vulkan functions for Dear ImGui!");
             return;
         }
 
@@ -707,7 +707,7 @@ namespace Axle {
             if (!*alive) return;
             auto descriptor = reinterpret_cast<VkDescriptorSet>(id);
             const auto result = freeSets(vkDevice, pool, 1, &descriptor);
-            if (result != VK_SUCCESS) AXLE_CORE_ERROR("GUI descriptor cleanup failed: {0}", static_cast<int>(result));
+            if (result != VK_SUCCESS) KITE_CORE_ERROR("GUI descriptor cleanup failed: {0}", static_cast<int>(result));
         };
 
         // Initialize the native renderer bridge using the externally owned pool.
@@ -737,13 +737,13 @@ namespace Axle {
         m_VulkanColorFormat = static_cast<uint32_t>(colorFormat);
 
         if (!ImGui_ImplVulkan_Init(&initInfo)) {
-            AXLE_CORE_ERROR("ImGuiLayer::InitVulkan: ImGui_ImplVulkan_Init failed!");
+            KITE_CORE_ERROR("ImGuiLayer::InitVulkan: ImGui_ImplVulkan_Init failed!");
             return;
         }
 
-        AXLE_CORE_INFO("ImGui Vulkan dynamic-rendering bridge initialized");
+        KITE_CORE_INFO("ImGui Vulkan dynamic-rendering bridge initialized");
 #else
-        AXLE_CORE_WARN("Vulkan ImGui backend requested but not available without Vulkan SDK!");
+        KITE_CORE_WARN("Vulkan ImGui backend requested but not available without Vulkan SDK!");
 #endif
     }
 
@@ -780,7 +780,7 @@ namespace Axle {
             if (ImGui::GetIO().BackendPlatformUserData) ImGui_ImplGlfw_Shutdown();
             viewport->RendererUserData = rendererData;
             auto* context = ImGui::GetCurrentContext();
-#if defined(AXLE_HAS_D3D12)
+#if defined(KITE_HAS_D3D12)
             if (m_BackendType == ImGuiBackendType::Direct3D12) {
                 auto callbacks = std::move(m_DescriptorCallbacks);
                 if (callbacks) callbacks->Owner = nullptr;
@@ -796,7 +796,7 @@ namespace Axle {
                 else device.ReleaseNative(std::move(cleanup));
             }
 #endif
-#if defined(AXLE_HAS_VULKAN)
+#if defined(KITE_HAS_VULKAN)
             if (m_BackendType == ImGuiBackendType::Vulkan) {
                 auto cleanup = [context] {
                     auto* previous = ImGui::GetCurrentContext(); ImGui::SetCurrentContext(context);
@@ -835,7 +835,7 @@ namespace Axle {
         m_Window = nullptr;
         m_BackendLease.Reset(); m_BackendRetirement.reset();
         m_DescriptorArena.reset(); m_GuiFrame.reset();
-        AXLE_CORE_INFO("ImGui Layer shut down cleanly");
+        KITE_CORE_INFO("ImGui Layer shut down cleanly");
     }
 
     void ImGuiLayer::ShutdownOpenGL() {
@@ -846,7 +846,7 @@ namespace Axle {
     }
 
     void ImGuiLayer::ShutdownD3D12() {
-#if defined(AXLE_HAS_D3D12)
+#if defined(KITE_HAS_D3D12)
         auto& rhiDevice = RHI::RHIDevice::Get();
         if (m_Initialized && rhiDevice.IsNativeReady()) rhiDevice.WaitIdle();
 
@@ -865,7 +865,7 @@ namespace Axle {
     }
 
     void ImGuiLayer::ShutdownVulkan() {
-#if defined(AXLE_HAS_VULKAN)
+#if defined(KITE_HAS_VULKAN)
         if (ImGui::GetIO().BackendRendererUserData) ImGui_ImplVulkan_Shutdown();
         if (ImGui::GetIO().BackendPlatformUserData) ImGui_ImplGlfw_Shutdown();
 #endif
@@ -893,7 +893,7 @@ namespace Axle {
                 }
                 break;
             case ImGuiBackendType::Direct3D12:
-#if defined(AXLE_HAS_D3D12)
+#if defined(KITE_HAS_D3D12)
                 if (ImGui::GetIO().BackendRendererUserData != nullptr) {
                     ImGui_ImplDX12_NewFrame();
                     if (m_Window) ImGui_ImplGlfw_NewFrame();
@@ -902,7 +902,7 @@ namespace Axle {
 #endif
                 break;
             case ImGuiBackendType::Vulkan:
-#if defined(AXLE_HAS_VULKAN)
+#if defined(KITE_HAS_VULKAN)
                 if (ImGui::GetIO().BackendRendererUserData != nullptr) {
                     ImGui_ImplVulkan_NewFrame();
                     if (m_Window) ImGui_ImplGlfw_NewFrame();
@@ -967,7 +967,7 @@ namespace Axle {
         if (texture.GetHandle().Epoch != m_DescriptorArena->Lifetime.GetHandle().Epoch) return token;
         uint64_t id = 0;
         try { id = RegisterTextureDescriptor(texture.GetNativeSRVHandle()); }
-        catch (const std::exception& error) { AXLE_CORE_WARN("GUI texture registration failed: {0}", error.what()); return token; }
+        catch (const std::exception& error) { KITE_CORE_WARN("GUI texture registration failed: {0}", error.what()); return token; }
         if (!id) return token;
         auto arena = m_DescriptorArena;
         auto lease = RHI::RHIDevice::Get().GetResources().Publish(RHI::RHIResourceKind::DescriptorSet,
@@ -1009,7 +1009,7 @@ namespace Axle {
             for (auto* texture : RHI::RHIDevice::Get().GetResources().GetPinnedTextures(m_GuiFrame->Uses))
                 cmdBuffer->TransitionTexture(texture, RHI::RHIResourceLayout::ShaderResource, RHI::RHIResourceLayout::ShaderResource);
         }
-#if defined(AXLE_HAS_D3D12)
+#if defined(KITE_HAS_D3D12)
         if (m_BackendType == ImGuiBackendType::Direct3D12) {
             const auto& core = RHI::RHIDevice::Get().GetNRICore();
             auto* nativeCmd = static_cast<ID3D12GraphicsCommandList*>(core.GetCommandBufferNativeObject(cmdBuffer->GetNative()));
@@ -1020,7 +1020,7 @@ namespace Axle {
             return true;
         }
 #endif
-#if defined(AXLE_HAS_VULKAN)
+#if defined(KITE_HAS_VULKAN)
         if (m_BackendType == ImGuiBackendType::Vulkan) {
             const auto& core = RHI::RHIDevice::Get().GetNRICore();
             auto vkCmd = static_cast<VkCommandBuffer>(core.GetCommandBufferNativeObject(cmdBuffer->GetNative()));
@@ -1060,7 +1060,7 @@ namespace Axle {
 
     void ImGuiLayer::Render(ID3D12GraphicsCommandList* cmdList) {
         if (!cmdList || !m_Initialized) return;
-#if defined(AXLE_HAS_D3D12)
+#if defined(KITE_HAS_D3D12)
         if (m_BackendType == ImGuiBackendType::Direct3D12 && m_D3D12SrvHeap) {
             ID3D12DescriptorHeap* heaps[] = { m_D3D12SrvHeap };
             cmdList->SetDescriptorHeaps(1, heaps);
@@ -1070,7 +1070,7 @@ namespace Axle {
     }
 
     uint64_t ImGuiLayer::RegisterTextureDescriptor(uint64_t cpuHandlePtr) {
-#if defined(AXLE_HAS_D3D12)
+#if defined(KITE_HAS_D3D12)
         if (m_BackendType == ImGuiBackendType::Direct3D12 && m_D3D12SrvHeap && cpuHandlePtr != 0) {
             auto& rhiDevice = RHI::RHIDevice::Get();
             if (!rhiDevice.IsNativeReady()) return 0;
@@ -1091,7 +1091,7 @@ namespace Axle {
             return outGpu.ptr;
         }
 #endif
-#if defined(AXLE_HAS_VULKAN)
+#if defined(KITE_HAS_VULKAN)
         if (m_BackendType == ImGuiBackendType::Vulkan && cpuHandlePtr != 0) {
             auto imageView = reinterpret_cast<VkImageView>(cpuHandlePtr);
             VkDescriptorSet descSet = ImGui_ImplVulkan_AddTexture(imageView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -1112,7 +1112,7 @@ namespace Axle {
     }
 
     void ImGuiLayer::AllocateD3D12Descriptor(void* cpu, void* gpu) {
-#if defined(AXLE_HAS_D3D12)
+#if defined(KITE_HAS_D3D12)
         if (!cpu || !gpu) return;
         uint64_t cpuValue = 0, gpuValue = 0;
         if (m_DescriptorArena) m_DescriptorArena->Allocate(cpuValue, gpuValue);
@@ -1121,7 +1121,7 @@ namespace Axle {
 #endif
     }
     void ImGuiLayer::FreeD3D12Descriptor(void* cpu, void* gpu) {
-#if defined(AXLE_HAS_D3D12)
+#if defined(KITE_HAS_D3D12)
         if (gpu && m_DescriptorArena) m_DescriptorArena->Free(static_cast<D3D12_GPU_DESCRIPTOR_HANDLE*>(gpu)->ptr);
 #endif
     }

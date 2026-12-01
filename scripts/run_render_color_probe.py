@@ -17,7 +17,7 @@ def main():
     root = Path(__file__).resolve().parents[1]
     output = args.workspace.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, AXLE_COLOR_CAPTURE_DIR=str(output))
+    env = dict(os.environ, KITE_COLOR_CAPTURE_DIR=str(output))
     env["VK_LAYER_ENABLES"] = "VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT"
     results, captures = [], {}
     for backend in ("dx12", "vulkan", "gl"):

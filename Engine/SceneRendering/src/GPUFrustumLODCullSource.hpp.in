@@ -1,2 +1,2 @@
 #pragma once
-inline constexpr char kGPUFrustumLODCullSource[]=R"AXLECULL(@AXLE_GPU_FRUSTUM_LOD_CULL@)AXLECULL";
+inline constexpr char kGPUFrustumLODCullSource[]=R"KITECULL(@KITE_GPU_FRUSTUM_LOD_CULL@)KITECULL";

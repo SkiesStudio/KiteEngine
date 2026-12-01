@@ -1,13 +1,13 @@
-#include <Axle/AnimationAssetCodec.hpp>
-#include <Axle/AnimationResources.hpp>
-#include <Axle/CompiledControllerProgram.hpp>
-#include <Axle/FileSystem.hpp>
+#include <Kite/AnimationAssetCodec.hpp>
+#include <Kite/AnimationResources.hpp>
+#include <Kite/CompiledControllerProgram.hpp>
+#include <Kite/FileSystem.hpp>
 #include <algorithm>
 #include <limits>
 #include <cmath>
 #include <unordered_map>
 
-namespace Axle {
+namespace Kite {
 std::shared_ptr<AnimationStateMachine> AnimationAssetCodec::CompileStateMachineFromDefinition(
     const AnimatorControllerDefinition& definition, std::shared_ptr<const Skeleton> rig,
     const std::string& ownerPath, std::string* diagnostic,

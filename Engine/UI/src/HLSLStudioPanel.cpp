@@ -1,20 +1,20 @@
-#include <Axle/HLSLStudioPanel.hpp>
-#include <Axle/EditorTheme.hpp>
-#include <Axle/EditorIcons.hpp>
-#include <Axle/EditorWidgets.hpp>
-#include <Axle/ImGuiLayer.hpp>
-#include <Axle/RHI/RHIShader.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Log.hpp>
-#include <Axle/CustomShaderInterface.hpp>
-#include <Axle/PlatformUtils.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/HLSLStudioPanel.hpp>
+#include <Kite/EditorTheme.hpp>
+#include <Kite/EditorIcons.hpp>
+#include <Kite/EditorWidgets.hpp>
+#include <Kite/ImGuiLayer.hpp>
+#include <Kite/RHI/RHIShader.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Log.hpp>
+#include <Kite/CustomShaderInterface.hpp>
+#include <Kite/PlatformUtils.hpp>
+#include <Kite/Path.hpp>
 #include <imgui.h>
 #include <fstream>
 #include <sstream>
 #include <chrono>
 
-namespace Axle {
+namespace Kite {
 
     static const std::vector<std::string> s_HLSLIntrinsicsList = {
         "saturate", "lerp", "mul", "dot", "cross", "normalize",
@@ -109,7 +109,7 @@ namespace Axle {
             if (file.is_open()) {
                 m_CurrentFilePath = resolved;
             } else {
-                AXLE_ERROR("HLSLStudioPanel: Failed to open HLSL file '{}'", PathToUtf8(filepath));
+                KITE_ERROR("HLSLStudioPanel: Failed to open HLSL file '{}'", PathToUtf8(filepath));
                 return;
             }
         } else {
@@ -127,7 +127,7 @@ namespace Axle {
         m_CompileMessage.clear();
         m_WarningMessage.clear();
 
-        AXLE_INFO("HLSLStudioPanel: Successfully loaded shader '{}'", PathToUtf8(m_CurrentFilePath));
+        KITE_INFO("HLSLStudioPanel: Successfully loaded shader '{}'", PathToUtf8(m_CurrentFilePath));
     }
 
     bool HLSLStudioPanel::SaveFile() {
@@ -219,12 +219,12 @@ namespace Axle {
                 << "Shader Model 6.0 | HLSL 2021 Compliant.";
             m_CompileMessage = oss.str();
             m_WarningMessage = accumulatedWarnings;
-            AXLE_INFO("HLSLStudioPanel: Live compilation passed for '{}' in {:.1f} ms",
+            KITE_INFO("HLSLStudioPanel: Live compilation passed for '{}' in {:.1f} ms",
                       PathToUtf8(m_CurrentFilePath.filename()), m_LastCompileTimeMs);
         } else {
             m_CompileMessage = accumulatedErrors;
             m_WarningMessage = accumulatedWarnings;
-            AXLE_ERROR("HLSLStudioPanel: Compilation failed for '{}':\n{}",
+            KITE_ERROR("HLSLStudioPanel: Compilation failed for '{}':\n{}",
                        PathToUtf8(m_CurrentFilePath.filename()), m_CompileMessage);
         }
 
@@ -312,12 +312,12 @@ namespace Axle {
         // Action Toolbar Buttons
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 4.0f));
 
-        if (ImGui::Button(AXLE_ICON_SAVE " Save (Ctrl+S)")) {
+        if (ImGui::Button(KITE_ICON_SAVE " Save (Ctrl+S)")) {
             SaveFile();
         }
         ImGui::SameLine();
 
-        if (EditorWidgets::AccentButton(AXLE_ICON_ZAP " Recompile (F5)", EditorTheme::PlayGreen)) {
+        if (EditorWidgets::AccentButton(KITE_ICON_ZAP " Recompile (F5)", EditorTheme::PlayGreen)) {
             SaveFile();
             CompileShader();
         }
@@ -345,7 +345,7 @@ namespace Axle {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pixel Shader Entry Point");
 
         ImGui::SameLine();
-        if (ImGui::Button(AXLE_ICON_BRACES " Intrinsics...")) {
+        if (ImGui::Button(KITE_ICON_BRACES " Intrinsics...")) {
             ImGui::OpenPopup("HLSLIntrinsicsPopup");
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Browse and insert HLSL standard intrinsic functions");
@@ -533,5 +533,5 @@ namespace Axle {
         }
     }
 
-} // namespace Axle
+} // namespace Kite
 

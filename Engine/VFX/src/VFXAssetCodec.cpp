@@ -1,14 +1,14 @@
-#include <Axle/VFXAssetCodec.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Path.hpp>
-#include <Axle/UUID.hpp>
+#include <Kite/VFXAssetCodec.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
+#include <Kite/UUID.hpp>
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <unordered_set>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         constexpr uint64_t kReservedBuiltinMin = 0xBA5E0001ULL;
@@ -482,7 +482,7 @@ namespace Axle {
         uint64_t parsedID = 0;
         const size_t start = content.find_first_not_of(" \t\r\n");
         const bool hasIdentityHeader = (start != std::string::npos &&
-                                        content.compare(start, 19, "# AxleFileIdentity:") == 0);
+                                        content.compare(start, 19, "# KiteFileIdentity:") == 0);
         if (hasIdentityHeader) {
             std::string idError;
             if (!FileSystem::ParseFileIdentity(content, parsedID, &idError) ||
@@ -578,4 +578,4 @@ namespace Axle {
         return deps;
     }
 
-} // namespace Axle
+} // namespace Kite

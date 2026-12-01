@@ -1,4 +1,4 @@
-// Canonical opaque material surface template. Graphs supply AxleEvaluateMaterial.
+// Canonical opaque material surface template. Graphs supply KiteEvaluateMaterial.
 cbuffer EngineObject : register(b0, space0) {
     column_major float4x4 u_Model;
 };
@@ -12,7 +12,7 @@ cbuffer EngineScene : register(b1, space0) {
 };
 
 #include "Occlusion.hlsli"
-#define AXLE_FROXEL_CONSTANTS_REGISTER b7
+#define KITE_FROXEL_CONSTANTS_REGISTER b7
 #include "FroxelFogCommon.hlsli"
 Texture3D<float4> u_FroxelIntegrated : register(t0, space5);
 Texture3D<float4> u_FroxelMedia : register(t1, space5);
@@ -67,17 +67,17 @@ Texture2D u_BRDFLUT : register(t2, space2);
 Texture2D<float> u_CascadeDepth : register(t3, space2);
 SamplerState u_EnvironmentSampler : register(s0, space2);
 SamplerComparisonState u_ShadowSampler : register(s1, space2);
-#define AXLE_LOCAL_SHADOW_DEPTH_REGISTER t4, space2
+#define KITE_LOCAL_SHADOW_DEPTH_REGISTER t4, space2
 #include "LocalShadows.hlsli"
 
-#define AXLE_REFLECTION_PROBE_CBUFFER_REGISTER b6
+#define KITE_REFLECTION_PROBE_CBUFFER_REGISTER b6
 TextureCube u_ReflectionProbeCube0 : register(t2, space4);
 TextureCube u_ReflectionProbeCube1 : register(t3, space4);
 TextureCube u_ReflectionProbeCube2 : register(t4, space4);
 TextureCube u_ReflectionProbeCube3 : register(t5, space4);
 #include "ReflectionProbeCommon.hlsli"
 
-#define AXLE_DDGI_CBUFFER_REGISTER b8
+#define KITE_DDGI_CBUFFER_REGISTER b8
 Texture2D<float4> u_DDGIIrradiance : register(t7, space4);
 Texture2D<float4> u_DDGIDistance : register(t8, space4);
 #include "DDGICommon.hlsli"
@@ -89,18 +89,18 @@ cbuffer EngineRefraction : register(b9, space0) {
     float4 u_GraphRefractionFrame;
 };
 
-#define AXLE_HAS_REFRACTION_RESOURCES 1
-#define AXLE_FOG_SAMPLER u_EnvironmentSampler
+#define KITE_HAS_REFRACTION_RESOURCES 1
+#define KITE_FOG_SAMPLER u_EnvironmentSampler
 #include "ClusteredLightingCommon.hlsli"
 #include "SurfaceLightingCommon.hlsli"
 
-// Per-invocation surface context populated before AxleEvaluateMaterial(float2)
+// Per-invocation surface context populated before KiteEvaluateMaterial(float2)
 // so context-aware nodes such as Fresnel keep the 1-arg surface ABI compatible.
-static float3 g_AxleGraphWorldNormal = float3(0.0, 1.0, 0.0);
-static float4 g_AxleGraphWorldTangent = float4(1.0, 0.0, 0.0, 1.0);
-static float3 g_AxleGraphViewDir = float3(0.0, 0.0, 1.0);
+static float3 g_KiteGraphWorldNormal = float3(0.0, 1.0, 0.0);
+static float4 g_KiteGraphWorldTangent = float4(1.0, 0.0, 0.0, 1.0);
+static float3 g_KiteGraphViewDir = float3(0.0, 0.0, 1.0);
 
-struct AxleParticleContext {
+struct KiteParticleContext {
     float4 Color;
     float2 Age;
     float4 Velocity;
@@ -114,28 +114,28 @@ struct AxleParticleContext {
     bool   IsParticle;
 };
 
-static AxleParticleContext g_AxleParticleContext;
+static KiteParticleContext g_KiteParticleContext;
 
-void AxleResetParticleContext(float2 uv) {
-    g_AxleParticleContext.Color = float4(1.0, 1.0, 1.0, 1.0);
-    g_AxleParticleContext.Age = float2(0.0, 0.0);
-    g_AxleParticleContext.Velocity = float4(0.0, 0.0, 0.0, 0.0);
-    g_AxleParticleContext.Random = float4(0.0, 0.0, 0.0, 0.0);
-    g_AxleParticleContext.CustomData = float4(0.0, 0.0, 0.0, 0.0);
-    g_AxleParticleContext.FlipbookUV0 = uv;
-    g_AxleParticleContext.FlipbookUV1 = uv;
-    g_AxleParticleContext.SubFrameBlend = 0.0;
-    g_AxleParticleContext.ViewDepth = 0.0;
-    g_AxleParticleContext.ScreenPos = float2(0.0, 0.0);
-    g_AxleParticleContext.IsParticle = false;
+void KiteResetParticleContext(float2 uv) {
+    g_KiteParticleContext.Color = float4(1.0, 1.0, 1.0, 1.0);
+    g_KiteParticleContext.Age = float2(0.0, 0.0);
+    g_KiteParticleContext.Velocity = float4(0.0, 0.0, 0.0, 0.0);
+    g_KiteParticleContext.Random = float4(0.0, 0.0, 0.0, 0.0);
+    g_KiteParticleContext.CustomData = float4(0.0, 0.0, 0.0, 0.0);
+    g_KiteParticleContext.FlipbookUV0 = uv;
+    g_KiteParticleContext.FlipbookUV1 = uv;
+    g_KiteParticleContext.SubFrameBlend = 0.0;
+    g_KiteParticleContext.ViewDepth = 0.0;
+    g_KiteParticleContext.ScreenPos = float2(0.0, 0.0);
+    g_KiteParticleContext.IsParticle = false;
 }
 
-#ifdef AXLE_PARTICLE_VERTEX
-#define AXLE_VFX_DRAW_CONSTANTS_REGISTER b11
+#ifdef KITE_PARTICLE_VERTEX
+#define KITE_VFX_DRAW_CONSTANTS_REGISTER b11
 #include "VFXVertexPullCommon.hlsli"
 #endif
 
-float4 AxleSampleFlipbookLinear(Texture2D tex, SamplerState samp, float2 uv0, float2 uv1, float blend) {
+float4 KiteSampleFlipbookLinear(Texture2D tex, SamplerState samp, float2 uv0, float2 uv1, float blend) {
     float4 a = tex.Sample(samp, uv0);
     if (blend <= 0.0) {
         return a;
@@ -144,26 +144,26 @@ float4 AxleSampleFlipbookLinear(Texture2D tex, SamplerState samp, float2 uv0, fl
     return lerp(a, b, saturate(blend));
 }
 
-float AxleEvaluateSoftParticleFade(float depthDistance) {
-#ifdef AXLE_PARTICLE_VERTEX
+float KiteEvaluateSoftParticleFade(float depthDistance) {
+#ifdef KITE_PARTICLE_VERTEX
     if ((u_VFXRenderFlags & 8192u) == 0u) {
         return 1.0;
     }
-    float2 screenUV = g_AxleParticleContext.ScreenPos * u_VFXCameraNearFarScreen.zw;
+    float2 screenUV = g_KiteParticleContext.ScreenPos * u_VFXCameraNearFarScreen.zw;
     float sceneDepthRaw = u_OpaqueSceneDepth.SampleLevel(u_ScreenSampler, screenUV, 0).r;
     float nearClip = u_VFXCameraNearFarScreen.x;
     float farClip = u_VFXCameraNearFarScreen.y;
     float sceneLinearZ = (nearClip * farClip) / max(0.0001, farClip - sceneDepthRaw * (farClip - nearClip));
-    float depthDiff = sceneLinearZ - g_AxleParticleContext.ViewDepth;
+    float depthDiff = sceneLinearZ - g_KiteParticleContext.ViewDepth;
     return saturate(depthDiff / max(0.001, depthDistance));
 #else
     return 1.0;
 #endif
 }
 
-float AxleEvaluateCameraDistanceFade(float nearStart, float nearEnd, float farStart, float farEnd) {
-#ifdef AXLE_PARTICLE_VERTEX
-    float camDist = g_AxleParticleContext.ViewDepth;
+float KiteEvaluateCameraDistanceFade(float nearStart, float nearEnd, float farStart, float farEnd) {
+#ifdef KITE_PARTICLE_VERTEX
+    float camDist = g_KiteParticleContext.ViewDepth;
     float nearFade = (nearEnd > nearStart) ? smoothstep(nearStart, nearEnd, camDist) : 1.0;
     float farFade = (farEnd > farStart) ? (1.0 - smoothstep(farStart, farEnd, camDist)) : 1.0;
     return saturate(nearFade * farFade);
@@ -172,9 +172,9 @@ float AxleEvaluateCameraDistanceFade(float nearStart, float nearEnd, float farSt
 #endif
 }
 
-// @AXLE_GRAPH_DECLARATIONS@
+// @KITE_GRAPH_DECLARATIONS@
 
-// @AXLE_GRAPH_FUNCTION@
+// @KITE_GRAPH_FUNCTION@
 
 struct VSInput {
     float3 Position : POSITION;
@@ -188,7 +188,7 @@ struct PSInput {
     float3 Normal : NORMAL0;
     float4 Tangent : TANGENT0;
     float2 TexCoord : TEXCOORD0;
-#ifdef AXLE_PARTICLE_VERTEX
+#ifdef KITE_PARTICLE_VERTEX
     float4 ParticleColor      : COLOR0;
     float2 ParticleAge        : TEXCOORD1;
     float4 ParticleVelocity   : TEXCOORD2;
@@ -199,8 +199,8 @@ struct PSInput {
 #endif
 };
 
-float3 AxleEvaluateWorldNormal(PSInput input, MaterialSurface surface) {
-    return AxleEvaluateWorldNormalFromTBN(input.Normal, input.Tangent, surface.Normal);
+float3 KiteEvaluateWorldNormal(PSInput input, MaterialSurface surface) {
+    return KiteEvaluateWorldNormalFromTBN(input.Normal, input.Tangent, surface.Normal);
 }
 
 PSInput VSMain(VSInput input) {
@@ -213,14 +213,14 @@ PSInput VSMain(VSInput input) {
     float3 c = mul((float3x3)u_Model, float3(0,0,1));
     float sign = dot(a, cross(b,c)) < 0 ? -1.0 : 1.0;
     float3 normal = (cross(b,c)*input.Normal.x + cross(c,a)*input.Normal.y + cross(a,b)*input.Normal.z)*sign;
-    output.Normal = AxleSafeNormal(normal, float3(0,1,0));
+    output.Normal = KiteSafeNormal(normal, float3(0,1,0));
     output.Tangent = float4(mul((float3x3)u_Model, input.Tangent.xyz), input.Tangent.w*sign);
     output.TexCoord = input.TexCoord;
     return output;
 }
 
-#ifdef AXLE_SKINNED_VERTEX
-#define AXLE_SKIN_CONSTANTS_REGISTER b10
+#ifdef KITE_SKINNED_VERTEX
+#define KITE_SKIN_CONSTANTS_REGISTER b10
 #include "SkinningCommon.hlsli"
 
 struct SkinnedVSInput {
@@ -238,7 +238,7 @@ PSInput VSMainSkinned(SkinnedVSInput input) {
     float3 skinnedPos;
     float3 skinnedNormal;
     float4 skinnedTangent;
-    AxleSkinVertex(u_SkinCurrPaletteOffset,
+    KiteSkinVertex(u_SkinCurrPaletteOffset,
                    input.Position, input.Normal, input.Tangent,
                    input.JointIndices, input.JointWeights,
                    skinnedPos, skinnedNormal, skinnedTangent);
@@ -250,38 +250,38 @@ PSInput VSMainSkinned(SkinnedVSInput input) {
     float3 c = mul((float3x3)u_Model, float3(0, 0, 1));
     float signDet = dot(a, cross(b, c)) < 0 ? -1.0 : 1.0;
     float3 normal = (cross(b, c) * skinnedNormal.x + cross(c, a) * skinnedNormal.y + cross(a, b) * skinnedNormal.z) * signDet;
-    output.Normal = AxleSafeNormal(normal, float3(0, 1, 0));
+    output.Normal = KiteSafeNormal(normal, float3(0, 1, 0));
     float3 tangent = mul((float3x3)u_Model, skinnedTangent.xyz);
     tangent = tangent - output.Normal * dot(output.Normal, tangent);
-    output.Tangent = float4(AxleSafeNormal(tangent, float3(1, 0, 0)), skinnedTangent.w * signDet);
+    output.Tangent = float4(KiteSafeNormal(tangent, float3(1, 0, 0)), skinnedTangent.w * signDet);
     output.TexCoord = input.TexCoord;
     return output;
 }
 #endif
 
-void AxleSetGraphSurfaceContext(PSInput input) {
-    AxleResetParticleContext(input.TexCoord);
-    float3 geomNormal = AxleSafeNormal(input.Normal, float3(0.0, 1.0, 0.0));
+void KiteSetGraphSurfaceContext(PSInput input) {
+    KiteResetParticleContext(input.TexCoord);
+    float3 geomNormal = KiteSafeNormal(input.Normal, float3(0.0, 1.0, 0.0));
     float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : float3(0.0, 5.0, 10.0);
-    float3 viewDir = AxleSafeNormal(camPos - input.WorldPos, geomNormal);
+    float3 viewDir = KiteSafeNormal(camPos - input.WorldPos, geomNormal);
     if (dot(geomNormal, viewDir) < 0.0) {
         geomNormal = -geomNormal;
     }
-    g_AxleGraphWorldNormal = geomNormal;
-    g_AxleGraphWorldTangent = input.Tangent;
-    g_AxleGraphViewDir = viewDir;
+    g_KiteGraphWorldNormal = geomNormal;
+    g_KiteGraphWorldTangent = input.Tangent;
+    g_KiteGraphViewDir = viewDir;
 }
 
-uint AxleResolveGraphSurfaceType(MaterialSurface surface) {
-#ifdef AXLE_MATERIAL_GRAPH_SURFACE
+uint KiteResolveGraphSurfaceType(MaterialSurface surface) {
+#ifdef KITE_MATERIAL_GRAPH_SURFACE
     return surface.SurfaceType;
 #else
     return uint(max(u_GraphRefractionFrame.w + 0.5, 0.0));
 #endif
 }
 
-float AxleResolveGraphOpacity(MaterialSurface surface) {
-#ifdef AXLE_MATERIAL_GRAPH_SURFACE
+float KiteResolveGraphOpacity(MaterialSurface surface) {
+#ifdef KITE_MATERIAL_GRAPH_SURFACE
     return saturate(surface.Opacity);
 #else
     return 1.0;
@@ -289,33 +289,33 @@ float AxleResolveGraphOpacity(MaterialSurface surface) {
 }
 
 ForwardSurfaceEval EvaluateForwardSurface(PSInput input) {
-    AxleSetGraphSurfaceContext(input);
-    MaterialSurface surface = AxleEvaluateMaterial(input.TexCoord);
-    const uint effectiveSurfaceType = AxleResolveGraphSurfaceType(surface);
-    const float alpha = AxleResolveGraphOpacity(surface);
+    KiteSetGraphSurfaceContext(input);
+    MaterialSurface surface = KiteEvaluateMaterial(input.TexCoord);
+    const uint effectiveSurfaceType = KiteResolveGraphSurfaceType(surface);
+    const float alpha = KiteResolveGraphOpacity(surface);
     if (effectiveSurfaceType == 1u && alpha < 0.5) {
         discard;
     }
-    float3 normal = AxleEvaluateWorldNormalFromTBN(input.Normal, input.Tangent, surface.Normal);
+    float3 normal = KiteEvaluateWorldNormalFromTBN(input.Normal, input.Tangent, surface.Normal);
     float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : float3(0.0, 5.0, 10.0);
-    float3 view = AxleSafeNormal(camPos - input.WorldPos, normal);
+    float3 view = KiteSafeNormal(camPos - input.WorldPos, normal);
     if (dot(normal, view) < 0.0) {
         normal = -normal;
     }
     float3 tangent, bitangent;
-    AxleBuildShadingBasis(normal, input.Tangent, tangent, bitangent);
-    AxleRotateAnisotropicBasis(tangent, bitangent, surface.AnisotropyRotation);
+    KiteBuildShadingBasis(normal, input.Tangent, tangent, bitangent);
+    KiteRotateAnisotropicBasis(tangent, bitangent, surface.AnisotropyRotation);
 
     float3 cameraForward = mul((float3x3)u_FogInvView, float3(0.0, 0.0, -1.0));
     float fogViewDepth = dot(input.WorldPos - u_CameraPosition.xyz, cameraForward);
-#if !defined(AXLE_MATERIAL_GRAPH_SURFACE) || defined(AXLE_GRAPH_ALLOW_REFRACTION)
+#if !defined(KITE_MATERIAL_GRAPH_SURFACE) || defined(KITE_GRAPH_ALLOW_REFRACTION)
     const bool hasRefractionBackground = (effectiveSurfaceType == 2u && u_GraphRefractionFrame.z > 0.5 &&
         (surface.RefractionStrength > 0.0 || any(surface.AbsorptionColor > 0.0) || surface.Dispersion > 0.0));
 #else
     const bool hasRefractionBackground = false;
 #endif
 
-    AxleSurfaceLightingInput lightInput;
+    KiteSurfaceLightingInput lightInput;
     lightInput.WorldPos = input.WorldPos;
     lightInput.PositionCS = input.Position;
     lightInput.Normal = normal;
@@ -324,7 +324,7 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input) {
     lightInput.Bitangent = bitangent;
     lightInput.SpecularToggle = 1.0;
     lightInput.EnvToggle = 1.0;
-    lightInput.ShadowDepth = AxleComputeViewDepthFromClip(input.WorldPos);
+    lightInput.ShadowDepth = KiteComputeViewDepthFromClip(input.WorldPos);
     lightInput.FogViewDepth = fogViewDepth;
     lightInput.Alpha = alpha;
     lightInput.SubsurfaceObjectKey = u_SubsurfaceObjectKey;
@@ -334,10 +334,10 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input) {
     lightInput.ApplyForwardFog = true;
     lightInput.HasRefractionBackdrop = hasRefractionBackground;
     lightInput.LegacyLuxThreshold = true;
-    ForwardSurfaceEval eval = AxleEvaluateSurfaceLighting(surface, lightInput);
-#if !defined(AXLE_MATERIAL_GRAPH_SURFACE) || defined(AXLE_GRAPH_ALLOW_REFRACTION)
+    ForwardSurfaceEval eval = KiteEvaluateSurfaceLighting(surface, lightInput);
+#if !defined(KITE_MATERIAL_GRAPH_SURFACE) || defined(KITE_GRAPH_ALLOW_REFRACTION)
     if (hasRefractionBackground) {
-        eval = AxleEvaluateScreenRefraction(
+        eval = KiteEvaluateScreenRefraction(
             eval, input.Position, input.WorldPos, view, normal, fogViewDepth,
             u_GraphRefractionFrame.xy, surface.RefractionStrength, surface.IOR,
             surface.Thickness, saturate(surface.RefractionTint),
@@ -369,15 +369,15 @@ ReflectionSubsurfaceSurfaceOutput PSReflectionSSSMain(PSInput input) {
 // producer. It evaluates the same authored graph function and TBN path as the
 // color pass, so GTAO/SSR never silently fall back to the default descriptor.
 float4 PSNormalMain(PSInput input) : SV_Target0 {
-    AxleSetGraphSurfaceContext(input);
-    MaterialSurface surface = AxleEvaluateMaterial(input.TexCoord);
-    if (AxleResolveGraphSurfaceType(surface) == 1u && AxleResolveGraphOpacity(surface) < 0.5) {
+    KiteSetGraphSurfaceContext(input);
+    MaterialSurface surface = KiteEvaluateMaterial(input.TexCoord);
+    if (KiteResolveGraphSurfaceType(surface) == 1u && KiteResolveGraphOpacity(surface) < 0.5) {
         discard;
     }
-    return float4(AxleEvaluateWorldNormal(input, surface), 1.0);
+    return float4(KiteEvaluateWorldNormal(input, surface), 1.0);
 }
 
-#ifdef AXLE_PARTICLE_VERTEX
+#ifdef KITE_PARTICLE_VERTEX
 static const float2 c_VFXQuadCornerPos[4] = {
     float2(-0.5, -0.5),
     float2( 0.5, -0.5),
@@ -429,9 +429,9 @@ PSInput VSMainParticleBillboard(uint vertexID : SV_VertexID, uint instanceID : S
         quadPos.x * cosRot - quadPos.y * sinRot,
         quadPos.x * sinRot + quadPos.y * cosRot) * scaleFactor;
 
-    float3 camRight = AxleSafeNormal(u_VFXCameraRight.xyz, float3(1.0, 0.0, 0.0));
-    float3 camUp    = AxleSafeNormal(u_VFXCameraUp.xyz, float3(0.0, 1.0, 0.0));
-    float3 camFwd   = AxleSafeNormal(u_VFXCameraForward.xyz, float3(0.0, 0.0, -1.0));
+    float3 camRight = KiteSafeNormal(u_VFXCameraRight.xyz, float3(1.0, 0.0, 0.0));
+    float3 camUp    = KiteSafeNormal(u_VFXCameraUp.xyz, float3(0.0, 1.0, 0.0));
+    float3 camFwd   = KiteSafeNormal(u_VFXCameraForward.xyz, float3(0.0, 0.0, -1.0));
     float3 worldRight = camRight;
     float3 worldUp    = camUp;
 
@@ -468,11 +468,11 @@ PSInput VSMainParticleBillboard(uint vertexID : SV_VertexID, uint instanceID : S
     output.Position = mul(u_ViewProjection, float4(worldPos, 1.0));
     output.WorldPos = worldPos;
 
-    float3 forward = AxleSafeNormal(cross(worldRight, worldUp), -camFwd);
+    float3 forward = KiteSafeNormal(cross(worldRight, worldUp), -camFwd);
     float2 d = (quadUV - float2(0.5, 0.5)) * 2.0;
     float r2 = dot(d, d);
     float3 sphereNormalLocal = float3(d.x, d.y, sqrt(max(0.0, 1.0 - r2)));
-    output.Normal = AxleSafeNormal(worldRight * sphereNormalLocal.x + worldUp * sphereNormalLocal.y + forward * sphereNormalLocal.z, forward);
+    output.Normal = KiteSafeNormal(worldRight * sphereNormalLocal.x + worldUp * sphereNormalLocal.y + forward * sphereNormalLocal.z, forward);
     output.Tangent = float4(worldRight, 1.0);
     output.TexCoord = uv0;
 
@@ -494,7 +494,7 @@ PSInput VSMainParticleBillboard(uint vertexID : SV_VertexID, uint instanceID : S
     return output;
 }
 
-#ifdef AXLE_PARTICLE_RIBBON_VERTEX
+#ifdef KITE_PARTICLE_RIBBON_VERTEX
 PSInput VSMainParticleRibbon(uint vertexID : SV_VertexID) {
     PSInput output;
 
@@ -514,20 +514,20 @@ PSInput VSMainParticleRibbon(uint vertexID : SV_VertexID) {
         float sz = length(float3(hdr.LocalToWorld[0][2], hdr.LocalToWorld[1][2], hdr.LocalToWorld[2][2]));
         halfW *= max(sx, max(sy, sz));
     }
-    tanWS = AxleSafeNormal(tanWS, float3(0.0, 1.0, 0.0));
+    tanWS = KiteSafeNormal(tanWS, float3(0.0, 1.0, 0.0));
 
     float3 camPos = (length(u_VFXCameraPosAndTime.xyz) > 0.001) ? u_VFXCameraPosAndTime.xyz : u_CameraPosition.xyz;
-    float3 camRight = AxleSafeNormal(u_VFXCameraRight.xyz, float3(1.0, 0.0, 0.0));
-    float3 camFwd = AxleSafeNormal(u_VFXCameraForward.xyz, float3(0.0, 0.0, -1.0));
-    float3 viewDir = AxleSafeNormal(camPos - posWS, float3(0.0, 0.0, 1.0));
+    float3 camRight = KiteSafeNormal(u_VFXCameraRight.xyz, float3(1.0, 0.0, 0.0));
+    float3 camFwd = KiteSafeNormal(u_VFXCameraForward.xyz, float3(0.0, 0.0, -1.0));
+    float3 viewDir = KiteSafeNormal(camPos - posWS, float3(0.0, 0.0, 1.0));
     float3 sideRaw = ((node.SegmentFlags & 4u) != 0u)
-        ? cross(AxleSafeNormal(u_VFXCustomAxisAndSoft.xyz, float3(0.0, 1.0, 0.0)), tanWS)
+        ? cross(KiteSafeNormal(u_VFXCustomAxisAndSoft.xyz, float3(0.0, 1.0, 0.0)), tanWS)
         : cross(viewDir, tanWS);
-    float3 sideDir = AxleSafeNormal(sideRaw, camRight);
+    float3 sideDir = KiteSafeNormal(sideRaw, camRight);
 
     float sideSign = (sideBit == 0u) ? -1.0 : 1.0;
     float3 worldPos = posWS + sideDir * (sideSign * halfW);
-    float3 normalWS = AxleSafeNormal(cross(sideDir, tanWS), viewDir);
+    float3 normalWS = KiteSafeNormal(cross(sideDir, tanWS), viewDir);
     if (dot(normalWS, viewDir) < 0.0) {
         normalWS = -normalWS;
     }
@@ -555,7 +555,7 @@ PSInput VSMainParticleRibbon(uint vertexID : SV_VertexID) {
 }
 #endif
 
-#ifdef AXLE_PARTICLE_MESH_VERTEX
+#ifdef KITE_PARTICLE_MESH_VERTEX
 struct ParticleMeshVSInput {
     float3 Position : POSITION;
     float3 Normal   : NORMAL;
@@ -592,7 +592,7 @@ PSInput VSMainParticleMesh(ParticleMeshVSInput input, uint instanceID : SV_Insta
     if (nominalLife <= 0.0001) nominalLife = 1.0;
 
     float3 camPos = (length(u_VFXCameraPosAndTime.xyz) > 0.001) ? u_VFXCameraPosAndTime.xyz : u_CameraPosition.xyz;
-    float3 camFwd = AxleSafeNormal(u_VFXCameraForward.xyz, float3(0.0, 0.0, -1.0));
+    float3 camFwd = KiteSafeNormal(u_VFXCameraForward.xyz, float3(0.0, 0.0, -1.0));
 
     float4 customData = float4(0.0, 0.0, 0.0, 0.0);
     if (u_VFXCustomDataStride > 0u) {
@@ -615,32 +615,32 @@ PSInput VSMainParticleMesh(ParticleMeshVSInput input, uint instanceID : SV_Insta
 }
 #endif
 
-void AxleSetParticleGraphContext(PSInput input) {
-    float3 geomNormal = AxleSafeNormal(input.Normal, float3(0.0, 1.0, 0.0));
+void KiteSetParticleGraphContext(PSInput input) {
+    float3 geomNormal = KiteSafeNormal(input.Normal, float3(0.0, 1.0, 0.0));
     float3 camPos = (length(u_VFXCameraPosAndTime.xyz) > 0.001) ? u_VFXCameraPosAndTime.xyz : u_CameraPosition.xyz;
-    float3 viewDir = AxleSafeNormal(camPos - input.WorldPos, geomNormal);
-    g_AxleGraphWorldNormal = geomNormal;
-    g_AxleGraphWorldTangent = input.Tangent;
-    g_AxleGraphViewDir = viewDir;
+    float3 viewDir = KiteSafeNormal(camPos - input.WorldPos, geomNormal);
+    g_KiteGraphWorldNormal = geomNormal;
+    g_KiteGraphWorldTangent = input.Tangent;
+    g_KiteGraphViewDir = viewDir;
 
-    g_AxleParticleContext.Color = input.ParticleColor;
-    g_AxleParticleContext.Age = input.ParticleAge;
-    g_AxleParticleContext.Velocity = input.ParticleVelocity;
-    g_AxleParticleContext.Random = input.ParticleRandom;
-    g_AxleParticleContext.CustomData = input.ParticleCustomData;
-    g_AxleParticleContext.FlipbookUV0 = input.ParticleFlipbookUV.xy;
-    g_AxleParticleContext.FlipbookUV1 = input.ParticleFlipbookUV.zw;
-    g_AxleParticleContext.SubFrameBlend = input.ParticleAux.x;
-    g_AxleParticleContext.ViewDepth = input.ParticleAux.y;
-    g_AxleParticleContext.ScreenPos = input.Position.xy;
-    g_AxleParticleContext.IsParticle = true;
+    g_KiteParticleContext.Color = input.ParticleColor;
+    g_KiteParticleContext.Age = input.ParticleAge;
+    g_KiteParticleContext.Velocity = input.ParticleVelocity;
+    g_KiteParticleContext.Random = input.ParticleRandom;
+    g_KiteParticleContext.CustomData = input.ParticleCustomData;
+    g_KiteParticleContext.FlipbookUV0 = input.ParticleFlipbookUV.xy;
+    g_KiteParticleContext.FlipbookUV1 = input.ParticleFlipbookUV.zw;
+    g_KiteParticleContext.SubFrameBlend = input.ParticleAux.x;
+    g_KiteParticleContext.ViewDepth = input.ParticleAux.y;
+    g_KiteParticleContext.ScreenPos = input.Position.xy;
+    g_KiteParticleContext.IsParticle = true;
 }
 
-float3 AxleEvaluateParticleVolumetricWrap(PSInput input, VFXEmitterHeader hdr, MaterialSurface surface) {
-    float3 N = AxleEvaluateWorldNormalFromTBN(input.Normal, input.Tangent, surface.Normal);
+float3 KiteEvaluateParticleVolumetricWrap(PSInput input, VFXEmitterHeader hdr, MaterialSurface surface) {
+    float3 N = KiteEvaluateWorldNormalFromTBN(input.Normal, input.Tangent, surface.Normal);
     float3 camPos = (length(u_VFXCameraPosAndTime.xyz) > 0.001) ? u_VFXCameraPosAndTime.xyz : u_CameraPosition.xyz;
-    float3 viewDir = AxleSafeNormal(camPos - input.WorldPos, N);
-    float3 sunDir = AxleSafeNormal(u_SunLight.DirectionAndIlluminance.xyz, float3(0.0, 1.0, 0.0));
+    float3 viewDir = KiteSafeNormal(camPos - input.WorldPos, N);
+    float3 sunDir = KiteSafeNormal(u_SunLight.DirectionAndIlluminance.xyz, float3(0.0, 1.0, 0.0));
     float3 sunRadiance = u_SunLight.ColorAndAmbient.rgb * (u_SunLight.DirectionAndIlluminance.w * DIRECT_LUX_TO_RADIANCE);
     float3 ambientLight = u_SunLight.AmbientColor.rgb * u_SunLight.ColorAndAmbient.w;
 
@@ -686,9 +686,9 @@ float3 AxleEvaluateParticleVolumetricWrap(PSInput input, VFXEmitterHeader hdr, M
 }
 
 float4 PSMainParticle(PSInput input) : SV_Target0 {
-    AxleSetParticleGraphContext(input);
+    KiteSetParticleGraphContext(input);
     VFXEmitterHeader hdr = g_VFXEmitterHeaders[u_VFXEmitterHeaderIdx];
-    MaterialSurface surface = AxleEvaluateMaterial(input.TexCoord);
+    MaterialSurface surface = KiteEvaluateMaterial(input.TexCoord);
 
     uint blendMode = (u_VFXRenderFlags >> 9u) & 7u; // 0=Add, 1=Alpha, 2=Mul, 3=Cutout, 4=PremulAlpha
     uint shadingModel = (u_VFXRenderFlags >> 7u) & 3u;
@@ -714,19 +714,19 @@ float4 PSMainParticle(PSInput input) : SV_Target0 {
 
     float3 shadedRGB = baseColor + emission;
     if (lightingEnabled && shadingModel == 1u) {
-        shadedRGB = AxleEvaluateParticleVolumetricWrap(input, hdr, surface);
+        shadedRGB = KiteEvaluateParticleVolumetricWrap(input, hdr, surface);
     } else if (lightingEnabled && shadingModel == 2u) {
-        float3 normal = AxleEvaluateWorldNormalFromTBN(input.Normal, input.Tangent, surface.Normal);
+        float3 normal = KiteEvaluateWorldNormalFromTBN(input.Normal, input.Tangent, surface.Normal);
         float3 camPos = (length(u_VFXCameraPosAndTime.xyz) > 0.001) ? u_VFXCameraPosAndTime.xyz : u_CameraPosition.xyz;
-        float3 view = AxleSafeNormal(camPos - input.WorldPos, normal);
+        float3 view = KiteSafeNormal(camPos - input.WorldPos, normal);
         if (dot(normal, view) < 0.0) {
             normal = -normal;
         }
         float3 tangent, bitangent;
-        AxleBuildShadingBasis(normal, input.Tangent, tangent, bitangent);
-        AxleRotateAnisotropicBasis(tangent, bitangent, surface.AnisotropyRotation);
+        KiteBuildShadingBasis(normal, input.Tangent, tangent, bitangent);
+        KiteRotateAnisotropicBasis(tangent, bitangent, surface.AnisotropyRotation);
 
-        AxleSurfaceLightingInput lightInput;
+        KiteSurfaceLightingInput lightInput;
         lightInput.WorldPos = input.WorldPos;
         lightInput.PositionCS = input.Position;
         lightInput.Normal = normal;
@@ -735,7 +735,7 @@ float4 PSMainParticle(PSInput input) : SV_Target0 {
         lightInput.Bitangent = bitangent;
         lightInput.SpecularToggle = 1.0;
         lightInput.EnvToggle = 1.0;
-        lightInput.ShadowDepth = AxleComputeViewDepthFromClip(input.WorldPos);
+        lightInput.ShadowDepth = KiteComputeViewDepthFromClip(input.WorldPos);
         lightInput.FogViewDepth = input.ParticleAux.y;
         lightInput.Alpha = alpha;
         lightInput.SubsurfaceObjectKey = 0.0;
@@ -745,7 +745,7 @@ float4 PSMainParticle(PSInput input) : SV_Target0 {
         lightInput.ApplyForwardFog = false;
         lightInput.HasRefractionBackdrop = false;
         lightInput.LegacyLuxThreshold = true;
-        shadedRGB = AxleEvaluateSurfaceLighting(surface, lightInput).Color.rgb;
+        shadedRGB = KiteEvaluateSurfaceLighting(surface, lightInput).Color.rgb;
     }
 
     if (u_FogParams.x > 0.0) {
@@ -776,8 +776,8 @@ float4 PSMainParticle(PSInput input) : SV_Target0 {
 }
 
 float4 PSParticleReactiveMain(PSInput input) : SV_Target0 {
-    AxleSetParticleGraphContext(input);
-    MaterialSurface surface = AxleEvaluateMaterial(input.TexCoord);
+    KiteSetParticleGraphContext(input);
+    MaterialSurface surface = KiteEvaluateMaterial(input.TexCoord);
     uint blendMode = (u_VFXRenderFlags >> 9u) & 7u;
     float alpha = saturate(surface.Opacity);
     float3 rgb = max(surface.BaseColor, 0.0) + max(surface.Emission, 0.0);
@@ -803,8 +803,8 @@ float4 PSParticleReactiveMain(PSInput input) : SV_Target0 {
 }
 
 float4 PSParticleNormalMain(PSInput input) : SV_Target0 {
-    AxleSetParticleGraphContext(input);
-    MaterialSurface surface = AxleEvaluateMaterial(input.TexCoord);
+    KiteSetParticleGraphContext(input);
+    MaterialSurface surface = KiteEvaluateMaterial(input.TexCoord);
     uint blendMode = (u_VFXRenderFlags >> 9u) & 7u;
     if (blendMode == 3u && u_VFXMaterialPBR.w > 0.0) {
         float alpha = saturate(surface.Opacity);
@@ -812,6 +812,6 @@ float4 PSParticleNormalMain(PSInput input) : SV_Target0 {
             discard;
         }
     }
-    return float4(AxleEvaluateWorldNormal(input, surface), 1.0);
+    return float4(KiteEvaluateWorldNormal(input, surface), 1.0);
 }
 #endif

@@ -1,8 +1,8 @@
-#include <Axle/ParticleMeshSampler.hpp>
-#include <Axle/AssetDSL.hpp>
-#include <Axle/AssetSerializer.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Path.hpp>
+#include <Kite/ParticleMeshSampler.hpp>
+#include <Kite/AssetDSL.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
 #include <algorithm>
 #include <bit>
 #include <cctype>
@@ -10,7 +10,7 @@
 #include <cstring>
 #include <filesystem>
 
-namespace Axle {
+namespace Kite {
 
     namespace {
         std::string LowerExt(const std::filesystem::path& p) {
@@ -105,18 +105,18 @@ namespace Axle {
         return true;
     }
 
-    bool ParticleMeshSampler::LoadFromAxleBinaryBytes(const uint8_t* data, size_t size) {
+    bool ParticleMeshSampler::LoadFromKiteBinaryBytes(const uint8_t* data, size_t size) {
         Reset();
-        if (!data || size < sizeof(AXDCHeader)) {
-            m_LastError = "Invalid or empty .axlebin buffer";
+        if (!data || size < sizeof(KTDCHeader)) {
+            m_LastError = "Invalid or empty .kitebin buffer";
             return false;
         }
 
-        AxleMeshSource mesh;
-        AxleBinaryLoadDiagnostics diag;
-        if (!AssetSerializer::DeserializeAxleBinaryFromMemory(
+        KiteMeshSource mesh;
+        KiteBinaryLoadDiagnostics diag;
+        if (!AssetSerializer::DeserializeKiteBinaryFromMemory(
                 std::span<const uint8_t>(data, size), mesh, &diag)) {
-            m_LastError = "Failed decoding AXDC v3 .axlebin payload";
+            m_LastError = "Failed decoding KTDC v3 .kitebin payload";
             return false;
         }
         return Build(mesh.Vertices, mesh.Indices, mesh.Normals);
@@ -147,7 +147,7 @@ namespace Axle {
             offset += len;
         };
 
-        constexpr uint32_t kSkelGeomMagic = 0x424D5341u;
+        constexpr uint32_t kSkelGeomMagic = 0x424D534Bu;
         if (readUInt() != kSkelGeomMagic) {
             m_LastError = "Invalid .skelgeom magic";
             return false;
@@ -210,7 +210,7 @@ namespace Axle {
         const auto path = PathFromUtf8(vfsPath);
         const std::string ext = LowerExt(path);
         if (ext == ".obj") {
-            m_LastError = "Raw .obj meshes are unsupported in VFS/Data.axlepak; use native .axlemesh/.axlebin or .skelgeom v3";
+            m_LastError = "Raw .obj meshes are unsupported in VFS/Data.kitepak; use native .kitemesh/.kitebin or .skelgeom v3";
             return false;
         }
 
@@ -223,25 +223,25 @@ namespace Axle {
             return LoadFromSkelGeomV3Bytes(bytes.data(), bytes.size());
         }
 
-        if (ext == ".axlebin") {
+        if (ext == ".kitebin") {
             const auto bytes = FileSystem::ReadBinaryFile(path);
             if (bytes.empty()) {
-                m_LastError = "Failed to read .axlebin from VFS: " + vfsPath;
+                m_LastError = "Failed to read .kitebin from VFS: " + vfsPath;
                 return false;
             }
-            return LoadFromAxleBinaryBytes(bytes.data(), bytes.size());
+            return LoadFromKiteBinaryBytes(bytes.data(), bytes.size());
         }
 
-        if (ext == ".axleasset") {
+        if (ext == ".kiteasset") {
             const std::string text = FileSystem::ReadTextFile(path);
             if (text.empty()) {
-                m_LastError = "Failed to read .axleasset from VFS: " + vfsPath;
+                m_LastError = "Failed to read .kiteasset from VFS: " + vfsPath;
                 return false;
             }
             AssetDocument doc;
             std::string err;
             if (!AssetDSL::ParseSource(text, doc, &err) || !doc.Root) {
-                m_LastError = "Failed to parse mesh .axleasset: " + err;
+                m_LastError = "Failed to parse mesh .kiteasset: " + err;
                 return false;
             }
             if (doc.Kind == AssetKind::SkeletalMesh || doc.Root->Type == "SkeletalMesh") {
@@ -256,23 +256,23 @@ namespace Axle {
                 ? doc.Root->GetString("geometryRef")
                 : doc.Root->GetString("meshRef", doc.Root->GetString("sourcePath"));
             if (meshRef.empty()) {
-                m_LastError = "Mesh .axleasset missing geometryRef/meshRef";
+                m_LastError = "Mesh .kiteasset missing geometryRef/meshRef";
                 return false;
             }
             return LoadFromVFS(meshRef);
         }
 
-        if (ext == ".axlemesh" || ext == ".axle") {
-            const auto cachePath = path.parent_path() / ".cache" / (path.stem().wstring() + L".axlebin");
+        if (ext == ".kitemesh" || ext == ".kite") {
+            const auto cachePath = path.parent_path() / ".cache" / (path.stem().wstring() + L".kitebin");
             const auto cacheBytes = FileSystem::ReadBinaryFile(cachePath);
-            if (!cacheBytes.empty() && LoadFromAxleBinaryBytes(cacheBytes.data(), cacheBytes.size())) {
+            if (!cacheBytes.empty() && LoadFromKiteBinaryBytes(cacheBytes.data(), cacheBytes.size())) {
                 return true;
             }
             const auto loaded = AssetSerializer::LoadMesh(path);
             if (loaded.Success) {
                 return Build(loaded.SourceData.Vertices, loaded.SourceData.Indices, loaded.SourceData.Normals);
             }
-            m_LastError = "Failed to load native .axlemesh/.axle from VFS: " + vfsPath;
+            m_LastError = "Failed to load native .kitemesh/.kite from VFS: " + vfsPath;
             return false;
         }
 
@@ -343,4 +343,4 @@ namespace Axle {
         return true;
     }
 
-} // namespace Axle
+} // namespace Kite

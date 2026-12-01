@@ -1,8 +1,8 @@
-#include <Axle/CharacterVFX.hpp>
+#include <Kite/CharacterVFX.hpp>
 #include <algorithm>
 #include <cmath>
 
-namespace Axle {
+namespace Kite {
 
     CharacterVFXConfig::CharacterVFXConfig() {
         // Footstep ground impact dust puffs
@@ -194,4 +194,4 @@ namespace Axle {
         }
     }
 
-} // namespace Axle
+} // namespace Kite

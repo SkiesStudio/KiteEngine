@@ -1,12 +1,12 @@
 #include "TestWorkspace.hpp"
 #include "RuntimeBuild.hpp"
-#include <Axle/ProjectCooker.hpp>
-#include <Axle/CryptoHash.hpp>
-#include <Axle/FileSystem.hpp>
-#include <Axle/Package.hpp>
-#include <Axle/Project.hpp>
-#include <Axle/ProjectSerializer.hpp>
-#include <Axle/UUID.hpp>
+#include <Kite/ProjectCooker.hpp>
+#include <Kite/CryptoHash.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Package.hpp>
+#include <Kite/Project.hpp>
+#include <Kite/ProjectSerializer.hpp>
+#include <Kite/UUID.hpp>
 #include <chrono>
 #include <fstream>
 #include <future>
@@ -22,25 +22,25 @@ static std::string Read(const std::filesystem::path& file) {
     std::ifstream in(file, std::ios::binary); return {(std::istreambuf_iterator<char>(in)), {}};
 }
 int main(int argc, char** argv) {
-    Axle::Tests::InitializeWorkspace();
+    Kite::Tests::InitializeWorkspace();
     CHECK(argc == 4, "Expected CMake, fixture workspace and configuration");
-    const auto root = std::filesystem::absolute(argv[2]) / ("product-" + std::to_string(static_cast<std::uint64_t>(Axle::UUID())));
+    const auto root = std::filesystem::absolute(argv[2]) / ("product-" + std::to_string(static_cast<std::uint64_t>(Kite::UUID())));
     const auto engine = root / "engine", project = root / "project", control = root / "control";
     std::filesystem::create_directories(engine / "Engine");
     std::filesystem::create_directories(engine / "Runtime");
     std::filesystem::create_directories(control);
     Write(engine / "cmake/Fixture.cmake", "# frozen cmake fixture\n");
     Write(engine / "Engine/Resources/Shaders/fixture.hlsl", "// frozen shader fixture\n");
-    Write(engine / "CMakeLists.txt", "cmake_minimum_required(VERSION 3.22)\nproject(ProductFixture NONE)\nadd_custom_target(AxleRuntime COMMAND \"${CMAKE_COMMAND}\" \"-DOUTPUT=${AXLE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>\" \"-DFLAGS=" + control.generic_string() + "\" -P \"${CMAKE_SOURCE_DIR}/ThirdParty/WriteRuntime.cmake\" VERBATIM)\n");
-    Write(engine / "ThirdParty/WriteRuntime.cmake", "if(EXISTS \"${FLAGS}/fail\")\nmessage(FATAL_ERROR \"Intentional compiler failure\")\nendif()\nif(EXISTS \"${FLAGS}/slow\")\nexecute_process(COMMAND \"${CMAKE_COMMAND}\" -E sleep 20)\nendif()\nfile(MAKE_DIRECTORY \"${OUTPUT}\")\nfile(COPY \"" + std::filesystem::path(AXLE_TEST_RUNTIME_EXE).generic_string() + "\" DESTINATION \"${OUTPUT}\")\nfile(COPY \"" + std::filesystem::path(AXLE_TEST_RUNTIME_HOST).generic_string() + "\" DESTINATION \"${OUTPUT}\")\n");
+    Write(engine / "CMakeLists.txt", "cmake_minimum_required(VERSION 3.22)\nproject(ProductFixture NONE)\nadd_custom_target(KiteRuntime COMMAND \"${CMAKE_COMMAND}\" \"-DOUTPUT=${KITE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>\" \"-DFLAGS=" + control.generic_string() + "\" -P \"${CMAKE_SOURCE_DIR}/ThirdParty/WriteRuntime.cmake\" VERBATIM)\n");
+    Write(engine / "ThirdParty/WriteRuntime.cmake", "if(EXISTS \"${FLAGS}/fail\")\nmessage(FATAL_ERROR \"Intentional compiler failure\")\nendif()\nif(EXISTS \"${FLAGS}/slow\")\nexecute_process(COMMAND \"${CMAKE_COMMAND}\" -E sleep 20)\nendif()\nfile(MAKE_DIRECTORY \"${OUTPUT}\")\nfile(COPY \"" + std::filesystem::path(KITE_TEST_RUNTIME_EXE).generic_string() + "\" DESTINATION \"${OUTPUT}\")\nfile(COPY \"" + std::filesystem::path(KITE_TEST_RUNTIME_HOST).generic_string() + "\" DESTINATION \"${OUTPUT}\")\n");
     const std::string config =
         "Project:\n"
         "  SchemaVersion: 2\n"
         "  Name: Fixture\n"
-        "  StartScene: scenes/Start.axlescene\n"
+        "  StartScene: scenes/Start.kitescene\n"
         "  AssetDirectory: assets\n"
         "  IncludedScenes:\n"
-        "    - scenes/Bonus.axlescene\n"
+        "    - scenes/Bonus.kitescene\n"
         "  DynamicAssetRoots:\n"
         "    - dyn\n"
         "  DefaultCookProfile: Shipping\n"
@@ -66,117 +66,117 @@ int main(int argc, char** argv) {
         "    Axis: LookX 0.05\n"
         "      AxisBinding: 2 1 0 1 0 0.5\n"
         "  Plugins:\n";
-    Write(project / "Project.axleproj", config);
+    Write(project / "Project.kiteproj", config);
     Write(project / "assets/fixture.txt", "authored content");
-    Write(project / "assets/scenes/Start.axlescene", "Scene: Start\nEntities:\n");
-    Write(project / "assets/scenes/Bonus.axlescene", "Scene: Bonus\nEntities:\n");
+    Write(project / "assets/scenes/Start.kitescene", "Scene: Start\nEntities:\n");
+    Write(project / "assets/scenes/Bonus.kitescene", "Scene: Bonus\nEntities:\n");
     Write(project / "assets/dyn/dyn_marker.txt", "dynamic");
-    Axle::RuntimeBuildRequest request = Axle::GetRuntimeBuildRequest();
-    request.CMake = argv[1]; request.EngineSourceDirectory = engine; request.ProjectPath = project / "Project.axleproj"; request.Configuration = argv[3];
+    Kite::RuntimeBuildRequest request = Kite::GetRuntimeBuildRequest();
+    request.CMake = argv[1]; request.EngineSourceDirectory = engine; request.ProjectPath = project / "Project.kiteproj"; request.Configuration = argv[3];
     std::string error;
-    CHECK(Axle::FreezeRuntimeBuildRequest(request, error), error);
-    CHECK(Axle::ValidateRuntimeBuildRequest(request, error), error);
+    CHECK(Kite::FreezeRuntimeBuildRequest(request, error), error);
+    CHECK(Kite::ValidateRuntimeBuildRequest(request, error), error);
     Write(project / "assets/fixture.txt", "changed content");
-    CHECK(!Axle::ValidateRuntimeBuildRequest(request, error), "Content changes invalidate a frozen request");
+    CHECK(!Kite::ValidateRuntimeBuildRequest(request, error), "Content changes invalidate a frozen request");
     Write(project / "assets/fixture.txt", "authored content");
-    Write(project / "Project.axleproj", config + "    - missing.plugin\n");
-    CHECK(!Axle::ValidateRuntimeBuildRequest(request, error), "Selection changes invalidate the request");
-    Write(project / "Project.axleproj", config);
+    Write(project / "Project.kiteproj", config + "    - missing.plugin\n");
+    CHECK(!Kite::ValidateRuntimeBuildRequest(request, error), "Selection changes invalidate the request");
+    Write(project / "Project.kiteproj", config);
     std::atomic_bool cancel{false};
-    const auto built = Axle::BuildRuntime(request, cancel);
+    const auto built = Kite::BuildRuntime(request, cancel);
     CHECK(built.Success && built.ExitCode == 0, built.Error + " " + built.LogPath.string());
     CHECK(Read(built.ReceiptPath).find("schema=2") != std::string::npos, "Receipt binds exact static product");
-    Axle::CookSettings settings; settings.OutputDirectory = project / "Export"; settings.BakeMeshesToBinary = false; settings.IncludeShaders = false;
-    CHECK(Axle::BindRuntimeExport(request, built, settings, error), error);
-    auto cooked = Axle::ProjectCooker::CookProject(settings);
+    Kite::CookSettings settings; settings.OutputDirectory = project / "Export"; settings.BakeMeshesToBinary = false; settings.IncludeShaders = false;
+    CHECK(Kite::BindRuntimeExport(request, built, settings, error), error);
+    auto cooked = Kite::ProjectCooker::CookProject(settings);
     CHECK(cooked.Success && cooked.RuntimeCopied && !cooked.ScriptsCopied, cooked.ErrorMessage);
     CHECK(cooked.VerifiedPackageIntegrity && cooked.VerifiedRuntimeContent && cooked.PackageEntryCount > 0,
-          "Staged Package::VerifyIntegrity and AxleRuntime --check-content verification recorded");
+          "Staged Package::VerifyIntegrity and KiteRuntime --check-content verification recorded");
     CHECK(!cooked.ReceiptPath.empty() && std::filesystem::is_regular_file(cooked.ReceiptPath) &&
-          std::filesystem::is_regular_file(settings.OutputDirectory / "AxleExport.receipt"),
-          "Both ExportReceipt.json and AxleExport.receipt emitted");
-    CHECK(!std::filesystem::exists(settings.OutputDirectory / "AxleScripts.dll"), "Static exports do not ship script DLLs");
-    const auto goodPackage = Read(cooked.PackagePath), goodPlayer = Read(settings.OutputDirectory / "AxleRuntime.exe");
+          std::filesystem::is_regular_file(settings.OutputDirectory / "KiteExport.receipt"),
+          "Both ExportReceipt.json and KiteExport.receipt emitted");
+    CHECK(!std::filesystem::exists(settings.OutputDirectory / "KiteScripts.dll"), "Static exports do not ship script DLLs");
+    const auto goodPackage = Read(cooked.PackagePath), goodPlayer = Read(settings.OutputDirectory / "KiteRuntime.exe");
     const auto goodReceipt = Read(cooked.ReceiptPath);
-    const std::string actualPakSHA = Axle::SHA256Hasher::ComputeFile(cooked.PackagePath).ToHex();
-    const std::string actualExeSHA = Axle::SHA256Hasher::ComputeFile(settings.OutputDirectory / "AxleRuntime.exe").ToHex();
-    CHECK(cooked.PackageSHA256 == actualPakSHA, "CookResult::PackageSHA256 matches actual Data.axlepak SHA-256");
+    const std::string actualPakSHA = Kite::SHA256Hasher::ComputeFile(cooked.PackagePath).ToHex();
+    const std::string actualExeSHA = Kite::SHA256Hasher::ComputeFile(settings.OutputDirectory / "KiteRuntime.exe").ToHex();
+    CHECK(cooked.PackageSHA256 == actualPakSHA, "CookResult::PackageSHA256 matches actual Data.kitepak SHA-256");
     CHECK(goodReceipt.find("\"schemaVersion\": 1") != std::string::npos &&
-          goodReceipt.find("\"packageName\": \"Data.axlepak\"") != std::string::npos &&
+          goodReceipt.find("\"packageName\": \"Data.kitepak\"") != std::string::npos &&
           goodReceipt.find("\"verifiedPackageIntegrity\": true") != std::string::npos &&
           goodReceipt.find("\"verifiedRuntimeContent\": true") != std::string::npos &&
           goodReceipt.find("\"packageSHA256\": \"" + actualPakSHA + "\"") != std::string::npos &&
           goodReceipt.find("\"runtimeExeSHA256\": \"" + actualExeSHA + "\"") != std::string::npos &&
-          goodReceipt.find("\"path\": \"Data.axlepak\"") != std::string::npos &&
-          goodReceipt.find("\"path\": \"AxleRuntime.exe\"") != std::string::npos &&
-          goodReceipt.find("\"path\": \"AxleExport.receipt\"") != std::string::npos,
+          goodReceipt.find("\"path\": \"Data.kitepak\"") != std::string::npos &&
+          goodReceipt.find("\"path\": \"KiteRuntime.exe\"") != std::string::npos &&
+          goodReceipt.find("\"path\": \"KiteExport.receipt\"") != std::string::npos,
           "ExportReceipt.json records schemaVersion, verified flags, and exact output SHA-256 digests");
-    Axle::Package package; CHECK(package.Open(cooked.PackagePath), "Read cooked package");
+    Kite::Package package; CHECK(package.Open(cooked.PackagePath), "Read cooked package");
     CHECK(package.ReadEntryAsText("fixture.txt") == "authored content", "Cooked payload uses frozen bytes");
     {
-        const auto packagedProjText = package.ReadEntryAsText("Project.axleproj");
-        const auto tmpProjPath = root / "verify_packaged.axleproj";
+        const auto packagedProjText = package.ReadEntryAsText("Project.kiteproj");
+        const auto tmpProjPath = root / "verify_packaged.kiteproj";
         Write(tmpProjPath, packagedProjText);
-        auto packedProj = std::make_shared<Axle::Project>();
-        CHECK(Axle::ProjectSerializer(packedProj).Deserialize(tmpProjPath), "Packaged Project.axleproj deserializes cleanly as v2");
+        auto packedProj = std::make_shared<Kite::Project>();
+        CHECK(Kite::ProjectSerializer(packedProj).Deserialize(tmpProjPath), "Packaged Project.kiteproj deserializes cleanly as v2");
         const auto& pc = packedProj->GetConfig();
         CHECK(pc.SchemaVersion == 2 && !pc.RuntimeSnapshot.empty() &&
               pc.DefaultCookProfile == "Shipping" && pc.IncludedScenes.size() == 1 && pc.DynamicAssetRoots.size() == 1 &&
               pc.LayerNames[3] == "GameplayActors" && pc.LayerCollisionMatrix[3] == 42u &&
               pc.InputActions.size() == 1 && pc.InputActions[0].Name == "Jump" &&
               pc.InputAxes.size() == 1 && pc.InputAxes[0].Name == "LookX",
-              "Packaged Project.axleproj preserves M17 layer/input config and v2 fields");
+              "Packaged Project.kiteproj preserves M17 layer/input config and v2 fields");
         CHECK(goodReceipt.find("\"runtimeSnapshot\": \"" + pc.RuntimeSnapshot + "\"") != std::string::npos,
               "ExportReceipt.json records exact RuntimeSnapshot hash");
     }
     package.Close();
     Write(built.GenerationDirectory / "project/assets/fixture.txt", "mixed generation");
-    CHECK(!Axle::ProjectCooker::CookProject(settings).Success, "Modified frozen data is rejected");
+    CHECK(!Kite::ProjectCooker::CookProject(settings).Success, "Modified frozen data is rejected");
     CHECK(Read(cooked.PackagePath) == goodPackage, "Rejected generation preserves successful package");
     Write(built.GenerationDirectory / "project/assets/fixture.txt", "authored content");
-    Write(built.GenerationDirectory / "project/assets/injected.axlebin", "unrelated binary");
-    CHECK(!Axle::ProjectCooker::CookProject(settings).Success, "Untracked binary caches cannot enter a frozen package");
-    std::filesystem::remove(built.GenerationDirectory / "project/assets/injected.axlebin");
-    const auto playerBytes = Read(built.ExecutableDirectory / "AxleRuntime.exe");
-    Write(built.ExecutableDirectory / "AxleRuntime.exe", "stale artifact");
-    CHECK(!Axle::ProjectCooker::CookProject(settings).Success, "Stale artifact receipt is rejected");
-    Write(built.ExecutableDirectory / "AxleRuntime.exe", playerBytes);
+    Write(built.GenerationDirectory / "project/assets/injected.kitebin", "unrelated binary");
+    CHECK(!Kite::ProjectCooker::CookProject(settings).Success, "Untracked binary caches cannot enter a frozen package");
+    std::filesystem::remove(built.GenerationDirectory / "project/assets/injected.kitebin");
+    const auto playerBytes = Read(built.ExecutableDirectory / "KiteRuntime.exe");
+    Write(built.ExecutableDirectory / "KiteRuntime.exe", "stale artifact");
+    CHECK(!Kite::ProjectCooker::CookProject(settings).Success, "Stale artifact receipt is rejected");
+    Write(built.ExecutableDirectory / "KiteRuntime.exe", playerBytes);
     auto overlap = settings; overlap.OutputDirectory = project / "assets/Export";
-    CHECK(!Axle::BindRuntimeExport(request, built, overlap, error), "Original authored asset roots remain protected");
+    CHECK(!Kite::BindRuntimeExport(request, built, overlap, error), "Original authored asset roots remain protected");
     overlap.OutputDirectory = project / "Scripts/Export";
-    CHECK(!Axle::BindRuntimeExport(request, built, overlap, error), "Authored script roots remain protected");
+    CHECK(!Kite::BindRuntimeExport(request, built, overlap, error), "Authored script roots remain protected");
     overlap.OutputDirectory = engine / "Engine/Export";
-    CHECK(!Axle::BindRuntimeExport(request, built, overlap, error), "Authored Engine source roots remain protected");
+    CHECK(!Kite::BindRuntimeExport(request, built, overlap, error), "Authored Engine source roots remain protected");
     auto dataOnly = settings; dataOnly.OutputDirectory = project / "CookOnly"; dataOnly.Preflight = {};
-    CHECK(Axle::BindRuntimeCook(request, dataOnly, error), error);
-    CHECK(Axle::ProjectCooker::CookProject(dataOnly).Success, "Asset-only cook uses a frozen product snapshot without a compiler");
+    CHECK(Kite::BindRuntimeCook(request, dataOnly, error), error);
+    CHECK(Kite::ProjectCooker::CookProject(dataOnly).Success, "Asset-only cook uses a frozen product snapshot without a compiler");
     Write(dataOnly.ShaderDirectory / "injected.hlsl", "untracked shader");
-    CHECK(!Axle::ProjectCooker::CookProject(dataOnly).Success, "Asset-only resource inventory rejects injected shaders");
+    CHECK(!Kite::ProjectCooker::CookProject(dataOnly).Success, "Asset-only resource inventory rejects injected shaders");
     std::filesystem::remove(dataOnly.ShaderDirectory / "injected.hlsl");
     auto collision = settings; collision.OutputDirectory = project / "foreign"; Write(collision.OutputDirectory / "mine.txt", "owned by user");
-    CHECK(!Axle::ProjectCooker::CookProject(collision).Success && Read(collision.OutputDirectory / "mine.txt") == "owned by user", "Foreign output collision is preserved");
+    CHECK(!Kite::ProjectCooker::CookProject(collision).Success && Read(collision.OutputDirectory / "mine.txt") == "owned by user", "Foreign output collision is preserved");
     auto copyFailure = settings; copyFailure.Preflight = {};
     copyFailure.ExecutableDirectory = root / "missing-player";
-    CHECK(!Axle::ProjectCooker::CookProject(copyFailure).Success && Read(cooked.PackagePath) == goodPackage, "Copy preflight failure preserves export");
+    CHECK(!Kite::ProjectCooker::CookProject(copyFailure).Success && Read(cooked.PackagePath) == goodPackage, "Copy preflight failure preserves export");
     auto lateFailure = settings; int checks = 0;
     lateFailure.Preflight = [&](std::string& diagnostic) { if (++checks == 2) { diagnostic = "Content changed before commit"; return false; } return true; };
-    CHECK(!Axle::ProjectCooker::CookProject(lateFailure).Success && Read(cooked.PackagePath) == goodPackage, "Late failure rolls back staged export");
+    CHECK(!Kite::ProjectCooker::CookProject(lateFailure).Success && Read(cooked.PackagePath) == goodPackage, "Late failure rolls back staged export");
     Write(control / "fail", "fail");
-    const auto failed = Axle::BuildRuntime(request, cancel);
-    CHECK(!failed.Success && failed.ExitCode != 0 && Read(settings.OutputDirectory / "AxleRuntime.exe") == goodPlayer, "Compiler failure preserves successful export");
+    const auto failed = Kite::BuildRuntime(request, cancel);
+    CHECK(!failed.Success && failed.ExitCode != 0 && Read(settings.OutputDirectory / "KiteRuntime.exe") == goodPlayer, "Compiler failure preserves successful export");
     std::filesystem::remove(control / "fail"); Write(control / "slow", "slow");
-    auto pending = std::async(std::launch::async, [&] { return Axle::BuildRuntime(request, cancel); });
+    auto pending = std::async(std::launch::async, [&] { return Kite::BuildRuntime(request, cancel); });
     std::this_thread::sleep_for(std::chrono::seconds(2)); cancel = true;
     CHECK(pending.wait_for(std::chrono::seconds(8)) == std::future_status::ready, "Cancellation kills owned process tree promptly");
     CHECK(!pending.get().Success && Read(cooked.PackagePath) == goodPackage, "Cancellation preserves successful export");
     {
         const auto badStageProj = root / "bad_stage_project";
-        Write(badStageProj / "Project.axleproj", config);
-        Write(badStageProj / "assets/scenes/Start.axlescene",
+        Write(badStageProj / "Project.kiteproj", config);
+        Write(badStageProj / "assets/scenes/Start.kitescene",
               "Scene: Start\nEntities:\n  - Entity: 99\n    TagComponent:\n      Tag: Bad\n    ScriptStackComponent:\n      - Slot: 1\n        ScriptName: MissingStagedScriptSymbol\n        Enabled: true\n        ExecutionOrder: 0\n");
-        Write(badStageProj / "assets/scenes/Bonus.axlescene", "Scene: Bonus\nEntities:\n");
-        Axle::CookSettings badStageSettings;
-        badStageSettings.ProjectPath = badStageProj / "Project.axleproj";
+        Write(badStageProj / "assets/scenes/Bonus.kitescene", "Scene: Bonus\nEntities:\n");
+        Kite::CookSettings badStageSettings;
+        badStageSettings.ProjectPath = badStageProj / "Project.kiteproj";
         badStageSettings.AssetDirectory = badStageProj / "assets";
         badStageSettings.OutputDirectory = settings.OutputDirectory;
         badStageSettings.ExecutableDirectory = built.ExecutableDirectory;
@@ -185,19 +185,19 @@ int main(int argc, char** argv) {
         badStageSettings.BakeMeshesToBinary = false;
         badStageSettings.IncludeShaders = false;
         badStageSettings.VerifyStagedRuntimeContent = true;
-        const auto badStageRes = Axle::ProjectCooker::CookProject(badStageSettings);
+        const auto badStageRes = Kite::ProjectCooker::CookProject(badStageSettings);
         CHECK(!badStageRes.Success && !badStageRes.VerifiedRuntimeContent,
-              "Staged AxleRuntime --check-content failure aborts export publication");
+              "Staged KiteRuntime --check-content failure aborts export publication");
         CHECK(Read(cooked.PackagePath) == goodPackage && Read(cooked.ReceiptPath) == goodReceipt,
-              "Staged validation failure preserves prior valid Data.axlepak and ExportReceipt.json");
+              "Staged validation failure preserves prior valid Data.kitepak and ExportReceipt.json");
     }
     {
         std::atomic_bool workerCancel{ false };
-        Axle::CookSettings asyncCancelSettings = settings;
+        Kite::CookSettings asyncCancelSettings = settings;
         asyncCancelSettings.Preflight = {};
         asyncCancelSettings.CancelFlag = &workerCancel;
         auto worker = std::async(std::launch::async, [&]() {
-            return Axle::ProjectCooker::CookProject(asyncCancelSettings, [&](const std::string&, float) {
+            return Kite::ProjectCooker::CookProject(asyncCancelSettings, [&](const std::string&, float) {
                 workerCancel.store(true);
             });
         });
@@ -217,17 +217,17 @@ int main(int argc, char** argv) {
         }
         CHECK(!leftoverTempDirs, "Cancelled cook cleans up all temporary staging/previous directories");
     }
-    Write(project / "Project.axleproj", "Project:\n  SchemaVersion: 2\n  AssetDirectory: assets\n  StartScene: missing.axlescene\n");
-    CHECK(!Axle::FreezeRuntimeBuildRequest(request, error), "Missing required startup content is rejected before compiler dispatch");
-    Write(project / "Project.axleproj", "Project:\n  SchemaVersion: 2\n  AssetDirectory: assets\n  StartScene: scenes/Start.axlescene\n  IncludedScenes:\n    - scenes/MissingIncluded.axlescene\n");
-    CHECK(!Axle::FreezeRuntimeBuildRequest(request, error), "Missing required included scene is rejected before compiler dispatch");
+    Write(project / "Project.kiteproj", "Project:\n  SchemaVersion: 2\n  AssetDirectory: assets\n  StartScene: missing.kitescene\n");
+    CHECK(!Kite::FreezeRuntimeBuildRequest(request, error), "Missing required startup content is rejected before compiler dispatch");
+    Write(project / "Project.kiteproj", "Project:\n  SchemaVersion: 2\n  AssetDirectory: assets\n  StartScene: scenes/Start.kitescene\n  IncludedScenes:\n    - scenes/MissingIncluded.kitescene\n");
+    CHECK(!Kite::FreezeRuntimeBuildRequest(request, error), "Missing required included scene is rejected before compiler dispatch");
     Write(project / "Plugins/Content/Payload/fixture.dat", "selected plugin content");
-    Write(project / "Plugins/Content/Content.axleplugin", R"({"schema":1,"id":"test.content","name":"Content","version":"1.0.0","modules":[{"name":"ContentData","kind":"content","sourceRoot":"Payload"}]})");
-    Write(project / "Project.axleproj", config + "    - test.content\n");
-    CHECK(Axle::FreezeRuntimeBuildRequest(request, error), error);
-    Axle::CookSettings contentOnly; contentOnly.OutputDirectory = project / "ContentCook"; contentOnly.IncludeShaders = false;
-    CHECK(Axle::BindRuntimeCook(request, contentOnly, error), error);
-    cooked = Axle::ProjectCooker::CookProject(contentOnly); CHECK(cooked.Success, cooked.ErrorMessage);
+    Write(project / "Plugins/Content/Content.kiteplugin", R"({"schema":1,"id":"test.content","name":"Content","version":"1.0.0","modules":[{"name":"ContentData","kind":"content","sourceRoot":"Payload"}]})");
+    Write(project / "Project.kiteproj", config + "    - test.content\n");
+    CHECK(Kite::FreezeRuntimeBuildRequest(request, error), error);
+    Kite::CookSettings contentOnly; contentOnly.OutputDirectory = project / "ContentCook"; contentOnly.IncludeShaders = false;
+    CHECK(Kite::BindRuntimeCook(request, contentOnly, error), error);
+    cooked = Kite::ProjectCooker::CookProject(contentOnly); CHECK(cooked.Success, cooked.ErrorMessage);
     CHECK(package.Open(cooked.PackagePath), "Open content-only package");
     CHECK(package.ReadEntryAsText("Plugins/test.content/fixture.dat") == "selected plugin content", "Selected plugin content is mounted in an asset-only cook"); package.Close();
     std::cout << "Frozen selection/content, static receipt, transactional failures/collision/cancellation: PASS\n";

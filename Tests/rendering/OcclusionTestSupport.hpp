@@ -1,13 +1,13 @@
 #pragma once
 #include "RenderTestCommon.hpp"
-#include <Axle/RHI/RHICommandBuffer.hpp>
-#include <Axle/RHI/RHIBuffer.hpp>
-#include <Axle/RHI/RHITexture.hpp>
+#include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIBuffer.hpp>
+#include <Kite/RHI/RHITexture.hpp>
 #include <glm/gtc/packing.hpp>
 #include <cstring>
 
-namespace Axle::RenderTests {
-using namespace Axle::RHI;
+namespace Kite::RenderTests {
+using namespace Kite::RHI;
 inline bool Upload(RHITexture& texture, const void* pixels, uint32_t pixelSize) {
     nri::TextureSubresourceUploadDesc sub{};
     sub.slices = pixels; sub.sliceNum = 1;
