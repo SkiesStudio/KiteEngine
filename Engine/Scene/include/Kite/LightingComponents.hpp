@@ -104,6 +104,7 @@ namespace Kite {
         float CaptureNearPlane = 0.1f;
         float CaptureFarPlane = 100.0f;
         ReflectionProbeCaptureMode CaptureMode = ReflectionProbeCaptureMode::Automatic;
+        ReflectionProbeStorageMode StorageMode = ReflectionProbeStorageMode::Auto;
         float BlendDistance = 0.0f;
 
         ReflectionProbeComponent() = default;

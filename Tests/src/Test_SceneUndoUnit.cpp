@@ -1,6 +1,8 @@
 #include <Kite/AssetManager.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/DataComponents.hpp>
+#include <Kite/DecalComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/JobSystem.hpp>
@@ -298,6 +300,78 @@ namespace {
         return true;
     }
 
+    // 6. DecalVolumeComponent, ReflectionProbeComponent::StorageMode & Receiver Mask Undo/Redo
+    bool TestM24DecalAndProbeUndoRedo() {
+        using namespace Kite;
+        Scene scene;
+        SceneTransactionHistory history;
+
+        Entity actor = scene.CreateEntity("DecalAndProbeHost");
+        auto& mesh = actor.AddComponent<MeshInstance3D>();
+        mesh.AssetPath = "builtin://cube";
+        auto& skel = actor.AddComponent<SkeletalMeshComponent>();
+        skel.AssetPath = "chars/actor.kiteasset";
+        auto& probe = actor.AddComponent<ReflectionProbeComponent>();
+        probe.StorageMode = ReflectionProbeStorageMode::Auto;
+        history.MarkSaved();
+
+        // 1. Add DecalVolumeComponent
+        SU_CHECK(history.BeginEntityTransaction(scene, actor, "Add DecalVolume"), "Begin add decal");
+        auto& dvc = actor.AddComponent<DecalVolumeComponent>();
+        dvc.MaterialPath = "assets/materials/blood.kiteasset";
+        dvc.Priority = 4;
+        dvc.ChannelMask = DecalChannelMask::BaseColor | DecalChannelMask::Normal;
+        dvc.Opacity = 0.9f;
+        SU_CHECK(history.CommitTransaction(scene), "Commit add decal");
+        SU_CHECK(history.IsDirty(), "Dirty after adding decal");
+
+        // 2. Coalesced edit of StorageMode, DecalOpacity, ReceiveDecals & DecalReceiverMask
+        SU_CHECK(history.BeginEntityTransaction(scene, actor, "Tweak M24 Fields", "m24_tweak"), "Begin tweak 1");
+        actor.GetComponent<ReflectionProbeComponent>().StorageMode = ReflectionProbeStorageMode::Octahedral;
+        actor.GetComponent<DecalVolumeComponent>().Opacity = 0.6f;
+        actor.GetComponent<MeshInstance3D>().ReceiveDecals = false;
+        actor.GetComponent<MeshInstance3D>().DecalReceiverMask = 0x05u;
+        actor.GetComponent<SkeletalMeshComponent>().ReceiveDecals = false;
+        actor.GetComponent<SkeletalMeshComponent>().DecalReceiverMask = 0x0Au;
+        SU_CHECK(history.CommitTransaction(scene, nullptr, nullptr, true), "Commit tweak 1");
+
+        SU_CHECK(history.BeginEntityTransaction(scene, actor, "Tweak M24 Fields", "m24_tweak"), "Begin tweak 2");
+        actor.GetComponent<DecalVolumeComponent>().Opacity = 0.25f;
+        SU_CHECK(history.CommitTransaction(scene, nullptr, nullptr, true), "Commit tweak 2 coalesced");
+        SU_CHECK(history.GetUndoCount() == 2, "Coalesced M24 tweaks must occupy 1 undo step");
+
+        // Undo coalesced tweak
+        SU_CHECK(history.Undo(scene), "Undo tweak");
+        SU_CHECK(actor.GetComponent<ReflectionProbeComponent>().StorageMode == ReflectionProbeStorageMode::Auto,
+                 "Undo restored StorageMode=Auto");
+        SU_CHECK(Near(actor.GetComponent<DecalVolumeComponent>().Opacity, 0.9f),
+                 "Undo restored DecalVolumeComponent Opacity=0.9");
+        SU_CHECK(actor.GetComponent<MeshInstance3D>().ReceiveDecals &&
+                 actor.GetComponent<MeshInstance3D>().DecalReceiverMask == 0xFFFFFFFFu,
+                 "Undo restored MeshInstance3D decal receiver fields");
+        SU_CHECK(actor.GetComponent<SkeletalMeshComponent>().ReceiveDecals &&
+                 actor.GetComponent<SkeletalMeshComponent>().DecalReceiverMask == 0xFFFFFFFFu,
+                 "Undo restored SkeletalMeshComponent decal receiver fields");
+
+        // Undo Add DecalVolume -> back to SavedRevision (clean!)
+        SU_CHECK(history.Undo(scene) && !actor.HasComponent<DecalVolumeComponent>() && !history.IsDirty(),
+                 "Undo Add DecalVolume removed component and cleared IsDirty");
+
+        // Redo both steps cleanly
+        SU_CHECK(history.Redo(scene) && actor.HasComponent<DecalVolumeComponent>() &&
+                 actor.GetComponent<DecalVolumeComponent>().MaterialPath == "assets/materials/blood.kiteasset",
+                 "Redo Add DecalVolume restored component");
+        SU_CHECK(history.Redo(scene) &&
+                 actor.GetComponent<ReflectionProbeComponent>().StorageMode == ReflectionProbeStorageMode::Octahedral &&
+                 Near(actor.GetComponent<DecalVolumeComponent>().Opacity, 0.25f) &&
+                 !actor.GetComponent<MeshInstance3D>().ReceiveDecals &&
+                 actor.GetComponent<MeshInstance3D>().DecalReceiverMask == 0x05u &&
+                 !actor.GetComponent<SkeletalMeshComponent>().ReceiveDecals &&
+                 actor.GetComponent<SkeletalMeshComponent>().DecalReceiverMask == 0x0Au,
+                 "Redo restored coalesced M24 state");
+        return true;
+    }
+
 } // namespace
 
 int main() {
@@ -311,6 +385,7 @@ int main() {
     ok &= TestJoltEditorPhysicsSync();
     ok &= TestCoalescingDirtyRevisionAndPrefabOpsUndo();
     ok &= TestSuspensionAndBudgetCaps();
+    ok &= TestM24DecalAndProbeUndoRedo();
 
     Kite::PhysicsEngine::Shutdown();
     Kite::JobSystem::Shutdown();

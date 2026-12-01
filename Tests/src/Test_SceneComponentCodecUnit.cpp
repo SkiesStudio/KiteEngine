@@ -98,6 +98,8 @@ namespace {
         mc.TileScale = 6.5f;
         mc.Color1 = { 0.1f, 0.2f, 0.3f, 0.9f };
         mc.Color2 = { 0.4f, 0.5f, 0.6f, 0.8f };
+        mc.ReceiveDecals = false;
+        mc.DecalReceiverMask = 0x05u;
 
         auto& mat = child.AddComponent<Kite::MaterialComponent>();
         mat.MaterialHandle = Kite::UUID(555001);
@@ -149,6 +151,32 @@ namespace {
         rpc.Radius = 14.0f;
         rpc.CaptureResolution = 256;
         rpc.CubemapPath = "assets/env/room.hdr";
+        rpc.StorageMode = Kite::ReflectionProbeStorageMode::Octahedral;
+
+        auto& dvc = child.AddComponent<Kite::DecalVolumeComponent>();
+        dvc.Enabled = true;
+        dvc.MaterialHandle = Kite::UUID(445566);
+        dvc.MaterialPath = "assets/materials/scorch.kiteasset";
+        dvc.BoxExtents = { 2.5f, 1.25f, 3.0f };
+        dvc.Priority = 7;
+        dvc.SortOrder = -12;
+        dvc.LayerMask = 0x0Au;
+        dvc.ChannelMask = Kite::DecalChannelMask::BaseColor | Kite::DecalChannelMask::Roughness;
+        dvc.NormalBlendMode = Kite::DecalNormalBlendMode::LinearBlend;
+        dvc.FadeDistance = 64.0f;
+        dvc.FadeRange = 8.0f;
+        dvc.AngleFadeStart = 0.1f;
+        dvc.AngleFadeEnd = 0.4f;
+        dvc.TintColor = { 0.9f, 0.7f, 0.5f, 0.85f };
+        dvc.Opacity = 0.75f;
+        dvc.RoughnessOverride = 0.22f;
+        dvc.MetallicOverride = 0.85f;
+        dvc.NormalStrength = 1.5f;
+        dvc.UVScale = { 2.0f, 3.0f };
+        dvc.UVOffset = { 0.25f, -0.5f };
+        dvc.AffectStaticMeshes = true;
+        dvc.AffectSkeletalMeshes = false;
+        dvc.EditorOnly = true;
 
         auto& prc = child.AddComponent<Kite::PlanarReflectionComponent>();
         prc.HalfExtents = { 9.5f, 4.5f };
@@ -238,6 +266,8 @@ namespace {
         auto& smc = child.AddComponent<Kite::SkeletalMeshComponent>();
         smc.AssetPath = "assets/chars/hero.kiteasset";
         smc.SkeletonPath = "assets/chars/hero_rig.kiteasset";
+        smc.ReceiveDecals = false;
+        smc.DecalReceiverMask = 0x0Cu;
         smc.MaterialOverrides["body"] = "assets/materials/body.kiteasset";
 
         auto& anim = child.AddComponent<Kite::AnimatorComponent>();
@@ -319,7 +349,15 @@ namespace {
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::GameplayTagComponent>().HasTag("Player.Hero"), "GameplayTag mismatch");
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::PlayerControllerComponent>().PossessedPawnUUID == Kite::UUID(1001), "PlayerController pawn mismatch");
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::PrefabInstanceComponent>().SourceUUID == Kite::UUID(777001), "PrefabInstance mismatch");
-        CODEC_TEST_CHECK(dstChild.GetComponent<Kite::MeshInstance3D>().PatternMode == 2, "MeshInstance3D mismatch");
+        CODEC_TEST_CHECK(dstChild.GetComponent<Kite::MeshInstance3D>().PatternMode == 2 &&
+            !dstChild.GetComponent<Kite::MeshInstance3D>().ReceiveDecals &&
+            dstChild.GetComponent<Kite::MeshInstance3D>().DecalReceiverMask == 0x05u,
+            "MeshInstance3D mismatch");
+        CODEC_TEST_CHECK(dstChild.GetComponent<Kite::ReflectionProbeComponent>().StorageMode == Kite::ReflectionProbeStorageMode::Octahedral,
+            "ReflectionProbeComponent StorageMode mismatch");
+        CODEC_TEST_CHECK(dstChild.HasComponent<Kite::DecalVolumeComponent>() &&
+            dstChild.GetComponent<Kite::DecalVolumeComponent>().AuthoredEquals(dvc),
+            "DecalVolumeComponent snapshot round-trip mismatch");
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::MaterialComponent>().CustomProperties.size() == 1, "CustomProperties count mismatch");
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::MaterialComponent>().GraphInstance.Overrides.contains("Tint"), "GraphOverride mismatch");
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::PointLightComponent>().Shadows.CastShadows, "PointLight shadow mismatch");
@@ -330,7 +368,10 @@ namespace {
         const auto* dstSlot = dstChild.GetComponent<Kite::ScriptStackComponent>().PrimarySlot();
         CODEC_TEST_CHECK(dstSlot && dstSlot->StringFields.at("Greeting") == "line1\n\"quoted\"\\slash", "Escaped StringField mismatch");
         CODEC_TEST_CHECK(dstSlot && dstSlot->EntityFields.at("Target") == Kite::UUID(1001), "EntityField mismatch");
-        CODEC_TEST_CHECK(dstChild.GetComponent<Kite::SkeletalMeshComponent>().MaterialOverrides.at("body") == "assets/materials/body.kiteasset", "Skeletal material override mismatch");
+        CODEC_TEST_CHECK(dstChild.GetComponent<Kite::SkeletalMeshComponent>().MaterialOverrides.at("body") == "assets/materials/body.kiteasset" &&
+            !dstChild.GetComponent<Kite::SkeletalMeshComponent>().ReceiveDecals &&
+            dstChild.GetComponent<Kite::SkeletalMeshComponent>().DecalReceiverMask == 0x0Cu,
+            "Skeletal material/decal receiver mismatch");
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::AnimatorComponent>().IntOverrides.at("StateIdx") == 2, "Animator IntOverride mismatch");
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::VFXComponent>().EffectAsset == Kite::UUID(334455), "VFX reference mismatch");
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::FootIKComponent>().Config.Feet.size() == 2, "FootIK feet count mismatch");
@@ -459,11 +500,45 @@ namespace {
         vfx.BindingMode = Kite::VFXBindingMode::Inline;
         vfx.InlineDefinition.Name = "InlineSmoke";
 
+        auto& m24Mesh = e.AddComponent<Kite::MeshInstance3D>();
+        m24Mesh.AssetPath = "builtin://cube";
+        m24Mesh.ReceiveDecals = false;
+        m24Mesh.DecalReceiverMask = 0x03u;
+
+        auto& m24Skel = e.AddComponent<Kite::SkeletalMeshComponent>();
+        m24Skel.AssetPath = "assets/chars/hero.kiteasset";
+        m24Skel.ReceiveDecals = false;
+        m24Skel.DecalReceiverMask = 0x06u;
+
+        auto& m24Probe = e.AddComponent<Kite::ReflectionProbeComponent>();
+        m24Probe.StorageMode = Kite::ReflectionProbeStorageMode::Octahedral;
+
+        auto& m24Decal = e.AddComponent<Kite::DecalVolumeComponent>();
+        m24Decal.MaterialPath = "assets/materials/scorch.kiteasset";
+        m24Decal.BoxExtents = { 1.5f, 2.5f, 3.5f };
+        m24Decal.Priority = 11;
+        m24Decal.SortOrder = -4;
+        m24Decal.LayerMask = 0x0Fu;
+        m24Decal.ChannelMask = Kite::DecalChannelMask::BaseColor | Kite::DecalChannelMask::Normal;
+        m24Decal.NormalBlendMode = Kite::DecalNormalBlendMode::LinearBlend;
+        m24Decal.Opacity = 0.65f;
+        m24Decal.AffectSkeletalMeshes = false;
+
         src->StorePassiveSection(e, "VehicleCustomSection", { "      GearCount: 6" });
 
         Kite::SceneSerializer writer(src.get());
         std::string yaml = writer.SerializeToString();
         CODEC_TEST_CHECK(!yaml.empty(), "SerializeToString failed");
+
+        // Verify Level 0 SceneDataDocument preserves M24 DecalVolumeComponent / StorageMode / receiver masks verbatim.
+        Kite::SceneData level0Data;
+        CODEC_TEST_CHECK(Kite::SceneDataDocument::Deserialize(yaml, level0Data), "Level 0 SceneDataDocument::Deserialize failed");
+        const std::string level0Yaml = Kite::SceneDataDocument::Serialize(level0Data);
+        CODEC_TEST_CHECK(level0Yaml.find("DecalVolumeComponent:") != std::string::npos &&
+            level0Yaml.find("StorageMode: Octahedral") != std::string::npos &&
+            level0Yaml.find("ChannelMask: BaseColor|Normal") != std::string::npos &&
+            level0Yaml.find("DecalReceiverMask:") != std::string::npos,
+            "Level 0 SceneDataDocument lost M24 passive sections");
 
         // Append an KitePlugin_ ExtensionDocument + a legacy RigidBody3D-with-inline-shape entity
         const std::string pluginSection =
@@ -493,6 +568,20 @@ namespace {
         CODEC_TEST_CHECK(dstE1.HasComponent<Kite::SimulationPolicyComponent>() &&
             dstE1.GetComponent<Kite::SimulationPolicyComponent>() == policy,
             "Canonical scene YAML round-trips all authored simulation policy fields");
+        CODEC_TEST_CHECK(dstE1.HasComponent<Kite::MeshInstance3D>() &&
+            !dstE1.GetComponent<Kite::MeshInstance3D>().ReceiveDecals &&
+            dstE1.GetComponent<Kite::MeshInstance3D>().DecalReceiverMask == 0x03u,
+            "MeshInstance3D decal receiver fields lost across YAML round-trip");
+        CODEC_TEST_CHECK(dstE1.HasComponent<Kite::SkeletalMeshComponent>() &&
+            !dstE1.GetComponent<Kite::SkeletalMeshComponent>().ReceiveDecals &&
+            dstE1.GetComponent<Kite::SkeletalMeshComponent>().DecalReceiverMask == 0x06u,
+            "SkeletalMeshComponent decal receiver fields lost across YAML round-trip");
+        CODEC_TEST_CHECK(dstE1.HasComponent<Kite::ReflectionProbeComponent>() &&
+            dstE1.GetComponent<Kite::ReflectionProbeComponent>().StorageMode == Kite::ReflectionProbeStorageMode::Octahedral,
+            "ReflectionProbeComponent StorageMode lost across YAML round-trip");
+        CODEC_TEST_CHECK(dstE1.HasComponent<Kite::DecalVolumeComponent>() &&
+            dstE1.GetComponent<Kite::DecalVolumeComponent>().AuthoredEquals(m24Decal),
+            "DecalVolumeComponent fields lost across YAML round-trip");
         CODEC_TEST_CHECK(dst->HasPassiveSections(dstE1), "Passive section lost");
 
         auto dstE2 = dst->GetEntityByUUID(Kite::UUID(4002));

@@ -5,6 +5,8 @@
 #include <Kite/CameraComponents.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/DataComponents.hpp>
+#include <Kite/DecalComponents.hpp>
+#include <Kite/AnimationComponents.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/JobSystem.hpp>
@@ -839,6 +841,158 @@ namespace {
         return true;
     }
 
+    bool TestM24DecalAndProbeVariantOverrides() {
+        using namespace Kite;
+        ScopedTempDir temp("kite_pv_m24");
+        const auto assets = temp.Path / "assets";
+        std::filesystem::create_directories(assets / "prefabs");
+        FileSystem::SetAssetDirectory(assets);
+        AssetManager::Init(assets);
+
+        // Nested child decal/probe prefab
+        const auto innerPath = assets / "prefabs" / "M24Inner.kiteasset";
+        UUID innerDecalNodeUUID{ 0 };
+        UUID innerSkelNodeUUID{ 0 };
+        {
+            Scene src;
+            Entity root = src.CreateEntity("InnerRoot");
+            auto& rpc = root.AddComponent<ReflectionProbeComponent>();
+            rpc.StorageMode = ReflectionProbeStorageMode::Cubemap;
+            rpc.BoxExtents = { 8.0f, 4.0f, 8.0f };
+
+            Entity decalEnt = src.CreateEntity("ScorchDecal");
+            decalEnt.SetParent(root, false);
+            auto& dvc = decalEnt.AddComponent<DecalVolumeComponent>();
+            dvc.MaterialPath = "materials/scorch_base.kiteasset";
+            dvc.Priority = 1;
+            dvc.LayerMask = 0x0Fu;
+            dvc.ChannelMask = DecalChannelMask::All;
+            dvc.Opacity = 0.8f;
+
+            Entity skelEnt = src.CreateEntity("GuardSkel");
+            skelEnt.SetParent(root, false);
+            auto& smc = skelEnt.AddComponent<SkeletalMeshComponent>();
+            smc.AssetPath = "chars/guard.kiteasset";
+            smc.ReceiveDecals = true;
+            smc.DecalReceiverMask = 0xFFu;
+
+            PV_CHECK(PrefabSerializer::Serialize(innerPath, root), "Save M24Inner prefab");
+            const PrefabDocument loaded = PrefabSerializer::LoadPrefabDocument(innerPath);
+            PV_CHECK(loaded.IsValid && loaded.RootNode.Children.size() == 2, "Loaded M24Inner structure");
+            for (const auto& ch : loaded.RootNode.Children) {
+                if (ch.Tag == "ScorchDecal") innerDecalNodeUUID = ch.NodeUUID;
+                if (ch.Tag == "GuardSkel") innerSkelNodeUUID = ch.NodeUUID;
+            }
+        }
+        AssetManager::Sync();
+
+        // Outer base prefab with MeshInstance3D + nested M24Inner
+        const auto outerPath = assets / "prefabs" / "M24Outer.kiteasset";
+        const UUID outerRootID(910001);
+        const UUID nestedMountID(910002);
+        {
+            PrefabDocument outer;
+            outer.Name = "M24Outer";
+            outer.RootNode.NodeUUID = outerRootID;
+            outer.RootNode.Tag = "OuterRoot";
+            {
+                ComponentPropertyTree meshTree;
+                meshTree.ComponentName = "MeshInstance3D";
+                meshTree.Properties["AssetPath"] = PropertyValue::FromString("builtin://cube");
+                meshTree.Properties["ReceiveDecals"] = PropertyValue::FromBool(true);
+                meshTree.Properties["DecalReceiverMask"] = PropertyValue::FromUInt64(0xFFFFFFFFull);
+                outer.RootNode.Components["MeshInstance3D"] = std::move(meshTree);
+            }
+            PrefabNode mount;
+            mount.NodeUUID = nestedMountID;
+            mount.ParentUUID = outerRootID;
+            mount.Tag = "MountInner";
+            mount.NestedPrefabUUID = PrefabSerializer::LoadPrefabDocument(innerPath).AssetUUID;
+            mount.NestedPrefabRef = "prefabs/M24Inner.kiteasset";
+            outer.RootNode.Children.push_back(std::move(mount));
+            outer.IsValid = true;
+            PV_CHECK(PrefabSerializer::SavePrefabDocument(outerPath, outer), "Save M24Outer");
+        }
+        AssetManager::Sync();
+
+        // Variant overrides StorageMode, DecalVolumeComponent fields, and receiver masks
+        PrefabDocument varDoc = PrefabComposer::CreateVariantDocument(outerPath, "M24OuterVariant");
+        const UUID mountedDecalID = CombinePrefabNodeUUID(nestedMountID, innerDecalNodeUUID);
+        const UUID mountedSkelID = CombinePrefabNodeUUID(nestedMountID, innerSkelNodeUUID);
+        varDoc.PropertyOverrides.push_back({ outerRootID, "MeshInstance3D", "ReceiveDecals", PropertyValue::FromBool(false), false });
+        varDoc.PropertyOverrides.push_back({ outerRootID, "MeshInstance3D", "DecalReceiverMask", PropertyValue::FromUInt64(0x03ull), false });
+        varDoc.PropertyOverrides.push_back({ nestedMountID, "ReflectionProbeComponent", "StorageMode", PropertyValue::FromString("Octahedral"), false });
+        varDoc.PropertyOverrides.push_back({ mountedDecalID, "DecalVolumeComponent", "MaterialPath", PropertyValue::FromString("materials/scorch_var.kiteasset"), false });
+        varDoc.PropertyOverrides.push_back({ mountedDecalID, "DecalVolumeComponent", "Priority", PropertyValue::FromInt(9), false });
+        varDoc.PropertyOverrides.push_back({ mountedDecalID, "DecalVolumeComponent", "ChannelMask", PropertyValue::FromString("BaseColor|Roughness"), false });
+        varDoc.PropertyOverrides.push_back({ mountedDecalID, "DecalVolumeComponent", "LayerMask", PropertyValue::FromUInt64(0x05ull), false });
+        varDoc.PropertyOverrides.push_back({ mountedSkelID, "SkeletalMeshComponent", "ReceiveDecals", PropertyValue::FromBool(false), false });
+        varDoc.PropertyOverrides.push_back({ mountedSkelID, "SkeletalMeshComponent", "DecalReceiverMask", PropertyValue::FromUInt64(0x0Cull), false });
+
+        const auto varPath = assets / "prefabs" / "M24OuterVariant.kiteasset";
+        PV_CHECK(PrefabSerializer::SavePrefabDocument(varPath, varDoc), "Save M24OuterVariant");
+        AssetManager::Sync();
+
+        UUID instUUID{ 0 };
+        const auto scenePath = assets / "M24VariantScene.kitescene";
+        {
+            Scene scene;
+            Entity inst = scene.InstantiatePrefab(varPath);
+            PV_CHECK(inst, "Instantiate M24OuterVariant");
+            instUUID = inst.GetUUID();
+            PV_CHECK(!inst.GetComponent<MeshInstance3D>().ReceiveDecals &&
+                     inst.GetComponent<MeshInstance3D>().DecalReceiverMask == 0x03u,
+                     "Composed variant MeshInstance3D decal receiver override");
+
+            Entity mountEnt = FindChildByTag(inst, "MountInner");
+            PV_CHECK(mountEnt && mountEnt.HasComponent<ReflectionProbeComponent>() &&
+                     mountEnt.GetComponent<ReflectionProbeComponent>().StorageMode == ReflectionProbeStorageMode::Octahedral,
+                     "Composed variant ReflectionProbeComponent StorageMode override");
+
+            Entity decalEnt = FindChildByTag(mountEnt, "ScorchDecal");
+            PV_CHECK(decalEnt && decalEnt.HasComponent<DecalVolumeComponent>(), "Composed nested DecalVolumeComponent missing");
+            const auto& dvc = decalEnt.GetComponent<DecalVolumeComponent>();
+            PV_CHECK(dvc.MaterialPath == "materials/scorch_var.kiteasset" &&
+                     dvc.Priority == 9 &&
+                     dvc.ChannelMask == (DecalChannelMask::BaseColor | DecalChannelMask::Roughness) &&
+                     dvc.LayerMask == 0x05u,
+                     "Composed nested DecalVolumeComponent overrides mismatch");
+
+            Entity skelEnt = FindChildByTag(mountEnt, "GuardSkel");
+            PV_CHECK(skelEnt && skelEnt.HasComponent<SkeletalMeshComponent>() &&
+                     !skelEnt.GetComponent<SkeletalMeshComponent>().ReceiveDecals &&
+                     skelEnt.GetComponent<SkeletalMeshComponent>().DecalReceiverMask == 0x0Cu,
+                     "Composed nested SkeletalMeshComponent decal receiver overrides mismatch");
+
+            // Scene-level delta override on nested decal opacity + save/reload + revert
+            decalEnt.GetComponent<DecalVolumeComponent>().Opacity = 0.35f;
+            PV_CHECK(SceneSerializer(&scene, nullptr).Serialize(scenePath), "Save M24VariantScene");
+        }
+        {
+            Scene reloaded;
+            PV_CHECK(SceneSerializer(&reloaded, nullptr).Deserialize(scenePath), "Deserialize M24VariantScene");
+            Entity inst = reloaded.GetEntityByUUID(instUUID);
+            PV_CHECK(inst && inst.HasComponent<MeshInstance3D>() &&
+                     !inst.GetComponent<MeshInstance3D>().ReceiveDecals &&
+                     inst.GetComponent<MeshInstance3D>().DecalReceiverMask == 0x03u,
+                     "Reloaded variant root MeshInstance3D decal receiver mismatch");
+            Entity mountEnt = FindChildByTag(inst, "MountInner");
+            PV_CHECK(mountEnt && mountEnt.HasComponent<ReflectionProbeComponent>() &&
+                     mountEnt.GetComponent<ReflectionProbeComponent>().StorageMode == ReflectionProbeStorageMode::Octahedral,
+                     "Reloaded variant StorageMode mismatch");
+            Entity decalEnt = FindChildByTag(mountEnt, "ScorchDecal");
+            PV_CHECK(decalEnt && decalEnt.HasComponent<DecalVolumeComponent>() &&
+                     Near(decalEnt.GetComponent<DecalVolumeComponent>().Opacity, 0.35f) &&
+                     decalEnt.GetComponent<DecalVolumeComponent>().MaterialPath == "materials/scorch_var.kiteasset",
+                     "Reloaded variant nested DecalVolumeComponent delta mismatch");
+            PV_CHECK(PrefabComposer::RevertProperty(decalEnt, "DecalVolumeComponent", "Opacity"),
+                     "RevertProperty on DecalVolumeComponent Opacity");
+            PV_CHECK(Near(decalEnt.GetComponent<DecalVolumeComponent>().Opacity, 0.8f),
+                     "RevertProperty restored nested decal base opacity");
+        }
+        return true;
+    }
+
 } // namespace
 
 int main() {
@@ -854,6 +1008,7 @@ int main() {
     ok &= TestCycleAndMaxDepthGuards();
     ok &= TestAuthoringOperations();
     ok &= TestRelocateAndScriptVariantSpawning();
+    ok &= TestM24DecalAndProbeVariantOverrides();
 
     Kite::PhysicsEngine::Shutdown();
     Kite::JobSystem::Shutdown();

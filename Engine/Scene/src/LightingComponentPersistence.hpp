@@ -160,6 +160,7 @@ namespace Kite {
         out << "      CaptureNearPlane: " << rpc.CaptureNearPlane << "\n";
         out << "      CaptureFarPlane: " << rpc.CaptureFarPlane << "\n";
         out << "      CaptureMode: " << ReflectionProbeCaptureModeToString(rpc.CaptureMode) << "\n";
+        out << "      StorageMode: " << ReflectionProbeStorageModeToString(rpc.StorageMode) << "\n";
         out << "      BlendDistance: " << rpc.BlendDistance << "\n";
     }
 
@@ -204,6 +205,8 @@ namespace Kite {
             try { float v = std::stof(TrimLightingPersistenceText(trimmed.substr(16))); if (std::isfinite(v)) rpc.CaptureFarPlane = std::max(0.1f, v); } catch (...) {}
         } else if (trimmed.rfind("CaptureMode:", 0) == 0) {
             rpc.CaptureMode = StringToReflectionProbeCaptureMode(TrimLightingPersistenceText(trimmed.substr(12)));
+        } else if (trimmed.rfind("StorageMode:", 0) == 0) {
+            rpc.StorageMode = StringToReflectionProbeStorageMode(TrimLightingPersistenceText(trimmed.substr(12)));
         } else if (trimmed.rfind("BlendDistance:", 0) == 0) {
             try { float v = std::stof(TrimLightingPersistenceText(trimmed.substr(14))); if (std::isfinite(v)) rpc.BlendDistance = std::max(0.0f, v); } catch (...) {}
         }

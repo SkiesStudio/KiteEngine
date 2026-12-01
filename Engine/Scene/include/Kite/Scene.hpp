@@ -20,6 +20,7 @@
 #include <vector>
 #include <filesystem>
 #include <Kite/LightingComponents.hpp>
+#include <Kite/DecalComponents.hpp>
 
 namespace Kite {
 

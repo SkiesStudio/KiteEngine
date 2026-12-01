@@ -13,6 +13,8 @@
 #include <Kite/CameraComponents.hpp>
 #include <Kite/ComponentCodec.hpp>
 #include <Kite/Components.hpp>
+#include <Kite/DecalComponents.hpp>
+#include <Kite/DecalData.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/LightingComponents.hpp>
 #include <Kite/MaterialCache.hpp>
@@ -187,6 +189,70 @@ namespace Kite {
             return VFXValueType::Float;
         }
 
+        static_assert(kDefaultDecalLayerMask == kDefaultDecalReceiverMask,
+                      "Scene kDefaultDecalLayerMask must match Renderer kDefaultDecalReceiverMask");
+
+        void WriteDecalVolumeComponent(const DecalVolumeComponent& d, std::ostream& out, uint64_t resolvedMaterialHandle) {
+            out << "    DecalVolumeComponent:\n";
+            out << "      Enabled: " << (d.Enabled ? "true" : "false") << "\n";
+            if (resolvedMaterialHandle != 0) out << "      MaterialHandle: " << resolvedMaterialHandle << "\n";
+            out << "      MaterialPath: " << d.MaterialPath << "\n";
+            CodecYaml::WriteVec3(out, "BoxExtents", d.BoxExtents);
+            out << "      Priority: " << d.Priority << "\n";
+            out << "      SortOrder: " << d.SortOrder << "\n";
+            out << "      LayerMask: " << d.LayerMask << "\n";
+            out << "      ChannelMask: " << DecalChannelMaskToString(d.ChannelMask) << "\n";
+            out << "      NormalBlendMode: " << DecalNormalBlendModeToString(d.NormalBlendMode) << "\n";
+            out << "      FadeDistance: " << d.FadeDistance << "\n";
+            out << "      FadeRange: " << d.FadeRange << "\n";
+            out << "      AngleFadeStart: " << d.AngleFadeStart << "\n";
+            out << "      AngleFadeEnd: " << d.AngleFadeEnd << "\n";
+            CodecYaml::WriteVec4(out, "TintColor", d.TintColor);
+            out << "      Opacity: " << d.Opacity << "\n";
+            out << "      RoughnessOverride: " << d.RoughnessOverride << "\n";
+            out << "      MetallicOverride: " << d.MetallicOverride << "\n";
+            out << "      NormalStrength: " << d.NormalStrength << "\n";
+            CodecYaml::WriteVec2(out, "UVScale", d.UVScale);
+            CodecYaml::WriteVec2(out, "UVOffset", d.UVOffset);
+            out << "      AffectStaticMeshes: " << (d.AffectStaticMeshes ? "true" : "false") << "\n";
+            out << "      AffectSkeletalMeshes: " << (d.AffectSkeletalMeshes ? "true" : "false") << "\n";
+            out << "      EditorOnly: " << (d.EditorOnly ? "true" : "false") << "\n";
+        }
+
+        void ReadDecalVolumeComponentLine(const std::string& trimmed, DecalVolumeComponent& d) {
+            std::string k, v;
+            if (!CodecYaml::TrySplitKeyValue(trimmed, k, v)) return;
+            try {
+                bool b = false;
+                glm::vec2 v2{ 0.0f };
+                glm::vec3 v3{ 0.0f };
+                glm::vec4 v4{ 0.0f };
+                if (k == "Enabled" && CodecYaml::ParseBool(v, b)) d.Enabled = b;
+                else if (k == "MaterialHandle") d.MaterialHandle = UUID(std::stoull(v));
+                else if (k == "MaterialPath") d.MaterialPath = v;
+                else if (k == "BoxExtents" && CodecYaml::ParseVec3(v, v3)) d.BoxExtents = v3;
+                else if (k == "Priority") d.Priority = std::stoi(v);
+                else if (k == "SortOrder") d.SortOrder = std::stoi(v);
+                else if (k == "LayerMask") d.LayerMask = static_cast<uint32_t>(std::stoull(v, nullptr, 0));
+                else if (k == "ChannelMask") d.ChannelMask = StringToDecalChannelMask(v);
+                else if (k == "NormalBlendMode") d.NormalBlendMode = StringToDecalNormalBlendMode(v);
+                else if (k == "FadeDistance") d.FadeDistance = std::stof(v);
+                else if (k == "FadeRange") d.FadeRange = std::stof(v);
+                else if (k == "AngleFadeStart") d.AngleFadeStart = std::stof(v);
+                else if (k == "AngleFadeEnd") d.AngleFadeEnd = std::stof(v);
+                else if (k == "TintColor" && CodecYaml::ParseVec4(v, v4)) d.TintColor = v4;
+                else if (k == "Opacity") d.Opacity = std::stof(v);
+                else if (k == "RoughnessOverride") d.RoughnessOverride = std::stof(v);
+                else if (k == "MetallicOverride") d.MetallicOverride = std::stof(v);
+                else if (k == "NormalStrength") d.NormalStrength = std::stof(v);
+                else if (k == "UVScale" && CodecYaml::ParseVec2(v, v2)) d.UVScale = v2;
+                else if (k == "UVOffset" && CodecYaml::ParseVec2(v, v2)) d.UVOffset = v2;
+                else if (k == "AffectStaticMeshes" && CodecYaml::ParseBool(v, b)) d.AffectStaticMeshes = b;
+                else if (k == "AffectSkeletalMeshes" && CodecYaml::ParseBool(v, b)) d.AffectSkeletalMeshes = b;
+                else if (k == "EditorOnly" && CodecYaml::ParseBool(v, b)) d.EditorOnly = b;
+            } catch (...) {}
+        }
+
         template<typename T, typename WriteFn, typename ReadFn>
         void RegisterSimpleTreeCodec(ComponentCodecRegistry& codecs,
                                      std::string name,
@@ -260,6 +326,8 @@ namespace Kite {
                 out.Properties["TileScale"] = PropertyValue::FromFloat(mc.TileScale);
                 out.Properties["Color1"] = PropertyValue::FromVec4(mc.Color1);
                 out.Properties["Color2"] = PropertyValue::FromVec4(mc.Color2);
+                out.Properties["ReceiveDecals"] = PropertyValue::FromBool(mc.ReceiveDecals);
+                out.Properties["DecalReceiverMask"] = PropertyValue::FromUInt64(static_cast<uint64_t>(mc.DecalReceiverMask));
                 return true;
             };
             cb.ReadTreeFn = [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree) {
@@ -269,6 +337,10 @@ namespace Kite {
                 if (const auto* p = FindProp(tree, "TileScale")) mc.TileScale = p->AsFloat(mc.TileScale);
                 if (const auto* p = FindProp(tree, "Color1")) mc.Color1 = p->AsVec4(mc.Color1);
                 if (const auto* p = FindProp(tree, "Color2")) mc.Color2 = p->AsVec4(mc.Color2);
+                if (const auto* p = FindProp(tree, "ReceiveDecals")) mc.ReceiveDecals = p->AsBool(mc.ReceiveDecals);
+                if (const auto* p = FindProp(tree, "DecalReceiverMask")) {
+                    mc.DecalReceiverMask = static_cast<uint32_t>(p->AsUInt64(mc.DecalReceiverMask));
+                }
                 return true;
             };
             cb.WriteYamlFn = [](const ComponentWriteContext&, const ComponentPropertyTree& tree, std::ostream& out) {
@@ -278,11 +350,15 @@ namespace Kite {
                 const auto* tile = FindProp(tree, "TileScale");
                 const auto* c1 = FindProp(tree, "Color1");
                 const auto* c2 = FindProp(tree, "Color2");
+                const auto* rd = FindProp(tree, "ReceiveDecals");
+                const auto* drm = FindProp(tree, "DecalReceiverMask");
                 out << "      AssetPath: " << (path ? path->AsString() : "") << "\n";
                 out << "      PatternMode: " << (pat ? pat->AsInt(1) : 1) << "\n";
                 out << "      TileScale: " << (tile ? tile->AsFloat(4.0f) : 4.0f) << "\n";
                 CodecYaml::WriteVec4(out, "Color1", c1 ? c1->AsVec4(glm::vec4(1.0f)) : glm::vec4(0.88f, 0.89f, 0.92f, 1.0f));
                 CodecYaml::WriteVec4(out, "Color2", c2 ? c2->AsVec4(glm::vec4(0.0f)) : glm::vec4(0.45f, 0.48f, 0.52f, 1.0f));
+                out << "      ReceiveDecals: " << ((rd ? rd->AsBool(true) : true) ? "true" : "false") << "\n";
+                out << "      DecalReceiverMask: " << (drm ? drm->AsUInt64(0xFFFFFFFFull) : 0xFFFFFFFFull) << "\n";
                 return true;
             };
             cb.ReadYamlFn = [](const std::vector<std::string>& lines, ComponentPropertyTree& out) {
@@ -296,6 +372,8 @@ namespace Kite {
                         else if (k == "PatternMode") out.Properties[k] = PropertyValue::FromInt(std::stoi(v));
                         else if (k == "TileScale") out.Properties[k] = PropertyValue::FromFloat(std::stof(v));
                         else if ((k == "Color1" || k == "Color2") && CodecYaml::ParseVec4(v, vec4)) out.Properties[k] = PropertyValue::FromVec4(vec4);
+                        else if (k == "ReceiveDecals") out.Properties[k] = PropertyValue::FromBool(v == "true");
+                        else if (k == "DecalReceiverMask") out.Properties[k] = PropertyValue::FromUInt64(static_cast<uint64_t>(std::stoull(v, nullptr, 0)));
                     } catch (...) {}
                 }
                 return true;
@@ -920,6 +998,7 @@ namespace Kite {
                 out.Properties["CaptureNearPlane"] = PropertyValue::FromFloat(c.CaptureNearPlane);
                 out.Properties["CaptureFarPlane"] = PropertyValue::FromFloat(c.CaptureFarPlane);
                 out.Properties["CaptureMode"] = PropertyValue::FromString(ReflectionProbeCaptureModeToString(c.CaptureMode));
+                out.Properties["StorageMode"] = PropertyValue::FromString(ReflectionProbeStorageModeToString(c.StorageMode));
                 out.Properties["BlendDistance"] = PropertyValue::FromFloat(c.BlendDistance);
             },
             [](const ComponentReadContext&, const ComponentPropertyTree& tree, ReflectionProbeComponent& c) {
@@ -955,6 +1034,7 @@ namespace Kite {
                     if (std::isfinite(v)) c.CaptureFarPlane = std::max(0.1f, v);
                 }
                 if (const auto* p = FindProp(tree, "CaptureMode")) c.CaptureMode = StringToReflectionProbeCaptureMode(p->AsString());
+                if (const auto* p = FindProp(tree, "StorageMode")) c.StorageMode = StringToReflectionProbeStorageMode(p->AsString());
                 if (const auto* p = FindProp(tree, "BlendDistance")) {
                     const float v = p->AsFloat(c.BlendDistance);
                     if (std::isfinite(v)) c.BlendDistance = std::max(0.0f, v);
@@ -1022,6 +1102,76 @@ namespace Kite {
             },
             [](const PlanarReflectionComponent& c, std::ostream& out) { WritePlanarReflectionComponent(out, c); },
             [](const std::string& trimmed, PlanarReflectionComponent& c) { ReadPlanarReflectionComponentLine(trimmed, c); });
+
+        // 7b. DecalVolumeComponent
+        RegisterSimpleTreeCodec<DecalVolumeComponent>(
+            codecs, "DecalVolumeComponent",
+            [](const ComponentWriteContext& ctx, const DecalVolumeComponent& c, ComponentPropertyTree& out) {
+                uint64_t handleVal = static_cast<uint64_t>(c.MaterialHandle);
+                if (handleVal == 0 && !c.MaterialPath.empty() && ctx.IncludeRuntimeQueries) {
+                    handleVal = static_cast<uint64_t>(AssetManager::GetAssetUUID(FileSystem::ResolveAssetPath(PathFromUtf8(c.MaterialPath))));
+                }
+                out.Properties["Enabled"] = PropertyValue::FromBool(c.Enabled);
+                out.Properties["MaterialHandle"] = PropertyValue::FromUInt64(handleVal);
+                out.Properties["MaterialPath"] = PropertyValue::FromString(c.MaterialPath);
+                out.Properties["BoxExtents"] = PropertyValue::FromVec3(c.BoxExtents);
+                out.Properties["Priority"] = PropertyValue::FromInt(c.Priority);
+                out.Properties["SortOrder"] = PropertyValue::FromInt(c.SortOrder);
+                out.Properties["LayerMask"] = PropertyValue::FromUInt64(static_cast<uint64_t>(c.LayerMask));
+                out.Properties["ChannelMask"] = PropertyValue::FromString(DecalChannelMaskToString(c.ChannelMask));
+                out.Properties["NormalBlendMode"] = PropertyValue::FromString(DecalNormalBlendModeToString(c.NormalBlendMode));
+                out.Properties["FadeDistance"] = PropertyValue::FromFloat(c.FadeDistance);
+                out.Properties["FadeRange"] = PropertyValue::FromFloat(c.FadeRange);
+                out.Properties["AngleFadeStart"] = PropertyValue::FromFloat(c.AngleFadeStart);
+                out.Properties["AngleFadeEnd"] = PropertyValue::FromFloat(c.AngleFadeEnd);
+                out.Properties["TintColor"] = PropertyValue::FromVec4(c.TintColor);
+                out.Properties["Opacity"] = PropertyValue::FromFloat(c.Opacity);
+                out.Properties["RoughnessOverride"] = PropertyValue::FromFloat(c.RoughnessOverride);
+                out.Properties["MetallicOverride"] = PropertyValue::FromFloat(c.MetallicOverride);
+                out.Properties["NormalStrength"] = PropertyValue::FromFloat(c.NormalStrength);
+                out.Properties["UVScale"] = PropertyValue::FromVec2(c.UVScale);
+                out.Properties["UVOffset"] = PropertyValue::FromVec2(c.UVOffset);
+                out.Properties["AffectStaticMeshes"] = PropertyValue::FromBool(c.AffectStaticMeshes);
+                out.Properties["AffectSkeletalMeshes"] = PropertyValue::FromBool(c.AffectSkeletalMeshes);
+                out.Properties["EditorOnly"] = PropertyValue::FromBool(c.EditorOnly);
+            },
+            [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree, DecalVolumeComponent& c) {
+                if (const auto* p = FindProp(tree, "Enabled")) c.Enabled = p->AsBool(c.Enabled);
+                if (const auto* p = FindProp(tree, "MaterialHandle")) c.MaterialHandle = UUID(p->AsUInt64(0));
+                if (const auto* p = FindProp(tree, "MaterialPath")) c.MaterialPath = p->AsString();
+                if (const auto* p = FindProp(tree, "BoxExtents")) c.BoxExtents = p->AsVec3(c.BoxExtents);
+                if (const auto* p = FindProp(tree, "Priority")) c.Priority = static_cast<int32_t>(p->AsInt(c.Priority));
+                if (const auto* p = FindProp(tree, "SortOrder")) c.SortOrder = static_cast<int32_t>(p->AsInt(c.SortOrder));
+                if (const auto* p = FindProp(tree, "LayerMask")) c.LayerMask = static_cast<uint32_t>(p->AsUInt64(c.LayerMask));
+                if (const auto* p = FindProp(tree, "ChannelMask")) c.ChannelMask = StringToDecalChannelMask(p->AsString());
+                if (const auto* p = FindProp(tree, "NormalBlendMode")) c.NormalBlendMode = StringToDecalNormalBlendMode(p->AsString());
+                if (const auto* p = FindProp(tree, "FadeDistance")) c.FadeDistance = p->AsFloat(c.FadeDistance);
+                if (const auto* p = FindProp(tree, "FadeRange")) c.FadeRange = p->AsFloat(c.FadeRange);
+                if (const auto* p = FindProp(tree, "AngleFadeStart")) c.AngleFadeStart = p->AsFloat(c.AngleFadeStart);
+                if (const auto* p = FindProp(tree, "AngleFadeEnd")) c.AngleFadeEnd = p->AsFloat(c.AngleFadeEnd);
+                if (const auto* p = FindProp(tree, "TintColor")) c.TintColor = p->AsVec4(c.TintColor);
+                if (const auto* p = FindProp(tree, "Opacity")) c.Opacity = p->AsFloat(c.Opacity);
+                if (const auto* p = FindProp(tree, "RoughnessOverride")) c.RoughnessOverride = p->AsFloat(c.RoughnessOverride);
+                if (const auto* p = FindProp(tree, "MetallicOverride")) c.MetallicOverride = p->AsFloat(c.MetallicOverride);
+                if (const auto* p = FindProp(tree, "NormalStrength")) c.NormalStrength = p->AsFloat(c.NormalStrength);
+                if (const auto* p = FindProp(tree, "UVScale")) c.UVScale = p->AsVec2(c.UVScale);
+                if (const auto* p = FindProp(tree, "UVOffset")) c.UVOffset = p->AsVec2(c.UVOffset);
+                if (const auto* p = FindProp(tree, "AffectStaticMeshes")) c.AffectStaticMeshes = p->AsBool(c.AffectStaticMeshes);
+                if (const auto* p = FindProp(tree, "AffectSkeletalMeshes")) c.AffectSkeletalMeshes = p->AsBool(c.AffectSkeletalMeshes);
+                if (const auto* p = FindProp(tree, "EditorOnly")) c.EditorOnly = p->AsBool(c.EditorOnly);
+                if (ctx.ResolveResources && c.MaterialHandle != 0) {
+                    AssetManager::TrackReferencedAsset(c.MaterialHandle, c.MaterialPath);
+                    const auto resolved = AssetManager::GetRelativeAssetPath(c.MaterialHandle);
+                    if (!resolved.empty()) {
+                        c.MaterialPath = resolved.generic_string();
+                    }
+                }
+                SanitizeDecalVolumeComponent(c);
+            },
+            [](const DecalVolumeComponent& c, std::ostream& out) {
+                WriteDecalVolumeComponent(c, out, static_cast<uint64_t>(c.MaterialHandle));
+            },
+            [](const std::string& trimmed, DecalVolumeComponent& c) { ReadDecalVolumeComponentLine(trimmed, c); });
 
         // 8. RectLightComponent
         RegisterSimpleTreeCodec<RectLightComponent>(
@@ -1760,6 +1910,8 @@ namespace Kite {
                 out.Properties["Color2"] = PropertyValue::FromVec4(smc.Color2);
                 out.Properties["CastShadows"] = PropertyValue::FromBool(smc.CastShadows);
                 out.Properties["Visible"] = PropertyValue::FromBool(smc.Visible);
+                out.Properties["ReceiveDecals"] = PropertyValue::FromBool(smc.ReceiveDecals);
+                out.Properties["DecalReceiverMask"] = PropertyValue::FromUInt64(static_cast<uint64_t>(smc.DecalReceiverMask));
                 for (const auto& [slotId, matRef] : smc.MaterialOverrides) {
                     out.Properties["MaterialOverrides." + slotId] = PropertyValue::FromString(matRef);
                 }
@@ -1773,6 +1925,10 @@ namespace Kite {
                 if (const auto* p = FindProp(tree, "Color2")) smc.Color2 = p->AsVec4(smc.Color2);
                 if (const auto* p = FindProp(tree, "CastShadows")) smc.CastShadows = p->AsBool(smc.CastShadows);
                 if (const auto* p = FindProp(tree, "Visible")) smc.Visible = p->AsBool(smc.Visible);
+                if (const auto* p = FindProp(tree, "ReceiveDecals")) smc.ReceiveDecals = p->AsBool(smc.ReceiveDecals);
+                if (const auto* p = FindProp(tree, "DecalReceiverMask")) {
+                    smc.DecalReceiverMask = static_cast<uint32_t>(p->AsUInt64(smc.DecalReceiverMask));
+                }
                 smc.MaterialOverrides.clear();
                 for (const auto& [path, val] : tree.Properties) {
                     if (path.starts_with("MaterialOverrides.")) {
@@ -1792,6 +1948,8 @@ namespace Kite {
                 CodecYaml::WriteVec4(out, "Color2", smc.Color2);
                 out << "      CastShadows: " << (smc.CastShadows ? "true" : "false") << "\n";
                 out << "      Visible: " << (smc.Visible ? "true" : "false") << "\n";
+                out << "      ReceiveDecals: " << (smc.ReceiveDecals ? "true" : "false") << "\n";
+                out << "      DecalReceiverMask: " << smc.DecalReceiverMask << "\n";
             },
             [](const std::string& trimmed, SkeletalMeshComponent& smc) {
                 try {
@@ -1812,6 +1970,8 @@ namespace Kite {
                     else if (trimmed.rfind("Color2:", 0) == 0 && CodecYaml::ParseVec4(trimmed.substr(7), c4)) smc.Color2 = c4;
                     else if (trimmed.rfind("CastShadows:", 0) == 0) smc.CastShadows = (CodecYaml::Trim(trimmed.substr(12)) == "true");
                     else if (trimmed.rfind("Visible:", 0) == 0) smc.Visible = (CodecYaml::Trim(trimmed.substr(8)) == "true");
+                    else if (trimmed.rfind("ReceiveDecals:", 0) == 0) smc.ReceiveDecals = (CodecYaml::Trim(trimmed.substr(14)) == "true");
+                    else if (trimmed.rfind("DecalReceiverMask:", 0) == 0) smc.DecalReceiverMask = static_cast<uint32_t>(std::stoull(CodecYaml::Trim(trimmed.substr(18)), nullptr, 0));
                 } catch (...) {}
             });
 

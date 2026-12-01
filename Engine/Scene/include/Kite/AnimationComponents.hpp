@@ -33,6 +33,8 @@ namespace Kite {
         glm::vec4 Color2{ 0.15f, 0.20f, 0.30f, 1.0f }; // Accent color
         bool CastShadows = true;
         bool Visible = true;
+        bool ReceiveDecals = true;
+        uint32_t DecalReceiverMask = 0xFFFFFFFFu;
         int32_t ForcedLOD = -1; // -1 follows AnimatorComponent::CurrentLOD; >= 0 forces explicit LOD index
 
         SkeletalMeshComponent() = default;

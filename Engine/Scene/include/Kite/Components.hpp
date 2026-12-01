@@ -40,6 +40,8 @@ namespace Kite {
         float TileScale = 4.0f; // Default 4.0 so procedural checker tiles are immediately visible
         glm::vec4 Color1{ 0.88f, 0.89f, 0.92f, 1.0f }; // Titanium Silver
         glm::vec4 Color2{ 0.45f, 0.48f, 0.52f, 1.0f }; // Slate Graphite
+        bool ReceiveDecals = true;
+        uint32_t DecalReceiverMask = 0xFFFFFFFFu;
 
         MeshInstance3D() = default;
         MeshInstance3D(const std::shared_ptr<VertexArray>& vao, int patternMode, float tileScale, const glm::vec4& c1, const glm::vec4& c2)
