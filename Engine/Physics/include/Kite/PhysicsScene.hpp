@@ -82,6 +82,7 @@ namespace Kite {
         bool StartInSimulation = true;
         bool IsSensor = false;
         u64 UserData = 0;
+        bool IsKinematic = false;
     };
 
     struct SphereBodyProps {
@@ -97,6 +98,7 @@ namespace Kite {
         bool StartInSimulation = true;
         bool IsSensor = false;
         u64 UserData = 0;
+        bool IsKinematic = false;
     };
 
     struct CylinderBodyProps {
@@ -113,6 +115,7 @@ namespace Kite {
         bool StartInSimulation = true;
         bool IsSensor = false;
         u64 UserData = 0;
+        bool IsKinematic = false;
     };
 
     struct ConeBodyProps {
@@ -129,6 +132,7 @@ namespace Kite {
         bool StartInSimulation = true;
         bool IsSensor = false;
         u64 UserData = 0;
+        bool IsKinematic = false;
     };
 
     struct PlaneBodyProps {
@@ -182,6 +186,7 @@ namespace Kite {
         glm::mat4 GetBodyTransform(BodyID bodyID) const;
 
         void SetBodyPositionAndRotation(BodyID bodyID, const glm::vec3& position, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f), bool activate = true);
+        void MoveKinematic(BodyID bodyID, const glm::vec3& targetPosition, const glm::quat& targetRotation, f32 deltaTime);
         glm::vec3 GetLinearVelocity(BodyID bodyID) const;
         glm::vec3 GetAngularVelocity(BodyID bodyID) const;
         void SetLinearVelocity(BodyID bodyID, const glm::vec3& velocity);

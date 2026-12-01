@@ -107,7 +107,7 @@ Milestone 27 turns KiteEngine's Physics stack into a **deterministic, header-iso
   - **Acceptance:** Forcing an undersized `PhysicsSettings{ MaxBodyPairs = 4 }` records non-zero `LastUpdateErrorFlags` without asserting or crashing.
 
 ### Phase 56.1 — Simulation Correctness, Kinematic Sync, Character & Contacts (`Wave 1`)
-- [ ] **M27-B1.1 (`C27-03`) — Two-Way Kinematic Sync:**
+- [x] **M27-B1.1 (`C27-03`) — Two-Way Kinematic Sync:**
   - Add `ScenePhysicsBridge::SyncKinematicBodies(SceneData&, PhysicsScene*, float fixedDt)` called at the end of `Scene::ExecuteFixedControlsPhase` before `ExecutePhysicsPhase`, invoking `MoveKinematic` only when world pose changes (or `SetPositionAndRotation` past teleport threshold).
   - Restrict `ScenePhysicsBridge::SynchronizeTransforms` exclusively to `BodyMotionType::Dynamic`; create Kinematic bodies directly as `JPH::EMotionType::Kinematic`.
   - **Acceptance:** A scripted Kinematic elevator carries both a resting Dynamic crate and a `CharacterController` upward/laterally without penetration or transform overwrite.

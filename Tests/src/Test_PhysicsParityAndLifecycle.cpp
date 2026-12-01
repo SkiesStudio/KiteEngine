@@ -797,6 +797,136 @@ namespace {
         std::cout << "[PASS] TestUndersizedPoolsAndTempAllocatorFallback" << std::endl;
     }
 
+    class KinematicElevatorScript final : public Kite::ScriptableEntity {
+    public:
+        int Phase = 0; // 0 = ascend, 1 = settle at top, 2 = translate +X, 3 = hold, 4 = snap teleport
+        int Tick = 0;
+        glm::vec3 LastScriptedPos{ 0.0f };
+
+        void OnFixedUpdate(Kite::Timestep ts) override {
+            const float dt = ts.GetSeconds();
+            auto pos = GetEntity().GetComponent<Kite::TransformComponent>().Translation;
+            if (Phase == 0) {
+                pos.y += 1.5f * dt; // +1.5 m/s upward
+                ++Tick;
+                if (Tick >= 40) {
+                    Phase = 1;
+                    Tick = 0;
+                }
+            } else if (Phase == 1) {
+                ++Tick;
+                if (Tick >= 30) {
+                    Phase = 2;
+                    Tick = 0;
+                }
+            } else if (Phase == 2) {
+                ++Tick;
+                const float vx = std::min(2.0f, float(Tick) * 0.1f); // 6 m/s^2 ramp (< mu*g)
+                pos.x += vx * dt;
+                if (Tick >= 40) {
+                    Phase = 3;
+                    Tick = 0;
+                }
+            } else if (Phase == 4) {
+                pos += glm::vec3(15.0f, 0.0f, 0.0f); // Past 5m snap threshold
+                Phase = 3;
+            }
+            LastScriptedPos = pos;
+            GetEntity().GetSceneData()->SetLocalTransform(
+                static_cast<entt::entity>(GetEntity()), pos, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        }
+    };
+
+    void TestTwoWayKinematicSyncAndElevator() {
+        using namespace Kite;
+        std::cout << "[RUN] TestTwoWayKinematicSyncAndElevator..." << std::endl;
+
+        PhysicsScene physics;
+        auto scene = std::make_shared<Scene>();
+
+        // Wide kinematic elevator platform (top at y = 0.25 initially)
+        auto elevator = scene->CreateEntity("Elevator");
+        scene->SetLocalTransform(elevator, { 0.0f, 0.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        auto& elevShape = elevator.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(4.0f, 0.25f, 4.0f));
+        elevShape.Friction = 1.0f;
+        elevator.AddComponent<RigidBody3D>().MotionType = BodyMotionType::Kinematic;
+        {
+            auto& stack = elevator.AddComponent<ScriptStackComponent>();
+            auto& slot = stack.AddScript("KinematicElevatorScript");
+            slot.InstantiateScript = []() -> ScriptableEntity* { return new KinematicElevatorScript(); };
+            slot.DestroyScript = [](ScriptableEntity* ptr) { delete ptr; };
+        }
+
+        // Dynamic crate resting on left side of platform (bottom at y=0.25 -> center y=0.75)
+        auto crate = scene->CreateEntity("ElevatorCrate");
+        scene->SetLocalTransform(crate, { -1.2f, 0.75f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        auto& crateShape = crate.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(0.5f));
+        crateShape.Friction = 1.0f;
+        auto& crateRb = crate.AddComponent<RigidBody3D>();
+        crateRb.MotionType = BodyMotionType::Dynamic;
+        crateRb.Mass = 2.0f;
+
+        // CharacterController standing on right side of platform (center at y=1.15 for capsule bottom near y=0.25)
+        auto hero = scene->CreateEntity("ElevatorHero");
+        scene->SetLocalTransform(hero, { 1.2f, 0.35f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        auto& ccc = hero.AddComponent<CharacterControllerComponent>();
+
+        scene->OnRuntimeStart(&physics);
+
+        auto* elevScript = dynamic_cast<KinematicElevatorScript*>(
+            elevator.GetComponent<ScriptStackComponent>().Slots[0].GetInstance());
+        PHYS_CHECK(elevScript != nullptr);
+
+        // Verify Jolt created the elevator natively as EMotionType::Kinematic
+        const auto sElev = CaptureJoltSnapshot(physics, elevator.GetComponent<RigidBody3D>().RuntimeBodyID);
+        PHYS_CHECK(sElev.Alive && sElev.MotionType == JPH::EMotionType::Kinematic && sElev.InSimulation);
+
+        // Settle 5 stationary ticks while holding phase=3 temporarily, then ascend/settle/move
+        elevScript->Phase = 3;
+        for (int i = 0; i < 6; ++i) {
+            scene->ExecuteFixedTick(Timestep(1.0f / 60.0f), &physics);
+        }
+        const float initialHeroY = hero.GetComponent<TransformComponent>().Translation.y;
+        const float initialCrateY = crate.GetComponent<TransformComponent>().Translation.y;
+
+        // Ascend 40 ticks (+1.0m) + 30 ticks settle + lateral +X 40 ticks (+1.017m) = 110 ticks
+        elevScript->Phase = 0;
+        for (int i = 0; i < 110; ++i) {
+            scene->ExecuteFixedTick(Timestep(1.0f / 60.0f), &physics);
+            // Transform must never be overwritten back to Jolt's pre-step pose
+            PHYS_CHECK(NearVec3(elevator.GetComponent<TransformComponent>().Translation, elevScript->LastScriptedPos, 1e-4f));
+        }
+        PHYS_CHECK(elevScript->Phase == 3);
+
+        const glm::vec3 elevEnd = elevator.GetComponent<TransformComponent>().Translation;
+        const glm::vec3 crateEnd = crate.GetComponent<TransformComponent>().Translation;
+        const glm::vec3 heroEnd = hero.GetComponent<TransformComponent>().Translation;
+        PHYS_CHECK(Near(elevEnd.y, 1.0f, 0.05f) && elevEnd.x > 0.9f);
+        // Crate carried up +1.0m and laterally without falling through or slipping off
+        PHYS_CHECK(crateEnd.y >= initialCrateY + 0.98f && Near(crateEnd.x, -1.2f + elevEnd.x, 0.05f));
+        // Character carried up +1.0m and laterally without sinking into the platform
+        PHYS_CHECK(heroEnd.y >= initialHeroY + 0.98f && heroEnd.x > 1.2f + elevEnd.x - 0.15f);
+        PHYS_CHECK(heroEnd.y >= elevEnd.y + 0.20f);
+
+        // Hold stationary for 20 ticks -> residual velocity zeroed cleanly, zero overshoot
+        for (int i = 0; i < 20; ++i) {
+            scene->ExecuteFixedTick(Timestep(1.0f / 60.0f), &physics);
+        }
+        PHYS_CHECK(NearVec3(physics.GetBodyPosition(elevator.GetComponent<RigidBody3D>().RuntimeBodyID), elevEnd, 1e-3f));
+        PHYS_CHECK(NearVec3(physics.GetLinearVelocity(elevator.GetComponent<RigidBody3D>().RuntimeBodyID), glm::vec3(0.0f), 1e-4f));
+
+        // Large jump (> 5m threshold) snaps immediately with zero residual velocity
+        elevScript->Phase = 4;
+        scene->ExecuteFixedTick(Timestep(1.0f / 60.0f), &physics);
+        const glm::vec3 snapped = elevator.GetComponent<TransformComponent>().Translation;
+        PHYS_CHECK(NearVec3(physics.GetBodyPosition(elevator.GetComponent<RigidBody3D>().RuntimeBodyID), snapped, 1e-3f));
+        PHYS_CHECK(NearVec3(physics.GetLinearVelocity(elevator.GetComponent<RigidBody3D>().RuntimeBodyID), glm::vec3(0.0f), 1e-4f));
+
+        scene->OnRuntimeStop(&physics);
+        scene->Clear();
+        std::cout << "[PASS] TestTwoWayKinematicSyncAndElevator" << std::endl;
+    }
+
 } // namespace
 
 int main() {
@@ -810,6 +940,7 @@ int main() {
     TestTeleportEntityParity();
     TestProjectPhysicsSettingsRoundTripAnd120HzParity();
     TestUndersizedPoolsAndTempAllocatorFallback();
+    TestTwoWayKinematicSyncAndElevator();
 
     Kite::PhysicsEngine::Shutdown();
     Kite::JobSystem::Shutdown();

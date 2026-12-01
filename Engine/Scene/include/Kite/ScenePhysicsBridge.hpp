@@ -19,7 +19,10 @@ namespace Kite {
         static void InitializeBodyIndex(SceneData& scene);
         static PhysicsSyncStats GetLastSyncStats(const SceneData& scene);
 
-        // Synchronize Jolt physics simulation body transforms into TransformComponents
+        // Drive kinematic physics bodies toward their authored/scripted world poses via MoveKinematic before simulation
+        static void SyncKinematicBodies(SceneData& scene, PhysicsScene* physicsScene, float fixedDt);
+
+        // Synchronize Jolt dynamic physics simulation body transforms into TransformComponents
         static void SynchronizeTransforms(SceneData& scene, PhysicsScene* physicsScene);
 
         // Zero-drift physics restoration for pristine scene reset

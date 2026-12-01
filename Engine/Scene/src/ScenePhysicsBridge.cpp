@@ -118,12 +118,14 @@ namespace Kite {
         struct BodyEntityIndex {
             std::unordered_map<BodyID, entt::entity> Entities;
             std::unordered_map<entt::entity, BodyID> Bodies;
+            entt::sparse_set KinematicEntities;
             std::vector<BodyID> ActiveBodyScratch;
             std::vector<BodyID> JustDeactivatedScratch;
             PhysicsSyncStats LastStats;
 
             static void Unbind(entt::registry& registry, entt::entity entity) {
                 auto& index = registry.ctx().get<BodyEntityIndex>();
+                index.KinematicEntities.remove(entity);
                 const auto body = index.Bodies.find(entity);
                 if (body == index.Bodies.end()) return;
                 const auto owner = index.Entities.find(body->second);
@@ -133,11 +135,16 @@ namespace Kite {
 
             static void Bind(entt::registry& registry, entt::entity entity) {
                 Unbind(registry, entity);
-                const auto body = registry.get<RigidBody3D>(entity).RuntimeBodyID;
+                const auto& rb = registry.get<RigidBody3D>(entity);
+                const auto body = rb.RuntimeBodyID;
                 if (body.IsInvalid()) return;
                 auto& index = registry.ctx().get<BodyEntityIndex>();
                 index.Entities.insert_or_assign(body, entity);
                 index.Bodies.emplace(entity, body);
+                if (rb.MotionType == BodyMotionType::Kinematic &&
+                    !registry.all_of<CharacterControllerComponent>(entity)) {
+                    index.KinematicEntities.push(entity);
+                }
             }
         };
     }
@@ -156,6 +163,49 @@ namespace Kite {
         return index ? index->LastStats : PhysicsSyncStats{};
     }
 
+    void ScenePhysicsBridge::SyncKinematicBodies(SceneData& scene, PhysicsScene* physicsScene, float fixedDt) {
+        if (!physicsScene || !scene.CanMutate() || !std::isfinite(fixedDt) || fixedDt <= 0.0f) return;
+        InitializeBodyIndex(scene);
+        auto& registry = scene.GetRegistry();
+        auto& bodyIndex = registry.ctx().get<BodyEntityIndex>();
+        if (bodyIndex.KinematicEntities.empty()) return;
+
+        constexpr float kTeleportThresholdSq = 25.0f; // > 5m in a single fixed tick snaps cleanly instead of extreme velocity
+        const bool isRuntime = scene.IsRuntimeSimulationActive();
+        for (const entt::entity entity : bodyIndex.KinematicEntities) {
+            if (!registry.valid(entity) || !registry.all_of<RigidBody3D, TransformComponent>(entity)) continue;
+            if (registry.all_of<CharacterControllerComponent>(entity)) continue;
+            const auto& rb = registry.get<RigidBody3D>(entity);
+            if (rb.MotionType != BodyMotionType::Kinematic || rb.RuntimeBodyID.IsInvalid()) continue;
+            if (!IsEntityActive(registry, entity, isRuntime) || !physicsScene->IsBodyInSimulation(rb.RuntimeBodyID)) continue;
+
+            glm::vec3 targetPos(0.0f);
+            glm::quat targetRot(1.0f, 0.0f, 0.0f, 0.0f);
+            if (!ComputeEntityBodyWorldPose(scene, entity, targetPos, targetRot)) continue;
+
+            const glm::vec3 currentPos = physicsScene->GetBodyPosition(rb.RuntimeBodyID);
+            const glm::quat currentRot = glm::normalize(physicsScene->GetBodyRotation(rb.RuntimeBodyID));
+            const glm::vec3 posDelta = targetPos - currentPos;
+            const float posDeltaSq = glm::dot(posDelta, posDelta);
+            const float rotDot = std::abs(glm::dot(targetRot, currentRot));
+
+            if (posDeltaSq > kTeleportThresholdSq) {
+                physicsScene->SetBodyPositionAndRotation(rb.RuntimeBodyID, targetPos, targetRot, true);
+                physicsScene->SetLinearVelocity(rb.RuntimeBodyID, glm::vec3(0.0f));
+                physicsScene->SetAngularVelocity(rb.RuntimeBodyID, glm::vec3(0.0f));
+            } else if (posDeltaSq > 1e-10f || rotDot < (1.0f - 1e-6f)) {
+                physicsScene->MoveKinematic(rb.RuntimeBodyID, targetPos, targetRot, fixedDt);
+            } else {
+                const glm::vec3 curLinVel = physicsScene->GetLinearVelocity(rb.RuntimeBodyID);
+                const glm::vec3 curAngVel = physicsScene->GetAngularVelocity(rb.RuntimeBodyID);
+                if (glm::dot(curLinVel, curLinVel) > 1e-8f || glm::dot(curAngVel, curAngVel) > 1e-8f) {
+                    physicsScene->SetLinearVelocity(rb.RuntimeBodyID, glm::vec3(0.0f));
+                    physicsScene->SetAngularVelocity(rb.RuntimeBodyID, glm::vec3(0.0f));
+                }
+            }
+        }
+    }
+
     void ScenePhysicsBridge::SynchronizeTransforms(SceneData& scene, PhysicsScene* physicsScene) {
         if (!physicsScene || !scene.CanMutate()) return;
         InitializeBodyIndex(scene);
@@ -169,7 +219,7 @@ namespace Kite {
             const auto entity = FindEntityByBodyID(scene, bodyID);
             if (!entity || registry.all_of<CharacterControllerComponent>(static_cast<entt::entity>(entity))) continue;
             const auto* body = registry.try_get<RigidBody3D>(static_cast<entt::entity>(entity));
-            if (body && body->MotionType != BodyMotionType::Static) {
+            if (body && body->MotionType == BodyMotionType::Dynamic) {
                 scene.MarkTransformDirty(static_cast<entt::entity>(entity));
                 ++justDeactivatedSynced;
             }
@@ -179,7 +229,7 @@ namespace Kite {
             const auto entity = FindEntityByBodyID(scene, bodyID);
             if (!entity || registry.all_of<CharacterControllerComponent>(static_cast<entt::entity>(entity))) continue;
             const auto* body = registry.try_get<RigidBody3D>(static_cast<entt::entity>(entity));
-            if (body && body->MotionType != BodyMotionType::Static) {
+            if (body && body->MotionType == BodyMotionType::Dynamic) {
                 scene.MarkTransformDirty(static_cast<entt::entity>(entity));
                 ++activeBodiesSynced;
             }
@@ -187,10 +237,10 @@ namespace Kite {
         bodyIndex.LastStats.ActiveBodiesSynced = activeBodiesSynced;
         bodyIndex.LastStats.JustDeactivatedSynced = justDeactivatedSynced;
         bodyIndex.LastStats.TotalRegisteredBodies = static_cast<uint32_t>(bodyIndex.Bodies.size());
-        // Update each local body pose before propagating its world pose to children.
+        // Update each dynamic body pose before propagating its world pose to children.
         scene.UpdateWorldTransformsWithLocalEdits([&](entt::entity entity, const glm::mat4& inherited) {
             const auto* body = registry.try_get<RigidBody3D>(entity);
-            if (!body || body->MotionType == BodyMotionType::Static || registry.all_of<CharacterControllerComponent>(entity) ||
+            if (!body || body->MotionType != BodyMotionType::Dynamic || registry.all_of<CharacterControllerComponent>(entity) ||
                 body->RuntimeBodyID.IsInvalid() || !physicsScene->IsBodyValid(body->RuntimeBodyID)) return;
 
             auto position = physicsScene->GetBodyPosition(body->RuntimeBodyID);
@@ -342,6 +392,9 @@ namespace Kite {
             ? static_cast<u64>(registry.get<IDComponent>(entityID).ID)
             : 0;
 
+        const bool isDynamic = (rb.MotionType == BodyMotionType::Dynamic);
+        const bool isKinematic = (rb.MotionType == BodyMotionType::Kinematic);
+
         BodyID newBodyID{};
         switch (shape.ShapeType) {
             case CollisionShapeType::Box: {
@@ -349,7 +402,8 @@ namespace Kite {
                 bProps.Position = position;
                 bProps.Rotation = rotation;
                 bProps.HalfExtent = shape.HalfExtent;
-                bProps.IsDynamic = rb.MotionType != BodyMotionType::Static;
+                bProps.IsDynamic = isDynamic;
+                bProps.IsKinematic = isKinematic;
                 bProps.Friction = shape.Friction;
                 bProps.Restitution = shape.Restitution;
                 bProps.Mass = rb.Mass;
@@ -365,7 +419,8 @@ namespace Kite {
                 sProps.Position = position;
                 sProps.Rotation = rotation;
                 sProps.Radius = shape.Radius;
-                sProps.IsDynamic = rb.MotionType != BodyMotionType::Static;
+                sProps.IsDynamic = isDynamic;
+                sProps.IsKinematic = isKinematic;
                 sProps.Friction = shape.Friction;
                 sProps.Restitution = shape.Restitution;
                 sProps.Mass = rb.Mass;
@@ -382,7 +437,8 @@ namespace Kite {
                 cProps.Rotation = rotation;
                 cProps.HalfHeight = shape.HalfHeight;
                 cProps.Radius = shape.Radius;
-                cProps.IsDynamic = rb.MotionType != BodyMotionType::Static;
+                cProps.IsDynamic = isDynamic;
+                cProps.IsKinematic = isKinematic;
                 cProps.Friction = shape.Friction;
                 cProps.Restitution = shape.Restitution;
                 cProps.Mass = rb.Mass;
@@ -414,7 +470,8 @@ namespace Kite {
                 coneProps.Rotation = rotation;
                 coneProps.HalfHeight = shape.HalfHeight;
                 coneProps.Radius = shape.Radius;
-                coneProps.IsDynamic = rb.MotionType != BodyMotionType::Static;
+                coneProps.IsDynamic = isDynamic;
+                coneProps.IsKinematic = isKinematic;
                 coneProps.Friction = shape.Friction;
                 coneProps.Restitution = shape.Restitution;
                 coneProps.Mass = rb.Mass;
@@ -435,12 +492,6 @@ namespace Kite {
                 physicsScene->SetBodyPositionAndRotation(newBodyID, position, rotation, true);
             }
             physicsScene->GetBodyInterface().SetGravityFactor(newBodyID, rb.GravityFactor);
-            if (rb.MotionType == BodyMotionType::Kinematic) {
-                physicsScene->GetBodyInterface().SetMotionType(
-                    newBodyID,
-                    JPH::EMotionType::Kinematic,
-                    startInSim ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
-            }
         }
     }
 

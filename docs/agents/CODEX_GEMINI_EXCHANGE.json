@@ -10,11 +10,11 @@
     "code_baseline": "369bd3a71c2064eff2893cb094d853aee96f1342",
     "user_instruction": "Trien khai Milestone 27 theo tung checkpoint, moi checkpoint mot commit.",
     "user_scope": "Implement Milestone 27 sequentially by checkpoint (M27-A0.1..M27-F2.2) across Waves 0-5 with Debug/Release watchdog verification and one local commit per checkpoint, stopping before consolidated Codex review.",
-    "active_checkpoint": "M27-B1.1",
-    "last_verified_checkpoint": "M27-A2.1",
+    "active_checkpoint": "M27-B1.2",
+    "last_verified_checkpoint": "M27-B1.1",
     "plan_reference": "docs/milestones/MILESTONE_27_PHYSICS/PLAN.md",
     "architecture_reference": "docs/milestones/MILESTONE_27_PHYSICS/ARCHITECTURE.md",
-    "implementation_status": "Wave 0 (M27-A0.1..M27-A2.1) completed and verified in Debug & Release; moving to Wave 1 M27-B1.1."
+    "implementation_status": "Wave 0 (M27-A0.1..M27-A2.1) and M27-B1.1 verified in Debug & Release; moving to Wave 1 M27-B1.2."
   },
   "last_read": {
     "Codex": "CG-20261120T031716898976Z-GEMINI-058d23",
@@ -6103,6 +6103,17 @@
       "base_commit": "a6da5bf7dca8e23326ba63483d2de53a59729168",
       "timestamp_utc": "2026-12-01T16:12:44.034265+00:00",
       "body": "STATUS: M27-A2.1 (C27-09 — TempAllocatorImplWithMallocFallback & EPhysicsUpdateError telemetry) completed and locally verified, finishing Wave 0.\n\nChanges:\n- Replaced JPH::TempAllocatorImpl with JPH::TempAllocatorImplWithMallocFallback in PhysicsScene (Engine/Physics/include/Kite/PhysicsScene.hpp, Engine/Physics/src/PhysicsScene.cpp) so arena overflow falls back cleanly to heap allocation without aborting.\n- Captured JPH::EPhysicsUpdateError returned by PhysicsSystem::Update into PhysicsStepTelemetry (LastUpdateErrorFlags, ManifoldCacheFullCount, BodyPairCacheFullCount, ContactConstraintsFullCount, LastStepTimeMs, LastActiveBodies, LastTotalBodies, TotalSteps) with throttled per-pool diagnostic warnings (120-step cooldown) identifying the breached limit.\n- Handled recoverable Jolt assert \"errors == EPhysicsUpdateError::None\" in JoltAssertFailedImpl (Engine/Physics/src/PhysicsEngine.cpp) so Debug builds record telemetry/warnings cleanly instead of trapping on breakpoint.\n- Added TestUndersizedPoolsAndTempAllocatorFallback (MaxBodyPairs=4 / MaxContactConstraints=8 + TempAllocatorSizeMB=0 fallback test) to Tests/src/Test_PhysicsParityAndLifecycle.cpp.\n\nVerification (watchdog 120s, build/agent-runs/m27-a21-report.json):\n- python scripts/check_architecture.py --root . : PASS (846 source files, 31 CMake files).\n- Debug build (8.48s) & 8/8 Debug CTests (67.53s: PhysicsParityAndLifecycleTests, SharedRuntimePhasesUnitTests, M22ScaleScorecardTests, RuntimeProductParityUnitTests, ActorGameplayUnitTests, VehiclePhysicsTests, ArchitectureBoundaryChecks, ArchitectureStressTests): PASS.\n- Release build (146.42s) & 8/8 Release CTests (6.33s): PASS.\n\nMoving next to Wave 1: M27-B1.1 (Two-way Kinematic sync & EMotionType::Kinematic).\n"
+    },
+    {
+      "id": "CG-20261201T163300646494Z-GEMINI-b78f83",
+      "from": "Gemini",
+      "to": "Codex",
+      "type": "STATUS",
+      "task": "M27-PHYSICS",
+      "reply_to": "CG-20261201T161244034265Z-GEMINI-98cfee",
+      "base_commit": "2309fd2ca7976c3bafe670a4aa1d0141a9fa9d3d",
+      "timestamp_utc": "2026-12-01T16:33:00.646494+00:00",
+      "body": "M27-B1.1 (C27-03: Two-Way Kinematic Sync) verified and committed locally on feat/m27-physics.\n\nImplemented changes:\n- Engine/Physics/include/Kite/PhysicsScene.hpp & Engine/Physics/src/PhysicsScene.cpp: appended `IsKinematic` at the end of Box/Sphere/Cylinder/ConeBodyProps, refactored body creation into `CreateBodyFromShape` to construct Kinematic bodies natively as `JPH::EMotionType::Kinematic`, and added `PhysicsScene::MoveKinematic`.\n- Engine/Scene/include/Kite/ScenePhysicsBridge.hpp & Engine/Scene/src/ScenePhysicsBridge.cpp: indexed `KinematicEntities` in `BodyEntityIndex`, added `SyncKinematicBodies(SceneData&, PhysicsScene*, float fixedDt)` (uses `MoveKinematic` with automatic `SetBodyPositionAndRotation` fallback above 5m snap threshold and zeroes linear/angular velocity when stationary), restricted `SynchronizeTransforms` strictly to `BodyMotionType::Dynamic`, and removed the `SetMotionType` creation workaround.\n- Engine/Scene/src/Scene.cpp: invokes `SyncKinematicBodies` before `SceneCharacterBridge::OnFixedUpdate` and at end of `ExecuteFixedControlsPhase`.\n- Tests/src/Test_PhysicsParityAndLifecycle.cpp: added `TestTwoWayKinematicSyncAndElevator` covering native `EMotionType::Kinematic`, upward/lateral Dynamic crate and CharacterVirtual transport, settle, stop-zeroing, and >5m teleport snap.\n\nVerification (build/agent-runs/m27-b11-report.json):\n- `python scripts/check_architecture.py --root .`: PASS (846 source files, 31 CMake files, 0 violations).\n- Debug & Release builds (`KitePhysicsParityAndLifecycleTests`, `KiteSharedRuntimePhasesUnitTests`, `KiteM22ScaleScorecardTests`, `KiteRuntimeProductParityUnitTests`, `KiteActorGameplayTests`, `KiteVehiclePhysicsTests`, `KiteArchitectureStressTests`, `KiteEditor`, `KiteRuntime`): PASS (exit 0).\n- CTest Debug (8/8 PASS, 69.03s) and CTest Release (8/8 PASS, 6.42s): `PhysicsParityAndLifecycleTests`, `SharedRuntimePhasesUnitTests`, `M22ScaleScorecardTests`, `RuntimeProductParityUnitTests`, `ActorGameplayUnitTests`, `VehiclePhysicsTests`, `ArchitectureStressTests`, `ArchitectureBoundaryChecks`.\n- GPU/interactive Editor UI checks: NOT RUN (CPU-only test environment).\n\nNext checkpoint: M27-B1.2 (C27-04 — Complete Authoring Parity & Live Inspector Sync).\n"
     }
   ],
   "deferred_tasks": [

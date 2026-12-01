@@ -175,6 +175,57 @@ namespace Kite {
         m_PhysicsSystem.DrawConstraintLimits(&renderer);
     }
 
+    namespace {
+        BodyID CreateBodyFromShape(JPH::PhysicsSystem& system,
+                                   const JPH::Shape* shape,
+                                   const glm::vec3& position,
+                                   const glm::quat& rotation,
+                                   bool isDynamic,
+                                   bool isKinematic,
+                                   f32 friction,
+                                   f32 restitution,
+                                   bool allowSleeping,
+                                   f32 mass,
+                                   u8 layerIndex,
+                                   bool startInSimulation,
+                                   bool isSensor,
+                                   u64 userData,
+                                   const char* shapeLabel) {
+            const JPH::EMotionType motionType = isKinematic
+                ? JPH::EMotionType::Kinematic
+                : (isDynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static);
+            const bool isMoving = (motionType != JPH::EMotionType::Static);
+            const JPH::ObjectLayer layer = Layers::Make(isMoving, layerIndex);
+
+            JPH::BodyCreationSettings bodySettings(shape, ToJolt(position),
+                                                   ToJolt(glm::normalize(rotation)), motionType, layer);
+            bodySettings.mFriction = friction;
+            bodySettings.mRestitution = restitution;
+            bodySettings.mAllowSleeping = allowSleeping;
+            bodySettings.mIsSensor = isSensor;
+            bodySettings.mUserData = userData;
+            if (mass > 0.0f && motionType == JPH::EMotionType::Dynamic) {
+                bodySettings.mMassPropertiesOverride.mMass = mass;
+                bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+            }
+
+            auto& bi = system.GetBodyInterface();
+            BodyID bodyID;
+            if (startInSimulation) {
+                const JPH::EActivation activation =
+                    isMoving ? JPH::EActivation::Activate : JPH::EActivation::DontActivate;
+                bodyID = bi.CreateAndAddBody(bodySettings, activation);
+            } else {
+                JPH::Body* created = bi.CreateBody(bodySettings);
+                if (created) bodyID = created->GetID();
+            }
+            if (bodyID.IsInvalid()) {
+                KITE_CORE_ERROR("Failed to create {0} body in physics system!", shapeLabel);
+            }
+            return bodyID;
+        }
+    } // namespace
+
     BodyID PhysicsScene::CreateBox(const BoxBodyProps &props) {
         JPH::BoxShapeSettings shapeSettings(ToJolt(props.HalfExtent));
         JPH::ShapeSettings::ShapeResult shapeResult = shapeSettings.Create();
@@ -182,37 +233,9 @@ namespace Kite {
             KITE_CORE_ERROR("Failed to create Box shape: {0}", shapeResult.GetError().c_str());
             return BodyID();
         }
-
-        const JPH::EMotionType motionType =
-            props.IsDynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static;
-        const JPH::ObjectLayer layer = Layers::Make(props.IsDynamic, props.LayerIndex);
-
-        JPH::BodyCreationSettings bodySettings(shapeResult.Get(), ToJolt(props.Position),
-                                               ToJolt(props.Rotation), motionType, layer);
-        bodySettings.mFriction = props.Friction;
-        bodySettings.mRestitution = props.Restitution;
-        bodySettings.mAllowSleeping = props.AllowSleeping;
-        bodySettings.mIsSensor = props.IsSensor;
-        bodySettings.mUserData = props.UserData;
-        if (props.Mass > 0.0f && props.IsDynamic) {
-            bodySettings.mMassPropertiesOverride.mMass = props.Mass;
-            bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
-        }
-
-        auto &bi = m_PhysicsSystem.GetBodyInterface();
-        BodyID bodyID;
-        if (props.StartInSimulation) {
-            const JPH::EActivation activation =
-                props.IsDynamic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate;
-            bodyID = bi.CreateAndAddBody(bodySettings, activation);
-        } else {
-            JPH::Body *created = bi.CreateBody(bodySettings);
-            if (created) bodyID = created->GetID();
-        }
-        if (bodyID.IsInvalid()) {
-            KITE_CORE_ERROR("Failed to create Box body in physics system!");
-        }
-        return bodyID;
+        return CreateBodyFromShape(m_PhysicsSystem, shapeResult.Get(), props.Position, props.Rotation,
+            props.IsDynamic, props.IsKinematic, props.Friction, props.Restitution, props.AllowSleeping,
+            props.Mass, props.LayerIndex, props.StartInSimulation, props.IsSensor, props.UserData, "Box");
     }
 
     BodyID PhysicsScene::CreateBox(const glm::vec3 &position, const glm::vec3 &halfExtent, bool isDynamic,
@@ -234,37 +257,9 @@ namespace Kite {
             KITE_CORE_ERROR("Failed to create Sphere shape: {0}", shapeResult.GetError().c_str());
             return BodyID();
         }
-
-        const JPH::EMotionType motionType =
-            props.IsDynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static;
-        const JPH::ObjectLayer layer = Layers::Make(props.IsDynamic, props.LayerIndex);
-
-        JPH::BodyCreationSettings bodySettings(shapeResult.Get(), ToJolt(props.Position),
-                                               ToJolt(props.Rotation), motionType, layer);
-        bodySettings.mFriction = props.Friction;
-        bodySettings.mRestitution = props.Restitution;
-        bodySettings.mAllowSleeping = props.AllowSleeping;
-        bodySettings.mIsSensor = props.IsSensor;
-        bodySettings.mUserData = props.UserData;
-        if (props.Mass > 0.0f && props.IsDynamic) {
-            bodySettings.mMassPropertiesOverride.mMass = props.Mass;
-            bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
-        }
-
-        auto &bi = m_PhysicsSystem.GetBodyInterface();
-        BodyID bodyID;
-        if (props.StartInSimulation) {
-            const JPH::EActivation activation =
-                props.IsDynamic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate;
-            bodyID = bi.CreateAndAddBody(bodySettings, activation);
-        } else {
-            JPH::Body *created = bi.CreateBody(bodySettings);
-            if (created) bodyID = created->GetID();
-        }
-        if (bodyID.IsInvalid()) {
-            KITE_CORE_ERROR("Failed to create Sphere body in physics system!");
-        }
-        return bodyID;
+        return CreateBodyFromShape(m_PhysicsSystem, shapeResult.Get(), props.Position, props.Rotation,
+            props.IsDynamic, props.IsKinematic, props.Friction, props.Restitution, props.AllowSleeping,
+            props.Mass, props.LayerIndex, props.StartInSimulation, props.IsSensor, props.UserData, "Sphere");
     }
 
     BodyID PhysicsScene::CreateSphere(const glm::vec3 &position, f32 radius, bool isDynamic, f32 friction,
@@ -286,37 +281,9 @@ namespace Kite {
             KITE_CORE_ERROR("Failed to create Cylinder shape: {0}", shapeResult.GetError().c_str());
             return BodyID();
         }
-
-        const JPH::EMotionType motionType =
-            props.IsDynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static;
-        const JPH::ObjectLayer layer = Layers::Make(props.IsDynamic, props.LayerIndex);
-
-        JPH::BodyCreationSettings bodySettings(shapeResult.Get(), ToJolt(props.Position),
-                                               ToJolt(props.Rotation), motionType, layer);
-        bodySettings.mFriction = props.Friction;
-        bodySettings.mRestitution = props.Restitution;
-        bodySettings.mAllowSleeping = props.AllowSleeping;
-        bodySettings.mIsSensor = props.IsSensor;
-        bodySettings.mUserData = props.UserData;
-        if (props.Mass > 0.0f && props.IsDynamic) {
-            bodySettings.mMassPropertiesOverride.mMass = props.Mass;
-            bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
-        }
-
-        auto &bi = m_PhysicsSystem.GetBodyInterface();
-        BodyID bodyID;
-        if (props.StartInSimulation) {
-            const JPH::EActivation activation =
-                props.IsDynamic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate;
-            bodyID = bi.CreateAndAddBody(bodySettings, activation);
-        } else {
-            JPH::Body *created = bi.CreateBody(bodySettings);
-            if (created) bodyID = created->GetID();
-        }
-        if (bodyID.IsInvalid()) {
-            KITE_CORE_ERROR("Failed to create Cylinder body in physics system!");
-        }
-        return bodyID;
+        return CreateBodyFromShape(m_PhysicsSystem, shapeResult.Get(), props.Position, props.Rotation,
+            props.IsDynamic, props.IsKinematic, props.Friction, props.Restitution, props.AllowSleeping,
+            props.Mass, props.LayerIndex, props.StartInSimulation, props.IsSensor, props.UserData, "Cylinder");
     }
 
     BodyID PhysicsScene::CreateCylinder(const glm::vec3 &position, f32 halfHeight, f32 radius, bool isDynamic,
@@ -339,37 +306,9 @@ namespace Kite {
             KITE_CORE_ERROR("Failed to create Cone shape: {0}", shapeResult.GetError().c_str());
             return BodyID();
         }
-
-        const JPH::EMotionType motionType =
-            props.IsDynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static;
-        const JPH::ObjectLayer layer = Layers::Make(props.IsDynamic, props.LayerIndex);
-
-        JPH::BodyCreationSettings bodySettings(shapeResult.Get(), ToJolt(props.Position),
-                                               ToJolt(props.Rotation), motionType, layer);
-        bodySettings.mFriction = props.Friction;
-        bodySettings.mRestitution = props.Restitution;
-        bodySettings.mAllowSleeping = props.AllowSleeping;
-        bodySettings.mIsSensor = props.IsSensor;
-        bodySettings.mUserData = props.UserData;
-        if (props.Mass > 0.0f && props.IsDynamic) {
-            bodySettings.mMassPropertiesOverride.mMass = props.Mass;
-            bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
-        }
-
-        auto &bi = m_PhysicsSystem.GetBodyInterface();
-        BodyID bodyID;
-        if (props.StartInSimulation) {
-            const JPH::EActivation activation =
-                props.IsDynamic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate;
-            bodyID = bi.CreateAndAddBody(bodySettings, activation);
-        } else {
-            JPH::Body *created = bi.CreateBody(bodySettings);
-            if (created) bodyID = created->GetID();
-        }
-        if (bodyID.IsInvalid()) {
-            KITE_CORE_ERROR("Failed to create Cone body in physics system!");
-        }
-        return bodyID;
+        return CreateBodyFromShape(m_PhysicsSystem, shapeResult.Get(), props.Position, props.Rotation,
+            props.IsDynamic, props.IsKinematic, props.Friction, props.Restitution, props.AllowSleeping,
+            props.Mass, props.LayerIndex, props.StartInSimulation, props.IsSensor, props.UserData, "Cone");
     }
 
     BodyID PhysicsScene::CreateCone(const glm::vec3 &position, f32 halfHeight, f32 radius, bool isDynamic,
@@ -580,6 +519,16 @@ namespace Kite {
         const JPH::EActivation activationMode =
             (activate && bi.IsAdded(bodyID)) ? JPH::EActivation::Activate : JPH::EActivation::DontActivate;
         bi.SetPositionAndRotation(bodyID, ToJolt(position), ToJolt(rotation), activationMode);
+    }
+
+    void PhysicsScene::MoveKinematic(BodyID bodyID, const glm::vec3 &targetPosition,
+                                     const glm::quat &targetRotation, f32 deltaTime) {
+        if (!IsBodyAlive(bodyID) || !std::isfinite(deltaTime) || deltaTime <= 0.0f)
+            return;
+        auto &bi = m_PhysicsSystem.GetBodyInterface();
+        if (!bi.IsAdded(bodyID))
+            return;
+        bi.MoveKinematic(bodyID, ToJolt(targetPosition), ToJolt(glm::normalize(targetRotation)), deltaTime);
     }
 
     glm::vec3 PhysicsScene::GetLinearVelocity(BodyID bodyID) const {
