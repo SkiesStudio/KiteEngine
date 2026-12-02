@@ -49,6 +49,7 @@ namespace Kite {
         static void TeardownEntityPhysics(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene);
 
         // Find entity associated with a given physics body handle / Jolt BodyID
+        static entt::entity FindEntityHandleByBodyID(const SceneData& scene, PhysicsBodyHandle handle);
         static Entity FindEntityByBodyID(SceneData& scene, PhysicsBodyHandle handle);
         static Entity FindEntityByBodyID(SceneData& scene, BodyID bodyID);
 

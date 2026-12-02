@@ -193,7 +193,7 @@ Milestone 27 turns KiteEngine's Physics stack into a **deterministic, header-iso
 - [x] **M27-E3.1 (`C27-15`) — Extended `PhysicsScene` Spatial Queries:**
   - Implement `PhysicsQueryFilter` + `CastRayAll`, `CastRayAny`, `SphereCastAll`, `BoxCast`, `BoxCastAll`, `CapsuleCast`, `CapsuleCastAll`, `OverlapSphere`, `OverlapBox`, `OverlapCapsule`, `CollidePoint`, `ClosestPoint`.
   - **Acceptance:** Each query accurately honors `LayerMask`, `QueryTriggerMode::Ignore/Include/TriggersOnly`, `MotionTypeMask`, and `IgnoreBodies`.
-- [ ] **M27-E3.2 (`C27-15`) — `ScenePhysicsQueries` & Consumer Unification:**
+- [x] **M27-E3.2 (`C27-15`) — `ScenePhysicsQueries` & Consumer Unification:**
   - Implement `ScenePhysicsQueries` (`SceneHitResult` with `Entity` + `SurfaceTagId`, `CollectHierarchyBodies`), expose non-virtual query wrappers on `ScriptableEntity`, and deduplicate ignored-body collection in `CameraDirector.cpp` & `SceneAnimationSystem.cpp`.
   - **Acceptance:** Parallel read-only `JobSystem::ParallelFor` raycast batch across 1,000 rays matches single-threaded results deterministically.
 

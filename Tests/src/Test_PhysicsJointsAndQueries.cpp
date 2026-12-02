@@ -1,10 +1,16 @@
 #include <Kite/JointComponents.hpp>
+#include <Kite/ScenePhysicsQueries.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/ScriptModule.hpp>
 #if defined(JPH_NAMESPACE_BEGIN)
-#error "JointComponents.hpp must remain Jolt-free"
+#error "JointComponents.hpp, ScenePhysicsQueries.hpp, and ScriptableEntity.hpp must remain Jolt-free"
 #endif
+
+static_assert(Kite::KITE_SCRIPT_ABI_VERSION == 5, "M27-E3.2 must preserve KITE_SCRIPT_ABI_VERSION == 5");
 
 #include <Kite/PhysicsComponents.hpp>
 #include <Kite/PhysicsEngine.hpp>
+#include <Kite/PhysicsMaterial.hpp>
 #include <Kite/PhysicsScene.hpp>
 #include <Kite/Scene.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
@@ -16,11 +22,13 @@
 #include <Kite/Entity.hpp>
 #include <Kite/JobSystem.hpp>
 
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -757,6 +765,165 @@ namespace {
         std::cout << "[PASS] TestExtendedSpatialQueriesAndFilters" << std::endl;
     }
 
+    class ScriptQueryProbe final : public Kite::ScriptableEntity {
+    public:
+        void OnCreate() override {}
+    };
+
+    void TestScenePhysicsQueriesScriptWrappersAndParallelDeterminism() {
+        std::cout << "[RUN] TestScenePhysicsQueriesScriptWrappersAndParallelDeterminism..." << std::endl;
+
+        Kite::PhysicsScene physicsScene;
+        Kite::Scene scene;
+
+        // Actor parent + child collider hierarchy to validate CollectHierarchyBodies and IgnoreSelfHierarchy
+        Kite::Entity actorRoot = scene.CreateEntity("ActorRoot");
+        actorRoot.AddComponent<Kite::RigidBody3D>(Kite::PhysicsBodyHandle{}, Kite::BodyMotionType::Kinematic);
+        actorRoot.AddComponent<Kite::CollisionShape3D>(Kite::CollisionShapeType::Box, glm::vec3(0.4f));
+
+        Kite::Entity actorArm = scene.CreateEntity("ActorArm");
+        actorArm.SetParent(actorRoot, false);
+        scene.SetLocalTransform(actorArm, glm::vec3(1.0f, 0.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        actorArm.AddComponent<Kite::RigidBody3D>(Kite::PhysicsBodyHandle{}, Kite::BodyMotionType::Kinematic);
+        actorArm.AddComponent<Kite::CollisionShape3D>(Kite::CollisionShapeType::Sphere, 0.35f);
+
+        // Trigger zone between actorArm(x=1) and target(x=6)
+        Kite::Entity triggerZone = scene.CreateEntity("TriggerZone");
+        scene.SetLocalTransform(triggerZone, glm::vec3(3.5f, 0.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        triggerZone.AddComponent<Kite::RigidBody3D>(Kite::PhysicsBodyHandle{}, Kite::BodyMotionType::Static);
+        auto& triggerShape = triggerZone.AddComponent<Kite::CollisionShape3D>(Kite::CollisionShapeType::Box, glm::vec3(0.5f, 2.0f, 2.0f));
+        triggerShape.IsTrigger = true;
+        triggerShape.SurfaceTag = "MistZone";
+
+        // Solid target column at x=6 with Granite surface tag
+        Kite::Entity graniteTarget = scene.CreateEntity("GraniteWall");
+        scene.SetLocalTransform(graniteTarget, glm::vec3(6.0f, 0.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        graniteTarget.AddComponent<Kite::RigidBody3D>(Kite::PhysicsBodyHandle{}, Kite::BodyMotionType::Static);
+        auto& targetShape = graniteTarget.AddComponent<Kite::CollisionShape3D>(Kite::CollisionShapeType::Box, glm::vec3(0.5f, 4.0f, 4.0f));
+        targetShape.SurfaceTag = "Granite";
+
+        // Secondary scattered obstacles across Y/Z for rich parallel ray distribution
+        std::vector<Kite::Entity> gridTargets;
+        for (int i = 0; i < 16; ++i) {
+            Kite::Entity pillar = scene.CreateEntity("Pillar_" + std::to_string(i));
+            const float fy = static_cast<float>((i % 4) - 1.5f) * 1.6f;
+            const float fz = static_cast<float>((i / 4) - 1.5f) * 1.6f;
+            scene.SetLocalTransform(pillar, glm::vec3(8.5f + 0.25f * static_cast<float>(i % 3), fy, fz),
+                                    glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+            pillar.AddComponent<Kite::RigidBody3D>(Kite::PhysicsBodyHandle{}, Kite::BodyMotionType::Static);
+            auto& pShape = pillar.AddComponent<Kite::CollisionShape3D>(Kite::CollisionShapeType::Box, glm::vec3(0.45f));
+            pShape.SurfaceTag = (i % 2 == 0) ? "Concrete" : "Timber";
+            gridTargets.push_back(pillar);
+        }
+
+        scene.OnRuntimeStart(&physicsScene);
+        scene.StepSimulation(1.0f / 60.0f, &physicsScene);
+
+        const uint32_t graniteId = Kite::SurfaceTagRegistry::Get().ComputeTagId("Granite");
+        const uint32_t mistId = Kite::SurfaceTagRegistry::Get().ComputeTagId("MistZone");
+
+        // 1. CollectHierarchyBodies collects both parent & child bodies starting from child.
+        std::vector<Kite::PhysicsBodyHandle> selfBodies;
+        Kite::ScenePhysicsQueries::CollectHierarchyBodies(scene, static_cast<entt::entity>(actorArm), selfBodies, true, true);
+        KITE_TEST_CHECK(selfBodies.size() == 2);
+
+        // 2. ScriptableEntity query helpers resolve HitEntity, SurfaceTagId, IsTrigger, and IgnoreSelfHierarchy.
+        ScriptQueryProbe probe;
+        probe.SetEntity(actorArm);
+
+        Kite::SceneQueryFilter selfIgnoreFilter;
+        selfIgnoreFilter.IgnoreSelfHierarchy = true;
+        selfIgnoreFilter.TriggerMode = Kite::SceneQueryTriggerMode::Ignore;
+
+        Kite::SceneHitResult hit{};
+        KITE_TEST_CHECK(probe.Raycast(glm::vec3(-0.2f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 15.0f, hit, selfIgnoreFilter));
+        KITE_TEST_CHECK(hit.HitEntity == graniteTarget);
+        KITE_TEST_CHECK(hit.SurfaceTagId == graniteId);
+        KITE_TEST_CHECK(!hit.IsTrigger);
+        KITE_TEST_CHECK(std::abs(hit.Position.x - 5.5f) < 0.05f);
+
+        std::vector<Kite::SceneHitResult> allHits;
+        Kite::SceneQueryFilter incTriggerFilter = selfIgnoreFilter;
+        incTriggerFilter.TriggerMode = Kite::SceneQueryTriggerMode::Include;
+        KITE_TEST_CHECK(probe.RaycastAll(glm::vec3(-0.2f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 15.0f, allHits, incTriggerFilter));
+        KITE_TEST_CHECK(allHits.size() == 2);
+        KITE_TEST_CHECK(allHits[0].HitEntity == triggerZone && allHits[0].SurfaceTagId == mistId && allHits[0].IsTrigger);
+        KITE_TEST_CHECK(allHits[1].HitEntity == graniteTarget && allHits[1].SurfaceTagId == graniteId && !allHits[1].IsTrigger);
+
+        KITE_TEST_CHECK(probe.RaycastAny(glm::vec3(-0.2f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 15.0f, selfIgnoreFilter));
+        KITE_TEST_CHECK(probe.SphereCast(glm::vec3(-0.2f, 0.0f, 0.0f), 0.2f, glm::vec3(1.0f, 0.0f, 0.0f), 15.0f, hit, selfIgnoreFilter));
+        KITE_TEST_CHECK(hit.HitEntity == graniteTarget);
+        KITE_TEST_CHECK(probe.BoxCast(glm::vec3(-0.2f, 0.0f, 0.0f), glm::vec3(0.2f), glm::quat(1, 0, 0, 0),
+                                      glm::vec3(1.0f, 0.0f, 0.0f), 15.0f, hit, selfIgnoreFilter));
+        KITE_TEST_CHECK(hit.HitEntity == graniteTarget);
+        KITE_TEST_CHECK(probe.CapsuleCast(glm::vec3(-0.2f, 0.0f, 0.0f), 0.2f, 0.2f, glm::quat(1, 0, 0, 0),
+                                          glm::vec3(1.0f, 0.0f, 0.0f), 15.0f, hit, selfIgnoreFilter));
+        KITE_TEST_CHECK(hit.HitEntity == graniteTarget);
+
+        std::vector<Kite::SceneOverlapResult> overlaps;
+        KITE_TEST_CHECK(probe.OverlapSphere(glm::vec3(4.5f, 0.0f, 0.0f), 1.8f, overlaps, incTriggerFilter));
+        KITE_TEST_CHECK(overlaps.size() == 2);
+        KITE_TEST_CHECK(probe.OverlapBox(glm::vec3(6.0f, 0.0f, 0.0f), glm::vec3(0.75f), glm::quat(1, 0, 0, 0), overlaps, selfIgnoreFilter));
+        KITE_TEST_CHECK(overlaps.size() == 1 && overlaps[0].HitEntity == graniteTarget && overlaps[0].SurfaceTagId == graniteId);
+        KITE_TEST_CHECK(probe.OverlapCapsule(glm::vec3(3.5f, 0.0f, 0.0f), 0.6f, 0.8f, glm::quat(1, 0, 0, 0), overlaps, incTriggerFilter));
+        KITE_TEST_CHECK(overlaps.size() == 1 && overlaps[0].HitEntity == triggerZone && overlaps[0].IsTrigger);
+        KITE_TEST_CHECK(probe.CollidePoint(glm::vec3(6.1f, 0.0f, 0.0f), overlaps, selfIgnoreFilter));
+        KITE_TEST_CHECK(overlaps.size() == 1 && overlaps[0].HitEntity == graniteTarget);
+        KITE_TEST_CHECK(probe.ClosestPoint(glm::vec3(5.0f, 0.0f, 0.0f), 1.0f, hit, selfIgnoreFilter));
+        KITE_TEST_CHECK(hit.HitEntity == graniteTarget);
+
+        // 3. Parallel read-only JobSystem::ParallelFor raycast batch across 1,000 rays must match sequential bit-for-bit.
+        constexpr uint32_t kRayCount = 1000;
+        std::vector<glm::vec3> origins(kRayCount);
+        std::vector<glm::vec3> directions(kRayCount);
+        for (uint32_t i = 0; i < kRayCount; ++i) {
+            const float fy = (static_cast<float>(i % 40) - 19.5f) * 0.25f;
+            const float fz = (static_cast<float>(i / 40) - 12.0f) * 0.30f;
+            origins[i] = glm::vec3(-1.5f, fy, fz);
+            directions[i] = glm::normalize(glm::vec3(1.0f, 0.02f * std::sin(static_cast<float>(i)), 0.02f * std::cos(static_cast<float>(i))));
+        }
+
+        std::vector<uint8_t> seqHitFlag(kRayCount, 0);
+        std::vector<Kite::SceneHitResult> seqHits(kRayCount);
+        for (uint32_t i = 0; i < kRayCount; ++i) {
+            Kite::SceneQueryFilter f;
+            f.SourceEntity = static_cast<entt::entity>(actorArm);
+            f.IgnoreSelfHierarchy = true;
+            f.TriggerMode = (i % 5 == 0) ? Kite::SceneQueryTriggerMode::Include : Kite::SceneQueryTriggerMode::Ignore;
+            seqHitFlag[i] = Kite::ScenePhysicsQueries::Raycast(
+                scene, &physicsScene, origins[i], directions[i], 20.0f, seqHits[i], f) ? 1u : 0u;
+        }
+
+        std::vector<uint8_t> parHitFlag(kRayCount, 0);
+        std::vector<Kite::SceneHitResult> parHits(kRayCount);
+        Kite::JobSystem::ParallelFor(kRayCount, [&](uint32_t i) {
+            Kite::SceneQueryFilter f;
+            f.SourceEntity = static_cast<entt::entity>(actorArm);
+            f.IgnoreSelfHierarchy = true;
+            f.TriggerMode = (i % 5 == 0) ? Kite::SceneQueryTriggerMode::Include : Kite::SceneQueryTriggerMode::Ignore;
+            parHitFlag[i] = Kite::ScenePhysicsQueries::Raycast(
+                scene, &physicsScene, origins[i], directions[i], 20.0f, parHits[i], f) ? 1u : 0u;
+        }, 16);
+
+        uint32_t hitCount = 0;
+        for (uint32_t i = 0; i < kRayCount; ++i) {
+            KITE_TEST_CHECK(seqHitFlag[i] == parHitFlag[i]);
+            KITE_TEST_CHECK(seqHits[i].HitEntity == parHits[i].HitEntity);
+            KITE_TEST_CHECK(seqHits[i].Position == parHits[i].Position);
+            KITE_TEST_CHECK(seqHits[i].Normal == parHits[i].Normal);
+            KITE_TEST_CHECK(seqHits[i].Distance == parHits[i].Distance);
+            KITE_TEST_CHECK(seqHits[i].Fraction == parHits[i].Fraction);
+            KITE_TEST_CHECK(seqHits[i].SubShapeIndex == parHits[i].SubShapeIndex);
+            KITE_TEST_CHECK(seqHits[i].SurfaceTagId == parHits[i].SurfaceTagId);
+            KITE_TEST_CHECK(seqHits[i].IsTrigger == parHits[i].IsTrigger);
+            if (seqHitFlag[i]) ++hitCount;
+        }
+        KITE_TEST_CHECK(hitCount > 300);
+
+        scene.OnRuntimeStop(&physicsScene);
+        std::cout << "[PASS] TestScenePhysicsQueriesScriptWrappersAndParallelDeterminism (hits=" << hitCount << "/1000)" << std::endl;
+    }
+
 } // namespace
 
 int main() {
@@ -770,6 +937,7 @@ int main() {
     TestJointBreakageAndEventBus();
     TestSafeEndpointTeardownAndDormancy();
     TestExtendedSpatialQueriesAndFilters();
+    TestScenePhysicsQueriesScriptWrappersAndParallelDeterminism();
 
     Kite::PhysicsEngine::Shutdown();
     Kite::JobSystem::Shutdown();

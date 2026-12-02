@@ -60,7 +60,7 @@ namespace Kite {
         void AddImpulse(const glm::vec3& impulse);
 
         // Simulation update step
-        void Update(float dt);
+        void Update(float dt, bool bypassAcceleration = false);
 
         // Transform queries & mutations
         glm::vec3 GetPosition() const;

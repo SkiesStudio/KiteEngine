@@ -6,6 +6,7 @@ add_library(KiteScene STATIC
     src/SceneComponentCodecs.cpp
     src/ScenePhysicsBridge.cpp
     src/SceneJointBridge.cpp
+    src/ScenePhysicsQueries.cpp
     src/SceneAudioBridge.cpp
     src/SceneScriptBridge.cpp
     src/SceneCharacterBridge.cpp

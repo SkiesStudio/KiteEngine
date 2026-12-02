@@ -536,6 +536,8 @@ namespace {
         auto& ccc = runner.AddComponent<CharacterControllerComponent>();
         ccc.Settings.HalfHeight = 0.5f;
         ccc.Settings.Radius = 0.3f;
+        ccc.Settings.GroundAcceleration = 0.0f;
+        ccc.Settings.GroundDeceleration = 0.0f;
         ccc.ConsumeRootMotion = true;
 
         // Also test missing-CharacterController diagnostic on a separate entity

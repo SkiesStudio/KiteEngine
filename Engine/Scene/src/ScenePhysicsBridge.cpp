@@ -742,16 +742,21 @@ namespace Kite {
         }
     }
 
-    Entity ScenePhysicsBridge::FindEntityByBodyID(SceneData& scene, PhysicsBodyHandle handle) {
-        if (handle.IsInvalid()) return {};
+    entt::entity ScenePhysicsBridge::FindEntityHandleByBodyID(const SceneData& scene, PhysicsBodyHandle handle) {
+        if (handle.IsInvalid()) return entt::null;
 
-        auto& registry = scene.GetRegistry();
+        const auto& registry = scene.GetRegistry();
         const auto* index = registry.ctx().find<BodyEntityIndex>();
-        if (!index) return {};
+        if (!index) return entt::null;
         const auto it = index->Entities.find(handle);
-        if (it == index->Entities.end()) return {};
+        if (it == index->Entities.end()) return entt::null;
         const auto* body = registry.try_get<RigidBody3D>(it->second);
-        return body && body->RuntimeBodyID == handle ? Entity{it->second, &scene} : Entity{};
+        return (body && body->RuntimeBodyID == handle) ? it->second : entt::null;
+    }
+
+    Entity ScenePhysicsBridge::FindEntityByBodyID(SceneData& scene, PhysicsBodyHandle handle) {
+        const entt::entity entityID = FindEntityHandleByBodyID(scene, handle);
+        return entityID != entt::null ? Entity{entityID, &scene} : Entity{};
     }
 
     Entity ScenePhysicsBridge::FindEntityByBodyID(SceneData& scene, BodyID bodyID) {

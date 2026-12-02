@@ -1,6 +1,7 @@
 #include <Kite/ScriptableEntity.hpp>
 #include <Kite/Scene.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
+#include <Kite/ScenePhysicsQueries.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/PhysicsComponents.hpp>
 #include <Kite/ScriptComponents.hpp>
@@ -156,6 +157,139 @@ namespace Kite {
             return ps->GetPointVelocity(body, worldPosition);
         }
         return glm::vec3(0.0f);
+    }
+
+    namespace {
+        SceneQueryFilter ResolveFilterForScript(Entity self, const SceneQueryFilter& filter) {
+            SceneQueryFilter resolved = filter;
+            if (resolved.IgnoreSelfHierarchy && resolved.SourceEntity == entt::null && self) {
+                resolved.SourceEntity = static_cast<entt::entity>(self);
+            }
+            return resolved;
+        }
+    }
+
+    bool ScriptableEntity::Raycast(const glm::vec3& origin,
+                                   const glm::vec3& direction,
+                                   float maxDistance,
+                                   SceneHitResult& outHit,
+                                   const SceneQueryFilter& filter) const {
+        auto* sd = m_Entity.GetSceneData();
+        auto* ps = GetPhysicsScene();
+        if (!sd || !ps) { outHit = {}; return false; }
+        return ScenePhysicsQueries::Raycast(*sd, ps, origin, direction, maxDistance, outHit, ResolveFilterForScript(m_Entity, filter));
+    }
+
+    bool ScriptableEntity::RaycastAll(const glm::vec3& origin,
+                                      const glm::vec3& direction,
+                                      float maxDistance,
+                                      std::vector<SceneHitResult>& outHits,
+                                      const SceneQueryFilter& filter) const {
+        auto* sd = m_Entity.GetSceneData();
+        auto* ps = GetPhysicsScene();
+        if (!sd || !ps) { outHits.clear(); return false; }
+        return ScenePhysicsQueries::RaycastAll(*sd, ps, origin, direction, maxDistance, outHits, ResolveFilterForScript(m_Entity, filter));
+    }
+
+    bool ScriptableEntity::RaycastAny(const glm::vec3& origin,
+                                      const glm::vec3& direction,
+                                      float maxDistance,
+                                      const SceneQueryFilter& filter) const {
+        const auto* sd = m_Entity.GetSceneData();
+        auto* ps = GetPhysicsScene();
+        if (!sd || !ps) return false;
+        return ScenePhysicsQueries::RaycastAny(*sd, ps, origin, direction, maxDistance, ResolveFilterForScript(m_Entity, filter));
+    }
+
+    bool ScriptableEntity::SphereCast(const glm::vec3& origin,
+                                      float radius,
+                                      const glm::vec3& direction,
+                                      float maxDistance,
+                                      SceneHitResult& outHit,
+                                      const SceneQueryFilter& filter) const {
+        auto* sd = m_Entity.GetSceneData();
+        auto* ps = GetPhysicsScene();
+        if (!sd || !ps) { outHit = {}; return false; }
+        return ScenePhysicsQueries::SphereCast(*sd, ps, origin, radius, direction, maxDistance, outHit, ResolveFilterForScript(m_Entity, filter));
+    }
+
+    bool ScriptableEntity::BoxCast(const glm::vec3& center,
+                                   const glm::vec3& halfExtents,
+                                   const glm::quat& orientation,
+                                   const glm::vec3& direction,
+                                   float maxDistance,
+                                   SceneHitResult& outHit,
+                                   const SceneQueryFilter& filter) const {
+        auto* sd = m_Entity.GetSceneData();
+        auto* ps = GetPhysicsScene();
+        if (!sd || !ps) { outHit = {}; return false; }
+        return ScenePhysicsQueries::BoxCast(*sd, ps, center, halfExtents, orientation, direction, maxDistance, outHit, ResolveFilterForScript(m_Entity, filter));
+    }
+
+    bool ScriptableEntity::CapsuleCast(const glm::vec3& center,
+                                       float radius,
+                                       float halfHeight,
+                                       const glm::quat& orientation,
+                                       const glm::vec3& direction,
+                                       float maxDistance,
+                                       SceneHitResult& outHit,
+                                       const SceneQueryFilter& filter) const {
+        auto* sd = m_Entity.GetSceneData();
+        auto* ps = GetPhysicsScene();
+        if (!sd || !ps) { outHit = {}; return false; }
+        return ScenePhysicsQueries::CapsuleCast(*sd, ps, center, radius, halfHeight, orientation, direction, maxDistance, outHit, ResolveFilterForScript(m_Entity, filter));
+    }
+
+    bool ScriptableEntity::OverlapSphere(const glm::vec3& center,
+                                         float radius,
+                                         std::vector<SceneOverlapResult>& outResults,
+                                         const SceneQueryFilter& filter) const {
+        auto* sd = m_Entity.GetSceneData();
+        auto* ps = GetPhysicsScene();
+        if (!sd || !ps) { outResults.clear(); return false; }
+        return ScenePhysicsQueries::OverlapSphere(*sd, ps, center, radius, outResults, ResolveFilterForScript(m_Entity, filter));
+    }
+
+    bool ScriptableEntity::OverlapBox(const glm::vec3& center,
+                                      const glm::vec3& halfExtents,
+                                      const glm::quat& orientation,
+                                      std::vector<SceneOverlapResult>& outResults,
+                                      const SceneQueryFilter& filter) const {
+        auto* sd = m_Entity.GetSceneData();
+        auto* ps = GetPhysicsScene();
+        if (!sd || !ps) { outResults.clear(); return false; }
+        return ScenePhysicsQueries::OverlapBox(*sd, ps, center, halfExtents, orientation, outResults, ResolveFilterForScript(m_Entity, filter));
+    }
+
+    bool ScriptableEntity::OverlapCapsule(const glm::vec3& center,
+                                          float radius,
+                                          float halfHeight,
+                                          const glm::quat& orientation,
+                                          std::vector<SceneOverlapResult>& outResults,
+                                          const SceneQueryFilter& filter) const {
+        auto* sd = m_Entity.GetSceneData();
+        auto* ps = GetPhysicsScene();
+        if (!sd || !ps) { outResults.clear(); return false; }
+        return ScenePhysicsQueries::OverlapCapsule(*sd, ps, center, radius, halfHeight, orientation, outResults, ResolveFilterForScript(m_Entity, filter));
+    }
+
+    bool ScriptableEntity::CollidePoint(const glm::vec3& point,
+                                        std::vector<SceneOverlapResult>& outResults,
+                                        const SceneQueryFilter& filter) const {
+        auto* sd = m_Entity.GetSceneData();
+        auto* ps = GetPhysicsScene();
+        if (!sd || !ps) { outResults.clear(); return false; }
+        return ScenePhysicsQueries::CollidePoint(*sd, ps, point, outResults, ResolveFilterForScript(m_Entity, filter));
+    }
+
+    bool ScriptableEntity::ClosestPoint(const glm::vec3& point,
+                                        float maxDistance,
+                                        SceneHitResult& outHit,
+                                        const SceneQueryFilter& filter) const {
+        auto* sd = m_Entity.GetSceneData();
+        auto* ps = GetPhysicsScene();
+        if (!sd || !ps) { outHit = {}; return false; }
+        return ScenePhysicsQueries::ClosestPoint(*sd, ps, point, maxDistance, outHit, ResolveFilterForScript(m_Entity, filter));
     }
 
     SceneCommandBuffer& ScriptableEntity::GetCommandBuffer() {

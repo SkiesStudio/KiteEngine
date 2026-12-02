@@ -192,7 +192,7 @@ namespace Kite {
         m_PendingImpulse += impulse;
     }
 
-    void CharacterController::Update(float dt) {
+    void CharacterController::Update(float dt, bool bypassAcceleration) {
         if (!m_EnabledInSimulation || !m_Character || dt <= 0.0f || !std::isfinite(dt)) return;
 
         const auto groundState = m_Character->GetGroundState();
@@ -223,7 +223,7 @@ namespace Kite {
             glm::vec3 relHoriz(currentLinearVel.x - groundHoriz.x, 0.0f, currentLinearVel.z - groundHoriz.z);
             const bool hasInput = glm::dot(m_TargetHorizontalVelocity, m_TargetHorizontalVelocity) > 1e-6f;
             const float accelRate = hasInput ? m_Settings.GroundAcceleration : m_Settings.GroundDeceleration;
-            relHoriz = (accelRate > 0.0f)
+            relHoriz = (!bypassAcceleration && accelRate > 0.0f)
                 ? MoveTowardsHoriz(relHoriz, m_TargetHorizontalVelocity, accelRate * dt)
                 : m_TargetHorizontalVelocity;
 

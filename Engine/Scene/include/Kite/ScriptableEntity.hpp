@@ -1,5 +1,6 @@
 #pragma once
 #include <Kite/Entity.hpp>
+#include <Kite/PhysicsHandles.hpp>
 #include <Kite/SceneEventBus.hpp>
 #include <Kite/ScenePhase.hpp>
 #include <Kite/Timestep.hpp>
@@ -8,6 +9,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -46,6 +48,39 @@ namespace Kite {
         glm::vec3 Normal{ 0.0f, 1.0f, 0.0f };
         float Distance = 0.0f;
         float Fraction = 0.0f;
+        uint32_t SubShapeIndex = 0;
+        uint32_t SurfaceTagId = 0;
+        bool IsTrigger = false;
+    };
+
+    enum class SceneQueryTriggerMode : uint8_t {
+        Ignore = 0,
+        Include = 1,
+        TriggersOnly = 2
+    };
+
+    struct SceneMotionTypeMask {
+        static constexpr uint8_t None = 0;
+        static constexpr uint8_t Static = 1u << 0;
+        static constexpr uint8_t Kinematic = 1u << 1;
+        static constexpr uint8_t Dynamic = 1u << 2;
+        static constexpr uint8_t All = Static | Kinematic | Dynamic;
+    };
+
+    struct SceneQueryFilter {
+        uint32_t LayerMask = 0xFFFFFFFFu;
+        SceneQueryTriggerMode TriggerMode = SceneQueryTriggerMode::Ignore;
+        uint8_t MotionTypeMask = SceneMotionTypeMask::All;
+        std::span<const Entity> IgnoreEntities{};
+        std::span<const PhysicsBodyHandle> IgnoreBodies{};
+        entt::entity SourceEntity = entt::null;
+        bool IgnoreSelfHierarchy = false;
+        bool HitBackFaces = false;
+    };
+
+    struct SceneOverlapResult {
+        Entity HitEntity;
+        PhysicsBodyHandle Body{};
         uint32_t SubShapeIndex = 0;
         uint32_t SurfaceTagId = 0;
         bool IsTrigger = false;
@@ -109,6 +144,63 @@ namespace Kite {
         glm::vec3 GetAngularVelocity() const;
         void SetAngularVelocity(const glm::vec3& velocity);
         glm::vec3 GetPointVelocity(const glm::vec3& worldPosition) const;
+        bool Raycast(const glm::vec3& origin,
+                     const glm::vec3& direction,
+                     float maxDistance,
+                     SceneHitResult& outHit,
+                     const SceneQueryFilter& filter = {}) const;
+        bool RaycastAll(const glm::vec3& origin,
+                        const glm::vec3& direction,
+                        float maxDistance,
+                        std::vector<SceneHitResult>& outHits,
+                        const SceneQueryFilter& filter = {}) const;
+        bool RaycastAny(const glm::vec3& origin,
+                        const glm::vec3& direction,
+                        float maxDistance,
+                        const SceneQueryFilter& filter = {}) const;
+        bool SphereCast(const glm::vec3& origin,
+                        float radius,
+                        const glm::vec3& direction,
+                        float maxDistance,
+                        SceneHitResult& outHit,
+                        const SceneQueryFilter& filter = {}) const;
+        bool BoxCast(const glm::vec3& center,
+                     const glm::vec3& halfExtents,
+                     const glm::quat& orientation,
+                     const glm::vec3& direction,
+                     float maxDistance,
+                     SceneHitResult& outHit,
+                     const SceneQueryFilter& filter = {}) const;
+        bool CapsuleCast(const glm::vec3& center,
+                         float radius,
+                         float halfHeight,
+                         const glm::quat& orientation,
+                         const glm::vec3& direction,
+                         float maxDistance,
+                         SceneHitResult& outHit,
+                         const SceneQueryFilter& filter = {}) const;
+        bool OverlapSphere(const glm::vec3& center,
+                           float radius,
+                           std::vector<SceneOverlapResult>& outResults,
+                           const SceneQueryFilter& filter = {}) const;
+        bool OverlapBox(const glm::vec3& center,
+                        const glm::vec3& halfExtents,
+                        const glm::quat& orientation,
+                        std::vector<SceneOverlapResult>& outResults,
+                        const SceneQueryFilter& filter = {}) const;
+        bool OverlapCapsule(const glm::vec3& center,
+                            float radius,
+                            float halfHeight,
+                            const glm::quat& orientation,
+                            std::vector<SceneOverlapResult>& outResults,
+                            const SceneQueryFilter& filter = {}) const;
+        bool CollidePoint(const glm::vec3& point,
+                          std::vector<SceneOverlapResult>& outResults,
+                          const SceneQueryFilter& filter = {}) const;
+        bool ClosestPoint(const glm::vec3& point,
+                          float maxDistance,
+                          SceneHitResult& outHit,
+                          const SceneQueryFilter& filter = {}) const;
 
         // Hierarchy Traversal & Relationship Helpers
         Entity GetParent() const { return m_Entity.GetParent(); }

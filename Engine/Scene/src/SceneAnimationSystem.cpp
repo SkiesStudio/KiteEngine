@@ -11,6 +11,7 @@
 #include <Kite/VFXComponents.hpp>
 #include <Kite/PhysicsScene.hpp>
 #include <Kite/PhysicsJoltInterop.hpp>
+#include <Kite/ScenePhysicsQueries.hpp>
 #include <Kite/JobSystem.hpp>
 #include <Kite/CompiledControllerProgram.hpp>
 #include <Kite/AnimationIK.hpp>
@@ -84,43 +85,6 @@ namespace {
         }
         rigid[3] = mat[3];
         return rigid;
-    }
-
-    void AppendBodyIfValid(std::vector<BodyID>& outBodies, BodyID id) {
-        if (id.IsInvalid()) return;
-        if (std::find(outBodies.begin(), outBodies.end(), id) == outBodies.end()) {
-            outBodies.push_back(id);
-        }
-    }
-
-    void CollectActorIgnoredBodies(entt::registry& registry,
-                                   entt::entity actorEntity,
-                                   const FootIKComponent& footIK,
-                                   std::vector<BodyID>& outBodies) {
-        outBodies.clear();
-        if (auto* ccc = registry.try_get<CharacterControllerComponent>(actorEntity); ccc && ccc->RuntimeController) {
-            AppendBodyIfValid(outBodies, ccc->RuntimeController->GetInnerBodyID());
-        }
-        std::vector<entt::entity> stack{ actorEntity };
-        std::unordered_set<entt::entity> visited;
-        while (!stack.empty()) {
-            const entt::entity curr = stack.back();
-            stack.pop_back();
-            if (!registry.valid(curr) || !visited.insert(curr).second) continue;
-            if (auto* rb = registry.try_get<RigidBody3D>(curr)) {
-                AppendBodyIfValid(outBodies, ToJoltBodyID(rb->RuntimeBodyID));
-            }
-            if (auto* hc = registry.try_get<HierarchyComponent>(curr)) {
-                for (entt::entity child : hc->Children) {
-                    if (registry.valid(child)) {
-                        stack.push_back(child);
-                    }
-                }
-            }
-        }
-        for (BodyID extra : footIK.AdditionalIgnoredBodies) {
-            AppendBodyIfValid(outBodies, extra);
-        }
     }
 
     entt::entity ResolveSocketTargetEntityConst(const SceneData& scene,
@@ -862,7 +826,7 @@ namespace {
                 return static_cast<uint32_t>(a) < static_cast<uint32_t>(b);
             });
             scene.UpdateWorldTransformsParallel(64);
-            std::vector<BodyID> ignoredBodies;
+            std::vector<PhysicsBodyHandle> ignoredBodies;
             for (entt::entity entityID : ikEntities) {
                 auto& ik = registry.get<FootIKComponent>(entityID);
                 auto& ac = registry.get<AnimatorComponent>(entityID);
@@ -882,7 +846,16 @@ namespace {
                     continue;
                 }
 
-                CollectActorIgnoredBodies(registry, entityID, ik, ignoredBodies);
+                ignoredBodies.clear();
+                ScenePhysicsQueries::CollectHierarchyBodies(scene, entityID, ignoredBodies, false, true);
+                for (BodyID extra : ik.AdditionalIgnoredBodies) {
+                    if (!extra.IsInvalid()) {
+                        const PhysicsBodyHandle h = FromJoltBodyID(extra);
+                        if (std::find(ignoredBodies.begin(), ignoredBodies.end(), h) == ignoredBodies.end()) {
+                            ignoredBodies.push_back(h);
+                        }
+                    }
+                }
 
                 const glm::mat4 entityWorld = scene.GetWorldTransform(entityID);
                 const auto traceFn = [&](const TwoBoneIKChainConfig& chain,
@@ -890,10 +863,13 @@ namespace {
                                          const glm::vec3& rayDirWorld,
                                          float maxDistance,
                                          FootContactSample& outSample) -> bool {
-                    RayCastHit hit{};
+                    SceneQueryFilter footFilter;
+                    footFilter.TriggerMode = SceneQueryTriggerMode::Ignore;
+                    footFilter.IgnoreBodies = ignoredBodies;
+                    SceneHitResult hit{};
                     const bool hasHit = chain.SphereRadius > 1e-4f
-                        ? physicsScene->SphereCast(rayOriginWorld, chain.SphereRadius, rayDirWorld, maxDistance, hit, 0xFFFFFFFFu, true, BodyID(), ignoredBodies)
-                        : physicsScene->CastRay(rayOriginWorld, rayDirWorld, maxDistance, hit, 0xFFFFFFFFu, true, BodyID(), ignoredBodies);
+                        ? ScenePhysicsQueries::SphereCast(scene, physicsScene, rayOriginWorld, chain.SphereRadius, rayDirWorld, maxDistance, hit, footFilter)
+                        : ScenePhysicsQueries::Raycast(scene, physicsScene, rayOriginWorld, rayDirWorld, maxDistance, hit, footFilter);
                     if (!hasHit) {
                         return false;
                     }

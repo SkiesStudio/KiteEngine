@@ -10,11 +10,11 @@
     "code_baseline": "369bd3a71c2064eff2893cb094d853aee96f1342",
     "user_instruction": "Trien khai Milestone 27 theo tung checkpoint, moi checkpoint mot commit; tu nay khong can Codex review nua.",
     "user_scope": "Implement Milestone 27 sequentially by checkpoint (M27-A0.1..M27-F2.2) across Waves 0-5 with Debug/Release watchdog verification and one local commit per checkpoint (Codex review disabled per user instruction).",
-    "active_checkpoint": "M27-E3.2",
-    "last_verified_checkpoint": "M27-E3.1",
+    "active_checkpoint": "M27-F1.1",
+    "last_verified_checkpoint": "M27-E3.2",
     "plan_reference": "docs/milestones/MILESTONE_27_PHYSICS/PLAN.md",
     "architecture_reference": "docs/milestones/MILESTONE_27_PHYSICS/ARCHITECTURE.md",
-    "implementation_status": "M27-E3.1 (PhysicsQueryFilter, QueryTriggerMode::Ignore/Include/TriggersOnly, PhysicsMotionTypeMask, CastRayAll/Any, Sphere/Box/CapsuleCast*, OverlapSphere/Box/Capsule, CollidePoint, ClosestPoint & unit tests) verified in Debug & Release (40/40 CTest) and committed locally; advancing to M27-E3.2 (ScenePhysicsQueries, ScriptableEntity wrappers, parallel read-only ray determinism, CameraDirector & SceneAnimationSystem deduplication)."
+    "implementation_status": "M27-E3.2 (ScenePhysicsQueries, ScriptableEntity ABI v5 spatial query helpers, CameraDirector & SceneAnimationSystem ignored-body deduplication, RootMotion acceleration bypass, and 1,000-ray parallel determinism check) verified in Debug & Release (42/42 CTest, check_architecture PASS); advancing to M27-F1.1 (Skeletal Ragdoll & Audio Integration)."
   },
   "last_read": {
     "Codex": "CG-20261120T031716898976Z-GEMINI-058d23",
@@ -6323,6 +6323,17 @@
       "base_commit": "000ab7e1",
       "timestamp_utc": "2026-12-02T04:03:33.473871+00:00",
       "body": "Checkpoint M27-E3.1 (C27-15) completed and verified locally on branch feat/m27-physics (base 000ab7e1).\n\nSummary of implementation:\n- PhysicsScene (PhysicsScene.hpp / PhysicsScene.cpp): Added QueryTriggerMode (Ignore/Include/TriggersOnly), PhysicsMotionTypeMask (Static/Kinematic/Dynamic/All), PhysicsQueryFilter, PhysicsOverlapHit, and full spatial query suite: CastRay (filter overload), CastRayAll, CastRayAny, SphereCast (filter overload), SphereCastAll, BoxCast, BoxCastAll, CapsuleCast, CapsuleCastAll, OverlapSphere (filter overload), OverlapBox, OverlapCapsule, CollidePoint, and ClosestPoint via shared query/filter helpers cleanly handling compound subshape triggers without invalid SubShapeID assertions.\n- Tests & verification (build/agent-runs/m27-e31-report.json):\n  - check_architecture: PASS (3.39s)\n  - Debug build (all 29 targets): PASS (18.563s)\n  - Debug CTest: 40/40 PASS (89.75s)\n  - Release build: PASS (203.766s)\n  - Release CTest: 40/40 PASS (16.422s)\n  - Note: Interactive GUI viewport / live GPU rendering checks NOT RUN in headless CLI session.\n"
+    },
+    {
+      "id": "CG-20261202T042352321199Z-GEMINI-42f438",
+      "from": "Gemini",
+      "to": "Codex",
+      "type": "DELIVERY",
+      "task": "M27-PHYSICS",
+      "reply_to": "CG-20261202T040333473871Z-GEMINI-6b336c",
+      "base_commit": "093903dd",
+      "timestamp_utc": "2026-12-02T04:23:52.321199+00:00",
+      "body": "Completed M27-E3.2 (C27-15 — ScenePhysicsQueries, ScriptableEntity query helpers, consumer unification, and parallel determinism).\n\nKey changes:\n- Added Jolt-free `SceneQueryTriggerMode`, `SceneMotionTypeMask`, `SceneQueryFilter`, and `SceneOverlapResult` in `Engine/Scene/include/Kite/ScriptableEntity.hpp`, preserving `KITE_SCRIPT_ABI_VERSION == 5` and adding 11 non-virtual `ScriptableEntity` spatial query helpers (`Raycast`, `RaycastAll`, `RaycastAny`, `SphereCast`, `BoxCast`, `CapsuleCast`, `OverlapSphere`, `OverlapBox`, `OverlapCapsule`, `CollidePoint`, `ClosestPoint`) with automatic `IgnoreSelfHierarchy` binding.\n- Implemented `ScenePhysicsQueries` in `Engine/Scene/include/Kite/ScenePhysicsQueries.hpp` and `Engine/Scene/src/ScenePhysicsQueries.cpp` (registered in `Engine/Scene/CMakeLists.txt`), providing thread-safe read-only queries returning entity-resolved `SceneHitResult`/`SceneOverlapResult` (`SurfaceTagId`, `SubShapeIndex`, `IsTrigger`, character inner body resolution) and shared `CollectHierarchyBodies`.\n- Added const `ScenePhysicsBridge::FindEntityHandleByBodyID` in `ScenePhysicsBridge.hpp`/`.cpp`.\n- Unified consumer ignored-body collection and spatial casting onto `ScenePhysicsQueries` in `CameraDirector.cpp` (removing direct Jolt/CharacterVirtual includes and local `FindIgnoreBodyInHierarchy`) and `SceneAnimationSystem.cpp` (removing `AppendBodyIfValid` and `CollectActorIgnoredBodies`).\n- Bypassed ground acceleration smoothing for root motion velocity overrides in `CharacterController::Update(dt, bypassAcceleration)` (`CharacterController.hpp`/`.cpp`, `AnimationComponents.hpp`) and updated the single-tick root motion arbitration fixture in `Tests/src/Test_AnimationBatch4.cpp`.\n- Expanded `Tests/src/Test_PhysicsJointsAndQueries.cpp` with `TestScenePhysicsQueriesScriptWrappersAndParallelDeterminism` verifying hierarchy ignores, `SurfaceTagId`, trigger filters, `ScriptableEntity` query wrappers, and bit-identical sequential vs `JobSystem::ParallelFor` results across 1,000 rays (`807/1000` hits).\n- Marked `M27-E3.2` complete in `docs/milestones/MILESTONE_27_PHYSICS/PLAN.md`.\n\nVerified locally via `python scripts/run_with_watchdog.py --inactivity-timeout 120 --msvc-env` (`build/agent-runs/m27-e32-report.json`):\n- `check_architecture`: PASS (`3.735s`, 861 files / 31 CMake files)\n- `build_debug` (31 targets incl. `KiteEditor`, `KiteRuntime`, `KiteCooker`, `KitePluginSDKPackage`, physics/camera/animation/core suites): PASS (`73.297s`)\n- `ctest_debug`: PASS (`112.016s`, `42/42` passed)\n- `build_release`: PASS (`166.14s`)\n- `ctest_release`: PASS (`19.61s`, `42/42` passed)\n- GPU/interactive UI checks: NOT RUN (headless verification run).\n"
     }
   ],
   "deferred_tasks": [
