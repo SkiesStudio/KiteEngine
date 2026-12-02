@@ -3,6 +3,7 @@
 #include <Kite/AssetPreviewPanel.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/PhysicsComponents.hpp>
+#include <Kite/JointComponents.hpp>
 #include <Kite/ScriptComponents.hpp>
 #include <Kite/LightingComponents.hpp>
 #include <Kite/CameraComponents.hpp>
@@ -1434,6 +1435,151 @@ namespace Kite {
             if (m_Scene && m_PhysicsScene) {
                 ScenePhysicsBridge::TeardownEntityPhysics(*m_Scene, static_cast<entt::entity>(entity), m_PhysicsScene);
             }
+        });
+
+        auto drawJointCommon = [&](const char* idTag, JointCommonSettings& j) {
+            ImGui::PushID(idTag);
+            uint64_t connId = static_cast<uint64_t>(j.ConnectedEntityUUID);
+            if (ImGui::InputScalar("Connected Entity UUID", ImGuiDataType_U64, &connId)) {
+                j.ConnectedEntityUUID = UUID(connId);
+            }
+            if (m_Scene) {
+                std::string previewLabel = "World (0)";
+                if (static_cast<uint64_t>(j.ConnectedEntityUUID) != 0) {
+                    const Entity target = m_Scene->GetEntityByUUID(j.ConnectedEntityUUID);
+                    previewLabel = target ? (target.GetName() + " (" + std::to_string(static_cast<uint64_t>(j.ConnectedEntityUUID)) + ")")
+                                          : ("Missing (" + std::to_string(static_cast<uint64_t>(j.ConnectedEntityUUID)) + ")");
+                }
+                if (ImGui::BeginCombo("Connected Body", previewLabel.c_str())) {
+                    if (ImGui::Selectable("World (0)", static_cast<uint64_t>(j.ConnectedEntityUUID) == 0)) {
+                        j.ConnectedEntityUUID = UUID(0);
+                    }
+                    auto view = m_Scene->GetRegistry().view<RigidBody3D, TagComponent, IDComponent>();
+                    for (auto candidate : view) {
+                        if (candidate == static_cast<entt::entity>(entity)) continue;
+                        const UUID cid = view.get<IDComponent>(candidate).ID;
+                        const std::string& cname = view.get<TagComponent>(candidate).Tag;
+                        const std::string label = cname + "##" + std::to_string(static_cast<uint64_t>(cid));
+                        if (ImGui::Selectable(label.c_str(), j.ConnectedEntityUUID == cid)) {
+                            j.ConnectedEntityUUID = cid;
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+            }
+            ImGui::Checkbox("Auto Configure Anchor B", &j.AutoConfigureConnectedAnchor);
+            ImGui::DragFloat3("Local Anchor A", &j.LocalAnchorA.x, 0.01f);
+            ImGui::BeginDisabled(j.AutoConfigureConnectedAnchor);
+            ImGui::DragFloat3("Local Anchor B", &j.LocalAnchorB.x, 0.01f);
+            ImGui::EndDisabled();
+            ImGui::Checkbox("Collide Connected", &j.CollideConnected);
+            ImGui::DragFloat("Break Force (0 = Inf)", &j.BreakForce, 1.0f, 0.0f, 1000000.0f, "%.1f");
+            ImGui::DragFloat("Break Torque (0 = Inf)", &j.BreakTorque, 1.0f, 0.0f, 1000000.0f, "%.1f");
+            if (j.Broken) {
+                ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "Status: BROKEN");
+            } else if (j.RuntimeHandle.IsValid()) {
+                ImGui::Text("Status: ACTIVE (#%u)", j.RuntimeHandle.Index);
+            }
+            ImGui::PopID();
+        };
+
+        DrawComponent<FixedJoint3D>("FixedJoint3D", entity, [&](FixedJoint3D& j) {
+            drawJointCommon("Fixed", j);
+            ImGui::DragFloat3("Local Axis A", &j.LocalAxisA.x, 0.01f);
+            ImGui::DragFloat3("Local Axis B", &j.LocalAxisB.x, 0.01f);
+        });
+        DrawComponent<HingeJoint3D>("HingeJoint3D", entity, [&](HingeJoint3D& j) {
+            drawJointCommon("Hinge", j);
+            ImGui::DragFloat3("Local Axis A", &j.LocalAxisA.x, 0.01f);
+            ImGui::DragFloat3("Local Axis B", &j.LocalAxisB.x, 0.01f);
+            ImGui::DragFloat3("Local Normal A", &j.LocalNormalA.x, 0.01f);
+            ImGui::DragFloat3("Local Normal B", &j.LocalNormalB.x, 0.01f);
+            ImGui::Checkbox("Use Limits", &j.UseLimits);
+            ImGui::BeginDisabled(!j.UseLimits);
+            ImGui::DragFloat("Limits Min (deg)", &j.LimitsMinDeg, 1.0f, -180.0f, 0.0f);
+            ImGui::DragFloat("Limits Max (deg)", &j.LimitsMaxDeg, 1.0f, 0.0f, 180.0f);
+            ImGui::EndDisabled();
+            ImGui::DragFloat("Max Friction Torque", &j.MaxFrictionTorque, 0.1f, 0.0f, 10000.0f);
+            const char* motorModes[] = { "Off", "Velocity", "Position" };
+            int mode = static_cast<int>(j.MotorMode);
+            if (ImGui::Combo("Motor Mode", &mode, motorModes, IM_ARRAYSIZE(motorModes))) {
+                j.MotorMode = static_cast<JointMotorMode>(mode);
+            }
+            if (j.MotorMode == JointMotorMode::Velocity) {
+                ImGui::DragFloat("Target Velocity (deg/s)", &j.TargetVelocityDegPerSec, 1.0f);
+            } else if (j.MotorMode == JointMotorMode::Position) {
+                ImGui::DragFloat("Target Angle (deg)", &j.TargetAngleDeg, 1.0f, -180.0f, 180.0f);
+                ImGui::DragFloat("Spring Frequency", &j.SpringFrequency, 0.1f, 0.0f, 100.0f);
+                ImGui::DragFloat("Spring Damping", &j.SpringDamping, 0.05f, 0.0f, 10.0f);
+            }
+            ImGui::DragFloat("Max Motor Torque", &j.MaxMotorTorque, 1.0f, 0.0f, 1000000.0f);
+        });
+        DrawComponent<SliderJoint3D>("SliderJoint3D", entity, [&](SliderJoint3D& j) {
+            drawJointCommon("Slider", j);
+            ImGui::DragFloat3("Local Axis A", &j.LocalAxisA.x, 0.01f);
+            ImGui::DragFloat3("Local Axis B", &j.LocalAxisB.x, 0.01f);
+            ImGui::DragFloat3("Local Normal A", &j.LocalNormalA.x, 0.01f);
+            ImGui::DragFloat3("Local Normal B", &j.LocalNormalB.x, 0.01f);
+            ImGui::Checkbox("Use Limits", &j.UseLimits);
+            ImGui::BeginDisabled(!j.UseLimits);
+            ImGui::DragFloat("Limits Min (m)", &j.LimitsMin, 0.05f, -1000.0f, 0.0f);
+            ImGui::DragFloat("Limits Max (m)", &j.LimitsMax, 0.05f, 0.0f, 1000.0f);
+            ImGui::EndDisabled();
+            ImGui::DragFloat("Max Friction Force", &j.MaxFrictionForce, 0.1f, 0.0f, 10000.0f);
+            ImGui::Checkbox("Motor Enabled", &j.MotorEnabled);
+            ImGui::BeginDisabled(!j.MotorEnabled);
+            ImGui::Checkbox("Position Mode", &j.MotorPositionMode);
+            if (j.MotorPositionMode) {
+                ImGui::DragFloat("Target Position (m)", &j.TargetPosition, 0.05f);
+                ImGui::DragFloat("Spring Frequency", &j.SpringFrequency, 0.1f, 0.0f, 100.0f);
+                ImGui::DragFloat("Spring Damping", &j.SpringDamping, 0.05f, 0.0f, 10.0f);
+            } else {
+                ImGui::DragFloat("Target Velocity (m/s)", &j.TargetVelocity, 0.1f);
+            }
+            ImGui::DragFloat("Max Motor Force", &j.MaxMotorForce, 1.0f, 0.0f, 1000000.0f);
+            ImGui::EndDisabled();
+        });
+        DrawComponent<DistanceJoint3D>("DistanceJoint3D", entity, [&](DistanceJoint3D& j) {
+            drawJointCommon("Distance", j);
+            ImGui::DragFloat("Min Distance (<0 Auto)", &j.MinDistance, 0.05f, -1.0f, 1000.0f);
+            ImGui::DragFloat("Max Distance (<0 Auto)", &j.MaxDistance, 0.05f, -1.0f, 1000.0f);
+            ImGui::DragFloat("Spring Frequency (0 Rigid)", &j.SpringFrequency, 0.1f, 0.0f, 100.0f);
+            ImGui::DragFloat("Spring Damping", &j.SpringDamping, 0.05f, 0.0f, 10.0f);
+        });
+        DrawComponent<ConeTwistJoint3D>("ConeTwistJoint3D", entity, [&](ConeTwistJoint3D& j) {
+            drawJointCommon("ConeTwist", j);
+            ImGui::DragFloat3("Twist Axis A", &j.LocalTwistAxisA.x, 0.01f);
+            ImGui::DragFloat3("Twist Axis B", &j.LocalTwistAxisB.x, 0.01f);
+            ImGui::DragFloat3("Plane Axis A", &j.LocalPlaneAxisA.x, 0.01f);
+            ImGui::DragFloat3("Plane Axis B", &j.LocalPlaneAxisB.x, 0.01f);
+            ImGui::DragFloat("Half Cone Angle (deg)", &j.HalfConeAngleDeg, 0.5f, 0.0f, 180.0f);
+            ImGui::DragFloat("Plane Half Cone (deg)", &j.PlaneHalfConeAngleDeg, 0.5f, 0.0f, 180.0f);
+            ImGui::DragFloat("Twist Min (deg)", &j.TwistMinDeg, 0.5f, -180.0f, 180.0f);
+            ImGui::DragFloat("Twist Max (deg)", &j.TwistMaxDeg, 0.5f, -180.0f, 180.0f);
+            ImGui::DragFloat("Max Friction Torque", &j.MaxFrictionTorque, 0.1f, 0.0f, 10000.0f);
+        });
+        DrawComponent<SixDOFJoint3D>("SixDOFJoint3D", entity, [&](SixDOFJoint3D& j) {
+            drawJointCommon("SixDOF", j);
+            const char* axisMotions[] = { "Locked", "Limited", "Free" };
+            const char* axisNames[] = { "X", "Y", "Z" };
+            for (int a = 0; a < 3; ++a) {
+                int lm = static_cast<int>(j.LinearMotion[a]);
+                std::string label = std::string("Linear Motion ") + axisNames[a];
+                if (ImGui::Combo(label.c_str(), &lm, axisMotions, IM_ARRAYSIZE(axisMotions))) {
+                    j.LinearMotion[a] = static_cast<SixDOFAxisMotion>(lm);
+                }
+            }
+            for (int a = 0; a < 3; ++a) {
+                int am = static_cast<int>(j.AngularMotion[a]);
+                std::string label = std::string("Angular Motion ") + axisNames[a];
+                if (ImGui::Combo(label.c_str(), &am, axisMotions, IM_ARRAYSIZE(axisMotions))) {
+                    j.AngularMotion[a] = static_cast<SixDOFAxisMotion>(am);
+                }
+            }
+            ImGui::DragFloat3("Linear Limit Min (m)", &j.LinearLimitMin.x, 0.05f);
+            ImGui::DragFloat3("Linear Limit Max (m)", &j.LinearLimitMax.x, 0.05f);
+            ImGui::DragFloat3("Angular Limit Min (deg)", &j.AngularLimitMinDeg.x, 0.5f, -180.0f, 180.0f);
+            ImGui::DragFloat3("Angular Limit Max (deg)", &j.AngularLimitMaxDeg.x, 0.5f, -180.0f, 180.0f);
         });
 
 
@@ -4233,6 +4379,36 @@ namespace Kite {
                     m_PhysicsScene->OptimizeBroadPhase();
                 }
             }
+        });
+        items.push_back({
+            "Physics", "FixedJoint3D", "Welds two bodies or anchors to the static world",
+            entity.HasComponent<FixedJoint3D>(), true,
+            [&]() { entity.AddComponent<FixedJoint3D>(); }
+        });
+        items.push_back({
+            "Physics", "HingeJoint3D", "Revolute door/wheel joint with limits and motor",
+            entity.HasComponent<HingeJoint3D>(), true,
+            [&]() { entity.AddComponent<HingeJoint3D>(); }
+        });
+        items.push_back({
+            "Physics", "SliderJoint3D", "Prismatic piston joint with limits and motor",
+            entity.HasComponent<SliderJoint3D>(), true,
+            [&]() { entity.AddComponent<SliderJoint3D>(); }
+        });
+        items.push_back({
+            "Physics", "DistanceJoint3D", "Rigid or spring distance constraint between two anchors",
+            entity.HasComponent<DistanceJoint3D>(), true,
+            [&]() { entity.AddComponent<DistanceJoint3D>(); }
+        });
+        items.push_back({
+            "Physics", "ConeTwistJoint3D", "Ball/cone-and-twist limit constraint",
+            entity.HasComponent<ConeTwistJoint3D>(), true,
+            [&]() { entity.AddComponent<ConeTwistJoint3D>(); }
+        });
+        items.push_back({
+            "Physics", "SixDOFJoint3D", "Configurable 6-axis linear and angular constraint",
+            entity.HasComponent<SixDOFJoint3D>(), true,
+            [&]() { entity.AddComponent<SixDOFJoint3D>(); }
         });
 
         // --- SCRIPTS CATEGORY ---

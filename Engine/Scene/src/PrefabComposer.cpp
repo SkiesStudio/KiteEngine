@@ -785,6 +785,10 @@ namespace Kite {
             (propertyPath == "FollowTarget" || propertyPath == "LookAtTarget")) return true;
         if (componentName == "BoneSocketComponent" && propertyPath == "TargetEntityUUID") return true;
         if (componentName == "UICanvasComponent" && propertyPath == "DataSourceEntityID") return true;
+        if ((componentName == "FixedJoint3D" || componentName == "HingeJoint3D" ||
+             componentName == "SliderJoint3D" || componentName == "DistanceJoint3D" ||
+             componentName == "ConeTwistJoint3D" || componentName == "SixDOFJoint3D") &&
+            propertyPath == "ConnectedEntityUUID") return true;
         if (componentName == "ScriptStackComponent" && propertyPath.starts_with("Slots[")) {
             return propertyPath.find("].EntityFields.") != std::string_view::npos;
         }

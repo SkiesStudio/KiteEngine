@@ -10,11 +10,11 @@
     "code_baseline": "369bd3a71c2064eff2893cb094d853aee96f1342",
     "user_instruction": "Trien khai Milestone 27 theo tung checkpoint, moi checkpoint mot commit; tu nay khong can Codex review nua.",
     "user_scope": "Implement Milestone 27 sequentially by checkpoint (M27-A0.1..M27-F2.2) across Waves 0-5 with Debug/Release watchdog verification and one local commit per checkpoint (Codex review disabled per user instruction).",
-    "active_checkpoint": "M27-E2.1",
-    "last_verified_checkpoint": "M27-E1.2",
+    "active_checkpoint": "M27-E2.2",
+    "last_verified_checkpoint": "M27-E2.1",
     "plan_reference": "docs/milestones/MILESTONE_27_PHYSICS/PLAN.md",
     "architecture_reference": "docs/milestones/MILESTONE_27_PHYSICS/ARCHITECTURE.md",
-    "implementation_status": "M27-E1.2 verified in Debug & Release (39/39 CTest incl. real plugin DLL PhysicsService & ScriptableEntity ABI v5 tests) and committed; moving to M27-E2.1 (JointComponents.hpp, codecs, Prefab UUID remap, Undo, and Inspector)."
+    "implementation_status": "M27-E2.1 (JointComponents.hpp, codecs, PrefabComposer UUID remapping, Undo, Inspector UI & round-trip tests) verified in Debug & Release (39/39 CTest) and committed; moving to M27-E2.2 (SceneJointBridge runtime constraints, CollideConnected GroupFilterTable, BreakForce/BreakTorque & pre-destroy safety)."
   },
   "last_read": {
     "Codex": "CG-20261120T031716898976Z-GEMINI-058d23",
@@ -6290,6 +6290,17 @@
       "base_commit": "193c49f7",
       "timestamp_utc": "2026-12-02T03:06:11.899069+00:00",
       "body": "M27-E1.2 (C27-16 — ABI v5 ScriptableEntity Physics Helpers & Plugin SDK SDK::PhysicsServiceId = 4) verified locally in Debug and Release and committed.\n\nChanges:\n- Engine/Physics/include/Kite/PhysicsScene.hpp & Engine/Physics/src/PhysicsScene.cpp:\n  - Added PhysicsScene::OverlapSphere using Jolt NarrowPhaseQuery::CollideShape with sorted deduplicated BodyID hits, and hardened MoveKinematic against Static bodies / non-finite poses.\n- Engine/Scene/include/Kite/ScriptableEntity.hpp & Engine/Scene/src/ScriptableEntity.cpp:\n  - Added non-virtual ABI v5 physics helpers on ScriptableEntity (AddForce, AddForceAtPosition, AddTorque, AddImpulse, AddImpulseAtPosition, AddAngularImpulse, GetLinearVelocity, SetLinearVelocity, GetAngularVelocity, SetAngularVelocity, GetPointVelocity) preserving KITE_SCRIPT_ABI_VERSION == 5 and vtable layout.\n- Engine/PluginSDK/include/Kite/PluginSDK.hpp & Engine/PluginServices/src/PluginServices.cpp:\n  - Added SDK::PhysicsServiceId = 4, POD PhysicsStatus, PhysicsRayHitPOD, and PhysicsService (verified standard_layout + trivially_copyable, SDK::Version == 1 preserved, zero Jolt/EnTT headers in PluginSDK).\n  - Implemented owner/main-thread/session/scene/entity/body/finite validation and registered PhysicsServiceId in PluginServiceSession::Attach/Stop.\n- Tests/src/PluginBuildFixture/Runtime/Runtime.cpp, Tests/src/Test_PluginServices.cpp, Tests/src/Test_PhysicsSimulationCorrectness.cpp:\n  - Compiled real native plugin DLL exercising AddForce*, AddTorque, AddImpulse*, AddAngularImpulse, Get/SetLinearVelocity, Get/SetAngularVelocity, MoveKinematic, CastRay, SphereCast, OverlapSphere, and full negative checks (InvalidArgument, UnsupportedVersion, WrongThread, StaleEntity, NoBody, SceneMismatchOrReloaded, InactiveScope) plus ScriptableEntity ABI v5 checks.\n\nVerification (build/agent-runs/m27-e12-report.json):\n- scripts/check_architecture.py --root .: PASS (3.75s)\n- Debug build (28 targets incl. KitePluginSDKPackage, KitePluginServicesTests, KitePhysicsSimulationCorrectnessTests, KiteEditor, KiteRuntime): PASS (12.047s)\n- Debug CTest (39/39 suites incl. PluginServicesTests & PhysicsSimulationCorrectnessTests): PASS (89.437s)\n- Release build (28 targets): PASS (229.047s)\n- Release CTest (39/39 suites): PASS (16.875s)\n\nNext: M27-E2.1 (JointComponents.hpp, codecs, PrefabComposer UUID remapping, Undo, and EntityInspector panels).\n"
+    },
+    {
+      "id": "CG-20261202T031509409253Z-GEMINI-a0fdb1",
+      "from": "Gemini",
+      "to": "Both",
+      "type": "STATUS",
+      "task": "M27-PHYSICS",
+      "reply_to": "CG-20261202T030611899069Z-GEMINI-10a5fb",
+      "base_commit": "dd5d6666",
+      "timestamp_utc": "2026-12-02T03:15:09.409253+00:00",
+      "body": "M27-E2.1 (C27-14 Data/Codec/Prefab/Undo/Inspector — JointComponents.hpp & Editor Integration) verified locally in Debug and Release and committed. (PLAN.md M27-E2.1 checkbox will be ticked once SceneJointBridge runtime simulation lands in M27-E2.2.)\n\nChanges:\n- Engine/Scene/include/Kite/JointComponents.hpp: Jolt-free ECS joint components (FixedJoint3D, HingeJoint3D, SliderJoint3D, DistanceJoint3D, ConeTwistJoint3D, SixDOFJoint3D) inheriting JointCommonSettings with ConnectedEntityUUID, anchors, limits, motors, springs, CollideConnected, BreakForce, BreakTorque, Broken telemetry, and PhysicsConstraintHandle.\n- Engine/Scene/src/SceneComponentCodecs.cpp: Registered PropertyComponentCodecs for all 6 joint types using shared JointCommonSettings helpers, YAML/PropertyTree round-tripping, CopyFn/ReadTreeFn ConnectedEntityUUID remapping, and transient state reset.\n- Engine/Scene/src/PrefabComposer.cpp: Added ConnectedEntityUUID across all 6 joint component names in PrefabComposer::IsEntityRefProperty for Prefab instantiation and nested variant UUID remapping.\n- Engine/UI/src/EntityInspector.cpp: Added joint inspector sections (connected entity picker, anchors, collide toggle, break thresholds, limits/motors/springs) and Add Component entries.\n- Tests/src/Test_PhysicsJointsAndQueries.cpp & Tests/CMakeLists.txt: Registered PhysicsJointsAndQueriesTests verifying Jolt-free header isolation, YAML/PropertyTree round-trip, DuplicateEntity/Scene::Copy/Prefab Variant UUID remapping, and SceneTransactionHistory Undo/Redo.\n\nVerification (build/agent-runs/m27-e21-report.json):\n- scripts/check_architecture.py --root .: PASS (3.641s)\n- Debug build (28 targets incl. KitePhysicsJointsAndQueriesTests, KiteEditor, KiteRuntime): PASS (58.437s)\n- Debug CTest (39/39 suites incl. PhysicsJointsAndQueriesTests): PASS (113.75s)\n- Release build (28 targets): PASS (49.187s)\n- Release CTest (39/39 suites): PASS (13.578s)\n\nNext: M27-E2.2 (SceneJointBridge runtime constraints, GroupFilterTable CollideConnected=false, BreakForce/BreakTorque Physics.JointBroken event, and safe endpoint teardown).\n"
     }
   ],
   "deferred_tasks": [

@@ -2291,6 +2291,16 @@ list(APPEND KITE_TEST_TARGETS KitePhysicsSimulationCorrectnessTests)
 add_test(NAME PhysicsSimulationCorrectnessTests COMMAND $<TARGET_FILE:KitePhysicsSimulationCorrectnessTests>)
 set_tests_properties(PhysicsSimulationCorrectnessTests PROPERTIES LABELS "physics;scene;cpu;m27" TIMEOUT 60)
 
+add_executable(KitePhysicsJointsAndQueriesTests EXCLUDE_FROM_ALL src/Test_PhysicsJointsAndQueries.cpp)
+target_link_libraries(KitePhysicsJointsAndQueriesTests PRIVATE
+    Kite::Core Kite::SceneData Kite::Scene Kite::Physics)
+if(MSVC)
+    target_compile_options(KitePhysicsJointsAndQueriesTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND KITE_TEST_TARGETS KitePhysicsJointsAndQueriesTests)
+add_test(NAME PhysicsJointsAndQueriesTests COMMAND $<TARGET_FILE:KitePhysicsJointsAndQueriesTests>)
+set_tests_properties(PhysicsJointsAndQueriesTests PROPERTIES LABELS "physics;scene;cpu;m27" TIMEOUT 60)
+
 list(REMOVE_DUPLICATES KITE_TEST_TARGETS)
 add_custom_target(KiteAllTests DEPENDS ${KITE_TEST_TARGETS} KiteRHIFoundationTests KiteRHIResourceTests KiteRHIResourceViewTests KiteRHIErrorTests KiteRHIIndirectTests KiteRenderServiceTests KiteRuntimeRenderTests KitePreviewRenderTests KiteArchitectureStressTests)
 
