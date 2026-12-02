@@ -29,7 +29,7 @@ cbuffer VelocitySceneConstants : register(b1, space0) {
     float4x4 u_CurrUnjitteredVP;
     float4x4 u_PrevUnjitteredVP;
     float4x4 u_InvCurrUnjitteredVP;
-    float4   u_VelocityParams;      // x: historyValid (1/0), y: width, z: height, w: reserved
+    float4   u_VelocityParams;      // x: historyValid (1/0), y: width, z: height, w: decalCorrCheckEnabled (1/0)
     float4   u_VelocityReserved[15];
 };
 
@@ -232,6 +232,16 @@ VelocityOutput PSMesh(MeshVSOutput input) {
     float2 velocity = currUV - prevUV;
     float previousDepth = input.PrevClipPos.z / input.PrevClipPos.w;
     if (!all(isfinite(velocity)) || !isfinite(previousDepth)) return MakeVelocity(float2(0.0, 0.0), -1.0);
+
+    int2 maxTexSize = max(int2(u_VelocityParams.yz + 0.5), int2(1, 1));
+    int2 currPx = clamp(int2(floor(input.PositionCS.xy)), int2(0, 0), maxTexSize - 1);
+    float2 currScreenUV = input.PositionCS.xy / float2(maxTexSize);
+    int2 prevPx = clamp(int2(floor((currScreenUV - velocity) * float2(maxTexSize))), int2(0, 0), maxTexSize - 1);
+    uint currDecalHash = u_CurrDecalCorrespondenceHash.Load(int3(currPx, 0));
+    uint prevDecalHash = u_PrevDecalCorrespondenceHash.Load(int3(prevPx, 0));
+    if (u_VelocityParams.w > 0.5 && currDecalHash != prevDecalHash) {
+        previousDepth = -1.0;
+    }
     return MakeVelocity(velocity, previousDepth);
 }
 

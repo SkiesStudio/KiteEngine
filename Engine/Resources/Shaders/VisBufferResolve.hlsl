@@ -802,7 +802,16 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
         out_ReceiverNormal[px] = float4(N, 1.0);
         out_ReceiverMaterial[px] = float4(roughness, metallic, ao, eval.ReflectionEnabled);
 
+        uint decalCorrHash = g_DecalCorrespondenceHash.Load(int3(px, 0));
         uint corrID = ComputeVisCorrespondenceID(inst.IdentityAndGeneration.x, rec.GeometryGeneration, u_ResolveConfigParams.w);
+        if (decalCorrHash != 0u) {
+            corrID ^= decalCorrHash;
+            corrID *= 0x85EBCA77u;
+            corrID ^= (corrID >> 16u);
+            if (corrID == 0u) {
+                corrID = 1u;
+            }
+        }
         out_CorrespondenceID[px] = corrID;
 
         float4 prevW0 = KiteInstanceTransformPrevPoint(inst, v0.Position);

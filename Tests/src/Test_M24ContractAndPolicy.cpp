@@ -316,6 +316,32 @@ namespace {
 
             M24_CHECK(!M23GraphContract::ValidateM24PassOrder(validActiveOrder, idleRoute, err) && !err.empty(),
                       "M24-A1: Rejects DecalTileCull/DecalProject executing when zero-decal bypass is active");
+
+            // 6b. M24-C2.1 RT receiver vs secondary-hit material policy verification
+            SceneRenderSettings rtReq = defaultSettings;
+            rtReq.EnableRayTracing = true;
+            const auto deferredRtRoute = ResolveEffectiveViewRoute(fullPolicy, rtReq, baseInput);
+            M24_CHECK(deferredRtRoute.RayTracingMode == RayTracingIntegrationMode::DeferredPendingM16RT &&
+                      deferredRtRoute.DecalRoute == EffectiveDecalRoute::NativeDBuffer,
+                      "M24-C2.1: DeferredPendingM16RT keeps NativeDBuffer active on primary camera view");
+
+            const auto offPrim = ResolveDecalRayTracingHitPolicy(activeDecalRoute, DecalRayTracingRayKind::PrimaryCameraVisible);
+            const auto offSec  = ResolveDecalRayTracingHitPolicy(activeDecalRoute, DecalRayTracingRayKind::SecondaryReflectionOrGI);
+            M24_CHECK(offPrim.UseCameraDBufferOnReceiver && offPrim.EvaluateHitGeometryOwnMaterial && !offPrim.RayTracingActive &&
+                      !offSec.UseCameraDBufferOnReceiver && offSec.EvaluateHitGeometryOwnMaterial && !offSec.RayTracingActive,
+                      "M24-C2.1: RT Off uses camera DBuffer on primary receiver and hit geometry material on secondary bounces");
+
+            EffectiveViewRouteDecision activeRtContractRoute = deferredRtRoute;
+            activeRtContractRoute.RayTracingMode = RayTracingIntegrationMode::ActiveM16RT;
+            const auto rtOnPrim = ResolveDecalRayTracingHitPolicy(activeRtContractRoute, DecalRayTracingRayKind::PrimaryCameraVisible);
+            const auto rtOnSec  = ResolveDecalRayTracingHitPolicy(activeRtContractRoute, DecalRayTracingRayKind::SecondaryReflectionOrGI);
+            M24_CHECK(rtOnPrim.RayTracingActive && rtOnPrim.UseCameraDBufferOnReceiver &&
+                      rtOnSec.RayTracingActive && !rtOnSec.UseCameraDBufferOnReceiver && rtOnSec.EvaluateHitGeometryOwnMaterial,
+                      "M24-C2.1: Active M16 RT contract applies DBuffer to primary receiver and base hit material to secondary hits");
+
+            const auto fbPrim = ResolveDecalRayTracingHitPolicy(tier0DeviceRoute, DecalRayTracingRayKind::PrimaryCameraVisible);
+            M24_CHECK(!fbPrim.UseCameraDBufferOnReceiver && fbPrim.EvaluateHitGeometryOwnMaterial,
+                      "M24-C2.1: FallbackBaseSurface disables camera DBuffer cleanly");
         }
 
         // 7. RenderTransientGraph Stage 1/2 aliasing verification
@@ -984,6 +1010,24 @@ namespace {
                 if (!envRes || envRes->Space != 2u || envRes->BindPoint != 11u ||
                     !respRes || respRes->Space != 2u || respRes->BindPoint != 12u) {
                     std::cerr << "FAIL: VisBuffer space2 reflection output UAVs (u11/u12) missing or misbound\n";
+                    return finish(false);
+                }
+            }
+
+            // M24-C2.1: Verify Velocity.hlsl PSMesh binds space2 t0/t1 and VisBufferResolve.hlsl binds space8 t8 consistently
+            for (const auto* refl : { &velDxil.Reflection, &velSpv.Reflection }) {
+                const auto* currDec = refl->FindResource("u_CurrDecalCorrespondenceHash");
+                const auto* prevDec = refl->FindResource("u_PrevDecalCorrespondenceHash");
+                if (!currDec || currDec->Space != 2u || currDec->BindPoint != 0u ||
+                    !prevDec || prevDec->Space != 2u || prevDec->BindPoint != 1u) {
+                    std::cerr << "FAIL: Velocity.hlsl space2 decal correspondence SRVs (t0/t1) missing or misbound\n";
+                    return finish(false);
+                }
+            }
+            for (const auto* refl : { &visDxil.Reflection, &visSpv.Reflection }) {
+                const auto* decCorr = refl->FindResource("g_DecalCorrespondenceHash");
+                if (!decCorr || decCorr->Space != 8u || decCorr->BindPoint != 8u) {
+                    std::cerr << "FAIL: VisBufferResolve.hlsl space8 t8 g_DecalCorrespondenceHash missing or misbound\n";
                     return finish(false);
                 }
             }

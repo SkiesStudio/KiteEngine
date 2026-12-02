@@ -500,6 +500,32 @@ namespace Kite {
         return out;
     }
 
+    DecalRayTracingHitPolicy ResolveDecalRayTracingHitPolicy(const EffectiveViewRouteDecision& route,
+                                                             DecalRayTracingRayKind rayKind) {
+        DecalRayTracingHitPolicy policy{};
+        policy.RayTracingActive = (route.RayTracingMode == RayTracingIntegrationMode::ActiveM16RT);
+        policy.EvaluateHitGeometryOwnMaterial = true;
+
+        if (rayKind == DecalRayTracingRayKind::SecondaryReflectionOrGI) {
+            policy.UseCameraDBufferOnReceiver = false;
+            policy.PolicyReason = policy.RayTracingActive
+                ? "m16_rt_secondary_hit_uses_hit_material_directly"
+                : "rt_off_secondary_bounce_uses_hit_material_directly";
+            return policy;
+        }
+
+        if (route.DecalRoute == EffectiveDecalRoute::NativeDBuffer) {
+            policy.UseCameraDBufferOnReceiver = true;
+            policy.PolicyReason = policy.RayTracingActive
+                ? "m16_rt_camera_receiver_uses_decal_dbuffer"
+                : "rt_off_camera_receiver_uses_decal_dbuffer";
+        } else {
+            policy.UseCameraDBufferOnReceiver = false;
+            policy.PolicyReason = "camera_receiver_base_surface_decal_inactive";
+        }
+        return policy;
+    }
+
     MaterialVisibilityEligibility ClassifyMaterialVisibilityEligibility(const EffectiveViewRouteDecision& route,
                                                                         SurfaceType surface,
                                                                         bool isSkeletal,

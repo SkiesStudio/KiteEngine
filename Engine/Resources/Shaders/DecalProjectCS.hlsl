@@ -83,6 +83,16 @@ uint HashDecalUint(uint x) {
     return x;
 }
 
+uint HashQuantizedFloat4(float4 v) {
+    float4 c = clamp(v, -16384.0, 16384.0) * 1024.0;
+    int4 q = int4(floor(c + 0.5));
+    uint h = asuint(q.x);
+    h = HashDecalUint(h ^ asuint(q.y));
+    h = HashDecalUint(h ^ asuint(q.z));
+    h = HashDecalUint(h ^ asuint(q.w));
+    return h;
+}
+
 float3 UnprojectDecalWorld(float ndcX, float ndcY, float depthZ) {
     float4 clipH = mul(u_DecalPass.InvViewProjection, float4(ndcX, ndcY, depthZ, 1.0));
     float invW = (abs(clipH.w) > 1e-6) ? (1.0 / clipH.w) : 1.0;
@@ -152,6 +162,10 @@ void CSMain(uint3 dtid : SV_DispatchThreadID, uint3 groupId : SV_GroupID) {
 
     float3 dPdx = ComputeAnalyticPlanePixelDelta(ndcX + 2.0 * rcpW, ndcY, depth, zProbe, worldPos, geomN);
     float3 dPdy = ComputeAnalyticPlanePixelDelta(ndcX, ndcY - 2.0 * rcpH, depth, zProbe, worldPos, geomN);
+    float2 unjitDeltaPx = float2(
+        -u_DecalPass.Reserved0.x * float(width),
+        u_DecalPass.Reserved0.y * float(height));
+    float3 corrWorldPos = worldPos + dPdx * unjitDeltaPx.x + dPdy * unjitDeltaPx.y;
 
     uint activeDecalCount = min(u_DecalPass.TileGridAndCounts.z, KITE_MAX_DECALS_PER_VIEW);
     uint tileBase = tileIdx * KITE_MAX_DECALS_PER_TILE;
@@ -302,8 +316,20 @@ void CSMain(uint3 dtid : SV_DispatchThreadID, uint3 groupId : SV_GroupID) {
             accumReplaceNumerator = isLin * alpha + accumReplaceNumerator * (1.0 - alpha);
         }
 
-        uint2 qUV = uint2(clamp(floor((localPos.xy + 0.5) * 64.0), 0.0, 64.0));
-        uint layerSeed = HashDecalUint(d.MaskAndCorrespondence.y ^ ((qUV.x + 1u) * 73856093u) ^ ((qUV.y + 1u) * 19349663u));
+        float3 corrLocalPos = KiteTransformWorldToDecalLocal(d, corrWorldPos);
+        uint2 qUV = uint2(clamp(floor((corrLocalPos.xy + 0.5) * 64.0), 0.0, 64.0));
+        uint matGen = max(d.TextureHandlesAndFlags.y, 1u);
+        uint w2lHash = HashQuantizedFloat4(d.WorldToLocalRow0);
+        w2lHash = HashDecalUint(w2lHash ^ HashQuantizedFloat4(d.WorldToLocalRow1));
+        w2lHash = HashDecalUint(w2lHash ^ HashQuantizedFloat4(d.WorldToLocalRow2));
+        w2lHash = HashDecalUint(w2lHash ^ HashQuantizedFloat4(d.WorldToLocalRow3));
+        uint layerSeed = HashDecalUint(
+            d.MaskAndCorrespondence.y ^
+            (matGen * 0x9E3779B9u) ^
+            w2lHash ^
+            d.TextureHandlesAndFlags.w ^
+            ((qUV.x + 1u) * 73856093u) ^
+            ((qUV.y + 1u) * 19349663u));
         correspondenceHash = HashDecalUint(correspondenceHash ^ layerSeed);
         if (correspondenceHash == 0u) {
             correspondenceHash = 1u;

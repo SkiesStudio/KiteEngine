@@ -79,6 +79,7 @@ namespace Kite::Passes {
         nri::Descriptor* SkinDrawConstantsCBV = nullptr;
         uint32_t& DrawCallCount;
         nri::DescriptorSet* PreparedVelocitySpace2Set = nullptr;
+        bool EnableDecalCorrespondenceCheck = false;
     };
 
     struct ReactiveMaskRecordInputs {
@@ -102,6 +103,7 @@ namespace Kite::Passes {
         nri::Descriptor* SkinDrawConstantsCBV = nullptr;
         uint32_t& DrawCallCount;
         nri::DescriptorSet* PreparedVelocitySpace2Set = nullptr;
+        bool EnableDecalCorrespondenceCheck = false;
     };
 
     struct GeometrySurfaceFrameBinding {
@@ -151,6 +153,9 @@ namespace Kite::Passes {
         RenderGraph::Resource VisReceiverNormal = UINT32_MAX;
         const RHI::RHITexture* VisReceiverNormalTex = nullptr;
         nri::DescriptorSet* ForwardOcclusionSet = nullptr;
+        RenderGraph::Resource CurrDecalHashRes = UINT32_MAX;
+        RenderGraph::Resource PrevDecalHashRes = UINT32_MAX;
+        bool EnableDecalCorrespondenceCheck = false;
     };
 
     class GeometrySurfacePass final : public IRenderPass {
@@ -252,7 +257,9 @@ namespace Kite::Passes {
         static void DeclareMotionVectors(RenderGraph& graph,
                                          RenderGraph::Resource sceneDepth,
                                          RenderGraph::Resource velocityTarget,
-                                         RenderGraph::Resource motionPreviousDepth);
+                                         RenderGraph::Resource motionPreviousDepth,
+                                         RenderGraph::Resource currDecalHash = UINT32_MAX,
+                                         RenderGraph::Resource prevDecalHash = UINT32_MAX);
         bool PrepareMotionVectors(RenderGraph& graph,
                                   const RHI::RHIDevice& device,
                                   ViewContext& viewCtx,

@@ -401,6 +401,9 @@ namespace Kite {
         const RHI::RHITexture* GetLastDecalDBufferNormalTexture() const;
         const RHI::RHITexture* GetLastDecalDBufferRoughMetalTexture() const;
         const RHI::RHITexture* GetLastDecalCorrespondenceTexture() const;
+        const RHI::RHITexture* GetLastPrevDecalCorrespondenceTexture() const;
+        uint32_t GetDecalCachedMaterialGenerationForTest(const std::string& materialPath) const;
+        size_t GetDecalPendingRetiredLeaseCountForTest() const;
         RHI::RHIResourceLayout GetLastDecalDBufferResourceLayout() const;
         DecalOverflowTelemetry GetLastDecalOverflowTelemetry() const;
         bool ReadbackLastDecalTileCullForTest(std::vector<uint32_t>& outTileCounts,
@@ -593,7 +596,18 @@ namespace Kite {
         const RHI::RHITexture* m_LastDecalDBufferNormal = nullptr;
         const RHI::RHITexture* m_LastDecalDBufferRoughMetal = nullptr;
         const RHI::RHITexture* m_LastDecalCorrespondence = nullptr;
+        const RHI::RHITexture* m_LastPrevDecalCorrespondence = nullptr;
         RHI::RHIResourceLayout m_LastDecalDBufferLayout = RHI::RHIResourceLayout::ShaderResourceStorage;
+        struct ViewDecalCorrespondenceHistory {
+            std::array<RHI::RHITexture, 2> Hashes;
+            uint32_t Width = 0u;
+            uint32_t Height = 0u;
+            uint64_t DeviceEpoch = 0ull;
+            uint32_t CurrSlot = 0u;
+            bool HasPrevValid = false;
+            bool PrevHadActiveDecals = false;
+        };
+        std::unordered_map<uint64_t, ViewDecalCorrespondenceHistory> m_DecalViewHistories;
         uint32_t m_LastDecalDispatchWidth = 0u;
         uint32_t m_LastDecalDispatchHeight = 0u;
         const RHI::RHITexture* m_LastOpaqueSceneNormal = nullptr;

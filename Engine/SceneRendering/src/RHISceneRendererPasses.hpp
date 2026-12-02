@@ -28,5 +28,6 @@ namespace Kite {
         RenderPassCapabilities capabilities;
         ViewClearMode clearMode;
         ViewPixelRect viewportPixelRect;
+        bool requestRayTracing = false;
     };
 }

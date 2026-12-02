@@ -461,6 +461,8 @@ namespace Kite {
         m_LastDecalDBufferNormal = nullptr;
         m_LastDecalDBufferRoughMetal = nullptr;
         m_LastDecalCorrespondence = nullptr;
+        m_LastPrevDecalCorrespondence = nullptr;
+        m_DecalViewHistories.clear();
         m_LastDecalDBufferLayout = RHIResourceLayout::ShaderResourceStorage;
         m_LastDecalDispatchWidth = 0u;
         m_LastDecalDispatchHeight = 0u;
@@ -1003,6 +1005,18 @@ namespace Kite {
 
     const RHI::RHITexture* RHISceneRenderer::GetLastDecalCorrespondenceTexture() const {
         return m_LastDecalCorrespondence;
+    }
+
+    const RHI::RHITexture* RHISceneRenderer::GetLastPrevDecalCorrespondenceTexture() const {
+        return m_LastPrevDecalCorrespondence;
+    }
+
+    uint32_t RHISceneRenderer::GetDecalCachedMaterialGenerationForTest(const std::string& materialPath) const {
+        return m_DecalBufferPass ? m_DecalBufferPass->GetCachedMaterialGeneration(materialPath) : 0u;
+    }
+
+    size_t RHISceneRenderer::GetDecalPendingRetiredLeaseCountForTest() const {
+        return m_DecalBufferPass ? m_DecalBufferPass->GetPendingRetiredLeaseCount() : 0u;
     }
 
     RHI::RHIResourceLayout RHISceneRenderer::GetLastDecalDBufferResourceLayout() const {
@@ -1731,7 +1745,7 @@ namespace Kite {
              passCapabilities.IndexedIndirect, passCapabilities.DrawIndirectCount,
              passCapabilities.VisibilityBuffer, passCapabilities.BindlessMaterials,
              passCapabilities.MeshShaders, passCapabilities.ClusteredForwardPlus},
-            clearMode, pixelRect
+            clearMode, pixelRect, effectiveRequestedSettings.EnableRayTracing
         });
     }
 

@@ -726,14 +726,24 @@ namespace Kite::Passes {
     void GeometrySurfacePass::DeclareMotionVectors(RenderGraph& graph,
                                                    RenderGraph::Resource sceneDepth,
                                                    RenderGraph::Resource velocityTarget,
-                                                   RenderGraph::Resource motionPreviousDepth) {
+                                                   RenderGraph::Resource motionPreviousDepth,
+                                                   RenderGraph::Resource currDecalHash,
+                                                   RenderGraph::Resource prevDecalHash) {
         using Layout = RHIResourceLayout;
         using Access = RenderGraph::Access;
         using Load = RenderGraph::Load;
-        graph.AddPass("MotionVectors", {
+        std::vector<RenderGraph::Use> uses = {
             { sceneDepth, Layout::DepthStencilWrite, Access::Write, Load::Load },
             { velocityTarget, Layout::ColorAttachment, Access::Write, Load::Clear },
-            { motionPreviousDepth, Layout::ColorAttachment, Access::Write, Load::Clear } });
+            { motionPreviousDepth, Layout::ColorAttachment, Access::Write, Load::Clear }
+        };
+        if (currDecalHash != UINT32_MAX) {
+            uses.push_back({ currDecalHash, Layout::ShaderResource, Access::Read, Load::None });
+        }
+        if (prevDecalHash != UINT32_MAX && prevDecalHash != currDecalHash) {
+            uses.push_back({ prevDecalHash, Layout::ShaderResource, Access::Read, Load::None });
+        }
+        graph.AddPass("MotionVectors", std::move(uses));
     }
 
     bool GeometrySurfacePass::PrepareMotionVectors(RenderGraph& graph,
@@ -798,7 +808,7 @@ namespace Kite::Passes {
             i.TemporalSelection.HistoryValid ? 1.0f : 0.0f,
             static_cast<float>(i.Width),
             static_cast<float>(i.Height),
-            0.0f);
+            i.EnableDecalCorrespondenceCheck ? 1.0f : 0.0f);
         auto& ubo = recorder.Uniform();
         if (!ubo.UpdateData(&velScene, sizeof(velScene))) return false;
 
@@ -1229,7 +1239,8 @@ namespace Kite::Passes {
                 break;
             }
             case GeometrySurfaceMode::MotionVectors:
-                DeclareMotionVectors(graph, f.SceneDepth, f.Velocity, f.MotionPreviousDepth);
+                DeclareMotionVectors(graph, f.SceneDepth, f.Velocity, f.MotionPreviousDepth,
+                                     f.CurrDecalHashRes, f.PrevDecalHashRes);
                 break;
             case GeometrySurfaceMode::ReactiveMask:
                 DeclareReactiveMask(graph, f.SceneDepth, f.Reactive);
@@ -1411,7 +1422,7 @@ namespace Kite::Passes {
                       f.RenderParticles, f.VFXPass, f.FrameState,
                       f.ViewProjectionZO, f.UnjitteredViewProjectionZO, f.TemporalSelection,
                       f.ForwardDescriptorPool, f.DefaultDescriptorSet, f.SkinningPaletteSet, f.SkinDrawConstantsCBV,
-                      drawRef, f.PreparedVelocitySpace2Set },
+                      drawRef, f.PreparedVelocitySpace2Set, f.EnableDecalCorrespondenceCheck },
                     recorder);
                 break;
             case GeometrySurfaceMode::ReactiveMask:

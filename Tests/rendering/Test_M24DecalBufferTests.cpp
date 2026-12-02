@@ -198,6 +198,43 @@ namespace {
         return out;
     }
 
+    std::vector<float> ReadbackR32Float(const RHITexture& tex, RHIResourceLayout currentLayout = RHIResourceLayout::ShaderResource) {
+        auto& device = RHIDevice::Get();
+        const uint32_t w = tex.GetWidth();
+        const uint32_t h = tex.GetHeight();
+        if (!w || !h) return {};
+        const uint32_t rawRow = w * 4u;
+        const uint32_t align = std::max<uint32_t>(
+            1u, device.GetNRICore().GetDeviceDesc(*device.GetNRIDevice()).memoryAlignment.uploadBufferTextureRow);
+        const uint32_t rowPitch = (rawRow + align - 1u) & ~(align - 1u);
+        RHIBufferDesc desc{};
+        desc.Size = static_cast<uint64_t>(rowPitch) * h;
+        desc.MemoryLocation = RHIMemoryLocation::HostReadback;
+        RHIBuffer rb;
+        RHICommandBuffer cmd;
+        if (!rb.Init(desc) || !cmd.Init() || !cmd.Begin()) return {};
+        cmd.TransitionTexture(tex.GetNative(), currentLayout, RHIResourceLayout::CopySource);
+        nri::TextureDataLayoutDesc layout{};
+        layout.rowPitch = rowPitch;
+        layout.slicePitch = static_cast<uint64_t>(rowPitch) * h;
+        nri::TextureRegionDesc region{};
+        region.width = static_cast<nri::Dim_t>(w);
+        region.height = static_cast<nri::Dim_t>(h);
+        region.depth = 1u;
+        cmd.ReadbackTextureToBuffer(*rb.GetNative(), layout, *tex.GetNative(), region);
+        cmd.TransitionTexture(tex.GetNative(), RHIResourceLayout::CopySource, currentLayout);
+        if (!cmd.End() || !cmd.Submit() || !device.WaitIdle()) return {};
+        const auto* ptr = static_cast<const uint8_t*>(rb.Map());
+        if (!ptr) return {};
+        std::vector<float> out(static_cast<size_t>(w) * h);
+        for (uint32_t y = 0u; y < h; ++y) {
+            const auto* row = reinterpret_cast<const float*>(ptr + static_cast<size_t>(y) * rowPitch);
+            std::memcpy(out.data() + static_cast<size_t>(y) * w, row, rawRow);
+        }
+        rb.Unmap();
+        return out;
+    }
+
     std::vector<glm::vec2> ReadbackRG16F(const RHITexture& tex, RHIResourceLayout currentLayout = RHIResourceLayout::ShaderResource) {
         auto& device = RHIDevice::Get();
         const uint32_t w = tex.GetWidth();
@@ -549,6 +586,19 @@ namespace {
         x *= 0x846ca68bu;
         x ^= x >> 16;
         return x;
+    }
+
+    uint32_t HashQuantizedVec4CPU(const glm::vec4& v) {
+        auto qComponent = [](float c) -> uint32_t {
+            const float scaled = std::clamp(c, -16384.0f, 16384.0f) * 1024.0f;
+            const int32_t qi = static_cast<int32_t>(std::floor(scaled + 0.5f));
+            return static_cast<uint32_t>(qi);
+        };
+        uint32_t h = qComponent(v.x);
+        h = HashDecalUintCPU(h ^ qComponent(v.y));
+        h = HashDecalUintCPU(h ^ qComponent(v.z));
+        h = HashDecalUintCPU(h ^ qComponent(v.w));
+        return h;
     }
 
     uint32_t HashDecalCorrespondenceSeedCPU(const RenderDecalVolume& decal, uint32_t stableKey) {
@@ -935,7 +985,19 @@ namespace {
             const uint32_t qx = static_cast<uint32_t>(std::clamp(std::floor((localPos.x + 0.5f) * 64.0f), 0.0f, 64.0f));
             const uint32_t qy = static_cast<uint32_t>(std::clamp(std::floor((localPos.y + 0.5f) * 64.0f), 0.0f, 64.0f));
             const uint32_t seed = HashDecalCorrespondenceSeedCPU(d, item.StableKey);
-            const uint32_t layerSeed = HashDecalUintCPU(seed ^ ((qx + 1u) * 73856093u) ^ ((qy + 1u) * 19349663u));
+            const uint32_t matGen = 1u;
+            uint32_t w2lHash = HashQuantizedVec4CPU(w2lT[0]);
+            w2lHash = HashDecalUintCPU(w2lHash ^ HashQuantizedVec4CPU(w2lT[1]));
+            w2lHash = HashDecalUintCPU(w2lHash ^ HashQuantizedVec4CPU(w2lT[2]));
+            w2lHash = HashDecalUintCPU(w2lHash ^ HashQuantizedVec4CPU(w2lT[3]));
+            const uint32_t packedFlags = PackDecalGPUFlags(d.ChannelMask, d.NormalBlendMode, d.SortOrder);
+            const uint32_t layerSeed = HashDecalUintCPU(
+                seed ^
+                (matGen * 0x9E3779B9u) ^
+                w2lHash ^
+                packedFlags ^
+                ((qx + 1u) * 73856093u) ^
+                ((qy + 1u) * 19349663u));
             corr = HashDecalUintCPU(corr ^ layerSeed);
             if (corr == 0u) corr = 1u;
         }
@@ -3325,6 +3387,679 @@ namespace {
         return true;
     }
 
+    bool RunSubtestJ_TemporalCorrespondenceAndTAARejection(RHIType backend,
+                                                           RHIDevice& device,
+                                                           RHISceneRenderer& renderer,
+                                                           const std::filesystem::path& tempDir) {
+        std::filesystem::create_directories(tempDir);
+        const std::string tag = (backend == RHIType::Vulkan) ? "vk" : "dx12";
+        const std::string decRedRel   = "m24_decal_buffer_temp/m24_subJ_red_" + tag + ".kiteasset";
+        const std::string decGreenRel = "m24_decal_buffer_temp/m24_subJ_green_" + tag + ".kiteasset";
+        const std::string decBlueRel  = "m24_decal_buffer_temp/m24_subJ_blue_" + tag + ".kiteasset";
+
+        auto writeSolidDecalAsset = [&](const std::string& rel, float r, float g, float b) {
+            std::string s = "MaterialAsset:\n  SurfaceType: Opaque\n";
+            s += "  AlbedoColor: [" + std::to_string(r) + ", " + std::to_string(g) + ", " + std::to_string(b) + ", 1.0]\n";
+            s += "  Roughness: 0.92\n  Metallic: 0.0\n";
+            return WriteTextFile(tempDir / std::filesystem::path(rel).filename(), s);
+        };
+        M24_DBUF_CHECK(writeSolidDecalAsset(decRedRel, 0.96f, 0.02f, 0.02f) &&
+                       writeSolidDecalAsset(decGreenRel, 0.02f, 0.92f, 0.04f) &&
+                       writeSolidDecalAsset(decBlueRel, 0.03f, 0.16f, 0.96f),
+                       "SubJ write decal assets failed");
+
+        auto makeQuad = [&](float hw, float hh, const std::string& name) {
+            return RHIMesh::CreateFromRaw(
+                { { -hw, -hh, 0.0f }, { hw, -hh, 0.0f }, { hw, hh, 0.0f }, { -hw, hh, 0.0f } },
+                { 0u, 1u, 2u, 0u, 2u, 3u },
+                std::vector<glm::vec3>(4u, { 0.0f, 0.0f, 1.0f }),
+                { { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.0f, 1.0f } },
+                glm::vec4(1.0f), name);
+        };
+        auto wallQuad = makeQuad(0.75f, 0.65f, "M24_SubJ_Wall");
+        M24_DBUF_CHECK(wallQuad && wallQuad->IsValid(), "SubJ wallQuad invalid");
+
+        RHIMaterialDesc mdWhite{};
+        mdWhite.ShadingModel = RHIShadingModel::SolidColor;
+        mdWhite.SurfaceType = SurfaceType::Opaque;
+        mdWhite.BaseColor = { 0.55f, 0.55f, 0.55f, 1.0f };
+        mdWhite.Roughness = 0.92f;
+        auto matWhite = std::make_shared<RHIMaterial>(mdWhite);
+
+        constexpr uint32_t W = 256u;
+        constexpr uint32_t H = 160u;
+        PerspectiveCamera cam(58.0f, static_cast<float>(W) / static_cast<float>(H), 0.1f, 100.0f);
+        cam.SetPosition({ 0.0f, 0.0f, 1.5f });
+
+        auto makeTAASettings = [](GeometryVisibilityMode geomMode) {
+            SceneRenderSettings s{};
+            s.GeometryRouteMode = geomMode;
+            s.EnableBindlessMaterials = true;
+            s.EnableDecals = true;
+            s.EnableTAA = true;
+            s.EnableGTAO = false;
+            s.EnableSSR = false;
+            s.EnableToneMapping = false;
+            s.EnableSkybox = false;
+            s.EnableShadows = false;
+            s.EnableParticles = false;
+            s.EnableStudioLightLobes = false;
+            return s;
+        };
+
+        // -----------------------------------------------------------------
+        // Part 1: Forward+ TAA invalidation across Spawn, Static Jitter,
+        //         Move, Re-Sort, >0 -> 0 Remove, Sub-Capture, CameraCut, Resize
+        // -----------------------------------------------------------------
+        {
+            RenderWorld world{};
+            world.SceneRevision = 401u;
+            world.DirectionalLight = RenderDirectionalLight{};
+            world.DirectionalLight->Direction = glm::normalize(glm::vec3(0.45f, 0.50f, 0.70f));
+            world.DirectionalLight->Intensity = 1.35f;
+            world.DirectionalLight->AmbientIntensity = 0.30f;
+            world.DirectionalLight->CastsShadows = false;
+
+            auto makeInst = [&](uint32_t id, const glm::vec3& pos) {
+                RenderMeshInstance inst{};
+                inst.EntityID = id;
+                inst.StableUUID = id;
+                inst.NativeMesh = wallQuad;
+                inst.NativeView = wallQuad->CaptureView();
+                inst.WorldTransform = glm::translate(glm::mat4(1.0f), pos);
+                inst.Material.RHIMaterialAsset = matWhite;
+                inst.Material.AlbedoColor = mdWhite.BaseColor;
+                inst.DecalReceiverMask = 0xFFFFFFFFu;
+                inst.CastsShadows = false;
+                return inst;
+            };
+            world.Meshes.push_back(makeInst(4101u, { -0.95f, 0.0f, -4.0f }));
+            world.Meshes.push_back(makeInst(4102u, { +1.05f, 0.0f, -4.0f }));
+
+            const SceneRenderSettings fwdSettings = makeTAASettings(GeometryVisibilityMode::CPUForward);
+            RHITexture colorTex, depthTex;
+            M24_DBUF_CHECK(colorTex.Init(RHITextureDesc::RenderTarget2D(W, H, RHITextureFormat::RGBA8_UNORM, "SubJ_Fwd_Color")) &&
+                           depthTex.Init(RHITextureDesc::DepthStencil2D(W, H, RHITextureFormat::D32_FLOAT, "SubJ_Fwd_Depth")),
+                           "SubJ fwd target init failed");
+            auto vt = BuildTargetsForSettings(device, fwdSettings, W, H, RHITextureFormat::RGBA8_UNORM, false);
+            M24_DBUF_CHECK(vt && vt->Get(RHIViewTarget::MotionPreviousDepth) != nullptr, "SubJ fwd MotionPreviousDepth missing");
+            auto* mpdTex = vt->Get(RHIViewTarget::MotionPreviousDepth);
+
+            uint32_t l0x = 0u, l0y = 0u, l1x = 0u, l1y = 0u, r0x = 0u, r0y = 0u;
+            M24_DBUF_CHECK(ProjectWorldPoint(cam, W, H, { -1.25f, 0.0f, -4.0f }, l0x, l0y) &&
+                           ProjectWorldPoint(cam, W, H, { -0.65f, 0.0f, -4.0f }, l1x, l1y) &&
+                           ProjectWorldPoint(cam, W, H, { +1.05f, 0.0f, -4.0f }, r0x, r0y),
+                           "SubJ point projection failed");
+            const size_t idxL0 = static_cast<size_t>(l0y) * W + l0x;
+            const size_t idxL1 = static_cast<size_t>(l1y) * W + l1x;
+            const size_t idxR0 = static_cast<size_t>(r0y) * W + r0x;
+
+            // 1. Converge 3 static zero-decal frames
+            for (int f = 0; f < 3; ++f) {
+                renderer.RenderWorldView(world, cam, &colorTex, &depthTex, fwdSettings, nullptr, vt, f == 0);
+                M24_DBUF_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubJ zero-decal warmup failed");
+            }
+            M24_DBUF_CHECK(renderer.GetLastDecalCorrespondenceTexture() == nullptr, "SubJ zero-decal expects null corr");
+            const auto baseMPD = ReadbackR32Float(*mpdTex, RHIResourceLayout::ShaderResource);
+            M24_DBUF_CHECK(baseMPD[idxL0] >= 0.0f && baseMPD[idxR0] >= 0.0f, "SubJ warmup MotionPreviousDepth must be valid >= 0");
+
+            // 2. Spawn Red decal at L0 -> invalidates L0 immediately with zero disruption at R0
+            RenderDecalVolume dRed = MakeWorldDecal(4201u, { -1.25f, 0.0f, -4.0f }, { 0.48f, 0.85f, 0.8f });
+            dRed.MaterialPath = decRedRel;
+            dRed.SortOrder = 10;
+            dRed.AngleFadeStart = 0.0f;
+            dRed.AngleFadeEnd = 0.0f;
+            world.Decals.push_back(dRed);
+
+            renderer.RenderWorldView(world, cam, &colorTex, &depthTex, fwdSettings, nullptr, vt, false);
+            M24_DBUF_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubJ spawn render failed");
+            const auto spawnMPD = ReadbackR32Float(*mpdTex, RHIResourceLayout::ShaderResource);
+            const auto spawnCol = ReadbackRGBA8(colorTex, RHIResourceLayout::ShaderResource);
+            const auto spawnCorr = ReadbackR32UInt(*renderer.GetLastDecalCorrespondenceTexture(), RHIResourceLayout::ShaderResource);
+            M24_DBUF_CHECK(spawnMPD[idxL0] < -0.5f && spawnMPD[idxR0] >= 0.0f &&
+                           spawnCorr[idxL0] != 0u && spawnCorr[idxR0] == 0u &&
+                           spawnCol[idxL0].r > spawnCol[idxL0].g * 2.2f && spawnCol[idxL0].r > 0.35f,
+                           "SubJ decal spawn must reject TAA at L0 (no ghost blend), preserve R0, and stamp red immediately (mpdL0=" +
+                           std::to_string(spawnMPD[idxL0]) + ", mpdR0=" + std::to_string(spawnMPD[idxR0]) +
+                           ", corrL0=" + std::to_string(spawnCorr[idxL0]) + ", corrR0=" + std::to_string(spawnCorr[idxR0]) +
+                           ", rgbL0=(" + std::to_string(spawnCol[idxL0].r) + "," + std::to_string(spawnCol[idxL0].g) + "," +
+                           std::to_string(spawnCol[idxL0].b) + "))");
+
+            // 3. Converge 3 static frames with Red decal & active Halton jitter -> interior hash remains stable
+            for (int f = 0; f < 3; ++f) {
+                renderer.RenderWorldView(world, cam, &colorTex, &depthTex, fwdSettings, nullptr, vt, false);
+                M24_DBUF_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubJ static decal converge failed");
+            }
+            const auto staticMPD = ReadbackR32Float(*mpdTex, RHIResourceLayout::ShaderResource);
+            const auto staticCurrCorr = ReadbackR32UInt(*renderer.GetLastDecalCorrespondenceTexture(), RHIResourceLayout::ShaderResource);
+            const auto staticPrevCorr = renderer.GetLastPrevDecalCorrespondenceTexture()
+                ? ReadbackR32UInt(*renderer.GetLastPrevDecalCorrespondenceTexture(), RHIResourceLayout::ShaderResource)
+                : std::vector<uint32_t>{};
+            const uint32_t dbgPrev = idxL0 < staticPrevCorr.size() ? staticPrevCorr[idxL0] : 0u;
+            const uint32_t dbgPrevN1 = (idxL0 > 0u && (idxL0 - 1u) < staticPrevCorr.size()) ? staticPrevCorr[idxL0 - 1u] : 0u;
+            M24_DBUF_CHECK(staticMPD[idxL0] >= 0.0f && staticMPD[idxR0] >= 0.0f,
+                           "SubJ static decal interior pixels under TAA jitter must stay valid >= 0 (L0=" +
+                           std::to_string(staticMPD[idxL0]) + ", R0=" + std::to_string(staticMPD[idxR0]) +
+                           ", currCorrL0=" + std::to_string(staticCurrCorr[idxL0]) +
+                           ", prevCorrL0=" + std::to_string(dbgPrev) +
+                           ", mpdN1=" + std::to_string(staticMPD[idxL0 - 1u]) +
+                           ", currN1=" + std::to_string(staticCurrCorr[idxL0 - 1u]) +
+                           ", prevN1=" + std::to_string(dbgPrevN1) + ")");
+
+            // 4. Move Red decal from L0 -> L1 -> BOTH L0 (uncovered) and L1 (covered) must invalidate
+            world.Decals[0].WorldTransform = glm::scale(glm::translate(glm::mat4(1.0f), { -0.65f, 0.0f, -4.0f }), { 0.48f, 0.85f, 0.8f });
+            world.Decals[0].WorldToLocal = glm::inverse(world.Decals[0].WorldTransform);
+            world.Decals[0].BoundsCenter = { -0.65f, 0.0f, -4.0f };
+            renderer.RenderWorldView(world, cam, &colorTex, &depthTex, fwdSettings, nullptr, vt, false);
+            M24_DBUF_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubJ move render failed");
+            const auto moveMPD = ReadbackR32Float(*mpdTex, RHIResourceLayout::ShaderResource);
+            const auto moveCol = ReadbackRGBA8(colorTex, RHIResourceLayout::ShaderResource);
+            M24_DBUF_CHECK(moveMPD[idxL0] < -0.5f && moveMPD[idxL1] < -0.5f && moveMPD[idxR0] >= 0.0f &&
+                           std::abs(moveCol[idxL0].r - moveCol[idxL0].b) < 0.08f &&
+                           moveCol[idxL1].r > moveCol[idxL1].g * 2.2f,
+                           "SubJ decal move must invalidate L0 & L1 cleanly without ghosting and keep R0 valid");
+
+            // 5. Re-sort: add Green SortOrder=20 over L1, converge 2 frames, then flip Red SortOrder=30
+            RenderDecalVolume dGreen = MakeWorldDecal(4202u, { -0.65f, 0.0f, -4.0f }, { 0.48f, 0.85f, 0.8f });
+            dGreen.MaterialPath = decGreenRel;
+            dGreen.SortOrder = 20;
+            dGreen.AngleFadeStart = 0.0f;
+            dGreen.AngleFadeEnd = 0.0f;
+            world.Decals.push_back(dGreen);
+            for (int f = 0; f < 3; ++f) {
+                renderer.RenderWorldView(world, cam, &colorTex, &depthTex, fwdSettings, nullptr, vt, false);
+                M24_DBUF_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubJ resort pre-converge failed");
+            }
+            const auto preSortCol = ReadbackRGBA8(colorTex, RHIResourceLayout::ShaderResource);
+            M24_DBUF_CHECK(preSortCol[idxL1].g > preSortCol[idxL1].r * 2.2f, "SubJ expected Green on top prior to re-sort");
+
+            world.Decals[0].SortOrder = 30;
+            renderer.RenderWorldView(world, cam, &colorTex, &depthTex, fwdSettings, nullptr, vt, false);
+            M24_DBUF_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubJ resort render failed");
+            const auto sortMPD = ReadbackR32Float(*mpdTex, RHIResourceLayout::ShaderResource);
+            const auto sortCol = ReadbackRGBA8(colorTex, RHIResourceLayout::ShaderResource);
+            M24_DBUF_CHECK(sortMPD[idxL1] < -0.5f && sortMPD[idxR0] >= 0.0f &&
+                           sortCol[idxL1].r > sortCol[idxL1].g * 2.2f,
+                           "SubJ decal re-sort must invalidate L1 and immediately flip output from green to red");
+
+            // 6. Remove all decals (>0 -> 0 transition triggers 1-frame 0u clear + TAA rejection, then returns to idle)
+            world.Decals.clear();
+            renderer.RenderWorldView(world, cam, &colorTex, &depthTex, fwdSettings, nullptr, vt, false);
+            M24_DBUF_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubJ remove transition render failed");
+            M24_DBUF_CHECK(renderer.GetLastDecalCorrespondenceTexture() != nullptr &&
+                           renderer.GetLastPrevDecalCorrespondenceTexture() != nullptr,
+                           "SubJ >0 -> 0 transition must retain Prev and run 1-frame 0u clear on Curr");
+            const auto clearCurr = ReadbackR32UInt(*renderer.GetLastDecalCorrespondenceTexture(), RHIResourceLayout::ShaderResource);
+            const auto clearPrev = ReadbackR32UInt(*renderer.GetLastPrevDecalCorrespondenceTexture(), RHIResourceLayout::ShaderResource);
+            const auto clearMPD  = ReadbackR32Float(*mpdTex, RHIResourceLayout::ShaderResource);
+            const auto clearCol  = ReadbackRGBA8(colorTex, RHIResourceLayout::ShaderResource);
+            M24_DBUF_CHECK(clearCurr[idxL1] == 0u && clearPrev[idxL1] != 0u &&
+                           clearMPD[idxL1] < -0.5f && clearMPD[idxR0] >= 0.0f &&
+                           std::abs(clearCol[idxL1].r - clearCol[idxL1].b) < 0.08f,
+                           "SubJ 1-frame 0u clear must invalidate removed decal pixel L1 cleanly with zero red ghost");
+
+            renderer.RenderWorldView(world, cam, &colorTex, &depthTex, fwdSettings, nullptr, vt, false);
+            M24_DBUF_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubJ post-clear idle render failed");
+            M24_DBUF_CHECK(renderer.GetLastEffectiveViewRoute().DecalRoute == EffectiveDecalRoute::BypassedIdle &&
+                           renderer.GetLastDecalCorrespondenceTexture() == nullptr,
+                           "SubJ 2nd zero-decal frame must return cleanly to BypassedIdle with no clear pass");
+
+            // 7. Sub-capture isolation (CaptureDynamicReflectionProbe) + CameraCut + Viewport Resize
+            world.Decals.push_back(dRed);
+            RenderReflectionProbe dynProbe{};
+            dynProbe.EntityID = 4301u;
+            dynProbe.StableUUID = 4301u;
+            dynProbe.Position = { 0.0f, 0.0f, -2.5f };
+            dynProbe.DynamicCapture = true;
+            dynProbe.CaptureResolution = 32u;
+            dynProbe.CaptureMode = ReflectionProbeCaptureMode::Automatic;
+            world.ReflectionProbes.push_back(dynProbe);
+            for (int f = 0; f < 3; ++f) {
+                renderer.RenderWorldView(world, cam, &colorTex, &depthTex, fwdSettings, nullptr, vt, false);
+                M24_DBUF_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubJ probe isolation frame failed");
+            }
+            const auto preCutMPD = ReadbackR32Float(*mpdTex, RHIResourceLayout::ShaderResource);
+            M24_DBUF_CHECK(preCutMPD[idxL0] >= 0.0f, "SubJ probe sub-capture must not corrupt main view decal correspondence history");
+
+            renderer.RenderWorldView(world, cam, &colorTex, &depthTex, fwdSettings, nullptr, vt, true);
+            M24_DBUF_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubJ cameraCut frame failed");
+            const auto cutMPD = ReadbackR32Float(*mpdTex, RHIResourceLayout::ShaderResource);
+            M24_DBUF_CHECK(cutMPD[idxL0] < -0.5f && cutMPD[idxR0] < -0.5f, "SubJ CameraCut must reset all MotionPreviousDepth");
+
+            constexpr uint32_t W2 = 192u, H2 = 128u;
+            RHITexture colorSmall, depthSmall;
+            M24_DBUF_CHECK(colorSmall.Init(RHITextureDesc::RenderTarget2D(W2, H2, RHITextureFormat::RGBA8_UNORM, "SubJ_Color_Resize")) &&
+                           depthSmall.Init(RHITextureDesc::DepthStencil2D(W2, H2, RHITextureFormat::D32_FLOAT, "SubJ_Depth_Resize")),
+                           "SubJ resized target init failed");
+            PerspectiveCamera cam2(58.0f, static_cast<float>(W2) / static_cast<float>(H2), 0.1f, 100.0f);
+            cam2.SetPosition({ 0.0f, 0.0f, 1.5f });
+            auto vtSmall = BuildTargetsForSettings(device, fwdSettings, W2, H2, RHITextureFormat::RGBA8_UNORM, false);
+            M24_DBUF_CHECK(vtSmall && vtSmall->Get(RHIViewTarget::MotionPreviousDepth) != nullptr, "SubJ small ViewTargets failed");
+            for (int f = 0; f < 2; ++f) {
+                renderer.RenderWorldView(world, cam2, &colorSmall, &depthSmall, fwdSettings, nullptr, vtSmall, false);
+                M24_DBUF_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubJ resize render failed");
+            }
+            uint32_t rx = 0u, ry = 0u;
+            M24_DBUF_CHECK(ProjectWorldPoint(cam2, W2, H2, { -1.25f, 0.0f, -4.0f }, rx, ry), "SubJ resize point proj failed");
+            const auto resizeMPD = ReadbackR32Float(*vtSmall->Get(RHIViewTarget::MotionPreviousDepth), RHIResourceLayout::ShaderResource);
+            M24_DBUF_CHECK(resizeMPD[static_cast<size_t>(ry) * W2 + rx] >= 0.0f,
+                           "SubJ resized view stabilizes cleanly on second frame");
+        }
+
+        // -----------------------------------------------------------------
+        // Part 2: Visibility Buffer + TAA: Moving Receiver Mesh Under
+        //         Stationary Decal (qUV) + VisBufferResolve Correspondence
+        // -----------------------------------------------------------------
+        {
+            auto* arena = renderer.GetGeometryArena();
+            CDAGAdmittedMesh cdagPanel{}, cdagRight{};
+            M24_DBUF_CHECK(CreateCDAGSurfaceMesh(arena, 924611ull, "M24_SubJ_CDAG_Move", 6, 0.65f, 0.55f, 0.0f, cdagPanel) &&
+                           CreateCDAGSurfaceMesh(arena, 924612ull, "M24_SubJ_CDAG_Right", 6, 0.65f, 0.55f, 0.0f, cdagRight),
+                           "SubJ CDAG build failed");
+
+            RenderWorld visWorld{};
+            visWorld.SceneRevision = 402u;
+            visWorld.DirectionalLight = RenderDirectionalLight{};
+            visWorld.DirectionalLight->Direction = glm::normalize(glm::vec3(0.45f, 0.50f, 0.70f));
+            visWorld.DirectionalLight->Intensity = 1.35f;
+            visWorld.DirectionalLight->AmbientIntensity = 0.30f;
+            visWorld.DirectionalLight->CastsShadows = false;
+
+            auto makeVisInst = [&](uint32_t id, const CDAGAdmittedMesh& mesh, const glm::vec3& pos) {
+                RenderMeshInstance inst{};
+                inst.EntityID = id;
+                inst.StableUUID = id;
+                inst.NativeMesh = mesh.Mesh;
+                inst.NativeView = mesh.Mesh->CaptureView();
+                inst.WorldTransform = glm::translate(glm::mat4(1.0f), pos);
+                inst.Material.RHIMaterialAsset = matWhite;
+                inst.Material.AlbedoColor = mdWhite.BaseColor;
+                inst.DecalReceiverMask = 0xFFFFFFFFu;
+                inst.CastsShadows = false;
+                return inst;
+            };
+            visWorld.Meshes.push_back(makeVisInst(4401u, cdagPanel, { -0.70f, 0.0f, -4.0f }));
+            visWorld.Meshes.push_back(makeVisInst(4402u, cdagRight, { +1.05f, 0.0f, -4.0f }));
+
+            // Stationary Blue decal wide enough to cover both prev (-0.70) and curr (-0.42) box positions
+            RenderDecalVolume dBlue = MakeWorldDecal(4501u, { -0.55f, 0.0f, -4.0f }, { 1.65f, 1.15f, 1.0f });
+            dBlue.MaterialPath = decBlueRel;
+            dBlue.AngleFadeStart = 0.0f;
+            dBlue.AngleFadeEnd = 0.0f;
+            visWorld.Decals.push_back(dBlue);
+
+            const SceneRenderSettings visSettings = makeTAASettings(GeometryVisibilityMode::VisibilityIndexed);
+            RHITexture colorTex, depthTex;
+            M24_DBUF_CHECK(colorTex.Init(RHITextureDesc::RenderTarget2D(W, H, RHITextureFormat::RGBA8_UNORM, "SubJ_Vis_Color")) &&
+                           depthTex.Init(RHITextureDesc::DepthStencil2D(W, H, RHITextureFormat::D32_FLOAT, "SubJ_Vis_Depth")),
+                           "SubJ vis target init failed");
+            auto vt = BuildTargetsForSettings(device, visSettings, W, H, RHITextureFormat::RGBA8_UNORM, false);
+            M24_DBUF_CHECK(vt && vt->Get(RHIViewTarget::MotionPreviousDepth) != nullptr, "SubJ vis MotionPreviousDepth missing");
+            auto* mpdTex = vt->Get(RHIViewTarget::MotionPreviousDepth);
+
+            uint32_t mX = 0u, mY = 0u, uX = 0u, uY = 0u;
+            M24_DBUF_CHECK(ProjectWorldPoint(cam, W, H, { -0.42f, 0.0f, -4.0f }, mX, mY) &&
+                           ProjectWorldPoint(cam, W, H, { +1.05f, 0.0f, -4.0f }, uX, uY),
+                           "SubJ vis proj failed");
+            const size_t idxM = static_cast<size_t>(mY) * W + mX;
+            const size_t idxU = static_cast<size_t>(uY) * W + uX;
+
+            for (int f = 0; f < 3; ++f) {
+                renderer.RenderWorldView(visWorld, cam, &colorTex, &depthTex, visSettings, nullptr, vt, f == 0);
+                M24_DBUF_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubJ vis warmup failed");
+            }
+            M24_DBUF_CHECK(renderer.GetLastEffectiveViewRoute().VisibilityBufferActive &&
+                           renderer.GetLastEffectiveViewRoute().DecalRoute == EffectiveDecalRoute::NativeDBuffer &&
+                           renderer.GetLastReceiverMotionValidityTexture() != nullptr,
+                           "SubJ vis route or ReceiverMotionValidity missing");
+
+            // Translate moving CDAG receiver underneath stationary Blue decal (-0.70 -> -0.42):
+            visWorld.Meshes[0].WorldTransform = glm::translate(glm::mat4(1.0f), { -0.42f, 0.0f, -4.0f });
+            renderer.RenderWorldView(visWorld, cam, &colorTex, &depthTex, visSettings, nullptr, vt, false);
+            M24_DBUF_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubJ vis sliding receiver render failed");
+            const auto slideMPD = ReadbackR32Float(*mpdTex, RHIResourceLayout::ShaderResource);
+            const auto slideVisValid = ReadbackRGBA16F(*renderer.GetLastReceiverMotionValidityTexture(), RHIResourceLayout::ShaderResource);
+            const auto slideCol = ReadbackRGBA8(colorTex, RHIResourceLayout::ShaderResource);
+            M24_DBUF_CHECK(slideMPD[idxM] < -0.5f && slideVisValid[idxM].z < 0.5f &&
+                           slideMPD[idxU] >= 0.0f && slideVisValid[idxU].z > 0.5f &&
+                           slideCol[idxM].b > slideCol[idxM].r * 2.2f,
+                           "SubJ moving receiver under stationary decal must invalidate Velocity MPD & VisResolve validity cleanly");
+
+            // Converge 2 frames at new box location, then remove decal (>0 -> 0 on VisBuffer route)
+            for (int f = 0; f < 2; ++f) {
+                renderer.RenderWorldView(visWorld, cam, &colorTex, &depthTex, visSettings, nullptr, vt, false);
+                M24_DBUF_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubJ vis post-slide stabilize failed");
+            }
+            visWorld.Decals.clear();
+            renderer.RenderWorldView(visWorld, cam, &colorTex, &depthTex, visSettings, nullptr, vt, false);
+            M24_DBUF_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubJ vis decal removal failed");
+            const auto visClrMPD = ReadbackR32Float(*mpdTex, RHIResourceLayout::ShaderResource);
+            const auto visClrValid = ReadbackRGBA16F(*renderer.GetLastReceiverMotionValidityTexture(), RHIResourceLayout::ShaderResource);
+            M24_DBUF_CHECK(visClrMPD[idxM] < -0.5f && visClrValid[idxM].z < 0.5f &&
+                           visClrMPD[idxU] >= 0.0f && visClrValid[idxU].z > 0.5f,
+                           "SubJ vis decal removal (>0 -> 0) must invalidate Velocity MPD & VisResolve validity while preserving unaffected pixels");
+        }
+
+        std::cout << "  PASS SubtestJ Temporal Correspondence + TAA Rejection + VisBufferResolve Validity + Sub-Capture Isolation\n";
+        return true;
+    }
+
+    bool RunSubtestK_DowngradesFailuresReloadRetentionAndRTBoundary(RHIType backend,
+                                                                     RHIDevice& device,
+                                                                     RHISceneRenderer& renderer,
+                                                                     const std::filesystem::path& tempDir) {
+        std::filesystem::create_directories(tempDir);
+        const std::string tag = (backend == RHIType::Vulkan) ? "vk" : "dx12";
+        const std::string tgaRedRel  = "m24_decal_buffer_temp/m24_subK_red_" + tag + ".tga";
+        const std::string tgaBlueRel = "m24_decal_buffer_temp/m24_subK_blue_" + tag + ".tga";
+        const std::string reloadMatRel = "m24_decal_buffer_temp/m24_subK_reload_" + tag + ".kiteasset";
+        const std::string badMatRel    = "m24_decal_buffer_temp/m24_subK_bad_" + tag + ".kiteasset";
+
+        auto writeSolidTGA = [&](const std::string& rel, uint8_t r, uint8_t g, uint8_t b) {
+            return WriteCustomTGA(tempDir / std::filesystem::path(rel).filename(), 4u, 4u,
+                [&](uint16_t, uint16_t, uint16_t, uint16_t) -> std::array<uint8_t, 4> { return { r, g, b, 255u }; });
+        };
+        M24_DBUF_CHECK(writeSolidTGA(tgaRedRel, 240u, 15u, 15u) &&
+                       writeSolidTGA(tgaBlueRel, 15u, 25u, 245u),
+                       "SubK write TGAs failed");
+
+        auto saveReloadGraph = [&](const std::string& rel, const std::string& texRel, bool badNode) {
+            MaterialGraphDiagnostic diag{};
+            const auto doc = MakeDecalGraphDoc("SubK_" + tag, 924701ull, texRel, "", "", 0.0f, badNode);
+            const auto dstPath = tempDir / std::filesystem::path(rel).filename();
+            const auto stagePath = tempDir / (std::filesystem::path(rel).filename().string() + ".stage");
+            if (!MaterialGraph::Save(stagePath, doc, &diag)) return false;
+            const std::string serialized = FileSystem::ReadTextFile(stagePath);
+            std::error_code ec;
+            std::filesystem::remove(stagePath, ec);
+            return !serialized.empty() && FileSystem::WriteTextFile(dstPath, serialized);
+        };
+        M24_DBUF_CHECK(saveReloadGraph(reloadMatRel, tgaRedRel, false) &&
+                       saveReloadGraph(badMatRel, tgaRedRel, true),
+                       "SubK write initial reload/bad graphs failed");
+
+        auto wallQuad = RHIMesh::CreateFromRaw(
+            { { -1.2f, -0.8f, 0.0f }, { 1.2f, -0.8f, 0.0f }, { 1.2f, 0.8f, 0.0f }, { -1.2f, 0.8f, 0.0f } },
+            { 0u, 1u, 2u, 0u, 2u, 3u },
+            std::vector<glm::vec3>(4u, { 0.0f, 0.0f, 1.0f }),
+            { { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.0f, 1.0f } },
+            glm::vec4(1.0f), "M24_SubK_Wall");
+        auto emeraldBox = RHIMesh::CreateCube(0.8f);
+        M24_DBUF_CHECK(wallQuad && wallQuad->IsValid() && emeraldBox && emeraldBox->IsValid(), "SubK meshes invalid");
+
+        RHIMaterialDesc mdBase{};
+        mdBase.ShadingModel = RHIShadingModel::SolidColor;
+        mdBase.SurfaceType = SurfaceType::Opaque;
+        mdBase.BaseColor = { 0.35f, 0.35f, 0.35f, 1.0f };
+        mdBase.Roughness = 0.92f;
+        auto matBase = std::make_shared<RHIMaterial>(mdBase);
+
+        RenderWorld world{};
+        world.SceneRevision = 501u;
+        world.DirectionalLight = RenderDirectionalLight{};
+        world.DirectionalLight->Direction = glm::normalize(glm::vec3(0.45f, 0.50f, 0.70f));
+        world.DirectionalLight->Intensity = 1.35f;
+        world.DirectionalLight->AmbientIntensity = 0.30f;
+        world.DirectionalLight->CastsShadows = false;
+
+        RenderMeshInstance wallInst{};
+        wallInst.EntityID = 4601u;
+        wallInst.StableUUID = 4601u;
+        wallInst.NativeMesh = wallQuad;
+        wallInst.NativeView = wallQuad->CaptureView();
+        wallInst.WorldTransform = glm::translate(glm::mat4(1.0f), { 0.0f, 0.0f, -4.0f });
+        wallInst.Material.RHIMaterialAsset = matBase;
+        wallInst.Material.AlbedoColor = mdBase.BaseColor;
+        wallInst.DecalReceiverMask = 0xFFFFFFFFu;
+        wallInst.CastsShadows = false;
+        world.Meshes.push_back(wallInst);
+
+        RenderDecalVolume dReload = MakeWorldDecal(4701u, { -0.55f, 0.0f, -4.0f }, { 0.65f, 0.75f, 0.8f });
+        dReload.MaterialPath = reloadMatRel;
+        dReload.AngleFadeStart = 0.0f;
+        dReload.AngleFadeEnd = 0.0f;
+        world.Decals.push_back(dReload);
+
+        // OOB, behind-camera, degenerate-scale, missing-file & ineligible-material decals on right/off-screen:
+        RenderDecalVolume dBehind = MakeWorldDecal(4702u, { 0.0f, 0.0f, +10.0f }, { 1.0f, 1.0f, 1.0f });
+        dBehind.MaterialPath = reloadMatRel;
+        RenderDecalVolume dOOB = MakeWorldDecal(4703u, { 500.0f, 0.0f, -4.0f }, { 1.0f, 1.0f, 1.0f });
+        dOOB.MaterialPath = reloadMatRel;
+        RenderDecalVolume dDegenerate = MakeWorldDecal(4704u, { +0.55f, 0.0f, -4.0f }, { 0.0f, 0.0f, 0.0f });
+        dDegenerate.WorldTransform = glm::translate(glm::mat4(1.0f), { +0.55f, 0.0f, -4.0f }) * glm::scale(glm::mat4(1.0f), { 0.0f, 0.0f, 0.0f });
+        dDegenerate.WorldToLocal = glm::mat4(0.0f);
+        dDegenerate.MaterialPath = reloadMatRel;
+        RenderDecalVolume dMissing = MakeWorldDecal(4705u, { +0.55f, 0.25f, -4.0f }, { 0.45f, 0.45f, 0.8f });
+        dMissing.MaterialPath = "m24_decal_buffer_temp/definitely_missing_" + tag + ".kiteasset";
+        dMissing.AngleFadeStart = 0.0f;
+        dMissing.AngleFadeEnd = 0.0f;
+        RenderDecalVolume dIneligible = MakeWorldDecal(4706u, { +0.55f, -0.25f, -4.0f }, { 0.45f, 0.45f, 0.8f });
+        dIneligible.MaterialPath = badMatRel;
+        dIneligible.AngleFadeStart = 0.0f;
+        dIneligible.AngleFadeEnd = 0.0f;
+        world.Decals.push_back(dBehind);
+        world.Decals.push_back(dOOB);
+        world.Decals.push_back(dDegenerate);
+        world.Decals.push_back(dMissing);
+        world.Decals.push_back(dIneligible);
+
+        constexpr uint32_t W = 256u;
+        constexpr uint32_t H = 160u;
+        RHITexture colorTex, depthTex;
+        M24_DBUF_CHECK(colorTex.Init(RHITextureDesc::RenderTarget2D(W, H, RHITextureFormat::RGBA8_UNORM, "SubK_Color")) &&
+                       depthTex.Init(RHITextureDesc::DepthStencil2D(W, H, RHITextureFormat::D32_FLOAT, "SubK_Depth")),
+                       "SubK target init failed");
+        PerspectiveCamera cam(58.0f, static_cast<float>(W) / static_cast<float>(H), 0.1f, 100.0f);
+        cam.SetPosition({ 0.0f, 0.0f, 1.5f });
+
+        uint32_t dX = 0u, dY = 0u, rMissX = 0u, rMissY = 0u;
+        M24_DBUF_CHECK(ProjectWorldPoint(cam, W, H, { -0.55f, 0.0f, -4.0f }, dX, dY) &&
+                       ProjectWorldPoint(cam, W, H, { +0.55f, 0.25f, -4.0f }, rMissX, rMissY),
+                       "SubK point projection failed");
+        const size_t idxDec = static_cast<size_t>(dY) * W + dX;
+        const size_t idxMiss = static_cast<size_t>(rMissY) * W + rMissX;
+
+        // 1. MSAA > 1 forced downgrade parity vs DecalsOff
+        {
+            SceneRenderSettings msaaOn{};
+            msaaOn.GeometryRouteMode = GeometryVisibilityMode::CPUForward;
+            msaaOn.MSAASamples = 4;
+            msaaOn.EnableDecals = true;
+            msaaOn.EnableBindlessMaterials = true;
+            msaaOn.EnableToneMapping = false;
+            msaaOn.EnableSkybox = false;
+            msaaOn.EnableShadows = false;
+            msaaOn.EnableParticles = false;
+            msaaOn.EnableStudioLightLobes = false;
+
+            SceneRenderSettings msaaOff = msaaOn;
+            msaaOff.EnableDecals = false;
+
+            auto vtMsaa = BuildTargetsForSettings(device, msaaOn, W, H, RHITextureFormat::RGBA8_UNORM, false);
+            M24_DBUF_CHECK(vtMsaa != nullptr, "SubK MSAA=4 ViewTargets failed");
+            renderer.RenderWorldView(world, cam, &colorTex, &depthTex, msaaOn, nullptr, vtMsaa, true);
+            M24_DBUF_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubK MSAA=4 decals=true failed");
+            const auto routeMsaa = renderer.GetLastEffectiveViewRoute();
+            M24_DBUF_CHECK(routeMsaa.DecalRoute == EffectiveDecalRoute::FallbackBaseSurface &&
+                           routeMsaa.DecalRouteReason == "decal_dbuffer_requires_single_sample",
+                           "SubK MSAA=4 must downgrade to FallbackBaseSurface");
+            const auto colMsaaOn = ReadbackRGBA8(colorTex, RHIResourceLayout::ShaderResource);
+
+            renderer.RenderWorldView(world, cam, &colorTex, &depthTex, msaaOff, nullptr, vtMsaa, true);
+            M24_DBUF_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubK MSAA=4 decals=false failed");
+            const auto colMsaaOff = ReadbackRGBA8(colorTex, RHIResourceLayout::ShaderResource);
+            M24_DBUF_CHECK(MeanRGBDiff(colMsaaOn, colMsaaOff) < 1e-4f,
+                           "SubK MSAA=4 FallbackBaseSurface parity mismatch vs DecalsOff");
+        }
+
+        // 2. Single-sample initial Red + OOB/missing/ineligible isolation + Hot-reload retention & retirement
+        SceneRenderSettings baseS{};
+        baseS.GeometryRouteMode = GeometryVisibilityMode::CPUForward;
+        baseS.EnableBindlessMaterials = true;
+        baseS.EnableDecals = true;
+        baseS.EnableToneMapping = false;
+        baseS.EnableSkybox = false;
+        baseS.EnableShadows = false;
+        baseS.EnableParticles = false;
+        baseS.EnableStudioLightLobes = false;
+
+        auto vt = BuildTargetsForSettings(device, baseS, W, H, RHITextureFormat::RGBA8_UNORM, false);
+        M24_DBUF_CHECK(vt != nullptr, "SubK single-sample ViewTargets failed");
+
+        renderer.RenderWorldView(world, cam, &colorTex, &depthTex, baseS, nullptr, vt, true);
+        M24_DBUF_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubK initial Red + OOB/missing failed");
+        const auto colInitial = ReadbackRGBA8(colorTex, RHIResourceLayout::ShaderResource);
+        M24_DBUF_CHECK(renderer.GetDecalCachedMaterialGenerationForTest(reloadMatRel) == 1u &&
+                       colInitial[idxDec].r > colInitial[idxDec].b * 2.5f &&
+                       std::abs(colInitial[idxMiss].r - colInitial[idxMiss].b) < 0.08f,
+                       "SubK initial Red decal + unaffected base surface behind missing/ineligible/degenerate decals failed");
+
+        // Forced broken hot-reload -> MUST retain generation 1 and Red visual!
+        M24_DBUF_CHECK(saveReloadGraph(reloadMatRel, tgaRedRel, true), "SubK overwrite broken graph failed");
+        renderer.RenderWorldView(world, cam, &colorTex, &depthTex, baseS, nullptr, vt, false);
+        M24_DBUF_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubK broken hot-reload render failed");
+        const auto& reloadFallbacks = renderer.GetLastProductViewContext().Diagnostics().GetFrame().Fallbacks;
+        const bool sawRetainedDiag = std::any_of(reloadFallbacks.begin(), reloadFallbacks.end(),
+            [](const std::string& msg) { return msg.find("DECAL_MAT_RELOAD_RETAINED") != std::string::npos; });
+        const auto colBroken = ReadbackRGBA8(colorTex, RHIResourceLayout::ShaderResource);
+        M24_DBUF_CHECK(sawRetainedDiag &&
+                       renderer.GetDecalCachedMaterialGenerationForTest(reloadMatRel) == 1u &&
+                       colBroken[idxDec].r > colBroken[idxDec].b * 2.5f,
+                       "SubK invalid hot-reload must retain prior valid generation=1 and RED decal output");
+
+        // Forced valid hot-reload -> swaps to generation 2 Blue & cleanly retires prior leases
+        M24_DBUF_CHECK(saveReloadGraph(reloadMatRel, tgaBlueRel, false), "SubK overwrite valid blue graph failed");
+        renderer.RenderWorldView(world, cam, &colorTex, &depthTex, baseS, nullptr, vt, false);
+        M24_DBUF_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubK valid hot-reload render failed");
+        renderer.RenderWorldView(world, cam, &colorTex, &depthTex, baseS, nullptr, vt, false);
+        M24_DBUF_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubK post-reload lease harvest failed");
+        const auto colReloaded = ReadbackRGBA8(colorTex, RHIResourceLayout::ShaderResource);
+        M24_DBUF_CHECK(renderer.GetDecalCachedMaterialGenerationForTest(reloadMatRel) == 2u &&
+                       colReloaded[idxDec].b > colReloaded[idxDec].r * 2.5f &&
+                       renderer.GetDecalPendingRetiredLeaseCountForTest() == 0u,
+                       "SubK valid hot-reload must update to generation=2 BLUE and retire old descriptors/leases cleanly");
+
+        // 3. M16 RT receiver vs secondary-hit boundary under RT Off (DeferredPendingM16RT + live SSR mirror)
+        {
+            RHIMaterialDesc mdMirror{};
+            mdMirror.ShadingModel = RHIShadingModel::MetallicRoughness;
+            mdMirror.SurfaceType = SurfaceType::Opaque;
+            mdMirror.BaseColor = { 0.95f, 0.95f, 0.95f, 1.0f };
+            mdMirror.Roughness = 0.04f;
+            mdMirror.Metallic = 1.0f;
+            mdMirror.EnableEnvironmentReflections = true;
+            auto matMirror = std::make_shared<RHIMaterial>(mdMirror);
+
+            RHIMaterialDesc mdEmerald{};
+            mdEmerald.ShadingModel = RHIShadingModel::SolidColor;
+            mdEmerald.SurfaceType = SurfaceType::Opaque;
+            mdEmerald.BaseColor = { 0.04f, 0.90f, 0.18f, 1.0f };
+            mdEmerald.EmissiveColor = { 0.0f, 8.0f, 0.0f };
+            mdEmerald.EmissiveIntensity = 1.0f;
+            mdEmerald.Roughness = 0.65f;
+            auto matEmerald = std::make_shared<RHIMaterial>(mdEmerald);
+
+            RenderWorld rtWorld{};
+            rtWorld.SceneRevision = 502u;
+            rtWorld.DirectionalLight = RenderDirectionalLight{};
+            rtWorld.DirectionalLight->Direction = glm::normalize(glm::vec3(0.45f, 0.50f, 0.70f));
+            rtWorld.DirectionalLight->Intensity = 1.35f;
+            rtWorld.DirectionalLight->AmbientIntensity = 0.30f;
+            rtWorld.DirectionalLight->CastsShadows = false;
+
+            RenderMeshInstance recvWall = wallInst;
+            recvWall.WorldTransform = glm::translate(glm::mat4(1.0f), { -0.7f, 0.0f, -4.0f });
+            recvWall.Material.RHIMaterialAsset = matBase;
+            recvWall.Material.AlbedoColor = mdBase.BaseColor;
+            rtWorld.Meshes.push_back(recvWall);
+
+            RenderMeshInstance mirrorFloor{};
+            mirrorFloor.EntityID = 4602u;
+            mirrorFloor.StableUUID = 4602u;
+            mirrorFloor.NativeMesh = wallQuad;
+            mirrorFloor.NativeView = wallQuad->CaptureView();
+            mirrorFloor.WorldTransform = glm::translate(glm::mat4(1.0f), { +0.95f, -0.35f, -3.5f }) *
+                                         glm::rotate(glm::mat4(1.0f), glm::radians(-75.0f), { 1.0f, 0.0f, 0.0f });
+            mirrorFloor.Material.RHIMaterialAsset = matMirror;
+            mirrorFloor.Material.AlbedoColor = mdMirror.BaseColor;
+            mirrorFloor.Material.Roughness = 0.04f;
+            mirrorFloor.Material.Metallic = 1.0f;
+            mirrorFloor.DecalReceiverMask = 0u;
+            mirrorFloor.CastsShadows = false;
+            rtWorld.Meshes.push_back(mirrorFloor);
+
+            RenderMeshInstance emeraldTarget{};
+            emeraldTarget.EntityID = 4603u;
+            emeraldTarget.StableUUID = 4603u;
+            emeraldTarget.NativeMesh = emeraldBox;
+            emeraldTarget.NativeView = emeraldBox->CaptureView();
+            emeraldTarget.WorldTransform = glm::scale(glm::translate(glm::mat4(1.0f), { +1.18f, +0.32f, -4.45f }), { 1.1f, 0.9f, 0.9f });
+            emeraldTarget.Material.RHIMaterialAsset = matEmerald;
+            emeraldTarget.Material.AlbedoColor = mdEmerald.BaseColor;
+            emeraldTarget.DecalReceiverMask = 0u;
+            emeraldTarget.CastsShadows = false;
+            rtWorld.Meshes.push_back(emeraldTarget);
+
+            RenderDecalVolume rtCamDecal = MakeWorldDecal(4707u, { -0.7f, 0.0f, -4.0f }, { 0.8f, 0.8f, 0.8f });
+            rtCamDecal.MaterialPath = reloadMatRel; // now BLUE (gen 2)
+            rtCamDecal.AngleFadeStart = 0.0f;
+            rtCamDecal.AngleFadeEnd = 0.0f;
+            rtWorld.Decals.push_back(rtCamDecal);
+
+            SceneRenderSettings rtReq = baseS;
+            rtReq.EnableRayTracing = true;
+            rtReq.EnableSSR = true;
+            rtReq.SSRLengthPixels = 128.0f;
+            rtReq.SSRStrength = 1.0f;
+            auto vtRT = BuildTargetsForSettings(device, rtReq, W, H, RHITextureFormat::RGBA8_UNORM, false);
+            M24_DBUF_CHECK(vtRT != nullptr, "SubK RT+SSR ViewTargets failed");
+            renderer.RenderWorldView(rtWorld, cam, &colorTex, &depthTex, rtReq, nullptr, vtRT, true);
+            M24_DBUF_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubK RT boundary render failed");
+
+            const auto& rtRoute = renderer.GetLastEffectiveViewRoute();
+            const auto rtPrimPol = ResolveDecalRayTracingHitPolicy(rtRoute, DecalRayTracingRayKind::PrimaryCameraVisible);
+            const auto rtSecPol  = ResolveDecalRayTracingHitPolicy(rtRoute, DecalRayTracingRayKind::SecondaryReflectionOrGI);
+            M24_DBUF_CHECK(rtRoute.RayTracingMode == RayTracingIntegrationMode::DeferredPendingM16RT &&
+                           rtRoute.DecalRoute == EffectiveDecalRoute::NativeDBuffer &&
+                           rtPrimPol.UseCameraDBufferOnReceiver &&
+                           !rtSecPol.UseCameraDBufferOnReceiver && rtSecPol.EvaluateHitGeometryOwnMaterial,
+                           "SubK RT boundary must keep camera-visible NativeDBuffer and enforce base-material secondary hits");
+
+            uint32_t camDecX = 0u, camDecY = 0u, reflX = 0u, reflY = 0u;
+            M24_DBUF_CHECK(ProjectWorldPoint(cam, W, H, { -0.7f, 0.0f, -4.0f }, camDecX, camDecY) &&
+                           ProjectWorldPoint(cam, W, H, { +0.95f, -0.35f, -3.5f }, reflX, reflY),
+                           "SubK RT boundary point projection failed");
+            const auto colRT = ReadbackRGBA8(colorTex, RHIResourceLayout::ShaderResource);
+            const auto& pxDec = colRT[static_cast<size_t>(camDecY) * W + camDecX];
+            const auto& pxSec = colRT[static_cast<size_t>(reflY) * W + reflX];
+            M24_DBUF_CHECK(pxDec.b > pxDec.r * 2.0f && pxSec.g > pxSec.b + 0.05f && pxSec.g > pxSec.r + 0.05f,
+                           "SubK RT Off primary receiver uses camera DBuffer BLUE and secondary mirror reflects emerald base material cleanly (dec=" +
+                           std::to_string(pxDec.r) + "," + std::to_string(pxDec.g) + "," + std::to_string(pxDec.b) +
+                           " sec=" + std::to_string(pxSec.r) + "," + std::to_string(pxSec.g) + "," + std::to_string(pxSec.b) + ")");
+        }
+
+        // 4. BindlessTier == 0 live transition -> FallbackBaseSurface + DecalsOff
+        {
+            renderer.SetSimulateBindlessTierZeroForTest(true);
+            renderer.RenderWorldView(world, cam, &colorTex, &depthTex, baseS, nullptr, vt, false);
+            M24_DBUF_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubK BindlessTier=0 transition failed");
+            M24_DBUF_CHECK(renderer.GetLastEffectiveViewRoute().DecalRoute == EffectiveDecalRoute::FallbackBaseSurface &&
+                           renderer.GetLastEffectiveViewRoute().DecalRouteReason == "decal_requires_bindless_space9_tier1",
+                           "SubK BindlessTier=0 expected FallbackBaseSurface reason decal_requires_bindless_space9_tier1");
+            renderer.SetSimulateBindlessTierZeroForTest(false);
+
+            SceneRenderSettings decOff = baseS;
+            decOff.EnableDecals = false;
+            renderer.RenderWorldView(world, cam, &colorTex, &depthTex, decOff, nullptr, vt, false);
+            M24_DBUF_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubK DecalsOff transition failed");
+            M24_DBUF_CHECK(renderer.GetLastEffectiveViewRoute().DecalRoute == EffectiveDecalRoute::BypassedIdle,
+                           "SubK DecalsOff expected BypassedIdle");
+        }
+
+        std::cout << "  PASS SubtestK Downgrades (MSAA=4, Tier0, DecalsOff) + OOB/Missing/Ineligible + Hot-Reload Retention & Retirement + RT Boundary\n";
+        return true;
+    }
+
     bool RunBackend(RHIType backend, const std::filesystem::path& /*outputDir*/) {
         const std::filesystem::path assetRoot = std::filesystem::path(KITE_TEST_WORKSPACE_DIR);
         FileSystem::SetAssetDirectory(assetRoot);
@@ -3348,7 +4083,9 @@ namespace {
                         RunSubtestF_CurvedGramSchmidtTBNMaterialGraphAndFades(backend, device, renderer, tempDir) &&
                         RunSubtestG_DeterministicOverflowAndBindlessTier0Downgrade(backend, device, renderer, tempDir) &&
                         RunSubtestH_ShadedMultiRouteParityNormalBlendAndCutout(backend, device, renderer, tempDir) &&
-                        RunSubtestI_PostDecalReflectionsAndPreservation(backend, device, renderer, tempDir);
+                        RunSubtestI_PostDecalReflectionsAndPreservation(backend, device, renderer, tempDir) &&
+                        RunSubtestJ_TemporalCorrespondenceAndTAARejection(backend, device, renderer, tempDir) &&
+                        RunSubtestK_DowngradesFailuresReloadRetentionAndRTBoundary(backend, device, renderer, tempDir);
         renderer.Shutdown();
         RHIBindlessRegistry::Get().Shutdown();
         const uint32_t valErrors = GetRHIValidationErrorCount();

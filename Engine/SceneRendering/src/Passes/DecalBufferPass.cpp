@@ -34,7 +34,7 @@ namespace Kite::Passes {
     } // namespace
 
     DecalBufferPass::DecalBufferPass()
-        : m_TileCullStage(*this), m_ProjectStage(*this) {}
+        : m_TileCullStage(*this), m_ProjectStage(*this), m_ClearCorrStage(*this) {}
 
     DecalBufferPass::~DecalBufferPass() {
         Shutdown();
@@ -232,6 +232,67 @@ namespace Kite::Passes {
         }
 
         m_ComputeReady = true;
+        return CreateClearCorrespondencePipeline(device);
+    }
+
+    bool DecalBufferPass::CreateClearCorrespondencePipeline(RHI::RHIDevice& device) {
+        static constexpr const char* kClearCorrHLSL = R"(
+RWTexture2D<uint> out_ClearCorrHash : register(u0, space2);
+cbuffer ClearCorrConstants : register(b0, space0) {
+    uint4 u_ClearSize;
+};
+[numthreads(16, 16, 1)]
+void CSClearCorrespondence(uint3 dtid : SV_DispatchThreadID) {
+    if (dtid.x < u_ClearSize.x && dtid.y < u_ClearSize.y) {
+        out_ClearCorrHash[int2(dtid.xy)] = 0u;
+    }
+}
+)";
+        const RHI::RHIShaderFormat fmt = (device.GetBackend() == RHI::RHIType::Vulkan)
+            ? RHI::RHIShaderFormat::SPIRV
+            : RHI::RHIShaderFormat::DXIL;
+        RHI::RHIShaderCompiler compiler;
+        RHI::RHIShaderCompileDesc cd{};
+        cd.Source = kClearCorrHLSL;
+        cd.SourcePath = "DecalClearCorrespondenceCS.hlsl";
+        cd.EntryPoint = "CSClearCorrespondence";
+        cd.Stage = RHI::RHIShaderStage::Compute;
+        cd.Format = fmt;
+        cd.ShaderModel = "6_0";
+        auto res = compiler.Compile(cd);
+        if (!res.Success) {
+            m_Diagnostic = "DecalClearCorrespondenceCS compile failed: " + res.ErrorMessage;
+            KITE_CORE_ERROR("{0}", m_Diagnostic);
+            return false;
+        }
+        m_ClearCorrCS = std::move(res.Bytecode);
+
+        const nri::StageBits cs = nri::StageBits::COMPUTE_SHADER;
+        nri::RootDescriptorDesc rootCB{ 0u, nri::DescriptorType::CONSTANT_BUFFER, cs };
+        nri::DescriptorRangeDesc s2Range{ 0u, 1u, nri::DescriptorType::STORAGE_TEXTURE, cs, nri::DescriptorRangeBits::ALLOW_UPDATE_AFTER_SET };
+        nri::DescriptorSetDesc s2Set{ 2u, &s2Range, 1u, nri::DescriptorSetBits::ALLOW_UPDATE_AFTER_SET };
+
+        nri::PipelineLayoutDesc pl{};
+        pl.rootRegisterSpace = 0u;
+        pl.rootDescriptors = &rootCB;
+        pl.rootDescriptorNum = 1u;
+        pl.descriptorSets = &s2Set;
+        pl.descriptorSetNum = 1u;
+        pl.shaderStages = cs;
+        if (!m_ClearCorrLayout.Init(pl)) {
+            m_Diagnostic = "DecalClearCorrespondence layout init failed";
+            return false;
+        }
+
+        RHI::RHIComputePipelineDesc pdesc{};
+        pdesc.Layout = &m_ClearCorrLayout;
+        pdesc.ComputeShader = m_ClearCorrCS;
+        m_ClearCorrPSO = RHI::RHIPipelineCache::Get().GetOrCreateComputePipeline(pdesc);
+        if (!m_ClearCorrPSO) {
+            m_Diagnostic = "DecalClearCorrespondence PSO creation failed";
+            return false;
+        }
+        m_ClearCorrReady = true;
         return true;
     }
 
@@ -249,7 +310,9 @@ namespace Kite::Passes {
 
     void DecalBufferPass::Shutdown() {
         RetireMaterialCache({});
+        m_RetiredLeases.clear();
         m_ReportedDiagnostics.clear();
+        m_ClearCorrFrame.reset();
         m_Frame.reset();
         m_ActivePrepared = false;
         m_PendingSlotIndices.clear();
@@ -262,12 +325,16 @@ namespace Kite::Passes {
         m_ClearTelemetryPSO = nullptr;
         m_TileCullPSO = nullptr;
         m_ProjectPSO = nullptr;
+        m_ClearCorrPSO = nullptr;
         m_TileCullLayout.Shutdown();
         m_ProjectLayout.Shutdown();
+        m_ClearCorrLayout.Shutdown();
         m_ClearTelemetryCS = {};
         m_TileCullCS = {};
         m_ProjectCS = {};
+        m_ClearCorrCS = {};
         m_ComputeReady = false;
+        m_ClearCorrReady = false;
         m_Initialized = false;
         m_DeviceEpoch = 0ull;
         m_CachedSourceGen = UINT64_MAX;
@@ -315,8 +382,10 @@ namespace Kite::Passes {
             slot.ProjectSpace2Set = slot.Pool.AllocateDescriptorSet(m_ProjectLayout, 0u);
             slot.ProjectSpace8Set = slot.Pool.AllocateDescriptorSet(m_ProjectLayout, 1u);
             slot.ProjectSpace9Set = slot.Pool.AllocateDescriptorSet(m_ProjectLayout, 2u);
+            slot.ClearCorrSpace2Set = m_ClearCorrLayout.IsValid() ? slot.Pool.AllocateDescriptorSet(m_ClearCorrLayout, 0u) : nullptr;
             if (!slot.CullSpace2Set || !slot.CullSpace8Set ||
-                !slot.ProjectSpace2Set || !slot.ProjectSpace8Set || !slot.ProjectSpace9Set) {
+                !slot.ProjectSpace2Set || !slot.ProjectSpace8Set || !slot.ProjectSpace9Set ||
+                (m_ClearCorrLayout.IsValid() && !slot.ClearCorrSpace2Set)) {
                 return false;
             }
 
@@ -394,6 +463,24 @@ namespace Kite::Passes {
                 s.InFlight = false;
             }
         }
+        std::erase_if(m_RetiredLeases, [&](const RetiredMaterialLease& retired) {
+            return !retired.Token || device.IsCompleted(retired.Token);
+        });
+    }
+
+    size_t DecalBufferPass::GetPendingRetiredLeaseCount() const {
+        if (m_Initialized) {
+            HarvestCompletedTelemetry();
+        }
+        return m_RetiredLeases.size();
+    }
+
+    uint32_t DecalBufferPass::GetCachedMaterialGeneration(const std::string& materialPath) const {
+        const auto it = m_MaterialCache.find(materialPath);
+        if (it == m_MaterialCache.end() || !it->second.Eligible) {
+            return 0u;
+        }
+        return it->second.MaterialGeneration;
     }
 
     DecalOverflowTelemetry DecalBufferPass::GetLatestTelemetry() const {
@@ -403,20 +490,33 @@ namespace Kite::Passes {
         return m_LatestTelemetry;
     }
 
-    void DecalBufferPass::RetireMaterialCache(RHI::RHICompletionToken token) {
+    void DecalBufferPass::RetireMaterialEntry(CachedDecalMaterial& entry, RHI::RHICompletionToken token) {
         auto& bindless = RHI::RHIBindlessRegistry::Get();
         if (bindless.IsInitialized()) {
-            for (auto& [key, entry] : m_MaterialCache) {
-                (void)key;
-                if (entry.MaterialHandle.IsValid()) {
-                    (void)bindless.UnregisterMaterialRecord(entry.MaterialHandle, token);
-                }
-                for (const auto& texH : entry.TextureHandles) {
-                    if (texH.IsValid()) {
-                        (void)bindless.UnregisterTextureDeferred(texH, token);
-                    }
+            if (entry.MaterialHandle.IsValid()) {
+                (void)bindless.UnregisterMaterialRecord(entry.MaterialHandle, token);
+            }
+            for (const auto& texH : entry.TextureHandles) {
+                if (texH.IsValid()) {
+                    (void)bindless.UnregisterTextureDeferred(texH, token);
                 }
             }
+        }
+        if (!entry.TextureLeases.empty()) {
+            if (token) {
+                m_RetiredLeases.push_back({ token, std::move(entry.TextureLeases) });
+            } else {
+                entry.TextureLeases.clear();
+            }
+        }
+        entry.MaterialHandle = {};
+        entry.TextureHandles.clear();
+    }
+
+    void DecalBufferPass::RetireMaterialCache(RHI::RHICompletionToken token) {
+        for (auto& [key, entry] : m_MaterialCache) {
+            (void)key;
+            RetireMaterialEntry(entry, token);
         }
         m_MaterialCache.clear();
     }
@@ -424,10 +524,12 @@ namespace Kite::Passes {
     uint32_t DecalBufferPass::ResolveDecalMaterialIndex(const RenderDecalVolume& decal,
                                                         glm::vec2& outMatUVScale,
                                                         glm::vec2& outMatUVOffset,
+                                                        uint32_t& outMatGeneration,
                                                         std::string& outDiagnostic) {
         outDiagnostic.clear();
         outMatUVScale = { 1.0f, 1.0f };
         outMatUVOffset = { 0.0f, 0.0f };
+        outMatGeneration = 0u;
 
         if (decal.MaterialPath.empty()) {
             outDiagnostic = "DECAL_MAT_MISSING: decal has no MaterialPath; leaving base surface unchanged";
@@ -439,30 +541,51 @@ namespace Kite::Passes {
             return kInvalidDecalMaterialIndex;
         }
 
-        const uint64_t srcGen = FileSystem::GetSourceGeneration();
+        const uint64_t srcGen = (FileSystem::GetSourceGeneration() * 1315423911ull) ^ FileSystem::GetContentRevision();
         const uint64_t bGen = bindless.GetInitGeneration();
-        if (srcGen != m_CachedSourceGen || bGen != m_CachedBindlessGen) {
+        if (bGen != m_CachedBindlessGen) {
             RetireMaterialCache(m_LastSubmittedToken);
             m_ReportedDiagnostics.clear();
-            m_CachedSourceGen = srcGen;
             m_CachedBindlessGen = bGen;
+            m_CachedSourceGen = srcGen;
+        } else if (srcGen != m_CachedSourceGen) {
+            m_ReportedDiagnostics.clear();
+            m_CachedSourceGen = srcGen;
         }
 
-        if (auto it = m_MaterialCache.find(decal.MaterialPath); it != m_MaterialCache.end()) {
-            if (!it->second.Eligible) {
-                outDiagnostic = it->second.Diagnostic;
-                return kInvalidDecalMaterialIndex;
+        auto statMatches = [](const FileSystem::FileStatResult& a, const FileSystem::FileStatResult& b) {
+            return a.Exists == b.Exists && a.IsRegularFile == b.IsRegularFile &&
+                   a.Size == b.Size && a.LastWriteTicks == b.LastWriteTicks &&
+                   a.WriteRevision == b.WriteRevision;
+        };
+
+        auto existingIt = m_MaterialCache.find(decal.MaterialPath);
+        if (existingIt != m_MaterialCache.end()) {
+            bool unchanged = (existingIt->second.ResolvedSourceGen == srcGen);
+            if (unchanged && !existingIt->second.ResolvedPath.empty()) {
+                const auto curStat = FileSystem::StatFile(existingIt->second.ResolvedPath);
+                unchanged = statMatches(curStat, existingIt->second.LastStat);
             }
-            const uint32_t idx = bindless.ResolveMaterialIndex(it->second.MaterialHandle);
-            if (idx != 0u && it->second.MaterialHandle.IsValid()) {
-                outMatUVScale = it->second.MaterialUVScale;
-                outMatUVOffset = it->second.MaterialUVOffset;
-                return idx;
+            if (unchanged) {
+                if (!existingIt->second.Eligible) {
+                    outDiagnostic = existingIt->second.Diagnostic;
+                    return kInvalidDecalMaterialIndex;
+                }
+                const uint32_t idx = bindless.ResolveMaterialIndex(existingIt->second.MaterialHandle);
+                if (idx != 0u && existingIt->second.MaterialHandle.IsValid()) {
+                    outMatUVScale = existingIt->second.MaterialUVScale;
+                    outMatUVOffset = existingIt->second.MaterialUVOffset;
+                    outMatGeneration = std::max(1u, existingIt->second.MaterialGeneration);
+                    return idx;
+                }
+                RetireMaterialEntry(existingIt->second, m_LastSubmittedToken);
+                m_MaterialCache.erase(existingIt);
+                existingIt = m_MaterialCache.end();
+            } else {
+                m_ReportedDiagnostics.clear();
             }
-            m_MaterialCache.erase(it);
         }
 
-        CachedDecalMaterial entry{};
         std::filesystem::path resolved = FileSystem::ResolveAssetPath(PathFromUtf8(decal.MaterialPath));
         if (resolved.empty() || !FileSystem::Exists(resolved)) {
             const auto rawPath = PathFromUtf8(decal.MaterialPath);
@@ -470,11 +593,46 @@ namespace Kite::Passes {
                 resolved = rawPath;
             }
         }
+        const FileSystem::FileStatResult currentStat = (!resolved.empty())
+            ? FileSystem::StatFile(resolved) : FileSystem::FileStatResult{};
+
+        auto retainPriorOnReloadFailure = [&](const std::string& failureReason, uint32_t& outIdx) -> bool {
+            if (existingIt == m_MaterialCache.end() || !existingIt->second.Eligible || !existingIt->second.MaterialHandle.IsValid()) {
+                return false;
+            }
+            const uint32_t prevIdx = bindless.ResolveMaterialIndex(existingIt->second.MaterialHandle);
+            if (prevIdx == 0u) {
+                return false;
+            }
+            existingIt->second.ResolvedSourceGen = srcGen;
+            if (!resolved.empty()) {
+                existingIt->second.ResolvedPath = resolved;
+                existingIt->second.LastStat = currentStat;
+            } else {
+                existingIt->second.LastStat = {};
+            }
+            outMatUVScale = existingIt->second.MaterialUVScale;
+            outMatUVOffset = existingIt->second.MaterialUVOffset;
+            outMatGeneration = std::max(1u, existingIt->second.MaterialGeneration);
+            outDiagnostic = "DECAL_MAT_RELOAD_RETAINED: " + failureReason;
+            outIdx = prevIdx;
+            return true;
+        };
+
+        CachedDecalMaterial candidate{};
+        candidate.ResolvedSourceGen = srcGen;
+        candidate.ResolvedPath = resolved;
+        candidate.LastStat = currentStat;
         if (resolved.empty() || !FileSystem::Exists(resolved)) {
-            entry.Eligible = false;
-            entry.Diagnostic = "DECAL_MAT_MISSING: Material asset not found: " + decal.MaterialPath;
-            outDiagnostic = entry.Diagnostic;
-            m_MaterialCache.emplace(decal.MaterialPath, std::move(entry));
+            const std::string failDiag = "DECAL_MAT_MISSING: Material asset not found: " + decal.MaterialPath;
+            uint32_t retainedIdx = kInvalidDecalMaterialIndex;
+            if (retainPriorOnReloadFailure(failDiag, retainedIdx)) {
+                return retainedIdx;
+            }
+            candidate.Eligible = false;
+            candidate.Diagnostic = failDiag;
+            outDiagnostic = candidate.Diagnostic;
+            m_MaterialCache.insert_or_assign(decal.MaterialPath, std::move(candidate));
             return kInvalidDecalMaterialIndex;
         }
 
@@ -490,8 +648,8 @@ namespace Kite::Passes {
             const bool isSRGB = (slotIndex == 0u);
             auto tex = m_Frame->MaterialTextures->Get(texPath, isSRGB, &texDiag);
             if (!texDiag.empty()) {
-                if (!entry.Diagnostic.empty()) entry.Diagnostic += "; ";
-                entry.Diagnostic += texDiag;
+                if (!candidate.Diagnostic.empty()) candidate.Diagnostic += "; ";
+                candidate.Diagnostic += texDiag;
             }
             if (!tex || !tex->IsValid() || !texDiag.empty()) {
                 if (slotIndex == 1u) failedTexFlagMask |= kVisMaterialFlagHasNormalTex;
@@ -505,8 +663,8 @@ namespace Kite::Passes {
             if (!h.IsValid()) {
                 return fallbackIdx;
             }
-            entry.TextureHandles.push_back(h);
-            entry.TextureLeases.push_back(std::move(tex));
+            candidate.TextureHandles.push_back(h);
+            candidate.TextureLeases.push_back(std::move(tex));
             return h.Index;
         };
 
@@ -519,19 +677,25 @@ namespace Kite::Passes {
                 bindless.GetFallbackFlatNormalIndex(),
                 bindless.GetFallbackHalfRoughnessIndex(),
                 bindless.GetFallbackBlackIndex())) {
-            entry.Eligible = false;
-            entry.Diagnostic = extracted.Eligibility.DiagnosticCode.empty()
+            const std::string failDiag = extracted.Eligibility.DiagnosticCode.empty()
                 ? ("DECAL_MAT_INELIGIBLE: " + decal.MaterialPath + ": " + mgDiag.Message)
                 : (extracted.Eligibility.DiagnosticCode + ": " + decal.MaterialPath + ": " + extracted.Eligibility.Reason);
-            outDiagnostic = entry.Diagnostic;
-            for (const auto& texH : entry.TextureHandles) {
+            for (const auto& texH : candidate.TextureHandles) {
                 if (texH.IsValid()) {
                     (void)bindless.UnregisterTextureDeferred(texH, m_LastSubmittedToken);
                 }
             }
-            entry.TextureHandles.clear();
-            entry.TextureLeases.clear();
-            m_MaterialCache.emplace(decal.MaterialPath, std::move(entry));
+            candidate.TextureHandles.clear();
+            candidate.TextureLeases.clear();
+
+            uint32_t retainedIdx = kInvalidDecalMaterialIndex;
+            if (retainPriorOnReloadFailure(failDiag, retainedIdx)) {
+                return retainedIdx;
+            }
+            candidate.Eligible = false;
+            candidate.Diagnostic = failDiag;
+            outDiagnostic = candidate.Diagnostic;
+            m_MaterialCache.insert_or_assign(decal.MaterialPath, std::move(candidate));
             return kInvalidDecalMaterialIndex;
         }
 
@@ -546,29 +710,61 @@ namespace Kite::Passes {
 
         const auto matHandle = bindless.RegisterMaterialRecord(extracted.BindlessRecord);
         if (!matHandle.IsValid()) {
-            entry.Eligible = false;
-            entry.Diagnostic = "DECAL_MAT_HEAP_FULL: failed allocating space9 GPUBindlessMaterialRecord";
-            outDiagnostic = entry.Diagnostic;
-            for (const auto& texH : entry.TextureHandles) {
+            const std::string failDiag = "DECAL_MAT_HEAP_FULL: failed allocating space9 GPUBindlessMaterialRecord";
+            for (const auto& texH : candidate.TextureHandles) {
                 if (texH.IsValid()) {
                     (void)bindless.UnregisterTextureDeferred(texH, m_LastSubmittedToken);
                 }
             }
-            entry.TextureHandles.clear();
-            entry.TextureLeases.clear();
-            m_MaterialCache.emplace(decal.MaterialPath, std::move(entry));
+            candidate.TextureHandles.clear();
+            candidate.TextureLeases.clear();
+
+            uint32_t retainedIdx = kInvalidDecalMaterialIndex;
+            if (retainPriorOnReloadFailure(failDiag, retainedIdx)) {
+                return retainedIdx;
+            }
+            candidate.Eligible = false;
+            candidate.Diagnostic = failDiag;
+            outDiagnostic = candidate.Diagnostic;
+            m_MaterialCache.insert_or_assign(decal.MaterialPath, std::move(candidate));
             return kInvalidDecalMaterialIndex;
         }
 
-        entry.Eligible = true;
-        entry.MaterialHandle = matHandle;
-        entry.MaterialUVScale = extracted.Eligibility.Extracted.UVScale;
-        entry.MaterialUVOffset = extracted.Eligibility.Extracted.UVOffset;
-        outMatUVScale = entry.MaterialUVScale;
-        outMatUVOffset = entry.MaterialUVOffset;
-        outDiagnostic = entry.Diagnostic;
-        m_MaterialCache.emplace(decal.MaterialPath, std::move(entry));
+        uint32_t nextGen = 1u;
+        if (existingIt != m_MaterialCache.end()) {
+            if (existingIt->second.Eligible) {
+                nextGen = std::max(1u, existingIt->second.MaterialGeneration + 1u);
+            }
+            RetireMaterialEntry(existingIt->second, m_LastSubmittedToken);
+        }
+
+        candidate.Eligible = true;
+        candidate.MaterialHandle = matHandle;
+        candidate.MaterialUVScale = extracted.Eligibility.Extracted.UVScale;
+        candidate.MaterialUVOffset = extracted.Eligibility.Extracted.UVOffset;
+        candidate.MaterialGeneration = nextGen;
+        outMatUVScale = candidate.MaterialUVScale;
+        outMatUVOffset = candidate.MaterialUVOffset;
+        outMatGeneration = candidate.MaterialGeneration;
+        outDiagnostic = candidate.Diagnostic;
+        m_MaterialCache.insert_or_assign(decal.MaterialPath, std::move(candidate));
         return matHandle.Index;
+    }
+
+    void DecalBufferPass::SetClearCorrespondenceTarget(RHI::RHITexture* tex,
+                                                       RenderGraph::Resource res,
+                                                       uint32_t width,
+                                                       uint32_t height,
+                                                       uint32_t* dispatchCount) {
+        if (tex && tex->IsValid() && tex->GetUAV() != nullptr && res != UINT32_MAX && width > 0u && height > 0u) {
+            m_ClearCorrFrame = ClearCorrespondenceBinding{ tex, res, width, height, dispatchCount };
+        } else {
+            m_ClearCorrFrame.reset();
+        }
+    }
+
+    void DecalBufferPass::ClearClearCorrespondenceTarget() {
+        m_ClearCorrFrame.reset();
     }
 
     void DecalBufferPass::SetFrameInputs(DecalBufferFrameBinding binding) {
@@ -765,8 +961,9 @@ namespace Kite::Passes {
 
             glm::vec2 matUVScale{ 1.0f, 1.0f };
             glm::vec2 matUVOffset{ 0.0f, 0.0f };
+            uint32_t matGen = 0u;
             std::string matDiag;
-            const uint32_t matIdx = m_Owner.ResolveDecalMaterialIndex(d, matUVScale, matUVOffset, matDiag);
+            const uint32_t matIdx = m_Owner.ResolveDecalMaterialIndex(d, matUVScale, matUVOffset, matGen, matDiag);
             if (!matDiag.empty() && m_Owner.m_ReportedDiagnostics.insert(matDiag).second) {
                 if (f.Diagnostics) {
                     f.Diagnostics->AddFallback(matDiag);
@@ -793,7 +990,7 @@ namespace Kite::Passes {
                 std::clamp(d.AngleFadeEnd, 0.0f, 1.0f));
             gpu.TextureHandlesAndFlags = glm::uvec4(
                 matIdx,
-                kInvalidDecalMaterialIndex,
+                (matIdx != kInvalidDecalMaterialIndex) ? std::max(1u, matGen) : 0u,
                 kInvalidDecalMaterialIndex,
                 PackDecalGPUFlags(d.ChannelMask, d.NormalBlendMode, d.SortOrder));
             gpu.MaskAndCorrespondence = glm::uvec4(
@@ -841,6 +1038,7 @@ namespace Kite::Passes {
         const glm::mat4& camView = f.Camera->GetViewMatrix();
         const glm::vec3 camForward(-camView[0][2], -camView[1][2], -camView[2][2]);
         m_Owner.m_PreparedConstants.ViewForwardAndBias = glm::vec4(camForward, 0.0005f);
+        m_Owner.m_PreparedConstants.Reserved0 = glm::vec4(f.Jitter.x, f.Jitter.y, 0.0f, 0.0f);
 
         m_Owner.m_ActivePrepared = true;
         return {};
@@ -1098,6 +1296,94 @@ namespace Kite::Passes {
     void DecalBufferPass::ProjectStagePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
         m_Recorder.Reset();
         m_Owner.ClearFrameInputs();
+    }
+
+    // -------------------------------------------------------------------------
+    // ClearCorrespondenceStagePass (1-frame 0u clear on >0 -> 0 decal transition)
+    // -------------------------------------------------------------------------
+    RenderPassResult DecalBufferPass::ClearCorrespondenceStagePass::Configure(const RenderPassContext& context) {
+        if (!m_Owner.m_ClearCorrFrame.has_value() || !m_Owner.m_ClearCorrReady || !context.Capabilities.Compute) {
+            return { RenderPassStatus::Disabled, "DecalCorrClear: not requested or compute unavailable" };
+        }
+        if (!m_Owner.AcquireActiveSlot(1u)) {
+            return RenderPassResult::Failed("DecalCorrClear: failed acquiring slot resources");
+        }
+        return {};
+    }
+
+    void DecalBufferPass::ClearCorrespondenceStagePass::Declare(RenderGraph& graph) {
+        if (!m_Owner.m_ClearCorrFrame.has_value() || !m_Owner.m_ClearCorrReady ||
+            m_Owner.m_ActiveSlot >= m_Owner.m_Slots.size()) {
+            return;
+        }
+        const auto& c = *m_Owner.m_ClearCorrFrame;
+        const auto& slot = m_Owner.m_Slots[m_Owner.m_ActiveSlot];
+        graph.AddPass(GetName(), {
+            { c.Res, RHI::RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None, RenderGraph::Store::Preserve }
+        });
+        (void)graph.DeclareBuffer(GetName(), slot.PassConstantsCB.AcquireLease(), RHI::RHIAccess::ConstantBuffer);
+    }
+
+    RenderPassResult DecalBufferPass::ClearCorrespondenceStagePass::Prepare(const RenderPassContext& context) {
+        m_Recorder.Reset(&context);
+        if (!m_Owner.m_ClearCorrFrame.has_value() || !m_Owner.m_ClearCorrReady ||
+            m_Owner.m_ActiveSlot >= m_Owner.m_Slots.size()) {
+            return {};
+        }
+        const auto& c = *m_Owner.m_ClearCorrFrame;
+        auto& slot = m_Owner.m_Slots[m_Owner.m_ActiveSlot];
+        std::array<uint32_t, 64> sizeWords{};
+        sizeWords[0] = c.Width;
+        sizeWords[1] = c.Height;
+        if (!slot.PassConstantsCB.UpdateData(sizeWords.data(), sizeof(sizeWords))) {
+            return RenderPassResult::Failed("DecalCorrClear: failed updating ClearCorrConstants CB");
+        }
+        const std::vector<nri::Descriptor*> space2UAVs{ c.Tex->GetUAV() };
+        if (!slot.ClearCorrSpace2Set ||
+            !slot.Pool.UpdateTextureRange(slot.ClearCorrSpace2Set, 0u, 0u, space2UAVs)) {
+            return RenderPassResult::Failed("DecalCorrClear: failed updating space2 UAV descriptor");
+        }
+        return {};
+    }
+
+    RenderPassResult DecalBufferPass::ClearCorrespondenceStagePass::Record(const RenderPassContext& context) {
+        if (!m_Owner.m_ClearCorrFrame.has_value() || !context.Commands ||
+            m_Owner.m_ActiveSlot >= m_Owner.m_Slots.size()) {
+            return RenderPassResult::Failed("DecalCorrClear: missing clear inputs");
+        }
+        m_Recorder.SetContext(&context);
+        if (!m_Recorder.BeginPass(GetName())) {
+            return RenderPassResult::Failed("DecalCorrClear: RenderGraph BeginPass failed");
+        }
+        const auto& c = *m_Owner.m_ClearCorrFrame;
+        auto& cmd = *context.Commands;
+        auto& slot = m_Owner.m_Slots[m_Owner.m_ActiveSlot];
+        slot.InFlight = true;
+        slot.Completion = {};
+        if (std::find(m_Owner.m_PendingSlotIndices.begin(), m_Owner.m_PendingSlotIndices.end(), m_Owner.m_ActiveSlot) ==
+            m_Owner.m_PendingSlotIndices.end()) {
+            m_Owner.m_PendingSlotIndices.push_back(m_Owner.m_ActiveSlot);
+        }
+
+        cmd.KeepAlive(slot.Pool.AcquireLease());
+        cmd.KeepAlive(slot.PassConstantsCB.AcquireLease());
+        cmd.SetPipelineLayout(nri::BindPoint::COMPUTE, m_Owner.m_ClearCorrLayout);
+        slot.Pool.Bind(cmd.GetNative());
+        RHI::RHIDescriptorPool::BindDescriptorSet(cmd.GetNative(), 0u, slot.ClearCorrSpace2Set, nri::BindPoint::COMPUTE);
+        cmd.SetRootDescriptor(0u, slot.PassConstantsCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
+        cmd.SetPipeline(m_Owner.m_ClearCorrPSO);
+        const uint32_t gx = (c.Width + kDecalTileSizePx - 1u) / kDecalTileSizePx;
+        const uint32_t gy = (c.Height + kDecalTileSizePx - 1u) / kDecalTileSizePx;
+        cmd.Dispatch(std::max(1u, gx), std::max(1u, gy), 1u);
+        if (c.DispatchCount) {
+            ++(*c.DispatchCount);
+        }
+        return {};
+    }
+
+    void DecalBufferPass::ClearCorrespondenceStagePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
+        m_Recorder.Reset();
+        m_Owner.ClearClearCorrespondenceTarget();
     }
 
 } // namespace Kite::Passes

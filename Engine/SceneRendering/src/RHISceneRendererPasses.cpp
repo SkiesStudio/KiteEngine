@@ -97,7 +97,7 @@ namespace Kite {
             activeSampleCount, sceneTargetTexture, sceneTargetRTV, sceneDepthTexture,
             sceneDepthDSV, sceneTargetFormat, activePipeline,
             projZO, viewProjZO, unjitteredViewProjZO, giFrame, capabilities,
-            clearMode, viewportPixelRect
+            clearMode, viewportPixelRect, requestRayTracing
         ] = inputs;
 
         ViewContext& viewCtx = ActiveViewContext();
@@ -159,6 +159,7 @@ namespace Kite {
         m_LastDecalDBufferNormal = nullptr;
         m_LastDecalDBufferRoughMetal = nullptr;
         m_LastDecalCorrespondence = nullptr;
+        m_LastPrevDecalCorrespondence = nullptr;
         m_LastDecalDispatchWidth = 0u;
         m_LastDecalDispatchHeight = 0u;
         m_LastOpaqueSceneNormal = nullptr;
@@ -295,7 +296,7 @@ namespace Kite {
         earlyRouteInput.HasSkeletalMeshes = !world.Skins.empty();
         earlyRouteInput.RequestClusteredLighting = settings.EnableClusteredLighting;
         earlyRouteInput.RequestBindlessMaterials = settings.EnableBindlessMaterials;
-        earlyRouteInput.RequestRayTracing = settings.EnableRayTracing;
+        earlyRouteInput.RequestRayTracing = requestRayTracing;
         earlyRouteInput.ActiveDecalCount = static_cast<uint32_t>(activeDecalIndices.size());
         earlyRouteInput.BindlessTier = activeBindlessTier;
         const auto earlyRoute = ResolveEffectiveViewRoute(backendPolicy, settings, earlyRouteInput);
@@ -460,12 +461,69 @@ namespace Kite {
             for (uint32_t level = 0; level < 6u; ++level) bloomTargets[level] = viewTargets->GetBloom(level);
         }
 
+        const uint64_t decalViewKey = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&viewCtx));
+        const uint64_t curEpoch = m_Device->GetEpoch();
+        ViewDecalCorrespondenceHistory* decalHist = nullptr;
+        if (auto it = m_DecalViewHistories.find(decalViewKey); it != m_DecalViewHistories.end()) {
+            decalHist = &it->second;
+            const bool sizeOrEpochMismatch =
+                decalHist->Width != width || decalHist->Height != height || decalHist->DeviceEpoch != curEpoch ||
+                !decalHist->Hashes[0].IsValid() || !decalHist->Hashes[1].IsValid();
+            const bool hardViewReset = view.CameraCut ||
+                Any(viewCtx.GetResetReasons() & (ViewResetReason::Initial | ViewResetReason::Resize |
+                                                 ViewResetReason::ViewSwitch | ViewResetReason::CameraCut |
+                                                 ViewResetReason::SceneRevision | ViewResetReason::TargetGeneration |
+                                                 ViewResetReason::DeviceEpoch));
+            if (sizeOrEpochMismatch || hardViewReset) {
+                if (sizeOrEpochMismatch) {
+                    decalHist->Hashes[0].Shutdown();
+                    decalHist->Hashes[1].Shutdown();
+                }
+                decalHist->HasPrevValid = false;
+                decalHist->PrevHadActiveDecals = false;
+                decalHist->CurrSlot = 0u;
+            }
+        }
+        const bool needDecalZeroClear = !useDecals && (decalHist != nullptr) && decalHist->PrevHadActiveDecals &&
+            (activeSampleCount == 1) && m_DecalBufferPass && m_DecalBufferPass->IsInitialized();
+        const bool decalHashActiveThisFrame = useDecals || needDecalZeroClear;
+
         RHITexture* stage1GeomNormalTex = nullptr;
         RHITexture* stage1LayerMaskTex = nullptr;
         RHITexture* decalDBufferBaseColorTex = nullptr;
         RHITexture* decalDBufferNormalTex = nullptr;
         RHITexture* decalDBufferRoughMetalTex = nullptr;
         RHITexture* decalCorrespondenceTex = nullptr;
+        RHITexture* prevDecalCorrespondenceTex = nullptr;
+        if (decalHashActiveThisFrame) {
+            if (!decalHist) {
+                decalHist = &m_DecalViewHistories[decalViewKey];
+            }
+            if (!decalHist->Hashes[0].IsValid() || !decalHist->Hashes[1].IsValid() ||
+                decalHist->Width != width || decalHist->Height != height || decalHist->DeviceEpoch != curEpoch) {
+                auto ensureHashTex = [&](RHITexture& tex, const char* name) -> bool {
+                    tex.Shutdown();
+                    auto desc = RHITextureDesc::StorageTexture2D(width, height, kDecalCorrespondenceHashFormat, name);
+                    desc.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::Storage |
+                                 RHITextureUsage::CopySource | RHITextureUsage::CopyDest;
+                    return tex.Init(desc);
+                };
+                if (!ensureHashTex(decalHist->Hashes[0], "ViewDecalCorrHash0") ||
+                    !ensureHashTex(decalHist->Hashes[1], "ViewDecalCorrHash1")) {
+                    return false;
+                }
+                decalHist->Width = width;
+                decalHist->Height = height;
+                decalHist->DeviceEpoch = curEpoch;
+                decalHist->CurrSlot = 0u;
+                decalHist->HasPrevValid = false;
+                decalHist->PrevHadActiveDecals = false;
+            }
+            const uint32_t currSlot = decalHist->CurrSlot & 1u;
+            const uint32_t prevSlot = currSlot ^ 1u;
+            decalCorrespondenceTex = &decalHist->Hashes[currSlot];
+            prevDecalCorrespondenceTex = decalHist->HasPrevValid ? &decalHist->Hashes[prevSlot] : nullptr;
+        }
         RenderTransientBorrowScope* activeTransientScope = nullptr;
         struct TransientBorrowGuard {
             RenderTransientBorrowScope* Scope = nullptr;
@@ -496,7 +554,6 @@ namespace Kite {
             TGraph::Resource resDBufferBaseColor = kInvalidTRes;
             TGraph::Resource resDBufferNormal = kInvalidTRes;
             TGraph::Resource resDBufferRoughMetal = kInvalidTRes;
-            TGraph::Resource resDecalCorrHash = kInvalidTRes;
             TGraph::Resource resSSSTemp = kInvalidTRes;
             TGraph::Resource resScreenStorage = kInvalidTRes;
             TGraph::Resource resFXAA = kInvalidTRes;
@@ -536,11 +593,6 @@ namespace Kite {
                 dbRoughDesc.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::Storage |
                                     RHITextureUsage::CopySource | RHITextureUsage::CopyDest;
                 resDBufferRoughMetal = addTransientTex("DBufferRoughMetal", std::move(dbRoughDesc), false);
-
-                auto corrDesc = RHITextureDesc::StorageTexture2D(width, height, kDecalCorrespondenceHashFormat, "Transient_DecalCorrHash");
-                corrDesc.Usage = RHITextureUsage::ShaderResource | RHITextureUsage::Storage |
-                                 RHITextureUsage::CopySource | RHITextureUsage::CopyDest;
-                resDecalCorrHash = addTransientTex("DecalCorrHash", std::move(corrDesc), false);
             }
 
             if (needsTransientOpaqueColor) {
@@ -623,14 +675,13 @@ namespace Kite {
                     addSeqPass("Stage1GTAORead", std::move(gtaoReadUses));
                 }
                 if (resDBufferBaseColor != kInvalidTRes && resDBufferNormal != kInvalidTRes &&
-                    resDBufferRoughMetal != kInvalidTRes && resDecalCorrHash != kInvalidTRes) {
+                    resDBufferRoughMetal != kInvalidTRes) {
                     std::vector<TGraph::Use> s2Uses{
                         { resStage1GeomNormal, TUsage::ShaderResource, TAccess::Read },
                         { resStage1LayerMask, TUsage::ShaderResource, TAccess::Read },
                         { resDBufferBaseColor, TUsage::Storage, TAccess::Write, TLoad::None },
                         { resDBufferNormal, TUsage::Storage, TAccess::Write, TLoad::None },
-                        { resDBufferRoughMetal, TUsage::Storage, TAccess::Write, TLoad::None },
-                        { resDecalCorrHash, TUsage::Storage, TAccess::Write, TLoad::None }
+                        { resDBufferRoughMetal, TUsage::Storage, TAccess::Write, TLoad::None }
                     };
                     if (useGTAO && resOpaqueDepth != kInvalidTRes) {
                         s2Uses.push_back({ resOpaqueDepth, TUsage::ShaderResource, TAccess::Read });
@@ -653,11 +704,10 @@ namespace Kite {
                     opqUses.push_back({ resStage1GeomNormal, TUsage::ShaderResource, TAccess::Read });
                     opqUses.push_back({ resStage1LayerMask, TUsage::ShaderResource, TAccess::Read });
                     if (resDBufferBaseColor != kInvalidTRes && resDBufferNormal != kInvalidTRes &&
-                        resDBufferRoughMetal != kInvalidTRes && resDecalCorrHash != kInvalidTRes) {
+                        resDBufferRoughMetal != kInvalidTRes) {
                         opqUses.push_back({ resDBufferBaseColor, TUsage::ShaderResource, TAccess::Read });
                         opqUses.push_back({ resDBufferNormal, TUsage::ShaderResource, TAccess::Read });
                         opqUses.push_back({ resDBufferRoughMetal, TUsage::ShaderResource, TAccess::Read });
-                        opqUses.push_back({ resDecalCorrHash, TUsage::ShaderResource, TAccess::Read });
                     }
                 }
                 if (forwardWritesOpaqueColor && resOpaqueColor != kInvalidTRes) {
@@ -889,7 +939,7 @@ namespace Kite {
             const bool anyTransientResource = (resOpaqueColor != kInvalidTRes || resOpaqueDepth != kInvalidTRes ||
                 resStage1GeomNormal != kInvalidTRes || resStage1LayerMask != kInvalidTRes ||
                 resDBufferBaseColor != kInvalidTRes || resDBufferNormal != kInvalidTRes ||
-                resDBufferRoughMetal != kInvalidTRes || resDecalCorrHash != kInvalidTRes ||
+                resDBufferRoughMetal != kInvalidTRes ||
                 resSSSTemp != kInvalidTRes || resScreenStorage != kInvalidTRes || resFXAA != kInvalidTRes ||
                 useSSR || useBloom);
             if (anyTransientResource) {
@@ -927,7 +977,6 @@ namespace Kite {
                 if (resDBufferBaseColor != kInvalidTRes) decalDBufferBaseColorTex = m_TransientScope.GetTexture(resDBufferBaseColor);
                 if (resDBufferNormal != kInvalidTRes) decalDBufferNormalTex = m_TransientScope.GetTexture(resDBufferNormal);
                 if (resDBufferRoughMetal != kInvalidTRes) decalDBufferRoughMetalTex = m_TransientScope.GetTexture(resDBufferRoughMetal);
-                if (resDecalCorrHash != kInvalidTRes) decalCorrespondenceTex = m_TransientScope.GetTexture(resDecalCorrHash);
                 if (resSSSTemp != kInvalidTRes) m_SubsurfaceTempTarget = m_TransientScope.GetTexture(resSSSTemp);
                 if (resScreenStorage != kInvalidTRes) m_ScreenStorageTarget = m_TransientScope.GetTexture(resScreenStorage);
                 if (resFXAA != kInvalidTRes) m_IntermediateFXAATarget = m_TransientScope.GetTexture(resFXAA);
@@ -964,8 +1013,7 @@ namespace Kite {
                 !ensureFallbackTex(m_Stage1ReceiverMaskFallback, RHITextureFormat::R32_UINT, "Stage1ReceiverLayerMaskFallback") ||
                 !ensureFallbackTex(m_DecalDBufferBaseColorFallback, kDBufferBaseColorFormat, "DecalDBufferBaseColorFallback") ||
                 !ensureFallbackTex(m_DecalDBufferNormalFallback, kDBufferNormalFormat, "DecalDBufferNormalFallback") ||
-                !ensureFallbackTex(m_DecalDBufferRoughMetalFallback, kDBufferRoughMetalWeightFormat, "DecalDBufferRoughMetalFallback") ||
-                !ensureFallbackTex(m_DecalCorrespondenceFallback, kDecalCorrespondenceHashFormat, "DecalCorrespondenceFallback")) {
+                !ensureFallbackTex(m_DecalDBufferRoughMetalFallback, kDBufferRoughMetalWeightFormat, "DecalDBufferRoughMetalFallback")) {
                 return false;
             }
             stage1GeomNormalTex = &m_Stage1ReceiverNormalFallback;
@@ -973,13 +1021,14 @@ namespace Kite {
             decalDBufferBaseColorTex = &m_DecalDBufferBaseColorFallback;
             decalDBufferNormalTex = &m_DecalDBufferNormalFallback;
             decalDBufferRoughMetalTex = &m_DecalDBufferRoughMetalFallback;
-            decalCorrespondenceTex = &m_DecalCorrespondenceFallback;
         }
         if (useDecals && (!stage1GeomNormalTex || !stage1GeomNormalTex->IsValid() || !stage1LayerMaskTex || !stage1LayerMaskTex->IsValid() ||
                           !decalDBufferBaseColorTex || !decalDBufferBaseColorTex->IsValid() ||
                           !decalDBufferNormalTex || !decalDBufferNormalTex->IsValid() ||
-                          !decalDBufferRoughMetalTex || !decalDBufferRoughMetalTex->IsValid() ||
-                          !decalCorrespondenceTex || !decalCorrespondenceTex->IsValid())) {
+                          !decalDBufferRoughMetalTex || !decalDBufferRoughMetalTex->IsValid())) {
+            return false;
+        }
+        if (decalHashActiveThisFrame && (!decalCorrespondenceTex || !decalCorrespondenceTex->IsValid())) {
             return false;
         }
 
@@ -994,8 +1043,10 @@ namespace Kite {
             ? graph.Import("DecalDBufferNormal", decalDBufferNormalTex->GetNative()) : output;
         const auto decalDBufferRoughMetalRes = useDecals
             ? graph.Import("DecalDBufferRoughMetal", decalDBufferRoughMetalTex->GetNative()) : output;
-        const auto decalCorrespondenceRes = useDecals
+        const auto decalCorrespondenceRes = decalHashActiveThisFrame
             ? graph.Import("DecalCorrespondenceHash", decalCorrespondenceTex->GetNative()) : output;
+        const auto prevDecalCorrespondenceRes = (decalHashActiveThisFrame && prevDecalCorrespondenceTex)
+            ? graph.Import("PrevDecalCorrespondenceHash", prevDecalCorrespondenceTex->GetNative(), true) : output;
         const auto fxaa = useFXAA && m_IntermediateFXAATarget ? graph.Import("FXAA", m_IntermediateFXAATarget->GetNative()) : output;
         const bool fxaaIsPrimary = !useMSAA && !useToneMap && useFXAA && m_IntermediateFXAATarget;
         const auto baseSceneColorRes = fxaaIsPrimary ? fxaa : (useMSAA || !useToneMap ? sceneColor : hdr);
@@ -1653,7 +1704,7 @@ namespace Kite {
         routeInput.HasDeformedVertexArena = false;
         routeInput.RequestClusteredLighting = settings.EnableClusteredLighting;
         routeInput.RequestBindlessMaterials = settings.EnableBindlessMaterials;
-        routeInput.RequestRayTracing = settings.EnableRayTracing;
+        routeInput.RequestRayTracing = requestRayTracing;
         routeInput.ActiveDecalCount = static_cast<uint32_t>(activeDecalIndices.size());
         routeInput.BindlessTier = activeBindlessTier;
         m_LastEffectiveViewRoute = ResolveEffectiveViewRoute(backendPolicy, settings, routeInput);
@@ -1781,9 +1832,11 @@ namespace Kite {
             visBinding.DecalDBufferBaseColorRes = useDecals ? decalDBufferBaseColorRes : UINT32_MAX;
             visBinding.DecalDBufferNormalRes = useDecals ? decalDBufferNormalRes : UINT32_MAX;
             visBinding.DecalDBufferRoughMetalRes = useDecals ? decalDBufferRoughMetalRes : UINT32_MAX;
+            visBinding.DecalCorrespondenceHashRes = decalHashActiveThisFrame ? decalCorrespondenceRes : UINT32_MAX;
             visBinding.DecalDBufferBaseColorTex = useDecals ? decalDBufferBaseColorTex : nullptr;
             visBinding.DecalDBufferNormalTex = useDecals ? decalDBufferNormalTex : nullptr;
             visBinding.DecalDBufferRoughMetalTex = useDecals ? decalDBufferRoughMetalTex : nullptr;
+            visBinding.DecalCorrespondenceHashTex = decalHashActiveThisFrame ? decalCorrespondenceTex : nullptr;
             visBinding.ViewProjectionZO = viewProjZO;
         }
         if (m_VisibilityBufferScenePass) {
@@ -1871,6 +1924,7 @@ namespace Kite {
                 decalBind.OmittedViewDecalCount = decalTelemetry.OmittedViewDecals;
                 decalBind.ViewProjectionZO = viewProjZO;
                 decalBind.InvViewProjectionZO = glm::inverse(viewProjZO);
+                decalBind.Jitter = { jitterX, jitterY };
                 decalBind.Width = width;
                 decalBind.Height = height;
                 decalBind.SceneDepthTex = sceneDepthWrapper;
@@ -1895,9 +1949,18 @@ namespace Kite {
         struct DecalScopeGuard {
             Passes::DecalBufferPass* Pass = nullptr;
             ~DecalScopeGuard() {
-                if (Pass) Pass->ClearFrameInputs();
+                if (Pass) {
+                    Pass->ClearFrameInputs();
+                    Pass->ClearClearCorrespondenceTarget();
+                }
             }
         } decalScopeGuard{ m_DecalBufferPass.get() };
+        if (m_DecalBufferPass) {
+            m_DecalBufferPass->SetClearCorrespondenceTarget(
+                needDecalZeroClear ? decalCorrespondenceTex : nullptr,
+                needDecalZeroClear ? decalCorrespondenceRes : UINT32_MAX,
+                width, height, &fs.DispatchCount);
+        }
 
         m_DDGIPass->SetFrameInputs({
             useDDGI, &fs.DDGIPlanData,
@@ -1919,17 +1982,41 @@ namespace Kite {
             useDecals
         });
 
-        m_GeometrySurfacePass->MotionVectorsStage().SetFrameInputs({
-            Passes::GeometrySurfaceMode::MotionVectors, useVelocity, "SurfaceNormal",
-            sceneDepth, motionDepth, {}, velocityTarget, motionDepth, {},
-            false, &fs.DrawList, m_DrawListBuilder.get(),
-            nullptr, nullptr, velocityTex, motionPreviousDepth, nullptr,
-            sceneDepthDSV, m_CurrentDepthFormat, activeSampleCount, width, height,
-            false, reverseWinding, settings.EnableParticles, m_VFXTranslucentPass.get(),
-            viewProjZO, unjitteredViewProjZO, temporalSelection,
-            &m_ForwardOpaquePass->GetDescriptorPool(), m_ForwardOpaquePass->GetDefaultDescriptorSet(),
-            nullptr, nullptr, &m_LastDrawCallCount, &fs
-        });
+        {
+            Passes::GeometrySurfaceFrameBinding mvBind{};
+            mvBind.Mode = Passes::GeometrySurfaceMode::MotionVectors;
+            mvBind.Enabled = useVelocity;
+            mvBind.SurfaceNormalPassName = "SurfaceNormal";
+            mvBind.SceneDepth = sceneDepth;
+            mvBind.TargetDepth = motionDepth;
+            mvBind.Velocity = velocityTarget;
+            mvBind.MotionPreviousDepth = motionDepth;
+            mvBind.DrawList = &fs.DrawList;
+            mvBind.Builder = m_DrawListBuilder.get();
+            mvBind.VelocityTexture = velocityTex;
+            mvBind.MotionPreviousDepthTexture = motionPreviousDepth;
+            mvBind.SceneDepthDSV = sceneDepthDSV;
+            mvBind.DepthFormat = m_CurrentDepthFormat;
+            mvBind.SampleCount = activeSampleCount;
+            mvBind.Width = width;
+            mvBind.Height = height;
+            mvBind.ReverseWinding = reverseWinding;
+            mvBind.RenderParticles = settings.EnableParticles;
+            mvBind.VFXPass = m_VFXTranslucentPass.get();
+            mvBind.ViewProjectionZO = viewProjZO;
+            mvBind.UnjitteredViewProjectionZO = unjitteredViewProjZO;
+            mvBind.TemporalSelection = temporalSelection;
+            mvBind.ForwardDescriptorPool = &m_ForwardOpaquePass->GetDescriptorPool();
+            mvBind.DefaultDescriptorSet = m_ForwardOpaquePass->GetDefaultDescriptorSet();
+            mvBind.DrawCallCount = &m_LastDrawCallCount;
+            mvBind.FrameState = &fs;
+            mvBind.CurrDecalCorrespondenceHash = decalHashActiveThisFrame ? decalCorrespondenceTex : nullptr;
+            mvBind.PrevDecalCorrespondenceHash = (decalHashActiveThisFrame && prevDecalCorrespondenceTex) ? prevDecalCorrespondenceTex : nullptr;
+            mvBind.CurrDecalHashRes = decalHashActiveThisFrame ? decalCorrespondenceRes : UINT32_MAX;
+            mvBind.PrevDecalHashRes = (decalHashActiveThisFrame && prevDecalCorrespondenceTex) ? prevDecalCorrespondenceRes : UINT32_MAX;
+            mvBind.EnableDecalCorrespondenceCheck = decalHashActiveThisFrame;
+            m_GeometrySurfacePass->MotionVectorsStage().SetFrameInputs(mvBind);
+        }
 
         m_SubsurfaceScatteringPass->SetFrameInputs({
             useSSS,
@@ -2129,6 +2216,8 @@ namespace Kite {
                 m_PassScheduler.AddBorrowed(m_DecalBufferPass->TileCullStage());
                 m_PassScheduler.AddBorrowed(m_DecalBufferPass->ProjectStage());
             }
+        } else if (needDecalZeroClear && m_DecalBufferPass) {
+            m_PassScheduler.AddBorrowed(m_DecalBufferPass->ClearCorrespondenceStage());
         }
         m_PassScheduler.AddBorrowed(*m_ForwardOpaquePass);
         if (useVisibilityBuffer && m_VisibilityBufferScenePass) {
@@ -2288,14 +2377,20 @@ namespace Kite {
         m_LastDecalDBufferBaseColor = useDecals ? decalDBufferBaseColorTex : nullptr;
         m_LastDecalDBufferNormal = useDecals ? decalDBufferNormalTex : nullptr;
         m_LastDecalDBufferRoughMetal = useDecals ? decalDBufferRoughMetalTex : nullptr;
-        m_LastDecalCorrespondence = useDecals ? decalCorrespondenceTex : nullptr;
+        m_LastDecalCorrespondence = decalHashActiveThisFrame ? decalCorrespondenceTex : nullptr;
+        m_LastPrevDecalCorrespondence = (decalHashActiveThisFrame && prevDecalCorrespondenceTex) ? prevDecalCorrespondenceTex : nullptr;
+        if (decalHashActiveThisFrame && decalHist) {
+            decalHist->PrevHadActiveDecals = useDecals;
+            decalHist->HasPrevValid = true;
+            decalHist->CurrSlot = (decalHist->CurrSlot & 1u) ^ 1u;
+        }
         m_LastDecalDBufferLayout = RHIResourceLayout::ShaderResourceStorage;
         m_LastDecalDispatchWidth = useDecals ? width : 0u;
         m_LastDecalDispatchHeight = useDecals ? height : 0u;
         m_LastOpaqueSceneNormal = useSurfaceNormal ? m_OpaqueSceneNormal : nullptr;
         m_EnvironmentCoordinator->StampCompletion(frameCompletion);
         m_ForwardOpaquePass->MarkFrameSubmitted(frameCompletion);
-        if (m_DecalBufferPass && useDecals) {
+        if (m_DecalBufferPass && (useDecals || needDecalZeroClear)) {
             m_DecalBufferPass->StampCompletion(frameCompletion);
         }
         if (m_VisibilityBufferScenePass) {

@@ -114,6 +114,18 @@ namespace Kite {
         FallbackBaseSurface
     };
 
+    enum class DecalRayTracingRayKind : uint8_t {
+        PrimaryCameraVisible = 0,
+        SecondaryReflectionOrGI
+    };
+
+    struct DecalRayTracingHitPolicy {
+        bool UseCameraDBufferOnReceiver = false;
+        bool EvaluateHitGeometryOwnMaterial = true;
+        bool RayTracingActive = false;
+        std::string PolicyReason;
+    };
+
     enum class MaterialVisibilityEligibility : uint8_t {
         EligibleBuiltInOpaque = 0,
         EligibleSupportedMaterialGraph,
@@ -182,6 +194,11 @@ namespace Kite {
     EffectiveViewRouteDecision ResolveEffectiveViewRoute(const RenderBackendPolicy& backendPolicy,
                                                          const SceneRenderSettings& authoredSettings,
                                                          const ViewRoutePolicyInput& input);
+
+    // Resolves whether an intersection may consume camera-visible DBuffer decals vs
+    // evaluating the hit geometry's own material directly (M24-C2.1 / M16 RT boundary).
+    DecalRayTracingHitPolicy ResolveDecalRayTracingHitPolicy(const EffectiveViewRouteDecision& route,
+                                                             DecalRayTracingRayKind rayKind);
 
     MaterialVisibilityEligibility ClassifyMaterialVisibilityEligibility(const EffectiveViewRouteDecision& route,
                                                                         SurfaceType surface,

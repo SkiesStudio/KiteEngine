@@ -413,6 +413,8 @@ namespace Kite::Passes {
             in.DecalDBufferNormalSRV = (b.DecalDBufferNormalTex && b.DecalDBufferNormalTex->IsValid()) ? b.DecalDBufferNormalTex->GetSRV() : nullptr;
             in.DecalDBufferRoughMetalSRV = (b.DecalDBufferRoughMetalTex && b.DecalDBufferRoughMetalTex->IsValid()) ? b.DecalDBufferRoughMetalTex->GetSRV() : nullptr;
         }
+        in.DecalCorrespondenceHash = (b.DecalCorrespondenceHashTex && b.DecalCorrespondenceHashTex->IsValid())
+            ? b.DecalCorrespondenceHashTex : nullptr;
         return in;
     }
 
@@ -1459,6 +1461,9 @@ namespace Kite::Passes {
             uses.push_back({ b.DecalDBufferBaseColorRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None });
             uses.push_back({ b.DecalDBufferNormalRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None });
             uses.push_back({ b.DecalDBufferRoughMetalRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None });
+        }
+        if (b.DecalCorrespondenceHashRes != UINT32_MAX) {
+            uses.push_back({ b.DecalCorrespondenceHashRes, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None });
         }
         if (b.FrameState && (b.FrameState->UseSSR || b.FrameState->UsePlanarResolve) &&
             b.ReflectionEnvironmentTex && b.ReflectionEnvironmentTex->IsValid() && b.ReflectionEnvironmentTex->GetUAV() != nullptr &&
