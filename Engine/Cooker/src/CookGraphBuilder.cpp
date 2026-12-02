@@ -200,6 +200,8 @@ namespace Kite {
             const std::string ext = ToLowerAscii(PathToUtf8(p.extension()));
             if (ext == ".kitescene") return CookTargetKind::Scene;
             if (ext == ".kite" || ext == ".kitemesh" || ext == ".kitebin") return CookTargetKind::Mesh;
+            if (ext == ".physmat") return CookTargetKind::PhysicsMaterial;
+            if (ext == ".kitephys") return CookTargetKind::CookedPhysicsShape;
             if (ext == ".skelgeom") return CookTargetKind::SkeletalGeometry;
             if (ext == ".hlsl" || ext == ".hlsli" || ext == ".vert" || ext == ".frag") return CookTargetKind::Shader;
             if (ext == ".ttf" || ext == ".otf") return CookTargetKind::Font;
@@ -223,6 +225,7 @@ namespace Kite {
                         case AssetKind::AnimationRetargetProfile: return CookTargetKind::AnimationRetargetProfile;
                         case AssetKind::ParticleEmitter: return CookTargetKind::ParticleEmitter;
                         case AssetKind::Mesh: return CookTargetKind::Mesh;
+                        case AssetKind::PhysicsMaterial: return CookTargetKind::PhysicsMaterial;
                         default: break;
                     }
                 }
@@ -323,6 +326,53 @@ namespace Kite {
                 rec.FieldOrNode = fieldOrNode;
                 rec.ProvenanceChain = provenance;
                 Graph.TextureUsagesByRawPath[rawTargetKey].push_back(std::move(rec));
+            }
+
+            void RecordPhysicsShapeUsage(const std::string& rawMeshRef,
+                                         const std::filesystem::path& sourceDirRel,
+                                         const std::string& shapeKindTag,
+                                         const std::string& srcPath,
+                                         const std::string& entityLabel,
+                                         bool isEditorOnly) {
+                if (isEditorOnly || rawMeshRef.empty()) return;
+                if (shapeKindTag != "Mesh" && shapeKindTag != "ConvexHull") return;
+                const std::string trimmed = StripQuotes(rawMeshRef);
+                if (trimmed.empty() || IsVirtualOrBuiltinRef(trimmed) || IsDynamicRuntimeTargetRef(trimmed)) return;
+                std::string relPath, normKey, normErr;
+                if (!NormalizeAssetPath(trimmed, sourceDirRel, relPath, normKey, normErr)) return;
+                Graph.RuntimePhysicsShapeUsages.push_back(PhysicsShapeUsageRecord{
+                    normKey, shapeKindTag, srcPath, entityLabel
+                });
+            }
+
+            void EmitPhysicsMaterialUUIDValEdge(UUID sourceUUID,
+                                                const std::string& sourcePath,
+                                                const std::filesystem::path& sourceDirRel,
+                                                const std::string& fieldOrNode,
+                                                u64 idVal,
+                                                AssetEdgeRequirement req) {
+                if (idVal == 0ull) return;
+                if (const auto* targetFile = FindSnapshotFileByUUID(UUID(idVal))) {
+                    EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, fieldOrNode,
+                                      targetFile->RelativePath, CookTargetKind::PhysicsMaterial, req);
+                }
+            }
+
+            void EmitPhysicsMaterialUUIDEdge(UUID sourceUUID,
+                                             const std::string& sourcePath,
+                                             const std::filesystem::path& sourceDirRel,
+                                             const std::string& fieldOrNode,
+                                             const std::string& rawUUIDStr,
+                                             AssetEdgeRequirement req) {
+                const std::string trimmed = StripQuotes(rawUUIDStr);
+                if (trimmed.empty()) return;
+                u64 idVal = 0;
+                try {
+                    idVal = std::stoull(trimmed);
+                } catch (...) {
+                    return;
+                }
+                EmitPhysicsMaterialUUIDValEdge(sourceUUID, sourcePath, sourceDirRel, fieldOrNode, idVal, req);
             }
 
             const CookSnapshotFile* FindSnapshotFile(const std::string& normKey) const {
@@ -650,6 +700,30 @@ namespace Kite {
                     if (isInlineMode && !inlineDsl.empty()) {
                         TraverseInlineVFX(sourcePath, sourceDirRel, nodePrefix + ".InlineDefinition", inlineDsl, isEditorOnly);
                     }
+                } else if (sectionName == "CollisionShape3D" || sectionName == "CollisionShape" ||
+                           sectionName == "CompoundCollider3D" || sectionName == "RagdollComponent") {
+                    auto matchSuffix = [](const std::string& key, std::string_view suffix) {
+                        if (key == suffix) return true;
+                        if (key.size() > suffix.size()) {
+                            const char sep = key[key.size() - suffix.size() - 1];
+                            return (sep == '.' || sep == '_') &&
+                                   key.compare(key.size() - suffix.size(), suffix.size(), suffix) == 0;
+                        }
+                        return false;
+                    };
+                    for (const auto& l : lines) {
+                        std::string k, v;
+                        if (!getKV(l, k, v) || v.empty()) continue;
+                        if (matchSuffix(k, "PhysicsMaterialPath")) {
+                            EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + "." + k, v, CookTargetKind::PhysicsMaterial, req);
+                        } else if (matchSuffix(k, "PhysicsMaterialAsset")) {
+                            EmitPhysicsMaterialUUIDEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + "." + k, v, req);
+                        } else if (matchSuffix(k, "CookedShapePath")) {
+                            EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + "." + k, v, CookTargetKind::CookedPhysicsShape, req);
+                        } else if (sectionName == "RagdollComponent" && (k == "AssetPath" || k == "RagdollAssetPath")) {
+                            EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + "." + k, v, CookTargetKind::PhysicsRagdoll, req);
+                        }
+                    }
                 }
             }
 
@@ -719,6 +793,59 @@ namespace Kite {
                     }
                     if (ToLowerAscii(strProp("BindingMode")) == "inline") {
                         TraverseInlineVFX(sourcePath, sourceDirRel, nodePrefix + ".InlineEffectDSL", strProp("InlineEffectDSL"), isEditorOnly);
+                    }
+                } else if (compName == "CollisionShape3D" || compName == "CollisionShape" ||
+                           compName == "CompoundCollider3D" || compName == "RagdollComponent") {
+                    auto matchSuffix = [](const std::string& key, std::string_view suffix) {
+                        if (key == suffix) return true;
+                        if (key.size() > suffix.size()) {
+                            const char sep = key[key.size() - suffix.size() - 1];
+                            return (sep == '.' || sep == '_') &&
+                                   key.compare(key.size() - suffix.size(), suffix.size(), suffix) == 0;
+                        }
+                        return false;
+                    };
+                    for (const auto& [k, v] : tree.Properties) {
+                        if (matchSuffix(k, "PhysicsMaterialAsset")) {
+                            u64 idVal = v.AsUInt64(0);
+                            if (idVal == 0 && !v.AsString().empty()) {
+                                EmitPhysicsMaterialUUIDEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + "." + k, v.AsString(), req);
+                            } else {
+                                EmitPhysicsMaterialUUIDValEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + "." + k, idVal, req);
+                            }
+                            continue;
+                        }
+                        const std::string val = v.AsString();
+                        if (val.empty()) continue;
+                        if (matchSuffix(k, "PhysicsMaterialPath")) {
+                            EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + "." + k, val, CookTargetKind::PhysicsMaterial, req);
+                        } else if (matchSuffix(k, "CookedShapePath")) {
+                            EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + "." + k, val, CookTargetKind::CookedPhysicsShape, req);
+                        } else if (compName == "RagdollComponent" && (k == "AssetPath" || k == "RagdollAssetPath")) {
+                            EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + "." + k, val, CookTargetKind::PhysicsRagdoll, req);
+                        }
+                    }
+                }
+            }
+
+            void EmitPhysicsUsagesForHolder(const std::string& meshRef,
+                                            bool hasRigidBody,
+                                            const std::string& motionTypeStr,
+                                            bool isDynamicLegacy,
+                                            const std::vector<std::pair<std::string, std::string>>& colliderShapesAndCooked,
+                                            const std::filesystem::path& dirRel,
+                                            const std::string& filePath,
+                                            const std::string& entityLabel,
+                                            bool isEditorOnly) {
+                if (isEditorOnly || meshRef.empty() || colliderShapesAndCooked.empty()) return;
+                const std::string motionLower = ToLowerAscii(motionTypeStr);
+                const bool isStatic = !hasRigidBody || motionLower == "static" || (motionLower.empty() && !isDynamicLegacy);
+                for (const auto& [shapeType, cookedPath] : colliderShapesAndCooked) {
+                    if (!cookedPath.empty()) continue;
+                    if (shapeType == "ConvexHull") {
+                        RecordPhysicsShapeUsage(meshRef, dirRel, "ConvexHull", filePath, entityLabel, false);
+                    } else if (shapeType == "Mesh" && isStatic) {
+                        RecordPhysicsShapeUsage(meshRef, dirRel, "Mesh", filePath, entityLabel, false);
                     }
                 }
             }
@@ -1121,6 +1248,12 @@ namespace Kite {
                     const auto* passive = sceneData.GetPassiveSections(ent);
                     if (!passive) continue;
 
+                    std::string entMeshRef;
+                    bool hasRigidBody = false;
+                    std::string rbMotionType;
+                    bool rbIsDynamic = true;
+                    std::vector<std::pair<std::string, std::string>> entColliderShapes;
+
                     for (const auto& sec : *passive) {
                         if (sec.SectionName == "PrefabInstanceComponent") {
                             std::string srcPath;
@@ -1192,8 +1325,56 @@ namespace Kite {
                         } else {
                             TraverseComponentSectionLines(file.EmbeddedUUID, file.RelativePath, sceneDirRel,
                                                           entLabel, sec.SectionName, sec.Lines, editorOnly);
+                            if (!editorOnly) {
+                                if (sec.SectionName == "MeshInstance3D") {
+                                    for (const auto& line : sec.Lines) {
+                                        std::string k, v;
+                                        if (CodecYaml::TrySplitKeyValue(line, k, v) && (k == "AssetPath" || k == "MeshPath") && !StripQuotes(v).empty()) {
+                                            entMeshRef = StripQuotes(v);
+                                        }
+                                    }
+                                } else if (sec.SectionName == "RigidBody3D") {
+                                    hasRigidBody = true;
+                                    for (const auto& line : sec.Lines) {
+                                        std::string k, v;
+                                        if (!CodecYaml::TrySplitKeyValue(line, k, v)) continue;
+                                        v = StripQuotes(v);
+                                        if (k == "MotionType") rbMotionType = v;
+                                        else if (k == "IsDynamic") rbIsDynamic = (v == "true" || v == "1");
+                                    }
+                                } else if (sec.SectionName == "CollisionShape3D" || sec.SectionName == "CollisionShape") {
+                                    std::string sType = "Box", sCooked;
+                                    for (const auto& line : sec.Lines) {
+                                        std::string k, v;
+                                        if (!CodecYaml::TrySplitKeyValue(line, k, v)) continue;
+                                        v = StripQuotes(v);
+                                        if (k == "ShapeType") sType = v;
+                                        else if (k == "CookedShapePath") sCooked = v;
+                                    }
+                                    entColliderShapes.emplace_back(std::move(sType), std::move(sCooked));
+                                } else if (sec.SectionName == "CompoundCollider3D") {
+                                    std::map<std::string, std::pair<std::string, std::string>> subByPrefix;
+                                    for (const auto& line : sec.Lines) {
+                                        std::string k, v;
+                                        if (!CodecYaml::TrySplitKeyValue(line, k, v)) continue;
+                                        v = StripQuotes(v);
+                                        const size_t sep = k.find_last_of("._");
+                                        if (sep == std::string::npos) continue;
+                                        const std::string pfx = k.substr(0, sep);
+                                        const std::string field = k.substr(sep + 1);
+                                        if (field == "ShapeType") subByPrefix[pfx].first = v;
+                                        else if (field == "CookedShapePath") subByPrefix[pfx].second = v;
+                                    }
+                                    for (const auto& [pfx, pairVal] : subByPrefix) {
+                                        (void)pfx;
+                                        if (!pairVal.first.empty()) entColliderShapes.push_back(pairVal);
+                                    }
+                                }
+                            }
                         }
                     }
+                    EmitPhysicsUsagesForHolder(entMeshRef, hasRigidBody, rbMotionType, rbIsDynamic,
+                                               entColliderShapes, sceneDirRel, file.RelativePath, entLabel, editorOnly);
                 }
             }
 
@@ -1227,10 +1408,52 @@ namespace Kite {
                         ++Graph.PrunedEditorOnlyEntityCount;
                     }
                     const std::string label = "PrefabNode[" + std::to_string(nid) + "]";
+                    std::string nodeMeshRef;
+                    bool hasRigidBody = false;
+                    std::string rbMotionType;
+                    bool rbIsDynamic = true;
+                    std::vector<std::pair<std::string, std::string>> nodeColliderShapes;
+
                     for (const auto& [compName, compTree] : node.Components) {
                         TraverseComponentPropertyTree(file.EmbeddedUUID, file.RelativePath, dirRel,
                                                       label, compName, compTree, editorOnly);
+                        if (editorOnly) continue;
+                        auto propStr = [&](std::string_view key) -> std::string {
+                            const auto it = compTree.Properties.find(std::string(key));
+                            return (it != compTree.Properties.end()) ? it->second.AsString() : std::string{};
+                        };
+                        if (compName == "MeshInstance3D") {
+                            std::string ap = propStr("AssetPath");
+                            if (ap.empty()) ap = propStr("MeshPath");
+                            if (!ap.empty()) nodeMeshRef = std::move(ap);
+                        } else if (compName == "RigidBody3D") {
+                            hasRigidBody = true;
+                            rbMotionType = propStr("MotionType");
+                            if (const auto it = compTree.Properties.find("IsDynamic"); it != compTree.Properties.end()) {
+                                rbIsDynamic = it->second.AsBool(true);
+                            }
+                        } else if (compName == "CollisionShape3D" || compName == "CollisionShape") {
+                            std::string sType = propStr("ShapeType");
+                            if (sType.empty()) sType = "Box";
+                            nodeColliderShapes.emplace_back(std::move(sType), propStr("CookedShapePath"));
+                        } else if (compName == "CompoundCollider3D") {
+                            std::map<std::string, std::pair<std::string, std::string>> subByPrefix;
+                            for (const auto& [k, v] : compTree.Properties) {
+                                const size_t sep = k.find_last_of("._");
+                                if (sep == std::string::npos) continue;
+                                const std::string pfx = k.substr(0, sep);
+                                const std::string field = k.substr(sep + 1);
+                                if (field == "ShapeType") subByPrefix[pfx].first = v.AsString();
+                                else if (field == "CookedShapePath") subByPrefix[pfx].second = v.AsString();
+                            }
+                            for (const auto& [pfx, pairVal] : subByPrefix) {
+                                (void)pfx;
+                                if (!pairVal.first.empty()) nodeColliderShapes.push_back(pairVal);
+                            }
+                        }
                     }
+                    EmitPhysicsUsagesForHolder(nodeMeshRef, hasRigidBody, rbMotionType, rbIsDynamic,
+                                               nodeColliderShapes, dirRel, file.RelativePath, label, editorOnly);
                 }
             }
 
@@ -1869,6 +2092,18 @@ namespace Kite {
         std::sort(outGraph.ReachableRuntimeAssets.begin(), outGraph.ReachableRuntimeAssets.end());
         std::sort(outGraph.EditorOnlyExcludedAssets.begin(), outGraph.EditorOnlyExcludedAssets.end());
         std::sort(outGraph.ReferencedScriptSymbols.begin(), outGraph.ReferencedScriptSymbols.end());
+
+        std::sort(outGraph.RuntimePhysicsShapeUsages.begin(), outGraph.RuntimePhysicsShapeUsages.end(),
+                  [](const PhysicsShapeUsageRecord& a, const PhysicsShapeUsageRecord& b) {
+                      return std::tie(a.RawMeshRef, a.ShapeKindTag, a.SourcePath, a.EntityLabel) <
+                             std::tie(b.RawMeshRef, b.ShapeKindTag, b.SourcePath, b.EntityLabel);
+                  });
+        outGraph.RuntimePhysicsShapeUsages.erase(
+            std::unique(outGraph.RuntimePhysicsShapeUsages.begin(), outGraph.RuntimePhysicsShapeUsages.end(),
+                        [](const PhysicsShapeUsageRecord& a, const PhysicsShapeUsageRecord& b) {
+                            return a.RawMeshRef == b.RawMeshRef && a.ShapeKindTag == b.ShapeKindTag;
+                        }),
+            outGraph.RuntimePhysicsShapeUsages.end());
 
         std::sort(outGraph.Diagnostics.begin(), outGraph.Diagnostics.end(),
                   [](const CookGraphDiagnostic& a, const CookGraphDiagnostic& b) {

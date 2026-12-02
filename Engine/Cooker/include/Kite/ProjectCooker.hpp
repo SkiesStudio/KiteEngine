@@ -26,6 +26,7 @@ namespace Kite {
         std::string PackageName = "Data.kitepak";          // Name of monolithic package archive
         bool BakeMeshesToBinary = true;                    // Pre-compile text .kite to fast binary .kitebin
         bool CookTextures = true;                          // Compress/cook textures into .kitetex + CookManifest
+        bool CookPhysicsShapes = true;                     // Cook Mesh/ConvexHull colliders into derived/phys/*.kitephys + CookManifest
         bool StripRawCookedTextures = false;               // Omit raw .png/.tga/.hdr from Data.kitepak when cooked
         bool IncludeShaders = true;                        // Bundle Engine shaders (Checkerboard, Skybox, etc.)
         bool PrewarmShaders = true;                        // Compile DXIL/SPIR-V .kiteshader blobs + REFL into Data.kitepak
@@ -59,6 +60,7 @@ namespace Kite {
         size_t PackageEntryCount = 0;
         size_t TotalAssetsCooked = 0;
         size_t TexturesCooked = 0;
+        size_t PhysicsShapesCooked = 0;
         size_t ShadersPrewarmed = 0;
         size_t DerivedCacheHits = 0;
         size_t DerivedCacheMisses = 0;

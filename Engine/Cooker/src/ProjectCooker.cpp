@@ -15,6 +15,8 @@
 #include <Kite/Entity.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/GeometryCooker.hpp>
+#include <Kite/PhysicsShapeCooker.hpp>
+#include <Kite/PhysicsShapeSerializer.hpp>
 #include <Kite/SkeletalGeometryCooker.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/Path.hpp>
@@ -559,6 +561,7 @@ namespace Kite {
 
                 CookManifest cookManifest;
                 std::unordered_set<std::string> emittedDerivedTexPaths;
+                std::unordered_set<std::string> emittedDerivedPhysPaths;
                 const bool highQualityBC7 = (settings.Profile == CookProfile::Shipping);
 
                 auto cookAndEmitTexture = [&](const std::filesystem::path& srcDiskPath,
@@ -1024,6 +1027,164 @@ namespace Kite {
                         result.TotalAssetsCooked++;
                     } else {
                         KITE_WARN("ProjectCooker: Required dependency '{0}' not found in asset tree", rawReq);
+                    }
+                }
+
+                if (settings.CookPhysicsShapes && !discoveredGraph.RuntimePhysicsShapeUsages.empty()) {
+                    auto loadMeshSourceForPhysics = [](const std::filesystem::path& meshPath,
+                                                       KiteMeshSource& outMesh) -> bool {
+                        std::string mExt = PathToUtf8(meshPath.extension());
+                        std::transform(mExt.begin(), mExt.end(), mExt.begin(), [](unsigned char c) {
+                            return static_cast<char>(std::tolower(c));
+                        });
+                        if (mExt == ".kitebin") {
+                            return AssetSerializer::LoadFromKiteBinary(meshPath, outMesh) && !outMesh.Vertices.empty();
+                        }
+                        if (AssetSerializer::LoadFromKiteText(meshPath, outMesh) && !outMesh.Vertices.empty()) {
+                            return true;
+                        }
+                        const auto loadedPkg = AssetSerializer::LoadPackage(meshPath);
+                        if (loadedPkg.Success && !loadedPkg.Parts.empty()) {
+                            outMesh = {};
+                            outMesh.Name = loadedPkg.Name.empty() ? PathToUtf8(meshPath.stem()) : loadedPkg.Name;
+                            for (const auto& part : loadedPkg.Parts) {
+                                const auto& src = part.LoadedMesh.SourceData;
+                                const uint32_t baseV = static_cast<uint32_t>(outMesh.Vertices.size());
+                                for (const glm::vec3& v : src.Vertices) {
+                                    outMesh.Vertices.push_back(part.LocalTranslation + part.LocalRotation * (v * part.LocalScale));
+                                }
+                                for (const uint32_t idx : src.Indices) {
+                                    outMesh.Indices.push_back(baseV + idx);
+                                }
+                            }
+                            if (!outMesh.Vertices.empty()) return true;
+                        }
+                        const auto binFallback = AssetSerializer::GetCachePathFor(meshPath);
+                        std::error_code binEc;
+                        if (std::filesystem::is_regular_file(binFallback, binEc)) {
+                            return AssetSerializer::LoadFromKiteBinary(binFallback, outMesh) && !outMesh.Vertices.empty();
+                        }
+                        return false;
+                    };
+
+                    auto fnvRevision64 = [](const std::vector<uint8_t>& bytes) -> uint64_t {
+                        uint64_t h = 14695981039346656037ull;
+                        for (uint8_t b : bytes) {
+                            h ^= b;
+                            h *= 1099511628211ull;
+                        }
+                        return h ? h : 1ull;
+                    };
+
+                    for (const auto& physUsage : discoveredGraph.RuntimePhysicsShapeUsages) {
+                        if (IsCancelled(settings)) {
+                            result.Cancelled = true;
+                            result.ErrorMessage = "Cook cancelled";
+                            return result;
+                        }
+                        if (editorOnlySet.count(physUsage.RawMeshRef) && !requiredRuntimeSet.count(physUsage.RawMeshRef)) {
+                            continue;
+                        }
+                        std::filesystem::path meshDisk = assetDir / PathFromUtf8(physUsage.RawMeshRef);
+                        if (!std::filesystem::is_regular_file(meshDisk, ec)) {
+                            meshDisk = FileSystem::ResolveAssetPath(PathFromUtf8(physUsage.RawMeshRef));
+                        }
+                        if (!std::filesystem::is_regular_file(meshDisk, ec)) {
+                            KITE_WARN("ProjectCooker: Mesh '{0}' referenced by runtime {1} collider not found for physics shape cook",
+                                      physUsage.RawMeshRef, physUsage.ShapeKindTag);
+                            continue;
+                        }
+
+                        bool hashOk = false;
+                        const SHA256Digest srcHash = SHA256Hasher::ComputeFile(meshDisk, &hashOk);
+                        if (!hashOk) {
+                            throw std::runtime_error("Failed hashing mesh source for physics cook: " + PathToUtf8(meshDisk));
+                        }
+                        std::uint64_t meshUuid = 0;
+                        FileSystem::ReadFileIdentity(meshDisk, meshUuid);
+
+                        PhysicsShapeCookRequest physReq;
+                        physReq.Kind = (physUsage.ShapeKindTag == "ConvexHull")
+                            ? PhysicsShapeKind::ConvexHull
+                            : PhysicsShapeKind::Mesh;
+                        physReq.Scale = glm::vec3(1.0f);
+
+                        const SHA256Digest productKey = PhysicsShapeCooker::ComputePhysicsShapeProductKey(
+                            meshUuid, physUsage.RawMeshRef, srcHash, profileHash, physReq);
+                        const std::string derivedPath = "derived/phys/" + productKey.ToHex().substr(0, 16) + ".kitephys";
+
+                        std::vector<uint8_t> ktdcBytes;
+                        PhysicsShapeCookResult producedPhys;
+                        std::string cacheErr;
+                        auto producePhys = [&](std::vector<uint8_t>& outBytes, std::string& outErr) -> bool {
+                            KiteMeshSource meshSrc;
+                            if (!loadMeshSourceForPhysics(meshDisk, meshSrc)) {
+                                outErr = "PHYSICS_MESH_LOAD: unable to load mesh source '" + PathToUtf8(meshDisk) + "'";
+                                return false;
+                            }
+                            producedPhys = PhysicsShapeCooker::CookShapeBinary(meshSrc, productKey, physReq);
+                            if (!producedPhys.Success) {
+                                outErr = producedPhys.ErrorMessage.empty() ? "PhysicsShapeCooker failed" : producedPhys.ErrorMessage;
+                                return false;
+                            }
+                            outBytes = std::move(producedPhys.CookedBytes);
+                            return true;
+                        };
+
+                        if (derivedCache) {
+                            bool fromCache = false;
+                            if (!derivedCache->GetOrBuild(productKey, "PHYS", producePhys, ktdcBytes, &fromCache, &cacheErr)) {
+                                KITE_WARN("ProjectCooker: Skipping physics shape cook for '{0}' ({1}): {2}",
+                                          physUsage.RawMeshRef, physUsage.ShapeKindTag, cacheErr);
+                                continue;
+                            }
+                            if (fromCache) ++result.DerivedCacheHits;
+                            else ++result.DerivedCacheMisses;
+                        } else {
+                            if (!producePhys(ktdcBytes, cacheErr)) {
+                                KITE_WARN("ProjectCooker: Skipping physics shape cook for '{0}' ({1}): {2}",
+                                          physUsage.RawMeshRef, physUsage.ShapeKindTag, cacheErr);
+                                continue;
+                            }
+                        }
+
+                        CookPhysicsShapeManifestEntry physEntry;
+                        physEntry.AuthoredMeshRef = physUsage.RawMeshRef;
+                        physEntry.ShapeKindTag = physUsage.ShapeKindTag;
+                        physEntry.DerivedPath = derivedPath;
+                        physEntry.SourceRevision = fnvRevision64(ktdcBytes);
+
+                        if (producedPhys.Success) {
+                            physEntry.JoltVersion = producedPhys.JoltVersion;
+                            physEntry.JoltFeatures = producedPhys.JoltFeatures;
+                            physEntry.TriangleOrVertexCount = producedPhys.TriangleOrVertexCount;
+                        } else {
+                            SectionedBinaryReader reader;
+                            std::span<const uint8_t> metaSpan;
+                            CookedPhysicsShapeMetaV1 meta{};
+                            if (reader.Parse(ktdcBytes, kPhysicsCookedDomain) &&
+                                reader.ReadSection(kPhysicsMetaSection, kPhysicsCookedMetaSchemaVersion, metaSpan) ==
+                                    SectionedBinaryReader::SectionReadStatus::Ok &&
+                                metaSpan.size() >= sizeof(CookedPhysicsShapeMetaV1)) {
+                                std::memcpy(&meta, metaSpan.data(), sizeof(CookedPhysicsShapeMetaV1));
+                                physEntry.JoltVersion = meta.JoltVersion;
+                                physEntry.JoltFeatures = meta.JoltFeatures;
+                                physEntry.TriangleOrVertexCount = meta.TriangleOrVertexCount;
+                            } else {
+                                physEntry.JoltVersion = PhysicsShapeSerializer::GetExpectedJoltVersion();
+                                physEntry.JoltFeatures = PhysicsShapeSerializer::GetExpectedJoltFeatures();
+                            }
+                        }
+
+                        if (emittedDerivedPhysPaths.insert(derivedPath).second) {
+                            if (!writer.AddData(derivedPath, ktdcBytes.data(), ktdcBytes.size(),
+                                                UUID(meshUuid), static_cast<uint16_t>(AssetType::Mesh))) {
+                                throw std::runtime_error("Failed to append cooked physics shape: " + derivedPath);
+                            }
+                            result.TotalAssetsCooked++;
+                            result.PhysicsShapesCooked++;
+                        }
+                        cookManifest.AddPhysicsShape(std::move(physEntry));
                     }
                 }
 

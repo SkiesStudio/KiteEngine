@@ -145,6 +145,7 @@ namespace Kite {
         m_StepTelemetry.LastStepTimeMs = std::chrono::duration<f32, std::milli>(stepEnd - stepStart).count();
         m_StepTelemetry.LastActiveBodies = GetNumActiveBodies();
         m_StepTelemetry.LastTotalBodies = GetNumBodies();
+        m_StepTelemetry.CookedShapeRestores = m_CookedShapeRestores.load(std::memory_order_relaxed);
         m_StepTelemetry.LastUpdateErrorFlags = static_cast<u32>(updateErr);
 
         if (updateErr != JPH::EPhysicsUpdateError::None) {
@@ -350,12 +351,16 @@ namespace Kite {
 
         JPH::ShapeRefC BuildShapeFromDesc(const ShapeDesc& s,
                                           std::span<const glm::vec3> meshVertices = {},
-                                          std::span<const u32> meshIndices = {}) {
+                                          std::span<const u32> meshIndices = {},
+                                          std::atomic<u64>* cookedRestoreCounter = nullptr) {
             const char* label = ShapeKindLabel(s.Kind);
             if (!s.CookedShapePath.empty() &&
                 (s.Kind == PhysicsShapeKind::ConvexHull || s.Kind == PhysicsShapeKind::Mesh)) {
                 std::string cookedDiag;
                 if (JPH::ShapeRefC cooked = RestoreCookedShapeInternal(s.CookedShapePath, &s, &cookedDiag)) {
+                    if (cookedRestoreCounter) {
+                        cookedRestoreCounter->fetch_add(1, std::memory_order_relaxed);
+                    }
                     return cooked;
                 }
                 if (FileSystem::IsStrictPackageMode()) {
@@ -556,7 +561,8 @@ namespace Kite {
                                              f32 fallbackRestitution,
                                              JPH::ShapeRefC& outLeafShape,
                                              glm::vec3& outOffset,
-                                             glm::quat& outRotation) {
+                                             glm::quat& outRotation,
+                                             std::atomic<u64>* cookedRestoreCounter = nullptr) {
             ShapeDesc leafDesc = PrepareShapeDesc(
                 sub.Shape,
                 sub.MeshVertices,
@@ -579,7 +585,7 @@ namespace Kite {
             leafDesc.Rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
 
             outLeafShape = cache.GetOrCreate(leafDesc, [&](const ShapeDesc& s) {
-                return BuildShapeFromDesc(s, sub.MeshVertices, sub.MeshIndices);
+                return BuildShapeFromDesc(s, sub.MeshVertices, sub.MeshIndices, cookedRestoreCounter);
             });
             return static_cast<bool>(outLeafShape);
         }
@@ -598,6 +604,9 @@ namespace Kite {
             } else {
                 KITE_CORE_WARN("PhysicsScene::RestoreCookedShape failed for '{0}': {1}", vfsPath, localDiag);
             }
+        } else {
+            m_CookedShapeRestores.fetch_add(1, std::memory_order_relaxed);
+            m_StepTelemetry.CookedShapeRestores = m_CookedShapeRestores.load(std::memory_order_relaxed);
         }
         return restored;
     }
@@ -619,8 +628,9 @@ namespace Kite {
                 desc.IsSensor);
 
             const JPH::ShapeRefC cachedShape = m_ShapeCache.GetOrCreate(shapeDesc, [&](const ShapeDesc& s) {
-                return BuildShapeFromDesc(s, desc.MeshVertices, desc.MeshIndices);
+                return BuildShapeFromDesc(s, desc.MeshVertices, desc.MeshIndices, &m_CookedShapeRestores);
             });
+            m_StepTelemetry.CookedShapeRestores = m_CookedShapeRestores.load(std::memory_order_relaxed);
             if (!cachedShape) {
                 return PhysicsBodyHandle{};
             }
@@ -667,7 +677,7 @@ namespace Kite {
             JPH::ShapeRefC leafShape;
             glm::vec3 subPos(0.0f);
             glm::quat subRot(1.0f, 0.0f, 0.0f, 0.0f);
-            if (!BuildCompoundLeafPoseAndShape(m_ShapeCache, sub, desc.Friction, desc.Restitution, leafShape, subPos, subRot)) {
+            if (!BuildCompoundLeafPoseAndShape(m_ShapeCache, sub, desc.Friction, desc.Restitution, leafShape, subPos, subRot, &m_CookedShapeRestores)) {
                 continue;
             }
             allSubShapesTrigger = allSubShapesTrigger && (sub.IsTrigger || sub.Shape.IsTrigger);

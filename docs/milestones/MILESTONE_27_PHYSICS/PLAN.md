@@ -167,7 +167,7 @@ Milestone 27 turns KiteEngine's Physics stack into a **deterministic, header-iso
   - Allow `Cooker -> Kite::Physics` in `Engine/Cooker/CMakeLists.txt` and `scripts/architecture_rules.json` (CPU-only, zero GPU/ImGui).
   - Cook static `Mesh` and dynamic `ConvexHull` shapes into `KTDC` `PHYS` (`META` + `SHAP` binary blobs via `JPH::Shape::SaveBinaryState`) and wire `PhysicsScene::RestoreCookedShape` (`sRestoreFromBinaryState`) at Runtime.
   - **Acceptance:** `PhysicsShapeCooker` produces deterministic `KTDC` `PHYS` payloads; corrupt/version-mismatched blobs fall back cleanly in Editor and fail safely in strict packaged mode.
-- [ ] **M27-D3.1 (`C27-12`) — `CookGraphBuilder`, `DerivedCacheStore` & `KTPK` v2 Physics Wiring:**
+- [x] **M27-D3.1 (`C27-12`) — `CookGraphBuilder`, `DerivedCacheStore` & `KTPK` v2 Physics Wiring:**
   - Track `CollisionShape3D` / `PhysicsMaterial` / `PhysicsRagdoll` asset edges in `CookGraphBuilder.cpp`, prune `EditorOnly` colliders, cache cooked shapes under SHA-256 `DerivedProductKey` in `DerivedCacheStore`, record `CookManifest` mappings, and pack `.kitephys` blobs into `KTPK` v2.
   - **Acceptance:** Packaged Runtime loads cooked `.kitephys` shapes directly from `Data.kitepak` without rebuilding BVH; incremental re-cook hits cache cleanly.
 - [ ] **M27-D3.2 (`C27-12`) — `AssetLinter` Physics Validation (`P001`–`P005`):**

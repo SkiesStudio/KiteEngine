@@ -60,6 +60,7 @@ namespace Kite {
         u64 ManifoldCacheFullCount = 0;
         u64 BodyPairCacheFullCount = 0;
         u64 ContactConstraintsFullCount = 0;
+        u64 CookedShapeRestores = 0;
         f32 LastStepTimeMs = 0.0f;
         u32 LastActiveBodies = 0;
         u32 LastTotalBodies = 0;
@@ -398,9 +399,11 @@ namespace Kite {
         // Scene statistics & step telemetry
         u32 GetNumBodies() const;
         u32 GetNumActiveBodies() const;
+        u64 GetCookedShapeRestoreCount() const { return m_CookedShapeRestores.load(std::memory_order_relaxed); }
         const PhysicsStepTelemetry& GetLastStepTelemetry() const { return m_StepTelemetry; }
         void ResetStepTelemetry() {
             m_StepTelemetry = {};
+            m_StepTelemetry.CookedShapeRestores = m_CookedShapeRestores.load(std::memory_order_relaxed);
             m_LastErrorLogStep.fill(0);
         }
 
@@ -472,7 +475,8 @@ namespace Kite {
         mutable std::mutex m_ImpulseMutex;
         std::vector<PendingImpulse> m_PendingImpulses;
         std::atomic<bool> m_IsStepping{ false };
-        PhysicsStepTelemetry m_StepTelemetry{};
+        mutable std::atomic<u64> m_CookedShapeRestores{ 0 };
+        mutable PhysicsStepTelemetry m_StepTelemetry{};
         std::array<u64, 3> m_LastErrorLogStep{};
     };
 

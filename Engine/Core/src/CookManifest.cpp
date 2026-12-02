@@ -61,6 +61,7 @@ namespace Kite {
 
     void CookManifest::Clear() {
         m_Textures.clear();
+        m_PhysicsShapes.clear();
     }
 
     void CookManifest::AddTexture(CookManifestEntry entry) {
@@ -97,10 +98,34 @@ namespace Kite {
         return entries;
     }
 
+    void CookManifest::AddPhysicsShape(CookPhysicsShapeManifestEntry entry) {
+        entry.AuthoredMeshRef = NormalizeRef(entry.AuthoredMeshRef);
+        Key k{ entry.AuthoredMeshRef, entry.ShapeKindTag };
+        m_PhysicsShapes.insert_or_assign(std::move(k), std::move(entry));
+    }
+
+    const CookPhysicsShapeManifestEntry* CookManifest::FindPhysicsShape(std::string_view authoredMeshRef,
+                                                                        std::string_view shapeKindTag) const {
+        const Key k{ NormalizeRef(authoredMeshRef), std::string(shapeKindTag) };
+        const auto it = m_PhysicsShapes.find(k);
+        return (it != m_PhysicsShapes.end()) ? &it->second : nullptr;
+    }
+
+    std::vector<CookPhysicsShapeManifestEntry> CookManifest::GetSortedPhysicsEntries() const {
+        std::vector<CookPhysicsShapeManifestEntry> entries;
+        entries.reserve(m_PhysicsShapes.size());
+        for (const auto& [k, v] : m_PhysicsShapes) {
+            (void)k;
+            entries.push_back(v);
+        }
+        return entries;
+    }
+
     void CookManifest::Serialize(std::string& outText) const {
         std::ostringstream oss;
         oss << "KITE_COOK_MANIFEST 1\n";
         for (const auto& [k, entry] : m_Textures) {
+            (void)k;
             oss << entry.AuthoredRef << '\t'
                 << entry.UsageTag << '\t'
                 << entry.DerivedPath << '\t'
@@ -109,6 +134,17 @@ namespace Kite {
                 << entry.Height << '\t'
                 << entry.MipCount << '\t'
                 << entry.SourceRevision << '\n';
+        }
+        for (const auto& [k, phys] : m_PhysicsShapes) {
+            (void)k;
+            oss << "PHYS\t"
+                << phys.AuthoredMeshRef << '\t'
+                << phys.ShapeKindTag << '\t'
+                << phys.DerivedPath << '\t'
+                << phys.JoltVersion << '\t'
+                << phys.JoltFeatures << '\t'
+                << phys.TriangleOrVertexCount << '\t'
+                << phys.SourceRevision << '\n';
         }
         outText = oss.str();
     }
@@ -159,6 +195,26 @@ namespace Kite {
                 const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
                 return ec == std::errc{} && ptr == s.data() + s.size();
             };
+
+            if (fields[0] == "PHYS") {
+                if (fields[3].empty()) {
+                    if (outError) *outError = "Malformed CookManifest PHYS entry line";
+                    return false;
+                }
+                CookPhysicsShapeManifestEntry phys;
+                phys.AuthoredMeshRef = std::string(fields[1]);
+                phys.ShapeKindTag = std::string(fields[2]);
+                phys.DerivedPath = std::string(fields[3]);
+                if (!parseU32(fields[4], phys.JoltVersion) ||
+                    !parseU32(fields[5], phys.JoltFeatures) ||
+                    !parseU32(fields[6], phys.TriangleOrVertexCount) ||
+                    !parseU64(fields[7], phys.SourceRevision)) {
+                    if (outError) *outError = "Invalid numeric field in CookManifest PHYS entry";
+                    return false;
+                }
+                candidate.AddPhysicsShape(std::move(phys));
+                continue;
+            }
 
             CookManifestEntry entry;
             entry.AuthoredRef = std::string(fields[0]);

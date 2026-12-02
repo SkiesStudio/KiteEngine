@@ -3,7 +3,11 @@
 #include <Kite/PhysicsEngine.hpp>
 #include <Kite/PhysicsScene.hpp>
 #include <Kite/PhysicsComponents.hpp>
+#include <Kite/ProjectCooker.hpp>
+#include <Kite/CookManifest.hpp>
+#include <Kite/AssetSerializer.hpp>
 #include <Kite/Scene.hpp>
+#include <Kite/SceneSerializer.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/FileSystem.hpp>
@@ -349,6 +353,212 @@ namespace {
         std::cout << "[PASS] TestRuntimeRestoreStrictPackageAndEditorFallback" << std::endl;
     }
 
+    void TestProjectCookerDerivedCacheManifestAndStrictRuntimeRestore() {
+        using namespace Kite;
+
+        const std::filesystem::path prevAssets = FileSystem::GetAssetDirectory();
+        const bool prevStrict = FileSystem::IsStrictPackageMode();
+        const std::filesystem::path tempDir = CreateTempDir("kite_m27_d31_e2e");
+        const std::filesystem::path root = tempDir / "Proj";
+        const std::filesystem::path assets = root / "assets";
+        const std::filesystem::path outDir = tempDir / "Export";
+        const std::filesystem::path cacheDir = tempDir / "DerivedCache";
+
+        auto cleanup = [&]() {
+            FileSystem::SetStrictPackageMode(prevStrict);
+            FileSystem::UnmountPackage();
+            FileSystem::SetAssetDirectory(prevAssets);
+            std::error_code ec;
+            std::filesystem::remove_all(tempDir, ec);
+        };
+
+        std::filesystem::create_directories(assets / "scenes");
+        std::filesystem::create_directories(assets / "meshes");
+        std::filesystem::create_directories(assets / "materials");
+        std::filesystem::create_directories(root / "Scripts");
+
+        const std::filesystem::path projPath = root / "Arena.kiteproj";
+        FileSystem::WriteTextFile(projPath,
+            "Project:\n"
+            "  SchemaVersion: 2\n"
+            "  Name: PhysicsCookE2E\n"
+            "  StartScene: scenes/Arena.kitescene\n"
+            "  AssetDirectory: assets\n");
+
+        const KiteMeshSource bowl = MakeBowlMeshSource();
+        const KiteMeshSource wedge = MakeWedgeHullSource();
+        COOK_CHECK(AssetSerializer::SaveToKiteText(assets / "meshes" / "ArenaFloor.kite", bowl),
+                   "Save ArenaFloor.kite");
+        COOK_CHECK(AssetSerializer::SaveToKiteText(assets / "meshes" / "DynamicCrate.kite", wedge),
+                   "Save DynamicCrate.kite");
+        COOK_CHECK(AssetSerializer::SaveToKiteText(assets / "meshes" / "EditorGizmo.kite", wedge),
+                   "Save EditorGizmo.kite");
+
+        KitePhysicsMaterialAsset stoneMat;
+        stoneMat.Name = "Stone";
+        stoneMat.Friction = 0.85f;
+        stoneMat.Restitution = 0.1f;
+        stoneMat.Density = 2400.0f;
+        stoneMat.SurfaceTag = "StoneSurface";
+        COOK_CHECK(AssetSerializer::SavePhysicsMaterial(assets / "materials" / "Stone.kiteasset", stoneMat),
+                   "Save Stone PhysicsMaterial");
+
+        KitePhysicsMaterialAsset edMat;
+        edMat.Name = "EditorGizmoMat";
+        edMat.SurfaceTag = "EditorOnlySurface";
+        COOK_CHECK(AssetSerializer::SavePhysicsMaterial(assets / "materials" / "EditorOnlyMat.kiteasset", edMat),
+                   "Save EditorOnly PhysicsMaterial");
+
+        FileSystem::WriteTextFile(assets / "scenes" / "Arena.kitescene",
+            "# KiteFileIdentity: 1 7001\n"
+            "Scene: Arena\n"
+            "Entities:\n"
+            "  - Entity: 101\n"
+            "    TagComponent:\n"
+            "      Tag: Floor\n"
+            "    TransformComponent:\n"
+            "      Translation: [0, 0, 0]\n"
+            "      Rotation: [1, 0, 0, 0]\n"
+            "      Scale: [1, 1, 1]\n"
+            "    MeshInstance3D:\n"
+            "      AssetPath: meshes/ArenaFloor.kite\n"
+            "    RigidBody3D:\n"
+            "      MotionType: Static\n"
+            "    CollisionShape3D:\n"
+            "      ShapeType: Mesh\n"
+            "      PhysicsMaterialPath: materials/Stone.kiteasset\n"
+            "  - Entity: 102\n"
+            "    TagComponent:\n"
+            "      Tag: Crate\n"
+            "    TransformComponent:\n"
+            "      Translation: [0, 2.5, 0]\n"
+            "      Rotation: [1, 0, 0, 0]\n"
+            "      Scale: [1, 1, 1]\n"
+            "    MeshInstance3D:\n"
+            "      AssetPath: meshes/DynamicCrate.kite\n"
+            "    RigidBody3D:\n"
+            "      MotionType: Dynamic\n"
+            "      AutoMassFromDensity: true\n"
+            "    CollisionShape3D:\n"
+            "      ShapeType: ConvexHull\n"
+            "  - Entity: 103\n"
+            "    TagComponent:\n"
+            "      Tag: EditorCollider\n"
+            "    EntityStateComponent:\n"
+            "      EditorOnly: true\n"
+            "    TransformComponent:\n"
+            "      Translation: [20, 0, 0]\n"
+            "      Rotation: [1, 0, 0, 0]\n"
+            "      Scale: [1, 1, 1]\n"
+            "    MeshInstance3D:\n"
+            "      AssetPath: meshes/EditorGizmo.kite\n"
+            "    RigidBody3D:\n"
+            "      MotionType: Static\n"
+            "    CollisionShape3D:\n"
+            "      ShapeType: Mesh\n"
+            "      PhysicsMaterialPath: materials/EditorOnlyMat.kiteasset\n");
+
+        CookSettings settings;
+        settings.ProjectPath = projPath;
+        settings.AssetDirectory = assets;
+        settings.OutputDirectory = outDir;
+        settings.Profile = CookProfile::Shipping;
+        settings.CopyExecutables = false;
+        settings.IncludeShaders = false;
+        settings.PrewarmShaders = false;
+        settings.CookTextures = false;
+        settings.CookPhysicsShapes = true;
+        settings.BakeMeshesToBinary = true;
+        settings.EnableDerivedCache = true;
+        settings.DerivedCacheDirectory = cacheDir;
+        settings.RunAssetLintPreflight = true;
+
+        // 1. Cold cook -> compiles physics shapes into DerivedCacheStore and Data.kitepak
+        const CookResult r1 = ProjectCooker::CookProject(settings);
+        COOK_CHECK(r1.Success, "Cold ProjectCooker with physics shapes failed: " + r1.ErrorMessage);
+        COOK_CHECK(r1.PhysicsShapesCooked == 2,
+                   "Expected 2 cooked physics shapes (Static Mesh + Dynamic ConvexHull, EditorOnly pruned)");
+        COOK_CHECK(r1.DerivedCacheMisses >= 2 && r1.DerivedCacheHits == 0,
+                   "Cold cook must miss DerivedCacheStore on first run");
+
+        // 2. Warm incremental re-cook -> hits DerivedCacheStore with 0 misses
+        const CookResult r2 = ProjectCooker::CookProject(settings);
+        COOK_CHECK(r2.Success, "Warm incremental ProjectCooker failed: " + r2.ErrorMessage);
+        COOK_CHECK(r2.PhysicsShapesCooked == 2, "Warm cook still packages 2 physics shapes into Data.kitepak");
+        COOK_CHECK(r2.DerivedCacheHits >= 2 && r2.DerivedCacheMisses == 0,
+                   "Warm incremental cook must hit DerivedCacheStore cleanly without re-cooking");
+
+        // 3. Inspect KTPK v2 Data.kitepak + CookManifest
+        Package pkg;
+        COOK_CHECK(pkg.Open(r2.PackagePath), "Failed opening cooked Data.kitepak");
+        COOK_CHECK(pkg.VerifyIntegrity(), "Cooked Data.kitepak integrity verification failed");
+        COOK_CHECK(pkg.HasEntry(CookManifest::CanonicalPackagePath), "CookManifest present in Data.kitepak");
+        COOK_CHECK(pkg.HasEntry("materials/Stone.kiteasset"), "Runtime Stone PhysicsMaterial packed");
+        COOK_CHECK(!pkg.HasEntry("materials/EditorOnlyMat.kiteasset") &&
+                   !pkg.HasEntry("meshes/EditorGizmo.kite") &&
+                   !pkg.HasEntry("meshes/.cache/EditorGizmo.kitebin"),
+                   "EditorOnly collider mesh & material pruned cleanly from Data.kitepak");
+
+        CookManifest manifest;
+        const std::string manifestTxt = pkg.ReadEntryAsText(CookManifest::CanonicalPackagePath);
+        COOK_CHECK(CookManifest::Deserialize(manifestTxt, manifest), "Deserialize CookManifest failed");
+        const auto* floorEntry = manifest.FindPhysicsShape("meshes/arenafloor.kite", "Mesh");
+        const auto* crateEntry = manifest.FindPhysicsShape("meshes/dynamiccrate.kite", "ConvexHull");
+        const auto* edEntry = manifest.FindPhysicsShape("meshes/editorgizmo.kite", "Mesh");
+        COOK_CHECK(floorEntry != nullptr && crateEntry != nullptr && edEntry == nullptr,
+                   "CookManifest maps Floor Mesh & Crate ConvexHull while excluding EditorOnly");
+        if (floorEntry && crateEntry) {
+            COOK_CHECK(pkg.HasEntry(floorEntry->DerivedPath) && pkg.HasEntry(crateEntry->DerivedPath),
+                       "KTPK v2 Data.kitepak contains both cooked .kitephys blobs");
+            COOK_CHECK(floorEntry->TriangleOrVertexCount == 4 && crateEntry->TriangleOrVertexCount == 6,
+                       "CookManifest records accurate triangle/vertex counts");
+        }
+        pkg.Close();
+
+        // 4. Delete loose assets directory so packaged runtime CANNOT touch raw disk .kite/.kitebin
+        std::filesystem::remove_all(assets);
+        FileSystem::SetAssetDirectory(assets);
+        COOK_CHECK(FileSystem::MountPackage(r2.PackagePath), "Mount cooked Data.kitepak failed");
+        FileSystem::SetStrictPackageMode(true);
+
+        {
+            PhysicsScene physics;
+            Scene scene;
+            SceneSerializer serializer(&scene, &physics);
+            COOK_CHECK(serializer.Deserialize("scenes/Arena.kitescene"),
+                       "Deserialize cooked Arena.kitescene from mounted Data.kitepak");
+
+            // Also verify packaged runtime can create bodies even when MeshInstance3D.Source is null (zero BVH rebuild)
+            Entity floorEnt = scene.GetEntityByUUID(UUID(101ull));
+            Entity crateEnt = scene.GetEntityByUUID(UUID(102ull));
+            COOK_CHECK(floorEnt && crateEnt && !scene.GetEntityByUUID(UUID(103ull)),
+                       "Runtime entities present and EditorOnly entity 103 absent from cooked scene");
+            if (floorEnt && floorEnt.HasComponent<MeshInstance3D>()) {
+                floorEnt.GetComponent<MeshInstance3D>().Source.reset();
+            }
+            if (crateEnt && crateEnt.HasComponent<MeshInstance3D>()) {
+                crateEnt.GetComponent<MeshInstance3D>().Source.reset();
+            }
+
+            scene.OnRuntimeStart(&physics);
+            COOK_CHECK(physics.GetCookedShapeRestoreCount() >= 2,
+                       "Packaged Runtime restored cooked .kitephys shapes from Data.kitepak without rebuilding BVH");
+
+            const glm::vec3 startPos = crateEnt.GetComponent<TransformComponent>().Translation;
+            for (int i = 0; i < 90; ++i) {
+                scene.ExecuteFixedTick(Timestep(1.0f / 60.0f), &physics);
+            }
+            const glm::vec3 endPos = crateEnt.GetComponent<TransformComponent>().Translation;
+            COOK_CHECK(endPos.y < startPos.y && endPos.y > -0.5f,
+                       "Dynamic ConvexHull crate settles onto Static Mesh floor restored from .kitephys");
+
+            scene.OnRuntimeStop(&physics);
+        }
+
+        cleanup();
+        std::cout << "[PASS] TestProjectCookerDerivedCacheManifestAndStrictRuntimeRestore" << std::endl;
+    }
+
 } // namespace
 
 int main() {
@@ -358,6 +568,7 @@ int main() {
 
     TestProductKeyAndDeterministicKTDCPhys();
     TestRuntimeRestoreStrictPackageAndEditorFallback();
+    TestProjectCookerDerivedCacheManifestAndStrictRuntimeRestore();
 
     Kite::PhysicsEngine::Shutdown();
     Kite::JobSystem::Shutdown();

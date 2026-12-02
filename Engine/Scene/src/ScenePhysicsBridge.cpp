@@ -2,6 +2,7 @@
 #include <Kite/PhysicsJoltInterop.hpp>
 #include <Kite/AssetManager.hpp>
 #include <Kite/AssetSerializer.hpp>
+#include <Kite/CookManifest.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/MeshResourceResolver.hpp>
 #include <Kite/Scene.hpp>
@@ -239,7 +240,26 @@ namespace Kite {
                         : PhysicsShapeKind::Mesh;
                     shapeDesc.Scale = absScale;
                     shapeDesc.CookedShapePath = effectiveShape.CookedShapePath;
-                    const bool hasCooked = !effectiveShape.CookedShapePath.empty();
+                    if (shapeDesc.CookedShapePath.empty()) {
+                        if (const auto manifest = CookManifest::GetMounted()) {
+                            std::string authoredMeshRef;
+                            if (registry.all_of<MeshInstance3D>(sourceEntity)) {
+                                const auto& mi = registry.get<MeshInstance3D>(sourceEntity);
+                                if (!mi.AssetPath.empty()) {
+                                    authoredMeshRef = CookManifest::NormalizeRef(mi.AssetPath);
+                                }
+                            }
+                            if (!authoredMeshRef.empty()) {
+                                const char* kindTag = (shapeDesc.Kind == PhysicsShapeKind::ConvexHull)
+                                    ? "ConvexHull"
+                                    : "Mesh";
+                                if (const auto* physEntry = manifest->FindPhysicsShape(authoredMeshRef, kindTag)) {
+                                    shapeDesc.CookedShapePath = physEntry->DerivedPath;
+                                }
+                            }
+                        }
+                    }
+                    const bool hasCooked = !shapeDesc.CookedShapePath.empty();
                     if (!hasCooked || !FileSystem::IsStrictPackageMode()) {
                         if (registry.all_of<MeshInstance3D>(sourceEntity)) {
                             resolvedMeshSource = ResolveMeshSourceCPU(registry.get<MeshInstance3D>(sourceEntity));
