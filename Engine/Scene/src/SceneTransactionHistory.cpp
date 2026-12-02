@@ -8,7 +8,10 @@
 #include <Kite/MaterialComponentCodec.hpp>
 #include <Kite/MeshResourceResolver.hpp>
 #include <Kite/PhysicsComponents.hpp>
+#include <Kite/JointComponents.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
+#include <Kite/SceneJointBridge.hpp>
+#include <Kite/SceneRagdollBridge.hpp>
 #include <Kite/ScriptComponents.hpp>
 #include <Kite/UIComponents.hpp>
 #include <Kite/VFXComponents.hpp>
@@ -275,7 +278,15 @@ namespace Kite {
                 }
             }
             if (entity.HasComponent<MeshInstance3D>()) {
-                CanonicalizeMeshAssetIdentity(entity.GetComponent<MeshInstance3D>(), context);
+                auto& meshComp = entity.GetComponent<MeshInstance3D>();
+                CanonicalizeMeshAssetIdentity(meshComp, context);
+                if (entity.HasComponent<CollisionShape3D>()) {
+                    const auto st = entity.GetComponent<CollisionShape3D>().ShapeType;
+                    if (st == CollisionShapeType::ConvexHull || st == CollisionShapeType::Mesh ||
+                        entity.GetComponent<CollisionShape3D>().AutoFitToMesh) {
+                        ResolveMeshSourceCPU(meshComp);
+                    }
+                }
             }
             if (entity.HasComponent<MaterialComponent>()) {
                 auto& mat = entity.GetComponent<MaterialComponent>();
@@ -287,8 +298,14 @@ namespace Kite {
                     registry.try_get<AnimatorComponent>(handle));
             }
             if (physicsScene) {
-                ScenePhysicsBridge::TeardownEntityPhysics(scene, handle, physicsScene);
-                ScenePhysicsBridge::CreateBodyForEntity(scene, handle, physicsScene);
+                const entt::entity physicsTarget = (registry.all_of<RigidBody3D>(handle))
+                    ? handle
+                    : ScenePhysicsBridge::FindOwningRigidBodyEntity(scene, handle);
+                if (physicsTarget != entt::null && registry.valid(physicsTarget)) {
+                    ScenePhysicsBridge::RebuildBodyForEntity(scene, physicsTarget, physicsScene);
+                } else {
+                    ScenePhysicsBridge::TeardownEntityPhysics(scene, handle, physicsScene);
+                }
             }
         }
 
@@ -734,8 +751,24 @@ namespace Kite {
             const auto& propOps = isUndo ? diff.ReversePropertyOps : diff.ForwardPropertyOps;
 
             for (const auto& [compName, _] : compsToRemove) {
-                if (physicsScene && (compName == "RigidBody3D" || compName == "CollisionShape3D")) {
-                    ScenePhysicsBridge::TeardownEntityPhysics(scene, handle, physicsScene);
+                if (physicsScene && (compName == "FixedJoint3D" || compName == "HingeJoint3D" ||
+                                     compName == "SliderJoint3D" || compName == "DistanceJoint3D" ||
+                                     compName == "ConeTwistJoint3D" || compName == "SixDOFJoint3D")) {
+                    if (const auto reg = ComponentCodecRegistry::Get().FindCodec(compName);
+                        reg && reg->Codec) {
+                        SceneJointBridge::TeardownEntityJoints(scene, handle, physicsScene);
+                    }
+                }
+                if (physicsScene && compName == "RagdollComponent") {
+                    SceneRagdollBridge::TeardownEntityRagdoll(scene, handle);
+                }
+                if (physicsScene && (compName == "RigidBody3D" || compName == "CollisionShape3D" || compName == "CompoundCollider3D")) {
+                    const entt::entity physicsTarget = (compName == "RigidBody3D" || registry.all_of<RigidBody3D>(handle))
+                        ? handle
+                        : ScenePhysicsBridge::FindOwningRigidBodyEntity(scene, handle);
+                    if (physicsTarget != entt::null) {
+                        ScenePhysicsBridge::TeardownEntityPhysics(scene, physicsTarget, physicsScene);
+                    }
                 }
                 if (const auto reg = ComponentCodecRegistry::Get().FindCodec(compName);
                     reg && reg->Codec && reg->Codec->HasComponent(registry, handle)) {

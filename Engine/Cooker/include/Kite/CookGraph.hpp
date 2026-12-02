@@ -38,6 +38,9 @@ namespace Kite {
         AnimationRetargetProfile,
         ParticleEmitter,
         Mesh,
+        PhysicsMaterial,
+        CookedPhysicsShape,
+        PhysicsRagdoll,
         Audio,
         Font,
         Shader,
@@ -52,6 +55,13 @@ namespace Kite {
         NormalMap = 2,
         Data_Linear = 3,
         HDR = 4
+    };
+
+    struct PhysicsShapeUsageRecord {
+        std::string RawMeshRef;
+        std::string ShapeKindTag; // "Mesh" or "ConvexHull"
+        std::string SourcePath;
+        std::string EntityLabel;
     };
 
     struct TypedAssetEdge {
@@ -127,6 +137,7 @@ namespace Kite {
         std::vector<std::string> ReferencedScriptSymbols;
         std::vector<TypedAssetEdge> Edges;
         std::map<std::string, std::vector<TextureUsageRecord>> TextureUsagesByRawPath;
+        std::vector<PhysicsShapeUsageRecord> RuntimePhysicsShapeUsages;
         std::map<std::string, std::vector<std::string>> ProvenanceByAsset;
         std::vector<CookGraphDiagnostic> Diagnostics;
         size_t PrunedEditorOnlyEntityCount = 0;

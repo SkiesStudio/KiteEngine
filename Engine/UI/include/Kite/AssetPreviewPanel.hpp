@@ -6,7 +6,6 @@
 #include <Kite/SceneSerializer.hpp>
 #include <Kite/Framebuffer.hpp>
 #include <Kite/Scene.hpp>
-#include <Kite/PhysicsScene.hpp>
 #include <Kite/RHIViewportDescriptor.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/Components.hpp>

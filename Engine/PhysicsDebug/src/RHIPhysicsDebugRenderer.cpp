@@ -27,9 +27,9 @@ namespace Kite {
     }
 
     RHIPhysicsDebugRenderer::RHIPhysicsDebugRenderer()
-        : Internal::JoltInitHelper(), JPH::DebugRendererSimple()
+        : Internal::JoltInitHelper()
     {
-        m_LineVertices.reserve(MAX_VERTICES_PER_BATCH);
+        m_LineVertices.reserve(INITIAL_VERTEX_CAPACITY);
     }
 
     RHIPhysicsDebugRenderer::~RHIPhysicsDebugRenderer() {
@@ -67,7 +67,8 @@ namespace Kite {
         }
 
         m_Initialized = true;
-        KITE_CORE_INFO("RHIPhysicsDebugRenderer: Successfully initialized line wireframe pipeline (Max: {0} vertices).", MAX_VERTICES_PER_BATCH);
+        KITE_CORE_INFO("RHIPhysicsDebugRenderer: Successfully initialized line wireframe pipeline (Initial: {0}, Max: {1} vertices).",
+                       INITIAL_VERTEX_CAPACITY, MAX_VERTICES_PER_BATCH);
         return true;
     }
 
@@ -203,11 +204,12 @@ namespace Kite {
             }
         }
         if (!slot.VertexBuffer.IsValid()) {
-            uint64_t vbSize = sizeof(RHIDebugLineVertex) * MAX_VERTICES_PER_BATCH;
+            uint64_t vbSize = sizeof(RHIDebugLineVertex) * INITIAL_VERTEX_CAPACITY;
             if (!slot.VertexBuffer.Init(RHI::RHIBufferDesc::Vertex(
                     vbSize, RHI::RHIMemoryLocation::HostUpload, "PhysicsDebug_LineVB"))) {
                 return false;
             }
+            slot.VertexCapacity = INITIAL_VERTEX_CAPACITY;
         }
         return true;
     }
@@ -319,13 +321,12 @@ namespace Kite {
         m_ActiveSampleCount = sampleCount;
         m_ActiveDepthTest = depthTest;
 
-        SetCameraPos(JPH::RVec3(cameraPos.x, cameraPos.y, cameraPos.z));
+        (void)cameraPos;
         m_LineVertices.clear();
         m_PreparedVertexCount = 0;
+        m_DroppedVertexCount = 0;
         m_DrawCallCount = 0;
         m_FlushedVertexCount = 0;
-
-        NextFrame();
     }
 
     bool RHIPhysicsDebugRenderer::UploadPreparedBatch() {
@@ -333,6 +334,7 @@ namespace Kite {
 
         uint32_t totalVertices = static_cast<uint32_t>(m_LineVertices.size());
         uint32_t verticesToRender = std::min(totalVertices, MAX_VERTICES_PER_BATCH);
+        m_DroppedVertexCount = totalVertices > MAX_VERTICES_PER_BATCH ? (totalVertices - MAX_VERTICES_PER_BATCH) : 0u;
         // Ensure even number of vertices for LINE_LIST
         verticesToRender = (verticesToRender / 2u) * 2u;
         m_PreparedVertexCount = verticesToRender;
@@ -348,6 +350,24 @@ namespace Kite {
             if (!PrepareFrameSlot()) return false;
         }
         auto& slot = m_BufferSlots[m_ActiveBufferSlot];
+
+        // Grow dynamic vertex buffer on demand when scene debug output exceeds the initial 100k capacity.
+        if (verticesToRender > slot.VertexCapacity) {
+            uint32_t targetCap = slot.VertexCapacity > 0 ? slot.VertexCapacity : INITIAL_VERTEX_CAPACITY;
+            while (targetCap < verticesToRender && targetCap < MAX_VERTICES_PER_BATCH) {
+                targetCap = (targetCap <= MAX_VERTICES_PER_BATCH / 2u) ? (targetCap * 2u) : MAX_VERTICES_PER_BATCH;
+            }
+            targetCap = std::clamp(targetCap, verticesToRender, MAX_VERTICES_PER_BATCH);
+
+            slot.VertexBuffer.Shutdown();
+            slot.VertexCapacity = 0;
+            const uint64_t newVbSize = static_cast<uint64_t>(targetCap) * sizeof(RHIDebugLineVertex);
+            if (!slot.VertexBuffer.Init(RHI::RHIBufferDesc::Vertex(
+                    newVbSize, RHI::RHIMemoryLocation::HostUpload, "PhysicsDebug_LineVB"))) {
+                return false;
+            }
+            slot.VertexCapacity = targetCap;
+        }
 
         // 1. Upload Constant Buffer before RenderGraph pins the slot for the active pass
         void* cbData = slot.ConstantBuffer.Map(0, sizeof(RHIPhysicsDebugConstants));
@@ -425,8 +445,10 @@ namespace Kite {
     void RHIPhysicsDebugRenderer::Clear() {
         m_LineVertices.clear();
         m_PreparedVertexCount = 0;
+        m_DroppedVertexCount = 0;
     }
 
+#ifdef JPH_DEBUG_RENDERER
     void RHIPhysicsDebugRenderer::DrawLine(JPH::RVec3Arg inFrom, JPH::RVec3Arg inTo, JPH::ColorArg inColor) {
         const float fx = static_cast<float>(inFrom.GetX());
         const float fy = static_cast<float>(inFrom.GetY());
@@ -443,7 +465,8 @@ namespace Kite {
         }
 
         if (m_LineVertices.size() + 2 > MAX_VERTICES_PER_BATCH) {
-            return; // Cap line buffer to prevent overflow before flush
+            m_DroppedVertexCount += 2u;
+            return; // Safety ceiling exceeded before flush
         }
 
         const glm::vec4 col(
@@ -457,6 +480,14 @@ namespace Kite {
         m_LineVertices.push_back({ glm::vec3(tx, ty, tz), col });
     }
 
+    void RHIPhysicsDebugRenderer::DrawTriangle(JPH::RVec3Arg inV1, JPH::RVec3Arg inV2, JPH::RVec3Arg inV3,
+                                               JPH::ColorArg inColor, JPH::DebugRenderer::ECastShadow inCastShadow) {
+        (void)inCastShadow;
+        DrawLine(inV1, inV2, inColor);
+        DrawLine(inV2, inV3, inColor);
+        DrawLine(inV3, inV1, inColor);
+    }
+
     void RHIPhysicsDebugRenderer::DrawText3D(JPH::RVec3Arg inPosition, const std::string_view& inString, JPH::ColorArg inColor, float inHeight) {
         (void)inPosition;
         (void)inString;
@@ -464,8 +495,44 @@ namespace Kite {
         (void)inHeight;
     }
 
+    namespace Internal {
+        namespace {
+            std::mutex s_JoltDebugRendererMutex;
+        }
+
+        ScopedJoltSingletonSuspend::ScopedJoltSingletonSuspend()
+            : Lock(s_JoltDebugRendererMutex)
+            , PrevInstance(JPH::DebugRenderer::sInstance) {
+            JPH::DebugRenderer::sInstance = nullptr;
+        }
+
+        ScopedJoltSingletonSuspend::~ScopedJoltSingletonSuspend() {
+            JPH::DebugRenderer::sInstance = PrevInstance;
+        }
+    }
+
+    RHIPhysicsDebugRenderer::ScopedJoltBridge::ScopedJoltBridge(RHIPhysicsDebugRenderer& target, const glm::vec3& cameraPos)
+        : Internal::ScopedJoltSingletonSuspend()
+        , JPH::DebugRendererSimple()
+        , m_Target(target) {
+        SetCameraPos(JPH::RVec3(cameraPos.x, cameraPos.y, cameraPos.z));
+        NextFrame();
+    }
+
+    void RHIPhysicsDebugRenderer::ScopedJoltBridge::DrawLine(JPH::RVec3Arg inFrom, JPH::RVec3Arg inTo, JPH::ColorArg inColor) {
+        m_Target.DrawLine(inFrom, inTo, inColor);
+    }
+
+    void RHIPhysicsDebugRenderer::ScopedJoltBridge::DrawText3D(JPH::RVec3Arg inPosition, const std::string_view& inString, JPH::ColorArg inColor, float inHeight) {
+        m_Target.DrawText3D(inPosition, inString, inColor, inHeight);
+    }
+#endif
+
     void RHIPhysicsDebugRenderer::DrawLineSegment(const glm::vec3& from, const glm::vec3& to, const glm::vec4& color) {
-        if (m_LineVertices.size() + 2 > MAX_VERTICES_PER_BATCH) return;
+        if (m_LineVertices.size() + 2 > MAX_VERTICES_PER_BATCH) {
+            m_DroppedVertexCount += 2u;
+            return;
+        }
         m_LineVertices.push_back({ from, color });
         m_LineVertices.push_back({ to, color });
     }

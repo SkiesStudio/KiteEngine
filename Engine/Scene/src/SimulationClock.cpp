@@ -39,14 +39,14 @@ namespace Kite {
         const double tolerance = std::min(fixed * 0.001,
             std::max(fixed, m_Diagnostics.TotalRealTime) * std::numeric_limits<float>::epsilon());
         const double scheduled = std::max(0.0, std::floor((accumulated + tolerance) / fixed));
-        const bool overloaded = rawDt > m_MaxAccumulator || scheduled > MaxTicksPerFrame;
+        const bool overloaded = rawDt > m_MaxAccumulator || scheduled > m_MaxTicksPerFrame;
         if (overloaded) ++m_Diagnostics.OverloadDrops;
         if (overloaded && m_OverloadPolicy == ClockOverloadPolicy::Drop) {
             m_Diagnostics.DroppedSimulationTime += interval;
             m_Diagnostics.DroppedTicks += static_cast<uint64_t>(scheduled);
             return 0;
         }
-        const auto ticks = static_cast<uint32_t>(std::min(scheduled, double(MaxTicksPerFrame)));
+        const auto ticks = static_cast<uint32_t>(std::min(scheduled, double(m_MaxTicksPerFrame)));
         const double dropped = (scheduled - ticks) * fixed;
         m_Diagnostics.DroppedTicks += static_cast<uint64_t>(scheduled - ticks);
         m_Diagnostics.DroppedSimulationTime += dropped;
@@ -95,6 +95,10 @@ namespace Kite {
         if (!std::isfinite(fixedDt) || fixedDt < 1e-6f || fixedDt == m_FixedTimestep) return;
         m_FixedTimestep = fixedDt;
         ++m_DiscontinuityEpoch;
+    }
+
+    void SimulationClock::SetMaxFixedSubsteps(uint32_t maxSubsteps) {
+        m_MaxTicksPerFrame = std::clamp(maxSubsteps, 1u, 16u);
     }
 
     void SimulationClock::SetSpeed(float speed) {

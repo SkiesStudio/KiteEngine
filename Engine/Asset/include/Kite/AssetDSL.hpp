@@ -21,6 +21,7 @@ namespace Kite {
         Texture,
         Terrain,
         PhysicsMaterial,
+        PhysicsRagdoll,
         Skeleton,
         SkeletalMesh,
         AnimationClip,

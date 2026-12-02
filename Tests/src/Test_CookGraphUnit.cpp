@@ -496,6 +496,188 @@ namespace {
         return true;
     }
 
+    bool TestPhysicsColliderEdgesAndEditorOnlyPruning() {
+        using namespace Kite;
+        ScopedTempDir s("kite_cg_phys");
+        const auto root = s.Root;
+        const auto assets = root / "assets";
+        std::filesystem::create_directories(assets / "scenes");
+        std::filesystem::create_directories(assets / "prefabs");
+        std::filesystem::create_directories(assets / "meshes");
+        std::filesystem::create_directories(assets / "materials");
+        std::filesystem::create_directories(assets / "shapes");
+        std::filesystem::create_directories(assets / "ragdolls");
+
+        const auto proj = root / "Game.kiteproj";
+        FileSystem::WriteTextFile(proj,
+            "Project:\n"
+            "  SchemaVersion: 2\n"
+            "  StartScene: scenes/Arena.kitescene\n"
+            "  AssetDirectory: assets\n");
+
+        FileSystem::WriteTextFile(assets / "meshes" / "ArenaFloor.kite", "KITE_MESH_PLACEHOLDER");
+        FileSystem::WriteTextFile(assets / "meshes" / "DynamicCrate.kite", "KITE_MESH_PLACEHOLDER");
+        FileSystem::WriteTextFile(assets / "meshes" / "EditorGizmo.kite", "KITE_MESH_PLACEHOLDER");
+        FileSystem::WriteTextFile(assets / "meshes" / "CompoundPart.kite", "KITE_MESH_PLACEHOLDER");
+        FileSystem::WriteTextFile(assets / "meshes" / "SharedHull.kite", "KITE_MESH_PLACEHOLDER");
+
+        FileSystem::WriteTextFile(assets / "materials" / "RuntimeMat.kiteasset",
+            "# KiteFileIdentity: 1 9101\nPhysicsMaterial {\n  schemaVersion: 1\n  friction: 0.7\n}\n");
+        FileSystem::WriteTextFile(assets / "materials" / "UuidMat.kiteasset",
+            "# KiteFileIdentity: 1 9102\nPhysicsMaterial {\n  schemaVersion: 1\n  friction: 0.9\n}\n");
+        FileSystem::WriteTextFile(assets / "materials" / "SharedMat.kiteasset",
+            "# KiteFileIdentity: 1 9103\nPhysicsMaterial {\n  schemaVersion: 1\n  restitution: 0.6\n}\n");
+        FileSystem::WriteTextFile(assets / "materials" / "EditorOnlyMat.kiteasset",
+            "# KiteFileIdentity: 1 9104\nPhysicsMaterial {\n  schemaVersion: 1\n  friction: 0.1\n}\n");
+        FileSystem::WriteTextFile(assets / "shapes" / "ExplicitSub.kitephys", "KITE_PHYS_PLACEHOLDER");
+        FileSystem::WriteTextFile(assets / "ragdolls" / "Hero.kiteasset",
+            "# KiteFileIdentity: 1 9105\nPhysicsMaterial {\n  schemaVersion: 1\n}\n");
+
+        FileSystem::WriteTextFile(assets / "prefabs" / "Crate.kiteasset",
+            "# KiteFileIdentity: 1 9201\n"
+            "Prefab {\n"
+            "  schemaVersion: 1\n"
+            "  rootNodeUUID: 1\n"
+            "  Node {\n"
+            "    nodeUUID: 1\n"
+            "    parentUUID: 0\n"
+            "    Component {\n"
+            "      type: \"MeshInstance3D\"\n"
+            "      Property { path: \"AssetPath\" kind: \"string\" value: \"meshes/DynamicCrate.kite\" }\n"
+            "    }\n"
+            "    Component {\n"
+            "      type: \"RigidBody3D\"\n"
+            "      Property { path: \"MotionType\" kind: \"string\" value: \"Dynamic\" }\n"
+            "    }\n"
+            "    Component {\n"
+            "      type: \"CollisionShape3D\"\n"
+            "      Property { path: \"ShapeType\" kind: \"string\" value: \"ConvexHull\" }\n"
+            "      Property { path: \"PhysicsMaterialAsset\" kind: \"uint64\" value: 9102 }\n"
+            "    }\n"
+            "  }\n"
+            "  Node {\n"
+            "    nodeUUID: 2\n"
+            "    parentUUID: 1\n"
+            "    Component {\n"
+            "      type: \"EntityStateComponent\"\n"
+            "      Property { path: \"EditorOnly\" kind: \"bool\" value: true }\n"
+            "    }\n"
+            "    Component {\n"
+            "      type: \"CollisionShape3D\"\n"
+            "      Property { path: \"ShapeType\" kind: \"string\" value: \"Box\" }\n"
+            "      Property { path: \"PhysicsMaterialPath\" kind: \"string\" value: \"materials/EditorOnlyMat.kiteasset\" }\n"
+            "    }\n"
+            "  }\n"
+            "}\n");
+
+        FileSystem::WriteTextFile(assets / "scenes" / "Arena.kitescene",
+            "# KiteFileIdentity: 1 9001\n"
+            "Scene: Arena\n"
+            "Entities:\n"
+            "  - Entity: 10\n"
+            "    TagComponent:\n"
+            "      Tag: Floor\n"
+            "    TransformComponent:\n"
+            "      Translation: [0, 0, 0]\n"
+            "      Rotation: [1, 0, 0, 0]\n"
+            "      Scale: [1, 1, 1]\n"
+            "    MeshInstance3D:\n"
+            "      AssetPath: meshes/ArenaFloor.kite\n"
+            "    RigidBody3D:\n"
+            "      MotionType: Static\n"
+            "    CollisionShape3D:\n"
+            "      ShapeType: Mesh\n"
+            "      PhysicsMaterialPath: materials/RuntimeMat.kiteasset\n"
+            "  - Entity: 11\n"
+            "    TagComponent:\n"
+            "      Tag: CompoundActor\n"
+            "    TransformComponent:\n"
+            "      Translation: [2, 0, 0]\n"
+            "      Rotation: [1, 0, 0, 0]\n"
+            "      Scale: [1, 1, 1]\n"
+            "    MeshInstance3D:\n"
+            "      AssetPath: meshes/SharedHull.kite\n"
+            "    RigidBody3D:\n"
+            "      MotionType: Dynamic\n"
+            "    CompoundCollider3D:\n"
+            "      SubShapeCount: 2\n"
+            "      SubShape_0_ShapeType: ConvexHull\n"
+            "      SubShape_0_PhysicsMaterialPath: materials/SharedMat.kiteasset\n"
+            "      SubShape_1_ShapeType: Mesh\n"
+            "      SubShape_1_CookedShapePath: shapes/ExplicitSub.kitephys\n"
+            "    RagdollComponent:\n"
+            "      RagdollAssetPath: ragdolls/Hero.kiteasset\n"
+            "  - Entity: 12\n"
+            "    TagComponent:\n"
+            "      Tag: CrateInstance\n"
+            "    TransformComponent:\n"
+            "      Translation: [0, 3, 0]\n"
+            "      Rotation: [1, 0, 0, 0]\n"
+            "      Scale: [1, 1, 1]\n"
+            "    PrefabInstanceComponent:\n"
+            "      SourceUUID: 9201\n"
+            "      SourceAssetPath: prefabs/Crate.kiteasset\n"
+            "      IsRoot: true\n"
+            "  - Entity: 13\n"
+            "    TagComponent:\n"
+            "      Tag: EditorOnlyCollider\n"
+            "    EntityStateComponent:\n"
+            "      EditorOnly: true\n"
+            "    TransformComponent:\n"
+            "      Translation: [5, 0, 0]\n"
+            "      Rotation: [1, 0, 0, 0]\n"
+            "      Scale: [1, 1, 1]\n"
+            "    MeshInstance3D:\n"
+            "      AssetPath: meshes/EditorGizmo.kite\n"
+            "    RigidBody3D:\n"
+            "      MotionType: Static\n"
+            "    CollisionShape3D:\n"
+            "      ShapeType: Mesh\n"
+            "      PhysicsMaterialPath: materials/EditorOnlyMat.kiteasset\n"
+            "  - Entity: 14\n"
+            "    TagComponent:\n"
+            "      Tag: EditorOnlySharedMatCollider\n"
+            "    EntityStateComponent:\n"
+            "      EditorOnly: true\n"
+            "    TransformComponent:\n"
+            "      Translation: [6, 0, 0]\n"
+            "      Rotation: [1, 0, 0, 0]\n"
+            "      Scale: [1, 1, 1]\n"
+            "    CollisionShape3D:\n"
+            "      ShapeType: Box\n"
+            "      PhysicsMaterialPath: materials/SharedMat.kiteasset\n");
+
+        CookSnapshot snap;
+        CookGraph graph;
+        const bool ok = CookGraphBuilder::BuildFromProject(proj, snap, graph);
+        CG_CHECK(ok && !graph.HasErrors(), "Physics collider graph built cleanly");
+        CG_CHECK(ContainsPath(graph.ReachableRuntimeAssets, "materials/RuntimeMat.kiteasset") &&
+                 ContainsPath(graph.ReachableRuntimeAssets, "materials/UuidMat.kiteasset") &&
+                 ContainsPath(graph.ReachableRuntimeAssets, "materials/SharedMat.kiteasset") &&
+                 ContainsPath(graph.ReachableRuntimeAssets, "shapes/ExplicitSub.kitephys") &&
+                 ContainsPath(graph.ReachableRuntimeAssets, "ragdolls/Hero.kiteasset"),
+                 "Runtime physics material (path+UUID), cooked shape, shared material, and ragdoll edges tracked");
+        CG_CHECK(ContainsPath(graph.EditorOnlyExcludedAssets, "materials/EditorOnlyMat.kiteasset") &&
+                 ContainsPath(graph.EditorOnlyExcludedAssets, "meshes/EditorGizmo.kite") &&
+                 !ContainsPath(graph.ReachableRuntimeAssets, "materials/EditorOnlyMat.kiteasset") &&
+                 !ContainsPath(graph.ReachableRuntimeAssets, "meshes/EditorGizmo.kite"),
+                 "Exclusive EditorOnly collider assets excluded cleanly from runtime closure");
+
+        auto hasUsage = [&](const std::string& meshNorm, const std::string& kindTag) {
+            for (const auto& u : graph.RuntimePhysicsShapeUsages) {
+                if (u.RawMeshRef == meshNorm && u.ShapeKindTag == kindTag) return true;
+            }
+            return false;
+        };
+        CG_CHECK(hasUsage("meshes/arenafloor.kite", "Mesh") &&
+                 hasUsage("meshes/dynamiccrate.kite", "ConvexHull") &&
+                 hasUsage("meshes/sharedhull.kite", "ConvexHull") &&
+                 !hasUsage("meshes/editorgizmo.kite", "Mesh"),
+                 "RuntimePhysicsShapeUsages captures Scene+Prefab Mesh/ConvexHull shapes and skips EditorOnly colliders");
+
+        return true;
+    }
+
 } // namespace
 
 int main() {
@@ -505,6 +687,7 @@ int main() {
     ok &= TestMultiDomainClosureAndEditorOnlyPruning();
     ok &= TestTextureUsageConflictAndDescriptorResolution();
     ok &= TestGraphNegativeGuards();
+    ok &= TestPhysicsColliderEdgesAndEditorOnlyPruning();
 
     if (!ok) {
         std::cerr << "CookGraphUnitTests FAILED\n";

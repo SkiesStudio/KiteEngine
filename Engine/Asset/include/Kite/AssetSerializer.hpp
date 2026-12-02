@@ -101,6 +101,59 @@ namespace Kite {
         std::vector<std::string> Warnings;
     };
 
+    enum class PhysicsMaterialCombineMode : uint8_t {
+        Average = 0,
+        Min = 1,
+        Max = 2,
+        Multiply = 3
+    };
+
+    struct KitePhysicsMaterialAsset {
+        std::string Name = "PhysicsMaterial";
+        float Friction = 0.5f;
+        float Restitution = 0.0f;
+        float Density = 1000.0f;
+        std::string SurfaceTag = "Default";
+        PhysicsMaterialCombineMode FrictionCombine = PhysicsMaterialCombineMode::Average;
+        PhysicsMaterialCombineMode RestitutionCombine = PhysicsMaterialCombineMode::Max;
+    };
+
+    enum class RagdollBoneShapeKind : uint8_t {
+        Capsule = 0,
+        Box = 1,
+        Sphere = 2
+    };
+
+    struct KitePhysicsRagdollBoneAsset {
+        std::string BoneName;
+        std::string ParentBoneName;
+        RagdollBoneShapeKind Shape = RagdollBoneShapeKind::Capsule;
+        glm::vec3 HalfExtents{ 0.08f, 0.18f, 0.08f };
+        float Radius = 0.08f;
+        float HalfHeight = 0.16f;
+        glm::vec3 LocalOffset{ 0.0f };
+        glm::quat LocalRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+        float Mass = 6.0f;
+        float Friction = 0.6f;
+        float Restitution = 0.05f;
+        std::string SurfaceTag = "Default";
+        std::string PhysicsMaterialPath;
+        float TwistMinDeg = -30.0f;
+        float TwistMaxDeg = 30.0f;
+        float NormalHalfConeDeg = 35.0f;
+        float PlaneHalfConeDeg = 35.0f;
+        glm::vec3 ConstraintTwistAxis{ 0.0f, 1.0f, 0.0f };
+        glm::vec3 ConstraintPlaneAxis{ 1.0f, 0.0f, 0.0f };
+    };
+
+    struct KitePhysicsRagdollAsset {
+        std::string Name = "PhysicsRagdoll";
+        std::string SkeletonPath;
+        float LinearDamping = 0.08f;
+        float AngularDamping = 0.12f;
+        std::vector<KitePhysicsRagdollBoneAsset> Bones;
+    };
+
     class AssetSerializer {
     public:
         static constexpr uint32_t KITEBIN_BASE_SCHEMA_VERSION = 3;
@@ -227,6 +280,30 @@ namespace Kite {
         // Export multi-part package subparts into individual .obj files in a folder
         static bool ConvertKitePackagePartsToOBJ(const std::filesystem::path& manifestPath,
                                                  const std::filesystem::path& outDir = {});
+
+        // Canonical .kiteasset PhysicsMaterial serialization & parsing (AssetKind::PhysicsMaterial)
+        static std::string SerializePhysicsMaterial(const KitePhysicsMaterialAsset& material);
+        static bool DeserializePhysicsMaterial(std::string_view source,
+                                               KitePhysicsMaterialAsset& outMaterial,
+                                               std::string* outError = nullptr);
+        static bool SavePhysicsMaterial(const std::filesystem::path& path,
+                                        const KitePhysicsMaterialAsset& material,
+                                        std::string* outError = nullptr);
+        static bool LoadPhysicsMaterial(const std::filesystem::path& path,
+                                        KitePhysicsMaterialAsset& outMaterial,
+                                        std::string* outError = nullptr);
+
+        // Canonical .kiteasset PhysicsRagdoll serialization & parsing (AssetKind::PhysicsRagdoll)
+        static std::string SerializePhysicsRagdoll(const KitePhysicsRagdollAsset& ragdoll);
+        static bool DeserializePhysicsRagdoll(std::string_view source,
+                                              KitePhysicsRagdollAsset& outRagdoll,
+                                              std::string* outError = nullptr);
+        static bool SavePhysicsRagdoll(const std::filesystem::path& path,
+                                       const KitePhysicsRagdollAsset& ragdoll,
+                                       std::string* outError = nullptr);
+        static bool LoadPhysicsRagdoll(const std::filesystem::path& path,
+                                       KitePhysicsRagdollAsset& outRagdoll,
+                                       std::string* outError = nullptr);
     };
 
 }

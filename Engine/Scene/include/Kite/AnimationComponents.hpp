@@ -386,8 +386,8 @@ namespace Kite {
                 JumpRequested = false;
             }
 
-            // 3. Step physics simulation
-            RuntimeController->Update(dt);
+            // 3. Step physics simulation (root motion velocity overrides bypass locomotion ramp)
+            RuntimeController->Update(dt, overrideHorizontalVelocity != nullptr);
 
             // 4. Update telemetry buffer
             GroundState = RuntimeController->GetGroundState();

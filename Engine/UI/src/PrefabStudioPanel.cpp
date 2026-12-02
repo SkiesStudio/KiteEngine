@@ -1077,6 +1077,10 @@ namespace Kite {
                 glm::vec3 off = col.Offset;
                 DrawVec3Row("Collider Offset", off);
                 if (off != col.Offset) { col.Offset = off; m_IsDirty = true; }
+                glm::vec3 rotDeg = glm::degrees(glm::eulerAngles(col.Rotation));
+                glm::vec3 origRotDeg = rotDeg;
+                DrawVec3Row("Collider Rotation", rotDeg);
+                if (rotDeg != origRotDeg) { col.Rotation = glm::normalize(glm::quat(glm::radians(rotDeg))); m_IsDirty = true; }
                 if (ImGui::SliderFloat("Friction", &col.Friction, 0.0f, 1.0f)) m_IsDirty = true;
                 if (ImGui::SliderFloat("Restitution", &col.Restitution, 0.0f, 1.0f)) m_IsDirty = true;
                 if (ImGui::Checkbox("Is Trigger", &col.IsTrigger)) m_IsDirty = true;

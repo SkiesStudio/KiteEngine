@@ -41,9 +41,14 @@ namespace Kite::Passes {
                 true,
                 context.Settings->PhysicsDepthBias,
                 context.Settings->PhysicsAlphaMultiplier);
+#ifdef JPH_DEBUG_RENDERER
             if (context.Settings->ShowPhysicsDebug && physics) {
-                physics->DrawDebug(renderer, context.Settings->PhysicsDrawSettings);
+                RHIPhysicsDebugRenderer::ScopedJoltBridge bridge(renderer, context.Camera->GetPosition());
+                physics->DrawDebug(bridge, context.Settings->PhysicsDrawSettings);
             }
+#else
+            (void)physics;
+#endif
             for (const auto& line : context.World->DebugLines) {
                 renderer.DrawLineSegment(line.From, line.To, line.Color);
             }

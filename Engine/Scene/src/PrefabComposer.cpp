@@ -11,6 +11,8 @@
 #include <Kite/Path.hpp>
 #include <Kite/PhysicsComponents.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
+#include <Kite/SceneJointBridge.hpp>
+#include <Kite/SceneRagdollBridge.hpp>
 #include <Kite/ScriptComponents.hpp>
 #include <Kite/UI/UIParser.hpp>
 #include <Kite/UIComponents.hpp>
@@ -654,7 +656,15 @@ namespace Kite {
                 }
             }
             if (entity.HasComponent<MeshInstance3D>()) {
-                CanonicalizeMeshAssetIdentity(entity.GetComponent<MeshInstance3D>(), context);
+                auto& meshComp = entity.GetComponent<MeshInstance3D>();
+                CanonicalizeMeshAssetIdentity(meshComp, context);
+                if (entity.HasComponent<CollisionShape3D>()) {
+                    const auto st = entity.GetComponent<CollisionShape3D>().ShapeType;
+                    if (st == CollisionShapeType::ConvexHull || st == CollisionShapeType::Mesh ||
+                        entity.GetComponent<CollisionShape3D>().AutoFitToMesh) {
+                        ResolveMeshSourceCPU(meshComp);
+                    }
+                }
             }
             if (entity.HasComponent<MaterialComponent>()) {
                 auto& mat = entity.GetComponent<MaterialComponent>();
@@ -708,8 +718,14 @@ namespace Kite {
                 }
             }
             if (createPhysicsBodies && physicsScene && runtimeScene) {
-                ScenePhysicsBridge::TeardownEntityPhysics(*runtimeScene, entHandle, physicsScene);
-                ScenePhysicsBridge::CreateBodyForEntity(*runtimeScene, entHandle, physicsScene);
+                const entt::entity physicsTarget = registry.all_of<RigidBody3D>(entHandle)
+                    ? entHandle
+                    : ScenePhysicsBridge::FindOwningRigidBodyEntity(*runtimeScene, entHandle);
+                if (physicsTarget != entt::null) {
+                    ScenePhysicsBridge::RebuildBodyForEntity(*runtimeScene, physicsTarget, physicsScene);
+                } else {
+                    ScenePhysicsBridge::TeardownEntityPhysics(*runtimeScene, entHandle, physicsScene);
+                }
             }
         }
 
@@ -771,6 +787,10 @@ namespace Kite {
             (propertyPath == "FollowTarget" || propertyPath == "LookAtTarget")) return true;
         if (componentName == "BoneSocketComponent" && propertyPath == "TargetEntityUUID") return true;
         if (componentName == "UICanvasComponent" && propertyPath == "DataSourceEntityID") return true;
+        if ((componentName == "FixedJoint3D" || componentName == "HingeJoint3D" ||
+             componentName == "SliderJoint3D" || componentName == "DistanceJoint3D" ||
+             componentName == "ConeTwistJoint3D" || componentName == "SixDOFJoint3D") &&
+            propertyPath == "ConnectedEntityUUID") return true;
         if (componentName == "ScriptStackComponent" && propertyPath.starts_with("Slots[")) {
             return propertyPath.find("].EntityFields.") != std::string_view::npos;
         }
@@ -1499,7 +1519,15 @@ namespace Kite {
 
         const bool rebuildPhysics = (componentName == "TransformComponent" ||
                                      componentName == "RigidBody3D" ||
-                                     componentName == "CollisionShape3D");
+                                     componentName == "CollisionShape3D" ||
+                                     componentName == "CompoundCollider3D" ||
+                                     (componentName == "MeshInstance3D" &&
+                                      targetEntity.HasComponent<RigidBody3D>() &&
+                                      (targetEntity.HasComponent<CollisionShape3D>() ||
+                                       targetEntity.HasComponent<CompoundCollider3D>())));
+        sceneData->PropagateEntityState();
+        sceneData->UpdateWorldTransforms();
+
         ApplyPostComponentBindings(
             targetEntity,
             *sceneData,
@@ -1508,9 +1536,6 @@ namespace Kite {
             context,
             composed.ComposedDocument.SourcePath,
             rebuildPhysics);
-
-        sceneData->PropagateEntityState();
-        sceneData->UpdateWorldTransforms();
 
         auto& rootPic = rootEntity.GetComponent<PrefabInstanceComponent>();
         rootPic.PropertyOverrides.erase(
@@ -1564,14 +1589,23 @@ namespace Kite {
 
         const auto* baseCompTree = baseNode->FindComponent(componentName);
         if (!baseCompTree) {
-            if (physicsScene && runtimeScene && (componentName == "RigidBody3D" || componentName == "CollisionShape3D")) {
+            if (physicsScene && runtimeScene &&
+                (componentName == "RigidBody3D" || componentName == "CollisionShape3D" || componentName == "CompoundCollider3D")) {
                 ScenePhysicsBridge::TeardownEntityPhysics(*runtimeScene, entHandle, physicsScene);
             }
             if (reg->Codec->HasComponent(registry, entHandle)) {
                 reg->Codec->RemoveComponent(registry, entHandle);
             }
-            if (physicsScene && runtimeScene && componentName == "CollisionShape3D" && targetEntity.HasComponent<RigidBody3D>()) {
-                ScenePhysicsBridge::CreateBodyForEntity(*runtimeScene, entHandle, physicsScene);
+            sceneData->PropagateEntityState();
+            sceneData->UpdateWorldTransforms();
+            if (physicsScene && runtimeScene &&
+                (componentName == "CollisionShape3D" || componentName == "CompoundCollider3D")) {
+                const entt::entity physicsTarget = targetEntity.HasComponent<RigidBody3D>()
+                    ? entHandle
+                    : ScenePhysicsBridge::FindOwningRigidBodyEntity(*runtimeScene, entHandle);
+                if (physicsTarget != entt::null) {
+                    ScenePhysicsBridge::RebuildBodyForEntity(*runtimeScene, physicsTarget, physicsScene);
+                }
             }
         } else {
             std::vector<Entity> members;
@@ -1594,9 +1628,16 @@ namespace Kite {
                 if (outError) *outError = "Failed restoring component from base prefab";
                 return false;
             }
+            sceneData->PropagateEntityState();
+            sceneData->UpdateWorldTransforms();
             const bool rebuildPhysics = (componentName == "TransformComponent" ||
                                          componentName == "RigidBody3D" ||
-                                         componentName == "CollisionShape3D");
+                                         componentName == "CollisionShape3D" ||
+                                         componentName == "CompoundCollider3D" ||
+                                         (componentName == "MeshInstance3D" &&
+                                          targetEntity.HasComponent<RigidBody3D>() &&
+                                          (targetEntity.HasComponent<CollisionShape3D>() ||
+                                           targetEntity.HasComponent<CompoundCollider3D>())));
             ApplyPostComponentBindings(
                 targetEntity,
                 *sceneData,
@@ -1606,9 +1647,6 @@ namespace Kite {
                 composed.ComposedDocument.SourcePath,
                 rebuildPhysics);
         }
-
-        sceneData->PropagateEntityState();
-        sceneData->UpdateWorldTransforms();
 
         auto& rootPic = rootEntity.GetComponent<PrefabInstanceComponent>();
         rootPic.ComponentOverrides.erase(
@@ -1764,7 +1802,7 @@ namespace Kite {
                 physicsScene,
                 context,
                 composed.ComposedDocument.SourcePath,
-                physicsScene != nullptr);
+                false);
         }
 
         // Rebuild internal prefab hierarchy while keeping any external scene children on members intact.
@@ -1820,6 +1858,22 @@ namespace Kite {
             for (const entt::entity ex : extraSceneChildren) {
                 hc.Children.push_back(ex);
             }
+        }
+        if (physicsScene && runtimeScene) {
+            for (const PrefabNode* node : baseNodes) {
+                Entity ent = nodeToEntity.at(static_cast<u64>(node->NodeUUID));
+                const entt::entity entHandle = static_cast<entt::entity>(ent);
+                SceneJointBridge::TeardownEntityJoints(*runtimeScene, entHandle, physicsScene);
+                SceneRagdollBridge::TeardownEntityRagdoll(*runtimeScene, entHandle);
+                ScenePhysicsBridge::TeardownEntityPhysics(*runtimeScene, entHandle, physicsScene);
+                ScenePhysicsBridge::CreateBodyForEntity(*runtimeScene, entHandle, physicsScene);
+            }
+            for (const PrefabNode* node : baseNodes) {
+                Entity ent = nodeToEntity.at(static_cast<u64>(node->NodeUUID));
+                SceneJointBridge::SyncEntityJoints(*runtimeScene, static_cast<entt::entity>(ent), physicsScene);
+                SceneRagdollBridge::SyncEntityRagdoll(*runtimeScene, static_cast<entt::entity>(ent), physicsScene);
+            }
+            physicsScene->OptimizeBroadPhase();
         }
         return true;
     }

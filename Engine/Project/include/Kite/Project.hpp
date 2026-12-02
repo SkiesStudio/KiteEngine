@@ -1,5 +1,6 @@
 #pragma once
 #include <Kite/Types.hpp>
+#include <glm/glm.hpp>
 #include <array>
 #include <filesystem>
 #include <memory>
@@ -56,6 +57,23 @@ namespace Kite {
         int SSRMaxSteps = 64;
     };
 
+    struct ProjectPhysicsSettings {
+        glm::vec3 Gravity{ 0.0f, -9.81f, 0.0f };
+        float FixedTimestep = 1.0f / 60.0f;      // clamped [1/240, 1/15]
+        u32 MaxFixedSubsteps = 4;                // clamped [1, 16]
+        i32 CollisionSteps = 1;                  // clamped [1, 4]
+        u32 NumVelocitySteps = 10;               // clamped [2, 64]
+        u32 NumPositionSteps = 2;                // clamped [1, 32]
+        u32 MaxBodies = 10240;                   // clamped [256, 1048576]
+        u32 MaxBodyPairs = 65536;                // clamped [512, 1048576]
+        u32 MaxContactConstraints = 20480;       // clamped [512, 1048576]
+        u32 TempAllocatorSizeMB = 32;            // clamped [4, 256]
+        float BounceVelocityThreshold = 1.0f;    // clamped [0.0f, 100.0f]
+        float PenetrationSlop = 0.02f;           // clamped [0.0001f, 0.5f]
+        bool AllowSleepingByDefault = true;
+        bool DeterministicSimulation = true;
+    };
+
     struct ProjectCookProfileConfig {
         std::string Name;
         u32 MaxTextureResolution = 2048;
@@ -109,6 +127,8 @@ namespace Kite {
         const ProjectCookProfileConfig* FindCookProfile(std::string_view name) const;
         ProjectRenderSettings RenderSettings{};
         bool HasAuthoredRenderSettings = false;
+        ProjectPhysicsSettings PhysicsSettings{};
+        bool HasAuthoredPhysicsSettings = false;
         std::array<std::string, NumPhysicsLayers> LayerNames = MakeDefaultLayerNames();
         std::array<u32, NumPhysicsLayers> LayerCollisionMatrix = MakeDefaultLayerCollisionMatrix();
 

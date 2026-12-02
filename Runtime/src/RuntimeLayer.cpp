@@ -178,6 +178,34 @@ namespace Kite {
 
         AssetManager::Init(FileSystem::GetAssetDirectory());
 
+        {
+            const auto activeProj = Project::GetActive();
+            const ProjectPhysicsSettings ps = activeProj
+                ? activeProj->GetConfig().PhysicsSettings
+                : ProjectPhysicsSettings{};
+            PhysicsSettings physSettings;
+            physSettings.MaxBodies = ps.MaxBodies;
+            physSettings.MaxBodyPairs = ps.MaxBodyPairs;
+            physSettings.MaxContactConstraints = ps.MaxContactConstraints;
+            physSettings.TempAllocatorSizeMB = ps.TempAllocatorSizeMB;
+            physSettings.Gravity = ps.Gravity;
+            physSettings.DefaultCollisionSteps = ps.CollisionSteps;
+            physSettings.NumVelocitySteps = ps.NumVelocitySteps;
+            physSettings.NumPositionSteps = ps.NumPositionSteps;
+            physSettings.BounceVelocityThreshold = ps.BounceVelocityThreshold;
+            physSettings.PenetrationSlop = ps.PenetrationSlop;
+            physSettings.AllowSleepingByDefault = ps.AllowSleepingByDefault;
+            physSettings.DeterministicSimulation = ps.DeterministicSimulation;
+            m_PhysicsScene = std::make_unique<PhysicsScene>(physSettings);
+            if (activeProj) {
+                LayerCollisionMatrix matrix;
+                matrix.Rows = activeProj->GetConfig().LayerCollisionMatrix;
+                m_PhysicsScene->SetLayerCollisionMatrix(matrix);
+            }
+            m_SimulationDriver.GetClock().SetFixedTimestep(ps.FixedTimestep);
+            m_SimulationDriver.GetClock().SetMaxFixedSubsteps(ps.MaxFixedSubsteps);
+        }
+
         // Step B: Locate start scene
         std::filesystem::path startScenePath;
         if (project && !project->GetConfig().StartScene.empty()) {
@@ -241,6 +269,11 @@ namespace Kite {
             []() { Application::Get().Close(); }
         });
         m_SimulationDriver.Reset();
+        if (auto activeProj = Project::GetActive()) {
+            const auto& ps = activeProj->GetConfig().PhysicsSettings;
+            m_SimulationDriver.GetClock().SetFixedTimestep(ps.FixedTimestep);
+            m_SimulationDriver.GetClock().SetMaxFixedSubsteps(ps.MaxFixedSubsteps);
+        }
         m_SimulationDriver.Resume();
         if (m_PhysicsScene) {
             if (auto proj = Project::GetActive()) {
@@ -342,7 +375,7 @@ namespace Kite {
             }
         }
         for (Entity e : toDestroy) {
-            if (e && reg.valid(static_cast<entt::entity>(e))) m_Scene->DestroyEntity(e);
+            if (e && reg.valid(static_cast<entt::entity>(e))) m_Scene->DestroyEntity(e, m_PhysicsScene.get());
         }
         m_Scene->UpdateWorldTransforms();
         for (auto ent : reg.view<EntityStateComponent>()) {
@@ -537,6 +570,9 @@ namespace Kite {
 
             const auto result = SceneViewDispatcher::SubmitViews(*m_Scene, dispatch);
             if (!result.Success) throw std::runtime_error("Runtime view failed: " + result.ErrorMessage);
+            if (m_PhysicsScene) {
+                m_PhysicsScene->TickDebugDraws(stepDt);
+            }
             m_HadDirectorCamera = hasDirectorCam;
         }
 

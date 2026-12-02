@@ -10,6 +10,7 @@
 #include <Kite/SceneVFXSystem.hpp>
 #include <Kite/ParticleMeshSampler.hpp>
 #include <Kite/PhysicsScene.hpp>
+#include <Kite/PhysicsJoltInterop.hpp>
 #include <Kite/SceneEventBus.hpp>
 
 namespace {
@@ -595,7 +596,7 @@ static bool TestJoltScenePhysicsLayerMaskAndQueryBudgets() {
     {
         auto scene = std::make_shared<Kite::Scene>();
         auto ent = scene->CreateEntity("OwnerIgnore");
-        ent.AddComponent<Kite::RigidBody3D>(ownerBodyID, false);
+        ent.AddComponent<Kite::RigidBody3D>(Kite::FromJoltBodyID(ownerBodyID), false);
         auto& vfx = ent.AddComponent<Kite::VFXComponent>();
         vfx.SetInlineDefinition(makePhysicsDef(0xFFFFFFFFFFFFFFFFull, true, true, false));
         auto h = scene->GetVFXSystem().EnsureInstance(*scene, static_cast<entt::entity>(ent), &physics);

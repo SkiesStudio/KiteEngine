@@ -14,28 +14,56 @@ namespace Kite {
         uint32_t TotalRegisteredBodies = 0;
     };
 
+    struct ContactDispatchKey {
+        u64 LowUUID = 0;
+        u64 HighUUID = 0;
+        u8 Type = 0;
+        u8 IsTrigger = 0;
+
+        bool operator==(const ContactDispatchKey& other) const = default;
+    };
+
     class ScenePhysicsBridge {
     public:
         static void InitializeBodyIndex(SceneData& scene);
         static PhysicsSyncStats GetLastSyncStats(const SceneData& scene);
 
-        // Synchronize Jolt physics simulation body transforms into TransformComponents
+        // Drive kinematic physics bodies toward their authored/scripted world poses via MoveKinematic before simulation
+        static void SyncKinematicBodies(SceneData& scene, PhysicsScene* physicsScene, float fixedDt);
+
+        // Synchronize Jolt dynamic physics simulation body transforms into TransformComponents
         static void SynchronizeTransforms(SceneData& scene, PhysicsScene* physicsScene);
 
         // Zero-drift physics restoration for pristine scene reset
         static void RestoreBodies(SceneData& scene, PhysicsScene* physicsScene);
 
+        // Atomically relocate an entity in world or local space, syncing ECS transform, physics body, character controller, and interpolation history
+        static bool TeleportEntity(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene,
+                                   const glm::vec3& worldPosition, const glm::quat& worldRotation,
+                                   bool resetVelocity = true);
+        static bool TeleportEntityLocal(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene,
+                                        const glm::vec3& localTranslation, const glm::quat& localRotation,
+                                        const glm::vec3& localScale, bool resetVelocity = true);
+
         // Clean up entity physics body and spatial index on destruction
         static void TeardownEntityPhysics(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene);
 
-        // Find entity associated with a given Jolt BodyID
+        // Find entity associated with a given physics body handle / Jolt BodyID
+        static entt::entity FindEntityHandleByBodyID(const SceneData& scene, PhysicsBodyHandle handle);
+        static Entity FindEntityByBodyID(SceneData& scene, PhysicsBodyHandle handle);
         static Entity FindEntityByBodyID(SceneData& scene, BodyID bodyID);
 
         // Bind a body created by the bridge or an external scene loader.
+        static void SetRuntimeBody(SceneData& scene, entt::entity entityID, PhysicsBodyHandle handle);
         static void SetRuntimeBody(SceneData& scene, entt::entity entityID, BodyID bodyID);
 
-        // Create body in PhysicsScene for entity if it has RigidBody3D and CollisionShape3D
+        // Create, rebuild, or synchronize runtime body properties and transforms for an entity
+        static entt::entity FindOwningRigidBodyEntity(const SceneData& scene, entt::entity entityID);
+        static bool HasAnyColliderShape(const SceneData& scene, entt::entity entityID);
         static void CreateBodyForEntity(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene);
+        static void RebuildBodyForEntity(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene);
+        static void SyncBodyProperties(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene);
+        static void SyncBodyTransformFromECS(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene);
 
         // Synchronize entity active state and collision layer with Jolt PhysicsScene
         static void SyncEntityState(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene);

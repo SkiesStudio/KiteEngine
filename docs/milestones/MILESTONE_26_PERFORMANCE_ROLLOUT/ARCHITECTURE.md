@@ -2,7 +2,7 @@
 
 ## 1. Target and Scope
 
-Phase 55 serves as the final qualification, stabilization, and release gating layer of KiteEngine. Its primary objective is to convert verified experimental features (such as M13 Phase 43.3 Async Render Thread, M16 Ray Tracing, M22 Simulation LOD, M23 GPU-driven Geometry/Visibility/Clustered Forward+, and M24 Decals/Octahedral Probes) into stable, production-grade engine defaults without introducing regressions in image quality, fallback behavior, resource lifetimes, or application startup.
+Phase 55 serves as the final qualification, stabilization, and release gating layer of KiteEngine. Its primary objective is to convert verified experimental features (such as M13 Phase 43.3 Async Render Thread, M16 Ray Tracing, M22 Simulation LOD, M23/M28 GPU-driven Geometry & Nanite Virtual Geometry, M24 Decals/Octahedral Probes, M25 Visual Diagnostics/Profiling, M27 Physics, and M29 Virtual Shadow Maps & Compute Skeletal Nanite) into stable, production-grade engine defaults without introducing regressions in image quality, fallback behavior, resource lifetimes, or application startup. (Post-rollout world/plugin systems `M30` Navigation and `M31` Wind execute after M26 alongside `Plugins/AI` and `Plugins/Weather`.)
 
 Rollout is an authoritative architectural decision layer: features are promoted based on reproducible, empirical measurements across supported hardware tiers, rather than arbitrary assumptions.
 
@@ -12,7 +12,7 @@ Rollout is an authoritative architectural decision layer: features are promoted 
 
 ```mermaid
 flowchart TD
-    Bench["C26-01: Canonical M15-M24 Benchmark Matrix"] --> Metrics["C26-03: Cross-Pass Frame-Time & Memory Telemetry"]
+    Bench["C26-01: Canonical M15-M29 Benchmark Matrix"] --> Metrics["C26-03: Cross-Pass Frame-Time & Memory Telemetry"]
     Image["C26-02: Multi-Backend Image Parity"] --> QualityGate["Quality & Parity Gating"]
     Stress["C26-04: Device Recovery & Lifetime Stress"] --> StabilityGate["Stability & Reliability Gating"]
     Metrics --> Cutover["C26-05 / C26-06: Production Cutover, Async RT Qualification & Promotion"]
@@ -22,10 +22,10 @@ flowchart TD
 ```
 
 ### 2.1. Telemetry Aggregation and Benchmarking Framework (`C26-01`, `C26-03`)
-- **Standardized Canonical Scene Matrix:** Benchmarking executes against reproducible live fixtures (`M15_Showcase` / `MaterialReference`, `M16` Material Graph Studio set, `M19` 128-actor skeletal fixture, `M20` dense GPU VFX fixture, `M21` packaged integrated gameplay + Prefab Variants fixture, and `M23` dense geometry/overdraw fixtures).
+- **Standardized Canonical Scene Matrix:** Benchmarking executes against reproducible live fixtures (`M15_Showcase` / `MaterialReference`, `M16` Material Graph Studio set, `M19` 128-actor skeletal fixture, `M20` dense GPU VFX fixture, `M21` packaged integrated gameplay + Prefab Variants fixture, `M23`/`M28` dense & `10M+`-triangle Nanite geometry/streaming fixtures, `M24` Decals/Probes, `M25` Visual Diagnostics/Profiling, `M27` Physics, and `M29` VSM & Skeletal Nanite fixtures).
 - **Deterministic Camera Paths:** Automated flying camera splines ensure identical viewpoint sequences across runs, eliminating human interaction variance.
 - **Percentile Frame Metrics:** Measurements capture minimum, median (p50), 95th percentile (p95), 99th percentile (p99), and maximum frame times for CPU main thread, worker threads, simulation LOD, and GPU execution.
-- **Cross-Pass Hardware-Isolated Profiling:** Aggregates M15's verified native NRI timestamp queries (calibrated against `CommandQueue::GetTimestampFrequency()`) across all M15–M24 passes into one machine-readable scorecard. CPU profiling uses monotonic `std::chrono::steady_clock` with nanosecond precision.
+- **Cross-Pass Hardware-Isolated Profiling:** Aggregates M15/M25's verified native NRI GPU timestamp queries (calibrated against `CommandQueue::GetTimestampFrequency()`) across all M15–M29 passes into one machine-readable scorecard. CPU profiling uses monotonic `std::chrono::steady_clock` with nanosecond precision.
 - **Memory Tracking:** Tracks VRAM commit/reservation, transient heap aliasing efficiency, and host heap allocations per frame.
 
 ### 2.2. Multi-Backend Image Parity (`C26-02`)

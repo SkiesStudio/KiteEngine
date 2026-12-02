@@ -1,0 +1,209 @@
+# Milestone 28 — Production Nanite Virtual Geometry Architecture
+
+- **Status:** Proposed (`Phase 57.0`–`57.5` — `6` Release Waves / `13` Batches / `21` Atomic Checkpoints `M28-A0.1`..`M28-F2.2`, covering `18` Canonical Requirements `C28-01`..`C28-18`).
+- **Baseline:** Post-M23 (`186b52d9`) & Post-M27 (`09bf7f75`) — M23 `Engine/SceneRendering`, `Engine/MaterialGraphCompiler`, `UnifiedGeometryArena` (`space8`), `RHIBindlessRegistry` (`space9`), `ClusterLightCulling` (`space3`), `StaticClusterDAGBuilder` (`KTDC` v3 `LODS`/`MSHL`/`CDAG`), and `VisibilityBufferScenePass` + M24 reserved ABI slots (`space4` `t9..t15`, `t8, space8` `u_DecalCorrespondenceHash`, `u5..u6, space2` reflection accumulation UAVs, `GPUInstanceData::ClusterAndReserved.w` `DecalReceiverMask`) + deferred `M16 RT` policy (`RT Off + raster fallback`).
+- **Cross-Milestone Ordering Contract (Zero Rework):**
+  - **M28 executes before M24, M29, and M26.** M28 establishes the two-stage deferred `VisMaterialEvaluate` + `VisDeferredLighting` resolve pipeline while preserving all M24 reserved ABI slots via neutral 1×1 fallback bindings and contract tests. When [M24 Advanced Scene Rendering](../MILESTONE_24_SCENE_RENDERING/ARCHITECTURE.md) activates later, Octahedral Probes and Projected Decals integrate **once** directly into `VisMaterialEvaluate` / `VisDeferredLighting` without duplicating work on legacy M23 `VisBufferResolve.hlsl`.
+  - M28 has **zero code dependency** on unreleased M24 or M25: M28 diagnostics publish through existing `RenderDiagnostics` / `RenderService` and Editor Debug UI, ready for M25 `ProfilerPanel` aggregation once M25 lands.
+  - Virtual Shadow Maps (VSM) and Compute-Deformed Skeletal Nanite are cleanly separated into [**Milestone 29**](../MILESTONE_29_VIRTUAL_SHADOW_MAPS/ARCHITECTURE.md) (`Phase 58`), allowing M28 to stabilize the complete virtualized static/programmable geometry pipeline before shadow virtualization.
+- **Handoffs:** Feeds virtualized `CDAG` v2, Multi-Pass BVH culling, `VPAG` streaming, and two-stage `VisMaterialEvaluate` / `VisDeferredLighting` into **M24** (Probes/Decals), **M29** (Cluster-DAG VSM & Compute Skeletal Nanite), and [**M26 Performance Rollout**](../MILESTONE_26_PERFORMANCE_ROLLOUT/ARCHITECTURE.md), while keeping `M16 RT` (`RT-01`..`RT-09`) independent.
+- **Execution Plan:** [`PLAN.md`](PLAN.md).
+
+---
+
+## 1. Source-Grounded Baseline Gap Audit (M23 v1 -> Production Nanite)
+
+Milestone 23 established a clean, validation-free Cluster DAG + Visibility Buffer v1 pipeline (`45/46` self-verified leaves in [M23 Closure Report](../../reviews/M23_CLOSURE_REPORT.md)), proving structural isolation (`KITE_ARCH_CHECK PASS`), dual Task/Mesh + Indexed Indirect rasterization, conservative Two-Phase `max()` Hi-Z occlusion, and analytic barycentric derivatives. However, direct source inspection and [M23 Scale Scorecard](../../reviews/M23_SCALE_SCORECARD.md) show that M23 v1 is currently a **"Nanite-lite" foundation** rather than a production virtual-geometry system, with six concrete verified bottlenecks and missing pillars:
+
+1. **Full-Screen Mega-Kernel in [`VisBufferResolve.hlsl`](../../../Engine/Resources/Shaders/VisBufferResolve.hlsl) (`19.64–19.80 ms` D3D12 / `10.96–11.07 ms` Vulkan at 1080p):**
+   - A single compute kernel performs 3×64-byte raw `RHIVertex3D` fetches (`192 B`/pixel), dual `worldPos` + `prevWorldPos` matrix multiplies, homogeneous barycentrics + analytical partial derivatives, bindless texture sampling (`SampleGrad`), AND complete `KiteEvaluateSurfaceLighting` (49-light `space3` loop, CSM/local shadows, IBL, probes, DDGI, froxel fog) while writing 5 UAV textures (`out_HDRColor`, `out_ReceiverNormal`, `out_ReceiverMaterial`, `out_ReceiverMotionValidity`, `out_CorrespondenceID`). High VGPR register pressure and memory bandwidth make `VisibilityMeshShader` slower than `GPUIndirectLOD` (`20.62 ms` vs `11.50 ms` D3D12 GPU `p50` on `LayeredOverdraw48Lights`; `14.36 ms` vs `5.73 ms` on `CloseToFarSubpixel`).
+2. **Per-Frame Bindless & Batch CPU Churn in [`VisibilityBufferScenePass.cpp`](../../../Engine/SceneRendering/src/Passes/VisibilityBufferScenePass.cpp#L535-L617) & [`StampCompletion`](../../../Engine/SceneRendering/src/Passes/VisibilityBufferScenePass.cpp#L1487-L1493):**
+   - Every visible opaque draw registers fresh `RegisterMaterialRecord(matRec)` entries, flushes `FlushMaterialHeap()`, re-runs `PrepareOpaqueBatches()`, and then calls `UnregisterMaterialRecord()` for every handle in `StampCompletion()`.
+   - *Measurement Baseline Clarification:* `M23_SCALE_SCORECARD.md` records `49.8–65.1 ms` full-frame `RenderWorldView` CPU `p50` (measured around the whole renderer call in [`Test_M23AcceptanceAndScorecard.cpp`](../../../Tests/src/Test_M23AcceptanceAndScorecard.cpp#L766-L778), where `GPUIndirectLOD` already incurs `32.46 ms` D3D12 / `28.73 ms` Vulkan). `M28-A0.1` therefore gates **isolated `VisibilityBufferScenePass` / `VisBufferDAGSelect` CPU time (`< 1.0–1.5 ms`)** and eliminates the `~21–32 ms` CPU gap relative to `GPUIndirectLOD`.
+3. **Unshared Vertices, 64-Bit HW VisID & Zero Per-Triangle Culling in [`VisBufferMeshShader.hlsl`](../../../Engine/Resources/Shaders/VisBufferMeshShader.hlsl#L33-L34):**
+   - `KITE_MESH_CHUNK_TRIS = 64u` and `KITE_MESH_CHUNK_VERTS = 192u` expand every triangle independently (`SetMeshOutputCounts(chunkTriCount * 3u, chunkTriCount)`, [lines 133–158](../../../Engine/Resources/Shaders/VisBufferMeshShader.hlsl#L133-L158)), transforming shared meshlet vertices up to ~3× redundantly, splitting 126-triangle meshlets across two workgroups, writing a full `64-bit` `RG32_UINT` target instead of packed `32-bit` `R32_UINT`, and omitting per-triangle backface/frustum/sub-pixel culling.
+4. **Hard Per-Mesh & Per-Scene DAG Capacity Ceilings and Lane-0 Traversal:**
+   - [`ClusterDAGCommon.hlsli`](../../../Engine/Resources/Shaders/ClusterDAGCommon.hlsli#L9-L13) caps each mesh at `KITE_CDAG_MAX_GPU_NODES = 4096u` and `KITE_CDAG_MAX_GPU_GROUPS = 2048u` via fixed `groupshared` bitmasks (`gs_ActiveWords[128]`).
+   - [`ClusterDAGCutSelect.hlsl`](../../../Engine/Resources/Shaders/ClusterDAGCutSelect.hlsl#L229-L303) dispatches 1 threadgroup per instance with lane 0 (`gtid == 0u`) looping sequentially across levels (`MaxTraversalSteps = 512`).
+   - [`VisibilityBufferScenePass.cpp`](../../../Engine/SceneRendering/src/Passes/VisibilityBufferScenePass.cpp#L49-L70) hardcodes `MaxInstances = 8192u` and `MaxOutputClusters = 32768u`.
+5. **Excluded Material & Programmable Geometry Routes:**
+   - [`VisibilityBufferScenePass.cpp`](../../../Engine/SceneRendering/src/Passes/VisibilityBufferScenePass.cpp#L414) (`if (mi.Material.UseCustomShader || mi.Material.UseMaterialGraph) continue;`) and [line 484](../../../Engine/SceneRendering/src/Passes/VisibilityBufferScenePass.cpp#L484) (`isSupportedBindlessGraph = false`) exclude all `MaterialGraph` assets from VisBuffer.
+   - `Cutout` (alpha-tested foliage) and `WorldPositionOffset` (WPO) fall back to Forward passes. (Opt-in `ComputeDeformedArenaVisBuffer` for skeletal rigs is owned by M29.)
+6. **Three Missing Core Virtual Geometry Pillars (plus VSM in M29):**
+   - **No 64-bit Atomic Compute Software Rasterizer** for sub-pixel/micro-polygon clusters (causing 2×2 pixel-quad overshading on dense hardware rasterizer meshes).
+   - **No Quantized Cluster Vertex Compression** (`UnifiedGeometryArena` stores raw 64-byte `RHIVertex3D` per vertex).
+   - **No Virtual Geometry Page Streaming (`64–128 KB` pages):** [`UnifiedGeometryArena.hpp`](../../../Engine/SceneRendering/include/Kite/UnifiedGeometryArena.hpp#L21-L28) admits full assets at once up to a static `256 MB` default using a 64B-aligned byte free-list rather than a zero-fragmentation fixed-slot streaming pool with GPU residency feedback and LRU eviction.
+
+---
+
+## 2. Layered Module Ownership, Bounded `ThirdParty/NRI` Patch, RHI Capabilities & `space0..space9` ABI
+
+All Milestone 28 additions strictly obey [`scripts/architecture_rules.json`](../../../scripts/architecture_rules.json) and must pass `python scripts/check_architecture.py --root .` with **zero allowances**.
+
+### 2.1 Module Ownership Table (`Phase 57`)
+
+| Layer | Module(s) | Owns in M28 | Must Exclude |
+|---|---|---|---|
+| **Level 0** | `Core`, `SceneData` | `KTDC` v3 container helpers (`VPAG`, quantized `CDAG` v2), lock-free streaming telemetry hooks. | GPU/RHI headers |
+| **Level 1** | `ThirdParty/NRI` *(bounded patch)*, `RHI` (`Kite::RHI`) | NRI `nri::Format::R64_UINT`, Vulkan `VK_EXT_shader_image_atomic_int64`, granular `atomicsBufferI64`/`atomicsImageI64`/`atomicsSharedI64` queries; `RHIDeviceCapabilities` probes, `RHITextureFormat::R64_UINT` creation helpers, persistent `RHIBindlessRegistry` caching + `MaxMaterials >= 8192`. | `Scene`, `Asset`, `SceneRendering` |
+| **Level 2** | `Asset`, `Renderer`, `Cooker` | `Asset`: `CDAG` v2 quantized cluster payload + N-ary `ClusterBVHNode`, `VPAG` streaming page/fixup layouts. `Cooker`: offline Cluster BVH builder, cluster vertex quantization (border-locked), `64–128 KB` page packer, shader prewarming for SW/deferred/programmable/graph bins, and lint rules `G001`–`G004`. `Renderer`: `RenderBackendPolicy` (`SoftwareRasterizer64`, `VirtualGeometryStreaming`), `NaniteVisualizeMode`, byte-locked Streaming/SW-Raster HLSL headers. | `Scene`, `RHIDevice::Init` in `Cooker` |
+| **Level 2.5** | `MaterialGraphCompiler` | Compute-compatible material-bin HLSL lowering (`VisMaterialGraphEvaluate`) + Cutout/WPO programmable VisBuffer & `MaxWPOExtent` / dual-time WPO shader generation matching M16 `MAT-E` contracts. | `Scene`, `RHIDevice::Init` |
+| **Level 3** | `Scene` | `MeshInstance3D` Nanite/WPO (`MaxWPOExtent`)/Streaming hint metadata (pure CPU), `SceneComponentCodecs` round-trip. | `SceneRendering`, GPU/RHI headers |
+| **Level 4** | `SceneRendering` (`Engine/SceneRendering`) | Persistent bindless material cache, `FixedSlotPagePool` + `VirtualGeometryStreamer`, `MultiPassBVHCull` (`DispatchIndirect`), `VisBufferSWRaster` (`InterlockedMin` 64-bit SW rasterizer + `VisBufferDepthExport`), `VisMaterialEvaluate` + `VisDeferredLighting` two-stage resolve, programmable Cutout/WPO VisRaster, and `NaniteVisualizePass`. | Direct `UI`/`ImGui` headers |
+| **Level 5** | `UI`, `Editor`, `Runtime`, `Tests` | Inspector diagnostics, Viewport Nanite View Modes (`Triangles`, `Clusters`, `DAGLevels`, `HWRasterVsSWRaster`, `OverdrawHeatmap`, `PageStreaming`), `RenderDiagnostics` telemetry readouts, packaged `KTPK` v2 streaming tests, and `10M+`-triangle GPU scorecards. | Direct bypass of `RenderService` |
+
+### 2.2 Authorized Bounded `ThirdParty/NRI` Patch & RHI Capability Probes
+
+While a `RWByteAddressBuffer` tile-swizzled 64-bit buffer path is functionally sufficient without touching vendor code, per user authorization (2026-12-02) documented in [`NRI_INTEGRATION_CONTRACT.md`](../../design/NRI_INTEGRATION_CONTRACT.md#1-pin-and-scope), Milestone 28 (`M28-A0.2`) applies a minimal, source-tracked local patch (~50 lines) to pinned `ThirdParty/NRI` (no unrequested upstream vendor upgrade) to unlock native hardware-tiled 2D `RWTexture2D<uint64_t>` image atomics and accurate capability splitting across D3D12 (`SM 6.6`) and Vulkan `1.3`:
+
+1. **Append-Only `nri::Format::R64_UINT` (`ThirdParty/NRI`):**
+   - Append `R64_UINT` at the **end** of `NriEnum(Format, uint8_t, ...)` in [`NRIDescs.h`](../../../ThirdParty/NRI/Include/NRIDescs.h#L358-L361) (immediately after `D32_SFLOAT_S8_UINT`, before `MAX_NUM`) so zero existing format enum indices shift and Metal vertex-prefix arrays (`g_AccelerationStructureVertexFormats`, `g_IRVertexFormats`) remain undisturbed.
+   - Append matching entries to `g_dxgiFormats` (`{DXGI_FORMAT_R32G32_TYPELESS, DXGI_FORMAT_R32G32_UINT}`) and `g_formatProps` (`64`-bit integer, `stride = 8`) in [`SharedExternal.hpp`](../../../ThirdParty/NRI/Source/Shared/SharedExternal.hpp), replace `Format::UNKNOWN` at `VK_FORMAT_R64_UINT = 110` ([line 866](../../../ThirdParty/NRI/Source/Shared/SharedExternal.hpp#L866)), and append matching entries to `g_Formats` in `ConversionVK.hpp` (`VK_FORMAT_R64_UINT`) and `ConversionMetal.hpp` (`{MTL::PixelFormatInvalid, MTL::VertexFormatInvalid}`).
+2. **Enable `VK_EXT_shader_image_atomic_int64`, Granular `ShaderFeatures` & Honest `GetFormatSupport` (`ThirdParty/NRI`):**
+   - In [`DeviceVK.hpp`](../../../ThirdParty/NRI/Source/VK/DeviceVK.hpp): add `APPEND_EXT(true, VK_EXT_SHADER_IMAGE_ATOMIC_INT64_EXTENSION_NAME)` (~line 634), `PNEXTCHAIN_APPEND_FEATURES(true, EXT, ShaderImageAtomicInt64, SHADER_IMAGE_ATOMIC_INT64)` (~line 970), populate `atomicsBufferI64` / `atomicsSharedI64` / `atomicsImageI64` / `atomicsI64` (~line 1663), and clear `FormatSupportBits::STORAGE_TEXTURE_ATOMICS` for `Format::R64_UINT` inside `DeviceVK::GetFormatSupport()` when `!m_Desc.shaderFeatures.atomicsImageI64`.
+   - In [`DeviceD3D12.hpp`](../../../ThirdParty/NRI/Source/D3D12/DeviceD3D12.hpp): remove the premature `atomicsI64` overwrite at line 822 (preserving NVAPI/AGS flags until `shaderModel` is known); populate `atomicsImageI64` (`options9.AtomicInt64OnTypedResourceSupported`), `atomicsSharedI64` (`options9.AtomicInt64OnGroupSharedSupported`), `atomicsBufferI64` (`(shaderModel >= 66 && options1.Int64ShaderOps) || options9.AtomicInt64OnTypedResourceSupported || options11.AtomicInt64OnDescriptorHeapResourceSupported`), and `atomicsI64` at ~line 1251; explicitly gate `STORAGE_TEXTURE_ATOMICS` / `STORAGE_BUFFER_ATOMICS` for `Format::R64_UINT` on `m_Desc.shaderFeatures.atomicsImageI64` inside `DeviceD3D12::GetFormatSupport()` (~line 2190) because D3D12 does not report 64-bit typed UAV atomics via `D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_*` on `DXGI_FORMAT_R32G32_UINT`.
+   - Initialize `atomicsBufferI64`, `atomicsImageI64`, and `atomicsSharedI64` cleanly in `DeviceD3D11.hpp` and `DeviceMetal.hpp` alongside `atomicsI64`.
+   - Extend `nri::ShaderFeatures` ([`NRIDescs.h`](../../../ThirdParty/NRI/Include/NRIDescs.h#L2325)) with `atomicsBufferI64`, `atomicsImageI64`, and `atomicsSharedI64` while keeping `atomicsI64` intact for backward compatibility.
+
+Extend [`RHIDeviceCapabilities`](../../../Engine/RHI/include/Kite/RHI/RHICommon.hpp#L70-L114), [`RHITextureFormat`](../../../Engine/RHI/include/Kite/RHI/RHITexture.hpp#L10-L32), `RenderTransientGraph.cpp`, and `RHIShader.cpp`:
+- `bool SupportsShaderInt64 = false;` (`modernBackend && desc.shaderFeatures.nativeI64`)
+- `bool SupportsBufferInt64Atomics = false;` (`SupportsShaderInt64 && desc.shaderFeatures.atomicsBufferI64`)
+- `bool SupportsImageInt64Atomics = false;` (`SupportsShaderInt64 && desc.shaderFeatures.atomicsImageI64` **and** `GetFormatSupport(Format::R64_UINT)` includes `STORAGE_TEXTURE | STORAGE_TEXTURE_ATOMICS`)
+- `bool SupportsSharedInt64Atomics = false;` (`SupportsShaderInt64 && desc.shaderFeatures.atomicsSharedI64`)
+- `RHITextureFormat::R64_UINT` (`bpp = 8u`, mapping to `nri::Format::R64_UINT`, guarded by `SupportsImageInt64Atomics`, plus `bytesPerTexel = 8` in `RenderTransientGraph.cpp`).
+- Conditional `-fspv-extension=SPV_EXT_shader_image_int64` in `RHIShader.cpp` if DXC requires it for SM `6_6` SPIR-V `RWTexture2D<uint64_t>`.
+
+Extend `BackendFeature` ([`RenderBackendPolicy.hpp`](../../../Engine/Renderer/include/Kite/RenderBackendPolicy.hpp)):
+- `SoftwareRasterizer64` — enabled when `SupportsComputeShaders && SupportsShaderInt64 && (SupportsImageInt64Atomics || SupportsBufferInt64Atomics)` and `SupportsVisibilityBufferFormats`.
+- `VirtualGeometryStreaming` — enabled when `SupportsComputeShaders && SupportsVisibilityBufferFormats` and device supports `ByteAddressBuffer` arena (`>= 64 MB` VRAM pool).
+
+### 2.3 D3D12 64-DWORD Root Signature & M24 Compatibility Contract
+
+All M28 compute and graphics pipelines MUST preserve the M23/M24 **`space0`..`space9` register space table** and remain strictly below D3D12's **64-DWORD Root Signature** ceiling (`ValidateM23PipelineRootSignature` enforced in CTest):
+- **`space0`:** Per-pass push/root constants & view CBVs (`<= 24` DWORDs).
+- **`space2`:** Pass-local compute UAV/SRVs (`PageRequests`, `VisSwClusterQueue`, `VisHwClusterQueue`, `OutVisBuffer64` / `OutVisBuffer64Raw`, deferred compact GBuffer `u0..u4`, `VisMaterialEvaluate` transient SRVs). Preserves M24's optional `u5..u6, space2` (`out_ReflectionEnvironment`/`out_ReflectionResponse`) contract inside `VisDeferredLighting` cleanly.
+- **`space3`:** Clustered Forward+ light grid (`ClusterLightConstants`, `ClusterOffsetsCounts`, `ClusterLightIndices`, `LightBuffer`) consumed exclusively by `VisDeferredLighting` (never by `VisMaterialEvaluate`).
+- **`space4`:** Reserved M24 probe/GI/DBuffer float SRV slots `t0..t15` (`t9..t12` octahedral probes, `t13..t15` DBuffer) — **bound to 1×1 neutral fallbacks in M28 and left structurally intact** so M24 DBuffer/Octahedral probes compose directly inside `VisMaterialEvaluate` & `VisDeferredLighting` with zero Root Signature churn.
+- **`space8`:** Global geometry & visibility domain (`GPUInstanceData`, `UnifiedGeometryArena` + `FixedSlotPagePool` SRVs, `ClusterBVHNodes`, `SelectedClusters`, `VisBuffer` `R32_UINT`, `t8` reserved for M24 `u_DecalCorrespondenceHash`). Uses `DecalReceiverMask` at `GPUInstanceData::ClusterAndReserved.w` intact.
+- **`space9`:** Persistent generation-safe `RHIBindlessRegistry` tables (`g_BindlessMaterials`, `g_BindlessTexturesCube`, `g_BindlessTextures2D[]`, `g_BindlessSamplers[]`).
+
+---
+
+## 3. End-to-End Nanite Virtual Geometry Pipeline Data Flow
+
+```mermaid
+flowchart TD
+    RW["RenderWorld (Instances, Persistent Bindless IDs, WPO MaxWPOExtent & Cutout Flags)"]
+    STR["VirtualGeometryStreamer (Fixed-Slot 128KB Page Pool, Fixup Table, Weighted LRU)"]
+    CULL["MultiPassBVHCull (DispatchIndirect NodeQueueA <-> B + 2-Phase max() Hi-Z + Page Feedback)"]
+    QSW["SWClusterQueue (Sub-Pixel / <= Threshold px)"]
+    QHW["HWClusterQueue (Large Screen Clusters)"]
+    QPRG["ProgrammableQueue (Cutout / WPO Clusters)"]
+    SWR["VisBufferSWRaster (64-bit InterlockedMin Standard-Z: R64_UINT or Tile-Swizzled Buffer)"]
+    HWR["VisBufferMeshShader / Indirect (Shared <=64 Verts + Per-Tri Cull -> R32_UINT packedVisID)"]
+    PRG["ProgrammableVisRaster (Cutout alpha-test / WPO VS/MS -> R32_UINT packedVisID)"]
+    EXP["VisBufferDepthExport (Merge SW VisBuffer64 + HW Depth -> Unified R32_UINT VisBuffer & D32 SceneDepth)"]
+    MAT["VisMaterialEvaluate (Binned Built-in + MaterialGraph + Dual-Time WPO + M24 DBuffer Slot -> Extended GBuffer)"]
+    LGT["VisDeferredLighting (space3 Clustered Lights + M23/M29 Shadows + IBL/M24 Probes/GI -> HDR)"]
+
+    RW --> STR
+    STR --> CULL
+    CULL -->|"Missing Page"| STR
+    CULL --> QSW --> SWR
+    CULL --> QHW --> HWR
+    CULL --> QPRG --> PRG
+    SWR --> EXP
+    HWR --> EXP
+    PRG --> EXP
+    EXP --> MAT --> LGT
+```
+
+---
+
+## 4. Subsystem Technical Contracts (`4.1`–`4.8`)
+
+### 4.1 Persistent Bindless Material Cache & Zero-Churn Submission (`M28-A0`)
+- Replace `VisibilityBufferScenePass.cpp`'s per-frame `RegisterMaterialRecord` / `FlushMaterialHeap` / `UnregisterMaterialRecord` pattern with a **persistent material registry cache** keyed by `(MaterialAssetKey, MaterialRevision, ShaderVariantHash)` owned across frames in `RHISceneRenderer` / `SceneFrameState`.
+- Raise default `RHIBindlessDesc::MaxMaterials` from `1024u` to `8192u` (within tier budget) and update material slots only on material dirty/create/destroy events with `RHICompletionToken`-gated retirement.
+- Eliminate the duplicate `PrepareOpaqueBatches` rebuild during `VisBufferDAGSelect`, cutting **isolated `VisibilityBufferScenePass` / `VisBufferDAGSelect` CPU time to `< 1.0–1.5 ms`** on M23 scorecard scenes (measured separately from shared scene-submission overhead).
+
+### 4.2 Shared-Vertex Mesh Shader, Per-Triangle Culling & Unified 32-Bit `packedVisID` (`M28-A1`)
+- Rewrite [`VisBufferMeshShader.hlsl`](../../../Engine/Resources/Shaders/VisBufferMeshShader.hlsl) to ingest cluster-local vertex indices directly once per vertex instead of 3× unshared vertex-per-triangle expansion:
+  - One mesh workgroup (`[numthreads(128, 1, 1)]` or hardware-optimal `64`/`128` lanes) processes **one complete cluster** (`<= 64` unique vertices, `<= 126` triangles) cleanly in a single group without splitting clusters in half.
+  - Phase A (threads `< vertCount`): fetch & transform each unique cluster vertex once into `groupshared float4 gs_ClipPos[64]` and screen-space XY.
+  - Phase B (threads `< triCount`): read compressed 3×8-bit local triangle indices, run **per-triangle culling** (degenerate/zero-area, back-face determinant matching instance cull mode & winding, frustum all-out, and sub-pixel raster-grid miss test), compact surviving triangles via prefix sum / `WavePrefixCountBits`, and emit tight `SetMeshOutputCounts(vertCount, survivingTriCount)` preserving the original cluster triangle index.
+- **Unified 32-Bit `packedVisID` (`R32_UINT`):**
+  - Encode visibility IDs identically across HW Mesh/Indexed/Programmable rasterizers and SW Compute rasterizer:
+    `packedVisID = ((visibleClusterIdx + 1u) << 7u) | (localTriIdx & 0x7Fu)` (`0u` = cleared background; `7` bits index `0..125` local triangles; `25` bits address up to `33,554,431` visible clusters per frame).
+  - Shrinks the HW Visibility Buffer target from `RG32_UINT` (`8 B/px`) to **`R32_UINT` (`4 B/px`)**, cutting VisBuffer raster/resolve bandwidth by **50%** and eliminating any mismatch between HW `uint2` and SW 64-bit low-32-bit payloads.
+
+### 4.3 Two-Stage Deferred Visibility Resolve & Full Material Coverage (`M28-B1`, `M28-B2`)
+- Split the `VisBufferResolve.hlsl` mega-kernel into two lightweight passes connected by transient aliased targets (`RenderTransientGraph`):
+  1. **`VisMaterialEvaluate`:** Binned compute pass (`8x8` tiles classified by `VisBufferBinning`) that decodes 32-bit `packedVisID`, evaluates clip-space homogeneous barycentrics + analytical partial derivatives, pulls attributes, samples bindless textures via `SampleGrad`, reserves M24 DBuffer blending (`t13..t15, space4`), and writes an **Extended Compact Transient GBuffer** plus receiver outputs (`ReceiverNormal`, `ReceiverMaterial`, `ReceiverMotionValidity`, `CorrespondenceID`):
+     - **`GBuffer0` (`RGBA8_UNORM`):** `BaseColor.rgb`, `AO`
+     - **`GBuffer1` (`RGBA16_SFLOAT`):** `OctNormal.xy` (16-bit octahedral world normal), `Roughness`, `Metallic`
+     - **`GBuffer2` (`RGBA16_FLOAT`):** `Emissive.rgb`, packed `ShadingModelID | MaterialFlags`
+     - **`GBuffer3` (`RGBA16_SFLOAT`, transient-aliased):** Extended material lobe payload selected by `ShadingModelID` — Clearcoat/Anisotropy (`Clearcoat`, `CoatRoughness`, `Anisotropy`, `EncodedTangentAngle`) OR Sheen (`SheenColor.rgb`, `SheenRoughness`). Preserves full M15/M16 `U9_Materials` parity (`PSNR >= 45 dB`); `Subsurface` keeps its explicit M15/M24 `ForwardOpaquePass` route sharing `SceneDepth`.
+  2. **`VisDeferredLighting`:** Reads the transient GBuffer + `SceneDepth` + `space3` clustered light grid + M23 (or M29 VSM) shadows + `space4` IBL/Probes/DDGI + `space5` Froxel Fog and writes linear HDR (`RGBA16_FLOAT`), reducing VGPR register pressure by >40% and lifting D3D12 1080p resolve performance past `GPUIndirectLOD`. Preserves optional `out_ReflectionEnvironment` / `out_ReflectionResponse` (`u5..u6, space2`) hooks for M24 SSR/Planar integration.
+- **`MaterialGraph` Compute Bin Lowering (`M28-B1.2`):**
+  - Extend `Kite::MaterialGraphCompiler` + `ShaderPrewarmer` to emit binned compute-resolve shader permutations (`VisMaterialGraphEvaluate_<LayoutHash>`) reusing `MaterialGraphBindless` lowering (`space9` textures/samplers + `GPUBindlessMaterialRecord` scalar/parameter payload) and set `isSupportedBindlessGraph = true` for eligible graphs in `VisibilityBufferScenePass`.
+- **Programmable `Cutout` (`M28-B2.1`) & `WorldPositionOffset` (`M28-B2.2`) VisBuffer Paths:**
+  - `Cutout`: Dedicated alpha-tested VisBuffer raster PSOs (`VS`/`PS` and `MS`/`PS` with `clip(alpha - Cutoff)`) writing identical 32-bit `packedVisID`.
+  - `WPO`: Dedicated programmable WPO VisBuffer raster PSOs paired with per-material/instance **`MaxWPOExtent`** metadata inflating BVH/cluster bounding spheres and AABBs prior to Frustum/Hi-Z culling so displaced triangles never pop/cull falsely, plus **dual-time (`t` and `t-1`) WPO evaluation** inside `VisMaterialEvaluate` to produce exact surface derivatives and temporal `ReceiverMotionValidity` motion vectors.
+
+### 4.4 Quantized Cluster Vertex Compression & N-ary Cluster BVH (`M28-C1`)
+- Upgrade `KTDC` v3 `CDAG` to **Schema Version `2`** (retaining Schema v1 read fallback + base LOD0 fallback):
+  - **Quantized Cluster Payload (`>= 3.5x` arena compression vs 64B `RHIVertex3D`):**
+    - Per-cluster quantization origin `int32_t QuantizedOrigin[3]` + mesh-uniform power-of-two `QuantizeStepShift` across exterior boundary vertices so shared seam vertices quantize to **exact identical integer lattice coordinates**, preventing T-junction cracks across differing LOD levels.
+    - Packed vertex attributes per unique vertex: quantized delta position (`3×16`-bit or packed bitfield relative to cluster origin = `6–12 B`), 32-bit octahedral normal (`2×16` SNORM = `4 B`), tangent angle + bitangent sign (`2 B`), quantized UV (`uint16_t2` / `fp16` = `4 B`), optional packed vertex color (`4 B`) -> **~16–22 bytes/vertex** + **3 bytes/triangle** (`uint8_t3` local indices) instead of `64 B/vertex + 12 B/tri`.
+  - **Hierarchical N-ary Cluster BVH (`ClusterBVHNode`):** Replace flat root lists and 4,096-node arrays with a compact `4`-way or `8`-way BVH of bounding spheres + error bounds (`ParentMaxError`, `ChildMinError`, child pointers: inner BVH nodes or leaf cluster-group pointers) per mesh/streaming unit, scaling seamlessly to `1,000,000+` triangles per asset.
+
+### 4.5 Deadlock-Free Multi-Pass `DispatchIndirect` BVH Traversal & Subtree Hi-Z (`M28-C2`)
+- Replace instance-local lane-0 `ClusterDAGCutSelect.hlsl` AND avoid vendor-unsafe persistent global work-stealing spin-loops by implementing **Bounded Multi-Pass `DispatchIndirect` BVH Traversal (`BVHTraverseLevel.hlsl`)**:
+  - Maintain ping-pong device queues **`NodeQueueA` <-> `NodeQueueB`** (with simple `DispatchIndirect` argument buffers generated after each level pass, `<= 10` bounded levels covering `4^10 = 1M+` clusters/mesh; `>= 65,536` scene instances, `>= 524,288` active clusters). Each thread processes one queued BVH node independently with zero cross-workgroup spin-waiting—**100% immune to GPU TDR/deadlock on all D3D12/Vulkan drivers**.
+  - Tests Frustum AABB (inflated by `MaxWPOExtent`) + conservative Phase-1 previous-frame `max()` Hi-Z at inner-node granularity, checks LOD error criterion `projParentError > thresholdPx`, and either pushes children to the next level's queue OR emits leaf clusters whose `projSelfError <= thresholdPx` into candidate cluster buffers (if resident) or `PageRequests` (if unstreamed, automatically substituting the finest resident ancestor cluster).
+  - Runs Phase 1/Phase 2 leaf normal-cone + Hi-Z filtering and classifies visible clusters into **`SWClusterQueue`**, **`HWClusterQueue`**, and **`ProgrammableQueue`** (`Cutout`/`WPO`), tracked via async readback telemetry.
+
+### 4.6 Hybrid 64-Bit Atomic Compute Software Rasterizer — Standard-Z Safe (`M28-D1`, `M28-D2`)
+- **Explicit Standard-Z Atomic Ordering (`InterlockedMin`):**
+  - KiteEngine's entire renderer uses **Standard-Z** (`CompareOp::LESS`, `0.0` = near, `1.0` = far, cleared to `1.0`). Because IEEE-754 non-negative floats in `[0.0, 1.0]` preserve ascending unsigned integer ordering, `VisBufferSWRaster.hlsl` packs:
+    `uint64_t packed = (uint64_t(asuint(depth)) << 32) | uint64_t(packedVisID);`
+    and commits using **`InterlockedMin`** against a buffer/texture cleared to `0xFFFFFFFF00000000ull` (`depth > 1.0f` sentinel, `packedVisID = 0`). *(Using `InterlockedMax` on un-inverted Standard-Z depths is strictly forbidden as it would retain the farthest surface.)*
+- **Pixel-Size Classifier & Dual Storage Paths:**
+  - Clusters whose projected bounding box / average triangle edge is `<= NaniteSWThresholdPx` (outside near-plane clip and non-Cutout/non-WPO) dispatch to `VisBufferSWRaster.hlsl`; larger, near-clipped, or Cutout/WPO clusters dispatch to HW rasterizers.
+  - **Primary Path (`SupportsImageInt64Atomics`):** `RWTexture2D<uint64_t>` backed by `RHITextureFormat::R64_UINT` / `nri::Format::R64_UINT` (`[[vk::image_format("r64ui")]]` on Vulkan, `DXGI_FORMAT_R32G32_UINT` + `AtomicInt64OnTypedResourceSupported` on D3D12).
+  - **Fallback Path (`SupportsBufferInt64Atomics && !SupportsImageInt64Atomics`):** `RWByteAddressBuffer` / `RWStructuredBuffer<uint64_t>` addressed via `8×8` tile-swizzled coordinates (`InterlockedMin64`), guaranteeing identical pixels and cache locality without typed-image atomics.
+  - Rasterizes with 8-bit sub-pixel fixed-point half-space edge equations matching DX12/Vulkan top-left fill conventions (`0` quad overshading).
+- **`VisBufferDepthExport` & Hardware Synchronization (`M28-D2`):**
+  - Merges HW-rasterized VisBuffer (`R32_UINT` + hardware `D32_FLOAT` depth) and SW-rasterized `VisBuffer64` (`depth` + `packedVisID`) into unified `SceneDepth` (`D32_FLOAT` via depth-export PS `SV_Depth`) and unified `VisBuffer` (`R32_UINT`), preserving exact depth ownership arbitration with Forward Skeletal (`space6`), Cutout, Transparent, SSAO/GTAO, SSR, and future M29 VSM marking.
+
+### 4.7 Virtual Geometry Fixed-Slot `VPAG` Page Streaming & Residency Feedback (`M28-E1`, `M28-E2`)
+- **Dedicated Fixed-Slot VRAM Page Pool (Zero Fragmentation):**
+  - Isolate streaming pages from [`UnifiedGeometryArena`](../../../Engine/SceneRendering/include/Kite/UnifiedGeometryArena.hpp) (which remains a 64B-aligned free-list for discrete fallback LODs and non-Nanite assets).
+  - Introduce **`FixedSlotPagePool`** (`Default 256 MB`, configurable budget): fixed **`128 KB` physical slots** (`2,048` slots at `256 MB`) indexed by `uint16_t PhysicalPageID` with `O(1)` lock-free slot allocation/eviction and **zero external fragmentation**.
+- **Cooker `VPAG` Layout (`M28-E1`):** Partition each `CDAG` v2 asset into:
+  - Always-resident **Root Page** (`Page 0`: top BVH nodes + coarsest root clusters so every mesh draws immediately with zero pop-in).
+  - **`64–128 KB` Streaming Pages (`1..N`):** Topologically grouped cluster subtrees + fixup metadata (`FixupDependencies`: child page IDs + parent group enable flags) compressed via LZ4 inside `KTDC` `VPAG` and `KTPK` v2.
+- **GPU Demand Feedback & Async `JobSystem` Upload (`M28-E2`):**
+  - `MultiPassBVHCull` increments priority scores into a bounded GPU `PageRequest` hash/ring buffer (max `~4096` requests/frame) read back asynchronously with `N-frame` ring latency (zero GPU stalls).
+  - CPU `VirtualGeometryStreamer` decodes requested pages on `JobSystem` worker threads directly from loose `.kitebin` or mounted `KTPK` v2 VFS, streams pages into `FixedSlotPagePool` via `NRIStreamer` (`RHICompletionToken`), applies atomic GPU `PageTable` + `HierarchyFixup` patches only after completion and dependency pages are resident, and evicts cold pages via weighted LRU while keeping parent clusters resident as fallback.
+
+### 4.8 Visual Diagnostics & `AssetLinter` `G001`–`G004` (`M28-F1`)
+- **Nanite Visual Diagnostics:** Add `NaniteVisualizeMode` (`None`, `Triangles`, `Clusters`, `DAGLevels`, `HWRasterVsSWRaster`, `OverdrawHeatmap`, `PageStreaming`) rendered via `NaniteVisualizePass` in `SceneRendering`, exposed in Editor Viewport view-mode menu + `RenderDiagnostics` telemetry (ready for M25 `ProfilerPanel`; VSM/Skeletal modes extend this enum in M29).
+- **`AssetLinter` Rules `G001`–`G004` (`Engine/Cooker/src/AssetLinter.cpp`):**
+  - `G001`: Non-manifold / zero-area / degenerate cluster geometry error.
+  - `G002`: Oversized static mesh without streaming `VPAG` / `CDAG` v2 warning.
+  - `G003`: Invalid or under-provisioned Nanite `FixedSlotPagePool` budget diagnostic.
+  - `G004`: Unsupported `MaterialGraph` node causing VisBuffer Forward fallback diagnostic.
+
+---
+
+## 5. Fallback Matrix & Platform Degradation Policy
+
+| Hardware / Config Capability | Effective Geometry Route | Notes |
+|---|---|---|
+| D3D12 `SM 6.6` / Vulkan 1.3 (`SupportsImageInt64Atomics` + `MeshShaders` + `BindlessTier >= 1`) | **Full Nanite (`R64_UINT` Image SW Raster):** Quantized `CDAG` v2 + Fixed-Slot `VPAG` Streaming + Multi-Pass `DispatchIndirect` BVH Cull + **64-bit `R64_UINT` `InterlockedMin` SW Raster** + Shared-Vert Mesh Shader HW Raster (`R32_UINT` `packedVisID`) + Two-Stage Deferred VisResolve (`MaterialGraph`/Cutout/WPO) | Peak `10M+` triangle throughput; `0` quad overshading on sub-pixel clusters; requires bounded NRI `R64_UINT` patch |
+| SM 6.5 / Vulkan (`MeshShaders` + `SupportsBufferInt64Atomics`, `!SupportsImageInt64Atomics`) | Same pipeline using **`RWByteAddressBuffer` 8×8 tile-swizzled 64-bit `InterlockedMin` SW Raster** + Depth Export | Identical visual output; buffer-atomic SW raster path verified cleanly |
+| `SupportsMeshShaderInterface == false` or `SupportsShaderInt64 == false` | **Indexed Indirect VisBuffer** (`LODS` / `CDAG` v2 via `RHIIndirectCommandBatch` + Hardware Indirect Count) + Two-Stage Deferred Resolve | Preserves full material & VisBuffer feature parity on older GPUs |
+| `MSAA > 1`, `IsSubCapture`, or `SupportsVisibilityBufferFormats == false` | M23 **`GPUCulledIndexedIndirectLOD`** (`GPUIndirectLOD` + `space3` Clustered Forward+) | Preserved intact from M23 |
+| OpenGL `4.5` or `GeometryVisibilityMode::CPUForward` | M23 **`CPUForward`** (`LODS` autoLOD + fixed-slot lighting + diagnostics) | Unchanged compatibility path |

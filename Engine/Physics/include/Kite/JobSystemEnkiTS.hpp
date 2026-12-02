@@ -35,6 +35,7 @@ namespace Kite {
 
             JobSystemEnkiTS* m_Owner = nullptr;
             Job* m_Job = nullptr;
+            size_t m_InFlightIndex = SIZE_MAX;
             std::atomic<bool> m_BodyCompleted{false};
             std::atomic<bool> m_Published{false};
         };
@@ -68,8 +69,11 @@ namespace Kite {
         friend class PhysicsTaskRecord;
 
         void OnTaskBodyCompleted(PhysicsTaskRecord* record);
-        PhysicsTaskRecord* AcquireRecord();
-        void DrainPendingReclaim();
+        void EnqueueDeferredJob(Job* job);
+        void DrainDeferredJobs();
+        PhysicsTaskRecord* AcquireRecordLocked();
+        void DrainPendingReclaimLocked();
+        void ReclaimRecordLocked(PhysicsTaskRecord* record);
         void ReclaimRecordSynchronous(PhysicsTaskRecord* record);
 
         class EnkiJob : public Job {
@@ -82,11 +86,16 @@ namespace Kite {
 
         JPH::uint32 m_MaxJobs = 0;
 
-        // Thread-safe stable submission record pool
+        // Thread-safe stable submission record pool (contiguous pre-allocated block + overflow)
         mutable std::mutex m_PoolMutex;
-        std::vector<std::unique_ptr<PhysicsTaskRecord>> m_AllRecords;
+        std::unique_ptr<PhysicsTaskRecord[]> m_PreallocatedBlock;
+        u32 m_PreallocatedCapacity = 0;
+        u32 m_PreallocatedNextIndex = 0;
+        std::vector<std::unique_ptr<PhysicsTaskRecord>> m_OverflowRecords;
         std::vector<PhysicsTaskRecord*> m_FreeRecords;
         std::vector<PhysicsTaskRecord*> m_PendingReclaim;
+        std::vector<PhysicsTaskRecord*> m_InFlightRecords;
+        std::vector<Job*> m_DeferredJobs;
 
         std::atomic<u32> m_LiveTaskCount{0};
         std::atomic<u32> m_AllocatedHighWaterMark{0};

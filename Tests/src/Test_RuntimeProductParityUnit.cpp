@@ -384,7 +384,7 @@ void TestRuntimeCleanTeardownAndPhysicsDeregistration() {
     SimulationDriver driver(1.0f / 60.0f);
 
     std::vector<Entity> createdActors;
-    std::vector<BodyID> createdBodies;
+    std::vector<PhysicsBodyHandle> createdBodies;
 
     for (int i = 0; i < 5; ++i) {
         auto actor = scene->CreateEntity("TeardownActor_" + std::to_string(i));

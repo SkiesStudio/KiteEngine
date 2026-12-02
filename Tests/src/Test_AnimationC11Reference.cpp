@@ -747,7 +747,7 @@ namespace {
             Entity ground = scene.CreateEntity("Ground");
             ground.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, -1.00f, 0.0f);
             ground.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(30.0f, 1.0f, 30.0f));
-            ground.AddComponent<RigidBody3D>(BodyID(), BodyMotionType::Static);
+            ground.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Static);
 
             // RefHero actor at (-2.20, 0, 0)
             Entity hero = scene.CreateEntity("RefHero");

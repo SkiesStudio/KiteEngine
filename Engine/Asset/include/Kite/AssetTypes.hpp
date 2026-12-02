@@ -16,6 +16,7 @@ namespace Kite {
         Prefab,
         Material,
         PhysicsMaterial,
+        PhysicsRagdoll,
         Script,
         Texture,
         Audio,
@@ -37,6 +38,7 @@ namespace Kite {
             case AssetType::Prefab:          return "Prefab";
             case AssetType::Material:        return "Material";
             case AssetType::PhysicsMaterial: return "PhysicsMaterial";
+            case AssetType::PhysicsRagdoll:  return "PhysicsRagdoll";
             case AssetType::Script:          return "Script";
             case AssetType::Texture:         return "Texture";
             case AssetType::Audio:           return "Audio";
@@ -60,6 +62,7 @@ namespace Kite {
         if (typeStr == "Prefab")                                 return AssetType::Prefab;
         if (typeStr == "Material")                               return AssetType::Material;
         if (typeStr == "PhysicsMaterial")                        return AssetType::PhysicsMaterial;
+        if (typeStr == "PhysicsRagdoll")                         return AssetType::PhysicsRagdoll;
         if (typeStr == "Script")                                 return AssetType::Script;
         if (typeStr == "Texture" || typeStr == "Texture2D")      return AssetType::Texture;
         if (typeStr == "Audio")                                  return AssetType::Audio;
@@ -90,6 +93,7 @@ namespace Kite {
                 case AssetKind::Mesh:            return AssetType::Mesh;
                 case AssetKind::Terrain:         return AssetType::Terrain;
                 case AssetKind::PhysicsMaterial: return AssetType::PhysicsMaterial;
+                case AssetKind::PhysicsRagdoll:  return AssetType::PhysicsRagdoll;
                 case AssetKind::Skeleton:        return AssetType::Skeleton;
                 case AssetKind::SkeletalMesh:    return AssetType::SkeletalMesh;
                 case AssetKind::AnimationClip:   return AssetType::AnimationClip;

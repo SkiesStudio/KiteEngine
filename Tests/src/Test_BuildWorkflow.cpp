@@ -60,6 +60,11 @@ int main(int argc, char** argv) {
         "    3: GameplayActors\n"
         "  LayerCollisionMatrix:\n"
         "    3: 42\n"
+        "  PhysicsSettings:\n"
+        "    Gravity: 0 -3.5 0\n"
+        "    FixedTimestep: 0.00833333\n"
+        "    MaxFixedSubsteps: 6\n"
+        "    CollisionSteps: 2\n"
         "  InputBindings:\n"
         "    Action: Jump\n"
         "      Binding: 0 32\n"
@@ -123,6 +128,9 @@ int main(int argc, char** argv) {
         CHECK(pc.SchemaVersion == 2 && !pc.RuntimeSnapshot.empty() &&
               pc.DefaultCookProfile == "Shipping" && pc.IncludedScenes.size() == 1 && pc.DynamicAssetRoots.size() == 1 &&
               pc.LayerNames[3] == "GameplayActors" && pc.LayerCollisionMatrix[3] == 42u &&
+              std::abs(pc.PhysicsSettings.Gravity.y - (-3.5f)) < 1e-4f &&
+              pc.PhysicsSettings.MaxFixedSubsteps == 6 &&
+              pc.PhysicsSettings.CollisionSteps == 2 &&
               pc.InputActions.size() == 1 && pc.InputActions[0].Name == "Jump" &&
               pc.InputAxes.size() == 1 && pc.InputAxes[0].Name == "LookX",
               "Packaged Project.kiteproj preserves M17 layer/input config and v2 fields");

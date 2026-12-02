@@ -313,18 +313,14 @@ namespace Kite {
         }
 
         if (enablePhysicsDebug) {
-            if (JPH::DebugRenderer::sInstance != nullptr) {
-                KITE_CORE_WARN("RHISceneRenderer: JPH::DebugRenderer singleton already active, skipping embedded physics debug renderer.");
-            } else {
-                if (!PhysicsEngine::IsInitialized()) {
-                    PhysicsEngine::Init();
-                }
-                m_PhysicsDebugRenderer = std::make_unique<RHIPhysicsDebugRenderer>();
-                if (!m_PhysicsDebugRenderer->Init(device)) {
-                    KITE_CORE_WARN("RHISceneRenderer: Failed to initialize RHI Physics Debug Wireframe Line Renderer!");
-                    Shutdown();
-                    return false;
-                }
+            if (!PhysicsEngine::IsInitialized()) {
+                PhysicsEngine::Init();
+            }
+            m_PhysicsDebugRenderer = std::make_unique<RHIPhysicsDebugRenderer>();
+            if (!m_PhysicsDebugRenderer->Init(device)) {
+                KITE_CORE_WARN("RHISceneRenderer: Failed to initialize RHI Physics Debug Wireframe Line Renderer!");
+                Shutdown();
+                return false;
             }
         }
 

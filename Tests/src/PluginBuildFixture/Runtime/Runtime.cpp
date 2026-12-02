@@ -22,7 +22,9 @@ bool completionAccess = false;
 int dependencyStops = 0;
 const Kite::SDK::RuntimeServices* services = nullptr;
 const Kite::SDK::SimulationScaleService* simScaleService = nullptr;
+const Kite::SDK::PhysicsService* physicsService = nullptr;
 bool oversizeSimScaleRejected = false;
+bool oversizePhysicsRejected = false;
 std::uint64_t owner = 0;
 struct Mover {
     std::string Label = "Native mover with nested data";
@@ -99,6 +101,11 @@ KITE_PLUGIN_EXPORT bool kite_plugin_start(const Kite::PluginRuntime::PluginHostA
         oversizeSimScaleRejected =
             host->get_service(host->user_data, Kite::SDK::SimulationScaleServiceId,
                               sizeof(Kite::SDK::SimulationScaleService) + 8u) == nullptr;
+        physicsService = static_cast<const Kite::SDK::PhysicsService*>(
+            host->get_service(host->user_data, Kite::SDK::PhysicsServiceId, sizeof(Kite::SDK::PhysicsService)));
+        oversizePhysicsRejected =
+            host->get_service(host->user_data, Kite::SDK::PhysicsServiceId,
+                              sizeof(Kite::SDK::PhysicsService) + 8u) == nullptr;
         if (services) {
             auto context = std::make_unique<Context>();
             const Kite::SDK::ComponentType mover{sizeof(mover), "custom.plugin/Mover", 1, true, true, context.get(), DestroyContext,
@@ -194,6 +201,137 @@ KITE_PLUGIN_EXPORT std::uint32_t kite_fixture_query_sim_scale_off_thread(std::ui
         res.StructSize = sizeof(res);
         res.Version = Kite::SDK::Version;
         status = static_cast<std::uint32_t>(simScaleService->QueryEntity(simScaleService->User, owner, {scene, entity}, &res));
+    });
+    worker.join();
+    return status;
+}
+KITE_PLUGIN_EXPORT bool kite_fixture_physics_available() noexcept {
+    return physicsService != nullptr &&
+           physicsService->StructSize == sizeof(Kite::SDK::PhysicsService) &&
+           physicsService->Version == Kite::SDK::Version &&
+           physicsService->AddForce != nullptr &&
+           physicsService->AddForceAtPosition != nullptr &&
+           physicsService->AddTorque != nullptr &&
+           physicsService->AddImpulse != nullptr &&
+           physicsService->AddImpulseAtPosition != nullptr &&
+           physicsService->AddAngularImpulse != nullptr &&
+           physicsService->MoveKinematic != nullptr &&
+           physicsService->GetLinearVelocity != nullptr &&
+           physicsService->SetLinearVelocity != nullptr &&
+           physicsService->GetAngularVelocity != nullptr &&
+           physicsService->SetAngularVelocity != nullptr &&
+           physicsService->CastRay != nullptr &&
+           physicsService->SphereCast != nullptr &&
+           physicsService->OverlapSphere != nullptr &&
+           oversizePhysicsRejected;
+}
+KITE_PLUGIN_EXPORT std::uint32_t kite_fixture_physics_add_impulse(
+    std::uint64_t scene, std::uint64_t entity, float ix, float iy, float iz) noexcept {
+    if (!physicsService || !physicsService->AddImpulse) return 999u;
+    const float impulse[3]{ ix, iy, iz };
+    return static_cast<std::uint32_t>(
+        physicsService->AddImpulse(physicsService->User, owner, {scene, entity}, impulse));
+}
+KITE_PLUGIN_EXPORT std::uint32_t kite_fixture_physics_exercise_motions(
+    std::uint64_t scene, std::uint64_t entity) noexcept {
+    if (!physicsService) return 999u;
+    const float f3[3]{ 0.0f, 12.0f, 0.0f };
+    const float p3[3]{ 0.0f, 1.0f, 0.0f };
+    const float t3[3]{ 0.0f, 5.0f, 0.0f };
+    const float imp3[3]{ 1.0f, 0.0f, 0.0f };
+    auto s = physicsService->AddForce(physicsService->User, owner, {scene, entity}, f3);
+    if (s != Kite::SDK::PhysicsStatus::Ok) return static_cast<std::uint32_t>(s);
+    s = physicsService->AddForceAtPosition(physicsService->User, owner, {scene, entity}, f3, p3);
+    if (s != Kite::SDK::PhysicsStatus::Ok) return static_cast<std::uint32_t>(s);
+    s = physicsService->AddTorque(physicsService->User, owner, {scene, entity}, t3);
+    if (s != Kite::SDK::PhysicsStatus::Ok) return static_cast<std::uint32_t>(s);
+    s = physicsService->AddImpulseAtPosition(physicsService->User, owner, {scene, entity}, imp3, p3);
+    if (s != Kite::SDK::PhysicsStatus::Ok) return static_cast<std::uint32_t>(s);
+    s = physicsService->AddAngularImpulse(physicsService->User, owner, {scene, entity}, t3);
+    if (s != Kite::SDK::PhysicsStatus::Ok) return static_cast<std::uint32_t>(s);
+    float angVel[3]{};
+    s = physicsService->GetAngularVelocity(physicsService->User, owner, {scene, entity}, angVel);
+    if (s != Kite::SDK::PhysicsStatus::Ok) return static_cast<std::uint32_t>(s);
+    return static_cast<std::uint32_t>(physicsService->SetAngularVelocity(physicsService->User, owner, {scene, entity}, angVel));
+}
+KITE_PLUGIN_EXPORT std::uint32_t kite_fixture_physics_move_kinematic(
+    std::uint64_t scene, std::uint64_t entity, float px, float py, float pz, float dt) noexcept {
+    if (!physicsService || !physicsService->MoveKinematic) return 999u;
+    const float pos[3]{ px, py, pz };
+    const float quat[4]{ 1.0f, 0.0f, 0.0f, 0.0f };
+    return static_cast<std::uint32_t>(
+        physicsService->MoveKinematic(physicsService->User, owner, {scene, entity}, pos, quat, dt));
+}
+KITE_PLUGIN_EXPORT std::uint32_t kite_fixture_physics_get_linear_vel(
+    std::uint64_t scene, std::uint64_t entity, float* outVel3) noexcept {
+    if (!physicsService || !physicsService->GetLinearVelocity) return 999u;
+    return static_cast<std::uint32_t>(
+        physicsService->GetLinearVelocity(physicsService->User, owner, {scene, entity}, outVel3));
+}
+KITE_PLUGIN_EXPORT std::uint32_t kite_fixture_physics_cast_ray(
+    std::uint64_t scene,
+    float ox, float oy, float oz,
+    float dx, float dy, float dz,
+    float maxDistance,
+    std::uint64_t ignoreEntity,
+    std::uint32_t hitStructSize,
+    std::uint32_t hitVersion,
+    Kite::SDK::PhysicsRayHitPOD* outHit,
+    bool* outHasHit) noexcept {
+    if (!physicsService || !physicsService->CastRay) return 999u;
+    const float orig[3]{ ox, oy, oz };
+    const float dir[3]{ dx, dy, dz };
+    if (outHit) {
+        *outHit = {};
+        outHit->StructSize = hitStructSize;
+        outHit->Version = hitVersion;
+    }
+    return static_cast<std::uint32_t>(physicsService->CastRay(
+        physicsService->User, owner, scene, orig, dir, maxDistance, 0xFFFFFFFFu, true,
+        {scene, ignoreEntity}, outHit, outHasHit));
+}
+KITE_PLUGIN_EXPORT std::uint32_t kite_fixture_physics_sphere_cast(
+    std::uint64_t scene,
+    float ox, float oy, float oz,
+    float radius,
+    float dx, float dy, float dz,
+    float maxDistance,
+    std::uint64_t ignoreEntity,
+    Kite::SDK::PhysicsRayHitPOD* outHit,
+    bool* outHasHit) noexcept {
+    if (!physicsService || !physicsService->SphereCast) return 999u;
+    const float orig[3]{ ox, oy, oz };
+    const float dir[3]{ dx, dy, dz };
+    if (outHit) {
+        *outHit = {};
+        outHit->StructSize = sizeof(Kite::SDK::PhysicsRayHitPOD);
+        outHit->Version = Kite::SDK::Version;
+    }
+    return static_cast<std::uint32_t>(physicsService->SphereCast(
+        physicsService->User, owner, scene, orig, radius, dir, maxDistance, 0xFFFFFFFFu, true,
+        {scene, ignoreEntity}, outHit, outHasHit));
+}
+KITE_PLUGIN_EXPORT std::uint32_t kite_fixture_physics_overlap_sphere(
+    std::uint64_t scene,
+    float cx, float cy, float cz,
+    float radius,
+    Kite::SDK::EntityRef* outEntities,
+    std::uint32_t maxEntities,
+    std::uint32_t* outCount) noexcept {
+    if (!physicsService || !physicsService->OverlapSphere) return 999u;
+    const float center[3]{ cx, cy, cz };
+    return static_cast<std::uint32_t>(physicsService->OverlapSphere(
+        physicsService->User, owner, scene, center, radius, 0xFFFFFFFFu, true,
+        outEntities, maxEntities, outCount));
+}
+KITE_PLUGIN_EXPORT std::uint32_t kite_fixture_physics_off_thread(
+    std::uint64_t scene, std::uint64_t entity) noexcept {
+    if (!physicsService || !physicsService->AddImpulse) return 999u;
+    std::uint32_t status = 999u;
+    std::thread worker([&]() {
+        const float imp[3]{ 1.0f, 0.0f, 0.0f };
+        status = static_cast<std::uint32_t>(
+            physicsService->AddImpulse(physicsService->User, owner, {scene, entity}, imp));
     });
     worker.join();
     return status;

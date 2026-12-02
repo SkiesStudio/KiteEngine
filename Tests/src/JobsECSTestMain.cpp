@@ -1732,8 +1732,8 @@ int RunCurrentFormatLifecycleProbe(const std::filesystem::path& workspace) {
               << " ordinary_after=" << afterY
               << " bodies=" << targetPhysics.GetNumBodies() << std::endl;
 
-    if (afterY >= beforeY || targetPhysics.GetNumBodies() != 1 || target.GetPhysicsScene() != nullptr) {
-        std::cerr << "FAIL: Physics lifecycle verification failed (gravity or body count mismatch)\n";
+    if (afterY >= beforeY || targetPhysics.GetNumBodies() != 0 || target.GetPhysicsScene() != nullptr) {
+        std::cerr << "FAIL: Physics lifecycle verification failed (gravity or body teardown mismatch)\n";
         return 1;
     }
 

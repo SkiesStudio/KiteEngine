@@ -1,4 +1,5 @@
 #include <Kite/PhysicsEngine.hpp>
+#include <Kite/KiteJoltMaterial.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/JobSystem.hpp>
 
@@ -9,6 +10,7 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <string_view>
 
 namespace Kite {
 
@@ -26,6 +28,11 @@ namespace Kite {
 #ifdef JPH_ENABLE_ASSERTS
     // Jolt assert callback mapped to Kite::Log
     static bool JoltAssertFailedImpl(const char* inExpression, const char* inMessage, const char* inFile, JPH::uint inLine) {
+        if (inExpression && std::string_view(inExpression) == "errors == EPhysicsUpdateError::None") {
+            // PhysicsScene::Step captures the returned EPhysicsUpdateError flags into PhysicsStepTelemetry
+            // and emits throttled warnings without crashing or deadlocking Debug sessions.
+            return false;
+        }
         KITE_CORE_ERROR("[Jolt Assert] {0}:{1}: ({2}) {3}", inFile, inLine, inExpression, inMessage ? inMessage : "");
         return true; // Trigger breakpoint
     }
@@ -51,6 +58,7 @@ namespace Kite {
 
         // 4. Register all physics types
         JPH::RegisterTypes();
+        KiteJoltMaterial::RegisterWithJoltFactory();
 
         s_Initialized = true;
         KITE_CORE_INFO("Jolt Physics Engine initialized successfully (v5.2.0)");

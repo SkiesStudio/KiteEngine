@@ -1,10 +1,8 @@
 #include <Kite/CameraDirector.hpp>
 #include <Kite/Scene.hpp>
 #include <Kite/Entity.hpp>
-#include <Kite/PhysicsScene.hpp>
-#include <Kite/CharacterController.hpp>
+#include <Kite/ScenePhysicsQueries.hpp>
 
-#include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cctype>
@@ -87,27 +85,6 @@ namespace Kite {
             const glm::vec3 up = SafeNormalize(glm::cross(right, forward), glm::vec3(0.0f, 1.0f, 0.0f));
             const glm::mat3 basis(right, up, -forward);
             return glm::normalize(glm::quat_cast(basis));
-        }
-
-        BodyID FindIgnoreBodyInHierarchy(Scene& scene, entt::entity startEntity) {
-            auto& reg = scene.GetRegistry();
-            entt::entity cur = startEntity;
-            for (int depth = 0; depth < 32 && cur != entt::null && reg.valid(cur); ++depth) {
-                if (reg.all_of<CharacterControllerComponent>(cur)) {
-                    const auto& ccc = reg.get<CharacterControllerComponent>(cur);
-                    if (ccc.RuntimeController && ccc.RuntimeController->GetJoltCharacter()) {
-                        const BodyID inner = ccc.RuntimeController->GetJoltCharacter()->GetInnerBodyID();
-                        if (!inner.IsInvalid()) return inner;
-                    }
-                }
-                if (reg.all_of<RigidBody3D>(cur)) {
-                    const auto& rb = reg.get<RigidBody3D>(cur);
-                    if (!rb.RuntimeBodyID.IsInvalid()) return rb.RuntimeBodyID;
-                }
-                if (!reg.all_of<HierarchyComponent>(cur)) break;
-                cur = reg.get<HierarchyComponent>(cur).Parent;
-            }
-            return BodyID{};
         }
 
         bool FindPawnControlEulerDeg(Scene& scene, entt::entity startEntity, glm::vec3& outControlEulerDeg) {
@@ -372,16 +349,20 @@ namespace Kite {
                 if (arm.DoCollisionTest && physicsScene && arm.TargetLength > 1e-4f) {
                     const glm::vec3 backDir = SafeNormalize(arm.SmoothedWorldRotation * glm::vec3(0.0f, 0.0f, 1.0f),
                                                             glm::vec3(0.0f, 0.0f, 1.0f));
-                    const BodyID ignoreBody = FindIgnoreBodyInHierarchy(scene, entity);
-                    RayCastHit hit;
-                    if (physicsScene->SphereCast(arm.SmoothedWorldOrigin,
-                                                 arm.ProbeRadius,
-                                                 backDir,
-                                                 arm.TargetLength,
-                                                 hit,
-                                                 arm.CollisionLayerMask,
-                                                 /*ignoreTriggers=*/true,
-                                                 ignoreBody)) {
+                    SceneQueryFilter probeFilter;
+                    probeFilter.LayerMask = arm.CollisionLayerMask;
+                    probeFilter.TriggerMode = SceneQueryTriggerMode::Ignore;
+                    probeFilter.SourceEntity = entity;
+                    probeFilter.IgnoreSelfHierarchy = true;
+                    SceneHitResult hit;
+                    if (ScenePhysicsQueries::SphereCast(scene,
+                                                        physicsScene,
+                                                        arm.SmoothedWorldOrigin,
+                                                        arm.ProbeRadius,
+                                                        backDir,
+                                                        arm.TargetLength,
+                                                        hit,
+                                                        probeFilter)) {
                         desiredLength = std::clamp(hit.Distance, arm.MinLength, arm.TargetLength);
                     }
                 }

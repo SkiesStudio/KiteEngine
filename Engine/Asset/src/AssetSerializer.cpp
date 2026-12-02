@@ -2060,4 +2060,352 @@ namespace Kite {
         return exportedCount > 0;
     }
 
+    namespace {
+        std::string ToLowerASCII(std::string_view sv) {
+            std::string out(sv);
+            for (char& c : out) {
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            }
+            return out;
+        }
+
+        const char* CombineModeToDSLString(PhysicsMaterialCombineMode mode) {
+            switch (mode) {
+                case PhysicsMaterialCombineMode::Average:  return "Average";
+                case PhysicsMaterialCombineMode::Min:      return "Min";
+                case PhysicsMaterialCombineMode::Max:      return "Max";
+                case PhysicsMaterialCombineMode::Multiply: return "Multiply";
+                default:                                   return "Average";
+            }
+        }
+
+        bool TryParseCombineMode(std::string_view text, PhysicsMaterialCombineMode& outMode) {
+            const std::string lower = ToLowerASCII(Trim(std::string(text)));
+            if (lower == "average" || lower == "0") {
+                outMode = PhysicsMaterialCombineMode::Average;
+                return true;
+            }
+            if (lower == "min" || lower == "minimum" || lower == "1") {
+                outMode = PhysicsMaterialCombineMode::Min;
+                return true;
+            }
+            if (lower == "max" || lower == "maximum" || lower == "2") {
+                outMode = PhysicsMaterialCombineMode::Max;
+                return true;
+            }
+            if (lower == "multiply" || lower == "mul" || lower == "3") {
+                outMode = PhysicsMaterialCombineMode::Multiply;
+                return true;
+            }
+            return false;
+        }
+
+        bool ApplyPhysicsMaterialProperty(const std::string& keyLower,
+                                          const AssetProperty* prop,
+                                          std::string_view rawFallback,
+                                          KitePhysicsMaterialAsset& outMaterial) {
+            auto asString = [&]() -> std::string {
+                return prop ? prop->AsString() : Trim(std::string(rawFallback));
+            };
+            auto asFloat = [&](float def) -> float {
+                if (prop) return prop->AsFloat(def);
+                try { return std::stof(Trim(std::string(rawFallback))); } catch (...) { return def; }
+            };
+
+            if (keyLower == "name") {
+                const std::string val = asString();
+                if (!val.empty()) outMaterial.Name = val;
+                return true;
+            }
+            if (keyLower == "friction") {
+                const float v = asFloat(outMaterial.Friction);
+                if (std::isfinite(v)) {
+                    outMaterial.Friction = std::max(0.0f, v);
+                    return true;
+                }
+                return false;
+            }
+            if (keyLower == "restitution") {
+                const float v = asFloat(outMaterial.Restitution);
+                if (std::isfinite(v)) {
+                    outMaterial.Restitution = std::clamp(v, 0.0f, 1.0f);
+                    return true;
+                }
+                return false;
+            }
+            if (keyLower == "density") {
+                const float v = asFloat(outMaterial.Density);
+                if (std::isfinite(v) && v > 0.0f) {
+                    outMaterial.Density = v;
+                    return true;
+                }
+                return false;
+            }
+            if (keyLower == "surfacetag" || keyLower == "surface_tag") {
+                const std::string val = asString();
+                outMaterial.SurfaceTag = val.empty() ? "Default" : val;
+                return true;
+            }
+            if (keyLower == "frictioncombine" || keyLower == "friction_combine") {
+                return TryParseCombineMode(asString(), outMaterial.FrictionCombine);
+            }
+            if (keyLower == "restitutioncombine" || keyLower == "restitution_combine") {
+                return TryParseCombineMode(asString(), outMaterial.RestitutionCombine);
+            }
+            return false;
+        }
+    } // namespace
+
+    std::string AssetSerializer::SerializePhysicsMaterial(const KitePhysicsMaterialAsset& material) {
+        auto root = std::make_shared<AssetBlock>();
+        root->Type = "PhysicsMaterial";
+        root->SetString("name", material.Name.empty() ? "PhysicsMaterial" : material.Name);
+        root->SetFloat("friction", std::max(0.0f, std::isfinite(material.Friction) ? material.Friction : 0.5f));
+        root->SetFloat("restitution", std::clamp(std::isfinite(material.Restitution) ? material.Restitution : 0.0f, 0.0f, 1.0f));
+        root->SetFloat("density", (std::isfinite(material.Density) && material.Density > 0.0f) ? material.Density : 1000.0f);
+        root->SetString("surfaceTag", material.SurfaceTag.empty() ? "Default" : material.SurfaceTag);
+        root->SetString("frictionCombine", CombineModeToDSLString(material.FrictionCombine));
+        root->SetString("restitutionCombine", CombineModeToDSLString(material.RestitutionCombine));
+
+        AssetDocument doc;
+        doc.Kind = AssetKind::PhysicsMaterial;
+        doc.Root = root;
+        return AssetDSL::SerializeDocument(doc);
+    }
+
+    bool AssetSerializer::DeserializePhysicsMaterial(std::string_view source,
+                                                     KitePhysicsMaterialAsset& outMaterial,
+                                                     std::string* outError) {
+        const AssetKind peeked = AssetDSL::PeekAssetKind(source);
+        if (peeked != AssetKind::Unknown && peeked != AssetKind::PhysicsMaterial) {
+            if (outError) {
+                *outError = "AssetSerializer::DeserializePhysicsMaterial encountered unexpected AssetKind";
+            }
+            return false;
+        }
+
+        AssetDocument doc;
+        std::string parseError;
+        if (AssetDSL::ParseSource(source, doc, &parseError)) {
+            if (doc.Kind != AssetKind::PhysicsMaterial || !doc.Root) {
+                if (outError) {
+                    *outError = "AssetSerializer::DeserializePhysicsMaterial expected PhysicsMaterial DSL root";
+                }
+                return false;
+            }
+            for (const auto& prop : doc.Root->Properties) {
+                ApplyPhysicsMaterialProperty(ToLowerASCII(prop.Key), &prop, {}, outMaterial);
+            }
+            if (outMaterial.SurfaceTag.empty()) {
+                outMaterial.SurfaceTag = "Default";
+            }
+            return true;
+        }
+
+        // Fallback for legacy indentation-based .physmat assets (no braces).
+        std::istringstream fin{ std::string(source) };
+        std::string line;
+        bool sawHeader = false;
+        bool foundKey = false;
+        while (std::getline(fin, line)) {
+            const std::string trimmed = Trim(line);
+            if (trimmed.empty() || trimmed[0] == '#' || trimmed.rfind("//", 0) == 0) continue;
+            if (ToLowerASCII(trimmed) == "physicsmaterial:") {
+                sawHeader = true;
+                continue;
+            }
+            const size_t colonPos = trimmed.find(':');
+            if (colonPos == std::string::npos) continue;
+            const std::string keyLower = ToLowerASCII(Trim(trimmed.substr(0, colonPos)));
+            std::string val = Trim(trimmed.substr(colonPos + 1));
+            if (val.size() >= 2 && val.front() == '"' && val.back() == '"') {
+                val = val.substr(1, val.size() - 2);
+            }
+            if (ApplyPhysicsMaterialProperty(keyLower, nullptr, val, outMaterial)) {
+                foundKey = true;
+            }
+        }
+        if (sawHeader || foundKey) {
+            if (outMaterial.SurfaceTag.empty()) {
+                outMaterial.SurfaceTag = "Default";
+            }
+            return foundKey;
+        }
+
+        if (outError) {
+            *outError = parseError.empty() ? "Failed to parse PhysicsMaterial asset" : parseError;
+        }
+        return false;
+    }
+
+    bool AssetSerializer::SavePhysicsMaterial(const std::filesystem::path& path,
+                                              const KitePhysicsMaterialAsset& material,
+                                              std::string* outError) {
+        const std::string serialized = SerializePhysicsMaterial(material);
+        if (!FileSystem::WriteTextFile(path, serialized)) {
+            if (outError) {
+                *outError = "Failed to write PhysicsMaterial file: " + PathToUtf8(path);
+            }
+            return false;
+        }
+        return true;
+    }
+
+    bool AssetSerializer::LoadPhysicsMaterial(const std::filesystem::path& path,
+                                              KitePhysicsMaterialAsset& outMaterial,
+                                              std::string* outError) {
+        std::filesystem::path actualPath = path;
+        if (!FileSystem::Exists(actualPath) && actualPath.extension() == ".physmat") {
+            actualPath.replace_extension(".kiteasset");
+        }
+        const std::string content = FileSystem::ReadTextFile(actualPath);
+        if (content.empty()) {
+            if (outError) {
+                *outError = "PhysicsMaterial file not found or empty: " + PathToUtf8(actualPath);
+            }
+            return false;
+        }
+        outMaterial.Name = PathToUtf8(actualPath.stem());
+        return DeserializePhysicsMaterial(content, outMaterial, outError);
+    }
+
+    namespace {
+        std::string RagdollShapeToDSLString(RagdollBoneShapeKind kind) {
+            switch (kind) {
+                case RagdollBoneShapeKind::Box:     return "Box";
+                case RagdollBoneShapeKind::Sphere:  return "Sphere";
+                case RagdollBoneShapeKind::Capsule:
+                default:                            return "Capsule";
+            }
+        }
+
+        RagdollBoneShapeKind RagdollShapeFromDSLString(std::string_view str) {
+            const std::string lower = ToLowerASCII(str);
+            if (lower == "box") return RagdollBoneShapeKind::Box;
+            if (lower == "sphere") return RagdollBoneShapeKind::Sphere;
+            return RagdollBoneShapeKind::Capsule;
+        }
+    }
+
+    std::string AssetSerializer::SerializePhysicsRagdoll(const KitePhysicsRagdollAsset& ragdoll) {
+        auto root = std::make_shared<AssetBlock>();
+        root->Type = "PhysicsRagdoll";
+        root->SetString("name", ragdoll.Name.empty() ? "PhysicsRagdoll" : ragdoll.Name);
+        if (!ragdoll.SkeletonPath.empty()) {
+            root->SetString("skeleton", ragdoll.SkeletonPath);
+        }
+        root->SetFloat("linearDamping", std::max(0.0f, std::isfinite(ragdoll.LinearDamping) ? ragdoll.LinearDamping : 0.08f));
+        root->SetFloat("angularDamping", std::max(0.0f, std::isfinite(ragdoll.AngularDamping) ? ragdoll.AngularDamping : 0.12f));
+
+        for (const auto& bone : ragdoll.Bones) {
+            if (bone.BoneName.empty()) continue;
+            auto bBlock = std::make_shared<AssetBlock>();
+            bBlock->Type = "Bone";
+            bBlock->SetString("name", bone.BoneName);
+            if (!bone.ParentBoneName.empty()) {
+                bBlock->SetString("parent", bone.ParentBoneName);
+            }
+            bBlock->SetString("shape", RagdollShapeToDSLString(bone.Shape));
+            bBlock->SetVec3("halfExtents", bone.HalfExtents);
+            bBlock->SetFloat("radius", bone.Radius);
+            bBlock->SetFloat("halfHeight", bone.HalfHeight);
+            bBlock->SetVec3("localOffset", bone.LocalOffset);
+            bBlock->SetVec4("localRotation", glm::vec4(bone.LocalRotation.x, bone.LocalRotation.y, bone.LocalRotation.z, bone.LocalRotation.w));
+            bBlock->SetFloat("mass", bone.Mass);
+            bBlock->SetFloat("friction", bone.Friction);
+            bBlock->SetFloat("restitution", bone.Restitution);
+            if (!bone.SurfaceTag.empty()) bBlock->SetString("surfaceTag", bone.SurfaceTag);
+            if (!bone.PhysicsMaterialPath.empty()) bBlock->SetString("physicsMaterial", bone.PhysicsMaterialPath);
+            bBlock->SetFloat("twistMinDeg", bone.TwistMinDeg);
+            bBlock->SetFloat("twistMaxDeg", bone.TwistMaxDeg);
+            bBlock->SetFloat("normalHalfConeDeg", bone.NormalHalfConeDeg);
+            bBlock->SetFloat("planeHalfConeDeg", bone.PlaneHalfConeDeg);
+            bBlock->SetVec3("twistAxis", bone.ConstraintTwistAxis);
+            bBlock->SetVec3("planeAxis", bone.ConstraintPlaneAxis);
+            root->Children.push_back(std::move(bBlock));
+        }
+
+        AssetDocument doc;
+        doc.Kind = AssetKind::PhysicsRagdoll;
+        doc.Root = root;
+        return AssetDSL::SerializeDocument(doc);
+    }
+
+    bool AssetSerializer::DeserializePhysicsRagdoll(std::string_view source,
+                                                    KitePhysicsRagdollAsset& outRagdoll,
+                                                    std::string* outError) {
+        AssetDocument doc;
+        std::string parseError;
+        if (!AssetDSL::ParseSource(source, doc, &parseError) || doc.Kind != AssetKind::PhysicsRagdoll || !doc.Root) {
+            if (outError) {
+                *outError = parseError.empty() ? "AssetSerializer::DeserializePhysicsRagdoll expected PhysicsRagdoll DSL root" : parseError;
+            }
+            return false;
+        }
+
+        outRagdoll = {};
+        outRagdoll.Name = doc.Root->GetString("name", outRagdoll.Name);
+        outRagdoll.SkeletonPath = doc.Root->GetString("skeleton", "");
+        outRagdoll.LinearDamping = std::max(0.0f, doc.Root->GetFloat("linearDamping", outRagdoll.LinearDamping));
+        outRagdoll.AngularDamping = std::max(0.0f, doc.Root->GetFloat("angularDamping", outRagdoll.AngularDamping));
+
+        for (const auto& child : doc.Root->Children) {
+            if (!child || ToLowerASCII(child->Type) != "bone") continue;
+            KitePhysicsRagdollBoneAsset b{};
+            b.BoneName = child->GetString("name", "");
+            if (b.BoneName.empty()) continue;
+            b.ParentBoneName = child->GetString("parent", "");
+            b.Shape = RagdollShapeFromDSLString(child->GetString("shape", "Capsule"));
+            b.HalfExtents = glm::max(child->GetVec3("halfExtents", b.HalfExtents), glm::vec3(0.01f));
+            b.Radius = std::max(0.01f, child->GetFloat("radius", b.Radius));
+            b.HalfHeight = std::max(0.01f, child->GetFloat("halfHeight", b.HalfHeight));
+            b.LocalOffset = child->GetVec3("localOffset", b.LocalOffset);
+            const glm::vec4 rotXYZW = child->GetVec4("localRotation", glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+            glm::quat q(rotXYZW.w, rotXYZW.x, rotXYZW.y, rotXYZW.z);
+            const float lenSq = glm::dot(q, q);
+            b.LocalRotation = (std::isfinite(lenSq) && lenSq > 1e-8f) ? glm::normalize(q) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+            b.Mass = std::max(0.05f, child->GetFloat("mass", b.Mass));
+            b.Friction = std::max(0.0f, child->GetFloat("friction", b.Friction));
+            b.Restitution = std::clamp(child->GetFloat("restitution", b.Restitution), 0.0f, 1.0f);
+            b.SurfaceTag = child->GetString("surfaceTag", "Default");
+            b.PhysicsMaterialPath = child->GetString("physicsMaterial", "");
+            b.TwistMinDeg = child->GetFloat("twistMinDeg", b.TwistMinDeg);
+            b.TwistMaxDeg = std::max(b.TwistMinDeg, child->GetFloat("twistMaxDeg", b.TwistMaxDeg));
+            b.NormalHalfConeDeg = std::clamp(child->GetFloat("normalHalfConeDeg", b.NormalHalfConeDeg), 0.0f, 180.0f);
+            b.PlaneHalfConeDeg = std::clamp(child->GetFloat("planeHalfConeDeg", b.PlaneHalfConeDeg), 0.0f, 180.0f);
+            b.ConstraintTwistAxis = child->GetVec3("twistAxis", b.ConstraintTwistAxis);
+            b.ConstraintPlaneAxis = child->GetVec3("planeAxis", b.ConstraintPlaneAxis);
+            outRagdoll.Bones.push_back(std::move(b));
+        }
+
+        return true;
+    }
+
+    bool AssetSerializer::SavePhysicsRagdoll(const std::filesystem::path& path,
+                                             const KitePhysicsRagdollAsset& ragdoll,
+                                             std::string* outError) {
+        const std::string serialized = SerializePhysicsRagdoll(ragdoll);
+        if (!FileSystem::WriteTextFile(path, serialized)) {
+            if (outError) {
+                *outError = "Failed to write PhysicsRagdoll file: " + PathToUtf8(path);
+            }
+            return false;
+        }
+        return true;
+    }
+
+    bool AssetSerializer::LoadPhysicsRagdoll(const std::filesystem::path& path,
+                                             KitePhysicsRagdollAsset& outRagdoll,
+                                             std::string* outError) {
+        const std::string content = FileSystem::ReadTextFile(path);
+        if (content.empty()) {
+            if (outError) {
+                *outError = "PhysicsRagdoll file not found or empty: " + PathToUtf8(path);
+            }
+            return false;
+        }
+        outRagdoll.Name = PathToUtf8(path.stem());
+        return DeserializePhysicsRagdoll(content, outRagdoll, outError);
+    }
+
 }

@@ -13,6 +13,8 @@
 #include <Kite/Path.hpp>
 #include <Kite/PhysicsComponents.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
+#include <Kite/SceneJointBridge.hpp>
+#include <Kite/SceneRagdollBridge.hpp>
 #include <Kite/ScriptComponents.hpp>
 #include <Kite/UI/UIParser.hpp>
 #include <Kite/UIComponents.hpp>
@@ -1201,6 +1203,11 @@ namespace Kite {
             for (const PrefabNode* node : flatNodes) {
                 Entity entity = oldToEntity.at(static_cast<u64>(node->NodeUUID));
                 ScenePhysicsBridge::CreateBodyForEntity(*targetScene, static_cast<entt::entity>(entity), physicsScene);
+            }
+            for (const PrefabNode* node : flatNodes) {
+                Entity entity = oldToEntity.at(static_cast<u64>(node->NodeUUID));
+                SceneJointBridge::SyncEntityJoints(*targetScene, static_cast<entt::entity>(entity), physicsScene);
+                SceneRagdollBridge::SyncEntityRagdoll(*targetScene, static_cast<entt::entity>(entity), physicsScene);
             }
         }
 

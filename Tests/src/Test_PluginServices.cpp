@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <thread>
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -136,8 +137,37 @@ int Run(int argc, wchar_t** argv) {
         GetProcAddress(native, "kite_fixture_query_sim_scale"));
     const auto querySimScaleOffThread = reinterpret_cast<std::uint32_t(*)(std::uint64_t,std::uint64_t)>(
         GetProcAddress(native, "kite_fixture_query_sim_scale_off_thread"));
-    CHECK(components && contexts && reference && starts && stops && phase && submit && completed && jobsDestroyed && startReference && startPhysics && mutate && workAccess && workOnOwner && completionAccess && observedBase && totalStarts && totalStops && dependencyStops && simScaleAvailable && querySimScale && querySimScaleOffThread);
+    const auto physicsAvailable = reinterpret_cast<bool(*)()>(
+        GetProcAddress(native, "kite_fixture_physics_available"));
+    const auto physicsAddImpulse = reinterpret_cast<std::uint32_t(*)(std::uint64_t,std::uint64_t,float,float,float)>(
+        GetProcAddress(native, "kite_fixture_physics_add_impulse"));
+    const auto physicsExerciseMotions = reinterpret_cast<std::uint32_t(*)(std::uint64_t,std::uint64_t)>(
+        GetProcAddress(native, "kite_fixture_physics_exercise_motions"));
+    const auto physicsMoveKinematic = reinterpret_cast<std::uint32_t(*)(std::uint64_t,std::uint64_t,float,float,float,float)>(
+        GetProcAddress(native, "kite_fixture_physics_move_kinematic"));
+    const auto physicsGetLinVel = reinterpret_cast<std::uint32_t(*)(std::uint64_t,std::uint64_t,float*)>(
+        GetProcAddress(native, "kite_fixture_physics_get_linear_vel"));
+    const auto physicsCastRay = reinterpret_cast<std::uint32_t(*)(
+        std::uint64_t,float,float,float,float,float,float,float,std::uint64_t,
+        std::uint32_t,std::uint32_t,Kite::SDK::PhysicsRayHitPOD*,bool*)>(
+        GetProcAddress(native, "kite_fixture_physics_cast_ray"));
+    const auto physicsSphereCast = reinterpret_cast<std::uint32_t(*)(
+        std::uint64_t,float,float,float,float,float,float,float,float,std::uint64_t,
+        Kite::SDK::PhysicsRayHitPOD*,bool*)>(
+        GetProcAddress(native, "kite_fixture_physics_sphere_cast"));
+    const auto physicsOverlapSphere = reinterpret_cast<std::uint32_t(*)(
+        std::uint64_t,float,float,float,float,Kite::SDK::EntityRef*,std::uint32_t,std::uint32_t*)>(
+        GetProcAddress(native, "kite_fixture_physics_overlap_sphere"));
+    const auto physicsOffThread = reinterpret_cast<std::uint32_t(*)(std::uint64_t,std::uint64_t)>(
+        GetProcAddress(native, "kite_fixture_physics_off_thread"));
+    CHECK(components && contexts && reference && starts && stops && phase && submit && completed && jobsDestroyed &&
+          startReference && startPhysics && mutate && workAccess && workOnOwner && completionAccess &&
+          observedBase && totalStarts && totalStops && dependencyStops && simScaleAvailable &&
+          querySimScale && querySimScaleOffThread &&
+          physicsAvailable && physicsAddImpulse && physicsExerciseMotions && physicsMoveKinematic &&
+          physicsGetLinVel && physicsCastRay && physicsSphereCast && physicsOverlapSphere && physicsOffThread);
     CHECK(simScaleAvailable());
+    CHECK(physicsAvailable());
     const auto baseTable = reinterpret_cast<const void*(*)()>(GetProcAddress(GetModuleHandleW(baseLoad.ModulePath.c_str()), "kite_fixture_base_runtime_table"));
     CHECK(baseTable && baseTable() == KiteRuntimeHost_GetV1());
     const auto& api = services.Services(); const auto owner = module.GetHostApi()->owner_id;
@@ -291,6 +321,100 @@ int Run(int argc, wchar_t** argv) {
         CHECK(sMismatch == Kite::SDK::SimulationScaleStatus::SceneMismatchOrReloaded &&
               qRes.Status == Kite::SDK::SimulationScaleStatus::SceneMismatchOrReloaded);
     }
+    // M27-E1.2 Versioned Plugin SDK PhysicsServiceId = 4 validation via compiled plugin DLL
+    {
+        Kite::PhysicsSettings physSettings;
+        physSettings.Gravity = {0.0f, 0.0f, 0.0f};
+        auto physWorld = std::make_unique<Kite::PhysicsScene>(physSettings);
+        auto physScene = std::make_shared<Kite::Scene>();
+        struct PhysGuard {
+            std::shared_ptr<Kite::Scene>& ScenePtr;
+            ~PhysGuard() {
+                if (ScenePtr) {
+                    if (ScenePtr->IsRuntimeActive()) ScenePtr->OnRuntimeStop();
+                    ScenePtr->Clear();
+                    ScenePtr.reset();
+                }
+            }
+        } physGuard{physScene};
+
+        auto dynEnt = physScene->CreateEntityWithUUID(Kite::UUID(8101), "PluginDynBox");
+        dynEnt.GetComponent<Kite::TransformComponent>().Translation = {0.0f, 0.0f, 0.0f};
+        auto& dynRb = dynEnt.AddComponent<Kite::RigidBody3D>(Kite::PhysicsBodyHandle{}, Kite::BodyMotionType::Dynamic);
+        dynRb.Mass = 2.0f;
+        dynEnt.AddComponent<Kite::CollisionShape3D>(Kite::CollisionShapeType::Box).HalfExtent = {0.5f, 0.5f, 0.5f};
+
+        auto kinEnt = physScene->CreateEntityWithUUID(Kite::UUID(8102), "PluginKinBox");
+        kinEnt.GetComponent<Kite::TransformComponent>().Translation = {6.0f, 0.0f, 0.0f};
+        kinEnt.AddComponent<Kite::RigidBody3D>(Kite::PhysicsBodyHandle{}, Kite::BodyMotionType::Kinematic);
+        kinEnt.AddComponent<Kite::CollisionShape3D>(Kite::CollisionShapeType::Box).HalfExtent = {0.5f, 0.5f, 0.5f};
+
+        auto staticEnt = physScene->CreateEntityWithUUID(Kite::UUID(8103), "PluginStaticWall");
+        staticEnt.GetComponent<Kite::TransformComponent>().Translation = {0.0f, 0.0f, -5.0f};
+        staticEnt.AddComponent<Kite::RigidBody3D>(Kite::PhysicsBodyHandle{}, Kite::BodyMotionType::Static);
+        staticEnt.AddComponent<Kite::CollisionShape3D>(Kite::CollisionShapeType::Box).HalfExtent = {2.0f, 2.0f, 0.5f};
+
+        auto noBodyEnt = physScene->CreateEntityWithUUID(Kite::UUID(8104), "NoBodyEntity");
+        physScene->OnRuntimeStart(physWorld.get());
+        CHECK(physScene->IsRuntimeActive());
+
+        const std::uint64_t sid = physScene->GetInstanceId();
+        // AddImpulse + velocity readout + forces/torques
+        CHECK(static_cast<Kite::SDK::PhysicsStatus>(physicsAddImpulse(sid, 8101ull, 0.0f, 0.0f, 10.0f)) == Kite::SDK::PhysicsStatus::Ok);
+        float vel3[3]{};
+        CHECK(static_cast<Kite::SDK::PhysicsStatus>(physicsGetLinVel(sid, 8101ull, vel3)) == Kite::SDK::PhysicsStatus::Ok);
+        CHECK(vel3[2] > 4.9f);
+        CHECK(static_cast<Kite::SDK::PhysicsStatus>(physicsExerciseMotions(sid, 8101ull)) == Kite::SDK::PhysicsStatus::Ok);
+
+        // MoveKinematic
+        CHECK(static_cast<Kite::SDK::PhysicsStatus>(physicsMoveKinematic(sid, 8102ull, 6.0f, 3.0f, 0.0f, 1.0f / 60.0f)) == Kite::SDK::PhysicsStatus::Ok);
+        physScene->ExecutePhysicsPhase(Kite::Timestep(1.0f / 60.0f), physWorld.get());
+        physScene->ExecutePostStepSyncPhase(physWorld.get());
+        CHECK(physWorld->GetBodyPosition(kinEnt.GetComponent<Kite::RigidBody3D>().RuntimeBodyID).y > 2.5f);
+        CHECK(static_cast<Kite::SDK::PhysicsStatus>(physicsMoveKinematic(sid, 8103ull, 0.0f, 1.0f, -5.0f, 1.0f / 60.0f)) == Kite::SDK::PhysicsStatus::InvalidArgument);
+
+        // CastRay + SphereCast (ignoring dynEnt)
+        Kite::SDK::PhysicsRayHitPOD rayHit{};
+        bool hasHit = false;
+        CHECK(static_cast<Kite::SDK::PhysicsStatus>(physicsCastRay(
+            sid, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f, -1.0f, 20.0f, 8101ull,
+            sizeof(rayHit), Kite::SDK::Version, &rayHit, &hasHit)) == Kite::SDK::PhysicsStatus::Ok);
+        CHECK(hasHit && rayHit.HitEntity.Scene == sid && rayHit.HitEntity.Entity == 8103ull && rayHit.Distance > 6.0f);
+
+        Kite::SDK::PhysicsRayHitPOD sphereHit{};
+        bool hasSphereHit = false;
+        CHECK(static_cast<Kite::SDK::PhysicsStatus>(physicsSphereCast(
+            sid, 0.0f, 0.0f, 2.0f, 0.25f, 0.0f, 0.0f, -1.0f, 20.0f, 8101ull,
+            &sphereHit, &hasSphereHit)) == Kite::SDK::PhysicsStatus::Ok);
+        CHECK(hasSphereHit && sphereHit.HitEntity.Entity == 8103ull);
+
+        // OverlapSphere around kinematic box position
+        Kite::SDK::EntityRef overlaps[8]{};
+        std::uint32_t overlapCount = 0;
+        CHECK(static_cast<Kite::SDK::PhysicsStatus>(physicsOverlapSphere(
+            sid, 6.0f, 3.0f, 0.0f, 1.5f, overlaps, 8u, &overlapCount)) == Kite::SDK::PhysicsStatus::Ok);
+        CHECK(overlapCount == 1u && overlaps[0].Scene == sid && overlaps[0].Entity == 8102ull);
+
+        // Full error/validation checks: InvalidArgument (NaN), UnsupportedVersion, WrongThread, StaleEntity, NoBody, SceneMismatch
+        CHECK(static_cast<Kite::SDK::PhysicsStatus>(physicsAddImpulse(
+            sid, 8101ull, std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f)) == Kite::SDK::PhysicsStatus::InvalidArgument);
+        CHECK(static_cast<Kite::SDK::PhysicsStatus>(physicsCastRay(
+            sid, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1.0f, 10.0f, 0ull,
+            sizeof(rayHit), 99u, &rayHit, &hasHit)) == Kite::SDK::PhysicsStatus::UnsupportedVersion);
+        CHECK(static_cast<Kite::SDK::PhysicsStatus>(physicsOffThread(sid, 8101ull)) == Kite::SDK::PhysicsStatus::WrongThread);
+        CHECK(static_cast<Kite::SDK::PhysicsStatus>(physicsAddImpulse(sid, 999999ull, 1.0f, 0.0f, 0.0f)) == Kite::SDK::PhysicsStatus::StaleEntity);
+        CHECK(static_cast<Kite::SDK::PhysicsStatus>(physicsAddImpulse(sid, 8104ull, 1.0f, 0.0f, 0.0f)) == Kite::SDK::PhysicsStatus::NoBody);
+
+        auto deadScene = std::make_shared<Kite::Scene>();
+        const std::uint64_t deadSid = deadScene->GetInstanceId();
+        deadScene->Clear();
+        CHECK(static_cast<Kite::SDK::PhysicsStatus>(physicsAddImpulse(deadSid, 8101ull, 1.0f, 0.0f, 0.0f)) == Kite::SDK::PhysicsStatus::SceneMismatchOrReloaded);
+
+        physScene->OnRuntimeStop();
+        physScene->Clear();
+        physScene.reset();
+        physWorld.reset();
+    }
     auto snapshot = Kite::ExtractRenderWorld(*play); CHECK(snapshot.DebugLines.size() == 1 && snapshot.DebugLines.front().To.x == 3);
     const auto startsBeforeImport = totalStarts(), stopsBeforeImport = totalStops();
     auto runningImport = Kite::PrefabSerializer::Deserialize(assemblyFile, play.get(), physics.get()); CHECK(runningImport);
@@ -330,6 +454,8 @@ int Run(int argc, wchar_t** argv) {
             querySimScale(ref.Scene, 100ull, sizeof(qInactive), Kite::SDK::Version, &qInactive));
         CHECK(sInactive == Kite::SDK::SimulationScaleStatus::InactiveScope &&
               qInactive.Status == Kite::SDK::SimulationScaleStatus::InactiveScope);
+        CHECK(static_cast<Kite::SDK::PhysicsStatus>(physicsAddImpulse(ref.Scene, 100ull, 1.0f, 0.0f, 0.0f)) ==
+              Kite::SDK::PhysicsStatus::InactiveScope);
     }
     // Values and even an empty host wrapper pool retain their descriptors/code.
     edit->Clear(); reopened->Clear(); dataOnly->Clear(); assemblyScene->Clear(); play->Clear();

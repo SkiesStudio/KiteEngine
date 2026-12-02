@@ -7,7 +7,6 @@
 #include <Kite/CustomShaderPicker.hpp>
 #include <Kite/MaterialInspectorControls.hpp>
 #include <Kite/SceneRenderSettings.hpp>
-#include <Kite/PhysicsScene.hpp>
 #include <Kite/MaterialGraph.hpp>
 #include <Kite/MaterialGraphSession.hpp>
 #include <Kite/FileSystem.hpp>

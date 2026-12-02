@@ -1,12 +1,17 @@
 #pragma once
-#include <Kite/Types.hpp>
+
 #include <Kite/FileSystem.hpp>
-#include <string>
+#include <Kite/PhysicsHandles.hpp>
+#include <Kite/Types.hpp>
+
+#include <cstdint>
 #include <filesystem>
-#include <fstream>
-#include <sstream>
-#include <iomanip>
-#include <cctype>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace Kite {
 
@@ -15,80 +20,62 @@ namespace Kite {
         float Friction = 0.5f;
         float Restitution = 0.0f; // Bounciness
         float Density = 1000.0f;
+        std::string SurfaceTag = "Default";
+        PhysicsCombineMode FrictionCombine = PhysicsCombineMode::Average;
+        PhysicsCombineMode RestitutionCombine = PhysicsCombineMode::Max;
 
-        static std::string Serialize(const PhysicsMaterial& mat) {
-            std::ostringstream ss;
-            ss << "PhysicsMaterial {\n";
-            ss << "    name: \"" << (mat.Name.empty() ? "PhysicsMaterial" : mat.Name) << "\"\n";
-            ss << "    friction: " << std::fixed << std::setprecision(2) << mat.Friction << "\n";
-            ss << "    restitution: " << std::fixed << std::setprecision(2) << mat.Restitution << "\n";
-            ss << "    density: " << std::fixed << std::setprecision(1) << mat.Density << "\n";
-            ss << "}\n";
-            return ss.str();
-        }
-
-        static bool Deserialize(std::string_view source, PhysicsMaterial& outMat) {
-            std::istringstream fin{ std::string(source) };
-            std::string line;
-            bool foundKey = false;
-            while (std::getline(fin, line)) {
-                size_t start = line.find_first_not_of(" \t\r\n");
-                if (start == std::string::npos) continue;
-                std::string trimmed = line.substr(start);
-                if (trimmed.empty() || trimmed[0] == '#' || trimmed.rfind("//", 0) == 0) continue;
-
-                auto parseVal = [](const std::string& str) -> std::string {
-                    size_t s = str.find_first_not_of(" \t\r\n\":");
-                    if (s == std::string::npos) return "";
-                    size_t e = str.find_last_not_of(" \t\r\n\",");
-                    if (e == std::string::npos || e < s) return "";
-                    return str.substr(s, e - s + 1);
-                };
-
-                std::string lower = trimmed;
-                for (char& c : lower) c = (char)std::tolower((unsigned char)c);
-
-                if (lower.rfind("name:", 0) == 0) {
-                    outMat.Name = parseVal(trimmed.substr(5));
-                    foundKey = true;
-                } else if (lower.rfind("friction:", 0) == 0) {
-                    try { outMat.Friction = std::stof(parseVal(trimmed.substr(9))); foundKey = true; } catch (...) {}
-                } else if (lower.rfind("restitution:", 0) == 0) {
-                    try { outMat.Restitution = std::stof(parseVal(trimmed.substr(12))); foundKey = true; } catch (...) {}
-                } else if (lower.rfind("density:", 0) == 0) {
-                    try { outMat.Density = std::stof(parseVal(trimmed.substr(8))); foundKey = true; } catch (...) {}
-                }
+        // Required precedence: Max > Multiply > Min > Average.
+        static constexpr uint8_t CombineModePriority(PhysicsCombineMode mode) noexcept {
+            switch (mode) {
+                case PhysicsCombineMode::Max:      return 3;
+                case PhysicsCombineMode::Multiply: return 2;
+                case PhysicsCombineMode::Min:      return 1;
+                case PhysicsCombineMode::Average:
+                default:                           return 0;
             }
-            return foundKey;
         }
 
-        static bool Save(const std::filesystem::path& path, const PhysicsMaterial& mat) {
-            if (path.extension() == ".kiteasset") {
-                return FileSystem::WriteTextFile(path, Serialize(mat));
-            }
-            std::ofstream fout(path);
-            if (!fout.is_open()) return false;
-            fout << "# Kite Physics Material Asset\n";
-            fout << "PhysicsMaterial:\n";
-            fout << "  Friction: " << mat.Friction << "\n";
-            fout << "  Restitution: " << mat.Restitution << "\n";
-            fout << "  Density: " << mat.Density << "\n";
-            fout.close();
-            return true;
+        static constexpr PhysicsCombineMode ResolveCombineMode(PhysicsCombineMode a, PhysicsCombineMode b) noexcept {
+            return (CombineModePriority(a) >= CombineModePriority(b)) ? a : b;
         }
 
-        static bool Load(const std::filesystem::path& path, PhysicsMaterial& outMat) {
-            std::filesystem::path actualPath = path;
-            if (!FileSystem::Exists(actualPath)) {
-                if (actualPath.extension() == ".physmat") {
-                    actualPath.replace_extension(".kiteasset");
-                }
-            }
-            std::string content = FileSystem::ReadTextFile(actualPath);
-            if (content.empty()) return false;
-            outMat.Name = actualPath.stem().string();
-            return Deserialize(content, outMat);
-        }
+        static float CombineValues(float a, float b, PhysicsCombineMode modeA, PhysicsCombineMode modeB) noexcept;
+        static const char* CombineModeToString(PhysicsCombineMode mode) noexcept;
+        static bool CombineModeFromString(std::string_view text, PhysicsCombineMode& outMode) noexcept;
+
+        static std::string Serialize(const PhysicsMaterial& mat);
+        static bool Deserialize(std::string_view source, PhysicsMaterial& outMat);
+        static bool Save(const std::filesystem::path& path, const PhysicsMaterial& mat);
+        static bool Load(const std::filesystem::path& path, PhysicsMaterial& outMat);
     };
 
-}
+    /**
+     * @brief Thread-safe registry mapping physics material surface tags to deterministic 32-bit FNV-1a IDs.
+     *
+     * Empty strings and case-insensitive "Default" map canonically to ID 0.
+     */
+    class SurfaceTagRegistry {
+    public:
+        static SurfaceTagRegistry& Get();
+
+        static std::string NormalizeTag(std::string_view tag);
+        static uint32_t ComputeTagId(std::string_view tag);
+
+        uint32_t Register(std::string_view tag);
+        uint32_t GetOrRegister(std::string_view tag) { return Register(tag); }
+        uint32_t Find(std::string_view tag) const;
+        std::string Resolve(uint32_t tagId) const;
+        bool Contains(std::string_view tag) const;
+        bool Contains(uint32_t tagId) const;
+        std::vector<std::pair<uint32_t, std::string>> GetAllRegisteredTags() const;
+        void Clear();
+
+    private:
+        SurfaceTagRegistry() = default;
+
+        mutable std::mutex m_Mutex;
+        std::unordered_map<uint32_t, std::string> m_IdToTag;
+        std::unordered_map<std::string, uint32_t> m_NormalizedTagToId;
+    };
+
+} // namespace Kite

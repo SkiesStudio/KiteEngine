@@ -35,6 +35,7 @@ namespace Kite {
     struct SimulationScaleSettings;
     struct SimulationSignificanceStats;
     struct PhysicsSyncStats;
+    struct CollisionDetail;
     struct DirectionalLightComponent;
     struct SkyboxComponent;
 
@@ -93,6 +94,7 @@ namespace Kite {
         void OnEntityEffectiveStateChanged(Entity entity) override;
         void OnEntityLayerChanged(Entity entity, u8 newLayer) override;
         void OnEntityHierarchyChanged(entt::entity entity) override;
+        void OnEntityReparented(entt::entity child, entt::entity previousParent, entt::entity newParent) override;
 
         // Entity duplication with optional PhysicsScene creation
         Entity DuplicateEntity(Entity entity, PhysicsScene* physicsScene);
@@ -101,6 +103,7 @@ namespace Kite {
         virtual void Clear() override;
 
         // Physics body query and restoration (Physics Bridge)
+        Entity FindEntityByBodyID(PhysicsBodyHandle handle);
         Entity FindEntityByBodyID(BodyID bodyID);
         void RestorePhysicsBodies(PhysicsScene* physicsScene);
         void SynchronizePhysicsTransforms(PhysicsScene* physicsScene);
@@ -206,6 +209,7 @@ namespace Kite {
         const FixedTickContext* GetActiveFixedTickContext() const {
             return m_ActiveFixedTick ? &*m_ActiveFixedTick : nullptr;
         }
+        const CollisionDetail* GetActiveCollisionDetail() const { return m_ActiveCollisionDetail; }
         uint64_t GetLastCommittedTickId() const { return m_LastCommittedTickId; }
         uint64_t GetCommittedTickCount() const { return m_CommittedTickCount; }
         // Spatial membership published at scene start and completed fixed ticks.
@@ -275,6 +279,8 @@ namespace Kite {
         float m_ExtensionFixedDelta = 0;
         uint64_t m_SimulationTickCounter = 0;
         std::unordered_set<entt::entity> m_PendingPhysicsEntities;
+        std::unordered_set<entt::entity> m_PendingPhysicsRebuildEntities;
+        std::unordered_set<entt::entity> m_PendingJointEntities;
         entt::sparse_set m_PendingPhysicsAttachRetry;
         std::vector<SimulationPhase> m_PhaseTrace;
         std::optional<FixedTickContext> m_ActiveFixedTick;
@@ -295,10 +301,13 @@ namespace Kite {
         entt::sparse_set m_PendingSpatialEntities;
         entt::sparse_set m_TickMovedEntities;
         entt::sparse_set m_DormantEntities;
+        void SetActiveCollisionDetail(const CollisionDetail* detail) { m_ActiveCollisionDetail = detail; }
         AnimationPresentationCameraHint m_PresentationCameraHint{};
         AnimationPresentationQualitySettings m_AnimationPresentationSettings{};
+        const CollisionDetail* m_ActiveCollisionDetail = nullptr;
 
         friend class Entity;
+        friend class ScenePhysicsBridge;
         friend class SimulationDriver;
     };
 

@@ -1,7 +1,10 @@
 #include <Kite/SceneHierarchyPanel.hpp>
+#include <Kite/ScenePhysicsBridge.hpp>
+#include <Kite/SceneJointBridge.hpp>
 #include <Kite/AssetPreviewPanel.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/PhysicsComponents.hpp>
+#include <Kite/JointComponents.hpp>
 #include <Kite/ScriptComponents.hpp>
 #include <Kite/LightingComponents.hpp>
 #include <Kite/CameraComponents.hpp>
@@ -28,6 +31,7 @@
 #include <Kite/MaterialGraph.hpp>
 #include <Kite/MaterialGraphSession.hpp>
 #include <Kite/Path.hpp>
+#include <Kite/MeshResourceResolver.hpp>
 #include <Kite/SceneRenderBridge.hpp>
 #include <Kite/RenderContracts.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
@@ -54,7 +58,6 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <glm/gtc/type_ptr.hpp>
-#include <Jolt/Physics/Body/BodyLock.h>
 #include <cstring>
 #include <filesystem>
 #include <algorithm>
@@ -520,6 +523,7 @@ namespace Kite {
             bool scaleLocked = storage->GetBool(lockId, false);
 
             bool changed = false;
+            bool scaleChanged = false;
             if (EditorWidgets::BeginPropertyGrid("TransformGrid", 0.28f)) {
                 EditorWidgets::PropertyRow("Location", "Local position (meters)");
                 bool resetPos = false;
@@ -540,6 +544,7 @@ namespace Kite {
                 if (EditorWidgets::DrawVec3Control("Scl", &scale.x, 1.0f, 0.02f, true, &scaleLocked, &resetScale)) {
                     tc.Scale = scale;
                     changed = true;
+                    scaleChanged = true;
                 }
                 storage->SetBool(lockId, scaleLocked);
 
@@ -551,15 +556,13 @@ namespace Kite {
             }
 
             // If rigid body attached and user modified transform, sync to physics engine (using world transform)
-            if (changed && m_PhysicsScene) {
+            if (changed && m_PhysicsScene && m_Scene) {
                 auto syncPhysicsBody = [&](Entity e) {
                     if (e.HasComponent<RigidBody3D>()) {
-                        auto& rb = e.GetComponent<RigidBody3D>();
-                        if (!rb.RuntimeBodyID.IsInvalid() && m_PhysicsScene->IsBodyValid(rb.RuntimeBodyID)) {
-                            glm::mat4 worldMat = e.GetWorldTransform();
-                            glm::vec3 worldPos = glm::vec3(worldMat[3]);
-                            glm::quat worldRot = glm::quat_cast(worldMat);
-                            m_PhysicsScene->SetBodyPositionAndRotation(rb.RuntimeBodyID, worldPos, worldRot, true);
+                        if (scaleChanged) {
+                            ScenePhysicsBridge::RebuildBodyForEntity(*m_Scene, static_cast<entt::entity>(e), m_PhysicsScene);
+                        } else {
+                            ScenePhysicsBridge::SyncBodyTransformFromECS(*m_Scene, static_cast<entt::entity>(e), m_PhysicsScene);
                         }
                     }
                 };
@@ -1048,94 +1051,371 @@ namespace Kite {
 
         // Collision Shape 3D Component
         DrawComponent<CollisionShape3D>("CollisionShape3D", entity, [&](CollisionShape3D& cs) {
-            const char* shapeTypeNames[] = { "Box", "Sphere", "Cylinder", "Cone", "Plane", "Mesh" };
+            bool shapeGeometryChanged = false;
+            bool shapePropsChanged = false;
+
+            const char* shapeTypeNames[] = { "Box", "Sphere", "Capsule", "Cylinder", "Cone", "Plane", "ConvexHull", "Mesh" };
             int currentShape = static_cast<int>(cs.ShapeType);
             if (ImGui::Combo("Shape Type", &currentShape, shapeTypeNames, IM_ARRAYSIZE(shapeTypeNames))) {
                 cs.ShapeType = static_cast<CollisionShapeType>(currentShape);
+                shapeGeometryChanged = true;
             }
 
             switch (cs.ShapeType) {
                 case CollisionShapeType::Box:
-                    ImGui::DragFloat3("Half Extents", glm::value_ptr(cs.HalfExtent), 0.05f, 0.01f, 100.0f);
+                    if (ImGui::DragFloat3("Half Extents", glm::value_ptr(cs.HalfExtent), 0.05f, 0.005f, 1000.0f)) {
+                        shapeGeometryChanged = true;
+                    }
                     break;
                 case CollisionShapeType::Sphere:
-                    ImGui::DragFloat("Radius", &cs.Radius, 0.05f, 0.01f, 100.0f);
+                    if (ImGui::DragFloat("Radius", &cs.Radius, 0.05f, 0.005f, 1000.0f)) {
+                        shapeGeometryChanged = true;
+                    }
                     break;
+                case CollisionShapeType::Capsule: {
+                    const char* axisNames[] = { "X Axis", "Y Axis", "Z Axis" };
+                    int axisIdx = static_cast<int>(std::min<uint8_t>(cs.CapsuleAxis, 2u));
+                    if (ImGui::Combo("Capsule Axis", &axisIdx, axisNames, IM_ARRAYSIZE(axisNames))) {
+                        cs.CapsuleAxis = static_cast<uint8_t>(axisIdx);
+                        shapeGeometryChanged = true;
+                    }
+                    if (ImGui::DragFloat("Half Height", &cs.HalfHeight, 0.05f, 0.005f, 1000.0f)) {
+                        shapeGeometryChanged = true;
+                    }
+                    if (ImGui::DragFloat("Radius", &cs.Radius, 0.05f, 0.005f, 1000.0f)) {
+                        shapeGeometryChanged = true;
+                    }
+                    break;
+                }
                 case CollisionShapeType::Cylinder:
-                    ImGui::DragFloat("Half Height", &cs.HalfHeight, 0.05f, 0.01f, 100.0f);
-                    ImGui::DragFloat("Radius", &cs.Radius, 0.05f, 0.01f, 100.0f);
-                    break;
                 case CollisionShapeType::Cone:
-                    ImGui::DragFloat("Half Height", &cs.HalfHeight, 0.05f, 0.01f, 100.0f);
-                    ImGui::DragFloat("Radius", &cs.Radius, 0.05f, 0.01f, 100.0f);
+                    if (ImGui::DragFloat("Half Height", &cs.HalfHeight, 0.05f, 0.005f, 1000.0f)) {
+                        shapeGeometryChanged = true;
+                    }
+                    if (ImGui::DragFloat("Radius", &cs.Radius, 0.05f, 0.005f, 1000.0f)) {
+                        shapeGeometryChanged = true;
+                    }
                     break;
                 case CollisionShapeType::Plane:
-                    ImGui::DragFloat("Plane Half Extent", &cs.HalfExtent.x, 0.5f, 0.1f, 1000.0f);
-                    cs.HalfExtent.z = cs.HalfExtent.x;
+                    if (ImGui::DragFloat("Plane Half Extent", &cs.HalfExtent.x, 0.5f, 0.005f, 5000.0f)) {
+                        cs.HalfExtent.z = cs.HalfExtent.x;
+                        shapeGeometryChanged = true;
+                    }
                     break;
-                case CollisionShapeType::Mesh:
-                    ImGui::TextDisabled("Mesh shape matches active MeshInstance3D");
+                case CollisionShapeType::ConvexHull:
+                case CollisionShapeType::Mesh: {
+                    if (cs.ShapeType == CollisionShapeType::Mesh &&
+                        entity.HasComponent<RigidBody3D>() &&
+                        entity.GetComponent<RigidBody3D>().MotionType != BodyMotionType::Static) {
+                        ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.3f, 1.0f),
+                            "[!] Static Mesh collider cannot be Dynamic/Kinematic.");
+                    } else {
+                        ImGui::TextDisabled("Uses active MeshInstance3D / CookedShapePath geometry");
+                    }
+                    char cookedBuf[512] = {};
+                    std::snprintf(cookedBuf, sizeof(cookedBuf), "%s", cs.CookedShapePath.c_str());
+                    if (ImGui::InputText("Cooked Shape", cookedBuf, sizeof(cookedBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                        cs.CookedShapePath = cookedBuf;
+                        shapeGeometryChanged = true;
+                    }
                     break;
+                }
+            }
+            const entt::entity handle = static_cast<entt::entity>(entity);
+            const bool canFitToMesh = (m_Scene != nullptr)
+                ? EntityHasMeshSourceInHierarchy(*m_Scene, handle)
+                : entity.HasComponent<MeshInstance3D>();
+            auto runFitToMesh = [&]() -> bool {
+                if (m_Scene) {
+                    return FitColliderToEntityMeshBounds(*m_Scene, handle, cs);
+                }
+                if (entity.HasComponent<MeshInstance3D>()) {
+                    if (auto src = ResolveMeshSourceCPU(entity.GetComponent<MeshInstance3D>())) {
+                        return FitColliderToMeshSource(*src, cs);
+                    }
+                }
+                return false;
+            };
+            if (cs.ShapeType != CollisionShapeType::ConvexHull &&
+                cs.ShapeType != CollisionShapeType::Mesh &&
+                cs.ShapeType != CollisionShapeType::Plane &&
+                canFitToMesh) {
+                if (ImGui::Checkbox("Auto Fit To Mesh", &cs.AutoFitToMesh)) {
+                    if (cs.AutoFitToMesh) {
+                        runFitToMesh();
+                    }
+                    shapeGeometryChanged = true;
+                }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Fit Collider to Mesh Bounds")) {
+                    if (runFitToMesh()) {
+                        shapeGeometryChanged = true;
+                    }
+                }
             }
 
-            ImGui::DragFloat3("Offset", glm::value_ptr(cs.Offset), 0.05f);
+            if (ImGui::DragFloat3("Offset", glm::value_ptr(cs.Offset), 0.05f)) {
+                shapeGeometryChanged = true;
+            }
+            glm::vec3 colRotDeg = glm::degrees(glm::eulerAngles(cs.Rotation));
+            if (ImGui::DragFloat3("Collider Rotation", glm::value_ptr(colRotDeg), 0.5f)) {
+                cs.Rotation = glm::normalize(glm::quat(glm::radians(colRotDeg)));
+                shapeGeometryChanged = true;
+            }
 
             if (ImGui::SliderFloat("Friction", &cs.Friction, 0.0f, 2.0f, "%.2f")) {
-                if (entity.HasComponent<RigidBody3D>() && m_PhysicsScene) {
-                    auto& rb = entity.GetComponent<RigidBody3D>();
-                    if (!rb.RuntimeBodyID.IsInvalid() && m_PhysicsScene->IsBodyValid(rb.RuntimeBodyID)) {
-                        JPH::BodyLockWrite lock(m_PhysicsScene->GetSystem().GetBodyLockInterface(), rb.RuntimeBodyID);
-                        if (lock.Succeeded()) lock.GetBody().SetFriction(cs.Friction);
-                    }
-                }
+                shapePropsChanged = true;
             }
-
             if (ImGui::SliderFloat("Restitution", &cs.Restitution, 0.0f, 1.0f, "%.2f")) {
-                if (entity.HasComponent<RigidBody3D>() && m_PhysicsScene) {
-                    auto& rb = entity.GetComponent<RigidBody3D>();
-                    if (!rb.RuntimeBodyID.IsInvalid() && m_PhysicsScene->IsBodyValid(rb.RuntimeBodyID)) {
-                        JPH::BodyLockWrite lock(m_PhysicsScene->GetSystem().GetBodyLockInterface(), rb.RuntimeBodyID);
-                        if (lock.Succeeded()) lock.GetBody().SetRestitution(cs.Restitution);
+                shapePropsChanged = true;
+            }
+            if (ImGui::DragFloat("Density (kg/m3)", &cs.Density, 10.0f, 1.0f, 50000.0f, "%.1f")) {
+                shapePropsChanged = true;
+            }
+            {
+                const char* combineNames[] = { "Average", "Min", "Max", "Multiply" };
+                int fc = static_cast<int>(cs.FrictionCombine);
+                if (ImGui::Combo("Friction Combine", &fc, combineNames, IM_ARRAYSIZE(combineNames))) {
+                    cs.FrictionCombine = static_cast<PhysicsCombineMode>(fc);
+                    shapePropsChanged = true;
+                }
+                int rc = static_cast<int>(cs.RestitutionCombine);
+                if (ImGui::Combo("Restitution Combine", &rc, combineNames, IM_ARRAYSIZE(combineNames))) {
+                    cs.RestitutionCombine = static_cast<PhysicsCombineMode>(rc);
+                    shapePropsChanged = true;
+                }
+            }
+            {
+                char tagBuf[128] = {};
+                std::snprintf(tagBuf, sizeof(tagBuf), "%s", cs.SurfaceTag.c_str());
+                if (ImGui::InputText("Surface Tag", tagBuf, sizeof(tagBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                    cs.SurfaceTag = tagBuf[0] ? std::string(tagBuf) : std::string("Default");
+                    shapePropsChanged = true;
+                }
+                char matPathBuf[512] = {};
+                std::snprintf(matPathBuf, sizeof(matPathBuf), "%s", cs.PhysicsMaterialPath.c_str());
+                if (ImGui::InputText("Physics Material", matPathBuf, sizeof(matPathBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                    cs.PhysicsMaterialPath = matPathBuf;
+                    cs.PhysicsMaterialAsset = cs.PhysicsMaterialPath.empty()
+                        ? UUID(0)
+                        : AssetManager::GetAssetUUID(cs.PhysicsMaterialPath);
+                    shapePropsChanged = true;
+                }
+            }
+            if (ImGui::Checkbox("Is Trigger (Sensor)", &cs.IsTrigger)) {
+                shapePropsChanged = true;
+            }
+
+            if (m_Scene && m_PhysicsScene) {
+                const entt::entity physicsTarget = entity.HasComponent<RigidBody3D>()
+                    ? static_cast<entt::entity>(entity)
+                    : ScenePhysicsBridge::FindOwningRigidBodyEntity(*m_Scene, static_cast<entt::entity>(entity));
+                if (physicsTarget != entt::null) {
+                    if (shapeGeometryChanged) {
+                        ScenePhysicsBridge::RebuildBodyForEntity(*m_Scene, physicsTarget, m_PhysicsScene);
+                    } else if (shapePropsChanged) {
+                        ScenePhysicsBridge::SyncBodyProperties(*m_Scene, physicsTarget, m_PhysicsScene);
                     }
                 }
             }
+        }, /*canRemove=*/ true, [&](CollisionShape3D&) {
+            if (m_Scene && m_PhysicsScene) {
+                const entt::entity h = static_cast<entt::entity>(entity);
+                const entt::entity physicsTarget = entity.HasComponent<RigidBody3D>()
+                    ? h
+                    : ScenePhysicsBridge::FindOwningRigidBodyEntity(*m_Scene, h);
+                if (physicsTarget == h) {
+                    ScenePhysicsBridge::TeardownEntityPhysics(*m_Scene, h, m_PhysicsScene);
+                } else if (physicsTarget != entt::null) {
+                    ScenePhysicsBridge::RebuildBodyForEntity(*m_Scene, physicsTarget, m_PhysicsScene);
+                }
+            }
+        });
 
-            ImGui::Checkbox("Is Trigger (Sensor)", &cs.IsTrigger);
-        }, /*canRemove=*/ true);
+        // Compound Collider 3D Component
+        DrawComponent<CompoundCollider3D>("CompoundCollider3D", entity, [&](CompoundCollider3D& cc) {
+            bool compoundChanged = false;
+            if (ImGui::Checkbox("Allow Runtime Shape Mutation", &cc.AllowRuntimeShapeMutation)) {
+                compoundChanged = true;
+            }
+            if (ImGui::Button("+ Add SubShape")) {
+                cc.SubShapes.emplace_back();
+                compoundChanged = true;
+            }
+            const char* shapeTypeNames[] = { "Box", "Sphere", "Capsule", "Cylinder", "Cone", "Plane", "ConvexHull", "Mesh" };
+            int removeIndex = -1;
+            for (size_t i = 0; i < cc.SubShapes.size(); ++i) {
+                auto& sub = cc.SubShapes[i];
+                ImGui::PushID(static_cast<int>(i));
+                const std::string header = "SubShape #" + std::to_string(i) +
+                    (sub.SubShapeTag.empty() ? std::string("") : (" [" + sub.SubShapeTag + "]"));
+                if (ImGui::TreeNodeEx(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+                    int currentType = static_cast<int>(sub.ShapeType);
+                    if (ImGui::Combo("Type", &currentType, shapeTypeNames, IM_ARRAYSIZE(shapeTypeNames))) {
+                        sub.ShapeType = static_cast<CollisionShapeType>(currentType);
+                        compoundChanged = true;
+                    }
+                    if (sub.ShapeType == CollisionShapeType::Box) {
+                        compoundChanged |= ImGui::DragFloat3("Half Extent", glm::value_ptr(sub.HalfExtent), 0.05f, 0.01f, 100.0f);
+                    } else if (sub.ShapeType == CollisionShapeType::Sphere) {
+                        compoundChanged |= ImGui::DragFloat("Radius", &sub.Radius, 0.05f, 0.01f, 100.0f);
+                    } else if (sub.ShapeType == CollisionShapeType::Capsule ||
+                               sub.ShapeType == CollisionShapeType::Cylinder ||
+                               sub.ShapeType == CollisionShapeType::Cone) {
+                        compoundChanged |= ImGui::DragFloat("Radius", &sub.Radius, 0.05f, 0.01f, 100.0f);
+                        compoundChanged |= ImGui::DragFloat("Half Height", &sub.HalfHeight, 0.05f, 0.01f, 100.0f);
+                        if (sub.ShapeType == CollisionShapeType::Capsule) {
+                            const char* axisNames[] = { "X", "Y", "Z" };
+                            int ax = static_cast<int>(sub.CapsuleAxis <= 2 ? sub.CapsuleAxis : 1);
+                            if (ImGui::Combo("Capsule Axis", &ax, axisNames, IM_ARRAYSIZE(axisNames))) {
+                                sub.CapsuleAxis = static_cast<uint8_t>(ax);
+                                compoundChanged = true;
+                            }
+                        }
+                    }
+                    compoundChanged |= ImGui::DragFloat3("Offset", glm::value_ptr(sub.Offset), 0.05f);
+                    glm::vec3 rotDeg = glm::degrees(glm::eulerAngles(sub.Rotation));
+                    if (ImGui::DragFloat3("Rotation", glm::value_ptr(rotDeg), 0.5f)) {
+                        sub.Rotation = glm::normalize(glm::quat(glm::radians(rotDeg)));
+                        compoundChanged = true;
+                    }
+                    compoundChanged |= ImGui::SliderFloat("Friction", &sub.Friction, 0.0f, 2.0f, "%.2f");
+                    compoundChanged |= ImGui::SliderFloat("Restitution", &sub.Restitution, 0.0f, 1.0f, "%.2f");
+                    compoundChanged |= ImGui::DragFloat("Density (kg/m3)", &sub.Density, 10.0f, 1.0f, 50000.0f, "%.1f");
+                    char surfaceBuf[128] = {};
+                    std::snprintf(surfaceBuf, sizeof(surfaceBuf), "%s", sub.SurfaceTag.c_str());
+                    if (ImGui::InputText("Surface Tag", surfaceBuf, sizeof(surfaceBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                        sub.SurfaceTag = surfaceBuf[0] ? std::string(surfaceBuf) : std::string("Default");
+                        compoundChanged = true;
+                    }
+                    char tagBuf[128] = {};
+                    std::snprintf(tagBuf, sizeof(tagBuf), "%s", sub.SubShapeTag.c_str());
+                    if (ImGui::InputText("SubShape Tag", tagBuf, sizeof(tagBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                        sub.SubShapeTag = std::string(tagBuf);
+                        compoundChanged = true;
+                    }
+                    compoundChanged |= ImGui::Checkbox("Is Trigger", &sub.IsTrigger);
+                    if (ImGui::SmallButton("Remove SubShape")) {
+                        removeIndex = static_cast<int>(i);
+                    }
+                    ImGui::TreePop();
+                }
+                ImGui::PopID();
+            }
+            if (removeIndex >= 0 && static_cast<size_t>(removeIndex) < cc.SubShapes.size()) {
+                cc.SubShapes.erase(cc.SubShapes.begin() + removeIndex);
+                compoundChanged = true;
+            }
+            if (compoundChanged && m_Scene && m_PhysicsScene) {
+                const entt::entity h = static_cast<entt::entity>(entity);
+                const entt::entity physicsTarget = entity.HasComponent<RigidBody3D>()
+                    ? h
+                    : ScenePhysicsBridge::FindOwningRigidBodyEntity(*m_Scene, h);
+                if (physicsTarget != entt::null) {
+                    ScenePhysicsBridge::RebuildBodyForEntity(*m_Scene, physicsTarget, m_PhysicsScene);
+                }
+            }
+        }, /*canRemove=*/ true, [&](CompoundCollider3D&) {
+            if (m_Scene && m_PhysicsScene) {
+                const entt::entity h = static_cast<entt::entity>(entity);
+                const entt::entity physicsTarget = entity.HasComponent<RigidBody3D>()
+                    ? h
+                    : ScenePhysicsBridge::FindOwningRigidBodyEntity(*m_Scene, h);
+                if (physicsTarget != entt::null) {
+                    ScenePhysicsBridge::RebuildBodyForEntity(*m_Scene, physicsTarget, m_PhysicsScene);
+                }
+            }
+        });
 
         // Rigid Body 3D Component
         DrawComponent<RigidBody3D>("RigidBody3D", entity, [&](RigidBody3D& rb) {
             ImGui::Text("Body ID: %u", rb.RuntimeBodyID.GetIndexAndSequenceNumber());
+
+            bool bodyPropsChanged = false;
 
             const char* motionNames[] = { "Static", "Kinematic", "Dynamic" };
             int currentMotion = static_cast<int>(rb.MotionType);
             if (ImGui::Combo("Motion Type", &currentMotion, motionNames, IM_ARRAYSIZE(motionNames))) {
                 rb.MotionType = static_cast<BodyMotionType>(currentMotion);
                 rb.IsDynamic = (rb.MotionType == BodyMotionType::Dynamic);
-                if (m_PhysicsScene && !rb.RuntimeBodyID.IsInvalid() && m_PhysicsScene->IsBodyValid(rb.RuntimeBodyID)) {
-                    JPH::EMotionType jType = JPH::EMotionType::Dynamic;
-                    if (rb.MotionType == BodyMotionType::Static) jType = JPH::EMotionType::Static;
-                    else if (rb.MotionType == BodyMotionType::Kinematic) jType = JPH::EMotionType::Kinematic;
-                    JPH::EActivation act = (jType == JPH::EMotionType::Static) ? JPH::EActivation::DontActivate : JPH::EActivation::Activate;
-                    m_PhysicsScene->GetBodyInterface().SetMotionType(rb.RuntimeBodyID, jType, act);
-                }
+                bodyPropsChanged = true;
             }
 
-            ImGui::DragFloat("Mass (kg)", &rb.Mass, 1.0f, 0.01f, 100000.0f, "%.1f");
-            ImGui::DragFloat("Linear Damping", &rb.LinearDamping, 0.01f, 0.0f, 10.0f, "%.2f");
-            ImGui::DragFloat("Angular Damping", &rb.AngularDamping, 0.01f, 0.0f, 10.0f, "%.2f");
-            ImGui::DragFloat("Gravity Scale", &rb.GravityFactor, 0.05f, -10.0f, 10.0f, "%.2f");
+            const char* ccdNames[] = { "Discrete", "LinearCast (CCD)" };
+            int currentCCD = static_cast<int>(rb.CollisionDetection);
+            if (ImGui::Combo("Collision Detection", &currentCCD, ccdNames, IM_ARRAYSIZE(ccdNames))) {
+                rb.CollisionDetection = (currentCCD == 1) ? CollisionDetectionMode::LinearCast : CollisionDetectionMode::Discrete;
+                bodyPropsChanged = true;
+            }
 
-            // Warning if RigidBody3D has no CollisionShape3D
-            if (!entity.HasComponent<CollisionShape3D>()) {
+            if (ImGui::Checkbox("Allow Sleeping", &rb.AllowSleeping)) {
+                bodyPropsChanged = true;
+            }
+            if (ImGui::Checkbox("Auto Mass From Density", &rb.AutoMassFromDensity)) {
+                bodyPropsChanged = true;
+            }
+            ImGui::BeginDisabled(rb.AutoMassFromDensity);
+            if (ImGui::DragFloat("Mass (kg)", &rb.Mass, 1.0f, 0.001f, 100000.0f, "%.2f")) {
+                bodyPropsChanged = true;
+            }
+            ImGui::EndDisabled();
+            if (ImGui::DragFloat3("Center Of Mass Offset", &rb.CenterOfMassOffset.x, 0.01f, -100.0f, 100.0f, "%.3f")) {
+                bodyPropsChanged = true;
+            }
+            if (ImGui::DragFloat("Linear Damping", &rb.LinearDamping, 0.01f, 0.0f, 10.0f, "%.2f")) {
+                bodyPropsChanged = true;
+            }
+            if (ImGui::DragFloat("Angular Damping", &rb.AngularDamping, 0.01f, 0.0f, 10.0f, "%.2f")) {
+                bodyPropsChanged = true;
+            }
+            if (ImGui::DragFloat("Gravity Scale", &rb.GravityFactor, 0.05f, -10.0f, 10.0f, "%.2f")) {
+                bodyPropsChanged = true;
+            }
+            if (ImGui::DragFloat("Max Linear Velocity", &rb.MaxLinearVelocity, 1.0f, 0.0f, 10000.0f, "%.1f")) {
+                bodyPropsChanged = true;
+            }
+            if (ImGui::DragFloat("Max Angular Velocity", &rb.MaxAngularVelocity, 0.5f, 0.0f, 1000.0f, "%.2f")) {
+                bodyPropsChanged = true;
+            }
+
+            if (ImGui::TreeNodeEx("Constraints (Allowed DOFs)", ImGuiTreeNodeFlags_DefaultOpen)) {
+                auto drawFreezeBit = [&](const char* label, uint8_t bitFlag) {
+                    bool frozen = (rb.AllowedDOFs & bitFlag) == 0;
+                    if (ImGui::Checkbox(label, &frozen)) {
+                        if (frozen) rb.AllowedDOFs = static_cast<uint8_t>(rb.AllowedDOFs & ~bitFlag);
+                        else rb.AllowedDOFs = static_cast<uint8_t>(rb.AllowedDOFs | bitFlag);
+                        bodyPropsChanged = true;
+                    }
+                };
+                ImGui::TextUnformatted("Freeze Position:");
+                ImGui::SameLine(); drawFreezeBit("X##PosX", PhysicsDOFFlags::DOF_TranslationX);
+                ImGui::SameLine(); drawFreezeBit("Y##PosY", PhysicsDOFFlags::DOF_TranslationY);
+                ImGui::SameLine(); drawFreezeBit("Z##PosZ", PhysicsDOFFlags::DOF_TranslationZ);
+                ImGui::TextUnformatted("Freeze Rotation:");
+                ImGui::SameLine(); drawFreezeBit("X##RotX", PhysicsDOFFlags::DOF_RotationX);
+                ImGui::SameLine(); drawFreezeBit("Y##RotY", PhysicsDOFFlags::DOF_RotationY);
+                ImGui::SameLine(); drawFreezeBit("Z##RotZ", PhysicsDOFFlags::DOF_RotationZ);
+                ImGui::TreePop();
+            }
+
+            // Warning if RigidBody3D has no collider shapes on self or descendants
+            const bool hasColliderShapes = m_Scene
+                ? ScenePhysicsBridge::HasAnyColliderShape(*m_Scene, static_cast<entt::entity>(entity))
+                : (entity.HasComponent<CollisionShape3D>() || entity.HasComponent<CompoundCollider3D>());
+            if (!hasColliderShapes) {
                 ImGui::Spacing();
                 ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "[!] No CollisionShape3D attached.");
                 if (ImGui::Button("+ Add CollisionShape3D")) {
                     entity.AddComponent<CollisionShape3D>();
+                    if (m_Scene && m_PhysicsScene) {
+                        ScenePhysicsBridge::RebuildBodyForEntity(*m_Scene, static_cast<entt::entity>(entity), m_PhysicsScene);
+                    }
                 }
+            } else if (bodyPropsChanged && m_Scene && m_PhysicsScene) {
+                ScenePhysicsBridge::SyncBodyProperties(*m_Scene, static_cast<entt::entity>(entity), m_PhysicsScene);
             }
 
-            if (m_PhysicsScene && !rb.RuntimeBodyID.IsInvalid() && m_PhysicsScene->IsBodyValid(rb.RuntimeBodyID)) {
+            if (m_PhysicsScene && !rb.RuntimeBodyID.IsInvalid() && m_PhysicsScene->IsBodyAlive(rb.RuntimeBodyID)) {
                 const bool isActive = m_PhysicsScene->IsActive(rb.RuntimeBodyID);
                 ImGui::Text("State: ");
                 ImGui::SameLine();
@@ -1145,33 +1425,7 @@ namespace Kite {
                     ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.6f, 1.0f), "SLEEPING");
                 }
 
-                bool isDynamicInPhysics = false;
-                if (m_PhysicsScene && !rb.RuntimeBodyID.IsInvalid() && m_PhysicsScene->IsBodyValid(rb.RuntimeBodyID)) {
-                    isDynamicInPhysics = (m_PhysicsScene->GetBodyInterface().GetMotionType(rb.RuntimeBodyID) == JPH::EMotionType::Dynamic);
-                }
-
-                if (isDynamicInPhysics) {
-                    bool allowSleeping = true;
-                    {
-                        JPH::BodyLockRead lock(m_PhysicsScene->GetSystem().GetBodyLockInterface(), rb.RuntimeBodyID);
-                        if (lock.Succeeded()) {
-                            const JPH::Body& body = lock.GetBody();
-                            if (!body.IsStatic() && body.GetMotionProperties() != nullptr) {
-                                allowSleeping = body.GetAllowSleeping();
-                            }
-                        }
-                    }
-
-                    if (ImGui::Checkbox("Allow Sleeping", &allowSleeping)) {
-                        JPH::BodyLockWrite lock(m_PhysicsScene->GetSystem().GetBodyLockInterface(), rb.RuntimeBodyID);
-                        if (lock.Succeeded()) {
-                            JPH::Body& body = lock.GetBody();
-                            if (!body.IsStatic() && body.GetMotionProperties() != nullptr) {
-                                body.SetAllowSleeping(allowSleeping);
-                            }
-                        }
-                    }
-
+                if (rb.MotionType == BodyMotionType::Dynamic) {
                     if (ImGui::Button("Wake Up")) {
                         m_PhysicsScene->ActivateBody(rb.RuntimeBodyID);
                     }
@@ -1189,10 +1443,173 @@ namespace Kite {
                     }
                 }
             }
-        }, /*canRemove=*/ true, [&](RigidBody3D& rb) {
-            if (m_PhysicsScene && !rb.RuntimeBodyID.IsInvalid() && m_PhysicsScene->IsBodyValid(rb.RuntimeBodyID)) {
-                m_PhysicsScene->DestroyBody(rb.RuntimeBodyID);
+        }, /*canRemove=*/ true, [&](RigidBody3D&) {
+            if (m_Scene && m_PhysicsScene) {
+                ScenePhysicsBridge::TeardownEntityPhysics(*m_Scene, static_cast<entt::entity>(entity), m_PhysicsScene);
             }
+        });
+
+        auto drawJointCommon = [&](const char* idTag, JointCommonSettings& j) {
+            ImGui::PushID(idTag);
+            uint64_t connId = static_cast<uint64_t>(j.ConnectedEntityUUID);
+            if (ImGui::InputScalar("Connected Entity UUID", ImGuiDataType_U64, &connId)) {
+                j.ConnectedEntityUUID = UUID(connId);
+            }
+            if (m_Scene) {
+                std::string previewLabel = "World (0)";
+                if (static_cast<uint64_t>(j.ConnectedEntityUUID) != 0) {
+                    const Entity target = m_Scene->GetEntityByUUID(j.ConnectedEntityUUID);
+                    previewLabel = target ? (target.GetName() + " (" + std::to_string(static_cast<uint64_t>(j.ConnectedEntityUUID)) + ")")
+                                          : ("Missing (" + std::to_string(static_cast<uint64_t>(j.ConnectedEntityUUID)) + ")");
+                }
+                if (ImGui::BeginCombo("Connected Body", previewLabel.c_str())) {
+                    if (ImGui::Selectable("World (0)", static_cast<uint64_t>(j.ConnectedEntityUUID) == 0)) {
+                        j.ConnectedEntityUUID = UUID(0);
+                    }
+                    auto view = m_Scene->GetRegistry().view<RigidBody3D, TagComponent, IDComponent>();
+                    for (auto candidate : view) {
+                        if (candidate == static_cast<entt::entity>(entity)) continue;
+                        const UUID cid = view.get<IDComponent>(candidate).ID;
+                        const std::string& cname = view.get<TagComponent>(candidate).Tag;
+                        const std::string label = cname + "##" + std::to_string(static_cast<uint64_t>(cid));
+                        if (ImGui::Selectable(label.c_str(), j.ConnectedEntityUUID == cid)) {
+                            j.ConnectedEntityUUID = cid;
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+            }
+            ImGui::Checkbox("Auto Configure Anchor B", &j.AutoConfigureConnectedAnchor);
+            ImGui::DragFloat3("Local Anchor A", &j.LocalAnchorA.x, 0.01f);
+            ImGui::BeginDisabled(j.AutoConfigureConnectedAnchor);
+            ImGui::DragFloat3("Local Anchor B", &j.LocalAnchorB.x, 0.01f);
+            ImGui::EndDisabled();
+            ImGui::Checkbox("Collide Connected", &j.CollideConnected);
+            ImGui::DragFloat("Break Force (0 = Inf)", &j.BreakForce, 1.0f, 0.0f, 1000000.0f, "%.1f");
+            ImGui::DragFloat("Break Torque (0 = Inf)", &j.BreakTorque, 1.0f, 0.0f, 1000000.0f, "%.1f");
+            if (j.Broken) {
+                ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "Status: BROKEN");
+            } else if (j.RuntimeHandle.IsValid()) {
+                ImGui::Text("Status: ACTIVE (#%u)", j.RuntimeHandle.Index);
+            }
+            ImGui::PopID();
+        };
+
+        auto teardownJointOnRemove = [&](entt::id_type typeHash) {
+            if (m_Scene && m_PhysicsScene) {
+                SceneJointBridge::TeardownJointComponent(*m_Scene, static_cast<entt::entity>(entity), m_PhysicsScene, typeHash);
+            }
+        };
+
+        DrawComponent<FixedJoint3D>("FixedJoint3D", entity, [&](FixedJoint3D& j) {
+            drawJointCommon("Fixed", j);
+            ImGui::DragFloat3("Local Axis A", &j.LocalAxisA.x, 0.01f);
+            ImGui::DragFloat3("Local Axis B", &j.LocalAxisB.x, 0.01f);
+        }, /*canRemove=*/ true, [&](FixedJoint3D&) {
+            teardownJointOnRemove(entt::type_hash<FixedJoint3D>::value());
+        });
+        DrawComponent<HingeJoint3D>("HingeJoint3D", entity, [&](HingeJoint3D& j) {
+            drawJointCommon("Hinge", j);
+            ImGui::DragFloat3("Local Axis A", &j.LocalAxisA.x, 0.01f);
+            ImGui::DragFloat3("Local Axis B", &j.LocalAxisB.x, 0.01f);
+            ImGui::DragFloat3("Local Normal A", &j.LocalNormalA.x, 0.01f);
+            ImGui::DragFloat3("Local Normal B", &j.LocalNormalB.x, 0.01f);
+            ImGui::Checkbox("Use Limits", &j.UseLimits);
+            ImGui::BeginDisabled(!j.UseLimits);
+            ImGui::DragFloat("Limits Min (deg)", &j.LimitsMinDeg, 1.0f, -180.0f, 0.0f);
+            ImGui::DragFloat("Limits Max (deg)", &j.LimitsMaxDeg, 1.0f, 0.0f, 180.0f);
+            ImGui::EndDisabled();
+            ImGui::DragFloat("Max Friction Torque", &j.MaxFrictionTorque, 0.1f, 0.0f, 10000.0f);
+            const char* motorModes[] = { "Off", "Velocity", "Position" };
+            int mode = static_cast<int>(j.MotorMode);
+            if (ImGui::Combo("Motor Mode", &mode, motorModes, IM_ARRAYSIZE(motorModes))) {
+                j.MotorMode = static_cast<JointMotorMode>(mode);
+            }
+            if (j.MotorMode == JointMotorMode::Velocity) {
+                ImGui::DragFloat("Target Velocity (deg/s)", &j.TargetVelocityDegPerSec, 1.0f);
+            } else if (j.MotorMode == JointMotorMode::Position) {
+                ImGui::DragFloat("Target Angle (deg)", &j.TargetAngleDeg, 1.0f, -180.0f, 180.0f);
+                ImGui::DragFloat("Spring Frequency", &j.SpringFrequency, 0.1f, 0.0f, 100.0f);
+                ImGui::DragFloat("Spring Damping", &j.SpringDamping, 0.05f, 0.0f, 10.0f);
+            }
+            ImGui::DragFloat("Max Motor Torque", &j.MaxMotorTorque, 1.0f, 0.0f, 1000000.0f);
+        }, /*canRemove=*/ true, [&](HingeJoint3D&) {
+            teardownJointOnRemove(entt::type_hash<HingeJoint3D>::value());
+        });
+        DrawComponent<SliderJoint3D>("SliderJoint3D", entity, [&](SliderJoint3D& j) {
+            drawJointCommon("Slider", j);
+            ImGui::DragFloat3("Local Axis A", &j.LocalAxisA.x, 0.01f);
+            ImGui::DragFloat3("Local Axis B", &j.LocalAxisB.x, 0.01f);
+            ImGui::DragFloat3("Local Normal A", &j.LocalNormalA.x, 0.01f);
+            ImGui::DragFloat3("Local Normal B", &j.LocalNormalB.x, 0.01f);
+            ImGui::Checkbox("Use Limits", &j.UseLimits);
+            ImGui::BeginDisabled(!j.UseLimits);
+            ImGui::DragFloat("Limits Min (m)", &j.LimitsMin, 0.05f, -1000.0f, 0.0f);
+            ImGui::DragFloat("Limits Max (m)", &j.LimitsMax, 0.05f, 0.0f, 1000.0f);
+            ImGui::EndDisabled();
+            ImGui::DragFloat("Max Friction Force", &j.MaxFrictionForce, 0.1f, 0.0f, 10000.0f);
+            ImGui::Checkbox("Motor Enabled", &j.MotorEnabled);
+            ImGui::BeginDisabled(!j.MotorEnabled);
+            ImGui::Checkbox("Position Mode", &j.MotorPositionMode);
+            if (j.MotorPositionMode) {
+                ImGui::DragFloat("Target Position (m)", &j.TargetPosition, 0.05f);
+                ImGui::DragFloat("Spring Frequency", &j.SpringFrequency, 0.1f, 0.0f, 100.0f);
+                ImGui::DragFloat("Spring Damping", &j.SpringDamping, 0.05f, 0.0f, 10.0f);
+            } else {
+                ImGui::DragFloat("Target Velocity (m/s)", &j.TargetVelocity, 0.1f);
+            }
+            ImGui::DragFloat("Max Motor Force", &j.MaxMotorForce, 1.0f, 0.0f, 1000000.0f);
+            ImGui::EndDisabled();
+        }, /*canRemove=*/ true, [&](SliderJoint3D&) {
+            teardownJointOnRemove(entt::type_hash<SliderJoint3D>::value());
+        });
+        DrawComponent<DistanceJoint3D>("DistanceJoint3D", entity, [&](DistanceJoint3D& j) {
+            drawJointCommon("Distance", j);
+            ImGui::DragFloat("Min Distance (<0 Auto)", &j.MinDistance, 0.05f, -1.0f, 1000.0f);
+            ImGui::DragFloat("Max Distance (<0 Auto)", &j.MaxDistance, 0.05f, -1.0f, 1000.0f);
+            ImGui::DragFloat("Spring Frequency (0 Rigid)", &j.SpringFrequency, 0.1f, 0.0f, 100.0f);
+            ImGui::DragFloat("Spring Damping", &j.SpringDamping, 0.05f, 0.0f, 10.0f);
+        }, /*canRemove=*/ true, [&](DistanceJoint3D&) {
+            teardownJointOnRemove(entt::type_hash<DistanceJoint3D>::value());
+        });
+        DrawComponent<ConeTwistJoint3D>("ConeTwistJoint3D", entity, [&](ConeTwistJoint3D& j) {
+            drawJointCommon("ConeTwist", j);
+            ImGui::DragFloat3("Twist Axis A", &j.LocalTwistAxisA.x, 0.01f);
+            ImGui::DragFloat3("Twist Axis B", &j.LocalTwistAxisB.x, 0.01f);
+            ImGui::DragFloat3("Plane Axis A", &j.LocalPlaneAxisA.x, 0.01f);
+            ImGui::DragFloat3("Plane Axis B", &j.LocalPlaneAxisB.x, 0.01f);
+            ImGui::DragFloat("Half Cone Angle (deg)", &j.HalfConeAngleDeg, 0.5f, 0.0f, 180.0f);
+            ImGui::DragFloat("Plane Half Cone (deg)", &j.PlaneHalfConeAngleDeg, 0.5f, 0.0f, 180.0f);
+            ImGui::DragFloat("Twist Min (deg)", &j.TwistMinDeg, 0.5f, -180.0f, 180.0f);
+            ImGui::DragFloat("Twist Max (deg)", &j.TwistMaxDeg, 0.5f, -180.0f, 180.0f);
+            ImGui::DragFloat("Max Friction Torque", &j.MaxFrictionTorque, 0.1f, 0.0f, 10000.0f);
+        }, /*canRemove=*/ true, [&](ConeTwistJoint3D&) {
+            teardownJointOnRemove(entt::type_hash<ConeTwistJoint3D>::value());
+        });
+        DrawComponent<SixDOFJoint3D>("SixDOFJoint3D", entity, [&](SixDOFJoint3D& j) {
+            drawJointCommon("SixDOF", j);
+            const char* axisMotions[] = { "Locked", "Limited", "Free" };
+            const char* axisNames[] = { "X", "Y", "Z" };
+            for (int a = 0; a < 3; ++a) {
+                int lm = static_cast<int>(j.LinearMotion[a]);
+                std::string label = std::string("Linear Motion ") + axisNames[a];
+                if (ImGui::Combo(label.c_str(), &lm, axisMotions, IM_ARRAYSIZE(axisMotions))) {
+                    j.LinearMotion[a] = static_cast<SixDOFAxisMotion>(lm);
+                }
+            }
+            for (int a = 0; a < 3; ++a) {
+                int am = static_cast<int>(j.AngularMotion[a]);
+                std::string label = std::string("Angular Motion ") + axisNames[a];
+                if (ImGui::Combo(label.c_str(), &am, axisMotions, IM_ARRAYSIZE(axisMotions))) {
+                    j.AngularMotion[a] = static_cast<SixDOFAxisMotion>(am);
+                }
+            }
+            ImGui::DragFloat3("Linear Limit Min (m)", &j.LinearLimitMin.x, 0.05f);
+            ImGui::DragFloat3("Linear Limit Max (m)", &j.LinearLimitMax.x, 0.05f);
+            ImGui::DragFloat3("Angular Limit Min (deg)", &j.AngularLimitMinDeg.x, 0.5f, -180.0f, 180.0f);
+            ImGui::DragFloat3("Angular Limit Max (deg)", &j.AngularLimitMaxDeg.x, 0.5f, -180.0f, 180.0f);
+        }, /*canRemove=*/ true, [&](SixDOFJoint3D&) {
+            teardownJointOnRemove(entt::type_hash<SixDOFJoint3D>::value());
         });
 
 
@@ -3939,7 +4356,7 @@ namespace Kite {
 
         // --- PHYSICS CATEGORY ---
         items.push_back({
-            "Physics", "CollisionShape3D", "Physics collision shape (Box, Sphere, Cylinder, Cone, Plane)",
+            "Physics", "CollisionShape3D", "Physics collision shape (Box, Sphere, Capsule, Cylinder, Cone, Plane, ConvexHull, Mesh)",
             entity.HasComponent<CollisionShape3D>(), true,
             [&]() {
                 CollisionShapeType shape = CollisionShapeType::Box;
@@ -3958,53 +4375,70 @@ namespace Kite {
             }
         });
         items.push_back({
+            "Physics", "CompoundCollider3D", "Multi-subshape Static or Mutable physics compound collider",
+            entity.HasComponent<CompoundCollider3D>(), true,
+            [&]() {
+                auto& cc = entity.AddComponent<CompoundCollider3D>();
+                cc.SubShapes.emplace_back();
+            }
+        });
+        items.push_back({
             "Physics", "RigidBody3D", "Dynamic or static Jolt physics rigid body for collision & forces",
             entity.HasComponent<RigidBody3D>(), true,
             [&]() {
+                if (!m_Scene) return;
+                auto& tc = entity.GetComponent<TransformComponent>();
+                if (!entity.HasComponent<CollisionShape3D>()) {
+                    CollisionShapeType shape = CollisionShapeType::Box;
+                    glm::vec3 halfExtent = glm::max(tc.Scale * 0.5f, glm::vec3(0.01f));
+                    if (entity.HasComponent<MeshInstance3D>()) {
+                        auto& mc = entity.GetComponent<MeshInstance3D>();
+                        if (mc.VAO == m_SphereMesh || mc.AssetPath == "builtin://sphere") shape = CollisionShapeType::Sphere;
+                        else if (mc.VAO == m_CylinderMesh || mc.AssetPath == "builtin://cylinder") shape = CollisionShapeType::Cylinder;
+                        else if (mc.VAO == m_ConeMesh || mc.AssetPath == "builtin://cone") shape = CollisionShapeType::Cone;
+                        else if (mc.VAO == m_PlaneMesh || mc.AssetPath == "builtin://plane") shape = CollisionShapeType::Plane;
+                    }
+                    entity.AddComponent<CollisionShape3D>(shape, halfExtent);
+                }
+
+                const auto& cs = entity.GetComponent<CollisionShape3D>();
+                const bool isDynamic = (cs.ShapeType != CollisionShapeType::Plane);
+                entity.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, isDynamic);
                 if (m_PhysicsScene) {
-                    auto& tc = entity.GetComponent<TransformComponent>();
-                    if (!entity.HasComponent<CollisionShape3D>()) {
-                        CollisionShapeType shape = CollisionShapeType::Box;
-                        glm::vec3 halfExtent = glm::max(tc.Scale * 0.5f, glm::vec3(0.01f));
-                        if (entity.HasComponent<MeshInstance3D>()) {
-                            auto& mc = entity.GetComponent<MeshInstance3D>();
-                            if (mc.VAO == m_SphereMesh || mc.AssetPath == "builtin://sphere") shape = CollisionShapeType::Sphere;
-                            else if (mc.VAO == m_CylinderMesh || mc.AssetPath == "builtin://cylinder") shape = CollisionShapeType::Cylinder;
-                            else if (mc.VAO == m_ConeMesh || mc.AssetPath == "builtin://cone") shape = CollisionShapeType::Cone;
-                            else if (mc.VAO == m_PlaneMesh || mc.AssetPath == "builtin://plane") shape = CollisionShapeType::Plane;
-                        }
-                        entity.AddComponent<CollisionShape3D>(shape, halfExtent);
-                    }
-
-                    auto& cs = entity.GetComponent<CollisionShape3D>();
-                    BodyID bodyID;
-                    glm::vec3 spawnPos = tc.Translation + tc.Rotation * cs.Offset;
-                    bool isDynamic = (cs.ShapeType != CollisionShapeType::Plane);
-                    switch (cs.ShapeType) {
-                        case CollisionShapeType::Sphere:
-                            bodyID = m_PhysicsScene->CreateSphere(spawnPos, cs.Radius, isDynamic, cs.Friction, cs.Restitution);
-                            break;
-                        case CollisionShapeType::Cylinder:
-                            bodyID = m_PhysicsScene->CreateCylinder(spawnPos, cs.HalfHeight, cs.Radius, isDynamic, cs.Friction, cs.Restitution);
-                            break;
-                        case CollisionShapeType::Cone:
-                            bodyID = m_PhysicsScene->CreateCone(spawnPos, cs.HalfHeight, cs.Radius, isDynamic, cs.Friction, cs.Restitution);
-                            break;
-                        case CollisionShapeType::Plane:
-                            bodyID = m_PhysicsScene->CreatePlane(spawnPos, glm::vec3(0, 1, 0), cs.HalfExtent.x, cs.Friction, cs.Restitution);
-                            break;
-                        case CollisionShapeType::Box:
-                        default:
-                            bodyID = m_PhysicsScene->CreateBox(spawnPos, cs.HalfExtent, isDynamic, cs.Friction, cs.Restitution);
-                            break;
-                    }
-
-                    if (!bodyID.IsInvalid()) {
-                        m_PhysicsScene->SetBodyPositionAndRotation(bodyID, spawnPos, tc.Rotation);
-                    }
-                    entity.AddComponent<RigidBody3D>(bodyID, isDynamic);
+                    ScenePhysicsBridge::CreateBodyForEntity(*m_Scene, static_cast<entt::entity>(entity), m_PhysicsScene);
+                    m_PhysicsScene->OptimizeBroadPhase();
                 }
             }
+        });
+        items.push_back({
+            "Physics", "FixedJoint3D", "Welds two bodies or anchors to the static world",
+            entity.HasComponent<FixedJoint3D>(), true,
+            [&]() { entity.AddComponent<FixedJoint3D>(); }
+        });
+        items.push_back({
+            "Physics", "HingeJoint3D", "Revolute door/wheel joint with limits and motor",
+            entity.HasComponent<HingeJoint3D>(), true,
+            [&]() { entity.AddComponent<HingeJoint3D>(); }
+        });
+        items.push_back({
+            "Physics", "SliderJoint3D", "Prismatic piston joint with limits and motor",
+            entity.HasComponent<SliderJoint3D>(), true,
+            [&]() { entity.AddComponent<SliderJoint3D>(); }
+        });
+        items.push_back({
+            "Physics", "DistanceJoint3D", "Rigid or spring distance constraint between two anchors",
+            entity.HasComponent<DistanceJoint3D>(), true,
+            [&]() { entity.AddComponent<DistanceJoint3D>(); }
+        });
+        items.push_back({
+            "Physics", "ConeTwistJoint3D", "Ball/cone-and-twist limit constraint",
+            entity.HasComponent<ConeTwistJoint3D>(), true,
+            [&]() { entity.AddComponent<ConeTwistJoint3D>(); }
+        });
+        items.push_back({
+            "Physics", "SixDOFJoint3D", "Configurable 6-axis linear and angular constraint",
+            entity.HasComponent<SixDOFJoint3D>(), true,
+            [&]() { entity.AddComponent<SixDOFJoint3D>(); }
         });
 
         // --- SCRIPTS CATEGORY ---

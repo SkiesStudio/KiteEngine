@@ -309,7 +309,8 @@
       "Kite::PluginServices",
       "KiteBCnEncode",
       "Kite::MaterialGraphCompiler",
-      "KiteMeshOptimizer"
+      "KiteMeshOptimizer",
+      "Kite::Physics"
     ],
     "KiteCooker": [
       "Kite::Cooker",
@@ -1003,17 +1004,23 @@
     "Project": [
       "imgui.h"
     ],
+    "UI": [
+      "Jolt/"
+    ],
     "UI2D": [
-      "imgui.h"
+      "imgui.h",
+      "Jolt/"
     ],
     "Scene": [
       "imgui.h"
     ],
     "Runtime": [
-      "imgui.h"
+      "imgui.h",
+      "Jolt/"
     ],
     "Scripts": [
-      "imgui.h"
+      "imgui.h",
+      "Jolt/"
     ],
     "ScriptTooling": [
       "imgui.h"

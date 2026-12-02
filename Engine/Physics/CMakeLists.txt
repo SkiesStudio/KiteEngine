@@ -1,6 +1,10 @@
 add_library(KitePhysics STATIC
     src/PhysicsEngine.cpp
+    src/PhysicsMaterial.cpp
+    src/KiteJoltMaterial.cpp
+    src/PhysicsShapeSerializer.cpp
     src/PhysicsScene.cpp
+    src/PhysicsRagdoll.cpp
     src/JobSystemEnkiTS.cpp
     src/CharacterController.cpp
 )

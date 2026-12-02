@@ -107,6 +107,11 @@ namespace Kite {
         virtual void OnEntityEffectiveStateChanged(Entity entity);
         virtual void OnEntityLayerChanged(Entity entity, u8 newLayer);
         virtual void OnEntityHierarchyChanged(entt::entity entity) { (void)entity; }
+        virtual void OnEntityReparented(entt::entity child, entt::entity previousParent, entt::entity newParent) {
+            (void)previousParent;
+            (void)newParent;
+            OnEntityHierarchyChanged(child);
+        }
 
     public:
 

@@ -34,6 +34,13 @@ namespace Kite {
         u8 LayerIndex = 0;               // Game layer (0..31)
         bool StartEnabled = true;        // Whether controller starts active in simulation
         u64 UserData = 0;                // Entity UUID bound for contact attribution
+        float CoyoteTimeSeconds = 0.10f; // Grace window for jumping after stepping off a ledge
+        float JumpBufferSeconds = 0.10f; // Pre-landing jump input buffer window
+        u32 MaxAirJumps = 0;             // Allowed mid-air jumps after leaving ground (0 = single ground jump)
+        float GroundAcceleration = 40.0f;// Ground horizontal acceleration (m/s^2)
+        float GroundDeceleration = 35.0f;// Ground horizontal deceleration (m/s^2)
+        float AirControl = 0.35f;        // Airborne horizontal steering authority (0..1)
+        float AirDrag = 0.05f;           // Exponential air velocity decay rate (s^-1) when no input is applied
     };
 
     class CharacterController {
@@ -49,9 +56,11 @@ namespace Kite {
         const glm::vec3& GetTargetVelocity() const { return m_TargetHorizontalVelocity; }
 
         void Jump(float jumpSpeed);
+        // Queue an instantaneous velocity impulse (m/s) applied on the next Update() before ExtendedUpdate
+        void AddImpulse(const glm::vec3& impulse);
 
         // Simulation update step
-        void Update(float dt);
+        void Update(float dt, bool bypassAcceleration = false);
 
         // Transform queries & mutations
         glm::vec3 GetPosition() const;
@@ -87,6 +96,10 @@ namespace Kite {
         void SetLayerIndex(u8 layerIndex);
         u8 GetLayerIndex() const { return m_Settings.LayerIndex; }
 
+        // Capsule crouch / resize with optional ceiling clearance check
+        bool CanStandUp(float standingHalfHeight = -1.0f, float standingRadius = -1.0f) const;
+        bool SetCapsuleDimensions(float halfHeight, float radius, bool checkHeadroom = true);
+
         // Raw Jolt CharacterVirtual
         JPH::CharacterVirtual* GetJoltCharacter() { return m_Character.GetPtr(); }
         const JPH::CharacterVirtual* GetJoltCharacter() const { return m_Character.GetPtr(); }
@@ -97,13 +110,21 @@ namespace Kite {
     private:
         PhysicsScene& m_Scene;
         CharacterControllerSettings m_Settings;
+        float m_StandingHalfHeight = 0.65f;
+        float m_StandingRadius = 0.35f;
         JPH::Ref<JPH::CharacterVirtual> m_Character;
         bool m_EnabledInSimulation = true;
 
         glm::vec3 m_TargetHorizontalVelocity{ 0.0f };
+        glm::vec3 m_HorizontalVelocity{ 0.0f };
+        glm::vec3 m_PendingImpulse{ 0.0f };
         float m_VerticalVelocity = 0.0f;
         bool m_JumpRequested = false;
         float m_PendingJumpSpeed = 0.0f;
+        float m_JumpBufferRemaining = 0.0f;
+        float m_TimeSinceGrounded = 999.0f;
+        u32 m_AirJumpsUsed = 0;
+        bool m_HasJumpedSinceGrounded = false;
 
         // Contact listener for dynamic body pushback and contact attribution
         class CharacterContactListenerImpl : public JPH::CharacterContactListener {

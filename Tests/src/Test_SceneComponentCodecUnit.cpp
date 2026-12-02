@@ -232,14 +232,27 @@ namespace {
         rb.MotionType = Kite::BodyMotionType::Kinematic;
         rb.IsDynamic = false;
         rb.Mass = 45.0f;
+        rb.AutoMassFromDensity = true;
         rb.GravityFactor = 0.25f;
 
         auto& col = child.AddComponent<Kite::CollisionShape3D>();
-        col.ShapeType = Kite::CollisionShapeType::Sphere;
+        col.ShapeType = Kite::CollisionShapeType::Capsule;
         col.Radius = 1.25f;
+        col.HalfHeight = 1.75f;
+        col.CapsuleAxis = 2;
+        col.Offset = { 0.25f, -0.5f, 0.75f };
+        col.Rotation = glm::normalize(glm::angleAxis(glm::radians(35.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
         col.Friction = 0.8f;
         col.Restitution = 0.3f;
+        col.Density = 2400.0f;
+        col.FrictionCombine = Kite::PhysicsCombineMode::Max;
+        col.RestitutionCombine = Kite::PhysicsCombineMode::Min;
+        col.SurfaceTag = "MetalHull";
+        col.PhysicsMaterialPath = "assets/physics/metal.kiteasset";
+        col.PhysicsMaterialAsset = Kite::UUID(555666ULL);
+        col.CookedShapePath = "cooked/hull_555666.kitephys";
         col.IsTrigger = true;
+        col.AutoFitToMesh = true;
 
         // ScriptStackComponent with all 6 field maps and escaped string characters
         auto& scripts = child.AddComponent<Kite::ScriptStackComponent>();
@@ -257,6 +270,32 @@ namespace {
         scripts.Slots.push_back(std::move(slot));
 
         // Audio
+        auto& cc3d = child.AddComponent<Kite::CompoundCollider3D>();
+        cc3d.AllowRuntimeShapeMutation = true;
+        {
+            Kite::CompoundSubShapeEntry e0;
+            e0.ShapeType = Kite::CollisionShapeType::Box;
+            e0.HalfExtent = { 0.8f, 0.2f, 0.4f };
+            e0.Offset = { 1.0f, 0.0f, 0.0f };
+            e0.Rotation = glm::normalize(glm::angleAxis(glm::radians(25.0f), glm::vec3(0.0f, 0.0f, 1.0f)));
+            e0.Density = 3200.0f;
+            e0.SurfaceTag = "Alloy";
+            e0.SubShapeTag = "WingArm";
+            e0.IsTrigger = false;
+            cc3d.SubShapes.push_back(e0);
+
+            Kite::CompoundSubShapeEntry e1;
+            e1.ShapeType = Kite::CollisionShapeType::Capsule;
+            e1.Radius = 0.25f;
+            e1.HalfHeight = 0.6f;
+            e1.CapsuleAxis = 0;
+            e1.Offset = { -0.5f, 0.5f, 0.0f };
+            e1.SurfaceTag = "SensorPad";
+            e1.SubShapeTag = "TriggerZone";
+            e1.IsTrigger = true;
+            cc3d.SubShapes.push_back(e1);
+        }
+
         child.AddComponent<Kite::AudioListenerComponent>(false);
         auto& asc = child.AddComponent<Kite::AudioSourceComponent>("assets/audio/step.wav", false, true, 0.7f);
         asc.Attenuation = Kite::AttenuationModel::Linear;
@@ -364,7 +403,24 @@ namespace {
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::CameraComponent>().PostProcess.BloomIntensity == 1.45f, "Camera postprocess mismatch");
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::DDGIProbeGridComponent>().GridDimensions == glm::ivec3(8, 4, 12), "DDGI GridDimensions mismatch");
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::RigidBody3D>().MotionType == Kite::BodyMotionType::Kinematic, "RigidBody3D mismatch");
+        CODEC_TEST_CHECK(dstChild.GetComponent<Kite::RigidBody3D>().AutoMassFromDensity, "RigidBody3D AutoMassFromDensity mismatch");
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::CollisionShape3D>().IsTrigger, "CollisionShape3D mismatch");
+        CODEC_TEST_CHECK(dstChild.GetComponent<Kite::CollisionShape3D>().ShapeType == Kite::CollisionShapeType::Capsule, "CollisionShape3D ShapeType Capsule mismatch");
+        CODEC_TEST_CHECK(dstChild.GetComponent<Kite::CollisionShape3D>().CapsuleAxis == 2, "CollisionShape3D CapsuleAxis mismatch");
+        CODEC_TEST_CHECK(dstChild.GetComponent<Kite::CollisionShape3D>().AutoFitToMesh, "CollisionShape3D AutoFitToMesh mismatch");
+        CODEC_TEST_CHECK(dstChild.GetComponent<Kite::CollisionShape3D>().CookedShapePath == "cooked/hull_555666.kitephys", "CollisionShape3D CookedShapePath mismatch");
+        CODEC_TEST_CHECK(Near(dstChild.GetComponent<Kite::CollisionShape3D>().Density, 2400.0f), "CollisionShape3D Density mismatch");
+        CODEC_TEST_CHECK(dstChild.GetComponent<Kite::CollisionShape3D>().FrictionCombine == Kite::PhysicsCombineMode::Max, "CollisionShape3D FrictionCombine mismatch");
+        CODEC_TEST_CHECK(dstChild.GetComponent<Kite::CollisionShape3D>().RestitutionCombine == Kite::PhysicsCombineMode::Min, "CollisionShape3D RestitutionCombine mismatch");
+        CODEC_TEST_CHECK(dstChild.GetComponent<Kite::CollisionShape3D>().SurfaceTag == "MetalHull", "CollisionShape3D SurfaceTag mismatch");
+        CODEC_TEST_CHECK(dstChild.GetComponent<Kite::CollisionShape3D>().PhysicsMaterialPath == "assets/physics/metal.kiteasset", "CollisionShape3D PhysicsMaterialPath mismatch");
+        CODEC_TEST_CHECK(dstChild.GetComponent<Kite::CollisionShape3D>().PhysicsMaterialAsset == Kite::UUID(555666ULL), "CollisionShape3D PhysicsMaterialAsset mismatch");
+        CODEC_TEST_CHECK(NearVec3(dstChild.GetComponent<Kite::CollisionShape3D>().Offset, { 0.25f, -0.5f, 0.75f }), "CollisionShape3D Offset mismatch");
+        {
+            const glm::quat expectedRot = glm::normalize(glm::angleAxis(glm::radians(35.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
+            const glm::quat actualRot = dstChild.GetComponent<Kite::CollisionShape3D>().Rotation;
+            CODEC_TEST_CHECK(std::abs(glm::dot(expectedRot, actualRot)) > 0.9999f, "CollisionShape3D Rotation snapshot mismatch");
+        }
         const auto* dstSlot = dstChild.GetComponent<Kite::ScriptStackComponent>().PrimarySlot();
         CODEC_TEST_CHECK(dstSlot && dstSlot->StringFields.at("Greeting") == "line1\n\"quoted\"\\slash", "Escaped StringField mismatch");
         CODEC_TEST_CHECK(dstSlot && dstSlot->EntityFields.at("Target") == Kite::UUID(1001), "EntityField mismatch");
@@ -376,6 +432,28 @@ namespace {
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::VFXComponent>().EffectAsset == Kite::UUID(334455), "VFX reference mismatch");
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::FootIKComponent>().Config.Feet.size() == 2, "FootIK feet count mismatch");
         CODEC_TEST_CHECK(Near(dstChild.GetComponent<Kite::FootIKComponent>().Config.Feet[0].Weight, 0.85f), "FootIK weight mismatch");
+        CODEC_TEST_CHECK(dstChild.HasComponent<Kite::CompoundCollider3D>(), "CompoundCollider3D missing in snapshot round-trip");
+        {
+            const auto& dstCC = dstChild.GetComponent<Kite::CompoundCollider3D>();
+            CODEC_TEST_CHECK(dstCC.AllowRuntimeShapeMutation, "CompoundCollider3D AllowRuntimeShapeMutation mismatch");
+            CODEC_TEST_CHECK(dstCC.SubShapes.size() == 2, "CompoundCollider3D SubShapes size mismatch");
+            CODEC_TEST_CHECK(dstCC.SubShapes[0].ShapeType == Kite::CollisionShapeType::Box &&
+                NearVec3(dstCC.SubShapes[0].HalfExtent, { 0.8f, 0.2f, 0.4f }) &&
+                NearVec3(dstCC.SubShapes[0].Offset, { 1.0f, 0.0f, 0.0f }) &&
+                Near(dstCC.SubShapes[0].Density, 3200.0f) &&
+                dstCC.SubShapes[0].SurfaceTag == "Alloy" &&
+                dstCC.SubShapes[0].SubShapeTag == "WingArm" &&
+                !dstCC.SubShapes[0].IsTrigger,
+                "CompoundCollider3D subshape 0 mismatch");
+            CODEC_TEST_CHECK(dstCC.SubShapes[1].ShapeType == Kite::CollisionShapeType::Capsule &&
+                dstCC.SubShapes[1].CapsuleAxis == 0 &&
+                Near(dstCC.SubShapes[1].Radius, 0.25f) &&
+                Near(dstCC.SubShapes[1].HalfHeight, 0.6f) &&
+                dstCC.SubShapes[1].SurfaceTag == "SensorPad" &&
+                dstCC.SubShapes[1].SubShapeTag == "TriggerZone" &&
+                dstCC.SubShapes[1].IsTrigger,
+                "CompoundCollider3D subshape 1 mismatch");
+        }
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::UICanvasComponent>().RenderTargetId == "rt://hud", "UICanvas mismatch");
         return true;
     }
@@ -496,6 +574,30 @@ namespace {
         policy.MaxDeferralTicks = 17;
         policy.Priority = -42;
 
+        auto& eCol = e.AddComponent<Kite::CollisionShape3D>(Kite::CollisionShapeType::Box, glm::vec3(1.0f, 0.5f, 2.0f));
+        eCol.Offset = { 0.5f, 1.25f, -0.25f };
+        eCol.Rotation = glm::normalize(glm::angleAxis(glm::radians(60.0f), glm::vec3(0.0f, 0.0f, 1.0f)));
+
+        auto& eCC = e.AddComponent<Kite::CompoundCollider3D>();
+        eCC.AllowRuntimeShapeMutation = true;
+        {
+            Kite::CompoundSubShapeEntry s0;
+            s0.ShapeType = Kite::CollisionShapeType::Box;
+            s0.HalfExtent = { 0.5f, 0.25f, 0.5f };
+            s0.SurfaceTag = "MetalArm";
+            s0.SubShapeTag = "Left";
+            eCC.SubShapes.push_back(s0);
+
+            Kite::CompoundSubShapeEntry s1;
+            s1.ShapeType = Kite::CollisionShapeType::Capsule;
+            s1.Radius = 0.2f;
+            s1.HalfHeight = 0.4f;
+            s1.CapsuleAxis = 0;
+            s1.IsTrigger = true;
+            s1.SurfaceTag = "Zone";
+            eCC.SubShapes.push_back(s1);
+        }
+
         auto& vfx = e.AddComponent<Kite::VFXComponent>();
         vfx.BindingMode = Kite::VFXBindingMode::Inline;
         vfx.InlineDefinition.Name = "InlineSmoke";
@@ -582,6 +684,17 @@ namespace {
         CODEC_TEST_CHECK(dstE1.HasComponent<Kite::DecalVolumeComponent>() &&
             dstE1.GetComponent<Kite::DecalVolumeComponent>().AuthoredEquals(m24Decal),
             "DecalVolumeComponent fields lost across YAML round-trip");
+        CODEC_TEST_CHECK(dstE1.HasComponent<Kite::CollisionShape3D>() &&
+            NearVec3(dstE1.GetComponent<Kite::CollisionShape3D>().Offset, eCol.Offset) &&
+            std::abs(glm::dot(dstE1.GetComponent<Kite::CollisionShape3D>().Rotation, eCol.Rotation)) > 0.9999f,
+            "Canonical scene YAML round-trips CollisionShape3D Rotation and Offset");
+        CODEC_TEST_CHECK(dstE1.HasComponent<Kite::CompoundCollider3D>() &&
+            dstE1.GetComponent<Kite::CompoundCollider3D>().AllowRuntimeShapeMutation &&
+            dstE1.GetComponent<Kite::CompoundCollider3D>().SubShapes.size() == 2 &&
+            dstE1.GetComponent<Kite::CompoundCollider3D>().SubShapes[1].CapsuleAxis == 0 &&
+            dstE1.GetComponent<Kite::CompoundCollider3D>().SubShapes[1].IsTrigger &&
+            dstE1.GetComponent<Kite::CompoundCollider3D>().SubShapes[0].SurfaceTag == "MetalArm",
+            "Canonical scene YAML round-trips CompoundCollider3D");
         CODEC_TEST_CHECK(dst->HasPassiveSections(dstE1), "Passive section lost");
 
         auto dstE2 = dst->GetEntityByUUID(Kite::UUID(4002));

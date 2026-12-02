@@ -140,6 +140,98 @@ bool Test_TerrainPhysicsCollider() {
     return true;
 }
 
+bool Test_TerrainSplatmapSurfaceMaterialsAndLayer() {
+    auto& reg = Kite::SurfaceTagRegistry::Get();
+    const Kite::u32 grassId = reg.Register("Grass");
+    const Kite::u32 dirtId = reg.Register("Dirt");
+    const Kite::u32 gravelId = reg.Register("Gravel");
+    const Kite::u32 rockId = reg.Register("Rock");
+    TEST_CHECK(grassId != 0 && rockId != 0 && dirtId != 0 && gravelId != 0, "Splat surface tags must be non-zero");
+    TEST_CHECK(grassId != rockId && dirtId != gravelId, "Splat surface tags must be distinct");
+
+    Kite::PhysicsScene physicsScene;
+
+    // 1. Square HeightField terrain with 2 splatmap layers (x < 8: Grass, x >= 8: Rock) on Layer 2
+    {
+        Kite::Terrain::TerrainData terrain(16, 16, 1.0f, 1.0f);
+        terrain.GenerateFlat(0.0f);
+        for (Kite::u32 z = 0; z < 16; ++z) {
+            for (Kite::u32 x = 0; x < 16; ++x) {
+                const glm::vec4 w = (x < 8)
+                    ? glm::vec4(1.0f, 0.0f, 0.0f, 0.0f)
+                    : glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+                terrain.SetSplatWeight(x, z, w);
+            }
+        }
+
+        Kite::Terrain::TerrainColliderSettings settings;
+        settings.LayerIndex = 2;
+        settings.SplatMaterials[0].SurfaceTag = "Grass";
+        settings.SplatMaterials[0].Friction = 0.8f;
+        settings.SplatMaterials[3].SurfaceTag = "Rock";
+        settings.SplatMaterials[3].Friction = 0.4f;
+
+        Kite::BodyID bodyID = Kite::Terrain::TerrainCollider::CreateTerrainCollider(terrain, physicsScene, settings);
+        TEST_CHECK(!bodyID.IsInvalid(), "Square splatmap terrain collider must be valid");
+
+        // Layer filtering check: layer 0 mask misses layer-2 terrain; layer 2 mask hits
+        const glm::vec3 grassRayOrigin = terrain.GridToWorld(3, 7) + glm::vec3(0.5f, 10.0f, 0.5f);
+        const glm::vec3 rockRayOrigin = terrain.GridToWorld(11, 7) + glm::vec3(0.5f, 10.0f, 0.5f);
+
+        Kite::RayCastHit missedHit{};
+        TEST_CHECK(!physicsScene.CastRay(grassRayOrigin, glm::vec3(0.0f, -1.0f, 0.0f), 30.0f, missedHit, (1u << 0)),
+                   "Ray filtered to layer 0 must not hit layer-2 terrain");
+
+        Kite::RayCastHit hitGrass{};
+        Kite::RayCastHit hitRock{};
+        TEST_CHECK(physicsScene.CastRay(grassRayOrigin, glm::vec3(0.0f, -1.0f, 0.0f), 30.0f, hitGrass, (1u << 2)),
+                   "Ray must hit Grass zone of terrain");
+        TEST_CHECK(physicsScene.CastRay(rockRayOrigin, glm::vec3(0.0f, -1.0f, 0.0f), 30.0f, hitRock, (1u << 2)),
+                   "Ray must hit Rock zone of terrain");
+        TEST_CHECK(hitGrass.SurfaceTagId == grassId, "Grass zone raycast must return Grass SurfaceTagId");
+        TEST_CHECK(hitRock.SurfaceTagId == rockId, "Rock zone raycast must return Rock SurfaceTagId");
+        TEST_CHECK(hitGrass.SurfaceTagId != hitRock.SurfaceTagId, "2 splatmap layers must return distinct SurfaceTagIds");
+
+        Kite::Terrain::TerrainCollider::DestroyTerrainCollider(bodyID, physicsScene);
+    }
+
+    // 2. Non-square MeshShape fallback terrain (z < 6: Dirt, z >= 6: Gravel)
+    {
+        Kite::Terrain::TerrainData nonSquare(16, 12, 1.0f, 1.0f);
+        nonSquare.GenerateFlat(-2.0f);
+        for (Kite::u32 z = 0; z < 12; ++z) {
+            for (Kite::u32 x = 0; x < 16; ++x) {
+                const glm::vec4 w = (z < 6)
+                    ? glm::vec4(0.0f, 1.0f, 0.0f, 0.0f)
+                    : glm::vec4(0.0f, 0.0f, 1.0f, 0.0f);
+                nonSquare.SetSplatWeight(x, z, w);
+            }
+        }
+
+        Kite::Terrain::TerrainColliderSettings settings;
+        settings.LayerIndex = 1;
+        Kite::BodyID bodyID = Kite::Terrain::TerrainCollider::CreateTerrainCollider(nonSquare, physicsScene, settings);
+        TEST_CHECK(!bodyID.IsInvalid(), "Non-square terrain collider must be valid");
+
+        const glm::vec3 dirtRayOrigin = nonSquare.GridToWorld(7, 2) + glm::vec3(0.5f, 10.0f, 0.5f);
+        const glm::vec3 gravelRayOrigin = nonSquare.GridToWorld(7, 8) + glm::vec3(0.5f, 10.0f, 0.5f);
+
+        Kite::RayCastHit hitDirt{};
+        Kite::RayCastHit hitGravel{};
+        TEST_CHECK(physicsScene.CastRay(dirtRayOrigin, glm::vec3(0.0f, -1.0f, 0.0f), 30.0f, hitDirt, (1u << 1)),
+                   "Ray must hit Dirt zone on non-square terrain");
+        TEST_CHECK(physicsScene.CastRay(gravelRayOrigin, glm::vec3(0.0f, -1.0f, 0.0f), 30.0f, hitGravel, (1u << 1)),
+                   "Ray must hit Gravel zone on non-square terrain");
+        TEST_CHECK(hitDirt.SurfaceTagId == dirtId, "Non-square Dirt hit must return Dirt SurfaceTagId");
+        TEST_CHECK(hitGravel.SurfaceTagId == gravelId, "Non-square Gravel hit must return Gravel SurfaceTagId");
+
+        Kite::Terrain::TerrainCollider::DestroyTerrainCollider(bodyID, physicsScene);
+    }
+
+    std::cout << "[PASS] Test_TerrainSplatmapSurfaceMaterialsAndLayer\n";
+    return true;
+}
+
 bool Test_TerrainSplineCarver() {
     Kite::Terrain::TerrainData data(64, 64, 1.0f, 1.0f);
     data.GenerateHills(0.05f, 10.0f, 2);
@@ -235,6 +327,7 @@ int main(int argc, char** argv) {
     if (!Test_TerrainDataMath()) return 1;
     if (!Test_TerrainChunking()) return 1;
     if (!Test_TerrainPhysicsCollider()) return 1;
+    if (!Test_TerrainSplatmapSurfaceMaterialsAndLayer()) return 1;
     if (!Test_TerrainSplineCarver()) return 1;
     if (!Test_TerrainSculpting()) return 1;
     if (!Test_TerrainSerializationAndCloning()) return 1;
