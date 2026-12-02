@@ -3,6 +3,7 @@ add_library(KiteCookerLib STATIC
     src/CookGraphBuilder.cpp
     src/DerivedCacheStore.cpp
     src/GeometryCooker.cpp
+    src/PhysicsShapeCooker.cpp
     src/ProjectCooker.cpp
     src/ShaderPrewarmer.cpp
     src/TextureCooker.cpp
@@ -17,6 +18,7 @@ target_link_libraries(KiteCookerLib
     PUBLIC
         Kite::Core
         Kite::Asset
+        Kite::Physics
         Kite::Project
     PRIVATE
         Kite::SceneData

@@ -163,7 +163,7 @@ Milestone 27 turns KiteEngine's Physics stack into a **deterministic, header-iso
   - Aggregate child `CollisionShape3D` subtrees (stopping at child `RigidBody3D`) into `JPH::StaticCompoundShape`; support explicit `CompoundCollider3D` (`Static`/`Mutable`) with per-subshape offset, rotation, trigger flag, and material.
   - Trigger compound rebuild when children/shapes are added, removed, or reparented (`OnEntityHierarchyChanged`).
   - **Acceptance:** An L-shaped compound dynamic body tips over accurately based on asymmetric mass distribution and fires subshape-accurate `SurfaceTagId` hits.
-- [ ] **M27-D2.1 (`C27-12`) — Offline `PhysicsShapeCooker` (`KTDC` `PHYS`):**
+- [x] **M27-D2.1 (`C27-12`) — Offline `PhysicsShapeCooker` (`KTDC` `PHYS`):**
   - Allow `Cooker -> Kite::Physics` in `Engine/Cooker/CMakeLists.txt` and `scripts/architecture_rules.json` (CPU-only, zero GPU/ImGui).
   - Cook static `Mesh` and dynamic `ConvexHull` shapes into `KTDC` `PHYS` (`META` + `SHAP` binary blobs via `JPH::Shape::SaveBinaryState`) and wire `PhysicsScene::RestoreCookedShape` (`sRestoreFromBinaryState`) at Runtime.
   - **Acceptance:** `PhysicsShapeCooker` produces deterministic `KTDC` `PHYS` payloads; corrupt/version-mismatched blobs fall back cleanly in Editor and fail safely in strict packaged mode.

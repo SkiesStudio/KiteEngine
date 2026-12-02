@@ -309,7 +309,8 @@
       "Kite::PluginServices",
       "KiteBCnEncode",
       "Kite::MaterialGraphCompiler",
-      "KiteMeshOptimizer"
+      "KiteMeshOptimizer",
+      "Kite::Physics"
     ],
     "KiteCooker": [
       "Kite::Cooker",

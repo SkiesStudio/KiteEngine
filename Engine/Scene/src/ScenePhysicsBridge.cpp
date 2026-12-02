@@ -234,30 +234,42 @@ namespace Kite {
                 }
                 case CollisionShapeType::ConvexHull:
                 case CollisionShapeType::Mesh: {
-                    if (!registry.all_of<MeshInstance3D>(sourceEntity)) {
-                        KITE_CORE_WARN("ScenePhysicsBridge: entity {0} requires MeshInstance3D for ConvexHull/Mesh collider",
-                                       static_cast<u32>(sourceEntity));
-                        return false;
-                    }
-                    resolvedMeshSource = ResolveMeshSourceCPU(registry.get<MeshInstance3D>(sourceEntity));
-                    if (!resolvedMeshSource || resolvedMeshSource->Vertices.empty()) {
-                        KITE_CORE_WARN("ScenePhysicsBridge: entity {0} has no valid MeshSourceData for ConvexHull/Mesh collider",
-                                       static_cast<u32>(sourceEntity));
-                        return false;
-                    }
-                    if (effectiveShape.ShapeType == CollisionShapeType::Mesh && resolvedMeshSource->Indices.size() < 3) {
-                        KITE_CORE_WARN("ScenePhysicsBridge: entity {0} Mesh collider requires triangle indices",
-                                       static_cast<u32>(sourceEntity));
-                        return false;
-                    }
                     shapeDesc.Kind = (effectiveShape.ShapeType == CollisionShapeType::ConvexHull)
                         ? PhysicsShapeKind::ConvexHull
                         : PhysicsShapeKind::Mesh;
                     shapeDesc.Scale = absScale;
-                    shapeDesc.GeometryHash = MeshSourceRevision(*resolvedMeshSource);
-                    outEntry.OwnedMeshSource = std::move(resolvedMeshSource);
-                    outEntry.Desc.MeshVertices = outEntry.OwnedMeshSource->Vertices;
-                    outEntry.Desc.MeshIndices = outEntry.OwnedMeshSource->Indices;
+                    shapeDesc.CookedShapePath = effectiveShape.CookedShapePath;
+                    const bool hasCooked = !effectiveShape.CookedShapePath.empty();
+                    if (!hasCooked || !FileSystem::IsStrictPackageMode()) {
+                        if (registry.all_of<MeshInstance3D>(sourceEntity)) {
+                            resolvedMeshSource = ResolveMeshSourceCPU(registry.get<MeshInstance3D>(sourceEntity));
+                        }
+                    }
+                    if (!hasCooked) {
+                        if (!registry.all_of<MeshInstance3D>(sourceEntity)) {
+                            KITE_CORE_WARN("ScenePhysicsBridge: entity {0} requires MeshInstance3D or CookedShapePath for ConvexHull/Mesh collider",
+                                           static_cast<u32>(sourceEntity));
+                            return false;
+                        }
+                        if (!resolvedMeshSource || resolvedMeshSource->Vertices.empty()) {
+                            KITE_CORE_WARN("ScenePhysicsBridge: entity {0} has no valid MeshSourceData for ConvexHull/Mesh collider",
+                                           static_cast<u32>(sourceEntity));
+                            return false;
+                        }
+                        if (effectiveShape.ShapeType == CollisionShapeType::Mesh && resolvedMeshSource->Indices.size() < 3) {
+                            KITE_CORE_WARN("ScenePhysicsBridge: entity {0} Mesh collider requires triangle indices",
+                                           static_cast<u32>(sourceEntity));
+                            return false;
+                        }
+                    }
+                    if (resolvedMeshSource && !resolvedMeshSource->Vertices.empty()) {
+                        if (effectiveShape.ShapeType != CollisionShapeType::Mesh || resolvedMeshSource->Indices.size() >= 3) {
+                            shapeDesc.GeometryHash = MeshSourceRevision(*resolvedMeshSource);
+                            outEntry.OwnedMeshSource = std::move(resolvedMeshSource);
+                            outEntry.Desc.MeshVertices = outEntry.OwnedMeshSource->Vertices;
+                            outEntry.Desc.MeshIndices = outEntry.OwnedMeshSource->Indices;
+                        }
+                    }
                     return true;
                 }
                 default:

@@ -260,6 +260,9 @@ namespace Kite {
 
         // Unified shape-cached body creation & legacy primitive convenience forwards
         PhysicsBodyHandle CreateBody(const BodyDesc& desc);
+        JPH::ShapeRefC RestoreCookedShape(std::string_view vfsPath,
+                                            const ShapeDesc* overrideDesc = nullptr,
+                                            std::string* outDiagnostic = nullptr) const;
         bool BatchReadBodyPoses(std::span<const PhysicsBodyHandle> bodies, std::span<BodyPoseResult> outPoses) const;
 
         PhysicsShapeCache& GetShapeCache() { return m_ShapeCache; }

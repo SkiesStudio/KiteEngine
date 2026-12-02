@@ -1949,6 +1949,16 @@ list(APPEND KITE_TEST_TARGETS KiteDerivedCacheUnitTests)
 add_test(NAME DerivedCacheUnitTests COMMAND $<TARGET_FILE:KiteDerivedCacheUnitTests>)
 set_tests_properties(DerivedCacheUnitTests PROPERTIES LABELS "cooker;cache;cpu" TIMEOUT 60)
 
+add_executable(KitePhysicsCookerUnitTests EXCLUDE_FROM_ALL src/Test_PhysicsCookerUnit.cpp)
+target_link_libraries(KitePhysicsCookerUnitTests PRIVATE
+    Kite::Cooker Kite::Core Kite::Asset Kite::Physics Kite::SceneData Kite::Scene Kite::Project)
+if(MSVC)
+    target_compile_options(KitePhysicsCookerUnitTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND KITE_TEST_TARGETS KitePhysicsCookerUnitTests)
+add_test(NAME PhysicsCookerUnitTests COMMAND $<TARGET_FILE:KitePhysicsCookerUnitTests>)
+set_tests_properties(PhysicsCookerUnitTests PROPERTIES LABELS "cooker;physics;cpu;m27" TIMEOUT 60)
+
 add_executable(KitePackageV2UnitTests EXCLUDE_FROM_ALL src/Test_PackageV2Unit.cpp)
 target_link_libraries(KitePackageV2UnitTests PRIVATE Kite::Core)
 target_compile_definitions(KitePackageV2UnitTests PRIVATE KITE_TEST_WORKSPACE_DIR="${CMAKE_CURRENT_BINARY_DIR}/Work/$<CONFIG>")

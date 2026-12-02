@@ -1,6 +1,9 @@
 #include <Kite/PhysicsScene.hpp>
 #include <Kite/PhysicsEngine.hpp>
 #include <Kite/KiteJoltMaterial.hpp>
+#include <Kite/PhysicsShapeSerializer.hpp>
+#include <Kite/FileSystem.hpp>
+#include <Kite/Path.hpp>
 #include <Jolt/Renderer/DebugRenderer.h>
 #include <Kite/Log.hpp>
 
@@ -270,140 +273,104 @@ namespace Kite {
             return WrapShapeWithOffsetRotation(currentShape.GetPtr(), rawOffset, rawRotation, shapeLabel);
         }
 
-        JPH::ShapeSettings::ShapeResult BuildConvexHullResult(std::span<const glm::vec3> vertices,
-                                                              f32 maxConvexRadius,
-                                                              f32 hullTolerance,
-                                                              f32 density,
-                                                              const JPH::PhysicsMaterial* material) {
-            JPH::Array<JPH::Vec3> pts;
-            pts.reserve(vertices.size());
-            glm::vec3 minB(1e30f), maxB(-1e30f);
-            for (const glm::vec3& v : vertices) {
-                if (!IsFiniteVec3Local(v)) continue;
-                pts.push_back(ToJolt(v));
-                minB = glm::min(minB, v);
-                maxB = glm::max(maxB, v);
+        JPH::RefConst<KiteJoltMaterial> BuildJoltMaterialFromDesc(const ShapeDesc& s) {
+            if (!s.HasCustomMaterial && !s.IsTrigger && std::abs(s.Density - 1000.0f) <= 1e-4f) {
+                return nullptr;
             }
-            if (pts.size() < 4) {
-                JPH::ShapeSettings::ShapeResult err;
-                err.SetError("ConvexHull requires at least 4 valid vertices");
-                return err;
+            PhysicsMaterial mat;
+            std::string resolvedTag = SurfaceTagRegistry::Get().Resolve(s.SurfaceTagId);
+            if (resolvedTag.empty()) {
+                resolvedTag = "Default";
             }
-
-            auto tryCreate = [&](const JPH::Array<JPH::Vec3>& candidates, float tol) {
-                JPH::ConvexHullShapeSettings settings(candidates, maxConvexRadius, material);
-                settings.mHullTolerance = std::max(1.0e-5f, tol);
-                settings.SetDensity(density);
-                return settings.Create();
-            };
-
-            JPH::ShapeSettings::ShapeResult res = tryCreate(pts, hullTolerance);
-            if (!res.HasError()) {
-                return res;
-            }
-
-            // Fallback for high-vertex meshes hitting cMaxPointsInHull (256): spatially quantize onto a bounded grid.
-            const glm::vec3 extent = glm::max(maxB - minB, glm::vec3(1e-3f));
-            const float diag = glm::length(extent);
-            const size_t gridRes = 5;
-            std::vector<bool> occupied(gridRes * gridRes * gridRes, false);
-            JPH::Array<JPH::Vec3> decimated;
-            decimated.reserve(gridRes * gridRes * gridRes);
-            for (const glm::vec3& v : vertices) {
-                if (!IsFiniteVec3Local(v)) continue;
-                const glm::vec3 norm = (v - minB) / extent;
-                const size_t ix = std::min<size_t>(gridRes - 1, static_cast<size_t>(std::max(0.0f, norm.x) * (gridRes - 1)));
-                const size_t iy = std::min<size_t>(gridRes - 1, static_cast<size_t>(std::max(0.0f, norm.y) * (gridRes - 1)));
-                const size_t iz = std::min<size_t>(gridRes - 1, static_cast<size_t>(std::max(0.0f, norm.z) * (gridRes - 1)));
-                const size_t cell = (iz * gridRes + iy) * gridRes + ix;
-                if (!occupied[cell]) {
-                    occupied[cell] = true;
-                    decimated.push_back(ToJolt(v));
-                }
-            }
-            if (decimated.size() >= 4) {
-                JPH::ShapeSettings::ShapeResult fallbackRes = tryCreate(decimated, std::max(hullTolerance, diag * 1.0e-3f));
-                if (!fallbackRes.HasError()) {
-                    return fallbackRes;
-                }
-            }
-            return res;
+            mat.Name = resolvedTag;
+            mat.SurfaceTag = resolvedTag;
+            mat.Friction = s.Friction;
+            mat.Restitution = s.Restitution;
+            mat.Density = s.Density;
+            mat.FrictionCombine = s.FrictionCombine;
+            mat.RestitutionCombine = s.RestitutionCombine;
+            return new KiteJoltMaterial(mat, s.MaterialAssetID, s.SurfaceTagId, s.IsTrigger);
         }
 
-        JPH::ShapeSettings::ShapeResult BuildMeshResult(std::span<const glm::vec3> vertices,
-                                                        std::span<const u32> indices,
-                                                        const JPH::PhysicsMaterial* material) {
-            if (vertices.size() < 3 || indices.size() < 3) {
-                JPH::ShapeSettings::ShapeResult err;
-                err.SetError("Mesh collider requires at least 3 vertices and 1 triangle");
-                return err;
+        const JPH::Shape* UnwrapDecoratedLeaf(const JPH::Shape* shape) {
+            while (shape && shape->GetType() == JPH::EShapeType::Decorated) {
+                shape = static_cast<const JPH::DecoratedShape*>(shape)->GetInnerShape();
             }
+            return shape;
+        }
 
-            JPH::VertexList joltVerts;
-            joltVerts.reserve(vertices.size());
-            std::vector<bool> validVert(vertices.size(), false);
-            for (size_t i = 0; i < vertices.size(); ++i) {
-                const glm::vec3& v = vertices[i];
-                if (IsFiniteVec3Local(v)) {
-                    joltVerts.emplace_back(v.x, v.y, v.z);
-                    validVert[i] = true;
-                } else {
-                    joltVerts.emplace_back(0.0f, 0.0f, 0.0f);
+        void ApplyRuntimeMaterialToRestoredLeaf(const JPH::Shape* rootShape, const ShapeDesc& s) {
+            const JPH::Shape* leafConst = UnwrapDecoratedLeaf(rootShape);
+            if (!leafConst) return;
+            const auto joltMat = BuildJoltMaterialFromDesc(s);
+            if (!joltMat) return;
+            JPH::PhysicsMaterialRefC matList[1] = { JPH::PhysicsMaterialRefC(joltMat.GetPtr()) };
+            auto* leaf = const_cast<JPH::Shape*>(leafConst);
+            if (leaf->GetType() == JPH::EShapeType::Convex || leaf->GetType() == JPH::EShapeType::Mesh) {
+                leaf->RestoreMaterialState(matList, 1u);
+            }
+        }
+
+        JPH::ShapeRefC RestoreCookedShapeInternal(std::string_view vfsPath,
+                                                  const ShapeDesc* overrideDesc,
+                                                  std::string* outDiagnostic) {
+            if (vfsPath.empty()) {
+                if (outDiagnostic) *outDiagnostic = "Empty cooked physics shape path";
+                return nullptr;
+            }
+            const std::filesystem::path fsPath = PathFromUtf8(std::string(vfsPath));
+            const std::vector<uint8_t> bytes = FileSystem::ReadBinaryFile(fsPath);
+            if (bytes.empty()) {
+                if (outDiagnostic) *outDiagnostic = "Cooked physics shape file missing or empty: " + std::string(vfsPath);
+                return nullptr;
+            }
+            CookedPhysicsShapeMetaV1 meta{};
+            JPH::ShapeRefC restored = PhysicsShapeSerializer::DeserializeShapeFromKTDC(bytes, &meta, outDiagnostic);
+            if (!restored) {
+                return nullptr;
+            }
+            if (overrideDesc) {
+                if (overrideDesc->Kind == PhysicsShapeKind::ConvexHull &&
+                    meta.ShapeKind != static_cast<uint32_t>(PhysicsShapeKind::ConvexHull)) {
+                    if (outDiagnostic) *outDiagnostic = "Cooked physics shape kind mismatch (expected ConvexHull)";
+                    return nullptr;
                 }
+                if (overrideDesc->Kind == PhysicsShapeKind::Mesh &&
+                    meta.ShapeKind != static_cast<uint32_t>(PhysicsShapeKind::Mesh)) {
+                    if (outDiagnostic) *outDiagnostic = "Cooked physics shape kind mismatch (expected Mesh)";
+                    return nullptr;
+                }
+                ApplyRuntimeMaterialToRestoredLeaf(restored.GetPtr(), *overrideDesc);
+                const char* label = ShapeKindLabel(overrideDesc->Kind);
+                return WrapShapeWithScaleOffsetRotation(
+                    restored.GetPtr(), overrideDesc->Scale, overrideDesc->Offset, overrideDesc->Rotation, label);
             }
-
-            JPH::IndexedTriangleList joltTris;
-            joltTris.reserve(indices.size() / 3);
-            for (size_t i = 0; i + 2 < indices.size(); i += 3) {
-                const u32 i0 = indices[i];
-                const u32 i1 = indices[i + 1];
-                const u32 i2 = indices[i + 2];
-                if (i0 >= vertices.size() || i1 >= vertices.size() || i2 >= vertices.size()) continue;
-                if (!validVert[i0] || !validVert[i1] || !validVert[i2]) continue;
-                if (i0 == i1 || i1 == i2 || i0 == i2) continue;
-                const glm::vec3 e1 = vertices[i1] - vertices[i0];
-                const glm::vec3 e2 = vertices[i2] - vertices[i0];
-                if (glm::length(glm::cross(e1, e2)) <= 1e-8f) continue;
-                joltTris.emplace_back(i0, i1, i2, 0u);
-            }
-
-            if (joltTris.empty()) {
-                JPH::ShapeSettings::ShapeResult err;
-                err.SetError("Mesh collider contains zero valid non-degenerate triangles");
-                return err;
-            }
-
-            JPH::PhysicsMaterialList materials;
-            if (material) {
-                materials.emplace_back(material);
-            }
-            JPH::MeshShapeSettings meshSettings(std::move(joltVerts), std::move(joltTris), std::move(materials));
-            return meshSettings.Create();
+            return restored;
         }
 
         JPH::ShapeRefC BuildShapeFromDesc(const ShapeDesc& s,
                                           std::span<const glm::vec3> meshVertices = {},
                                           std::span<const u32> meshIndices = {}) {
             const char* label = ShapeKindLabel(s.Kind);
+            if (!s.CookedShapePath.empty() &&
+                (s.Kind == PhysicsShapeKind::ConvexHull || s.Kind == PhysicsShapeKind::Mesh)) {
+                std::string cookedDiag;
+                if (JPH::ShapeRefC cooked = RestoreCookedShapeInternal(s.CookedShapePath, &s, &cookedDiag)) {
+                    return cooked;
+                }
+                if (FileSystem::IsStrictPackageMode()) {
+                    KITE_CORE_ERROR("Strict package mode rejected invalid/missing cooked physics shape '{0}': {1}",
+                                    s.CookedShapePath, cookedDiag);
+                    return nullptr;
+                }
+                KITE_CORE_WARN("Cooked physics shape '{0}' fallback rebuild ({1})",
+                               s.CookedShapePath, cookedDiag);
+            }
+
             JPH::ShapeSettings::ShapeResult innerResult;
             glm::quat effectiveRotation = s.Rotation;
 
-            JPH::RefConst<JPH::PhysicsMaterial> joltMaterial;
-            if (s.HasCustomMaterial || s.IsTrigger || std::abs(s.Density - 1000.0f) > 1e-4f) {
-                PhysicsMaterial mat;
-                std::string resolvedTag = SurfaceTagRegistry::Get().Resolve(s.SurfaceTagId);
-                if (resolvedTag.empty()) {
-                    resolvedTag = "Default";
-                }
-                mat.Name = resolvedTag;
-                mat.SurfaceTag = resolvedTag;
-                mat.Friction = s.Friction;
-                mat.Restitution = s.Restitution;
-                mat.Density = s.Density;
-                mat.FrictionCombine = s.FrictionCombine;
-                mat.RestitutionCombine = s.RestitutionCombine;
-                joltMaterial = new KiteJoltMaterial(mat, s.MaterialAssetID, s.SurfaceTagId, s.IsTrigger);
-            }
+            JPH::RefConst<JPH::PhysicsMaterial> joltMaterial = BuildJoltMaterialFromDesc(s).GetPtr();
 
             const float safeDensity = (std::isfinite(s.Density) && s.Density > 0.0f) ? s.Density : 1000.0f;
             switch (s.Kind) {
@@ -449,11 +416,11 @@ namespace Kite {
                         JPH::Plane(ToJolt(s.PlaneNormal), 0.0f), joltMaterial.GetPtr(), s.PlaneHalfExtent).Create();
                     break;
                 case PhysicsShapeKind::ConvexHull:
-                    innerResult = BuildConvexHullResult(
+                    innerResult = PhysicsShapeSerializer::BuildConvexHullResult(
                         meshVertices, s.MaxConvexRadius, s.HullTolerance, safeDensity, joltMaterial.GetPtr());
                     break;
                 case PhysicsShapeKind::Mesh:
-                    innerResult = BuildMeshResult(meshVertices, meshIndices, joltMaterial.GetPtr());
+                    innerResult = PhysicsShapeSerializer::BuildMeshResult(meshVertices, meshIndices, joltMaterial.GetPtr());
                     break;
                 default:
                     KITE_CORE_ERROR("PhysicsScene::CreateBody unsupported ShapeKind {0}", label);
@@ -617,6 +584,23 @@ namespace Kite {
             return static_cast<bool>(outLeafShape);
         }
     } // namespace
+
+    JPH::ShapeRefC PhysicsScene::RestoreCookedShape(std::string_view vfsPath,
+                                                    const ShapeDesc* overrideDesc,
+                                                    std::string* outDiagnostic) const {
+        std::string localDiag;
+        JPH::ShapeRefC restored = RestoreCookedShapeInternal(vfsPath, overrideDesc, &localDiag);
+        if (!restored) {
+            if (outDiagnostic) *outDiagnostic = localDiag;
+            if (FileSystem::IsStrictPackageMode()) {
+                KITE_CORE_ERROR("PhysicsScene::RestoreCookedShape failed in strict package mode for '{0}': {1}",
+                                vfsPath, localDiag);
+            } else {
+                KITE_CORE_WARN("PhysicsScene::RestoreCookedShape failed for '{0}': {1}", vfsPath, localDiag);
+            }
+        }
+        return restored;
+    }
 
     PhysicsBodyHandle PhysicsScene::CreateBody(const BodyDesc& desc) {
         if (desc.CompoundSubShapes.empty()) {

@@ -51,6 +51,8 @@ namespace Kite {
         PhysicsCombineMode RestitutionCombine = PhysicsCombineMode::Max;
         u64 MaterialKey = 0;
         u64 GeometryHash = 0;
+        std::string CookedShapePath;
+        u64 CookedShapeHash = 0;
     };
 
     struct PhysicsShapeCacheStats {
@@ -138,6 +140,17 @@ namespace Kite {
                 mk = mixFn(mk, static_cast<u64>(s.FrictionCombine));
                 mk = mixFn(mk, static_cast<u64>(s.RestitutionCombine));
                 s.MaterialKey = (mk == 0ull) ? 1ull : mk;
+            }
+            if (!s.CookedShapePath.empty() && s.CookedShapeHash == 0ull) {
+                u64 ch = 14695981039346656037ull;
+                for (unsigned char c : s.CookedShapePath) {
+                    ch ^= static_cast<u64>(c);
+                    ch *= 1099511628211ull;
+                }
+                s.CookedShapeHash = (ch == 0ull) ? 1ull : ch;
+            }
+            if (s.GeometryHash == 0ull && s.CookedShapeHash != 0ull) {
+                s.GeometryHash = s.CookedShapeHash;
             }
             return s;
         }
