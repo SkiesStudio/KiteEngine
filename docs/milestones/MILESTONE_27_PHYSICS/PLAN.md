@@ -190,7 +190,7 @@ Milestone 27 turns KiteEngine's Physics stack into a **deterministic, header-iso
   - Evaluate post-step constraint lambdas in `SceneJointBridge` and break + remove constraints exceeding `BreakForce` / `BreakTorque`, emitting `"Physics.JointBroken"` via `SceneEventBus`.
   - Ensure `SceneJointBridge` detaches constraints before entity destroy, disable, dormancy detachment, or `OnRuntimeStop`.
   - **Acceptance:** Excessive impulse breaks a `FixedJoint3D` and delivers `"Physics.JointBroken"` to subscribers; destroying either connected body mid-step never crashes Jolt.
-- [ ] **M27-E3.1 (`C27-15`) — Extended `PhysicsScene` Spatial Queries:**
+- [x] **M27-E3.1 (`C27-15`) — Extended `PhysicsScene` Spatial Queries:**
   - Implement `PhysicsQueryFilter` + `CastRayAll`, `CastRayAny`, `SphereCastAll`, `BoxCast`, `BoxCastAll`, `CapsuleCast`, `CapsuleCastAll`, `OverlapSphere`, `OverlapBox`, `OverlapCapsule`, `CollidePoint`, `ClosestPoint`.
   - **Acceptance:** Each query accurately honors `LayerMask`, `QueryTriggerMode::Ignore/Include/TriggersOnly`, `MotionTypeMask`, and `IgnoreBodies`.
 - [ ] **M27-E3.2 (`C27-15`) — `ScenePhysicsQueries` & Consumer Unification:**

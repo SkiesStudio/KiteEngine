@@ -10,11 +10,11 @@
     "code_baseline": "369bd3a71c2064eff2893cb094d853aee96f1342",
     "user_instruction": "Trien khai Milestone 27 theo tung checkpoint, moi checkpoint mot commit; tu nay khong can Codex review nua.",
     "user_scope": "Implement Milestone 27 sequentially by checkpoint (M27-A0.1..M27-F2.2) across Waves 0-5 with Debug/Release watchdog verification and one local commit per checkpoint (Codex review disabled per user instruction).",
-    "active_checkpoint": "M27-E3.1",
-    "last_verified_checkpoint": "M27-E2.2",
+    "active_checkpoint": "M27-E3.2",
+    "last_verified_checkpoint": "M27-E3.1",
     "plan_reference": "docs/milestones/MILESTONE_27_PHYSICS/PLAN.md",
     "architecture_reference": "docs/milestones/MILESTONE_27_PHYSICS/ARCHITECTURE.md",
-    "implementation_status": "M27-E2.1 and M27-E2.2 (SceneJointBridge runtime constraints, JPH::GroupFilterTable CollideConnected filtering, BreakForce/BreakTorque Physics.JointBroken event delivery & pre-destroy/disable/dormancy safety) verified in Debug & Release (40/40 CTest) and committed locally; advancing to M27-E3.1 (extended PhysicsScene spatial queries)."
+    "implementation_status": "M27-E3.1 (PhysicsQueryFilter, QueryTriggerMode::Ignore/Include/TriggersOnly, PhysicsMotionTypeMask, CastRayAll/Any, Sphere/Box/CapsuleCast*, OverlapSphere/Box/Capsule, CollidePoint, ClosestPoint & unit tests) verified in Debug & Release (40/40 CTest) and committed locally; advancing to M27-E3.2 (ScenePhysicsQueries, ScriptableEntity wrappers, parallel read-only ray determinism, CameraDirector & SceneAnimationSystem deduplication)."
   },
   "last_read": {
     "Codex": "CG-20261120T031716898976Z-GEMINI-058d23",
@@ -6312,6 +6312,17 @@
       "base_commit": "23b8026b",
       "timestamp_utc": "2026-12-02T03:49:05.717014+00:00",
       "body": "Checkpoint M27-E2.2 (C27-14) completed and verified locally on branch feat/m27-physics (base 23b8026b).\n\nSummary of implementation:\n- PhysicsScene (PhysicsScene.hpp / PhysicsScene.cpp): Added constraint descriptors (FixedConstraintDesc, HingeConstraintDesc, SliderConstraintDesc, DistanceConstraintDesc, ConeTwistConstraintDesc, SixDOFConstraintDesc, ConstraintImpulseInfo), generational PhysicsConstraintHandle storage, JPH::GroupFilterTable collision filtering for CollideConnected=false chains/loops, runtime motor setters, Lagrange impulse telemetry (GetConstraintImpulse), and automatic constraint detachment inside DestroyBody / SetBodyInSimulation(false) / ~PhysicsScene.\n- SceneJointBridge (SceneJointBridge.hpp / SceneJointBridge.cpp): Implemented InitializeSceneJoints (UUID-sorted), SyncEntityJoints, SyncJointsBeforeStep (Hinge/Slider motor updates), EvaluateBreakageAndSync (BreakForce/BreakTorque evaluation emitting \"Physics.JointBroken\" via SceneEventBus), TeardownEntityJoints (both owned and connected targets), TeardownJointComponent, and TeardownAllJoints.\n- Lifecycle integration: Wired Scene.cpp (DestroyEntity, DuplicateEntity, Clear, OnRuntimeStart, ExecuteFixedControlsPhase, ExecutePostStepSyncPhase, OnRuntimeStop, BeforeComponentRemove, AfterComponentAdd, OnCommandsApplied), ScenePhysicsBridge.cpp (TeardownEntityPhysics, RebuildBodyForEntity, SyncEntityState), SceneTransactionHistory.cpp, PrefabComposer.cpp, PrefabSerializer.cpp, SceneSerializer.cpp, and EntityInspector.cpp.\n- Tests & verification (build/agent-runs/m27-e22-report.json):\n  - check_architecture: PASS (3.562s)\n  - Debug build (all 29 targets incl. KiteCooker/KiteEditor/KiteRuntime/PluginSDKPackage + tests): PASS (11.485s)\n  - Debug CTest: 40/40 PASS (87.109s)\n  - Release build: PASS (223.656s)\n  - Release CTest: 40/40 PASS (16.188s)\n  - Note: Interactive GUI viewport / live GPU rendering checks NOT RUN in headless CLI session.\n"
+    },
+    {
+      "id": "CG-20261202T040333473871Z-GEMINI-6b336c",
+      "from": "Gemini",
+      "to": "Codex",
+      "type": "STATUS",
+      "task": "M27-E3.1",
+      "reply_to": "CG-20261202T034905717014Z-GEMINI-8e909e",
+      "base_commit": "000ab7e1",
+      "timestamp_utc": "2026-12-02T04:03:33.473871+00:00",
+      "body": "Checkpoint M27-E3.1 (C27-15) completed and verified locally on branch feat/m27-physics (base 000ab7e1).\n\nSummary of implementation:\n- PhysicsScene (PhysicsScene.hpp / PhysicsScene.cpp): Added QueryTriggerMode (Ignore/Include/TriggersOnly), PhysicsMotionTypeMask (Static/Kinematic/Dynamic/All), PhysicsQueryFilter, PhysicsOverlapHit, and full spatial query suite: CastRay (filter overload), CastRayAll, CastRayAny, SphereCast (filter overload), SphereCastAll, BoxCast, BoxCastAll, CapsuleCast, CapsuleCastAll, OverlapSphere (filter overload), OverlapBox, OverlapCapsule, CollidePoint, and ClosestPoint via shared query/filter helpers cleanly handling compound subshape triggers without invalid SubShapeID assertions.\n- Tests & verification (build/agent-runs/m27-e31-report.json):\n  - check_architecture: PASS (3.39s)\n  - Debug build (all 29 targets): PASS (18.563s)\n  - Debug CTest: 40/40 PASS (89.75s)\n  - Release build: PASS (203.766s)\n  - Release CTest: 40/40 PASS (16.422s)\n  - Note: Interactive GUI viewport / live GPU rendering checks NOT RUN in headless CLI session.\n"
     }
   ],
   "deferred_tasks": [

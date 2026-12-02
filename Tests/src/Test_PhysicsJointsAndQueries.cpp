@@ -576,6 +576,187 @@ namespace {
         std::cout << "[PASS] TestSafeEndpointTeardownAndDormancy" << std::endl;
     }
 
+    void TestExtendedSpatialQueriesAndFilters() {
+        Kite::PhysicsSettings settings;
+        settings.Gravity = glm::vec3(0.0f);
+        Kite::PhysicsScene physicsScene(settings);
+
+        Kite::LayerCollisionMatrix matrix;
+        physicsScene.SetLayerCollisionMatrix(matrix);
+
+        // Static solid box at x=2, layer 0, surface tag "Stone"
+        Kite::BodyDesc staticDesc;
+        staticDesc.Shape.Kind = Kite::PhysicsShapeKind::Box;
+        staticDesc.Shape.HalfExtent = glm::vec3(0.5f);
+        staticDesc.Position = glm::vec3(2.0f, 0.0f, 0.0f);
+        staticDesc.IsDynamic = false;
+        staticDesc.LayerIndex = 0;
+        staticDesc.SurfaceTag = "Stone";
+        const auto hStatic = physicsScene.CreateBody(staticDesc);
+        KITE_TEST_CHECK(!hStatic.IsInvalid());
+
+        // Trigger sphere at x=4, layer 0
+        Kite::BodyDesc trigDesc;
+        trigDesc.Shape.Kind = Kite::PhysicsShapeKind::Sphere;
+        trigDesc.Shape.Radius = 0.5f;
+        trigDesc.Position = glm::vec3(4.0f, 0.0f, 0.0f);
+        trigDesc.IsDynamic = false;
+        trigDesc.IsSensor = true;
+        trigDesc.LayerIndex = 0;
+        trigDesc.SurfaceTag = "TriggerZone";
+        const auto hTrigger = physicsScene.CreateBody(trigDesc);
+        KITE_TEST_CHECK(!hTrigger.IsInvalid());
+
+        // Kinematic box at x=6, layer 0
+        Kite::BodyDesc kinDesc;
+        kinDesc.Shape.Kind = Kite::PhysicsShapeKind::Box;
+        kinDesc.Shape.HalfExtent = glm::vec3(0.5f);
+        kinDesc.Position = glm::vec3(6.0f, 0.0f, 0.0f);
+        kinDesc.IsDynamic = false;
+        kinDesc.IsKinematic = true;
+        kinDesc.LayerIndex = 0;
+        kinDesc.SurfaceTag = "Metal";
+        const auto hKin = physicsScene.CreateBody(kinDesc);
+        KITE_TEST_CHECK(!hKin.IsInvalid());
+
+        // Dynamic box at x=8, layer 2
+        Kite::BodyDesc dynDesc;
+        dynDesc.Shape.Kind = Kite::PhysicsShapeKind::Box;
+        dynDesc.Shape.HalfExtent = glm::vec3(0.5f);
+        dynDesc.Position = glm::vec3(8.0f, 0.0f, 0.0f);
+        dynDesc.IsDynamic = true;
+        dynDesc.LayerIndex = 2;
+        dynDesc.SurfaceTag = "Wood";
+        const auto hDyn = physicsScene.CreateBody(dynDesc);
+        KITE_TEST_CHECK(!hDyn.IsInvalid());
+
+        // Mixed compound at x=10, layer 0: subshape 0 solid (offset Y=-2), subshape 1 trigger (at Y=0)
+        Kite::BodyDesc compDesc;
+        compDesc.Position = glm::vec3(10.0f, 0.0f, 0.0f);
+        compDesc.IsDynamic = false;
+        compDesc.LayerIndex = 0;
+        {
+            Kite::CompoundSubShapeDesc s0;
+            s0.Shape.Kind = Kite::PhysicsShapeKind::Box;
+            s0.Shape.HalfExtent = glm::vec3(0.4f);
+            s0.Shape.Offset = glm::vec3(0.0f, -2.0f, 0.0f);
+            s0.SubShapeUserData = 101;
+            s0.IsTrigger = false;
+            compDesc.CompoundSubShapes.push_back(s0);
+
+            Kite::CompoundSubShapeDesc s1;
+            s1.Shape.Kind = Kite::PhysicsShapeKind::Box;
+            s1.Shape.HalfExtent = glm::vec3(0.4f);
+            s1.Shape.Offset = glm::vec3(0.0f, 0.0f, 0.0f);
+            s1.SubShapeUserData = 202;
+            s1.IsTrigger = true;
+            s1.SurfaceTag = "MixedTrigger";
+            compDesc.CompoundSubShapes.push_back(s1);
+        }
+        const auto hMixed = physicsScene.CreateBody(compDesc);
+        KITE_TEST_CHECK(!hMixed.IsInvalid());
+
+        physicsScene.OptimizeBroadPhase();
+
+        const glm::vec3 rayOrigin(0.0f, 0.0f, 0.0f);
+        const glm::vec3 rayDir(1.0f, 0.0f, 0.0f);
+
+        // 1. CastRayAll with QueryTriggerMode::Ignore -> should hit static(2), kin(6), dyn(8) = 3 hits sorted.
+        std::vector<Kite::RayCastHit> hits;
+        Kite::PhysicsQueryFilter ignoreTrigFilter;
+        ignoreTrigFilter.TriggerMode = Kite::QueryTriggerMode::Ignore;
+        KITE_TEST_CHECK(physicsScene.CastRayAll(rayOrigin, rayDir, 20.0f, hits, ignoreTrigFilter));
+        KITE_TEST_CHECK(hits.size() == 3);
+        if (hits.size() == 3) {
+            KITE_TEST_CHECK(hits[0].HitBodyID == Kite::BodyID(hStatic.Raw));
+            KITE_TEST_CHECK(hits[1].HitBodyID == Kite::BodyID(hKin.Raw));
+            KITE_TEST_CHECK(hits[2].HitBodyID == Kite::BodyID(hDyn.Raw));
+            KITE_TEST_CHECK(hits[0].Distance < hits[1].Distance && hits[1].Distance < hits[2].Distance);
+            KITE_TEST_CHECK(hits[0].SurfaceTagId == Kite::SurfaceTagRegistry::Get().Find("Stone"));
+        }
+
+        // 2. QueryTriggerMode::Include -> hits static(2), trig(4), kin(6), dyn(8), mixed subshape(10) = 5 hits.
+        Kite::PhysicsQueryFilter incTrigFilter;
+        incTrigFilter.TriggerMode = Kite::QueryTriggerMode::Include;
+        KITE_TEST_CHECK(physicsScene.CastRayAll(rayOrigin, rayDir, 20.0f, hits, incTrigFilter));
+        KITE_TEST_CHECK(hits.size() == 5);
+
+        // 3. QueryTriggerMode::TriggersOnly -> hits trig(4) and mixed trigger subshape(10) = 2 hits.
+        Kite::PhysicsQueryFilter onlyTrigFilter;
+        onlyTrigFilter.TriggerMode = Kite::QueryTriggerMode::TriggersOnly;
+        KITE_TEST_CHECK(physicsScene.CastRayAll(rayOrigin, rayDir, 20.0f, hits, onlyTrigFilter));
+        KITE_TEST_CHECK(hits.size() == 2);
+        if (hits.size() == 2) {
+            KITE_TEST_CHECK(hits[0].HitBodyID == Kite::BodyID(hTrigger.Raw) && hits[0].IsTrigger);
+            KITE_TEST_CHECK(hits[1].HitBodyID == Kite::BodyID(hMixed.Raw) && hits[1].IsTrigger);
+        }
+
+        // 4. MotionTypeMask: Kinematic only -> hits kin(6) only.
+        Kite::PhysicsQueryFilter kinOnly;
+        kinOnly.MotionTypeMask = Kite::PhysicsMotionTypeMask::Kinematic;
+        KITE_TEST_CHECK(physicsScene.CastRayAll(rayOrigin, rayDir, 20.0f, hits, kinOnly));
+        KITE_TEST_CHECK(hits.size() == 1 && hits[0].HitBodyID == Kite::BodyID(hKin.Raw));
+
+        // 5. LayerMask: Layer 2 only -> hits dyn(8) only; CastRayAny obeys filter.
+        Kite::PhysicsQueryFilter layer2Only;
+        layer2Only.LayerMask = (1u << 2);
+        KITE_TEST_CHECK(physicsScene.CastRayAny(rayOrigin, rayDir, 20.0f, layer2Only));
+        KITE_TEST_CHECK(physicsScene.CastRayAll(rayOrigin, rayDir, 20.0f, hits, layer2Only));
+        KITE_TEST_CHECK(hits.size() == 1 && hits[0].HitBodyID == Kite::BodyID(hDyn.Raw));
+        layer2Only.LayerMask = (1u << 3);
+        KITE_TEST_CHECK(!physicsScene.CastRayAny(rayOrigin, rayDir, 20.0f, layer2Only));
+
+        // 6. IgnoreBodies list: ignore static & kin -> closest solid hit becomes dyn(8).
+        const std::array<Kite::PhysicsBodyHandle, 2> ignored{ hStatic, hKin };
+        Kite::PhysicsQueryFilter ignoreListFilter;
+        ignoreListFilter.IgnoreBodies = ignored;
+        Kite::RayCastHit singleHit;
+        KITE_TEST_CHECK(physicsScene.CastRay(rayOrigin, rayDir, 20.0f, singleHit, ignoreListFilter));
+        KITE_TEST_CHECK(singleHit.HitBodyID == Kite::BodyID(hDyn.Raw));
+
+        // 7. SphereCast & SphereCastAll, BoxCast & BoxCastAll, CapsuleCast & CapsuleCastAll.
+        KITE_TEST_CHECK(physicsScene.SphereCast(rayOrigin, 0.25f, rayDir, 20.0f, singleHit, ignoreTrigFilter));
+        KITE_TEST_CHECK(singleHit.HitBodyID == Kite::BodyID(hStatic.Raw));
+        KITE_TEST_CHECK(physicsScene.SphereCastAll(rayOrigin, 0.25f, rayDir, 20.0f, hits, ignoreTrigFilter));
+        KITE_TEST_CHECK(hits.size() == 3);
+
+        KITE_TEST_CHECK(physicsScene.BoxCast(rayOrigin, glm::vec3(0.2f), glm::quat(1, 0, 0, 0), rayDir, 20.0f, singleHit, ignoreTrigFilter));
+        KITE_TEST_CHECK(singleHit.HitBodyID == Kite::BodyID(hStatic.Raw));
+        KITE_TEST_CHECK(physicsScene.BoxCastAll(rayOrigin, glm::vec3(0.2f), glm::quat(1, 0, 0, 0), rayDir, 20.0f, hits, incTrigFilter));
+        KITE_TEST_CHECK(hits.size() == 5);
+
+        KITE_TEST_CHECK(physicsScene.CapsuleCast(rayOrigin, 0.2f, 0.25f, glm::quat(1, 0, 0, 0), rayDir, 20.0f, singleHit, onlyTrigFilter));
+        KITE_TEST_CHECK(singleHit.HitBodyID == Kite::BodyID(hTrigger.Raw));
+        KITE_TEST_CHECK(physicsScene.CapsuleCastAll(rayOrigin, 0.2f, 0.25f, glm::quat(1, 0, 0, 0), rayDir, 20.0f, hits, ignoreListFilter));
+        KITE_TEST_CHECK(hits.size() == 1 && hits[0].HitBodyID == Kite::BodyID(hDyn.Raw));
+
+        // 8. OverlapSphere, OverlapBox, OverlapCapsule.
+        std::vector<Kite::PhysicsOverlapHit> overlaps;
+        KITE_TEST_CHECK(physicsScene.OverlapSphere(glm::vec3(4.0f, 0.0f, 0.0f), 2.8f, overlaps, incTrigFilter));
+        KITE_TEST_CHECK(overlaps.size() == 3); // static(2), trigger(4), kin(6)
+        KITE_TEST_CHECK(physicsScene.OverlapBox(glm::vec3(4.0f, 0.0f, 0.0f), glm::vec3(2.8f, 1.0f, 1.0f), glm::quat(1, 0, 0, 0), overlaps, ignoreTrigFilter));
+        KITE_TEST_CHECK(overlaps.size() == 2); // static(2), kin(6)
+        KITE_TEST_CHECK(physicsScene.OverlapCapsule(glm::vec3(4.0f, 0.0f, 0.0f), 1.0f, 2.5f, glm::quat(1, 0, 0, 0), overlaps, onlyTrigFilter));
+        KITE_TEST_CHECK(overlaps.size() == 1 && overlaps[0].Body == Kite::BodyID(hTrigger.Raw));
+
+        // 9. CollidePoint & ClosestPoint.
+        KITE_TEST_CHECK(physicsScene.CollidePoint(glm::vec3(2.1f, 0.0f, 0.0f), overlaps, ignoreTrigFilter));
+        KITE_TEST_CHECK(overlaps.size() == 1 && overlaps[0].Body == Kite::BodyID(hStatic.Raw));
+        KITE_TEST_CHECK(!physicsScene.CollidePoint(glm::vec3(4.0f, 0.0f, 0.0f), overlaps, ignoreTrigFilter));
+        KITE_TEST_CHECK(physicsScene.CollidePoint(glm::vec3(4.0f, 0.0f, 0.0f), overlaps, onlyTrigFilter));
+        KITE_TEST_CHECK(overlaps.size() == 1 && overlaps[0].Body == Kite::BodyID(hTrigger.Raw));
+        KITE_TEST_CHECK(!physicsScene.CollidePoint(glm::vec3(0.0f, 10.0f, 0.0f), overlaps, incTrigFilter));
+
+        Kite::RayCastHit closest;
+        KITE_TEST_CHECK(physicsScene.ClosestPoint(glm::vec3(0.5f, 0.0f, 0.0f), 3.0f, closest, ignoreTrigFilter));
+        KITE_TEST_CHECK(closest.HitBodyID == Kite::BodyID(hStatic.Raw));
+        KITE_TEST_CHECK(std::abs(closest.Distance - 1.0f) < 0.02f); // Box center x=2, halfX=0.5 => face at x=1.5
+        KITE_TEST_CHECK(std::abs(closest.Position.x - 1.5f) < 0.02f);
+        KITE_TEST_CHECK(!physicsScene.ClosestPoint(glm::vec3(0.0f, 5.0f, 0.0f), 1.0f, closest, ignoreTrigFilter));
+
+        std::cout << "[PASS] TestExtendedSpatialQueriesAndFilters" << std::endl;
+    }
+
 } // namespace
 
 int main() {
@@ -588,6 +769,7 @@ int main() {
     TestCollideConnectedFiltering();
     TestJointBreakageAndEventBus();
     TestSafeEndpointTeardownAndDormancy();
+    TestExtendedSpatialQueriesAndFilters();
 
     Kite::PhysicsEngine::Shutdown();
     Kite::JobSystem::Shutdown();

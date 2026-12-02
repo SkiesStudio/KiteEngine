@@ -78,6 +78,37 @@ namespace Kite {
     };
     using ShapeCastHit = RayCastHit;
 
+    enum class QueryTriggerMode : u8 {
+        Ignore = 0,
+        Include = 1,
+        TriggersOnly = 2
+    };
+
+    struct PhysicsMotionTypeMask {
+        static constexpr u8 None = 0;
+        static constexpr u8 Static = 1u << 0;
+        static constexpr u8 Kinematic = 1u << 1;
+        static constexpr u8 Dynamic = 1u << 2;
+        static constexpr u8 All = Static | Kinematic | Dynamic;
+    };
+
+    struct PhysicsQueryFilter {
+        u32 LayerMask = 0xFFFFFFFFu;
+        QueryTriggerMode TriggerMode = QueryTriggerMode::Ignore;
+        u8 MotionTypeMask = PhysicsMotionTypeMask::All;
+        std::span<const PhysicsBodyHandle> IgnoreBodies{};
+        BodyID IgnoreBody{};
+        std::span<const BodyID> AdditionalIgnoredBodies{};
+        bool HitBackFaces = false;
+    };
+
+    struct PhysicsOverlapHit {
+        BodyID Body;
+        u32 SubShapeIndex = 0;
+        u32 SurfaceTagId = 0;
+        bool IsTrigger = false;
+    };
+
     enum class PhysicsConstraintKind : u8 {
         Fixed = 0,
         Hinge,
@@ -542,6 +573,23 @@ namespace Kite {
                      BodyID ignoreBody = BodyID(),
                      std::span<const BodyID> additionalIgnoredBodies = {}) const;
 
+        bool CastRay(const glm::vec3& origin,
+                     const glm::vec3& direction,
+                     f32 maxDistance,
+                     RayCastHit& outHit,
+                     const PhysicsQueryFilter& filter) const;
+
+        bool CastRayAll(const glm::vec3& origin,
+                        const glm::vec3& direction,
+                        f32 maxDistance,
+                        std::vector<RayCastHit>& outHits,
+                        const PhysicsQueryFilter& filter = {}) const;
+
+        bool CastRayAny(const glm::vec3& origin,
+                        const glm::vec3& direction,
+                        f32 maxDistance,
+                        const PhysicsQueryFilter& filter = {}) const;
+
         bool SphereCast(const glm::vec3& origin,
                         f32 radius,
                         const glm::vec3& direction,
@@ -552,6 +600,54 @@ namespace Kite {
                         BodyID ignoreBody = BodyID(),
                         std::span<const BodyID> additionalIgnoredBodies = {}) const;
 
+        bool SphereCast(const glm::vec3& origin,
+                        f32 radius,
+                        const glm::vec3& direction,
+                        f32 maxDistance,
+                        RayCastHit& outHit,
+                        const PhysicsQueryFilter& filter) const;
+
+        bool SphereCastAll(const glm::vec3& origin,
+                           f32 radius,
+                           const glm::vec3& direction,
+                           f32 maxDistance,
+                           std::vector<RayCastHit>& outHits,
+                           const PhysicsQueryFilter& filter = {}) const;
+
+        bool BoxCast(const glm::vec3& center,
+                     const glm::vec3& halfExtents,
+                     const glm::quat& orientation,
+                     const glm::vec3& direction,
+                     f32 maxDistance,
+                     RayCastHit& outHit,
+                     const PhysicsQueryFilter& filter = {}) const;
+
+        bool BoxCastAll(const glm::vec3& center,
+                        const glm::vec3& halfExtents,
+                        const glm::quat& orientation,
+                        const glm::vec3& direction,
+                        f32 maxDistance,
+                        std::vector<RayCastHit>& outHits,
+                        const PhysicsQueryFilter& filter = {}) const;
+
+        bool CapsuleCast(const glm::vec3& center,
+                         f32 radius,
+                         f32 halfHeight,
+                         const glm::quat& orientation,
+                         const glm::vec3& direction,
+                         f32 maxDistance,
+                         RayCastHit& outHit,
+                         const PhysicsQueryFilter& filter = {}) const;
+
+        bool CapsuleCastAll(const glm::vec3& center,
+                            f32 radius,
+                            f32 halfHeight,
+                            const glm::quat& orientation,
+                            const glm::vec3& direction,
+                            f32 maxDistance,
+                            std::vector<RayCastHit>& outHits,
+                            const PhysicsQueryFilter& filter = {}) const;
+
         bool OverlapSphere(const glm::vec3& center,
                            f32 radius,
                            std::vector<BodyID>& outBodies,
@@ -559,6 +655,33 @@ namespace Kite {
                            bool ignoreTriggers = true,
                            BodyID ignoreBody = BodyID(),
                            std::span<const BodyID> additionalIgnoredBodies = {}) const;
+
+        bool OverlapSphere(const glm::vec3& center,
+                           f32 radius,
+                           std::vector<PhysicsOverlapHit>& outHits,
+                           const PhysicsQueryFilter& filter) const;
+
+        bool OverlapBox(const glm::vec3& center,
+                        const glm::vec3& halfExtents,
+                        const glm::quat& orientation,
+                        std::vector<PhysicsOverlapHit>& outHits,
+                        const PhysicsQueryFilter& filter = {}) const;
+
+        bool OverlapCapsule(const glm::vec3& center,
+                            f32 radius,
+                            f32 halfHeight,
+                            const glm::quat& orientation,
+                            std::vector<PhysicsOverlapHit>& outHits,
+                            const PhysicsQueryFilter& filter = {}) const;
+
+        bool CollidePoint(const glm::vec3& point,
+                          std::vector<PhysicsOverlapHit>& outHits,
+                          const PhysicsQueryFilter& filter = {}) const;
+
+        bool ClosestPoint(const glm::vec3& point,
+                          f32 maxDistance,
+                          RayCastHit& outHit,
+                          const PhysicsQueryFilter& filter = {}) const;
 
         // Scene statistics & step telemetry
         u32 GetNumBodies() const;
