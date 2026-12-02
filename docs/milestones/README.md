@@ -2,7 +2,7 @@
 
 This directory organizes all milestone-level plans and technical architecture documents across the entire engine lifecycle:
 
-Every milestone (01 through 28) owns two canonical planning documents:
+Every milestone (01 through 29) owns two canonical planning documents:
 
 - **`ARCHITECTURE.md`**: Subsystem architectures, Mermaid data-flow diagrams, data contracts, and technology limits.
 - **`PLAN.md`**: Granular work breakdown, status checkboxes, child Phases, and review criteria.
@@ -24,7 +24,8 @@ The root [ROADMAP.md](../../ROADMAP.md) is the master index and single source of
 | M25 Visual Diagnostics, Wind & Navigation | 54 | [Plan](MILESTONE_25_DIAGNOSTICS_WIND_NAVIGATION/PLAN.md) | [Architecture](MILESTONE_25_DIAGNOSTICS_WIND_NAVIGATION/ARCHITECTURE.md) |
 | M26 Performance Profiling, Parity & Master Rollout | 55 | [Plan](MILESTONE_26_PERFORMANCE_ROLLOUT/PLAN.md) | [Architecture](MILESTONE_26_PERFORMANCE_ROLLOUT/ARCHITECTURE.md) |
 | M27 Physics Architecture, Production Hardening & Full 3D Simulation | 56 | [Plan](MILESTONE_27_PHYSICS/PLAN.md) | [Architecture](MILESTONE_27_PHYSICS/ARCHITECTURE.md) |
-| M28 Production Nanite Virtual Geometry & Virtual Shadow Maps | 57 | [Plan](MILESTONE_28_NANITE_VIRTUAL_GEOMETRY/PLAN.md) | [Architecture](MILESTONE_28_NANITE_VIRTUAL_GEOMETRY/ARCHITECTURE.md) |
+| M28 Production Nanite Virtual Geometry | 57 | [Plan](MILESTONE_28_NANITE_VIRTUAL_GEOMETRY/PLAN.md) | [Architecture](MILESTONE_28_NANITE_VIRTUAL_GEOMETRY/ARCHITECTURE.md) |
+| M29 Cluster-DAG Virtual Shadow Maps & Compute Skeletal Nanite | 58 | [Plan](MILESTONE_29_VIRTUAL_SHADOW_MAPS/PLAN.md) | [Architecture](MILESTONE_29_VIRTUAL_SHADOW_MAPS/ARCHITECTURE.md) |
 
 ## Previous numbering
 
@@ -39,5 +40,6 @@ The root [ROADMAP.md](../../ROADMAP.md) is the master index and single source of
 | Former M22 Geometry & Visibility (`M22-*`, `C22-01..18`, Phase 51; originally M17 / `C17-*`) | **M23 Geometry & Visibility** (`M23-*`, `C23-01..18`, Phase 52) |
 | Former M24 Material Graph & Scene Tooling (`M24-01..06`, Phase 53; originally M19 Phase 48.3) | [M16 Material Graph Studio](MILESTONE_16_RAY_TRACING/PLAN.md#material-graph-studio) owns Studio and advanced raster surfaces (former `M24-01..02` / `M15-U12`); `M21-00` owns Prefab Variants (former `M24-05`); **M24 Advanced Scene Rendering** (`MILESTONE_24_SCENE_RENDERING`, `M24-01..03`) owns Reflection Probes, Decal Volumes and final M23 route unification (former `M24-03, 04, 06`). |
 | Former M20 Performance Rollout (`C20-01..06`, later M24/M25) | **M26 Performance and Rollout** (`C26-01..06`, Phase 55) |
+| Former M28 Waves 5–6 (`C28-14..17` — Virtual Shadow Maps & Compute Skeletal Nanite) | **M29 Cluster-DAG Virtual Shadow Maps & Compute Skeletal Nanite** (`C29-01..14`, Phase 58) — separated from M28 Nanite Virtual Geometry so static/programmable virtual geometry stabilizes ahead of shadow virtualization and M24 Probes/Decals |
 
 Historical reviews, commits and exchange messages retain their original identifiers. M18 Canvas2D builds on M17's clean GPU Canvas2D cutover and historical M08 Phase 34.

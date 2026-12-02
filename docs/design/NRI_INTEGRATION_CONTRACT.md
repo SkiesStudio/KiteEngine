@@ -42,6 +42,16 @@ layers; KiteEngine must own resource state, frame lifetime and product policy.
 The [upstream project](https://github.com/NVIDIA-RTX/NRI) provides the same general
 boundary, but the pinned local headers are authoritative for implemented calls.
 
+### 1.1 Authorized Bounded Local NRI Patch for M28 (`R64_UINT` & Granular Int64 Atomics)
+
+User decision (**2026-12-02**): while an unrequested upstream vendor upgrade remains prohibited, [Milestone 28](../milestones/MILESTONE_28_NANITE_VIRTUAL_GEOMETRY/ARCHITECTURE.md#22-authorized-bounded-thirdpartynri-patch--rhi-capability-probes) (`M28-A0.2`) authorizes a minimal, source-tracked local patch inside `ThirdParty/NRI` solely to expose native 64-bit integer image atomics cleanly across D3D12 (`SM 6.6`) and Vulkan `1.3`:
+
+1. Add `nri::Format::R64_UINT` (`NRIDescs.h`, `SharedExternal.hpp`, `ConversionVK.hpp`, and Metal/WGPU format switch completeness) mapping D3D12 `{DXGI_FORMAT_R32G32_TYPELESS, DXGI_FORMAT_R32G32_UINT}` and Vulkan `VK_FORMAT_R64_UINT = 110`.
+2. Enable and query `VK_EXT_shader_image_atomic_int64` (`VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT::shaderImageInt64Atomics`) in `DeviceVK.hpp`.
+3. Add granular `nri::ShaderFeatures` fields (`atomicsBufferI64`, `atomicsImageI64`, `atomicsSharedI64`) alongside existing `atomicsI64` in `NRIDescs.h`, `DeviceD3D12.hpp`, and `DeviceVK.hpp`.
+
+Any NRI modification under this clause must be recorded in the implementing commit/review ledger and verified with D3D12 & Vulkan validation layers active (`0` validation errors).
+
 ## 2. Present integration: facts versus target
 
 | Source observation | Consequence for the refactor |
