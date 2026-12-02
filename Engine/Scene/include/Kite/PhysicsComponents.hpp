@@ -80,11 +80,17 @@ namespace Kite {
         PhysicsBodyHandle RuntimeBodyID;
         BodyMotionType MotionType = BodyMotionType::Dynamic;
         bool IsDynamic = true;
+        CollisionDetectionMode CollisionDetection = CollisionDetectionMode::Discrete;
+        uint8_t AllowedDOFs = PhysicsDOFFlags::DOF_All;
         float Mass = 1.0f;
         bool AutoMassFromDensity = false;
+        glm::vec3 CenterOfMassOffset{ 0.0f };
         float LinearDamping = 0.05f;
         float AngularDamping = 0.05f;
         float GravityFactor = 1.0f;
+        float MaxLinearVelocity = 500.0f;
+        float MaxAngularVelocity = 0.25f * 3.14159265359f * 60.0f;
+        bool AllowSleeping = true;
 
         RigidBody3D() = default;
         RigidBody3D(PhysicsBodyHandle bodyId, bool isDynamic = true)

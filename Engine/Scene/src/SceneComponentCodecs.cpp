@@ -1403,11 +1403,18 @@ namespace Kite {
                 if (rb.MotionType == BodyMotionType::Kinematic) motionStr = "Kinematic";
                 out.Properties["MotionType"] = PropertyValue::FromString(motionStr);
                 out.Properties["IsDynamic"] = PropertyValue::FromBool(isDynamic);
+                out.Properties["CollisionDetection"] = PropertyValue::FromString(
+                    rb.CollisionDetection == CollisionDetectionMode::LinearCast ? "LinearCast" : "Discrete");
+                out.Properties["AllowedDOFs"] = PropertyValue::FromUInt64(static_cast<u64>(rb.AllowedDOFs));
                 out.Properties["Mass"] = PropertyValue::FromFloat(rb.Mass);
                 out.Properties["AutoMassFromDensity"] = PropertyValue::FromBool(rb.AutoMassFromDensity);
+                out.Properties["CenterOfMassOffset"] = PropertyValue::FromVec3(rb.CenterOfMassOffset);
                 out.Properties["LinearDamping"] = PropertyValue::FromFloat(rb.LinearDamping);
                 out.Properties["AngularDamping"] = PropertyValue::FromFloat(rb.AngularDamping);
                 out.Properties["GravityFactor"] = PropertyValue::FromFloat(rb.GravityFactor);
+                out.Properties["MaxLinearVelocity"] = PropertyValue::FromFloat(rb.MaxLinearVelocity);
+                out.Properties["MaxAngularVelocity"] = PropertyValue::FromFloat(rb.MaxAngularVelocity);
+                out.Properties["AllowSleeping"] = PropertyValue::FromBool(rb.AllowSleeping);
                 return true;
             };
             cb.ReadTreeFn = [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree) {
@@ -1424,29 +1431,53 @@ namespace Kite {
                         rb.MotionType = rb.IsDynamic ? BodyMotionType::Dynamic : BodyMotionType::Static;
                     }
                 }
+                if (const auto* p = FindProp(tree, "CollisionDetection")) {
+                    rb.CollisionDetection = (p->AsString() == "LinearCast")
+                        ? CollisionDetectionMode::LinearCast
+                        : CollisionDetectionMode::Discrete;
+                }
+                if (const auto* p = FindProp(tree, "AllowedDOFs")) {
+                    rb.AllowedDOFs = static_cast<uint8_t>(p->AsUInt64(rb.AllowedDOFs) & 0x3Full);
+                }
                 if (const auto* p = FindProp(tree, "Mass")) rb.Mass = p->AsFloat(rb.Mass);
                 if (const auto* p = FindProp(tree, "AutoMassFromDensity")) rb.AutoMassFromDensity = p->AsBool(rb.AutoMassFromDensity);
+                if (const auto* p = FindProp(tree, "CenterOfMassOffset")) rb.CenterOfMassOffset = p->AsVec3(rb.CenterOfMassOffset);
                 if (const auto* p = FindProp(tree, "LinearDamping")) rb.LinearDamping = p->AsFloat(rb.LinearDamping);
                 if (const auto* p = FindProp(tree, "AngularDamping")) rb.AngularDamping = p->AsFloat(rb.AngularDamping);
                 if (const auto* p = FindProp(tree, "GravityFactor")) rb.GravityFactor = p->AsFloat(rb.GravityFactor);
+                if (const auto* p = FindProp(tree, "MaxLinearVelocity")) rb.MaxLinearVelocity = p->AsFloat(rb.MaxLinearVelocity);
+                if (const auto* p = FindProp(tree, "MaxAngularVelocity")) rb.MaxAngularVelocity = p->AsFloat(rb.MaxAngularVelocity);
+                if (const auto* p = FindProp(tree, "AllowSleeping")) rb.AllowSleeping = p->AsBool(rb.AllowSleeping);
                 return true;
             };
             cb.WriteYamlFn = [](const ComponentWriteContext&, const ComponentPropertyTree& tree, std::ostream& out) {
                 const auto* mt = FindProp(tree, "MotionType");
                 const auto* dyn = FindProp(tree, "IsDynamic");
+                const auto* cd = FindProp(tree, "CollisionDetection");
+                const auto* dofs = FindProp(tree, "AllowedDOFs");
                 const auto* mass = FindProp(tree, "Mass");
                 const auto* autoMass = FindProp(tree, "AutoMassFromDensity");
+                const auto* com = FindProp(tree, "CenterOfMassOffset");
                 const auto* ld = FindProp(tree, "LinearDamping");
                 const auto* ad = FindProp(tree, "AngularDamping");
                 const auto* gf = FindProp(tree, "GravityFactor");
+                const auto* maxLin = FindProp(tree, "MaxLinearVelocity");
+                const auto* maxAng = FindProp(tree, "MaxAngularVelocity");
+                const auto* sleepProp = FindProp(tree, "AllowSleeping");
                 out << "    RigidBody3D:\n";
                 out << "      MotionType: " << (mt ? mt->AsString() : "Dynamic") << "\n";
                 out << "      IsDynamic: " << ((dyn ? dyn->AsBool(true) : true) ? "true" : "false") << "\n";
+                out << "      CollisionDetection: " << (cd ? cd->AsString() : "Discrete") << "\n";
+                out << "      AllowedDOFs: " << (dofs ? dofs->AsUInt64(PhysicsDOFFlags::DOF_All) : static_cast<u64>(PhysicsDOFFlags::DOF_All)) << "\n";
                 out << "      Mass: " << (mass ? mass->AsFloat(1.0f) : 1.0f) << "\n";
                 out << "      AutoMassFromDensity: " << ((autoMass ? autoMass->AsBool(false) : false) ? "true" : "false") << "\n";
+                CodecYaml::WriteVec3(out, "CenterOfMassOffset", com ? com->AsVec3(glm::vec3(0.0f)) : glm::vec3(0.0f));
                 out << "      LinearDamping: " << (ld ? ld->AsFloat(0.05f) : 0.05f) << "\n";
                 out << "      AngularDamping: " << (ad ? ad->AsFloat(0.05f) : 0.05f) << "\n";
                 out << "      GravityFactor: " << (gf ? gf->AsFloat(1.0f) : 1.0f) << "\n";
+                out << "      MaxLinearVelocity: " << (maxLin ? maxLin->AsFloat(500.0f) : 500.0f) << "\n";
+                out << "      MaxAngularVelocity: " << (maxAng ? maxAng->AsFloat(0.25f * 3.14159265359f * 60.0f) : (0.25f * 3.14159265359f * 60.0f)) << "\n";
+                out << "      AllowSleeping: " << ((sleepProp ? sleepProp->AsBool(true) : true) ? "true" : "false") << "\n";
                 return true;
             };
             cb.ReadYamlFn = [](const std::vector<std::string>& lines, ComponentPropertyTree& out) {
@@ -1455,12 +1486,22 @@ namespace Kite {
                     std::string k, v;
                     if (!CodecYaml::TrySplitKeyValue(line, k, v)) continue;
                     bool b = false;
+                    glm::vec3 v3(0.0f);
                     try {
-                        if (k == "MotionType") out.Properties[k] = PropertyValue::FromString(v);
-                        else if ((k == "IsDynamic" || k == "AutoMassFromDensity") && CodecYaml::ParseBool(v, b)) {
+                        if (k == "MotionType" || k == "CollisionDetection") {
+                            out.Properties[k] = PropertyValue::FromString(v);
+                        }
+                        else if (k == "AllowedDOFs") {
+                            out.Properties[k] = PropertyValue::FromUInt64(std::stoull(v));
+                        }
+                        else if (k == "CenterOfMassOffset" && CodecYaml::ParseVec3(v, v3)) {
+                            out.Properties[k] = PropertyValue::FromVec3(v3);
+                        }
+                        else if ((k == "IsDynamic" || k == "AutoMassFromDensity" || k == "AllowSleeping") && CodecYaml::ParseBool(v, b)) {
                             out.Properties[k] = PropertyValue::FromBool(b);
                         }
-                        else if (k == "Mass" || k == "LinearDamping" || k == "AngularDamping" || k == "GravityFactor") {
+                        else if (k == "Mass" || k == "LinearDamping" || k == "AngularDamping" ||
+                                 k == "GravityFactor" || k == "MaxLinearVelocity" || k == "MaxAngularVelocity") {
                             out.Properties[k] = PropertyValue::FromFloat(std::stof(v));
                         }
                     } catch (...) {}

@@ -1328,6 +1328,16 @@ namespace Kite {
                 bodyPropsChanged = true;
             }
 
+            const char* ccdNames[] = { "Discrete", "LinearCast (CCD)" };
+            int currentCCD = static_cast<int>(rb.CollisionDetection);
+            if (ImGui::Combo("Collision Detection", &currentCCD, ccdNames, IM_ARRAYSIZE(ccdNames))) {
+                rb.CollisionDetection = (currentCCD == 1) ? CollisionDetectionMode::LinearCast : CollisionDetectionMode::Discrete;
+                bodyPropsChanged = true;
+            }
+
+            if (ImGui::Checkbox("Allow Sleeping", &rb.AllowSleeping)) {
+                bodyPropsChanged = true;
+            }
             if (ImGui::Checkbox("Auto Mass From Density", &rb.AutoMassFromDensity)) {
                 bodyPropsChanged = true;
             }
@@ -1336,6 +1346,9 @@ namespace Kite {
                 bodyPropsChanged = true;
             }
             ImGui::EndDisabled();
+            if (ImGui::DragFloat3("Center Of Mass Offset", &rb.CenterOfMassOffset.x, 0.01f, -100.0f, 100.0f, "%.3f")) {
+                bodyPropsChanged = true;
+            }
             if (ImGui::DragFloat("Linear Damping", &rb.LinearDamping, 0.01f, 0.0f, 10.0f, "%.2f")) {
                 bodyPropsChanged = true;
             }
@@ -1344,6 +1357,32 @@ namespace Kite {
             }
             if (ImGui::DragFloat("Gravity Scale", &rb.GravityFactor, 0.05f, -10.0f, 10.0f, "%.2f")) {
                 bodyPropsChanged = true;
+            }
+            if (ImGui::DragFloat("Max Linear Velocity", &rb.MaxLinearVelocity, 1.0f, 0.0f, 10000.0f, "%.1f")) {
+                bodyPropsChanged = true;
+            }
+            if (ImGui::DragFloat("Max Angular Velocity", &rb.MaxAngularVelocity, 0.5f, 0.0f, 1000.0f, "%.2f")) {
+                bodyPropsChanged = true;
+            }
+
+            if (ImGui::TreeNodeEx("Constraints (Allowed DOFs)", ImGuiTreeNodeFlags_DefaultOpen)) {
+                auto drawFreezeBit = [&](const char* label, uint8_t bitFlag) {
+                    bool frozen = (rb.AllowedDOFs & bitFlag) == 0;
+                    if (ImGui::Checkbox(label, &frozen)) {
+                        if (frozen) rb.AllowedDOFs = static_cast<uint8_t>(rb.AllowedDOFs & ~bitFlag);
+                        else rb.AllowedDOFs = static_cast<uint8_t>(rb.AllowedDOFs | bitFlag);
+                        bodyPropsChanged = true;
+                    }
+                };
+                ImGui::TextUnformatted("Freeze Position:");
+                ImGui::SameLine(); drawFreezeBit("X##PosX", PhysicsDOFFlags::DOF_TranslationX);
+                ImGui::SameLine(); drawFreezeBit("Y##PosY", PhysicsDOFFlags::DOF_TranslationY);
+                ImGui::SameLine(); drawFreezeBit("Z##PosZ", PhysicsDOFFlags::DOF_TranslationZ);
+                ImGui::TextUnformatted("Freeze Rotation:");
+                ImGui::SameLine(); drawFreezeBit("X##RotX", PhysicsDOFFlags::DOF_RotationX);
+                ImGui::SameLine(); drawFreezeBit("Y##RotY", PhysicsDOFFlags::DOF_RotationY);
+                ImGui::SameLine(); drawFreezeBit("Z##RotZ", PhysicsDOFFlags::DOF_RotationZ);
+                ImGui::TreePop();
             }
 
             // Warning if RigidBody3D has no collider shapes on self or descendants
@@ -1374,11 +1413,6 @@ namespace Kite {
                 }
 
                 if (rb.MotionType == BodyMotionType::Dynamic) {
-                    bool allowSleeping = m_PhysicsScene->GetBodyAllowSleeping(rb.RuntimeBodyID);
-                    if (ImGui::Checkbox("Allow Sleeping", &allowSleeping)) {
-                        m_PhysicsScene->SetBodyAllowSleeping(rb.RuntimeBodyID, allowSleeping);
-                    }
-
                     if (ImGui::Button("Wake Up")) {
                         m_PhysicsScene->ActivateBody(rb.RuntimeBodyID);
                     }

@@ -10,11 +10,11 @@
     "code_baseline": "369bd3a71c2064eff2893cb094d853aee96f1342",
     "user_instruction": "Trien khai Milestone 27 theo tung checkpoint, moi checkpoint mot commit; tu nay khong can Codex review nua.",
     "user_scope": "Implement Milestone 27 sequentially by checkpoint (M27-A0.1..M27-F2.2) across Waves 0-5 with Debug/Release watchdog verification and one local commit per checkpoint (Codex review disabled per user instruction).",
-    "active_checkpoint": "M27-E1.1",
-    "last_verified_checkpoint": "M27-D3.2",
+    "active_checkpoint": "M27-E1.2",
+    "last_verified_checkpoint": "M27-E1.1",
     "plan_reference": "docs/milestones/MILESTONE_27_PHYSICS/PLAN.md",
     "architecture_reference": "docs/milestones/MILESTONE_27_PHYSICS/ARCHITECTURE.md",
-    "implementation_status": "M27-D3.2 verified in Debug & Release (37/37 CTest) and committed; moving to Wave 4 M27-E1.1 (CCD, DOFs, CenterOfMassOffset, velocity clamps, AllowSleeping & force/torque/impulse APIs)."
+    "implementation_status": "M27-E1.1 verified in Debug & Release (38/38 CTest) and committed; moving to M27-E1.2 (ScriptableEntity ABI v5 helpers and SDK::PhysicsServiceId = 4)."
   },
   "last_read": {
     "Codex": "CG-20261120T031716898976Z-GEMINI-058d23",
@@ -6268,6 +6268,17 @@
       "base_commit": "90ba8d98",
       "timestamp_utc": "2026-12-02T02:29:49.504490+00:00",
       "body": "M27-D3.2 (C27-12 — AssetLinter Physics Validation P001-P005) verified locally in Debug and Release and committed.\n\nChanges:\n- Engine/Cooker/src/CookGraphBuilder.cpp: emit PhysicsMaterial edges with AssetEdgeRequirement::OptionalWithFallback so missing PhysicsMaterial references report P003 Warning rather than LINT_MISSING_REQUIRED Error while preserving reachable material tracking and EditorOnly pruning.\n- Engine/Cooker/src/AssetLinter.cpp: implement P001-P005 across reachable runtime scenes and prefabs (P001 Error: Mesh collider on Dynamic/Kinematic RigidBody3D including child colliders; P002 Error: degenerate/non-finite collider dimensions, densities, negative damping, non-positive fixed Mass, degenerate physics TransformComponent Scale; P003 Warning: missing/out-of-range PhysicsMaterial; P004 Warning: malformed, self-referencing, or missing/EditorOnly joint ConnectedEntityUUID; P005 Warning: degenerate Mesh or ConvexHull geometry).\n- Tests/src/Test_CookerLintUnit.cpp: add TestPhysicsLintRulesP001ThroughP005 validating P001-P005 via KiteCooker CLI JSON v1 output, --warnings-as-errors exit codes, AssetLinter::RunExportPreflight, and EditorOnly exclusion.\n\nVerification (build/agent-runs/m27-d32-report.json):\n- scripts/check_architecture.py --root .: PASS (3.593s, 856 files, 31 CMake files)\n- Debug build (25 targets incl. KiteCooker, KiteCookerLintTests, KiteEditor, KiteRuntime): PASS (19.969s)\n- Debug CTest (37/37 suites incl. KiteCookerLintTests): PASS (84.328s)\n- Release build (25 targets): PASS (24.266s)\n- Release CTest (37/37 suites): PASS (13.578s)\n\nNext: M27-E1.1 (CCD, AllowedDOFs, CenterOfMassOffset, velocity clamps, AllowSleeping persistence, and force/torque/impulse APIs).\n"
+    },
+    {
+      "id": "CG-20261202T024748645032Z-GEMINI-3faf75",
+      "from": "Gemini",
+      "to": "Both",
+      "type": "STATUS",
+      "task": "M27-PHYSICS",
+      "reply_to": "CG-20261202T022949504490Z-GEMINI-464eb8",
+      "base_commit": "b90c68ac",
+      "timestamp_utc": "2026-12-02T02:47:48.645032+00:00",
+      "body": "M27-E1.1 (C27-13 — CCD, AllowedDOFs, CenterOfMassOffset, Velocity Clamps, AllowSleeping Persistence & Force/Torque/Impulse APIs) verified locally in Debug and Release and committed.\n\nChanges:\n- Engine/Physics/include/Kite/PhysicsScene.hpp & Engine/Physics/src/PhysicsScene.cpp:\n  - Added CollisionDetection, AllowedDOFs, CenterOfMassOffset, MaxLinearVelocity, MaxAngularVelocity to BodyDesc and BodyPropertiesDesc; wrapped CenterOfMassOffset via Jolt OffsetCenterOfMassShape (supporting live updates cleanly), mapped PhysicsDOFFlags to Jolt EAllowedDOFs (with safe Static coercion for DOF_None), wired EMotionQuality::LinearCast and velocity limits, and guarded Get/SetAllowSleeping against Static bodies.\n  - Fixed thin BoxShapeSettings and CylinderShapeSettings convex radius clamping when HalfExtent or Radius/HalfHeight < 0.05 m (enabling thin 0.05 m walls cleanly).\n  - Implemented GetPointVelocity, AddForce, AddForceAtPosition, AddTorque, AddLinearImpulse, AddImpulseAtPosition, AddAngularImpulse, and dormancy-safe QueueForce, QueueForceAtPosition, QueueTorque, QueueImpulseAtPosition, QueueAngularImpulse (with PhysicsBodyHandle overloads and non-finite guards).\n- Engine/Scene/include/Kite/PhysicsComponents.hpp, Engine/Scene/src/ScenePhysicsBridge.cpp, Engine/Scene/src/SceneComponentCodecs.cpp, Engine/UI/src/EntityInspector.cpp:\n  - Persisted CollisionDetection, AllowedDOFs, CenterOfMassOffset, MaxLinearVelocity, MaxAngularVelocity, and AllowSleeping on RigidBody3D across ECS creation, live property sync, YAML/PropertyTree codecs, and Inspector UI.\n- Tests/src/Test_PhysicsSimulationCorrectness.cpp & Tests/CMakeLists.txt:\n  - Added PhysicsSimulationCorrectnessTests (CCD thin-wall 200 m/s stop, AllowedDOFs axis locks + DOF_None safety, CenterOfMassOffset torque lever arm + live reset, velocity clamps + AllowSleeping + YAML serialization round-trip, and force/torque/impulse + dormancy queue draining).\n\nVerification (build/agent-runs/m27-e11-report.json):\n- scripts/check_architecture.py --root .: PASS (3.453s)\n- Debug build (26 targets incl. KitePhysicsSimulationCorrectnessTests, KiteEditor, KiteRuntime): PASS (13.312s)\n- Debug CTest (38/38 suites incl. PhysicsSimulationCorrectnessTests): PASS (84.687s)\n- Release build (26 targets): PASS (220.656s)\n- Release CTest (38/38 suites): PASS (15.219s)\n\nNext: M27-E1.2 (ABI v5 ScriptableEntity physics helpers and PluginSDK SDK::PhysicsServiceId = 4 + compiled plugin DLL verification).\n"
     }
   ],
   "deferred_tasks": [

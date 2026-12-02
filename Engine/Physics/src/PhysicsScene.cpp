@@ -17,6 +17,7 @@
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/MutableCompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/DecoratedShape.h>
@@ -380,7 +381,9 @@ namespace Kite {
             const float safeDensity = (std::isfinite(s.Density) && s.Density > 0.0f) ? s.Density : 1000.0f;
             switch (s.Kind) {
                 case PhysicsShapeKind::Box: {
-                    JPH::BoxShapeSettings settings(ToJolt(s.HalfExtent), JPH::cDefaultConvexRadius, joltMaterial.GetPtr());
+                    const float minHalfExtent = std::min({ s.HalfExtent.x, s.HalfExtent.y, s.HalfExtent.z });
+                    const float convexRadius = std::min(JPH::cDefaultConvexRadius, std::max(0.0f, minHalfExtent * 0.5f));
+                    JPH::BoxShapeSettings settings(ToJolt(s.HalfExtent), convexRadius, joltMaterial.GetPtr());
                     settings.SetDensity(safeDensity);
                     innerResult = settings.Create();
                     break;
@@ -403,8 +406,10 @@ namespace Kite {
                     break;
                 }
                 case PhysicsShapeKind::Cylinder: {
+                    const float minDim = std::min(s.HalfHeight, s.Radius);
+                    const float convexRadius = std::min(JPH::cDefaultConvexRadius, std::max(0.0f, minDim * 0.5f));
                     JPH::CylinderShapeSettings settings(
-                        s.HalfHeight, s.Radius, JPH::cDefaultConvexRadius, joltMaterial.GetPtr());
+                        s.HalfHeight, s.Radius, convexRadius, joltMaterial.GetPtr());
                     settings.SetDensity(safeDensity);
                     innerResult = settings.Create();
                     break;
@@ -443,6 +448,57 @@ namespace Kite {
             return WrapShapeWithOffsetRotation(innerResult.Get(), s.Offset, effectiveRotation, label);
         }
 
+        JPH::EAllowedDOFs ToJoltAllowedDOFs(u8 flags) {
+            JPH::EAllowedDOFs dofs = JPH::EAllowedDOFs::None;
+            if ((flags & DOF_TranslationX) != 0) dofs |= JPH::EAllowedDOFs::TranslationX;
+            if ((flags & DOF_TranslationY) != 0) dofs |= JPH::EAllowedDOFs::TranslationY;
+            if ((flags & DOF_TranslationZ) != 0) dofs |= JPH::EAllowedDOFs::TranslationZ;
+            if ((flags & DOF_RotationX) != 0) dofs |= JPH::EAllowedDOFs::RotationX;
+            if ((flags & DOF_RotationY) != 0) dofs |= JPH::EAllowedDOFs::RotationY;
+            if ((flags & DOF_RotationZ) != 0) dofs |= JPH::EAllowedDOFs::RotationZ;
+            return dofs;
+        }
+
+        glm::vec3 SanitizeCenterOfMassOffset(const glm::vec3& offset) {
+            return IsFiniteVec3Local(offset) ? offset : glm::vec3(0.0f);
+        }
+
+        const JPH::Shape* UnwrapCenterOfMassShape(const JPH::Shape* shape, glm::vec3* outOffset = nullptr) {
+            if (!shape) {
+                if (outOffset) *outOffset = glm::vec3(0.0f);
+                return nullptr;
+            }
+            if (shape->GetSubType() == JPH::EShapeSubType::OffsetCenterOfMass) {
+                const auto* ocom = static_cast<const JPH::OffsetCenterOfMassShape*>(shape);
+                if (outOffset) *outOffset = ToGlm(ocom->GetOffset());
+                return ocom->GetInnerShape();
+            }
+            if (outOffset) *outOffset = glm::vec3(0.0f);
+            return shape;
+        }
+
+        JPH::ShapeRefC WrapCenterOfMassShape(const JPH::Shape* shape, const glm::vec3& comOffset) {
+            const JPH::Shape* baseShape = UnwrapCenterOfMassShape(shape);
+            if (!baseShape) {
+                return nullptr;
+            }
+            const glm::vec3 safeOffset = SanitizeCenterOfMassOffset(comOffset);
+            if (glm::length(safeOffset) <= 1e-6f) {
+                return JPH::ShapeRefC(baseShape);
+            }
+            const JPH::ShapeSettings::ShapeResult res =
+                JPH::OffsetCenterOfMassShapeSettings(ToJolt(safeOffset), baseShape).Create();
+            if (res.HasError() || !res.IsValid()) {
+                KITE_CORE_ERROR("Failed to apply CenterOfMassOffset: {0}", res.GetError().c_str());
+                return JPH::ShapeRefC(baseShape);
+            }
+            return res.Get();
+        }
+
+        f32 ClampVelocityLimit(f32 limit, f32 fallback) {
+            return (std::isfinite(limit) && limit >= 0.0f) ? limit : fallback;
+        }
+
         BodyID CreateBodyFromShape(JPH::PhysicsSystem& system,
                                    const JPH::Shape* shape,
                                    const glm::vec3& position,
@@ -457,6 +513,11 @@ namespace Kite {
                                    f32 linearDamping,
                                    f32 angularDamping,
                                    f32 gravityFactor,
+                                   CollisionDetectionMode collisionDetection,
+                                   u8 allowedDOFs,
+                                   const glm::vec3& centerOfMassOffset,
+                                   f32 maxLinearVelocity,
+                                   f32 maxAngularVelocity,
                                    u8 layerIndex,
                                    bool startInSimulation,
                                    bool isSensor,
@@ -467,13 +528,24 @@ namespace Kite {
                 return BodyID();
             }
 
-            const JPH::EMotionType motionType = isKinematic
+            JPH::EAllowedDOFs joltDofs = ToJoltAllowedDOFs(allowedDOFs);
+            JPH::EMotionType motionType = isKinematic
                 ? JPH::EMotionType::Kinematic
                 : (isDynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static);
+            if (motionType != JPH::EMotionType::Static && joltDofs == JPH::EAllowedDOFs::None) {
+                KITE_CORE_WARN("PhysicsScene: AllowedDOFs == None on Dynamic/Kinematic {0} body; coercing to Static to preserve Jolt stability.", shapeLabel);
+                motionType = JPH::EMotionType::Static;
+                joltDofs = JPH::EAllowedDOFs::All;
+            }
+            const JPH::ShapeRefC finalShape = WrapCenterOfMassShape(shape, centerOfMassOffset);
+            if (!finalShape) {
+                KITE_CORE_ERROR("Cannot create {0} body with null final shape!", shapeLabel);
+                return BodyID();
+            }
             const bool isMoving = (motionType != JPH::EMotionType::Static);
             const JPH::ObjectLayer layer = Layers::Make(isMoving, layerIndex);
 
-            JPH::BodyCreationSettings bodySettings(shape, ToJolt(position),
+            JPH::BodyCreationSettings bodySettings(finalShape.GetPtr(), ToJolt(position),
                                                    ToJolt(SanitizeQuatLocal(rotation)), motionType, layer);
             bodySettings.mFriction = std::max(0.0f, std::isfinite(friction) ? friction : 0.5f);
             bodySettings.mRestitution = std::clamp(std::isfinite(restitution) ? restitution : 0.0f, 0.0f, 1.0f);
@@ -481,6 +553,12 @@ namespace Kite {
             bodySettings.mAngularDamping = std::max(0.0f, std::isfinite(angularDamping) ? angularDamping : 0.05f);
             bodySettings.mGravityFactor = std::isfinite(gravityFactor) ? gravityFactor : 1.0f;
             bodySettings.mAllowSleeping = allowSleeping;
+            bodySettings.mMotionQuality = (collisionDetection == CollisionDetectionMode::LinearCast)
+                ? JPH::EMotionQuality::LinearCast
+                : JPH::EMotionQuality::Discrete;
+            bodySettings.mAllowedDOFs = joltDofs;
+            bodySettings.mMaxLinearVelocity = ClampVelocityLimit(maxLinearVelocity, 500.0f);
+            bodySettings.mMaxAngularVelocity = ClampVelocityLimit(maxAngularVelocity, 0.25f * 3.14159265359f * 60.0f);
             bodySettings.mIsSensor = isSensor;
             bodySettings.mUserData = userData;
             if (!autoMassFromDensity && mass > 0.0f && std::isfinite(mass) && motionType == JPH::EMotionType::Dynamic) {
@@ -650,6 +728,11 @@ namespace Kite {
                 desc.LinearDamping,
                 desc.AngularDamping,
                 desc.GravityFactor,
+                desc.CollisionDetection,
+                desc.AllowedDOFs,
+                desc.CenterOfMassOffset,
+                desc.MaxLinearVelocity,
+                desc.MaxAngularVelocity,
                 desc.LayerIndex,
                 desc.StartInSimulation,
                 desc.IsSensor,
@@ -712,6 +795,11 @@ namespace Kite {
             desc.LinearDamping,
             desc.AngularDamping,
             desc.GravityFactor,
+            desc.CollisionDetection,
+            desc.AllowedDOFs,
+            desc.CenterOfMassOffset,
+            desc.MaxLinearVelocity,
+            desc.MaxAngularVelocity,
             desc.LayerIndex,
             desc.StartInSimulation,
             desc.IsSensor || allSubShapesTrigger,
@@ -953,12 +1041,39 @@ namespace Kite {
         return bi.IsAdded(bodyID) == inSimulation;
     }
 
-    void PhysicsScene::QueueLinearImpulse(BodyID bodyID, const glm::vec3& impulse) {
+    void PhysicsScene::EnqueueAction(BodyID bodyID,
+                                     PendingActionKind kind,
+                                     const glm::vec3& value,
+                                     const glm::vec3& worldPosition) {
         if (bodyID.IsInvalid() || !IsBodyAlive(bodyID) ||
-            !std::isfinite(impulse.x) || !std::isfinite(impulse.y) || !std::isfinite(impulse.z))
+            !IsFiniteVec3Local(value) || !IsFiniteVec3Local(worldPosition))
             return;
         std::lock_guard<std::mutex> lock(m_ImpulseMutex);
-        m_PendingImpulses.push_back(PendingImpulse{ bodyID, impulse });
+        m_PendingImpulses.push_back(PendingImpulse{ bodyID, value, worldPosition, kind });
+    }
+
+    void PhysicsScene::QueueForce(BodyID bodyID, const glm::vec3& force) {
+        EnqueueAction(bodyID, PendingActionKind::Force, force);
+    }
+
+    void PhysicsScene::QueueForceAtPosition(BodyID bodyID, const glm::vec3& force, const glm::vec3& worldPosition) {
+        EnqueueAction(bodyID, PendingActionKind::ForceAtPosition, force, worldPosition);
+    }
+
+    void PhysicsScene::QueueTorque(BodyID bodyID, const glm::vec3& torque) {
+        EnqueueAction(bodyID, PendingActionKind::Torque, torque);
+    }
+
+    void PhysicsScene::QueueLinearImpulse(BodyID bodyID, const glm::vec3& impulse) {
+        EnqueueAction(bodyID, PendingActionKind::LinearImpulse, impulse);
+    }
+
+    void PhysicsScene::QueueImpulseAtPosition(BodyID bodyID, const glm::vec3& impulse, const glm::vec3& worldPosition) {
+        EnqueueAction(bodyID, PendingActionKind::ImpulseAtPosition, impulse, worldPosition);
+    }
+
+    void PhysicsScene::QueueAngularImpulse(BodyID bodyID, const glm::vec3& angularImpulse) {
+        EnqueueAction(bodyID, PendingActionKind::AngularImpulse, angularImpulse);
     }
 
     void PhysicsScene::ClearQueuedImpulses(BodyID bodyID) {
@@ -991,7 +1106,26 @@ namespace Kite {
                 deferred.push_back(request);
                 continue;
             }
-            bi.AddImpulse(request.Body, ToJolt(request.Impulse));
+            switch (request.Kind) {
+                case PendingActionKind::Force:
+                    bi.AddForce(request.Body, ToJolt(request.Impulse));
+                    break;
+                case PendingActionKind::ForceAtPosition:
+                    bi.AddForce(request.Body, ToJolt(request.Impulse), ToJolt(request.WorldPosition));
+                    break;
+                case PendingActionKind::Torque:
+                    bi.AddTorque(request.Body, ToJolt(request.Impulse));
+                    break;
+                case PendingActionKind::LinearImpulse:
+                    bi.AddImpulse(request.Body, ToJolt(request.Impulse));
+                    break;
+                case PendingActionKind::ImpulseAtPosition:
+                    bi.AddImpulse(request.Body, ToJolt(request.Impulse), ToJolt(request.WorldPosition));
+                    break;
+                case PendingActionKind::AngularImpulse:
+                    bi.AddAngularImpulse(request.Body, ToJolt(request.Impulse));
+                    break;
+            }
         }
         if (!deferred.empty()) {
             std::lock_guard<std::mutex> lock(m_ImpulseMutex);
@@ -1025,13 +1159,22 @@ namespace Kite {
         if (bodyID.IsInvalid())
             return false;
 
-        const JPH::EMotionType targetMotion = desc.IsKinematic
+        JPH::EAllowedDOFs joltDofs = ToJoltAllowedDOFs(desc.AllowedDOFs);
+        JPH::EMotionType targetMotion = desc.IsKinematic
             ? JPH::EMotionType::Kinematic
             : (desc.IsDynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static);
+        if (targetMotion != JPH::EMotionType::Static && joltDofs == JPH::EAllowedDOFs::None) {
+            KITE_CORE_WARN("PhysicsScene::UpdateBodyProperties: AllowedDOFs == None on Dynamic/Kinematic body; coercing to Static.");
+            targetMotion = JPH::EMotionType::Static;
+            joltDofs = JPH::EAllowedDOFs::All;
+        }
         const bool isMoving = (targetMotion != JPH::EMotionType::Static);
+        const glm::vec3 safeComOffset = SanitizeCenterOfMassOffset(desc.CenterOfMassOffset);
 
         JPH::EMotionType prevMotion = JPH::EMotionType::Static;
         bool canBeDynamicOrKinematic = false;
+        const JPH::Shape* currentBaseShape = nullptr;
+        glm::vec3 currentComOffset(0.0f);
         {
             JPH::BodyLockRead lock(m_PhysicsSystem.GetBodyLockInterface(), bodyID);
             if (!lock.Succeeded())
@@ -1039,6 +1182,7 @@ namespace Kite {
             const JPH::Body& body = lock.GetBody();
             prevMotion = body.GetMotionType();
             canBeDynamicOrKinematic = body.CanBeKinematicOrDynamic();
+            currentBaseShape = UnwrapCenterOfMassShape(body.GetShape(), &currentComOffset);
         }
 
         if (isMoving && !canBeDynamicOrKinematic) {
@@ -1046,6 +1190,13 @@ namespace Kite {
         }
 
         auto& bi = m_PhysicsSystem.GetBodyInterface();
+        if (currentBaseShape && glm::length(safeComOffset - currentComOffset) > 1e-5f) {
+            const JPH::ShapeRefC updatedShape = WrapCenterOfMassShape(currentBaseShape, safeComOffset);
+            if (updatedShape) {
+                bi.SetShape(bodyID, updatedShape.GetPtr(), false, JPH::EActivation::DontActivate);
+            }
+        }
+
         const bool isAdded = bi.IsAdded(bodyID);
         if (prevMotion != targetMotion) {
             const JPH::EActivation act = (isMoving && isAdded)
@@ -1055,6 +1206,15 @@ namespace Kite {
         }
 
         bi.SetObjectLayer(bodyID, Layers::Make(isMoving, desc.LayerIndex));
+        if (isMoving) {
+            const JPH::EMotionQuality targetQuality = (desc.CollisionDetection == CollisionDetectionMode::LinearCast)
+                ? JPH::EMotionQuality::LinearCast
+                : JPH::EMotionQuality::Discrete;
+            bi.SetMotionQuality(bodyID, targetQuality);
+        }
+
+        const f32 safeMaxLin = ClampVelocityLimit(desc.MaxLinearVelocity, 500.0f);
+        const f32 safeMaxAng = ClampVelocityLimit(desc.MaxAngularVelocity, 0.25f * 3.14159265359f * 60.0f);
 
         {
             JPH::BodyLockWrite lock(m_PhysicsSystem.GetBodyLockInterface(), bodyID);
@@ -1064,20 +1224,25 @@ namespace Kite {
             body.SetFriction(std::max(0.0f, std::isfinite(desc.Friction) ? desc.Friction : 0.5f));
             body.SetRestitution(std::clamp(std::isfinite(desc.Restitution) ? desc.Restitution : 0.0f, 0.0f, 1.0f));
             body.SetIsSensor(desc.IsSensor);
-            body.SetAllowSleeping(desc.AllowSleeping);
 
             if (!body.IsStatic()) {
+                body.SetAllowSleeping(desc.AllowSleeping);
                 if (auto* mp = body.GetMotionPropertiesUnchecked()) {
                     mp->SetGravityFactor(std::isfinite(desc.GravityFactor) ? desc.GravityFactor : 1.0f);
                     mp->SetLinearDamping(std::max(0.0f, std::isfinite(desc.LinearDamping) ? desc.LinearDamping : 0.05f));
                     mp->SetAngularDamping(std::max(0.0f, std::isfinite(desc.AngularDamping) ? desc.AngularDamping : 0.05f));
+                    mp->SetMaxLinearVelocity(safeMaxLin);
+                    mp->SetMaxAngularVelocity(safeMaxAng);
+                    body.SetLinearVelocityClamped(body.GetLinearVelocity());
+                    body.SetAngularVelocityClamped(body.GetAngularVelocity());
+
+                    const JPH::Shape* rootShape = body.GetShape();
+                    const JPH::Shape* leafShape = rootShape;
+                    while (leafShape && leafShape->GetType() == JPH::EShapeType::Decorated) {
+                        leafShape = static_cast<const JPH::DecoratedShape*>(leafShape)->GetInnerShape();
+                    }
+                    JPH::MassProperties mprops = rootShape ? rootShape->GetMassProperties() : JPH::MassProperties{};
                     if (targetMotion == JPH::EMotionType::Dynamic) {
-                        const JPH::Shape* rootShape = body.GetShape();
-                        const JPH::Shape* leafShape = rootShape;
-                        while (leafShape && leafShape->GetType() == JPH::EShapeType::Decorated) {
-                            leafShape = static_cast<const JPH::DecoratedShape*>(leafShape)->GetInnerShape();
-                        }
-                        JPH::MassProperties mprops = rootShape ? rootShape->GetMassProperties() : JPH::MassProperties{};
                         if (desc.AutoMassFromDensity) {
                             if (mprops.mMass > 1e-6f) {
                                 float shapeDensity = 1000.0f;
@@ -1094,8 +1259,13 @@ namespace Kite {
                             mprops.ScaleToMass(std::max(0.001f, desc.Mass));
                         }
                         if (mprops.mMass > 1e-6f) {
-                            mp->SetMassProperties(mp->GetAllowedDOFs(), mprops);
+                            mp->SetMassProperties(joltDofs, mprops);
                         }
+                    } else if (mp->GetAllowedDOFs() != joltDofs) {
+                        if (mprops.mMass <= 1e-6f) {
+                            mprops.mMass = 1.0f;
+                        }
+                        mp->SetMassProperties(joltDofs, mprops);
                     }
                 }
             } else if (auto* mp = body.GetMotionPropertiesUnchecked()) {
@@ -1121,7 +1291,7 @@ namespace Kite {
         if (bodyID.IsInvalid())
             return true;
         JPH::BodyLockRead lock(m_PhysicsSystem.GetBodyLockInterface(), bodyID);
-        if (!lock.Succeeded())
+        if (!lock.Succeeded() || lock.GetBody().IsStatic() || !lock.GetBody().GetMotionPropertiesUnchecked())
             return true;
         return lock.GetBody().GetAllowSleeping();
     }
@@ -1130,7 +1300,7 @@ namespace Kite {
         if (bodyID.IsInvalid())
             return;
         JPH::BodyLockWrite lock(m_PhysicsSystem.GetBodyLockInterface(), bodyID);
-        if (!lock.Succeeded())
+        if (!lock.Succeeded() || lock.GetBody().IsStatic() || !lock.GetBody().GetMotionPropertiesUnchecked())
             return;
         lock.GetBody().SetAllowSleeping(allowSleeping);
     }
@@ -1404,15 +1574,41 @@ namespace Kite {
     }
     glm::vec3 PhysicsScene::GetLinearVelocity(PhysicsBodyHandle handle) const { return GetLinearVelocity(JPH::BodyID(handle.Raw)); }
     glm::vec3 PhysicsScene::GetAngularVelocity(PhysicsBodyHandle handle) const { return GetAngularVelocity(JPH::BodyID(handle.Raw)); }
+    glm::vec3 PhysicsScene::GetPointVelocity(PhysicsBodyHandle handle, const glm::vec3& worldPosition) const {
+        return GetPointVelocity(JPH::BodyID(handle.Raw), worldPosition);
+    }
     void PhysicsScene::SetLinearVelocity(PhysicsBodyHandle handle, const glm::vec3& velocity) { SetLinearVelocity(JPH::BodyID(handle.Raw), velocity); }
     void PhysicsScene::SetAngularVelocity(PhysicsBodyHandle handle, const glm::vec3& velocity) { SetAngularVelocity(JPH::BodyID(handle.Raw), velocity); }
+    void PhysicsScene::AddForce(PhysicsBodyHandle handle, const glm::vec3& force) { AddForce(JPH::BodyID(handle.Raw), force); }
+    void PhysicsScene::AddForceAtPosition(PhysicsBodyHandle handle, const glm::vec3& force, const glm::vec3& worldPosition) {
+        AddForceAtPosition(JPH::BodyID(handle.Raw), force, worldPosition);
+    }
+    void PhysicsScene::AddTorque(PhysicsBodyHandle handle, const glm::vec3& torque) { AddTorque(JPH::BodyID(handle.Raw), torque); }
+    void PhysicsScene::AddLinearImpulse(PhysicsBodyHandle handle, const glm::vec3& impulse) { AddLinearImpulse(JPH::BodyID(handle.Raw), impulse); }
+    void PhysicsScene::AddImpulseAtPosition(PhysicsBodyHandle handle, const glm::vec3& impulse, const glm::vec3& worldPosition) {
+        AddImpulseAtPosition(JPH::BodyID(handle.Raw), impulse, worldPosition);
+    }
+    void PhysicsScene::AddAngularImpulse(PhysicsBodyHandle handle, const glm::vec3& angularImpulse) {
+        AddAngularImpulse(JPH::BodyID(handle.Raw), angularImpulse);
+    }
     bool PhysicsScene::IsBodyAlive(PhysicsBodyHandle handle) const { return IsBodyAlive(JPH::BodyID(handle.Raw)); }
     bool PhysicsScene::IsBodyValid(PhysicsBodyHandle handle) const { return IsBodyValid(JPH::BodyID(handle.Raw)); }
     bool PhysicsScene::IsBodyInSimulation(PhysicsBodyHandle handle) const { return IsBodyInSimulation(JPH::BodyID(handle.Raw)); }
     bool PhysicsScene::SetBodyInSimulation(PhysicsBodyHandle handle, bool inSimulation, bool activate) {
         return SetBodyInSimulation(JPH::BodyID(handle.Raw), inSimulation, activate);
     }
+    void PhysicsScene::QueueForce(PhysicsBodyHandle handle, const glm::vec3& force) { QueueForce(JPH::BodyID(handle.Raw), force); }
+    void PhysicsScene::QueueForceAtPosition(PhysicsBodyHandle handle, const glm::vec3& force, const glm::vec3& worldPosition) {
+        QueueForceAtPosition(JPH::BodyID(handle.Raw), force, worldPosition);
+    }
+    void PhysicsScene::QueueTorque(PhysicsBodyHandle handle, const glm::vec3& torque) { QueueTorque(JPH::BodyID(handle.Raw), torque); }
     void PhysicsScene::QueueLinearImpulse(PhysicsBodyHandle handle, const glm::vec3& impulse) { QueueLinearImpulse(JPH::BodyID(handle.Raw), impulse); }
+    void PhysicsScene::QueueImpulseAtPosition(PhysicsBodyHandle handle, const glm::vec3& impulse, const glm::vec3& worldPosition) {
+        QueueImpulseAtPosition(JPH::BodyID(handle.Raw), impulse, worldPosition);
+    }
+    void PhysicsScene::QueueAngularImpulse(PhysicsBodyHandle handle, const glm::vec3& angularImpulse) {
+        QueueAngularImpulse(JPH::BodyID(handle.Raw), angularImpulse);
+    }
     void PhysicsScene::ClearQueuedImpulses(PhysicsBodyHandle handle) { ClearQueuedImpulses(JPH::BodyID(handle.Raw)); }
     void PhysicsScene::SetBodyLayer(PhysicsBodyHandle handle, u8 layerIndex, bool isDynamic) { SetBodyLayer(JPH::BodyID(handle.Raw), layerIndex, isDynamic); }
     bool PhysicsScene::UpdateBodyProperties(PhysicsBodyHandle handle, const BodyPropertiesDesc& desc) { return UpdateBodyProperties(JPH::BodyID(handle.Raw), desc); }
@@ -1508,6 +1704,78 @@ namespace Kite {
         if (!IsBodyAlive(bodyID))
             return glm::vec3(0.0f);
         return ToGlm(m_PhysicsSystem.GetBodyInterface().GetAngularVelocity(bodyID));
+    }
+
+    glm::vec3 PhysicsScene::GetPointVelocity(BodyID bodyID, const glm::vec3& worldPosition) const {
+        if (!IsBodyAlive(bodyID) || !IsFiniteVec3Local(worldPosition))
+            return glm::vec3(0.0f);
+        return ToGlm(m_PhysicsSystem.GetBodyInterface().GetPointVelocity(bodyID, ToJolt(worldPosition)));
+    }
+
+    void PhysicsScene::AddForce(BodyID bodyID, const glm::vec3& force) {
+        if (bodyID.IsInvalid() || !IsBodyAlive(bodyID) || !IsFiniteVec3Local(force))
+            return;
+        auto& bi = m_PhysicsSystem.GetBodyInterface();
+        if (!bi.IsAdded(bodyID)) {
+            EnqueueAction(bodyID, PendingActionKind::Force, force);
+            return;
+        }
+        bi.AddForce(bodyID, ToJolt(force));
+    }
+
+    void PhysicsScene::AddForceAtPosition(BodyID bodyID, const glm::vec3& force, const glm::vec3& worldPosition) {
+        if (bodyID.IsInvalid() || !IsBodyAlive(bodyID) || !IsFiniteVec3Local(force) || !IsFiniteVec3Local(worldPosition))
+            return;
+        auto& bi = m_PhysicsSystem.GetBodyInterface();
+        if (!bi.IsAdded(bodyID)) {
+            EnqueueAction(bodyID, PendingActionKind::ForceAtPosition, force, worldPosition);
+            return;
+        }
+        bi.AddForce(bodyID, ToJolt(force), ToJolt(worldPosition));
+    }
+
+    void PhysicsScene::AddTorque(BodyID bodyID, const glm::vec3& torque) {
+        if (bodyID.IsInvalid() || !IsBodyAlive(bodyID) || !IsFiniteVec3Local(torque))
+            return;
+        auto& bi = m_PhysicsSystem.GetBodyInterface();
+        if (!bi.IsAdded(bodyID)) {
+            EnqueueAction(bodyID, PendingActionKind::Torque, torque);
+            return;
+        }
+        bi.AddTorque(bodyID, ToJolt(torque));
+    }
+
+    void PhysicsScene::AddLinearImpulse(BodyID bodyID, const glm::vec3& impulse) {
+        if (bodyID.IsInvalid() || !IsBodyAlive(bodyID) || !IsFiniteVec3Local(impulse))
+            return;
+        auto& bi = m_PhysicsSystem.GetBodyInterface();
+        if (!bi.IsAdded(bodyID)) {
+            EnqueueAction(bodyID, PendingActionKind::LinearImpulse, impulse);
+            return;
+        }
+        bi.AddImpulse(bodyID, ToJolt(impulse));
+    }
+
+    void PhysicsScene::AddImpulseAtPosition(BodyID bodyID, const glm::vec3& impulse, const glm::vec3& worldPosition) {
+        if (bodyID.IsInvalid() || !IsBodyAlive(bodyID) || !IsFiniteVec3Local(impulse) || !IsFiniteVec3Local(worldPosition))
+            return;
+        auto& bi = m_PhysicsSystem.GetBodyInterface();
+        if (!bi.IsAdded(bodyID)) {
+            EnqueueAction(bodyID, PendingActionKind::ImpulseAtPosition, impulse, worldPosition);
+            return;
+        }
+        bi.AddImpulse(bodyID, ToJolt(impulse), ToJolt(worldPosition));
+    }
+
+    void PhysicsScene::AddAngularImpulse(BodyID bodyID, const glm::vec3& angularImpulse) {
+        if (bodyID.IsInvalid() || !IsBodyAlive(bodyID) || !IsFiniteVec3Local(angularImpulse))
+            return;
+        auto& bi = m_PhysicsSystem.GetBodyInterface();
+        if (!bi.IsAdded(bodyID)) {
+            EnqueueAction(bodyID, PendingActionKind::AngularImpulse, angularImpulse);
+            return;
+        }
+        bi.AddAngularImpulse(bodyID, ToJolt(angularImpulse));
     }
 
     void PhysicsScene::SetLinearVelocity(BodyID bodyID, const glm::vec3 &velocity) {

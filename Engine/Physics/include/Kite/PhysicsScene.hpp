@@ -189,6 +189,11 @@ namespace Kite {
         f32 GravityFactor = 1.0f;
         bool IsSensor = false;
         bool AllowSleeping = true;
+        CollisionDetectionMode CollisionDetection = CollisionDetectionMode::Discrete;
+        u8 AllowedDOFs = PhysicsDOFFlags::DOF_All;
+        glm::vec3 CenterOfMassOffset{ 0.0f };
+        f32 MaxLinearVelocity = 500.0f;
+        f32 MaxAngularVelocity = 0.25f * 3.14159265359f * 60.0f;
     };
 
     struct CompoundSubShapeDesc {
@@ -214,6 +219,11 @@ namespace Kite {
         f32 AngularDamping = 0.05f;
         f32 GravityFactor = 1.0f;
         bool AllowSleeping = true;
+        CollisionDetectionMode CollisionDetection = CollisionDetectionMode::Discrete;
+        u8 AllowedDOFs = PhysicsDOFFlags::DOF_All;
+        glm::vec3 CenterOfMassOffset{ 0.0f };
+        f32 MaxLinearVelocity = 500.0f;
+        f32 MaxAngularVelocity = 0.25f * 3.14159265359f * 60.0f;
         u8 LayerIndex = 0;
         bool StartInSimulation = true;
         bool IsSensor = false;
@@ -298,14 +308,27 @@ namespace Kite {
         void MoveKinematic(BodyID bodyID, const glm::vec3& targetPosition, const glm::quat& targetRotation, f32 deltaTime);
         glm::vec3 GetLinearVelocity(BodyID bodyID) const;
         glm::vec3 GetAngularVelocity(BodyID bodyID) const;
+        glm::vec3 GetPointVelocity(BodyID bodyID, const glm::vec3& worldPosition) const;
         void SetLinearVelocity(BodyID bodyID, const glm::vec3& velocity);
         void SetAngularVelocity(BodyID bodyID, const glm::vec3& velocity);
+
+        void AddForce(BodyID bodyID, const glm::vec3& force);
+        void AddForceAtPosition(BodyID bodyID, const glm::vec3& force, const glm::vec3& worldPosition);
+        void AddTorque(BodyID bodyID, const glm::vec3& torque);
+        void AddLinearImpulse(BodyID bodyID, const glm::vec3& impulse);
+        void AddImpulseAtPosition(BodyID bodyID, const glm::vec3& impulse, const glm::vec3& worldPosition);
+        void AddAngularImpulse(BodyID bodyID, const glm::vec3& angularImpulse);
 
         bool IsBodyAlive(BodyID bodyID) const;
         bool IsBodyValid(BodyID bodyID) const { return IsBodyInSimulation(bodyID); }
         bool IsBodyInSimulation(BodyID bodyID) const;
         bool SetBodyInSimulation(BodyID bodyID, bool inSimulation, bool activate = true);
+        void QueueForce(BodyID bodyID, const glm::vec3& force);
+        void QueueForceAtPosition(BodyID bodyID, const glm::vec3& force, const glm::vec3& worldPosition);
+        void QueueTorque(BodyID bodyID, const glm::vec3& torque);
         void QueueLinearImpulse(BodyID bodyID, const glm::vec3& impulse);
+        void QueueImpulseAtPosition(BodyID bodyID, const glm::vec3& impulse, const glm::vec3& worldPosition);
+        void QueueAngularImpulse(BodyID bodyID, const glm::vec3& angularImpulse);
         void ClearQueuedImpulses(BodyID bodyID);
         size_t GetPendingImpulseCount() const;
         void GetActiveBodyIDs(std::vector<BodyID>& outBodies) const;
@@ -359,13 +382,25 @@ namespace Kite {
         void MoveKinematic(PhysicsBodyHandle handle, const glm::vec3& targetPosition, const glm::quat& targetRotation, f32 deltaTime);
         glm::vec3 GetLinearVelocity(PhysicsBodyHandle handle) const;
         glm::vec3 GetAngularVelocity(PhysicsBodyHandle handle) const;
+        glm::vec3 GetPointVelocity(PhysicsBodyHandle handle, const glm::vec3& worldPosition) const;
         void SetLinearVelocity(PhysicsBodyHandle handle, const glm::vec3& velocity);
         void SetAngularVelocity(PhysicsBodyHandle handle, const glm::vec3& velocity);
+        void AddForce(PhysicsBodyHandle handle, const glm::vec3& force);
+        void AddForceAtPosition(PhysicsBodyHandle handle, const glm::vec3& force, const glm::vec3& worldPosition);
+        void AddTorque(PhysicsBodyHandle handle, const glm::vec3& torque);
+        void AddLinearImpulse(PhysicsBodyHandle handle, const glm::vec3& impulse);
+        void AddImpulseAtPosition(PhysicsBodyHandle handle, const glm::vec3& impulse, const glm::vec3& worldPosition);
+        void AddAngularImpulse(PhysicsBodyHandle handle, const glm::vec3& angularImpulse);
         bool IsBodyAlive(PhysicsBodyHandle handle) const;
         bool IsBodyValid(PhysicsBodyHandle handle) const;
         bool IsBodyInSimulation(PhysicsBodyHandle handle) const;
         bool SetBodyInSimulation(PhysicsBodyHandle handle, bool inSimulation, bool activate = true);
+        void QueueForce(PhysicsBodyHandle handle, const glm::vec3& force);
+        void QueueForceAtPosition(PhysicsBodyHandle handle, const glm::vec3& force, const glm::vec3& worldPosition);
+        void QueueTorque(PhysicsBodyHandle handle, const glm::vec3& torque);
         void QueueLinearImpulse(PhysicsBodyHandle handle, const glm::vec3& impulse);
+        void QueueImpulseAtPosition(PhysicsBodyHandle handle, const glm::vec3& impulse, const glm::vec3& worldPosition);
+        void QueueAngularImpulse(PhysicsBodyHandle handle, const glm::vec3& angularImpulse);
         void ClearQueuedImpulses(PhysicsBodyHandle handle);
         void SetBodyLayer(PhysicsBodyHandle handle, u8 layerIndex, bool isDynamic);
         bool UpdateBodyProperties(PhysicsBodyHandle handle, const BodyPropertiesDesc& desc);
@@ -430,11 +465,26 @@ namespace Kite {
         const JPH::TempAllocator* GetTempAllocator() const { return m_TempAllocator.get(); }
 
     private:
+        enum class PendingActionKind : u8 {
+            Force = 0,
+            ForceAtPosition,
+            Torque,
+            LinearImpulse,
+            ImpulseAtPosition,
+            AngularImpulse
+        };
+
         struct PendingImpulse {
             BodyID Body;
             glm::vec3 Impulse{ 0.0f };
+            glm::vec3 WorldPosition{ 0.0f };
+            PendingActionKind Kind = PendingActionKind::LinearImpulse;
         };
 
+        void EnqueueAction(BodyID bodyID,
+                           PendingActionKind kind,
+                           const glm::vec3& value,
+                           const glm::vec3& worldPosition = glm::vec3(0.0f));
         void ApplyQueuedImpulses();
 
         class ActivationListener final : public JPH::BodyActivationListener {

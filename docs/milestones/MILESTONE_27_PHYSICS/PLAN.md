@@ -175,7 +175,7 @@ Milestone 27 turns KiteEngine's Physics stack into a **deterministic, header-iso
   - **Acceptance:** Invalid scene containing Dynamic `MeshShape` triggers `P001` Error and non-zero `KiteCooker` exit code.
 
 ### Phase 56.4 — Mechanics, Joints, Spatial Queries & Plugin SDK (`Wave 4`)
-- [ ] **M27-E1.1 (`C27-13`, `C27-16`) — CCD, `AllowedDOFs` & Full Force/Torque/Impulse APIs:**
+- [x] **M27-E1.1 (`C27-13`, `C27-16`) — CCD, `AllowedDOFs` & Full Force/Torque/Impulse APIs:**
   - Add `CollisionDetectionMode::LinearCast` (CCD), `AllowedDOFs` bitmask, `CenterOfMassOffset`, `MaxLinearVelocity`/`MaxAngularVelocity` to `BodyDesc` + `RigidBody3D` + codecs + Inspector.
   - Implement `AddForce*`, `AddTorque`, `AddLinearImpulse`, `AddImpulseAtPosition`, `AddAngularImpulse`, queued dormancy-safe variants, `GetPointVelocity`, and non-virtual `ScriptableEntity` helpers.
   - **Acceptance:** A high-speed small sphere (`200 m/s`) with `LinearCast` stops against a `0.05 m` thin wall instead of tunneling; `AllowedDOFs` locks Y/Z rotation cleanly.

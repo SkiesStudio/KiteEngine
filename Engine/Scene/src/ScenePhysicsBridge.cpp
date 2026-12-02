@@ -877,6 +877,12 @@ namespace Kite {
         bodyDesc.LinearDamping = hasPlaneShape ? 0.05f : std::max(0.0f, std::isfinite(rb.LinearDamping) ? rb.LinearDamping : 0.05f);
         bodyDesc.AngularDamping = hasPlaneShape ? 0.05f : std::max(0.0f, std::isfinite(rb.AngularDamping) ? rb.AngularDamping : 0.05f);
         bodyDesc.GravityFactor = std::isfinite(rb.GravityFactor) ? rb.GravityFactor : 1.0f;
+        bodyDesc.AllowSleeping = rb.AllowSleeping;
+        bodyDesc.CollisionDetection = rb.CollisionDetection;
+        bodyDesc.AllowedDOFs = rb.AllowedDOFs;
+        bodyDesc.CenterOfMassOffset = rb.CenterOfMassOffset;
+        bodyDesc.MaxLinearVelocity = rb.MaxLinearVelocity;
+        bodyDesc.MaxAngularVelocity = rb.MaxAngularVelocity;
         bodyDesc.LayerIndex = layerIndex;
         bodyDesc.StartInSimulation = startInSim;
         bodyDesc.UserData = entityUserData;
@@ -988,6 +994,12 @@ namespace Kite {
         desc.LinearDamping = rb.LinearDamping;
         desc.AngularDamping = rb.AngularDamping;
         desc.GravityFactor = rb.GravityFactor;
+        desc.AllowSleeping = rb.AllowSleeping;
+        desc.CollisionDetection = rb.CollisionDetection;
+        desc.AllowedDOFs = rb.AllowedDOFs;
+        desc.CenterOfMassOffset = rb.CenterOfMassOffset;
+        desc.MaxLinearVelocity = rb.MaxLinearVelocity;
+        desc.MaxAngularVelocity = rb.MaxAngularVelocity;
         desc.IsSensor = physicsScene->IsCompoundBody(rb.RuntimeBodyID)
             ? physicsScene->IsBodyValid(rb.RuntimeBodyID) && rootIsSensor
             : rootIsSensor;
