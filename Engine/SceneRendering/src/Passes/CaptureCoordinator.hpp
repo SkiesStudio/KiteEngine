@@ -270,6 +270,11 @@ namespace Kite::Passes {
 
     private:
         bool WaitForDeviceToken(RHI::RHICompletionToken& token);
+        void PreparePrefilterTimestampSlot(size_t kindIndex);
+        void RecordPrefilterTimestampStart(RHI::RHICommandBuffer& cmd, size_t kindIndex);
+        void RecordPrefilterTimestampEnd(RHI::RHICommandBuffer& cmd, size_t kindIndex);
+        void MarkPrefilterTimestampSubmitted(size_t kindIndex, const RHI::RHICompletionToken& token);
+        void ResolvePrefilterTimestampSlot(size_t kindIndex) const;
         uint64_t EffectiveDynamicCaptureBudgetBytes(const SceneRenderSettings& settings) const;
         bool CompileCubemapPrefilterShaders(RHI::RHIDevice& device);
         bool CompileOctahedralPrefilterShaders(RHI::RHIDevice& device);
@@ -414,6 +419,14 @@ namespace Kite::Passes {
             RHI::RHITexture Depth;
             RHI::RHICompletionToken LastCompletion{};
         };
+        struct PrefilterTimestampSlot {
+            nri::QueryPool* Pool = nullptr;
+            RHI::RHIBuffer Readback;
+            RHI::RHICompletionToken PendingCompletion{};
+            mutable bool Pending = false;
+        };
+        mutable std::array<PrefilterTimestampSlot, 2> m_PrefilterTimestampSlots;
+        mutable std::array<double, 2> m_LastPrefilterGpuMs{ 0.0, 0.0 };
         std::array<PlanarScratchSlot, kPlanarScratchSlots> m_PlanarScratchSlots;
         size_t m_ActivePlanarScratchSlot = 0;
         uint64_t m_NextPlanarGenerationID = 1;

@@ -164,6 +164,8 @@ namespace Kite {
         uint32_t CubemapFallbackCount = 0;
         uint64_t TotalOctahedralBytes = 0;
         uint64_t SavedVsCubemapBytes = 0;
+        double LastCubemapPrefilterMs = 0.0;
+        double LastOctahedralPrefilterMs = 0.0;
     };
 
     struct DynamicReflectionCaptureCacheStats {

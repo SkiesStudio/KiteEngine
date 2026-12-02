@@ -2304,6 +2304,25 @@ foreach(backend dx12 vulkan)
     set_tests_properties(M24ReflectionProbe_${backend} PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" LABELS "renderer;rhi;gpu;m24;${backend}" RUN_SERIAL TRUE TIMEOUT 240)
 endforeach()
 
+add_executable(KiteM24OctahedralEvalTests EXCLUDE_FROM_ALL rendering/Test_M24OctahedralEvalTests.cpp)
+target_include_directories(KiteM24OctahedralEvalTests PRIVATE rendering)
+target_link_libraries(KiteM24OctahedralEvalTests PRIVATE
+    Kite::SceneRendering Kite::Scene Kite::Asset Kite::Renderer Kite::RHI Kite::Core KiteRenderContractOracles glad glfw)
+target_compile_definitions(KiteM24OctahedralEvalTests PRIVATE KITE_SHADER_DIR="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders")
+if(WIN32)
+    add_custom_command(TARGET KiteM24OctahedralEvalTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:KiteM24OctahedralEvalTests>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:KiteM24OctahedralEvalTests>/dxil.dll")
+endif()
+if(MSVC)
+    target_compile_options(KiteM24OctahedralEvalTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND KITE_TEST_TARGETS KiteM24OctahedralEvalTests)
+foreach(backend dx12 vulkan)
+    add_test(NAME M24OctahedralEval_${backend} COMMAND $<TARGET_FILE:KiteM24OctahedralEvalTests> ${backend} "${CMAKE_CURRENT_BINARY_DIR}/M24OctahedralEval/$<CONFIG>/${backend}")
+    set_tests_properties(M24OctahedralEval_${backend} PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" LABELS "renderer;rhi;gpu;m24;${backend}" RUN_SERIAL TRUE TIMEOUT 300)
+endforeach()
+
 list(REMOVE_DUPLICATES KITE_TEST_TARGETS)
 add_custom_target(KiteAllTests DEPENDS ${KITE_TEST_TARGETS} KiteRHIFoundationTests KiteRHIResourceTests KiteRHIResourceViewTests KiteRHIErrorTests KiteRHIIndirectTests KiteRenderServiceTests KiteRuntimeRenderTests KitePreviewRenderTests KiteArchitectureStressTests)
 

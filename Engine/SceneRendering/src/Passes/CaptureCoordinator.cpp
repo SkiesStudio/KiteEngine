@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <limits>
 #include <sstream>
@@ -667,6 +668,29 @@ namespace Kite::Passes {
                 return false;
             }
         }
+        m_LastPrefilterGpuMs = { 0.0, 0.0 };
+        if (device.GetCapabilities().TimestampFrequencyHz > 0u && device.GetNRICore().CreateQueryPool) {
+            nri::QueryPoolDesc qpDesc{};
+            qpDesc.queryType = nri::QueryType::TIMESTAMP;
+            qpDesc.capacity = 2u;
+            for (size_t i = 0; i < m_PrefilterTimestampSlots.size(); ++i) {
+                auto& slot = m_PrefilterTimestampSlots[i];
+                RHIBufferDesc rbDesc{};
+                rbDesc.Size = 2u * sizeof(uint64_t);
+                rbDesc.MemoryLocation = RHIMemoryLocation::HostReadback;
+                rbDesc.DebugName = (i == 0u) ? "CaptureCubePrefilterTimestampReadback" : "CaptureOctPrefilterTimestampReadback";
+                if (device.GetNRICore().CreateQueryPool(*device.GetNRIDevice(), qpDesc, slot.Pool) != nri::Result::SUCCESS ||
+                    !slot.Pool || !slot.Readback.Init(rbDesc)) {
+                    slot.Readback.Shutdown();
+                    if (slot.Pool && device.GetNRICore().DestroyQueryPool) {
+                        device.GetNRICore().DestroyQueryPool(slot.Pool);
+                    }
+                    slot.Pool = nullptr;
+                }
+                slot.Pending = false;
+                slot.PendingCompletion = {};
+            }
+        }
         m_Initialized = true;
         return true;
     }
@@ -710,6 +734,17 @@ namespace Kite::Passes {
         m_NextPlanarGenerationID = 1;
 
         WaitForDeviceToken(m_CaptureLastCompletion);
+        for (auto& slot : m_PrefilterTimestampSlots) {
+            WaitForDeviceToken(slot.PendingCompletion);
+            slot.Readback.Shutdown();
+            if (slot.Pool && m_Device && m_Device->GetNRICore().DestroyQueryPool) {
+                m_Device->GetNRICore().DestroyQueryPool(slot.Pool);
+            }
+            slot.Pool = nullptr;
+            slot.PendingCompletion = {};
+            slot.Pending = false;
+        }
+        m_LastPrefilterGpuMs = { 0.0, 0.0 };
         m_CaptureLastCompletion = {};
         m_CaptureRenderSucceeded = false;
         m_CaptureSession = {};
@@ -941,6 +976,62 @@ namespace Kite::Passes {
         return true;
     }
 
+    void CaptureCoordinator::PreparePrefilterTimestampSlot(size_t kindIndex) {
+        if (kindIndex >= m_PrefilterTimestampSlots.size() || !m_Device) return;
+        auto& slot = m_PrefilterTimestampSlots[kindIndex];
+        if (!slot.Pool || !slot.Readback.IsValid()) return;
+        if (slot.Pending) {
+            WaitForDeviceToken(slot.PendingCompletion);
+            ResolvePrefilterTimestampSlot(kindIndex);
+        }
+    }
+
+    void CaptureCoordinator::RecordPrefilterTimestampStart(RHICommandBuffer& cmd, size_t kindIndex) {
+        if (kindIndex >= m_PrefilterTimestampSlots.size() || !m_Device || !cmd.GetNative()) return;
+        auto& slot = m_PrefilterTimestampSlots[kindIndex];
+        if (!slot.Pool || !slot.Readback.IsValid() || !m_Device->GetNRICore().ResetQueries || !m_Device->GetNRICore().CmdEndQuery) return;
+        m_Device->GetNRICore().ResetQueries(*slot.Pool, 0u, 2u);
+        m_Device->GetNRICore().CmdEndQuery(*cmd.GetNative(), *slot.Pool, 0u);
+    }
+
+    void CaptureCoordinator::RecordPrefilterTimestampEnd(RHICommandBuffer& cmd, size_t kindIndex) {
+        if (kindIndex >= m_PrefilterTimestampSlots.size() || !m_Device || !cmd.GetNative()) return;
+        auto& slot = m_PrefilterTimestampSlots[kindIndex];
+        if (!slot.Pool || !slot.Readback.IsValid() || !m_Device->GetNRICore().CmdEndQuery || !m_Device->GetNRICore().CmdCopyQueries) return;
+        m_Device->GetNRICore().CmdEndQuery(*cmd.GetNative(), *slot.Pool, 1u);
+        m_Device->GetNRICore().CmdCopyQueries(*cmd.GetNative(), *slot.Pool, 0u, 2u, *slot.Readback.GetNative(), 0ull);
+        cmd.KeepAlive(slot.Readback.AcquireLease());
+    }
+
+    void CaptureCoordinator::MarkPrefilterTimestampSubmitted(size_t kindIndex, const RHICompletionToken& token) {
+        if (kindIndex >= m_PrefilterTimestampSlots.size()) return;
+        auto& slot = m_PrefilterTimestampSlots[kindIndex];
+        if (!slot.Pool || !slot.Readback.IsValid() || !token) return;
+        slot.PendingCompletion = token;
+        slot.Pending = true;
+    }
+
+    void CaptureCoordinator::ResolvePrefilterTimestampSlot(size_t kindIndex) const {
+        if (kindIndex >= m_PrefilterTimestampSlots.size() || !m_Device) return;
+        auto& slot = m_PrefilterTimestampSlots[kindIndex];
+        if (!slot.Pending || !slot.Readback.IsValid()) return;
+        if (m_Device->GetResources().IsInUse(slot.Readback.AcquireLease())) return;
+        const uint64_t frequency = m_Device->GetCapabilities().TimestampFrequencyHz;
+        if (frequency > 0u) {
+            if (const void* mapped = slot.Readback.Map()) {
+                uint64_t stamps[2]{};
+                std::memcpy(stamps, mapped, sizeof(stamps));
+                slot.Readback.Unmap();
+                if (stamps[1] >= stamps[0]) {
+                    m_LastPrefilterGpuMs[kindIndex] =
+                        (static_cast<double>(stamps[1] - stamps[0]) * 1000.0) / static_cast<double>(frequency);
+                }
+            }
+        }
+        slot.Pending = false;
+        slot.PendingCompletion = {};
+    }
+
     bool CaptureCoordinator::PrefilterCapturedCubemap(
         RHITexture& rawCubemap,
         RHITexture& prefilteredCubemap,
@@ -964,6 +1055,7 @@ namespace Kite::Passes {
             if (outDiagnostic) *outDiagnostic = "failed to acquire idle capture prefilter descriptor slot";
             return false;
         }
+        PreparePrefilterTimestampSlot(0u);
         const size_t prefilterSlotIdx = m_CapturePrefilterRing.GetActiveSlotIndex();
         if (!EnsureCapturePrefilterSlotBuffers(prefilterSlotIdx)) {
             if (outDiagnostic) *outDiagnostic = "failed to allocate capture prefilter constant buffers";
@@ -982,6 +1074,7 @@ namespace Kite::Passes {
             if (outDiagnostic) *outDiagnostic = "failed to begin cubemap prefilter command buffer";
             return false;
         }
+        RecordPrefilterTimestampStart(commands, 0u);
 
         commands.KeepAlive(rawCubemap.AcquireLease());
         commands.KeepAlive(prefilteredCubemap.AcquireLease());
@@ -1067,12 +1160,14 @@ namespace Kite::Passes {
             commands.PipelineBarrier(readGroup);
         }
 
+        RecordPrefilterTimestampEnd(commands, 0u);
         if (!commands.End() || !commands.Submit()) {
             if (outDiagnostic) *outDiagnostic = "cubemap prefilter command submit failed";
             return false;
         }
         m_CaptureLastCompletion = m_Device->GetLastSubmittedToken();
         m_CapturePrefilterRing.StampActiveCompletion(m_CaptureLastCompletion);
+        MarkPrefilterTimestampSubmitted(0u, m_CaptureLastCompletion);
         return static_cast<bool>(m_CaptureLastCompletion);
     }
 
@@ -1111,6 +1206,7 @@ namespace Kite::Passes {
             if (outDiagnostic) *outDiagnostic = "failed to acquire idle capture prefilter descriptor slot";
             return false;
         }
+        PreparePrefilterTimestampSlot(1u);
         const size_t prefilterSlotIdx = m_CapturePrefilterRing.GetActiveSlotIndex();
         if (!EnsureCapturePrefilterSlotBuffers(prefilterSlotIdx)) {
             if (outDiagnostic) *outDiagnostic = "failed to allocate octahedral prefilter constant buffers";
@@ -1129,6 +1225,7 @@ namespace Kite::Passes {
             if (outDiagnostic) *outDiagnostic = "failed to begin octahedral prefilter command buffer";
             return false;
         }
+        RecordPrefilterTimestampStart(commands, 1u);
 
         commands.KeepAlive(sourceCubemap.AcquireLease());
         commands.KeepAlive(dstOctahedral.AcquireLease());
@@ -1244,12 +1341,14 @@ namespace Kite::Passes {
             commands.PipelineBarrier(readGroup);
         }
 
+        RecordPrefilterTimestampEnd(commands, 1u);
         if (!commands.End() || !commands.Submit()) {
             if (outDiagnostic) *outDiagnostic = "octahedral prefilter command submit failed";
             return false;
         }
         m_CaptureLastCompletion = m_Device->GetLastSubmittedToken();
         m_CapturePrefilterRing.StampActiveCompletion(m_CaptureLastCompletion);
+        MarkPrefilterTimestampSubmitted(1u, m_CaptureLastCompletion);
         return static_cast<bool>(m_CaptureLastCompletion);
     }
 
@@ -1403,6 +1502,13 @@ namespace Kite::Passes {
 
     OctahedralPrefilterStats CaptureCoordinator::GetOctahedralPrefilterStats() const {
         OctahedralPrefilterStats out{};
+        if (m_Device) {
+            m_Device->PollCompletedSubmissions();
+            ResolvePrefilterTimestampSlot(0u);
+            ResolvePrefilterTimestampSlot(1u);
+        }
+        out.LastCubemapPrefilterMs = m_LastPrefilterGpuMs[0];
+        out.LastOctahedralPrefilterMs = m_LastPrefilterGpuMs[1];
         if (!m_DynamicViewCache) {
             return out;
         }
@@ -1440,6 +1546,11 @@ namespace Kite::Passes {
         m_PlanarViewCache->LastResult = {};
         ClearPlanarReflectionCaptures();
         WaitForDeviceToken(m_CaptureLastCompletion);
+        for (auto& slot : m_PrefilterTimestampSlots) {
+            WaitForDeviceToken(slot.PendingCompletion);
+            slot.PendingCompletion = {};
+            slot.Pending = false;
+        }
         m_CaptureLastCompletion = {};
         m_DynamicViewCache->Captures.clear();
         m_DynamicViewCache->Pending.clear();
