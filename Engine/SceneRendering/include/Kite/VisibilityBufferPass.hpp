@@ -99,6 +99,19 @@ namespace Kite {
         bool     HasBinModeFlagsOverride = false;
     };
 
+    struct VisStage1ExtractDispatchInputs {
+        glm::mat4 ViewProjection{ 1.0f };
+        uint32_t  Width = 0u;
+        uint32_t  Height = 0u;
+        uint32_t  DrawRecordCount = 0u;
+        const RHI::RHITexture* VisBuffer = nullptr;
+        const RHI::RHIBuffer*  GeometryArena = nullptr;
+        const RHI::RHIBuffer*  Instances = nullptr;
+        const RHI::RHIBuffer*  DrawRecords = nullptr;
+        const RHI::RHITexture* OutReceiverGeometricNormal = nullptr; // RGBA16_FLOAT UAV
+        const RHI::RHITexture* OutReceiverLayerMask = nullptr;       // R32_UINT UAV
+    };
+
     /**
      * @brief Visibility Buffer raster + Compute shading resolve pass (`C23-08.1`, `C23-08.2`, `C23-09.1`).
      */
@@ -275,6 +288,13 @@ namespace Kite {
                            const VisResolveDispatchInputs& inputs,
                            RHI::RHIBindlessRegistry& bindless);
 
+        bool IsStage1ExtractAvailable() const { return m_Stage1ExtractPSO != nullptr && m_Stage1ExtractLayout.IsValid(); }
+        bool DeclareStage1ExtractReads(RenderGraph& graph,
+                                       std::string_view passName,
+                                       const VisStage1ExtractDispatchInputs& inputs) const;
+        bool RecordStage1Extract(RHI::RHICommandBuffer& commands,
+                                 const VisStage1ExtractDispatchInputs& inputs);
+
         bool PrepareBinnedResolve(const VisResolveDispatchInputs& inputs,
                                   uint32_t specializedBinCap = kVisBinDefaultTileCapacity,
                                   uint32_t tileCapacityOverride = 0u,
@@ -335,6 +355,7 @@ namespace Kite {
             RHI::RHIBuffer BinArgsBuffer;
             RHI::RHIBuffer BinTileListBuffer;
             RHI::RHIBuffer BinTelemetryBuffer;
+            RHI::RHIBuffer Stage1ExtractCB;
             uint32_t BinTileCapacity = 0u;
             nri::DescriptorSet* RasterSpace8Set = nullptr;
             nri::DescriptorSet* MeshRasterSpace8Set = nullptr;
@@ -349,6 +370,8 @@ namespace Kite {
             nri::DescriptorSet* BinningSpace2Set = nullptr;
             nri::DescriptorSet* BinningSpace8Set = nullptr;
             nri::DescriptorSet* BinningSpace9Set = nullptr;
+            nri::DescriptorSet* Stage1ExtractSpace2Set = nullptr;
+            nri::DescriptorSet* Stage1ExtractSpace8Set = nullptr;
         };
 
         bool CreateFallbackResources();
@@ -403,6 +426,7 @@ namespace Kite {
         RHI::RHIPipelineLayout m_ResolveLayout;
         RHI::RHIPipelineLayout m_BinningLayout;
         RHI::RHIPipelineLayout m_WaveClearLayout;
+        RHI::RHIPipelineLayout m_Stage1ExtractLayout;
         RHI::RHIShaderBytecode m_RasterVSDirect;
         RHI::RHIShaderBytecode m_RasterVSIndirect;
         RHI::RHIShaderBytecode m_RasterPS;
@@ -410,12 +434,14 @@ namespace Kite {
         RHI::RHIShaderBytecode m_MeshRasterMS;
         RHI::RHIShaderBytecode m_MeshRasterPS;
         RHI::RHIShaderBytecode m_ResolveCS;
+        RHI::RHIShaderBytecode m_Stage1ExtractCS;
         RHI::RHIShaderBytecode m_WaveClearCS;
         RHI::RHIShaderBytecode m_BinClearCS;
         RHI::RHIShaderBytecode m_BinClassifyCS;
         RHI::RHIShaderBytecode m_BinFinalizeCS;
         std::array<RHI::RHIShaderBytecode, kVisBinFamilyCount> m_BinnedFamilyCS{};
         nri::Pipeline* m_ResolvePSO = nullptr;
+        nri::Pipeline* m_Stage1ExtractPSO = nullptr;
         nri::Pipeline* m_WaveClearPSO = nullptr;
         nri::Pipeline* m_BinClearPSO = nullptr;
         nri::Pipeline* m_BinClassifyPSO = nullptr;

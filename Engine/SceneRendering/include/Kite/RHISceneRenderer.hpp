@@ -393,6 +393,9 @@ namespace Kite {
         const RHI::RHITexture* GetLastReceiverMaterialTexture() const;
         const RHI::RHITexture* GetLastReceiverMotionValidityTexture() const;
         const RHI::RHITexture* GetLastCorrespondenceTexture() const;
+        const RHI::RHITexture* GetLastStage1ReceiverNormalTexture() const;
+        const RHI::RHITexture* GetLastStage1ReceiverLayerMaskTexture() const;
+        const RHI::RHITexture* GetLastOpaqueSceneNormalTexture() const;
         SkyboxComponent& GetSkyboxParameters();
         nri::Pipeline* GetSkyboxPipeline() const;
         nri::Pipeline* GetHDRSkyboxPipeline() const;
@@ -564,6 +567,11 @@ namespace Kite {
         RHI::RHITexture* m_ScreenStorageTarget = nullptr;
         RHI::RHITexture* m_SubsurfaceTempTarget = nullptr;
         RHI::RHITexture* m_ExternalDepthTarget = nullptr;
+        RHI::RHITexture m_Stage1ReceiverNormalFallback;
+        RHI::RHITexture m_Stage1ReceiverMaskFallback;
+        const RHI::RHITexture* m_LastStage1ReceiverNormal = nullptr;
+        const RHI::RHITexture* m_LastStage1ReceiverMask = nullptr;
+        const RHI::RHITexture* m_LastOpaqueSceneNormal = nullptr;
         RenderTransientCache m_TransientCache;
         RenderTransientBorrowScope m_TransientScope;
         std::array<uint64_t, static_cast<size_t>(RenderViewKind::Count)> m_TransientGenerationByView{};

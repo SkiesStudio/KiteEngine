@@ -25,6 +25,7 @@ namespace Kite {
 namespace Kite::Passes {
     struct GTAOResources {
         RenderGraph::Resource SceneColor, Input, SceneDepth, Depth, SceneNormal, Storage, ResolvedStorage;
+        bool NeedsDepthCopy = false;
     };
 
     struct GTAORecordInputs {
@@ -43,6 +44,7 @@ namespace Kite::Passes {
         RHI::RHITexture* OpaqueColor = nullptr;
         RHI::RHITexture* OpaqueDepth = nullptr;
         RHI::RHITexture* OpaqueNormal = nullptr;
+        bool NeedsDepthCopy = false;
     };
 
     struct GTAOFrameBinding {
@@ -64,6 +66,7 @@ namespace Kite::Passes {
         RHI::RHITexture* OpaqueColor = nullptr;
         RHI::RHITexture* OpaqueDepth = nullptr;
         RHI::RHITexture* OpaqueNormal = nullptr;
+        bool NeedsDepthCopy = false;
     };
 
     class GTAOPass final : public IRenderPass {

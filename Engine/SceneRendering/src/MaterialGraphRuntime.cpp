@@ -142,6 +142,71 @@ bool MaterialGraphRuntime::FinalizeNativeGeneration(const MaterialGraphDocument&
             }
         }
     }
+    if (candidate.Program.ReceiverPrepFragment.IsValid() &&
+        !candidate.Program.ReceiverPrepReflection.Resources.empty()) {
+        native->ReceiverPrepPSBytecode = candidate.Program.ReceiverPrepFragment;
+        native->ReceiverPrepReflection = candidate.Program.ReceiverPrepReflection;
+        uint32_t prepRootSpace = 0u;
+        for (const auto& r : native->ReceiverPrepReflection.Resources) {
+            prepRootSpace = std::max(prepRootSpace, r.Space + 1u);
+        }
+        native->ReceiverPrepLayoutDescription = native->ReceiverPrepReflection.BuildPipelineLayoutDesc(prepRootSpace);
+        if (native->ReceiverPrepLayoutDescription.RootConstants.empty()) {
+            auto prepLayout = std::make_shared<RHI::RHIPipelineLayout>();
+            if (prepLayout->Init(native->ReceiverPrepLayoutDescription)) {
+                native->ReceiverPrepPipelineLayout = std::move(prepLayout);
+                native->HasReceiverPrepPass = true;
+            }
+        }
+        if (native->HasReceiverPrepPass && native->HasSkinnedPass &&
+            !candidate.Program.SkinnedReceiverPrepReflection.Resources.empty()) {
+            uint32_t skinPrepSpace = 0u;
+            for (const auto& r : candidate.Program.SkinnedReceiverPrepReflection.Resources) {
+                skinPrepSpace = std::max(skinPrepSpace, r.Space + 1u);
+            }
+            native->SkinnedReceiverPrepLayoutDescription =
+                candidate.Program.SkinnedReceiverPrepReflection.BuildPipelineLayoutDesc(skinPrepSpace);
+            auto skinPrepLayout = std::make_shared<RHI::RHIPipelineLayout>();
+            if (skinPrepLayout->Init(native->SkinnedReceiverPrepLayoutDescription)) {
+                native->SkinnedReceiverPrepPipelineLayout = std::move(skinPrepLayout);
+            } else {
+                native->HasReceiverPrepPass = false;
+            }
+        }
+        if (native->HasBindlessPass && candidate.Program.BindlessReceiverPrepFragment.IsValid() &&
+            !candidate.Program.BindlessReceiverPrepReflection.Resources.empty()) {
+            native->BindlessReceiverPrepPSBytecode = candidate.Program.BindlessReceiverPrepFragment;
+            native->BindlessReceiverPrepReflection = candidate.Program.BindlessReceiverPrepReflection;
+            uint32_t blPrepSpace = 0u;
+            for (const auto& r : native->BindlessReceiverPrepReflection.Resources) {
+                blPrepSpace = std::max(blPrepSpace, r.Space + 1u);
+            }
+            native->BindlessReceiverPrepLayoutDescription =
+                native->BindlessReceiverPrepReflection.BuildPipelineLayoutDesc(blPrepSpace);
+            auto& bindlessReg = RHI::RHIBindlessRegistry::Get();
+            const RHI::BindlessTierBudget prepBudget = bindlessReg.IsInitialized()
+                ? bindlessReg.GetTierBudget()
+                : RHI::RHIBindlessRegistry::EvaluateTierBudget(device.GetCapabilities());
+            if (prepBudget.Supported) {
+                for (auto& set : native->BindlessReceiverPrepLayoutDescription.DescriptorSets) {
+                    if (set.RegisterSpace == 9u) {
+                        std::array<nri::DescriptorRangeDesc, 4> s9Ranges{};
+                        RHI::RHIBindlessRegistry::FillSpace9DescriptorRanges(
+                            prepBudget, s9Ranges, nri::StageBits::FRAGMENT_SHADER);
+                        set.Ranges.assign(s9Ranges.begin(), s9Ranges.end());
+                    }
+                }
+                if (ComputeAutoPipelineLayoutRootDwords(native->BindlessReceiverPrepLayoutDescription) < 64u &&
+                    native->BindlessReceiverPrepLayoutDescription.DescriptorSets.size() <= 7u) {
+                    auto blPrepLayout = std::make_shared<RHI::RHIPipelineLayout>();
+                    if (blPrepLayout->Init(native->BindlessReceiverPrepLayoutDescription)) {
+                        native->BindlessReceiverPrepPipelineLayout = std::move(blPrepLayout);
+                        native->HasBindlessReceiverPrepPass = true;
+                    }
+                }
+            }
+        }
+    }
     if(candidate.Program.ParticleBillboardVertex.IsValid() && candidate.Program.ParticleFragment.IsValid()) {
         native->ParticleBillboardVSBytecode=candidate.Program.ParticleBillboardVertex;
         native->ParticleRibbonVSBytecode=candidate.Program.ParticleRibbonVertex;
@@ -257,15 +322,20 @@ bool MaterialGraphRuntime::Reload(const MaterialGraphDocument& document, const M
             program.Fragment=code->second.Fragment;program.NormalFragment=code->second.NormalFragment;
             program.ReflectionFragment=code->second.ReflectionFragment;program.SSSFragment=code->second.SSSFragment;
             program.ReflectionSSSFragment=code->second.ReflectionSSSFragment;
+            program.ReceiverPrepFragment=code->second.ReceiverPrepFragment;
             program.ParticleFragment=code->second.ParticleFragment;
             program.ParticleReactiveFragment=code->second.ParticleReactiveFragment;
             program.ParticleNormalFragment=code->second.ParticleNormalFragment;
             program.BindlessFragment=code->second.BindlessFragment;
+            program.BindlessReceiverPrepFragment=code->second.BindlessReceiverPrepFragment;
             program.Reflection=code->second.Reflection;program.SkinnedReflection=code->second.SkinnedReflection;
+            program.ReceiverPrepReflection=code->second.ReceiverPrepReflection;
+            program.SkinnedReceiverPrepReflection=code->second.SkinnedReceiverPrepReflection;
             program.ParticleBillboardReflection=code->second.ParticleBillboardReflection;
             program.ParticleRibbonReflection=code->second.ParticleRibbonReflection;
             program.ParticleMeshReflection=code->second.ParticleMeshReflection;
             program.BindlessReflection=code->second.BindlessReflection;
+            program.BindlessReceiverPrepReflection=code->second.BindlessReceiverPrepReflection;
         } else {
             ++m_Stats.ShaderCompiles;
             if(!MaterialGraphProgram::CompilePrepared(document,program,&m_Diagnostic))return false;
@@ -284,12 +354,13 @@ bool MaterialGraphRuntime::Reload(const MaterialGraphDocument& document, const M
             m_Shaders.emplace(program.ShaderKey,ShaderCode{
                 program.Vertex,program.SkinnedVertex,program.ParticleBillboardVertex,
                 program.ParticleRibbonVertex,program.ParticleMeshVertex,
-                program.Fragment,program.NormalFragment,program.ReflectionFragment,program.SSSFragment,program.ReflectionSSSFragment,
+                program.Fragment,program.NormalFragment,program.ReflectionFragment,program.SSSFragment,
+                program.ReflectionSSSFragment,program.ReceiverPrepFragment,
                 program.ParticleFragment,program.ParticleReactiveFragment,program.ParticleNormalFragment,
-                program.BindlessFragment,
-                program.Reflection,program.SkinnedReflection,program.ParticleBillboardReflection,
-                program.ParticleRibbonReflection,program.ParticleMeshReflection,
-                program.BindlessReflection});
+                program.BindlessFragment,program.BindlessReceiverPrepFragment,
+                program.Reflection,program.SkinnedReflection,program.ReceiverPrepReflection,program.SkinnedReceiverPrepReflection,
+                program.ParticleBillboardReflection,program.ParticleRibbonReflection,program.ParticleMeshReflection,
+                program.BindlessReflection,program.BindlessReceiverPrepReflection});
         }
         if(m_Ready && m_Ready->PipelineKey==candidate->PipelineKey && m_Ready->DeviceEpoch==candidate->DeviceEpoch &&
            m_Ready->Resources.Key==candidate->Resources.Key &&

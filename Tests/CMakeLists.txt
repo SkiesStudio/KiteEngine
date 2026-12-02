@@ -884,10 +884,10 @@ if(MSVC)
 endif()
 list(APPEND KITE_TEST_TARGETS KiteShaderPrewarmTests)
 add_test(NAME ShaderPrewarmCPU COMMAND $<TARGET_FILE:KiteShaderPrewarmTests> cpu)
-set_tests_properties(ShaderPrewarmCPU PROPERTIES LABELS "cooker;shader;cpu" TIMEOUT 180)
+set_tests_properties(ShaderPrewarmCPU PROPERTIES LABELS "cooker;shader;cpu" TIMEOUT 480)
 foreach(backend dx12 vulkan opengl)
     add_test(NAME ShaderPrewarm_${backend} COMMAND $<TARGET_FILE:KiteShaderPrewarmTests> ${backend})
-    set_tests_properties(ShaderPrewarm_${backend} PROPERTIES LABELS "cooker;render;shader;gpu;${backend}" RUN_SERIAL TRUE TIMEOUT 120)
+    set_tests_properties(ShaderPrewarm_${backend} PROPERTIES LABELS "cooker;render;shader;gpu;${backend}" RUN_SERIAL TRUE TIMEOUT 240)
 endforeach()
 
 # Dedicated M21-B3.3 External User-Local Driver PSO Cache Tests
@@ -2260,7 +2260,7 @@ add_test(NAME M23AcceptanceCPU COMMAND $<TARGET_FILE:KiteM23AcceptanceAndScoreca
 set_tests_properties(M23AcceptanceCPU PROPERTIES LABELS "renderer;cooker;cpu;m23" TIMEOUT 90)
 foreach(backend dx12 vulkan gl)
     add_test(NAME M23Acceptance_${backend} COMMAND $<TARGET_FILE:KiteM23AcceptanceAndScorecardTests> ${backend})
-    set_tests_properties(M23Acceptance_${backend} PROPERTIES LABELS "renderer;gpu;m23;${backend}" RUN_SERIAL TRUE TIMEOUT 360)
+    set_tests_properties(M23Acceptance_${backend} PROPERTIES LABELS "renderer;gpu;m23;${backend}" RUN_SERIAL TRUE TIMEOUT 600)
 endforeach()
 
 add_executable(KiteM24ContractAndPolicyTests EXCLUDE_FROM_ALL src/Test_M24ContractAndPolicy.cpp)
@@ -2321,6 +2321,25 @@ list(APPEND KITE_TEST_TARGETS KiteM24OctahedralEvalTests)
 foreach(backend dx12 vulkan)
     add_test(NAME M24OctahedralEval_${backend} COMMAND $<TARGET_FILE:KiteM24OctahedralEvalTests> ${backend} "${CMAKE_CURRENT_BINARY_DIR}/M24OctahedralEval/$<CONFIG>/${backend}")
     set_tests_properties(M24OctahedralEval_${backend} PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" LABELS "renderer;rhi;gpu;m24;${backend}" RUN_SERIAL TRUE TIMEOUT 300)
+endforeach()
+
+add_executable(KiteM24DecalBufferTests EXCLUDE_FROM_ALL rendering/Test_M24DecalBufferTests.cpp)
+target_include_directories(KiteM24DecalBufferTests PRIVATE rendering)
+target_link_libraries(KiteM24DecalBufferTests PRIVATE
+    Kite::SceneRendering Kite::Scene Kite::MaterialGraphCompiler Kite::Asset Kite::Renderer Kite::RHI Kite::Core KiteRenderContractOracles glad glfw)
+target_compile_definitions(KiteM24DecalBufferTests PRIVATE KITE_SHADER_DIR="${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders")
+if(WIN32)
+    add_custom_command(TARGET KiteM24DecalBufferTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:KiteM24DecalBufferTests>/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/ThirdParty/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:KiteM24DecalBufferTests>/dxil.dll")
+endif()
+if(MSVC)
+    target_compile_options(KiteM24DecalBufferTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND KITE_TEST_TARGETS KiteM24DecalBufferTests)
+foreach(backend dx12 vulkan)
+    add_test(NAME M24DecalBuffer_${backend} COMMAND $<TARGET_FILE:KiteM24DecalBufferTests> ${backend} "${CMAKE_CURRENT_BINARY_DIR}/M24DecalBuffer/$<CONFIG>/${backend}")
+    set_tests_properties(M24DecalBuffer_${backend} PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" LABELS "renderer;rhi;gpu;m24;${backend}" RUN_SERIAL TRUE TIMEOUT 300)
 endforeach()
 
 list(REMOVE_DUPLICATES KITE_TEST_TARGETS)

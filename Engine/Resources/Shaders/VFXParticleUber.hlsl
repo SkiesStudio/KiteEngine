@@ -590,3 +590,28 @@ float4 PSNormal(PSInput input) : SV_Target0 {
     }
     return float4(N, 1.0);
 }
+
+struct Stage1VFXReceiverOutput {
+    float4 GeometricNormal : SV_Target0;
+    uint   LayerMask       : SV_Target1;
+};
+
+Stage1VFXReceiverOutput PSReceiverPrep(PSInput input) {
+    VFXEmitterHeader hdr = g_VFXEmitterHeaders[u_VFXEmitterHeaderIdx];
+    uint blendMode = (u_VFXRenderFlags >> 9u) & 7u;
+    if (blendMode == 3u && u_VFXMaterialPBR.w > 0.0) {
+        float4 texColor = SampleParticleFlipbook(input, hdr);
+        float alpha = (input.Color * texColor * u_VFXMaterialTint).a;
+        if (alpha < u_VFXMaterialPBR.w) {
+            discard;
+        }
+    }
+    float3 N = dot(input.Normal, input.Normal) > 1e-12
+        ? normalize(input.Normal)
+        : float3(0.0, 1.0, 0.0);
+    Stage1VFXReceiverOutput outPrep;
+    outPrep.GeometricNormal = float4(N, 1.0);
+    // Transient VFX mesh particles opt out of static decal projection while contributing Stage 1 depth/normal.
+    outPrep.LayerMask = 0u;
+    return outPrep;
+}

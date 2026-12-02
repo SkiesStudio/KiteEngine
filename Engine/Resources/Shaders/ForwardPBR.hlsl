@@ -224,6 +224,7 @@ struct PSInput {
     float3 LocalPos    : TEXCOORD1;
 #ifdef KITE_INDIRECT_ARENA_FORWARD
     nointerpolation uint InstanceIndex : TEXCOORD2;
+    nointerpolation uint ReceiverMask  : TEXCOORD3;
 #endif
 };
 
@@ -299,6 +300,7 @@ PSInput VSMainIndirectArena(VSInputIndirect input) {
     output.VertexColor   = input.Color;
     output.LocalPos      = input.Position;
     output.InstanceIndex = input.InstanceIndex;
+    output.ReceiverMask  = inst.ClusterAndReserved.w;
     return output;
 }
 #else
@@ -346,6 +348,42 @@ float3 DecodeMaterialNormal(float2 rg,float strength) {
     return normalize(n);
 }
 
+float4 EvaluateForwardBaseAlbedo(PSInput input,
+                                 float4 colorPrimary,
+                                 float4 colorSecondary,
+                                 float tileScale,
+                                 int shadingMode,
+                                 float4 matExtra,
+                                 out float2 outMaterialUV) {
+    outMaterialUV = input.TexCoord * tileScale + matExtra.xy;
+    float4 albedo = colorPrimary;
+    if (shadingMode == 0) {
+        float2 coord = input.WorldPos.xz * tileScale;
+        float pattern = colorPrimary.a == colorSecondary.a ? FilterWorldChecker(coord)
+            : glsl_mod(dot(floor(coord), float2(1.0, 1.0)), 2.0);
+        albedo = lerp(colorPrimary, colorSecondary, pattern);
+    } else if (shadingMode == 1) {
+        float3 coord = (input.LocalPos + 0.5) * tileScale + 0.0001;
+        float pattern = colorPrimary.a == colorSecondary.a ? FilterLocalChecker(coord)
+            : glsl_mod(dot(floor(coord), float3(1.0, 1.0, 1.0)), 2.0);
+        albedo = lerp(colorPrimary, colorSecondary, pattern);
+    } else if (shadingMode == 2) {
+        float3 nLocal = normalize(input.LocalPos);
+        float uSph = atan2(nLocal.z, nLocal.x) / (2.0 * PI) + 0.5;
+        float vSph = asin(clamp(nLocal.y, -1.0, 1.0)) / PI + 0.5;
+        float2 coord = floor(float2(uSph * tileScale, vSph * (tileScale * 0.5)));
+        float pattern = glsl_mod(coord.x + coord.y, 2.0);
+        albedo = lerp(colorPrimary, colorSecondary, pattern);
+    } else if (shadingMode == 4) {
+        albedo = colorPrimary * input.VertexColor;
+    } else if (shadingMode == 5 || shadingMode == 6) {
+        outMaterialUV = (u_MaterialFlags.y != 0 ? input.TexCoord * u_MaterialUV.xy + u_MaterialUV.zw : input.TexCoord * tileScale + matExtra.xy);
+        float4 albedoSample = (HasMaterialMap(0) ? u_AlbedoMap.Sample(u_Sampler, outMaterialUV) : float4(1, 1, 1, 1));
+        albedo = albedoSample * colorPrimary;
+    }
+    return albedo;
+}
+
 ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = false) {
     // 1. Unpack Shading Controls from Object Push Constants / Per-Instance Material Table
 #ifdef KITE_INDIRECT_ARENA_FORWARD
@@ -369,45 +407,16 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
 #endif
 
     // 2. BaseColor / Albedo & Material Property Evaluation
-    float4 albedo = colorPrimary;
+    float2 uv = float2(0.0, 0.0);
+    float4 albedo = EvaluateForwardBaseAlbedo(input, colorPrimary, colorSecondary, tileScale, shadingMode, matExtra, uv);
     float ao = 1.0;
     float3 emissive = float3(0.0, 0.0, 0.0);
 
-    if (shadingMode == 0) {
-        // Mode 0: Procedural World XZ Caro / Checkerboard Pattern (Matches OpenGL Floor)
-        float2 coord = input.WorldPos.xz * tileScale;
-        float pattern = colorPrimary.a == colorSecondary.a ? FilterWorldChecker(coord)
-            : glsl_mod(dot(floor(coord), float2(1.0, 1.0)), 2.0);
-        albedo = lerp(colorPrimary, colorSecondary, pattern);
-    } else if (shadingMode == 1) {
-        // Mode 1: Local 3D Caro / Checkerboard Pattern (Matches OpenGL 3D Mesh default)
-        float3 coord = (input.LocalPos + 0.5) * tileScale + 0.0001;
-        float pattern = colorPrimary.a == colorSecondary.a ? FilterLocalChecker(coord)
-            : glsl_mod(dot(floor(coord), float3(1.0, 1.0, 1.0)), 2.0);
-        albedo = lerp(colorPrimary, colorSecondary, pattern);
-    } else if (shadingMode == 2) {
-        // Mode 2: Spherical Caro Pattern (Matches OpenGL Spheres)
-        float3 nLocal = normalize(input.LocalPos);
-        float uSph = atan2(nLocal.z, nLocal.x) / (2.0 * PI) + 0.5;
-        float vSph = asin(clamp(nLocal.y, -1.0, 1.0)) / PI + 0.5;
-        float2 coord = floor(float2(uSph * tileScale, vSph * (tileScale * 0.5)));
-        float pattern = glsl_mod(coord.x + coord.y, 2.0);
-        albedo = lerp(colorPrimary, colorSecondary, pattern);
-    } else if (shadingMode == 3) {
-        // Mode 3: Solid Color / Solid PBR Material (Matches OpenGL PatternMode 3)
-        albedo = colorPrimary;
+    if (shadingMode == 3) {
         if (colorSecondary.w > 0.0) {
             emissive = colorSecondary.rgb * colorSecondary.w;
         }
-    } else if (shadingMode == 4) {
-        // Mode 4: Splatmap Terrain Heightfield (Blended with Vertex Color)
-        albedo = colorPrimary * input.VertexColor;
     } else if (shadingMode == 5) {
-        // Mode 5: Textured PBR Material (Separate Maps: Albedo, Roughness, Metallic, AO)
-        float2 uv = (u_MaterialFlags.y != 0 ? input.TexCoord * u_MaterialUV.xy + u_MaterialUV.zw : input.TexCoord * tileScale + matExtra.xy);
-        float4 albedoSample = (HasMaterialMap(0) ? u_AlbedoMap.Sample(u_Sampler, uv) : float4(1, 1, 1, 1));
-        albedo = albedoSample * colorPrimary;
-
         roughness = (HasMaterialMap(2) ? u_RoughnessMap.Sample(u_Sampler, uv).r : 1.0) * roughness;
         roughness = clamp(roughness, 0.04, 1.0);
 
@@ -418,11 +427,6 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
         float3 emissiveSample = (HasMaterialMap(5) ? u_EmissiveMap.Sample(u_Sampler, uv).rgb : float3(1, 1, 1));
         emissive = emissiveSample * colorSecondary.rgb * max(0.0, colorSecondary.w);
     } else if (shadingMode == 6) {
-        // Mode 6: Packed ORM Textured PBR (R: Occlusion, G: Roughness, B: Metallic)
-        float2 uv = (u_MaterialFlags.y != 0 ? input.TexCoord * u_MaterialUV.xy + u_MaterialUV.zw : input.TexCoord * tileScale + matExtra.xy);
-        float4 albedoSample = (HasMaterialMap(0) ? u_AlbedoMap.Sample(u_Sampler, uv) : float4(1, 1, 1, 1));
-        albedo = albedoSample * colorPrimary;
-
         // Sample Packed ORM from slot t2 (u_RoughnessMap)
         float3 orm = HasMaterialMap(2) ? u_RoughnessMap.Sample(u_Sampler, uv).rgb : float3(1, 1, 1);
         ao = orm.r;
@@ -577,4 +581,48 @@ float4 PSDDGICapture(PSInput input, bool isFrontFace : SV_IsFrontFace) : SV_Targ
     // Cutout discard must run for both sides before a fragment can write probe depth.
     const float3 radiance = EvaluateForwardSurface(input, true).Color.rgb;
     return isFrontFace ? float4(radiance, 1.0) : 0.0;
+}
+
+struct Stage1ReceiverOutput {
+    float4 GeometricNormal : SV_Target0;
+    uint   LayerMask       : SV_Target1;
+};
+
+Stage1ReceiverOutput PSReceiverPrepMain(PSInput input) {
+    KiteApplyLODDither(input.PositionCS.xy, u_MaterialReserved[0]);
+
+#ifdef KITE_INDIRECT_ARENA_FORWARD
+    const GPUForwardIndirectMaterial fwdMat = g_ForwardIndirectMaterials[input.InstanceIndex];
+    const float4 colorPrimary   = fwdMat.ColorPrimary;
+    const float4 colorSecondary = fwdMat.ColorSecondary;
+    const float4 matExtra       = fwdMat.MaterialExtra;
+    const float tileScale = max(0.01, fwdMat.Params.x);
+    const int shadingMode = (int)fwdMat.Params.y;
+    const uint receiverMask = input.ReceiverMask;
+#else
+    const float4 colorPrimary   = u_ColorPrimary;
+    const float4 colorSecondary = u_ColorSecondary;
+    const float4 matExtra       = u_MaterialExtra;
+    const float tileScale = max(0.01, u_Params.x);
+    const int shadingMode = (int)u_Params.y;
+    const uint receiverMask = asuint(u_MaterialReserved[1].x);
+#endif
+
+    const int surfaceType = (int)(matExtra.w + 0.5);
+    if (surfaceType == 1) {
+        float2 uv = float2(0.0, 0.0);
+        float4 albedo = EvaluateForwardBaseAlbedo(input, colorPrimary, colorSecondary, tileScale, shadingMode, matExtra, uv);
+        if (albedo.a < saturate(matExtra.z)) {
+            discard;
+        }
+    }
+
+    float3 geomN = dot(input.NormalWS, input.NormalWS) > 1e-12
+        ? normalize(input.NormalWS)
+        : float3(0.0, 1.0, 0.0);
+
+    Stage1ReceiverOutput outPrep;
+    outPrep.GeometricNormal = float4(geomN, 1.0);
+    outPrep.LayerMask = receiverMask;
+    return outPrep;
 }

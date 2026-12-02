@@ -81,10 +81,26 @@ namespace Kite::Passes {
         bool UseSurfaceNormal = false;
         bool OpaqueNormalValid = false;
         bool EnableCameraGPUIndirect = false;
+        bool Stage1PreOpaqueRan = false;
     };
 
     class ForwardOpaquePass final : public IRenderPass {
     public:
+        class PreOpaqueStagePass final : public IRenderPass {
+        public:
+            explicit PreOpaqueStagePass(ForwardOpaquePass& owner) : m_Owner(&owner) {}
+            const char* GetName() const override { return "PreOpaqueReceiverPrep"; }
+            RenderPassResult Configure(const RenderPassContext& context) override;
+            void Declare(RenderGraph& graph) override;
+            RenderPassResult Prepare(const RenderPassContext& context) override;
+            RenderPassResult Record(const RenderPassContext& context) override;
+            void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+
+        private:
+            ForwardOpaquePass* m_Owner = nullptr;
+            PassRecorder m_Recorder;
+        };
+
         class CameraIndirectCullStagePass final : public IRenderPass {
         public:
             explicit CameraIndirectCullStagePass(ForwardOpaquePass& owner) : m_Owner(&owner) {}
@@ -142,6 +158,7 @@ namespace Kite::Passes {
         void InvalidateBoundIBL();
 
         LightingAndShadowsStagePass& LightingAndShadowsStage() { return m_LightingStage; }
+        PreOpaqueStagePass& PreOpaqueStage() { return m_PreOpaqueStage; }
         CameraIndirectCullStagePass& CameraIndirectCullStage() { return m_CameraIndirectStage; }
         uint32_t GetCameraIndirectBatchCount() const { return m_CameraIndirectActive ? static_cast<uint32_t>(m_IndirectBuckets.size()) : 0u; }
         uint32_t GetCameraIndirectCandidateCount() const { return m_CameraIndirectCandidateCount; }
@@ -173,7 +190,14 @@ namespace Kite::Passes {
                                            bool reflectionTerms = false,
                                            bool reverseWinding = false,
                                            bool sssTerms = false,
-                                           bool skinned = false);
+                                           bool skinned = false,
+                                           bool depthEqual = false);
+        nri::Pipeline* GetOrCreateStage1Pipeline(nri::Format depthFormat = nri::Format::D32_SFLOAT,
+                                                 uint8_t sampleCount = 1,
+                                                 Kite::CullMode cullMode = Kite::CullMode::None,
+                                                 bool reverseWinding = false,
+                                                 bool skinned = false,
+                                                 bool indirectArena = false);
         nri::Pipeline* GetOrCreateDDGICapturePipeline(bool skinned = false);
 
         RHI::RHIPipelineLayout& GetPipelineLayout() { return m_PipelineLayout; }
@@ -246,6 +270,8 @@ namespace Kite::Passes {
             uint32_t CullViewSlot = 0u;
             uint32_t CandidateCount = 0u;
             nri::Pipeline* Pipeline = nullptr;
+            nri::Pipeline* Stage1Pipeline = nullptr;
+            bool DepthWrite = true;
             nri::Descriptor* MaterialCBV = nullptr;
             nri::DescriptorSet* MaterialSet = nullptr;
             RHI::RHIObjectPushConstants PushConsts{};
@@ -259,7 +285,8 @@ namespace Kite::Passes {
             return m_CameraIndirectCuller.IsValid() &&
                    m_IndirectPipelineLayout.IsValid() &&
                    m_VertexShaderIndirect.IsValid() &&
-                   m_PixelShaderIndirect.IsValid();
+                   m_PixelShaderIndirect.IsValid() &&
+                   m_ReceiverPrepPixelShaderIndirect.IsValid();
         }
         bool CompileShaders(RHI::RHIDevice& device);
         bool CreatePipelineLayout();
@@ -275,7 +302,17 @@ namespace Kite::Passes {
                                                       bool reverseWinding,
                                                       bool sssTerms,
                                                       bool skinned,
-                                                      bool indirectArena);
+                                                      bool indirectArena,
+                                                      bool depthEqual = false);
+        bool DeclareForwardSceneReads(RenderGraph& graph, const char* passName, const SceneFrameState& fs);
+        bool BindCameraIndirectAndDraw(RHI::RHICommandBuffer& commands,
+                                       PassRecorder& recorder,
+                                       const SceneFrameState& fs,
+                                       bool stage1PreOpaque,
+                                       uint32_t& drawRef,
+                                       uint32_t& entityRef,
+                                       uint64_t& byteRef,
+                                       std::string& outError);
 
         RHI::RHIDevice* m_Device = nullptr;
         ShadowPass* m_ShadowPass = nullptr;
@@ -310,6 +347,8 @@ namespace Kite::Passes {
         RHI::RHIShaderBytecode m_ReflectionPixelShaderIndirect;
         RHI::RHIShaderBytecode m_SSSPixelShaderIndirect;
         RHI::RHIShaderBytecode m_ReflectionSSSPixelShaderIndirect;
+        RHI::RHIShaderBytecode m_ReceiverPrepPixelShader;
+        RHI::RHIShaderBytecode m_ReceiverPrepPixelShaderIndirect;
         RHI::RHIShaderBytecode m_DDGICapturePixelShader;
         RHI::RHIBuffer m_DefaultInstanceBuffer;
         GPUIndirectCuller m_CameraIndirectCuller;
@@ -322,6 +361,7 @@ namespace Kite::Passes {
         std::optional<ForwardOpaqueBinding> m_Frame;
         PassRecorder m_Recorder;
         LightingAndShadowsStagePass m_LightingStage{*this};
+        PreOpaqueStagePass m_PreOpaqueStage{*this};
         CameraIndirectCullStagePass m_CameraIndirectStage{*this};
     };
 }

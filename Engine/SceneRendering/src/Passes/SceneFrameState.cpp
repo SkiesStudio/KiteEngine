@@ -41,9 +41,15 @@ namespace Kite::Passes {
         ForwardOpaquePass* fwd = ForwardPass;
         ctx.CreateBuiltinPipeline = [fwd](nri::Format colorFmt, nri::Format depthFmt, uint8_t samples,
                                           SurfaceType surface, CullMode cull, bool depthWrite,
-                                          bool reflectionMRT, bool reverseWind, bool sssMRT, bool skinned) {
+                                          bool reflectionMRT, bool reverseWind, bool sssMRT, bool skinned,
+                                          bool stage1DepthEqual) {
             return fwd->GetOrCreatePipeline(colorFmt, depthFmt, samples, surface, cull, depthWrite,
-                                            reflectionMRT, reverseWind, sssMRT, skinned);
+                                            reflectionMRT, reverseWind, sssMRT, skinned, stage1DepthEqual);
+        };
+        ctx.Stage1PreOpaqueActive = UseDecals;
+        ctx.Stage1CreateBuiltinPipeline = [fwd](nri::Format depthFmt, uint8_t samples,
+                                                CullMode cull, bool reverseWind, bool skinned) {
+            return fwd->GetOrCreateStage1Pipeline(depthFmt, samples, cull, reverseWind, skinned);
         };
         ctx.SceneTargetFormat = SceneTargetFormat;
         ctx.DepthFormat = DepthFormat;
@@ -151,7 +157,11 @@ namespace Kite::Passes {
     }
 
     bool SceneFrameState::DeclareForwardPassReads(RenderGraph& graph, const char* passName) const {
-        if (!graph.DeclareRead(passName, ForwardPass->GetForwardOcclusionDescriptorSet())) return false;
+        const bool isPreOpaque = (std::string_view(passName) == "PreOpaqueReceiverPrep");
+        nri::DescriptorSet* occlusionSet = isPreOpaque
+            ? ForwardPass->GetDDGICaptureOcclusionSet()
+            : ForwardPass->GetForwardOcclusionDescriptorSet();
+        if (!occlusionSet || !graph.DeclareRead(passName, occlusionSet)) return false;
         for (auto* cbv : {ForwardPass->GetSceneConstantBuffer().GetCBV(),
                           ForwardPass->GetLightBuffer().GetCBV(),
                           ShadowsPass->GetCascadedShadows().GetConstantsCBV(),

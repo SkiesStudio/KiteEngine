@@ -6,6 +6,7 @@
 #include "VisBufferMeshShaderSource.hpp"
 #include "VisBufferBinningSource.hpp"
 #include "VisBufferResolveSource.hpp"
+#include "VisBufferStage1ExtractSource.hpp"
 
 #include <algorithm>
 #include <array>
@@ -110,6 +111,7 @@ namespace Kite {
         m_RasterPSOs.clear();
         m_MeshRasterPSOs.clear();
         m_ResolvePSO = nullptr;
+        m_Stage1ExtractPSO = nullptr;
         m_WaveClearPSO = nullptr;
         m_BinClearPSO = nullptr;
         m_BinClassifyPSO = nullptr;
@@ -122,6 +124,7 @@ namespace Kite {
         m_MeshRasterMS = {};
         m_MeshRasterPS = {};
         m_ResolveCS = {};
+        m_Stage1ExtractCS = {};
         m_WaveClearCS = {};
         m_BinClearCS = {};
         m_BinClassifyCS = {};
@@ -132,6 +135,7 @@ namespace Kite {
         m_RasterLayout.Shutdown();
         m_MeshRasterLayout.Shutdown();
         m_ResolveLayout.Shutdown();
+        m_Stage1ExtractLayout.Shutdown();
         m_BinningLayout.Shutdown();
         m_WaveClearLayout.Shutdown();
 
@@ -468,6 +472,30 @@ namespace Kite {
                 return false;
             }
         }
+
+        // 2d. Stage 1 Geometric Normal & Layer Mask Extract Compute Layout (4 Root DWORDs)
+        {
+            const nri::StageBits cs = nri::StageBits::COMPUTE_SHADER;
+            nri::RootDescriptorDesc rootCB{ 0u, nri::DescriptorType::CONSTANT_BUFFER, cs };
+            nri::DescriptorRangeDesc s8Ranges[2]{};
+            s8Ranges[0] = { 0u, 1u, nri::DescriptorType::TEXTURE, cs, nri::DescriptorRangeBits::NONE };
+            s8Ranges[1] = { 3u, 3u, nri::DescriptorType::STRUCTURED_BUFFER, cs, nri::DescriptorRangeBits::NONE };
+            nri::DescriptorRangeDesc s2Range{ 0u, 2u, nri::DescriptorType::STORAGE_TEXTURE, cs, nri::DescriptorRangeBits::NONE };
+            nri::DescriptorSetDesc sets[2]{};
+            sets[0] = { 8u, s8Ranges, 2u };
+            sets[1] = { 2u, &s2Range, 1u };
+            nri::PipelineLayoutDesc pl{};
+            pl.rootRegisterSpace = 0u;
+            pl.rootDescriptors = &rootCB;
+            pl.rootDescriptorNum = 1u;
+            pl.descriptorSets = sets;
+            pl.descriptorSetNum = 2u;
+            pl.shaderStages = cs;
+            if (!m_Stage1ExtractLayout.Init(pl)) {
+                m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed creating stage1 extract pipeline layout.";
+                return false;
+            }
+        }
         return true;
     }
 
@@ -507,7 +535,8 @@ namespace Kite {
         if (!compile(kVisBufferRasterSource, "VisBufferRaster.hlsl", "VSMain", RHI::RHIShaderStage::Vertex, m_RasterVSDirect) ||
             !compile(kVisBufferRasterSource, "VisBufferRaster.hlsl", "VSIndirectMain", RHI::RHIShaderStage::Vertex, m_RasterVSIndirect) ||
             !compile(kVisBufferRasterSource, "VisBufferRaster.hlsl", "PSMain", RHI::RHIShaderStage::Fragment, m_RasterPS) ||
-            !compile(kVisBufferResolveSource, "VisBufferResolve.hlsl", "CSMain", RHI::RHIShaderStage::Compute, m_ResolveCS)) {
+            !compile(kVisBufferResolveSource, "VisBufferResolve.hlsl", "CSMain", RHI::RHIShaderStage::Compute, m_ResolveCS) ||
+            !compile(kVisBufferStage1ExtractSource, "VisBufferStage1Extract.hlsl", "CSMain", RHI::RHIShaderStage::Compute, m_Stage1ExtractCS)) {
             return false;
         }
 
@@ -535,6 +564,14 @@ namespace Kite {
         m_ResolvePSO = RHI::RHIPipelineCache::Get().GetOrCreateComputePipeline(cp);
         if (!m_ResolvePSO) {
             m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed creating resolve compute pipeline.";
+            return false;
+        }
+        RHI::RHIComputePipelineDesc s1cp{};
+        s1cp.Layout = &m_Stage1ExtractLayout;
+        s1cp.ComputeShader = m_Stage1ExtractCS;
+        m_Stage1ExtractPSO = RHI::RHIPipelineCache::Get().GetOrCreateComputePipeline(s1cp);
+        if (!m_Stage1ExtractPSO) {
+            m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed creating stage1 extract compute pipeline.";
             return false;
         }
         return true;
@@ -578,7 +615,10 @@ namespace Kite {
                     m_Desc.DebugName + "_ResolveCB_" + std::to_string(i))) ||
                 !s.WaveTelemetryBuffer.Init(RHI::RHIBufferDesc::Structured(
                     4u, sizeof(uint32_t), true, RHI::RHIMemoryLocation::Device,
-                    m_Desc.DebugName + "_WaveTelemetry_" + std::to_string(i)))) {
+                    m_Desc.DebugName + "_WaveTelemetry_" + std::to_string(i))) ||
+                !s.Stage1ExtractCB.Init(RHI::RHIBufferDesc::Constant(
+                    256u, RHI::RHIMemoryLocation::HostUpload,
+                    m_Desc.DebugName + "_Stage1ExtractCB_" + std::to_string(i)))) {
                 m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed allocating per-slot buffers.";
                 return false;
             }
@@ -603,9 +643,12 @@ namespace Kite {
             s.BinningSpace2Set = pool->AllocateDescriptorSet(m_BinningLayout, 0u);
             s.BinningSpace8Set = pool->AllocateDescriptorSet(m_BinningLayout, 1u);
             s.BinningSpace9Set = pool->AllocateDescriptorSet(m_BinningLayout, 2u);
+            s.Stage1ExtractSpace8Set = pool->AllocateDescriptorSet(m_Stage1ExtractLayout, 0u);
+            s.Stage1ExtractSpace2Set = pool->AllocateDescriptorSet(m_Stage1ExtractLayout, 1u);
             if (!s.RasterSpace8Set || !s.ResolveSpace2Set || !s.ResolveSpace3Set ||
                 !s.ResolveSpace4Set || !s.ResolveSpace5Set || !s.ResolveSpace8Set || !s.ResolveSpace9Set ||
-                !s.WaveClearSpace2Set || !s.BinningSpace2Set || !s.BinningSpace8Set || !s.BinningSpace9Set) {
+                !s.WaveClearSpace2Set || !s.BinningSpace2Set || !s.BinningSpace8Set || !s.BinningSpace9Set ||
+                !s.Stage1ExtractSpace8Set || !s.Stage1ExtractSpace2Set) {
                 m_Diagnostic = "VIS_BUFFER_PASS_INIT: failed allocating per-slot descriptor sets.";
                 return false;
             }
@@ -2320,6 +2363,73 @@ namespace Kite {
         }
         m_PreparedFrame = false;
         m_PreparedBinning = false;
+    }
+
+    bool VisibilityBufferPass::DeclareStage1ExtractReads(RenderGraph& graph,
+                                                          std::string_view passName,
+                                                          const VisStage1ExtractDispatchInputs& inputs) const {
+        if (!IsValid() || !IsStage1ExtractAvailable() || !inputs.VisBuffer || !inputs.VisBuffer->IsValid() ||
+            m_ActiveSlot >= m_Slots.size()) {
+            return false;
+        }
+        const auto& slot = m_Slots[m_ActiveSlot];
+        const auto& recBuf = (inputs.DrawRecords && inputs.DrawRecords->IsValid()) ? *inputs.DrawRecords : slot.DrawRecordsBuffer;
+        const auto& arenaBuf = (inputs.GeometryArena && inputs.GeometryArena->IsValid()) ? *inputs.GeometryArena : m_FallbackZeroUIntBuf;
+        const auto& instBuf = (inputs.Instances && inputs.Instances->IsValid()) ? *inputs.Instances : m_FallbackZeroUIntBuf;
+        bool ok = graph.DeclareBuffer(passName, slot.Stage1ExtractCB.AcquireLease(), RHI::RHIAccess::ConstantBuffer);
+        if (arenaBuf.IsValid()) ok = ok && graph.DeclareBuffer(passName, arenaBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        if (instBuf.IsValid()) ok = ok && graph.DeclareBuffer(passName, instBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        if (recBuf.IsValid()) ok = ok && graph.DeclareBuffer(passName, recBuf.AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
+        return ok;
+    }
+
+    bool VisibilityBufferPass::RecordStage1Extract(RHI::RHICommandBuffer& commands,
+                                                   const VisStage1ExtractDispatchInputs& inputs) {
+        if (!IsValid() || !IsStage1ExtractAvailable() || !commands.IsRecording() || m_ActiveSlot >= m_Slots.size() ||
+            !inputs.VisBuffer || !inputs.VisBuffer->IsValid() ||
+            !inputs.OutReceiverGeometricNormal || !inputs.OutReceiverGeometricNormal->IsValid() ||
+            !inputs.OutReceiverLayerMask || !inputs.OutReceiverLayerMask->IsValid() ||
+            inputs.Width == 0u || inputs.Height == 0u) {
+            return false;
+        }
+        if (!m_PreparedFrame && !BeginFrame()) return false;
+        auto& slot = m_Slots[m_ActiveSlot];
+        auto* pool = m_DescriptorRing.GetActivePool();
+        if (!pool || !slot.Stage1ExtractSpace8Set || !slot.Stage1ExtractSpace2Set) return false;
+
+        struct alignas(16) Stage1ExtractCBData {
+            glm::mat4 ViewProjection{ 1.0f };
+            glm::uvec4 DimsAndCount{ 0u, 0u, 0u, 0u };
+        } cbData{};
+        cbData.ViewProjection = inputs.ViewProjection;
+        cbData.DimsAndCount = glm::uvec4(inputs.Width, inputs.Height, inputs.DrawRecordCount, 0u);
+        if (!slot.Stage1ExtractCB.UpdateData(&cbData, sizeof(cbData))) {
+            return false;
+        }
+
+        const auto& recBuf = (inputs.DrawRecords && inputs.DrawRecords->IsValid()) ? *inputs.DrawRecords : slot.DrawRecordsBuffer;
+        const auto& arenaBuf = (inputs.GeometryArena && inputs.GeometryArena->IsValid()) ? *inputs.GeometryArena : m_FallbackZeroUIntBuf;
+        const auto& instBuf = (inputs.Instances && inputs.Instances->IsValid()) ? *inputs.Instances : m_FallbackZeroUIntBuf;
+        const std::vector<nri::Descriptor*> space8TexSRVs = { inputs.VisBuffer->GetSRV() };
+        const std::vector<nri::Descriptor*> space8BufSRVs = { arenaBuf.GetSRV(), instBuf.GetSRV(), recBuf.GetSRV() };
+        const std::vector<nri::Descriptor*> space2UAVs = {
+            inputs.OutReceiverGeometricNormal->GetUAV(),
+            inputs.OutReceiverLayerMask->GetUAV()
+        };
+        if (!pool->UpdateTextureRange(slot.Stage1ExtractSpace8Set, 0u, 0u, space8TexSRVs) ||
+            !pool->UpdateBufferRange(slot.Stage1ExtractSpace8Set, 1u, 0u, space8BufSRVs) ||
+            !pool->UpdateTextureRange(slot.Stage1ExtractSpace2Set, 0u, 0u, space2UAVs)) {
+            return false;
+        }
+
+        commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_Stage1ExtractLayout);
+        pool->Bind(commands.GetNative());
+        RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0u, slot.Stage1ExtractSpace8Set, nri::BindPoint::COMPUTE);
+        RHI::RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 1u, slot.Stage1ExtractSpace2Set, nri::BindPoint::COMPUTE);
+        commands.SetRootDescriptor(0u, slot.Stage1ExtractCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
+        commands.SetPipeline(m_Stage1ExtractPSO);
+        commands.Dispatch((inputs.Width + 7u) / 8u, (inputs.Height + 7u) / 8u, 1u);
+        return commands.IsRecording();
     }
 
 } // namespace Kite

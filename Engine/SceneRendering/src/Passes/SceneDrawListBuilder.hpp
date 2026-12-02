@@ -106,6 +106,10 @@ namespace Kite::Passes {
         uint32_t DrawResourceIndex = 0;
         nri::Pipeline* PreparedPipeline = nullptr;
         RHI::RHIResourceLease PipelineLease;
+        uint32_t DecalReceiverMask = 0xFFFFFFFFu;
+        uint32_t Stage1FallbackBuiltinResourceIndex = UINT32_MAX;
+        nri::Pipeline* Stage1PreparedPipeline = nullptr;
+        RHI::RHIResourceLease Stage1PipelineLease;
         bool UseCustomShader = false;
         bool UseBindlessMaterialGraph = false;
         bool HandledByVisibilityBuffer = false;
@@ -126,7 +130,13 @@ namespace Kite::Passes {
     struct CustomDrawResources {
         std::vector<RHI::RHIBuffer> ConstantBuffers;
         RHI::RHIBuffer BindlessIndicesCB;
+        RHI::RHIBuffer DecalReceiverCB;
         std::vector<nri::DescriptorSet*> Sets;
+        std::vector<nri::DescriptorSet*> Stage1Sets;
+        nri::Pipeline* Stage1Pipeline = nullptr;
+        const RHI::RHIPipelineLayout* Stage1Layout = nullptr;
+        RHI::RHIResourceLease Stage1PipelineLease;
+        bool Stage1UsesFallback = false;
         std::vector<std::shared_ptr<const RHI::RHITexture>> Textures;
         std::shared_ptr<const CustomReadyGeneration> Generation;
     };
@@ -191,7 +201,9 @@ namespace Kite::Passes {
         RHI::RHIDescriptorPool* ForwardDescriptorPool = nullptr;
         nri::Pipeline* DefaultPipelineSDR = nullptr;
         nri::Pipeline* DefaultPipelineHDR = nullptr;
-        std::function<nri::Pipeline*(nri::Format, nri::Format, uint8_t, SurfaceType, CullMode, bool, bool, bool, bool, bool)> CreateBuiltinPipeline;
+        std::function<nri::Pipeline*(nri::Format, nri::Format, uint8_t, SurfaceType, CullMode, bool, bool, bool, bool, bool, bool)> CreateBuiltinPipeline;
+        std::function<nri::Pipeline*(nri::Format, uint8_t, CullMode, bool, bool)> Stage1CreateBuiltinPipeline;
+        bool Stage1PreOpaqueActive = false;
         nri::Format SceneTargetFormat = nri::Format::RGBA8_UNORM;
         nri::Format DepthFormat = nri::Format::D32_SFLOAT;
         uint8_t SampleCount = 1;
@@ -304,6 +316,7 @@ namespace Kite::Passes {
         static void SortTransparentQueue(SceneDrawList& list);
         static bool PrepareOpaqueBatches(ViewContext& viewCtx, SceneDrawList& list);
         static bool DeclareOpaqueBatches(RenderGraph& graph, std::string_view passName, const SceneDrawList& list);
+        static bool DeclarePreOpaqueBatches(RenderGraph& graph, std::string_view passName, const SceneDrawList& list);
 
         bool PopulateBuiltinMaterialResource(ResolvedSurface& surface,
                                              MaterialDrawResources& resource,
@@ -311,7 +324,8 @@ namespace Kite::Passes {
                                              const BuiltinMaterialBindContext& ctx,
                                              const RHI::RHIObjectPushConstants* cutoutParams = nullptr,
                                              float subsurfaceObjectKey = 0.0f,
-                                             const glm::vec4& lodDitherParams = glm::vec4(0.0f)) const;
+                                             const glm::vec4& lodDitherParams = glm::vec4(0.0f),
+                                             uint32_t decalReceiverMask = 0xFFFFFFFFu) const;
 
         bool PrepareQueueResources(RenderGraph& graph,
                                    std::string_view passName,
@@ -349,6 +363,14 @@ namespace Kite::Passes {
                                  uint32_t& ioDrawCallCount,
                                  uint32_t& ioRenderedEntityCount,
                                  uint64_t& ioStreamedTransformBytes) const;
+
+        bool RenderPreOpaqueBatches(RHI::RHICommandBuffer& commands,
+                                    const SceneDrawList& list,
+                                    const ForwardDrawBindState& state,
+                                    PassRecorder& recorder,
+                                    uint32_t& ioDrawCallCount,
+                                    uint32_t& ioRenderedEntityCount,
+                                    uint64_t& ioStreamedTransformBytes) const;
 
         bool RenderTransparentQueue(RHI::RHICommandBuffer& commands,
                                     const SceneDrawList& list,
@@ -410,6 +432,14 @@ namespace Kite::Passes {
         const std::vector<std::unique_ptr<MaterialDrawResources>>& ActiveDDGICaptureDraws() const;
         std::vector<std::unique_ptr<CustomDrawResources>>& ActiveCustomDraws();
         const std::vector<std::unique_ptr<CustomDrawResources>>& ActiveCustomDraws() const;
+        bool RenderOpaqueBatchesInternal(RHI::RHICommandBuffer& commands,
+                                         const SceneDrawList& list,
+                                         const ForwardDrawBindState& state,
+                                         PassRecorder& recorder,
+                                         bool stage1PreOpaque,
+                                         uint32_t& ioDrawCallCount,
+                                         uint32_t& ioRenderedEntityCount,
+                                         uint64_t& ioStreamedTransformBytes) const;
 
         std::vector<ForwardMaterialArena> m_ForwardArenas;
         size_t m_ActiveForwardArena = 0;

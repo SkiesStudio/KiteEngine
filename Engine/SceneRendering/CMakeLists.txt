@@ -158,6 +158,13 @@ string(REPLACE "#include \"SurfaceLightingCommon.hlsli\"" "${KITE_NATIVE_SURFACE
 string(REPLACE "\n" "\n)KITE_VIS_RES\"\nR\"KITE_VIS_RES(" KITE_VIS_BUFFER_RESOLVE_SOURCE "${KITE_VIS_BUFFER_RESOLVE_SOURCE}")
 configure_file(src/VisBufferResolveSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/VisBufferResolveSource.hpp" @ONLY)
 
+set(vis_buffer_stage1_extract_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/VisBufferStage1Extract.hlsl")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${vis_buffer_stage1_extract_source}" "${gpu_instance_common}")
+file(READ "${vis_buffer_stage1_extract_source}" KITE_VIS_BUFFER_STAGE1_EXTRACT_SOURCE)
+string(REPLACE "#include \"GPUInstanceCommon.hlsli\"" "${KITE_GPU_INSTANCE_COMMON}" KITE_VIS_BUFFER_STAGE1_EXTRACT_SOURCE "${KITE_VIS_BUFFER_STAGE1_EXTRACT_SOURCE}")
+string(REPLACE "\n" "\n)KITE_VIS_S1\"\nR\"KITE_VIS_S1(" KITE_VIS_BUFFER_STAGE1_EXTRACT_SOURCE "${KITE_VIS_BUFFER_STAGE1_EXTRACT_SOURCE}")
+configure_file(src/VisBufferStage1ExtractSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/VisBufferStage1ExtractSource.hpp" @ONLY)
+
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${vfx_uber_source}" "${vfx_pull_common}")
 file(READ "${vfx_uber_source}" KITE_NATIVE_VFX)
 string(REPLACE "#include \"VFXVertexPullCommon.hlsli\"" "${KITE_NATIVE_VFX_PULL_COMMON}" KITE_NATIVE_VFX "${KITE_NATIVE_VFX}")

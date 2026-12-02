@@ -12,10 +12,55 @@
 #include <regex>
 
 namespace Kite {
+    namespace {
+        void ConfigureCustomRasterAndVertexInput(const CustomReadyGeneration& generation,
+                                                 Kite::CullMode cullMode,
+                                                 bool reverseWinding,
+                                                 bool skinned,
+                                                 RHI::RHIGraphicsPipelineDesc& gfxDesc) {
+            using namespace RHI;
+            gfxDesc.Rasterizer.FillMode = nri::FillMode::SOLID;
+            if (cullMode == Kite::CullMode::Back) {
+                gfxDesc.Rasterizer.CullMode = nri::CullMode::BACK;
+            } else if (cullMode == Kite::CullMode::Front) {
+                gfxDesc.Rasterizer.CullMode = nri::CullMode::FRONT;
+            } else {
+                gfxDesc.Rasterizer.CullMode = nri::CullMode::NONE;
+            }
+            gfxDesc.Rasterizer.FrontCounterClockwise = !reverseWinding;
+
+            if (skinned) {
+                gfxDesc.VertexInput = VertexLayoutContract::GetCanonicalSkinnedVertexInputDesc();
+            } else {
+                RHIVertexInputDesc inputDesc;
+                const uint32_t stride = generation.BindingPlan.VertexInput.Stride > 0
+                    ? generation.BindingPlan.VertexInput.Stride
+                    : static_cast<uint32_t>(sizeof(RHIVertex3D));
+                inputDesc.Streams.push_back({ 0, static_cast<uint16_t>(stride), nri::VertexStreamStepRate::PER_VERTEX });
+
+                if (!generation.BindingPlan.VertexInput.Attributes.empty()) {
+                    for (const auto& attr : generation.BindingPlan.VertexInput.Attributes) {
+                        inputDesc.Attributes.push_back({
+                            attr.SemanticName,
+                            attr.SemanticIndex,
+                            attr.BackendLocation,
+                            attr.Offset,
+                            attr.Format,
+                            static_cast<uint16_t>(attr.InputSlot)
+                        });
+                    }
+                } else {
+                    inputDesc = VertexLayoutContract::GetCanonicalVertexInputDesc();
+                }
+                gfxDesc.VertexInput = std::move(inputDesc);
+            }
+        }
+    } // namespace
+
     nri::Pipeline* CreateCustomMaterialPipeline(const CustomReadyGeneration& generation,
         nri::Format colorFormat, nri::Format depthFormat, uint8_t sampleCount,
         SurfaceType surfaceType, CullMode cullMode, bool depthWrite, bool normalPass, bool reflectionTerms,
-        bool reverseWinding, bool sssTerms, bool skinned, bool bindless) {
+        bool reverseWinding, bool sssTerms, bool skinned, bool bindless, bool stage1DepthEqual) {
         using namespace RHI;
         if (bindless && (skinned || normalPass || reflectionTerms || sssTerms || !generation.HasBindlessPass ||
                          !generation.BindlessPSBytecode.IsValid())) {
@@ -38,19 +83,15 @@ namespace Kite {
             sssTerms ? generation.SSSPSBytecode :
             reflectionTerms ? generation.ReflectionPSBytecode : generation.PSBytecode) };
 
-        gfxDesc.Rasterizer.FillMode = nri::FillMode::SOLID;
-        if (cullMode == Kite::CullMode::Back) {
-            gfxDesc.Rasterizer.CullMode = nri::CullMode::BACK;
-        } else if (cullMode == Kite::CullMode::Front) {
-            gfxDesc.Rasterizer.CullMode = nri::CullMode::FRONT;
-        } else {
-            gfxDesc.Rasterizer.CullMode = nri::CullMode::NONE;
-        }
-        gfxDesc.Rasterizer.FrontCounterClockwise = !reverseWinding;
+        ConfigureCustomRasterAndVertexInput(generation, cullMode, reverseWinding, skinned, gfxDesc);
 
         gfxDesc.DepthStencil.DepthTestEnable = true;
         gfxDesc.DepthStencil.DepthWriteEnable = depthWrite;
-        gfxDesc.DepthStencil.DepthCompareOp = normalPass && !depthWrite ? nri::CompareOp::EQUAL : nri::CompareOp::LESS;
+        gfxDesc.DepthStencil.DepthCompareOp = (normalPass || stage1DepthEqual) && !depthWrite
+            ? nri::CompareOp::EQUAL
+            : (!depthWrite && surfaceType < SurfaceType::Transparent
+                ? nri::CompareOp::LESS_EQUAL
+                : nri::CompareOp::LESS);
         gfxDesc.DepthStencil.DepthStencilFormat = depthFormat;
 
         if (surfaceType == Kite::SurfaceType::Transparent) {
@@ -77,30 +118,42 @@ namespace Kite {
         }
         gfxDesc.SampleCount = sampleCount;
 
-        if (skinned) {
-            gfxDesc.VertexInput = VertexLayoutContract::GetCanonicalSkinnedVertexInputDesc();
-        } else {
-            RHIVertexInputDesc inputDesc;
-            uint32_t stride = generation.BindingPlan.VertexInput.Stride > 0 ? generation.BindingPlan.VertexInput.Stride : static_cast<uint32_t>(sizeof(RHIVertex3D));
-            inputDesc.Streams.push_back({ 0, static_cast<uint16_t>(stride), nri::VertexStreamStepRate::PER_VERTEX });
+        return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+    }
 
-            if (!generation.BindingPlan.VertexInput.Attributes.empty()) {
-                for (const auto& attr : generation.BindingPlan.VertexInput.Attributes) {
-                    inputDesc.Attributes.push_back({
-                        attr.SemanticName,
-                        attr.SemanticIndex,
-                        attr.BackendLocation,
-                        attr.Offset,
-                        attr.Format,
-                        static_cast<uint16_t>(attr.InputSlot)
-                    });
-                }
-            } else {
-                inputDesc = VertexLayoutContract::GetCanonicalVertexInputDesc();
-            }
-            gfxDesc.VertexInput = inputDesc;
+    nri::Pipeline* CreateCustomReceiverPrepPipeline(const CustomReadyGeneration& generation,
+        nri::Format depthFormat, uint8_t sampleCount, CullMode cullMode,
+        bool reverseWinding, bool skinned, bool bindless) {
+        using namespace RHI;
+        if (bindless && (skinned || !generation.HasBindlessReceiverPrepPass ||
+                         !generation.BindlessReceiverPrepPSBytecode.IsValid())) {
+            return nullptr;
         }
-
+        if (!bindless && (!generation.HasReceiverPrepPass || !generation.ReceiverPrepPSBytecode.IsValid())) {
+            return nullptr;
+        }
+        if (skinned && !generation.HasSkinnedPass) return nullptr;
+        const auto& layout = bindless
+            ? generation.BindlessReceiverPrepPipelineLayout
+            : (skinned ? generation.SkinnedReceiverPrepPipelineLayout : generation.ReceiverPrepPipelineLayout);
+        const auto& vsBytecode = skinned ? generation.SkinnedVSBytecode : generation.VSBytecode;
+        if (!layout || !layout->IsValid() || !vsBytecode.IsValid()) {
+            return nullptr;
+        }
+        RHIGraphicsPipelineDesc gfxDesc;
+        gfxDesc.Layout = layout.get();
+        gfxDesc.Shaders = {
+            vsBytecode,
+            bindless ? generation.BindlessReceiverPrepPSBytecode : generation.ReceiverPrepPSBytecode
+        };
+        ConfigureCustomRasterAndVertexInput(generation, cullMode, reverseWinding, skinned, gfxDesc);
+        gfxDesc.DepthStencil.DepthTestEnable = true;
+        gfxDesc.DepthStencil.DepthWriteEnable = true;
+        gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::LESS;
+        gfxDesc.DepthStencil.DepthStencilFormat = depthFormat;
+        gfxDesc.ColorAttachments = { RHIBlendAttachmentDesc::Opaque(), RHIBlendAttachmentDesc::Opaque() };
+        gfxDesc.ColorAttachmentFormats = { nri::Format::RGBA16_SFLOAT, nri::Format::R32_UINT };
+        gfxDesc.SampleCount = sampleCount;
         return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
     }
 
@@ -783,6 +836,19 @@ namespace Kite {
                 return result;
             }
         }
+        RHI::RHIShaderCompileResult receiverPrepResult;
+        static const std::regex receiverPrepRegex(R"(\bPSReceiverPrepMain\s*\()");
+        const bool hasReceiverPrepPass = std::regex_search(inspectSource, receiverPrepRegex);
+        if (hasReceiverPrepPass) {
+            auto prepDesc = psDesc;
+            prepDesc.EntryPoint = "PSReceiverPrepMain";
+            prepDesc.Macros.push_back({ "KITE_STAGE1_RECEIVER_PREP", "1" });
+            receiverPrepResult = compiler.Compile(prepDesc);
+            if (!receiverPrepResult.Success) {
+                result.Diagnostic = "Receiver prep companion compilation failed: " + receiverPrepResult.ErrorMessage;
+                return result;
+            }
+        }
         static const std::regex reflectionMainRegex(R"(ReflectionSurfaceOutput\s+PSReflectionMain\s*\()");
         const bool hasReflectionTerms = key.EntryPointPS == "PSMain" && std::regex_search(inspectSource, reflectionMainRegex);
         RHI::RHIShaderCompileResult reflectionResult;
@@ -888,6 +954,22 @@ namespace Kite {
             result.Success = false;
             result.Diagnostic = "Pipeline layout creation failed.";
             return result;
+        }
+        if (hasReceiverPrepPass && receiverPrepResult.Bytecode.IsValid()) {
+            generation->ReceiverPrepPSBytecode = receiverPrepResult.Bytecode;
+            generation->ReceiverPrepReflection = RHI::RHIShaderReflection::Merge({ vsResult.Reflection, receiverPrepResult.Reflection });
+            uint32_t prepRootSpace = 0;
+            for (const auto& resource : generation->ReceiverPrepReflection.Resources) {
+                prepRootSpace = std::max(prepRootSpace, resource.Space + 1);
+            }
+            generation->ReceiverPrepLayoutDescription = generation->ReceiverPrepReflection.BuildPipelineLayoutDesc(prepRootSpace);
+            if (generation->ReceiverPrepLayoutDescription.RootConstants.empty()) {
+                auto prepLayout = std::make_shared<RHI::RHIPipelineLayout>();
+                if (prepLayout->Init(generation->ReceiverPrepLayoutDescription)) {
+                    generation->ReceiverPrepPipelineLayout = std::move(prepLayout);
+                    generation->HasReceiverPrepPass = true;
+                }
+            }
         }
 
         if (!CreateCustomMaterialPipeline(*generation,nri::Format::RGBA8_UNORM,nri::Format::D32_SFLOAT,1,SurfaceType::Opaque,CullMode::None,true)) {

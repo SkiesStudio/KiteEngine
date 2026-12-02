@@ -446,6 +446,11 @@ namespace Kite {
         m_ScreenStorageTarget = nullptr;
         m_SubsurfaceTempTarget = nullptr;
         m_ExternalDepthTarget = nullptr;
+        m_Stage1ReceiverNormalFallback.Shutdown();
+        m_Stage1ReceiverMaskFallback.Shutdown();
+        m_LastStage1ReceiverNormal = nullptr;
+        m_LastStage1ReceiverMask = nullptr;
+        m_LastOpaqueSceneNormal = nullptr;
         m_LastFullResCopyCount = 0;
         m_MaterialTextures.Clear();
 
@@ -959,6 +964,18 @@ namespace Kite {
 
     const RHI::RHITexture* RHISceneRenderer::GetLastCorrespondenceTexture() const {
         return m_VisibilityBufferScenePass ? m_VisibilityBufferScenePass->GetLastCorrespondenceTexture() : nullptr;
+    }
+
+    const RHI::RHITexture* RHISceneRenderer::GetLastStage1ReceiverNormalTexture() const {
+        return m_LastStage1ReceiverNormal;
+    }
+
+    const RHI::RHITexture* RHISceneRenderer::GetLastStage1ReceiverLayerMaskTexture() const {
+        return m_LastStage1ReceiverMask;
+    }
+
+    const RHI::RHITexture* RHISceneRenderer::GetLastOpaqueSceneNormalTexture() const {
+        return m_LastOpaqueSceneNormal;
     }
 
     nri::Pipeline* RHISceneRenderer::GetSkyboxPipeline() const {

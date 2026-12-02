@@ -120,6 +120,12 @@ namespace Kite::Passes {
         bool UseGTAO = false;
         bool UseDDGI = false;
         bool UseTAA = false;
+        bool UseDecals = false;
+        bool ClearStage1Targets = false;
+        RHI::RHITexture* Stage1ReceiverGeomNormal = nullptr;
+        RHI::RHITexture* Stage1ReceiverLayerMask = nullptr;
+        RenderGraph::Resource Stage1ReceiverGeomNormalRes = UINT32_MAX;
+        RenderGraph::Resource Stage1ReceiverLayerMaskRes = UINT32_MAX;
 
         nri::Format SceneTargetFormat = nri::Format::RGBA8_UNORM;
         nri::Format DepthFormat = nri::Format::D32_SFLOAT;

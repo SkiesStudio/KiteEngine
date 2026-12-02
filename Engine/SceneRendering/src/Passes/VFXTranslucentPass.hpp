@@ -192,7 +192,16 @@ namespace Kite::Passes {
                                    bool reflectionTerms,
                                    bool sssTerms,
                                    bool reverseWinding,
-                                   uint32_t& drawCallCount);
+                                   uint32_t& drawCallCount,
+                                   bool depthEqual = false);
+
+        bool RecordOpaqueMeshReceiverPrepDraws(RHI::RHICommandBuffer& commands,
+                                               PassRecorder& recorder,
+                                               SceneFrameState& fs,
+                                               nri::Format depthFormat,
+                                               uint8_t sampleCount,
+                                               bool reverseWinding,
+                                               uint32_t& drawCallCount);
 
         bool RecordOpaqueMeshNormalDraws(RHI::RHICommandBuffer& commands,
                                          PassRecorder& recorder,
@@ -234,7 +243,9 @@ namespace Kite::Passes {
                                            bool depthWrite = false,
                                            bool reflectionTerms = false,
                                            bool sssTerms = false,
-                                           bool reverseWinding = false);
+                                           bool reverseWinding = false,
+                                           bool receiverPrepPass = false,
+                                           bool depthEqual = false);
 
         nri::Pipeline* GetOrCreateVelocityMeshPipeline(nri::Format depthFormat,
                                                        CullMode cull = CullMode::None,
@@ -313,6 +324,7 @@ namespace Kite::Passes {
         RHI::RHIShaderBytecode m_PixelShader;
         RHI::RHIShaderBytecode m_ReactivePixelShader;
         RHI::RHIShaderBytecode m_NormalPixelShader;
+        RHI::RHIShaderBytecode m_ReceiverPrepPixelShader;
         RHI::RHIShaderBytecode m_VelocityMeshVertexShader;
         RHI::RHIShaderBytecode m_VelocityMeshPixelShader;
         VFXShaderReflectionAudit m_ReflectionAudit{};

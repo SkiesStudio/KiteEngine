@@ -161,6 +161,7 @@ namespace Kite::Passes {
         m_PixelShader = {};
         m_ReactivePixelShader = {};
         m_NormalPixelShader = {};
+        m_ReceiverPrepPixelShader = {};
         m_VelocityMeshVertexShader = {};
         m_VelocityMeshPixelShader = {};
         m_ReflectionAudit = {};
@@ -183,7 +184,8 @@ namespace Kite::Passes {
                 source = FileSystem::ReadTextFile(sourcePath);
             }
         }
-        if (source.empty() || source.find("g_VFXParticles") == std::string::npos) {
+        if (source.empty() || source.find("g_VFXParticles") == std::string::npos ||
+            source.find("PSReceiverPrep") == std::string::npos) {
             source = kNativeVFXShaderSource;
             sourcePath.clear();
         }
@@ -201,7 +203,9 @@ namespace Kite::Passes {
             !CompileSceneShaderEntry(device, source, sourcePath, "PSReactive", RHIShaderStage::Fragment,
                                      m_ReactivePixelShader, "VFXTranslucentPass PSReactive") ||
             !CompileSceneShaderEntry(device, source, sourcePath, "PSNormal", RHIShaderStage::Fragment,
-                                     m_NormalPixelShader, "VFXTranslucentPass PSNormal")) {
+                                     m_NormalPixelShader, "VFXTranslucentPass PSNormal") ||
+            !CompileSceneShaderEntry(device, source, sourcePath, "PSReceiverPrep", RHIShaderStage::Fragment,
+                                     m_ReceiverPrepPixelShader, "VFXTranslucentPass PSReceiverPrep")) {
             return false;
         }
 
@@ -756,16 +760,20 @@ namespace Kite::Passes {
                                                              bool depthWrite,
                                                              bool reflectionTerms,
                                                              bool sssTerms,
-                                                             bool reverseWinding) {
+                                                             bool reverseWinding,
+                                                             bool receiverPrepPass,
+                                                             bool depthEqual) {
         const RHIShaderBytecode* vsBytecode = &m_VertexShader;
         if (geometryMode == VFXGeometryMode::Ribbon) {
             vsBytecode = &m_RibbonVertexShader;
         } else if (geometryMode == VFXGeometryMode::Mesh) {
             vsBytecode = &m_MeshVertexShader;
         }
-        const RHIShaderBytecode& psBytecode = normalPass
-            ? m_NormalPixelShader
-            : (reactivePass ? m_ReactivePixelShader : m_PixelShader);
+        const RHIShaderBytecode& psBytecode = receiverPrepPass
+            ? m_ReceiverPrepPixelShader
+            : (normalPass
+                ? m_NormalPixelShader
+                : (reactivePass ? m_ReactivePixelShader : m_PixelShader));
 
         if (!m_PipelineLayout.IsValid() || !vsBytecode->IsValid() || !psBytecode.IsValid()) {
             return nullptr;
@@ -787,9 +795,15 @@ namespace Kite::Passes {
         }
 
         gfxDesc.DepthStencil.DepthTestEnable = true;
-        if (normalPass) {
+        if (receiverPrepPass) {
+            gfxDesc.DepthStencil.DepthWriteEnable = true;
+            gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::LESS;
+        } else if (normalPass) {
             gfxDesc.DepthStencil.DepthWriteEnable = depthWrite;
             gfxDesc.DepthStencil.DepthCompareOp = depthWrite ? nri::CompareOp::LESS : nri::CompareOp::LESS_EQUAL;
+        } else if (depthEqual && !reactivePass) {
+            gfxDesc.DepthStencil.DepthWriteEnable = false;
+            gfxDesc.DepthStencil.DepthCompareOp = nri::CompareOp::EQUAL;
         } else {
             const bool writeDepth = !reactivePass && (blendMode == VFXBlendMode::Cutout || depthWrite);
             gfxDesc.DepthStencil.DepthWriteEnable = writeDepth;
@@ -798,6 +812,16 @@ namespace Kite::Passes {
                 : nri::CompareOp::LESS_EQUAL;
         }
         gfxDesc.DepthStencil.DepthStencilFormat = depthFormat;
+
+        if (receiverPrepPass) {
+            gfxDesc.ColorAttachments = { RHIBlendAttachmentDesc::Opaque(), RHIBlendAttachmentDesc::Opaque() };
+            gfxDesc.ColorAttachmentFormats = { nri::Format::RGBA16_SFLOAT, nri::Format::R32_UINT };
+            gfxDesc.SampleCount = sampleCount;
+            gfxDesc.VertexInput = (geometryMode == VFXGeometryMode::Mesh)
+                ? VertexLayoutContract::GetCanonicalVertexInputDesc()
+                : RHIVertexInputDesc{};
+            return RHIPipelineCache::Get().GetOrCreateGraphicsPipeline(gfxDesc);
+        }
 
         RHIBlendAttachmentDesc blendDesc;
         if (normalPass) {
@@ -2007,7 +2031,8 @@ namespace Kite::Passes {
                                                      bool reflectionTerms,
                                                      bool sssTerms,
                                                      bool reverseWinding,
-                                                     uint32_t& drawCallCount) {
+                                                     uint32_t& drawCallCount,
+                                                     bool depthEqual) {
         if (!HasOpaqueMeshDraws()) return true;
         if (!m_Initialized || !fs.ForwardPass || !fs.EnvCoordinator) return false;
         auto& activeSlot = m_Slots[m_ActiveSlot];
@@ -2038,7 +2063,7 @@ namespace Kite::Passes {
                 nri::Pipeline* gpipe = (gres.Generation && gres.Layout)
                     ? CreateCustomMaterialParticlePipeline(
                         *gres.Generation, draw.BlendMode, colorFormat, depthFormat, sampleCount,
-                        false, VFXGeometryMode::Mesh, false, draw.Cull, true, reflectionTerms, sssTerms, reverseWinding)
+                        false, VFXGeometryMode::Mesh, false, draw.Cull, !depthEqual, reflectionTerms, sssTerms, reverseWinding)
                     : nullptr;
                 if (gpipe && gres.Layout) {
                     commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *gres.Layout);
@@ -2076,8 +2101,8 @@ namespace Kite::Passes {
             }
             nri::Pipeline* pipeline = GetOrCreatePipeline(
                 draw.BlendMode, colorFormat, depthFormat, sampleCount,
-                false, VFXGeometryMode::Mesh, false, draw.Cull, true,
-                reflectionTerms, sssTerms, reverseWinding);
+                false, VFXGeometryMode::Mesh, false, draw.Cull, !depthEqual,
+                reflectionTerms, sssTerms, reverseWinding, false, depthEqual);
             if (!pipeline) return false;
             if (pipeline != currentPipeline) {
                 commands.SetPipeline(pipeline);
@@ -2095,6 +2120,68 @@ namespace Kite::Passes {
             drawCallCount += 1u;
             m_LastDrawCallCount += 1u;
             m_LastRenderedParticleCount += draw.ParticleCount;
+        }
+        return commands.IsRecording();
+    }
+
+    bool VFXTranslucentPass::RecordOpaqueMeshReceiverPrepDraws(RHI::RHICommandBuffer& commands,
+                                                                 PassRecorder& recorder,
+                                                                 SceneFrameState& fs,
+                                                                 nri::Format depthFormat,
+                                                                 uint8_t sampleCount,
+                                                                 bool reverseWinding,
+                                                                 uint32_t& drawCallCount) {
+        if (!HasOpaqueMeshDraws()) return true;
+        if (!m_Initialized || !fs.ForwardPass || !fs.EnvCoordinator) return false;
+        auto& activeSlot = m_Slots[m_ActiveSlot];
+
+        bool globalsBound = false;
+        nri::Pipeline* currentPipeline = nullptr;
+        nri::DescriptorSet* currentSpace7Set = activeSlot.Space7Set;
+
+        for (const auto& draw : m_PreparedDraws) {
+            if (!draw.IsOpaqueOrCutoutMesh || draw.ParticleCount == 0u || !draw.MeshView || !draw.MeshView->IsValid()) continue;
+            if (draw.UseMaterialGraph) continue;
+
+            if (!globalsBound) {
+                commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, m_PipelineLayout);
+                activeSlot.DescriptorPool.Bind(commands.GetNative());
+                commands.SetRootDescriptor(1u, fs.ForwardPass->GetSceneConstantBuffer().GetCBV());
+                commands.SetRootDescriptor(2u, fs.ForwardPass->GetLightBuffer().GetCBV());
+                commands.SetRootDescriptor(3u, fs.EnvCoordinator->GetReflectionProbeBuffer().GetCBV());
+                commands.SetRootDescriptor(4u, m_DisabledFogCBV.GetCBV());
+                commands.SetRootDescriptor(5u, fs.ActiveForwardDDGICBV ? fs.ActiveForwardDDGICBV : m_DisabledDDGICBV.GetCBV());
+                if (!recorder.BindDescriptor(1u, activeSlot.Space2Set, nri::BindPoint::GRAPHICS) ||
+                    !recorder.BindDescriptor(2u, activeSlot.Space5Set, nri::BindPoint::GRAPHICS) ||
+                    !recorder.BindDescriptor(3u, activeSlot.Space7Set, nri::BindPoint::GRAPHICS)) {
+                    return false;
+                }
+                globalsBound = true;
+            }
+            nri::DescriptorSet* targetSpace7 = (draw.IsGpuIndirect && draw.GpuSpace7Set) ? draw.GpuSpace7Set : activeSlot.Space7Set;
+            if (targetSpace7 != currentSpace7Set) {
+                if (!recorder.BindDescriptor(3u, targetSpace7, nri::BindPoint::GRAPHICS)) return false;
+                currentSpace7Set = targetSpace7;
+            }
+            nri::Pipeline* pipeline = GetOrCreatePipeline(
+                draw.BlendMode, nri::Format::RGBA16_SFLOAT, depthFormat, sampleCount,
+                false, VFXGeometryMode::Mesh, false, draw.Cull, true,
+                false, false, reverseWinding, true, false);
+            if (!pipeline) return false;
+            if (pipeline != currentPipeline) {
+                commands.SetPipeline(pipeline);
+                currentPipeline = pipeline;
+            }
+            commands.SetRootDescriptor(0u, activeSlot.DrawCBVBuffer.GetCBV(), draw.DrawCBOffsetBytes);
+            if (!recorder.BindDescriptor(0u, draw.MaterialSet, nri::BindPoint::GRAPHICS)) return false;
+            draw.MeshView->Bind(commands);
+            if (draw.IsGpuIndirect && draw.GpuIndirectArgsBuffer) {
+                (void)commands.RecordDrawIndexedIndirect(
+                    *draw.GpuIndirectArgsBuffer, 0ull, 1u, static_cast<uint32_t>(sizeof(nri::DrawIndexedDesc)));
+            } else {
+                draw.MeshView->Draw(commands, draw.ParticleCount);
+            }
+            drawCallCount += 1u;
         }
         return commands.IsRecording();
     }

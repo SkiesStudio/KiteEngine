@@ -9,6 +9,7 @@ namespace Kite {
         return (buffer.Name == "MultiLightBuffer" && buffer.Space == 3 && buffer.BindPoint == 0) ||
                (buffer.Name == "MaterialBindlessIndices" && buffer.Space == 0 && buffer.BindPoint == 3) ||
                (buffer.Name == "EngineRefraction" && buffer.Space == 0 && buffer.BindPoint == 9) ||
+               (buffer.Name == "EngineDecalReceiver" && buffer.Space == 0 && buffer.BindPoint == 9) ||
                (buffer.Name == "SkinnedDrawConstants" && buffer.Space == 0 && buffer.BindPoint == 10) ||
                (buffer.Name == "VFXDrawConstantsBuffer" && buffer.Space == 0 && buffer.BindPoint == 11) ||
                (buffer.Name == "CascadeReceiver" && buffer.Space == 0 && buffer.BindPoint == 4) ||
@@ -24,6 +25,7 @@ namespace Kite {
             return (resource.Name == "MultiLightBuffer" && resource.Space == 3 && resource.BindPoint == 0) ||
                    (resource.Name == "MaterialBindlessIndices" && resource.Space == 0 && resource.BindPoint == 3) ||
                    (resource.Name == "EngineRefraction" && resource.Space == 0 && resource.BindPoint == 9) ||
+                   (resource.Name == "EngineDecalReceiver" && resource.Space == 0 && resource.BindPoint == 9) ||
                    (resource.Name == "SkinnedDrawConstants" && resource.Space == 0 && resource.BindPoint == 10) ||
                    (resource.Name == "VFXDrawConstantsBuffer" && resource.Space == 0 && resource.BindPoint == 11) ||
                    (resource.Name == "CascadeReceiver" && resource.Space == 0 && resource.BindPoint == 4) ||
@@ -93,6 +95,7 @@ namespace Kite {
             const uint32_t expected = buffer.Name == "MultiLightBuffer" ? 2304u
                 : buffer.Name == "MaterialBindlessIndices" ? 64u
                 : buffer.Name == "EngineRefraction" ? 16u
+                : buffer.Name == "EngineDecalReceiver" ? 16u
                 : buffer.Name == "SkinnedDrawConstants" ? 16u
                 : buffer.Name == "VFXDrawConstantsBuffer" ? 256u
                 : buffer.Name == "CascadeReceiver" ? 304u

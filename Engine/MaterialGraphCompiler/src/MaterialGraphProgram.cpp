@@ -225,6 +225,11 @@ namespace {
         description.EntryPoint="PSNormalMain";
         auto normal=compile();
         if(!normal.Success || !normal.Bytecode.IsValid()) return fail("Normal fragment compilation failed: "+normal.ErrorMessage,slang?"MG_SLANG_NORMAL":"MG_DXC_NORMAL","ShaderCompile:Normal");
+        description.EntryPoint="PSReceiverPrepMain";
+        description.Macros={{"KITE_STAGE1_RECEIVER_PREP","1"}};
+        auto receiverPrepFrag=compile();
+        description.Macros.clear();
+        if(!receiverPrepFrag.Success || !receiverPrepFrag.Bytecode.IsValid()) return fail("Receiver prep fragment compilation failed: "+receiverPrepFrag.ErrorMessage,slang?"MG_SLANG_RECEIVER_PREP":"MG_DXC_RECEIVER_PREP","ShaderCompile:ReceiverPrep");
         description.EntryPoint="PSReflectionMain";
         auto reflectionFrag=compile();
         if(!reflectionFrag.Success || !reflectionFrag.Bytecode.IsValid()) return fail("Reflection fragment compilation failed: "+reflectionFrag.ErrorMessage,slang?"MG_SLANG_REFLECTION":"MG_DXC_REFLECTION","ShaderCompile:Reflection");
@@ -264,6 +269,7 @@ namespace {
         candidate.ParticleRibbonVertex=std::move(particleRibbonVS.Bytecode);
         candidate.ParticleMeshVertex=std::move(particleMeshVS.Bytecode);
         candidate.Fragment=std::move(fragment.Bytecode); candidate.NormalFragment=std::move(normal.Bytecode);
+        candidate.ReceiverPrepFragment=std::move(receiverPrepFrag.Bytecode);
         candidate.ReflectionFragment=std::move(reflectionFrag.Bytecode);
         candidate.SSSFragment=std::move(sssFrag.Bytecode);
         candidate.ReflectionSSSFragment=std::move(reflectionSSSFrag.Bytecode);
@@ -272,6 +278,8 @@ namespace {
         candidate.ParticleNormalFragment=std::move(particleNormalFrag.Bytecode);
         candidate.Reflection=RHI::RHIShaderReflection::Merge({vertex.Reflection,fragment.Reflection});
         candidate.SkinnedReflection=RHI::RHIShaderReflection::Merge({skinnedVertex.Reflection,fragment.Reflection});
+        candidate.ReceiverPrepReflection=RHI::RHIShaderReflection::Merge({vertex.Reflection,receiverPrepFrag.Reflection});
+        candidate.SkinnedReceiverPrepReflection=RHI::RHIShaderReflection::Merge({skinnedVertex.Reflection,receiverPrepFrag.Reflection});
         candidate.ParticleBillboardReflection=RHI::RHIShaderReflection::Merge({particleBillboardVS.Reflection,particleFrag.Reflection});
         candidate.ParticleRibbonReflection=RHI::RHIShaderReflection::Merge({particleRibbonVS.Reflection,particleFrag.Reflection});
         candidate.ParticleMeshReflection=RHI::RHIShaderReflection::Merge({particleMeshVS.Reflection,particleFrag.Reflection});
@@ -286,6 +294,14 @@ namespace {
             if (bindlessFrag.Success && bindlessFrag.Bytecode.IsValid()) {
                 candidate.BindlessFragment = std::move(bindlessFrag.Bytecode);
                 candidate.BindlessReflection = RHI::RHIShaderReflection::Merge({ vertex.Reflection, bindlessFrag.Reflection });
+                RHI::RHIShaderCompileDesc bindlessPrepDesc = bindlessDesc;
+                bindlessPrepDesc.EntryPoint = "PSReceiverPrepMain";
+                bindlessPrepDesc.Macros = { { "KITE_STAGE1_RECEIVER_PREP", "1" } };
+                auto bindlessPrepFrag = compiler.Compile(bindlessPrepDesc);
+                if (bindlessPrepFrag.Success && bindlessPrepFrag.Bytecode.IsValid()) {
+                    candidate.BindlessReceiverPrepFragment = std::move(bindlessPrepFrag.Bytecode);
+                    candidate.BindlessReceiverPrepReflection = RHI::RHIShaderReflection::Merge({ vertex.Reflection, bindlessPrepFrag.Reflection });
+                }
             } else {
                 candidate.BindlessEligibility.Eligible = false;
                 candidate.BindlessEligibility.Reason = "MG_BINDLESS_SHADER: " + bindlessFrag.ErrorMessage;
@@ -307,6 +323,9 @@ namespace {
         };
         sortReflection(candidate.Reflection);
         sortReflection(candidate.SkinnedReflection);
+        sortReflection(candidate.ReceiverPrepReflection);
+        sortReflection(candidate.SkinnedReceiverPrepReflection);
+        sortReflection(candidate.BindlessReceiverPrepReflection);
         sortReflection(candidate.ParticleBillboardReflection);
         sortReflection(candidate.ParticleRibbonReflection);
         sortReflection(candidate.ParticleMeshReflection);

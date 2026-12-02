@@ -92,6 +92,11 @@ namespace Kite::Passes {
         bool PreserveDepth = false;
         bool LinearHDROutput = false;
         bool ResolveInPlace = false;
+        bool RunStage1Extract = false;
+        RenderGraph::Resource Stage1GeomNormalRes = UINT32_MAX;
+        RenderGraph::Resource Stage1LayerMaskRes = UINT32_MAX;
+        const RHI::RHITexture* Stage1GeomNormalTex = nullptr;
+        const RHI::RHITexture* Stage1LayerMaskTex = nullptr;
         glm::mat4 ViewProjectionZO{ 1.0f };
     };
 
@@ -186,6 +191,20 @@ namespace Kite::Passes {
             PassRecorder m_Recorder;
         };
 
+        class Stage1ExtractStagePass final : public IRenderPass {
+        public:
+            explicit Stage1ExtractStagePass(VisibilityBufferScenePass& owner) : m_Owner(&owner) {}
+            const char* GetName() const override { return "VisBufferStage1Extract"; }
+            RenderPassResult Configure(const RenderPassContext& context) override;
+            void Declare(RenderGraph& graph) override;
+            RenderPassResult Prepare(const RenderPassContext& context) override;
+            RenderPassResult Record(const RenderPassContext& context) override;
+            void Finalize(const RenderPassContext& context, const RenderPassResult& result) override;
+        private:
+            VisibilityBufferScenePass* m_Owner = nullptr;
+            PassRecorder m_Recorder;
+        };
+
         class BinClassifyStagePass final : public IRenderPass {
         public:
             explicit BinClassifyStagePass(VisibilityBufferScenePass& owner) : m_Owner(&owner) {}
@@ -250,6 +269,7 @@ namespace Kite::Passes {
         HiZMaxStagePass& HiZMaxStage() { return m_HiZMaxStage; }
         Phase2RetestStagePass& Phase2RetestStage() { return m_Phase2RetestStage; }
         Phase2RasterStagePass& Phase2RasterStage() { return m_Phase2RasterStage; }
+        Stage1ExtractStagePass& Stage1ExtractStage() { return m_Stage1ExtractStage; }
         BinClassifyStagePass& BinClassifyStage() { return m_BinClassifyStage; }
         ResolveStagePass& ResolveStage() { return m_ResolveStage; }
         CompositeStagePass& CompositeStage() { return m_CompositeStage; }
@@ -323,6 +343,7 @@ namespace Kite::Passes {
         HiZMaxStagePass m_HiZMaxStage;
         Phase2RetestStagePass m_Phase2RetestStage;
         Phase2RasterStagePass m_Phase2RasterStage;
+        Stage1ExtractStagePass m_Stage1ExtractStage;
         BinClassifyStagePass m_BinClassifyStage;
         ResolveStagePass m_ResolveStage;
         CompositeStagePass m_CompositeStage;

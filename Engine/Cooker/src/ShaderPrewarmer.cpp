@@ -119,7 +119,9 @@ namespace Kite {
                     { "PSSSSMain", S::Fragment, { { "KITE_INDIRECT_ARENA_FORWARD", "1" } } },
                     { "PSReflectionSSSMain", S::Fragment },
                     { "PSReflectionSSSMain", S::Fragment, { { "KITE_INDIRECT_ARENA_FORWARD", "1" } } },
-                    { "PSDDGICapture", S::Fragment }
+                    { "PSDDGICapture", S::Fragment },
+                    { "PSReceiverPrepMain", S::Fragment },
+                    { "PSReceiverPrepMain", S::Fragment, { { "KITE_INDIRECT_ARENA_FORWARD", "1" } } }
                 } },
                 { "AtmosphericSkybox.hlsl", {
                     { "VSMain", S::Vertex },
@@ -143,7 +145,8 @@ namespace Kite {
                     { "VSMainMesh", S::Vertex },
                     { "PSMain", S::Fragment },
                     { "PSReactive", S::Fragment },
-                    { "PSNormal", S::Fragment }
+                    { "PSNormal", S::Fragment },
+                    { "PSReceiverPrep", S::Fragment }
                 } },
                 { "VFXGpuUberCS.hlsl", {
                     { "InitPoolCS", S::Compute },
@@ -290,6 +293,9 @@ namespace Kite {
                     { "CSBinClear", S::Compute },
                     { "CSBinClassify", S::Compute },
                     { "CSBinFinalize", S::Compute }
+                } },
+                { "VisBufferStage1Extract.hlsl", {
+                    { "CSMain", S::Compute }
                 } }
             };
         }
@@ -812,6 +818,15 @@ namespace Kite {
                     }, "InlineVisBufferComposite")) {
                     return result;
                 }
+                std::string visStage1Src;
+                if (ReadFileTextRaw(request.ShaderDirectory / "VisBufferStage1Extract.hlsl", visStage1Src)) {
+                    ReplaceAllInPlace(visStage1Src, "#include \"GPUInstanceCommon.hlsli\"", gpuInstanceCommon);
+                    if (!prewarmInlineEntries(wrapMultiline(std::move(visStage1Src)), "VisBufferStage1Extract.hlsl", {
+                            { "CSMain", RHI::RHIShaderStage::Compute }
+                        }, "InlineVisBufferStage1Extract")) {
+                        return result;
+                    }
+                }
             }
         }
 
@@ -918,6 +933,7 @@ namespace Kite {
         // 4. Reachable Custom .hlsl Shaders
         // -----------------------------------------------------------------
         static const std::regex kNormalMainRegex(R"(\bPSNormalMain\s*\()");
+        static const std::regex kReceiverPrepMainRegex(R"(\bPSReceiverPrepMain\s*\()");
         static const std::regex kReflectionMainRegex(R"(ReflectionSurfaceOutput\s+PSReflectionMain\s*\()");
         static const std::regex kSssMainRegex(R"(SubsurfaceSurfaceOutput\s+PSSSSMain\s*\()");
         static const std::regex kReflectionSssMainRegex(R"(ReflectionSubsurfaceSurfaceOutput\s+PSReflectionSSSMain\s*\()");
@@ -944,6 +960,7 @@ namespace Kite {
             }
 
             const bool hasNormalPass = std::regex_search(normalizedSource, kNormalMainRegex);
+            const bool hasReceiverPrepPass = std::regex_search(normalizedSource, kReceiverPrepMainRegex);
             const bool hasReflectionTerms = std::regex_search(normalizedSource, kReflectionMainRegex);
             const bool hasSssTerms =
                 normalizedSource.find("u_SubsurfaceObjectKey") != std::string::npos &&
@@ -971,6 +988,20 @@ namespace Kite {
                     desc.Format = fmt;
                     desc.IncludeDirs = includeDirs;
                     const std::string label = PathToUtf8(customPath.filename()) + ":" + entryName;
+                    if (!compileAndCollect(desc, label, &result.CustomShadersCompiled)) {
+                        return result;
+                    }
+                }
+                if (hasReceiverPrepPass) {
+                    RHI::RHIShaderCompileDesc desc{};
+                    desc.Source = normalizedSource;
+                    desc.SourcePath = PathToUtf8(customPath);
+                    desc.EntryPoint = "PSReceiverPrepMain";
+                    desc.Stage = RHI::RHIShaderStage::Fragment;
+                    desc.Format = fmt;
+                    desc.IncludeDirs = includeDirs;
+                    desc.Macros = { { "KITE_STAGE1_RECEIVER_PREP", "1" } };
+                    const std::string label = PathToUtf8(customPath.filename()) + ":PSReceiverPrepMain";
                     if (!compileAndCollect(desc, label, &result.CustomShadersCompiled)) {
                         return result;
                     }

@@ -92,9 +92,15 @@ Texture2D<float4> u_DDGIDistance : register(t8, space4);
 Texture2D u_OpaqueSceneColor : register(t5, space2);
 Texture2D<float> u_OpaqueSceneDepth : register(t6, space2);
 SamplerState u_ScreenSampler : register(s2, space2);
+#ifdef KITE_STAGE1_RECEIVER_PREP
+cbuffer EngineDecalReceiver : register(b9, space0) {
+    uint4 u_DecalReceiverParams; // x = DecalReceiverMask
+};
+#else
 cbuffer EngineRefraction : register(b9, space0) {
     float4 u_GraphRefractionFrame;
 };
+#endif
 
 #define KITE_HAS_REFRACTION_RESOURCES 1
 #define KITE_FOG_SAMPLER u_EnvironmentSampler
@@ -383,6 +389,25 @@ float4 PSNormalMain(PSInput input) : SV_Target0 {
     }
     return float4(KiteEvaluateWorldNormal(input, surface), 1.0);
 }
+
+#ifdef KITE_STAGE1_RECEIVER_PREP
+struct Stage1ReceiverOutput {
+    float4 GeometricNormal : SV_Target0;
+    uint   LayerMask       : SV_Target1;
+};
+
+Stage1ReceiverOutput PSReceiverPrepMain(PSInput input) {
+    KiteSetGraphSurfaceContext(input);
+    MaterialSurface surface = KiteEvaluateMaterial(input.TexCoord);
+    if (KiteResolveGraphSurfaceType(surface) == 1u && KiteResolveGraphOpacity(surface) < 0.5) {
+        discard;
+    }
+    Stage1ReceiverOutput outPrep;
+    outPrep.GeometricNormal = float4(KiteSafeNormal(input.Normal, float3(0.0, 1.0, 0.0)), 1.0);
+    outPrep.LayerMask = u_DecalReceiverParams.x;
+    return outPrep;
+}
+#endif
 
 #ifdef KITE_PARTICLE_VERTEX
 static const float2 c_VFXQuadCornerPos[4] = {

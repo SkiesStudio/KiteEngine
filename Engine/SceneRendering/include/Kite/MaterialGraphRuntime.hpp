@@ -87,11 +87,12 @@ namespace Kite {
         friend class MaterialGraphCompileQueue;
         struct ShaderCode {
             RHI::RHIShaderBytecode Vertex, SkinnedVertex, ParticleBillboardVertex, ParticleRibbonVertex, ParticleMeshVertex;
-            RHI::RHIShaderBytecode Fragment, NormalFragment, ReflectionFragment, SSSFragment, ReflectionSSSFragment;
+            RHI::RHIShaderBytecode Fragment, NormalFragment, ReflectionFragment, SSSFragment, ReflectionSSSFragment, ReceiverPrepFragment;
             RHI::RHIShaderBytecode ParticleFragment, ParticleReactiveFragment, ParticleNormalFragment;
-            RHI::RHIShaderBytecode BindlessFragment;
-            RHI::RHIShaderReflection Reflection, SkinnedReflection, ParticleBillboardReflection, ParticleRibbonReflection, ParticleMeshReflection;
-            RHI::RHIShaderReflection BindlessReflection;
+            RHI::RHIShaderBytecode BindlessFragment, BindlessReceiverPrepFragment;
+            RHI::RHIShaderReflection Reflection, SkinnedReflection, ReceiverPrepReflection, SkinnedReceiverPrepReflection;
+            RHI::RHIShaderReflection ParticleBillboardReflection, ParticleRibbonReflection, ParticleMeshReflection;
+            RHI::RHIShaderReflection BindlessReflection, BindlessReceiverPrepReflection;
         };
         uint64_t m_Identity;
         MaterialGraphTarget m_Target;

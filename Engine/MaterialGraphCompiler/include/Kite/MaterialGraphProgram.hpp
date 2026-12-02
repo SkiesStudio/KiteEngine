@@ -27,11 +27,14 @@ namespace Kite {
         RHI::RHIShaderBytecode ReflectionFragment;
         RHI::RHIShaderBytecode SSSFragment;
         RHI::RHIShaderBytecode ReflectionSSSFragment;
+        RHI::RHIShaderBytecode ReceiverPrepFragment;
         RHI::RHIShaderBytecode ParticleFragment;
         RHI::RHIShaderBytecode ParticleReactiveFragment;
         RHI::RHIShaderBytecode ParticleNormalFragment;
         RHI::RHIShaderReflection Reflection;
         RHI::RHIShaderReflection SkinnedReflection;
+        RHI::RHIShaderReflection ReceiverPrepReflection;
+        RHI::RHIShaderReflection SkinnedReceiverPrepReflection;
         RHI::RHIShaderReflection ParticleBillboardReflection;
         RHI::RHIShaderReflection ParticleRibbonReflection;
         RHI::RHIShaderReflection ParticleMeshReflection;
@@ -51,6 +54,8 @@ namespace Kite {
         RHI::RHIShaderBytecode BindlessFragment;
         RHI::RHIShaderReflection BindlessReflection;
         std::string BindlessLayoutKey;
+        RHI::RHIShaderBytecode BindlessReceiverPrepFragment;
+        RHI::RHIShaderReflection BindlessReceiverPrepReflection;
     };
 
     struct DecalExtractedMaterialRecord {

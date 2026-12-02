@@ -303,7 +303,8 @@ namespace Kite::Passes {
             m_Frame->ProjectionZO, m_Frame->SceneTarget, m_Frame->SceneDepthTarget,
             m_Frame->SceneTargetRTV, m_Frame->SceneTargetFormat,
             m_Frame->Width, m_Frame->Height, dispatchRef,
-            m_Frame->OpaqueColor, m_Frame->OpaqueDepth, m_Frame->OpaqueNormal};
+            m_Frame->OpaqueColor, m_Frame->OpaqueDepth, m_Frame->OpaqueNormal,
+            m_Frame->NeedsDepthCopy};
         const bool ok = m_Frame->PreLightingOnly
             ? RecordPreLighting(*context.Commands, inputs, m_Recorder)
             : Record(*context.Commands, inputs, m_Recorder);
@@ -317,6 +318,11 @@ namespace Kite::Passes {
     }
 
     void GTAOPass::DeclarePreLighting(RenderGraph& graph, const GTAOResources& r) const {
+        if (r.NeedsDepthCopy) {
+            graph.AddPass("GTAODepthCopy", {
+                {r.SceneDepth, RHI::RHIResourceLayout::CopySource},
+                {r.Depth, RHI::RHIResourceLayout::CopyDest, RenderGraph::Access::Write}});
+        }
         graph.AddPass("GTAOCompute", {
             {r.Depth, RHI::RHIResourceLayout::ShaderResource}, {r.SceneNormal, RHI::RHIResourceLayout::ShaderResource},
             {r.Storage, RHI::RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write}});
@@ -330,6 +336,11 @@ namespace Kite::Passes {
                                      const GTAORecordInputs& i,
                                      PassRecorder& recorder) {
         if (!IsInitialized() || !m_DescriptorRing.EnsureIdleSlot(false)) return false;
+        if (i.NeedsDepthCopy) {
+            if (!i.OpaqueDepth || !i.OpaqueDepth->IsValid() || !i.SceneDepthTarget) return false;
+            if (!recorder.BeginPass("GTAODepthCopy")) return false;
+            commands.CopyTexture(*i.OpaqueDepth->GetNative(), nullptr, *i.SceneDepthTarget, nullptr);
+        }
         return RecordCompute(commands, i, recorder) && RecordUpsample(commands, i, recorder);
     }
 

@@ -34,6 +34,7 @@ namespace Kite::Passes {
           m_HiZMaxStage(*this),
           m_Phase2RetestStage(*this),
           m_Phase2RasterStage(*this),
+          m_Stage1ExtractStage(*this),
           m_BinClassifyStage(*this),
           m_ResolveStage(*this),
           m_CompositeStage(*this) {}
@@ -1219,6 +1220,97 @@ namespace Kite::Passes {
 
     void VisibilityBufferScenePass::Phase2RasterStagePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
         m_Recorder.EndRendering();
+        m_Recorder.Reset();
+    }
+
+    // -------------------------------------------------------------------------
+    // Stage1ExtractStagePass ("VisBufferStage1Extract")
+    // -------------------------------------------------------------------------
+    RenderPassResult VisibilityBufferScenePass::Stage1ExtractStagePass::Configure(const RenderPassContext&) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled || !m_Owner->m_Binding->RunStage1Extract) {
+            return { RenderPassStatus::Disabled, "VisBufferStage1Extract: disabled" };
+        }
+        if (!m_Owner->IsValid() || !m_Owner->m_Pass.IsStage1ExtractAvailable() ||
+            !m_Owner->m_ActiveViewRes || !m_Owner->m_Binding->FrameState ||
+            !m_Owner->m_Binding->Stage1GeomNormalTex || !m_Owner->m_Binding->Stage1GeomNormalTex->IsValid() ||
+            !m_Owner->m_Binding->Stage1LayerMaskTex || !m_Owner->m_Binding->Stage1LayerMaskTex->IsValid()) {
+            return RenderPassResult::Failed("VisBufferStage1Extract: missing Stage 1 targets or extract pipeline");
+        }
+        return {};
+    }
+
+    void VisibilityBufferScenePass::Stage1ExtractStagePass::Declare(RenderGraph& graph) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled || !m_Owner->m_Binding->RunStage1Extract ||
+            !m_Owner->m_ActiveViewRes) {
+            return;
+        }
+        const auto& b = *m_Owner->m_Binding;
+        graph.AddPass(GetName(), {
+            { b.VisBufferTarget, RHIResourceLayout::ShaderResource, RenderGraph::Access::Read, RenderGraph::Load::None },
+            { b.Stage1GeomNormalRes, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None },
+            { b.Stage1LayerMaskRes, RHIResourceLayout::ShaderResourceStorage, RenderGraph::Access::Write, RenderGraph::Load::None }
+        });
+    }
+
+    RenderPassResult VisibilityBufferScenePass::Stage1ExtractStagePass::Prepare(const RenderPassContext& context) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled || !m_Owner->m_Binding->RunStage1Extract ||
+            !m_Owner->m_ActiveViewRes || !m_Owner->m_FramePrepared) {
+            return RenderPassResult::Failed("VisBufferStage1Extract: frame not prepared");
+        }
+        m_Recorder.Reset(&context);
+        const auto& b = *m_Owner->m_Binding;
+        const auto& fs = *b.FrameState;
+        const auto& viewRes = *m_Owner->m_ActiveViewRes;
+        VisStage1ExtractDispatchInputs in{};
+        in.ViewProjection = b.ViewProjectionZO;
+        in.Width = b.Width;
+        in.Height = b.Height;
+        in.DrawRecordCount = m_Owner->m_HasEligibleDraws ? m_Owner->m_DAGSelector.GetMaxOutputClusters() : 0u;
+        in.VisBuffer = &viewRes.VisBuffer;
+        in.GeometryArena = fs.GeometryArena ? fs.GeometryArena->GetBuffer() : nullptr;
+        in.Instances = fs.InstanceSlice.Buffer;
+        in.DrawRecords = m_Owner->m_HasEligibleDraws ? m_Owner->m_DAGSelector.GetVisDrawRecordsBuffer() : nullptr;
+        in.OutReceiverGeometricNormal = b.Stage1GeomNormalTex;
+        in.OutReceiverLayerMask = b.Stage1LayerMaskTex;
+        if (!m_Owner->m_Pass.DeclareStage1ExtractReads(*context.Graph, GetName(), in)) {
+            return RenderPassResult::Failed("VisBufferStage1Extract: DeclareStage1ExtractReads failed");
+        }
+        return {};
+    }
+
+    RenderPassResult VisibilityBufferScenePass::Stage1ExtractStagePass::Record(const RenderPassContext& context) {
+        if (!m_Owner->m_Binding.has_value() || !m_Owner->m_Binding->Enabled || !m_Owner->m_Binding->RunStage1Extract ||
+            !m_Owner->m_ActiveViewRes || !context.Commands) {
+            return RenderPassResult::Failed("VisBufferStage1Extract: missing record inputs");
+        }
+        m_Recorder.SetContext(&context);
+        if (!m_Recorder.BeginPass(GetName())) {
+            return RenderPassResult::Failed("VisBufferStage1Extract: BeginPass failed");
+        }
+        const auto& b = *m_Owner->m_Binding;
+        const auto& fs = *b.FrameState;
+        const auto& viewRes = *m_Owner->m_ActiveViewRes;
+        VisStage1ExtractDispatchInputs in{};
+        in.ViewProjection = b.ViewProjectionZO;
+        in.Width = b.Width;
+        in.Height = b.Height;
+        in.DrawRecordCount = m_Owner->m_HasEligibleDraws ? m_Owner->m_DAGSelector.GetMaxOutputClusters() : 0u;
+        in.VisBuffer = &viewRes.VisBuffer;
+        in.GeometryArena = fs.GeometryArena ? fs.GeometryArena->GetBuffer() : nullptr;
+        in.Instances = fs.InstanceSlice.Buffer;
+        in.DrawRecords = m_Owner->m_HasEligibleDraws ? m_Owner->m_DAGSelector.GetVisDrawRecordsBuffer() : nullptr;
+        in.OutReceiverGeometricNormal = b.Stage1GeomNormalTex;
+        in.OutReceiverLayerMask = b.Stage1LayerMaskTex;
+        if (!m_Owner->m_Pass.RecordStage1Extract(*context.Commands, in)) {
+            return RenderPassResult::Failed("VisBufferStage1Extract: RecordStage1Extract failed");
+        }
+        if (m_Owner->m_Binding->FrameState) {
+            m_Owner->m_Binding->FrameState->DispatchCount += 1u;
+        }
+        return {};
+    }
+
+    void VisibilityBufferScenePass::Stage1ExtractStagePass::Finalize(const RenderPassContext&, const RenderPassResult&) {
         m_Recorder.Reset();
     }
 

@@ -371,7 +371,7 @@ namespace Kite::Passes {
                 if (!item.Mesh || !SceneDrawListBuilder::DeclareMesh(graph, device, passName, *item.Mesh)) return false;
             }
             if (item.UseCustomShader && !item.UseBindlessMaterialGraph && item.CustomGeneration && item.CustomGeneration->HasNormalPass &&
-                item.SurfaceType == SurfaceType::Opaque && item.DepthWrite) {
+                item.SurfaceType < SurfaceType::Transparent && item.DepthWrite) {
                 const auto* customRes = builder.GetCustomDraw(item.DrawResourceIndex);
                 if (!customRes) continue;
                 const auto& layoutDesc = item.IsSkinned ? item.CustomGeneration->SkinnedLayoutDescription : item.CustomGeneration->LayoutDescription;
@@ -501,7 +501,7 @@ namespace Kite::Passes {
                 return true;
             }
             if (item.UseCustomShader && !item.UseBindlessMaterialGraph && item.CustomGeneration && item.CustomGeneration->HasNormalPass &&
-                item.SurfaceType == SurfaceType::Opaque && item.DepthWrite) {
+                item.SurfaceType < SurfaceType::Transparent && item.DepthWrite) {
                 const auto* customRes = i.Builder->GetCustomDraw(item.DrawResourceIndex);
                 if (!customRes) return true;
                 const auto& customLayout = item.IsSkinned ? item.CustomGeneration->SkinnedPipelineLayout : item.CustomGeneration->PipelineLayout;
