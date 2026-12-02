@@ -1084,11 +1084,23 @@ namespace Kite::Passes {
         }
         std::vector<nri::Descriptor*> probeSRVs(MaxActiveReflectionProbes, defaultPrefilter->GetSRV());
         std::vector<nri::Descriptor*> probeOctSRVs(MaxActiveReflectionProbes, fallbackBlack->GetSRV());
-        std::vector<nri::Descriptor*> dBufferSRVs = {
+        std::vector<nri::Descriptor*> fallbackDBufferSRVs = {
             fallbackTransparentBlack->GetSRV(),
             fallbackTransparentBlack->GetSRV(),
             fallbackTransparentBlack->GetSRV()
         };
+        std::vector<nri::Descriptor*> dBufferSRVs = fallbackDBufferSRVs;
+        if (fs.UseDecals) {
+            if (fs.DecalDBufferBaseColor && fs.DecalDBufferBaseColor->IsValid()) {
+                dBufferSRVs[0] = fs.DecalDBufferBaseColor->GetSRV();
+            }
+            if (fs.DecalDBufferNormal && fs.DecalDBufferNormal->IsValid()) {
+                dBufferSRVs[1] = fs.DecalDBufferNormal->GetSRV();
+            }
+            if (fs.DecalDBufferRoughMetal && fs.DecalDBufferRoughMetal->IsValid()) {
+                dBufferSRVs[2] = fs.DecalDBufferRoughMetal->GetSRV();
+            }
+        }
         const auto& activeProbes = env.GetActiveProbePrefilters();
         const auto& activeOctProbes = env.GetActiveProbeOctahedrals();
         const auto& fallbackReasons = env.GetActiveProbeFallbackReasons();
@@ -1118,7 +1130,7 @@ namespace Kite::Passes {
             !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.DDGICaptureOcclusionSet, 3, 0,
                 {neutral->GetSRV(), neutral->GetSRV()}) ||
             !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.DDGICaptureOcclusionSet, 4, 0, probeOctSRVs) ||
-            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.DDGICaptureOcclusionSet, 5, 0, dBufferSRVs)) {
+            !activeSlot.DescriptorPool.UpdateTextureRange(activeSlot.DDGICaptureOcclusionSet, 5, 0, fallbackDBufferSRVs)) {
             return RenderPassResult::Failed("LightingAndShadows: occlusion/probe descriptor update failed");
         }
         if (!fs.UseGTAO && (settings.EnableGTAO || settings.EnableContactShadows)) {
@@ -1971,6 +1983,12 @@ namespace Kite::Passes {
         if (f.UseDDGI) {
             opaqueUses.push_back({f.DDGIOutput, Layout::ShaderResource});
             opaqueUses.push_back({f.DDGIDistanceOutput, Layout::ShaderResource});
+        }
+        if (fs.UseDecals && fs.DecalDBufferBaseColorRes != UINT32_MAX &&
+            fs.DecalDBufferNormalRes != UINT32_MAX && fs.DecalDBufferRoughMetalRes != UINT32_MAX) {
+            opaqueUses.push_back({fs.DecalDBufferBaseColorRes, Layout::ShaderResource});
+            opaqueUses.push_back({fs.DecalDBufferNormalRes, Layout::ShaderResource});
+            opaqueUses.push_back({fs.DecalDBufferRoughMetalRes, Layout::ShaderResource});
         }
         graph.AddPass("OpaqueAndSky", std::move(opaqueUses));
     }

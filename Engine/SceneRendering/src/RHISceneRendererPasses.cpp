@@ -1405,6 +1405,12 @@ namespace Kite {
         fs.Stage1ReceiverLayerMask = stage1LayerMaskTex;
         fs.Stage1ReceiverGeomNormalRes = stage1GeomNormalRes;
         fs.Stage1ReceiverLayerMaskRes = stage1LayerMaskRes;
+        fs.DecalDBufferBaseColor = useDecals ? decalDBufferBaseColorTex : nullptr;
+        fs.DecalDBufferNormal = useDecals ? decalDBufferNormalTex : nullptr;
+        fs.DecalDBufferRoughMetal = useDecals ? decalDBufferRoughMetalTex : nullptr;
+        fs.DecalDBufferBaseColorRes = useDecals ? decalDBufferBaseColorRes : UINT32_MAX;
+        fs.DecalDBufferNormalRes = useDecals ? decalDBufferNormalRes : UINT32_MAX;
+        fs.DecalDBufferRoughMetalRes = useDecals ? decalDBufferRoughMetalRes : UINT32_MAX;
         fs.SceneTargetFormat = sceneTargetFormat;
         fs.DepthFormat = m_CurrentDepthFormat;
         fs.SampleCount = activeSampleCount;
@@ -1772,6 +1778,12 @@ namespace Kite {
             visBinding.Stage1LayerMaskRes = stage1LayerMaskRes;
             visBinding.Stage1GeomNormalTex = stage1GeomNormalTex;
             visBinding.Stage1LayerMaskTex = stage1LayerMaskTex;
+            visBinding.DecalDBufferBaseColorRes = useDecals ? decalDBufferBaseColorRes : UINT32_MAX;
+            visBinding.DecalDBufferNormalRes = useDecals ? decalDBufferNormalRes : UINT32_MAX;
+            visBinding.DecalDBufferRoughMetalRes = useDecals ? decalDBufferRoughMetalRes : UINT32_MAX;
+            visBinding.DecalDBufferBaseColorTex = useDecals ? decalDBufferBaseColorTex : nullptr;
+            visBinding.DecalDBufferNormalTex = useDecals ? decalDBufferNormalTex : nullptr;
+            visBinding.DecalDBufferRoughMetalTex = useDecals ? decalDBufferRoughMetalTex : nullptr;
             visBinding.ViewProjectionZO = viewProjZO;
         }
         if (m_VisibilityBufferScenePass) {

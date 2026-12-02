@@ -59,6 +59,8 @@ Texture2D u_DetailMaskMap   : register(t12, space1);
 SamplerState u_Sampler      : register(s0);
 
 #include "LODDitherCommon.hlsli"
+#define KITE_DECAL_ENABLE_DBUFFER_READ 1
+#include "DecalCommon.hlsli"
 
 struct PSInput {
     float4 PositionCS  : SV_Position;
@@ -114,6 +116,13 @@ float4 PSMain(PSInput input) : SV_Target0 {
             baseNormal = normalize(t * dot(t, u) / max(t.z, 1e-5) - u);
         }
         N = normalize(mul(baseNormal, float3x3(T, B, N)));
+    }
+
+    if (surfaceType < 2) {
+        float3 geomN = dot(input.NormalWS, input.NormalWS) > 1e-12
+            ? normalize(input.NormalWS)
+            : float3(0.0, 1.0, 0.0);
+        KiteApplyDecalDBufferNormal(int2(input.PositionCS.xy), geomN, N);
     }
 
     // 3. Return normalized world normal with validity marker 1.0 in w (background clear is 0.0)

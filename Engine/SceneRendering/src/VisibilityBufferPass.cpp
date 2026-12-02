@@ -1661,6 +1661,9 @@ namespace Kite {
             ? inputs.PrevCorrespondence->GetSRV() : m_FallbackUIntSRV.GetSRV();
         auto decCorrSRV = (inputs.DecalCorrespondenceHash && inputs.DecalCorrespondenceHash->IsValid())
             ? inputs.DecalCorrespondenceHash->GetSRV() : m_FallbackUIntSRV.GetSRV();
+        auto decDBufBase = inputs.DecalDBufferBaseColorSRV ? inputs.DecalDBufferBaseColorSRV : transparentBlack->GetSRV();
+        auto decDBufNorm = inputs.DecalDBufferNormalSRV ? inputs.DecalDBufferNormalSRV : transparentBlack->GetSRV();
+        auto decDBufRough = inputs.DecalDBufferRoughMetalSRV ? inputs.DecalDBufferRoughMetalSRV : transparentBlack->GetSRV();
 
         const nri::Descriptor* readDescs[] = {
             inputs.SceneCBV ? inputs.SceneCBV : m_FallbackSceneCB.GetCBV(),
@@ -1679,7 +1682,7 @@ namespace Kite {
             probe0, probe1, probe2, probe3,
             ltc, ddgiIrrad, ddgiDist,
             oct0, oct1, oct2, oct3,
-            transparentBlack->GetSRV(), froxel, prevCorrSRV, decCorrSRV
+            decDBufBase, decDBufNorm, decDBufRough, froxel, prevCorrSRV, decCorrSRV
         };
         for (const nri::Descriptor* d : readDescs) {
             if (d) ok = ok && graph.DeclareRead(passName, d);
@@ -1740,6 +1743,9 @@ namespace Kite {
         auto oct3 = inputs.ReflectionProbeOctSRVs[3] ? inputs.ReflectionProbeOctSRVs[3] : black->GetSRV();
         auto ddgiIrrad = inputs.DDGIIrradianceSRV ? inputs.DDGIIrradianceSRV : white->GetSRV();
         auto ddgiDist = inputs.DDGIDistanceSRV ? inputs.DDGIDistanceSRV : white->GetSRV();
+        auto decDBufBase = inputs.DecalDBufferBaseColorSRV ? inputs.DecalDBufferBaseColorSRV : transparentBlack->GetSRV();
+        auto decDBufNorm = inputs.DecalDBufferNormalSRV ? inputs.DecalDBufferNormalSRV : transparentBlack->GetSRV();
+        auto decDBufRough = inputs.DecalDBufferRoughMetalSRV ? inputs.DecalDBufferRoughMetalSRV : transparentBlack->GetSRV();
         const auto& recBuf = inputs.DrawRecords ? *inputs.DrawRecords : slot.DrawRecordsBuffer;
 
         std::vector<nri::Descriptor*> space2UAVs = {
@@ -1767,7 +1773,7 @@ namespace Kite {
             ltc,
             ddgiIrrad, ddgiDist,
             oct0, oct1, oct2, oct3,
-            transparentBlack->GetSRV(), transparentBlack->GetSRV(), transparentBlack->GetSRV()
+            decDBufBase, decDBufNorm, decDBufRough
         };
         std::vector<nri::Descriptor*> space5SRVs = { froxel, froxel };
         std::vector<nri::Descriptor*> space8TexSRVs = {

@@ -1000,14 +1000,6 @@ namespace Kite::Passes {
         if (auto cubePref = RHI::RHIMaterial::GetDefaultPrefilterCubemap(); cubePref && cubePref->IsValid()) {
             (void)graph.DeclareRead(GetName(), cubePref->GetSRV());
         }
-
-        auto& bindless = RHI::RHIBindlessRegistry::Get();
-        if (bindless.IsInitialized()) {
-            (void)graph.DeclareBuffer(GetName(), bindless.GetMaterialHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead);
-            for (nri::Descriptor* srv : bindless.CollectActiveTextureSRVs()) {
-                if (srv) (void)graph.DeclareRead(GetName(), srv);
-            }
-        }
     }
 
     RenderPassResult DecalBufferPass::ProjectStagePass::Prepare(const RenderPassContext& context) {
@@ -1021,6 +1013,17 @@ namespace Kite::Passes {
         auto& bindless = RHI::RHIBindlessRegistry::Get();
         if (!bindless.IsInitialized()) {
             return RenderPassResult::Failed("DecalProject: RHIBindlessRegistry uninitialized");
+        }
+        if (!context.Graph) {
+            return RenderPassResult::Failed("DecalProject: missing RenderGraph");
+        }
+        if (!context.Graph->DeclareBuffer(GetName(), bindless.GetMaterialHeapBuffer().AcquireLease(), RHI::RHIAccess::ShaderResourceRead)) {
+            return RenderPassResult::Failed("DecalProject: failed declaring bindless material heap");
+        }
+        for (nri::Descriptor* srv : bindless.CollectActiveTextureSRVs()) {
+            if (srv && !context.Graph->DeclareRead(GetName(), srv)) {
+                return RenderPassResult::Failed("DecalProject: failed declaring bindless texture read");
+            }
         }
 
         const std::vector<nri::Descriptor*> space2UAVs = {
@@ -1079,6 +1082,11 @@ namespace Kite::Passes {
         cmd.SetRootDescriptor(0u, slot.PassConstantsCB.GetCBV(), 0u, nri::BindPoint::COMPUTE);
         cmd.SetPipeline(m_Owner.m_ProjectPSO);
         cmd.Dispatch(m_Owner.m_TileCountX, m_Owner.m_TileCountY, 1u);
+        if (!cmd.IsRecording()) {
+            return RenderPassResult::Failed(context.Graph && !context.Graph->GetError().empty()
+                ? context.Graph->GetError()
+                : "DecalProject: GPU command validation failed");
+        }
 
         m_Owner.m_LastRecordedSlot = m_Owner.m_ActiveSlot;
         if (m_Owner.m_Frame->DispatchCount) {

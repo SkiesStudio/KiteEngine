@@ -479,6 +479,13 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input, bool ddgiCapture = fals
         N=normalize(mul(baseNormal,float3x3(T,B,N)));
     }
 
+    if (!ddgiCapture && surfaceType < 2) {
+        float3 geomN = dot(input.NormalWS, input.NormalWS) > 1e-12
+            ? normalize(input.NormalWS)
+            : float3(0.0, 1.0, 0.0);
+        KiteApplyDecalDBuffer(int2(input.PositionCS.xy), geomN, albedo.rgb, N, roughness, metallic);
+    }
+
     // 4. View Vector
     float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : float3(0.0, 5.0, 10.0);
     float3 V = normalize(camPos - input.WorldPos);

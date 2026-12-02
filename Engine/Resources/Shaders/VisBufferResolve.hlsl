@@ -739,6 +739,7 @@ void CSMain(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint3 dtid : 
 
     float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : u_ResolveCameraPosAndHDR.xyz;
     float3 V = normalize(camPos - worldPos);
+    KiteApplyDecalDBuffer(px, nrmWS, albedo.rgb, N, roughness, metallic);
     if (dot(N, V) < 0.0) {
         N = -N;
     }

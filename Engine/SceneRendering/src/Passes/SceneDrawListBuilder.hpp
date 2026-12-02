@@ -230,6 +230,9 @@ namespace Kite::Passes {
         RHI::RHITexture* AreaLightLTC = nullptr;
         nri::Descriptor* DDGIIrradianceSRV = nullptr;
         nri::Descriptor* DDGIDistanceSRV = nullptr;
+        nri::Descriptor* DecalDBufferBaseColorSRV = nullptr;
+        nri::Descriptor* DecalDBufferNormalSRV = nullptr;
+        nri::Descriptor* DecalDBufferRoughMetalSRV = nullptr;
         std::span<const std::shared_ptr<RHI::RHITexture>> ActiveReflectionProbePrefilters{};
         nri::Descriptor* IrradianceSRV = nullptr;
         nri::Descriptor* PrefilterSRV = nullptr;

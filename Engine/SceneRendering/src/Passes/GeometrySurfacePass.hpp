@@ -54,6 +54,7 @@ namespace Kite::Passes {
         uint32_t& DrawCallCount;
         bool SkipVisibilityBufferItems = false;
         bool PreserveExistingNormal = false;
+        nri::DescriptorSet* ForwardOcclusionSet = nullptr;
     };
 
     struct MotionVectorsRecordInputs {
@@ -149,6 +150,7 @@ namespace Kite::Passes {
         bool CopyReceiverNormal = false;
         RenderGraph::Resource VisReceiverNormal = UINT32_MAX;
         const RHI::RHITexture* VisReceiverNormalTex = nullptr;
+        nri::DescriptorSet* ForwardOcclusionSet = nullptr;
     };
 
     class GeometrySurfacePass final : public IRenderPass {
@@ -225,7 +227,10 @@ namespace Kite::Passes {
                                          RenderGraph::Resource depthRes,
                                          RenderGraph::Resource normalRes,
                                          bool clearDepth,
-                                         bool preserveNormal = false);
+                                         bool preserveNormal = false,
+                                         RenderGraph::Resource decalDBufferBaseColor = UINT32_MAX,
+                                         RenderGraph::Resource decalDBufferNormal = UINT32_MAX,
+                                         RenderGraph::Resource decalDBufferRoughMetal = UINT32_MAX);
         bool PrepareSurfaceNormal(RenderGraph& graph,
                                   const RHI::RHIDevice& device,
                                   const char* passName,
@@ -236,7 +241,9 @@ namespace Kite::Passes {
                                   nri::Descriptor* defaultInstanceCBV,
                                   nri::DescriptorSet* skinningPaletteSet = nullptr,
                                   nri::Descriptor* skinDrawConstantsCBV = nullptr,
-                                  bool skipVisibilityBufferItems = false) const;
+                                  bool skipVisibilityBufferItems = false,
+                                  nri::DescriptorSet* forwardOcclusionSet = nullptr,
+                                  bool preLighting = false) const;
         bool RecordSurfaceNormal(RHI::RHICommandBuffer& commands,
                                  ViewContext& viewCtx,
                                  const SurfaceNormalRecordInputs& inputs,

@@ -78,6 +78,12 @@ namespace Kite::Passes {
         ctx.AreaLightLTC = ForwardPass->GetAreaLightLTC().IsValid() ? &ForwardPass->GetAreaLightLTC() : nullptr;
         ctx.DDGIIrradianceSRV = (UseDDGI && DDGIIrradTex) ? DDGIIrradTex->GetSRV() : nullptr;
         ctx.DDGIDistanceSRV = (UseDDGI && DDGIDistTex) ? DDGIDistTex->GetSRV() : nullptr;
+        ctx.DecalDBufferBaseColorSRV = (UseDecals && DecalDBufferBaseColor && DecalDBufferBaseColor->IsValid())
+            ? DecalDBufferBaseColor->GetSRV() : nullptr;
+        ctx.DecalDBufferNormalSRV = (UseDecals && DecalDBufferNormal && DecalDBufferNormal->IsValid())
+            ? DecalDBufferNormal->GetSRV() : nullptr;
+        ctx.DecalDBufferRoughMetalSRV = (UseDecals && DecalDBufferRoughMetal && DecalDBufferRoughMetal->IsValid())
+            ? DecalDBufferRoughMetal->GetSRV() : nullptr;
         ctx.ActiveReflectionProbePrefilters = EnvCoordinator->GetActiveProbePrefilters();
         ctx.IrradianceSRV = EnvCoordinator->ActiveIrradiance() ? EnvCoordinator->ActiveIrradiance()->GetSRV() : nullptr;
         ctx.PrefilterSRV = EnvCoordinator->ActivePrefilter() ? EnvCoordinator->ActivePrefilter()->GetSRV() : nullptr;

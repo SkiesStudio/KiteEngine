@@ -126,6 +126,12 @@ namespace Kite::Passes {
         RHI::RHITexture* Stage1ReceiverLayerMask = nullptr;
         RenderGraph::Resource Stage1ReceiverGeomNormalRes = UINT32_MAX;
         RenderGraph::Resource Stage1ReceiverLayerMaskRes = UINT32_MAX;
+        const RHI::RHITexture* DecalDBufferBaseColor = nullptr;
+        const RHI::RHITexture* DecalDBufferNormal = nullptr;
+        const RHI::RHITexture* DecalDBufferRoughMetal = nullptr;
+        RenderGraph::Resource DecalDBufferBaseColorRes = UINT32_MAX;
+        RenderGraph::Resource DecalDBufferNormalRes = UINT32_MAX;
+        RenderGraph::Resource DecalDBufferRoughMetalRes = UINT32_MAX;
 
         nri::Format SceneTargetFormat = nri::Format::RGBA8_UNORM;
         nri::Format DepthFormat = nri::Format::D32_SFLOAT;

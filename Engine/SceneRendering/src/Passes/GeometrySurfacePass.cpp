@@ -333,13 +333,27 @@ namespace Kite::Passes {
                                                    RenderGraph::Resource depthRes,
                                                    RenderGraph::Resource normalRes,
                                                    bool clearDepth,
-                                                   bool preserveNormal) {
+                                                   bool preserveNormal,
+                                                   RenderGraph::Resource decalDBufferBaseColor,
+                                                   RenderGraph::Resource decalDBufferNormal,
+                                                   RenderGraph::Resource decalDBufferRoughMetal) {
         using Layout = RHIResourceLayout;
         using Access = RenderGraph::Access;
         using Load = RenderGraph::Load;
-        graph.AddPass(passName, {
+        std::vector<RenderGraph::Use> uses{
             { depthRes, Layout::DepthStencilWrite, Access::Write, clearDepth ? Load::Clear : Load::Load },
-            { normalRes, Layout::ColorAttachment, Access::Write, preserveNormal ? Load::Load : Load::Clear } });
+            { normalRes, Layout::ColorAttachment, Access::Write, preserveNormal ? Load::Load : Load::Clear }
+        };
+        if (decalDBufferBaseColor != UINT32_MAX) {
+            uses.push_back({ decalDBufferBaseColor, Layout::ShaderResource });
+        }
+        if (decalDBufferNormal != UINT32_MAX) {
+            uses.push_back({ decalDBufferNormal, Layout::ShaderResource });
+        }
+        if (decalDBufferRoughMetal != UINT32_MAX) {
+            uses.push_back({ decalDBufferRoughMetal, Layout::ShaderResource });
+        }
+        graph.AddPass(passName, std::move(uses));
     }
 
     bool GeometrySurfacePass::PrepareSurfaceNormal(RenderGraph& graph,
@@ -352,9 +366,12 @@ namespace Kite::Passes {
                                                    nri::Descriptor* defaultInstanceCBV,
                                                    nri::DescriptorSet* skinningPaletteSet,
                                                    nri::Descriptor* skinDrawConstantsCBV,
-                                                   bool skipVisibilityBufferItems) const {
+                                                   bool skipVisibilityBufferItems,
+                                                   nri::DescriptorSet* forwardOcclusionSet,
+                                                   bool preLighting) const {
         if (!defaultDescriptorSet || !sceneConstantCBV ||
             !graph.DeclareRead(passName, defaultDescriptorSet) ||
+            (forwardOcclusionSet && !graph.DeclareRead(passName, forwardOcclusionSet)) ||
             !graph.DeclareRead(passName, sceneConstantCBV) ||
             (defaultInstanceCBV && !graph.DeclareRead(passName, defaultInstanceCBV)) ||
             (skinningPaletteSet && !graph.DeclareRead(passName, skinningPaletteSet)) ||
@@ -375,13 +392,15 @@ namespace Kite::Passes {
                 const auto* customRes = builder.GetCustomDraw(item.DrawResourceIndex);
                 if (!customRes) continue;
                 const auto& layoutDesc = item.IsSkinned ? item.CustomGeneration->SkinnedLayoutDescription : item.CustomGeneration->LayoutDescription;
+                const auto& customSets = (preLighting && customRes->Stage1Sets.size() == customRes->Sets.size())
+                    ? customRes->Stage1Sets : customRes->Sets;
                 for (const auto& buffer : customRes->ConstantBuffers) {
                     if (!graph.DeclareRead(passName, buffer.GetCBV())) return false;
                 }
-                for (size_t setIndex = 0; setIndex < customRes->Sets.size(); ++setIndex) {
+                for (size_t setIndex = 0; setIndex < customSets.size(); ++setIndex) {
                     if (setIndex < layoutDesc.DescriptorSets.size() &&
-                        layoutDesc.DescriptorSets[setIndex].RegisterSpace != 4 &&
-                        !graph.DeclareRead(passName, customRes->Sets[setIndex])) {
+                        layoutDesc.DescriptorSets[setIndex].RegisterSpace != 3 &&
+                        !graph.DeclareRead(passName, customSets[setIndex])) {
                         return false;
                     }
                 }
@@ -475,6 +494,10 @@ namespace Kite::Passes {
         if (i.ForwardDescriptorPool && i.ForwardDescriptorPool->IsValid()) {
             i.ForwardDescriptorPool->Bind(commands.GetNative());
         }
+        if (i.ForwardOcclusionSet && !recorder.BindDescriptor(1, i.ForwardOcclusionSet, nri::BindPoint::GRAPHICS)) {
+            recorder.EndRendering();
+            return false;
+        }
 
         const nri::Format normalFormat = ToNRIFormat(i.OpaqueSceneNormal->GetFormat());
         auto& mutableCustomPool = const_cast<SceneDrawListBuilder*>(i.Builder)->GetCustomDescriptorPool();
@@ -506,6 +529,10 @@ namespace Kite::Passes {
                 if (!customRes) return true;
                 const auto& customLayout = item.IsSkinned ? item.CustomGeneration->SkinnedPipelineLayout : item.CustomGeneration->PipelineLayout;
                 const auto& customLayoutDesc = item.IsSkinned ? item.CustomGeneration->SkinnedLayoutDescription : item.CustomGeneration->LayoutDescription;
+                const bool preLighting = i.FrameState && i.FrameState->ForwardPass &&
+                    i.ForwardOcclusionSet == i.FrameState->ForwardPass->GetDDGICaptureOcclusionSet();
+                const auto& customSets = (preLighting && customRes->Stage1Sets.size() == customRes->Sets.size())
+                    ? customRes->Stage1Sets : customRes->Sets;
                 auto* customNormalPipeline = CreateCustomMaterialPipeline(
                     *item.CustomGeneration, normalFormat,
                     i.DepthFormat, i.SampleCount, item.SurfaceType, item.CullMode,
@@ -513,11 +540,10 @@ namespace Kite::Passes {
                 if (!customNormalPipeline || !customLayout || !customLayout->IsValid()) return false;
                 commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *customLayout);
                 mutableCustomPool.Bind(commands.GetNative());
-                for (size_t setIndex = 0; setIndex < customRes->Sets.size(); ++setIndex) {
+                for (size_t setIndex = 0; setIndex < customSets.size(); ++setIndex) {
                     if (setIndex < customLayoutDesc.DescriptorSets.size() &&
-                        customLayoutDesc.DescriptorSets[setIndex].RegisterSpace != 4 &&
                         customLayoutDesc.DescriptorSets[setIndex].RegisterSpace != 3 &&
-                        !recorder.BindDescriptor(static_cast<uint32_t>(setIndex), customRes->Sets[setIndex], nri::BindPoint::GRAPHICS)) {
+                        !recorder.BindDescriptor(static_cast<uint32_t>(setIndex), customSets[setIndex], nri::BindPoint::GRAPHICS)) {
                         return false;
                     }
                 }
@@ -535,6 +561,9 @@ namespace Kite::Passes {
                 commands.SetPipelineLayout(nri::BindPoint::GRAPHICS, *m_ForwardPipelineLayout);
                 if (i.ForwardDescriptorPool && i.ForwardDescriptorPool->IsValid()) {
                     i.ForwardDescriptorPool->Bind(commands.GetNative());
+                }
+                if (i.ForwardOcclusionSet && !recorder.BindDescriptor(1, i.ForwardOcclusionSet, nri::BindPoint::GRAPHICS)) {
+                    return false;
                 }
                 commands.SetRootDescriptor(0, i.SceneConstantCBV);
                 if (i.DefaultInstanceCBV) {
@@ -1182,18 +1211,23 @@ namespace Kite::Passes {
         if (!binding.has_value() || !binding->Enabled) return;
         const auto& f = *binding;
         switch (f.Mode) {
-            case GeometrySurfaceMode::SurfaceNormals:
+            case GeometrySurfaceMode::SurfaceNormals: {
                 if (f.CopyReceiverNormal && f.VisReceiverNormal != UINT32_MAX) {
                     graph.AddPass("SurfaceNormalVisCopy", {
                         { f.VisReceiverNormal, RHIResourceLayout::CopySource, RenderGraph::Access::Read, RenderGraph::Load::None },
                         { f.SurfaceNormal, RHIResourceLayout::CopyDest, RenderGraph::Access::Write, RenderGraph::Load::None }
                     });
                 }
+                const bool sampleDecals = !f.ClearDepth && f.FrameState && f.FrameState->UseDecals;
                 DeclareSurfaceNormal(graph, f.SurfaceNormalPassName,
                                      f.ClearDepth ? f.TargetDepth : f.SceneDepth,
                                      f.SurfaceNormal, f.ClearDepth,
-                                     f.PreserveExistingNormal || f.CopyReceiverNormal);
+                                     f.PreserveExistingNormal || f.CopyReceiverNormal,
+                                     sampleDecals ? f.FrameState->DecalDBufferBaseColorRes : UINT32_MAX,
+                                     sampleDecals ? f.FrameState->DecalDBufferNormalRes : UINT32_MAX,
+                                     sampleDecals ? f.FrameState->DecalDBufferRoughMetalRes : UINT32_MAX);
                 break;
+            }
             case GeometrySurfaceMode::MotionVectors:
                 DeclareMotionVectors(graph, f.SceneDepth, f.Velocity, f.MotionPreviousDepth);
                 break;
@@ -1213,6 +1247,9 @@ namespace Kite::Passes {
         if (f.FrameState && f.FrameState->ForwardPass) {
             f.ForwardDescriptorPool = &f.FrameState->ForwardPass->GetDescriptorPool();
             f.DefaultDescriptorSet = f.FrameState->ForwardPass->GetDefaultDescriptorSet();
+            f.ForwardOcclusionSet = f.ClearDepth
+                ? f.FrameState->ForwardPass->GetDDGICaptureOcclusionSet()
+                : f.FrameState->ForwardPass->GetForwardOcclusionDescriptorSet();
             if (f.Mode == GeometrySurfaceMode::SurfaceNormals) {
                 f.SceneConstantCBV = f.FrameState->ForwardPass->GetSceneConstantBuffer().GetCBV();
             }
@@ -1251,7 +1288,8 @@ namespace Kite::Passes {
                                             *f.DrawList, *f.Builder, f.DefaultDescriptorSet,
                                             f.SceneConstantCBV, f.DefaultInstanceCBV,
                                             f.SkinningPaletteSet, f.SkinDrawConstantsCBV,
-                                            f.SkipVisibilityBufferItems)
+                                            f.SkipVisibilityBufferItems,
+                                            f.ForwardOcclusionSet, f.ClearDepth)
                     ? RenderPassResult{}
                     : RenderPassResult::Failed("GeometrySurfacePass: SurfaceNormal prepare failed");
             case GeometrySurfaceMode::MotionVectors: {
@@ -1363,7 +1401,7 @@ namespace Kite::Passes {
                       f.RenderParticles, f.VFXPass, f.FrameState,
                       f.ForwardDescriptorPool, f.DefaultDescriptorSet, f.SceneConstantCBV,
                       f.DefaultInstanceCBV, f.SkinningPaletteSet, f.SkinDrawConstantsCBV, drawRef,
-                      f.SkipVisibilityBufferItems, f.PreserveExistingNormal },
+                      f.SkipVisibilityBufferItems, f.PreserveExistingNormal, f.ForwardOcclusionSet },
                     recorder);
                 break;
             case GeometrySurfaceMode::MotionVectors:

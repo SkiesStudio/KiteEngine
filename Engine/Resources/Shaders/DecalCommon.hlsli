@@ -121,4 +121,55 @@ float3 KiteReorientDecalNormalOnSurface(
     return normalize(lerp(rnmMixed, linearMixed, saturate(linearReplaceWeight)));
 }
 
+#ifdef KITE_DECAL_ENABLE_DBUFFER_READ
+void KiteApplyDecalDBufferNormal(
+    int2 pixelCoord,
+    float3 geomNormalWS,
+    inout float3 shadingNormalWS) {
+    float4 dbNorm = u_DecalDBufferNormal.Load(int3(pixelCoord, 0));
+    if (dbNorm.a > 1e-4 && dot(dbNorm.xyz, dbNorm.xyz) > 1e-8) {
+        float replaceWeight = u_DecalDBufferRoughMetalWeight.Load(int3(pixelCoord, 0)).b;
+        shadingNormalWS = KiteReorientDecalNormalOnSurface(
+            geomNormalWS,
+            shadingNormalWS,
+            dbNorm.xyz,
+            saturate(dbNorm.a),
+            saturate(replaceWeight));
+    }
+}
+
+void KiteApplyDecalDBuffer(
+    int2 pixelCoord,
+    float3 geomNormalWS,
+    inout float3 baseColor,
+    inout float3 shadingNormalWS,
+    inout float roughness,
+    inout float metallic) {
+    float4 dbCol  = u_DecalDBufferBaseColor.Load(int3(pixelCoord, 0));
+    float4 dbNorm = u_DecalDBufferNormal.Load(int3(pixelCoord, 0));
+    float4 dbRM   = u_DecalDBufferRoughMetalWeight.Load(int3(pixelCoord, 0));
+
+    if (dbCol.a > 1e-4) {
+        float w = saturate(dbCol.a);
+        float3 decalAlbedo = max(dbCol.rgb / max(dbCol.a, 1e-4), 0.0);
+        baseColor = lerp(baseColor, decalAlbedo, w);
+    }
+    if (dbRM.a > 1e-4) {
+        float rmW = saturate(dbRM.a);
+        float decalRough = clamp(dbRM.r / max(dbRM.a, 1e-4), 0.04, 1.0);
+        float decalMetal = saturate(dbRM.g / max(dbRM.a, 1e-4));
+        roughness = clamp(lerp(roughness, decalRough, rmW), 0.04, 1.0);
+        metallic = saturate(lerp(metallic, decalMetal, rmW));
+    }
+    if (dbNorm.a > 1e-4 && dot(dbNorm.xyz, dbNorm.xyz) > 1e-8) {
+        shadingNormalWS = KiteReorientDecalNormalOnSurface(
+            geomNormalWS,
+            shadingNormalWS,
+            dbNorm.xyz,
+            saturate(dbNorm.a),
+            saturate(dbRM.b));
+    }
+}
+#endif
+
 #endif // KITE_DECAL_COMMON_HLSLI

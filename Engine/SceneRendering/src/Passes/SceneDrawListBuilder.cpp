@@ -1326,9 +1326,15 @@ namespace Kite::Passes {
                                             const RHIAutoPipelineLayout& targetLayoutDesc,
                                             std::vector<nri::DescriptorSet*>& outSets,
                                             bool targetUsesBindless,
-                                            bool forStage1) -> bool {
+                                            bool forStage1,
+                                            bool safePrepassSpace4,
+                                            const std::vector<nri::DescriptorSet*>* reuseNonSpace4 = nullptr) -> bool {
                         for (size_t setIndex = 0; setIndex < targetLayoutDesc.DescriptorSets.size(); ++setIndex) {
                             const auto& description = targetLayoutDesc.DescriptorSets[setIndex];
+                            if (reuseNonSpace4 && description.RegisterSpace != 4u && setIndex < reuseNonSpace4->size()) {
+                                outSets.push_back((*reuseNonSpace4)[setIndex]);
+                                continue;
+                            }
                             if (description.RegisterSpace == 9u && targetUsesBindless) {
                                 const size_t ringSlot = m_CustomDescriptorRing.GetActiveSlotIndex();
                                 if (ringSlot >= m_CustomSpace9Sets.size()) m_CustomSpace9Sets.resize(ringSlot + 1u);
@@ -1399,13 +1405,15 @@ namespace Kite::Passes {
                                         }
                                     }
                                     if (!descriptor && address.RegisterSpace == 4) {
-                                        if (address.RegisterIndex == 0) descriptor = (!forStage1 && ctx.UseGTAO) ? ctx.GTAOResolvedSRV : RHIMaterial::GetDefaultWhiteTexture()->GetSRV();
-                                        else if (address.RegisterIndex == 1) descriptor = (!forStage1 && ctx.UseGTAO && ctx.OpaqueSceneDepth) ? ctx.OpaqueSceneDepth->GetSRV() : RHIMaterial::GetDefaultWhiteTexture()->GetSRV();
+                                        if (address.RegisterIndex == 0) descriptor = (!safePrepassSpace4 && ctx.UseGTAO) ? ctx.GTAOResolvedSRV : RHIMaterial::GetDefaultWhiteTexture()->GetSRV();
+                                        else if (address.RegisterIndex == 1) descriptor = (!safePrepassSpace4 && ctx.UseGTAO && ctx.OpaqueSceneDepth) ? ctx.OpaqueSceneDepth->GetSRV() : RHIMaterial::GetDefaultWhiteTexture()->GetSRV();
                                         else if (address.RegisterIndex == 6) descriptor = ctx.AreaLightLTC ? ctx.AreaLightLTC->GetSRV() : nullptr;
                                         else if (address.RegisterIndex == 7) descriptor = ctx.UseDDGI ? ctx.DDGIIrradianceSRV : RHIMaterial::GetDefaultWhiteTexture()->GetSRV();
                                         else if (address.RegisterIndex == 8) descriptor = ctx.UseDDGI ? ctx.DDGIDistanceSRV : RHIMaterial::GetDefaultWhiteTexture()->GetSRV();
                                         else if (address.RegisterIndex >= 9 && address.RegisterIndex <= 12) descriptor = RHIMaterial::GetDefaultBlackTexture()->GetSRV();
-                                        else if (address.RegisterIndex >= 13 && address.RegisterIndex <= 15) descriptor = RHIMaterial::GetDefaultTransparentBlackTexture()->GetSRV();
+                                        else if (address.RegisterIndex == 13) descriptor = (!safePrepassSpace4 && ctx.DecalDBufferBaseColorSRV) ? ctx.DecalDBufferBaseColorSRV : RHIMaterial::GetDefaultTransparentBlackTexture()->GetSRV();
+                                        else if (address.RegisterIndex == 14) descriptor = (!safePrepassSpace4 && ctx.DecalDBufferNormalSRV) ? ctx.DecalDBufferNormalSRV : RHIMaterial::GetDefaultTransparentBlackTexture()->GetSRV();
+                                        else if (address.RegisterIndex == 15) descriptor = (!safePrepassSpace4 && ctx.DecalDBufferRoughMetalSRV) ? ctx.DecalDBufferRoughMetalSRV : RHIMaterial::GetDefaultTransparentBlackTexture()->GetSRV();
                                         else if (address.RegisterIndex >= 2 && address.RegisterIndex < 2u + MaxActiveReflectionProbes) {
                                             const uint32_t probeIdx = address.RegisterIndex - 2u;
                                             const auto& probeTex = probeIdx < ctx.ActiveReflectionProbePrefilters.size()
@@ -1450,12 +1458,18 @@ namespace Kite::Passes {
                         return true;
                     };
 
-                    if (!populateSets(*customLayout, customLayoutDesc, resource.Sets, useBindlessGraph, false)) {
+                    if (!populateSets(*customLayout, customLayoutDesc, resource.Sets, useBindlessGraph, false, false)) {
                         return false;
+                    }
+                    if (!useStage1Item && !transparent && !useBindlessGraph && ctx.UseGTAO &&
+                        generation.HasNormalPass && item.DepthWrite && item.SurfaceType < SurfaceType::Transparent) {
+                        if (!populateSets(*customLayout, customLayoutDesc, resource.Stage1Sets, false, false, true, &resource.Sets)) {
+                            return false;
+                        }
                     }
                     if (useStage1Item) {
                         if (prepPipeline && prepLayout && prepLayoutDesc) {
-                            if (!populateSets(*prepLayout, *prepLayoutDesc, resource.Stage1Sets, prepUseBindless, true)) {
+                            if (!populateSets(*prepLayout, *prepLayoutDesc, resource.Stage1Sets, prepUseBindless, true, true)) {
                                 return false;
                             }
                             resource.Stage1Pipeline = prepPipeline;

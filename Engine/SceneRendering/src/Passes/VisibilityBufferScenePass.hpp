@@ -97,6 +97,12 @@ namespace Kite::Passes {
         RenderGraph::Resource Stage1LayerMaskRes = UINT32_MAX;
         const RHI::RHITexture* Stage1GeomNormalTex = nullptr;
         const RHI::RHITexture* Stage1LayerMaskTex = nullptr;
+        RenderGraph::Resource DecalDBufferBaseColorRes = UINT32_MAX;
+        RenderGraph::Resource DecalDBufferNormalRes = UINT32_MAX;
+        RenderGraph::Resource DecalDBufferRoughMetalRes = UINT32_MAX;
+        const RHI::RHITexture* DecalDBufferBaseColorTex = nullptr;
+        const RHI::RHITexture* DecalDBufferNormalTex = nullptr;
+        const RHI::RHITexture* DecalDBufferRoughMetalTex = nullptr;
         glm::mat4 ViewProjectionZO{ 1.0f };
     };
 

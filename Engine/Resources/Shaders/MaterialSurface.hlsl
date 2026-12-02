@@ -87,6 +87,7 @@ Texture2D<float4> u_DDGIDistance : register(t8, space4);
 #include "DDGICommon.hlsli"
 
 #define KITE_DECAL_ENABLE_DBUFFER_READ 1
+#define KITE_DECAL_ENABLE_DBUFFER_READ 1
 #include "DecalCommon.hlsli"
 
 Texture2D u_OpaqueSceneColor : register(t5, space2);
@@ -310,6 +311,10 @@ ForwardSurfaceEval EvaluateForwardSurface(PSInput input) {
         discard;
     }
     float3 normal = KiteEvaluateWorldNormalFromTBN(input.Normal, input.Tangent, surface.Normal);
+    if (effectiveSurfaceType < 2u) {
+        float3 geomN = KiteSafeNormal(input.Normal, float3(0.0, 1.0, 0.0));
+        KiteApplyDecalDBuffer(int2(input.Position.xy), geomN, surface.BaseColor, normal, surface.Roughness, surface.Metallic);
+    }
     float3 camPos = (length(u_CameraPosition.xyz) > 0.001) ? u_CameraPosition.xyz : float3(0.0, 5.0, 10.0);
     float3 view = KiteSafeNormal(camPos - input.WorldPos, normal);
     if (dot(normal, view) < 0.0) {
@@ -384,10 +389,16 @@ ReflectionSubsurfaceSurfaceOutput PSReflectionSSSMain(PSInput input) {
 float4 PSNormalMain(PSInput input) : SV_Target0 {
     KiteSetGraphSurfaceContext(input);
     MaterialSurface surface = KiteEvaluateMaterial(input.TexCoord);
-    if (KiteResolveGraphSurfaceType(surface) == 1u && KiteResolveGraphOpacity(surface) < 0.5) {
+    const uint effectiveSurfaceType = KiteResolveGraphSurfaceType(surface);
+    if (effectiveSurfaceType == 1u && KiteResolveGraphOpacity(surface) < 0.5) {
         discard;
     }
-    return float4(KiteEvaluateWorldNormal(input, surface), 1.0);
+    float3 N = KiteEvaluateWorldNormal(input, surface);
+    if (effectiveSurfaceType < 2u) {
+        float3 geomN = KiteSafeNormal(input.Normal, float3(0.0, 1.0, 0.0));
+        KiteApplyDecalDBufferNormal(int2(input.Position.xy), geomN, N);
+    }
+    return float4(N, 1.0);
 }
 
 #ifdef KITE_STAGE1_RECEIVER_PREP
