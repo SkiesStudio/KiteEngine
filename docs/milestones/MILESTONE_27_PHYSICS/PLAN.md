@@ -1,6 +1,6 @@
 # Milestone 27 — Physics Architecture, Production Hardening & Full 3D Simulation Plan
 
-**Status:** Proposed — execution starts only at the explicitly released wave, batch, or checkpoint range.  
+**Status:** Completed & Self-Verified (`M27-A0.1`..`M27-F2.2`; Codex review gate waived per user instruction; interactive Editor GPU/viewport visual inspection marked `NOT RUN` in [`M27_CLOSURE_REPORT.md`](../../reviews/M27_CLOSURE_REPORT.md)).  
 **Execution Structure:** **6 Release Waves / 16 Batches (`M27-A0`..`M27-F2`) / 29 Atomic Checkpoints (`M27-A0.1` → `M27-F2.2`)** across Phases `56.0`–`56.6`, covering all **22 canonical requirements (`C27-01`..`C27-22`)**.  
 **Baseline:** Post-M22/M23 `main` — Jolt Physics v5.2.0, EnTT ECS, unified enkiTS `JobSystem` with reserved `TASK_PRIORITY_HIGH` physics lane, M17 64-layer Jolt + `EntityStateComponent` + `SceneEventBus` + `KITE_SCRIPT_ABI_VERSION == 5`, M19 `SceneAnimationSystem` (`PreparePrePhysicsTargetPoses`, Foot IK, Root Motion), M20 VFX query budgets, M21 unified `SceneComponentCodec` + `KTDC` v3 `DerivedCacheStore` + `KTPK` v2 + `Engine/Cooker`, and M22 `BodyEntityIndex` + dormancy detachment + `SceneTransformHistory` + `SDK::Version == 1`.  
 **Architecture Specification:** [`ARCHITECTURE.md`](ARCHITECTURE.md).  
@@ -212,7 +212,7 @@ Milestone 27 turns KiteEngine's Physics stack into a **deterministic, header-iso
   - Expand [`PhysicsDrawSettings.hpp`](../../../Engine/Core/include/Kite/PhysicsDrawSettings.hpp) + timed debug query visualization; add Viewport Collider Resize Gizmos, "Fit Collider to Mesh Bounds", Project Physics Settings UI, and Physics Profiler telemetry panel.
   - Add `KITE_PHYSICS_ENABLE_DEBUG_TOOLS` in root [`CMakeLists.txt`](../../../CMakeLists.txt) to disable Jolt `DEBUG_RENDERER`, `PROFILER`, and `ENABLE_OBJECT_STREAM` in Shipping (`KITE_BUILD_EDITOR=OFF KITE_BUILD_TESTS=OFF`).
   - **Acceptance:** Terrain wireframe > 100k vertices renders completely without clipping in `RHIPhysicsDebugRenderer`; Shipping configure compiles cleanly with `DEBUG_RENDERER` disabled.
-- [ ] **M27-F2.2 (`C27-01`..`C27-22`) — Dedicated `KitePhysics*Tests` Suites & Closure:**
+- [x] **M27-F2.2 (`C27-01`..`C27-22`) — Dedicated `KitePhysics*Tests` Suites & Closure:** *(Verified Debug & Release 56/56 CTest including all 5 canonical `Physics*Tests` suites + `PhysicsCharactersVehiclesAndRagdollTests` + `PhysicsCookerUnitTests`, `check_architecture.py` PASS, `f64` determinism/soak PASS, and `verify_runtime_export.py` 5/5 PASS; closure archived in [`M27_CLOSURE_REPORT.md`](../../reviews/M27_CLOSURE_REPORT.md).)*
   - Add the 5 headless CPU test targets under `Tests/` (`Test_PhysicsParityAndLifecycle.cpp`, `Test_PhysicsSimulationCorrectness.cpp`, `Test_PhysicsShapesAndMaterials.cpp`, `Test_PhysicsJointsAndQueries.cpp`, `Test_PhysicsStressAndDeterminism.cpp`) and register in `Tests/CMakeLists.txt`.
   - Run all Debug & Release CTest gates + `check_architecture.py` + `verify_runtime_export.py` under watchdog; archive results in `docs/reviews/M27_CLOSURE_REPORT.md`.
   - **Acceptance:** 100% pass across all 5 physics suites (including 5,000-body stress soak and fuzz input tests) and all existing regression suites in both Debug and Release.
@@ -223,28 +223,28 @@ Milestone 27 turns KiteEngine's Physics stack into a **deterministic, header-iso
 
 | Req ID | Requirement Summary | Owning Checkpoints | Architecture Section | Verification Suite | Status |
 |---|---|---|---|---|---|
-| `C27-01` | Single body-creation source (`ScenePhysicsBridge`), post-hierarchy `SceneSerializer`, `ProjectPhysicsSettings`, Editor/Runtime parity | `M27-A0.1`, `M27-A1.1` | §1.1, §4.2, §4.7 | `Test_PhysicsParityAndLifecycle` | Pending |
-| `C27-02` | `Scene::OnRuntimeStop` full teardown, world-space `RestoreBodies`, unified `TeleportEntity` | `M27-A0.2` | §4.7 | `Test_PhysicsParityAndLifecycle` | Pending |
-| `C27-03` | Two-way Kinematic sync (`MoveKinematic` pre-physics, Dynamic-only `SynchronizeTransforms`) | `M27-B1.1` | §3.1, §4.7 | `Test_PhysicsSimulationCorrectness` | Pending |
-| `C27-04` | Damping, `CollisionShape3D::Rotation` (`RotatedTranslatedShape`), consistent World Scale, Live Inspector & `ObjectLayer` sync | `M27-B1.2` | §4.3, §4.7 | `Test_PhysicsSimulationCorrectness` | Pending |
-| `C27-05` | Authoring round-trip across Scene YAML, Prefabs, Nested Variants, Undo/Redo, and `Scene::Copy` | `M27-A0.1`, `M27-B1.2`, `M27-D1.1`, `M27-E2.1` | §3.2 | `SceneCodecUnitTests`, `PrefabVariantUnitTests`, `SceneUndoUnitTests` | Pending |
-| `C27-06` | `CharacterController` (`mSupportingVolume = -Radius`, no mid-air jump, Coyote/Buffer, air momentum, crouch check, safe attribution) | `M27-B2.1`, `M27-B2.2` | §4.8 | `Test_PhysicsSimulationCorrectness` | Pending |
-| `C27-07` | `PhysicsContactCollector` (`NormalImpulse` vs `RelativeImpactSpeed`, sleeping `TriggerStay`, zero-alloc drain, `ValidateContact`, exact dedup) | `M27-B3.1`, `M27-B3.2` | §4.9 | `Test_PhysicsSimulationCorrectness` | Pending |
-| `C27-08` | Jolt-free `PhysicsHandles.hpp` & `architecture_rules.json` `Jolt/` include bans in `UI`/`Scripts`/`Runtime` | `M27-C1.1` | §2.1, §2.2, §4.1 | `ArchitectureBoundaryChecks` | Pending |
-| `C27-09` | Unified `CreateBody(BodyDesc)`, `PhysicsShapeCache`, single-lock/NoLock `BatchReadBodyPoses`, `TempAllocatorImplWithMallocFallback`, `EPhysicsUpdateError`, enkiTS pool optimization | `M27-A2.1`, `M27-C1.2` | §4.3, §4.7, §4.14 | `Test_PhysicsStressAndDeterminism`, `ArchitectureStressTests` | Pending |
-| `C27-10` | `KiteJoltMaterial`, `PhysicsCombineMode`, `AutoMassFromDensity`, `TerrainCollider` splatmap materials, `SurfaceTagId` propagation | `M27-C2.1`, `M27-C2.2` | §4.6 | `Test_PhysicsShapesAndMaterials`, `TerrainPluginTests` | Pending |
-| `C27-11` | `Capsule`, `ConvexHull`, static `MeshShape`, child + explicit `CompoundCollider3D` | `M27-D1.1`, `M27-D1.2` | §4.3, §4.4 | `Test_PhysicsShapesAndMaterials` | Pending |
-| `C27-12` | Offline `PhysicsShapeCooker` (`KTDC` `PHYS`), `DerivedCacheStore` + `KTPK` v2 restore, `AssetLinter` `P001`–`P005` | `M27-D2.1`, `M27-D3.1`, `M27-D3.2` | §4.5 | `Test_PhysicsShapesAndMaterials`, `KiteCookerLintTests` | Pending |
-| `C27-13` | CCD (`LinearCast`), `AllowedDOFs`, `CenterOfMassOffset`, velocity clamps, `AllowSleeping` persistence | `M27-E1.1` | §4.3 | `Test_PhysicsSimulationCorrectness` | Pending |
-| `C27-14` | ECS Joints (`Fixed`, `Hinge`, `Slider`, `Distance`, `ConeTwist`, `SixDOF`), `CollideConnected`, `BreakForce`/`BreakTorque`, pre-destroy safety | `M27-E2.1`, `M27-E2.2` | §4.10 | `Test_PhysicsJointsAndQueries` | Pending |
-| `C27-15` | Full Spatial Queries (`CastRayAll/Any`, `Box/Capsule/SphereCast*`, `Overlap*`, `CollidePoint`, `ClosestPoint`, `ScenePhysicsQueries`, parallel batch queries) | `M27-E3.1`, `M27-E3.2` | §4.11 | `Test_PhysicsJointsAndQueries`, `CameraDirectorUnitTests` | Pending |
-| `C27-16` | Complete Force/Torque/Impulse APIs, ABI v5 `ScriptableEntity` helpers, `SDK::PhysicsServiceId = 4` (`SDK::Version == 1`) | `M27-E1.1`, `M27-E1.2` | §2.3, §4.12 | `Test_PhysicsJointsAndQueries`, `PluginServicesTests` | Pending |
-| `C27-17` | `JPH::Ragdoll` (`KinematicHitboxes`/`Full`/`Active`) + M19 two-gate integration, Audio Doppler & occlusion | `M27-F1.1` | §4.13 | `Test_PhysicsShapesAndMaterials`, `AnimationUnitTests` | Pending |
-| `C27-18` | `ToJoltVec3`/`ToJoltRVec3` split & optional `KITE_PHYSICS_DOUBLE_PRECISION` CMake support | `M27-F1.2` | §4.13 | `Test_PhysicsStressAndDeterminism` | Pending |
-| `C27-19` | `PhysicsStepTelemetry`, Project Physics UI, Collider Viewport Gizmos & "Fit to Mesh Bounds" | `M27-A1.1`, `M27-F2.1` | §4.2, §4.14 | `Test_PhysicsParityAndLifecycle` | Pending |
-| `C27-20` | Chunked/dynamic `RHIPhysicsDebugRenderer` (>100k verts), multi-viewport `DebugRenderer::sInstance` safety, expanded `PhysicsDrawSettings` & timed query draw | `M27-F2.1` | §4.14 | `Test_PhysicsParityAndLifecycle` | Pending |
-| `C27-21` | `KITE_PHYSICS_DETERMINISTIC`, UUID-sorted deterministic ticks, `SaveState`/`RestoreState`, fuzz resilience & 5,000-body stress soak | `M27-F1.2`, `M27-F2.2` | §4.13 | `Test_PhysicsStressAndDeterminism` | Pending |
-| `C27-22` | Shipping CMake Jolt flags (`KITE_PHYSICS_ENABLE_DEBUG_TOOLS=OFF` when Shipping Runtime) | `M27-F2.1`, `M27-F2.2` | §4.14 | `verify_runtime_export.py` | Pending |
+| `C27-01` | Single body-creation source (`ScenePhysicsBridge`), post-hierarchy `SceneSerializer`, `ProjectPhysicsSettings`, Editor/Runtime parity | `M27-A0.1`, `M27-A1.1` | §1.1, §4.2, §4.7 | `Test_PhysicsParityAndLifecycle` | Verified |
+| `C27-02` | `Scene::OnRuntimeStop` full teardown, world-space `RestoreBodies`, unified `TeleportEntity` | `M27-A0.2` | §4.7 | `Test_PhysicsParityAndLifecycle` | Verified |
+| `C27-03` | Two-way Kinematic sync (`MoveKinematic` pre-physics, Dynamic-only `SynchronizeTransforms`) | `M27-B1.1` | §3.1, §4.7 | `Test_PhysicsSimulationCorrectness` | Verified |
+| `C27-04` | Damping, `CollisionShape3D::Rotation` (`RotatedTranslatedShape`), consistent World Scale, Live Inspector & `ObjectLayer` sync | `M27-B1.2` | §4.3, §4.7 | `Test_PhysicsSimulationCorrectness` | Verified |
+| `C27-05` | Authoring round-trip across Scene YAML, Prefabs, Nested Variants, Undo/Redo, and `Scene::Copy` | `M27-A0.1`, `M27-B1.2`, `M27-D1.1`, `M27-E2.1` | §3.2 | `SceneCodecUnitTests`, `PrefabVariantUnitTests`, `SceneUndoUnitTests` | Verified |
+| `C27-06` | `CharacterController` (`mSupportingVolume = -Radius`, no mid-air jump, Coyote/Buffer, air momentum, crouch check, safe attribution) | `M27-B2.1`, `M27-B2.2` | §4.8 | `Test_PhysicsSimulationCorrectness` | Verified |
+| `C27-07` | `PhysicsContactCollector` (`NormalImpulse` vs `RelativeImpactSpeed`, sleeping `TriggerStay`, zero-alloc drain, `ValidateContact`, exact dedup) | `M27-B3.1`, `M27-B3.2` | §4.9 | `Test_PhysicsSimulationCorrectness` | Verified |
+| `C27-08` | Jolt-free `PhysicsHandles.hpp` & `architecture_rules.json` `Jolt/` include bans in `UI`/`Scripts`/`Runtime` | `M27-C1.1` | §2.1, §2.2, §4.1 | `ArchitectureBoundaryChecks` | Verified |
+| `C27-09` | Unified `CreateBody(BodyDesc)`, `PhysicsShapeCache`, single-lock/NoLock `BatchReadBodyPoses`, `TempAllocatorImplWithMallocFallback`, `EPhysicsUpdateError`, enkiTS pool optimization | `M27-A2.1`, `M27-C1.2` | §4.3, §4.7, §4.14 | `Test_PhysicsStressAndDeterminism`, `ArchitectureStressTests` | Verified |
+| `C27-10` | `KiteJoltMaterial`, `PhysicsCombineMode`, `AutoMassFromDensity`, `TerrainCollider` splatmap materials, `SurfaceTagId` propagation | `M27-C2.1`, `M27-C2.2` | §4.6 | `Test_PhysicsShapesAndMaterials`, `TerrainPluginTests` | Verified |
+| `C27-11` | `Capsule`, `ConvexHull`, static `MeshShape`, child + explicit `CompoundCollider3D` | `M27-D1.1`, `M27-D1.2` | §4.3, §4.4 | `Test_PhysicsShapesAndMaterials` | Verified |
+| `C27-12` | Offline `PhysicsShapeCooker` (`KTDC` `PHYS`), `DerivedCacheStore` + `KTPK` v2 restore, `AssetLinter` `P001`–`P005` | `M27-D2.1`, `M27-D3.1`, `M27-D3.2` | §4.5 | `Test_PhysicsShapesAndMaterials`, `KiteCookerLintTests` | Verified |
+| `C27-13` | CCD (`LinearCast`), `AllowedDOFs`, `CenterOfMassOffset`, velocity clamps, `AllowSleeping` persistence | `M27-E1.1` | §4.3 | `Test_PhysicsSimulationCorrectness` | Verified |
+| `C27-14` | ECS Joints (`Fixed`, `Hinge`, `Slider`, `Distance`, `ConeTwist`, `SixDOF`), `CollideConnected`, `BreakForce`/`BreakTorque`, pre-destroy safety | `M27-E2.1`, `M27-E2.2` | §4.10 | `Test_PhysicsJointsAndQueries` | Verified |
+| `C27-15` | Full Spatial Queries (`CastRayAll/Any`, `Box/Capsule/SphereCast*`, `Overlap*`, `CollidePoint`, `ClosestPoint`, `ScenePhysicsQueries`, parallel batch queries) | `M27-E3.1`, `M27-E3.2` | §4.11 | `Test_PhysicsJointsAndQueries`, `CameraDirectorUnitTests` | Verified |
+| `C27-16` | Complete Force/Torque/Impulse APIs, ABI v5 `ScriptableEntity` helpers, `SDK::PhysicsServiceId = 4` (`SDK::Version == 1`) | `M27-E1.1`, `M27-E1.2` | §2.3, §4.12 | `Test_PhysicsJointsAndQueries`, `PluginServicesTests` | Verified |
+| `C27-17` | `JPH::Ragdoll` (`KinematicHitboxes`/`Full`/`Active`) + M19 two-gate integration, Audio Doppler & occlusion | `M27-F1.1` | §4.13 | `Test_PhysicsShapesAndMaterials`, `AnimationUnitTests` | Verified |
+| `C27-18` | `ToJoltVec3`/`ToJoltRVec3` split & optional `KITE_PHYSICS_DOUBLE_PRECISION` CMake support | `M27-F1.2` | §4.13 | `Test_PhysicsStressAndDeterminism` | Verified |
+| `C27-19` | `PhysicsStepTelemetry`, Project Physics UI, Collider Viewport Gizmos & "Fit to Mesh Bounds" | `M27-A1.1`, `M27-F2.1` | §4.2, §4.14 | `Test_PhysicsParityAndLifecycle` | Verified |
+| `C27-20` | Chunked/dynamic `RHIPhysicsDebugRenderer` (>100k verts), multi-viewport `DebugRenderer::sInstance` safety, expanded `PhysicsDrawSettings` & timed query draw | `M27-F2.1` | §4.14 | `Test_PhysicsParityAndLifecycle` | Verified |
+| `C27-21` | `KITE_PHYSICS_DETERMINISTIC`, UUID-sorted deterministic ticks, `SaveState`/`RestoreState`, fuzz resilience & 5,000-body stress soak | `M27-F1.2`, `M27-F2.2` | §4.13 | `Test_PhysicsStressAndDeterminism` | Verified |
+| `C27-22` | Shipping CMake Jolt flags (`KITE_PHYSICS_ENABLE_DEBUG_TOOLS=OFF` when Shipping Runtime) | `M27-F2.1`, `M27-F2.2` | §4.14 | `verify_runtime_export.py` | Verified |
 
 ---
 

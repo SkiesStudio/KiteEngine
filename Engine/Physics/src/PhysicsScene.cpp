@@ -1051,6 +1051,13 @@ namespace Kite {
     }
 
     PhysicsBodyHandle PhysicsScene::CreateBody(const BodyDesc& desc) {
+        if (!IsFiniteVec3Local(desc.Position) ||
+            !std::isfinite(desc.Rotation.w) || !std::isfinite(desc.Rotation.x) ||
+            !std::isfinite(desc.Rotation.y) || !std::isfinite(desc.Rotation.z) ||
+            glm::dot(desc.Rotation, desc.Rotation) <= 1e-12f) {
+            KITE_CORE_ERROR("PhysicsScene::CreateBody rejected non-finite or degenerate transform.");
+            return PhysicsBodyHandle{};
+        }
         if (desc.CompoundSubShapes.empty()) {
             if (desc.Shape.Kind == PhysicsShapeKind::Mesh && (desc.IsDynamic || desc.IsKinematic)) {
                 KITE_CORE_ERROR("PhysicsScene::CreateBody rejected Dynamic/Kinematic Mesh collider; Mesh shapes support Static motion only.");
@@ -2147,7 +2154,7 @@ namespace Kite {
     }
 
     void PhysicsScene::SetLinearVelocity(BodyID bodyID, const glm::vec3 &velocity) {
-        if (!IsBodyAlive(bodyID))
+        if (!IsFiniteVec3Local(velocity) || !IsBodyAlive(bodyID))
             return;
         auto &bi = m_PhysicsSystem.GetBodyInterface();
         if (bi.IsAdded(bodyID)) {
@@ -2164,7 +2171,7 @@ namespace Kite {
     }
 
     void PhysicsScene::SetAngularVelocity(BodyID bodyID, const glm::vec3 &velocity) {
-        if (!IsBodyAlive(bodyID))
+        if (!IsFiniteVec3Local(velocity) || !IsBodyAlive(bodyID))
             return;
         auto &bi = m_PhysicsSystem.GetBodyInterface();
         if (bi.IsAdded(bodyID)) {
@@ -3119,7 +3126,10 @@ namespace Kite {
                 return false;
             }
             const float dirLen = glm::length(direction);
-            outNormDir = (dirLen > 1e-4f) ? (direction / dirLen) : glm::vec3(0.0f, -1.0f, 0.0f);
+            if (dirLen <= 1e-4f) {
+                return false;
+            }
+            outNormDir = direction / dirLen;
             outRay = JPH::RRayCast(ToJoltRVec3(origin), ToJolt(outNormDir * maxDistance));
             outSettings.SetBackFaceMode(filter.HitBackFaces
                 ? JPH::EBackFaceMode::CollideWithBackFaces

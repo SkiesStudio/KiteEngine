@@ -2315,6 +2315,33 @@ list(APPEND KITE_TEST_TARGETS KitePhysicsCharactersVehiclesAndRagdollTests)
 add_test(NAME PhysicsCharactersVehiclesAndRagdollTests COMMAND $<TARGET_FILE:KitePhysicsCharactersVehiclesAndRagdollTests>)
 set_tests_properties(PhysicsCharactersVehiclesAndRagdollTests PROPERTIES LABELS "physics;scene;cpu;m27" TIMEOUT 60)
 
+add_executable(KitePhysicsShapesAndMaterialsTests EXCLUDE_FROM_ALL src/Test_PhysicsShapesAndMaterials.cpp)
+target_include_directories(KitePhysicsShapesAndMaterialsTests PRIVATE
+    "${CMAKE_SOURCE_DIR}/Plugins/Terrain/include"
+    "${CMAKE_SOURCE_DIR}/Plugins/Terrain/Runtime/include")
+target_link_libraries(KitePhysicsShapesAndMaterialsTests PRIVATE
+    Kite::Core Kite::Project Kite::Asset Kite::Cooker Kite::SceneData Kite::Scene Kite::Physics Kite::Animation)
+if(TARGET Kite::TerrainRuntime)
+    target_link_libraries(KitePhysicsShapesAndMaterialsTests PRIVATE Kite::TerrainRuntime)
+    target_compile_definitions(KitePhysicsShapesAndMaterialsTests PRIVATE KITE_PHYSICS_TEST_HAS_TERRAIN=1)
+endif()
+if(MSVC)
+    target_compile_options(KitePhysicsShapesAndMaterialsTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND KITE_TEST_TARGETS KitePhysicsShapesAndMaterialsTests)
+add_test(NAME PhysicsShapesAndMaterialsTests COMMAND $<TARGET_FILE:KitePhysicsShapesAndMaterialsTests>)
+set_tests_properties(PhysicsShapesAndMaterialsTests PROPERTIES LABELS "physics;shapes;materials;cooker;scene;cpu;m27" TIMEOUT 90)
+
+add_executable(KitePhysicsStressAndDeterminismTests EXCLUDE_FROM_ALL src/Test_PhysicsStressAndDeterminism.cpp)
+target_link_libraries(KitePhysicsStressAndDeterminismTests PRIVATE
+    Kite::Core Kite::SceneData Kite::Scene Kite::Physics)
+if(MSVC)
+    target_compile_options(KitePhysicsStressAndDeterminismTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND KITE_TEST_TARGETS KitePhysicsStressAndDeterminismTests)
+add_test(NAME PhysicsStressAndDeterminismTests COMMAND $<TARGET_FILE:KitePhysicsStressAndDeterminismTests>)
+set_tests_properties(PhysicsStressAndDeterminismTests PROPERTIES LABELS "physics;stress;determinism;cpu;m27" TIMEOUT 120)
+
 list(REMOVE_DUPLICATES KITE_TEST_TARGETS)
 add_custom_target(KiteAllTests DEPENDS ${KITE_TEST_TARGETS} KiteRHIFoundationTests KiteRHIResourceTests KiteRHIResourceViewTests KiteRHIErrorTests KiteRHIIndirectTests KiteRenderServiceTests KiteRuntimeRenderTests KitePreviewRenderTests KiteArchitectureStressTests)
 
