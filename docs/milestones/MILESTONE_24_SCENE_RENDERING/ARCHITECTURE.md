@@ -260,7 +260,7 @@ Extend `M23GraphContract` (`GeometryVisibilityPolicy.hpp`) with explicit `M24Pas
 
 ---
 
-## 7. Reproducible Fixtures, Frozen Tolerance Protocol & M26 Handoff
+## 7. Reproducible Fixtures, Frozen Tolerance Protocol & M30 Handoff
 
 M24 freezes three canonical scenes and automated comparison thresholds before executing `M24-E1`/`E2` scorecards:
 
@@ -268,9 +268,9 @@ M24 freezes three canonical scenes and automated comparison thresholds before ex
 2. **`M24_LayeredDecalsAndMasks.kitescene`:** Stacked overlapping `DecalVolumeComponent`s (`SortPriority` ties, `ChannelMask` subsets, `ReorientedNormalMapping` vs `LinearBlend`, grazing angles), receiver `LayerComponent` / `DecalReceiverMask` exclusions, skeletal `space6` actor + opaque + cutout + `MaterialGraph` receivers, moving camera + moving/despawning decals + moving receivers under static decals across TAA history boundaries, tile overflow (`> 32` decals in one `16x16` tile), and packaged `KTPK` v2 export.
 3. **`M24_IntegratedSceneUnification.kitescene`:** Combined scene exercising accepted M16 opaque, cutout, sheen, SSS, clearcoat/anisotropy, and refractive Material Graphs, M18 Canvas2D HUD (`rt://` overlay), M19 skeletal actors, M20 `Particle*` VFX, M21 Prefab Variants, M23 Visibility/Clustered Forward+, and M24 Probes + Decals across Editor, Material Studio Preview, Probe/Planar captures, loose Runtime, packaged `KTPK` v2 Runtime, and OpenGL 4.5.
 
-### M26 Handoff Deliverables
+### M30 Handoff Deliverables
 
-Upon closure (`M24-E2`), M24 archives and hands off directly to [M26 Performance Profiling, Parity & Master Rollout](../MILESTONE_26_PERFORMANCE_ROLLOUT/PLAN.md):
+Upon closure (`M24-E2`), M24 archives and hands off directly to [M30 Performance Profiling, Parity & Master Rollout](../MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md):
 - Frozen fixtures (`M24_*`), expected effective-route table, and `PSNR`/`SSIM`/VRAM/GPU-time tolerances.
 - `docs/reviews/M24_OCTAHEDRAL_EVALUATION.md` (Cubemap vs Octahedral A/B measurement & promotion decision).
 - `docs/reviews/M24_SCENE_RENDERING_SCORECARD.md` (D3D12, Vulkan, OpenGL, Debug/Release timings, VRAM commit/transient delta, `1,000`-frame soak).

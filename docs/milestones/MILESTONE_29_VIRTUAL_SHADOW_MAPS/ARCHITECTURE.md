@@ -3,7 +3,7 @@
 - **Status:** Proposed (`Phase 58.0`–`58.4` — `5` Release Waves / `10` Batches / `16` Atomic Checkpoints `M29-A0.1`..`M29-E2.2`, covering `14` Canonical Requirements `C29-01`..`C29-14`).
 - **Baseline:** Post-M28 ([Nanite Virtual Geometry](../MILESTONE_28_NANITE_VIRTUAL_GEOMETRY/ARCHITECTURE.md): quantized `CDAG` v2, Multi-Pass `DispatchIndirect` BVH culling, `FixedSlotPagePool` + `VPAG` streaming, `R64_UINT` / 64-bit `InterlockedMin` SW raster, `R32_UINT` `packedVisID`, and two-stage `VisMaterialEvaluate` + `VisDeferredLighting`) and compatible with [M24 Advanced Scene Rendering](../MILESTONE_24_SCENE_RENDERING/ARCHITECTURE.md).
 - **Rationale for Separation from M28:** Virtual Shadow Maps (16K virtual page tables, toroidal directional clipmap caching, hierarchical dirty-page pyramids, soft `R32_UINT` filtering) and opt-in Compute-Deformed Skeletal Nanite (`Transient Deformed Arena`, cluster bounding refit, bone-scale error scaling) introduce distinct cache-invalidation and dynamic-deformation contracts. Isolating them in Milestone 29 lets M28 stabilize static/programmable virtual geometry cleanly first without blocking M24 Probes/Decals or overloading a single milestone.
-- **Handoffs:** Feeds high-resolution Cluster-DAG Virtual Shadow Maps and optional skeletal Nanite into [M26 Performance Rollout](../MILESTONE_26_PERFORMANCE_ROLLOUT/ARCHITECTURE.md) while keeping `M16 RT` (`RT-01`..`RT-09`) independent (`RT Off + raster fallback`).
+- **Handoffs:** Feeds high-resolution Cluster-DAG Virtual Shadow Maps and optional skeletal Nanite into [M30 Performance Rollout](../MILESTONE_30_PERFORMANCE_ROLLOUT/ARCHITECTURE.md) while keeping `M16 RT` (`RT-01`..`RT-09`) independent (`RT Off + raster fallback`).
 - **Execution Plan:** [`PLAN.md`](PLAN.md).
 
 ---

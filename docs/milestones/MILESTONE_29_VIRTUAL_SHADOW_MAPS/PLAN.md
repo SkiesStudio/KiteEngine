@@ -22,7 +22,7 @@ Milestone 29 delivers **Cluster-DAG Virtual Shadow Maps (VSM)** and **Opt-In Com
 
 **Cross-Milestone Handoffs:**
 - Consumes M28 `CDAG` v2, Multi-Pass `DispatchIndirect` BVH culling, `FixedSlotPagePool` (`VPAG`), `VisBufferDepthExport` (`SceneDepth`), and `VisDeferredLighting`, plus M22 `SceneTransformHistory` and M19 `g_SkinBonePalette` (`space6`).
-- Feeds production Virtual Shadow Maps, optional skeletal Nanite, and VSM/Skeletal telemetry into M25 Profiler and [M26 Performance Rollout](../MILESTONE_26_PERFORMANCE_ROLLOUT/PLAN.md).
+- Feeds production Virtual Shadow Maps, optional skeletal Nanite, and VSM/Skeletal telemetry into M25 Profiler and [M30 Performance Rollout](../MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md).
 
 ---
 
@@ -67,7 +67,7 @@ Milestone 29 delivers **Cluster-DAG Virtual Shadow Maps (VSM)** and **Opt-In Com
 |---|---|---|---|
 | **M29-E1.1** | `C29-09`, `C29-10`, `C29-11` | `NaniteVisualizePass.*`, `AssetLinter.cpp`, `EntityInspector.cpp`, `DebugPanel.cpp`, `RenderDiagnostics.hpp` | Extend `NaniteVisualizeMode` (`VirtualShadowPages`, `VirtualShadowCacheHit`, `SkeletalNaniteClusters`) + Editor Inspector/Viewport controls & `RenderDiagnostics` telemetry; add Cooker `AssetLinter` rules `G005`–`G006`; verify via `KiteM29DiagnosticsAndLintTests` & headless GPU captures. |
 | **M29-E2.1** | `C29-12`, `C29-13` | `Tests/` (`KiteM29ScorecardTests`), `verify_runtime_export.py` | Execute `KiteM29ScorecardTests` (`10M+` source triangles + directional/local VSM + opt-in skeletal Nanite across `1,000` frames D3D12 & Vulkan Release + Debug sanity), M23 CSM/Local Atlas downgrade check, OpenGL `4.5` compatibility, `verify_runtime_export.py` (`KTPK` v2), and `check_architecture.py` (`0` violations). |
-| **M29-E2.2** | `C29-14` | `docs/reviews/M29_VSM_AND_SKELETAL_SCORECARD.md`, `docs/reviews/M29_CLOSURE_REPORT.md` | Archive `M29_VSM_AND_SKELETAL_SCORECARD.md` and `M29_CLOSURE_REPORT.md` with complete commit ledger, `C29-01`..`C29-14` traceability audit, Debug/Release verification results, and final M26 rollout handoff. |
+| **M29-E2.2** | `C29-14` | `docs/reviews/M29_VSM_AND_SKELETAL_SCORECARD.md`, `docs/reviews/M29_CLOSURE_REPORT.md` | Archive `M29_VSM_AND_SKELETAL_SCORECARD.md` and `M29_CLOSURE_REPORT.md` with complete commit ledger, `C29-01`..`C29-14` traceability audit, Debug/Release verification results, and final M30 rollout handoff. |
 
 ---
 
@@ -128,7 +128,7 @@ Milestone 29 delivers **Cluster-DAG Virtual Shadow Maps (VSM)** and **Opt-In Com
   - Execute `1,000`-frame D3D12 & Vulkan Release + Debug sanity scorecard (`10M+` triangles + active directional/local VSM + opt-in skeletal Nanite), M23 CSM fallback check, OpenGL `4.5` compatibility, `verify_runtime_export.py` (`KTPK` v2), and `check_architecture.py` (`0` violations).
   - **Acceptance:** Zero RHI validation errors, non-positive steady-state memory delta, and verified VSM cache/frame-time targets.
 - [ ] **M29-E2.2 (`C29-14`) — Archive `M29_VSM_AND_SKELETAL_SCORECARD.md` & `M29_CLOSURE_REPORT.md`:**
-  - Record final commit ledger, `C29-01`..`C29-14` traceability audit, and handoff into M26 Performance & Master Rollout.
+  - Record final commit ledger, `C29-01`..`C29-14` traceability audit, and handoff into M30 Performance & Master Rollout.
 
 ---
 

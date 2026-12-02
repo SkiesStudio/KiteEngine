@@ -25,7 +25,7 @@ Milestone 28 upgrades KiteEngine's M23 Cluster DAG + Visibility Buffer v1 founda
 **Cross-Milestone Handoffs:**
 - Consumes M21 `KTDC` v3 / `DerivedCacheStore` / `ShaderPrewarmer` / `KTPK` v2, M22 `SceneTransformHistory`, and M23 `SceneRendering` / `MaterialGraphCompiler` / `UnifiedGeometryArena` / `space3` / `space8` / `space9`.
 - Preserves M24 reserved ABI slots (`space4 t9..t15`, `t8 space8`, `u5..u6 space2`, `GPUInstanceData::ClusterAndReserved.w`) so [M24 Advanced Scene Rendering](../MILESTONE_24_SCENE_RENDERING/PLAN.md) integrates Probes & Decals directly onto `VisMaterialEvaluate` + `VisDeferredLighting` without rework.
-- Feeds M25 Profiler GPU timestamps/VRAM telemetry, feeds virtualized `CDAG` v2 / `VPAG` streaming into **M29 (VSM & Compute Skeletal Nanite)**, and delivers verified geometry foundations into [M26 Performance Rollout](../MILESTONE_26_PERFORMANCE_ROLLOUT/PLAN.md).
+- Feeds M25 Profiler GPU timestamps/VRAM telemetry, feeds virtualized `CDAG` v2 / `VPAG` streaming into **M29 (VSM & Compute Skeletal Nanite)**, and delivers verified geometry foundations into [M30 Performance Rollout](../MILESTONE_30_PERFORMANCE_ROLLOUT/PLAN.md).
 
 ---
 
@@ -80,7 +80,7 @@ Milestone 28 upgrades KiteEngine's M23 Cluster DAG + Visibility Buffer v1 founda
 |---|---|---|---|
 | **M28-F1.1** | `C28-15`, `C28-16` | `NaniteVisualizePass.*`, `AssetLinter.cpp`, `DebugPanel.cpp`, `EditorLayer.cpp`, `RenderDiagnostics.hpp`, `Tests/` | Add `NaniteVisualizeMode` (`Triangles`, `Clusters`, `DAGLevels`, `HWRasterVsSWRaster`, `OverdrawHeatmap`, `PageStreaming`) + Editor Viewport dropdown & `RenderDiagnostics` telemetry; add Cooker `AssetLinter` rules `G001`–`G004`; verify via `KiteM28DiagnosticsAndLintTests` & headless GPU capture. |
 | **M28-F2.1** | `C28-17` | `Tests/` (`KiteM28NaniteScorecardTests`), `verify_runtime_export.py` | Execute `KiteM28NaniteScorecardTests` (`10M+` source triangles at `1080p`/`1440p`, `1,000` frames D3D12 & Vulkan Release + Debug sanity, both `R64_UINT` & buffer-atomic fallback, OpenGL `4.5` compatibility, `verify_runtime_export.py` `KTPK` v2 streaming, `check_architecture.py`). |
-| **M28-F2.2** | `C28-18` | `docs/reviews/M28_NANITE_SCORECARD.md`, `docs/reviews/M28_CLOSURE_REPORT.md` | Archive `M28_NANITE_SCORECARD.md` and `M28_CLOSURE_REPORT.md` with complete commit ledger, `C28-01`..`C28-18` traceability matrix, Debug/Release verification evidence, and M24/M29/M26 handoff state. |
+| **M28-F2.2** | `C28-18` | `docs/reviews/M28_NANITE_SCORECARD.md`, `docs/reviews/M28_CLOSURE_REPORT.md` | Archive `M28_NANITE_SCORECARD.md` and `M28_CLOSURE_REPORT.md` with complete commit ledger, `C28-01`..`C28-18` traceability matrix, Debug/Release verification evidence, and M24/M29/M30 handoff state. |
 
 ---
 
@@ -162,7 +162,7 @@ Milestone 28 upgrades KiteEngine's M23 Cluster DAG + Visibility Buffer v1 founda
   - Execute `KiteM28NaniteScorecardTests` (`10M+` scene triangles across instanced & unique high-poly assets at `1080p`/`1440p`, `1,000` frames D3D12 & Vulkan Release + Debug sanity across `R64_UINT` + buffer-atomic fallback), OpenGL `4.5` compatibility, `verify_runtime_export.py` (`KTPK` v2 streaming), and `check_architecture.py` (`0` violations).
   - **Acceptance:** `100%` pass across all M28 + M23–M27 regression suites in Debug and Release, verified VRAM streaming cap compliance, and measured speedup over M23 v1 Visibility Buffer.
 - [ ] **M28-F2.2 (`C28-18`) — Archive `M28_NANITE_SCORECARD.md` & `M28_CLOSURE_REPORT.md`:**
-  - Publish full `10M+`-triangle per-pass scorecard, `C28-01`..`C28-18` requirement-to-evidence audit, explicit `NOT RUN` ledger for any manual UI checks, and clean handoff state to M24, M29, and M26.
+  - Publish full `10M+`-triangle per-pass scorecard, `C28-01`..`C28-18` requirement-to-evidence audit, explicit `NOT RUN` ledger for any manual UI checks, and clean handoff state to M24, M29, and M30.
 
 ---
 
