@@ -17,11 +17,13 @@ All Milestone 29 additions strictly obey [`scripts/architecture_rules.json`](../
 | Layer | Module(s) | Owns in M29 | Must Exclude |
 |---|---|---|---|
 | **Level 0** | `Core`, `SceneData` | VSM quality preset enums, lock-free VSM cache/skeletal telemetry counters. | GPU/RHI headers |
-| **Level 1** | `RHI` (`Kite::RHI`) | Consumes M28 `SupportsShaderInt64`, `R32_UINT` atomic UAV physical shadow pages, and `RHICompletionToken` transient deformed arena leases. | `Scene`, `Asset`, `SceneRendering` |
+| **Level 1** | `RHI` (`Kite::RHI`) | **Zero additional `ThirdParty/NRI` changes required.** Consumes M28 `SupportsShaderInt64`, existing native `nri::Format::R32_UINT` (`InterlockedMin` atomic UAV physical shadow pages), and `RHICompletionToken` transient deformed arena leases. | `ThirdParty/NRI` edits, `Scene`, `Asset`, `SceneRendering` |
 | **Level 2** | `Asset`, `Renderer`, `Cooker` | `Renderer`: `BackendFeature::{VirtualShadowMaps, ComputeSkeletalNanite}`, `VirtualShadowMapData.hpp` (byte-locked page table, clipmap toroidal origin, dirty pyramid & VSM light constants), `GeometryVisibilityPolicy` (`ComputeDeformedArenaVisBuffer` opt-in policy), `NaniteVisualizeMode` VSM/Skeletal extensions. `Cooker`: `AssetLinter` rules `G005`–`G006` and shader prewarming for VSM & skeletal skinning shaders. | `Scene`, `RHIDevice::Init` in `Cooker` |
 | **Level 3** | `Scene` | `SkeletalMeshComponent::EnableNaniteDeformation` opt-in flag + `SceneComponentCodecs` round-trip, `DirectionalLight`/`SpotLight`/`PointLight` VSM enable/cache metadata (pure CPU). | `SceneRendering`, GPU/RHI headers |
 | **Level 4** | `SceneRendering` (`Engine/SceneRendering`) | `VirtualShadowMapManager`, `VSMMarkPages`, `VSMDirtyPyramid`, `VSMClusterCull` (Multi-Pass `DispatchIndirect`), `VSMClusterRaster` (32-bit `InterlockedMin` SW + HW tile raster), `ComputeSkinningArena` (`VisBufferSkeletalSkin.hlsl` + cluster refit), VSM lookup integration in `VisDeferredLighting` / `ForwardPBR` / `MaterialSurface`, and VSM/Skeletal visualization overlays. | Direct `UI`/`ImGui` headers |
 | **Level 5** | `UI`, `Editor`, `Runtime`, `Tests` | Inspector VSM & Skeletal Nanite toggles, Viewport VSM/Skeletal view modes (`VirtualShadowPages`, `VirtualShadowCacheHit`, `SkeletalNaniteClusters`), `RenderDiagnostics` readouts, `KiteM29VSMTests`, `KiteM29SkeletalNaniteTests`, and `KiteM29ScorecardTests`. | Direct bypass of `RenderService` |
+
+> **NRI Scope Note:** Milestone 29 requires **no modifications to `ThirdParty/NRI`**. VSM physical shadow tiles store 32-bit Standard-Z depths in `nri::Format::R32_UINT` (`InterlockedMin`, already supported natively by NRI on D3D12 and Vulkan), and Compute-Deformed Skeletal Nanite uses standard compute buffers atop M28's VisBuffer/RHI layer.
 
 ### 1.2 `RenderBackendPolicy` & `GeometryVisibilityPolicy` Extensions
 

@@ -54,27 +54,24 @@ All Milestone 28 additions strictly obey [`scripts/architecture_rules.json`](../
 
 ### 2.2 Authorized Bounded `ThirdParty/NRI` Patch & RHI Capability Probes
 
-Per user authorization (2026-12-02) documented in [`NRI_INTEGRATION_CONTRACT.md`](../../design/NRI_INTEGRATION_CONTRACT.md#1-pin-and-scope), Milestone 28 applies a minimal, source-tracked local patch to pinned `ThirdParty/NRI` (no unrequested upstream vendor upgrade) so native 64-bit image atomics operate cleanly across both D3D12 (`SM 6.6`) and Vulkan `1.3`:
+While a `RWByteAddressBuffer` tile-swizzled 64-bit buffer path is functionally sufficient without touching vendor code, per user authorization (2026-12-02) documented in [`NRI_INTEGRATION_CONTRACT.md`](../../design/NRI_INTEGRATION_CONTRACT.md#1-pin-and-scope), Milestone 28 (`M28-A0.2`) applies a minimal, source-tracked local patch (~50 lines) to pinned `ThirdParty/NRI` (no unrequested upstream vendor upgrade) to unlock native hardware-tiled 2D `RWTexture2D<uint64_t>` image atomics and accurate capability splitting across D3D12 (`SM 6.6`) and Vulkan `1.3`:
 
-1. **Add `nri::Format::R64_UINT` (`ThirdParty/NRI`):**
-   - Declare `R64_UINT` in [`NRIDescs.h`](../../../ThirdParty/NRI/Include/NRIDescs.h).
-   - Map `nri::Format::R64_UINT` in [`SharedExternal.hpp`](../../../ThirdParty/NRI/Source/Shared/SharedExternal.hpp):
-     - D3D12 mapping: `{DXGI_FORMAT_R32G32_TYPELESS, DXGI_FORMAT_R32G32_UINT}` (64-bit texel backing compatible with SM 6.6 `RWTexture2D<uint64_t>` typed 64-bit atomic UAVs when `AtomicInt64OnTypedResourceSupported` is true).
-     - Vulkan mapping: replace `Format::UNKNOWN` at `VK_FORMAT_R64_UINT = 110` with `Format::R64_UINT` and add `VK_FORMAT_R64_UINT` in `ConversionVK.hpp`.
-     - Update remaining Metal/WGPU format switch tables for warning-free enum completeness.
-2. **Enable `VK_EXT_shader_image_atomic_int64` & Granular `ShaderFeatures` (`ThirdParty/NRI`):**
-   - Chain `VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT` in [`DeviceVK.hpp`](../../../ThirdParty/NRI/Source/VK/DeviceVK.hpp) when the extension is exposed by the physical device.
-   - Extend `nri::ShaderFeatures` ([`NRIDescs.h`](../../../ThirdParty/NRI/Include/NRIDescs.h#L2325)) with granular flags alongside existing `atomicsI64` (preserved for backward compatibility):
-     - `bool atomicsBufferI64;` — D3D12: `(shaderModel >= 66 && options1.Int64ShaderOps) || options9.AtomicInt64OnTypedResourceSupported || options11.AtomicInt64OnDescriptorHeapResourceSupported`; Vulkan: `features12.shaderBufferInt64Atomics`.
-     - `bool atomicsImageI64;` — D3D12: `options9.AtomicInt64OnTypedResourceSupported`; Vulkan: `shaderImageAtomicInt64Features.shaderImageInt64Atomics`.
-     - `bool atomicsSharedI64;` — D3D12: `options9.AtomicInt64OnGroupSharedSupported`; Vulkan: `features12.shaderSharedInt64Atomics`.
+1. **Append-Only `nri::Format::R64_UINT` (`ThirdParty/NRI`):**
+   - Append `R64_UINT` at the **end** of `NriEnum(Format, uint8_t, ...)` in [`NRIDescs.h`](../../../ThirdParty/NRI/Include/NRIDescs.h#L358-L361) (immediately after `D32_SFLOAT_S8_UINT`, before `MAX_NUM`) so zero existing format enum indices shift and Metal vertex-prefix arrays (`g_AccelerationStructureVertexFormats`, `g_IRVertexFormats`) remain undisturbed.
+   - Append matching entries to `g_dxgiFormats` (`{DXGI_FORMAT_R32G32_TYPELESS, DXGI_FORMAT_R32G32_UINT}`) and `g_formatProps` (`64`-bit integer, `stride = 8`) in [`SharedExternal.hpp`](../../../ThirdParty/NRI/Source/Shared/SharedExternal.hpp), replace `Format::UNKNOWN` at `VK_FORMAT_R64_UINT = 110` ([line 866](../../../ThirdParty/NRI/Source/Shared/SharedExternal.hpp#L866)), and append matching entries to `g_Formats` in `ConversionVK.hpp` (`VK_FORMAT_R64_UINT`) and `ConversionMetal.hpp` (`{MTL::PixelFormatInvalid, MTL::VertexFormatInvalid}`).
+2. **Enable `VK_EXT_shader_image_atomic_int64`, Granular `ShaderFeatures` & Honest `GetFormatSupport` (`ThirdParty/NRI`):**
+   - In [`DeviceVK.hpp`](../../../ThirdParty/NRI/Source/VK/DeviceVK.hpp): add `APPEND_EXT(true, VK_EXT_SHADER_IMAGE_ATOMIC_INT64_EXTENSION_NAME)` (~line 634), `PNEXTCHAIN_APPEND_FEATURES(true, EXT, ShaderImageAtomicInt64, SHADER_IMAGE_ATOMIC_INT64)` (~line 970), populate `atomicsBufferI64` / `atomicsSharedI64` / `atomicsImageI64` / `atomicsI64` (~line 1663), and clear `FormatSupportBits::STORAGE_TEXTURE_ATOMICS` for `Format::R64_UINT` inside `DeviceVK::GetFormatSupport()` when `!m_Desc.shaderFeatures.atomicsImageI64`.
+   - In [`DeviceD3D12.hpp`](../../../ThirdParty/NRI/Source/D3D12/DeviceD3D12.hpp): remove the premature `atomicsI64` overwrite at line 822 (preserving NVAPI/AGS flags until `shaderModel` is known); populate `atomicsImageI64` (`options9.AtomicInt64OnTypedResourceSupported`), `atomicsSharedI64` (`options9.AtomicInt64OnGroupSharedSupported`), `atomicsBufferI64` (`(shaderModel >= 66 && options1.Int64ShaderOps) || options9.AtomicInt64OnTypedResourceSupported || options11.AtomicInt64OnDescriptorHeapResourceSupported`), and `atomicsI64` at ~line 1251; explicitly gate `STORAGE_TEXTURE_ATOMICS` / `STORAGE_BUFFER_ATOMICS` for `Format::R64_UINT` on `m_Desc.shaderFeatures.atomicsImageI64` inside `DeviceD3D12::GetFormatSupport()` (~line 2190) because D3D12 does not report 64-bit typed UAV atomics via `D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_*` on `DXGI_FORMAT_R32G32_UINT`.
+   - Initialize `atomicsBufferI64`, `atomicsImageI64`, and `atomicsSharedI64` cleanly in `DeviceD3D11.hpp` and `DeviceMetal.hpp` alongside `atomicsI64`.
+   - Extend `nri::ShaderFeatures` ([`NRIDescs.h`](../../../ThirdParty/NRI/Include/NRIDescs.h#L2325)) with `atomicsBufferI64`, `atomicsImageI64`, and `atomicsSharedI64` while keeping `atomicsI64` intact for backward compatibility.
 
-Extend [`RHIDeviceCapabilities`](../../../Engine/RHI/include/Kite/RHI/RHICommon.hpp#L70-L114) and [`RHITextureFormat`](../../../Engine/RHI/include/Kite/RHI/RHITexture.hpp#L10-L32):
-- `bool SupportsShaderInt64 = false;` (SM 6.0+ `nativeI64` / Vulkan `shaderInt64`)
-- `bool SupportsBufferInt64Atomics = false;` (`atomicsBufferI64`)
-- `bool SupportsImageInt64Atomics = false;` (`atomicsImageI64`)
-- `bool SupportsSharedInt64Atomics = false;` (`atomicsSharedI64`)
-- `RHITextureFormat::R64_UINT` (`bpp = 8u`, mapping to `nri::Format::R64_UINT`, guarded by `SupportsImageInt64Atomics`).
+Extend [`RHIDeviceCapabilities`](../../../Engine/RHI/include/Kite/RHI/RHICommon.hpp#L70-L114), [`RHITextureFormat`](../../../Engine/RHI/include/Kite/RHI/RHITexture.hpp#L10-L32), `RenderTransientGraph.cpp`, and `RHIShader.cpp`:
+- `bool SupportsShaderInt64 = false;` (`modernBackend && desc.shaderFeatures.nativeI64`)
+- `bool SupportsBufferInt64Atomics = false;` (`SupportsShaderInt64 && desc.shaderFeatures.atomicsBufferI64`)
+- `bool SupportsImageInt64Atomics = false;` (`SupportsShaderInt64 && desc.shaderFeatures.atomicsImageI64` **and** `GetFormatSupport(Format::R64_UINT)` includes `STORAGE_TEXTURE | STORAGE_TEXTURE_ATOMICS`)
+- `bool SupportsSharedInt64Atomics = false;` (`SupportsShaderInt64 && desc.shaderFeatures.atomicsSharedI64`)
+- `RHITextureFormat::R64_UINT` (`bpp = 8u`, mapping to `nri::Format::R64_UINT`, guarded by `SupportsImageInt64Atomics`, plus `bytesPerTexel = 8` in `RenderTransientGraph.cpp`).
+- Conditional `-fspv-extension=SPV_EXT_shader_image_int64` in `RHIShader.cpp` if DXC requires it for SM `6_6` SPIR-V `RWTexture2D<uint64_t>`.
 
 Extend `BackendFeature` ([`RenderBackendPolicy.hpp`](../../../Engine/Renderer/include/Kite/RenderBackendPolicy.hpp)):
 - `SoftwareRasterizer64` — enabled when `SupportsComputeShaders && SupportsShaderInt64 && (SupportsImageInt64Atomics || SupportsBufferInt64Atomics)` and `SupportsVisibilityBufferFormats`.
