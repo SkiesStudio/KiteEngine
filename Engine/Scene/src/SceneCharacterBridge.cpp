@@ -25,7 +25,16 @@ namespace {
         // 1. Kinematic Character Controller Initialization
         if (physicsScene) {
             auto ccView = registry.view<CharacterControllerComponent, TransformComponent>();
-            for (auto entityID : ccView) {
+            std::vector<entt::entity> ccEntities;
+            ccEntities.reserve(ccView.size_hint());
+            for (auto entityID : ccView) ccEntities.push_back(entityID);
+            std::sort(ccEntities.begin(), ccEntities.end(), [&](entt::entity a, entt::entity b) {
+                const u64 ua = registry.all_of<IDComponent>(a) ? static_cast<u64>(registry.get<IDComponent>(a).ID) : 0ull;
+                const u64 ub = registry.all_of<IDComponent>(b) ? static_cast<u64>(registry.get<IDComponent>(b).ID) : 0ull;
+                if (ua != ub) return ua < ub;
+                return entt::to_entity(a) < entt::to_entity(b);
+            });
+            for (auto entityID : ccEntities) {
                 auto& ccc = ccView.get<CharacterControllerComponent>(entityID);
                 const auto& tc = ccView.get<TransformComponent>(entityID);
                 ccc.Settings.LayerIndex = GetEntityLayerIndex(registry, entityID);
@@ -61,7 +70,16 @@ namespace {
         const float dt = fixedDt.GetSeconds();
 
         auto ccView = registry.view<CharacterControllerComponent, TransformComponent>();
-        for (auto entityID : ccView) {
+        std::vector<entt::entity> ccEntities;
+        ccEntities.reserve(ccView.size_hint());
+        for (auto entityID : ccView) ccEntities.push_back(entityID);
+        std::sort(ccEntities.begin(), ccEntities.end(), [&](entt::entity a, entt::entity b) {
+            const u64 ua = registry.all_of<IDComponent>(a) ? static_cast<u64>(registry.get<IDComponent>(a).ID) : 0ull;
+            const u64 ub = registry.all_of<IDComponent>(b) ? static_cast<u64>(registry.get<IDComponent>(b).ID) : 0ull;
+            if (ua != ub) return ua < ub;
+            return entt::to_entity(a) < entt::to_entity(b);
+        });
+        for (auto entityID : ccEntities) {
             auto& ccc = ccView.get<CharacterControllerComponent>(entityID);
             auto& tc = ccView.get<TransformComponent>(entityID);
 
@@ -146,7 +164,16 @@ namespace {
 
         // Sync physics telemetry onto AnimatorComponent parameters; VFX runs post-pose/socket in UpdateAnimationAndVFX.
         auto ccView = registry.view<CharacterControllerComponent, TransformComponent>();
-        for (auto entityID : ccView) {
+        std::vector<entt::entity> ccEntities;
+        ccEntities.reserve(ccView.size_hint());
+        for (auto entityID : ccView) ccEntities.push_back(entityID);
+        std::sort(ccEntities.begin(), ccEntities.end(), [&](entt::entity a, entt::entity b) {
+            const u64 ua = registry.all_of<IDComponent>(a) ? static_cast<u64>(registry.get<IDComponent>(a).ID) : 0ull;
+            const u64 ub = registry.all_of<IDComponent>(b) ? static_cast<u64>(registry.get<IDComponent>(b).ID) : 0ull;
+            if (ua != ub) return ua < ub;
+            return entt::to_entity(a) < entt::to_entity(b);
+        });
+        for (auto entityID : ccEntities) {
             if (!IsEntityActive(registry, entityID, isRuntime)) continue;
             const auto& ccc = ccView.get<CharacterControllerComponent>(entityID);
 

@@ -158,7 +158,7 @@ namespace Kite {
             glm::quat entityRot(1.0f, 0.0f, 0.0f, 0.0f);
             ExtractRigidTransform(entityWorld, entityPos, entityRot);
             const glm::mat4 entityRigid = ComposeRigid(entityPos, entityRot);
-            outRootOffset = ToJolt(entityPos);
+            outRootOffset = ToJoltRVec3(entityPos);
 
             outJointMatrices.resize(Parts.size());
             for (size_t i = 0; i < Parts.size(); ++i) {
@@ -248,7 +248,7 @@ namespace Kite {
 
             auto& part = settings->mParts[i];
             part.SetShape(shape);
-            part.mPosition = ToJolt(bodyWorldPos);
+            part.mPosition = ToJoltRVec3(bodyWorldPos);
             part.mRotation = ToJolt(bodyWorldRot);
             part.mMotionType = (desc.InitialDriveMode == RagdollDriveMode::Kinematic)
                 ? JPH::EMotionType::Kinematic
@@ -277,7 +277,7 @@ namespace Kite {
 
                 JPH::Ref<JPH::SwingTwistConstraintSettings> st = new JPH::SwingTwistConstraintSettings();
                 st->mSpace = JPH::EConstraintSpace::WorldSpace;
-                st->mPosition1 = st->mPosition2 = ToJolt(boneWorldPos);
+                st->mPosition1 = st->mPosition2 = ToJoltRVec3(boneWorldPos);
                 st->mTwistAxis1 = st->mTwistAxis2 = ToJolt(worldTwist);
                 st->mPlaneAxis1 = st->mPlaneAxis2 = ToJolt(worldPlane);
                 st->mNormalHalfConeAngle = glm::radians(std::clamp(partDesc.NormalHalfConeDeg, 0.0f, 180.0f));

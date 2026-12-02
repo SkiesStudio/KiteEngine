@@ -152,7 +152,7 @@ namespace Kite {
         }
 
         m_ContactListener = std::make_unique<CharacterContactListenerImpl>(this);
-        m_Character = new JPH::CharacterVirtual(&charSettings, ToJolt(position), ToJolt(rotation), m_Settings.UserData, &m_Scene.GetSystem());
+        m_Character = new JPH::CharacterVirtual(&charSettings, ToJoltRVec3(position), ToJolt(rotation), m_Settings.UserData, &m_Scene.GetSystem());
         m_Character->SetListener(m_ContactListener.get());
         if (m_Character && !m_Character->GetInnerBodyID().IsInvalid()) {
             auto& bi = m_Scene.GetBodyInterface();
@@ -343,7 +343,7 @@ namespace Kite {
         m_TimeSinceGrounded = 999.0f;
         m_HasJumpedSinceGrounded = false;
         if (m_Character) {
-            m_Character->SetPosition(ToJolt(position));
+            m_Character->SetPosition(ToJoltRVec3(position));
         }
     }
 

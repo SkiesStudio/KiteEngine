@@ -16,7 +16,9 @@
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
 #include <limits>
@@ -410,6 +412,302 @@ namespace {
         std::cout << "[PASS] TestScriptableEntityPhysicsHelpersAndABIv5" << std::endl;
     }
 
+    bool BitEqualVec3(const glm::vec3& a, const glm::vec3& b) {
+        return std::memcmp(&a, &b, sizeof(glm::vec3)) == 0;
+    }
+
+    bool BitEqualQuat(const glm::quat& a, const glm::quat& b) {
+        return std::memcmp(&a, &b, sizeof(glm::quat)) == 0;
+    }
+
+    struct BodySnapshot {
+        glm::vec3 Pos{ 0.0f };
+        glm::quat Rot{ 1.0f, 0.0f, 0.0f, 0.0f };
+        glm::vec3 LinVel{ 0.0f };
+        glm::vec3 AngVel{ 0.0f };
+    };
+
+    std::vector<Kite::PhysicsBodyHandle> BuildDeterministicSceneFixture(Kite::PhysicsScene& physics) {
+        std::vector<Kite::PhysicsBodyHandle> dynamicHandles;
+
+        Kite::BoxBodyProps floorProps;
+        floorProps.Position = glm::vec3(0.0f, -0.5f, 0.0f);
+        floorProps.HalfExtent = glm::vec3(30.0f, 0.5f, 30.0f);
+        floorProps.IsDynamic = false;
+        KITE_TEST_CHECK(!physics.CreateBox(floorProps).IsInvalid());
+
+        Kite::BoxBodyProps rampProps;
+        rampProps.Position = glm::vec3(0.0f, 1.5f, 0.0f);
+        rampProps.HalfExtent = glm::vec3(4.0f, 0.25f, 3.0f);
+        rampProps.Rotation = glm::angleAxis(glm::radians(14.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+        rampProps.IsDynamic = false;
+        KITE_TEST_CHECK(!physics.CreateBox(rampProps).IsInvalid());
+
+        for (int i = 0; i < 5; ++i) {
+            Kite::BoxBodyProps box;
+            box.Position = glm::vec3(-1.5f + 0.12f * static_cast<float>(i), 2.8f + 1.05f * static_cast<float>(i), 0.0f);
+            box.HalfExtent = glm::vec3(0.45f, 0.45f, 0.45f);
+            box.IsDynamic = true;
+            box.Mass = 2.0f + 0.5f * static_cast<float>(i);
+            box.Friction = 0.6f;
+            box.Restitution = 0.1f;
+            box.AllowSleeping = false;
+            const auto h = physics.CreateBox(box);
+            KITE_TEST_CHECK(!h.IsInvalid());
+            dynamicHandles.emplace_back(h.GetIndexAndSequenceNumber());
+        }
+
+        Kite::SphereBodyProps sphere;
+        sphere.Position = glm::vec3(-2.5f, 5.0f, 0.4f);
+        sphere.Radius = 0.5f;
+        sphere.IsDynamic = true;
+        sphere.Mass = 3.0f;
+        sphere.Restitution = 0.35f;
+        sphere.AllowSleeping = false;
+        const auto sphereHandle = physics.CreateSphere(sphere);
+        KITE_TEST_CHECK(!sphereHandle.IsInvalid());
+        dynamicHandles.emplace_back(sphereHandle.GetIndexAndSequenceNumber());
+
+        Kite::BoxBodyProps anchor;
+        anchor.Position = glm::vec3(3.0f, 5.0f, 0.0f);
+        anchor.HalfExtent = glm::vec3(0.25f);
+        anchor.IsDynamic = false;
+        const auto anchorHandle = physics.CreateBox(anchor);
+        KITE_TEST_CHECK(!anchorHandle.IsInvalid());
+
+        Kite::BoxBodyProps pendulum;
+        pendulum.Position = glm::vec3(4.2f, 5.0f, 0.0f);
+        pendulum.HalfExtent = glm::vec3(0.8f, 0.2f, 0.2f);
+        pendulum.IsDynamic = true;
+        pendulum.Mass = 2.5f;
+        pendulum.AllowSleeping = false;
+        const auto pendulumHandle = physics.CreateBox(pendulum);
+        KITE_TEST_CHECK(!pendulumHandle.IsInvalid());
+        dynamicHandles.emplace_back(pendulumHandle.GetIndexAndSequenceNumber());
+
+        Kite::HingeConstraintDesc hinge;
+        hinge.BodyA = Kite::PhysicsBodyHandle{ anchorHandle.GetIndexAndSequenceNumber() };
+        hinge.BodyB = Kite::PhysicsBodyHandle{ pendulumHandle.GetIndexAndSequenceNumber() };
+        hinge.WorldAnchorA = glm::vec3(3.0f, 5.0f, 0.0f);
+        hinge.WorldAnchorB = glm::vec3(3.0f, 5.0f, 0.0f);
+        hinge.WorldHingeAxisA = glm::vec3(0.0f, 0.0f, 1.0f);
+        hinge.WorldNormalAxisA = glm::vec3(1.0f, 0.0f, 0.0f);
+        hinge.WorldHingeAxisB = glm::vec3(0.0f, 0.0f, 1.0f);
+        hinge.WorldNormalAxisB = glm::vec3(1.0f, 0.0f, 0.0f);
+        KITE_TEST_CHECK(physics.CreateHingeConstraint(hinge).IsValid());
+
+        return dynamicHandles;
+    }
+
+    std::vector<BodySnapshot> CaptureBodySnapshots(const Kite::PhysicsScene& physics,
+                                                   const std::vector<Kite::PhysicsBodyHandle>& handles) {
+        std::vector<BodySnapshot> out;
+        out.reserve(handles.size());
+        for (const auto& h : handles) {
+            BodySnapshot s;
+            s.Pos = physics.GetBodyPosition(h);
+            s.Rot = physics.GetBodyRotation(h);
+            s.LinVel = physics.GetLinearVelocity(h);
+            s.AngVel = physics.GetAngularVelocity(h);
+            out.push_back(s);
+        }
+        return out;
+    }
+
+    void TestDeterministicReplayAndStateRecorder() {
+        std::cout << "[RUN] TestDeterministicReplayAndStateRecorder..." << std::endl;
+        Kite::PhysicsSettings settings;
+        KITE_TEST_CHECK(settings.DeterministicSimulation);
+        KITE_TEST_CHECK(Kite::PhysicsScene::IsDeterministicBuildEnabled());
+
+        std::vector<Kite::u8> snapshotBytes;
+        std::vector<BodySnapshot> run1Final;
+
+        {
+            Kite::PhysicsScene physicsA(settings);
+            const auto handlesA = BuildDeterministicSceneFixture(physicsA);
+            KITE_TEST_CHECK(!physicsA.RestoreState({}));
+
+            for (int tick = 0; tick < 120; ++tick) {
+                physicsA.Step(Kite::Timestep(1.0f / 60.0f), 1);
+            }
+            KITE_TEST_CHECK(physicsA.SaveState(snapshotBytes));
+            KITE_TEST_CHECK(!snapshotBytes.empty());
+
+            for (int tick = 120; tick < 240; ++tick) {
+                physicsA.Step(Kite::Timestep(1.0f / 60.0f), 1);
+            }
+            run1Final = CaptureBodySnapshots(physicsA, handlesA);
+
+            KITE_TEST_CHECK(physicsA.RestoreState(snapshotBytes));
+            for (int tick = 120; tick < 240; ++tick) {
+                physicsA.Step(Kite::Timestep(1.0f / 60.0f), 1);
+            }
+            const auto replayFinal = CaptureBodySnapshots(physicsA, handlesA);
+            KITE_TEST_CHECK(replayFinal.size() == run1Final.size());
+            for (size_t i = 0; i < run1Final.size(); ++i) {
+                KITE_TEST_CHECK(BitEqualVec3(run1Final[i].Pos, replayFinal[i].Pos));
+                KITE_TEST_CHECK(BitEqualQuat(run1Final[i].Rot, replayFinal[i].Rot));
+                KITE_TEST_CHECK(BitEqualVec3(run1Final[i].LinVel, replayFinal[i].LinVel));
+                KITE_TEST_CHECK(BitEqualVec3(run1Final[i].AngVel, replayFinal[i].AngVel));
+            }
+        }
+
+        // Independent PhysicsScene instance must also match tick 240 bit-identically.
+        {
+            Kite::PhysicsScene physicsB(settings);
+            const auto handlesB = BuildDeterministicSceneFixture(physicsB);
+            for (int tick = 0; tick < 240; ++tick) {
+                physicsB.Step(Kite::Timestep(1.0f / 60.0f), 1);
+            }
+            const auto runBFinal = CaptureBodySnapshots(physicsB, handlesB);
+            KITE_TEST_CHECK(runBFinal.size() == run1Final.size());
+            for (size_t i = 0; i < run1Final.size(); ++i) {
+                KITE_TEST_CHECK(BitEqualVec3(run1Final[i].Pos, runBFinal[i].Pos));
+                KITE_TEST_CHECK(BitEqualQuat(run1Final[i].Rot, runBFinal[i].Rot));
+                KITE_TEST_CHECK(BitEqualVec3(run1Final[i].LinVel, runBFinal[i].LinVel));
+                KITE_TEST_CHECK(BitEqualVec3(run1Final[i].AngVel, runBFinal[i].AngVel));
+            }
+        }
+
+        // Cross-Scene reversed entity creation order must stay bit-identical when UUIDs match.
+        {
+            auto buildOrderSensitiveScene = [&](Kite::Scene& scene, bool reverseOrder) {
+                struct Spec {
+                    Kite::UUID Id;
+                    std::string Name;
+                    glm::vec3 Pos;
+                    glm::vec3 HalfExtent;
+                    Kite::BodyMotionType Motion;
+                };
+                std::vector<Spec> specs = {
+                    { Kite::UUID(9001u), "Floor", glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(20.0f, 0.5f, 20.0f), Kite::BodyMotionType::Static },
+                    { Kite::UUID(9002u), "Stack0", glm::vec3(0.0f, 1.5f, 0.0f), glm::vec3(0.5f), Kite::BodyMotionType::Dynamic },
+                    { Kite::UUID(9003u), "Stack1", glm::vec3(0.15f, 2.7f, -0.05f), glm::vec3(0.5f), Kite::BodyMotionType::Dynamic },
+                    { Kite::UUID(9004u), "Stack2", glm::vec3(-0.1f, 3.9f, 0.08f), glm::vec3(0.5f), Kite::BodyMotionType::Dynamic },
+                };
+                if (reverseOrder) {
+                    std::reverse(specs.begin(), specs.end());
+                }
+                for (const auto& s : specs) {
+                    Kite::Entity e = scene.CreateEntityWithUUID(s.Id, s.Name);
+                    auto& tc = e.GetComponent<Kite::TransformComponent>();
+                    tc.Translation = s.Pos;
+                    auto& rb = e.AddComponent<Kite::RigidBody3D>(Kite::PhysicsBodyHandle{}, s.Motion);
+                    rb.Mass = 2.0f;
+                    rb.AllowSleeping = false;
+                    auto& cs = e.AddComponent<Kite::CollisionShape3D>(Kite::CollisionShapeType::Box);
+                    cs.Friction = 0.5f;
+                    cs.HalfExtent = s.HalfExtent;
+                }
+            };
+
+            Kite::Scene sceneFwd;
+            Kite::Scene sceneRev;
+            buildOrderSensitiveScene(sceneFwd, false);
+            buildOrderSensitiveScene(sceneRev, true);
+
+            Kite::PhysicsScene physFwd(settings);
+            Kite::PhysicsScene physRev(settings);
+            sceneFwd.OnRuntimeStart(&physFwd);
+            sceneRev.OnRuntimeStart(&physRev);
+
+            for (int tick = 0; tick < 120; ++tick) {
+                sceneFwd.ExecuteFixedTick(Kite::Timestep(1.0f / 60.0f), &physFwd);
+                sceneRev.ExecuteFixedTick(Kite::Timestep(1.0f / 60.0f), &physRev);
+            }
+
+            for (Kite::u64 uid = 9002u; uid <= 9004u; ++uid) {
+                Kite::Entity ef = sceneFwd.GetEntityByUUID(Kite::UUID(uid));
+                Kite::Entity er = sceneRev.GetEntityByUUID(Kite::UUID(uid));
+                KITE_TEST_CHECK(ef && er);
+                const auto& tf = ef.GetComponent<Kite::TransformComponent>();
+                const auto& tr = er.GetComponent<Kite::TransformComponent>();
+                KITE_TEST_CHECK(BitEqualVec3(tf.Translation, tr.Translation));
+                KITE_TEST_CHECK(BitEqualQuat(tf.Rotation, tr.Rotation));
+                const auto hf = ef.GetComponent<Kite::RigidBody3D>().RuntimeBodyID;
+                const auto hr = er.GetComponent<Kite::RigidBody3D>().RuntimeBodyID;
+                KITE_TEST_CHECK(BitEqualVec3(physFwd.GetLinearVelocity(hf), physRev.GetLinearVelocity(hr)));
+                KITE_TEST_CHECK(BitEqualVec3(physFwd.GetAngularVelocity(hf), physRev.GetAngularVelocity(hr)));
+            }
+
+            sceneFwd.OnRuntimeStop();
+            sceneRev.OnRuntimeStop();
+        }
+
+        std::cout << "[PASS] TestDeterministicReplayAndStateRecorder" << std::endl;
+    }
+
+    void TestLargeWorldCoordinatePrecision() {
+        std::cout << "[RUN] TestLargeWorldCoordinatePrecision..." << std::endl;
+        Kite::PhysicsSettings settings;
+        Kite::PhysicsScene physics(settings);
+
+        const glm::vec3 worldBase(2048.0f, 10.0f, -2048.0f);
+        Kite::BoxBodyProps floorProps;
+        floorProps.Position = worldBase;
+        floorProps.HalfExtent = glm::vec3(15.0f, 0.5f, 15.0f);
+        floorProps.IsDynamic = false;
+        KITE_TEST_CHECK(!physics.CreateBox(floorProps).IsInvalid());
+
+        Kite::SphereBodyProps ballProps;
+        ballProps.Position = worldBase + glm::vec3(0.0f, 2.0f, 0.0f);
+        ballProps.Radius = 0.5f;
+        ballProps.IsDynamic = true;
+        ballProps.Mass = 1.5f;
+        const auto ball = physics.CreateSphere(ballProps);
+        KITE_TEST_CHECK(!ball.IsInvalid());
+
+        for (int tick = 0; tick < 90; ++tick) {
+            physics.Step(Kite::Timestep(1.0f / 60.0f), 1);
+        }
+
+        const glm::vec3 settled = physics.GetBodyPosition(ball);
+        KITE_TEST_CHECK(std::abs(settled.y - (worldBase.y + 1.0f)) < 0.05f);
+
+        Kite::RayCastHit hit;
+        const bool rayHit = physics.CastRay(
+            worldBase + glm::vec3(0.0f, 5.0f, 0.0f),
+            glm::vec3(0.0f, -1.0f, 0.0f),
+            10.0f,
+            hit);
+        KITE_TEST_CHECK(rayHit);
+        KITE_TEST_CHECK(hit.HitBodyID == ball);
+        KITE_TEST_CHECK(glm::distance(hit.Position, settled + glm::vec3(0.0f, 0.5f, 0.0f)) < 0.05f);
+
+        if (Kite::PhysicsScene::IsDoublePrecisionEnabled()) {
+            const glm::vec3 farBase(100000.0f, 10.0f, -100000.0f);
+            Kite::BoxBodyProps farFloor;
+            farFloor.Position = farBase;
+            farFloor.HalfExtent = glm::vec3(15.0f, 0.5f, 15.0f);
+            farFloor.IsDynamic = false;
+            KITE_TEST_CHECK(!physics.CreateBox(farFloor).IsInvalid());
+
+            Kite::SphereBodyProps farBallProps;
+            farBallProps.Position = farBase + glm::vec3(0.0f, 2.0f, 0.0f);
+            farBallProps.Radius = 0.5f;
+            farBallProps.IsDynamic = true;
+            farBallProps.Mass = 1.5f;
+            const auto farBall = physics.CreateSphere(farBallProps);
+            KITE_TEST_CHECK(!farBall.IsInvalid());
+            for (int tick = 0; tick < 90; ++tick) {
+                physics.Step(Kite::Timestep(1.0f / 60.0f), 1);
+            }
+            const glm::vec3 farSettled = physics.GetBodyPosition(farBall);
+            KITE_TEST_CHECK(std::abs(farSettled.y - (farBase.y + 1.0f)) < 0.03f);
+            Kite::RayCastHit farHit;
+            KITE_TEST_CHECK(physics.CastRay(
+                farBase + glm::vec3(0.0f, 5.0f, 0.0f),
+                glm::vec3(0.0f, -1.0f, 0.0f),
+                10.0f,
+                farHit));
+            KITE_TEST_CHECK(farHit.HitBodyID == farBall);
+        }
+
+        std::cout << "[PASS] TestLargeWorldCoordinatePrecision (DoublePrecision="
+                  << (Kite::PhysicsScene::IsDoublePrecisionEnabled() ? "ON" : "OFF") << ")" << std::endl;
+    }
+
 } // namespace
 
 int main() {
@@ -422,6 +720,8 @@ int main() {
     TestVelocityClampsAllowSleepingAndSerialization();
     TestForceTorqueImpulseAndDormancySafeQueues();
     TestScriptableEntityPhysicsHelpersAndABIv5();
+    TestDeterministicReplayAndStateRecorder();
+    TestLargeWorldCoordinatePrecision();
 
     Kite::PhysicsEngine::Shutdown();
     Kite::JobSystem::Shutdown();

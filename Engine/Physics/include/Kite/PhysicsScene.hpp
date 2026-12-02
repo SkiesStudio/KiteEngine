@@ -46,7 +46,7 @@ namespace Kite {
         f32 BounceVelocityThreshold = 1.0f;
         f32 PenetrationSlop = 0.02f;
         bool AllowSleepingByDefault = true;
-        bool DeterministicSimulation = false;
+        bool DeterministicSimulation = true;
     };
 
     struct PhysicsStepTelemetry {
@@ -743,6 +743,15 @@ namespace Kite {
 
         std::weak_ptr<std::atomic<bool>> GetAliveToken() const { return m_AliveToken; }
         u32 AllocateCollisionGroupID() { return m_NextCollisionGroupID.fetch_add(1u, std::memory_order_relaxed); }
+
+        /// Serializes full deterministic Jolt PhysicsSystem state (bodies, contacts, constraints, warm-start impulses).
+        bool SaveState(std::vector<u8>& outBytes) const;
+
+        /// Restores full PhysicsSystem state captured by SaveState(). Returns false if deserialization fails.
+        bool RestoreState(std::span<const u8> bytes);
+
+        static bool IsDoublePrecisionEnabled();
+        static bool IsDeterministicBuildEnabled();
 
     private:
         enum class PendingActionKind : u8 {

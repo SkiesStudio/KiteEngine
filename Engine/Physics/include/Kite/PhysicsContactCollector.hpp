@@ -123,12 +123,12 @@ namespace Kite {
                 query.BodyB = inBody2.GetID();
                 query.UserDataA = inBody1.GetUserData();
                 query.UserDataB = inBody2.GetUserData();
-                query.PositionA = ToGlm(JPH::Vec3(inBody1.GetPosition()));
-                query.PositionB = ToGlm(JPH::Vec3(inBody2.GetPosition()));
+                query.PositionA = ToGlm(inBody1.GetPosition());
+                query.PositionB = ToGlm(inBody2.GetPosition());
                 query.LinearVelocityA = ToGlm(inBody1.GetLinearVelocity());
                 query.LinearVelocityB = ToGlm(inBody2.GetLinearVelocity());
-                query.ContactPointA = ToGlm(JPH::Vec3(inBaseOffset) + inCollisionResult.mContactPointOn1);
-                query.ContactPointB = ToGlm(JPH::Vec3(inBaseOffset) + inCollisionResult.mContactPointOn2);
+                query.ContactPointA = ToGlm(inBaseOffset + JPH::RVec3(inCollisionResult.mContactPointOn1));
+                query.ContactPointB = ToGlm(inBaseOffset + JPH::RVec3(inCollisionResult.mContactPointOn2));
                 const float penLenSq = inCollisionResult.mPenetrationAxis.LengthSq();
                 query.SeparationNormalForA = (penLenSq > 1e-12f)
                     ? glm::normalize(-ToGlm(inCollisionResult.mPenetrationAxis))
@@ -531,7 +531,7 @@ namespace Kite {
             rec.SubShapeIndexB = body1IsLow ? inCollisionResult.mSubShapeID2.GetValue() : inCollisionResult.mSubShapeID1.GetValue();
             rec.IsTrigger = true;
             rec.IsPersisted = false;
-            rec.Point = ToGlm(JPH::Vec3(inBaseOffset) + inCollisionResult.mContactPointOn1);
+            rec.Point = ToGlm(inBaseOffset + JPH::RVec3(inCollisionResult.mContactPointOn1));
             const float penLenSq = inCollisionResult.mPenetrationAxis.LengthSq();
             const glm::vec3 worldNormal = (penLenSq > 1e-12f)
                 ? glm::normalize(-ToGlm(inCollisionResult.mPenetrationAxis))

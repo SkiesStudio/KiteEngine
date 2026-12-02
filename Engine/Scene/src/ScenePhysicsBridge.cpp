@@ -529,7 +529,18 @@ namespace Kite {
 
         constexpr float kTeleportThresholdSq = 25.0f; // > 5m in a single fixed tick snaps cleanly instead of extreme velocity
         const bool isRuntime = scene.IsRuntimeSimulationActive();
+        std::vector<entt::entity> sortedKinematics;
+        sortedKinematics.reserve(bodyIndex.KinematicEntities.size());
         for (const entt::entity entity : bodyIndex.KinematicEntities) {
+            sortedKinematics.push_back(entity);
+        }
+        std::sort(sortedKinematics.begin(), sortedKinematics.end(), [&](entt::entity a, entt::entity b) {
+            const u64 ua = registry.all_of<IDComponent>(a) ? static_cast<u64>(registry.get<IDComponent>(a).ID) : 0ull;
+            const u64 ub = registry.all_of<IDComponent>(b) ? static_cast<u64>(registry.get<IDComponent>(b).ID) : 0ull;
+            if (ua != ub) return ua < ub;
+            return entt::to_entity(a) < entt::to_entity(b);
+        });
+        for (const entt::entity entity : sortedKinematics) {
             if (!registry.valid(entity) || !registry.all_of<RigidBody3D, TransformComponent>(entity)) continue;
             if (registry.all_of<CharacterControllerComponent>(entity)) continue;
             const auto& rb = registry.get<RigidBody3D>(entity);
@@ -657,8 +668,19 @@ namespace Kite {
 
         auto& registry = scene.GetRegistry();
         const bool isRuntime = scene.IsRuntimeSimulationActive();
+        std::vector<entt::entity> entities;
+        entities.reserve(registry.storage<RigidBody3D>().size());
         auto view = registry.view<RigidBody3D, TransformComponent>();
         for (auto entity : view) {
+            entities.push_back(entity);
+        }
+        std::sort(entities.begin(), entities.end(), [&](entt::entity a, entt::entity b) {
+            const u64 ua = registry.all_of<IDComponent>(a) ? static_cast<u64>(registry.get<IDComponent>(a).ID) : 0ull;
+            const u64 ub = registry.all_of<IDComponent>(b) ? static_cast<u64>(registry.get<IDComponent>(b).ID) : 0ull;
+            if (ua != ub) return ua < ub;
+            return entt::to_entity(a) < entt::to_entity(b);
+        });
+        for (auto entity : entities) {
             const auto& rb = view.get<RigidBody3D>(entity);
             if (!rb.RuntimeBodyID.IsInvalid() && physicsScene->IsBodyAlive(rb.RuntimeBodyID)) {
                 glm::vec3 worldPos(0.0f);

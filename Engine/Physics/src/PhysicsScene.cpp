@@ -44,6 +44,7 @@
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Body/BodyLockMulti.h>
+#include <Jolt/Physics/StateRecorderImpl.h>
 
 #include <thread>
 #include <algorithm>
@@ -229,6 +230,66 @@ namespace Kite {
                 }
             }
         }
+    }
+
+    bool PhysicsScene::SaveState(std::vector<u8>& outBytes) const {
+        outBytes.clear();
+        if (!JobSystem::IsMainThread() || JobSystem::GetActiveTaskDepth() > 0 || m_IsStepping.load(std::memory_order_acquire)) {
+            KITE_CORE_ERROR("PhysicsScene::SaveState rejected outside an owner-thread boundary or during Step");
+            return false;
+        }
+        JPH::StateRecorderImpl recorder;
+        m_PhysicsSystem.SaveState(recorder, JPH::EStateRecorderState::All);
+        if (recorder.IsFailed()) {
+            KITE_CORE_ERROR("PhysicsScene::SaveState failed inside Jolt StateRecorder");
+            return false;
+        }
+        const std::string data = recorder.GetData();
+        outBytes.assign(reinterpret_cast<const u8*>(data.data()), reinterpret_cast<const u8*>(data.data() + data.size()));
+        return true;
+    }
+
+    bool PhysicsScene::RestoreState(std::span<const u8> bytes) {
+        if (!JobSystem::IsMainThread() || JobSystem::GetActiveTaskDepth() > 0 || m_IsStepping.load(std::memory_order_acquire)) {
+            KITE_CORE_ERROR("PhysicsScene::RestoreState rejected outside an owner-thread boundary or during Step");
+            return false;
+        }
+        if (bytes.empty()) {
+            return false;
+        }
+        JPH::StateRecorderImpl recorder;
+        recorder.WriteBytes(bytes.data(), bytes.size());
+        recorder.Rewind();
+        const bool restored = m_PhysicsSystem.RestoreState(recorder);
+        if (!restored || recorder.IsFailed()) {
+            KITE_CORE_ERROR("PhysicsScene::RestoreState failed to restore snapshot ({0} bytes)", bytes.size());
+            return false;
+        }
+        {
+            std::lock_guard<std::mutex> lock(m_ImpulseMutex);
+            m_PendingImpulses.clear();
+        }
+        m_ContactCollector.Clear();
+        std::vector<BodyID> discardedActivations;
+        m_ActivationListener.Drain(discardedActivations);
+        m_PhysicsSystem.OptimizeBroadPhase();
+        return true;
+    }
+
+    bool PhysicsScene::IsDoublePrecisionEnabled() {
+#ifdef JPH_DOUBLE_PRECISION
+        return true;
+#else
+        return false;
+#endif
+    }
+
+    bool PhysicsScene::IsDeterministicBuildEnabled() {
+#ifdef JPH_CROSS_PLATFORM_DETERMINISTIC
+        return true;
+#else
+        return false;
+#endif
     }
 
     void PhysicsScene::DrawDebug(JPH::DebugRenderer &renderer, const PhysicsDrawSettings &settings) {
@@ -593,7 +654,7 @@ namespace Kite {
             const bool isMoving = (motionType != JPH::EMotionType::Static);
             const JPH::ObjectLayer layer = Layers::Make(isMoving, layerIndex);
 
-            JPH::BodyCreationSettings bodySettings(finalShape.GetPtr(), ToJolt(position),
+            JPH::BodyCreationSettings bodySettings(finalShape.GetPtr(), ToJoltRVec3(position),
                                                    ToJolt(SanitizeQuatLocal(rotation)), motionType, layer);
             bodySettings.mFriction = std::max(0.0f, std::isfinite(friction) ? friction : 0.5f);
             bodySettings.mRestitution = std::clamp(std::isfinite(restitution) ? restitution : 0.0f, 0.0f, 1.0f);
@@ -1161,7 +1222,7 @@ namespace Kite {
                     bi.AddForce(request.Body, ToJolt(request.Impulse));
                     break;
                 case PendingActionKind::ForceAtPosition:
-                    bi.AddForce(request.Body, ToJolt(request.Impulse), ToJolt(request.WorldPosition));
+                    bi.AddForce(request.Body, ToJolt(request.Impulse), ToJoltRVec3(request.WorldPosition));
                     break;
                 case PendingActionKind::Torque:
                     bi.AddTorque(request.Body, ToJolt(request.Impulse));
@@ -1170,7 +1231,7 @@ namespace Kite {
                     bi.AddImpulse(request.Body, ToJolt(request.Impulse));
                     break;
                 case PendingActionKind::ImpulseAtPosition:
-                    bi.AddImpulse(request.Body, ToJolt(request.Impulse), ToJolt(request.WorldPosition));
+                    bi.AddImpulse(request.Body, ToJolt(request.Impulse), ToJoltRVec3(request.WorldPosition));
                     break;
                 case PendingActionKind::AngularImpulse:
                     bi.AddAngularImpulse(request.Body, ToJolt(request.Impulse));
@@ -1731,7 +1792,7 @@ namespace Kite {
         auto &bi = m_PhysicsSystem.GetBodyInterface();
         const JPH::EActivation activationMode =
             (activate && bi.IsAdded(bodyID)) ? JPH::EActivation::Activate : JPH::EActivation::DontActivate;
-        bi.SetPositionAndRotation(bodyID, ToJolt(position), ToJolt(rotation), activationMode);
+        bi.SetPositionAndRotation(bodyID, ToJoltRVec3(position), ToJolt(rotation), activationMode);
     }
 
     void PhysicsScene::MoveKinematic(BodyID bodyID, const glm::vec3 &targetPosition,
@@ -1746,7 +1807,7 @@ namespace Kite {
             if (!lock.Succeeded() || lock.GetBody().IsStatic())
                 return;
         }
-        bi.MoveKinematic(bodyID, ToJolt(targetPosition), ToJolt(SanitizeQuatLocal(targetRotation)), deltaTime);
+        bi.MoveKinematic(bodyID, ToJoltRVec3(targetPosition), ToJolt(SanitizeQuatLocal(targetRotation)), deltaTime);
     }
 
     glm::vec3 PhysicsScene::GetLinearVelocity(BodyID bodyID) const {
@@ -1764,7 +1825,7 @@ namespace Kite {
     glm::vec3 PhysicsScene::GetPointVelocity(BodyID bodyID, const glm::vec3& worldPosition) const {
         if (!IsBodyAlive(bodyID) || !IsFiniteVec3Local(worldPosition))
             return glm::vec3(0.0f);
-        return ToGlm(m_PhysicsSystem.GetBodyInterface().GetPointVelocity(bodyID, ToJolt(worldPosition)));
+        return ToGlm(m_PhysicsSystem.GetBodyInterface().GetPointVelocity(bodyID, ToJoltRVec3(worldPosition)));
     }
 
     void PhysicsScene::AddForce(BodyID bodyID, const glm::vec3& force) {
@@ -1786,7 +1847,7 @@ namespace Kite {
             EnqueueAction(bodyID, PendingActionKind::ForceAtPosition, force, worldPosition);
             return;
         }
-        bi.AddForce(bodyID, ToJolt(force), ToJolt(worldPosition));
+        bi.AddForce(bodyID, ToJolt(force), ToJoltRVec3(worldPosition));
     }
 
     void PhysicsScene::AddTorque(BodyID bodyID, const glm::vec3& torque) {
@@ -1819,7 +1880,7 @@ namespace Kite {
             EnqueueAction(bodyID, PendingActionKind::ImpulseAtPosition, impulse, worldPosition);
             return;
         }
-        bi.AddImpulse(bodyID, ToJolt(impulse), ToJolt(worldPosition));
+        bi.AddImpulse(bodyID, ToJolt(impulse), ToJoltRVec3(worldPosition));
     }
 
     void PhysicsScene::AddAngularImpulse(BodyID bodyID, const glm::vec3& angularImpulse) {
@@ -2189,10 +2250,10 @@ namespace Kite {
         JPH::FixedConstraintSettings settings;
         settings.mSpace = JPH::EConstraintSpace::WorldSpace;
         settings.mAutoDetectPoint = false;
-        settings.mPoint1 = ToJolt(SafeFiniteOrDefault(desc.WorldAnchorA, glm::vec3(0.0f)));
+        settings.mPoint1 = ToJoltRVec3(SafeFiniteOrDefault(desc.WorldAnchorA, glm::vec3(0.0f)));
         settings.mAxisX1 = ToJolt(x1);
         settings.mAxisY1 = ToJolt(y1);
-        settings.mPoint2 = ToJolt(SafeFiniteOrDefault(desc.WorldAnchorB, glm::vec3(0.0f)));
+        settings.mPoint2 = ToJoltRVec3(SafeFiniteOrDefault(desc.WorldAnchorB, glm::vec3(0.0f)));
         settings.mAxisX2 = ToJolt(x2);
         settings.mAxisY2 = ToJolt(y2);
 
@@ -2224,10 +2285,10 @@ namespace Kite {
 
         JPH::HingeConstraintSettings settings;
         settings.mSpace = JPH::EConstraintSpace::WorldSpace;
-        settings.mPoint1 = ToJolt(SafeFiniteOrDefault(desc.WorldAnchorA, glm::vec3(0.0f)));
+        settings.mPoint1 = ToJoltRVec3(SafeFiniteOrDefault(desc.WorldAnchorA, glm::vec3(0.0f)));
         settings.mHingeAxis1 = ToJolt(hingeA);
         settings.mNormalAxis1 = ToJolt(normA);
-        settings.mPoint2 = ToJolt(SafeFiniteOrDefault(desc.WorldAnchorB, glm::vec3(0.0f)));
+        settings.mPoint2 = ToJoltRVec3(SafeFiniteOrDefault(desc.WorldAnchorB, glm::vec3(0.0f)));
         settings.mHingeAxis2 = ToJolt(hingeB);
         settings.mNormalAxis2 = ToJolt(normB);
         settings.mLimitsMin = minRad;
@@ -2265,10 +2326,10 @@ namespace Kite {
         JPH::SliderConstraintSettings settings;
         settings.mSpace = JPH::EConstraintSpace::WorldSpace;
         settings.mAutoDetectPoint = false;
-        settings.mPoint1 = ToJolt(SafeFiniteOrDefault(desc.WorldAnchorA, glm::vec3(0.0f)));
+        settings.mPoint1 = ToJoltRVec3(SafeFiniteOrDefault(desc.WorldAnchorA, glm::vec3(0.0f)));
         settings.mSliderAxis1 = ToJolt(axisA);
         settings.mNormalAxis1 = ToJolt(normA);
-        settings.mPoint2 = ToJolt(SafeFiniteOrDefault(desc.WorldAnchorB, glm::vec3(0.0f)));
+        settings.mPoint2 = ToJoltRVec3(SafeFiniteOrDefault(desc.WorldAnchorB, glm::vec3(0.0f)));
         settings.mSliderAxis2 = ToJolt(axisB);
         settings.mNormalAxis2 = ToJolt(normB);
         settings.mLimitsMin = minLimit;
@@ -2301,8 +2362,8 @@ namespace Kite {
 
         JPH::DistanceConstraintSettings settings;
         settings.mSpace = JPH::EConstraintSpace::WorldSpace;
-        settings.mPoint1 = ToJolt(p1);
-        settings.mPoint2 = ToJolt(p2);
+        settings.mPoint1 = ToJoltRVec3(p1);
+        settings.mPoint2 = ToJoltRVec3(p2);
         settings.mMinDistance = minDist;
         settings.mMaxDistance = maxDist;
         if (std::isfinite(desc.SpringFrequency) && desc.SpringFrequency > 0.0f) {
@@ -2338,10 +2399,10 @@ namespace Kite {
 
         JPH::SwingTwistConstraintSettings settings;
         settings.mSpace = JPH::EConstraintSpace::WorldSpace;
-        settings.mPosition1 = ToJolt(SafeFiniteOrDefault(desc.WorldAnchorA, glm::vec3(0.0f)));
+        settings.mPosition1 = ToJoltRVec3(SafeFiniteOrDefault(desc.WorldAnchorA, glm::vec3(0.0f)));
         settings.mTwistAxis1 = ToJolt(twistA);
         settings.mPlaneAxis1 = ToJolt(planeA);
-        settings.mPosition2 = ToJolt(SafeFiniteOrDefault(desc.WorldAnchorB, glm::vec3(0.0f)));
+        settings.mPosition2 = ToJoltRVec3(SafeFiniteOrDefault(desc.WorldAnchorB, glm::vec3(0.0f)));
         settings.mTwistAxis2 = ToJolt(twistB);
         settings.mPlaneAxis2 = ToJolt(planeB);
         settings.mNormalHalfConeAngle = std::clamp(std::isfinite(desc.HalfConeAngleRad) ? desc.HalfConeAngleRad : kPi * 0.25f, 0.0f, kPi);
@@ -2370,10 +2431,10 @@ namespace Kite {
 
         JPH::SixDOFConstraintSettings settings;
         settings.mSpace = JPH::EConstraintSpace::WorldSpace;
-        settings.mPosition1 = ToJolt(SafeFiniteOrDefault(desc.WorldAnchorA, glm::vec3(0.0f)));
+        settings.mPosition1 = ToJoltRVec3(SafeFiniteOrDefault(desc.WorldAnchorA, glm::vec3(0.0f)));
         settings.mAxisX1 = ToJolt(x1);
         settings.mAxisY1 = ToJolt(y1);
-        settings.mPosition2 = ToJolt(SafeFiniteOrDefault(desc.WorldAnchorB, glm::vec3(0.0f)));
+        settings.mPosition2 = ToJoltRVec3(SafeFiniteOrDefault(desc.WorldAnchorB, glm::vec3(0.0f)));
         settings.mAxisX2 = ToJolt(x2);
         settings.mAxisY2 = ToJolt(y2);
 
@@ -2807,7 +2868,7 @@ namespace Kite {
             }
             const float dirLen = glm::length(direction);
             outNormDir = (dirLen > 1e-4f) ? (direction / dirLen) : glm::vec3(0.0f, -1.0f, 0.0f);
-            outRay = JPH::RRayCast(ToJolt(origin), ToJolt(outNormDir * maxDistance));
+            outRay = JPH::RRayCast(ToJoltRVec3(origin), ToJolt(outNormDir * maxDistance));
             outSettings.SetBackFaceMode(filter.HitBackFaces
                 ? JPH::EBackFaceMode::CollideWithBackFaces
                 : JPH::EBackFaceMode::IgnoreBackFaces);
@@ -2846,7 +2907,7 @@ namespace Kite {
                            const JPH::ShapeCastSettings& settings,
                            const PhysicsQueryFilter& filter,
                            CollectorT& collector) {
-            const JPH::RVec3 baseOffset = ToJolt(origin);
+            const JPH::RVec3 baseOffset = ToJoltRVec3(origin);
             const JPH::RMat44 startTransform = JPH::RMat44::sRotationTranslation(
                 ToJolt(SanitizeQuatLocal(orientation)), baseOffset);
             const JPH::RShapeCast shapeCast = JPH::RShapeCast::sFromWorldTransform(
@@ -2867,7 +2928,7 @@ namespace Kite {
             outHits.clear();
             if (!shape || !IsFiniteVec3Local(center)) return false;
 
-            const JPH::RVec3 baseOffset = ToJolt(center);
+            const JPH::RVec3 baseOffset = ToJoltRVec3(center);
             const JPH::RMat44 transform = JPH::RMat44::sRotationTranslation(
                 ToJolt(SanitizeQuatLocal(orientation)), baseOffset);
             JPH::CollideShapeSettings settings;
@@ -3233,7 +3294,7 @@ namespace Kite {
         const QueryShapeFilter shapeFilter(filter.TriggerMode);
 
         m_PhysicsSystem.GetNarrowPhaseQuery().CollidePoint(
-            ToJolt(point), collector, {}, layerFilter, bodyFilter, shapeFilter);
+            ToJoltRVec3(point), collector, {}, layerFilter, bodyFilter, shapeFilter);
         if (!collector.HadHit()) return false;
 
         outHits.reserve(collector.mHits.size());
@@ -3265,7 +3326,7 @@ namespace Kite {
 
         constexpr float kProbeRadius = 0.001f;
         const JPH::SphereShape probe(kProbeRadius);
-        const JPH::RVec3 baseOffset = ToJolt(point);
+        const JPH::RVec3 baseOffset = ToJoltRVec3(point);
         const JPH::RMat44 transform = JPH::RMat44::sTranslation(baseOffset);
         JPH::CollideShapeSettings settings;
         settings.mMaxSeparationDistance = maxDistance;

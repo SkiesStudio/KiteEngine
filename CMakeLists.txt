@@ -15,6 +15,8 @@ option(KITE_BUILD_COOKER "Build Engine/Cooker and standalone Tools/KiteCooker CL
 option(KITE_ENABLE_GL_COMPATIBILITY "Allow the OpenGL compatibility backend" ON)
 option(KITE_ENABLE_PCH "Enable precompiled headers for core libraries and multi-file test targets" ON)
 option(KITE_ENABLE_SCCACHE "Use sccache compiler launcher (uses MSVC /Z7 Embedded debug info)" OFF)
+option(KITE_PHYSICS_DOUBLE_PRECISION "Build Jolt Physics with 64-bit world coordinates (DOUBLE_PRECISION)" OFF)
+option(KITE_PHYSICS_DETERMINISTIC "Enable cross-platform deterministic simulation mode in Jolt Physics" ON)
 set(KITE_RUNTIME_PLUGIN_GRAPH "" CACHE FILEPATH "Validated, frozen Runtime plugin graph")
 
 if(KITE_ENABLE_SCCACHE)
@@ -61,6 +63,8 @@ set(OVERRIDE_CXX_FLAGS OFF CACHE BOOL "" FORCE)
 set(CPP_EXCEPTIONS_ENABLED ON CACHE BOOL "Keep the STL/exception ABI consistent across engine and script modules" FORCE)
 set(ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
 set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
+set(DOUBLE_PRECISION ${KITE_PHYSICS_DOUBLE_PRECISION} CACHE BOOL "Enable double-precision world coordinates in Jolt Physics" FORCE)
+set(CROSS_PLATFORM_DETERMINISTIC ${KITE_PHYSICS_DETERMINISTIC} CACHE BOOL "Enable cross-platform deterministic physics in Jolt Physics" FORCE)
 
 # Configure NVIDIA Rendering Interface (NRI) options
 set(NRI_STATIC_LIBRARY ON CACHE BOOL "" FORCE)

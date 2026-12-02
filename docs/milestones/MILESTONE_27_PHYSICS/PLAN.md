@@ -202,7 +202,7 @@ Milestone 27 turns KiteEngine's Physics stack into a **deterministic, header-iso
   - Add `AssetKind::PhysicsRagdoll`, `RagdollComponent`, and `SceneRagdollBridge` supporting `KinematicHitboxes`, `FullRagdoll`, and `ActiveRagdoll` (wired into M19's `PreparePrePhysicsTargetPoses` & `PostStepSync`).
   - Fix [`SceneAudioBridge.cpp`](../../../Engine/Scene/src/SceneAudioBridge.cpp) Doppler for `CharacterControllerComponent` and add budgeted `CastRayAny` Audio Occlusion.
   - **Acceptance:** Animated character transitions cleanly between `KinematicHitboxes` (accurate limb raycasts), `ActiveRagdoll`, and `FullRagdoll` without `NaN` bone matrices or `Runtime` crashes; audio listener picks up character velocity.
-- [ ] **M27-F1.2 (`C27-18`, `C27-21`) — `RVec3` Precision & `StateRecorder` Determinism:**
+- [x] **M27-F1.2 (`C27-18`, `C27-21`) — `RVec3` Precision & `StateRecorder` Determinism:**
   - Separate `ToJoltVec3` vs `ToJoltRVec3` in [`PhysicsMath.hpp`](../../../Engine/Physics/include/Kite/PhysicsMath.hpp), wire CMake options `KITE_PHYSICS_DOUBLE_PRECISION` and `KITE_PHYSICS_DETERMINISTIC`, add `PhysicsScene::SaveState`/`RestoreState`, and enforce UUID-sorted fixed-tick processing.
   - **Acceptance:** Two independent 240-tick simulation runs and a `SaveState(t=120) -> Step(120) -> RestoreState(t=120) -> Step(120)` sequence produce bit-identical body poses and velocities; optional `KITE_PHYSICS_DOUBLE_PRECISION=ON` build compiles cleanly.
 

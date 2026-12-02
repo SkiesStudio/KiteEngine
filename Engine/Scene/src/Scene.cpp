@@ -37,6 +37,7 @@
 #include <Kite/SimulationClock.hpp>
 #include <Kite/ScriptHotReloadManager.hpp>
 #include <Kite/Log.hpp>
+#include <algorithm>
 #include <chrono>
 
 namespace Kite {
@@ -665,7 +666,19 @@ namespace Kite {
         m_RuntimeActive = true;
         m_RuntimePhysicsScene = physicsScene;
         if (physicsScene) {
-            for (auto entity : m_Registry.view<RigidBody3D>()) {
+            std::vector<entt::entity> rigidBodyEntities;
+            auto rbView = m_Registry.view<RigidBody3D>();
+            rigidBodyEntities.reserve(rbView.size());
+            for (auto entity : rbView) {
+                rigidBodyEntities.push_back(entity);
+            }
+            std::sort(rigidBodyEntities.begin(), rigidBodyEntities.end(), [&](entt::entity a, entt::entity b) {
+                const u64 ua = m_Registry.all_of<IDComponent>(a) ? static_cast<u64>(m_Registry.get<IDComponent>(a).ID) : 0ull;
+                const u64 ub = m_Registry.all_of<IDComponent>(b) ? static_cast<u64>(m_Registry.get<IDComponent>(b).ID) : 0ull;
+                if (ua != ub) return ua < ub;
+                return entt::to_entity(a) < entt::to_entity(b);
+            });
+            for (auto entity : rigidBodyEntities) {
                 ScenePhysicsBridge::CreateBodyForEntity(*this, entity, physicsScene);
                 ScenePhysicsBridge::SyncEntityState(*this, entity, physicsScene);
             }
