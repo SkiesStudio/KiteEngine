@@ -698,6 +698,10 @@ namespace Kite::RenderTests {
 #endif
         RENDER_CHECK(!inspectorSrc.empty() && !editorSrc.empty() && !runtimeSrc.empty() && !serviceSrc.empty() &&
                      inspectorSrc.find("DrawComponent<ReflectionProbeComponent>(\"Reflection Probe\"") != std::string::npos &&
+                     inspectorSrc.find("DrawComponent<DecalVolumeComponent>(\"Decal Volume\"") != std::string::npos &&
+                     inspectorSrc.find("ValidateDecalMaterialDiagnostic") != std::string::npos &&
+                     inspectorSrc.find("Receive Decals##Mesh") != std::string::npos &&
+                     inspectorSrc.find("Receive Decals##Skm") != std::string::npos &&
                      inspectorSrc.find("Volume Shape") != std::string::npos &&
                      inspectorSrc.find("Box Extents (m)") != std::string::npos &&
                      inspectorSrc.find("Blend Distance (m)") != std::string::npos &&
@@ -706,7 +710,11 @@ namespace Kite::RenderTests {
                      inspectorSrc.find("Retry Capture##ProbeRetry") != std::string::npos &&
                      inspectorSrc.find("Dirty Domains:") != std::string::npos &&
                      inspectorSrc.find("\"ReflectionProbeComponent\"") != std::string::npos &&
+                     inspectorSrc.find("\"DecalVolumeComponent\"") != std::string::npos &&
                      hierarchySrc.find("\"Reflection Probe\"") != std::string::npos &&
+                     hierarchySrc.find("\"Decal Volume\"") != std::string::npos &&
+                     editorSrc.find("AppendDecalGizmos") != std::string::npos &&
+                     editorSrc.find("BuildWireframeOBBAndArrow") != std::string::npos &&
                      serviceSrc.find("GetDynamicReflectionProbeStatus") != std::string::npos &&
                      serviceSrc.find("GetDynamicReflectionCaptureCacheStats") != std::string::npos &&
                      serviceSrc.find("RequestDynamicReflectionCapture") != std::string::npos &&

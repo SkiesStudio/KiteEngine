@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <Kite/LightingComponents.hpp>
 #include <Kite/DecalComponents.hpp>
+#include <Kite/DecalProjectionHelper.hpp>
 
 namespace Kite {
 

@@ -71,6 +71,7 @@ namespace Kite {
             if (entity.HasComponent<PointLightComponent>()) return "PtLight";
             if (entity.HasComponent<SpotLightComponent>()) return "SpotLight";
             if (entity.HasComponent<RectLightComponent>()) return "AreaLight";
+            if (entity.HasComponent<DecalVolumeComponent>()) return "Decal";
             if (entity.HasComponent<ReflectionProbeComponent>()) return "Probe";
             if (entity.HasComponent<PlanarReflectionComponent>()) return "Reflector";
             if (entity.HasComponent<SkyboxComponent>()) return "Sky";
@@ -276,6 +277,33 @@ namespace Kite {
         return entity;
     }
 
+    Entity SceneHierarchyPanel::CreateDecalVolume(const glm::vec3& position, Entity parent) {
+        if (!m_Scene) return {};
+
+        if (m_OnBeginSceneTransaction) {
+            m_OnBeginSceneTransaction("Create Decal Volume", "", {});
+        }
+        Entity entity = m_Scene->CreateEntity("Decal Volume");
+        if (entity) {
+            auto& tc = entity.GetComponent<TransformComponent>();
+            tc.Translation = position;
+            if (parent && m_Scene->GetRegistry().valid(static_cast<entt::entity>(parent))) {
+                entity.SetParent(parent);
+            }
+            auto& decal = entity.AddComponent<DecalVolumeComponent>();
+            decal.Enabled = true;
+            decal.BoxExtents = glm::vec3(1.0f, 1.0f, 1.0f);
+            SanitizeDecalVolumeComponent(decal);
+            entity.RecomputeWorldTransform();
+        }
+        m_SelectedEntity = entity;
+        if (m_OnCommitSceneTransaction) {
+            if (entity) m_OnCommitSceneTransaction(false);
+            else if (m_OnCancelSceneTransaction) m_OnCancelSceneTransaction();
+        }
+        return entity;
+    }
+
     void SceneHierarchyPanel::DrawCreateMenu() {
         if (!m_Scene) return;
         bool hasSelected = m_SelectedEntity && m_Scene->GetRegistry().valid((entt::entity)m_SelectedEntity);
@@ -407,6 +435,9 @@ namespace Kite {
                 vfxEntity.AddComponent<VFXComponent>();
                 m_SelectedEntity = vfxEntity;
                 if (m_OnCommitSceneTransaction) m_OnCommitSceneTransaction(false);
+            }
+            if (ImGui::MenuItem("Decal Volume")) {
+                CreateDecalVolume(glm::vec3(0.0f, 1.0f, 0.0f));
             }
             ImGui::EndMenu();
         }
@@ -1002,6 +1033,13 @@ namespace Kite {
                     auto& rpc = probeEnt.AddComponent<ReflectionProbeComponent>();
                     rpc.DynamicCapture = true;
                     m_SelectedEntity = probeEnt;
+                }
+                ImGui::EndMenu();
+            }
+
+            if (ImGui::BeginMenu("Effects")) {
+                if (ImGui::MenuItem("Decal Volume")) {
+                    CreateDecalVolume(glm::vec3(0.0f), entity);
                 }
                 ImGui::EndMenu();
             }

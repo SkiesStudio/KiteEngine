@@ -7,6 +7,7 @@
 #include <Kite/PhysicsComponents.hpp>
 #include <Kite/ScriptComponents.hpp>
 #include <Kite/LightingComponents.hpp>
+#include <Kite/DecalComponents.hpp>
 #include <Kite/CameraComponents.hpp>
 #include <Kite/AudioComponents.hpp>
 #include <Kite/AnimationComponents.hpp>
@@ -373,6 +374,24 @@ namespace Kite::UIIcons {
         dl->AddQuadFilled(mid, topR, botR, bot, IM_COL32(98, 106, 122, 255));
     }
 
+    inline void DrawDecalIcon(ImDrawList* dl, ImVec2 pos, float size) {
+        if (!dl) return;
+        const float pad = size * 0.16f;
+        const ImVec2 bmin(pos.x + pad, pos.y + pad);
+        const ImVec2 bmax(pos.x + size - pad, pos.y + size - pad * 1.45f);
+        dl->AddRectFilled(bmin, bmax, IM_COL32(64, 188, 224, 52), 2.0f);
+        dl->AddRect(bmin, bmax, IM_COL32(72, 210, 245, 255), 2.0f, 0, 1.4f);
+        const float cx = pos.x + size * 0.5f;
+        const float arrowTop = pos.y + size * 0.40f;
+        const float arrowBot = pos.y + size * 0.88f;
+        dl->AddLine(ImVec2(cx, arrowTop), ImVec2(cx, arrowBot), IM_COL32(250, 196, 84, 255), std::max(1.5f, size * 0.10f));
+        dl->AddTriangleFilled(
+            ImVec2(cx, arrowBot + 1.0f),
+            ImVec2(cx - size * 0.16f, arrowBot - size * 0.18f),
+            ImVec2(cx + size * 0.16f, arrowBot - size * 0.18f),
+            IM_COL32(250, 196, 84, 255));
+    }
+
     inline void DrawEntityVectorIcon(ImDrawList* dl, ImVec2 pos, float size, Entity entity) {
         if (!dl || !entity) return;
 
@@ -381,6 +400,8 @@ namespace Kite::UIIcons {
         } else if (entity.HasComponent<DirectionalLightComponent>() || entity.HasComponent<PointLightComponent>() ||
                    entity.HasComponent<SpotLightComponent>() || entity.HasComponent<RectLightComponent>()) {
             DrawLightIcon(dl, pos, size);
+        } else if (entity.HasComponent<DecalVolumeComponent>()) {
+            DrawDecalIcon(dl, pos, size);
         } else if (entity.HasComponent<ReflectionProbeComponent>() || entity.HasComponent<PlanarReflectionComponent>()) {
             DrawReflectionPlaneIcon(dl, pos, size);
         } else if (entity.HasComponent<SkyboxComponent>() || entity.HasComponent<VolumetricFogComponent>() ||
@@ -414,6 +435,8 @@ namespace Kite::UIIcons {
             DrawCameraIcon(dl, pos, size);
         } else if (lower.find("light") != std::string::npos) {
             DrawLightIcon(dl, pos, size);
+        } else if (lower.find("decal") != std::string::npos) {
+            DrawDecalIcon(dl, pos, size);
         } else if (lower.find("planar") != std::string::npos || lower.find("reflection") != std::string::npos) {
             DrawReflectionPlaneIcon(dl, pos, size);
         } else if (lower.find("sky") != std::string::npos || lower.find("fog") != std::string::npos ||

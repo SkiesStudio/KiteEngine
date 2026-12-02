@@ -1933,6 +1933,7 @@ void EditorLayer::OnUpdate(Kite::Timestep ts) {
     if (m_SceneState != SceneState::Play && m_Scene) {
         AppendCameraAndRigGizmos(extraDebugLines, viewportAspect);
         AppendPhysicsColliderGizmos(extraDebugLines);
+        AppendDecalGizmos(extraDebugLines);
         if (auto selected = m_SceneHierarchyPanel.GetSelectedEntity();
             selected && m_Scene->GetRegistry().valid((entt::entity)selected) &&
             selected.HasComponent<Kite::ReflectionProbeComponent>()) {
@@ -5788,12 +5789,17 @@ bool EditorLayer::ComputeEntitySelectionBounds(Kite::Entity entity, glm::vec3& o
         if (depth > 32 || e == entt::null || !reg.valid(e)) return;
         if (reg.all_of<Kite::TransformComponent>(e)) {
             const glm::mat4 worldMat = m_Scene->GetWorldTransform(e);
-            const float halfSize = reg.all_of<Kite::MeshInstance3D>(e) ? 0.5f : 0.75f;
+            glm::vec3 halfExtents = reg.all_of<Kite::MeshInstance3D>(e)
+                ? glm::vec3(0.5f)
+                : glm::vec3(0.75f);
+            if (reg.all_of<Kite::DecalVolumeComponent>(e)) {
+                halfExtents = glm::max(glm::abs(reg.get<Kite::DecalVolumeComponent>(e).BoxExtents) * 0.5f, glm::vec3(0.05f));
+            }
             for (int corner = 0; corner < 8; ++corner) {
                 const glm::vec3 localPt(
-                    (corner & 1) ? halfSize : -halfSize,
-                    (corner & 2) ? halfSize : -halfSize,
-                    (corner & 4) ? halfSize : -halfSize);
+                    (corner & 1) ? halfExtents.x : -halfExtents.x,
+                    (corner & 2) ? halfExtents.y : -halfExtents.y,
+                    (corner & 4) ? halfExtents.z : -halfExtents.z);
                 const glm::vec3 worldPt = glm::vec3(worldMat * glm::vec4(localPt, 1.0f));
                 boundsMin = glm::min(boundsMin, worldPt);
                 boundsMax = glm::max(boundsMax, worldPt);
@@ -5932,6 +5938,39 @@ void EditorLayer::AppendCameraAndRigGizmos(std::vector<Kite::RenderDebugLine>& o
         emitLine(endPt - ax * r, endPt + ax * r, boomCol);
         emitLine(endPt - ay * r, endPt + ay * r, boomCol);
         emitLine(endPt - az * r, endPt + az * r, boomCol);
+    }
+}
+
+void EditorLayer::AppendDecalGizmos(std::vector<Kite::RenderDebugLine>& outLines) const {
+    if (!m_Scene) return;
+    auto& reg = m_Scene->GetRegistry();
+    const auto selected = m_SceneHierarchyPanel.GetSelectedEntity();
+    const entt::entity selectedHandle = selected ? static_cast<entt::entity>(selected) : entt::null;
+
+    auto decalView = reg.view<Kite::TransformComponent, Kite::DecalVolumeComponent>();
+    for (auto ent : decalView) {
+        if (!Kite::IsEntityVisible(reg, ent, false)) continue;
+        const auto& dvc = decalView.get<Kite::DecalVolumeComponent>(ent);
+        const bool isSelected = (ent == selectedHandle);
+        const glm::mat4 worldMat = m_Scene->GetWorldTransform(ent);
+        const Kite::DecalWireframeGeometry geom =
+            Kite::DecalProjectionHelper::BuildWireframeOBBAndArrow(worldMat, dvc.BoxExtents);
+        if (!geom.Valid) continue;
+
+        const glm::vec4 boxCol = isSelected
+            ? (dvc.Enabled ? glm::vec4(0.24f, 0.88f, 1.0f, 1.0f) : glm::vec4(0.62f, 0.56f, 0.42f, 0.85f))
+            : (dvc.Enabled ? glm::vec4(0.24f, 0.78f, 0.92f, 0.45f) : glm::vec4(0.45f, 0.45f, 0.48f, 0.30f));
+        const glm::vec4 arrowCol = isSelected
+            ? (dvc.Enabled ? glm::vec4(1.0f, 0.78f, 0.22f, 1.0f) : glm::vec4(0.70f, 0.60f, 0.42f, 0.85f))
+            : (dvc.Enabled ? glm::vec4(0.95f, 0.72f, 0.25f, 0.50f) : glm::vec4(0.55f, 0.50f, 0.42f, 0.30f));
+
+        for (const auto& edge : geom.BoxEdges) {
+            outLines.push_back(Kite::RenderDebugLine{nullptr, edge.first, edge.second, boxCol});
+        }
+        outLines.push_back(Kite::RenderDebugLine{nullptr, geom.ProjectionShaft.first, geom.ProjectionShaft.second, arrowCol});
+        for (const auto& barb : geom.ArrowHead) {
+            outLines.push_back(Kite::RenderDebugLine{nullptr, barb.first, barb.second, arrowCol});
+        }
     }
 }
 

@@ -7,6 +7,8 @@
 #include <Kite/JointComponents.hpp>
 #include <Kite/ScriptComponents.hpp>
 #include <Kite/LightingComponents.hpp>
+#include <Kite/DecalComponents.hpp>
+#include <Kite/DecalProjectionHelper.hpp>
 #include <Kite/CameraComponents.hpp>
 #include <Kite/AudioComponents.hpp>
 #include <Kite/AnimationComponents.hpp>
@@ -29,6 +31,7 @@
 #include <Kite/AssetManager.hpp>
 #include <Kite/MaterialCache.hpp>
 #include <Kite/MaterialGraph.hpp>
+#include <Kite/MaterialGraphHLSL.hpp>
 #include <Kite/MaterialGraphSession.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/MeshResourceResolver.hpp>
@@ -167,6 +170,76 @@ namespace Kite {
         }
     }
 
+    bool SceneHierarchyPanel::ValidateDecalMaterialDiagnostic(const DecalVolumeComponent& decal,
+                                                              std::string* outMessage,
+                                                              std::string* outCode,
+                                                              DecalMaterialEligibility* outEligibility) {
+        auto finish = [&](bool ok, const std::string& code, const std::string& msg, const DecalMaterialEligibility& elig) {
+            if (outCode) *outCode = code;
+            if (outMessage) *outMessage = msg;
+            if (outEligibility) *outEligibility = elig;
+            return ok;
+        };
+
+        DecalMaterialEligibility emptyElig{};
+        if (decal.MaterialPath.empty() && static_cast<u64>(decal.MaterialHandle) == 0) {
+            return finish(false, "DECAL_MAT_MISSING",
+                "No decal material assigned; decal falls back to base surface.", emptyElig);
+        }
+
+        std::filesystem::path resolvedPath;
+        if (!decal.MaterialPath.empty()) {
+            resolvedPath = FileSystem::ResolveAssetPath(PathFromUtf8(decal.MaterialPath));
+        }
+        if ((resolvedPath.empty() || !FileSystem::Exists(resolvedPath)) && static_cast<u64>(decal.MaterialHandle) != 0) {
+            const auto byUuid = AssetManager::GetAssetPath(decal.MaterialHandle);
+            if (!byUuid.empty()) {
+                resolvedPath = FileSystem::ResolveAssetPath(byUuid);
+            }
+        }
+        if (resolvedPath.empty() || !FileSystem::Exists(resolvedPath)) {
+            const std::string refLabel = !decal.MaterialPath.empty()
+                ? decal.MaterialPath
+                : ("UUID:" + std::to_string(static_cast<u64>(decal.MaterialHandle)));
+            return finish(false, "DECAL_MAT_MISSING",
+                "Material asset missing: " + refLabel, emptyElig);
+        }
+
+        const std::string sourceText = FileSystem::ReadTextFile(resolvedPath);
+        if (sourceText.empty()) {
+            return finish(false, "DECAL_MAT_INVALID",
+                "Failed to read decal material source: " + PathToUtf8(resolvedPath), emptyElig);
+        }
+
+        DecalMaterialEligibility eligibility{};
+        MaterialGraphDiagnostic mgDiag{};
+        if (!MaterialGraphHLSL::ValidateDecalMaterialEligibility(sourceText, eligibility, &mgDiag) || !eligibility.Eligible) {
+            const std::string code = !eligibility.DiagnosticCode.empty()
+                ? eligibility.DiagnosticCode
+                : (!mgDiag.Code.empty() ? mgDiag.Code : "DECAL_MAT_INELIGIBLE");
+            const std::string reason = !eligibility.Reason.empty()
+                ? eligibility.Reason
+                : (!mgDiag.Message.empty() ? mgDiag.Message : "Material is not eligible for projected decals.");
+            return finish(false, code, reason, eligibility);
+        }
+
+        std::string summary = eligibility.Extracted.IsGraph ? "Eligible (MaterialGraph)" : "Eligible (Flat PBR)";
+        summary += " | Maps: ";
+        bool anyMap = false;
+        auto addMap = [&](bool present, const char* label) {
+            if (!present) return;
+            if (anyMap) summary += "+";
+            summary += label;
+            anyMap = true;
+        };
+        addMap(!eligibility.Extracted.AlbedoTexturePath.empty(), "Albedo");
+        addMap(!eligibility.Extracted.NormalTexturePath.empty(), "Normal");
+        addMap(!eligibility.Extracted.RoughnessTexturePath.empty(), "Rough");
+        addMap(!eligibility.Extracted.MetallicTexturePath.empty(), "Metal");
+        if (!anyMap) summary += "ConstantsOnly";
+        return finish(true, "", summary, eligibility);
+    }
+
 
     void SceneHierarchyPanel::DrawComponents(Entity entity) {
         if (!entity || !m_Scene || !m_Scene->GetRegistry().valid((entt::entity)entity)) {
@@ -211,6 +284,7 @@ namespace Kite {
             if (entity.HasComponent<CameraComponent>()) { entityKind = "Camera"; kindColor = EditorTheme::CatShader; }
             else if (entity.HasComponent<DirectionalLightComponent>() || entity.HasComponent<PointLightComponent>() ||
                      entity.HasComponent<SpotLightComponent>() || entity.HasComponent<RectLightComponent>()) { entityKind = "Light"; kindColor = EditorTheme::CatAnimation; }
+            else if (entity.HasComponent<DecalVolumeComponent>()) { entityKind = "Decal"; kindColor = EditorTheme::CatVFX; }
             else if (entity.HasComponent<ReflectionProbeComponent>() || entity.HasComponent<PlanarReflectionComponent>()) { entityKind = "Reflection"; kindColor = EditorTheme::CatMesh; }
             else if (entity.HasComponent<UICanvasComponent>()) { entityKind = "UI Canvas"; kindColor = EditorTheme::CatUI; }
             else if (entity.HasComponent<VFXComponent>() || entity.HasComponent<CharacterVFXComponent>()) { entityKind = "VFX"; kindColor = EditorTheme::CatVFX; }
@@ -665,6 +739,20 @@ namespace Kite {
 
             ImGui::ColorEdit4("Color Primary", glm::value_ptr(mc.Color1));
             ImGui::ColorEdit4("Color Secondary", glm::value_ptr(mc.Color2));
+
+            ImGui::Checkbox("Receive Decals##Mesh", &mc.ReceiveDecals);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                ImGui::SetTooltip("Controls whether projected DBuffer decals render onto this mesh instance.");
+            }
+            if (mc.ReceiveDecals) {
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(110.0f);
+                ImGui::InputScalar("Receiver Mask (Hex)##MeshDecalMask", ImGuiDataType_U32,
+                    &mc.DecalReceiverMask, nullptr, nullptr, "%08X", ImGuiInputTextFlags_CharsHexadecimal);
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                    ImGui::SetTooltip("Bitmask matched against DecalVolumeComponent::LayerMask (default FFFFFFFF).");
+                }
+            }
 
             if (entity.HasComponent<HierarchyComponent>() && !entity.GetComponent<HierarchyComponent>().Children.empty()) {
                 ImGui::Spacing();
@@ -2432,6 +2520,184 @@ namespace Kite {
             }
         }, /*canRemove=*/ true, nullptr, /*canReset=*/ true);
 
+        // Decal Volume Component (M24-C2.2)
+        DrawComponent<DecalVolumeComponent>("Decal Volume", entity, [&](DecalVolumeComponent& dvc) {
+            ImGui::Checkbox("Enabled##DecalEnabled", &dvc.Enabled);
+            inspectTooltip("Enables DBuffer projection onto eligible opaque, cutout, and skeletal surfaces.");
+
+            ImGui::SameLine();
+            ImGui::Checkbox("Editor Only##DecalEditorOnly", &dvc.EditorOnly);
+            inspectTooltip("Excludes this decal volume from gameplay runtime extraction when checked.");
+
+            auto assignMaterialPath = [&](const std::filesystem::path& chosenPath) {
+                const std::filesystem::path resolved = FileSystem::ResolveAssetPath(chosenPath);
+                std::string ref;
+                if (!resolved.empty() && FileSystem::MakeAssetReference(resolved, ref)) {
+                    dvc.MaterialPath = ref;
+                } else {
+                    dvc.MaterialPath = PathToUtf8(chosenPath);
+                }
+                if (!resolved.empty() && FileSystem::Exists(resolved)) {
+                    dvc.MaterialHandle = AssetManager::GetAssetUUID(resolved);
+                } else {
+                    dvc.MaterialHandle = UUID(0);
+                }
+            };
+
+            char matPathBuf[512]{};
+            std::strncpy(matPathBuf, dvc.MaterialPath.c_str(), sizeof(matPathBuf) - 1);
+            ImGui::Text("Decal Material");
+            ImGui::SetNextItemWidth(-96.0f);
+            if (ImGui::InputText("##DecalMaterialPath", matPathBuf, sizeof(matPathBuf),
+                                 ImGuiInputTextFlags_EnterReturnsTrue)) {
+                assignMaterialPath(PathFromUtf8(matPathBuf));
+            }
+            if (ImGui::IsItemDeactivatedAfterEdit()) {
+                assignMaterialPath(PathFromUtf8(matPathBuf));
+            }
+            if (ImGui::BeginDragDropTarget()) {
+                auto acceptMaterialPayload = [&](const ImGuiPayload* payload) {
+                    const char* pathStr = static_cast<const char*>(payload->Data);
+                    const std::filesystem::path dropped = PathFromUtf8(pathStr ? pathStr : "");
+                    std::string ext = PathToUtf8(dropped.extension());
+                    std::transform(ext.begin(), ext.end(), ext.begin(),
+                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                    if (ext == ".kiteasset" || ext == ".kitemat") {
+                        assignMaterialPath(dropped);
+                    }
+                };
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("CONTENT_BROWSER_ITEM")) {
+                    acceptMaterialPayload(payload);
+                } else if (const ImGuiPayload* assetPayload = ImGui::AcceptDragDropPayload("ASSET_BROWSER_ITEM")) {
+                    acceptMaterialPayload(assetPayload);
+                }
+                ImGui::EndDragDropTarget();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("...##BrowseDecalMat")) {
+                const std::string selected = FileDialogs::OpenFile(
+                    "Kite Material Asset (*.kiteasset;*.kitemat)\0*.kiteasset;*.kitemat\0All Files (*.*)\0*.*\0");
+                if (!selected.empty()) {
+                    assignMaterialPath(PathFromUtf8(selected));
+                }
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Clear##ClearDecalMat")) {
+                dvc.MaterialPath.clear();
+                dvc.MaterialHandle = UUID(0);
+            }
+
+            std::string diagMsg;
+            std::string diagCode;
+            DecalMaterialEligibility diagElig{};
+            const bool matEligible = ValidateDecalMaterialDiagnostic(dvc, &diagMsg, &diagCode, &diagElig);
+            dvc.BindingDiagnostic = matEligible ? std::string{} : (diagCode + ": " + diagMsg);
+            if (matEligible) {
+                ImGui::TextColored(ImVec4(0.35f, 0.90f, 0.45f, 1.0f), "Material Status: %s", diagMsg.c_str());
+            } else {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.42f, 0.34f, 1.0f));
+                ImGui::TextWrapped("%s: %s", diagCode.c_str(), diagMsg.c_str());
+                ImGui::PopStyleColor();
+            }
+
+            ImGui::Separator();
+            if (ImGui::DragFloat3("Box Extents (m)##DecalExtents", glm::value_ptr(dvc.BoxExtents), 0.05f, 0.01f, 500.0f, "%.2f")) {
+                SanitizeDecalVolumeComponent(dvc);
+            }
+            inspectTooltip("Full width, height, and -Z projection depth (m) of the decal oriented bounding box.");
+
+            ImGui::DragInt("Priority##DecalPriority", &dvc.Priority, 1.0f, -32768, 32767);
+            inspectTooltip("Higher-priority decals survive >32/tile & >256/view overflow and composite cleanly.");
+
+            if (ImGui::DragInt("Sort Order##DecalSort", &dvc.SortOrder, 1.0f, -32768, 32767)) {
+                SanitizeDecalVolumeComponent(dvc);
+            }
+            inspectTooltip("Deterministic ascending tie-break when Priority matches.");
+
+            ImGui::TextDisabled("Write Channels");
+            bool writeAlbedo = HasDecalChannel(dvc.ChannelMask, DecalChannelMask::BaseColor);
+            bool writeNormal = HasDecalChannel(dvc.ChannelMask, DecalChannelMask::Normal);
+            bool writeRough  = HasDecalChannel(dvc.ChannelMask, DecalChannelMask::Roughness);
+            bool chanEdited = false;
+            chanEdited |= ImGui::Checkbox("BaseColor##DecalChAlbedo", &writeAlbedo);
+            ImGui::SameLine();
+            chanEdited |= ImGui::Checkbox("Normal##DecalChNormal", &writeNormal);
+            ImGui::SameLine();
+            chanEdited |= ImGui::Checkbox("Roughness##DecalChRough", &writeRough);
+            if (chanEdited) {
+                DecalChannelMask mask = DecalChannelMask::None;
+                if (writeAlbedo) mask = mask | DecalChannelMask::BaseColor;
+                if (writeNormal) mask = mask | DecalChannelMask::Normal;
+                if (writeRough)  mask = mask | DecalChannelMask::Roughness;
+                dvc.ChannelMask = mask;
+            }
+
+            const char* blendItems[] = { "Reoriented Normal Mapping (RNM)", "Linear Blend" };
+            int blendIdx = (dvc.NormalBlendMode == DecalNormalBlendMode::LinearBlend) ? 1 : 0;
+            if (ImGui::Combo("Normal Blend##DecalNormalBlend", &blendIdx, blendItems, 2)) {
+                dvc.NormalBlendMode = (blendIdx == 1)
+                    ? DecalNormalBlendMode::LinearBlend
+                    : DecalNormalBlendMode::ReorientedNormalMapping;
+            }
+            if (ImGui::SliderFloat("Normal Strength##DecalNormalStr", &dvc.NormalStrength, 0.0f, 4.0f, "%.2f")) {
+                SanitizeDecalVolumeComponent(dvc);
+            }
+
+            ImGui::Separator();
+            ImGui::ColorEdit4("Tint Color##DecalTint", glm::value_ptr(dvc.TintColor));
+            if (ImGui::SliderFloat("Opacity##DecalOpacity", &dvc.Opacity, 0.0f, 1.0f, "%.2f")) {
+                SanitizeDecalVolumeComponent(dvc);
+            }
+            if (ImGui::SliderFloat("Roughness Override##DecalRough", &dvc.RoughnessOverride, 0.04f, 1.0f, "%.2f")) {
+                SanitizeDecalVolumeComponent(dvc);
+            }
+            if (ImGui::SliderFloat("Metallic Override##DecalMetal", &dvc.MetallicOverride, 0.0f, 1.0f, "%.2f")) {
+                SanitizeDecalVolumeComponent(dvc);
+            }
+            ImGui::DragFloat2("UV Scale##DecalUVScale", glm::value_ptr(dvc.UVScale), 0.05f, -32.0f, 32.0f, "%.2f");
+            ImGui::DragFloat2("UV Offset##DecalUVOffset", glm::value_ptr(dvc.UVOffset), 0.02f, -32.0f, 32.0f, "%.2f");
+
+            if (ImGui::DragFloat("Fade Distance##DecalFadeDist", &dvc.FadeDistance, 0.5f, 0.0f, 5000.0f, "%.1f")) {
+                SanitizeDecalVolumeComponent(dvc);
+            }
+            if (ImGui::DragFloat("Fade Range##DecalFadeRange", &dvc.FadeRange, 0.2f, 0.0f, 500.0f, "%.1f")) {
+                SanitizeDecalVolumeComponent(dvc);
+            }
+            if (ImGui::SliderFloat("Angle Fade Start##DecalAngleStart", &dvc.AngleFadeStart, 0.0f, 1.0f, "%.2f")) {
+                SanitizeDecalVolumeComponent(dvc);
+            }
+            if (ImGui::SliderFloat("Angle Fade End##DecalAngleEnd", &dvc.AngleFadeEnd, 0.0f, 1.0f, "%.2f")) {
+                SanitizeDecalVolumeComponent(dvc);
+            }
+
+            ImGui::Separator();
+            ImGui::SetNextItemWidth(-70.0f);
+            ImGui::InputScalar("Layer Mask (Hex)##DecalLayerMask", ImGuiDataType_U32,
+                &dvc.LayerMask, nullptr, nullptr, "%08X", ImGuiInputTextFlags_CharsHexadecimal);
+            ImGui::SameLine();
+            if (ImGui::SmallButton("All##DecalLayerAll")) {
+                dvc.LayerMask = kDefaultDecalLayerMask;
+            }
+            ImGui::Checkbox("Affect Static Meshes##DecalStatic", &dvc.AffectStaticMeshes);
+            ImGui::SameLine();
+            ImGui::Checkbox("Affect Skeletal Meshes##DecalSkel", &dvc.AffectSkeletalMeshes);
+
+            if (entity.HasComponent<TransformComponent>()) {
+                ImGui::Separator();
+                if (ImGui::SmallButton("Orient -Z Down (-Y)##DecalOrientDown")) {
+                    const glm::vec3 pos = entity.GetComponent<TransformComponent>().Translation;
+                    DecalProjectionHelper::ApplyToEntity(
+                        entity, pos, glm::vec3(0.0f, 1.0f, 0.0f), dvc.BoxExtents * 0.5f);
+                }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Orient -Z Forward##DecalOrientFwd")) {
+                    const glm::vec3 pos = entity.GetComponent<TransformComponent>().Translation;
+                    DecalProjectionHelper::ApplyToEntity(
+                        entity, pos, glm::vec3(0.0f, 0.0f, 1.0f), dvc.BoxExtents * 0.5f);
+                }
+            }
+        }, /*canRemove=*/ true, nullptr, /*canReset=*/ true);
+
         // Camera Component
         DrawComponent<CameraComponent>("Camera", entity, [&](CameraComponent& cam) {
             if (m_TogglePilotCameraCallback) {
@@ -3954,6 +4220,15 @@ namespace Kite {
             ImGui::Checkbox("Visible##Skm", &skm.Visible);
             ImGui::SameLine();
             ImGui::Checkbox("Cast Shadows##Skm", &skm.CastShadows);
+            ImGui::Checkbox("Receive Decals##Skm", &skm.ReceiveDecals);
+            inspectTooltip("Controls whether projected DBuffer decals render onto this skeletal mesh.");
+            if (skm.ReceiveDecals) {
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(110.0f);
+                ImGui::InputScalar("Receiver Mask (Hex)##SkmDecalMask", ImGuiDataType_U32,
+                    &skm.DecalReceiverMask, nullptr, nullptr, "%08X", ImGuiInputTextFlags_CharsHexadecimal);
+                inspectTooltip("Bitmask matched against DecalVolumeComponent::LayerMask (default FFFFFFFF).");
+            }
             ImGui::ColorEdit4("Tint Color##Skm", glm::value_ptr(skm.Color1));
 
             if (skm.Mesh) {
@@ -4311,6 +4586,16 @@ namespace Kite {
             [&]() {
                 auto& probe = entity.AddComponent<ReflectionProbeComponent>();
                 probe.DynamicCapture = true;
+            }
+        });
+        items.push_back({
+            "Rendering", "DecalVolumeComponent", "Oriented -Z projected DBuffer decal volume with masks and MaterialGraph eligibility",
+            entity.HasComponent<DecalVolumeComponent>(), true,
+            [&]() {
+                auto& decal = entity.AddComponent<DecalVolumeComponent>();
+                decal.Enabled = true;
+                decal.BoxExtents = glm::vec3(1.0f, 1.0f, 1.0f);
+                SanitizeDecalVolumeComponent(decal);
             }
         });
         items.push_back({

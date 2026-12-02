@@ -33,6 +33,7 @@ add_library(KiteScene STATIC
     src/SceneSignificance.cpp
     src/SceneScheduler.cpp
     src/SceneInterpolation.cpp
+    src/DecalProjectionHelper.cpp
 )
 add_library(Kite::Scene ALIAS KiteScene)
 
