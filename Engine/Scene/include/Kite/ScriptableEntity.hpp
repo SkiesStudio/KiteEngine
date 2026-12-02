@@ -97,6 +97,19 @@ namespace Kite {
                            const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
                            const glm::vec3& scale = glm::vec3(1.0f));
 
+        // Non-virtual ABI v5 physics helpers (preserves vtable layout and KITE_SCRIPT_ABI_VERSION)
+        void AddForce(const glm::vec3& force);
+        void AddForceAtPosition(const glm::vec3& force, const glm::vec3& worldPosition);
+        void AddTorque(const glm::vec3& torque);
+        void AddImpulse(const glm::vec3& impulse);
+        void AddImpulseAtPosition(const glm::vec3& impulse, const glm::vec3& worldPosition);
+        void AddAngularImpulse(const glm::vec3& angularImpulse);
+        glm::vec3 GetLinearVelocity() const;
+        void SetLinearVelocity(const glm::vec3& velocity);
+        glm::vec3 GetAngularVelocity() const;
+        void SetAngularVelocity(const glm::vec3& velocity);
+        glm::vec3 GetPointVelocity(const glm::vec3& worldPosition) const;
+
         // Hierarchy Traversal & Relationship Helpers
         Entity GetParent() const { return m_Entity.GetParent(); }
         void SetParent(Entity parent, bool keepWorldPosition = true) { m_Entity.SetParent(parent, keepWorldPosition); }

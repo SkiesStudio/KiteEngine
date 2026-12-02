@@ -26,6 +26,7 @@
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/ObjectLayer.h>
 #include <Jolt/Physics/Collision/TransformedShape.h>
@@ -1686,12 +1687,17 @@ namespace Kite {
 
     void PhysicsScene::MoveKinematic(BodyID bodyID, const glm::vec3 &targetPosition,
                                      const glm::quat &targetRotation, f32 deltaTime) {
-        if (!IsBodyAlive(bodyID) || !std::isfinite(deltaTime) || deltaTime <= 0.0f)
+        if (!IsBodyAlive(bodyID) || !IsFiniteVec3Local(targetPosition) || !std::isfinite(deltaTime) || deltaTime <= 0.0f)
             return;
         auto &bi = m_PhysicsSystem.GetBodyInterface();
         if (!bi.IsAdded(bodyID))
             return;
-        bi.MoveKinematic(bodyID, ToJolt(targetPosition), ToJolt(glm::normalize(targetRotation)), deltaTime);
+        {
+            JPH::BodyLockRead lock(m_PhysicsSystem.GetBodyLockInterface(), bodyID);
+            if (!lock.Succeeded() || lock.GetBody().IsStatic())
+                return;
+        }
+        bi.MoveKinematic(bodyID, ToJolt(targetPosition), ToJolt(SanitizeQuatLocal(targetRotation)), deltaTime);
     }
 
     glm::vec3 PhysicsScene::GetLinearVelocity(BodyID bodyID) const {
@@ -2066,6 +2072,47 @@ namespace Kite {
             }
         }
         return true;
+    }
+
+    bool PhysicsScene::OverlapSphere(const glm::vec3& center,
+                                     f32 radius,
+                                     std::vector<BodyID>& outBodies,
+                                     u32 layerMask,
+                                     bool ignoreTriggers,
+                                     BodyID ignoreBody,
+                                     std::span<const BodyID> additionalIgnoredBodies) const {
+        outBodies.clear();
+        if (!IsFiniteVec3Local(center) || !std::isfinite(radius) || radius <= 0.0f) {
+            return false;
+        }
+        const float clampedRadius = std::clamp(radius, 0.005f, 100.0f);
+        const JPH::SphereShape sphere(clampedRadius);
+        const JPH::RVec3 baseOffset = ToJolt(center);
+        const JPH::RMat44 transform = JPH::RMat44::sTranslation(baseOffset);
+        JPH::CollideShapeSettings settings;
+        settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
+
+        JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
+        const GameLayerMaskFilter layerFilter(layerMask);
+        const QueryBodyFilter bodyFilter(ignoreTriggers, ignoreBody, additionalIgnoredBodies);
+        const QueryShapeFilter shapeFilter(ignoreTriggers);
+
+        m_PhysicsSystem.GetNarrowPhaseQuery().CollideShape(
+            &sphere, JPH::Vec3::sReplicate(1.0f), transform, settings, baseOffset,
+            collector, {}, layerFilter, bodyFilter, shapeFilter);
+
+        if (collector.mHits.empty()) {
+            return false;
+        }
+        outBodies.reserve(collector.mHits.size());
+        for (const auto& hit : collector.mHits) {
+            outBodies.push_back(hit.mBodyID2);
+        }
+        std::sort(outBodies.begin(), outBodies.end(), [](const BodyID& a, const BodyID& b) {
+            return a.GetIndexAndSequenceNumber() < b.GetIndexAndSequenceNumber();
+        });
+        outBodies.erase(std::unique(outBodies.begin(), outBodies.end()), outBodies.end());
+        return !outBodies.empty();
     }
 
 } // namespace Kite

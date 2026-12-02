@@ -431,6 +431,14 @@ namespace Kite {
                         BodyID ignoreBody = BodyID(),
                         std::span<const BodyID> additionalIgnoredBodies = {}) const;
 
+        bool OverlapSphere(const glm::vec3& center,
+                           f32 radius,
+                           std::vector<BodyID>& outBodies,
+                           u32 layerMask = 0xFFFFFFFFu,
+                           bool ignoreTriggers = true,
+                           BodyID ignoreBody = BodyID(),
+                           std::span<const BodyID> additionalIgnoredBodies = {}) const;
+
         // Scene statistics & step telemetry
         u32 GetNumBodies() const;
         u32 GetNumActiveBodies() const;

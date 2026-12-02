@@ -179,7 +179,7 @@ Milestone 27 turns KiteEngine's Physics stack into a **deterministic, header-iso
   - Add `CollisionDetectionMode::LinearCast` (CCD), `AllowedDOFs` bitmask, `CenterOfMassOffset`, `MaxLinearVelocity`/`MaxAngularVelocity` to `BodyDesc` + `RigidBody3D` + codecs + Inspector.
   - Implement `AddForce*`, `AddTorque`, `AddLinearImpulse`, `AddImpulseAtPosition`, `AddAngularImpulse`, queued dormancy-safe variants, `GetPointVelocity`, and non-virtual `ScriptableEntity` helpers.
   - **Acceptance:** A high-speed small sphere (`200 m/s`) with `LinearCast` stops against a `0.05 m` thin wall instead of tunneling; `AllowedDOFs` locks Y/Z rotation cleanly.
-- [ ] **M27-E1.2 (`C27-16`) — Plugin SDK `SDK::PhysicsServiceId = 4`:**
+- [x] **M27-E1.2 (`C27-16`) — Plugin SDK `SDK::PhysicsServiceId = 4`:**
   - Define `SDK::PhysicsService` POD table and `PhysicsStatus` in [`PluginSDK.hpp`](../../../Engine/PluginSDK/include/Kite/PluginSDK.hpp) (`SDK::Version == 1` preserved); implement and register in [`PluginServices.cpp`](../../../Engine/PluginServices/src/PluginServices.cpp).
   - **Acceptance:** Real compiled plugin DLL exercises `AddImpulse`, `MoveKinematic`, `CastRay`, and `OverlapSphere` via `PhysicsService` with full thread/scene/stale validation.
 - [ ] **M27-E2.1 (`C27-14`) — ECS Joint Components & `SceneJointBridge`:**

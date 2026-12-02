@@ -5,6 +5,9 @@
 #include <Kite/Scene.hpp>
 #include <Kite/SceneSerializer.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
+#include <Kite/ScriptableEntity.hpp>
+#include <Kite/ScriptModule.hpp>
+#include <Kite/ScriptComponents.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/JobSystem.hpp>
@@ -355,6 +358,58 @@ namespace {
         std::cout << "[PASS] TestForceTorqueImpulseAndDormancySafeQueues" << std::endl;
     }
 
+    class PhysicsApiProbeScript final : public Kite::ScriptableEntity {
+    public:
+        static_assert(Kite::KITE_SCRIPT_ABI_VERSION == 5, "M27 must preserve KITE_SCRIPT_ABI_VERSION == 5");
+        bool Verified = false;
+
+        void OnFixedUpdate(Kite::Timestep) override {
+            SetLinearVelocity(glm::vec3(0.0f));
+            SetAngularVelocity(glm::vec3(0.0f));
+            AddImpulse(glm::vec3(8.0f, 0.0f, 0.0f));
+            const glm::vec3 vAfterImp = GetLinearVelocity();
+            AddAngularImpulse(glm::vec3(0.0f, 2.0f, 0.0f));
+            const glm::vec3 wAfterImp = GetAngularVelocity();
+            AddForce(glm::vec3(0.0f, 10.0f, 0.0f));
+            AddTorque(glm::vec3(0.0f, 0.0f, 3.0f));
+            AddForceAtPosition(glm::vec3(2.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+            AddImpulseAtPosition(glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f));
+            const glm::vec3 ptVel = GetPointVelocity(glm::vec3(0.0f, 0.0f, 1.0f));
+            Verified = (vAfterImp.x > 3.5f) && (wAfterImp.y > 0.2f) && (glm::length(ptVel) > 3.5f);
+        }
+    };
+
+    void TestScriptableEntityPhysicsHelpersAndABIv5() {
+        std::cout << "[RUN] TestScriptableEntityPhysicsHelpersAndABIv5..." << std::endl;
+        Kite::PhysicsSettings settings;
+        settings.Gravity = glm::vec3(0.0f);
+        Kite::PhysicsScene physics(settings);
+        Kite::Scene scene;
+
+        Kite::Entity actor = scene.CreateEntity("ScriptedMover");
+        auto& rb = actor.AddComponent<Kite::RigidBody3D>(Kite::PhysicsBodyHandle{}, Kite::BodyMotionType::Dynamic);
+        rb.Mass = 2.0f;
+        rb.LinearDamping = 0.0f;
+        rb.AngularDamping = 0.0f;
+        actor.AddComponent<Kite::CollisionShape3D>(Kite::CollisionShapeType::Sphere).Radius = 1.0f;
+
+        auto& scripts = actor.AddComponent<Kite::ScriptStackComponent>();
+        scripts.AddScript<PhysicsApiProbeScript>("PhysicsApiProbeScript");
+
+        scene.OnRuntimeStart(&physics);
+        scene.ExecuteFixedControlsPhase(Kite::Timestep(1.0f / 60.0f), &physics);
+        auto* probePtr = dynamic_cast<PhysicsApiProbeScript*>(
+            actor.GetComponent<Kite::ScriptStackComponent>().Slots.front().GetInstance());
+        KITE_TEST_CHECK(probePtr != nullptr && probePtr->Verified);
+
+        probePtr->TeleportLocal(glm::vec3(10.0f, 5.0f, -3.0f));
+        KITE_TEST_CHECK(glm::length(actor.GetComponent<Kite::TransformComponent>().Translation - glm::vec3(10.0f, 5.0f, -3.0f)) < 1e-4f);
+        KITE_TEST_CHECK(glm::length(probePtr->GetLinearVelocity()) < 1e-4f);
+
+        scene.OnRuntimeStop();
+        std::cout << "[PASS] TestScriptableEntityPhysicsHelpersAndABIv5" << std::endl;
+    }
+
 } // namespace
 
 int main() {
@@ -366,6 +421,7 @@ int main() {
     TestCenterOfMassOffsetAndRotation();
     TestVelocityClampsAllowSleepingAndSerialization();
     TestForceTorqueImpulseAndDormancySafeQueues();
+    TestScriptableEntityPhysicsHelpersAndABIv5();
 
     Kite::PhysicsEngine::Shutdown();
     Kite::JobSystem::Shutdown();

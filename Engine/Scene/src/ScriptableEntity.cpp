@@ -2,6 +2,7 @@
 #include <Kite/Scene.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
 #include <Kite/Components.hpp>
+#include <Kite/PhysicsComponents.hpp>
 #include <Kite/ScriptComponents.hpp>
 #include <Kite/VFXComponents.hpp>
 #include <Kite/SceneCommandBuffer.hpp>
@@ -62,6 +63,99 @@ namespace Kite {
                 *sceneData, static_cast<entt::entity>(m_Entity), GetPhysicsScene(),
                 translation, rotation, scale, true);
         }
+    }
+
+    namespace {
+        PhysicsBodyHandle ResolveAliveBodyForScript(Entity entity, PhysicsScene* physics) {
+            if (!entity || !physics || !entity.HasComponent<RigidBody3D>()) {
+                return {};
+            }
+            const auto handle = entity.GetComponent<RigidBody3D>().RuntimeBodyID;
+            if (handle.IsInvalid() || !physics->IsBodyAlive(handle)) {
+                return {};
+            }
+            return handle;
+        }
+    }
+
+    void ScriptableEntity::AddForce(const glm::vec3& force) {
+        auto* ps = GetPhysicsScene();
+        if (const auto body = ResolveAliveBodyForScript(m_Entity, ps); !body.IsInvalid()) {
+            ps->AddForce(body, force);
+        }
+    }
+
+    void ScriptableEntity::AddForceAtPosition(const glm::vec3& force, const glm::vec3& worldPosition) {
+        auto* ps = GetPhysicsScene();
+        if (const auto body = ResolveAliveBodyForScript(m_Entity, ps); !body.IsInvalid()) {
+            ps->AddForceAtPosition(body, force, worldPosition);
+        }
+    }
+
+    void ScriptableEntity::AddTorque(const glm::vec3& torque) {
+        auto* ps = GetPhysicsScene();
+        if (const auto body = ResolveAliveBodyForScript(m_Entity, ps); !body.IsInvalid()) {
+            ps->AddTorque(body, torque);
+        }
+    }
+
+    void ScriptableEntity::AddImpulse(const glm::vec3& impulse) {
+        auto* ps = GetPhysicsScene();
+        if (const auto body = ResolveAliveBodyForScript(m_Entity, ps); !body.IsInvalid()) {
+            ps->AddLinearImpulse(body, impulse);
+        }
+    }
+
+    void ScriptableEntity::AddImpulseAtPosition(const glm::vec3& impulse, const glm::vec3& worldPosition) {
+        auto* ps = GetPhysicsScene();
+        if (const auto body = ResolveAliveBodyForScript(m_Entity, ps); !body.IsInvalid()) {
+            ps->AddImpulseAtPosition(body, impulse, worldPosition);
+        }
+    }
+
+    void ScriptableEntity::AddAngularImpulse(const glm::vec3& angularImpulse) {
+        auto* ps = GetPhysicsScene();
+        if (const auto body = ResolveAliveBodyForScript(m_Entity, ps); !body.IsInvalid()) {
+            ps->AddAngularImpulse(body, angularImpulse);
+        }
+    }
+
+    glm::vec3 ScriptableEntity::GetLinearVelocity() const {
+        auto* ps = GetPhysicsScene();
+        if (const auto body = ResolveAliveBodyForScript(m_Entity, ps); !body.IsInvalid()) {
+            return ps->GetLinearVelocity(body);
+        }
+        return glm::vec3(0.0f);
+    }
+
+    void ScriptableEntity::SetLinearVelocity(const glm::vec3& velocity) {
+        auto* ps = GetPhysicsScene();
+        if (const auto body = ResolveAliveBodyForScript(m_Entity, ps); !body.IsInvalid()) {
+            ps->SetLinearVelocity(body, velocity);
+        }
+    }
+
+    glm::vec3 ScriptableEntity::GetAngularVelocity() const {
+        auto* ps = GetPhysicsScene();
+        if (const auto body = ResolveAliveBodyForScript(m_Entity, ps); !body.IsInvalid()) {
+            return ps->GetAngularVelocity(body);
+        }
+        return glm::vec3(0.0f);
+    }
+
+    void ScriptableEntity::SetAngularVelocity(const glm::vec3& velocity) {
+        auto* ps = GetPhysicsScene();
+        if (const auto body = ResolveAliveBodyForScript(m_Entity, ps); !body.IsInvalid()) {
+            ps->SetAngularVelocity(body, velocity);
+        }
+    }
+
+    glm::vec3 ScriptableEntity::GetPointVelocity(const glm::vec3& worldPosition) const {
+        auto* ps = GetPhysicsScene();
+        if (const auto body = ResolveAliveBodyForScript(m_Entity, ps); !body.IsInvalid()) {
+            return ps->GetPointVelocity(body, worldPosition);
+        }
+        return glm::vec3(0.0f);
     }
 
     SceneCommandBuffer& ScriptableEntity::GetCommandBuffer() {
