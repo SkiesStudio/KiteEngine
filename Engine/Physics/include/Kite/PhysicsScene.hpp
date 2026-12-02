@@ -78,6 +78,127 @@ namespace Kite {
     };
     using ShapeCastHit = RayCastHit;
 
+    enum class PhysicsConstraintKind : u8 {
+        Fixed = 0,
+        Hinge,
+        Slider,
+        Distance,
+        ConeTwist,
+        SixDOF
+    };
+
+    struct FixedConstraintDesc {
+        PhysicsBodyHandle BodyA{};
+        PhysicsBodyHandle BodyB{}; // Invalid => constrain BodyA to fixed world frame
+        bool CollideConnected = false;
+        glm::vec3 WorldAnchorA{ 0.0f };
+        glm::vec3 WorldAnchorB{ 0.0f };
+        glm::vec3 WorldAxisX1{ 1.0f, 0.0f, 0.0f };
+        glm::vec3 WorldAxisY1{ 0.0f, 1.0f, 0.0f };
+        glm::vec3 WorldAxisX2{ 1.0f, 0.0f, 0.0f };
+        glm::vec3 WorldAxisY2{ 0.0f, 1.0f, 0.0f };
+    };
+
+    struct HingeConstraintDesc {
+        PhysicsBodyHandle BodyA{};
+        PhysicsBodyHandle BodyB{};
+        bool CollideConnected = false;
+        glm::vec3 WorldAnchorA{ 0.0f };
+        glm::vec3 WorldAnchorB{ 0.0f };
+        glm::vec3 WorldHingeAxisA{ 0.0f, 1.0f, 0.0f };
+        glm::vec3 WorldNormalAxisA{ 1.0f, 0.0f, 0.0f };
+        glm::vec3 WorldHingeAxisB{ 0.0f, 1.0f, 0.0f };
+        glm::vec3 WorldNormalAxisB{ 1.0f, 0.0f, 0.0f };
+        bool UseLimits = false;
+        f32 LimitsMinRad = -3.14159265f * 0.5f;
+        f32 LimitsMaxRad = 3.14159265f * 0.5f;
+        f32 MaxFrictionTorque = 0.0f;
+        u8 MotorMode = 0; // 0 = Off, 1 = Velocity, 2 = Position
+        f32 TargetVelocityRadPerSec = 0.0f;
+        f32 TargetAngleRad = 0.0f;
+        f32 SpringFrequency = 2.0f;
+        f32 SpringDamping = 1.0f;
+        f32 MaxMotorTorque = 1000.0f;
+    };
+
+    struct SliderConstraintDesc {
+        PhysicsBodyHandle BodyA{};
+        PhysicsBodyHandle BodyB{};
+        bool CollideConnected = false;
+        glm::vec3 WorldAnchorA{ 0.0f };
+        glm::vec3 WorldAnchorB{ 0.0f };
+        glm::vec3 WorldSliderAxisA{ 1.0f, 0.0f, 0.0f };
+        glm::vec3 WorldNormalAxisA{ 0.0f, 1.0f, 0.0f };
+        glm::vec3 WorldSliderAxisB{ 1.0f, 0.0f, 0.0f };
+        glm::vec3 WorldNormalAxisB{ 0.0f, 1.0f, 0.0f };
+        bool UseLimits = false;
+        f32 LimitsMin = -1.0f;
+        f32 LimitsMax = 1.0f;
+        f32 MaxFrictionForce = 0.0f;
+        bool MotorEnabled = false;
+        bool MotorPositionMode = false;
+        f32 TargetVelocity = 0.0f;
+        f32 TargetPosition = 0.0f;
+        f32 SpringFrequency = 2.0f;
+        f32 SpringDamping = 1.0f;
+        f32 MaxMotorForce = 1000.0f;
+    };
+
+    struct DistanceConstraintDesc {
+        PhysicsBodyHandle BodyA{};
+        PhysicsBodyHandle BodyB{};
+        bool CollideConnected = false;
+        glm::vec3 WorldAnchorA{ 0.0f };
+        glm::vec3 WorldAnchorB{ 0.0f };
+        f32 MinDistance = -1.0f; // < 0 => auto from initial anchor separation
+        f32 MaxDistance = -1.0f; // < 0 => auto from initial anchor separation
+        f32 SpringFrequency = 0.0f; // 0 => rigid distance constraint
+        f32 SpringDamping = 0.0f;
+    };
+
+    struct ConeTwistConstraintDesc {
+        PhysicsBodyHandle BodyA{};
+        PhysicsBodyHandle BodyB{};
+        bool CollideConnected = false;
+        glm::vec3 WorldAnchorA{ 0.0f };
+        glm::vec3 WorldAnchorB{ 0.0f };
+        glm::vec3 WorldTwistAxisA{ 0.0f, -1.0f, 0.0f };
+        glm::vec3 WorldPlaneAxisA{ 1.0f, 0.0f, 0.0f };
+        glm::vec3 WorldTwistAxisB{ 0.0f, -1.0f, 0.0f };
+        glm::vec3 WorldPlaneAxisB{ 1.0f, 0.0f, 0.0f };
+        f32 HalfConeAngleRad = 0.78539816f;
+        f32 PlaneHalfConeAngleRad = 0.78539816f;
+        f32 TwistMinRad = -0.78539816f;
+        f32 TwistMaxRad = 0.78539816f;
+        f32 MaxFrictionTorque = 0.0f;
+    };
+
+    struct SixDOFConstraintDesc {
+        PhysicsBodyHandle BodyA{};
+        PhysicsBodyHandle BodyB{};
+        bool CollideConnected = false;
+        glm::vec3 WorldAnchorA{ 0.0f };
+        glm::vec3 WorldAnchorB{ 0.0f };
+        glm::vec3 WorldAxisX1{ 1.0f, 0.0f, 0.0f };
+        glm::vec3 WorldAxisY1{ 0.0f, 1.0f, 0.0f };
+        glm::vec3 WorldAxisX2{ 1.0f, 0.0f, 0.0f };
+        glm::vec3 WorldAxisY2{ 0.0f, 1.0f, 0.0f };
+        std::array<u8, 3> LinearMotion{ 0, 0, 0 };  // 0 = Locked, 1 = Limited, 2 = Free
+        std::array<u8, 3> AngularMotion{ 0, 0, 0 }; // 0 = Locked, 1 = Limited, 2 = Free
+        glm::vec3 LinearLimitMin{ 0.0f };
+        glm::vec3 LinearLimitMax{ 0.0f };
+        glm::vec3 AngularLimitMinRad{ 0.0f };
+        glm::vec3 AngularLimitMaxRad{ 0.0f };
+    };
+
+    struct ConstraintImpulseInfo {
+        bool Valid = false;
+        f32 LinearImpulseNs = 0.0f;
+        f32 AngularImpulseNms = 0.0f;
+        f32 LinearForceN = 0.0f;
+        f32 AngularTorqueNm = 0.0f;
+    };
+
     struct BoxBodyProps {
         glm::vec3 Position{ 0.0f };
         glm::vec3 HalfExtent{ 0.5f, 0.5f, 0.5f };
@@ -460,6 +581,31 @@ namespace Kite {
         // Constraints & Step Listeners
         void AddConstraint(JPH::Constraint* constraint);
         void RemoveConstraint(JPH::Constraint* constraint);
+        PhysicsConstraintHandle CreateFixedConstraint(const FixedConstraintDesc& desc);
+        PhysicsConstraintHandle CreateHingeConstraint(const HingeConstraintDesc& desc);
+        PhysicsConstraintHandle CreateSliderConstraint(const SliderConstraintDesc& desc);
+        PhysicsConstraintHandle CreateDistanceConstraint(const DistanceConstraintDesc& desc);
+        PhysicsConstraintHandle CreateConeTwistConstraint(const ConeTwistConstraintDesc& desc);
+        PhysicsConstraintHandle CreateSixDOFConstraint(const SixDOFConstraintDesc& desc);
+        bool IsConstraintValid(PhysicsConstraintHandle handle) const;
+        bool DestroyConstraint(PhysicsConstraintHandle handle);
+        bool SetHingeConstraintMotor(PhysicsConstraintHandle handle,
+                                     u8 motorMode,
+                                     f32 targetVelocityRadPerSec,
+                                     f32 targetAngleRad,
+                                     f32 springFrequency,
+                                     f32 springDamping,
+                                     f32 maxMotorTorque);
+        bool SetSliderConstraintMotor(PhysicsConstraintHandle handle,
+                                      bool enabled,
+                                      bool positionMode,
+                                      f32 targetVelocity,
+                                      f32 targetPosition,
+                                      f32 springFrequency,
+                                      f32 springDamping,
+                                      f32 maxMotorForce);
+        ConstraintImpulseInfo GetConstraintImpulse(PhysicsConstraintHandle handle, f32 fixedDt) const;
+
         void AddStepListener(JPH::PhysicsStepListener* listener);
         void RemoveStepListener(JPH::PhysicsStepListener* listener);
 
@@ -536,6 +682,17 @@ namespace Kite {
         mutable std::atomic<u64> m_CookedShapeRestores{ 0 };
         mutable PhysicsStepTelemetry m_StepTelemetry{};
         std::array<u64, 3> m_LastErrorLogStep{};
+
+        struct ConstraintStorage;
+        std::unique_ptr<ConstraintStorage> m_ConstraintStorage;
+
+        void RemoveConstraintsReferencingBody(BodyID bodyID);
+        void RefreshConstraintCollisionGroups();
+        PhysicsConstraintHandle StoreConstraintSlot(void* constraintPtr,
+                                                    PhysicsConstraintKind kind,
+                                                    BodyID bodyA,
+                                                    BodyID bodyB,
+                                                    bool collideConnected);
     };
 
 }

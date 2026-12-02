@@ -279,6 +279,7 @@ namespace Kite {
         uint64_t m_SimulationTickCounter = 0;
         std::unordered_set<entt::entity> m_PendingPhysicsEntities;
         std::unordered_set<entt::entity> m_PendingPhysicsRebuildEntities;
+        std::unordered_set<entt::entity> m_PendingJointEntities;
         entt::sparse_set m_PendingPhysicsAttachRetry;
         std::vector<SimulationPhase> m_PhaseTrace;
         std::optional<FixedTickContext> m_ActiveFixedTick;

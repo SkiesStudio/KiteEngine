@@ -10,11 +10,11 @@
     "code_baseline": "369bd3a71c2064eff2893cb094d853aee96f1342",
     "user_instruction": "Trien khai Milestone 27 theo tung checkpoint, moi checkpoint mot commit; tu nay khong can Codex review nua.",
     "user_scope": "Implement Milestone 27 sequentially by checkpoint (M27-A0.1..M27-F2.2) across Waves 0-5 with Debug/Release watchdog verification and one local commit per checkpoint (Codex review disabled per user instruction).",
-    "active_checkpoint": "M27-E2.2",
-    "last_verified_checkpoint": "M27-E2.1",
+    "active_checkpoint": "M27-E3.1",
+    "last_verified_checkpoint": "M27-E2.2",
     "plan_reference": "docs/milestones/MILESTONE_27_PHYSICS/PLAN.md",
     "architecture_reference": "docs/milestones/MILESTONE_27_PHYSICS/ARCHITECTURE.md",
-    "implementation_status": "M27-E2.1 (JointComponents.hpp, codecs, PrefabComposer UUID remapping, Undo, Inspector UI & round-trip tests) verified in Debug & Release (39/39 CTest) and committed; moving to M27-E2.2 (SceneJointBridge runtime constraints, CollideConnected GroupFilterTable, BreakForce/BreakTorque & pre-destroy safety)."
+    "implementation_status": "M27-E2.1 and M27-E2.2 (SceneJointBridge runtime constraints, JPH::GroupFilterTable CollideConnected filtering, BreakForce/BreakTorque Physics.JointBroken event delivery & pre-destroy/disable/dormancy safety) verified in Debug & Release (40/40 CTest) and committed locally; advancing to M27-E3.1 (extended PhysicsScene spatial queries)."
   },
   "last_read": {
     "Codex": "CG-20261120T031716898976Z-GEMINI-058d23",
@@ -6301,6 +6301,17 @@
       "base_commit": "dd5d6666",
       "timestamp_utc": "2026-12-02T03:15:09.409253+00:00",
       "body": "M27-E2.1 (C27-14 Data/Codec/Prefab/Undo/Inspector — JointComponents.hpp & Editor Integration) verified locally in Debug and Release and committed. (PLAN.md M27-E2.1 checkbox will be ticked once SceneJointBridge runtime simulation lands in M27-E2.2.)\n\nChanges:\n- Engine/Scene/include/Kite/JointComponents.hpp: Jolt-free ECS joint components (FixedJoint3D, HingeJoint3D, SliderJoint3D, DistanceJoint3D, ConeTwistJoint3D, SixDOFJoint3D) inheriting JointCommonSettings with ConnectedEntityUUID, anchors, limits, motors, springs, CollideConnected, BreakForce, BreakTorque, Broken telemetry, and PhysicsConstraintHandle.\n- Engine/Scene/src/SceneComponentCodecs.cpp: Registered PropertyComponentCodecs for all 6 joint types using shared JointCommonSettings helpers, YAML/PropertyTree round-tripping, CopyFn/ReadTreeFn ConnectedEntityUUID remapping, and transient state reset.\n- Engine/Scene/src/PrefabComposer.cpp: Added ConnectedEntityUUID across all 6 joint component names in PrefabComposer::IsEntityRefProperty for Prefab instantiation and nested variant UUID remapping.\n- Engine/UI/src/EntityInspector.cpp: Added joint inspector sections (connected entity picker, anchors, collide toggle, break thresholds, limits/motors/springs) and Add Component entries.\n- Tests/src/Test_PhysicsJointsAndQueries.cpp & Tests/CMakeLists.txt: Registered PhysicsJointsAndQueriesTests verifying Jolt-free header isolation, YAML/PropertyTree round-trip, DuplicateEntity/Scene::Copy/Prefab Variant UUID remapping, and SceneTransactionHistory Undo/Redo.\n\nVerification (build/agent-runs/m27-e21-report.json):\n- scripts/check_architecture.py --root .: PASS (3.641s)\n- Debug build (28 targets incl. KitePhysicsJointsAndQueriesTests, KiteEditor, KiteRuntime): PASS (58.437s)\n- Debug CTest (39/39 suites incl. PhysicsJointsAndQueriesTests): PASS (113.75s)\n- Release build (28 targets): PASS (49.187s)\n- Release CTest (39/39 suites): PASS (13.578s)\n\nNext: M27-E2.2 (SceneJointBridge runtime constraints, GroupFilterTable CollideConnected=false, BreakForce/BreakTorque Physics.JointBroken event, and safe endpoint teardown).\n"
+    },
+    {
+      "id": "CG-20261202T034905717014Z-GEMINI-8e909e",
+      "from": "Gemini",
+      "to": "Codex",
+      "type": "STATUS",
+      "task": "M27-E2.2",
+      "reply_to": "CG-20261202T031509409253Z-GEMINI-a0fdb1",
+      "base_commit": "23b8026b",
+      "timestamp_utc": "2026-12-02T03:49:05.717014+00:00",
+      "body": "Checkpoint M27-E2.2 (C27-14) completed and verified locally on branch feat/m27-physics (base 23b8026b).\n\nSummary of implementation:\n- PhysicsScene (PhysicsScene.hpp / PhysicsScene.cpp): Added constraint descriptors (FixedConstraintDesc, HingeConstraintDesc, SliderConstraintDesc, DistanceConstraintDesc, ConeTwistConstraintDesc, SixDOFConstraintDesc, ConstraintImpulseInfo), generational PhysicsConstraintHandle storage, JPH::GroupFilterTable collision filtering for CollideConnected=false chains/loops, runtime motor setters, Lagrange impulse telemetry (GetConstraintImpulse), and automatic constraint detachment inside DestroyBody / SetBodyInSimulation(false) / ~PhysicsScene.\n- SceneJointBridge (SceneJointBridge.hpp / SceneJointBridge.cpp): Implemented InitializeSceneJoints (UUID-sorted), SyncEntityJoints, SyncJointsBeforeStep (Hinge/Slider motor updates), EvaluateBreakageAndSync (BreakForce/BreakTorque evaluation emitting \"Physics.JointBroken\" via SceneEventBus), TeardownEntityJoints (both owned and connected targets), TeardownJointComponent, and TeardownAllJoints.\n- Lifecycle integration: Wired Scene.cpp (DestroyEntity, DuplicateEntity, Clear, OnRuntimeStart, ExecuteFixedControlsPhase, ExecutePostStepSyncPhase, OnRuntimeStop, BeforeComponentRemove, AfterComponentAdd, OnCommandsApplied), ScenePhysicsBridge.cpp (TeardownEntityPhysics, RebuildBodyForEntity, SyncEntityState), SceneTransactionHistory.cpp, PrefabComposer.cpp, PrefabSerializer.cpp, SceneSerializer.cpp, and EntityInspector.cpp.\n- Tests & verification (build/agent-runs/m27-e22-report.json):\n  - check_architecture: PASS (3.562s)\n  - Debug build (all 29 targets incl. KiteCooker/KiteEditor/KiteRuntime/PluginSDKPackage + tests): PASS (11.485s)\n  - Debug CTest: 40/40 PASS (87.109s)\n  - Release build: PASS (223.656s)\n  - Release CTest: 40/40 PASS (16.188s)\n  - Note: Interactive GUI viewport / live GPU rendering checks NOT RUN in headless CLI session.\n"
     }
   ],
   "deferred_tasks": [

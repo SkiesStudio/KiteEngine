@@ -1,4 +1,5 @@
 #include <Kite/ScenePhysicsBridge.hpp>
+#include <Kite/SceneJointBridge.hpp>
 #include <Kite/PhysicsJoltInterop.hpp>
 #include <Kite/AssetManager.hpp>
 #include <Kite/AssetSerializer.hpp>
@@ -729,6 +730,7 @@ namespace Kite {
         auto& registry = scene.GetRegistry();
         if (!registry.valid(entityID)) return;
 
+        SceneJointBridge::TeardownEntityJoints(scene, entityID, physicsScene);
         if (physicsScene) {
             if (registry.all_of<RigidBody3D>(entityID)) {
                 auto& rb = registry.get<RigidBody3D>(entityID);
@@ -925,6 +927,7 @@ namespace Kite {
         TeardownEntityPhysics(scene, entityID, physicsScene);
         if (registry.all_of<RigidBody3D, TransformComponent>(entityID) && HasAnyColliderShape(scene, entityID)) {
             CreateBodyForEntity(scene, entityID, physicsScene);
+            SceneJointBridge::SyncEntityJoints(scene, entityID, physicsScene);
         }
         physicsScene->OptimizeBroadPhase();
     }
@@ -1076,10 +1079,18 @@ namespace Kite {
             if (!physicsScene->SetBodyInSimulation(rb.RuntimeBodyID, true, rb.MotionType != BodyMotionType::Static)) {
                 KITE_CORE_WARN("ScenePhysicsBridge: failed to add detached body for entity {0}",
                                static_cast<u32>(entityID));
+            } else {
+                SceneJointBridge::SyncEntityJoints(scene, entityID, physicsScene);
             }
             return;
         }
+        if (!active && inSimulation) {
+            SceneJointBridge::TeardownEntityJoints(scene, entityID, physicsScene);
+        }
         const bool changed = physicsScene->SetBodyInSimulation(rb.RuntimeBodyID, active, true);
+        if (active && !inSimulation && changed) {
+            SceneJointBridge::SyncEntityJoints(scene, entityID, physicsScene);
+        }
         if ((active || detachForDormancy) && !changed) {
             KITE_CORE_WARN("ScenePhysicsBridge: failed to synchronize body state for entity {0}",
                            static_cast<u32>(entityID));

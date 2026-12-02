@@ -7,6 +7,7 @@
 #include <Kite/PhysicsEngine.hpp>
 #include <Kite/PhysicsScene.hpp>
 #include <Kite/Scene.hpp>
+#include <Kite/ScenePhysicsBridge.hpp>
 #include <Kite/SceneSerializer.hpp>
 #include <Kite/PrefabSerializer.hpp>
 #include <Kite/PrefabComposer.hpp>
@@ -275,6 +276,306 @@ namespace {
         std::cout << "[PASS] TestJointDuplicatePrefabVariantAndUndo" << std::endl;
     }
 
+    Kite::Entity CreatePhysicsBoxEntity(Kite::Scene& scene,
+                                        const std::string& name,
+                                        const glm::vec3& pos,
+                                        const glm::vec3& halfExtents,
+                                        Kite::BodyMotionType motionType,
+                                        float mass = 1.0f) {
+        auto ent = scene.CreateEntity(name);
+        auto& tc = ent.GetComponent<Kite::TransformComponent>();
+        tc.Translation = pos;
+        auto& col = ent.AddComponent<Kite::CollisionShape3D>();
+        col.ShapeType = Kite::CollisionShapeType::Box;
+        col.HalfExtent = halfExtents;
+        auto& rb = ent.AddComponent<Kite::RigidBody3D>();
+        rb.MotionType = motionType;
+        rb.IsDynamic = (motionType == Kite::BodyMotionType::Dynamic);
+        rb.Mass = mass;
+        rb.AutoMassFromDensity = false;
+        rb.AllowSleeping = false;
+        return ent;
+    }
+
+    void TestHingeDoorSliderPistonAndDistanceSpringRuntime() {
+        auto scene = std::make_shared<Kite::Scene>();
+        auto physSettings = Kite::PhysicsSettings{};
+        physSettings.Gravity = glm::vec3(0.0f, -9.81f, 0.0f);
+        Kite::PhysicsScene physicsScene(physSettings);
+
+        // 1. Hinge door with limits [-45..90 deg] and Position motor to +60 deg.
+        auto doorPost = CreatePhysicsBoxEntity(*scene, "DoorPost", glm::vec3(0.0f, 2.0f, 0.0f), glm::vec3(0.2f, 1.0f, 0.2f), Kite::BodyMotionType::Static);
+        auto doorLeaf = CreatePhysicsBoxEntity(*scene, "DoorLeaf", glm::vec3(0.6f, 2.0f, 0.0f), glm::vec3(0.5f, 1.0f, 0.05f), Kite::BodyMotionType::Dynamic, 2.0f);
+        doorLeaf.GetComponent<Kite::RigidBody3D>().GravityFactor = 0.0f;
+        auto& hinge = doorLeaf.AddComponent<Kite::HingeJoint3D>();
+        hinge.ConnectedEntityUUID = doorPost.GetUUID();
+        hinge.AutoConfigureConnectedAnchor = true;
+        hinge.LocalAnchorA = glm::vec3(-0.6f, 0.0f, 0.0f);
+        hinge.LocalAxisA = glm::vec3(0.0f, 1.0f, 0.0f);
+        hinge.LocalNormalA = glm::vec3(1.0f, 0.0f, 0.0f);
+        hinge.UseLimits = true;
+        hinge.LimitsMinDeg = -45.0f;
+        hinge.LimitsMaxDeg = 90.0f;
+        hinge.MotorMode = Kite::JointMotorMode::Position;
+        hinge.TargetAngleDeg = 60.0f;
+        hinge.SpringFrequency = 4.0f;
+        hinge.SpringDamping = 1.0f;
+        hinge.MaxMotorTorque = 200.0f;
+
+        // 2. Slider piston with limits [-0.5..1.5 m] and Position motor to +1.0 m (anchor rail -> piston moves piston to +1.0 m).
+        auto rail = CreatePhysicsBoxEntity(*scene, "SliderRail", glm::vec3(5.0f, 2.0f, 0.0f), glm::vec3(0.2f), Kite::BodyMotionType::Static);
+        auto piston = CreatePhysicsBoxEntity(*scene, "SliderPiston", glm::vec3(5.0f, 2.0f, 0.0f), glm::vec3(0.25f), Kite::BodyMotionType::Dynamic, 1.5f);
+        piston.GetComponent<Kite::RigidBody3D>().GravityFactor = 0.0f;
+        auto& slider = rail.AddComponent<Kite::SliderJoint3D>();
+        slider.ConnectedEntityUUID = piston.GetUUID();
+        slider.AutoConfigureConnectedAnchor = true;
+        slider.LocalAxisA = glm::vec3(1.0f, 0.0f, 0.0f);
+        slider.LocalNormalA = glm::vec3(0.0f, 1.0f, 0.0f);
+        slider.UseLimits = true;
+        slider.LimitsMin = -0.5f;
+        slider.LimitsMax = 1.5f;
+        slider.MotorEnabled = true;
+        slider.MotorPositionMode = true;
+        slider.TargetPosition = 1.0f;
+        slider.SpringFrequency = 5.0f;
+        slider.SpringDamping = 1.0f;
+        slider.MaxMotorForce = 500.0f;
+
+        // 3. Distance spring stretched to 3.0 m pulling back toward rest length 1.5 m.
+        auto springTop = CreatePhysicsBoxEntity(*scene, "SpringTop", glm::vec3(12.0f, 5.0f, 0.0f), glm::vec3(0.2f), Kite::BodyMotionType::Static);
+        auto springWeight = CreatePhysicsBoxEntity(*scene, "SpringWeight", glm::vec3(12.0f, 2.0f, 0.0f), glm::vec3(0.2f), Kite::BodyMotionType::Dynamic, 1.0f);
+        springWeight.GetComponent<Kite::RigidBody3D>().GravityFactor = 0.0f;
+        auto& dist = springWeight.AddComponent<Kite::DistanceJoint3D>();
+        dist.ConnectedEntityUUID = springTop.GetUUID();
+        dist.AutoConfigureConnectedAnchor = false;
+        dist.LocalAnchorA = glm::vec3(0.0f);
+        dist.LocalAnchorB = glm::vec3(0.0f);
+        dist.MinDistance = 1.5f;
+        dist.MaxDistance = 1.5f;
+        dist.SpringFrequency = 3.0f;
+        dist.SpringDamping = 0.6f;
+
+        // 4. ConeTwist & SixDOF connected to world / anchor verify stable simulation.
+        auto coneBody = CreatePhysicsBoxEntity(*scene, "ConeBody", glm::vec3(-6.0f, 4.0f, 0.0f), glm::vec3(0.2f, 0.5f, 0.2f), Kite::BodyMotionType::Dynamic, 1.0f);
+        auto& cone = coneBody.AddComponent<Kite::ConeTwistJoint3D>();
+        cone.LocalAnchorA = glm::vec3(0.0f, 0.5f, 0.0f);
+        cone.HalfConeAngleDeg = 35.0f;
+        cone.PlaneHalfConeAngleDeg = 35.0f;
+        cone.TwistMinDeg = -25.0f;
+        cone.TwistMaxDeg = 25.0f;
+
+        auto sixBody = CreatePhysicsBoxEntity(*scene, "SixDOFBody", glm::vec3(-10.0f, 4.0f, 0.0f), glm::vec3(0.2f), Kite::BodyMotionType::Dynamic, 1.0f);
+        auto& sdof = sixBody.AddComponent<Kite::SixDOFJoint3D>();
+        sdof.LocalAnchorA = glm::vec3(0.0f);
+        sdof.LinearMotion = { Kite::SixDOFAxisMotion::Locked, Kite::SixDOFAxisMotion::Limited, Kite::SixDOFAxisMotion::Locked };
+        sdof.AngularMotion = { Kite::SixDOFAxisMotion::Free, Kite::SixDOFAxisMotion::Locked, Kite::SixDOFAxisMotion::Locked };
+        sdof.LinearLimitMin = glm::vec3(0.0f, -0.5f, 0.0f);
+        sdof.LinearLimitMax = glm::vec3(0.0f, 0.1f, 0.0f);
+
+        // Copy scene BEFORE OnRuntimeStart to also validate Scene::Copy preservation!
+        auto copiedScene = Kite::Scene::Copy(scene);
+        KITE_TEST_CHECK(copiedScene != nullptr);
+        // Check copied Rail slider too below!
+        Kite::Entity copiedRail = copiedScene->GetEntityByUUID(rail.GetUUID());
+
+        scene->OnRuntimeStart(&physicsScene);
+        KITE_TEST_CHECK(doorLeaf.GetComponent<Kite::HingeJoint3D>().RuntimeHandle.IsValid());
+        KITE_TEST_CHECK(rail.GetComponent<Kite::SliderJoint3D>().RuntimeHandle.IsValid());
+        KITE_TEST_CHECK(springWeight.GetComponent<Kite::DistanceJoint3D>().RuntimeHandle.IsValid());
+        KITE_TEST_CHECK(coneBody.GetComponent<Kite::ConeTwistJoint3D>().RuntimeHandle.IsValid());
+        KITE_TEST_CHECK(sixBody.GetComponent<Kite::SixDOFJoint3D>().RuntimeHandle.IsValid());
+
+        for (int i = 0; i < 120; ++i) {
+            scene->StepSimulation(Kite::Timestep(1.0f / 60.0f), &physicsScene);
+        }
+
+        // Check hinge rotated near 60 deg (dot around Y) and stayed near hinge pivot radius 0.6 m.
+        const glm::vec3 doorPos = doorLeaf.GetComponent<Kite::TransformComponent>().Translation;
+        const float doorDistFromPivot = glm::length(glm::vec2(doorPos.x, doorPos.z));
+        KITE_TEST_CHECK(std::abs(doorDistFromPivot - 0.6f) < 0.08f);
+        const glm::quat doorRot = doorLeaf.GetComponent<Kite::TransformComponent>().Rotation;
+        const glm::vec3 doorFwd = doorRot * glm::vec3(1.0f, 0.0f, 0.0f);
+        const float cosAngle = glm::clamp(glm::dot(glm::normalize(doorFwd), glm::vec3(1.0f, 0.0f, 0.0f)), -1.0f, 1.0f);
+        const float doorAngleDeg = glm::degrees(std::acos(cosAngle));
+        KITE_TEST_CHECK(std::abs(doorAngleDeg - 60.0f) < 6.0f);
+
+        // Check slider piston reached target +1.0 m along X from rail at 5.0 m.
+        const glm::vec3 pistonPos = piston.GetComponent<Kite::TransformComponent>().Translation;
+        KITE_TEST_CHECK(std::abs((pistonPos.x - 5.0f) - 1.0f) < 0.06f);
+        KITE_TEST_CHECK(std::abs(pistonPos.y - 2.0f) < 0.02f);
+
+        // Check spring weight pulled closer than initial 3.0 m toward 1.5 m equilibrium.
+        const float springSep = glm::length(springTop.GetComponent<Kite::TransformComponent>().Translation -
+                                            springWeight.GetComponent<Kite::TransformComponent>().Translation);
+        KITE_TEST_CHECK(springSep < 2.2f);
+
+        // Check SixDOF limited Y falling stops at or above 4.0 - 0.5 = 3.5 m.
+        KITE_TEST_CHECK(sixBody.GetComponent<Kite::TransformComponent>().Translation.y >= 3.4f);
+
+        scene->OnRuntimeStop(&physicsScene);
+        KITE_TEST_CHECK(!doorLeaf.GetComponent<Kite::HingeJoint3D>().RuntimeHandle.IsValid());
+
+        // Validate Scene::Copy simulates independently in a fresh PhysicsScene!
+        Kite::PhysicsScene copiedPhysics(physSettings);
+        copiedScene->OnRuntimeStart(&copiedPhysics);
+        Kite::Entity copiedPiston = copiedScene->GetEntityByUUID(piston.GetUUID());
+        KITE_TEST_CHECK(copiedPiston && copiedRail && copiedRail.GetComponent<Kite::SliderJoint3D>().RuntimeHandle.IsValid());
+        for (int i = 0; i < 90; ++i) {
+            copiedScene->StepSimulation(Kite::Timestep(1.0f / 60.0f), &copiedPhysics);
+        }
+        KITE_TEST_CHECK(std::abs((copiedPiston.GetComponent<Kite::TransformComponent>().Translation.x - 5.0f) - 1.0f) < 0.12f);
+        copiedScene->OnRuntimeStop(&copiedPhysics);
+
+        std::cout << "[PASS] TestHingeDoorSliderPistonAndDistanceSpringRuntime" << std::endl;
+    }
+
+    void TestCollideConnectedFiltering() {
+        auto runOverlapPair = [](bool collideConnected) -> float {
+            Kite::Scene scene;
+            Kite::PhysicsSettings settings;
+            settings.Gravity = glm::vec3(0.0f);
+            Kite::PhysicsScene physicsScene(settings);
+
+            auto a = CreatePhysicsBoxEntity(scene, "OverlapA", glm::vec3(0.0f, 5.0f, 0.0f), glm::vec3(0.5f), Kite::BodyMotionType::Dynamic, 1.0f);
+            auto b = CreatePhysicsBoxEntity(scene, "OverlapB", glm::vec3(0.3f, 5.0f, 0.0f), glm::vec3(0.5f), Kite::BodyMotionType::Dynamic, 1.0f);
+            auto& d = a.AddComponent<Kite::DistanceJoint3D>();
+            d.ConnectedEntityUUID = b.GetUUID();
+            d.AutoConfigureConnectedAnchor = false;
+            d.CollideConnected = collideConnected;
+            d.MinDistance = 0.0f;
+            d.MaxDistance = 5.0f;
+
+            scene.OnRuntimeStart(&physicsScene);
+            for (int i = 0; i < 20; ++i) {
+                scene.StepSimulation(Kite::Timestep(1.0f / 60.0f), &physicsScene);
+            }
+            const float sep = glm::distance(
+                a.GetComponent<Kite::TransformComponent>().Translation,
+                b.GetComponent<Kite::TransformComponent>().Translation);
+            scene.OnRuntimeStop(&physicsScene);
+            return sep;
+        };
+
+        const float sepFiltered = runOverlapPair(false);
+        const float sepColliding = runOverlapPair(true);
+        KITE_TEST_CHECK(sepFiltered < 0.45f);
+        KITE_TEST_CHECK(sepColliding > 0.85f);
+        std::cout << "[PASS] TestCollideConnectedFiltering (filtered=" << sepFiltered << ", colliding=" << sepColliding << ")" << std::endl;
+    }
+
+    void TestJointBreakageAndEventBus() {
+        Kite::Scene scene;
+        Kite::PhysicsSettings settings;
+        settings.Gravity = glm::vec3(0.0f, -9.81f, 0.0f);
+        Kite::PhysicsScene physicsScene(settings);
+
+        auto ceiling = CreatePhysicsBoxEntity(scene, "Ceiling", glm::vec3(0.0f, 10.0f, 0.0f), glm::vec3(1.0f, 0.2f, 1.0f), Kite::BodyMotionType::Static);
+        auto block = CreatePhysicsBoxEntity(scene, "FragileBlock", glm::vec3(0.0f, 8.0f, 0.0f), glm::vec3(0.4f), Kite::BodyMotionType::Dynamic, 1.0f);
+        auto& fj = block.AddComponent<Kite::FixedJoint3D>();
+        fj.ConnectedEntityUUID = ceiling.GetUUID();
+        fj.AutoConfigureConnectedAnchor = true;
+        fj.BreakForce = 50.0f;
+        fj.BreakTorque = 0.0f;
+
+        int brokenCount = 0;
+        Kite::UUID eventSender{ 0 };
+        Kite::UUID eventTarget{ 0 };
+        std::string eventType;
+        const uint64_t subId = scene.GetEventBus().Subscribe("Physics.JointBroken", Kite::UUID(123), [&](const Kite::SceneEvent& ev) {
+            ++brokenCount;
+            eventSender = ev.SenderUUID;
+            eventTarget = ev.TargetUUID;
+            if (std::holds_alternative<std::string>(ev.Payload)) {
+                eventType = std::get<std::string>(ev.Payload);
+            }
+        });
+
+        scene.OnRuntimeStart(&physicsScene);
+        const Kite::PhysicsConstraintHandle initialHandle = fj.RuntimeHandle;
+        KITE_TEST_CHECK(initialHandle.IsValid());
+        KITE_TEST_CHECK(physicsScene.IsConstraintValid(initialHandle));
+        KITE_TEST_CHECK(physicsScene.GetSystem().GetConstraints().size() == 1);
+
+        // Mild gravity load (~9.81 N < 50 N): joint stays intact.
+        for (int i = 0; i < 10; ++i) {
+            scene.StepSimulation(Kite::Timestep(1.0f / 60.0f), &physicsScene);
+        }
+        KITE_TEST_CHECK(!fj.Broken);
+        KITE_TEST_CHECK(fj.RuntimeHandle.IsValid());
+        KITE_TEST_CHECK(brokenCount == 0);
+
+        // Apply strong downward impulse (40 N*s over 1/60s => ~2400 N constraint reaction >> 50 N).
+        const auto blockBody = block.GetComponent<Kite::RigidBody3D>().RuntimeBodyID;
+        physicsScene.AddLinearImpulse(blockBody, glm::vec3(0.0f, -40.0f, 0.0f));
+        for (int i = 0; i < 30; ++i) {
+            scene.StepSimulation(Kite::Timestep(1.0f / 60.0f), &physicsScene);
+        }
+
+        KITE_TEST_CHECK(fj.Broken);
+        KITE_TEST_CHECK(!fj.RuntimeHandle.IsValid());
+        KITE_TEST_CHECK(!physicsScene.IsConstraintValid(initialHandle));
+        KITE_TEST_CHECK(brokenCount == 1);
+        KITE_TEST_CHECK(eventSender == block.GetUUID());
+        KITE_TEST_CHECK(eventTarget == ceiling.GetUUID());
+        KITE_TEST_CHECK(eventType == "FixedJoint3D");
+        KITE_TEST_CHECK(block.GetComponent<Kite::TransformComponent>().Translation.y < 7.5f);
+
+        scene.GetEventBus().Unsubscribe(subId);
+        scene.OnRuntimeStop(&physicsScene);
+        std::cout << "[PASS] TestJointBreakageAndEventBus" << std::endl;
+    }
+
+    void TestSafeEndpointTeardownAndDormancy() {
+        Kite::Scene scene;
+        Kite::PhysicsSettings settings;
+        Kite::PhysicsScene physicsScene(settings);
+
+        auto entA = CreatePhysicsBoxEntity(scene, "OwnerA", glm::vec3(0.0f, 4.0f, 0.0f), glm::vec3(0.3f), Kite::BodyMotionType::Dynamic);
+        auto entB = CreatePhysicsBoxEntity(scene, "TargetB", glm::vec3(1.0f, 4.0f, 0.0f), glm::vec3(0.3f), Kite::BodyMotionType::Dynamic);
+        auto& hAB = entA.AddComponent<Kite::HingeJoint3D>();
+        hAB.ConnectedEntityUUID = entB.GetUUID();
+        hAB.AutoConfigureConnectedAnchor = true;
+
+        auto entC = CreatePhysicsBoxEntity(scene, "OwnerC", glm::vec3(4.0f, 4.0f, 0.0f), glm::vec3(0.3f), Kite::BodyMotionType::Dynamic);
+        auto entD = CreatePhysicsBoxEntity(scene, "TargetD", glm::vec3(5.0f, 4.0f, 0.0f), glm::vec3(0.3f), Kite::BodyMotionType::Dynamic);
+        auto& fCD = entC.AddComponent<Kite::FixedJoint3D>();
+        fCD.ConnectedEntityUUID = entD.GetUUID();
+        fCD.AutoConfigureConnectedAnchor = true;
+
+        scene.OnRuntimeStart(&physicsScene);
+        KITE_TEST_CHECK(hAB.RuntimeHandle.IsValid());
+        KITE_TEST_CHECK(fCD.RuntimeHandle.IsValid());
+
+        scene.StepSimulation(Kite::Timestep(1.0f / 60.0f), &physicsScene);
+
+        // 1. Destroy connected target endpoint entB mid-simulation: owner's joint handle must detach cleanly without crash!
+        const Kite::PhysicsConstraintHandle handleAB = hAB.RuntimeHandle;
+        scene.DestroyEntity(entB, &physicsScene);
+        KITE_TEST_CHECK(!hAB.RuntimeHandle.IsValid());
+        KITE_TEST_CHECK(!physicsScene.IsConstraintValid(handleAB));
+        for (int i = 0; i < 5; ++i) {
+            scene.StepSimulation(Kite::Timestep(1.0f / 60.0f), &physicsScene);
+        }
+
+        // 2. Disable and re-enable target endpoint entD: constraint detaches when disabled and re-attaches when enabled!
+        const Kite::PhysicsConstraintHandle handleCD = fCD.RuntimeHandle;
+        scene.SetEntityEnabled(entD, false);
+        KITE_TEST_CHECK(!fCD.RuntimeHandle.IsValid());
+        KITE_TEST_CHECK(!physicsScene.IsConstraintValid(handleCD));
+        scene.StepSimulation(Kite::Timestep(1.0f / 60.0f), &physicsScene);
+
+        scene.SetEntityEnabled(entD, true);
+        KITE_TEST_CHECK(fCD.RuntimeHandle.IsValid());
+        KITE_TEST_CHECK(physicsScene.IsConstraintValid(fCD.RuntimeHandle));
+
+        // 3. Remove RigidBody3D from entD via Simulation / ScenePhysicsBridge::TeardownEntityPhysics -> cleans constraint safely.
+        Kite::ScenePhysicsBridge::TeardownEntityPhysics(scene, static_cast<entt::entity>(entD), &physicsScene);
+        KITE_TEST_CHECK(!fCD.RuntimeHandle.IsValid());
+
+        scene.OnRuntimeStop(&physicsScene);
+        std::cout << "[PASS] TestSafeEndpointTeardownAndDormancy" << std::endl;
+    }
+
 } // namespace
 
 int main() {
@@ -283,6 +584,10 @@ int main() {
 
     TestJointYAMLAndPropertyTreeRoundTrip();
     TestJointDuplicatePrefabVariantAndUndo();
+    TestHingeDoorSliderPistonAndDistanceSpringRuntime();
+    TestCollideConnectedFiltering();
+    TestJointBreakageAndEventBus();
+    TestSafeEndpointTeardownAndDormancy();
 
     Kite::PhysicsEngine::Shutdown();
     Kite::JobSystem::Shutdown();

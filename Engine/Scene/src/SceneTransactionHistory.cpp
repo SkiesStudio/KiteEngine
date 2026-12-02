@@ -8,7 +8,9 @@
 #include <Kite/MaterialComponentCodec.hpp>
 #include <Kite/MeshResourceResolver.hpp>
 #include <Kite/PhysicsComponents.hpp>
+#include <Kite/JointComponents.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
+#include <Kite/SceneJointBridge.hpp>
 #include <Kite/ScriptComponents.hpp>
 #include <Kite/UIComponents.hpp>
 #include <Kite/VFXComponents.hpp>
@@ -748,6 +750,14 @@ namespace Kite {
             const auto& propOps = isUndo ? diff.ReversePropertyOps : diff.ForwardPropertyOps;
 
             for (const auto& [compName, _] : compsToRemove) {
+                if (physicsScene && (compName == "FixedJoint3D" || compName == "HingeJoint3D" ||
+                                     compName == "SliderJoint3D" || compName == "DistanceJoint3D" ||
+                                     compName == "ConeTwistJoint3D" || compName == "SixDOFJoint3D")) {
+                    if (const auto reg = ComponentCodecRegistry::Get().FindCodec(compName);
+                        reg && reg->Codec) {
+                        SceneJointBridge::TeardownEntityJoints(scene, handle, physicsScene);
+                    }
+                }
                 if (physicsScene && (compName == "RigidBody3D" || compName == "CollisionShape3D" || compName == "CompoundCollider3D")) {
                     const entt::entity physicsTarget = (compName == "RigidBody3D" || registry.all_of<RigidBody3D>(handle))
                         ? handle

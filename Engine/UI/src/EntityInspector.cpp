@@ -1,5 +1,6 @@
 #include <Kite/SceneHierarchyPanel.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
+#include <Kite/SceneJointBridge.hpp>
 #include <Kite/AssetPreviewPanel.hpp>
 #include <Kite/Components.hpp>
 #include <Kite/PhysicsComponents.hpp>
@@ -1483,10 +1484,18 @@ namespace Kite {
             ImGui::PopID();
         };
 
+        auto teardownJointOnRemove = [&](entt::id_type typeHash) {
+            if (m_Scene && m_PhysicsScene) {
+                SceneJointBridge::TeardownJointComponent(*m_Scene, static_cast<entt::entity>(entity), m_PhysicsScene, typeHash);
+            }
+        };
+
         DrawComponent<FixedJoint3D>("FixedJoint3D", entity, [&](FixedJoint3D& j) {
             drawJointCommon("Fixed", j);
             ImGui::DragFloat3("Local Axis A", &j.LocalAxisA.x, 0.01f);
             ImGui::DragFloat3("Local Axis B", &j.LocalAxisB.x, 0.01f);
+        }, /*canRemove=*/ true, [&](FixedJoint3D&) {
+            teardownJointOnRemove(entt::type_hash<FixedJoint3D>::value());
         });
         DrawComponent<HingeJoint3D>("HingeJoint3D", entity, [&](HingeJoint3D& j) {
             drawJointCommon("Hinge", j);
@@ -1513,6 +1522,8 @@ namespace Kite {
                 ImGui::DragFloat("Spring Damping", &j.SpringDamping, 0.05f, 0.0f, 10.0f);
             }
             ImGui::DragFloat("Max Motor Torque", &j.MaxMotorTorque, 1.0f, 0.0f, 1000000.0f);
+        }, /*canRemove=*/ true, [&](HingeJoint3D&) {
+            teardownJointOnRemove(entt::type_hash<HingeJoint3D>::value());
         });
         DrawComponent<SliderJoint3D>("SliderJoint3D", entity, [&](SliderJoint3D& j) {
             drawJointCommon("Slider", j);
@@ -1538,6 +1549,8 @@ namespace Kite {
             }
             ImGui::DragFloat("Max Motor Force", &j.MaxMotorForce, 1.0f, 0.0f, 1000000.0f);
             ImGui::EndDisabled();
+        }, /*canRemove=*/ true, [&](SliderJoint3D&) {
+            teardownJointOnRemove(entt::type_hash<SliderJoint3D>::value());
         });
         DrawComponent<DistanceJoint3D>("DistanceJoint3D", entity, [&](DistanceJoint3D& j) {
             drawJointCommon("Distance", j);
@@ -1545,6 +1558,8 @@ namespace Kite {
             ImGui::DragFloat("Max Distance (<0 Auto)", &j.MaxDistance, 0.05f, -1.0f, 1000.0f);
             ImGui::DragFloat("Spring Frequency (0 Rigid)", &j.SpringFrequency, 0.1f, 0.0f, 100.0f);
             ImGui::DragFloat("Spring Damping", &j.SpringDamping, 0.05f, 0.0f, 10.0f);
+        }, /*canRemove=*/ true, [&](DistanceJoint3D&) {
+            teardownJointOnRemove(entt::type_hash<DistanceJoint3D>::value());
         });
         DrawComponent<ConeTwistJoint3D>("ConeTwistJoint3D", entity, [&](ConeTwistJoint3D& j) {
             drawJointCommon("ConeTwist", j);
@@ -1557,6 +1572,8 @@ namespace Kite {
             ImGui::DragFloat("Twist Min (deg)", &j.TwistMinDeg, 0.5f, -180.0f, 180.0f);
             ImGui::DragFloat("Twist Max (deg)", &j.TwistMaxDeg, 0.5f, -180.0f, 180.0f);
             ImGui::DragFloat("Max Friction Torque", &j.MaxFrictionTorque, 0.1f, 0.0f, 10000.0f);
+        }, /*canRemove=*/ true, [&](ConeTwistJoint3D&) {
+            teardownJointOnRemove(entt::type_hash<ConeTwistJoint3D>::value());
         });
         DrawComponent<SixDOFJoint3D>("SixDOFJoint3D", entity, [&](SixDOFJoint3D& j) {
             drawJointCommon("SixDOF", j);
@@ -1580,6 +1597,8 @@ namespace Kite {
             ImGui::DragFloat3("Linear Limit Max (m)", &j.LinearLimitMax.x, 0.05f);
             ImGui::DragFloat3("Angular Limit Min (deg)", &j.AngularLimitMinDeg.x, 0.5f, -180.0f, 180.0f);
             ImGui::DragFloat3("Angular Limit Max (deg)", &j.AngularLimitMaxDeg.x, 0.5f, -180.0f, 180.0f);
+        }, /*canRemove=*/ true, [&](SixDOFJoint3D&) {
+            teardownJointOnRemove(entt::type_hash<SixDOFJoint3D>::value());
         });
 
 

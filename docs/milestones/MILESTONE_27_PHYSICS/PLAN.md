@@ -182,11 +182,11 @@ Milestone 27 turns KiteEngine's Physics stack into a **deterministic, header-iso
 - [x] **M27-E1.2 (`C27-16`) — Plugin SDK `SDK::PhysicsServiceId = 4`:**
   - Define `SDK::PhysicsService` POD table and `PhysicsStatus` in [`PluginSDK.hpp`](../../../Engine/PluginSDK/include/Kite/PluginSDK.hpp) (`SDK::Version == 1` preserved); implement and register in [`PluginServices.cpp`](../../../Engine/PluginServices/src/PluginServices.cpp).
   - **Acceptance:** Real compiled plugin DLL exercises `AddImpulse`, `MoveKinematic`, `CastRay`, and `OverlapSphere` via `PhysicsService` with full thread/scene/stale validation.
-- [ ] **M27-E2.1 (`C27-14`) — ECS Joint Components & `SceneJointBridge`:**
+- [x] **M27-E2.1 (`C27-14`) — ECS Joint Components & `SceneJointBridge`:**
   - Create `Engine/Scene/include/Kite/JointComponents.hpp` (`Fixed`, `Hinge`, `Slider`, `Distance`, `ConeTwist`, `SixDOF`), `SceneJointBridge`, Level-0/3 `SceneComponentCodec`, Undo/Redo, and Inspector panels.
   - Enforce `CollideConnected` via `GroupFilterTable`.
   - **Acceptance:** Door (`HingeJoint3D` with limits/motor), piston (`SliderJoint3D`), and spring (`DistanceJoint3D`) simulate stably across Editor Play, Runtime, Prefab Variants, and Scene Copy.
-- [ ] **M27-E2.2 (`C27-14`) — Joint Breakage & Safe Endpoint Teardown:**
+- [x] **M27-E2.2 (`C27-14`) — Joint Breakage & Safe Endpoint Teardown:**
   - Evaluate post-step constraint lambdas in `SceneJointBridge` and break + remove constraints exceeding `BreakForce` / `BreakTorque`, emitting `"Physics.JointBroken"` via `SceneEventBus`.
   - Ensure `SceneJointBridge` detaches constraints before entity destroy, disable, dormancy detachment, or `OnRuntimeStop`.
   - **Acceptance:** Excessive impulse breaks a `FixedJoint3D` and delivers `"Physics.JointBroken"` to subscribers; destroying either connected body mid-step never crashes Jolt.
