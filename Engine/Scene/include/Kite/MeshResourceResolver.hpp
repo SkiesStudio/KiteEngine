@@ -1,10 +1,13 @@
 #pragma once
 #include <Kite/BuiltinMesh.hpp>
+#include <entt/entity/fwd.hpp>
+#include <glm/glm.hpp>
 #include <cstdint>
 #include <memory>
 #include <string>
 
 namespace Kite {
+    class Scene;
     class VertexArray;
     struct MeshInstance3D;
     struct KiteMeshSource;
@@ -25,6 +28,9 @@ namespace Kite {
     // Pure-CPU KiteMeshSource loader for physics colliders, cooker bounds, and mesh auto-fit.
     std::shared_ptr<const KiteMeshSource> ResolveMeshSourceCPU(MeshInstance3D& mesh);
 
-    // Compute local AABB half-extents / radius / half-height from KiteMeshSource into CollisionShape3D.
+    // Compute local AABB half-extents / radius / half-height from bounds or KiteMeshSource into CollisionShape3D.
+    bool FitColliderToBounds(const glm::vec3& boundsMin, const glm::vec3& boundsMax, CollisionShape3D& outShape);
     bool FitColliderToMeshSource(const KiteMeshSource& source, CollisionShape3D& outShape);
+    bool EntityHasMeshSourceInHierarchy(const Scene& scene, entt::entity entity);
+    bool FitColliderToEntityMeshBounds(Scene& scene, entt::entity entity, CollisionShape3D& outShape);
 }

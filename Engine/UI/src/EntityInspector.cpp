@@ -1121,24 +1121,35 @@ namespace Kite {
                     break;
                 }
             }
+            const entt::entity handle = static_cast<entt::entity>(entity);
+            const bool canFitToMesh = (m_Scene != nullptr)
+                ? EntityHasMeshSourceInHierarchy(*m_Scene, handle)
+                : entity.HasComponent<MeshInstance3D>();
+            auto runFitToMesh = [&]() -> bool {
+                if (m_Scene) {
+                    return FitColliderToEntityMeshBounds(*m_Scene, handle, cs);
+                }
+                if (entity.HasComponent<MeshInstance3D>()) {
+                    if (auto src = ResolveMeshSourceCPU(entity.GetComponent<MeshInstance3D>())) {
+                        return FitColliderToMeshSource(*src, cs);
+                    }
+                }
+                return false;
+            };
             if (cs.ShapeType != CollisionShapeType::ConvexHull &&
                 cs.ShapeType != CollisionShapeType::Mesh &&
                 cs.ShapeType != CollisionShapeType::Plane &&
-                entity.HasComponent<MeshInstance3D>()) {
+                canFitToMesh) {
                 if (ImGui::Checkbox("Auto Fit To Mesh", &cs.AutoFitToMesh)) {
                     if (cs.AutoFitToMesh) {
-                        if (auto src = ResolveMeshSourceCPU(entity.GetComponent<MeshInstance3D>())) {
-                            FitColliderToMeshSource(*src, cs);
-                        }
+                        runFitToMesh();
                     }
                     shapeGeometryChanged = true;
                 }
                 ImGui::SameLine();
-                if (ImGui::SmallButton("Fit Now")) {
-                    if (auto src = ResolveMeshSourceCPU(entity.GetComponent<MeshInstance3D>())) {
-                        if (FitColliderToMeshSource(*src, cs)) {
-                            shapeGeometryChanged = true;
-                        }
+                if (ImGui::SmallButton("Fit Collider to Mesh Bounds")) {
+                    if (runFitToMesh()) {
+                        shapeGeometryChanged = true;
                     }
                 }
             }

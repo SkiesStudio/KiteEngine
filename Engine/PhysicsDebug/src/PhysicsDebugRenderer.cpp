@@ -5,7 +5,10 @@
 namespace Kite {
 
     PhysicsDebugRenderer::PhysicsDebugRenderer()
-        : JPH::DebugRendererSimple() {
+#ifdef JPH_DEBUG_RENDERER
+        : JPH::DebugRendererSimple()
+#endif
+    {
         if (!Window::HasActiveContext()) {
             return;
         }
@@ -56,6 +59,16 @@ namespace Kite {
     // Jolt owns singleton registration and release in its base lifetime.
     PhysicsDebugRenderer::~PhysicsDebugRenderer() = default;
 
+    void PhysicsDebugRenderer::DrawLineSegment(const glm::vec3& from, const glm::vec3& to, const glm::vec4& color) {
+        if (!std::isfinite(from.x) || !std::isfinite(from.y) || !std::isfinite(from.z) ||
+            !std::isfinite(to.x) || !std::isfinite(to.y) || !std::isfinite(to.z)) {
+            return;
+        }
+        m_LineVertices.push_back({ from, color });
+        m_LineVertices.push_back({ to, color });
+    }
+
+#ifdef JPH_DEBUG_RENDERER
     void PhysicsDebugRenderer::DrawLine(JPH::RVec3Arg inFrom, JPH::RVec3Arg inTo, JPH::ColorArg inColor) {
         const float fx = static_cast<float>(inFrom.GetX());
         const float fy = static_cast<float>(inFrom.GetY());
@@ -89,12 +102,19 @@ namespace Kite {
         (void)inColor;
         (void)inHeight;
     }
+#endif
 
     void PhysicsDebugRenderer::Begin(const glm::vec3& cameraPos, float depthBias, float alphaMultiplier) {
         m_DepthBias=depthBias;m_AlphaMultiplier=alphaMultiplier;
+#ifdef JPH_DEBUG_RENDERER
         SetCameraPos(JPH::RVec3(cameraPos.x, cameraPos.y, cameraPos.z));
+#else
+        (void)cameraPos;
+#endif
         m_LineVertices.clear();
+#ifdef JPH_DEBUG_RENDERER
         NextFrame();
+#endif
     }
 
     void PhysicsDebugRenderer::End(const glm::mat4& viewProjection) {

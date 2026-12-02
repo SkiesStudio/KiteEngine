@@ -5,6 +5,7 @@
 #include <Kite/FileSystem.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/PhysicsComponents.hpp>
+#include <Kite/Scene.hpp>
 
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -233,19 +234,10 @@ namespace Kite {
         return nullptr;
     }
 
-    bool FitColliderToMeshSource(const KiteMeshSource& source, CollisionShape3D& outShape) {
-        if (source.Vertices.empty()) {
-            return false;
-        }
-        glm::vec3 minB(1e30f), maxB(-1e30f);
-        size_t validCount = 0;
-        for (const glm::vec3& v : source.Vertices) {
-            if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z)) continue;
-            minB = glm::min(minB, v);
-            maxB = glm::max(maxB, v);
-            ++validCount;
-        }
-        if (validCount == 0) {
+    bool FitColliderToBounds(const glm::vec3& minB, const glm::vec3& maxB, CollisionShape3D& outShape) {
+        if (!std::isfinite(minB.x) || !std::isfinite(minB.y) || !std::isfinite(minB.z) ||
+            !std::isfinite(maxB.x) || !std::isfinite(maxB.y) || !std::isfinite(maxB.z) ||
+            minB.x > maxB.x || minB.y > maxB.y || minB.z > maxB.z) {
             return false;
         }
 
@@ -269,5 +261,99 @@ namespace Kite {
             outShape.HalfHeight = std::max(0.005f, halfExt.y);
         }
         return true;
+    }
+
+    bool FitColliderToMeshSource(const KiteMeshSource& source, CollisionShape3D& outShape) {
+        if (source.Vertices.empty()) {
+            return false;
+        }
+        glm::vec3 minB(1e30f), maxB(-1e30f);
+        size_t validCount = 0;
+        for (const glm::vec3& v : source.Vertices) {
+            if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z)) continue;
+            minB = glm::min(minB, v);
+            maxB = glm::max(maxB, v);
+            ++validCount;
+        }
+        if (validCount == 0) {
+            return false;
+        }
+        return FitColliderToBounds(minB, maxB, outShape);
+    }
+
+    bool EntityHasMeshSourceInHierarchy(const Scene& scene, entt::entity entity) {
+        const auto& reg = scene.GetRegistry();
+        bool found = false;
+        auto check = [&](auto& self, entt::entity e, int depth) -> void {
+            if (found || depth > 32 || e == entt::null || !reg.valid(e)) return;
+            if (reg.all_of<MeshInstance3D>(e)) {
+                found = true;
+                return;
+            }
+            if (reg.all_of<HierarchyComponent>(e)) {
+                for (entt::entity child : reg.get<HierarchyComponent>(e).Children) {
+                    self(self, child, depth + 1);
+                }
+            }
+        };
+        check(check, entity, 0);
+        return found;
+    }
+
+    bool FitColliderToEntityMeshBounds(Scene& scene, entt::entity entity, CollisionShape3D& outShape) {
+        auto& reg = scene.GetRegistry();
+        if (entity == entt::null || !reg.valid(entity)) {
+            return false;
+        }
+
+        const bool hasChildren = reg.all_of<HierarchyComponent>(entity) &&
+                                 !reg.get<HierarchyComponent>(entity).Children.empty();
+        if (!hasChildren && reg.all_of<MeshInstance3D>(entity)) {
+            if (auto src = ResolveMeshSourceCPU(reg.get<MeshInstance3D>(entity))) {
+                return FitColliderToMeshSource(*src, outShape);
+            }
+            return false;
+        }
+
+        scene.UpdateWorldTransforms();
+        glm::mat4 invRoot(1.0f);
+        if (reg.all_of<TransformComponent>(entity)) {
+            const glm::mat4 rootWorld = scene.GetWorldTransform(entity);
+            const float det = glm::determinant(rootWorld);
+            if (std::isfinite(det) && std::abs(det) > 1e-8f) {
+                invRoot = glm::inverse(rootWorld);
+            }
+        }
+
+        glm::vec3 minB(1e30f), maxB(-1e30f);
+        size_t validCount = 0;
+        auto gather = [&](auto& self, entt::entity e, int depth) -> void {
+            if (depth > 32 || e == entt::null || !reg.valid(e)) return;
+            if (reg.all_of<MeshInstance3D>(e)) {
+                if (auto src = ResolveMeshSourceCPU(reg.get<MeshInstance3D>(e))) {
+                    const glm::mat4 toLocal = (e == entity)
+                        ? glm::mat4(1.0f)
+                        : (invRoot * scene.GetWorldTransform(e));
+                    for (const glm::vec3& v : src->Vertices) {
+                        if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z)) continue;
+                        const glm::vec3 localV = (e == entity) ? v : glm::vec3(toLocal * glm::vec4(v, 1.0f));
+                        if (!std::isfinite(localV.x) || !std::isfinite(localV.y) || !std::isfinite(localV.z)) continue;
+                        minB = glm::min(minB, localV);
+                        maxB = glm::max(maxB, localV);
+                        ++validCount;
+                    }
+                }
+            }
+            if (reg.all_of<HierarchyComponent>(e)) {
+                for (entt::entity child : reg.get<HierarchyComponent>(e).Children) {
+                    self(self, child, depth + 1);
+                }
+            }
+        };
+        gather(gather, entity, 0);
+        if (validCount == 0) {
+            return false;
+        }
+        return FitColliderToBounds(minB, maxB, outShape);
     }
 }

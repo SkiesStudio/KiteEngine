@@ -69,6 +69,8 @@ namespace Kite {
         friend class PhysicsTaskRecord;
 
         void OnTaskBodyCompleted(PhysicsTaskRecord* record);
+        void EnqueueDeferredJob(Job* job);
+        void DrainDeferredJobs();
         PhysicsTaskRecord* AcquireRecordLocked();
         void DrainPendingReclaimLocked();
         void ReclaimRecordLocked(PhysicsTaskRecord* record);
@@ -93,6 +95,7 @@ namespace Kite {
         std::vector<PhysicsTaskRecord*> m_FreeRecords;
         std::vector<PhysicsTaskRecord*> m_PendingReclaim;
         std::vector<PhysicsTaskRecord*> m_InFlightRecords;
+        std::vector<Job*> m_DeferredJobs;
 
         std::atomic<u32> m_LiveTaskCount{0};
         std::atomic<u32> m_AllocatedHighWaterMark{0};

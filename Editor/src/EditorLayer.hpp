@@ -518,6 +518,9 @@ private:
     bool m_RHIRequiresRestart = false;
 
     void RenderProjectSettingsModal();
+    void RenderProjectPhysicsSettingsUI();
+    void ResetPhysicsDefaults();
+    void AppendPhysicsColliderGizmos(std::vector<Kite::RenderDebugLine>& outLines) const;
     void RestartEditorWithBackend(const std::string& backendArg);
     Kite::ProjectRenderSettings BuildEditorProjectRenderSettings() const;
     void ApplyProjectRenderSettingsToEditor();

@@ -17,11 +17,32 @@ namespace Kite {
         (void)range;
         (void)threadnum;
         Detail::TaskExecutionScope scope;
+        if (t_InJobScope > 0) {
+            // EnkiTS can synchronously execute an enqueued task inline when its lockless pipe backs up.
+            // Never nest a Jolt job on a thread already holding BodyAccess::Grant; defer until clean unwinding.
+            if (m_Job) {
+                Job* job = m_Job;
+                m_Job = nullptr;
+                if (m_Owner) {
+                    m_Owner->EnqueueDeferredJob(job);
+                } else {
+                    job->Release();
+                }
+            }
+            m_BodyCompleted.store(true, std::memory_order_release);
+            if (m_Owner) {
+                m_Owner->OnTaskBodyCompleted(this);
+            }
+            return;
+        }
         if (m_Job) {
             Job* job = m_Job;
             m_Job = nullptr;
             job->Execute();
             job->Release();
+        }
+        if (m_Owner && t_InJobScope == 0) {
+            m_Owner->DrainDeferredJobs();
         }
         m_BodyCompleted.store(true, std::memory_order_release);
         if (m_Owner) {
@@ -91,6 +112,7 @@ namespace Kite {
             m_PendingReclaim.reserve(m_PreallocatedCapacity);
             m_InFlightRecords.clear();
             m_InFlightRecords.reserve(m_PreallocatedCapacity);
+            m_DeferredJobs.clear();
         }
 
         KITE_CORE_INFO("JobSystemEnkiTS initialized (MaxJobs: {0}, MaxBarriers: {1}, PreallocatedPool: {2}, Concurrency: {3})",
@@ -110,12 +132,18 @@ namespace Kite {
             return JPH::JobHandle();
         }
 
-        JobFunction wrappedFunction = [inJobFunction] {
+        JobFunction wrappedFunction = [this, inJobFunction] {
             struct JobScope {
                 JobScope() { t_InJobScope++; }
                 ~JobScope() { t_InJobScope--; }
-            } scope;
-            inJobFunction();
+            };
+            {
+                JobScope scope;
+                inJobFunction();
+            }
+            if (t_InJobScope == 0) {
+                DrainDeferredJobs();
+            }
         };
 
         auto index = m_Jobs.ConstructObject(inName, inColor, this, wrappedFunction, inNumDependencies);
@@ -162,6 +190,10 @@ namespace Kite {
             for (JPH::uint i = 0; i < inNumJobs; ++i) {
                 Job* job = inJobs[i];
                 job->AddRef();
+                if (t_InJobScope > 0) {
+                    EnqueueDeferredJob(job);
+                    continue;
+                }
                 PhysicsTaskRecord* record = nullptr;
                 {
                     std::lock_guard<std::mutex> lock(m_PoolMutex);
@@ -171,6 +203,9 @@ namespace Kite {
                 record->m_Job = job;
                 record->ExecuteSynchronous();
                 ReclaimRecordSynchronous(record);
+            }
+            if (t_InJobScope == 0) {
+                DrainDeferredJobs();
             }
             return;
         }
@@ -196,13 +231,21 @@ namespace Kite {
                 record->m_Job = job;
 
                 if (!Kite::JobSystem::TryAdmitPhysicsTaskSet(record)) {
-                    record->ExecuteSynchronous();
+                    if (t_InJobScope > 0) {
+                        record->m_Job = nullptr;
+                        EnqueueDeferredJob(job);
+                    } else {
+                        record->ExecuteSynchronous();
+                    }
                     ReclaimRecordSynchronous(record);
                 } else {
                     record->m_Published.store(true, std::memory_order_release);
                 }
             }
             offset += batchCount;
+        }
+        if (t_InJobScope == 0) {
+            DrainDeferredJobs();
         }
     }
 
@@ -213,6 +256,10 @@ namespace Kite {
     void JobSystemEnkiTS::WaitForJobs(Barrier* inBarrier) {
         JobSystemWithBarrier::WaitForJobs(inBarrier);
 
+        if (t_InJobScope == 0) {
+            DrainDeferredJobs();
+        }
+
         std::lock_guard<std::mutex> lock(m_PoolMutex);
         DrainPendingReclaimLocked();
     }
@@ -220,6 +267,40 @@ namespace Kite {
     void JobSystemEnkiTS::OnTaskBodyCompleted(PhysicsTaskRecord* record) {
         std::lock_guard<std::mutex> lock(m_PoolMutex);
         m_PendingReclaim.push_back(record);
+    }
+
+    void JobSystemEnkiTS::EnqueueDeferredJob(Job* job) {
+        if (!job) return;
+        std::lock_guard<std::mutex> lock(m_PoolMutex);
+        m_DeferredJobs.push_back(job);
+    }
+
+    void JobSystemEnkiTS::DrainDeferredJobs() {
+        static thread_local bool t_DrainingDeferred = false;
+        if (t_DrainingDeferred || t_InJobScope > 0) {
+            return;
+        }
+        struct DrainGuard {
+            bool& Flag;
+            explicit DrainGuard(bool& f) : Flag(f) { Flag = true; }
+            ~DrainGuard() { Flag = false; }
+        } guard(t_DrainingDeferred);
+
+        while (t_InJobScope == 0) {
+            Job* deferred = nullptr;
+            {
+                std::lock_guard<std::mutex> lock(m_PoolMutex);
+                if (m_DeferredJobs.empty()) {
+                    break;
+                }
+                deferred = m_DeferredJobs.back();
+                m_DeferredJobs.pop_back();
+            }
+            if (deferred) {
+                deferred->Execute();
+                deferred->Release();
+            }
+        }
     }
 
     JobSystemEnkiTS::PhysicsTaskRecord* JobSystemEnkiTS::AcquireRecordLocked() {
@@ -303,7 +384,9 @@ namespace Kite {
     bool JobSystemEnkiTS::WaitForLiveTasks(std::chrono::milliseconds timeout) {
         if (!Kite::JobSystem::IsMainThread() || t_InJobScope > 0 || Kite::JobSystem::GetActiveTaskDepth() > 0) return false;
         const auto start = std::chrono::steady_clock::now();
+        DrainDeferredJobs();
         while (GetLiveTaskCount() > 0) {
+            DrainDeferredJobs();
             if (std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start) > timeout) {
                 return false;
             }
@@ -322,6 +405,7 @@ namespace Kite {
             if (pending) Kite::JobSystem::WaitPhysicsTask(pending);
             else std::this_thread::yield();
         }
+        DrainDeferredJobs();
         return true;
     }
 

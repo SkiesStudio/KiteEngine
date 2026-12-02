@@ -66,6 +66,14 @@ namespace Kite {
         u32 LastTotalBodies = 0;
     };
 
+    struct PhysicsDebugPrimitiveLine {
+        glm::vec3 From{ 0.0f };
+        glm::vec3 To{ 0.0f };
+        glm::vec4 Color{ 0.0f, 1.0f, 1.0f, 1.0f };
+        f32 RemainingSeconds = 0.0f;
+        bool SingleFrame = false;
+    };
+
     struct RayCastHit {
         BodyID HitBodyID;
         glm::vec3 Position{ 0.0f };
@@ -420,6 +428,28 @@ namespace Kite {
 
         // Emit vendor debug primitives into a caller-owned consumer, without graphics dependencies.
         void DrawDebug(JPH::DebugRenderer& renderer, const PhysicsDrawSettings& settings = PhysicsDrawSettings());
+
+        static bool IsDebugToolsEnabled();
+        void DrawDebugLine(const glm::vec3& from, const glm::vec3& to,
+                           const glm::vec4& color = { 0.0f, 1.0f, 1.0f, 1.0f },
+                           f32 durationSeconds = 0.0f);
+        void DrawDebugRay(const glm::vec3& origin, const glm::vec3& direction, f32 length,
+                          const glm::vec4& color = { 0.2f, 1.0f, 0.4f, 1.0f },
+                          f32 durationSeconds = 0.0f);
+        void DrawDebugBox(const glm::vec3& center, const glm::vec3& halfExtents,
+                          const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
+                          const glm::vec4& color = { 1.0f, 0.8f, 0.2f, 1.0f },
+                          f32 durationSeconds = 0.0f);
+        void DrawDebugSphere(const glm::vec3& center, f32 radius,
+                             const glm::vec4& color = { 0.3f, 0.8f, 1.0f, 1.0f },
+                             f32 durationSeconds = 0.0f, i32 segments = 16);
+        void DrawDebugCapsule(const glm::vec3& baseCenter, const glm::vec3& tipCenter, f32 radius,
+                              const glm::vec4& color = { 0.8f, 0.4f, 1.0f, 1.0f },
+                              f32 durationSeconds = 0.0f, i32 segments = 12);
+        void TickDebugDraws(f32 deltaTimeSeconds);
+        void ClearDebugDraws();
+        u32 GetActiveDebugDrawCount() const;
+        u64 GetJobHighWaterMark() const { return m_JobSystem ? m_JobSystem->GetAllocatedHighWaterMark() : 0; }
 
         // Unified shape-cached body creation & legacy primitive convenience forwards
         PhysicsBodyHandle CreateBody(const BodyDesc& desc);
@@ -819,6 +849,9 @@ namespace Kite {
         mutable std::atomic<u64> m_CookedShapeRestores{ 0 };
         mutable PhysicsStepTelemetry m_StepTelemetry{};
         std::array<u64, 3> m_LastErrorLogStep{};
+        mutable std::mutex m_DebugDrawMutex;
+        std::vector<PhysicsDebugPrimitiveLine> m_DebugDrawPrimitives;
+        mutable std::vector<PhysicsDebugContactSample> m_DebugContactScratch;
 
         struct ConstraintStorage;
         std::unique_ptr<ConstraintStorage> m_ConstraintStorage;

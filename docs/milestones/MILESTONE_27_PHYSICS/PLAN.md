@@ -207,7 +207,7 @@ Milestone 27 turns KiteEngine's Physics stack into a **deterministic, header-iso
   - **Acceptance:** Two independent 240-tick simulation runs and a `SaveState(t=120) -> Step(120) -> RestoreState(t=120) -> Step(120)` sequence produce bit-identical body poses and velocities; optional `KITE_PHYSICS_DOUBLE_PRECISION=ON` build compiles cleanly.
 
 ### Phase 56.6 — Debug Visualization, Tooling, Shipping Hygiene & Final Acceptance (`Wave 5`)
-- [ ] **M27-F2.1 (`C27-19`, `C27-20`, `C27-22`) — Debug Rendering, Editor UX & Shipping Build Flags:**
+- [x] **M27-F2.1 (`C27-19`, `C27-20`, `C27-22`) — Debug Rendering, Editor UX & Shipping Build Flags:**
   - Remove the silent 100k vertex drop in [`RHIPhysicsDebugRenderer.cpp`](../../../Engine/PhysicsDebug/src/RHIPhysicsDebugRenderer.cpp) via multi-chunk flushing / dynamic growth; eliminate global `JPH::DebugRenderer::sInstance` overwrite races across viewports.
   - Expand [`PhysicsDrawSettings.hpp`](../../../Engine/Core/include/Kite/PhysicsDrawSettings.hpp) + timed debug query visualization; add Viewport Collider Resize Gizmos, "Fit Collider to Mesh Bounds", Project Physics Settings UI, and Physics Profiler telemetry panel.
   - Add `KITE_PHYSICS_ENABLE_DEBUG_TOOLS` in root [`CMakeLists.txt`](../../../CMakeLists.txt) to disable Jolt `DEBUG_RENDERER`, `PROFILER`, and `ENABLE_OBJECT_STREAM` in Shipping (`KITE_BUILD_EDITOR=OFF KITE_BUILD_TESTS=OFF`).

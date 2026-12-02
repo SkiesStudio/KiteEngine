@@ -80,6 +80,12 @@ namespace Kite {
         PhysicsContactEventType Type = PhysicsContactEventType::Enter;
     };
 
+    struct PhysicsDebugContactSample {
+        glm::vec3 Point{ 0.0f };
+        glm::vec3 Normal{ 0.0f, 1.0f, 0.0f };
+        bool IsTrigger = false;
+    };
+
     /**
      * @brief Thread-safe Jolt contact & trigger collector drained on the owner thread in PostStepSync.
      *
@@ -356,6 +362,16 @@ namespace Kite {
             m_DrainCurrentCharPairsScratch.clear();
         }
 
+        void BeginDebugStep() {
+            std::lock_guard<std::mutex> lock(m_Mutex);
+            m_StepDebugContacts.clear();
+        }
+
+        void CopyDebugContacts(std::vector<PhysicsDebugContactSample>& outSamples) const {
+            std::lock_guard<std::mutex> lock(m_Mutex);
+            outSamples.assign(m_StepDebugContacts.begin(), m_StepDebugContacts.end());
+        }
+
         void Clear() {
             std::lock_guard<std::mutex> lock(m_Mutex);
             m_PendingJoltEvents.clear();
@@ -365,6 +381,7 @@ namespace Kite {
             m_RemovedCharKeys.clear();
             m_ActiveJoltPairs.clear();
             m_ActiveCharPairs.clear();
+            m_StepDebugContacts.clear();
         }
 
     private:
@@ -540,6 +557,9 @@ namespace Kite {
 
             std::lock_guard<std::mutex> lock(m_Mutex);
             m_PendingJoltEvents.push_back(rec);
+            if (m_StepDebugContacts.size() < 1024) {
+                m_StepDebugContacts.push_back({ rec.Point, rec.Normal, rec.IsTrigger });
+            }
         }
 
         void RecordJoltContact(const JPH::Body& inBody1,
@@ -623,6 +643,9 @@ namespace Kite {
 
             std::lock_guard<std::mutex> lock(m_Mutex);
             m_PendingJoltEvents.push_back(rec);
+            if (m_StepDebugContacts.size() < 1024) {
+                m_StepDebugContacts.push_back({ rec.Point, rec.Normal, rec.IsTrigger });
+            }
         }
 
         std::shared_ptr<const ContactValidateCallback> GetValidateCallbackSnapshot() const {
@@ -640,6 +663,7 @@ namespace Kite {
         mutable std::mutex m_Mutex;
         std::vector<PendingRecord> m_PendingJoltEvents;
         std::vector<PairKey> m_PendingJoltRemovals;
+        std::vector<PhysicsDebugContactSample> m_StepDebugContacts;
         std::unordered_map<CharPairKey, PendingRecord, CharPairKeyHash> m_CurrentCharPairs;
         std::vector<uint32_t> m_RemovedBodyRawIDs;
         std::vector<u64> m_RemovedCharKeys;

@@ -6,6 +6,12 @@
 #if defined(JPH_NAMESPACE_BEGIN)
 #error "PhysicsComponents.hpp must not transitively include Jolt headers"
 #endif
+#ifdef KITE_PHYSICS_TEST_HAS_UI
+#include <Kite/DebugPanel.hpp>
+#if defined(JPH_NAMESPACE_BEGIN)
+#error "DebugPanel.hpp must not transitively include Jolt headers"
+#endif
+#endif
 
 #include <Kite/Scene.hpp>
 #include <Kite/SceneSerializer.hpp>
@@ -33,6 +39,10 @@
 
 #ifdef KITE_PHYSICS_TEST_HAS_UI
 #include <Kite/SceneHierarchyPanel.hpp>
+#endif
+
+#ifdef KITE_PHYSICS_TEST_HAS_DEBUG
+#include <Kite/RHIPhysicsDebugRenderer.hpp>
 #endif
 
 #include <Jolt/Physics/Body/BodyLock.h>
@@ -2827,6 +2837,144 @@ namespace {
         std::cout << "[PASS] TestCompoundCollidersAndHierarchyRebuild" << std::endl;
     }
 
+    void TestDebugVisualizationTelemetryAndMeshFit() {
+        using namespace Kite;
+
+        // 1. Dynamic debug vertex capacity (>100k vertices) and multi-viewport sInstance safety
+#ifdef KITE_PHYSICS_TEST_HAS_DEBUG
+        {
+            RHIPhysicsDebugRenderer vp1;
+            for (u32 i = 0; i < 130000u; ++i) {
+                vp1.DrawLineSegment(
+                    glm::vec3(static_cast<f32>(i) * 0.001f, 0.0f, 0.0f),
+                    glm::vec3(static_cast<f32>(i) * 0.001f, 1.0f, 0.0f),
+                    glm::vec4(0.2f, 0.9f, 0.4f, 1.0f));
+            }
+            PHYS_CHECK(vp1.GetVertexCount() == 260000u);
+            PHYS_CHECK(vp1.GetDroppedVertexCount() == 0u);
+        }
+#endif
+
+        // 2. Timed debug draws, contacts visualization, telemetry, and multi-viewport DebugRenderer::sInstance restore
+        {
+            PhysicsSettings settings;
+            PhysicsScene physics(settings);
+
+            BodyDesc floorDesc{};
+            floorDesc.Position = glm::vec3(0.0f, -0.5f, 0.0f);
+            floorDesc.IsDynamic = false;
+            floorDesc.Shape.Kind = PhysicsShapeKind::Box;
+            floorDesc.Shape.HalfExtent = glm::vec3(10.0f, 0.5f, 10.0f);
+            physics.CreateBody(floorDesc);
+
+            BodyDesc ballDesc{};
+            ballDesc.Position = glm::vec3(0.0f, 0.55f, 0.0f);
+            ballDesc.IsDynamic = true;
+            ballDesc.Mass = 2.0f;
+            ballDesc.Shape.Kind = PhysicsShapeKind::Sphere;
+            ballDesc.Shape.Radius = 0.5f;
+            physics.CreateBody(ballDesc);
+
+            for (int step = 0; step < 30; ++step) {
+                physics.Step(Timestep(1.0f / 60.0f));
+            }
+
+            const PhysicsStepTelemetry telemetry = physics.GetLastStepTelemetry();
+            PHYS_CHECK(telemetry.TotalSteps == 30u);
+            PHYS_CHECK(telemetry.LastTotalBodies == 2u);
+            PHYS_CHECK(telemetry.LastStepTimeMs >= 0.0f);
+            PHYS_CHECK(physics.GetShapeCacheStats().EntryCount >= 2u);
+
+            physics.DrawDebugLine(glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f), glm::vec4(1.0f), 0.0f);
+            physics.DrawDebugRay(glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 2.0f, glm::vec4(0.0f, 1.0f, 0.0f, 1.0f), 0.0f);
+            physics.DrawDebugCapsule(glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 0.35f, glm::vec4(0.5f, 0.5f, 1.0f, 1.0f), 0.25f, 8);
+            const u32 countAfterCapsule = physics.GetActiveDebugDrawCount();
+            physics.DrawDebugBox(glm::vec3(0.0f), glm::vec3(0.5f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec4(1.0f, 0.8f, 0.2f, 1.0f), 0.5f);
+            physics.DrawDebugSphere(glm::vec3(2.0f, 0.0f, 0.0f), 0.5f, glm::vec4(0.2f, 0.8f, 1.0f, 1.0f), 1.0f, 12);
+            const u32 countAll = physics.GetActiveDebugDrawCount();
+            PHYS_CHECK(countAll > countAfterCapsule);
+
+#if defined(KITE_PHYSICS_TEST_HAS_DEBUG) && defined(JPH_DEBUG_RENDERER)
+            PHYS_CHECK(PhysicsScene::IsDebugToolsEnabled());
+            RHIPhysicsDebugRenderer vpMain;
+            RHIPhysicsDebugRenderer vpPiP;
+            auto* prevInstance = JPH::DebugRenderer::sInstance;
+            PhysicsDrawSettings drawCfg{};
+            drawCfg.DrawShapes = true;
+            drawCfg.DrawWireframe = true;
+            drawCfg.DrawSleepState = true;
+            drawCfg.DrawContacts = true;
+            drawCfg.DrawConstraints = true;
+            drawCfg.DrawConstraintLimits = true;
+            drawCfg.DrawQueryDebug = true;
+
+            {
+                RHIPhysicsDebugRenderer::ScopedJoltBridge bridgeMain(vpMain, glm::vec3(0.0f));
+                physics.DrawDebug(bridgeMain, drawCfg);
+            }
+            PHYS_CHECK(JPH::DebugRenderer::sInstance == prevInstance);
+            PHYS_CHECK(vpMain.GetVertexCount() > 0u);
+
+            {
+                RHIPhysicsDebugRenderer::ScopedJoltBridge bridgePiP(vpPiP, glm::vec3(0.0f));
+                physics.DrawDebug(bridgePiP, drawCfg);
+            }
+            PHYS_CHECK(JPH::DebugRenderer::sInstance == prevInstance);
+            PHYS_CHECK(vpPiP.GetVertexCount() > 0u);
+            PHYS_CHECK(vpPiP.GetVertexCount() == vpMain.GetVertexCount());
+#endif
+
+            physics.TickDebugDraws(0.30f);
+            const u32 countAfter030 = physics.GetActiveDebugDrawCount();
+            PHYS_CHECK(countAfter030 > 0u && countAfter030 < countAll);
+            PHYS_CHECK(countAfter030 == (countAll - countAfterCapsule));
+
+            physics.TickDebugDraws(0.75f);
+            PHYS_CHECK(physics.GetActiveDebugDrawCount() == 0u);
+        }
+
+        // 3. Hierarchy-aware FitColliderToEntityMeshBounds (child mesh bounds transformed into parent local space)
+        {
+            Scene scene;
+            Entity parent = scene.CreateEntity("CompoundMeshRoot");
+            parent.GetComponent<TransformComponent>().Translation = glm::vec3(10.0f, 0.0f, 0.0f);
+            auto& cs = parent.AddComponent<CollisionShape3D>(CollisionShapeType::Box);
+
+            Entity child = scene.CreateEntity("ChildMesh");
+            scene.SetParent(child, parent, false);
+            child.GetComponent<TransformComponent>().Translation = glm::vec3(2.0f, 1.5f, -1.0f);
+
+            auto src = std::make_shared<KiteMeshSource>();
+            src->Vertices = {
+                glm::vec3(-1.0f, -0.5f, -0.5f),
+                glm::vec3( 1.0f,  0.5f,  0.5f)
+            };
+            auto& childMesh = child.AddComponent<MeshInstance3D>();
+            childMesh.Source = src;
+
+            PHYS_CHECK(EntityHasMeshSourceInHierarchy(scene, static_cast<entt::entity>(parent)));
+            PHYS_CHECK(FitColliderToEntityMeshBounds(scene, static_cast<entt::entity>(parent), cs));
+            PHYS_CHECK(std::abs(cs.Offset.x - 2.0f) < 1e-4f);
+            PHYS_CHECK(std::abs(cs.Offset.y - 1.5f) < 1e-4f);
+            PHYS_CHECK(std::abs(cs.Offset.z - (-1.0f)) < 1e-4f);
+            PHYS_CHECK(std::abs(cs.HalfExtent.x - 1.0f) < 1e-4f);
+            PHYS_CHECK(std::abs(cs.HalfExtent.y - 0.5f) < 1e-4f);
+            PHYS_CHECK(std::abs(cs.HalfExtent.z - 0.5f) < 1e-4f);
+        }
+
+#ifdef KITE_PHYSICS_TEST_HAS_UI
+        {
+            TelemetryData td{};
+            td.PhysicsStepTimeMs = 1.25f;
+            td.DrawContacts = true;
+            td.DrawQueryDebug = true;
+            PHYS_CHECK(std::abs(td.PhysicsStepTimeMs - 1.25f) < 1e-5f);
+        }
+#endif
+
+        std::cout << "[PASS] TestDebugVisualizationTelemetryAndMeshFit" << std::endl;
+    }
+
 } // namespace
 
 int main() {
@@ -2852,6 +3000,7 @@ int main() {
     TestMaterialAssetWiringAutoMassAndHitSurfaces();
     TestCapsuleConvexHullAndStaticMeshColliders();
     TestCompoundCollidersAndHierarchyRebuild();
+    TestDebugVisualizationTelemetryAndMeshFit();
 
     Kite::PhysicsEngine::Shutdown();
     Kite::JobSystem::Shutdown();

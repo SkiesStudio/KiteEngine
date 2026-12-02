@@ -570,6 +570,9 @@ namespace Kite {
 
             const auto result = SceneViewDispatcher::SubmitViews(*m_Scene, dispatch);
             if (!result.Success) throw std::runtime_error("Runtime view failed: " + result.ErrorMessage);
+            if (m_PhysicsScene) {
+                m_PhysicsScene->TickDebugDraws(stepDt);
+            }
             m_HadDirectorCamera = hasDirectorCam;
         }
 

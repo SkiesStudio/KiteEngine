@@ -8,11 +8,15 @@
 #include <Kite/RHI/RHICommandBuffer.hpp>
 
 #include <Jolt/Jolt.h>
+#ifdef JPH_DEBUG_RENDERER
+#include <Jolt/Renderer/DebugRenderer.h>
 #include <Jolt/Renderer/DebugRendererSimple.h>
+#endif
 
 #include <glm/glm.hpp>
 #include <vector>
 #include <memory>
+#include <mutex>
 #include <string_view>
 #include <unordered_map>
 
@@ -46,12 +50,13 @@ namespace Kite {
     // =========================================================================
     // RHIPhysicsDebugRenderer: Modern Cross-API Jolt Debug Wireframe Renderer
     // =========================================================================
-    class RHIPhysicsDebugRenderer : private Internal::JoltInitHelper, public JPH::DebugRendererSimple {
+    class RHIPhysicsDebugRenderer : private Internal::JoltInitHelper {
     public:
-        static constexpr uint32_t MAX_VERTICES_PER_BATCH = 100000; // 50,000 line segments
+        static constexpr uint32_t INITIAL_VERTEX_CAPACITY = 100000; // Initial per-slot capacity (50,000 segments)
+        static constexpr uint32_t MAX_VERTICES_PER_BATCH = 4000000; // Dynamic growth ceiling (2,000,000 segments)
 
         RHIPhysicsDebugRenderer();
-        ~RHIPhysicsDebugRenderer() override;
+        ~RHIPhysicsDebugRenderer();
 
         RHIPhysicsDebugRenderer(const RHIPhysicsDebugRenderer&) = delete;
         RHIPhysicsDebugRenderer& operator=(const RHIPhysicsDebugRenderer&) = delete;
@@ -84,12 +89,23 @@ namespace Kite {
         bool UploadPreparedBatch();
         bool RecordPreparedBatch(RHI::RHICommandBuffer& cmd);
         uint32_t GetPreparedVertexCount() const { return m_PreparedVertexCount; }
+        uint32_t GetDroppedVertexCount() const { return m_DroppedVertexCount; }
+        uint32_t GetActiveSlotVertexCapacity() const {
+            return m_ActiveBufferSlot < m_BufferSlots.size()
+                ? m_BufferSlots[m_ActiveBufferSlot].VertexCapacity
+                : INITIAL_VERTEX_CAPACITY;
+        }
 
         void Clear();
 
-        // JPH::DebugRendererSimple Virtual Overrides
-        void DrawLine(JPH::RVec3Arg inFrom, JPH::RVec3Arg inTo, JPH::ColorArg inColor) override;
-        void DrawText3D(JPH::RVec3Arg inPosition, const std::string_view& inString, JPH::ColorArg inColor, float inHeight) override;
+#ifdef JPH_DEBUG_RENDERER
+        // Serializes and restores JPH::DebugRenderer::sInstance so multiple viewports coexist safely.
+        class ScopedJoltBridge;
+        void DrawLine(JPH::RVec3Arg inFrom, JPH::RVec3Arg inTo, JPH::ColorArg inColor);
+        void DrawTriangle(JPH::RVec3Arg inV1, JPH::RVec3Arg inV2, JPH::RVec3Arg inV3, JPH::ColorArg inColor,
+                          JPH::DebugRenderer::ECastShadow inCastShadow = JPH::DebugRenderer::ECastShadow::Off);
+        void DrawText3D(JPH::RVec3Arg inPosition, const std::string_view& inString, JPH::ColorArg inColor, float inHeight);
+#endif
 
         // Geometry Primitive Helpers
         void DrawLineSegment(const glm::vec3& from, const glm::vec3& to, const glm::vec4& color);
@@ -127,6 +143,7 @@ namespace Kite {
         struct FrameBufferSlot {
             RHI::RHIBuffer ConstantBuffer;
             RHI::RHIBuffer VertexBuffer;
+            uint32_t VertexCapacity = INITIAL_VERTEX_CAPACITY;
             RHI::RHICompletionToken LastUsedToken{};
         };
         static constexpr size_t kMaxFrameBufferSlots = 8;
@@ -134,6 +151,7 @@ namespace Kite {
         RHI::RHIDevice* m_Device = nullptr;
         bool m_Initialized = false;
         bool m_InBatch = false;
+        uint32_t m_DroppedVertexCount = 0;
 
         RHI::RHIShaderBytecode m_VertexShader;
         RHI::RHIShaderBytecode m_PixelShader;
@@ -161,5 +179,30 @@ namespace Kite {
         uint32_t m_DrawCallCount = 0;
         uint32_t m_FlushedVertexCount = 0;
     };
+
+#ifdef JPH_DEBUG_RENDERER
+    namespace Internal {
+        struct ScopedJoltSingletonSuspend {
+            std::unique_lock<std::mutex> Lock;
+            JPH::DebugRenderer* PrevInstance = nullptr;
+            ScopedJoltSingletonSuspend();
+            ~ScopedJoltSingletonSuspend();
+        };
+    }
+
+    class RHIPhysicsDebugRenderer::ScopedJoltBridge final
+        : private Internal::ScopedJoltSingletonSuspend
+        , public JPH::DebugRendererSimple {
+    public:
+        explicit ScopedJoltBridge(RHIPhysicsDebugRenderer& target, const glm::vec3& cameraPos = glm::vec3(0.0f));
+        ~ScopedJoltBridge() override = default;
+
+        void DrawLine(JPH::RVec3Arg inFrom, JPH::RVec3Arg inTo, JPH::ColorArg inColor) override;
+        void DrawText3D(JPH::RVec3Arg inPosition, const std::string_view& inString, JPH::ColorArg inColor, float inHeight) override;
+
+    private:
+        RHIPhysicsDebugRenderer& m_Target;
+    };
+#endif
 
 }

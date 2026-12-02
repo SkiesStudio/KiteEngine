@@ -1,6 +1,7 @@
 #include <Kite/RenderService.hpp>
 #include <Kite/SceneViewDispatcher.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
+#include <Kite/MeshResourceResolver.hpp>
 #include <cmath>
 #include <chrono>
 #include <Kite/TextureDescriptor.hpp>
@@ -1931,6 +1932,7 @@ void EditorLayer::OnUpdate(Kite::Timestep ts) {
     std::vector<Kite::RenderDebugLine> extraDebugLines;
     if (m_SceneState != SceneState::Play && m_Scene) {
         AppendCameraAndRigGizmos(extraDebugLines, viewportAspect);
+        AppendPhysicsColliderGizmos(extraDebugLines);
         if (auto selected = m_SceneHierarchyPanel.GetSelectedEntity();
             selected && m_Scene->GetRegistry().valid((entt::entity)selected) &&
             selected.HasComponent<Kite::ReflectionProbeComponent>()) {
@@ -2010,6 +2012,9 @@ void EditorLayer::OnUpdate(Kite::Timestep ts) {
         dispatch.MainGLTargetFBO = m_Framebuffer;
     }
     const auto result = Kite::SceneViewDispatcher::SubmitViews(*m_Scene, dispatch);
+    if (m_PhysicsScene) {
+        m_PhysicsScene->TickDebugDraws(ts.GetSeconds());
+    }
     m_LastMainViewFallbacks = result.Fallbacks;
     if (!result.Success) {
         ++m_FailedViewCount;
@@ -4076,6 +4081,13 @@ void EditorLayer::OnImGuiRender() {
 
     // 11. Performance & Telemetry Panel
     if (!materialWorkspaceActive && m_ShowTelemetry) {
+        const Kite::PhysicsStepTelemetry stepStats = m_PhysicsScene
+            ? m_PhysicsScene->GetLastStepTelemetry()
+            : Kite::PhysicsStepTelemetry{};
+        const Kite::PhysicsShapeCacheStats cacheStats = m_PhysicsScene
+            ? m_PhysicsScene->GetShapeCacheStats()
+            : Kite::PhysicsShapeCacheStats{};
+
         Kite::TelemetryData telemetry{
             .DeltaTime = m_LastDeltaTime,
             .FPS = m_LastDeltaTime > 0.0f ? 1.0f / m_LastDeltaTime : 0.0f,
@@ -4090,10 +4102,33 @@ void EditorLayer::OnImGuiRender() {
             .IsSphereActive = false,
             .TotalBodies = m_PhysicsScene ? m_PhysicsScene->GetNumBodies() : 0,
             .ActiveBodies = m_PhysicsScene ? m_PhysicsScene->GetNumActiveBodies() : 0,
+            .PhysicsStepTimeMs = stepStats.LastStepTimeMs,
+            .PhysicsTotalSteps = stepStats.TotalSteps,
+            .PhysicsManifoldCacheFullCount = stepStats.ManifoldCacheFullCount,
+            .PhysicsBodyPairCacheFullCount = stepStats.BodyPairCacheFullCount,
+            .PhysicsContactConstraintsFullCount = stepStats.ContactConstraintsFullCount,
+            .PhysicsCookedShapeRestores = stepStats.CookedShapeRestores,
+            .PhysicsShapeCacheEntries = static_cast<Kite::u32>(cacheStats.EntryCount),
+            .PhysicsShapeCacheHits = cacheStats.CacheHits,
+            .PhysicsShapeCacheMisses = cacheStats.CacheMisses,
+            .PhysicsJobHighWaterMark = m_PhysicsScene ? m_PhysicsScene->GetJobHighWaterMark() : 0,
+            .PhysicsActiveDebugDraws = m_PhysicsScene ? m_PhysicsScene->GetActiveDebugDrawCount() : 0,
+            .PhysicsDeterministic = Kite::PhysicsScene::IsDeterministicBuildEnabled() &&
+                                    (!m_PhysicsScene || m_PhysicsScene->GetSettings().DeterministicSimulation),
+            .PhysicsDoublePrecision = Kite::PhysicsScene::IsDoublePrecisionEnabled(),
+            .PhysicsDebugToolsEnabled = Kite::PhysicsScene::IsDebugToolsEnabled(),
             .ShowPhysicsWireframe = m_ShowPhysicsDebug,
             .DrawBoundingBoxes = m_PhysicsDrawSettings.DrawBoundingBoxes,
             .DrawVelocity = m_PhysicsDrawSettings.DrawVelocity,
             .DrawCenterOfMass = m_PhysicsDrawSettings.DrawCenterOfMass,
+            .DrawWorldTransforms = m_PhysicsDrawSettings.DrawWorldTransforms,
+            .DrawConstraints = m_PhysicsDrawSettings.DrawConstraints,
+            .DrawConstraintLimits = m_PhysicsDrawSettings.DrawConstraintLimits,
+            .DrawSleepState = m_PhysicsDrawSettings.DrawSleepState,
+            .DrawMaterialColors = m_PhysicsDrawSettings.DrawMaterialColors,
+            .DrawContacts = m_PhysicsDrawSettings.DrawContacts,
+            .DrawQueryDebug = m_PhysicsDrawSettings.DrawQueryDebug,
+            .DrawCollidersSelectedOnly = m_PhysicsDrawSettings.DrawCollidersSelectedOnly,
             .DebugLineCount = Kite::RenderService::Get().GetPhysicsDebugLineCount(),
             .IsChaseCamera = (m_SceneState == SceneState::Play && !m_UseEditorCameraInPlay)
         };
@@ -4105,6 +4140,14 @@ void EditorLayer::OnImGuiRender() {
         m_PhysicsDrawSettings.DrawBoundingBoxes = telemetry.DrawBoundingBoxes;
         m_PhysicsDrawSettings.DrawVelocity = telemetry.DrawVelocity;
         m_PhysicsDrawSettings.DrawCenterOfMass = telemetry.DrawCenterOfMass;
+        m_PhysicsDrawSettings.DrawWorldTransforms = telemetry.DrawWorldTransforms;
+        m_PhysicsDrawSettings.DrawConstraints = telemetry.DrawConstraints;
+        m_PhysicsDrawSettings.DrawConstraintLimits = telemetry.DrawConstraintLimits;
+        m_PhysicsDrawSettings.DrawSleepState = telemetry.DrawSleepState;
+        m_PhysicsDrawSettings.DrawMaterialColors = telemetry.DrawMaterialColors;
+        m_PhysicsDrawSettings.DrawContacts = telemetry.DrawContacts;
+        m_PhysicsDrawSettings.DrawQueryDebug = telemetry.DrawQueryDebug;
+        m_PhysicsDrawSettings.DrawCollidersSelectedOnly = telemetry.DrawCollidersSelectedOnly;
     }
 
     // 10. 3D Model Asset Ingestion Confirmation Modal
@@ -4977,6 +5020,178 @@ void EditorLayer::ApplyProjectPhysicsSettingsToEditor() {
     }
 }
 
+void EditorLayer::ResetPhysicsDefaults() {
+    auto activeProj = Kite::Project::GetActive();
+    if (!activeProj) return;
+    auto& cfg = activeProj->GetConfig();
+    cfg.PhysicsSettings = Kite::ProjectPhysicsSettings{};
+    cfg.HasAuthoredPhysicsSettings = true;
+    cfg.LayerNames = Kite::ProjectConfig::MakeDefaultLayerNames();
+    cfg.LayerCollisionMatrix = Kite::ProjectConfig::MakeDefaultLayerCollisionMatrix();
+    m_SceneHierarchyPanel.SetLayerNames(cfg.LayerNames);
+    ApplyProjectPhysicsSettingsToEditor();
+}
+
+void EditorLayer::RenderProjectPhysicsSettingsUI() {
+    auto activeProj = Kite::Project::GetActive();
+    if (!activeProj) {
+        ImGui::TextDisabled("Open a project to configure Physics simulation defaults.");
+        return;
+    }
+
+    auto& cfg = activeProj->GetConfig();
+    auto& ps = cfg.PhysicsSettings;
+    bool changed = false;
+
+    if (ImGui::CollapsingHeader("Physics Simulation Defaults (Editor & Runtime Parity)")) {
+        if (ImGui::DragFloat3("Gravity##ProjPhysGravity", glm::value_ptr(ps.Gravity), 0.1f, -1000.0f, 1000.0f, "%.2f")) {
+            ps.Gravity = glm::clamp(ps.Gravity, glm::vec3(-1000.0f), glm::vec3(1000.0f));
+            changed = true;
+        }
+        float fixedHz = ps.FixedTimestep > 1e-4f ? (1.0f / ps.FixedTimestep) : 60.0f;
+        if (ImGui::SliderFloat("Fixed Step Rate (Hz)##ProjPhysHz", &fixedHz, 15.0f, 240.0f, "%.0f Hz")) {
+            ps.FixedTimestep = std::clamp(1.0f / fixedHz, 1.0f / 240.0f, 1.0f / 15.0f);
+            changed = true;
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("(%.4f s)", ps.FixedTimestep);
+
+        int maxSubsteps = static_cast<int>(ps.MaxFixedSubsteps);
+        if (ImGui::SliderInt("Max Fixed Substeps##ProjPhysSubsteps", &maxSubsteps, 1, 16)) {
+            ps.MaxFixedSubsteps = static_cast<Kite::u32>(std::clamp(maxSubsteps, 1, 16));
+            changed = true;
+        }
+        int colSteps = static_cast<int>(ps.CollisionSteps);
+        if (ImGui::SliderInt("Collision Substeps##ProjPhysColSteps", &colSteps, 1, 4)) {
+            ps.CollisionSteps = std::clamp(colSteps, 1, 4);
+            changed = true;
+        }
+        int velSteps = static_cast<int>(ps.NumVelocitySteps);
+        if (ImGui::SliderInt("Velocity Solver Steps##ProjPhysVelSteps", &velSteps, 2, 64)) {
+            ps.NumVelocitySteps = static_cast<Kite::u32>(std::clamp(velSteps, 2, 64));
+            changed = true;
+        }
+        int posSteps = static_cast<int>(ps.NumPositionSteps);
+        if (ImGui::SliderInt("Position Solver Steps##ProjPhysPosSteps", &posSteps, 1, 32)) {
+            ps.NumPositionSteps = static_cast<Kite::u32>(std::clamp(posSteps, 1, 32));
+            changed = true;
+        }
+
+        int maxBodies = static_cast<int>(ps.MaxBodies);
+        if (ImGui::DragInt("Max Bodies##ProjPhysMaxBodies", &maxBodies, 256.0f, 256, 1048576)) {
+            ps.MaxBodies = static_cast<Kite::u32>(std::clamp(maxBodies, 256, 1048576));
+            changed = true;
+        }
+        int maxPairs = static_cast<int>(ps.MaxBodyPairs);
+        if (ImGui::DragInt("Max Body Pairs##ProjPhysMaxPairs", &maxPairs, 256.0f, 512, 1048576)) {
+            ps.MaxBodyPairs = static_cast<Kite::u32>(std::clamp(maxPairs, 512, 1048576));
+            changed = true;
+        }
+        int maxConstraints = static_cast<int>(ps.MaxContactConstraints);
+        if (ImGui::DragInt("Max Contact Constraints##ProjPhysMaxContacts", &maxConstraints, 256.0f, 512, 1048576)) {
+            ps.MaxContactConstraints = static_cast<Kite::u32>(std::clamp(maxConstraints, 512, 1048576));
+            changed = true;
+        }
+        int tempMB = static_cast<int>(ps.TempAllocatorSizeMB);
+        if (ImGui::SliderInt("Temp Allocator (MB)##ProjPhysTempMB", &tempMB, 4, 256)) {
+            ps.TempAllocatorSizeMB = static_cast<Kite::u32>(std::clamp(tempMB, 4, 256));
+            changed = true;
+        }
+        if (ImGui::DragFloat("Bounce Velocity Threshold##ProjPhysBounce", &ps.BounceVelocityThreshold, 0.05f, 0.0f, 100.0f, "%.2f m/s")) {
+            ps.BounceVelocityThreshold = std::clamp(ps.BounceVelocityThreshold, 0.0f, 100.0f);
+            changed = true;
+        }
+        if (ImGui::DragFloat("Penetration Slop##ProjPhysSlop", &ps.PenetrationSlop, 0.002f, 0.0001f, 0.5f, "%.4f m")) {
+            ps.PenetrationSlop = std::clamp(ps.PenetrationSlop, 0.0001f, 0.5f);
+            changed = true;
+        }
+        changed |= ImGui::Checkbox("Allow Sleeping By Default##ProjPhysSleep", &ps.AllowSleepingByDefault);
+        changed |= ImGui::Checkbox("Deterministic Simulation##ProjPhysDet", &ps.DeterministicSimulation);
+        ImGui::SameLine();
+        ImGui::TextDisabled(Kite::PhysicsScene::IsDoublePrecisionEnabled() ? "[Float64 Build]" : "[Float32 Build]");
+
+        ImGui::Spacing();
+        if (ImGui::Button("Reset Physics Defaults##ProjResetPhys")) {
+            ResetPhysicsDefaults();
+            changed = true;
+        }
+        ImGui::TextDisabled("Note: Capacity/Solver/Determinism changes take full effect on new Play session or Save & Restart.");
+    }
+
+    if (ImGui::CollapsingHeader("Physics Layers & Collision Matrix (32x32)")) {
+        static bool showAll32Layers = false;
+        ImGui::Checkbox("Show All 32 Layers##ProjPhysAllLayers", &showAll32Layers);
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Reset Layers & Matrix##ProjPhysResetMatrix")) {
+            cfg.LayerNames = Kite::ProjectConfig::MakeDefaultLayerNames();
+            cfg.LayerCollisionMatrix = Kite::ProjectConfig::MakeDefaultLayerCollisionMatrix();
+            m_SceneHierarchyPanel.SetLayerNames(cfg.LayerNames);
+            changed = true;
+        }
+
+        const size_t visibleCount = showAll32Layers ? Kite::ProjectConfig::NumPhysicsLayers : 8u;
+        if (ImGui::BeginTable("##ProjPhysicsLayerNames", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV)) {
+            for (size_t i = 0; i < visibleCount; ++i) {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::Text("Layer %zu", i);
+                ImGui::TableSetColumnIndex(1);
+                char buf[64] = {};
+                std::snprintf(buf, sizeof(buf), "%s", cfg.LayerNames[i].c_str());
+                std::string inputId = "##ProjLayerName" + std::to_string(i);
+                if (ImGui::InputText(inputId.c_str(), buf, sizeof(buf))) {
+                    cfg.LayerNames[i] = buf[0] ? std::string(buf) : ("Layer " + std::to_string(i));
+                    m_SceneHierarchyPanel.SetLayerNames(cfg.LayerNames);
+                    changed = true;
+                }
+            }
+            ImGui::EndTable();
+        }
+
+        ImGui::Spacing();
+        if (ImGui::BeginTable("##ProjPhysicsMatrixTable", static_cast<int>(visibleCount + 1),
+                              ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit)) {
+            ImGui::TableSetupColumn("Layer");
+            for (size_t c = 0; c < visibleCount; ++c) {
+                std::string colLabel = std::to_string(c);
+                ImGui::TableSetupColumn(colLabel.c_str());
+            }
+            ImGui::TableHeadersRow();
+
+            for (size_t r = 0; r < visibleCount; ++r) {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::Text("%zu: %s", r, cfg.LayerNames[r].c_str());
+                for (size_t c = 0; c < visibleCount; ++c) {
+                    ImGui::TableSetColumnIndex(static_cast<int>(c + 1));
+                    if (c < r) {
+                        ImGui::TextDisabled("-");
+                        continue;
+                    }
+                    bool collides = ((cfg.LayerCollisionMatrix[r] & (1u << c)) != 0u);
+                    std::string cellId = "##M_" + std::to_string(r) + "_" + std::to_string(c);
+                    if (ImGui::Checkbox(cellId.c_str(), &collides)) {
+                        if (collides) {
+                            cfg.LayerCollisionMatrix[r] |= (1u << c);
+                            cfg.LayerCollisionMatrix[c] |= (1u << r);
+                        } else {
+                            cfg.LayerCollisionMatrix[r] &= ~(1u << c);
+                            cfg.LayerCollisionMatrix[c] &= ~(1u << r);
+                        }
+                        changed = true;
+                    }
+                }
+            }
+            ImGui::EndTable();
+        }
+    }
+
+    if (changed) {
+        cfg.HasAuthoredPhysicsSettings = true;
+        ApplyProjectPhysicsSettingsToEditor();
+    }
+}
+
 void EditorLayer::SyncEditorRenderSettingsToProject() {
     const auto settings = BuildEditorProjectRenderSettings();
     if (auto activeProj = Kite::Project::GetActive()) {
@@ -5237,6 +5452,8 @@ void EditorLayer::RenderProjectSettingsModal() {
                     SyncEditorRenderSettingsToProject();
                 }
             }
+
+            RenderProjectPhysicsSettingsUI();
 
             ImGui::Spacing();
             ImGui::Separator();
@@ -5715,6 +5932,253 @@ void EditorLayer::AppendCameraAndRigGizmos(std::vector<Kite::RenderDebugLine>& o
         emitLine(endPt - ax * r, endPt + ax * r, boomCol);
         emitLine(endPt - ay * r, endPt + ay * r, boomCol);
         emitLine(endPt - az * r, endPt + az * r, boomCol);
+    }
+}
+
+void EditorLayer::AppendPhysicsColliderGizmos(std::vector<Kite::RenderDebugLine>& outLines) const {
+    if (!m_Scene) return;
+    auto& reg = m_Scene->GetRegistry();
+    const auto selected = m_SceneHierarchyPanel.GetSelectedEntity();
+    const entt::entity selectedHandle = selected ? static_cast<entt::entity>(selected) : entt::null;
+    const bool drawAll = (m_ShowPhysicsDebug || m_PhysicsDrawSettings.DrawWireframe) &&
+                         !m_PhysicsDrawSettings.DrawCollidersSelectedOnly;
+
+    auto emitLine = [&](const glm::vec3& a, const glm::vec3& b, const glm::vec4& col) {
+        outLines.push_back(Kite::RenderDebugLine{nullptr, a, b, col});
+    };
+
+    auto safeNormalize = [](const glm::vec3& v, const glm::vec3& fallback) {
+        const float len = glm::length(v);
+        return (std::isfinite(len) && len > 1e-5f) ? (v / len) : fallback;
+    };
+
+    auto decomposeWorld = [&](entt::entity ent, glm::vec3& outPos, glm::quat& outRot, glm::vec3& outScale) {
+        const glm::mat4 worldMat = m_Scene->GetWorldTransform(ent);
+        outPos = glm::vec3(worldMat[3]);
+        const glm::vec3 c0 = glm::vec3(worldMat[0]);
+        const glm::vec3 c1 = glm::vec3(worldMat[1]);
+        const glm::vec3 c2 = glm::vec3(worldMat[2]);
+        outScale = glm::vec3(
+            std::max(0.001f, glm::length(c0)),
+            std::max(0.001f, glm::length(c1)),
+            std::max(0.001f, glm::length(c2)));
+        const glm::vec3 ax = safeNormalize(c0, {1, 0, 0});
+        const glm::vec3 ay = safeNormalize(c1, {0, 1, 0});
+        glm::vec3 az = glm::cross(ax, ay);
+        if (glm::length(az) <= 1e-5f) az = safeNormalize(c2, {0, 0, 1});
+        else az = glm::normalize(az);
+        const glm::vec3 orthoY = glm::normalize(glm::cross(az, ax));
+        outRot = glm::normalize(glm::quat_cast(glm::mat3(ax, orthoY, az)));
+    };
+
+    auto emitBox = [&](const glm::vec3& center, const glm::quat& rot, const glm::vec3& halfExt, const glm::vec4& col) {
+        const glm::vec3 h = glm::max(halfExt, glm::vec3(0.005f));
+        glm::vec3 c[8];
+        for (int i = 0; i < 8; ++i) {
+            const glm::vec3 local((i & 1) ? h.x : -h.x, (i & 2) ? h.y : -h.y, (i & 4) ? h.z : -h.z);
+            c[i] = center + (rot * local);
+        }
+        static constexpr int kEdges[12][2] = {
+            {0,1},{1,3},{3,2},{2,0},
+            {4,5},{5,7},{7,6},{6,4},
+            {0,4},{1,5},{2,6},{3,7}
+        };
+        for (const auto& e : kEdges) emitLine(c[e[0]], c[e[1]], col);
+    };
+
+    auto emitCircle = [&](const glm::vec3& center, const glm::vec3& axisU, const glm::vec3& axisV, float r, const glm::vec4& col, int segs = 16) {
+        constexpr float kTwoPi = 6.28318530718f;
+        for (int i = 0; i < segs; ++i) {
+            const float a0 = (static_cast<float>(i) / static_cast<float>(segs)) * kTwoPi;
+            const float a1 = (static_cast<float>(i + 1) / static_cast<float>(segs)) * kTwoPi;
+            const glm::vec3 p0 = center + (axisU * std::cos(a0) + axisV * std::sin(a0)) * r;
+            const glm::vec3 p1 = center + (axisU * std::cos(a1) + axisV * std::sin(a1)) * r;
+            emitLine(p0, p1, col);
+        }
+    };
+
+    auto emitCapsule = [&](const glm::vec3& center, const glm::quat& rot, float radius, float halfHeight, uint8_t axisIdx, const glm::vec4& col) {
+        const glm::vec3 localU = (axisIdx == 0) ? glm::vec3(1, 0, 0) : ((axisIdx == 2) ? glm::vec3(0, 0, 1) : glm::vec3(0, 1, 0));
+        const glm::vec3 localA = (axisIdx == 0) ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0);
+        const glm::vec3 localB = (axisIdx == 2) ? glm::vec3(0, 1, 0) : glm::vec3(0, 0, 1);
+        const glm::vec3 up = glm::normalize(rot * localU);
+        const glm::vec3 right = glm::normalize(rot * localA);
+        const glm::vec3 fwd = glm::normalize(rot * localB);
+        const float r = std::max(radius, 0.005f);
+        const float hh = std::max(halfHeight, 0.005f);
+        const glm::vec3 tip = center + up * hh;
+        const glm::vec3 base = center - up * hh;
+
+        emitLine(base + right * r, tip + right * r, col);
+        emitLine(base - right * r, tip - right * r, col);
+        emitLine(base + fwd * r, tip + fwd * r, col);
+        emitLine(base - fwd * r, tip - fwd * r, col);
+        emitCircle(base, right, fwd, r, col, 16);
+        emitCircle(tip, right, fwd, r, col, 16);
+
+        constexpr int kHalfSegs = 8;
+        constexpr float kPi = 3.14159265359f;
+        for (int i = 0; i < kHalfSegs; ++i) {
+            const float t0 = (static_cast<float>(i) / static_cast<float>(kHalfSegs)) * kPi;
+            const float t1 = (static_cast<float>(i + 1) / static_cast<float>(kHalfSegs)) * kPi;
+            emitLine(tip + (right * std::cos(t0) + up * std::sin(t0)) * r,
+                     tip + (right * std::cos(t1) + up * std::sin(t1)) * r, col);
+            emitLine(tip + (fwd * std::cos(t0) + up * std::sin(t0)) * r,
+                     tip + (fwd * std::cos(t1) + up * std::sin(t1)) * r, col);
+            emitLine(base + (right * std::cos(t0) - up * std::sin(t0)) * r,
+                     base + (right * std::cos(t1) - up * std::sin(t1)) * r, col);
+            emitLine(base + (fwd * std::cos(t0) - up * std::sin(t0)) * r,
+                     base + (fwd * std::cos(t1) - up * std::sin(t1)) * r, col);
+        }
+    };
+
+    auto pickColliderColor = [&](entt::entity ent, bool isTrigger, bool isSelected) -> glm::vec4 {
+        const float alpha = isSelected ? 0.95f : 0.72f;
+        if (isTrigger) return {1.0f, 0.85f, 0.15f, alpha};
+        if (reg.all_of<Kite::RigidBody3D>(ent)) {
+            const auto& rb = reg.get<Kite::RigidBody3D>(ent);
+            if (rb.MotionType == Kite::BodyMotionType::Kinematic) {
+                return {0.25f, 0.78f, 1.0f, alpha};
+            }
+            if (rb.MotionType == Kite::BodyMotionType::Dynamic || rb.IsDynamic) {
+                return isSelected ? glm::vec4{0.35f, 1.0f, 0.55f, alpha} : glm::vec4{0.20f, 0.88f, 0.42f, alpha};
+            }
+        }
+        return {0.72f, 0.76f, 0.84f, alpha};
+    };
+
+    auto emitShape = [&](entt::entity ent, const Kite::CollisionShape3D& cs,
+                         const glm::vec3& worldPos, const glm::quat& worldRot, const glm::vec3& worldScale,
+                         const glm::vec4& col) {
+        const glm::vec3 shapePos = worldPos + (worldRot * (cs.Offset * worldScale));
+        const glm::quat shapeRot = glm::normalize(worldRot * cs.Rotation);
+        const float maxRadial = std::max(worldScale.x, worldScale.z);
+        const float maxScale = std::max({worldScale.x, worldScale.y, worldScale.z});
+
+        switch (cs.ShapeType) {
+            case Kite::CollisionShapeType::Box:
+                emitBox(shapePos, shapeRot, cs.HalfExtent * worldScale, col);
+                break;
+            case Kite::CollisionShapeType::Sphere: {
+                const float r = std::max(0.005f, cs.Radius * maxScale);
+                emitCircle(shapePos, shapeRot * glm::vec3(1, 0, 0), shapeRot * glm::vec3(0, 1, 0), r, col);
+                emitCircle(shapePos, shapeRot * glm::vec3(1, 0, 0), shapeRot * glm::vec3(0, 0, 1), r, col);
+                emitCircle(shapePos, shapeRot * glm::vec3(0, 1, 0), shapeRot * glm::vec3(0, 0, 1), r, col);
+                break;
+            }
+            case Kite::CollisionShapeType::Capsule: {
+                const float axS = (cs.CapsuleAxis == 0) ? worldScale.x : ((cs.CapsuleAxis == 2) ? worldScale.z : worldScale.y);
+                const float radS = (cs.CapsuleAxis == 0)
+                    ? std::max(worldScale.y, worldScale.z)
+                    : ((cs.CapsuleAxis == 2) ? std::max(worldScale.x, worldScale.y) : std::max(worldScale.x, worldScale.z));
+                emitCapsule(shapePos, shapeRot, cs.Radius * radS, cs.HalfHeight * axS, cs.CapsuleAxis, col);
+                break;
+            }
+            case Kite::CollisionShapeType::Cylinder:
+            case Kite::CollisionShapeType::Cone: {
+                const glm::vec3 ax = shapeRot * glm::vec3(1, 0, 0);
+                const glm::vec3 ay = shapeRot * glm::vec3(0, 1, 0);
+                const glm::vec3 az = shapeRot * glm::vec3(0, 0, 1);
+                const float r = std::max(0.005f, cs.Radius * maxRadial);
+                const float hh = std::max(0.005f, cs.HalfHeight * worldScale.y);
+                const glm::vec3 top = shapePos + ay * hh;
+                const glm::vec3 bot = shapePos - ay * hh;
+                emitCircle(bot, ax, az, r, col);
+                if (cs.ShapeType == Kite::CollisionShapeType::Cylinder) {
+                    emitCircle(top, ax, az, r, col);
+                    emitLine(bot + ax * r, top + ax * r, col);
+                    emitLine(bot - ax * r, top - ax * r, col);
+                    emitLine(bot + az * r, top + az * r, col);
+                    emitLine(bot - az * r, top - az * r, col);
+                } else {
+                    emitLine(bot + ax * r, top, col);
+                    emitLine(bot - ax * r, top, col);
+                    emitLine(bot + az * r, top, col);
+                    emitLine(bot - az * r, top, col);
+                }
+                break;
+            }
+            case Kite::CollisionShapeType::Plane: {
+                const glm::vec3 ax = shapeRot * glm::vec3(1, 0, 0);
+                const glm::vec3 ay = shapeRot * glm::vec3(0, 1, 0);
+                const glm::vec3 az = shapeRot * glm::vec3(0, 0, 1);
+                const float hx = std::clamp(cs.HalfExtent.x * worldScale.x, 1.0f, 12.0f);
+                const float hz = std::clamp(cs.HalfExtent.z * worldScale.z, 1.0f, 12.0f);
+                const glm::vec3 p0 = shapePos - ax * hx - az * hz;
+                const glm::vec3 p1 = shapePos + ax * hx - az * hz;
+                const glm::vec3 p2 = shapePos + ax * hx + az * hz;
+                const glm::vec3 p3 = shapePos - ax * hx + az * hz;
+                emitLine(p0, p1, col); emitLine(p1, p2, col); emitLine(p2, p3, col); emitLine(p3, p0, col);
+                emitLine(p0, p2, col); emitLine(p1, p3, col);
+                emitLine(shapePos, shapePos + ay * 0.75f, col);
+                break;
+            }
+            case Kite::CollisionShapeType::ConvexHull:
+            case Kite::CollisionShapeType::Mesh: {
+                Kite::CollisionShape3D fitted = cs;
+                fitted.ShapeType = Kite::CollisionShapeType::Box;
+                if (reg.all_of<Kite::MeshInstance3D>(ent)) {
+                    if (auto src = Kite::ResolveMeshSourceCPU(const_cast<Kite::MeshInstance3D&>(reg.get<Kite::MeshInstance3D>(ent)))) {
+                        Kite::FitColliderToMeshSource(*src, fitted);
+                    }
+                }
+                const glm::vec3 meshPos = worldPos + (worldRot * (fitted.Offset * worldScale));
+                const glm::vec3 h = glm::max(fitted.HalfExtent * worldScale, glm::vec3(0.05f));
+                emitBox(meshPos, shapeRot, h, col);
+                emitLine(meshPos - shapeRot * h, meshPos + shapeRot * h, col);
+                break;
+            }
+        }
+    };
+
+    for (auto ent : reg.view<Kite::TransformComponent>()) {
+        if (!drawAll && ent != selectedHandle) continue;
+        if (!Kite::IsEntityVisible(reg, ent, false)) continue;
+
+        const bool hasShape = reg.all_of<Kite::CollisionShape3D>(ent);
+        const bool hasCompound = reg.all_of<Kite::CompoundCollider3D>(ent);
+        const bool hasChar = reg.all_of<Kite::CharacterControllerComponent>(ent);
+        const bool hasBody = reg.all_of<Kite::RigidBody3D>(ent);
+        if (!hasShape && !hasCompound && !hasChar && !hasBody) continue;
+
+        glm::vec3 worldPos(0.0f), worldScale(1.0f);
+        glm::quat worldRot(1.0f, 0.0f, 0.0f, 0.0f);
+        decomposeWorld(ent, worldPos, worldRot, worldScale);
+        const bool isSelected = (ent == selectedHandle);
+
+        if (hasShape) {
+            const auto& cs = reg.get<Kite::CollisionShape3D>(ent);
+            emitShape(ent, cs, worldPos, worldRot, worldScale, pickColliderColor(ent, cs.IsTrigger, isSelected));
+        }
+
+        if (hasCompound) {
+            const auto& compound = reg.get<Kite::CompoundCollider3D>(ent);
+            for (const auto& sub : compound.SubShapes) {
+                emitShape(ent, sub.ToCollisionShape3D(), worldPos, worldRot, worldScale,
+                          pickColliderColor(ent, sub.IsTrigger, isSelected));
+            }
+        }
+
+        if (hasChar) {
+            const auto& cc = reg.get<Kite::CharacterControllerComponent>(ent);
+            const glm::vec4 charCol = isSelected ? glm::vec4{0.25f, 1.0f, 0.90f, 0.95f} : glm::vec4{0.18f, 0.85f, 0.78f, 0.72f};
+            const float r = std::max(0.05f, cc.Settings.Radius * std::max(worldScale.x, worldScale.z));
+            const float hh = std::max(0.05f, cc.Settings.HalfHeight * worldScale.y);
+            const glm::vec3 center = worldPos + (worldRot * glm::vec3(0.0f, hh + r, 0.0f));
+            emitCapsule(center, worldRot, r, hh, 1, charCol);
+        }
+
+        if (hasBody) {
+            const auto& rb = reg.get<Kite::RigidBody3D>(ent);
+            if (m_PhysicsDrawSettings.DrawCenterOfMass || glm::length(rb.CenterOfMassOffset) > 1e-4f) {
+                const glm::vec3 com = worldPos + (worldRot * (rb.CenterOfMassOffset * worldScale));
+                const glm::vec4 comCol(1.0f, 0.45f, 0.1f, 0.95f);
+                constexpr float cross = 0.14f;
+                emitLine(com - glm::vec3(cross, 0, 0), com + glm::vec3(cross, 0, 0), comCol);
+                emitLine(com - glm::vec3(0, cross, 0), com + glm::vec3(0, cross, 0), comCol);
+                emitLine(com - glm::vec3(0, 0, cross), com + glm::vec3(0, 0, cross), comCol);
+            }
+        }
     }
 }
 

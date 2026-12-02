@@ -71,7 +71,7 @@ namespace Kite {
         float BounceVelocityThreshold = 1.0f;    // clamped [0.0f, 100.0f]
         float PenetrationSlop = 0.02f;           // clamped [0.0001f, 0.5f]
         bool AllowSleepingByDefault = true;
-        bool DeterministicSimulation = false;
+        bool DeterministicSimulation = true;
     };
 
     struct ProjectCookProfileConfig {

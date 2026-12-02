@@ -3,7 +3,9 @@
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Core/StreamIn.h>
 #include <Jolt/Core/StreamOut.h>
+#ifdef JPH_OBJECT_STREAM
 #include <Jolt/ObjectStream/TypeDeclarations.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -31,6 +33,7 @@ namespace Kite::JoltDetail {
     JPH_IMPLEMENT_SERIALIZABLE_VIRTUAL(KiteJoltMaterial) {
         JPH_ADD_BASE_CLASS(KiteJoltMaterial, JoltBasePhysicsMaterial)
 
+#ifdef JPH_OBJECT_STREAM
         JPH_ADD_ATTRIBUTE(KiteJoltMaterial, mDebugName)
         JPH_ADD_ATTRIBUTE(KiteJoltMaterial, mDebugColor)
         JPH_ADD_ATTRIBUTE(KiteJoltMaterial, mAssetID)
@@ -42,6 +45,7 @@ namespace Kite::JoltDetail {
         JPH_ADD_ATTRIBUTE(KiteJoltMaterial, mFrictionCombineRaw)
         JPH_ADD_ATTRIBUTE(KiteJoltMaterial, mRestitutionCombineRaw)
         JPH_ADD_ATTRIBUTE(KiteJoltMaterial, mIsTrigger)
+#endif
     }
 
     KiteJoltMaterial::KiteJoltMaterial(const Kite::PhysicsMaterial& mat,
