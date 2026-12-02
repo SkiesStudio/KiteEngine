@@ -8,8 +8,10 @@
 #include <Kite/Components.hpp>
 #include <Kite/CookManifest.hpp>
 #include <Kite/CryptoHash.hpp>
+#include <Kite/DecalComponents.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/ImageSource.hpp>
+#include <Kite/LightingComponents.hpp>
 #include <Kite/Log.hpp>
 #include <Kite/Material.hpp>
 #include <Kite/Package.hpp>
@@ -851,6 +853,370 @@ Canvas {
         return true;
     }
 
+    CookSettings MakeM24CookSettings(const std::filesystem::path& projPath,
+                                     const std::filesystem::path& assetsDir,
+                                     const std::filesystem::path& exportDir,
+                                     const std::string& targetBackends,
+                                     const std::filesystem::path& derivedCacheDir) {
+        CookSettings cook;
+        cook.ProjectPath = projPath;
+        cook.AssetDirectory = assetsDir;
+        cook.OutputDirectory = exportDir;
+        cook.PackageName = "Data.kitepak";
+        cook.Profile = CookProfile::Shipping;
+        cook.TargetBackends = targetBackends;
+        cook.BakeMeshesToBinary = true;
+        cook.CookTextures = true;
+        cook.StripRawCookedTextures = true;
+        cook.IncludeShaders = true;
+        cook.PrewarmShaders = true;
+        cook.ShaderDirectory = KITE_SHADER_DIR;
+        cook.ExecutableDirectory = KITE_RUNTIME_DIR;
+        cook.CopyExecutables = true;
+        cook.RequireScriptsDll = false;
+        cook.RunAssetLintPreflight = true;
+        cook.DerivedCacheDirectory = derivedCacheDir;
+        return cook;
+    }
+
+    bool AuthorM24ProbeDecalFixture(const std::filesystem::path& fixtureRootInput,
+                                    std::filesystem::path& outProjPath,
+                                    std::filesystem::path& outAssetsDir) {
+        std::error_code ec;
+        std::filesystem::remove_all(fixtureRootInput, ec);
+        std::filesystem::create_directories(fixtureRootInput, ec);
+        RENDER_CHECK(!ec, "M24 packaged fixture root created");
+        const std::filesystem::path fixtureRoot = std::filesystem::weakly_canonical(std::filesystem::absolute(fixtureRootInput, ec), ec);
+        const std::filesystem::path assets = fixtureRoot / "assets";
+        const std::filesystem::path projPath = fixtureRoot / "M24_ProbeDecalShowcase.kiteproj";
+        outProjPath = projPath;
+        outAssetsDir = assets;
+
+        for (const char* sub : { "scenes", "prefabs", "materials", "textures" }) {
+            std::filesystem::create_directories(assets / sub, ec);
+            RENDER_CHECK(!ec, "Created M24 fixture subfolder");
+        }
+
+        FileSystem::SetAssetDirectory(assets);
+        AssetManager::Init(assets);
+
+        {
+            auto proj = Project::New(fixtureRoot);
+            RENDER_CHECK(bool(proj), "Created M24 Project");
+            auto& cfg = proj->GetConfig();
+            cfg.SchemaVersion = 2;
+            cfg.Name = "M24_ProbeDecalShowcase";
+            cfg.AssetDirectory = "assets";
+            cfg.StartScene = "scenes/M24ProbeDecalShowcase.kitescene";
+            cfg.RHIBackend = "Direct3D12";
+            cfg.DefaultCookProfile = "Shipping";
+
+            ProjectCookProfileConfig devProf;
+            devProf.Name = "Development";
+            devProf.MaxTextureResolution = 2048;
+            devProf.TextureCompressionPolicy = "BCn";
+            devProf.CompressionLevel = 3;
+            devProf.RejectOversizedTextures = false;
+
+            ProjectCookProfileConfig shipProf;
+            shipProf.Name = "Shipping";
+            shipProf.MaxTextureResolution = 1024;
+            shipProf.TextureCompressionPolicy = "BCn";
+            shipProf.CompressionLevel = 9;
+            shipProf.RejectOversizedTextures = true;
+            cfg.CookProfiles = { devProf, shipProf };
+
+            cfg.HasAuthoredRenderSettings = true;
+            cfg.RenderSettings.EnableShadows = false;
+            cfg.RenderSettings.EnableSkybox = false;
+            cfg.RenderSettings.EnableToneMapping = false;
+            cfg.RenderSettings.EnableFXAA = false;
+            cfg.RenderSettings.EnableTAA = false;
+            cfg.RenderSettings.EnableGTAO = false;
+            cfg.RenderSettings.EnableSSR = false;
+            cfg.RenderSettings.EnableBloom = false;
+            cfg.RenderSettings.EnableVolumetricFog = false;
+            cfg.RenderSettings.EnableDDGI = false;
+            cfg.RenderSettings.MSAASamples = 1;
+
+            ProjectSerializer ser(proj);
+            RENDER_CHECK(ser.Serialize(projPath), "Serialized M24_ProbeDecalShowcase.kiteproj v2");
+        }
+
+        RENDER_CHECK(WriteSolidPngRGBA8(assets / "textures/m24_decal_runtime.png", 16, 16, { 220, 40, 210, 255 }),
+                     "Wrote textures/m24_decal_runtime.png");
+        RENDER_CHECK(WriteSolidPngRGBA8(assets / "textures/m24_decal_editor_only.png", 16, 16, { 255, 220, 40, 255 }),
+                     "Wrote textures/m24_decal_editor_only.png");
+
+        RENDER_CHECK(SaveSolidMaterial(assets / "materials/M_M24Wall.kiteasset", "M_M24Wall",
+                                       { 0.85f, 0.85f, 0.90f }, { 0.0f, 0.0f, 0.0f }) &&
+                     SaveSolidMaterial(assets / "materials/M_M24DecalRuntime.kiteasset", "M_M24DecalRuntime",
+                                       { 0.92f, 0.16f, 0.85f }, { 0.25f, 0.05f, 0.20f }, "textures/m24_decal_runtime.png") &&
+                     SaveSolidMaterial(assets / "materials/M_M24DecalEditorOnly.kiteasset", "M_M24DecalEditorOnly",
+                                       { 1.0f, 0.85f, 0.1f }, { 0.4f, 0.3f, 0.0f }, "textures/m24_decal_editor_only.png"),
+                     "Saved M24 probe/decal materials");
+
+        const Kite::UUID basePrefabUuid{ 240001001ULL };
+        const Kite::UUID variantPrefabUuid{ 240002001ULL };
+        const Kite::UUID wallNodeUuid{ 240001101ULL };
+        const Kite::UUID probeNodeUuid{ 240001102ULL };
+        const Kite::UUID decalNodeUuid{ 240001103ULL };
+
+        {
+            auto initCore = [](PrefabNode& node, const glm::vec3& pos, const glm::vec3& scale) {
+                node.Transform.Translation = pos;
+                node.Transform.Scale = scale;
+                ComponentPropertyTree tagTree;
+                tagTree.ComponentName = "TagComponent";
+                tagTree.Properties["Tag"] = PropertyValue::FromString(node.Tag);
+                node.SetComponentTree(std::move(tagTree));
+                ComponentPropertyTree xfTree;
+                xfTree.ComponentName = "TransformComponent";
+                xfTree.Properties["Translation"] = PropertyValue::FromVec3(pos);
+                xfTree.Properties["Rotation"] = PropertyValue::FromQuat(glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+                xfTree.Properties["Scale"] = PropertyValue::FromVec3(scale);
+                node.SetComponentTree(std::move(xfTree));
+            };
+
+            PrefabDocument baseDoc;
+            baseDoc.Name = "M24ProbeWallBase";
+            baseDoc.AssetUUID = basePrefabUuid;
+            baseDoc.SourcePath = assets / "prefabs/M24ProbeWallBase.kiteasset";
+            baseDoc.IsValid = true;
+            baseDoc.RootNode.NodeUUID = Kite::UUID{ 240001100ULL };
+            baseDoc.RootNode.Tag = "M24WallBaseRoot";
+            initCore(baseDoc.RootNode, glm::vec3(0.0f), glm::vec3(1.0f));
+
+            PrefabNode wallNode;
+            wallNode.NodeUUID = wallNodeUuid;
+            wallNode.ParentUUID = baseDoc.RootNode.NodeUUID;
+            wallNode.Tag = "DecalWall";
+            initCore(wallNode, glm::vec3(0.0f, 0.0f, -2.5f), glm::vec3(4.0f, 3.0f, 0.5f));
+            ComponentPropertyTree meshTree;
+            meshTree.ComponentName = "MeshInstance3D";
+            meshTree.Properties["AssetPath"] = PropertyValue::FromString("builtin://cube");
+            meshTree.Properties["ReceiveDecals"] = PropertyValue::FromBool(true);
+            meshTree.Properties["DecalReceiverMask"] = PropertyValue::FromUInt64(0x05u);
+            wallNode.SetComponentTree(meshTree);
+            ComponentPropertyTree matTree;
+            matTree.ComponentName = "MaterialComponent";
+            matTree.Properties["AssetPath"] = PropertyValue::FromString("materials/M_M24Wall.kiteasset");
+            wallNode.SetComponentTree(matTree);
+
+            PrefabNode probeNode;
+            probeNode.NodeUUID = probeNodeUuid;
+            probeNode.ParentUUID = baseDoc.RootNode.NodeUUID;
+            probeNode.Tag = "PrefabDynamicProbe";
+            initCore(probeNode, glm::vec3(0.0f, 0.5f, 0.0f), glm::vec3(1.0f));
+            ComponentPropertyTree probeTree;
+            probeTree.ComponentName = "ReflectionProbeComponent";
+            probeTree.Properties["Enabled"] = PropertyValue::FromBool(true);
+            probeTree.Properties["Shape"] = PropertyValue::FromString("Box");
+            probeTree.Properties["BoxExtents"] = PropertyValue::FromVec3(glm::vec3(10.0f));
+            probeTree.Properties["DynamicCapture"] = PropertyValue::FromBool(true);
+            probeTree.Properties["CaptureResolution"] = PropertyValue::FromUInt64(64u);
+            probeTree.Properties["CaptureMode"] = PropertyValue::FromString("Automatic");
+            probeTree.Properties["StorageMode"] = PropertyValue::FromString("Octahedral");
+            probeTree.Properties["BlendDistance"] = PropertyValue::FromFloat(1.5f);
+            probeNode.SetComponentTree(probeTree);
+
+            PrefabNode decalNode;
+            decalNode.NodeUUID = decalNodeUuid;
+            decalNode.ParentUUID = baseDoc.RootNode.NodeUUID;
+            decalNode.Tag = "PrefabWallDecal";
+            initCore(decalNode, glm::vec3(0.0f, 0.0f, -2.1f), glm::vec3(1.0f));
+            ComponentPropertyTree decalTree;
+            decalTree.ComponentName = "DecalVolumeComponent";
+            decalTree.Properties["Enabled"] = PropertyValue::FromBool(true);
+            decalTree.Properties["MaterialPath"] = PropertyValue::FromString("materials/M_M24DecalRuntime.kiteasset");
+            decalTree.Properties["BoxExtents"] = PropertyValue::FromVec3(glm::vec3(1.8f, 1.8f, 1.5f));
+            decalTree.Properties["Priority"] = PropertyValue::FromInt(3);
+            decalTree.Properties["SortOrder"] = PropertyValue::FromInt(2);
+            decalTree.Properties["LayerMask"] = PropertyValue::FromUInt64(0x03u);
+            decalTree.Properties["Opacity"] = PropertyValue::FromFloat(0.85f);
+            decalTree.Properties["EditorOnly"] = PropertyValue::FromBool(false);
+            decalNode.SetComponentTree(decalTree);
+
+            baseDoc.RootNode.Children = { wallNode, probeNode, decalNode };
+            RENDER_CHECK(PrefabSerializer::SavePrefabDocument(baseDoc.SourcePath, baseDoc),
+                         "Saved prefabs/M24ProbeWallBase.kiteasset");
+
+            PrefabDocument variantDoc = PrefabComposer::CreateVariantDocument(baseDoc.SourcePath, "M24ProbeWallVariant");
+            variantDoc.AssetUUID = variantPrefabUuid;
+            variantDoc.SourcePath = assets / "prefabs/M24ProbeWallVariant.kiteasset";
+            variantDoc.BasePrefabRef = "prefabs/M24ProbeWallBase.kiteasset";
+            variantDoc.BasePrefabUUID = basePrefabUuid;
+            variantDoc.PropertyOverrides.push_back({
+                wallNodeUuid, "MeshInstance3D", "DecalReceiverMask",
+                PropertyValue::FromUInt64(0x07u), false
+            });
+            variantDoc.PropertyOverrides.push_back({
+                probeNodeUuid, "ReflectionProbeComponent", "StorageMode",
+                PropertyValue::FromString("Cubemap"), false
+            });
+            variantDoc.PropertyOverrides.push_back({
+                decalNodeUuid, "DecalVolumeComponent", "Opacity",
+                PropertyValue::FromFloat(0.90f), false
+            });
+            RENDER_CHECK(PrefabSerializer::SavePrefabDocument(variantDoc.SourcePath, variantDoc),
+                         "Saved prefabs/M24ProbeWallVariant.kiteasset");
+        }
+
+        {
+            Scene scene;
+            Entity cam = scene.CreateEntityWithUUID(Kite::UUID{ 240003001ULL }, "M24MainCamera");
+            cam.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 0.2f, 5.5f);
+            auto& cc = cam.AddComponent<CameraComponent>();
+            cc.Primary = true;
+
+            Entity light = scene.CreateEntityWithUUID(Kite::UUID{ 240003002ULL }, "M24Sun");
+            light.GetComponent<TransformComponent>().Rotation = glm::quat(glm::radians(glm::vec3(-40.0f, 25.0f, 0.0f)));
+            light.AddComponent<DirectionalLightComponent>().Intensity = 2.0f;
+
+            Entity floorEnt = scene.CreateEntityWithUUID(Kite::UUID{ 240003003ULL }, "NonDecalFloor");
+            floorEnt.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, -1.5f, 0.0f);
+            floorEnt.GetComponent<TransformComponent>().Scale = glm::vec3(8.0f, 0.3f, 8.0f);
+            auto& floorMesh = floorEnt.AddComponent<MeshInstance3D>();
+            floorMesh.AssetPath = "builtin://cube";
+            floorMesh.ReceiveDecals = false;
+            floorMesh.DecalReceiverMask = 0u;
+            floorEnt.AddComponent<MaterialComponent>().AssetPath = "materials/M_M24Wall.kiteasset";
+
+            Entity octProbeEnt = scene.CreateEntityWithUUID(Kite::UUID{ 240003004ULL }, "OctahedralProbe");
+            octProbeEnt.GetComponent<TransformComponent>().Translation = glm::vec3(1.5f, 0.5f, 0.0f);
+            auto& octProbe = octProbeEnt.AddComponent<ReflectionProbeComponent>();
+            octProbe.DynamicCapture = true;
+            octProbe.CaptureMode = ReflectionProbeCaptureMode::Manual;
+            octProbe.StorageMode = ReflectionProbeStorageMode::Octahedral;
+            octProbe.CaptureResolution = 64u;
+            octProbe.BlendDistance = 2.0f;
+
+            Entity variantRoot = PrefabComposer::InstantiatePrefab(
+                assets / "prefabs/M24ProbeWallVariant.kiteasset",
+                &scene,
+                nullptr,
+                glm::vec3(0.0f),
+                nullptr,
+                nullptr);
+            RENDER_CHECK(bool(variantRoot), "Instantiated M24ProbeWallVariant in scene");
+
+            Entity editorDecalEnt = scene.CreateEntityWithUUID(Kite::UUID{ 240003005ULL }, "EditorOnlyDecalGuide");
+            editorDecalEnt.SetEditorOnly(true);
+            editorDecalEnt.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 2.0f, -2.1f);
+            auto& edDecal = editorDecalEnt.AddComponent<DecalVolumeComponent>();
+            edDecal.MaterialPath = "materials/M_M24DecalEditorOnly.kiteasset";
+            edDecal.EditorOnly = true;
+
+            RENDER_CHECK(SceneSerializer(&scene).Serialize(assets / "scenes/M24ProbeDecalShowcase.kitescene"),
+                         "Serialized scenes/M24ProbeDecalShowcase.kitescene");
+        }
+        return true;
+    }
+
+    bool VerifyM24PackagedRoundTripCPU(const std::filesystem::path& sharedDerivedCache) {
+        const auto stamp = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+        const auto sandboxRoot = std::filesystem::temp_directory_path() / ("kite_m24_pkg_cpu_" + stamp);
+        TempDirCleanup cleanup{ sandboxRoot, false };
+        AssetStateGuard assetGuard;
+        JobGuard jobGuard;
+
+        std::filesystem::path projFile;
+        std::filesystem::path assetsDir;
+        RENDER_CHECK(AuthorM24ProbeDecalFixture(sandboxRoot / "authoring", projFile, assetsDir),
+                     "Authored M24 packaged showcase project");
+
+        // Verify loose scene round-trip preserves Prefab Variant overrides and M24 fields
+        {
+            Scene reloaded;
+            RENDER_CHECK(SceneSerializer(&reloaded).Deserialize(assetsDir / "scenes/M24ProbeDecalShowcase.kitescene"),
+                         "Deserialized loose M24ProbeDecalShowcase.kitescene");
+            bool sawWallMask7 = false;
+            bool sawFloorNoDecal = false;
+            bool sawVariantCubemapProbe = false;
+            bool sawSceneOctProbe = false;
+            bool sawRuntimeDecal = false;
+            for (auto entHandle : reloaded.GetRegistry().view<TagComponent>()) {
+                Entity ent{ entHandle, &reloaded };
+                const std::string tag = ent.GetComponent<TagComponent>().Tag;
+                if (tag == "DecalWall" && ent.HasComponent<MeshInstance3D>()) {
+                    const auto& m = ent.GetComponent<MeshInstance3D>();
+                    sawWallMask7 = m.ReceiveDecals && m.DecalReceiverMask == 0x07u;
+                } else if (tag == "NonDecalFloor" && ent.HasComponent<MeshInstance3D>()) {
+                    const auto& m = ent.GetComponent<MeshInstance3D>();
+                    sawFloorNoDecal = !m.ReceiveDecals && m.DecalReceiverMask == 0u;
+                } else if (tag == "PrefabDynamicProbe" && ent.HasComponent<ReflectionProbeComponent>()) {
+                    const auto& p = ent.GetComponent<ReflectionProbeComponent>();
+                    sawVariantCubemapProbe = p.DynamicCapture && p.StorageMode == ReflectionProbeStorageMode::Cubemap && p.CaptureResolution == 64u;
+                } else if (tag == "OctahedralProbe" && ent.HasComponent<ReflectionProbeComponent>()) {
+                    const auto& p = ent.GetComponent<ReflectionProbeComponent>();
+                    sawSceneOctProbe = p.DynamicCapture &&
+                                       p.StorageMode == ReflectionProbeStorageMode::Octahedral &&
+                                       p.CaptureMode == ReflectionProbeCaptureMode::Manual &&
+                                       std::abs(p.BlendDistance - 2.0f) < 1e-4f;
+                } else if (tag == "PrefabWallDecal" && ent.HasComponent<DecalVolumeComponent>()) {
+                    const auto& d = ent.GetComponent<DecalVolumeComponent>();
+                    sawRuntimeDecal = !d.EditorOnly && d.Priority == 3 && d.SortOrder == 2 &&
+                                      std::abs(d.Opacity - 0.90f) < 1e-3f &&
+                                      d.MaterialPath == "materials/M_M24DecalRuntime.kiteasset";
+                }
+            }
+            RENDER_CHECK(sawWallMask7 && sawFloorNoDecal && sawVariantCubemapProbe && sawSceneOctProbe && sawRuntimeDecal,
+                         "Loose .kitescene + Prefab Variant round-trip preserved StorageMode, ReceiveDecals, DecalReceiverMask, and DecalVolumeComponent overrides");
+        }
+
+        AssetLintOptions lintOpts;
+        lintOpts.ProfileName = "Shipping";
+        const AssetLintReport lintReport = AssetLinter::LintProject(projFile, lintOpts);
+        RENDER_CHECK(lintReport.Passed(), "AssetLinter preflight passed for M24 showcase project");
+
+        const auto exportDir = sandboxRoot / "Export";
+        const CookSettings cook = MakeM24CookSettings(projFile, assetsDir, exportDir, "dx12,vulkan", sharedDerivedCache);
+        const CookResult cookRes = ProjectCooker::CookProject(cook);
+        RENDER_CHECK(cookRes.Success && cookRes.VerifiedPackageIntegrity,
+                     ("M24 CookProject Shipping succeeded: " + cookRes.ErrorMessage).c_str());
+
+        Package pkg;
+        std::string pkgErr;
+        RENDER_CHECK(pkg.Open(cookRes.PackagePath, &pkgErr) && pkg.VerifyIntegrity(&pkgErr),
+                     ("Opened & verified M24 KTPK v2 Data.kitepak: " + pkgErr).c_str());
+        RENDER_CHECK(pkg.GetHeader().Version == PackageLimits::kFormatVersion, "Verified M24 KTPK v2 format version");
+        RENDER_CHECK(pkg.HasEntry("materials/M_M24DecalRuntime.kiteasset") &&
+                     !pkg.HasEntry("materials/M_M24DecalEditorOnly.kiteasset") &&
+                     !pkg.HasEntry("textures/m24_decal_editor_only.png"),
+                     "M24 Cooker packaged runtime decal assets and stripped EditorOnly decal material/texture");
+
+        const auto sceneBytes = pkg.ReadEntry("scenes/M24ProbeDecalShowcase.kitescene");
+        const std::string cookedSceneText(sceneBytes.begin(), sceneBytes.end());
+        Scene cookedScene;
+        RENDER_CHECK(SceneSerializer(&cookedScene).DeserializeFromString(cookedSceneText),
+                     "Deserialized cooked M24ProbeDecalShowcase.kitescene from KTPK v2 Data.kitepak");
+        bool hasEditorOnly = false;
+        bool hasOctahedral = false;
+        bool hasDecalVolume = false;
+        bool hasWallMask7 = false;
+        for (auto entHandle : cookedScene.GetRegistry().view<TagComponent>()) {
+            Entity ent{ entHandle, &cookedScene };
+            if (ent.IsEditorOnly()) hasEditorOnly = true;
+            const std::string tag = ent.GetComponent<TagComponent>().Tag;
+            if (tag == "OctahedralProbe" && ent.HasComponent<ReflectionProbeComponent>() &&
+                ent.GetComponent<ReflectionProbeComponent>().StorageMode == ReflectionProbeStorageMode::Octahedral) {
+                hasOctahedral = true;
+            }
+            if (tag == "PrefabWallDecal" && ent.HasComponent<DecalVolumeComponent>() &&
+                ent.GetComponent<DecalVolumeComponent>().Priority == 3) {
+                hasDecalVolume = true;
+            }
+            if (tag == "DecalWall" && ent.HasComponent<MeshInstance3D>() &&
+                ent.GetComponent<MeshInstance3D>().ReceiveDecals &&
+                ent.GetComponent<MeshInstance3D>().DecalReceiverMask == 0x07u) {
+                hasWallMask7 = true;
+            }
+        }
+        RENDER_CHECK(!hasEditorOnly && hasOctahedral && hasDecalVolume && hasWallMask7,
+                     "Packaged KTPK v2 scene stripped EditorOnly decal entity and preserved M24 StorageMode/DecalVolume/ReceiveDecals state");
+        return true;
+    }
+
     bool VerifyCPUAndHandoff() {
         const auto stamp = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
         const auto sandboxRoot = std::filesystem::temp_directory_path() / ("kite_m21_c21_cpu_" + stamp);
@@ -936,6 +1302,7 @@ Canvas {
         cook.CopyExecutables = true;
         cook.RequireScriptsDll = false;
         cook.RunAssetLintPreflight = true;
+        cook.DerivedCacheDirectory = sandboxRoot / "SharedDerivedCache";
 
         const CookResult cookRes = ProjectCooker::CookProject(cook);
         RENDER_CHECK(cookRes.Success && cookRes.VerifiedPackageIntegrity && cookRes.VerifiedRuntimeContent,
@@ -1004,6 +1371,7 @@ Canvas {
                     << "}\n";
         RENDER_CHECK(FileSystem::WriteTextFileAtomically(handoffDir / "M23HandoffManifest.json", handoffJson.str()),
                      "Wrote M23HandoffManifest.json");
+        RENDER_CHECK(VerifyM24PackagedRoundTripCPU(sandboxRoot / "SharedDerivedCache"), "Verified M24 probe/decal CPU & KTPK v2 round-trip");
         return true;
     }
 
@@ -1050,7 +1418,20 @@ Canvas {
             return false;
         }
 
-        const DWORD waitRes = WaitForSingleObject(pi.hProcess, timeoutMs);
+        DWORD remainingMs = timeoutMs;
+        DWORD elapsedMs = 0u;
+        DWORD waitRes = WAIT_TIMEOUT;
+        while (remainingMs > 0u) {
+            const DWORD sliceMs = std::min<DWORD>(remainingMs, 15000u);
+            waitRes = WaitForSingleObject(pi.hProcess, sliceMs);
+            if (waitRes != WAIT_TIMEOUT) {
+                break;
+            }
+            elapsedMs += sliceMs;
+            remainingMs -= sliceMs;
+            std::cout << "[PackagedProduct] awaiting " << PathToUtf8(exePath.filename())
+                      << " (" << (elapsedMs / 1000u) << "s)...\n" << std::flush;
+        }
         if (waitRes == WAIT_TIMEOUT) {
             TerminateProcess(pi.hProcess, 1);
             WaitForSingleObject(pi.hProcess, 5000);
@@ -1222,6 +1603,122 @@ Canvas {
                      "Packaged golden frame rendered both VFX red and cyan emitters");
         return true;
     }
+
+    bool VerifyM24PackagedRuntimeParity(const std::string& mode, const std::filesystem::path& sharedDerivedCache) {
+        const auto stamp = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+        const auto sandboxRoot = std::filesystem::temp_directory_path() / ("kite_m24_pkg_" + mode + "_" + stamp);
+        TempDirCleanup cleanup{ sandboxRoot, false };
+        AssetStateGuard assetGuard;
+        JobGuard jobGuard;
+
+        std::filesystem::path projPath;
+        std::filesystem::path assetsDir;
+        const auto authoringRoot = sandboxRoot / "authoring";
+        const auto exportDir = sandboxRoot / "Export";
+        RENDER_CHECK(AuthorM24ProbeDecalFixture(authoringRoot, projPath, assetsDir),
+                     "Authored M24 runtime parity fixture");
+
+        const CookSettings cook = MakeM24CookSettings(projPath, assetsDir, exportDir, mode, sharedDerivedCache);
+        const CookResult cookRes = ProjectCooker::CookProject(cook);
+        RENDER_CHECK(cookRes.Success && cookRes.VerifiedPackageIntegrity && cookRes.VerifiedRuntimeContent,
+                     ("M24 CookProject [" + mode + "] succeeded: " + cookRes.ErrorMessage).c_str());
+
+        std::string rhiArg = mode;
+        std::string expectedBackend = mode;
+        if (mode == "dx12") expectedBackend = "Direct3D 12";
+        else if (mode == "vulkan") expectedBackend = "Vulkan";
+        else if (mode == "opengl") expectedBackend = "OpenGL";
+
+        const std::filesystem::path looseRuntimeExe = std::filesystem::path(KITE_RUNTIME_DIR) / "KiteRuntime.exe";
+        const std::filesystem::path pakRuntimeExe = exportDir / "KiteRuntime.exe";
+        const std::filesystem::path loosePng = sandboxRoot / "m24_loose.png";
+        const std::filesystem::path pakPng = sandboxRoot / "m24_pak.png";
+        const std::filesystem::path looseTrace = sandboxRoot / "m24_loose.trace.txt";
+        const std::filesystem::path pakTrace = sandboxRoot / "m24_pak.trace.txt";
+
+        {
+            uint32_t exitCode = 1;
+            std::string log;
+            std::string args = "--project=\"" + PathToUtf8(projPath) + "\""
+                + " --rhi=" + rhiArg + " --no-fallback --frames=8 --fixed-step-dt=0.016666667"
+                + " --capture-frame=\"" + PathToUtf8(loosePng) + "\""
+                + " --trace-out=\"" + PathToUtf8(looseTrace) + "\"";
+            if (mode != "opengl") args += " --rhi-validation";
+            RENDER_CHECK(RunDetachedExecutable(looseRuntimeExe, std::filesystem::path(KITE_TEST_SOURCE_DIR), args, sandboxRoot / "m24_loose.log", 240000u, exitCode, log),
+                         "Executed M24 loose KiteRuntime run");
+            RENDER_CHECK(exitCode == 0u && log.find("[NRI Error]") == std::string::npos &&
+                         log.find("RHI Active Backend: " + expectedBackend) != std::string::npos,
+                         ("M24 loose run [" + mode + "] exitCode=" + std::to_string(exitCode) + " zero [NRI Error]:\n" + log).c_str());
+        }
+
+        {
+            uint32_t exitCode = 1;
+            std::string log;
+            std::string args = "--rhi=" + rhiArg + " --no-fallback --frames=8 --fixed-step-dt=0.016666667"
+                + " --capture-frame=\"" + PathToUtf8(pakPng) + "\""
+                + " --trace-out=\"" + PathToUtf8(pakTrace) + "\"";
+            if (mode != "opengl") args += " --rhi-validation --require-prewarmed-shaders";
+            RENDER_CHECK(RunDetachedExecutable(pakRuntimeExe, exportDir, args, sandboxRoot / "m24_pak.log", 120000u, exitCode, log),
+                         "Executed M24 packaged KiteRuntime run");
+            RENDER_CHECK(exitCode == 0u && log.find("[NRI Error]") == std::string::npos &&
+                         log.find("RHI Active Backend: " + expectedBackend) != std::string::npos,
+                         ("M24 packaged run [" + mode + "] exitCode=" + std::to_string(exitCode) + " zero [NRI Error]:\n" + log).c_str());
+            if (mode != "opengl") {
+                RENDER_CHECK(log.find("Runtime frames presented: 8") != std::string::npos &&
+                             log.find("dxc=0 initialized=0") != std::string::npos &&
+                             log.find("Runtime shader cache stats: hits=0 ") == std::string::npos,
+                             "M24 native packaged run used prewarmed shaders with zero DXC");
+            }
+        }
+
+        const auto looseLines = SplitLines(ReadWholeText(looseTrace));
+        const auto pakLines = SplitLines(ReadWholeText(pakTrace));
+        RENDER_CHECK(!looseLines.empty() && looseLines.size() == pakLines.size(),
+                     "M24 loose vs packaged trace line counts match");
+        bool sawPositiveLooseLoadedEd = false;
+        bool sawZeroPakLoadedEd = false;
+        bool sawZeroRuntimeEd = false;
+        for (size_t i = 0; i < looseLines.size(); ++i) {
+            const auto& l = looseLines[i];
+            const auto& p = pakLines[i];
+            if (l.rfind("mode=", 0) == 0 || l.rfind("strict_package_mode=", 0) == 0) continue;
+            if (l.rfind("loaded_editor_only=", 0) == 0) {
+                sawPositiveLooseLoadedEd = (l != "loaded_editor_only=0");
+                sawZeroPakLoadedEd = (p == "loaded_editor_only=0");
+                continue;
+            }
+            if (l.rfind("runtime_editor_only=", 0) == 0) {
+                sawZeroRuntimeEd = (l == "runtime_editor_only=0" && p == "runtime_editor_only=0");
+                continue;
+            }
+            RENDER_CHECK(l == p, ("M24 runtime trace parity mismatch:\n  loose: " + l + "\n  pak:   " + p).c_str());
+        }
+        RENDER_CHECK(sawPositiveLooseLoadedEd && sawZeroPakLoadedEd && sawZeroRuntimeEd,
+                     "M24 packaged KTPK v2 runtime pruned EditorOnly decal entities cleanly");
+
+        const ImageSourceData looseImg = LoadImageSource(loosePng);
+        const ImageSourceData pakImg = LoadImageSource(pakPng);
+        RENDER_CHECK(looseImg.Error.empty() && pakImg.Error.empty() &&
+                     looseImg.Image && pakImg.Image &&
+                     !looseImg.Image->Mips.empty() && !pakImg.Image->Mips.empty(),
+                     "Loaded M24 loose and packaged golden PNG captures");
+        const auto& lm = looseImg.Image->Mips[0];
+        const auto& pm = pakImg.Image->Mips[0];
+        RENDER_CHECK(lm.Width == pm.Width && lm.Height == pm.Height && lm.Width > 100 && lm.Height > 100,
+                     "M24 loose and packaged frames have matching valid dimensions");
+
+        double absDiffSum = 0.0;
+        const size_t totalPixels = size_t(lm.Width) * lm.Height;
+        for (size_t idx = 0; idx < totalPixels; ++idx) {
+            const size_t off = idx * 4;
+            absDiffSum += std::abs(int(lm.Pixels[off + 0]) - int(pm.Pixels[off + 0]));
+            absDiffSum += std::abs(int(lm.Pixels[off + 1]) - int(pm.Pixels[off + 1]));
+            absDiffSum += std::abs(int(lm.Pixels[off + 2]) - int(pm.Pixels[off + 2]));
+        }
+        const double meanRgbDiff = absDiffSum / double(totalPixels * 3);
+        RENDER_CHECK(meanRgbDiff <= 12.0, "M24 loose vs packaged golden frame mean RGB diff within tolerance");
+        return true;
+    }
 #endif
 
     bool RunBackendParity(const std::string& mode) {
@@ -1263,6 +1760,7 @@ Canvas {
         cook.CopyExecutables = true;
         cook.RequireScriptsDll = false;
         cook.RunAssetLintPreflight = true;
+        cook.DerivedCacheDirectory = sandboxRoot / "SharedDerivedCache";
 
         const CookResult cookRes = ProjectCooker::CookProject(cook);
         RENDER_CHECK(cookRes.Success && cookRes.VerifiedPackageIntegrity && cookRes.VerifiedRuntimeContent,
@@ -1296,7 +1794,7 @@ Canvas {
                 + " --capture-frame=\"" + PathToUtf8(loosePng) + "\""
                 + " --trace-out=\"" + PathToUtf8(looseTrace) + "\"";
             if (mode != "opengl") args += " --rhi-validation";
-            RENDER_CHECK(RunDetachedExecutable(looseRuntimeExe, std::filesystem::path(KITE_TEST_SOURCE_DIR), args, sandboxRoot / "loose.log", 120000u, exitCode, log),
+            RENDER_CHECK(RunDetachedExecutable(looseRuntimeExe, std::filesystem::path(KITE_TEST_SOURCE_DIR), args, sandboxRoot / "loose.log", 240000u, exitCode, log),
                          "Executed loose KiteRuntime run");
             RENDER_CHECK(exitCode == 0u && log.find("[NRI Error]") == std::string::npos &&
                          log.find("RHI Active Backend: " + expectedBackend) != std::string::npos &&
@@ -1348,6 +1846,7 @@ Canvas {
             RENDER_CHECK(FileSystem::WriteTextFileAtomically(sandboxRoot / "M23_HandoffBundle" / ("Handoff_" + mode + ".json"), bundleJson),
                          "Saved backend M23 handoff manifest");
         }
+        RENDER_CHECK(VerifyM24PackagedRuntimeParity(mode, sandboxRoot / "SharedDerivedCache"), "Verified M24 probe/decal packaged runtime round-trip");
         return true;
 #else
         (void)mode;
@@ -1386,6 +1885,12 @@ int main(int argc, char** argv) {
         ok = VerifyCPUAndHandoff();
     } else if (mode == "dx12" || mode == "vulkan" || mode == "opengl") {
         ok = RunBackendParity(mode);
+    } else if (mode == "m24-cook") {
+        const auto cacheDir = std::filesystem::temp_directory_path() / "kite_m24_standalone_cache";
+        ok = VerifyM24PackagedRoundTripCPU(cacheDir);
+    } else if (mode == "m24-dx12" || mode == "m24-vulkan" || mode == "m24-opengl") {
+        const auto cacheDir = std::filesystem::temp_directory_path() / ("kite_m24_standalone_cache_" + mode);
+        ok = VerifyM24PackagedRuntimeParity(mode.substr(4), cacheDir);
     } else {
         std::cerr << "Unknown mode: " << mode << "\n";
         return 2;

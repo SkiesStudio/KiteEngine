@@ -16,6 +16,22 @@
 namespace Kite {
 
     namespace {
+        void FilterCaptureDecals(
+            const std::vector<RenderDecalVolume>& sourceDecals,
+            bool includeEditorOverlays,
+            std::vector<RenderDecalVolume>& outDecals) {
+            if (sourceDecals.empty()) {
+                return;
+            }
+            outDecals.reserve(sourceDecals.size());
+            for (const auto& decal : sourceDecals) {
+                if (decal.EditorOnly && !includeEditorOverlays) {
+                    continue;
+                }
+                outDecals.push_back(decal);
+            }
+        }
+
         void FilterCaptureSkins(
             const std::vector<RenderSkinInstance>& sourceSkins,
             const std::unordered_set<uint64_t>& excludedIds,
@@ -707,6 +723,7 @@ namespace Kite {
                 }
                 out.Meshes.push_back(mesh);
             }
+            FilterCaptureDecals(sourceWorld.Decals, policy.IncludeEditorOverlays, out.Decals);
 
             return out;
         }
@@ -1282,6 +1299,7 @@ namespace Kite {
                 if (!isTransparent && !policy.IncludeOpaqueAndCutout) continue;
                 out.Meshes.push_back(mesh);
             }
+            FilterCaptureDecals(sourceWorld.Decals, policy.IncludeEditorOverlays, out.Decals);
             return out;
         }
 

@@ -557,7 +557,7 @@ namespace {
             std::string surfaceType = "Opaque";
             bool useCustomShader = false;
             std::string customShaderPath;
-            bool refractionEnabled = false;
+            std::optional<bool> refractionEnabled;
             float refractionStrength = 0.0f;
             bool subsurfaceEnabled = false;
             bool absorptionEnabled = false;
@@ -632,7 +632,10 @@ namespace {
                 return FailDecalEligibility(outEligibility, error, "DECAL_MAT_CUSTOM_SHADER",
                     "Custom shader materials are not supported on decals (cannot lower custom shader to GPUBindlessMaterialRecord)");
             }
-            if (refractionEnabled || refractionStrength > 1e-4f || subsurfaceEnabled || absorptionEnabled || dispersion > 1e-4f) {
+            const bool refractionActive = refractionEnabled.has_value()
+                ? *refractionEnabled
+                : (refractionStrength > 1e-4f);
+            if (refractionActive || subsurfaceEnabled || absorptionEnabled || dispersion > 1e-4f) {
                 return FailDecalEligibility(outEligibility, error, "DECAL_MAT_REFRACTION_UNSUPPORTED",
                     "Refractive, subsurface, absorption, and dispersive optical materials are not supported on decals");
             }

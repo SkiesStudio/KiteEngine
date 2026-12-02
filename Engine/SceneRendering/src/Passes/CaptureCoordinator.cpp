@@ -55,6 +55,7 @@ namespace Kite::Passes {
         UUID ExcludeUUID = 0;
         size_t MeshCount = 0;
         size_t SkinCount = 0;
+        size_t DecalCount = 0;
         uint64_t FastDigest = 0;
         std::vector<const RHI::RHIMaterial*> MaterialPtrs;
         std::vector<std::pair<std::string, FileSystem::FileStatResult>> AssetFileStats;
@@ -300,6 +301,80 @@ namespace Kite::Passes {
             }
         }
 
+        void MixDecalFastIdentity(uint64_t& digest, const RenderDecalVolume& decal) {
+            MixVal(digest,
+                decal.EntityID,
+                static_cast<uint64_t>(decal.StableUUID),
+                decal.WorldTransform,
+                decal.WorldToLocal,
+                decal.BoundsCenter,
+                decal.BoundsRadius,
+                static_cast<uint64_t>(decal.MaterialHandle),
+                decal.Priority,
+                decal.SortOrder,
+                decal.LayerMask,
+                static_cast<uint32_t>(decal.ChannelMask),
+                static_cast<uint8_t>(decal.NormalBlendMode),
+                decal.FadeDistance,
+                decal.FadeRange,
+                decal.AngleFadeStart,
+                decal.AngleFadeEnd,
+                decal.TintColor,
+                decal.Opacity,
+                decal.RoughnessOverride,
+                decal.MetallicOverride,
+                decal.NormalStrength,
+                decal.UVScale,
+                decal.UVOffset,
+                decal.AffectStaticMeshes,
+                decal.AffectSkeletalMeshes,
+                decal.EditorOnly);
+            MixText(digest, decal.MaterialPath);
+        }
+
+        void MixDecalCaptureIdentity(
+            uint64_t& geometryHash,
+            uint64_t& materialHash,
+            uint64_t& assetHash,
+            const RenderDecalVolume& decal,
+            uint64_t(*evalPathHash)(void*, const std::string&),
+            void* evalCtx,
+            std::vector<std::string>& trackedPaths) {
+            MixVal(geometryHash,
+                decal.EntityID,
+                static_cast<uint64_t>(decal.StableUUID),
+                decal.WorldTransform,
+                decal.WorldToLocal,
+                decal.BoundsCenter,
+                decal.BoundsRadius,
+                decal.Priority,
+                decal.SortOrder,
+                decal.LayerMask,
+                static_cast<uint32_t>(decal.ChannelMask),
+                static_cast<uint8_t>(decal.NormalBlendMode),
+                decal.AffectStaticMeshes,
+                decal.AffectSkeletalMeshes,
+                decal.EditorOnly);
+            MixVal(materialHash,
+                static_cast<uint64_t>(decal.MaterialHandle),
+                decal.FadeDistance,
+                decal.FadeRange,
+                decal.AngleFadeStart,
+                decal.AngleFadeEnd,
+                decal.TintColor,
+                decal.Opacity,
+                decal.RoughnessOverride,
+                decal.MetallicOverride,
+                decal.NormalStrength,
+                decal.UVScale,
+                decal.UVOffset);
+            MixText(materialHash, decal.MaterialPath);
+            if (!decal.MaterialPath.empty()) {
+                MixVal(assetHash, evalPathHash(evalCtx, decal.MaterialPath));
+                trackedPaths.push_back(decal.MaterialPath);
+            }
+        }
+
         uint64_t ComputeStaticMeshGeometryStamp(const RenderWorld& world) {
             uint64_t h = kFNVOffset;
             MixVal(h, world.Meshes.size());
@@ -342,7 +417,14 @@ namespace Kite::Passes {
 
         uint64_t ComputeCaptureWorldMeshFastDigest(const RenderWorld& world, uint64_t excludeEntity, UUID excludeUUID) {
             uint64_t h = kFNVOffset;
-            MixVal(h, world.Meshes.size(), world.Skins.size(), excludeEntity, static_cast<uint64_t>(excludeUUID));
+            MixVal(h, world.Meshes.size(), world.Skins.size(), world.Decals.size(), excludeEntity, static_cast<uint64_t>(excludeUUID));
+            for (const auto& decal : world.Decals) {
+                if ((excludeEntity != 0 && decal.EntityID == excludeEntity) ||
+                    (excludeUUID != UUID(0) && decal.StableUUID == excludeUUID)) {
+                    continue;
+                }
+                MixDecalFastIdentity(h, decal);
+            }
             for (const auto& mesh : world.Meshes) {
                 if (excludeEntity != 0 && mesh.EntityID == excludeEntity) continue;
                 if (excludeUUID != UUID(0) && mesh.StableUUID == excludeUUID) continue;
@@ -354,7 +436,7 @@ namespace Kite::Passes {
                 const auto indices = view ? view->GetIndexHandle() : RHIResourceHandle{};
                 const auto& m = mesh.Material;
                 MixVal(h, mesh.EntityID, static_cast<uint64_t>(mesh.StableUUID), mesh.WorldTransform,
-                    mesh.CastsShadows, mesh.MeshSourceUUID, builtinVal, rhiPtr, matPtr,
+                    mesh.CastsShadows, mesh.DecalReceiverMask, mesh.MeshSourceUUID, builtinVal, rhiPtr, matPtr,
                     m.ContentRevision, static_cast<uint64_t>(m.MaterialUUID),
                     handle.Epoch, handle.Slot, handle.Generation,
                     indices.Epoch, indices.Slot, indices.Generation,
@@ -1368,6 +1450,7 @@ namespace Kite::Passes {
                 cached.SourceGeneration == sourceGeneration &&
                 cached.MeshCount == world.Meshes.size() &&
                 cached.SkinCount == world.Skins.size() &&
+                cached.DecalCount == world.Decals.size() &&
                 cached.FastDigest == fastDigest) {
                 bool assetsValid = true;
                 for (size_t i = 0; i < world.Meshes.size(); ++i) {
@@ -1412,7 +1495,7 @@ namespace Kite::Passes {
             uint64_t worldMeshAssetStamp = kFNVOffset;
             std::vector<std::string> trackedPaths;
             std::vector<CustomProgramKey> trackedCustomKeys;
-            MixVal(stamps.GeometryStamp, world.Meshes.size(), world.Skins.size());
+            MixVal(stamps.GeometryStamp, world.Meshes.size(), world.Skins.size(), world.Decals.size());
             MixVal(stamps.MaterialStamp, world.Meshes.size());
             for (const auto& mesh : world.Meshes) {
                 const int builtinVal = mesh.BuiltinId ? static_cast<int>(*mesh.BuiltinId) : -1;
@@ -1421,6 +1504,7 @@ namespace Kite::Passes {
                     static_cast<uint64_t>(mesh.StableUUID),
                     mesh.WorldTransform,
                     mesh.CastsShadows,
+                    mesh.DecalReceiverMask,
                     mesh.MeshSourceUUID,
                     builtinVal);
                 MixText(stamps.GeometryStamp, mesh.MeshURI);
@@ -1538,6 +1622,11 @@ namespace Kite::Passes {
             for (const auto& skin : world.Skins) {
                 MixSkinCaptureIdentity(stamps.GeometryStamp, stamps.MaterialStamp, skin);
             }
+            for (const auto& decal : world.Decals) {
+                MixDecalCaptureIdentity(
+                    stamps.GeometryStamp, stamps.MaterialStamp, worldMeshAssetStamp,
+                    decal, evalPathFileTimeHash, &evalCtx, trackedPaths);
+            }
 
             stamps.AssetStamp = assetBaseStamp;
             stamps.AssetStamp ^= worldMeshAssetStamp;
@@ -1556,6 +1645,7 @@ namespace Kite::Passes {
                 cached.ExcludeUUID = 0;
                 cached.MeshCount = world.Meshes.size();
                 cached.SkinCount = world.Skins.size();
+                cached.DecalCount = world.Decals.size();
                 cached.FastDigest = fastDigest;
                 cached.MaterialPtrs.resize(world.Meshes.size());
                 for (size_t i = 0; i < world.Meshes.size(); ++i) cached.MaterialPtrs[i] = world.Meshes[i].Material.RHIMaterialAsset.get();
@@ -1709,6 +1799,7 @@ namespace Kite::Passes {
                 cached.ExcludeUUID == reflector.StableUUID &&
                 cached.MeshCount == world.Meshes.size() &&
                 cached.SkinCount == world.Skins.size() &&
+                cached.DecalCount == world.Decals.size() &&
                 cached.FastDigest == fastDigest) {
                 bool assetsValid = true;
                 for (size_t i = 0; i < world.Meshes.size(); ++i) {
@@ -1753,6 +1844,7 @@ namespace Kite::Passes {
             uint64_t worldMeshAssetStamp = kFNVOffset;
             std::vector<std::string> trackedPaths;
             std::vector<CustomProgramKey> trackedCustomKeys;
+            MixVal(stamps.GeometryStamp, world.Decals.size());
             for (const auto& mesh : world.Meshes) {
                 if ((reflector.EntityID != 0 && mesh.EntityID == reflector.EntityID) ||
                     (reflector.StableUUID != UUID(0) && mesh.StableUUID == reflector.StableUUID)) {
@@ -1764,6 +1856,7 @@ namespace Kite::Passes {
                     static_cast<uint64_t>(mesh.StableUUID),
                     mesh.WorldTransform,
                     mesh.CastsShadows,
+                    mesh.DecalReceiverMask,
                     mesh.MeshSourceUUID,
                     builtinVal);
                 MixText(stamps.GeometryStamp, mesh.MeshURI);
@@ -1876,6 +1969,15 @@ namespace Kite::Passes {
                 }
                 MixSkinCaptureIdentity(stamps.GeometryStamp, stamps.MaterialStamp, skin);
             }
+            for (const auto& decal : world.Decals) {
+                if ((reflector.EntityID != 0 && decal.EntityID == reflector.EntityID) ||
+                    (reflector.StableUUID != UUID(0) && decal.StableUUID == reflector.StableUUID)) {
+                    continue;
+                }
+                MixDecalCaptureIdentity(
+                    stamps.GeometryStamp, stamps.MaterialStamp, worldMeshAssetStamp,
+                    decal, evalPathFileTimeHash, &evalCtx, trackedPaths);
+            }
 
             stamps.AssetStamp = assetBaseStamp;
             stamps.AssetStamp ^= worldMeshAssetStamp;
@@ -1894,6 +1996,7 @@ namespace Kite::Passes {
                 cached.ExcludeUUID = reflector.StableUUID;
                 cached.MeshCount = world.Meshes.size();
                 cached.SkinCount = world.Skins.size();
+                cached.DecalCount = world.Decals.size();
                 cached.FastDigest = fastDigest;
                 cached.MaterialPtrs.resize(world.Meshes.size());
                 for (size_t i = 0; i < world.Meshes.size(); ++i) cached.MaterialPtrs[i] = world.Meshes[i].Material.RHIMaterialAsset.get();

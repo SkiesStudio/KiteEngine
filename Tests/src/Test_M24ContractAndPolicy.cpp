@@ -581,6 +581,15 @@ namespace {
                           badElig, &diag) &&
                       badElig.DiagnosticCode == "DECAL_MAT_REFRACTION_UNSUPPORTED",
                       "M24-A2.2: Refractive flat material rejected with DECAL_MAT_REFRACTION_UNSUPPORTED");
+            {
+                DecalMaterialEligibility defaultSavedElig{};
+                MaterialGraphDiagnostic defaultDiag{};
+                M24_CHECK(MaterialGraphHLSL::ValidateDecalMaterialEligibility(
+                              "Material { surfaceType: \"Opaque\" refractionEnabled: false refractionStrength: 1.0 subsurfaceEnabled: false absorptionEnabled: false dispersion: 0.0 }",
+                              defaultSavedElig, &defaultDiag) &&
+                          defaultSavedElig.Eligible,
+                          "M24-B1.2: Standard saved flat Material with disabled refraction and dormant strength=1 remains decal-eligible");
+            }
 
             // Procedural graph (Fresnel)
             {

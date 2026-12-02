@@ -274,6 +274,125 @@ namespace {
         for (const auto* s : def.ReflectionProbeCubeSRVs) {
             M24_REFL_CHECK(s == nullptr, "ReflectionProbeCubeSRVs entries default to nullptr");
         }
+
+        // M24-B1.2: FilterCaptureWorld decal/particle/overlay/probe exclusions & CachedWorldMeshStamps decal hashing
+        {
+            RenderWorld srcWorld{};
+            srcWorld.SceneInstanceID = 6401u;
+            srcWorld.SceneLifetimeEpoch = 1u;
+            srcWorld.SceneRevision = 10u;
+
+            RenderMeshInstance opaqueMesh{};
+            opaqueMesh.EntityID = 101u;
+            opaqueMesh.DecalReceiverMask = 0x05u;
+            srcWorld.Meshes.push_back(opaqueMesh);
+
+            RenderDecalVolume runtimeDecal{};
+            runtimeDecal.EntityID = 201u;
+            runtimeDecal.StableUUID = UUID(201u);
+            runtimeDecal.MaterialPath = "materials/decal_rt.kiteasset";
+            runtimeDecal.Opacity = 0.8f;
+            runtimeDecal.EditorOnly = false;
+            srcWorld.Decals.push_back(runtimeDecal);
+
+            RenderDecalVolume editorDecal{};
+            editorDecal.EntityID = 202u;
+            editorDecal.StableUUID = UUID(202u);
+            editorDecal.MaterialPath = "materials/decal_ed.kiteasset";
+            editorDecal.EditorOnly = true;
+            srcWorld.Decals.push_back(editorDecal);
+
+            RenderReflectionProbe extraProbe{};
+            extraProbe.EntityID = 301u;
+            extraProbe.DynamicCapture = true;
+            srcWorld.ReflectionProbes.push_back(extraProbe);
+
+            RenderPlanarReflector reflector{};
+            reflector.EntityID = 401u;
+            reflector.StableUUID = UUID(401u);
+            srcWorld.PlanarReflectors.push_back(reflector);
+
+            srcWorld.DebugLines.push_back(RenderDebugLine{});
+
+            VFXEmitterHeader vfxHeader{};
+            srcWorld.VFX.EmitterHeaders.push_back(vfxHeader);
+            srcWorld.VFX.Particles.push_back(VFXRenderParticle{});
+            RenderVFXEmitterBatch vfxBatch{};
+            vfxBatch.ParticleOffset = 0u;
+            vfxBatch.ParticleCount = 1u;
+            vfxBatch.HeaderIndex = 0u;
+            vfxBatch.IncludeInReflectionCaptures = false;
+            srcWorld.VFX.Batches.push_back(vfxBatch);
+
+            SceneRenderSettings baseSettings{};
+            baseSettings.EnableParticles = true;
+
+            ReflectionCaptureContract::ReflectionCapturePolicy probePolicy{};
+            probePolicy.IncludeOpaqueAndCutout = true;
+            probePolicy.IncludeParticles = false;
+            probePolicy.IncludeEditorOverlays = false;
+            probePolicy.AllowProbeSampling = false;
+
+            const auto filteredProbe = ReflectionCaptureContract::FilterCaptureWorld(srcWorld, probePolicy);
+            M24_REFL_CHECK(filteredProbe.Decals.size() == 1u &&
+                           filteredProbe.Decals[0].EntityID == 201u,
+                           "M24-B1.2: Reflection FilterCaptureWorld keeps runtime decals and strips EditorOnly decals");
+            M24_REFL_CHECK(filteredProbe.VFX.Batches.empty() &&
+                           filteredProbe.DebugLines.empty() &&
+                           filteredProbe.ReflectionProbes.empty() &&
+                           filteredProbe.PlanarReflectors.empty(),
+                           "M24-B1.2: Reflection FilterCaptureWorld strips non-capture particles, debug lines, and probes");
+
+            probePolicy.IncludeEditorOverlays = true;
+            const auto overlayProbe = ReflectionCaptureContract::FilterCaptureWorld(srcWorld, probePolicy);
+            M24_REFL_CHECK(overlayProbe.Decals.size() == 2u && !overlayProbe.DebugLines.empty(),
+                           "M24-B1.2: IncludeEditorOverlays preserves EditorOnly decals and debug lines");
+
+            PlanarReflectionContract::PlanarReflectionPolicy planarPolicy{};
+            planarPolicy.IncludeOpaqueAndCutout = true;
+            planarPolicy.IncludeParticles = false;
+            planarPolicy.IncludeEditorOverlays = false;
+            planarPolicy.AllowDynamicProbes = false;
+            const auto filteredPlanar = PlanarReflectionContract::FilterCaptureWorld(srcWorld, reflector, planarPolicy);
+            M24_REFL_CHECK(filteredPlanar.Decals.size() == 1u &&
+                           filteredPlanar.Decals[0].EntityID == 201u &&
+                           filteredPlanar.VFX.Batches.empty() &&
+                           filteredPlanar.DebugLines.empty() &&
+                           filteredPlanar.ReflectionProbes.empty() &&
+                           filteredPlanar.PlanarReflectors.empty(),
+                           "M24-B1.2: Planar FilterCaptureWorld preserves runtime decals and enforces particle/overlay/probe exclusions");
+
+            RHISceneRenderer cpuRenderer;
+            PerspectiveCamera cam(45.0f, 16.0f / 9.0f, 0.1f, 100.0f);
+            const auto baseDynStamps = cpuRenderer.ComputeDynamicCaptureDomainStamps(srcWorld, extraProbe, baseSettings);
+            const auto basePlanarStamps = cpuRenderer.ComputePlanarCaptureDomainStamps(srcWorld, cam, reflector, 128u, 128u, baseSettings);
+            M24_REFL_CHECK(baseDynStamps.CombinedStamp ==
+                           cpuRenderer.ComputeDynamicCaptureDomainStamps(srcWorld, extraProbe, baseSettings).CombinedStamp &&
+                           basePlanarStamps.CombinedStamp ==
+                           cpuRenderer.ComputePlanarCaptureDomainStamps(srcWorld, cam, reflector, 128u, 128u, baseSettings).CombinedStamp,
+                           "M24-B1.2: Identical world yields deterministic dynamic & planar domain stamps");
+
+            RenderWorld editedDecalWorld = srcWorld;
+            editedDecalWorld.Decals[0].Opacity = 0.25f;
+            editedDecalWorld.Decals[0].WorldTransform = glm::translate(glm::mat4(1.0f), {1.5f, 0.0f, 0.0f});
+            const auto decalEditedDyn = cpuRenderer.ComputeDynamicCaptureDomainStamps(editedDecalWorld, extraProbe, baseSettings);
+            const auto decalEditedPlanar = cpuRenderer.ComputePlanarCaptureDomainStamps(editedDecalWorld, cam, reflector, 128u, 128u, baseSettings);
+            M24_REFL_CHECK(decalEditedDyn.GeometryStamp != baseDynStamps.GeometryStamp &&
+                           decalEditedDyn.MaterialStamp != baseDynStamps.MaterialStamp &&
+                           decalEditedDyn.CombinedStamp != baseDynStamps.CombinedStamp &&
+                           decalEditedPlanar.GeometryStamp != basePlanarStamps.GeometryStamp &&
+                           decalEditedPlanar.MaterialStamp != basePlanarStamps.MaterialStamp &&
+                           decalEditedPlanar.CombinedStamp != basePlanarStamps.CombinedStamp,
+                           "M24-B1.2: Editing RenderDecalVolume transform/opacity invalidates dynamic & planar capture stamps");
+
+            RenderWorld receiverMaskWorld = srcWorld;
+            receiverMaskWorld.Meshes[0].DecalReceiverMask = 0x02u;
+            const auto maskDyn = cpuRenderer.ComputeDynamicCaptureDomainStamps(receiverMaskWorld, extraProbe, baseSettings);
+            const auto maskPlanar = cpuRenderer.ComputePlanarCaptureDomainStamps(receiverMaskWorld, cam, reflector, 128u, 128u, baseSettings);
+            M24_REFL_CHECK(maskDyn.GeometryStamp != baseDynStamps.GeometryStamp &&
+                           maskPlanar.GeometryStamp != basePlanarStamps.GeometryStamp,
+                           "M24-B1.2: Toggling RenderMeshInstance::DecalReceiverMask invalidates capture GeometryStamp");
+        }
         std::cout << "PASS M24ReflectionProbeCPU\n";
         return true;
     }
@@ -1038,6 +1157,441 @@ namespace {
         return true;
     }
 
+    bool ReadCubeFaceRGBA16(RHITexture& cubemap, uint32_t face, std::vector<glm::vec4>& pixels, uint32_t mip = 0) {
+        if (!cubemap.IsValid() || !cubemap.GetDesc().IsCubeMap || face >= 6u ||
+            mip >= cubemap.GetMipCount() || cubemap.GetFormat() != RHITextureFormat::RGBA16_FLOAT) {
+            return false;
+        }
+        auto& device = RHIDevice::Get();
+        const auto alignment = device.GetNRICore().GetDeviceDesc(*device.GetNRIDevice()).memoryAlignment;
+        const auto align = [](uint32_t value, uint32_t step) { return (value + step - 1u) / step * step; };
+        const uint32_t w = std::max(1u, cubemap.GetWidth() >> mip);
+        const uint32_t h = std::max(1u, cubemap.GetHeight() >> mip);
+        nri::TextureDataLayoutDesc layout{};
+        layout.rowPitch = align(w * 8u, alignment.uploadBufferTextureRow);
+        layout.slicePitch = align(layout.rowPitch * h, alignment.uploadBufferTextureSlice);
+
+        RHIBufferDesc desc{};
+        desc.Size = layout.slicePitch;
+        desc.MemoryLocation = RHIMemoryLocation::HostReadback;
+        RHIBuffer readback;
+        RHICommandBuffer commands;
+        if (!readback.Init(desc) || !commands.Init() || !commands.Begin()) {
+            return false;
+        }
+
+        RHITextureBarrier toCopy(cubemap.GetNative(), RHIResourceLayout::ShaderResource, RHIResourceLayout::CopySource);
+        toCopy.MipOffset = static_cast<uint16_t>(mip);
+        toCopy.MipNum = 1u;
+        toCopy.LayerOffset = static_cast<uint16_t>(face);
+        toCopy.LayerNum = 1u;
+        RHIBarrierGroup toCopyGroup{};
+        toCopyGroup.AddTexture(toCopy);
+        commands.PipelineBarrier(toCopyGroup);
+
+        nri::TextureRegionDesc region{};
+        region.width = static_cast<nri::Dim_t>(w);
+        region.height = static_cast<nri::Dim_t>(h);
+        region.depth = 1u;
+        region.mipOffset = static_cast<nri::Dim_t>(mip);
+        region.layerOffset = static_cast<nri::Dim_t>(face);
+        region.planes = nri::PlaneBits::COLOR;
+        commands.ReadbackTextureToBuffer(*readback.GetNative(), layout, *cubemap.GetNative(), region);
+
+        RHITextureBarrier toSRV(cubemap.GetNative(), RHIResourceLayout::CopySource, RHIResourceLayout::ShaderResource);
+        toSRV.MipOffset = static_cast<uint16_t>(mip);
+        toSRV.MipNum = 1u;
+        toSRV.LayerOffset = static_cast<uint16_t>(face);
+        toSRV.LayerNum = 1u;
+        RHIBarrierGroup toSRVGroup{};
+        toSRVGroup.AddTexture(toSRV);
+        commands.PipelineBarrier(toSRVGroup);
+
+        if (!commands.End() || !commands.Submit() || !device.WaitIdle()) {
+            return false;
+        }
+        const auto* src = static_cast<const uint8_t*>(readback.Map());
+        if (!src) {
+            return false;
+        }
+        pixels.resize(size_t(w) * size_t(h));
+        for (uint32_t y = 0; y < h; ++y) {
+            const uint8_t* row = src + size_t(y) * layout.rowPitch;
+            for (uint32_t x = 0; x < w; ++x) {
+                uint32_t rg = 0u;
+                uint32_t ba = 0u;
+                std::memcpy(&rg, row + size_t(x) * 8u, 4u);
+                std::memcpy(&ba, row + size_t(x) * 8u + 4u, 4u);
+                const glm::vec2 vrg = glm::unpackHalf2x16(rg);
+                const glm::vec2 vba = glm::unpackHalf2x16(ba);
+                pixels[size_t(y) * w + x] = glm::vec4(vrg.x, vrg.y, vba.x, vba.y);
+            }
+        }
+        readback.Unmap();
+        return true;
+    }
+
+    bool RunSubtestF_DynamicCaptureGuardsBudgetFailureAndLRU(RHISceneRenderer& renderer, const std::filesystem::path& outputDir) {
+        auto& device = RHIDevice::Get();
+        renderer.ClearDynamicReflectionProbes();
+        M24_REFL_CHECK(device.WaitIdle(), "SubF initial WaitIdle");
+
+        const auto cube = RHIMesh::CreateCube(1.0f);
+        M24_REFL_CHECK(cube != nullptr && cube->IsValid(), "SubF cube mesh");
+        const auto cubeView = cube->CaptureView();
+        M24_REFL_CHECK(cubeView != nullptr && cubeView->IsValid(), "SubF cube view");
+
+        const auto manualHdrPath = outputDir / "m24_subf_manual_red.hdr";
+        M24_REFL_CHECK(WriteSolidHDRFile(manualHdrPath, { 1.8f, 0.04f, 0.04f }), "SubF write manual probe HDR");
+
+        const auto decalMatPath = outputDir / "M_SubFDecal.kiteasset";
+        {
+            std::ofstream out(decalMatPath, std::ios::binary | std::ios::trunc);
+            out << "# KiteFileIdentity: 1 240320001\nName: M_SubFDecal\nAlbedoColor: [1, 0, 1, 1]\n";
+            M24_REFL_CHECK(out.good(), "SubF write decal material");
+        }
+
+        auto renderView = [&](const RenderWorld& world,
+                              const PerspectiveCamera& camera,
+                              RHITexture& color,
+                              RHITexture& depth,
+                              const SceneRenderSettings& settings) {
+            renderer.RenderWorldView(world, camera, &color, &depth, settings);
+            return device.WaitIdle();
+        };
+
+        RHITexture color128, depth128;
+        M24_REFL_CHECK(color128.Init(RHITextureDesc::RenderTarget2D(128u, 128u, RHITextureFormat::RGBA16_FLOAT)) &&
+                       depth128.Init(RHITextureDesc::DepthStencil2D(128u, 128u)),
+                       "SubF 128x128 targets");
+
+        PerspectiveCamera cam(45.0f, 1.0f, 0.1f, 200.0f);
+        cam.SetViewMatrix(
+            glm::lookAtRH(glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+            { 0.0f, 0.0f, 5.0f });
+
+        SceneRenderSettings settings{};
+        settings.GeometryRouteMode = GeometryVisibilityMode::VisibilityIndexed;
+        settings.EnableShadows = false;
+        settings.EnableSkybox = false;
+        settings.EnableSSR = false;
+        settings.EnableGTAO = false;
+        settings.EnableToneMapping = false;
+        settings.EnableFXAA = false;
+        settings.EnableTAA = false;
+        settings.EnableParticles = true;
+        settings.ReflectionCaptureMaxProbesPerFrame = 4u;
+        settings.ReflectionCaptureMaxFacesPerFrame = 6u;
+
+        // 1. Overlapping dynamic + manual probes with VFX particle + DebugLines + decals
+        RenderWorld world{};
+        world.SceneInstanceID = 6402u;
+        world.SceneLifetimeEpoch = 1u;
+        world.SceneRevision = 1u;
+        world.Skybox.Authored = true;
+        world.Skybox.Enabled = false;
+        world.DirectionalLight = RenderDirectionalLight{};
+        world.DirectionalLight->Intensity = 0.0f;
+        world.DirectionalLight->AmbientIntensity = 0.0f;
+
+        auto wallMat = MakeEmissiveMaterial({ 0.04f, 2.0f, 0.04f }, 1.0f);
+        auto mirrorMat = MakeChromeMaterial(0.03f, 1.0f);
+        world.Meshes.push_back(MakeBoxInstance(6100u, cube, cubeView, wallMat, { 0.0f, 0.0f, -5.0f }, { 12.0f, 12.0f, 0.5f }));
+        auto receiver = MakeBoxInstance(6101u, cube, cubeView, mirrorMat, { 0.0f, -2.5f, 0.0f }, { 1.6f, 0.4f, 1.6f });
+        receiver.DecalReceiverMask = 0x05u;
+        world.Meshes.push_back(receiver);
+
+        RenderDecalVolume rtDecal{};
+        rtDecal.EntityID = 6110u;
+        rtDecal.StableUUID = UUID(6110u);
+        rtDecal.MaterialPath = "M_SubFDecal.kiteasset";
+        rtDecal.Opacity = 0.75f;
+        rtDecal.EditorOnly = false;
+        world.Decals.push_back(rtDecal);
+
+        RenderDecalVolume edDecal = rtDecal;
+        edDecal.EntityID = 6111u;
+        edDecal.StableUUID = UUID(6111u);
+        edDecal.EditorOnly = true;
+        world.Decals.push_back(edDecal);
+
+        // Bright red particle and debug lines along -Z in front of Probe A must be stripped by FilterCaptureWorld
+        RenderDebugLine dbg{};
+        dbg.From = { -2.0f, -2.0f, -2.5f };
+        dbg.To = { 2.0f, 2.0f, -2.5f };
+        dbg.Color = { 2.5f, 0.0f, 2.5f, 1.0f };
+        world.DebugLines.push_back(dbg);
+
+        world.VFX.EmitterHeaders.push_back(VFXEmitterHeader{});
+        VFXRenderParticle p{};
+        p.Position = { 0.0f, 0.0f, -2.0f };
+        p.ScaleX = 6.0f;
+        p.ScaleY = 6.0f;
+        p.ScaleZ = 6.0f;
+        p.ColorRG_Half = glm::packHalf2x16(glm::vec2(5.0f, 0.0f));
+        p.ColorBA_Half = glm::packHalf2x16(glm::vec2(0.0f, 1.0f));
+        world.VFX.Particles.push_back(p);
+        RenderVFXEmitterBatch batch{};
+        batch.ParticleOffset = 0u;
+        batch.ParticleCount = 1u;
+        batch.HeaderIndex = 0u;
+        batch.IncludeInReflectionCaptures = false;
+        world.VFX.Batches.push_back(batch);
+
+        RenderReflectionProbe dynProbe{};
+        dynProbe.EntityID = 6102u;
+        dynProbe.StableUUID = UUID(6102u);
+        dynProbe.Position = { 0.0f, 0.0f, 0.0f };
+        dynProbe.BoxExtents = { 10.0f, 10.0f, 10.0f };
+        dynProbe.DynamicCapture = true;
+        dynProbe.CaptureMode = ReflectionProbeCaptureMode::Automatic;
+        dynProbe.CaptureResolution = 32u;
+        dynProbe.CaptureShadows = false;
+        dynProbe.BlendDistance = 1.5f;
+
+        RenderReflectionProbe manualProbe{};
+        manualProbe.EntityID = 6103u;
+        manualProbe.StableUUID = UUID(6103u);
+        manualProbe.Position = { 3.0f, 0.0f, 0.0f };
+        manualProbe.BoxExtents = { 8.0f, 8.0f, 8.0f };
+        manualProbe.DynamicCapture = false;
+        manualProbe.CubemapPath = manualHdrPath.generic_string();
+        manualProbe.BlendDistance = 1.5f;
+
+        world.ReflectionProbes = { dynProbe, manualProbe };
+        M24_REFL_CHECK(renderView(world, cam, color128, depth128, settings),
+                       "SubF frame with overlapping dynamic + manual probes + particles/overlays");
+
+        const auto greenGen = renderer.GetDynamicReflectionProbe(dynProbe);
+        M24_REFL_CHECK(greenGen != nullptr && greenGen->Cubemap != nullptr && greenGen->Cubemap->IsValid(),
+                       "SubF dynamic probe captured valid cubemap generation");
+        std::vector<glm::vec4> faceNegZ;
+        M24_REFL_CHECK(ReadCubeFaceRGBA16(*greenGen->Cubemap, 5u, faceNegZ), "SubF read -Z face");
+        const glm::vec3 negZCenter = AverageRegion(faceNegZ, 32u, 12u, 12u, 20u, 20u);
+        M24_REFL_CHECK(negZCenter.g > 1.0f && negZCenter.r < 0.25f && negZCenter.b < 0.25f,
+                       "SubF dynamic capture captured green wall and excluded red particle / magenta debug lines");
+
+        // 2. Self-sampling feedback guard via retained generation alias in SetIBLMaps
+        {
+            RenderWorld fbWorld{};
+            fbWorld.SceneInstanceID = 6403u;
+            fbWorld.SceneLifetimeEpoch = 1u;
+            fbWorld.SceneRevision = 1u;
+            fbWorld.Skybox.Authored = true;
+            fbWorld.Skybox.Enabled = true;
+            fbWorld.Skybox.EnvironmentLighting = true;
+            fbWorld.Skybox.Type = 1;
+            fbWorld.DirectionalLight = RenderDirectionalLight{};
+            fbWorld.DirectionalLight->Intensity = 0.0f;
+            fbWorld.DirectionalLight->AmbientIntensity = 1.0f;
+            fbWorld.Meshes.push_back(MakeBoxInstance(6120u, cube, cubeView, std::make_shared<RHIMaterial>(), { -4.0f, 0.0f, 0.0f }, { 0.5f, 8.0f, 8.0f }));
+
+            RenderReflectionProbe fbProbe = dynProbe;
+            fbProbe.EntityID = 6121u;
+            fbProbe.StableUUID = UUID(6121u);
+
+            auto retainedAlias = std::make_shared<RHITexture>(greenGen->Cubemap->RetainGeneration());
+            renderer.SetIBLMaps(retainedAlias, retainedAlias, RHIMaterial::GetDefaultBRDFLUT());
+            const auto fbRes = renderer.CaptureDynamicReflectionProbe(fbWorld, fbProbe);
+            renderer.SetIBLMaps(
+                RHIMaterial::GetDefaultIrradianceCubemap(),
+                RHIMaterial::GetDefaultPrefilterCubemap(),
+                RHIMaterial::GetDefaultBRDFLUT());
+            M24_REFL_CHECK(fbRes.Success, "SubF self-feedback probe capture succeeds cleanly");
+            const auto fbGen = renderer.GetDynamicReflectionProbe(fbProbe);
+            std::vector<glm::vec4> fbFaceNegX;
+            M24_REFL_CHECK(fbGen != nullptr && fbGen->Cubemap != nullptr &&
+                           ReadCubeFaceRGBA16(*fbGen->Cubemap, 1u, fbFaceNegX),
+                           "SubF read feedback-guarded probe -X face");
+            const glm::vec3 fbAvg = AverageRegion(fbFaceNegX, 32u, 10u, 10u, 22u, 22u);
+            M24_REFL_CHECK(fbAvg.g <= fbAvg.b + 0.15f && fbAvg.g < 1.0f,
+                           "SubF IsCaptureFeedbackTexture/FillCaptureFeedbackHandles suppressed green cubemap self-feedback");
+        }
+
+        // 3. CachedWorldMeshStamps decal hashing with active WorldMeshStampCache (same SceneRevision)
+        {
+            const auto s0 = renderer.ComputeDynamicCaptureDomainStamps(world, dynProbe, settings);
+            const auto s0Hit = renderer.ComputeDynamicCaptureDomainStamps(world, dynProbe, settings);
+            M24_REFL_CHECK(s0.CombinedStamp == s0Hit.CombinedStamp,
+                           "SubF CachedWorldMeshStamps hits identically when world unchanged");
+
+            RenderWorld editedDecalWorld = world;
+            editedDecalWorld.Decals[0].Opacity = 0.25f;
+            editedDecalWorld.Decals[0].TintColor = { 0.2f, 0.9f, 0.4f, 1.0f };
+            const auto sEdited = renderer.ComputeDynamicCaptureDomainStamps(editedDecalWorld, dynProbe, settings);
+            M24_REFL_CHECK(sEdited.CombinedStamp != s0.CombinedStamp &&
+                           sEdited.MaterialStamp != s0.MaterialStamp,
+                           "SubF decal property edit invalidates active CachedWorldMeshStamps despite identical SceneRevision");
+
+            // Touch decal material file on disk -> AssetStamp changes
+            {
+                std::ofstream out(decalMatPath, std::ios::binary | std::ios::trunc);
+                out << "# KiteFileIdentity: 1 240320001\nName: M_SubFDecal\nAlbedoColor: [0, 1, 1, 1]\nExtra: 123456789\n";
+                M24_REFL_CHECK(out.good(), "SubF rewrite decal material asset");
+            }
+            const auto sAssetChanged = renderer.ComputeDynamicCaptureDomainStamps(world, dynProbe, settings);
+            M24_REFL_CHECK(sAssetChanged.AssetStamp != s0.AssetStamp &&
+                           sAssetChanged.CombinedStamp != s0.CombinedStamp,
+                           "SubF decal MaterialPath file update invalidates AssetStamp");
+        }
+
+        // 4. CaptureViewStateGuard main-target isolation + Mid-flight replacement + Forced failure retaining HasGeneration=true
+        M24_REFL_CHECK(renderView(world, cam, color128, depth128, settings), "SubF settle decal asset invalidation at 128x128");
+        const auto preResizeGen = renderer.GetDynamicReflectionProbe(dynProbe);
+        M24_REFL_CHECK(preResizeGen != nullptr && preResizeGen->GenerationID > greenGen->GenerationID,
+                       "SubF decal material file change triggered live dynamic probe recapture");
+
+        RHITexture color96, depth96;
+        M24_REFL_CHECK(color96.Init(RHITextureDesc::RenderTarget2D(96u, 64u, RHITextureFormat::RGBA16_FLOAT)) &&
+                       depth96.Init(RHITextureDesc::DepthStencil2D(96u, 64u)),
+                       "SubF resized 96x64 targets");
+        M24_REFL_CHECK(renderView(world, cam, color96, depth96, settings), "SubF render into resized main target");
+        const auto afterResizeGen = renderer.GetDynamicReflectionProbe(dynProbe);
+        M24_REFL_CHECK(afterResizeGen != nullptr && afterResizeGen->GenerationID == preResizeGen->GenerationID,
+                       "SubF CaptureViewStateGuard: main target resize preserves dynamic probe generation");
+
+        // Mid-flight replacement: change wall to RED, start 2-face slice, then replace mid-flight with BLUE
+        RenderWorld redWorld = world;
+        redWorld.SceneRevision = 2u;
+        redWorld.Meshes[0] = MakeBoxInstance(6100u, cube, cubeView, MakeEmissiveMaterial({ 2.0f, 0.04f, 0.04f }, 1.0f), { 0.0f, 0.0f, -5.0f }, { 12.0f, 12.0f, 0.5f });
+        SceneRenderSettings sliceSettings = settings;
+        sliceSettings.ReflectionCaptureMaxFacesPerFrame = 2u;
+        M24_REFL_CHECK(renderView(redWorld, cam, color128, depth128, sliceSettings), "SubF red mid-flight slice 1");
+        auto statusMid = renderer.GetDynamicReflectionProbeStatus(dynProbe);
+        M24_REFL_CHECK(statusMid.has_value() &&
+                       statusMid->HasGeneration &&
+                       statusMid->ActiveGenerationID == preResizeGen->GenerationID &&
+                       statusMid->Pending &&
+                       statusMid->CompletedFaces == 2u,
+                       "SubF mid-flight capture preserves green generation while 2/6 red faces pending");
+
+        RenderWorld blueWorld = world;
+        blueWorld.SceneRevision = 3u;
+        blueWorld.Meshes[0] = MakeBoxInstance(6100u, cube, cubeView, MakeEmissiveMaterial({ 0.04f, 0.04f, 2.0f }, 1.0f), { 0.0f, 0.0f, -5.0f }, { 12.0f, 12.0f, 0.5f });
+        blueWorld.Decals[0].Opacity = 0.55f;
+        for (int step = 0; step < 3; ++step) {
+            M24_REFL_CHECK(renderView(blueWorld, cam, color128, depth128, sliceSettings),
+                           "SubF blue mid-flight replacement slice");
+        }
+        const auto blueGen = renderer.GetDynamicReflectionProbe(dynProbe);
+        auto statusBlue = renderer.GetDynamicReflectionProbeStatus(dynProbe);
+        M24_REFL_CHECK(blueGen != nullptr && blueGen->GenerationID > greenGen->GenerationID &&
+                       statusBlue.has_value() && statusBlue->HasGeneration &&
+                       !statusBlue->Pending && !statusBlue->Stale && !statusBlue->Failed,
+                       "SubF mid-flight replacement completed cleanly without publishing partial red faces");
+        M24_REFL_CHECK(ReadCubeFaceRGBA16(*blueGen->Cubemap, 5u, faceNegZ), "SubF read blue -Z face");
+        const glm::vec3 blueCenter = AverageRegion(faceNegZ, 32u, 12u, 12u, 20u, 20u);
+        M24_REFL_CHECK(blueCenter.b > 1.0f && blueCenter.r < 0.25f && blueCenter.g < 0.25f,
+                       "SubF replaced capture reflects updated blue radiance cleanly");
+
+        // Forced mid-flight failure: invalidate with YELLOW, let 2 faces capture, injectBeginCommandBuffer OOM on next slice
+        RenderWorld yellowWorld = world;
+        yellowWorld.SceneRevision = 4u;
+        yellowWorld.Meshes[0] = MakeBoxInstance(6100u, cube, cubeView, MakeEmissiveMaterial({ 2.0f, 2.0f, 0.04f }, 1.0f), { 0.0f, 0.0f, -5.0f }, { 12.0f, 12.0f, 0.5f });
+        M24_REFL_CHECK(renderView(yellowWorld, cam, color128, depth128, sliceSettings), "SubF yellow pre-fault slice 1");
+        {
+            bool injected = false;
+            Kite::RHI::ScopedRHIFault fault([&](std::string_view op) -> std::optional<nri::Result> {
+                if (op == "BeginCommandBuffer" && !injected) {
+                    injected = true;
+                    return nri::Result::OUT_OF_MEMORY;
+                }
+                return {};
+            });
+            renderer.RenderWorldView(yellowWorld, cam, &color128, &depth128, sliceSettings);
+            device.WaitIdle();
+            M24_REFL_CHECK(injected, "SubF forced capture failure hook fired during mid-flight slice");
+        }
+        const auto retainedAfterFail = renderer.GetDynamicReflectionProbe(dynProbe);
+        const auto statusAfterFail = renderer.GetDynamicReflectionProbeStatus(dynProbe);
+        M24_REFL_CHECK(retainedAfterFail != nullptr &&
+                       retainedAfterFail->GenerationID == blueGen->GenerationID &&
+                       retainedAfterFail->Cubemap->GetHandle() == blueGen->Cubemap->GetHandle() &&
+                       statusAfterFail.has_value() &&
+                       statusAfterFail->HasGeneration &&
+                       statusAfterFail->ActiveGenerationID == blueGen->GenerationID &&
+                       statusAfterFail->Failed &&
+                       statusAfterFail->FailureCount > 0u &&
+                       statusAfterFail->Stale &&
+                       !statusAfterFail->LastDiagnostic.empty(),
+                       "SubF forced mid-flight capture failure retains HasGeneration=true and accurate failed/stale status");
+        M24_REFL_CHECK(ReadCubeFaceRGBA16(*retainedAfterFail->Cubemap, 5u, faceNegZ), "SubF read retained blue face after failure");
+        M24_REFL_CHECK(AverageRegion(faceNegZ, 32u, 12u, 12u, 20u, 20u).b > 1.0f,
+                       "SubF retained blue cubemap remains intact and uncorrupted after forced capture failure");
+
+        // Recover after fault clears
+        for (int step = 0; step < 3; ++step) {
+            M24_REFL_CHECK(renderView(yellowWorld, cam, color128, depth128, sliceSettings), "SubF yellow recovery slice");
+        }
+        const auto recoveredGen = renderer.GetDynamicReflectionProbe(dynProbe);
+        const auto recoveredStatus = renderer.GetDynamicReflectionProbeStatus(dynProbe);
+        M24_REFL_CHECK(recoveredGen != nullptr && recoveredGen->GenerationID > blueGen->GenerationID &&
+                       recoveredStatus.has_value() && recoveredStatus->HasGeneration &&
+                       !recoveredStatus->Failed && !recoveredStatus->Stale && !recoveredStatus->Pending,
+                       "SubF capture recovers cleanly after mid-flight fault clears");
+
+        // 5. ReflectionCaptureCacheBudgetBytes LRU eviction and bounded bytes
+        {
+            renderer.ClearDynamicReflectionProbes();
+            M24_REFL_CHECK(device.WaitIdle(), "SubF LRU WaitIdle");
+
+            const uint64_t perProbeBytes = ReflectionCaptureContract::EstimateDynamicProbeCacheBytes(32u, 5u);
+            RenderWorld lruWorld{};
+            lruWorld.SceneInstanceID = 6404u;
+            lruWorld.SceneLifetimeEpoch = 1u;
+            lruWorld.SceneRevision = 1u;
+            lruWorld.Skybox.Authored = true;
+            lruWorld.Skybox.Enabled = false;
+            lruWorld.Meshes.push_back(MakeBoxInstance(6200u, cube, cubeView, wallMat, { 500.0f, 500.0f, 500.0f }, { 1.0f, 1.0f, 1.0f }));
+
+            auto makeLruProbe = [](uint32_t id, float zPos) {
+                RenderReflectionProbe p{};
+                p.EntityID = id;
+                p.StableUUID = UUID(id);
+                p.Position = { 0.0f, 0.0f, zPos };
+                p.BoxExtents = { 6.0f, 6.0f, 6.0f };
+                p.DynamicCapture = true;
+                p.CaptureMode = ReflectionProbeCaptureMode::Automatic;
+                p.CaptureResolution = 32u;
+                p.CaptureShadows = false;
+                return p;
+            };
+            const RenderReflectionProbe p1 = makeLruProbe(6201u, 0.0f);
+            const RenderReflectionProbe p2 = makeLruProbe(6202u, 40.0f);
+            const RenderReflectionProbe p3 = makeLruProbe(6203u, 80.0f);
+
+            SceneRenderSettings lruSettings = settings;
+            lruSettings.ReflectionCaptureMaxProbesPerFrame = 1u;
+            lruSettings.ReflectionCaptureMaxFacesPerFrame = 6u;
+            lruSettings.ReflectionCaptureCacheBudgetBytes = 2ull * perProbeBytes;
+
+            lruWorld.ReflectionProbes = { p1, p2 };
+            cam.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)), { 0.0f, 0.0f, 1.0f });
+            M24_REFL_CHECK(renderView(lruWorld, cam, color128, depth128, lruSettings), "SubF LRU warm p1");
+            M24_REFL_CHECK(renderView(lruWorld, cam, color128, depth128, lruSettings), "SubF LRU warm p2");
+
+            // Touch p2 so p1 is oldest LRU, then introduce p3
+            cam.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, 41.0f), glm::vec3(0.0f, 0.0f, 40.0f), glm::vec3(0.0f, 1.0f, 0.0f)), { 0.0f, 0.0f, 41.0f });
+            M24_REFL_CHECK(renderView(lruWorld, cam, color128, depth128, lruSettings), "SubF LRU touch p2");
+
+            lruWorld.ReflectionProbes.push_back(p3);
+            cam.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, 81.0f), glm::vec3(0.0f, 0.0f, 80.0f), glm::vec3(0.0f, 1.0f, 0.0f)), { 0.0f, 0.0f, 81.0f });
+            M24_REFL_CHECK(renderView(lruWorld, cam, color128, depth128, lruSettings), "SubF LRU evict p1 for p3");
+
+            const auto stats = renderer.GetDynamicReflectionCaptureCacheStats();
+            M24_REFL_CHECK(stats.UsedBytes <= stats.BudgetBytes &&
+                           stats.CachedProbeCount == 2u &&
+                           stats.EvictionCount >= 1u &&
+                           renderer.GetDynamicReflectionProbe(p1) == nullptr &&
+                           renderer.GetDynamicReflectionProbe(p2) != nullptr &&
+                           renderer.GetDynamicReflectionProbe(p3) != nullptr,
+                           "SubF ReflectionCaptureCacheBudgetBytes enforces LRU eviction and bounded cache bytes");
+        }
+
+        std::cout << "  [SubtestF] Dynamic capture guards, decal stamp cache, mid-flight failure/replacement, and LRU eviction PASS\n";
+        return true;
+    }
+
     bool TestGPU(RHIType backend, const std::filesystem::path& outputDir) {
         const char* backendName = (backend == RHIType::Vulkan) ? "vulkan" : "dx12";
         std::cout << "=== M24ReflectionProbe_" << backendName << " ===\n";
@@ -1062,6 +1616,7 @@ namespace {
         ok = ok && RunSubtestB_ParallaxParity(renderer);
         ok = ok && RunSubtestC_FourProbesAndGTAO(renderer);
         ok = ok && RunSubtestD_SSRPlanarSurfaceNormalUnification(renderer);
+        ok = ok && RunSubtestF_DynamicCaptureGuardsBudgetFailureAndLRU(renderer, outputDir);
         renderer.Shutdown();
         ok = ok && RunSubtestE_ResolveModesReflectionParity();
 
