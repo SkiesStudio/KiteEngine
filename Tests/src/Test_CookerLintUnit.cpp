@@ -1,6 +1,7 @@
 #include <Kite/AnimationAssetCodec.hpp>
 #include <Kite/AnimationDefinition.hpp>
 #include <Kite/AssetLinter.hpp>
+#include <Kite/AssetSerializer.hpp>
 #include <Kite/DataComponents.hpp>
 #include <Kite/Entity.hpp>
 #include <Kite/FileSystem.hpp>
@@ -541,6 +542,167 @@ namespace {
         return true;
     }
 
+    bool TestPhysicsLintRulesP001ThroughP005() {
+        using namespace Kite;
+
+        // 1. P001 Error: Dynamic MeshShape & Child MeshShape under Dynamic parent triggers exit code 1 + RunExportPreflight failure
+        {
+            ScopedTempDir sandbox("kite_lint_p001");
+            WriteBaseValidProject(sandbox.Root);
+            KiteMeshSource levelMesh;
+            levelMesh.Name = "Level";
+            levelMesh.Vertices = { { 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f } };
+            levelMesh.Indices = { 0u, 1u, 2u };
+            LINT_CHECK(AssetSerializer::SaveToKiteText(sandbox.Root / "assets" / "meshes" / "Level.kite", levelMesh),
+                       "Save valid Level.kite");
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "scenes" / "Start.kitescene",
+                "# KiteFileIdentity: 1 1001\n"
+                "Scene: Start\n"
+                "Entities:\n"
+                "  - Entity: 10\n"
+                "    TagComponent:\n"
+                "      Tag: BadDynamicMesh\n"
+                "    TransformComponent:\n"
+                "      Translation: [0, 0, 0]\n"
+                "      Rotation: [1, 0, 0, 0]\n"
+                "      Scale: [1, 1, 1]\n"
+                "    MeshInstance3D:\n"
+                "      AssetPath: meshes/Level.kite\n"
+                "    RigidBody3D:\n"
+                "      MotionType: Dynamic\n"
+                "      Mass: 5.0\n"
+                "    CollisionShape3D:\n"
+                "      ShapeType: Mesh\n");
+
+            const auto res = RunCookerProcess(
+                { "lint", "--project", PathToUtf8(sandbox.Root / "Game.kiteproj"), "--format", "json" },
+                sandbox.Root);
+            LINT_CHECK(res.Launched && res.ExitCode == 1 &&
+                       res.StdOut.find("\"code\":\"P001\"") != std::string::npos &&
+                       res.StdOut.find("\"severity\":\"error\"") != std::string::npos,
+                       "Dynamic MeshShape triggers P001 Error and non-zero KiteCooker exit code");
+
+            std::string preflightErr;
+            AssetLintReport report;
+            LINT_CHECK(!AssetLinter::RunExportPreflight(sandbox.Root / "Game.kiteproj", {}, preflightErr, &report) &&
+                       preflightErr.find("P001") != std::string::npos && report.ErrorCount >= 1,
+                       "RunExportPreflight blocks Dynamic MeshShape with P001");
+        }
+
+        // 2. P002 Error: degenerate HalfExtent <= 0 / NaN and invalid RigidBody3D Mass <= 0 (when !AutoMassFromDensity)
+        {
+            ScopedTempDir sandbox("kite_lint_p002");
+            WriteBaseValidProject(sandbox.Root);
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "scenes" / "Start.kitescene",
+                "# KiteFileIdentity: 1 1001\n"
+                "Scene: Start\n"
+                "Entities:\n"
+                "  - Entity: 20\n"
+                "    TagComponent:\n"
+                "      Tag: BadDimsAndMass\n"
+                "    TransformComponent:\n"
+                "      Translation: [0, 0, 0]\n"
+                "      Rotation: [1, 0, 0, 0]\n"
+                "      Scale: [1, 1, 1]\n"
+                "    RigidBody3D:\n"
+                "      MotionType: Dynamic\n"
+                "      AutoMassFromDensity: false\n"
+                "      Mass: 0.0\n"
+                "    CollisionShape3D:\n"
+                "      ShapeType: Box\n"
+                "      HalfExtent: [0.0, 1.0, nan]\n");
+
+            const auto res = RunCookerProcess(
+                { "lint", "--project", PathToUtf8(sandbox.Root / "Game.kiteproj"), "--format", "json" },
+                sandbox.Root);
+            LINT_CHECK(res.Launched && res.ExitCode == 1 &&
+                       res.StdOut.find("\"code\":\"P002\"") != std::string::npos,
+                       "Degenerate/NaN collider extent and Mass <= 0 trigger P002 Error and exit code 1");
+        }
+
+        // 3. P003 + P004 + P005 Warnings (missing PhysicsMaterial, joint dangling target + self-ref, degenerate Mesh tris):
+        //    Pass cleanly without --warnings-as-errors, fail with exit 1 under --warnings-as-errors;
+        //    AND EditorOnly entity violating P001..P005 is ignored completely.
+        {
+            ScopedTempDir sandbox("kite_lint_p003_p005");
+            WriteBaseValidProject(sandbox.Root);
+            KiteMeshSource degenMesh;
+            degenMesh.Name = "Degenerate";
+            degenMesh.Vertices = { { 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, { 2.0f, 0.0f, 0.0f } };
+            degenMesh.Indices = { 0u, 1u, 2u };
+            LINT_CHECK(AssetSerializer::SaveToKiteText(sandbox.Root / "assets" / "meshes" / "Degenerate.kite", degenMesh),
+                       "Save degenerate triangle Level mesh");
+            FileSystem::WriteTextFile(sandbox.Root / "assets" / "scenes" / "Start.kitescene",
+                "# KiteFileIdentity: 1 1001\n"
+                "Scene: Start\n"
+                "Entities:\n"
+                "  - Entity: 30\n"
+                "    TagComponent:\n"
+                "      Tag: StaticDegenerate\n"
+                "    TransformComponent:\n"
+                "      Translation: [0, 0, 0]\n"
+                "      Rotation: [1, 0, 0, 0]\n"
+                "      Scale: [1, 1, 1]\n"
+                "    MeshInstance3D:\n"
+                "      AssetPath: meshes/Degenerate.kite\n"
+                "    RigidBody3D:\n"
+                "      MotionType: Static\n"
+                "    CollisionShape3D:\n"
+                "      ShapeType: Mesh\n"
+                "      PhysicsMaterialPath: materials/MissingMat.kiteasset\n"
+                "    HingeJoint3D:\n"
+                "      ConnectedEntityUUID: 99999\n"
+                "  - Entity: 31\n"
+                "    TagComponent:\n"
+                "      Tag: SelfJoint\n"
+                "    TransformComponent:\n"
+                "      Translation: [1, 0, 0]\n"
+                "      Rotation: [1, 0, 0, 0]\n"
+                "      Scale: [1, 1, 1]\n"
+                "    RigidBody3D:\n"
+                "      MotionType: Dynamic\n"
+                "      Mass: 1.0\n"
+                "    CollisionShape3D:\n"
+                "      ShapeType: Sphere\n"
+                "      Radius: 0.5\n"
+                "    FixedJoint3D:\n"
+                "      ConnectedEntityUUID: 31\n"
+                "  - Entity: 32\n"
+                "    TagComponent:\n"
+                "      Tag: EditorOnlyViolations\n"
+                "    EntityStateComponent:\n"
+                "      EditorOnly: true\n"
+                "    TransformComponent:\n"
+                "      Translation: [5, 0, 0]\n"
+                "      Rotation: [1, 0, 0, 0]\n"
+                "      Scale: [1, 1, 1]\n"
+                "    MeshInstance3D:\n"
+                "      AssetPath: meshes/Degenerate.kite\n"
+                "    RigidBody3D:\n"
+                "      MotionType: Dynamic\n"
+                "    CollisionShape3D:\n"
+                "      ShapeType: Mesh\n");
+
+            const auto warnRes = RunCookerProcess(
+                { "lint", "--project", PathToUtf8(sandbox.Root / "Game.kiteproj"), "--format", "json" },
+                sandbox.Root);
+            LINT_CHECK(warnRes.Launched && warnRes.ExitCode == 0 &&
+                       warnRes.StdOut.find("\"code\":\"P001\"") == std::string::npos &&
+                       warnRes.StdOut.find("\"code\":\"P003\"") != std::string::npos &&
+                       warnRes.StdOut.find("\"code\":\"P004\"") != std::string::npos &&
+                       warnRes.StdOut.find("\"code\":\"P005\"") != std::string::npos,
+                       "P003/P004/P005 emit Warnings without failing normal lint, while EditorOnly P001 is ignored");
+
+            const auto strictRes = RunCookerProcess(
+                { "lint", "--project", PathToUtf8(sandbox.Root / "Game.kiteproj"), "--warnings-as-errors", "--format", "json" },
+                sandbox.Root);
+            LINT_CHECK(strictRes.Launched && strictRes.ExitCode == 1,
+                       "Warnings-as-errors turns P003/P004/P005 into non-zero exit code 1");
+        }
+
+        return true;
+    }
+
 } // namespace
 
 int main() {
@@ -550,6 +712,7 @@ int main() {
     ok &= TestPositiveAndDeterminism();
     ok &= TestWarningsAsErrorsAndProfiles();
     ok &= TestFailingCasesAndCliExitCodes();
+    ok &= TestPhysicsLintRulesP001ThroughP005();
 
     if (!ok) {
         std::cerr << "KiteCookerLintTests FAILED\n";

@@ -714,10 +714,12 @@ namespace Kite {
                     for (const auto& l : lines) {
                         std::string k, v;
                         if (!getKV(l, k, v) || v.empty()) continue;
+                        const AssetEdgeRequirement matReq = isEditorOnly
+                            ? AssetEdgeRequirement::EditorOnly : AssetEdgeRequirement::OptionalWithFallback;
                         if (matchSuffix(k, "PhysicsMaterialPath")) {
-                            EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + "." + k, v, CookTargetKind::PhysicsMaterial, req);
+                            EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + "." + k, v, CookTargetKind::PhysicsMaterial, matReq);
                         } else if (matchSuffix(k, "PhysicsMaterialAsset")) {
-                            EmitPhysicsMaterialUUIDEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + "." + k, v, req);
+                            EmitPhysicsMaterialUUIDEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + "." + k, v, matReq);
                         } else if (matchSuffix(k, "CookedShapePath")) {
                             EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + "." + k, v, CookTargetKind::CookedPhysicsShape, req);
                         } else if (sectionName == "RagdollComponent" && (k == "AssetPath" || k == "RagdollAssetPath")) {
@@ -805,20 +807,22 @@ namespace Kite {
                         }
                         return false;
                     };
+                    const AssetEdgeRequirement matReq = isEditorOnly
+                        ? AssetEdgeRequirement::EditorOnly : AssetEdgeRequirement::OptionalWithFallback;
                     for (const auto& [k, v] : tree.Properties) {
                         if (matchSuffix(k, "PhysicsMaterialAsset")) {
                             u64 idVal = v.AsUInt64(0);
                             if (idVal == 0 && !v.AsString().empty()) {
-                                EmitPhysicsMaterialUUIDEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + "." + k, v.AsString(), req);
+                                EmitPhysicsMaterialUUIDEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + "." + k, v.AsString(), matReq);
                             } else {
-                                EmitPhysicsMaterialUUIDValEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + "." + k, idVal, req);
+                                EmitPhysicsMaterialUUIDValEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + "." + k, idVal, matReq);
                             }
                             continue;
                         }
                         const std::string val = v.AsString();
                         if (val.empty()) continue;
                         if (matchSuffix(k, "PhysicsMaterialPath")) {
-                            EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + "." + k, val, CookTargetKind::PhysicsMaterial, req);
+                            EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + "." + k, val, CookTargetKind::PhysicsMaterial, matReq);
                         } else if (matchSuffix(k, "CookedShapePath")) {
                             EmitReferenceEdge(sourceUUID, sourcePath, sourceDirRel, nodePrefix + "." + k, val, CookTargetKind::CookedPhysicsShape, req);
                         } else if (compName == "RagdollComponent" && (k == "AssetPath" || k == "RagdollAssetPath")) {

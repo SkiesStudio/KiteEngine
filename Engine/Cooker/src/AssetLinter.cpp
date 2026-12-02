@@ -1,15 +1,28 @@
 #include <Kite/AssetLinter.hpp>
 #include <Kite/AssetDSL.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/DataComponents.hpp>
 #include <Kite/DecodedImage.hpp>
+#include <Kite/Entity.hpp>
 #include <Kite/FileSystem.hpp>
 #include <Kite/Path.hpp>
+#include <Kite/PhysicsMaterial.hpp>
+#include <Kite/SceneComponentCodec.hpp>
+#include <Kite/SceneData.hpp>
+#include <Kite/SceneDataDocument.hpp>
 #include <Kite/TextureDescriptor.hpp>
+
+#include <glm/glm.hpp>
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <filesystem>
+#include <functional>
+#include <map>
 #include <sstream>
 #include <system_error>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace Kite {
@@ -89,6 +102,1026 @@ namespace Kite {
                 return it->second;
             }
             return fallback;
+        }
+
+        std::string TrimCopy(std::string_view sv) {
+            const size_t first = sv.find_first_not_of(" \t\r\n");
+            if (first == std::string_view::npos) return {};
+            const size_t last = sv.find_last_not_of(" \t\r\n");
+            return std::string(sv.substr(first, last - first + 1));
+        }
+
+        std::string StripQuotesCopy(std::string_view sv) {
+            std::string s = TrimCopy(sv);
+            if (s.size() >= 2 && s.front() == '"' && s.back() == '"') {
+                return s.substr(1, s.size() - 2);
+            }
+            return s;
+        }
+
+        bool IsVirtualPhysicsRef(const std::string& ref) {
+            return ref.rfind("builtin://", 0) == 0 ||
+                   ref.rfind("inline:", 0) == 0 ||
+                   ref.rfind("package:", 0) == 0 ||
+                   ref.rfind("rt://", 0) == 0;
+        }
+
+        bool TryNormalizePhysicsAssetPath(const std::string& raw,
+                                          const std::filesystem::path& ownerDirRel,
+                                          std::string& outNormKey) {
+            outNormKey.clear();
+            std::string clean = StripQuotesCopy(raw);
+            if (clean.empty() || IsVirtualPhysicsRef(clean)) return false;
+            for (char& c : clean) {
+                if (c == '\\') c = '/';
+            }
+            if (clean.rfind("assets/", 0) == 0 || clean.rfind("Assets/", 0) == 0) {
+                clean.erase(0, 7);
+            }
+            std::filesystem::path combined = (!ownerDirRel.empty() && clean.find('/') == std::string::npos)
+                ? (ownerDirRel / PathFromUtf8(clean))
+                : PathFromUtf8(clean);
+            combined = combined.lexically_normal();
+            std::string norm = ToLowerAscii(PathToUtf8(combined));
+            for (char& c : norm) {
+                if (c == '\\') c = '/';
+            }
+            while (norm.rfind("./", 0) == 0) norm.erase(0, 2);
+            while (!norm.empty() && norm.front() == '/') norm.erase(0, 1);
+            outNormKey = std::move(norm);
+            return !outNormKey.empty();
+        }
+
+        bool TryParseFloatStrict(std::string_view raw, float& outVal) {
+            std::string s = StripQuotesCopy(raw);
+            if (s.empty()) return false;
+            try {
+                size_t consumed = 0;
+                const float v = std::stof(s, &consumed);
+                if (consumed != s.size()) return false;
+                outVal = v;
+                return std::isfinite(v);
+            } catch (...) {
+                return false;
+            }
+        }
+
+        bool TryParseVecFloatsStrict(std::string_view raw, size_t expectedCount, float* outVals) {
+            std::string s = StripQuotesCopy(raw);
+            if (s.size() >= 2 && s.front() == '[' && s.back() == ']') {
+                s = s.substr(1, s.size() - 2);
+            }
+            for (char& ch : s) {
+                if (ch == ',') ch = ' ';
+            }
+            std::stringstream ss(s);
+            std::string item;
+            size_t count = 0;
+            bool allFinite = true;
+            while (ss >> item) {
+                if (count >= expectedCount) return false;
+                float v = 0.0f;
+                if (!TryParseFloatStrict(item, v)) {
+                    allFinite = false;
+                }
+                outVals[count++] = v;
+            }
+            return count == expectedCount && allFinite;
+        }
+
+        bool TryParseU64Strict(std::string_view raw, uint64_t& outVal) {
+            std::string s = StripQuotesCopy(raw);
+            if (s.empty() || s[0] == '-') return false;
+            try {
+                size_t consumed = 0;
+                const uint64_t v = std::stoull(s, &consumed);
+                if (consumed != s.size()) return false;
+                outVal = v;
+                return true;
+            } catch (...) {
+                return false;
+            }
+        }
+
+        bool MatchKeySuffix(std::string_view key, std::string_view suffix, std::string& outPrefix) {
+            if (key == suffix) {
+                outPrefix.clear();
+                return true;
+            }
+            if (key.size() > suffix.size() + 1) {
+                const size_t sepPos = key.size() - suffix.size() - 1;
+                const char sep = key[sepPos];
+                if ((sep == '.' || sep == '_') &&
+                    key.compare(sepPos + 1, suffix.size(), suffix) == 0) {
+                    outPrefix = std::string(key.substr(0, sepPos));
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        bool IsJointComponentName(std::string_view name) {
+            return name == "FixedJoint3D" || name == "HingeJoint3D" ||
+                   name == "SliderJoint3D" || name == "DistanceJoint3D" ||
+                   name == "ConeTwistJoint3D" || name == "SixDOFJoint3D";
+        }
+
+        struct LintColliderShapeData {
+            std::string FieldPrefix = "CollisionShape3D";
+            std::string ShapeType = "Box";
+            bool HasHalfExtent = false;
+            glm::vec3 HalfExtent{ 0.5f };
+            bool HasRadius = false;
+            float Radius = 0.5f;
+            bool HasHalfHeight = false;
+            float HalfHeight = 0.5f;
+            bool HasDensity = false;
+            float Density = 1000.0f;
+            bool HasFriction = false;
+            float Friction = 0.5f;
+            bool HasRestitution = false;
+            float Restitution = 0.0f;
+            std::vector<std::pair<std::string, std::string>> BadNumericFields;
+            std::string PhysicsMaterialPath;
+            uint64_t PhysicsMaterialAsset = 0;
+            bool HasBadMaterialAsset = false;
+        };
+
+        struct LintJointData {
+            std::string ComponentName;
+            uint64_t ConnectedEntityUUID = 0;
+            bool HasBadConnectedUUID = false;
+        };
+
+        struct LintPhysicsHolder {
+            std::string SourcePath;
+            std::filesystem::path SourceDirRel;
+            std::string NodeLabel;
+            uint64_t SelfUUID = 0;
+            uint64_t ParentUUID = 0;
+            bool EditorOnly = false;
+            bool HasRigidBody = false;
+            std::string MotionType = "Dynamic";
+            bool HasMotionType = false;
+            bool IsDynamicLegacy = true;
+            bool AutoMassFromDensity = false;
+            bool HasMass = false;
+            float Mass = 1.0f;
+            bool HasLinearDamping = false;
+            float LinearDamping = 0.05f;
+            bool HasAngularDamping = false;
+            float AngularDamping = 0.05f;
+            std::vector<std::pair<std::string, std::string>> BadBodyNumericFields;
+            bool HasNonFiniteTransform = false;
+            std::string BadTransformField;
+            glm::vec3 TransformScale{ 1.0f };
+            std::string MeshRef;
+            std::vector<LintColliderShapeData> Shapes;
+            std::vector<LintJointData> Joints;
+            std::vector<std::string> Provenance;
+        };
+
+        bool LoadMeshSourceForLint(const std::filesystem::path& meshPath, KiteMeshSource& outMesh) {
+            std::string ext = ToLowerAscii(PathToUtf8(meshPath.extension()));
+            if (ext == ".kitebin") {
+                return AssetSerializer::LoadFromKiteBinary(meshPath, outMesh) && !outMesh.Vertices.empty();
+            }
+            if (AssetSerializer::LoadFromKiteText(meshPath, outMesh) && !outMesh.Vertices.empty()) {
+                return true;
+            }
+            const auto pkg = AssetSerializer::LoadPackage(meshPath);
+            if (pkg.Success && !pkg.Parts.empty()) {
+                outMesh = {};
+                for (const auto& part : pkg.Parts) {
+                    const auto& src = part.LoadedMesh.SourceData;
+                    const uint32_t baseV = static_cast<uint32_t>(outMesh.Vertices.size());
+                    for (const glm::vec3& v : src.Vertices) {
+                        outMesh.Vertices.push_back(part.LocalTranslation + part.LocalRotation * (v * part.LocalScale));
+                    }
+                    for (const uint32_t idx : src.Indices) {
+                        outMesh.Indices.push_back(baseV + idx);
+                    }
+                }
+                if (!outMesh.Vertices.empty()) return true;
+            }
+            return false;
+        }
+
+        uint32_t CountValidTrianglesForLint(const KiteMeshSource& mesh) {
+            if (mesh.Vertices.size() < 3 || mesh.Indices.size() < 3) return 0u;
+            uint32_t validTris = 0u;
+            for (size_t i = 0; i + 2 < mesh.Indices.size(); i += 3) {
+                const uint32_t i0 = mesh.Indices[i];
+                const uint32_t i1 = mesh.Indices[i + 1];
+                const uint32_t i2 = mesh.Indices[i + 2];
+                if (i0 >= mesh.Vertices.size() || i1 >= mesh.Vertices.size() || i2 >= mesh.Vertices.size()) continue;
+                if (i0 == i1 || i1 == i2 || i0 == i2) continue;
+                const glm::vec3& v0 = mesh.Vertices[i0];
+                const glm::vec3& v1 = mesh.Vertices[i1];
+                const glm::vec3& v2 = mesh.Vertices[i2];
+                auto finiteV = [](const glm::vec3& v) {
+                    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+                };
+                if (!finiteV(v0) || !finiteV(v1) || !finiteV(v2)) continue;
+                if (glm::length(glm::cross(v1 - v0, v2 - v0)) > 1e-8f) {
+                    ++validTris;
+                }
+            }
+            return validTris;
+        }
+
+        bool HasValidConvexHullGeometryForLint(const KiteMeshSource& mesh) {
+            std::vector<glm::vec3> distinct;
+            glm::vec3 minB(1e30f), maxB(-1e30f);
+            for (const glm::vec3& v : mesh.Vertices) {
+                if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z)) continue;
+                bool dup = false;
+                for (const glm::vec3& existing : distinct) {
+                    const glm::vec3 d = v - existing;
+                    if (glm::dot(d, d) <= 1e-10f) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (!dup) {
+                    distinct.push_back(v);
+                    minB = glm::min(minB, v);
+                    maxB = glm::max(maxB, v);
+                    if (distinct.size() >= 4u) {
+                        const glm::vec3 ext = maxB - minB;
+                        if (std::max({ ext.x, ext.y, ext.z }) > 1e-5f) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
+        void ParseColliderLineKV(const std::string& key,
+                                 const std::string& val,
+                                 LintColliderShapeData& shape) {
+            if (key == "ShapeType") {
+                shape.ShapeType = val;
+            } else if (key == "HalfExtent") {
+                shape.HasHalfExtent = true;
+                float v[3]{};
+                if (!TryParseVecFloatsStrict(val, 3, v)) {
+                    shape.BadNumericFields.emplace_back("HalfExtent", val);
+                } else {
+                    shape.HalfExtent = { v[0], v[1], v[2] };
+                }
+            } else if (key == "Offset") {
+                float v[3]{};
+                if (!TryParseVecFloatsStrict(val, 3, v)) {
+                    shape.BadNumericFields.emplace_back("Offset", val);
+                }
+            } else if (key == "Rotation") {
+                float v[4]{};
+                if (!TryParseVecFloatsStrict(val, 4, v)) {
+                    shape.BadNumericFields.emplace_back("Rotation", val);
+                }
+            } else if (key == "Radius") {
+                shape.HasRadius = true;
+                if (!TryParseFloatStrict(val, shape.Radius)) {
+                    shape.BadNumericFields.emplace_back("Radius", val);
+                }
+            } else if (key == "HalfHeight") {
+                shape.HasHalfHeight = true;
+                if (!TryParseFloatStrict(val, shape.HalfHeight)) {
+                    shape.BadNumericFields.emplace_back("HalfHeight", val);
+                }
+            } else if (key == "Density") {
+                shape.HasDensity = true;
+                if (!TryParseFloatStrict(val, shape.Density)) {
+                    shape.BadNumericFields.emplace_back("Density", val);
+                }
+            } else if (key == "Friction") {
+                shape.HasFriction = true;
+                if (!TryParseFloatStrict(val, shape.Friction)) {
+                    shape.BadNumericFields.emplace_back("Friction", val);
+                }
+            } else if (key == "Restitution") {
+                shape.HasRestitution = true;
+                if (!TryParseFloatStrict(val, shape.Restitution)) {
+                    shape.BadNumericFields.emplace_back("Restitution", val);
+                }
+            } else if (key == "PhysicsMaterialPath") {
+                shape.PhysicsMaterialPath = val;
+            } else if (key == "PhysicsMaterialAsset") {
+                uint64_t id = 0;
+                if (!TryParseU64Strict(val, id)) {
+                    shape.HasBadMaterialAsset = true;
+                } else {
+                    shape.PhysicsMaterialAsset = id;
+                }
+            }
+        }
+
+        void ValidatePhysicsHolders(const std::vector<LintPhysicsHolder>& holders,
+                                    const CookSnapshot& snapshot,
+                                    const std::unordered_set<uint64_t>& validNonEditorUUIDs,
+                                    std::vector<CookGraphDiagnostic>& outDiagnostics) {
+            std::unordered_map<uint64_t, const LintPhysicsHolder*> byUUID;
+            for (const auto& h : holders) {
+                if (h.SelfUUID != 0) {
+                    byUUID[h.SelfUUID] = &h;
+                }
+            }
+
+            auto resolveOwningRigidBody = [&](const LintPhysicsHolder& holder) -> const LintPhysicsHolder* {
+                if (holder.HasRigidBody) return &holder;
+                uint64_t curParent = holder.ParentUUID;
+                std::unordered_set<uint64_t> visited;
+                while (curParent != 0 && visited.insert(curParent).second) {
+                    const auto it = byUUID.find(curParent);
+                    if (it == byUUID.end()) break;
+                    if (it->second->HasRigidBody) return it->second;
+                    curParent = it->second->ParentUUID;
+                }
+                return nullptr;
+            };
+
+            auto checkMaterialAsset = [&](const std::filesystem::path& ownerDirRel,
+                                          const std::string& sourcePath,
+                                          const std::string& fieldPrefix,
+                                          const std::string& matPath,
+                                          uint64_t matUUID,
+                                          bool badUuidToken,
+                                          const std::vector<std::string>& prov) {
+                if (!matPath.empty()) {
+                    if (IsVirtualPhysicsRef(matPath)) return;
+                    std::string normKey;
+                    const CookSnapshotFile* matFile = nullptr;
+                    if (TryNormalizePhysicsAssetPath(matPath, ownerDirRel, normKey)) {
+                        if (const auto it = snapshot.FileIndexByKey.find(normKey); it != snapshot.FileIndexByKey.end()) {
+                            matFile = &snapshot.Files[it->second];
+                        } else {
+                            std::string directKey;
+                            if (TryNormalizePhysicsAssetPath(matPath, {}, directKey)) {
+                                if (const auto it2 = snapshot.FileIndexByKey.find(directKey); it2 != snapshot.FileIndexByKey.end()) {
+                                    matFile = &snapshot.Files[it2->second];
+                                }
+                            }
+                        }
+                    }
+                    if (!matFile) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Warning, "P003",
+                            sourcePath, fieldPrefix + ".PhysicsMaterialPath", matPath,
+                            "Referenced PhysicsMaterial '" + matPath + "' could not be resolved; runtime defaults will be used",
+                            prov
+                        });
+                        return;
+                    }
+                    PhysicsMaterial parsedMat;
+                    const std::string matText = FileSystem::ReadTextFile(matFile->AbsolutePath);
+                    if (matText.empty() || !PhysicsMaterial::Deserialize(matText, parsedMat) ||
+                        !std::isfinite(parsedMat.Friction) || parsedMat.Friction < 0.0f ||
+                        !std::isfinite(parsedMat.Restitution) || parsedMat.Restitution < 0.0f || parsedMat.Restitution > 1.0f ||
+                        !std::isfinite(parsedMat.Density) || parsedMat.Density <= 0.0f) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Warning, "P003",
+                            sourcePath, fieldPrefix + ".PhysicsMaterialPath", matPath,
+                            "PhysicsMaterial '" + matPath + "' is invalid or contains out-of-range physical properties",
+                            prov
+                        });
+                    }
+                    return;
+                }
+                if (badUuidToken) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Warning, "P003",
+                        sourcePath, fieldPrefix + ".PhysicsMaterialAsset", "",
+                        "Malformed PhysicsMaterialAsset UUID",
+                        prov
+                    });
+                    return;
+                }
+                if (matUUID != 0) {
+                    const auto it = snapshot.FileIndexByUUID.find(matUUID);
+                    if (it == snapshot.FileIndexByUUID.end()) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Warning, "P003",
+                            sourcePath, fieldPrefix + ".PhysicsMaterialAsset", std::to_string(matUUID),
+                            "PhysicsMaterialAsset UUID " + std::to_string(matUUID) + " could not be resolved in project",
+                            prov
+                        });
+                        return;
+                    }
+                    PhysicsMaterial parsedMat;
+                    const std::string matText = FileSystem::ReadTextFile(snapshot.Files[it->second].AbsolutePath);
+                    if (matText.empty() || !PhysicsMaterial::Deserialize(matText, parsedMat) ||
+                        !std::isfinite(parsedMat.Friction) || parsedMat.Friction < 0.0f ||
+                        !std::isfinite(parsedMat.Restitution) || parsedMat.Restitution < 0.0f || parsedMat.Restitution > 1.0f ||
+                        !std::isfinite(parsedMat.Density) || parsedMat.Density <= 0.0f) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Warning, "P003",
+                            sourcePath, fieldPrefix + ".PhysicsMaterialAsset", std::to_string(matUUID),
+                            "PhysicsMaterialAsset '" + snapshot.Files[it->second].RelativePath + "' is invalid",
+                            prov
+                        });
+                    }
+                }
+            };
+
+            for (const auto& holder : holders) {
+                if (holder.EditorOnly) continue;
+
+                const LintPhysicsHolder* owningRb = resolveOwningRigidBody(holder);
+                const bool rbIsStatic = (owningRb != nullptr) &&
+                    (ToLowerAscii(owningRb->MotionType) == "static" ||
+                     (!owningRb->HasMotionType && !owningRb->IsDynamicLegacy));
+
+                if (holder.HasNonFiniteTransform) {
+                    outDiagnostics.push_back(CookGraphDiagnostic{
+                        CookGraphDiagnosticSeverity::Error, "P002",
+                        holder.SourcePath, holder.NodeLabel + ".TransformComponent." + holder.BadTransformField,
+                        holder.BadTransformField,
+                        "Entity with physics components has non-finite transform values",
+                        holder.Provenance
+                    });
+                }
+                if (holder.HasRigidBody || !holder.Shapes.empty()) {
+                    if (!std::isfinite(holder.TransformScale.x) || !std::isfinite(holder.TransformScale.y) ||
+                        !std::isfinite(holder.TransformScale.z) ||
+                        std::abs(holder.TransformScale.x) <= 1e-6f ||
+                        std::abs(holder.TransformScale.y) <= 1e-6f ||
+                        std::abs(holder.TransformScale.z) <= 1e-6f) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error, "P002",
+                            holder.SourcePath, holder.NodeLabel + ".TransformComponent.Scale", "",
+                            "Degenerate zero or non-finite transform scale on physics entity",
+                            holder.Provenance
+                        });
+                    }
+                }
+
+                if (holder.HasRigidBody) {
+                    for (const auto& [fieldName, badVal] : holder.BadBodyNumericFields) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error, "P002",
+                            holder.SourcePath, holder.NodeLabel + ".RigidBody3D." + fieldName, badVal,
+                            "Non-finite or invalid numeric value '" + badVal + "' on RigidBody3D." + fieldName,
+                            holder.Provenance
+                        });
+                    }
+                    const std::string mtLower = ToLowerAscii(holder.MotionType);
+                    const bool selfIsStatic = (mtLower == "static") || (!holder.HasMotionType && !holder.IsDynamicLegacy);
+                    if (!selfIsStatic && !holder.AutoMassFromDensity && holder.HasMass &&
+                        (!std::isfinite(holder.Mass) || holder.Mass <= 0.0f)) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error, "P002",
+                            holder.SourcePath, holder.NodeLabel + ".RigidBody3D.Mass", std::to_string(holder.Mass),
+                            "Dynamic/Kinematic RigidBody3D requires positive finite Mass when AutoMassFromDensity is false",
+                            holder.Provenance
+                        });
+                    }
+                    if ((holder.HasLinearDamping && holder.LinearDamping < 0.0f) ||
+                        (holder.HasAngularDamping && holder.AngularDamping < 0.0f)) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error, "P002",
+                            holder.SourcePath, holder.NodeLabel + ".RigidBody3D.Damping", "",
+                            "RigidBody3D damping values must be >= 0",
+                            holder.Provenance
+                        });
+                    }
+                }
+
+                for (const auto& shape : holder.Shapes) {
+                    const std::string stLower = ToLowerAscii(shape.ShapeType);
+                    const std::string fullPrefix = holder.NodeLabel + "." + shape.FieldPrefix;
+
+                    // P001: MeshShape on Dynamic / Kinematic RigidBody3D
+                    if (stLower == "mesh" && owningRb != nullptr && !rbIsStatic) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error, "P001",
+                            holder.SourcePath, fullPrefix + ".ShapeType", "Mesh",
+                            "Mesh collider is forbidden on Dynamic/Kinematic RigidBody3D (Static motion only)",
+                            holder.Provenance
+                        });
+                    }
+
+                    // P002: Non-finite or degenerate collider dimensions
+                    for (const auto& [fieldName, badVal] : shape.BadNumericFields) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error, "P002",
+                            holder.SourcePath, fullPrefix + "." + fieldName, badVal,
+                            "Non-finite or invalid numeric value '" + badVal + "' on collider property " + fieldName,
+                            holder.Provenance
+                        });
+                    }
+                    if (stLower == "box" && shape.HasHalfExtent &&
+                        (shape.HalfExtent.x <= 0.0f || shape.HalfExtent.y <= 0.0f || shape.HalfExtent.z <= 0.0f)) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error, "P002",
+                            holder.SourcePath, fullPrefix + ".HalfExtent", "",
+                            "Box collider HalfExtent components must be strictly > 0",
+                            holder.Provenance
+                        });
+                    } else if (stLower == "sphere" && shape.HasRadius && shape.Radius <= 0.0f) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error, "P002",
+                            holder.SourcePath, fullPrefix + ".Radius", std::to_string(shape.Radius),
+                            "Sphere collider Radius must be strictly > 0",
+                            holder.Provenance
+                        });
+                    } else if ((stLower == "capsule" || stLower == "cylinder" || stLower == "cone") &&
+                               ((shape.HasRadius && shape.Radius <= 0.0f) ||
+                                (shape.HasHalfHeight && shape.HalfHeight <= 0.0f))) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error, "P002",
+                            holder.SourcePath, fullPrefix, "",
+                            shape.ShapeType + " collider Radius and HalfHeight must be strictly > 0",
+                            holder.Provenance
+                        });
+                    } else if (stLower == "plane" && shape.HasHalfExtent && shape.HalfExtent.x <= 0.0f) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error, "P002",
+                            holder.SourcePath, fullPrefix + ".HalfExtent", "",
+                            "Plane collider HalfExtent.x must be strictly > 0",
+                            holder.Provenance
+                        });
+                    }
+                    if (shape.HasDensity && shape.Density <= 0.0f) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error, "P002",
+                            holder.SourcePath, fullPrefix + ".Density", std::to_string(shape.Density),
+                            "Collider Density must be strictly > 0",
+                            holder.Provenance
+                        });
+                    }
+                    if (shape.HasFriction && shape.Friction < 0.0f) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error, "P002",
+                            holder.SourcePath, fullPrefix + ".Friction", std::to_string(shape.Friction),
+                            "Collider Friction must be >= 0",
+                            holder.Provenance
+                        });
+                    }
+                    if (shape.HasRestitution && (shape.Restitution < 0.0f || shape.Restitution > 1.0f)) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Error, "P002",
+                            holder.SourcePath, fullPrefix + ".Restitution", std::to_string(shape.Restitution),
+                            "Collider Restitution must be in [0, 1]",
+                            holder.Provenance
+                        });
+                    }
+
+                    // P003: Missing or invalid PhysicsMaterial
+                    checkMaterialAsset(holder.SourceDirRel, holder.SourcePath, fullPrefix,
+                                       shape.PhysicsMaterialPath, shape.PhysicsMaterialAsset,
+                                       shape.HasBadMaterialAsset, holder.Provenance);
+
+                    // P005: Degenerate triangle/vertex data on Mesh / ConvexHull colliders
+                    if ((stLower == "mesh" || stLower == "convexhull") && !holder.MeshRef.empty()) {
+                        std::string normMeshKey;
+                        const CookSnapshotFile* meshFile = nullptr;
+                        if (TryNormalizePhysicsAssetPath(holder.MeshRef, holder.SourceDirRel, normMeshKey)) {
+                            if (const auto it = snapshot.FileIndexByKey.find(normMeshKey); it != snapshot.FileIndexByKey.end()) {
+                                meshFile = &snapshot.Files[it->second];
+                            } else {
+                                std::string directMeshKey;
+                                if (TryNormalizePhysicsAssetPath(holder.MeshRef, {}, directMeshKey)) {
+                                    if (const auto it2 = snapshot.FileIndexByKey.find(directMeshKey); it2 != snapshot.FileIndexByKey.end()) {
+                                        meshFile = &snapshot.Files[it2->second];
+                                    }
+                                }
+                            }
+                        }
+                        if (meshFile) {
+                            const std::string mExt = ToLowerAscii(PathToUtf8(meshFile->AbsolutePath.extension()));
+                            if (mExt == ".kite" || mExt == ".kitemesh" || mExt == ".kitebin") {
+                                KiteMeshSource meshSrc;
+                                if (!LoadMeshSourceForLint(meshFile->AbsolutePath, meshSrc)) {
+                                    outDiagnostics.push_back(CookGraphDiagnostic{
+                                        CookGraphDiagnosticSeverity::Warning, "P005",
+                                        holder.SourcePath, fullPrefix + ".MeshInstance3D", holder.MeshRef,
+                                        "Physics collider mesh '" + holder.MeshRef + "' could not be parsed for collision validation",
+                                        holder.Provenance
+                                    });
+                                } else if (stLower == "mesh" && CountValidTrianglesForLint(meshSrc) == 0u) {
+                                    outDiagnostics.push_back(CookGraphDiagnostic{
+                                        CookGraphDiagnosticSeverity::Warning, "P005",
+                                        holder.SourcePath, fullPrefix + ".MeshInstance3D", holder.MeshRef,
+                                        "Mesh collider source '" + holder.MeshRef + "' contains zero valid non-degenerate triangles",
+                                        holder.Provenance
+                                    });
+                                } else if (stLower == "convexhull" && !HasValidConvexHullGeometryForLint(meshSrc)) {
+                                    outDiagnostics.push_back(CookGraphDiagnostic{
+                                        CookGraphDiagnosticSeverity::Warning, "P005",
+                                        holder.SourcePath, fullPrefix + ".MeshInstance3D", holder.MeshRef,
+                                        "ConvexHull collider source '" + holder.MeshRef + "' lacks 4 valid distinct vertices",
+                                        holder.Provenance
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // P004: Joint missing target / EditorOnly target / self-reference
+                for (const auto& joint : holder.Joints) {
+                    const std::string fieldPath = holder.NodeLabel + "." + joint.ComponentName + ".ConnectedEntityUUID";
+                    if (joint.HasBadConnectedUUID) {
+                        outDiagnostics.push_back(CookGraphDiagnostic{
+                            CookGraphDiagnosticSeverity::Warning, "P004",
+                            holder.SourcePath, fieldPath, "",
+                            "Joint ConnectedEntityUUID is malformed",
+                            holder.Provenance
+                        });
+                    } else if (joint.ConnectedEntityUUID != 0) {
+                        if (holder.SelfUUID != 0 && joint.ConnectedEntityUUID == holder.SelfUUID) {
+                            outDiagnostics.push_back(CookGraphDiagnostic{
+                                CookGraphDiagnosticSeverity::Warning, "P004",
+                                holder.SourcePath, fieldPath, std::to_string(joint.ConnectedEntityUUID),
+                                "Joint ConnectedEntityUUID references itself",
+                                holder.Provenance
+                            });
+                        } else if (!validNonEditorUUIDs.contains(joint.ConnectedEntityUUID)) {
+                            outDiagnostics.push_back(CookGraphDiagnostic{
+                                CookGraphDiagnosticSeverity::Warning, "P004",
+                                holder.SourcePath, fieldPath, std::to_string(joint.ConnectedEntityUUID),
+                                "Joint ConnectedEntityUUID target " + std::to_string(joint.ConnectedEntityUUID) +
+                                    " is missing or marked EditorOnly",
+                                holder.Provenance
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        void ValidatePhysicsAssets(const CookSnapshot& snapshot,
+                                   const CookGraph& graph,
+                                   std::vector<CookGraphDiagnostic>& outDiagnostics) {
+            for (const auto& relPath : graph.ReachableRuntimeAssets) {
+                const std::string normKey = NormalizeLookupKey(relPath);
+                const auto idxIt = snapshot.FileIndexByKey.find(normKey);
+                if (idxIt == snapshot.FileIndexByKey.end() || idxIt->second >= snapshot.Files.size()) continue;
+
+                const CookSnapshotFile& file = snapshot.Files[idxIt->second];
+                const std::string extLower = ToLowerAscii(PathToUtf8(PathFromUtf8(file.RelativePath).extension()));
+                const std::filesystem::path dirRel = PathFromUtf8(file.RelativePath).parent_path();
+                const std::vector<std::string> fallbackProv = { file.RelativePath };
+                const std::vector<std::string>& prov = FindProvenance(graph, normKey, fallbackProv);
+
+                if (extLower == ".kitescene") {
+                    const std::string text = FileSystem::ReadTextFile(file.AbsolutePath);
+                    SceneData sceneData;
+                    if (!SceneDataDocument::Deserialize(text, sceneData)) continue;
+
+                    auto& registry = sceneData.GetRegistry();
+                    std::unordered_map<uint64_t, bool> directEditorOnly;
+                    std::unordered_map<uint64_t, uint64_t> parentMap;
+
+                    for (auto entHandle : registry.view<IDComponent>()) {
+                        const uint64_t eid = static_cast<uint64_t>(registry.get<IDComponent>(entHandle).ID);
+                        if (registry.all_of<HierarchyComponent>(entHandle)) {
+                            const auto p = registry.get<HierarchyComponent>(entHandle).Parent;
+                            if (p != entt::null && registry.valid(p) && registry.all_of<IDComponent>(p)) {
+                                parentMap[eid] = static_cast<uint64_t>(registry.get<IDComponent>(p).ID);
+                            }
+                        }
+                        Entity ent{ entHandle, &sceneData };
+                        bool ed = false;
+                        if (const auto* passive = sceneData.GetPassiveSections(ent)) {
+                            for (const auto& sec : *passive) {
+                                if (sec.SectionName == "EntityStateComponent") {
+                                    for (const auto& line : sec.Lines) {
+                                        std::string k, v;
+                                        if (CodecYaml::TrySplitKeyValue(line, k, v) && TrimCopy(k) == "EditorOnly") {
+                                            const std::string clean = ToLowerAscii(StripQuotesCopy(v));
+                                            ed = (clean == "true" || clean == "1");
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        directEditorOnly[eid] = ed;
+                    }
+
+                    std::unordered_map<uint64_t, bool> effectiveEdOnly;
+                    std::function<bool(uint64_t, int)> isEdOnly = [&](uint64_t eid, int depth) -> bool {
+                        if (const auto it = effectiveEdOnly.find(eid); it != effectiveEdOnly.end()) return it->second;
+                        if (depth > 256) return directEditorOnly[eid];
+                        bool res = directEditorOnly[eid];
+                        if (!res) {
+                            if (const auto pIt = parentMap.find(eid); pIt != parentMap.end() && pIt->second != 0) {
+                                res = isEdOnly(pIt->second, depth + 1);
+                            }
+                        }
+                        effectiveEdOnly[eid] = res;
+                        return res;
+                    };
+
+                    std::unordered_set<uint64_t> validNonEditorUUIDs;
+                    std::vector<LintPhysicsHolder> holders;
+
+                    for (auto entHandle : registry.view<IDComponent>()) {
+                        Entity ent{ entHandle, &sceneData };
+                        const uint64_t eid = static_cast<uint64_t>(ent.GetUUID());
+                        const bool edOnly = isEdOnly(eid, 0);
+                        if (!edOnly && eid != 0) validNonEditorUUIDs.insert(eid);
+
+                        LintPhysicsHolder holder;
+                        holder.SourcePath = file.RelativePath;
+                        holder.SourceDirRel = dirRel;
+                        holder.NodeLabel = "Entity[" + std::to_string(eid) + "]";
+                        holder.SelfUUID = eid;
+                        if (const auto pIt = parentMap.find(eid); pIt != parentMap.end()) holder.ParentUUID = pIt->second;
+                        holder.EditorOnly = edOnly;
+                        holder.Provenance = prov;
+                        if (registry.all_of<TransformComponent>(entHandle)) {
+                            const auto& tc = registry.get<TransformComponent>(entHandle);
+                            if (!std::isfinite(tc.Translation.x) || !std::isfinite(tc.Translation.y) || !std::isfinite(tc.Translation.z)) {
+                                holder.HasNonFiniteTransform = true;
+                                holder.BadTransformField = "Translation";
+                            } else if (!std::isfinite(tc.Rotation.w) || !std::isfinite(tc.Rotation.x) ||
+                                       !std::isfinite(tc.Rotation.y) || !std::isfinite(tc.Rotation.z)) {
+                                holder.HasNonFiniteTransform = true;
+                                holder.BadTransformField = "Rotation";
+                            }
+                            holder.TransformScale = tc.Scale;
+                        }
+
+                        const auto* passive = sceneData.GetPassiveSections(ent);
+                        if (!passive) {
+                            holders.push_back(std::move(holder));
+                            continue;
+                        }
+
+                        for (const auto& sec : *passive) {
+                            if (sec.SectionName == "TransformComponent") {
+                                for (const auto& line : sec.Lines) {
+                                    std::string k, v;
+                                    if (!CodecYaml::TrySplitKeyValue(line, k, v)) continue;
+                                    if (k == "Scale") {
+                                        float sv[3]{ 1.0f, 1.0f, 1.0f };
+                                        if (!TryParseVecFloatsStrict(v, 3, sv)) {
+                                            holder.HasNonFiniteTransform = true;
+                                            holder.BadTransformField = "Scale";
+                                        } else {
+                                            holder.TransformScale = { sv[0], sv[1], sv[2] };
+                                        }
+                                    } else if (k == "Translation") {
+                                        float tv[3]{};
+                                        if (!TryParseVecFloatsStrict(v, 3, tv)) {
+                                            holder.HasNonFiniteTransform = true;
+                                            holder.BadTransformField = "Translation";
+                                        }
+                                    } else if (k == "Rotation") {
+                                        float qv[4]{};
+                                        if (!TryParseVecFloatsStrict(v, 4, qv)) {
+                                            holder.HasNonFiniteTransform = true;
+                                            holder.BadTransformField = "Rotation";
+                                        }
+                                    }
+                                }
+                            } else if (sec.SectionName == "MeshInstance3D") {
+                                for (const auto& line : sec.Lines) {
+                                    std::string k, v;
+                                    if (CodecYaml::TrySplitKeyValue(line, k, v) &&
+                                        (k == "AssetPath" || k == "MeshPath") && !StripQuotesCopy(v).empty()) {
+                                        holder.MeshRef = StripQuotesCopy(v);
+                                    }
+                                }
+                            } else if (sec.SectionName == "RigidBody3D") {
+                                holder.HasRigidBody = true;
+                                for (const auto& line : sec.Lines) {
+                                    std::string k, v;
+                                    if (!CodecYaml::TrySplitKeyValue(line, k, v)) continue;
+                                    v = StripQuotesCopy(v);
+                                    if (k == "MotionType") {
+                                        holder.MotionType = v;
+                                        holder.HasMotionType = true;
+                                    } else if (k == "IsDynamic") {
+                                        const std::string lowerV = ToLowerAscii(v);
+                                        holder.IsDynamicLegacy = (lowerV == "true" || lowerV == "1");
+                                    } else if (k == "AutoMassFromDensity") {
+                                        const std::string lowerV = ToLowerAscii(v);
+                                        holder.AutoMassFromDensity = (lowerV == "true" || lowerV == "1");
+                                    } else if (k == "Mass") {
+                                        holder.HasMass = true;
+                                        if (!TryParseFloatStrict(v, holder.Mass)) {
+                                            holder.BadBodyNumericFields.emplace_back("Mass", v);
+                                        }
+                                    } else if (k == "LinearDamping") {
+                                        holder.HasLinearDamping = true;
+                                        if (!TryParseFloatStrict(v, holder.LinearDamping)) {
+                                            holder.BadBodyNumericFields.emplace_back("LinearDamping", v);
+                                        }
+                                    } else if (k == "AngularDamping") {
+                                        holder.HasAngularDamping = true;
+                                        if (!TryParseFloatStrict(v, holder.AngularDamping)) {
+                                            holder.BadBodyNumericFields.emplace_back("AngularDamping", v);
+                                        }
+                                    } else if (k == "GravityFactor" || k == "MaxLinearVelocity" || k == "MaxAngularVelocity") {
+                                        float fv = 0.0f;
+                                        if (!TryParseFloatStrict(v, fv)) {
+                                            holder.BadBodyNumericFields.emplace_back(k, v);
+                                        }
+                                    } else if (k == "CenterOfMassOffset") {
+                                        float vv[3]{};
+                                        if (!TryParseVecFloatsStrict(v, 3, vv)) {
+                                            holder.BadBodyNumericFields.emplace_back(k, v);
+                                        }
+                                    }
+                                }
+                            } else if (sec.SectionName == "CollisionShape3D" || sec.SectionName == "CollisionShape") {
+                                LintColliderShapeData cs;
+                                cs.FieldPrefix = sec.SectionName;
+                                for (const auto& line : sec.Lines) {
+                                    std::string k, v;
+                                    if (!CodecYaml::TrySplitKeyValue(line, k, v)) continue;
+                                    ParseColliderLineKV(k, StripQuotesCopy(v), cs);
+                                }
+                                holder.Shapes.push_back(std::move(cs));
+                            } else if (sec.SectionName == "CompoundCollider3D") {
+                                std::map<std::string, LintColliderShapeData> subShapes;
+                                for (const auto& line : sec.Lines) {
+                                    std::string k, v;
+                                    if (!CodecYaml::TrySplitKeyValue(line, k, v)) continue;
+                                    v = StripQuotesCopy(v);
+                                    const size_t sep = k.find_last_of("._");
+                                    if (sep == std::string::npos) continue;
+                                    const std::string pfx = k.substr(0, sep);
+                                    const std::string field = k.substr(sep + 1);
+                                    auto& sub = subShapes[pfx];
+                                    sub.FieldPrefix = "CompoundCollider3D." + pfx;
+                                    ParseColliderLineKV(field, v, sub);
+                                }
+                                for (auto& [pfx, sub] : subShapes) {
+                                    (void)pfx;
+                                    holder.Shapes.push_back(std::move(sub));
+                                }
+                            } else if (IsJointComponentName(sec.SectionName)) {
+                                LintJointData joint;
+                                joint.ComponentName = sec.SectionName;
+                                for (const auto& line : sec.Lines) {
+                                    std::string k, v;
+                                    if (!CodecYaml::TrySplitKeyValue(line, k, v)) continue;
+                                    if (k == "ConnectedEntityUUID") {
+                                        if (!TryParseU64Strict(v, joint.ConnectedEntityUUID)) {
+                                            joint.HasBadConnectedUUID = true;
+                                        }
+                                    }
+                                }
+                                holder.Joints.push_back(std::move(joint));
+                            }
+                        }
+                        holders.push_back(std::move(holder));
+                    }
+
+                    ValidatePhysicsHolders(holders, snapshot, validNonEditorUUIDs, outDiagnostics);
+                } else if (extLower == ".kiteasset" && AssetDSL::PeekAssetKindFromFile(file.AbsolutePath) == AssetKind::Prefab) {
+                    const std::string text = FileSystem::ReadTextFile(file.AbsolutePath);
+                    AssetDocument dsl;
+                    if (!AssetDSL::ParseSource(text, dsl) || !dsl.Root || dsl.Kind != AssetKind::Prefab) continue;
+
+                    std::unordered_map<uint64_t, bool> directEdOnly;
+                    std::unordered_map<uint64_t, uint64_t> parentMap;
+                    std::unordered_map<uint64_t, const AssetBlock*> nodeBlocks;
+                    for (const auto& child : dsl.Root->Children) {
+                        if (!child || (child->Type != "Node" && child->Type != "AddedNode")) continue;
+                        const uint64_t nid = child->GetUInt64("nodeUUID", 0);
+                        const uint64_t pid = child->GetUInt64("parentUUID", 0);
+                        parentMap[nid] = pid;
+                        nodeBlocks[nid] = child.get();
+                        bool ed = false;
+                        for (const auto& cBlk : child->Children) {
+                            if (!cBlk || cBlk->Type != "Component") continue;
+                            std::string cName = cBlk->GetString("type", "");
+                            if (cName.empty()) cName = cBlk->GetString("name", "");
+                            if (cName == "EntityStateComponent") {
+                                for (const auto& pBlk : cBlk->Children) {
+                                    if (pBlk && pBlk->Type == "Property" && pBlk->GetString("path") == "EditorOnly") {
+                                        ed = pBlk->GetBool("value", false);
+                                    }
+                                }
+                            }
+                        }
+                        directEdOnly[nid] = ed;
+                    }
+
+                    std::unordered_map<uint64_t, bool> effectiveEdOnly;
+                    std::function<bool(uint64_t, int)> isEdOnly = [&](uint64_t nid, int depth) -> bool {
+                        if (const auto it = effectiveEdOnly.find(nid); it != effectiveEdOnly.end()) return it->second;
+                        if (depth > 256) return directEdOnly[nid];
+                        bool res = directEdOnly[nid];
+                        if (!res) {
+                            if (const auto pIt = parentMap.find(nid); pIt != parentMap.end() && pIt->second != 0 && pIt->second != nid) {
+                                res = isEdOnly(pIt->second, depth + 1);
+                            }
+                        }
+                        effectiveEdOnly[nid] = res;
+                        return res;
+                    };
+
+                    std::unordered_set<uint64_t> validNonEditorUUIDs;
+                    std::vector<LintPhysicsHolder> holders;
+                    for (const auto& [nid, blk] : nodeBlocks) {
+                        const bool ed = isEdOnly(nid, 0);
+                        if (!ed && nid != 0) validNonEditorUUIDs.insert(nid);
+
+                        LintPhysicsHolder holder;
+                        holder.SourcePath = file.RelativePath;
+                        holder.SourceDirRel = dirRel;
+                        holder.NodeLabel = "PrefabNode[" + std::to_string(nid) + "]";
+                        holder.SelfUUID = nid;
+                        holder.ParentUUID = parentMap[nid];
+                        holder.EditorOnly = ed;
+                        holder.Provenance = prov;
+
+                        for (const auto& cBlk : blk->Children) {
+                            if (!cBlk || cBlk->Type != "Component") continue;
+                            std::string cName = cBlk->GetString("type", "");
+                            if (cName.empty()) cName = cBlk->GetString("name", "");
+                            if (cName.empty()) continue;
+
+                            if (cName == "MeshInstance3D") {
+                                for (const auto& pBlk : cBlk->Children) {
+                                    if (!pBlk || pBlk->Type != "Property") continue;
+                                    const std::string pp = pBlk->GetString("path");
+                                    const std::string pv = StripQuotesCopy(pBlk->GetString("value", ""));
+                                    if ((pp == "AssetPath" || pp == "MeshPath") && !pv.empty()) holder.MeshRef = pv;
+                                }
+                            } else if (cName == "RigidBody3D") {
+                                holder.HasRigidBody = true;
+                                for (const auto& pBlk : cBlk->Children) {
+                                    if (!pBlk || pBlk->Type != "Property") continue;
+                                    const std::string pp = pBlk->GetString("path");
+                                    const std::string pv = StripQuotesCopy(pBlk->GetString("value", ""));
+                                    if (pp == "MotionType") {
+                                        holder.MotionType = pv;
+                                        holder.HasMotionType = true;
+                                    } else if (pp == "IsDynamic") {
+                                        holder.IsDynamicLegacy = pBlk->GetBool("value", true);
+                                    } else if (pp == "AutoMassFromDensity") {
+                                        holder.AutoMassFromDensity = pBlk->GetBool("value", false);
+                                    } else if (pp == "Mass") {
+                                        holder.HasMass = true;
+                                        if (!TryParseFloatStrict(pv, holder.Mass)) {
+                                            holder.BadBodyNumericFields.emplace_back("Mass", pv);
+                                        }
+                                    } else if (pp == "LinearDamping") {
+                                        holder.HasLinearDamping = true;
+                                        if (!TryParseFloatStrict(pv, holder.LinearDamping)) {
+                                            holder.BadBodyNumericFields.emplace_back("LinearDamping", pv);
+                                        }
+                                    } else if (pp == "AngularDamping") {
+                                        holder.HasAngularDamping = true;
+                                        if (!TryParseFloatStrict(pv, holder.AngularDamping)) {
+                                            holder.BadBodyNumericFields.emplace_back("AngularDamping", pv);
+                                        }
+                                    }
+                                }
+                            } else if (cName == "CollisionShape3D" || cName == "CollisionShape") {
+                                LintColliderShapeData cs;
+                                cs.FieldPrefix = cName;
+                                for (const auto& pBlk : cBlk->Children) {
+                                    if (!pBlk || pBlk->Type != "Property") continue;
+                                    ParseColliderLineKV(pBlk->GetString("path"), StripQuotesCopy(pBlk->GetString("value", "")), cs);
+                                }
+                                holder.Shapes.push_back(std::move(cs));
+                            } else if (cName == "CompoundCollider3D") {
+                                std::map<std::string, LintColliderShapeData> subShapes;
+                                for (const auto& pBlk : cBlk->Children) {
+                                    if (!pBlk || pBlk->Type != "Property") continue;
+                                    const std::string pp = pBlk->GetString("path");
+                                    const size_t sep = pp.find_last_of("._");
+                                    if (sep == std::string::npos) continue;
+                                    const std::string pfx = pp.substr(0, sep);
+                                    const std::string field = pp.substr(sep + 1);
+                                    auto& sub = subShapes[pfx];
+                                    sub.FieldPrefix = "CompoundCollider3D." + pfx;
+                                    ParseColliderLineKV(field, StripQuotesCopy(pBlk->GetString("value", "")), sub);
+                                }
+                                for (auto& [pfx, sub] : subShapes) {
+                                    (void)pfx;
+                                    holder.Shapes.push_back(std::move(sub));
+                                }
+                            } else if (IsJointComponentName(cName)) {
+                                LintJointData joint;
+                                joint.ComponentName = cName;
+                                for (const auto& pBlk : cBlk->Children) {
+                                    if (!pBlk || pBlk->Type != "Property") continue;
+                                    if (pBlk->GetString("path") == "ConnectedEntityUUID") {
+                                        const std::string pv = StripQuotesCopy(pBlk->GetString("value", ""));
+                                        if (!TryParseU64Strict(pv, joint.ConnectedEntityUUID)) {
+                                            joint.HasBadConnectedUUID = true;
+                                        }
+                                    }
+                                }
+                                holder.Joints.push_back(std::move(joint));
+                            }
+                        }
+                        holders.push_back(std::move(holder));
+                    }
+
+                    ValidatePhysicsHolders(holders, snapshot, validNonEditorUUIDs, outDiagnostics);
+                }
+            }
         }
 
     } // namespace
@@ -278,6 +1311,7 @@ namespace Kite {
 
         for (const auto& edge : graph.Edges) {
             if (edge.Requirement != AssetEdgeRequirement::OptionalWithFallback) continue;
+            if (edge.TargetKind == CookTargetKind::PhysicsMaterial) continue; // Reported with physics rule P003
             if (edge.TargetPath.empty() || edge.TargetPath.rfind("rt://", 0) == 0 ||
                 edge.TargetPath.rfind("builtin://", 0) == 0 || edge.TargetPath.rfind("inline:", 0) == 0) {
                 continue;
@@ -411,6 +1445,8 @@ namespace Kite {
                 }
             }
         }
+
+        ValidatePhysicsAssets(snapshot, graph, report.Diagnostics);
 
         std::sort(report.Diagnostics.begin(), report.Diagnostics.end(),
                   [](const CookGraphDiagnostic& a, const CookGraphDiagnostic& b) {

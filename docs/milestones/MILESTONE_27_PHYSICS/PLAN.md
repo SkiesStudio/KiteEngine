@@ -170,7 +170,7 @@ Milestone 27 turns KiteEngine's Physics stack into a **deterministic, header-iso
 - [x] **M27-D3.1 (`C27-12`) — `CookGraphBuilder`, `DerivedCacheStore` & `KTPK` v2 Physics Wiring:**
   - Track `CollisionShape3D` / `PhysicsMaterial` / `PhysicsRagdoll` asset edges in `CookGraphBuilder.cpp`, prune `EditorOnly` colliders, cache cooked shapes under SHA-256 `DerivedProductKey` in `DerivedCacheStore`, record `CookManifest` mappings, and pack `.kitephys` blobs into `KTPK` v2.
   - **Acceptance:** Packaged Runtime loads cooked `.kitephys` shapes directly from `Data.kitepak` without rebuilding BVH; incremental re-cook hits cache cleanly.
-- [ ] **M27-D3.2 (`C27-12`) — `AssetLinter` Physics Validation (`P001`–`P005`):**
+- [x] **M27-D3.2 (`C27-12`) — `AssetLinter` Physics Validation (`P001`–`P005`):**
   - Add rules `P001`–`P005` into [`AssetLinter.cpp`](../../../Engine/Cooker/src/AssetLinter.cpp) and verify `KiteCooker` JSON v1 diagnostics + exit codes and Editor preflight integration.
   - **Acceptance:** Invalid scene containing Dynamic `MeshShape` triggers `P001` Error and non-zero `KiteCooker` exit code.
 

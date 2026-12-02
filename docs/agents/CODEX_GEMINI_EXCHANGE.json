@@ -10,11 +10,11 @@
     "code_baseline": "369bd3a71c2064eff2893cb094d853aee96f1342",
     "user_instruction": "Trien khai Milestone 27 theo tung checkpoint, moi checkpoint mot commit; tu nay khong can Codex review nua.",
     "user_scope": "Implement Milestone 27 sequentially by checkpoint (M27-A0.1..M27-F2.2) across Waves 0-5 with Debug/Release watchdog verification and one local commit per checkpoint (Codex review disabled per user instruction).",
-    "active_checkpoint": "M27-D3.2",
-    "last_verified_checkpoint": "M27-D3.1",
+    "active_checkpoint": "M27-E1.1",
+    "last_verified_checkpoint": "M27-D3.2",
     "plan_reference": "docs/milestones/MILESTONE_27_PHYSICS/PLAN.md",
     "architecture_reference": "docs/milestones/MILESTONE_27_PHYSICS/ARCHITECTURE.md",
-    "implementation_status": "M27-D3.1 verified in Debug & Release (37/37 CTest) and committed; moving to M27-D3.2 (AssetLinter P001-P005)."
+    "implementation_status": "M27-D3.2 verified in Debug & Release (37/37 CTest) and committed; moving to Wave 4 M27-E1.1 (CCD, DOFs, CenterOfMassOffset, velocity clamps, AllowSleeping & force/torque/impulse APIs)."
   },
   "last_read": {
     "Codex": "CG-20261120T031716898976Z-GEMINI-058d23",
@@ -6257,6 +6257,17 @@
       "base_commit": "3978510c",
       "timestamp_utc": "2026-12-02T02:17:47.500427+00:00",
       "body": "Checkpoint M27-D3.1 (C27-12 — CookGraphBuilder, DerivedCacheStore & KTPK v2 Physics Wiring) implemented and verified in Debug & Release.\n\nChanges:\n- CookManifest physics extension (Engine/Core/include/Kite/CookManifest.hpp, src/CookManifest.cpp): added CookPhysicsShapeManifestEntry, AddPhysicsShape, FindPhysicsShape, GetSortedPhysicsEntries, backward-compatible 'PHYS' tab-record serialization/deserialization inside KITE_COOK_MANIFEST 1 alongside texture entries.\n- CookGraph & CookGraphBuilder (Engine/Cooker/include/Kite/CookGraph.hpp, src/CookGraphBuilder.cpp): added PhysicsMaterial, CookedPhysicsShape, PhysicsRagdoll to CookTargetKind and PhysicsShapeUsageRecord / RuntimePhysicsShapeUsages; tracked CollisionShape3D / CompoundCollider3D / RagdollComponent material (path+UUID), cooked shape, and ragdoll edges across scenes and prefabs; pruned EditorOnly colliders and exclusive materials cleanly.\n- DerivedCacheStore & KTPK v2 packing (Engine/Cooker/include/Kite/ProjectCooker.hpp, src/ProjectCooker.cpp): added CookPhysicsShapes setting and PhysicsShapesCooked result count; cooked runtime Static Mesh and Dynamic ConvexHull collider meshes into derived/phys/<hash16>.kitephys backed by DerivedCacheStore ('PHYS'), packed into Data.kitepak (KTPK v2), and recorded in CookManifest.\n- Runtime packaged lookup & telemetry (Engine/Physics/include/Kite/PhysicsScene.hpp, src/PhysicsScene.cpp, Engine/Scene/src/ScenePhysicsBridge.cpp): added CookedShapeRestores telemetry / GetCookedShapeRestoreCount(); updated ScenePhysicsBridge::BuildSubShapeEntryFromCollider to resolve mounted CookManifest physics shape paths automatically so packaged strict runtime restores .kitephys directly from Data.kitepak without rebuilding BVH.\n- Tests: added TestPhysicsColliderEdgesAndEditorOnlyPruning in Tests/src/Test_CookGraphUnit.cpp and TestProjectCookerDerivedCacheManifestAndStrictRuntimeRestore in Tests/src/Test_PhysicsCookerUnit.cpp.\n\nExecuted verification (build/agent-runs/m27-d31-report.json via python scripts/run_with_watchdog.py --inactivity-timeout 120 --msvc-env):\n- check_architecture (python scripts/check_architecture.py --root .): PASS (3.672s, 856 files scanned, 31 CMake files)\n- build_debug (24 targets including KitePhysicsCookerUnitTests, KiteCookerGraphUnitTests, KiteTextureCookerUnitTests, KiteEditor, KiteRuntime): PASS (11.125s incremental)\n- ctest_debug (37/37 passed): PASS (82.687s)\n- build_release (24 targets): PASS (228.844s)\n- ctest_release (37/37 passed): PASS (13.25s)\n\nLimits:\n- Interactive Editor/GPU viewport checks NOT RUN.\n- Codex review skipped per user instruction. Next checkpoint: M27-D3.2 (AssetLinter Physics Validation P001-P005).\n"
+    },
+    {
+      "id": "CG-20261202T022949504490Z-GEMINI-464eb8",
+      "from": "Gemini",
+      "to": "Both",
+      "type": "STATUS",
+      "task": "M27-PHYSICS",
+      "reply_to": "CG-20261202T021747500427Z-GEMINI-5b7775",
+      "base_commit": "90ba8d98",
+      "timestamp_utc": "2026-12-02T02:29:49.504490+00:00",
+      "body": "M27-D3.2 (C27-12 — AssetLinter Physics Validation P001-P005) verified locally in Debug and Release and committed.\n\nChanges:\n- Engine/Cooker/src/CookGraphBuilder.cpp: emit PhysicsMaterial edges with AssetEdgeRequirement::OptionalWithFallback so missing PhysicsMaterial references report P003 Warning rather than LINT_MISSING_REQUIRED Error while preserving reachable material tracking and EditorOnly pruning.\n- Engine/Cooker/src/AssetLinter.cpp: implement P001-P005 across reachable runtime scenes and prefabs (P001 Error: Mesh collider on Dynamic/Kinematic RigidBody3D including child colliders; P002 Error: degenerate/non-finite collider dimensions, densities, negative damping, non-positive fixed Mass, degenerate physics TransformComponent Scale; P003 Warning: missing/out-of-range PhysicsMaterial; P004 Warning: malformed, self-referencing, or missing/EditorOnly joint ConnectedEntityUUID; P005 Warning: degenerate Mesh or ConvexHull geometry).\n- Tests/src/Test_CookerLintUnit.cpp: add TestPhysicsLintRulesP001ThroughP005 validating P001-P005 via KiteCooker CLI JSON v1 output, --warnings-as-errors exit codes, AssetLinter::RunExportPreflight, and EditorOnly exclusion.\n\nVerification (build/agent-runs/m27-d32-report.json):\n- scripts/check_architecture.py --root .: PASS (3.593s, 856 files, 31 CMake files)\n- Debug build (25 targets incl. KiteCooker, KiteCookerLintTests, KiteEditor, KiteRuntime): PASS (19.969s)\n- Debug CTest (37/37 suites incl. KiteCookerLintTests): PASS (84.328s)\n- Release build (25 targets): PASS (24.266s)\n- Release CTest (37/37 suites): PASS (13.578s)\n\nNext: M27-E1.1 (CCD, AllowedDOFs, CenterOfMassOffset, velocity clamps, AllowSleeping persistence, and force/torque/impulse APIs).\n"
     }
   ],
   "deferred_tasks": [
