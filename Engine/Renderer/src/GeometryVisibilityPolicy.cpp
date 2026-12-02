@@ -212,7 +212,7 @@ namespace Kite {
                 layout.ShaderStages = nri::StageBits::COMPUTE_SHADER;
                 layout.RootDescriptors.push_back({ 0u, nri::DescriptorType::CONSTANT_BUFFER, nri::StageBits::COMPUTE_SHADER });
                 auto& s2 = AddSet(layout, ShaderRegisterSpace::SharedSceneOrPassLocal);
-                AddRange(s2, nri::DescriptorType::TEXTURE, 0, 1, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s2, nri::DescriptorType::TEXTURE, 3, 1, nri::StageBits::COMPUTE_SHADER);
                 AddRange(s2, nri::DescriptorType::STORAGE_STRUCTURED_BUFFER, 0, 3, nri::StageBits::COMPUTE_SHADER);
                 auto& s8 = AddSet(layout, ShaderRegisterSpace::GeometryAndVisibility);
                 AddRange(s8, nri::DescriptorType::STRUCTURED_BUFFER, 0, 1, nri::StageBits::COMPUTE_SHADER);
@@ -228,6 +228,8 @@ namespace Kite {
                 AddRange(s8, nri::DescriptorType::STRUCTURED_BUFFER, 0, 4, nri::StageBits::COMPUTE_SHADER);
                 auto& s9 = AddSet(layout, ShaderRegisterSpace::BindlessMaterials);
                 AddRange(s9, nri::DescriptorType::TEXTURE, 2048, 2048, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s9, nri::DescriptorType::TEXTURE, 16, 64, nri::StageBits::COMPUTE_SHADER);
+                AddRange(s9, nri::DescriptorType::STRUCTURED_BUFFER, 0, 1, nri::StageBits::COMPUTE_SHADER);
                 AddRange(s9, nri::DescriptorType::SAMPLER, 2600, 16, nri::StageBits::COMPUTE_SHADER);
                 break;
             }

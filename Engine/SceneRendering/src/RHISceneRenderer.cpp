@@ -2,6 +2,7 @@
 #include "RHISceneRendererPasses.hpp"
 #include "Passes/CaptureCoordinator.hpp"
 #include "Passes/ClusterLightCullPass.hpp"
+#include "Passes/DecalBufferPass.hpp"
 #include "Passes/DDGIPass.hpp"
 #include "Passes/EnvironmentCoordinator.hpp"
 #include "Passes/ForwardOpaquePass.hpp"
@@ -121,6 +122,7 @@ namespace Kite {
           m_GeometrySurfacePass(std::make_unique<Passes::GeometrySurfacePass>()),
           m_ClusterLightCullPass(std::make_unique<Passes::ClusterLightCullPass>()),
           m_ClusterLightCuller(std::make_unique<ClusterLightCuller>()),
+          m_DecalBufferPass(std::make_unique<Passes::DecalBufferPass>()),
           m_VisibilityBufferScenePass(std::make_unique<Passes::VisibilityBufferScenePass>()) {
         m_EnvironmentCoordinator->SetCaptureCoordinator(m_CaptureCoordinator.get());
         m_ForwardOpaquePass->SetDependencies(
@@ -276,6 +278,10 @@ namespace Kite {
         if (!m_VisibilityBufferScenePass || !m_VisibilityBufferScenePass->Init()) {
             KITE_CORE_WARN("RHISceneRenderer: VisibilityBuffer GPU resources are unavailable; using Forward fallback");
         }
+        if (m_DecalBufferPass && !m_DecalBufferPass->Init(device)) {
+            KITE_CORE_WARN("RHISceneRenderer: DecalBufferPass init failed ({0}); projected decals will fall back to base surface",
+                           m_DecalBufferPass->GetDiagnostic());
+        }
         {
             RHI::RHISkinningPalettePoolDesc skinPoolDesc{};
             skinPoolDesc.DebugName = "SceneRendererSkinningPool";
@@ -411,6 +417,7 @@ namespace Kite {
         if (m_SkyboxAndResolvePass) m_SkyboxAndResolvePass->Shutdown();
         if (m_ClusterLightCullPass) m_ClusterLightCullPass->SetFrameInputs({});
         if (m_ClusterLightCuller) m_ClusterLightCuller->Shutdown();
+        if (m_DecalBufferPass) m_DecalBufferPass->Shutdown();
         if (m_VisibilityBufferScenePass) m_VisibilityBufferScenePass->Shutdown();
         m_LastEffectiveViewRoute = {};
         m_LastReceiverSurfaceStats = {};
@@ -448,8 +455,20 @@ namespace Kite {
         m_ExternalDepthTarget = nullptr;
         m_Stage1ReceiverNormalFallback.Shutdown();
         m_Stage1ReceiverMaskFallback.Shutdown();
+        m_DecalDBufferBaseColorFallback.Shutdown();
+        m_DecalDBufferNormalFallback.Shutdown();
+        m_DecalDBufferRoughMetalFallback.Shutdown();
+        m_DecalCorrespondenceFallback.Shutdown();
         m_LastStage1ReceiverNormal = nullptr;
         m_LastStage1ReceiverMask = nullptr;
+        m_LastDecalDBufferBaseColor = nullptr;
+        m_LastDecalDBufferNormal = nullptr;
+        m_LastDecalDBufferRoughMetal = nullptr;
+        m_LastDecalCorrespondence = nullptr;
+        m_LastDecalDBufferLayout = RHIResourceLayout::ShaderResourceStorage;
+        m_LastDecalDispatchWidth = 0u;
+        m_LastDecalDispatchHeight = 0u;
+        m_SimulateBindlessTierZeroForTest = false;
         m_LastOpaqueSceneNormal = nullptr;
         m_LastFullResCopyCount = 0;
         m_MaterialTextures.Clear();
@@ -972,6 +991,51 @@ namespace Kite {
 
     const RHI::RHITexture* RHISceneRenderer::GetLastStage1ReceiverLayerMaskTexture() const {
         return m_LastStage1ReceiverMask;
+    }
+
+    const RHI::RHITexture* RHISceneRenderer::GetLastDecalDBufferBaseColorTexture() const {
+        return m_LastDecalDBufferBaseColor;
+    }
+
+    const RHI::RHITexture* RHISceneRenderer::GetLastDecalDBufferNormalTexture() const {
+        return m_LastDecalDBufferNormal;
+    }
+
+    const RHI::RHITexture* RHISceneRenderer::GetLastDecalDBufferRoughMetalTexture() const {
+        return m_LastDecalDBufferRoughMetal;
+    }
+
+    const RHI::RHITexture* RHISceneRenderer::GetLastDecalCorrespondenceTexture() const {
+        return m_LastDecalCorrespondence;
+    }
+
+    RHI::RHIResourceLayout RHISceneRenderer::GetLastDecalDBufferResourceLayout() const {
+        return m_LastDecalDBufferLayout;
+    }
+
+    DecalOverflowTelemetry RHISceneRenderer::GetLastDecalOverflowTelemetry() const {
+        return m_DecalBufferPass ? m_DecalBufferPass->GetLatestTelemetry() : DecalOverflowTelemetry{};
+    }
+
+    bool RHISceneRenderer::ReadbackLastDecalTileCullForTest(std::vector<uint32_t>& outTileCounts,
+                                                          std::vector<uint32_t>& outTileIndices,
+                                                          DecalOverflowTelemetry& outTelemetry,
+                                                          uint32_t* outTileCountX,
+                                                          uint32_t* outTileCountY) const {
+        outTileCounts.clear();
+        outTileIndices.clear();
+        outTelemetry = {};
+        if (!m_DecalBufferPass || m_LastDecalDispatchWidth == 0u || m_LastDecalDispatchHeight == 0u) {
+            return false;
+        }
+        if (outTileCountX) {
+            *outTileCountX = std::max(1u, (m_LastDecalDispatchWidth + kDecalTileSizePx - 1u) / kDecalTileSizePx);
+        }
+        if (outTileCountY) {
+            *outTileCountY = std::max(1u, (m_LastDecalDispatchHeight + kDecalTileSizePx - 1u) / kDecalTileSizePx);
+        }
+        return m_DecalBufferPass->ReadbackLastDispatchForTest(
+            m_LastDecalDispatchWidth, m_LastDecalDispatchHeight, outTileCounts, outTileIndices, outTelemetry);
     }
 
     const RHI::RHITexture* RHISceneRenderer::GetLastOpaqueSceneNormalTexture() const {

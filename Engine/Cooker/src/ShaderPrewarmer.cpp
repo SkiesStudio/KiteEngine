@@ -296,6 +296,14 @@ namespace Kite {
                 } },
                 { "VisBufferStage1Extract.hlsl", {
                     { "CSMain", S::Compute }
+                } },
+                { "DecalTileCullCS.hlsl", {
+                    { "CSClearTelemetry", S::Compute },
+                    { "CSMain", S::Compute }
+                } },
+                { "DecalProjectCS.hlsl", {
+                    { "CSMain", S::Compute, { { "KITE_BINDLESS_CUBE_CAPACITY", "64" } } },
+                    { "CSMain", S::Compute, { { "KITE_BINDLESS_CUBE_CAPACITY", "32" } } }
                 } }
             };
         }
@@ -824,6 +832,27 @@ namespace Kite {
                     if (!prewarmInlineEntries(wrapMultiline(std::move(visStage1Src)), "VisBufferStage1Extract.hlsl", {
                             { "CSMain", RHI::RHIShaderStage::Compute }
                         }, "InlineVisBufferStage1Extract")) {
+                        return result;
+                    }
+                }
+                std::string decalTileCullSrc;
+                if (ReadFileTextRaw(request.ShaderDirectory / "DecalTileCullCS.hlsl", decalTileCullSrc)) {
+                    ReplaceAllInPlace(decalTileCullSrc, "#include \"DecalCommon.hlsli\"", decalCommon);
+                    if (!prewarmInlineEntries(wrapMultiline(std::move(decalTileCullSrc)), "DecalTileCullCS.hlsl", {
+                            { "CSClearTelemetry", RHI::RHIShaderStage::Compute },
+                            { "CSMain", RHI::RHIShaderStage::Compute }
+                        }, "InlineDecalTileCullCS")) {
+                        return result;
+                    }
+                }
+                std::string decalProjectSrc;
+                if (ReadFileTextRaw(request.ShaderDirectory / "DecalProjectCS.hlsl", decalProjectSrc)) {
+                    ReplaceAllInPlace(decalProjectSrc, "#include \"DecalCommon.hlsli\"", decalCommon);
+                    if (!prewarmInlineEntries(wrapMultiline(std::move(decalProjectSrc)), "DecalProjectCS.hlsl", {
+                            { "CSMain", RHI::RHIShaderStage::Compute, { { "KITE_BINDLESS_CUBE_CAPACITY", "64" } } },
+                            { "CSMain", RHI::RHIShaderStage::Compute, { { "KITE_BINDLESS_CUBE_CAPACITY", "32" } } },
+                            { "CSMain", RHI::RHIShaderStage::Compute, { { "KITE_BINDLESS_CUBE_CAPACITY", "8" } } }
+                        }, "InlineDecalProjectCS")) {
                         return result;
                     }
                 }

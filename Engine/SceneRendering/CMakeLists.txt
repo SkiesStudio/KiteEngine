@@ -165,6 +165,20 @@ string(REPLACE "#include \"GPUInstanceCommon.hlsli\"" "${KITE_GPU_INSTANCE_COMMO
 string(REPLACE "\n" "\n)KITE_VIS_S1\"\nR\"KITE_VIS_S1(" KITE_VIS_BUFFER_STAGE1_EXTRACT_SOURCE "${KITE_VIS_BUFFER_STAGE1_EXTRACT_SOURCE}")
 configure_file(src/VisBufferStage1ExtractSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/VisBufferStage1ExtractSource.hpp" @ONLY)
 
+set(decal_tile_cull_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/DecalTileCullCS.hlsl")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${decal_tile_cull_source}" "${decal_common}")
+file(READ "${decal_tile_cull_source}" KITE_DECAL_TILE_CULL_CS_SOURCE)
+string(REPLACE "#include \"DecalCommon.hlsli\"" "${KITE_DECAL_COMMON}" KITE_DECAL_TILE_CULL_CS_SOURCE "${KITE_DECAL_TILE_CULL_CS_SOURCE}")
+string(REPLACE "\n" "\n)KITE_DECAL_CULL\"\nR\"KITE_DECAL_CULL(" KITE_DECAL_TILE_CULL_CS_SOURCE "${KITE_DECAL_TILE_CULL_CS_SOURCE}")
+configure_file(src/DecalTileCullCSSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/DecalTileCullCSSource.hpp" @ONLY)
+
+set(decal_project_source "${CMAKE_SOURCE_DIR}/Engine/Resources/Shaders/DecalProjectCS.hlsl")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${decal_project_source}" "${decal_common}")
+file(READ "${decal_project_source}" KITE_DECAL_PROJECT_CS_SOURCE)
+string(REPLACE "#include \"DecalCommon.hlsli\"" "${KITE_DECAL_COMMON}" KITE_DECAL_PROJECT_CS_SOURCE "${KITE_DECAL_PROJECT_CS_SOURCE}")
+string(REPLACE "\n" "\n)KITE_DECAL_PROJ\"\nR\"KITE_DECAL_PROJ(" KITE_DECAL_PROJECT_CS_SOURCE "${KITE_DECAL_PROJECT_CS_SOURCE}")
+configure_file(src/DecalProjectCSSource.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/DecalProjectCSSource.hpp" @ONLY)
+
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${vfx_uber_source}" "${vfx_pull_common}")
 file(READ "${vfx_uber_source}" KITE_NATIVE_VFX)
 string(REPLACE "#include \"VFXVertexPullCommon.hlsli\"" "${KITE_NATIVE_VFX_PULL_COMMON}" KITE_NATIVE_VFX "${KITE_NATIVE_VFX}")
@@ -223,6 +237,7 @@ add_library(KiteSceneRendering STATIC
     src/ClusterLightCuller.cpp
     src/VisibilityBufferPass.cpp
     src/Passes/VisibilityBufferScenePass.cpp
+    src/Passes/DecalBufferPass.cpp
     src/VFXMaterialBinding.cpp
     src/VFXRenderPlanner.cpp
     src/VFXCompileQueue.cpp

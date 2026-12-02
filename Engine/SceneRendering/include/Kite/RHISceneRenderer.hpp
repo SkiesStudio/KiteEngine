@@ -44,6 +44,7 @@
 #include <Kite/ReflectionService.hpp>
 #include <Kite/GIService.hpp>
 #include <Kite/GeometryVisibilityPolicy.hpp>
+#include <Kite/DecalData.hpp>
 #include <Kite/VisibilityBufferData.hpp>
 
 #include <memory>
@@ -71,6 +72,7 @@ namespace Kite {
         class SceneDrawListBuilder;
         class GeometrySurfacePass;
         class ClusterLightCullPass;
+        class DecalBufferPass;
         class VisibilityBufferScenePass;
         class VFXSimulationPass;
         class VFXViewPreparePass;
@@ -395,6 +397,18 @@ namespace Kite {
         const RHI::RHITexture* GetLastCorrespondenceTexture() const;
         const RHI::RHITexture* GetLastStage1ReceiverNormalTexture() const;
         const RHI::RHITexture* GetLastStage1ReceiverLayerMaskTexture() const;
+        const RHI::RHITexture* GetLastDecalDBufferBaseColorTexture() const;
+        const RHI::RHITexture* GetLastDecalDBufferNormalTexture() const;
+        const RHI::RHITexture* GetLastDecalDBufferRoughMetalTexture() const;
+        const RHI::RHITexture* GetLastDecalCorrespondenceTexture() const;
+        RHI::RHIResourceLayout GetLastDecalDBufferResourceLayout() const;
+        DecalOverflowTelemetry GetLastDecalOverflowTelemetry() const;
+        bool ReadbackLastDecalTileCullForTest(std::vector<uint32_t>& outTileCounts,
+                                              std::vector<uint32_t>& outTileIndices,
+                                              DecalOverflowTelemetry& outTelemetry,
+                                              uint32_t* outTileCountX = nullptr,
+                                              uint32_t* outTileCountY = nullptr) const;
+        void SetSimulateBindlessTierZeroForTest(bool enabled) { m_SimulateBindlessTierZeroForTest = enabled; }
         const RHI::RHITexture* GetLastOpaqueSceneNormalTexture() const;
         SkyboxComponent& GetSkyboxParameters();
         nri::Pipeline* GetSkyboxPipeline() const;
@@ -569,8 +583,19 @@ namespace Kite {
         RHI::RHITexture* m_ExternalDepthTarget = nullptr;
         RHI::RHITexture m_Stage1ReceiverNormalFallback;
         RHI::RHITexture m_Stage1ReceiverMaskFallback;
+        RHI::RHITexture m_DecalDBufferBaseColorFallback;
+        RHI::RHITexture m_DecalDBufferNormalFallback;
+        RHI::RHITexture m_DecalDBufferRoughMetalFallback;
+        RHI::RHITexture m_DecalCorrespondenceFallback;
         const RHI::RHITexture* m_LastStage1ReceiverNormal = nullptr;
         const RHI::RHITexture* m_LastStage1ReceiverMask = nullptr;
+        const RHI::RHITexture* m_LastDecalDBufferBaseColor = nullptr;
+        const RHI::RHITexture* m_LastDecalDBufferNormal = nullptr;
+        const RHI::RHITexture* m_LastDecalDBufferRoughMetal = nullptr;
+        const RHI::RHITexture* m_LastDecalCorrespondence = nullptr;
+        RHI::RHIResourceLayout m_LastDecalDBufferLayout = RHI::RHIResourceLayout::ShaderResourceStorage;
+        uint32_t m_LastDecalDispatchWidth = 0u;
+        uint32_t m_LastDecalDispatchHeight = 0u;
         const RHI::RHITexture* m_LastOpaqueSceneNormal = nullptr;
         RenderTransientCache m_TransientCache;
         RenderTransientBorrowScope m_TransientScope;
@@ -597,9 +622,11 @@ namespace Kite {
         std::unique_ptr<Passes::GeometrySurfacePass> m_GeometrySurfacePass;
         std::unique_ptr<Passes::ClusterLightCullPass> m_ClusterLightCullPass;
         std::unique_ptr<ClusterLightCuller> m_ClusterLightCuller;
+        std::unique_ptr<Passes::DecalBufferPass> m_DecalBufferPass;
         std::unique_ptr<Passes::VisibilityBufferScenePass> m_VisibilityBufferScenePass;
         EffectiveViewRouteDecision m_LastEffectiveViewRoute{};
         ReceiverSurfaceStats m_LastReceiverSurfaceStats{};
+        bool m_SimulateBindlessTierZeroForTest = false;
         RHI::RHISkinningPalettePool m_SkinningPalettePool;
 
         struct GPUTimestampSlot {

@@ -17,6 +17,15 @@
 #define KITE_DECAL_NORMAL_BLEND_RNM    0u
 #define KITE_DECAL_NORMAL_BLEND_LINEAR 1u
 
+#define KITE_DECAL_MAT_FLAG_TWO_SIDED    4u
+#define KITE_DECAL_MAT_FLAG_HAS_ALBEDO   8u
+#define KITE_DECAL_MAT_FLAG_HAS_NORMAL   16u
+#define KITE_DECAL_MAT_FLAG_HAS_ROUGH    32u
+#define KITE_DECAL_MAT_FLAG_HAS_METAL    64u
+#define KITE_DECAL_MAT_FLAG_HAS_AO       128u
+#define KITE_DECAL_MAT_FLAG_HAS_EMISSIVE 256u
+#define KITE_DECAL_MAT_FLAG_PACKED_ORM   512u
+
 // Byte-locked 160-byte GPU decal volume descriptor.
 struct GPUDecalVolume {
     float4 WorldToLocalRow0;      // xyz + translation column, transforms WS -> [-0.5, 0.5]^3 local OBB
@@ -85,6 +94,30 @@ float3 KiteReorientDecalNormal(float3 baseNormalWS, float3 decalNormalWS, float 
     float3 n1 = baseN + float3(0.0, 0.0, 1.0);
     float3 n2 = decN * float3(-1.0, -1.0, 1.0);
     float3 rnmMixed = normalize(lerp(baseN, n1 * dot(n1, n2) / max(n1.z, 1e-4) - n2, w));
+    return normalize(lerp(rnmMixed, linearMixed, saturate(linearReplaceWeight)));
+}
+
+// Surface-frame rotationally invariant world-space RNM + LinearBlend helper.
+float3 KiteReorientDecalNormalOnSurface(
+    float3 geomNormalWS,
+    float3 baseNormalWS,
+    float3 decalNormalWS,
+    float weight,
+    float linearReplaceWeight) {
+    float3 geomN = normalize(geomNormalWS);
+    float3 baseN = normalize(baseNormalWS);
+    float3 decN = normalize(decalNormalWS);
+    float w = saturate(weight);
+    if (w <= 1e-4) {
+        return baseN;
+    }
+    float3 linearMixed = normalize(lerp(baseN, decN, w));
+    // Basis-free RNM relative to receiver geometric normal: rotates decal tilt around geomN onto baseN.
+    float3 n1 = baseN + geomN;
+    float3 n2 = geomN * (2.0 * dot(decN, geomN)) - decN;
+    float denom = dot(baseN, geomN) + 1.0;
+    float3 rnmTarget = (denom > 1e-4) ? normalize(n1 * (dot(n1, n2) / denom) - n2) : decN;
+    float3 rnmMixed = normalize(lerp(baseN, rnmTarget, w));
     return normalize(lerp(rnmMixed, linearMixed, saturate(linearReplaceWeight)));
 }
 
