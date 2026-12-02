@@ -1,7 +1,0 @@
-Project:
-  SchemaVersion: 2
-  Name: M15_U4E_MappedDeformation
-  StartScene: scenes/MappedDeformation.kitescene
-  AssetDirectory: assets
-  RHIBackend: Vulkan
-  Plugins:
