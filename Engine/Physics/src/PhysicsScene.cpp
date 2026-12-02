@@ -10,6 +10,9 @@
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/TaperedCylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/PlaneShape.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/DecoratedShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexShape.h>
@@ -241,7 +244,143 @@ namespace Kite {
             return "Shape";
         }
 
-        JPH::ShapeRefC BuildShapeFromDesc(const ShapeDesc& s) {
+        JPH::ShapeRefC WrapShapeWithScaleOffsetRotation(const JPH::Shape* innerShape,
+                                                        const glm::vec3& rawScale,
+                                                        const glm::vec3& rawOffset,
+                                                        const glm::quat& rawRotation,
+                                                        const char* shapeLabel) {
+            if (!innerShape) return nullptr;
+            JPH::ShapeRefC currentShape(innerShape);
+            const glm::vec3 safeScale(
+                std::max(0.005f, std::isfinite(rawScale.x) ? std::abs(rawScale.x) : 1.0f),
+                std::max(0.005f, std::isfinite(rawScale.y) ? std::abs(rawScale.y) : 1.0f),
+                std::max(0.005f, std::isfinite(rawScale.z) ? std::abs(rawScale.z) : 1.0f));
+            if (glm::any(glm::greaterThan(glm::abs(safeScale - glm::vec3(1.0f)), glm::vec3(1e-4f)))) {
+                JPH::ScaledShapeSettings scaledSettings(currentShape.GetPtr(), ToJolt(safeScale));
+                JPH::ShapeSettings::ShapeResult scaledRes = scaledSettings.Create();
+                if (scaledRes.HasError()) {
+                    KITE_CORE_ERROR("Failed to scale {0} shape: {1}", shapeLabel, scaledRes.GetError().c_str());
+                } else {
+                    currentShape = scaledRes.Get();
+                }
+            }
+            return WrapShapeWithOffsetRotation(currentShape.GetPtr(), rawOffset, rawRotation, shapeLabel);
+        }
+
+        JPH::ShapeSettings::ShapeResult BuildConvexHullResult(std::span<const glm::vec3> vertices,
+                                                              f32 maxConvexRadius,
+                                                              f32 hullTolerance,
+                                                              f32 density,
+                                                              const JPH::PhysicsMaterial* material) {
+            JPH::Array<JPH::Vec3> pts;
+            pts.reserve(vertices.size());
+            glm::vec3 minB(1e30f), maxB(-1e30f);
+            for (const glm::vec3& v : vertices) {
+                if (!IsFiniteVec3Local(v)) continue;
+                pts.push_back(ToJolt(v));
+                minB = glm::min(minB, v);
+                maxB = glm::max(maxB, v);
+            }
+            if (pts.size() < 4) {
+                JPH::ShapeSettings::ShapeResult err;
+                err.SetError("ConvexHull requires at least 4 valid vertices");
+                return err;
+            }
+
+            auto tryCreate = [&](const JPH::Array<JPH::Vec3>& candidates, float tol) {
+                JPH::ConvexHullShapeSettings settings(candidates, maxConvexRadius, material);
+                settings.mHullTolerance = std::max(1.0e-5f, tol);
+                settings.SetDensity(density);
+                return settings.Create();
+            };
+
+            JPH::ShapeSettings::ShapeResult res = tryCreate(pts, hullTolerance);
+            if (!res.HasError()) {
+                return res;
+            }
+
+            // Fallback for high-vertex meshes hitting cMaxPointsInHull (256): spatially quantize onto a bounded grid.
+            const glm::vec3 extent = glm::max(maxB - minB, glm::vec3(1e-3f));
+            const float diag = glm::length(extent);
+            const size_t gridRes = 5;
+            std::vector<bool> occupied(gridRes * gridRes * gridRes, false);
+            JPH::Array<JPH::Vec3> decimated;
+            decimated.reserve(gridRes * gridRes * gridRes);
+            for (const glm::vec3& v : vertices) {
+                if (!IsFiniteVec3Local(v)) continue;
+                const glm::vec3 norm = (v - minB) / extent;
+                const size_t ix = std::min<size_t>(gridRes - 1, static_cast<size_t>(std::max(0.0f, norm.x) * (gridRes - 1)));
+                const size_t iy = std::min<size_t>(gridRes - 1, static_cast<size_t>(std::max(0.0f, norm.y) * (gridRes - 1)));
+                const size_t iz = std::min<size_t>(gridRes - 1, static_cast<size_t>(std::max(0.0f, norm.z) * (gridRes - 1)));
+                const size_t cell = (iz * gridRes + iy) * gridRes + ix;
+                if (!occupied[cell]) {
+                    occupied[cell] = true;
+                    decimated.push_back(ToJolt(v));
+                }
+            }
+            if (decimated.size() >= 4) {
+                JPH::ShapeSettings::ShapeResult fallbackRes = tryCreate(decimated, std::max(hullTolerance, diag * 1.0e-3f));
+                if (!fallbackRes.HasError()) {
+                    return fallbackRes;
+                }
+            }
+            return res;
+        }
+
+        JPH::ShapeSettings::ShapeResult BuildMeshResult(std::span<const glm::vec3> vertices,
+                                                        std::span<const u32> indices,
+                                                        const JPH::PhysicsMaterial* material) {
+            if (vertices.size() < 3 || indices.size() < 3) {
+                JPH::ShapeSettings::ShapeResult err;
+                err.SetError("Mesh collider requires at least 3 vertices and 1 triangle");
+                return err;
+            }
+
+            JPH::VertexList joltVerts;
+            joltVerts.reserve(vertices.size());
+            std::vector<bool> validVert(vertices.size(), false);
+            for (size_t i = 0; i < vertices.size(); ++i) {
+                const glm::vec3& v = vertices[i];
+                if (IsFiniteVec3Local(v)) {
+                    joltVerts.emplace_back(v.x, v.y, v.z);
+                    validVert[i] = true;
+                } else {
+                    joltVerts.emplace_back(0.0f, 0.0f, 0.0f);
+                }
+            }
+
+            JPH::IndexedTriangleList joltTris;
+            joltTris.reserve(indices.size() / 3);
+            for (size_t i = 0; i + 2 < indices.size(); i += 3) {
+                const u32 i0 = indices[i];
+                const u32 i1 = indices[i + 1];
+                const u32 i2 = indices[i + 2];
+                if (i0 >= vertices.size() || i1 >= vertices.size() || i2 >= vertices.size()) continue;
+                if (!validVert[i0] || !validVert[i1] || !validVert[i2]) continue;
+                if (i0 == i1 || i1 == i2 || i0 == i2) continue;
+                const glm::vec3 e1 = vertices[i1] - vertices[i0];
+                const glm::vec3 e2 = vertices[i2] - vertices[i0];
+                if (glm::length(glm::cross(e1, e2)) <= 1e-8f) continue;
+                joltTris.emplace_back(i0, i1, i2, 0u);
+            }
+
+            if (joltTris.empty()) {
+                JPH::ShapeSettings::ShapeResult err;
+                err.SetError("Mesh collider contains zero valid non-degenerate triangles");
+                return err;
+            }
+
+            JPH::PhysicsMaterialList materials;
+            if (material) {
+                materials.emplace_back(material);
+            }
+            JPH::MeshShapeSettings meshSettings(std::move(joltVerts), std::move(joltTris), std::move(materials));
+            return meshSettings.Create();
+        }
+
+        JPH::ShapeRefC BuildShapeFromDesc(const ShapeDesc& s,
+                                          std::span<const glm::vec3> meshVertices = {},
+                                          std::span<const u32> meshIndices = {}) {
             const char* label = ShapeKindLabel(s.Kind);
             JPH::ShapeSettings::ShapeResult innerResult;
             glm::quat effectiveRotation = s.Rotation;
@@ -306,6 +445,13 @@ namespace Kite {
                     innerResult = JPH::PlaneShapeSettings(
                         JPH::Plane(ToJolt(s.PlaneNormal), 0.0f), joltMaterial.GetPtr(), s.PlaneHalfExtent).Create();
                     break;
+                case PhysicsShapeKind::ConvexHull:
+                    innerResult = BuildConvexHullResult(
+                        meshVertices, s.MaxConvexRadius, s.HullTolerance, safeDensity, joltMaterial.GetPtr());
+                    break;
+                case PhysicsShapeKind::Mesh:
+                    innerResult = BuildMeshResult(meshVertices, meshIndices, joltMaterial.GetPtr());
+                    break;
                 default:
                     KITE_CORE_ERROR("PhysicsScene::CreateBody unsupported ShapeKind {0}", label);
                     return nullptr;
@@ -316,6 +462,9 @@ namespace Kite {
                 return nullptr;
             }
 
+            if (s.Kind == PhysicsShapeKind::ConvexHull || s.Kind == PhysicsShapeKind::Mesh) {
+                return WrapShapeWithScaleOffsetRotation(innerResult.Get(), s.Scale, s.Offset, effectiveRotation, label);
+            }
             return WrapShapeWithOffsetRotation(innerResult.Get(), s.Offset, effectiveRotation, label);
         }
 
@@ -381,7 +530,34 @@ namespace Kite {
         }
     } // namespace
 
+    u64 BodyDesc::ComputeGeometryHash(std::span<const glm::vec3> vertices, std::span<const u32> indices) {
+        u64 h = 14695981039346656037ull;
+        auto appendBytes = [&](const void* ptr, size_t size) {
+            const auto* bytes = static_cast<const uint8_t*>(ptr);
+            for (size_t i = 0; i < size; ++i) {
+                h ^= bytes[i];
+                h *= 1099511628211ull;
+            }
+        };
+        const u64 vCount = static_cast<u64>(vertices.size());
+        const u64 iCount = static_cast<u64>(indices.size());
+        appendBytes(&vCount, sizeof(vCount));
+        if (!vertices.empty()) {
+            appendBytes(vertices.data(), vertices.size() * sizeof(glm::vec3));
+        }
+        appendBytes(&iCount, sizeof(iCount));
+        if (!indices.empty()) {
+            appendBytes(indices.data(), indices.size() * sizeof(u32));
+        }
+        return (h == 0ull) ? 1ull : h;
+    }
+
     PhysicsBodyHandle PhysicsScene::CreateBody(const BodyDesc& desc) {
+        if (desc.Shape.Kind == PhysicsShapeKind::Mesh && (desc.IsDynamic || desc.IsKinematic)) {
+            KITE_CORE_ERROR("PhysicsScene::CreateBody rejected Dynamic/Kinematic Mesh collider; Mesh shapes support Static motion only.");
+            return PhysicsBodyHandle{};
+        }
+
         ShapeDesc shapeDesc = desc.Shape;
         if (!desc.SurfaceTag.empty()) {
             const u32 tagId = SurfaceTagRegistry::Get().Register(desc.SurfaceTag);
@@ -394,9 +570,13 @@ namespace Kite {
                 shapeDesc.SurfaceTagId = tagId;
             }
         }
+        if ((shapeDesc.Kind == PhysicsShapeKind::ConvexHull || shapeDesc.Kind == PhysicsShapeKind::Mesh) &&
+            shapeDesc.GeometryHash == 0ull) {
+            shapeDesc.GeometryHash = BodyDesc::ComputeGeometryHash(desc.MeshVertices, desc.MeshIndices);
+        }
 
-        const JPH::ShapeRefC cachedShape = m_ShapeCache.GetOrCreate(shapeDesc, [](const ShapeDesc& s) {
-            return BuildShapeFromDesc(s);
+        const JPH::ShapeRefC cachedShape = m_ShapeCache.GetOrCreate(shapeDesc, [&](const ShapeDesc& s) {
+            return BuildShapeFromDesc(s, desc.MeshVertices, desc.MeshIndices);
         });
         if (!cachedShape) {
             return PhysicsBodyHandle{};

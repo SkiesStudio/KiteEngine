@@ -208,8 +208,10 @@ namespace {
         rb.GravityFactor = 0.25f;
 
         auto& col = child.AddComponent<Kite::CollisionShape3D>();
-        col.ShapeType = Kite::CollisionShapeType::Sphere;
+        col.ShapeType = Kite::CollisionShapeType::Capsule;
         col.Radius = 1.25f;
+        col.HalfHeight = 1.75f;
+        col.CapsuleAxis = 2;
         col.Offset = { 0.25f, -0.5f, 0.75f };
         col.Rotation = glm::normalize(glm::angleAxis(glm::radians(35.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
         col.Friction = 0.8f;
@@ -220,7 +222,9 @@ namespace {
         col.SurfaceTag = "MetalHull";
         col.PhysicsMaterialPath = "assets/physics/metal.kiteasset";
         col.PhysicsMaterialAsset = Kite::UUID(555666ULL);
+        col.CookedShapePath = "cooked/hull_555666.kitephys";
         col.IsTrigger = true;
+        col.AutoFitToMesh = true;
 
         // ScriptStackComponent with all 6 field maps and escaped string characters
         auto& scripts = child.AddComponent<Kite::ScriptStackComponent>();
@@ -337,6 +341,10 @@ namespace {
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::RigidBody3D>().MotionType == Kite::BodyMotionType::Kinematic, "RigidBody3D mismatch");
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::RigidBody3D>().AutoMassFromDensity, "RigidBody3D AutoMassFromDensity mismatch");
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::CollisionShape3D>().IsTrigger, "CollisionShape3D mismatch");
+        CODEC_TEST_CHECK(dstChild.GetComponent<Kite::CollisionShape3D>().ShapeType == Kite::CollisionShapeType::Capsule, "CollisionShape3D ShapeType Capsule mismatch");
+        CODEC_TEST_CHECK(dstChild.GetComponent<Kite::CollisionShape3D>().CapsuleAxis == 2, "CollisionShape3D CapsuleAxis mismatch");
+        CODEC_TEST_CHECK(dstChild.GetComponent<Kite::CollisionShape3D>().AutoFitToMesh, "CollisionShape3D AutoFitToMesh mismatch");
+        CODEC_TEST_CHECK(dstChild.GetComponent<Kite::CollisionShape3D>().CookedShapePath == "cooked/hull_555666.kitephys", "CollisionShape3D CookedShapePath mismatch");
         CODEC_TEST_CHECK(Near(dstChild.GetComponent<Kite::CollisionShape3D>().Density, 2400.0f), "CollisionShape3D Density mismatch");
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::CollisionShape3D>().FrictionCombine == Kite::PhysicsCombineMode::Max, "CollisionShape3D FrictionCombine mismatch");
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::CollisionShape3D>().RestitutionCombine == Kite::PhysicsCombineMode::Min, "CollisionShape3D RestitutionCombine mismatch");

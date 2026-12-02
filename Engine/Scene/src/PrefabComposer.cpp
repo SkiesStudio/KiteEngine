@@ -654,7 +654,15 @@ namespace Kite {
                 }
             }
             if (entity.HasComponent<MeshInstance3D>()) {
-                CanonicalizeMeshAssetIdentity(entity.GetComponent<MeshInstance3D>(), context);
+                auto& meshComp = entity.GetComponent<MeshInstance3D>();
+                CanonicalizeMeshAssetIdentity(meshComp, context);
+                if (entity.HasComponent<CollisionShape3D>()) {
+                    const auto st = entity.GetComponent<CollisionShape3D>().ShapeType;
+                    if (st == CollisionShapeType::ConvexHull || st == CollisionShapeType::Mesh ||
+                        entity.GetComponent<CollisionShape3D>().AutoFitToMesh) {
+                        ResolveMeshSourceCPU(meshComp);
+                    }
+                }
             }
             if (entity.HasComponent<MaterialComponent>()) {
                 auto& mat = entity.GetComponent<MaterialComponent>();
@@ -1499,7 +1507,10 @@ namespace Kite {
 
         const bool rebuildPhysics = (componentName == "TransformComponent" ||
                                      componentName == "RigidBody3D" ||
-                                     componentName == "CollisionShape3D");
+                                     componentName == "CollisionShape3D" ||
+                                     (componentName == "MeshInstance3D" &&
+                                      targetEntity.HasComponent<RigidBody3D>() &&
+                                      targetEntity.HasComponent<CollisionShape3D>()));
         sceneData->PropagateEntityState();
         sceneData->UpdateWorldTransforms();
 
@@ -1600,7 +1611,10 @@ namespace Kite {
             sceneData->UpdateWorldTransforms();
             const bool rebuildPhysics = (componentName == "TransformComponent" ||
                                          componentName == "RigidBody3D" ||
-                                         componentName == "CollisionShape3D");
+                                         componentName == "CollisionShape3D" ||
+                                         (componentName == "MeshInstance3D" &&
+                                          targetEntity.HasComponent<RigidBody3D>() &&
+                                          targetEntity.HasComponent<CollisionShape3D>()));
             ApplyPostComponentBindings(
                 targetEntity,
                 *sceneData,

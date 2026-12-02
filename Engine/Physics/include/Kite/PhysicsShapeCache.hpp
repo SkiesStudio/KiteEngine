@@ -37,6 +37,9 @@ namespace Kite {
         f32 PlaneHalfExtent = 100.0f;
         glm::vec3 Offset{ 0.0f };
         glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+        glm::vec3 Scale{ 1.0f };
+        f32 HullTolerance = 1.0e-3f;
+        f32 MaxConvexRadius = 0.05f;
         bool HasCustomMaterial = false;
         u64 MaterialAssetID = 0;
         u32 SurfaceTagId = 0;
@@ -103,6 +106,15 @@ namespace Kite {
                 q = -q;
             }
             s.Rotation = glm::quat(cleanZero(q.w), cleanZero(q.x), cleanZero(q.y), cleanZero(q.z));
+
+            const glm::vec3 absScale = glm::abs(safeVec3(raw.Scale, glm::vec3(1.0f)));
+            s.Scale = {
+                cleanZero(std::max(0.005f, absScale.x)),
+                cleanZero(std::max(0.005f, absScale.y)),
+                cleanZero(std::max(0.005f, absScale.z))
+            };
+            s.HullTolerance = cleanZero(std::max(1.0e-5f, std::isfinite(raw.HullTolerance) ? raw.HullTolerance : 1.0e-3f));
+            s.MaxConvexRadius = cleanZero(std::max(0.0f, std::isfinite(raw.MaxConvexRadius) ? raw.MaxConvexRadius : 0.05f));
 
             s.Friction = cleanZero(std::max(0.0f, std::isfinite(raw.Friction) ? raw.Friction : 0.5f));
             s.Restitution = cleanZero(std::clamp(std::isfinite(raw.Restitution) ? raw.Restitution : 0.0f, 0.0f, 1.0f));
@@ -203,6 +215,7 @@ namespace Kite {
             int64_t Extra = 0;          // PlaneHalfExtent
             int64_t Offset[3] = { 0, 0, 0 };
             int64_t Rot[4] = { 0, 0, 0, 10000 };
+            int64_t Scale[3] = { 10000, 10000, 10000 };
             u64 MaterialKey = 0;
             u64 GeometryHash = 0;
 
@@ -220,6 +233,7 @@ namespace Kite {
                 mix(static_cast<uint64_t>(k.Extra));
                 for (int64_t v : k.Offset) mix(static_cast<uint64_t>(v));
                 for (int64_t v : k.Rot) mix(static_cast<uint64_t>(v));
+                for (int64_t v : k.Scale) mix(static_cast<uint64_t>(v));
                 mix(k.MaterialKey);
                 mix(k.GeometryHash);
                 return h;
@@ -242,6 +256,9 @@ namespace Kite {
             k.Rot[1] = Quantize(s.Rotation.y);
             k.Rot[2] = Quantize(s.Rotation.z);
             k.Rot[3] = Quantize(s.Rotation.w);
+            k.Scale[0] = Quantize(s.Scale.x);
+            k.Scale[1] = Quantize(s.Scale.y);
+            k.Scale[2] = Quantize(s.Scale.z);
 
             switch (s.Kind) {
                 case PhysicsShapeKind::Box:

@@ -10,6 +10,9 @@
 #include <Kite/Scene.hpp>
 #include <Kite/SceneSerializer.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
+#include <Kite/MeshResourceResolver.hpp>
+#include <Kite/AssetSerializer.hpp>
+#include <Kite/FileSystem.hpp>
 #include <Kite/SimulationDriver.hpp>
 #include <Kite/Project.hpp>
 #include <Kite/ProjectSerializer.hpp>
@@ -2404,6 +2407,169 @@ namespace {
         std::cout << "[PASS] TestMaterialAssetWiringAutoMassAndHitSurfaces" << std::endl;
     }
 
+    void TestCapsuleConvexHullAndStaticMeshColliders() {
+        std::cout << "[RUN] TestCapsuleConvexHullAndStaticMeshColliders..." << std::endl;
+        using namespace Kite;
+
+        const std::filesystem::path tempDir = std::filesystem::temp_directory_path() / "Kite_M27_D11_ShapeTest";
+        std::error_code ec;
+        std::filesystem::remove_all(tempDir, ec);
+        std::filesystem::create_directories(tempDir, ec);
+
+        const std::filesystem::path kiteMeshPath = tempDir / "BowlFloor.kite";
+        {
+            const std::string kiteText =
+                "Name: BowlFloor\n"
+                "Bounds:\n"
+                "  Size: [ 12.0, 2.0, 12.0 ]\n"
+                "  HalfExtent: [ 6.0, 1.0, 6.0 ]\n"
+                "Vertices:\n"
+                "  - [ -6.0, 0.0, -6.0 ]\n"
+                "  - [  6.0, 0.0, -6.0 ]\n"
+                "  - [  6.0, 0.0,  6.0 ]\n"
+                "  - [ -6.0, 0.0,  6.0 ]\n"
+                "  - [ -6.0, 2.0, -6.0 ]\n"
+                "  - [  6.0, 2.0, -6.0 ]\n"
+                "Triangles:\n"
+                "  - [ 0, 2, 1 ]\n"
+                "  - [ 0, 3, 2 ]\n"
+                "  - [ 0, 1, 5 ]\n"
+                "  - [ 0, 5, 4 ]\n";
+            PHYS_CHECK(FileSystem::WriteTextFile(kiteMeshPath, kiteText));
+        }
+
+        // 1. Capsule axis orientations (X=0, Y=1, Z=2)
+        {
+            PhysicsScene physics;
+            auto scene = std::make_shared<Scene>();
+
+            auto makeCapsule = [&](const char* name, u8 axis, const glm::vec3& pos) {
+                Entity e = scene->CreateEntity(name);
+                scene->SetLocalTransform(e, pos, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+                auto& cs = e.AddComponent<CollisionShape3D>(CollisionShapeType::Capsule);
+                cs.HalfHeight = 1.2f;
+                cs.Radius = 0.25f;
+                cs.CapsuleAxis = axis;
+                e.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Static);
+                return e;
+            };
+
+            Entity capX = makeCapsule("CapX", 0, { 0.0f, 0.0f, 0.0f });
+            Entity capY = makeCapsule("CapY", 1, { 10.0f, 0.0f, 0.0f });
+            Entity capZ = makeCapsule("CapZ", 2, { 20.0f, 0.0f, 0.0f });
+
+            scene->OnRuntimeStart(&physics);
+
+            RayCastHit hit{};
+            // X-oriented capsule should hit at x=+1.1 and miss at y=+0.8
+            PHYS_CHECK(physics.CastRay({ 1.1f, 3.0f, 0.0f }, { 0.0f, -1.0f, 0.0f }, 6.0f, hit));
+            PHYS_CHECK(!physics.CastRay({ 0.0f, 3.0f, 0.8f }, { -1.0f, 0.0f, 0.0f }, 1.0f, hit));
+
+            // Y-oriented capsule should hit at y=+1.1 from side along X and miss far X=+11.0
+            PHYS_CHECK(physics.CastRay({ 12.0f, 1.1f, 0.0f }, { -1.0f, 0.0f, 0.0f }, 4.0f, hit));
+            PHYS_CHECK(!physics.CastRay({ 11.0f, 3.0f, 0.0f }, { 0.0f, -1.0f, 0.0f }, 6.0f, hit));
+
+            // Z-oriented capsule should hit at z=+1.1
+            PHYS_CHECK(physics.CastRay({ 20.0f, 3.0f, 1.1f }, { 0.0f, -1.0f, 0.0f }, 6.0f, hit));
+            PHYS_CHECK(!physics.CastRay({ 21.0f, 3.0f, 0.0f }, { 0.0f, -1.0f, 0.0f }, 6.0f, hit));
+
+            scene->OnRuntimeStop(&physics);
+            scene->Clear();
+        }
+
+        // 2. Static Mesh stops dynamic spheres accurately, Dynamic ConvexHull tumbles accurately,
+        //    and Dynamic / Kinematic Mesh is cleanly rejected.
+        {
+            PhysicsScene physics;
+            auto scene = std::make_shared<Scene>();
+
+            // Static Mesh resolved from disk .kite file via MeshResourceResolver
+            Entity staticMeshEnt = scene->CreateEntity("StaticMeshFloor");
+            scene->SetLocalTransform(staticMeshEnt, { 0.0f, 0.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+            auto& staticMeshComp = staticMeshEnt.AddComponent<MeshInstance3D>();
+            staticMeshComp.AssetPath = kiteMeshPath.string();
+            auto& staticMeshCol = staticMeshEnt.AddComponent<CollisionShape3D>(CollisionShapeType::Mesh);
+            staticMeshCol.SurfaceTag = "StoneMesh";
+            staticMeshEnt.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Static);
+
+            // Dynamic Sphere falling onto static mesh floor
+            Entity ballEnt = scene->CreateEntity("DropBall");
+            scene->SetLocalTransform(ballEnt, { 0.0f, 3.0f, 1.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+            ballEnt.AddComponent<CollisionShape3D>(CollisionShapeType::Sphere, 0.4f);
+            ballEnt.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Dynamic).Mass = 2.0f;
+
+            // Dynamic ConvexHull wedge (asymmetric shape so landing tilts & tumbles rotation)
+            auto wedgeSrc = std::make_shared<KiteMeshSource>();
+            wedgeSrc->Name = "WedgeHull";
+            wedgeSrc->Vertices = {
+                { -0.6f, -0.4f, -0.4f },
+                {  0.6f, -0.4f, -0.4f },
+                {  0.6f, -0.4f,  0.4f },
+                { -0.6f, -0.4f,  0.4f },
+                { -0.6f,  0.8f, -0.2f },
+                { -0.6f,  0.8f,  0.2f }
+            };
+            wedgeSrc->Indices = { 0, 1, 2, 0, 2, 3 };
+            Entity hullEnt = scene->CreateEntity("TumblingHull");
+            const glm::quat initialTilt = glm::angleAxis(glm::radians(25.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+            scene->SetLocalTransform(hullEnt, { 3.0f, 2.5f, 1.5f }, initialTilt, glm::vec3(1.0f));
+            hullEnt.AddComponent<MeshInstance3D>().Source = wedgeSrc;
+            auto& hullCol = hullEnt.AddComponent<CollisionShape3D>(CollisionShapeType::ConvexHull);
+            hullCol.SurfaceTag = "TimberWedge";
+            hullEnt.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Dynamic).Mass = 3.0f;
+
+            // Dynamic & Kinematic Mesh colliders MUST fail safely with invalid RuntimeBodyID
+            Entity invalidDynMesh = scene->CreateEntity("InvalidDynMesh");
+            scene->SetLocalTransform(invalidDynMesh, { -4.0f, 2.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+            invalidDynMesh.AddComponent<MeshInstance3D>().AssetPath = kiteMeshPath.string();
+            invalidDynMesh.AddComponent<CollisionShape3D>(CollisionShapeType::Mesh);
+            invalidDynMesh.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Dynamic);
+
+            Entity invalidKinMesh = scene->CreateEntity("InvalidKinMesh");
+            scene->SetLocalTransform(invalidKinMesh, { -5.0f, 2.0f, 0.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+            invalidKinMesh.AddComponent<MeshInstance3D>().AssetPath = kiteMeshPath.string();
+            invalidKinMesh.AddComponent<CollisionShape3D>(CollisionShapeType::Mesh);
+            invalidKinMesh.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Kinematic);
+
+            scene->OnRuntimeStart(&physics);
+
+            PHYS_CHECK(!staticMeshEnt.GetComponent<RigidBody3D>().RuntimeBodyID.IsInvalid());
+            PHYS_CHECK(!ballEnt.GetComponent<RigidBody3D>().RuntimeBodyID.IsInvalid());
+            PHYS_CHECK(!hullEnt.GetComponent<RigidBody3D>().RuntimeBodyID.IsInvalid());
+            PHYS_CHECK(invalidDynMesh.GetComponent<RigidBody3D>().RuntimeBodyID.IsInvalid());
+            PHYS_CHECK(invalidKinMesh.GetComponent<RigidBody3D>().RuntimeBodyID.IsInvalid());
+
+            // Verify raycast against static Mesh (offset away from DropBall) hits StoneMesh tag
+            RayCastHit meshHit{};
+            PHYS_CHECK(physics.CastRay({ -2.0f, 5.0f, 2.0f }, { 0.0f, -1.0f, 0.0f }, 10.0f, meshHit));
+            PHYS_CHECK(meshHit.SurfaceTagId == SurfaceTagRegistry::Get().Find("StoneMesh"));
+
+            for (int step = 0; step < 120; ++step) {
+                scene->ExecuteFixedTick(Timestep(1.0f / 60.0f), &physics);
+            }
+
+            // Dynamic ball must have stopped on the static mesh floor around y ~ 0.4 (not fallen through!)
+            const float ballY = ballEnt.GetComponent<TransformComponent>().Translation.y;
+            PHYS_CHECK(ballY > 0.25f && ballY < 0.75f);
+
+            // Dynamic wedge hull must rest on static mesh floor AND rotate due to asymmetric CoM/tilt
+            const auto& hullTf = hullEnt.GetComponent<TransformComponent>();
+            PHYS_CHECK(hullTf.Translation.y > 0.0f && hullTf.Translation.y < 1.5f);
+            PHYS_CHECK(!NearQuat(hullTf.Rotation, initialTilt, 1e-3f));
+
+            // Test SyncBodyProperties tearing down when toggling static Mesh -> Dynamic
+            staticMeshEnt.GetComponent<RigidBody3D>().MotionType = BodyMotionType::Dynamic;
+            ScenePhysicsBridge::SyncBodyProperties(*scene, static_cast<entt::entity>(staticMeshEnt), &physics);
+            PHYS_CHECK(staticMeshEnt.GetComponent<RigidBody3D>().RuntimeBodyID.IsInvalid());
+
+            scene->OnRuntimeStop(&physics);
+            scene->Clear();
+        }
+
+        std::filesystem::remove_all(tempDir, ec);
+        std::cout << "[PASS] TestCapsuleConvexHullAndStaticMeshColliders" << std::endl;
+    }
+
 } // namespace
 
 int main() {
@@ -2427,6 +2593,7 @@ int main() {
     TestUnifiedCreateBodyShapeCacheBatchPosesAndPool();
     TestPhysicsMaterialCombineModesAndSurfaceTags();
     TestMaterialAssetWiringAutoMassAndHitSurfaces();
+    TestCapsuleConvexHullAndStaticMeshColliders();
 
     Kite::PhysicsEngine::Shutdown();
     Kite::JobSystem::Shutdown();

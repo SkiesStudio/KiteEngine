@@ -209,6 +209,10 @@ namespace Kite {
         bool IsSensor = false;
         u64 UserData = 0;
         std::string SurfaceTag;
+        std::span<const glm::vec3> MeshVertices;
+        std::span<const u32> MeshIndices;
+
+        static u64 ComputeGeometryHash(std::span<const glm::vec3> vertices, std::span<const u32> indices);
 
         void ApplyMaterial(const PhysicsMaterial& mat, u64 assetID = 0) {
             Friction = mat.Friction;

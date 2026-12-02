@@ -29,6 +29,7 @@
 #include <Kite/MaterialGraph.hpp>
 #include <Kite/MaterialGraphSession.hpp>
 #include <Kite/Path.hpp>
+#include <Kite/MeshResourceResolver.hpp>
 #include <Kite/SceneRenderBridge.hpp>
 #include <Kite/RenderContracts.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
@@ -1051,7 +1052,7 @@ namespace Kite {
             bool shapeGeometryChanged = false;
             bool shapePropsChanged = false;
 
-            const char* shapeTypeNames[] = { "Box", "Sphere", "Cylinder", "Cone", "Plane", "Mesh" };
+            const char* shapeTypeNames[] = { "Box", "Sphere", "Capsule", "Cylinder", "Cone", "Plane", "ConvexHull", "Mesh" };
             int currentShape = static_cast<int>(cs.ShapeType);
             if (ImGui::Combo("Shape Type", &currentShape, shapeTypeNames, IM_ARRAYSIZE(shapeTypeNames))) {
                 cs.ShapeType = static_cast<CollisionShapeType>(currentShape);
@@ -1069,6 +1070,21 @@ namespace Kite {
                         shapeGeometryChanged = true;
                     }
                     break;
+                case CollisionShapeType::Capsule: {
+                    const char* axisNames[] = { "X Axis", "Y Axis", "Z Axis" };
+                    int axisIdx = static_cast<int>(std::min<uint8_t>(cs.CapsuleAxis, 2u));
+                    if (ImGui::Combo("Capsule Axis", &axisIdx, axisNames, IM_ARRAYSIZE(axisNames))) {
+                        cs.CapsuleAxis = static_cast<uint8_t>(axisIdx);
+                        shapeGeometryChanged = true;
+                    }
+                    if (ImGui::DragFloat("Half Height", &cs.HalfHeight, 0.05f, 0.005f, 1000.0f)) {
+                        shapeGeometryChanged = true;
+                    }
+                    if (ImGui::DragFloat("Radius", &cs.Radius, 0.05f, 0.005f, 1000.0f)) {
+                        shapeGeometryChanged = true;
+                    }
+                    break;
+                }
                 case CollisionShapeType::Cylinder:
                 case CollisionShapeType::Cone:
                     if (ImGui::DragFloat("Half Height", &cs.HalfHeight, 0.05f, 0.005f, 1000.0f)) {
@@ -1084,9 +1100,45 @@ namespace Kite {
                         shapeGeometryChanged = true;
                     }
                     break;
-                case CollisionShapeType::Mesh:
-                    ImGui::TextDisabled("Mesh shape matches active MeshInstance3D");
+                case CollisionShapeType::ConvexHull:
+                case CollisionShapeType::Mesh: {
+                    if (cs.ShapeType == CollisionShapeType::Mesh &&
+                        entity.HasComponent<RigidBody3D>() &&
+                        entity.GetComponent<RigidBody3D>().MotionType != BodyMotionType::Static) {
+                        ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.3f, 1.0f),
+                            "[!] Static Mesh collider cannot be Dynamic/Kinematic.");
+                    } else {
+                        ImGui::TextDisabled("Uses active MeshInstance3D / CookedShapePath geometry");
+                    }
+                    char cookedBuf[512] = {};
+                    std::snprintf(cookedBuf, sizeof(cookedBuf), "%s", cs.CookedShapePath.c_str());
+                    if (ImGui::InputText("Cooked Shape", cookedBuf, sizeof(cookedBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                        cs.CookedShapePath = cookedBuf;
+                        shapeGeometryChanged = true;
+                    }
                     break;
+                }
+            }
+            if (cs.ShapeType != CollisionShapeType::ConvexHull &&
+                cs.ShapeType != CollisionShapeType::Mesh &&
+                cs.ShapeType != CollisionShapeType::Plane &&
+                entity.HasComponent<MeshInstance3D>()) {
+                if (ImGui::Checkbox("Auto Fit To Mesh", &cs.AutoFitToMesh)) {
+                    if (cs.AutoFitToMesh) {
+                        if (auto src = ResolveMeshSourceCPU(entity.GetComponent<MeshInstance3D>())) {
+                            FitColliderToMeshSource(*src, cs);
+                        }
+                    }
+                    shapeGeometryChanged = true;
+                }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Fit Now")) {
+                    if (auto src = ResolveMeshSourceCPU(entity.GetComponent<MeshInstance3D>())) {
+                        if (FitColliderToMeshSource(*src, cs)) {
+                            shapeGeometryChanged = true;
+                        }
+                    }
+                }
             }
 
             if (ImGui::DragFloat3("Offset", glm::value_ptr(cs.Offset), 0.05f)) {

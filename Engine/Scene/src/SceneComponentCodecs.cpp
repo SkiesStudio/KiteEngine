@@ -1453,8 +1453,10 @@ namespace Kite {
                 std::string shapeName = "Box";
                 if (cs.ShapeType == CollisionShapeType::Plane) shapeName = "Plane";
                 else if (cs.ShapeType == CollisionShapeType::Sphere) shapeName = "Sphere";
+                else if (cs.ShapeType == CollisionShapeType::Capsule) shapeName = "Capsule";
                 else if (cs.ShapeType == CollisionShapeType::Cylinder) shapeName = "Cylinder";
                 else if (cs.ShapeType == CollisionShapeType::Cone) shapeName = "Cone";
+                else if (cs.ShapeType == CollisionShapeType::ConvexHull) shapeName = "ConvexHull";
                 else if (cs.ShapeType == CollisionShapeType::Mesh) shapeName = "Mesh";
 
                 float friction = cs.Friction;
@@ -1471,6 +1473,7 @@ namespace Kite {
                 out.Properties["HalfExtent"] = PropertyValue::FromVec3(cs.HalfExtent);
                 out.Properties["Radius"] = PropertyValue::FromFloat(cs.Radius);
                 out.Properties["HalfHeight"] = PropertyValue::FromFloat(cs.HalfHeight);
+                out.Properties["CapsuleAxis"] = PropertyValue::FromUInt64(static_cast<u64>(cs.CapsuleAxis));
                 out.Properties["Offset"] = PropertyValue::FromVec3(cs.Offset);
                 out.Properties["Rotation"] = PropertyValue::FromQuat(cs.Rotation);
                 out.Properties["Friction"] = PropertyValue::FromFloat(friction);
@@ -1481,7 +1484,9 @@ namespace Kite {
                 out.Properties["SurfaceTag"] = PropertyValue::FromString(cs.SurfaceTag.empty() ? "Default" : cs.SurfaceTag);
                 out.Properties["PhysicsMaterialPath"] = PropertyValue::FromString(cs.PhysicsMaterialPath);
                 out.Properties["PhysicsMaterialAsset"] = PropertyValue::FromUInt64(static_cast<uint64_t>(cs.PhysicsMaterialAsset));
+                out.Properties["CookedShapePath"] = PropertyValue::FromString(cs.CookedShapePath);
                 out.Properties["IsTrigger"] = PropertyValue::FromBool(cs.IsTrigger);
+                out.Properties["AutoFitToMesh"] = PropertyValue::FromBool(cs.AutoFitToMesh);
                 return true;
             };
             cb.ReadTreeFn = [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree) {
@@ -1490,14 +1495,17 @@ namespace Kite {
                     const auto& s = p->AsString();
                     if (s == "Plane") cs.ShapeType = CollisionShapeType::Plane;
                     else if (s == "Sphere") cs.ShapeType = CollisionShapeType::Sphere;
+                    else if (s == "Capsule") cs.ShapeType = CollisionShapeType::Capsule;
                     else if (s == "Cylinder") cs.ShapeType = CollisionShapeType::Cylinder;
                     else if (s == "Cone") cs.ShapeType = CollisionShapeType::Cone;
+                    else if (s == "ConvexHull") cs.ShapeType = CollisionShapeType::ConvexHull;
                     else if (s == "Mesh") cs.ShapeType = CollisionShapeType::Mesh;
                     else cs.ShapeType = CollisionShapeType::Box;
                 }
                 if (const auto* p = FindProp(tree, "HalfExtent")) cs.HalfExtent = p->AsVec3(cs.HalfExtent);
                 if (const auto* p = FindProp(tree, "Radius")) cs.Radius = p->AsFloat(cs.Radius);
                 if (const auto* p = FindProp(tree, "HalfHeight")) cs.HalfHeight = p->AsFloat(cs.HalfHeight);
+                if (const auto* p = FindProp(tree, "CapsuleAxis")) cs.CapsuleAxis = static_cast<u8>(std::min<u64>(p->AsUInt64(cs.CapsuleAxis), 2ull));
                 if (const auto* p = FindProp(tree, "Offset")) cs.Offset = p->AsVec3(cs.Offset);
                 if (const auto* p = FindProp(tree, "Rotation")) cs.Rotation = p->AsQuat(cs.Rotation);
                 if (const auto* p = FindProp(tree, "Friction")) cs.Friction = p->AsFloat(cs.Friction);
@@ -1514,7 +1522,9 @@ namespace Kite {
                 if (const auto* p = FindProp(tree, "SurfaceTag")) cs.SurfaceTag = p->AsString();
                 if (const auto* p = FindProp(tree, "PhysicsMaterialPath")) cs.PhysicsMaterialPath = p->AsString();
                 if (const auto* p = FindProp(tree, "PhysicsMaterialAsset")) cs.PhysicsMaterialAsset = UUID(p->AsUInt64());
+                if (const auto* p = FindProp(tree, "CookedShapePath")) cs.CookedShapePath = p->AsString();
                 if (const auto* p = FindProp(tree, "IsTrigger")) cs.IsTrigger = p->AsBool(cs.IsTrigger);
+                if (const auto* p = FindProp(tree, "AutoFitToMesh")) cs.AutoFitToMesh = p->AsBool(cs.AutoFitToMesh);
                 return true;
             };
             cb.WriteYamlFn = [](const ComponentWriteContext&, const ComponentPropertyTree& tree, std::ostream& out) {
@@ -1522,6 +1532,7 @@ namespace Kite {
                 const auto* he = FindProp(tree, "HalfExtent");
                 const auto* r = FindProp(tree, "Radius");
                 const auto* hh = FindProp(tree, "HalfHeight");
+                const auto* capAxis = FindProp(tree, "CapsuleAxis");
                 const auto* off = FindProp(tree, "Offset");
                 const auto* rot = FindProp(tree, "Rotation");
                 const auto* fr = FindProp(tree, "Friction");
@@ -1532,12 +1543,15 @@ namespace Kite {
                 const auto* tag = FindProp(tree, "SurfaceTag");
                 const auto* matPath = FindProp(tree, "PhysicsMaterialPath");
                 const auto* matAsset = FindProp(tree, "PhysicsMaterialAsset");
+                const auto* cooked = FindProp(tree, "CookedShapePath");
                 const auto* tr = FindProp(tree, "IsTrigger");
+                const auto* autoFit = FindProp(tree, "AutoFitToMesh");
                 out << "    CollisionShape3D:\n";
                 out << "      ShapeType: " << (st ? st->AsString() : "Box") << "\n";
                 CodecYaml::WriteVec3(out, "HalfExtent", he ? he->AsVec3(glm::vec3(0.5f)) : glm::vec3(0.5f));
                 out << "      Radius: " << (r ? r->AsFloat(0.5f) : 0.5f) << "\n";
                 out << "      HalfHeight: " << (hh ? hh->AsFloat(0.5f) : 0.5f) << "\n";
+                out << "      CapsuleAxis: " << (capAxis ? capAxis->AsUInt64(1ull) : 1ull) << "\n";
                 CodecYaml::WriteVec3(out, "Offset", off ? off->AsVec3(glm::vec3(0.0f)) : glm::vec3(0.0f));
                 CodecYaml::WriteQuat(out, "Rotation", rot ? rot->AsQuat(glm::quat(1.0f, 0.0f, 0.0f, 0.0f)) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
                 out << "      Friction: " << (fr ? fr->AsFloat(0.5f) : 0.5f) << "\n";
@@ -1552,7 +1566,11 @@ namespace Kite {
                 if (matAsset && matAsset->AsUInt64() != 0ull) {
                     out << "      PhysicsMaterialAsset: " << matAsset->AsUInt64() << "\n";
                 }
+                if (cooked && !cooked->AsString().empty()) {
+                    out << "      CookedShapePath: " << cooked->AsString() << "\n";
+                }
                 out << "      IsTrigger: " << ((tr ? tr->AsBool(false) : false) ? "true" : "false") << "\n";
+                out << "      AutoFitToMesh: " << ((autoFit ? autoFit->AsBool(false) : false) ? "true" : "false") << "\n";
                 return true;
             };
             cb.ReadYamlFn = [](const std::vector<std::string>& lines, ComponentPropertyTree& out) {
@@ -1565,17 +1583,19 @@ namespace Kite {
                     bool b = false;
                     try {
                         if (k == "ShapeType" || k == "FrictionCombine" || k == "RestitutionCombine" ||
-                            k == "SurfaceTag" || k == "PhysicsMaterialPath") {
+                            k == "SurfaceTag" || k == "PhysicsMaterialPath" || k == "CookedShapePath") {
                             out.Properties[k] = PropertyValue::FromString(v);
                         } else if (k == "PhysicsMaterialAsset") {
                             out.Properties[k] = PropertyValue::FromUInt64(std::stoull(v));
+                        } else if (k == "CapsuleAxis") {
+                            out.Properties[k] = PropertyValue::FromUInt64(static_cast<u64>(std::stoull(v)));
                         } else if ((k == "HalfExtent" || k == "Offset") && CodecYaml::ParseVec3(v, v3)) {
                             out.Properties[k] = PropertyValue::FromVec3(v3);
                         } else if (k == "Rotation" && CodecYaml::ParseQuat(v, q)) {
                             out.Properties[k] = PropertyValue::FromQuat(q);
                         } else if (k == "Radius" || k == "HalfHeight" || k == "Friction" || k == "Restitution" || k == "Density") {
                             out.Properties[k] = PropertyValue::FromFloat(std::stof(v));
-                        } else if (k == "IsTrigger" && CodecYaml::ParseBool(v, b)) {
+                        } else if ((k == "IsTrigger" || k == "AutoFitToMesh") && CodecYaml::ParseBool(v, b)) {
                             out.Properties[k] = PropertyValue::FromBool(b);
                         }
                     } catch (...) {}

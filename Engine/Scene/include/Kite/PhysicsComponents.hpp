@@ -11,10 +11,12 @@ namespace Kite {
     enum class CollisionShapeType {
         Box = 0,
         Sphere = 1,
-        Cylinder = 2,
-        Cone = 3,
-        Plane = 4,
-        Mesh = 5
+        Capsule = 2,
+        Cylinder = 3,
+        Cone = 4,
+        Plane = 5,
+        ConvexHull = 6,
+        Mesh = 7
     };
     using BodyShapeType = CollisionShapeType; // Backward compatibility alias
 
@@ -23,6 +25,7 @@ namespace Kite {
         glm::vec3 HalfExtent{ 0.5f };
         float Radius = 0.5f;
         float HalfHeight = 0.5f;
+        uint8_t CapsuleAxis = 1; // 0=X, 1=Y, 2=Z
         glm::vec3 Offset{ 0.0f };
         glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
         float Friction = 0.5f;
@@ -33,7 +36,9 @@ namespace Kite {
         std::string SurfaceTag = "Default";
         std::string PhysicsMaterialPath;
         UUID PhysicsMaterialAsset{ 0 };
+        std::string CookedShapePath;
         bool IsTrigger = false;
+        bool AutoFitToMesh = false;
 
         CollisionShape3D() = default;
         explicit CollisionShape3D(CollisionShapeType shape)

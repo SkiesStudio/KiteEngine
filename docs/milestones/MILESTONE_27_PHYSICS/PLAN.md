@@ -155,7 +155,7 @@ Milestone 27 turns KiteEngine's Physics stack into a **deterministic, header-iso
   - **Acceptance:** Terrain raycast across 2 splatmap layers returns distinct `SurfaceTagId`s; toggling `AutoMassFromDensity` updates body mass proportionally to volume × density.
 
 ### Phase 56.3 — Shapes, Compound Colliders & Cooker (`Wave 3`)
-- [ ] **M27-D1.1 (`C27-11`) — `Capsule`, `ConvexHull` & Static `Mesh` Colliders:**
+- [x] **M27-D1.1 (`C27-11`) — `Capsule`, `ConvexHull` & Static `Mesh` Colliders:**
   - Support `CollisionShapeType::Capsule` (X/Y/Z axis), `ConvexHull`, and `Mesh` (from `MeshSourceData` via `MeshResourceResolver` or `CookedShapePath`), rejecting Dynamic/Kinematic `Mesh` shapes cleanly.
   - Update `SceneComponentCodecs.cpp`, `PrefabComposer.cpp`, `SceneTransactionHistory.cpp`, and `EntityInspector.cpp`.
   - **Acceptance:** Static `Mesh` stops dynamic spheres accurately; Dynamic `ConvexHull` tumbles accurately; Dynamic `Mesh` logs error and fails safely.
