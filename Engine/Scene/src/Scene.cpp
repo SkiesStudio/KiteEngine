@@ -7,6 +7,7 @@
 #include <Kite/Components.hpp>
 #include <Kite/PhysicsComponents.hpp>
 #include <Kite/JointComponents.hpp>
+#include <Kite/RagdollComponent.hpp>
 #include <Kite/ScriptComponents.hpp>
 #include <Kite/LightingComponents.hpp>
 #include <Kite/CameraComponents.hpp>
@@ -21,6 +22,8 @@
 #include <Kite/PrefabSerializer.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
 #include <Kite/SceneJointBridge.hpp>
+#include <Kite/SceneRagdollBridge.hpp>
+#include <Kite/PhysicsRagdoll.hpp>
 #include <Kite/SceneAudioBridge.hpp>
 #include <Kite/SceneScriptBridge.hpp>
 #include <Kite/SceneCharacterBridge.hpp>
@@ -139,6 +142,7 @@ namespace Kite {
         // 2. Concrete subsystem teardown
         DestroyExtensions(entity);
         SceneJointBridge::TeardownEntityJoints(*this, entityID, pScene);
+        SceneRagdollBridge::TeardownEntityRagdoll(*this, entityID);
         ScenePhysicsBridge::TeardownEntityPhysics(*this, entityID, pScene);
         SceneAudioBridge::TeardownEntityAudio(*this, entityID);
         SceneCharacterBridge::TeardownEntityCharacter(*this, entityID);
@@ -214,6 +218,7 @@ namespace Kite {
             if (physics) {
                 for (auto clone : created) ScenePhysicsBridge::CreateBodyForEntity(*this, clone, physics);
                 for (auto clone : created) SceneJointBridge::SyncEntityJoints(*this, clone, physics);
+                for (auto clone : created) SceneRagdollBridge::SyncEntityRagdoll(*this, clone, physics);
             }
             if (!transaction.Commit()) { rollback(); StopAfterExtensionFailure(); return {}; }
             ++m_SceneGeneration; ++m_TransformRevision; ++m_EffectiveTransformRevision;
@@ -227,6 +232,7 @@ namespace Kite {
         m_RuntimeActive = false;
         if (m_RuntimePhysicsScene) {
             SceneJointBridge::TeardownAllJoints(*this, m_RuntimePhysicsScene, false);
+            SceneRagdollBridge::TeardownAllRagdolls(*this, false);
             for (auto entity : m_Registry.view<RigidBody3D>()) ScenePhysicsBridge::TeardownEntityPhysics(*this, entity, m_RuntimePhysicsScene);
         }
         SceneScriptBridge::OnRuntimeStop(*this);
@@ -402,6 +408,9 @@ namespace Kite {
                     ac->HasPresentationHistory = false;
                     ac->LastPoseEvalTick = 0;
                 }
+            }
+            if (m_RuntimePhysicsScene && m_Registry.all_of<RagdollComponent>(entity)) {
+                SceneRagdollBridge::SyncEntityState(*this, entity, m_RuntimePhysicsScene);
             }
         }
         if (m_RuntimePhysicsScene &&
@@ -661,6 +670,7 @@ namespace Kite {
                 ScenePhysicsBridge::SyncEntityState(*this, entity, physicsScene);
             }
             SceneJointBridge::InitializeSceneJoints(*this, physicsScene, true);
+            SceneRagdollBridge::InitializeSceneRagdolls(*this, physicsScene, true);
             physicsScene->OptimizeBroadPhase();
         }
         // Auto-possess valid pawns configured on PlayerControllerComponent
@@ -738,6 +748,7 @@ namespace Kite {
         ScenePhysicsBridge::SyncKinematicBodies(*this, ps, fixedDt.GetSeconds());
         SceneCharacterBridge::OnFixedUpdate(*this, fixedDt, ps);
         SceneAnimationSystem::PreparePrePhysicsTargetPoses(*this, fixedDt);
+        if (ps) SceneRagdollBridge::DrivePrePhysicsPoses(*this, ps, fixedDt.GetSeconds());
         RunExtensionPhase(ExtensionPhase::FixedControls, fixedDt.GetSeconds());
         ScenePhysicsBridge::SyncKinematicBodies(*this, ps, fixedDt.GetSeconds());
         if (ps) SceneJointBridge::SyncJointsBeforeStep(*this, ps);
@@ -760,6 +771,7 @@ namespace Kite {
         auto* ps = physicsScene ? physicsScene : m_RuntimePhysicsScene;
         if (ps) ScenePhysicsBridge::SynchronizeTransforms(*this, ps);
         else UpdateWorldTransformsParallel(64);
+        if (ps) SceneRagdollBridge::WriteBackRagdollPoses(*this, ps);
         SceneCharacterBridge::OnPostStepSync(*this, ps);
         ScenePhysicsBridge::DispatchContactEvents(*this, ps);
         if (ps) SceneJointBridge::EvaluateBreakageAndSync(*this, ps, m_ExtensionFixedDelta);
@@ -919,6 +931,7 @@ namespace Kite {
         SceneScriptBridge::OnRuntimeStop(*this);
         if (activePhysics) {
             SceneJointBridge::TeardownAllJoints(*this, activePhysics, true);
+            SceneRagdollBridge::TeardownAllRagdolls(*this, false);
             for (auto entity : m_Registry.view<RigidBody3D>()) {
                 ScenePhysicsBridge::TeardownEntityPhysics(*this, entity, activePhysics);
             }
@@ -1053,12 +1066,15 @@ namespace Kite {
         }
         if (type == entt::type_hash<CharacterControllerComponent>::value())
             SceneCharacterBridge::TeardownEntityCharacter(*this, entity);
+        if (type == entt::type_hash<RagdollComponent>::value())
+            SceneRagdollBridge::TeardownEntityRagdoll(*this, entity);
         if (type == entt::type_hash<VFXComponent>::value() || type == entt::type_hash<CharacterVFXComponent>::value()) {
             if (m_VFXSystem) m_VFXSystem->TeardownEntity(*this, entity);
         }
         if (type == entt::type_hash<AnimatorComponent>::value())
             SceneCharacterBridge::NotifyAnimatorRemoved(*this, entity);
-        if (type == entt::type_hash<AudioSourceComponent>::value()) SceneAudioBridge::TeardownEntityAudio(*this, entity);
+        if (type == entt::type_hash<AudioSourceComponent>::value() || type == entt::type_hash<PhysicsImpactAudioComponent>::value())
+            SceneAudioBridge::TeardownEntityAudio(*this, entity);
     }
 
     void Scene::AfterComponentAdd(entt::entity entity, entt::id_type type) {
@@ -1068,6 +1084,8 @@ namespace Kite {
             m_PendingJointEntities.insert(entity);
         } else if (type == entt::type_hash<RigidBody3D>::value()) {
             m_PendingPhysicsEntities.insert(entity);
+        } else if (type == entt::type_hash<RagdollComponent>::value()) {
+            m_PendingJointEntities.insert(entity);
         } else if (type == entt::type_hash<CollisionShape3D>::value() ||
                    type == entt::type_hash<CompoundCollider3D>::value()) {
             const entt::entity owner = ScenePhysicsBridge::FindOwningRigidBodyEntity(*this, entity);
@@ -1101,6 +1119,7 @@ namespace Kite {
         if (m_RuntimePhysicsScene) {
             for (auto entity : pendingJoints) {
                 SceneJointBridge::SyncEntityJoints(*this, entity, m_RuntimePhysicsScene);
+                SceneRagdollBridge::SyncEntityRagdoll(*this, entity, m_RuntimePhysicsScene);
             }
         }
     }
@@ -1128,6 +1147,7 @@ namespace Kite {
             }
         }
         SceneCharacterBridge::SyncEntityState(*this, handle);
+        SceneRagdollBridge::SyncEntityState(*this, handle, m_RuntimePhysicsScene);
         SceneAudioBridge::SyncEntityState(*this, handle);
         SceneScriptBridge::SyncEntityState(*this, handle);
     }
@@ -1137,6 +1157,12 @@ namespace Kite {
         const entt::entity handle = static_cast<entt::entity>(entity);
         ScenePhysicsBridge::SyncEntityLayer(*this, handle, m_RuntimePhysicsScene, newLayer);
         SceneCharacterBridge::SyncEntityLayer(*this, handle, newLayer);
+        if (auto* rag = m_Registry.try_get<RagdollComponent>(handle)) {
+            rag->LayerIndex = newLayer & 31u;
+            if (rag->RuntimeRagdoll) {
+                rag->RuntimeRagdoll->SetLayerIndex(rag->LayerIndex);
+            }
+        }
     }
 
     void Scene::OnEntityHierarchyChanged(entt::entity entity) {

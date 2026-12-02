@@ -6,6 +6,7 @@
 #include <Kite/SceneSerializer.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
 #include <Kite/SceneJointBridge.hpp>
+#include <Kite/SceneRagdollBridge.hpp>
 #include <Kite/PrefabComposer.hpp>
 #include <Kite/ComponentCodec.hpp>
 #include <Kite/SceneComponentCodec.hpp>
@@ -578,6 +579,7 @@ namespace Kite {
                 ScenePhysicsBridge::CreateBodyForEntity(*m_Scene, entityID, m_PhysicsScene);
             }
             SceneJointBridge::InitializeSceneJoints(*m_Scene, m_PhysicsScene, true);
+            SceneRagdollBridge::InitializeSceneRagdolls(*m_Scene, m_PhysicsScene, true);
             m_PhysicsScene->OptimizeBroadPhase();
         }
         return true;

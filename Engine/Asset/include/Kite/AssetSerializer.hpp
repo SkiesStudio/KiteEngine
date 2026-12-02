@@ -118,6 +118,42 @@ namespace Kite {
         PhysicsMaterialCombineMode RestitutionCombine = PhysicsMaterialCombineMode::Max;
     };
 
+    enum class RagdollBoneShapeKind : uint8_t {
+        Capsule = 0,
+        Box = 1,
+        Sphere = 2
+    };
+
+    struct KitePhysicsRagdollBoneAsset {
+        std::string BoneName;
+        std::string ParentBoneName;
+        RagdollBoneShapeKind Shape = RagdollBoneShapeKind::Capsule;
+        glm::vec3 HalfExtents{ 0.08f, 0.18f, 0.08f };
+        float Radius = 0.08f;
+        float HalfHeight = 0.16f;
+        glm::vec3 LocalOffset{ 0.0f };
+        glm::quat LocalRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+        float Mass = 6.0f;
+        float Friction = 0.6f;
+        float Restitution = 0.05f;
+        std::string SurfaceTag = "Default";
+        std::string PhysicsMaterialPath;
+        float TwistMinDeg = -30.0f;
+        float TwistMaxDeg = 30.0f;
+        float NormalHalfConeDeg = 35.0f;
+        float PlaneHalfConeDeg = 35.0f;
+        glm::vec3 ConstraintTwistAxis{ 0.0f, 1.0f, 0.0f };
+        glm::vec3 ConstraintPlaneAxis{ 1.0f, 0.0f, 0.0f };
+    };
+
+    struct KitePhysicsRagdollAsset {
+        std::string Name = "PhysicsRagdoll";
+        std::string SkeletonPath;
+        float LinearDamping = 0.08f;
+        float AngularDamping = 0.12f;
+        std::vector<KitePhysicsRagdollBoneAsset> Bones;
+    };
+
     class AssetSerializer {
     public:
         static constexpr uint32_t KITEBIN_BASE_SCHEMA_VERSION = 3;
@@ -256,6 +292,18 @@ namespace Kite {
         static bool LoadPhysicsMaterial(const std::filesystem::path& path,
                                         KitePhysicsMaterialAsset& outMaterial,
                                         std::string* outError = nullptr);
+
+        // Canonical .kiteasset PhysicsRagdoll serialization & parsing (AssetKind::PhysicsRagdoll)
+        static std::string SerializePhysicsRagdoll(const KitePhysicsRagdollAsset& ragdoll);
+        static bool DeserializePhysicsRagdoll(std::string_view source,
+                                              KitePhysicsRagdollAsset& outRagdoll,
+                                              std::string* outError = nullptr);
+        static bool SavePhysicsRagdoll(const std::filesystem::path& path,
+                                       const KitePhysicsRagdollAsset& ragdoll,
+                                       std::string* outError = nullptr);
+        static bool LoadPhysicsRagdoll(const std::filesystem::path& path,
+                                       KitePhysicsRagdollAsset& outRagdoll,
+                                       std::string* outError = nullptr);
     };
 
 }

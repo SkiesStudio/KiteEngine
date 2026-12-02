@@ -198,7 +198,7 @@ Milestone 27 turns KiteEngine's Physics stack into a **deterministic, header-iso
   - **Acceptance:** Parallel read-only `JobSystem::ParallelFor` raycast batch across 1,000 rays matches single-threaded results deterministically.
 
 ### Phase 56.5 — Ragdoll, Audio, Double Precision & Determinism (`Wave 5`)
-- [ ] **M27-F1.1 (`C27-17`) — Skeletal Ragdoll (`JPH::Ragdoll`) & Audio Integration:**
+- [x] **M27-F1.1 (`C27-17`) — Skeletal Ragdoll (`JPH::Ragdoll`) & Audio Integration:**
   - Add `AssetKind::PhysicsRagdoll`, `RagdollComponent`, and `SceneRagdollBridge` supporting `KinematicHitboxes`, `FullRagdoll`, and `ActiveRagdoll` (wired into M19's `PreparePrePhysicsTargetPoses` & `PostStepSync`).
   - Fix [`SceneAudioBridge.cpp`](../../../Engine/Scene/src/SceneAudioBridge.cpp) Doppler for `CharacterControllerComponent` and add budgeted `CastRayAny` Audio Occlusion.
   - **Acceptance:** Animated character transitions cleanly between `KinematicHitboxes` (accurate limb raycasts), `ActiveRagdoll`, and `FullRagdoll` without `NaN` bone matrices or `Runtime` crashes; audio listener picks up character velocity.

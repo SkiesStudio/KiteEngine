@@ -45,6 +45,7 @@ namespace Kite {
         if (str == "Texture") return AssetKind::Texture;
         if (str == "Terrain") return AssetKind::Terrain;
         if (str == "PhysicsMaterial") return AssetKind::PhysicsMaterial;
+        if (str == "PhysicsRagdoll") return AssetKind::PhysicsRagdoll;
         if (str == "Skeleton") return AssetKind::Skeleton;
         if (str == "SkeletalMesh") return AssetKind::SkeletalMesh;
         if (str == "AnimationClip") return AssetKind::AnimationClip;
@@ -63,6 +64,7 @@ namespace Kite {
             case AssetKind::Texture: return "Texture";
             case AssetKind::Terrain: return "Terrain";
             case AssetKind::PhysicsMaterial: return "PhysicsMaterial";
+            case AssetKind::PhysicsRagdoll: return "PhysicsRagdoll";
             case AssetKind::Skeleton: return "Skeleton";
             case AssetKind::SkeletalMesh: return "SkeletalMesh";
             case AssetKind::AnimationClip: return "AnimationClip";

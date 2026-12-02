@@ -6,8 +6,10 @@
 #include <Kite/PhysicsComponents.hpp>
 #include <Kite/PhysicsJoltInterop.hpp>
 #include <Kite/PhysicsScene.hpp>
+#include <Kite/RagdollComponent.hpp>
 #include <Kite/SceneData.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
+#include <Kite/SceneRagdollBridge.hpp>
 
 #include <algorithm>
 #include <unordered_set>
@@ -36,6 +38,11 @@ namespace Kite {
             }
             if (const auto* rb = registry.try_get<RigidBody3D>(entityID)) {
                 AppendBodyHandleIfValid(outBodies, rb->RuntimeBodyID);
+            }
+            if (const auto* rag = registry.try_get<RagdollComponent>(entityID)) {
+                for (const auto& binding : rag->RuntimeBoneBindings) {
+                    AppendBodyHandleIfValid(outBodies, binding.RuntimeBody);
+                }
             }
         }
 
@@ -198,7 +205,7 @@ namespace Kite {
                 return entityID;
             }
         }
-        return entt::null;
+        return SceneRagdollBridge::FindEntityAndBoneByBody(scene, bodyHandle);
     }
 
     Entity ScenePhysicsQueries::ResolveEntityForBody(SceneData& scene, PhysicsBodyHandle bodyHandle) {

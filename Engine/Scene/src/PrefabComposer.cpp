@@ -12,6 +12,7 @@
 #include <Kite/PhysicsComponents.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
 #include <Kite/SceneJointBridge.hpp>
+#include <Kite/SceneRagdollBridge.hpp>
 #include <Kite/ScriptComponents.hpp>
 #include <Kite/UI/UIParser.hpp>
 #include <Kite/UIComponents.hpp>
@@ -1863,12 +1864,14 @@ namespace Kite {
                 Entity ent = nodeToEntity.at(static_cast<u64>(node->NodeUUID));
                 const entt::entity entHandle = static_cast<entt::entity>(ent);
                 SceneJointBridge::TeardownEntityJoints(*runtimeScene, entHandle, physicsScene);
+                SceneRagdollBridge::TeardownEntityRagdoll(*runtimeScene, entHandle);
                 ScenePhysicsBridge::TeardownEntityPhysics(*runtimeScene, entHandle, physicsScene);
                 ScenePhysicsBridge::CreateBodyForEntity(*runtimeScene, entHandle, physicsScene);
             }
             for (const PrefabNode* node : baseNodes) {
                 Entity ent = nodeToEntity.at(static_cast<u64>(node->NodeUUID));
                 SceneJointBridge::SyncEntityJoints(*runtimeScene, static_cast<entt::entity>(ent), physicsScene);
+                SceneRagdollBridge::SyncEntityRagdoll(*runtimeScene, static_cast<entt::entity>(ent), physicsScene);
             }
             physicsScene->OptimizeBroadPhase();
         }

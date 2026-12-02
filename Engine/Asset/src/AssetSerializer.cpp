@@ -2269,4 +2269,143 @@ namespace Kite {
         return DeserializePhysicsMaterial(content, outMaterial, outError);
     }
 
+    namespace {
+        std::string RagdollShapeToDSLString(RagdollBoneShapeKind kind) {
+            switch (kind) {
+                case RagdollBoneShapeKind::Box:     return "Box";
+                case RagdollBoneShapeKind::Sphere:  return "Sphere";
+                case RagdollBoneShapeKind::Capsule:
+                default:                            return "Capsule";
+            }
+        }
+
+        RagdollBoneShapeKind RagdollShapeFromDSLString(std::string_view str) {
+            const std::string lower = ToLowerASCII(str);
+            if (lower == "box") return RagdollBoneShapeKind::Box;
+            if (lower == "sphere") return RagdollBoneShapeKind::Sphere;
+            return RagdollBoneShapeKind::Capsule;
+        }
+    }
+
+    std::string AssetSerializer::SerializePhysicsRagdoll(const KitePhysicsRagdollAsset& ragdoll) {
+        auto root = std::make_shared<AssetBlock>();
+        root->Type = "PhysicsRagdoll";
+        root->SetString("name", ragdoll.Name.empty() ? "PhysicsRagdoll" : ragdoll.Name);
+        if (!ragdoll.SkeletonPath.empty()) {
+            root->SetString("skeleton", ragdoll.SkeletonPath);
+        }
+        root->SetFloat("linearDamping", std::max(0.0f, std::isfinite(ragdoll.LinearDamping) ? ragdoll.LinearDamping : 0.08f));
+        root->SetFloat("angularDamping", std::max(0.0f, std::isfinite(ragdoll.AngularDamping) ? ragdoll.AngularDamping : 0.12f));
+
+        for (const auto& bone : ragdoll.Bones) {
+            if (bone.BoneName.empty()) continue;
+            auto bBlock = std::make_shared<AssetBlock>();
+            bBlock->Type = "Bone";
+            bBlock->SetString("name", bone.BoneName);
+            if (!bone.ParentBoneName.empty()) {
+                bBlock->SetString("parent", bone.ParentBoneName);
+            }
+            bBlock->SetString("shape", RagdollShapeToDSLString(bone.Shape));
+            bBlock->SetVec3("halfExtents", bone.HalfExtents);
+            bBlock->SetFloat("radius", bone.Radius);
+            bBlock->SetFloat("halfHeight", bone.HalfHeight);
+            bBlock->SetVec3("localOffset", bone.LocalOffset);
+            bBlock->SetVec4("localRotation", glm::vec4(bone.LocalRotation.x, bone.LocalRotation.y, bone.LocalRotation.z, bone.LocalRotation.w));
+            bBlock->SetFloat("mass", bone.Mass);
+            bBlock->SetFloat("friction", bone.Friction);
+            bBlock->SetFloat("restitution", bone.Restitution);
+            if (!bone.SurfaceTag.empty()) bBlock->SetString("surfaceTag", bone.SurfaceTag);
+            if (!bone.PhysicsMaterialPath.empty()) bBlock->SetString("physicsMaterial", bone.PhysicsMaterialPath);
+            bBlock->SetFloat("twistMinDeg", bone.TwistMinDeg);
+            bBlock->SetFloat("twistMaxDeg", bone.TwistMaxDeg);
+            bBlock->SetFloat("normalHalfConeDeg", bone.NormalHalfConeDeg);
+            bBlock->SetFloat("planeHalfConeDeg", bone.PlaneHalfConeDeg);
+            bBlock->SetVec3("twistAxis", bone.ConstraintTwistAxis);
+            bBlock->SetVec3("planeAxis", bone.ConstraintPlaneAxis);
+            root->Children.push_back(std::move(bBlock));
+        }
+
+        AssetDocument doc;
+        doc.Kind = AssetKind::PhysicsRagdoll;
+        doc.Root = root;
+        return AssetDSL::SerializeDocument(doc);
+    }
+
+    bool AssetSerializer::DeserializePhysicsRagdoll(std::string_view source,
+                                                    KitePhysicsRagdollAsset& outRagdoll,
+                                                    std::string* outError) {
+        AssetDocument doc;
+        std::string parseError;
+        if (!AssetDSL::ParseSource(source, doc, &parseError) || doc.Kind != AssetKind::PhysicsRagdoll || !doc.Root) {
+            if (outError) {
+                *outError = parseError.empty() ? "AssetSerializer::DeserializePhysicsRagdoll expected PhysicsRagdoll DSL root" : parseError;
+            }
+            return false;
+        }
+
+        outRagdoll = {};
+        outRagdoll.Name = doc.Root->GetString("name", outRagdoll.Name);
+        outRagdoll.SkeletonPath = doc.Root->GetString("skeleton", "");
+        outRagdoll.LinearDamping = std::max(0.0f, doc.Root->GetFloat("linearDamping", outRagdoll.LinearDamping));
+        outRagdoll.AngularDamping = std::max(0.0f, doc.Root->GetFloat("angularDamping", outRagdoll.AngularDamping));
+
+        for (const auto& child : doc.Root->Children) {
+            if (!child || ToLowerASCII(child->Type) != "bone") continue;
+            KitePhysicsRagdollBoneAsset b{};
+            b.BoneName = child->GetString("name", "");
+            if (b.BoneName.empty()) continue;
+            b.ParentBoneName = child->GetString("parent", "");
+            b.Shape = RagdollShapeFromDSLString(child->GetString("shape", "Capsule"));
+            b.HalfExtents = glm::max(child->GetVec3("halfExtents", b.HalfExtents), glm::vec3(0.01f));
+            b.Radius = std::max(0.01f, child->GetFloat("radius", b.Radius));
+            b.HalfHeight = std::max(0.01f, child->GetFloat("halfHeight", b.HalfHeight));
+            b.LocalOffset = child->GetVec3("localOffset", b.LocalOffset);
+            const glm::vec4 rotXYZW = child->GetVec4("localRotation", glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+            glm::quat q(rotXYZW.w, rotXYZW.x, rotXYZW.y, rotXYZW.z);
+            const float lenSq = glm::dot(q, q);
+            b.LocalRotation = (std::isfinite(lenSq) && lenSq > 1e-8f) ? glm::normalize(q) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+            b.Mass = std::max(0.05f, child->GetFloat("mass", b.Mass));
+            b.Friction = std::max(0.0f, child->GetFloat("friction", b.Friction));
+            b.Restitution = std::clamp(child->GetFloat("restitution", b.Restitution), 0.0f, 1.0f);
+            b.SurfaceTag = child->GetString("surfaceTag", "Default");
+            b.PhysicsMaterialPath = child->GetString("physicsMaterial", "");
+            b.TwistMinDeg = child->GetFloat("twistMinDeg", b.TwistMinDeg);
+            b.TwistMaxDeg = std::max(b.TwistMinDeg, child->GetFloat("twistMaxDeg", b.TwistMaxDeg));
+            b.NormalHalfConeDeg = std::clamp(child->GetFloat("normalHalfConeDeg", b.NormalHalfConeDeg), 0.0f, 180.0f);
+            b.PlaneHalfConeDeg = std::clamp(child->GetFloat("planeHalfConeDeg", b.PlaneHalfConeDeg), 0.0f, 180.0f);
+            b.ConstraintTwistAxis = child->GetVec3("twistAxis", b.ConstraintTwistAxis);
+            b.ConstraintPlaneAxis = child->GetVec3("planeAxis", b.ConstraintPlaneAxis);
+            outRagdoll.Bones.push_back(std::move(b));
+        }
+
+        return true;
+    }
+
+    bool AssetSerializer::SavePhysicsRagdoll(const std::filesystem::path& path,
+                                             const KitePhysicsRagdollAsset& ragdoll,
+                                             std::string* outError) {
+        const std::string serialized = SerializePhysicsRagdoll(ragdoll);
+        if (!FileSystem::WriteTextFile(path, serialized)) {
+            if (outError) {
+                *outError = "Failed to write PhysicsRagdoll file: " + PathToUtf8(path);
+            }
+            return false;
+        }
+        return true;
+    }
+
+    bool AssetSerializer::LoadPhysicsRagdoll(const std::filesystem::path& path,
+                                             KitePhysicsRagdollAsset& outRagdoll,
+                                             std::string* outError) {
+        const std::string content = FileSystem::ReadTextFile(path);
+        if (content.empty()) {
+            if (outError) {
+                *outError = "PhysicsRagdoll file not found or empty: " + PathToUtf8(path);
+            }
+            return false;
+        }
+        outRagdoll.Name = PathToUtf8(path.stem());
+        return DeserializePhysicsRagdoll(content, outRagdoll, outError);
+    }
+
 }

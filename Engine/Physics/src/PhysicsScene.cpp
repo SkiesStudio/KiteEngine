@@ -118,6 +118,9 @@ namespace Kite {
             KITE_CORE_ERROR("PhysicsScene destruction requires an owner-thread boundary");
             std::terminate();
         }
+        if (m_AliveToken) {
+            m_AliveToken->store(false, std::memory_order_release);
+        }
         m_PhysicsSystem.SetContactListener(nullptr);
         m_PhysicsSystem.SetBodyActivationListener(nullptr);
         m_ContactCollector.Clear();

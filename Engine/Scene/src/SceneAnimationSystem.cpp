@@ -12,6 +12,7 @@
 #include <Kite/PhysicsScene.hpp>
 #include <Kite/PhysicsJoltInterop.hpp>
 #include <Kite/ScenePhysicsQueries.hpp>
+#include <Kite/SceneRagdollBridge.hpp>
 #include <Kite/JobSystem.hpp>
 #include <Kite/CompiledControllerProgram.hpp>
 #include <Kite/AnimationIK.hpp>
@@ -779,7 +780,7 @@ namespace {
             auto& ac = registry.get<AnimatorComponent>(entityID);
             const RootMotionDelta rm = ac.AnimatorInstance->ConsumeRootMotionDelta();
             auto* ccc = registry.try_get<CharacterControllerComponent>(entityID);
-            if (!ac.ApplyRootMotion) {
+            if (!ac.ApplyRootMotion || SceneRagdollBridge::IsEntityDrivenByFullRagdoll(scene, entityID)) {
                 if (ccc) ccc->PurgePendingRootMotion();
                 continue;
             }
@@ -831,7 +832,8 @@ namespace {
                 auto& ik = registry.get<FootIKComponent>(entityID);
                 auto& ac = registry.get<AnimatorComponent>(entityID);
 
-                if (!IsEntityActive(registry, entityID, isRuntime) || !ik.Enabled || !ik.Config.Enabled) {
+                if (!IsEntityActive(registry, entityID, isRuntime) || !ik.Enabled || !ik.Config.Enabled ||
+                    SceneRagdollBridge::IsEntityDrivenByFullRagdoll(scene, entityID)) {
                     ik.RuntimeState.Reset();
                     ik.Diagnostic.clear();
                     continue;
@@ -901,6 +903,9 @@ namespace {
                 }
             }
         }
+
+        // Apply FullRagdoll/ActiveRagdoll pose overrides before committing presentation double-buffers and bone sockets.
+        SceneRagdollBridge::ApplyPostAnimationOverrides(scene);
 
         // 2B. Commit finalized CurrTickPose / Curves / WorldTransform double-buffer for presentation interpolation
         scene.UpdateWorldTransformsParallel(64);

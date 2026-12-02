@@ -1,5 +1,6 @@
 #include <Kite/ScenePhysicsBridge.hpp>
 #include <Kite/SceneJointBridge.hpp>
+#include <Kite/SceneAudioBridge.hpp>
 #include <Kite/PhysicsJoltInterop.hpp>
 #include <Kite/AssetManager.hpp>
 #include <Kite/AssetSerializer.hpp>
@@ -1227,10 +1228,22 @@ namespace Kite {
             Entity selfEntity = scene.GetEntityByUUID(UUID(d.SenderUUID));
             if (!selfEntity) continue;
             const entt::entity handle = static_cast<entt::entity>(selfEntity);
-            if (!registry.all_of<ScriptStackComponent>(handle)) continue;
-            // For Enter/Stay require both active; for Exit (synthetic removal/disable), deliver to surviving active script
             if (!IsEntityActive(registry, handle, isRuntime)) continue;
             if (runtimeScene && runtimeScene->IsSimulationDormant(handle)) continue;
+
+            if (!d.IsTrigger && (d.Type == PhysicsContactEventType::Enter || d.Type == PhysicsContactEventType::Stay)) {
+                SceneAudioBridge::OnPhysicsContact(
+                    scene,
+                    handle,
+                    d.ReceiverUUID,
+                    d.RelativeImpactSpeed,
+                    d.NormalImpulse,
+                    d.OtherSurfaceTag,
+                    d.Point,
+                    d.IsTrigger);
+            }
+
+            if (!registry.all_of<ScriptStackComponent>(handle)) continue;
 
             Entity otherEntity = scene.GetEntityByUUID(UUID(d.ReceiverUUID));
             std::vector<UUID> slotIDs;

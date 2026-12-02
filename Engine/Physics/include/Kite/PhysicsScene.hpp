@@ -741,6 +741,9 @@ namespace Kite {
         JPH::TempAllocator* GetTempAllocator() { return m_TempAllocator.get(); }
         const JPH::TempAllocator* GetTempAllocator() const { return m_TempAllocator.get(); }
 
+        std::weak_ptr<std::atomic<bool>> GetAliveToken() const { return m_AliveToken; }
+        u32 AllocateCollisionGroupID() { return m_NextCollisionGroupID.fetch_add(1u, std::memory_order_relaxed); }
+
     private:
         enum class PendingActionKind : u8 {
             Force = 0,
@@ -802,6 +805,8 @@ namespace Kite {
         mutable std::mutex m_ImpulseMutex;
         std::vector<PendingImpulse> m_PendingImpulses;
         std::atomic<bool> m_IsStepping{ false };
+        std::shared_ptr<std::atomic<bool>> m_AliveToken = std::make_shared<std::atomic<bool>>(true);
+        std::atomic<u32> m_NextCollisionGroupID{ 100000u };
         mutable std::atomic<u64> m_CookedShapeRestores{ 0 };
         mutable PhysicsStepTelemetry m_StepTelemetry{};
         std::array<u64, 3> m_LastErrorLogStep{};

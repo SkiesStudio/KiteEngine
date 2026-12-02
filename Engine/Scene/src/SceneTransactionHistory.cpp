@@ -11,6 +11,7 @@
 #include <Kite/JointComponents.hpp>
 #include <Kite/ScenePhysicsBridge.hpp>
 #include <Kite/SceneJointBridge.hpp>
+#include <Kite/SceneRagdollBridge.hpp>
 #include <Kite/ScriptComponents.hpp>
 #include <Kite/UIComponents.hpp>
 #include <Kite/VFXComponents.hpp>
@@ -757,6 +758,9 @@ namespace Kite {
                         reg && reg->Codec) {
                         SceneJointBridge::TeardownEntityJoints(scene, handle, physicsScene);
                     }
+                }
+                if (physicsScene && compName == "RagdollComponent") {
+                    SceneRagdollBridge::TeardownEntityRagdoll(scene, handle);
                 }
                 if (physicsScene && (compName == "RigidBody3D" || compName == "CollisionShape3D" || compName == "CompoundCollider3D")) {
                     const entt::entity physicsTarget = (compName == "RigidBody3D" || registry.all_of<RigidBody3D>(handle))

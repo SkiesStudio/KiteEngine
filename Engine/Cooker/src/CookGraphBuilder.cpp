@@ -226,6 +226,7 @@ namespace Kite {
                         case AssetKind::ParticleEmitter: return CookTargetKind::ParticleEmitter;
                         case AssetKind::Mesh: return CookTargetKind::Mesh;
                         case AssetKind::PhysicsMaterial: return CookTargetKind::PhysicsMaterial;
+                        case AssetKind::PhysicsRagdoll: return CookTargetKind::PhysicsRagdoll;
                         default: break;
                     }
                 }

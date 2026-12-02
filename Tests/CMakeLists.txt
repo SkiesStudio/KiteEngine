@@ -2301,6 +2301,16 @@ list(APPEND KITE_TEST_TARGETS KitePhysicsJointsAndQueriesTests)
 add_test(NAME PhysicsJointsAndQueriesTests COMMAND $<TARGET_FILE:KitePhysicsJointsAndQueriesTests>)
 set_tests_properties(PhysicsJointsAndQueriesTests PROPERTIES LABELS "physics;scene;cpu;m27" TIMEOUT 60)
 
+add_executable(KitePhysicsCharactersVehiclesAndRagdollTests EXCLUDE_FROM_ALL src/Test_PhysicsCharactersVehiclesAndRagdoll.cpp)
+target_link_libraries(KitePhysicsCharactersVehiclesAndRagdollTests PRIVATE
+    Kite::Core Kite::Asset Kite::SceneData Kite::Scene Kite::Physics Kite::Animation Kite::Audio)
+if(MSVC)
+    target_compile_options(KitePhysicsCharactersVehiclesAndRagdollTests PRIVATE /bigobj /FS)
+endif()
+list(APPEND KITE_TEST_TARGETS KitePhysicsCharactersVehiclesAndRagdollTests)
+add_test(NAME PhysicsCharactersVehiclesAndRagdollTests COMMAND $<TARGET_FILE:KitePhysicsCharactersVehiclesAndRagdollTests>)
+set_tests_properties(PhysicsCharactersVehiclesAndRagdollTests PROPERTIES LABELS "physics;scene;cpu;m27" TIMEOUT 60)
+
 list(REMOVE_DUPLICATES KITE_TEST_TARGETS)
 add_custom_target(KiteAllTests DEPENDS ${KITE_TEST_TARGETS} KiteRHIFoundationTests KiteRHIResourceTests KiteRHIResourceViewTests KiteRHIErrorTests KiteRHIIndirectTests KiteRenderServiceTests KiteRuntimeRenderTests KitePreviewRenderTests KiteArchitectureStressTests)
 

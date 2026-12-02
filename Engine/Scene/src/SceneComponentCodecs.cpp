@@ -22,6 +22,7 @@
 #include <Kite/Path.hpp>
 #include <Kite/PhysicsComponents.hpp>
 #include <Kite/JointComponents.hpp>
+#include <Kite/RagdollComponent.hpp>
 #include <Kite/PhysicsMaterial.hpp>
 #include <Kite/ShaderPropertyPersistence.hpp>
 #include <Kite/ScriptComponents.hpp>
@@ -1802,6 +1803,10 @@ namespace Kite {
                 out.Properties["OuterAngle"] = PropertyValue::FromFloat(c.OuterAngle);
                 out.Properties["OuterGain"] = PropertyValue::FromFloat(c.OuterGain);
                 out.Properties["DopplerFactor"] = PropertyValue::FromFloat(c.DopplerFactor);
+                out.Properties["OcclusionEnabled"] = PropertyValue::FromBool(c.OcclusionEnabled);
+                out.Properties["OcclusionGain"] = PropertyValue::FromFloat(c.OcclusionGain);
+                out.Properties["OcclusionSmoothing"] = PropertyValue::FromFloat(c.OcclusionSmoothing);
+                out.Properties["OcclusionLayerMask"] = PropertyValue::FromUInt64(c.OcclusionLayerMask);
             },
             [](const ComponentReadContext&, const ComponentPropertyTree& tree, AudioSourceComponent& c) {
                 if (const auto* p = FindProp(tree, "AssetPath")) c.AssetPath = p->AsString();
@@ -1818,6 +1823,10 @@ namespace Kite {
                 if (const auto* p = FindProp(tree, "OuterAngle")) c.OuterAngle = p->AsFloat(c.OuterAngle);
                 if (const auto* p = FindProp(tree, "OuterGain")) c.OuterGain = p->AsFloat(c.OuterGain);
                 if (const auto* p = FindProp(tree, "DopplerFactor")) c.DopplerFactor = p->AsFloat(c.DopplerFactor);
+                if (const auto* p = FindProp(tree, "OcclusionEnabled")) c.OcclusionEnabled = p->AsBool(c.OcclusionEnabled);
+                if (const auto* p = FindProp(tree, "OcclusionGain")) c.OcclusionGain = p->AsFloat(c.OcclusionGain);
+                if (const auto* p = FindProp(tree, "OcclusionSmoothing")) c.OcclusionSmoothing = p->AsFloat(c.OcclusionSmoothing);
+                if (const auto* p = FindProp(tree, "OcclusionLayerMask")) c.OcclusionLayerMask = static_cast<uint32_t>(p->AsUInt64(c.OcclusionLayerMask));
             },
             [](const AudioSourceComponent& asc, std::ostream& out) {
                 out << "    AudioSourceComponent:\n";
@@ -1835,6 +1844,10 @@ namespace Kite {
                 out << "      OuterAngle: " << asc.OuterAngle << "\n";
                 out << "      OuterGain: " << asc.OuterGain << "\n";
                 out << "      DopplerFactor: " << asc.DopplerFactor << "\n";
+                out << "      OcclusionEnabled: " << (asc.OcclusionEnabled ? "true" : "false") << "\n";
+                out << "      OcclusionGain: " << asc.OcclusionGain << "\n";
+                out << "      OcclusionSmoothing: " << asc.OcclusionSmoothing << "\n";
+                out << "      OcclusionLayerMask: " << asc.OcclusionLayerMask << "\n";
             },
             [](const std::string& trimmed, AudioSourceComponent& asc) {
                 try {
@@ -1852,6 +1865,10 @@ namespace Kite {
                     else if (trimmed.rfind("OuterAngle:", 0) == 0) asc.OuterAngle = std::stof(CodecYaml::Trim(trimmed.substr(11)));
                     else if (trimmed.rfind("OuterGain:", 0) == 0) asc.OuterGain = std::stof(CodecYaml::Trim(trimmed.substr(10)));
                     else if (trimmed.rfind("DopplerFactor:", 0) == 0) asc.DopplerFactor = std::stof(CodecYaml::Trim(trimmed.substr(14)));
+                    else if (trimmed.rfind("OcclusionEnabled:", 0) == 0) asc.OcclusionEnabled = (CodecYaml::Trim(trimmed.substr(17)) == "true");
+                    else if (trimmed.rfind("OcclusionGain:", 0) == 0) asc.OcclusionGain = std::stof(CodecYaml::Trim(trimmed.substr(14)));
+                    else if (trimmed.rfind("OcclusionSmoothing:", 0) == 0) asc.OcclusionSmoothing = std::stof(CodecYaml::Trim(trimmed.substr(19)));
+                    else if (trimmed.rfind("OcclusionLayerMask:", 0) == 0) asc.OcclusionLayerMask = static_cast<uint32_t>(std::stoull(CodecYaml::Trim(trimmed.substr(19))));
                 } catch (...) {}
             },
             [](const ComponentCopyContext& ctx) {
@@ -1871,6 +1888,10 @@ namespace Kite {
                 dstAsc.OuterAngle = srcAsc.OuterAngle;
                 dstAsc.OuterGain = srcAsc.OuterGain;
                 dstAsc.DopplerFactor = srcAsc.DopplerFactor;
+                dstAsc.OcclusionEnabled = srcAsc.OcclusionEnabled;
+                dstAsc.OcclusionGain = srcAsc.OcclusionGain;
+                dstAsc.OcclusionSmoothing = srcAsc.OcclusionSmoothing;
+                dstAsc.OcclusionLayerMask = srcAsc.OcclusionLayerMask;
             });
 
         // 21. SkeletalMeshComponent
@@ -3267,6 +3288,162 @@ namespace Kite {
                 } catch (...) {}
             },
             makeJointCopyFn.operator()<SixDOFJoint3D>());
+
+        // RagdollComponent
+        RegisterSimpleTreeCodec<RagdollComponent>(
+            codecs, "RagdollComponent",
+            [](const ComponentWriteContext&, const RagdollComponent& r, ComponentPropertyTree& out) {
+                out.Properties["Mode"] = PropertyValue::FromInt(static_cast<int>(r.Mode));
+                out.Properties["AssetPath"] = PropertyValue::FromString(r.AssetPath);
+                out.Properties["RagdollAsset"] = PropertyValue::FromUInt64(static_cast<uint64_t>(r.RagdollAsset));
+                out.Properties["AutoGenerateFromSkeleton"] = PropertyValue::FromBool(r.AutoGenerateFromSkeleton);
+                out.Properties["Stabilize"] = PropertyValue::FromBool(r.Stabilize);
+                out.Properties["DisableCharacterControllerInFullRagdoll"] = PropertyValue::FromBool(r.DisableCharacterControllerInFullRagdoll);
+                out.Properties["LayerIndex"] = PropertyValue::FromInt(static_cast<int>(r.LayerIndex));
+                out.Properties["MotorStiffness"] = PropertyValue::FromFloat(r.MotorStiffness);
+                out.Properties["MotorDamping"] = PropertyValue::FromFloat(r.MotorDamping);
+                out.Properties["MaxMotorTorque"] = PropertyValue::FromFloat(r.MaxMotorTorque);
+                out.Properties["DefaultBoneRadius"] = PropertyValue::FromFloat(r.DefaultBoneRadius);
+                out.Properties["DefaultTotalMass"] = PropertyValue::FromFloat(r.DefaultTotalMass);
+                out.Properties["PhysicsMaterialPath"] = PropertyValue::FromString(r.PhysicsMaterialPath);
+                out.Properties["PhysicsMaterialAsset"] = PropertyValue::FromUInt64(static_cast<uint64_t>(r.PhysicsMaterialAsset));
+            },
+            [](const ComponentReadContext&, const ComponentPropertyTree& tree, RagdollComponent& r) {
+                if (const auto* p = FindProp(tree, "Mode")) {
+                    const int64_t m = std::clamp<int64_t>(p->AsInt(0), 0, 3);
+                    r.Mode = static_cast<RagdollMode>(m);
+                }
+                if (const auto* p = FindProp(tree, "AssetPath")) r.AssetPath = p->AsString();
+                if (const auto* p = FindProp(tree, "RagdollAsset")) r.RagdollAsset = UUID(p->AsUInt64(0));
+                if (const auto* p = FindProp(tree, "AutoGenerateFromSkeleton")) r.AutoGenerateFromSkeleton = p->AsBool(r.AutoGenerateFromSkeleton);
+                if (const auto* p = FindProp(tree, "Stabilize")) r.Stabilize = p->AsBool(r.Stabilize);
+                if (const auto* p = FindProp(tree, "DisableCharacterControllerInFullRagdoll")) r.DisableCharacterControllerInFullRagdoll = p->AsBool(r.DisableCharacterControllerInFullRagdoll);
+                if (const auto* p = FindProp(tree, "LayerIndex")) r.LayerIndex = static_cast<uint8_t>(p->AsInt(0) & 31);
+                if (const auto* p = FindProp(tree, "MotorStiffness")) r.MotorStiffness = p->AsFloat(r.MotorStiffness);
+                if (const auto* p = FindProp(tree, "MotorDamping")) r.MotorDamping = p->AsFloat(r.MotorDamping);
+                if (const auto* p = FindProp(tree, "MaxMotorTorque")) r.MaxMotorTorque = p->AsFloat(r.MaxMotorTorque);
+                if (const auto* p = FindProp(tree, "DefaultBoneRadius")) r.DefaultBoneRadius = p->AsFloat(r.DefaultBoneRadius);
+                if (const auto* p = FindProp(tree, "DefaultTotalMass")) r.DefaultTotalMass = p->AsFloat(r.DefaultTotalMass);
+                if (const auto* p = FindProp(tree, "PhysicsMaterialPath")) r.PhysicsMaterialPath = p->AsString();
+                if (const auto* p = FindProp(tree, "PhysicsMaterialAsset")) r.PhysicsMaterialAsset = UUID(p->AsUInt64(0));
+            },
+            [](const RagdollComponent& r, std::ostream& out) {
+                out << "    RagdollComponent:\n";
+                out << "      Mode: " << static_cast<int>(r.Mode) << "\n";
+                out << "      AssetPath: " << r.AssetPath << "\n";
+                out << "      RagdollAsset: " << static_cast<uint64_t>(r.RagdollAsset) << "\n";
+                out << "      AutoGenerateFromSkeleton: " << (r.AutoGenerateFromSkeleton ? "true" : "false") << "\n";
+                out << "      Stabilize: " << (r.Stabilize ? "true" : "false") << "\n";
+                out << "      DisableCharacterControllerInFullRagdoll: " << (r.DisableCharacterControllerInFullRagdoll ? "true" : "false") << "\n";
+                out << "      LayerIndex: " << static_cast<int>(r.LayerIndex) << "\n";
+                out << "      MotorStiffness: " << r.MotorStiffness << "\n";
+                out << "      MotorDamping: " << r.MotorDamping << "\n";
+                out << "      MaxMotorTorque: " << r.MaxMotorTorque << "\n";
+                out << "      DefaultBoneRadius: " << r.DefaultBoneRadius << "\n";
+                out << "      DefaultTotalMass: " << r.DefaultTotalMass << "\n";
+                out << "      PhysicsMaterialPath: " << r.PhysicsMaterialPath << "\n";
+                out << "      PhysicsMaterialAsset: " << static_cast<uint64_t>(r.PhysicsMaterialAsset) << "\n";
+            },
+            [](const std::string& trimmed, RagdollComponent& r) {
+                std::string k, v;
+                if (!CodecYaml::TrySplitKeyValue(trimmed, k, v)) return;
+                try {
+                    if (k == "Mode") r.Mode = static_cast<RagdollMode>(std::clamp(std::stoi(v), 0, 3));
+                    else if (k == "AssetPath") r.AssetPath = v;
+                    else if (k == "RagdollAsset") r.RagdollAsset = UUID(std::stoull(v));
+                    else if (k == "AutoGenerateFromSkeleton") r.AutoGenerateFromSkeleton = (v == "true");
+                    else if (k == "Stabilize") r.Stabilize = (v == "true");
+                    else if (k == "DisableCharacterControllerInFullRagdoll") r.DisableCharacterControllerInFullRagdoll = (v == "true");
+                    else if (k == "LayerIndex") r.LayerIndex = static_cast<uint8_t>(std::stoi(v) & 31);
+                    else if (k == "MotorStiffness") r.MotorStiffness = std::stof(v);
+                    else if (k == "MotorDamping") r.MotorDamping = std::stof(v);
+                    else if (k == "MaxMotorTorque") r.MaxMotorTorque = std::stof(v);
+                    else if (k == "DefaultBoneRadius") r.DefaultBoneRadius = std::stof(v);
+                    else if (k == "DefaultTotalMass") r.DefaultTotalMass = std::stof(v);
+                    else if (k == "PhysicsMaterialPath") r.PhysicsMaterialPath = v;
+                    else if (k == "PhysicsMaterialAsset") r.PhysicsMaterialAsset = UUID(std::stoull(v));
+                } catch (...) {}
+            },
+            [](const ComponentCopyContext& ctx) {
+                auto copy = ctx.SrcRegistry.get<RagdollComponent>(ctx.SrcEntity);
+                copy.RuntimeRagdoll.reset();
+                copy.RuntimeBoneBindings.clear();
+                copy.CachedWorldBoneMatrices.clear();
+                copy.BindModelBoneMatrices.clear();
+                copy.AppliedMode = RagdollMode::Disabled;
+                copy.HasValidWorldPoseCache = false;
+                copy.CharacterWasDisabledByRagdoll = false;
+                copy.NeedsPoseSnap = true;
+                copy.LastDiagnostic.clear();
+                ctx.DstRegistry.emplace_or_replace<RagdollComponent>(ctx.DstEntity, std::move(copy));
+            });
+
+        // PhysicsImpactAudioComponent
+        RegisterSimpleTreeCodec<PhysicsImpactAudioComponent>(
+            codecs, "PhysicsImpactAudioComponent",
+            [](const ComponentWriteContext&, const PhysicsImpactAudioComponent& imp, ComponentPropertyTree& out) {
+                out.Properties["Enabled"] = PropertyValue::FromBool(imp.Enabled);
+                out.Properties["DefaultAudioAssetPath"] = PropertyValue::FromString(imp.DefaultAudioAssetPath);
+                out.Properties["MinImpactSpeed"] = PropertyValue::FromFloat(imp.MinImpactSpeed);
+                out.Properties["MinNormalImpulse"] = PropertyValue::FromFloat(imp.MinNormalImpulse);
+                out.Properties["ReferenceImpulse"] = PropertyValue::FromFloat(imp.ReferenceImpulse);
+                out.Properties["MinVolume"] = PropertyValue::FromFloat(imp.MinVolume);
+                out.Properties["MaxVolume"] = PropertyValue::FromFloat(imp.MaxVolume);
+                out.Properties["CooldownSeconds"] = PropertyValue::FromFloat(imp.CooldownSeconds);
+                out.Properties["MaxVoices"] = PropertyValue::FromUInt64(imp.MaxVoices);
+            },
+            [](const ComponentReadContext&, const ComponentPropertyTree& tree, PhysicsImpactAudioComponent& imp) {
+                if (const auto* p = FindProp(tree, "Enabled")) imp.Enabled = p->AsBool(imp.Enabled);
+                if (const auto* p = FindProp(tree, "DefaultAudioAssetPath")) imp.DefaultAudioAssetPath = p->AsString();
+                if (const auto* p = FindProp(tree, "MinImpactSpeed")) imp.MinImpactSpeed = p->AsFloat(imp.MinImpactSpeed);
+                if (const auto* p = FindProp(tree, "MinNormalImpulse")) imp.MinNormalImpulse = p->AsFloat(imp.MinNormalImpulse);
+                if (const auto* p = FindProp(tree, "ReferenceImpulse")) imp.ReferenceImpulse = p->AsFloat(imp.ReferenceImpulse);
+                if (const auto* p = FindProp(tree, "MinVolume")) imp.MinVolume = p->AsFloat(imp.MinVolume);
+                if (const auto* p = FindProp(tree, "MaxVolume")) imp.MaxVolume = p->AsFloat(imp.MaxVolume);
+                if (const auto* p = FindProp(tree, "CooldownSeconds")) imp.CooldownSeconds = p->AsFloat(imp.CooldownSeconds);
+                if (const auto* p = FindProp(tree, "MaxVoices")) imp.MaxVoices = static_cast<uint32_t>(p->AsUInt64(imp.MaxVoices));
+            },
+            [](const PhysicsImpactAudioComponent& imp, std::ostream& out) {
+                out << "    PhysicsImpactAudioComponent:\n";
+                out << "      Enabled: " << (imp.Enabled ? "true" : "false") << "\n";
+                out << "      DefaultAudioAssetPath: " << imp.DefaultAudioAssetPath << "\n";
+                out << "      MinImpactSpeed: " << imp.MinImpactSpeed << "\n";
+                out << "      MinNormalImpulse: " << imp.MinNormalImpulse << "\n";
+                out << "      ReferenceImpulse: " << imp.ReferenceImpulse << "\n";
+                out << "      MinVolume: " << imp.MinVolume << "\n";
+                out << "      MaxVolume: " << imp.MaxVolume << "\n";
+                out << "      CooldownSeconds: " << imp.CooldownSeconds << "\n";
+                out << "      MaxVoices: " << imp.MaxVoices << "\n";
+            },
+            [](const std::string& trimmed, PhysicsImpactAudioComponent& imp) {
+                std::string k, v;
+                if (!CodecYaml::TrySplitKeyValue(trimmed, k, v)) return;
+                try {
+                    if (k == "Enabled") imp.Enabled = (v == "true");
+                    else if (k == "DefaultAudioAssetPath") imp.DefaultAudioAssetPath = v;
+                    else if (k == "MinImpactSpeed") imp.MinImpactSpeed = std::stof(v);
+                    else if (k == "MinNormalImpulse") imp.MinNormalImpulse = std::stof(v);
+                    else if (k == "ReferenceImpulse") imp.ReferenceImpulse = std::stof(v);
+                    else if (k == "MinVolume") imp.MinVolume = std::stof(v);
+                    else if (k == "MaxVolume") imp.MaxVolume = std::stof(v);
+                    else if (k == "CooldownSeconds") imp.CooldownSeconds = std::stof(v);
+                    else if (k == "MaxVoices") imp.MaxVoices = static_cast<uint32_t>(std::stoull(v));
+                } catch (...) {}
+            },
+            [](const ComponentCopyContext& ctx) {
+                const auto& src = ctx.SrcRegistry.get<PhysicsImpactAudioComponent>(ctx.SrcEntity);
+                auto& dst = ctx.DstRegistry.emplace_or_replace<PhysicsImpactAudioComponent>(ctx.DstEntity);
+                dst.Enabled = src.Enabled;
+                dst.DefaultAudioAssetPath = src.DefaultAudioAssetPath;
+                dst.MinImpactSpeed = src.MinImpactSpeed;
+                dst.MinNormalImpulse = src.MinNormalImpulse;
+                dst.ReferenceImpulse = src.ReferenceImpulse;
+                dst.MinVolume = src.MinVolume;
+                dst.MaxVolume = src.MaxVolume;
+                dst.CooldownSeconds = src.CooldownSeconds;
+                dst.MaxVoices = src.MaxVoices;
+                dst.SurfaceRules = src.SurfaceRules;
+            });
     }
 
 } // namespace Kite
