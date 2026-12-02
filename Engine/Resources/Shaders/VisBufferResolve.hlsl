@@ -138,14 +138,14 @@ TextureCube u_ReflectionProbeCube0 : register(t2, space4);
 TextureCube u_ReflectionProbeCube1 : register(t3, space4);
 TextureCube u_ReflectionProbeCube2 : register(t4, space4);
 TextureCube u_ReflectionProbeCube3 : register(t5, space4);
-#include "ReflectionProbeCommon.hlsli"
-
-Texture2D<float4> u_DDGIIrradiance : register(t7, space4);
-Texture2D<float4> u_DDGIDistance   : register(t8, space4);
 Texture2D<float4> u_ReflectionProbeOct0 : register(t9, space4);
 Texture2D<float4> u_ReflectionProbeOct1 : register(t10, space4);
 Texture2D<float4> u_ReflectionProbeOct2 : register(t11, space4);
 Texture2D<float4> u_ReflectionProbeOct3 : register(t12, space4);
+#include "ReflectionProbeCommon.hlsli"
+
+Texture2D<float4> u_DDGIIrradiance : register(t7, space4);
+Texture2D<float4> u_DDGIDistance   : register(t8, space4);
 #include "DDGICommon.hlsli"
 
 #define KITE_DECAL_ENABLE_DBUFFER_READ 1

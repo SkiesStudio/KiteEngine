@@ -89,6 +89,7 @@ namespace Kite {
         nri::Descriptor* ForwardOcclusionSRV = nullptr;
         nri::Descriptor* ForwardOcclusionDepthSRV = nullptr;
         std::array<nri::Descriptor*, 4> ReflectionProbeCubeSRVs{};
+        std::array<nri::Descriptor*, 4> ReflectionProbeOctSRVs{};
         nri::Descriptor* AreaLightLTCSRV = nullptr;
         nri::Descriptor* DDGIIrradianceSRV = nullptr;
         nri::Descriptor* DDGIDistanceSRV = nullptr;

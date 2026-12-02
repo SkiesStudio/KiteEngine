@@ -212,6 +212,10 @@ namespace Kite {
                     { "DownsampleCubeCS", S::Compute },
                     { "PrefilterCubeCS", S::Compute }
                 } },
+                { "OctahedralPrefilter.hlsl", {
+                    { "PrefilterOctahedralMipCS", S::Compute },
+                    { "FillOctahedralBorderCS", S::Compute }
+                } },
                 { "ToneMapping.hlsl", {
                     { "VSMain", S::Vertex },
                     { "PSMain", S::Fragment }

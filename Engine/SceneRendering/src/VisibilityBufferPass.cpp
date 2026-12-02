@@ -1608,6 +1608,10 @@ namespace Kite {
         auto probe1 = inputs.ReflectionProbeCubeSRVs[1] ? inputs.ReflectionProbeCubeSRVs[1] : pref;
         auto probe2 = inputs.ReflectionProbeCubeSRVs[2] ? inputs.ReflectionProbeCubeSRVs[2] : pref;
         auto probe3 = inputs.ReflectionProbeCubeSRVs[3] ? inputs.ReflectionProbeCubeSRVs[3] : pref;
+        auto oct0 = inputs.ReflectionProbeOctSRVs[0] ? inputs.ReflectionProbeOctSRVs[0] : black->GetSRV();
+        auto oct1 = inputs.ReflectionProbeOctSRVs[1] ? inputs.ReflectionProbeOctSRVs[1] : black->GetSRV();
+        auto oct2 = inputs.ReflectionProbeOctSRVs[2] ? inputs.ReflectionProbeOctSRVs[2] : black->GetSRV();
+        auto oct3 = inputs.ReflectionProbeOctSRVs[3] ? inputs.ReflectionProbeOctSRVs[3] : black->GetSRV();
         auto ddgiIrrad = inputs.DDGIIrradianceSRV ? inputs.DDGIIrradianceSRV : white->GetSRV();
         auto ddgiDist = inputs.DDGIDistanceSRV ? inputs.DDGIDistanceSRV : white->GetSRV();
         auto prevCorrSRV = (inputs.PrevCorrespondence && inputs.PrevCorrespondence->IsValid())
@@ -1631,7 +1635,8 @@ namespace Kite {
             gtaoSRV, gtaoDepthSRV,
             probe0, probe1, probe2, probe3,
             ltc, ddgiIrrad, ddgiDist,
-            black->GetSRV(), transparentBlack->GetSRV(), froxel, prevCorrSRV, decCorrSRV
+            oct0, oct1, oct2, oct3,
+            transparentBlack->GetSRV(), froxel, prevCorrSRV, decCorrSRV
         };
         for (const nri::Descriptor* d : readDescs) {
             if (d) ok = ok && graph.DeclareRead(passName, d);
@@ -1686,6 +1691,10 @@ namespace Kite {
         auto probe1 = inputs.ReflectionProbeCubeSRVs[1] ? inputs.ReflectionProbeCubeSRVs[1] : pref;
         auto probe2 = inputs.ReflectionProbeCubeSRVs[2] ? inputs.ReflectionProbeCubeSRVs[2] : pref;
         auto probe3 = inputs.ReflectionProbeCubeSRVs[3] ? inputs.ReflectionProbeCubeSRVs[3] : pref;
+        auto oct0 = inputs.ReflectionProbeOctSRVs[0] ? inputs.ReflectionProbeOctSRVs[0] : black->GetSRV();
+        auto oct1 = inputs.ReflectionProbeOctSRVs[1] ? inputs.ReflectionProbeOctSRVs[1] : black->GetSRV();
+        auto oct2 = inputs.ReflectionProbeOctSRVs[2] ? inputs.ReflectionProbeOctSRVs[2] : black->GetSRV();
+        auto oct3 = inputs.ReflectionProbeOctSRVs[3] ? inputs.ReflectionProbeOctSRVs[3] : black->GetSRV();
         auto ddgiIrrad = inputs.DDGIIrradianceSRV ? inputs.DDGIIrradianceSRV : white->GetSRV();
         auto ddgiDist = inputs.DDGIDistanceSRV ? inputs.DDGIDistanceSRV : white->GetSRV();
         const auto& recBuf = inputs.DrawRecords ? *inputs.DrawRecords : slot.DrawRecordsBuffer;
@@ -1714,7 +1723,7 @@ namespace Kite {
             probe0, probe1, probe2, probe3,
             ltc,
             ddgiIrrad, ddgiDist,
-            black->GetSRV(), black->GetSRV(), black->GetSRV(), black->GetSRV(),
+            oct0, oct1, oct2, oct3,
             transparentBlack->GetSRV(), transparentBlack->GetSRV(), transparentBlack->GetSRV()
         };
         std::vector<nri::Descriptor*> space5SRVs = { froxel, froxel };

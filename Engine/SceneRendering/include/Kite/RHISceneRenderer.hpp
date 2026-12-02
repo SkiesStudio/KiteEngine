@@ -110,15 +110,23 @@ namespace Kite {
         uint32_t Resolution = 0;
         uint32_t MipCount = 1;
         ReflectionProbeCaptureMode CaptureMode = ReflectionProbeCaptureMode::Automatic;
+        ReflectionProbeStorageMode EffectiveStorageMode = ReflectionProbeStorageMode::Cubemap;
+        uint32_t OctahedralMip0Size = 0;
+        uint64_t ResidentBytes = 0;
+        std::string FallbackReason;
         glm::vec3 Position{ 0.0f };
         std::shared_ptr<RHI::RHITexture> Cubemap;    // Mip-capable prefiltered cubemap (mip 0 = mirror, mips 1..N-1 = GGX roughness)
+        std::shared_ptr<RHI::RHITexture> Octahedral; // Derived POT Texture2D<float4> octahedral prefilter chain (Cube N -> Oct 2*N)
         std::shared_ptr<RHI::RHITexture> RawCubemap; // Captured unblurred source cubemap (all mips)
         RHI::RHICompletionToken Completion;
 
         bool IsValidForDevice(uint64_t deviceEpoch) const {
-            if (!Cubemap || !Cubemap->IsValid()) return false;
+            const auto& activeMap = (EffectiveStorageMode == ReflectionProbeStorageMode::Octahedral)
+                ? Octahedral
+                : Cubemap;
+            if (!activeMap || !activeMap->IsValid()) return false;
             if (deviceEpoch == 0) return true;
-            return DeviceEpoch == deviceEpoch && Cubemap->GetHandle().Epoch == deviceEpoch;
+            return DeviceEpoch == deviceEpoch && activeMap->GetHandle().Epoch == deviceEpoch;
         }
     };
 
@@ -322,6 +330,8 @@ namespace Kite {
         std::optional<DynamicReflectionProbeStatus> GetDynamicReflectionProbeStatus(uint64_t entityID, UUID stableUUID = 0) const;
         std::optional<DynamicReflectionProbeStatus> GetDynamicReflectionProbeStatus(const RenderReflectionProbe& probe) const;
         DynamicReflectionCaptureCacheStats GetDynamicReflectionCaptureCacheStats() const;
+        OctahedralPrefilterStats GetOctahedralPrefilterStats() const;
+        std::string GetActiveProbeStorageSummary(ReflectionProbeStorageMode policyDefault) const;
         void SetDynamicReflectionCaptureCacheBudget(uint64_t budgetBytes);
         void ClearDynamicCaptureBudgetOverride();
         void ClearDynamicReflectionProbes();

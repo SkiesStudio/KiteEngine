@@ -38,8 +38,8 @@ namespace Kite::Passes {
         uint32_t PrefilterMips = 1;
         uint64_t EstimatedCacheBytes = 0;
         uint32_t CompletedFaces = 0;
+        ReflectionProbeStorageMode RequestedStorageMode = ReflectionProbeStorageMode::Cubemap;
         std::shared_ptr<RHI::RHITexture> CandidateRawCubemap;
-        std::shared_ptr<RHI::RHITexture> CandidateCubemap;
         bool ManualTrigger = false;
     };
 
@@ -607,6 +607,9 @@ namespace Kite::Passes {
             Shutdown();
             return false;
         }
+        if (CompileOctahedralPrefilterShaders(device)) {
+            (void)CreateOctahedralPrefilterPipelines();
+        }
         if (!m_CapturePrefilterSampler.Init(RHISamplerDesc::Trilinear(RHIAddressMode::ClampToEdge))) {
             Shutdown();
             return false;
@@ -727,6 +730,8 @@ namespace Kite::Passes {
 
         m_CaptureDownsamplePipeline = nullptr;
         m_CapturePrefilterPipeline = nullptr;
+        m_OctahedralPrefilterPipeline = nullptr;
+        m_OctahedralBorderPipeline = nullptr;
         m_CapturePrefilterPipelineLayout.Shutdown();
         m_CapturePrefilterRing.Shutdown();
         m_PlanarCopyRing.Shutdown();
@@ -734,6 +739,8 @@ namespace Kite::Passes {
         m_CapturePrefilterConstantSlots.clear();
         m_CaptureDownsampleComputeShader = {};
         m_CapturePrefilterComputeShader = {};
+        m_OctahedralPrefilterComputeShader = {};
+        m_OctahedralBorderComputeShader = {};
         m_Initialized = false;
     }
 
@@ -760,6 +767,35 @@ namespace Kite::Passes {
         const auto preResult = RHIShaderCompiler::Get().Compile(preDesc);
         if (!preResult.Success) return false;
         m_CapturePrefilterComputeShader = preResult.Bytecode;
+        return true;
+    }
+
+    bool CaptureCoordinator::CompileOctahedralPrefilterShaders(RHIDevice& device) {
+        std::filesystem::path shaderPath;
+        std::string source;
+        if (!LoadSceneShaderSource("OctahedralPrefilter.hlsl", shaderPath, source, "CaptureCoordinator")) return false;
+
+        RHIShaderCompileDesc preDesc;
+        preDesc.Source = source;
+        preDesc.SourcePath = PathToUtf8(shaderPath);
+        preDesc.EntryPoint = "PrefilterOctahedralMipCS";
+        preDesc.Stage = RHIShaderStage::Compute;
+        preDesc.HLSLVersion = "2021";
+        preDesc.ShaderModel = "6_0";
+        preDesc.Format = device.GetCapabilities().ActiveBackend == RHIType::Vulkan ? RHIShaderFormat::SPIRV : RHIShaderFormat::DXIL;
+        preDesc.Optimization = true;
+        const auto preResult = RHIShaderCompiler::Get().Compile(preDesc);
+        if (!preResult.Success) return false;
+        m_OctahedralPrefilterComputeShader = preResult.Bytecode;
+
+        RHIShaderCompileDesc borderDesc = preDesc;
+        borderDesc.EntryPoint = "FillOctahedralBorderCS";
+        const auto borderResult = RHIShaderCompiler::Get().Compile(borderDesc);
+        if (!borderResult.Success) {
+            m_OctahedralPrefilterComputeShader = {};
+            return false;
+        }
+        m_OctahedralBorderComputeShader = borderResult.Bytecode;
         return true;
     }
 
@@ -820,6 +856,91 @@ namespace Kite::Passes {
         return m_CaptureDownsamplePipeline != nullptr && m_CapturePrefilterPipeline != nullptr;
     }
 
+    bool CaptureCoordinator::CreateOctahedralPrefilterPipelines() {
+        auto& cache = RHIPipelineCache::Get();
+        RHIComputePipelineDesc preDesc;
+        preDesc.Layout = &m_CapturePrefilterPipelineLayout;
+        preDesc.ComputeShader = m_OctahedralPrefilterComputeShader;
+        m_OctahedralPrefilterPipeline = cache.GetOrCreateComputePipeline(preDesc);
+
+        RHIComputePipelineDesc borderDesc;
+        borderDesc.Layout = &m_CapturePrefilterPipelineLayout;
+        borderDesc.ComputeShader = m_OctahedralBorderComputeShader;
+        m_OctahedralBorderPipeline = cache.GetOrCreateComputePipeline(borderDesc);
+        return m_OctahedralPrefilterPipeline != nullptr && m_OctahedralBorderPipeline != nullptr;
+    }
+
+    bool CaptureCoordinator::RecordDownsampleCubeMips(
+        RHICommandBuffer& commands,
+        RHIDescriptorPool& pool,
+        const std::vector<nri::DescriptorSet*>& sets,
+        std::array<RHIBuffer, MaxCapturePrefilterMips * 2>& slotConstants,
+        RHITexture& rawCubemap,
+        uint32_t resolution,
+        uint32_t mipCount,
+        std::string* outDiagnostic) {
+        for (uint32_t mip = 1u; mip < mipCount; ++mip) {
+            const uint32_t dstSize = std::max(1u, resolution >> mip);
+            nri::Descriptor* srcMipSRV = rawCubemap.GetMipSRV(mip - 1u);
+            nri::Descriptor* dstMipUAV = rawCubemap.GetMipUAV(mip);
+            auto* texSet = sets[static_cast<size_t>(mip) * 4u + 0u];
+            auto* storageSet = sets[static_cast<size_t>(mip) * 4u + 1u];
+            auto& cb = slotConstants[mip];
+            if (!srcMipSRV || !dstMipUAV || !texSet || !storageSet || !cb.IsValid()) {
+                if (outDiagnostic) *outDiagnostic = "missing downsample per-mip views or descriptor set";
+                return false;
+            }
+
+            RHICubemapPrefilterConstants constants{};
+            constants.Dims = glm::uvec4(dstSize, resolution, mip, mipCount);
+            constants.Params = glm::vec4(0.0f, 1.0f, 0.0f, 0.0f);
+            if (!cb.UpdateData(&constants, sizeof(constants)) ||
+                !pool.UpdateTexture(texSet, 0, 0, srcMipSRV) ||
+                !pool.UpdateStorageTexture(storageSet, 0, 0, dstMipUAV)) {
+                if (outDiagnostic) *outDiagnostic = "failed to update downsample descriptor or constants";
+                return false;
+            }
+
+            RHITextureBarrier toStorage(rawCubemap.GetNative(), RHIResourceLayout::Undefined, RHIResourceLayout::ShaderResourceStorage);
+            toStorage.AfterStage = RHIPipelineStage::ComputeShader;
+            toStorage.MipOffset = static_cast<uint16_t>(mip);
+            toStorage.MipNum = 1u;
+            toStorage.LayerOffset = 0u;
+            toStorage.LayerNum = ReflectionCaptureContract::FaceCount;
+            toStorage.Planes = nri::PlaneBits::COLOR;
+            RHIBarrierGroup beginGroup;
+            beginGroup.AddTexture(toStorage);
+            commands.PipelineBarrier(beginGroup);
+
+            commands.KeepAlive(cb.AcquireLease());
+            commands.SetPipeline(m_CaptureDownsamplePipeline);
+            commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_CapturePrefilterPipelineLayout);
+            commands.SetRootDescriptor(0, cb.GetCBV(), 0, nri::BindPoint::COMPUTE);
+            pool.Bind(commands.GetNative());
+            RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0, texSet, nri::BindPoint::COMPUTE);
+            RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 1, storageSet, nri::BindPoint::COMPUTE);
+            const uint32_t groups = (dstSize + 7u) / 8u;
+            commands.Dispatch(groups, groups, ReflectionCaptureContract::FaceCount);
+
+            RHITextureBarrier toSRV(rawCubemap.GetNative(), RHIResourceLayout::ShaderResourceStorage, RHIResourceLayout::ShaderResource);
+            toSRV.BeforeStage = RHIPipelineStage::ComputeShader;
+            toSRV.AfterStage = RHIPipelineStage::ComputeShader | RHIPipelineStage::FragmentShader;
+            toSRV.MipOffset = static_cast<uint16_t>(mip);
+            toSRV.MipNum = 1u;
+            toSRV.LayerOffset = 0u;
+            toSRV.LayerNum = ReflectionCaptureContract::FaceCount;
+            toSRV.Planes = nri::PlaneBits::COLOR;
+            RHIBarrierGroup endGroup;
+            endGroup.AddTexture(toSRV);
+            commands.PipelineBarrier(endGroup);
+            if (!commands.IsRecording()) {
+                if (outDiagnostic) *outDiagnostic = "downsample command recording failed";
+                return false;
+            }
+        }
+        return true;
+    }
+
     bool CaptureCoordinator::PrefilterCapturedCubemap(
         RHITexture& rawCubemap,
         RHITexture& prefilteredCubemap,
@@ -868,64 +989,9 @@ namespace Kite::Passes {
         commands.KeepAlive(m_CapturePrefilterSampler.AcquireLease());
         commands.KeepAlive(prefilterPool->AcquireLease());
 
-        for (uint32_t mip = 1u; mip < mipCount; ++mip) {
-            const uint32_t dstSize = std::max(1u, resolution >> mip);
-            nri::Descriptor* srcMipSRV = rawCubemap.GetMipSRV(mip - 1u);
-            nri::Descriptor* dstMipUAV = rawCubemap.GetMipUAV(mip);
-            auto* texSet = prefilterSets[static_cast<size_t>(mip) * 4u + 0u];
-            auto* storageSet = prefilterSets[static_cast<size_t>(mip) * 4u + 1u];
-            auto& cb = slotConstants[mip];
-            if (!srcMipSRV || !dstMipUAV || !texSet || !storageSet || !cb.IsValid()) {
-                if (outDiagnostic) *outDiagnostic = "missing downsample per-mip views or descriptor set";
-                return false;
-            }
-
-            RHICubemapPrefilterConstants constants{};
-            constants.Dims = glm::uvec4(dstSize, resolution, mip, mipCount);
-            constants.Params = glm::vec4(0.0f, 1.0f, 0.0f, 0.0f);
-            if (!cb.UpdateData(&constants, sizeof(constants)) ||
-                !prefilterPool->UpdateTexture(texSet, 0, 0, srcMipSRV) ||
-                !prefilterPool->UpdateStorageTexture(storageSet, 0, 0, dstMipUAV)) {
-                if (outDiagnostic) *outDiagnostic = "failed to update downsample descriptor or constants";
-                return false;
-            }
-
-            RHITextureBarrier toStorage(rawCubemap.GetNative(), RHIResourceLayout::Undefined, RHIResourceLayout::ShaderResourceStorage);
-            toStorage.AfterStage = RHIPipelineStage::ComputeShader;
-            toStorage.MipOffset = static_cast<uint16_t>(mip);
-            toStorage.MipNum = 1u;
-            toStorage.LayerOffset = 0u;
-            toStorage.LayerNum = ReflectionCaptureContract::FaceCount;
-            toStorage.Planes = nri::PlaneBits::COLOR;
-            RHIBarrierGroup beginGroup;
-            beginGroup.AddTexture(toStorage);
-            commands.PipelineBarrier(beginGroup);
-
-            commands.KeepAlive(cb.AcquireLease());
-            commands.SetPipeline(m_CaptureDownsamplePipeline);
-            commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_CapturePrefilterPipelineLayout);
-            commands.SetRootDescriptor(0, cb.GetCBV(), 0, nri::BindPoint::COMPUTE);
-            prefilterPool->Bind(commands.GetNative());
-            RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0, texSet, nri::BindPoint::COMPUTE);
-            RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 1, storageSet, nri::BindPoint::COMPUTE);
-            const uint32_t groups = (dstSize + 7u) / 8u;
-            commands.Dispatch(groups, groups, ReflectionCaptureContract::FaceCount);
-
-            RHITextureBarrier toSRV(rawCubemap.GetNative(), RHIResourceLayout::ShaderResourceStorage, RHIResourceLayout::ShaderResource);
-            toSRV.BeforeStage = RHIPipelineStage::ComputeShader;
-            toSRV.AfterStage = RHIPipelineStage::ComputeShader | RHIPipelineStage::FragmentShader;
-            toSRV.MipOffset = static_cast<uint16_t>(mip);
-            toSRV.MipNum = 1u;
-            toSRV.LayerOffset = 0u;
-            toSRV.LayerNum = ReflectionCaptureContract::FaceCount;
-            toSRV.Planes = nri::PlaneBits::COLOR;
-            RHIBarrierGroup endGroup;
-            endGroup.AddTexture(toSRV);
-            commands.PipelineBarrier(endGroup);
-            if (!commands.IsRecording()) {
-                if (outDiagnostic) *outDiagnostic = "downsample command recording failed";
-                return false;
-            }
+        if (!RecordDownsampleCubeMips(commands, *prefilterPool, prefilterSets, slotConstants,
+                                      rawCubemap, resolution, mipCount, outDiagnostic)) {
+            return false;
         }
 
         {
@@ -1003,6 +1069,183 @@ namespace Kite::Passes {
 
         if (!commands.End() || !commands.Submit()) {
             if (outDiagnostic) *outDiagnostic = "cubemap prefilter command submit failed";
+            return false;
+        }
+        m_CaptureLastCompletion = m_Device->GetLastSubmittedToken();
+        m_CapturePrefilterRing.StampActiveCompletion(m_CaptureLastCompletion);
+        return static_cast<bool>(m_CaptureLastCompletion);
+    }
+
+    bool CaptureCoordinator::PrefilterCubemapToOctahedral(
+        RHITexture& sourceCubemap,
+        RHITexture& dstOctahedral,
+        uint32_t srcResolution,
+        uint32_t srcMipCount,
+        uint32_t octMip0FullSize,
+        uint32_t octMipCount,
+        bool isAlreadyPrefiltered,
+        std::string* outDiagnostic) {
+        if (outDiagnostic) outDiagnostic->clear();
+        if (ScopedRHIFault::Invoke("PrefilterOctahedral", [] { return nri::Result::SUCCESS; }) != nri::Result::SUCCESS) {
+            if (outDiagnostic) *outDiagnostic = "octahedral prefilter fault injected";
+            return false;
+        }
+        const bool isPOT = (octMip0FullSize != 0u) && ((octMip0FullSize & (octMip0FullSize - 1u)) == 0u);
+        if (!m_Device || !m_Device->CanSubmit() ||
+            !sourceCubemap.IsValid() || !dstOctahedral.IsValid() ||
+            (!isAlreadyPrefiltered && !m_CaptureDownsamplePipeline) ||
+            !m_OctahedralPrefilterPipeline || !m_OctahedralBorderPipeline ||
+            !m_CapturePrefilterSampler.IsValid() ||
+            !isPOT || octMip0FullSize < ReflectionCaptureContract::MinOctahedralMipSize ||
+            srcMipCount == 0u || srcMipCount > ReflectionCaptureContract::MaxPrefilterMipCount ||
+            octMipCount == 0u || octMipCount > ReflectionCaptureContract::MaxPrefilterMipCount ||
+            sourceCubemap.GetMipCount() < srcMipCount ||
+            dstOctahedral.GetMipCount() < octMipCount ||
+            dstOctahedral.GetWidth() != octMip0FullSize ||
+            dstOctahedral.GetHeight() != octMip0FullSize) {
+            if (outDiagnostic) *outDiagnostic = "octahedral prefilter pipeline or texture prerequisites invalid";
+            return false;
+        }
+
+        if (!m_CapturePrefilterRing.EnsureIdleSlot(false)) {
+            if (outDiagnostic) *outDiagnostic = "failed to acquire idle capture prefilter descriptor slot";
+            return false;
+        }
+        const size_t prefilterSlotIdx = m_CapturePrefilterRing.GetActiveSlotIndex();
+        if (!EnsureCapturePrefilterSlotBuffers(prefilterSlotIdx)) {
+            if (outDiagnostic) *outDiagnostic = "failed to allocate octahedral prefilter constant buffers";
+            return false;
+        }
+        auto& slotConstants = m_CapturePrefilterConstantSlots[prefilterSlotIdx];
+        auto* prefilterPool = m_CapturePrefilterRing.GetActivePool();
+        auto& prefilterSets = m_CapturePrefilterRing.GetActiveSets();
+        if (!prefilterPool || prefilterSets.size() < ReflectionCaptureContract::MaxPrefilterMipCount * 4u) {
+            if (outDiagnostic) *outDiagnostic = "octahedral prefilter descriptor ring slot unavailable";
+            return false;
+        }
+
+        RHICommandBuffer commands;
+        if (!commands.Init(m_Device->GetGraphicsQueue()) || !commands.Begin()) {
+            if (outDiagnostic) *outDiagnostic = "failed to begin octahedral prefilter command buffer";
+            return false;
+        }
+
+        commands.KeepAlive(sourceCubemap.AcquireLease());
+        commands.KeepAlive(dstOctahedral.AcquireLease());
+        commands.KeepAlive(m_CapturePrefilterPipelineLayout.AcquireLease());
+        commands.KeepAlive(m_CapturePrefilterSampler.AcquireLease());
+        commands.KeepAlive(prefilterPool->AcquireLease());
+
+        if (!isAlreadyPrefiltered &&
+            !RecordDownsampleCubeMips(commands, *prefilterPool, prefilterSets, slotConstants,
+                                       sourceCubemap, srcResolution, srcMipCount, outDiagnostic)) {
+            return false;
+        }
+
+        {
+            RHITextureBarrier octWrite(dstOctahedral.GetNative(), RHIResourceLayout::Undefined, RHIResourceLayout::ShaderResourceStorage);
+            octWrite.AfterStage = RHIPipelineStage::ComputeShader;
+            octWrite.MipOffset = 0u;
+            octWrite.MipNum = static_cast<uint16_t>(octMipCount);
+            octWrite.LayerOffset = 0u;
+            octWrite.LayerNum = 1u;
+            octWrite.Planes = nri::PlaneBits::COLOR;
+            RHIBarrierGroup writeGroup;
+            writeGroup.AddTexture(octWrite);
+            commands.PipelineBarrier(writeGroup);
+        }
+
+        nri::Descriptor* srcCubeSRV = sourceCubemap.GetSRV();
+        if (!srcCubeSRV) {
+            if (outDiagnostic) *outDiagnostic = "source cubemap SRV missing for octahedral prefilter";
+            return false;
+        }
+
+        for (uint32_t mip = 0u; mip < octMipCount; ++mip) {
+            const uint32_t dstFullSize = std::max(ReflectionCaptureContract::MinOctahedralMipSize, octMip0FullSize >> mip);
+            const uint32_t dstInnerSize = dstFullSize - 2u;
+            const float roughness = isAlreadyPrefiltered
+                ? 0.0f
+                : ReflectionCaptureContract::ComputePrefilterRoughness(mip, octMipCount);
+            nri::Descriptor* dstMipUAV = dstOctahedral.GetMipUAV(mip);
+            auto* texSet = prefilterSets[static_cast<size_t>(mip) * 4u + 2u];
+            auto* storageSet = prefilterSets[static_cast<size_t>(mip) * 4u + 3u];
+            auto& cb = slotConstants[ReflectionCaptureContract::MaxPrefilterMipCount + mip];
+            if (!dstMipUAV || !texSet || !storageSet || !cb.IsValid()) {
+                if (outDiagnostic) *outDiagnostic = "missing octahedral per-mip UAV or descriptor set";
+                return false;
+            }
+
+            RHICubemapPrefilterConstants constants{};
+            constants.Dims = glm::uvec4(dstFullSize, srcResolution, mip, srcMipCount);
+            constants.Params = glm::vec4(
+                roughness,
+                static_cast<float>(ReflectionCaptureContract::DefaultPrefilterSampleCount),
+                isAlreadyPrefiltered ? 1.0f : 0.0f,
+                static_cast<float>(dstInnerSize));
+            if (!cb.UpdateData(&constants, sizeof(constants)) ||
+                !prefilterPool->UpdateTexture(texSet, 0, 0, srcCubeSRV) ||
+                !prefilterPool->UpdateStorageTexture(storageSet, 0, 0, dstMipUAV)) {
+                if (outDiagnostic) *outDiagnostic = "failed to update octahedral prefilter descriptors or constants";
+                return false;
+            }
+
+            commands.KeepAlive(cb.AcquireLease());
+            commands.SetPipeline(m_OctahedralPrefilterPipeline);
+            commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_CapturePrefilterPipelineLayout);
+            commands.SetRootDescriptor(0, cb.GetCBV(), 0, nri::BindPoint::COMPUTE);
+            prefilterPool->Bind(commands.GetNative());
+            RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0, texSet, nri::BindPoint::COMPUTE);
+            RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 1, storageSet, nri::BindPoint::COMPUTE);
+            const uint32_t innerGroups = (dstInnerSize + 7u) / 8u;
+            commands.Dispatch(innerGroups, innerGroups, 1u);
+
+            // Synchronize interior writes before mirrored 1-texel border fill reads interior texels.
+            RHITextureBarrier uavSync(dstOctahedral.GetNative(),
+                                      RHIResourceLayout::ShaderResourceStorage,
+                                      RHIResourceLayout::ShaderResourceStorage);
+            uavSync.BeforeStage = RHIPipelineStage::ComputeShader;
+            uavSync.AfterStage = RHIPipelineStage::ComputeShader;
+            uavSync.MipOffset = static_cast<uint16_t>(mip);
+            uavSync.MipNum = 1u;
+            uavSync.LayerOffset = 0u;
+            uavSync.LayerNum = 1u;
+            uavSync.Planes = nri::PlaneBits::COLOR;
+            RHIBarrierGroup syncGroup;
+            syncGroup.AddTexture(uavSync);
+            commands.PipelineBarrier(syncGroup);
+
+            commands.SetPipeline(m_OctahedralBorderPipeline);
+            commands.SetPipelineLayout(nri::BindPoint::COMPUTE, m_CapturePrefilterPipelineLayout);
+            commands.SetRootDescriptor(0, cb.GetCBV(), 0, nri::BindPoint::COMPUTE);
+            prefilterPool->Bind(commands.GetNative());
+            RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 0, texSet, nri::BindPoint::COMPUTE);
+            RHIDescriptorPool::BindDescriptorSet(commands.GetNative(), 1, storageSet, nri::BindPoint::COMPUTE);
+            const uint32_t fullGroups = (dstFullSize + 7u) / 8u;
+            commands.Dispatch(fullGroups, fullGroups, 1u);
+
+            if (!commands.IsRecording()) {
+                if (outDiagnostic) *outDiagnostic = "octahedral prefilter dispatch recording failed";
+                return false;
+            }
+        }
+
+        {
+            RHITextureBarrier octRead(dstOctahedral.GetNative(), RHIResourceLayout::ShaderResourceStorage, RHIResourceLayout::ShaderResource);
+            octRead.BeforeStage = RHIPipelineStage::ComputeShader;
+            octRead.AfterStage = RHIPipelineStage::FragmentShader | RHIPipelineStage::ComputeShader;
+            octRead.MipOffset = 0u;
+            octRead.MipNum = static_cast<uint16_t>(octMipCount);
+            octRead.LayerOffset = 0u;
+            octRead.LayerNum = 1u;
+            octRead.Planes = nri::PlaneBits::COLOR;
+            RHIBarrierGroup readGroup;
+            readGroup.AddTexture(octRead);
+            commands.PipelineBarrier(readGroup);
+        }
+
+        if (!commands.End() || !commands.Submit()) {
+            if (outDiagnostic) *outDiagnostic = "octahedral prefilter command submit failed";
             return false;
         }
         m_CaptureLastCompletion = m_Device->GetLastSubmittedToken();
@@ -1156,6 +1399,32 @@ namespace Kite::Passes {
             if (status.Failed) ++stats.FailedProbeCount;
         }
         return stats;
+    }
+
+    OctahedralPrefilterStats CaptureCoordinator::GetOctahedralPrefilterStats() const {
+        OctahedralPrefilterStats out{};
+        if (!m_DynamicViewCache) {
+            return out;
+        }
+        const uint64_t epoch = m_Device ? m_Device->GetEpoch() : 0;
+        for (const auto& [key, gen] : m_DynamicViewCache->Captures) {
+            (void)key;
+            if (!gen || !gen->IsValidForDevice(epoch)) {
+                continue;
+            }
+            if (gen->EffectiveStorageMode == ReflectionProbeStorageMode::Octahedral) {
+                ++out.OctahedralProbeCount;
+                out.TotalOctahedralBytes += gen->ResidentBytes;
+                const uint64_t eqCubeBytes = ReflectionCaptureContract::EstimateCubemapTextureBytes(
+                    gen->Resolution, gen->MipCount, nri::Format::RGBA16_SFLOAT);
+                if (eqCubeBytes > gen->ResidentBytes) {
+                    out.SavedVsCubemapBytes += (eqCubeBytes - gen->ResidentBytes);
+                }
+            } else if (!gen->FallbackReason.empty()) {
+                ++out.CubemapFallbackCount;
+            }
+        }
+        return out;
     }
 
     const DynamicReflectionCaptureResult& CaptureCoordinator::GetLastDynamicCaptureResult() const {
@@ -1333,13 +1602,21 @@ namespace Kite::Passes {
             outEntryPub.CapturePending = (cand.CaptureMode == ReflectionProbeCaptureMode::Automatic);
         }
 
-        if (dynamicProbe && dynamicProbe->Cubemap && dynamicProbe->Cubemap->IsValid() &&
-            !IsCaptureFeedbackTexture(*dynamicProbe->Cubemap)) {
-            outResolvedTexture = dynamicProbe->Cubemap;
+        std::shared_ptr<RHITexture> activeTex;
+        if (dynamicProbe) {
+            activeTex = (dynamicProbe->EffectiveStorageMode == ReflectionProbeStorageMode::Octahedral)
+                ? dynamicProbe->Octahedral
+                : dynamicProbe->Cubemap;
+        }
+        if (activeTex && activeTex->IsValid() && !IsCaptureFeedbackTexture(*activeTex)) {
+            outResolvedTexture = activeTex;
             outEntryPub.Ready = true;
-            outEntryPub.PrefilterGeneration = outResolvedTexture->GetHandle();
+            outEntryPub.PrefilterGeneration = activeTex->GetHandle();
             outEntryPub.ActiveGenerationID = dynamicProbe->GenerationID;
-            if (!outEntryPub.CapturePending && !outEntryPub.CaptureStale && !outEntryPub.CaptureFailed) {
+            if (!dynamicProbe->FallbackReason.empty() && !outEntryPub.CapturePending &&
+                !outEntryPub.CaptureStale && !outEntryPub.CaptureFailed) {
+                outEntryPub.Diagnostic = dynamicProbe->FallbackReason;
+            } else if (!outEntryPub.CapturePending && !outEntryPub.CaptureStale && !outEntryPub.CaptureFailed) {
                 outEntryPub.Diagnostic.clear();
             }
         } else if (outEntryPub.Diagnostic.empty()) {
@@ -1363,11 +1640,39 @@ namespace Kite::Passes {
 
     std::shared_ptr<RHITexture> CaptureCoordinator::GetDynamicProbeCubemapForSlot(
         const std::string& probeKey, uint64_t currentEpoch) const {
+        return GetDynamicProbeTextureForSlot(probeKey, currentEpoch);
+    }
+
+    std::shared_ptr<RHITexture> CaptureCoordinator::GetDynamicProbeTextureForSlot(
+        const std::string& probeKey,
+        uint64_t currentEpoch,
+        ReflectionProbeStorageMode* outMode,
+        uint32_t* outOctMip0Size,
+        uint64_t* outResidentBytes,
+        uint64_t* outEquivalentCubeBytes,
+        std::string* outFallbackReason) const {
+        if (outMode) *outMode = ReflectionProbeStorageMode::Cubemap;
+        if (outOctMip0Size) *outOctMip0Size = 0u;
+        if (outResidentBytes) *outResidentBytes = 0ull;
+        if (outEquivalentCubeBytes) *outEquivalentCubeBytes = 0ull;
+        if (outFallbackReason) outFallbackReason->clear();
+
         if (const auto probeIt = m_DynamicViewCache->Captures.find(probeKey);
             probeIt != m_DynamicViewCache->Captures.end() &&
             probeIt->second &&
             probeIt->second->IsValidForDevice(currentEpoch)) {
-            return probeIt->second->Cubemap;
+            const auto& gen = probeIt->second;
+            if (outMode) *outMode = gen->EffectiveStorageMode;
+            if (outOctMip0Size) *outOctMip0Size = gen->OctahedralMip0Size;
+            if (outResidentBytes) *outResidentBytes = gen->ResidentBytes;
+            if (outEquivalentCubeBytes) {
+                *outEquivalentCubeBytes = ReflectionCaptureContract::EstimateCubemapTextureBytes(
+                    gen->Resolution, gen->MipCount, nri::Format::RGBA16_SFLOAT);
+            }
+            if (outFallbackReason) *outFallbackReason = gen->FallbackReason;
+            return (gen->EffectiveStorageMode == ReflectionProbeStorageMode::Octahedral)
+                ? gen->Octahedral
+                : gen->Cubemap;
         }
         return nullptr;
     }
@@ -1430,6 +1735,8 @@ namespace Kite::Passes {
             probe.CaptureFarPlane,
             probe.CaptureShadows,
             static_cast<uint8_t>(probe.CaptureMode),
+            static_cast<uint8_t>(probe.StorageMode),
+            static_cast<uint8_t>(settings.ProbeStorageMode),
             probe.Intensity);
 
         HashLightingAndSkyDomain(stamps, world, settings, m_Env, m_SkyboxPass, evalPathFileTimeHash, &evalCtx);
@@ -2057,6 +2364,9 @@ namespace Kite::Passes {
                 if (evicted->Cubemap && m_Env) {
                     m_Env->OnDynamicProbeEvicted(evicted->Cubemap->GetHandle());
                 }
+                if (evicted->Octahedral && m_Env) {
+                    m_Env->OnDynamicProbeEvicted(evicted->Octahedral->GetHandle());
+                }
             }
             m_DynamicViewCache->Captures.erase(capIt);
             ++m_DynamicViewCache->EvictionCount;
@@ -2067,6 +2377,9 @@ namespace Kite::Passes {
             statusIt->second.Pending = false;
             statusIt->second.Stale = false;
             statusIt->second.CachedBytes = 0;
+            statusIt->second.ResidentBytes = 0;
+            statusIt->second.EffectiveStorageMode = ReflectionProbeStorageMode::Cubemap;
+            statusIt->second.FallbackReason.clear();
             statusIt->second.ActiveGenerationID = 0;
             statusIt->second.ActiveInputStamp = 0;
             statusIt->second.CompletedFaces = 0;
@@ -2287,6 +2600,9 @@ namespace Kite::Passes {
         status.ActiveInputStamp = hasPrevious ? existing->InputStamp : 0;
         status.TargetInputStamp = targetInputStamp;
         status.CachedBytes = hasPrevious ? existing->CachedBytes : 0;
+        status.ResidentBytes = hasPrevious ? existing->ResidentBytes : 0;
+        status.EffectiveStorageMode = hasPrevious ? existing->EffectiveStorageMode : ReflectionProbeStorageMode::Cubemap;
+        status.FallbackReason = hasPrevious ? existing->FallbackReason : std::string{};
         status.LastUsedSequence = hasPrevious ? existing->LastUsedSequence : 0;
         status.CompletedFaces = capturedFaces;
         status.TotalFaces = ReflectionCaptureContract::FaceCount;
@@ -2309,13 +2625,20 @@ namespace Kite::Passes {
         uint32_t resolution,
         uint32_t prefilterMips,
         uint64_t cachedBytes,
+        uint64_t residentBytes,
+        ReflectionProbeStorageMode effectiveMode,
+        uint32_t octMip0Size,
+        const std::string& fallbackReason,
         const std::shared_ptr<RHITexture>& rawCubemap,
-        const std::shared_ptr<RHITexture>& prefilteredCubemap) {
+        const std::shared_ptr<RHITexture>& prefilteredCubemap,
+        const std::shared_ptr<RHITexture>& prefilteredOctahedral) {
         const std::string keyCopy = probeKey;
         const RenderReflectionProbe probeCopy = probe;
         const ReflectionCaptureDomainStamps stampsCopy = domainStamps;
         const auto rawCopy = rawCubemap;
         const auto prefilteredCopy = prefilteredCubemap;
+        const auto octCopy = prefilteredOctahedral;
+        const std::string fallbackCopy = fallbackReason;
 
         m_DynamicViewCache->Pending.erase(keyCopy);
         m_DynamicViewCache->FailedRevisions.erase(keyCopy);
@@ -2334,18 +2657,30 @@ namespace Kite::Passes {
         published->DomainStamps = stampsCopy;
         published->DeviceEpoch = stampsCopy.DeviceEpoch;
         published->CachedBytes = cachedBytes;
+        published->ResidentBytes = residentBytes;
+        published->EffectiveStorageMode = effectiveMode;
+        published->OctahedralMip0Size = octMip0Size;
+        published->FallbackReason = fallbackCopy;
         published->LastUsedSequence = ++m_CaptureLRUClock;
         published->Resolution = resolution;
         published->MipCount = prefilterMips;
         published->CaptureMode = probeCopy.CaptureMode;
         published->Position = probeCopy.Position;
         published->Cubemap = prefilteredCopy;
+        published->Octahedral = octCopy;
         published->RawCubemap = rawCopy;
         published->Completion = m_CaptureLastCompletion;
         m_DynamicViewCache->Captures[keyCopy] = published;
         std::erase_if(m_DynamicCaptureTextures, [&](const auto& handle) { return !m_Device->GetResources().Acquire(handle).IsLive(); });
-        m_DynamicCaptureTextures.push_back(prefilteredCopy->GetHandle());
-        m_DynamicCaptureTextures.push_back(rawCopy->GetHandle());
+        if (prefilteredCopy && prefilteredCopy->IsValid()) {
+            m_DynamicCaptureTextures.push_back(prefilteredCopy->GetHandle());
+        }
+        if (octCopy && octCopy->IsValid()) {
+            m_DynamicCaptureTextures.push_back(octCopy->GetHandle());
+        }
+        if (rawCopy && rawCopy->IsValid()) {
+            m_DynamicCaptureTextures.push_back(rawCopy->GetHandle());
+        }
 
         auto& status = m_DynamicViewCache->Statuses[keyCopy];
         status.ProbeKey = keyCopy;
@@ -2362,11 +2697,14 @@ namespace Kite::Passes {
         status.ActiveInputStamp = published->InputStamp;
         status.TargetInputStamp = stampsCopy.CombinedStamp;
         status.CachedBytes = cachedBytes;
+        status.ResidentBytes = residentBytes;
+        status.EffectiveStorageMode = effectiveMode;
+        status.FallbackReason = fallbackCopy;
         status.LastUsedSequence = published->LastUsedSequence;
         status.CompletedFaces = ReflectionCaptureContract::FaceCount;
         status.TotalFaces = ReflectionCaptureContract::FaceCount;
         status.PendingInvalidation = {};
-        status.LastDiagnostic.clear();
+        status.LastDiagnostic = fallbackCopy;
 
         m_DynamicViewCache->LastResult = {};
         m_DynamicViewCache->LastResult.Success = true;
@@ -2374,7 +2712,124 @@ namespace Kite::Passes {
         m_DynamicViewCache->LastResult.PublishedGenerationID = published->GenerationID;
         m_DynamicViewCache->LastResult.PreservedPreviousGeneration = false;
         m_DynamicViewCache->LastResult.ProbeKey = keyCopy;
+        m_DynamicViewCache->LastResult.Diagnostic = fallbackCopy;
         return m_DynamicViewCache->LastResult;
+    }
+
+    bool CaptureCoordinator::FinalizeAndPublishDynamicProbe(
+        const std::string& probeKey,
+        const RenderReflectionProbe& probe,
+        const ReflectionCaptureDomainStamps& domainStamps,
+        uint64_t inputStampValue,
+        const ReflectionCaptureContract::ReflectionCapturePolicy& policy,
+        const SceneRenderSettings& settings,
+        uint32_t prefilterMips,
+        uint64_t effectiveBudget,
+        const std::shared_ptr<RHITexture>& rawCubemap,
+        DynamicReflectionCaptureResult* outResult,
+        std::string* outFailureDiagnostic) {
+        if (!rawCubemap || !rawCubemap->IsValid()) {
+            if (outFailureDiagnostic) *outFailureDiagnostic = "DYNAMIC_PROBE_ALLOCATION: source raw cubemap invalid";
+            return false;
+        }
+
+        const auto backendPolicy = RenderBackendPolicy::FromDevice(m_Device->GetCapabilities());
+        std::string fallbackReason;
+        const ReflectionProbeStorageMode targetMode =
+            ReflectionCaptureContract::ResolveProbeEffectiveStorageMode(backendPolicy, settings, probe, &fallbackReason);
+
+        if (targetMode == ReflectionProbeStorageMode::Octahedral) {
+            const uint32_t octSize = ReflectionCaptureContract::ComputeOctahedralMip0Size(policy.Resolution);
+            const uint32_t octMips = ReflectionCaptureContract::ComputeOctahedralMipCount(octSize, prefilterMips);
+
+            bool octSucceeded = false;
+            std::string octFailureReason;
+            std::shared_ptr<RHITexture> candidateOct;
+            if (octSize < ReflectionCaptureContract::MinOctahedralMipSize || octMips == 0u) {
+                octFailureReason = "OCTAHEDRAL_UNAVAILABLE: invalid POT octahedral dimensions for resolution " +
+                    std::to_string(policy.Resolution);
+            } else {
+                candidateOct = std::make_shared<RHITexture>();
+                RHITextureDesc octDesc = RHITextureDesc::StorageTexture2D(
+                    octSize, octSize, RHITextureFormat::RGBA16_FLOAT,
+                    "DynamicReflectionProbeOctahedral_" + probeKey);
+                octDesc.MipLevels = octMips;
+                if (!candidateOct->Init(octDesc) || !candidateOct->IsValid()) {
+                    octFailureReason = "OCTAHEDRAL_ALLOCATION_FAILED: candidate octahedral texture allocation failed (" + probeKey + ")";
+                } else {
+                    std::string octDiag;
+                    if (!PrefilterCubemapToOctahedral(
+                            *rawCubemap, *candidateOct, policy.Resolution, prefilterMips,
+                            octSize, octMips, false, &octDiag)) {
+                        octFailureReason = "OCTAHEDRAL_PREFILTER_FAILED: " + octDiag;
+                    } else {
+                        octSucceeded = true;
+                    }
+                }
+            }
+
+            if (octSucceeded) {
+                const uint64_t octBytes = ReflectionCaptureContract::EstimateOctahedralTextureBytes(
+                    octSize, octMips, policy.ColorFormat);
+                std::string budgetReason;
+                if (!EnforceDynamicCaptureCacheBudget(probeKey, octBytes, effectiveBudget, &budgetReason)) {
+                    if (outFailureDiagnostic) *outFailureDiagnostic = "DYNAMIC_PROBE_BUDGET: " + budgetReason;
+                    return false;
+                }
+                const auto res = PublishDynamicProbeGeneration(
+                    probeKey, probe, domainStamps, inputStampValue,
+                    policy.Resolution, octMips, octBytes, octBytes,
+                    ReflectionProbeStorageMode::Octahedral, octSize, std::string{},
+                    nullptr, nullptr, candidateOct);
+                if (outResult) *outResult = res;
+                return true;
+            }
+
+            fallbackReason = octFailureReason;
+        }
+
+        const uint64_t cubeResBytes = ReflectionCaptureContract::EstimateCubemapTextureBytes(
+            policy.Resolution, prefilterMips, policy.ColorFormat);
+        const uint64_t cubeCacheBytes = ReflectionCaptureContract::EstimateDynamicProbeCacheBytes(
+            policy.Resolution, prefilterMips, policy.ColorFormat);
+        std::string budgetReason;
+        if (!EnforceDynamicCaptureCacheBudget(probeKey, cubeCacheBytes, effectiveBudget, &budgetReason)) {
+            if (outFailureDiagnostic) *outFailureDiagnostic = "DYNAMIC_PROBE_BUDGET: " + budgetReason;
+            return false;
+        }
+
+        auto candidateCubemap = std::make_shared<RHITexture>();
+        if (!candidateCubemap->Init(RHITextureDesc::CubemapStorage(
+                policy.Resolution,
+                prefilterMips,
+                RHITextureFormat::RGBA16_FLOAT,
+                "DynamicReflectionProbeCubemap_" + probeKey)) ||
+            !candidateCubemap->IsValid()) {
+            if (outFailureDiagnostic) {
+                *outFailureDiagnostic = fallbackReason.empty()
+                    ? std::string("DYNAMIC_PROBE_ALLOCATION: candidate prefiltered cubemap allocation failed")
+                    : ("DYNAMIC_PROBE_ALLOCATION: candidate prefiltered cubemap allocation failed (" + fallbackReason + ")");
+            }
+            return false;
+        }
+
+        std::string cubeDiag;
+        if (!PrefilterCapturedCubemap(*rawCubemap, *candidateCubemap, policy.Resolution, prefilterMips, &cubeDiag)) {
+            if (outFailureDiagnostic) {
+                *outFailureDiagnostic = fallbackReason.empty()
+                    ? ("DYNAMIC_PROBE_PREFILTER_FAILED: " + cubeDiag)
+                    : ("DYNAMIC_PROBE_PREFILTER_FAILED: " + cubeDiag + " (after " + fallbackReason + ")");
+            }
+            return false;
+        }
+
+        const auto res = PublishDynamicProbeGeneration(
+            probeKey, probe, domainStamps, inputStampValue,
+            policy.Resolution, prefilterMips, cubeCacheBytes, cubeResBytes,
+            ReflectionProbeStorageMode::Cubemap, 0u, fallbackReason,
+            rawCubemap, candidateCubemap, nullptr);
+        if (outResult) *outResult = res;
+        return true;
     }
 
     bool CaptureCoordinator::CaptureSingleProbeFace(
@@ -2468,8 +2923,14 @@ namespace Kite::Passes {
             return failCapture(setupDiag);
         }
 
-        const uint64_t estimatedCacheBytes = ReflectionCaptureContract::EstimateDynamicProbeCacheBytes(
-            policy.Resolution, prefilterMips, policy.ColorFormat);
+        const auto backendPolicy = RenderBackendPolicy::FromDevice(m_Device->GetCapabilities());
+        const ReflectionProbeStorageMode targetStorage =
+            ReflectionCaptureContract::ResolveProbeEffectiveStorageMode(backendPolicy, settings, probe);
+        const uint64_t estimatedCacheBytes = (targetStorage == ReflectionProbeStorageMode::Octahedral)
+            ? ReflectionCaptureContract::EstimateOctahedralProbeCacheBytes(
+                policy.Resolution, prefilterMips, policy.ColorFormat)
+            : ReflectionCaptureContract::EstimateDynamicProbeCacheBytes(
+                policy.Resolution, prefilterMips, policy.ColorFormat);
         const uint64_t effectiveBudget = EffectiveDynamicCaptureBudgetBytes(settings);
         std::string budgetReason;
         if (!EnforceDynamicCaptureCacheBudget(probeKey, estimatedCacheBytes, effectiveBudget, &budgetReason)) {
@@ -2490,17 +2951,6 @@ namespace Kite::Passes {
             return failCapture("DYNAMIC_PROBE_ALLOCATION: candidate raw cubemap allocation failed");
         }
 
-        auto candidateCubemap = std::make_shared<RHITexture>();
-        if (!candidateCubemap->Init(RHITextureDesc::CubemapStorage(
-                policy.Resolution,
-                prefilterMips,
-                RHITextureFormat::RGBA16_FLOAT,
-                "DynamicReflectionProbeCubemap_" + probeKey)) ||
-            !candidateCubemap->IsValid()) {
-            return failCapture("DYNAMIC_PROBE_ALLOCATION: candidate prefiltered cubemap allocation failed");
-        }
-
-        const auto backendPolicy = RenderBackendPolicy::FromDevice(m_Device->GetCapabilities());
         const SceneRenderSettings captureSettings = backendPolicy.ResolveSettings(
             ReflectionCaptureContract::SanitizeCaptureSettings(settings, policy));
         const RenderWorld filteredWorld = ReflectionCaptureContract::FilterCaptureWorld(world, policy);
@@ -2514,19 +2964,15 @@ namespace Kite::Passes {
             }
         }
 
-        std::string prefilterDiag;
-        if (!PrefilterCapturedCubemap(*candidateRawCubemap, *candidateCubemap, policy.Resolution, prefilterMips, &prefilterDiag)) {
-            return failCapture("DYNAMIC_PROBE_PREFILTER_FAILED: " + prefilterDiag, ReflectionCaptureContract::FaceCount);
+        DynamicReflectionCaptureResult pubResult;
+        std::string finalizeDiag;
+        if (!FinalizeAndPublishDynamicProbe(
+                probeKey, probe, domainStamps, policyOverride ? 0 : inputStamp,
+                policy, settings, prefilterMips, effectiveBudget,
+                candidateRawCubemap, &pubResult, &finalizeDiag)) {
+            return failCapture(finalizeDiag, ReflectionCaptureContract::FaceCount);
         }
-
-        if (!EnforceDynamicCaptureCacheBudget(probeKey, estimatedCacheBytes, effectiveBudget, &budgetReason)) {
-            return failCapture("DYNAMIC_PROBE_BUDGET: " + budgetReason, ReflectionCaptureContract::FaceCount);
-        }
-
-        return PublishDynamicProbeGeneration(
-            probeKey, probe, domainStamps, policyOverride ? 0 : inputStamp,
-            policy.Resolution, prefilterMips, estimatedCacheBytes,
-            candidateRawCubemap, candidateCubemap);
+        return pubResult;
     }
 
     void CaptureCoordinator::ScheduleDynamicReflectionCaptures(
@@ -2660,6 +3106,9 @@ namespace Kite::Passes {
             status.ActiveInputStamp = existing ? existing->InputStamp : 0;
             status.TargetInputStamp = currentStamps.CombinedStamp;
             status.CachedBytes = existing ? existing->CachedBytes : 0;
+            status.ResidentBytes = existing ? existing->ResidentBytes : 0;
+            status.EffectiveStorageMode = existing ? existing->EffectiveStorageMode : ReflectionProbeStorageMode::Cubemap;
+            status.FallbackReason = existing ? existing->FallbackReason : std::string{};
             status.LastUsedSequence = existing ? existing->LastUsedSequence : 0;
             status.TotalFaces = ReflectionCaptureContract::FaceCount;
             status.PendingInvalidation = needsCapture ? invalidation : ReflectionInvalidation{};
@@ -2682,7 +3131,11 @@ namespace Kite::Passes {
                     status.Failed = false;
                     status.State = DynamicCaptureLifecycleState::Ready;
                     status.CompletedFaces = ReflectionCaptureContract::FaceCount;
-                    status.LastDiagnostic.clear();
+                    if (!status.FallbackReason.empty()) {
+                        status.LastDiagnostic = status.FallbackReason;
+                    } else {
+                        status.LastDiagnostic.clear();
+                    }
                 }
                 continue;
             }
@@ -2694,7 +3147,11 @@ namespace Kite::Passes {
                 status.Failed = false;
                 status.ManualRefreshRequired = false;
                 status.CompletedFaces = ReflectionCaptureContract::FaceCount;
-                status.LastDiagnostic.clear();
+                if (!status.FallbackReason.empty()) {
+                    status.LastDiagnostic = status.FallbackReason;
+                } else {
+                    status.LastDiagnostic.clear();
+                }
                 continue;
             }
 
@@ -2782,8 +3239,14 @@ namespace Kite::Passes {
                     continue;
                 }
 
-                const uint64_t estimatedBytes = ReflectionCaptureContract::EstimateDynamicProbeCacheBytes(
-                    policy.Resolution, prefilterMips, policy.ColorFormat);
+                const auto backendPolicy = RenderBackendPolicy::FromDevice(m_Device->GetCapabilities());
+                const ReflectionProbeStorageMode targetStorage =
+                    ReflectionCaptureContract::ResolveProbeEffectiveStorageMode(backendPolicy, requestedSettings, probe);
+                const uint64_t estimatedBytes = (targetStorage == ReflectionProbeStorageMode::Octahedral)
+                    ? ReflectionCaptureContract::EstimateOctahedralProbeCacheBytes(
+                        policy.Resolution, prefilterMips, policy.ColorFormat)
+                    : ReflectionCaptureContract::EstimateDynamicProbeCacheBytes(
+                        policy.Resolution, prefilterMips, policy.ColorFormat);
                 std::string budgetReason;
                 if (!EnforceDynamicCaptureCacheBudget(probeKey, estimatedBytes, effectiveBudget, &budgetReason)) {
                     failScheduled("DYNAMIC_PROBE_BUDGET: " + budgetReason, 0);
@@ -2806,18 +3269,6 @@ namespace Kite::Passes {
                     continue;
                 }
 
-                auto candidateCubemap = std::make_shared<RHITexture>();
-                if (!candidateCubemap->Init(RHITextureDesc::CubemapStorage(
-                        policy.Resolution,
-                        prefilterMips,
-                        RHITextureFormat::RGBA16_FLOAT,
-                        "DynamicReflectionProbeCubemap_" + probeKey)) ||
-                    !candidateCubemap->IsValid()) {
-                    failScheduled("DYNAMIC_PROBE_ALLOCATION: candidate prefiltered cubemap allocation failed", 0);
-                    continue;
-                }
-
-                const auto backendPolicy = RenderBackendPolicy::FromDevice(m_Device->GetCapabilities());
                 auto newJob = std::make_unique<PendingCaptureJob>();
                 newJob->ProbeKey = probeKey;
                 newJob->Probe = probe;
@@ -2831,8 +3282,8 @@ namespace Kite::Passes {
                 newJob->PrefilterMips = prefilterMips;
                 newJob->EstimatedCacheBytes = estimatedBytes;
                 newJob->CompletedFaces = 0;
+                newJob->RequestedStorageMode = requestedSettings.ProbeStorageMode;
                 newJob->CandidateRawCubemap = std::move(candidateRawCubemap);
-                newJob->CandidateCubemap = std::move(candidateCubemap);
                 newJob->ManualTrigger = candidate->ManualRequested;
                 m_DynamicViewCache->Pending.emplace(probeKey, std::move(newJob));
             } else {
@@ -2872,22 +3323,16 @@ namespace Kite::Passes {
                 continue;
             }
 
-            std::string budgetReason;
-            if (!EnforceDynamicCaptureCacheBudget(probeKey, job.EstimatedCacheBytes, effectiveBudget, &budgetReason)) {
-                failScheduled("DYNAMIC_PROBE_BUDGET: " + budgetReason, job.CompletedFaces);
+            SceneRenderSettings finalizeSettings = requestedSettings;
+            finalizeSettings.ProbeStorageMode = job.RequestedStorageMode;
+            std::string finalizeDiag;
+            if (!FinalizeAndPublishDynamicProbe(
+                    probeKey, job.Probe, job.DomainStamps, job.DomainStamps.CombinedStamp,
+                    job.Policy, finalizeSettings, job.PrefilterMips, effectiveBudget,
+                    job.CandidateRawCubemap, nullptr, &finalizeDiag)) {
+                failScheduled(finalizeDiag, job.CompletedFaces);
                 continue;
             }
-
-            std::string prefilterDiag;
-            if (!PrefilterCapturedCubemap(*job.CandidateRawCubemap, *job.CandidateCubemap, job.Policy.Resolution, job.PrefilterMips, &prefilterDiag)) {
-                failScheduled("DYNAMIC_PROBE_PREFILTER_FAILED: " + prefilterDiag, job.CompletedFaces);
-                continue;
-            }
-
-            PublishDynamicProbeGeneration(
-                probeKey, job.Probe, job.DomainStamps, job.DomainStamps.CombinedStamp,
-                job.Policy.Resolution, job.PrefilterMips, job.EstimatedCacheBytes,
-                job.CandidateRawCubemap, job.CandidateCubemap);
         }
     }
 

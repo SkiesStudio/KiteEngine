@@ -788,6 +788,24 @@ namespace Kite {
         return m_CaptureCoordinator->GetDynamicReflectionCaptureCacheStats();
     }
 
+    OctahedralPrefilterStats RHISceneRenderer::GetOctahedralPrefilterStats() const {
+        OctahedralPrefilterStats stats = m_CaptureCoordinator ? m_CaptureCoordinator->GetOctahedralPrefilterStats() : OctahedralPrefilterStats{};
+        if (m_EnvironmentCoordinator) {
+            const auto staticStats = m_EnvironmentCoordinator->GetActiveStaticOctahedralStats();
+            stats.OctahedralProbeCount += staticStats.OctahedralProbeCount;
+            stats.CubemapFallbackCount += staticStats.CubemapFallbackCount;
+            stats.TotalOctahedralBytes += staticStats.TotalOctahedralBytes;
+            stats.SavedVsCubemapBytes += staticStats.SavedVsCubemapBytes;
+        }
+        return stats;
+    }
+
+    std::string RHISceneRenderer::GetActiveProbeStorageSummary(ReflectionProbeStorageMode policyDefault) const {
+        return m_EnvironmentCoordinator
+            ? m_EnvironmentCoordinator->DescribeActiveProbeStorageSummary(policyDefault)
+            : std::string(ReflectionProbeStorageModeToString(policyDefault));
+    }
+
     void RHISceneRenderer::SetDynamicReflectionCaptureCacheBudget(uint64_t budgetBytes) {
         m_CaptureCoordinator->SetDynamicReflectionCaptureCacheBudget(budgetBytes);
     }

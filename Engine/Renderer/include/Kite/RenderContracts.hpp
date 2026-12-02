@@ -24,6 +24,7 @@
 namespace Kite {
 
     class Material;
+    class RenderBackendPolicy;
 
     // =========================================================================
     // 1. Canonical Vertex Layout Contracts
@@ -312,6 +313,28 @@ namespace Kite {
             uint32_t resolution,
             uint32_t mipCount,
             nri::Format colorFormat = nri::Format::RGBA16_SFLOAT);
+
+        // M24-B2.1 (C24-04.1): Derived Power-of-Two Octahedral probe storage contracts
+        // (Cube N -> Oct 2*N with 1-texel mirrored border gutters, coarsest mip >= 4x4).
+        constexpr uint32_t MinOctahedralMipSize = 4u;
+
+        uint32_t ComputeOctahedralMip0Size(uint32_t cubeResolution);
+        uint32_t ComputeOctahedralMipCount(
+            uint32_t octMip0FullSize,
+            uint32_t requestedMaxMips = MaxPrefilterMipCount);
+        uint64_t EstimateOctahedralTextureBytes(
+            uint32_t octMip0FullSize,
+            uint32_t mipCount,
+            nri::Format colorFormat = nri::Format::RGBA16_SFLOAT);
+        uint64_t EstimateOctahedralProbeCacheBytes(
+            uint32_t cubeResolution,
+            uint32_t cubeMipCount,
+            nri::Format colorFormat = nri::Format::RGBA16_SFLOAT);
+        ReflectionProbeStorageMode ResolveProbeEffectiveStorageMode(
+            const RenderBackendPolicy& backendPolicy,
+            const SceneRenderSettings& settings,
+            const RenderReflectionProbe& probe,
+            std::string* outFallbackReason = nullptr);
 
         bool ComputeLRUCacheEvictionPlan(
             const std::vector<CaptureCacheSlotInfo>& entries,

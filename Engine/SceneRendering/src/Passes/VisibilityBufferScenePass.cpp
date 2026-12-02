@@ -391,10 +391,15 @@ namespace Kite::Passes {
             in.ForwardOcclusionDepthSRV = fs.OpaqueSceneDepth->GetSRV();
         }
         const auto& activeProbes = fs.EnvCoordinator->GetActiveProbePrefilters();
+        const auto& activeOctProbes = fs.EnvCoordinator->GetActiveProbeOctahedrals();
         for (uint32_t slot = 0u; slot < 4u; ++slot) {
             const auto& probeTex = activeProbes[slot];
             if (probeTex && probeTex->IsValid() && !fs.EnvCoordinator->IsCaptureFeedbackTexture(*probeTex)) {
                 in.ReflectionProbeCubeSRVs[slot] = probeTex->GetSRV();
+            }
+            const auto& octTex = activeOctProbes[slot];
+            if (octTex && octTex->IsValid() && !fs.EnvCoordinator->IsCaptureFeedbackTexture(*octTex)) {
+                in.ReflectionProbeOctSRVs[slot] = octTex->GetSRV();
             }
         }
         in.AreaLightLTCSRV = fs.ForwardPass->GetAreaLightLTC().IsValid() ? fs.ForwardPass->GetAreaLightLTC().GetSRV() : nullptr;

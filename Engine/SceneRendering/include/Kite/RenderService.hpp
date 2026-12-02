@@ -107,6 +107,7 @@ namespace Kite {
         void InvalidatePlanarReflection(uint64_t entityID, UUID stableUUID = 0, const std::string& reason = "manual_invalidation");
         std::optional<DynamicReflectionProbeStatus> GetDynamicReflectionProbeStatus(uint64_t entityID, UUID stableUUID = 0) const;
         DynamicReflectionCaptureCacheStats GetDynamicReflectionCaptureCacheStats() const;
+        OctahedralPrefilterStats GetOctahedralPrefilterStats() const;
         void RequestDynamicReflectionCapture(uint64_t entityID, UUID stableUUID = 0);
         void InvalidateDynamicReflectionProbe(uint64_t entityID, UUID stableUUID = 0, const std::string& reason = "manual_invalidation");
 

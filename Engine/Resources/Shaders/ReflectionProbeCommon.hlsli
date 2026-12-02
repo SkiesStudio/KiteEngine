@@ -2,9 +2,10 @@
 #define KITE_REFLECTION_PROBE_COMMON_HLSLI
 
 // Shared multi-probe influence, per-probe parallax correction, and
-// energy-conserving reflection blend contract (M15-U5-E).
-// Expects KITE_REFLECTION_PROBE_CBUFFER_REGISTER and
-// u_ReflectionProbeCube0..3 (TextureCube) to be declared before inclusion.
+// energy-conserving reflection blend contract (M15-U5-E / M24-B2.1).
+// Expects KITE_REFLECTION_PROBE_CBUFFER_REGISTER,
+// u_ReflectionProbeCube0..3 (TextureCube), and
+// u_ReflectionProbeOct0..3 (Texture2D) to be declared before inclusion.
 
 #ifndef KITE_REFLECTION_PROBE_CBUFFER_REGISTER
 #define KITE_REFLECTION_PROBE_CBUFFER_REGISTER b6
@@ -139,13 +140,63 @@ ReflectionSubsurfaceSurfaceOutput MakeReflectionSubsurfaceSurfaceOutput(
                                                 diffuseSSS, controlSSS, color.rgb, 0.0);
 }
 
-float3 SampleReflectionProbeSlot(uint slot, SamplerState envSampler, float3 dir, float lod) {
-    switch (min(slot, 3u)) {
+float2 SignNotZeroOct(float2 v) {
+    return float2(v.x >= 0.0 ? 1.0 : -1.0, v.y >= 0.0 ? 1.0 : -1.0);
+}
+
+float2 OctahedralEncodeDir(float3 dir) {
+    float len = dot(dir, dir);
+    float3 d = len > 1e-12 ? (dir * rsqrt(len)) : float3(0.0, 1.0, 0.0);
+    float2 p = d.xy * (1.0 / max(abs(d.x) + abs(d.y) + abs(d.z), 1e-8));
+    if (d.z <= 0.0) {
+        p = (1.0 - abs(p.yx)) * SignNotZeroOct(p);
+    }
+    return saturate(p * 0.5 + 0.5);
+}
+
+float3 SampleReflectionProbeCubeSlot(uint slot, SamplerState envSampler, float3 dir, float lod) {
+    switch (slot) {
         case 0u: return u_ReflectionProbeCube0.SampleLevel(envSampler, dir, lod).rgb;
         case 1u: return u_ReflectionProbeCube1.SampleLevel(envSampler, dir, lod).rgb;
         case 2u: return u_ReflectionProbeCube2.SampleLevel(envSampler, dir, lod).rgb;
         default: return u_ReflectionProbeCube3.SampleLevel(envSampler, dir, lod).rgb;
     }
+}
+
+float3 SampleReflectionProbeOctSlot(uint slot, SamplerState envSampler, float2 uv, float lod) {
+    switch (slot) {
+        case 0u: return u_ReflectionProbeOct0.SampleLevel(envSampler, uv, lod).rgb;
+        case 1u: return u_ReflectionProbeOct1.SampleLevel(envSampler, uv, lod).rgb;
+        case 2u: return u_ReflectionProbeOct2.SampleLevel(envSampler, uv, lod).rgb;
+        default: return u_ReflectionProbeOct3.SampleLevel(envSampler, uv, lod).rgb;
+    }
+}
+
+float3 SampleReflectionProbeSlot(uint slot, SamplerState envSampler, float3 dir, float lod) {
+    uint safeSlot = min(slot, 3u);
+    float4 prefilterInfo = u_ReflectionProbes[safeSlot].PrefilterInfo;
+    if (prefilterInfo.z > 1.5 && prefilterInfo.w >= 4.0) {
+        float maxLod = max(prefilterInfo.x, 0.0);
+        float clampedLod = clamp(lod, 0.0, maxLod);
+        float lod0 = floor(clampedLod);
+        float lod1 = min(lod0 + 1.0, maxLod);
+        float fracLod = clampedLod - lod0;
+
+        float2 octUV = OctahedralEncodeDir(dir);
+        float mip0FullSize = prefilterInfo.w;
+        float size0 = max(4.0, floor(mip0FullSize * exp2(-lod0) + 0.5));
+        float size1 = max(4.0, floor(mip0FullSize * exp2(-lod1) + 0.5));
+        float2 uv0 = (octUV * (size0 - 2.0) + 1.0) / size0;
+        float2 uv1 = (octUV * (size1 - 2.0) + 1.0) / size1;
+
+        float3 c0 = SampleReflectionProbeOctSlot(safeSlot, envSampler, uv0, lod0);
+        if (fracLod <= 1e-4 || lod1 <= lod0 + 1e-4) {
+            return c0;
+        }
+        float3 c1 = SampleReflectionProbeOctSlot(safeSlot, envSampler, uv1, lod1);
+        return lerp(c0, c1, fracLod);
+    }
+    return SampleReflectionProbeCubeSlot(safeSlot, envSampler, dir, lod);
 }
 
 ProbeInfluenceResult EvaluateProbeInfluenceHLSL(ReflectionProbeGPUData probe, float3 worldPos) {

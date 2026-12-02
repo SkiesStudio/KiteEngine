@@ -246,6 +246,24 @@ namespace Kite::Passes {
             ReflectionProbePublication& outEntryPub);
         void MarkDynamicProbeUsed(const std::string& probeKey);
         std::shared_ptr<RHI::RHITexture> GetDynamicProbeCubemapForSlot(const std::string& probeKey, uint64_t currentEpoch) const;
+        std::shared_ptr<RHI::RHITexture> GetDynamicProbeTextureForSlot(
+            const std::string& probeKey,
+            uint64_t currentEpoch,
+            ReflectionProbeStorageMode* outMode = nullptr,
+            uint32_t* outOctMip0Size = nullptr,
+            uint64_t* outResidentBytes = nullptr,
+            uint64_t* outEquivalentCubeBytes = nullptr,
+            std::string* outFallbackReason = nullptr) const;
+        OctahedralPrefilterStats GetOctahedralPrefilterStats() const;
+        bool PrefilterCubemapToOctahedral(
+            RHI::RHITexture& sourceCubemap,
+            RHI::RHITexture& dstOctahedral,
+            uint32_t srcResolution,
+            uint32_t srcMipCount,
+            uint32_t octMip0FullSize,
+            uint32_t octMipCount,
+            bool isAlreadyPrefiltered,
+            std::string* outDiagnostic = nullptr);
         bool HasDynamicSceneMatch(const RenderWorld::SceneIdentity& probeSource) const;
 
         struct CaptureViewStateGuard;
@@ -254,8 +272,19 @@ namespace Kite::Passes {
         bool WaitForDeviceToken(RHI::RHICompletionToken& token);
         uint64_t EffectiveDynamicCaptureBudgetBytes(const SceneRenderSettings& settings) const;
         bool CompileCubemapPrefilterShaders(RHI::RHIDevice& device);
+        bool CompileOctahedralPrefilterShaders(RHI::RHIDevice& device);
         bool CreateCubemapPrefilterPipelineLayout();
         bool CreateCubemapPrefilterPipelines();
+        bool CreateOctahedralPrefilterPipelines();
+        bool RecordDownsampleCubeMips(
+            RHI::RHICommandBuffer& commands,
+            RHI::RHIDescriptorPool& pool,
+            const std::vector<nri::DescriptorSet*>& sets,
+            std::array<RHI::RHIBuffer, 5u * 2>& slotConstants,
+            RHI::RHITexture& rawCubemap,
+            uint32_t resolution,
+            uint32_t mipCount,
+            std::string* outDiagnostic);
         bool PrefilterCapturedCubemap(
             RHI::RHITexture& rawCubemap,
             RHI::RHITexture& prefilteredCubemap,
@@ -286,8 +315,25 @@ namespace Kite::Passes {
                                                                      uint32_t resolution,
                                                                      uint32_t prefilterMips,
                                                                      uint64_t cachedBytes,
+                                                                     uint64_t residentBytes,
+                                                                     ReflectionProbeStorageMode effectiveMode,
+                                                                     uint32_t octMip0Size,
+                                                                     const std::string& fallbackReason,
                                                                      const std::shared_ptr<RHI::RHITexture>& rawCubemap,
-                                                                     const std::shared_ptr<RHI::RHITexture>& prefilteredCubemap);
+                                                                     const std::shared_ptr<RHI::RHITexture>& prefilteredCubemap,
+                                                                     const std::shared_ptr<RHI::RHITexture>& prefilteredOctahedral);
+        bool FinalizeAndPublishDynamicProbe(
+            const std::string& probeKey,
+            const RenderReflectionProbe& probe,
+            const ReflectionCaptureDomainStamps& domainStamps,
+            uint64_t inputStampValue,
+            const ReflectionCaptureContract::ReflectionCapturePolicy& policy,
+            const SceneRenderSettings& settings,
+            uint32_t prefilterMips,
+            uint64_t effectiveBudget,
+            const std::shared_ptr<RHI::RHITexture>& rawCubemap,
+            DynamicReflectionCaptureResult* outResult,
+            std::string* outFailureDiagnostic);
         bool CaptureSingleProbeFace(const RenderWorld& filteredWorld,
                                     const RenderReflectionProbe& probe,
                                     const ReflectionCaptureContract::ReflectionCapturePolicy& policy,
@@ -334,8 +380,12 @@ namespace Kite::Passes {
         RHI::RHIPipelineLayout m_CapturePrefilterPipelineLayout;
         RHI::RHIResourceRef<nri::Pipeline> m_CaptureDownsamplePipeline;
         RHI::RHIResourceRef<nri::Pipeline> m_CapturePrefilterPipeline;
+        RHI::RHIResourceRef<nri::Pipeline> m_OctahedralPrefilterPipeline;
+        RHI::RHIResourceRef<nri::Pipeline> m_OctahedralBorderPipeline;
         RHI::RHIShaderBytecode m_CaptureDownsampleComputeShader;
         RHI::RHIShaderBytecode m_CapturePrefilterComputeShader;
+        RHI::RHIShaderBytecode m_OctahedralPrefilterComputeShader;
+        RHI::RHIShaderBytecode m_OctahedralBorderComputeShader;
         RHI::RHISampler m_CapturePrefilterSampler;
         RHI::RHIDescriptorRing m_CapturePrefilterRing;
         RHI::RHIDescriptorRing m_PlanarCopyRing;

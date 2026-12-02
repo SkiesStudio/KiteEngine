@@ -211,6 +211,11 @@ namespace Kite {
         return m_RHIRenderer->GetDynamicReflectionCaptureCacheStats();
     }
 
+    OctahedralPrefilterStats RenderService::GetOctahedralPrefilterStats() const {
+        if (!IsOwnerThread() || !m_RHIRenderer) return {};
+        return m_RHIRenderer->GetOctahedralPrefilterStats();
+    }
+
     void RenderService::RequestDynamicReflectionCapture(uint64_t entityID, UUID stableUUID) {
         if (RequireOwner("RequestDynamicReflectionCapture") && m_RHIRenderer) {
             m_RHIRenderer->RequestDynamicReflectionCapture(entityID, stableUUID);
@@ -541,6 +546,10 @@ namespace Kite {
             result.DrawCallCount = m_RHIRenderer->GetDrawCallCount(); result.RenderedEntityCount = m_RHIRenderer->GetRenderedEntityCount();
             result.ResolvedSettings = settings;
             result.EffectiveRoute = makeRouteReport(routeDecision);
+            result.EffectiveRoute.ProbeStorageSummary = m_RHIRenderer->GetActiveProbeStorageSummary(
+                routeDecision.ProbeStorageMode == EffectiveProbeStorageMode::Octahedral
+                    ? ReflectionProbeStorageMode::Octahedral
+                    : ReflectionProbeStorageMode::Cubemap);
             result.Fallbacks = m_RHIRenderer->GetDiagnostics().GetFrame().Fallbacks;
             for (const auto& rd : routeDecision.Diagnostics) {
                 appendUnique(result.Fallbacks, rd);

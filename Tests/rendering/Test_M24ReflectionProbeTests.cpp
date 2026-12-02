@@ -52,25 +52,39 @@ namespace {
     using namespace Kite;
     using namespace Kite::RHI;
 
-    bool WriteSolidHDRFile(const std::filesystem::path& path, const glm::vec3& color) {
-        std::filesystem::create_directories(path.parent_path());
-        std::ofstream file(path, std::ios::binary);
-        if (!file.is_open()) return false;
-        file << "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 16 +X 32\n";
-        unsigned char pixel[4]{ 0, 0, 0, 0 };
+    void EncodeRGBEPixel(const glm::vec3& color, unsigned char outPixel[4]) {
+        outPixel[0] = outPixel[1] = outPixel[2] = outPixel[3] = 0;
         const float maximum = std::max({ color.x, color.y, color.z });
         if (maximum > 1e-6f) {
             int exponent = 0;
             const float scale = std::frexp(maximum, &exponent) * 256.0f / maximum;
-            pixel[0] = static_cast<unsigned char>(std::clamp(color.x * scale, 0.0f, 255.0f));
-            pixel[1] = static_cast<unsigned char>(std::clamp(color.y * scale, 0.0f, 255.0f));
-            pixel[2] = static_cast<unsigned char>(std::clamp(color.z * scale, 0.0f, 255.0f));
-            pixel[3] = static_cast<unsigned char>(exponent + 128);
+            outPixel[0] = static_cast<unsigned char>(std::clamp(color.x * scale, 0.0f, 255.0f));
+            outPixel[1] = static_cast<unsigned char>(std::clamp(color.y * scale, 0.0f, 255.0f));
+            outPixel[2] = static_cast<unsigned char>(std::clamp(color.z * scale, 0.0f, 255.0f));
+            outPixel[3] = static_cast<unsigned char>(exponent + 128);
         }
-        for (int i = 0; i < 16 * 32; ++i) {
-            file.write(reinterpret_cast<const char*>(pixel), 4);
+    }
+
+    template <typename Fn>
+    bool WriteHDRImageFile(const std::filesystem::path& path, uint32_t width, uint32_t height, Fn&& colorAtUV) {
+        std::filesystem::create_directories(path.parent_path());
+        std::ofstream file(path, std::ios::binary);
+        if (!file.is_open()) return false;
+        file << "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y " << height << " +X " << width << "\n";
+        for (uint32_t y = 0u; y < height; ++y) {
+            const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(height);
+            for (uint32_t x = 0u; x < width; ++x) {
+                const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(width);
+                unsigned char pixel[4]{};
+                EncodeRGBEPixel(colorAtUV(u, v), pixel);
+                file.write(reinterpret_cast<const char*>(pixel), 4);
+            }
         }
         return static_cast<bool>(file);
+    }
+
+    bool WriteSolidHDRFile(const std::filesystem::path& path, const glm::vec3& color) {
+        return WriteHDRImageFile(path, 32u, 16u, [&](float, float) { return color; });
     }
 
     std::shared_ptr<RHIMaterial> MakeChromeMaterial(float roughness = 0.04f, float metallic = 1.0f) {
@@ -392,6 +406,21 @@ namespace {
             M24_REFL_CHECK(maskDyn.GeometryStamp != baseDynStamps.GeometryStamp &&
                            maskPlanar.GeometryStamp != basePlanarStamps.GeometryStamp,
                            "M24-B1.2: Toggling RenderMeshInstance::DecalReceiverMask invalidates capture GeometryStamp");
+
+            SceneRenderSettings octSettings = baseSettings;
+            octSettings.ProbeStorageMode = ReflectionProbeStorageMode::Octahedral;
+            const auto octDyn = cpuRenderer.ComputeDynamicCaptureDomainStamps(srcWorld, extraProbe, octSettings);
+            M24_REFL_CHECK(octDyn.SettingsStamp != baseDynStamps.SettingsStamp &&
+                           octDyn.CombinedStamp != baseDynStamps.CombinedStamp,
+                           "M24-B2.1: Changing ProbeStorageMode invalidates dynamic capture SettingsStamp");
+
+            DynamicReflectionProbeStatus defaultStatus{};
+            M24_REFL_CHECK(defaultStatus.EffectiveStorageMode == ReflectionProbeStorageMode::Cubemap &&
+                           defaultStatus.ResidentBytes == 0ull &&
+                           defaultStatus.FallbackReason.empty() &&
+                           ReflectionCaptureContract::ComputeOctahedralMipCount(256u, 5u) == 5u &&
+                           ReflectionCaptureContract::ComputeOctahedralMipCount(32u, 5u) == 4u,
+                           "M24-B2.1: DynamicReflectionProbeStatus telemetry defaults and coarsest >=4x4 mip rules match");
         }
         std::cout << "PASS M24ReflectionProbeCPU\n";
         return true;
@@ -1157,16 +1186,23 @@ namespace {
         return true;
     }
 
-    bool ReadCubeFaceRGBA16(RHITexture& cubemap, uint32_t face, std::vector<glm::vec4>& pixels, uint32_t mip = 0) {
-        if (!cubemap.IsValid() || !cubemap.GetDesc().IsCubeMap || face >= 6u ||
-            mip >= cubemap.GetMipCount() || cubemap.GetFormat() != RHITextureFormat::RGBA16_FLOAT) {
+    bool ReadTextureSubresourceRGBA16(RHITexture& tex,
+                                       uint32_t layer,
+                                       uint32_t mip,
+                                       std::vector<glm::vec4>& pixels,
+                                       uint32_t& outW,
+                                       uint32_t& outH) {
+        if (!tex.IsValid() || mip >= tex.GetMipCount() ||
+            layer >= tex.GetDesc().ArrayLayers || tex.GetFormat() != RHITextureFormat::RGBA16_FLOAT) {
             return false;
         }
         auto& device = RHIDevice::Get();
         const auto alignment = device.GetNRICore().GetDeviceDesc(*device.GetNRIDevice()).memoryAlignment;
         const auto align = [](uint32_t value, uint32_t step) { return (value + step - 1u) / step * step; };
-        const uint32_t w = std::max(1u, cubemap.GetWidth() >> mip);
-        const uint32_t h = std::max(1u, cubemap.GetHeight() >> mip);
+        const uint32_t w = std::max(1u, tex.GetWidth() >> mip);
+        const uint32_t h = std::max(1u, tex.GetHeight() >> mip);
+        outW = w;
+        outH = h;
         nri::TextureDataLayoutDesc layout{};
         layout.rowPitch = align(w * 8u, alignment.uploadBufferTextureRow);
         layout.slicePitch = align(layout.rowPitch * h, alignment.uploadBufferTextureSlice);
@@ -1180,10 +1216,10 @@ namespace {
             return false;
         }
 
-        RHITextureBarrier toCopy(cubemap.GetNative(), RHIResourceLayout::ShaderResource, RHIResourceLayout::CopySource);
+        RHITextureBarrier toCopy(tex.GetNative(), RHIResourceLayout::ShaderResource, RHIResourceLayout::CopySource);
         toCopy.MipOffset = static_cast<uint16_t>(mip);
         toCopy.MipNum = 1u;
-        toCopy.LayerOffset = static_cast<uint16_t>(face);
+        toCopy.LayerOffset = static_cast<uint16_t>(layer);
         toCopy.LayerNum = 1u;
         RHIBarrierGroup toCopyGroup{};
         toCopyGroup.AddTexture(toCopy);
@@ -1194,14 +1230,14 @@ namespace {
         region.height = static_cast<nri::Dim_t>(h);
         region.depth = 1u;
         region.mipOffset = static_cast<nri::Dim_t>(mip);
-        region.layerOffset = static_cast<nri::Dim_t>(face);
+        region.layerOffset = static_cast<nri::Dim_t>(layer);
         region.planes = nri::PlaneBits::COLOR;
-        commands.ReadbackTextureToBuffer(*readback.GetNative(), layout, *cubemap.GetNative(), region);
+        commands.ReadbackTextureToBuffer(*readback.GetNative(), layout, *tex.GetNative(), region);
 
-        RHITextureBarrier toSRV(cubemap.GetNative(), RHIResourceLayout::CopySource, RHIResourceLayout::ShaderResource);
+        RHITextureBarrier toSRV(tex.GetNative(), RHIResourceLayout::CopySource, RHIResourceLayout::ShaderResource);
         toSRV.MipOffset = static_cast<uint16_t>(mip);
         toSRV.MipNum = 1u;
-        toSRV.LayerOffset = static_cast<uint16_t>(face);
+        toSRV.LayerOffset = static_cast<uint16_t>(layer);
         toSRV.LayerNum = 1u;
         RHIBarrierGroup toSRVGroup{};
         toSRVGroup.AddTexture(toSRV);
@@ -1229,6 +1265,17 @@ namespace {
         }
         readback.Unmap();
         return true;
+    }
+
+    bool ReadCubeFaceRGBA16(RHITexture& cubemap, uint32_t face, std::vector<glm::vec4>& pixels, uint32_t mip = 0) {
+        if (!cubemap.GetDesc().IsCubeMap) return false;
+        uint32_t w = 0u, h = 0u;
+        return ReadTextureSubresourceRGBA16(cubemap, face, mip, pixels, w, h);
+    }
+
+    bool ReadTexture2DMipRGBA16(RHITexture& tex, uint32_t mip, std::vector<glm::vec4>& pixels, uint32_t& outW, uint32_t& outH) {
+        if (tex.GetDesc().IsCubeMap) return false;
+        return ReadTextureSubresourceRGBA16(tex, 0u, mip, pixels, outW, outH);
     }
 
     bool RunSubtestF_DynamicCaptureGuardsBudgetFailureAndLRU(RHISceneRenderer& renderer, const std::filesystem::path& outputDir) {
@@ -1592,6 +1639,353 @@ namespace {
         return true;
     }
 
+    bool VerifyOctahedralBorderGutters(RHITexture& octTex, uint32_t mip, float& outMaxErr) {
+        std::vector<glm::vec4> px;
+        uint32_t w = 0u, h = 0u;
+        if (!ReadTexture2DMipRGBA16(octTex, mip, px, w, h) || w < 4u || w != h) {
+            return false;
+        }
+        outMaxErr = 0.0f;
+        const auto checkPair = [&](uint32_t bx, uint32_t by, uint32_t sx, uint32_t sy) {
+            const glm::vec3 b(px[size_t(by) * w + bx]);
+            const glm::vec3 s(px[size_t(sy) * w + sx]);
+            const float d = std::max({ std::abs(b.r - s.r), std::abs(b.g - s.g), std::abs(b.b - s.b) });
+            outMaxErr = std::max(outMaxErr, d);
+        };
+        // 4 corners -> diagonally opposite inner corner
+        checkPair(0u,     0u,     w - 2u, w - 2u);
+        checkPair(w - 1u, 0u,     1u,     w - 2u);
+        checkPair(0u,     w - 1u, w - 2u, 1u);
+        checkPair(w - 1u, w - 1u, 1u,     1u);
+        // Horizontal borders -> mirrored x, adjacent inner row
+        for (uint32_t x = 1u; x < w - 1u; ++x) {
+            checkPair(x, 0u,     w - 1u - x, 1u);
+            checkPair(x, w - 1u, w - 1u - x, w - 2u);
+        }
+        // Vertical borders -> adjacent inner column, mirrored y
+        for (uint32_t y = 1u; y < w - 1u; ++y) {
+            checkPair(0u,     y, 1u,     w - 1u - y);
+            checkPair(w - 1u, y, w - 2u, w - 1u - y);
+        }
+        return outMaxErr < 1e-3f;
+    }
+
+    bool RunSubtestG_OctahedralPrefilterGuttersAndFallback(RHISceneRenderer& renderer, const std::filesystem::path& outputDir) {
+        auto& device = RHIDevice::Get();
+        renderer.ClearDynamicReflectionProbes();
+        M24_REFL_CHECK(device.WaitIdle(), "SubG initial WaitIdle");
+
+        const auto cube = RHIMesh::CreateCube(1.0f);
+        const auto sphere = RHIMesh::CreateSphere(0.85f, 32u, 48u);
+        M24_REFL_CHECK(cube && cube->IsValid() && sphere && sphere->IsValid(), "SubG meshes valid");
+        const auto cubeView = cube->CaptureView();
+        const auto sphereView = sphere->CaptureView();
+
+        M24_REFL_CHECK(
+            WriteHDRImageFile(outputDir / "m24_oct_pattern.hdr", 64u, 32u, [](float u, float v) {
+                const bool left = u < 0.5f;
+                const bool top = v < 0.5f;
+                if (left && top) return glm::vec3(2.2f, 0.25f, 0.15f);
+                if (!left && top) return glm::vec3(0.20f, 2.1f, 0.25f);
+                if (left && !top) return glm::vec3(0.20f, 0.35f, 2.3f);
+                return glm::vec3(1.9f, 1.5f, 0.20f);
+            }),
+            "SubG write pattern HDR");
+
+        // Surround origin with 6 bright distinct emissive walls covering all directions & octahedral borders/corners.
+        auto makeSurroundedWorld = [&](const glm::vec3& negZWallColor, float sphereRoughness, uint32_t res = 128u) {
+            RenderWorld w{};
+            w.SceneInstanceID = 7401u;
+            w.SceneLifetimeEpoch = 1u;
+            w.SceneRevision = 1u;
+            w.Skybox.Authored = true;
+            w.Skybox.Enabled = false;
+            w.Meshes.push_back(MakeBoxInstance(7001u, cube, cubeView, MakeEmissiveMaterial({ 2.4f, 0.2f, 0.1f }, 1.0f), {  8.0f,  0.0f,  0.0f }, { 0.5f, 16.0f, 16.0f }));
+            w.Meshes.push_back(MakeBoxInstance(7002u, cube, cubeView, MakeEmissiveMaterial({ 0.1f, 1.8f, 2.2f }, 1.0f), { -8.0f,  0.0f,  0.0f }, { 0.5f, 16.0f, 16.0f }));
+            w.Meshes.push_back(MakeBoxInstance(7003u, cube, cubeView, MakeEmissiveMaterial({ 0.2f, 2.2f, 0.3f }, 1.0f), {  0.0f,  8.0f,  0.0f }, { 16.0f, 0.5f, 16.0f }));
+            w.Meshes.push_back(MakeBoxInstance(7004u, cube, cubeView, MakeEmissiveMaterial({ 2.0f, 1.4f, 0.1f }, 1.0f), {  0.0f, -8.0f,  0.0f }, { 16.0f, 0.5f, 16.0f }));
+            w.Meshes.push_back(MakeBoxInstance(7005u, cube, cubeView, MakeEmissiveMaterial({ 0.05f, 0.05f, 0.05f }, 1.0f), { 0.0f,  0.0f,  8.0f }, { 16.0f, 16.0f, 0.5f }));
+            w.Meshes.push_back(MakeBoxInstance(7007u, cube, cubeView, MakeEmissiveMaterial({ 0.2f, 1.6f, 6.0f }, 1.0f), { 0.0f, 1.5f, 6.8f }, { 2.8f, 2.8f, 0.2f }));
+            w.Meshes.push_back(MakeBoxInstance(7006u, cube, cubeView, MakeEmissiveMaterial(negZWallColor, 1.0f), {  0.0f,  0.0f, -8.0f }, { 16.0f, 16.0f, 0.5f }));
+
+            RenderMeshInstance sph = MakeBoxInstance(7010u, sphere, sphereView, MakeChromeMaterial(sphereRoughness, 1.0f), { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f });
+            w.Meshes.push_back(sph);
+
+            RenderReflectionProbe probe{};
+            probe.EntityID = 7101u;
+            probe.StableUUID = UUID(7101u);
+            probe.Position = { 0.0f, 1.5f, 0.0f };
+            probe.BoxExtents = { 7.5f, 7.5f, 7.5f };
+            probe.DynamicCapture = true;
+            probe.ParallaxCorrected = false;
+            probe.CaptureResolution = res;
+            probe.CaptureShadows = false;
+            probe.StorageMode = ReflectionProbeStorageMode::Octahedral;
+            w.ReflectionProbes.push_back(probe);
+            return w;
+        };
+
+        constexpr uint32_t W = 128u;
+        constexpr uint32_t H = 128u;
+        RHITexture colorTex, depthTex;
+        M24_REFL_CHECK(colorTex.Init(RHITextureDesc::RenderTarget2D(W, H, RHITextureFormat::RGBA16_FLOAT)) &&
+                       depthTex.Init(RHITextureDesc::DepthStencil2D(W, H)),
+                       "SubG render targets init");
+
+        PerspectiveCamera cam(50.0f, 1.0f, 0.1f, 50.0f);
+        cam.SetViewMatrix(glm::lookAtRH(glm::vec3(0.0f, 0.0f, 3.2f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                          glm::vec3(0.0f, 0.0f, 3.2f));
+
+        auto makeSettings = [](ReflectionProbeStorageMode mode, GeometryVisibilityMode geoMode) {
+            SceneRenderSettings s{};
+            s.GeometryRouteMode = geoMode;
+            s.ProbeStorageMode = mode;
+            s.EnableBindlessMaterials = true;
+            s.EnableClusteredLighting = false;
+            s.EnableShadows = false;
+            s.EnableSkybox = false;
+            s.EnableGTAO = false;
+            s.EnableSSR = false;
+            s.EnablePlanarReflections = false;
+            s.EnableToneMapping = true;
+            s.EnableParticles = false;
+            s.EnableStudioLightLobes = false;
+            s.EnableTAA = false;
+            return s;
+        };
+
+        // 1. Dynamic capture Cube 128 -> Oct 256 (5 mips) & Cube 16 -> Oct 32 (4 mips >=4x4) + border gutters
+        RenderWorld w128 = makeSurroundedWorld({ 2.2f, 0.15f, 2.0f }, 0.04f, 128u);
+        SceneRenderSettings sOctFwd = makeSettings(ReflectionProbeStorageMode::Octahedral, GeometryVisibilityMode::CPUForward);
+        renderer.RenderWorldView(w128, cam, &colorTex, &depthTex, sOctFwd);
+        M24_REFL_CHECK(renderer.WasLastRenderSuccessful() && !renderer.GetDiagnostics().HasErrors() && device.WaitIdle(),
+                       "SubG 128->256 dynamic Octahedral capture render");
+
+        const auto gen128 = renderer.GetDynamicReflectionProbe(w128.ReflectionProbes[0]);
+        const auto st128 = renderer.GetDynamicReflectionProbeStatus(w128.ReflectionProbes[0]);
+        const uint64_t expectedOct128 = ReflectionCaptureContract::EstimateOctahedralTextureBytes(256u, 5u, nri::Format::RGBA16_SFLOAT);
+        const uint64_t expectedCube128 = ReflectionCaptureContract::EstimateCubemapTextureBytes(128u, 5u, nri::Format::RGBA16_SFLOAT);
+        M24_REFL_CHECK(gen128 != nullptr &&
+                       gen128->EffectiveStorageMode == ReflectionProbeStorageMode::Octahedral &&
+                       gen128->Octahedral != nullptr && gen128->Octahedral->IsValid() &&
+                       gen128->Cubemap == nullptr && gen128->RawCubemap == nullptr &&
+                       gen128->Octahedral->GetWidth() == 256u && gen128->Octahedral->GetHeight() == 256u &&
+                       gen128->Octahedral->GetMipCount() == 5u &&
+                       st128.has_value() &&
+                       st128->EffectiveStorageMode == ReflectionProbeStorageMode::Octahedral &&
+                       st128->ResidentBytes == expectedOct128 &&
+                       st128->FallbackReason.empty(),
+                       "SubG Cube 128 -> Oct 256 (5 mips) active with ~33.3% VRAM footprint");
+
+        float errMip0 = 0.0f, errMip4 = 0.0f;
+        M24_REFL_CHECK(VerifyOctahedralBorderGutters(*gen128->Octahedral, 0u, errMip0) &&
+                       VerifyOctahedralBorderGutters(*gen128->Octahedral, 4u, errMip4),
+                       "SubG 1-texel mirrored octahedral border gutters match on mip 0 (256x256) and mip 4 (16x16)");
+
+        // Dynamic Cube 16 -> Oct 32 (4 mips, coarsest mip = 4x4) alongside live Cube 128 probe
+        RenderWorld w16 = w128;
+        RenderReflectionProbe probe16 = w128.ReflectionProbes[0];
+        probe16.EntityID = 7102u;
+        probe16.StableUUID = UUID(7102u);
+        probe16.CaptureResolution = 16u;
+        w16.ReflectionProbes.push_back(probe16);
+        renderer.RenderWorldView(w16, cam, &colorTex, &depthTex, sOctFwd);
+        M24_REFL_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle(), "SubG 16->32 Oct render");
+        const auto gen16 = renderer.GetDynamicReflectionProbe(probe16);
+        M24_REFL_CHECK(gen16 != nullptr &&
+                       gen16->Octahedral != nullptr &&
+                       gen16->Octahedral->GetWidth() == 32u &&
+                       gen16->Octahedral->GetMipCount() == 4u,
+                       "SubG Cube 16 -> Oct 32 stops at 4 mips so coarsest mip stays >= 4x4");
+
+        const auto octStats2 = renderer.GetOctahedralPrefilterStats();
+        const uint64_t expectedCube16Mip4 = ReflectionCaptureContract::EstimateCubemapTextureBytes(16u, 4u, nri::Format::RGBA16_SFLOAT);
+        const uint64_t expectedOct16 = ReflectionCaptureContract::EstimateOctahedralTextureBytes(32u, 4u, nri::Format::RGBA16_SFLOAT);
+        M24_REFL_CHECK(octStats2.OctahedralProbeCount == 2u &&
+                       octStats2.TotalOctahedralBytes == expectedOct128 + expectedOct16 &&
+                       octStats2.SavedVsCubemapBytes == (expectedCube128 - expectedOct128) + (expectedCube16Mip4 - expectedOct16),
+                       "SubG OctahedralPrefilterStats reports exact probe counts, byte usage, and savings");
+
+        // 2. Two-tap trilinear roughness sweep & Cubemap parity across CPUForward + VisibilityIndexed
+        renderer.ClearDynamicReflectionProbes();
+        M24_REFL_CHECK(device.WaitIdle(), "SubG resetWait");
+        float maxSweepDiff = 0.0f;
+        float prevPeakBlue = 1e9f;
+        for (float r : { 0.04f, 0.25f, 0.55f, 0.85f }) {
+            RenderWorld rw = makeSurroundedWorld({ 2.2f, 0.15f, 2.0f }, r, 64u);
+            rw.SceneRevision = static_cast<uint64_t>(r * 100.0f) + 10u;
+
+            std::vector<glm::vec4> pxCubeFwd, pxOctFwd, pxOctVis;
+            renderer.RenderWorldView(rw, cam, &colorTex, &depthTex,
+                                     makeSettings(ReflectionProbeStorageMode::Cubemap, GeometryVisibilityMode::CPUForward));
+            M24_REFL_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle() &&
+                           renderer.GetIntermediateHDRTarget() &&
+                           ReadTexture2DRGBA16(*renderer.GetIntermediateHDRTarget(), pxCubeFwd),
+                           "SubG Cubemap ref sweep");
+
+            renderer.RenderWorldView(rw, cam, &colorTex, &depthTex,
+                                     makeSettings(ReflectionProbeStorageMode::Octahedral, GeometryVisibilityMode::CPUForward));
+            M24_REFL_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle() &&
+                           renderer.GetIntermediateHDRTarget() &&
+                           ReadTexture2DRGBA16(*renderer.GetIntermediateHDRTarget(), pxOctFwd),
+                           "SubG Octahedral Forward sweep");
+
+            renderer.RenderWorldView(rw, cam, &colorTex, &depthTex,
+                                     makeSettings(ReflectionProbeStorageMode::Octahedral, GeometryVisibilityMode::VisibilityIndexed));
+            M24_REFL_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle() &&
+                           renderer.GetLastEffectiveViewRoute().VisibilityBufferActive &&
+                           renderer.GetIntermediateHDRTarget() &&
+                           ReadTexture2DRGBA16(*renderer.GetIntermediateHDRTarget(), pxOctVis),
+                           "SubG Octahedral VisBuffer sweep");
+
+            uint32_t sphX = W / 2u, sphY = H / 2u;
+            (void)ProjectWorldToPixel(cam, W, H, { 0.0f, 0.0f, 0.85f }, sphX, sphY);
+            const float diffFwd = MeanRGBDiff(pxOctFwd, pxCubeFwd);
+            const float diffVis = MeanRGBDiff(pxOctVis, pxOctFwd);
+            maxSweepDiff = std::max({ maxSweepDiff, diffFwd, diffVis });
+            const float peakBlue = SampleWindowAroundPixel(pxOctVis, W, H, sphX, sphY, 1u).b;
+            std::cout << "  [SubG Sweep] r=" << r << " peakB=" << peakBlue
+                      << " diffFwd=" << diffFwd << " diffVis=" << diffVis << "\n";
+            M24_REFL_CHECK(diffFwd < 0.08f && diffVis < 0.025f,
+                           "SubG Octahedral matches Cubemap reference and Forward/VisBuffer across roughness transitions");
+
+            M24_REFL_CHECK(peakBlue < prevPeakBlue - 0.02f,
+                           "SubG manual two-tap trilinear prefilter softens specular highlight monotonically with roughness");
+            prevPeakBlue = peakBlue;
+        }
+
+        // 3. Static CubemapPath Octahedral probe bound at t9..t12 across ForwardPBR & VisibilityBuffer
+        {
+            RenderWorld staticWorld{};
+            staticWorld.SceneInstanceID = 7402u;
+            staticWorld.SceneLifetimeEpoch = 1u;
+            staticWorld.SceneRevision = 1u;
+            staticWorld.Skybox.Authored = true;
+            staticWorld.Skybox.Enabled = false;
+            staticWorld.Meshes.push_back(MakeBoxInstance(7020u, sphere, sphereView, MakeChromeMaterial(0.28f, 1.0f),
+                                                         { 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f }));
+            RenderReflectionProbe stProbe{};
+            stProbe.EntityID = 7201u;
+            stProbe.StableUUID = UUID(7201u);
+            stProbe.BoxExtents = { 8.0f, 8.0f, 8.0f };
+            stProbe.DynamicCapture = false;
+            stProbe.CubemapPath = "m24_oct_pattern.hdr";
+            stProbe.StorageMode = ReflectionProbeStorageMode::Octahedral;
+            staticWorld.ReflectionProbes.push_back(stProbe);
+
+            std::vector<glm::vec4> stCubeFwd, stOctFwd, stOctVis;
+            renderer.ClearDynamicReflectionProbes();
+            renderer.RenderWorldView(staticWorld, cam, &colorTex, &depthTex,
+                                     makeSettings(ReflectionProbeStorageMode::Cubemap, GeometryVisibilityMode::CPUForward));
+            M24_REFL_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle() &&
+                           ReadTexture2DRGBA16(*renderer.GetIntermediateHDRTarget(), stCubeFwd),
+                           "SubG Static Cubemap render");
+
+            renderer.RenderWorldView(staticWorld, cam, &colorTex, &depthTex,
+                                     makeSettings(ReflectionProbeStorageMode::Octahedral, GeometryVisibilityMode::CPUForward));
+            M24_REFL_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle() &&
+                           ReadTexture2DRGBA16(*renderer.GetIntermediateHDRTarget(), stOctFwd) &&
+                           renderer.GetOctahedralPrefilterStats().OctahedralProbeCount >= 1u,
+                           "SubG Static Octahedral Forward render & telemetry");
+
+            renderer.RenderWorldView(staticWorld, cam, &colorTex, &depthTex,
+                                     makeSettings(ReflectionProbeStorageMode::Octahedral, GeometryVisibilityMode::VisibilityIndexed));
+            M24_REFL_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle() &&
+                           ReadTexture2DRGBA16(*renderer.GetIntermediateHDRTarget(), stOctVis),
+                           "SubG Static Octahedral VisibilityBuffer render");
+
+            M24_REFL_CHECK(MeanRGBDiff(stOctFwd, stCubeFwd) < 0.045f &&
+                           MeanRGBDiff(stOctVis, stOctFwd) < 0.025f,
+                           "SubG Static CubemapPath Octahedral probe matches Cubemap reference cleanly");
+        }
+
+        // 4. Atomic sliced replacement + Forced Octahedral allocation & prefilter failures -> Cubemap fallback
+        {
+            renderer.ClearDynamicReflectionProbes();
+            M24_REFL_CHECK(device.WaitIdle(), "SubG fallback resetWait");
+            RenderWorld baseW = makeSurroundedWorld({ 0.2f, 2.2f, 0.2f }, 0.04f, 64u);
+            SceneRenderSettings sOct6 = makeSettings(ReflectionProbeStorageMode::Octahedral, GeometryVisibilityMode::CPUForward);
+            renderer.RenderWorldView(baseW, cam, &colorTex, &depthTex, sOct6);
+            const auto genA = renderer.GetDynamicReflectionProbe(baseW.ReflectionProbes[0]);
+            M24_REFL_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle() &&
+                           genA && genA->EffectiveStorageMode == ReflectionProbeStorageMode::Octahedral,
+                           "SubG base Octahedral generation before replacement");
+
+            RenderWorld replW = makeSurroundedWorld({ 2.2f, 0.2f, 0.2f }, 0.04f, 64u);
+            replW.SceneRevision = 2u;
+            SceneRenderSettings sSlice = sOct6;
+            sSlice.ReflectionCaptureMaxFacesPerFrame = 2u;
+            renderer.RenderWorldView(replW, cam, &colorTex, &depthTex, sSlice);
+            const auto stMid = renderer.GetDynamicReflectionProbeStatus(replW.ReflectionProbes[0]);
+            M24_REFL_CHECK(renderer.WasLastRenderSuccessful() && device.WaitIdle() &&
+                           stMid.has_value() && stMid->HasGeneration && stMid->Pending &&
+                           stMid->ActiveGenerationID == genA->GenerationID &&
+                           stMid->EffectiveStorageMode == ReflectionProbeStorageMode::Octahedral,
+                           "SubG sliced Octahedral replacement retains previous complete generation until final mip succeeds");
+
+            // Fault 1: forced Octahedral texture allocation failure -> Cubemap fallback
+            {
+                bool injectedAlloc = false;
+                Kite::RHI::ScopedRHIFault allocFault([&](std::string_view op) -> std::optional<nri::Result> {
+                    if (op == "CreateTexture" && !injectedAlloc &&
+                        Kite::RHI::ScopedRHIOperation::Resource().starts_with("DynamicReflectionProbeOctahedral_")) {
+                        injectedAlloc = true;
+                        return nri::Result::OUT_OF_MEMORY;
+                    }
+                    return {};
+                });
+                for (int step = 0; step < 3; ++step) {
+                    renderer.RenderWorldView(replW, cam, &colorTex, &depthTex, sSlice);
+                }
+                M24_REFL_CHECK(injectedAlloc && device.WaitIdle(), "SubG forced Octahedral allocation fault fired");
+            }
+            const uint64_t expectedCube64 = ReflectionCaptureContract::EstimateCubemapTextureBytes(64u, 5u, nri::Format::RGBA16_SFLOAT);
+            const auto genAllocFallback = renderer.GetDynamicReflectionProbe(replW.ReflectionProbes[0]);
+            const auto stAllocFallback = renderer.GetDynamicReflectionProbeStatus(replW.ReflectionProbes[0]);
+            M24_REFL_CHECK(genAllocFallback != nullptr &&
+                           genAllocFallback->GenerationID > genA->GenerationID &&
+                           genAllocFallback->EffectiveStorageMode == ReflectionProbeStorageMode::Cubemap &&
+                           genAllocFallback->Cubemap != nullptr && genAllocFallback->Cubemap->IsValid() &&
+                           stAllocFallback.has_value() &&
+                           stAllocFallback->EffectiveStorageMode == ReflectionProbeStorageMode::Cubemap &&
+                           stAllocFallback->ResidentBytes == expectedCube64 &&
+                           stAllocFallback->FallbackReason.find("OCTAHEDRAL_ALLOCATION_FAILED") != std::string::npos &&
+                           renderer.GetOctahedralPrefilterStats().CubemapFallbackCount >= 1u,
+                           "SubG forced Octahedral allocation failure activates Cubemap fallback with explicit FallbackReason");
+
+            // Fault 2: forced PrefilterOctahedral failure -> Cubemap fallback
+            RenderWorld replW2 = makeSurroundedWorld({ 0.2f, 0.2f, 2.2f }, 0.04f, 64u);
+            replW2.SceneRevision = 3u;
+            {
+                bool injectedPref = false;
+                Kite::RHI::ScopedRHIFault prefFault([&](std::string_view op) -> std::optional<nri::Result> {
+                    if (op == "PrefilterOctahedral" && !injectedPref) {
+                        injectedPref = true;
+                        return nri::Result::FAILURE;
+                    }
+                    return {};
+                });
+                renderer.RenderWorldView(replW2, cam, &colorTex, &depthTex, sOct6);
+                M24_REFL_CHECK(injectedPref && device.WaitIdle(), "SubG forced PrefilterOctahedral fault fired");
+            }
+            const auto genPrefFallback = renderer.GetDynamicReflectionProbe(replW2.ReflectionProbes[0]);
+            const auto stPrefFallback = renderer.GetDynamicReflectionProbeStatus(replW2.ReflectionProbes[0]);
+            M24_REFL_CHECK(genPrefFallback != nullptr &&
+                           genPrefFallback->EffectiveStorageMode == ReflectionProbeStorageMode::Cubemap &&
+                           genPrefFallback->Cubemap != nullptr &&
+                           stPrefFallback.has_value() &&
+                           stPrefFallback->EffectiveStorageMode == ReflectionProbeStorageMode::Cubemap &&
+                           stPrefFallback->ResidentBytes == expectedCube64 &&
+                           stPrefFallback->FallbackReason.find("OCTAHEDRAL_PREFILTER_FAILED") != std::string::npos,
+                           "SubG forced Octahedral prefilter failure activates Cubemap fallback cleanly");
+        }
+
+        std::cout << "  [SubtestG] Octahedral prefilter (Cube N->2*N), border gutters (mip0Err=" << errMip0
+                  << ", mip4Err=" << errMip4 << "), trilinear sweep (maxDiff=" << maxSweepDiff
+                  << "), static CubemapPath & forced Cubemap fallback PASS\n";
+        return true;
+    }
+
     bool TestGPU(RHIType backend, const std::filesystem::path& outputDir) {
         const char* backendName = (backend == RHIType::Vulkan) ? "vulkan" : "dx12";
         std::cout << "=== M24ReflectionProbe_" << backendName << " ===\n";
@@ -1617,6 +2011,7 @@ namespace {
         ok = ok && RunSubtestC_FourProbesAndGTAO(renderer);
         ok = ok && RunSubtestD_SSRPlanarSurfaceNormalUnification(renderer);
         ok = ok && RunSubtestF_DynamicCaptureGuardsBudgetFailureAndLRU(renderer, outputDir);
+        ok = ok && RunSubtestG_OctahedralPrefilterGuttersAndFallback(renderer, outputDir);
         renderer.Shutdown();
         ok = ok && RunSubtestE_ResolveModesReflectionParity();
 

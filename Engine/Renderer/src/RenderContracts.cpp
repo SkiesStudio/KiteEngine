@@ -1,5 +1,6 @@
 #include <glm/gtc/packing.hpp>
 #include <Kite/RenderContracts.hpp>
+#include <Kite/GeometryVisibilityPolicy.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
 #include <Kite/Material.hpp>
 #include <Kite/ResolvedSurface.hpp>
@@ -799,6 +800,99 @@ namespace Kite {
             nri::Format colorFormat) {
             // Each dynamic probe generation owns both its raw source cubemap and its GGX prefiltered cubemap.
             return 2ull * EstimateCubemapTextureBytes(resolution, mipCount, colorFormat);
+        }
+
+        uint32_t ComputeOctahedralMip0Size(uint32_t cubeResolution) {
+            const bool isPOT = (cubeResolution != 0u) && ((cubeResolution & (cubeResolution - 1u)) == 0u);
+            if (!isPOT || cubeResolution > (MaxResolution * 2u)) {
+                return 0u;
+            }
+            const uint32_t octSize = cubeResolution * 2u;
+            return octSize >= MinOctahedralMipSize ? octSize : 0u;
+        }
+
+        uint32_t ComputeOctahedralMipCount(uint32_t octMip0FullSize, uint32_t requestedMaxMips) {
+            const bool isPOT = (octMip0FullSize != 0u) && ((octMip0FullSize & (octMip0FullSize - 1u)) == 0u);
+            if (!isPOT || octMip0FullSize < MinOctahedralMipSize || requestedMaxMips == 0u) {
+                return 0u;
+            }
+            uint32_t usableMips = 0u;
+            for (uint32_t dim = octMip0FullSize; dim >= MinOctahedralMipSize; dim >>= 1u) {
+                ++usableMips;
+            }
+            return std::min({ usableMips, requestedMaxMips, MaxPrefilterMipCount });
+        }
+
+        uint64_t EstimateOctahedralTextureBytes(
+            uint32_t octMip0FullSize,
+            uint32_t mipCount,
+            nri::Format colorFormat) {
+            if (octMip0FullSize < MinOctahedralMipSize || mipCount == 0u) {
+                return 0ull;
+            }
+            const uint64_t bytesPerTexel = (colorFormat == nri::Format::RGBA32_SFLOAT) ? 16ull : 8ull;
+            uint64_t totalTexels = 0ull;
+            uint32_t dim = octMip0FullSize;
+            for (uint32_t mip = 0u; mip < mipCount; ++mip) {
+                totalTexels += static_cast<uint64_t>(dim) * dim;
+                dim = std::max(MinOctahedralMipSize, dim >> 1u);
+            }
+            return totalTexels * bytesPerTexel;
+        }
+
+        uint64_t EstimateOctahedralProbeCacheBytes(
+            uint32_t cubeResolution,
+            uint32_t cubeMipCount,
+            nri::Format colorFormat) {
+            const uint32_t octMip0 = ComputeOctahedralMip0Size(cubeResolution);
+            const uint32_t octMips = ComputeOctahedralMipCount(octMip0, cubeMipCount);
+            return EstimateOctahedralTextureBytes(octMip0, octMips, colorFormat);
+        }
+
+        ReflectionProbeStorageMode ResolveProbeEffectiveStorageMode(
+            const RenderBackendPolicy& backendPolicy,
+            const SceneRenderSettings& settings,
+            const RenderReflectionProbe& probe,
+            std::string* outFallbackReason) {
+            if (outFallbackReason) outFallbackReason->clear();
+            const bool backendSupportsOct = backendPolicy.Supports(BackendFeature::OctahedralProbes);
+            const bool requestedOct =
+                (settings.ProbeStorageMode == ReflectionProbeStorageMode::Octahedral) ||
+                (settings.ProbeStorageMode == ReflectionProbeStorageMode::Auto &&
+                 probe.StorageMode == ReflectionProbeStorageMode::Octahedral);
+
+            if (!backendSupportsOct) {
+                if (outFallbackReason && (requestedOct || probe.StorageMode == ReflectionProbeStorageMode::Octahedral)) {
+                    *outFallbackReason = "octahedral_unavailable_on_backend";
+                }
+                return ReflectionProbeStorageMode::Cubemap;
+            }
+
+            // Global Cubemap policy forces Cubemap storage across all probes for baseline/A-B parity.
+            if (settings.ProbeStorageMode == ReflectionProbeStorageMode::Cubemap) {
+                if (outFallbackReason && probe.StorageMode == ReflectionProbeStorageMode::Octahedral) {
+                    *outFallbackReason = "global_settings_cubemap_override";
+                }
+                return ReflectionProbeStorageMode::Cubemap;
+            }
+
+            // Per-probe Cubemap override keeps individual probes in Cubemap mode even when global policy is Octahedral.
+            if (probe.StorageMode == ReflectionProbeStorageMode::Cubemap) {
+                return ReflectionProbeStorageMode::Cubemap;
+            }
+
+            if (requestedOct) {
+                return ReflectionProbeStorageMode::Octahedral;
+            }
+
+            // Auto settings + Auto per-probe follows view route decision (Cubemap before M24-B2.2 promotion).
+            ViewRoutePolicyInput routeInput{};
+            routeInput.ViewKind = RenderViewKind::Main;
+            const auto route = ResolveEffectiveViewRoute(backendPolicy, settings, routeInput);
+            if (route.ProbeStorageMode == EffectiveProbeStorageMode::Octahedral) {
+                return ReflectionProbeStorageMode::Octahedral;
+            }
+            return ReflectionProbeStorageMode::Cubemap;
         }
 
         bool ComputeLRUCacheEvictionPlan(

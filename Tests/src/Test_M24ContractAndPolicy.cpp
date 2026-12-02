@@ -10,6 +10,7 @@
 #include <Kite/ReflectionService.hpp>
 #include <Kite/RenderBackendPolicy.hpp>
 #include <Kite/RenderCapabilities.hpp>
+#include <Kite/RenderContracts.hpp>
 #include <Kite/RenderDiagnostics.hpp>
 #include <Kite/RenderTransientGraph.hpp>
 #include <Kite/RenderWorld.hpp>
@@ -748,6 +749,55 @@ namespace {
             }
         }
 
+        // 11. M24-B2.1 Derived POT Octahedral storage dimensions, byte budgets & precedence policy
+        {
+            using namespace ReflectionCaptureContract;
+            M24_CHECK(ComputeOctahedralMip0Size(128u) == 256u &&
+                      ComputeOctahedralMip0Size(64u) == 128u &&
+                      ComputeOctahedralMip0Size(16u) == 32u &&
+                      ComputeOctahedralMip0Size(48u) == 0u &&
+                      ComputeOctahedralMipCount(256u, 5u) == 5u &&
+                      ComputeOctahedralMipCount(128u, 5u) == 5u &&
+                      ComputeOctahedralMipCount(32u, 5u) == 4u && // 32, 16, 8, 4 (coarsest >= 4x4)
+                      ComputeOctahedralMipCount(2u, 5u) == 0u,
+                      "M24-B2.1: Octahedral POT sizing enforces Cube N -> Oct 2*N and coarsest mip >= 4x4");
+
+            const uint64_t cubeBytes128 = EstimateCubemapTextureBytes(128u, 5u, nri::Format::RGBA16_SFLOAT);
+            const uint64_t octBytes128 = EstimateOctahedralTextureBytes(256u, 5u, nri::Format::RGBA16_SFLOAT);
+            const double savingPct = 100.0 * (1.0 - static_cast<double>(octBytes128) / static_cast<double>(cubeBytes128));
+            M24_CHECK(cubeBytes128 == 1047552ull &&
+                      octBytes128 == 698368ull &&
+                      savingPct >= 25.0,
+                      "M24-B2.1: Derived POT Octahedral storage saves ~33.3% resident bytes (>= 25%) vs TextureCube");
+
+            const auto glPolicy = RenderBackendPolicy::FromBackend(RendererBackendType::OpenGL_Compatibility);
+            const auto vkPolicy = RenderBackendPolicy::FromBackend(RendererBackendType::ModernRHI_Vulkan);
+            SceneRenderSettings globalOctSettings{};
+            globalOctSettings.ProbeStorageMode = ReflectionProbeStorageMode::Octahedral;
+            SceneRenderSettings globalCubeSettings{};
+            globalCubeSettings.ProbeStorageMode = ReflectionProbeStorageMode::Cubemap;
+            SceneRenderSettings globalAutoSettings{};
+            globalAutoSettings.ProbeStorageMode = ReflectionProbeStorageMode::Auto;
+
+            RenderReflectionProbe probeAuto{};
+            probeAuto.StorageMode = ReflectionProbeStorageMode::Auto;
+            RenderReflectionProbe probePinCube{};
+            probePinCube.StorageMode = ReflectionProbeStorageMode::Cubemap;
+            RenderReflectionProbe probePinOct{};
+            probePinOct.StorageMode = ReflectionProbeStorageMode::Octahedral;
+
+            std::string reason;
+            M24_CHECK(ResolveProbeEffectiveStorageMode(vkPolicy, globalOctSettings, probeAuto, &reason) == ReflectionProbeStorageMode::Octahedral &&
+                      reason.empty() &&
+                      ResolveProbeEffectiveStorageMode(vkPolicy, globalOctSettings, probePinCube, &reason) == ReflectionProbeStorageMode::Cubemap &&
+                      ResolveProbeEffectiveStorageMode(vkPolicy, globalCubeSettings, probePinOct, &reason) == ReflectionProbeStorageMode::Cubemap &&
+                      reason == "global_settings_cubemap_override" &&
+                      ResolveProbeEffectiveStorageMode(vkPolicy, globalAutoSettings, probePinOct, &reason) == ReflectionProbeStorageMode::Octahedral &&
+                      ResolveProbeEffectiveStorageMode(glPolicy, globalOctSettings, probePinOct, &reason) == ReflectionProbeStorageMode::Cubemap &&
+                      reason == "octahedral_unavailable_on_backend",
+                      "M24-B2.1: ResolveProbeEffectiveStorageMode honors global/per-probe precedence and GL fallback reasons");
+        }
+
         std::cout << "PASS M24ContractPolicyCPU\n";
         return true;
     }
@@ -859,11 +909,12 @@ namespace {
                 return finish(false);
             }
             const std::filesystem::path shaderDir(KITE_SHADER_DIR);
-            std::string fwdSrc, visSrc, visBinSrc, velSrc;
+            std::string fwdSrc, visSrc, visBinSrc, velSrc, octSrc;
             if (!ReadShaderText(shaderDir / "ForwardPBR.hlsl", fwdSrc) ||
                 !ReadShaderText(shaderDir / "VisBufferResolve.hlsl", visSrc) ||
                 !ReadShaderText(shaderDir / "VisBufferBinning.hlsl", visBinSrc) ||
-                !ReadShaderText(shaderDir / "Velocity.hlsl", velSrc)) {
+                !ReadShaderText(shaderDir / "Velocity.hlsl", velSrc) ||
+                !ReadShaderText(shaderDir / "OctahedralPrefilter.hlsl", octSrc)) {
                 std::cerr << "FAIL: Could not load core HLSL shaders\n";
                 return finish(false);
             }
@@ -914,11 +965,14 @@ namespace {
             };
 
             RHIShaderCompileResult fwdDxil, fwdSpv, visDxil, visSpv, binClearDxil, binClearSpv, binClsDxil, binClsSpv, velDxil, velSpv;
+            RHIShaderCompileResult octPreDxil, octPreSpv, octBdrDxil, octBdrSpv;
             if (!compileBoth(fwdSrc, "ForwardPBR.hlsl", "PSMain", RHIShaderStage::Fragment, fwdDxil, fwdSpv) ||
                 !compileBoth(visSrc, "VisBufferResolve.hlsl", "CSMain", RHIShaderStage::Compute, visDxil, visSpv) ||
                 !compileBoth(visBinSrc, "VisBufferBinning.hlsl", "CSBinClear", RHIShaderStage::Compute, binClearDxil, binClearSpv) ||
                 !compileBoth(visBinSrc, "VisBufferBinning.hlsl", "CSBinClassify", RHIShaderStage::Compute, binClsDxil, binClsSpv) ||
-                !compileBoth(velSrc, "Velocity.hlsl", "PSMesh", RHIShaderStage::Fragment, velDxil, velSpv)) {
+                !compileBoth(velSrc, "Velocity.hlsl", "PSMesh", RHIShaderStage::Fragment, velDxil, velSpv) ||
+                !compileBoth(octSrc, "OctahedralPrefilter.hlsl", "PrefilterOctahedralMipCS", RHIShaderStage::Compute, octPreDxil, octPreSpv) ||
+                !compileBoth(octSrc, "OctahedralPrefilter.hlsl", "FillOctahedralBorderCS", RHIShaderStage::Compute, octBdrDxil, octBdrSpv)) {
                 return finish(false);
             }
 

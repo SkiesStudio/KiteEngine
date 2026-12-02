@@ -887,7 +887,7 @@ namespace Kite::Passes {
         }
         auto& fs = *m_Binding->FrameState;
         fs.ReflectionPub = m_Owner->m_Environment->PrepareReflectionProbe(
-            *m_Binding->Reflection, *context.World, m_Binding->CaptureSource);
+            *m_Binding->Reflection, *context.World, m_Binding->CaptureSource, *context.Settings);
         ShadowSkinningInputs shadowSkinning{};
         const ShadowSkinningInputs* shadowSkinningPtr = nullptr;
         if (fs.Skinning.HasActiveSkins && fs.Skinning.PaletteSRV && fs.Skinning.DrawConstantsCBV) {
@@ -1035,10 +1035,19 @@ namespace Kite::Passes {
             fallbackTransparentBlack->GetSRV()
         };
         const auto& activeProbes = env.GetActiveProbePrefilters();
+        const auto& activeOctProbes = env.GetActiveProbeOctahedrals();
+        const auto& fallbackReasons = env.GetActiveProbeFallbackReasons();
         for (uint32_t slot = 0; slot < MaxActiveReflectionProbes; ++slot) {
             const auto& probeTex = activeProbes[slot];
             if (probeTex && probeTex->IsValid() && !env.IsCaptureFeedbackTexture(*probeTex)) {
                 probeSRVs[slot] = probeTex->GetSRV();
+            }
+            const auto& octTex = activeOctProbes[slot];
+            if (octTex && octTex->IsValid() && !env.IsCaptureFeedbackTexture(*octTex)) {
+                probeOctSRVs[slot] = octTex->GetSRV();
+            }
+            if (!fallbackReasons[slot].empty()) {
+                viewCtx.Diagnostics().AddFallback(fallbackReasons[slot]);
             }
         }
         const auto viewTargets = fs.ViewTargets;
