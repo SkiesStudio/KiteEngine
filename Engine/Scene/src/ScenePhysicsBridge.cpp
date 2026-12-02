@@ -116,6 +116,275 @@ namespace Kite {
             return mat;
         }
 
+        u32 ComputeSubShapeUserData(std::string_view tag, entt::entity fallbackEntity) {
+            if (!tag.empty()) {
+                return SurfaceTagRegistry::ComputeTagId(tag);
+            }
+            return static_cast<u32>(fallbackEntity);
+        }
+
+        struct BuiltSubShapeEntry {
+            CompoundSubShapeDesc Desc;
+            CollisionShapeType SourceType = CollisionShapeType::Box;
+            PhysicsMaterial ResolvedMaterial;
+            u64 ResolvedMaterialAssetID = 0;
+            std::shared_ptr<const KiteMeshSource> OwnedMeshSource;
+        };
+
+        bool BuildSubShapeEntryFromCollider(SceneData& scene,
+                                            entt::entity sourceEntity,
+                                            const CollisionShape3D& rawShape,
+                                            const glm::vec3& relPos,
+                                            const glm::quat& relRot,
+                                            const glm::vec3& absScale,
+                                            std::string_view subShapeTag,
+                                            BuiltSubShapeEntry& outEntry) {
+            auto& registry = scene.GetRegistry();
+            CollisionShape3D effectiveShape = rawShape;
+            std::shared_ptr<const KiteMeshSource> resolvedMeshSource;
+            if (effectiveShape.AutoFitToMesh &&
+                effectiveShape.ShapeType != CollisionShapeType::ConvexHull &&
+                effectiveShape.ShapeType != CollisionShapeType::Mesh &&
+                effectiveShape.ShapeType != CollisionShapeType::Plane &&
+                registry.all_of<MeshInstance3D>(sourceEntity)) {
+                if (auto src = ResolveMeshSourceCPU(registry.get<MeshInstance3D>(sourceEntity))) {
+                    FitColliderToMeshSource(*src, effectiveShape);
+                }
+            }
+
+            u64 resolvedMaterialAssetID = 0;
+            const PhysicsMaterial resolvedMat = ResolveShapeMaterial(effectiveShape, resolvedMaterialAssetID);
+            outEntry.SourceType = effectiveShape.ShapeType;
+            outEntry.ResolvedMaterial = resolvedMat;
+            outEntry.ResolvedMaterialAssetID = resolvedMaterialAssetID;
+            outEntry.Desc.IsTrigger = effectiveShape.IsTrigger;
+            outEntry.Desc.SurfaceTag = resolvedMat.SurfaceTag;
+            outEntry.Desc.SubShapeUserData = ComputeSubShapeUserData(subShapeTag, sourceEntity);
+
+            auto& shapeDesc = outEntry.Desc.Shape;
+            shapeDesc.HasCustomMaterial = true;
+            shapeDesc.IsTrigger = effectiveShape.IsTrigger;
+            shapeDesc.MaterialAssetID = resolvedMaterialAssetID;
+            shapeDesc.SurfaceTagId = SurfaceTagRegistry::ComputeTagId(resolvedMat.SurfaceTag);
+            shapeDesc.Friction = resolvedMat.Friction;
+            shapeDesc.Restitution = resolvedMat.Restitution;
+            shapeDesc.Density = resolvedMat.Density;
+            shapeDesc.FrictionCombine = resolvedMat.FrictionCombine;
+            shapeDesc.RestitutionCombine = resolvedMat.RestitutionCombine;
+
+            const glm::vec3 safeLocalOff = IsFiniteVec3(effectiveShape.Offset) ? effectiveShape.Offset : glm::vec3(0.0f);
+            const glm::quat safeLocalRot = IsFiniteQuat(effectiveShape.Rotation)
+                ? glm::normalize(effectiveShape.Rotation)
+                : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+            shapeDesc.Offset = relPos + relRot * (safeLocalOff * absScale);
+            shapeDesc.Rotation = glm::normalize(relRot * safeLocalRot);
+
+            switch (effectiveShape.ShapeType) {
+                case CollisionShapeType::Box: {
+                    shapeDesc.Kind = PhysicsShapeKind::Box;
+                    const glm::vec3 safeExtent = IsFiniteVec3(effectiveShape.HalfExtent) ? glm::abs(effectiveShape.HalfExtent) : glm::vec3(0.5f);
+                    shapeDesc.HalfExtent = glm::max(safeExtent * absScale, glm::vec3(0.005f));
+                    return true;
+                }
+                case CollisionShapeType::Sphere: {
+                    shapeDesc.Kind = PhysicsShapeKind::Sphere;
+                    const f32 safeRadius = std::isfinite(effectiveShape.Radius) ? std::abs(effectiveShape.Radius) : 0.5f;
+                    const f32 uniformScale = std::max({ absScale.x, absScale.y, absScale.z });
+                    shapeDesc.Radius = std::max(0.005f, safeRadius * uniformScale);
+                    return true;
+                }
+                case CollisionShapeType::Capsule: {
+                    shapeDesc.Kind = PhysicsShapeKind::Capsule;
+                    const u8 axis = (effectiveShape.CapsuleAxis <= 2u) ? effectiveShape.CapsuleAxis : 1u;
+                    shapeDesc.CapsuleAxis = axis;
+                    const f32 safeHalfHeight = std::isfinite(effectiveShape.HalfHeight) ? std::abs(effectiveShape.HalfHeight) : 0.5f;
+                    const f32 safeRadius = std::isfinite(effectiveShape.Radius) ? std::abs(effectiveShape.Radius) : 0.5f;
+                    const f32 axisScale = (axis == 0u) ? absScale.x : ((axis == 2u) ? absScale.z : absScale.y);
+                    const f32 radScale = (axis == 0u)
+                        ? std::max(absScale.y, absScale.z)
+                        : ((axis == 2u) ? std::max(absScale.x, absScale.y) : std::max(absScale.x, absScale.z));
+                    shapeDesc.HalfHeight = std::max(0.005f, safeHalfHeight * axisScale);
+                    shapeDesc.Radius = std::max(0.005f, safeRadius * radScale);
+                    return true;
+                }
+                case CollisionShapeType::Cylinder: {
+                    shapeDesc.Kind = PhysicsShapeKind::Cylinder;
+                    const f32 safeHalfHeight = std::isfinite(effectiveShape.HalfHeight) ? std::abs(effectiveShape.HalfHeight) : 0.5f;
+                    const f32 safeRadius = std::isfinite(effectiveShape.Radius) ? std::abs(effectiveShape.Radius) : 0.5f;
+                    shapeDesc.HalfHeight = std::max(0.005f, safeHalfHeight * absScale.y);
+                    shapeDesc.Radius = std::max(0.005f, safeRadius * std::max(absScale.x, absScale.z));
+                    return true;
+                }
+                case CollisionShapeType::Plane: {
+                    shapeDesc.Kind = PhysicsShapeKind::Plane;
+                    shapeDesc.PlaneNormal = glm::vec3(0.0f, 1.0f, 0.0f);
+                    const f32 rawHalfExtent = (std::isfinite(effectiveShape.HalfExtent.x) && effectiveShape.HalfExtent.x > 0.0f)
+                        ? effectiveShape.HalfExtent.x
+                        : 100.0f;
+                    shapeDesc.PlaneHalfExtent = std::max(0.005f, rawHalfExtent * std::max(absScale.x, absScale.z));
+                    return true;
+                }
+                case CollisionShapeType::Cone: {
+                    shapeDesc.Kind = PhysicsShapeKind::Cone;
+                    const f32 safeHalfHeight = std::isfinite(effectiveShape.HalfHeight) ? std::abs(effectiveShape.HalfHeight) : 0.5f;
+                    const f32 safeRadius = std::isfinite(effectiveShape.Radius) ? std::abs(effectiveShape.Radius) : 0.5f;
+                    shapeDesc.HalfHeight = std::max(0.005f, safeHalfHeight * absScale.y);
+                    shapeDesc.Radius = std::max(0.005f, safeRadius * std::max(absScale.x, absScale.z));
+                    return true;
+                }
+                case CollisionShapeType::ConvexHull:
+                case CollisionShapeType::Mesh: {
+                    if (!registry.all_of<MeshInstance3D>(sourceEntity)) {
+                        KITE_CORE_WARN("ScenePhysicsBridge: entity {0} requires MeshInstance3D for ConvexHull/Mesh collider",
+                                       static_cast<u32>(sourceEntity));
+                        return false;
+                    }
+                    resolvedMeshSource = ResolveMeshSourceCPU(registry.get<MeshInstance3D>(sourceEntity));
+                    if (!resolvedMeshSource || resolvedMeshSource->Vertices.empty()) {
+                        KITE_CORE_WARN("ScenePhysicsBridge: entity {0} has no valid MeshSourceData for ConvexHull/Mesh collider",
+                                       static_cast<u32>(sourceEntity));
+                        return false;
+                    }
+                    if (effectiveShape.ShapeType == CollisionShapeType::Mesh && resolvedMeshSource->Indices.size() < 3) {
+                        KITE_CORE_WARN("ScenePhysicsBridge: entity {0} Mesh collider requires triangle indices",
+                                       static_cast<u32>(sourceEntity));
+                        return false;
+                    }
+                    shapeDesc.Kind = (effectiveShape.ShapeType == CollisionShapeType::ConvexHull)
+                        ? PhysicsShapeKind::ConvexHull
+                        : PhysicsShapeKind::Mesh;
+                    shapeDesc.Scale = absScale;
+                    shapeDesc.GeometryHash = MeshSourceRevision(*resolvedMeshSource);
+                    outEntry.OwnedMeshSource = std::move(resolvedMeshSource);
+                    outEntry.Desc.MeshVertices = outEntry.OwnedMeshSource->Vertices;
+                    outEntry.Desc.MeshIndices = outEntry.OwnedMeshSource->Indices;
+                    return true;
+                }
+                default:
+                    return false;
+            }
+        }
+
+        void AppendEntitySubShapes(SceneData& scene,
+                                   entt::entity sourceEntity,
+                                   const glm::vec3& relPos,
+                                   const glm::quat& relRot,
+                                   const glm::vec3& absScale,
+                                   std::vector<BuiltSubShapeEntry>& outEntries) {
+            const auto& registry = scene.GetRegistry();
+            if (const auto* cs = registry.try_get<CollisionShape3D>(sourceEntity)) {
+                BuiltSubShapeEntry entry;
+                if (BuildSubShapeEntryFromCollider(scene, sourceEntity, *cs, relPos, relRot, absScale, {}, entry)) {
+                    outEntries.push_back(std::move(entry));
+                }
+            }
+            if (const auto* cc = registry.try_get<CompoundCollider3D>(sourceEntity)) {
+                for (const auto& sub : cc->SubShapes) {
+                    BuiltSubShapeEntry entry;
+                    if (BuildSubShapeEntryFromCollider(
+                            scene, sourceEntity, sub.ToCollisionShape3D(), relPos, relRot, absScale, sub.SubShapeTag, entry)) {
+                        outEntries.push_back(std::move(entry));
+                    }
+                }
+            }
+        }
+
+        void CollectDescendantSubShapes(SceneData& scene,
+                                        entt::entity currentParent,
+                                        const glm::mat4& rootRigidInv,
+                                        bool isRuntime,
+                                        std::unordered_set<entt::entity>& visited,
+                                        std::vector<BuiltSubShapeEntry>& outEntries,
+                                        bool& outHasChildShapes) {
+            const auto& registry = scene.GetRegistry();
+            const auto* hc = registry.try_get<HierarchyComponent>(currentParent);
+            if (!hc) return;
+
+            for (const entt::entity childID : hc->Children) {
+                if (childID == entt::null || !registry.valid(childID) || !visited.insert(childID).second) {
+                    continue;
+                }
+                // Stop traversal cleanly at nested RigidBody3D boundaries.
+                if (registry.all_of<RigidBody3D>(childID)) {
+                    continue;
+                }
+                if (IsEntityActive(registry, childID, isRuntime) &&
+                    registry.all_of<TransformComponent>(childID) &&
+                    (registry.all_of<CollisionShape3D>(childID) || registry.all_of<CompoundCollider3D>(childID))) {
+                    const glm::mat4 childWorld = scene.RecomputeWorldTransform(childID);
+                    if (IsFiniteMatrix(childWorld)) {
+                        const glm::mat4 relMatrix = rootRigidInv * childWorld;
+                        glm::vec3 childScale(1.0f);
+                        const glm::quat relRot = ExtractRotationFromMatrix(relMatrix, &childScale);
+                        const glm::vec3 relPos = glm::vec3(relMatrix[3]);
+                        if (IsFiniteVec3(relPos) && IsFiniteQuat(relRot)) {
+                            const size_t beforeCount = outEntries.size();
+                            AppendEntitySubShapes(scene, childID, relPos, relRot, childScale, outEntries);
+                            if (outEntries.size() > beforeCount) {
+                                outHasChildShapes = true;
+                            }
+                        }
+                    }
+                }
+                CollectDescendantSubShapes(scene, childID, rootRigidInv, isRuntime, visited, outEntries, outHasChildShapes);
+            }
+        }
+
+        bool SubtreeContainsCollider(const entt::registry& registry,
+                                     entt::entity entityID,
+                                     bool stopAtRigidBody,
+                                     std::unordered_set<entt::entity>& visited) {
+            if (entityID == entt::null || !registry.valid(entityID) || !visited.insert(entityID).second) {
+                return false;
+            }
+            if (stopAtRigidBody && registry.all_of<RigidBody3D>(entityID)) {
+                return false;
+            }
+            if (registry.all_of<CollisionShape3D>(entityID)) {
+                return true;
+            }
+            if (const auto* cc = registry.try_get<CompoundCollider3D>(entityID); cc && !cc->SubShapes.empty()) {
+                return true;
+            }
+            const auto* hc = registry.try_get<HierarchyComponent>(entityID);
+            if (!hc) return false;
+            for (const entt::entity ch : hc->Children) {
+                if (SubtreeContainsCollider(registry, ch, true, visited)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        bool SubtreeContainsMeshShape(const entt::registry& registry,
+                                      entt::entity entityID,
+                                      bool stopAtRigidBody,
+                                      std::unordered_set<entt::entity>& visited) {
+            if (entityID == entt::null || !registry.valid(entityID) || !visited.insert(entityID).second) {
+                return false;
+            }
+            if (stopAtRigidBody && registry.all_of<RigidBody3D>(entityID)) {
+                return false;
+            }
+            if (const auto* cs = registry.try_get<CollisionShape3D>(entityID);
+                cs && cs->ShapeType == CollisionShapeType::Mesh) {
+                return true;
+            }
+            if (const auto* cc = registry.try_get<CompoundCollider3D>(entityID)) {
+                for (const auto& sub : cc->SubShapes) {
+                    if (sub.ShapeType == CollisionShapeType::Mesh) return true;
+                }
+            }
+            const auto* hc = registry.try_get<HierarchyComponent>(entityID);
+            if (!hc) return false;
+            for (const entt::entity ch : hc->Children) {
+                if (SubtreeContainsMeshShape(registry, ch, true, visited)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         void SyncTeleportedRuntimePose(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene,
                                        const glm::vec3& originWorldPos, const glm::quat& originWorldRot,
                                        bool resetVelocity) {
@@ -466,19 +735,41 @@ namespace Kite {
         SetRuntimeBody(scene, entityID, FromJoltBodyID(bodyID));
     }
 
+    entt::entity ScenePhysicsBridge::FindOwningRigidBodyEntity(const SceneData& scene, entt::entity entityID) {
+        const auto& registry = scene.GetRegistry();
+        std::unordered_set<entt::entity> visited;
+        entt::entity current = entityID;
+        while (current != entt::null && registry.valid(current) && visited.insert(current).second) {
+            if (registry.all_of<RigidBody3D>(current)) {
+                return current;
+            }
+            const auto* hc = registry.try_get<HierarchyComponent>(current);
+            if (!hc) break;
+            current = hc->Parent;
+        }
+        return entt::null;
+    }
+
+    bool ScenePhysicsBridge::HasAnyColliderShape(const SceneData& scene, entt::entity entityID) {
+        const auto& registry = scene.GetRegistry();
+        if (entityID == entt::null || !registry.valid(entityID)) return false;
+        std::unordered_set<entt::entity> visited;
+        return SubtreeContainsCollider(registry, entityID, false, visited);
+    }
+
     void ScenePhysicsBridge::CreateBodyForEntity(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene) {
         if (!physicsScene) return;
 
         auto& registry = scene.GetRegistry();
         if (!registry.valid(entityID)) return;
 
-        if (!registry.all_of<RigidBody3D, CollisionShape3D, TransformComponent>(entityID)) return;
+        if (!registry.all_of<RigidBody3D, TransformComponent>(entityID)) return;
         if (registry.all_of<CharacterControllerComponent>(entityID)) return;
 
         auto& rb = registry.get<RigidBody3D>(entityID);
         rb.IsDynamic = (rb.MotionType == BodyMotionType::Dynamic);
         if (!rb.RuntimeBodyID.IsInvalid() && physicsScene->IsBodyAlive(rb.RuntimeBodyID)) return;
-        const auto& shape = registry.get<CollisionShape3D>(entityID);
+
         glm::vec3 position(0.0f);
         glm::quat rotation(1.0f, 0.0f, 0.0f, 0.0f);
         glm::vec3 absScale(1.0f);
@@ -499,155 +790,80 @@ namespace Kite {
             ? static_cast<u64>(registry.get<IDComponent>(entityID).ID)
             : 0;
 
-        if (shape.ShapeType == CollisionShapeType::Plane && rb.MotionType != BodyMotionType::Static) {
+        std::vector<BuiltSubShapeEntry> collected;
+        AppendEntitySubShapes(
+            scene,
+            entityID,
+            glm::vec3(0.0f),
+            glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
+            absScale,
+            collected);
+
+        const glm::mat4 rootRigidMatrix = glm::translate(glm::mat4(1.0f), position) * glm::mat4_cast(rotation);
+        const glm::mat4 rootRigidInv = glm::inverse(rootRigidMatrix);
+        std::unordered_set<entt::entity> visitedChildren{ entityID };
+        bool hasChildShapes = false;
+        CollectDescendantSubShapes(scene, entityID, rootRigidInv, isRuntime, visitedChildren, collected, hasChildShapes);
+
+        if (collected.empty()) return;
+
+        bool hasPlaneShape = false;
+        bool hasMeshShape = false;
+        for (const auto& item : collected) {
+            if (item.SourceType == CollisionShapeType::Plane) hasPlaneShape = true;
+            if (item.SourceType == CollisionShapeType::Mesh) hasMeshShape = true;
+        }
+        if (hasPlaneShape && rb.MotionType != BodyMotionType::Static) {
             KITE_CORE_WARN("ScenePhysicsBridge: Plane collider on entity {0} supports Static motion only; coercing to Static",
                            static_cast<u32>(entityID));
             rb.MotionType = BodyMotionType::Static;
             rb.IsDynamic = false;
         }
-        if (shape.ShapeType == CollisionShapeType::Mesh && rb.MotionType != BodyMotionType::Static) {
-            KITE_CORE_ERROR("ScenePhysicsBridge: Mesh collider on entity {0} supports Static motion only; tearing down invalid body.",
+        if (hasMeshShape && rb.MotionType != BodyMotionType::Static) {
+            KITE_CORE_ERROR("ScenePhysicsBridge: Mesh collider on entity {0} supports Static motion only; rejecting Dynamic/Kinematic body creation.",
                             static_cast<u32>(entityID));
             TeardownEntityPhysics(scene, entityID, physicsScene);
             physicsScene->OptimizeBroadPhase();
             return;
         }
-        if (shape.ShapeType == CollisionShapeType::Mesh && rb.MotionType != BodyMotionType::Static) {
-            KITE_CORE_ERROR("ScenePhysicsBridge: Mesh collider on entity {0} supports Static motion only; rejecting Dynamic/Kinematic body creation.",
-                            static_cast<u32>(entityID));
-            return;
-        }
 
-        std::shared_ptr<const KiteMeshSource> resolvedMeshSource;
-        CollisionShape3D effectiveShape = shape;
-        if (effectiveShape.AutoFitToMesh &&
-            effectiveShape.ShapeType != CollisionShapeType::ConvexHull &&
-            effectiveShape.ShapeType != CollisionShapeType::Mesh &&
-            effectiveShape.ShapeType != CollisionShapeType::Plane &&
-            registry.all_of<MeshInstance3D>(entityID)) {
-            if (auto src = ResolveMeshSourceCPU(registry.get<MeshInstance3D>(entityID))) {
-                FitColliderToMeshSource(*src, effectiveShape);
-            }
-        }
+        const auto* explicitCompound = registry.try_get<CompoundCollider3D>(entityID);
+        const bool useCompound = (explicitCompound != nullptr && !explicitCompound->SubShapes.empty()) ||
+                                 hasChildShapes ||
+                                 collected.size() > 1;
 
         BodyDesc bodyDesc;
-        u64 resolvedMaterialAssetID = 0;
-        const PhysicsMaterial resolvedMat = ResolveShapeMaterial(effectiveShape, resolvedMaterialAssetID);
         bodyDesc.Position = position;
         bodyDesc.Rotation = rotation;
         bodyDesc.IsDynamic = (rb.MotionType == BodyMotionType::Dynamic);
         bodyDesc.IsKinematic = (rb.MotionType == BodyMotionType::Kinematic);
-        bodyDesc.ApplyMaterial(resolvedMat, resolvedMaterialAssetID);
-        bodyDesc.Mass = (rb.Mass > 0.0f && std::isfinite(rb.Mass)) ? std::max(0.001f, rb.Mass) : 0.0f;
+        bodyDesc.ApplyMaterial(collected[0].ResolvedMaterial, collected[0].ResolvedMaterialAssetID);
+        bodyDesc.Mass = (hasPlaneShape || hasMeshShape)
+            ? 0.0f
+            : ((rb.Mass > 0.0f && std::isfinite(rb.Mass)) ? std::max(0.001f, rb.Mass) : 0.0f);
         bodyDesc.AutoMassFromDensity = rb.AutoMassFromDensity;
-        bodyDesc.LinearDamping = std::max(0.0f, std::isfinite(rb.LinearDamping) ? rb.LinearDamping : 0.05f);
-        bodyDesc.AngularDamping = std::max(0.0f, std::isfinite(rb.AngularDamping) ? rb.AngularDamping : 0.05f);
+        bodyDesc.LinearDamping = hasPlaneShape ? 0.05f : std::max(0.0f, std::isfinite(rb.LinearDamping) ? rb.LinearDamping : 0.05f);
+        bodyDesc.AngularDamping = hasPlaneShape ? 0.05f : std::max(0.0f, std::isfinite(rb.AngularDamping) ? rb.AngularDamping : 0.05f);
         bodyDesc.GravityFactor = std::isfinite(rb.GravityFactor) ? rb.GravityFactor : 1.0f;
         bodyDesc.LayerIndex = layerIndex;
         bodyDesc.StartInSimulation = startInSim;
-        bodyDesc.IsSensor = effectiveShape.IsTrigger;
         bodyDesc.UserData = entityUserData;
-        bodyDesc.Shape.Offset = (IsFiniteVec3(effectiveShape.Offset) ? effectiveShape.Offset : glm::vec3(0.0f)) * absScale;
-        bodyDesc.Shape.Rotation = IsFiniteQuat(effectiveShape.Rotation)
-            ? glm::normalize(effectiveShape.Rotation)
-            : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
 
-        bool supportedShape = true;
-        switch (effectiveShape.ShapeType) {
-            case CollisionShapeType::Box: {
-                bodyDesc.Shape.Kind = PhysicsShapeKind::Box;
-                const glm::vec3 safeExtent = IsFiniteVec3(effectiveShape.HalfExtent) ? glm::abs(effectiveShape.HalfExtent) : glm::vec3(0.5f);
-                bodyDesc.Shape.HalfExtent = glm::max(safeExtent * absScale, glm::vec3(0.005f));
-                break;
+        if (!useCompound) {
+            bodyDesc.Shape = collected[0].Desc.Shape;
+            bodyDesc.IsSensor = collected[0].Desc.IsTrigger;
+            bodyDesc.MeshVertices = collected[0].Desc.MeshVertices;
+            bodyDesc.MeshIndices = collected[0].Desc.MeshIndices;
+        } else {
+            bodyDesc.MutableCompound = (explicitCompound != nullptr && explicitCompound->AllowRuntimeShapeMutation);
+            bool allTrigger = true;
+            bodyDesc.CompoundSubShapes.reserve(collected.size());
+            for (const auto& entry : collected) {
+                allTrigger = allTrigger && entry.Desc.IsTrigger;
+                bodyDesc.CompoundSubShapes.push_back(entry.Desc);
             }
-            case CollisionShapeType::Sphere: {
-                bodyDesc.Shape.Kind = PhysicsShapeKind::Sphere;
-                const f32 safeRadius = std::isfinite(effectiveShape.Radius) ? std::abs(effectiveShape.Radius) : 0.5f;
-                const f32 uniformScale = std::max({ absScale.x, absScale.y, absScale.z });
-                bodyDesc.Shape.Radius = std::max(0.005f, safeRadius * uniformScale);
-                break;
-            }
-            case CollisionShapeType::Capsule: {
-                bodyDesc.Shape.Kind = PhysicsShapeKind::Capsule;
-                const u8 axis = (effectiveShape.CapsuleAxis <= 2u) ? effectiveShape.CapsuleAxis : 1u;
-                bodyDesc.Shape.CapsuleAxis = axis;
-                const f32 safeHalfHeight = std::isfinite(effectiveShape.HalfHeight) ? std::abs(effectiveShape.HalfHeight) : 0.5f;
-                const f32 safeRadius = std::isfinite(effectiveShape.Radius) ? std::abs(effectiveShape.Radius) : 0.5f;
-                const f32 axisScale = (axis == 0u) ? absScale.x : ((axis == 2u) ? absScale.z : absScale.y);
-                const f32 radScale = (axis == 0u)
-                    ? std::max(absScale.y, absScale.z)
-                    : ((axis == 2u) ? std::max(absScale.x, absScale.y) : std::max(absScale.x, absScale.z));
-                bodyDesc.Shape.HalfHeight = std::max(0.005f, safeHalfHeight * axisScale);
-                bodyDesc.Shape.Radius = std::max(0.005f, safeRadius * radScale);
-                break;
-            }
-            case CollisionShapeType::Cylinder: {
-                bodyDesc.Shape.Kind = PhysicsShapeKind::Cylinder;
-                const f32 safeHalfHeight = std::isfinite(effectiveShape.HalfHeight) ? std::abs(effectiveShape.HalfHeight) : 0.5f;
-                const f32 safeRadius = std::isfinite(effectiveShape.Radius) ? std::abs(effectiveShape.Radius) : 0.5f;
-                bodyDesc.Shape.HalfHeight = std::max(0.005f, safeHalfHeight * absScale.y);
-                bodyDesc.Shape.Radius = std::max(0.005f, safeRadius * std::max(absScale.x, absScale.z));
-                break;
-            }
-            case CollisionShapeType::Plane: {
-                bodyDesc.Shape.Kind = PhysicsShapeKind::Plane;
-                bodyDesc.Shape.PlaneNormal = glm::vec3(0.0f, 1.0f, 0.0f);
-                const f32 rawHalfExtent = (std::isfinite(effectiveShape.HalfExtent.x) && effectiveShape.HalfExtent.x > 0.0f)
-                    ? effectiveShape.HalfExtent.x
-                    : 100.0f;
-                bodyDesc.Shape.PlaneHalfExtent = std::max(0.005f, rawHalfExtent * std::max(absScale.x, absScale.z));
-                bodyDesc.LinearDamping = 0.05f;
-                bodyDesc.AngularDamping = 0.05f;
-                bodyDesc.Mass = 0.0f;
-                break;
-            }
-            case CollisionShapeType::Cone: {
-                bodyDesc.Shape.Kind = PhysicsShapeKind::Cone;
-                const f32 safeHalfHeight = std::isfinite(effectiveShape.HalfHeight) ? std::abs(effectiveShape.HalfHeight) : 0.5f;
-                const f32 safeRadius = std::isfinite(effectiveShape.Radius) ? std::abs(effectiveShape.Radius) : 0.5f;
-                bodyDesc.Shape.HalfHeight = std::max(0.005f, safeHalfHeight * absScale.y);
-                bodyDesc.Shape.Radius = std::max(0.005f, safeRadius * std::max(absScale.x, absScale.z));
-                break;
-            }
-            case CollisionShapeType::ConvexHull:
-            case CollisionShapeType::Mesh: {
-                if (!registry.all_of<MeshInstance3D>(entityID)) {
-                    KITE_CORE_WARN("ScenePhysicsBridge: entity {0} requires MeshInstance3D for ConvexHull/Mesh collider",
-                                   static_cast<u32>(entityID));
-                    supportedShape = false;
-                    break;
-                }
-                resolvedMeshSource = ResolveMeshSourceCPU(registry.get<MeshInstance3D>(entityID));
-                if (!resolvedMeshSource || resolvedMeshSource->Vertices.empty()) {
-                    KITE_CORE_WARN("ScenePhysicsBridge: entity {0} has no valid MeshSourceData for ConvexHull/Mesh collider",
-                                   static_cast<u32>(entityID));
-                    supportedShape = false;
-                    break;
-                }
-                if (effectiveShape.ShapeType == CollisionShapeType::Mesh && resolvedMeshSource->Indices.size() < 3) {
-                    KITE_CORE_WARN("ScenePhysicsBridge: entity {0} Mesh collider requires triangle indices",
-                                   static_cast<u32>(entityID));
-                    supportedShape = false;
-                    break;
-                }
-                bodyDesc.Shape.Kind = (effectiveShape.ShapeType == CollisionShapeType::ConvexHull)
-                    ? PhysicsShapeKind::ConvexHull
-                    : PhysicsShapeKind::Mesh;
-                bodyDesc.Shape.Scale = absScale;
-                bodyDesc.Shape.GeometryHash = MeshSourceRevision(*resolvedMeshSource);
-                bodyDesc.MeshVertices = resolvedMeshSource->Vertices;
-                bodyDesc.MeshIndices = resolvedMeshSource->Indices;
-                if (effectiveShape.ShapeType == CollisionShapeType::Mesh) {
-                    bodyDesc.Mass = 0.0f;
-                }
-                break;
-            }
-            default:
-                supportedShape = false;
-                break;
+            bodyDesc.IsSensor = allTrigger;
         }
-
-        if (!supportedShape) return;
 
         const PhysicsBodyHandle newBodyHandle = physicsScene->CreateBody(bodyDesc);
         if (!newBodyHandle.IsInvalid()) {
@@ -669,7 +885,7 @@ namespace Kite {
         if (!registry.valid(entityID)) return;
 
         TeardownEntityPhysics(scene, entityID, physicsScene);
-        if (registry.all_of<RigidBody3D, CollisionShape3D, TransformComponent>(entityID)) {
+        if (registry.all_of<RigidBody3D, TransformComponent>(entityID) && HasAnyColliderShape(scene, entityID)) {
             CreateBodyForEntity(scene, entityID, physicsScene);
         }
         physicsScene->OptimizeBroadPhase();
@@ -683,27 +899,21 @@ namespace Kite {
         auto& rb = registry.get<RigidBody3D>(entityID);
         rb.IsDynamic = (rb.MotionType == BodyMotionType::Dynamic);
 
-        if (!registry.all_of<CollisionShape3D>(entityID)) {
+        if (!HasAnyColliderShape(scene, entityID)) {
             TeardownEntityPhysics(scene, entityID, physicsScene);
             physicsScene->OptimizeBroadPhase();
             return;
         }
 
-        const auto& shape = registry.get<CollisionShape3D>(entityID);
-        if (shape.ShapeType == CollisionShapeType::Plane && rb.MotionType != BodyMotionType::Static) {
+        const auto* shape = registry.try_get<CollisionShape3D>(entityID);
+        if (shape && shape->ShapeType == CollisionShapeType::Plane && rb.MotionType != BodyMotionType::Static) {
             KITE_CORE_WARN("ScenePhysicsBridge: Plane collider on entity {0} supports Static motion only; coercing to Static",
                            static_cast<u32>(entityID));
             rb.MotionType = BodyMotionType::Static;
             rb.IsDynamic = false;
         }
-        if (shape.ShapeType == CollisionShapeType::Mesh && rb.MotionType != BodyMotionType::Static) {
-            KITE_CORE_ERROR("ScenePhysicsBridge: Mesh collider on entity {0} supports Static motion only; tearing down invalid body.",
-                            static_cast<u32>(entityID));
-            TeardownEntityPhysics(scene, entityID, physicsScene);
-            physicsScene->OptimizeBroadPhase();
-            return;
-        }
-        if (shape.ShapeType == CollisionShapeType::Mesh && rb.MotionType != BodyMotionType::Static) {
+        std::unordered_set<entt::entity> meshVisited;
+        if (SubtreeContainsMeshShape(registry, entityID, false, meshVisited) && rb.MotionType != BodyMotionType::Static) {
             KITE_CORE_ERROR("ScenePhysicsBridge: Mesh collider on entity {0} supports Static motion only; tearing down invalid body.",
                             static_cast<u32>(entityID));
             TeardownEntityPhysics(scene, entityID, physicsScene);
@@ -718,8 +928,18 @@ namespace Kite {
         }
 
         u64 resolvedMaterialAssetID = 0;
-        const PhysicsMaterial resolvedMat = ResolveShapeMaterial(shape, resolvedMaterialAssetID);
-        if (!physicsScene->DoesBodyMaterialMatch(rb.RuntimeBodyID, resolvedMat, resolvedMaterialAssetID)) {
+        PhysicsMaterial resolvedMat;
+        bool rootIsSensor = false;
+        if (shape) {
+            resolvedMat = ResolveShapeMaterial(*shape, resolvedMaterialAssetID);
+            rootIsSensor = shape->IsTrigger;
+        } else if (const auto* cc = registry.try_get<CompoundCollider3D>(entityID); cc && !cc->SubShapes.empty()) {
+            resolvedMat = ResolveShapeMaterial(cc->SubShapes.front().ToCollisionShape3D(), resolvedMaterialAssetID);
+            rootIsSensor = std::all_of(cc->SubShapes.begin(), cc->SubShapes.end(), [](const auto& s) { return s.IsTrigger; });
+        }
+
+        if (!physicsScene->IsCompoundBody(rb.RuntimeBodyID) &&
+            !physicsScene->DoesBodyMaterialMatch(rb.RuntimeBodyID, resolvedMat, resolvedMaterialAssetID)) {
             RebuildBodyForEntity(scene, entityID, physicsScene);
             return;
         }
@@ -736,7 +956,9 @@ namespace Kite {
         desc.LinearDamping = rb.LinearDamping;
         desc.AngularDamping = rb.AngularDamping;
         desc.GravityFactor = rb.GravityFactor;
-        desc.IsSensor = shape.IsTrigger;
+        desc.IsSensor = physicsScene->IsCompoundBody(rb.RuntimeBodyID)
+            ? physicsScene->IsBodyValid(rb.RuntimeBodyID) && rootIsSensor
+            : rootIsSensor;
 
         if (!physicsScene->UpdateBodyProperties(rb.RuntimeBodyID, desc)) {
             RebuildBodyForEntity(scene, entityID, physicsScene);

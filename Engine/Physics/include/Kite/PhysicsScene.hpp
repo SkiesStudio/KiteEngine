@@ -190,6 +190,15 @@ namespace Kite {
         bool AllowSleeping = true;
     };
 
+    struct CompoundSubShapeDesc {
+        ShapeDesc Shape;
+        std::span<const glm::vec3> MeshVertices;
+        std::span<const u32> MeshIndices;
+        std::string SurfaceTag;
+        u32 SubShapeUserData = 0;
+        bool IsTrigger = false;
+    };
+
     struct BodyDesc {
         ShapeDesc Shape;
         glm::vec3 Position{ 0.0f };
@@ -211,6 +220,8 @@ namespace Kite {
         std::string SurfaceTag;
         std::span<const glm::vec3> MeshVertices;
         std::span<const u32> MeshIndices;
+        std::vector<CompoundSubShapeDesc> CompoundSubShapes;
+        bool MutableCompound = false;
 
         static u64 ComputeGeometryHash(std::span<const glm::vec3> vertices, std::span<const u32> indices);
 
@@ -325,6 +336,15 @@ namespace Kite {
         f32 GetBodyMass(BodyID bodyID) const;
         f32 GetBodyMass(PhysicsBodyHandle handle) const;
         bool DoesBodyMaterialMatch(PhysicsBodyHandle handle, const PhysicsMaterial& mat, u64 assetID = 0) const;
+        bool IsCompoundBody(PhysicsBodyHandle handle) const;
+        u32 GetCompoundSubShapeCount(PhysicsBodyHandle handle) const;
+        u32 GetCompoundSubShapeUserData(PhysicsBodyHandle handle, u32 subShapeIndex) const;
+        bool AddCompoundSubShape(PhysicsBodyHandle handle, const CompoundSubShapeDesc& subShape);
+        bool RemoveCompoundSubShape(PhysicsBodyHandle handle, u32 subShapeIndex);
+        bool UpdateCompoundSubShapeTransform(PhysicsBodyHandle handle,
+                                             u32 subShapeIndex,
+                                             const glm::vec3& offset,
+                                             const glm::quat& rotation);
 
         void DestroyBody(PhysicsBodyHandle handle);
         glm::vec3 GetBodyPosition(PhysicsBodyHandle handle) const;

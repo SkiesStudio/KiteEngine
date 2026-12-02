@@ -57,6 +57,8 @@ namespace Kite {
         static void SetRuntimeBody(SceneData& scene, entt::entity entityID, BodyID bodyID);
 
         // Create, rebuild, or synchronize runtime body properties and transforms for an entity
+        static entt::entity FindOwningRigidBodyEntity(const SceneData& scene, entt::entity entityID);
+        static bool HasAnyColliderShape(const SceneData& scene, entt::entity entityID);
         static void CreateBodyForEntity(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene);
         static void RebuildBodyForEntity(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene);
         static void SyncBodyProperties(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene);

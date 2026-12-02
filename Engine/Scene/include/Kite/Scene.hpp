@@ -93,6 +93,7 @@ namespace Kite {
         void OnEntityEffectiveStateChanged(Entity entity) override;
         void OnEntityLayerChanged(Entity entity, u8 newLayer) override;
         void OnEntityHierarchyChanged(entt::entity entity) override;
+        void OnEntityReparented(entt::entity child, entt::entity previousParent, entt::entity newParent) override;
 
         // Entity duplication with optional PhysicsScene creation
         Entity DuplicateEntity(Entity entity, PhysicsScene* physicsScene);
@@ -277,6 +278,7 @@ namespace Kite {
         float m_ExtensionFixedDelta = 0;
         uint64_t m_SimulationTickCounter = 0;
         std::unordered_set<entt::entity> m_PendingPhysicsEntities;
+        std::unordered_set<entt::entity> m_PendingPhysicsRebuildEntities;
         entt::sparse_set m_PendingPhysicsAttachRetry;
         std::vector<SimulationPhase> m_PhaseTrace;
         std::optional<FixedTickContext> m_ActiveFixedTick;

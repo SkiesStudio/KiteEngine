@@ -14,8 +14,11 @@
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
+#include <Jolt/Physics/Collision/Shape/MutableCompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/DecoratedShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexShape.h>
+#include <Jolt/Physics/Collision/ShapeFilter.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
@@ -386,7 +389,7 @@ namespace Kite {
             glm::quat effectiveRotation = s.Rotation;
 
             JPH::RefConst<JPH::PhysicsMaterial> joltMaterial;
-            if (s.HasCustomMaterial) {
+            if (s.HasCustomMaterial || s.IsTrigger || std::abs(s.Density - 1000.0f) > 1e-4f) {
                 PhysicsMaterial mat;
                 std::string resolvedTag = SurfaceTagRegistry::Get().Resolve(s.SurfaceTagId);
                 if (resolvedTag.empty()) {
@@ -399,7 +402,7 @@ namespace Kite {
                 mat.Density = s.Density;
                 mat.FrictionCombine = s.FrictionCombine;
                 mat.RestitutionCombine = s.RestitutionCombine;
-                joltMaterial = new KiteJoltMaterial(mat, s.MaterialAssetID, s.SurfaceTagId);
+                joltMaterial = new KiteJoltMaterial(mat, s.MaterialAssetID, s.SurfaceTagId, s.IsTrigger);
             }
 
             const float safeDensity = (std::isfinite(s.Density) && s.Density > 0.0f) ? s.Density : 1000.0f;
@@ -552,39 +555,157 @@ namespace Kite {
         return (h == 0ull) ? 1ull : h;
     }
 
+    namespace {
+        ShapeDesc PrepareShapeDesc(const ShapeDesc& rawShape,
+                                   std::span<const glm::vec3> verts,
+                                   std::span<const u32> indices,
+                                   const std::string& surfaceTag,
+                                   f32 fallbackFriction,
+                                   f32 fallbackRestitution,
+                                   bool isTrigger) {
+            ShapeDesc shapeDesc = rawShape;
+            shapeDesc.IsTrigger = shapeDesc.IsTrigger || isTrigger;
+            if (!surfaceTag.empty()) {
+                const u32 tagId = SurfaceTagRegistry::Get().Register(surfaceTag);
+                if (!shapeDesc.HasCustomMaterial) {
+                    shapeDesc.HasCustomMaterial = true;
+                    shapeDesc.Friction = fallbackFriction;
+                    shapeDesc.Restitution = fallbackRestitution;
+                }
+                if (shapeDesc.SurfaceTagId == 0u) {
+                    shapeDesc.SurfaceTagId = tagId;
+                }
+            }
+            if ((shapeDesc.Kind == PhysicsShapeKind::ConvexHull || shapeDesc.Kind == PhysicsShapeKind::Mesh) &&
+                shapeDesc.GeometryHash == 0ull) {
+                shapeDesc.GeometryHash = BodyDesc::ComputeGeometryHash(verts, indices);
+            }
+            return shapeDesc;
+        }
+
+        bool BuildCompoundLeafPoseAndShape(PhysicsShapeCache& cache,
+                                             const CompoundSubShapeDesc& sub,
+                                             f32 fallbackFriction,
+                                             f32 fallbackRestitution,
+                                             JPH::ShapeRefC& outLeafShape,
+                                             glm::vec3& outOffset,
+                                             glm::quat& outRotation) {
+            ShapeDesc leafDesc = PrepareShapeDesc(
+                sub.Shape,
+                sub.MeshVertices,
+                sub.MeshIndices,
+                sub.SurfaceTag,
+                fallbackFriction,
+                fallbackRestitution,
+                sub.IsTrigger);
+            outOffset = IsFiniteVec3Local(leafDesc.Offset) ? leafDesc.Offset : glm::vec3(0.0f);
+            outRotation = SanitizeQuatLocal(leafDesc.Rotation);
+            if (leafDesc.Kind == PhysicsShapeKind::Capsule) {
+                if (leafDesc.CapsuleAxis == 0) {
+                    outRotation = outRotation * glm::angleAxis(glm::half_pi<float>(), glm::vec3(0.0f, 0.0f, -1.0f));
+                } else if (leafDesc.CapsuleAxis == 2) {
+                    outRotation = outRotation * glm::angleAxis(glm::half_pi<float>(), glm::vec3(1.0f, 0.0f, 0.0f));
+                }
+                leafDesc.CapsuleAxis = 1;
+            }
+            leafDesc.Offset = glm::vec3(0.0f);
+            leafDesc.Rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+
+            outLeafShape = cache.GetOrCreate(leafDesc, [&](const ShapeDesc& s) {
+                return BuildShapeFromDesc(s, sub.MeshVertices, sub.MeshIndices);
+            });
+            return static_cast<bool>(outLeafShape);
+        }
+    } // namespace
+
     PhysicsBodyHandle PhysicsScene::CreateBody(const BodyDesc& desc) {
-        if (desc.Shape.Kind == PhysicsShapeKind::Mesh && (desc.IsDynamic || desc.IsKinematic)) {
-            KITE_CORE_ERROR("PhysicsScene::CreateBody rejected Dynamic/Kinematic Mesh collider; Mesh shapes support Static motion only.");
+        if (desc.CompoundSubShapes.empty()) {
+            if (desc.Shape.Kind == PhysicsShapeKind::Mesh && (desc.IsDynamic || desc.IsKinematic)) {
+                KITE_CORE_ERROR("PhysicsScene::CreateBody rejected Dynamic/Kinematic Mesh collider; Mesh shapes support Static motion only.");
+                return PhysicsBodyHandle{};
+            }
+
+            const ShapeDesc shapeDesc = PrepareShapeDesc(
+                desc.Shape,
+                desc.MeshVertices,
+                desc.MeshIndices,
+                desc.SurfaceTag,
+                desc.Friction,
+                desc.Restitution,
+                desc.IsSensor);
+
+            const JPH::ShapeRefC cachedShape = m_ShapeCache.GetOrCreate(shapeDesc, [&](const ShapeDesc& s) {
+                return BuildShapeFromDesc(s, desc.MeshVertices, desc.MeshIndices);
+            });
+            if (!cachedShape) {
+                return PhysicsBodyHandle{};
+            }
+
+            const BodyID id = CreateBodyFromShape(
+                m_PhysicsSystem,
+                cachedShape.GetPtr(),
+                desc.Position,
+                desc.Rotation,
+                desc.IsDynamic,
+                desc.IsKinematic,
+                desc.Friction,
+                desc.Restitution,
+                desc.AllowSleeping,
+                desc.Mass,
+                desc.AutoMassFromDensity,
+                desc.LinearDamping,
+                desc.AngularDamping,
+                desc.GravityFactor,
+                desc.LayerIndex,
+                desc.StartInSimulation,
+                desc.IsSensor,
+                desc.UserData,
+                ShapeKindLabel(desc.Shape.Kind));
+            return PhysicsBodyHandle{ id.GetIndexAndSequenceNumber() };
+        }
+
+        for (const auto& sub : desc.CompoundSubShapes) {
+            if (sub.Shape.Kind == PhysicsShapeKind::Mesh && (desc.IsDynamic || desc.IsKinematic)) {
+                KITE_CORE_ERROR("PhysicsScene::CreateBody rejected Dynamic/Kinematic compound containing a Mesh subshape; Mesh shapes support Static motion only.");
+                return PhysicsBodyHandle{};
+            }
+        }
+
+        JPH::MutableCompoundShapeSettings mutableSettings;
+        JPH::StaticCompoundShapeSettings staticSettings;
+        JPH::CompoundShapeSettings& activeSettings = desc.MutableCompound
+            ? static_cast<JPH::CompoundShapeSettings&>(mutableSettings)
+            : static_cast<JPH::CompoundShapeSettings&>(staticSettings);
+
+        bool allSubShapesTrigger = true;
+        size_t addedCount = 0;
+        for (const auto& sub : desc.CompoundSubShapes) {
+            JPH::ShapeRefC leafShape;
+            glm::vec3 subPos(0.0f);
+            glm::quat subRot(1.0f, 0.0f, 0.0f, 0.0f);
+            if (!BuildCompoundLeafPoseAndShape(m_ShapeCache, sub, desc.Friction, desc.Restitution, leafShape, subPos, subRot)) {
+                continue;
+            }
+            allSubShapesTrigger = allSubShapesTrigger && (sub.IsTrigger || sub.Shape.IsTrigger);
+            activeSettings.AddShape(ToJolt(subPos), ToJolt(subRot), leafShape.GetPtr(), sub.SubShapeUserData);
+            ++addedCount;
+        }
+        if (addedCount == 0) {
+            KITE_CORE_ERROR("PhysicsScene::CreateBody compound collider produced zero valid subshapes.");
             return PhysicsBodyHandle{};
         }
 
-        ShapeDesc shapeDesc = desc.Shape;
-        if (!desc.SurfaceTag.empty()) {
-            const u32 tagId = SurfaceTagRegistry::Get().Register(desc.SurfaceTag);
-            if (!shapeDesc.HasCustomMaterial) {
-                shapeDesc.HasCustomMaterial = true;
-                shapeDesc.Friction = desc.Friction;
-                shapeDesc.Restitution = desc.Restitution;
-            }
-            if (shapeDesc.SurfaceTagId == 0u) {
-                shapeDesc.SurfaceTagId = tagId;
-            }
-        }
-        if ((shapeDesc.Kind == PhysicsShapeKind::ConvexHull || shapeDesc.Kind == PhysicsShapeKind::Mesh) &&
-            shapeDesc.GeometryHash == 0ull) {
-            shapeDesc.GeometryHash = BodyDesc::ComputeGeometryHash(desc.MeshVertices, desc.MeshIndices);
-        }
-
-        const JPH::ShapeRefC cachedShape = m_ShapeCache.GetOrCreate(shapeDesc, [&](const ShapeDesc& s) {
-            return BuildShapeFromDesc(s, desc.MeshVertices, desc.MeshIndices);
-        });
-        if (!cachedShape) {
+        const JPH::ShapeSettings::ShapeResult compoundRes = desc.MutableCompound
+            ? mutableSettings.Create()
+            : staticSettings.Create(*m_TempAllocator);
+        if (compoundRes.HasError() || !compoundRes.IsValid()) {
+            KITE_CORE_ERROR("Failed to create Compound shape: {0}", compoundRes.GetError().c_str());
             return PhysicsBodyHandle{};
         }
 
         const BodyID id = CreateBodyFromShape(
             m_PhysicsSystem,
-            cachedShape.GetPtr(),
+            compoundRes.Get().GetPtr(),
             desc.Position,
             desc.Rotation,
             desc.IsDynamic,
@@ -599,9 +720,9 @@ namespace Kite {
             desc.GravityFactor,
             desc.LayerIndex,
             desc.StartInSimulation,
-            desc.IsSensor,
+            desc.IsSensor || allSubShapesTrigger,
             desc.UserData,
-            ShapeKindLabel(desc.Shape.Kind));
+            "Compound");
         return PhysicsBodyHandle{ id.GetIndexAndSequenceNumber() };
     }
 
@@ -1105,9 +1226,14 @@ namespace Kite {
         while (leafShape && leafShape->GetType() == JPH::EShapeType::Decorated) {
             leafShape = static_cast<const JPH::DecoratedShape*>(leafShape)->GetInnerShape();
         }
-        const auto* km = JPH::DynamicCast<KiteJoltMaterial>(shape->GetMaterial(JPH::SubShapeID()));
-        if (!km && leafShape) {
+        const KiteJoltMaterial* km = nullptr;
+        if (leafShape && (leafShape->GetType() == JPH::EShapeType::Convex || leafShape->GetType() == JPH::EShapeType::Plane)) {
             km = JPH::DynamicCast<KiteJoltMaterial>(leafShape->GetMaterial(JPH::SubShapeID()));
+        } else if (leafShape && leafShape->GetType() == JPH::EShapeType::Mesh) {
+            const auto& mats = static_cast<const JPH::MeshShape*>(leafShape)->GetMaterialList();
+            if (!mats.empty()) {
+                km = JPH::DynamicCast<KiteJoltMaterial>(mats.front().GetPtr());
+            }
         }
         const u32 targetTagId = SurfaceTagRegistry::Get().Find(mat.SurfaceTag);
         const float safeDensity = (std::isfinite(mat.Density) && mat.Density > 0.0f) ? mat.Density : 1000.0f;
@@ -1126,6 +1252,142 @@ namespace Kite {
             std::abs(km->GetDensity() - safeDensity) <= 1e-2f &&
             std::abs(km->GetFriction() - safeFriction) <= 1e-4f &&
             std::abs(km->GetRestitution() - safeRestitution) <= 1e-4f;
+    }
+
+    bool PhysicsScene::IsCompoundBody(PhysicsBodyHandle handle) const {
+        const JPH::BodyID bodyID(handle.Raw);
+        if (bodyID.IsInvalid()) return false;
+        JPH::BodyLockRead lock(m_PhysicsSystem.GetBodyLockInterface(), bodyID);
+        if (!lock.Succeeded()) return false;
+        const JPH::Shape* shape = lock.GetBody().GetShape();
+        return shape && shape->GetType() == JPH::EShapeType::Compound;
+    }
+
+    u32 PhysicsScene::GetCompoundSubShapeCount(PhysicsBodyHandle handle) const {
+        const JPH::BodyID bodyID(handle.Raw);
+        if (bodyID.IsInvalid()) return 0u;
+        JPH::BodyLockRead lock(m_PhysicsSystem.GetBodyLockInterface(), bodyID);
+        if (!lock.Succeeded()) return 0u;
+        const JPH::Shape* shape = lock.GetBody().GetShape();
+        if (!shape || shape->GetType() != JPH::EShapeType::Compound) return 0u;
+        return static_cast<u32>(static_cast<const JPH::CompoundShape*>(shape)->GetNumSubShapes());
+    }
+
+    u32 PhysicsScene::GetCompoundSubShapeUserData(PhysicsBodyHandle handle, u32 subShapeIndex) const {
+        const JPH::BodyID bodyID(handle.Raw);
+        if (bodyID.IsInvalid()) return 0u;
+        JPH::BodyLockRead lock(m_PhysicsSystem.GetBodyLockInterface(), bodyID);
+        if (!lock.Succeeded()) return 0u;
+        const JPH::Shape* shape = lock.GetBody().GetShape();
+        if (!shape || shape->GetType() != JPH::EShapeType::Compound) return 0u;
+        const auto* comp = static_cast<const JPH::CompoundShape*>(shape);
+        if (subShapeIndex >= comp->GetNumSubShapes()) return 0u;
+        return comp->GetCompoundUserData(subShapeIndex);
+    }
+
+    bool PhysicsScene::AddCompoundSubShape(PhysicsBodyHandle handle, const CompoundSubShapeDesc& subShape) {
+        const JPH::BodyID bodyID(handle.Raw);
+        if (bodyID.IsInvalid()) return false;
+
+        JPH::Ref<JPH::MutableCompoundShape> cloned;
+        bool isDynamicOrKinematic = false;
+        {
+            JPH::BodyLockRead lock(m_PhysicsSystem.GetBodyLockInterface(), bodyID);
+            if (!lock.Succeeded()) return false;
+            const JPH::Body& body = lock.GetBody();
+            isDynamicOrKinematic = !body.IsStatic();
+            const JPH::Shape* shape = body.GetShape();
+            if (!shape || shape->GetType() != JPH::EShapeType::Compound ||
+                shape->GetSubType() != JPH::EShapeSubType::MutableCompound) {
+                return false;
+            }
+            if (subShape.Shape.Kind == PhysicsShapeKind::Mesh && isDynamicOrKinematic) {
+                KITE_CORE_ERROR("PhysicsScene::AddCompoundSubShape rejected Mesh subshape on Dynamic/Kinematic body.");
+                return false;
+            }
+            cloned = static_cast<const JPH::MutableCompoundShape*>(shape)->Clone();
+        }
+        if (!cloned) return false;
+
+        JPH::ShapeRefC leafShape;
+        glm::vec3 subPos(0.0f);
+        glm::quat subRot(1.0f, 0.0f, 0.0f, 0.0f);
+        if (!BuildCompoundLeafPoseAndShape(
+                m_ShapeCache, subShape, subShape.Shape.Friction, subShape.Shape.Restitution,
+                leafShape, subPos, subRot)) {
+            return false;
+        }
+        cloned->AddShape(ToJolt(subPos), ToJolt(subRot), leafShape.GetPtr(), subShape.SubShapeUserData);
+        cloned->AdjustCenterOfMass();
+        m_PhysicsSystem.GetBodyInterface().SetShape(
+            bodyID, cloned.GetPtr(), true,
+            isDynamicOrKinematic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+        return true;
+    }
+
+    bool PhysicsScene::RemoveCompoundSubShape(PhysicsBodyHandle handle, u32 subShapeIndex) {
+        const JPH::BodyID bodyID(handle.Raw);
+        if (bodyID.IsInvalid()) return false;
+
+        JPH::Ref<JPH::MutableCompoundShape> cloned;
+        bool isDynamicOrKinematic = false;
+        {
+            JPH::BodyLockRead lock(m_PhysicsSystem.GetBodyLockInterface(), bodyID);
+            if (!lock.Succeeded()) return false;
+            const JPH::Body& body = lock.GetBody();
+            isDynamicOrKinematic = !body.IsStatic();
+            const JPH::Shape* shape = body.GetShape();
+            if (!shape || shape->GetType() != JPH::EShapeType::Compound ||
+                shape->GetSubType() != JPH::EShapeSubType::MutableCompound) {
+                return false;
+            }
+            const auto* mutComp = static_cast<const JPH::MutableCompoundShape*>(shape);
+            if (subShapeIndex >= mutComp->GetNumSubShapes() || mutComp->GetNumSubShapes() <= 1u) {
+                return false;
+            }
+            cloned = mutComp->Clone();
+        }
+        if (!cloned) return false;
+
+        cloned->RemoveShape(subShapeIndex);
+        cloned->AdjustCenterOfMass();
+        m_PhysicsSystem.GetBodyInterface().SetShape(
+            bodyID, cloned.GetPtr(), true,
+            isDynamicOrKinematic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+        return true;
+    }
+
+    bool PhysicsScene::UpdateCompoundSubShapeTransform(PhysicsBodyHandle handle,
+                                                       u32 subShapeIndex,
+                                                       const glm::vec3& offset,
+                                                       const glm::quat& rotation) {
+        const JPH::BodyID bodyID(handle.Raw);
+        if (bodyID.IsInvalid() || !IsFiniteVec3Local(offset)) return false;
+
+        JPH::Ref<JPH::MutableCompoundShape> cloned;
+        bool isDynamicOrKinematic = false;
+        {
+            JPH::BodyLockRead lock(m_PhysicsSystem.GetBodyLockInterface(), bodyID);
+            if (!lock.Succeeded()) return false;
+            const JPH::Body& body = lock.GetBody();
+            isDynamicOrKinematic = !body.IsStatic();
+            const JPH::Shape* shape = body.GetShape();
+            if (!shape || shape->GetType() != JPH::EShapeType::Compound ||
+                shape->GetSubType() != JPH::EShapeSubType::MutableCompound) {
+                return false;
+            }
+            const auto* mutComp = static_cast<const JPH::MutableCompoundShape*>(shape);
+            if (subShapeIndex >= mutComp->GetNumSubShapes()) return false;
+            cloned = mutComp->Clone();
+        }
+        if (!cloned) return false;
+
+        cloned->ModifyShape(subShapeIndex, ToJolt(offset), ToJolt(SanitizeQuatLocal(rotation)));
+        cloned->AdjustCenterOfMass();
+        m_PhysicsSystem.GetBodyInterface().SetShape(
+            bodyID, cloned.GetPtr(), true,
+            isDynamicOrKinematic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+        return true;
     }
 
     bool PhysicsScene::IsBodyDynamic(PhysicsBodyHandle handle) const { return IsBodyDynamic(JPH::BodyID(handle.Raw)); }
@@ -1390,6 +1652,37 @@ namespace Kite {
             BodyID m_IgnoreBody{};
             std::span<const BodyID> m_AdditionalIgnoredBodies;
         };
+
+        class QueryShapeFilter final : public JPH::ShapeFilter {
+        public:
+            explicit QueryShapeFilter(bool ignoreTriggers) : m_IgnoreTriggers(ignoreTriggers) {}
+
+            bool ShouldCollide(const JPH::Shape* inShape2, const JPH::SubShapeID&) const override {
+                if (!m_IgnoreTriggers || !inShape2) return true;
+                const JPH::Shape* leaf = inShape2;
+                while (leaf && leaf->GetType() == JPH::EShapeType::Decorated) {
+                    leaf = static_cast<const JPH::DecoratedShape*>(leaf)->GetInnerShape();
+                }
+                if (!leaf) return true;
+                if (leaf->GetType() != JPH::EShapeType::Convex && leaf->GetType() != JPH::EShapeType::Plane) {
+                    return true;
+                }
+                const auto* kiteMat = JPH::DynamicCast<KiteJoltMaterial>(leaf->GetMaterial(JPH::SubShapeID()));
+                return !(kiteMat && kiteMat->IsTrigger());
+            }
+
+            bool ShouldCollide(const JPH::Shape* inShape1,
+                               const JPH::SubShapeID& inSubShapeIDOfShape1,
+                               const JPH::Shape* inShape2,
+                               const JPH::SubShapeID& inSubShapeIDOfShape2) const override {
+                (void)inShape1;
+                (void)inSubShapeIDOfShape1;
+                return ShouldCollide(inShape2, inSubShapeIDOfShape2);
+            }
+
+        private:
+            bool m_IgnoreTriggers = true;
+        };
     }
 
     bool PhysicsScene::CastRay(const glm::vec3 &origin,
@@ -1404,11 +1697,19 @@ namespace Kite {
         const glm::vec3 normDir =
             (glm::length(direction) > 0.0001f) ? glm::normalize(direction) : glm::vec3(0.0f, -1.0f, 0.0f);
         JPH::RRayCast ray(ToJolt(origin), ToJolt(normDir * maxDistance));
-        JPH::RayCastResult hit;
+        JPH::RayCastSettings raySettings;
+        raySettings.SetBackFaceMode(JPH::EBackFaceMode::CollideWithBackFaces);
+        raySettings.mTreatConvexAsSolid = true;
+        JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> collector;
         const GameLayerMaskFilter layerFilter(layerMask);
         const QueryBodyFilter bodyFilter(ignoreTriggers, ignoreBody, additionalIgnoredBodies);
+        const QueryShapeFilter shapeFilter(ignoreTriggers);
 
-        if (m_PhysicsSystem.GetNarrowPhaseQuery().CastRay(ray, hit, {}, layerFilter, bodyFilter)) {
+        m_PhysicsSystem.GetNarrowPhaseQuery().CastRay(
+            ray, raySettings, collector, {}, layerFilter, bodyFilter, shapeFilter);
+
+        if (collector.HadHit()) {
+            const JPH::RayCastResult& hit = collector.mHit;
             outHit.HitBodyID = hit.mBodyID;
             outHit.Fraction = std::clamp(hit.mFraction, 0.0f, 1.0f);
             outHit.Distance = maxDistance * outHit.Fraction;
@@ -1425,6 +1726,7 @@ namespace Kite {
                 if (const JPH::Shape* shape = body.GetShape()) {
                     if (const auto* kiteMat = JPH::DynamicCast<KiteJoltMaterial>(shape->GetMaterial(hit.mSubShapeID2))) {
                         outHit.SurfaceTagId = kiteMat->GetSurfaceTagId();
+                        outHit.IsTrigger = outHit.IsTrigger || kiteMat->IsTrigger();
                     }
                 }
             } else {
@@ -1467,9 +1769,10 @@ namespace Kite {
         JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
         const GameLayerMaskFilter layerFilter(layerMask);
         const QueryBodyFilter bodyFilter(ignoreTriggers, ignoreBody, additionalIgnoredBodies);
+        const QueryShapeFilter shapeFilter(ignoreTriggers);
 
         m_PhysicsSystem.GetNarrowPhaseQuery().CastShape(
-            shapeCast, settings, baseOffset, collector, {}, layerFilter, bodyFilter);
+            shapeCast, settings, baseOffset, collector, {}, layerFilter, bodyFilter, shapeFilter);
 
         if (!collector.HadHit()) return false;
 
@@ -1495,6 +1798,7 @@ namespace Kite {
                 if (const JPH::Shape* shape = body.GetShape()) {
                     if (const auto* kiteMat = JPH::DynamicCast<KiteJoltMaterial>(shape->GetMaterial(hit.mSubShapeID2))) {
                         outHit.SurfaceTagId = kiteMat->GetSurfaceTagId();
+                        outHit.IsTrigger = outHit.IsTrigger || kiteMat->IsTrigger();
                     }
                 }
             }

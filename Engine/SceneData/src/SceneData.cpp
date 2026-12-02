@@ -413,7 +413,9 @@ namespace Kite {
         auto& childHC = m_Registry.get<HierarchyComponent>(childID);
 
         // Unlink from old parent if any
+        entt::entity oldParentID = entt::null;
         if (childHC.Parent != entt::null && m_Registry.valid(childHC.Parent)) {
+            oldParentID = childHC.Parent;
             if (m_Registry.all_of<HierarchyComponent>(childHC.Parent)) {
                 auto& oldParentHC = m_Registry.get<HierarchyComponent>(childHC.Parent);
                 auto it = std::find(oldParentHC.Children.begin(), oldParentHC.Children.end(), childID);
@@ -462,7 +464,7 @@ namespace Kite {
         }
 
         RecomputeWorldTransform(childID);
-        if (parentChanged) OnEntityHierarchyChanged(childID);
+        if (parentChanged) OnEntityReparented(childID, oldParentID, parentID);
         if (m_Registry.valid(childID) && m_Registry.all_of<IDComponent>(childID)) {
             PropagateEntityState(m_Registry.get<IDComponent>(childID).ID);
         }

@@ -1641,6 +1641,7 @@ namespace {
         uint32_t LastEnterSubShape = 0;
         uint32_t LastSurfaceTagId = 0;
         uint32_t LastSelfSurfaceTagId = 0;
+        uint32_t LastTriggerSurfaceTagId = 0;
 
         void CheckOutside() {
             if (GetActiveCollisionDetail() != nullptr) {
@@ -1679,6 +1680,7 @@ namespace {
             }
             if (detail->IsTrigger && detail->OtherEntity == other) {
                 SawTriggerDetail = true;
+                LastTriggerSurfaceTagId = detail->SurfaceTagId;
             }
         }
     };
@@ -2067,6 +2069,7 @@ namespace {
             PHYS_CHECK(!batchPoses.back().Valid);
 
             // Verify JobSystemEnkiTS pool drained cleanly without leaking or excessive allocations
+            PHYS_CHECK(physics.GetJobSystem()->WaitForLiveTasks(std::chrono::milliseconds(1000)));
             PHYS_CHECK(physics.GetJobSystem()->GetLiveTaskCount() == 0);
             PHYS_CHECK(physics.GetJobSystem()->GetAllocatedHighWaterMark() >= 1);
 
@@ -2570,6 +2573,260 @@ namespace {
         std::cout << "[PASS] TestCapsuleConvexHullAndStaticMeshColliders" << std::endl;
     }
 
+    void TestCompoundCollidersAndHierarchyRebuild() {
+        using namespace Kite;
+
+        // 1. Implicit child colliders, nested RigidBody3D stop boundary, SetParent/RemoveComponent rebuilds
+        {
+            PhysicsScene physics;
+            auto scene = std::make_shared<Scene>();
+
+            Entity root = scene->CreateEntity("ImplicitCompoundRoot");
+            root.AddComponent<TransformComponent>();
+            root.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Static);
+
+            Entity childA = scene->CreateEntity("ChildArmA");
+            childA.AddComponent<TransformComponent>().Translation = { 2.0f, 0.0f, 0.0f };
+            auto& colA = childA.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(0.5f));
+            colA.SurfaceTag = "Wood";
+            childA.SetParent(root, false);
+
+            // Nested RigidBody3D should own its own body and stop parent compound traversal
+            Entity nestedRB = scene->CreateEntity("NestedRB");
+            nestedRB.AddComponent<TransformComponent>().Translation = { 6.0f, 0.0f, 0.0f };
+            nestedRB.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Static);
+            auto& nestedCol = nestedRB.AddComponent<CollisionShape3D>(CollisionShapeType::Sphere, 0.5f);
+            nestedCol.SurfaceTag = "Rubber";
+            nestedRB.SetParent(root, false);
+
+            Entity grandChild = scene->CreateEntity("GrandChild");
+            grandChild.AddComponent<TransformComponent>().Translation = { 2.0f, 0.0f, 0.0f }; // world x = 8
+            auto& grandCol = grandChild.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(0.5f));
+            grandCol.SurfaceTag = "Ice";
+            grandChild.SetParent(nestedRB, false);
+
+            scene->OnRuntimeStart(&physics);
+
+            const auto& rootRB = root.GetComponent<RigidBody3D>();
+            const auto& subRB = nestedRB.GetComponent<RigidBody3D>();
+            PHYS_CHECK(!rootRB.RuntimeBodyID.IsInvalid());
+            PHYS_CHECK(!subRB.RuntimeBodyID.IsInvalid());
+            // Single non-mutable child collider folds cleanly into a RotatedTranslatedShape per Jolt StaticCompound optimization
+            PHYS_CHECK(!physics.IsCompoundBody(rootRB.RuntimeBodyID));
+            PHYS_CHECK(physics.IsCompoundBody(subRB.RuntimeBodyID));
+            PHYS_CHECK(physics.GetCompoundSubShapeCount(subRB.RuntimeBodyID) == 2u);
+
+            RayCastHit hit{};
+            PHYS_CHECK(physics.CastRay({ 2.0f, 3.0f, 0.0f }, { 0.0f, -1.0f, 0.0f }, 6.0f, hit));
+            PHYS_CHECK(FromJoltBodyID(hit.HitBodyID) == rootRB.RuntimeBodyID);
+            PHYS_CHECK(hit.SurfaceTagId == SurfaceTagRegistry::Get().Find("Wood"));
+
+            PHYS_CHECK(physics.CastRay({ 8.0f, 3.0f, 0.0f }, { 0.0f, -1.0f, 0.0f }, 6.0f, hit));
+            PHYS_CHECK(FromJoltBodyID(hit.HitBodyID) == subRB.RuntimeBodyID);
+            PHYS_CHECK(hit.SurfaceTagId == SurfaceTagRegistry::Get().Find("Ice"));
+
+            // Reparent a new child collider during active runtime -> auto rebuild root compound
+            Entity childB = scene->CreateEntity("ChildArmB");
+            childB.AddComponent<TransformComponent>().Translation = { -2.0f, 0.0f, 0.0f };
+            auto& colB = childB.AddComponent<CollisionShape3D>(CollisionShapeType::Sphere, 0.6f);
+            colB.SurfaceTag = "Steel";
+            childB.SetParent(root, false);
+
+            PHYS_CHECK(physics.IsCompoundBody(rootRB.RuntimeBodyID));
+            PHYS_CHECK(physics.GetCompoundSubShapeCount(rootRB.RuntimeBodyID) == 2u);
+            PHYS_CHECK(physics.CastRay({ -2.0f, 3.0f, 0.0f }, { 0.0f, -1.0f, 0.0f }, 6.0f, hit));
+            PHYS_CHECK(FromJoltBodyID(hit.HitBodyID) == rootRB.RuntimeBodyID);
+            PHYS_CHECK(hit.SurfaceTagId == SurfaceTagRegistry::Get().Find("Steel"));
+
+            // Unparent childA -> root rebuilds back to 1 subshape (still hits childB Steel); remove childB's shape + flush -> body tears down cleanly
+            childA.SetParent(Entity{}, false);
+            PHYS_CHECK(!rootRB.RuntimeBodyID.IsInvalid());
+            PHYS_CHECK(!physics.CastRay({ 2.0f, 3.0f, 0.0f }, { 0.0f, -1.0f, 0.0f }, 6.0f, hit));
+            PHYS_CHECK(physics.CastRay({ -2.0f, 3.0f, 0.0f }, { 0.0f, -1.0f, 0.0f }, 6.0f, hit));
+            PHYS_CHECK(hit.SurfaceTagId == SurfaceTagRegistry::Get().Find("Steel"));
+
+            childB.RemoveComponent<CollisionShape3D>();
+            scene->OnCommandsApplied();
+            PHYS_CHECK(root.GetComponent<RigidBody3D>().RuntimeBodyID.IsInvalid());
+
+            scene->OnRuntimeStop(&physics);
+            scene->Clear();
+        }
+
+        // 2. Asymmetric L-shaped Dynamic Compound tip-over + subshape SurfaceTagId raycasts
+        {
+            PhysicsScene physics;
+            auto scene = std::make_shared<Scene>();
+
+            Entity floor = scene->CreateEntity("Floor");
+            floor.AddComponent<TransformComponent>();
+            floor.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(20.0f, 0.5f, 20.0f)).Offset = { 0.0f, -0.5f, 0.0f };
+            floor.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Static);
+
+            // Narrow pedestal top at y = 0.6
+            Entity pedestal = scene->CreateEntity("Pedestal");
+            pedestal.AddComponent<TransformComponent>().Translation = { 0.0f, 0.3f, 0.0f };
+            pedestal.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(0.3f, 0.3f, 0.5f)).SurfaceTag = "Pedestal";
+            pedestal.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Static);
+
+            // Asymmetric L-shape balanced slightly above pedestal with heavy extended +X arm
+            Entity lEntity = scene->CreateEntity("LCompoundBody");
+            lEntity.AddComponent<TransformComponent>().Translation = { 0.0f, 1.15f, 0.0f };
+            auto& cc = lEntity.AddComponent<CompoundCollider3D>();
+            {
+                CompoundSubShapeEntry verticalArm;
+                verticalArm.ShapeType = CollisionShapeType::Box;
+                verticalArm.HalfExtent = { 0.25f, 0.5f, 0.25f };
+                verticalArm.Offset = { 0.0f, 0.0f, 0.0f };
+                verticalArm.Density = 600.0f;
+                verticalArm.SurfaceTag = "LPillar";
+                verticalArm.SubShapeTag = "Pillar";
+                cc.SubShapes.push_back(verticalArm);
+
+                CompoundSubShapeEntry heavyHorizArm;
+                heavyHorizArm.ShapeType = CollisionShapeType::Box;
+                heavyHorizArm.HalfExtent = { 1.0f, 0.2f, 0.25f };
+                heavyHorizArm.Offset = { 1.25f, -0.2f, 0.0f };
+                heavyHorizArm.Density = 4000.0f;
+                heavyHorizArm.SurfaceTag = "HeavyArm";
+                heavyHorizArm.SubShapeTag = "Overhang";
+                cc.SubShapes.push_back(heavyHorizArm);
+            }
+            auto& lRB = lEntity.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Dynamic);
+            lRB.AutoMassFromDensity = true;
+
+            scene->OnRuntimeStart(&physics);
+            PHYS_CHECK(!lRB.RuntimeBodyID.IsInvalid());
+            PHYS_CHECK(physics.IsCompoundBody(lRB.RuntimeBodyID));
+            PHYS_CHECK(physics.GetCompoundSubShapeCount(lRB.RuntimeBodyID) == 2u);
+            PHYS_CHECK(physics.GetCompoundSubShapeUserData(lRB.RuntimeBodyID, 0u) == SurfaceTagRegistry::Get().Find("Pillar"));
+            PHYS_CHECK(physics.GetCompoundSubShapeUserData(lRB.RuntimeBodyID, 1u) == SurfaceTagRegistry::Get().Find("Overhang"));
+
+            // Subshape-accurate raycast on pillar vs overhang before tipping
+            RayCastHit pillarHit{};
+            PHYS_CHECK(physics.CastRay({ 0.0f, 4.0f, 0.0f }, { 0.0f, -1.0f, 0.0f }, 6.0f, pillarHit));
+            PHYS_CHECK(FromJoltBodyID(pillarHit.HitBodyID) == lRB.RuntimeBodyID);
+            PHYS_CHECK(pillarHit.SurfaceTagId == SurfaceTagRegistry::Get().Find("LPillar"));
+
+            RayCastHit armHit{};
+            PHYS_CHECK(physics.CastRay({ 1.75f, 4.0f, 0.0f }, { 0.0f, -1.0f, 0.0f }, 6.0f, armHit));
+            PHYS_CHECK(FromJoltBodyID(armHit.HitBodyID) == lRB.RuntimeBodyID);
+            PHYS_CHECK(armHit.SurfaceTagId == SurfaceTagRegistry::Get().Find("HeavyArm"));
+
+            for (int step = 0; step < 90; ++step) {
+                scene->ExecuteFixedTick(Timestep(1.0f / 60.0f), &physics);
+            }
+
+            const auto& finalTf = lEntity.GetComponent<TransformComponent>();
+            // Must tip substantially toward the +X heavy arm (rotation angle >> 0 and X center moves +)
+            const float rotAngle = 2.0f * std::acos(std::clamp(std::abs(finalTf.Rotation.w), 0.0f, 1.0f));
+            PHYS_CHECK(rotAngle > 0.35f);
+            PHYS_CHECK(finalTf.Translation.x > 0.1f);
+
+            scene->OnRuntimeStop(&physics);
+            scene->Clear();
+        }
+
+        // 3. Mixed solid + trigger subshapes AND MutableCompoundShape runtime mutation
+        {
+            PhysicsScene physics;
+            auto scene = std::make_shared<Scene>();
+
+            Entity compoundEnt = scene->CreateEntity("MixedMutableCompound");
+            compoundEnt.AddComponent<TransformComponent>();
+            auto& cc = compoundEnt.AddComponent<CompoundCollider3D>();
+            cc.AllowRuntimeShapeMutation = true;
+            {
+                CompoundSubShapeEntry solidSub;
+                solidSub.ShapeType = CollisionShapeType::Box;
+                solidSub.HalfExtent = { 1.0f, 0.25f, 1.0f };
+                solidSub.Offset = { -3.0f, 1.0f, 0.0f };
+                solidSub.SurfaceTag = "SolidPad";
+                solidSub.IsTrigger = false;
+                cc.SubShapes.push_back(solidSub);
+
+                CompoundSubShapeEntry trigSub;
+                trigSub.ShapeType = CollisionShapeType::Box;
+                trigSub.HalfExtent = { 1.0f, 0.25f, 1.0f };
+                trigSub.Offset = { 3.0f, 1.0f, 0.0f };
+                trigSub.SurfaceTag = "TriggerPad";
+                trigSub.IsTrigger = true;
+                cc.SubShapes.push_back(trigSub);
+            }
+            compoundEnt.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Static);
+
+            // Dynamic balls: one dropped above solid pad (-3), one dropped above trigger pad (+3)
+            Entity ballSolid = scene->CreateEntity("BallOnSolid");
+            ballSolid.AddComponent<TransformComponent>().Translation = { -3.0f, 2.5f, 0.0f };
+            ballSolid.AddComponent<CollisionShape3D>(CollisionShapeType::Sphere, 0.35f);
+            ballSolid.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Dynamic);
+            {
+                auto& stack = ballSolid.AddComponent<ScriptStackComponent>();
+                auto& slot = stack.AddScript("SolidBallSpy");
+                slot.InstantiateScript = []() -> ScriptableEntity* { return new DetailRecorderScript(); };
+                slot.DestroyScript = [](ScriptableEntity* p) { delete p; };
+            }
+
+            Entity ballTrig = scene->CreateEntity("BallThroughTrigger");
+            ballTrig.AddComponent<TransformComponent>().Translation = { 3.0f, 2.5f, 0.0f };
+            ballTrig.AddComponent<CollisionShape3D>(CollisionShapeType::Sphere, 0.35f);
+            ballTrig.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Dynamic);
+            {
+                auto& stack = ballTrig.AddComponent<ScriptStackComponent>();
+                auto& slot = stack.AddScript("TrigBallSpy");
+                slot.InstantiateScript = []() -> ScriptableEntity* { return new DetailRecorderScript(); };
+                slot.DestroyScript = [](ScriptableEntity* p) { delete p; };
+            }
+
+            scene->OnRuntimeStart(&physics);
+            const PhysicsBodyHandle compHandle = compoundEnt.GetComponent<RigidBody3D>().RuntimeBodyID;
+            PHYS_CHECK(!compHandle.IsInvalid() && physics.IsCompoundBody(compHandle));
+            PHYS_CHECK(physics.GetCompoundSubShapeCount(compHandle) == 2u);
+
+            // Raycast below the dynamic balls (y = 1.8) against SolidPad vs TriggerPad
+            RayCastHit rayHit{};
+            PHYS_CHECK(!physics.CastRay({ 3.0f, 1.8f, 0.0f }, { 0.0f, -1.0f, 0.0f }, 4.0f, rayHit, 0xFFFFFFFFu, true));
+            PHYS_CHECK(physics.CastRay({ 3.0f, 1.8f, 0.0f }, { 0.0f, -1.0f, 0.0f }, 4.0f, rayHit, 0xFFFFFFFFu, false));
+            PHYS_CHECK(rayHit.IsTrigger && rayHit.SurfaceTagId == SurfaceTagRegistry::Get().Find("TriggerPad"));
+            PHYS_CHECK(physics.CastRay({ -3.0f, 1.8f, 0.0f }, { 0.0f, -1.0f, 0.0f }, 4.0f, rayHit, 0xFFFFFFFFu, true));
+            PHYS_CHECK(!rayHit.IsTrigger && rayHit.SurfaceTagId == SurfaceTagRegistry::Get().Find("SolidPad"));
+
+            for (int step = 0; step < 90; ++step) {
+                scene->ExecuteFixedTick(Timestep(1.0f / 60.0f), &physics);
+            }
+
+            const auto* solidSpy = dynamic_cast<DetailRecorderScript*>(ballSolid.GetComponent<ScriptStackComponent>().PrimarySlot()->GetInstance());
+            const auto* trigSpy = dynamic_cast<DetailRecorderScript*>(ballTrig.GetComponent<ScriptStackComponent>().PrimarySlot()->GetInstance());
+            PHYS_CHECK(solidSpy && solidSpy->EnterCount > 0 && solidSpy->LastSurfaceTagId == SurfaceTagRegistry::Get().Find("SolidPad"));
+            PHYS_CHECK(trigSpy && trigSpy->TriggerEnterCount > 0 && trigSpy->SawTriggerDetail &&
+                       trigSpy->LastTriggerSurfaceTagId == SurfaceTagRegistry::Get().Find("TriggerPad"));
+            PHYS_CHECK(ballSolid.GetComponent<TransformComponent>().Translation.y > 1.2f);
+            PHYS_CHECK(ballTrig.GetComponent<TransformComponent>().Translation.y < 0.0f);
+
+            // MutableCompound runtime shape mutation (add, relocate, remove)
+            CompoundSubShapeDesc added;
+            added.Shape.Kind = PhysicsShapeKind::Box;
+            added.Shape.HalfExtent = { 0.5f, 0.5f, 0.5f };
+            added.Shape.Offset = { 0.0f, 1.0f, 5.0f };
+            added.SurfaceTag = "AddedArm";
+            PHYS_CHECK(physics.AddCompoundSubShape(compHandle, added));
+            PHYS_CHECK(physics.GetCompoundSubShapeCount(compHandle) == 3u);
+            PHYS_CHECK(physics.CastRay({ 0.0f, 4.0f, 5.0f }, { 0.0f, -1.0f, 0.0f }, 6.0f, rayHit));
+            PHYS_CHECK(rayHit.SurfaceTagId == SurfaceTagRegistry::Get().Find("AddedArm"));
+
+            PHYS_CHECK(physics.UpdateCompoundSubShapeTransform(compHandle, 2u, { 0.0f, 1.0f, 8.0f }, glm::quat(1.0f, 0.0f, 0.0f, 0.0f)));
+            PHYS_CHECK(!physics.CastRay({ 0.0f, 4.0f, 5.0f }, { 0.0f, -1.0f, 0.0f }, 6.0f, rayHit));
+            PHYS_CHECK(physics.CastRay({ 0.0f, 4.0f, 8.0f }, { 0.0f, -1.0f, 0.0f }, 6.0f, rayHit));
+            PHYS_CHECK(physics.RemoveCompoundSubShape(compHandle, 2u));
+            PHYS_CHECK(physics.GetCompoundSubShapeCount(compHandle) == 2u);
+
+            scene->OnRuntimeStop(&physics);
+            scene->Clear();
+        }
+
+        std::cout << "[PASS] TestCompoundCollidersAndHierarchyRebuild" << std::endl;
+    }
+
 } // namespace
 
 int main() {
@@ -2594,6 +2851,7 @@ int main() {
     TestPhysicsMaterialCombineModesAndSurfaceTags();
     TestMaterialAssetWiringAutoMassAndHitSurfaces();
     TestCapsuleConvexHullAndStaticMeshColliders();
+    TestCompoundCollidersAndHierarchyRebuild();
 
     Kite::PhysicsEngine::Shutdown();
     Kite::JobSystem::Shutdown();

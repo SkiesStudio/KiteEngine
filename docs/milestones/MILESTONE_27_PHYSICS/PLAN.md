@@ -159,7 +159,7 @@ Milestone 27 turns KiteEngine's Physics stack into a **deterministic, header-iso
   - Support `CollisionShapeType::Capsule` (X/Y/Z axis), `ConvexHull`, and `Mesh` (from `MeshSourceData` via `MeshResourceResolver` or `CookedShapePath`), rejecting Dynamic/Kinematic `Mesh` shapes cleanly.
   - Update `SceneComponentCodecs.cpp`, `PrefabComposer.cpp`, `SceneTransactionHistory.cpp`, and `EntityInspector.cpp`.
   - **Acceptance:** Static `Mesh` stops dynamic spheres accurately; Dynamic `ConvexHull` tumbles accurately; Dynamic `Mesh` logs error and fails safely.
-- [ ] **M27-D1.2 (`C27-11`) — Child & Explicit `CompoundCollider3D` Shapes:**
+- [x] **M27-D1.2 (`C27-11`) — Child & Explicit `CompoundCollider3D` Shapes:**
   - Aggregate child `CollisionShape3D` subtrees (stopping at child `RigidBody3D`) into `JPH::StaticCompoundShape`; support explicit `CompoundCollider3D` (`Static`/`Mutable`) with per-subshape offset, rotation, trigger flag, and material.
   - Trigger compound rebuild when children/shapes are added, removed, or reparented (`OnEntityHierarchyChanged`).
   - **Acceptance:** An L-shaped compound dynamic body tips over accurately based on asymmetric mass distribution and fires subshape-accurate `SurfaceTagId` hits.

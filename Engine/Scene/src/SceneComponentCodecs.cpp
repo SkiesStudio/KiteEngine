@@ -240,6 +240,31 @@ namespace Kite {
             codecs.RegisterCodec(std::make_unique<PropertyComponentCodec>(std::move(cb)));
         }
 
+        const char* CollisionShapeTypeToString(CollisionShapeType type) {
+            switch (type) {
+                case CollisionShapeType::Plane:      return "Plane";
+                case CollisionShapeType::Sphere:     return "Sphere";
+                case CollisionShapeType::Capsule:    return "Capsule";
+                case CollisionShapeType::Cylinder:   return "Cylinder";
+                case CollisionShapeType::Cone:       return "Cone";
+                case CollisionShapeType::ConvexHull: return "ConvexHull";
+                case CollisionShapeType::Mesh:       return "Mesh";
+                case CollisionShapeType::Box:
+                default:                             return "Box";
+            }
+        }
+
+        CollisionShapeType ParseCollisionShapeType(std::string_view s) {
+            if (s == "Plane") return CollisionShapeType::Plane;
+            if (s == "Sphere") return CollisionShapeType::Sphere;
+            if (s == "Capsule") return CollisionShapeType::Capsule;
+            if (s == "Cylinder") return CollisionShapeType::Cylinder;
+            if (s == "Cone") return CollisionShapeType::Cone;
+            if (s == "ConvexHull") return CollisionShapeType::ConvexHull;
+            if (s == "Mesh") return CollisionShapeType::Mesh;
+            return CollisionShapeType::Box;
+        }
+
     } // namespace
 
     void RegisterSceneComponentCodecs() {
@@ -1450,14 +1475,7 @@ namespace Kite {
             auto cb = MakeBaseCallbacks<CollisionShape3D>("CollisionShape3D", { "CollisionShape" });
             cb.WriteTreeFn = [](const ComponentWriteContext& ctx, ComponentPropertyTree& out) {
                 const auto& cs = ctx.Registry.get<CollisionShape3D>(ctx.Entity);
-                std::string shapeName = "Box";
-                if (cs.ShapeType == CollisionShapeType::Plane) shapeName = "Plane";
-                else if (cs.ShapeType == CollisionShapeType::Sphere) shapeName = "Sphere";
-                else if (cs.ShapeType == CollisionShapeType::Capsule) shapeName = "Capsule";
-                else if (cs.ShapeType == CollisionShapeType::Cylinder) shapeName = "Cylinder";
-                else if (cs.ShapeType == CollisionShapeType::Cone) shapeName = "Cone";
-                else if (cs.ShapeType == CollisionShapeType::ConvexHull) shapeName = "ConvexHull";
-                else if (cs.ShapeType == CollisionShapeType::Mesh) shapeName = "Mesh";
+                const std::string shapeName = CollisionShapeTypeToString(cs.ShapeType);
 
                 float friction = cs.Friction;
                 float restitution = cs.Restitution;
@@ -1492,15 +1510,7 @@ namespace Kite {
             cb.ReadTreeFn = [](const ComponentReadContext& ctx, const ComponentPropertyTree& tree) {
                 auto& cs = EnsureComp<CollisionShape3D>(ctx.Registry, ctx.Entity);
                 if (const auto* p = FindProp(tree, "ShapeType")) {
-                    const auto& s = p->AsString();
-                    if (s == "Plane") cs.ShapeType = CollisionShapeType::Plane;
-                    else if (s == "Sphere") cs.ShapeType = CollisionShapeType::Sphere;
-                    else if (s == "Capsule") cs.ShapeType = CollisionShapeType::Capsule;
-                    else if (s == "Cylinder") cs.ShapeType = CollisionShapeType::Cylinder;
-                    else if (s == "Cone") cs.ShapeType = CollisionShapeType::Cone;
-                    else if (s == "ConvexHull") cs.ShapeType = CollisionShapeType::ConvexHull;
-                    else if (s == "Mesh") cs.ShapeType = CollisionShapeType::Mesh;
-                    else cs.ShapeType = CollisionShapeType::Box;
+                    cs.ShapeType = ParseCollisionShapeType(p->AsString());
                 }
                 if (const auto* p = FindProp(tree, "HalfExtent")) cs.HalfExtent = p->AsVec3(cs.HalfExtent);
                 if (const auto* p = FindProp(tree, "Radius")) cs.Radius = p->AsFloat(cs.Radius);
@@ -2600,6 +2610,159 @@ namespace Kite {
             };
             codecs.RegisterCodec(std::make_unique<PropertyComponentCodec>(std::move(cb)));
         }
+
+        // 29. CompoundCollider3D
+        RegisterSimpleTreeCodec<CompoundCollider3D>(
+            codecs, "CompoundCollider3D",
+            [](const ComponentWriteContext&, const CompoundCollider3D& cc, ComponentPropertyTree& out) {
+                out.Properties["AllowRuntimeShapeMutation"] = PropertyValue::FromBool(cc.AllowRuntimeShapeMutation);
+                out.Properties["SubShapeCount"] = PropertyValue::FromUInt64(cc.SubShapes.size());
+                for (size_t i = 0; i < cc.SubShapes.size(); ++i) {
+                    const auto& sub = cc.SubShapes[i];
+                    const std::string p = "SubShapes[" + std::to_string(i) + "].";
+                    out.Properties[p + "ShapeType"] = PropertyValue::FromString(CollisionShapeTypeToString(sub.ShapeType));
+                    out.Properties[p + "HalfExtent"] = PropertyValue::FromVec3(sub.HalfExtent);
+                    out.Properties[p + "Radius"] = PropertyValue::FromFloat(sub.Radius);
+                    out.Properties[p + "HalfHeight"] = PropertyValue::FromFloat(sub.HalfHeight);
+                    out.Properties[p + "CapsuleAxis"] = PropertyValue::FromUInt64(static_cast<u64>(sub.CapsuleAxis));
+                    out.Properties[p + "Offset"] = PropertyValue::FromVec3(sub.Offset);
+                    out.Properties[p + "Rotation"] = PropertyValue::FromQuat(sub.Rotation);
+                    out.Properties[p + "Friction"] = PropertyValue::FromFloat(sub.Friction);
+                    out.Properties[p + "Restitution"] = PropertyValue::FromFloat(sub.Restitution);
+                    out.Properties[p + "Density"] = PropertyValue::FromFloat(sub.Density);
+                    out.Properties[p + "FrictionCombine"] = PropertyValue::FromString(PhysicsMaterial::CombineModeToString(sub.FrictionCombine));
+                    out.Properties[p + "RestitutionCombine"] = PropertyValue::FromString(PhysicsMaterial::CombineModeToString(sub.RestitutionCombine));
+                    out.Properties[p + "SurfaceTag"] = PropertyValue::FromString(sub.SurfaceTag.empty() ? "Default" : sub.SurfaceTag);
+                    out.Properties[p + "PhysicsMaterialPath"] = PropertyValue::FromString(sub.PhysicsMaterialPath);
+                    out.Properties[p + "PhysicsMaterialAsset"] = PropertyValue::FromUInt64(static_cast<u64>(sub.PhysicsMaterialAsset));
+                    out.Properties[p + "CookedShapePath"] = PropertyValue::FromString(sub.CookedShapePath);
+                    out.Properties[p + "IsTrigger"] = PropertyValue::FromBool(sub.IsTrigger);
+                    out.Properties[p + "SubShapeTag"] = PropertyValue::FromString(sub.SubShapeTag);
+                }
+            },
+            [](const ComponentReadContext&, const ComponentPropertyTree& tree, CompoundCollider3D& cc) {
+                if (const auto* p = FindProp(tree, "AllowRuntimeShapeMutation")) {
+                    cc.AllowRuntimeShapeMutation = p->AsBool(cc.AllowRuntimeShapeMutation);
+                }
+                if (const auto* p = FindProp(tree, "SubShapeCount")) {
+                    const size_t cnt = static_cast<size_t>(std::min<u64>(p->AsUInt64(0), 256ull));
+                    cc.SubShapes.resize(cnt);
+                }
+                for (const auto& [path, val] : tree.Properties) {
+                    if (!path.starts_with("SubShapes[")) continue;
+                    const size_t closeBracket = path.find("].", 10);
+                    if (closeBracket == std::string::npos) continue;
+                    size_t idx = 0;
+                    try { idx = std::stoul(path.substr(10, closeBracket - 10)); } catch (...) { continue; }
+                    if (idx >= 256) continue;
+                    if (idx >= cc.SubShapes.size()) cc.SubShapes.resize(idx + 1);
+                    auto& sub = cc.SubShapes[idx];
+                    const std::string_view rem = std::string_view(path).substr(closeBracket + 2);
+                    if (rem == "ShapeType") sub.ShapeType = ParseCollisionShapeType(val.AsString());
+                    else if (rem == "HalfExtent") sub.HalfExtent = val.AsVec3(sub.HalfExtent);
+                    else if (rem == "Radius") sub.Radius = val.AsFloat(sub.Radius);
+                    else if (rem == "HalfHeight") sub.HalfHeight = val.AsFloat(sub.HalfHeight);
+                    else if (rem == "CapsuleAxis") sub.CapsuleAxis = static_cast<u8>(std::min<u64>(val.AsUInt64(sub.CapsuleAxis), 2ull));
+                    else if (rem == "Offset") sub.Offset = val.AsVec3(sub.Offset);
+                    else if (rem == "Rotation") sub.Rotation = val.AsQuat(sub.Rotation);
+                    else if (rem == "Friction") sub.Friction = val.AsFloat(sub.Friction);
+                    else if (rem == "Restitution") sub.Restitution = val.AsFloat(sub.Restitution);
+                    else if (rem == "Density") sub.Density = val.AsFloat(sub.Density);
+                    else if (rem == "FrictionCombine") {
+                        PhysicsCombineMode m = sub.FrictionCombine;
+                        if (PhysicsMaterial::CombineModeFromString(val.AsString(), m)) sub.FrictionCombine = m;
+                    } else if (rem == "RestitutionCombine") {
+                        PhysicsCombineMode m = sub.RestitutionCombine;
+                        if (PhysicsMaterial::CombineModeFromString(val.AsString(), m)) sub.RestitutionCombine = m;
+                    } else if (rem == "SurfaceTag") sub.SurfaceTag = val.AsString();
+                    else if (rem == "PhysicsMaterialPath") sub.PhysicsMaterialPath = val.AsString();
+                    else if (rem == "PhysicsMaterialAsset") sub.PhysicsMaterialAsset = UUID(val.AsUInt64(0));
+                    else if (rem == "CookedShapePath") sub.CookedShapePath = val.AsString();
+                    else if (rem == "IsTrigger") sub.IsTrigger = val.AsBool(sub.IsTrigger);
+                    else if (rem == "SubShapeTag") sub.SubShapeTag = val.AsString();
+                }
+            },
+            [](const CompoundCollider3D& cc, std::ostream& out) {
+                out << "    CompoundCollider3D:\n";
+                out << "      AllowRuntimeShapeMutation: " << (cc.AllowRuntimeShapeMutation ? "true" : "false") << "\n";
+                out << "      SubShapeCount: " << cc.SubShapes.size() << "\n";
+                for (size_t i = 0; i < cc.SubShapes.size(); ++i) {
+                    const auto& sub = cc.SubShapes[i];
+                    const std::string p = "SubShape_" + std::to_string(i) + "_";
+                    out << "      " << p << "ShapeType: " << CollisionShapeTypeToString(sub.ShapeType) << "\n";
+                    CodecYaml::WriteVec3(out, p + "HalfExtent", sub.HalfExtent);
+                    out << "      " << p << "Radius: " << sub.Radius << "\n";
+                    out << "      " << p << "HalfHeight: " << sub.HalfHeight << "\n";
+                    out << "      " << p << "CapsuleAxis: " << static_cast<u64>(sub.CapsuleAxis) << "\n";
+                    CodecYaml::WriteVec3(out, p + "Offset", sub.Offset);
+                    CodecYaml::WriteQuat(out, p + "Rotation", sub.Rotation);
+                    out << "      " << p << "Friction: " << sub.Friction << "\n";
+                    out << "      " << p << "Restitution: " << sub.Restitution << "\n";
+                    out << "      " << p << "Density: " << sub.Density << "\n";
+                    out << "      " << p << "FrictionCombine: " << PhysicsMaterial::CombineModeToString(sub.FrictionCombine) << "\n";
+                    out << "      " << p << "RestitutionCombine: " << PhysicsMaterial::CombineModeToString(sub.RestitutionCombine) << "\n";
+                    out << "      " << p << "SurfaceTag: " << (sub.SurfaceTag.empty() ? "Default" : sub.SurfaceTag) << "\n";
+                    if (!sub.PhysicsMaterialPath.empty()) {
+                        out << "      " << p << "PhysicsMaterialPath: " << sub.PhysicsMaterialPath << "\n";
+                    }
+                    if (static_cast<u64>(sub.PhysicsMaterialAsset) != 0ull) {
+                        out << "      " << p << "PhysicsMaterialAsset: " << static_cast<u64>(sub.PhysicsMaterialAsset) << "\n";
+                    }
+                    if (!sub.CookedShapePath.empty()) {
+                        out << "      " << p << "CookedShapePath: " << sub.CookedShapePath << "\n";
+                    }
+                    out << "      " << p << "IsTrigger: " << (sub.IsTrigger ? "true" : "false") << "\n";
+                    if (!sub.SubShapeTag.empty()) {
+                        out << "      " << p << "SubShapeTag: " << sub.SubShapeTag << "\n";
+                    }
+                }
+            },
+            [](const std::string& trimmed, CompoundCollider3D& cc) {
+                std::string k, v;
+                if (!CodecYaml::TrySplitKeyValue(trimmed, k, v)) return;
+                try {
+                    if (k == "AllowRuntimeShapeMutation") {
+                        bool b = false;
+                        if (CodecYaml::ParseBool(v, b)) cc.AllowRuntimeShapeMutation = b;
+                    } else if (k == "SubShapeCount") {
+                        const size_t cnt = static_cast<size_t>(std::min<u64>(std::stoull(v), 256ull));
+                        cc.SubShapes.resize(cnt);
+                    } else if (k.rfind("SubShape_", 0) == 0) {
+                        const size_t us = k.find('_', 9);
+                        if (us == std::string::npos) return;
+                        const size_t idx = static_cast<size_t>(std::stoul(k.substr(9, us - 9)));
+                        if (idx >= 256) return;
+                        if (idx >= cc.SubShapes.size()) cc.SubShapes.resize(idx + 1);
+                        auto& sub = cc.SubShapes[idx];
+                        const std::string_view rem = std::string_view(k).substr(us + 1);
+                        glm::vec3 v3{ 0.0f };
+                        glm::quat q{ 1.0f, 0.0f, 0.0f, 0.0f };
+                        bool b = false;
+                        if (rem == "ShapeType") sub.ShapeType = ParseCollisionShapeType(v);
+                        else if (rem == "HalfExtent" && CodecYaml::ParseVec3(v, v3)) sub.HalfExtent = v3;
+                        else if (rem == "Radius") sub.Radius = std::stof(v);
+                        else if (rem == "HalfHeight") sub.HalfHeight = std::stof(v);
+                        else if (rem == "CapsuleAxis") sub.CapsuleAxis = static_cast<u8>(std::min<u64>(std::stoull(v), 2ull));
+                        else if (rem == "Offset" && CodecYaml::ParseVec3(v, v3)) sub.Offset = v3;
+                        else if (rem == "Rotation" && CodecYaml::ParseQuat(v, q)) sub.Rotation = q;
+                        else if (rem == "Friction") sub.Friction = std::stof(v);
+                        else if (rem == "Restitution") sub.Restitution = std::stof(v);
+                        else if (rem == "Density") sub.Density = std::stof(v);
+                        else if (rem == "FrictionCombine") {
+                            PhysicsCombineMode m = sub.FrictionCombine;
+                            if (PhysicsMaterial::CombineModeFromString(v, m)) sub.FrictionCombine = m;
+                        } else if (rem == "RestitutionCombine") {
+                            PhysicsCombineMode m = sub.RestitutionCombine;
+                            if (PhysicsMaterial::CombineModeFromString(v, m)) sub.RestitutionCombine = m;
+                        } else if (rem == "SurfaceTag") sub.SurfaceTag = v;
+                        else if (rem == "PhysicsMaterialPath") sub.PhysicsMaterialPath = v;
+                        else if (rem == "PhysicsMaterialAsset") sub.PhysicsMaterialAsset = UUID(std::stoull(v));
+                        else if (rem == "CookedShapePath") sub.CookedShapePath = v;
+                        else if (rem == "IsTrigger" && CodecYaml::ParseBool(v, b)) sub.IsTrigger = b;
+                        else if (rem == "SubShapeTag") sub.SubShapeTag = v;
+                    }
+                } catch (...) {}
+            });
     }
 
 } // namespace Kite

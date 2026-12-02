@@ -41,11 +41,13 @@ namespace Kite::JoltDetail {
         JPH_ADD_ATTRIBUTE(KiteJoltMaterial, mDensity)
         JPH_ADD_ATTRIBUTE(KiteJoltMaterial, mFrictionCombineRaw)
         JPH_ADD_ATTRIBUTE(KiteJoltMaterial, mRestitutionCombineRaw)
+        JPH_ADD_ATTRIBUTE(KiteJoltMaterial, mIsTrigger)
     }
 
     KiteJoltMaterial::KiteJoltMaterial(const Kite::PhysicsMaterial& mat,
                                        uint64_t assetID,
-                                       uint32_t resolvedSurfaceTagId)
+                                       uint32_t resolvedSurfaceTagId,
+                                       bool isTrigger)
         : mDebugName(mat.Name.empty() ? (mat.SurfaceTag.empty() ? "Default" : mat.SurfaceTag.c_str()) : mat.Name.c_str())
         , mAssetID(assetID)
         , mSurfaceTag(mat.SurfaceTag.empty() ? "Default" : mat.SurfaceTag.c_str())
@@ -57,13 +59,14 @@ namespace Kite::JoltDetail {
         , mRestitution(std::isfinite(mat.Restitution) ? std::clamp(mat.Restitution, 0.0f, 1.0f) : 0.0f)
         , mDensity((std::isfinite(mat.Density) && mat.Density > 0.0f) ? mat.Density : 1000.0f)
         , mFrictionCombineRaw(static_cast<JPH::uint8>(mat.FrictionCombine))
-        , mRestitutionCombineRaw(static_cast<JPH::uint8>(mat.RestitutionCombine)) {
+        , mRestitutionCombineRaw(static_cast<JPH::uint8>(mat.RestitutionCombine))
+        , mIsTrigger(isTrigger) {
         mDebugColor = DebugColorForTagId(mSurfaceTagId, mat);
     }
 
-    JPH::RefConst<KiteJoltMaterial> KiteJoltMaterial::CreateFrom(const Kite::PhysicsMaterial& mat, uint64_t assetID) {
+    JPH::RefConst<KiteJoltMaterial> KiteJoltMaterial::CreateFrom(const Kite::PhysicsMaterial& mat, uint64_t assetID, bool isTrigger) {
         const uint32_t tagId = Kite::SurfaceTagRegistry::Get().Register(mat.SurfaceTag);
-        return new KiteJoltMaterial(mat, assetID, tagId);
+        return new KiteJoltMaterial(mat, assetID, tagId, isTrigger);
     }
 
     void KiteJoltMaterial::RegisterWithJoltFactory() {
@@ -85,6 +88,7 @@ namespace Kite::JoltDetail {
         inStream.Write(mDensity);
         inStream.Write(mFrictionCombineRaw);
         inStream.Write(mRestitutionCombineRaw);
+        inStream.Write(mIsTrigger);
     }
 
     void KiteJoltMaterial::RestoreBinaryState(JPH::StreamIn& inStream) {
@@ -100,6 +104,7 @@ namespace Kite::JoltDetail {
         inStream.Read(mDensity);
         inStream.Read(mFrictionCombineRaw);
         inStream.Read(mRestitutionCombineRaw);
+        inStream.Read(mIsTrigger);
 
         if (mSurfaceTagId != 0u && !mSurfaceTag.empty()) {
             Kite::SurfaceTagRegistry::Get().Register(std::string_view(mSurfaceTag.data(), mSurfaceTag.size()));

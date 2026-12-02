@@ -552,7 +552,8 @@ namespace Kite {
                 if (m_Scene->GetRegistry().all_of<CharacterControllerComponent>(entityID)) {
                     continue;
                 }
-                if (!m_Scene->GetRegistry().all_of<CollisionShape3D>(entityID)) {
+                if (!m_Scene->GetRegistry().all_of<CollisionShape3D>(entityID) &&
+                    !ScenePhysicsBridge::HasAnyColliderShape(*m_Scene, entityID)) {
                     const auto& tc = rbView.get<TransformComponent>(entityID);
                     CollisionShapeType shapeType = CollisionShapeType::Box;
                     const glm::vec3 halfExtent = glm::max(tc.Scale * 0.5f, glm::vec3(0.01f));

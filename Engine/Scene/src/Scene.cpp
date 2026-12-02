@@ -127,6 +127,13 @@ namespace Kite {
             }
         }
 
+        entt::entity parentBeforeDestroy = entt::null;
+        if (entity.HasComponent<HierarchyComponent>()) {
+            parentBeforeDestroy = entity.GetComponent<HierarchyComponent>().Parent;
+        }
+        const bool hadChildCollider = !m_Registry.all_of<RigidBody3D>(entityID) &&
+            (m_Registry.all_of<CollisionShape3D>(entityID) || m_Registry.all_of<CompoundCollider3D>(entityID));
+
         // 2. Concrete subsystem teardown
         DestroyExtensions(entity);
         ScenePhysicsBridge::TeardownEntityPhysics(*this, entityID, pScene);
@@ -136,6 +143,12 @@ namespace Kite {
 
         // 3. Delegate to generic SceneData data destruction
         DestroyEntityData(entity, false);
+        if (pScene && hadChildCollider && parentBeforeDestroy != entt::null && m_Registry.valid(parentBeforeDestroy)) {
+            const entt::entity owner = ScenePhysicsBridge::FindOwningRigidBodyEntity(*this, parentBeforeDestroy);
+            if (owner != entt::null && !m_Destroying.contains(owner)) {
+                ScenePhysicsBridge::RebuildBodyForEntity(*this, owner, pScene);
+            }
+        }
         m_Destroying.erase(entityID);
     }
 
@@ -227,6 +240,8 @@ namespace Kite {
         m_TickMovedEntities.clear();
         m_DormantEntities.clear();
         m_PendingPhysicsAttachRetry.clear();
+        m_PendingPhysicsEntities.clear();
+        m_PendingPhysicsRebuildEntities.clear();
         if (m_TransformHistory) m_TransformHistory->Clear();
         if (m_Significance) m_Significance->ResetSession();
     }
@@ -620,6 +635,8 @@ namespace Kite {
         InvalidateFixedTickContinuity();
         m_DormantEntities.clear();
         m_PendingPhysicsAttachRetry.clear();
+        m_PendingPhysicsEntities.clear();
+        m_PendingPhysicsRebuildEntities.clear();
         m_PresentationPoseCache.reset();
         m_PresentationCameraHint = {};
         if (m_Significance) m_Significance->ResetSession();
@@ -878,6 +895,9 @@ namespace Kite {
         m_DormantEntities.clear();
         m_PendingPhysicsAttachRetry.clear();
         m_PendingPhysicsEntities.clear();
+        m_PendingPhysicsRebuildEntities.clear();
+        m_PendingPhysicsEntities.clear();
+        m_PendingPhysicsRebuildEntities.clear();
         m_PresentationPoseCache.reset();
         m_PresentationCameraHint = {};
         if (m_Significance) m_Significance->ResetSession();
@@ -989,8 +1009,18 @@ namespace Kite {
     void Scene::BeforeComponentRemove(entt::entity entity, entt::id_type type) {
         ++m_SceneGeneration;
         if (type == entt::type_hash<ScriptStackComponent>::value()) SceneScriptBridge::TeardownEntityScript(*this, entity);
-        if (type == entt::type_hash<RigidBody3D>::value() || type == entt::type_hash<CollisionShape3D>::value())
+        if (type == entt::type_hash<RigidBody3D>::value()) {
             ScenePhysicsBridge::TeardownEntityPhysics(*this, entity, m_RuntimePhysicsScene);
+        } else if (type == entt::type_hash<CollisionShape3D>::value() ||
+                   type == entt::type_hash<CompoundCollider3D>::value()) {
+            const entt::entity owner = ScenePhysicsBridge::FindOwningRigidBodyEntity(*this, entity);
+            if (owner == entity) {
+                ScenePhysicsBridge::TeardownEntityPhysics(*this, entity, m_RuntimePhysicsScene);
+            }
+            if (m_RuntimePhysicsScene && owner != entt::null) {
+                m_PendingPhysicsRebuildEntities.insert(owner);
+            }
+        }
         if (type == entt::type_hash<CharacterControllerComponent>::value())
             SceneCharacterBridge::TeardownEntityCharacter(*this, entity);
         if (type == entt::type_hash<VFXComponent>::value() || type == entt::type_hash<CharacterVFXComponent>::value()) {
@@ -1003,13 +1033,32 @@ namespace Kite {
 
     void Scene::AfterComponentAdd(entt::entity entity, entt::id_type type) {
         ++m_SceneGeneration;
-        if (m_RuntimePhysicsScene && (type == entt::type_hash<RigidBody3D>::value() || type == entt::type_hash<CollisionShape3D>::value()))
+        if (!m_RuntimePhysicsScene) return;
+        if (type == entt::type_hash<RigidBody3D>::value()) {
             m_PendingPhysicsEntities.insert(entity);
+        } else if (type == entt::type_hash<CollisionShape3D>::value() ||
+                   type == entt::type_hash<CompoundCollider3D>::value()) {
+            const entt::entity owner = ScenePhysicsBridge::FindOwningRigidBodyEntity(*this, entity);
+            if (owner != entt::null) {
+                if (owner != entity ||
+                    (m_Registry.all_of<RigidBody3D>(owner) && !m_Registry.get<RigidBody3D>(owner).RuntimeBodyID.IsInvalid())) {
+                    m_PendingPhysicsRebuildEntities.insert(owner);
+                } else {
+                    m_PendingPhysicsEntities.insert(owner);
+                }
+            }
+        }
     }
 
     void Scene::OnCommandsApplied() {
+        auto rebuilds = std::move(m_PendingPhysicsRebuildEntities);
+        m_PendingPhysicsRebuildEntities.clear();
         auto pending = std::move(m_PendingPhysicsEntities);
         m_PendingPhysicsEntities.clear();
+        for (auto entity : rebuilds) {
+            pending.erase(entity);
+            ScenePhysicsBridge::RebuildBodyForEntity(*this, entity, m_RuntimePhysicsScene);
+        }
         for (auto entity : pending) ScenePhysicsBridge::CreateBodyForEntity(*this, entity, m_RuntimePhysicsScene);
     }
 
@@ -1028,6 +1077,13 @@ namespace Kite {
             }
         }
         ScenePhysicsBridge::SyncEntityState(*this, handle, m_RuntimePhysicsScene);
+        if (m_RuntimePhysicsScene && !m_Registry.all_of<RigidBody3D>(handle) &&
+            (m_Registry.all_of<CollisionShape3D>(handle) || m_Registry.all_of<CompoundCollider3D>(handle))) {
+            const entt::entity owner = ScenePhysicsBridge::FindOwningRigidBodyEntity(*this, handle);
+            if (owner != entt::null && !m_Destroying.contains(owner)) {
+                ScenePhysicsBridge::RebuildBodyForEntity(*this, owner, m_RuntimePhysicsScene);
+            }
+        }
         SceneCharacterBridge::SyncEntityState(*this, handle);
         SceneAudioBridge::SyncEntityState(*this, handle);
         SceneScriptBridge::SyncEntityState(*this, handle);
@@ -1042,6 +1098,30 @@ namespace Kite {
 
     void Scene::OnEntityHierarchyChanged(entt::entity entity) {
         if (m_TransformHistory) m_TransformHistory->NotifyEntityDiscontinuity(entity);
+        if (m_RuntimePhysicsScene && m_Registry.valid(entity) && !m_Registry.all_of<RigidBody3D>(entity)) {
+            const entt::entity owner = ScenePhysicsBridge::FindOwningRigidBodyEntity(*this, entity);
+            if (owner != entt::null && owner != entity && !m_Destroying.contains(owner)) {
+                ScenePhysicsBridge::RebuildBodyForEntity(*this, owner, m_RuntimePhysicsScene);
+            }
+        }
+    }
+
+    void Scene::OnEntityReparented(entt::entity child, entt::entity previousParent, entt::entity newParent) {
+        (void)newParent;
+        if (m_TransformHistory) m_TransformHistory->NotifyEntityDiscontinuity(child);
+        if (!m_RuntimePhysicsScene || !m_Registry.valid(child) || m_Registry.all_of<RigidBody3D>(child)) {
+            return;
+        }
+        if (previousParent != entt::null && m_Registry.valid(previousParent)) {
+            const entt::entity prevOwner = ScenePhysicsBridge::FindOwningRigidBodyEntity(*this, previousParent);
+            if (prevOwner != entt::null && !m_Destroying.contains(prevOwner)) {
+                ScenePhysicsBridge::RebuildBodyForEntity(*this, prevOwner, m_RuntimePhysicsScene);
+            }
+        }
+        const entt::entity newOwner = ScenePhysicsBridge::FindOwningRigidBodyEntity(*this, child);
+        if (newOwner != entt::null && newOwner != child && !m_Destroying.contains(newOwner)) {
+            ScenePhysicsBridge::RebuildBodyForEntity(*this, newOwner, m_RuntimePhysicsScene);
+        }
     }
 
 }

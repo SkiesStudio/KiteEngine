@@ -29,10 +29,12 @@ namespace Kite::JoltDetail {
         KiteJoltMaterial() = default;
         explicit KiteJoltMaterial(const Kite::PhysicsMaterial& mat,
                                   uint64_t assetID = 0,
-                                  uint32_t resolvedSurfaceTagId = 0);
+                                  uint32_t resolvedSurfaceTagId = 0,
+                                  bool isTrigger = false);
 
         static JPH::RefConst<KiteJoltMaterial> CreateFrom(const Kite::PhysicsMaterial& mat,
-                                                          uint64_t assetID = 0);
+                                                          uint64_t assetID = 0,
+                                                          bool isTrigger = false);
         static void RegisterWithJoltFactory();
 
         uint64_t GetAssetID() const { return mAssetID; }
@@ -43,6 +45,7 @@ namespace Kite::JoltDetail {
         float GetFriction() const { return mFriction; }
         float GetRestitution() const { return mRestitution; }
         float GetDensity() const { return mDensity; }
+        bool IsTrigger() const { return mIsTrigger; }
         PhysicsCombineMode GetFrictionCombine() const {
             return static_cast<PhysicsCombineMode>(mFrictionCombineRaw);
         }
@@ -71,6 +74,7 @@ namespace Kite::JoltDetail {
         float mDensity = 1000.0f;
         JPH::uint8 mFrictionCombineRaw = static_cast<JPH::uint8>(PhysicsCombineMode::Average);
         JPH::uint8 mRestitutionCombineRaw = static_cast<JPH::uint8>(PhysicsCombineMode::Max);
+        bool mIsTrigger = false;
     };
 
 } // namespace Kite::JoltDetail

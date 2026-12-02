@@ -295,8 +295,14 @@ namespace Kite {
                     registry.try_get<AnimatorComponent>(handle));
             }
             if (physicsScene) {
-                ScenePhysicsBridge::TeardownEntityPhysics(scene, handle, physicsScene);
-                ScenePhysicsBridge::CreateBodyForEntity(scene, handle, physicsScene);
+                const entt::entity physicsTarget = (registry.all_of<RigidBody3D>(handle))
+                    ? handle
+                    : ScenePhysicsBridge::FindOwningRigidBodyEntity(scene, handle);
+                if (physicsTarget != entt::null && registry.valid(physicsTarget)) {
+                    ScenePhysicsBridge::RebuildBodyForEntity(scene, physicsTarget, physicsScene);
+                } else {
+                    ScenePhysicsBridge::TeardownEntityPhysics(scene, handle, physicsScene);
+                }
             }
         }
 
@@ -742,8 +748,13 @@ namespace Kite {
             const auto& propOps = isUndo ? diff.ReversePropertyOps : diff.ForwardPropertyOps;
 
             for (const auto& [compName, _] : compsToRemove) {
-                if (physicsScene && (compName == "RigidBody3D" || compName == "CollisionShape3D")) {
-                    ScenePhysicsBridge::TeardownEntityPhysics(scene, handle, physicsScene);
+                if (physicsScene && (compName == "RigidBody3D" || compName == "CollisionShape3D" || compName == "CompoundCollider3D")) {
+                    const entt::entity physicsTarget = (compName == "RigidBody3D" || registry.all_of<RigidBody3D>(handle))
+                        ? handle
+                        : ScenePhysicsBridge::FindOwningRigidBodyEntity(scene, handle);
+                    if (physicsTarget != entt::null) {
+                        ScenePhysicsBridge::TeardownEntityPhysics(scene, physicsTarget, physicsScene);
+                    }
                 }
                 if (const auto reg = ComponentCodecRegistry::Get().FindCodec(compName);
                     reg && reg->Codec && reg->Codec->HasComponent(registry, handle)) {

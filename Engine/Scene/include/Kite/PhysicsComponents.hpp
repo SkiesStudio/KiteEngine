@@ -5,6 +5,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <string>
+#include <vector>
 
 namespace Kite {
 
@@ -95,5 +96,76 @@ namespace Kite {
             : RuntimeBodyID(bodyId), IsDynamic(isDynamic), MotionType(isDynamic ? BodyMotionType::Dynamic : BodyMotionType::Static) {}
     };
     using RigidBodyComponent = RigidBody3D; // Backward compatibility alias
+
+    struct CompoundSubShapeEntry {
+        CollisionShapeType ShapeType = CollisionShapeType::Box;
+        glm::vec3 HalfExtent{ 0.5f };
+        float Radius = 0.5f;
+        float HalfHeight = 0.5f;
+        uint8_t CapsuleAxis = 1; // 0=X, 1=Y, 2=Z
+        glm::vec3 Offset{ 0.0f };
+        glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+        float Friction = 0.5f;
+        float Restitution = 0.0f;
+        float Density = 1000.0f;
+        PhysicsCombineMode FrictionCombine = PhysicsCombineMode::Average;
+        PhysicsCombineMode RestitutionCombine = PhysicsCombineMode::Max;
+        std::string SurfaceTag = "Default";
+        std::string PhysicsMaterialPath;
+        UUID PhysicsMaterialAsset{ 0 };
+        std::string CookedShapePath;
+        bool IsTrigger = false;
+        std::string SubShapeTag;
+
+        CollisionShape3D ToCollisionShape3D() const {
+            CollisionShape3D out(ShapeType);
+            out.HalfExtent = HalfExtent;
+            out.Radius = Radius;
+            out.HalfHeight = HalfHeight;
+            out.CapsuleAxis = CapsuleAxis;
+            out.Offset = Offset;
+            out.Rotation = Rotation;
+            out.Friction = Friction;
+            out.Restitution = Restitution;
+            out.Density = Density;
+            out.FrictionCombine = FrictionCombine;
+            out.RestitutionCombine = RestitutionCombine;
+            out.SurfaceTag = SurfaceTag;
+            out.PhysicsMaterialPath = PhysicsMaterialPath;
+            out.PhysicsMaterialAsset = PhysicsMaterialAsset;
+            out.CookedShapePath = CookedShapePath;
+            out.IsTrigger = IsTrigger;
+            return out;
+        }
+
+        static CompoundSubShapeEntry FromCollisionShape3D(const CollisionShape3D& cs, std::string subShapeTag = {}) {
+            CompoundSubShapeEntry entry;
+            entry.ShapeType = cs.ShapeType;
+            entry.HalfExtent = cs.HalfExtent;
+            entry.Radius = cs.Radius;
+            entry.HalfHeight = cs.HalfHeight;
+            entry.CapsuleAxis = cs.CapsuleAxis;
+            entry.Offset = cs.Offset;
+            entry.Rotation = cs.Rotation;
+            entry.Friction = cs.Friction;
+            entry.Restitution = cs.Restitution;
+            entry.Density = cs.Density;
+            entry.FrictionCombine = cs.FrictionCombine;
+            entry.RestitutionCombine = cs.RestitutionCombine;
+            entry.SurfaceTag = cs.SurfaceTag;
+            entry.PhysicsMaterialPath = cs.PhysicsMaterialPath;
+            entry.PhysicsMaterialAsset = cs.PhysicsMaterialAsset;
+            entry.CookedShapePath = cs.CookedShapePath;
+            entry.IsTrigger = cs.IsTrigger;
+            entry.SubShapeTag = std::move(subShapeTag);
+            return entry;
+        }
+    };
+
+    struct CompoundCollider3D {
+        using SubShapeEntry = CompoundSubShapeEntry;
+        std::vector<SubShapeEntry> SubShapes;
+        bool AllowRuntimeShapeMutation = false;
+    };
 
 } // namespace Kite

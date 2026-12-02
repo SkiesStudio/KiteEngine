@@ -117,37 +117,55 @@ namespace Kite {
                                               JPH::RVec3Arg inBaseOffset,
                                               const JPH::CollideShapeResult& inCollisionResult) override {
             const auto cb = GetValidateCallbackSnapshot();
-            if (!cb || !(*cb)) {
-                return JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+            if (cb && *cb) {
+                PhysicsContactValidateQuery query;
+                query.BodyA = inBody1.GetID();
+                query.BodyB = inBody2.GetID();
+                query.UserDataA = inBody1.GetUserData();
+                query.UserDataB = inBody2.GetUserData();
+                query.PositionA = ToGlm(JPH::Vec3(inBody1.GetPosition()));
+                query.PositionB = ToGlm(JPH::Vec3(inBody2.GetPosition()));
+                query.LinearVelocityA = ToGlm(inBody1.GetLinearVelocity());
+                query.LinearVelocityB = ToGlm(inBody2.GetLinearVelocity());
+                query.ContactPointA = ToGlm(JPH::Vec3(inBaseOffset) + inCollisionResult.mContactPointOn1);
+                query.ContactPointB = ToGlm(JPH::Vec3(inBaseOffset) + inCollisionResult.mContactPointOn2);
+                const float penLenSq = inCollisionResult.mPenetrationAxis.LengthSq();
+                query.SeparationNormalForA = (penLenSq > 1e-12f)
+                    ? glm::normalize(-ToGlm(inCollisionResult.mPenetrationAxis))
+                    : glm::vec3(0.0f, 1.0f, 0.0f);
+                query.PenetrationDepth = inCollisionResult.mPenetrationDepth;
+                query.SubShapeIndexA = inCollisionResult.mSubShapeID1.GetValue();
+                query.SubShapeIndexB = inCollisionResult.mSubShapeID2.GetValue();
+                query.LayerA = Layers::GetGameLayer(inBody1.GetObjectLayer());
+                query.LayerB = Layers::GetGameLayer(inBody2.GetObjectLayer());
+                query.IsDynamicA = inBody1.IsDynamic();
+                query.IsKinematicA = inBody1.IsKinematic();
+                query.IsSensorA = inBody1.IsSensor();
+                query.IsDynamicB = inBody2.IsDynamic();
+                query.IsKinematicB = inBody2.IsKinematic();
+                query.IsSensorB = inBody2.IsSensor();
+                const JPH::ValidateResult cbRes = (*cb)(query);
+                if (cbRes != JPH::ValidateResult::AcceptAllContactsForThisBodyPair &&
+                    cbRes != JPH::ValidateResult::AcceptContact) {
+                    return cbRes;
+                }
             }
 
-            PhysicsContactValidateQuery query;
-            query.BodyA = inBody1.GetID();
-            query.BodyB = inBody2.GetID();
-            query.UserDataA = inBody1.GetUserData();
-            query.UserDataB = inBody2.GetUserData();
-            query.PositionA = ToGlm(JPH::Vec3(inBody1.GetPosition()));
-            query.PositionB = ToGlm(JPH::Vec3(inBody2.GetPosition()));
-            query.LinearVelocityA = ToGlm(inBody1.GetLinearVelocity());
-            query.LinearVelocityB = ToGlm(inBody2.GetLinearVelocity());
-            query.ContactPointA = ToGlm(JPH::Vec3(inBaseOffset) + inCollisionResult.mContactPointOn1);
-            query.ContactPointB = ToGlm(JPH::Vec3(inBaseOffset) + inCollisionResult.mContactPointOn2);
-            const float penLenSq = inCollisionResult.mPenetrationAxis.LengthSq();
-            query.SeparationNormalForA = (penLenSq > 1e-12f)
-                ? glm::normalize(-ToGlm(inCollisionResult.mPenetrationAxis))
-                : glm::vec3(0.0f, 1.0f, 0.0f);
-            query.PenetrationDepth = inCollisionResult.mPenetrationDepth;
-            query.SubShapeIndexA = inCollisionResult.mSubShapeID1.GetValue();
-            query.SubShapeIndexB = inCollisionResult.mSubShapeID2.GetValue();
-            query.LayerA = Layers::GetGameLayer(inBody1.GetObjectLayer());
-            query.LayerB = Layers::GetGameLayer(inBody2.GetObjectLayer());
-            query.IsDynamicA = inBody1.IsDynamic();
-            query.IsKinematicA = inBody1.IsKinematic();
-            query.IsSensorA = inBody1.IsSensor();
-            query.IsDynamicB = inBody2.IsDynamic();
-            query.IsKinematicB = inBody2.IsKinematic();
-            query.IsSensorB = inBody2.IsSensor();
-            return (*cb)(query);
+            if (!inBody1.IsSensor() && !inBody2.IsSensor()) {
+                const JPH::PhysicsMaterial* rawMat1 = inBody1.GetShape()
+                    ? inBody1.GetShape()->GetMaterial(inCollisionResult.mSubShapeID1)
+                    : nullptr;
+                const JPH::PhysicsMaterial* rawMat2 = inBody2.GetShape()
+                    ? inBody2.GetShape()->GetMaterial(inCollisionResult.mSubShapeID2)
+                    : nullptr;
+                const KiteJoltMaterial* kiteMat1 = JPH::DynamicCast<KiteJoltMaterial>(rawMat1);
+                const KiteJoltMaterial* kiteMat2 = JPH::DynamicCast<KiteJoltMaterial>(rawMat2);
+                if ((kiteMat1 && kiteMat1->IsTrigger()) || (kiteMat2 && kiteMat2->IsTrigger())) {
+                    RecordSubShapeTriggerContact(inBody1, inBody2, inBaseOffset, inCollisionResult, kiteMat1, kiteMat2);
+                    return JPH::ValidateResult::RejectContact;
+                }
+            }
+            return JPH::ValidateResult::AcceptContact;
         }
 
         void OnContactAdded(const JPH::Body& inBody1,
@@ -165,7 +183,7 @@ namespace Kite {
         }
 
         void OnContactRemoved(const JPH::SubShapeIDPair& inSubShapePair) override {
-            const PairKey key = MakePairKey(inSubShapePair.GetBody1ID(), inSubShapePair.GetBody2ID());
+            const PairKey key = MakePairKey(inSubShapePair.GetBody1ID(), inSubShapePair.GetBody2ID(), false);
             std::lock_guard<std::mutex> lock(m_Mutex);
             m_PendingJoltRemovals.push_back(key);
         }
@@ -353,12 +371,14 @@ namespace Kite {
         struct PairKey {
             uint32_t Low = 0;
             uint32_t High = 0;
+            uint8_t IsTrigger = 0;
             bool operator==(const PairKey& other) const = default;
         };
 
         struct PairKeyHash {
             size_t operator()(const PairKey& k) const noexcept {
-                return (static_cast<size_t>(k.Low) << 32) ^ static_cast<size_t>(k.High);
+                return ((static_cast<size_t>(k.Low) << 32) ^ static_cast<size_t>(k.High)) ^
+                       (static_cast<size_t>(k.IsTrigger) * 11400714819323198485ull);
             }
         };
 
@@ -393,10 +413,11 @@ namespace Kite {
             bool IsPersisted = false;
         };
 
-        static PairKey MakePairKey(JPH::BodyID a, JPH::BodyID b) {
+        static PairKey MakePairKey(JPH::BodyID a, JPH::BodyID b, bool isTrigger = false) {
             const uint32_t ra = a.GetIndexAndSequenceNumber();
             const uint32_t rb = b.GetIndexAndSequenceNumber();
-            return (ra <= rb) ? PairKey{ ra, rb } : PairKey{ rb, ra };
+            const uint8_t trig = isTrigger ? 1u : 0u;
+            return (ra <= rb) ? PairKey{ ra, rb, trig } : PairKey{ rb, ra, trig };
         }
 
         static PhysicsContactEvent MakeEvent(const PendingRecord& rec, PhysicsContactEventType type) {
@@ -432,11 +453,46 @@ namespace Kite {
             JPH::CollideShapeSettings colSettings;
             colSettings.mMaxSeparationDistance = 0.0f;
             colSettings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
-            JPH::AnyHitCollisionCollector<JPH::CollideShapeCollector> collector;
             const JPH::RVec3 com0 = b0->GetCenterOfMassPosition();
             const JPH::RMat44 comT0 = JPH::RMat44::sRotationTranslation(b0->GetRotation(), JPH::RVec3::sZero());
             const JPH::RMat44 comT1 = JPH::RMat44::sRotationTranslation(
                 b1->GetRotation(), b1->GetCenterOfMassPosition() - com0);
+
+            if (b0->IsSensor() || b1->IsSensor()) {
+                JPH::AnyHitCollisionCollector<JPH::CollideShapeCollector> collector;
+                JPH::CollisionDispatch::sCollideShapeVsShape(
+                    b0->GetShape(),
+                    b1->GetShape(),
+                    JPH::Vec3::sReplicate(1.0f),
+                    JPH::Vec3::sReplicate(1.0f),
+                    comT0.ToMat44(),
+                    comT1.ToMat44(),
+                    JPH::SubShapeIDCreator(),
+                    JPH::SubShapeIDCreator(),
+                    colSettings,
+                    collector);
+                return collector.HadHit();
+            }
+
+            class TriggerSubShapeCollector final : public JPH::CollideShapeCollector {
+            public:
+                TriggerSubShapeCollector(const JPH::Shape* s0, const JPH::Shape* s1) : m_S0(s0), m_S1(s1) {}
+                void AddHit(const JPH::CollideShapeResult& inResult) override {
+                    const auto* km0 = m_S0 ? JPH::DynamicCast<KiteJoltMaterial>(m_S0->GetMaterial(inResult.mSubShapeID1)) : nullptr;
+                    const auto* km1 = m_S1 ? JPH::DynamicCast<KiteJoltMaterial>(m_S1->GetMaterial(inResult.mSubShapeID2)) : nullptr;
+                    if ((km0 && km0->IsTrigger()) || (km1 && km1->IsTrigger())) {
+                        m_HitTrigger = true;
+                        ForceEarlyOut();
+                    }
+                }
+                bool HadTriggerHit() const { return m_HitTrigger; }
+            private:
+                const JPH::Shape* m_S0 = nullptr;
+                const JPH::Shape* m_S1 = nullptr;
+                bool m_HitTrigger = false;
+            };
+
+            TriggerSubShapeCollector collector(b0->GetShape(), b1->GetShape());
             JPH::CollisionDispatch::sCollideShapeVsShape(
                 b0->GetShape(),
                 b1->GetShape(),
@@ -448,7 +504,42 @@ namespace Kite {
                 JPH::SubShapeIDCreator(),
                 colSettings,
                 collector);
-            return collector.HadHit();
+            return collector.HadTriggerHit();
+        }
+
+        void RecordSubShapeTriggerContact(const JPH::Body& inBody1,
+                                          const JPH::Body& inBody2,
+                                          JPH::RVec3Arg inBaseOffset,
+                                          const JPH::CollideShapeResult& inCollisionResult,
+                                          const KiteJoltMaterial* kiteMat1,
+                                          const KiteJoltMaterial* kiteMat2) {
+            const JPH::BodyID id1 = inBody1.GetID();
+            const JPH::BodyID id2 = inBody2.GetID();
+            const bool body1IsLow = (id1.GetIndexAndSequenceNumber() <= id2.GetIndexAndSequenceNumber());
+
+            PendingRecord rec;
+            rec.Key = MakePairKey(id1, id2, true);
+            rec.BodyA = body1IsLow ? id1 : id2;
+            rec.BodyB = body1IsLow ? id2 : id1;
+            rec.UserDataA = body1IsLow ? inBody1.GetUserData() : inBody2.GetUserData();
+            rec.UserDataB = body1IsLow ? inBody2.GetUserData() : inBody1.GetUserData();
+            const uint32_t tag1 = kiteMat1 ? kiteMat1->GetSurfaceTagId() : 0u;
+            const uint32_t tag2 = kiteMat2 ? kiteMat2->GetSurfaceTagId() : 0u;
+            rec.SurfaceTagA = body1IsLow ? tag1 : tag2;
+            rec.SurfaceTagB = body1IsLow ? tag2 : tag1;
+            rec.SubShapeIndexA = body1IsLow ? inCollisionResult.mSubShapeID1.GetValue() : inCollisionResult.mSubShapeID2.GetValue();
+            rec.SubShapeIndexB = body1IsLow ? inCollisionResult.mSubShapeID2.GetValue() : inCollisionResult.mSubShapeID1.GetValue();
+            rec.IsTrigger = true;
+            rec.IsPersisted = false;
+            rec.Point = ToGlm(JPH::Vec3(inBaseOffset) + inCollisionResult.mContactPointOn1);
+            const float penLenSq = inCollisionResult.mPenetrationAxis.LengthSq();
+            const glm::vec3 worldNormal = (penLenSq > 1e-12f)
+                ? glm::normalize(-ToGlm(inCollisionResult.mPenetrationAxis))
+                : glm::vec3(0.0f, 1.0f, 0.0f);
+            rec.Normal = body1IsLow ? worldNormal : -worldNormal;
+
+            std::lock_guard<std::mutex> lock(m_Mutex);
+            m_PendingJoltEvents.push_back(rec);
         }
 
         void RecordJoltContact(const JPH::Body& inBody1,
@@ -458,7 +549,6 @@ namespace Kite {
                                bool persisted) {
             const JPH::BodyID id1 = inBody1.GetID();
             const JPH::BodyID id2 = inBody2.GetID();
-            const PairKey key = MakePairKey(id1, id2);
             const bool body1IsLow = (id1.GetIndexAndSequenceNumber() <= id2.GetIndexAndSequenceNumber());
 
             const JPH::PhysicsMaterial* rawMat1 = inBody1.GetShape()
@@ -485,6 +575,10 @@ namespace Kite {
                 ioSettings.mCombinedRestitution = std::clamp(PhysicsMaterial::CombineValues(r1, r2, rc1, rc2), 0.0f, 1.0f);
             }
 
+            const bool isTriggerContact = inBody1.IsSensor() || inBody2.IsSensor() ||
+                (kiteMat1 && kiteMat1->IsTrigger()) || (kiteMat2 && kiteMat2->IsTrigger());
+            const PairKey key = MakePairKey(id1, id2, isTriggerContact);
+
             PendingRecord rec;
             rec.Key = key;
             rec.BodyA = body1IsLow ? id1 : id2;
@@ -497,7 +591,7 @@ namespace Kite {
             rec.SurfaceTagB = body1IsLow ? tag2 : tag1;
             rec.SubShapeIndexA = body1IsLow ? inManifold.mSubShapeID1.GetValue() : inManifold.mSubShapeID2.GetValue();
             rec.SubShapeIndexB = body1IsLow ? inManifold.mSubShapeID2.GetValue() : inManifold.mSubShapeID1.GetValue();
-            rec.IsTrigger = inBody1.IsSensor() || inBody2.IsSensor();
+            rec.IsTrigger = isTriggerContact;
             rec.IsPersisted = persisted;
 
             if (!inManifold.mRelativeContactPointsOn1.empty()) {

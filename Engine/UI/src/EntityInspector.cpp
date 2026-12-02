@@ -1193,16 +1193,124 @@ namespace Kite {
                 shapePropsChanged = true;
             }
 
-            if (m_Scene && m_PhysicsScene && entity.HasComponent<RigidBody3D>()) {
-                if (shapeGeometryChanged) {
-                    ScenePhysicsBridge::RebuildBodyForEntity(*m_Scene, static_cast<entt::entity>(entity), m_PhysicsScene);
-                } else if (shapePropsChanged) {
-                    ScenePhysicsBridge::SyncBodyProperties(*m_Scene, static_cast<entt::entity>(entity), m_PhysicsScene);
+            if (m_Scene && m_PhysicsScene) {
+                const entt::entity physicsTarget = entity.HasComponent<RigidBody3D>()
+                    ? static_cast<entt::entity>(entity)
+                    : ScenePhysicsBridge::FindOwningRigidBodyEntity(*m_Scene, static_cast<entt::entity>(entity));
+                if (physicsTarget != entt::null) {
+                    if (shapeGeometryChanged) {
+                        ScenePhysicsBridge::RebuildBodyForEntity(*m_Scene, physicsTarget, m_PhysicsScene);
+                    } else if (shapePropsChanged) {
+                        ScenePhysicsBridge::SyncBodyProperties(*m_Scene, physicsTarget, m_PhysicsScene);
+                    }
                 }
             }
         }, /*canRemove=*/ true, [&](CollisionShape3D&) {
             if (m_Scene && m_PhysicsScene) {
-                ScenePhysicsBridge::TeardownEntityPhysics(*m_Scene, static_cast<entt::entity>(entity), m_PhysicsScene);
+                const entt::entity h = static_cast<entt::entity>(entity);
+                const entt::entity physicsTarget = entity.HasComponent<RigidBody3D>()
+                    ? h
+                    : ScenePhysicsBridge::FindOwningRigidBodyEntity(*m_Scene, h);
+                if (physicsTarget == h) {
+                    ScenePhysicsBridge::TeardownEntityPhysics(*m_Scene, h, m_PhysicsScene);
+                } else if (physicsTarget != entt::null) {
+                    ScenePhysicsBridge::RebuildBodyForEntity(*m_Scene, physicsTarget, m_PhysicsScene);
+                }
+            }
+        });
+
+        // Compound Collider 3D Component
+        DrawComponent<CompoundCollider3D>("CompoundCollider3D", entity, [&](CompoundCollider3D& cc) {
+            bool compoundChanged = false;
+            if (ImGui::Checkbox("Allow Runtime Shape Mutation", &cc.AllowRuntimeShapeMutation)) {
+                compoundChanged = true;
+            }
+            if (ImGui::Button("+ Add SubShape")) {
+                cc.SubShapes.emplace_back();
+                compoundChanged = true;
+            }
+            const char* shapeTypeNames[] = { "Box", "Sphere", "Capsule", "Cylinder", "Cone", "Plane", "ConvexHull", "Mesh" };
+            int removeIndex = -1;
+            for (size_t i = 0; i < cc.SubShapes.size(); ++i) {
+                auto& sub = cc.SubShapes[i];
+                ImGui::PushID(static_cast<int>(i));
+                const std::string header = "SubShape #" + std::to_string(i) +
+                    (sub.SubShapeTag.empty() ? std::string("") : (" [" + sub.SubShapeTag + "]"));
+                if (ImGui::TreeNodeEx(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+                    int currentType = static_cast<int>(sub.ShapeType);
+                    if (ImGui::Combo("Type", &currentType, shapeTypeNames, IM_ARRAYSIZE(shapeTypeNames))) {
+                        sub.ShapeType = static_cast<CollisionShapeType>(currentType);
+                        compoundChanged = true;
+                    }
+                    if (sub.ShapeType == CollisionShapeType::Box) {
+                        compoundChanged |= ImGui::DragFloat3("Half Extent", glm::value_ptr(sub.HalfExtent), 0.05f, 0.01f, 100.0f);
+                    } else if (sub.ShapeType == CollisionShapeType::Sphere) {
+                        compoundChanged |= ImGui::DragFloat("Radius", &sub.Radius, 0.05f, 0.01f, 100.0f);
+                    } else if (sub.ShapeType == CollisionShapeType::Capsule ||
+                               sub.ShapeType == CollisionShapeType::Cylinder ||
+                               sub.ShapeType == CollisionShapeType::Cone) {
+                        compoundChanged |= ImGui::DragFloat("Radius", &sub.Radius, 0.05f, 0.01f, 100.0f);
+                        compoundChanged |= ImGui::DragFloat("Half Height", &sub.HalfHeight, 0.05f, 0.01f, 100.0f);
+                        if (sub.ShapeType == CollisionShapeType::Capsule) {
+                            const char* axisNames[] = { "X", "Y", "Z" };
+                            int ax = static_cast<int>(sub.CapsuleAxis <= 2 ? sub.CapsuleAxis : 1);
+                            if (ImGui::Combo("Capsule Axis", &ax, axisNames, IM_ARRAYSIZE(axisNames))) {
+                                sub.CapsuleAxis = static_cast<uint8_t>(ax);
+                                compoundChanged = true;
+                            }
+                        }
+                    }
+                    compoundChanged |= ImGui::DragFloat3("Offset", glm::value_ptr(sub.Offset), 0.05f);
+                    glm::vec3 rotDeg = glm::degrees(glm::eulerAngles(sub.Rotation));
+                    if (ImGui::DragFloat3("Rotation", glm::value_ptr(rotDeg), 0.5f)) {
+                        sub.Rotation = glm::normalize(glm::quat(glm::radians(rotDeg)));
+                        compoundChanged = true;
+                    }
+                    compoundChanged |= ImGui::SliderFloat("Friction", &sub.Friction, 0.0f, 2.0f, "%.2f");
+                    compoundChanged |= ImGui::SliderFloat("Restitution", &sub.Restitution, 0.0f, 1.0f, "%.2f");
+                    compoundChanged |= ImGui::DragFloat("Density (kg/m3)", &sub.Density, 10.0f, 1.0f, 50000.0f, "%.1f");
+                    char surfaceBuf[128] = {};
+                    std::snprintf(surfaceBuf, sizeof(surfaceBuf), "%s", sub.SurfaceTag.c_str());
+                    if (ImGui::InputText("Surface Tag", surfaceBuf, sizeof(surfaceBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                        sub.SurfaceTag = surfaceBuf[0] ? std::string(surfaceBuf) : std::string("Default");
+                        compoundChanged = true;
+                    }
+                    char tagBuf[128] = {};
+                    std::snprintf(tagBuf, sizeof(tagBuf), "%s", sub.SubShapeTag.c_str());
+                    if (ImGui::InputText("SubShape Tag", tagBuf, sizeof(tagBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                        sub.SubShapeTag = std::string(tagBuf);
+                        compoundChanged = true;
+                    }
+                    compoundChanged |= ImGui::Checkbox("Is Trigger", &sub.IsTrigger);
+                    if (ImGui::SmallButton("Remove SubShape")) {
+                        removeIndex = static_cast<int>(i);
+                    }
+                    ImGui::TreePop();
+                }
+                ImGui::PopID();
+            }
+            if (removeIndex >= 0 && static_cast<size_t>(removeIndex) < cc.SubShapes.size()) {
+                cc.SubShapes.erase(cc.SubShapes.begin() + removeIndex);
+                compoundChanged = true;
+            }
+            if (compoundChanged && m_Scene && m_PhysicsScene) {
+                const entt::entity h = static_cast<entt::entity>(entity);
+                const entt::entity physicsTarget = entity.HasComponent<RigidBody3D>()
+                    ? h
+                    : ScenePhysicsBridge::FindOwningRigidBodyEntity(*m_Scene, h);
+                if (physicsTarget != entt::null) {
+                    ScenePhysicsBridge::RebuildBodyForEntity(*m_Scene, physicsTarget, m_PhysicsScene);
+                }
+            }
+        }, /*canRemove=*/ true, [&](CompoundCollider3D&) {
+            if (m_Scene && m_PhysicsScene) {
+                const entt::entity h = static_cast<entt::entity>(entity);
+                const entt::entity physicsTarget = entity.HasComponent<RigidBody3D>()
+                    ? h
+                    : ScenePhysicsBridge::FindOwningRigidBodyEntity(*m_Scene, h);
+                if (physicsTarget != entt::null) {
+                    ScenePhysicsBridge::RebuildBodyForEntity(*m_Scene, physicsTarget, m_PhysicsScene);
+                }
             }
         });
 
@@ -1238,8 +1346,11 @@ namespace Kite {
                 bodyPropsChanged = true;
             }
 
-            // Warning if RigidBody3D has no CollisionShape3D
-            if (!entity.HasComponent<CollisionShape3D>()) {
+            // Warning if RigidBody3D has no collider shapes on self or descendants
+            const bool hasColliderShapes = m_Scene
+                ? ScenePhysicsBridge::HasAnyColliderShape(*m_Scene, static_cast<entt::entity>(entity))
+                : (entity.HasComponent<CollisionShape3D>() || entity.HasComponent<CompoundCollider3D>());
+            if (!hasColliderShapes) {
                 ImGui::Spacing();
                 ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "[!] No CollisionShape3D attached.");
                 if (ImGui::Button("+ Add CollisionShape3D")) {
@@ -4035,7 +4146,7 @@ namespace Kite {
 
         // --- PHYSICS CATEGORY ---
         items.push_back({
-            "Physics", "CollisionShape3D", "Physics collision shape (Box, Sphere, Cylinder, Cone, Plane)",
+            "Physics", "CollisionShape3D", "Physics collision shape (Box, Sphere, Capsule, Cylinder, Cone, Plane, ConvexHull, Mesh)",
             entity.HasComponent<CollisionShape3D>(), true,
             [&]() {
                 CollisionShapeType shape = CollisionShapeType::Box;
@@ -4051,6 +4162,14 @@ namespace Kite {
                     else if (mc.VAO == m_PlaneMesh || mc.AssetPath == "builtin://plane") shape = CollisionShapeType::Plane;
                 }
                 entity.AddComponent<CollisionShape3D>(shape, halfExtent);
+            }
+        });
+        items.push_back({
+            "Physics", "CompoundCollider3D", "Multi-subshape Static or Mutable physics compound collider",
+            entity.HasComponent<CompoundCollider3D>(), true,
+            [&]() {
+                auto& cc = entity.AddComponent<CompoundCollider3D>();
+                cc.SubShapes.emplace_back();
             }
         });
         items.push_back({

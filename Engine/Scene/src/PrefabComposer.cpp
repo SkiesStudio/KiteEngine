@@ -716,8 +716,14 @@ namespace Kite {
                 }
             }
             if (createPhysicsBodies && physicsScene && runtimeScene) {
-                ScenePhysicsBridge::TeardownEntityPhysics(*runtimeScene, entHandle, physicsScene);
-                ScenePhysicsBridge::CreateBodyForEntity(*runtimeScene, entHandle, physicsScene);
+                const entt::entity physicsTarget = registry.all_of<RigidBody3D>(entHandle)
+                    ? entHandle
+                    : ScenePhysicsBridge::FindOwningRigidBodyEntity(*runtimeScene, entHandle);
+                if (physicsTarget != entt::null) {
+                    ScenePhysicsBridge::RebuildBodyForEntity(*runtimeScene, physicsTarget, physicsScene);
+                } else {
+                    ScenePhysicsBridge::TeardownEntityPhysics(*runtimeScene, entHandle, physicsScene);
+                }
             }
         }
 
@@ -1508,9 +1514,11 @@ namespace Kite {
         const bool rebuildPhysics = (componentName == "TransformComponent" ||
                                      componentName == "RigidBody3D" ||
                                      componentName == "CollisionShape3D" ||
+                                     componentName == "CompoundCollider3D" ||
                                      (componentName == "MeshInstance3D" &&
                                       targetEntity.HasComponent<RigidBody3D>() &&
-                                      targetEntity.HasComponent<CollisionShape3D>()));
+                                      (targetEntity.HasComponent<CollisionShape3D>() ||
+                                       targetEntity.HasComponent<CompoundCollider3D>())));
         sceneData->PropagateEntityState();
         sceneData->UpdateWorldTransforms();
 
@@ -1575,7 +1583,8 @@ namespace Kite {
 
         const auto* baseCompTree = baseNode->FindComponent(componentName);
         if (!baseCompTree) {
-            if (physicsScene && runtimeScene && (componentName == "RigidBody3D" || componentName == "CollisionShape3D")) {
+            if (physicsScene && runtimeScene &&
+                (componentName == "RigidBody3D" || componentName == "CollisionShape3D" || componentName == "CompoundCollider3D")) {
                 ScenePhysicsBridge::TeardownEntityPhysics(*runtimeScene, entHandle, physicsScene);
             }
             if (reg->Codec->HasComponent(registry, entHandle)) {
@@ -1583,8 +1592,14 @@ namespace Kite {
             }
             sceneData->PropagateEntityState();
             sceneData->UpdateWorldTransforms();
-            if (physicsScene && runtimeScene && componentName == "CollisionShape3D" && targetEntity.HasComponent<RigidBody3D>()) {
-                ScenePhysicsBridge::CreateBodyForEntity(*runtimeScene, entHandle, physicsScene);
+            if (physicsScene && runtimeScene &&
+                (componentName == "CollisionShape3D" || componentName == "CompoundCollider3D")) {
+                const entt::entity physicsTarget = targetEntity.HasComponent<RigidBody3D>()
+                    ? entHandle
+                    : ScenePhysicsBridge::FindOwningRigidBodyEntity(*runtimeScene, entHandle);
+                if (physicsTarget != entt::null) {
+                    ScenePhysicsBridge::RebuildBodyForEntity(*runtimeScene, physicsTarget, physicsScene);
+                }
             }
         } else {
             std::vector<Entity> members;
@@ -1612,9 +1627,11 @@ namespace Kite {
             const bool rebuildPhysics = (componentName == "TransformComponent" ||
                                          componentName == "RigidBody3D" ||
                                          componentName == "CollisionShape3D" ||
+                                         componentName == "CompoundCollider3D" ||
                                          (componentName == "MeshInstance3D" &&
                                           targetEntity.HasComponent<RigidBody3D>() &&
-                                          targetEntity.HasComponent<CollisionShape3D>()));
+                                          (targetEntity.HasComponent<CollisionShape3D>() ||
+                                           targetEntity.HasComponent<CompoundCollider3D>())));
             ApplyPostComponentBindings(
                 targetEntity,
                 *sceneData,
