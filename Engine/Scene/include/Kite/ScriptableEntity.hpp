@@ -40,6 +40,17 @@ namespace Kite {
         bool IsTrigger = false;
     };
 
+    struct SceneHitResult {
+        Entity HitEntity;
+        glm::vec3 Position{ 0.0f };
+        glm::vec3 Normal{ 0.0f, 1.0f, 0.0f };
+        float Distance = 0.0f;
+        float Fraction = 0.0f;
+        uint32_t SubShapeIndex = 0;
+        uint32_t SurfaceTagId = 0;
+        bool IsTrigger = false;
+    };
+
     // ABI-safe POD handle matching VFXInstanceHandle slot/generation layout without pulling Engine/VFX headers.
     struct ScriptVFXHandle {
         uint32_t Slot = UINT32_MAX;

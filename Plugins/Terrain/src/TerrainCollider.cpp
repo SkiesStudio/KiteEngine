@@ -1,4 +1,5 @@
 #include <KiteTerrain/TerrainCollider.hpp>
+#include <Kite/KiteJoltMaterial.hpp>
 #include <Kite/PhysicsLayers.hpp>
 #include <Kite/Log.hpp>
 
@@ -7,13 +8,65 @@
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 
+#include <algorithm>
+#include <vector>
+
 namespace Kite::Terrain {
+
+    namespace {
+        JPH::uint8 DominantSplatLayerIndex(const TerrainData& terrain, u32 cellX, u32 cellZ) {
+            const glm::vec4 avg = 0.25f * (
+                terrain.GetSplatWeight(cellX, cellZ) +
+                terrain.GetSplatWeight(cellX + 1u, cellZ) +
+                terrain.GetSplatWeight(cellX, cellZ + 1u) +
+                terrain.GetSplatWeight(cellX + 1u, cellZ + 1u));
+            const float w[4] = { avg.x, avg.y, avg.z, avg.w };
+            JPH::uint8 bestIdx = 0;
+            float bestVal = w[0];
+            for (JPH::uint8 i = 1; i < 4; ++i) {
+                if (w[i] > bestVal) {
+                    bestVal = w[i];
+                    bestIdx = i;
+                }
+            }
+            return (bestVal > 0.0f) ? bestIdx : 0u;
+        }
+
+        JPH::PhysicsMaterialList BuildTerrainMaterialList(const TerrainColliderSettings& settings) {
+            JPH::PhysicsMaterialList mats;
+            if (!settings.UseSplatmapMaterials) {
+                mats.emplace_back(
+                    KiteJoltMaterial::CreateFrom(settings.SplatMaterials[0], settings.SplatMaterialAssetIDs[0]).GetPtr());
+                return mats;
+            }
+            mats.reserve(4);
+            for (size_t i = 0; i < 4; ++i) {
+                mats.emplace_back(
+                    KiteJoltMaterial::CreateFrom(settings.SplatMaterials[i], settings.SplatMaterialAssetIDs[i]).GetPtr());
+            }
+            return mats;
+        }
+
+        std::vector<JPH::uint8> BuildCellMaterialIndices(const TerrainData& terrain, const TerrainColliderSettings& settings) {
+            const u32 cellsX = terrain.GetResolutionX() - 1u;
+            const u32 cellsZ = terrain.GetResolutionZ() - 1u;
+            std::vector<JPH::uint8> indices(static_cast<size_t>(cellsX) * cellsZ, 0u);
+            if (!settings.UseSplatmapMaterials) {
+                return indices;
+            }
+            for (u32 z = 0; z < cellsZ; ++z) {
+                for (u32 x = 0; x < cellsX; ++x) {
+                    indices[static_cast<size_t>(z) * cellsX + x] = DominantSplatLayerIndex(terrain, x, z);
+                }
+            }
+            return indices;
+        }
+    } // namespace
 
     BodyID TerrainCollider::CreateTerrainCollider(
         const TerrainData& terrain,
         PhysicsScene& scene,
-        f32 friction,
-        f32 restitution
+        const TerrainColliderSettings& settings
     ) {
         u32 resX = terrain.GetResolutionX();
         u32 resZ = terrain.GetResolutionZ();
@@ -25,6 +78,9 @@ namespace Kite::Terrain {
 
         const auto& heights = terrain.GetHeights();
         const auto& origin = terrain.GetOrigin();
+        const JPH::ObjectLayer staticLayer = Layers::Make(false, settings.LayerIndex);
+        const JPH::PhysicsMaterialList materialList = BuildTerrainMaterialList(settings);
+        const std::vector<JPH::uint8> cellMaterials = BuildCellMaterialIndices(terrain, settings);
 
         // 1. If grid is square (resX == resZ), use optimal JPH::HeightFieldShape
         if (resX == resZ) {
@@ -35,7 +91,9 @@ namespace Kite::Terrain {
                 heights.data(),
                 joltOffset,
                 joltScale,
-                resX
+                resX,
+                cellMaterials.data(),
+                materialList
             );
             hfSettings.mBlockSize = 2;
             hfSettings.mBitsPerSample = 8;
@@ -48,10 +106,10 @@ namespace Kite::Terrain {
                     JPH::RVec3::sZero(),
                     JPH::Quat::sIdentity(),
                     JPH::EMotionType::Static,
-                    Layers::NON_MOVING
+                    staticLayer
                 );
-                bodySettings.mFriction = friction;
-                bodySettings.mRestitution = restitution;
+                bodySettings.mFriction = settings.Friction;
+                bodySettings.mRestitution = settings.Restitution;
 
                 JPH::BodyID bodyID = scene.GetBodyInterface().CreateAndAddBody(bodySettings, JPH::EActivation::DontActivate);
                 return bodyID;
@@ -72,19 +130,21 @@ namespace Kite::Terrain {
 
         JPH::IndexedTriangleList joltTriangles;
         joltTriangles.reserve((resX - 1) * (resZ - 1) * 2);
+        const u32 cellsX = resX - 1u;
         for (u32 z = 0; z < resZ - 1; ++z) {
             for (u32 x = 0; x < resX - 1; ++x) {
                 u32 i00 = z * resX + x;
                 u32 i10 = z * resX + (x + 1);
                 u32 i01 = (z + 1) * resX + x;
                 u32 i11 = (z + 1) * resX + (x + 1);
+                const JPH::uint32 matIdx = cellMaterials[static_cast<size_t>(z) * cellsX + x];
 
-                joltTriangles.emplace_back(i00, i01, i10);
-                joltTriangles.emplace_back(i10, i01, i11);
+                joltTriangles.emplace_back(i00, i01, i10, matIdx);
+                joltTriangles.emplace_back(i10, i01, i11, matIdx);
             }
         }
 
-        JPH::MeshShapeSettings meshShapeSettings(joltVertices, joltTriangles);
+        JPH::MeshShapeSettings meshShapeSettings(joltVertices, joltTriangles, materialList);
         JPH::ShapeSettings::ShapeResult shapeResult = meshShapeSettings.Create();
 
         if (shapeResult.IsValid()) {
@@ -94,10 +154,10 @@ namespace Kite::Terrain {
                 JPH::RVec3::sZero(),
                 JPH::Quat::sIdentity(),
                 JPH::EMotionType::Static,
-                Layers::NON_MOVING
+                staticLayer
             );
-            bodySettings.mFriction = friction;
-            bodySettings.mRestitution = restitution;
+            bodySettings.mFriction = settings.Friction;
+            bodySettings.mRestitution = settings.Restitution;
 
             JPH::BodyID bodyID = scene.GetBodyInterface().CreateAndAddBody(bodySettings, JPH::EActivation::DontActivate);
             return bodyID;
@@ -107,15 +167,51 @@ namespace Kite::Terrain {
         return BodyID();
     }
 
+    BodyID TerrainCollider::CreateTerrainCollider(
+        const TerrainData& terrain,
+        PhysicsScene& scene,
+        f32 friction,
+        f32 restitution,
+        u8 layerIndex
+    ) {
+        TerrainColliderSettings settings;
+        settings.Friction = friction;
+        settings.Restitution = restitution;
+        settings.LayerIndex = layerIndex;
+        for (auto& mat : settings.SplatMaterials) {
+            mat.Friction = friction;
+            mat.Restitution = restitution;
+        }
+        return CreateTerrainCollider(terrain, scene, settings);
+    }
+
+    BodyID TerrainCollider::UpdateTerrainCollider(
+        BodyID bodyID,
+        const TerrainData& terrain,
+        PhysicsScene& scene,
+        const TerrainColliderSettings& settings
+    ) {
+        DestroyTerrainCollider(bodyID, scene);
+        return CreateTerrainCollider(terrain, scene, settings);
+    }
+
     BodyID TerrainCollider::UpdateTerrainCollider(
         BodyID bodyID,
         const TerrainData& terrain,
         PhysicsScene& scene,
         f32 friction,
-        f32 restitution
+        f32 restitution,
+        u8 layerIndex
     ) {
-        DestroyTerrainCollider(bodyID, scene);
-        return CreateTerrainCollider(terrain, scene, friction, restitution);
+        TerrainColliderSettings settings;
+        settings.Friction = friction;
+        settings.Restitution = restitution;
+        settings.LayerIndex = layerIndex;
+        for (auto& mat : settings.SplatMaterials) {
+            mat.Friction = friction;
+            mat.Restitution = restitution;
+        }
+        return UpdateTerrainCollider(bodyID, terrain, scene, settings);
     }
 
     void TerrainCollider::DestroyTerrainCollider(BodyID bodyID, PhysicsScene& scene) {

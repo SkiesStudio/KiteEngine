@@ -1104,6 +1104,39 @@ namespace Kite {
             if (ImGui::SliderFloat("Restitution", &cs.Restitution, 0.0f, 1.0f, "%.2f")) {
                 shapePropsChanged = true;
             }
+            if (ImGui::DragFloat("Density (kg/m3)", &cs.Density, 10.0f, 1.0f, 50000.0f, "%.1f")) {
+                shapePropsChanged = true;
+            }
+            {
+                const char* combineNames[] = { "Average", "Min", "Max", "Multiply" };
+                int fc = static_cast<int>(cs.FrictionCombine);
+                if (ImGui::Combo("Friction Combine", &fc, combineNames, IM_ARRAYSIZE(combineNames))) {
+                    cs.FrictionCombine = static_cast<PhysicsCombineMode>(fc);
+                    shapePropsChanged = true;
+                }
+                int rc = static_cast<int>(cs.RestitutionCombine);
+                if (ImGui::Combo("Restitution Combine", &rc, combineNames, IM_ARRAYSIZE(combineNames))) {
+                    cs.RestitutionCombine = static_cast<PhysicsCombineMode>(rc);
+                    shapePropsChanged = true;
+                }
+            }
+            {
+                char tagBuf[128] = {};
+                std::snprintf(tagBuf, sizeof(tagBuf), "%s", cs.SurfaceTag.c_str());
+                if (ImGui::InputText("Surface Tag", tagBuf, sizeof(tagBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                    cs.SurfaceTag = tagBuf[0] ? std::string(tagBuf) : std::string("Default");
+                    shapePropsChanged = true;
+                }
+                char matPathBuf[512] = {};
+                std::snprintf(matPathBuf, sizeof(matPathBuf), "%s", cs.PhysicsMaterialPath.c_str());
+                if (ImGui::InputText("Physics Material", matPathBuf, sizeof(matPathBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                    cs.PhysicsMaterialPath = matPathBuf;
+                    cs.PhysicsMaterialAsset = cs.PhysicsMaterialPath.empty()
+                        ? UUID(0)
+                        : AssetManager::GetAssetUUID(cs.PhysicsMaterialPath);
+                    shapePropsChanged = true;
+                }
+            }
             if (ImGui::Checkbox("Is Trigger (Sensor)", &cs.IsTrigger)) {
                 shapePropsChanged = true;
             }
@@ -1135,9 +1168,14 @@ namespace Kite {
                 bodyPropsChanged = true;
             }
 
+            if (ImGui::Checkbox("Auto Mass From Density", &rb.AutoMassFromDensity)) {
+                bodyPropsChanged = true;
+            }
+            ImGui::BeginDisabled(rb.AutoMassFromDensity);
             if (ImGui::DragFloat("Mass (kg)", &rb.Mass, 1.0f, 0.001f, 100000.0f, "%.2f")) {
                 bodyPropsChanged = true;
             }
+            ImGui::EndDisabled();
             if (ImGui::DragFloat("Linear Damping", &rb.LinearDamping, 0.01f, 0.0f, 10.0f, "%.2f")) {
                 bodyPropsChanged = true;
             }

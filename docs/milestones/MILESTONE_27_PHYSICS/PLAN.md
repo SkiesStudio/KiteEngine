@@ -149,7 +149,7 @@ Milestone 27 turns KiteEngine's Physics stack into a **deterministic, header-iso
 - [x] **M27-C2.1 (`C27-10`) — `KiteJoltMaterial`, Combine Modes & `SurfaceTagRegistry`:**
   - Implement `KiteJoltMaterial : public JPH::PhysicsMaterial`, `SurfaceTagRegistry`, canonical `.kiteasset` `AssetKind::PhysicsMaterial` parsing, and `ContactListener` combine-mode calculation (`Max > Multiply > Min > Average`).
   - **Acceptance:** Two colliding shapes with `FrictionCombine::Min` vs `Max` use exact expected combined friction/restitution during solver step.
-- [ ] **M27-C2.2 (`C27-10`) — Component, Terrain & Hit Surface Integration:**
+- [x] **M27-C2.2 (`C27-10`) — Component, Terrain & Hit Surface Integration:**
   - Wire `PhysicsMaterialAsset` / `PhysicsMaterialPath` onto `CollisionShape3D` and [`TerrainCollider`](../../../Plugins/Terrain/Runtime/src/TerrainCollider.cpp) (passing entity layer + splatmap `PhysicsMaterialList`).
   - Implement `RigidBody3D::AutoMassFromDensity` using Jolt `GetMassProperties()`; surface `SurfaceTagId` on `RayCastHit`, `ShapeCastHit`, `SceneHitResult`, and `CollisionDetail`.
   - **Acceptance:** Terrain raycast across 2 splatmap layers returns distinct `SurfaceTagId`s; toggling `AutoMassFromDensity` updates body mass proportionally to volume × density.

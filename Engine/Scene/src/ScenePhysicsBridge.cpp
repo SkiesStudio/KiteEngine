@@ -1,5 +1,7 @@
 #include <Kite/ScenePhysicsBridge.hpp>
 #include <Kite/PhysicsJoltInterop.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/FileSystem.hpp>
 #include <Kite/Scene.hpp>
 #include <Kite/SceneCharacterBridge.hpp>
 #include <Kite/SceneData.hpp>
@@ -11,6 +13,7 @@
 #include <Kite/ScriptableEntity.hpp>
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
@@ -63,6 +66,52 @@ namespace Kite {
         bool ComputeEntityWorldPose(SceneData& scene, entt::entity entityID,
                                     glm::vec3& outPos, glm::quat& outRot) {
             return ComputeEntityWorldPoseAndScale(scene, entityID, outPos, outRot, nullptr);
+        }
+
+        PhysicsMaterial ResolveShapeMaterial(const CollisionShape3D& shape, u64& outAssetID) {
+            PhysicsMaterial mat;
+            mat.Friction = std::max(0.0f, std::isfinite(shape.Friction) ? shape.Friction : 0.5f);
+            mat.Restitution = std::clamp(std::isfinite(shape.Restitution) ? shape.Restitution : 0.0f, 0.0f, 1.0f);
+            mat.Density = (std::isfinite(shape.Density) && shape.Density > 0.0f) ? shape.Density : 1000.0f;
+            mat.SurfaceTag = shape.SurfaceTag.empty() ? "Default" : shape.SurfaceTag;
+            mat.FrictionCombine = shape.FrictionCombine;
+            mat.RestitutionCombine = shape.RestitutionCombine;
+            outAssetID = static_cast<u64>(shape.PhysicsMaterialAsset);
+
+            std::filesystem::path resolvedPath;
+            if (shape.PhysicsMaterialAsset != UUID(0)) {
+                resolvedPath = AssetManager::GetAssetPath(shape.PhysicsMaterialAsset);
+            }
+            if (resolvedPath.empty() && !shape.PhysicsMaterialPath.empty()) {
+                std::filesystem::path candidate(shape.PhysicsMaterialPath);
+                if (FileSystem::Exists(candidate)) {
+                    resolvedPath = candidate;
+                } else if (candidate.is_relative() && !AssetManager::GetAssetDirectory().empty()) {
+                    const std::filesystem::path inAssets = AssetManager::GetAssetDirectory() / candidate;
+                    if (FileSystem::Exists(inAssets)) {
+                        resolvedPath = inAssets;
+                    }
+                }
+                if (outAssetID == 0 && !resolvedPath.empty()) {
+                    outAssetID = static_cast<u64>(AssetManager::GetAssetUUID(resolvedPath));
+                }
+            }
+
+            if (!resolvedPath.empty()) {
+                PhysicsMaterial loaded;
+                if (PhysicsMaterial::Load(resolvedPath, loaded)) {
+                    loaded.Friction = std::max(0.0f, std::isfinite(loaded.Friction) ? loaded.Friction : mat.Friction);
+                    loaded.Restitution = std::clamp(std::isfinite(loaded.Restitution) ? loaded.Restitution : mat.Restitution, 0.0f, 1.0f);
+                    if (!std::isfinite(loaded.Density) || loaded.Density <= 0.0f) {
+                        loaded.Density = mat.Density;
+                    }
+                    if (loaded.SurfaceTag.empty()) {
+                        loaded.SurfaceTag = mat.SurfaceTag;
+                    }
+                    mat = std::move(loaded);
+                }
+            }
+            return mat;
         }
 
         void SyncTeleportedRuntimePose(SceneData& scene, entt::entity entityID, PhysicsScene* physicsScene,
@@ -456,13 +505,15 @@ namespace Kite {
         }
 
         BodyDesc bodyDesc;
+        u64 resolvedMaterialAssetID = 0;
+        const PhysicsMaterial resolvedMat = ResolveShapeMaterial(shape, resolvedMaterialAssetID);
         bodyDesc.Position = position;
         bodyDesc.Rotation = rotation;
         bodyDesc.IsDynamic = (rb.MotionType == BodyMotionType::Dynamic);
         bodyDesc.IsKinematic = (rb.MotionType == BodyMotionType::Kinematic);
-        bodyDesc.Friction = std::max(0.0f, std::isfinite(shape.Friction) ? shape.Friction : 0.5f);
-        bodyDesc.Restitution = std::clamp(std::isfinite(shape.Restitution) ? shape.Restitution : 0.0f, 0.0f, 1.0f);
+        bodyDesc.ApplyMaterial(resolvedMat, resolvedMaterialAssetID);
         bodyDesc.Mass = (rb.Mass > 0.0f && std::isfinite(rb.Mass)) ? std::max(0.001f, rb.Mass) : 0.0f;
+        bodyDesc.AutoMassFromDensity = rb.AutoMassFromDensity;
         bodyDesc.LinearDamping = std::max(0.0f, std::isfinite(rb.LinearDamping) ? rb.LinearDamping : 0.05f);
         bodyDesc.AngularDamping = std::max(0.0f, std::isfinite(rb.AngularDamping) ? rb.AngularDamping : 0.05f);
         bodyDesc.GravityFactor = std::isfinite(rb.GravityFactor) ? rb.GravityFactor : 1.0f;
@@ -528,6 +579,14 @@ namespace Kite {
         const PhysicsBodyHandle newBodyHandle = physicsScene->CreateBody(bodyDesc);
         if (!newBodyHandle.IsInvalid()) {
             SetRuntimeBody(scene, entityID, newBodyHandle);
+            if (rb.AutoMassFromDensity && rb.MotionType == BodyMotionType::Dynamic) {
+                const float computedMass = physicsScene->GetBodyMass(newBodyHandle);
+                if (computedMass > 0.0f) {
+                    registry.patch<RigidBody3D>(entityID, [computedMass](RigidBody3D& body) {
+                        body.Mass = computedMass;
+                    });
+                }
+            }
         }
     }
 
@@ -571,13 +630,22 @@ namespace Kite {
             return;
         }
 
+        u64 resolvedMaterialAssetID = 0;
+        const PhysicsMaterial resolvedMat = ResolveShapeMaterial(shape, resolvedMaterialAssetID);
+        if (!physicsScene->DoesBodyMaterialMatch(rb.RuntimeBodyID, resolvedMat, resolvedMaterialAssetID)) {
+            RebuildBodyForEntity(scene, entityID, physicsScene);
+            return;
+        }
+
         BodyPropertiesDesc desc;
         desc.IsDynamic = (rb.MotionType == BodyMotionType::Dynamic);
         desc.IsKinematic = (rb.MotionType == BodyMotionType::Kinematic);
         desc.LayerIndex = GetEntityLayerIndex(registry, entityID);
-        desc.Friction = shape.Friction;
-        desc.Restitution = shape.Restitution;
+        desc.Friction = resolvedMat.Friction;
+        desc.Restitution = resolvedMat.Restitution;
         desc.Mass = rb.Mass;
+        desc.AutoMassFromDensity = rb.AutoMassFromDensity;
+        desc.Density = resolvedMat.Density;
         desc.LinearDamping = rb.LinearDamping;
         desc.AngularDamping = rb.AngularDamping;
         desc.GravityFactor = rb.GravityFactor;
@@ -586,6 +654,13 @@ namespace Kite {
         if (!physicsScene->UpdateBodyProperties(rb.RuntimeBodyID, desc)) {
             RebuildBodyForEntity(scene, entityID, physicsScene);
             return;
+        }
+
+        if (rb.AutoMassFromDensity && rb.MotionType == BodyMotionType::Dynamic) {
+            const float computedMass = physicsScene->GetBodyMass(rb.RuntimeBodyID);
+            if (computedMass > 0.0f) {
+                rb.Mass = computedMass;
+            }
         }
 
         InitializeBodyIndex(scene);

@@ -1,8 +1,10 @@
 #pragma once
 
 #include <Kite/PhysicsHandles.hpp>
+#include <Kite/UUID.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <string>
 
 namespace Kite {
 
@@ -25,6 +27,12 @@ namespace Kite {
         glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
         float Friction = 0.5f;
         float Restitution = 0.0f;
+        float Density = 1000.0f;
+        PhysicsCombineMode FrictionCombine = PhysicsCombineMode::Average;
+        PhysicsCombineMode RestitutionCombine = PhysicsCombineMode::Max;
+        std::string SurfaceTag = "Default";
+        std::string PhysicsMaterialPath;
+        UUID PhysicsMaterialAsset{ 0 };
         bool IsTrigger = false;
 
         CollisionShape3D() = default;
@@ -67,6 +75,7 @@ namespace Kite {
         BodyMotionType MotionType = BodyMotionType::Dynamic;
         bool IsDynamic = true;
         float Mass = 1.0f;
+        bool AutoMassFromDensity = false;
         float LinearDamping = 0.05f;
         float AngularDamping = 0.05f;
         float GravityFactor = 1.0f;

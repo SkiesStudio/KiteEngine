@@ -21,6 +21,7 @@
 #include <Kite/MeshResourceResolver.hpp>
 #include <Kite/Path.hpp>
 #include <Kite/PhysicsComponents.hpp>
+#include <Kite/PhysicsMaterial.hpp>
 #include <Kite/ShaderPropertyPersistence.hpp>
 #include <Kite/ScriptComponents.hpp>
 #include <Kite/UIComponents.hpp>
@@ -1378,6 +1379,7 @@ namespace Kite {
                 out.Properties["MotionType"] = PropertyValue::FromString(motionStr);
                 out.Properties["IsDynamic"] = PropertyValue::FromBool(isDynamic);
                 out.Properties["Mass"] = PropertyValue::FromFloat(rb.Mass);
+                out.Properties["AutoMassFromDensity"] = PropertyValue::FromBool(rb.AutoMassFromDensity);
                 out.Properties["LinearDamping"] = PropertyValue::FromFloat(rb.LinearDamping);
                 out.Properties["AngularDamping"] = PropertyValue::FromFloat(rb.AngularDamping);
                 out.Properties["GravityFactor"] = PropertyValue::FromFloat(rb.GravityFactor);
@@ -1398,6 +1400,7 @@ namespace Kite {
                     }
                 }
                 if (const auto* p = FindProp(tree, "Mass")) rb.Mass = p->AsFloat(rb.Mass);
+                if (const auto* p = FindProp(tree, "AutoMassFromDensity")) rb.AutoMassFromDensity = p->AsBool(rb.AutoMassFromDensity);
                 if (const auto* p = FindProp(tree, "LinearDamping")) rb.LinearDamping = p->AsFloat(rb.LinearDamping);
                 if (const auto* p = FindProp(tree, "AngularDamping")) rb.AngularDamping = p->AsFloat(rb.AngularDamping);
                 if (const auto* p = FindProp(tree, "GravityFactor")) rb.GravityFactor = p->AsFloat(rb.GravityFactor);
@@ -1407,6 +1410,7 @@ namespace Kite {
                 const auto* mt = FindProp(tree, "MotionType");
                 const auto* dyn = FindProp(tree, "IsDynamic");
                 const auto* mass = FindProp(tree, "Mass");
+                const auto* autoMass = FindProp(tree, "AutoMassFromDensity");
                 const auto* ld = FindProp(tree, "LinearDamping");
                 const auto* ad = FindProp(tree, "AngularDamping");
                 const auto* gf = FindProp(tree, "GravityFactor");
@@ -1414,6 +1418,7 @@ namespace Kite {
                 out << "      MotionType: " << (mt ? mt->AsString() : "Dynamic") << "\n";
                 out << "      IsDynamic: " << ((dyn ? dyn->AsBool(true) : true) ? "true" : "false") << "\n";
                 out << "      Mass: " << (mass ? mass->AsFloat(1.0f) : 1.0f) << "\n";
+                out << "      AutoMassFromDensity: " << ((autoMass ? autoMass->AsBool(false) : false) ? "true" : "false") << "\n";
                 out << "      LinearDamping: " << (ld ? ld->AsFloat(0.05f) : 0.05f) << "\n";
                 out << "      AngularDamping: " << (ad ? ad->AsFloat(0.05f) : 0.05f) << "\n";
                 out << "      GravityFactor: " << (gf ? gf->AsFloat(1.0f) : 1.0f) << "\n";
@@ -1427,7 +1432,9 @@ namespace Kite {
                     bool b = false;
                     try {
                         if (k == "MotionType") out.Properties[k] = PropertyValue::FromString(v);
-                        else if (k == "IsDynamic" && CodecYaml::ParseBool(v, b)) out.Properties[k] = PropertyValue::FromBool(b);
+                        else if ((k == "IsDynamic" || k == "AutoMassFromDensity") && CodecYaml::ParseBool(v, b)) {
+                            out.Properties[k] = PropertyValue::FromBool(b);
+                        }
                         else if (k == "Mass" || k == "LinearDamping" || k == "AngularDamping" || k == "GravityFactor") {
                             out.Properties[k] = PropertyValue::FromFloat(std::stof(v));
                         }
@@ -1468,6 +1475,12 @@ namespace Kite {
                 out.Properties["Rotation"] = PropertyValue::FromQuat(cs.Rotation);
                 out.Properties["Friction"] = PropertyValue::FromFloat(friction);
                 out.Properties["Restitution"] = PropertyValue::FromFloat(restitution);
+                out.Properties["Density"] = PropertyValue::FromFloat(cs.Density);
+                out.Properties["FrictionCombine"] = PropertyValue::FromString(PhysicsMaterial::CombineModeToString(cs.FrictionCombine));
+                out.Properties["RestitutionCombine"] = PropertyValue::FromString(PhysicsMaterial::CombineModeToString(cs.RestitutionCombine));
+                out.Properties["SurfaceTag"] = PropertyValue::FromString(cs.SurfaceTag.empty() ? "Default" : cs.SurfaceTag);
+                out.Properties["PhysicsMaterialPath"] = PropertyValue::FromString(cs.PhysicsMaterialPath);
+                out.Properties["PhysicsMaterialAsset"] = PropertyValue::FromUInt64(static_cast<uint64_t>(cs.PhysicsMaterialAsset));
                 out.Properties["IsTrigger"] = PropertyValue::FromBool(cs.IsTrigger);
                 return true;
             };
@@ -1489,6 +1502,18 @@ namespace Kite {
                 if (const auto* p = FindProp(tree, "Rotation")) cs.Rotation = p->AsQuat(cs.Rotation);
                 if (const auto* p = FindProp(tree, "Friction")) cs.Friction = p->AsFloat(cs.Friction);
                 if (const auto* p = FindProp(tree, "Restitution")) cs.Restitution = p->AsFloat(cs.Restitution);
+                if (const auto* p = FindProp(tree, "Density")) cs.Density = p->AsFloat(cs.Density);
+                if (const auto* p = FindProp(tree, "FrictionCombine")) {
+                    PhysicsCombineMode m = cs.FrictionCombine;
+                    if (PhysicsMaterial::CombineModeFromString(p->AsString(), m)) cs.FrictionCombine = m;
+                }
+                if (const auto* p = FindProp(tree, "RestitutionCombine")) {
+                    PhysicsCombineMode m = cs.RestitutionCombine;
+                    if (PhysicsMaterial::CombineModeFromString(p->AsString(), m)) cs.RestitutionCombine = m;
+                }
+                if (const auto* p = FindProp(tree, "SurfaceTag")) cs.SurfaceTag = p->AsString();
+                if (const auto* p = FindProp(tree, "PhysicsMaterialPath")) cs.PhysicsMaterialPath = p->AsString();
+                if (const auto* p = FindProp(tree, "PhysicsMaterialAsset")) cs.PhysicsMaterialAsset = UUID(p->AsUInt64());
                 if (const auto* p = FindProp(tree, "IsTrigger")) cs.IsTrigger = p->AsBool(cs.IsTrigger);
                 return true;
             };
@@ -1501,6 +1526,12 @@ namespace Kite {
                 const auto* rot = FindProp(tree, "Rotation");
                 const auto* fr = FindProp(tree, "Friction");
                 const auto* re = FindProp(tree, "Restitution");
+                const auto* den = FindProp(tree, "Density");
+                const auto* fc = FindProp(tree, "FrictionCombine");
+                const auto* rc = FindProp(tree, "RestitutionCombine");
+                const auto* tag = FindProp(tree, "SurfaceTag");
+                const auto* matPath = FindProp(tree, "PhysicsMaterialPath");
+                const auto* matAsset = FindProp(tree, "PhysicsMaterialAsset");
                 const auto* tr = FindProp(tree, "IsTrigger");
                 out << "    CollisionShape3D:\n";
                 out << "      ShapeType: " << (st ? st->AsString() : "Box") << "\n";
@@ -1511,6 +1542,16 @@ namespace Kite {
                 CodecYaml::WriteQuat(out, "Rotation", rot ? rot->AsQuat(glm::quat(1.0f, 0.0f, 0.0f, 0.0f)) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
                 out << "      Friction: " << (fr ? fr->AsFloat(0.5f) : 0.5f) << "\n";
                 out << "      Restitution: " << (re ? re->AsFloat(0.0f) : 0.0f) << "\n";
+                out << "      Density: " << (den ? den->AsFloat(1000.0f) : 1000.0f) << "\n";
+                out << "      FrictionCombine: " << (fc ? fc->AsString() : "Average") << "\n";
+                out << "      RestitutionCombine: " << (rc ? rc->AsString() : "Max") << "\n";
+                out << "      SurfaceTag: " << (tag && !tag->AsString().empty() ? tag->AsString() : "Default") << "\n";
+                if (matPath && !matPath->AsString().empty()) {
+                    out << "      PhysicsMaterialPath: " << matPath->AsString() << "\n";
+                }
+                if (matAsset && matAsset->AsUInt64() != 0ull) {
+                    out << "      PhysicsMaterialAsset: " << matAsset->AsUInt64() << "\n";
+                }
                 out << "      IsTrigger: " << ((tr ? tr->AsBool(false) : false) ? "true" : "false") << "\n";
                 return true;
             };
@@ -1523,10 +1564,16 @@ namespace Kite {
                     glm::quat q{ 1.0f, 0.0f, 0.0f, 0.0f };
                     bool b = false;
                     try {
-                        if (k == "ShapeType") out.Properties[k] = PropertyValue::FromString(v);
-                        else if ((k == "HalfExtent" || k == "Offset") && CodecYaml::ParseVec3(v, v3)) out.Properties[k] = PropertyValue::FromVec3(v3);
-                        else if (k == "Rotation" && CodecYaml::ParseQuat(v, q)) out.Properties[k] = PropertyValue::FromQuat(q);
-                        else if (k == "Radius" || k == "HalfHeight" || k == "Friction" || k == "Restitution") {
+                        if (k == "ShapeType" || k == "FrictionCombine" || k == "RestitutionCombine" ||
+                            k == "SurfaceTag" || k == "PhysicsMaterialPath") {
+                            out.Properties[k] = PropertyValue::FromString(v);
+                        } else if (k == "PhysicsMaterialAsset") {
+                            out.Properties[k] = PropertyValue::FromUInt64(std::stoull(v));
+                        } else if ((k == "HalfExtent" || k == "Offset") && CodecYaml::ParseVec3(v, v3)) {
+                            out.Properties[k] = PropertyValue::FromVec3(v3);
+                        } else if (k == "Rotation" && CodecYaml::ParseQuat(v, q)) {
+                            out.Properties[k] = PropertyValue::FromQuat(q);
+                        } else if (k == "Radius" || k == "HalfHeight" || k == "Friction" || k == "Restitution" || k == "Density") {
                             out.Properties[k] = PropertyValue::FromFloat(std::stof(v));
                         } else if (k == "IsTrigger" && CodecYaml::ParseBool(v, b)) {
                             out.Properties[k] = PropertyValue::FromBool(b);

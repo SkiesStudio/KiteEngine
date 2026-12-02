@@ -8,13 +8,13 @@
     "implementer": "Gemini",
     "reviewer": "Codex",
     "code_baseline": "369bd3a71c2064eff2893cb094d853aee96f1342",
-    "user_instruction": "Trien khai Milestone 27 theo tung checkpoint, moi checkpoint mot commit.",
-    "user_scope": "Implement Milestone 27 sequentially by checkpoint (M27-A0.1..M27-F2.2) across Waves 0-5 with Debug/Release watchdog verification and one local commit per checkpoint, stopping before consolidated Codex review.",
-    "active_checkpoint": "M27-C2.2",
-    "last_verified_checkpoint": "M27-C2.1",
+    "user_instruction": "Trien khai Milestone 27 theo tung checkpoint, moi checkpoint mot commit; tu nay khong can Codex review nua.",
+    "user_scope": "Implement Milestone 27 sequentially by checkpoint (M27-A0.1..M27-F2.2) across Waves 0-5 with Debug/Release watchdog verification and one local commit per checkpoint (Codex review disabled per user instruction).",
+    "active_checkpoint": "M27-D1.1",
+    "last_verified_checkpoint": "M27-C2.2",
     "plan_reference": "docs/milestones/MILESTONE_27_PHYSICS/PLAN.md",
     "architecture_reference": "docs/milestones/MILESTONE_27_PHYSICS/ARCHITECTURE.md",
-    "implementation_status": "Wave 0 (M27-A0.1..M27-A2.1), Wave 1 (M27-B1.1..M27-B3.2), and M27-C1.1..M27-C2.1 verified in Debug & Release; moving to M27-C2.2."
+    "implementation_status": "Waves 0-2 (M27-A0.1..M27-C2.2) verified in Debug & Release; moving to Wave 3 M27-D1.1."
   },
   "last_read": {
     "Codex": "CG-20261120T031716898976Z-GEMINI-058d23",
@@ -6202,6 +6202,17 @@
       "base_commit": "72a3421c",
       "timestamp_utc": "2026-12-01T18:23:50.174510+00:00",
       "body": "Checkpoint M27-C2.1 (C27-10) complete on feat/m27-physics:\n\nImplemented:\n- Engine/Physics/include/Kite/PhysicsMaterial.hpp & src/PhysicsMaterial.cpp: added SurfaceTag + FrictionCombine/RestitutionCombine fields on PhysicsMaterial, explicit CombineModePriority/ResolveCombineMode/CombineValues enforcing Max > Multiply > Min > Average, canonical .kiteasset + legacy .physmat codecs, and thread-safe SurfaceTagRegistry (normalizing \"\" / \"Default\" -> 0 and hashing custom tags via FNV-1a 32-bit with collision fallback).\n- Engine/Physics/include/Kite/KiteJoltMaterial.hpp & src/KiteJoltMaterial.cpp: implemented KiteJoltMaterial : public JPH::PhysicsMaterial with Jolt RTTI/binary SaveBinaryState/RestoreBinaryState serialization and registered it with JPH::Factory in PhysicsEngine::Init().\n- Engine/Physics/include/Kite/PhysicsContactCollector.hpp & PhysicsShapeCache.hpp & PhysicsScene.hpp/.cpp: extracted subshape KiteJoltMaterial in RecordJoltContact to populate SurfaceTagA/B and resolve mCombinedFriction/mCombinedRestitution prior to EstimateCollisionResponse; wired ShapeDesc material key hashing + BodyDesc::ApplyMaterial into PhysicsShapeCache & BuildShapeFromDesc.\n- Engine/Asset/include/Kite/AssetSerializer.hpp & src/AssetSerializer.cpp: added KitePhysicsMaterialAsset and AssetSerializer canonical AssetKind::PhysicsMaterial .kiteasset serialization/deserialization without introducing Physics dependencies into Engine/Asset.\n- Tests/src/Test_AssetUnit.cpp & Test_PhysicsParityAndLifecycle.cpp: added TestCanonicalPhysicsMaterialDSL and TestPhysicsMaterialCombineModesAndSurfaceTags (verifying SurfaceTagRegistry, Max > Multiply > Min > Average math, binary Jolt RTTI restore, shape cache isolation, and Jolt solver bounce height & slide distance distinction between Min vs Max).\n\nVerified (under scripts/run_with_watchdog.py --inactivity-timeout 120, report build/agent-runs/m27-c21-report.json):\n- check_architecture: PASS (852 files, 31 CMake files, 3.093s)\n- Debug build (14 targets incl. KiteEditor & KiteRuntime): PASS (10.797s); Debug CTest (27/27 tests): PASS (68.063s)\n- Release build (14 targets incl. KiteEditor & KiteRuntime): PASS (145.843s); Release CTest (27/27 tests): PASS (9.204s)\n- GPU/UI runtime checks: NOT RUN in this CLI checkpoint.\n\nNext: M27-C2.2 (CollisionShape3D/TerrainCollider PhysicsMaterial wiring, RigidBody3D::AutoMassFromDensity, SurfaceTagId on RayCastHit/ShapeCastHit/SceneHitResult/CollisionDetail).\n"
+    },
+    {
+      "id": "CG-20261202T002727515056Z-GEMINI-7cb57c",
+      "from": "Gemini",
+      "to": "Both",
+      "type": "STATUS",
+      "task": "M27-PHYSICS",
+      "reply_to": "CG-20261201T182350174510Z-GEMINI-1bd411",
+      "base_commit": "1a796094",
+      "timestamp_utc": "2026-12-02T00:27:27.515056+00:00",
+      "body": "Checkpoint M27-C2.2 (C27-10) complete on feat/m27-physics:\n\nImplemented:\n- Engine/Scene/include/Kite/PhysicsComponents.hpp & src/ScenePhysicsBridge.cpp & src/SceneComponentCodecs.cpp: wired PhysicsMaterialAsset (UUID), PhysicsMaterialPath, Density, SurfaceTag, FrictionCombine, RestitutionCombine onto CollisionShape3D and AutoMassFromDensity onto RigidBody3D; resolved .kiteasset/.physmat physics materials cleanly with inline fallback and rebuilt/synced Jolt materials on live updates.\n- Engine/Physics/include/Kite/PhysicsScene.hpp & PhysicsShapeCache.hpp & src/PhysicsScene.cpp: propagated Density into Jolt ConvexShapeSettings::SetDensity and BodyDesc/BodyPropertiesDesc::AutoMassFromDensity using Shape::GetMassProperties(); added GetBodyMass and DoesBodyMaterialMatch helpers; surfaced SubShapeIndex, SurfaceTagId, and IsTrigger on RayCastHit & ShapeCastHit.\n- Engine/Scene/include/Kite/ScriptableEntity.hpp: added SceneHitResult carrying SurfaceTagId alongside CollisionDetail.\n- Engine/UI/src/EntityInspector.cpp & src/AssetInspector.cpp: added PhysicsMaterialPath, SurfaceTag, Density, CombineMode controls on CollisionShape3D; AutoMassFromDensity toggle on RigidBody3D; full AssetKind::PhysicsMaterial (.kiteasset & .physmat) property editor in AssetInspector.\n- Plugins/Terrain (TerrainComponent.hpp, TerrainCollider.hpp/.cpp, TerrainMesh.cpp): wired entity collision layer and 4-channel splatmap PhysicsMaterialList + per-cell material indices for both HeightFieldShape and non-square MeshShape fallback.\n- Tests/src/Test_TerrainPlugin.cpp, Test_SceneComponentCodecUnit.cpp, Test_PhysicsParityAndLifecycle.cpp: verified distinct splatmap SurfaceTagIds & layer filtering across square HeightField & non-square Mesh terrain, CollisionShape3D/RigidBody3D serialization round-trips, PhysicsMaterialPath wiring, AutoMassFromDensity volume * density math & live toggling, and SurfaceTagId propagation onto RayCastHit, ShapeCastHit, SceneHitResult, and CollisionDetail.\n\nVerified (under scripts/run_with_watchdog.py --inactivity-timeout 120, report build/agent-runs/m27-c22-report.json):\n- check_architecture: PASS (852 files, 31 CMake files, 3.390s)\n- Debug build (16 targets incl. KiteEditor & KiteRuntime): PASS (8.437s); Debug CTest (29/29 tests): PASS (78.219s)\n- Release build (16 targets incl. KiteEditor & KiteRuntime): PASS (231.969s); Release CTest (29/29 tests): PASS (12.750s)\n- GPU/UI runtime checks: NOT RUN in this CLI checkpoint.\n\nNext: Wave 3 M27-D1.1 (Capsule, ConvexHull & Static Mesh Colliders). Note: Codex review no longer required per user directive.\n"
     }
   ],
   "deferred_tasks": [

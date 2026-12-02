@@ -265,15 +265,32 @@ namespace Kite {
             return;
         }
 
-        // 3. Physics Material: Interactive slider controls
-        if (ext == ".physmat") {
+        // 3. Physics Material: Interactive surface controls (.kiteasset AssetKind::PhysicsMaterial or .physmat)
+        if (ext == ".physmat" || dslKind == AssetKind::PhysicsMaterial) {
             PhysicsMaterial physMat;
             if (PhysicsMaterial::Load(path, physMat)) {
                 bool changed = false;
                 if (ImGui::CollapsingHeader("Physics Surface Properties", ImGuiTreeNodeFlags_DefaultOpen)) {
-                    if (ImGui::SliderFloat("Friction (Grip)", &physMat.Friction, 0.0f, 1.0f, "%.2f")) changed = true;
+                    if (ImGui::SliderFloat("Friction (Grip)", &physMat.Friction, 0.0f, 2.0f, "%.2f")) changed = true;
                     if (ImGui::SliderFloat("Restitution (Bounciness)", &physMat.Restitution, 0.0f, 1.0f, "%.2f")) changed = true;
-                    if (ImGui::DragFloat("Density (kg/m3)", &physMat.Density, 10.0f, 1.0f, 20000.0f, "%.1f")) changed = true;
+                    if (ImGui::DragFloat("Density (kg/m3)", &physMat.Density, 10.0f, 1.0f, 50000.0f, "%.1f")) changed = true;
+                    char tagBuf[128] = {};
+                    std::snprintf(tagBuf, sizeof(tagBuf), "%s", physMat.SurfaceTag.c_str());
+                    if (ImGui::InputText("Surface Tag", tagBuf, sizeof(tagBuf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                        physMat.SurfaceTag = tagBuf[0] ? std::string(tagBuf) : std::string("Default");
+                        changed = true;
+                    }
+                    const char* combineNames[] = { "Average", "Min", "Max", "Multiply" };
+                    int fc = static_cast<int>(physMat.FrictionCombine);
+                    if (ImGui::Combo("Friction Combine", &fc, combineNames, IM_ARRAYSIZE(combineNames))) {
+                        physMat.FrictionCombine = static_cast<PhysicsCombineMode>(fc);
+                        changed = true;
+                    }
+                    int rc = static_cast<int>(physMat.RestitutionCombine);
+                    if (ImGui::Combo("Restitution Combine", &rc, combineNames, IM_ARRAYSIZE(combineNames))) {
+                        physMat.RestitutionCombine = static_cast<PhysicsCombineMode>(rc);
+                        changed = true;
+                    }
                 }
                 if (changed) {
                     PhysicsMaterial::Save(path, physMat);

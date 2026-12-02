@@ -4,8 +4,11 @@
 #include <KiteTerrain/TerrainChunk.hpp>
 #include <KiteTerrain/TerrainSculptTypes.hpp>
 #include <Kite/PhysicsScene.hpp>
+#include <Kite/UUID.hpp>
 #include <Kite/VertexArray.hpp>
+#include <array>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace Kite::Terrain {
@@ -22,6 +25,12 @@ namespace Kite::Terrain {
         bool GeneratePhysics = true;
         f32 Friction = 0.85f;
         f32 Restitution = 0.05f;
+        u8 CollisionLayerIndex = 0;
+        std::string PhysicsMaterialPath;
+        UUID PhysicsMaterialAsset{ 0 };
+        std::array<std::string, 4> SplatSurfaceTags{ "Grass", "Dirt", "Gravel", "Rock" };
+        std::array<std::string, 4> SplatPhysicsMaterialPaths;
+        std::array<UUID, 4> SplatPhysicsMaterialAssets{ UUID(0), UUID(0), UUID(0), UUID(0) };
 
         SculptSettings Sculpt;
         bool SculptingActive = false;

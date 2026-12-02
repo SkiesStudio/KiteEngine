@@ -1,6 +1,8 @@
 #include <KiteTerrain/TerrainMesh.hpp>
 #include <KiteTerrain/TerrainComponent.hpp>
 #include <KiteTerrain/TerrainCollider.hpp>
+#include <Kite/AssetManager.hpp>
+#include <Kite/FileSystem.hpp>
 #include <Kite/JobSystem.hpp>
 #include <Kite/Buffer.hpp>
 #include <Kite/Log.hpp>
@@ -336,20 +338,69 @@ namespace Kite::Terrain {
         }
 
         if (physicsScene && tc.GeneratePhysics) {
+            TerrainColliderSettings colSettings;
+            colSettings.Friction = tc.Friction;
+            colSettings.Restitution = tc.Restitution;
+            colSettings.LayerIndex = (entity && entity.HasComponent<LayerComponent>())
+                ? LayerComponent::ClampLayer(entity.GetComponent<LayerComponent>().Layer)
+                : tc.CollisionLayerIndex;
+
+            auto resolveMatAsset = [](const UUID& assetId, const std::string& pathStr, PhysicsMaterial& outMat, u64& outAssetId) -> bool {
+                std::filesystem::path resolved;
+                if (assetId != UUID(0)) {
+                    resolved = AssetManager::GetAssetPath(assetId);
+                    outAssetId = static_cast<u64>(assetId);
+                }
+                if (resolved.empty() && !pathStr.empty()) {
+                    std::filesystem::path cand(pathStr);
+                    if (FileSystem::Exists(cand)) resolved = cand;
+                    else if (cand.is_relative() && !AssetManager::GetAssetDirectory().empty()) {
+                        const auto inAssets = AssetManager::GetAssetDirectory() / cand;
+                        if (FileSystem::Exists(inAssets)) resolved = inAssets;
+                    }
+                    if (outAssetId == 0 && !resolved.empty()) {
+                        outAssetId = static_cast<u64>(AssetManager::GetAssetUUID(resolved));
+                    }
+                }
+                return !resolved.empty() && PhysicsMaterial::Load(resolved, outMat);
+            };
+
+            PhysicsMaterial baseMat;
+            baseMat.Friction = tc.Friction;
+            baseMat.Restitution = tc.Restitution;
+            u64 baseAssetId = 0;
+            const bool hasBaseAsset = resolveMatAsset(tc.PhysicsMaterialAsset, tc.PhysicsMaterialPath, baseMat, baseAssetId);
+
+            for (size_t i = 0; i < 4; ++i) {
+                colSettings.SplatMaterials[i] = baseMat;
+                colSettings.SplatMaterialAssetIDs[i] = hasBaseAsset ? baseAssetId : 0ull;
+                if (!tc.SplatSurfaceTags[i].empty()) {
+                    colSettings.SplatMaterials[i].SurfaceTag = tc.SplatSurfaceTags[i];
+                    colSettings.SplatMaterials[i].Name = tc.SplatSurfaceTags[i];
+                }
+                PhysicsMaterial slotMat = colSettings.SplatMaterials[i];
+                u64 slotAssetId = 0;
+                if (resolveMatAsset(tc.SplatPhysicsMaterialAssets[i], tc.SplatPhysicsMaterialPaths[i], slotMat, slotAssetId)) {
+                    if (slotMat.SurfaceTag == "Default" && !tc.SplatSurfaceTags[i].empty()) {
+                        slotMat.SurfaceTag = tc.SplatSurfaceTags[i];
+                    }
+                    colSettings.SplatMaterials[i] = std::move(slotMat);
+                    colSettings.SplatMaterialAssetIDs[i] = slotAssetId;
+                }
+            }
+
             if (!tc.PhysicsBodyID.IsInvalid() && physicsScene->IsBodyValid(tc.PhysicsBodyID)) {
                 tc.PhysicsBodyID = TerrainCollider::UpdateTerrainCollider(
                     tc.PhysicsBodyID,
                     tc.Data,
                     *physicsScene,
-                    tc.Friction,
-                    tc.Restitution
+                    colSettings
                 );
             } else {
                 tc.PhysicsBodyID = TerrainCollider::CreateTerrainCollider(
                     tc.Data,
                     *physicsScene,
-                    tc.Friction,
-                    tc.Restitution
+                    colSettings
                 );
             }
         }

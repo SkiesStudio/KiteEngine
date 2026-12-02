@@ -11,6 +11,8 @@
 #include <Jolt/Physics/Collision/Shape/TaperedCylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/PlaneShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/Collision/Shape/DecoratedShape.h>
+#include <Jolt/Physics/Collision/Shape/ConvexShape.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
@@ -261,16 +263,24 @@ namespace Kite {
                 joltMaterial = new KiteJoltMaterial(mat, s.MaterialAssetID, s.SurfaceTagId);
             }
 
+            const float safeDensity = (std::isfinite(s.Density) && s.Density > 0.0f) ? s.Density : 1000.0f;
             switch (s.Kind) {
-                case PhysicsShapeKind::Box:
-                    innerResult = JPH::BoxShapeSettings(
-                        ToJolt(s.HalfExtent), JPH::cDefaultConvexRadius, joltMaterial.GetPtr()).Create();
+                case PhysicsShapeKind::Box: {
+                    JPH::BoxShapeSettings settings(ToJolt(s.HalfExtent), JPH::cDefaultConvexRadius, joltMaterial.GetPtr());
+                    settings.SetDensity(safeDensity);
+                    innerResult = settings.Create();
                     break;
-                case PhysicsShapeKind::Sphere:
-                    innerResult = JPH::SphereShapeSettings(s.Radius, joltMaterial.GetPtr()).Create();
+                }
+                case PhysicsShapeKind::Sphere: {
+                    JPH::SphereShapeSettings settings(s.Radius, joltMaterial.GetPtr());
+                    settings.SetDensity(safeDensity);
+                    innerResult = settings.Create();
                     break;
+                }
                 case PhysicsShapeKind::Capsule: {
-                    innerResult = JPH::CapsuleShapeSettings(s.HalfHeight, s.Radius, joltMaterial.GetPtr()).Create();
+                    JPH::CapsuleShapeSettings settings(s.HalfHeight, s.Radius, joltMaterial.GetPtr());
+                    settings.SetDensity(safeDensity);
+                    innerResult = settings.Create();
                     if (s.CapsuleAxis == 0) {
                         effectiveRotation = effectiveRotation * glm::angleAxis(glm::half_pi<float>(), glm::vec3(0.0f, 0.0f, -1.0f));
                     } else if (s.CapsuleAxis == 2) {
@@ -278,14 +288,20 @@ namespace Kite {
                     }
                     break;
                 }
-                case PhysicsShapeKind::Cylinder:
-                    innerResult = JPH::CylinderShapeSettings(
-                        s.HalfHeight, s.Radius, JPH::cDefaultConvexRadius, joltMaterial.GetPtr()).Create();
+                case PhysicsShapeKind::Cylinder: {
+                    JPH::CylinderShapeSettings settings(
+                        s.HalfHeight, s.Radius, JPH::cDefaultConvexRadius, joltMaterial.GetPtr());
+                    settings.SetDensity(safeDensity);
+                    innerResult = settings.Create();
                     break;
-                case PhysicsShapeKind::Cone:
-                    innerResult = JPH::TaperedCylinderShapeSettings(
-                        s.HalfHeight, 0.0f, s.Radius, 0.0f, joltMaterial.GetPtr()).Create();
+                }
+                case PhysicsShapeKind::Cone: {
+                    JPH::TaperedCylinderShapeSettings settings(
+                        s.HalfHeight, 0.0f, s.Radius, 0.0f, joltMaterial.GetPtr());
+                    settings.SetDensity(safeDensity);
+                    innerResult = settings.Create();
                     break;
+                }
                 case PhysicsShapeKind::Plane:
                     innerResult = JPH::PlaneShapeSettings(
                         JPH::Plane(ToJolt(s.PlaneNormal), 0.0f), joltMaterial.GetPtr(), s.PlaneHalfExtent).Create();
@@ -313,6 +329,7 @@ namespace Kite {
                                    f32 restitution,
                                    bool allowSleeping,
                                    f32 mass,
+                                   bool autoMassFromDensity,
                                    f32 linearDamping,
                                    f32 angularDamping,
                                    f32 gravityFactor,
@@ -342,7 +359,7 @@ namespace Kite {
             bodySettings.mAllowSleeping = allowSleeping;
             bodySettings.mIsSensor = isSensor;
             bodySettings.mUserData = userData;
-            if (mass > 0.0f && std::isfinite(mass) && motionType == JPH::EMotionType::Dynamic) {
+            if (!autoMassFromDensity && mass > 0.0f && std::isfinite(mass) && motionType == JPH::EMotionType::Dynamic) {
                 bodySettings.mMassPropertiesOverride.mMass = std::max(0.001f, mass);
                 bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
             }
@@ -396,6 +413,7 @@ namespace Kite {
             desc.Restitution,
             desc.AllowSleeping,
             desc.Mass,
+            desc.AutoMassFromDensity,
             desc.LinearDamping,
             desc.AngularDamping,
             desc.GravityFactor,
@@ -759,8 +777,25 @@ namespace Kite {
                     mp->SetLinearDamping(std::max(0.0f, std::isfinite(desc.LinearDamping) ? desc.LinearDamping : 0.05f));
                     mp->SetAngularDamping(std::max(0.0f, std::isfinite(desc.AngularDamping) ? desc.AngularDamping : 0.05f));
                     if (targetMotion == JPH::EMotionType::Dynamic) {
-                        JPH::MassProperties mprops = body.GetShape()->GetMassProperties();
-                        if (desc.Mass > 0.0f && std::isfinite(desc.Mass) && mprops.mMass > 1e-6f) {
+                        const JPH::Shape* rootShape = body.GetShape();
+                        const JPH::Shape* leafShape = rootShape;
+                        while (leafShape && leafShape->GetType() == JPH::EShapeType::Decorated) {
+                            leafShape = static_cast<const JPH::DecoratedShape*>(leafShape)->GetInnerShape();
+                        }
+                        JPH::MassProperties mprops = rootShape ? rootShape->GetMassProperties() : JPH::MassProperties{};
+                        if (desc.AutoMassFromDensity) {
+                            if (mprops.mMass > 1e-6f) {
+                                float shapeDensity = 1000.0f;
+                                if (leafShape && leafShape->GetType() == JPH::EShapeType::Convex) {
+                                    shapeDensity = std::max(1e-3f, static_cast<const JPH::ConvexShape*>(leafShape)->GetDensity());
+                                }
+                                const float targetDensity = (std::isfinite(desc.Density) && desc.Density > 0.0f)
+                                    ? desc.Density
+                                    : shapeDensity;
+                                const float scaledMass = mprops.mMass * (targetDensity / shapeDensity);
+                                mprops.ScaleToMass(std::max(0.001f, scaledMass));
+                            }
+                        } else if (desc.Mass > 0.0f && std::isfinite(desc.Mass) && mprops.mMass > 1e-6f) {
                             mprops.ScaleToMass(std::max(0.001f, desc.Mass));
                         }
                         if (mprops.mMass > 1e-6f) {
@@ -860,12 +895,66 @@ namespace Kite {
         return lock.GetBody().GetRestitution();
     }
 
+    f32 PhysicsScene::GetBodyMass(BodyID bodyID) const {
+        if (bodyID.IsInvalid())
+            return 0.0f;
+        JPH::BodyLockRead lock(m_PhysicsSystem.GetBodyLockInterface(), bodyID);
+        if (!lock.Succeeded())
+            return 0.0f;
+        const JPH::Body& body = lock.GetBody();
+        if (!body.IsDynamic())
+            return 0.0f;
+        const auto* mp = body.GetMotionPropertiesUnchecked();
+        if (!mp)
+            return 0.0f;
+        const float invMass = mp->GetInverseMass();
+        return (invMass > 1e-9f) ? (1.0f / invMass) : 0.0f;
+    }
+
+    bool PhysicsScene::DoesBodyMaterialMatch(PhysicsBodyHandle handle, const PhysicsMaterial& mat, u64 assetID) const {
+        const JPH::BodyID bodyID(handle.Raw);
+        if (bodyID.IsInvalid())
+            return false;
+        JPH::BodyLockRead lock(m_PhysicsSystem.GetBodyLockInterface(), bodyID);
+        if (!lock.Succeeded())
+            return false;
+        const JPH::Shape* shape = lock.GetBody().GetShape();
+        if (!shape)
+            return false;
+        const JPH::Shape* leafShape = shape;
+        while (leafShape && leafShape->GetType() == JPH::EShapeType::Decorated) {
+            leafShape = static_cast<const JPH::DecoratedShape*>(leafShape)->GetInnerShape();
+        }
+        const auto* km = JPH::DynamicCast<KiteJoltMaterial>(shape->GetMaterial(JPH::SubShapeID()));
+        if (!km && leafShape) {
+            km = JPH::DynamicCast<KiteJoltMaterial>(leafShape->GetMaterial(JPH::SubShapeID()));
+        }
+        const u32 targetTagId = SurfaceTagRegistry::Get().Find(mat.SurfaceTag);
+        const float safeDensity = (std::isfinite(mat.Density) && mat.Density > 0.0f) ? mat.Density : 1000.0f;
+        const float safeFriction = std::max(0.0f, std::isfinite(mat.Friction) ? mat.Friction : 0.5f);
+        const float safeRestitution = std::clamp(std::isfinite(mat.Restitution) ? mat.Restitution : 0.0f, 0.0f, 1.0f);
+        if (!km) {
+            return assetID == 0 && targetTagId == 0 &&
+                mat.FrictionCombine == PhysicsCombineMode::Average &&
+                mat.RestitutionCombine == PhysicsCombineMode::Max &&
+                std::abs(safeDensity - 1000.0f) <= 1e-3f;
+        }
+        return km->GetAssetID() == assetID &&
+            km->GetSurfaceTagId() == targetTagId &&
+            km->GetFrictionCombine() == mat.FrictionCombine &&
+            km->GetRestitutionCombine() == mat.RestitutionCombine &&
+            std::abs(km->GetDensity() - safeDensity) <= 1e-2f &&
+            std::abs(km->GetFriction() - safeFriction) <= 1e-4f &&
+            std::abs(km->GetRestitution() - safeRestitution) <= 1e-4f;
+    }
+
     bool PhysicsScene::IsBodyDynamic(PhysicsBodyHandle handle) const { return IsBodyDynamic(JPH::BodyID(handle.Raw)); }
     bool PhysicsScene::SetBodyMotionType(PhysicsBodyHandle handle, bool isDynamic, bool isKinematic, bool activate) {
         return SetBodyMotionType(JPH::BodyID(handle.Raw), isDynamic, isKinematic, activate);
     }
     f32 PhysicsScene::GetBodyFriction(PhysicsBodyHandle handle) const { return GetBodyFriction(JPH::BodyID(handle.Raw)); }
     f32 PhysicsScene::GetBodyRestitution(PhysicsBodyHandle handle) const { return GetBodyRestitution(JPH::BodyID(handle.Raw)); }
+    f32 PhysicsScene::GetBodyMass(PhysicsBodyHandle handle) const { return GetBodyMass(JPH::BodyID(handle.Raw)); }
     void PhysicsScene::DestroyBody(PhysicsBodyHandle handle) { DestroyBody(JPH::BodyID(handle.Raw)); }
     glm::vec3 PhysicsScene::GetBodyPosition(PhysicsBodyHandle handle) const { return GetBodyPosition(JPH::BodyID(handle.Raw)); }
     glm::vec3 PhysicsScene::GetCenterOfMassPosition(PhysicsBodyHandle handle) const { return GetCenterOfMassPosition(JPH::BodyID(handle.Raw)); }
@@ -1144,10 +1233,26 @@ namespace Kite {
             outHit.Fraction = std::clamp(hit.mFraction, 0.0f, 1.0f);
             outHit.Distance = maxDistance * outHit.Fraction;
             outHit.Position = origin + normDir * outHit.Distance;
-            outHit.Normal =
-                ToGlm(m_PhysicsSystem.GetBodyInterface()
-                          .GetTransformedShape(hit.mBodyID)
-                          .GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, ray.GetPointOnRay(hit.mFraction)));
+            outHit.SubShapeIndex = hit.mSubShapeID2.GetValue();
+            outHit.SurfaceTagId = 0;
+            outHit.IsTrigger = false;
+
+            JPH::BodyLockRead lock(m_PhysicsSystem.GetBodyLockInterface(), hit.mBodyID);
+            if (lock.Succeeded()) {
+                const JPH::Body& body = lock.GetBody();
+                outHit.IsTrigger = body.IsSensor();
+                outHit.Normal = ToGlm(body.GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, ray.GetPointOnRay(hit.mFraction)));
+                if (const JPH::Shape* shape = body.GetShape()) {
+                    if (const auto* kiteMat = JPH::DynamicCast<KiteJoltMaterial>(shape->GetMaterial(hit.mSubShapeID2))) {
+                        outHit.SurfaceTagId = kiteMat->GetSurfaceTagId();
+                    }
+                }
+            } else {
+                outHit.Normal = ToGlm(
+                    m_PhysicsSystem.GetBodyInterface()
+                        .GetTransformedShape(hit.mBodyID)
+                        .GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, ray.GetPointOnRay(hit.mFraction)));
+            }
             return true;
         }
         return false;
@@ -1193,11 +1298,26 @@ namespace Kite {
         outHit.Fraction = std::clamp(hit.mFraction, 0.0f, 1.0f);
         outHit.Distance = maxDistance * outHit.Fraction;
         outHit.Position = origin + ToGlm(hit.mContactPointOn2);
+        outHit.SubShapeIndex = hit.mSubShapeID2.GetValue();
+        outHit.SurfaceTagId = 0;
+        outHit.IsTrigger = false;
         const float penLenSq = hit.mPenetrationAxis.LengthSq();
         if (penLenSq > 1e-12f) {
             outHit.Normal = glm::normalize(-ToGlm(hit.mPenetrationAxis));
         } else {
             outHit.Normal = -normDir;
+        }
+        {
+            JPH::BodyLockRead lock(m_PhysicsSystem.GetBodyLockInterface(), hit.mBodyID2);
+            if (lock.Succeeded()) {
+                const JPH::Body& body = lock.GetBody();
+                outHit.IsTrigger = body.IsSensor();
+                if (const JPH::Shape* shape = body.GetShape()) {
+                    if (const auto* kiteMat = JPH::DynamicCast<KiteJoltMaterial>(shape->GetMaterial(hit.mSubShapeID2))) {
+                        outHit.SurfaceTagId = kiteMat->GetSurfaceTagId();
+                    }
+                }
+            }
         }
         return true;
     }

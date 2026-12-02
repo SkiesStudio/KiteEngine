@@ -71,7 +71,11 @@ namespace Kite {
         glm::vec3 Normal{0.0f, 1.0f, 0.0f};
         f32 Distance = 0.0f;
         f32 Fraction = 0.0f;
+        u32 SubShapeIndex = 0;
+        u32 SurfaceTagId = 0;
+        bool IsTrigger = false;
     };
+    using ShapeCastHit = RayCastHit;
 
     struct BoxBodyProps {
         glm::vec3 Position{ 0.0f };
@@ -177,6 +181,8 @@ namespace Kite {
         f32 Friction = 0.5f;
         f32 Restitution = 0.0f;
         f32 Mass = 1.0f;
+        bool AutoMassFromDensity = false;
+        f32 Density = 1000.0f;
         f32 LinearDamping = 0.05f;
         f32 AngularDamping = 0.05f;
         f32 GravityFactor = 1.0f;
@@ -193,6 +199,7 @@ namespace Kite {
         f32 Friction = 0.5f;
         f32 Restitution = 0.0f;
         f32 Mass = 0.0f;
+        bool AutoMassFromDensity = false;
         f32 LinearDamping = 0.05f;
         f32 AngularDamping = 0.05f;
         f32 GravityFactor = 1.0f;
@@ -311,6 +318,9 @@ namespace Kite {
         f32 GetBodyFriction(PhysicsBodyHandle handle) const;
         f32 GetBodyRestitution(BodyID bodyID) const;
         f32 GetBodyRestitution(PhysicsBodyHandle handle) const;
+        f32 GetBodyMass(BodyID bodyID) const;
+        f32 GetBodyMass(PhysicsBodyHandle handle) const;
+        bool DoesBodyMaterialMatch(PhysicsBodyHandle handle, const PhysicsMaterial& mat, u64 assetID = 0) const;
 
         void DestroyBody(PhysicsBodyHandle handle);
         glm::vec3 GetBodyPosition(PhysicsBodyHandle handle) const;

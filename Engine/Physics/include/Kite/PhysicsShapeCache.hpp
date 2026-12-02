@@ -108,14 +108,14 @@ namespace Kite {
             s.Restitution = cleanZero(std::clamp(std::isfinite(raw.Restitution) ? raw.Restitution : 0.0f, 0.0f, 1.0f));
             s.Density = cleanZero((std::isfinite(raw.Density) && raw.Density > 0.0f) ? raw.Density : 1000.0f);
 
-            if (s.HasCustomMaterial) {
+            if (s.HasCustomMaterial || std::abs(s.Density - 1000.0f) > 1e-4f) {
                 auto mixFn = [](u64 h, u64 v) -> u64 {
                     h ^= v;
                     h *= 1099511628211ull;
                     return h;
                 };
                 u64 mk = 14695981039346656037ull;
-                mk = mixFn(mk, 1ull);
+                mk = mixFn(mk, s.HasCustomMaterial ? 1ull : 2ull);
                 mk = mixFn(mk, s.MaterialAssetID);
                 mk = mixFn(mk, static_cast<u64>(s.SurfaceTagId));
                 mk = mixFn(mk, static_cast<u64>(Quantize(s.Friction)));

@@ -204,6 +204,7 @@ namespace {
         rb.MotionType = Kite::BodyMotionType::Kinematic;
         rb.IsDynamic = false;
         rb.Mass = 45.0f;
+        rb.AutoMassFromDensity = true;
         rb.GravityFactor = 0.25f;
 
         auto& col = child.AddComponent<Kite::CollisionShape3D>();
@@ -213,6 +214,12 @@ namespace {
         col.Rotation = glm::normalize(glm::angleAxis(glm::radians(35.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
         col.Friction = 0.8f;
         col.Restitution = 0.3f;
+        col.Density = 2400.0f;
+        col.FrictionCombine = Kite::PhysicsCombineMode::Max;
+        col.RestitutionCombine = Kite::PhysicsCombineMode::Min;
+        col.SurfaceTag = "MetalHull";
+        col.PhysicsMaterialPath = "assets/physics/metal.kiteasset";
+        col.PhysicsMaterialAsset = Kite::UUID(555666ULL);
         col.IsTrigger = true;
 
         // ScriptStackComponent with all 6 field maps and escaped string characters
@@ -328,7 +335,14 @@ namespace {
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::CameraComponent>().PostProcess.BloomIntensity == 1.45f, "Camera postprocess mismatch");
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::DDGIProbeGridComponent>().GridDimensions == glm::ivec3(8, 4, 12), "DDGI GridDimensions mismatch");
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::RigidBody3D>().MotionType == Kite::BodyMotionType::Kinematic, "RigidBody3D mismatch");
+        CODEC_TEST_CHECK(dstChild.GetComponent<Kite::RigidBody3D>().AutoMassFromDensity, "RigidBody3D AutoMassFromDensity mismatch");
         CODEC_TEST_CHECK(dstChild.GetComponent<Kite::CollisionShape3D>().IsTrigger, "CollisionShape3D mismatch");
+        CODEC_TEST_CHECK(Near(dstChild.GetComponent<Kite::CollisionShape3D>().Density, 2400.0f), "CollisionShape3D Density mismatch");
+        CODEC_TEST_CHECK(dstChild.GetComponent<Kite::CollisionShape3D>().FrictionCombine == Kite::PhysicsCombineMode::Max, "CollisionShape3D FrictionCombine mismatch");
+        CODEC_TEST_CHECK(dstChild.GetComponent<Kite::CollisionShape3D>().RestitutionCombine == Kite::PhysicsCombineMode::Min, "CollisionShape3D RestitutionCombine mismatch");
+        CODEC_TEST_CHECK(dstChild.GetComponent<Kite::CollisionShape3D>().SurfaceTag == "MetalHull", "CollisionShape3D SurfaceTag mismatch");
+        CODEC_TEST_CHECK(dstChild.GetComponent<Kite::CollisionShape3D>().PhysicsMaterialPath == "assets/physics/metal.kiteasset", "CollisionShape3D PhysicsMaterialPath mismatch");
+        CODEC_TEST_CHECK(dstChild.GetComponent<Kite::CollisionShape3D>().PhysicsMaterialAsset == Kite::UUID(555666ULL), "CollisionShape3D PhysicsMaterialAsset mismatch");
         CODEC_TEST_CHECK(NearVec3(dstChild.GetComponent<Kite::CollisionShape3D>().Offset, { 0.25f, -0.5f, 0.75f }), "CollisionShape3D Offset mismatch");
         {
             const glm::quat expectedRot = glm::normalize(glm::angleAxis(glm::radians(35.0f), glm::vec3(0.0f, 1.0f, 0.0f)));

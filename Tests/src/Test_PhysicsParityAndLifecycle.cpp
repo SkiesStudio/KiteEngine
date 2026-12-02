@@ -1636,6 +1636,8 @@ namespace {
         float MaxEnterRelSpeed = 0.0f;
         uint64_t LastEnterOtherUUID = 0;
         uint32_t LastEnterSubShape = 0;
+        uint32_t LastSurfaceTagId = 0;
+        uint32_t LastSelfSurfaceTagId = 0;
 
         void CheckOutside() {
             if (GetActiveCollisionDetail() != nullptr) {
@@ -1660,6 +1662,8 @@ namespace {
                 MaxEnterNormalImpulse = std::max(MaxEnterNormalImpulse, detail->NormalImpulse);
                 MaxEnterRelSpeed = std::max(MaxEnterRelSpeed, detail->RelativeImpactSpeed);
                 LastEnterSubShape = detail->SubShapeIndex;
+                LastSurfaceTagId = detail->SurfaceTagId;
+                LastSelfSurfaceTagId = detail->SelfSurfaceTagId;
             }
         }
 
@@ -2272,6 +2276,134 @@ namespace {
         std::cout << "[PASS] TestPhysicsMaterialCombineModesAndSurfaceTags" << std::endl;
     }
 
+    void TestMaterialAssetWiringAutoMassAndHitSurfaces() {
+        std::cout << "[RUN] TestMaterialAssetWiringAutoMassAndHitSurfaces..." << std::endl;
+        using namespace Kite;
+
+        // Verify SceneHitResult and ShapeCastHit expose SurfaceTagId cleanly
+        static_assert(std::is_same_v<ShapeCastHit, RayCastHit>);
+        SceneHitResult sceneHitCheck{};
+        sceneHitCheck.SurfaceTagId = 42u;
+        PHYS_CHECK(sceneHitCheck.SurfaceTagId == 42u);
+
+        const std::filesystem::path tempDir = std::filesystem::temp_directory_path() / "Kite_M27_C22_MatAssetTest";
+        std::error_code ec;
+        std::filesystem::remove_all(tempDir, ec);
+        std::filesystem::create_directories(tempDir, ec);
+
+        const std::filesystem::path matPath = tempDir / "Titanium.kiteasset";
+        PhysicsMaterial tiMat;
+        tiMat.Name = "Titanium";
+        tiMat.Friction = 0.25f;
+        tiMat.Restitution = 0.77f;
+        tiMat.Density = 2500.0f;
+        tiMat.SurfaceTag = "Titanium";
+        tiMat.FrictionCombine = PhysicsCombineMode::Min;
+        tiMat.RestitutionCombine = PhysicsCombineMode::Max;
+        PHYS_CHECK(PhysicsMaterial::Save(matPath, tiMat));
+
+        const u32 titaniumId = SurfaceTagRegistry::Get().Register("Titanium");
+        const u32 waterId = SurfaceTagRegistry::Get().Register("WaterZone");
+        const u32 bumperId = SurfaceTagRegistry::Get().Register("Bumper");
+
+        {
+            PhysicsScene physics;
+            auto scene = std::make_shared<Scene>();
+
+            // 1. Dynamic box (HalfExtent {1.0, 0.5, 0.5} -> volume = 2.0 m^3) with PhysicsMaterialPath & AutoMassFromDensity
+            Entity boxEntity = scene->CreateEntity("TitaniumBox");
+            scene->SetLocalTransform(boxEntity, glm::vec3(0.0f, 2.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+            auto& boxShape = boxEntity.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(1.0f, 0.5f, 0.5f));
+            boxShape.PhysicsMaterialPath = matPath.string();
+            auto& boxRb = boxEntity.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Dynamic);
+            boxRb.Mass = 12.0f; // should be ignored while AutoMassFromDensity == true
+            boxRb.AutoMassFromDensity = true;
+
+            // 2. Trigger volume with WaterZone surface tag
+            Entity triggerEntity = scene->CreateEntity("WaterTrigger");
+            scene->SetLocalTransform(triggerEntity, glm::vec3(10.0f, 2.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+            auto& trigShape = triggerEntity.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(1.0f));
+            trigShape.IsTrigger = true;
+            trigShape.SurfaceTag = "WaterZone";
+            triggerEntity.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Static);
+
+            // 3. Static Bumper platform at y = -0.5 for collision detail callback
+            Entity platEntity = scene->CreateEntity("BumperPlatform");
+            scene->SetLocalTransform(platEntity, glm::vec3(0.0f, -0.5f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+            auto& platShape = platEntity.AddComponent<CollisionShape3D>(CollisionShapeType::Box, glm::vec3(5.0f, 0.5f, 5.0f));
+            platShape.SurfaceTag = "Bumper";
+            platEntity.AddComponent<RigidBody3D>(PhysicsBodyHandle{}, BodyMotionType::Static);
+
+            {
+                auto& boxScripts = boxEntity.AddComponent<ScriptStackComponent>();
+                auto& slot = boxScripts.AddScript("DetailRecorder");
+                slot.InstantiateScript = []() -> ScriptableEntity* { return new DetailRecorderScript(); };
+                slot.DestroyScript = [](ScriptableEntity* p) { delete p; };
+            }
+
+            scene->OnRuntimeStart(&physics);
+            auto* scriptInstance = dynamic_cast<DetailRecorderScript*>(
+                boxEntity.GetComponent<ScriptStackComponent>().PrimarySlot()->GetInstance());
+            PHYS_CHECK(scriptInstance != nullptr);
+
+            // AutoMassFromDensity: volume (2.0 m^3) * density (2500 kg/m^3) = 5000 kg
+            const PhysicsBodyHandle boxBody = boxEntity.GetComponent<RigidBody3D>().RuntimeBodyID;
+            PHYS_CHECK(!boxBody.IsInvalid());
+            PHYS_CHECK(Near(physics.GetBodyMass(boxBody), 5000.0f, 1.0f));
+            PHYS_CHECK(Near(boxEntity.GetComponent<RigidBody3D>().Mass, 5000.0f, 1.0f));
+            PHYS_CHECK(Near(physics.GetBodyFriction(boxBody), 0.25f, 1e-4f));
+            PHYS_CHECK(Near(physics.GetBodyRestitution(boxBody), 0.77f, 1e-4f));
+
+            // RayCastHit & ShapeCastHit SurfaceTagId + IsTrigger propagation
+            RayCastHit tiRay{};
+            PHYS_CHECK(physics.CastRay(glm::vec3(0.0f, 6.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 20.0f, tiRay));
+            PHYS_CHECK(tiRay.SurfaceTagId == titaniumId);
+            PHYS_CHECK(!tiRay.IsTrigger);
+
+            ShapeCastHit tiSphereCast{};
+            PHYS_CHECK(physics.SphereCast(glm::vec3(0.0f, 6.0f, 0.0f), 0.25f, glm::vec3(0.0f, -1.0f, 0.0f), 20.0f, tiSphereCast));
+            PHYS_CHECK(tiSphereCast.SurfaceTagId == titaniumId);
+            PHYS_CHECK(!tiSphereCast.IsTrigger);
+
+            RayCastHit triggerRay{};
+            PHYS_CHECK(physics.CastRay(glm::vec3(10.0f, 6.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 20.0f, triggerRay, 0xFFFFFFFFu, false));
+            PHYS_CHECK(triggerRay.SurfaceTagId == waterId);
+            PHYS_CHECK(triggerRay.IsTrigger);
+
+            // Toggle AutoMassFromDensity off -> explicit Mass takes effect
+            boxEntity.GetComponent<RigidBody3D>().AutoMassFromDensity = false;
+            boxEntity.GetComponent<RigidBody3D>().Mass = 42.0f;
+            ScenePhysicsBridge::SyncBodyProperties(*scene, static_cast<entt::entity>(boxEntity), &physics);
+            PHYS_CHECK(Near(physics.GetBodyMass(boxBody), 42.0f, 0.1f));
+
+            // Clear asset path, keep Titanium tag + inline Density = 500 -> re-enable AutoMassFromDensity -> 2.0 * 500 = 1000 kg
+            boxEntity.GetComponent<CollisionShape3D>().PhysicsMaterialPath.clear();
+            boxEntity.GetComponent<CollisionShape3D>().SurfaceTag = "Titanium";
+            boxEntity.GetComponent<CollisionShape3D>().Density = 500.0f;
+            boxEntity.GetComponent<RigidBody3D>().AutoMassFromDensity = true;
+            ScenePhysicsBridge::SyncBodyProperties(*scene, static_cast<entt::entity>(boxEntity), &physics);
+            const PhysicsBodyHandle updatedBoxBody = boxEntity.GetComponent<RigidBody3D>().RuntimeBodyID;
+            PHYS_CHECK(Near(physics.GetBodyMass(updatedBoxBody), 1000.0f, 1.0f));
+            PHYS_CHECK(Near(boxEntity.GetComponent<RigidBody3D>().Mass, 1000.0f, 1.0f));
+
+            // Step until box impacts platform and verify CollisionDetail surface tags via GetActiveCollisionDetail()
+            physics.Step(Timestep(1.0f / 60.0f), 1);
+            for (int step = 0; step < 90; ++step) {
+                scene->ExecuteFixedTick(Timestep(1.0f / 60.0f), &physics);
+            }
+            PHYS_CHECK(scriptInstance->EnterCount > 0);
+            PHYS_CHECK(!scriptInstance->SawNullDetailInEnter);
+            PHYS_CHECK(scriptInstance->LastSurfaceTagId == bumperId);
+            PHYS_CHECK(scriptInstance->LastSelfSurfaceTagId == titaniumId);
+
+            scene->OnRuntimeStop(&physics);
+            scene->Clear();
+        }
+
+        std::filesystem::remove_all(tempDir, ec);
+        std::cout << "[PASS] TestMaterialAssetWiringAutoMassAndHitSurfaces" << std::endl;
+    }
+
 } // namespace
 
 int main() {
@@ -2294,6 +2426,7 @@ int main() {
     TestJoltFreeHandlesAndBoundary();
     TestUnifiedCreateBodyShapeCacheBatchPosesAndPool();
     TestPhysicsMaterialCombineModesAndSurfaceTags();
+    TestMaterialAssetWiringAutoMassAndHitSurfaces();
 
     Kite::PhysicsEngine::Shutdown();
     Kite::JobSystem::Shutdown();
