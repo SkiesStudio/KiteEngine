@@ -1,5 +1,6 @@
 #pragma once
 #include <Kite/PluginABI.hpp>
+#include <cstddef>
 #include <cstdint>
 #include <type_traits>
 
@@ -20,6 +21,14 @@ struct Transform {
     float Rotation[4]; // w, x, y, z
     float Scale[3];
 };
+struct DebugLineDesc {
+    float From[3];
+    float To[3];
+    float Color[4];
+    std::uint8_t DepthTest;
+    std::uint8_t Reserved[3];
+};
+static_assert(std::is_standard_layout_v<DebugLineDesc> && std::is_trivially_copyable_v<DebugLineDesc>);
 using TextSink = bool (*)(void*, const char*, std::uint32_t);
 struct ComponentType {
     std::uint32_t StructSize;
@@ -39,7 +48,10 @@ struct ComponentType {
     void (*Start)(void*, void*, EntityRef);
     void (*Stop)(void*, void*, EntityRef);
     void (*Update)(void*, void*, EntityRef, Phase, float);
+    void (*UpdateBatch)(void* user, void* const* instances, const EntityRef* entities, std::uint32_t count, Phase phase, float dt);
 };
+inline constexpr std::uint32_t kComponentTypeV1Size = static_cast<std::uint32_t>(offsetof(ComponentType, UpdateBatch));
+static_assert(std::is_standard_layout_v<ComponentType> && std::is_trivially_copyable_v<ComponentType>);
 struct RuntimeServices {
     std::uint32_t StructSize;
     std::uint32_t Version;
@@ -58,7 +70,13 @@ struct RuntimeServices {
                       void (*work)(void*), void (*complete)(void*), void* data, void (*destroy)(void*));
     bool (*DebugLine)(void*, std::uint64_t owner, std::uint64_t scene, const float* from3, const float* to3, const float* color4);
     void (*Log)(void*, std::uint64_t owner, const char*);
+    std::uint32_t (*BatchGetTransforms)(void* user, std::uint64_t owner, const EntityRef* entities, Transform* outTransforms, std::uint32_t count);
+    std::uint32_t (*BatchSetTransforms)(void* user, std::uint64_t owner, const EntityRef* entities, const Transform* transforms, std::uint32_t count);
+    std::uint32_t (*BatchGetLinearVelocities)(void* user, std::uint64_t owner, const EntityRef* entities, float* outVelocities3, std::uint32_t count);
+    bool (*SubmitDebugLines)(void* user, std::uint64_t owner, std::uint64_t sceneId, const char* channel, const DebugLineDesc* lines, std::uint32_t count);
 };
+inline constexpr std::uint32_t kRuntimeServicesV1Size = static_cast<std::uint32_t>(offsetof(RuntimeServices, BatchGetTransforms));
+static_assert(std::is_standard_layout_v<RuntimeServices> && std::is_trivially_copyable_v<RuntimeServices>);
 using InspectorDraw = void (*)(void* user, EntityRef entity, void* component);
 struct EditorServices {
     std::uint32_t StructSize;

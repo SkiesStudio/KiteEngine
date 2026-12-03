@@ -547,14 +547,23 @@ public:
         for (TypeBucket* bucket : OrderedBuckets) {
             if (bucket->ActiveCount == 0 || !bucket->Type->Active || !State->Access(bucket->Type->Owner)) continue;
             const auto& hooks = bucket->Type->Hooks;
-            if (!hooks.Update) continue;
             void* const* instances = bucket->Instances.data();
             const SDK::EntityRef* entities = bucket->Entities.data();
             const std::size_t count = bucket->ActiveCount;
-            for (std::size_t i = 0; i < count; ++i) {
-                if (!Checked([&] { hooks.Update(hooks.User, instances[i], entities[i], static_cast<SDK::Phase>(phase), dt); return true; })) {
+            if (hooks.UpdateBatch) {
+                if (!Checked([&] {
+                        hooks.UpdateBatch(hooks.User, instances, entities, static_cast<std::uint32_t>(count), static_cast<SDK::Phase>(phase), dt);
+                        return true;
+                    })) {
                     Faulted = true;
                     return;
+                }
+            } else if (hooks.Update) {
+                for (std::size_t i = 0; i < count; ++i) {
+                    if (!Checked([&] { hooks.Update(hooks.User, instances[i], entities[i], static_cast<SDK::Phase>(phase), dt); return true; })) {
+                        Faulted = true;
+                        return;
+                    }
                 }
             }
         }
@@ -632,12 +641,17 @@ bool OwnsType(PluginServiceSession::State& state, std::uint64_t caller, std::uin
     return !callerId.empty() && callerId == Registry::PluginIdFor(state.Registrations, typeOwner);
 }
 bool RegisterType(PluginServiceSession::State& state, std::uint64_t owner, const SDK::ComponentType* hooks) {
-    if (!hooks || hooks->StructSize != sizeof(*hooks) || !hooks->TypeId || !hooks->Schema || (hooks->User && !hooks->DestroyUser) || !hooks->Create || !hooks->Destroy || !hooks->Serialize || !hooks->Clone || state.CallbackDepth) return false;
+    if (!hooks ||
+        (hooks->StructSize != SDK::kComponentTypeV1Size && hooks->StructSize != sizeof(*hooks)) ||
+        !hooks->TypeId || !hooks->Schema || (hooks->User && !hooks->DestroyUser) || !hooks->Create || !hooks->Destroy || !hooks->Serialize || !hooks->Clone || state.CallbackDepth) return false;
     const std::string id = hooks->TypeId;
     const auto plugin = Registry::PluginIdFor(state.Registrations, owner);
     if (plugin.empty() || !id.starts_with(plugin + "/") || id.size() <= plugin.size() + 1 || state.Types.contains(id)) return false;
     const auto context = state.EnsureOwner(owner); if (!context) return false;
-    auto type = std::make_shared<NativeType>(); type->Code = context->Code; type->Id = id; type->Hooks = *hooks; type->Hooks.TypeId = type->Id.c_str(); type->Owner = owner;
+    auto type = std::make_shared<NativeType>(); type->Code = context->Code; type->Id = id;
+    type->Hooks = {};
+    std::memcpy(&type->Hooks, hooks, hooks->StructSize);
+    type->Hooks.TypeId = type->Id.c_str(); type->Owner = owner;
     struct Token { std::weak_ptr<PluginServiceSession::State> State; std::shared_ptr<NativeType> Type; };
     auto token = std::make_unique<Token>(Token{state.weak_from_this(), type});
     state.Types.emplace(id, type);
@@ -746,6 +760,57 @@ PhysicsQueryFilter BuildPhysicsQueryFilter(SceneData& sceneData,
     }
     return filter;
 }
+
+bool SubmitDebugLinesImpl(void* user,
+                          std::uint64_t owner,
+                          std::uint64_t sceneId,
+                          const char* channel,
+                          const SDK::DebugLineDesc* lines,
+                          std::uint32_t count) {
+    return Checked([&] {
+        auto* state = Access(user, owner);
+        auto* scene = state ? SceneData::FindInstance(sceneId) : nullptr;
+        if (!scene) return false;
+        if (count == 0u) return true;
+        if (!lines) return false;
+        auto pool = std::dynamic_pointer_cast<PluginScene>(scene->GetExtension(ExtensionKey));
+        if (!pool) return false;
+        auto& bucket = pool->DebugBuckets[owner];
+        if (!bucket.CodeLease) {
+            bucket.CodeLease = Registry::LeaseFor(state->Registrations, owner);
+            if (!bucket.CodeLease) return false;
+        }
+        constexpr std::size_t kMaxOwnerDebugLines = 65536u;
+        if (bucket.Lines.size() >= kMaxOwnerDebugLines) return false;
+        const std::uint16_t channelIndex = pool->InternDebugChannel(bucket, channel);
+        const std::size_t avail = kMaxOwnerDebugLines - bucket.Lines.size();
+        const std::size_t toAppend = std::min<std::size_t>(avail, count);
+        for (std::size_t i = 0; i < toAppend; ++i) {
+            const SDK::DebugLineDesc& src = lines[i];
+            for (std::size_t k = 0; k < 3; ++k) {
+                if (!std::isfinite(src.From[k]) || !std::isfinite(src.To[k])) return false;
+            }
+            for (std::size_t k = 0; k < 4; ++k) {
+                if (!std::isfinite(src.Color[k])) return false;
+            }
+        }
+        for (std::size_t i = 0; i < toAppend; ++i) {
+            const SDK::DebugLineDesc& src = lines[i];
+            StoredDebugLine dst{};
+            for (std::size_t k = 0; k < 3; ++k) {
+                dst.From[k] = src.From[k];
+                dst.To[k] = src.To[k];
+            }
+            for (std::size_t k = 0; k < 4; ++k) {
+                dst.Color[k] = std::clamp(src.Color[k], 0.0f, 1.0f);
+            }
+            dst.ChannelIndex = channelIndex;
+            dst.DepthTest = src.DepthTest != 0u;
+            bucket.Lines.push_back(dst);
+        }
+        return true;
+    });
+}
 }
 
 PluginServiceSession::PluginServiceSession(Registry& registry) : m_State(std::make_shared<State>()) { m_State->Registrations = registry.GetState(); }
@@ -827,26 +892,109 @@ bool PluginServiceSession::Bind(std::string& error) {
             pending->Destroy = destroy; return true; });
     };
     api.DebugLine = [](void* user, std::uint64_t owner, std::uint64_t sceneId, const float* from, const float* to, const float* color) -> bool {
-        return Checked([&] {
-            auto* state = Access(user, owner); auto* scene = state ? SceneData::FindInstance(sceneId) : nullptr;
-            if (!scene || !from || !to || !color) return false;
-            auto pool = std::dynamic_pointer_cast<PluginScene>(scene->GetExtension(ExtensionKey)); if (!pool) return false;
-            auto& bucket = pool->DebugBuckets[owner];
-            if (!bucket.CodeLease) {
-                bucket.CodeLease = Registry::LeaseFor(state->Registrations, owner);
-                if (!bucket.CodeLease) return false;
-            }
-            if (bucket.Lines.size() >= 65536) return false;
-            StoredDebugLine line{};
-            for (std::size_t i = 0; i < 3; ++i) { if (!std::isfinite(from[i]) || !std::isfinite(to[i])) return false; line.From[i] = from[i]; line.To[i] = to[i]; }
-            for (std::size_t i = 0; i < 4; ++i) { if (!std::isfinite(color[i])) return false; line.Color[i] = std::clamp(color[i], 0.0f, 1.0f); }
-            line.ChannelIndex = pool->InternDebugChannel(bucket, "");
-            line.DepthTest = true;
-            bucket.Lines.push_back(line);
-            return true;
-        });
+        if (!from || !to || !color) return false;
+        SDK::DebugLineDesc desc{};
+        std::memcpy(desc.From, from, sizeof(desc.From));
+        std::memcpy(desc.To, to, sizeof(desc.To));
+        std::memcpy(desc.Color, color, sizeof(desc.Color));
+        desc.DepthTest = 1u;
+        return SubmitDebugLinesImpl(user, owner, sceneId, "", &desc, 1u);
     };
     api.Log = [](void* user, std::uint64_t owner, const char* text) { Checked([&] { if (Access(user, owner) && text) KITE_INFO("[Plugin {0}] {1}", owner, text); return true; }); };
+    api.BatchGetTransforms = [](void* user, std::uint64_t owner, const SDK::EntityRef* entities, SDK::Transform* outTransforms, std::uint32_t count) -> std::uint32_t {
+        std::uint32_t readCount = 0u;
+        Checked([&] {
+            if (!Access(user, owner) || (!entities && count) || (!outTransforms && count)) return false;
+            std::uint64_t cachedSceneId = 0u;
+            SceneData* cachedScene = nullptr;
+            for (std::uint32_t i = 0; i < count; ++i) {
+                outTransforms[i] = {{0.f, 0.f, 0.f}, {1.f, 0.f, 0.f, 0.f}, {1.f, 1.f, 1.f}};
+                const SDK::EntityRef& ref = entities[i];
+                if (ref.Scene == 0u || ref.Entity == 0u) continue;
+                if (ref.Scene != cachedSceneId) {
+                    cachedSceneId = ref.Scene;
+                    cachedScene = SceneData::FindInstance(ref.Scene);
+                }
+                if (!cachedScene) continue;
+                Entity entity = cachedScene->GetEntityByUUID(UUID(ref.Entity));
+                if (!entity || !entity.HasComponent<TransformComponent>()) continue;
+                const auto& value = entity.GetComponent<TransformComponent>();
+                outTransforms[i] = {
+                    {value.Translation.x, value.Translation.y, value.Translation.z},
+                    {value.Rotation.w, value.Rotation.x, value.Rotation.y, value.Rotation.z},
+                    {value.Scale.x, value.Scale.y, value.Scale.z}
+                };
+                ++readCount;
+            }
+            return true;
+        });
+        return readCount;
+    };
+    api.BatchSetTransforms = [](void* user, std::uint64_t owner, const SDK::EntityRef* entities, const SDK::Transform* transforms, std::uint32_t count) -> std::uint32_t {
+        std::uint32_t writtenCount = 0u;
+        Checked([&] {
+            if (!Access(user, owner) || (!entities && count) || (!transforms && count)) return false;
+            std::uint64_t cachedSceneId = 0u;
+            SceneData* cachedScene = nullptr;
+            for (std::uint32_t i = 0; i < count; ++i) {
+                const SDK::EntityRef& ref = entities[i];
+                const SDK::Transform& input = transforms[i];
+                if (ref.Scene == 0u || ref.Entity == 0u) continue;
+                bool finite = true;
+                for (float v : input.Position) if (!std::isfinite(v)) { finite = false; break; }
+                if (finite) for (float v : input.Rotation) if (!std::isfinite(v)) { finite = false; break; }
+                if (finite) for (float v : input.Scale) if (!std::isfinite(v)) { finite = false; break; }
+                if (!finite) continue;
+                if (ref.Scene != cachedSceneId) {
+                    cachedSceneId = ref.Scene;
+                    cachedScene = SceneData::FindInstance(ref.Scene);
+                }
+                if (!cachedScene) continue;
+                Entity entity = cachedScene->GetEntityByUUID(UUID(ref.Entity));
+                if (!entity || !entity.HasComponent<TransformComponent>()) continue;
+                if (cachedScene->SetLocalTransform(entity,
+                        {input.Position[0], input.Position[1], input.Position[2]},
+                        {input.Rotation[0], input.Rotation[1], input.Rotation[2], input.Rotation[3]},
+                        {input.Scale[0], input.Scale[1], input.Scale[2]})) {
+                    ++writtenCount;
+                }
+            }
+            return true;
+        });
+        return writtenCount;
+    };
+    api.BatchGetLinearVelocities = [](void* user, std::uint64_t owner, const SDK::EntityRef* entities, float* outVelocities3, std::uint32_t count) -> std::uint32_t {
+        std::uint32_t readCount = 0u;
+        Checked([&] {
+            if (!Access(user, owner) || (!entities && count) || (!outVelocities3 && count)) return false;
+            std::uint64_t cachedSceneId = 0u;
+            SceneData* cachedScene = nullptr;
+            PhysicsScene* cachedPhysics = nullptr;
+            for (std::uint32_t i = 0; i < count; ++i) {
+                float* dst = outVelocities3 + static_cast<std::size_t>(i) * 3u;
+                dst[0] = 0.0f; dst[1] = 0.0f; dst[2] = 0.0f;
+                const SDK::EntityRef& ref = entities[i];
+                if (ref.Scene == 0u || ref.Entity == 0u) continue;
+                if (ref.Scene != cachedSceneId) {
+                    cachedSceneId = ref.Scene;
+                    cachedScene = SceneData::FindInstance(ref.Scene);
+                    Scene* runtimeScene = cachedScene ? cachedScene->GetRuntimeScene() : nullptr;
+                    cachedPhysics = runtimeScene ? runtimeScene->GetPhysicsScene() : nullptr;
+                }
+                if (!cachedScene || !cachedPhysics) continue;
+                Entity entity = cachedScene->GetEntityByUUID(UUID(ref.Entity));
+                if (!entity || !entity.HasComponent<RigidBody3D>()) continue;
+                const auto body = entity.GetComponent<RigidBody3D>().RuntimeBodyID;
+                if (!cachedPhysics->IsBodyValid(body)) continue;
+                const glm::vec3 vel = cachedPhysics->GetLinearVelocity(body);
+                dst[0] = vel.x; dst[1] = vel.y; dst[2] = vel.z;
+                ++readCount;
+            }
+            return true;
+        });
+        return readCount;
+    };
+    api.SubmitDebugLines = SubmitDebugLinesImpl;
     m_State->SimScaleService = {};
     m_State->SimScaleService.StructSize = sizeof(SDK::SimulationScaleService);
     m_State->SimScaleService.Version = SDK::Version;
