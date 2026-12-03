@@ -15,9 +15,12 @@
 #include <Kite/Log.hpp>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <map>
 #include <sstream>
 #include <tuple>
+#include <unordered_map>
+#include <vector>
 
 namespace Kite {
 bool ValidatePluginAssetDocument(const std::filesystem::path& path, std::string& error) {
@@ -51,21 +54,46 @@ struct NativeType {
     bool OwnsUser = false;
     ~NativeType() { if (OwnsUser && Hooks.User && Hooks.DestroyUser) Checked([&] { Hooks.DestroyUser(Hooks.User); return true; }); }
 };
-struct Payload {
+struct TypeBucket {
     std::shared_ptr<NativeType> Type;
-    SDK::EntityRef Entity{};
-    entt::entity Handle = entt::null;
-    void* Data = nullptr;
-    bool Started = false;
-    ~Payload() {
-        if (Started && Type->Hooks.Stop) Checked([&] { Type->Hooks.Stop(Type->Hooks.User, Data, Entity); return true; });
-        if (Data) Checked([&] { Type->Hooks.Destroy(Type->Hooks.User, Data); return true; });
+    std::vector<void*> Instances;
+    std::vector<SDK::EntityRef> Entities;
+    std::vector<entt::entity> Handles;
+    std::size_t ActiveCount = 0;
+    std::unordered_map<entt::entity, std::uint32_t> EntityToSlot;
+    ~TypeBucket() {
+        while (!Instances.empty()) {
+            const std::size_t idx = Instances.size() - 1;
+            const bool wasStarted = idx < ActiveCount;
+            void* data = Instances.back();
+            const SDK::EntityRef ref = Entities.back();
+            Instances.pop_back();
+            Entities.pop_back();
+            Handles.pop_back();
+            if (wasStarted) --ActiveCount;
+            if (wasStarted && Type && Type->Hooks.Stop) {
+                Checked([&] { Type->Hooks.Stop(Type->Hooks.User, data, ref); return true; });
+            }
+            if (data && Type && Type->Hooks.Destroy) {
+                Checked([&] { Type->Hooks.Destroy(Type->Hooks.User, data); return true; });
+            }
+        }
     }
 };
-// EnTT owns one host-compiled wrapper pool. No plugin instantiates an EnTT pool
-// or places a DLL vtable in the registry. Each scene additionally pins every
-// descriptor it has used, including after the last visible value is removed.
-struct NativeComponents { std::map<std::string, std::shared_ptr<Payload>> Values; };
+struct StoredDebugLine {
+    std::array<float, 3> From, To;
+    std::array<float, 4> Color;
+    std::uint16_t ChannelIndex = 0;
+    bool DepthTest = true;
+};
+struct OwnerDebugBucket {
+    std::shared_ptr<void> CodeLease;
+    std::vector<std::string> Channels;
+    std::vector<StoredDebugLine> Lines;
+};
+// EnTT owns one host-compiled wrapper pool storing non-owning TypeBucket*
+// pointers for O(k) per-entity access; PluginScene owns the SoA TypeBuckets.
+struct NativeComponents { std::vector<TypeBucket*> Buckets; };
 struct OwnerContext {
     std::shared_ptr<void> Code;
     OperationOwner Completions;
@@ -127,22 +155,24 @@ struct PluginServiceSession::State : std::enable_shared_from_this<State> {
         // Use the Engine's scheduler and owner-token completion queue; the
         // session keeps job data/code until work has finished and the owner
         // completion has either run or been explicitly invalidated/drained.
-        std::vector<std::uint64_t> ready;
-        for (auto& [id, job] : Jobs) if (!job->Posted && job->Handle.IsComplete()) ready.push_back(id);
-        for (auto id : ready) {
-            auto found = Jobs.find(id); if (found == Jobs.end()) continue;
-            auto& job = *found->second;
-            job.Handle.Wait(); job.Posted = true;
-            auto context = Owners.find(job.Owner);
-            if (context == Owners.end() || !Access(job.Owner)) { Jobs.erase(found); continue; }
-            const auto posted = JobSystem::PostToMainThread(context->second->Completions.GetToken(), [weak = weak_from_this(), id] {
-                auto state = weak.lock(); if (!state) return;
-                const auto found = state->Jobs.find(id); if (found == state->Jobs.end()) return;
-                auto job = std::move(found->second); state->Jobs.erase(found);
-                if (state->Access(job->Owner) && job->Succeeded && SceneData::FindInstance(job->Scene) && job->Complete)
-                    Checked([&] { job->Complete(job->Data); return true; });
-            });
-            if (posted != PostResult::Success) Jobs.erase(id);
+        if (!Jobs.empty()) {
+            std::vector<std::uint64_t> ready;
+            for (auto& [id, job] : Jobs) if (!job->Posted && job->Handle.IsComplete()) ready.push_back(id);
+            for (auto id : ready) {
+                auto found = Jobs.find(id); if (found == Jobs.end()) continue;
+                auto& job = *found->second;
+                job.Handle.Wait(); job.Posted = true;
+                auto context = Owners.find(job.Owner);
+                if (context == Owners.end() || !Access(job.Owner)) { Jobs.erase(found); continue; }
+                const auto posted = JobSystem::PostToMainThread(context->second->Completions.GetToken(), [weak = weak_from_this(), id] {
+                    auto state = weak.lock(); if (!state) return;
+                    const auto found = state->Jobs.find(id); if (found == state->Jobs.end()) return;
+                    auto job = std::move(found->second); state->Jobs.erase(found);
+                    if (state->Access(job->Owner) && job->Succeeded && SceneData::FindInstance(job->Scene) && job->Complete)
+                        Checked([&] { job->Complete(job->Data); return true; });
+                });
+                if (posted != PostResult::Success) Jobs.erase(id);
+            }
         }
         PluginRuntime::NativePlugin::CollectRetiredModules();
     }
@@ -154,91 +184,214 @@ public:
     SceneData& Scene;
     std::shared_ptr<PluginServiceSession::State> State;
     std::map<std::string, std::shared_ptr<NativeType>> TypePins;
-    std::map<std::uint64_t, std::vector<ExtensionDebugLine>> DebugLines;
+    std::unordered_map<std::string, std::unique_ptr<TypeBucket>> Buckets;
+    mutable std::vector<TypeBucket*> OrderedBuckets;
+    mutable bool OrderDirty = true;
+    std::unordered_map<std::uint64_t, OwnerDebugBucket> DebugBuckets;
     bool Running = false, Faulted = false;
     unsigned Transactions = 0;
     PluginScene(SceneData& scene, std::shared_ptr<PluginServiceSession::State> state) : Scene(scene), State(std::move(state)) {}
-    ~PluginScene() override = default;
+    ~PluginScene() override {
+        CallbackScope callback(State->CallbackDepth);
+        Buckets.clear();
+        OrderedBuckets.clear();
+        DebugBuckets.clear();
+    }
     SDK::EntityRef Ref(Entity entity) const { return {Scene.GetInstanceId(), static_cast<std::uint64_t>(entity.GetUUID())}; }
-    std::vector<std::shared_ptr<Payload>> Snapshot() const {
-        std::vector<std::shared_ptr<Payload>> values;
-        for (auto entity : Scene.GetRegistry().view<NativeComponents>())
-            for (const auto& [id, payload] : Scene.GetRegistry().get<NativeComponents>(entity).Values) values.push_back(payload);
+    void EnsureOrderedBuckets() const {
+        if (!OrderDirty) return;
+        OrderedBuckets.clear();
+        OrderedBuckets.reserve(Buckets.size());
+        for (const auto& [id, bucket] : Buckets) {
+            (void)id;
+            if (bucket) OrderedBuckets.push_back(bucket.get());
+        }
         // The session admits modules in resolved dependency order. Execute a
         // whole owner's phase before its dependents, independent of EnTT's
         // entity iteration order or the spelling of component type IDs.
-        std::sort(values.begin(), values.end(), [](const auto& a, const auto& b) {
-            return std::tie(a->Type->Owner, a->Type->Id, a->Entity.Entity) < std::tie(b->Type->Owner, b->Type->Id, b->Entity.Entity);
+        std::sort(OrderedBuckets.begin(), OrderedBuckets.end(), [](const TypeBucket* a, const TypeBucket* b) {
+            return std::tie(a->Type->Owner, a->Type->Id) < std::tie(b->Type->Owner, b->Type->Id);
         });
-        return values;
+        OrderDirty = false;
     }
-    std::shared_ptr<Payload> Find(Entity entity, const std::string& id) const {
-        if (!entity || !entity.HasComponent<NativeComponents>()) return {};
-        const auto& values = entity.GetComponent<NativeComponents>().Values;
-        const auto found = values.find(id); return found == values.end() ? nullptr : found->second;
+    void SwapSlots(TypeBucket& bucket, std::uint32_t a, std::uint32_t b) {
+        if (a == b) return;
+        std::swap(bucket.Instances[a], bucket.Instances[b]);
+        std::swap(bucket.Entities[a], bucket.Entities[b]);
+        std::swap(bucket.Handles[a], bucket.Handles[b]);
+        bucket.EntityToSlot[bucket.Handles[a]] = a;
+        bucket.EntityToSlot[bucket.Handles[b]] = b;
     }
-    void Publish(Entity entity, const std::string& id, std::shared_ptr<Payload> payload) {
-        TypePins.emplace(id, payload->Type);
-        auto& values = Scene.GetRegistry().get_or_emplace<NativeComponents>(entity).Values;
-        auto previous = values.extract(id);
-        values.emplace(id, std::move(payload));
+    std::uint32_t AddSlot(TypeBucket& bucket, Entity entity, const SDK::EntityRef& ref, void* data) {
+        const auto handle = static_cast<entt::entity>(entity);
+        const auto slot = static_cast<std::uint32_t>(bucket.Instances.size());
+        bucket.Instances.push_back(data);
+        bucket.Entities.push_back(ref);
+        bucket.Handles.push_back(handle);
+        bucket.EntityToSlot.emplace(handle, slot);
+        auto& nc = Scene.GetRegistry().get_or_emplace<NativeComponents>(entity);
+        if (std::find(nc.Buckets.begin(), nc.Buckets.end(), &bucket) == nc.Buckets.end()) {
+            nc.Buckets.push_back(&bucket);
+        }
+        return slot;
+    }
+    void StartSlot(TypeBucket& bucket, std::uint32_t slot) {
+        if (slot < bucket.ActiveCount || !bucket.Type->Active || !State->Access(bucket.Type->Owner)) return;
+        const auto activeIndex = static_cast<std::uint32_t>(bucket.ActiveCount);
+        SwapSlots(bucket, slot, activeIndex);
+        ++bucket.ActiveCount;
+        if (bucket.Type->Hooks.Start && !Checked([&] {
+                bucket.Type->Hooks.Start(bucket.Type->Hooks.User, bucket.Instances[activeIndex], bucket.Entities[activeIndex]);
+                return true;
+            })) {
+            Faulted = true;
+        }
+    }
+    bool RemoveSlot(TypeBucket& bucket, entt::entity handle, bool invokeStopAndDestroy) {
+        const auto found = bucket.EntityToSlot.find(handle);
+        if (found == bucket.EntityToSlot.end()) return false;
+        const std::uint32_t slot = found->second;
+        void* data = bucket.Instances[slot];
+        const SDK::EntityRef ref = bucket.Entities[slot];
+        const bool wasStarted = slot < bucket.ActiveCount;
+        const std::size_t lastIdx = bucket.Instances.size() - 1;
+        if (wasStarted) {
+            const std::size_t lastActive = bucket.ActiveCount - 1;
+            if (slot != lastActive) {
+                SwapSlots(bucket, slot, static_cast<std::uint32_t>(lastActive));
+            }
+            --bucket.ActiveCount;
+            if (lastActive != lastIdx) {
+                SwapSlots(bucket, static_cast<std::uint32_t>(lastActive), static_cast<std::uint32_t>(lastIdx));
+            }
+        } else {
+            if (slot != lastIdx) {
+                SwapSlots(bucket, slot, static_cast<std::uint32_t>(lastIdx));
+            }
+        }
+        bucket.Instances.pop_back();
+        bucket.Entities.pop_back();
+        bucket.Handles.pop_back();
+        bucket.EntityToSlot.erase(handle);
+        if (Scene.GetRegistry().valid(handle) && Scene.GetRegistry().all_of<NativeComponents>(handle)) {
+            auto& nc = Scene.GetRegistry().get<NativeComponents>(handle);
+            std::erase(nc.Buckets, &bucket);
+        }
+        if (invokeStopAndDestroy) {
+            if (wasStarted && bucket.Type->Hooks.Stop) {
+                Checked([&] { bucket.Type->Hooks.Stop(bucket.Type->Hooks.User, data, ref); return true; });
+            }
+            if (data) {
+                Checked([&] { bucket.Type->Hooks.Destroy(bucket.Type->Hooks.User, data); return true; });
+            }
+        }
+        return true;
+    }
+    std::pair<TypeBucket*, std::uint32_t> FindData(Entity entity, const std::string& id) const {
+        if (!entity || !entity.HasComponent<NativeComponents>()) return {nullptr, 0u};
+        const auto bIt = Buckets.find(id);
+        if (bIt == Buckets.end() || !bIt->second) return {nullptr, 0u};
+        const auto sIt = bIt->second->EntityToSlot.find(static_cast<entt::entity>(entity));
+        if (sIt == bIt->second->EntityToSlot.end()) return {nullptr, 0u};
+        return {bIt->second.get(), sIt->second};
     }
     bool Set(std::uint64_t owner, Entity entity, const std::string& id, const std::string& text) {
         if (!State->Access(owner) || State->CallbackDepth || !Scene.CanMutate() || !entity) return false;
         const auto found = State->Types.find(id);
         if (found == State->Types.end() || found->second->Owner != owner || !found->second->Active) return false;
-        auto payload = std::make_shared<Payload>(); payload->Type = found->second; payload->Entity = Ref(entity); payload->Handle = entity;
-        CallbackScope callback(State->CallbackDepth);
-        if (!Checked([&] { payload->Data = payload->Type->Hooks.Create(payload->Type->Hooks.User, payload->Entity, text.data(), static_cast<std::uint32_t>(text.size())); return payload->Data != nullptr; }) ||
-            !State->Access(owner) || !payload->Type->Active || !entity) return false;
-        Publish(entity, id, payload);
-        if (Running && !Transactions) StartValue(payload);
+        const auto& type = found->second;
+        const SDK::EntityRef ref = Ref(entity);
+        void* createdData = nullptr;
+        {
+            CallbackScope callback(State->CallbackDepth);
+            if (!Checked([&] {
+                    createdData = type->Hooks.Create(type->Hooks.User, ref, text.data(), static_cast<std::uint32_t>(text.size()));
+                    return createdData != nullptr;
+                }) ||
+                !State->Access(owner) || !type->Active || !entity) {
+                if (createdData) {
+                    Checked([&] { type->Hooks.Destroy(type->Hooks.User, createdData); return true; });
+                }
+                return false;
+            }
+        }
+        TypePins.emplace(id, type);
+        auto bIt = Buckets.find(id);
+        if (bIt == Buckets.end()) {
+            auto bucket = std::make_unique<TypeBucket>();
+            bucket->Type = type;
+            bIt = Buckets.emplace(id, std::move(bucket)).first;
+            OrderDirty = true;
+        }
+        TypeBucket& bucket = *bIt->second;
+        const auto handle = static_cast<entt::entity>(entity);
+        if (bucket.EntityToSlot.contains(handle)) {
+            CallbackScope callback(State->CallbackDepth);
+            RemoveSlot(bucket, handle, /*invokeStopAndDestroy=*/true);
+        }
+        const std::uint32_t slot = AddSlot(bucket, entity, ref, createdData);
+        if (Running && !Transactions) {
+            CallbackScope callback(State->CallbackDepth);
+            StartSlot(bucket, slot);
+        }
         return true;
     }
     bool Remove(std::uint64_t owner, Entity entity, const std::string& id) {
         if (!State->Access(owner) || State->CallbackDepth || !Scene.CanMutate()) return false;
-        const auto value = Find(entity, id); if (!value || value->Type->Owner != owner) return false;
-        entity.GetComponent<NativeComponents>().Values.erase(id); return true;
+        const auto [bucket, slot] = FindData(entity, id);
+        (void)slot;
+        if (!bucket || bucket->Type->Owner != owner) return false;
+        CallbackScope callback(State->CallbackDepth);
+        return RemoveSlot(*bucket, static_cast<entt::entity>(entity), /*invokeStopAndDestroy=*/true);
     }
     void Destroy(Entity entity) override {
         if (entity.HasComponent<NativeComponents>()) {
             CallbackScope callback(State->CallbackDepth);
-            auto values = Snapshot();
-            std::erase_if(values, [&](const auto& value) { return value->Handle != static_cast<entt::entity>(entity); });
-            Release(std::move(values));
-            Scene.GetRegistry().remove<NativeComponents>(entity);
-        }
-    }
-    void Release(std::vector<std::shared_ptr<Payload>> values) {
-        while (!values.empty()) {
-            auto value = std::move(values.back()); values.pop_back();
-            if (Scene.GetRegistry().valid(value->Handle) && Scene.GetRegistry().all_of<NativeComponents>(value->Handle)) {
-                auto& entries = Scene.GetRegistry().get<NativeComponents>(value->Handle).Values;
-                const auto found = entries.find(value->Type->Id);
-                if (found != entries.end() && found->second == value) entries.erase(found);
+            const auto bucketsCopy = entity.GetComponent<NativeComponents>().Buckets;
+            const auto handle = static_cast<entt::entity>(entity);
+            for (TypeBucket* bucket : bucketsCopy) {
+                if (bucket) RemoveSlot(*bucket, handle, /*invokeStopAndDestroy=*/true);
             }
-            value.reset();
+            if (Scene.GetRegistry().valid(handle) && Scene.GetRegistry().all_of<NativeComponents>(handle)) {
+                Scene.GetRegistry().remove<NativeComponents>(entity);
+            }
         }
     }
     void Clear() override {
         Running = false;
-        DebugLines.clear();
+        DebugBuckets.clear();
         CallbackScope callback(State->CallbackDepth);
-        Release(Snapshot());
+        EnsureOrderedBuckets();
+        for (auto it = OrderedBuckets.rbegin(); it != OrderedBuckets.rend(); ++it) {
+            TypeBucket* bucket = *it;
+            while (!bucket->Handles.empty()) {
+                RemoveSlot(*bucket, bucket->Handles.back(), /*invokeStopAndDestroy=*/true);
+            }
+        }
+        Buckets.clear();
+        OrderedBuckets.clear();
+        OrderDirty = true;
         Scene.GetRegistry().clear<NativeComponents>();
         Faulted = false;
     }
     void RollbackOwner(std::uint64_t owner) {
         CallbackScope callback(State->CallbackDepth);
-        auto values = Snapshot(); std::erase_if(values, [&](const auto& value) { return value->Type->Owner != owner; });
-        Release(std::move(values));
+        std::erase_if(Buckets, [&](const auto& item) {
+            TypeBucket* bucket = item.second.get();
+            if (!bucket || bucket->Type->Owner != owner) return false;
+            while (!bucket->Handles.empty()) {
+                RemoveSlot(*bucket, bucket->Handles.back(), /*invokeStopAndDestroy=*/true);
+            }
+            return true;
+        });
+        OrderDirty = true;
         std::erase_if(TypePins, [&](const auto& item) { return item.second->Owner == owner; });
-        DebugLines.erase(owner);
+        DebugBuckets.erase(owner);
     }
     bool CanCopy(Entity entity) const override {
         if (!entity.HasComponent<NativeComponents>()) return true;
-        for (const auto& [id, payload] : entity.GetComponent<NativeComponents>().Values)
-            if (!payload->Type->Active || !State->Access(payload->Type->Owner)) return false;
+        for (const TypeBucket* bucket : entity.GetComponent<NativeComponents>().Buckets)
+            if (!bucket || !bucket->Type->Active || !State->Access(bucket->Type->Owner)) return false;
         return true;
     }
     bool Copy(Entity destination, const SceneExtension& extension, Entity source,
@@ -247,27 +400,67 @@ public:
         if (!other || !CanCopy(source) || !Scene.CanMutate()) return false;
         if (!source.HasComponent<NativeComponents>()) return true;
         std::vector<SDK::EntityRemap> mapping;
+        mapping.reserve(remap.size());
         for (const auto& [from, to] : remap) mapping.push_back({from, to});
-        std::vector<std::shared_ptr<Payload>> sources;
-        for (const auto& [id, payload] : source.GetComponent<NativeComponents>().Values) sources.push_back(payload);
-        CallbackScope callback(State->CallbackDepth);
-        for (const auto& value : sources) {
-            auto clone = std::make_shared<Payload>(); clone->Type = value->Type; clone->Entity = Ref(destination); clone->Handle = destination;
-            if (!Checked([&] { clone->Data = value->Type->Hooks.Clone(value->Type->Hooks.User, value->Data, clone->Entity, mapping.data(), static_cast<std::uint32_t>(mapping.size())); return clone->Data != nullptr; }) ||
-                !clone->Type->Active || !State->Access(clone->Type->Owner) || !destination) return false;
-            Publish(destination, clone->Type->Id, clone);
-            if (Running && !Transactions) StartValue(clone);
+        const auto sourceBuckets = source.GetComponent<NativeComponents>().Buckets;
+        const auto sourceHandle = static_cast<entt::entity>(source);
+        const SDK::EntityRef destRef = Ref(destination);
+        for (TypeBucket* srcBucket : sourceBuckets) {
+            const auto slotIt = srcBucket->EntityToSlot.find(sourceHandle);
+            if (slotIt == srcBucket->EntityToSlot.end()) continue;
+            void* srcData = srcBucket->Instances[slotIt->second];
+            const auto& type = srcBucket->Type;
+            void* clonedData = nullptr;
+            {
+                CallbackScope callback(State->CallbackDepth);
+                if (!Checked([&] {
+                        clonedData = type->Hooks.Clone(type->Hooks.User, srcData, destRef, mapping.data(), static_cast<std::uint32_t>(mapping.size()));
+                        return clonedData != nullptr;
+                    }) ||
+                    !type->Active || !State->Access(type->Owner) || !destination) {
+                    if (clonedData) {
+                        Checked([&] { type->Hooks.Destroy(type->Hooks.User, clonedData); return true; });
+                    }
+                    return false;
+                }
+            }
+            TypePins.emplace(type->Id, type);
+            auto dstIt = Buckets.find(type->Id);
+            if (dstIt == Buckets.end()) {
+                auto b = std::make_unique<TypeBucket>();
+                b->Type = type;
+                dstIt = Buckets.emplace(type->Id, std::move(b)).first;
+                OrderDirty = true;
+            }
+            TypeBucket& dstBucket = *dstIt->second;
+            const auto destHandle = static_cast<entt::entity>(destination);
+            if (dstBucket.EntityToSlot.contains(destHandle)) {
+                CallbackScope callback(State->CallbackDepth);
+                RemoveSlot(dstBucket, destHandle, /*invokeStopAndDestroy=*/true);
+            }
+            const std::uint32_t slot = AddSlot(dstBucket, destination, destRef, clonedData);
+            if (Running && !Transactions && type->Active && State->Access(type->Owner)) {
+                CallbackScope callback(State->CallbackDepth);
+                StartSlot(dstBucket, slot);
+            }
         }
         return true;
     }
     bool Serialize(Entity entity, std::ostream& output) const override {
         if (!entity.HasComponent<NativeComponents>()) return true;
-        auto values = entity.GetComponent<NativeComponents>().Values;
+        auto buckets = entity.GetComponent<NativeComponents>().Buckets;
+        std::sort(buckets.begin(), buckets.end(), [](const TypeBucket* a, const TypeBucket* b) {
+            return a->Type->Id < b->Type->Id;
+        });
+        const auto handle = static_cast<entt::entity>(entity);
         CallbackScope callback(State->CallbackDepth);
-        for (const auto& [id, value] : values) {
-            if (!value->Type->Active || !State->Access(value->Type->Owner)) return false;
-            ExtensionDocument document{id, value->Type->Hooks.Schema, value->Type->Hooks.Required, value->Type->Hooks.ContainsEntityReferences};
-            if (!Checked([&] { return value->Type->Hooks.Serialize(value->Type->Hooks.User, value->Data,
+        for (const TypeBucket* bucket : buckets) {
+            if (!bucket->Type->Active || !State->Access(bucket->Type->Owner)) return false;
+            const auto slotIt = bucket->EntityToSlot.find(handle);
+            if (slotIt == bucket->EntityToSlot.end()) continue;
+            void* data = bucket->Instances[slotIt->second];
+            ExtensionDocument document{bucket->Type->Id, bucket->Type->Hooks.Schema, bucket->Type->Hooks.Required, bucket->Type->Hooks.ContainsEntityReferences};
+            if (!Checked([&] { return bucket->Type->Hooks.Serialize(bucket->Type->Hooks.User, data,
                 [](void* sink, const char* bytes, std::uint32_t count) -> bool {
                     return Checked([&] { if (!bytes && count) return false; if (count) static_cast<std::string*>(sink)->append(bytes, count); return true; });
                 }, &document.Payload); })) return false;
@@ -286,7 +479,10 @@ public:
     }
     bool Ready(std::vector<std::string>& errors) const override {
         bool ready = !Faulted;
-        for (const auto& value : Snapshot()) if (!value->Type->Active || !State->Access(value->Type->Owner)) ready = false;
+        for (const auto& [id, bucket] : Buckets) {
+            (void)id;
+            if (bucket && !bucket->Instances.empty() && (!bucket->Type->Active || !State->Access(bucket->Type->Owner))) ready = false;
+        }
         for (auto entity : Scene.GetRegistry().view<PassiveExtensionComponent>())
             for (const auto& section : Scene.GetRegistry().get<PassiveExtensionComponent>(entity).Sections) {
                 ExtensionDocument document;
@@ -295,47 +491,110 @@ public:
         if (!ready) errors.push_back("Native plugin data is inactive, incompatible or faulted");
         return ready;
     }
-    void StartValue(const std::shared_ptr<Payload>& value) {
-        if (value->Started || !value->Type->Active || !State->Access(value->Type->Owner)) return;
-        value->Started = true;
-        if (value->Type->Hooks.Start && !Checked([&] { value->Type->Hooks.Start(value->Type->Hooks.User, value->Data, value->Entity); return true; })) Faulted = true;
+    void StartBucketTail(TypeBucket& bucket) {
+        if (bucket.ActiveCount >= bucket.Instances.size() || !bucket.Type->Active || !State->Access(bucket.Type->Owner)) return;
+        for (std::size_t i = bucket.ActiveCount; i < bucket.Instances.size(); ++i) {
+            std::size_t minIdx = i;
+            for (std::size_t j = i + 1; j < bucket.Instances.size(); ++j) {
+                if (bucket.Entities[j].Entity < bucket.Entities[minIdx].Entity) minIdx = j;
+            }
+            if (minIdx != i) SwapSlots(bucket, static_cast<std::uint32_t>(i), static_cast<std::uint32_t>(minIdx));
+        }
+        while (bucket.ActiveCount < bucket.Instances.size()) {
+            StartSlot(bucket, static_cast<std::uint32_t>(bucket.ActiveCount));
+            if (Faulted) break;
+        }
     }
     void Start() override {
         if (Running) return;
         Running = true;
+        EnsureOrderedBuckets();
         CallbackScope callback(State->CallbackDepth);
-        for (const auto& value : Snapshot()) { StartValue(value); if (Faulted) break; }
+        for (TypeBucket* bucket : OrderedBuckets) {
+            StartBucketTail(*bucket);
+            if (Faulted) break;
+        }
     }
     void Stop() override {
         Running = false;
-        DebugLines.clear();
+        DebugBuckets.clear();
+        EnsureOrderedBuckets();
         CallbackScope callback(State->CallbackDepth);
-        const auto values = Snapshot();
-        for (auto it = values.rbegin(); it != values.rend(); ++it) if (const auto& value = *it; value->Started) {
-            value->Started = false;
-            if (value->Type->Hooks.Stop && !Checked([&] { value->Type->Hooks.Stop(value->Type->Hooks.User, value->Data, value->Entity); return true; })) Faulted = true;
+        for (auto it = OrderedBuckets.rbegin(); it != OrderedBuckets.rend(); ++it) {
+            TypeBucket* bucket = *it;
+            while (bucket->ActiveCount > 0) {
+                const std::size_t idx = --bucket->ActiveCount;
+                if (bucket->Type->Hooks.Stop && !Checked([&] {
+                        bucket->Type->Hooks.Stop(bucket->Type->Hooks.User, bucket->Instances[idx], bucket->Entities[idx]);
+                        return true;
+                    })) {
+                    Faulted = true;
+                }
+            }
         }
     }
     void Update(ExtensionPhase phase, float dt) override {
         if (!Running || Faulted) return;
-        if (phase == ExtensionPhase::Frame) DebugLines.clear();
+        if (phase == ExtensionPhase::Frame) {
+            for (auto& [owner, bucket] : DebugBuckets) {
+                (void)owner;
+                bucket.Lines.clear();
+            }
+        }
         State->Drain();
+        EnsureOrderedBuckets();
         CallbackScope callback(State->CallbackDepth);
-        for (const auto& value : Snapshot()) {
-            if (!value->Started || !value->Type->Active || !State->Access(value->Type->Owner) || !value->Type->Hooks.Update) continue;
-            if (!Checked([&] { value->Type->Hooks.Update(value->Type->Hooks.User, value->Data, value->Entity, static_cast<SDK::Phase>(phase), dt); return true; })) { Faulted = true; break; }
+        for (TypeBucket* bucket : OrderedBuckets) {
+            if (bucket->ActiveCount == 0 || !bucket->Type->Active || !State->Access(bucket->Type->Owner)) continue;
+            const auto& hooks = bucket->Type->Hooks;
+            if (!hooks.Update) continue;
+            void* const* instances = bucket->Instances.data();
+            const SDK::EntityRef* entities = bucket->Entities.data();
+            const std::size_t count = bucket->ActiveCount;
+            for (std::size_t i = 0; i < count; ++i) {
+                if (!Checked([&] { hooks.Update(hooks.User, instances[i], entities[i], static_cast<SDK::Phase>(phase), dt); return true; })) {
+                    Faulted = true;
+                    return;
+                }
+            }
         }
     }
+    std::uint16_t InternDebugChannel(OwnerDebugBucket& bucket, const char* channel) {
+        const std::string_view sv = channel ? std::string_view(channel) : std::string_view{};
+        for (std::size_t i = 0; i < bucket.Channels.size(); ++i) {
+            if (bucket.Channels[i] == sv) return static_cast<std::uint16_t>(i);
+        }
+        bucket.Channels.emplace_back(sv);
+        return static_cast<std::uint16_t>(bucket.Channels.size() - 1);
+    }
     void ExtractDebug(std::vector<ExtensionDebugLine>& output) const override {
-        for (const auto& [owner, lines] : DebugLines) if (State->Access(owner)) output.insert(output.end(), lines.begin(), lines.end());
+        for (const auto& [owner, bucket] : DebugBuckets) {
+            if (!State->Access(owner) || !bucket.CodeLease) continue;
+            for (const auto& line : bucket.Lines) {
+                ExtensionDebugLine out;
+                out.CodeLease = bucket.CodeLease;
+                out.From = line.From;
+                out.To = line.To;
+                out.Color = line.Color;
+                if (line.ChannelIndex < bucket.Channels.size()) {
+                    out.Channel = bucket.Channels[line.ChannelIndex];
+                }
+                out.DepthTest = line.DepthTest;
+                output.push_back(std::move(out));
+            }
+        }
     }
     void BeginTransaction() override { ++Transactions; }
     bool EndTransaction(bool commit) override {
         if (!Transactions) return false;
         --Transactions;
         if (commit && !Transactions && Running) {
+            EnsureOrderedBuckets();
             CallbackScope callback(State->CallbackDepth);
-            for (const auto& value : Snapshot()) { StartValue(value); if (Faulted) break; }
+            for (TypeBucket* bucket : OrderedBuckets) {
+                StartBucketTail(*bucket);
+                if (Faulted) break;
+            }
         }
         return !Faulted;
     }
@@ -546,13 +805,14 @@ bool PluginServiceSession::Bind(std::string& error) {
                 pool->Set(type->second->Owner, entity, id, bytes ? std::string(payload, bytes) : std::string{}); });
     };
     api.GetComponent = [](void* user, std::uint64_t owner, SDK::EntityRef ref, const char* id) -> void* {
-        try { auto* state = Access(user, owner); if (!state || !id) return nullptr; auto entity = Find(ref); auto pool = Pool(entity); const auto value = pool ? pool->Find(entity, id) : nullptr;
-            return value && OwnsType(*state, owner, value->Type->Owner) && value->Type->Active ? value->Data : nullptr; } catch (...) { return nullptr; }
+        try { auto* state = Access(user, owner); if (!state || !id) return nullptr; auto entity = Find(ref); auto pool = Pool(entity); const auto [bucket, slot] = pool ? pool->FindData(entity, id) : std::pair<TypeBucket*, std::uint32_t>{nullptr, 0u};
+            return bucket && OwnsType(*state, owner, bucket->Type->Owner) && bucket->Type->Active ? bucket->Instances[slot] : nullptr; } catch (...) { return nullptr; }
     };
     api.RemoveComponent = [](void* user, std::uint64_t owner, SDK::EntityRef ref, const char* id) -> bool {
         return Checked([&] { auto* state = Access(user, owner); if (!state || !id) return false; auto entity = Find(ref); auto pool = Pool(entity);
-            const auto value = pool ? pool->Find(entity, id) : nullptr;
-            return value && OwnsType(*state, owner, value->Type->Owner) && pool->Remove(value->Type->Owner, entity, id); });
+            const auto [bucket, slot] = pool ? pool->FindData(entity, id) : std::pair<TypeBucket*, std::uint32_t>{nullptr, 0u};
+            (void)slot;
+            return bucket && OwnsType(*state, owner, bucket->Type->Owner) && pool->Remove(bucket->Type->Owner, entity, id); });
     };
     api.SubmitJob = [](void* user, std::uint64_t owner, std::uint64_t scene, void (*work)(void*), void (*complete)(void*), void* data, void (*destroy)(void*)) -> bool {
         return Checked([&] { auto* state = Access(user, owner); if (!state || !work || !destroy || !SceneData::FindInstance(scene) || !JobSystem::IsInitialized()) return false;
@@ -571,11 +831,19 @@ bool PluginServiceSession::Bind(std::string& error) {
             auto* state = Access(user, owner); auto* scene = state ? SceneData::FindInstance(sceneId) : nullptr;
             if (!scene || !from || !to || !color) return false;
             auto pool = std::dynamic_pointer_cast<PluginScene>(scene->GetExtension(ExtensionKey)); if (!pool) return false;
-            auto& lines = pool->DebugLines[owner]; if (lines.size() >= 4096) return false;
-            ExtensionDebugLine line; line.CodeLease = Registry::LeaseFor(state->Registrations, owner); if (!line.CodeLease) return false;
+            auto& bucket = pool->DebugBuckets[owner];
+            if (!bucket.CodeLease) {
+                bucket.CodeLease = Registry::LeaseFor(state->Registrations, owner);
+                if (!bucket.CodeLease) return false;
+            }
+            if (bucket.Lines.size() >= 65536) return false;
+            StoredDebugLine line{};
             for (std::size_t i = 0; i < 3; ++i) { if (!std::isfinite(from[i]) || !std::isfinite(to[i])) return false; line.From[i] = from[i]; line.To[i] = to[i]; }
             for (std::size_t i = 0; i < 4; ++i) { if (!std::isfinite(color[i])) return false; line.Color[i] = std::clamp(color[i], 0.0f, 1.0f); }
-            lines.push_back(std::move(line)); return true;
+            line.ChannelIndex = pool->InternDebugChannel(bucket, "");
+            line.DepthTest = true;
+            bucket.Lines.push_back(line);
+            return true;
         });
     };
     api.Log = [](void* user, std::uint64_t owner, const char* text) { Checked([&] { if (Access(user, owner) && text) KITE_INFO("[Plugin {0}] {1}", owner, text); return true; }); };
