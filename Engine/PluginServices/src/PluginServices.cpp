@@ -465,6 +465,28 @@ void FillRayHitPOD(std::uint64_t sceneId, SceneData& sceneData, const RayCastHit
     dst.SurfaceTagId = src.SurfaceTagId;
     dst.IsTrigger = src.IsTrigger ? 1u : 0u;
 }
+
+PhysicsQueryFilter BuildPhysicsQueryFilter(SceneData& sceneData,
+                                           std::uint64_t sceneId,
+                                           std::uint32_t layerMask,
+                                           bool ignoreTriggers,
+                                           SDK::EntityRef ignoreEntity,
+                                           PhysicsBodyHandle& outIgnoreHandle) {
+    outIgnoreHandle = {};
+    if (ignoreEntity.Scene == sceneId && ignoreEntity.Entity != 0) {
+        if (Entity ignoreEnt = sceneData.GetEntityByUUID(UUID(ignoreEntity.Entity));
+            ignoreEnt && ignoreEnt.HasComponent<RigidBody3D>()) {
+            outIgnoreHandle = ignoreEnt.GetComponent<RigidBody3D>().RuntimeBodyID;
+        }
+    }
+    PhysicsQueryFilter filter;
+    filter.LayerMask = layerMask;
+    filter.TriggerMode = ignoreTriggers ? QueryTriggerMode::Ignore : QueryTriggerMode::Include;
+    if (outIgnoreHandle.IsValid()) {
+        filter.IgnoreBodies = std::span<const PhysicsBodyHandle>(&outIgnoreHandle, 1);
+    }
+    return filter;
+}
 }
 
 PluginServiceSession::PluginServiceSession(Registry& registry) : m_State(std::make_shared<State>()) { m_State->Registrations = registry.GetState(); }
@@ -750,18 +772,14 @@ bool PluginServiceSession::Bind(std::string& error) {
         SceneData* sceneData = nullptr; Scene* runtimeScene = nullptr; PhysicsScene* physics = nullptr;
         const auto s = ValidatePhysicsSceneCall(user, owner, sceneId, sceneData, runtimeScene, physics);
         if (s != SDK::PhysicsStatus::Ok) return s;
-        BodyID ignoreBodyID;
-        if (ignoreEntity.Scene == sceneId && ignoreEntity.Entity != 0) {
-            if (Entity ignoreEnt = sceneData->GetEntityByUUID(UUID(ignoreEntity.Entity));
-                ignoreEnt && ignoreEnt.HasComponent<RigidBody3D>()) {
-                ignoreBodyID = BodyID(ignoreEnt.GetComponent<RigidBody3D>().RuntimeBodyID.Raw);
-            }
-        }
+        PhysicsBodyHandle ignoreBodyHandle{};
+        const PhysicsQueryFilter filter = BuildPhysicsQueryFilter(
+            *sceneData, sceneId, layerMask, ignoreTriggers, ignoreEntity, ignoreBodyHandle);
         RayCastHit hit;
         const bool hasHit = physics->CastRay(
             { origin3[0], origin3[1], origin3[2] },
             { dir3[0], dir3[1], dir3[2] },
-            maxDistance, hit, layerMask, ignoreTriggers, ignoreBodyID);
+            maxDistance, hit, filter);
         *outHasHit = hasHit;
         if (hasHit && outHit) {
             FillRayHitPOD(sceneId, *sceneData, hit, *outHit);
@@ -783,18 +801,14 @@ bool PluginServiceSession::Bind(std::string& error) {
         SceneData* sceneData = nullptr; Scene* runtimeScene = nullptr; PhysicsScene* physics = nullptr;
         const auto s = ValidatePhysicsSceneCall(user, owner, sceneId, sceneData, runtimeScene, physics);
         if (s != SDK::PhysicsStatus::Ok) return s;
-        BodyID ignoreBodyID;
-        if (ignoreEntity.Scene == sceneId && ignoreEntity.Entity != 0) {
-            if (Entity ignoreEnt = sceneData->GetEntityByUUID(UUID(ignoreEntity.Entity));
-                ignoreEnt && ignoreEnt.HasComponent<RigidBody3D>()) {
-                ignoreBodyID = BodyID(ignoreEnt.GetComponent<RigidBody3D>().RuntimeBodyID.Raw);
-            }
-        }
+        PhysicsBodyHandle ignoreBodyHandle{};
+        const PhysicsQueryFilter filter = BuildPhysicsQueryFilter(
+            *sceneData, sceneId, layerMask, ignoreTriggers, ignoreEntity, ignoreBodyHandle);
         RayCastHit hit;
         const bool hasHit = physics->SphereCast(
             { origin3[0], origin3[1], origin3[2] }, radius,
             { dir3[0], dir3[1], dir3[2] },
-            maxDistance, hit, layerMask, ignoreTriggers, ignoreBodyID);
+            maxDistance, hit, filter);
         *outHasHit = hasHit;
         if (hasHit && outHit) {
             FillRayHitPOD(sceneId, *sceneData, hit, *outHit);
@@ -813,12 +827,15 @@ bool PluginServiceSession::Bind(std::string& error) {
         SceneData* sceneData = nullptr; Scene* runtimeScene = nullptr; PhysicsScene* physics = nullptr;
         const auto s = ValidatePhysicsSceneCall(user, owner, sceneId, sceneData, runtimeScene, physics);
         if (s != SDK::PhysicsStatus::Ok) return s;
-        std::vector<BodyID> bodies;
-        physics->OverlapSphere({ center3[0], center3[1], center3[2] }, radius, bodies, layerMask, ignoreTriggers);
+        PhysicsQueryFilter filter;
+        filter.LayerMask = layerMask;
+        filter.TriggerMode = ignoreTriggers ? QueryTriggerMode::Ignore : QueryTriggerMode::Include;
+        std::vector<PhysicsOverlapHit> hits;
+        physics->OverlapSphere({ center3[0], center3[1], center3[2] }, radius, hits, filter);
         std::vector<std::uint64_t> uuids;
-        uuids.reserve(bodies.size());
-        for (const BodyID bodyID : bodies) {
-            if (const Entity hitEnt = ScenePhysicsBridge::FindEntityByBodyID(*sceneData, bodyID)) {
+        uuids.reserve(hits.size());
+        for (const PhysicsOverlapHit& overlapHit : hits) {
+            if (const Entity hitEnt = ScenePhysicsBridge::FindEntityByBodyID(*sceneData, overlapHit.Body)) {
                 uuids.push_back(static_cast<std::uint64_t>(hitEnt.GetUUID()));
             }
         }
