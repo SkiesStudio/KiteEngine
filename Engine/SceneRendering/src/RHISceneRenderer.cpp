@@ -44,6 +44,9 @@
 #include <Kite/CameraComponents.hpp>
 #include <Kite/RHI/RHIFaultInjection.hpp>
 #include <Kite/RHI/RHIMaterial.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <vector>
 
@@ -505,6 +508,212 @@ namespace Kite {
         m_LastDrawBatchStats = {};
         m_Device = nullptr;
         m_Initialized = false;
+    }
+
+    bool RHISceneRenderer::ReloadShaders(const std::vector<std::string>& modifiedShaders) {
+        if (!m_Initialized || !m_Device || !m_Device->IsNativeReady()) {
+            return false;
+        }
+        if (modifiedShaders.empty()) {
+            return true;
+        }
+
+        m_Device->WaitIdle();
+        RHI::RHIPipelineCache::Get().InvalidateByShaders(modifiedShaders);
+
+        struct ReloadFlags {
+            bool PhysicsDebug = false;
+            bool Decal = false;
+            bool ClusterLightCull = false;
+            bool VisibilityBuffer = false;
+            bool HiZ = false;
+            bool GTAO = false;
+            bool SSR = false;
+            bool Planar = false;
+            bool ReflectionCapture = false;
+            bool FroxelFog = false;
+            bool DDGI = false;
+            bool Subsurface = false;
+            bool PostProcess = false;
+            bool GeometrySurface = false;
+            bool VFX = false;
+            bool ObjectPicker = false;
+            bool SkyboxAndResolve = false;
+            bool Shadow = false;
+            bool ForwardOpaque = false;
+            bool CustomPrograms = false;
+            bool Unknown = false;
+        } flags;
+
+        for (const auto& raw : modifiedShaders) {
+            std::string name = std::filesystem::path(raw).filename().generic_string();
+            for (char& ch : name) {
+                ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            }
+            const auto contains = [&name](std::string_view token) {
+                return name.find(token) != std::string::npos;
+            };
+            bool matched = false;
+            auto matchIf = [&](bool cond, bool& flag) {
+                if (cond) {
+                    flag = true;
+                    matched = true;
+                }
+            };
+            matchIf(contains("physicswireframe"), flags.PhysicsDebug);
+            matchIf(contains("decal"), flags.Decal);
+            matchIf(contains("clusterlightcull"), flags.ClusterLightCull);
+            matchIf(contains("visbuffer") || contains("gpucluster") || contains("clusterdag") || contains("gpufrustum"), flags.VisibilityBuffer);
+            matchIf(contains("hiz"), flags.HiZ);
+            matchIf(contains("gtao"), flags.GTAO);
+            matchIf(contains("ssr") || contains("screenspacereflection"), flags.SSR);
+            matchIf(contains("planarreflection"), flags.Planar);
+            matchIf(contains("octahedral") || contains("cubemap") || contains("reflectioncapture"), flags.ReflectionCapture);
+            matchIf(contains("froxel") || contains("fog"), flags.FroxelFog);
+            matchIf(contains("ddgi"), flags.DDGI);
+            matchIf(contains("subsurface") || contains("sss"), flags.Subsurface);
+            matchIf(contains("postprocess") || contains("taa") || contains("bloom") || contains("tonemap") || contains("fxaa"), flags.PostProcess);
+            matchIf(contains("velocity") || contains("surfacenormal") || contains("reactivemask"), flags.GeometrySurface);
+            matchIf(contains("vfx"), flags.VFX);
+            matchIf(contains("pick") || contains("objectid"), flags.ObjectPicker);
+            matchIf(contains("skybox"), flags.SkyboxAndResolve);
+            matchIf(contains("shadow"), flags.Shadow);
+            matchIf(contains("forwardpbr") || contains("materialsurface"), flags.ForwardOpaque);
+            if (contains("materialsurface")) {
+                flags.CustomPrograms = true;
+            }
+            if (!matched) {
+                flags.Unknown = true;
+            }
+        }
+
+        if (flags.Unknown) {
+            return false;
+        }
+        if (flags.CustomPrograms) {
+            m_CustomProgramCache.Clear();
+        }
+        if (flags.Shadow && m_ShadowPass) {
+            m_ShadowPass->Shutdown();
+            if (!m_ShadowPass->Init(*m_Device)) return false;
+            flags.ForwardOpaque = true;
+        }
+        if (flags.ForwardOpaque && m_ForwardOpaquePass) {
+            m_ForwardOpaquePass->Shutdown();
+            if (!m_ForwardOpaquePass->Init(*m_Device, *m_ShadowPass, *m_EnvironmentCoordinator)) return false;
+            if (m_ClusterLightCuller) {
+                m_ForwardOpaquePass->SetClusteredLightFallbackSRVs(
+                    m_ClusterLightCuller->GetDisabledHeaderSRV(),
+                    m_ClusterLightCuller->GetDisabledGridSRV(),
+                    m_ClusterLightCuller->GetDisabledIndicesSRV(),
+                    m_ClusterLightCuller->GetDisabledLightsSRV());
+            }
+            m_ForwardOpaquePass->SetDependencies(
+                m_ShadowPass.get(), m_DrawListBuilder.get(),
+                m_SkyboxAndResolvePass.get(), m_EnvironmentCoordinator.get());
+            flags.SkyboxAndResolve = true;
+            flags.GeometrySurface = true;
+            flags.ReflectionCapture = true;
+        }
+        if (flags.ClusterLightCull && m_ClusterLightCuller) {
+            m_ClusterLightCuller->Shutdown();
+            if (!m_ClusterLightCuller->Init()) return false;
+            if (m_ForwardOpaquePass) {
+                m_ForwardOpaquePass->SetClusteredLightFallbackSRVs(
+                    m_ClusterLightCuller->GetDisabledHeaderSRV(),
+                    m_ClusterLightCuller->GetDisabledGridSRV(),
+                    m_ClusterLightCuller->GetDisabledIndicesSRV(),
+                    m_ClusterLightCuller->GetDisabledLightsSRV());
+            }
+        }
+        if (flags.SkyboxAndResolve && m_SkyboxAndResolvePass && m_ForwardOpaquePass) {
+            m_SkyboxAndResolvePass->Shutdown();
+            if (!m_SkyboxAndResolvePass->Init(*m_Device, m_ForwardOpaquePass->GetDescriptorPool())) return false;
+        }
+        if (flags.GeometrySurface && m_GeometrySurfacePass && m_ForwardOpaquePass) {
+            m_GeometrySurfacePass->Shutdown();
+            if (!m_GeometrySurfacePass->Init(*m_Device,
+                                             m_ForwardOpaquePass->GetPipelineLayout(),
+                                             m_ForwardOpaquePass->GetVertexShader(),
+                                             m_ForwardOpaquePass->GetSkinnedVertexShader())) {
+                return false;
+            }
+        }
+        if (flags.Decal && m_DecalBufferPass) {
+            m_DecalBufferPass->Shutdown();
+            (void)m_DecalBufferPass->Init(*m_Device);
+        }
+        if (flags.VisibilityBuffer && m_VisibilityBufferScenePass) {
+            m_VisibilityBufferScenePass->Shutdown();
+            (void)m_VisibilityBufferScenePass->Init();
+        }
+        if (flags.HiZ && m_HiZPass) {
+            m_HiZPass->Shutdown();
+            if (!m_HiZPass->Init(*m_Device)) return false;
+        }
+        if (flags.GTAO && m_GTAOPass) {
+            m_GTAOPass->Shutdown();
+            if (!m_GTAOPass->Init(*m_Device)) return false;
+        }
+        if (flags.SSR && m_SSRPass) {
+            m_SSRPass->Shutdown();
+            if (!m_SSRPass->Init(*m_Device)) return false;
+        }
+        if (flags.Planar && m_PlanarReflectionPass) {
+            m_PlanarReflectionPass->Shutdown();
+            if (!m_PlanarReflectionPass->Init(*m_Device)) return false;
+            flags.ReflectionCapture = true;
+        }
+        if (flags.ReflectionCapture) {
+            if (m_ReflectionCapturePass) {
+                m_ReflectionCapturePass->Shutdown();
+                if (!m_ReflectionCapturePass->Init(*m_Device)) return false;
+            }
+            if (m_CaptureCoordinator) {
+                m_CaptureCoordinator->Shutdown();
+                if (!m_CaptureCoordinator->Init(*m_Device)) return false;
+            }
+        }
+        if (flags.FroxelFog && m_FroxelFogPass) {
+            m_FroxelFogPass->Shutdown();
+            (void)m_FroxelFogPass->Init(*m_Device);
+        }
+        if (flags.DDGI && m_DDGIPass) {
+            m_DDGIPass->Shutdown();
+            if (!m_DDGIPass->Init(*m_Device)) return false;
+        }
+        if (flags.Subsurface && m_SubsurfaceScatteringPass) {
+            m_SubsurfaceScatteringPass->Shutdown();
+            if (!m_SubsurfaceScatteringPass->Init(*m_Device)) return false;
+        }
+        if (flags.PostProcess && m_PostProcessPass) {
+            m_PostProcessPass->Shutdown();
+            if (!m_PostProcessPass->Init(*m_Device)) return false;
+        }
+        if (flags.PhysicsDebug && m_PhysicsDebugRenderer) {
+            m_PhysicsDebugRenderer->Shutdown();
+            if (!m_PhysicsDebugRenderer->Init(*m_Device)) return false;
+        }
+        if (flags.ObjectPicker && m_ObjectPicker) {
+            m_ObjectPicker->Shutdown();
+            if (!m_ObjectPicker->Init(*m_Device)) return false;
+        }
+        if (flags.VFX) {
+            if (m_VFXSimulationPass) {
+                m_VFXSimulationPass->Shutdown();
+                if (!m_VFXSimulationPass->Init(*m_Device)) return false;
+            }
+            if (m_VFXViewPreparePass) {
+                m_VFXViewPreparePass->Shutdown();
+                if (!m_VFXViewPreparePass->Init(*m_Device)) return false;
+            }
+            if (m_VFXTranslucentPass) {
+                m_VFXTranslucentPass->Shutdown();
+                if (!m_VFXTranslucentPass->Init(*m_Device)) return false;
+            }
+        }
+
+        return true;
     }
 
     RHIPipelineLayout& RHISceneRenderer::GetPipelineLayout() {

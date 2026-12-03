@@ -2,7 +2,9 @@
 #include <Kite/Log.hpp>
 
 #include <cstring>
+#include <cctype>
 #include <algorithm>
+#include <filesystem>
 #include <iostream>
 #include <Kite/RHI/RHIFaultInjection.hpp>
 
@@ -253,6 +255,50 @@ namespace Kite::RHI {
         return m_Lookup.find(hash) != m_Lookup.end();
     }
 
+    size_t RHIPipelineCache::InvalidateByShaders(const std::vector<std::string>& modifiedShaderNames) {
+        if (modifiedShaderNames.empty() || m_LRUList.empty()) {
+            return 0;
+        }
+        auto normalizeKey = [](std::string_view raw) -> std::string {
+            std::string s = std::filesystem::path(raw).filename().generic_string();
+            for (char& ch : s) {
+                ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            }
+            return s;
+        };
+        std::vector<std::string> targets;
+        targets.reserve(modifiedShaderNames.size());
+        for (const auto& name : modifiedShaderNames) {
+            std::string key = normalizeKey(name);
+            if (!key.empty()) {
+                targets.push_back(std::move(key));
+            }
+        }
+        if (targets.empty()) {
+            return 0;
+        }
+
+        size_t evicted = 0;
+        for (auto it = m_LRUList.begin(); it != m_LRUList.end(); ) {
+            bool matches = false;
+            for (const auto& shaderName : it->ShaderNames) {
+                const std::string key = normalizeKey(shaderName);
+                if (!key.empty() && std::find(targets.begin(), targets.end(), key) != targets.end()) {
+                    matches = true;
+                    break;
+                }
+            }
+            if (matches) {
+                m_Lookup.erase(it->Hash);
+                it = m_LRUList.erase(it);
+                ++evicted;
+            } else {
+                ++it;
+            }
+        }
+        return evicted;
+    }
+
     void RHIPipelineCache::Clear() {
         m_LRUList.clear();
         m_Lookup.clear();
@@ -482,6 +528,11 @@ namespace Kite::RHI {
             [functions, newPipeline] { functions.DestroyPipeline(newPipeline); }, {desc.Layout->AcquireLease()});
         if (!entry.Lease.IsLive()) { nriCore.DestroyPipeline(newPipeline); return nullptr; }
         entry.IsCompute = false;
+        for (const auto& shader : desc.Shaders) {
+            if (!shader.SourceName.empty()) {
+                entry.ShaderNames.push_back(shader.SourceName);
+            }
+        }
 
         m_LRUList.push_front(entry);
         m_Lookup[hash] = m_LRUList.begin();
@@ -554,6 +605,9 @@ namespace Kite::RHI {
             [functions, newPipeline] { functions.DestroyPipeline(newPipeline); }, {desc.Layout->AcquireLease()});
         if (!entry.Lease.IsLive()) { nriCore.DestroyPipeline(newPipeline); return nullptr; }
         entry.IsCompute = true;
+        if (!desc.ComputeShader.SourceName.empty()) {
+            entry.ShaderNames.push_back(desc.ComputeShader.SourceName);
+        }
 
         m_LRUList.push_front(entry);
         m_Lookup[hash] = m_LRUList.begin();

@@ -63,6 +63,7 @@ namespace Kite::RHI {
         RHIShaderFormat Format = RHIShaderFormat::DXIL;
         RHIShaderStage Stage = RHIShaderStage::Vertex;
         std::string EntryPoint = "main";
+        std::string SourceName;
 
         bool IsValid() const { return !Data.empty(); }
         size_t GetSize() const { return Data.size(); }

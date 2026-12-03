@@ -167,6 +167,9 @@ namespace Kite {
         // Release GPU pipelines, shaders, and command buffers
         void Shutdown();
 
+        // Selectively reload passes and cached PSOs impacted by modified shaders
+        bool ReloadShaders(const std::vector<std::string>& modifiedShaders);
+
         bool IsInitialized() const { return m_Initialized; }
 
         // Render entire 3D scene into offscreen RHITexture color & depth targets

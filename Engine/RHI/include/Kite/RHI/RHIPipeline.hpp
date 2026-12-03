@@ -223,6 +223,9 @@ namespace Kite::RHI {
             m_MissCount = 0;
         }
 
+        // Release cached pipelines matching any modified shader source name/path; returns evicted count
+        KITE_API size_t InvalidateByShaders(const std::vector<std::string>& modifiedShaderNames);
+
         // Release all cached pipelines from GPU
         KITE_API void Clear();
 
@@ -232,6 +235,7 @@ namespace Kite::RHI {
             uint64_t Hash = 0;
             nri::Pipeline* Pipeline = nullptr;
             bool IsCompute = false;
+            std::vector<std::string> ShaderNames;
         };
 
         size_t m_MaxCapacity = 2048;

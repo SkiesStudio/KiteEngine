@@ -723,6 +723,7 @@ namespace Kite::RHI {
                 result.Bytecode.Format = desc.Format;
                 result.Bytecode.Stage = desc.Stage;
                 result.Bytecode.EntryPoint = desc.EntryPoint;
+                result.Bytecode.SourceName = std::filesystem::path(desc.SourcePath).filename().generic_string();
                 result.Success = true;
 
                 pBytecodeBlob->Release();
@@ -1033,6 +1034,10 @@ namespace Kite::RHI {
         outResult.Success = true;
         outResult.IsCacheHit = true;
         outResult.CachedPath = PathFromUtf8(virtPath);
+        if (bytecode.SourceName.empty()) {
+            const std::string& srcRef = !desc.SourcePath.empty() ? desc.SourcePath : meta.SourcePath;
+            bytecode.SourceName = std::filesystem::path(srcRef).filename().generic_string();
+        }
         outResult.Bytecode = std::move(bytecode);
         outResult.Reflection = std::move(reflection);
 

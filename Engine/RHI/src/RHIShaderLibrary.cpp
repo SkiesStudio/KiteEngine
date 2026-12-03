@@ -462,7 +462,7 @@ namespace Kite::RHI {
             if (RHIDevice::Get().IsNativeReady()) {
                 RHIDevice::Get().WaitIdle();
             }
-            RHIPipelineCache::Get().Clear();
+            RHIPipelineCache::Get().InvalidateByShaders(modified);
             for (const auto& cb : callbacks) {
                 cb(modified);
             }

@@ -613,8 +613,12 @@ namespace Kite {
         if (modified.empty()) {
             return 0;
         }
-        KITE_CORE_INFO("Shader hot-reload: detected {} modified shader(s); recreating render service pipelines.", modified.size());
+        KITE_CORE_INFO("Shader hot-reload: detected {} modified shader(s); applying selective pipeline reload.", modified.size());
         if (initialized) {
+            if (m_RHIRenderer && m_RHIRenderer->ReloadShaders(modified)) {
+                return modified.size();
+            }
+            KITE_CORE_WARN("RenderService::ReloadModifiedShaders: selective reload fell back to full RenderService restart.");
             Shutdown();
             if (!Init()) {
                 KITE_CORE_ERROR("RenderService::ReloadModifiedShaders: failed to re-initialize RenderService after shader reload.");

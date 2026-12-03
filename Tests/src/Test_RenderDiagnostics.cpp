@@ -11,6 +11,8 @@
 #include <Kite/RHIPhysicsDebugRenderer.hpp>
 #include <Kite/ViewRequest.hpp>
 #include <Kite/RHI/RHICommandBuffer.hpp>
+#include <Kite/RHI/RHIPipeline.hpp>
+#include <Kite/RHI/RHIShader.hpp>
 
 #include <cmath>
 #include <iostream>
@@ -275,6 +277,17 @@ int main() {
                     lineRenderer.GetXRayLineCount() == 1u,
                     "RHIPhysicsDebugRenderer must separate depth-tested and X-Ray debug lines independently of physics init");
         lineRenderer.Clear();
+    }
+
+    // Verify selective shader cache invalidation & SourceName contract (with no active device)
+    {
+        Kite::RHI::RHIShaderBytecode shaderTag{};
+        shaderTag.SourceName = "DecalProjectCS.hlsl";
+        ok &= Check(shaderTag.SourceName == "DecalProjectCS.hlsl",
+                    "RHIShaderBytecode::SourceName must store shader filename for selective invalidation");
+        const size_t evictedEmpty = Kite::RHI::RHIPipelineCache::Get().InvalidateByShaders({ "DecalProjectCS.hlsl" });
+        ok &= Check(evictedEmpty == 0u,
+                    "RHIPipelineCache::InvalidateByShaders on empty cache must return 0");
     }
 
     if (!ok) {
